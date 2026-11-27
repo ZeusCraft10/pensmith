@@ -94,5 +94,30 @@
     "responseHeaders": {
       "content-type": "text/html; charset=utf-8"
     }
+  },
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works/doi:10.0000/pensmith-oa-other-work?select=id,doi,best_oa_location,locations",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W0000000003",
+      "doi": "https://doi.org/10.0000/pensmith-oa-other-work",
+      "best_oa_location": {
+        "is_oa": true,
+        "landing_page_url": "http://arxiv.org/abs/2109.00022",
+        "pdf_url": "https://arxiv.org/pdf/2109.00022"
+      },
+      "locations": [
+        {
+          "is_oa": true,
+          "landing_page_url": "http://arxiv.org/abs/2109.00022",
+          "pdf_url": "https://arxiv.org/pdf/2109.00022"
+        }
+      ]
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
   }
 ]

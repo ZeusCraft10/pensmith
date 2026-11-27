@@ -13,8 +13,11 @@ because a PDF does not survive being stored as JSON text.
 
 `synthetic-oa-lookups.json` holds made-up OpenAlex, Unpaywall and publisher
 answers under the 10.0000 test prefix, for the cases no real record shows
-reliably: a work with no open-access PDF, and an open-access link that serves
-a login page instead of a PDF.
+reliably: a work with no open-access PDF, an open-access link that serves
+a login page instead of a PDF, and a made-up work
+(10.0000/pensmith-oa-other-work, whose Crossref record is
+`../crossref/synthetic-pdf-other-work.json`) for which OpenAlex lists another
+paper's PDF, the arXiv PDF above, as registries do for real works.
 
 `arxiv-2205.14719.pdf` is the arXiv PDF of M. Wrochna, "A note on hardness
 of promise hypergraph colouring", arXiv:2205.14719v1 (29 May 2022), which has

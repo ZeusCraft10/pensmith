@@ -8,8 +8,9 @@
 //      same DOI; an arXiv ID is an `eprint`, an `arxiv` field or an arxiv.org
 //      link);
 //   2. find the work's open-access PDF links (OpenAlex, then Unpaywall when a
-//      contact email is set) and read the first PDF that has text, else read
-//      the work's arXiv PDF (bin/lib/verify/source-text.ts);
+//      contact email is set) and read the first PDF that is the cited work
+//      (its opening prints the entry's title with its byline), else read the
+//      work's arXiv PDF (bin/lib/verify/source-text.ts);
 //   3. check the quotation appears in that text word for word, allowing an
 //      ellipsis, a bracketed insertion and PDF extraction noise, never a
 //      changed word (bin/lib/verify/quote-match.ts).
@@ -17,22 +18,23 @@
 // Verdicts:
 //   - OK               found word for word
 //   - NOT_FOUND        not in the source text (blocks compile and export)
-//   - PDF_UNAVAILABLE  no DOI or arXiv ID, no open-access PDF, or the PDF could not
-//                      be fetched
+//   - PDF_UNAVAILABLE  no DOI or arXiv ID, no open-access PDF of the cited work
+//                      (none listed, none fetched, or each one another work's)
 //   - TEXT_UNAVAILABLE the PDF is scanned images, with no text to check
 //   - UNATTRIBUTED     a long quotation that cites nothing, so no source can be
 //                      checked (does not block; the section is unverifiable)
 //
 // `runPass3(draftMd, bibByCitekey, fieldsByCitekey)` checks a draft.
 
-import { matchQuote, type QuoteSource } from './quote-match.js';
-import { workText } from './source-text.js';
+import { matchQuote } from './quote-match.js';
+import { workText, type PrintedWork, type ReadPdfs } from './source-text.js';
 import { workIdentifiers } from './resolve.js';
 import { isOfflineMode, OFFLINE_SKIP_NOTE } from '../network-mode.js';
 import { arxivFromDoi } from '../doi.js';
 import { extractQuotes } from '../quote-extractor.js';
 import { NO_CITATION_KEY } from './verdict-rows.js';
 import { quoteId } from './verification-record.js';
+import { cslNames, firstString } from '../sources/work-record.js';
 
 export type Pass3Verdict = 'OK' | 'NOT_FOUND' | 'PDF_UNAVAILABLE' | 'TEXT_UNAVAILABLE' | 'UNATTRIBUTED';
 
@@ -51,6 +53,17 @@ export interface Pass3Result {
 interface BibLike {
   DOI?: string;
   URL?: string;
+  title?: string | string[];
+  author?: unknown;
+  editor?: unknown;
+}
+
+/** The work an entry names, as its own PDF prints it, or null when it has no title to look for. */
+function printedWork(entry: BibLike): PrintedWork | null {
+  const title = firstString(entry.title);
+  if (!title) return null;
+  const authors = cslNames(entry.author);
+  return { title, names: authors.length > 0 ? authors : cslNames(entry.editor) };
 }
 
 /**
@@ -70,10 +83,10 @@ export async function runPass3(
 ): Promise<Pass3Result[]> {
   const quotes = extractQuotes(draftMd);
   const results: Pass3Result[] = [];
-  // The texts read in this run, by PDF link. Only a success is kept: a failed
+  // The PDFs read in this run, by link. Only a success is kept: a failed
   // lookup or fetch for one quotation must not leave a later quotation of the
   // same work unchecked, so the next one asks again.
-  const texts = new Map<string, QuoteSource>();
+  const texts: ReadPdfs = new Map();
 
   for (const q of quotes) {
     const snippet = q.text.slice(0, 40);
@@ -105,8 +118,13 @@ export async function runPass3(
       push('PDF_UNAVAILABLE', `${OFFLINE_SKIP_NOTE}: source text not fetched — re-run verify with network access`);
       continue;
     }
+    const work = entry ? printedWork(entry) : null;
+    if (!work) {
+      push('PDF_UNAVAILABLE', 'the entry has no title, so no PDF can be confirmed as the cited work — add its title to CITATIONS.bib');
+      continue;
+    }
 
-    const got = await workText({ doi, arxiv }, texts);
+    const got = await workText({ doi, arxiv }, work, texts);
     if (got.kind === 'none') {
       push(got.scanned ? 'TEXT_UNAVAILABLE' : 'PDF_UNAVAILABLE', got.reason);
       continue;

@@ -25,6 +25,11 @@ import { isolatedCliEnv } from './lib/cli-env.js';
 
 const DOI = '10.1556/012.2022.01524';
 const KEY = 'leuchtner2022';
+// The entry as CITATIONS.bib gives it: Pass 3 reads a PDF only as the work whose title and byline head it.
+const WORK = {
+  title: 'A Note on Visible Islands',
+  author: [{ family: 'Leuchtner', given: 'Sophie' }, { family: 'Nicolás', given: 'Carlos M.' }, { family: 'Suk', given: 'Andrew' }],
+};
 
 /** One quotation per sentence, each attributed to `key`. */
 function draftQuoting(quotes: readonly string[], key = KEY): string {
@@ -59,7 +64,7 @@ async function withContactEmail<T>(email: string | undefined, fn: () => Promise<
 test('pass 3: quotations of a real open-access PDF found through OpenAlex, with no contact email', async () => {
   assert.equal(process.env['PENSMITH_TEST_CASSETTES'], '1', 'the test runner replays recordings');
   const quotes = [FAITHFUL, ELIDED, BRACKETED, SIZE_13, ONE_WORD, NUMBER, NEGATED, FABRICATED];
-  const results = await withContactEmail(undefined, () => runPass3(draftQuoting(quotes), new Map([[KEY, { DOI }]])));
+  const results = await withContactEmail(undefined, () => runPass3(draftQuoting(quotes), new Map([[KEY, { DOI, ...WORK }]])));
   const verdicts = results.map((r) => r.verdict);
   assert.deepEqual(
     verdicts,
@@ -81,25 +86,25 @@ test('pass 3: a DOI written as a link, with a doi: prefix or only in the url fie
     { URL: `https://doi.org/${DOI}` },
   ];
   for (const entry of entries) {
-    const results = await withContactEmail(undefined, () => runPass3(draftQuoting([FAITHFUL, ONE_WORD]), new Map([[KEY, entry]])));
+    const results = await withContactEmail(undefined, () => runPass3(draftQuoting([FAITHFUL, ONE_WORD]), new Map([[KEY, { ...entry, ...WORK }]])));
     assert.deepEqual(results.map((r) => r.verdict), ['OK', 'NOT_FOUND'], `${JSON.stringify(entry)}\n${results.map((r) => r.reason).join('\n')}`);
   }
 });
 
 test('pass 3: a quotation of two words outside its bracket is left alone, never NOT_FOUND', async () => {
-  const results = await withContactEmail(undefined, () => runPass3(draftQuoting(['[Horton\'s construction] is false', '[It] is false']), new Map([[KEY, { DOI }]])));
+  const results = await withContactEmail(undefined, () => runPass3(draftQuoting(['[Horton\'s construction] is false', '[It] is false']), new Map([[KEY, { DOI, ...WORK }]])));
   assert.deepEqual(results, []);
 });
 
 test('pass 3: a DOI field that holds no DOI says so', async () => {
-  const results = await runPass3(draftQuoting([FAITHFUL]), new Map([[KEY, { DOI: 'not a doi' }]]));
+  const results = await runPass3(draftQuoting([FAITHFUL]), new Map([[KEY, { DOI: 'not a doi', ...WORK }]]));
   assert.equal(results[0]?.verdict, 'PDF_UNAVAILABLE');
   assert.match(results[0]!.reason, /not a DOI/);
 });
 
 test('pass 3: no open-access PDF in OpenAlex and no contact email: unverifiable, and the reason says to set one', async () => {
   const results = await withContactEmail(undefined, () =>
-    runPass3(draftQuoting([FAITHFUL]), new Map([[KEY, { DOI: '10.0000/pensmith-no-oa-pdf' }]])));
+    runPass3(draftQuoting([FAITHFUL]), new Map([[KEY, { DOI: '10.0000/pensmith-no-oa-pdf', ...WORK }]])));
   assert.equal(results[0]?.verdict, 'PDF_UNAVAILABLE', results[0]?.reason);
   assert.match(results[0]!.reason, /No OA PDF available for DOI 10\.0000\/pensmith-no-oa-pdf/);
   assert.match(results[0]!.reason, /PENSMITH_CONTACT_EMAIL/);
@@ -107,13 +112,13 @@ test('pass 3: no open-access PDF in OpenAlex and no contact email: unverifiable,
 
 test('pass 3: with a contact email, Unpaywall is asked when OpenAlex lists no PDF', async () => {
   const results = await withContactEmail('test@example.org', () =>
-    runPass3(draftQuoting([FAITHFUL, ONE_WORD]), new Map([[KEY, { DOI: '10.0000/pensmith-no-oa-pdf' }]])));
+    runPass3(draftQuoting([FAITHFUL, ONE_WORD]), new Map([[KEY, { DOI: '10.0000/pensmith-no-oa-pdf', ...WORK }]])));
   assert.deepEqual(results.map((r) => r.verdict), ['OK', 'NOT_FOUND'], results.map((r) => r.reason).join('\n'));
 });
 
 test('pass 3: an open-access link that serves a login page is not read as the source; the next link is', async () => {
   const results = await withContactEmail(undefined, () =>
-    runPass3(draftQuoting([FAITHFUL, ONE_WORD]), new Map([[KEY, { DOI: '10.0000/pensmith-oa-landing-page' }]])));
+    runPass3(draftQuoting([FAITHFUL, ONE_WORD]), new Map([[KEY, { DOI: '10.0000/pensmith-oa-landing-page', ...WORK }]])));
   assert.deepEqual(results.map((r) => r.verdict), ['OK', 'NOT_FOUND'], results.map((r) => r.reason).join('\n'));
 });
 

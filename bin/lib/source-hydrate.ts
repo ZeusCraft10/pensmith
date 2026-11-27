@@ -36,6 +36,11 @@ import { firstString, wholeTitle } from './sources/work-record.js';
 import { sameWholeTitle } from './verify/work-match.js';
 import type { SourceCandidate } from './schemas/source-candidate.js';
 
+/** A work as its byline names it: its authors' family names. */
+interface NamedWork {
+  names?: ReadonlyArray<{ family?: string | undefined }> | undefined;
+}
+
 export type Hydration =
   | { kind: 'found'; candidate: SourceCandidate; via: string }
   /** The registry answered the DOI with a different work's record. */
@@ -153,7 +158,7 @@ function titleSpans(title: string, block: readonly string[]): Array<[number, num
  * title line, with only page furniture above it.
  */
 function titleHeadsPdf(
-  c: SourceCandidate,
+  c: NamedWork,
   spans: ReadonlyArray<readonly [number, number]>,
   block: readonly string[],
   opening: readonly string[],
@@ -190,7 +195,7 @@ function wordsAfter(block: readonly string[], opening: readonly string[], last: 
  * of Somewhere", "王 伟"), so only what is known not to be a title is let
  * through.
  */
-function anotherWorkAbove(c: SourceCandidate, block: readonly string[], first: number): boolean {
+function anotherWorkAbove(c: NamedWork, block: readonly string[], first: number): boolean {
   const above = block.slice(0, first);
   return above.some((line, i) => {
     if (NOTICE.test(line)) return true;
@@ -250,7 +255,7 @@ function linesAbove(block: readonly string[], first: number): string[] {
  * reference's venue, volume or year is not a byline, and a title whose next
  * line (`after`) carries one is a reference's.
  */
-function bylineAbove(c: SourceCandidate, block: readonly string[], first: number, after: string | undefined): boolean {
+function bylineAbove(c: NamedWork, block: readonly string[], first: number, after: string | undefined): boolean {
   const byline = linesAbove(block, first);
   const namesC = (line: string): boolean => shareNamed(c, bylineWords(line)) > 0 && !REFERENCE_START.test(line) && !REFERENCE_TAIL.test(line);
   return (
@@ -456,10 +461,10 @@ function bylineWords(text: string): Set<string> {
 
 // Each candidate's family keys (familyKeys), computed once: shareNamed is
 // asked about the same candidate for every line near each title span.
-const familyKeysOf = new WeakMap<SourceCandidate, readonly string[]>();
+const familyKeysOf = new WeakMap<NamedWork, readonly string[]>();
 
 /** The word each of the candidate's family names is matched by: its last word, one per named author. */
-function familyKeys(c: SourceCandidate): readonly string[] {
+function familyKeys(c: NamedWork): readonly string[] {
   let keys = familyKeysOf.get(c);
   if (keys === undefined) {
     keys = (c.names ?? [])
@@ -472,7 +477,7 @@ function familyKeys(c: SourceCandidate): readonly string[] {
 }
 
 /** Share of the candidate's authors whose family name is one of `inText`, 0..1. */
-function shareNamed(c: SourceCandidate, inText: ReadonlySet<string>): number {
+function shareNamed(c: NamedWork, inText: ReadonlySet<string>): number {
   const keys = familyKeys(c);
   if (keys.length === 0) return 0;
   return keys.filter((k) => k.length >= 2 && inText.has(k)).length / keys.length;
@@ -489,6 +494,21 @@ function whyNot(shown: string, r: Hydration, titlePrinted: boolean): string {
   return titlePrinted
     ? `${shown} names "${r.candidate.title}", whose title the PDF prints but not as its own, with its byline`
     : `${shown} names another work, "${r.candidate.title}"`;
+}
+
+/**
+ * Whether a PDF's `text` is the work titled `title` by `names`, by the rule
+ * a PDF given to `add` is identified by: the whole title printed as whole
+ * lines of its title block, with the work's byline next to it and nothing
+ * above it that could be another work's title. A registry can list another
+ * work's PDF for a DOI, a supplement, or a page a letter shares with its
+ * neighbours, so Pass 3 reads an open-access PDF as a work's text only when
+ * this holds.
+ */
+export function pdfHeadedBy(text: string, work: { title: string } & NamedWork): boolean {
+  const opening = openingLines(text);
+  const block = titleBlock(opening);
+  return titleHeadsPdf(work, titleSpans(work.title, block), block, opening);
 }
 
 /**

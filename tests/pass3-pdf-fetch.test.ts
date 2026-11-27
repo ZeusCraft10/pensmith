@@ -20,6 +20,7 @@ import { runPass3, type Pass3Result } from '../bin/lib/verify/pass3.js';
 import { _resetWarnedForTest } from '../bin/lib/http.js';
 import { pensmithHttpCacheDir } from '../bin/lib/paths.js';
 import { JSON_HEADERS, useMockRegistries } from './lib/mock-registries.js';
+import { textPdf } from './lib/pdf-fixture.js';
 
 // Live transport against a MockAgent with net connect disabled, not cassette
 // replay, with an empty HTTP cache for each test.
@@ -38,7 +39,12 @@ const DRAFT = [
   'They also write that "In this paper, we study a stronger version of this question by replacing holes with visible islands" [@k, p. 1].',
   '',
 ].join('\n');
-const BIB = new Map([['k', { DOI }]]);
+// The work the served PDF is: Pass 3 reads a PDF only as the work whose title and byline head it.
+const ISLANDS = {
+  title: 'A Note on Visible Islands',
+  author: [{ family: 'Leuchtner', given: 'Sophie' }, { family: 'Nicolás', given: 'Carlos M.' }, { family: 'Suk', given: 'Andrew' }],
+};
+const BIB = new Map([['k', { DOI, ...ISLANDS }]]);
 
 interface Served {
   pdfUrl: string;
@@ -221,14 +227,18 @@ for (const [what, bytes] of Object.entries(DAMAGED)) {
 // Each quotation reads the best-ranked copy it can reach. A link that failed
 // for one quotation (a 403, a timeout) is asked again for the next, and a
 // quotation found only in that copy is checked against it, not against the
-// lower-ranked copy an earlier quotation fell back to.
-const PREPRINT = readFileSync(fileURLToPath(new URL('./fixtures/pdf/byo-text.pdf', import.meta.url)));
+// lower-ranked copy an earlier quotation fell back to. Both copies are the
+// work's: its version of record and its preprint, which words one sentence
+// differently.
+const COPY_HEAD = ['A Note on Visible Islands', 'Sophie Leuchtner, Carlos M. Nicolas, Andrew Suk', 'Abstract'];
+const VOR = textPdf([...COPY_HEAD, 'In this paper, we study a relaxed version of this question by replacing holes with visible islands.']);
+const PREPRINT = textPdf([...COPY_HEAD, 'Here we study a weaker form of this question, replacing holes by visible islands.']);
 
 test('pass 3: a link that failed for one quotation is asked again for the next quotation of the same work', async () => {
   const draft = [
     '# Results',
     '',
-    'The preprint says "We propose the Transformer based solely on attention mechanisms" [@k, p. 1].',
+    'The preprint says "Here we study a weaker form of this question, replacing holes by visible islands" [@k, p. 1].',
     '',
     'The published version says "In this paper, we study a relaxed version of this question by replacing holes with visible islands" [@k, p. 1].',
     '',
@@ -240,7 +250,7 @@ test('pass 3: a link that failed for one quotation is asked again for the next q
     draft,
     routes: {
       // Refused once, then served.
-      [`${OA}/vor.pdf`]: (n) => (n === 1 ? { statusCode: 403, data: '', headers: { 'content-type': 'text/html' } } : pdf()),
+      [`${OA}/vor.pdf`]: (n) => (n === 1 ? { statusCode: 403, data: '', headers: { 'content-type': 'text/html' } } : { statusCode: 200, data: VOR, headers: { 'content-type': 'application/pdf' } }),
       [`${OA}/preprint.pdf`]: () => ({ statusCode: 200, data: PREPRINT, headers: { 'content-type': 'application/pdf' } }),
     },
   });
@@ -282,7 +292,7 @@ async function arxivDoiPass3(
   const lookup = mock.method(dnsPromises, 'lookup', async () => [{ address: '93.184.215.14', family: 4 }]);
   syncBuiltinESMExports();
   try {
-    return { results: await runPass3(draft, new Map([['k', { DOI: ARXIV_DOI }]])), hits };
+    return { results: await runPass3(draft, new Map([['k', { DOI: ARXIV_DOI, ...ISLANDS }]])), hits };
   } finally {
     lookup.mock.restore();
     syncBuiltinESMExports();

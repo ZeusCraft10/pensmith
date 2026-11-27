@@ -94,7 +94,8 @@ async function pass3With(failFirst: 'none' | 'unpaywall' | 'pdf'): Promise<{ ver
   }
   oaHost.intercept({ path: '/paper.pdf', method: 'GET' }).reply(() => {
     ok.pdf++;
-    return { statusCode: 200, data: textPdf(SOURCE), responseOptions: { headers: { 'content-type': 'application/pdf' } } };
+    // The work's own PDF: its title and byline head it.
+    return { statusCode: 200, data: textPdf(['A Paper', 'Ann Smith', SOURCE]), responseOptions: { headers: { 'content-type': 'application/pdf' } } };
   }).persist();
 
   try {

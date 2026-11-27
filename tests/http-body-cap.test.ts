@@ -80,7 +80,7 @@ test('Pass 3 stops reading an open-access PDF past the PDF size limit', async ()
     .reply(200, huge, { headers: { 'content-type': 'application/pdf' } });
 
   const draft = 'They write that "a sentence long enough to be checked as a quotation here" [@k, p. 1].\n';
-  const [result] = await runPass3(draft, new Map([['k', { DOI: doi }]]));
+  const [result] = await runPass3(draft, new Map([['k', { DOI: doi, title: 'A Huge Paper', author: [{ family: 'Roe', given: 'Jane' }] }]]));
   assert.ok(result, 'one quotation was checked');
   assert.notEqual(result.verdict, 'OK');
   assert.match(JSON.stringify(result), /larger than/, `the reason names the size limit: ${JSON.stringify(result)}`);

@@ -33,10 +33,12 @@ const OA = 'https://93.184.215.14';
 const PDF_URL = `${OA}/paper.pdf`;
 const PDF_A = readFileSync(fileURLToPath(new URL('./fixtures/cassettes/oa-pdf/arxiv-2109.00022.pdf', import.meta.url)));
 
-/** The PDF at the link once it was replaced by a file that no longer holds the quotation. */
-const REPLACED_PDF = textPdf(
+/** The PDF at the link once it was replaced by a version of the work that no longer holds the quotation. */
+const REPLACED_PDF = textPdf([
+  'A Note on Visible Islands',
+  'Sophie Leuchtner',
   'Withdrawn version. This file replaces the earlier preprint, and the result quoted from it is no longer stated.',
-);
+]);
 
 interface CrossrefWork {
   doi: string;
@@ -125,8 +127,9 @@ async function runDone(
 // ---- the quotation's source, read again for FINAL.md ----
 
 const QUOTE = 'In this paper, we study a relaxed version of this question by replacing holes with visible islands';
-const K: CrossrefWork = { doi: '10.1234/abc', title: 'Visible Islands in Point Sets', family: 'Smith', given: 'Ann', year: 2021 };
-const K_BIB = `@article{k,\n  title = {${K.title}},\n  author = {Smith, Ann},\n  journal = {Journal of Fixtures},\n  year = {2021},\n  doi = {${K.doi}}\n}\n`;
+// The work the served PDF is, so Pass 3 reads it as the cited work's text.
+const K: CrossrefWork = { doi: '10.1234/abc', title: 'A Note on Visible Islands', family: 'Leuchtner', given: 'Sophie', year: 2021 };
+const K_BIB = `@article{k,\n  title = {${K.title}},\n  author = {Leuchtner, Sophie},\n  journal = {Journal of Fixtures},\n  year = {2021},\n  doi = {${K.doi}}\n}\n`;
 
 /** A paper quoting k, whose open-access PDF answers `pdf(n)` to the n-th download. */
 async function quotingPaper(pdf: (n: number) => Buffer): Promise<{ root: string; downloads: () => number }> {

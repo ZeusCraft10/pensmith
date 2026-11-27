@@ -1,0 +1,22 @@
+[
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.0000/pensmith-oa-other-work",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "DOI": "10.0000/pensmith-oa-other-work",
+        "type": "journal-article",
+        "title": ["Regulatory Issues for Imaginary Islands"],
+        "author": [{ "given": "Jane", "family": "Roe", "sequence": "first", "affiliation": [] }],
+        "container-title": ["Journal of Fixtures"],
+        "issued": { "date-parts": [[2021]] }
+      }
+    },
+    "responseHeaders": { "content-type": "application/json" }
+  }
+]
