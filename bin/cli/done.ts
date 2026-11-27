@@ -442,8 +442,9 @@ function describeQuotation(span: string): string {
  *     text or a broken one. Any add/drop/swap is a HARD block.
  * (b) Humanize runs on protected text: every citation must be written as
  *     DRAFT.md writes it (prefix and locator included), in the same order,
- *     none left out, though its key is cited elsewhere, and every quotation must be word for word in DRAFT.md and attributed to
- *     the same work. A citation or quotation the humanizer changed, separated
+ *     with none left out even when its key is cited elsewhere; every
+ *     quotation must be word for word in DRAFT.md and attributed to the
+ *     same work. A citation or quotation the humanizer changed, separated
  *     from its citation, or swapped with another claim's is a HARD block,
  *     whether or not the source's text can be read: Pass 3 below can only
  *     check a quotation against a source it can read. The order check also
