@@ -166,10 +166,16 @@ export function recordRetraction(record: Pick<WorkRecord, 'registry' | 'title' |
   return out;
 }
 
-/** The registries whose records a research candidate keeps in `raw`. */
+/**
+ * The registries whose records a candidate keeps in `raw`: research's, and
+ * those `pensmith add <doi>` reads (bin/lib/sources/record-candidate.ts),
+ * which Pass 1 reads the same way.
+ */
 const CANDIDATE_REGISTRY: Partial<Record<SourceCandidate['source'], RegistryName>> = {
   crossref: 'Crossref',
   pubmed: 'PubMed',
+  datacite: 'DataCite',
+  'doi.org': 'doi.org',
 };
 
 /**

@@ -50,6 +50,16 @@ test('a PubMed candidate typed "Retracted Publication" is marked retracted', asy
   assert.match(c.retraction_details ?? '', /Retracted Publication/);
 });
 
+test('a candidate added through doi.org or DataCite is marked retracted from its record, as Pass 1 reads that record', async () => {
+  // `pensmith add <doi>` takes a record from doi.org content negotiation or
+  // DataCite; Pass 1 reads the same `updated-by` there.
+  const updatedBy = { DOI: '10.5555/x', 'updated-by': [{ DOI: '10.5555/notice', type: 'retraction', label: 'Retraction' }] };
+  const cs = [candidate({ source: 'doi.org', raw: updatedBy }), candidate({ source: 'datacite', raw: updatedBy })];
+  await withNetworkEnv({ PENSMITH_OFFLINE: '1' }, async () => crossCheckRetractions(cs));
+  assert.deepEqual(cs.map((c) => c.retracted), [true, true]);
+  assert.match(cs[0]!.retraction_details ?? '', /10\.5555\/notice/);
+});
+
 test('an OpenAlex candidate with is_retracted is marked retracted', async () => {
   const c = candidate({ source: 'openalex', raw: { id: 'https://openalex.org/W2117847125', is_retracted: true } });
   await withNetworkEnv({ PENSMITH_OFFLINE: '1' }, async () => crossCheckRetractions([c]));
