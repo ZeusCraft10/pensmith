@@ -20,7 +20,8 @@
 //               answer for the entry's identifiers says no such work exists;
 //   UNRESOLVED  nothing could be confirmed: a registry gave no answer (offline,
 //               timeout, 429 or 5xx), the entry has no identifier to look up,
-//               or the only registry for it does not hold every work;
+//               the only registry for it does not hold every work, or the
+//               DOI's registration agency offers no metadata to compare;
 //   RETRACTED   the entry matches a work that was retracted, withdrawn or
 //               removed;
 //   RETRACTED_ACKNOWLEDGED  the same, and the author acknowledged citing it
@@ -123,10 +124,16 @@ function missDetail(id: WorkId, r: Exclude<IdResolution, { kind: 'found' }>): st
       ? `${id.shown} is not registered (${registryList(r.registries)} ${r.registries.length > 1 ? 'have' : 'has'} no record of it)`
       : `${registryList(r.registries)} has no record of ${id.shown}`;
   }
-  const failed = r.failures.map((f) => `${f.registry}: ${f.detail}`).join('; ');
   const said = r.registries.length > 0 ? `; ${registryList(r.registries)} had no record of it` : '';
+  if (r.kind === 'no_metadata') return `${id.shown} could not be checked (${r.registry}: ${r.detail})${said}`;
+  const failed = r.failures.map((f) => `${f.registry}: ${f.detail}`).join('; ');
   return `${id.shown} could not be checked (${failed})${said}`;
 }
+
+/** What to do about an identifier that is registered with an agency giving no metadata to compare. */
+const NO_METADATA_ADVICE =
+  'nothing can confirm the entry\'s title and authors, and verify again would say the same — ' +
+  'cite an edition or version of the work that Crossref or DataCite lists, or another source';
 
 /** What one citation is checked under: its key, the work it binds to, and any acknowledgement. */
 interface CiteContext {
@@ -290,11 +297,13 @@ async function checkIdentifiers(
     }
     const unchecked = misses[0];
     if (unchecked) {
+      const later = misses.every((x) => x.r.kind === 'unavailable');
       const r = result(ck, 'UNRESOLVED',
         `${missDetail(unchecked.id, unchecked.r)}; ${id.shown} was found, but every identifier the entry ` +
-        'prints must be confirmed — re-run verify later');
-      // A registry that does not hold every work says the same next time.
-      return misses.every((x) => x.r.kind === 'unavailable') ? { ...r, retryable: true } : r;
+        `prints must be confirmed — ${later ? 're-run verify later' : 'correct or remove the one that cannot be'}`);
+      // A registry that does not hold every work, or an agency with no
+      // metadata, says the same next time.
+      return later ? { ...r, retryable: true } : r;
     }
     return verdictForRecord(ctx, work, id, r.record);
   }
@@ -307,6 +316,11 @@ async function checkIdentifiers(
       return result(ck, 'MIS-CITED', `${detail} — correct the identifier`);
     }
     return result(ck, 'FABRICATED', `no registry holds a work with this entry's identifiers: ${detail}`);
+  }
+  // A registered DOI with no metadata to read is not a registry that did not
+  // answer: running verify again changes nothing, so it is not retried.
+  if (misses.some((x) => x.r.kind === 'no_metadata')) {
+    return result(ck, 'UNRESOLVED', `${detail} — ${NO_METADATA_ADVICE}`);
   }
   if (misses.some((x) => x.r.kind === 'unavailable')) {
     return { ...result(ck, 'UNRESOLVED', `${detail} — re-run verify when the registry answers`), retryable: true };

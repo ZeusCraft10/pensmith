@@ -1,0 +1,1 @@
+[{"scope":"https://api.crossref.org","method":"GET","path":"/works/10.6220%2Fjoq.2012.19(1).01","status":404,"response":"Resource not found.","responseHeaders":{"content-type":"text/plain"}},{"scope":"https://api.crossref.org","method":"GET","path":"/works/10.2760%2F38842","status":404,"response":"Resource not found.","responseHeaders":{"content-type":"text/plain"}}]

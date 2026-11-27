@@ -9,13 +9,18 @@
 // for the DOIs neither Crossref nor DataCite holds.
 //
 // http.ts does not follow redirects, so this module does, and only to the
-// agencies' own metadata hosts below. An agency without content negotiation
-// redirects to the publisher's landing page instead; that proves the DOI is
-// registered but gives no metadata to check, so the lookup is "unavailable",
-// never "found" and never "not found".
+// agencies' own metadata hosts below, over https. An agency without content
+// negotiation redirects to the publisher's landing page instead (Airiti and
+// ISTIC send it to plain-http hosts); that proves the DOI is registered but
+// gives no metadata to check. The lookup is then "no_metadata": never "found",
+// never "not found", and not "unavailable" either, since asking again gives
+// the same answer.
 
 import { fetch as httpFetch } from '../http.js';
 import { isGone, recordFromCsl, unavailable, unavailableDetail, type Lookup, type WorkRecord } from './work-record.js';
+
+/** The DOI is registered, but no metadata can be read for it: asking again changes nothing. */
+const noMetadata = (detail: string): Lookup => ({ kind: 'no_metadata', registry: 'doi.org', detail });
 
 const CSL_JSON = 'application/vnd.citationstyles.csl+json';
 
@@ -26,6 +31,7 @@ export const AGENCY_METADATA_HOSTS: ReadonlySet<string> = new Set([
   'api.datacite.org',     // DataCite
   'japanlinkcenter.org',  // JaLC
   'data.medra.org',       // mEDRA
+  'ra.publications.europa.eu', // the EU Publications Office (OP)
 ]);
 
 const MAX_HOPS = 3;
@@ -35,7 +41,7 @@ function doiPath(doi: string): string {
   return doi.split('/').map(encodeURIComponent).join('/');
 }
 
-/** Ask doi.org for `doi`'s metadata: found, not_found (404) or unavailable. */
+/** Ask doi.org for `doi`'s metadata: found, not_found (404), no_metadata or unavailable. */
 export async function lookupDoi(doi: string): Promise<Lookup> {
   let url = `https://doi.org/${doiPath(doi)}`;
   for (let hop = 0; hop <= MAX_HOPS; hop++) {
@@ -50,7 +56,7 @@ export async function lookupDoi(doi: string): Promise<Lookup> {
       // doi.org redirected there is only a gap in that agency's metadata.
       return hop === 0
         ? { kind: 'not_found', registry: 'doi.org', authoritative: true }
-        : unavailable('doi.org', 'the registration agency has no metadata for this DOI');
+        : noMetadata('the DOI is registered, but its registration agency has no metadata for it');
     }
     if (res.status >= 300 && res.status < 400) {
       const next = res.headers['location'];
@@ -61,7 +67,7 @@ export async function lookupDoi(doi: string): Promise<Lookup> {
         return unavailable('doi.org', 'redirect without a usable location');
       }
       if (target.protocol !== 'https:' || !AGENCY_METADATA_HOSTS.has(target.hostname)) {
-        return unavailable('doi.org', 'the DOI is registered, but its agency offers no metadata pensmith can read');
+        return noMetadata('the DOI is registered, but its agency offers no metadata pensmith can read');
       }
       url = target.href;
       continue;

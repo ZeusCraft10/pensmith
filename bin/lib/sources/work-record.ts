@@ -5,9 +5,13 @@
 // adapter turns its own response into a WorkRecord, so the verifier compares a
 // bibliography entry against one shape whatever registry answered.
 //
-// A lookup has three outcomes, and only one of them says a work does not exist:
+// A lookup has four outcomes, and only one of them says a work does not exist:
 //   found        the registry returned the work's metadata;
 //   not_found    the registry answered and has no such work;
+//   no_metadata  the identifier is registered, but where it is registered
+//                offers no metadata pensmith can read (doi.org sends the
+//                request to an agency with no content negotiation): asking
+//                again gives the same answer;
 //   unavailable  no answer: a timeout, a 429 or 5xx after retries, a proxy or
 //                DNS failure, or a response that could not be read.
 // Treating "unavailable" as "not found" is what made rate limits and outages
@@ -73,6 +77,7 @@ export type Lookup =
        */
       authoritative: boolean;
     }
+  | { kind: 'no_metadata'; registry: RegistryName; detail: string }
   | { kind: 'unavailable'; registry: RegistryName; detail: string };
 
 /** The work's whole title: the main title and, when the registry keeps one apart, its subtitle. */

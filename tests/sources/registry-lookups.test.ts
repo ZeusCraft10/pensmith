@@ -84,14 +84,42 @@ test('doi.org: a redirect to the agency metadata host is followed to the CSL-JSO
   assert.equal(r.kind === 'found' && r.record.title, 'A Negotiated Record');
 });
 
-test('doi.org: a redirect to a landing page is not followed, and the DOI is not called unregistered', async () => {
+test('doi.org: a redirect to a landing page is not followed; the DOI is registered but has no metadata to read, which asking again does not change', async () => {
   agent().get('https://doi.org')
     .intercept({ path: '/10.5555/landing', method: 'GET' })
     .reply(302, '', { headers: { location: 'https://publisher.example.com/article/123' } });
   // No interceptor for publisher.example.com: following the redirect would fail differently.
   const r = await doiOrgLookup('10.5555/landing');
-  assert.equal(r.kind, 'unavailable');
-  assert.match(r.kind === 'unavailable' ? r.detail : '', /registered, but its agency offers no metadata/);
+  assert.equal(r.kind, 'no_metadata');
+  assert.match(r.kind === 'no_metadata' ? r.detail : '', /registered, but its agency offers no metadata/);
+});
+
+test('doi.org: an agency that has no metadata for a DOI doi.org sent the request to is no_metadata too', async () => {
+  agent().get('https://doi.org')
+    .intercept({ path: '/10.5555/agency-gap', method: 'GET' })
+    .reply(302, '', { headers: { location: 'https://data.crosscite.org/10.5555%2Fagency-gap' } });
+  agent().get('https://data.crosscite.org')
+    .intercept({ path: '/10.5555%2Fagency-gap', method: 'GET' })
+    .reply(404, 'not found');
+  const r = await doiOrgLookup('10.5555/agency-gap');
+  assert.equal(r.kind, 'no_metadata', JSON.stringify(r));
+});
+
+test('Pass 1: a DOI registered with an agency that gives no metadata is UNRESOLVED, not to retry, even when Crossref did not answer', { timeout: 60_000 }, async () => {
+  agent().get('https://api.crossref.org')
+    .intercept({ path: (p) => p.startsWith('/works/10.5555%2Flanding'), method: 'GET' })
+    .reply(503, 'Service Unavailable').persist();
+  agent().get('https://api.datacite.org')
+    .intercept({ path: (p) => p.startsWith('/dois/10.5555%2Flanding'), method: 'GET' })
+    .reply(404, '{"errors":[{"status":"404"}]}', { headers: JSON_HEADERS });
+  agent().get('https://doi.org')
+    .intercept({ path: '/10.5555/landing', method: 'GET' })
+    .reply(302, '', { headers: { location: 'https://publisher.example.com/article/123' } });
+  const r = await pass1Verdict('@article{roe2020,\n  title = {A Landing Page},\n  author = {Roe, Jane},\n  year = {2020},\n  doi = {10.5555/landing}\n}\n');
+  assert.equal(r.verdict, 'UNRESOLVED', r.reason);
+  // doi.org named the agency that holds it, which is not Crossref.
+  assert.equal(r.retryable, undefined, r.reason);
+  assert.match(r.reason, /no metadata pensmith can read/);
 });
 
 test('doi.org: a 404 from doi.org itself means the DOI was never registered', async () => {

@@ -13,6 +13,10 @@
 //
 // and the answers combine as:
 //   - any registry returns the work      → found (the metadata is then compared);
+//   - the identifier is registered, but its registration agency offers no
+//     metadata pensmith can read → no_metadata (UNRESOLVED: blocking, and
+//     asking again gives the same answer; doi.org names the agency, so a
+//     registry that did not answer could not have held it either);
 //   - every registry says "no such work" → not_found (FABRICATED);
 //   - otherwise, some registry gave no answer (timeout, 429, 5xx) → unavailable
 //     (UNRESOLVED: blocking, and worth retrying).
@@ -48,6 +52,14 @@ export type IdResolution =
       authoritative: boolean;
       /** Set when the identifier itself is malformed, so no registry was asked. */
       invalid?: string;
+    }
+  | {
+      kind: 'no_metadata';
+      /** The registry that says the identifier is registered, and why it gives nothing to compare. */
+      registry: RegistryName;
+      detail: string;
+      /** Registries that did answer, with "no such work". */
+      registries: RegistryName[];
     }
   | {
       kind: 'unavailable';
@@ -132,15 +144,18 @@ export async function resolveId(id: WorkId): Promise<IdResolution> {
   const failures: Array<{ registry: RegistryName; detail: string }> = [];
   const said: RegistryName[] = [];
   let authoritative = true;
+  let registered: { registry: RegistryName; detail: string } | null = null;
   for (const lookup of LOOKUPS[id.kind]) {
     const r = await lookup(id.value);
     if (r.kind === 'found') return { kind: 'found', record: r.record };
     if (r.kind === 'unavailable') failures.push({ registry: r.registry, detail: r.detail });
+    else if (r.kind === 'no_metadata') registered ??= { registry: r.registry, detail: r.detail };
     else {
       said.push(r.registry);
       authoritative &&= r.authoritative;
     }
   }
+  if (registered) return { kind: 'no_metadata', ...registered, registries: said };
   return failures.length > 0
     ? { kind: 'unavailable', failures, registries: said }
     : { kind: 'not_found', registries: said, authoritative };

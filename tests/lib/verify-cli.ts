@@ -12,6 +12,8 @@ import { citedKeys, findCitations } from '../../bin/lib/citation-grammar.js';
 import type { VerificationRecord } from '../../bin/lib/verify/verification-record.js';
 
 export interface VerifiedSection {
+  /** The paper's folder. */
+  root: string;
   status: number | null;
   /** stdout then stderr. */
   out: string;
@@ -35,7 +37,7 @@ export function verifySection(draft: string, bib: string, env: Record<string, st
   writeFileSync(join(sec, 'DRAFT.md'), draft);
   const r = runCli(['verify', '1'], root, env);
   const record = JSON.parse(readFileSync(join(sec, 'VERIFICATION.json'), 'utf8')) as VerificationRecord;
-  return { status: r.status, out: r.stdout + r.stderr, record };
+  return { root, status: r.status, out: r.stdout + r.stderr, record };
 }
 
 /** A section's draft with one sentence citing each of `keys`. */
