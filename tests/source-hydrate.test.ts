@@ -273,8 +273,29 @@ test('a correction, an editor\'s note, a review or a withdrawal notice is not th
 });
 
 test('a supplement or an appendix that reprints a work\'s title and byline is not that work', async () => {
-  for (const heading of ['Online Supplement', 'Data Supplement', 'Online Data Supplement', 'Supplementary Data', 'Supplement', 'Supplementary Materials for', 'Supporting Information']) {
+  for (const heading of [
+    'Online Supplement', 'Data Supplement', 'Online Data Supplement', 'Supplementary Data', 'Supplement', 'Supplementary Materials for', 'Supporting Information',
+    'Supplementary Online Content', 'Supplementary Figures and Tables',
+  ]) {
     assert.doesNotMatch(await workOf([heading, CITED, OWN_BYLINE, NUMPY_DOI]), /NumPy/, heading);
+  }
+});
+
+test('a commentary that reprints a work\'s title and authors under its own is not that work', async () => {
+  for (const heading of ['A commentary on', 'A Commentary on', 'A reply to', 'A response to', 'In reply to', `Commentary: ${CITED}`, `Response: Commentary: ${CITED}`]) {
+    assert.doesNotMatch(await workOf([heading, CITED, OWN_BYLINE, NUMPY_DOI]), /NumPy/, heading);
+  }
+});
+
+// A journal's banner, or a first page's footnote that the supplementary
+// material is online, is not a supplement's heading.
+test('a line above the title that only starts like a supplement\'s heading does not refuse the work', async () => {
+  for (const above of [
+    'Supplement to Computing in Science & Engineering',
+    'Supplementary Information: The online version contains supplementary material available at https://doi.org/10.1109/MCSE.2011.37.',
+    'Electronic supplementary material: The online version of this article (https://doi.org/10.1109/MCSE.2011.37) contains supplementary material.',
+  ]) {
+    assert.match(await workOf([above, CITED, OWN_BYLINE, NUMPY_DOI]), /NumPy/, above);
   }
 });
 

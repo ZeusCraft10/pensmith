@@ -176,7 +176,10 @@ test('pass 3: an online appendix is not the article, so a real quotation of the 
 // A supplement can reprint the article's title and byline under its heading:
 // the heading shows it is not the article, so a real quotation of the article
 // is not refused against it.
-for (const heading of ['Online Supplement', 'Data Supplement', 'Supplementary Data', 'Supplementary Materials for', 'Supporting Information', 'SI Appendix']) {
+for (const heading of [
+  'Online Supplement', 'Data Supplement', 'Supplementary Data', 'Supplementary Materials for', 'Supporting Information', 'SI Appendix',
+  'Supplementary Online Content', 'Supplementary Figures and Tables',
+]) {
   test(`pass 3: a supplement headed "${heading}" that reprints the article's title and byline is not the article`, async () => {
     const draft = 'Aragón and colleagues note that "yields pick up size-dependent market distortions and decreasing returns to scale" [@aragon2022, p. 1].\n';
     const supplement = textPdf([
@@ -192,21 +195,118 @@ for (const heading of ['Online Supplement', 'Data Supplement', 'Supplementary Da
   });
 }
 
-test('pass 3: a line that only starts like a supplement\'s heading does not make an article a supplement', async () => {
-  const draft = 'Aragón and colleagues note that "yields pick up size-dependent market distortions and decreasing returns to scale" [@aragon2022, p. 1].\n';
-  const article = (above: string): Buffer => textPdf([
-    above,
-    'Are small farms really more productive than large farms?',
-    'Fernando M. Aragón, Diego Restuccia, Juan Pablo Rud',
-    'Abstract',
-    'Farm size measures pick up size-dependent market distortions and decreasing returns to scale.',
-  ]);
-  for (const above of ['Supplementary Information The online version contains supplementary material available online.', 'Supplement to Volume 106']) {
-    const results = await pass3(draft, ARAGON_BIB, { '/article.pdf': article(above) });
+// JAMA's supplement cites the article under its heading, and NEJM's prints
+// "Supplement to:" before the citation.
+const ARAGON_CITE = 'Aragón FM, Restuccia D, Rud JP. Are small farms really more productive than large farms? Food Policy. 2022;106:102168.';
+for (const head of [['Supplementary Online Content', ARAGON_CITE], ['Supplementary Appendix', `Supplement to: ${ARAGON_CITE}`], [`Supplement to: ${ARAGON_CITE}`]]) {
+  test(`pass 3: a supplement that cites the article under "${head[0]!.slice(0, 30)}" is not the article`, async () => {
+    const draft = 'Aragón and colleagues note that "yields pick up size-dependent market distortions and decreasing returns to scale" [@aragon2022, p. 1].\n';
+    const supplement = textPdf([...head, 'eTable 1. Sample coverage', 'eFigure 1. Households per county']);
+    const results = await pass3(draft, ARAGON_BIB, { '/supp.pdf': supplement });
+    // A real quotation of the article is not refused against its supplement.
+    assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE'], show(results));
+    assert.match(results[0]!.reason, /supp\.pdf: not the cited work: .*a supplement's or an appendix's heading/);
+  });
+}
+
+// Each case is a test of its own: the mock registries answer a path with its
+// first reply for the whole of a test.
+for (const above of [
+  'Supplementary Information The online version contains supplementary material available online.',
+  'Supplement to Volume 106',
+  // A journal's banner, and Springer Nature's footnotes with a colon.
+  'Supplement to Food Policy',
+  'Supplementary Information: The online version contains supplementary material available at',
+  'Electronic supplementary material: The online version of this article contains supplementary material, which is available to authorized users.',
+]) {
+  test(`pass 3: "${above.slice(0, 40)}", which only starts like a supplement's heading, does not make an article a supplement`, async () => {
+    const draft = 'Aragón and colleagues note that "yields pick up size-dependent market distortions and decreasing returns to scale" [@aragon2022, p. 1].\n';
+    const article = textPdf([
+      above,
+      'Are small farms really more productive than large farms?',
+      'Fernando M. Aragón, Diego Restuccia, Juan Pablo Rud',
+      'Abstract',
+      'Farm size measures pick up size-dependent market distortions and decreasing returns to scale.',
+    ]);
+    const results = await pass3(draft, ARAGON_BIB, { '/article.pdf': article });
     // Checked against the article, so the made-up wording is refused.
-    assert.deepEqual(results.map((r) => r.verdict), ['NOT_FOUND'], `${above}\n${show(results)}`);
-    assert.doesNotMatch(results[0]!.reason, /heading/, above);
+    assert.deepEqual(results.map((r) => r.verdict), ['NOT_FOUND'], show(results));
+    assert.doesNotMatch(results[0]!.reason, /heading/);
+  });
+}
+
+// A commentary or a reply prints the work it is about under its own title and
+// byline: that work's title, then its authors as a reference names them.
+// Frontiers' General Commentary also prints the work's title in its own
+// ("Commentary: <title>").
+const doeBib = (title: string): string =>
+  `@article{doe2014,\n  title = {${title}},\n  author = {Doe, Jane and Roe, Kim},\n  journal = {Journal of Fixtures},\n` +
+  '  volume = {5},\n  pages = {123},\n  year = {2014},\n  doi = {10.0000/pensmith-commentary-target}\n}\n';
+const COMMENTARY_SAYS = 'This commentary argues that the authors overstate what rhythm does for attention in speech.';
+const COMMENTARY_DRAFT = 'Doe and Roe concede that "the authors overstate what rhythm does for attention in speech" [@doe2014, p. 2].\n';
+const commentaries = (title: string): Record<string, string[]> => ({
+  'an opinion piece "A commentary on" the work': [
+    'OPINION', 'Why rhythm is not attention', 'John Smith', 'University of Somewhere', 'A commentary on', title,
+    'by Doe, J., and Roe, K. (2014). Journal of Fixtures 5:123.', COMMENTARY_SAYS,
+  ],
+  'a reply': ['Why rhythm is not attention', 'John Smith', 'A reply to', title, 'by Doe, J., and Roe, K.', COMMENTARY_SAYS],
+  'a General Commentary': [
+    'GENERAL COMMENTARY', `Commentary: ${title}`, 'John Smith*', 'Department of Psychology, University of Somewhere, Somewhere, UK',
+    '*Correspondence: John Smith', 'Edited by: Jane Editor, University of Elsewhere, UK', 'A commentary on', title,
+    'by Doe, J., and Roe, K. (2014). Journal of Fixtures 5:123.', COMMENTARY_SAYS,
+  ],
+});
+
+for (const title of ['Time cells in the hippocampus', 'Attention is not unitary', 'Rhythmic entrainment and the temporal structure of attention in speech']) {
+  for (const [kind, lines] of Object.entries(commentaries(title))) {
+    test(`pass 3: ${kind} that reprints "${title}" and its authors is not that work, so its own sentence is not verified as the work's`, async () => {
+      const results = await pass3(COMMENTARY_DRAFT, doeBib(title), { '/c.pdf': textPdf(lines) });
+      assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE'], show(results));
+      assert.match(results[0]!.reason, /c\.pdf: not the cited work: .*a notice's heading/);
+    });
   }
+}
+
+test('pass 3: a commentary listed after the work\'s own doubtful copy is not read in its place', async () => {
+  const title = 'Time cells in the hippocampus';
+  // pdf.js ran the label into the title, so the work's own copy is only suspected of being it.
+  const own = textPdf([
+    'ORIGINAL RESEARCH ARTICLE Time cells in the hippocampus',
+    'Jane Doe1* and Kim Roe2',
+    'Abstract',
+    'Hippocampal neurons fire at successive moments of a delay between two events.',
+  ]);
+  const draft = 'Doe and Roe report that "hippocampal neurons fire at successive moments of a delay" [@doe2014, p. 1].\n';
+  const results = await pass3(draft, doeBib(title), { '/own.pdf': own, '/c.pdf': textPdf(commentaries(title)['a General Commentary']!) });
+  // Found in the work's own copy, which is not confirmed, rather than refused against the commentary.
+  assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE'], show(results));
+  assert.match(results[0]!.reason, /^quote found word for word, but in the .*\/own\.pdf, which pensmith could not confirm/);
+});
+
+test('pass 3: a PDF that prints the work\'s title within a longer line above it is not confirmed as the work', async () => {
+  const title = 'Time cells in the hippocampus';
+  const retrospective = textPdf([
+    'Retrospective', `Revisiting “${title}”`, 'John Smith', 'University of Somewhere', title, 'Jane Doe and Kim Roe', COMMENTARY_SAYS,
+  ]);
+  const results = await pass3(COMMENTARY_DRAFT, doeBib(title), { '/r.pdf': retrospective });
+  assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE'], show(results));
+  assert.match(results[0]!.reason, /^quote found word for word, but in the .*\/r\.pdf, which pensmith could not confirm is the cited work \(/);
+});
+
+test('pass 3: a commentary\'s own PDF is the commentary, though it reprints the title of the work it is about', async () => {
+  const bib = '@article{smith2015,\n  title = {Commentary: Time cells in the hippocampus},\n  author = {Smith, John},\n  journal = {Journal of Fixtures},\n' +
+    '  year = {2015},\n  doi = {10.0000/pensmith-commentary}\n}\n';
+  const draft = [
+    '# Results',
+    '',
+    'Smith argues that "the authors overstate what rhythm does for attention in speech" [@smith2015, p. 1].',
+    '',
+    'He adds that "time cells are found in every region of the cortex" [@smith2015, p. 1].',
+    '',
+  ].join('\n');
+  const results = await pass3(draft, bib, { '/c.pdf': textPdf(commentaries('Time cells in the hippocampus')['a General Commentary']!) });
+  assert.deepEqual(results.map((r) => r.verdict), ['OK', 'NOT_FOUND'], show(results));
+  for (const r of results) assert.doesNotMatch(r.reason, /could not confirm/);
 });
 
 test('pass 3: when the first link is another work\'s PDF, the cited work\'s own copy is read', async () => {

@@ -17,7 +17,8 @@
 // neighbours, or a supplement. Matching a quotation against it would verify
 // another work's words as the cited work's, or refuse a real quotation. So
 // each PDF's opening is read for the work (pdfIdentity). One that does not
-// print its title, or prints it under a supplement's or a notice's heading, is
+// print its title, or prints it under or within a supplement's or a notice's
+// heading (a commentary's "A commentary on" or "Commentary: <title>"), is
 // passed over. One that prints its title with an author next to it is the
 // work. One in between is kept in case no copy is confirmed: refusing it
 // would let a made-up quotation of the work pass as unverifiable, so it is

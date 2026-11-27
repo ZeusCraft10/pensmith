@@ -274,26 +274,44 @@ const REFERENCE_TAIL = /\b\d+\s*\(\s*\d+(?:\s*[-–]\s*\d+)?\s*\)|\bpp?\.\s*\d|\
 
 // The opening of a notice about another work: a correction, a comment, a
 // reply, a retraction notice, a review or an obituary prints that work's
-// title, authors and DOI. A retracted work's own stamp ("RETRACTED ARTICLE")
-// is not one: the retraction check flags the work itself.
+// title, authors and DOI. A commentary may open "A commentary on", or put the
+// work's title in its own ("Commentary: <title>", "Response: Commentary:
+// <title>"). A label alone ("COMMENTARY", "OPINION") is not one: a
+// commentary's own PDF prints it above its title. A retracted work's own
+// stamp ("RETRACTED ARTICLE") is not one either: the retraction check flags
+// the work itself.
 // "Review of" is a notice only as a label of its own, or before a quoted
 // title: "Review of Economic Studies" is a journal's running head.
-const NOTICE =
-  /^\W*(?:errat(?:um|a)|corrigend(?:um|a)|correction|(?:author|publisher)(?:['’]s)? correction|addendum|comments? on|commentary on|reply to|response to|retraction|withdrawal(?: notice)?|expression of concern|editor(?:['’]s|s['’])? note|book reviews?|review of(?=\W*$|\s*[:"“‘'«])|news (?:&|and) views|in memoriam)\b/i;
+const NOTICE = new RegExp(
+  '^\\W*(?:(?:' +
+    [
+      'errat(?:um|a)', 'corrigend(?:um|a)', 'correction', "(?:author|publisher)(?:['’]s)? correction", 'addendum',
+      '(?:an?\\s+)?(?:general\\s+)?(?:comments?|commentary)\\s+on', '(?:an?\\s+|in\\s+)?(?:reply|response)\\s+to',
+      'retraction', 'withdrawal(?: notice)?', 'expression of concern', "editor(?:['’]s|s['’])? note", 'book reviews?',
+      'review of(?=\\W*$|\\s*[:"“‘\'«])', 'news (?:&|and) views', 'in memoriam',
+    ].join('|') +
+    ')\\b|(?:comment|commentary|reply|response)\\s*:)',
+  'i',
+);
 
 // The heading of a supplement or an appendix, which can reprint the work's
-// title and byline below it: "Online Supplement", "Data Supplement",
-// "Supplementary Data", "Supplementary Materials for", "Supporting
-// Information", "SI Appendix", "ONLINE APPENDIX - Not for publication". The
-// heading is the whole line, or goes on with "for", "to", a colon or a dash:
-// "Supplementary information is available online" is a first page's
-// footnote, and "Supplement to Volume 12" a journal issue's.
+// title and byline below it, or cite it: "Online Supplement", "Data
+// Supplement", "Supplementary Data", "Supplementary Online Content",
+// "Supplementary Figures and Tables", "Supplementary Materials for",
+// "Supplement to: <citation>", "Supporting Information", "SI Appendix",
+// "ONLINE APPENDIX - Not for publication". The heading is the whole line, or
+// goes on with "for", "to:", a colon, a full stop or a dash. Not one:
+//   - "Supplementary information is available online", a first page's
+//     footnote, nor the same footnote after a colon or a full stop
+//     ("Supplementary Information: The online version contains ...");
+//   - "Supplement to Food Policy" or "Supplement to Volume 12", a journal's
+//     banner.
 const SUPPLEMENT_HEADING = new RegExp(
   '^\\W*(?:(?:online|electronic|web|si|data)\\s+)*' +
     '(?:supplement(?:ary|al)?|appendix|appendices|supporting\\s+(?:information|materials?|data|text))' +
-    '(?:\\s+(?:online|data|materials?|information|appendix|text|figures?|tables?|methods|files?))*' +
+    '(?:\\s+(?:(?:and|&)\\s+)?(?:online|content|data|materials?|information|appendix|text|figures?|tables?|methods|files?))*' +
     '(?:\\s+(?:s?\\d+|[a-z]))?' +
-    '\\s*(?:$|[:.(–—-]|(?:for|to)\\b(?!\\s+(?:vol(?:ume)?|issue|no)\\b))',
+    '\\s*(?:$|(?:[:.(–—-]|for\\b|to\\s*:)(?!.*\\b(?:online version|(?:is|are) available|available (?:at|from|online|to))\\b))',
   'i',
 );
 
@@ -525,10 +543,12 @@ function whyNot(shown: string, r: Hydration, titlePrinted: boolean): string {
  * neighbours.
  *   - `confirmed`: the opening prints the work's title as a title of its own,
  *     in its title block, with one of its authors named next to it and no
- *     other work above it.
+ *     other work above it: no other work's byline or running text, and no
+ *     line that prints the title within longer text.
  *   - `refuted`: it does not print the title at all, which fails to show
- *     that it is the work, or prints it under a notice's or a supplement's
- *     heading, which shows that it is not (`why` says which).
+ *     that it is the work, or prints it under or within a notice's or a
+ *     supplement's heading ("A commentary on", "Commentary: <title>"), which
+ *     shows that it is not (`why` says which).
  *   - `uncertain`: it prints the title, but not so (`why`).
  * `add <pdf>` has a stricter rule of its own (titleHeadsPdf): a wrong answer
  * there stores a wrong record, where here an uncertain PDF is still read, and
@@ -629,18 +649,26 @@ export function pdfIdentity(text: string, work: { title: string } & NamedWork): 
   };
   const hasAuthors = familyKeys(work).some((k) => k.length >= 2);
   let doubt: string | undefined;
-  let heading: string | undefined;
+  let heading: { line: string; within: boolean } | undefined;
+  // The first title-block line that prints the title within longer text. A
+  // work about the cited one can do that above the title and byline it
+  // reprints ("Revisiting “<title>”"), so no title below it is confirmed.
+  let within: number | undefined;
   for (let p = title ? all.indexOf(title) : -1; p >= 0; p = all.indexOf(title, p + 1)) {
     const first = lineAt(p);
     const last = lineAt(p + title.length - 1);
     const above = opening.slice(0, first);
+    const whole = p === starts[first] && p + title.length === starts[last]! + folded[last]!.length;
+    // A notice's or a supplement's heading above the title, or one that the
+    // title is printed within ("Commentary: <title>", "Supplement to: <citation>").
     const marked = above.slice(0, blockEnd).find(notTheWorkHeading);
-    if (marked !== undefined) {
-      heading ??= marked;
+    const holds = p > starts[first]! && first < blockEnd && notTheWorkHeading(opening[first]!);
+    if (marked !== undefined || holds) {
+      heading ??= marked !== undefined ? { line: marked, within: false } : { line: opening[first]!, within: true };
       continue;
     }
-    const whole = p === starts[first] && p + title.length === starts[last]! + folded[last]!.length;
-    const other = above.find((l) => othersByline(work, l) || runningText(l));
+    const other = (within !== undefined && within < first ? opening[within] : undefined) ?? above.find((l) => othersByline(work, l) || runningText(l));
+    if (!whole && first < blockEnd && titleLike(opening[first]!)) within ??= first;
     const why = !whole ? 'it prints the title only within a longer line'
       : first >= blockEnd ? 'it prints the title only below its opening lines'
       : other !== undefined ? `"${other}" above the title may be another work's`
@@ -651,8 +679,9 @@ export function pdfIdentity(text: string, work: { title: string } & NamedWork): 
   }
   if (doubt !== undefined) return { kind: 'uncertain', why: doubt };
   if (heading !== undefined) {
-    const what = NOTICE.test(heading) ? 'a notice\'s heading' : 'a supplement\'s or an appendix\'s heading';
-    return { kind: 'refuted', why: `not the cited work: "${heading}" above its title is ${what}` };
+    const what = NOTICE.test(heading.line) ? 'a notice\'s heading' : 'a supplement\'s or an appendix\'s heading';
+    const why = heading.within ? `it prints its title within "${heading.line}", ${what}` : `"${heading.line}" above its title is ${what}`;
+    return { kind: 'refuted', why: `not the cited work: ${why}` };
   }
   return { kind: 'refuted', why: `could not be confirmed as the cited work: its opening does not print its title, "${work.title}"` };
 }
