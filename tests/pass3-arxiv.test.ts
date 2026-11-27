@@ -54,13 +54,14 @@ test('a quotation of a work known only by its arXiv ID that its arXiv PDF does n
   assert.equal(r?.verdict, 'NOT_FOUND', r?.reason);
 });
 
-// An arXiv ID that names another paper reads that paper's PDF: its words
-// are not the cited work's, so they are checked against nothing.
+// An arXiv ID that names another paper reads that paper's PDF, which does
+// not print the cited work's title: its words are not taken for the cited
+// work's, so they are checked against nothing.
 test('a quotation of a work whose arXiv ID names another paper is not checked against that paper\'s PDF', async () => {
   const wrongId = NOTE_BIB.replace('title = {A note on hardness of promise hypergraph colouring}', 'title = {Promise Colourings of Imaginary Hypergraphs}');
   const [r] = await quoteVerdicts(quoting('wrochna2022', NOTE_SAYS), wrongId);
   assert.equal(r?.verdict, 'PDF_UNAVAILABLE', r?.reason);
-  assert.match(r!.reason, /the arXiv PDF of 2205\.14719 is not the cited work: https:\/\/arxiv\.org\/pdf\/2205\.14719: not the cited work/);
+  assert.match(r!.reason, /the arXiv PDF of 2205\.14719 was not taken for the cited work: https:\/\/arxiv\.org\/pdf\/2205\.14719: could not be confirmed as the cited work: its opening does not print its title/);
 });
 
 test('a work with a DOI, printed with only its arXiv ID, is checked against its arXiv PDF', async () => {

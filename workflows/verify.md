@@ -96,16 +96,19 @@ The implementation lives in `bin/cli/verify.ts` (created by Plan 07).
      and a damaged PDF that pdf.js cannot read is skipped; either way the next link is tried.
    - **(c)** Extract text: `extractPdfText(bytes)` (the `bin/lib/pdf-text.ts` chokepoint).
      If `text.replace(/\s/g, '').length < 50` → `verdict = 'TEXT_UNAVAILABLE'` (a scanned PDF).
-     The text is the cited work's only when its opening prints the entry's whole title with its
-     byline and no other work's title above it (`pdfHeadedBy`, the rule `add <pdf>` uses): another
-     work's PDF, a page shared with other letters or a supplement is passed over as "not the cited
-     work" and the next link is tried.
+     The PDF's opening is read for the cited work (`pdfIdentity`): it is the work when it prints the
+     entry's title (as letters, run-together words aside) as a title of its own, with one of its
+     authors named next to it and no other work's text or byline above it. A PDF that does not print
+     the title, or prints it under a supplement's or a notice's heading, is passed over and the next
+     link is tried. One that prints the title but not clearly as its own is kept, and read only when
+     no link is confirmed.
    - **(d)** Else match: `matchQuote(quote, prepareSource(text))`. Every quoted word must appear in
      order; an ellipsis, a bracketed insertion, a left-out reference marker and PDF extraction
      noise are allowed, a changed word never is: no spacing difference that could make another
      word, and a bracket at the quote's edge or by an ellipsis holds a negation only where the
      source words beside the quoted ones do. A marker the quotation keeps must stand at the
-     same place in the source. Found → `'OK'`; else `'NOT_FOUND'`.
+     same place in the source. Found → `'OK'`; else `'NOT_FOUND'`. In a PDF that could not be
+     confirmed as the work, found → `'PDF_UNAVAILABLE'` (not verified), not found → `'NOT_FOUND'`.
 
    **Per-source Pass-3 status** (DETERMINISTIC, OpenCode HIGH #2 / Codex HIGH consensus #2 — 4-way discrimination):
    - If any quote has `verdict = 'NOT_FOUND'` → section Pass-3 FAILS for this source.

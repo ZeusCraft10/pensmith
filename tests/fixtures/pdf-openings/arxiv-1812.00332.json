@@ -1,0 +1,36 @@
+{
+ "work": {
+  "title": "ProxylessNAS: Direct Neural Architecture Search on Target Task and Hardware",
+  "families": [
+   "Cai",
+   "Zhu",
+   "Han"
+  ],
+  "arxiv": "1812.00332"
+ },
+ "source": "https://arxiv.org/pdf/1812.00332",
+ "cites": "H. Cai, L. Zhu and S. Han, ICLR 2019, arXiv:1812.00332",
+ "licence": "CC BY 4.0",
+ "lines": [
+  "",
+  "",
+  "Published as a conference paper at ICLR 2019",
+  "PROXYLESSNAS:  DIRECTNEURALARCHITECTURE",
+  "SEARCH ONTARGETTASK ANDHARDWARE",
+  "Han Cai, Ligeng Zhu, Song Han",
+  "Massachusetts Institute of Technology",
+  "ABSTRACT",
+  "Neural architecture search (NAS) has a great impact by automatically designing",
+  "effective neural network architectures.   However,  the prohibitive computational",
+  "demand of conventional NAS algorithms (e.g.10",
+  "4",
+  "GPU hours) makes it difficult",
+  "todirectlysearch the architectures on large-scale tasks (e.g. ImageNet). Differen-",
+  "tiable NAS can reduce the cost of GPU hours via a continuous representation of",
+  "network architecture but suffers from the high GPU memory consumption issue",
+  "(grow linearly w.r.t.  candidate set size).  As a result, they need to utilizeproxy",
+  "tasks, such as training on a smaller dataset, or learning with only a few blocks,",
+  "or training just for a few epochs.  These architectures optimized on proxy tasks"
+ ],
+ "left_out": "line(s) [7] of the extracted text, which print an email address"
+}

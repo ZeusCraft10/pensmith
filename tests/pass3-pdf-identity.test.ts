@@ -10,19 +10,29 @@
 // online appendix. Pass 3 matched quotations against whatever PDF came back,
 // so Calo's sentence cited to Pesapane verified OK and was exported, a
 // neighbouring letter's sentence verified as Jeffreys's, and a real quotation
-// from the article was refused as NOT_FOUND against the appendix. A PDF whose
-// opening does not print the cited work's title with its byline is not that
-// work: no quotation is checked against it, and with no other copy the
-// quotation is unverifiable (PDF_UNAVAILABLE), never OK and never NOT_FOUND.
+// from the article was refused as NOT_FOUND against the appendix.
 //
-// The PDFs are built from the title blocks of those real PDFs and the
-// sentences quoted from them (the PDFs themselves are not freely licensed).
-// The registries answer on the live request path from an undici MockAgent;
-// the last test runs the real `pensmith verify` on recorded answers.
+// A PDF whose opening does not print the cited work's title at all, or prints
+// it under a notice's or a supplement's heading, is not taken for the work: no
+// quotation is checked against it, and with no other copy the quotation is
+// unverifiable (PDF_UNAVAILABLE). One that prints the title with an author
+// named next to it, and no other work above it, is the work. Anything between
+// is still read, since refusing it would let a made-up quotation pass as
+// unverifiable: a quotation found there is unverifiable, not OK, and one not
+// found is NOT_FOUND.
+//
+// The PDFs for Calo, Nature and the appendix are built from the title blocks
+// of those real PDFs and the sentences quoted from them (the PDFs themselves
+// are not freely licensed). The real first pages in fixtures/pdf-openings are
+// pdf.js's text of freely licensed PDFs. The registries answer on the live
+// request path from an undici MockAgent; the last test runs the real
+// `pensmith verify` on recorded answers.
 
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import dnsPromises from 'node:dns/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { runPass3, type Pass3Result } from '../bin/lib/verify/pass3.js';
 import { parseBibForPass1 } from '../bin/lib/verify/pass1.js';
@@ -89,10 +99,16 @@ const APPENDIX_PDF = textPdf([
   'Notes: Figure depicts the number of observations per county.',
 ]);
 
-/** Run Pass 3 on `draft` against `bib`, OpenAlex listing `links` (path to PDF) for every DOI, in order. */
-async function pass3(draft: string, bib: string, links: Record<string, Buffer>): Promise<Pass3Result[]> {
+/**
+ * Run Pass 3 on `draft` against `bib`, OpenAlex listing `links` (path to PDF)
+ * for every DOI, in order, and arXiv serving `arxiv` (arXiv ID to PDF).
+ */
+async function pass3(draft: string, bib: string, links: Record<string, Buffer>, arxiv: Record<string, Buffer> = {}): Promise<Pass3Result[]> {
   _resetWarnedForTest();
   const agent = mockAgent();
+  for (const [id, body] of Object.entries(arxiv)) {
+    agent.get('https://arxiv.org').intercept({ path: `/pdf/${id}`, method: 'GET' }).reply(200, body, { headers: { 'content-type': 'application/pdf' } }).persist();
+  }
   const urls = Object.keys(links).map((p) => `${OA}${p}`);
   agent.get('https://api.openalex.org').intercept({ path: (p) => p.startsWith('/works/doi:'), method: 'GET' }).reply(200,
     JSON.stringify({
@@ -105,7 +121,16 @@ async function pass3(draft: string, bib: string, links: Record<string, Buffer>):
     agent.get(OA).intercept({ path, method: 'GET' }).reply(200, body, { headers: { 'content-type': 'application/pdf' } }).persist();
   }
   const parsed = await parseBibForPass1(bib);
-  return runPass3(draft, parsed.entries, parsed.fields);
+  // arxiv.org is a host name, so the SSRF guard resolves it: a public address
+  // answers in place of real DNS.
+  const lookup = mock.method(dnsPromises, 'lookup', async () => [{ address: '93.184.215.14', family: 4 }]);
+  syncBuiltinESMExports();
+  try {
+    return await runPass3(draft, parsed.entries, parsed.fields);
+  } finally {
+    lookup.mock.restore();
+    syncBuiltinESMExports();
+  }
 }
 
 const show = (r: Pass3Result[]): string => r.map((x) => `${x.verdict}: ${x.reason}`).join('\n');
@@ -114,22 +139,74 @@ test('pass 3: another work\'s PDF listed for the DOI is not the cited work, so a
   const draft = 'As Pesapane and colleagues put it, "ethics as a construct is notoriously malleable and contested" [@pesapane2020, p. 536].\n';
   const results = await pass3(draft, PESAPANE_BIB, { '/51-2_Calo.pdf': CALO_PDF });
   assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE'], show(results));
-  assert.match(results[0]!.reason, /51-2_Calo\.pdf: not the cited work/);
+  // The essay does not print the chapter's title: nothing shows it is the chapter, though nothing proves it is not.
+  assert.match(results[0]!.reason, /51-2_Calo\.pdf: could not be confirmed as the cited work: its opening does not print its title/);
   assert.match(results[0]!.reason, /Regulatory issues for artificial intelligence in radiology/);
 });
 
-test('pass 3: a page a letter shares with its neighbours is not the letter, so a neighbour\'s sentence is not verified as it', async () => {
-  const draft = 'Jeffreys insisted that "anthropology is fundamentally a branch of biology, not of literature or philosophy" [@jeffreys1921, p. 370].\n';
+test('pass 3: a page a letter shares with its neighbours is not confirmed as the letter, so a neighbour\'s sentence is not verified as it', async () => {
+  const draft = [
+    '# Background',
+    '',
+    'Jeffreys insisted that "anthropology is fundamentally a branch of biology, not of literature or philosophy" [@jeffreys1921, p. 370].',
+    '',
+    'He wrote that "he did not definitely assert that the earth was becoming hotter" [@jeffreys1921, p. 370].',
+    '',
+    'He also wrote that "the earth is certainly becoming hotter every year" [@jeffreys1921, p. 370].',
+    '',
+  ].join('\n');
   const results = await pass3(draft, JEFFREYS_BIB, { '/108370e0.pdf': NATURE_PAGE_PDF });
-  assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE'], show(results));
-  assert.match(results[0]!.reason, /not the cited work/);
+  // The page prints the letter's title, so it may be the letter, but another
+  // letter's text and signature stand above it: a sentence found there is
+  // not verified, and one found nowhere on it is still refused.
+  assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE', 'PDF_UNAVAILABLE', 'NOT_FOUND'], show(results));
+  for (const r of results) assert.match(r.reason, /108370e0\.pdf, which pensmith could not confirm is the cited work \(/);
+  assert.match(results[0]!.reason, /^quote found word for word, but in /);
+  assert.match(results[2]!.reason, /^quote not found word for word/);
+  assert.match(results[2]!.reason, /paraphrase/);
 });
 
 test('pass 3: an online appendix is not the article, so a real quotation of the article is not refused as NOT_FOUND', async () => {
   const draft = 'Aragón and colleagues note that "yields pick up size-dependent market distortions and decreasing returns to scale" [@aragon2022, p. 1].\n';
   const results = await pass3(draft, ARAGON_BIB, { '/supp-data-foraragon_farmsize.pdf': APPENDIX_PDF });
   assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE'], show(results));
-  assert.match(results[0]!.reason, /not the cited work/);
+  assert.match(results[0]!.reason, /could not be confirmed as the cited work/);
+});
+
+// A supplement can reprint the article's title and byline under its heading:
+// the heading shows it is not the article, so a real quotation of the article
+// is not refused against it.
+for (const heading of ['Online Supplement', 'Data Supplement', 'Supplementary Data', 'Supplementary Materials for', 'Supporting Information', 'SI Appendix']) {
+  test(`pass 3: a supplement headed "${heading}" that reprints the article's title and byline is not the article`, async () => {
+    const draft = 'Aragón and colleagues note that "yields pick up size-dependent market distortions and decreasing returns to scale" [@aragon2022, p. 1].\n';
+    const supplement = textPdf([
+      heading,
+      'Are small farms really more productive than large farms?',
+      'Fernando M. Aragón, Diego Restuccia, Juan Pablo Rud',
+      'Table S1: Sample coverage',
+      'Notes: counts of households per county.',
+    ]);
+    const results = await pass3(draft, ARAGON_BIB, { '/supp.pdf': supplement });
+    assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE'], show(results));
+    assert.match(results[0]!.reason, new RegExp(`supp\\.pdf: not the cited work: "${heading}" above its title is a supplement's or an appendix's heading`));
+  });
+}
+
+test('pass 3: a line that only starts like a supplement\'s heading does not make an article a supplement', async () => {
+  const draft = 'Aragón and colleagues note that "yields pick up size-dependent market distortions and decreasing returns to scale" [@aragon2022, p. 1].\n';
+  const article = (above: string): Buffer => textPdf([
+    above,
+    'Are small farms really more productive than large farms?',
+    'Fernando M. Aragón, Diego Restuccia, Juan Pablo Rud',
+    'Abstract',
+    'Farm size measures pick up size-dependent market distortions and decreasing returns to scale.',
+  ]);
+  for (const above of ['Supplementary Information The online version contains supplementary material available online.', 'Supplement to Volume 106']) {
+    const results = await pass3(draft, ARAGON_BIB, { '/article.pdf': article(above) });
+    // Checked against the article, so the made-up wording is refused.
+    assert.deepEqual(results.map((r) => r.verdict), ['NOT_FOUND'], `${above}\n${show(results)}`);
+    assert.doesNotMatch(results[0]!.reason, /heading/, above);
+  }
 });
 
 test('pass 3: when the first link is another work\'s PDF, the cited work\'s own copy is read', async () => {
@@ -146,6 +223,86 @@ test('pass 3: when the first link is another work\'s PDF, the cited work\'s own 
   assert.match(results[0]!.reason, /pesapane\.pdf$/);
   assert.match(results[1]!.reason, /pesapane\.pdf$/, 'checked against the chapter, not the essay that holds the sentence');
 });
+
+test('pass 3: a PDF only suspected of being the work is passed over for one that is confirmed', async () => {
+  const draft = 'Jeffreys wrote that "he did not definitely assert that the earth was becoming hotter" [@jeffreys1921, p. 370].\n';
+  const own = textPdf([
+    'The Age of the Earth',
+    'Harold Jeffreys',
+    'WITH regard to Lord Rayleigh s letter, I think my use of the word suggestion, instead of statement,',
+    'sufficiently indicated that I appreciated the fact that he did not definitely assert that the earth was',
+    'becoming hotter.',
+  ]);
+  const results = await pass3(draft, JEFFREYS_BIB, { '/108370e0.pdf': NATURE_PAGE_PDF, '/jeffreys.pdf': own });
+  assert.deepEqual(results.map((r) => r.verdict), ['OK'], show(results));
+  assert.match(results[0]!.reason, /jeffreys\.pdf$/);
+});
+
+// Real first pages, as pdf.js reads them (fixtures/pdf-openings): a journal's
+// citation line above the title, a title over five lines, a label, a title
+// and byline whose words pdf.js runs together, an ICLR header. Each is its
+// own work's PDF, so a sentence of it is OK and a made-up one is NOT_FOUND.
+interface Opening {
+  work: { title: string; families: string[]; doi?: string; arxiv?: string };
+  lines: string[];
+}
+const opening = (name: string): Opening =>
+  JSON.parse(readFileSync(fileURLToPath(new URL(`./fixtures/pdf-openings/${name}.json`, import.meta.url)), 'utf8')) as Opening;
+
+const REAL_FIRST_PAGES: Array<{ name: string; says?: string; madeUp: string }> = [
+  {
+    name: 'acp-19-3515-2019',
+    says: 'The Copernicus Atmosphere Monitoring Service (CAMS) reanalysis is the latest global reanalysis dataset of atmospheric composition',
+    madeUp: 'the CAMS reanalysis is entirely free of biases in every region of the globe',
+  },
+  {
+    name: 'se-10-1685-2019',
+    says: 'The presence of potential quick clays is confirmed using geotechnical investigations',
+    madeUp: 'the presence of quick clays cannot be confirmed by any geotechnical investigation',
+  },
+  {
+    name: 'fphys-2022-982537',
+    says: 'the imbalance of heartbeat classes is universal in most of the available ECG databases',
+    madeUp: 'heartbeat classes are perfectly balanced in every available ECG database',
+  },
+  // pdf.js runs nearly every word of this PDF together, more than the matcher
+  // takes for a sentence of it, so only a made-up quotation is checked.
+  { name: 'pone-0264556', madeUp: 'the gut mycobiome of patients with multiple sclerosis is the same as that of healthy controls' },
+  {
+    name: 's41598-021-84393-5',
+    says: 'Nonmotor symptoms in patients with multiple system atrophy (MSA) have received an increasing amount of attention in recent years',
+    madeUp: 'cognitive function is never affected in patients with multiple system atrophy',
+  },
+  {
+    name: 'arxiv-1812.00332',
+    says: 'Neural architecture search (NAS) has a great impact by automatically designing effective neural network architectures',
+    madeUp: 'neural architecture search needs no GPU hours at all on large-scale tasks',
+  },
+];
+
+for (const { name, says, madeUp } of REAL_FIRST_PAGES) {
+  test(`pass 3: the real first page of ${name} is its work's PDF, so a made-up quotation of it is NOT_FOUND`, async () => {
+    const { work, lines } = opening(name);
+    const authors = work.families.map((f, i) => `{${f}}, ${String.fromCharCode(65 + (i % 26))}.`).join(' and ');
+    const id = work.doi ? `  doi = {${work.doi}}` : `  eprint = {${work.arxiv}},\n  archiveprefix = {arXiv}`;
+    const bib = `@article{w,\n  title = {${work.title}},\n  author = {${authors}},\n  year = {2020},\n${id}\n}\n`;
+    const draft = [
+      '# Results',
+      '',
+      ...(says ? [`They write that "${says}" [@w, p. 1].`, ''] : []),
+      `They also write that "${madeUp}" [@w, p. 1].`,
+      '',
+    ].join('\n');
+    // An affiliation mark the test PDF's font cannot print.
+    const pdf = textPdf(lines.map((l) => l.replace(/☯/g, '*')));
+    const results = work.doi ? await pass3(draft, bib, { [`/${name}.pdf`]: pdf }) : await pass3(draft, bib, {}, { [work.arxiv!]: pdf });
+    assert.deepEqual(results.map((r) => r.verdict), [...(says ? ['OK'] : []), 'NOT_FOUND'], show(results));
+    for (const r of results) {
+      assert.doesNotMatch(r.reason, /could not confirm/, 'checked as the work\'s own PDF');
+      assert.match(r.reason, work.doi ? new RegExp(`${name.replace(/\./g, '\\.')}\\.pdf$`) : /arxiv\.org\/pdf\/1812\.00332$/);
+    }
+  });
+}
 
 test('pass 3: an entry with no title cannot have its PDF confirmed, so its quotation is not checked against one', async () => {
   const bib = '@article{notitle2020,\n  author = {Leuchtner, Sophie},\n  year = {2022},\n  doi = {10.1556/012.2022.01524}\n}\n';
@@ -167,6 +324,6 @@ test('pensmith verify does not verify a quotation against another work\'s PDF a 
   const v = verifySection(draft, bib);
   assert.deepEqual(v.record.citations.map((c) => [c.citekey, c.verdict]), [['roe2021', 'OK']], v.out);
   assert.deepEqual(v.record.quotes.map((q) => q.verdict), ['PDF_UNAVAILABLE'], v.out);
-  assert.match(v.record.quotes[0]!.reason, /arxiv\.org\/pdf\/2109\.00022: not the cited work/, v.out);
+  assert.match(v.record.quotes[0]!.reason, /arxiv\.org\/pdf\/2109\.00022: could not be confirmed as the cited work/, v.out);
   assert.notEqual(v.record.status, 'verified', 'a quotation no source confirms leaves the section unverifiable');
 });

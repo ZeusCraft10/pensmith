@@ -8,18 +8,23 @@
 //      same DOI; an arXiv ID is an `eprint`, an `arxiv` field or an arxiv.org
 //      link);
 //   2. find the work's open-access PDF links (OpenAlex, then Unpaywall when a
-//      contact email is set) and read the first PDF that is the cited work
-//      (its opening prints the entry's title with its byline), else read the
-//      work's arXiv PDF (bin/lib/verify/source-text.ts);
+//      contact email is set) and its arXiv PDF, and read the first confirmed
+//      as the cited work (its opening prints the entry's title with an author
+//      named next to it), else the first that may be it
+//      (bin/lib/verify/source-text.ts);
 //   3. check the quotation appears in that text word for word, allowing an
 //      ellipsis, a bracketed insertion and PDF extraction noise, never a
 //      changed word (bin/lib/verify/quote-match.ts).
 //
 // Verdicts:
-//   - OK               found word for word
-//   - NOT_FOUND        not in the source text (blocks compile and export)
+//   - OK               found word for word in the cited work's PDF
+//   - NOT_FOUND        not in the source text (blocks compile and export),
+//                      also when the PDF could not be confirmed as the work:
+//                      a made-up quotation must not pass as unverifiable
 //   - PDF_UNAVAILABLE  no DOI or arXiv ID, no open-access PDF of the cited work
-//                      (none listed, none fetched, or each one another work's)
+//                      (none listed, none fetched, or none that prints its
+//                      title), or a quotation found only in a PDF that could
+//                      not be confirmed as the work
 //   - TEXT_UNAVAILABLE the PDF is scanned images, with no text to check
 //   - UNATTRIBUTED     a long quotation that cites nothing, so no source can be
 //                      checked (does not block; the section is unverifiable)
@@ -130,7 +135,16 @@ export async function runPass3(
       continue;
     }
     const match = matchQuote(q.text, got.source);
-    push(match.found ? 'OK' : 'NOT_FOUND', `quote ${match.reason}, checked against the ${got.via} ${got.url}`);
+    if (got.doubt === undefined) {
+      push(match.found ? 'OK' : 'NOT_FOUND', `quote ${match.reason}, checked against the ${got.via} ${got.url}`);
+    } else if (match.found) {
+      push('PDF_UNAVAILABLE', `quote ${match.reason}, but in the ${got.via} ${got.url}, which pensmith could not confirm is the ` +
+        `cited work (${got.doubt}) — check the quotation against the cited work yourself`);
+    } else {
+      push('NOT_FOUND', `quote ${match.reason}, checked against the ${got.via} ${got.url}, which pensmith could not confirm is ` +
+        `the cited work (${got.doubt}) — if it is the work, correct the quotation; if it is not, check that CITATIONS.bib ` +
+        'gives the work\'s exact title, or paraphrase the passage');
+    }
   }
   return results;
 }

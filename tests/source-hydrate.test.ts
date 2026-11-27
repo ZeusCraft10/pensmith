@@ -272,6 +272,12 @@ test('a correction, an editor\'s note, a review or a withdrawal notice is not th
   }
 });
 
+test('a supplement or an appendix that reprints a work\'s title and byline is not that work', async () => {
+  for (const heading of ['Online Supplement', 'Data Supplement', 'Online Data Supplement', 'Supplementary Data', 'Supplement', 'Supplementary Materials for', 'Supporting Information']) {
+    assert.doesNotMatch(await workOf([heading, CITED, OWN_BYLINE, NUMPY_DOI]), /NumPy/, heading);
+  }
+});
+
 test('a label above a byline printed above the title does not hide the paper\'s authors', async () => {
   for (const label of [['Research Article'], ['Open Access'], ['Research Article', 'Open Access']]) {
     assert.match(await workOf([...label, OWN_BYLINE, CITED, NUMPY_DOI]), /NumPy/, label.join(' / '));

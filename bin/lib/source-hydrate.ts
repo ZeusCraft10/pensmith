@@ -12,11 +12,11 @@
 //     next to it, as a paper prints its own title and byline, and with
 //     nothing above it that could be another work's title: a first page can
 //     also print cited works' DOIs, titles and authors below its own title
-//     and byline, and a notice (an erratum, a comment) prints those of the
-//     work it is about. Only what is recognisably page furniture, a label or
-//     prose may sit above the title, since many real bylines read as no
-//     names at all, and an unread byline is no evidence that no other work
-//     is there;
+//     and byline, and a notice (an erratum, a comment) or a supplement
+//     prints those of the work it is about. Only what is recognisably page
+//     furniture, a label or prose may sit above the title, since many real
+//     bylines read as no names at all, and an unread byline is no evidence
+//     that no other work is there;
 //   - failing that, by a Crossref title search, whose hit is accepted only
 //     when its whole title heads the PDF in the same way, word for word, and
 //     one of its authors is named in the opening; of several such hits, the
@@ -32,6 +32,7 @@ import { search as crossrefSearch, fetchById as crossrefFetchById } from './sour
 import { fetchById as arxivFetchById } from './sources/arxiv.js';
 import { arxivFromDoi, arxivIdsIn, bareArxivId, doisIn, normalizeDoi, sameDoi } from './doi.js';
 import { normalizeForFuzzy } from './fuzzy.js';
+import { nfkcNormalize } from './normalize.js';
 import { firstString, wholeTitle } from './sources/work-record.js';
 import { sameWholeTitle } from './verify/work-match.js';
 import type { SourceCandidate } from './schemas/source-candidate.js';
@@ -186,19 +187,19 @@ function wordsAfter(block: readonly string[], opening: readonly string[], last: 
 
 /**
  * Whether the block above line `first` could show that another work heads
- * the PDF: a notice, a line that names someone who is not one of `c`'s
- * authors, or any line that could be a title and is not recognisably page
- * furniture (a permission notice, a template's header, a running head, an
- * article-type label), prose, or `c`'s own byline. The PDF's own title and
- * byline, with a cited work's set below them, look like that, and the PDF's
- * byline may be one no rule reads as names ("J. Roe", "John Roe, University
- * of Somewhere", "王 伟"), so only what is known not to be a title is let
- * through.
+ * the PDF: a notice's or a supplement's heading, a line that names someone
+ * who is not one of `c`'s authors, or any line that could be a title and is
+ * not recognisably page furniture (a permission notice, a template's header,
+ * a running head, an article-type label), prose, or `c`'s own byline. The
+ * PDF's own title and byline, with a cited work's set below them, look like
+ * that, and the PDF's byline may be one no rule reads as names ("J. Roe",
+ * "John Roe, University of Somewhere", "王 伟"), so only what is known not to
+ * be a title is let through.
  */
 function anotherWorkAbove(c: NamedWork, block: readonly string[], first: number): boolean {
   const above = block.slice(0, first);
   return above.some((line, i) => {
-    if (NOTICE.test(line)) return true;
+    if (notTheWorkHeading(line)) return true;
     if (label(line)) return false;
     // A byline is another work's when it names someone who is not one of `c`'s authors.
     const names = bylineNames(line);
@@ -280,13 +281,34 @@ const REFERENCE_TAIL = /\b\d+\s*\(\s*\d+(?:\s*[-–]\s*\d+)?\s*\)|\bpp?\.\s*\d|\
 const NOTICE =
   /^\W*(?:errat(?:um|a)|corrigend(?:um|a)|correction|(?:author|publisher)(?:['’]s)? correction|addendum|comments? on|commentary on|reply to|response to|retraction|withdrawal(?: notice)?|expression of concern|editor(?:['’]s|s['’])? note|book reviews?|review of(?=\W*$|\s*[:"“‘'«])|news (?:&|and) views|in memoriam)\b/i;
 
+// The heading of a supplement or an appendix, which can reprint the work's
+// title and byline below it: "Online Supplement", "Data Supplement",
+// "Supplementary Data", "Supplementary Materials for", "Supporting
+// Information", "SI Appendix", "ONLINE APPENDIX - Not for publication". The
+// heading is the whole line, or goes on with "for", "to", a colon or a dash:
+// "Supplementary information is available online" is a first page's
+// footnote, and "Supplement to Volume 12" a journal issue's.
+const SUPPLEMENT_HEADING = new RegExp(
+  '^\\W*(?:(?:online|electronic|web|si|data)\\s+)*' +
+    '(?:supplement(?:ary|al)?|appendix|appendices|supporting\\s+(?:information|materials?|data|text))' +
+    '(?:\\s+(?:online|data|materials?|information|appendix|text|figures?|tables?|methods|files?))*' +
+    '(?:\\s+(?:s?\\d+|[a-z]))?' +
+    '\\s*(?:$|[:.(–—-]|(?:for|to)\\b(?!\\s+(?:vol(?:ume)?|issue|no)\\b))',
+  'i',
+);
+
+/** Whether `line` is a notice's or a supplement's heading: the work under it is not the PDF's own. */
+function notTheWorkHeading(line: string): boolean {
+  return NOTICE.test(line) || SUPPLEMENT_HEADING.test(line);
+}
+
 /**
  * Whether `line` is page furniture: too short or too long for a title, a line
  * NOT_A_TITLE names (a link, a licence, an identifier, a journal's citation
- * line), or a label. A notice is not.
+ * line), or a label. A notice's or a supplement's heading is not.
  */
 function furniture(line: string): boolean {
-  return !NOTICE.test(line) && (!titleLike(line) || label(line));
+  return !notTheWorkHeading(line) && (!titleLike(line) || label(line));
 }
 
 // Words labels and venues' names print that NOT_A_NAME leaves out, since a
@@ -497,18 +519,142 @@ function whyNot(shown: string, r: Hydration, titlePrinted: boolean): string {
 }
 
 /**
- * Whether a PDF's `text` is the work titled `title` by `names`, by the rule
- * a PDF given to `add` is identified by: the whole title printed as whole
- * lines of its title block, with the work's byline next to it and nothing
- * above it that could be another work's title. A registry can list another
- * work's PDF for a DOI, a supplement, or a page a letter shares with its
- * neighbours, so Pass 3 reads an open-access PDF as a work's text only when
- * this holds.
+ * What a PDF's opening shows about whether it is a given work, for Pass 3,
+ * which reads an open-access PDF a registry lists for the work: it may be
+ * another work's PDF, a supplement, or a page a letter shares with its
+ * neighbours.
+ *   - `confirmed`: the opening prints the work's title as a title of its own,
+ *     in its title block, with one of its authors named next to it and no
+ *     other work above it.
+ *   - `refuted`: it does not print the title at all, which fails to show
+ *     that it is the work, or prints it under a notice's or a supplement's
+ *     heading, which shows that it is not (`why` says which).
+ *   - `uncertain`: it prints the title, but not so (`why`).
+ * `add <pdf>` has a stricter rule of its own (titleHeadsPdf): a wrong answer
+ * there stores a wrong record, where here an uncertain PDF is still read, and
+ * a quotation found in it is only unverifiable.
  */
-export function pdfHeadedBy(text: string, work: { title: string } & NamedWork): boolean {
+export type PdfIdentity =
+  | { kind: 'confirmed' }
+  | { kind: 'uncertain'; why: string }
+  | { kind: 'refuted'; why: string };
+
+/**
+ * `s` as the letters of its words run together: lower case, accents and
+ * markup gone, "&" read as "and". pdf.js runs a title's words together
+ * ("ADAM: A METHOD FORSTOCHASTICOPTIMIZATION"), spaces them out and breaks
+ * them over lines, and a title can carry an affiliation mark or a footnote
+ * number, so a title is found in a PDF by its letters alone.
+ */
+function letters(s: string): string {
+  return normalizeForFuzzy(s.replace(/<[^>]+>/g, ' ').replace(/&/g, ' and ')).replace(/[^\p{L}]+/gu, '');
+}
+
+// A signature that bylineNames does not read, as letters to a journal end:
+// initials and a family name ("N. ANNANDALE.").
+const SIGNATURE = /^\s*(?:\p{Lu}\.\s*(?:-\s*)?){1,3}\p{Lu}[\p{L}'’-]+\.?\s*$/u;
+
+/**
+ * Whether `line` reads as the byline of another work than `c`: names, none
+ * of them one of `c`'s authors, that are surely names, since a label or a
+ * subject heading ("Infectious Disease") reads as one name: two or more, or
+ * one with initials, or a signature ending in a full stop.
+ */
+function othersByline(c: NamedWork, line: string): boolean {
+  if (label(line)) return false;
+  const names = bylineNames(line) ?? (SIGNATURE.test(line.normalize('NFC')) ? [line] : undefined);
+  if (!names) return false;
+  const surely = names.length >= 2 || /\.\s*$/.test(line) || names.some((n) => n.split(/\s+/).some((t) => INITIALS.test(t)));
+  return surely && names.every((n) => shareNamed(c, bylineWords(n)) === 0);
+}
+
+/**
+ * Whether `line` is running text, as another work's above a title is: seven
+ * words or more of a sentence, which is no licence or other furniture
+ * NOT_A_TITLE names. A column of a two-column page is about this wide.
+ */
+function runningText(line: string): boolean {
+  return line.length >= 40 && line.split(/\s+/).length >= 7 && !NOT_A_TITLE.test(line) && holdsSentence(line);
+}
+
+/**
+ * Whether one of `c`'s authors is named in `lines`: a family name as a word
+ * of its own (bylineWords, so with an affiliation letter set against it
+ * too), or set off by a change of case where pdf.js ran a byline's words
+ * together ("MeetaYadav", "KyungHyun ChoYoshua Bengio").
+ */
+function namedIn(c: NamedWork, lines: readonly string[]): boolean {
+  const keys = familyKeys(c).filter((k) => k.length >= 2);
+  if (keys.length === 0 || lines.length === 0) return false;
+  const text = lines.join('\n');
+  const inText = bylineWords(text);
+  if (keys.some((k) => inText.has(k))) return true;
+  const cased = nfkcNormalize(text);
+  return keys.some((k) => {
+    for (const m of cased.matchAll(new RegExp(k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu'))) {
+      const before = cased[m.index - 1];
+      const after = cased[m.index + m[0].length];
+      const starts = before === undefined || !/\p{L}/u.test(before) || (/\p{Ll}/u.test(before) && /^\p{Lu}/u.test(m[0]));
+      const ends = after === undefined || !/\p{L}/u.test(after) || (/\p{Ll}$/u.test(m[0]) && /\p{Lu}/u.test(after));
+      if (starts && ends) return true;
+    }
+    return false;
+  });
+}
+
+/** What the opening of a PDF's `text` shows about whether it is `work` (PdfIdentity). */
+export function pdfIdentity(text: string, work: { title: string } & NamedWork): PdfIdentity {
   const opening = openingLines(text);
-  const block = titleBlock(opening);
-  return titleHeadsPdf(work, titleSpans(work.title, block), block, opening);
+  const blockEnd = titleBlock(opening).length;
+  const title = letters(work.title);
+  // The opening's letters run together, and where each line's start in them.
+  const folded = opening.map(letters);
+  const starts: number[] = [];
+  let all = '';
+  for (const f of folded) {
+    starts.push(all.length);
+    all += f;
+  }
+  // The line holding letter `x` of `all`: the last one starting at or before it.
+  const lineAt = (x: number): number => {
+    let i = 0;
+    while (i + 1 < starts.length && starts[i + 1]! <= x) i += 1;
+    return i;
+  };
+  // The BYLINE_LINES lines with letters from line `i` on, in direction `dir`.
+  const near = (i: number, dir: 1 | -1): string[] => {
+    const out: string[] = [];
+    for (let k = i; k >= 0 && k < opening.length && out.length < BYLINE_LINES; k += dir) if (folded[k]) out.push(opening[k]!);
+    return out;
+  };
+  const hasAuthors = familyKeys(work).some((k) => k.length >= 2);
+  let doubt: string | undefined;
+  let heading: string | undefined;
+  for (let p = title ? all.indexOf(title) : -1; p >= 0; p = all.indexOf(title, p + 1)) {
+    const first = lineAt(p);
+    const last = lineAt(p + title.length - 1);
+    const above = opening.slice(0, first);
+    const marked = above.slice(0, blockEnd).find(notTheWorkHeading);
+    if (marked !== undefined) {
+      heading ??= marked;
+      continue;
+    }
+    const whole = p === starts[first] && p + title.length === starts[last]! + folded[last]!.length;
+    const other = above.find((l) => othersByline(work, l) || runningText(l));
+    const why = !whole ? 'it prints the title only within a longer line'
+      : first >= blockEnd ? 'it prints the title only below its opening lines'
+      : other !== undefined ? `"${other}" above the title may be another work's`
+      : hasAuthors ? (namedIn(work, near(last + 1, 1)) || namedIn(work, near(first - 1, -1)) ? undefined : 'none of its authors is named next to the title')
+      : (above.every(furniture) ? undefined : 'it has no author to look for next to the title, and lines above the title may be another work\'s');
+    if (why === undefined) return { kind: 'confirmed' };
+    doubt ??= why;
+  }
+  if (doubt !== undefined) return { kind: 'uncertain', why: doubt };
+  if (heading !== undefined) {
+    const what = NOTICE.test(heading) ? 'a notice\'s heading' : 'a supplement\'s or an appendix\'s heading';
+    return { kind: 'refuted', why: `not the cited work: "${heading}" above its title is ${what}` };
+  }
+  return { kind: 'refuted', why: `could not be confirmed as the cited work: its opening does not print its title, "${work.title}"` };
 }
 
 /**

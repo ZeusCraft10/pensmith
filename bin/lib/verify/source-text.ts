@@ -15,17 +15,20 @@
 // A registry can list for a DOI a PDF that is not the work: another work's
 // (a chapter's DOI with an essay's PDF), a page a letter shares with its
 // neighbours, or a supplement. Matching a quotation against it would verify
-// another work's words as the cited work's, or refuse a real quotation. So a
-// PDF is the work's text only when its opening prints the work's whole title
-// with its byline, as `add` identifies a PDF (pdfHeadedBy); otherwise the next
-// link is tried.
+// another work's words as the cited work's, or refuse a real quotation. So
+// each PDF's opening is read for the work (pdfIdentity). One that does not
+// print its title, or prints it under a supplement's or a notice's heading, is
+// passed over. One that prints its title with an author next to it is the
+// work. One in between is kept in case no copy is confirmed: refusing it
+// would let a made-up quotation of the work pass as unverifiable, so it is
+// still read, and the caller says the PDF was not confirmed.
 
 import { fetch as httpFetch, ResponseTooLargeError, SsrfBlockedError } from '../http.js';
 import { extractPdfText, isImageOnlyText, MAX_PDF_BYTES } from '../pdf-text.js';
 import { lookupOaPdfs as openAlexPdfs } from '../sources/openalex.js';
 import { lookupOaPdfs as unpaywallPdfs } from '../sources/unpaywall.js';
 import { contactEmail, unavailableDetail, type OaPdfAnswer } from '../sources/work-record.js';
-import { pdfHeadedBy } from '../source-hydrate.js';
+import { pdfIdentity } from '../source-hydrate.js';
 import { prepareSource, type QuoteSource } from './quote-match.js';
 
 /** Links tried per work, best first. */
@@ -97,19 +100,16 @@ export interface PrintedWork {
  */
 export type ReadPdfs = Map<string, { text: string; source?: QuoteSource }>;
 
-/** Why the PDF at a link is not taken for `work`. */
-function notTheWork(work: PrintedWork): string {
-  const family = work.names.find((n) => n.family)?.family;
-  return `not the cited work: its opening does not print "${work.title}" as its title` +
-    (family ? `, with ${family} or another of its authors named next to it` : '') +
-    ' (it may be another work\'s PDF, a page it shares with other works, or a supplement)';
-}
-
-/** A text found: the PDF link it came from, and the text prepared for matching. */
+/**
+ * A text found: the PDF link it came from, and the text prepared for
+ * matching. `doubt`: why the PDF could not be confirmed as the work, when it
+ * could not.
+ */
 interface FoundText {
   kind: 'text';
   url: string;
   source: QuoteSource;
+  doubt?: string;
 }
 
 export type SourceText =
@@ -117,18 +117,26 @@ export type SourceText =
   | (FoundText & { via: string })
   | { kind: 'none'; scanned: boolean; reason: string };
 
+/** What reading a work's links has found so far: the first PDF in doubt, and how many were not the work. */
+interface Search {
+  doubtful?: FoundText & { via: string };
+  wrong: number;
+}
+
 /**
- * The text of the first PDF among `urls` that is `work`, adding why each
- * other link failed to `failures`. `seen` holds the PDFs already read in this
- * run, by link; a failed fetch is not kept, so the next quotation of the same
- * work tries again. `wrong` counts the links whose PDF was another work.
+ * The text of the first PDF among `urls` confirmed as `work`, adding why
+ * each other link failed to `failures`. The first PDF in doubt is kept in
+ * `search`, as read `via` that copy, and each that is not the work counted
+ * there. `seen` holds the PDFs already read in this run, by link; a failed
+ * fetch is not kept, so the next quotation of the same work tries again.
  */
 async function firstPdfText(
   urls: readonly string[],
   work: PrintedWork,
   seen: ReadPdfs,
   failures: string[],
-  wrong: { count: number },
+  search: Search,
+  via: string,
 ): Promise<FoundText | { kind: 'none'; scanned: boolean }> {
   let scanned = false;
   for (const url of urls) {
@@ -154,13 +162,15 @@ async function firstPdfText(
       read = { text };
       seen.set(url, read);
     }
-    if (!pdfHeadedBy(read.text, work)) {
-      wrong.count += 1;
-      failures.push(`${url}: ${notTheWork(work)}`);
+    const identity = pdfIdentity(read.text, work);
+    if (identity.kind === 'refuted') {
+      search.wrong += 1;
+      failures.push(`${url}: ${identity.why}`);
       continue;
     }
     read.source ??= prepareSource(read.text);
-    return { kind: 'text', url, source: read.source };
+    if (identity.kind === 'confirmed') return { kind: 'text', url, source: read.source };
+    search.doubtful ??= { kind: 'text', url, source: read.source, doubt: identity.why, via };
   }
   return { kind: 'none', scanned };
 }
@@ -176,14 +186,15 @@ function linksFrom(registry: string, a: OaPdfAnswer, notes: string[]): string[] 
 }
 
 /**
- * The text of the first PDF of `work` that gives one: its DOI's open-access
- * links (OpenAlex's, then Unpaywall's), then arXiv's PDF of its arXiv ID
- * (`2003.02433`, `cs/0112017`), which a work kept under its arXiv record, and
- * many computer-science papers with no DOI at all, can still be read from. A
- * PDF that is not `work` is passed over. `seen` holds the PDFs already read in
- * this run, by link. OpenAlex often lists an arXiv preprint's PDF at that same
- * address. A PDF read there is not fetched again, but a link that failed as
- * the DOI's is asked again as the arXiv ID's, so one failed answer does not
+ * The text of the first PDF confirmed as `work` (pdfIdentity): its DOI's
+ * open-access links (OpenAlex's, then Unpaywall's), then arXiv's PDF of its
+ * arXiv ID (`2003.02433`, `cs/0112017`), which a work kept under its arXiv
+ * record, and many computer-science papers with no DOI at all, can still be
+ * read from. With none confirmed, the first PDF in doubt, with its `doubt`. A
+ * PDF that is not `work` is passed over. `seen` holds the PDFs already read
+ * in this run, by link. OpenAlex often lists an arXiv preprint's PDF at that
+ * same address. A PDF read there is not fetched again, but a link that failed
+ * as the DOI's is asked again as the arXiv ID's, so one failed answer does not
  * leave a quotation unchecked. The `reason` of none says, for the DOI and the
  * arXiv ID, why each gave no text.
  */
@@ -194,13 +205,13 @@ export async function workText(
 ): Promise<SourceText> {
   const reasons: string[] = [];
   const tried = new Set<string>();
-  const wrong = { count: 0 };
+  const search: Search = { wrong: 0 };
   let scanned = false;
-  /** The text of the first of `urls` not tried yet that is `work`, adding why each other failed to `failures`. */
+  /** The text of the first of `urls` not tried yet confirmed as `work`, adding why each other failed to `failures`. */
   const read = async (urls: readonly string[], failures: string[]): Promise<FoundText | null> => {
     const fresh = urls.filter((u) => !tried.has(u)).slice(0, MAX_LINKS);
     for (const u of fresh) tried.add(u);
-    const got = await firstPdfText(fresh, work, seen, failures, wrong);
+    const got = await firstPdfText(fresh, work, seen, failures, search, 'OA PDF');
     if (got.kind === 'text') return got;
     scanned ||= got.scanned;
     return null;
@@ -219,19 +230,20 @@ export async function workText(
     const why = [...failures, ...notes].join('; ');
     // Nothing was tried when no registry listed an open-access PDF.
     reasons.push(tried.size === 0 ? `No OA PDF available for DOI ${ids.doi}: ${why}`
-      : wrong.count > 0 ? `No open-access PDF of the cited work: ${why}`
+      : search.wrong > 0 ? `No open-access PDF that pensmith could confirm is the cited work: ${why}`
       : `PDF fetch/parse failed: ${why}`);
   }
   if (ids.arxiv) {
     // arXiv serves the latest version, or the one the ID names ("2003.02433v2").
     // Not through `read`: a DOI link at this address that failed is asked again.
     const failures: string[] = [];
-    const before = wrong.count;
-    const got = await firstPdfText([`https://arxiv.org/pdf/${ids.arxiv}`], work, seen, failures, wrong);
+    const before = search.wrong;
+    const got = await firstPdfText([`https://arxiv.org/pdf/${ids.arxiv}`], work, seen, failures, search, 'arXiv PDF');
     if (got.kind === 'text') return { ...got, via: 'arXiv PDF' };
     scanned ||= got.scanned;
-    const what = wrong.count > before ? 'is not the cited work' : 'could not be read';
-    reasons.push(`the arXiv PDF of ${ids.arxiv} ${what}: ${failures.join('; ')}`);
+    const what = search.wrong > before ? 'was not taken for the cited work' : 'could not be read';
+    if (failures.length > 0) reasons.push(`the arXiv PDF of ${ids.arxiv} ${what}: ${failures.join('; ')}`);
   }
+  if (search.doubtful) return search.doubtful;
   return { kind: 'none', scanned, reason: reasons.join('; ') };
 }
