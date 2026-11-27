@@ -104,11 +104,13 @@ The implementation lives in `bin/cli/verify.ts` (created by Plan 07).
      no link is confirmed.
    - **(d)** Else match: `matchQuote(quote, prepareSource(text))`. Every quoted word must appear in
      order; an ellipsis, a bracketed insertion, a left-out reference marker and PDF extraction
-     noise are allowed, a changed word never is: no spacing difference that could make another
-     word, and a bracket at the quote's edge or by an ellipsis holds a negation only where the
-     source words beside the quoted ones do. A marker the quotation keeps must stand at the
-     same place in the source. Found → `'OK'`; else `'NOT_FOUND'`. In a PDF that could not be
-     confirmed as the work, found → `'PDF_UNAVAILABLE'` (not verified), not found → `'NOT_FOUND'`.
+     noise are allowed. No spacing difference is taken at a negation, next to a listed word that
+     makes another word with its neighbour, or where the quote joins two words the source spaces;
+     any other run-together or split word is read as noise. A bracket at the quote's edge or by an
+     ellipsis holds a negation only where the source words beside the quoted ones do. A marker the
+     quotation keeps must stand at the same place in the source. Found → `'OK'`; else
+     `'NOT_FOUND'`. In a PDF that could not be confirmed as the work, found → `'PDF_UNAVAILABLE'`
+     (not verified), not found → `'NOT_FOUND'`.
 
    **Per-source Pass-3 status** (DETERMINISTIC, OpenCode HIGH #2 / Codex HIGH consensus #2 — 4-way discrimination):
    - If any quote has `verdict = 'NOT_FOUND'` → section Pass-3 FAILS for this source.

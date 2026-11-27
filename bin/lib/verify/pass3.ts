@@ -13,8 +13,9 @@
 //      named next to it), else the first that may be it
 //      (bin/lib/verify/source-text.ts);
 //   3. check the quotation appears in that text word for word, allowing an
-//      ellipsis, a bracketed insertion and PDF extraction noise, never a
-//      changed word (bin/lib/verify/quote-match.ts).
+//      ellipsis, a bracketed insertion and the spacing and other noise of PDF
+//      text, and refusing the changed words it can see
+//      (bin/lib/verify/quote-match.ts).
 //
 // Verdicts:
 //   - OK               found word for word in the cited work's PDF

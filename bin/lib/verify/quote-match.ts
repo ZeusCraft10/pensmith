@@ -3,17 +3,20 @@
 //
 // A quotation must appear word for word: every letter and digit of every
 // quoted word, in order. The only differences accepted are the ones academic
-// quoting and PDF text extraction make without changing a word:
+// quoting and PDF text extraction make:
 //
 //   - case, punctuation, quote marks, accents, ligatures and soft hyphens;
 //   - a word hyphenated across a line break ("trans-\nformer");
 //   - word spacing, a bounded number of times per quotation: pdf.js runs words
-//     together ("isto findholesin") and a scan splits them ("a ll"). A
-//     difference that could change a word is never accepted: one that joins
-//     or splits a negation ("not able" / "notable"), a word that makes another
-//     word with its neighbour ("a typical" / "atypical", "use less" /
-//     "useless"), or, where only the source spaces them, two parts that may
-//     both be words ("may be" / "maybe");
+//     together ("isto findholesin"), and a scan or a font's kerning splits
+//     them ("a ll", "Y ou", "de fi ne"). A spacing difference is refused where
+//     pensmith can see that it may change a word: one that joins or splits a
+//     negation ("not able" / "notable"), a listed word that makes another word
+//     with its neighbour ("a typical" / "atypical", "use less" / "useless"),
+//     or, where only the source spaces them, two parts that may both be words
+//     ("may be" / "maybe"). With no dictionary, any other run-together or
+//     split word is taken for PDF noise: "the rapist" matches a source that
+//     prints "therapist", and "with in" one that prints "within";
 //   - a numeric reference marker ("[12]"), a superscript footnote marker, or a
 //     footnote number pdf.js put on a line of its own, which the quotation may
 //     leave out. A bracketed number or a superscript the quotation keeps must
@@ -85,8 +88,12 @@ const JOINS_PREVIOUS: ReadonlySet<string> = new Set(['less', 'ever']);
 const NEVER_JOINED: ReadonlySet<string> = new Set([
   'the', 'this', 'that', 'these', 'those', 'its', 'their', 'our', 'his', 'her', 'which', 'each',
 ]);
-/** A folded word with no vowel, which is no word on its own ("ll" of "a ll", "T" of "T ransformer"). */
-const NO_VOWEL = /^[bcdfghjklmnpqrstvwxz]+$/;
+/**
+ * A folded part of a word that is no word on its own: one with no vowel ("ll"
+ * of "a ll", "T" of "T ransformer"), a lone "y" ("Y ou", "Y et", which a
+ * font's kerning splits), or what is left of a ligature ("fi" of "de fi ne").
+ */
+const NOT_A_WORD = /^(?:[bcdfghjklmnpqrstvwxz]+|y|f?f[il])$/;
 
 // ---------------------------------------------------------------------------
 // Folding text into tokens
@@ -511,12 +518,12 @@ const shown = (text: string, from: Token, to: Token): string =>
  * the other runs them together, could make another word joined. One of them
  * makes a word with its neighbour ("a typical" / "atypical", "use less" /
  * "useless"), whichever text spaces them. Where only the source spaces them,
- * both may be words on their own ("may be", "over all"), unless one has no
- * vowel: a split pdf.js or a scan makes of one word ("a ll", "T ransformer")
- * leaves a part that is no word.
+ * both may be words on their own ("may be", "over all"), unless one is
+ * NOT_A_WORD: a split pdf.js, a scan or a font's kerning makes of one word
+ * ("a ll", "T ransformer", "Y ou", "de fi ne") leaves a part that is no word.
  */
 function mayChangeWord(left: string, right: string, sourceSpaces: boolean): boolean {
-  const mayBeWord = (w: string): boolean => !NO_VOWEL.test(w);
+  const mayBeWord = (w: string): boolean => !NOT_A_WORD.test(w);
   if (JOINS_NEXT.has(left) && right.length >= 2 && mayBeWord(right) && !NEVER_JOINED.has(right)) return true;
   if (JOINS_PREVIOUS.has(right)) return true;
   return sourceSpaces && mayBeWord(left) && mayBeWord(right);

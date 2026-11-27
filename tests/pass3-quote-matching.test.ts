@@ -97,6 +97,11 @@ test('PDF spacing noise that cannot make another word is still accepted', () => 
   assert.equal(verdict('It is, perhaps, the most complicated of all the branches of biology', 'It is, perhaps, the most complicated of a ll the branches of biology.'), 'OK');
   assert.equal(verdict('There is nothing new in the use of a resistance with an electric lamp', 'There is nothing new in the use of a resistance with a n electric lamp.'), 'OK');
   assert.equal(verdict('The Transformer follows this overall architecture', 'The T ransformer follows this overall architecture.'), 'OK');
+  // A font's kerning sets a capital Y apart, and pdf.js may split a word at a ligature.
+  assert.equal(verdict('You can see that the method converges quickly', 'Y ou can see that the method converges quickly.'), 'OK');
+  assert.equal(verdict('Yet the method converges quickly in practice', 'Y et the method converges quickly in practice.'), 'OK');
+  assert.equal(verdict('we define the term carefully before using it', 'we de fi ne the term carefully before using it.'), 'OK');
+  assert.equal(verdict('the results reflect the new design of the trial', 'the results re fl ect the new design of the trial.'), 'OK');
 });
 
 test('a quotation must start and end on whole words of the source', () => {
