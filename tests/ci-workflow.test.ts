@@ -11,7 +11,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { parse as parseYaml } from 'yaml';
 
 interface Step { name?: string; run?: string; uses?: string; shell?: string }
@@ -75,4 +75,19 @@ test('CI runs every gate once and nothing that pins the old plugin format', () =
   }
   assert.ok(!/test:tier-contract/.test(runs), 'npm test already runs the tier-contract suite');
   assert.ok(!/validate-plugin-manifest/.test(runs), 'the legacy manifest validator is gone');
+});
+
+test('every test that needs Pandoc or TeX runs in the export lane, where a missing tool fails it', () => {
+  // A test gated on needsTool skips wherever the tool is missing, and the
+  // main matrix installs neither tool: outside the export lane it would only
+  // ever skip.
+  const lane = parseYaml(readFileSync(new URL('../.github/workflows/export.yml', import.meta.url), 'utf8')) as { jobs: Record<string, { steps: Array<Step & { env?: Record<string, string> }> }> };
+  const step = Object.values(lane.jobs).flatMap((j) => j.steps).find((st) => st.env?.['PENSMITH_REQUIRE_EXPORT_TOOLS'] === '1');
+  assert.ok(step?.run, 'the export lane runs its tests with PENSMITH_REQUIRE_EXPORT_TOOLS=1');
+  const listed = new Set(step.run.match(/tests\/[\w.-]+\.test\.ts/g) ?? []);
+  const gated = readdirSync(new URL('.', import.meta.url))
+    .filter((f) => f.endsWith('.test.ts') && /needsTool\(['"]/.test(readFileSync(new URL(f, import.meta.url), 'utf8')))
+    .map((f) => `tests/${f}`);
+  assert.ok(gated.length > 0);
+  assert.deepEqual(gated.filter((f) => !listed.has(f)), [], 'tests that need Pandoc or TeX but never run where it is required');
 });
