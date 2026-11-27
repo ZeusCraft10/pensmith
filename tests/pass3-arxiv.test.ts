@@ -83,6 +83,22 @@ test('verify checks a quotation of a computer-science work added by its arXiv ID
   assert.deepEqual(changed.record.quotes.map((q) => q.verdict), ['NOT_FOUND'], changed.out);
 });
 
+// Page 2 of the note reads "We aim to show that f in a way “distinguishes” a
+// constant number of coordinates" (pdf.js runs "that f in" together). A
+// quotation that runs "a way" into "away" changes a word, though every letter
+// is the source's.
+test('verify blocks a quotation that runs two of its source\'s words into another word', () => {
+  const said = 'We aim to show that f in a way distinguishes a constant number of coordinates';
+  const ok = verifySection(quoting('wrochna2022', said), NOTE_BIB);
+  assert.equal(ok.status, 0, ok.out);
+  assert.deepEqual(ok.record.quotes.map((q) => q.verdict), ['OK'], ok.out);
+
+  const joined = verifySection(quoting('wrochna2022', said.replace('a way', 'away')), NOTE_BIB);
+  assert.equal(joined.status, 2, joined.out);
+  assert.deepEqual(joined.record.quotes.map((q) => q.verdict), ['NOT_FOUND'], joined.out);
+  assert.match(joined.record.quotes[0]!.reason, /"a way"/, joined.out);
+});
+
 test('verify reads a work\'s arXiv ID from its eprint field alone, as a hand-written bibliography gives it', () => {
   const ok = verifySection(quoting('wrochna2022', NOTE_SAYS), NOTE_BIB);
   assert.equal(ok.status, 0, ok.out);

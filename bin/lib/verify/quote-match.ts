@@ -8,8 +8,12 @@
 //   - case, punctuation, quote marks, accents, ligatures and soft hyphens;
 //   - a word hyphenated across a line break ("trans-\nformer");
 //   - word spacing, a bounded number of times per quotation: pdf.js runs words
-//     together ("isto findholesin") and splits them, but a difference that
-//     joins or splits a negation ("not able" / "notable") is never accepted;
+//     together ("isto findholesin") and a scan splits them ("a ll"). A
+//     difference that could change a word is never accepted: one that joins
+//     or splits a negation ("not able" / "notable"), a word that makes another
+//     word with its neighbour ("a typical" / "atypical", "use less" /
+//     "useless"), or, where only the source spaces them, two parts that may
+//     both be words ("may be" / "maybe");
 //   - a numeric reference marker ("[12]"), a superscript footnote marker, or a
 //     footnote number pdf.js put on a line of its own, which the quotation may
 //     leave out. A bracketed number or a superscript the quotation keeps must
@@ -64,6 +68,23 @@ const NEGATIONS: ReadonlySet<string> = new Set([
   'dont', 'doesnt', 'didnt', 'isnt', 'arent', 'wasnt', 'werent', 'cant', 'couldnt', 'wont', 'wouldnt',
   'shouldnt', 'hasnt', 'havent', 'hadnt', 'neednt', 'mustnt',
 ]);
+
+/**
+ * Words that make another word with the word after them ("a typical" /
+ * "atypical", "in correct" / "incorrect", "may be" / "maybe", "some time" /
+ * "sometime"), and words that make another word with the word before them
+ * ("use less" / "useless", "how ever" / "however"). A spacing difference
+ * there is never accepted, in either direction: pensmith has no dictionary
+ * to tell a word pdf.js ran together from a word the source prints.
+ */
+const JOINS_NEXT: ReadonlySet<string> = new Set(['a', 'an', 'in', 'may', 'any', 'every', 'some']);
+const JOINS_PREVIOUS: ReadonlySet<string> = new Set(['less', 'ever']);
+/** Words no word before them makes another word with ("in the" / "inthe"). */
+const NEVER_JOINED: ReadonlySet<string> = new Set([
+  'the', 'this', 'that', 'these', 'those', 'its', 'their', 'our', 'his', 'her', 'which', 'each',
+]);
+/** A folded word with no vowel, which is no word on its own ("ll" of "a ll", "T" of "T ransformer"). */
+const NO_VOWEL = /^[bcdfghjklmnpqrstvwxz]+$/;
 
 // ---------------------------------------------------------------------------
 // Folding text into tokens
@@ -241,15 +262,6 @@ function between(a: Int32Array, lo: number, hi: number): Int32Array {
   return a.subarray(upperBound(a, lo), upperBound(a, hi - 1));
 }
 
-/** The tokens of `k` that contain key offset `x` or end or start there. */
-function tokensAt(k: Keyed, x: number): Token[] {
-  const i = upperBound(k.kStart, x) - 1;
-  const out: Token[] = [];
-  if (i >= 0 && k.kEnd[i]! >= x) out.push(k.tokens[i]!);
-  if (i >= 1 && k.kEnd[i - 1] === x) out.push(k.tokens[i - 1]!);
-  return out;
-}
-
 // ---------------------------------------------------------------------------
 // The source
 // ---------------------------------------------------------------------------
@@ -305,6 +317,8 @@ function sentenceEndBetween(src: QuoteSource, from: number, to: number): boolean
 
 /** A run of quoted words with no ellipsis or bracket in it. */
 interface Piece extends Keyed {
+  /** The cleaned quotation text its tokens' offsets are in. */
+  text: string;
   words: number;
   /** How many spacing differences it may have. */
   slips: number;
@@ -365,7 +379,7 @@ function quoteParts(cleaned: string): { parts: Part[]; bracket: boolean; words: 
         part.gaps.push({ kind: 'bracket', negation: hasNegation(t, 0, t.length, held) });
       }
       held = '';
-      part.pieces.push({ ...keyed(tokens), words: pieceWords, slips: Math.ceil(pieceWords / WORDS_PER_SPACING_SLIP), marks });
+      part.pieces.push({ ...keyed(tokens), text: segment, words: pieceWords, slips: Math.ceil(pieceWords / WORDS_PER_SPACING_SLIP), marks });
       part.words += pieceWords;
     };
     let cur = '';
@@ -430,13 +444,57 @@ function planQuote(cleaned: string): Plan | string {
 // Matching
 // ---------------------------------------------------------------------------
 
+/** Where the quotation's word spacing differs from the source's in a way that could change a word. */
+interface SpacingChange {
+  source: string;
+  quote: string;
+}
+
+/** The tokens of `k` either side of `x`, one of its word breaks. */
+function halvesAt(k: Keyed, x: number): [Token, Token] {
+  const i = upperBound(k.kStart, x) - 1;
+  return [k.tokens[i - 1]!, k.tokens[i]!];
+}
+
+/** The token of `k` that holds key offset `x`. */
+function tokenHolding(k: Keyed, x: number): Token {
+  return k.tokens[upperBound(k.kStart, x) - 1]!;
+}
+
+/** The text `text` holds from `from` to `to`, on one line. */
+const shown = (text: string, from: Token, to: Token): string =>
+  text.slice(from.start, to.end).replace(PRIVATE_MARK_CHARS, ' ').replace(/\s+/g, ' ').trim();
+
 /**
- * The first and last source tokens of `piece` placed at key offset `h`, or
- * null when it does not fit there: it must start and end on whole source
- * words, and its word spacing may differ from the source's in at most
- * `piece.slips` places, none of them at a negation.
+ * Whether the words `left` and `right` (folded), which one text spaces where
+ * the other runs them together, could make another word joined. One of them
+ * makes a word with its neighbour ("a typical" / "atypical", "use less" /
+ * "useless"), whichever text spaces them. Where only the source spaces them,
+ * both may be words on their own ("may be", "over all"), unless one has no
+ * vowel: a split pdf.js or a scan makes of one word ("a ll", "T ransformer")
+ * leaves a part that is no word.
  */
-function placeAt(src: QuoteSource, piece: Piece, h: number): [number, number] | null {
+function mayChangeWord(left: string, right: string, sourceSpaces: boolean): boolean {
+  const mayBeWord = (w: string): boolean => !NO_VOWEL.test(w);
+  if (JOINS_NEXT.has(left) && right.length >= 2 && mayBeWord(right) && !NEVER_JOINED.has(right)) return true;
+  if (JOINS_PREVIOUS.has(right)) return true;
+  return sourceSpaces && mayBeWord(left) && mayBeWord(right);
+}
+
+/**
+ * The first and last source tokens of `piece` placed at key offset `h`, and
+ * how many word spacing differences that takes, or null when it does not fit
+ * there: it must start and end on whole source words, and its word spacing
+ * may differ from the source's in at most `piece.slips` places, none of them
+ * at a negation or where it could change a word (mayChangeWord), which
+ * `onChange` is told of.
+ */
+function placeAt(
+  src: QuoteSource,
+  piece: Piece,
+  h: number,
+  onChange?: (c: SpacingChange) => void,
+): [number, number, number] | null {
   const s = src.keyed;
   const first = src.startAt[h]!;
   if (first < 0 || s.tokens[first]!.soft) return null;
@@ -448,10 +506,18 @@ function placeAt(src: QuoteSource, piece: Piece, h: number): [number, number] | 
   const srcSoft = between(s.softBreaks, h, end);
   const quoteBreaks = piece.wordBreaks;
   let slips = 0;
-  const slip = (x: number): boolean => {
+  // A word break at source key offset `x` that only the source (`sourceSpaces`) or only the quotation has.
+  const slip = (x: number, sourceSpaces: boolean): boolean => {
     slips += 1;
     if (slips > piece.slips) return false;
-    return ![...tokensAt(s, x), ...tokensAt(piece, x - h)].some((t) => NEGATIONS.has(t.key));
+    const [left, right] = sourceSpaces ? halvesAt(s, x) : halvesAt(piece, x - h);
+    const whole = sourceSpaces ? tokenHolding(piece, x - h) : tokenHolding(s, x);
+    if ([left, right, whole].some((t) => NEGATIONS.has(t.key))) return false;
+    if (!mayChangeWord(left.key, right.key, sourceSpaces)) return true;
+    onChange?.(sourceSpaces
+      ? { source: shown(src.text, left, right), quote: shown(piece.text, whole, whole) }
+      : { source: shown(src.text, whole, whole), quote: shown(piece.text, left, right) });
+    return false;
   };
   // Walk both ascending lists of word breaks; a break in only one is a slip,
   // unless the source breaks there at a line-break hyphen.
@@ -466,14 +532,14 @@ function placeAt(src: QuoteSource, piece: Piece, h: number): [number, number] | 
       j += 1;
     } else if (q < r) {
       while (k < srcSoft.length && srcSoft[k]! < q) k += 1;
-      if (!(k < srcSoft.length && srcSoft[k] === q) && !slip(q)) return null;
+      if (!(k < srcSoft.length && srcSoft[k] === q) && !slip(q, false)) return null;
       i += 1;
     } else {
-      if (!slip(r)) return null;
+      if (!slip(r, true)) return null;
       j += 1;
     }
   }
-  return [first, last];
+  return [first, last, slips];
 }
 
 /**
@@ -554,12 +620,28 @@ function marksFit(src: QuoteSource, piece: Piece, h: number, last: number): bool
   return true;
 }
 
-/** Whether a plan matches, and the first negation an ellipsis was refused for leaving out. */
-function matchPlan(src: QuoteSource, plan: Plan): { found: boolean; leftOut?: string } {
+interface PlanMatch {
+  found: boolean;
+  /** How many word spacing differences the match took. */
+  slips: number;
+  /** The first negation an ellipsis was refused for leaving out. */
+  leftOut?: string;
+  /** The first spacing difference refused because it could change a word. */
+  spacing?: SpacingChange;
+}
+
+/** Whether a plan matches, and what was refused on the way. */
+function matchPlan(src: QuoteSource, plan: Plan): PlanMatch {
   const s = src.keyed;
   const n = s.tokens.length;
   let budget = MAX_CANDIDATES;
   let leftOut: string | undefined;
+  let spacing: SpacingChange | undefined;
+  const noteSpacing = (c: SpacingChange): void => {
+    spacing ??= c;
+  };
+  // The spacing differences of each piece as placed, on the way to a match.
+  const slipsOf = new Array<number>(plan.pieces.length).fill(0);
   const place = (i: number, prevLast: number): boolean => {
     if (i === plan.pieces.length) return true;
     const piece = plan.pieces[i]!;
@@ -568,6 +650,7 @@ function matchPlan(src: QuoteSource, plan: Plan): { found: boolean; leftOut?: st
       // Markers alone follow a bracket: they stand right after the source
       // words the bracket stands for.
       if (gap?.kind !== 'bracket') return false;
+      slipsOf[i] = 0;
       for (let b = prevLast + 1; b <= Math.min(n, prevLast + 1 + MAX_BRACKET_WORDS); b += 1) {
         if (bracketFits(src, prevLast, b, gap) && marksFit(src, piece, 0, b - 1) && place(i + 1, b - 1)) return true;
       }
@@ -597,9 +680,10 @@ function matchPlan(src: QuoteSource, plan: Plan): { found: boolean; leftOut?: st
     const hay = gap ? s.key.slice(0, Math.min(s.key.length, lastStart + piece.key.length)) : s.key;
     for (let h = hay.indexOf(piece.key, from); h !== -1; h = hay.indexOf(piece.key, h + 1)) {
       if (--budget < 0) return false;
-      const at = placeAt(src, piece, h);
+      const at = placeAt(src, piece, h, noteSpacing);
       if (!at) continue;
-      const [first, last] = at;
+      const [first, last, slips] = at;
+      slipsOf[i] = slips;
       if (gap?.kind === 'bracket' && !bracketFits(src, prevLast, first, gap)) continue;
       if (gap?.kind === 'ellipsis') {
         // A later placement lies further on, past the same sentence end.
@@ -616,7 +700,12 @@ function matchPlan(src: QuoteSource, plan: Plan): { found: boolean; leftOut?: st
     return false;
   };
   const found = place(0, -1);
-  return found || leftOut === undefined ? { found } : { found, leftOut };
+  return {
+    found,
+    slips: found ? slipsOf.reduce((a, b) => a + b, 0) : 0,
+    ...(leftOut !== undefined ? { leftOut } : {}),
+    ...(spacing ? { spacing } : {}),
+  };
 }
 
 export interface QuoteMatch {
@@ -647,11 +736,13 @@ export function matchQuote(quote: string, source: QuoteSource | string): QuoteMa
   if (typeof plan === 'string') return { found: false, reason: plan };
   const src = typeof source === 'string' ? prepareSource(source) : source;
   let leftOut: string | undefined;
+  let spacing: SpacingChange | undefined;
   for (const p of plans) {
     if (typeof p === 'string') continue;
     const r = matchPlan(src, p);
-    if (r.found) return { found: true, reason: 'found word for word' };
+    if (r.found) return { found: true, reason: r.slips > 0 ? 'found word for word, word spacing aside' : 'found word for word' };
     leftOut ??= r.leftOut;
+    spacing ??= r.spacing;
   }
   const rules: string[] = [];
   if (plan.ellipsis) {
@@ -662,6 +753,12 @@ export function matchQuote(quote: string, source: QuoteSource | string): QuoteMa
     );
   }
   if (leftOut !== undefined) rules.push(`here the ellipsis would leave out "${leftOut}", in a clause it quotes`);
+  if (spacing) {
+    rules.push(
+      `the source reads "${spacing.source}" where the quotation has "${spacing.quote}": a difference in word spacing ` +
+      'that could make another word is not taken as the same words',
+    );
+  }
   if (plan.bracket) {
     rules.push(`a bracket may stand for at most ${MAX_BRACKET_WORDS} source words, never a number, and holds a negation only where they do`);
   }

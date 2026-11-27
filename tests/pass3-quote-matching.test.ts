@@ -56,6 +56,49 @@ test('a quotation made of a source that only shares letters is NOT_FOUND', () =>
   assert.equal(verdict('a cure for the disease is now here, the authors said', 'A cure for the disease is nowhere, the authors said.'), 'NOT_FOUND');
 });
 
+// The spacing allowance refused only a join or split at a negation, so a
+// quotation that ran two of the source's words into another word ("a typical"
+// as "atypical", "may be" as "maybe") was found word for word. Joining or
+// splitting a word that makes another word of its neighbour is a changed word,
+// in either text.
+test('a word spacing difference that makes another word is NOT_FOUND, in either text', () => {
+  const changed: Array<[string, string]> = [
+    // The quotation runs two source words into another word.
+    ['a hidden layer in atypical sequence transduction encoder or decoder', 'replacing a hidden layer in a typical sequence transduction encoder or decoder.'],
+    ['a more sophisticated compatibility function than dot product maybe beneficial', 'a more sophisticated compatibility function than dot product may be beneficial.'],
+    ['In this study we used asymmetric kernel for all of the experiments', 'In this study we used a symmetric kernel for all of the experiments.'],
+    ['the survey found apolitical majority in every district', 'The survey found a political majority in every district.'],
+    ['the study recruited asexual minority sample in two cities', 'The study recruited a sexual minority sample in two cities.'],
+    ['Smaller models useless energy per query than larger ones', 'Smaller models use less energy per query than larger ones.'],
+    ['The method results incorrect estimates for every sample', 'The method results in correct estimates for every sample.'],
+    // The quotation splits a source word into two.
+    ['This is a typical behaviour for a model of this size', 'This is atypical behaviour for a model of this size.'],
+    ['the cohort was followed for some time after the trial', 'The cohort was followed for sometime after the trial.'],
+    ['May be the effect is small in older patients', 'Maybe the effect is small in older patients.'],
+    ['The new method is in valid for small samples', 'The new method is invalid for small samples.'],
+    ['These guidelines are use less for rural clinics', 'These guidelines are useless for rural clinics.'],
+  ];
+  for (const [q, source] of changed) assert.equal(verdict(q, source), 'NOT_FOUND', q);
+
+  // The reason says where the spacing differs.
+  const r = matchQuote(changed[0]![0], changed[0]![1]);
+  assert.match(r.reason, /"a typical"/);
+  assert.match(r.reason, /"atypical"/);
+});
+
+// What pdf.js and OCR do to spacing stays accepted where it cannot make
+// another word: words run together, and a word split where one part is no
+// word at all.
+test('PDF spacing noise that cannot make another word is still accepted', () => {
+  assert.equal(verdict('but we found that self-attention helps in every case', 'butwe found that self-attention helps in every case.'), 'OK');
+  assert.equal(verdict('the points in the plane are in general position', 'the points inthe plane are in general position.'), 'OK');
+  assert.equal(verdict('every finite set of points in the plane', 'every finite set of pointsin the plane.'), 'OK');
+  // A scanned page's text splits a word where one part has no vowel.
+  assert.equal(verdict('It is, perhaps, the most complicated of all the branches of biology', 'It is, perhaps, the most complicated of a ll the branches of biology.'), 'OK');
+  assert.equal(verdict('There is nothing new in the use of a resistance with an electric lamp', 'There is nothing new in the use of a resistance with a n electric lamp.'), 'OK');
+  assert.equal(verdict('The Transformer follows this overall architecture', 'The T ransformer follows this overall architecture.'), 'OK');
+});
+
 test('a quotation must start and end on whole words of the source', () => {
   assert.equal(verdict('he treatment did not reduce mortality in patients', SOURCE), 'NOT_FOUND');
   assert.equal(verdict('the treatment did not reduce mortality in patient', SOURCE), 'NOT_FOUND');
