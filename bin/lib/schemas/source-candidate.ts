@@ -5,11 +5,14 @@
 //   - id: the registry's own identifier (DOI, arXiv ID, PMID, S2 paperId,
 //     OpenAlex W-ID).
 //   - authors: display strings, "Family, Given" (or a corporate name), built
-//     from `names`. Citekeys and prompts read these.
+//     from `names`. Citekeys and prompts read these. A work with no authors
+//     (an edited volume) is filed under its editors, whose names these are.
 //   - names: the same authors as CSL name objects, from the registry's own
 //     fields where it has them (Crossref and Zotero family/given, PubMed's
 //     "Family Initials"); OpenAlex, arXiv and Semantic Scholar give display
 //     names only, which author-normalize.ts splits.
+//   - editors: an edited volume's editors, as CSL names, when it names no
+//     authors.
 //   - doi / arxiv / pmid / pmcid / isbn: the identifiers Pass 1 can look a
 //     work up by. A work with none of them cannot be verified.
 //   - csl_type, container_title, volume, issue, page, publisher, url: the
@@ -42,6 +45,7 @@ const BaseFields = {
   title: z.string().min(1),
   authors: z.array(z.string()).min(1),
   names: z.array(CslNameSchema).optional(),
+  editors: z.array(CslNameSchema).optional(),
   arxiv: z.string().min(1).optional(),
   pmid: z.string().min(1).optional(),
   pmcid: z.string().min(1).optional(),
@@ -68,6 +72,8 @@ const BaseFields = {
 
 export const SourceCandidateSchema = z.discriminatedUnion('source', [
   z.object({ ...BaseFields, source: z.literal('crossref') }),
+  z.object({ ...BaseFields, source: z.literal('datacite') }),
+  z.object({ ...BaseFields, source: z.literal('doi.org') }),
   z.object({ ...BaseFields, source: z.literal('openalex') }),
   z.object({ ...BaseFields, source: z.literal('arxiv') }),
   z.object({ ...BaseFields, source: z.literal('pubmed') }),

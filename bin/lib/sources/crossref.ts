@@ -33,12 +33,14 @@ interface CrossrefName {
   name?: string;
 }
 
-interface CrossrefItem {
+export interface CrossrefItem {
   DOI?: string;
   type?: string;
   title?: string[] | string;
   subtitle?: string[];
   author?: CrossrefName[];
+  /** An edited volume's editors; its record may name no authors. */
+  editor?: CrossrefName[];
   issued?: { 'date-parts'?: number[][] };
   abstract?: string;
   'container-title'?: string[] | string;
@@ -73,7 +75,12 @@ function parseYear(item: CrossrefItem): number | undefined {
   return y !== undefined && y >= 1800 ? y : undefined;
 }
 
-function toCandidate(item: CrossrefItem): SourceCandidate | null {
+/**
+ * A Crossref work as a candidate, or null when it has no DOI, no title, or
+ * neither authors nor editors. An edited volume's record names only its
+ * editors; it is filed under them, as a bibliography lists it.
+ */
+export function candidateFromCrossref(item: CrossrefItem): SourceCandidate | null {
   const doi = typeof item.DOI === 'string' ? item.DOI : undefined;
   if (!doi) return null;
   const title = Array.isArray(item.title)
@@ -83,9 +90,11 @@ function toCandidate(item: CrossrefItem): SourceCandidate | null {
 
   // Crossref gives family and given names; an organization author has only a
   // name, kept whole so a consortium paper is not dropped.
-  const names = presentNames((item.author ?? []).map((a) => nameFromParts(a.family, a.given, a.name)));
-  if (names.length === 0) return null;
-  const authors = names.map(displayName);
+  const people = (list: CrossrefName[] | undefined) => presentNames((list ?? []).map((a) => nameFromParts(a.family, a.given, a.name)));
+  const names = people(item.author);
+  const editors = names.length === 0 ? people(item.editor) : [];
+  if (names.length === 0 && editors.length === 0) return null;
+  const authors = (names.length > 0 ? names : editors).map(displayName);
 
   const year = parseYear(item);
   const citekey = generateCitekey({ authors, year });
@@ -99,6 +108,7 @@ function toCandidate(item: CrossrefItem): SourceCandidate | null {
     title,
     authors,
     names,
+    ...(editors.length > 0 ? { editors } : {}),
     year,
     abstract: item.abstract,
     ...(arxiv ? { arxiv } : {}),
@@ -132,7 +142,7 @@ export async function search(
     if (res.status !== 200) return [];
     const body = typeof res.body === 'string' ? (JSON.parse(res.body) as unknown) : res.body;
     const items = ((body as { message?: { items?: CrossrefItem[] } })?.message?.items) ?? [];
-    return items.map(toCandidate).filter((c): c is SourceCandidate => c !== null);
+    return items.map(candidateFromCrossref).filter((c): c is SourceCandidate => c !== null);
   } catch {
     return [];
   }
@@ -159,9 +169,10 @@ export async function lookupDoi(doi: string): Promise<Lookup> {
 
 /**
  * The Crossref work for `doi` as a research candidate, or null when Crossref
- * has none or could not be asked. `pensmith add` uses this.
+ * has none or could not be asked. `pensmith add` asks Crossref, DataCite and
+ * doi.org through Pass 1's resolver instead (bin/lib/source-hydrate.ts).
  */
 export async function fetchById(doi: string): Promise<SourceCandidate | null> {
   const r = await lookupDoi(doi);
-  return r.kind === 'found' ? toCandidate(r.record.raw as CrossrefItem) : null;
+  return r.kind === 'found' ? candidateFromCrossref(r.record.raw as CrossrefItem) : null;
 }

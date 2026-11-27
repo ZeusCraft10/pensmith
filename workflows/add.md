@@ -61,8 +61,13 @@ asymmetry precedent, keeping one workflow body per verb).
 > verified section's verdict.
 
 1. **Detect input type + find the work's own record** (`bin/lib/source-hydrate.ts`):
-   - **DOI** → the registry record for exactly that DOI (arXiv's own DOIs from
-     arXiv); a record for another DOI is refused (exit 2).
+   - **DOI** → the registry record for exactly that DOI, looked up as verify
+     looks it up: Crossref, then DataCite, then doi.org content negotiation
+     (arXiv's own DOIs from arXiv). A record for another DOI is refused
+     (exit 2), and so is a DOI no registry holds, one registered with an
+     agency that gives no metadata, or one no registry answered for, each
+     saying which. An edited volume whose record names only editors is filed
+     under them.
    - **arXiv ID** → the arXiv record.
    - **PDF** → bytes-only `extractPdfText`, then a DOI or arXiv ID printed in
      its opening (before any reference list) whose work's title and byline

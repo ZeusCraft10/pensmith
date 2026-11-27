@@ -3,7 +3,9 @@
 // `pensmith add` is given a DOI, an arXiv ID, a URL or a PDF, and must find
 // the work's own record. A wrong record would be stored self-consistent (its
 // title, authors and DOI all agree), so Pass 1 could never catch it. So:
-//   - a DOI is accepted only when the registry answers with that same DOI;
+//   - a DOI is looked up as Pass 1 looks it up (Crossref, then DataCite, then
+//     doi.org content negotiation), so a DOI add takes is one verify can
+//     check, and accepted only when the registry answers with that same DOI;
 //     arXiv's own DOIs (10.48550/arXiv.<id>) are read from arXiv;
 //   - a PDF is identified by a DOI or arXiv ID printed in its opening (before
 //     any reference list), and only when the work that identifier names has
@@ -28,8 +30,10 @@
 // Only the title line leaves the machine for that search; the PDF's text stays
 // local.
 
-import { search as crossrefSearch, fetchById as crossrefFetchById } from './sources/crossref.js';
+import { search as crossrefSearch } from './sources/crossref.js';
 import { fetchById as arxivFetchById } from './sources/arxiv.js';
+import { candidateFromRecord } from './sources/record-candidate.js';
+import { registryList, resolveId } from './verify/resolve.js';
 import { escapeRe, upperBound } from './citation-grammar.js';
 import { arxivFromDoi, arxivIdsIn, bareArxivId, doisIn, normalizeDoi, sameDoi } from './doi.js';
 import { normalizeForFuzzy } from './fuzzy.js';
@@ -54,7 +58,11 @@ export type Hydration =
   | { kind: 'mismatch'; requested: string; returned: string }
   | { kind: 'none'; reason: string };
 
-/** The record for `doi`, accepted only when it is that DOI's. */
+/**
+ * The record for `doi` from the registries Pass 1 asks, accepted only when it
+ * is that DOI's. A refusal says which it was: no registry holds the DOI, it is
+ * registered with nothing to read, or no registry answered.
+ */
 export async function hydrateDoi(doi: string): Promise<Hydration> {
   const norm = normalizeDoi(doi);
   if (!norm) return { kind: 'none', reason: `${doi} is not a valid DOI` };
@@ -64,10 +72,28 @@ export async function hydrateDoi(doi: string): Promise<Hydration> {
     // The record is arXiv's; the DOI asked for names the same preprint.
     return r.kind === 'found' ? { ...r, candidate: { ...r.candidate, doi: norm } } : r;
   }
-  const hit = await crossrefFetchById(norm);
-  if (!hit) return { kind: 'none', reason: `Crossref has no record of DOI ${norm}` };
+  const r = await resolveId({ kind: 'doi', raw: norm, value: norm, shown: `DOI ${norm}` });
+  if (r.kind === 'not_found') {
+    return { kind: 'none', reason: `no registry holds DOI ${norm} (${registryList(r.registries)} have no record of it)` };
+  }
+  if (r.kind === 'no_metadata') {
+    return {
+      kind: 'none',
+      reason: `DOI ${norm} is registered, but ${r.detail.replace(/^the DOI is registered, but /, '')}, so it cannot be added ` +
+        'or verified by it; cite an edition or version of the work that Crossref or DataCite lists',
+    };
+  }
+  if (r.kind === 'unavailable') {
+    const failed = r.failures.map((f) => `${f.registry}: ${f.detail}`).join('; ');
+    return {
+      kind: 'none',
+      reason: `DOI ${norm} could not be looked up (${failed}), so nothing says whether it exists; try again when the registries answer`,
+    };
+  }
+  const hit = candidateFromRecord(r.record);
+  if (!hit) return { kind: 'none', reason: `${r.record.registry}'s record of DOI ${norm} has no title, or names no authors or editors` };
   if (!sameDoi(hit.doi, norm)) return { kind: 'mismatch', requested: norm, returned: hit.doi ?? '(no DOI)' };
-  return { kind: 'found', candidate: hit, via: 'Crossref' };
+  return { kind: 'found', candidate: hit, via: r.record.registry };
 }
 
 /** The arXiv record for `id` (with or without `arXiv:` and a version). */

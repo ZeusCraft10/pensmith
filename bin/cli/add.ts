@@ -3,8 +3,9 @@
 // Ingests a source mid-paper into the library (.paper/LIBRARY.json, which
 // writes CITATIONS.bib and CITATIONS.ris from it) and optionally remaps it
 // onto sections:
-//   - DOI       the registry record for exactly that DOI (arXiv's own DOIs
-//               from arXiv); a record for another DOI is refused;
+//   - DOI       the registry record for exactly that DOI, from the
+//               registries verify asks (Crossref, DataCite, doi.org; arXiv's
+//               own DOIs from arXiv); a record for another DOI is refused;
 //   - arXiv ID  the arXiv record;
 //   - PDF       a local file or a URL serving one: identified by a DOI or
 //               arXiv ID printed in its opening whose work's title (word

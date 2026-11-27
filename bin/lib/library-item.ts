@@ -92,9 +92,14 @@ export function itemIdentities(item: LibraryItem): string[] {
   return [...new Set([...own, ...ownKeys(item.custom.identities, item.type)])];
 }
 
-/** A candidate's authors as CSL names: the adapter's structured names, or its display strings read back. */
+/**
+ * A candidate's authors as CSL names: the adapter's structured names, or its
+ * display strings read back. An edited volume has none: its display strings
+ * are its editors'.
+ */
 function candidateNames(c: SourceCandidate): CslName[] {
   if (c.names && c.names.length > 0) return c.names;
+  if (c.editors && c.editors.length > 0) return [];
   const parse = c.source === 'pubmed' ? parsePubmedName : parseDisplayName;
   return presentNames(c.authors.map(parse));
 }
@@ -129,6 +134,7 @@ export function itemFromCandidate(
   };
   const names = candidateNames(c);
   if (names.length > 0) item.author = names;
+  if (c.editors && c.editors.length > 0) item.editor = c.editors;
   if (typeof c.year === 'number') item.issued = { 'date-parts': [[c.year]] };
   const set = (k: 'container-title' | 'volume' | 'issue' | 'page' | 'publisher' | 'URL' | 'abstract', v: string | undefined): void => {
     if (v) item[k] = v;
