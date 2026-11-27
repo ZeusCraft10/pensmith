@@ -394,8 +394,8 @@ export async function runResearchOrchestrator(
   const { works, skipped } = groupCandidates(allRaw, sourcePreferenceFor(discipline));
   if (skipped.length > 0) {
     process.stderr.write(
-      `pensmith research: WARN — ${skipped.length} candidate(s) had no DOI, arXiv ID, PubMed ID or ISBN ` +
-      `and were left out: nothing could verify them.\n`,
+      `pensmith research: WARN — ${skipped.length} candidate(s) had no DOI, arXiv ID, PubMed ID or ISBN of their own ` +
+      `(a chapter's ISBN is its book's) and were left out: nothing could verify them.\n`,
     );
   }
 

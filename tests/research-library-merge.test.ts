@@ -119,3 +119,31 @@ test('a retraction only one source\'s record shows survives the merge of a work\
   assert.equal(works[0]!.source, 'openalex', 'its metadata from the preferred source');
   assert.equal(works[0]!.retracted, true, 'retracted, as PubMed\'s record says');
 });
+
+test('research leaves out a chapter whose only identifier is its book\'s ISBN, and says the ISBN is the book\'s', async (t) => {
+  const { runResearchOrchestrator } = await import('../bin/lib/research-orchestrator.js');
+  const savedNoLlm = process.env['PENSMITH_NO_LLM'];
+  process.env['PENSMITH_NO_LLM'] = '1';
+  const writes: string[] = [];
+  const write = process.stderr.write.bind(process.stderr);
+  process.stderr.write = ((chunk: string | Uint8Array, ...rest: unknown[]) => {
+    writes.push(String(chunk));
+    return (write as (...a: unknown[]) => boolean)(chunk, ...rest);
+  }) as typeof process.stderr.write;
+  t.after(() => {
+    process.stderr.write = write;
+    if (savedNoLlm === undefined) delete process.env['PENSMITH_NO_LLM'];
+    else process.env['PENSMITH_NO_LLM'] = savedNoLlm;
+  });
+  const chapter = (title: string, citekey: string) => ({
+    source: 'zotero-mcp' as const, id: citekey, title, authors: ['Roe, Jane'], year: 2015, isbn: '9783319245737', csl_type: 'chapter',
+    retracted: false, last_verified: '2026-11-25T00:00:00.000Z', citekey, raw: {},
+  });
+  const works = await runResearchOrchestrator(['chapters'], {
+    topic: 'chapters',
+    discipline: 'other',
+    __adapterRegistry: { 'zotero-mcp': { search: async () => [chapter('One Chapter', 'roe2015'), chapter('Another Chapter', 'roe2015a')] } },
+  });
+  assert.equal(works.length, 0, 'neither chapter can be verified, and they are not one work');
+  assert.match(writes.join(''), /2 candidate\(s\) had no DOI, arXiv ID, PubMed ID or ISBN of their own \(a chapter's ISBN is its book's\)/);
+});
