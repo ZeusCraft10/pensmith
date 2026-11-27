@@ -208,6 +208,48 @@ test("quotes: a ' after a word that ends in closing emphasis, an abbreviation's 
   assert.deepEqual(quotes(`See (UNESCO)'s ${Q}' [@k].`), [[`s ${Q}`, ['k']]]);
 });
 
+test("quotes: a ' after a * or $ that Pandoc does not read as closing emphasis or inline math opens a quotation", () => {
+  // Pandoc reads emphasis only inside one inline context. A `*` opened in a
+  // link's text, an image's alt text, a note or a bracket does not close
+  // after it; nor across list items, a heading's line, a definition, a
+  // table's cells or a rule. There the `*` is literal, and so is a `$` in a
+  // table cell or across list items; and display math `$$...$$` ends no
+  // word. Pandoc reads each ' below as an opening quote mark.
+  for (const md of [
+    `See [the *survey](https://example.org) and the authors*'${Q}' [@k].`,
+    `See ![the *survey](img.png) and the authors*'${Q}' [@k].`,
+    `A note^[see *the survey] and the authors*'${Q}' [@k].`,
+    `[see *a @j] b*'${Q}' [@k].`,
+    `- *a\n- b*'${Q}' [@k].`,
+    `# A *head\nb*'${Q}' [@k].`,
+    `Term *a\n:   b*'${Q}' [@k].`,
+    `*a\n***\nb*'${Q}' [@k].`,
+    `*a\n\`\`\`\ncode\n\`\`\`\nb*'${Q}' [@k].`,
+    `| h | i |\n|---|---|\n| *a | b*'${Q}' [@k] |\n`,
+    `Head1    Head2\n-------- --------\n*a       b*'${Q}' [@k]\n`,
+    `--- ---\n*ab b*'${Q}' [@k]\n--- ---\n`,
+    `+-----+------+\n| h   | i    |\n+=====+======+\n| $a  | b$'${Q}' [@k] |\n+-----+------+\n`,
+    `The bound $$n^2$$'${Q}' [@k].`,
+    `- $x\n- y$'${Q}' [@k].`,
+    `--- ---\n$ab b$'${Q}' [@k]\n--- ---\n`,
+  ]) {
+    assert.ok(quotes(md).some(([t]) => t === Q), `${JSON.stringify(md)}: ${JSON.stringify(quotes(md))}`);
+  }
+  // A multiline table's rows are blocks of their own, between blank lines.
+  const multiline = `-------------------\nHead1    Head2\n-------- --------\n*a       b*'${Q}' [@k]\n\n*c       d*'${Q}' [@k]\n-------------------\n`;
+  assert.deepEqual(quotes(multiline).map(([t]) => t), [Q, Q]);
+  // In one inline context, emphasis around a citation or a bracket closes,
+  // in a link's text too, and inline math ends a word.
+  for (const md of [
+    "*see [@j] here*'s editors noted it, and the authors' proof is short [@k].",
+    "x *a [b] c*'s editors noted it, and the authors' proof is short [@k].",
+    "[see *Nature*'s editors, and the authors' data](https://example.org) [@k].",
+    "The norm $|x|$'s bound is tight, and the authors' proof is short [@k].",
+  ]) {
+    assert.deepEqual(quotes(md), [], md);
+  }
+});
+
 test("quotes: a quotation inside a cluster's prefix or suffix is attributed to that cluster", () => {
   assert.deepEqual(quotes(`[@k, who write "${Q}"]`), [[Q, ['k']]]);
   assert.deepEqual(quotes(`See @k [p. 4, "${Q}"] here.`), [[Q, ['k']]]);

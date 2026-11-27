@@ -201,6 +201,27 @@ const QUOTE_CORPUS = [
   "(UNESCO)'s editors noted it, and the authors' data [@k].",
   "x^2^'s value is known, and the authors' data [@k].",
   "`code`'s output is known, and the authors' data [@k].",
+  // A `*` opened in a link's text, alt text, a note or a bracket does not
+  // close after it, nor across list items, a heading, a definition, a rule, a
+  // fence or a table's cells; a `$` does not across list items or cells, and
+  // display math ends no word. Each ' here opens a quotation.
+  "See [the *survey](https://example.org) and the authors*'every point is visible here' [@k].",
+  "See ![the *survey](img.png) and the authors*'every point is visible here' [@k].",
+  "A note^[see *the survey] and the authors*'every point is visible here' [@k].",
+  "[see *a @j] b*'every point is visible here' [@k].",
+  "- *a\n- b*'every point is visible here' [@k].",
+  "# A *head\nb*'every point is visible here' [@k].",
+  "Term *a\n:   b*'every point is visible here' [@k].",
+  "*a\n***\nb*'every point is visible here' [@k].",
+  "*a\n```\ncode\n```\nb*'every point is visible here' [@k].",
+  "| h | i |\n|---|---|\n| *a | b*'every point is visible here' [@k] |\n",
+  "Head1    Head2\n-------- --------\n*a       b*'every point is visible here' [@k]\n",
+  "--- ---\n*ab b*'every point is visible here' [@k]\n--- ---\n",
+  "-------------------\nHead1    Head2\n-------- --------\n*a       b*'every point is visible here' [@k]\n\n*c       d*'every other point is visible' [@k]\n-------------------\n",
+  "+-----+------------------------------------------+\n| h   | i                                        |\n+=====+==========================================+\n| $a  | b$'every point is visible here' [@k]     |\n+-----+------------------------------------------+\n",
+  "The bound $$n^2$$'every point is visible here' [@k].",
+  "- $x\n- y$'every point is visible here' [@k].",
+  "--- ---\n$ab b$'every point is visible here' [@k]\n--- ---\n",
 ];
 
 // Drafts with no quotation to Pandoc: a ' after a word that ends in closing
@@ -215,6 +236,12 @@ const NO_QUOTE_CORPUS = [
   "The U.S.'s economy grew, and the authors' data show it [@k].",
   "A Ph.D.'s worth of work went into it, and the authors' proof is short [@k].",
   "The graph $G$'s vertices are coloured, and the authors' proof is short [@k].",
+  // Emphasis closes around a citation or a bracket in one inline context,
+  // inside a link's text too, and math with a `|` in it ends a word.
+  "*see [@j] here*'s editors noted it, and the authors' proof is short [@k].",
+  "x *a [b] c*'s editors noted it, and the authors' proof is short [@k].",
+  "[see *Nature*'s editors, and the authors' data](https://example.org) [@k].",
+  "The norm $|x|$'s bound is tight, and the authors' proof is short [@k].",
 ];
 
 test('pandoc parity: the grammar reads the same keys as Pandoc on a fixed corpus', needsTool('pandoc'), () => {

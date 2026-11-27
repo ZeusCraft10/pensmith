@@ -107,6 +107,29 @@ test('verify: a quotation in emphasis, after a colon, in guillemets or low-high 
   assertEachNotFound(verifySection(draft, BIB), cases);
 });
 
+test('verify: a quotation after a * or $ that Pandoc reads as literal, or after display math, is checked', () => {
+  // A `*` opened in a note, a link's text or a bracket does not close after
+  // it, nor does one across list items, a heading's line or a table's cells,
+  // and a `$` across list items is literal: Pandoc reads the ' after each as
+  // an opening quote mark, and after display math too.
+  const forms: Array<[string, (q: string) => string]> = [
+    ['after a note', (q) => `A note^[see *the survey] and the authors*'${q}' [@${KEY}].`],
+    ["after a link's text", (q) => `See [the *survey](https://example.org) and the authors*'${q}' [@${KEY}].`],
+    ['after a bracket', (q) => `[see *the survey @${KEY}] and the authors*'${q}' [@${KEY}].`],
+    ['across list items', (q) => `- *the survey\n- and the authors*'${q}' [@${KEY}].`],
+    ["after a heading's line", (q) => `## The *survey\nand the authors*'${q}' [@${KEY}].`],
+    ["across a table's cells", (q) => `| Source | Claim |\n|---|---|\n| *survey | authors*'${q}' [@${KEY}] |`],
+    ['after display math', (q) => `The bound $$n^2$$'${q}' [@${KEY}].`],
+    ['after math across list items', (q) => `- $x\n- y$'${q}' [@${KEY}].`],
+  ];
+  const cases = forms.map(([form], i) => [form, BAD[i]!] as const);
+  const draft = `# Introduction\n\n${forms.map(([, wrap], i) => wrap(BAD[i]!)).join('\n\n')}\n`;
+  const v = verifySection(draft, BIB);
+  // Two of the quotations open alike, so each must have a row of its own.
+  assert.equal(v.record.quotes.filter((r) => r.verdict === 'NOT_FOUND').length, forms.length, JSON.stringify(v.record.quotes, null, 1));
+  assertEachNotFound(v, cases);
+});
+
 test("verify: a quotation or a typed citation in a cluster's prefix or suffix is checked", () => {
   const draft = [
     '# Introduction',

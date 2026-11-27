@@ -1549,12 +1549,18 @@ export function findQuotes(md: string, cites: readonly Citation[] = findCitation
   // A span the grammar reads as prose may be code to Pandoc, and a quote mark
   // in it pairs with the next: a quotation either reading finds is checked.
   const { notProse, pandocNotProse, math } = structureOf(md);
-  // Math that a space or an opening mark stands before ends a word where it
-  // ends; after a letter it may be part of a citation key (`@k$G$`).
-  const mathEnds = new Set(math.filter(([a]) => a === 0 || CLEAN_BEFORE.test(md[a - 1]!)).map(([, b]) => b));
+  const tables = tableRanges(md);
+  // Inline math ends a word where it ends, as in Pandoc, when a space or an
+  // opening mark stands before it (after a letter it may be part of a
+  // citation key, `@k$G$`), it opens and closes on one line (a list item or a
+  // definition may end inside it), and it is in no table (whose cells Pandoc
+  // may split inside it). Display math `$$...$$` ends no word in Pandoc.
+  const mathEnds = new Set(math
+    .filter(([a, b]) => (a === 0 || CLEAN_BEFORE.test(md[a - 1]!)) && !/\n|\$\$/.test(md.slice(a, b)) && !inSorted(tables, a))
+    .map(([, b]) => b));
   const seen = new Set<string>();
   const out: Quote[] = [];
-  for (const q of [...quotesIn(md, cites, notProse, mathEnds), ...quotesIn(md, cites, pandocNotProse, mathEnds)]) {
+  for (const q of [...quotesIn(md, cites, notProse, mathEnds, tables), ...quotesIn(md, cites, pandocNotProse, mathEnds, tables)]) {
     const id = `${q.kind}:${q.start}:${q.end}`;
     if (!seen.has(id)) { seen.add(id); out.push(q); }
   }
@@ -1569,25 +1575,89 @@ const isWordChar = (ch: string | undefined): boolean => ch !== undefined && /[\p
 // grammar does not open, and then the `'` after the word must still open one.
 const CLEAN_BEFORE = /[\s([{«‹—–/]/u;
 
+// The lines that mark a table whose cells Pandoc splits before it reads
+// their text: a grid table's borders (`+---+---+`, `+===+`), a pipe table's
+// separator (`|---|:--:|`, `--|--`), and the dashed line of a simple or a
+// multiline table of two or more columns (`---- ------`), which splits by
+// column, so that one space can end a cell.
+const GRID_TABLE_RULE = /^[ \t]*\+(?:[-=:]+\+)+[ \t]*$/;
+const PIPE_TABLE_RULE = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:[|+][ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
+const COLUMNS_RULE = /^[ \t]*-+(?:[ \t]+-+)+[ \t]*$/;
+const DASHED_LINE = /^[ \t]*-+(?:[ \t]+-+)*[ \t]*$/;
+
+/**
+ * The spans of `md` that may be tables: from the start of the block that
+ * holds a table's rule to the block's end. A multiline table's rows are
+ * blocks of their own, so where the rule may belong to one (it opens its
+ * block, or a dashed line does), the span runs on to the next dashed line,
+ * or to the end of the text.
+ */
+function tableRanges(md: string): Range[] {
+  const ls = mdLines(md);
+  const out: Range[] = [];
+  let blockStart = 0;
+  for (let i = 0; i < ls.length; i += 1) {
+    const text = ls[i]!.text;
+    if (BLANK_TEXT.test(text)) { blockStart = i + 1; continue; }
+    const columns = COLUMNS_RULE.test(text);
+    if (!columns && !GRID_TABLE_RULE.test(text) && !(text.includes('|') && PIPE_TABLE_RULE.test(text))) continue;
+    let end = i;
+    if (columns && (i === blockStart || DASHED_LINE.test(ls[blockStart]!.text))) {
+      while (end + 1 < ls.length && !DASHED_LINE.test(ls[end + 1]!.text)) end += 1;
+      if (end + 1 < ls.length) end += 1;
+    } else {
+      while (end + 1 < ls.length && !BLANK_TEXT.test(ls[end + 1]!.text)) end += 1;
+    }
+    out.push([ls[blockStart]!.start, ls[end]!.end]);
+    i = end;
+    blockStart = end + 1;
+  }
+  return out;
+}
+
+/**
+ * Whether `md` from `from` to `to`, on one line, stays in one inline context
+ * for sure: no `|` (where a pipe table's cell may end) and its brackets
+ * balanced, so that it neither leaves nor enters a link's or an image's
+ * text, a note or a citation. As in Pandoc, escaped brackets and those in
+ * code, markup or math do not count.
+ */
+function oneInlineContext(md: string, from: number, to: number, skip: readonly Range[]): boolean {
+  let depth = 0;
+  for (let k = from; k < to; k += 1) {
+    const ch = md[k]!;
+    if ((ch !== '[' && ch !== ']' && ch !== '|') || inSorted(skip, k) || escapedAt(md, k)) continue;
+    if (ch === '|') return false;
+    depth += ch === '[' ? 1 : -1;
+    if (depth < 0) return false;
+  }
+  return depth === 0;
+}
+
 /**
  * The runs of `*` or `_` in `md` that surely close emphasis, each as the
  * offset just past it mapped to the offset where it starts: in a paragraph
  * whose delimiters so far pair off plainly, a run that closes the one before
- * it, of the same character and length, with no space inside either
- * (`*Nature*`, `**Table 1**`). Pandoc splits runs of different lengths
- * (`* ***x***`), does not open `_` right after a word (`Ph.D._x_`), and an
- * underscore inside a word is no delimiter; once a paragraph holds any run
- * that does not pair off plainly, no later run in it is taken to close.
+ * it on the same line and in the same inline context, of the same character
+ * and length, with no space inside either (`*Nature*`, `**Table 1**`, `*see
+ * [@k] here*`). Pandoc splits runs of different lengths (`* ***x***`), does
+ * not open `_` right after a word (`Ph.D._x_`), and an underscore inside a
+ * word is no delimiter; it reads a `*` opened in a link's text, a note or a
+ * bracket as literal after it, and across list items, a heading's end, a
+ * definition or a table's cells. So a run in a table opens nothing, and once
+ * a paragraph holds any run that does not pair off plainly, or a line ends
+ * with emphasis open, no later run in it is taken to close.
  */
-function emphasisClosers(md: string, skip: readonly Range[]): Map<number, number> {
+function emphasisClosers(md: string, skip: readonly Range[], tables: readonly Range[]): Map<number, number> {
   const out = new Map<number, number>();
-  let open: { ch: string; n: number } | null = null;
+  let open: { ch: string; n: number; after: number } | null = null;
   let unsure = false;
   for (let i = 0; i < md.length; i += 1) {
     const ch = md[i]!;
     if (ch === '\n') {
       BLANK_LINE_AT.lastIndex = i;
       if (BLANK_LINE_AT.test(md)) { open = null; unsure = false; }
+      else if (open !== null) unsure = true;
       continue;
     }
     if (ch !== '*' && ch !== '_') continue;
@@ -1605,15 +1675,23 @@ function emphasisClosers(md: string, skip: readonly Range[]): Map<number, number
       if (open?.ch === '_') unsure = true;
       continue;
     }
-    if (open === null && !spaceAfter && (before === undefined || CLEAN_BEFORE.test(before))) open = { ch, n };
-    else if (open !== null && open.ch === ch && open.n === n && !spaceBefore) { out.set(start + n, start); open = null; }
-    else unsure = true;
+    if (open === null && !spaceAfter && (before === undefined || CLEAN_BEFORE.test(before))) {
+      if (inSorted(tables, start)) unsure = true;
+      else open = { ch, n, after: start + n };
+    } else if (open !== null && open.ch === ch && open.n === n && !spaceBefore && oneInlineContext(md, open.after, start, skip)) {
+      out.set(start + n, start);
+      open = null;
+    } else unsure = true;
   }
   return out;
 }
 
-/** The quotations of `md`, reading nothing in `skip` as prose; `mathEnds` are the offsets just past each span of math. */
-function quotesIn(md: string, cites: readonly Citation[], skip: readonly Range[], mathEnds: ReadonlySet<number>): Quote[] {
+/**
+ * The quotations of `md`, reading nothing in `skip` as prose; `mathEnds` are
+ * the offsets just past each span of math that ends a word, and `tables` the
+ * spans that may be tables.
+ */
+function quotesIn(md: string, cites: readonly Citation[], skip: readonly Range[], mathEnds: ReadonlySet<number>, tables: readonly Range[]): Quote[] {
   const notProse = (i: number): boolean => inSorted(skip, i);
   const breaks = paragraphBreaks(md);
   const out: Quote[] = [];
@@ -1628,12 +1706,14 @@ function quotesIn(md: string, cites: readonly Citation[], skip: readonly Range[]
   const free = freeAts(md, skip);
   const afterCite = (i: number): boolean => free.has(i) || cites.some((c) => c.end === i);
   // As in Pandoc, a word ends in closing emphasis (`*Nature*'s`), in the full
-  // stop of an abbreviation (`U.S.'s`, `Ph.D.'s`) or in math (`$G$'s`), so a
-  // `'` there is an apostrophe. After strikeout, raw HTML or a bracket it
-  // opens a quotation, as it does in Pandoc. A `"` is never an apostrophe, and
-  // Pandoc prints it as a quote mark wherever it stands, so it opens after
-  // all of these.
-  const closers = emphasisClosers(md, skip);
+  // stop of an abbreviation (`U.S.'s`, `Ph.D.'s`) or in inline math
+  // (`$G$'s`), so a `'` there is an apostrophe. Only emphasis and math that
+  // Pandoc surely reads as such count (see emphasisClosers and findQuotes):
+  // after a `*` or `$` it reads as literal, and after display math, the `'`
+  // opens a quotation. After strikeout, raw HTML or a bracket it opens one
+  // too, as it does in Pandoc. A `"` is never an apostrophe, and Pandoc prints
+  // it as a quote mark wherever it stands, so it opens after all of these.
+  const closers = emphasisClosers(md, skip, tables);
   const endsWord = (at: number): boolean => {
     let j = at;
     if (md[j - 1] === '.' && md[j - 2] !== '.') j -= 1;
