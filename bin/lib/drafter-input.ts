@@ -108,7 +108,9 @@ export function draftProblems(d: SectionDraft, sourceKeys: readonly string[]): s
     );
   }
   for (const r of findRawCitations(d.draft, cites)) {
-    problems.push(`it writes a citation as text, "${r.raw.slice(0, QUOTED)}"; cite a source as [@citekey], or leave the claim out and list it in gaps`);
+    problems.push(r.kind === 'reference'
+      ? `it types a reference list, "${r.raw.slice(0, QUOTED)}"; leave it out (pensmith writes the reference list from the sources) and cite each source as [@citekey] where it supports a claim`
+      : `it writes a citation as text, "${r.raw.slice(0, QUOTED)}"; cite a source as [@citekey], or leave the claim out and list it in gaps`);
   }
   for (const u of findUnparseableCitations(d.draft, cites)) {
     problems.push(`"${u.raw.slice(0, QUOTED)}" is not a citation pensmith can read; write [@citekey] with a key from the list`);

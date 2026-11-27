@@ -1,0 +1,248 @@
+// tests/citation-grammar-prose.test.ts — the grammar reads as prose all the
+// text Pandoc prints as prose, and skips only what Pandoc skips.
+//
+// A span the grammar skips as code is never checked: no citation, quotation
+// or typed citation in it reaches the verifier. These cases are the ways it
+// used to skip prose (a code span across paragraphs, an unclosed fence, an
+// escaped backtick), the quotation forms it missed, the text of a cluster it
+// never read, the typed reference lists and numeric markers it let through,
+// and the code and URLs it read as citations. The Pandoc parity test checks
+// the same cases against `pandoc -t json` where Pandoc is installed.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { codeRanges, findCitations, findQuotes, findRawCitations } from '../bin/lib/citation-grammar.js';
+import { draftProblems } from '../bin/lib/drafter-input.js';
+
+const keys = (md: string): string[] => findCitations(md).flatMap((c) => c.items.map((i) => i.key));
+const code = (md: string): string[] => codeRanges(md).map(([a, b]) => md.slice(a, b));
+const quotes = (md: string): Array<[string, string[]]> =>
+  findQuotes(md).map((q) => [q.text, q.citation ? q.citation.items.map((i) => i.key) : []]);
+const raws = (md: string): Array<[string, string]> => findRawCitations(md).map((r) => [r.kind, r.raw]);
+
+const Q = 'every lattice point in the plane is visible from the origin';
+
+test('code: an inline code span ends at a blank line, so a stray backtick or a TeX quote hides nothing after it', () => {
+  assert.deepEqual(keys('Run the `--force flag [@a].\n\nLater "q" [@b] and `code [@x]` here.\n'), ['a', 'b']);
+  assert.deepEqual(code('Run the `--force flag [@a].\n\nLater "q" [@b] and `code [@x]` here.\n'), ['`code [@x]`']);
+  const tex = "A ``islands problem'' [@a] is a variant.\n\nThe \"made up quote here now\" [@b].\n\nThis is the ``visible'' variant [@c].";
+  assert.deepEqual(keys(tex), ['a', 'b', 'c']);
+  assert.deepEqual(code(tex), []);
+  assert.deepEqual(code('a `x\r\n\r\ny` b [@k]\r\n'), [], 'a CRLF blank line ends it too');
+  // Pandoc runs a span on past a single line break, but in a line block or
+  // a table row it does not; the grammar cannot always tell, so it reads such
+  // a span as prose rather than risk skipping prose.
+  assert.deepEqual(keys('a `x [@k]\ny` b'), ['k']);
+  assert.deepEqual(code('a `x` b\nc `y` d'), ['`x`', '`y`']);
+});
+
+test('code: a backslash-escaped backtick opens nothing; an escaped backslash does not escape the backtick', () => {
+  assert.deepEqual(keys('Escaped \\` tick [@a] and \\`more [@b]` here.'), ['a', 'b']);
+  assert.deepEqual(code('Double escape \\\\`code [@a]` here.'), ['`code [@a]`']);
+});
+
+test('code: a span closes only on a run of exactly as many backticks; a run that closes nothing gives up one backtick', () => {
+  assert.deepEqual(code('``a`b`` [@k] ``c``'), ['``a`b``', '``c``']);
+  assert.deepEqual(code('a ``x`` [@k] ` y'), ['``x``']);
+  // As in Pandoc: the run of three closes nothing, so its first two
+  // backticks are text and the third opens a span that the next one closes.
+  assert.deepEqual(code('```x [@a] and `y` [@b]'), ['`x [@a] and `']);
+  assert.deepEqual(keys('```x [@a] and `y` [@b]'), ['b']);
+});
+
+test('code: an unclosed fence is text, and an opening fence needs a valid info string', () => {
+  assert.deepEqual(keys('```\nunclosed [@a]\n\nmore [@b]\n'), ['a', 'b']);
+  assert.deepEqual(keys('~~~\nunclosed [@a]\n'), ['a']);
+  assert.deepEqual(keys('```R``` is a language [@a] and more ```x [@b]```.\n'), ['a']);
+  assert.deepEqual(keys('```R```\nfoo [@a]\n```\n\nafter [@b]\n'), ['a', 'b']);
+  assert.deepEqual(keys('~~~ R`x\nfoo [@a]\n~~~\n'), ['a'], 'no backtick in the info string, even after tildes');
+  assert.deepEqual(keys('```{r, echo=FALSE}\nfoo [@a]\n```\n'), ['a'], 'not a fence: one inline code span to Pandoc, across lines, so prose here');
+  for (const open of ['```', '``` python', '```python {.x}', '```{.python}', '``` {.python .num}', '~~~R~~~', '```{=latex}', '```\tpython']) {
+    const close = open.startsWith('~') ? '~~~' : '```';
+    assert.deepEqual(keys(`${open}\nfoo [@a]\n${close}\n`), [], open);
+  }
+});
+
+test('code: a fence closes on a run at least as long with nothing after it, indented at most three spaces', () => {
+  assert.deepEqual(keys('````\nfoo [@a]\n```\nstill [@b]\n````\n\nafter [@c]\n'), ['c']);
+  assert.deepEqual(keys('```\nfoo [@a]\n``` trailing\nstill [@b]\n```\n\nafter [@c]\n'), ['c']);
+  assert.deepEqual(keys('```\nfoo [@a]\n    ```\n\nafter [@b]\n'), ['a', 'b'], 'indented four spaces, the run is not a closing fence');
+});
+
+test('code: a backtick fence interrupts a paragraph and a tilde fence does not', () => {
+  assert.deepEqual(keys('para line [@z]\n```\nfoo [@a]\n```\nafter [@b]\n'), ['z', 'b']);
+  assert.deepEqual(keys('para line [@z]\n~~~\nfoo [@a]\n~~~\nafter [@b]\n'), ['z', 'a', 'b']);
+  // A code span open at the line end takes the fence lines in (Pandoc reads
+  // [@a] as code, the grammar as prose), and `y` closes it, so [@b] is prose.
+  assert.deepEqual(keys('para `x\n```\ncode [@a]\n```\ny` z [@b] and `w`\n'), ['a', 'b']);
+});
+
+test('code: an indented block after a blank line or a heading is code, but not in a list, a footnote or a definition', () => {
+  assert.deepEqual(keys('para\n\n    code [@k]\n'), []);
+  assert.deepEqual(keys('# H\n    code [@k]\n'), []);
+  assert.deepEqual(keys('para\n\n\tcode [@k]\n'), []);
+  assert.deepEqual(keys('para\n    lazy [@k]\n'), ['k'], 'an indented line in a paragraph is prose');
+  assert.deepEqual(keys('para\n\n    code [@k]\n\n    more code [@j]\n\nafter [@m]\n'), ['m']);
+  assert.deepEqual(keys('para\n\n    code [@k]\n   not code [@m]\n'), ['m']);
+  assert.deepEqual(keys('- a\n\n    para `x` [@k]\n'), ['k'], 'a list continuation is prose');
+  assert.deepEqual(keys('1. item\n\n    cont [@k]\n\nafter\n\n    code [@j]\n'), ['k']);
+  assert.deepEqual(keys('[^1]\n\n[^1]: note\n\n    cont [@k]\n'), ['k']);
+  assert.deepEqual(keys('Term\n\n:   def\n\n    cont [@k]\n'), ['k']);
+  assert.deepEqual(keys('Term\n:   def\n\n    cont [@k]\n'), ['k']);
+});
+
+test('code: list items, link destinations, math, raw HTML and autolinks change how backticks pair, as in Pandoc', () => {
+  assert.deepEqual(keys('a `x\n- y` b [@k] `z` c [@m] `\n'), ['k', 'm'], 'a lazy list marker line in a paragraph');
+  assert.deepEqual(keys('[t](http://x`y) more [@k] `z`\n'), ['k']);
+  assert.deepEqual(keys('$x`$ [@k] `y`\n'), ['k']);
+  assert.deepEqual(keys('<span title="`">t</span> [@k] `y`\n'), ['k']);
+  assert.deepEqual(keys('<!-- `x --> [@k] `y`\n'), ['k']);
+  assert.deepEqual(keys('<http://x/`y> [@k] `z`\n'), ['k']);
+  assert.deepEqual(keys('**`x** [@k] `y`\n'), []);
+});
+
+test('citations: @ in an autolink, a link or image destination or title, a reference definition or an HTML tag is not a citation', () => {
+  assert.deepEqual(keys('See <https://medium.com/@lab/dataset-release> now.'), []);
+  assert.deepEqual(keys('See [notes](https://medium.com/@lab/1234) now.'), []);
+  assert.deepEqual(keys('See [notes](https://medium.com/@lab/1234 "title @tt") now.'), []);
+  assert.deepEqual(keys('See [notes](<https://medium.com/@lab/x y>) now.'), []);
+  assert.deepEqual(keys('See [notes][r].\n\n[r]: https://medium.com/@lab/def "t @tt"\n'), []);
+  assert.deepEqual(keys('![img](https://x.org/@lab/a.png) now.'), []);
+  assert.deepEqual(keys('<a href="https://medium.com/@lab">x</a> and <img src="@lab.png"> now.'), []);
+  assert.deepEqual(keys('[notes](https://medium.com/@lab/1234)[@k] and [t](u) [@m]'), ['k', 'm']);
+  // A bare URL is prose to Pandoc, and so is the @ in it.
+  assert.deepEqual(keys('See https://medium.com/@lab/bare now.'), ['lab/bare']);
+});
+
+test('code: a block the grammar may misread never hides prose', () => {
+  // Pandoc reads the comment as a raw block and the first ~~~ as a fence
+  // closed by the second; without the raw block, the second ~~~ would open a
+  // fence that hides @tilde. Read either way, nothing between is hidden.
+  const md = '<!-- @r -->\n~~~\n[see @a; @b]\n\n(\n\n~~~\n@tilde\n~~~\n\nafter [@d]';
+  for (const k of ['a', 'b', 'tilde', 'd']) assert.ok(keys(md).includes(k), `${k} is read: ${JSON.stringify(keys(md))}`);
+  // A fence opened in a list item and closed at the margin: Pandoc closes it
+  // only inside the item, so neither reading hides what the other prints.
+  assert.deepEqual(keys('- item one\n\n  ```\n  code [@a]\n```\nafter [@b]\n```\n'), ['a', 'b']);
+});
+
+test('citations: the character before a narrative @ decides it as in Pandoc', () => {
+  assert.deepEqual(keys('x_@k y'), ['k']);
+  assert.deepEqual(keys(' @@k y'), ['k']);
+  assert.deepEqual(keys('x@@k y'), ['k']);
+  assert.deepEqual(keys(' \\\\@k y'), ['k'], 'an escaped backslash does not escape the @');
+  assert.deepEqual(keys('x\\@k y'), []);
+  assert.deepEqual(keys(' .@k y'), []);
+  assert.deepEqual(keys('e.g.@k'), []);
+  assert.deepEqual(keys('x…@k'), ['k']);
+  assert.deepEqual(keys('1@k y and é@k'), []);
+  // After a citation's key or an @word that cites nothing, an @ cites again.
+  assert.deepEqual(keys('@a@b and x@y@z and e.g.@dot@ahk and x@y.z@w'), ['a', 'b', 'z', 'ahk']);
+  assert.deepEqual(keys('\\@esc@a@b'), ['b'], 'after an escaped @, the word is a word');
+});
+
+test('quotes: a quotation in emphasis, strikeout, after a colon or a dash is a quotation', () => {
+  for (const md of [
+    `They wrote *"${Q}"* [@k].`,
+    `They wrote **"${Q}"** [@k].`,
+    `They wrote _"${Q}"_ [@k].`,
+    `They wrote ~~"${Q}"~~ [@k].`,
+    `They wrote:"${Q}" [@k].`,
+    `They wrote —"${Q}" [@k].`,
+    `They wrote *'${Q}'* [@k].`,
+  ]) {
+    assert.deepEqual(quotes(md), [[Q, ['k']]], md);
+  }
+});
+
+test('quotes: guillemets, low-high quotes, single guillemets and corner brackets are quotation marks', () => {
+  for (const md of [
+    `Ils écrivent «${Q}» [@k].`,
+    `Ils écrivent « ${Q} » [@k].`,
+    `Ils écrivent « ${Q} » [@k].`,
+    `Sie schreiben „${Q}“ [@k].`,
+    `Oni piszą „${Q}” [@k].`,
+    `Sie schreiben ‚${Q}‘ [@k].`,
+    `Sie schreiben »${Q}« [@k].`,
+    `They wrote ‹${Q}› [@k].`,
+    `They wrote 「${Q}」 [@k].`,
+    `They wrote \`\`${Q}'' [@k].`,
+  ]) {
+    assert.deepEqual(quotes(md), [[Q, ['k']]], md);
+  }
+});
+
+test('quotes: a block quote in a list item, at any marker, is a block quotation', () => {
+  assert.deepEqual(quotes(`- > ${Q} [@k]\n`), [[Q, ['k']]]);
+  assert.deepEqual(quotes(`1. > ${Q} [@k]\n`), [[Q, ['k']]]);
+  assert.deepEqual(quotes(`- item\n\n    > ${Q} [@k]\n`), [[Q, ['k']]]);
+  // Two items are two quotations.
+  assert.deepEqual(quotes(`- > ${Q} [@k]\n- > ${Q} too [@m]\n`), [[Q, ['k']], [`${Q} too`, ['m']]]);
+});
+
+test('quotes: a code span the grammar reads as prose does not pair its quote mark with a quotation after it', () => {
+  // Pandoc reads `a\nb "c` as code. Read as prose, its quote mark would pair
+  // with the one that opens the quotation after it, and the quotation would
+  // go unchecked; it is found in either reading.
+  const md = 'Use `a\nb "c` then ("every lattice point is visible from the origin") [@k].';
+  assert.ok(quotes(md).some(([t, k]) => t === 'every lattice point is visible from the origin' && k.join() === 'k'), JSON.stringify(quotes(md)));
+});
+
+test("quotes: a quotation inside a cluster's prefix or suffix is attributed to that cluster", () => {
+  assert.deepEqual(quotes(`[@k, who write "${Q}"]`), [[Q, ['k']]]);
+  assert.deepEqual(quotes(`See @k [p. 4, "${Q}"] here.`), [[Q, ['k']]]);
+  assert.deepEqual(quotes(`[@a; @k, p. 4 "${Q}"]`), [[Q, ['a', 'k']]]);
+  // A quotation outside a cluster does not close inside one.
+  assert.deepEqual(quotes(`He said "${Q} [@k, see "x"] and more.`), [['x', ['k']]]);
+});
+
+test("raw citations: a DOI, an identifier or an author-year citation inside a cluster's prefix or suffix is typed as text", () => {
+  assert.deepEqual(raws('[@islands2022, see also (Fabricated, 2019) and doi:10.9999/invented.2019]'), [
+    ['author-year', '(Fabricated, 2019)'],
+    ['doi', 'doi:10.9999/invented.2019'],
+  ]);
+  assert.deepEqual(raws('[@k, p. 3; see Doe, 2019]'), []);
+  assert.deepEqual(raws('[@k, p. 3, Doe, 2019] and [@k Smith 2020]'), [['author-year', 'Doe, 2019'], ['author-year', 'Smith 2020']]);
+  assert.deepEqual(raws('@k [see https://doi.org/10.1/x]'), [['doi', 'https://doi.org/10.1/x']]);
+  // The key, locator and ordinary suffixes are not.
+  assert.deepEqual(raws('[@10.1234/abc, pp. 33-35, emphasis added] and [@k, chap. 3] and [-@k, in press]'), []);
+});
+
+test('raw citations: numeric markers are typed citations, but not an interval, a reference link, a definition, math or an escape', () => {
+  assert.deepEqual(raws('It holds [1]. Others agree [2-4], [5, 7] and [8–10; 12].'), [
+    ['numeric', '[1]'], ['numeric', '[2-4]'], ['numeric', '[5, 7]'], ['numeric', '[8–10; 12]'],
+  ]);
+  assert.deepEqual(raws('An interval [0, 1], a link [text][1], an escaped \\[1], math $[1, 2]$ and `[3]`.\n\n[1]: https://example.org\n'), []);
+  // A source quoted with its own reference marker is quoted, not cited.
+  assert.deepEqual(raws(`They wrote "a famous construction due to Horton [2] shows this" [@k].`), []);
+});
+
+test('raw citations: a typed reference list is typed citations', () => {
+  const md = [
+    'Text [@k].',
+    '',
+    '### References',
+    '',
+    '[1] G. Ghost and P. Phantom, "Ghost reference never verified," Phantom Letters, vol. 3, pp. 1-10, 2021.',
+    '',
+    'Ghost, G., & Phantom, P. (2021). Ghost reference never verified. *Phantom Letters*, 3(2), 1-10.',
+    '',
+    'Phantom P, Ghost G. Another ghost reference. Phantom Lett. 2020;4(1):11-20.',
+    '',
+    'Ghost, Gerald, and Paul Phantom. 2019. "A Chicago entry." Phantom Letters 2 (1): 3–9.',
+    '',
+  ].join('\n');
+  const kinds = raws(md);
+  for (const typed of ['### References', '[1]', 'vol. 3, pp. 1-10', 'Ghost, G., & Phantom, P. (2021)', '3(2), 1-10', '2020;4(1):11-20', 'Ghost, Gerald, and Paul Phantom. 2019.']) {
+    assert.ok(kinds.some(([, r]) => r.includes(typed)), `${typed} is reported: ${JSON.stringify(kinds)}`);
+  }
+  for (const heading of ['## Bibliography', '**Works Cited**', 'References:', 'Literature Cited']) {
+    assert.deepEqual(raws(`Text.\n\n${heading}\n\nMore text.`), [['reference', heading]], heading);
+  }
+  assert.deepEqual(raws('## References to earlier work\n\nThe term references is common.'), []);
+});
+
+test('the drafter is sent back for a numeric marker or a reference list it typed', () => {
+  const problems = draftProblems({ draft: 'It holds [@k] and more [1].\n\n## References\n\n[1] A. Ghost, "T," J., 2020.\n', gaps: [] }, ['k']).join('\n');
+  assert.match(problems, /writes a citation as text, "\[1\]"/);
+  assert.match(problems, /types a reference list, "## References"; leave it out/);
+});

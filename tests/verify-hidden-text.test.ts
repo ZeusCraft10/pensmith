@@ -1,0 +1,174 @@
+// tests/verify-hidden-text.test.ts — text Pandoc prints is text the verifier
+// reads, through the real `pensmith verify`.
+//
+// The grammar skips code, and it used to skip more than Pandoc does: a stray
+// backtick or a TeX ``quote'' paired with a backtick paragraphs later, an
+// unclosed fence ran to the end of the draft and an escaped backtick opened
+// a code span. It also missed quotations in emphasis, after a colon, in
+// guillemets or low-high quotes and in a list item's block quote, and never
+// looked inside a cluster's prefix or suffix. Pandoc prints all of that as
+// prose, so a made-up quotation or a typed citation there reached the export
+// with every command exiting 0. Each draft here hides one of those, beside a
+// real citation of a paper whose open-access PDF is recorded: each made-up
+// quotation must be NOT_FOUND and each typed citation RAW_CITATION, and the
+// section must block.
+//
+// The other way round, `@` in an indented code block, an autolink or a link
+// destination is not a citation to Pandoc, so it must not be FABRICATED.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { VISIBLE_ISLANDS_BIB, verifySection, type VerifiedSection } from './lib/verify-cli.js';
+
+const KEY = 'islands';
+const BIB = VISIBLE_ISLANDS_BIB(KEY);
+
+const CORPUS = JSON.parse(readFileSync(new URL('./fixtures/known-bad-quotes.json', import.meta.url), 'utf8')) as {
+  known_bad: Array<{ quote: string }>;
+};
+/** Known-bad quotations of the recorded paper with no quote marks or `[n]` of their own. */
+const BAD = CORPUS.known_bad.map((b) => b.quote).filter((q) => !/[“”"[\]]/.test(q));
+
+/** The quotation rows of `v` whose quote is `q`, quote marks and case aside. */
+function rowsFor(v: VerifiedSection, q: string): VerifiedSection['record']['quotes'] {
+  const norm = (s: string): string => s.replace(/[“”"«»„‚‘’…]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+  return v.record.quotes.filter((r) => norm(r.quote).length > 0 && norm(q).startsWith(norm(r.quote).slice(0, 30)));
+}
+
+function assertEachNotFound(v: VerifiedSection, cases: ReadonlyArray<readonly [string, string]>): void {
+  for (const [form, q] of cases) {
+    const rows = rowsFor(v, q);
+    assert.ok(rows.some((r) => r.verdict === 'NOT_FOUND'), `${form}: "${q}" has no NOT_FOUND row\n${JSON.stringify(v.record.quotes, null, 1)}`);
+  }
+  assert.equal(v.status, 2, `made-up quotations block\n${v.out}`);
+  assert.equal(v.record.status, 'failed');
+}
+
+test('BAD holds enough made-up quotations for every form below', () => {
+  assert.ok(BAD.length >= 8, BAD.join('\n'));
+});
+
+// Each draft on its own: one hiding backtick changes how every later one pairs.
+const HIDDEN_BY_CODE: Array<[string, (q: string) => string[]]> = [
+  ['between two TeX ``quotes\'\' paragraphs apart', (q) => [
+    `The so-called \`\`islands problem'' is a classic one [@${KEY}].`,
+    `As the authors put it, "${q}" [@${KEY}, p. 2].`,
+    "This is the ``visible'' variant.",
+  ]],
+  ['after a stray backtick', (q) => [
+    `Run the tool with the \`--force flag first [@${KEY}].`,
+    `They also wrote "${q}" [@${KEY}, p. 2].`,
+    'Then pass `--yes` too.',
+  ]],
+  ['beside an escaped backtick', (q) => [
+    `A literal \\\` mark, and "${q}" [@${KEY}, p. 2] with \`x\` after it.`,
+  ]],
+  ['after an unclosed fence', (q) => [
+    `The construction is known [@${KEY}].`,
+    '~~~',
+    `Finally, "${q}" [@${KEY}, p. 2].`,
+  ]],
+  ['after an unclosed backtick fence', (q) => [
+    `The construction is known [@${KEY}].`,
+    '```',
+    `Finally, "${q}" [@${KEY}, p. 2].`,
+  ]],
+  ['after a line that opens with inline ```code```', (q) => [
+    `\`\`\`R\`\`\` is the language we used [@${KEY}], and`,
+    `then "${q}" [@${KEY}, p. 2].`,
+    '```',
+  ]],
+];
+
+for (const [form, paragraphs] of HIDDEN_BY_CODE) {
+  test(`verify: a quotation ${form} is still checked`, () => {
+    const q = BAD[1]!;
+    const draft = `# Introduction\n\n${paragraphs(q).join('\n\n')}\n`;
+    assertEachNotFound(verifySection(draft, BIB), [[form, q]]);
+  });
+}
+
+test('verify: a quotation in emphasis, after a colon, in guillemets or low-high quotes, or in a list item block quote is checked', () => {
+  const forms: Array<[string, (q: string) => string]> = [
+    ['italic straight quotes', (q) => `As the authors put it, *"${q}"* [@${KEY}, p. 2].`],
+    ['bold straight quotes', (q) => `As the authors put it, **"${q}"** [@${KEY}, p. 2].`],
+    ['after a colon', (q) => `The authors wrote:"${q}" [@${KEY}, p. 2].`],
+    ['guillemets', (q) => `Les auteurs écrivent «${q}» [@${KEY}, p. 2].`],
+    ['spaced guillemets', (q) => `Les auteurs écrivent « ${q} » [@${KEY}, p. 2].`],
+    ['low-high double quotes', (q) => `Die Autoren schreiben „${q}“ [@${KEY}, p. 2].`],
+    ['low-high single quotes', (q) => `Die Autoren schreiben ‚${q}‘ [@${KEY}, p. 2].`],
+    ['a block quote in a list item', (q) => `- > ${q} [@${KEY}, p. 2]`],
+  ];
+  const cases = forms.map(([form], i) => [form, BAD[i % BAD.length]!] as const);
+  const draft = `# Introduction\n\n${forms.map(([, wrap], i) => wrap(BAD[i % BAD.length]!)).join('\n\n')}\n`;
+  assertEachNotFound(verifySection(draft, BIB), cases);
+});
+
+test("verify: a quotation or a typed citation in a cluster's prefix or suffix is checked", () => {
+  const draft = [
+    '# Introduction',
+    '',
+    `Visible islands are rare [@${KEY}, who write "${BAD[4]}"].`,
+    '',
+    `They are rare in practice [@${KEY}, see also (Fabricated, 2019) and doi:10.9999/invented.2019].`,
+    '',
+    `Others agree [@${KEY}, p. 3; see Doe, 2019].`,
+    '',
+    `The bound is tight [@${KEY}, Phantom 2020].`,
+    '',
+  ].join('\n');
+  const v = verifySection(draft, BIB);
+  assertEachNotFound(v, [['in a cluster suffix', BAD[4]!]]);
+  const raw = v.record.citations.filter((c) => c.verdict === 'RAW_CITATION').map((c) => c.citekey);
+  for (const typed of ['(Fabricated, 2019)', 'doi:10.9999/invented.2019', 'Phantom 2020']) {
+    assert.ok(raw.includes(typed), `${typed} is RAW_CITATION: ${JSON.stringify(v.record.citations)}`);
+  }
+  assert.equal(v.record.citations.find((c) => c.citekey === KEY)?.verdict, 'OK', 'the real citation still verifies');
+});
+
+test('verify: a typed reference list and numeric [n] markers are RAW_CITATION and block', () => {
+  const draft = [
+    '# Introduction',
+    '',
+    `Visible islands are rare [@${KEY}]. Sediment budgets shift within a decade [1], as others found [2-4].`,
+    '',
+    '### References',
+    '',
+    '[1] G. Ghost and P. Phantom, "Ghost reference never verified," Phantom Letters, vol. 3, pp. 1-10, 2021.',
+    '',
+    'Ghost, G., & Phantom, P. (2021). Ghost reference never verified. *Phantom Letters*, 3(2), 1-10.',
+    '',
+    'Phantom P, Ghost G. Another ghost reference. Phantom Lett. 2020;4(1):11-20.',
+    '',
+  ].join('\n');
+  const v = verifySection(draft, BIB);
+  assert.equal(v.status, 2, v.out);
+  assert.equal(v.record.status, 'failed');
+  const raw = v.record.citations.filter((c) => c.verdict === 'RAW_CITATION').map((c) => c.citekey);
+  for (const typed of ['[1]', '[2-4]', '### References', 'Ghost, G., & Phantom, P. (2021)', '2020;4(1):11-20']) {
+    assert.ok(raw.some((r) => r.includes(typed)), `${typed} is RAW_CITATION: ${JSON.stringify(raw)}`);
+  }
+  assert.ok(raw.filter((r) => r === '[1]').length >= 2, `both [1] markers are reported: ${JSON.stringify(raw)}`);
+  const ieee = v.record.citations.find((c) => c.citekey === '[1]');
+  assert.match(ieee?.reason ?? '', /\\\[/, 'the reason says how to write a bracket that is not a citation');
+});
+
+test('verify: @ in an indented code block, an autolink or a link destination is not a citation', () => {
+  const draft = [
+    '# Introduction',
+    '',
+    `The construction is described in full elsewhere [@${KEY}].`,
+    '',
+    '    class Pool:',
+    '        @staticmethod',
+    '        def make(): ...',
+    '',
+    'See the release notes (<https://medium.com/@lab/dataset-release>) and [the post](https://medium.com/@lab/1234 "by @lab").',
+    '',
+  ].join('\n');
+  const v = verifySection(draft, BIB);
+  assert.deepEqual(v.record.citations.map((c) => [c.citekey, c.verdict]), [[KEY, 'OK']], v.out);
+  assert.equal(v.status, 0, v.out);
+  assert.equal(v.record.status, 'verified');
+});
