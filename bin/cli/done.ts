@@ -490,14 +490,14 @@ export async function reCheckFinalMd(
   const draftRaw = draftCites.map((c) => c.raw);
   const finalRaw = finalCites.map((c) => c.raw);
   const rewritten = addedEntries(finalRaw, draftRaw);
+  const droppedRaw = addedEntries(draftRaw, finalRaw);
   if (rewritten.length > 0) {
     return {
       passed: false,
-      reason: `a citation in the humanized FINAL.md is not written as in .paper/DRAFT.md: ${rewritten.join(', ')} (DRAFT.md has ${addedEntries(draftRaw, finalRaw).join(', ') || 'no other'})`,
+      reason: `a citation in the humanized FINAL.md is not written as in .paper/DRAFT.md: ${rewritten.join(', ')} (DRAFT.md has ${droppedRaw.join(', ') || 'no other'})`,
     };
   }
   // A citation left out, though its key is still cited elsewhere: the claim it backed has no source now.
-  const droppedRaw = addedEntries(draftRaw, finalRaw);
   if (droppedRaw.length > 0) {
     return {
       passed: false,

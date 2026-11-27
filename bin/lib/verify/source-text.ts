@@ -29,8 +29,10 @@ import { extractPdfText, isImageOnlyText, MAX_PDF_BYTES } from '../pdf-text.js';
 import { lookupOaPdfs as openAlexPdfs } from '../sources/openalex.js';
 import { lookupOaPdfs as unpaywallPdfs } from '../sources/unpaywall.js';
 import { contactEmail, unavailableDetail, type OaPdfAnswer } from '../sources/work-record.js';
-import { pdfIdentity } from '../source-hydrate.js';
+import { pdfIdentity, type PdfIdentity, type PrintedWork } from '../source-hydrate.js';
 import { prepareSource, type QuoteSource } from './quote-match.js';
+
+export type { PrintedWork } from '../source-hydrate.js';
 
 /** Links tried per work, best first. */
 const MAX_LINKS = 3;
@@ -88,48 +90,50 @@ async function fetchPdf(url: string): Promise<{ bytes: Buffer } | { reason: stri
   return { reason: 'too many redirects' };
 }
 
-/** The cited work as its own PDF prints it: its whole title, and its authors' family names for the byline. */
-export interface PrintedWork {
-  title: string;
-  names: ReadonlyArray<{ family?: string | undefined }>;
+/**
+ * A PDF read in this run: its text, the text prepared for matching once a
+ * quotation is matched against it, and what its opening shows about each
+ * work it was read as.
+ */
+interface ReadPdf {
+  text: string;
+  source?: QuoteSource;
+  identity: WeakMap<PrintedWork, PdfIdentity>;
 }
 
 /**
- * The texts of the PDFs read in this run, by link, each prepared for
- * matching once a quotation is matched against it. A PDF is read once
- * however many works it is checked as.
+ * The PDFs read in this run, by link: each read once however many works it
+ * is checked as, and 'scanned' for one that is scanned images, with no text
+ * to check, so that later quotations do not fetch it again.
  */
-export type ReadPdfs = Map<string, { text: string; source?: QuoteSource }>;
+export type ReadPdfs = Map<string, ReadPdf | 'scanned'>;
 
 /**
- * A text found: the PDF link it came from, and the text prepared for
- * matching. `doubt`: why the PDF could not be confirmed as the work, when it
- * could not.
+ * A text found: the PDF link it came from, the copy it was read from ("OA
+ * PDF", "arXiv PDF"), and the text prepared for matching. `doubt`: why the
+ * PDF could not be confirmed as the work, when it could not.
  */
 interface FoundText {
   kind: 'text';
   url: string;
+  via: string;
   source: QuoteSource;
   doubt?: string;
 }
 
-export type SourceText =
-  /** `via`: the copy the text was read from ("OA PDF", "arXiv PDF"). */
-  | (FoundText & { via: string })
-  | { kind: 'none'; scanned: boolean; reason: string };
+export type SourceText = FoundText | { kind: 'none'; scanned: boolean; reason: string };
 
-/** What reading a work's links has found so far: the first PDF in doubt, and how many were not the work. */
+/** What reading a work's links has found so far: the first PDF in doubt, read `via` that copy. */
 interface Search {
-  doubtful?: FoundText & { via: string };
-  wrong: number;
+  doubtful?: { url: string; via: string; pdf: ReadPdf; doubt: string };
 }
 
 /**
- * The text of the first PDF among `urls` confirmed as `work`, adding why
- * each other link failed to `failures`. The first PDF in doubt is kept in
- * `search`, as read `via` that copy, and each that is not the work counted
- * there. `seen` holds the PDFs already read in this run, by link; a failed
- * fetch is not kept, so the next quotation of the same work tries again.
+ * The text of the first PDF among `urls` confirmed as `work`, read `via`
+ * that copy, adding why each other link failed to `failures`. The first PDF
+ * in doubt is kept in `search`. `refuted`: a PDF was not the work. `seen`
+ * holds the PDFs already read in this run, by link; a failed fetch is not
+ * kept, so the next quotation of the same work tries again.
  */
 async function firstPdfText(
   urls: readonly string[],
@@ -138,11 +142,12 @@ async function firstPdfText(
   failures: string[],
   search: Search,
   via: string,
-): Promise<FoundText | { kind: 'none'; scanned: boolean }> {
+): Promise<FoundText | { kind: 'none'; scanned: boolean; refuted: boolean }> {
   let scanned = false;
+  let refuted = false;
   for (const url of urls) {
     let read = seen.get(url);
-    if (!read) {
+    if (read === undefined) {
       const got = await fetchPdf(url);
       if ('reason' in got) {
         failures.push(`${url}: ${got.reason}`);
@@ -155,25 +160,25 @@ async function firstPdfText(
         failures.push(`${url}: the PDF could not be read (${err instanceof Error ? err.message : String(err)})`);
         continue;
       }
-      if (isImageOnlyText(text)) {
-        scanned = true;
-        failures.push(`${url}: the PDF appears to be scanned images, with no text to check`);
-        continue;
-      }
-      read = { text };
+      read = isImageOnlyText(text) ? 'scanned' : { text, identity: new WeakMap() };
       seen.set(url, read);
     }
-    const identity = pdfIdentity(read.text, work);
+    if (read === 'scanned') {
+      scanned = true;
+      failures.push(`${url}: the PDF appears to be scanned images, with no text to check`);
+      continue;
+    }
+    let identity = read.identity.get(work);
+    if (!identity) read.identity.set(work, (identity = pdfIdentity(read.text, work)));
     if (identity.kind === 'refuted') {
-      search.wrong += 1;
+      refuted = true;
       failures.push(`${url}: ${identity.why}`);
       continue;
     }
-    read.source ??= prepareSource(read.text);
-    if (identity.kind === 'confirmed') return { kind: 'text', url, source: read.source };
-    search.doubtful ??= { kind: 'text', url, source: read.source, doubt: identity.why, via };
+    if (identity.kind === 'confirmed') return { kind: 'text', url, via, source: (read.source ??= prepareSource(read.text)) };
+    search.doubtful ??= { url, via, pdf: read, doubt: identity.why };
   }
-  return { kind: 'none', scanned };
+  return { kind: 'none', scanned, refuted };
 }
 
 /** The PDF links a registry's answer lists, noting in `notes` why it lists none. */
@@ -206,8 +211,9 @@ export async function workText(
 ): Promise<SourceText> {
   const reasons: string[] = [];
   const tried = new Set<string>();
-  const search: Search = { wrong: 0 };
+  const search: Search = {};
   let scanned = false;
+  let refuted = false;
   /** The text of the first of `urls` not tried yet confirmed as `work`, adding why each other failed to `failures`. */
   const read = async (urls: readonly string[], failures: string[]): Promise<FoundText | null> => {
     const fresh = urls.filter((u) => !tried.has(u)).slice(0, MAX_LINKS);
@@ -215,36 +221,40 @@ export async function workText(
     const got = await firstPdfText(fresh, work, seen, failures, search, 'OA PDF');
     if (got.kind === 'text') return got;
     scanned ||= got.scanned;
+    refuted ||= got.refuted;
     return null;
   };
   if (ids.doi) {
     const notes: string[] = [];
     const failures: string[] = [];
     const viaOpenAlex = await read(linksFrom('OpenAlex', await openAlexPdfs(ids.doi), notes), failures);
-    if (viaOpenAlex) return { ...viaOpenAlex, via: 'OA PDF' };
+    if (viaOpenAlex) return viaOpenAlex;
     if (contactEmail()) {
       const viaUnpaywall = await read(linksFrom('Unpaywall', await unpaywallPdfs(ids.doi), notes), failures);
-      if (viaUnpaywall) return { ...viaUnpaywall, via: 'OA PDF' };
+      if (viaUnpaywall) return viaUnpaywall;
     } else {
       notes.push('set PENSMITH_CONTACT_EMAIL so Unpaywall can be asked too');
     }
     const why = [...failures, ...notes].join('; ');
     // Nothing was tried when no registry listed an open-access PDF.
     reasons.push(tried.size === 0 ? `No OA PDF available for DOI ${ids.doi}: ${why}`
-      : search.wrong > 0 ? `No open-access PDF that pensmith could confirm is the cited work: ${why}`
+      : refuted ? `No open-access PDF that pensmith could confirm is the cited work: ${why}`
       : `PDF fetch/parse failed: ${why}`);
   }
   if (ids.arxiv) {
     // arXiv serves the latest version, or the one the ID names ("2003.02433v2").
     // Not through `read`: a DOI link at this address that failed is asked again.
     const failures: string[] = [];
-    const before = search.wrong;
     const got = await firstPdfText([`https://arxiv.org/pdf/${ids.arxiv}`], work, seen, failures, search, 'arXiv PDF');
-    if (got.kind === 'text') return { ...got, via: 'arXiv PDF' };
+    if (got.kind === 'text') return got;
     scanned ||= got.scanned;
-    const what = search.wrong > before ? 'was not taken for the cited work' : 'could not be read';
+    const what = got.refuted ? 'was not taken for the cited work' : 'could not be read';
     if (failures.length > 0) reasons.push(`the arXiv PDF of ${ids.arxiv} ${what}: ${failures.join('; ')}`);
   }
-  if (search.doubtful) return search.doubtful;
+  if (search.doubtful) {
+    // Prepared only now: a copy in doubt is matched against only when no copy is confirmed.
+    const { url, via, pdf, doubt } = search.doubtful;
+    return { kind: 'text', url, via, source: (pdf.source ??= prepareSource(pdf.text)), doubt };
+  }
   return { kind: 'none', scanned, reason: reasons.join('; ') };
 }

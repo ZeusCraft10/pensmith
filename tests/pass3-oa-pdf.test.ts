@@ -22,14 +22,12 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runPass3 } from '../bin/lib/verify/pass3.js';
 import { isolatedCliEnv } from './lib/cli-env.js';
+import { VISIBLE_ISLANDS_CSL } from './lib/verify-cli.js';
 
 const DOI = '10.1556/012.2022.01524';
 const KEY = 'leuchtner2022';
 // The entry as CITATIONS.bib gives it: Pass 3 reads a PDF only as the work whose title and byline head it.
-const WORK = {
-  title: 'A Note on Visible Islands',
-  author: [{ family: 'Leuchtner', given: 'Sophie' }, { family: 'Nicolás', given: 'Carlos M.' }, { family: 'Suk', given: 'Andrew' }],
-};
+const WORK = VISIBLE_ISLANDS_CSL;
 
 /** One quotation per sentence, each attributed to `key`. */
 function draftQuoting(quotes: readonly string[], key = KEY): string {

@@ -52,8 +52,8 @@ import {
 import { isOfflineMode } from '../network-mode.js';
 import { oneLine } from './verdict-rows.js';
 import { normalizeDoi, sameDoi } from '../doi.js';
-import { cslDateYear, cslNames, firstString, type WorkName, type WorkRecord } from '../sources/work-record.js';
-import { matchWork, withoutRetractionLabel, type ClaimedWork } from './work-match.js';
+import type { WorkRecord } from '../sources/work-record.js';
+import { claimedWork, matchWork, withoutRetractionLabel, type ClaimedWork } from './work-match.js';
 import { registryList, resolveId, workIdentifiers, type IdResolution, type WorkId } from './resolve.js';
 
 export type { FreshnessResult } from './freshness.js';
@@ -109,20 +109,6 @@ export interface Bib {
   entries: Map<string, BibEntry>;
   /** Raw BibTeX fields, for the identifiers CSL has no slot for. */
   fields: Map<string, Record<string, string>>;
-}
-
-/** What the entry says about the work: title, authors (or editors), year, journal. */
-function claimedWork(entry: BibEntry): ClaimedWork {
-  const authors: WorkName[] = cslNames(entry['author']);
-  const claimed: ClaimedWork = {
-    title: firstString(entry.title) ?? '',
-    authors: authors.length > 0 ? authors : cslNames(entry['editor']),
-  };
-  const year = cslDateYear(entry['issued']);
-  if (year !== undefined) claimed.year = year;
-  const venue = firstString(entry['container-title']);
-  if (venue) claimed.venue = venue;
-  return claimed;
 }
 
 function result(citekey: string, verdict: Pass1Verdict, reason: string, titleJW = 0, authorJW = 0): Pass1Result {

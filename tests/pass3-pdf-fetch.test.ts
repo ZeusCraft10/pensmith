@@ -8,19 +8,18 @@
 // the SSRF guard refuses a private address, and a redirect is followed only
 // through the same guard.
 
-import { mock, test } from 'node:test';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import dnsPromises from 'node:dns/promises';
 import * as fsp from 'node:fs/promises';
-import { syncBuiltinESMExports } from 'node:module';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runPass3, type Pass3Result } from '../bin/lib/verify/pass3.js';
 import { _resetWarnedForTest } from '../bin/lib/http.js';
 import { pensmithHttpCacheDir } from '../bin/lib/paths.js';
-import { JSON_HEADERS, useMockRegistries } from './lib/mock-registries.js';
+import { JSON_HEADERS, listOaPdfs, showPass3, useMockRegistries, withPublicDns } from './lib/mock-registries.js';
 import { textPdf } from './lib/pdf-fixture.js';
+import { VISIBLE_ISLANDS_CSL } from './lib/verify-cli.js';
 
 // Live transport against a MockAgent with net connect disabled, not cassette
 // replay, with an empty HTTP cache for each test.
@@ -40,11 +39,7 @@ const DRAFT = [
   '',
 ].join('\n');
 // The work the served PDF is: Pass 3 reads a PDF only as the work whose title and byline head it.
-const ISLANDS = {
-  title: 'A Note on Visible Islands',
-  author: [{ family: 'Leuchtner', given: 'Sophie' }, { family: 'Nicolás', given: 'Carlos M.' }, { family: 'Suk', given: 'Andrew' }],
-};
-const BIB = new Map([['k', { DOI, ...ISLANDS }]]);
+const BIB = new Map([['k', { DOI, ...VISIBLE_ISLANDS_CSL }]]);
 
 interface Served {
   pdfUrl: string;
@@ -71,9 +66,7 @@ async function pass3With(s: Served): Promise<{ results: Pass3Result[]; hits: Rec
 
   const agent = mockAgent();
   const hits: Record<string, number> = { unpaywall: 0 };
-  agent.get('https://api.openalex.org').intercept({ path: (p) => p.startsWith('/works/doi:'), method: 'GET' }).reply(200,
-    JSON.stringify({ id: 'https://openalex.org/W1', doi: `https://doi.org/${DOI}`, best_oa_location: { is_oa: true, pdf_url: s.pdfUrl }, locations: (s.morePdfUrls ?? []).map((u) => ({ is_oa: true, pdf_url: u })) }),
-    { headers: JSON_HEADERS }).persist();
+  listOaPdfs(agent, [s.pdfUrl, ...(s.morePdfUrls ?? [])]);
   agent.get('https://api.unpaywall.org').intercept({ path: (p) => p.startsWith('/v2/'), method: 'GET' }).reply(() => {
     hits['unpaywall']! += 1;
     const body = { doi: DOI, title: 'A Paper', year: 2020, is_oa: true, z_authors: [{ given: 'Ann', family: 'Smith' }], best_oa_location: { url_for_pdf: s.unpaywallPdfUrl ?? s.pdfUrl } };
@@ -99,11 +92,10 @@ async function pass3With(s: Served): Promise<{ results: Pass3Result[]; hits: Rec
 }
 
 const pdf = () => ({ statusCode: 200, data: PDF, headers: { 'content-type': 'application/pdf' } });
-const show = (r: Pass3Result[]): string => r.map((x) => `${x.verdict}: ${x.reason}`).join('\n');
 
 test('pass 3: a real (compressed) PDF arrives byte for byte, so the misquotation is NOT_FOUND', async () => {
   const { results } = await pass3With({ pdfUrl: `${OA}/paper.pdf`, routes: { [`${OA}/paper.pdf`]: pdf } });
-  assert.deepEqual(results.map((r) => r.verdict), ['OK', 'NOT_FOUND'], show(results));
+  assert.deepEqual(results.map((r) => r.verdict), ['OK', 'NOT_FOUND'], showPass3(results));
 });
 
 // A server may label a real PDF with a type the HTTP cache treats as text
@@ -115,7 +107,7 @@ for (const type of ['application/javascript', 'application/x-bibtex', 'applicati
       pdfUrl: `${OA}/paper.pdf`,
       routes: { [`${OA}/paper.pdf`]: () => ({ statusCode: 200, data: PDF, headers: { 'content-type': type } }) },
     });
-    assert.deepEqual(results.map((r) => r.verdict), ['OK', 'NOT_FOUND'], show(results));
+    assert.deepEqual(results.map((r) => r.verdict), ['OK', 'NOT_FOUND'], showPass3(results));
   });
 }
 
@@ -126,7 +118,7 @@ for (const type of ['text/plain', 'application/json']) {
       email: null,
       routes: { [`${OA}/paper.pdf`]: () => ({ statusCode: 200, data: PDF, headers: { 'content-type': type } }) },
     });
-    assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE', 'PDF_UNAVAILABLE'], show(results));
+    assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE', 'PDF_UNAVAILABLE'], showPass3(results));
     assert.ok(results[0]!.reason.includes(`served ${type} rather than a PDF`), results[0]!.reason);
   });
 }
@@ -145,14 +137,14 @@ test('pass 3: a redirect from the open-access link is followed to the PDF', asyn
       [`${OA}/files/paper.pdf`]: pdf,
     },
   });
-  assert.deepEqual(results.map((r) => r.verdict), ['OK', 'NOT_FOUND'], show(results));
+  assert.deepEqual(results.map((r) => r.verdict), ['OK', 'NOT_FOUND'], showPass3(results));
   assert.ok(hits[`${OA}/files/paper.pdf`]! >= 1);
 });
 
 test('pass 3: an open-access link to a private address is refused before any request', async () => {
   const { results, hits } = await pass3With({ pdfUrl: 'http://127.0.0.1:9/paper.pdf', routes: { 'http://127.0.0.1:9/paper.pdf': pdf } });
   assert.equal(hits['http://127.0.0.1:9/paper.pdf'], 0, 'the private address was never asked');
-  assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE', 'PDF_UNAVAILABLE'], show(results));
+  assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE', 'PDF_UNAVAILABLE'], showPass3(results));
 });
 
 test('pass 3: a redirect to a private address is refused', async () => {
@@ -164,7 +156,7 @@ test('pass 3: a redirect to a private address is refused', async () => {
     },
   });
   assert.equal(hits['http://127.0.0.1:9/paper.pdf'], 0, 'the private address was never asked');
-  assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE', 'PDF_UNAVAILABLE'], show(results));
+  assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE', 'PDF_UNAVAILABLE'], showPass3(results));
 });
 
 // OpenAlex may list only links that fail (a login page, a 404). Unpaywall
@@ -177,7 +169,7 @@ test('pass 3: when every OpenAlex link fails, Unpaywall is asked for another', a
     unpaywallPdfUrl: `${OA}/paper.pdf`,
     routes: { [`${OA}/login`]: login, [`${OA}/paper.pdf`]: pdf },
   });
-  assert.deepEqual(results.map((r) => r.verdict), ['OK', 'NOT_FOUND'], show(results));
+  assert.deepEqual(results.map((r) => r.verdict), ['OK', 'NOT_FOUND'], showPass3(results));
   assert.ok(hits[`${OA}/login`]! >= 1, 'the OpenAlex link was tried first');
 });
 
@@ -188,7 +180,7 @@ test('pass 3: when every OpenAlex link fails and no contact email is set, the re
     email: null,
     routes: { [`${OA}/login`]: login, [`${OA}/paper.pdf`]: pdf },
   });
-  assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE', 'PDF_UNAVAILABLE'], show(results));
+  assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE', 'PDF_UNAVAILABLE'], showPass3(results));
   assert.equal(hits['unpaywall'], 0);
   assert.match(results[0]!.reason, /served text\/html rather than a PDF/);
   assert.match(results[0]!.reason, /PENSMITH_CONTACT_EMAIL/);
@@ -213,7 +205,7 @@ for (const [what, bytes] of Object.entries(DAMAGED)) {
         pdfUrl: `${OA}/damaged.pdf`,
         routes: { [`${OA}/damaged.pdf`]: () => ({ statusCode: 200, data: bytes, headers: { 'content-type': 'application/pdf' } }) },
       });
-      assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE', 'PDF_UNAVAILABLE'], show(results));
+      assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE', 'PDF_UNAVAILABLE'], showPass3(results));
       assert.match(results[0]!.reason, /could not be read/);
       // Let any rejection pdf.js left behind surface before checking.
       await new Promise((r) => setTimeout(r, 50));
@@ -254,7 +246,7 @@ test('pass 3: a link that failed for one quotation is asked again for the next q
       [`${OA}/preprint.pdf`]: () => ({ statusCode: 200, data: PREPRINT, headers: { 'content-type': 'application/pdf' } }),
     },
   });
-  assert.deepEqual(results.map((r) => r.verdict), ['OK', 'OK'], show(results));
+  assert.deepEqual(results.map((r) => r.verdict), ['OK', 'OK'], showPass3(results));
   assert.match(results[0]!.reason, /preprint\.pdf/);
   assert.match(results[1]!.reason, /vor\.pdf/);
   assert.equal(hits[`${OA}/vor.pdf`], 2, 'the failed link was asked again');
@@ -278,37 +270,28 @@ async function arxivDoiPass3(
 ): Promise<{ results: Pass3Result[]; hits: number }> {
   _resetWarnedForTest();
   const agent = mockAgent();
-  agent.get('https://api.openalex.org').intercept({ path: (p) => p.startsWith('/works/doi:'), method: 'GET' }).reply(200,
-    JSON.stringify({ id: 'https://openalex.org/W2', doi: `https://doi.org/${ARXIV_DOI.toLowerCase()}`, best_oa_location: { is_oa: true, pdf_url: ARXIV_PDF }, locations: [] }),
-    { headers: JSON_HEADERS }).persist();
+  listOaPdfs(agent, [ARXIV_PDF]);
   let hits = 0;
   agent.get('https://arxiv.org').intercept({ path: `/pdf/${ARXIV_ID}`, method: 'GET' }).reply(() => {
     hits += 1;
     const a = answer(hits);
     return { statusCode: a.statusCode, data: a.data, responseOptions: { headers: a.headers } };
   }).persist();
-  // arxiv.org is a host name, so the SSRF guard resolves it: a public address
-  // answers in place of real DNS.
-  const lookup = mock.method(dnsPromises, 'lookup', async () => [{ address: '93.184.215.14', family: 4 }]);
-  syncBuiltinESMExports();
-  try {
-    return { results: await runPass3(draft, new Map([['k', { DOI: ARXIV_DOI, ...ISLANDS }]])), hits };
-  } finally {
-    lookup.mock.restore();
-    syncBuiltinESMExports();
-  }
+  // arxiv.org is a host name, which the SSRF guard resolves.
+  const results = await withPublicDns(() => runPass3(draft, new Map([['k', { DOI: ARXIV_DOI, ...VISIBLE_ISLANDS_CSL }]])));
+  return { results, hits };
 }
 
 test('pass 3: arXiv\'s PDF that failed as the DOI\'s open-access link is asked for again as the arXiv ID\'s, so the misquotation is NOT_FOUND', async () => {
   const { results, hits } = await arxivDoiPass3(MISQUOTE, (n) => (n === 1 ? login() : pdf()));
-  assert.deepEqual(results.map((r) => r.verdict), ['NOT_FOUND'], show(results));
+  assert.deepEqual(results.map((r) => r.verdict), ['NOT_FOUND'], showPass3(results));
   assert.match(results[0]!.reason, /checked against the arXiv PDF https:\/\/arxiv\.org\/pdf\/2109\.00022$/);
   assert.equal(hits, 2, 'arXiv was asked again');
 });
 
 test('pass 3: when arXiv\'s PDF fails as the DOI\'s link and as the arXiv ID\'s, the reason names both', async () => {
   const { results, hits } = await arxivDoiPass3(MISQUOTE, () => ({ statusCode: 404, data: '', headers: { 'content-type': 'text/html' } }));
-  assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE'], show(results));
+  assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE'], showPass3(results));
   assert.equal(hits, 2);
   assert.equal(results[0]!.reason,
     `PDF fetch/parse failed: ${ARXIV_PDF}: HTTP 404; set PENSMITH_CONTACT_EMAIL so Unpaywall can be asked too; ` +
@@ -317,7 +300,7 @@ test('pass 3: when arXiv\'s PDF fails as the DOI\'s link and as the arXiv ID\'s,
 
 test('pass 3: arXiv\'s PDF read as the DOI\'s open-access link is not fetched again', async () => {
   const { results, hits } = await arxivDoiPass3(DRAFT, pdf);
-  assert.deepEqual(results.map((r) => r.verdict), ['OK', 'NOT_FOUND'], show(results));
+  assert.deepEqual(results.map((r) => r.verdict), ['OK', 'NOT_FOUND'], showPass3(results));
   assert.match(results[0]!.reason, /checked against the OA PDF https:\/\/arxiv\.org\/pdf\/2109\.00022$/);
   assert.equal(hits, 1);
 });

@@ -89,3 +89,13 @@ export function bibEntry(e: { citekey: string; title: string; authors: string[];
 export const VISIBLE_ISLANDS_BIB = (key: string): string =>
   `@article{${key},\n  title = {A Note on Visible Islands},\n  author = {Leuchtner, Sophie and Nicol{\\'a}s, Carlos M. and Suk, Andrew},\n` +
   '  journal = {Studia Scientiarum Mathematicarum Hungarica},\n  year = {2022},\n  doi = {10.1556/012.2022.01524}\n}\n';
+
+/**
+ * The same work's title and authors as CSL-JSON, as citation-js reads them
+ * from VISIBLE_ISLANDS_BIB: Pass 3 reads a PDF only as the work whose title
+ * and byline head it.
+ */
+export const VISIBLE_ISLANDS_CSL = {
+  title: 'A Note on Visible Islands',
+  author: [{ family: 'Leuchtner', given: 'Sophie' }, { family: 'Nicolás', given: 'Carlos M.' }, { family: 'Suk', given: 'Andrew' }],
+};

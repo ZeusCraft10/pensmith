@@ -30,6 +30,7 @@
 
 import { search as crossrefSearch, fetchById as crossrefFetchById } from './sources/crossref.js';
 import { fetchById as arxivFetchById } from './sources/arxiv.js';
+import { escapeRe, upperBound } from './citation-grammar.js';
 import { arxivFromDoi, arxivIdsIn, bareArxivId, doisIn, normalizeDoi, sameDoi } from './doi.js';
 import { normalizeForFuzzy } from './fuzzy.js';
 import { nfkcNormalize } from './normalize.js';
@@ -40,6 +41,11 @@ import type { SourceCandidate } from './schemas/source-candidate.js';
 /** A work as its byline names it: its authors' family names. */
 interface NamedWork {
   names?: ReadonlyArray<{ family?: string | undefined }> | undefined;
+}
+
+/** A work as its own PDF prints it: its whole title, and its authors' family names for the byline. */
+export interface PrintedWork extends NamedWork {
+  title: string;
 }
 
 export type Hydration =
@@ -605,13 +611,12 @@ function runningText(line: string): boolean {
  */
 function namedIn(c: NamedWork, lines: readonly string[]): boolean {
   const keys = familyKeys(c).filter((k) => k.length >= 2);
-  if (keys.length === 0 || lines.length === 0) return false;
+  if (keys.length === 0) return false;
   const text = lines.join('\n');
-  const inText = bylineWords(text);
-  if (keys.some((k) => inText.has(k))) return true;
+  if (shareNamed(c, bylineWords(text)) > 0) return true;
   const cased = nfkcNormalize(text);
   return keys.some((k) => {
-    for (const m of cased.matchAll(new RegExp(k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu'))) {
+    for (const m of cased.matchAll(new RegExp(escapeRe(k), 'giu'))) {
       const before = cased[m.index - 1];
       const after = cased[m.index + m[0].length];
       const starts = before === undefined || !/\p{L}/u.test(before) || (/\p{Ll}/u.test(before) && /^\p{Lu}/u.test(m[0]));
@@ -623,7 +628,7 @@ function namedIn(c: NamedWork, lines: readonly string[]): boolean {
 }
 
 /** What the opening of a PDF's `text` shows about whether it is `work` (PdfIdentity). */
-export function pdfIdentity(text: string, work: { title: string } & NamedWork): PdfIdentity {
+export function pdfIdentity(text: string, work: PrintedWork): PdfIdentity {
   const opening = openingLines(text);
   const blockEnd = titleBlock(opening).length;
   const title = letters(work.title);
@@ -636,11 +641,7 @@ export function pdfIdentity(text: string, work: { title: string } & NamedWork): 
     all += f;
   }
   // The line holding letter `x` of `all`: the last one starting at or before it.
-  const lineAt = (x: number): number => {
-    let i = 0;
-    while (i + 1 < starts.length && starts[i + 1]! <= x) i += 1;
-    return i;
-  };
+  const lineAt = (x: number): number => upperBound(starts, x) - 1;
   // The BYLINE_LINES lines with letters from line `i` on, in direction `dir`.
   const near = (i: number, dir: 1 | -1): string[] => {
     const out: string[] = [];
@@ -649,7 +650,8 @@ export function pdfIdentity(text: string, work: { title: string } & NamedWork): 
   };
   const hasAuthors = familyKeys(work).some((k) => k.length >= 2);
   let doubt: string | undefined;
-  let heading: { line: string; within: boolean } | undefined;
+  // Why the PDF is not the work: the first notice's or supplement's heading the title is printed under or within.
+  let refutedBy: string | undefined;
   // The first title-block line that prints the title within longer text. A
   // work about the cited one can do that above the title and byline it
   // reprints ("Revisiting “<title>”"), so no title below it is confirmed.
@@ -664,25 +666,27 @@ export function pdfIdentity(text: string, work: { title: string } & NamedWork): 
     const marked = above.slice(0, blockEnd).find(notTheWorkHeading);
     const holds = p > starts[first]! && first < blockEnd && notTheWorkHeading(opening[first]!);
     if (marked !== undefined || holds) {
-      heading ??= marked !== undefined ? { line: marked, within: false } : { line: opening[first]!, within: true };
+      const line = marked ?? opening[first]!;
+      const what = NOTICE.test(line) ? 'a notice\'s heading' : 'a supplement\'s or an appendix\'s heading';
+      refutedBy ??= marked !== undefined ? `"${line}" above its title is ${what}` : `it prints its title within "${line}", ${what}`;
       continue;
     }
     const other = (within !== undefined && within < first ? opening[within] : undefined) ?? above.find((l) => othersByline(work, l) || runningText(l));
     if (!whole && first < blockEnd && titleLike(opening[first]!)) within ??= first;
-    const why = !whole ? 'it prints the title only within a longer line'
-      : first >= blockEnd ? 'it prints the title only below its opening lines'
-      : other !== undefined ? `"${other}" above the title may be another work's`
-      : hasAuthors ? (namedIn(work, near(last + 1, 1)) || namedIn(work, near(first - 1, -1)) ? undefined : 'none of its authors is named next to the title')
-      : (above.every(furniture) ? undefined : 'it has no author to look for next to the title, and lines above the title may be another work\'s');
+    let why: string | undefined;
+    if (!whole) why = 'it prints the title only within a longer line';
+    else if (first >= blockEnd) why = 'it prints the title only below its opening lines';
+    else if (other !== undefined) why = `"${other}" above the title may be another work's`;
+    else if (hasAuthors) {
+      if (!namedIn(work, near(last + 1, 1)) && !namedIn(work, near(first - 1, -1))) why = 'none of its authors is named next to the title';
+    } else if (!above.every(furniture)) {
+      why = 'it has no author to look for next to the title, and lines above the title may be another work\'s';
+    }
     if (why === undefined) return { kind: 'confirmed' };
     doubt ??= why;
   }
   if (doubt !== undefined) return { kind: 'uncertain', why: doubt };
-  if (heading !== undefined) {
-    const what = NOTICE.test(heading.line) ? 'a notice\'s heading' : 'a supplement\'s or an appendix\'s heading';
-    const why = heading.within ? `it prints its title within "${heading.line}", ${what}` : `"${heading.line}" above its title is ${what}`;
-    return { kind: 'refuted', why: `not the cited work: ${why}` };
-  }
+  if (refutedBy !== undefined) return { kind: 'refuted', why: `not the cited work: ${refutedBy}` };
   return { kind: 'refuted', why: `could not be confirmed as the cited work: its opening does not print its title, "${work.title}"` };
 }
 

@@ -2,16 +2,19 @@
 // registry requests with an undici MockAgent that refuses every connection it
 // was not told to answer (tests/sources/registry-lookups.test.ts,
 // tests/sources/retraction-signals.test.ts, tests/pass3-pdf-fetch.test.ts,
-// tests/http-binary-body.test.ts).
+// tests/pass3-pdf-identity.test.ts, tests/http-binary-body.test.ts).
 //
 // Not a test file (the runner collects only *.test.ts).
 
-import { beforeEach, afterEach } from 'node:test';
+import { beforeEach, afterEach, mock } from 'node:test';
+import dnsPromises from 'node:dns/promises';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { MockAgent, setGlobalDispatcher, getGlobalDispatcher, type Dispatcher } from 'undici';
 import { _resetBucketsForTest } from '../../bin/lib/http.js';
+import type { Pass3Result } from '../../bin/lib/verify/pass3.js';
 
 const ENV_KEYS = ['PENSMITH_TEST_CASSETTES', 'PENSMITH_OFFLINE', 'PENSMITH_CONTACT_EMAIL', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'LOCALAPPDATA', 'HOME'];
 
@@ -77,3 +80,33 @@ export function pubmedAnswers(
     .reply(status, body, { headers })
     .persist();
 }
+
+/** Answer every OpenAlex DOI lookup with `urls` as the work's open-access PDF links, best first. */
+export function listOaPdfs(agent: MockAgent, urls: readonly string[]): void {
+  agent.get('https://api.openalex.org').intercept({ path: (p) => p.startsWith('/works/doi:'), method: 'GET' }).reply(200,
+    JSON.stringify({
+      id: 'https://openalex.org/W1',
+      best_oa_location: { is_oa: true, pdf_url: urls[0] },
+      locations: urls.slice(1).map((u) => ({ is_oa: true, pdf_url: u })),
+    }),
+    { headers: JSON_HEADERS }).persist();
+}
+
+/**
+ * `fn` run with DNS answering every host name with a public address: the
+ * SSRF guard resolves a host name (arxiv.org) before a request, and a public
+ * address answers in place of real DNS. The lookup is put back afterwards.
+ */
+export async function withPublicDns<T>(fn: () => Promise<T>): Promise<T> {
+  const lookup = mock.method(dnsPromises, 'lookup', async () => [{ address: '93.184.215.14', family: 4 }]);
+  syncBuiltinESMExports();
+  try {
+    return await fn();
+  } finally {
+    lookup.mock.restore();
+    syncBuiltinESMExports();
+  }
+}
+
+/** Pass 3's verdicts and reasons, one per line, for an assertion's message. */
+export const showPass3 = (results: readonly Pass3Result[]): string => results.map((r) => `${r.verdict}: ${r.reason}`).join('\n');

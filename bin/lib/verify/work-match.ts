@@ -34,7 +34,7 @@
 
 import { levenshtein } from '../fuzzy.js';
 import { nfkcNormalize } from '../normalize.js';
-import { wholeTitle, type WorkName, type WorkRecord } from '../sources/work-record.js';
+import { cslDateYear, cslNames, firstString, wholeTitle, type WorkName, type WorkRecord } from '../sources/work-record.js';
 
 /** What a bibliography entry says about the work it cites. */
 export interface ClaimedWork {
@@ -43,6 +43,29 @@ export interface ClaimedWork {
   authors: WorkName[];
   year?: number;
   venue?: string;
+}
+
+/** The fields of a bibliography entry, as citation-js reads it (CSL-JSON), that say which work it cites. */
+export interface CitedEntry {
+  title?: string | string[];
+  author?: unknown;
+  editor?: unknown;
+  issued?: unknown;
+  'container-title'?: unknown;
+}
+
+/** What the entry says about the work: title, authors (or editors), year, journal. */
+export function claimedWork(entry: CitedEntry): ClaimedWork {
+  const authors = cslNames(entry.author);
+  const claimed: ClaimedWork = {
+    title: firstString(entry.title) ?? '',
+    authors: authors.length > 0 ? authors : cslNames(entry.editor),
+  };
+  const year = cslDateYear(entry.issued);
+  if (year !== undefined) claimed.year = year;
+  const venue = firstString(entry['container-title']);
+  if (venue) claimed.venue = venue;
+  return claimed;
 }
 
 export interface WorkMatch {

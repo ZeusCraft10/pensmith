@@ -354,8 +354,8 @@ interface Plan {
   /** gaps[i] lies between pieces[i] and pieces[i + 1]. */
   gaps: Gap[];
   /** Brackets before the first piece and after the last. */
-  lead?: Edge;
-  trail?: Edge;
+  lead?: Edge | undefined;
+  trail?: Edge | undefined;
   ellipsis: boolean;
   bracket: boolean;
 }
@@ -462,11 +462,7 @@ export function checkedWordCount(quote: string): number {
 /** A quotation's pieces and the gaps between them, or why it cannot be checked. */
 function planQuote(cleaned: string): Plan | string {
   const { parts, bracket, words } = quoteParts(cleaned);
-  const plan: Plan = { pieces: [], gaps: [], ellipsis: parts.length > 1, bracket };
-  const lead = parts[0]?.lead;
-  const trail = parts[parts.length - 1]?.trail;
-  if (lead) plan.lead = lead;
-  if (trail) plan.trail = trail;
+  const plan: Plan = { pieces: [], gaps: [], lead: parts[0]?.lead, trail: parts.at(-1)?.trail, ellipsis: parts.length > 1, bracket };
   if (words < MIN_SHORT_WORDS) {
     return `cannot be checked: fewer than ${MIN_SHORT_WORDS} quoted words outside brackets and ellipses`;
   }
@@ -478,7 +474,7 @@ function planQuote(cleaned: string): Plan | string {
     if (i > 0) {
       const before = parts[i - 1]!;
       const passage = before.words >= PASSAGE_PART_WORDS && part.words >= PASSAGE_PART_WORDS;
-      plan.gaps.push({ kind: 'ellipsis', passage, negation: joinEdges(before.trail, part.lead)?.negation ?? false });
+      plan.gaps.push({ kind: 'ellipsis', passage, negation: !!(before.trail?.negation || part.lead?.negation) });
     }
     part.pieces.forEach((p, j) => {
       if (j > 0) plan.gaps.push(part.gaps[j - 1]!);
@@ -694,8 +690,8 @@ function marksFit(src: QuoteSource, piece: Piece, h: number, last: number): bool
 
 interface PlanMatch {
   found: boolean;
-  /** How many word spacing differences the match took. */
-  slips: number;
+  /** Whether the match took a word spacing difference. */
+  spaced: boolean;
   /** The first negation an ellipsis was refused for leaving out. */
   leftOut?: string;
   /** The first spacing difference refused because it could change a word. */
@@ -712,19 +708,23 @@ function matchPlan(src: QuoteSource, plan: Plan): PlanMatch {
   const noteSpacing = (c: SpacingChange): void => {
     spacing ??= c;
   };
-  // The spacing differences of each piece as placed, on the way to a match.
-  const slipsOf = new Array<number>(plan.pieces.length).fill(0);
-  const place = (i: number, prevLast: number): boolean => {
-    if (i === plan.pieces.length) return !plan.trail || edgeFits(src, prevLast, 1, plan.trail);
+  // Whether the match found, once found, took a word spacing difference.
+  let matched = false;
+  // `spaced`: a piece placed before `i` took a word spacing difference.
+  const place = (i: number, prevLast: number, spaced: boolean): boolean => {
+    if (i === plan.pieces.length) {
+      if (plan.trail && !edgeFits(src, prevLast, 1, plan.trail)) return false;
+      matched = spaced;
+      return true;
+    }
     const piece = plan.pieces[i]!;
     const gap = i > 0 ? plan.gaps[i - 1]! : null;
     if (piece.tokens.length === 0) {
       // Markers alone follow a bracket: they stand right after the source
       // words the bracket stands for.
       if (gap?.kind !== 'bracket') return false;
-      slipsOf[i] = 0;
       for (let b = prevLast + 1; b <= Math.min(n, prevLast + 1 + MAX_BRACKET_WORDS); b += 1) {
-        if (bracketFits(src, prevLast, b, gap) && marksFit(src, piece, 0, b - 1) && place(i + 1, b - 1)) return true;
+        if (bracketFits(src, prevLast, b, gap) && marksFit(src, piece, 0, b - 1) && place(i + 1, b - 1, spaced)) return true;
       }
       return false;
     }
@@ -755,7 +755,6 @@ function matchPlan(src: QuoteSource, plan: Plan): PlanMatch {
       const at = placeAt(src, piece, h, noteSpacing);
       if (!at) continue;
       const [first, last, slips] = at;
-      slipsOf[i] = slips;
       if (!gap && plan.lead && !edgeFits(src, first, -1, plan.lead)) continue;
       if (gap?.kind === 'bracket' && !bracketFits(src, prevLast, first, gap)) continue;
       if (gap?.kind === 'ellipsis') {
@@ -773,14 +772,14 @@ function matchPlan(src: QuoteSource, plan: Plan): PlanMatch {
         }
       }
       if (!marksFit(src, piece, h, last)) continue;
-      if (place(i + 1, last)) return true;
+      if (place(i + 1, last, spaced || slips > 0)) return true;
     }
     return false;
   };
-  const found = place(0, -1);
+  const found = place(0, -1, false);
   return {
     found,
-    slips: found ? slipsOf.reduce((a, b) => a + b, 0) : 0,
+    spaced: matched,
     ...(leftOut !== undefined ? { leftOut } : {}),
     ...(spacing ? { spacing } : {}),
   };
@@ -818,7 +817,7 @@ export function matchQuote(quote: string, source: QuoteSource | string): QuoteMa
   for (const p of plans) {
     if (typeof p === 'string') continue;
     const r = matchPlan(src, p);
-    if (r.found) return { found: true, reason: r.slips > 0 ? 'found word for word, word spacing aside' : 'found word for word' };
+    if (r.found) return { found: true, reason: r.spaced ? 'found word for word, word spacing aside' : 'found word for word' };
     leftOut ??= r.leftOut;
     spacing ??= r.spacing;
   }
