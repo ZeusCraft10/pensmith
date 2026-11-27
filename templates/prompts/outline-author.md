@@ -52,6 +52,8 @@ A JSON object with:
   or a DOI: headings are not checked against sources.
 - When a counterargument section is required, exactly one section has
   `counterargument: true`.
+- Do not add a References or Bibliography section; pensmith writes the
+  reference list.
 
 ## Example
 For a 2,000-word psychology essay whose library holds `smith2020` and

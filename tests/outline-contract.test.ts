@@ -376,4 +376,9 @@ test('a section titled References, Bibliography or Works Cited is refused becaus
   }
   // A title that holds a typed citation is still refused as one.
   assert.match(headingProblems('Tidal Energy', [{ n: 2, slug: 'smith', title: 'Smith (2020) Revisited', depends_on: [] }]).join('\n'), /reads as a citation/);
+  // "Sources" and "Citations" also name a history paper's archival sources or
+  // a bibliometric count, so a section may carry those titles.
+  for (const title of ['Sources', 'Citations', 'Quellen', 'Literatur']) {
+    assert.deepEqual(headingProblems('Tidal Energy', [{ n: 2, slug: 'sources', title, depends_on: [] }]), [], title);
+  }
 });

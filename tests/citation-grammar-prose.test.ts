@@ -271,6 +271,16 @@ test("raw citations: a DOI, an identifier or an author-year citation inside a cl
   assert.deepEqual(raws('[@10.1234/abc, pp. 33-35, emphasis added] and [@k, chap. 3] and [-@k, in press]'), []);
   assert.deepEqual(raws('[@kant1781, vol. 2, p. 45] and @kant1781 [vol. 2, pp. 4-5] and [@k, 3(2), pp. 1-10]'), []);
   assert.deepEqual(raws('As the editors show in vol. 2 of the series, p. 45, the claim holds [@k].'), []);
+  // Nor is a volume and page in running prose, after a comma or opening a
+  // sentence, with no other part of an entry beside it.
+  assert.deepEqual(raws('Kant argues, vol. 2, p. 45, that the thing is so [@kant1781].'), []);
+  assert.deepEqual(raws('The first volume is long. Vol. 2, p. 45 adds the proof [@k].'), []);
+  assert.deepEqual(raws('In 1781 Kant argues, vol. 2, p. 45, that in 1787 he saw it otherwise [@kant1781].'), []);
+  // In an entry it is: after a quoted title, with a year in or right after
+  // it, or on a list item's line.
+  assert.deepEqual(raws('Smith, John. "Ghost Title." Phantom Letters, vol. 3, no. 2, 2020, pp. 1-10.'), [['reference', 'vol. 3, no. 2, 2020, pp. 1-10']]);
+  assert.deepEqual(raws('G. Ghost, Phantom Letters, vol. 3, pp. 1-10, Jan. 2021.'), [['reference', 'vol. 3, pp. 1-10']]);
+  assert.deepEqual(raws('- G. Ghost, Phantom Letters, vol. 3, pp. 1-10.'), [['reference', 'vol. 3, pp. 1-10']]);
 });
 
 test('raw citations: a bracket that cites a key but is no cluster prints its other parts as text, so a work typed there is flagged', () => {
@@ -285,7 +295,14 @@ test('raw citations: a bracket that cites a key but is no cluster prints its oth
 test('raw citations: an identifier or an author-year citation inside TeX math is still typed text; a numeric marker there is not', () => {
   // Pandoc prints the argument of \text{} as words in the export.
   assert.deepEqual(raws('$\\text{see doi:10.9999/fake and (Smith, 2020)}$'), [['doi', 'doi:10.9999/fake'], ['author-year', '(Smith, 2020)']]);
+  assert.deepEqual(raws('$\\text{doi:10.9999/fake}$ and $\\mathrm{10.9999/other}$ and $x + \\textrm{(Doe, 2019)}$'), [
+    ['doi', 'doi:10.9999/fake'], ['doi', '10.9999/other'], ['author-year', '(Doe, 2019)'],
+  ]);
   assert.deepEqual(raws('The set $[1, 2]$ is closed.'), []);
+  // Elsewhere in math Pandoc prints no words: a ratio is not a DOI.
+  assert.deepEqual(raws('The ratio $x = 10.0001/n$ is small [@k], and $\\frac{(Smith, 2020)}{2}$ too.'), []);
+  // An identifier typed right before math is still one, without the `$`.
+  assert.deepEqual(raws('See doi:10.9999/fake$x$ here.'), [['doi', 'doi:10.9999/fake$x']]);
 });
 
 test('raw citations: numeric markers are typed citations, but not an interval, a reference link, a definition, math or an escape', () => {
@@ -340,9 +357,21 @@ test('raw citations: a reference list under another heading, in another language
     const got = raws(md).map(([, r]) => r);
     for (const t of typed) assert.ok(got.includes(t), `${t} is reported in ${JSON.stringify(md)}: ${JSON.stringify(raws(md))}`);
   }
-  for (const heading of ['## Sources', '### Reference', '## Citations', '## Works Referenced', '## Bibliographie', '## Literaturverzeichnis', '## Literatur', '## Referencias', '## Bibliografía', '## Bibliografia', '## Referências']) {
+  for (const heading of ['### Reference', '## Works Referenced', '## Bibliographie', '## Literaturverzeichnis', '## Referencias', '## Bibliografía', '## Bibliografia', '## Referências', '## Sources Cited']) {
     assert.deepEqual(raws(`Text.\n\n${heading}\n\nMore text.`), [['reference', heading]], heading);
   }
+  // A heading that may also name a history paper's archival sources, or a
+  // count of citations, is a reference list only when entries follow it: a
+  // list item, or a line shaped like an entry. Prose with a year is not one.
+  for (const heading of ['## Sources', '## Citations', '**Sources**', '## Literatur', '## Quellen']) {
+    assert.deepEqual(raws(`Text.\n\n${heading}\n\nThe data come from the 2019 census and from interviews held in 2020.\n`), [], heading);
+    assert.deepEqual(raws(`Text.\n\n${heading}\n\n- Archive of the Harbour Board, minutes 1851-1880.\n`),
+      [['reference', heading], ['reference', '- Archive of the Harbour Board, minutes 1851-1880.']], heading);
+    assert.deepEqual(raws(`Text.\n\n${heading}\n\nSmith, John. Ghost Title. Phantom Press, 2020.\n`),
+      [['reference', heading], ['reference', 'Smith, John. Ghost Title. Phantom Press, 2020.']], heading);
+  }
+  assert.deepEqual(raws('## Sources\n\nGhost, G., & Phantom, P. (2021). Ghost reference. *Phantom Letters*.\n').map(([, r]) => r),
+    ['## Sources', 'Ghost, G., & Phantom, P. (2021)']);
   // A list of events, people or places is not a reference list.
   assert.deepEqual(raws('- 1998: the first survey ran.\n- 2004: the second survey ran.\n'), []);
   assert.deepEqual(raws('- Paris, France, 2019: the summit met.\n- Rome, Italy, 2021: it met again.\n'), []);

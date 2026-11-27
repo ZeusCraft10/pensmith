@@ -1152,15 +1152,22 @@ const BARE_WORK = new RegExp(String.raw`(?<![\p{L}\p{N}])${authors(SURNAME_ANY)}
 const REFERENCE_HEADING_NAMES = [
   'references?', 'reference list', 'references cited', 'notes and references', 'references and notes',
   'bibliography', 'selected bibliography', 'select bibliography', 'works cited', 'works referenced', 'works consulted',
-  'literature cited', 'cited literature', 'cited works', 'sources', 'sources cited', 'sources consulted', 'citations',
+  'literature cited', 'cited literature', 'cited works', 'sources cited', 'sources consulted',
   'further reading', 'suggested readings?', 'recommended readings?',
-  'r[ée]f[ée]rences', 'r[ée]f[ée]rences bibliographiques', 'bibliographie', 'literatur', 'literaturverzeichnis',
-  'quellen', 'quellenverzeichnis', 'referencias', 'referencias bibliogr[áa]ficas', 'bibliograf[íi]a',
-  'refer[êe]ncias', 'refer[êe]ncias bibliogr[áa]ficas', 'riferimenti bibliografici', 'literatuur', 'literatuurlijst', 'bronnen',
+  'r[ée]f[ée]rences', 'r[ée]f[ée]rences bibliographiques', 'bibliographie', 'literaturverzeichnis',
+  'quellenverzeichnis', 'referencias', 'referencias bibliogr[áa]ficas', 'bibliograf[íi]a',
+  'refer[êe]ncias', 'refer[êe]ncias bibliogr[áa]ficas', 'riferimenti bibliografici', 'literatuurlijst',
 ].join('|');
-const REFERENCE_HEADING_LINE = String.raw`^ {0,3}(?:#{1,6}[ \t]+)?(?:\*\*|__)?(?:${REFERENCE_HEADING_NAMES})(?:\*\*|__)?:?(?:[ \t]+#+)?[ \t]*$`;
-const REFERENCE_HEADING = new RegExp(REFERENCE_HEADING_LINE, 'gimu');
-const REFERENCE_HEADING_ONLY = new RegExp(REFERENCE_HEADING_LINE, 'iu');
+// Headings that also name sections of another kind: a history paper's
+// archival "Sources", a bibliometric paper's "Citations", and the German
+// "Literatur" and "Quellen" and the Dutch "Literatuur" and "Bronnen"
+// (literature, sources). Each heads a reference list only when entries follow it.
+const MAYBE_REFERENCE_HEADING_NAMES = ['sources', 'citations', 'literatur', 'quellen', 'literatuur', 'bronnen'].join('|');
+const headingLine = (names: string): string =>
+  String.raw`^ {0,3}(?:#{1,6}[ \t]+)?(?:\*\*|__)?(?:${names})(?:\*\*|__)?:?(?:[ \t]+#+)?[ \t]*$`;
+const REFERENCE_HEADING = new RegExp(headingLine(`${REFERENCE_HEADING_NAMES}|${MAYBE_REFERENCE_HEADING_NAMES}`), 'gimu');
+const REFERENCE_HEADING_ONLY = new RegExp(headingLine(REFERENCE_HEADING_NAMES), 'iu');
+const MAYBE_REFERENCE_HEADING = new RegExp(headingLine(MAYBE_REFERENCE_HEADING_NAMES), 'iu');
 // An entry in one, in the forms that are never prose:
 //  - APA or Harvard authors with initials before the year: `Ghost, G., & Phantom, P. (2021)`;
 const INITIALS = String.raw`\p{Lu}\.(?:[ -]?\p{Lu}\.)*`;
@@ -1174,8 +1181,13 @@ const VANCOUVER_ENTRY = /(?<![\p{L}\p{N}])(?:1[5-9]\d\d|20\d\d)(?:\s+\p{Lu}\p{Ll
 //  - a journal's volume(issue), pages: `3(2), 1-10`;
 const VOLUME_ISSUE_PAGES = /(?<![\p{L}\p{N}.])\d{1,4}\s*\(\s*\d{1,4}(?:\s*[-–]\s*\d{1,4})?\s*\),\s*(?:pp?\.\s*)?[A-Za-z]?\d+\s*[-–—]\s*[A-Za-z]?\d+/gu;
 //  - IEEE or MLA `..., vol. 3, ... pp. 1-10`, the volume after a comma or a
-//    full stop as in an entry, not in running text (`in vol. 2 of the series`);
+//    full stop as in an entry, not in running text (`in vol. 2 of the series`),
+//    and beside another part of an entry (see inEntry);
 const VOLUME_PAGES = /(?<=(?:^|[,.;:(])[ \t]*)\b[Vv]ol\.\s*\d+[^\n]{0,60}?\bpp?\.\s*\d+(?:\s*[-–—]\s*\d+)?/gmu;
+// The year right after an entry's pages (`pp. 1-10, 2021`, `pp. 1-10, Jan. 2021`)
+// and a title in double quotes before its volume.
+const YEAR_AFTER_PAGES = /^[,.]?[ \t]*(?:\p{Lu}\p{Ll}{2,8}\.?[ \t]+)?(?:\d{1,2},?[ \t]+)?(?:1[5-9]\d\d|20\d\d)(?![\p{L}\p{N}])/u;
+const QUOTED_TITLE = /["“][^"“”\n]{2,}["”]/u;
 //  - Chicago author-date names before the year: `Ghost, Gerald, and Paul Phantom. 2019.`
 const GIVEN = String.raw`\p{Lu}(?:\p{Ll}[\p{L}\p{M}'’-]*|\.)`;
 const CHICAGO_ENTRY = new RegExp(
@@ -1193,12 +1205,13 @@ const ENTRY_AUTHORS = String.raw`(?:${NAME_FIRST}(?:,?[ \t]+(?:and|&)[ \t]+(?:${
 const LIST_MARKER = String.raw`^ {0,3}(?:[-*+]|\d{1,3}[.)]|\[\d{1,3}\])[ \t]+`;
 // The end of an entry's segment: `.`, `?` or `!`, maybe inside closing quotes or emphasis.
 const SEGMENT_END = String.raw`[.?!]["”’*_]*[ \t]+`;
-const LIST_ENTRY = new RegExp(
-  String.raw`${LIST_MARKER}${ENTRY_AUTHORS}\.?(?<=\.)[ \t]+[^\n]{0,300}?${SEGMENT_END}[^\n]{0,300}?(?<![\p{L}\p{N}])(?:1[5-9]\d\d|20\d\d)[a-z]?(?![\p{L}\p{N}])[^\n]*`,
-  'gmu',
-);
-// Under a reference list's heading, a list item or a line with a year is an entry.
+const ENTRY_BODY = String.raw`${ENTRY_AUTHORS}\.?(?<=\.)[ \t]+[^\n]{0,300}?${SEGMENT_END}[^\n]{0,300}?(?<![\p{L}\p{N}])(?:1[5-9]\d\d|20\d\d)[a-z]?(?![\p{L}\p{N}])[^\n]*`;
+const LIST_ENTRY = new RegExp(String.raw`${LIST_MARKER}${ENTRY_BODY}`, 'gmu');
+// Under a reference list's heading, a list item or a line with a year is an
+// entry; under one that may name something else, a list item or a line
+// shaped like an entry (`Smith, John. Ghost Title. Phantom Press, 2020.`).
 const LIST_ITEM_LINE = new RegExp(LIST_MARKER, 'u');
+const ENTRY_LINE = new RegExp(String.raw`^${ENTRY_BODY}`, 'u');
 const YEAR_IN_LINE = /(?<![\p{L}\p{N}])(?:1[5-9]\d\d|20\d\d)[a-z]?(?![\p{L}\p{N}])|\bn\.\s?d\./u;
 
 // A numeric citation marker: `[1]`, `[2-4]`, `[1, 4]`, `[8–10; 12]`. Numbering
@@ -1236,6 +1249,17 @@ const RAW_PATTERNS: ReadonlyArray<readonly [RawCitationKind, RegExp]> = [
   ['numeric', NUMERIC_MARKER],
 ];
 
+/**
+ * Whether the volume and pages from `start` to `end` stand in an entry, not
+ * in running prose (`Kant argues, vol. 2, p. 45, that ...`): on a list
+ * item's line, after a quoted title on their line, or with a year among them
+ * or right after them.
+ */
+function inEntry(md: string, start: number, end: number): boolean {
+  const before = md.slice(md.lastIndexOf('\n', start - 1) + 1, start);
+  return LIST_ITEM_LINE.test(before) || QUOTED_TITLE.test(before) || YEAR_IN_LINE.test(md.slice(start, end)) || YEAR_AFTER_PAGES.test(md.slice(end));
+}
+
 /** Whether `text`, one line, is the heading of a reference list (`References`, `## Bibliography`, `Works Cited`). */
 export function isReferenceHeading(text: string): boolean {
   return REFERENCE_HEADING_ONLY.test(text.trim());
@@ -1270,14 +1294,47 @@ function keySpans(c: Citation): Range[] {
   return out;
 }
 
-/** Drop sentence punctuation and unbalanced closing brackets from the end of an identifier. */
+// TeX commands whose argument Pandoc prints as words, not as math.
+const TEXT_COMMAND = /\\(?:text|textrm|textit|textbf|textsf|texttt|textnormal|mathrm|mbox)\s*\{/g;
+
+/**
+ * The spans of `math` that are not the argument of a text command such as
+ * `\text{...}` or `\mathrm{...}`: Pandoc prints no words there, so nothing
+ * typed there reads as a citation (`$x = 10.0001/n$` is not a DOI).
+ */
+function mathOutsideText(md: string, math: readonly Range[]): Range[] {
+  const out: Range[] = [];
+  for (const [a, b] of math) {
+    let from = a;
+    const body = md.slice(a, b);
+    TEXT_COMMAND.lastIndex = 0;
+    for (let m = TEXT_COMMAND.exec(body); m; m = TEXT_COMMAND.exec(body)) {
+      const open = a + m.index + m[0].length;
+      let depth = 1;
+      let k = open;
+      for (; k < b && depth > 0; k += 1) {
+        if (md[k] === '\\') k += 1;
+        else if (md[k] === '{') depth += 1;
+        else if (md[k] === '}') depth -= 1;
+      }
+      const close = depth === 0 ? k - 1 : b;
+      out.push([from, open]);
+      from = close;
+      TEXT_COMMAND.lastIndex = Math.max(close - a, m.index + m[0].length);
+    }
+    if (b > from) out.push([from, b]);
+  }
+  return out;
+}
+
+/** Drop sentence punctuation, a closing `$` or `}` and unbalanced closing brackets from the end of an identifier. */
 function trimIdentifier(raw: string): string {
   let s = raw;
   for (;;) {
     const last = s.at(-1);
     if (last === undefined) return s;
     const count = (ch: string): number => s.split(ch).length - 1;
-    if ('.,;:!?\'"’”>}'.includes(last)) s = s.slice(0, -1);
+    if ('.,;:!?\'"’”>}$'.includes(last)) s = s.slice(0, -1);
     else if (last === ')' && count('(') < count(')')) s = s.slice(0, -1);
     else if (last === ']' && count('[') < count(']')) s = s.slice(0, -1);
     else return s;
@@ -1294,13 +1351,15 @@ function trimIdentifier(raw: string): string {
  * 2019]`, which Pandoc prints as words), an author and year with no bracket
  * count too. Code, a bracket escaped as `\(` or `\[`, a numeric marker in
  * math (`$[1, 2]$`), and one inside a direct quotation (the source's own
- * reference marker, quoted) are skipped. Math is otherwise read, since
- * Pandoc prints the argument of `\text{}` as words.
+ * reference marker, quoted) are skipped. In math, only the argument of a
+ * text command (`\text{}`, `\mathrm{}` and the like) is read, since Pandoc
+ * prints it as words; elsewhere in math nothing starts a typed citation.
  */
 export function findRawCitations(md: string, cites: readonly Citation[] = findCitations(md)): RawCitation[] {
   const { code, math, notProse } = structureOf(md);
   const keys = cites.flatMap(keySpans);
   const taken: Range[] = [...code, ...keys];
+  const mathOnly = mathOutsideText(md, math);
   const overlaps = (a: number, b: number): boolean => taken.some(([x, y]) => a < y && b > x);
   const inCitation = (i: number): boolean => cites.some((c) => i >= c.start && i < c.end);
   let quoted: Range[] | null = null;
@@ -1311,36 +1370,50 @@ export function findRawCitations(md: string, cites: readonly Citation[] = findCi
   const out: RawCitation[] = [];
   const add = (kind: RawCitationKind, start: number, raw: string): void => {
     const end = start + raw.length;
-    if (raw.length === 0 || overlaps(start, end)) return;
+    if (raw.length === 0 || overlaps(start, end) || inSorted(mathOnly, start)) return;
     if ((md[start] === '(' || md[start] === '[') && escapedAt(md, start)) return;
     if (kind === 'numeric' && (inSorted(math, start) || inQuotation(start))) return;
     out.push({ kind, start, end, raw });
     taken.push([start, end]);
   };
-  const headings: number[] = [];
+  const headings: Array<{ start: number; raw: string; sure: boolean }> = [];
   for (const [kind, re] of RAW_PATTERNS) {
     for (const m of md.matchAll(re)) {
       if (re === REFERENCE_HEADING) {
         if (!opensBlock(md, m.index, m[0])) continue;
-        headings.push(m.index + m[0].length);
+        const sure = !MAYBE_REFERENCE_HEADING.test(m[0]);
+        headings.push({ start: m.index, raw: m[0].trimEnd(), sure });
+        if (!sure) continue;
       }
       const within = inCitation(m.index);
       if (within && LOCATOR_SHAPED.has(re)) continue;
+      if (re === VOLUME_PAGES && !inEntry(md, m.index, m.index + m[0].length)) continue;
       // An entry that names its authors and year, inside a citation, is a
       // second work cited as text.
       const k = within && kind === 'reference' ? 'author-year' : kind;
       add(k, m.index, kind === 'doi' || kind === 'arxiv' || kind === 'pmid' ? trimIdentifier(m[0]) : m[0].trimEnd());
     }
   }
-  // The entries under a reference list's heading, up to the next heading.
-  for (const from of headings) {
-    for (const line of mdLines(md.slice(from)).slice(1)) {
+  // The entries under a reference list's heading, up to the next heading. A
+  // heading that may name something else is a reference list's only when an
+  // entry follows it: a list item, or a line shaped like an entry, which an
+  // entry's pattern may already have found.
+  for (const [hi, h] of headings.entries()) {
+    const from = h.start + h.raw.length;
+    // Up to the next heading, or the next reference list's heading, whose
+    // own lines those are (a reference list may hold a "Sources" part).
+    const until = headings.slice(hi + 1).find((n) => n.sure || !h.sure)?.start ?? md.length;
+    const entries: Array<{ at: number; text: string }> = [];
+    for (const line of mdLines(md.slice(from, until)).slice(1)) {
       if (ATX_HEADING.test(line.text)) break;
       const text = line.text.trim();
-      if (text !== '' && (LIST_ITEM_LINE.test(line.text) || YEAR_IN_LINE.test(text))) {
-        add('reference', from + line.start + line.text.indexOf(text), text);
-      }
+      if (text === '') continue;
+      const at = from + line.start + line.text.indexOf(text);
+      const shaped = (): boolean => ENTRY_LINE.test(text) || out.some((r) => r.kind === 'reference' && r.start >= at && r.start < from + line.end);
+      if (LIST_ITEM_LINE.test(line.text) || (h.sure ? YEAR_IN_LINE.test(text) : shaped())) entries.push({ at, text });
     }
+    if (!h.sure && entries.length > 0) add('reference', h.start, h.raw);
+    for (const e of entries) add('reference', e.at, e.text);
   }
   for (const m of md.matchAll(LIST_ENTRY)) {
     const text = m[0].trim();
@@ -1714,6 +1787,10 @@ function quotesIn(md: string, cites: readonly Citation[], skip: readonly Range[]
   // too, as it does in Pandoc. A `"` is never an apostrophe, and Pandoc prints
   // it as a quote mark wherever it stands, so it opens after all of these.
   const closers = emphasisClosers(md, skip, tables);
+  // Where a mark out of any citation found no closer, up to the end of its
+  // paragraph: a later mark of its kind there, out of a citation, finds none
+  // either, since every closer it could take the first could too.
+  const unclosed = new Map<string, { from: number; to: number }>();
   const endsWord = (at: number): boolean => {
     let j = at;
     if (md[j - 1] === '.' && md[j - 2] !== '.') j -= 1;
@@ -1736,8 +1813,11 @@ function quotesIn(md: string, cites: readonly Citation[], skip: readonly Range[]
     // one, a mark inside a citation closes nothing.
     const within = citeAt(i);
     const limit = within ? within.end : md.length;
+    const known = within ? undefined : unclosed.get(tex ? '``' : open);
+    if (known && i > known.from && i < known.to) continue;
     let close = -1;
-    for (let j = i + width; j < limit; j += 1) {
+    let j = i + width;
+    for (; j < limit; j += 1) {
       if (md[j] === '\n') {
         BLANK_LINE_AT.lastIndex = j;
         if (BLANK_LINE_AT.test(md)) break;
@@ -1751,7 +1831,10 @@ function quotesIn(md: string, cites: readonly Citation[], skip: readonly Range[]
       close = j;
       break;
     }
-    if (close === -1) continue;
+    if (close === -1) {
+      if (!within) unclosed.set(tex ? '``' : open, { from: i, to: j });
+      continue;
+    }
     const end = close + (tex ? 2 : 1);
     const text = quoteText(md.slice(i + width, close));
     if (text.length > 0) {

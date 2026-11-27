@@ -70,7 +70,7 @@ export const EXPECTED_PROMPT_HASHES: Record<string, string> = {
   'intake-clarifier':    '35d478e8974d5774ad24f040d76e1a63010a2d1a58b854c8245dd8812e4c7957',  // structured questions (intake-record.ts ClarifierSchema)
   'topic-disambiguator': '165e533fa1119ffca44a4876212679207d65501d7b71d0b9ed9de123df84b96e',  // D-12 LOCKED (research split #1)
   'source-evaluator':    '3041488c98481b335ede4e719f3bf298413b9357b970686bc987e0e14b4d0775',  // structured verdicts by candidate id (research-orchestrator.ts EvaluationSchema)
-  'outline-author':      'ec97b4b7811b99e2da7dd3d42ec84f4d05b4d26335429d68c354e61d3f71a6c6',  // structured outline (outline-store.ts ProposedOutlineSchema)
+  'outline-author':      'f537eab6263dafcbe22245f411afc50d4820495fe799afefab4b1de1c5147d94',  // structured outline (outline-store.ts ProposedOutlineSchema)
   'section-planner':     'ebfdb9bb370baedca080e2254ba257a86dacf464f0b72331b032e3472ceed766',  // structured plan (plan-store.ts SectionPlanSchema)
   'section-drafter':     '0061ca747bebddde9a1e62d97d5f69375ce49867ad29a12860652e3e6738804e',  // structured draft (drafter-input.ts SectionDraftSchema)
   'pass1-fuzzy-judge':   'da4956f0bbc24197739f8bfa75dcf4c29c6dac905dd33ba7c5ea94c48902149e',  // D-12 LOCKED + D-13 DORMANT in Phase 3
