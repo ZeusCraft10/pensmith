@@ -150,6 +150,33 @@ test('a bracketed insertion or replacement, [sic] and a capital in brackets are 
   assert.equal(verdict('the treatment did not reduce mortality [overall], although it shortened the hospital stay', SOURCE), 'NOT_FOUND');
 });
 
+// A bracket at the start or end of a quotation, or next to an ellipsis, was
+// dropped unchecked, so "[Not] all ..." verified against a source that says
+// "all ...". It is held to the rule a bracket between quoted words is: it
+// holds a negation only where the source words it stands for do.
+test('a bracket at the start or end of a quotation, or by an ellipsis, may not add or drop a negation', () => {
+  const lattice = 'We show that all lattice points are visible from the origin under the stated condition.';
+  assert.equal(verdict('[Not] all lattice points are visible from the origin', lattice), 'NOT_FOUND');
+  assert.equal(verdict('all lattice points are visible from the origin [only if they are not prime]', lattice), 'NOT_FOUND');
+  assert.equal(verdict('[Not] all lattice points are visible from the origin', 'Not all lattice points are visible from the origin.'), 'OK');
+  // A bracket with no negation may not stand where the source has one.
+  assert.equal(verdict('[All] lattice points are visible from the origin', 'Not all lattice points are visible from the origin.'), 'NOT_FOUND');
+  assert.equal(verdict('Most patients improved [with treatment]', 'Most patients improved without treatment.'), 'NOT_FOUND');
+  assert.equal(verdict('Most patients improved [with treatment]', 'Most patients improved, without treatment.'), 'OK');
+  // Next to an ellipsis.
+  assert.equal(verdict('The treatment ... [not] reduce mortality in patients', 'The treatment did reduce mortality in patients over 65.'), 'NOT_FOUND');
+  assert.equal(verdict('The treatment did reduce mortality [not] ... in patients over 65', 'The treatment did reduce mortality in patients over 65.'), 'NOT_FOUND');
+  assert.equal(
+    verdict('The treatment ... [did not] reduce mortality in patients', 'The treatment, in all twelve cohorts, did not reduce mortality in patients.'),
+    'OK',
+  );
+  // A lead-in or close with no negation, where the source has none, still fits.
+  assert.equal(verdict('[The trial] shortened the hospital stay by 2.4 days on average', SOURCE), 'OK');
+  assert.equal(verdict('the treatment did not reduce mortality in patients over 65 [in this trial]', SOURCE), 'OK');
+  const r = matchQuote('[Not] all lattice points are visible from the origin', lattice);
+  assert.match(r.reason, /start or end of a quotation/);
+});
+
 // A bracketed number list and a superscript were dropped from both texts as
 // reference and footnote markers, so a changed bound ("[0, 2]" for "[0, 1]")
 // or unit ("m³" for "m²") passed. A quotation that keeps them is now compared

@@ -55,3 +55,17 @@ test('pensmith verify finds the faithful quotations and gives every known-bad on
   assert.equal(notFound.length, 10, '10/10 known-bad quotations are NOT_FOUND');
   assert.equal(v.record.quotes.filter((r) => r.verdict === 'OK').length, CORPUS.known_good.length);
 });
+
+// A bracket at the start of a quotation was the author's lead-in, checked
+// against nothing, so a "[...not...]" before the quoted words reversed them
+// unseen. Here the source's words before "a famous" are "However,", which
+// hold no negation.
+test('pensmith verify gives NOT_FOUND to a quotation whose opening bracket adds a negation', () => {
+  const key = CORPUS.source.citekey;
+  const said = 'However, a famous construction due to Horton shows that this is false';
+  const negated = '[It is not true that] a famous construction due to Horton shows that this is false';
+  const v = verifySection(`# Introduction\n\n${quoted(said, key)}\n\n${quoted(negated, key)}\n`, VISIBLE_ISLANDS_BIB(key));
+  assert.equal(v.status, 2, v.out);
+  assert.deepEqual(v.record.quotes.map((q) => q.verdict), ['OK', 'NOT_FOUND'], v.out);
+  assert.match(v.record.quotes[1]!.reason, /arxiv\.org\/pdf\/2109\.00022/);
+});

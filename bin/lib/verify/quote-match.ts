@@ -28,8 +28,10 @@
 //   - a bracketed insertion or replacement ("[the authors]", "[T]he", "[sic]"),
 //     which may stand for a few source words, never a number, and holds a
 //     negation only where those source words do. A bracket at the start or end
-//     of the quotation is the author's own lead-in or close, checked against
-//     nothing, like the words outside the quote marks.
+//     of the quotation, or next to an ellipsis, stands for the source words
+//     beside the quoted ones, so "[Not] all ..." needs a negation in the source
+//     words before "all", and a bracket with none may not stand where those
+//     words hold one.
 //
 // Both texts are folded to a key (the words' letters run together, a
 // separator between anything else), so finding a quotation is an exact
@@ -329,13 +331,24 @@ interface Piece extends Keyed {
   marks: Mark[];
 }
 
-/** `negation`: the bracket holds one, so the source words it stands for must too. */
-type Gap = { kind: 'bracket'; negation: boolean } | { kind: 'ellipsis'; passage: boolean };
+/**
+ * `negation`: a bracket holds one, so the source words it stands for must
+ * too. An ellipsis has one when a bracket next to it holds one.
+ */
+type Gap = { kind: 'bracket'; negation: boolean } | { kind: 'ellipsis'; passage: boolean; negation: boolean };
+
+/** Brackets before the first quoted word or after the last: whether any holds a negation. */
+interface Edge {
+  negation: boolean;
+}
 
 interface Plan {
   pieces: Piece[];
   /** gaps[i] lies between pieces[i] and pieces[i + 1]. */
   gaps: Gap[];
+  /** Brackets before the first piece and after the last. */
+  lead?: Edge;
+  trail?: Edge;
   ellipsis: boolean;
   bracket: boolean;
 }
@@ -351,34 +364,50 @@ interface Part {
   pieces: Piece[];
   /** gaps[j] is the bracket between pieces[j] and pieces[j + 1]. */
   gaps: Gap[];
+  /** Brackets before its first piece and after its last. */
+  lead?: Edge | undefined;
+  trail?: Edge | undefined;
   words: number;
 }
+
+/** Brackets `a` and `b` side by side, as one. */
+const joinEdges = (a: Edge | undefined, b: Edge | undefined): Edge | undefined =>
+  a && b ? { negation: a.negation || b.negation } : a ?? b;
 
 /**
  * A quotation's parts between ellipses, each split into pieces at its
  * bracketed insertions, whether it has a bracket that stands for source
  * words, and how many quoted words it has in all. An editorial note ([sic])
- * goes; a bracket inside a word ([T]he, help[s]) keeps its letters.
+ * goes; a bracket inside a word ([T]he, help[s]) keeps its letters. A bracket
+ * before a part's first piece or after its last is kept as its lead or trail;
+ * one in a part with no quoted words joins the next part's lead, or the last
+ * part's trail.
  */
 function quoteParts(cleaned: string): { parts: Part[]; bracket: boolean; words: number } {
   const parts: Part[] = [];
   let bracket = false;
   let words = 0;
+  // Brackets of parts with no quoted words since the last part kept.
+  let carried: Edge | undefined;
   for (const text of cleaned.split(ELLIPSIS)) {
     const part: Part = { pieces: [], gaps: [], words: 0 };
-    // What the brackets since the last piece hold; one between two pieces is a gap.
-    let held = '';
+    // What the brackets since the last piece hold.
+    let held: string | undefined;
+    const heldEdge = (): Edge | undefined => {
+      if (held === undefined) return undefined;
+      const { tokens: t } = tokenize(held);
+      return { negation: hasNegation(t, 0, t.length, held) };
+    };
     const addPiece = (segment: string): void => {
       const { tokens, marks } = tokenize(segment);
       // Markers alone are kept only after a piece: before the first, they lie
-      // in the author's lead-in, like a bracket there.
+      // in the author's lead-in.
       if (tokens.length === 0 && (marks.length === 0 || part.pieces.length === 0)) return;
       const pieceWords = countWords(tokens);
-      if (part.pieces.length > 0) {
-        const { tokens: t } = tokenize(held);
-        part.gaps.push({ kind: 'bracket', negation: hasNegation(t, 0, t.length, held) });
-      }
-      held = '';
+      const edge = heldEdge();
+      if (part.pieces.length > 0) part.gaps.push({ kind: 'bracket', negation: edge?.negation ?? false });
+      else if (edge) part.lead = edge;
+      held = undefined;
       part.pieces.push({ ...keyed(tokens), text: segment, words: pieceWords, slips: Math.ceil(pieceWords / WORDS_PER_SPACING_SLIP), marks });
       part.words += pieceWords;
     };
@@ -394,16 +423,23 @@ function quoteParts(cleaned: string): { parts: Part[]; bracket: boolean; words: 
       else {
         addPiece(cur);
         cur = '';
-        held += ` ${m[1]!}`;
+        held = `${held ?? ''} ${m[1]!}`;
         bracket = true;
       }
     }
     addPiece(cur + text.slice(last));
     if (part.pieces.length > 0) {
+      part.lead = joinEdges(carried, part.lead);
+      carried = undefined;
+      part.trail = heldEdge();
       parts.push(part);
       words += part.words;
+    } else {
+      carried = joinEdges(carried, heldEdge());
     }
   }
+  const lastPart = parts[parts.length - 1];
+  if (lastPart && carried) lastPart.trail = joinEdges(lastPart.trail, carried);
   return { parts, bracket, words };
 }
 
@@ -420,6 +456,10 @@ export function checkedWordCount(quote: string): number {
 function planQuote(cleaned: string): Plan | string {
   const { parts, bracket, words } = quoteParts(cleaned);
   const plan: Plan = { pieces: [], gaps: [], ellipsis: parts.length > 1, bracket };
+  const lead = parts[0]?.lead;
+  const trail = parts[parts.length - 1]?.trail;
+  if (lead) plan.lead = lead;
+  if (trail) plan.trail = trail;
   if (words < MIN_SHORT_WORDS) {
     return `cannot be checked: fewer than ${MIN_SHORT_WORDS} quoted words outside brackets and ellipses`;
   }
@@ -429,8 +469,9 @@ function planQuote(cleaned: string): Plan | string {
   }
   parts.forEach((part, i) => {
     if (i > 0) {
-      const passage = parts[i - 1]!.words >= PASSAGE_PART_WORDS && part.words >= PASSAGE_PART_WORDS;
-      plan.gaps.push({ kind: 'ellipsis', passage });
+      const before = parts[i - 1]!;
+      const passage = before.words >= PASSAGE_PART_WORDS && part.words >= PASSAGE_PART_WORDS;
+      plan.gaps.push({ kind: 'ellipsis', passage, negation: joinEdges(before.trail, part.lead)?.negation ?? false });
     }
     part.pieces.forEach((p, j) => {
       if (j > 0) plan.gaps.push(part.gaps[j - 1]!);
@@ -558,6 +599,30 @@ function bracketFits(src: QuoteSource, prevLast: number, first: number, gap: { n
 // parenthesis or a sentence end.
 const CLAUSE_MARK = /[,;:()–—.!?]/;
 
+/**
+ * Whether a bracket before the first quoted word (`dir` -1, the piece
+ * starting at source token `at`) or after the last (`dir` 1, the piece ending
+ * at `at`) may stand for the source words there: at most MAX_BRACKET_WORDS of
+ * them, in the same clause. One that holds a negation needs one among those
+ * words, with no number between it and the quoted words; one that holds none
+ * may not stand where they hold one ("[All] lattice points" for "Not all
+ * lattice points").
+ */
+function edgeFits(src: QuoteSource, at: number, dir: -1 | 1, edge: Edge): boolean {
+  const tokens = src.keyed.tokens;
+  let t = at;
+  for (let k = 0; k < MAX_BRACKET_WORDS; k += 1) {
+    const next = t + dir;
+    if (next < 0 || next >= tokens.length) break;
+    const [a, b] = dir < 0 ? [tokens[next]!, tokens[t]!] : [tokens[t]!, tokens[next]!];
+    if (CLAUSE_MARK.test(src.text.slice(a.end, b.start))) break;
+    t = next;
+    if (isNegation(tokens, t, src.text)) return edge.negation;
+    if (edge.negation && /\p{N}/u.test(tokens[t]!.key)) return false;
+  }
+  return !edge.negation;
+}
+
 // The words that make a "not" one half of "not only A but (also) B".
 const NOT_ONLY = new Set(['only', 'just', 'merely', 'simply']);
 
@@ -643,7 +708,7 @@ function matchPlan(src: QuoteSource, plan: Plan): PlanMatch {
   // The spacing differences of each piece as placed, on the way to a match.
   const slipsOf = new Array<number>(plan.pieces.length).fill(0);
   const place = (i: number, prevLast: number): boolean => {
-    if (i === plan.pieces.length) return true;
+    if (i === plan.pieces.length) return !plan.trail || edgeFits(src, prevLast, 1, plan.trail);
     const piece = plan.pieces[i]!;
     const gap = i > 0 ? plan.gaps[i - 1]! : null;
     if (piece.tokens.length === 0) {
@@ -684,14 +749,20 @@ function matchPlan(src: QuoteSource, plan: Plan): PlanMatch {
       if (!at) continue;
       const [first, last, slips] = at;
       slipsOf[i] = slips;
+      if (!gap && plan.lead && !edgeFits(src, first, -1, plan.lead)) continue;
       if (gap?.kind === 'bracket' && !bracketFits(src, prevLast, first, gap)) continue;
       if (gap?.kind === 'ellipsis') {
         // A later placement lies further on, past the same sentence end.
         if (!gap.passage && sentenceEndBetween(src, s.tokens[prevLast]!.end, s.tokens[first]!.start)) break;
-        const negation = elidedNegation(src, prevLast, first);
-        if (negation >= 0) {
-          leftOut ??= negationText(src, negation);
-          continue;
+        if (gap.negation) {
+          // A bracket by the ellipsis holds a negation: the words left out must hold one.
+          if (!hasNegation(s.tokens, prevLast + 1, first, src.text)) continue;
+        } else {
+          const negation = elidedNegation(src, prevLast, first);
+          if (negation >= 0) {
+            leftOut ??= negationText(src, negation);
+            continue;
+          }
         }
       }
       if (!marksFit(src, piece, h, last)) continue;
@@ -760,7 +831,10 @@ export function matchQuote(quote: string, source: QuoteSource | string): QuoteMa
     );
   }
   if (plan.bracket) {
-    rules.push(`a bracket may stand for at most ${MAX_BRACKET_WORDS} source words, never a number, and holds a negation only where they do`);
+    rules.push(
+      `a bracket may stand for at most ${MAX_BRACKET_WORDS} source words, never a number, and holds a negation only where ` +
+      'they do; at the start or end of a quotation, or by an ellipsis, it stands for the source words of its clause next to the quoted ones',
+    );
   }
   if (plan.pieces.some((p) => p.marks.length > 0)) {
     rules.push('a bracketed number or a superscript the quotation keeps must stand at the same place in the source');
