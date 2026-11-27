@@ -204,7 +204,7 @@ export async function fetchById(id: string): Promise<SourceCandidate | null> {
 }
 
 /**
- * Ask arXiv for the paper with `id` (`1706.03762`, `cs.CL/0301012`, with or
+ * Ask arXiv for the paper with `id` (`1706.03762`, `cs/0301012`, with or
  * without a version). An empty feed or arXiv's error entry is not_found; any
  * other failure is unavailable.
  */

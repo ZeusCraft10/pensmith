@@ -288,6 +288,43 @@ test('Pass 1: an eprint written "arXiv: <id>" is asked for as <id>', async () =>
   assert.match(r.reason, /arXiv:2501\.99999 is not registered \(arXiv has no record of it\)/);
 });
 
+test('Pass 1: an old-style eprint with a subject class is asked for by its archive and number', async () => {
+  // arXiv answers id_list=math.AG/0001001 with an empty feed; the paper is math/0001001.
+  arxivAnswers('math.AG/0001001', 200, ARXIV_EMPTY_FEED);
+  arxivAnswers('math/0001001', 200, ARXIV_EMPTY_FEED.replace('</feed>',
+    '<entry><id>http://arxiv.org/abs/math/0001001v1</id><published>2000-01-01T00:00:00Z</published>' +
+    '<title>A Paper From 2000</title><author><name>Jane Roe</name></author></entry></feed>'));
+  const r = await pass1Verdict('@article{roe2000,\n  title = {A Paper From 2000},\n  author = {Roe, Jane},\n  year = {2000},\n  eprint = {math.AG/0001001},\n  archivePrefix = {arXiv}\n}\n');
+  assert.equal(r.verdict, 'OK', r.reason);
+  assert.match(r.reason, /arXiv:math\/0001001/);
+});
+
+test('Pass 1: a DOI with dot segments is not asked of doi.org, which would resolve it to another DOI', async () => {
+  // A URL parser turns doi.org/10.9999/fake/../../10.1038/nature14539 into
+  // doi.org/10.1038/nature14539. The string is no DOI any resolver holds.
+  agent().get('https://api.crossref.org')
+    .intercept({ path: (p) => p.startsWith('/works/10.9999%2Ffake'), method: 'GET' })
+    .reply(404, 'Resource not found.').persist();
+  agent().get('https://api.datacite.org')
+    .intercept({ path: (p) => p.startsWith('/dois/10.9999%2Ffake'), method: 'GET' })
+    .reply(404, '{"errors":[{"status":"404"}]}', { headers: JSON_HEADERS }).persist();
+  agent().get('https://doi.org')
+    .intercept({ path: '/10.1038/nature14539', method: 'GET' })
+    .reply(302, '', { headers: { location: 'https://api.crossref.org/v1/works/10.1038%2Fnature14539/transform' } });
+  agent().get('https://api.crossref.org')
+    .intercept({ path: '/v1/works/10.1038%2Fnature14539/transform', method: 'GET' })
+    .reply(200, JSON.stringify({
+      type: 'article-journal', title: 'Deep learning', DOI: '10.1038/nature14539', 'container-title': 'Nature',
+      author: [{ family: 'LeCun', given: 'Yann' }, { family: 'Bengio', given: 'Yoshua' }, { family: 'Hinton', given: 'Geoffrey' }],
+      issued: { 'date-parts': [[2015, 5, 27]] },
+    }), { headers: { 'content-type': 'application/vnd.citationstyles.csl+json' } });
+  const r = await pass1Verdict(
+    '@article{lecun2015,\n  title = {Deep learning},\n  author = {LeCun, Yann and Bengio, Yoshua and Hinton, Geoffrey},\n' +
+    '  journal = {Nature},\n  year = {2015},\n  doi = {10.9999/fake/../../10.1038/nature14539}\n}\n');
+  assert.equal(r.verdict, 'MIS-CITED', r.reason);
+  assert.match(r.reason, /is not a valid DOI/);
+});
+
 // ---------------------------------------------------------------------------
 //   A 200 that cannot be read is no answer
 // ---------------------------------------------------------------------------

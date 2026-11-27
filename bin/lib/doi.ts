@@ -13,11 +13,14 @@
 //          'doi:', 'DOI:',
 //          'https://doi.org/',  'http://doi.org/',
 //          'https://dx.doi.org/', 'http://dx.doi.org/'
-//     3. strip trailing punctuation in ONE pass (not recursive):
-//          [. , ; : ) ] } > " ']+
+//     3. strip trailing sentence punctuation [. , ; : " '] and any closing
+//        bracket [) ] } >] the DOI did not open: ASCE and SICI DOIs end in a
+//        bracket of their own ("...109:6(1460)")
 //     4. lowercase ASCII [A-Z] in BOTH halves; preserve non-ASCII bytes
 //        verbatim (so '10.1234/résumé' round-trips identically)
-//     5. validate against /^10\.\d{4,9}\/\S+$/  → return canonical OR null
+//     5. validate against /^10\.\d{4,9}\/\S+$/, with no "." or ".." path
+//        segment (a URL parser would resolve it to another DOI)
+//        → return canonical OR null
 //
 //   doiFromLink(url)  ──→  string
 //     - the DOI a doi.org / dx.doi.org link names (one of the URL forms in
@@ -33,9 +36,10 @@
 //   normalizeArxiv(input)  ──→  string | null
 //     - strip 'arxiv:' prefix (case-insensitive)
 //     - new format: YYMM.NNNNN[vV]    → canonical 'arxiv:NNNN.NNNNN[vN]'
-//     - old format: <subj-class>/YYMMNNN  → canonical '<subj-class>/YYMMNNN'
-//        (subject classes preserve dotted-case; only the arxiv: prefix is
-//         normalized away)
+//     - old format: <archive>[.<class>]/YYMMNNN[vV] → canonical
+//        '<archive>/YYMMNNN[vN]': a subject class written after the archive
+//        (math.DG/0211159) is not part of the ID, and arXiv's API does not
+//        take it
 //
 //   normalizePmid(input)   ──→  string | null
 //     - accept digits-only OR 'PMID:digits' / 'PMID: digits' (case-insensitive prefix)
@@ -63,14 +67,33 @@ const DOI_PREFIXES: readonly string[] = [
   'DOI:',
 ];
 
-// 8 trailing-punctuation forms (D-15 step 2). The character class covers
-// 10 characters because the spec lumps `]`/`}`/`>`/`"` with the brackets
-// and quotes — see plan 01-04 line 96-97.
-const TRAILING_PUNCT = /[.,;:)\]}>"']+$/;
+// Sentence punctuation that may follow a DOI in text; never its last character.
+const TRAILING_PUNCT = '.,;:"\'';
+// Closing brackets, each with the one that opens it. A DOI may end in one it
+// opened ("10.1061/(ASCE)0733-9399(1983)109:6(1460)"), so only a closer with
+// no opener left in the DOI is the sentence's.
+const CLOSERS: Readonly<Record<string, string>> = { ')': '(', ']': '[', '}': '{', '>': '<' };
+
+/** `s` without trailing sentence punctuation and closing brackets it did not open. */
+function trimTrailing(s: string): string {
+  const count = (t: string, ch: string): number => t.split(ch).length - 1;
+  let out = s;
+  for (;;) {
+    const last = out.at(-1);
+    if (last === undefined) return out;
+    const opener = CLOSERS[last];
+    if (TRAILING_PUNCT.includes(last) || (opener !== undefined && count(out, opener) < count(out, last))) out = out.slice(0, -1);
+    else return out;
+  }
+}
 
 // The DOI chokepoint regex (D-07). This is the ONE file allowed to write
 // the literal `/^10\./` pattern; eslint.config.js exempts it.
 const DOI_VALID = /^10\.\d{4,9}\/\S+$/;
+// A "." or ".." path segment. doi.org is asked for a DOI as a URL path, and a
+// URL parser resolves such segments: 10.9999/fake/../../10.1038/nature14539
+// reached 10.1038/nature14539, so a DOI no resolver holds verified OK.
+const DOT_SEGMENT = /(?:^|\/)\.{1,2}(?:\/|$)/;
 
 /**
  * Lowercase only ASCII [A-Z]; preserve every other code point verbatim.
@@ -106,8 +129,8 @@ export function normalizeDoi(input: string): string | null {
     }
   }
 
-  // Step 2: strip trailing punctuation in ONE pass (NOT recursive).
-  s = s.replace(TRAILING_PUNCT, '');
+  // Step 2: strip trailing punctuation and unbalanced closing brackets.
+  s = trimTrailing(s);
   if (!s) return null;
 
   // Step 3: split on first '/' to isolate registrant code from suffix.
@@ -121,7 +144,7 @@ export function normalizeDoi(input: string): string | null {
   const canonical = `${lowerAsciiOnly(prefix)}/${lowerAsciiOnly(suffix)}`;
 
   // Step 5: validate against the chokepoint regex.
-  return DOI_VALID.test(canonical) ? canonical : null;
+  return DOI_VALID.test(canonical) && !DOT_SEGMENT.test(suffix) ? canonical : null;
 }
 
 /**
@@ -176,23 +199,21 @@ export function sameDoi(a: string | null | undefined, b: string | null | undefin
 //   - NNNNN = 4..5 digits, optional 'v<digit>' suffix.
 const ARXIV_NEW = /^(?:arxiv:)?(\d{4}\.\d{4,5}(?:v\d+)?)$/i;
 
-// arXiv old format subject classes (D-17). Pre-April-2007 archive names.
-// Some have dotted subclasses (e.g. 'cs.CL'). We list the major archives
-// plus common subclasses; an unknown class returns null rather than a
-// false positive.
-const ARXIV_OLD_CLASSES: ReadonlySet<string> = new Set([
-  // Top-level archives
-  'cs', 'math', 'physics', 'astro-ph', 'cond-mat', 'gr-qc', 'hep-ex',
-  'hep-lat', 'hep-ph', 'hep-th', 'math-ph', 'nlin', 'nucl-ex', 'nucl-th',
-  'q-bio', 'quant-ph', 'stat',
-  // Common cs subclasses
-  'cs.CL', 'cs.AI', 'cs.LG', 'cs.CV', 'cs.IR', 'cs.NE', 'cs.DS', 'cs.SE',
-  // Common math subclasses
-  'math.AG', 'math.AT', 'math.CA', 'math.CO', 'math.NT', 'math.PR',
-  // Common astro-ph subclasses (post-2008 split)
-  'astro-ph.CO', 'astro-ph.EP', 'astro-ph.GA', 'astro-ph.HE',
-  'astro-ph.IM', 'astro-ph.SR',
+// The archives of arXiv IDs from before April 2007 (archive/YYMMNNN), those
+// since retired or merged (q-alg, alg-geom, cmp-lg, ...) included: their IDs
+// still name real papers. Archives opened later (stat, q-fin, eess, econ)
+// have new-style IDs only. An ID in another archive is no arXiv ID.
+const ARXIV_ARCHIVES: ReadonlySet<string> = new Set([
+  'acc-phys', 'adap-org', 'alg-geom', 'ao-sci', 'astro-ph', 'atom-ph', 'bayes-an', 'chao-dyn', 'chem-ph', 'cmp-lg',
+  'comp-gas', 'cond-mat', 'cs', 'dg-ga', 'funct-an', 'gr-qc', 'hep-ex', 'hep-lat', 'hep-ph', 'hep-th', 'math',
+  'math-ph', 'mtrl-th', 'nlin', 'nucl-ex', 'nucl-th', 'patt-sol', 'physics', 'plasm-ph', 'q-alg', 'q-bio', 'quant-ph',
+  'solv-int', 'supr-con',
 ]);
+
+// An old-style ID: the archive, perhaps a subject class as references write
+// it (math.DG, cs.CL, cond-mat.mes-hall, physics.acc-ph), YYMMNNN and perhaps
+// a version. A class is two capitals or lowercase words joined by hyphens.
+const ARXIV_OLD = /^([a-z]+(?:-[a-z]+)?)(?:\.(?:[A-Z]{2}|[a-z]+(?:-[a-z]+)*))?\/(\d{7}(?:v\d+)?)$/;
 
 /**
  * Normalize an arXiv identifier.
@@ -200,10 +221,11 @@ const ARXIV_OLD_CLASSES: ReadonlySet<string> = new Set([
  *   - 'arXiv:2103.00020'    → 'arxiv:2103.00020'
  *   - 'arXiv:2103.00020v2'  → 'arxiv:2103.00020v2'
  *   - '2103.00020'          → 'arxiv:2103.00020'
- *   - 'cs.CL/0301012'       → 'cs.CL/0301012' (subject-class case preserved)
- *   - 'arxiv:cs.CL/0301012' → 'cs.CL/0301012'
+ *   - 'q-alg/9709040'       → 'q-alg/9709040'
+ *   - 'math.DG/0211159'     → 'math/0211159' (the subject class is not part of the ID)
+ *   - 'arXiv:hep-th/9711200v3' → 'hep-th/9711200v3'
  *
- * Returns null on garbage or unknown subject class.
+ * Returns null on garbage or an archive arXiv never had.
  */
 export function normalizeArxiv(input: string): string | null {
   if (typeof input !== 'string') return null;
@@ -218,22 +240,21 @@ export function normalizeArxiv(input: string): string | null {
     return `arxiv:${newMatch[1].toLowerCase()}`;
   }
 
-  // Old format: optional 'arxiv:' prefix + <class>/YYMMNNN
-  // The 'arxiv:' prefix is case-insensitive; the subject class is NOT —
-  // 'cs.CL' is the canonical capitalization.
+  // Old format: optional 'arxiv:' prefix, then archive[.class]/YYMMNNN[vN].
+  // An archive name is read in any case ("HEP-TH" is hep-th).
   const stripped = s.replace(/^arxiv:/i, '');
-  const slashIdx = stripped.indexOf('/');
-  if (slashIdx < 0) return null;
-  const cls = stripped.slice(0, slashIdx);
-  const body = stripped.slice(slashIdx + 1);
-  if (!ARXIV_OLD_CLASSES.has(cls)) return null;
-  if (!/^\d{7}$/.test(body)) return null;
-  return `${cls}/${body}`;
+  const slash = stripped.indexOf('/');
+  const dot = stripped.indexOf('.');
+  const archiveEnd = dot >= 0 && dot < slash ? dot : slash;
+  if (archiveEnd < 0) return null;
+  const m = ARXIV_OLD.exec(`${stripped.slice(0, archiveEnd).toLowerCase()}${stripped.slice(archiveEnd)}`);
+  if (!m || !ARXIV_ARCHIVES.has(m[1]!)) return null;
+  return `${m[1]}/${m[2]}`;
 }
 
 /**
  * The arXiv ID as a library stores it: no `arXiv:` prefix and no version
- * ("1706.03762", "cs.CL/0301012"), so every version of a preprint is one
+ * ("1706.03762", "cs/0301012"), so every version of a preprint is one
  * work. Null when `input` is not an arXiv ID.
  */
 export function bareArxivId(input: string): string | null {

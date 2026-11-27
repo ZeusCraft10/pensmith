@@ -153,6 +153,37 @@ test('normalizeDoi: rejects 10-digit registrant (upper bound is 9)', () => {
   assert.equal(normalizeDoi('10.1234567890/x'), null);
 });
 
+test('normalizeDoi: a closing bracket the DOI opened is part of it, and only an unbalanced one is punctuation', () => {
+  // ASCE journal DOIs before about 2010, and SICI DOIs, end in a ')' or '>'
+  // they opened themselves. Dropping it named a DOI no registry holds, so a
+  // correct citation was FABRICATED.
+  assert.equal(normalizeDoi('10.1061/(ASCE)0733-9399(1983)109:6(1460)'), '10.1061/(asce)0733-9399(1983)109:6(1460)');
+  assert.equal(normalizeDoi('10.1061/(ASCE)0733-9399(1983)109:6(1460).'), '10.1061/(asce)0733-9399(1983)109:6(1460)');
+  assert.equal(normalizeDoi('(doi:10.1061/(ASCE)0733-9399(1983)109:6(1460))'.slice(1)), '10.1061/(asce)0733-9399(1983)109:6(1460)');
+  assert.equal(normalizeDoi('10.1002/(SICI)1097-4636(199706)35:4<419::AID-JBM1>3.0.CO;2-E'), '10.1002/(sici)1097-4636(199706)35:4<419::aid-jbm1>3.0.co;2-e');
+  assert.equal(normalizeDoi('10.1000/x(y)'), '10.1000/x(y)');
+  assert.equal(normalizeDoi('10.1000/x[2]'), '10.1000/x[2]');
+  assert.equal(normalizeDoi('10.1000/x<y>'), '10.1000/x<y>');
+  // A bracket the DOI did not open is still the sentence's.
+  assert.equal(normalizeDoi('10.1016/0002-9149(88)90086-X)'), '10.1016/0002-9149(88)90086-x');
+  assert.equal(normalizeDoi('10.1000/x(y))'), '10.1000/x(y)');
+  assert.equal(normalizeDoi('10.1000/x(y)).'), '10.1000/x(y)');
+  assert.equal(normalizeDoi('10.1000/x(y)".'), '10.1000/x(y)');
+});
+
+test('normalizeDoi: a DOI with a "." or ".." path segment is not a DOI', () => {
+  // A URL parser resolves dot segments, so doi.org was asked for another DOI
+  // (10.9999/fake/../../10.1038/nature14539 reached 10.1038/nature14539) and
+  // a string no registry holds verified OK.
+  assert.equal(normalizeDoi('10.9999/fake/../../10.1038/nature14539'), null);
+  assert.equal(normalizeDoi('10.9999/./10.1038/nature14539'), null);
+  assert.equal(normalizeDoi('10.9999/a/../b'), null);
+  assert.equal(normalizeDoi('https://doi.org/10.9999/fake/../../10.1038/nature14539'), null);
+  // Dots inside a segment are ordinary.
+  assert.equal(normalizeDoi('10.1000/a..b/c.d'), '10.1000/a..b/c.d');
+  assert.equal(normalizeDoi('10.1000/...x'), '10.1000/...x');
+});
+
 // ---------------------------------------------------------------------------
 // normalizeArxiv — D-17 spec
 // ---------------------------------------------------------------------------
@@ -169,21 +200,48 @@ test('normalizeArxiv: new format with version suffix', () => {
   assert.equal(normalizeArxiv('2103.00020v15'), 'arxiv:2103.00020v15');
 });
 
-test('normalizeArxiv: old format subject-class/YYMMNNN', () => {
-  assert.equal(normalizeArxiv('cs.CL/0301012'), 'cs.CL/0301012');
+test('normalizeArxiv: old format archive/YYMMNNN; a subject class is not part of the ID', () => {
+  // Before April 2007 an arXiv ID was archive/YYMMNNN. References often add
+  // the paper's subject class (math.DG/0211159), which arXiv's API does not
+  // take: it answers math.AG/0001001 with an empty feed. The ID is the
+  // archive and the number.
+  assert.equal(normalizeArxiv('cs.CL/0301012'), 'cs/0301012');
   assert.equal(normalizeArxiv('astro-ph/0301012'), 'astro-ph/0301012');
-  assert.equal(normalizeArxiv('math.AG/9912345'), 'math.AG/9912345');
+  assert.equal(normalizeArxiv('math.AG/9912345'), 'math/9912345');
+  assert.equal(normalizeArxiv('math.DG/0211159'), 'math/0211159');
+  assert.equal(normalizeArxiv('cs.CC/0301012'), 'cs/0301012');
+  assert.equal(normalizeArxiv('cond-mat.mes-hall/0102003'), 'cond-mat/0102003');
+  assert.equal(normalizeArxiv('physics.acc-ph/0601001'), 'physics/0601001');
 });
 
-test('normalizeArxiv: old format strips arxiv: prefix but preserves class case', () => {
-  assert.equal(normalizeArxiv('arxiv:cs.CL/0301012'), 'cs.CL/0301012');
+test('normalizeArxiv: every archive that had old-style IDs is one, a version is kept', () => {
+  // The archives arXiv retired (q-alg, alg-geom, cmp-lg, ...) still name
+  // real papers; Kontsevich's q-alg/9709040 was called invalid.
+  const archives = [
+    'acc-phys', 'adap-org', 'alg-geom', 'ao-sci', 'astro-ph', 'atom-ph', 'bayes-an', 'chao-dyn', 'chem-ph', 'cmp-lg',
+    'comp-gas', 'cond-mat', 'cs', 'dg-ga', 'funct-an', 'gr-qc', 'hep-ex', 'hep-lat', 'hep-ph', 'hep-th', 'math',
+    'math-ph', 'mtrl-th', 'nlin', 'nucl-ex', 'nucl-th', 'patt-sol', 'physics', 'plasm-ph', 'q-alg', 'q-bio', 'quant-ph',
+    'solv-int', 'supr-con',
+  ];
+  for (const a of archives) assert.equal(normalizeArxiv(`${a}/9709040`), `${a}/9709040`, a);
+  assert.equal(normalizeArxiv('hep-th/9711200v3'), 'hep-th/9711200v3');
+  assert.equal(normalizeArxiv('arXiv:hep-th/9711200v3'), 'hep-th/9711200v3');
+  assert.equal(normalizeArxiv('math.DG/0211159v1'), 'math/0211159v1');
+  assert.equal(normalizeArxiv('HEP-TH/9711200'), 'hep-th/9711200');
+});
+
+test('normalizeArxiv: old format strips the arxiv: prefix', () => {
+  assert.equal(normalizeArxiv('arxiv:cs.CL/0301012'), 'cs/0301012');
   assert.equal(normalizeArxiv('arXiv:astro-ph/0301012'), 'astro-ph/0301012');
 });
 
 test('normalizeArxiv: garbage returns null', () => {
   assert.equal(normalizeArxiv(''), null);
   assert.equal(normalizeArxiv('garbage'), null);
-  assert.equal(normalizeArxiv('cs.UNKNOWN/0301012'), null); // unknown class
+  assert.equal(normalizeArxiv('cs.UNKNOWN/0301012'), null); // no subject class is spelled so
+  assert.equal(normalizeArxiv('foo/0301012'), null); // no such archive
+  assert.equal(normalizeArxiv('hepth/9711200'), null); // no such archive
+  assert.equal(normalizeArxiv('hep-th/9711200v'), null); // a version needs its number
   assert.equal(normalizeArxiv('cs/abc'), null); // body not 7 digits
   assert.equal(normalizeArxiv('cs/030101'), null); // body 6 digits
   assert.equal(normalizeArxiv('cs/03010122'), null); // body 8 digits
@@ -248,6 +306,7 @@ test('isDoi / isArxiv / isPmid / isPmcid mirror normalize* !== null', () => {
   assert.equal(isDoi('10.1038/x'), true);
   assert.equal(isArxiv('arXiv:2103.00020'), true);
   assert.equal(isArxiv('cs.CL/0301012'), true);
+  assert.equal(isArxiv('q-alg/9709040'), true);
   assert.equal(isPmid('12345678'), true);
   assert.equal(isPmid('PMID:12345678'), true);
   assert.equal(isPmcid('PMC1234567'), true);
