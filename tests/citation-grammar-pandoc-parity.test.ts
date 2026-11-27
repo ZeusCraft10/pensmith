@@ -4,7 +4,14 @@
 // The export renders citations with Pandoc, and the verifier checks the keys
 // the grammar reads. If the two disagreed, a citation Pandoc renders could go
 // unchecked. For a corpus of drafts, the keys of every `Cite` node in
-// `pandoc -t json` must match the grammar's keys in order.
+// `pandoc -t json` must match the grammar's keys in order, and every
+// quotation Pandoc reads (a `Quoted` or `BlockQuote` node) must be one the
+// grammar finds. The corpus covers what used to hide prose from the grammar:
+// code spans across paragraphs, unclosed and invalid fences, escaped
+// backticks, indented code, list items, link destinations, autolinks, raw
+// HTML and math. Where the grammar cannot tell what Pandoc does with a line
+// break (a span that runs on past one), it reads more than Pandoc, never
+// less: those drafts check only that every key Pandoc reads is read.
 //
 // Needs Pandoc. It skips where Pandoc is missing, and the export CI lane sets
 // PENSMITH_REQUIRE_EXPORT_TOOLS=1, which turns a missing Pandoc into a failure.
@@ -13,13 +20,56 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fc from 'fast-check';
-import { findCitations } from '../bin/lib/citation-grammar.js';
+import { findCitations, findQuotes } from '../bin/lib/citation-grammar.js';
 import { needsTool } from './lib/export-fixture.js';
+
+/** Pandoc's AST of `md`, read as Pandoc markdown. */
+function pandocAst(md: string): unknown {
+  const r = spawnSync('pandoc', ['-f', 'markdown', '-t', 'json'], { input: md, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  return (JSON.parse(r.stdout) as { blocks: unknown }).blocks;
+}
+
+/** The words of an AST node's text, with citations and code left out. */
+function astWords(n: unknown): string[] {
+  if (Array.isArray(n)) return n.flatMap(astWords);
+  if (n === null || typeof n !== 'object') return [];
+  const node = n as { t?: string; c?: unknown };
+  if (node.t === 'Str') return [String(node.c)];
+  if (node.t === 'Cite' || node.t === 'Code' || node.t === 'CodeBlock' || node.t === 'Math' || node.t === 'RawInline') return [];
+  return Object.values(node).flatMap(astWords);
+}
+
+const wordsOf = (s: string): string => s.split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(' ').toLowerCase();
+
+/** The words of every quotation Pandoc reads in `md`: each `Quoted` and `BlockQuote` node. */
+function pandocQuotes(md: string): string[] {
+  const out: string[] = [];
+  const walk = (n: unknown): void => {
+    if (Array.isArray(n)) { for (const x of n) walk(x); return; }
+    if (n === null || typeof n !== 'object') return;
+    const node = n as { t?: string; c?: unknown };
+    if (node.t === 'Quoted') out.push(wordsOf(astWords((node.c as unknown[])[1]).join(' ')));
+    if (node.t === 'BlockQuote') out.push(wordsOf(astWords(node.c).join(' ')));
+    for (const v of Object.values(node)) walk(v);
+  };
+  walk(pandocAst(md));
+  return out.filter(Boolean);
+}
+
+/**
+ * The quotations Pandoc reads in `md` that the grammar does not find. The
+ * grammar's text keeps a link's address, so Pandoc's words need only appear
+ * in it in order.
+ */
+function quotesMissed(md: string): string[] {
+  const found = findQuotes(md).map((q) => wordsOf(q.text).split(' '));
+  // One or two quoted words are a term, which Pass 3 does not check.
+  return pandocQuotes(md).filter((q) => q.split(' ').length >= 3 && !found.some((f) => isSubsequence(q.split(' '), f)));
+}
 
 /** The key of every citation in every Pandoc `Cite` node of `md`, in document order. */
 function pandocKeys(md: string): string[] {
-  const r = spawnSync('pandoc', ['-f', 'markdown', '-t', 'json'], { input: md, encoding: 'utf8' });
-  assert.equal(r.status, 0, r.stderr);
   const keys: string[] = [];
   const walk = (n: unknown): void => {
     if (Array.isArray(n)) { for (const x of n) walk(x); return; }
@@ -33,8 +83,15 @@ function pandocKeys(md: string): string[] {
     }
     for (const v of Object.values(node)) walk(v);
   };
-  walk((JSON.parse(r.stdout) as { blocks: unknown }).blocks);
+  walk(pandocAst(md));
   return keys;
+}
+
+/** Whether `sub` is `all` with some entries left out, in order. */
+function isSubsequence(sub: readonly string[], all: readonly string[]): boolean {
+  let i = 0;
+  for (const x of all) if (x === sub[i]) i += 1;
+  return i === sub.length;
 }
 
 const grammarKeys = (md: string): string[] => findCitations(md).flatMap((c) => c.items.map((i) => i.key));
@@ -52,10 +109,103 @@ const CORPUS = [
   '[@a] [@b] and [@a, p. 3; @b, ch. 2] and [@a p. 3] and see [@a]: def.',
   'Not citations: foo@bar, [x@y], [see@y], [@] and [@ smith].',
   'Old style @Doe-99, @DOE_1999 and [@{weirdkey}] and @{braced.key}.',
+  // Code spans end at a blank line; a stray backtick or a TeX quote is text.
+  "A ``islands problem'' [@a] is a variant.\n\nThe \"made up quote\" [@b].\n\nThe ``visible'' variant [@c].",
+  'Run the `--force flag [@a].\n\nLater [@b] and `code [@x]` here.',
+  'a `x\r\n\r\ny` b [@k]\r\n',
+  // Escapes, and runs of exactly as many backticks.
+  'Escaped \\` tick [@a] and \\`more [@b]` here. Double \\\\`code [@c]` here.',
+  '``a`b`` [@k] ``c`` and a ``x`` [@m] ` y and ```x [@n] and `y` [@o]',
+  // Unclosed fences are text; a fence needs a valid info string.
+  '```\nunclosed [@a]\n\nmore [@b]\n',
+  '~~~\nunclosed [@a]\n',
+  '```R``` is a language [@a] and more ```x [@b]```.\n',
+  '~~~ R`x\nfoo [@a]\n~~~\n',
+  '``` python\nfoo [@a]\n```\n\n```python {.x}\nfoo [@b]\n```\n\n~~~R~~~\nfoo [@c]\n~~~\n\n```{=latex}\nfoo [@d]\n```\n\nafter [@e]',
+  '````\nfoo [@a]\n```\nstill [@b]\n````\n\n```\nfoo [@c]\n``` trailing\nstill [@d]\n```\n\nafter [@e]\n',
+  // A backtick fence interrupts a paragraph; a tilde fence does not.
+  'para line [@z]\n```\nfoo [@a]\n```\nafter [@b]\n',
+  'para line [@z]\n~~~\nfoo [@a]\n~~~\nafter [@b]\n',
+  // Indented code: after a blank line or a heading, not in a list, a footnote or a definition.
+  'para\n\n    code [@k]\n\n    more code [@j]\n\nafter [@m]\n\n# H\n    code [@n]\n\npara\n\n\tcode [@o]\n',
+  'para\n    lazy [@k]\n\npara\n\n    code [@j]\n   not code [@m]\n',
+  '- a\n\n    para `x` [@k]\n\n1. item\n\n    cont [@j]\n\nafter\n\n    code [@m]\n',
+  '[^1]\n\n[^1]: note\n\n    cont [@k]\n\nTerm\n\n:   def\n\n    cont [@j]\n',
+  // Links, math, raw HTML and autolinks hold backticks that open nothing.
+  '[t](http://x`y) more [@k] `z`\n\n$x`$ [@j] `y`\n\n<span title="`">t</span> [@m] `y`\n\n<!-- `x --> [@n] `y`\n\n<http://x/`y> [@o] `z`\n',
+  '**`x** [@k] `y`\n\n[@a$a; @a] [@a$z; @a] and @b$c here',
+  // @ in a URL that is not prose is not a citation; in a bare URL it is.
+  'See <https://medium.com/@lab/dataset-release> and [notes](https://medium.com/@lab/1234 "title @tt") and ![i](https://x.org/@lab/a.png) now.',
+  'See [n](<https://medium.com/@lab/x y>) and <a href="https://medium.com/@lab">x</a> and <img src="@lab.png">.\n\n[r]: https://medium.com/@lab/def "t @tt"\n',
+  'See https://medium.com/@lab/bare now, and [notes](https://medium.com/@lab/1234)[@k] and [t](u) [@m].',
+  // After a citation's key, or an @word that cites nothing (an example
+  // reference), an @ opens a citation again; after an escaped @ it does not.
+  'x@y@z w and .@a@b and 1@a@b and e.g.@dot@ahk y and x@y.z@w v and \\@esc@a@b@k [p. 4] and @a@b',
+  // An @ in an autolink frees no @ after it; a comment block at the margin ends a list.
+  '<https://x.org/@lab/x>x@y.z and - [@item] `z\n\n<!-- @r -->\n\n    [@indented] `y\n',
+  // What stands before a narrative @.
+  'x_@k y and @@j and x@@m and \\\\@n and x\\@o and .@p and e.g.@q and x…@r and 1@s and é@t.',
+  // In a list a span stops at the next item; in a paragraph a marker line is text.
+  '- a `x\n- y` b [@k] `z` c [@m] `\n',
+  'a `x\n- y` b [@k] `z` c [@m] `\n',
+  // A line block's lines are read one by one, so a span cannot cross them.
+  '| `a | b |\n| c` [@k] | d |\n',
+  // A run that closes nothing gives up one backtick, and the rest may open a span.
+  '```x [@n] and `y` [@o] and two `` ticks\nand `@r` z and a `` b ` c [@k] ` d',
+  // Citations whose prefix or suffix holds a quotation or typed text.
+  '[@k, who write "every point is visible"] and @j [p. 4, "quoted words"] and [see "q" p. 4; @m].',
+];
+
+// Drafts where a code span runs on past a line break. Pandoc reads it as
+// code; the grammar, which cannot always tell a paragraph from a table row
+// or a line block, reads it as prose. It may read more keys, never fewer.
+const READS_MORE = [
+  'a `x [@k]\ny` b',
+  '```{r, echo=FALSE}\nfoo [@a]\n```\n',
+  '```\nfoo [@a]\n    ```\n\nafter [@b]\n',
+  'para `x\n```\ncode [@a]\n```\ny` z [@b] and `w`\n',
+  '| a | b |\n|---|---|\n| ``Yes\'\' | [@k] |\n| ``No\'\' | [@m] |\n',
+  // An HTML comment block, then a tilde fence: which ~~~ closes which?
+  '<\n\n<!-- @r -->\n~~~\n[see @a; @b]\n\n@c,\n\n(\n\n~~~\n@tilde\n~~~\n\nafter [@d]',
+  // A tilde fence right after a list item, which Pandoc pairs before the last one.
+  "'s t u'\n\nT\n\n:   d `e\n\n<!-- `@r -->\n    [l]\n- }\n~~~\n@W,\n> [l]\n\n> quoted [@bq] `w\n\n[-@q4, chap. 3]\n```\n*\"emph\"*\n```\n@P7,\n# [@k, who write \"quoted words\"]\n\n~~~\n@tilde\n~~~",
+  // A fence opened in a list item and closed outside it.
+  '- item one\n\n  ```\n  code [@a]\n```\nafter [@b]\n```\n',
+  // After emphasis closes, Pandoc reads an @ as part of a word.
+  '*x*@k y and **x**@m z',
+];
+
+// Quotations Pandoc reads, in every form a draft writes one.
+const QUOTE_CORPUS = [
+  'Use `a\nb "c` then ("every lattice point is visible from the origin") [@k].',
+  'They wrote *"every point is visible here"* [@k].',
+  'They wrote **"every point is visible here"** [@k].',
+  'They wrote _"every point is visible here"_ [@k] and ~~"struck words here"~~.',
+  'They wrote:"every point is visible here" [@k] and —"after a dash" too.',
+  'They wrote “every point is visible here” [@k] and \'single words here\' too.',
+  '- > every point is visible here [@k]\n',
+  '1. > every point is visible here [@k]\n',
+  '- item\n\n    > every point is visible here [@k]\n',
+  '[@k, who write "every point is visible here"]',
+  '@k [p. 4, "quoted words in the suffix"] and [@a; @m, p. 4 "quoted"].',
+  '> A block quote of its own.\n> On two lines [@k].\n\nThen prose.',
 ];
 
 test('pandoc parity: the grammar reads the same keys as Pandoc on a fixed corpus', needsTool('pandoc'), () => {
   for (const md of CORPUS) assert.deepEqual(grammarKeys(md), pandocKeys(md), md);
+});
+
+test('pandoc parity: where a code span runs on past a line break, the grammar reads every key Pandoc reads, and more', needsTool('pandoc'), () => {
+  for (const md of READS_MORE) {
+    const g = grammarKeys(md);
+    const p = pandocKeys(md);
+    assert.ok(isSubsequence(p, g), `${md}\npandoc ${JSON.stringify(p)}\ngrammar ${JSON.stringify(g)}`);
+    assert.ok(g.length > p.length, `the case still reads more than Pandoc: ${md}`);
+  }
+});
+
+test('pandoc parity: every quotation Pandoc reads is one the grammar finds', needsTool('pandoc'), () => {
+  for (const md of [...QUOTE_CORPUS, ...CORPUS]) assert.deepEqual(quotesMissed(md), [], md);
 });
 
 // Generated drafts: keys with the punctuation Pandoc allows inside a key
@@ -69,17 +219,58 @@ const keyArb = fc
 const itemArb = fc
   .tuple(fc.constantFrom('', 'see ', 'cf. '), fc.boolean(), keyArb, fc.constantFrom('', ', p. 4', ', chap. 3', ', pp. 1-2'))
   .map(([pre, sup, key, loc]) => `${pre}${sup ? '-' : ''}@${key}${loc}`);
-const pieceArb = fc.oneof(
+const citeArb = fc.oneof(
   fc.array(itemArb, { minLength: 1, maxLength: 3 }).map((items) => `[${items.join('; ')}]`),
   fc.tuple(keyArb, fc.constantFrom('', ' [p. 7]')).map(([k, loc]) => `@${k}${loc},`),
-  fc.constantFrom('the effect holds', 'mail me@example.com', 'code `@x`', 'Smith agreed'),
+  fc.constantFrom('[@k, who write "quoted words"]', '@k [p. 4, "quoted words"]', '@a@b', 'e.g.@x@y'),
 );
-const docArb = fc.array(pieceArb, { minLength: 1, maxLength: 8 }).map((p) => p.join(' '));
+// Prose that holds backticks, `@`, quote marks or markup, which Pandoc may or
+// may not read as code, a link, math or HTML.
+const PROSE = [
+  'the effect holds', 'mail me@example.com', 'code `@x`', 'Smith agreed', 'w', '`', '``', '```', '\\`', '\\\\`',
+  "TeX ``quoted'' words", 'span ``a`b`` here', '$5 and $6', 'math $x^2$ here', 'a [link](https://x.org/@lab/a "t @tt")',
+  '<https://x.org/@lab/x>', '<span title="@q">t</span>', '<!-- @r -->', 'and \\@esc', 'x_@under', 'e.g.@dot',
+  '«guillemet quoted words»', 'wrote:"colon quoted words"', '"a b c"', "'s t u'",
+  '~~s~~', '^sup^', 'H~2~O', '<', '>', '&amp;', '[', ']', '(', ')', 'x@y.z', '@', '{', '}', '[l]',
+];
+// Prose where a construct holds a backtick, a link's destination holds a
+// space, or emphasis closes right before an `@` (which Pandoc then reads as
+// part of a word): the grammar reads it as prose where Pandoc may not, so it
+// may read more than Pandoc there.
+const UNCERTAIN = [
+  'math $x`y$ here', '$`x$', '$$`$$', 'a [link](https://x.org/@lab/a`b "t @tt")', '<https://x.org/@lab/`x>',
+  '<span title="`@q">t</span>', '<!-- `@r -->', '<b>`</b>', '](x`y)', '[l](a b @lb)', ':',
+  '*x*', '**', '*"emphasised quoted words"*',
+];
+// What may stand between pieces: a space, a paragraph break, a fenced or
+// indented code block, a list item, a footnote, a definition.
+const BLOCK_SEPARATORS = [
+  ' ', ' ', ' ', '', '\n\n', '\n\n```\n[@fenced] `x\n```\n\n', '\n\n~~~\n@tilde\n~~~\n\n', '\n\n    [@indented] `y\n\n',
+  '\n\n- [@item] `z\n\n', '\n\n> quoted [@bq] `w\n\n', '\n\n# Heading `v\n\n', '\n\n1. o `\n\n', '\n\n[^n]: fn `a\n\n', '\n\nT\n\n:   d `e\n\n',
+];
+// And line breaks inside a paragraph, where a span may run on.
+const LINE_SEPARATORS = [' ', '', '\n', '\n- ', '\n> ', '\n| ', '\n\n', '\n    ', '\n```\n', '\n~~~\n', '\n# '];
 
-test('pandoc parity: the grammar reads the same keys as Pandoc on generated drafts', needsTool('pandoc'), () => {
-  const docs = fc.sample(docArb, { numRuns: 80, seed: 20261125 });
+const doc = (pieces: fc.Arbitrary<string>, seps: readonly string[]): fc.Arbitrary<string> =>
+  fc.array(fc.tuple(pieces, fc.constantFrom(...seps)), { minLength: 1, maxLength: 12 }).map((ps) => ps.map(([p, sep]) => p + sep).join('').trim());
+const certainDocArb = doc(fc.oneof(citeArb, fc.constantFrom(...PROSE), fc.constantFrom(...PROSE)), BLOCK_SEPARATORS);
+const anyDocArb = doc(fc.oneof(citeArb, fc.constantFrom(...PROSE, ...UNCERTAIN), fc.constantFrom(...PROSE, ...UNCERTAIN)), [...BLOCK_SEPARATORS, ...LINE_SEPARATORS]);
+
+test('pandoc parity: the grammar reads the same keys and quotations as Pandoc on generated drafts', needsTool('pandoc'), () => {
+  const docs = fc.sample(certainDocArb, { numRuns: 200, seed: 20261127 });
   // One Pandoc run for all of them; on a mismatch, find the draft that differs.
   const all = docs.join('\n\n* * *\n\n');
-  if (JSON.stringify(grammarKeys(all)) === JSON.stringify(pandocKeys(all))) return;
-  for (const md of docs) assert.deepEqual(grammarKeys(md), pandocKeys(md), md);
+  if (JSON.stringify(grammarKeys(all)) !== JSON.stringify(pandocKeys(all))) {
+    for (const md of docs) assert.deepEqual(grammarKeys(md), pandocKeys(md), md);
+  }
+  if (quotesMissed(all).length > 0) for (const md of docs) assert.deepEqual(quotesMissed(md), [], md);
+});
+
+test('pandoc parity: on any generated draft, the grammar reads every key and quotation Pandoc reads', needsTool('pandoc'), () => {
+  for (const md of fc.sample(anyDocArb, { numRuns: 300, seed: 20261127 })) {
+    const p = pandocKeys(md);
+    const g = grammarKeys(md);
+    assert.ok(isSubsequence(p, g), `${md}\npandoc ${JSON.stringify(p)}\ngrammar ${JSON.stringify(g)}`);
+    assert.deepEqual(quotesMissed(md), [], md);
+  }
 });
