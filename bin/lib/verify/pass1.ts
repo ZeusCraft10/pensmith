@@ -55,7 +55,7 @@ import { oneLine } from './verdict-rows.js';
 import { normalizeDoi, sameDoi } from '../doi.js';
 import type { WorkRecord } from '../sources/work-record.js';
 import { claimedWork, matchWork, withoutRetractionLabel, type ClaimedWork } from './work-match.js';
-import { registryList, resolveId, workIdentifiers, type IdResolution, type WorkId } from './resolve.js';
+import { containerIsbn, registryList, resolveId, workIdentifiers, type IdResolution, type WorkId } from './resolve.js';
 
 export type { FreshnessResult } from './freshness.js';
 export { renderFreshnessTable } from './freshness.js';
@@ -275,6 +275,12 @@ async function checkIdentifiers(
     return { ...result(ck, 'UNRESOLVED', `registry not queried (offline) — re-run verify with network access to check ${what}`), retryable: true };
   }
   if (ids.length === 0) {
+    const book = containerIsbn(claimed, fields);
+    if (book) {
+      return result(ck, 'UNRESOLVED',
+        `the entry's ISBN ${book} is the book's: it names the volume, not this chapter or paper, so nothing can confirm ` +
+        'the work itself — add its own DOI to its CITATIONS.bib entry (or add it with `pensmith add <doi>`), or cite the whole book');
+    }
     return result(ck, 'UNRESOLVED',
       'the entry has no DOI, arXiv ID, PMID or ISBN to look the work up by, so nothing can confirm it — ' +
       'add one to its CITATIONS.bib entry (or re-add the source with `pensmith add`)');

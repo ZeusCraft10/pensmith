@@ -6,7 +6,8 @@
 // "pmid:9500320", "pmcid:PMC123", "isbn:9780262033848"). arXiv's own DOI
 // (10.48550/arXiv.<id>) also names the arXiv ID, and an ISBN-10 is written as
 // its ISBN-13, so two records of one work share a key however each registry
-// spells it.
+// spells it. The ISBN of a chapter or a conference paper is its book's, which
+// every other part of that book shares, so it does not identify the part.
 
 import { parseDisplayName, parsePubmedName, presentNames } from './author-normalize.js';
 import {
@@ -30,6 +31,26 @@ interface IdFields {
   pmid?: string | null | undefined;
   pmcid?: string | null | undefined;
   isbn?: string | null | undefined;
+  /** The work's CSL type, which says whether an ISBN is its own. */
+  type?: string | null | undefined;
+}
+
+// CSL types of a part of a book: Crossref gives every chapter of an edited
+// volume or proceedings the volume's ISBN, and a reference list prints it on
+// an @incollection, @inbook or @inproceedings entry. A review's ISBN is the
+// reviewed book's.
+const PART_TYPES: ReadonlySet<string> = new Set([
+  'chapter', 'paper-conference', 'entry', 'entry-dictionary', 'entry-encyclopedia', 'review', 'review-book',
+]);
+
+/** Whether an ISBN a work of CSL type `type` gives is its container's, not its own. */
+export function isbnNamesContainer(type: unknown): boolean {
+  return typeof type === 'string' && PART_TYPES.has(type);
+}
+
+/** `keys` without ISBN keys when the work is a part of a book, whose ISBN is the book's. */
+function ownKeys(keys: readonly string[], type: unknown): string[] {
+  return isbnNamesContainer(type) ? keys.filter((k) => !k.startsWith('isbn:')) : [...keys];
 }
 
 /** The identity keys of a work with these identifiers, most reliable first. */
@@ -46,23 +67,29 @@ export function identityKeys(ids: IdFields): string[] {
   add(pmid && `pmid:${pmid}`);
   const pmcid = ids.pmcid ? normalizePmcid(ids.pmcid) : null;
   add(pmcid && `pmcid:${pmcid}`);
-  for (const raw of isbnsIn(ids.isbn ?? '')) {
-    const isbn = normalizeIsbn(raw);
-    add(isbn && `isbn:${isbn13(isbn)}`);
+  if (!isbnNamesContainer(ids.type)) {
+    for (const raw of isbnsIn(ids.isbn ?? '')) {
+      const isbn = normalizeIsbn(raw);
+      add(isbn && `isbn:${isbn13(isbn)}`);
+    }
   }
   return out;
 }
 
 /** The identity keys of a research candidate: its own, then those of records merged into it. */
 export function candidateIdentities(c: SourceCandidate): string[] {
-  const own = identityKeys({ doi: c.doi, arxiv: c.arxiv, pmid: c.pmid, pmcid: c.pmcid, isbn: c.isbn });
-  return [...new Set([...own, ...(c.also_known_as ?? [])])];
+  const own = identityKeys({ doi: c.doi, arxiv: c.arxiv, pmid: c.pmid, pmcid: c.pmcid, isbn: c.isbn, type: c.csl_type });
+  return [...new Set([...own, ...ownKeys(c.also_known_as ?? [], c.csl_type)])];
 }
 
-/** The identity keys of a library item: its own identifiers and those recorded for it. */
+/**
+ * The identity keys of a library item: its own identifiers and those recorded
+ * for it. A part of a book is not known by an ISBN an older pensmith recorded
+ * for it.
+ */
 export function itemIdentities(item: LibraryItem): string[] {
-  const own = identityKeys({ doi: item.DOI, arxiv: item.custom.arxiv, pmid: item.PMID, pmcid: item.PMCID, isbn: item.ISBN });
-  return [...new Set([...own, ...item.custom.identities])];
+  const own = identityKeys({ doi: item.DOI, arxiv: item.custom.arxiv, pmid: item.PMID, pmcid: item.PMCID, isbn: item.ISBN, type: item.type });
+  return [...new Set([...own, ...ownKeys(item.custom.identities, item.type)])];
 }
 
 /** A candidate's authors as CSL names: the adapter's structured names, or its display strings read back. */
@@ -165,10 +192,11 @@ export function itemFromBibEntry(
   // The title as citation-js reads it, untrimmed.
   const titleRaw = item['title'];
   const title = typeof titleRaw === 'string' ? titleRaw : Array.isArray(titleRaw) ? String(titleRaw[0] ?? '') : '';
+  const type = typeof item['type'] === 'string' && item['type'] ? (item['type'] as string) : 'document';
   return {
     ...item,
     id: key,
-    type: typeof item['type'] === 'string' && item['type'] ? (item['type'] as string) : 'document',
+    type,
     title,
     custom: {
       ...(arxiv ? { arxiv } : {}),
@@ -178,6 +206,7 @@ export function itemFromBibEntry(
         pmid,
         pmcid: typeof item['PMCID'] === 'string' ? (item['PMCID'] as string) : undefined,
         isbn: typeof item['ISBN'] === 'string' ? (item['ISBN'] as string) : f['isbn'],
+        type,
       }),
       retracted,
       bibtex: text,

@@ -399,7 +399,10 @@ export function addToLibrary(root: string, candidates: SourceCandidate[], opts: 
 /** The result of importing a file: each entry's work, and the entries no identifier names. */
 export interface ImportResult {
   works: Array<Omit<MergedWork, 'candidates'>>;
-  /** Keys (as imported) of entries with no DOI, arXiv ID, PMID or ISBN: verify can never confirm them. */
+  /**
+   * Keys (as imported) of entries with no DOI, arXiv ID, PMID or ISBN of their
+   * own (a chapter's ISBN is its book's): verify can never confirm them.
+   */
   unidentified: string[];
 }
 
@@ -559,7 +562,7 @@ export function importCslJson(lib: Library, items: unknown[], at: string, file: 
       title: str('title') ?? '',
       custom: {
         ...(arxiv ? { arxiv } : {}),
-        identities: identityKeys({ doi: str('DOI'), arxiv, pmid: str('PMID'), pmcid: str('PMCID'), isbn: str('ISBN') }),
+        identities: identityKeys({ doi: str('DOI'), arxiv, pmid: str('PMID'), pmcid: str('PMCID'), isbn: str('ISBN'), type: str('type') }),
         provenance: [{ source: 'csl-json', file, at }],
         added_at: at,
       },

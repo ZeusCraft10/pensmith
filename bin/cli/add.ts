@@ -282,7 +282,8 @@ export const addCommand = defineCommand({
     }
     for (const key of result.unidentified) {
       process.stderr.write(
-        `pensmith add: WARN — ${key} has no DOI, arXiv ID, PubMed ID or ISBN; verify cannot confirm it and will block it as UNRESOLVED.\n`,
+        `pensmith add: WARN — ${key} has no DOI, arXiv ID or PubMed ID of its own, nor, as a whole book, an ISBN ` +
+        `(a chapter's ISBN is its book's); verify cannot confirm it and will block it as UNRESOLVED.\n`,
       );
     }
     const keys = [...new Set(result.works.map((w) => w.citekey))];

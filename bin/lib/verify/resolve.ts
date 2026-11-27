@@ -29,6 +29,7 @@ import { lookupArxiv } from '../sources/arxiv.js';
 import { lookupPmid } from '../sources/pubmed.js';
 import { lookupIsbn } from '../sources/openlibrary.js';
 import { str, type Lookup, type RegistryName, type WorkRecord } from '../sources/work-record.js';
+import { isbnNamesContainer } from '../library-item.js';
 
 export type WorkIdKind = 'doi' | 'arxiv' | 'pmid' | 'isbn';
 
@@ -79,9 +80,21 @@ function arxivQueryId(raw: string): string | null {
 }
 
 /**
+ * The ISBN an entry for a part of a book gives (an @incollection, @inbook or
+ * @inproceedings chapter or paper): its book's, which names the volume and not
+ * this work. Null for any other entry, or one with no ISBN.
+ */
+export function containerIsbn(csl: Record<string, unknown>, fields: Record<string, string> = {}): string | null {
+  if (!isbnNamesContainer(csl['type'])) return null;
+  return isbnsIn(str(csl['ISBN']) || str(fields['isbn']))[0] ?? null;
+}
+
+/**
  * The identifiers of a bibliography entry, most reliable first: DOI, arXiv ID,
  * PMID, ISBN. `csl` is the entry as citation-js reads it; `fields` holds its
- * raw BibTeX fields, because citation-js drops `eprint` and `pmid`.
+ * raw BibTeX fields, because citation-js drops `eprint` and `pmid`. A
+ * chapter's ISBN is not among them (containerIsbn): Open Library's record of
+ * the book is not one to compare the chapter with.
  */
 export function workIdentifiers(csl: Record<string, unknown>, fields: Record<string, string> = {}): WorkId[] {
   const ids: WorkId[] = [];
@@ -113,7 +126,7 @@ export function workIdentifiers(csl: Record<string, unknown>, fields: Record<str
 
   // The first valid ISBN of those the field lists, else the first that has
   // an ISBN's shape (a check-digit typo is then reported as one).
-  const isbnRaw = isbnsIn(str(csl['ISBN']) || str(fields['isbn']));
+  const isbnRaw = isbnNamesContainer(csl['type']) ? [] : isbnsIn(str(csl['ISBN']) || str(fields['isbn']));
   const isbn = isbnRaw.find((s) => normalizeIsbn(s) !== null) ?? isbnRaw.find(looksLikeIsbn) ?? isbnRaw[0];
   if (isbn) ids.push({ kind: 'isbn', raw: isbn, value: normalizeIsbn(isbn), shown: `ISBN ${isbn}` });
 
