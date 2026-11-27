@@ -14,7 +14,9 @@
 // section must block.
 //
 // The other way round, `@` in an indented code block, an autolink or a link
-// destination is not a citation to Pandoc, so it must not be FABRICATED.
+// destination is not a citation to Pandoc, so it must not be FABRICATED; a
+// volume and page in a citation's locator are not a typed reference list, and
+// a possessive after emphasis or an abbreviation opens no quotation.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -121,7 +123,9 @@ test("verify: a quotation or a typed citation in a cluster's prefix or suffix is
   const v = verifySection(draft, BIB);
   assertEachNotFound(v, [['in a cluster suffix', BAD[4]!]]);
   const raw = v.record.citations.filter((c) => c.verdict === 'RAW_CITATION').map((c) => c.citekey);
-  for (const typed of ['(Fabricated, 2019)', 'doi:10.9999/invented.2019', 'Phantom 2020']) {
+  // `[@KEY, p. 3; see Doe, 2019]` is no cluster: Pandoc prints a narrative
+  // citation in brackets, then `see Doe, 2019` as words.
+  for (const typed of ['(Fabricated, 2019)', 'doi:10.9999/invented.2019', 'Doe, 2019', 'Phantom 2020']) {
     assert.ok(raw.includes(typed), `${typed} is RAW_CITATION: ${JSON.stringify(v.record.citations)}`);
   }
   assert.equal(v.record.citations.find((c) => c.citekey === KEY)?.verdict, 'OK', 'the real citation still verifies');
@@ -141,17 +145,54 @@ test('verify: a typed reference list and numeric [n] markers are RAW_CITATION an
     '',
     'Phantom P, Ghost G. Another ghost reference. Phantom Lett. 2020;4(1):11-20.',
     '',
+    '## Sources',
+    '',
+    '1. Smith J. Ghost paper. Phantom Letters 2021.',
+    '2. Doe A. Another ghost. Nature 2019.',
+    '',
+    '## Further Reading',
+    '',
+    '- Smith, John. "Ghost Title." *Phantom Letters*, no. 3, 2020.',
+    '',
+    '## Références',
+    '',
+    '- Dupont, Jean. *Titre fantôme*. Paris : Gallimard, 2019.',
+    '',
   ].join('\n');
   const v = verifySection(draft, BIB);
   assert.equal(v.status, 2, v.out);
   assert.equal(v.record.status, 'failed');
   const raw = v.record.citations.filter((c) => c.verdict === 'RAW_CITATION').map((c) => c.citekey);
-  for (const typed of ['[1]', '[2-4]', '### References', 'Ghost, G., & Phantom, P. (2021)', '2020;4(1):11-20']) {
+  for (const typed of [
+    '[1]', '[2-4]', '### References', 'Ghost, G., & Phantom, P. (2021)', '2020;4(1):11-20',
+    '## Sources', '1. Smith J. Ghost paper', '2. Doe A. Another ghost', '## Further Reading', '- Smith, John.', '## Références', '- Dupont, Jean.',
+  ]) {
     assert.ok(raw.some((r) => r.includes(typed)), `${typed} is RAW_CITATION: ${JSON.stringify(raw)}`);
   }
   assert.ok(raw.filter((r) => r === '[1]').length >= 2, `both [1] markers are reported: ${JSON.stringify(raw)}`);
   const ieee = v.record.citations.find((c) => c.citekey === '[1]');
   assert.match(ieee?.reason ?? '', /\\\[/, 'the reason says how to write a bracket that is not a citation');
+});
+
+test("verify: a volume and page in a citation's locator, and a possessive after emphasis or an abbreviation, verify clean", () => {
+  // `vol. 2, p. 45` is a Pandoc locator, not a reference list, and Pandoc
+  // reads `*Nature*'s … the authors'` and `U.S.'s … the authors'` as
+  // apostrophes, not as a quotation.
+  const draft = [
+    '# Introduction',
+    '',
+    `The construction is given in full [@${KEY}, vol. 2, p. 45], and @${KEY} [vol. 2, pp. 4-5] extends it.`,
+    '',
+    `*Nature*'s editors noted the result, and the authors' proof is short [@${KEY}].`,
+    '',
+    `The U.S.'s funding agencies paid for it, and the authors' data are open [@${KEY}].`,
+    '',
+  ].join('\n');
+  const v = verifySection(draft, BIB);
+  assert.deepEqual(v.record.citations.map((c) => [c.citekey, c.verdict]), [[KEY, 'OK']], v.out);
+  assert.deepEqual(v.record.quotes, [], v.out);
+  assert.equal(v.status, 0, v.out);
+  assert.equal(v.record.status, 'verified');
 });
 
 test('verify: @ in an indented code block, an autolink or a link destination is not a citation', () => {

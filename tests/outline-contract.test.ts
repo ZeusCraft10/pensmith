@@ -366,3 +366,14 @@ test('the outline author is shown the library as fenced data, abstracts included
   assert.match(block, /Heavy use predicted anxiety\./);
   assert.doesNotMatch(block, />>>/);
 });
+
+test('a section titled References, Bibliography or Works Cited is refused because pensmith writes the reference list itself', async () => {
+  const { headingProblems } = await import('../bin/lib/outline-read.js');
+  for (const title of ['References', 'Bibliography', 'Works Cited']) {
+    const problems = headingProblems('Tidal Energy', [{ n: 6, slug: 'references', title, depends_on: [] }]).join('\n');
+    assert.match(problems, /pensmith writes the reference list itself, so the outline needs no References section; drop it/, title);
+    assert.doesNotMatch(problems, /reads as a citation/, title);
+  }
+  // A title that holds a typed citation is still refused as one.
+  assert.match(headingProblems('Tidal Energy', [{ n: 2, slug: 'smith', title: 'Smith (2020) Revisited', depends_on: [] }]).join('\n'), /reads as a citation/);
+});

@@ -16,7 +16,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import { findCitations, findRawCitations, findUnparseableCitations } from './citation-grammar.js';
+import { findCitations, findRawCitations, findUnparseableCitations, isReferenceHeading } from './citation-grammar.js';
 import { parseOutline, type ParsedOutline, type ParsedOutlineSection } from './outline-parse.js';
 import { paperDir, paperOutlineFile, SLUG_RE } from './paths.js';
 import { isPlaceholderText } from './placeholder.js';
@@ -111,6 +111,11 @@ export function headingProblems(title: string, sections: readonly CheckedSection
   if (titleProblem) problems.push(`the paper's title "${title}" ${titleProblem}; a title may not hold a citation`);
   for (const s of sections) {
     if (/[|\r\n]/.test(s.title)) problems.push(`section ${s.n} (${s.slug}): the title may not contain "|" or a line break`);
+    // A References section would only ever hold a typed reference list, which verify refuses.
+    if (isReferenceHeading(s.title)) {
+      problems.push(`section ${s.n} (${s.slug}): the title "${s.title}" names a reference list; pensmith writes the reference list itself, so the outline needs no References section; drop it`);
+      continue;
+    }
     const tp = citationIn(s.title);
     if (tp) problems.push(`section ${s.n} (${s.slug}): the title "${s.title}" ${tp}; a heading is never verified, so it may not hold a citation`);
   }
