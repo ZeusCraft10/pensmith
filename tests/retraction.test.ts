@@ -258,6 +258,23 @@ test('an acknowledgement does not carry over to another work cited under the sam
   assert.match(row(root, 'wakefield1998'), /\*\*RETRACTED\*\*/);
 });
 
+test('ack refuses when the entry changed since verify found it RETRACTED, so it never binds a work verify did not judge', () => {
+  const root = seedPaper(WAKEFIELD);
+  assert.equal(cli(root, 'verify', '1', '--slug', 'intro').status, 2);
+  // The key now names another retracted work, and verify has not run since.
+  writeFileSync(join(root, '.paper', 'CITATIONS.bib'), withdrawn('wakefield1998'));
+  const a = cli(root, 'ack', '1', 'wakefield1998', '--slug', 'intro', '--reason', REASON);
+  assert.equal(a.status, 2, a.out);
+  assert.match(a.out, /CITATIONS\.bib entry for \[@wakefield1998\] changed since/);
+  assert.match(a.out, /pensmith verify 1/);
+  assert.equal(existsSync(ackFile(root)), false, 'nothing is acknowledged');
+  // After verify judges the new work, it can be acknowledged, and is bound to it.
+  assert.equal(cli(root, 'verify', '1', '--slug', 'intro').status, 2);
+  assert.equal(cli(root, 'ack', '1', 'wakefield1998', '--slug', 'intro', '--reason', REASON).status, 0);
+  const [ack] = (JSON.parse(readFileSync(ackFile(root), 'utf8')) as { acknowledgements: Array<Record<string, unknown>> }).acknowledgements;
+  assert.equal(ack?.['work'], 'doi:10.1016/j.adengl.2021.11.027');
+});
+
 test('an acknowledgement covers its own section only', () => {
   const root = seedPaper(WAKEFIELD, 2);
   cli(root, 'verify', '1', '--slug', 'intro');

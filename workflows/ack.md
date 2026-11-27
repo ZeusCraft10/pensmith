@@ -33,8 +33,11 @@ pensmith ack <N> <citekey> --reason "<why the paper cites it>"
 ## Steps
 
 1. Refuse (exit 2) without a non-empty `--reason`, for a key that is not in
-   `.paper/CITATIONS.bib`, before section N has been verified, or when
-   section N's `VERIFICATION.md` has no RETRACTED row for the key.
+   `.paper/CITATIONS.bib`, before section N has been verified, when
+   section N's `VERIFICATION.md` has no RETRACTED row for the key, or when the
+   key's `CITATIONS.bib` entry changed since that verify: the acknowledgement
+   must name the work verify found RETRACTED, so verify the section again
+   first.
 2. Bind the acknowledgement to the key and to the work its bibliography
    entry names: the SHA-256 of `doi:<normalized DOI>` (or of its first other
    identifier, `pmid:`, `arxiv:` or `isbn:`, when it has no DOI). Refuse an

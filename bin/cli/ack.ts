@@ -9,7 +9,9 @@
 // RETRACTED_ACKNOWLEDGED, which compile and done pass with a warning.
 //
 // It acknowledges one citation in one section, and only one verify found
-// RETRACTED. --yolo never acknowledges anything; only this command does.
+// RETRACTED, of the work verify judged: when the citation's CITATIONS.bib
+// entry changed since, it refuses until verify has judged the entry as it is
+// now. --yolo never acknowledges anything; only this command does.
 
 import { defineCommand } from 'citty';
 import { existsSync, readFileSync } from 'node:fs';
@@ -18,7 +20,7 @@ import { parseBibForPass1 } from '../lib/verify/pass1.js';
 import { paperDir, sectionAcknowledgements, sectionVerificationRecord } from '../lib/paths.js';
 import { sectionNumberArg, sectionSlugArg } from '../lib/section-slug.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
-import { readVerificationRecord } from '../lib/verify/verification-record.js';
+import { bibEntryHashes, readVerificationRecord } from '../lib/verify/verification-record.js';
 import { recordAcknowledgement, workBinding } from '../lib/verify/acknowledgements.js';
 
 /** Verdicts an acknowledgement of a retraction applies to (a second ack replaces the reason). */
@@ -91,6 +93,15 @@ export const ackCommand = defineCommand({
         `section ${n}'s recorded verdicts have no RETRACTED verdict for [@${citekey}]` +
         `${row ? ` (it is ${row.verdict})` : ''}, so there is nothing to acknowledge — ` +
         `run \`pensmith verify ${n}\` if the bibliography changed since.`,
+      );
+    }
+
+    // The verdict is about the entry verify read. Bound to the entry as it is
+    // now, the acknowledgement could name a work no verify reported.
+    if (bibEntryHashes([citekey], bib)[citekey] !== record.record.bib_entries[citekey]) {
+      return refuse(
+        `the CITATIONS.bib entry for [@${citekey}] changed since verify found it RETRACTED, so this would acknowledge a work ` +
+        `verify has not judged — run \`pensmith verify ${n}\` first, then acknowledge it if it is still RETRACTED.`,
       );
     }
 
