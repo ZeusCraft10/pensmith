@@ -78,10 +78,9 @@ export async function runPass3(
 ): Promise<Pass3Result[]> {
   const quotes = extractQuotes(draftMd);
   const results: Pass3Result[] = [];
-  // The PDFs read in this run, by link. Only a PDF that was read is kept
-  // (scanned images included): a failed lookup or fetch for one quotation
-  // must not leave a later quotation of the same work unchecked, so the next
-  // one asks again.
+  // The PDFs read in this run, by link. Only a success is kept: a failed
+  // lookup or fetch for one quotation must not leave a later quotation of the
+  // same work unchecked, so the next one asks again.
   const texts: ReadPdfs = new Map();
   // The work each entry names, as its own PDF prints it (the title and the
   // names Pass 1 checks the entry by), or null when it has no title to look

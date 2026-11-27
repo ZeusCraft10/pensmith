@@ -253,6 +253,27 @@ test('pass 3: a link that failed for one quotation is asked again for the next q
   assert.equal(hits[`${OA}/preprint.pdf`], 1);
 });
 
+// A PDF that reads as scanned images, with no text to check, is a failure
+// like any other: it is not kept for the run, so the next quotation of the
+// same work fetches the link again. When the host then serves the work's text
+// (an image-only placeholder first, the real PDF after), the misquotation is
+// checked against that text and NOT_FOUND, not passed as TEXT_UNAVAILABLE.
+test('pass 3: a PDF that was scanned images for one quotation is fetched again for the next, so the misquotation is NOT_FOUND', async (t) => {
+  t.mock.method(console, 'warn', () => {}); // extractPdfText's image-only WARN
+  const scan = textPdf('Fig. 1');
+  const { results, hits } = await pass3With({
+    pdfUrl: `${OA}/scan.pdf`,
+    email: null,
+    routes: {
+      [`${OA}/scan.pdf`]: (n) => ({ statusCode: 200, data: n === 1 ? scan : PDF, headers: { 'content-type': 'application/pdf' } }),
+    },
+  });
+  assert.deepEqual(results.map((r) => r.verdict), ['TEXT_UNAVAILABLE', 'NOT_FOUND'], showPass3(results));
+  assert.match(results[0]!.reason, /scan\.pdf: the PDF appears to be scanned images, with no text to check/);
+  assert.match(results[1]!.reason, /checked against the OA PDF https:\/\/93\.184\.215\.14\/scan\.pdf$/);
+  assert.equal(hits[`${OA}/scan.pdf`], 2, 'the scanned PDF was fetched again');
+});
+
 // OpenAlex lists an arXiv preprint's PDF at the very address Pass 3 reads the
 // work's arXiv PDF from (https://arxiv.org/pdf/<id>). When that link fails as
 // the DOI's (an HTML page, a 404), arXiv's PDF is still asked for as the

@@ -103,10 +103,10 @@ interface ReadPdf {
 
 /**
  * The PDFs read in this run, by link: each read once however many works it
- * is checked as, and 'scanned' for one that is scanned images, with no text
- * to check, so that later quotations do not fetch it again.
+ * is checked as. One that is scanned images, with no text to check, is not
+ * kept, so the next quotation of the same work fetches it again.
  */
-export type ReadPdfs = Map<string, ReadPdf | 'scanned'>;
+export type ReadPdfs = Map<string, ReadPdf>;
 
 /**
  * A text found: the PDF link it came from, the copy it was read from ("OA
@@ -160,13 +160,13 @@ async function firstPdfText(
         failures.push(`${url}: the PDF could not be read (${err instanceof Error ? err.message : String(err)})`);
         continue;
       }
-      read = isImageOnlyText(text) ? 'scanned' : { text, identity: new WeakMap() };
+      if (isImageOnlyText(text)) {
+        scanned = true;
+        failures.push(`${url}: the PDF appears to be scanned images, with no text to check`);
+        continue;
+      }
+      read = { text, identity: new WeakMap() };
       seen.set(url, read);
-    }
-    if (read === 'scanned') {
-      scanned = true;
-      failures.push(`${url}: the PDF appears to be scanned images, with no text to check`);
-      continue;
     }
     let identity = read.identity.get(work);
     if (!identity) read.identity.set(work, (identity = pdfIdentity(read.text, work)));
