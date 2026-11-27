@@ -442,7 +442,7 @@ function describeQuotation(span: string): string {
  *     text or a broken one. Any add/drop/swap is a HARD block.
  * (b) Humanize runs on protected text: every citation must be written as
  *     DRAFT.md writes it (prefix and locator included), in the same order,
- *     and every quotation must be word for word in DRAFT.md and attributed to
+ *     none left out, though its key is cited elsewhere, and every quotation must be word for word in DRAFT.md and attributed to
  *     the same work. A citation or quotation the humanizer changed, separated
  *     from its citation, or swapped with another claim's is a HARD block,
  *     whether or not the source's text can be read: Pass 3 below can only
@@ -493,6 +493,14 @@ export async function reCheckFinalMd(
     return {
       passed: false,
       reason: `a citation in the humanized FINAL.md is not written as in .paper/DRAFT.md: ${rewritten.join(', ')} (DRAFT.md has ${addedEntries(draftRaw, finalRaw).join(', ') || 'no other'})`,
+    };
+  }
+  // A citation left out, though its key is still cited elsewhere: the claim it backed has no source now.
+  const droppedRaw = addedEntries(draftRaw, finalRaw);
+  if (droppedRaw.length > 0) {
+    return {
+      passed: false,
+      reason: `the humanized FINAL.md dropped ${droppedRaw.join(', ')}, which .paper/DRAFT.md cites there, so a claim lost its source`,
     };
   }
   // The same citations in another order: one claim now carries another's source.

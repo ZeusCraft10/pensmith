@@ -43,6 +43,25 @@ test('GATE-04: two citations swapped between claims block export, though the sam
   assert.match(r.reason, /not in the order/);
 });
 
+// The order check walked FINAL.md's own citations only, so a FINAL.md whose
+// citations were DRAFT.md's with the last ones cut off passed, as long as each
+// key was still cited somewhere: the claim that lost its citation shipped
+// with no source.
+test('GATE-04: a citation occurrence the humanizer dropped blocks export, though its key is cited earlier', async () => {
+  const draft = 'Random sets matter [@a]. Holes are common [@b]. The bound is tight for n > 10 [@a].';
+  for (const finalMd of [
+    'Random sets matter [@a]. Holes are common [@b]. The bound is tight for n > 10.',
+    'Random sets matter [@a]. Holes are common [@b]. The bound is tight for n > 10, as random sets matter.',
+  ]) {
+    const r = await reCheckFinalMd(finalMd, draft, bibPath());
+    assert.equal(r.passed, false, finalMd);
+    assert.match(r.reason, /dropped \[@a\]/, r.reason);
+  }
+  // Dropped from the middle, or added as a second occurrence: blocked too.
+  assert.equal((await reCheckFinalMd('Random sets matter. Holes are common [@b]. The bound is tight for n > 10 [@a].', draft, bibPath())).passed, false);
+  assert.equal((await reCheckFinalMd(`${draft} So it holds [@b].`, draft, bibPath())).passed, false);
+});
+
 test('GATE-04: reworded prose with the same citations passes', async () => {
   const r = await reCheckFinalMd('Coherence persists [@smith2020, p. 4], and @Jones2019 concurs [-@doe2021].', DRAFT, bibPath());
   assert.deepEqual(r, { passed: true, reason: '' });
