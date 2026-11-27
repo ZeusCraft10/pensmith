@@ -88,7 +88,7 @@ The implementation lives in `bin/cli/verify.ts` (created by Plan 07).
      when `PENSMITH_CONTACT_EMAIL` is set. A work with an arXiv ID (an `eprint` with
      `archiveprefix = {arXiv}`, an `arxiv` field, an arxiv.org link, or arXiv's own DOI) is then
      read from its arXiv PDF, `https://arxiv.org/pdf/<id>`: a work kept under its arXiv record
-     (the computer-science preference) prints no DOI. If none gives text →
+     (the computer-science preference) prints no DOI. If none gives the cited work's text →
      `verdict = 'PDF_UNAVAILABLE'`, with a reason that names what each source said (and says to
      set the email when it is unset).
    - **(b)** Fetch the first link that serves a PDF: bytes (`bodyBytes`, never the text body or the
@@ -96,9 +96,15 @@ The implementation lives in `bin/cli/verify.ts` (created by Plan 07).
      and a damaged PDF that pdf.js cannot read is skipped; either way the next link is tried.
    - **(c)** Extract text: `extractPdfText(bytes)` (the `bin/lib/pdf-text.ts` chokepoint).
      If `text.replace(/\s/g, '').length < 50` → `verdict = 'TEXT_UNAVAILABLE'` (a scanned PDF).
+     The text is the cited work's only when its opening prints the entry's whole title with its
+     byline and no other work's title above it (`pdfHeadedBy`, the rule `add <pdf>` uses): another
+     work's PDF, a page shared with other letters or a supplement is passed over as "not the cited
+     work" and the next link is tried.
    - **(d)** Else match: `matchQuote(quote, prepareSource(text))`. Every quoted word must appear in
      order; an ellipsis, a bracketed insertion, a left-out reference marker and PDF extraction
-     noise are allowed, a changed word never is. A marker the quotation keeps must stand at the
+     noise are allowed, a changed word never is: no spacing difference that could make another
+     word, and a bracket at the quote's edge or by an ellipsis holds a negation only where the
+     source words beside the quoted ones do. A marker the quotation keeps must stand at the
      same place in the source. Found → `'OK'`; else `'NOT_FOUND'`.
 
    **Per-source Pass-3 status** (DETERMINISTIC, OpenCode HIGH #2 / Codex HIGH consensus #2 — 4-way discrimination):
