@@ -352,23 +352,24 @@ export function readBibText(paperRoot: string): string | null {
   return existsSync(bibPath) ? readFileSync(bibPath, 'utf8') : null;
 }
 
-const RAW_WHAT: Readonly<Record<RawCitationKind, string>> = {
-  'doi': 'a DOI typed as text',
-  'arxiv': 'an arXiv ID typed as text',
-  'pmid': 'a PubMed ID typed as text',
-  'author-year': 'an author-year citation typed as text',
-  'numeric': 'a numeric citation marker typed as text',
-  'reference': 'a reference list typed into the draft',
-};
+const FROM_BIB = 'from CITATIONS.bib (add it with `pensmith add` if it is missing)';
 
-/** How to write text that only looks like a citation of `kind`, so the verifier reads it as text. */
-const RAW_ESCAPE: Readonly<Record<RawCitationKind, string>> = {
-  'doi': 'put it in backticks',
-  'arxiv': 'put it in backticks',
-  'pmid': 'put it in backticks',
-  'author-year': 'write its bracket as \\(',
-  'numeric': 'write its bracket as \\[',
-  'reference': 'leave it out: pensmith writes the reference list from CITATIONS.bib',
+/**
+ * The reason for `what`, a citation typed as text; `escape` says how to write
+ * text that only looks like one, so the verifier reads it as text.
+ */
+const typedReason = (what: string, escape: string): string =>
+  `${what}, which nothing checks — cite the work as [@key] ${FROM_BIB}; if it is not a citation, ${escape}`;
+
+/** Why each kind of citation typed as text blocks, and how to fix it. */
+const RAW_REASON: Readonly<Record<RawCitationKind, string>> = {
+  'doi': typedReason('a DOI typed as text', 'put it in backticks'),
+  'arxiv': typedReason('an arXiv ID typed as text', 'put it in backticks'),
+  'pmid': typedReason('a PubMed ID typed as text', 'put it in backticks'),
+  'author-year': typedReason('an author-year citation typed as text', 'write its bracket as \\('),
+  'numeric': typedReason('a numeric citation marker typed as text', 'write its bracket as \\['),
+  'reference': `a reference list typed into the draft, which nothing checks — cite each work it lists as [@key] ${FROM_BIB} ` +
+    'and leave it out: pensmith writes the reference list from CITATIONS.bib',
 };
 
 /**
@@ -412,16 +413,10 @@ export async function runPass1(
   }
   // The row key for text that is not a citation is the text itself, on one
   // line: a draft wrapped mid-citation must still give a row compile reads.
-  // `escape` says how to write text that only looks like a citation so the
-  // verifier reads it as text.
   for (const raw of findRawCitations(draftMd, cites)) {
     results.push({
       citekey: oneLine(raw.raw), verdict: 'RAW_CITATION', titleJW: 0, authorJW: 0,
-      reason: raw.kind === 'reference'
-        ? `${RAW_WHAT.reference}, which nothing checks — cite each work it lists as [@key] from CITATIONS.bib ` +
-          `(add it with \`pensmith add\` if it is missing) and ${RAW_ESCAPE.reference}`
-        : `${RAW_WHAT[raw.kind]}, which nothing checks — cite the work as [@key] from CITATIONS.bib ` +
-          `(add it with \`pensmith add\` if it is missing); if it is not a citation, ${RAW_ESCAPE[raw.kind]}`,
+      reason: RAW_REASON[raw.kind],
     });
   }
   for (const u of findUnparseableCitations(draftMd, cites)) {
