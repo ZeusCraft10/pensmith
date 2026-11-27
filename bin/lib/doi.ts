@@ -73,18 +73,29 @@ const TRAILING_PUNCT = '.,;:"\'';
 // opened ("10.1061/(ASCE)0733-9399(1983)109:6(1460)"), so only a closer with
 // no opener left in the DOI is the sentence's.
 const CLOSERS: Readonly<Record<string, string>> = { ')': '(', ']': '[', '}': '{', '>': '<' };
+const BRACKETS: ReadonlySet<string> = new Set([...Object.keys(CLOSERS), ...Object.values(CLOSERS)]);
 
-/** `s` without trailing sentence punctuation and closing brackets it did not open. */
+/**
+ * `s` without trailing sentence punctuation and closing brackets it did not
+ * open. The brackets are counted once, so a long run of them is linear.
+ */
 function trimTrailing(s: string): string {
-  const count = (t: string, ch: string): number => t.split(ch).length - 1;
-  let out = s;
-  for (;;) {
-    const last = out.at(-1);
-    if (last === undefined) return out;
+  const counts = new Map<string, number>();
+  for (const ch of s) if (BRACKETS.has(ch)) counts.set(ch, (counts.get(ch) ?? 0) + 1);
+  let end = s.length;
+  while (end > 0) {
+    const last = s[end - 1]!;
     const opener = CLOSERS[last];
-    if (TRAILING_PUNCT.includes(last) || (opener !== undefined && count(out, opener) < count(out, last))) out = out.slice(0, -1);
-    else return out;
+    if (TRAILING_PUNCT.includes(last)) {
+      end--;
+    } else if (opener !== undefined && (counts.get(opener) ?? 0) < (counts.get(last) ?? 0)) {
+      counts.set(last, counts.get(last)! - 1);
+      end--;
+    } else {
+      break;
+    }
   }
+  return s.slice(0, end);
 }
 
 // The DOI chokepoint regex (D-07). This is the ONE file allowed to write

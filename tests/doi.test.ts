@@ -171,6 +171,15 @@ test('normalizeDoi: a closing bracket the DOI opened is part of it, and only an 
   assert.equal(normalizeDoi('10.1000/x(y)".'), '10.1000/x(y)');
 });
 
+test('normalizeDoi: trimming a long run of closing brackets takes linear time', () => {
+  // A bibliography field is the user's (or a registry's) text; a run of
+  // brackets must not hang verify.
+  const started = Date.now();
+  assert.equal(normalizeDoi(`10.1000/x${')'.repeat(200_000)}`), '10.1000/x');
+  assert.equal(normalizeDoi(`10.1000/${'('.repeat(100_000)}x${')'.repeat(100_001)}`), `10.1000/${'('.repeat(100_000)}x${')'.repeat(100_000)}`);
+  assert.ok(Date.now() - started < 2000, `took ${Date.now() - started} ms`);
+});
+
 test('normalizeDoi: a DOI with a "." or ".." path segment is not a DOI', () => {
   // A URL parser resolves dot segments, so doi.org was asked for another DOI
   // (10.9999/fake/../../10.1038/nature14539 reached 10.1038/nature14539) and
