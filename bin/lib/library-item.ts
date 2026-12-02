@@ -139,10 +139,11 @@ export function itemFromCandidate(
   if (names.length > 0) item.author = names;
   if (c.editors && c.editors.length > 0) item.editor = c.editors;
   if (typeof c.year === 'number') item.issued = { 'date-parts': [[c.year]] };
-  const set = (k: 'container-title' | 'volume' | 'issue' | 'page' | 'publisher' | 'URL' | 'abstract', v: string | undefined): void => {
+  const set = (k: 'container-title' | 'collection-title' | 'volume' | 'issue' | 'page' | 'publisher' | 'URL' | 'abstract', v: string | undefined): void => {
     if (v) item[k] = v;
   };
   set('container-title', c.container_title);
+  set('collection-title', c.collection_title);
   set('volume', c.volume);
   set('issue', c.issue);
   set('page', c.page);

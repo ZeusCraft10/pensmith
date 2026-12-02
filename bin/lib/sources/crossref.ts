@@ -22,7 +22,7 @@ import { generateCitekey } from '../citekey.js';
 import { displayName, nameFromParts, presentNames } from '../author-normalize.js';
 import { arxivFromDoi, normalizeIsbn } from '../doi.js';
 import type { SourceCandidate } from '../schemas/source-candidate.js';
-import { askRegistry, contactParam, cslDateYear, definedFields, firstString, isGone, recordFromCsl, RETRACTION_STATUS_TTL_MS, type Lookup } from './work-record.js';
+import { allStrings, askRegistry, contactParam, cslDateYear, definedFields, firstString, isGone, recordFromCsl, RETRACTION_STATUS_TTL_MS, type Lookup } from './work-record.js';
 
 const BASE = 'https://api.crossref.org';
 
@@ -70,6 +70,26 @@ const CSL_TYPE: Readonly<Record<string, string>> = {
   standard: 'standard',
 };
 
+// Crossref types of a part of a book. For one in a book series, Crossref lists
+// the series, then the volume: ["Lecture Notes in Computer Science",
+// "Medical Image Computing and Computer-Assisted Intervention – MICCAI 2015"].
+const PART_OF_A_BOOK: ReadonlySet<string> = new Set([
+  'book-chapter', 'book-section', 'book-part', 'proceedings-article', 'reference-entry',
+]);
+
+/**
+ * The work's container and the book series it is in. A part of a book with
+ * several container titles is in its volume, the last, and the series is the
+ * first; any other work's container is its first title.
+ */
+function containers(item: CrossrefItem): { container_title?: string; collection_title?: string } {
+  const titles = allStrings(item['container-title']);
+  if (PART_OF_A_BOOK.has(item.type ?? '') && titles.length > 1) {
+    return { container_title: titles[titles.length - 1]!, collection_title: titles[0]! };
+  }
+  return titles[0] ? { container_title: titles[0] } : {};
+}
+
 function parseYear(item: CrossrefItem): number | undefined {
   const y = cslDateYear(item.issued);
   return y !== undefined && y >= 1800 ? y : undefined;
@@ -114,8 +134,8 @@ export function candidateFromCrossref(item: CrossrefItem): SourceCandidate | nul
     ...(arxiv ? { arxiv } : {}),
     ...(isbn ? { isbn } : {}),
     csl_type: CSL_TYPE[item.type ?? ''] ?? 'document',
+    ...containers(item),
     ...definedFields({
-      container_title: firstString(item['container-title']),
       volume: firstString(item.volume),
       issue: firstString(item.issue),
       page: firstString(item.page),

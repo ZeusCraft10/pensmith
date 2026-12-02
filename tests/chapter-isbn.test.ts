@@ -161,3 +161,24 @@ test('pensmith add warns that a chapter with only its book\'s ISBN cannot be con
   assert.match(r.out, /rumelhart1986learning has no DOI, arXiv ID or PubMed ID of its own/);
   assert.match(r.out, /book/);
 });
+
+test('a chapter in a book series is filed under its volume, with the series as the series', () => {
+  // Crossref gives a Springer chapter's container-title as [series, volume]:
+  // ["Lecture Notes in Computer Science", "Medical Image Computing and
+  // Computer-Assisted Intervention – MICCAI 2015"]. The volume is what a
+  // reference list prints as the book the chapter is in.
+  const root = mkdtempSync(join(tmpdir(), 'pensmith-chapter-series-'));
+  mkdirSync(join(root, '.paper'));
+  const r = cli(root, ['add', '10.1007/978-3-319-24574-4_28']);
+  assert.equal(r.status, 0, r.out);
+  const lib = JSON.parse(readFileSync(join(root, '.paper', 'LIBRARY.json'), 'utf8')) as Library;
+  const item = lib.entries[0]!;
+  assert.equal(item['container-title'], 'Medical Image Computing and Computer-Assisted Intervention – MICCAI 2015');
+  assert.equal(item['collection-title'], 'Lecture Notes in Computer Science');
+  const bib = readFileSync(join(root, '.paper', 'CITATIONS.bib'), 'utf8');
+  assert.match(bib, /booktitle = \{Medical \{Image\} \{Computing\}/, bib);
+  assert.match(bib, /series = \{Lecture \{Notes\} in \{Computer\} \{Science\}\}/, bib);
+  // What add wrote, verify confirms.
+  const v = verifySection(citingDraft([item.id]), bib);
+  assert.deepEqual(citationVerdicts(v.record), { [item.id]: 'OK' }, JSON.stringify(v.record.citations));
+});

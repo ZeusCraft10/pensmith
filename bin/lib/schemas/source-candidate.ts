@@ -15,8 +15,10 @@
 //     authors.
 //   - doi / arxiv / pmid / pmcid / isbn: the identifiers Pass 1 can look a
 //     work up by. A work with none of them cannot be verified.
-//   - csl_type, container_title, volume, issue, page, publisher, url: the
-//     bibliographic fields the library item keeps (CSL-JSON names them).
+//   - csl_type, container_title, collection_title, volume, issue, page,
+//     publisher, url: the bibliographic fields the library item keeps
+//     (CSL-JSON names them). A chapter's container is its volume; the
+//     volume's book series is its collection.
 //   - also_known_as / merged_from: when research merged several records of
 //     one work into this one, the identifiers the others had and where they
 //     came from. They find the work again; only this record's own
@@ -52,6 +54,7 @@ const BaseFields = {
   isbn: z.string().min(1).optional(),
   csl_type: z.string().min(1).optional(),
   container_title: z.string().min(1).optional(),
+  collection_title: z.string().min(1).optional(),
   volume: z.string().min(1).optional(),
   issue: z.string().min(1).optional(),
   page: z.string().min(1).optional(),

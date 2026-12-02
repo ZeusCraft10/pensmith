@@ -69,6 +69,8 @@ export const LibraryItemSchema = z
     editor: z.array(CslNameSchema).optional(),
     issued: z.object({}).passthrough().optional(),
     'container-title': optionalText,
+    /** A chapter's book series ("Lecture Notes in Computer Science"). */
+    'collection-title': optionalText,
     volume: optionalText,
     issue: optionalText,
     page: optionalText,
