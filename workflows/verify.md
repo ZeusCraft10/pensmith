@@ -100,15 +100,18 @@ The implementation lives in `bin/cli/verify.ts` (created by Plan 07).
      The PDF's opening is read for the cited work (`pdfIdentity`): it is the work when it prints the
      entry's title (as letters, run-together words aside) as a title of its own, with one of its
      authors named next to it and no other work's text or byline above it (one name under another
-     title counts, "By John Smith" or with an email too), nor a line that prints the title within
-     longer text other than its running head or its own citation line: only its authors before the
-     title, as a reference names them, after a citation label ("Citation:", "To cite this
-     article:") with no title or heading such as "Evaluation of:" or "Research Highlight" right
-     above, or with initials and only page furniture above. A reference to the work under another
-     title or label is another work's. A PDF that does not print the title, or prints it under or
-     within a supplement's or a notice's heading ("A commentary on", "Discussion of", "Authors'
-     reply to", "Re:", "Commentary: <title>", "Online Appendix to" over the title, "Supplement to:
-     <citation>"), is passed over and the next link is tried. One that prints the title but not clearly as its own is kept, and read only when
+     title counts, a title in title case, in capitals or with a subtitle too, and "By John Smith"
+     or with an email too), nor a line that prints the title within longer text other than its
+     running head or its own citation line: only its authors before the title, as a reference
+     names them, after a citation label ("Citation:", "To cite this article:") with no title or
+     heading such as "Evaluation of:", "Source:" or "Research Highlight" right above (its
+     sidebar's dates, keywords or editor may be), or with initials and only page furniture, no
+     such heading, above. A reference to the work under another title or label is another
+     work's. A PDF that does not print the title, or prints it under or within a supplement's or
+     a notice's heading ("A commentary on", "Discussion of", "Authors' reply to", "Re:",
+     "Commentary: <title>", "Online Appendix to" over the title, or over the work's authors or
+     citation and then its title, "Supplement to: <citation>"), is passed over and the next link
+     is tried. One that prints the title but not clearly as its own is kept, and read only when
      no link is confirmed.
    - **(d)** Else match: `matchQuote(quote, prepareSource(text))`. Every quoted word must appear in
      order; an ellipsis, a bracketed insertion, a left-out reference marker and PDF extraction
