@@ -1,0 +1,1229 @@
+[
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.1103/PhysRevLett.108.171803",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "indexed": {
+          "date-parts": [
+            [
+              2026,
+              11,
+              21
+            ]
+          ],
+          "date-time": "2026-11-21T00:30:07Z",
+          "timestamp": 1795221007010,
+          "version": "4.10.3"
+        },
+        "reference-count": 27,
+        "publisher": "American Physical Society (APS)",
+        "issue": "17",
+        "license": [
+          {
+            "start": {
+              "date-parts": [
+                [
+                  2012,
+                  4,
+                  23
+                ]
+              ],
+              "date-time": "2012-04-23T00:00:00Z",
+              "timestamp": 1335139200000
+            },
+            "content-version": "vor",
+            "delay-in-days": 0,
+            "URL": "http://link.aps.org/licenses/aps-default-license"
+          },
+          {
+            "start": {
+              "date-parts": [
+                [
+                  2013,
+                  4,
+                  23
+                ]
+              ],
+              "date-time": "2013-04-23T00:00:00Z",
+              "timestamp": 1366675200000
+            },
+            "content-version": "am",
+            "delay-in-days": 365,
+            "URL": "http://link.aps.org/licenses/aps-default-accepted-manuscript-license"
+          }
+        ],
+        "content-domain": {
+          "domain": [],
+          "crossmark-restriction": false
+        },
+        "short-container-title": [
+          "Phys. Rev. Lett."
+        ],
+        "DOI": "10.1103/physrevlett.108.171803",
+        "type": "journal-article",
+        "created": {
+          "date-parts": [
+            [
+              2012,
+              4,
+              23
+            ]
+          ],
+          "date-time": "2012-04-23T09:54:43Z",
+          "timestamp": 1335174883000
+        },
+        "source": "Crossref",
+        "is-referenced-by-count": 1747,
+        "title": [
+          "Observation of Electron-Antineutrino Disappearance at Daya Bay"
+        ],
+        "prefix": "10.1103",
+        "volume": "108",
+        "author": [
+          {
+            "given": "F. P.",
+            "family": "An",
+            "sequence": "first",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "J. Z.",
+            "family": "Bai",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "A. B.",
+            "family": "Balantekin",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "H. R.",
+            "family": "Band",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "D.",
+            "family": "Beavis",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "W.",
+            "family": "Beriguete",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "M.",
+            "family": "Bishai",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "S.",
+            "family": "Blyth",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "K.",
+            "family": "Boddy",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "R. L.",
+            "family": "Brown",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "B.",
+            "family": "Cai",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "G. F.",
+            "family": "Cao",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "J.",
+            "family": "Cao",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "R.",
+            "family": "Carr",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "W. T.",
+            "family": "Chan",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "J. F.",
+            "family": "Chang",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Y.",
+            "family": "Chang",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "C.",
+            "family": "Chasman",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "H. S.",
+            "family": "Chen",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "H. Y.",
+            "family": "Chen",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          }
+        ],
+        "member": "16",
+        "published-online": {
+          "date-parts": [
+            [
+              2012,
+              4,
+              23
+            ]
+          ]
+        },
+        "container-title": [
+          "Physical Review Letters"
+        ],
+        "original-title": [],
+        "language": "en",
+        "link": [
+          {
+            "URL": "http://link.aps.org/accepted/10.1103/PhysRevLett.108.171803",
+            "content-type": "application/pdf",
+            "content-version": "am",
+            "intended-application": "unspecified"
+          },
+          {
+            "URL": "http://link.aps.org/article/10.1103/PhysRevLett.108.171803",
+            "content-type": "unspecified",
+            "content-version": "vor",
+            "intended-application": "syndication"
+          },
+          {
+            "URL": "http://harvest.aps.org/v2/journals/articles/10.1103/PhysRevLett.108.171803/fulltext",
+            "content-type": "unspecified",
+            "content-version": "vor",
+            "intended-application": "similarity-checking"
+          }
+        ],
+        "deposited": {
+          "date-parts": [
+            [
+              2025,
+              1,
+              2
+            ]
+          ],
+          "date-time": "2025-01-02T19:05:16Z",
+          "timestamp": 1735844716000
+        },
+        "score": 1,
+        "resource": {
+          "primary": {
+            "URL": "https://link.aps.org/doi/10.1103/PhysRevLett.108.171803"
+          }
+        },
+        "subtitle": [],
+        "short-title": [],
+        "issued": {
+          "date-parts": [
+            [
+              2012,
+              4,
+              23
+            ]
+          ]
+        },
+        "references-count": 27,
+        "journal-issue": {
+          "issue": "17",
+          "published-print": {
+            "date-parts": [
+              [
+                2012,
+                4
+              ]
+            ]
+          }
+        },
+        "URL": "https://doi.org/10.1103/physrevlett.108.171803",
+        "relation": {},
+        "ISSN": [
+          "0031-9007",
+          "1079-7114"
+        ],
+        "issn-type": [
+          {
+            "value": "0031-9007",
+            "type": "print"
+          },
+          {
+            "value": "1079-7114",
+            "type": "electronic"
+          }
+        ],
+        "subject": [],
+        "published": {
+          "date-parts": [
+            [
+              2012,
+              4,
+              23
+            ]
+          ]
+        },
+        "article-number": "171803"
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.1016/S0140-6736(15)60692-4",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "indexed": {
+          "date-parts": [
+            [
+              2026,
+              12,
+              1
+            ]
+          ],
+          "date-time": "2026-12-01T11:34:43Z",
+          "timestamp": 1796124883464,
+          "version": "4.11.3"
+        },
+        "reference-count": 117,
+        "publisher": "Elsevier BV",
+        "issue": "9995",
+        "license": [
+          {
+            "start": {
+              "date-parts": [
+                [
+                  2015,
+                  8,
+                  1
+                ]
+              ],
+              "date-time": "2015-08-01T00:00:00Z",
+              "timestamp": 1438387200000
+            },
+            "content-version": "tdm",
+            "delay-in-days": 0,
+            "URL": "https://www.elsevier.com/tdm/userlicense/1.0/"
+          },
+          {
+            "start": {
+              "date-parts": [
+                [
+                  2015,
+                  8,
+                  1
+                ]
+              ],
+              "date-time": "2015-08-01T00:00:00Z",
+              "timestamp": 1438387200000
+            },
+            "content-version": "tdm",
+            "delay-in-days": 0,
+            "URL": "https://www.elsevier.com/legal/tdmrep-license"
+          },
+          {
+            "start": {
+              "date-parts": [
+                [
+                  2016,
+                  2,
+                  22
+                ]
+              ],
+              "date-time": "2016-02-22T00:00:00Z",
+              "timestamp": 1456099200000
+            },
+            "content-version": "am",
+            "delay-in-days": 205,
+            "URL": "http://www.elsevier.com/open-access/userlicense/1.0/"
+          }
+        ],
+        "content-domain": {
+          "domain": [
+            "clinicalkey.com",
+            "clinicalkey.com.au",
+            "clinicalkey.es",
+            "clinicalkey.fr",
+            "clinicalkey.jp",
+            "em-consulte.com",
+            "thelancet.com",
+            "elsevier.com",
+            "sciencedirect.com"
+          ],
+          "crossmark-restriction": true
+        },
+        "short-container-title": [
+          "The Lancet"
+        ],
+        "published-print": {
+          "date-parts": [
+            [
+              2015,
+              8
+            ]
+          ]
+        },
+        "DOI": "10.1016/s0140-6736(15)60692-4",
+        "type": "journal-article",
+        "created": {
+          "date-parts": [
+            [
+              2015,
+              6,
+              7
+            ]
+          ],
+          "date-time": "2015-06-07T19:45:19Z",
+          "timestamp": 1433706319000
+        },
+        "page": "743-800",
+        "update-policy": "https://doi.org/10.1016/elsevier_cm_policy",
+        "source": "Crossref",
+        "is-referenced-by-count": 5065,
+        "title": [
+          "Global, regional, and national incidence, prevalence, and years lived with disability for 301 acute and chronic diseases and injuries in 188 countries, 1990–2013: a systematic analysis for the Global Burden of Disease Study 2013"
+        ],
+        "prefix": "10.1016",
+        "volume": "386",
+        "author": [
+          {
+            "given": "Theo",
+            "family": "Vos",
+            "sequence": "first",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Ryan M",
+            "family": "Barber",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Brad",
+            "family": "Bell",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Amelia",
+            "family": "Bertozzi-Villa",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Stan",
+            "family": "Biryukov",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Ian",
+            "family": "Bolliger",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Fiona",
+            "family": "Charlson",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Adrian",
+            "family": "Davis",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Louisa",
+            "family": "Degenhardt",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Daniel",
+            "family": "Dicker",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Leilei",
+            "family": "Duan",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Holly",
+            "family": "Erskine",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Valery L",
+            "family": "Feigin",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Alize J",
+            "family": "Ferrari",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Christina",
+            "family": "Fitzmaurice",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Thomas",
+            "family": "Fleming",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Nicholas",
+            "family": "Graetz",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Caterina",
+            "family": "Guinovart",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Juanita",
+            "family": "Haagsma",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Gillian M",
+            "family": "Hansen",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          }
+        ],
+        "member": "78",
+        "container-title": [
+          "The Lancet"
+        ],
+        "original-title": [],
+        "language": "en",
+        "link": [
+          {
+            "URL": "https://api.elsevier.com/content/article/PII:S0140673615606924?httpAccept=text/xml",
+            "content-type": "text/xml",
+            "content-version": "vor",
+            "intended-application": "text-mining"
+          },
+          {
+            "URL": "https://api.elsevier.com/content/article/PII:S0140673615606924?httpAccept=text/plain",
+            "content-type": "text/plain",
+            "content-version": "vor",
+            "intended-application": "text-mining"
+          }
+        ],
+        "deposited": {
+          "date-parts": [
+            [
+              2025,
+              9,
+              26
+            ]
+          ],
+          "date-time": "2025-09-26T00:07:24Z",
+          "timestamp": 1758845244000
+        },
+        "score": 1,
+        "resource": {
+          "primary": {
+            "URL": "https://linkinghub.elsevier.com/retrieve/pii/S0140673615606924"
+          }
+        },
+        "subtitle": [],
+        "short-title": [],
+        "issued": {
+          "date-parts": [
+            [
+              2015,
+              8
+            ]
+          ]
+        },
+        "references-count": 117,
+        "journal-issue": {
+          "issue": "9995",
+          "published-print": {
+            "date-parts": [
+              [
+                2015,
+                8
+              ]
+            ]
+          }
+        },
+        "alternative-id": [
+          "S0140673615606924"
+        ],
+        "URL": "https://doi.org/10.1016/s0140-6736(15)60692-4",
+        "relation": {},
+        "ISSN": [
+          "0140-6736"
+        ],
+        "issn-type": [
+          {
+            "value": "0140-6736",
+            "type": "print"
+          }
+        ],
+        "subject": [],
+        "published": {
+          "date-parts": [
+            [
+              2015,
+              8
+            ]
+          ]
+        },
+        "assertion": [
+          {
+            "value": "Elsevier",
+            "name": "publisher",
+            "label": "This article is maintained by"
+          },
+          {
+            "value": "Global, regional, and national incidence, prevalence, and years lived with disability for 301 acute and chronic diseases and injuries in 188 countries, 1990–2013: a systematic analysis for the Global Burden of Disease Study 2013",
+            "name": "articletitle",
+            "label": "Article Title"
+          },
+          {
+            "value": "The Lancet",
+            "name": "journaltitle",
+            "label": "Journal Title"
+          },
+          {
+            "value": "https://doi.org/10.1016/S0140-6736(15)60692-4",
+            "name": "articlelink",
+            "label": "CrossRef DOI link to publisher maintained version"
+          },
+          {
+            "value": "https://doi.org/10.1016/S0140-6736(15)61523-9",
+            "name": "associatedlink",
+            "label": "CrossRef DOI link to the associated document"
+          },
+          {
+            "value": "https://doi.org/10.1016/S0140-6736(14)62254-6",
+            "name": "associatedlink",
+            "label": "CrossRef DOI link to the associated document"
+          },
+          {
+            "value": "article",
+            "name": "content_type",
+            "label": "Content Type"
+          },
+          {
+            "value": "Copyright © 2015 Elsevier Ltd. All rights reserved.",
+            "name": "copyright",
+            "label": "Copyright"
+          }
+        ]
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.1038/nature14539",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "indexed": {
+          "date-parts": [
+            [
+              2026,
+              12,
+              2
+            ]
+          ],
+          "date-time": "2026-12-02T12:51:54Z",
+          "timestamp": 1796215914428,
+          "version": "4.11.3"
+        },
+        "reference-count": 103,
+        "publisher": "Springer Science and Business Media LLC",
+        "issue": "7553",
+        "license": [
+          {
+            "start": {
+              "date-parts": [
+                [
+                  2015,
+                  5,
+                  27
+                ]
+              ],
+              "date-time": "2015-05-27T00:00:00Z",
+              "timestamp": 1432684800000
+            },
+            "content-version": "tdm",
+            "delay-in-days": 0,
+            "URL": "https://www.springer.com/tdm"
+          },
+          {
+            "start": {
+              "date-parts": [
+                [
+                  2015,
+                  5,
+                  27
+                ]
+              ],
+              "date-time": "2015-05-27T00:00:00Z",
+              "timestamp": 1432684800000
+            },
+            "content-version": "vor",
+            "delay-in-days": 0,
+            "URL": "https://www.springer.com/tdm"
+          }
+        ],
+        "content-domain": {
+          "domain": [
+            "link.springer.com"
+          ],
+          "crossmark-restriction": false
+        },
+        "short-container-title": [
+          "Nature"
+        ],
+        "published-print": {
+          "date-parts": [
+            [
+              2015,
+              5,
+              28
+            ]
+          ]
+        },
+        "DOI": "10.1038/nature14539",
+        "type": "journal-article",
+        "created": {
+          "date-parts": [
+            [
+              2015,
+              5,
+              26
+            ]
+          ],
+          "date-time": "2015-05-26T12:10:15Z",
+          "timestamp": 1432642215000
+        },
+        "page": "436-444",
+        "update-policy": "https://doi.org/10.1007/springer_crossmark_policy",
+        "source": "Crossref",
+        "is-referenced-by-count": 80051,
+        "title": [
+          "Deep learning"
+        ],
+        "prefix": "10.1038",
+        "volume": "521",
+        "author": [
+          {
+            "given": "Yann",
+            "family": "LeCun",
+            "sequence": "first",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Yoshua",
+            "family": "Bengio",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Geoffrey",
+            "family": "Hinton",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          }
+        ],
+        "member": "297",
+        "published-online": {
+          "date-parts": [
+            [
+              2015,
+              5,
+              27
+            ]
+          ]
+        },
+        "container-title": [
+          "Nature"
+        ],
+        "original-title": [],
+        "language": "en",
+        "link": [
+          {
+            "URL": "http://www.nature.com/articles/nature14539.pdf",
+            "content-type": "application/pdf",
+            "content-version": "vor",
+            "intended-application": "text-mining"
+          },
+          {
+            "URL": "http://www.nature.com/articles/nature14539",
+            "content-type": "text/html",
+            "content-version": "vor",
+            "intended-application": "text-mining"
+          },
+          {
+            "URL": "http://www.nature.com/articles/nature14539.pdf",
+            "content-type": "application/pdf",
+            "content-version": "vor",
+            "intended-application": "similarity-checking"
+          }
+        ],
+        "deposited": {
+          "date-parts": [
+            [
+              2023,
+              8,
+              10
+            ]
+          ],
+          "date-time": "2023-08-10T18:12:02Z",
+          "timestamp": 1691691122000
+        },
+        "score": 1,
+        "resource": {
+          "primary": {
+            "URL": "https://www.nature.com/articles/nature14539"
+          }
+        },
+        "subtitle": [],
+        "short-title": [],
+        "issued": {
+          "date-parts": [
+            [
+              2015,
+              5,
+              27
+            ]
+          ]
+        },
+        "references-count": 103,
+        "journal-issue": {
+          "issue": "7553",
+          "published-print": {
+            "date-parts": [
+              [
+                2015,
+                5,
+                28
+              ]
+            ]
+          }
+        },
+        "alternative-id": [
+          "BFnature14539"
+        ],
+        "URL": "https://doi.org/10.1038/nature14539",
+        "relation": {
+          "has-review": [
+            {
+              "id-type": "doi",
+              "id": "10.3410/f.725516248.793534414",
+              "asserted-by": "object"
+            }
+          ]
+        },
+        "ISSN": [
+          "0028-0836",
+          "1476-4687"
+        ],
+        "issn-type": [
+          {
+            "value": "0028-0836",
+            "type": "print"
+          },
+          {
+            "value": "1476-4687",
+            "type": "electronic"
+          }
+        ],
+        "subject": [],
+        "published": {
+          "date-parts": [
+            [
+              2015,
+              5,
+              27
+            ]
+          ]
+        },
+        "assertion": [
+          {
+            "value": "25 February 2015",
+            "order": 1,
+            "name": "received",
+            "label": "Received",
+            "group": {
+              "name": "ArticleHistory",
+              "label": "Article History"
+            }
+          },
+          {
+            "value": "1 May 2015",
+            "order": 2,
+            "name": "accepted",
+            "label": "Accepted",
+            "group": {
+              "name": "ArticleHistory",
+              "label": "Article History"
+            }
+          },
+          {
+            "value": "27 May 2015",
+            "order": 3,
+            "name": "first_online",
+            "label": "First Online",
+            "group": {
+              "name": "ArticleHistory",
+              "label": "Article History"
+            }
+          },
+          {
+            "value": "The authors declare no competing financial interests.",
+            "order": 1,
+            "name": "Ethics",
+            "group": {
+              "name": "EthicsHeading",
+              "label": "Competing interests"
+            }
+          }
+        ]
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  }
+]

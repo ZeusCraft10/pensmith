@@ -223,10 +223,55 @@ test('authors: a consortium a record lists only by its people is the author when
     record({ title, authors: [...people, { literal: 'CMS Collaboration' }] })).ok);
 });
 
+test('authors: a consortium the title prints whole as a name, in ordinary capitals or in full, is the author of a people-only record', () => {
+  // Daya Bay and the Global Burden of Disease Study 2013 are printed as names
+  // are, neither in capitals nor as an acronym. A Title Case title capitalises
+  // every word, so the name must stand apart: a stopword, a mark or a
+  // lower-case word on either side, not a capitalised word that makes it part
+  // of a longer name, unless that name is the experiment's or study's own.
+  const people = names({ family: 'An', given: 'F. P.' }, { family: 'Bai', given: 'J. Z.' });
+  const work = (title: string, org: string): ReturnType<typeof matchWork> =>
+    matchWork({ title, authors: names({ literal: org }) }, record({ title, authors: people }));
+  const daya = 'Observation of Electron-Antineutrino Disappearance at Daya Bay';
+  const gbd = 'Global, regional, and national incidence, prevalence, and years lived with disability for 301 acute and chronic diseases ' +
+    'and injuries in 188 countries, 1990–2013: a systematic analysis for the Global Burden of Disease Study 2013';
+  const atlas = 'Observation of a new particle in the search for the Standard Model Higgs boson with the ATLAS detector at the LHC';
+  const accepted: Array<[string, string]> = [
+    [daya, 'Daya Bay Collaboration'],
+    [daya, 'The Daya Bay Collaboration'],
+    [gbd, 'Global Burden of Disease Study 2013 Collaborators'],
+    ['Measurement of the reactor antineutrino flux with the Daya Bay Reactor Neutrino Experiment', 'Daya Bay Collaboration'],
+    ['Cosmic-ray anisotropy observed at the Pierre Auger Observatory', 'Pierre Auger Collaboration'],
+    ['Randomised trial of cholesterol lowering in 4444 patients with coronary heart disease: the Scandinavian Simvastatin Survival Study (4S)',
+      'Scandinavian Simvastatin Survival Study Group'],
+  ];
+  for (const [title, org] of accepted) {
+    const m = work(title, org);
+    assert.ok(m.ok, `${org}: ${m.problems.join('; ')}`);
+    assert.match(m.notes.join(' '), /lists no organisation/, org);
+  }
+  const unprinted = /the work's title has the words of .+ but does not print them as a name/;
+  const refused: Array<[string, string, RegExp]> = [
+    [daya, 'RENO Collaboration', /the work's title does not name RENO Collaboration/],
+    [daya, 'Disappearance Collaboration', unprinted], // the tail of "Electron-Antineutrino Disappearance"
+    [daya, 'Observation Collaboration', unprinted], // capitalised only for coming first
+    [gbd, 'Global Collaboration', unprinted],
+    [atlas, 'Standard Model Consortium', unprinted], // the head of "Standard Model Higgs"
+    [atlas, 'Higgs Collaboration', unprinted],
+    [atlas, 'Higgs Boson Search Group', /Higgs Boson Search Group does not call itself a collaboration, consortium or study group/],
+    ['OBSERVATION OF ELECTRON-ANTINEUTRINO DISAPPEARANCE AT DAYA BAY', 'Daya Bay Collaboration', unprinted],
+  ];
+  for (const [title, org, why] of refused) {
+    const m = work(title, org);
+    assert.ok(!m.ok, org);
+    assert.match(m.problems.join(' '), why, org);
+  }
+});
+
 test('authors: title words alone do not make an organisation the author of a work listed by its people', () => {
   // Any group can be named from a title's ordinary words. The consortium must
-  // call itself one, and the title must print its name in capitals or spell
-  // out its acronym of three letters or more.
+  // call itself one, and the title must print its name in capitals, spell out
+  // its acronym of three letters or more, or print its name whole as a name.
   const deep = record({ title: 'Deep learning', authors: names({ family: 'LeCun', given: 'Yann' }, { family: 'Bengio', given: 'Yoshua' }, { family: 'Hinton', given: 'Geoffrey' }) });
   for (const made of ['Deep Learning Group', 'Deep Learning Consortium', 'Learning Team', 'DL Collaboration']) {
     assert.ok(!matchWork({ title: 'Deep learning', authors: names({ literal: made }) }, deep).ok, made);

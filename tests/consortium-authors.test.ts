@@ -15,9 +15,9 @@
 // collective (a collaboration, consortium, its collaborators or investigators,
 // a study group) and the record's title names it: every telling word of it is
 // in the title, and one is a name the title prints in capitals (ATLAS, CMS) or
-// spells out ("Global Burden of Disease" for GBD). Otherwise it is MIS-CITED,
-// as an unknown author would be: ordinary title words make up any number of
-// groups.
+// spells out ("Global Burden of Disease" for GBD); or the title prints its
+// name whole, as a name ("at Daya Bay"). Otherwise it is MIS-CITED, as an
+// unknown author would be: ordinary title words make up any number of groups.
 //
 // The real CLI on live Crossref and OpenAlex recordings (2026-12-02). Each
 // Crossref record's author list is cut to its first 20 people, and its
@@ -70,4 +70,59 @@ test('an organisation made up of the title\'s ordinary words is MIS-CITED when t
   assert.deepEqual(citationVerdicts(v.record), { made0: 'MIS-CITED', made1: 'MIS-CITED', made2: 'MIS-CITED' }, JSON.stringify(v.record.citations, null, 1));
   assert.match(v.record.citations.find((c) => c.citekey === 'made0')?.reason ?? '', /lists people only/);
   assert.equal(v.status, 2, v.out);
+});
+
+// Three more live records (2026-12-02), cut the same way: Daya Bay's first
+// result in Physical Review Letters (271 people) and the Global Burden of
+// Disease Study 2013 paper in The Lancet (679 people), neither listing an
+// organisation, and LeCun, Bengio and Hinton's "Deep learning" in Nature.
+const DAYA_BAY_TITLE = 'Observation of Electron-Antineutrino Disappearance at Daya Bay';
+const GBD_2013_TITLE =
+  'Global, regional, and national incidence, prevalence, and years lived with disability for 301 acute and chronic diseases ' +
+  'and injuries in 188 countries, 1990--2013: a systematic analysis for the Global Burden of Disease Study 2013';
+
+const dayaBay = (author: string, key: string): string =>
+  `@article{${key},\n  title = {${DAYA_BAY_TITLE}},\n  author = {${author}},\n  journal = {Physical Review Letters},\n` +
+  `  year = {2012},\n  doi = {10.1103/PhysRevLett.108.171803}\n}\n`;
+const gbd2013 = (author: string, key: string): string =>
+  `@article{${key},\n  title = {${GBD_2013_TITLE}},\n  author = {${author}},\n  journal = {The Lancet},\n` +
+  `  year = {2015},\n  doi = {10.1016/S0140-6736(15)60692-4}\n}\n`;
+const deepLearning = (author: string, key: string): string =>
+  `@article{${key},\n  title = {Deep learning},\n  author = {${author}},\n  journal = {Nature},\n  year = {2015},\n  doi = {10.1038/nature14539}\n}\n`;
+
+test('a consortium the title names in ordinary capitals, or in full, is OK when the record lists only people', () => {
+  // Daya Bay is printed as any place name is, and the Lancet byline spells the
+  // study's name out as the title does: neither is in capitals or an acronym.
+  const v = verifySection(citingDraft(['daya2012', 'gbd2013']),
+    dayaBay('{Daya Bay Collaboration}', 'daya2012') + gbd2013('{Global Burden of Disease Study 2013 Collaborators}', 'gbd2013'));
+  assert.deepEqual(citationVerdicts(v.record), { daya2012: 'OK', gbd2013: 'OK' }, JSON.stringify(v.record.citations, null, 1));
+  assert.equal(v.status, 0, v.out);
+  assert.match(v.record.citations.find((c) => c.citekey === 'daya2012')?.reason ?? '', /lists no organisation/);
+});
+
+test('a collective the title does not print as a whole name stays MIS-CITED, and the reason says what is missing', () => {
+  const bib = [
+    // Another reactor experiment: its name is not in the title.
+    dayaBay('{RENO Collaboration}', 'reno'),
+    // Title words, but only part of the name "Electron-Antineutrino Disappearance".
+    dayaBay('{Disappearance Collaboration}', 'part'),
+    // The title's first word is capitalised because it comes first.
+    gbd2013('{Global Collaboration}', 'first'),
+    // Not a collective; and "learning" is not printed as a name.
+    deepLearning('{Deep Learning Group}', 'group'),
+    deepLearning('{Deep Learning Consortium}', 'consortium'),
+    deepLearning('{Deep Collaboration}', 'deep'),
+  ].join('');
+  const keys = ['reno', 'part', 'first', 'group', 'consortium', 'deep'];
+  const v = verifySection(citingDraft(keys), bib);
+  assert.deepEqual(citationVerdicts(v.record), Object.fromEntries(keys.map((k) => [k, 'MIS-CITED'])), JSON.stringify(v.record.citations, null, 1));
+  assert.equal(v.status, 2, v.out);
+  const reason = (key: string): string => v.record.citations.find((c) => c.citekey === key)?.reason ?? '';
+  assert.match(reason('reno'), /title does not name RENO Collaboration/);
+  // Every word of these is in the title, so the reason must not say the title lacks them.
+  for (const key of ['part', 'first', 'consortium', 'deep']) {
+    assert.doesNotMatch(reason(key), /title does not name/, key);
+    assert.match(reason(key), /does not print .* as a name/, key);
+  }
+  assert.match(reason('group'), /collaboration, consortium/);
 });

@@ -20,8 +20,10 @@
 //            compared without particles ("van der Walt" is "Walt"), and
 //            corporate authors by their distinctive words, never with a
 //            person's surname; a consortium the registry lists only by its
-//            people is its author when the work's title names it (ATLAS,
-//            printed in capitals; GBD, spelled out);
+//            people is its author when it calls itself one and the work's
+//            title names it: in capitals (ATLAS), as the acronym of title
+//            words (GBD), or printed whole as a name (Daya Bay, the Global
+//            Burden of Disease Study 2013);
 //   year     within one year of a year the record gives (online-first and
 //            print dates differ), or any year up to the latest version's for
 //            a record that names every version of a work (a Zenodo concept
@@ -534,6 +536,100 @@ function isCollective(name: string): boolean {
   return words.some((w, i) => COLLECTIVE_WORDS.has(w) || (w === 'study' && words[i + 1] === 'group'));
 }
 
+/** A word of a title as printed, with what its place and capitals say about it. */
+interface PrintedWord {
+  key: string;
+  /** Printed with a capital, or a number: a word a name may hold. */
+  capital: boolean;
+  number: boolean;
+  stop: boolean;
+  /** Capitalised for where it stands: the title's first word, or a sentence's or subtitle's. */
+  opens: boolean;
+  /** A comma, colon, bracket or full stop comes before it, so no name runs on into it. */
+  afterBreak: boolean;
+  /** Two capitals or more (ATLAS, BHF): an acronym of its own, not part of the name after it. */
+  acronym: boolean;
+}
+
+function printedWords(title: string): PrintedWord[] {
+  const text = plain(title).replace(/['’`]/g, '');
+  const out: PrintedWord[] = [];
+  let last = 0;
+  for (const m of text.matchAll(/[\p{L}\p{N}]+/gu)) {
+    const w = m[0];
+    const gap = text.slice(last, m.index);
+    last = m.index + w.length;
+    const lower = w.toLowerCase();
+    const number = /^\d+$/.test(w) || ROMAN.test(lower);
+    const capitals = (w.match(/\p{Lu}/gu) ?? []).length;
+    out.push({
+      key: wordKey(foldName(lower)),
+      capital: /^\p{Lu}/u.test(w) || (/^\p{N}/u.test(w) && capitals > 0),
+      number,
+      stop: TITLE_STOPWORDS.has(lower),
+      opens: out.length === 0 || /[:.?!]/.test(gap),
+      afterBreak: out.length === 0 || /[,;:.?!()[\]{}"“”]/.test(gap),
+      acronym: capitals >= 2,
+    });
+  }
+  return out;
+}
+
+// Words that end the full name of an experiment or study, which the body that
+// runs it shortens: the Daya Bay Collaboration runs the Daya Bay Reactor
+// Neutrino Experiment, the Pierre Auger Collaboration the Pierre Auger Observatory.
+const NAME_ENDS: ReadonlySet<string> = new Set([
+  'experiment', 'detector', 'observatory', 'telescope', 'survey', 'study', 'trial', 'project', 'mission',
+  'array', 'satellite', 'spectrometer', 'facility', 'collaboration', 'consortium', 'programme', 'program',
+  'initiative', 'network',
+].map(wordKey));
+
+/**
+ * Whether the title prints the organisation's name, without the words that say
+ * what kind of body it is, as a name of its own: its words in one run, in
+ * order, each capitalised or a number, and not as part of a longer name
+ * ("Standard Model" of "Standard Model Higgs"). A capital a word has only for
+ * standing first is no evidence, and a title in capitals throughout has none.
+ * A longer name may add an acronym in front (the MRC/BHF Heart Protection
+ * Study) or end in a word for an experiment or study (the Daya Bay Reactor
+ * Neutrino Experiment).
+ */
+function printsName(orgName: string, title: string): boolean {
+  if (!/\p{Ll}/u.test(plain(title))) return false;
+  const named = nameTokens(orgName).filter((t) => !TITLE_STOPWORDS.has(t));
+  while (named.length > 0 && ORG_WORDS.has(named[named.length - 1]!)) named.pop();
+  if (!named.some((t) => /\p{L}/u.test(t))) return false;
+  const want = named.map((t) => wordKey(foldName(t)));
+  const words = printedWords(title);
+  const content = words.map((w, i) => (w.stop ? -1 : i)).filter((i) => i >= 0);
+  for (let s = 0; s + want.length <= content.length; s++) {
+    const at = content.slice(s, s + want.length);
+    const first = at[0]!;
+    const last = at[at.length - 1]!;
+    if (!at.every((i, k) => words[i]!.key === want[k])) continue;
+    const run = words.slice(first, last + 1);
+    if (run.slice(1).some((w) => w.afterBreak)) continue;
+    const kept = run.filter((w) => !w.stop);
+    if (!kept.every((w) => w.capital || w.number)) continue;
+    if (!kept.some((w) => w.capital && !w.number && !w.opens)) continue;
+    // The word before is no part of the name unless it is a capitalised word
+    // of its own that does not merely open a sentence.
+    const before = words[first - 1];
+    if (before && !words[first]!.afterBreak && !before.stop && before.capital && !before.number && !before.opens && !before.acronym) continue;
+    // A capitalised word after it makes a longer name, which must end in a
+    // word for an experiment or study.
+    let end = last + 1;
+    let tail: PrintedWord | undefined;
+    while (end < words.length && !words[end]!.afterBreak && !words[end]!.stop && (words[end]!.capital || words[end]!.number)) {
+      if (!words[end]!.number) tail = words[end];
+      end++;
+    }
+    if (tail && !NAME_ENDS.has(tail.key)) continue;
+    return true;
+  }
+  return false;
+}
+
 /**
  * The words a title prints as names, in lower case: those with two capitals or
  * more (ATLAS, LHCb, IceCube), roman numerals aside. A title set in capitals
@@ -548,17 +644,20 @@ function capitalNames(title: string): string[] {
 }
 
 /**
- * Whether the record's title names the consortium `org`. A registry that lists
- * a consortium's paper only by its people (Crossref, for Elsevier's deposits)
- * leaves this as the evidence that the consortium is the author, so it must be
- * strong: any number of groups can be named from a title's ordinary words
- * ("Deep Learning Group"). The organisation calls itself a collective, each of
- * its telling words is a word of the title or an acronym of title words, and
- * one of them is a name: printed in capitals (ATLAS, CMS) or an acronym of
- * three title words or more (GBD, "Global Burden of Disease").
+ * Whether the record's title names the consortium `org`, and if not, why not.
+ * A registry that lists a consortium's paper only by its people (Crossref, for
+ * Elsevier's and the APS's deposits) leaves this as the evidence that the
+ * consortium is the author, so it must be strong: any number of groups can be
+ * named from a title's ordinary words ("Deep Learning Group"). The
+ * organisation calls itself a collective, and the title names it as a name:
+ * - each of its telling words is a title word or an acronym of title words,
+ *   and one is printed with two capitals or more (ATLAS, CMS) or is an acronym
+ *   of three title words or more (GBD, "Global Burden of Disease"); or
+ * - the title prints its name whole (printsName): "Daya Bay", "the Global
+ *   Burden of Disease Study 2013".
  */
-function titleNames(org: NameKey, record: WorkRecord): boolean {
-  if (org.tokens.length === 0 || !isCollective(org.shown)) return false;
+function titleNames(org: NameKey, record: WorkRecord): 'named' | 'not collective' | 'unprinted' | 'absent' {
+  if (org.tokens.length === 0 || !isCollective(org.shown)) return 'not collective';
   const titles = [wholeTitle(record), ...(record.altTitles ?? [])];
   const words = titles.flatMap(tokens).map((w) => foldName(w));
   const keys = new Set(words.map(wordKey));
@@ -566,7 +665,17 @@ function titleNames(org: NameKey, record: WorkRecord): boolean {
   const acronym = (t: string): boolean =>
     /^\p{L}{3,6}$/u.test(t) && content.some((_, i) => i + t.length <= content.length && initials(content.slice(i, i + t.length)) === t);
   const names = new Set(titles.flatMap(capitalNames));
-  return org.tokens.every((t) => keys.has(wordKey(t)) || acronym(t)) && org.tokens.some((t) => names.has(t) || acronym(t));
+  const inTitle = org.tokens.every((t) => keys.has(wordKey(t)) || acronym(t));
+  if (inTitle && org.tokens.some((t) => names.has(t) || acronym(t))) return 'named';
+  if (titles.some((t) => printsName(org.shown, t))) return 'named';
+  return inTitle ? 'unprinted' : 'absent';
+}
+
+/** Why a people-only record does not make `org` its author, in words. */
+function notNamedBecause(org: NameKey, why: ReturnType<typeof titleNames>): string {
+  if (why === 'not collective') return `${org.shown} does not call itself a collaboration, consortium or study group`;
+  if (why === 'unprinted') return `the work's title has the words of ${org.shown} but does not print them as a name`;
+  return `the work's title does not name ${org.shown}`;
 }
 
 function checkAuthors(claimed: WorkName[], record: WorkRecord, problems: string[], notes: string[]): number {
@@ -587,7 +696,7 @@ function checkAuthors(claimed: WorkName[], record: WorkRecord, problems: string[
   const accepted: string[] = [];
   const isAuthor = (k: NameKey): boolean => {
     if (theirs.some((t) => namesMatch(k, t))) return true;
-    if (!k.corporate || !peopleOnly || !titleNames(k, record)) return false;
+    if (!k.corporate || !peopleOnly || titleNames(k, record) !== 'named') return false;
     accepted.push(k.shown);
     return true;
   };
@@ -598,7 +707,7 @@ function checkAuthors(claimed: WorkName[], record: WorkRecord, problems: string[
     : namesMatch(first, theirs[0]!) || (firstPerson !== undefined && namesMatch(first, firstPerson));
   if (!firstOk) {
     problems.push(first.corporate && peopleOnly
-      ? `first author ${first.shown} is not an author ${record.registry} lists: it lists people only (first ${theirs[0]!.shown}), and the work's title does not name ${first.shown}`
+      ? `first author ${first.shown} is not an author ${record.registry} lists: it lists people only (first ${theirs[0]!.shown}), and ${notNamedBecause(first, titleNames(first, record))}`
       : `first author ${first.shown} is not the first author ${record.registry} lists (${theirs[0]!.shown})`);
   }
   const strangers = rest.filter((k) => !isAuthor(k));
