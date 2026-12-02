@@ -133,10 +133,12 @@ function sectionFoldersOnDisk(root: string): string[] {
 /**
  * Each section's folder for an outline about to be written: the folder a
  * section had in the outline it replaces (`prior`, by slug), or the one
- * folder on disk for its slug; for a section new to the paper, `NN-slug` of
- * its number when no folder kept here has that number, or else the number
- * of the section before it with the next free letter (`01b-slug`; `00b-slug`
- * before the first). Kept folders are never renamed.
+ * folder on disk for its slug. A section new to the paper takes `NN-slug` of
+ * its number when it comes after every kept section and that folder sorts
+ * after the one before it; otherwise, inserted among kept sections, it takes
+ * the number of the section before it with the next free letter (`01b-slug`;
+ * `00b-slug` before the first), so the folders keep the reader's order. Kept
+ * folders are never renamed.
  */
 export function assignFolders(
   sections: ReadonlyArray<{ n: number; slug: string; dir?: string | undefined }>,
@@ -158,14 +160,16 @@ export function assignFolders(
     const p = d === undefined ? null : parseSectionDirName(d);
     return p ? [p.n] : [];
   }));
+  const kept = out.map((d) => d !== undefined);
   sections.forEach((s, i) => {
     if (out[i] !== undefined) return;
-    if (!numbers().has(s.n)) {
+    const before = out.slice(0, i).reverse().find((d) => d !== undefined);
+    const base = before === undefined ? 0 : parseSectionDirName(before)!.n;
+    const appended = !kept.slice(i + 1).some(Boolean);
+    if (appended && (before === undefined || s.n > base) && !numbers().has(s.n)) {
       out[i] = sectionDirName(s.n, s.slug);
       return;
     }
-    const before = out.slice(0, i).reverse().find((d) => d !== undefined);
-    const base = before === undefined ? 0 : parseSectionDirName(before)!.n;
     const taken = ids();
     const letter = 'bcdefghijklmnopqrstuvwxyz'.split('').find((l) => !taken.has(`${base}${l}`));
     if (letter === undefined) throw new Error(`no section folder is left after ${base}: ${base}b to ${base}z are all taken`);

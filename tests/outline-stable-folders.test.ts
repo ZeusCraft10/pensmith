@@ -8,10 +8,11 @@
 // and paid to plan and draft it again, against the stable-folder decision
 // (PRD §17: add 03b-validity-threats/ rather than renumbering).
 //
-// Now a section whose slug the outline keeps keeps its folder, a section new
-// to the outline takes its plain number when no kept folder has it, or else
-// the number of the section before it with the next letter (01b-…), and the
-// approval of a new outline names any section with work in it that it drops.
+// Now a section whose slug the outline keeps keeps its folder, a section
+// added after every kept one takes its plain number when that keeps the
+// folders in order, one inserted among them takes the number of the section
+// before it with the next letter (01b-…), and the approval of a new outline
+// names any section with work in it that it drops.
 
 import test, { afterEach, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
@@ -23,6 +24,7 @@ import { initState } from '../bin/lib/state.js';
 import { parseFrontmatter } from '../bin/lib/frontmatter.js';
 import { recordedSectionDecision, resolveNextAction } from '../bin/lib/router.js';
 import { sectionDraft, sectionPlan } from '../bin/lib/paths.js';
+import { assignFolders } from '../bin/lib/outline-store.js';
 import { writeVerificationFixture } from './lib/verification-fixture.js';
 
 type Section = { slug: string; title: string; purpose: string; depends_on: string[]; word_target: number; assigned_sources: string[]; counterargument: boolean };
@@ -155,6 +157,24 @@ test('a section inserted between two takes the number of the one before it and t
   assert.equal(statusIn(root, '01-background'), 'verified');
   assert.equal(sectionPlan(3, 'residual', root), join(root, '.paper', 'sections', '02-residual', 'PLAN.md'));
   assert.equal(statusIn(root, '02-residual'), 'planned');
+});
+
+test('every section inserted before a kept one takes a letter, so the folders keep the reader\'s order', () => {
+  const sorted = (dirs: string[]): string[] => [...dirs].sort();
+  // Two in a row before a kept section: both letters, never a plain number that sorts after it.
+  const two = assignFolders(
+    [{ n: 1, slug: 'a' }, { n: 2, slug: 'x' }, { n: 3, slug: 'y' }, { n: 4, slug: 'b' }],
+    new Map([['a', '01-a'], ['b', '02-b']]), [],
+  );
+  assert.deepEqual(two, ['01-a', '01b-x', '01c-y', '02-b']);
+  assert.deepEqual(sorted(two), two);
+  // Added at the end, but its number would sort before a kept folder's: a letter after that folder.
+  const end = assignFolders([{ n: 1, slug: 'a' }, { n: 2, slug: 'b' }, { n: 3, slug: 'z' }], new Map([['a', '01-a'], ['b', '05-b']]), []);
+  assert.deepEqual(end, ['01-a', '05-b', '05b-z']);
+  // A fresh outline, and one added at the end after the kept folders, keep plain numbers.
+  assert.deepEqual(assignFolders([{ n: 1, slug: 'a' }, { n: 2, slug: 'b' }], new Map(), []), ['01-a', '02-b']);
+  assert.deepEqual(assignFolders([{ n: 1, slug: 'a' }, { n: 2, slug: 'b' }, { n: 3, slug: 'c' }], new Map([['a', '01-a'], ['b', '02-b']]), []),
+    ['01-a', '02-b', '03-c']);
 });
 
 test('the approval of a new outline names a section with work in it that the outline drops', async () => {
