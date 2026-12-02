@@ -1,0 +1,31 @@
+// bin/cli/goal-config.ts — the paper's goal, and what it means for routing.
+//
+// The CLI tier owns the goal (the router stays goal-unaware): every caller that
+// asks the router for the next step maps the goal through here, the SessionStart
+// hook included, so `pensmith next`, `status`, bare `pensmith` and the hook make
+// the same decision. Kept apart from goal.ts so the hook's bundle does not take
+// in the tutorial and library code the learning end-state needs.
+
+import { readProjectConfig } from '../lib/project-config.js';
+
+/** The educator-mode goal enum (resolved Open-Q2). */
+export type Goal = 'draft' | 'learning' | 'both';
+
+/**
+ * Read the educator-mode `goal` from .paper/config.toml `[project] goal`. Best-effort:
+ * a missing/malformed config.toml or an unrecognized value defaults to 'draft'.
+ * NEVER throws (readProjectConfig).
+ */
+export function readGoalFromConfig(paperRoot: string): Goal {
+  const g = readProjectConfig(paperRoot)['goal'];
+  return g === 'learning' || g === 'both' || g === 'draft' ? g : 'draft';
+}
+
+/**
+ * The ONLY goal→behavior mapping: goal=learning hard-stops after research
+ * (PRD §7.13); draft/both route through outline unchanged. The result is fed
+ * to resolveNextAction's goal-AGNOSTIC `stopAfterResearch` param.
+ */
+export function stopAfterResearchFor(goal: Goal): boolean {
+  return goal === 'learning';
+}

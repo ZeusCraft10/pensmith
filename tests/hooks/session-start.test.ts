@@ -15,7 +15,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readdirSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -160,4 +160,18 @@ test('a corrupt STATE.json still yields context, never a crash', async () => {
   const r = runHook({ processCwd: root, stdin: hookInput(root) });
   assert.equal(r.status, 0, `stderr: ${r.stderr}`);
   assert.match(parseContext(r.stdout), /pensmith status/);
+});
+
+test('a paper set up for learning, whose research is done, is not steered into outlining by the hook', async () => {
+  // `pensmith next`, `status` and bare `pensmith` stop after research for
+  // goal = learning; the hook must make the same decision.
+  const root = await paperWorkspace(0);
+  rmSync(join(root, '.paper', 'OUTLINE.md'));
+  writeFileSync(join(root, '.paper', 'RESEARCH.md'), '# Research\n');
+  writeFileSync(join(root, '.paper', 'config.toml'), '[project]\ncitation_style = "apa"\ngoal = "learning"\n');
+  const r = runHook({ processCwd: root, stdin: hookInput(root) });
+  assert.equal(r.status, 0, `stderr: ${r.stderr}`);
+  const ctx = parseContext(r.stdout);
+  assert.doesNotMatch(ctx, /pensmith outline/, `the hook must not send a learning paper to outline:\n${ctx}`);
+  assert.match(ctx, /stops after research/, ctx);
 });

@@ -25,32 +25,11 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { paperDir } from '../lib/paths.js';
 import { readLibrarySync } from '../lib/library.js';
-import { readProjectConfig } from '../lib/project-config.js';
 import { TutorialSubscriber } from '../lib/tutorial.js';
 
-/** The educator-mode goal enum (resolved Open-Q2). */
-export type Goal = 'draft' | 'learning' | 'both';
-
-/**
- * Read the educator-mode `goal` from .paper/config.toml `[project] goal`. Best-effort:
- * a missing/malformed config.toml or an unrecognized value defaults to 'draft'.
- * NEVER throws (readProjectConfig). This is the SINGLE shared goal-read
- * helper — write.ts + the four goal-aware callers all import it (L5).
- */
-export function readGoalFromConfig(paperRoot: string): Goal {
-  const g = readProjectConfig(paperRoot)['goal'];
-  return g === 'learning' || g === 'both' || g === 'draft' ? g : 'draft';
-}
-
-/**
- * The ONLY goal→behavior mapping (H1 — lives in the CLI tier, never Foundation).
- * goal=learning hard-stops after research (PRD §7.13); draft/both route through
- * outline unchanged (no regression). The result is fed to resolveNextAction's
- * goal-AGNOSTIC `stopAfterResearch` param — the router never sees `goal`.
- */
-export function stopAfterResearchFor(goal: Goal): boolean {
-  return goal === 'learning';
-}
+// The goal read and its mapping live in goal-config.ts, which the SessionStart
+// hook imports too without the tutorial and library code below.
+export { readGoalFromConfig, stopAfterResearchFor, type Goal } from './goal-config.js';
 
 /** One curated source in the research.done payload. */
 interface ResearchDoneSource {

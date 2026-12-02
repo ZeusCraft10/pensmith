@@ -2,11 +2,13 @@
 //
 // Builds the model context the SessionStart hook hands Claude when a session
 // opens in a paper workspace. The next step comes from the router, the same
-// decision `pensmith next` makes, so there is no second state source to drift.
+// decision `pensmith next` makes (the paper's goal included: a learning paper
+// stops after research), so there is no second state source to drift.
 // The text is a few sentences regardless of how many sections the paper has.
 
 import { resolveNextAction, type RouterDecision } from '../bin/lib/router.js';
 import { closeSessionLog } from '../bin/lib/session-log.js';
+import { readGoalFromConfig, stopAfterResearchFor } from '../bin/cli/goal-config.js';
 
 // The router takes the state lock; if a long-running pensmith command holds it,
 // do not stall session start waiting for it.
@@ -40,7 +42,12 @@ export function describeNextStep(d: RouterDecision): string {
     case 'done':
       return 'run the final audit and export, which the user must confirm (`pensmith done`)';
     case 'status':
-      if (d.reason === 'done') return 'nothing: the paper is complete (`pensmith status` summarises it)';
+      if (d.reason === 'done') {
+        // A learning paper is through once research is done; say so, not that it is complete.
+        return /stops after research/.test(d.why)
+          ? 'nothing more: research is done, and this paper stops after research (`pensmith status` summarises it)'
+          : 'nothing: the paper is complete (`pensmith status` summarises it)';
+      }
       return d.section
         ? `look at section ${d.section.n} (${safeSlug(d.section.slug)}), which needs attention (\`pensmith status\`)`
         : 'look at the workspace, which needs attention (`pensmith status`)';
@@ -55,7 +62,8 @@ async function nextStepWithin(projectDir: string, ms: number): Promise<RouterDec
     timer = setTimeout(() => resolve(null), ms);
   });
   try {
-    return await Promise.race([resolveNextAction(projectDir), timeout]);
+    const stopAfterResearch = stopAfterResearchFor(readGoalFromConfig(projectDir));
+    return await Promise.race([resolveNextAction(projectDir, { stopAfterResearch }), timeout]);
   } finally {
     if (timer) clearTimeout(timer);
   }
