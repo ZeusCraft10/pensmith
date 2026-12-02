@@ -17,7 +17,7 @@
 // Offline mode and test cassettes are handled inside http.ts, so this file only
 // knows the live API.
 
-import { generateCitekey } from '../citekey.js';
+import { withCitekey } from '../citekey.js';
 import { displayName, nameFromParts, presentNames } from '../author-normalize.js';
 import { arxivFromDoi, normalizeIsbn } from '../doi.js';
 import { isPartOfBook } from '../library-item.js';
@@ -113,12 +113,11 @@ export function candidateFromCrossref(item: CrossrefItem): SourceCandidate | nul
   const authors = (names.length > 0 ? names : editors).map(displayName);
 
   const year = parseYear(item);
-  const citekey = generateCitekey({ authors, names: names.length > 0 ? names : editors, title, doi, year });
   const isbn = (item.ISBN ?? []).map((i) => normalizeIsbn(i)).find((i): i is string => i !== null);
   const arxiv = arxivFromDoi(doi);
   const cslType = CSL_TYPE[item.type ?? ''] ?? 'document';
 
-  return {
+  return withCitekey({
     source: 'crossref',
     id: doi,
     doi,
@@ -140,9 +139,8 @@ export function candidateFromCrossref(item: CrossrefItem): SourceCandidate | nul
     }),
     retracted: false,
     last_verified: new Date().toISOString(),
-    citekey,
     raw: item,
-  };
+  });
 }
 
 

@@ -310,6 +310,17 @@ export function arxivFromLink(url: string): string {
   return ARXIV_LINK.exec(url)?.[1] ?? '';
 }
 
+// An old-style arXiv ID as text prints it: archive, an optional subject
+// class, and seven digits ("hep-th/9711200", "math.DG/0211159").
+const ARXIV_OLD_IN_TEXT = String.raw`[A-Za-z]+(?:-[A-Za-z]+)?(?:\.[A-Za-z]+(?:-[a-z]+)*)?\/\d{7}(?:v\d+)?`;
+// Any ID after "arXiv" ("arXiv:1706.03762", "arxiv.org/abs/hep-th/9711200");
+// a new-style one only there, since bare, "1706.03762" is any number.
+const ARXIV_PREFIXED = new RegExp(String.raw`\barxiv(?:\.org\/(?:abs|pdf)\/|[:\s]+)(\d{4}\.\d{4,5}(?:v\d+)?|${ARXIV_OLD_IN_TEXT})`, 'gi');
+// An old-style ID is its archive (one arXiv had: bareArxivId checks) and
+// seven digits, so it is read bare too, as a pre-2007 paper prints it, but
+// not inside another path.
+const ARXIV_OLD_BARE = new RegExp(String.raw`(?<![\w./-])(?:arxiv:\s*)?(${ARXIV_OLD_IN_TEXT})(?![\w/])`, 'gi');
+
 /** The arXiv IDs printed in `text` ("arXiv:1706.03762", "arXiv 1706.03762v7", an arxiv.org link), bare, in order, each once. */
 export function arxivIdsIn(text: string): string[] {
   const out: string[] = [];
@@ -317,13 +328,8 @@ export function arxivIdsIn(text: string): string[] {
     const id = bareArxivId(raw);
     if (id && !out.includes(id)) out.push(id);
   };
-  // Any ID after "arXiv" ("arXiv:1706.03762", "arxiv.org/abs/hep-th/9711200");
-  // a new-style one only there, since bare, "1706.03762" is any number.
-  for (const m of text.matchAll(/\barxiv(?:\.org\/(?:abs|pdf)\/|[:\s]+)(\d{4}\.\d{4,5}(?:v\d+)?|[A-Za-z]+(?:-[A-Za-z]+)?(?:\.[A-Za-z]+(?:-[a-z]+)*)?\/\d{7}(?:v\d+)?)/gi)) add(m[1]!);
-  // An old-style ID is its archive (one arXiv had: bareArxivId checks) and
-  // seven digits, so it is read bare too, as a pre-2007 paper prints it
-  // ("hep-th/9711200", "math.DG/0211159"), but not inside another path.
-  for (const m of text.matchAll(/(?<![\w./-])(?:arxiv:\s*)?([A-Za-z]+(?:-[A-Za-z]+)?(?:\.[A-Za-z]+(?:-[a-z]+)*)?\/\d{7}(?:v\d+)?)(?![\w/])/gi)) add(m[1]!);
+  for (const m of text.matchAll(ARXIV_PREFIXED)) add(m[1]!);
+  for (const m of text.matchAll(ARXIV_OLD_BARE)) add(m[1]!);
   return out;
 }
 

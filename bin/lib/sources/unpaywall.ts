@@ -14,7 +14,7 @@
 // Polite-pool via `email=` query param (Unpaywall's published etiquette).
 
 import { fetch as httpFetch } from '../http.js';
-import { generateCitekey } from '../citekey.js';
+import { withCitekey } from '../citekey.js';
 import { displayName, nameFromParts, presentNames } from '../author-normalize.js';
 import type { SourceCandidate } from '../schemas/source-candidate.js';
 import { askOaPdfs, contactParam, type OaPdfAnswer } from './work-record.js';
@@ -66,9 +66,7 @@ function toCandidate(item: UnpaywallResponse): SourceCandidate | null {
     ? oaPdf
     : undefined;
 
-  const citekey = generateCitekey({ authors, names, title, doi, year });
-
-  return {
+  return withCitekey({
     source: 'unpaywall',
     id: doi,
     doi,
@@ -79,9 +77,8 @@ function toCandidate(item: UnpaywallResponse): SourceCandidate | null {
     oa_pdf_url,
     retracted: false,
     last_verified: new Date().toISOString(),
-    citekey,
     raw: item,
-  };
+  });
 }
 
 /**

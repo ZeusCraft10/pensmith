@@ -24,7 +24,7 @@
 // would let a made-up quotation of the work pass as unverifiable, so it is
 // still read, and the caller says the PDF was not confirmed.
 
-import { fetch as httpFetch, ResponseTooLargeError, SsrfBlockedError } from '../http.js';
+import { fetchFollowingRedirects, RedirectNotFollowedError, ResponseTooLargeError, SsrfBlockedError } from '../http.js';
 import { extractPdfText, isImageOnlyText, MAX_PDF_BYTES } from '../pdf-text.js';
 import { lookupOaPdfs as openAlexPdfs } from '../sources/openalex.js';
 import { lookupOaPdfs as unpaywallPdfs } from '../sources/unpaywall.js';
@@ -36,8 +36,6 @@ export type { PrintedWork } from '../source-hydrate.js';
 
 /** Links tried per work, best first. */
 const MAX_LINKS = 3;
-/** Redirects followed from one link. */
-const MAX_REDIRECTS = 5;
 
 /**
  * Content types a PDF is never served as: text/*, JSON and XML. Not the HTTP
@@ -51,43 +49,28 @@ function isPdf(bytes: Buffer, contentType: string): boolean {
   return !TEXT_TYPE.test(contentType) && bytes.subarray(0, 1024).includes('%PDF-');
 }
 
-/** The bytes of the PDF at `url`, following redirects, or why there are none. */
+/** The bytes of the PDF at `url`, following redirects (each hop checked by the SSRF guard), or why there are none. */
 async function fetchPdf(url: string): Promise<{ bytes: Buffer } | { reason: string }> {
-  let current = url;
-  for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
-    let res;
-    try {
-      res = await httpFetch(current, {
-        source: 'generic',
-        untrusted: true,
-        noCache: true,
-        // A PDF past the extraction limit is refused while it downloads.
-        maxBodyBytes: MAX_PDF_BYTES,
-        headers: { accept: 'application/pdf,*/*;q=0.5' },
-      });
-    } catch (err) {
-      if (err instanceof SsrfBlockedError) return { reason: 'refused: the link points to a private or local address' };
-      if (err instanceof ResponseTooLargeError) return { reason: `the PDF is larger than ${MAX_PDF_BYTES / (1024 * 1024)} MB` };
-      return { reason: unavailableDetail(err) };
-    }
-    if (res.status >= 300 && res.status < 400) {
-      const location = res.headers['location'];
-      if (!location) return { reason: `HTTP ${res.status} without a location` };
-      try {
-        current = new URL(location, current).toString();
-      } catch {
-        return { reason: 'a redirect to an unreadable location' };
-      }
-      if (!/^https?:/i.test(current)) return { reason: 'a redirect away from http(s)' };
-      continue;
-    }
-    if (res.status !== 200) return { reason: `HTTP ${res.status}` };
-    const bytes = res.bodyBytes ?? Buffer.alloc(0);
-    const type = res.headers['content-type'] ?? '';
-    if (!isPdf(bytes, type)) return { reason: `served ${type.split(';')[0]?.trim() || 'something'} rather than a PDF` };
-    return { bytes };
+  let res;
+  try {
+    ({ response: res } = await fetchFollowingRedirects(url, {
+      source: 'generic',
+      noCache: true,
+      // A PDF past the extraction limit is refused while it downloads.
+      maxBodyBytes: MAX_PDF_BYTES,
+      headers: { accept: 'application/pdf,*/*;q=0.5' },
+    }));
+  } catch (err) {
+    if (err instanceof SsrfBlockedError) return { reason: 'refused: the link points to a private or local address' };
+    if (err instanceof ResponseTooLargeError) return { reason: `the PDF is larger than ${MAX_PDF_BYTES / (1024 * 1024)} MB` };
+    if (err instanceof RedirectNotFollowedError) return { reason: err.message };
+    return { reason: unavailableDetail(err) };
   }
-  return { reason: 'too many redirects' };
+  if (res.status !== 200) return { reason: `HTTP ${res.status}` };
+  const bytes = res.bodyBytes ?? Buffer.alloc(0);
+  const type = res.headers['content-type'] ?? '';
+  if (!isPdf(bytes, type)) return { reason: `served ${type.split(';')[0]?.trim() || 'something'} rather than a PDF` };
+  return { bytes };
 }
 
 /**

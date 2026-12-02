@@ -23,7 +23,7 @@
 // DOI, which verify would then compare with the journal version's record.
 
 import { fetch as httpFetch } from '../http.js';
-import { generateCitekey } from '../citekey.js';
+import { withCitekey } from '../citekey.js';
 import { displayName, parseDisplayName, presentNames } from '../author-normalize.js';
 import { arxivFromDoi, arxivFromLink, bareArxivId, normalizeDoi } from '../doi.js';
 import { identityKeys } from '../library-item.js';
@@ -140,11 +140,10 @@ export function candidateFromArxiv(entry: ArxivEntry): SourceCandidate | null {
   const names = presentNames(entry.authors.map(parseDisplayName));
   if (names.length === 0) return null;
   const authors = names.map(displayName);
-  const citekey = generateCitekey({ authors, names, title: entry.title, year });
   const arxiv = bareArxivId(arxivFromLink(entry.id));
   const published = journalDoi(entry);
 
-  return {
+  return withCitekey({
     source: 'arxiv',
     id: entry.id,
     ...(published ? { also_known_as: identityKeys({ doi: published }) } : {}),
@@ -158,9 +157,8 @@ export function candidateFromArxiv(entry: ArxivEntry): SourceCandidate | null {
     publisher: 'arXiv',
     retracted: false,
     last_verified: new Date().toISOString(),
-    citekey,
     raw: entry,
-  };
+  });
 }
 
 // CR-05 fix: hard per-adapter size cap. The `extractAll` regex is lazy

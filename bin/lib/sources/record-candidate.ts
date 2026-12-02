@@ -10,7 +10,7 @@
 // doi.org, or arXiv's feed entry. A work with no authors is filed under its
 // editors (an edited volume); one with neither, or with no title, gives null.
 
-import { generateCitekey } from '../citekey.js';
+import { withCitekey } from '../citekey.js';
 import { displayName, nameFromParts, presentNames } from '../author-normalize.js';
 import { arxivFromDoi, normalizeIsbn } from '../doi.js';
 import type { CslName, SourceCandidate } from '../schemas/source-candidate.js';
@@ -60,7 +60,7 @@ function candidateOf(
   const year = record.years.find((y) => y >= 1800);
   const shown = filedUnder.map(displayName);
   const arxiv = arxivFromDoi(doi);
-  return {
+  return withCitekey({
     source,
     id: doi,
     doi,
@@ -74,9 +74,8 @@ function candidateOf(
     ...definedFields({ container_title: record.venues[0], publisher: extra.publisher }),
     retracted: false,
     last_verified: new Date().toISOString(),
-    citekey: generateCitekey({ authors: shown, names: filedUnder, title, doi, year }),
     raw: record.raw,
-  };
+  });
 }
 
 /**

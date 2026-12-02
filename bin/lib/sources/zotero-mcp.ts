@@ -31,7 +31,7 @@
 //   - T-01-07 no-leak: ZOTERO_API_KEY is checked as a BOOLEAN only — its value is
 //     NEVER logged, persisted, or interpolated into any string.
 
-import { generateCitekey } from '../citekey.js';
+import { withCitekey } from '../citekey.js';
 import { displayName, nameFromParts, parseDisplayName, presentNames } from '../author-normalize.js';
 import { arxivFromDoi, bareArxivId, normalizeIsbn } from '../doi.js';
 import type { CslName, SourceCandidate } from '../schemas/source-candidate.js';
@@ -139,13 +139,12 @@ function toCandidate(item: ZoteroItem): SourceCandidate | null {
   }
 
   const doi = item.DOI ? String(item.DOI) : undefined;
-  const citekey = generateCitekey({ authors, names, title, ...(doi ? { doi } : {}), year });
   const arxivNote = /\barxiv:\s*(\S+)/i.exec(String(item.extra ?? ''))?.[1] ?? '';
   const arxivUrl = /arxiv\.org\/abs\/([^\s?#]+)/i.exec(String(item.url ?? ''))?.[1] ?? '';
   const arxiv = bareArxivId(arxivNote) ?? bareArxivId(arxivUrl) ?? (doi ? arxivFromDoi(doi) : null);
   const isbn = normalizeIsbn(String(item.ISBN ?? ''));
 
-  return {
+  return withCitekey({
     source: 'zotero-mcp',
     id,
     doi,
@@ -158,45 +157,50 @@ function toCandidate(item: ZoteroItem): SourceCandidate | null {
     abstract: item.abstractNote,
     retracted: false,
     last_verified: new Date().toISOString(),
-    citekey,
     raw: item,
-  };
+  });
 }
 
 /**
- * Whether search() can ask Zotero at all: a client is wired and authorised.
- * Research leaves Zotero out otherwise, so its empty answer is never counted
- * as a registry that answered.
+ * The client + auth gate: the one definition of when Zotero is asked
+ * (tests/sources/zotero-mcp.test.ts restates it). The client Zotero is asked
+ * through, or null when it cannot be asked:
+ *   (1) NO-CLIENT GATE — nothing is wired to pull from (Tier-2 default, or
+ *       Tier-1 before the workflow body injects one), whatever MCP config is
+ *       on disk;
+ *   (2) AUTH GATE — the key alone authorizes the pull (H3), so the
+ *       injected-client CI path is authorizable with just ZOTERO_API_KEY.
+ */
+function askableClient(): ZoteroClient | null {
+  return _client !== null && isZoteroAuthenticated() ? _client : null;
+}
+
+/**
+ * Whether search() can ask Zotero at all (askableClient). Research leaves
+ * Zotero out otherwise, so its empty answer is never counted as a registry
+ * that answered.
  */
 export function searchable(): boolean {
-  return _client !== null && isZoteroAuthenticated();
+  return askableClient() !== null;
 }
 
 /**
  * Pull + normalize Zotero items into SourceCandidate[] (at most `limit`, 10
  * by default, the options every registry's search takes).
  *
- * The client + auth gate below is the one definition of when Zotero is
- * asked (tests/sources/zotero-mcp.test.ts restates it); the three steps stay
- * in this order. With no client or no key it returns []; on the wired and
- * authorised path it normalizes real items, and a client that fails throws
- * SearchUnavailableError.
+ * With no client or no key (askableClient, the gate searchable() reads too)
+ * it returns []; on the wired and authorised path it normalizes real items,
+ * and a client that fails throws SearchUnavailableError.
  */
 export async function search(query: string, opts: { limit?: number } = {}): Promise<SourceCandidate[]> {
-  // (1) NO-CLIENT GATE — nothing is wired to pull from (Tier-2 default, or Tier-1
-  //     before the workflow body injects one), whatever MCP config is on disk. This
-  //     keeps absence non-breaking and makes the (3) _client deref safe.
-  if (_client === null) return []; // no client wired → non-breaking []
+  const client = askableClient();
+  if (client === null) return []; // no client wired, or no ZOTERO_API_KEY → non-breaking []
 
-  // (2) AUTH GATE — the key alone authorizes the pull (H3), so the injected-client
-  //     CI path is authorizable with just ZOTERO_API_KEY.
-  if (!isZoteroAuthenticated()) return []; // no ZOTERO_API_KEY → skip (Pitfall 6)
-
-  // (3) PULL + NORMALIZE — reached only when a client is wired AND authenticated.
-  //     A client that fails got no answer, which is not "no works".
+  // PULL + NORMALIZE — reached only when a client is wired AND authenticated.
+  // A client that fails got no answer, which is not "no works".
   let items: ZoteroItem[];
   try {
-    items = await _client.search(query, opts.limit ?? 10);
+    items = await client.search(query, opts.limit ?? 10);
   } catch (e) {
     throw new SearchUnavailableError('Zotero', e instanceof Error ? e.message : String(e));
   }

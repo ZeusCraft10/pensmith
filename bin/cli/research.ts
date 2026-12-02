@@ -264,7 +264,8 @@ export const researchCommand = defineCommand({
     const yolo = args.yolo === true;
     // This run's --queries; a scope choice kept without a terminal brings its own.
     let queries: unknown = args.queries;
-    if (queryLimit(queries) === null) return refuseQueries(queries, false);
+    let limit = queryLimit(queries);
+    if (limit === null) return refuseQueries(queries, false);
 
     // Both prompts load first: one that drifted from its pinned hash stops the run here.
     loadPrompt('topic-disambiguator');
@@ -350,7 +351,8 @@ export const researchCommand = defineCommand({
           }
           // The choice is searched under the --queries it was asked under, unless this run names its own.
           queries ??= keptScope.args['queries'];
-          if (queryLimit(queries) === null) return refuseQueries(queries, true);
+          limit = queryLimit(queries);
+          if (limit === null) return refuseQueries(queries, true);
           chosenScope = keptScope.answer ? scopeNamed(kept.data.scopes, keptScope.answer.options[0]) : await askScope(kept.data.scopes);
         }
       }
@@ -379,7 +381,7 @@ export const researchCommand = defineCommand({
       let keptNone = false;
       try {
         candidates = await runResearchOrchestrator(
-          chosenScope.queries.slice(0, queryLimit(queries) ?? Infinity),
+          chosenScope.queries.slice(0, limit),
           {
             topic,
             discipline,

@@ -33,6 +33,7 @@ import { freeCitekey, isCollisionKeyOf, itemBibtex, libraryBibtex, splitBibtex, 
 import { libraryRis } from './ris-write.js';
 import { candidateIdentities, identityKeys, itemFromBibEntry, itemFromCandidate, itemIdentities } from './library-item.js';
 import { arxivFromLink, bareArxivId } from './doi.js';
+import { escapeRe } from './citation-grammar.js';
 import { parseBibForPass1 } from './verify/pass1.js';
 import { canonicalJson } from './verify/verification-record.js';
 import {
@@ -118,11 +119,10 @@ const KEPT_BLOCKS: ReadonlySet<string> = new Set(['string', 'preamble', 'comment
  * CRLF line endings (git's autocrlf) holds the same entries the library
  * wrote; compared byte for byte, every one would read as edited.
  */
-function readBlocks(raw: string): { text: string; blocks: BibBlock[]; macros: string[] } {
+function readBlocks(raw: string): { text: string; blocks: BibBlock[]; macroBlocks: BibBlock[] } {
   const text = raw.replace(/\r\n?/g, '\n');
   const blocks = splitBibtex(text);
-  const macros = blocks.filter((b) => b.type === 'string' || b.type === 'preamble').map((b) => b.text.trim());
-  return { text, blocks, macros };
+  return { text, blocks, macroBlocks: blocks.filter((b) => b.type === 'string' || b.type === 'preamble') };
 }
 
 /**
@@ -133,7 +133,7 @@ function readBlocks(raw: string): { text: string; blocks: BibBlock[]; macros: st
  * the same work. Returns the keys read in.
  */
 async function readInBibliography(lib: Library, rawBibText: string, at: string): Promise<string[]> {
-  const { text: bibText, blocks, macros } = readBlocks(rawBibText);
+  const { text: bibText, blocks, macroBlocks } = readBlocks(rawBibText);
   if (bibText.trim() === '') return [];
   // @comment blocks (JabRef keeps its metadata in one) and other text between
   // entries are kept beside the @string and @preamble blocks, written first.
@@ -151,7 +151,7 @@ async function readInBibliography(lib: Library, rawBibText: string, at: string):
   // entry is then read on its own, and one that still cannot be read is kept
   // as text alone (verify reports the file as unreadable).
   const bib = await parseBibForPass1(bibText).catch(() => null);
-  const preamble = macros.join('\n');
+  const preamble = macroBlocks.map((b) => b.text.trim()).join('\n');
   for (const [key, text] of changed) {
     const parsed = bib ?? await parseBibForPass1(`${preamble}\n${text}\n`).catch(() => null);
     const csl = parsed?.entries.get(key);
@@ -520,9 +520,9 @@ function macroOf(block: string): Macro | null {
     : { name: m[1]!.toLowerCase(), value: `text:${literal}`, shown: `"${literal}"` };
 }
 
-/** Whether a BibTeX entry's text uses macro `name` in a field's value (`= name` or `# name`). */
-function usesMacro(entry: string, name: string): boolean {
-  return new RegExp(`(?:=|#)\\s*${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*(?=[,})#]|$)`, 'i').test(entry);
+/** The pattern that finds macro `name` used in a field's value in a BibTeX entry's text (`= name` or `# name`). */
+function macroUse(name: string): RegExp {
+  return new RegExp(`(?:=|#)\\s*${escapeRe(name)}\\s*(?=[,})#]|$)`, 'i');
 }
 
 /**
@@ -539,7 +539,7 @@ function newMacroBlocks(lib: Library, incoming: readonly BibBlock[], file: strin
   // Each macro defined so far, and whether this file (not the library) defined it.
   const defined = new Map<string, Macro & { inFile: boolean }>();
   for (const block of lib.bibtex_preamble) {
-    const m = /^\s*@\s*string\b/i.test(block) ? macroOf(block) : null;
+    const m = macroOf(block);
     if (m) defined.set(m.name, { ...m, inFile: false });
   }
   const added: string[] = [];
@@ -565,7 +565,8 @@ function newMacroBlocks(lib: Library, incoming: readonly BibBlock[], file: strin
           `and the entries that use it would change. Rename the macro in ${file} (and in its entries that use it), then add it again`,
       );
     }
-    const users = lib.entries.filter((e) => e.custom.bibtex !== undefined && usesMacro(e.custom.bibtex, m.name)).map((e) => e.id);
+    const uses = macroUse(m.name);
+    const users = lib.entries.filter((e) => e.custom.bibtex !== undefined && uses.test(e.custom.bibtex)).map((e) => e.id);
     if (users.length > 0) {
       throw new MacroConflictError(
         `${file} defines @string ${m.name}, which ${users.join(', ')} in the library already use${users.length === 1 ? 's' : ''} without its being defined, ` +
@@ -586,8 +587,8 @@ function newMacroBlocks(lib: Library, incoming: readonly BibBlock[], file: strin
  * whole import (MacroConflictError) before anything changes.
  */
 export async function importBibliography(lib: Library, rawText: string, at: string, file: string): Promise<ImportResult> {
-  const { text, blocks } = readBlocks(rawText);
-  lib.bibtex_preamble.push(...newMacroBlocks(lib, blocks.filter((b) => b.type === 'string' || b.type === 'preamble'), file));
+  const { text, blocks, macroBlocks } = readBlocks(rawText);
+  lib.bibtex_preamble.push(...newMacroBlocks(lib, macroBlocks, file));
   const bib = await parseBibForPass1(text);
   const taken = takenKeys(lib);
   const index = identityIndex(lib);

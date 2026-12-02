@@ -52,6 +52,7 @@ import { CostCapExceededError } from './budget.js';
 import { plainAbstract } from './source-context.js';
 import { fencedJson, promptText } from './untrusted-fence.js';
 import { SearchUnavailableError } from './sources/work-record.js';
+import { failureList } from './verify/resolve.js';
 
 // ---------------------------------------------------------------------------
 // Injectable adapter registry seam (mirrors zotero-mcp.ts setZoteroClientForTest).
@@ -126,7 +127,7 @@ export class SourceEvaluationError extends Error {
 export class RegistriesUnreachableError extends Error {
   readonly failures: ReadonlyArray<{ registry: string; detail: string }>;
   constructor(failures: ReadonlyArray<{ registry: string; detail: string }>) {
-    super(`none of the registries could be searched (${failures.map((f) => `${f.registry}: ${f.detail}`).join('; ')})`);
+    super(`none of the registries could be searched (${failureList(failures)})`);
     this.name = 'RegistriesUnreachableError';
     this.failures = failures;
   }
@@ -355,15 +356,15 @@ export async function runResearchOrchestrator(
   // Guard 1: 'search' in adapter (T-12-04).
   // Guard 2: name !== 'unpaywall' — its search() always returns [] by design.
   // Guard 3: an adapter that cannot be asked now (Zotero with no client).
-  const searchableEntries = (Object.entries(adapterRegistry).filter(
-    ([name, adapter]) =>
-      name !== 'unpaywall' && 'search' in adapter,
-  ) as Array<[string, SearchableAdapter]>).filter(([, adapter]) => adapter.searchable?.() !== false);
+  const searchableEntries = Object.entries(adapterRegistry).filter(
+    (e): e is [string, SearchableAdapter] =>
+      e[0] !== 'unpaywall' && 'search' in e[1] && (e[1] as SearchableAdapter).searchable?.() !== false,
+  );
 
   // Fan-out: for each query, call each adapter in parallel, collect results.
   // A search with no answer is noted, never read as "found none".
   const allRaw: SourceCandidate[] = [];
-  const answered = new Set<string>();
+  let anyAnswered = false;
   const failed = new Map<string, { registry: string; details: string[]; searches: number }>();
 
   for (const query of queries) {
@@ -371,7 +372,7 @@ export async function runResearchOrchestrator(
       searchableEntries.map(async ([adapterName, adapter]) => {
         try {
           const results = await adapter.search(query, { limit: 10 });
-          answered.add(adapterName);
+          anyAnswered = true;
           return { adapterName, results };
         } catch (err) {
           const f = searchFailure(adapterName, err);
@@ -411,7 +412,7 @@ export async function runResearchOrchestrator(
     }
   }
 
-  if (answered.size === 0 && failed.size > 0) {
+  if (!anyAnswered && failed.size > 0) {
     throw new RegistriesUnreachableError([...failed.values()].map((f) => ({ registry: f.registry, detail: f.details.join(', ') })));
   }
   for (const f of failed.values()) {

@@ -16,7 +16,7 @@
 // abstract. This keeps response size predictable for the cassette budget.
 
 import { fetch as httpFetch } from '../http.js';
-import { generateCitekey } from '../citekey.js';
+import { withCitekey } from '../citekey.js';
 import { displayName, parseDisplayName, presentNames } from '../author-normalize.js';
 import { arxivFromDoi, bareArxivId, normalizePmcid, normalizePmid } from '../doi.js';
 import { getS2ApiKey } from '../runtime.js';
@@ -93,10 +93,9 @@ function toCandidate(item: S2Paper): SourceCandidate | null {
 
   const ext = item.externalIds ?? {};
   const doi = ext.DOI;
-  const citekey = generateCitekey({ authors, names, title, doi, year });
   const pmcid = ext.PubMedCentral ? normalizePmcid(`PMC${ext.PubMedCentral.replace(/^pmc/i, '')}`) : null;
 
-  return {
+  return withCitekey({
     source: 'semanticscholar',
     id,
     doi,
@@ -112,9 +111,8 @@ function toCandidate(item: S2Paper): SourceCandidate | null {
     abstract: item.abstract,
     retracted: false,
     last_verified: new Date().toISOString(),
-    citekey,
     raw: item,
-  };
+  });
 }
 
 export async function search(

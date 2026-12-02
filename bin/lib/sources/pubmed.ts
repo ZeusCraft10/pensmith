@@ -20,7 +20,7 @@
 // That title is the work's; the translation is kept as an alternative title.
 
 import { fetch as httpFetch } from '../http.js';
-import { generateCitekey } from '../citekey.js';
+import { withCitekey } from '../citekey.js';
 import { displayName, parsePubmedName, presentNames } from '../author-normalize.js';
 import { normalizePmcid } from '../doi.js';
 import type { CslName, SourceCandidate } from '../schemas/source-candidate.js';
@@ -101,10 +101,9 @@ function toCandidate(rec: PubmedRecord): SourceCandidate | null {
 
   const year = parseYear(rec.pubdate);
   const doi = articleId(rec, 'doi');
-  const citekey = generateCitekey({ authors, names, title, ...(doi ? { doi } : {}), year });
   const pmcid = normalizePmcid(articleId(rec, 'pmc') ?? '');
 
-  return {
+  return withCitekey({
     source: 'pubmed',
     id: pmid,
     doi,
@@ -124,9 +123,8 @@ function toCandidate(rec: PubmedRecord): SourceCandidate | null {
     }),
     retracted: false,
     last_verified: new Date().toISOString(),
-    citekey,
     raw: rec,
-  };
+  });
 }
 
 interface EsearchResponse {

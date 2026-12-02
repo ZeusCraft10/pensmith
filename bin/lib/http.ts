@@ -1099,7 +1099,7 @@ export async function fetch(url: string, opts: FetchOptions = {}): Promise<HttpR
 }
 
 // ============================================================
-//   Public: fetchFollowingRedirects (a page a user names)
+//   Public: fetchFollowingRedirects (an untrusted URL and its redirects)
 // ============================================================
 
 /** Redirects fetchFollowingRedirects follows from one URL. */

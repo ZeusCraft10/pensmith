@@ -11,7 +11,7 @@
 // PENSMITH_CONTACT_EMAIL is unset.
 
 import { fetch as httpFetch } from '../http.js';
-import { generateCitekey } from '../citekey.js';
+import { withCitekey } from '../citekey.js';
 import { displayName, parseDisplayName, presentNames } from '../author-normalize.js';
 import { arxivFromDoi, arxivFromLink, bareArxivId, normalizePmcid, normalizePmid } from '../doi.js';
 import type { SourceCandidate } from '../schemas/source-candidate.js';
@@ -92,11 +92,10 @@ function toCandidate(item: OpenAlexWork): SourceCandidate | null {
       : undefined;
 
   const doi = normalizeDoi(item.doi);
-  const citekey = generateCitekey({ authors, names, title, ...(doi ? { doi } : {}), year });
   const arxiv = bareArxivId(arxivFromLink(item.ids?.arxiv ?? '')) ?? (doi ? arxivFromDoi(doi) : null);
   const venue = item.primary_location?.source;
 
-  return {
+  return withCitekey({
     source: 'openalex',
     id,
     doi,
@@ -116,9 +115,8 @@ function toCandidate(item: OpenAlexWork): SourceCandidate | null {
     }),
     retracted: false,
     last_verified: new Date().toISOString(),
-    citekey,
     raw: item,
-  };
+  });
 }
 
 export async function search(

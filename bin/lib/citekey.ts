@@ -113,3 +113,11 @@ export function generateCitekey(c: Partial<SourceCandidate>): string {
   }
   return key;
 }
+
+/**
+ * Candidate `c` with its provisional citekey, generated from its own fields,
+ * as the library generates it again from the whole candidate.
+ */
+export function withCitekey(c: Omit<SourceCandidate, 'citekey'>): SourceCandidate {
+  return { ...c, citekey: generateCitekey(c) };
+}

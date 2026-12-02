@@ -187,7 +187,7 @@ export function registryList(names: readonly string[]): string {
 }
 
 /** The registries that gave no answer, each with why: "Crossref: HTTP 503; DataCite: timeout". */
-export function failureList(failures: ReadonlyArray<{ registry: RegistryName; detail: string }>): string {
+export function failureList(failures: ReadonlyArray<{ registry: string; detail: string }>): string {
   return failures.map((f) => `${f.registry}: ${f.detail}`).join('; ');
 }
 

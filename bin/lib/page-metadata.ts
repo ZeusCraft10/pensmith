@@ -9,7 +9,8 @@
 // Titles are read the same way, so the caller can check the DOI's record is
 // the page's work.
 
-import { normalizeDoi } from './doi.js';
+import { decodeEntities } from './csl-html.js';
+import { doiFromLink, normalizeDoi } from './doi.js';
 
 /** What a page's own metadata says it is: its DOIs (normalized, each once) and its titles. */
 export interface PageWork {
@@ -27,35 +28,23 @@ const WORK_TYPES = new Set([
   'creativework', 'publicationissue', 'publicationvolume', 'softwaresourcecode',
 ]);
 
-const NAMED_ENTITY: Readonly<Record<string, string>> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
-
-/** `s` with the HTML character references an attribute may hold decoded. */
-function decodeEntities(s: string): string {
-  return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, ref: string) => {
-    if (ref[0] === '#') {
-      const code = ref[1] === 'x' || ref[1] === 'X' ? parseInt(ref.slice(2), 16) : parseInt(ref.slice(1), 10);
-      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
-    }
-    return NAMED_ENTITY[ref.toLowerCase()] ?? whole;
-  });
-}
-
 /** The DOI a metadata value names ("10.x/y", "doi:10.x/y", a doi.org link, "info:doi/10.x/y"), or null. */
 function doiOf(value: string): string | null {
-  return normalizeDoi(value.trim().replace(/^(?:info:doi\/|urn:doi:)/i, ''));
+  const v = value.trim();
+  return normalizeDoi(doiFromLink(v) || v.replace(/^(?:info:doi\/|urn:doi:)/i, ''));
 }
 
-/** Each <meta> tag's name (or property) and content, in order. */
+/** Each <meta> tag's name (or property) and content, decoded, in order. */
 function metaTags(head: string): Array<{ name: string; content: string }> {
   const out: Array<{ name: string; content: string }> = [];
   for (const tag of head.matchAll(/<meta\b([^>]*)>/gi)) {
     const attrs = new Map<string, string>();
     for (const a of tag[1]!.matchAll(/([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/g)) {
-      attrs.set(a[1]!.toLowerCase(), decodeEntities(a[2] ?? a[3] ?? a[4] ?? ''));
+      attrs.set(a[1]!.toLowerCase(), a[2] ?? a[3] ?? a[4] ?? '');
     }
     const name = attrs.get('name') ?? attrs.get('property');
     const content = attrs.get('content');
-    if (name !== undefined && content !== undefined) out.push({ name: name.toLowerCase(), content });
+    if (name !== undefined && content !== undefined) out.push({ name: decodeEntities(name).toLowerCase(), content: decodeEntities(content) });
   }
   return out;
 }
@@ -73,7 +62,7 @@ function entityDois(e: Record<string, unknown>): string[] {
       values.push(...texts((id as Record<string, unknown>)['value']));
     }
   }
-  const links = [...texts(e['@id']), ...texts(e['sameAs']), ...texts(e['url'])].filter((u) => /^https?:\/\/(?:dx\.)?doi\.org\//i.test(u));
+  const links = [...texts(e['@id']), ...texts(e['sameAs']), ...texts(e['url'])].map(doiFromLink).filter((d) => d !== '');
   return [...values, ...links].map(doiOf).filter((d): d is string => d !== null);
 }
 
@@ -102,23 +91,23 @@ export function pageWork(html: string): PageWork {
   // The citation <meta> tags of <head>; a page's body can hold others' (microdata of a reference list).
   const headEnd = html.search(/<\/head\s*>/i);
   const head = headEnd < 0 ? html : html.slice(0, headEnd);
-  const dois: string[] = [];
-  const titles: string[] = [];
+  const dois = new Set<string>();
+  const titles = new Set<string>();
   const addTitle = (t: string): void => {
     const plain = t.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
-    if (plain && !titles.includes(plain)) titles.push(plain);
+    if (plain) titles.add(plain);
   };
   for (const { name, content } of metaTags(head)) {
     if (DOI_META.has(name)) {
       const doi = doiOf(content);
-      if (doi && !dois.includes(doi)) dois.push(doi);
+      if (doi) dois.add(doi);
     } else if (TITLE_META.has(name)) {
       addTitle(content);
     }
   }
   for (const e of jsonLdEntities(html)) {
-    for (const doi of entityDois(e)) if (!dois.includes(doi)) dois.push(doi);
+    for (const doi of entityDois(e)) dois.add(doi);
     for (const t of [...texts(e['headline']), ...texts(e['name'])]) addTitle(decodeEntities(t));
   }
-  return { dois, titles };
+  return { dois: [...dois], titles: [...titles] };
 }
