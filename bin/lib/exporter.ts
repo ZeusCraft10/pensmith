@@ -21,7 +21,6 @@
 //
 // All file writes go through the atomic-write chokepoint.
 
-import { execFile } from 'node:child_process';
 import * as fsp from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -36,6 +35,7 @@ import { readBibEntries, readIdentifierFields, selectEntries, toBibtex, toRis, t
 import { isHumanizerSkillPresent, isPandocPresent } from './ecosystem-presence.js';
 import { homeDirs, packageRoot, paperDir, paperFinalStagedFile, realPath } from './paths.js';
 import { describeFinding, EPOCH_W3CDTF, scanExportBuffer, type TraceFormat } from './trace-scan.js';
+import { PANDOC_READER, PandocError, runPandoc } from './pandoc.js';
 
 // PKG_ROOT — templates/citation-styles/ resolves against the install root.
 const PKG_ROOT = packageRoot();
@@ -469,37 +469,23 @@ function renderLatex(doc: OfflineDoc): string {
 // export ends, and only the copies in the export folder need to be durable.
 const STAGED: AtomicWriteOptions = { fsync: false };
 
-interface PandocFailure {
-  code?: string | number;
-  killed?: boolean;
-  signal?: string;
-  stderr?: string;
-}
-
 function lastLines(s: string, n = 12): string {
   return s.trim().split(/\r?\n/).slice(-n).join('\n');
 }
 
-async function runPandoc(args: string[], cwd: string, format: ExportFormat): Promise<string> {
-  return new Promise((resolve, reject) => {
-    execFile('pandoc', args, { cwd, timeout: 180_000, maxBuffer: 16 * 1024 * 1024 }, (err, _stdout, stderr) => {
-      if (!err) {
-        resolve(String(stderr ?? ''));
-        return;
-      }
-      const e = err as unknown as PandocFailure;
-      const errText = String(stderr ?? e.stderr ?? '');
-      if (e.code === 'ENOENT') {
-        reject(new ExportError('missing-tool', 'Pandoc is not installed.'));
-      } else if (format === 'pdf' && (e.code === 47 || /not found\. Please select a different --pdf-engine/i.test(errText))) {
-        reject(new ExportError('missing-tool', 'No PDF engine is installed (Pandoc needs pdflatex or another TeX engine).', [lastLines(errText)]));
-      } else if (e.killed || e.signal) {
-        reject(new ExportError('tool-failed', 'Pandoc did not finish within 3 minutes.'));
-      } else {
-        reject(new ExportError('tool-failed', `Pandoc failed (exit ${String(e.code ?? '?')}).`, [lastLines(errText)]));
-      }
-    });
-  });
+/** Run Pandoc for an export in `cwd`; its warnings (stderr), or an ExportError that names the failure. */
+async function runExportPandoc(args: string[], cwd: string, format: ExportFormat): Promise<string> {
+  try {
+    return (await runPandoc(args, { cwd })).stderr;
+  } catch (err) {
+    if (!(err instanceof PandocError)) throw err;
+    if (err.kind === 'missing') throw new ExportError('missing-tool', 'Pandoc is not installed.');
+    if (format === 'pdf' && (err.code === 47 || /not found\. Please select a different --pdf-engine/i.test(err.stderr))) {
+      throw new ExportError('missing-tool', 'No PDF engine is installed (Pandoc needs pdflatex or another TeX engine).', [lastLines(err.stderr)]);
+    }
+    if (err.kind === 'timeout') throw new ExportError('tool-failed', 'Pandoc did not finish within 3 minutes.');
+    throw new ExportError('tool-failed', `Pandoc failed (exit ${String(err.code ?? '?')}).`, [lastLines(err.stderr)]);
+  }
 }
 
 /** Turn unknown narrative `@word`s into plain text so Pandoc does not cite them. */
@@ -528,7 +514,7 @@ async function pandocExport(
   const output = `${stem}.${ext}`;
   const args = [
     'manuscript.md',
-    '--from', 'markdown',
+    ...PANDOC_READER,
     '--to', format,
     '--output', output,
     // A leading `# Title` becomes the document title; sections become level 1.
@@ -543,7 +529,7 @@ async function pandocExport(
     args.push('--citeproc', '--csl', 'style.csl', '--bibliography', 'CITATIONS.bib');
   }
 
-  const warnings = await runPandoc(args, stage, format);
+  const warnings = await runExportPandoc(args, stage, format);
   const missing = [...warnings.matchAll(/Citeproc: citation (\S+) not found/g)].map((m) => m[1]!);
   if (missing.length > 0) {
     throw new ExportError('unresolved-citation', 'Pandoc found citations with no bibliography entry.', missing);
