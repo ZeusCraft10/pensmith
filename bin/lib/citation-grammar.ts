@@ -1719,10 +1719,11 @@ export function findQuotes(md: string, cites: readonly Citation[] = findCitation
 }
 
 // What may stand right before an opening emphasis delimiter, or before math,
-// for the grammar to be sure where the word after it starts. Not a quote
-// mark: a `'` before `*` or `$` may open a quotation in Pandoc that the
-// grammar does not open, and then the `'` after the word must still open one.
-const CLEAN_BEFORE = /[\s([{«‹—–/]/u;
+// for the grammar to be sure where the word after it starts. A single quote
+// mark there opens a quotation (`'*every* point ...'`) in the grammar as in
+// Pandoc; where Pandoc may still hold one open, quotesIn reads the ' after the
+// word as an opening mark all the same.
+const CLEAN_BEFORE = /[\s([{«‹—–/'‘]/u;
 
 // The lines that mark a table whose cells Pandoc splits before it reads
 // their text: a grid table's borders (`+---+---+`, `+===+`), a pipe table's
@@ -1783,23 +1784,33 @@ function oneInlineContext(md: string, from: number, to: number, skip: readonly R
   return depth === 0;
 }
 
+/** The emphasis delimiters of a draft, as emphasisOf reads them. */
+interface Emphasis {
+  /** Each run that surely closes emphasis: the offset just past it, mapped to where it starts. */
+  closers: Map<number, number>;
+  /** Where each run of `*` or `_` that may delimit emphasis starts, ascending. */
+  runs: number[];
+  /** The start of each run in a sure pair, mapped to the pair's span: its opener's start to its closer's end. */
+  pairOf: Map<number, Range>;
+}
+
 /**
- * The runs of `*` or `_` in `md` that surely close emphasis, each as the
- * offset just past it mapped to the offset where it starts: in a paragraph
- * whose delimiters so far pair off plainly, a run that closes the one before
- * it on the same line and in the same inline context, of the same character
- * and length, with no space inside either (`*Nature*`, `**Table 1**`, `*see
- * [@k] here*`). Pandoc splits runs of different lengths (`* ***x***`), does
- * not open `_` right after a word (`Ph.D._x_`), and an underscore inside a
- * word is no delimiter; it reads a `*` opened in a link's text, a note or a
- * bracket as literal after it, and across list items, a heading's end, a
- * definition or a table's cells. So a run in a table opens nothing, and once
- * a paragraph holds any run that does not pair off plainly, or a line ends
- * with emphasis open, no later run in it is taken to close.
+ * The emphasis delimiters of `md`. A run surely closes emphasis in a
+ * paragraph whose delimiters so far pair off plainly, when it closes the one
+ * before it on the same line and in the same inline context, of the same
+ * character and length, with no space inside either (`*Nature*`, `**Table
+ * 1**`, `*see [@k] here*`). Pandoc splits runs of different lengths (`*
+ * ***x***`), does not open `_` right after a word (`Ph.D._x_`), and an
+ * underscore inside a word is no delimiter; it reads a `*` opened in a
+ * link's text, a note or a bracket as literal after it, and across list
+ * items, a heading's end, a definition or a table's cells. So a run in a
+ * table opens nothing, and once a paragraph holds any run that does not pair
+ * off plainly, or a line ends with emphasis open, no later run in it is taken
+ * to close.
  */
-function emphasisClosers(md: string, skip: readonly Range[], tables: readonly Range[]): Map<number, number> {
-  const out = new Map<number, number>();
-  let open: { ch: string; n: number; after: number } | null = null;
+function emphasisOf(md: string, skip: readonly Range[], tables: readonly Range[]): Emphasis {
+  const out: Emphasis = { closers: new Map(), runs: [], pairOf: new Map() };
+  let open: { ch: string; n: number; start: number } | null = null;
   let unsure = false;
   for (let i = 0; i < md.length; i += 1) {
     const ch = md[i]!;
@@ -1813,7 +1824,7 @@ function emphasisClosers(md: string, skip: readonly Range[], tables: readonly Ra
     let n = runLength(md, i, ch);
     i += n - 1;
     if (escapedAt(md, start)) { start += 1; n -= 1; }
-    if (n === 0 || inSorted(skip, start) || unsure) continue;
+    if (n === 0 || inSorted(skip, start)) continue;
     const before = md[start - 1];
     const after = md[start + n];
     const spaceBefore = before === undefined || /\s/.test(before);
@@ -1823,11 +1834,16 @@ function emphasisClosers(md: string, skip: readonly Range[], tables: readonly Ra
       if (open?.ch === '_') unsure = true;
       continue;
     }
+    out.runs.push(start);
+    if (unsure) continue;
     if (open === null && !spaceAfter && (before === undefined || CLEAN_BEFORE.test(before))) {
       if (inSorted(tables, start)) unsure = true;
-      else open = { ch, n, after: start + n };
-    } else if (open !== null && open.ch === ch && open.n === n && !spaceBefore && oneInlineContext(md, open.after, start, skip)) {
-      out.set(start + n, start);
+      else open = { ch, n, start };
+    } else if (open !== null && open.ch === ch && open.n === n && !spaceBefore && oneInlineContext(md, open.start + n, start, skip)) {
+      out.closers.set(start + n, start);
+      const pair: Range = [open.start, start + n];
+      out.pairOf.set(open.start, pair);
+      out.pairOf.set(start, pair);
       open = null;
     } else unsure = true;
   }
@@ -1870,7 +1886,8 @@ function quotesIn(
   // opens a quotation. After strikeout, raw HTML or a bracket it opens one
   // too, as it does in Pandoc. A `"` is never an apostrophe, and Pandoc prints
   // it as a quote mark wherever it stands, so it opens after all of these.
-  const closers = emphasisClosers(md, skip, tables);
+  const emphasis = emphasisOf(md, skip, tables);
+  const closers = emphasis.closers;
   // Where a mark out of any citation found no closer, up to the end of its
   // paragraph: a later mark of its kind there, out of a citation, finds none
   // either, since every closer it could take the first could too.
@@ -1880,6 +1897,29 @@ function quotesIn(
     if (md[j - 1] === '.' && md[j - 2] !== '.') j -= 1;
     j = closers.get(j) ?? j;
     return isWordChar(md[j - 1]) || mathEnds.has(j);
+  };
+  // Up to where Pandoc may still hold a single quotation open that the
+  // grammar did not open, or closed where Pandoc may not: from a clipped
+  // word or a decade (which Pandoc opens when a closer follows), or from a
+  // quotation whose closer stands inside emphasis, a link's text or a
+  // bracket that opened after it, to the end of the paragraph. Inside such
+  // a quotation, Pandoc reads a ' after emphasis, an abbreviation or math as
+  // an apostrophe, and the words after it as quoted: there the grammar opens
+  // a quotation at that ', so that a made-up one is still checked.
+  let maybeOpenUntil = -1;
+  const holdOpen = (at: number): void => {
+    maybeOpenUntil = Math.max(maybeOpenUntil, breaks[upperBound(breaks, at)] ?? md.length);
+  };
+  // Whether a single quotation from `o` closes for sure at `c`: no bracket or
+  // `|` between leaves the inline context it opened in, and every emphasis
+  // delimiter between pairs off between them.
+  const surelyCloses = (o: number, c: number): boolean => {
+    if (!oneInlineContext(md, o + 1, c, skip)) return false;
+    for (let k = upperBound(emphasis.runs, o); k < emphasis.runs.length && emphasis.runs[k]! < c; k += 1) {
+      const pair = emphasis.pairOf.get(emphasis.runs[k]!);
+      if (!pair || pair[0] <= o || pair[1] > c) return false;
+    }
+    return true;
   };
 
   for (let i = 0; i < md.length; i += 1) {
@@ -1892,8 +1932,13 @@ function quotesIn(
     const markKey = tex ? '``' : open;
     const next = md[i + width];
     if (next === undefined || next === '\n' || (!mark.spaced && /\s/.test(next))) continue;
-    if ((open === '"' || open === "'" || tex) && !afterCite(i) && (open === "'" ? endsWord(i) : isWordChar(md[i - 1]))) continue;
-    if ((open === "'" || open === '‘') && CLIPPED_WORD.test(md.slice(i + 1, i + 8))) continue;
+    if ((open === '"' || open === "'" || tex) && !afterCite(i)
+      && (isWordChar(md[i - 1]) || (open === "'" && i >= maybeOpenUntil && endsWord(i)))) continue;
+    const single = open === "'" || open === '‘';
+    if (single && CLIPPED_WORD.test(md.slice(i + 1, i + 8))) {
+      holdOpen(i);
+      continue;
+    }
     const within = citeAt(i);
     // A block quote is checked whole, but its citations' own text is not in it.
     if (inBlock(i) && !within) continue;
@@ -1919,6 +1964,7 @@ function quotesIn(
       if (!within) unclosed.set(markKey, { from: i, to: j });
       continue;
     }
+    if (single && !surelyCloses(i, close)) holdOpen(i);
     const end = close + width;
     if (found?.has(`inline:${i}:${end}`)) { i = end - 1; continue; }
     const text = quoteText(md.slice(i + width, close));

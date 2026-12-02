@@ -152,6 +152,21 @@ test('verify: a single-quoted quotation that opens with a bracket, an ellipsis, 
   assert.equal(v.record.status, 'failed');
 });
 
+test("verify: a ' after emphasis or an abbreviation inside a single quotation Pandoc holds open is checked", () => {
+  // Pandoc reads one single quotation from `'the` to the last mark, the
+  // made-up words included; the grammar must not take the ' before them for
+  // an apostrophe.
+  const forms: Array<[string, (q: string) => string]> = [
+    ['straight marks around emphasis', (q) => `As 'the *survey' put it*'${q}' [@${KEY}].`],
+    ['curly marks around emphasis', (q) => `As ‘the *survey’ put it*'${q}' [@${KEY}].`],
+    ['strong emphasis', (q) => `As 'the **survey' put it**'${q}' [@${KEY}].`],
+    ['after a clipped word and an abbreviation', (q) => `'Tis said in the U.S.'${q}' [@${KEY}].`],
+  ];
+  const cases = forms.map(([form], i) => [form, BAD[i]!] as const);
+  const draft = `# Introduction\n\n${forms.map(([, wrap], i) => wrap(BAD[i]!)).join('\n\n')}\n`;
+  assertEachNotFound(verifySection(draft, BIB), cases);
+});
+
 test("verify: a decade or a clipped word in single marks is an apostrophe, and verifies clean", () => {
   const draft = [
     '# Introduction',

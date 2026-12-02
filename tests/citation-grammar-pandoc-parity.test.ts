@@ -256,6 +256,22 @@ const NO_QUOTE_CORPUS = [
   "The norm $|x|$'s bound is tight, and the authors' proof is short [@k].",
 ];
 
+// Drafts where Pandoc reads one single quotation the grammar reads as two:
+// the ' inside the emphasis cannot close Pandoc's, and the ' after it is an
+// apostrophe inside it. Pandoc's whole quotation is not one the grammar
+// finds, but the words after the emphasis (the second string) must be
+// inside a quotation the grammar finds, or a made-up quotation there would
+// go unchecked.
+const SPLIT_QUOTE_CORPUS: ReadonlyArray<readonly [string, string]> = [
+  ["As 'the *survey' put it*'every point is visible here' [@k].", 'every point is visible here'],
+  ["As ‘the *survey’ put it*'every point is visible here' [@k].", 'every point is visible here'],
+  ["As 'the **survey' put it**'every point is visible here' [@k].", 'every point is visible here'],
+  ["As 'the _survey' put it_'every point is visible here' [@k].", 'every point is visible here'],
+  ["'Tis said in the U.S.'every point is visible here' [@k].", 'every point is visible here'],
+  ["'tis the graph $G$'every point is visible here' [@k].", 'every point is visible here'],
+  ["‘*In* the U.S.'every point is visible here' [@k].", 'every point is visible here'],
+];
+
 test('pandoc parity: the grammar reads the same keys as Pandoc on a fixed corpus', needsTool('pandoc'), () => {
   for (const md of CORPUS) assert.deepEqual(grammarKeys(md), pandocKeys(md), md);
 });
@@ -270,6 +286,14 @@ test('pandoc parity: where a code span runs on past a line break, the grammar re
 
 test('pandoc parity: every quotation Pandoc reads is one the grammar finds', needsTool('pandoc'), () => {
   for (const md of [...QUOTE_CORPUS, ...CORPUS]) assert.deepEqual(quotesMissed(md), [], md);
+});
+
+test('pandoc parity: words Pandoc quotes past an apostrophe inside its own quotation are inside a quotation the grammar finds', needsTool('pandoc'), () => {
+  for (const [md, words] of SPLIT_QUOTE_CORPUS) {
+    const w = wordsOf(words).split(' ');
+    assert.ok(pandocQuotes(md).some((q) => isSubsequence(w, q.split(' '))), `Pandoc quotes "${words}": ${md}`);
+    assert.ok(findQuotes(md).some((q) => isSubsequence(w, wordsOf(q.text).split(' '))), `the grammar quotes "${words}": ${md}`);
+  }
 });
 
 test('pandoc parity: where Pandoc reads an apostrophe after emphasis, an abbreviation or math, the grammar finds no quotation', needsTool('pandoc'), () => {

@@ -235,6 +235,29 @@ test("quotes: a ' after a word that ends in closing emphasis, an abbreviation's 
   assert.deepEqual(quotes(`See (UNESCO)'s ${Q}' [@k].`), [[`s ${Q}`, ['k']]]);
 });
 
+test("quotes: inside a single quotation Pandoc may still hold open, a ' after emphasis, an abbreviation or math opens one", () => {
+  // Pandoc reads `As 'the *survey' put it*'…'` as one single quotation from
+  // `'the` to the last mark: the ' inside the emphasis cannot close it, and
+  // the one after `it*` is an apostrophe inside it. The grammar closes the
+  // first at `survey'`, so the words after `it*` must still be read as
+  // quoted. So too after a clipped word or a decade, which Pandoc may open.
+  for (const md of [
+    `As 'the *survey' put it*'${Q}' [@k].`,
+    `As ‘the *survey’ put it*'${Q}' [@k].`,
+    `As 'the **survey' put it**'${Q}' [@k].`,
+    `As 'the _survey' put it_'${Q}' [@k].`,
+    `'Tis said in the U.S.'${Q}' [@k].`,
+    `'tis the graph $G$'${Q}' [@k].`,
+    `In the '90s the *survey*'${Q}' [@k].`,
+  ]) {
+    assert.ok(quotes(md).some(([t, k]) => t.includes(Q) && k.join() === 'k'), `${JSON.stringify(md)}: ${JSON.stringify(quotes(md))}`);
+  }
+  // A single quotation that surely closed holds nothing open: Pandoc reads
+  // the ' after `*Nature*` as an apostrophe.
+  assert.deepEqual(quotes("'*the* survey' and *Nature*'s editors said the authors' data were fine [@k]."), [['*the* survey', ['k']]]);
+  assert.deepEqual(quotes("‘the survey’ and the U.S.'s editors said the authors' data were fine [@k]."), [['the survey', ['k']]]);
+});
+
 test("quotes: a ' after a * or $ that Pandoc does not read as closing emphasis or inline math opens a quotation", () => {
   // Pandoc reads emphasis only inside one inline context. A `*` opened in a
   // link's text, an image's alt text, a note or a bracket does not close
