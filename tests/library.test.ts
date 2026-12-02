@@ -73,6 +73,29 @@ test('items are CSL-JSON: structured names, identifiers, and the citekey as id',
   assert.equal(item.custom.provenance[0].source, 'crossref');
 });
 
+test('a candidate whose adapter gave an empty names list keeps the authors its display strings name', async () => {
+  const root = mkRoot();
+  await addToLibrary(root, [cand({ title: 'Paper One', doi: '10.1234/one', authors: ['Doe, Jane'], names: [], year: 2020, citekey: 'doe2020' })]);
+  const item = (await loadLibrary(root)).entries[0]!;
+  assert.deepEqual(item.author, [{ family: 'Doe', given: 'Jane' }]);
+  assert.equal(item.editor, undefined);
+  const bib = fs.readFileSync(path.join(root, '.paper', 'CITATIONS.bib'), 'utf8');
+  assert.match(bib, /author = \{Doe, Jane\}/, 'the bibliography names the author');
+});
+
+test('an edited volume is filed under its editors, never as their work', async () => {
+  const root = mkRoot();
+  await addToLibrary(root, [cand({
+    title: 'Edited Volume', isbn: '9780262033848', csl_type: 'book', authors: ['Roe'], editors: [{ family: 'Roe' }], year: 2019, citekey: 'roe2019',
+  })]);
+  const item = (await loadLibrary(root)).entries[0]!;
+  assert.equal(item.author, undefined, 'the display strings are the editors\'');
+  assert.deepEqual(item.editor, [{ family: 'Roe' }]);
+  const bib = fs.readFileSync(path.join(root, '.paper', 'CITATIONS.bib'), 'utf8');
+  assert.match(bib, /editor = \{\{Roe\}\}/);
+  assert.doesNotMatch(bib, /\bauthor = /, 'no editor is printed as an author');
+});
+
 test('a work added again, under any spelling of its DOI, keeps its key and is not added twice', async () => {
   const root = mkRoot();
   await addToLibrary(root, [cand({ title: 'Group Normalization', doi: '10.1007/s11263-019-01198-w' })]);

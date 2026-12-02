@@ -96,12 +96,13 @@ export function itemIdentities(item: LibraryItem): string[] {
 }
 
 /**
- * A candidate's authors as CSL names: the adapter's structured names, even
- * none (an edited volume, whose display strings are its editors'), or else
- * its display strings read back.
+ * A candidate's authors as CSL names: the adapter's structured names, or its
+ * display strings read back. An edited volume has none: its display strings
+ * are its editors'.
  */
 function candidateNames(c: SourceCandidate): CslName[] {
-  if (c.names) return c.names;
+  if (c.names && c.names.length > 0) return c.names;
+  if (c.editors && c.editors.length > 0) return [];
   const parse = c.source === 'pubmed' ? parsePubmedName : parseDisplayName;
   return presentNames(c.authors.map(parse));
 }
