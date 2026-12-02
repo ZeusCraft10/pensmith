@@ -9,7 +9,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cli } from './lib/export-fixture.js';
@@ -84,4 +84,18 @@ test('a macro defined again with the same value is kept once, and a new macro is
   assert.equal(bib.match(/@string\s*\{\s*jfm\b/gi)?.length, 1, bib);
   assert.equal(await journalOf(root, 'brown1974'), 'Journal of Fluid Mechanics');
   assert.equal(await journalOf(root, 'amihud2002'), 'Journal of Financial Economics');
+});
+
+test('a .bib that defines one macro twice with different values is refused, naming the file and not the library', () => {
+  const root = project();
+  writeFileSync(
+    join(root, 'c.bib'),
+    `@string{jfm = "Journal of Fluid Mechanics"}\n@string{JFM = "Journal of Financial Markets"}\n\n${BROWN}`,
+  );
+  const r = cli(root, ['add', 'c.bib', '--yolo']);
+  assert.equal(r.status, 2, r.out);
+  assert.match(r.out, /c\.bib defines @string jfm twice, with different values \("Journal of Fluid Mechanics" and "Journal of Financial Markets"\)/, r.out);
+  assert.doesNotMatch(r.out, /the library already defines/, r.out);
+  assert.match(r.out, /Nothing added/, r.out);
+  assert.equal(existsSync(join(root, '.paper', 'LIBRARY.json')), false, 'nothing is written');
 });

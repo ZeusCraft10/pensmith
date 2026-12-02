@@ -531,13 +531,16 @@ function usesMacro(entry: string, name: string): boolean {
  * two definitions wins for every entry: so a file that defines a macro the
  * library already has with another value, or one that entries already in the
  * library use without its being defined, would silently change those entries.
- * That is refused (MacroConflictError), naming the macro.
+ * That is refused (MacroConflictError), naming the macro. So is a file that
+ * defines one macro twice with different values: its own entries would read
+ * only the later one.
  */
 function newMacroBlocks(lib: Library, incoming: readonly BibBlock[], file: string): string[] {
-  const defined = new Map<string, Macro>();
+  // Each macro defined so far, and whether this file (not the library) defined it.
+  const defined = new Map<string, Macro & { inFile: boolean }>();
   for (const block of lib.bibtex_preamble) {
     const m = /^\s*@\s*string\b/i.test(block) ? macroOf(block) : null;
-    if (m) defined.set(m.name, m);
+    if (m) defined.set(m.name, { ...m, inFile: false });
   }
   const added: string[] = [];
   for (const b of incoming) {
@@ -550,6 +553,12 @@ function newMacroBlocks(lib: Library, incoming: readonly BibBlock[], file: strin
     if (!m) throw new MacroConflictError(`${file} has an @string block that cannot be read (${text.slice(0, 80)}), so what it would change is unknown`);
     const known = defined.get(m.name);
     if (known && known.value === m.value) continue;
+    if (known?.inFile) {
+      throw new MacroConflictError(
+        `${file} defines @string ${m.name} twice, with different values (${known.shown} and ${m.shown}), ` +
+          `so the entries that use it would read the later one. Keep one definition in ${file}, then add it again`,
+      );
+    }
     if (known) {
       throw new MacroConflictError(
         `${file} defines @string ${m.name} as ${m.shown}, but the library already defines ${m.name} as ${known.shown}, ` +
@@ -563,7 +572,7 @@ function newMacroBlocks(lib: Library, incoming: readonly BibBlock[], file: strin
           `so they would change. Rename the macro in ${file} (and in its entries that use it), then add it again`,
       );
     }
-    defined.set(m.name, m);
+    defined.set(m.name, { ...m, inFile: true });
     added.push(text);
   }
   return added;
