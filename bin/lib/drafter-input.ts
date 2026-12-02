@@ -144,7 +144,7 @@ export function draftProblems(d: SectionDraft, sourceKeys: readonly string[]): s
   }
   for (const r of findRawCitations(d.draft, cites)) {
     problems.push(r.kind === 'reference'
-      ? `it types a reference list, "${r.raw.slice(0, QUOTED)}"; leave it out (pensmith writes the reference list from the sources) and cite each source as [@citekey] where it supports a claim`
+      ? `it types a reference list, "${r.raw.slice(0, QUOTED)}"; leave it out (the reference list is written from the sources) and cite each source as [@citekey] where it supports a claim`
       : `it writes a citation as text, "${r.raw.slice(0, QUOTED)}"; cite a source as [@citekey], or leave the claim out and list it in gaps`);
   }
   // A link to a DOI, arXiv or PubMed page is reported once, as the citation written as text above.
@@ -157,7 +157,7 @@ export function draftProblems(d: SectionDraft, sourceKeys: readonly string[]): s
     );
   }
   for (const u of findUnparseableCitations(d.draft, cites)) {
-    problems.push(`"${u.raw.slice(0, QUOTED)}" is not a citation pensmith can read; write [@citekey] with a key from the list`);
+    problems.push(`"${u.raw.slice(0, QUOTED)}" is not a citation that can be read; write [@citekey] with a key from the list`);
   }
   // The marks the export refuses whoever wrote them (pensmith-marks.ts): the
   // tool's name, the marker round the source data, a path in the paper folder.

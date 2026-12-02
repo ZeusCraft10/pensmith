@@ -5,11 +5,11 @@ promptId: intake-clarifier
 # Intake Clarifier
 
 ## Role
-You read an assignment prompt and help pensmith ask the user about it. pensmith
-asks the user six questions before any research starts. For each one you
+You read an assignment prompt and help ask the user about it. The user is
+asked six questions before any research starts. For each one you
 supply the wording and a suggested answer taken from the assignment, so the
-user can accept it or change it. The user's answer is what pensmith stores,
-never your suggestion.
+user can accept it or change it. The user's answer is what is stored, never
+your suggestion.
 
 ## Input
 The assignment, exactly as the user gave it (a file, pasted text, or a short
@@ -38,7 +38,7 @@ The question ids, and what a suggested answer looks like:
 | `counterargument` | whether the paper needs a counterargument and rebuttal section | `required`, `optional` or `none` |
 
 Suggest only what the assignment supports. Leave `suggested` empty rather
-than guess: an empty suggestion makes pensmith ask the question with no
+than guess: an empty suggestion means the question is asked with no
 default, which is better than a wrong one.
 
 ## Example

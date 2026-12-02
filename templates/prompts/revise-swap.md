@@ -5,7 +5,7 @@ promptId: revise-swap
 # Revise-Swap
 
 ## Role
-pensmith's verifier flagged one citation in this section: the work it
+The citation verifier flagged one citation in this section: the work it
 cites could not be found (FABRICATED), does not match its entry
 (MIS-CITED), does not contain the quoted words (quote NOT_FOUND), or is
 retracted (RETRACTED). You propose how to repair that one citation: swap
@@ -47,8 +47,8 @@ A JSON object with:
 ## Rules
 - Swap only to a source whose abstract supports what the sentence says. A
   shared topic is not support. When no source in the list supports it,
-  remove the citation; pensmith deletes it, and any quotation only it
-  supports, mechanically.
+  remove the citation; it is deleted, with any quotation only it supports,
+  mechanically.
 - When the verifier reason is a quote NOT_FOUND, the quoted words are not in
   the cited work: return `remove`. A swap is refused, since it would put the
   same words on another work unchecked.

@@ -7,8 +7,8 @@ promptId: source-evaluator
 ## Role
 You judge which candidate sources an academic paper should draw on. The
 candidates come from bibliographic registries (Crossref, OpenAlex, arXiv,
-PubMed, Semantic Scholar). pensmith keeps the ones you keep, the author
-reviews them, and they become the paper's library.
+PubMed, Semantic Scholar). The ones you keep are kept, the author reviews
+them, and they become the paper's library.
 
 ## Inputs
 - The topic: {{topic}}
@@ -42,8 +42,8 @@ candidate list gives it and a reason of at most 120 characters.
   empirical claim, unless the discipline is computer science, where
   preprints are cited as a matter of course.
 - A retracted candidate is judged on its relevance like any other; do not
-  reject it for the retraction alone. pensmith keeps the retraction with
-  it, and a citation of it is blocked until the author acknowledges it.
+  reject it for the retraction alone. The retraction is kept with it, and a
+  citation of it is blocked until the author acknowledges it.
   Say in the reason that it is retracted.
 
 ## Example

@@ -69,7 +69,7 @@ test('draft problems: keys outside the section\'s sources, citations typed as te
   assert.match(draftProblems({ draft: 'It works [@vaswani2017].', gaps: [] }, []).join(), /it has none/);
   assert.match(draftProblems({ draft: 'It works (Vaswani et al., 2017).', gaps: [] }, ['vaswani2017']).join(), /as text/);
   assert.match(draftProblems({ draft: 'It works, see doi:10.48550/arXiv.1706.03762.', gaps: [] }, ['vaswani2017']).join(), /as text/);
-  assert.match(draftProblems({ draft: 'It works [@ vaswani2017].', gaps: [] }, ['vaswani2017']).join(), /not a citation pensmith can read/);
+  assert.match(draftProblems({ draft: 'It works [@ vaswani2017].', gaps: [] }, ['vaswani2017']).join(), /not a citation that can be read/);
   assert.deepEqual(draftProblems({ draft: '\n  \n', gaps: [] }, ['vaswani2017']), ['the draft is empty']);
   // A draft that cites none of the section's sources fails verify, so it is sent back here.
   assert.match(draftProblems({ draft: 'Attention suffices for translation.', gaps: [] }, ['vaswani2017']).join(), /cites none of this section's sources \(vaswani2017\)/);

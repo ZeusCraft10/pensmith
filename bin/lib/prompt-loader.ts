@@ -67,11 +67,11 @@ export const EXPECTED_PROMPT_HASHES: Record<string, string> = {
   // atomic commit (sentinel-replacement). The same commit updates the matching
   // pins in tests/repo-files.test.ts PENDING_HASH_PINS — drift between the two
   // surfaces is structurally impossible because both files re-pin together.
-  'intake-clarifier':    '35d478e8974d5774ad24f040d76e1a63010a2d1a58b854c8245dd8812e4c7957',  // structured questions (intake-record.ts ClarifierSchema)
+  'intake-clarifier':    '4e754d9f7aa557b5914867568a4b6e1be502d4165e4a616b972ec0066a7d75e7',  // structured questions (intake-record.ts ClarifierSchema)
   'topic-disambiguator': '165e533fa1119ffca44a4876212679207d65501d7b71d0b9ed9de123df84b96e',  // D-12 LOCKED (research split #1)
-  'source-evaluator':    '3041488c98481b335ede4e719f3bf298413b9357b970686bc987e0e14b4d0775',  // structured verdicts by candidate id (research-orchestrator.ts EvaluationSchema)
-  'outline-author':      'f537eab6263dafcbe22245f411afc50d4820495fe799afefab4b1de1c5147d94',  // structured outline (outline-store.ts ProposedOutlineSchema)
-  'section-planner':     'ebfdb9bb370baedca080e2254ba257a86dacf464f0b72331b032e3472ceed766',  // structured plan (plan-store.ts SectionPlanSchema)
+  'source-evaluator':    '4d7cf1446b8bfe28db0cb1b2369873909a172a8c53106a28e85021b1f5ee332c',  // structured verdicts by candidate id (research-orchestrator.ts EvaluationSchema)
+  'outline-author':      '471deef8e5481c914219688fdcf9a65bfe0395974ad79dc0a0df7edf5b9bec7b',  // structured outline (outline-store.ts ProposedOutlineSchema)
+  'section-planner':     '0211fe329464f43336d1210fadec5b64a49000247d0b4594fef533b3c91d21ba',  // structured plan (plan-store.ts SectionPlanSchema)
   'section-drafter':     'b981a4bf1ee104e5d8daea7de371db18ab8d6a14c00ff06418742ae9f1cca07b',  // structured draft (drafter-input.ts SectionDraftSchema)
   'pass1-fuzzy-judge':   'da4956f0bbc24197739f8bfa75dcf4c29c6dac905dd33ba7c5ea94c48902149e',  // D-12 LOCKED + D-13 DORMANT in Phase 3
   'pass3-quote-checker': '8eb5d17d27add7afebeab77f960656229411710baf8ef243a0f9952282e5bfd9',  // D-12 LOCKED + D-13 DORMANT in Phase 3
@@ -80,7 +80,7 @@ export const EXPECTED_PROMPT_HASHES: Record<string, string> = {
   // matching pin in tests/repo-files.test.ts PENDING_HASH_PINS carries the same
   // value (WN-3 lockstep — both surfaces agree). loadPrompt('revise-swap') now
   // succeeds WITHOUT PENSMITH_ALLOW_PENDING_PROMPT_HASHES.
-  'revise-swap':         'e7eafb2a74316bd88352bc55febae595762e6635c1457b1166d5781a4198e47e',  // Phase 4 D-05
+  'revise-swap':         '92d016074e60acf8a343d8b0172f2917637720d0d101da4cead6afe21e7f72cb',  // Phase 4 D-05
   // Phase 4 04-CONTEXT.md D-12 — hash-pinned smoother prompt (Plan 04-05). Lands
   // here as a __PENDING_HASH_smoother__ sentinel at Task 1a (WN-3); Plan 04-05
   // Task 4 re-pins it to the SAME real SHA-256 the tests/repo-files.test.ts pin

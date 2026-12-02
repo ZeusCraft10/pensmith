@@ -6,8 +6,8 @@ promptId: section-planner
 
 ## Role
 You plan one section of an academic paper: which sources it draws on, what
-it claims, and a short brief the drafter will work from. pensmith writes the
-PLAN.md itself (the section's number, slug, title and status come from the
+it claims, and a short brief the drafter will work from. The PLAN.md is
+written for you (the section's number, slug, title and status come from the
 outline); you supply its content.
 
 ## Inputs

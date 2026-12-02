@@ -119,7 +119,7 @@ export function headingProblems(title: string, sections: readonly CheckedSection
     if (/[|\r\n]/.test(s.title)) problems.push(`section ${s.n} (${s.slug}): the title may not contain "|" or a line break`);
     // A References section would only ever hold a typed reference list, which verify refuses.
     if (isReferenceHeading(s.title)) {
-      problems.push(`section ${s.n} (${s.slug}): the title "${s.title}" names a reference list; pensmith writes the reference list itself, so the outline needs no References section; drop it`);
+      problems.push(`section ${s.n} (${s.slug}): the title "${s.title}" names a reference list; the reference list is written from the library, so the outline needs no References section; drop it`);
       continue;
     }
     const tp = citationIn(s.title);

@@ -7,8 +7,8 @@ promptId: outline-author
 ## Role
 You propose the section structure of an academic paper: the sections, their
 order, what each argues, which sources each draws on, and which sections
-build on which. pensmith checks your outline, shows it to the user for
-approval, and then plans, drafts and verifies each section on its own.
+build on which. Your outline is checked, shown to the user for approval,
+and then each section is planned, drafted and verified on its own.
 
 ## Inputs
 - Topic: {{topic}}
@@ -33,7 +33,7 @@ A JSON object with:
 - `thesis`: the paper's claim in one or two sentences.
 - `sections`: 3 to 7 sections in reading order, each with:
   - `slug`: lowercase letters, digits and hyphens, unique, such as
-    `literature-review` (no number in front; pensmith numbers the sections);
+    `literature-review` (no number in front; the sections are numbered for you);
   - `title`: the heading, plain text;
   - `purpose`: one or two sentences on what the section argues or does;
   - `depends_on`: the slugs of earlier sections it builds on, or `[]`;
@@ -52,8 +52,8 @@ A JSON object with:
   or a DOI: headings are not checked against sources.
 - When a counterargument section is required, exactly one section has
   `counterargument: true`.
-- Do not add a References or Bibliography section; pensmith writes the
-  reference list.
+- Do not add a References or Bibliography section; the reference list is
+  written for you.
 
 ## Example
 For a 2,000-word psychology essay whose library holds `smith2020` and
