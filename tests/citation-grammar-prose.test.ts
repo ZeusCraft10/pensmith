@@ -333,6 +333,11 @@ test("raw citations: a DOI, an identifier or an author-year citation inside a cl
   assert.deepEqual(raws('Kant argues, vol. 2, p. 45, that the thing is so [@kant1781].'), []);
   assert.deepEqual(raws('The first volume is long. Vol. 2, p. 45 adds the proof [@k].'), []);
   assert.deepEqual(raws('In 1781 Kant argues, vol. 2, p. 45, that in 1787 he saw it otherwise [@kant1781].'), []);
+  // A word that opens a sentence as an adverb or a conjunction is no title.
+  for (const opener of ['However', 'Moreover', 'Thus', 'Here', 'Hence', 'Indeed', 'Specifically', 'Finally']) {
+    const md = `${opener}, vol. 2, p. 45 says otherwise [@kant1781].`;
+    assert.deepEqual(raws(md), [], md);
+  }
   // In an entry it is: after a quoted title, with a year in or right after
   // it, or on a list item's line.
   assert.deepEqual(raws('Smith, John. "Ghost Title." Phantom Letters, vol. 3, no. 2, 2020, pp. 1-10.'), [['reference', 'vol. 3, no. 2, 2020, pp. 1-10']]);
@@ -346,6 +351,7 @@ test("raw citations: a DOI, an identifier or an author-year citation inside a cl
     ['Ghost, G. Phantom Letters. Vol. 3, pp. 1-10.', 'Vol. 3, pp. 1-10'],
     ['See Ghost, G., *Journal of Phantom Studies*, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
     ['The bound is tight (vol. 3, pp. 1-10).', 'vol. 3, pp. 1-10'],
+    ['Ghost, G. Nature, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
   ] as const) {
     assert.deepEqual(raws(md), [['reference', raw]], md);
   }
@@ -419,6 +425,23 @@ test('math does not run across list items, definitions, line blocks or table cel
   assert.deepEqual(quotes(`- Tickets cost $5 [@k].\n- They wrote "${Q}" at 10$ each [@k].`), [[Q, ['k']]]);
   // Math on one line, or across lines of one paragraph, is still math.
   assert.deepEqual(raws('A bound $x = 10.0001/n$ and $y\n= 10.0002/m$ here [@k].'), []);
+  // In a paragraph, Pandoc reads math across a line that looks like a list
+  // item, a line of a line block, a definition, a rule or a fence: none of
+  // them can interrupt a paragraph. Only in a list item, a definition (whose
+  // term is one line) or a line block does such a line end the math.
+  for (const md of [
+    '$$\nx = 10.0001/n\n+ y\n$$',
+    '$$\nx = 10.0001/n\n- y\n$$',
+    'Text $$\n|x| = 10.1234/5678\n$$',
+    'A bound $x\n- y = 10.0001/n$ holds [@k].',
+    'A bound $x\n1. y = 10.0001/n$ holds [@k].',
+    '$f(a,\nb) = 10.0001/n$ holds [@k].',
+    'A bound $x\n```\ny = 10.0001/n$ holds [@k].',
+    'Some text\nTerm $x\n:   y = 10.0001/n$ holds [@k].',
+    'Para line\n| $x\n| y = 10.0001/n$ holds [@k].',
+  ]) {
+    assert.deepEqual(raws(md), [], JSON.stringify(md));
+  }
 });
 
 test('raw citations: numeric markers are typed citations, but not an interval, a reference link, a definition, math or an escape', () => {

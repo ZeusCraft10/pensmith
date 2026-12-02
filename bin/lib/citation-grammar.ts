@@ -436,20 +436,25 @@ function laxLinkTargetEnd(md: string, at: number): number {
 }
 
 // A line that may start a list item, a footnote, a definition, a line of a
-// line block or a table row, a rule or a setext underline, or a fence. Math
-// that reaches one may end in another item, definition, line or cell, where
-// Pandoc reads no math and prints the text, so the grammar reads it as prose.
+// line block or a table row, a rule or a setext underline, or a fence. In a
+// list item, a definition or a line block, math that reaches one may end in
+// another item, definition or line, where Pandoc reads no math and prints
+// the text, so the grammar reads it as prose. In a paragraph none of these
+// can interrupt it, and Pandoc reads the math across them.
 function mayEndMath(text: string): boolean {
-  return MAY_OPEN_ITEM.test(text) || /^[ \t]*\|/.test(text) || RULE_LINE.test(text) || FENCE_OPEN.test(text);
+  return MAY_OPEN_ITEM.test(text) || LINE_BLOCK_LINE.test(text) || RULE_LINE.test(text) || FENCE_OPEN.test(text);
 }
+const LINE_BLOCK_LINE = /^[ \t]*\|/;
+// The line after a definition's term, which is one line.
+const DEFINITION_LINE = /^ {0,3}[:~](?:[ \t]|$)/;
 
 /**
  * The end of TeX math that opens at `at` (a `$`), or -1: `$...$` with no
  * space inside either `$` and no digit after the closing one, or `$$...$$`,
- * neither across a blank line nor into a line that may hold another block
- * (mayEndMath).
+ * neither across a blank line nor into a line `endsAt` says may hold
+ * another block (given the offset of the line break before it and its text).
  */
-function mathEnd(md: string, at: number): number {
+function mathEnd(md: string, at: number, endsAt: (lineBreak: number, text: string) => boolean): number {
   const display = md[at + 1] === '$';
   let q = at + (display ? 2 : 1);
   if (!display && (q >= md.length || /\s/.test(md[q]!))) return -1;
@@ -459,7 +464,7 @@ function mathEnd(md: string, at: number): number {
     if (ch === '\n') {
       if (blankLineAt(md, q)) return -1;
       const next = md.indexOf('\n', q + 1);
-      if (mayEndMath(md.slice(q + 1, next === -1 ? md.length : next).replace(/\r$/, ''))) return -1;
+      if (endsAt(q, md.slice(q + 1, next === -1 ? md.length : next).replace(/\r$/, ''))) return -1;
     }
     if (ch !== '$') continue;
     if (display) return md[q + 1] === '$' ? q + 2 : -1;
@@ -535,6 +540,13 @@ function scanBlock(md: string, ls: readonly MdLine[], first: number, ctx: BlockC
     if (BLANK_TEXT.test(ls[nx]!.text)) return false;
     return !(r.listStops && ctx.inList && OPENS_ITEM.test(ls[nx]!.text));
   };
+  // Where math that opens in this block ends at a line break: in a list
+  // item, a definition or a line block, at a line that may open another; in
+  // a definition's term (its first line), at the definition after it.
+  const firstText = ls[first]!.text;
+  const inItems = ctx.inList || MAY_OPEN_ITEM.test(firstText) || LINE_BLOCK_LINE.test(firstText);
+  const mathStops = (lineBreak: number, text: string): boolean =>
+    (inItems && mayEndMath(text)) || (lineBreak === ls[first]!.end && DEFINITION_LINE.test(text));
   let li = first;
   let p = ls[first]!.start;
   let keyEnd = -1; // where the last citation key read ended
@@ -617,7 +629,7 @@ function scanBlock(md: string, ls: readonly MdLine[], first: number, ctx: BlockC
       };
       if (c === '<' && (construct(AUTOLINK_AT) || construct(HTML_COMMENT_AT) || construct(HTML_TAG_AT))) continue;
       if (c === '$') {
-        const end = mathEnd(md, p);
+        const end = mathEnd(md, p, mathStops);
         if (end > 0 && end <= blockEnd) {
           out.math.push([p, end]);
           advanceTo(end);
@@ -1373,13 +1385,24 @@ const TITLE_SMALL_WORDS: ReadonlySet<string> = new Set([
   'de', 'des', 'du', 'la', 'le', 'les', 'der', 'die', 'das', 'und', 'für', 'von', 'van', 'y', 'e', 'di', 'del',
 ]);
 
+// Words that open a sentence as adverbs or conjunctions (`However, vol. 2,
+// p. 45 says ...`), not as a title; an adverb in -ly is one too.
+const SENTENCE_OPENERS: ReadonlySet<string> = new Set([
+  'however', 'moreover', 'furthermore', 'further', 'thus', 'hence', 'therefore', 'here', 'there', 'then', 'now',
+  'also', 'indeed', 'again', 'still', 'yet', 'instead', 'meanwhile', 'nevertheless', 'nonetheless', 'otherwise',
+  'likewise', 'besides', 'rather', 'elsewhere', 'earlier', 'later', 'next', 'first', 'second', 'third', 'last',
+  'overall', 'conversely', 'alternatively', 'accordingly', 'consequently', 'but', 'and', 'or', 'so',
+]);
+
 /**
  * Whether `segment` reads as a title or a name, not as a clause: each word
  * capitalised or a word a title holds in lower case, one at least
- * capitalised (`Phantom Letters`, `Journal of Things`, but not `Kant argues`).
+ * capitalised (`Phantom Letters`, `Journal of Things`, but not `Kant argues`,
+ * nor a lone `However` or `Specifically`).
  */
 function titleLike(segment: string): boolean {
   const words = segment.replace(/[*_"“”‘’]/g, ' ').split(/\s+/).filter(Boolean);
+  if (words.length === 1 && (SENTENCE_OPENERS.has(words[0]!.toLowerCase()) || /ly$/i.test(words[0]!))) return false;
   return words.some((w) => /^\p{Lu}/u.test(w)) && words.every((w) => /^\p{Lu}/u.test(w) || TITLE_SMALL_WORDS.has(w));
 }
 
@@ -1438,7 +1461,7 @@ function keySpans(c: Citation): Range[] {
 
 // TeX commands whose argument Pandoc prints as words, or as letters set
 // upright, not as a formula.
-const TEXT_COMMAND = /\\(?:text|textrm|textit|textbf|textsf|texttt|textnormal|mathrm|mbox|operatorname\*?|mathtt|mathsf)\s*\{/g;
+const TEXT_COMMAND = /\\(?:text|textrm|textit|textbf|textsf|texttt|mathrm|mbox|operatorname\*?|mathtt|mathsf)\s*\{/g;
 // Commands texmath cannot convert: Pandoc then prints the whole span of math
 // as the TeX it was typed as, every word in it included.
 const UNCONVERTED_COMMAND = /\\(?:textnormal|textup|textsc|textsl|textmd|emph|[hvf]box|framebox|makebox|parbox|url|href|cite[A-Za-z]*|footnote|ref|eqref|textcolor|color|verb|mathnormal|Bbb|unicode)(?![A-Za-z])/;
