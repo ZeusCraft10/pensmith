@@ -73,6 +73,11 @@ export interface Pass1Options {
   acknowledgements?: readonly Acknowledgement[];
   /** The section's number, for the `pensmith ack` command a RETRACTED reason gives. */
   section?: number;
+  /**
+   * Keys Pandoc cites in the draft that the grammar did not find
+   * (pandoc-reading.ts): each is checked like any other cited key.
+   */
+  extraKeys?: readonly string[];
 }
 
 export interface Pass1Result {
@@ -407,13 +412,16 @@ export async function runPass1(
   const bracketed = new Set(citedKeys(cites.filter((c) => !c.narrative)));
 
   const results: Pass1Result[] = [];
-  for (const ck of citedKeys(cites)) {
+  const keys = citedKeys(cites);
+  const pandocOnly = (opts.extraKeys ?? []).filter((k) => !keys.includes(k));
+  for (const ck of [...keys, ...pandocOnly]) {
     const r = await verdictForCitekey(ck, bib.entries.get(ck), bib.fields.get(ck), opts);
     // `@word` in running text is a citation to Pandoc; when it was meant as
     // text (a handle), the fix is an escape, not a new source.
     if (r.verdict === 'FABRICATED' && !bib.entries.has(ck) && !bracketed.has(ck)) {
       r.reason += ` — if @${ck} is not a citation, write it as \\@${ck}`;
     }
+    if (pandocOnly.includes(ck)) r.reason += ' (Pandoc reads this citation where the verifier did not, so it was checked from Pandoc\'s reading)';
     results.push(r);
   }
   // The row key for text that is not a citation is the text itself, on one

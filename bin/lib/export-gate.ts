@@ -9,8 +9,10 @@
 //      match .paper/COMPILE-MANIFEST.json, the outline must hold the sections
 //      compile used, and each section's recorded verdicts must pass the same
 //      gate compile applies. Placeholder text never passes.
-//   2. recheckExportText — Pass 1, and Pass 3 unless the caller just ran it,
-//      on the text being exported, against CITATIONS.bib as it is now. A work
+//   2. recheckExportText — Pandoc's reading compared with the grammar's
+//      (verify/pandoc-reading.ts), Pass 1, and Pass 3 unless the caller just
+//      ran it, on the text being exported, against CITATIONS.bib as it is
+//      now. A quotation Pandoc prints that the grammar did not read, a work
 //      retracted since verify, an acknowledgement withdrawn, or a registry
 //      that cannot be reached (offline: UNRESOLVED) blocks the export; a
 //      warning no section's record gave (a new expression of concern, a
@@ -28,6 +30,7 @@ import { isOfflineMode } from './network-mode.js';
 import { parseBibForPass1, pass1CitedKeys, readBibText, type Bib } from './verify/pass1.js';
 import { readAcknowledgements, type Acknowledgement } from './verify/acknowledgements.js';
 import { checkCitationsAndQuotes } from './verify/check-text.js';
+import type { CrossCheck } from './verify/pandoc-reading.js';
 import { blockingReasons, citationWarnings, uncheckedQuoteWarning } from './verify/verdict-rows.js';
 import {
   bibEntryHashes,
@@ -214,14 +217,16 @@ function reportedBySections(paperRoot: string, sections: readonly SectionRef[]):
  * blocking verdict is a reason to refuse the export. What passes but must not
  * look clean, and that no section's record reported (a work under an
  * expression of concern since verify, a quotation whose source text can no
- * longer be read), is a warning. An unexpected failure of the check throws:
- * nothing is exported, and it is not a verdict.
+ * longer be read), is a warning. `pandoc` says whether Pandoc's reading of
+ * the text was compared with the grammar's (`missing`: Pandoc is not
+ * installed). An unexpected failure of the check throws: nothing is
+ * exported, and it is not a verdict.
  */
 export async function recheckExportText(
   paperRoot: string,
   text: string,
   opts: { pass3?: boolean; label?: string; bibText?: string } = {},
-): Promise<ExportBlock> {
+): Promise<ExportBlock & { pandoc?: CrossCheck['status'] }> {
   const label = opts.label ?? 'the exported text';
   const bib = await readBib(paperRoot, opts.bibText);
   if ('error' in bib) return { blocked: true, reasons: [bib.error], warnings: [] };
@@ -239,5 +244,5 @@ export async function recheckExportText(
   if (unchecked.length > 0) {
     warnings.push(`${uncheckedQuoteWarning(label, unchecked.length)}: ${unchecked.map((r) => `[@${r.citekey}] "${r.quoteSnippet}"`).join('; ')}`);
   }
-  return { blocked: reasons.length > 0, reasons, warnings };
+  return { blocked: reasons.length > 0, reasons, warnings, pandoc: checked.pandoc };
 }

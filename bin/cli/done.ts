@@ -59,6 +59,7 @@ import { EXIT_ERROR, EXIT_REFUSED } from '../lib/exit-codes.js';
 import { readOutline } from '../lib/outline-read.js';
 import { isPlaceholderText } from '../lib/placeholder.js';
 import { recheckExportText, runExportBlockingGate } from '../lib/export-gate.js';
+import { NO_PANDOC_WARNING } from '../lib/verify/pandoc-reading.js';
 import { readVerificationRecord, sha256 } from '../lib/verify/verification-record.js';
 import { writeExportRecord } from '../lib/export-record.js';
 
@@ -738,6 +739,9 @@ export const doneCommand = defineCommand({
       return refuseExport('export refused (a citation or quotation in the text being exported does not pass when checked again)', recheck.reasons);
     }
     for (const w of recheck.warnings) process.stderr.write(`pensmith done: WARN — ${w}.\n`);
+    // Without Pandoc, what the export prints was not compared with what the
+    // verifier read; that must not look like the full check.
+    if (recheck.pandoc === 'missing') process.stderr.write(`pensmith done: WARN — ${NO_PANDOC_WARNING}.\n`);
 
     // The format, settled before any audit work: a format that cannot be made
     // here is refused now, not after the user has confirmed the export.

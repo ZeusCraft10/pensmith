@@ -26,7 +26,8 @@
 import { defineCommand } from 'citty';
 import { readFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
-import { runFreshnessForDraft, renderFreshnessTable, parseBibForPass1, pass1CitedKeys } from '../lib/verify/pass1.js';
+import { runFreshnessForDraft, renderFreshnessTable, parseBibForPass1 } from '../lib/verify/pass1.js';
+import { NO_PANDOC_WARNING } from '../lib/verify/pandoc-reading.js';
 import { runPass2, renderPass2Section } from '../lib/verify/pass2.js';
 import { runPass4, renderPass4Section } from '../lib/verify/pass4.js';
 import { checkCitationsAndQuotes } from '../lib/verify/check-text.js';
@@ -163,10 +164,12 @@ export const verifyCommand = defineCommand({
     if (acks.unreadable) {
       process.stderr.write(`pensmith verify: WARN — ${ackPath} could not be read, so no acknowledgement in it applies.\n`);
     }
-    const { pass1, pass3 } = await checkCitationsAndQuotes(draftMd, {
+    const { pass1, pass3, citedKeys: cited, pandoc } = await checkCitationsAndQuotes(draftMd, {
       bib, acknowledgements: acks.acknowledgements, section: n,
     });
-    const cited = pass1CitedKeys(draftMd);
+    // The full check compares the grammar's reading with Pandoc's; without
+    // Pandoc it did not run, which must not look like a full check.
+    if (pandoc === 'missing') process.stderr.write(`pensmith verify: WARN — ${NO_PANDOC_WARNING}.\n`);
 
     // The status, from the verdicts (decideStatus): a blocking verdict, or a
     // draft citing none of its assigned sources, fails the section.

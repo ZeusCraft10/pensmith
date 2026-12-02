@@ -166,12 +166,17 @@ export function needsTool(cmd: string): { skip: string | false } {
 
 /**
  * A PATH holding only a fake `pandoc` (a POSIX shell script) and node. The
- * script answers `--version` and otherwise runs `body`.
+ * script answers `--version` and otherwise runs `body`. Unless `readsJson` is
+ * false, it also answers the verifier's read of a text into JSON (the Pandoc
+ * cross-check) with an empty document, so `body` fakes only the export.
  */
-export function fakePandocPath(body: string): string {
+export function fakePandocPath(body: string, { readsJson = true } = {}): string {
   const dir = mkdtempSync(join(tmpdir(), 'pensmith-fake-pandoc-'));
   const script = join(dir, 'pandoc');
-  writeFileSync(script, `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "pandoc 3.1.3"; exit 0; fi\n${body}\n`);
+  const json = readsJson
+    ? `case " $* " in *" --to json "*) echo '{"pandoc-api-version":[1,23,1],"meta":{},"blocks":[]}'; exit 0;; esac\n`
+    : '';
+  writeFileSync(script, `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "pandoc 3.1.3"; exit 0; fi\n${json}${body}\n`);
   chmodSync(script, 0o755);
   return [dir, dirname(process.execPath), '/bin', '/usr/bin'].join(delimiter);
 }

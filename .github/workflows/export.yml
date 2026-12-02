@@ -4,8 +4,9 @@ name: Export
 # Pandoc and TeX add to a file. The main CI matrix has neither tool, so the
 # tests that drive them skip there. This lane installs both and makes those
 # tests mandatory: a missing tool fails instead of skipping. It also checks
-# that the citation grammar reads the same keys Pandoc renders and that the
-# export leaves code and link addresses as written, and runs the
+# that the citation grammar reads the same keys Pandoc renders, that verify
+# and done block a quotation Pandoc prints that the grammar did not read,
+# and that the export leaves code and link addresses as written, and runs the
 # journey test (assignment to export through bare `pensmith`) to a .docx; the
 # main matrix runs the same journey to Markdown.
 
@@ -53,4 +54,5 @@ jobs:
           tests/exporter.test.ts
           tests/citation-grammar-pandoc-parity.test.ts
           tests/export-code-and-links.test.ts
+          tests/verify-pandoc-crosscheck.test.ts
           tests/journey.test.ts
