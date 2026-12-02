@@ -19,6 +19,8 @@ import { join } from 'node:path';
 import { cli } from './lib/export-fixture.js';
 import { useMockRegistries } from './lib/mock-registries.js';
 import { fetchFollowingRedirects, RedirectNotFollowedError, SsrfBlockedError } from '../bin/lib/http.js';
+import { pageWork } from '../bin/lib/page-metadata.js';
+import { hydrateFromPage } from '../bin/lib/source-hydrate.js';
 
 function project(): string {
   const root = mkdtempSync(join(tmpdir(), 'pensmith-add-url-'));
@@ -102,4 +104,56 @@ test('a redirect to a private address is refused before it is asked, and one to 
     assert.match(err.message, /HTTP 302 with no location/);
     return true;
   });
+});
+
+// The page's own DOI is read as its metadata writes it. A doi.org link is not
+// cut at a space, '?' or '#': a SICI DOI ends in the check character '#'
+// (…;2-#), so a cut names a shorter, different DOI, and a space inside the
+// value leaves no DOI the page surely names. Pensmith does not guess the DOI
+// out of such a value: it names none, or the page is refused for naming two,
+// and the user adds the work by its DOI.
+const SICI = '10.1002/(SICI)1097-4636(199709)36:4<525::AID-JBM11>3.0.CO;2-#';
+const SICI_HTML = SICI.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const headWith = (meta: string, jsonLd?: unknown): string =>
+  `<html><head>${meta}${jsonLd === undefined ? '' : `<script type="application/ld+json">${JSON.stringify(jsonLd)}</script>`}</head><body></body></html>`;
+
+test('a doi.org link in the page\'s metadata keeps a SICI DOI\'s closing "#"', () => {
+  const want = [SICI.toLowerCase()];
+  assert.deepEqual(pageWork(headWith(`<meta name="citation_doi" content="https://doi.org/${SICI_HTML}">`)).dois, want);
+  assert.deepEqual(pageWork(headWith('', { '@type': 'ScholarlyArticle', url: `https://doi.org/${SICI}` })).dois, want);
+  assert.deepEqual(pageWork(headWith('', { '@type': 'ScholarlyArticle', sameAs: [`https://dx.doi.org/${SICI}`] })).dois, want);
+});
+
+test('a doi.org link in the page\'s metadata is read as written: a fragment is kept and a percent-escape is not decoded', () => {
+  const dois = (meta: string, jsonLd?: unknown): string[] => pageWork(headWith(meta, jsonLd)).dois;
+  assert.deepEqual(dois('<meta name="citation_doi" content="https://doi.org/10.1038/nature14539#abstract">'), ['10.1038/nature14539#abstract']);
+  assert.deepEqual(dois('<meta name="dc.identifier" content="https://doi.org/10.1002/%28SICI%291097-4571">'), ['10.1002/%28sici%291097-4571']);
+  assert.deepEqual(dois('<meta name="citation_doi" content="https://doi.org/10.1000%2Fxyz">'), []);
+  assert.deepEqual(dois('<meta name="citation_doi" content="https://doi.org/10.1000/xyz (PDF)">'), []);
+  assert.deepEqual(
+    dois('', { '@type': 'ScholarlyArticle', url: 'https://doi.org/10.1000/abc#x', identifier: '10.1000/abc' }),
+    ['10.1000/abc', '10.1000/abc#x'],
+  );
+});
+
+test('a doi.org link in the page\'s metadata with a space in it names no DOI, and add <url> refuses the page without asking a registry', async () => {
+  for (const html of [
+    headWith('<meta name="citation_doi" content="https://doi.org/10.1000/a b">'),
+    headWith('', { '@type': 'ScholarlyArticle', sameAs: 'https://doi.org/10.1000/a b' }),
+  ]) {
+    assert.deepEqual(pageWork(html).dois, [], html);
+    const h = await hydrateFromPage(html);
+    assert.equal(h.kind, 'none');
+    assert.match(h.kind === 'none' ? h.reason : '', /the page names no DOI of its own/);
+  }
+});
+
+test('a page whose metadata names its DOI twice, once as a doi.org link with a query, is refused for naming more than one', async () => {
+  const html = headWith(
+    '<meta name="citation_doi" content="https://doi.org/10.1038/nature14539?via=meta">',
+    { '@type': 'ScholarlyArticle', identifier: '10.1038/nature14539' },
+  );
+  assert.deepEqual(pageWork(html).dois, ['10.1038/nature14539?via=meta', '10.1038/nature14539']);
+  const h = await hydrateFromPage(html);
+  assert.match(h.kind === 'none' ? h.reason : '', /names more than one DOI \(10\.1038\/nature14539\?via=meta, 10\.1038\/nature14539\)/);
 });

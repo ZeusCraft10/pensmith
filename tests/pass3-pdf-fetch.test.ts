@@ -16,6 +16,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runPass3, type Pass3Result } from '../bin/lib/verify/pass3.js';
 import { _resetWarnedForTest } from '../bin/lib/http.js';
+import { isBlockingVerdict } from '../bin/lib/verify/verdict-rows.js';
 import { pensmithHttpCacheDir } from '../bin/lib/paths.js';
 import { JSON_HEADERS, listOaPdfs, showPass3, useMockRegistries, withPublicDns } from './lib/mock-registries.js';
 import { textPdf } from './lib/pdf-fixture.js';
@@ -158,6 +159,44 @@ test('pass 3: a redirect to a private address is refused', async () => {
   assert.equal(hits['http://127.0.0.1:9/paper.pdf'], 0, 'the private address was never asked');
   assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE', 'PDF_UNAVAILABLE'], showPass3(results));
 });
+
+// Any 3xx that names a location is a redirect to the PDF, a 304 included:
+// Pass 3 asks for no cached copy, so a 304 is the host's own way of sending
+// it on. Stopping there would leave the misquotation unchecked, a
+// non-blocking PDF_UNAVAILABLE in place of a blocking NOT_FOUND.
+test('pass 3: a 304 that names a location is followed to the PDF, so the misquotation is NOT_FOUND', async () => {
+  const { results, hits } = await pass3With({
+    pdfUrl: `${OA}/download`,
+    routes: {
+      [`${OA}/download`]: () => ({ statusCode: 304, data: '', headers: { location: `${OA}/files/paper.pdf` } }),
+      [`${OA}/files/paper.pdf`]: pdf,
+    },
+  });
+  assert.deepEqual(results.map((r) => r.verdict), ['OK', 'NOT_FOUND'], showPass3(results));
+  assert.ok(isBlockingVerdict(results[1]!.verdict), 'the misquotation blocks compile and export');
+  assert.ok(hits[`${OA}/files/paper.pdf`]! >= 1, 'the PDF the 304 names was read');
+});
+
+// A redirect Pass 3 cannot follow reads PDF_UNAVAILABLE, and the reason the
+// verification record keeps says why in Pass 3's own words.
+for (const [what, status, location, reason] of [
+  ['answers 302 with no location', 302, undefined, 'HTTP 302 without a location'],
+  ['answers 304 with no location', 304, undefined, 'HTTP 304 without a location'],
+  ['redirects to a location that cannot be read', 302, 'http://[', 'a redirect to an unreadable location'],
+  ['redirects away from http(s)', 302, 'ftp://93.184.215.14/paper.pdf', 'a redirect away from http(s)'],
+  ['redirects to itself', 302, `${OA}/download`, 'too many redirects'],
+] as const) {
+  test(`pass 3: an open-access link that ${what} reads PDF_UNAVAILABLE, with the reason "${reason}"`, async () => {
+    const { results } = await pass3With({
+      pdfUrl: `${OA}/download`,
+      email: null,
+      routes: { [`${OA}/download`]: () => ({ statusCode: status, data: '', headers: location === undefined ? {} : { location } }) },
+    });
+    assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE', 'PDF_UNAVAILABLE'], showPass3(results));
+    assert.equal(results[0]!.reason,
+      `PDF fetch/parse failed: ${OA}/download: ${reason}; set PENSMITH_CONTACT_EMAIL so Unpaywall can be asked too`);
+  });
+}
 
 // OpenAlex may list only links that fail (a login page, a 404). Unpaywall
 // often knows another copy, so with a contact email it is asked then too.

@@ -10,7 +10,7 @@
 // the page's work.
 
 import { decodeEntities } from './csl-html.js';
-import { doiFromLink, normalizeDoi } from './doi.js';
+import { normalizeDoi } from './doi.js';
 
 /** What a page's own metadata says it is: its DOIs (normalized, each once) and its titles. */
 export interface PageWork {
@@ -28,10 +28,16 @@ const WORK_TYPES = new Set([
   'creativework', 'publicationissue', 'publicationvolume', 'softwaresourcecode',
 ]);
 
-/** The DOI a metadata value names ("10.x/y", "doi:10.x/y", a doi.org link, "info:doi/10.x/y"), or null. */
+/**
+ * The DOI a metadata value names ("10.x/y", "doi:10.x/y", a doi.org link,
+ * "info:doi/10.x/y"), read as written, or null. A doi.org link is not cut at
+ * '?' or '#' nor percent-decoded (doi.ts doiFromLink does both): a SICI DOI
+ * ends in the check character '#', so a cut would name a shorter, different
+ * DOI. A value that is not a clean DOI names none, or one no registry holds,
+ * and the page is refused rather than guessed at.
+ */
 function doiOf(value: string): string | null {
-  const v = value.trim();
-  return normalizeDoi(doiFromLink(v) || v.replace(/^(?:info:doi\/|urn:doi:)/i, ''));
+  return normalizeDoi(value.trim().replace(/^(?:info:doi\/|urn:doi:)/i, ''));
 }
 
 /** Each <meta> tag's name (or property) and content, decoded, in order. */
@@ -62,7 +68,7 @@ function entityDois(e: Record<string, unknown>): string[] {
       values.push(...texts((id as Record<string, unknown>)['value']));
     }
   }
-  const links = [...texts(e['@id']), ...texts(e['sameAs']), ...texts(e['url'])].map(doiFromLink).filter((d) => d !== '');
+  const links = [...texts(e['@id']), ...texts(e['sameAs']), ...texts(e['url'])].filter((u) => /^https?:\/\/(?:dx\.)?doi\.org\//i.test(u));
   return [...values, ...links].map(doiOf).filter((d): d is string => d !== null);
 }
 
