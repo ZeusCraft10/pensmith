@@ -44,6 +44,23 @@ export const MATH_RUNS_ON = [
   `:   a $x\n    : y${RUNS_ON}`,
   `# Head\n\n:   def $x\n    : y${RUNS_ON}`,
   `Term\n\n\n:   def $x\n    : y${RUNS_ON}`,
+  // Nor where the block above is no definition list: a paragraph of two
+  // lines or more, with a `:` line or not, a fenced code block, a list, a
+  // block quote, a rule or a raw HTML block. A block at the margin is out of
+  // any list above it, after any number of blank lines.
+  `line1\nline2\n: x\n\n:   def $x\nmore\n: y${RUNS_ON}`,
+  `line1\nline2\n~ x\n\n~   def $x\nmore\n~ y${RUNS_ON}`,
+  `para\nTerm\n: d1\n\n:   def $x\nmore\n: y${RUNS_ON}`,
+  `\`\`\`\n: x\n\`\`\`\n\n:   def $x\nmore\n: y${RUNS_ON}`,
+  `~~~\n: x\n~~~\n\n:   def $x\nmore\n: y${RUNS_ON}`,
+  `- a\n  : x\n\n:   def $x\nmore\n: y${RUNS_ON}`,
+  `- a\n\n:   def $x\nmore\n: y${RUNS_ON}`,
+  `+ c\n    indented\n\n\n:   def $x\nmore\n: y${RUNS_ON}`,
+  `> quote\n\n:   def $x\nmore\n: y${RUNS_ON}`,
+  `***\n\n:   def $x\nmore\n: y${RUNS_ON}`,
+  `----\n\n:   def $x\nmore\n: y${RUNS_ON}`,
+  `<div>\n\n:   def $x\nmore\n: y${RUNS_ON}`,
+  `<!-- note -->\n\n:   def $x\nmore\n: y${RUNS_ON}`,
   // A backslash takes the line break with it.
   `- a $x\\\n  + y${RUNS_ON}`,
 ];
@@ -81,6 +98,19 @@ export const MATH_ENDS = [
   `Term\n:   first $x\nTerm2\n:   c${ENDED}`,
   `Term\n\n:   def1\n\n    more\n\n:   def2 $x\n    : c${ENDED}`,
   `Term\n :   - a $x\n      a) c${ENDED}`,
+  // A block that opens with `:` one blank line under a definition list, or
+  // under a line Pandoc reads as a term, continues the list.
+  `Term\n: d1\n\n:   def $x\nmore\n: c${ENDED}`,
+  `Term\n: d1\nTerm2\n: d2\n\n:   def $x\nmore\n: c${ENDED}`,
+  `:   a\n: b\n\n:   def $x\nmore\n: c${ENDED}`,
+  `<span>Term</span>\n\n:   def $x\nmore\n: c${ENDED}`,
+  `<div>Term</div>\n\n:   def $x\nmore\n: c${ENDED}`,
+  `\`\`\`\n\n:   def $x\nmore\n: c${ENDED}`,
+  `\`\`\`\n: x\n\n:   def $x\nmore\n: c${ENDED}`,
+  `===\n\n:   def $x\nmore\n: c${ENDED}`,
+  `- a\n\n  Term\n\n  :   def $x\n  more\n  : c${ENDED}`,
+  // A note at the margin after a list is out of the list.
+  `- a\n\n[^1]: a $x\n[^2] c${ENDED}\n\nText[^1]`,
   // But not into the next item.
   `- a $x\\\n- c${ENDED}`,
 ];

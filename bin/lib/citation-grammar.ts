@@ -518,13 +518,42 @@ function definitionLine(text: string): boolean {
   return indent <= 2 && DEFINITION_MARKER.test(t);
 }
 
+// A line Pandoc reads as a raw HTML block of its own: a block-level tag
+// (opening or closing) with nothing after it, a processing instruction, or
+// a whole comment. With text after the tag, the line may still be a term.
+const HTML_BLOCK_LINE = new RegExp(
+  String.raw`^(?:<\/?(?:address|applet|area|article|aside|audio|blockquote|body|button|canvas|caption|center|col|colgroup|dd|del|details|dir|div|dl|dt|embed|fieldset|figcaption|figure|footer|form|frameset|h[1-6]|head|header|hgroup|hr|html|iframe|ins|isindex|li|main|map|menu|meta|nav|noframes|noscript|object|ol|output|p|pre|progress|script|section|source|style|summary|svg|table|tbody|td|textarea|tfoot|th|thead|tr|ul|video)(?:[ \t][^>]*)?\/?>|<\?.*\?>|<!--.*-->)[ \t]*$`,
+  'i',
+);
+
+/**
+ * Whether `text`, the first line of a block, may be a definition list's
+ * term: text Pandoc reads as a paragraph's line, not a heading, a list item,
+ * a line block's line, a note, a block quote, a rule or a raw HTML block. A
+ * fence that never closes is text, so it may be one.
+ */
+function termLine(text: string): boolean {
+  const { indent, t } = indentAndText(text);
+  return indent < 4 && t !== '' && !ATX_HEADING.test(t) && listContentColumn(t) < 0 && !LINE_OPENS.test(t) &&
+    !NOTE_OPENS.test(t) && !t.startsWith('>') && !BULLET_RULE.test(t) && !HTML_BLOCK_LINE.test(t);
+}
+
+/** Whether lines `start` to `end` open with a fenced code block that closes among them. */
+function fencedCode(ls: readonly MdLine[], start: number, end: number): boolean {
+  const m = FENCE_OPEN.exec(ls[start]!.text);
+  if (!m || !FENCE_INFO.test(m[2]!)) return false;
+  for (let k = start + 1; k <= end; k += 1) if (closesFence(ls[k]!.text, m[1]![0]!, m[1]!.length)) return true;
+  return false;
+}
+
 /**
  * Whether the block at line `first`, which opens with a definition's marker,
  * continues a definition list. Pandoc reads it as a paragraph otherwise.
  * One blank line must stand between it and a one-line term, or a block of
- * the same list: one with a definition in it, one that opens with a
- * definition that continues the list, or a definition's indented text, which
- * may stand after any number of blank lines.
+ * the same list: a term with a definition right under it, one that opens
+ * with a definition that continues the list, or a definition's indented
+ * text, which may stand after any number of blank lines. A definition line
+ * further down a paragraph, a list item or a code block above is text there.
  */
 function continuesDefinitions(ls: readonly MdLine[], first: number): boolean {
   // Each block up the list asks the same of the block above it, so every
@@ -550,8 +579,10 @@ function continuesDefinitions(ls: readonly MdLine[], first: number): boolean {
     if (p < 0 || (!indented && p !== at - 2)) return answer(false);
     let start = p;
     while (start > 0 && !blank(start - 1)) start -= 1;
-    for (let k = start + 1; k <= p; k += 1) if (definitionLine(ls[k]!.text)) return answer(true);
-    const head = indentAndText(ls[start]!.text);
+    // A term and its definition, whatever follows them in the block. A line
+    // that opens with `:` is a term too when a definition follows it.
+    const term = termLine(ls[start]!.text) && !fencedCode(ls, start, p);
+    if (term && start < p && definitionLine(ls[start + 1]!.text)) return answer(true);
     if (definitionLine(ls[start]!.text)) {
       at = start;
       indented = false;
@@ -564,10 +595,8 @@ function continuesDefinitions(ls: readonly MdLine[], first: number): boolean {
       indented = true;
       continue;
     }
-    // A term: one line of plain text, neither a heading, a list item, a line
-    // block's line nor a note.
-    return answer(!indented && start === p && head.indent < 4 && !ATX_HEADING.test(head.t) && listContentColumn(head.t) < 0 &&
-      !LINE_OPENS.test(head.t) && !NOTE_OPENS.test(head.t));
+    // A term alone, one line (termLine).
+    return answer(!indented && start === p && term);
   }
 }
 // continuesDefinitions' answers for each draft's lines, by question.
@@ -592,6 +621,11 @@ function mathLines(
 ): (a: number, b: number) => boolean {
   const placed: Split[][] = []; // the splits each line ends in, from `first` on
   const indentOf = (line: number): { indent: number; t: string } => indentAndText(ls[line]!.text);
+  // A block that opens at the margin with no list marker stands in no list
+  // item, whatever list is above it: a `:` or `[^1]:` line there opens a
+  // definition or a note only as it would outside a list.
+  const head = indentOf(first);
+  const listed = inList && (head.indent > 0 || listContentColumn(head.t) >= 0);
   // How many of `splits` line `line` stays in: it ends the outermost split
   // that it opens a sibling of, or that cannot run on into it.
   const kept = (splits: readonly Split[], line: number): number => {
@@ -621,14 +655,14 @@ function mathLines(
     let r = indentIn(out, out.length, own.indent);
     // A block in a list that opens with no marker continues an item whose
     // content column is its own indentation.
-    if (j === 0 && inList && listContentColumn(t) < 0) {
+    if (j === 0 && listed && listContentColumn(t) < 0) {
       out.push({ kind: 'item', dedent: r, capped: false });
       r = 0;
     }
     const lineStart = out.length;
     let fresh = j === 0 || ended === 'lines' || ended === 'term';
     for (;;) {
-      const capped = out.length > 0 || !inList;
+      const capped = out.length > 0 || !listed;
       const top = out.at(-1)?.kind;
       const w = listContentColumn(t);
       // A list item opens a block, continues a list (a sibling), or, in a
@@ -645,7 +679,7 @@ function mathLines(
       // block that continues a definition list.
       const opensBlock = j === 0 && out.length === lineStart;
       if (DEFINITION_MARKER.test(t) && (!capped || r <= 2) &&
-        ((opensBlock && (inList || continuesDefinitions(ls, first))) || ended === 'definition' || ended === 'term')) {
+        ((opensBlock && (listed || continuesDefinitions(ls, first))) || ended === 'definition' || ended === 'term')) {
         out.push({ kind: 'definition', dedent: 4, capped });
         // The marker takes the spaces up to the fourth column, or all of
         // them where there are fewer; the rest indent the definition's text.
@@ -656,7 +690,7 @@ function mathLines(
         fresh = true;
         continue;
       }
-      if (NOTE_OPENS.test(t) && r <= 3 && out.length === 0 && !inList && (fresh || ended === 'note')) {
+      if (NOTE_OPENS.test(t) && r <= 3 && out.length === 0 && !listed && (fresh || ended === 'note')) {
         out.push({ kind: 'note', dedent: 4, capped: true });
         t = t.slice(t.indexOf(':') + 1).trimStart();
         r = 0;
