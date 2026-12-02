@@ -1,9 +1,10 @@
-// bin/lib/pandoc.ts — every Pandoc run.
+// bin/lib/pandoc.ts — every Pandoc reading and export.
 //
 // The export renders the paper with Pandoc, and the verifier asks Pandoc how
 // it reads a draft (bin/lib/verify/pandoc-reading.ts). Both spawn it here,
 // with the same reader options, so what the verifier compares against is how
-// the export reads the text.
+// the export reads the text. (The presence checks that ask `pandoc
+// --version` run it on their own.)
 
 import { execFile } from 'node:child_process';
 
@@ -33,15 +34,20 @@ export interface PandocRunOptions {
   input?: string;
   /** Default 3 minutes. */
   timeoutMs?: number;
+  /** The most it may write to stdout or stderr, in bytes; default 64 MiB. */
+  maxBuffer?: number;
 }
+
+const MAX_OUTPUT = 64 * 1024 * 1024;
 
 /** Run `pandoc` with `args`; its stdout and stderr, or a PandocError. */
 export function runPandoc(args: readonly string[], opts: PandocRunOptions): Promise<{ stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
+    const maxBuffer = opts.maxBuffer ?? MAX_OUTPUT;
     const child = execFile(
       'pandoc',
       [...args],
-      { cwd: opts.cwd, timeout: opts.timeoutMs ?? 180_000, maxBuffer: 64 * 1024 * 1024 },
+      { cwd: opts.cwd, timeout: opts.timeoutMs ?? 180_000, maxBuffer },
       (err, stdout, stderr) => {
         if (!err) {
           resolve({ stdout: String(stdout), stderr: String(stderr ?? '') });
@@ -50,7 +56,11 @@ export function runPandoc(args: readonly string[], opts: PandocRunOptions): Prom
         const e = err as NodeJS.ErrnoException & { killed?: boolean; signal?: string | null; stderr?: string };
         const errText = String(stderr ?? e.stderr ?? '');
         if (e.code === 'ENOENT') reject(new PandocError('missing', undefined, errText));
-        else if (e.killed || e.signal) reject(new PandocError('timeout', undefined, errText));
+        // Node kills a child that writes past maxBuffer, so this comes before
+        // the check for a kill: it failed, it did not run out of time.
+        else if (e.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
+          reject(new PandocError('failed', undefined, `${errText}\nPandoc wrote more output than the ${maxBuffer} bytes allowed.`));
+        } else if (e.killed || e.signal) reject(new PandocError('timeout', undefined, errText));
         else reject(new PandocError('failed', e.code ?? undefined, errText));
       },
     );
