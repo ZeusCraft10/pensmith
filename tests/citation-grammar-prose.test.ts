@@ -333,10 +333,13 @@ test("raw citations: a DOI, an identifier or an author-year citation inside a cl
   assert.deepEqual(raws('Kant argues, vol. 2, p. 45, that the thing is so [@kant1781].'), []);
   assert.deepEqual(raws('The first volume is long. Vol. 2, p. 45 adds the proof [@k].'), []);
   assert.deepEqual(raws('In 1781 Kant argues, vol. 2, p. 45, that in 1787 he saw it otherwise [@kant1781].'), []);
-  // A word that opens a sentence as an adverb or a conjunction is no title.
+  // A word that opens a sentence as an adverb or a conjunction is no title,
+  // on the line before or after a blank line too.
   for (const opener of ['However', 'Moreover', 'Thus', 'Here', 'Hence', 'Indeed', 'Specifically', 'Finally']) {
-    const md = `${opener}, vol. 2, p. 45 says otherwise [@kant1781].`;
-    assert.deepEqual(raws(md), [], md);
+    for (const before of ['', 'The claim is old.\n', 'The claim is old?\n', 'A paragraph\n\n']) {
+      const md = `${before}${opener}, vol. 2, p. 45 says otherwise [@kant1781].`;
+      assert.deepEqual(raws(md), [], md);
+    }
   }
   // In an entry it is: after a quoted title, with a year in or right after
   // it, or on a list item's line.
@@ -352,6 +355,14 @@ test("raw citations: a DOI, an identifier or an author-year citation inside a cl
     ['See Ghost, G., *Journal of Phantom Studies*, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
     ['The bound is tight (vol. 3, pp. 1-10).', 'vol. 3, pp. 1-10'],
     ['Ghost, G. Nature, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    // After a name, a byline or a bracket, a one-word title in -ly is a title.
+    ['G. Ghost, Monthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['G. Ghost, Quarterly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['G. Ghost,\nWeekly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Ghost, G.\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Ghost, Gerald.\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Ghost, G., et al.\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['The bound is tight (Monthly, vol. 3, pp. 1-10).', 'vol. 3, pp. 1-10'],
   ] as const) {
     assert.deepEqual(raws(md), [['reference', raw]], md);
   }
