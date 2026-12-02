@@ -179,10 +179,7 @@ function retractedResult(ctx: CiteContext, what: string, titleJW = 0, authorJW =
 function retractionDois(record: WorkRecord, id: WorkId): Array<{ doi: string; what: string }> {
   const own = normalizeDoi(record.doi ?? '') ?? (id.kind === 'doi' ? id.value : null);
   if (own) return [{ doi: own, what: 'listed as retracted' }];
-  const out = (record.relatedDois ?? [])
-    .map((d) => normalizeDoi(d))
-    .filter((d): d is string => d !== null)
-    .map((doi) => ({ doi, what: `its published version, DOI ${doi}, is listed as retracted` }));
+  const out = (record.relatedDois ?? []).map((doi) => ({ doi, what: `its published version, DOI ${doi}, is listed as retracted` }));
   const preprint = id.kind === 'arxiv' && id.value ? arxivDoi(id.value) : null;
   if (preprint) out.push({ doi: preprint, what: `listed as retracted under its arXiv DOI ${preprint}` });
   return out;

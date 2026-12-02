@@ -12,7 +12,7 @@
 
 import { z } from 'zod/v4';
 import { displayName } from './author-normalize.js';
-import { decodeEntities } from './csl-html.js';
+import { decodeEntities, MARKUP_TAG } from './csl-html.js';
 import { fencedJson } from './untrusted-fence.js';
 import type { Library, LibraryItem } from './schemas/library.js';
 import type { CslName } from './schemas/source-candidate.js';
@@ -52,13 +52,6 @@ function yearOf(item: LibraryItem): number | undefined {
 }
 
 /**
- * A markup tag: `<` then a letter or `/` (`<jats:p>`, `</i>`, `<br/>`). A `<`
- * before a space or a digit is a comparison ("p < 0.05", "x<0.5") and stays.
- * The tag's name, without a namespace prefix, is captured.
- */
-const TAG = /<\/?(?:[A-Za-z][\w.-]*:)*([A-Za-z][\w.-]*)(?:\s[^<>]*)?\/?>/g;
-
-/**
  * Tags that mark up words inside a sentence (italics, superscripts, links,
  * inline maths). They are removed with nothing in their place, so
  * "<i>in vivo</i>, with" reads "in vivo, with", as the source has it, and a
@@ -74,7 +67,7 @@ const INLINE_TAGS: ReadonlySet<string> = new Set([
 
 /** An abstract as plain text: registry markup (JATS tags) and entities resolved, runs of space removed, cut to `max` characters. */
 export function plainAbstract(raw: string, max: number): string {
-  const untagged = raw.replace(TAG, (_tag, name: string) => (INLINE_TAGS.has(name.toLowerCase()) ? '' : ' '));
+  const untagged = raw.replace(MARKUP_TAG, (_tag, name: string) => (INLINE_TAGS.has(name.toLowerCase()) ? '' : ' '));
   const text = decodeEntities(untagged).replace(/\s+/g, ' ').trim();
   return text.length > max ? `${text.slice(0, max).trimEnd()}…` : text;
 }

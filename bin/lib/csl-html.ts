@@ -22,6 +22,14 @@ export function decodeEntities(s: string): string {
   });
 }
 
+/**
+ * A markup tag (HTML, JATS, MathML): `<` then a letter or `/` (`<jats:p>`,
+ * `</i>`, `<br/>`). A `<` before a space or a digit is a comparison
+ * ("p < 0.05", "x<0.5") and stays. The tag's name, without a namespace
+ * prefix, is captured.
+ */
+export const MARKUP_TAG = /<\/?(?:[A-Za-z][\w.-]*:)*([A-Za-z][\w.-]*)(?:\s[^<>]*)?\/?>/g;
+
 interface Markup {
   italic: [string, string];
   bold: [string, string];

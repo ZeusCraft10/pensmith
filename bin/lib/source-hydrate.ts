@@ -185,7 +185,7 @@ function titleSpans(title: string, block: readonly string[]): Array<[number, num
       if (!script && ++lines > TITLE_MAX_LINES) break;
       spaced = spaced ? `${spaced} ${line}` : line;
       joined = !joined ? line : script ? `${joined}${line}` : `${joined} ${line}`;
-      if (sameWholeTitle(spaced, title) || sameWholeTitle(joined, title)) spans.push([i, k]);
+      if (sameWholeTitle(spaced, title) || (joined !== spaced && sameWholeTitle(joined, title))) spans.push([i, k]);
     }
   }
   return spans;

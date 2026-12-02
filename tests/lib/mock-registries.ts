@@ -19,6 +19,7 @@ import type { Pass3Result } from '../../bin/lib/verify/pass3.js';
 const ENV_KEYS = ['PENSMITH_TEST_CASSETTES', 'PENSMITH_OFFLINE', 'PENSMITH_CONTACT_EMAIL', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'LOCALAPPDATA', 'HOME'];
 
 export const JSON_HEADERS = { 'content-type': 'application/json' };
+export const ATOM_HEADERS = { 'content-type': 'application/atom+xml; charset=utf-8' };
 
 /**
  * Around each test of the calling file: live mode with no contact address,
@@ -77,6 +78,20 @@ export function pubmedAnswers(
       path: (p) => p.startsWith('/entrez/eutils/esummary.fcgi?') && p.includes(`id=${pmid}&`),
       method: 'GET',
     })
+    .reply(status, body, { headers })
+    .persist();
+}
+
+/** Answer GET export.arxiv.org/api/query?id_list=<id> (and only that) with `status` and `body`. */
+export function arxivAnswers(
+  agent: MockAgent,
+  id: string,
+  status: number,
+  body: string,
+  headers: Record<string, string> = ATOM_HEADERS,
+): void {
+  agent.get('https://export.arxiv.org')
+    .intercept({ path: (p) => p === `/api/query?id_list=${encodeURIComponent(id)}`, method: 'GET' })
     .reply(status, body, { headers })
     .persist();
 }

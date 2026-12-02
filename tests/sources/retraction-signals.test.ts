@@ -19,7 +19,7 @@ import { workBinding } from '../../bin/lib/verify/acknowledgements.js';
 import { runPass1 } from '../../bin/lib/verify/pass1.js';
 import { isBlockingVerdict } from '../../bin/lib/verify/verdict-rows.js';
 import { bibFile, pass1Verdict } from '../lib/bib-fixture.js';
-import { JSON_HEADERS, pubmedAnswers, useMockRegistries } from '../lib/mock-registries.js';
+import { arxivAnswers, JSON_HEADERS, pubmedAnswers, useMockRegistries } from '../lib/mock-registries.js';
 
 const agent = useMockRegistries('pensmith-retraction-signals-');
 
@@ -240,10 +240,7 @@ function arxivHolds(id: string, journalDoi?: string): void {
     '    <author>\n      <name>Jane Roe</name>\n    </author>\n' +
     (journalDoi ? `    <arxiv:doi>${journalDoi}</arxiv:doi>\n` : '') +
     '  </entry>\n</feed>\n';
-  agent().get('https://export.arxiv.org')
-    .intercept({ path: (p) => p.startsWith(`/api/query?id_list=${encodeURIComponent(id)}`), method: 'GET' })
-    .reply(200, feed, { headers: { 'content-type': 'application/atom+xml; charset=utf-8' } })
-    .persist();
+  arxivAnswers(agent(), id, 200, feed);
 }
 const arxivEntry = (id: string): string =>
   `@misc{roe2019,\n  title = {Tidal Heating in Icy Moons},\n  author = {Roe, Jane},\n  year = {2018},\n  eprint = {${id}},\n  archiveprefix = {arXiv}\n}\n`;

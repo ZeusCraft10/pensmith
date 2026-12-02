@@ -32,7 +32,7 @@ import { lookupIsbn } from '../../bin/lib/sources/openlibrary.js';
 import { fetchById as arxivFetchById, lookupArxiv, search as arxivSearch } from '../../bin/lib/sources/arxiv.js';
 import { fetchById as pubmedFetchById, lookupPmid } from '../../bin/lib/sources/pubmed.js';
 import { pass1Verdict } from '../lib/bib-fixture.js';
-import { JSON_HEADERS, pubmedAnswers, useMockRegistries } from '../lib/mock-registries.js';
+import { arxivAnswers, ATOM_HEADERS, JSON_HEADERS, pubmedAnswers, useMockRegistries } from '../lib/mock-registries.js';
 
 const agent = useMockRegistries('pensmith-registry-lookups-');
 
@@ -150,7 +150,6 @@ test('Pass 1: a valid ISBN Open Library does not list is UNRESOLVED, not FABRICA
 //   arXiv and PubMed: "no such paper" versus "no answer"
 // ---------------------------------------------------------------------------
 
-const ATOM = { 'content-type': 'application/atom+xml; charset=utf-8' };
 // What an egress proxy or a refusing server sends instead of the registry's answer.
 const PLAIN = { 'content-type': 'text/plain; charset=utf-8' };
 
@@ -183,14 +182,6 @@ const arxivErrorFeed = (id: string): string => `<?xml version="1.0" encoding="UT
   </entry>
 </feed>`;
 
-/** Answer GET export.arxiv.org/api/query?id_list=<id> (and only that) with `status` and `body`. */
-function arxivAnswers(id: string, status: number, body: string, headers: Record<string, string> = ATOM): void {
-  agent().get('https://export.arxiv.org')
-    .intercept({ path: (p) => p === `/api/query?id_list=${encodeURIComponent(id)}`, method: 'GET' })
-    .reply(status, body, { headers })
-    .persist();
-}
-
 // esummary's answer for a PMID that does not exist.
 const pubmedNoSuchId = (pmid: string): string => JSON.stringify({
   header: { type: 'esummary', version: '0.3' },
@@ -198,18 +189,18 @@ const pubmedNoSuchId = (pmid: string): string => JSON.stringify({
 });
 
 test('arXiv: an empty feed is not_found', async () => {
-  arxivAnswers('2501.99999', 200, ARXIV_EMPTY_FEED);
+  arxivAnswers(agent(), '2501.99999', 200, ARXIV_EMPTY_FEED);
   assert.deepEqual(await lookupArxiv('2501.99999'), { kind: 'not_found', registry: 'arXiv', authoritative: true });
 });
 
 test('arXiv: a 400 whose feed holds an api/errors entry is not_found', async () => {
-  arxivAnswers('2501.9999x', 400, arxivErrorFeed('2501.9999x'));
+  arxivAnswers(agent(), '2501.9999x', 400, arxivErrorFeed('2501.9999x'));
   assert.deepEqual(await lookupArxiv('2501.9999x'), { kind: 'not_found', registry: 'arXiv', authoritative: true });
 });
 
 test('arXiv: a 503 that outlasts the retries is unavailable, not not_found', { timeout: 90_000 }, async () => {
   // Every retry waits for arXiv's one request in three seconds: about 12 s.
-  arxivAnswers('2501.00001', 503, 'Service Unavailable');
+  arxivAnswers(agent(), '2501.00001', 503, 'Service Unavailable');
   assert.deepEqual(await lookupArxiv('2501.00001'), { kind: 'unavailable', registry: 'arXiv', detail: 'HTTP 503' });
 });
 
@@ -217,22 +208,22 @@ test('arXiv: a 503 that outlasts the retries is unavailable, not not_found', { t
 // error feed) is returned to the lookup, not thrown. It says nothing about
 // the paper, so it is unavailable too.
 test('arXiv: a 403 is unavailable, not not_found', async () => {
-  arxivAnswers('2501.00002', 403, 'Forbidden', PLAIN);
+  arxivAnswers(agent(), '2501.00002', 403, 'Forbidden', PLAIN);
   assert.deepEqual(await lookupArxiv('2501.00002'), { kind: 'unavailable', registry: 'arXiv', detail: 'HTTP 403' });
 });
 
 test('arXiv: a 400 without an api/errors entry is unavailable, not not_found', async () => {
-  arxivAnswers('2501.00003', 400, 'Bad Request', PLAIN);
+  arxivAnswers(agent(), '2501.00003', 400, 'Bad Request', PLAIN);
   assert.deepEqual(await lookupArxiv('2501.00003'), { kind: 'unavailable', registry: 'arXiv', detail: 'HTTP 400' });
 });
 
 test('arXiv: search and fetchById do not read the error entry as a paper', async () => {
-  arxivAnswers('2501.9999y', 200, arxivErrorFeed('2501.9999y'));
+  arxivAnswers(agent(), '2501.9999y', 200, arxivErrorFeed('2501.9999y'));
   assert.equal(await arxivFetchById('2501.9999y'), null);
   _resetBucketsForTest();
   agent().get('https://export.arxiv.org')
     .intercept({ path: (p) => p.startsWith('/api/query?search_query='), method: 'GET' })
-    .reply(200, arxivErrorFeed('bad'), { headers: ATOM });
+    .reply(200, arxivErrorFeed('bad'), { headers: ATOM_HEADERS });
   assert.deepEqual(await arxivSearch('tidal heating'), []);
 });
 
@@ -266,7 +257,7 @@ const pmidOnly = (pmid: string): string =>
   `@article{roe2019,\n  title = {Tidal Heating in Icy Moons},\n  author = {Roe, Jane},\n  year = {2019},\n  journal = {Icarus},\n  pmid = {${pmid}}\n}\n`;
 
 test('Pass 1: an arXiv-only entry arXiv has no record of is FABRICATED', async () => {
-  arxivAnswers('2501.99999', 200, ARXIV_EMPTY_FEED);
+  arxivAnswers(agent(), '2501.99999', 200, ARXIV_EMPTY_FEED);
   const r = await pass1Verdict(arxivOnly('2501.99999'));
   assert.equal(r.verdict, 'FABRICATED', r.reason);
   assert.match(r.reason, /arXiv:2501\.99999 is not registered \(arXiv has no record of it\)/);
@@ -296,7 +287,7 @@ test('Pass 1: a PMID-only entry is UNRESOLVED, not FABRICATED, when PubMed does 
 });
 
 test('Pass 1: an arXiv-only entry is UNRESOLVED, not FABRICATED, when arXiv refuses with a 403', async () => {
-  arxivAnswers('2501.99999', 403, 'Forbidden', PLAIN);
+  arxivAnswers(agent(), '2501.99999', 403, 'Forbidden', PLAIN);
   const r = await pass1Verdict(arxivOnly('2501.99999'));
   assert.equal(r.verdict, 'UNRESOLVED', r.reason);
   assert.match(r.reason, /arXiv:2501\.99999 could not be checked \(arXiv: HTTP 403\)/);
@@ -310,7 +301,7 @@ test('Pass 1: a PMID-only entry is UNRESOLVED, not FABRICATED, when PubMed refus
 });
 
 test('Pass 1: an eprint written "arXiv: <id>" is asked for as <id>', async () => {
-  arxivAnswers('2501.99999', 200, ARXIV_EMPTY_FEED);
+  arxivAnswers(agent(), '2501.99999', 200, ARXIV_EMPTY_FEED);
   const r = await pass1Verdict(arxivOnly('arXiv: 2501.99999'));
   assert.equal(r.verdict, 'FABRICATED', r.reason);
   assert.match(r.reason, /arXiv:2501\.99999 is not registered \(arXiv has no record of it\)/);
@@ -318,8 +309,8 @@ test('Pass 1: an eprint written "arXiv: <id>" is asked for as <id>', async () =>
 
 test('Pass 1: an old-style eprint with a subject class is asked for by its archive and number', async () => {
   // arXiv answers id_list=math.AG/0001001 with an empty feed; the paper is math/0001001.
-  arxivAnswers('math.AG/0001001', 200, ARXIV_EMPTY_FEED);
-  arxivAnswers('math/0001001', 200, ARXIV_EMPTY_FEED.replace('</feed>',
+  arxivAnswers(agent(), 'math.AG/0001001', 200, ARXIV_EMPTY_FEED);
+  arxivAnswers(agent(), 'math/0001001', 200, ARXIV_EMPTY_FEED.replace('</feed>',
     '<entry><id>http://arxiv.org/abs/math/0001001v1</id><published>2000-01-01T00:00:00Z</published>' +
     '<title>A Paper From 2000</title><author><name>Jane Roe</name></author></entry></feed>'));
   const r = await pass1Verdict('@article{roe2000,\n  title = {A Paper From 2000},\n  author = {Roe, Jane},\n  year = {2000},\n  eprint = {math.AG/0001001},\n  archivePrefix = {arXiv}\n}\n');
@@ -527,15 +518,15 @@ const arxivEntryXml = (n: number, title: string, author?: string): string =>
   `<published>2017-06-12T17:57:34Z</published>${author ? `<author><name>${author}</name></author>` : ''}</entry>`;
 
 test('arXiv: fetchById gives the first entry that is a usable candidate, as search does', async () => {
-  arxivAnswers('2501.00001', 200, `<feed xmlns="http://www.w3.org/2005/Atom">${arxivEntryXml(1, 'First Paper')}${arxivEntryXml(2, 'Second Paper', 'Jane Roe')}</feed>`);
+  arxivAnswers(agent(), '2501.00001', 200, `<feed xmlns="http://www.w3.org/2005/Atom">${arxivEntryXml(1, 'First Paper')}${arxivEntryXml(2, 'Second Paper', 'Jane Roe')}</feed>`);
   assert.equal((await arxivFetchById('2501.00001'))?.title, 'Second Paper');
   _resetBucketsForTest();
-  arxivAnswers('2501.00003', 200, arxivEntryXml(3, 'Bare Entry', 'Jane Roe'));
+  arxivAnswers(agent(), '2501.00003', 200, arxivEntryXml(3, 'Bare Entry', 'Jane Roe'));
   assert.equal((await arxivFetchById('2501.00003'))?.title, 'Bare Entry');
 });
 
 test('arXiv: fetchById says on stderr why it reads nothing from an oversized feed', async () => {
-  arxivAnswers('2501.00004', 200, `<feed>${' '.repeat(10_000_001)}</feed>`);
+  arxivAnswers(agent(), '2501.00004', 200, `<feed>${' '.repeat(10_000_001)}</feed>`);
   const written: string[] = [];
   const write = process.stderr.write;
   process.stderr.write = ((chunk: string | Uint8Array): boolean => { written.push(String(chunk)); return true; }) as typeof process.stderr.write;

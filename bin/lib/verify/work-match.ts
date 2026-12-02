@@ -39,6 +39,7 @@
 // sibling papers that differ by one word through, and blocked real ones whose
 // registry title carried <i> tags or whose surname had a particle.
 
+import { MARKUP_TAG } from '../csl-html.js';
 import { levenshtein } from '../fuzzy.js';
 import { nfkcNormalize } from '../normalize.js';
 import { cslDateYear, cslNames, firstString, wholeTitle, type WorkName, type WorkRecord } from '../sources/work-record.js';
@@ -108,8 +109,9 @@ function decodeEntities(s: string): string {
 
 // A sub- or superscript prints as part of the word it is attached to:
 // CO<sub>2</sub> is CO2, as the Unicode CO₂ a bibliography may hold reads
-// under NFKC. Its tags join; any other tag is a word break.
-const SCRIPT_TAG = /^(?:[A-Za-z]+:)?(?:sub|sup|inf)$/i;
+// under NFKC. Its tags (by name, without a namespace prefix) join; any other
+// tag is a word break.
+const SCRIPT_TAG = /^(?:sub|sup|inf)$/i;
 
 /**
  * `s` without HTML, JATS or MathML tags, comments and entities. Crossref titles
@@ -120,7 +122,7 @@ const SCRIPT_TAG = /^(?:[A-Za-z]+:)?(?:sub|sup|inf)$/i;
 export function stripMarkup(s: string): string {
   return decodeEntities(
     s.replace(/<!--[\s\S]*?-->/g, ' ')
-      .replace(/<\/?([A-Za-z][\w:.-]*)(?:\s[^<>]*)?\/?>/g, (_m, name: string) => (SCRIPT_TAG.test(name) ? '' : ' ')),
+      .replace(MARKUP_TAG, (_m, name: string) => (SCRIPT_TAG.test(name) ? '' : ' ')),
   );
 }
 
@@ -416,16 +418,6 @@ const PARTICLES: ReadonlySet<string> = new Set([
 ]);
 const SUFFIXES: ReadonlySet<string> = new Set(['jr', 'sr', 'ii', 'iii', 'iv', 'v', '2nd', '3rd', 'phd', 'md']);
 
-// Words that say a name is an organization, and that two organizations share
-// without being the same one ("ATLAS Collaboration", "CMS Collaboration").
-const ORG_WORDS: ReadonlySet<string> = new Set([
-  'collaboration', 'collaborators', 'consortium', 'group', 'team', 'committee', 'organization',
-  'organisation', 'association', 'society', 'institute', 'university', 'project', 'network',
-  'contributors', 'council', 'agency', 'foundation', 'initiative', 'alliance', 'working', 'study',
-  'investigators', 'board', 'office', 'department', 'centre', 'center', 'program', 'programme',
-  'collaborative', 'trialists',
-]);
-
 // Words that end only a collective's name. {ATLAS Collaboration} written
 // without its braces reads to BibTeX as a person, given name "ATLAS".
 const COLLECTIVE_ENDINGS: ReadonlySet<string> = new Set([
@@ -436,12 +428,21 @@ const COLLECTIVE_ENDINGS: ReadonlySet<string> = new Set([
 // group" counts too, but "group" or "team" alone does not.
 const COLLECTIVE_WORDS: ReadonlySet<string> = new Set([...COLLECTIVE_ENDINGS, 'collaborative', 'trialists']);
 
+// Words that say a name is an organization, and that two organizations share
+// without being the same one ("ATLAS Collaboration", "CMS Collaboration").
+const ORG_WORDS: ReadonlySet<string> = new Set([
+  ...COLLECTIVE_WORDS, 'group', 'team', 'committee', 'organization', 'organisation', 'association',
+  'society', 'institute', 'university', 'project', 'network', 'council', 'agency', 'foundation',
+  'initiative', 'alliance', 'working', 'study', 'board', 'office', 'department', 'centre', 'center',
+  'program', 'programme',
+]);
+
 interface NameKey {
   /** Distinctive tokens: surname parts for a person, telling words for an organization. */
   tokens: string[];
   /** Given-name tokens of a structured personal name, for a registry that swapped the parts. */
   given?: string[];
-  /** An organization's whole name, stopwords aside, to compare with a name read as a person's. */
+  /** An organization's whole name, stopwords aside; set on every corporate key (orgKey). */
   whole?: string[];
   corporate: boolean;
   shown: string;
@@ -518,7 +519,7 @@ function namesMatch(a: NameKey, b: NameKey): boolean {
     const person = a.corporate ? b : a;
     const org = a.corporate ? a : b;
     const read = [...(person.given ?? []), ...person.tokens].filter((t) => !TITLE_STOPWORDS.has(t));
-    const whole = org.whole ?? org.tokens;
+    const whole = org.whole!;
     return within(read, whole) && within(whole, read);
   }
   const shared = a.tokens.filter((t) => b.tokens.some((u) => sameNameToken(t, u))).length;
@@ -586,31 +587,29 @@ const NAME_ENDS: ReadonlySet<string> = new Set([
 ].map(wordKey));
 
 /**
- * Whether the title prints the organisation's name, without the words that say
- * what kind of body it is, as a name of its own: its words in one run, in
- * order, each capitalised or a number, and not as part of a longer name
- * ("Standard Model" of "Standard Model Higgs"). A capital a word has only for
- * standing first is no evidence, and a title in capitals throughout has none.
- * A longer name may add an acronym in front (the MRC/BHF Heart Protection
- * Study) or end in a word for an experiment or study (the Daya Bay Reactor
- * Neutrino Experiment).
+ * Whether the title prints the organisation's name (`whole`, its NameKey's
+ * whole name), without the words that say what kind of body it is, as a name
+ * of its own: its words in one run, in order, each capitalised or a number,
+ * and not as part of a longer name ("Standard Model" of "Standard Model
+ * Higgs"). A capital a word has only for standing first is no evidence. A
+ * longer name may add an acronym in front (the MRC/BHF Heart Protection Study)
+ * or end in a word for an experiment or study (the Daya Bay Reactor Neutrino
+ * Experiment).
  */
-function printsName(orgName: string, title: string): boolean {
-  if (!/\p{Ll}/u.test(plain(title))) return false;
-  const named = nameTokens(orgName).filter((t) => !TITLE_STOPWORDS.has(t));
+function printsName(whole: readonly string[], title: string): boolean {
+  const named = [...whole];
   while (named.length > 0 && ORG_WORDS.has(named[named.length - 1]!)) named.pop();
   if (!named.some((t) => /\p{L}/u.test(t))) return false;
-  const want = named.map((t) => wordKey(foldName(t)));
+  const want = named.map(wordKey);
   const words = printedWords(title);
-  const content = words.map((w, i) => (w.stop ? -1 : i)).filter((i) => i >= 0);
+  const content = words.flatMap((w, i) => (w.stop ? [] : [i]));
   for (let s = 0; s + want.length <= content.length; s++) {
     const at = content.slice(s, s + want.length);
     const first = at[0]!;
     const last = at[at.length - 1]!;
     if (!at.every((i, k) => words[i]!.key === want[k])) continue;
-    const run = words.slice(first, last + 1);
-    if (run.slice(1).some((w) => w.afterBreak)) continue;
-    const kept = run.filter((w) => !w.stop);
+    if (words.slice(first + 1, last + 1).some((w) => w.afterBreak)) continue;
+    const kept = at.map((i) => words[i]!);
     if (!kept.every((w) => w.capital || w.number)) continue;
     if (!kept.some((w) => w.capital && !w.number && !w.opens)) continue;
     // The word before is no part of the name unless it is a capitalised word
@@ -633,20 +632,17 @@ function printsName(orgName: string, title: string): boolean {
 
 /**
  * The words a title prints as names, in lower case: those with two capitals or
- * more (ATLAS, LHCb, IceCube), roman numerals aside. A title set in capitals
- * throughout prints none.
+ * more (ATLAS, LHCb, IceCube), roman numerals aside.
  */
 function capitalNames(title: string): string[] {
-  const text = plain(title);
-  if (!/\p{Ll}/u.test(text)) return [];
-  return text.split(/[^\p{L}\p{N}]+/u)
+  return plain(title).split(/[^\p{L}\p{N}]+/u)
     .filter((w) => (w.match(/\p{Lu}/gu) ?? []).length >= 2 && !ROMAN.test(w.toLowerCase()))
     .map((w) => foldName(w.toLowerCase()));
 }
 
 /**
- * Whether the record's title names the consortium `org`, and if not, why not.
- * A registry that lists a consortium's paper only by its people (Crossref, for
+ * Why the record's title does not name the consortium `org`, in words, or null
+ * when it does. A registry that lists a consortium's paper only by its people (Crossref, for
  * Elsevier's and the APS's deposits) leaves this as the evidence that the
  * consortium is the author, so it must be strong: any number of groups can be
  * named from a title's ordinary words ("Deep Learning Group"). The
@@ -656,27 +652,27 @@ function capitalNames(title: string): string[] {
  *   of three title words or more (GBD, "Global Burden of Disease"); or
  * - the title prints its name whole (printsName): "Daya Bay", "the Global
  *   Burden of Disease Study 2013".
+ * A title in capitals throughout prints no word as a name, so only an acronym
+ * of its words counts there.
  */
-function titleNames(org: NameKey, record: WorkRecord): 'named' | 'not collective' | 'unprinted' | 'absent' {
-  if (org.tokens.length === 0 || !isCollective(org.shown)) return 'not collective';
+function whyTitleDoesNotName(org: NameKey, record: WorkRecord): string | null {
+  if (org.tokens.length === 0 || !isCollective(org.shown)) {
+    return `${org.shown} does not call itself a collaboration, consortium or study group`;
+  }
   const titles = [wholeTitle(record), ...(record.altTitles ?? [])];
+  const cased = titles.filter((t) => /\p{Ll}/u.test(plain(t)));
   const words = titles.flatMap(tokens).map((w) => foldName(w));
   const keys = new Set(words.map(wordKey));
   const content = words.filter((w) => !TITLE_STOPWORDS.has(w));
   const acronym = (t: string): boolean =>
     /^\p{L}{3,6}$/u.test(t) && content.some((_, i) => i + t.length <= content.length && initials(content.slice(i, i + t.length)) === t);
-  const names = new Set(titles.flatMap(capitalNames));
+  const names = new Set(cased.flatMap(capitalNames));
   const inTitle = org.tokens.every((t) => keys.has(wordKey(t)) || acronym(t));
-  if (inTitle && org.tokens.some((t) => names.has(t) || acronym(t))) return 'named';
-  if (titles.some((t) => printsName(org.shown, t))) return 'named';
-  return inTitle ? 'unprinted' : 'absent';
-}
-
-/** Why a people-only record does not make `org` its author, in words. */
-function notNamedBecause(org: NameKey, why: ReturnType<typeof titleNames>): string {
-  if (why === 'not collective') return `${org.shown} does not call itself a collaboration, consortium or study group`;
-  if (why === 'unprinted') return `the work's title has the words of ${org.shown} but does not print them as a name`;
-  return `the work's title does not name ${org.shown}`;
+  if (inTitle && org.tokens.some((t) => names.has(t) || acronym(t))) return null;
+  if (cased.some((t) => printsName(org.whole!, t))) return null;
+  return inTitle
+    ? `the work's title has the words of ${org.shown} but does not print them as a name`
+    : `the work's title does not name ${org.shown}`;
 }
 
 function checkAuthors(claimed: WorkName[], record: WorkRecord, problems: string[], notes: string[]): number {
@@ -695,9 +691,16 @@ function checkAuthors(claimed: WorkName[], record: WorkRecord, problems: string[
   // title names it, and only then.
   const peopleOnly = !theirs.some((k) => k.corporate);
   const accepted: string[] = [];
+  // Why the title does not name each corporate author the record does not list.
+  const unnamed = new Map<NameKey, string>();
   const isAuthor = (k: NameKey): boolean => {
     if (theirs.some((t) => namesMatch(k, t))) return true;
-    if (!k.corporate || !peopleOnly || titleNames(k, record) !== 'named') return false;
+    if (!k.corporate || !peopleOnly) return false;
+    const why = whyTitleDoesNotName(k, record);
+    if (why !== null) {
+      unnamed.set(k, why);
+      return false;
+    }
     accepted.push(k.shown);
     return true;
   };
@@ -708,7 +711,7 @@ function checkAuthors(claimed: WorkName[], record: WorkRecord, problems: string[
     : namesMatch(first, theirs[0]!) || (firstPerson !== undefined && namesMatch(first, firstPerson));
   if (!firstOk) {
     problems.push(first.corporate && peopleOnly
-      ? `first author ${first.shown} is not an author ${record.registry} lists: it lists people only (first ${theirs[0]!.shown}), and ${notNamedBecause(first, titleNames(first, record))}`
+      ? `first author ${first.shown} is not an author ${record.registry} lists: it lists people only (first ${theirs[0]!.shown}), and ${unnamed.get(first)!}`
       : `first author ${first.shown} is not the first author ${record.registry} lists (${theirs[0]!.shown})`);
   }
   const strangers = rest.filter((k) => !isAuthor(k));

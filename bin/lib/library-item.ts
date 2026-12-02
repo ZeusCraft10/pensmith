@@ -35,17 +35,25 @@ interface IdFields {
   type?: string | null | undefined;
 }
 
-// CSL types of a part of a book: Crossref gives every chapter of an edited
-// volume or proceedings the volume's ISBN, and a reference list prints it on
-// an @incollection, @inbook or @inproceedings entry. A review's ISBN is the
-// reviewed book's.
+// CSL types of a part of a book: a chapter, a conference paper, an entry of a
+// reference work.
 const PART_TYPES: ReadonlySet<string> = new Set([
-  'chapter', 'paper-conference', 'entry', 'entry-dictionary', 'entry-encyclopedia', 'review', 'review-book',
+  'chapter', 'paper-conference', 'entry', 'entry-dictionary', 'entry-encyclopedia',
 ]);
 
-/** Whether an ISBN a work of CSL type `type` gives is its container's, not its own. */
-export function isbnNamesContainer(type: unknown): boolean {
+/** Whether a work of CSL type `type` is a part of a book. */
+export function isPartOfBook(type: unknown): boolean {
   return typeof type === 'string' && PART_TYPES.has(type);
+}
+
+/**
+ * Whether an ISBN a work of CSL type `type` gives is its container's, not its
+ * own. Crossref gives every chapter of an edited volume or proceedings the
+ * volume's ISBN, and a reference list prints it on an @incollection, @inbook
+ * or @inproceedings entry. A review's ISBN is the reviewed book's.
+ */
+export function isbnNamesContainer(type: unknown): boolean {
+  return isPartOfBook(type) || type === 'review' || type === 'review-book';
 }
 
 /**

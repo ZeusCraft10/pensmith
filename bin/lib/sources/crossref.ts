@@ -21,6 +21,7 @@ import { fetch as httpFetch } from '../http.js';
 import { generateCitekey } from '../citekey.js';
 import { displayName, nameFromParts, presentNames } from '../author-normalize.js';
 import { arxivFromDoi, normalizeIsbn } from '../doi.js';
+import { isPartOfBook } from '../library-item.js';
 import type { SourceCandidate } from '../schemas/source-candidate.js';
 import { allStrings, askRegistry, contactParam, cslDateYear, definedFields, firstString, isGone, recordFromCsl, RETRACTION_STATUS_TTL_MS, type Lookup } from './work-record.js';
 
@@ -70,21 +71,17 @@ const CSL_TYPE: Readonly<Record<string, string>> = {
   standard: 'standard',
 };
 
-// Crossref types of a part of a book. For one in a book series, Crossref lists
-// the series, then the volume: ["Lecture Notes in Computer Science",
-// "Medical Image Computing and Computer-Assisted Intervention – MICCAI 2015"].
-const PART_OF_A_BOOK: ReadonlySet<string> = new Set([
-  'book-chapter', 'book-section', 'book-part', 'proceedings-article', 'reference-entry',
-]);
-
 /**
- * The work's container and the book series it is in. A part of a book with
- * several container titles is in its volume, the last, and the series is the
- * first; any other work's container is its first title.
+ * The work's container and the book series it is in. A part of a book (by its
+ * CSL type `cslType`) with several container titles is in its volume, the
+ * last, and the series is the first: for one in a book series, Crossref lists
+ * the series, then the volume (["Lecture Notes in Computer Science",
+ * "Medical Image Computing and Computer-Assisted Intervention – MICCAI 2015"]).
+ * Any other work's container is its first title.
  */
-function containers(item: CrossrefItem): { container_title?: string; collection_title?: string } {
+function containers(item: CrossrefItem, cslType: string): { container_title?: string; collection_title?: string } {
   const titles = allStrings(item['container-title']);
-  if (PART_OF_A_BOOK.has(item.type ?? '') && titles.length > 1) {
+  if (isPartOfBook(cslType) && titles.length > 1) {
     return { container_title: titles[titles.length - 1]!, collection_title: titles[0]! };
   }
   return titles[0] ? { container_title: titles[0] } : {};
@@ -120,6 +117,7 @@ export function candidateFromCrossref(item: CrossrefItem): SourceCandidate | nul
   const citekey = generateCitekey({ authors, year });
   const isbn = (item.ISBN ?? []).map((i) => normalizeIsbn(i)).find((i): i is string => i !== null);
   const arxiv = arxivFromDoi(doi);
+  const cslType = CSL_TYPE[item.type ?? ''] ?? 'document';
 
   return {
     source: 'crossref',
@@ -133,8 +131,8 @@ export function candidateFromCrossref(item: CrossrefItem): SourceCandidate | nul
     abstract: item.abstract,
     ...(arxiv ? { arxiv } : {}),
     ...(isbn ? { isbn } : {}),
-    csl_type: CSL_TYPE[item.type ?? ''] ?? 'document',
-    ...containers(item),
+    csl_type: cslType,
+    ...containers(item, cslType),
     ...definedFields({
       volume: firstString(item.volume),
       issue: firstString(item.issue),

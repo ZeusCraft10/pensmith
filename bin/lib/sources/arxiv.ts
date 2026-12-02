@@ -26,6 +26,7 @@ import { fetch as httpFetch } from '../http.js';
 import { generateCitekey } from '../citekey.js';
 import { displayName, parseDisplayName, presentNames } from '../author-normalize.js';
 import { arxivFromDoi, arxivFromLink, bareArxivId, normalizeDoi } from '../doi.js';
+import { identityKeys } from '../library-item.js';
 import type { SourceCandidate } from '../schemas/source-candidate.js';
 import { askRegistry, unavailable, yearOf, type Lookup, type WorkRecord } from './work-record.js';
 
@@ -145,7 +146,7 @@ function toCandidate(entry: ArxivEntry): SourceCandidate | null {
   return {
     source: 'arxiv',
     id: entry.id,
-    ...(published ? { also_known_as: [`doi:${published}`] } : {}),
+    ...(published ? { also_known_as: identityKeys({ doi: published }) } : {}),
     title: entry.title,
     authors,
     names,
