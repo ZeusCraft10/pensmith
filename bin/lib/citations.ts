@@ -1,8 +1,8 @@
 // bin/lib/citations.ts — BibTeX parse + APA render chokepoint per D-19 / CITE-04.
 //
 // SOLE call site for citation-js in the repo. The ESLint chokepoint
-// (eslint.config.js → no-restricted-imports for `citation-js` and
-// `@citation-js/*`) bans it everywhere EXCEPT this file (per-file
+// (eslint.config.js → no-restricted-imports for `citation-js` and every
+// `@citation-js/` package) bans it everywhere EXCEPT this file (per-file
 // `no-restricted-imports` override). The red-team fixture at
 // tests/fixtures/lint-chokepoint-fixture.ts is the regression gate.
 //
