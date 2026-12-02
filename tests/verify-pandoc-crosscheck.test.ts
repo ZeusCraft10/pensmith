@@ -154,6 +154,18 @@ test("cross-check: a quotation Pandoc and the grammar both read is covered with 
     `> 1. every point set in general position\n> 2. holds an island [@${KEY}]`,
     `They write "every point set in general position holds" [@${KEY}]. Indeed every point set in general position holds one.`,
     `They write "every point set in general position holds" [@${KEY}], and "every point set in general position holds" [@${KEY}] again.`,
+    // A word Pandoc does not print (a link's address, a citation's locator,
+    // math) that is also the next word it prints is passed over, not taken.
+    `They write "every [point](https://x.org/set) set in general position holds" [@${KEY}].`,
+    `They write "every point set [@${KEY}, p. 3] 3 times in general position holds" [@${KEY}].`,
+    `They write "for a set $S$ S holds in general position always" [@${KEY}].`,
+    // Where Pandoc does print such a word (`{set}` is text here), the word
+    // after it is the next one.
+    `They write "every point {set} set holds in general position" [@${KEY}].`,
+    // So it is in the words around it, which tell its place from the same
+    // words in prose elsewhere.
+    `They write every point set in general position holds as said.\n\nThey [write](https://x.org/write) "every point set in general position holds" as said [@${KEY}].`,
+    `They write every point set in general position holds as said here.\n\nThey write "every point set in general position holds" [as](https://x.org/said) said here [@${KEY}].`,
   ]) {
     const cross = compareReadings(md, await readWithPandoc(md));
     assert.deepEqual(cross.rows, [], `${md}\n${JSON.stringify(cross.rows)}`);

@@ -275,37 +275,91 @@ function unprintedRanges(md: string, cites: readonly Citation[]): Array<[number,
 }
 
 /**
+ * The indices of the draft's words that `words` match, in order, looking
+ * from index `from` on in the direction `step`: each word where it stands,
+ * passing over only unprinted ones before it; or null where they do not run
+ * on there. An unprinted word that is also the next word Pandoc prints may be
+ * either, so a printed match is taken first, and where the rest does not run
+ * on from there, every other way is searched.
+ */
+function runOn(words: readonly string[], d: readonly DraftWord[], from: number, step: 1 | -1): number[] | null {
+  const path: number[] = [];
+  let other = false; // a word had another place it might have stood
+  for (let k = 0, j = from; k < words.length; k += 1) {
+    let pick = -1;
+    for (let p = j; p >= 0 && p < d.length; p += step) {
+      if (d[p]!.word === words[k]) {
+        if (pick >= 0) other = true;
+        if (pick < 0 || !d[p]!.unprinted) pick = p;
+      }
+      if (!d[p]!.unprinted) break;
+    }
+    if (pick < 0) return other ? searchRun(words, d, from, step) : null;
+    path.push(pick);
+    j = pick + step;
+  }
+  return path;
+}
+
+/**
+ * Where `word` may stand in the draft `d`, looking from index `j` on in the
+ * direction `step`: the first printed word, if it is `word`, then each
+ * unprinted `word` before it.
+ */
+function optionsAt(word: string, d: readonly DraftWord[], j: number, step: 1 | -1): number[] {
+  const out: number[] = [];
+  for (let p = j; p >= 0 && p < d.length; p += step) {
+    if (!d[p]!.unprinted) {
+      if (d[p]!.word === word) out.unshift(p);
+      break;
+    }
+    if (d[p]!.word === word) out.push(p);
+  }
+  return out;
+}
+
+/** runOn's search over every place each word may stand, in the order runOn tries them first. */
+function searchRun(words: readonly string[], d: readonly DraftWord[], from: number, step: 1 | -1): number[] | null {
+  // Looking for word `k` from `j` is the same search however the words
+  // before it got there, so one that fails is not tried again.
+  const failed = new Set<number>();
+  const state = (k: number, j: number): number => k * (d.length + 2) + j + 1;
+  const path: number[] = [];
+  const options: number[][] = [optionsAt(words[0]!, d, from, step)];
+  while (options.length > 0) {
+    const k = options.length - 1;
+    const next = options[k]!.shift();
+    if (next === undefined) {
+      failed.add(state(k, k === 0 ? from : path[k - 1]! + step));
+      options.pop();
+      path.pop();
+      continue;
+    }
+    path.push(next);
+    if (path.length === words.length) return path;
+    if (failed.has(state(k + 1, next + step))) { path.pop(); continue; }
+    options.push(optionsAt(words[k + 1]!, d, next + step, step));
+  }
+  return null;
+}
+
+/**
  * Each place `words` stand in the draft `d`, in order: the indices of the
  * draft's words they match, passing over only unprinted ones between them.
  */
 function placesOf(words: readonly string[], d: readonly DraftWord[], at: ReadonlyMap<string, readonly number[]>): number[][] {
   const out: number[][] = [];
+  const rest = words.slice(1);
   for (const first of at.get(words[0]!) ?? []) {
-    const matched = [first];
-    for (let j = first + 1; matched.length < words.length && j < d.length; j += 1) {
-      if (d[j]!.word === words[matched.length]) matched.push(j);
-      else if (!d[j]!.unprinted) break;
-    }
-    if (matched.length === words.length) out.push(matched);
+    const after = runOn(rest, d, first + 1, 1);
+    if (after) out.push([first, ...after]);
   }
   return out;
 }
 
 /** Whether the words around `place` in `d` are those Pandoc prints around the quotation, unprinted ones passed over. */
 function inContext(d: readonly DraftWord[], place: readonly number[], before: readonly string[], after: readonly string[]): boolean {
-  let j = place[0]! - 1;
-  for (let k = before.length - 1; k >= 0; j -= 1) {
-    if (j < 0) return false;
-    if (d[j]!.word === before[k]) k -= 1;
-    else if (!d[j]!.unprinted) return false;
-  }
-  j = place.at(-1)! + 1;
-  for (let k = 0; k < after.length; j += 1) {
-    if (j >= d.length) return false;
-    if (d[j]!.word === after[k]) k += 1;
-    else if (!d[j]!.unprinted) return false;
-  }
-  return true;
+  return runOn([...before].reverse(), d, place[0]! - 1, -1) !== null && runOn(after, d, place.at(-1)! + 1, 1) !== null;
 }
 
 /** The 1-based line of offset `i` in `md`. */
