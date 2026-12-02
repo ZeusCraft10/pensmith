@@ -28,8 +28,8 @@ const BIB = VISIBLE_ISLANDS_BIB(KEY);
 const MADE = 'every point set in general position contains a visible island of every size';
 const POSIX = process.platform !== 'win32';
 
-// The forms the grammar used to miss (H1's parked findings), each hiding a
-// made-up quotation beside a citation.
+// The single-quote, apostrophe and math forms the grammar used to miss, each
+// hiding a made-up quotation beside a citation.
 const PARKED: ReadonlyArray<readonly [string, string]> = [
   ['a bracket', `The authors claim that ‘[e]${MADE.slice(1)}’ [@${KEY}].`],
   ['an ellipsis', `The authors claim that '...${MADE}' [@${KEY}].`],
@@ -49,7 +49,7 @@ test('cross-check: each form the grammar used to miss is a quotation Pandoc prin
   for (const [form, md] of PARKED) {
     const reading = await readWithPandoc(md);
     assert.equal(reading.status, 'read', form);
-    // As the grammar read these before H1F: no quotation at all.
+    // Against a reading with no grammar quotation at all.
     const missed = compareReadings(md, reading, { cites: [], quotes: [] });
     const row = missed.rows.find((r) => r.verdict === 'UNPARSEABLE');
     assert.ok(row, `${form}: a quotation only Pandoc reads blocks: ${JSON.stringify(missed)}`);
@@ -61,7 +61,7 @@ test('cross-check: each form the grammar used to miss is a quotation Pandoc prin
   assert.deepEqual(compareReadings(items, await readWithPandoc(items)).pandocOnlyKeys, [], 'the grammar reads it now');
 });
 
-test('cross-check: through the real verify, every parked form blocks with its made-up quotation reported', needsTool('pandoc'), () => {
+test('cross-check: through the real verify, every form the grammar used to miss blocks with its made-up quotation reported', needsTool('pandoc'), () => {
   for (const [form, md] of PARKED) {
     const v = verifySection(`# Introduction\n\n${md}\n`, BIB);
     assert.equal(v.status, 2, `${form}\n${v.out}`);
@@ -96,6 +96,91 @@ test('cross-check: through the real verify, a quotation Pandoc prints that the g
   assert.equal(v.record.citations.find((c) => c.citekey === KEY)?.verdict, 'OK');
   assert.equal(v.status, 2, v.out);
   assert.equal(v.record.status, 'failed');
+});
+
+// A faithful quotation of the paper's acknowledgement, and a misquotation of
+// it in a block quote inside a definition, which the grammar does not read.
+// The misquotation's words all stand in the faithful one, in order, but with
+// words left out between them and no ellipsis.
+const FAITHFUL = 'The first author would like to thank her sponsors for their generous support during the 2021 Undergraduate Summer Research Program at UCSD.';
+const ELIDED = 'The first author would thank her sponsors for support during the Summer Program';
+const elidedDraft = (before: string): string =>
+  `# Introduction\n\n${before}Acknowledgement\n:   > ${ELIDED} [@${KEY}]\n`;
+
+test('cross-check: a quotation the grammar misses is not covered by another quotation elsewhere that holds its words', needsTool('pandoc'), async () => {
+  // Its words in order, with gaps, in a faithful quotation elsewhere.
+  const withFaithful = elidedDraft(`As they write, "${FAITHFUL}" [@${KEY}].\n\n`);
+  const cross = compareReadings(withFaithful, await readWithPandoc(withFaithful));
+  const row = cross.rows.find((r) => r.citekey.includes('would thank her sponsors'));
+  assert.ok(row, `the elided block quote is reported: ${JSON.stringify(cross.rows)}`);
+  assert.match(row.reason, /block quotation on line 6 /);
+  assert.equal(cross.rows.length, 1, 'the faithful quotation, which the grammar reads, is not reported');
+
+  // The same words, run together, in a quotation the grammar reads elsewhere:
+  // each place Pandoc quotes them needs a quotation the grammar reads there.
+  const twice = [
+    '# Introduction',
+    '',
+    `They write, "it is clear that the bound holds in every case" [@${KEY}].`,
+    '',
+    'Term',
+    `:   > it is clear that the bound holds [@${KEY}]`,
+    '',
+  ].join('\n');
+  const again = compareReadings(twice, await readWithPandoc(twice));
+  assert.deepEqual(again.rows.map((r) => r.citekey), ['“it is clear that the bound holds”'], JSON.stringify(again.rows));
+  assert.match(again.rows[0]!.reason, /block quotation on line 6 /);
+});
+
+test('cross-check: the reason gives the line where Pandoc quotes the words, not an earlier line that opens with them', needsTool('pandoc'), async () => {
+  const draft = elidedDraft('The first author would like to thank the referees, who read the proof closely.\n\n');
+  const cross = compareReadings(draft, await readWithPandoc(draft));
+  assert.equal(cross.rows.length, 1, JSON.stringify(cross.rows));
+  assert.match(cross.rows[0]!.reason, /block quotation on line 6 /);
+});
+
+test("cross-check: a quotation Pandoc and the grammar both read is covered with its links, code, math, notes and citations, and its words in prose elsewhere", needsTool('pandoc'), async () => {
+  for (const md of [
+    `They write "every [point set](https://example.org/a-b) in general position holds" [@${KEY}].`,
+    `They write "every [point set][ps] in general position holds" [@${KEY}].\n\n[ps]: https://example.org`,
+    `They write "every point set \`P\` in general position holds" [@${KEY}].`,
+    `They write "every point set $P_n$ in general position holds" [@${KEY}].`,
+    `They write "every point set[^1] in general position holds" [@${KEY}].\n\n[^1]: As they define it.`,
+    `They write "every point set^[as they define it] in general position holds" [@${KEY}].`,
+    `They write "every point set [see @${KEY}, p. 2] in general position holds".`,
+    `They write "every point set in [general]{.smallcaps} position holds" [@${KEY}].`,
+    `They write "every point set in <span>general</span> position&nbsp;holds" [@${KEY}].`,
+    `They write "every point set in **general** position holds" [@${KEY}].`,
+    `> 1. every point set in general position\n> 2. holds an island [@${KEY}]`,
+    `They write "every point set in general position holds" [@${KEY}]. Indeed every point set in general position holds one.`,
+    `They write "every point set in general position holds" [@${KEY}], and "every point set in general position holds" [@${KEY}] again.`,
+  ]) {
+    const cross = compareReadings(md, await readWithPandoc(md));
+    assert.deepEqual(cross.rows, [], `${md}\n${JSON.stringify(cross.rows)}`);
+  }
+});
+
+test('cross-check: through verify and done, a quotation the grammar misses blocks though another quotation holds its words', needsTool('pandoc'), async () => {
+  const draft = elidedDraft(`As they write, "${FAITHFUL}" [@${KEY}].\n\n`);
+  const v = verifySection(draft, BIB);
+  const row = crossRows(v).find((r) => r.citekey.includes('would thank her sponsors'));
+  assert.ok(row, JSON.stringify(v.record.citations, null, 1));
+  assert.match(row.reason, /block quotation on line 6 /);
+  assert.equal(v.status, 2, v.out);
+  assert.equal(v.record.status, 'failed');
+
+  const root = await compiledPaper({
+    title: 'Visible Islands',
+    bib: BIB,
+    sections: [{ slug: 'intro', title: 'Introduction', draft: draft.replace('# Introduction\n\n', ''), sources: [KEY] }],
+  });
+  const r = runCli(['done', '--yolo', '--raw', '--format', 'docx'], root);
+  const out = r.stdout + r.stderr;
+  assert.equal(r.status, 2, out);
+  assert.match(out, /BLOCKED/);
+  assert.match(out, /would thank her sponsors/);
+  const exportDir = join(root, '.paper', 'export');
+  assert.deepEqual(existsSync(exportDir) ? readdirSync(exportDir) : [], [], 'nothing is exported');
 });
 
 test('cross-check: done refuses a docx export of text Pandoc reads a quotation in that the grammar does not', needsTool('pandoc'), async () => {

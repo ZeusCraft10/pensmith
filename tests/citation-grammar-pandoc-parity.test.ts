@@ -6,7 +6,7 @@
 // unchecked. For a corpus of drafts, the keys of every `Cite` node in
 // `pandoc -t json` must match the grammar's keys in order, and every
 // quotation Pandoc reads (a `Quoted` or `BlockQuote` node) must be one the
-// grammar finds. The corpus covers what used to hide prose from the grammar:
+// grammar finds where Pandoc reads it (the verifier's own cross-check). The corpus covers what used to hide prose from the grammar:
 // code spans across paragraphs, unclosed and invalid fences, escaped
 // backticks, indented code, list items, link destinations, autolinks, raw
 // HTML and math. Where the grammar cannot tell what Pandoc does with a line
@@ -21,6 +21,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fc from 'fast-check';
 import { findCitations, findQuotes } from '../bin/lib/citation-grammar.js';
+import { compareReadings, readWithPandoc } from '../bin/lib/verify/pandoc-reading.js';
 import { needsTool } from './lib/export-fixture.js';
 
 /** Pandoc's AST of `md`, read as Pandoc markdown. */
@@ -58,14 +59,12 @@ function pandocQuotes(md: string): string[] {
 }
 
 /**
- * The quotations Pandoc reads in `md` that the grammar does not find. The
- * grammar's text keeps a link's address, so Pandoc's words need only appear
- * in it in order.
+ * The quotations Pandoc reads in `md` that the grammar does not find where
+ * Pandoc reads them, as the verifier's cross-check compares the two readings
+ * (one or two quoted words are a term, which Pass 3 does not check).
  */
-function quotesMissed(md: string): string[] {
-  const found = findQuotes(md).map((q) => wordsOf(q.text).split(' '));
-  // One or two quoted words are a term, which Pass 3 does not check.
-  return pandocQuotes(md).filter((q) => q.split(' ').length >= 3 && !found.some((f) => isSubsequence(q.split(' '), f)));
+async function quotesMissed(md: string): Promise<string[]> {
+  return compareReadings(md, await readWithPandoc(md)).rows.map((r) => r.citekey);
 }
 
 /** The key of every citation in every Pandoc `Cite` node of `md`, in document order. */
@@ -290,8 +289,8 @@ test('pandoc parity: where a code span runs on past a line break, the grammar re
   }
 });
 
-test('pandoc parity: every quotation Pandoc reads is one the grammar finds', needsTool('pandoc'), () => {
-  for (const md of [...QUOTE_CORPUS, ...CORPUS]) assert.deepEqual(quotesMissed(md), [], md);
+test('pandoc parity: every quotation Pandoc reads is one the grammar finds', needsTool('pandoc'), async () => {
+  for (const md of [...QUOTE_CORPUS, ...CORPUS, ...READS_MORE, ...NO_QUOTE_CORPUS]) assert.deepEqual(await quotesMissed(md), [], md);
 });
 
 test('pandoc parity: words Pandoc quotes past an apostrophe inside its own quotation are inside a quotation the grammar finds', needsTool('pandoc'), () => {
@@ -357,21 +356,21 @@ const doc = (pieces: fc.Arbitrary<string>, seps: readonly string[]): fc.Arbitrar
 const certainDocArb = doc(fc.oneof(citeArb, fc.constantFrom(...PROSE), fc.constantFrom(...PROSE)), BLOCK_SEPARATORS);
 const anyDocArb = doc(fc.oneof(citeArb, fc.constantFrom(...PROSE, ...UNCERTAIN), fc.constantFrom(...PROSE, ...UNCERTAIN)), [...BLOCK_SEPARATORS, ...LINE_SEPARATORS]);
 
-test('pandoc parity: the grammar reads the same keys and quotations as Pandoc on generated drafts', needsTool('pandoc'), () => {
+test('pandoc parity: the grammar reads the same keys and quotations as Pandoc on generated drafts', needsTool('pandoc'), async () => {
   const docs = fc.sample(certainDocArb, { numRuns: 200, seed: 20261127 });
   // One Pandoc run for all of them; on a mismatch, find the draft that differs.
   const all = docs.join('\n\n* * *\n\n');
   if (JSON.stringify(grammarKeys(all)) !== JSON.stringify(pandocKeys(all))) {
     for (const md of docs) assert.deepEqual(grammarKeys(md), pandocKeys(md), md);
   }
-  if (quotesMissed(all).length > 0) for (const md of docs) assert.deepEqual(quotesMissed(md), [], md);
+  if ((await quotesMissed(all)).length > 0) for (const md of docs) assert.deepEqual(await quotesMissed(md), [], md);
 });
 
-test('pandoc parity: on any generated draft, the grammar reads every key and quotation Pandoc reads', needsTool('pandoc'), () => {
+test('pandoc parity: on any generated draft, the grammar reads every key and quotation Pandoc reads', needsTool('pandoc'), async () => {
   for (const md of fc.sample(anyDocArb, { numRuns: 300, seed: 20261127 })) {
     const p = pandocKeys(md);
     const g = grammarKeys(md);
     assert.ok(isSubsequence(p, g), `${md}\npandoc ${JSON.stringify(p)}\ngrammar ${JSON.stringify(g)}`);
-    assert.deepEqual(quotesMissed(md), [], md);
+    assert.deepEqual(await quotesMissed(md), [], md);
   }
 });

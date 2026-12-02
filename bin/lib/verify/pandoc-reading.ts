@@ -18,12 +18,17 @@
 // that is installed but cannot read the text blocks: the check never passes
 // without running.
 //
-// Pandoc's JSON has no source positions, so a span is located in the draft
-// by its first words.
+// Pandoc's JSON has no source positions, so a quotation is located in the
+// draft by its words: where they run on in order, passing over only what
+// Pandoc leaves out of a quotation (a citation, a link's address, code, math,
+// a note), and with the words Pandoc prints around it in its block. A
+// quotation the grammar reads covers it only there, and only when the words
+// are in the text the grammar checks; each place Pandoc quotes needs a
+// quotation of its own, so the same words quoted elsewhere cover nothing.
 
 import { tmpdir } from 'node:os';
 import { PANDOC_READER, PandocError, runPandoc } from '../pandoc.js';
-import { escapeRe, findCitations, findQuotes, type Citation, type Quote } from '../citation-grammar.js';
+import { findCitations, findQuotes, nonProseRanges, type Citation, type Quote } from '../citation-grammar.js';
 import { checkedWordCount, MIN_SHORT_WORDS } from './quote-match.js';
 import { oneLine } from './verdict-rows.js';
 import type { Pass1Result } from './pass1.js';
@@ -33,6 +38,11 @@ export interface PandocQuote {
   block: boolean;
   /** Its words as Pandoc prints them, citations, code, math and notes left out. */
   text: string;
+  /** It stands inside another quotation Pandoc reads, whose words hold its own. */
+  nested: boolean;
+  /** Up to CONTEXT_WORDS words Pandoc prints right before it and right after it in its block; none for a block quote. */
+  before: string[];
+  after: string[];
 }
 
 /** How Pandoc read a text, or why it did not. */
@@ -61,27 +71,71 @@ function printedText(n: unknown): string {
   return ` ${printedText(n.c)} `;
 }
 
-/** Every key Pandoc cites in `doc`, in order, and every quotation it reads. */
+/** How many words around an inline quotation locate it in the draft. */
+const CONTEXT_WORDS = 3;
+
+// The nodes that start a block of their own: the words around a quotation
+// that locate it are those of its own block. A metadata field is one too.
+const BLOCKS = new Set([
+  'Para', 'Plain', 'Header', 'LineBlock', 'BlockQuote', 'OrderedList', 'BulletList', 'DefinitionList',
+  'Div', 'Table', 'Figure', 'MetaInlines', 'MetaBlocks', 'MetaString',
+]);
+
+/** Every key Pandoc cites in `doc`, in order, and every quotation it reads, in order. */
 function readAst(doc: unknown): { keys: string[]; quotes: PandocQuote[] } {
   const keys: string[] = [];
   const quotes: PandocQuote[] = [];
-  const walk = (n: unknown): void => {
-    if (Array.isArray(n)) { for (const x of n) walk(x); return; }
-    if (!isNode(n)) return;
-    if (n.t === 'Cite') {
-      const [citations] = n.c as [Array<{ citationId?: unknown }>];
-      for (const c of citations) if (typeof c.citationId === 'string') keys.push(c.citationId);
-    } else if (n.t === 'Quoted') {
-      quotes.push({ block: false, text: printedText((n.c as unknown[])[1]).replace(/\s+/g, ' ').trim() });
-    } else if (n.t === 'BlockQuote') {
-      quotes.push({ block: true, text: printedText(n.c).replace(/\s+/g, ' ').trim() });
-    }
-    // A quotation inside a citation's text, a note, a list or a quotation is read too.
-    for (const v of Object.values(n)) walk(v);
+  // The words printed so far in the block being read, and its inline
+  // quotations, each with where its words end, to take the words after it.
+  let block: { words: string[]; open: Array<{ q: PandocQuote; end: number }> } = { words: [], open: [] };
+  const inBlockOfItsOwn = (read: () => void): void => {
+    const outer = block;
+    block = { words: [], open: [] };
+    read();
+    for (const { q, end } of block.open) q.after = block.words.slice(end, end + CONTEXT_WORDS);
+    block = outer;
   };
-  walk(doc);
+  const walk = (n: unknown, inQuote: boolean): void => {
+    if (Array.isArray(n)) { for (const x of n) walk(x, inQuote); return; }
+    if (!isNode(n)) return;
+    const t = String(n.t);
+    if (t === 'Str') { block.words.push(...wordsOf(String(n.c))); return; }
+    if (t === 'Cite') {
+      // Its keys, and the quotations in each citation's prefix and suffix,
+      // which Pandoc prints apart from the text around the citation. Its
+      // second part is the citation as typed, which holds no quotation.
+      const [citations] = n.c as [Array<{ citationId?: unknown; citationPrefix?: unknown; citationSuffix?: unknown }>];
+      for (const c of citations) {
+        if (typeof c.citationId === 'string') keys.push(c.citationId);
+        inBlockOfItsOwn(() => walk(c.citationPrefix, false));
+        inBlockOfItsOwn(() => walk(c.citationSuffix, false));
+      }
+      return;
+    }
+    if (t === 'Note') { inBlockOfItsOwn(() => walk(n.c, false)); return; }
+    if (NOT_QUOTED_TEXT.has(t)) return;
+    if (t === 'Quoted') {
+      const inner = (n.c as unknown[])[1];
+      const q: PandocQuote = { block: false, text: oneSpaced(printedText(inner)), nested: inQuote, before: block.words.slice(-CONTEXT_WORDS), after: [] };
+      quotes.push(q);
+      walk(inner, true);
+      block.open.push({ q, end: block.words.length });
+      return;
+    }
+    if (t === 'BlockQuote') {
+      quotes.push({ block: true, text: oneSpaced(printedText(n.c)), nested: inQuote, before: [], after: [] });
+      inBlockOfItsOwn(() => walk(n.c, true));
+      return;
+    }
+    // A quotation inside a link's text, a list, a table or a note is read too.
+    if (BLOCKS.has(t)) inBlockOfItsOwn(() => { for (const v of Object.values(n)) walk(v, inQuote); });
+    else for (const v of Object.values(n)) walk(v, inQuote);
+  };
+  walk(doc, false);
   return { keys, quotes };
 }
+
+const oneSpaced = (s: string): string => s.replace(/\s+/g, ' ').trim();
 
 // Pandoc older than 2.15 has no sandbox. Reading markdown into JSON reads no
 // file and fetches nothing there either, so such a Pandoc is read without it.
@@ -141,23 +195,183 @@ function wordsOf(s: string): string[] {
   return s.normalize('NFKC').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 }
 
-/** Whether `sub` is `all` with some words left out, in order. */
-function isSubsequence(sub: readonly string[], all: readonly string[]): boolean {
-  let i = 0;
-  for (const w of all) if (w === sub[i]) i += 1;
-  return i === sub.length;
+/** A word of the draft, folded as wordsOf folds Pandoc's, and where it stands. */
+interface DraftWord {
+  word: string;
+  start: number;
+  end: number;
+  /** It stands where Pandoc may print nothing of a quotation (unprintedRanges). */
+  unprinted: boolean;
 }
 
-/** The line of `md` (1-based) where `text` starts, found by its first words; null when it cannot be found. */
-function lineOf(md: string, text: string): number | null {
-  const words = text.match(/[\p{L}\p{N}]+/gu) ?? [];
-  if (words.length === 0) return null;
-  for (const n of [4, 2, 1]) {
-    const re = new RegExp(words.slice(0, n).map(escapeRe).join(String.raw`[^\p{L}\p{N}]+`), 'iu');
-    const m = re.exec(md);
-    if (m) return md.slice(0, m.index).split('\n').length;
+// A run of a word's characters, entities included, in the draft.
+const RAW_WORD = /(?:[\p{L}\p{N}\p{M}]|&(?:#[xX][0-9a-fA-F]{1,6}|#\d{1,7}|[A-Za-z]+);)+/gu;
+
+/** Whether `i` falls inside one of `rs`, sorted by start and not overlapping. */
+function inSorted(rs: ReadonlyArray<readonly [number, number]>, i: number): boolean {
+  let lo = 0;
+  let hi = rs.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (rs[mid]![1] <= i) lo = mid + 1;
+    else hi = mid;
   }
-  return null;
+  return lo < rs.length && rs[lo]![0] <= i;
+}
+
+/** The words of `md` in order, entities decoded. */
+function draftWords(md: string, unprinted: ReadonlyArray<readonly [number, number]>): DraftWord[] {
+  const out: DraftWord[] = [];
+  for (const m of md.matchAll(RAW_WORD)) {
+    const start = m.index;
+    const end = start + m[0].length;
+    const flag = inSorted(unprinted, start);
+    for (const word of wordsOf(decodeEntities(m[0]))) out.push({ word, start, end, unprinted: flag });
+  }
+  return out;
+}
+
+// What Pandoc leaves out of the words of a quotation it prints, beyond what
+// the grammar reads as code, math or markup: a citation key, a note and a
+// footnote's mark, attributes, a reference link's label, a link's address, a
+// list item's or an example's marker, a fenced div's line, a TeX command, and
+// math. A word in one of these may be passed over when a quotation is looked
+// for in the draft; each word Pandoc prints is matched where it stands, so
+// taking in too much here only lets a quotation's words skip such spans.
+const UNPRINTED = [
+  /@[\p{L}\p{N}_][\p{L}\p{N}_:.#$%&\-+?<>~/]*/gu,
+  /\[\^[^\]\s]+\]/g,
+  /\{[^{}\n]*\}/g,
+  /\][ \t]?\[[^\]\n]*\]/g,
+  /\]\((?:[^()\n]|\([^()\n]*\))*\)/g,
+  /^(?:[ \t]*(?:>|[-*+:~]|\(?(?:\d{1,9}|#|[A-Za-z]|[ivxlcdmIVXLCDM]{1,8}|@[\w-]*)[.)])(?=[ \t]|$))+/gm,
+  /^ {0,3}:{3,}[^\n]*/gm,
+  /\\[A-Za-z]+\*?(?:\[[^\]\n]*\]|\{[^{}\n]*\})*/g,
+  /\$\$[\s\S]*?\$\$|\$(?=\S)[^$\n]*\S\$/g,
+] as const;
+
+/** Where Pandoc may print none of the words of a quotation in `md`, sorted and merged. */
+function unprintedRanges(md: string, cites: readonly Citation[]): Array<[number, number]> {
+  const rs: Array<[number, number]> = [...nonProseRanges(md), ...cites.map((c): [number, number] => [c.start, c.end])];
+  for (const re of UNPRINTED) for (const m of md.matchAll(re)) rs.push([m.index, m.index + m[0].length]);
+  // An inline note, `^[...]`, to its matching bracket.
+  for (let i = md.indexOf('^['); i !== -1; i = md.indexOf('^[', i + 1)) {
+    let depth = 0;
+    let j = i + 1;
+    for (; j < md.length; j += 1) {
+      if (md[j] === '[') depth += 1;
+      else if (md[j] === ']' && --depth === 0) break;
+    }
+    rs.push([i, j + 1]);
+  }
+  rs.sort((a, b) => a[0] - b[0]);
+  const merged: Array<[number, number]> = [];
+  for (const [a, b] of rs) {
+    const last = merged.at(-1);
+    if (last && a <= last[1]) last[1] = Math.max(last[1], b);
+    else merged.push([a, b]);
+  }
+  return merged;
+}
+
+/**
+ * Each place `words` stand in the draft `d`, in order: the indices of the
+ * draft's words they match, passing over only unprinted ones between them.
+ */
+function placesOf(words: readonly string[], d: readonly DraftWord[], at: ReadonlyMap<string, readonly number[]>): number[][] {
+  const out: number[][] = [];
+  for (const first of at.get(words[0]!) ?? []) {
+    const matched = [first];
+    for (let j = first + 1; matched.length < words.length && j < d.length; j += 1) {
+      if (d[j]!.word === words[matched.length]) matched.push(j);
+      else if (!d[j]!.unprinted) break;
+    }
+    if (matched.length === words.length) out.push(matched);
+  }
+  return out;
+}
+
+/** Whether the words around `place` in `d` are those Pandoc prints around the quotation, unprinted ones passed over. */
+function inContext(d: readonly DraftWord[], place: readonly number[], before: readonly string[], after: readonly string[]): boolean {
+  let j = place[0]! - 1;
+  for (let k = before.length - 1; k >= 0; j -= 1) {
+    if (j < 0) return false;
+    if (d[j]!.word === before[k]) k -= 1;
+    else if (!d[j]!.unprinted) return false;
+  }
+  j = place.at(-1)! + 1;
+  for (let k = 0; k < after.length; j += 1) {
+    if (j >= d.length) return false;
+    if (d[j]!.word === after[k]) k += 1;
+    else if (!d[j]!.unprinted) return false;
+  }
+  return true;
+}
+
+/** The 1-based line of offset `i` in `md`. */
+const lineAt = (md: string, i: number): number => md.slice(0, i).split('\n').length;
+
+/**
+ * The quotations Pandoc reads in `md` that no quotation the grammar reads
+ * covers, each with the lines it may stand on.
+ *
+ * A quotation is covered at a place where its words run on in the draft, in
+ * a quotation the grammar reads, and in that quotation's checked text (not in
+ * a citation inside it). Each quotation takes a place of its own, so where
+ * Pandoc quotes the same words twice, two quotations must cover them. The
+ * longest are placed first, so that a short quotation does not take a place
+ * inside a longer one. A place where the words around it are the words
+ * Pandoc prints around the quotation is taken before any other; where there
+ * is none (a word read differently there), any place is. A quotation inside
+ * another is covered with it.
+ */
+function uncoveredQuotes(
+  md: string,
+  quotes: readonly PandocQuote[],
+  grammar: { cites: readonly Citation[]; quotes: readonly Quote[] },
+): Array<{ q: PandocQuote; line: number | null }> {
+  const d = draftWords(md, unprintedRanges(md, grammar.cites));
+  const at = new Map<string, number[]>();
+  d.forEach((w, i) => { const list = at.get(w.word); if (list) list.push(i); else at.set(w.word, [i]); });
+  const taken = new Set<number>();
+  // The quotation the grammar reads that holds `place` in its checked text,
+  // with how many of its own words lie outside the place: the fewer, the
+  // closer the two readings are.
+  const coverOf = (place: readonly number[]): number | null => {
+    const s = d[place[0]!]!.start;
+    const e = d[place.at(-1)!]!.end;
+    let best: number | null = null;
+    for (const g of grammar.quotes) {
+      if (g.start > s || e > g.end) continue;
+      const inside = grammar.cites.filter((c) => c.start >= g.start && c.end <= g.end);
+      if (place.some((i) => inside.some((c) => d[i]!.start >= c.start && d[i]!.start < c.end))) continue;
+      let spare = 0;
+      for (const w of d) if (w.start >= g.start && w.end <= g.end && !w.unprinted && (w.start < s || w.end > e)) spare += 1;
+      if (best === null || spare < best) best = spare;
+    }
+    return best;
+  };
+  const out: Array<{ q: PandocQuote; line: number | null }> = [];
+  const checked = quotes
+    .filter((q) => !q.nested && wordsOf(q.text).length > 0 && checkedWordCount(q.text) >= MIN_SHORT_WORDS)
+    .map((q) => ({ q, words: wordsOf(q.text) }))
+    .sort((a, b) => b.words.length - a.words.length);
+  for (const { q, words } of checked) {
+    const free = placesOf(words, d, at).filter((p) => !p.some((i) => taken.has(i)));
+    const located = free.filter((p) => inContext(d, p, q.before, q.after));
+    const candidates = located.length > 0 ? located : free;
+    let best: { place: number[]; spare: number } | null = null;
+    for (const place of candidates) {
+      const spare = coverOf(place);
+      if (spare !== null && (best === null || spare < best.spare)) best = { place, spare };
+    }
+    // Not covered: it stands where its words and those around it are, or
+    // else at the first place its words are.
+    const place = best?.place ?? candidates[0] ?? null;
+    if (place && (best || located.length > 0)) for (const i of place) taken.add(i);
+    if (!best) out.push({ q, line: place ? lineAt(md, d[place[0]!]!.start) : null });
+  }
+  return out;
 }
 
 /** What the grammar and Pandoc read differently in a text. */
@@ -172,6 +386,13 @@ export interface CrossCheck {
 
 /** The longest a quotation's text runs in its row's key. */
 const KEY_CHARS = 80;
+
+/** `lines` as a reason reads them: `on line 3`, `on lines 3 and 7`. */
+function onLines(lines: readonly number[]): string {
+  if (lines.length === 0) return '';
+  if (lines.length === 1) return ` on line ${lines[0]}`;
+  return ` on lines ${lines.slice(0, -1).join(', ')} and ${lines.at(-1)}`;
+}
 
 /**
  * Compare Pandoc's `reading` of `md` with the grammar's: its citations and
@@ -199,26 +420,21 @@ export function compareReadings(
   }
   const known = new Set(grammar.cites.flatMap((c) => c.items.map((i) => i.key)));
   const pandocOnlyKeys = [...new Set(reading.keys.filter((k) => !known.has(k)))];
-  const found = grammar.quotes.map((q) => wordsOf(decodeEntities(q.text)));
-  const rows: Pass1Result[] = [];
-  const seen = new Set<string>();
-  for (const q of reading.quotes) {
-    const words = wordsOf(q.text);
-    if (words.length === 0 || checkedWordCount(q.text) < MIN_SHORT_WORDS) continue;
-    if (found.some((f) => isSubsequence(words, f))) continue;
+  // One row for each text quoted, with every line it is quoted on.
+  const byKey = new Map<string, { block: boolean; lines: Set<number> }>();
+  for (const { q, line } of uncoveredQuotes(md, reading.quotes, grammar)) {
     const shown = q.text.length > KEY_CHARS ? `${q.text.slice(0, KEY_CHARS).trimEnd()}…` : q.text;
     const citekey = oneLine(`“${shown}”`);
-    if (seen.has(citekey)) continue;
-    seen.add(citekey);
-    const line = lineOf(md, q.text);
-    const where = line === null ? '' : ` on line ${line}`;
-    rows.push({
-      citekey, verdict: 'UNPARSEABLE', titleJW: 0, authorJW: 0,
-      reason: `Pandoc prints a ${q.block ? 'block quotation' : 'quotation'}${where} that the verifier did not read as one, ` +
-        'so it was not checked against its source — if it quotes a source, write it in double quotes (or as a `>` block quote) ' +
-        'with its [@key] citation right after it; if its single marks are apostrophes (’90s, ’em), type them as ’ or \\\'',
-    });
+    const entry = byKey.get(citekey) ?? { block: q.block, lines: new Set<number>() };
+    if (line !== null) entry.lines.add(line);
+    byKey.set(citekey, entry);
   }
+  const rows: Pass1Result[] = [...byKey].map(([citekey, { block, lines }]) => ({
+    citekey, verdict: 'UNPARSEABLE', titleJW: 0, authorJW: 0,
+    reason: `Pandoc prints a ${block ? 'block quotation' : 'quotation'}${onLines([...lines].sort((a, b) => a - b))} that the verifier did not read as one, ` +
+      'so it was not checked against its source — if it quotes a source, write it in double quotes (or as a `>` block quote) ' +
+      'with its [@key] citation right after it; if its single marks are apostrophes (’90s, ’em), type them as ’ or \\\'',
+  }));
   return { status: 'checked', pandocOnlyKeys, rows };
 }
 

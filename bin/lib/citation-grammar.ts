@@ -850,6 +850,16 @@ export function codeRanges(md: string): Array<[number, number]> {
 }
 
 /**
+ * Character ranges that are not prose in any reading the grammar makes of
+ * `md`: code, math and markup (link destinations and titles, reference
+ * definitions, autolinks and raw HTML), sorted and merged.
+ */
+export function nonProseRanges(md: string): Array<[number, number]> {
+  const s = structureOf(md);
+  return mergeRanges([...s.notProse, ...s.pandocNotProse]).map(([a, b]): [number, number] => [a, b]);
+}
+
+/**
  * The bracketed groups of `md` that may be citation clusters: no nested
  * brackets, at least one `@`, wholly in prose, not escaped as `\[`, and not a
  * link (a bracket followed by `(`) or a reference link (one followed by `[`,
