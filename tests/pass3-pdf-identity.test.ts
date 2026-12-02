@@ -252,6 +252,80 @@ for (const title of ['Time cells in the hippocampus', 'Attention is not unitary'
   }
 }
 
+// Other journals open a commentary, a discussion or a reply with other words,
+// on a line of their own between its own title and byline and the work's.
+const TIME_CELLS = 'Time cells in the hippocampus';
+const aboutTimeCells = (intro: string[]): string[] => [
+  'Why rhythm is not attention', 'John Smith', 'University of Somewhere', ...intro, TIME_CELLS,
+  'by Doe, J., and Roe, K. (2014). Front. Psychol. 5:123.', COMMENTARY_SAYS,
+];
+for (const intro of [
+  ['Discussion of'], ['Invited commentary on'], ['Invited Commentary on'], ['Authors\' reply to'], ['Authors’ Response to'], ['Author\'s reply to'],
+  ['Re:'], ['Commentary to'], ['A commentary to'], ['Commentary regarding'], ['Rejoinder to'],
+]) {
+  test(`pass 3: a commentary that opens "${intro[0]}" above the work's title and authors is not that work`, async () => {
+    const results = await pass3(COMMENTARY_DRAFT, doeBib(TIME_CELLS), { '/c.pdf': textPdf(aboutTimeCells(intro)) });
+    assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE'], showPass3(results));
+    assert.match(results[0]!.reason, new RegExp(`c\\.pdf: not the cited work: "${intro[0]}" above its title is a notice's heading`));
+  });
+}
+
+// The same openings with the work's title on their own line.
+for (const line of [`Re: ${TIME_CELLS}`, `Discussion of “${TIME_CELLS}” by Doe and Roe`, `Authors’ reply to “${TIME_CELLS}”`]) {
+  test(`pass 3: a commentary headed "${line}" is not the work it names`, async () => {
+    const pdf = textPdf(['Why rhythm is not attention', 'John Smith', line, COMMENTARY_SAYS]);
+    const results = await pass3(COMMENTARY_DRAFT, doeBib(TIME_CELLS), { '/c.pdf': pdf });
+    assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE'], showPass3(results));
+    assert.match(results[0]!.reason, /c\.pdf: not the cited work: it prints its title within .*, a notice's heading/);
+  });
+}
+
+// A bare label ("Reply", "Rejoinder") is no notice: a reply's own PDF prints
+// it above its own title. With it, or with no opening line at all, another
+// work's title and its one-name byline above the work's title still mean the
+// PDF may be that other work, so a sentence of it is not verified as the
+// work's.
+for (const intro of [['Rejoinder'], ['Reply'], ['Response'], []]) {
+  test(`pass 3: another work's title and one-name byline above the work's title, with ${intro.length ? `"${intro[0]}"` : 'no opening line'}, is not confirmed as the work`, async () => {
+    const results = await pass3(COMMENTARY_DRAFT, doeBib(TIME_CELLS), { '/c.pdf': textPdf(aboutTimeCells(intro)) });
+    assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE'], showPass3(results));
+    assert.match(results[0]!.reason, /^quote found word for word, but in the .*\/c\.pdf, which pensmith could not confirm is the cited work \("John Smith" above the title may be another work's\)/);
+  });
+}
+
+test('pass 3: another work\'s title over a one-name byline with its affiliation on the same line is not confirmed as the work', async () => {
+  const pdf = textPdf(['Why rhythm is not attention', 'John Smith, University of Somewhere', 'Reply', TIME_CELLS, 'by Doe, J., and Roe, K.', COMMENTARY_SAYS]);
+  const results = await pass3(COMMENTARY_DRAFT, doeBib(TIME_CELLS), { '/c.pdf': pdf });
+  assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE'], showPass3(results));
+  assert.match(results[0]!.reason, /could not confirm is the cited work \("John Smith, University of Somewhere" above the title may be another work's\)/);
+});
+
+// The work's own PDF, with a real sentence of it and a made-up one.
+const OWN_SAYS = 'Hippocampal neurons fire at successive moments of a delay between two events.';
+const OWN_DRAFT = [
+  '# Results',
+  '',
+  'Doe and Roe report that "hippocampal neurons fire at successive moments of a delay" [@doe2014, p. 1].',
+  '',
+  'They add that "hippocampal neurons never fire during a delay" [@doe2014, p. 1].',
+  '',
+].join('\n');
+
+// A journal's sidebar, which pdf.js can read before the title, names its
+// editors and reviewers one to a line, under a field's label or an
+// affiliation, not under a title.
+for (const reviewed of ['Reviewed by:', 'Reviewed by']) {
+  test(`pass 3: a work's own PDF whose sidebar ("${reviewed}") is read above its title is the work`, async () => {
+    const own = textPdf([
+      'OPEN ACCESS', 'Edited by:', 'Jane Editor,', 'University of Elsewhere, UK', reviewed, 'John Reviewer,', 'University of Somewhere, UK',
+      'Ann Other, Institute of Things, Germany', '*Correspondence:', 'Jane Doe', TIME_CELLS, 'Jane Doe and Kim Roe', 'Abstract', OWN_SAYS,
+    ]);
+    const results = await pass3(OWN_DRAFT, doeBib(TIME_CELLS), { '/own.pdf': own });
+    assert.deepEqual(results.map((r) => r.verdict), ['OK', 'NOT_FOUND'], showPass3(results));
+    for (const r of results) assert.doesNotMatch(r.reason, /could not confirm/);
+  });
+}
+
 test('pass 3: a commentary listed after the work\'s own doubtful copy is not read in its place', async () => {
   const title = 'Time cells in the hippocampus';
   // pdf.js ran the label into the title, so the work's own copy is only suspected of being it.

@@ -304,10 +304,12 @@ const REFERENCE_TAIL = /\b\d+\s*\(\s*\d+(?:\s*[-–]\s*\d+)?\s*\)|\bpp?\.\s*\d|\
 
 // The opening of a notice about another work: a correction, a comment, a
 // reply, a retraction notice, a review or an obituary prints that work's
-// title, authors and DOI. A commentary may open "A commentary on", or put the
-// work's title in its own ("Commentary: <title>", "Response: Commentary:
-// <title>"). A label alone ("COMMENTARY", "OPINION") is not one: a
-// commentary's own PDF prints it above its title. A retracted work's own
+// title, authors and DOI. A commentary or a discussion may open "A commentary
+// on", "Invited commentary on", "Discussion of", "Authors' reply to" or "Re:",
+// or put the work's title in its own ("Commentary: <title>", "Response:
+// Commentary: <title>", "Re: <title>"). A label alone ("COMMENTARY",
+// "OPINION", "Reply") is not one: a commentary's own PDF prints it above its
+// title. "Comment to the editor" is a letter's label. A retracted work's own
 // stamp ("RETRACTED ARTICLE") is not one either: the retraction check flags
 // the work itself.
 // "Review of" is a notice only as a label of its own, or before a quoted
@@ -316,11 +318,12 @@ const NOTICE = new RegExp(
   '^\\W*(?:(?:' +
     [
       'errat(?:um|a)', 'corrigend(?:um|a)', 'correction', "(?:author|publisher)(?:['’]s)? correction", 'addendum',
-      '(?:an?\\s+)?(?:general\\s+)?(?:comments?|commentary)\\s+on', '(?:an?\\s+|in\\s+)?(?:reply|response)\\s+to',
+      '(?:an?\\s+)?(?:invited\\s+)?(?:general\\s+)?(?:comments?|commentary)\\s+(?:on|regarding|to(?!\\s+the\\s+editor\\b))',
+      '(?:an?\\s+|in\\s+)?(?:reply|response|rejoinder)\\s+to', "(?:the\\s+)?authors?(?:['’]s?)?\\s+(?:reply|response)\\s+to", 'discussion\\s+of',
       'retraction', 'withdrawal(?: notice)?', 'expression of concern', "editor(?:['’]s|s['’])? note", 'book reviews?',
       'review of(?=\\W*$|\\s*[:"“‘\'«])', 'news (?:&|and) views', 'in memoriam',
     ].join('|') +
-    ')\\b|(?:comment|commentary|reply|response)\\s*:)',
+    ')\\b|(?:comment|commentary|reply|response|re)\\s*:)',
   'i',
 );
 
@@ -576,8 +579,9 @@ function whyNot(shown: string, r: Hydration, titlePrinted: boolean): string {
  * neighbours.
  *   - `confirmed`: the opening prints the work's title as a title of its own,
  *     in its title block, with one of its authors named next to it and no
- *     other work above it: no other work's byline or running text, and no
- *     line that prints the title within longer text.
+ *     other work above it: no other work's byline (one name under a title
+ *     counts) or running text, and no line that prints the title within
+ *     longer text.
  *   - `refuted`: it does not print the title at all, which fails to show
  *     that it is the work, or prints it under or within a notice's or a
  *     supplement's heading ("A commentary on", "Commentary: <title>"), which
@@ -619,6 +623,34 @@ function othersByline(c: NamedWork, line: string): boolean {
   if (!names) return false;
   const surely = names.length >= 2 || /\.\s*$/.test(line) || names.some((n) => n.split(/\s+/).some((t) => INITIALS.test(t)));
   return surely && names.every((n) => shareNamed(c, bylineWords(n)) === 0);
+}
+
+// Words an affiliation prints.
+const AFFILIATION = /\b(?:universit(?:y|ies|é|ät|à|ad)|department|institute|college|school|laborator(?:y|ies)|centre|center|hospital|faculty|academy)\b/i;
+
+/** The name of a byline that sets its affiliation after it on the same line ("John Smith, University of Somewhere"). */
+function nameBeforeAffiliation(line: string): string[] | undefined {
+  const at = line.search(/[,(]/);
+  return at > 0 && AFFILIATION.test(line.slice(at)) ? bylineNames(line.slice(0, at)) : undefined;
+}
+
+/**
+ * Whether line `i` of `lines` is another work's byline of one name, set
+ * under that work's title ("Why rhythm is not attention" / "John Smith"), as
+ * a commentary or a reply sets its own above the title it is about.
+ * othersByline does not take one name on its own, since a subject heading
+ * reads as one ("Infectious Disease"); under a line that could be a title, it
+ * is a byline. The line above is no title when it names a field ("Reviewed
+ * by:"), runs on to the name ("Translated by"), or is an affiliation.
+ */
+function bylineUnderTitle(c: NamedWork, lines: readonly string[], i: number): boolean {
+  const names = i > 0 ? (bylineNames(lines[i]!) ?? nameBeforeAffiliation(lines[i]!)) : undefined;
+  if (!names || label(lines[i]!) || names.some((n) => shareNamed(c, bylineWords(n)) > 0)) return false;
+  const title = lines[i - 1]!;
+  return (
+    titleLike(title) && !label(title) && !notTheWorkHeading(title) && !bylineNames(title) && !AFFILIATION.test(title) &&
+    !/:\s*$/.test(title) && !RUNS_ON.test(title)
+  );
 }
 
 /**
@@ -698,7 +730,9 @@ export function pdfIdentity(text: string, work: PrintedWork): PdfIdentity {
       refutedBy ??= marked !== undefined ? `"${line}" above its title is ${what}` : `it prints its title within "${line}", ${what}`;
       continue;
     }
-    const other = (within !== undefined && within < first ? opening[within] : undefined) ?? above.find((l) => othersByline(work, l) || runningText(l));
+    const other =
+      (within !== undefined && within < first ? opening[within] : undefined) ??
+      above.find((l, i) => othersByline(work, l) || runningText(l) || bylineUnderTitle(work, above, i));
     if (!whole && first < blockEnd && titleLike(opening[first]!)) within ??= first;
     let why: string | undefined;
     if (!whole) why = 'it prints the title only within a longer line';

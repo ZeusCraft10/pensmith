@@ -284,7 +284,10 @@ test('a supplement or an appendix that reprints a work\'s title and byline is no
 });
 
 test('a commentary that reprints a work\'s title and authors under its own is not that work', async () => {
-  for (const heading of ['A commentary on', 'A Commentary on', 'A reply to', 'A response to', 'In reply to', `Commentary: ${CITED}`, `Response: Commentary: ${CITED}`]) {
+  for (const heading of [
+    'A commentary on', 'A Commentary on', 'A reply to', 'A response to', 'In reply to', `Commentary: ${CITED}`, `Response: Commentary: ${CITED}`,
+    'Discussion of', 'Invited commentary on', 'Authors\' reply to', 'Author’s response to', 'Re:', `Re: ${CITED}`, 'Commentary regarding', 'Rejoinder to',
+  ]) {
     assert.doesNotMatch(await workOf([heading, CITED, OWN_BYLINE, NUMPY_DOI]), /NumPy/, heading);
   }
 });
