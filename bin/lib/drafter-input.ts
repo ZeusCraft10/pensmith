@@ -10,8 +10,8 @@
 // that no source supports ("gaps"), which stay out of the draft and are shown
 // to the author. draftProblems gives every reason a draft cannot be saved: it
 // is empty, cites a key outside the section's sources, cites none of them
-// when it has some, or writes a citation as text. write.ts sends a failing
-// draft back once, then refuses.
+// when it has some, writes a citation as text, or holds a metadata block.
+// write.ts sends a failing draft back once, then refuses.
 
 import { z } from 'zod/v4';
 import {
@@ -20,6 +20,7 @@ import {
   findRawCitations,
   findUnparseableCitations,
 } from './citation-grammar.js';
+import { findMetadataBlocks } from './metadata-block.js';
 import { interpolate, loadPrompt } from './prompt-loader.js';
 import { renderSourceContext, SourceContextEntrySchema } from './source-context.js';
 import { promptText } from './untrusted-fence.js';
@@ -114,6 +115,9 @@ export function draftProblems(d: SectionDraft, sourceKeys: readonly string[]): s
   }
   for (const u of findUnparseableCitations(d.draft, cites)) {
     problems.push(`"${u.raw.slice(0, QUOTED)}" is not a citation pensmith can read; write [@citekey] with a key from the list`);
+  }
+  for (const b of findMetadataBlocks(d.draft)) {
+    problems.push(`line ${b.line} opens a YAML metadata block (--- … ---), which the export would read as document metadata; leave it out, and use --- only as a rule with blank lines around it`);
   }
   return problems;
 }

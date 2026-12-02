@@ -1,0 +1,93 @@
+// bin/lib/metadata-block.ts — YAML metadata blocks in a draft.
+//
+// Pandoc reads a block that opens with a `---` line and closes with a `---`
+// or `...` line as document metadata wherever a block may start: at the top,
+// after a blank line or a fenced block, and inside a block quote, a list
+// item, a note or a div. Citeproc lets `references:` there replace or add to
+// the bibliography file, and `nocite`, `suppress-bibliography` or
+// `link-citations` change the reference list; any other key just hides its
+// text from the export. pensmith's text never needs metadata (the title comes
+// from the outline, the references from CITATIONS.bib), so the verifier
+// blocks a section holding such a block, and the export reads markdown with
+// the extension off (bin/lib/pandoc.ts) so that none it missed can set
+// metadata either.
+//
+// Pandoc parses the block as YAML and takes it only when it is a mapping, or
+// holds nothing but comments; a scalar or a list between the lines is read as
+// text. YAML it cannot parse stops Pandoc altogether, so that is reported too.
+
+import { parse } from 'yaml';
+import { codeRanges, inSorted } from './citation-grammar.js';
+
+export interface MetadataBlock {
+  /** The 1-based line of its opening `---`. */
+  line: number;
+  /** The offset of that line in the text. */
+  start: number;
+  /** The keys it sets (none for a block of comments), or null when Pandoc cannot read its YAML. */
+  keys: string[] | null;
+}
+
+// What may stand before a block's own column: block-quote markers and the
+// indentation of a list item, a note or a div's content. Any indentation is
+// taken, so a block Pandoc would read in some container is never missed.
+const CONTAINER = /^(?:[ \t]*>[ \t]?)*[ \t]*/;
+const OPENER = /^---[ \t]*$/;
+const CLOSER = /^(?:---|\.\.\.)[ \t]*$/;
+// A fenced code block or a fenced div ends a block, so a `---` right after
+// one of its fence lines starts a new block.
+const FENCE = /^(?:`{3,}|~{3,}|:{3,})/;
+
+interface Line { text: string; content: string; prefix: string; start: number }
+
+function linesOf(md: string): Line[] {
+  const out: Line[] = [];
+  let start = 0;
+  for (const raw of md.split('\n')) {
+    const text = raw.replace(/\r$/, '');
+    const prefix = CONTAINER.exec(text)![0];
+    out.push({ text, content: text.slice(prefix.length), prefix, start });
+    start += raw.length + 1;
+  }
+  return out;
+}
+
+/** The keys of the YAML `text` as Pandoc takes it, `undefined` when Pandoc reads it as text, or null when it cannot parse it. */
+function metadataKeys(text: string): string[] | null | undefined {
+  let value: unknown;
+  try {
+    value = parse(text);
+  } catch {
+    return null;
+  }
+  if (value === null || value === undefined) return [];
+  if (typeof value === 'object' && !Array.isArray(value)) return Object.keys(value);
+  return undefined;
+}
+
+/** Every YAML metadata block Pandoc would read in `md`, in order. */
+export function findMetadataBlocks(md: string): MetadataBlock[] {
+  const lines = linesOf(md);
+  const code = codeRanges(md);
+  const out: MetadataBlock[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const open = lines[i]!;
+    if (!OPENER.test(open.content) || inSorted(code, open.start)) continue;
+    // A `---` with a blank line after it is a rule; one under a line of text
+    // underlines a heading or belongs to that paragraph or list item.
+    const next = lines[i + 1];
+    if (next === undefined || next.content.trim() === '') continue;
+    const prev = lines[i - 1];
+    if (prev !== undefined && prev.content.trim() !== '' && !FENCE.test(prev.content)) continue;
+    const close = lines.findIndex((l, j) => j > i && CLOSER.test(l.content));
+    if (close === -1) continue;
+    const yaml = lines.slice(i + 1, close)
+      .map((l) => (l.text.startsWith(open.prefix) ? l.text.slice(open.prefix.length) : l.content))
+      .join('\n');
+    const keys = metadataKeys(yaml);
+    if (keys === undefined) continue;
+    out.push({ line: i + 1, start: open.start, keys });
+    i = close;
+  }
+  return out;
+}

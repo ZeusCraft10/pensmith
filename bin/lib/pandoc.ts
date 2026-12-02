@@ -8,8 +8,14 @@
 
 import { execFile } from 'node:child_process';
 
-/** How Pandoc reads a draft: the export and the verifier's cross-check alike. */
-export const PANDOC_READER: readonly string[] = ['--from', 'markdown'];
+/**
+ * How Pandoc reads a draft: the export and the verifier's cross-check alike.
+ * pensmith's text takes nothing from document metadata (the title comes from
+ * the outline, the references from CITATIONS.bib), so a YAML block in it is
+ * never read as metadata, where `references:` would replace the checked
+ * bibliography (the verifier blocks such a block too: metadata-block.ts).
+ */
+export const PANDOC_READER: readonly string[] = ['--from', 'markdown-yaml_metadata_block'];
 
 /** Why a Pandoc run gave no output. */
 export type PandocFailureKind = 'missing' | 'timeout' | 'failed';
