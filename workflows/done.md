@@ -64,6 +64,15 @@ unparseable `## Pass-2` table is treated as issues-present, never a silent clean
 > `zeroTracePdf` for pdf). The export-confirmation gate ALWAYS prompts (generic
 > confirm even on a clean paper); only `--yolo` skips it.
 
+0. **Blocking gate and re-check** (first, on every run; `--raw` and `--yolo`
+   skip neither): the compiled draft must be the one a gated compile wrote,
+   and every citation and quotation of the exact text being exported is
+   checked again (`bin/lib/export-gate.ts`). Where Pandoc is installed (always
+   for docx and pdf), that includes Pandoc's own reading of the text: a
+   quotation Pandoc prints that the verifier did not read blocks as
+   `UNPARSEABLE`, and a key only Pandoc reads is checked. Without Pandoc, done
+   warns that the comparison did not run.
+
 1. **Whole-paper Pass 4** (DONE-01): run `runPass4` over `.paper/DRAFT.md`. The
    per-paragraph orphan counts (HIGH-confidence, R8) feed the DONE-09 gate. A
    missing draft → error out and stop (run `pensmith compile` first).

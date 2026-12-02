@@ -71,7 +71,8 @@ Read the exit status of every pensmith command.
   has no DOI, arXiv ID, PMID or ISBN to look up), a citation
   it cannot check at all (RAW_CITATION for a DOI, "(Author, 2020)", a
   "[1]" marker or a reference list typed as text, UNPARSEABLE for a
-  broken `[@key]`), an approval
+  broken `[@key]` or for a quotation Pandoc prints that the verifier did
+  not read), an approval
   was refused, or the input was invalid. Report the reason as pensmith states it. Never
   edit `DRAFT.md`, `VERIFICATION.md`, `VERIFICATION.json`, the compiled
   `.paper/DRAFT.md` or the bibliography to make a check pass: compile and
