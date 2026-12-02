@@ -27,8 +27,9 @@
 // quotation of its own, so the same words quoted elsewhere cover nothing.
 
 import { tmpdir } from 'node:os';
-import { PANDOC_READER, PandocError, runPandoc } from '../pandoc.js';
-import { findCitations, findQuotes, nonProseRanges, type Citation, type Quote } from '../citation-grammar.js';
+import { lastLines, PANDOC_READER, PandocError, runPandoc } from '../pandoc.js';
+import { citedKeys, findCitations, findQuotes, inSorted, mergeRanges, nonProseRanges, type Citation, type Quote } from '../citation-grammar.js';
+import { decodeEntities } from '../csl-html.js';
 import { checkedWordCount, MIN_SHORT_WORDS } from './quote-match.js';
 import { oneLine } from './verdict-rows.js';
 import type { Pass1Result } from './pass1.js';
@@ -116,14 +117,14 @@ function readAst(doc: unknown): { keys: string[]; quotes: PandocQuote[] } {
     if (NOT_QUOTED_TEXT.has(t)) return;
     if (t === 'Quoted') {
       const inner = (n.c as unknown[])[1];
-      const q: PandocQuote = { block: false, text: oneSpaced(printedText(inner)), nested: inQuote, before: block.words.slice(-CONTEXT_WORDS), after: [] };
+      const q: PandocQuote = { block: false, text: oneLine(printedText(inner)).trim(), nested: inQuote, before: block.words.slice(-CONTEXT_WORDS), after: [] };
       quotes.push(q);
       walk(inner, true);
       block.open.push({ q, end: block.words.length });
       return;
     }
     if (t === 'BlockQuote') {
-      quotes.push({ block: true, text: oneSpaced(printedText(n.c)), nested: inQuote, before: [], after: [] });
+      quotes.push({ block: true, text: oneLine(printedText(n.c)).trim(), nested: inQuote, before: [], after: [] });
       inBlockOfItsOwn(() => walk(n.c, true));
       return;
     }
@@ -135,14 +136,12 @@ function readAst(doc: unknown): { keys: string[]; quotes: PandocQuote[] } {
   return { keys, quotes };
 }
 
-const oneSpaced = (s: string): string => s.replace(/\s+/g, ' ').trim();
-
 // Pandoc older than 2.15 has no sandbox. Reading markdown into JSON reads no
 // file and fetches nothing there either, so such a Pandoc is read without it.
 const NO_SANDBOX = /unknown option[^\n]*--sandbox/i;
 
 /** The last lines of Pandoc's stderr, on one line. */
-const stderrTail = (s: string): string => oneLine(s.trim().split(/\r?\n/).slice(-3).join(' ')).slice(0, 300);
+const stderrTail = (s: string): string => oneLine(lastLines(s, 3)).slice(0, 300);
 
 /**
  * How Pandoc reads `md`: the keys it cites and the quotations it reads; or
@@ -170,24 +169,12 @@ export async function readWithPandoc(md: string): Promise<PandocReading> {
   try {
     doc = JSON.parse(stdout);
   } catch {
-    return { status: 'failed', why: 'Pandoc wrote no JSON document' };
+    doc = undefined;
   }
   if (!isNode(doc) || !Array.isArray((doc as { blocks?: unknown }).blocks)) {
     return { status: 'failed', why: 'Pandoc wrote no JSON document' };
   }
   return { status: 'read', ...readAst(doc) };
-}
-
-// The HTML entities a draft may hold in a quotation, which Pandoc prints as
-// the character itself.
-const NAMED_ENTITIES: Readonly<Record<string, string>> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
-
-function decodeEntities(s: string): string {
-  return s.replace(/&(#[xX][0-9a-fA-F]{1,6}|#\d{1,7}|[A-Za-z]+);/g, (m, e: string) => {
-    if (e[0] !== '#') return NAMED_ENTITIES[e.toLowerCase()] ?? m;
-    const code = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
-    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : m;
-  });
 }
 
 /** The words of `s`, folded: letters and digits only, lower case. */
@@ -207,19 +194,7 @@ interface DraftWord {
 // A run of a word's characters, entities included, in the draft.
 const RAW_WORD = /(?:[\p{L}\p{N}\p{M}]|&(?:#[xX][0-9a-fA-F]{1,6}|#\d{1,7}|[A-Za-z]+);)+/gu;
 
-/** Whether `i` falls inside one of `rs`, sorted by start and not overlapping. */
-function inSorted(rs: ReadonlyArray<readonly [number, number]>, i: number): boolean {
-  let lo = 0;
-  let hi = rs.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (rs[mid]![1] <= i) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo < rs.length && rs[lo]![0] <= i;
-}
-
-/** The words of `md` in order, entities decoded. */
+/** The words of `md` in order, entities decoded (which Pandoc prints as the characters). */
 function draftWords(md: string, unprinted: ReadonlyArray<readonly [number, number]>): DraftWord[] {
   const out: DraftWord[] = [];
   for (const m of md.matchAll(RAW_WORD)) {
@@ -264,14 +239,7 @@ function unprintedRanges(md: string, cites: readonly Citation[]): Array<[number,
     }
     rs.push([i, j + 1]);
   }
-  rs.sort((a, b) => a[0] - b[0]);
-  const merged: Array<[number, number]> = [];
-  for (const [a, b] of rs) {
-    const last = merged.at(-1);
-    if (last && a <= last[1]) last[1] = Math.max(last[1], b);
-    else merged.push([a, b]);
-  }
-  return merged;
+  return mergeRanges(rs);
 }
 
 /**
@@ -279,24 +247,19 @@ function unprintedRanges(md: string, cites: readonly Citation[]): Array<[number,
  * from index `from` on in the direction `step`: each word where it stands,
  * passing over only unprinted ones before it; or null where they do not run
  * on there. An unprinted word that is also the next word Pandoc prints may be
- * either, so a printed match is taken first, and where the rest does not run
- * on from there, every other way is searched.
+ * either, so each word takes its first place (optionsAt) and, where the rest
+ * does not run on from there and a word had another, every other way is
+ * searched (searchRun, whose first path is this one).
  */
 function runOn(words: readonly string[], d: readonly DraftWord[], from: number, step: 1 | -1): number[] | null {
   const path: number[] = [];
   let other = false; // a word had another place it might have stood
   for (let k = 0, j = from; k < words.length; k += 1) {
-    let pick = -1;
-    for (let p = j; p >= 0 && p < d.length; p += step) {
-      if (d[p]!.word === words[k]) {
-        if (pick >= 0) other = true;
-        if (pick < 0 || !d[p]!.unprinted) pick = p;
-      }
-      if (!d[p]!.unprinted) break;
-    }
-    if (pick < 0) return other ? searchRun(words, d, from, step) : null;
-    path.push(pick);
-    j = pick + step;
+    const o = optionsAt(words[k]!, d, j, step);
+    if (o.length === 0) return other ? searchRun(words, d, from, step) : null;
+    if (o.length > 1) other = true;
+    path.push(o[0]!);
+    j = o[0]! + step;
   }
   return path;
 }
@@ -318,7 +281,7 @@ function optionsAt(word: string, d: readonly DraftWord[], j: number, step: 1 | -
   return out;
 }
 
-/** runOn's search over every place each word may stand, in the order runOn tries them first. */
+/** runOn's search over every place each word may stand, each word's places in optionsAt's order. */
 function searchRun(words: readonly string[], d: readonly DraftWord[], from: number, step: 1 | -1): number[] | null {
   // Looking for word `k` from `j` is the same search however the words
   // before it got there, so one that fails is not tried again.
@@ -388,6 +351,28 @@ function uncoveredQuotes(
   const at = new Map<string, number[]>();
   d.forEach((w, i) => { const list = at.get(w.word); if (list) list.push(i); else at.set(w.word, [i]); });
   const taken = new Set<number>();
+  // The citations inside each quotation the grammar reads, found once.
+  const citesIn = new Map<Quote, Citation[]>();
+  const citesInside = (g: Quote): Citation[] => {
+    let inside = citesIn.get(g);
+    if (!inside) {
+      inside = grammar.cites.filter((c) => c.start >= g.start && c.end <= g.end);
+      citesIn.set(g, inside);
+    }
+    return inside;
+  };
+  // The index of the first word of the draft at or after offset `at`: `d` is
+  // in document order, so its starts never decrease.
+  const firstWordAt = (at: number): number => {
+    let lo = 0;
+    let hi = d.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (d[mid]!.start < at) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
   // The quotation the grammar reads that holds `place` in its checked text,
   // with how many of its own words lie outside the place: the fewer, the
   // closer the two readings are.
@@ -397,18 +382,21 @@ function uncoveredQuotes(
     let best: number | null = null;
     for (const g of grammar.quotes) {
       if (g.start > s || e > g.end) continue;
-      const inside = grammar.cites.filter((c) => c.start >= g.start && c.end <= g.end);
+      const inside = citesInside(g);
       if (place.some((i) => inside.some((c) => d[i]!.start >= c.start && d[i]!.start < c.end))) continue;
       let spare = 0;
-      for (const w of d) if (w.start >= g.start && w.end <= g.end && !w.unprinted && (w.start < s || w.end > e)) spare += 1;
+      for (let k = firstWordAt(g.start); k < d.length && d[k]!.start < g.end; k += 1) {
+        const w = d[k]!;
+        if (w.end <= g.end && !w.unprinted && (w.start < s || w.end > e)) spare += 1;
+      }
       if (best === null || spare < best) best = spare;
     }
     return best;
   };
   const out: Array<{ q: PandocQuote; line: number | null }> = [];
   const checked = quotes
-    .filter((q) => !q.nested && wordsOf(q.text).length > 0 && checkedWordCount(q.text) >= MIN_SHORT_WORDS)
     .map((q) => ({ q, words: wordsOf(q.text) }))
+    .filter(({ q, words }) => !q.nested && words.length > 0 && checkedWordCount(q.text) >= MIN_SHORT_WORDS)
     .sort((a, b) => b.words.length - a.words.length);
   for (const { q, words } of checked) {
     const free = placesOf(words, d, at).filter((p) => !p.some((i) => taken.has(i)));
@@ -472,7 +460,7 @@ export function compareReadings(
       }],
     };
   }
-  const known = new Set(grammar.cites.flatMap((c) => c.items.map((i) => i.key)));
+  const known = new Set(citedKeys(grammar.cites));
   const pandocOnlyKeys = [...new Set(reading.keys.filter((k) => !known.has(k)))];
   // One row for each text quoted, with every line it is quoted on.
   const byKey = new Map<string, { block: boolean; lines: Set<number> }>();
@@ -490,11 +478,6 @@ export function compareReadings(
       'with its [@key] citation right after it; if its single marks are apostrophes (’90s, ’em), type them as ’ or \\\'',
   }));
   return { status: 'checked', pandocOnlyKeys, rows };
-}
-
-/** Read `md` with Pandoc and compare that reading with the grammar's. */
-export async function crossCheckWithPandoc(md: string): Promise<CrossCheck> {
-  return compareReadings(md, await readWithPandoc(md));
 }
 
 /** The warning a verb gives when the cross-check did not run, for want of Pandoc. */

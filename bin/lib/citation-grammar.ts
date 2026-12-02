@@ -183,7 +183,7 @@ function inRanges(rs: ReadonlyArray<readonly [number, number]>, i: number): bool
 }
 
 /** Whether `i` falls inside one of `rs`, sorted by start and not overlapping. */
-function inSorted(rs: readonly Range[], i: number): boolean {
+export function inSorted(rs: ReadonlyArray<readonly [number, number]>, i: number): boolean {
   let lo = 0;
   let hi = rs.length;
   while (lo < hi) {
@@ -195,7 +195,7 @@ function inSorted(rs: readonly Range[], i: number): boolean {
 }
 
 /** `rs` sorted by start, overlapping and touching ranges joined. */
-function mergeRanges(rs: readonly Range[]): Range[] {
+export function mergeRanges(rs: readonly Range[]): Range[] {
   const sorted = [...rs].sort((a, b) => a[0] - b[0]);
   const out: Range[] = [];
   for (const [a, b] of sorted) {
@@ -452,10 +452,10 @@ const DEFINITION_LINE = /^ {0,3}[:~](?:[ \t]|$)/;
 /**
  * The end of TeX math that opens at `at` (a `$`), or -1: `$...$` with no
  * space inside either `$` and no digit after the closing one, or `$$...$$`,
- * neither across a blank line nor into a line `endsAt` says may hold
- * another block (given its text).
+ * neither across a blank line nor, in a block that holds items
+ * (BlockContext.holdsItems), into a line that may open another (mayEndMath).
  */
-function mathEnd(md: string, at: number, endsAt: (text: string) => boolean): number {
+function mathEnd(md: string, at: number, inItems: boolean): number {
   const display = md[at + 1] === '$';
   let q = at + (display ? 2 : 1);
   if (!display && (q >= md.length || /\s/.test(md[q]!))) return -1;
@@ -464,8 +464,10 @@ function mathEnd(md: string, at: number, endsAt: (text: string) => boolean): num
     if (ch === '\\') { q += 1; continue; }
     if (ch === '\n') {
       if (blankLineAt(md, q)) return -1;
-      const next = md.indexOf('\n', q + 1);
-      if (endsAt(md.slice(q + 1, next === -1 ? md.length : next).replace(/\r$/, ''))) return -1;
+      if (inItems) {
+        const next = md.indexOf('\n', q + 1);
+        if (mayEndMath(md.slice(q + 1, next === -1 ? md.length : next).replace(/\r$/, ''))) return -1;
+      }
     }
     if (ch !== '$') continue;
     if (display) return md[q + 1] === '$' ? q + 2 : -1;
@@ -519,6 +521,15 @@ interface BlockContext {
   tildeInterrupts: boolean;
   /** The block is in a list for sure. */
   inList: boolean;
+  /**
+   * The block may hold list items, definitions or line-block lines, so math
+   * that opens in it ends at a line break before a line that may open
+   * another (mathEnd): it is in a list, its first line may open an item or a
+   * line-block line, or its second is a definition's `:` line (a definition
+   * list may start at its term, so math in its term or in any of its
+   * definitions ends at the next `:` line).
+   */
+  holdsItems: boolean;
   /** The index of the line that closes a fence opening at a line, or -1. */
   fenceEnd: (line: number) => number;
 }
@@ -541,14 +552,6 @@ function scanBlock(md: string, ls: readonly MdLine[], first: number, ctx: BlockC
     if (BLANK_TEXT.test(ls[nx]!.text)) return false;
     return !(r.listStops && ctx.inList && OPENS_ITEM.test(ls[nx]!.text));
   };
-  // Where math that opens in this block ends at a line break: in a list
-  // item, a definition list or a line block, at a line that may open another
-  // item, definition or line. A definition list may start at its term, so
-  // math in its term or in any of its definitions ends at the next `:` line.
-  const firstText = ls[first]!.text;
-  const inItems = ctx.inList || MAY_OPEN_ITEM.test(firstText) || LINE_BLOCK_LINE.test(firstText) ||
-    (first + 1 < ls.length && DEFINITION_LINE.test(ls[first + 1]!.text));
-  const mathStops = (text: string): boolean => inItems && mayEndMath(text);
   let li = first;
   let p = ls[first]!.start;
   let keyEnd = -1; // where the last citation key read ended
@@ -631,7 +634,7 @@ function scanBlock(md: string, ls: readonly MdLine[], first: number, ctx: BlockC
       };
       if (c === '<' && (construct(AUTOLINK_AT) || construct(HTML_COMMENT_AT) || construct(HTML_TAG_AT))) continue;
       if (c === '$') {
-        const end = mathEnd(md, p, mathStops);
+        const end = mathEnd(md, p, ctx.holdsItems);
         if (end > 0 && end <= blockEnd) {
           out.math.push([p, end]);
           advanceTo(end);
@@ -795,7 +798,9 @@ function readStructure(md: string, ls: readonly MdLine[], br: BlockReading): { c
       closed = false;
       continue;
     }
-    const ctx: BlockContext = { heading: ATX_HEADING.test(text), endsAtRule: br.rawBlocks, tildeInterrupts: br.tildeInterrupts, inList, fenceEnd };
+    const holdsItems = inList || MAY_OPEN_ITEM.test(text) || LINE_BLOCK_LINE.test(text) ||
+      (i + 1 < ls.length && DEFINITION_LINE.test(ls[i + 1]!.text));
+    const ctx: BlockContext = { heading: ATX_HEADING.test(text), endsAtRule: br.rawBlocks, tildeInterrupts: br.tildeInterrupts, inList, holdsItems, fenceEnd };
     const block = scanBlock(md, ls, i, ctx, PANDOC_READING);
     markup.push(...block.markup);
     math.push(...block.math);
@@ -841,15 +846,16 @@ function structureOf(md: string): Structure {
     : BLOCK_READINGS.slice(0, 1);
   const [first, ...rest] = readings.map((br) => readStructure(md, ls, br));
   const tables = tableRanges(md);
-  const outsideTables = (rs: readonly Range[]): Range[] => rs.filter(([a, b]) => !tables.some(([x, y]) => a < y && b > x));
+  // Math outside anything that may be a table (Structure.math).
+  const firstMath = first!.math.filter(([a, b]) => !tables.some(([x, y]) => a < y && b > x));
   let { code, markup } = first!;
-  let math = outsideTables(first!.math);
+  let math = firstMath;
   for (const r of rest) {
     code = intersectRanges(code, r.code);
     markup = intersectRanges(markup, r.markup);
     math = intersectRanges(math, r.math);
   }
-  const pandocNotProse = mergeRanges([...first!.pandocCode, ...first!.markup, ...outsideTables(first!.math)]);
+  const pandocNotProse = mergeRanges([...first!.pandocCode, ...first!.markup, ...firstMath]);
   const s: Structure = { code, math, tables, notProse: mergeRanges([...code, ...markup, ...math]), pandocNotProse };
   lastStructure = { md, s };
   return s;
@@ -1820,11 +1826,11 @@ export function findQuotes(md: string, cites: readonly Citation[] = findCitation
   const { notProse, pandocNotProse, math, tables } = structureOf(md);
   // Inline math ends a word where it ends, as in Pandoc, when a space or an
   // opening mark stands before it (after a letter it may be part of a
-  // citation key, `@k$G$`), it opens and closes on one line (a list item or a
-  // definition may end inside it), and it is in no table (whose cells Pandoc
-  // may split inside it). Display math `$$...$$` ends no word in Pandoc.
+  // citation key, `@k$G$`), and it opens and closes on one line (a list item
+  // or a definition may end inside it). Display math `$$...$$` ends no word
+  // in Pandoc. (No math the structure reads stands in a table.)
   const mathEnds = new Set(math
-    .filter(([a, b]) => (a === 0 || CLEAN_BEFORE.test(md[a - 1]!)) && !/\n|\$\$/.test(md.slice(a, b)) && !inSorted(tables, a))
+    .filter(([a, b]) => (a === 0 || CLEAN_BEFORE.test(md[a - 1]!)) && !/\n|\$\$/.test(md.slice(a, b)))
     .map(([, b]) => b));
   const breaks = paragraphBreaks(md);
   const id = (q: Quote): string => `${q.kind}:${q.start}:${q.end}`;
@@ -2029,14 +2035,15 @@ function quotesIn(
   //   - From a quotation whose closer stands inside emphasis, a link's text
   //     or a bracket that opened after it, to the end of the paragraph.
   let maybeOpenUntil = -1;
-  const holdOpen = (at: number, to = breaks[upperBound(breaks, at)] ?? md.length): void => {
+  const paragraphEnd = (at: number): number => breaks[upperBound(breaks, at)] ?? md.length;
+  const holdOpen = (to: number): void => {
     maybeOpenUntil = Math.max(maybeOpenUntil, to);
   };
   const holdToCloser = (at: number): void => {
-    const paragraphEnd = breaks[upperBound(breaks, at)] ?? md.length;
+    const end = paragraphEnd(at);
     MAY_CLOSE_SINGLE.lastIndex = at + 1;
     const closer = MAY_CLOSE_SINGLE.exec(md);
-    holdOpen(at, closer && closer.index < paragraphEnd ? closer.index : paragraphEnd);
+    holdOpen(closer && closer.index < end ? closer.index : end);
   };
   // Whether a single quotation from `o` closes for sure at `c`: no bracket or
   // `|` between leaves the inline context it opened in, and every emphasis
@@ -2092,7 +2099,7 @@ function quotesIn(
       if (!within) unclosed.set(markKey, { from: i, to: j });
       continue;
     }
-    if (single && !surelyCloses(i, close)) holdOpen(i);
+    if (single && !surelyCloses(i, close)) holdOpen(paragraphEnd(i));
     const end = close + width;
     if (found?.has(`inline:${i}:${end}`)) { i = end - 1; continue; }
     const text = quoteText(md.slice(i + width, close));

@@ -7,9 +7,10 @@
 // keys only Pandoc reads included) and Pass 3 (each quotation word for word
 // in its open-access source). No model is involved.
 
-import { pass1CitedKeys, runPass1, type Bib, type Pass1Result } from './pass1.js';
+import { citedKeys, findCitations, findQuotes } from '../citation-grammar.js';
+import { runPass1, type Bib, type Pass1Result } from './pass1.js';
 import { runPass3, type Pass3Result } from './pass3.js';
-import { crossCheckWithPandoc, type CrossCheck } from './pandoc-reading.js';
+import { compareReadings, readWithPandoc, type CrossCheck } from './pandoc-reading.js';
 import type { Acknowledgement } from './acknowledgements.js';
 
 export interface CheckedText {
@@ -32,7 +33,10 @@ export interface CheckTextOptions {
 }
 
 export async function checkCitationsAndQuotes(text: string, opts: CheckTextOptions): Promise<CheckedText> {
-  const cross = await crossCheckWithPandoc(text);
+  // Pandoc reads the text in a process of its own while the grammar reads it here.
+  const reading = readWithPandoc(text);
+  const cites = findCitations(text);
+  const cross = compareReadings(text, await reading, { cites, quotes: findQuotes(text, cites) });
   const pass1 = await runPass1(text, opts.bib, {
     ...(opts.acknowledgements ? { acknowledgements: opts.acknowledgements } : {}),
     ...(opts.section !== undefined ? { section: opts.section } : {}),
@@ -42,5 +46,5 @@ export async function checkCitationsAndQuotes(text: string, opts: CheckTextOptio
   const pass3 = opts.pass3 === false
     ? []
     : await runPass3(text, opts.bib.entries, opts.bib.fields);
-  return { pass1, pass3, citedKeys: [...pass1CitedKeys(text), ...cross.pandocOnlyKeys], pandoc: cross.status };
+  return { pass1, pass3, citedKeys: [...citedKeys(cites), ...cross.pandocOnlyKeys], pandoc: cross.status };
 }

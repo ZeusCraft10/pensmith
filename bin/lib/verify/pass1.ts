@@ -414,14 +414,14 @@ export async function runPass1(
   const results: Pass1Result[] = [];
   const keys = citedKeys(cites);
   const pandocOnly = (opts.extraKeys ?? []).filter((k) => !keys.includes(k));
-  for (const ck of [...keys, ...pandocOnly]) {
+  for (const [i, ck] of [...keys, ...pandocOnly].entries()) {
     const r = await verdictForCitekey(ck, bib.entries.get(ck), bib.fields.get(ck), opts);
     // `@word` in running text is a citation to Pandoc; when it was meant as
     // text (a handle), the fix is an escape, not a new source.
     if (r.verdict === 'FABRICATED' && !bib.entries.has(ck) && !bracketed.has(ck)) {
       r.reason += ` — if @${ck} is not a citation, write it as \\@${ck}`;
     }
-    if (pandocOnly.includes(ck)) r.reason += ' (Pandoc reads this citation where the verifier did not, so it was checked from Pandoc\'s reading)';
+    if (i >= keys.length) r.reason += ' (Pandoc reads this citation where the verifier did not, so it was checked from Pandoc\'s reading)';
     results.push(r);
   }
   // The row key for text that is not a citation is the text itself, on one

@@ -35,7 +35,7 @@ import { readBibEntries, readIdentifierFields, selectEntries, toBibtex, toRis, t
 import { isHumanizerSkillPresent, isPandocPresent } from './ecosystem-presence.js';
 import { homeDirs, packageRoot, paperDir, paperFinalStagedFile, realPath } from './paths.js';
 import { describeFinding, EPOCH_W3CDTF, scanExportBuffer, type TraceFormat } from './trace-scan.js';
-import { PANDOC_READER, PandocError, runPandoc } from './pandoc.js';
+import { lastLines, PANDOC_READER, PandocError, runPandoc } from './pandoc.js';
 
 // PKG_ROOT — templates/citation-styles/ resolves against the install root.
 const PKG_ROOT = packageRoot();
@@ -469,22 +469,18 @@ function renderLatex(doc: OfflineDoc): string {
 // export ends, and only the copies in the export folder need to be durable.
 const STAGED: AtomicWriteOptions = { fsync: false };
 
-function lastLines(s: string, n = 12): string {
-  return s.trim().split(/\r?\n/).slice(-n).join('\n');
-}
-
 /** Run Pandoc for an export in `cwd`; its warnings (stderr), or an ExportError that names the failure. */
 async function runExportPandoc(args: string[], cwd: string, format: ExportFormat): Promise<string> {
   try {
     return (await runPandoc(args, { cwd })).stderr;
   } catch (err) {
     if (!(err instanceof PandocError)) throw err;
-    if (err.kind === 'missing') throw new ExportError('missing-tool', 'Pandoc is not installed.');
+    if (err.kind === 'missing') throw new ExportError('missing-tool', err.message);
     if (format === 'pdf' && (err.code === 47 || /not found\. Please select a different --pdf-engine/i.test(err.stderr))) {
       throw new ExportError('missing-tool', 'No PDF engine is installed (Pandoc needs pdflatex or another TeX engine).', [lastLines(err.stderr)]);
     }
     if (err.kind === 'timeout') throw new ExportError('tool-failed', 'Pandoc did not finish within 3 minutes.');
-    throw new ExportError('tool-failed', `Pandoc failed (exit ${String(err.code ?? '?')}).`, [lastLines(err.stderr)]);
+    throw new ExportError('tool-failed', err.message, [lastLines(err.stderr)]);
   }
 }
 

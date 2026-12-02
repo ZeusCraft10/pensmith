@@ -22,11 +22,12 @@ import { spawnSync } from 'node:child_process';
 import fc from 'fast-check';
 import { findCitations, findQuotes } from '../bin/lib/citation-grammar.js';
 import { compareReadings, readWithPandoc } from '../bin/lib/verify/pandoc-reading.js';
+import { PANDOC_READER } from '../bin/lib/pandoc.js';
 import { needsTool } from './lib/export-fixture.js';
 
-/** Pandoc's AST of `md`, read as Pandoc markdown. */
+/** Pandoc's AST of `md`, read as the export and the cross-check read it (PANDOC_READER). */
 function pandocAst(md: string): unknown {
-  const r = spawnSync('pandoc', ['-f', 'markdown', '-t', 'json'], { input: md, encoding: 'utf8' });
+  const r = spawnSync('pandoc', [...PANDOC_READER, '-t', 'json'], { input: md, encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
   return (JSON.parse(r.stdout) as { blocks: unknown }).blocks;
 }

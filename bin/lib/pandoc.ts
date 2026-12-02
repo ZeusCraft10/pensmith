@@ -40,13 +40,18 @@ export interface PandocRunOptions {
 
 const MAX_OUTPUT = 64 * 1024 * 1024;
 
+/** The last `n` lines of Pandoc's stderr `s`. */
+export function lastLines(s: string, n = 12): string {
+  return s.trim().split(/\r?\n/).slice(-n).join('\n');
+}
+
 /** Run `pandoc` with `args`; its stdout and stderr, or a PandocError. */
 export function runPandoc(args: readonly string[], opts: PandocRunOptions): Promise<{ stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
     const maxBuffer = opts.maxBuffer ?? MAX_OUTPUT;
     const child = execFile(
       'pandoc',
-      [...args],
+      args,
       { cwd: opts.cwd, timeout: opts.timeoutMs ?? 180_000, maxBuffer },
       (err, stdout, stderr) => {
         if (!err) {
