@@ -15,7 +15,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { citingDraft, VISIBLE_ISLANDS_BIB, verifySection, type VerifiedSection } from './lib/verify-cli.js';
 import { compiledPaper, fakePandocPath, needsTool, pathWithoutPandoc, runCli } from './lib/export-fixture.js';
@@ -257,6 +257,43 @@ test('cross-check: a Pandoc too old for --sandbox reads the text without it', { 
   const v = verifySection(citingDraft([KEY]), BIB, { PATH });
   assert.ok(crossRows(v).some((r) => r.citekey === '“only Pandoc quotes”'), JSON.stringify(v.record.citations, null, 1));
   assert.ok(!crossRows(v).some((r) => r.citekey === 'Pandoc could not read the text'), 'the read without --sandbox succeeded');
+});
+
+/** A one-section paper verified and compiled for a clean draft, whose DRAFT.md is then `edited`. */
+async function editedSinceVerify(edited: string): Promise<string> {
+  const root = await compiledPaper({
+    title: 'Visible Islands',
+    bib: BIB,
+    sections: [{ slug: 'intro', title: 'Introduction', draft: `One claim rests on this work [@${KEY}].\n`, sources: [KEY] }],
+  });
+  writeFileSync(join(root, '.paper', 'sections', '01-intro', 'DRAFT.md'), edited);
+  return root;
+}
+
+test("cross-check: compile's re-check refuses a section edited since verify that holds a quotation only Pandoc reads", needsTool('pandoc'), async () => {
+  const root = await editedSinceVerify(`One claim rests on this work [@${KEY}].\n\nTerm\n:   > ${MADE} [@${KEY}]\n`);
+  const r = runCli(['compile', '--yolo'], root);
+  const out = r.stdout + r.stderr;
+  assert.equal(r.status, 2, out);
+  assert.match(out, /REFUSED/);
+  assert.match(out, /UNPARSEABLE[\s\S]*every point set in general position/, 'the refusal names the quotation');
+  assert.match(out, /No DRAFT\.md written/);
+});
+
+test("cross-check: compile's re-check checks the keys only Pandoc reads, and counts them as cited", { skip: !POSIX }, async () => {
+  // A Pandoc whose reading cites `keys`; the grammar reads no citation in the draft.
+  const pandocCiting = (keys: string[]): string => {
+    const cite = { t: 'Cite', c: [keys.map((k) => ({ citationId: k, citationPrefix: [], citationSuffix: [], citationMode: { t: 'NormalCitation' }, citationNoteNum: 1, citationHash: 0 })), []] };
+    return fakePandocPath(`echo '${JSON.stringify({ 'pandoc-api-version': [1, 23, 1], meta: {}, blocks: [{ t: 'Para', c: [cite] }] })}'`, { readsJson: false });
+  };
+  const draft = 'One claim rests on a work the grammar does not read as cited.\n';
+  // Not in CITATIONS.bib: Pass 1 checks it, and the compile is refused.
+  const unknown = runCli(['compile', '--yolo'], await editedSinceVerify(draft), { PATH: pandocCiting(['ghost2021']) });
+  assert.equal(unknown.status, 2, unknown.stdout + unknown.stderr);
+  assert.match(unknown.stdout + unknown.stderr, /ghost2021/);
+  // The assigned work: Pass 1 checks it, and the section cites it, so it compiles.
+  const assigned = runCli(['compile', '--yolo'], await editedSinceVerify(draft), { PATH: pandocCiting([KEY]) });
+  assert.equal(assigned.status, 0, assigned.stdout + assigned.stderr);
 });
 
 test('Pass 1 checks a key only Pandoc reads, and says so', async () => {
