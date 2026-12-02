@@ -1,11 +1,12 @@
-// bin/lib/doi.ts — DOI/arXiv/PMID/PMCID normalization chokepoint (ARCH-15).
+// bin/lib/doi.ts — DOI/arXiv/PMID/PMCID normalization chokepoint.
 //
 // This is the SOLE file in the repo allowed to use the regex /^10\./
-// (Phase 0 D-07 chokepoint, eslint.config.js exemption is in place at line
-// 96-99). Every other module that compares citations must call into this
-// file — never re-implement the prefix/punctuation handling locally.
+// (eslint.config.js forbids it everywhere else). Every other module that
+// compares citations must call into this file — never re-implement the
+// prefix/punctuation handling locally, or two spellings of one DOI could be
+// read as two works.
 //
-// Spec (D-15, D-17, D-18):
+// What each function does:
 //
 //   normalizeDoi(input)  ──→  string | null
 //     1. trim whitespace
@@ -49,13 +50,14 @@
 //     - accept 'PMC<digits>' (case-insensitive prefix)
 //     - canonical: 'PMC<digits>' (PMC uppercase)
 //
-// Threat model (T-01-DOS-03 catastrophic backtracking):
+// Catastrophic backtracking: the input comes from drafts, bibliographies and
+// PDFs, which anyone can write.
 //   All regexes are LINEAR — no nested quantifiers, no `(.*)*` patterns.
 //   The fast-check property test in tests/doi.property.test.ts runs 1000
 //   iterations of garbage / valid / trailing-punct corpora and serves as
 //   a fuzz harness against pathological input.
 
-// The 6 prefix forms (D-15 step 1). Order matters — we match longest-first
+// The 6 prefix forms (step 1 above). Order matters — we match longest-first
 // so that 'https://dx.doi.org/' is tried before 'doi:' (which would also
 // match the substring 'oi:' inside the URL form, but only at index 0).
 const DOI_PREFIXES: readonly string[] = [
@@ -98,7 +100,7 @@ function trimTrailing(s: string): string {
   return s.slice(0, end);
 }
 
-// The DOI chokepoint regex (D-07). This is the ONE file allowed to write
+// The DOI chokepoint regex. This is the ONE file allowed to write
 // the literal `/^10\./` pattern; eslint.config.js exempts it.
 const DOI_VALID = /^10\.\d{4,9}\/\S+$/;
 // A "." or ".." path segment. doi.org is asked for a DOI as a URL path, and a
@@ -109,7 +111,7 @@ const DOT_SEGMENT = /(?:^|\/)\.{1,2}(?:\/|$)/;
 /**
  * Lowercase only ASCII [A-Z]; preserve every other code point verbatim.
  * String#toLowerCase() would also touch latin-1 supplement and other
- * locale-affected ranges (D-15 step 3 forbids that — DOIs are byte-stable).
+ * locale-affected ranges, and a DOI's non-ASCII bytes must stay as written.
  */
 function lowerAsciiOnly(s: string): string {
   return s.replace(/[A-Z]/g, (c) => c.toLowerCase());
@@ -121,7 +123,7 @@ function lowerAsciiOnly(s: string): string {
  * Returns null if the input is empty, garbage, or fails the
  * /^10\.\d{4,9}\/\S+$/ validation after normalization.
  *
- * Idempotence guarantee (D-19): for any input x where
+ * Idempotent: for any input x where
  * `normalizeDoi(x) !== null`, `normalizeDoi(normalizeDoi(x)) === normalizeDoi(x)`.
  * Verified by tests/doi.property.test.ts over 1000 fast-check iterations.
  */

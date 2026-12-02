@@ -89,8 +89,9 @@ export interface Pass1Result {
   /**
    * Set on an UNRESOLVED verdict that running verify again may change: a
    * registry did not answer, or none was asked (offline). Not set when the
-   * entry has no identifier, or the only registry for it does not hold the
-   * work, which stay as they are until the entry changes.
+   * entry has no identifier of its own, the only registry for it does not
+   * hold the work, or its DOI's agency gives no metadata to read, which stay
+   * as they are until the entry changes.
    */
   retryable?: true;
 }

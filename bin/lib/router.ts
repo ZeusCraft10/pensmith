@@ -29,8 +29,10 @@
 //       * failed on placeholder, empty or uncited text → write N --force;
 //       * failed only because a registry did not answer (UNRESOLVED) → verify;
 //         an UNRESOLVED that verify would only repeat (the entry has no
-//         identifier, or the only registry for it does not hold it) →
-//         attention, naming the entry;
+//         identifier of its own, as a chapter whose only ISBN is its
+//         book's; the only registry for it does not hold it; or its
+//         DOI's agency gives no metadata to read) → attention, naming
+//         the entry;
 //       * failed on a citation typed as text or a broken bracket, or a
 //         refusal verify recorded → attention, with what to do;
 //       * unverifiable (a quotation nothing could check) → compiled, with a
