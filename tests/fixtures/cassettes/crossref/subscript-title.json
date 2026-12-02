@@ -1,0 +1,562 @@
+[
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.1002/anie.201601582",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "indexed": {
+          "date-parts": [
+            [
+              2026,
+              11,
+              17
+            ]
+          ],
+          "date-time": "2026-11-17T15:42:31Z",
+          "timestamp": 1794930151134,
+          "version": "4.9.1"
+        },
+        "reference-count": 33,
+        "publisher": "Wiley",
+        "issue": "19",
+        "license": [
+          {
+            "start": {
+              "date-parts": [
+                [
+                  2017,
+                  4,
+                  5
+                ]
+              ],
+              "date-time": "2017-04-05T00:00:00Z",
+              "timestamp": 1491350400000
+            },
+            "content-version": "am",
+            "delay-in-days": 365,
+            "URL": "http://onlinelibrary.wiley.com/termsAndConditions#am"
+          },
+          {
+            "start": {
+              "date-parts": [
+                [
+                  2016,
+                  4,
+                  5
+                ]
+              ],
+              "date-time": "2016-04-05T00:00:00Z",
+              "timestamp": 1459814400000
+            },
+            "content-version": "vor",
+            "delay-in-days": 0,
+            "URL": "http://onlinelibrary.wiley.com/termsAndConditions#vor"
+          }
+        ],
+        "funder": [
+          {
+            "DOI": "10.13039/100000015",
+            "name": "U.S. Department of Energy",
+            "doi-asserted-by": "publisher",
+            "award": [
+              "DE-AC02-05CH11231"
+            ],
+            "award-info": [
+              {
+                "award-number": [
+                  "DE-AC02-05CH11231"
+                ]
+              }
+            ],
+            "id": [
+              {
+                "id": "10.13039/100000015",
+                "id-type": "DOI",
+                "asserted-by": "publisher"
+              }
+            ]
+          },
+          {
+            "DOI": "10.13039/100000015",
+            "name": "U.S. Department of Energy",
+            "doi-asserted-by": "publisher",
+            "award": [
+              "DE-SC0004993"
+            ],
+            "award-info": [
+              {
+                "award-number": [
+                  "DE-SC0004993"
+                ]
+              }
+            ],
+            "id": [
+              {
+                "id": "10.13039/100000015",
+                "id-type": "DOI",
+                "asserted-by": "publisher"
+              }
+            ]
+          }
+        ],
+        "content-domain": {
+          "domain": [],
+          "crossmark-restriction": false
+        },
+        "short-container-title": [
+          "Angew Chem Int Ed"
+        ],
+        "published-print": {
+          "date-parts": [
+            [
+              2016,
+              5,
+              4
+            ]
+          ]
+        },
+        "abstract": "<jats:title>Abstract</jats:title><jats:p>Favoring the CO<jats:sub>2</jats:sub> reduction reaction (CO2RR) over the hydrogen evolution reaction and controlling the selectivity towards multicarbon products are currently major scientific challenges in sustainable energy research. It is known that the morphology of the catalyst can modulate catalytic activity and selectivity, yet this remains a relatively underexplored area in electrochemical CO<jats:sub>2</jats:sub> reduction. Here, we exploit the material tunability afforded by colloidal chemistry to establish unambiguous structure/property relations between Cu nanocrystals and their behavior as electrocatalysts for CO<jats:sub>2</jats:sub> reduction. Our study reveals a non‐monotonic size‐dependence of the selectivity in cube‐shaped copper nanocrystals. Among 24 nm, 44 nm and 63 nm cubes tested, the cubes with 44 nm edge length exhibited the highest selectivity towards CO2RR (80 %) and faradaic efficiency for ethylene (41 %). Statistical analysis of the surface atom density suggests the key role played by edge sites in CO2RR.</jats:p>",
+        "DOI": "10.1002/anie.201601582",
+        "type": "journal-article",
+        "created": {
+          "date-parts": [
+            [
+              2016,
+              4,
+              10
+            ]
+          ],
+          "date-time": "2016-04-10T12:27:06Z",
+          "timestamp": 1460291226000
+        },
+        "page": "5789-5792",
+        "source": "Crossref",
+        "is-referenced-by-count": 893,
+        "title": [
+          "Tailoring Copper Nanocrystals towards C<sub>2</sub> Products in Electrochemical CO<sub>2</sub> Reduction"
+        ],
+        "prefix": "10.1002",
+        "volume": "55",
+        "author": [
+          {
+            "given": "Anna",
+            "family": "Loiudice",
+            "sequence": "first",
+            "affiliation": [
+              {
+                "name": "Department of Chemical Sciences and Engineering École Polytechnique Fédérale de Lausanne  1950 Sion Switzerland"
+              }
+            ],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Peter",
+            "family": "Lobaccaro",
+            "sequence": "additional",
+            "affiliation": [
+              {
+                "name": "Joint Center for Artificial Photosynthesis Lawrence Berkeley National Laboratory  Berkeley CA 94720 USA"
+              },
+              {
+                "name": "Department of Chemical and Biomolecular Engineering University of California, Berkeley  Berkeley CA 94720 USA"
+              }
+            ],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Esmail A.",
+            "family": "Kamali",
+            "sequence": "additional",
+            "affiliation": [
+              {
+                "name": "Department of Chemical Sciences and Engineering École Polytechnique Fédérale de Lausanne  1950 Sion Switzerland"
+              }
+            ],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Timothy",
+            "family": "Thao",
+            "sequence": "additional",
+            "affiliation": [
+              {
+                "name": "Department of Materials Science and Engineering University of California  Berkeley CA 94720 USA"
+              }
+            ],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Brandon H.",
+            "family": "Huang",
+            "sequence": "additional",
+            "affiliation": [
+              {
+                "name": "Department of Chemical and Biomolecular Engineering University of California, Berkeley  Berkeley CA 94720 USA"
+              }
+            ],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Joel W.",
+            "family": "Ager",
+            "sequence": "additional",
+            "affiliation": [
+              {
+                "name": "Joint Center for Artificial Photosynthesis Lawrence Berkeley National Laboratory  Berkeley CA 94720 USA"
+              },
+              {
+                "name": "Department of Materials Science and Engineering University of California  Berkeley CA 94720 USA"
+              }
+            ],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "ORCID": "https://orcid.org/0000-0002-6592-1869",
+            "authenticated-orcid": false,
+            "given": "Raffaella",
+            "family": "Buonsanti",
+            "sequence": "additional",
+            "affiliation": [
+              {
+                "name": "Department of Chemical Sciences and Engineering École Polytechnique Fédérale de Lausanne  1950 Sion Switzerland"
+              }
+            ],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          }
+        ],
+        "member": "311",
+        "published-online": {
+          "date-parts": [
+            [
+              2016,
+              4,
+              5
+            ]
+          ]
+        },
+        "reference": [
+          {
+            "key": "e_1_2_2_1_1",
+            "unstructured": " "
+          },
+          {
+            "key": "e_1_2_2_2_2",
+            "doi-asserted-by": "publisher",
+            "DOI": "10.1016/j.rser.2010.07.014"
+          },
+          {
+            "key": "e_1_2_2_3_2",
+            "doi-asserted-by": "publisher",
+            "DOI": "10.1038/526628a"
+          },
+          {
+            "key": "e_1_2_2_4_1",
+            "doi-asserted-by": "publisher",
+            "DOI": "10.1039/c2ee21234j"
+          },
+          {
+            "key": "e_1_2_2_5_1",
+            "doi-asserted-by": "publisher",
+            "DOI": "10.1021/ja500328k"
+          },
+          {
+            "key": "e_1_2_2_6_1",
+            "doi-asserted-by": "publisher",
+            "DOI": "10.1021/ja5065284"
+          },
+          {
+            "key": "e_1_2_2_7_1",
+            "doi-asserted-by": "publisher",
+            "DOI": "10.1039/C1CP22700A"
+          },
+          {
+            "key": "e_1_2_2_8_1",
+            "doi-asserted-by": "publisher",
+            "DOI": "10.1021/ja3010978"
+          },
+          {
+            "key": "e_1_2_2_9_1",
+            "doi-asserted-by": "publisher",
+            "DOI": "10.1002/anie.201412214"
+          },
+          {
+            "key": "e_1_2_2_9_2",
+            "doi-asserted-by": "publisher",
+            "DOI": "10.1002/ange.201412214"
+          },
+          {
+            "key": "e_1_2_2_10_1",
+            "doi-asserted-by": "publisher",
+            "DOI": "10.1039/C4CY00906A"
+          },
+          {
+            "key": "e_1_2_2_11_1",
+            "doi-asserted-by": "publisher",
+            "DOI": "10.1016/S1381-1169(03)00016-5"
+          },
+          {
+            "key": "e_1_2_2_12_1",
+            "doi-asserted-by": "publisher",
+            "DOI": "10.1021/cs4002404"
+          },
+          {
+            "key": "e_1_2_2_13_1",
+            "doi-asserted-by": "publisher",
+            "DOI": "10.1021/ja302668n"
+          },
+          {
+            "key": "e_1_2_2_14_1",
+            "doi-asserted-by": "publisher",
+            "DOI": "10.1039/c1sc00277e"
+          },
+          {
+            "key": "e_1_2_2_15_1",
+            "doi-asserted-by": "publisher",
+            "DOI": "10.1021/acs.jpclett.5b01559"
+          },
+          {
+            "key": "e_1_2_2_16_1",
+            "doi-asserted-by": "publisher",
+            "DOI": "10.1002/celc.201402373"
+          },
+          {
+            "key": "e_1_2_2_17_1",
+            "doi-asserted-by": "publisher",
+            "DOI": "10.1016/j.jelechem.2013.08.033"
+          },
+          {
+            "key": "e_1_2_2_18_1",
+            "doi-asserted-by": "publisher",
+            "DOI": "10.1016/j.susc.2011.04.028"
+          },
+          {
+            "key": "e_1_2_2_19_1",
+            "unstructured": " "
+          },
+          {
+            "key": "e_1_2_2_20_2",
+            "doi-asserted-by": "publisher",
+            "DOI": "10.1021/ja204557m"
+          },
+          {
+            "key": "e_1_2_2_21_2",
+            "doi-asserted-by": "publisher",
+            "DOI": "10.1002/anie.201509165"
+          },
+          {
+            "key": "e_1_2_2_21_3",
+            "doi-asserted-by": "publisher",
+            "DOI": "10.1002/ange.201509165"
+          },
+          {
+            "key": "e_1_2_2_22_1",
+            "unstructured": " "
+          },
+          {
+            "key": "e_1_2_2_23_2",
+            "doi-asserted-by": "publisher",
+            "DOI": "10.1021/ja409445p"
+          },
+          {
+            "key": "e_1_2_2_24_2",
+            "doi-asserted-by": "publisher",
+            "DOI": "10.1021/ja5095099"
+          },
+          {
+            "key": "e_1_2_2_25_2",
+            "doi-asserted-by": "publisher",
+            "DOI": "10.1149/06603.0041ecst"
+          },
+          {
+            "key": "e_1_2_2_26_1",
+            "unstructured": " "
+          },
+          {
+            "key": "e_1_2_2_27_2",
+            "doi-asserted-by": "publisher",
+            "DOI": "10.1002/advs.201500085"
+          },
+          {
+            "key": "e_1_2_2_28_2",
+            "doi-asserted-by": "publisher",
+            "DOI": "10.1126/science.1141483"
+          },
+          {
+            "key": "e_1_2_2_29_2",
+            "doi-asserted-by": "publisher",
+            "DOI": "10.1038/nmat3439"
+          },
+          {
+            "key": "e_1_2_2_30_1",
+            "doi-asserted-by": "publisher",
+            "DOI": "10.1021/nn506223h"
+          },
+          {
+            "key": "e_1_2_2_31_1",
+            "doi-asserted-by": "publisher",
+            "DOI": "10.1021/jp5014187"
+          }
+        ],
+        "container-title": [
+          "Angewandte Chemie International Edition"
+        ],
+        "original-title": [],
+        "language": "en",
+        "link": [
+          {
+            "URL": "https://api.wiley.com/onlinelibrary/tdm/v1/articles/10.1002%2Fanie.201601582",
+            "content-type": "application/pdf",
+            "content-version": "vor",
+            "intended-application": "text-mining"
+          },
+          {
+            "URL": "https://api.wiley.com/onlinelibrary/tdm/v1/articles/10.1002%2Fanie.201601582",
+            "content-type": "unspecified",
+            "content-version": "vor",
+            "intended-application": "text-mining"
+          },
+          {
+            "URL": "https://onlinelibrary.wiley.com/doi/pdf/10.1002/anie.201601582",
+            "content-type": "application/pdf",
+            "content-version": "vor",
+            "intended-application": "text-mining"
+          },
+          {
+            "URL": "https://onlinelibrary.wiley.com/doi/full-xml/10.1002/anie.201601582",
+            "content-type": "application/xml",
+            "content-version": "vor",
+            "intended-application": "text-mining"
+          },
+          {
+            "URL": "https://onlinelibrary.wiley.com/doi/am-pdf/10.1002/anie.201601582",
+            "content-type": "application/pdf",
+            "content-version": "am",
+            "intended-application": "syndication"
+          },
+          {
+            "URL": "https://onlinelibrary.wiley.com/doi/pdf/10.1002/anie.201601582",
+            "content-type": "unspecified",
+            "content-version": "vor",
+            "intended-application": "similarity-checking"
+          }
+        ],
+        "deposited": {
+          "date-parts": [
+            [
+              2023,
+              10,
+              6
+            ]
+          ],
+          "date-time": "2023-10-06T14:22:37Z",
+          "timestamp": 1696602157000
+        },
+        "score": 1,
+        "resource": {
+          "primary": {
+            "URL": "https://onlinelibrary.wiley.com/doi/10.1002/anie.201601582"
+          }
+        },
+        "subtitle": [],
+        "short-title": [],
+        "issued": {
+          "date-parts": [
+            [
+              2016,
+              4,
+              5
+            ]
+          ]
+        },
+        "references-count": 33,
+        "journal-issue": {
+          "issue": "19",
+          "published-print": {
+            "date-parts": [
+              [
+                2016,
+                5,
+                4
+              ]
+            ]
+          }
+        },
+        "alternative-id": [
+          "10.1002/anie.201601582"
+        ],
+        "URL": "https://doi.org/10.1002/anie.201601582",
+        "archive": [
+          "Portico"
+        ],
+        "relation": {},
+        "ISSN": [
+          "1433-7851",
+          "1521-3773"
+        ],
+        "issn-type": [
+          {
+            "value": "1433-7851",
+            "type": "print"
+          },
+          {
+            "value": "1521-3773",
+            "type": "electronic"
+          }
+        ],
+        "subject": [],
+        "published": {
+          "date-parts": [
+            [
+              2016,
+              4,
+              5
+            ]
+          ]
+        }
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  }
+]

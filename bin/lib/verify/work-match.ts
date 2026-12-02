@@ -99,20 +99,38 @@ function decodeEntities(s: string): string {
   });
 }
 
+// A sub- or superscript prints as part of the word it is attached to:
+// CO<sub>2</sub> is CO2, as the Unicode CO₂ a bibliography may hold reads
+// under NFKC. Its tags join; any other tag is a word break.
+const SCRIPT_TAG = /^(?:[A-Za-z]+:)?(?:sub|sup|inf)$/i;
+
 /**
  * `s` without HTML, JATS or MathML tags, comments and entities. Crossref titles
- * carry `<i>Escherichia coli</i>` and whole `<mml:math>` blocks; citation-js
- * turns `\textit{}` into `<i>`. Only tag-shaped text is removed, so "p < 0.05"
- * keeps its words.
+ * carry `<i>Escherichia coli</i>`, `CO<sub>2</sub>` and whole `<mml:math>`
+ * blocks; citation-js turns `\textit{}` into `<i>` and `\textsubscript{}` into
+ * `<sub>`. Only tag-shaped text is removed, so "p < 0.05" keeps its words.
  */
 export function stripMarkup(s: string): string {
   return decodeEntities(
-    s.replace(/<!--[\s\S]*?-->/g, ' ').replace(/<\/?[A-Za-z][\w:.-]*(?:\s[^<>]*)?\/?>/g, ' '),
+    s.replace(/<!--[\s\S]*?-->/g, ' ')
+      .replace(/<\/?([A-Za-z][\w:.-]*)(?:\s[^<>]*)?\/?>/g, (_m, name: string) => (SCRIPT_TAG.test(name) ? '' : ' ')),
   );
 }
 
-/** `s` as plain text: markup removed, NFKC-normalized. */
-const plain = (s: string): string => nfkcNormalize(stripMarkup(s));
+/**
+ * `s` with each TeX formula's sub- and superscripts attached to the text
+ * before them, as they print. arXiv and DataCite keep the authors' TeX in a
+ * title (CO$_2$, $^{13}$C), which citation-js reads in a bibliography as CO₂
+ * and ¹³C, CO2 and 13C under NFKC. A formula's other commands are left to the
+ * tokenizer.
+ */
+function texScripts(s: string): string {
+  return s.replace(/\$([^$\n]{1,200})\$/g, (_m, body: string) =>
+    body.replace(/\\(?:mathrm|mathit|mathbf|mathsf|textrm|text|rm)\b\s*/g, '').replace(/[_^{}]/g, ''));
+}
+
+/** `s` as plain text: markup and TeX scripts removed, NFKC-normalized. */
+const plain = (s: string): string => nfkcNormalize(stripMarkup(texScripts(s)));
 
 /**
  * "RETRACTED: …", "Retracted Article: …", "WITHDRAWN: …", in any case, after

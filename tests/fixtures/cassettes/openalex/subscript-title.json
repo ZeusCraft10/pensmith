@@ -1,0 +1,17 @@
+[
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works/doi:10.1002/anie.201601582?select=id,doi,title,is_retracted",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W2336845479",
+      "doi": "https://doi.org/10.1002/anie.201601582",
+      "title": "Tailoring Copper Nanocrystals towards C2 Products in Electrochemical CO2 Reduction",
+      "is_retracted": false
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  }
+]

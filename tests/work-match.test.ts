@@ -29,6 +29,21 @@ test('titles: markup, entities, case and punctuation do not make a title differe
   assert.equal(stripMarkup('p &lt; 0.05 and x < y'), 'p < 0.05 and x < y');
 });
 
+test('titles: a sub- or superscript in <sub>/<sup> markup or TeX reads as the text it prints', () => {
+  // Crossref writes CO<sub>2</sub>; a bibliography writes CO2, or CO$_2$,
+  // which citation-js reads as CO₂ (CO2 under NFKC). Each tag used to become
+  // a space, so the record had a number 2 the entry lacked: a false MIS-CITED.
+  assert.equal(stripMarkup('CO<sub>2</sub> and <sup>13</sup>C'), 'CO2 and 13C');
+  const record = 'Global CO<sub>2</sub> emissions and <sup>13</sup>C uptake';
+  assert.ok(titleOk('Global CO2 emissions and 13C uptake', record));
+  assert.ok(titleOk('Global CO₂ emissions and ¹³C uptake', record), 'Unicode sub- and superscripts');
+  assert.ok(titleOk('Global CO2 emissions and 13C uptake', 'Global CO$_2$ emissions and $^{13}$C uptake'), 'TeX a registry kept');
+  assert.ok(titleOk('Magnetite Fe3O4 nanoparticles', 'Magnetite Fe<sub>3</sub>O<sub>4</sub> nanoparticles'));
+  assert.ok(!titleOk('Global CO3 emissions and 13C uptake', record), 'another number is another title');
+  assert.ok(!titleOk('Global CO emissions and 13C uptake', record), 'a dropped subscript is another title');
+  assert.ok(titleOk('Mechanisms of fatigue, Part 2', 'Mechanisms of <i>fatigue</i>, Part II'), 'other tags still part words');
+});
+
 test('titles: a subtitle may be missing on either side, but not replaced by another', () => {
   assert.ok(titleOk('The NumPy array', 'The NumPy Array: A Structure for Efficient Numerical Computation'));
   assert.ok(titleOk('EcoGene: a genome sequence database for Escherichia coli K-12', 'EcoGene'), 'a registry title without the subtitle');

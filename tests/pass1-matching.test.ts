@@ -82,6 +82,27 @@ test('Pass 1: a Crossref title with MathML markup matches the same title written
   assert.equal(r.verdict, 'OK', r.reason);
 });
 
+test('Pass 1: a Crossref title with <sub> markup matches the title written as CO2, CO$_2$ or CO\\textsubscript{2}', async () => {
+  // Crossref's title (recorded live) is "Tailoring Copper Nanocrystals towards
+  // C<sub>2</sub> Products in Electrochemical CO<sub>2</sub> Reduction".
+  const LOIUDICE = {
+    author: 'Loiudice, Anna and Lobaccaro, Peter and Kamali, Esmail A. and Thao, Timothy and Huang, Brandon H. and Ager, Joel W. and Buonsanti, Raffaella',
+    journal: 'Angewandte Chemie International Edition',
+    year: '2016',
+    doi: '10.1002/anie.201601582',
+  };
+  for (const title of [
+    'Tailoring Copper Nanocrystals towards C2 Products in Electrochemical CO2 Reduction',
+    'Tailoring Copper Nanocrystals towards C$_2$ Products in Electrochemical CO$_2$ Reduction',
+    'Tailoring Copper Nanocrystals towards {C}\\textsubscript{2} Products in Electrochemical {CO}\\textsubscript{2} Reduction',
+  ]) {
+    const r = await verdict(entry('article', 'loiudice2016', { ...LOIUDICE, title }));
+    assert.equal(r.verdict, 'OK', `${title}: ${r.reason}`);
+  }
+  const other = await verdict(entry('article', 'loiudice2016', { ...LOIUDICE, title: 'Tailoring Copper Nanocrystals towards C3 Products in Electrochemical CO2 Reduction' }));
+  assert.equal(other.verdict, 'MIS-CITED', other.reason);
+});
+
 test('Pass 1: a Crossref title with <i> markup matches the same title without it', async () => {
   const r = await verdict(entry('article', 'mcclelland1998', IAI));
   assert.equal(r.verdict, 'OK', r.reason);
