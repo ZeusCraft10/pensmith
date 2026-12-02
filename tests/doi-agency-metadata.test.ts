@@ -46,6 +46,33 @@ test('a DOI whose agency gives no metadata pensmith can read is UNRESOLVED once,
   assert.doesNotMatch(d.why, /runs again/);
 });
 
+test('an entry whose DOI has no metadata to read and whose arXiv ID is found is UNRESOLVED once: verify again would say the same, so the router stops', async () => {
+  // Kontsevich's preprint is in arXiv, but the entry also prints the Airiti
+  // DOI, which nothing can check. Every identifier a reference list prints
+  // must be confirmed, and no retry will confirm this one.
+  const bib = '@article{kontsevich1997,\n  doi = {10.6220/joq.2012.19(1).01},\n  eprint = {q-alg/9709040},\n' +
+    '  archiveprefix = {arXiv},\n  author = {Kontsevich, Maxim},\n  title = {Deformation quantization of Poisson manifolds, I},\n' +
+    '  year = {1997}\n}\n';
+  const v = verifySection(citingDraft(['kontsevich1997']), bib);
+  assert.equal(v.status, 2, `an identifier the entry prints is unconfirmed, so the section is blocked\n${v.out}`);
+  const [c] = v.record.citations;
+  assert.equal(c?.verdict, 'UNRESOLVED', JSON.stringify(c));
+  assert.notEqual(c?.retry, true, 'every registry answered: verify again would say the same');
+  assert.match(c?.reason ?? '', /no metadata pensmith can read/);
+  assert.match(c?.reason ?? '', /arXiv:q-alg\/9709040 was found/);
+  assert.match(c?.reason ?? '', /correct or remove the one that cannot be/);
+  assert.doesNotMatch(c?.reason ?? '', /re-run verify later/);
+
+  const paper = join(v.root, '.paper');
+  writeFileSync(join(paper, 'STATE.json'), JSON.stringify({ $schemaVersion: 2, paperId: 'probe', createdAt: '2026-11-26T00:00:00.000Z', sections: [{ n: 1, slug: 'intro' }] }));
+  writeFileSync(join(paper, 'RESEARCH.md'), '# Research\n');
+  const d = await resolveNextAction(v.root);
+  assert.equal(d.verb, 'status', JSON.stringify(d));
+  assert.equal(d.verb === 'status' ? d.reason : '', 'attention', JSON.stringify(d));
+  assert.match(d.why, /UNRESOLVED \[@kontsevich1997\]/);
+  assert.doesNotMatch(d.why, /runs again/);
+});
+
 test('a DOI the EU Publications Office registered is read through its content negotiation, and the citation is OK', () => {
   const bib = report('jrc2017', '10.2760/38842',
     'DigComp 2.1: the digital competence framework for citizens with eight proficiency levels and examples of use',
