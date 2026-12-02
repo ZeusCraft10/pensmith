@@ -649,6 +649,9 @@ function nameBeforeAffiliation(line: string): string[] | undefined {
   return at > 0 && AFFILIATION.test(line.slice(at)) ? bylineNames(line.slice(0, at)) : undefined;
 }
 
+// An email address at the end of a byline, bare or in brackets ("John Smith (john@example.edu)").
+const BYLINE_EMAIL = /[\s,;]*[(<[]?\s*[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+\s*[)>\]]?\s*$/u;
+
 /**
  * Whether line `i` of `lines` is another work's byline of one name, set
  * under that work's title ("Why rhythm is not attention" / "John Smith"), as
@@ -656,11 +659,15 @@ function nameBeforeAffiliation(line: string): string[] | undefined {
  * othersByline does not take one name on its own, since a subject heading
  * reads as one ("Infectious Disease"); under a line that could be a title, it
  * is a byline. The line above is no title when it names a field ("Reviewed
- * by:"), runs on to the name ("Translated by"), or is an affiliation.
+ * by:"), runs on to the name ("Translated by"), or is an affiliation. Some
+ * journals set the byline "By John Smith", or with the author's email after
+ * the name; neither is a name.
  */
 function bylineUnderTitle(c: NamedWork, lines: readonly string[], i: number): boolean {
-  const names = i > 0 ? (bylineNames(lines[i]!) ?? nameBeforeAffiliation(lines[i]!)) : undefined;
-  if (!names || label(lines[i]!) || names.some((n) => shareNamed(c, bylineWords(n)) > 0)) return false;
+  if (i === 0 || label(lines[i]!)) return false;
+  const line = lines[i]!.replace(/^\s*by\s+/i, '').replace(BYLINE_EMAIL, '');
+  const names = bylineNames(line) ?? nameBeforeAffiliation(line);
+  if (!names || names.some((n) => shareNamed(c, bylineWords(n)) > 0)) return false;
   return mayBeTitle(lines[i - 1]!);
 }
 

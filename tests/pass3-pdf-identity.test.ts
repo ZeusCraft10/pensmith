@@ -327,6 +327,19 @@ test('pass 3: another work\'s title over a one-name byline with its affiliation 
   assert.match(results[0]!.reason, /could not confirm is the cited work \("John Smith, University of Somewhere" above the title may be another work's\)/);
 });
 
+// Some journals set a commentary's byline "By" its author, or with the
+// author's email on the same line.
+for (const byline of ['By John Smith', 'BY JOHN SMITH', 'John Smith (john.smith@somewhere.edu)', 'John Smith john.smith@somewhere.edu']) {
+  for (const intro of [['Reply'], []]) {
+    test(`pass 3: another work's title over the byline "${byline}", with ${intro.length ? `"${intro[0]}"` : 'no opening line'}, is not confirmed as the work`, async () => {
+      const pdf = textPdf(['Why rhythm is not attention', byline, ...intro, TIME_CELLS, 'by Doe, J., and Roe, K. (2014). Front. Psychol. 5:123.', COMMENTARY_SAYS]);
+      const results = await pass3(COMMENTARY_DRAFT, doeBib(TIME_CELLS), { '/c.pdf': pdf });
+      assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE'], showPass3(results));
+      assert.match(results[0]!.reason, new RegExp(`could not confirm is the cited work \\("${byline.replace(/[.()]/g, '\\$&')}" above the title may be another work's\\)`));
+    });
+  }
+}
+
 // The work's own PDF, with a real sentence of it and a made-up one.
 const OWN_SAYS = 'Hippocampal neurons fire at successive moments of a delay between two events.';
 const OWN_DRAFT = [
@@ -372,6 +385,8 @@ for (const [title, above] of [
   [TIME_CELLS, ['Received: 1 May 2014', 'Citation:', `Doe J and Roe K (2014) ${TIME_CELLS}. Front. Psychol. 5:123.`]],
   [TIME_CELLS, ['Research Article', `Cite this article as: Doe and Roe: ${TIME_CELLS}. BMC Neurosci 2014, 5:123.`]],
   [TIME_CELLS, ['Academic Editor: Jane Editor', `Citation: Doe, J.; Roe, K. ${TIME_CELLS}. Brain Sci. 2014, 5, 123.`]],
+  // The work's own byline, set "By" its authors above its title.
+  [TIME_CELLS, ['Research Article', 'By Jane Doe and Kim Roe']],
 ] as const) {
   test(`pass 3: a work's own PDF with "${above.join(' / ').slice(0, 50)}" above its title is the work`, async () => {
     const own = textPdf([...above, title, 'Jane Doe and Kim Roe', 'Abstract', OWN_SAYS]);
