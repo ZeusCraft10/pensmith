@@ -1,0 +1,32 @@
+[
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works/doi:10.1109/cvpr.2016.90?select=id,doi,title,is_retracted",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W2194775991",
+      "doi": "https://doi.org/10.1109/cvpr.2016.90",
+      "title": "Deep Residual Learning for Image Recognition",
+      "is_retracted": false
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works/doi:10.1038/nature16961?select=id,doi,title,is_retracted",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W2257979135",
+      "doi": "https://doi.org/10.1038/nature16961",
+      "title": "Mastering the game of Go with deep neural networks and tree search",
+      "is_retracted": false
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  }
+]

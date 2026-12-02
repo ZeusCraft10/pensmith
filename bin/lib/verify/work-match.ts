@@ -22,8 +22,10 @@
 //            person's surname; a consortium the registry lists only by its
 //            people is its author when it calls itself one and the work's
 //            title names it: in capitals (ATLAS), as the acronym of title
-//            words (GBD), or printed whole as a name (Daya Bay, the Global
-//            Burden of Disease Study 2013);
+//            words (GBD), or printed whole as a name of two words or more,
+//            backed by capitals of its own in a sentence-case title (the
+//            Global Burden of Disease Study 2013) or by a consortium-sized
+//            list of people (Daya Bay's 271, under a Title Case title);
 //   year     within one year of a year the record gives (online-first and
 //            print dates differ), or any year up to the latest version's for
 //            a record that names every version of a work (a Zenodo concept
@@ -554,6 +556,14 @@ interface PrintedWord {
   afterBreak: boolean;
   /** Two capitals or more (ATLAS, BHF): an acronym of its own, not part of the name after it. */
   acronym: boolean;
+  /**
+   * The case it shows the title is set in, or null for a word that is
+   * capitalised alike in Title Case and sentence case or may be lower case in
+   * either: a stopword, a number, an acronym, a single letter, a word that
+   * opens the title or a sentence, and the part of a hyphenated word after
+   * the hyphen ("Back-propagating").
+   */
+  style: 'upper' | 'lower' | null;
 }
 
 function printedWords(title: string): PrintedWord[] {
@@ -567,14 +577,19 @@ function printedWords(title: string): PrintedWord[] {
     const lower = w.toLowerCase();
     const number = /^\d+$/.test(w) || ROMAN.test(lower);
     const capitals = (w.match(/\p{Lu}/gu) ?? []).length;
+    const capital = /^\p{Lu}/u.test(w) || (/^\p{N}/u.test(w) && capitals > 0);
+    const stop = TITLE_STOPWORDS.has(lower);
+    const opens = out.length === 0 || /[:.?!]/.test(gap);
+    const plainWord = !number && !stop && !opens && capitals < 2 && /^\p{L}{2,}$/u.test(w) && !/[-‐‑]$/.test(gap);
     out.push({
       key: wordKey(foldName(lower)),
-      capital: /^\p{Lu}/u.test(w) || (/^\p{N}/u.test(w) && capitals > 0),
+      capital,
       number,
-      stop: TITLE_STOPWORDS.has(lower),
-      opens: out.length === 0 || /[:.?!]/.test(gap),
+      stop,
+      opens,
       afterBreak: out.length === 0 || /[,;:.?!()[\]{}"“”]/.test(gap),
       acronym: capitals >= 2,
+      style: plainWord ? (capital ? 'upper' : 'lower') : null,
     });
   }
   return out;
@@ -589,33 +604,62 @@ const NAME_ENDS: ReadonlySet<string> = new Set([
   'initiative', 'network',
 ].map(wordKey));
 
+// "Group" says what kind of body a name is only after these words: the
+// Scandinavian Simvastatin Survival Study Group is the "Scandinavian
+// Simvastatin Survival Study" in a title, while a "Learning Group" is a group.
+const GROUP_KINDS: ReadonlySet<string> = new Set(['study', 'research', 'collaborative']);
+
 /**
- * Whether the title prints the organisation's name, without the words that say
- * what kind of body it is, as a name of its own: its words in one run, in
- * order, each capitalised or a number, and not as part of a longer name
- * ("Standard Model" of "Standard Model Higgs"). A capital a word has only for
- * standing first is no evidence. A longer name may add an acronym in front
- * (the MRC/BHF Heart Protection Study) or end in a word for an experiment or
- * study (the Daya Bay Reactor Neutrino Experiment). The kind-of-body words are
- * trimmed from the name as written, before folding: a word of the name that
- * only folds into one ("Teaem" into "team") stays a word the title must print.
+ * The words a title must print for a collective's name: all of it but the
+ * collective words at its end ("Collaboration", "Collaborative Group",
+ * "Collaborators"). Every other word, "Network", "Study" or "University" too,
+ * is part of the name. The words are trimmed as written, before folding: a
+ * word of the name that only folds into one ("Teaem" into "team") stays a
+ * word the title must print.
  */
-function printsName(orgName: string, title: string): boolean {
+function collectiveName(orgName: string): string[] {
   const named = nameTokens(orgName).filter((t) => !TITLE_STOPWORDS.has(t));
-  while (named.length > 0 && ORG_WORDS.has(named[named.length - 1]!)) named.pop();
-  if (!named.some((t) => /\p{L}/u.test(t))) return false;
-  const want = named.map((t) => wordKey(foldName(t)));
+  for (;;) {
+    const last = named[named.length - 1];
+    if (last === undefined) return named;
+    if (!COLLECTIVE_WORDS.has(last) && !(last === 'group' && GROUP_KINDS.has(named[named.length - 2] ?? ''))) return named;
+    named.pop();
+  }
+}
+
+/** A place where a title prints a name. */
+interface PrintedName {
+  /** The title's words. */
+  words: PrintedWord[];
+  /** The name's words, as the title prints them. */
+  name: PrintedWord[];
+  /** The index of the name's first word. */
+  first: number;
+  /** The index just past the name, or past the longer name it begins (the Daya Bay Reactor Neutrino Experiment). */
+  end: number;
+}
+
+/**
+ * Each place where the title prints the name `want` as a name of its own: its
+ * words in one run, in order, each capitalised or a number, and not as part
+ * of a longer name ("Standard Model" of "Standard Model Higgs"). A capital a
+ * word has only for standing first is no evidence. A longer name may add an
+ * acronym in front (the MRC/BHF Heart Protection Study) or end in a word for
+ * an experiment or study (the Daya Bay Reactor Neutrino Experiment).
+ */
+function printedNames(want: string[], title: string): PrintedName[] {
   const words = printedWords(title);
   const content = words.flatMap((w, i) => (w.stop ? [] : [i]));
+  const found: PrintedName[] = [];
   for (let s = 0; s + want.length <= content.length; s++) {
     const at = content.slice(s, s + want.length);
     const first = at[0]!;
     const last = at[at.length - 1]!;
     if (!at.every((i, k) => words[i]!.key === want[k])) continue;
     if (words.slice(first + 1, last + 1).some((w) => w.afterBreak)) continue;
-    const kept = at.map((i) => words[i]!);
-    if (!kept.every((w) => w.capital || w.number)) continue;
-    if (!kept.some((w) => w.capital && !w.number && !w.opens)) continue;
+    const name = at.map((i) => words[i]!);
+    if (!name.every((w) => w.capital || w.number)) continue;
+    if (!name.some((w) => w.capital && !w.number && !w.opens)) continue;
     // The word before is no part of the name unless it is a capitalised word
     // of its own that does not merely open a sentence.
     const before = words[first - 1];
@@ -629,10 +673,47 @@ function printsName(orgName: string, title: string): boolean {
       end++;
     }
     if (tail && !NAME_ENDS.has(tail.key)) continue;
-    return true;
+    found.push({ words, name, first, end });
   }
-  return false;
+  return found;
 }
+
+/**
+ * How the title is cased, judged by its words outside the printed name: the
+ * number in lower case less the number capitalised. Above zero, the title is
+ * in sentence case and a capital marks a name. Below zero, it is in Title
+ * Case, which gives every word a capital, so a capital says nothing. At zero,
+ * as when there is no other word to judge by, it is read both ways at once,
+ * the stricter in each test.
+ */
+function caseVote(p: PrintedName): number {
+  let vote = 0;
+  p.words.forEach((w, i) => {
+    if (i < p.first || i >= p.end) vote += w.style === 'lower' ? 1 : w.style === 'upper' ? -1 : 0;
+  });
+  return vote;
+}
+
+/**
+ * Whether the printed name is the tail of a longer name joined by "of"
+ * ("Disease Study" of "the Global Burden of Disease Study"): a capitalised
+ * word stands before an "of", or "of the", right before it. Only a title not
+ * in Title Case shows this; there every word is capitalised ("First Results
+ * of the Daya Bay Experiment").
+ */
+function endsLongerName(p: PrintedName): boolean {
+  let i = p.first - 1;
+  if (p.words[i]?.key === 'the') i--;
+  const of = p.words[i];
+  const head = p.words[i - 1];
+  return of?.key === 'of' && !p.words[p.first]!.afterBreak && !of.afterBreak && head !== undefined && head.capital && !head.number && !head.opens;
+}
+
+// The number of people a consortium's paper lists, as the records of the ATLAS
+// (2932), Daya Bay (271) and GBD (679) papers do, while a small group's lists a few.
+const CONSORTIUM_PEOPLE = 50;
+
+const countPeople = (n: number): string => `${n} ${n === 1 ? 'person' : 'people'}`;
 
 /**
  * The words a title prints as names, in lower case: those with two capitals or
@@ -646,20 +727,24 @@ function capitalNames(title: string): string[] {
 
 /**
  * Why the record's title does not name the consortium `org`, in words, or null
- * when it does. A registry that lists a consortium's paper only by its people (Crossref, for
- * Elsevier's and the APS's deposits) leaves this as the evidence that the
- * consortium is the author, so it must be strong: any number of groups can be
- * named from a title's ordinary words ("Deep Learning Group"). The
- * organisation calls itself a collective, and the title names it as a name:
+ * when it does. A registry that lists a consortium's paper only by its people
+ * (Crossref, for Elsevier's and the APS's deposits) leaves this as the
+ * evidence that the consortium is the author, so it must be strong: any
+ * number of groups can be named from a title's ordinary words ("Deep Learning
+ * Group"), and from its capitalised ones ("Image Recognition Consortium").
+ * The organisation calls itself a collective, and the title names it:
  * - each of its telling words is a title word or an acronym of title words,
  *   and one is printed with two capitals or more (ATLAS, CMS) or is an acronym
  *   of three title words or more (GBD, "Global Burden of Disease"); or
- * - the title prints its name whole (printsName): "Daya Bay", "the Global
- *   Burden of Disease Study 2013".
+ * - the title prints its name whole, two words or more, as a name
+ *   (printedNames), and something a made-up group cannot supply backs it: two
+ *   of its words have capitals of their own in a sentence-case title ("the
+ *   Global Burden of Disease Study 2013"), or the record lists a consortium's
+ *   people, `people` of 50 or more (Daya Bay's 271, under a Title Case title).
  * A title in capitals throughout prints no word as a name, so only an acronym
  * of its words counts there.
  */
-function whyTitleDoesNotName(org: NameKey, record: WorkRecord): string | null {
+function whyTitleDoesNotName(org: NameKey, record: WorkRecord, people: number): string | null {
   if (org.tokens.length === 0 || !isCollective(org.shown)) {
     return `${org.shown} does not call itself a collaboration, consortium or study group`;
   }
@@ -673,10 +758,25 @@ function whyTitleDoesNotName(org: NameKey, record: WorkRecord): string | null {
   const names = new Set(cased.flatMap(capitalNames));
   const inTitle = org.tokens.every((t) => keys.has(wordKey(t)) || acronym(t));
   if (inTitle && org.tokens.some((t) => names.has(t) || acronym(t))) return null;
-  if (cased.some((t) => printsName(org.shown, t))) return null;
-  return inTitle
-    ? `the work's title has the words of ${org.shown} but does not print them as a name`
-    : `the work's title does not name ${org.shown}`;
+  const name = collectiveName(org.shown);
+  const want = name.map((t) => wordKey(foldName(t)));
+  const printed = name.some((t) => /\p{L}/u.test(t))
+    ? cased.flatMap((t) => printedNames(want, t)).filter((p) => !(caseVote(p) >= 0 && endsLongerName(p)))
+    : [];
+  if (printed.length === 0) {
+    return want.every((k, i) => keys.has(k) || acronym(foldName(name[i]!)))
+      ? `the work's title has the words of ${org.shown} but does not print them as a name`
+      : `the work's title does not name ${org.shown}`;
+  }
+  if (name.filter((t) => /\p{L}/u.test(t)).length < 2) {
+    return `${org.shown} is named by one word, which any title can supply`;
+  }
+  const ownCapitals = (p: PrintedName): number => p.name.filter((w) => w.capital && !w.number && !w.opens).length;
+  if (people >= CONSORTIUM_PEOPLE || printed.some((p) => caseVote(p) > 0 && ownCapitals(p) >= 2)) return null;
+  const few = `${countPeople(people)} ${people === 1 ? 'is' : 'are'} too few for a consortium's paper (${CONSORTIUM_PEOPLE} or more)`;
+  return printed.some((p) => caseVote(p) > 0)
+    ? `the work's title gives only one word of ${org.shown} a capital of its own, and ${few}`
+    : `the work's title capitalises too many of its words for its capitals to show that ${org.shown} is a name, and ${few}`;
 }
 
 function checkAuthors(claimed: WorkName[], record: WorkRecord, problems: string[], notes: string[]): number {
@@ -700,7 +800,7 @@ function checkAuthors(claimed: WorkName[], record: WorkRecord, problems: string[
   const isAuthor = (k: NameKey): boolean => {
     if (theirs.some((t) => namesMatch(k, t))) return true;
     if (!k.corporate || !peopleOnly) return false;
-    const why = whyTitleDoesNotName(k, record);
+    const why = whyTitleDoesNotName(k, record, theirs.length);
     if (why !== null) {
       unnamed.set(k, why);
       return false;
@@ -713,18 +813,26 @@ function checkAuthors(claimed: WorkName[], record: WorkRecord, problems: string[
   const firstOk = first.corporate
     ? isAuthor(first)
     : namesMatch(first, theirs[0]!) || (firstPerson !== undefined && namesMatch(first, firstPerson));
+  // A group the record does not list, against a record of people only: say so,
+  // why the title is no evidence, and that the people are what to cite.
+  const notListed = (k: NameKey): string =>
+    `${k.shown} is not an author ${record.registry} lists: it lists ${countPeople(theirs.length)} (first ${theirs[0]!.shown}) and no group, ` +
+    `and ${unnamed.get(k)!}; the entry can cite the people ${record.registry} lists instead`;
   if (!firstOk) {
     problems.push(first.corporate && peopleOnly
-      ? `first author ${first.shown} is not an author ${record.registry} lists: it lists people only (first ${theirs[0]!.shown}), and ${unnamed.get(first)!}`
+      ? `first author ${notListed(first)}`
       : `first author ${first.shown} is not the first author ${record.registry} lists (${theirs[0]!.shown})`);
   }
   const strangers = rest.filter((k) => !isAuthor(k));
   if (accepted.length > 0) {
     notes.push(`${record.registry} lists no organisation for this work, only its people; ${accepted.join(', ')} was taken as its author because the title names it`);
   }
-  if (strangers.length > 0) {
-    const shown = strangers.slice(0, 3).map((k) => k.shown).join(', ') + (strangers.length > 3 ? ` and ${strangers.length - 3} more` : '');
-    problems.push(`${shown} ${strangers.length === 1 ? 'is not an author' : 'are not authors'} of this work in ${record.registry}`);
+  const groups = strangers.filter((k) => unnamed.has(k));
+  const others = strangers.filter((k) => !unnamed.has(k));
+  for (const k of groups) problems.push(notListed(k));
+  if (others.length > 0) {
+    const shown = others.slice(0, 3).map((k) => k.shown).join(', ') + (others.length > 3 ? ` and ${others.length - 3} more` : '');
+    problems.push(`${shown} ${others.length === 1 ? 'is not an author' : 'are not authors'} of this work in ${record.registry}`);
   }
   return (mine.length - strangers.length - (firstOk ? 0 : 1)) / mine.length;
 }
