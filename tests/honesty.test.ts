@@ -105,6 +105,23 @@ test('honesty: without consent nothing is sent and there is no score (HARD-05)',
   assert.equal(existsSync(join(paperRoot, '.paper', 'COSTS.jsonl')), false, 'no paid call was made');
 });
 
+test('honesty: with no after-humanize score, the report says why, and never blames a missing humanizer', () => {
+  const raw = renderHonestyReport(0.82, null, 'gptzero', 'raw');
+  assert.match(raw, /after humanize\):\s+N\/A \(--raw: the humanizer was skipped\)/);
+  const notRun = renderHonestyReport(0.82, null, 'gptzero', 'not-run');
+  assert.match(notRun, /N\/A \(the humanizer does not run in this version of pensmith\)/);
+  const failed = renderHonestyReport(0.82, null, 'gptzero', 'failed');
+  assert.match(failed, /N\/A \(the humanized text could not be scored\)/);
+  for (const r of [raw, notRun, failed]) assert.doesNotMatch(r, /not installed/);
+});
+
+test('done: its help says the humanizer does not run in this version', async () => {
+  const { doneCommand } = await import('../bin/cli/done.js');
+  const meta = doneCommand.meta as { description?: string };
+  assert.match(String(meta.description), /humanizer does not run in this version/);
+  assert.doesNotMatch(String(meta.description), /audit \+ humanize/);
+});
+
 test('honesty: renderHonestyReport shows 82% + 41% AND the VERBATIM note from the locked framing file (DONE-04)', () => {
   const report = renderHonestyReport(0.82, 0.41, 'gptzero');
   assert.match(report, /82%/, 'must show before-humanize 82%');

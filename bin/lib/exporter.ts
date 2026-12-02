@@ -38,7 +38,7 @@ import { atomicRename, atomicWriteFile, makeTempDir, removePath, type AtomicWrit
 import { citedKeys, exportCitations, findCitations, type Citation } from './citation-grammar.js';
 import { cslHtmlToLatex, cslHtmlToMarkdown, escapeLatexText } from './csl-html.js';
 import { readBibEntries, readIdentifierFields, selectEntries, toBibtex, toRis, type CslEntry } from './export-bib.js';
-import { isHumanizerSkillPresent, isPandocPresent, isPdfEnginePresent } from './ecosystem-presence.js';
+import { isPandocPresent, isPdfEnginePresent } from './ecosystem-presence.js';
 import { exportReplacedDir, homeDirs, packageRoot, paperDir, paperFinalStagedFile, realPath } from './paths.js';
 import { describeFinding, EPOCH_W3CDTF, scanExportBuffer, type TraceFormat } from './trace-scan.js';
 import { lastLines, PANDOC_READER, PandocError, runPandoc, TEX_REFUSED_READ, TEX_SANDBOX_ENV } from './pandoc.js';
@@ -77,6 +77,9 @@ export function __setTaskRunnerForTest(fn: TaskRunner | null): void {
   _taskRunner = fn;
 }
 
+/** What done prints when no humanizer runs: none does in this version. */
+const HUMANIZER_NOT_RUN = 'pensmith done: the humanizer does not run in this version of pensmith; the paper is exported as compiled.\n';
+
 /**
  * DONE-03 humanizer wrap — the done-orchestrator humanize step (the symbol the
  * Wave-0 tests/humanizer-wrap.test.ts pins to this module).
@@ -89,13 +92,10 @@ export function __setTaskRunnerForTest(fn: TaskRunner | null): void {
  *     marks a finished export, and done moves the staged text there only once
  *     the export succeeds. The skill-presence check is bypassed when a runner
  *     is explicitly wired (the runner IS the transport + skill).
- *   - _taskRunner === null AND isHumanizerSkillPresent() === false → print a
- *     clear stdout banner ('humanizer skill not found at
- *     ~/.claude/skills/humanizer/ — skipping humanize step.') and return null.
- *     The export proceeds on DRAFT.md.
- *   - _taskRunner === null AND skill present (Tier 2 / no transport): the
- *     @clack/CLI surface has no Task transport to invoke the skill, so skip
- *     cleanly with a distinct banner and let the export proceed on DRAFT.md.
+ *   - _taskRunner === null (every production run in this version: nothing
+ *     wires a runner yet): print that the humanizer does not run in this
+ *     version, whether or not the skill is installed, and return null. The
+ *     export proceeds on DRAFT.md.
  *
  * NEVER throws — any unexpected error degrades to a clean null skip (advisory).
  * `paperRoot` anchors the staged file; it always resolves via paperDir(paperRoot)
@@ -120,24 +120,14 @@ export async function runHumanizer(
       return stagedPath;
     }
 
-    // No runner wired (Tier 2 / no transport): check skill presence.
-    if (!isHumanizerSkillPresent()) {
-      process.stdout.write(
-        'pensmith done: humanizer skill not found at ~/.claude/skills/humanizer/ — skipping humanize step.\n',
-      );
-      return null;
-    }
-
-    // Skill present but no Task transport (Tier-2 era): skip cleanly with a
-    // distinct banner; the export proceeds on DRAFT.md.
-    process.stdout.write(
-      'pensmith done: humanizer skill present but no Task transport in this tier — skipping humanize step (export proceeds on DRAFT.md).\n',
-    );
+    // No runner wired: this version never runs the humanizer, whether or
+    // not the skill is installed, so say that rather than blame the skill.
+    process.stdout.write(HUMANIZER_NOT_RUN);
     return null;
-  } catch {
+  } catch (err) {
     // Advisory — the humanize step must NEVER fail the export (Pitfall 7).
     process.stdout.write(
-      'pensmith done: humanizer skill not found at ~/.claude/skills/humanizer/ — skipping humanize step.\n',
+      `pensmith done: the humanizer failed (${err instanceof Error ? err.message : String(err)}); the paper is exported as compiled.\n`,
     );
     return null;
   }

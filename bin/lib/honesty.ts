@@ -499,10 +499,23 @@ export function renderHonestySkipped(reason: HonestySkip = isOfflineMode() ? 'of
 // ============================================================
 
 /**
+ * Why a report has no after-humanize score: the user chose --raw; the
+ * humanizer did not run (this version never runs it); or the humanized text
+ * could not be scored.
+ */
+export type AfterScoreMissing = 'raw' | 'not-run' | 'failed';
+
+const AFTER_MISSING: Readonly<Record<AfterScoreMissing, string>> = {
+  'raw': '--raw: the humanizer was skipped',
+  'not-run': 'the humanizer does not run in this version of pensmith',
+  'failed': 'the humanized text could not be scored',
+};
+
+/**
  * Render the before/after honesty report. The before/after percentages come
  * from two scoreHonesty calls (done.ts calls scoreHonesty twice per paper —
- * pre- and post-humanize). `after === null` renders the 'N/A (humanizer not
- * installed)' variant. The trailing note is read VERBATIM from the locked
+ * pre- and post-humanize). `after === null` renders 'N/A' with the reason
+ * `afterMissing` gives. The trailing note is read VERBATIM from the locked
  * references/honesty-framing.md — it is NEVER an inlined literal, so any drift
  * in the locked copy is caught by the repo-files.test.ts hash pin and the
  * verbatim-render assertion in tests/honesty.test.ts.
@@ -515,11 +528,12 @@ export function renderHonestyReport(
   before: number,
   after: number | null,
   backend: string,
+  afterMissing: AfterScoreMissing = 'not-run',
 ): string {
   const beforePct = Math.round(before * 100);
   const afterLine =
     after === null
-      ? `Pensmith honesty check (after humanize):  N/A (humanizer not installed).`
+      ? `Pensmith honesty check (after humanize):  N/A (${AFTER_MISSING[afterMissing]}).`
       : `Pensmith honesty check (after humanize):  reads as ${Math.round(after * 100)}% AI-generated (${backend}).`;
   const lines = [
     `Pensmith honesty check (before humanize): reads as ${beforePct}% AI-generated (${backend}).`,

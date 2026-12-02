@@ -159,7 +159,7 @@ The first run starts intake, and each later run advances one step (`pensmith nex
 | `pensmith write [n]` | Draft DRAFT.md for one planned section, or (no &lt;n&gt;) every planned section in waves; --force drafts a drafted one again. |
 | `pensmith verify <n>` | Run deterministic Pass-1 + Pass-3 verification on a section DRAFT.md. |
 | `pensmith compile` | Assemble all verified section drafts into .paper/DRAFT.md + COMPILE-REPORT.md. |
-| `pensmith done` | Finalize the paper: audit + humanize + export (no metadata trace). |
+| `pensmith done` | Finalize the paper: audit and export with no metadata trace (the humanizer does not run in this version). |
 | `pensmith resume` | Resume the active paper: summarize the last handoff and run the next work verb. |
 | `pensmith list` | List all papers grouped by class, with each paper’s live lifecycle status. |
 | `pensmith open <name>` | Switch the active paper by name (writes the active-paper pointer). |
@@ -267,7 +267,7 @@ Pensmith is heavily inspired by [Get Shit Done](https://github.com/gsd-build/get
 
 ## Disclaimer
 
-Pensmith is a structured research-and-drafting assistant for academic writing. It helps you turn an assignment prompt into a sourced outline or, optionally, a full draft, using only verifiable peer-reviewed and configurable academic sources. It includes a citation verifier that re-fetches every cited DOI and flags unsupported claims for human review, and a humanizer pass that improves readability.
+Pensmith is a structured research-and-drafting assistant for academic writing. It helps you turn an assignment prompt into a sourced outline or, optionally, a full draft, using only verifiable peer-reviewed and configurable academic sources. It includes a citation verifier that re-fetches every cited DOI and flags unsupported claims for human review. A humanizer pass that improves readability is planned, but this version does not run it.
 
 This tool is for your own writing, research, and learning. **It is not a guarantee against AI detectors, and it is not a substitute for doing the reading.** Submitting fully tool-generated work as your own is, in many institutions, a violation of academic-integrity policy. You are responsible for the work you submit.
 

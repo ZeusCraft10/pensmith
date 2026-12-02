@@ -702,7 +702,7 @@ function buildVerificationReport(
 export const doneCommand = defineCommand({
   meta: {
     name: 'done',
-    description: 'Finalize the paper: audit + humanize + export (no metadata trace).',
+    description: 'Finalize the paper: audit and export with no metadata trace (the humanizer does not run in this version).',
   },
   args: {
     yolo: {
@@ -716,7 +716,7 @@ export const doneCommand = defineCommand({
     },
     raw: {
       type: 'boolean',
-      description: 'Skip the humanizer step.',
+      description: 'Skip the humanizer step (it does not run in this version, so the export is the compiled draft either way).',
       default: false,
     },
     score: {
@@ -880,7 +880,9 @@ export const doneCommand = defineCommand({
         honestySkip = consent.skip ?? 'backend-error';
         honestyReport = renderHonestySkipped(honestySkip);
       } else {
-        honestyReport = renderHonestyReport(before.aiProbability, after?.aiProbability ?? null, before.backend);
+        // Why there is no after-score, when there is none.
+        const afterMissing = args.raw === true ? 'raw' : humanizedPath === null ? 'not-run' : 'failed';
+        honestyReport = renderHonestyReport(before.aiProbability, after?.aiProbability ?? null, before.backend, afterMissing);
       }
       audit = { pass4Results, plagiarismResults, honestyReport, honestySkip, humanized: humanizedPath !== null };
     }

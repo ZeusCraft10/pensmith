@@ -9,7 +9,7 @@
 // so DONE-03's skip-clean path is the path under test:
 //   runHumanizer(draftMd) must (1) NOT throw, (2) return null (or the unchanged
 //   draft signal) so export proceeds on DRAFT.md, and (3) print a stdout banner
-//   containing 'humanizer skill not found'.
+//   saying the humanizer does not run in this version.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -57,7 +57,7 @@ test('humanizer-wrap: module presence is consistent with Wave-0 RED state (DONE-
   }
 });
 
-test('humanizer-wrap: runHumanizer absent-skill → no throw, returns null, banner "humanizer skill not found" (DONE-03)',
+test('humanizer-wrap: runHumanizer with no runner → no throw, returns null, banner says the humanizer does not run in this version (DONE-03)',
   { skip: !runHumanizerExported() },
   async () => {
     const mod = await import(exporterModUrl.href) as {
@@ -77,10 +77,12 @@ test('humanizer-wrap: runHumanizer absent-skill → no throw, returns null, bann
     }
     // (1) no throw (reached here) + (2) returns null so export proceeds on DRAFT.md
     assert.equal(result, null, 'absent humanizer must return null (unchanged-draft signal)');
-    // (3) banner present.
+    // (3) the banner says why it did not run: this version never runs it, so
+    // it must not blame a missing skill.
     assert.ok(
-      stdoutLines.some((l) => l.includes('humanizer skill not found')),
-      'must print a banner containing "humanizer skill not found"',
+      stdoutLines.some((l) => l.includes('the humanizer does not run in this version')),
+      `must say the humanizer does not run in this version: ${stdoutLines.join('')}`,
     );
+    assert.ok(!stdoutLines.some((l) => /not found|not installed/.test(l)), 'must not blame a missing skill');
   },
 );

@@ -232,13 +232,9 @@ test(
       'runHumanizer null-runner path must print a banner to stdout (skip signal)',
     );
     // The banner must contain one of the acceptable skip phrases.
-    const hasSkipPhrase =
-      stdoutText.includes('humanizer skill not found') ||
-      stdoutText.includes('no Task transport') ||
-      stdoutText.includes('skipping humanize step');
     assert.ok(
-      hasSkipPhrase,
-      `stdout banner must contain a skip phrase ("humanizer skill not found", "no Task transport", or "skipping humanize step"). Got: ${stdoutText.slice(0, 400)}`,
+      stdoutText.includes('the humanizer does not run in this version'),
+      `stdout banner must say the humanizer does not run in this version. Got: ${stdoutText.slice(0, 400)}`,
     );
   },
 );

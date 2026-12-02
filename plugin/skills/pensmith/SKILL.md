@@ -115,5 +115,5 @@ Read the exit status of every pensmith command.
 
 - The AI-likelihood score pensmith can show is there for the user's own
   awareness. Never present pensmith as a way to get past AI detectors.
-- The humanizer pass improves prose. Describe it that way.
+- The humanizer pass improves prose. Describe it that way, and say that this version does not run it.
 - Exported documents carry no pensmith marker; do not add one.
