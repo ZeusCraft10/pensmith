@@ -256,6 +256,13 @@ test("quotes: inside a single quotation Pandoc may still hold open, a ' after em
   // the ' after `*Nature*` as an apostrophe.
   assert.deepEqual(quotes("'*the* survey' and *Nature*'s editors said the authors' data were fine [@k]."), [['*the* survey', ['k']]]);
   assert.deepEqual(quotes("‘the survey’ and the U.S.'s editors said the authors' data were fine [@k]."), [['the survey', ['k']]]);
+  // A clipped word holds a quotation open only up to the first mark that may
+  // close it: Pandoc closes `'n'` at once, and reads what follows as prose.
+  assert.deepEqual(quotes("Rock 'n' roll was loud then, and the U.S.'s policy on point sets and the authors' data agree [@k]."), []);
+  assert.deepEqual(quotes("Fish 'n' chips aside, *Nature*'s editors and the authors' data agree [@k]."), []);
+  // Up to that mark, Pandoc may hold the quotation open, and a ' after an
+  // abbreviation still opens one.
+  assert.deepEqual(quotes("All of 'em came, and the U.S.'s policy and the authors' data agree [@k]."), [['s policy and the authors', ['k']]]);
 });
 
 test("quotes: a ' after a * or $ that Pandoc does not read as closing emphasis or inline math opens a quotation", () => {

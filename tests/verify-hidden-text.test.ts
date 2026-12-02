@@ -206,6 +206,11 @@ test("verify: a decade or a clipped word in single marks is an apostrophe, and v
     '',
     `Rock 'n' roll is older than the construction [@${KEY}].`,
     '',
+    // Pandoc closes `'n'` at once, so nothing is held open after it.
+    `Rock 'n' roll was loud then, and the U.S.'s policy on point sets and the authors' data agree [@${KEY}].`,
+    '',
+    `Fish 'n' chips aside, *Nature*'s editors and the authors' data agree [@${KEY}].`,
+    '',
   ].join('\n');
   const v = verifySection(draft, BIB);
   assert.deepEqual(v.record.quotes, [], v.out);

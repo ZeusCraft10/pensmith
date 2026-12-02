@@ -1655,6 +1655,9 @@ const TEX_QUOTE: QuoteMark = { closers: "''", spaced: false };
 // a space, a bracket, an ellipsis, a digit or emphasis included, so the
 // grammar does too.
 const CLIPPED_WORD = /^(?:em|tis|twas|til|cause|n|bout|nuff|Tis|Twas|\d\ds)(?![\p{L}\p{N}])/u;
+// Where Pandoc may close a single quotation: a ' or ’ after a non-space and
+// before no letter or digit.
+const MAY_CLOSE_SINGLE = /(?<=\S)['’](?![\p{L}\p{N}])/gu;
 
 // A backslash before ASCII punctuation, which prints the character it escapes.
 const ESCAPED_PUNCT = new RegExp(String.raw`\\([${ASCII_PUNCT}])`, 'g');
@@ -1958,7 +1961,7 @@ function quotesIn(
   // As in Pandoc, a word ends in closing emphasis (`*Nature*'s`), in the full
   // stop of an abbreviation (`U.S.'s`, `Ph.D.'s`) or in inline math
   // (`$G$'s`), so a `'` there is an apostrophe. Only emphasis and math that
-  // Pandoc surely reads as such count (see emphasisClosers and findQuotes):
+  // Pandoc surely reads as such count (see emphasisOf and findQuotes):
   // after a `*` or `$` it reads as literal, and after display math, the `'`
   // opens a quotation. After strikeout, raw HTML or a bracket it opens one
   // too, as it does in Pandoc. A `"` is never an apostrophe, and Pandoc prints
@@ -1976,16 +1979,24 @@ function quotesIn(
     return isWordChar(md[j - 1]) || mathEnds.has(j);
   };
   // Up to where Pandoc may still hold a single quotation open that the
-  // grammar did not open, or closed where Pandoc may not: from a clipped
-  // word or a decade (which Pandoc opens when a closer follows), or from a
-  // quotation whose closer stands inside emphasis, a link's text or a
-  // bracket that opened after it, to the end of the paragraph. Inside such
-  // a quotation, Pandoc reads a ' after emphasis, an abbreviation or math as
-  // an apostrophe, and the words after it as quoted: there the grammar opens
-  // a quotation at that ', so that a made-up one is still checked.
+  // grammar did not open, or closed where Pandoc may not. Inside such a
+  // quotation, Pandoc reads a ' after emphasis, an abbreviation or math as an
+  // apostrophe, and the words after it as quoted: there the grammar opens a
+  // quotation at that ', so that a made-up one is still checked.
+  //   - From a clipped word or a decade, which Pandoc opens when a closer
+  //     follows, up to the first mark that may close it (`'n'` closes at
+  //     once): a ' or ’ after a non-space and before no letter or digit.
+  //   - From a quotation whose closer stands inside emphasis, a link's text
+  //     or a bracket that opened after it, to the end of the paragraph.
   let maybeOpenUntil = -1;
-  const holdOpen = (at: number): void => {
-    maybeOpenUntil = Math.max(maybeOpenUntil, breaks[upperBound(breaks, at)] ?? md.length);
+  const holdOpen = (at: number, to = breaks[upperBound(breaks, at)] ?? md.length): void => {
+    maybeOpenUntil = Math.max(maybeOpenUntil, to);
+  };
+  const holdToCloser = (at: number): void => {
+    const paragraphEnd = breaks[upperBound(breaks, at)] ?? md.length;
+    MAY_CLOSE_SINGLE.lastIndex = at + 1;
+    const closer = MAY_CLOSE_SINGLE.exec(md);
+    holdOpen(at, closer && closer.index < paragraphEnd ? closer.index : paragraphEnd);
   };
   // Whether a single quotation from `o` closes for sure at `c`: no bracket or
   // `|` between leaves the inline context it opened in, and every emphasis
@@ -2013,7 +2024,7 @@ function quotesIn(
       && (isWordChar(md[i - 1]) || (open === "'" && i >= maybeOpenUntil && endsWord(i)))) continue;
     const single = open === "'" || open === '‘';
     if (single && CLIPPED_WORD.test(md.slice(i + 1, i + 8))) {
-      holdOpen(i);
+      holdToCloser(i);
       continue;
     }
     const within = citeAt(i);
