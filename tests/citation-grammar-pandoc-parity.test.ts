@@ -319,12 +319,19 @@ test('pandoc parity: every quotation Pandoc reads is one the grammar finds', nee
   }
 });
 
-test('pandoc parity: every named HTML entity decodes to the characters Pandoc prints for it', needsTool('pandoc'), () => {
-  // The cross-check reads a draft's words with entities decoded, as Pandoc
-  // prints them; a name decoded otherwise would make a quotation the grammar
-  // found look like one it missed.
-  // A name Pandoc does not know, or one without its `;`, stays as typed.
-  const typed = [...[...namedEntities().keys(), 'bogus', 'Amp'].map((n) => `a&${n};b`), 'a&eacuteb'];
+/**
+ * The paragraphs the entity test types, one entity each: every HTML5 name
+ * with its `;`, then a name Pandoc does not know, a known name in the wrong
+ * case and a known name without its `;` (those three stay as typed).
+ */
+function entityDrafts(): string[] {
+  return [...[...namedEntities().keys(), 'bogus', 'Amp'].map((n) => `a&${n};b`), 'a&eacuteb'];
+}
+
+let printedEntities: string[] | undefined;
+
+/** The characters Pandoc prints for each of entityDrafts(), read once. */
+function entitiesAsPandocPrints(): string[] {
   const printed = (n: unknown): string => {
     if (Array.isArray(n)) return n.map(printed).join('');
     if (n === null || typeof n !== 'object') return '';
@@ -334,10 +341,41 @@ test('pandoc parity: every named HTML entity decodes to the characters Pandoc pr
     if (node.t === 'SoftBreak' || node.t === 'LineBreak') return '\n';
     return printed(node.c);
   };
-  const blocks = pandocAst(typed.join('\n\n')) as Array<{ c?: unknown }>;
-  assert.equal(blocks.length, typed.length);
-  const differ = typed.filter((t, i) => printed(blocks[i]!.c) !== decodeEntities(t));
-  assert.deepEqual(differ, []);
+  if (printedEntities === undefined) {
+    const typed = entityDrafts();
+    const blocks = pandocAst(typed.join('\n\n')) as Array<{ c?: unknown }>;
+    assert.equal(blocks.length, typed.length);
+    printedEntities = blocks.map((b) => printed(b.c));
+  }
+  return printedEntities;
+}
+
+/** The entity drafts that `decode` reads as other characters than Pandoc prints. */
+function entitiesDecodedOtherwise(decode: (s: string) => string): string[] {
+  const printed = entitiesAsPandocPrints();
+  return entityDrafts().filter((t, i) => printed[i] !== decode(t));
+}
+
+test('pandoc parity: every named HTML entity decodes to the characters Pandoc prints for it', needsTool('pandoc'), () => {
+  // The cross-check reads a draft's words with entities decoded, as Pandoc
+  // prints them; a name decoded otherwise would make a quotation the grammar
+  // found look like one it missed.
+  assert.deepEqual(entitiesDecodedOtherwise(decodeEntities), []);
+});
+
+test('pandoc parity: the entity test types every HTML5 name with its `;`, each once, and a name without its `;`', () => {
+  // A special case for the name typed without its `;` once also caught the
+  // HTML5 name of the same spelling, so `&eacute;` was never compared.
+  const typed = entityDrafts();
+  assert.equal(new Set(typed).size, typed.length, 'no paragraph is typed twice');
+  const missing = [...namedEntities().keys()].filter((n) => !typed.includes(`a&${n};b`));
+  assert.deepEqual(missing, []);
+  assert.ok(typed.includes('a&eacuteb'));
+});
+
+test('pandoc parity: the entity test catches a decoding of `&eacute;` that differs from Pandoc', needsTool('pandoc'), () => {
+  const wrong = (s: string): string => decodeEntities(s.replaceAll('&eacute;', 'e'));
+  assert.deepEqual(entitiesDecodedOtherwise(wrong), ['a&eacute;b']);
 });
 
 test('pandoc parity: words Pandoc quotes past an apostrophe inside its own quotation are inside a quotation the grammar finds', needsTool('pandoc'), () => {
