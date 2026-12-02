@@ -300,7 +300,10 @@ function routeRecorded(
     };
   }
   const record = read.record;
-  if (record.section !== n || record.slug !== slug) {
+  // A section is its slug and its folder: a new outline that renumbers it
+  // keeps both, so a record of the same slug from its folder is its own,
+  // whatever number it was verified under.
+  if (record.slug !== slug) {
     return { verb: 'verify', n, slug, why: `${where}'s VERIFICATION.json is the record of section ${record.section} (${record.slug})` };
   }
   const draft = bytesOrNull(sectionDraft(n, slug, paperRoot));

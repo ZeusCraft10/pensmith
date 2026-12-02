@@ -25,7 +25,7 @@
 //   one of these sync roots.
 
 import { createHash } from 'node:crypto';
-import { realpathSync, statSync } from 'node:fs';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -525,15 +525,65 @@ export function slugify(s: string): string {
 //   contract and create a second source of truth (T-3-12 hardening).
 // ---------------------------------------------------------------------------
 
-/** A section folder's name, `NN-slug`, for a STRICTLY-validated bare slug (no slugify pass). */
-export function sectionDirName(n: number, slug: string): string {
+/**
+ * A section folder's name, `NN-slug` (or `NNb-slug` with a letter), for a
+ * STRICTLY-validated bare slug (no slugify pass).
+ */
+export function sectionDirName(n: number, slug: string, letter?: string): string {
   validateSlug(slug);
-  return `${pad2(n)}-${slug}`;
+  if (letter !== undefined && !/^[a-z]$/.test(letter)) {
+    throw new Error(`section folder letter must be a single lowercase letter; got ${JSON.stringify(letter)}`);
+  }
+  return `${pad2(n)}${letter ?? ''}-${slug}`;
+}
+
+// A section keeps its folder when a new outline renumbers it, so the folder
+// is not always `NN-slug` of its number in the outline: OUTLINE.json records
+// each section's folder (`dir`), and a section's files are found through it.
+// The record is read here, the one place every section path comes from,
+// and cached until OUTLINE.json is replaced (an atomic write gives it a new
+// inode). A folder the record names must parse as a section folder of that
+// very slug, so the record can never point a path outside .paper/sections/.
+const outlineFolderCache = new Map<string, { key: string; folders: Map<string, string> }>();
+
+/** Each section's folder as OUTLINE.json under `root` records it, by slug; empty when it records none. */
+function recordedFolders(root: string): Map<string, string> {
+  const file = paperOutlineFile(root);
+  let key: string;
+  try {
+    const st = statSync(file);
+    key = `${st.ino}:${st.size}:${st.mtimeMs}`;
+  } catch {
+    return new Map();
+  }
+  const hit = outlineFolderCache.get(file);
+  if (hit?.key === key) return hit.folders;
+  const folders = new Map<string, string>();
+  try {
+    const sections = (JSON.parse(readFileSync(file, 'utf8')) as { sections?: unknown }).sections;
+    for (const s of Array.isArray(sections) ? sections : []) {
+      const { slug, dir } = (s ?? {}) as { slug?: unknown; dir?: unknown };
+      if (typeof slug === 'string' && typeof dir === 'string' && parseSectionDirName(dir)?.slug === slug) folders.set(slug, dir);
+    }
+  } catch {
+    // An unreadable OUTLINE.json records no folder; readers report it themselves.
+  }
+  outlineFolderCache.set(file, { key, folders });
+  return folders;
 }
 
 /**
- * Returns the bare section directory `<root>/.paper/sections/NN-slug` using a
- * STRICTLY-validated bare slug (no slugify pass). Distinct from the legacy
+ * The name of section (n, slug)'s folder under `root`: the one OUTLINE.json
+ * records for the slug, or `NN-slug` of its number.
+ */
+export function sectionFolderName(n: number, slug: string, root: string = projectRoot()): string {
+  validateSlug(slug);
+  return recordedFolders(root).get(slug) ?? sectionDirName(n, slug);
+}
+
+/**
+ * Returns the bare section directory `<root>/.paper/sections/<folder>` using
+ * a STRICTLY-validated bare slug (no slugify pass). Distinct from the legacy
  * `sectionDir` which slugifies its input. New code (post-plan, with slug
  * pulled from PlanFrontmatter) SHOULD call this helper.
  */
@@ -542,7 +592,7 @@ function strictSectionDir(
   slug: string,
   root: string = projectRoot(),
 ): string {
-  return path.join(paperDir(root), 'sections', sectionDirName(n, slug));
+  return path.join(paperDir(root), 'sections', sectionFolderName(n, slug, root));
 }
 
 export function sectionPlan(

@@ -31,6 +31,12 @@ const StoredSectionSchema = z.object({
   word_target: z.number().int().min(0),
   assigned_sources: z.array(z.string()),
   counterargument: z.boolean(),
+  /**
+   * The section's folder under .paper/sections/ (`NN-slug`, or `NNb-slug`
+   * for one a later outline inserted), kept when a new outline renumbers it.
+   * Absent in an outline written before folders were recorded: `NN-slug`.
+   */
+  dir: z.string().regex(/^\d{2}[a-z]?-[a-z0-9-]+$/).optional(),
 }).strict();
 
 /** .paper/OUTLINE.json. */

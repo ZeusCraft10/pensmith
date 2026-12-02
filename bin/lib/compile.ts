@@ -438,7 +438,9 @@ export async function runCompile(opts: RunCompileOpts): Promise<CompileResult> {
         continue;
       }
       const record = read.record;
-      if (record.section !== os.n || record.slug !== os.slug) {
+      // The record of the same slug, from the section's own folder, is its
+      // record whatever number a renumbering outline gave the section since.
+      if (record.slug !== os.slug) {
         refuseReasons.push(`${where}: VERIFICATION.json is the record of section ${record.section} (${record.slug}) — run 'pensmith verify ${os.n}'`);
         continue;
       }

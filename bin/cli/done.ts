@@ -44,7 +44,7 @@ import {
   type ExportFailureKind,
   type ExportFormat,
 } from '../lib/exporter.js';
-import { paperDir, paperFinalFile, paperFinalStagedFile, sectionDirName } from '../lib/paths.js';
+import { paperDir, paperFinalFile, paperFinalStagedFile, sectionFolderName } from '../lib/paths.js';
 import { closeGate, gateStillApplies, openGate, readGate, stopForAnswer } from '../lib/gates.js';
 import { resolveCitationStyle } from '../lib/citation-style.js';
 import { isPandocPresent } from '../lib/ecosystem-presence.js';
@@ -386,7 +386,7 @@ export function readSectionPass2Issues(paperRoot: string): Pass2Result[] {
   const outline = readOutline(paperRoot);
   let entries: string[];
   if (outline.ok) {
-    entries = outline.outline.sections.map((s) => sectionDirName(s.n, s.slug));
+    entries = outline.outline.sections.map((s) => sectionFolderName(s.n, s.slug, paperRoot));
   } else {
     try {
       entries = readdirSync(sectionsDir);

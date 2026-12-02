@@ -36,6 +36,7 @@ import { parseOutline } from '../lib/outline-parse.js';
 import { completeChecked } from '../lib/structured-call.js';
 import { readOutline, type StoredOutline } from '../lib/outline-read.js';
 import {
+  droppedWork,
   numberOutline,
   outlineProblems,
   ProposedOutlineSchema,
@@ -46,9 +47,16 @@ import {
 } from '../lib/outline-store.js';
 
 /** Ask the person at the terminal whether to accept the outline. */
-async function confirmAtTerminal(outlineMd: string): Promise<boolean> {
+/** What approving `outline` would take out of the paper: its sections with work in them that it leaves out ('' when none). */
+function dropNote(root: string, outline: { sections: ReadonlyArray<{ slug: string }> }): string {
+  const dropped = droppedWork(root, outline);
+  return dropped.length === 0 ? ''
+    : `It leaves out ${dropped.length} section(s) with work in them: ${dropped.join(', ')}; their folders are kept, but they are no longer part of the paper.`;
+}
+
+async function confirmAtTerminal(outlineMd: string, dropped = ''): Promise<boolean> {
   const clack = await import('@clack/prompts');
-  clack.note(outlineMd, 'Proposed outline');
+  clack.note(dropped ? `${outlineMd}\n\n${dropped}` : outlineMd, 'Proposed outline');
   const ok = await clack.confirm({ message: 'Accept this outline and write OUTLINE.md?' });
   return ok === true && !clack.isCancel(ok);
 }
@@ -74,13 +82,15 @@ function outlineBinding(root: string): Record<string, string | null> {
 type OutlineFlags = { force: boolean; 'no-counter': boolean };
 
 /** Keep the checked proposal for the person to approve, print the decision, and stop (exit 3). */
-async function awaitApproval(root: string, flags: OutlineFlags, proposal: unknown, outlineMd: string, sections: number): Promise<Record<string, unknown>> {
+async function awaitApproval(root: string, flags: OutlineFlags, proposal: unknown, outlineMd: string, outline: Outline): Promise<Record<string, unknown>> {
+  const sections = outline.sections.length;
+  const dropped = dropNote(root, outline);
   const record = await openGate(root, {
     gate: 'outline',
     args: flags,
-    summary: flags.force
+    summary: (flags.force
       ? `Replace the paper's outline with this one of ${sections} section(s)?`
-      : `Approve this outline of ${sections} section(s) and write OUTLINE.md?`,
+      : `Approve this outline of ${sections} section(s) and write OUTLINE.md?`) + (dropped ? ` ${dropped}` : ''),
     options: [APPROVE, REJECT],
     default: [REJECT],
     binding: outlineBinding(root),
@@ -195,7 +205,7 @@ export const outlineCommand = defineCommand({
         const kept = numberOutline(parsed.data);
         const keptMd = renderOutlineMd(kept);
         if (!pending.answer && !canAskInTerminal(process.stdout)) return showPending(pending, keptMd);
-        const approved = pending.answer ? pending.answer.options[0] === APPROVE : await confirmAtTerminal(keptMd);
+        const approved = pending.answer ? pending.answer.options[0] === APPROVE : await confirmAtTerminal(keptMd, dropNote(root, kept));
         await closeGate(root, 'outline');
         const noCounter = flags['no-counter'] || pending.args['no-counter'] === true;
         // The library and intake as they are after the user answered, not before the question waited.
@@ -311,10 +321,14 @@ export const outlineCommand = defineCommand({
     // The approval gate (default-on): --yolo approves; a person at a terminal
     // is asked; without one the checked proposal is kept for their answer.
     const hadOutline = readOutline(root).ok;
-    if (args.yolo === true) return decide(root, outline, true, rules, hadOutline);
+    if (args.yolo === true) {
+      const dropped = dropNote(root, outline);
+      if (dropped) process.stderr.write(`pensmith outline: WARN — ${dropped}\n`);
+      return decide(root, outline, true, rules, hadOutline);
+    }
     const md = renderOutlineMd(outline);
-    if (!canAskInTerminal(process.stdout)) return awaitApproval(root, flags, answer.value, md, outline.sections.length);
-    return decide(root, outline, await confirmAtTerminal(md), rules, hadOutline);
+    if (!canAskInTerminal(process.stdout)) return awaitApproval(root, flags, answer.value, md, outline);
+    return decide(root, outline, await confirmAtTerminal(md, dropNote(root, outline)), rules, hadOutline);
   },
 });
 

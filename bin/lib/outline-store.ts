@@ -5,8 +5,13 @@
 // OUTLINE.md from it and writes OUTLINE.json, the one list of sections
 // (read through outline-read.ts). STATE.json's `sections` and the section
 // folders, each with a stub PLAN.md, are written from it, replacing what was
-// there. Section folders keep their names (NN-slug); a folder no section in
-// the list names any more is reported, never deleted.
+// there. Section folders keep their names, and OUTLINE.json records each
+// section's folder: a section whose slug a new outline keeps keeps its folder
+// (and its plan, draft and verdicts) whatever its new number; a new section
+// takes `NN-slug` of its number when no kept folder has that number, or else
+// the number of the section before it and the next free letter (`01b-slug`,
+// PRD §17), so nothing is renumbered. A folder no section in the list names
+// any more is reported, never deleted.
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -23,7 +28,7 @@ import {
   type OutlineSection,
   type StoredOutline,
 } from './outline-read.js';
-import { paperDir, paperOutlineFile, parseSectionDirName, sectionDirName, sectionPlan, SLUG_RE } from './paths.js';
+import { paperDir, paperOutlineFile, parseSectionDirName, sectionDirName, sectionFolderName, sectionPlan, SLUG_RE } from './paths.js';
 import { initState, StateAlreadyExistsError, updateState } from './state.js';
 
 /** A section as the outline author proposes it (structured output). */
@@ -116,6 +121,89 @@ export function stubPlan(s: OutlineSection): string {
   return `${fm}\n## Outline entry\n\n${s.purpose.trim() || s.title}\n`;
 }
 
+/** The section folders under `root`'s .paper/sections/, by name. */
+function sectionFoldersOnDisk(root: string): string[] {
+  try {
+    return readdirSync(path.join(paperDir(root), 'sections')).filter((d) => parseSectionDirName(d) !== null).sort();
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Each section's folder for an outline about to be written: the folder a
+ * section had in the outline it replaces (`prior`, by slug), or the one
+ * folder on disk for its slug; for a section new to the paper, `NN-slug` of
+ * its number when no folder kept here has that number, or else the number
+ * of the section before it with the next free letter (`01b-slug`; `00b-slug`
+ * before the first). Kept folders are never renamed.
+ */
+export function assignFolders(
+  sections: ReadonlyArray<{ n: number; slug: string; dir?: string | undefined }>,
+  prior: ReadonlyMap<string, string>,
+  onDisk: readonly string[],
+): string[] {
+  const out: Array<string | undefined> = sections.map((s) => {
+    if (s.dir !== undefined && parseSectionDirName(s.dir)?.slug === s.slug) return s.dir;
+    const was = prior.get(s.slug);
+    if (was !== undefined) return was;
+    const found = onDisk.filter((d) => parseSectionDirName(d)?.slug === s.slug);
+    return found.length === 1 ? found[0] : undefined;
+  });
+  const ids = (): Set<string> => new Set(out.flatMap((d) => {
+    const p = d === undefined ? null : parseSectionDirName(d);
+    return p ? [`${p.n}${p.letterSuffix ?? ''}`] : [];
+  }));
+  const numbers = (): Set<number> => new Set(out.flatMap((d) => {
+    const p = d === undefined ? null : parseSectionDirName(d);
+    return p ? [p.n] : [];
+  }));
+  sections.forEach((s, i) => {
+    if (out[i] !== undefined) return;
+    if (!numbers().has(s.n)) {
+      out[i] = sectionDirName(s.n, s.slug);
+      return;
+    }
+    const before = out.slice(0, i).reverse().find((d) => d !== undefined);
+    const base = before === undefined ? 0 : parseSectionDirName(before)!.n;
+    const taken = ids();
+    const letter = 'bcdefghijklmnopqrstuvwxyz'.split('').find((l) => !taken.has(`${base}${l}`));
+    if (letter === undefined) throw new Error(`no section folder is left after ${base}: ${base}b to ${base}z are all taken`);
+    out[i] = sectionDirName(base, s.slug, letter);
+  });
+  return out as string[];
+}
+
+/** Each section's folder as the OUTLINE.json being replaced records it (or `NN-slug` of its number there), by slug. */
+function priorFolders(root: string): Map<string, string> {
+  try {
+    const sections = (JSON.parse(readFileSync(paperOutlineFile(root), 'utf8')) as { sections?: unknown }).sections;
+    if (!Array.isArray(sections)) return new Map();
+    return new Map(sections.flatMap((s: { n?: unknown; slug?: unknown }) =>
+      typeof s?.n === 'number' && typeof s.slug === 'string' && SLUG_RE.test(s.slug) ? [[s.slug, sectionFolderName(s.n, s.slug, root)] as const] : []));
+  } catch {
+    return new Map();
+  }
+}
+
+/**
+ * The sections of the paper's current outline that `outline` leaves out and
+ * that have work in them (a plan, a draft or verdicts), each as
+ * `slug (status)`. Their folders are kept, but no longer part of the paper.
+ */
+export function droppedWork(root: string, outline: { sections: ReadonlyArray<{ slug: string }> }): string[] {
+  const keep = new Set(outline.sections.map((s) => s.slug));
+  const out: string[] = [];
+  for (const [slug, dir] of priorFolders(root)) {
+    if (keep.has(slug)) continue;
+    const plan = path.join(paperDir(root), 'sections', dir, 'PLAN.md');
+    const status = existsSync(plan) ? planStatus(plan) : null;
+    const drafted = existsSync(path.join(paperDir(root), 'sections', dir, 'DRAFT.md'));
+    if ((status !== null && status !== 'stub') || drafted) out.push(`${slug} (${status ?? 'drafted'})`);
+  }
+  return out;
+}
+
 /**
  * Make `outline` the paper's section list: OUTLINE.json, OUTLINE.md (unless
  * `keepMd`, when the user's own OUTLINE.md is the one being adopted),
@@ -125,7 +213,9 @@ export function stubPlan(s: OutlineSection): string {
  */
 export async function writeOutline(root: string, outline: Outline, opts: { keepMd?: string } = {}): Promise<string[]> {
   const md = opts.keepMd ?? renderOutlineMd(outline);
-  const stored: StoredOutline = StoredOutlineSchema.parse({ $schemaVersion: 1, ...outline, outline_md_sha256: outlineMdHash(md) });
+  const dirs = assignFolders(outline.sections, priorFolders(root), sectionFoldersOnDisk(root));
+  const sections = outline.sections.map((s, i) => ({ ...s, dir: dirs[i]! }));
+  const stored: StoredOutline = StoredOutlineSchema.parse({ $schemaVersion: 1, ...outline, sections, outline_md_sha256: outlineMdHash(md) });
   if (opts.keepMd === undefined) await atomicWriteFile(path.join(paperDir(root), 'OUTLINE.md'), md);
   await atomicWriteFile(paperOutlineFile(root), JSON.stringify(stored, null, 2) + '\n');
 
@@ -142,16 +232,10 @@ export async function writeOutline(root: string, outline: Outline, opts: { keepM
     if (!existsSync(planPath) || planStatus(planPath) === 'stub') await atomicWriteFile(planPath, stubPlan(s));
   }
 
-  const named = new Set(outline.sections.map((s) => sectionDirName(s.n, s.slug)));
+  const named = new Set(dirs);
   const warnings: string[] = [];
-  let dirs: string[] = [];
-  try {
-    dirs = readdirSync(path.join(paperDir(root), 'sections'));
-  } catch {
-    // no sections folder
-  }
-  for (const d of dirs.sort()) {
-    if (named.has(d) || !parseSectionDirName(d)) continue;
+  for (const d of sectionFoldersOnDisk(root)) {
+    if (named.has(d)) continue;
     warnings.push(`.paper/sections/${d}/ is not a section of the outline any more; it was left as it is, and nothing reads it`);
   }
   return warnings;
