@@ -212,18 +212,20 @@ test('year: within one year of a year the record gives', () => {
   assert.ok(matchWork(base, rec).ok, 'an entry with no year is not compared');
 });
 
-test('year: a record of every version of a work (a concept DOI) takes the year of any version', () => {
+test('year: a record of every version of a work (a concept DOI) takes any year up to its latest version\'s', () => {
+  // The record's dates say when its latest version came out and when the DOI
+  // was minted, which may be years after the first release: only a year after
+  // the latest version refutes the entry, and the note says how it was checked.
   const base = { title: 'A tool', authors: names({ literal: 'The Tool Team' }) };
-  const rec = record({ title: 'A tool', authors: names({ literal: 'The Tool Team' }), years: [2026], versions: { first: 2017 } });
-  for (const year of [2016, 2017, 2021, 2026, 2027]) assert.ok(matchWork({ ...base, year }, rec).ok, String(year));
-  assert.ok(!matchWork({ ...base, year: 2015 }, rec).ok);
-  assert.match(matchWork({ ...base, year: 2015 }, rec).problems.join(' '), /2017 to 2026/);
-  // No first version's year: only a year after the latest is refuted, and the note says so.
-  const unknown = { ...rec, versions: { first: null } };
-  const m = matchWork({ ...base, year: 2012 }, unknown);
-  assert.ok(m.ok);
-  assert.match(m.notes.join(' '), /checked only against its latest/);
-  assert.ok(!matchWork({ ...base, year: 2029 }, unknown).ok);
+  const rec = record({ title: 'A tool', authors: names({ literal: 'The Tool Team' }), years: [2026], everyVersion: true });
+  for (const year of [2012, 2016, 2021, 2026, 2027]) {
+    const m = matchWork({ ...base, year }, rec);
+    assert.ok(m.ok, `${year}: ${m.problems.join('; ')}`);
+    assert.match(m.notes.join(' '), /checked only against its latest, 2026/);
+  }
+  const late = matchWork({ ...base, year: 2028 }, rec);
+  assert.ok(!late.ok);
+  assert.match(late.problems.join(' '), /2028 is after 2026/);
 });
 
 test('journals: abbreviations and acronyms match; a different journal does not', () => {

@@ -101,16 +101,21 @@ test('verify: a Zenodo DOI (DataCite) with a corporate author is OK', async () =
 
 // DataCite's record of a Zenodo concept DOI, which names every release,
 // carries the latest release's year (2026 for Matplotlib's, recorded with 104
-// versions, the first in 2017). A bibliography gives the year of the release
-// its author used.
-test('verify: a Zenodo concept DOI is OK with the year of any of its releases, and MIS-CITED with a year before the first', async () => {
-  for (const year of ['2017', '2020', '2026']) {
+// versions). A bibliography gives the year of the release its author used.
+// The record's `created` (2017-05-30) is not the first release: Zenodo minted
+// concept DOIs in 2017 for every record it already held, and Matplotlib's
+// lists releases from 2014 (v1.4.0, 10.5281/zenodo.11451) and 2015 (v1.4.3,
+// 10.5281/zenodo.15423) among its versions. Only a year after the latest
+// release refutes the citation.
+test('verify: a Zenodo concept DOI is OK with the year of any of its releases, before 2017 too, and MIS-CITED with a year after the latest', async () => {
+  for (const year of ['2014', '2015', '2017', '2020', '2026']) {
     const v = await verify(MATPLOTLIB.replace('year = {2024}', `year = {${year}}`));
     assert.match(row(v, 'matplotlib'), /\*\*OK\*\*/, `${year}\n${v.verification}`);
+    assert.equal(v.status, 0, `${year}\n${v.out}`);
   }
-  const early = await verify(MATPLOTLIB.replace('year = {2024}', 'year = {2014}'));
-  assert.match(row(early, 'matplotlib'), /\*\*MIS-CITED\*\* .*2014.*2017.*2026/, early.verification);
-  assert.equal(early.status, 2, early.out);
+  const late = await verify(MATPLOTLIB.replace('year = {2024}', 'year = {2028}'));
+  assert.match(row(late, 'matplotlib'), /\*\*MIS-CITED\*\* .*2028.*2026/, late.verification);
+  assert.equal(late.status, 2, late.out);
 });
 
 test('verify: a JaLC DOI neither Crossref nor DataCite holds is found through doi.org and is OK', async () => {

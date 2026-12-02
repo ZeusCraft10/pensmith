@@ -7,11 +7,12 @@
 // answers 404. No key or contact address is needed.
 //
 // A Zenodo or figshare concept DOI names every version of a work at once. Its
-// record carries the latest version's year (Matplotlib's, created in 2017 with
-// its first release, is dated by its hundredth), so a bibliography citing the
-// release its author used gives an earlier year; such a record says it has
-// versions (`versionCount`, `HasVersion` links), and was created with the
-// first.
+// record carries the latest version's year (Matplotlib's is dated by its
+// hundredth release), so a bibliography citing the release its author used
+// gives an earlier year; such a record says it has versions (`versionCount`,
+// `HasVersion` links). Nothing in it dates the first release: `created` is when
+// the concept DOI was minted, and Zenodo minted them in 2017 for every record
+// it already held (Matplotlib's lists releases from 2014).
 
 import { askRegistry, isGone, nameFromDisplay, yearOf, type Lookup, type WorkName, type WorkRecord } from './work-record.js';
 
@@ -39,8 +40,6 @@ export interface DataciteAttributes {
   dates?: Array<{ date?: string; dateType?: string }>;
   /** A string in older records, an object in schema 4.5. */
   publisher?: string | { name?: string };
-  /** When the DOI was registered: for a concept DOI, with its first version. */
-  created?: string;
   /** How many versions a concept DOI names. */
   versionCount?: number;
   relatedIdentifiers?: Array<{ relationType?: string }>;
@@ -82,7 +81,7 @@ function toRecord(a: DataciteAttributes, raw: unknown): WorkRecord | null {
     raw,
   };
   if (a.doi) rec.doi = a.doi;
-  if (namesVersions(a)) rec.versions = { first: yearOf(a.created) ?? null };
+  if (namesVersions(a)) rec.everyVersion = true;
   if (subtitle) rec.subtitle = subtitle;
   if (alt.length > 0) rec.altTitles = alt;
   return rec;

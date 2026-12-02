@@ -67,10 +67,10 @@ export interface WorkRecord {
   /**
    * Set when the record stands for every version of a work (a DataCite
    * concept DOI for software or data), whose `years` are its latest
-   * version's: `first` is the year of its first version, or null when the
-   * record does not say. An entry may give the year of any version.
+   * version's. An entry may give the year of any version, and the record does
+   * not say when the first came out.
    */
-  versions?: { first: number | null };
+  everyVersion?: boolean;
   /** Journal or container names, full and abbreviated. */
   venues: string[];
   /** A journal article, whose journal name the bibliography must get right. */

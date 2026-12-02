@@ -650,19 +650,14 @@ const PREPRINT_VENUE = /\b(?:arxiv|biorxiv|medrxiv|chemrxiv|psyarxiv|ssrn|resear
 /**
  * The entry's year is within one of a year the record gives (online-first and
  * print dates differ). A record that stands for every version of a work is
- * dated by its latest: any year from its first version's to that one is the
- * year of a version.
+ * dated by its latest, and says nothing of when the first came out: any year
+ * up to the latest's may be a version's, and only a later one is refuted.
  */
 function checkYear(year: number, record: WorkRecord, problems: string[], notes: string[]): void {
   const latest = Math.max(...record.years);
-  const first = record.versions?.first;
-  if (record.versions && first === null) {
+  if (record.everyVersion) {
     if (year <= latest + 1) notes.push(`${record.registry}'s record names every version of the work and gives no first version's year, so the year was checked only against its latest, ${latest}`);
     else problems.push(`the year ${year} is after ${latest}, the year of the latest version ${record.registry} gives`);
-  } else if (first !== undefined && first !== null) {
-    if (year < first - 1 || year > latest + 1) {
-      problems.push(`the year ${year} is not within the years of the work's versions in ${record.registry}, ${first} to ${latest}`);
-    }
   } else if (!record.years.some((y) => Math.abs(y - year) <= 1)) {
     problems.push(`the year ${year} is not within a year of ${record.years.join(' or ')}, the year ${record.registry} gives`);
   }
