@@ -51,18 +51,16 @@ function pendingRef(stdout: string): string {
 
 /**
  * Make `file` impossible to replace, as a file open in another program is on
- * Windows: immutable as root (chattr +i), else its folder read-only. Returns
- * the undo.
+ * Windows: immutable where chattr +i works (root on Linux), else its folder
+ * read-only. Returns the undo, and the files the refusal may name: with the
+ * whole folder read-only, the first deliverable done tries to move is refused.
  */
-function lock(file: string): () => void {
+function lock(file: string): { undo: () => void; named: RegExp } {
+  const r = spawnSync('chattr', ['+i', file], { encoding: 'utf8' });
+  if (r.status === 0) return { undo: () => { spawnSync('chattr', ['-i', file]); }, named: /DRAFT\.md/ };
   const dir = join(file, '..');
-  if (process.getuid?.() === 0) {
-    const r = spawnSync('chattr', ['+i', file], { encoding: 'utf8' });
-    assert.equal(r.status, 0, `chattr +i: ${r.stderr}`);
-    return () => { spawnSync('chattr', ['-i', file]); };
-  }
   chmodSync(dir, 0o555);
-  return () => chmodSync(dir, 0o755);
+  return { undo: () => chmodSync(dir, 0o755), named: /CITATIONS\.(?:bib|ris)|DRAFT\.md/ };
 }
 
 test('re-export: a file that cannot be replaced leaves the previous export as it was, exits 2 naming it, and keeps the confirmation', { skip: !POSIX }, async () => {
@@ -77,16 +75,19 @@ test('re-export: a file that cannot be replaced leaves the previous export as it
   assert.equal(asked.status, 3, `${asked.stdout}\n${asked.stderr}`);
   const ref = pendingRef(asked.stdout);
 
-  const unlock = lock(join(exportDir(root), 'DRAFT.md'));
+  const locked = lock(join(exportDir(root), 'DRAFT.md'));
   let answered;
   try {
     answered = runCli(['gate', 'answer', ref, 'export'], root);
     assert.deepEqual(fileHashes(exportDir(root)), before, 'the previous export is byte for byte as it was');
   } finally {
-    unlock();
+    locked.undo();
   }
   assert.equal(answered.status, 2, `${answered.stdout}\n${answered.stderr}`);
-  assert.match(answered.stdout + answered.stderr, /DRAFT\.md could not be replaced/);
+  assert.match(
+    answered.stdout + answered.stderr,
+    new RegExp(String.raw`\.paper[\\/]export[\\/](?:${locked.named.source}) could not be replaced`),
+  );
   assert.match(answered.stdout + answered.stderr, /[Cc]lose it/);
   assert.doesNotMatch(answered.stdout + answered.stderr, /dispatch of 'done' failed|ENOTDIR|\n\s+at /, 'a refusal, not a crash');
   assert.ok(existsSync(join(root, '.paper', 'gates', 'export.json')), 'the confirmation and its audit are kept');
