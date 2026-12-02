@@ -43,6 +43,29 @@ test('a draft with no web link has no link problem', () => {
   assert.deepEqual(draftProblems({ draft: `${CITED} Accuracy rose by 3.5 points on ImageNet, i.e. 4.1/5 overall.\n`, gaps: [] }, KEYS), []);
 });
 
+// A dotted technology or file name before a slash is prose, not a web address.
+for (const text of [
+  'Runtimes such as Node.js/Deno run the same code.',
+  'Frameworks like ASP.NET/MVC and Vue.js/React split the view from the model.',
+  'Models were trained in TensorFlow.js/PyTorch.',
+  'The pipeline lives in main.py/utils.py.',
+  'The parser is split across lib.rs/main.rs and documented in README.md/CONTRIBUTING.md.',
+]) {
+  test(`a dotted name is not a web link: ${text}`, () => {
+    assert.deepEqual(draftProblems({ draft: `${CITED} ${text}\n`, gaps: [] }, KEYS), []);
+  });
+}
+
+for (const [text, url] of [
+  ['The guide (nodejs.org/en/docs) says so.', 'nodejs.org/en/docs'],
+  ['The survey (survey.uni-wroc.pl/report) says so.', 'survey.uni-wroc.pl/report'],
+  ['The page Example.com/about says so.', 'Example.com/about'],
+] as const) {
+  test(`a domain with a path is still a web link: ${url}`, () => {
+    assert.ok(problemsOf(text).includes(url), problemsOf(text));
+  });
+}
+
 test('an address in code is code, not a source', () => {
   assert.deepEqual(draftProblems({ draft: `${CITED} Fetch it with \`curl https://example.org/x\`.\n`, gaps: [] }, KEYS), []);
 });

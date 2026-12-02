@@ -92,7 +92,8 @@ const QUOTED = 80;
 
 // A web address: one with a scheme, one starting www., or a domain followed
 // by a path (`example.org/report.pdf`). A domain alone is not matched, so an
-// e-mail address or a name like `Node.js` is not taken for a link.
+// e-mail address or a name like `Node.js` is not taken for a link, and a
+// domain with a path must also pass webLikeDomain.
 const URL_CHARS = '[^\\s<>()[\\]{}"\'`]';
 const WEB_LINK = new RegExp(
   `\\b(?:(?:https?|ftp)://${URL_CHARS}+` +
@@ -100,6 +101,29 @@ const WEB_LINK = new RegExp(
     `|(?<![@./\\w-])(?:[a-z0-9-]+\\.)+[a-z]{2,24}/${URL_CHARS}*)`,
   'gi',
 );
+
+// Endings of file and framework names (`main.py`, `Node.js`, `lib.rs`,
+// `README.md`). Several are also country domains, so a name such as
+// `main.py/utils.py` is a web address only with a third label
+// (`uni.example.py/x`).
+const CODE_ENDINGS = new Set([
+  'cc', 'cjs', 'cpp', 'cs', 'css', 'csv', 'go', 'hpp', 'hs', 'ipynb', 'java', 'jl', 'js', 'json', 'jsx', 'kt', 'lua',
+  'md', 'ml', 'mjs', 'php', 'pl', 'py', 'rb', 'rs', 'sh', 'so', 'sql', 'swift', 'tex', 'toml', 'ts', 'tsx', 'txt',
+  'xml', 'yaml', 'yml',
+]);
+
+/**
+ * Whether `link`, a domain and path with no scheme, reads as a web address
+ * rather than a dotted name before a slash: its last label is written in
+ * lower case, as a domain is (`ASP.NET/MVC` is a framework's name), and a
+ * file or framework ending needs a third label.
+ */
+function webLikeDomain(link: string): boolean {
+  const labels = link.slice(0, link.indexOf('/')).split('.');
+  const last = labels[labels.length - 1]!;
+  if (last !== last.toLowerCase()) return false;
+  return !CODE_ENDINGS.has(last) || labels.length >= 3;
+}
 
 /**
  * The web links in `md` outside code, each with its span: what a reader
@@ -111,6 +135,7 @@ export function webLinks(md: string): Array<{ start: number; end: number; url: s
   const out: Array<{ start: number; end: number; url: string }> = [];
   for (const m of md.matchAll(WEB_LINK)) {
     const url = m[0].replace(/[.,;:!?*_~]+$/, '');
+    if (!/^(?:https?|ftp):\/\/|^www\./i.test(url) && !webLikeDomain(url)) continue;
     const start = m.index;
     const end = start + url.length;
     if (code.some(([a, b]) => start < b && end > a)) continue;
