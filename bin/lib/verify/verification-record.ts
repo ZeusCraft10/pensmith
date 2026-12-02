@@ -170,26 +170,32 @@ export interface StatusDecision {
 
 /**
  * A section's status from its verdicts. Any blocking verdict fails it. A
- * draft that cites none of the sources its plan assigns fails too: none of
- * its claims was checked against what it was meant to rest on. A quotation
- * nothing could check (no source text, or no citation) leaves it
- * unverifiable, as does a draft citing nothing against an empty library.
- * Otherwise it is verified.
+ * draft that cites none of the sources its plan assigns fails too, though it
+ * cites other works: none of its claims was checked against what it was
+ * meant to rest on (PRD §7.6). A quotation nothing could check (no source
+ * text, or no citation) leaves it unverifiable, as does a draft citing
+ * nothing against an empty library. Otherwise it is verified.
  */
 export function decideStatus(input: StatusInput): StatusDecision {
   const hasFail = [...input.pass1, ...input.pass3].some((r) => isBlockingVerdict(r.verdict));
   const sourceTextMissing = input.pass3.some((r) => UNCHECKED_QUOTE.has(r.verdict));
   const unattributed = input.pass3.filter((r) => r.verdict === 'UNATTRIBUTED').length;
-  const uncited = input.citedKeys.length === 0 && input.assignedSources.length > 0;
+  const assigned = new Set(input.assignedSources);
+  const uncited = assigned.size > 0 && !input.citedKeys.some((k) => assigned.has(k));
   const nothingToCheck = input.bibIsEmpty && input.pass1.length === 0 && input.pass3.length === 0;
   const status: VerificationStatus = hasFail || uncited
     ? 'failed'
     : (sourceTextMissing || unattributed > 0 || nothingToCheck ? 'unverifiable' : 'verified');
   const decision: StatusDecision = { status, sourceTextMissing, unattributed, nothingToCheck };
   if (uncited) {
+    const others = [...new Set(input.citedKeys)];
+    const instead = others.length > 0
+      ? ` (it cites only ${others.join(', ')}, which its plan does not assign)`
+      : '';
     decision.reason =
-      `the draft cites none of its assigned sources (${input.assignedSources.join(', ')}), so none of its claims was checked — ` +
-      `redraft it with citations (\`pensmith write ${input.section} --force\`), or empty assigned_sources in PLAN.md if the section needs none`;
+      `the draft cites none of its assigned sources (${input.assignedSources.join(', ')})${instead}, so none of its claims was checked ` +
+      `against what the section rests on — redraft it with citations (\`pensmith write ${input.section} --force\`), or change ` +
+      'assigned_sources in PLAN.md to the works the section does rest on';
   }
   return decision;
 }

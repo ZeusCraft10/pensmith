@@ -17,8 +17,9 @@
 //      compared with the record.
 //   3. Pass 3: each quotation matched word for word in its open-access source.
 //   4. Aggregate to a status (verified / unverifiable / failed). A draft that
-//      is empty, or cites none of the sources its plan assigns, is not
-//      verified: nothing in it was checked.
+//      is empty, or cites none of the sources its plan assigns (whatever else
+//      it cites), is not verified: nothing it rests on was checked. A
+//      bibliography that cannot be parsed is a refusal: nothing was checked.
 //   5. The advisory passes (freshness, Pass 2, Pass 4), which never change
 //      the status.
 //   6. Atomic-write VERIFICATION.json and VERIFICATION.md, then PLAN.md.
@@ -45,7 +46,7 @@ import {
   sectionPlan,
   paperDir,
 } from '../lib/paths.js';
-import { citationWarnings, recordOnlyRetractionWarning, unattributedWarning } from '../lib/verify/verdict-rows.js';
+import { citationWarnings, oneLine, recordOnlyRetractionWarning, unattributedWarning } from '../lib/verify/verdict-rows.js';
 import { readAcknowledgements } from '../lib/verify/acknowledgements.js';
 import { parseFrontmatter } from '../lib/frontmatter.js';
 import { assignedSourcesFrom, updatePlanFrontmatter } from '../lib/plan-status.js';
@@ -153,10 +154,21 @@ export const verifyCommand = defineCommand({
     }
 
     // An empty CITATIONS.bib (research found nothing yet) is an empty library:
-    // Pass 1 still runs, and every key the draft cites is FABRICATED.
-    const bibText = readFileSync(bibPath, 'utf8');
+    // Pass 1 still runs, and every key the draft cites is FABRICATED. One
+    // that cannot be read or parsed checks nothing, so it is a refusal.
+    let bibText: string;
+    let bib: Awaited<ReturnType<typeof parseBibForPass1>>;
+    try {
+      bibText = readFileSync(bibPath, 'utf8');
+      bib = await parseBibForPass1(bibText);
+    } catch (err) {
+      const why = oneLine(err instanceof Error ? err.message : String(err)).slice(0, 300);
+      const reason = `.paper/CITATIONS.bib could not be read (${why}) — fix it (a brace left open, an entry cut short) and verify again.`;
+      await refuse('unverifiable', reason, draftBytes);
+      process.stdout.write(`pensmith verify: section ${n} ${reason} Wrote unverifiable VERIFICATION.md to ${verifPath}\n`);
+      return { ok: false, status: 'unverifiable', path: verifPath };
+    }
     const bibIsEmpty = bibText.trim().length === 0;
-    const bib = await parseBibForPass1(bibText);
     // The section's acknowledged retractions (`pensmith ack`). An unreadable
     // file lifts nothing; say so, since the author thinks it does.
     const ackPath = sectionAcknowledgements(n, slug);
@@ -172,7 +184,8 @@ export const verifyCommand = defineCommand({
     if (pandoc === 'missing') process.stderr.write(`pensmith verify: WARN — ${NO_PANDOC_WARNING}.\n`);
 
     // The status, from the verdicts (decideStatus): a blocking verdict, or a
-    // draft citing none of its assigned sources, fails the section.
+    // draft citing none of its assigned sources (whatever else it cites),
+    // fails the section.
     const { status, reason, sourceTextMissing, unattributed, nothingToCheck } = decideStatus({
       section: n, pass1, pass3, citedKeys: cited, assignedSources, bibIsEmpty,
     });
