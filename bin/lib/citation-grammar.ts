@@ -435,10 +435,19 @@ function laxLinkTargetEnd(md: string, at: number): number {
   return md[q] === ')' ? q + 1 : -1;
 }
 
+// A line that may start a list item, a footnote, a definition, a line of a
+// line block or a table row, a rule or a setext underline, or a fence. Math
+// that reaches one may end in another item, definition, line or cell, where
+// Pandoc reads no math and prints the text, so the grammar reads it as prose.
+function mayEndMath(text: string): boolean {
+  return MAY_OPEN_ITEM.test(text) || /^[ \t]*\|/.test(text) || RULE_LINE.test(text) || FENCE_OPEN.test(text);
+}
+
 /**
  * The end of TeX math that opens at `at` (a `$`), or -1: `$...$` with no
  * space inside either `$` and no digit after the closing one, or `$$...$$`,
- * neither across a blank line.
+ * neither across a blank line nor into a line that may hold another block
+ * (mayEndMath).
  */
 function mathEnd(md: string, at: number): number {
   const display = md[at + 1] === '$';
@@ -447,7 +456,11 @@ function mathEnd(md: string, at: number): number {
   for (; q < md.length; q += 1) {
     const ch = md[q]!;
     if (ch === '\\') { q += 1; continue; }
-    if (ch === '\n' && blankLineAt(md, q)) return -1;
+    if (ch === '\n') {
+      if (blankLineAt(md, q)) return -1;
+      const next = md.indexOf('\n', q + 1);
+      if (mayEndMath(md.slice(q + 1, next === -1 ? md.length : next).replace(/\r$/, ''))) return -1;
+    }
     if (ch !== '$') continue;
     if (display) return md[q + 1] === '$' ? q + 2 : -1;
     if (/\s/.test(md[q - 1]!) || /\d/.test(md[q + 1] ?? '')) return -1;
@@ -638,8 +651,13 @@ function scanBlock(md: string, ls: readonly MdLine[], first: number, ctx: BlockC
 interface Structure {
   /** Code blocks and the inline code spans every reading agrees on. */
   code: Range[];
-  /** TeX math. */
+  /**
+   * TeX math, outside anything that may be a table: a simple or grid table
+   * splits its cells before Pandoc reads the math in them.
+   */
   math: Range[];
+  /** The spans that may be tables (tableRanges). */
+  tables: Range[];
   /**
    * Code, math and markup (link destinations and titles, reference
    * definitions, autolinks and raw HTML), merged: where nothing is prose.
@@ -808,14 +826,17 @@ function structureOf(md: string): Structure {
     ? BLOCK_READINGS
     : BLOCK_READINGS.slice(0, 1);
   const [first, ...rest] = readings.map((br) => readStructure(md, ls, br));
-  let { code, markup, math } = first!;
+  const tables = tableRanges(md);
+  const outsideTables = (rs: readonly Range[]): Range[] => rs.filter(([a, b]) => !tables.some(([x, y]) => a < y && b > x));
+  let { code, markup } = first!;
+  let math = outsideTables(first!.math);
   for (const r of rest) {
     code = intersectRanges(code, r.code);
     markup = intersectRanges(markup, r.markup);
     math = intersectRanges(math, r.math);
   }
-  const pandocNotProse = mergeRanges([...first!.pandocCode, ...first!.markup, ...first!.math]);
-  const s: Structure = { code, math, notProse: mergeRanges([...code, ...markup, ...math]), pandocNotProse };
+  const pandocNotProse = mergeRanges([...first!.pandocCode, ...first!.markup, ...outsideTables(first!.math)]);
+  const s: Structure = { code, math, tables, notProse: mergeRanges([...code, ...markup, ...math]), pandocNotProse };
   lastStructure = { md, s };
   return s;
 }
@@ -1266,6 +1287,13 @@ interface RawPattern {
    * names its authors and year. Otherwise a match of its own kind.
    */
   insideCitation?: 'skip' | 'author-year';
+  /**
+   * Whether a match in math is passed over: a bare `10.dddd/...` and the
+   * volume, issue and page forms of an entry, which a formula holds as often
+   * (`$x = 10.0001/n$`). Elsewhere in math a typed citation still counts:
+   * Pandoc prints a prefixed identifier or an author and year there too.
+   */
+  mathlike?: true;
   /** Whether a match from `start` to `end` counts. */
   accept?: (md: string, start: number, end: number) => boolean;
 }
@@ -1298,16 +1326,16 @@ function typedCitationPatterns(): TypedPatterns {
       { kind: 'arxiv', re: /\bhttps?:\/\/(?:www\.|export\.)?arxiv\.org\/(?:abs|pdf)\/\S+/giu },
       { kind: 'pmid', re: /\bhttps?:\/\/(?:www\.)?(?:pubmed\.ncbi\.nlm\.nih\.gov|ncbi\.nlm\.nih\.gov\/(?:pubmed|pmc\/articles))\/\S+/giu },
       { kind: 'doi', re: /\bdoi:\s*10\.\d{4,9}\/\S+/giu },
-      { kind: 'doi', re: /(?<![\p{L}\p{N}_./])10\.\d{4,9}\/\S+/gu },
+      { kind: 'doi', re: /(?<![\p{L}\p{N}_./])10\.\d{4,9}\/\S+/gu, mathlike: true },
       { kind: 'arxiv', re: /\barxiv:\s*(?:\d{4}\.\d{4,5}(?:v\d+)?|[a-z-]+(?:\.[a-z]{2})?\/\d{7}(?:v\d+)?)/giu },
       { kind: 'pmid', re: /\bPMID:?\s*\d{1,9}\b/giu },
       { kind: 'pmid', re: /\b(?:PMCID:?\s*)?PMC\d{4,9}\b/giu },
       // A heading that may name something else is reported with its entries.
       { kind: 'reference', re: REFERENCE_HEADING, insideCitation: 'author-year', accept: surelyReferenceHeading },
       { kind: 'reference', re: new RegExp(APA_ENTRY, 'gu'), insideCitation: 'author-year' },
-      { kind: 'reference', re: VANCOUVER_ENTRY, insideCitation: 'skip' },
-      { kind: 'reference', re: VOLUME_ISSUE_PAGES, insideCitation: 'skip' },
-      { kind: 'reference', re: VOLUME_PAGES, insideCitation: 'skip', accept: inEntry },
+      { kind: 'reference', re: VANCOUVER_ENTRY, insideCitation: 'skip', mathlike: true },
+      { kind: 'reference', re: VOLUME_ISSUE_PAGES, insideCitation: 'skip', mathlike: true },
+      { kind: 'reference', re: VOLUME_PAGES, insideCitation: 'skip', mathlike: true, accept: inEntry },
       { kind: 'reference', re: new RegExp(CHICAGO_ENTRY, 'gu'), insideCitation: 'author-year' },
       { kind: 'author-year', re: new RegExp(String.raw`\(\s*${ONE_WORK}(?:\s*;\s*${ONE_WORK})*\s*\)`, 'gu') },
       // `[Smith, 2020]`, but not a link (`[Smith, 2020](url)`, `[...][ref]`, `[...]: url`).
@@ -1367,19 +1395,25 @@ function keySpans(c: Citation): Range[] {
   return out;
 }
 
-// TeX commands whose argument Pandoc prints as words, not as math.
-const TEXT_COMMAND = /\\(?:text|textrm|textit|textbf|textsf|texttt|textnormal|mathrm|mbox)\s*\{/g;
+// TeX commands whose argument Pandoc prints as words, or as letters set
+// upright, not as a formula.
+const TEXT_COMMAND = /\\(?:text|textrm|textit|textbf|textsf|texttt|textnormal|mathrm|mbox|operatorname\*?|mathtt|mathsf)\s*\{/g;
+// Commands texmath cannot convert: Pandoc then prints the whole span of math
+// as the TeX it was typed as, every word in it included.
+const UNCONVERTED_COMMAND = /\\(?:textnormal|textup|textsc|textsl|textmd|emph|[hvf]box|framebox|makebox|parbox|url|href|cite[A-Za-z]*|footnote|ref|eqref|textcolor|color|verb|mathnormal|Bbb|unicode)(?![A-Za-z])/;
 
 /**
- * The spans of `math` that are not the argument of a text command such as
- * `\text{...}` or `\mathrm{...}`: Pandoc prints no words there, so nothing
- * typed there reads as a citation (`$x = 10.0001/n$` is not a DOI).
+ * The spans of `math` that Pandoc prints as a formula: math with no command
+ * texmath cannot convert, outside the argument of a text command such as
+ * `\text{...}` or `\operatorname{...}`. A bare DOI-like number or a volume
+ * and its pages there is part of the formula (`$x = 10.0001/n$`).
  */
 function mathOutsideText(md: string, math: readonly Range[]): Range[] {
   const out: Range[] = [];
   for (const [a, b] of math) {
     let from = a;
     const body = md.slice(a, b);
+    if (UNCONVERTED_COMMAND.test(body)) continue;
     TEXT_COMMAND.lastIndex = 0;
     for (let m = TEXT_COMMAND.exec(body); m; m = TEXT_COMMAND.exec(body)) {
       const open = a + m.index + m[0].length;
@@ -1415,9 +1449,11 @@ function trimIdentifier(raw: string): string {
  * 2019]`, which Pandoc prints as words), an author and year with no bracket
  * count too. Code, a bracket escaped as `\(` or `\[`, a numeric marker in
  * math (`$[1, 2]$`), and one inside a direct quotation (the source's own
- * reference marker, quoted) are skipped. In math, only the argument of a
- * text command (`\text{}`, `\mathrm{}` and the like) is read, since Pandoc
- * prints it as words; elsewhere in math nothing starts a typed citation.
+ * reference marker, quoted) are skipped. Pandoc prints what is typed in
+ * math too, so a prefixed identifier, a link or an author and year there is
+ * typed text; only a bare DOI-like number and the volume and page forms of
+ * an entry are taken for part of a formula, and then only where Pandoc
+ * prints a formula (mathOutsideText).
  */
 export function findRawCitations(md: string, cites: readonly Citation[] = findCitations(md)): RawCitation[] {
   const { code, math, notProse } = structureOf(md);
@@ -1433,9 +1469,9 @@ export function findRawCitations(md: string, cites: readonly Citation[] = findCi
     return inRanges(quoted, i);
   };
   const out: RawCitation[] = [];
-  const add = (kind: RawCitationKind, start: number, raw: string): void => {
+  const add = (kind: RawCitationKind, start: number, raw: string, mathlike = false): void => {
     const end = start + raw.length;
-    if (raw.length === 0 || overlaps(start, end) || inSorted(mathOnly, start)) return;
+    if (raw.length === 0 || overlaps(start, end) || (mathlike && inSorted(mathOnly, start))) return;
     if ((md[start] === '(' || md[start] === '[') && escapedAt(md, start)) return;
     if (kind === 'numeric' && (inSorted(math, start) || inQuotation(start))) return;
     out.push({ kind, start, end, raw });
@@ -1447,7 +1483,7 @@ export function findRawCitations(md: string, cites: readonly Citation[] = findCi
       if (within && p.insideCitation === 'skip') continue;
       if (p.accept && !p.accept(md, m.index, m.index + m[0].length)) continue;
       const kind = within && p.insideCitation === 'author-year' ? 'author-year' : p.kind;
-      add(kind, m.index, p.kind === 'doi' || p.kind === 'arxiv' || p.kind === 'pmid' ? trimIdentifier(m[0]) : m[0].trimEnd());
+      add(kind, m.index, p.kind === 'doi' || p.kind === 'arxiv' || p.kind === 'pmid' ? trimIdentifier(m[0]) : m[0].trimEnd(), p.mathlike);
     }
   }
   // The entries under a reference list's heading, up to the next heading. A
@@ -1696,8 +1732,7 @@ function inlineAttribution(
 export function findQuotes(md: string, cites: readonly Citation[] = findCitations(md)): Quote[] {
   // A span the grammar reads as prose may be code to Pandoc, and a quote mark
   // in it pairs with the next: a quotation either reading finds is checked.
-  const { notProse, pandocNotProse, math } = structureOf(md);
-  const tables = tableRanges(md);
+  const { notProse, pandocNotProse, math, tables } = structureOf(md);
   // Inline math ends a word where it ends, as in Pandoc, when a space or an
   // opening mark stands before it (after a letter it may be part of a
   // citation key, `@k$G$`), it opens and closes on one line (a list item or a

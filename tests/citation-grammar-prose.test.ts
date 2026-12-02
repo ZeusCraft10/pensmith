@@ -349,10 +349,58 @@ test('raw citations: an identifier or an author-year citation inside TeX math is
     ['doi', 'doi:10.9999/fake'], ['doi', '10.9999/other'], ['author-year', '(Doe, 2019)'],
   ]);
   assert.deepEqual(raws('The set $[1, 2]$ is closed.'), []);
-  // Elsewhere in math Pandoc prints no words: a ratio is not a DOI.
-  assert.deepEqual(raws('The ratio $x = 10.0001/n$ is small [@k], and $\\frac{(Smith, 2020)}{2}$ too.'), []);
+  // A ratio in math is not a DOI.
+  assert.deepEqual(raws('The ratio $x = 10.0001/n$ is small [@k], and $\\frac{n}{10.0001/2}$ too.'), []);
   // An identifier typed right before math is still one, without the `$`.
   assert.deepEqual(raws('See doi:10.9999/fake$x$ here.'), [['doi', 'doi:10.9999/fake$x']]);
+});
+
+test('raw citations: in math, Pandoc prints an identifier, an author and year, and what texmath cannot convert, so each is typed text', () => {
+  // texmath prints `$(Doe, 2019)$` as (Doe,2019), the argument of
+  // \operatorname, \mathtt and \mathsf as letters, and a span with a command
+  // it cannot convert (\textup, \textsc, \emph, \hbox ...) as the TeX itself.
+  assert.deepEqual(raws('Inline $(Doe, 2019)$ and $\\frac{(Smith, 2020)}{2}$ here.'), [
+    ['author-year', '(Doe, 2019)'], ['author-year', '(Smith, 2020)'],
+  ]);
+  for (const [md, raw] of [
+    ['$\\operatorname{doi:10.9999/fake}$', 'doi:10.9999/fake'],
+    ['$\\mathtt{doi:10.9999/fake}$', 'doi:10.9999/fake'],
+    ['$\\mathsf{arXiv:2101.00001}$', 'arXiv:2101.00001'],
+    ['$doi:10.9999/fake$', 'doi:10.9999/fake'],
+    ['$PMID 12345678$', 'PMID 12345678'],
+    ['$https://doi.org/10.9999/fake$', 'https://doi.org/10.9999/fake'],
+    ['$\\operatorname{10.9999/fake}$', '10.9999/fake'],
+    ['$\\textup{see 10.9999/fake}$', '10.9999/fake'],
+    ['$\\textsc{see 10.9999/fake}$', '10.9999/fake'],
+    ['$\\emph{see 10.9999/fake}$', '10.9999/fake'],
+    ['$\\hbox{see 10.9999/fake}$', '10.9999/fake'],
+    ['$x \\textcolor{red}{y} = 10.9999/fake$', '10.9999/fake'],
+  ] as const) {
+    assert.deepEqual(raws(`The value ${md} holds.`).map(([, r]) => r), [raw], md);
+  }
+});
+
+test('math does not run across list items, definitions, line blocks or table cells, as in Pandoc', () => {
+  // Pandoc reads none of these `$...$` as math: each `$` is in another list
+  // item, definition, line or cell, so the text between them is prose.
+  const items = '- Tickets cost $5 in the US [@k].\n- Doe (2019) found prices of 10$ in Europe.\n';
+  assert.deepEqual(keys(items), ['k']);
+  assert.deepEqual(raws(items), [['author-year', 'Doe (2019)']]);
+  for (const md of [
+    '- A claim [@k].\n- A bound of $n\n- see doi:10.9999/fake$ holds [@k].',
+    'Term $x\n:   doi:10.9999/fake$ holds [@k].',
+    'Term $x\n~   doi:10.9999/fake$ holds [@k].',
+    '| $x\n| doi:10.9999/fake$ holds [@k].',
+    'a  b\n-------- --------\n$a       doi:10.9999/fake$\n',
+    '+-----+-------------------+\n| $a  | doi:10.9999/fake$ |\n+-----+-------------------+\n',
+    '| h | i |\n|---|---|\n| $a | doi:10.9999/fake$ |\n',
+    '- $$n\n- see doi:10.9999/fake$$ holds [@k].',
+  ]) {
+    assert.deepEqual(raws(md).map(([, r]) => r), ['doi:10.9999/fake'], JSON.stringify(md));
+  }
+  assert.deepEqual(quotes(`- Tickets cost $5 [@k].\n- They wrote "${Q}" at 10$ each [@k].`), [[Q, ['k']]]);
+  // Math on one line, or across lines of one paragraph, is still math.
+  assert.deepEqual(raws('A bound $x = 10.0001/n$ and $y\n= 10.0002/m$ here [@k].'), []);
 });
 
 test('raw citations: numeric markers are typed citations, but not an interval, a reference link, a definition, math or an escape', () => {

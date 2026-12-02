@@ -167,6 +167,37 @@ test("verify: a ' after emphasis or an abbreviation inside a single quotation Pa
   assertEachNotFound(verifySection(draft, BIB), cases);
 });
 
+test('verify: `$` signs in other list items, definitions or table cells hide no citation, typed citation or quotation, and typed citations in math are flagged', () => {
+  // Pandoc reads no math across list items, a definition or a table's
+  // cells: it prints the text between the `$` signs, and it prints an
+  // identifier or an author and year typed inside math too.
+  const draft = [
+    '# Introduction',
+    '',
+    `- Tickets cost $5 in the US [@${KEY}].`,
+    '- Doe (2019) found prices of 10$ in Europe.',
+    '',
+    `- A bound of $n [@${KEY}]`,
+    `- see doi:10.9999/fake.2019$ holds [@${KEY}].`,
+    '',
+    `Term $x`,
+    `:   see doi:10.9999/defined$ here [@${KEY}].`,
+    '',
+    `- Tickets cost $5 [@${KEY}].`,
+    `- They wrote "${BAD[0]}" at 10$ each [@${KEY}].`,
+    '',
+    `Inline $(Ghost, 2019)$ and $\\operatorname{doi:10.9999/operator}$ give a bound [@${KEY}].`,
+    '',
+  ].join('\n');
+  const v = verifySection(draft, BIB);
+  const raw = v.record.citations.filter((c) => c.verdict === 'RAW_CITATION').map((c) => c.citekey);
+  for (const typed of ['Doe (2019)', 'doi:10.9999/fake.2019', 'doi:10.9999/defined', '(Ghost, 2019)', 'doi:10.9999/operator']) {
+    assert.ok(raw.includes(typed), `${typed} is RAW_CITATION: ${JSON.stringify(v.record.citations)}`);
+  }
+  assert.equal(v.record.citations.find((c) => c.citekey === KEY)?.verdict, 'OK', 'the citation in the first item is read and verifies');
+  assertEachNotFound(v, [['a quotation between $ signs in two list items', BAD[0]!]]);
+});
+
 test("verify: a decade or a clipped word in single marks is an apostrophe, and verifies clean", () => {
   const draft = [
     '# Introduction',

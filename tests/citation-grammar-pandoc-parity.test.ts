@@ -157,6 +157,10 @@ const CORPUS = [
   // A locator naming a volume; a bracket with a part that cites no key is no
   // cluster, only the narrative @k inside it.
   '[@kant1781, vol. 2, p. 45] and @kant1781 [vol. 2, pp. 4-5] and [@k; Doe, 2019] and [@k, p. 3; see Doe, 2019].',
+  // `$` signs in two list items, a definition or a line block are no math.
+  '- Tickets cost $5 in the US [@k].\n- Doe (2019) found prices of 10$ in Europe [@m].\n',
+  'Term $x [@k]\n:   see the bound$ here [@m].\n',
+  '| $x [@k]\n| y$ [@m]\n',
 ];
 
 // Drafts where a code span runs on past a line break. Pandoc reads it as
@@ -234,6 +238,8 @@ const QUOTE_CORPUS = [
   'They claim ‘_every_ point is visible here’ [@k].',
   "They claim '[every point](https://example.org) is visible here' [@k].",
   "They claim '(every) point is visible here' and '—every point is visible' [@k].",
+  // `$` signs in two list items are no math.
+  '- Tickets cost $5 [@k].\n- They wrote "every point is visible here" at 10$ each [@k].',
 ];
 
 // Drafts with no quotation to Pandoc: a ' after a word that ends in closing
