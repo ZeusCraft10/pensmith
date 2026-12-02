@@ -23,8 +23,9 @@
 //            people is its author when the work's title names it (ATLAS,
 //            printed in capitals; GBD, spelled out);
 //   year     within one year of a year the record gives (online-first and
-//            print dates differ), or of any version's year for a record
-//            that names every version of a work (a Zenodo concept DOI);
+//            print dates differ), or any year up to the latest version's for
+//            a record that names every version of a work (a Zenodo concept
+//            DOI), whose first release it does not date;
 //   journal  for a journal article, the entry's journal shares a word or an
 //            abbreviation with the record's. This catches a different journal,
 //            not a sister one: "Nature" passes for "Nature Physics", "Cell"
