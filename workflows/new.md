@@ -45,9 +45,11 @@ equivalence.
 
 1. **Print the §3 disclaimer** before any question or model call.
 
-2. **Find the assignment**: `--from <file>` (`-` reads stdin), else `assignment.txt`, `.md` or `.pdf` in the folder, else `--thesis` (from `sketch`), else the one an earlier run kept in `.paper/PROJECT.md`, else ask for it. With no terminal and no assignment, the CLI exits 3 and prints the pending question as one JSON line.
+2. **Find the assignment**: `--from <file>` (`-` reads stdin), else `assignment.txt`, `.md` or `.pdf` in the folder, else `--thesis` (from `sketch`), else the one an earlier run kept in `.paper/PROJECT.md`, else ask for it. A file with no readable text (a scanned or image-only PDF) is named as such and not used. With no terminal and no assignment, the CLI exits 3 and prints the pending question as one JSON line.
 
-3. **Keep it**: write `.paper/PROJECT.md` before any model sees the text. With PII redaction on, the raw text goes only to `.paper/INTAKE.raw.local` and everything else, the model included, gets the redacted text.
+   **A paper already here** (`.paper/INTAKE.json`): a run that would change its assignment or an answer, the citation style included, is refused with exit 2 and changes nothing; the paper's stored answers stand, and a run that only adds, changes or clears the thesis, or changes nothing, goes ahead. `--force` starts the paper over: the kept assignment and answers move to `.paper/intake-replaced/<time>/` first, and the outline, sections and library stay, made for the earlier assignment (`pensmith outline --force` outlines the new one).
+
+3. **Keep it**: write `.paper/PROJECT.md` before any model sees the text. With PII redaction on, the raw text goes only to `.paper/INTAKE.raw.local` and everything else, the model included, gets the redacted text; what was redacted is reported by kind and count, never by value, since the CLI's output reaches the model in Tier 1.
 
 4. **Get the questions**: one structured call to the `intake-clarifier` prompt returns `{topic, questions: [{id, question, suggested}]}`. It is made only when an answer is still missing, and its questions are kept for the answering run, so that run calls no model.
 
@@ -55,4 +57,4 @@ equivalence.
 
 6. **Save**: `.paper/INTAKE.json` and `INTAKE.md`, then `.paper/STATE.json`, then `[project] citation_style` in `.paper/config.toml`. Only settings given to this intake (on this run, or on a run that stopped for answers) are written; a file that does not parse is left as it is, with a warning.
 
-7. **Shell fallback (TIER-06)**: `pensmith new [--from <file>] [--answers <file|json>] [--citation-style <style>] [--pii-redact]` (alias `pensmith intake`).
+7. **Shell fallback (TIER-06)**: `pensmith new [--from <file>] [--answers <file|json>] [--citation-style <style>] [--pii-redact] [--force]` (alias `pensmith intake`).

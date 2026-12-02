@@ -22,7 +22,16 @@
 //      --pii-redact when this intake was given them.
 // With PII redaction on, the assignment and the free-text answers are redacted
 // before they are stored in .paper/ or sent to a model; the raw text goes only
-// to .paper/INTAKE.raw.local, which .paper/.gitignore keeps out of git.
+// to .paper/INTAKE.raw.local, which .paper/.gitignore keeps out of git. What
+// was redacted is reported by kind and count, never by value: in Claude Code
+// the verb's output goes to the model.
+//
+// A paper whose intake is complete (INTAKE.json) is never replaced in
+// passing: a run that would change its assignment or an answer (the citation
+// style among them) refuses with exit 2. `--force` starts over: the kept
+// assignment and answers move to .paper/intake-replaced/<time>/ first. A run
+// that only adds, changes or clears the thesis, or changes nothing, goes
+// ahead, with the stored answers as the paper's answers.
 
 import { defineCommand } from 'citty';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -53,6 +62,7 @@ import {
   presetCounterargument,
   QUESTION_IDS,
   readAssignment,
+  readIntake,
   renderIntakeMd,
   renderProjectMd,
   splitThesis,
@@ -226,7 +236,30 @@ function findAssignmentFile(cwd: string): string | null {
 async function readAssignmentFile(file: string): Promise<string> {
   if (file === '-') return readFileSync(0, 'utf8');
   const bytes = readFileSync(file);
-  return file.toLowerCase().endsWith('.pdf') ? extractPdfText(bytes) : bytes.toString('utf8');
+  // A scanned assignment is reported by intake itself, as an assignment.
+  return file.toLowerCase().endsWith('.pdf') ? extractPdfText(bytes, { warnImageOnly: false }) : bytes.toString('utf8');
+}
+
+/** Where a started-over intake's files are kept: .paper/intake-replaced/<time>/. */
+function intakeReplacedDir(cwd: string): string {
+  return path.join(paperDir(cwd), 'intake-replaced', new Date().toISOString().replace(/[:.]/g, '-'));
+}
+
+/** The intake files `--force` moves aside before starting over. */
+const INTAKE_FILES = ['PROJECT.md', 'INTAKE.json', 'INTAKE.md', 'INTAKE.raw.local', 'INTAKE.pending.json'] as const;
+
+/**
+ * Start over: move the paper's intake files into .paper/intake-replaced/<time>/
+ * (copied, then removed, so nothing is lost if a step fails). Returns the
+ * folder, or null when there was nothing to move.
+ */
+async function moveIntakeAside(cwd: string): Promise<string | null> {
+  const present = INTAKE_FILES.filter((f) => existsSync(path.join(paperDir(cwd), f)));
+  if (present.length === 0) return null;
+  const dir = intakeReplacedDir(cwd);
+  for (const f of present) await atomicWriteFile(path.join(dir, f), readFileSync(path.join(paperDir(cwd), f)));
+  for (const f of present) await removePath(path.join(paperDir(cwd), f));
+  return dir;
 }
 
 class IntakeInputError extends Error {}
@@ -381,7 +414,16 @@ async function keepAssignment(cwd: string, raw: string, piiRedact: boolean, repo
   if (!piiRedact) return raw;
   const redacted = redactPii(raw);
   if (reportDiff) {
-    for (const d of diffPii(raw, redacted)) process.stdout.write(`pensmith new: [${d.kind}] "${d.raw}" → ${d.tag}\n`);
+    // Kinds and counts only: the values are what the user asked to keep from the model.
+    const counts = new Map<string, number>();
+    for (const d of diffPii(raw, redacted)) counts.set(d.kind, (counts.get(d.kind) ?? 0) + 1);
+    if (counts.size > 0) {
+      const total = [...counts.values()].reduce((a, b) => a + b, 0);
+      process.stdout.write(
+        `pensmith new: redacted ${total} item(s) of personal information from the assignment ` +
+          `(${[...counts].map(([kind, n]) => `${n} ${kind}`).join(', ')}); the original is only in .paper/INTAKE.raw.local, which is kept out of git.\n`,
+      );
+    }
   }
   await atomicWriteFile(rawAssignmentFile(cwd), raw + '\n');
   return redacted;
@@ -485,6 +527,11 @@ export const intakeCommand = defineCommand({
       description: 'Has no effect on intake: the questions are always answered by you.',
       default: false,
     },
+    force: {
+      type: 'boolean',
+      description: 'Start the paper over in this folder: the kept assignment and answers move to .paper/intake-replaced/ first.',
+      default: false,
+    },
   },
   async run({ args }) {
     const cwd = process.cwd();
@@ -537,6 +584,8 @@ export const intakeCommand = defineCommand({
 
     // ── 1. The assignment. ──
     let brought = '';
+    // A file found or named that holds no text (a scanned PDF): said as such.
+    let unreadable: string | null = null;
     const file = fromArg ?? findAssignmentFile(cwd);
     if (file !== null) {
       try {
@@ -544,7 +593,15 @@ export const intakeCommand = defineCommand({
       } catch (e) {
         return refuse(`could not read the assignment from ${file}: ${(e as Error).message}`);
       }
-      if (fromArg === undefined) process.stdout.write(`pensmith new: using the assignment in ${path.basename(file)}\n`);
+      if (brought === '') {
+        unreadable = file === '-' ? 'the standard input' : path.basename(file);
+        process.stderr.write(
+          `pensmith new: ${unreadable} has no readable text${file.toLowerCase().endsWith('.pdf') ? ' (it looks like a scanned or image-only PDF)' : ''}, ` +
+            'so it was not used as the assignment.\n',
+        );
+      } else if (fromArg === undefined) {
+        process.stdout.write(`pensmith new: using the assignment in ${path.basename(file)}\n`);
+      }
     }
     if (typeof given['assignment'] === 'string' && given['assignment'].trim()) {
       brought = [brought, given['assignment'].trim()].filter(Boolean).join('\n\n');
@@ -552,6 +609,45 @@ export const intakeCommand = defineCommand({
 
     // Resolved before the assignment is redacted and hashed, so an answering run finds what was kept for it.
     const piiRedact = resolvePiiRedact(cwd, settings.pii_redaction);
+
+    // ── A paper already here: never replaced in passing. ──
+    if (existsSync(paperIntakeFile(cwd))) {
+      if (args.force === true) {
+        const moved = await moveIntakeAside(cwd);
+        process.stderr.write(
+          `pensmith new: starting the paper over${moved ? `; the earlier assignment and answers are kept in ${moved}` : ''}. ` +
+            'Its outline, sections and library stay as they are, made for the earlier assignment: once this intake is done, ' +
+            'run `pensmith outline --force` to outline the new one.\n',
+        );
+      } else {
+        const stored = readIntake(cwd)?.intake ?? null;
+        const keptNow = readAssignment(cwd);
+        const keptBase = keptNow === null ? '' : splitThesis(piiRedact ? keptRawAssignment(cwd, keptNow) : keptNow).base;
+        const changes: string[] = [];
+        if (stored === null) changes.push('.paper/INTAKE.json cannot be read, so what this run would change cannot be told');
+        if (brought && brought !== keptBase && !(piiRedact && keptNow !== null && redactPii(brought).trim() === splitThesis(keptNow).base)) {
+          changes.push('the assignment (this run brings another)');
+        }
+        const storable = storableAnswers(answers, piiRedact);
+        for (const id of QUESTION_IDS) {
+          const now = storable[id];
+          if (stored !== null && now !== undefined && String(now) !== String(stored[id])) changes.push(`${id} (${String(stored[id])} → ${String(now)})`);
+        }
+        if (changes.length > 0) {
+          const style = changes.some((c) => c.startsWith('citation_style'))
+            ? ' To change only the citation style, set citation_style under [project] in .paper/config.toml, which the export reads first.'
+            : '';
+          return refuse(
+            `a paper is already started here (.paper/INTAKE.json), and this run would replace its ${changes.join('; ')}. ` +
+              'Nothing was changed. To start a different paper, use another folder; to start this one over, run ' +
+              `\`pensmith new --force\`, which keeps the current assignment and answers in .paper/intake-replaced/.${style}`,
+          );
+        }
+        // The paper's answers stand: nothing is asked again.
+        if (stored !== null) for (const id of QUESTION_IDS) if (answers[id] === undefined) answers[id] = stored[id];
+      }
+    }
+
     // A run that brings no assignment text starts from the kept one, and a
     // kept thesis stays unless this run gives another or clears it.
     const keptStored = readAssignment(cwd);
@@ -584,15 +680,18 @@ export const intakeCommand = defineCommand({
         if (Object.keys(keptAnswers).length > 0 || Object.keys(settings).length > 0) {
           await writePending(cwd, { answers: keptAnswers, settings });
         }
-        process.stderr.write(
-          'pensmith new: there is no assignment to start from. Pass --from <file>, put an assignment.txt, .md or .pdf in this folder, ' +
-            'or answer "assignment" with --answers.\n',
-        );
+        process.stderr.write(unreadable
+          ? `pensmith new: there is no assignment to start from: ${unreadable} has no readable text. Save the prompt as text ` +
+              '(assignment.txt or .md), or answer "assignment" with --answers.\n'
+          : 'pensmith new: there is no assignment to start from. Pass --from <file>, put an assignment.txt, .md or .pdf in this folder, ' +
+              'or answer "assignment" with --answers.\n');
         process.stdout.write(
           `${JSON.stringify({
             pending: 'intake-questions',
             gate: 'intake',
-            summary: 'pensmith needs the assignment prompt to start the paper.',
+            summary: unreadable
+              ? `${unreadable} has no readable text (a scanned or image-only file); the assignment prompt is needed as text to start the paper.`
+              : 'pensmith needs the assignment prompt to start the paper.',
             questions: [{ id: 'assignment', question: 'What is the assignment prompt? (paste it in full)', suggested: '' }],
             answered: QUESTION_IDS.filter((id) => keptAnswers[id] !== undefined),
             how_to_answer:

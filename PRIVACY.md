@@ -48,6 +48,8 @@ config to see whether a Zotero MCP server is set up there.
   recognises (emails, phone numbers, ID numbers and similar) are redacted in
   the saved intake answers, and the unredacted answers are kept in
   `.paper/INTAKE.raw.local`, which the repository's `.gitignore` excludes.
+  Intake reports what it redacted by kind and count only, never the values,
+  since in Claude Code the command's output is read by the model.
   It is not a filter on every later prompt.
 - The session log (`.paper/SESSION.log`) redacts API keys and the same
   personal-detail patterns before anything is written.

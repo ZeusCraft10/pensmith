@@ -133,14 +133,17 @@ async function parseWithRetry(input: Buffer): Promise<PdfParseResult> {
  *     downstream; this chokepoint stays close to the third-party output.
  *   - On image-only / scanned PDFs (no extractable text), returns the
  *     (possibly empty) string AND emits a single WARN line via
- *     `console.warn`. The caller's verify verb interprets this as
- *     UNVERIFIABLE rather than failed.
+ *     `console.warn` (unless `warnImageOnly: false`). The caller's verify
+ *     verb interprets this as UNVERIFIABLE rather than failed.
  *   - The debug-shim ENOENT (Pitfall #1) is caught and rethrown with a
  *     diagnostic naming the sub-path workaround, so a future regression
  *     (e.g. someone editing this file to use the bare `pdf-parse` path)
  *     fails loudly instead of silently.
  */
-export async function extractPdfText(buf: Buffer | Uint8Array): Promise<string> {
+export async function extractPdfText(
+  buf: Buffer | Uint8Array,
+  opts: { warnImageOnly?: boolean } = {},
+): Promise<string> {
   if (!(buf instanceof Uint8Array) && !Buffer.isBuffer(buf)) {
     throw new TypeError(
       'extractPdfText: input must be Buffer or Uint8Array (no filesystem access from this chokepoint)',
@@ -192,7 +195,9 @@ export async function extractPdfText(buf: Buffer | Uint8Array): Promise<string> 
       // UNVERIFIABLE rather than failed (D-08-AMENDED, Pitfall 5).
       // TODO(Phase 4): route through bin/lib/logger.ts (Plan 04). Using
       // console.warn for now so tests can spy via process.stderr stub.
-      console.warn(
+      // A caller that reads the PDF as something other than a source (an
+      // assignment) says what it means itself.
+      if (opts.warnImageOnly !== false) console.warn(
         `extractPdfText: PDF appears to be image-only or scanned (text body <${IMAGE_ONLY_TEXT_THRESHOLD} non-whitespace chars across ${numpages} pages); pymupdf unavailable or returned empty, continuing with near-empty text. Pass 3 quote verification will mark this source UNVERIFIABLE rather than failed.`,
       );
     }
