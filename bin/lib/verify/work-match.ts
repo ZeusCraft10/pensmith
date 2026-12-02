@@ -423,6 +423,7 @@ const ORG_WORDS: ReadonlySet<string> = new Set([
   'organisation', 'association', 'society', 'institute', 'university', 'project', 'network',
   'contributors', 'council', 'agency', 'foundation', 'initiative', 'alliance', 'working', 'study',
   'investigators', 'board', 'office', 'department', 'centre', 'center', 'program', 'programme',
+  'collaborative', 'trialists',
 ]);
 
 // Words that end only a collective's name. {ATLAS Collaboration} written
@@ -431,8 +432,8 @@ const COLLECTIVE_ENDINGS: ReadonlySet<string> = new Set([
   'collaboration', 'collaborators', 'consortium', 'investigators', 'contributors',
 ]);
 // Words by which a consortium names itself as a study's author ("ISIS-2
-// Collaborative Group", "Early Breast Cancer Trialists' Collaborative Group");
-// "study group" counts too, but "group" or "team" alone does not.
+// Collaborative Group", "Heart Protection Study Collaborative Group"); "study
+// group" counts too, but "group" or "team" alone does not.
 const COLLECTIVE_WORDS: ReadonlySet<string> = new Set([...COLLECTIVE_ENDINGS, 'collaborative', 'trialists']);
 
 interface NameKey {

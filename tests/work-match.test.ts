@@ -268,6 +268,34 @@ test('authors: a consortium the title prints whole as a name, in ordinary capita
   }
 });
 
+test('authors: a collaborative group the title names is the author of a record that lists its writing committee', () => {
+  // Real bylines of two Lancet trials, against a registry that lists only the
+  // people of the writing committee. "Collaborative" and "Trialists'" say what
+  // kind of body it is, as "Collaboration" does; they are not words the title
+  // must hold.
+  const committee = names({ family: 'Collins', given: 'R.' }, { family: 'Peto', given: 'R.' });
+  const cases: Array<[string, string]> = [
+    ['Randomised trial of intravenous streptokinase, oral aspirin, both, or neither among 17,187 cases of suspected acute myocardial infarction: ISIS-2',
+      'ISIS-2 Collaborative Group'],
+    ['MRC/BHF Heart Protection Study of cholesterol lowering with simvastatin in 20 536 high-risk individuals: a randomised placebocontrolled trial',
+      'Heart Protection Study Collaborative Group'],
+  ];
+  for (const [title, group] of cases) {
+    const m = matchWork({ title, authors: names({ literal: group }) }, record({ title, authors: committee }));
+    assert.ok(m.ok, `${group}: ${m.problems.join('; ')}`);
+    assert.match(m.notes.join(' '), /lists no organisation/, group);
+  }
+  // The group's own words must still be the title's.
+  const ebctcg = matchWork({ title: cases[0]![0], authors: names({ literal: "Early Breast Cancer Trialists' Collaborative Group" }) },
+    record({ title: cases[0]![0], authors: committee }));
+  assert.ok(!ebctcg.ok);
+  assert.match(ebctcg.problems.join(' '), /title does not name Early Breast Cancer Trialists' Collaborative Group/);
+  // An organisation record is still compared by its telling words.
+  assert.ok(authorsOk(names({ literal: "Early Breast Cancer Trialists' Collaborative Group" }),
+    names({ family: "Early Breast Cancer Trialists' Collaborative Group (EBCTCG)" })));
+  assert.ok(!authorsOk(names({ literal: "Antithrombotic Trialists' Collaboration" }), names({ literal: "Cholesterol Treatment Trialists' Collaboration" })));
+});
+
 test('authors: title words alone do not make an organisation the author of a work listed by its people', () => {
   // Any group can be named from a title's ordinary words. The consortium must
   // call itself one, and the title must print its name in capitals, spell out
