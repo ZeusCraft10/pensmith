@@ -41,7 +41,7 @@ import { updateFrontmatter } from '../lib/frontmatter.js';
 import { atomicWriteFile } from '../lib/atomic-write.js';
 import { withLock } from '../lib/lock.js';
 import { canAskInTerminal, confirmOrNo } from '../lib/prompts.js';
-import { paperDir, sectionPlan } from '../lib/paths.js';
+import { paperSourceText, sectionPlan } from '../lib/paths.js';
 import { parseSectionNumber, sectionSlugOrWhy } from '../lib/section-slug.js';
 import { readOutline } from '../lib/outline-read.js';
 import { fetch as httpFetch } from '../lib/http.js';
@@ -175,8 +175,8 @@ async function storeWork(root: string, ing: Extract<Ingested, { kind: 'work' }> 
     if (work && ing.pdfText) {
       const item = lib.entries.find((e) => e.id === work.citekey);
       if (item && !item.custom.local_text) {
-        const rel = `sources/${work.citekey}.txt`;
-        await atomicWriteFile(path.join(paperDir(root), rel), ing.pdfText);
+        const { rel, abs } = paperSourceText(work.citekey, root);
+        await atomicWriteFile(abs, ing.pdfText);
         item.custom.local_text = rel;
       }
     }

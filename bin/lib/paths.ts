@@ -334,6 +334,33 @@ export function paperProjectFile(root: string = projectRoot()): string {
   return path.join(paperDir(root), 'PROJECT.md');
 }
 
+// A citekey a .bib file brings can be any text BibTeX reads as a key: one that
+// climbs out of the folder (`../../notes`), names folders (DBLP's
+// `DBLP:journals/cse/WaltCV11`) or is no valid file name on Windows. Only a
+// plain key is used as a file name as it is; any other is spelled in safe
+// characters, with a hash of the key itself after an `@` (which no plain key
+// has), so two keys that spell alike keep files of their own.
+const PLAIN_FILE_KEY = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
+// Names Windows keeps for devices, whatever the extension.
+const WINDOWS_DEVICE = /^(?:con|prn|aux|nul|com\d|lpt\d)$/i;
+
+/**
+ * The file under `<root>/.paper/sources/` that holds the text of the PDF added
+ * for `citekey`: `rel` as LIBRARY.json records it (relative to .paper/) and
+ * `abs`. It is always a file directly in that folder, whatever the key holds.
+ */
+export function paperSourceText(citekey: string, root: string = projectRoot()): { rel: string; abs: string } {
+  let name = citekey;
+  if (!PLAIN_FILE_KEY.test(citekey) || WINDOWS_DEVICE.test(citekey)) {
+    const spelled = citekey.normalize('NFKD').replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
+    name = `${spelled || 'source'}@${createHash('sha256').update(citekey).digest('hex').slice(0, 12)}`;
+  }
+  const dir = path.join(paperDir(root), 'sources');
+  const abs = path.join(dir, `${name}.txt`);
+  if (path.dirname(abs) !== dir) throw new Error(`paperSourceText: ${JSON.stringify(citekey)} does not name a file in ${dir}`);
+  return { rel: `sources/${name}.txt`, abs };
+}
+
 /** Options bag for sectionDir (ARCH-20 / D-15 letter-suffix reservation). */
 export interface SectionDirOpts {
   /**
