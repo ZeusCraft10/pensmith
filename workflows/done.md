@@ -19,7 +19,7 @@ required:
 degrade_if_missing:
   - if no Pandoc: with no --format the export is Markdown (and done says so); latex uses the offline writer; an explicit --format docx or pdf is refused with exit 2, naming Pandoc — never swapped for a Markdown file
   - if no PDF engine: --format pdf is refused with exit 2, naming the missing TeX engine
-  - if no humanizer skill: skip the humanize step (banner + null) and skip the 'after' honesty score — the export proceeds on DRAFT.md, never fails
+  - the humanizer does not run in this version (no runner is wired, with or without the skill): done says so, skips the humanize step and the 'after' honesty score (the report says why) — the export proceeds on DRAFT.md, never fails
   - if no GPTZERO_API_KEY: skip the honesty score (the report emits the skip banner, never a fabricated percent)
 </capability_check>
 
@@ -85,14 +85,15 @@ unparseable `## Pass-2` table is treated as issues-present, never a silent clean
    `references/honesty-framing.md`): `scoreHonesty(draft)`. Skip cleanly (banner,
    no fabricated percent) when `GPTZERO_API_KEY` is absent.
 
-4. **Humanize** (DONE-03, skip-clean if absent): `runHumanizer(draft)`. When the
-   `~/.claude/skills/humanizer/` skill is absent (or no Task transport in this
-   tier) → print a banner, return null, and proceed on `DRAFT.md` — NEVER fail
-   the export. When present (Tier 1) → write `.paper/FINAL.md`. `--raw` skips
-   this step entirely.
+4. **Humanize** (DONE-03): `runHumanizer(draft)`. This version wires no
+   humanizer runner, so it prints that the humanizer does not run in this
+   version, returns null, and the export proceeds on `DRAFT.md` — NEVER fail
+   the export. With a runner wired it stages the text for `.paper/FINAL.md`.
+   `--raw` skips this step entirely.
 
 5. **Honesty score — after**: `scoreHonesty(FINAL.md)` when a humanized artifact
-   was produced; otherwise the 'after' score is N/A in the report.
+   was produced; otherwise the 'after' score is N/A in the report, with why
+   (--raw, not run in this version, or not scored).
 
 6. **DONE-09 export-confirmation gate** (`runDoneGate`): collect the gate issue
    set — UNSUPPORTED Pass-2 rows (read from each section `VERIFICATION.md`, FAIL
