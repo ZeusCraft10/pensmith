@@ -71,6 +71,8 @@ import { readExportRecord, writeExportRecord } from '../lib/export-record.js';
 export interface GateIssues {
   /** Pass-2 rows whose verdict is UNSUPPORTED. */
   unsupported: Pass2Result[];
+  /** Pass-2 claims no model judged (UNCLEAR): claim support is not checked for them, which is not clean. */
+  claimsUnjudged: number;
   /** Pass-4 paragraphs carrying at least one HIGH-confidence orphan claim. */
   orphanClaims: Pass4Result[];
   /** The orphan claims in those paragraphs, added up. */
@@ -79,7 +81,7 @@ export interface GateIssues {
   plagiarismHits: PlagiarismResult[];
   /** Phrases the plagiarism check could not search: it is incomplete, not clean. */
   plagiarismUnchecked: number;
-  /** True iff ANY of the buckets is non-empty or the plagiarism check is incomplete. */
+  /** True iff ANY of the buckets is non-empty, or the claim or plagiarism check is incomplete. */
   hasIssues: boolean;
 }
 
@@ -87,9 +89,11 @@ export interface GateIssues {
  * Bucket the three advisory inputs into the DONE-09 gate issue set. Pure,
  * deterministic, never throws:
  *   - UNSUPPORTED  ← Pass2Result.verdict === 'UNSUPPORTED'
+ *   - not judged   ← Pass2Result.verdict === 'UNCLEAR' (no model answered)
  *   - orphan       ← Pass4Result.orphanCount > 0
- *   - plagiarism   ← PlagiarismResult.matches.length > 0
- * hasIssues is the OR of the three buckets being non-empty.
+ *   - plagiarism   ← PlagiarismResult.matches.length > 0, or a phrase not searched
+ * hasIssues is true when any bucket is non-empty: a check that did not run
+ * is reported, never read as clean.
  */
 export function collectGateIssues(input: {
   pass2Results: Pass2Result[];
@@ -97,15 +101,16 @@ export function collectGateIssues(input: {
   plagiarismResults: PlagiarismResult[];
 }): GateIssues {
   const unsupported = (input.pass2Results ?? []).filter((r) => r.verdict === 'UNSUPPORTED');
+  const claimsUnjudged = (input.pass2Results ?? []).filter((r) => r.verdict === 'UNCLEAR').length;
   const orphanClaims = (input.pass4Results ?? []).filter((r) => r.orphanCount > 0);
   const plagiarismHits = (input.plagiarismResults ?? []).filter(
     (r) => Array.isArray(r.matches) && r.matches.length > 0,
   );
   const orphanClaimCount = orphanClaims.reduce((sum, r) => sum + r.orphanCount, 0);
   const plagiarismUnchecked = (input.plagiarismResults ?? []).filter((r) => r.skipped !== undefined).length;
-  const hasIssues =
-    unsupported.length > 0 || orphanClaims.length > 0 || plagiarismHits.length > 0 || plagiarismUnchecked > 0;
-  return { unsupported, orphanClaims, orphanClaimCount, plagiarismHits, plagiarismUnchecked, hasIssues };
+  const hasIssues = unsupported.length > 0 || claimsUnjudged > 0 || orphanClaims.length > 0 ||
+    plagiarismHits.length > 0 || plagiarismUnchecked > 0;
+  return { unsupported, claimsUnjudged, orphanClaims, orphanClaimCount, plagiarismHits, plagiarismUnchecked, hasIssues };
 }
 
 // ---------------------------------------------------------------------------
@@ -130,6 +135,11 @@ function writeGateSummary(issues: GateIssues): void {
       .join(', ');
     process.stdout.write(
       `  - ${issues.unsupported.length} UNSUPPORTED claim(s) (Pass 2): ${sample}\n`,
+    );
+  }
+  if (issues.claimsUnjudged > 0) {
+    process.stdout.write(
+      `  - ${unjudgedClaims(issues.claimsUnjudged)}: no model answered, so they do not show the claims are supported\n`,
     );
   }
   if (issues.orphanClaims.length > 0) {
@@ -264,7 +274,8 @@ function unparseableSentinel(sectionName: string): Pass2Result {
 
 /**
  * Parse the ## Pass-2 table out of ONE section VERIFICATION.md and return the
- * UNSUPPORTED rows it carries. FAIL-SAFE (HIGH-3):
+ * UNSUPPORTED rows it carries, and the UNCLEAR ones (claims no model judged).
+ * FAIL-SAFE (HIGH-3):
  *   - NO `## Pass-2` heading at all → return [] (nothing to report — clean).
  *   - the `_(no citations to judge)_` empty marker → return [] (clean).
  *   - heading present + header matches the pinned contract + rows parse →
@@ -340,11 +351,11 @@ function parseSectionPass2(md: string, sectionName: string): Pass2Result[] {
       // A verdict cell that is not one of the four enum values → fail safe.
       return [unparseableSentinel(sectionName)];
     }
-    if (verdict === 'UNSUPPORTED') {
+    if (verdict === 'UNSUPPORTED' || verdict === 'UNCLEAR') {
       out.push({
         citekey,
         claimSentence,
-        verdict: 'UNSUPPORTED' as Pass2Verdict,
+        verdict: verdict as Pass2Verdict,
         rationale,
         evidence: '',
       });
@@ -354,8 +365,17 @@ function parseSectionPass2(md: string, sectionName: string): Pass2Result[] {
 }
 
 /**
- * The ## Pass-2 UNSUPPORTED rows of each section, as Pass2Result[], for the
- * export confirmation's UNSUPPORTED bucket. They are read from the advisory
+ * The ## Pass-2 UNSUPPORTED rows of each section, as Pass2Result[]
+ * (readSectionPass2Issues without the claims no model judged).
+ */
+export function readSectionUnsupported(paperRoot: string): Pass2Result[] {
+  return readSectionPass2Issues(paperRoot).filter((r) => r.verdict === 'UNSUPPORTED');
+}
+
+/**
+ * The ## Pass-2 UNSUPPORTED and UNCLEAR rows of each section, as
+ * Pass2Result[], for the export confirmation's UNSUPPORTED and not-judged
+ * buckets. They are read from the advisory
  * part of the section's recorded verdicts (VERIFICATION.json), so deleting
  * rows from the rendered VERIFICATION.md hides nothing; a section with no
  * record is read from its VERIFICATION.md. A record that cannot be read gives
@@ -366,7 +386,7 @@ function parseSectionPass2(md: string, sectionName: string): Pass2Result[] {
  * DISTINCT from the fail-safe in parseSectionPass2: missing/absent = clean;
  * present-but-unparseable = a synthetic UNSUPPORTED issue.
  */
-export function readSectionUnsupported(paperRoot: string): Pass2Result[] {
+export function readSectionPass2Issues(paperRoot: string): Pass2Result[] {
   const sectionsDir = join(paperDir(paperRoot), 'sections');
   // The outline's sections only: a folder the outline no longer names is not
   // part of the paper. Without an outline, every section folder is read.
@@ -588,14 +608,27 @@ export const EXPORT_CONFIRM_QUESTION = {
   default: false,
 } as const satisfies PromptQuestion;
 
-/** The one-line question the export confirmation asks. */
+/** How many claims Pass 2 could not judge, as the confirmation says it. */
+function unjudgedClaims(n: number): string {
+  return `${n} claim(s) Pass 2 could not judge, so their support is not checked`;
+}
+
+/**
+ * The one-line question the export confirmation asks. A check that did not
+ * run (claims no model judged, phrases not searched) is named, and the line
+ * then never says that no issues were found.
+ */
 function pendingExportSummary(issues: GateIssues, format: string, source: string): string {
   const count = issues.unsupported.length + issues.orphanClaimCount + issues.plagiarismHits.length;
-  const incomplete = issues.plagiarismUnchecked > 0
-    ? ` The plagiarism check is incomplete (${issues.plagiarismUnchecked} phrase(s) not searched).`
-    : '';
-  return `Export ${source} as ${format}? ` +
-    (count > 0 ? `${count} advisory issue(s) to review first.` : 'No advisory issues were found.') + incomplete;
+  const unchecked: string[] = [];
+  if (issues.claimsUnjudged > 0) unchecked.push(` The claim check is incomplete: ${unjudgedClaims(issues.claimsUnjudged)}.`);
+  if (issues.plagiarismUnchecked > 0) {
+    unchecked.push(` The plagiarism check is incomplete (${issues.plagiarismUnchecked} phrase(s) not searched).`);
+  }
+  const head = count > 0
+    ? `${count} advisory issue(s) to review first.`
+    : unchecked.length > 0 ? 'The advisory checks did not all run.' : 'No advisory issues were found.';
+  return `Export ${source} as ${format}? ${head}${unchecked.join('')}`;
 }
 
 const EXPORT_PENDING = 'export-confirmation';
@@ -611,6 +644,7 @@ function exportShown(issues: GateIssues): Record<string, unknown> {
     needs_confirmation: true,
     issues: {
       unsupported: issues.unsupported.map((r) => r.citekey),
+      claims_not_judged: issues.claimsUnjudged,
       orphan_claims: issues.orphanClaimCount,
       plagiarism_hits: issues.plagiarismHits.map((r) => r.phrase.replace(/\s+/g, ' ').slice(0, 80)),
       plagiarism_not_checked: issues.plagiarismUnchecked,
@@ -894,9 +928,10 @@ export const doneCommand = defineCommand({
       }
     }
 
-    // The export confirmation. Pass-2 UNSUPPORTED rows are read from the
-    // section VERIFICATION.md files: that is what feeds the confirmation.
-    const pass2Results = readSectionUnsupported(paperRoot);
+    // The export confirmation. Pass-2 UNSUPPORTED rows, and the claims no
+    // model judged, are read from the sections' recorded verdicts: that is
+    // what feeds the confirmation.
+    const pass2Results = readSectionPass2Issues(paperRoot);
     const cancel = async (): Promise<{ ok: false }> => {
       process.stdout.write('pensmith done: export cancelled by user.\n');
       process.exitCode = EXIT_REFUSED;
