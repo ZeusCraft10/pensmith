@@ -150,6 +150,34 @@ export async function askSource<A>(
 }
 
 /**
+ * A search that got no answer: the request failed, the registry answered with
+ * an error status (a 429 or 5xx after retries, a 403), or its answer could not
+ * be read. It says nothing about what the registry holds, so it is never
+ * reported as "found none".
+ */
+export class SearchUnavailableError extends Error {
+  readonly registry: string;
+  readonly detail: string;
+  constructor(registry: string, detail: string) {
+    super(`${registry} could not be searched (${detail})`);
+    this.name = 'SearchUnavailableError';
+    this.registry = registry;
+    this.detail = detail;
+  }
+}
+
+/**
+ * Search `registry` at `url`: `read` gives the works of its 200 answer (none
+ * is an answer too), or null when that answer cannot be read. Anything else
+ * throws SearchUnavailableError.
+ */
+export function askSearch<T>(registry: string, url: string, opts: FetchOptions, read: (res: HttpResponse) => T | null): Promise<T> {
+  return askSource(url, opts, (res) => (res.status === 200 ? read(res) : null), (detail) => {
+    throw new SearchUnavailableError(registry, detail);
+  });
+}
+
+/**
  * Ask `registry` at `url`, and let `read` recognise its "found" and "no such
  * work" answers. Everything else is unavailable (askSource).
  */

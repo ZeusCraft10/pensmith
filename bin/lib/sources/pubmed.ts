@@ -24,7 +24,7 @@ import { generateCitekey } from '../citekey.js';
 import { displayName, parsePubmedName, presentNames } from '../author-normalize.js';
 import { normalizePmcid } from '../doi.js';
 import type { CslName, SourceCandidate } from '../schemas/source-candidate.js';
-import { askRegistry, definedFields, firstString, unavailable, type Lookup, type WorkName, type WorkRecord } from './work-record.js';
+import { askRegistry, askSearch, definedFields, firstString, unavailable, type Lookup, type WorkName, type WorkRecord } from './work-record.js';
 
 const BASE = 'https://eutils.ncbi.nlm.nih.gov/entrez/eutils';
 
@@ -155,23 +155,16 @@ export async function search(
   const limit = opts.limit ?? 20;
   // Two-step request via the chokepoint.
   const esearchUrl = `${BASE}/esearch.fcgi?db=pubmed&term=${encodeURIComponent(query)}&retmode=json&retmax=${limit}`;
-  try {
-    const res1 = await httpFetch(esearchUrl, { source: 'pubmed' });
-    if (res1.status !== 200) return [];
-    const body1 = typeof res1.body === 'string' ? (JSON.parse(res1.body) as unknown) : res1.body;
-    const idlist = ((body1 as EsearchResponse)?.esearchresult?.idlist) ?? [];
-    if (idlist.length === 0) return [];
-
-    const idCsv = idlist.join(',');
-    const esummaryUrl = `${BASE}/esummary.fcgi?db=pubmed&id=${encodeURIComponent(idCsv)}&retmode=json`;
-    const res2 = await httpFetch(esummaryUrl, { source: 'pubmed' });
-    if (res2.status !== 200) return [];
-    const body2 = typeof res2.body === 'string' ? (JSON.parse(res2.body) as unknown) : res2.body;
-    const records = recordsFromEsummary(body2 as EsummaryResponse, idlist);
-    return records.map(toCandidate).filter((c): c is SourceCandidate => c !== null);
-  } catch {
-    return [];
-  }
+  const idlist = await askSearch('PubMed', esearchUrl, { source: 'pubmed' }, (res) => {
+    const ids = (JSON.parse(res.body) as EsearchResponse | null)?.esearchresult?.idlist;
+    return Array.isArray(ids) ? ids : null;
+  });
+  if (idlist.length === 0) return [];
+  const esummaryUrl = `${BASE}/esummary.fcgi?db=pubmed&id=${encodeURIComponent(idlist.join(','))}&retmode=json`;
+  return askSearch('PubMed', esummaryUrl, { source: 'pubmed' }, (res) => {
+    const body = JSON.parse(res.body) as EsummaryResponse | null;
+    return body?.result ? recordsFromEsummary(body, idlist).map(toCandidate).filter((c): c is SourceCandidate => c !== null) : null;
+  });
 }
 
 /**

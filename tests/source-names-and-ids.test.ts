@@ -103,8 +103,8 @@ test('Crossref: family and given come from the record\'s own fields', async () =
   assert.equal(hits[0]!.isbn, '9783031842993');
 });
 
-test('Semantic Scholar: a keyless search it rate-limits (its real 429) gives no candidates', async () => {
-  assert.deepEqual(await semanticscholar.search('attention mechanisms'), []);
+test('Semantic Scholar: a keyless search it rate-limits (its real 429) is no answer, not "found none"', async () => {
+  await assert.rejects(semanticscholar.search('attention mechanisms'), /Semantic Scholar could not be searched \(HTTP 429\)/);
 });
 
 test('Semantic Scholar: a search answer gives split names and the arXiv ID and DOI of each work', async () => {

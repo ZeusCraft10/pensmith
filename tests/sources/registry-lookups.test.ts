@@ -222,7 +222,8 @@ test('arXiv: search and fetchById do not read the error entry as a paper', async
   assert.equal(await arxivFetchById('2501.9999y'), null);
   _resetBucketsForTest();
   agent().get('https://export.arxiv.org')
-    .intercept({ path: (p) => p.startsWith('/api/query?search_query='), method: 'GET' })
+    // MockAgent sorts the query parameters, so search_query is not first.
+    .intercept({ path: (p) => p.startsWith('/api/query?') && p.includes('search_query=tidal'), method: 'GET' })
     .reply(200, arxivErrorFeed('bad'), { headers: ATOM_HEADERS });
   assert.deepEqual(await arxivSearch('tidal heating'), []);
 });

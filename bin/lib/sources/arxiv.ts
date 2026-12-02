@@ -28,7 +28,7 @@ import { displayName, parseDisplayName, presentNames } from '../author-normalize
 import { arxivFromDoi, arxivFromLink, bareArxivId, normalizeDoi } from '../doi.js';
 import { identityKeys } from '../library-item.js';
 import type { SourceCandidate } from '../schemas/source-candidate.js';
-import { askRegistry, unavailable, yearOf, type Lookup, type WorkRecord } from './work-record.js';
+import { askRegistry, askSearch, unavailable, yearOf, type Lookup, type WorkRecord } from './work-record.js';
 
 // https only: search terms and IDs must never travel in cleartext.
 const BASE = 'https://export.arxiv.org';
@@ -182,6 +182,11 @@ function parseFeed(xml: string): SourceCandidate[] {
     .filter((c): c is SourceCandidate => c !== null);
 }
 
+/** Whether `body` is an Atom feed arXiv answered with, of a size its entries can be read from. */
+function isFeed(body: string): boolean {
+  return body.length <= ARXIV_MAX_BODY_BYTES && /<feed\b/.test(body);
+}
+
 function parseEntries(xml: string): ArxivEntry[] {
   return extractAll(xml, 'entry')
     .map(parseEntry)
@@ -194,14 +199,7 @@ export async function search(
 ): Promise<SourceCandidate[]> {
   const limit = opts.limit ?? 20;
   const url = `${BASE}/api/query?search_query=${encodeURIComponent(query)}&max_results=${limit}`;
-  try {
-    const res = await httpFetch(url, { source: 'arxiv' });
-    if (res.status !== 200) return [];
-    const body = typeof res.body === 'string' ? res.body : String(res.body ?? '');
-    return parseFeed(body);
-  } catch {
-    return [];
-  }
+  return askSearch('arXiv', url, { source: 'arxiv' }, (res) => (isFeed(res.body) ? parseFeed(res.body) : null));
 }
 
 /**
@@ -232,7 +230,7 @@ export async function lookupArxiv(id: string): Promise<Lookup> {
   return askRegistry('arXiv', url, { source: 'arxiv' }, (res) => {
     const body = res.body;
     if (res.status !== 200 && !(res.status === 400 && ARXIV_ERROR.test(body))) return null;
-    if (body.length > ARXIV_MAX_BODY_BYTES || !/<feed\b/.test(body)) return unavailable('arXiv', 'unreadable response');
+    if (!isFeed(body)) return unavailable('arXiv', 'unreadable response');
     const entry = parseEntries(body)[0];
     if (!entry) return { kind: 'not_found', registry: 'arXiv', authoritative: true };
     // A preprint is dated by its first version and by later ones; a

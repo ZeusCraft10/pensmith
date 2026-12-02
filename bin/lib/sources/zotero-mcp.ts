@@ -160,6 +160,15 @@ function toCandidate(item: ZoteroItem): SourceCandidate | null {
 }
 
 /**
+ * Whether search() can ask Zotero at all: a client is wired and authorised.
+ * Research leaves Zotero out otherwise, so its empty answer is never counted
+ * as a registry that answered.
+ */
+export function searchable(): boolean {
+  return _client !== null && isZoteroAuthenticated();
+}
+
+/**
  * Pull + normalize Zotero items into SourceCandidate[].
  *
  * >>> CANONICAL GATE PREDICATE — SINGLE SOURCE OF TRUTH (H3 fix) <<<

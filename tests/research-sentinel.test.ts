@@ -70,7 +70,7 @@ test('router: a source added with `pensmith add` before research does not count 
 });
 
 test('router: a research run that finds nothing counts as research, and a later add keeps it so', async () => {
-  // No recorded registry answers this topic, so every source returns nothing.
+  // Crossref and OpenAlex answer this topic with no works (a synthetic recording).
   const root = await seed({ 'INTAKE.md': '# Intake\n\nTopic: a topic no recorded registry answers\nDiscipline: other\n' });
   const run = cli(root, ['research', '--yolo']);
   assert.equal(run.status, 0, run.out);

@@ -1,0 +1,55 @@
+[
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works?query=pensmith+registry+outage+probe&rows=10",
+    "status": 503,
+    "response": "Service Unavailable",
+    "responseHeaders": {
+      "content-type": "text/plain"
+    }
+  },
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works?search=pensmith+registry+outage+probe&per-page=10",
+    "status": 503,
+    "response": "Service Unavailable",
+    "responseHeaders": {
+      "content-type": "text/plain"
+    }
+  },
+  {
+    "scope": "https://export.arxiv.org",
+    "method": "GET",
+    "path": "/api/query?search_query=pensmith+registry+outage+probe&max_results=10",
+    "status": 503,
+    "response": "Service Unavailable",
+    "responseHeaders": {
+      "content-type": "text/plain"
+    }
+  },
+  {
+    "scope": "https://eutils.ncbi.nlm.nih.gov",
+    "method": "GET",
+    "path": "/entrez/eutils/esearch.fcgi?db=pubmed&term=pensmith+registry+outage+probe&retmode=json&retmax=10",
+    "status": 429,
+    "response": "{\"error\":\"API rate limit exceeded\"}",
+    "responseHeaders": {
+      "content-type": "application/json",
+      "retry-after": "1"
+    }
+  },
+  {
+    "scope": "https://api.semanticscholar.org",
+    "method": "GET",
+    "path": "/graph/v1/paper/search?query=pensmith+registry+outage+probe&limit=10&fields=title%2Cauthors%2Cyear%2CexternalIds%2Cabstract",
+    "status": 429,
+    "response": {
+      "message": "Too Many Requests. Please wait and try again or apply for a key for higher rate limits."
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  }
+]

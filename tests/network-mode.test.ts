@@ -178,12 +178,13 @@ test('cassette mode: a recorded DOI replays its own record', async () => {
   });
 });
 
-test('cassette mode: a novel search topic returns no records from any adapter', async () => {
+// A search with no recording is no answer: it never returns another
+// search's papers, and it is not "found none" either.
+test('cassette mode: a novel search topic gets no answer, never another search\'s records', async () => {
   await inMode({ PENSMITH_TEST_CASSETTES: '1' }, async (agent) => {
     const { sources } = await import('../bin/lib/sources/index.js');
     for (const name of ['crossref', 'openalex', 'arxiv', 'pubmed', 'semanticscholar'] as const) {
-      const results = await sources[name].search(NOVEL_TOPIC);
-      assert.deepEqual(results, [], `${name}.search(novel topic) must not return fixture papers`);
+      await assert.rejects(sources[name].search(NOVEL_TOPIC), /could not be searched \(PENSMITH_CASSETTE_MISS\)/, `${name}.search(novel topic)`);
     }
     assert.deepEqual(agent.requests, []);
   });

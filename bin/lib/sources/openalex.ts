@@ -15,7 +15,7 @@ import { generateCitekey } from '../citekey.js';
 import { displayName, parseDisplayName, presentNames } from '../author-normalize.js';
 import { arxivFromDoi, arxivFromLink, bareArxivId, normalizePmcid, normalizePmid } from '../doi.js';
 import type { SourceCandidate } from '../schemas/source-candidate.js';
-import { askOaPdfs, askSource, contactParam, definedFields, firstString, isGone, RETRACTION_STATUS_TTL_MS, type OaPdfAnswer } from './work-record.js';
+import { askOaPdfs, askSearch, askSource, contactParam, definedFields, firstString, isGone, RETRACTION_STATUS_TTL_MS, type OaPdfAnswer } from './work-record.js';
 
 const BASE = 'https://api.openalex.org';
 
@@ -127,15 +127,10 @@ export async function search(
 ): Promise<SourceCandidate[]> {
   const limit = opts.limit ?? 20;
   const url = `${BASE}/works?search=${encodeURIComponent(query)}&per-page=${limit}${contactParam('mailto', '&')}`;
-  try {
-    const res = await httpFetch(url, { source: 'openalex' });
-    if (res.status !== 200) return [];
-    const body = typeof res.body === 'string' ? (JSON.parse(res.body) as unknown) : res.body;
-    const results = ((body as { results?: OpenAlexWork[] })?.results) ?? [];
-    return results.map(toCandidate).filter((c): c is SourceCandidate => c !== null);
-  } catch {
-    return [];
-  }
+  return askSearch('OpenAlex', url, { source: 'openalex' }, (res) => {
+    const results = (JSON.parse(res.body) as { results?: OpenAlexWork[] } | null)?.results;
+    return Array.isArray(results) ? results.map(toCandidate).filter((c): c is SourceCandidate => c !== null) : null;
+  });
 }
 
 export async function fetchById(id: string): Promise<SourceCandidate | null> {

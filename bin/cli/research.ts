@@ -12,7 +12,9 @@
 //   6. Scope approval gate (default-on): the author picks one; --yolo takes
 //      the first.
 //   7. runResearchOrchestrator: search the registries, merge duplicates, and
-//      screen the candidates with the source evaluator.
+//      screen the candidates with the source evaluator. When no registry
+//      answers, research refuses (exit 2): nothing is kept and it is not
+//      recorded as done, since no answer is not "found none".
 //   8. Candidate approval gate (default-on): the author prunes what the
 //      evaluator kept; --yolo keeps those; with no candidates there is
 //      nothing to ask. When the evaluator gave no usable answer, the gate
@@ -45,7 +47,7 @@ import { closeGate, gateStillApplies, openGate, readGate, stopForAnswer, type Ga
 import { fileSha256 } from '../lib/verify/verification-record.js';
 import { escapeTemplateTokens } from '../lib/intake-parse.js';
 import { readIntake } from '../lib/intake-record.js';
-import { runResearchOrchestrator, SourceEvaluationError } from '../lib/research-orchestrator.js';
+import { RegistriesUnreachableError, runResearchOrchestrator, SourceEvaluationError } from '../lib/research-orchestrator.js';
 import { isOfflineMode, OFFLINE_SKIP_NOTE } from '../lib/network-mode.js';
 
 // ---------------------------------------------------------------------------
@@ -342,6 +344,16 @@ export const researchCommand = defineCommand({
           },
         );
       } catch (e) {
+        if (e instanceof RegistriesUnreachableError) {
+          // No answer is not "found none": nothing is kept, and research is
+          // left to run again, so the paper never goes on with an empty library.
+          process.stderr.write(
+            `pensmith research: ${e.message}. Nothing was found or added, LIBRARY.json is unchanged and research is not marked done. ` +
+            `Check the network connection (and any proxy), then run \`pensmith research\` again.\n`,
+          );
+          process.exitCode = EXIT_REFUSED;
+          return { ok: false, mode: 'registries-unreachable' };
+        }
         if (!(e instanceof SourceEvaluationError)) throw e;
         candidates = e.candidates;
         evaluated = false;
@@ -388,7 +400,7 @@ export const researchCommand = defineCommand({
     if (finalCandidates.length === 0) {
       process.stderr.write(
         `pensmith research: WARN — 0 candidates remain after discovery ` +
-        `(${candidates.length > 0 ? 'none chosen at the approval gate' : 'the searches found none'}); ` +
+        `(${candidates.length > 0 ? 'none chosen at the approval gate' : 'the searches that were answered found none'}); ` +
         `nothing added to LIBRARY.json.\n`,
       );
     }

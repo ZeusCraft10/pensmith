@@ -10,7 +10,10 @@
 //   - 'search' in adapter guard: an adapter with no search() is skipped.
 //   - unpaywall excluded by name: its search() always returns [] by design.
 //   - per-query cap 10 (Pitfall 6 budget; T-12-03).
-//   - Per-adapter search() failure → swallowed WARN (ARCH-03).
+//   - A search that gets no answer (a transport error, an error status, an
+//     unreadable answer) is not "found none": each registry that did not
+//     answer is named in a WARN, and when none answered at all
+//     RegistriesUnreachableError stops research before anything is kept.
 //   - Merge by identifier (DOI, arXiv ID, PMID, PMC ID, ISBN) through
 //     groupCandidates in bin/lib/library.ts, the same rule the library stores
 //     by. A title alone never merges two records: it cannot tell "Attention
@@ -48,6 +51,7 @@ import { completeChecked } from './structured-call.js';
 import { CostCapExceededError } from './budget.js';
 import { plainAbstract } from './source-context.js';
 import { fencedJson, promptText } from './untrusted-fence.js';
+import { SearchUnavailableError } from './sources/work-record.js';
 
 // ---------------------------------------------------------------------------
 // Injectable adapter registry seam (mirrors zotero-mcp.ts setZoteroClientForTest).
@@ -61,6 +65,8 @@ import { fencedJson, promptText } from './untrusted-fence.js';
  */
 export interface SearchableAdapter {
   search(query: string, opts?: { limit?: number }): Promise<SourceCandidate[]>;
+  /** False when the adapter cannot be asked now (Zotero with no client wired); absent means it can. */
+  searchable?(): boolean;
 }
 
 /** Registry type accepted by runResearchOrchestrator for DI. */
@@ -110,6 +116,26 @@ export class SourceEvaluationError extends Error {
     this.candidates = candidates;
     this.keptNone = why === null;
   }
+}
+
+/**
+ * No registry answered any search: each failed, answered with an error status
+ * or could not be read. That says nothing about what they hold, so research
+ * keeps nothing and is not done. `failures` names each registry and why.
+ */
+export class RegistriesUnreachableError extends Error {
+  readonly failures: ReadonlyArray<{ registry: string; detail: string }>;
+  constructor(failures: ReadonlyArray<{ registry: string; detail: string }>) {
+    super(`none of the registries could be searched (${failures.map((f) => `${f.registry}: ${f.detail}`).join('; ')})`);
+    this.name = 'RegistriesUnreachableError';
+    this.failures = failures;
+  }
+}
+
+/** The registry a search failure names, and why it gave no answer. */
+function searchFailure(adapterName: string, err: unknown): { registry: string; detail: string } {
+  if (err instanceof SearchUnavailableError) return { registry: err.registry, detail: err.detail };
+  return { registry: adapterName, detail: err instanceof Error ? err.message : String(err) };
 }
 
 // ---------------------------------------------------------------------------
@@ -235,7 +261,8 @@ export interface ResearchOrchestratorOptions {
  *   1. Selects the searchable adapter set (adapters with a search(),
  *      excludes unpaywall by name — its search() always returns []).
  *   2. For each query in the chosen scope, calls adapter.search(query, {limit:10}).
- *   3. Swallows per-adapter errors (non-fatal WARN; ARCH-03).
+ *   3. Notes each search that gets no answer: a WARN names the registry, and
+ *      when no registry answered any search, RegistriesUnreachableError.
  *   4. Validates each result through SourceCandidateSchema.safeParse (T-11-10).
  *   5. Merges the records of one work by identifier (groupCandidates), keeping
  *      the discipline's preferred source's metadata; drops candidates with none.
@@ -327,25 +354,31 @@ export async function runResearchOrchestrator(
   // Build the searchable adapter set.
   // Guard 1: 'search' in adapter (T-12-04).
   // Guard 2: name !== 'unpaywall' — its search() always returns [] by design.
-  const searchableEntries = Object.entries(adapterRegistry).filter(
+  // Guard 3: an adapter that cannot be asked now (Zotero with no client).
+  const searchableEntries = (Object.entries(adapterRegistry).filter(
     ([name, adapter]) =>
       name !== 'unpaywall' && 'search' in adapter,
-  ) as Array<[string, SearchableAdapter]>;
+  ) as Array<[string, SearchableAdapter]>).filter(([, adapter]) => adapter.searchable?.() !== false);
 
   // Fan-out: for each query, call each adapter in parallel, collect results.
+  // A search with no answer is noted, never read as "found none".
   const allRaw: SourceCandidate[] = [];
+  const answered = new Set<string>();
+  const failed = new Map<string, { registry: string; details: string[]; searches: number }>();
 
   for (const query of queries) {
     const perQueryResults = await Promise.allSettled(
       searchableEntries.map(async ([adapterName, adapter]) => {
         try {
           const results = await adapter.search(query, { limit: 10 });
+          answered.add(adapterName);
           return { adapterName, results };
         } catch (err) {
-          process.stderr.write(
-            `pensmith research: WARN — adapter "${adapterName}" search("${query}") failed ` +
-            `(${String(err)}); skipping this adapter result.\n`,
-          );
+          const f = searchFailure(adapterName, err);
+          const seen = failed.get(adapterName) ?? { registry: f.registry, details: [], searches: 0 };
+          seen.searches += 1;
+          if (!seen.details.includes(f.detail)) seen.details.push(f.detail);
+          failed.set(adapterName, seen);
           return { adapterName, results: [] };
         }
       }),
@@ -376,6 +409,16 @@ export async function runResearchOrchestrator(
         }
       }
     }
+  }
+
+  if (answered.size === 0 && failed.size > 0) {
+    throw new RegistriesUnreachableError([...failed.values()].map((f) => ({ registry: f.registry, detail: f.details.join(', ') })));
+  }
+  for (const f of failed.values()) {
+    process.stderr.write(
+      `pensmith research: WARN — ${f.registry} could not be searched (${f.details.join(', ')}) for ` +
+      `${f.searches} of ${queries.length} quer${queries.length === 1 ? 'y' : 'ies'}; its works are missing from these results.\n`,
+    );
   }
 
   if (allRaw.length === 0) {

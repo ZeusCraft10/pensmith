@@ -17,13 +17,12 @@
 // Offline mode and test cassettes are handled inside http.ts, so this file only
 // knows the live API.
 
-import { fetch as httpFetch } from '../http.js';
 import { generateCitekey } from '../citekey.js';
 import { displayName, nameFromParts, presentNames } from '../author-normalize.js';
 import { arxivFromDoi, normalizeIsbn } from '../doi.js';
 import { isPartOfBook } from '../library-item.js';
 import type { SourceCandidate } from '../schemas/source-candidate.js';
-import { allStrings, askRegistry, contactParam, cslDateYear, definedFields, firstString, isGone, recordFromCsl, RETRACTION_STATUS_TTL_MS, type Lookup } from './work-record.js';
+import { allStrings, askRegistry, askSearch, contactParam, cslDateYear, definedFields, firstString, isGone, recordFromCsl, RETRACTION_STATUS_TTL_MS, type Lookup } from './work-record.js';
 
 const BASE = 'https://api.crossref.org';
 
@@ -153,17 +152,10 @@ export async function search(
 ): Promise<SourceCandidate[]> {
   const limit = opts.limit ?? 20;
   const url = `${BASE}/works?query=${encodeURIComponent(query)}&rows=${limit}${contactParam('mailto', '&')}`;
-  try {
-    const res = await httpFetch(url, {
-      source: 'crossref',
-    });
-    if (res.status !== 200) return [];
-    const body = typeof res.body === 'string' ? (JSON.parse(res.body) as unknown) : res.body;
-    const items = ((body as { message?: { items?: CrossrefItem[] } })?.message?.items) ?? [];
-    return items.map(candidateFromCrossref).filter((c): c is SourceCandidate => c !== null);
-  } catch {
-    return [];
-  }
+  return askSearch('Crossref', url, { source: 'crossref' }, (res) => {
+    const items = (JSON.parse(res.body) as { message?: { items?: CrossrefItem[] } } | null)?.message?.items;
+    return Array.isArray(items) ? items.map(candidateFromCrossref).filter((c): c is SourceCandidate => c !== null) : null;
+  });
 }
 
 /**

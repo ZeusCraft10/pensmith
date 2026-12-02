@@ -21,7 +21,7 @@ import { displayName, parseDisplayName, presentNames } from '../author-normalize
 import { arxivFromDoi, bareArxivId, normalizePmcid, normalizePmid } from '../doi.js';
 import { getS2ApiKey } from '../runtime.js';
 import type { SourceCandidate } from '../schemas/source-candidate.js';
-import { definedFields } from './work-record.js';
+import { askSearch, definedFields } from './work-record.js';
 
 const BASE = 'https://api.semanticscholar.org';
 const FIELDS = 'title,authors,year,externalIds,abstract';
@@ -124,18 +124,12 @@ export async function search(
   const limit = opts.limit ?? 20;
   const url = `${BASE}/graph/v1/paper/search?query=${encodeURIComponent(query)}&limit=${limit}&fields=${encodeURIComponent(FIELDS)}`;
   const headers = buildHeaders();
-  try {
-    const res = await httpFetch(url, {
-      source: 'semanticscholar',
-      ...(headers ? { headers } : {}),
-    });
-    if (res.status !== 200) return [];
-    const body = typeof res.body === 'string' ? (JSON.parse(res.body) as unknown) : res.body;
-    const data = ((body as { data?: S2Paper[] })?.data) ?? [];
-    return data.map(toCandidate).filter((c): c is SourceCandidate => c !== null);
-  } catch {
-    return [];
-  }
+  return askSearch('Semantic Scholar', url, { source: 'semanticscholar', ...(headers ? { headers } : {}) }, (res) => {
+    const body = JSON.parse(res.body) as { data?: S2Paper[]; total?: number } | null;
+    // A search that finds nothing answers {"total": 0} with no data list.
+    if (!Array.isArray(body?.data)) return body?.total === 0 ? [] : null;
+    return body.data.map(toCandidate).filter((c): c is SourceCandidate => c !== null);
+  });
 }
 
 export async function fetchById(paperId: string): Promise<SourceCandidate | null> {

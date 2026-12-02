@@ -38,7 +38,7 @@ import { escapeRe, upperBound } from './citation-grammar.js';
 import { arxivFromDoi, arxivIdsIn, bareArxivId, doisIn, normalizeDoi, sameDoi } from './doi.js';
 import { normalizeForFuzzy } from './fuzzy.js';
 import { nfkcNormalize } from './normalize.js';
-import { firstString, wholeTitle } from './sources/work-record.js';
+import { firstString, SearchUnavailableError, wholeTitle } from './sources/work-record.js';
 import { sameWholeTitle } from './verify/work-match.js';
 import type { SourceCandidate } from './schemas/source-candidate.js';
 
@@ -1011,7 +1011,13 @@ export async function hydrateFromText(text: string): Promise<Hydration> {
   const refused = (why: string): Hydration => ({ kind: 'none', reason: `${why}${others}${ADD_BY_ID}` });
   const title = titleLine(block);
   if (!title) return refused('no title line could be read from the PDF');
-  const hits = await crossrefSearch(title, { limit: 5 });
+  let hits: SourceCandidate[];
+  try {
+    hits = await crossrefSearch(title, { limit: 5 });
+  } catch (err) {
+    if (!(err instanceof SearchUnavailableError)) throw err;
+    return refused(`${err.message} for the title "${title}", so nothing says which work the PDF is`);
+  }
   const openingNames = nameWords(openingText);
   const ranked: RankedHit[] = [];
   for (const hit of hits) {
