@@ -49,6 +49,9 @@ A JSON object with:
   shared topic is not support. When no source in the list supports it,
   remove the citation; pensmith deletes it, and any quotation only it
   supports, mechanically.
+- When the verifier reason is a quote NOT_FOUND, the quoted words are not in
+  the cited work: return `remove`. A swap is refused, since it would put the
+  same words on another work unchecked.
 - The replacement is never the flagged citekey itself, never a source
   marked `"retracted": true`, and never a key outside the list (a key named
   as having no record in the library cannot be judged, so do not choose

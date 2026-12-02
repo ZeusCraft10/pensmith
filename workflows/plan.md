@@ -71,10 +71,11 @@ repairs ONE verifier-flagged citation rather than authoring a fresh PLAN.md:
    the answer's JSON Schema. REJECT the answer if `action ∉ {swap, remove}` or
    `replacement_citekey ∉ assigned_sources` (T-04-14 — no new citekeys ever
    reach DRAFT.md).
-4. **Approval gate (default-on, PRD §19)** — render the before/after citation
-   diff, with the replacement's title and abstract so the author can judge
-   whether it supports the sentence, and ask via `AskUserQuestion`; degrade to
-   `@clack/prompts` in a TTY.
+4. **Approval gate (default-on, PRD §19)** — render the real before and after
+   of every passage the change touches (taken from DRAFT.md, never the
+   model's own excerpt), with the replacement's title and abstract so the
+   author can judge whether it supports the sentence, and ask via
+   `AskUserQuestion`; degrade to `@clack/prompts` in a TTY.
    `--yolo` skips the gate and auto-loops the SAME path up to 2 retries, then
    writes a `RETRY_EXHAUSTED` verdict to VERIFICATION.md (D-06). With no
    terminal and no `--yolo`, the checked change is kept in
@@ -84,9 +85,12 @@ repairs ONE verifier-flagged citation rather than authoring a fresh PLAN.md:
    applies exactly that change with no new model call; `reject` leaves
    DRAFT.md unchanged and exits 2. A change kept for a draft that changed
    since is never applied.
-5. **On accept** — `swap` substitutes the flagged `[@k]` (via the Plan 01
-   `replaceCitekeys` token locator); `remove` mechanically deletes the bracketed
-   citation clause (NO LLM prose rewrite). The patched DRAFT.md is written via
+5. **On accept** — `swap` substitutes the flagged `[@k]` in the one sentence
+   the model was shown, keeping prefix and locator; the key's other citations
+   make other claims and stay, for verify to flag again and revise to judge
+   one by one. A misquotation (quote `NOT_FOUND`) is never swapped, only
+   removed. `remove` mechanically deletes the bracketed citation clause (NO
+   LLM prose rewrite). The patched DRAFT.md is written via
    `bin/lib/atomic-write.ts` and `verified_against_draft_hash` is reset to
    `null` (D-05), so the next `pensmith verify <N>` re-runs from scratch.
 6. **`--research <query>`** (PLAN-03 / D-09) — append findings to the

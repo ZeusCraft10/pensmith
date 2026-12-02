@@ -149,7 +149,8 @@ test('a swap to an assigned key LIBRARY.json holds no record of is shown at the 
   });
   assert.equal(res.accepted, false);
   assert.equal(proposals[0]!.replacement_citekey, 'missing2017', 'the gate is handed the replacement key');
-  assert.deepEqual(shown[0], {}, 'no record to show');
+  assert.equal(shown[0]!.replacement, undefined, 'no record to show');
+  assert.ok(shown[0]!.changes?.some((c) => c.after.includes('[@missing2017]')), 'the gate is shown the real passage');
   // The note the gate prints, from what runRevise handed the gate.
   const note = gateNote(proposals[0]!, shown[0]!);
   assert.match(note, /\[@missing2017\] — no record in LIBRARY\.json/);
