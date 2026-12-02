@@ -48,9 +48,12 @@ export function isbnNamesContainer(type: unknown): boolean {
   return typeof type === 'string' && PART_TYPES.has(type);
 }
 
-/** `keys` without ISBN keys when the work is a part of a book, whose ISBN is the book's. */
-function ownKeys(keys: readonly string[], type: unknown): string[] {
-  return isbnNamesContainer(type) ? keys.filter((k) => !k.startsWith('isbn:')) : [...keys];
+/**
+ * `own`, then the `recorded` keys of other records of the work, each once.
+ * A part of a book is not known by a recorded ISBN, which is the book's.
+ */
+function withRecorded(own: readonly string[], recorded: readonly string[], type: unknown): string[] {
+  return [...new Set([...own, ...(isbnNamesContainer(type) ? recorded.filter((k) => !k.startsWith('isbn:')) : recorded)])];
 }
 
 /** The identity keys of a work with these identifiers, most reliable first. */
@@ -79,7 +82,7 @@ export function identityKeys(ids: IdFields): string[] {
 /** The identity keys of a research candidate: its own, then those of records merged into it. */
 export function candidateIdentities(c: SourceCandidate): string[] {
   const own = identityKeys({ doi: c.doi, arxiv: c.arxiv, pmid: c.pmid, pmcid: c.pmcid, isbn: c.isbn, type: c.csl_type });
-  return [...new Set([...own, ...ownKeys(c.also_known_as ?? [], c.csl_type)])];
+  return withRecorded(own, c.also_known_as ?? [], c.csl_type);
 }
 
 /**
@@ -89,17 +92,16 @@ export function candidateIdentities(c: SourceCandidate): string[] {
  */
 export function itemIdentities(item: LibraryItem): string[] {
   const own = identityKeys({ doi: item.DOI, arxiv: item.custom.arxiv, pmid: item.PMID, pmcid: item.PMCID, isbn: item.ISBN, type: item.type });
-  return [...new Set([...own, ...ownKeys(item.custom.identities, item.type)])];
+  return withRecorded(own, item.custom.identities, item.type);
 }
 
 /**
- * A candidate's authors as CSL names: the adapter's structured names, or its
- * display strings read back. An edited volume has none: its display strings
- * are its editors'.
+ * A candidate's authors as CSL names: the adapter's structured names, even
+ * none (an edited volume, whose display strings are its editors'), or else
+ * its display strings read back.
  */
 function candidateNames(c: SourceCandidate): CslName[] {
-  if (c.names && c.names.length > 0) return c.names;
-  if (c.editors && c.editors.length > 0) return [];
+  if (c.names) return c.names;
   const parse = c.source === 'pubmed' ? parsePubmedName : parseDisplayName;
   return presentNames(c.authors.map(parse));
 }

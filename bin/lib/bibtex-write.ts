@@ -54,6 +54,13 @@ export function freeCitekey(base: string, taken: Set<string>): string {
   return key;
 }
 
+/** Whether freeCitekey could have made `key` from `base`: `base` itself or with a collision suffix, ignoring case. */
+export function isCollisionKeyOf(key: string, base: string): boolean {
+  const k = key.toLowerCase();
+  const b = base.toLowerCase();
+  return k.startsWith(b) && /^[a-z]*$/.test(k.slice(b.length));
+}
+
 /**
  * Citekeys that are unique across `candidates`, in order: two candidates
  * sharing a base key (same first author and year) get base, base+'a', ... A

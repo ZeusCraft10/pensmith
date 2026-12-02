@@ -55,7 +55,7 @@ import { oneLine } from './verdict-rows.js';
 import { normalizeDoi, sameDoi } from '../doi.js';
 import type { WorkRecord } from '../sources/work-record.js';
 import { claimedWork, matchWork, withoutRetractionLabel, type ClaimedWork } from './work-match.js';
-import { containerIsbn, registryList, resolveId, workIdentifiers, type IdResolution, type WorkId } from './resolve.js';
+import { containerIsbn, failureList, LISTED_EDITION_ADVICE, registryList, resolveId, workIdentifiers, type IdResolution, type WorkId } from './resolve.js';
 
 export type { FreshnessResult } from './freshness.js';
 export { renderFreshnessTable } from './freshness.js';
@@ -126,15 +126,13 @@ function missDetail(id: WorkId, r: Exclude<IdResolution, { kind: 'found' }>): st
       : `${registryList(r.registries)} has no record of ${id.shown}`;
   }
   const said = r.registries.length > 0 ? `; ${registryList(r.registries)} had no record of it` : '';
-  if (r.kind === 'no_metadata') return `${id.shown} could not be checked (${r.registry}: ${r.detail})${said}`;
-  const failed = r.failures.map((f) => `${f.registry}: ${f.detail}`).join('; ');
-  return `${id.shown} could not be checked (${failed})${said}`;
+  if (r.kind === 'no_metadata') return `${id.shown} could not be checked (${r.registry}: the DOI is registered, but ${r.detail})${said}`;
+  return `${id.shown} could not be checked (${failureList(r.failures)})${said}`;
 }
 
 /** What to do about an identifier that is registered with an agency giving no metadata to compare. */
 const NO_METADATA_ADVICE =
-  'nothing can confirm the entry\'s title and authors, and verify again would say the same — ' +
-  'cite an edition or version of the work that Crossref or DataCite lists, or another source';
+  `nothing can confirm the entry's title and authors, and verify again would say the same — ${LISTED_EDITION_ADVICE}, or another source`;
 
 /** What one citation is checked under: its key, the work it binds to, and any acknowledgement. */
 interface CiteContext {

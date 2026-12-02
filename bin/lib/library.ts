@@ -29,7 +29,7 @@ import { loadAndMigrate, migrateValue, type Migration } from './migrations/loade
 import { migrateWithReport as v1ToV2WithReport, type LeftOut } from './migrations/library/v1_to_v2.js';
 import { paperDir } from './paths.js';
 import { generateCitekey } from './citekey.js';
-import { freeCitekey, itemBibtex, libraryBibtex, splitBibtex, type BibBlock } from './bibtex-write.js';
+import { freeCitekey, isCollisionKeyOf, itemBibtex, libraryBibtex, splitBibtex, type BibBlock } from './bibtex-write.js';
 import { libraryRis } from './ris-write.js';
 import { candidateIdentities, identityKeys, itemFromBibEntry, itemFromCandidate, itemIdentities } from './library-item.js';
 import { arxivFromLink, bareArxivId } from './doi.js';
@@ -453,13 +453,10 @@ function importedContent(item: LibraryItem): string {
  * shares the key is still a new one.
  */
 function sameImportedEntry(lib: Library, item: LibraryItem): number | undefined {
-  const own = item.id.toLowerCase();
-  const content = importedContent(item);
-  const at = lib.entries.findIndex((e) => {
-    const key = e.id.toLowerCase();
-    const keyed = key === own || (key.startsWith(own) && /^[a-z]+$/.test(key.slice(own.length)));
-    return keyed && importedContent(e) === content;
-  });
+  let content: string | undefined;
+  const at = lib.entries.findIndex(
+    (e) => isCollisionKeyOf(e.id, item.id) && importedContent(e) === (content ??= importedContent(item)),
+  );
   return at < 0 ? undefined : at;
 }
 

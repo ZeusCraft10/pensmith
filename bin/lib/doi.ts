@@ -78,26 +78,39 @@ const CLOSERS: Readonly<Record<string, string>> = { ')': '(', ']': '[', '}': '{'
 const BRACKETS: ReadonlySet<string> = new Set([...Object.keys(CLOSERS), ...Object.values(CLOSERS)]);
 
 /**
- * `s` without trailing sentence punctuation and closing brackets it did not
- * open. The brackets are counted once, so a long run of them is linear.
+ * `s` without trailing sentence punctuation, any character of `alsoTrim`, and
+ * closing brackets it did not open. The brackets are counted only once one
+ * ends `s`, and only once, so a long run of them is linear. The citation
+ * grammar trims an identifier typed in a draft with this too.
  */
-function trimTrailing(s: string): string {
-  const counts = new Map<string, number>();
-  for (const ch of s) if (BRACKETS.has(ch)) counts.set(ch, (counts.get(ch) ?? 0) + 1);
+export function trimIdentifierTail(s: string, alsoTrim = ''): string {
+  const drop = TRAILING_PUNCT + alsoTrim;
+  let counts: Map<string, number> | undefined;
   let end = s.length;
   while (end > 0) {
     const last = s[end - 1]!;
-    const opener = CLOSERS[last];
-    if (TRAILING_PUNCT.includes(last)) {
+    if (drop.includes(last)) {
       end--;
-    } else if (opener !== undefined && (counts.get(opener) ?? 0) < (counts.get(last) ?? 0)) {
-      counts.set(last, counts.get(last)! - 1);
-      end--;
-    } else {
-      break;
+      continue;
     }
+    const opener = CLOSERS[last];
+    if (opener === undefined) break;
+    counts ??= bracketCounts(s, end);
+    if ((counts.get(opener) ?? 0) >= (counts.get(last) ?? 0)) break;
+    counts.set(last, counts.get(last)! - 1);
+    end--;
   }
   return s.slice(0, end);
+}
+
+/** How many of each bracket `s` holds before `end`. */
+function bracketCounts(s: string, end: number): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (let i = 0; i < end; i++) {
+    const ch = s[i]!;
+    if (BRACKETS.has(ch)) counts.set(ch, (counts.get(ch) ?? 0) + 1);
+  }
+  return counts;
 }
 
 // The DOI chokepoint regex. This is the ONE file allowed to write
@@ -143,7 +156,7 @@ export function normalizeDoi(input: string): string | null {
   }
 
   // Step 2: strip trailing punctuation and unbalanced closing brackets.
-  s = trimTrailing(s);
+  s = trimIdentifierTail(s);
   if (!s) return null;
 
   // Step 3: split on first '/' to isolate registrant code from suffix.
@@ -225,8 +238,9 @@ const ARXIV_ARCHIVES: ReadonlySet<string> = new Set([
 
 // An old-style ID: the archive, perhaps a subject class as references write
 // it (math.DG, cs.CL, cond-mat.mes-hall, physics.acc-ph), YYMMNNN and perhaps
-// a version. A class is two capitals or lowercase words joined by hyphens.
-const ARXIV_OLD = /^([a-z]+(?:-[a-z]+)?)(?:\.(?:[A-Z]{2}|[a-z]+(?:-[a-z]+)*))?\/(\d{7}(?:v\d+)?)$/;
+// a version. The archive is read in any case ("HEP-TH" is hep-th); a class is
+// two capitals or lowercase words joined by hyphens.
+const ARXIV_OLD = /^([A-Za-z]+(?:-[A-Za-z]+)?)(?:\.(?:[A-Z]{2}|[a-z]+(?:-[a-z]+)*))?\/(\d{7}(?:v\d+)?)$/;
 
 /**
  * Normalize an arXiv identifier.
@@ -254,15 +268,10 @@ export function normalizeArxiv(input: string): string | null {
   }
 
   // Old format: optional 'arxiv:' prefix, then archive[.class]/YYMMNNN[vN].
-  // An archive name is read in any case ("HEP-TH" is hep-th).
-  const stripped = s.replace(/^arxiv:/i, '');
-  const slash = stripped.indexOf('/');
-  const dot = stripped.indexOf('.');
-  const archiveEnd = dot >= 0 && dot < slash ? dot : slash;
-  if (archiveEnd < 0) return null;
-  const m = ARXIV_OLD.exec(`${stripped.slice(0, archiveEnd).toLowerCase()}${stripped.slice(archiveEnd)}`);
-  if (!m || !ARXIV_ARCHIVES.has(m[1]!)) return null;
-  return `${m[1]}/${m[2]}`;
+  const m = ARXIV_OLD.exec(s.replace(/^arxiv:/i, ''));
+  const archive = m?.[1]?.toLowerCase();
+  if (!m || !archive || !ARXIV_ARCHIVES.has(archive)) return null;
+  return `${archive}/${m[2]}`;
 }
 
 /**

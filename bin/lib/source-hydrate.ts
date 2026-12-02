@@ -33,7 +33,7 @@
 import { search as crossrefSearch } from './sources/crossref.js';
 import { fetchById as arxivFetchById } from './sources/arxiv.js';
 import { candidateFromRecord } from './sources/record-candidate.js';
-import { registryList, resolveId } from './verify/resolve.js';
+import { failureList, LISTED_EDITION_ADVICE, registryList, resolveId } from './verify/resolve.js';
 import { escapeRe, upperBound } from './citation-grammar.js';
 import { arxivFromDoi, arxivIdsIn, bareArxivId, doisIn, normalizeDoi, sameDoi } from './doi.js';
 import { normalizeForFuzzy } from './fuzzy.js';
@@ -79,15 +79,13 @@ export async function hydrateDoi(doi: string): Promise<Hydration> {
   if (r.kind === 'no_metadata') {
     return {
       kind: 'none',
-      reason: `DOI ${norm} is registered, but ${r.detail.replace(/^the DOI is registered, but /, '')}, so it cannot be added ` +
-        'or verified by it; cite an edition or version of the work that Crossref or DataCite lists',
+      reason: `DOI ${norm} is registered, but ${r.detail}, so it cannot be added or verified by it; ${LISTED_EDITION_ADVICE}`,
     };
   }
   if (r.kind === 'unavailable') {
-    const failed = r.failures.map((f) => `${f.registry}: ${f.detail}`).join('; ');
     return {
       kind: 'none',
-      reason: `DOI ${norm} could not be looked up (${failed}), so nothing says whether it exists; try again when the registries answer`,
+      reason: `DOI ${norm} could not be looked up (${failureList(r.failures)}), so nothing says whether it exists; try again when the registries answer`,
     };
   }
   const hit = candidateFromRecord(r.record);

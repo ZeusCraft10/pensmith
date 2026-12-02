@@ -56,8 +56,9 @@ export type IdResolution =
     }
   | {
       kind: 'no_metadata';
-      /** The registry that says the identifier is registered, and why it gives nothing to compare. */
+      /** The registry that says the identifier is registered. */
       registry: RegistryName;
+      /** Why it gives nothing to compare, as what follows "the DOI is registered, but". */
       detail: string;
       /** Registries that did answer, with "no such work". */
       registries: RegistryName[];
@@ -86,7 +87,12 @@ function arxivQueryId(raw: string): string | null {
  */
 export function containerIsbn(csl: Record<string, unknown>, fields: Record<string, string> = {}): string | null {
   if (!isbnNamesContainer(csl['type'])) return null;
-  return isbnsIn(str(csl['ISBN']) || str(fields['isbn']))[0] ?? null;
+  return isbnsIn(isbnField(csl, fields))[0] ?? null;
+}
+
+/** An entry's ISBN field: citation-js's reading, else the raw BibTeX field. */
+function isbnField(csl: Record<string, unknown>, fields: Record<string, string>): string {
+  return str(csl['ISBN']) || str(fields['isbn']);
 }
 
 /**
@@ -126,7 +132,7 @@ export function workIdentifiers(csl: Record<string, unknown>, fields: Record<str
 
   // The first valid ISBN of those the field lists, else the first that has
   // an ISBN's shape (a check-digit typo is then reported as one).
-  const isbnRaw = isbnNamesContainer(csl['type']) ? [] : isbnsIn(str(csl['ISBN']) || str(fields['isbn']));
+  const isbnRaw = isbnNamesContainer(csl['type']) ? [] : isbnsIn(isbnField(csl, fields));
   const isbn = isbnRaw.find((s) => normalizeIsbn(s) !== null) ?? isbnRaw.find(looksLikeIsbn) ?? isbnRaw[0];
   if (isbn) ids.push({ kind: 'isbn', raw: isbn, value: normalizeIsbn(isbn), shown: `ISBN ${isbn}` });
 
@@ -179,3 +185,11 @@ export function registryList(names: readonly string[]): string {
   if (names.length <= 1) return names[0] ?? '';
   return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }
+
+/** The registries that gave no answer, each with why: "Crossref: HTTP 503; DataCite: timeout". */
+export function failureList(failures: ReadonlyArray<{ registry: RegistryName; detail: string }>): string {
+  return failures.map((f) => `${f.registry}: ${f.detail}`).join('; ');
+}
+
+/** What to cite instead of a DOI registered with an agency that gives no metadata to compare. */
+export const LISTED_EDITION_ADVICE = 'cite an edition or version of the work that Crossref or DataCite lists';

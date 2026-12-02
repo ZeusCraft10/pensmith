@@ -19,7 +19,11 @@
 import { fetch as httpFetch } from '../http.js';
 import { isGone, recordFromCsl, unavailable, unavailableDetail, type Lookup, type WorkRecord } from './work-record.js';
 
-/** The DOI is registered, but no metadata can be read for it: asking again changes nothing. */
+/**
+ * The DOI is registered, but no metadata can be read for it: asking again
+ * changes nothing. `detail` says why, as what follows "the DOI is registered,
+ * but".
+ */
 const noMetadata = (detail: string): Lookup => ({ kind: 'no_metadata', registry: 'doi.org', detail });
 
 const CSL_JSON = 'application/vnd.citationstyles.csl+json';
@@ -56,7 +60,7 @@ export async function lookupDoi(doi: string): Promise<Lookup> {
       // doi.org redirected there is only a gap in that agency's metadata.
       return hop === 0
         ? { kind: 'not_found', registry: 'doi.org', authoritative: true }
-        : noMetadata('the DOI is registered, but its registration agency has no metadata for it');
+        : noMetadata('its registration agency has no metadata for it');
     }
     if (res.status >= 300 && res.status < 400) {
       const next = res.headers['location'];
@@ -67,7 +71,7 @@ export async function lookupDoi(doi: string): Promise<Lookup> {
         return unavailable('doi.org', 'redirect without a usable location');
       }
       if (target.protocol !== 'https:' || !AGENCY_METADATA_HOSTS.has(target.hostname)) {
-        return noMetadata('the DOI is registered, but its agency offers no metadata pensmith can read');
+        return noMetadata('its agency offers no metadata pensmith can read');
       }
       url = target.href;
       continue;

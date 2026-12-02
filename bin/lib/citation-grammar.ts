@@ -19,6 +19,8 @@
 //
 // PURE module: no I/O.
 
+import { trimIdentifierTail } from './doi.js';
+
 /** One cited work inside a cluster. */
 export interface CiteItem {
   key: string;
@@ -1398,18 +1400,9 @@ function mathOutsideText(md: string, math: readonly Range[]): Range[] {
   return out;
 }
 
-/** Drop sentence punctuation, a closing `$` or `}` and unbalanced closing brackets from the end of an identifier. */
+/** Drop sentence punctuation, a closing `$`, `}` or `>` and unbalanced closing brackets from the end of an identifier. */
 function trimIdentifier(raw: string): string {
-  let s = raw;
-  for (;;) {
-    const last = s.at(-1);
-    if (last === undefined) return s;
-    const count = (ch: string): number => s.split(ch).length - 1;
-    if ('.,;:!?\'"’”>}$'.includes(last)) s = s.slice(0, -1);
-    else if (last === ')' && count('(') < count(')')) s = s.slice(0, -1);
-    else if (last === ']' && count('[') < count(']')) s = s.slice(0, -1);
-    else return s;
-  }
+  return trimIdentifierTail(raw, '!?’”>}$');
 }
 
 /**

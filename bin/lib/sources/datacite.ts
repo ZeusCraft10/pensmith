@@ -22,7 +22,7 @@ interface DataciteTitle {
   titleType?: string;
 }
 
-interface DataciteAttributes {
+export interface DataciteAttributes {
   doi?: string;
   titles?: DataciteTitle[];
   creators?: DataciteCreator[];
@@ -30,6 +30,8 @@ interface DataciteAttributes {
   container?: { title?: string };
   types?: { resourceTypeGeneral?: string; citeproc?: string };
   dates?: Array<{ date?: string; dateType?: string }>;
+  /** A string in older records, an object in schema 4.5. */
+  publisher?: string | { name?: string };
 }
 
 function creatorName(c: DataciteCreator): WorkName | null {

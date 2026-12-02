@@ -91,7 +91,7 @@ test('doi.org: a redirect to a landing page is not followed; the DOI is register
   // No interceptor for publisher.example.com: following the redirect would fail differently.
   const r = await doiOrgLookup('10.5555/landing');
   assert.equal(r.kind, 'no_metadata');
-  assert.match(r.kind === 'no_metadata' ? r.detail : '', /registered, but its agency offers no metadata/);
+  assert.match(r.kind === 'no_metadata' ? r.detail : '', /its agency offers no metadata/);
 });
 
 test('doi.org: an agency that has no metadata for a DOI doi.org sent the request to is no_metadata too', async () => {
