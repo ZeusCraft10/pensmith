@@ -483,11 +483,6 @@ function describeReplacement(r: SourceContextEntry): string {
   ].join('\n');
 }
 
-/** What a swap says of the flagged key's `n` citations it leaves as they are. */
-function othersLeft(n: number, key: string): string {
-  return `${n} other citation(s) of [@${key}] make other claims and are left as they are: verify flags them again, and revise proposes a repair for each.`;
-}
-
 /**
  * What the approval gate shows: every passage the change touches, before and
  * after (from the draft; a note built from a bare proposal shows its excerpt),
@@ -497,7 +492,9 @@ export function gateNote(proposal: ReviseSwapProposal, context: ReviseGateContex
   const passages = context.changes && context.changes.length > 0
     ? context.changes.map((c) => `- ${c.before}\n+ ${c.after}`).join('\n\n')
     : `- ${proposal.patch.before_excerpt}\n+ ${proposal.patch.after_excerpt}`;
-  const left = context.unchanged ? `\n\n${othersLeft(context.unchanged, proposal.flagged_citekey)}` : '';
+  const left = context.unchanged
+    ? `\n\n${context.unchanged} other citation(s) of [@${proposal.flagged_citekey}] are left as they are: verify flags them again, and each gets a proposal of its own.`
+    : '';
   const change = passages + left;
   if (context.replacement) return `${change}\n\n${describeReplacement(context.replacement)}`;
   if (proposal.replacement_citekey) {
@@ -869,7 +866,13 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
     return {
       ...patch,
       shown,
-      context: { ...(replacement ? { replacement } : {}), changes: patch.changes, unchanged: patch.unchanged },
+      // The approver sees each passage as before and after only, and a count
+      // of untouched citations only when there is one.
+      context: {
+        ...(replacement ? { replacement } : {}),
+        changes: patch.changes.map(({ before, after }) => ({ before, after })),
+        ...(patch.unchanged > 0 ? { unchanged: patch.unchanged } : {}),
+      },
     };
   };
 
@@ -882,7 +885,8 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
     const what = failing.misquoted ? 'the misquotation'
       : patch.removed.length === 1 ? 'the quotation it alone supported' : `${patch.removed.length} passages with quotations it alone supported`;
     const deleted = patch.removed.length === 0 ? '' : ` Deleted ${what}: "${excerpt(patch.removed[0]!)}".`;
-    const left = patch.unchanged === 0 ? '' : ` ${othersLeft(patch.unchanged, failing.citekey)}`;
+    const left = patch.unchanged === 0 ? ''
+      : ` ${patch.unchanged} other citation(s) of [@${failing.citekey}] make other claims and are unchanged: verify flags them again, and revise proposes a repair for each.`;
     return {
       ...base,
       accepted: true,

@@ -141,9 +141,10 @@ function sectionFoldersOnDisk(root: string): string[] {
 }
 
 /**
- * Each section's folder for an outline about to be written: the folder a
- * section had in the outline it replaces (`prior`, by slug), or the one
- * folder on disk for its slug. A section new to the paper takes `NN-slug` of
+ * Each section's folder for an outline about to be written: its own recorded
+ * `dir` when that is a folder of its slug, else the folder a section had in
+ * the outline it replaces (`prior`, by slug), or the one folder on disk for
+ * its slug. A section new to the paper takes `NN-slug` of
  * its number when it comes after every kept section and that folder sorts
  * after the one before it; otherwise, inserted among kept sections, it takes
  * the number of the section before it with the next free letter (`01b-slug`;
@@ -151,7 +152,7 @@ function sectionFoldersOnDisk(root: string): string[] {
  * folders are never renamed.
  */
 export function assignFolders(
-  sections: ReadonlyArray<{ n: number; slug: string }>,
+  sections: ReadonlyArray<{ n: number; slug: string; dir?: string | undefined }>,
   prior: ReadonlyMap<string, string>,
   onDisk: readonly string[],
 ): string[] {
@@ -161,6 +162,9 @@ export function assignFolders(
     if (slug !== undefined) onDiskBySlug.set(slug, [...(onDiskBySlug.get(slug) ?? []), d]);
   }
   const out = sections.map((s): string | undefined => {
+    // A re-saved stored outline keeps each section's own folder, even where a
+    // hand-edited OUTLINE.json repeats a slug and `prior` holds only the last.
+    if (s.dir !== undefined && parseSectionDirName(s.dir)?.slug === s.slug) return s.dir;
     const found = onDiskBySlug.get(s.slug) ?? [];
     return prior.get(s.slug) ?? (found.length === 1 ? found[0] : undefined);
   });

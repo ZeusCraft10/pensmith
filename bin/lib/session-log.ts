@@ -75,9 +75,10 @@ const HEAD_TAIL_BYTES = 4 * 1024;         // D-50 — head + tail slice when tru
 
 // ---------------------------------------------------------------------------
 // D-52 stderr mirror (module-scope): the CLI's --show-prompts calls
-// setMirrorPromptsToStderr(true), and complete() hands every prompt to
-// mirrorPrompt before it is sent. This is the one place a prompt is echoed:
-// to stderr only, and complete() writes none into SESSION.log.
+// setMirrorPromptsToStderr(true). With it on, complete() hands every prompt
+// to mirrorPrompt before it is sent (to stderr only: complete() writes none
+// into SESSION.log), and every kind:'prompt' log record is also echoed to
+// stderr as it is logged (mirrorIfPrompt).
 // ---------------------------------------------------------------------------
 
 let mirrorPromptsToStderr = false;
@@ -333,6 +334,26 @@ async function maybeRotate(filePath: string, maxBytes: number, maxBackups: numbe
 }
 
 // ---------------------------------------------------------------------------
+// Stderr mirror helper (D-52).
+//
+// Only kind === 'prompt' records mirror. Mirror is in addition to the
+// file write, not a replacement. Runs synchronously before the async
+// file write so the caller doesn't race the queue.
+// ---------------------------------------------------------------------------
+
+function mirrorIfPrompt(record: BaseRecord): void {
+  if (!mirrorPromptsToStderr) return;
+  if (record.kind !== 'prompt') return;
+  try {
+    process.stderr.write(
+      `[prompt ${record.at} ${record.run_id}] ${JSON.stringify(record, null, 2)}\n`,
+    );
+  } catch {
+    /* never throw from logger */
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Public API.
 // ---------------------------------------------------------------------------
 
@@ -353,6 +374,8 @@ export function openSessionLog(opts: OpenSessionLogOptions = {}): SessionLogger 
   function makeLogger(bindings: Record<string, unknown>): SessionLogger {
     function emit(kind: Kind, payload: Record<string, unknown>): void {
       const record = buildRecord(kind, payload, bindings, run_id);
+      // Mirror BEFORE async write so it's synchronous from caller's POV.
+      mirrorIfPrompt(record);
       // A dry run changes no file, the log included.
       if (isDryRun()) return;
       enqueue(async () => {

@@ -13,7 +13,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gateNote, runRevise, type ReviseGateContext, type ReviseSwapProposal } from '../bin/lib/revise.js';
@@ -197,4 +197,52 @@ test('the verifier reason the model is shown never names the tool (the export re
   assert.match(seen[0]!, /RETRACTED/);
   assert.match(seen[0]!, /retracted/, 'the reason itself is kept');
   assert.doesNotMatch(seen[0]!, /pensmith/i, seen[0]);
+});
+
+// The words the person reads about the citations a swap leaves alone, at the
+// gate and once it is applied, and the context an approver is handed.
+const GATE_LEFT = '2 other citation(s) of [@ghost2099] are left as they are: verify flags them again, and each gets a proposal of its own.';
+const APPLIED_LEFT = '2 other citation(s) of [@ghost2099] make other claims and are unchanged: verify flags them again, and revise proposes a repair for each.';
+
+test('a swap that leaves other citations of the key says so in its own words at the gate, in the kept change and once applied', async () => {
+  const draft = DRAFT.replaceAll('numpy-braced', 'ghost2099');
+  const rows = [renderPass1VerdictRow('ghost2099', 'FABRICATED', 0, 0, 'DOI did not resolve')];
+  const root = seed(draft, rows);
+  const { res, shown } = await revise(root, proposal('swap', 'ghost2099', 'higgs-mass'));
+  assert.equal(res.accepted, true, res.message);
+  assert.ok(gateNote(shown[0]!.p, shown[0]!.context).includes(`\n\n${GATE_LEFT}`), gateNote(shown[0]!.p, shown[0]!.context));
+  assert.ok(res.message.includes(` ${APPLIED_LEFT} Verification hash reset`), res.message);
+
+  // Without a terminal the kept change, and its record in .paper/gates/, read the same as the gate.
+  const kept = seed(draft, rows);
+  const pending = await runRevise({
+    paperRoot: kept, n: 1, slug: 'arrays', yolo: false,
+    proposeSwap: () => Promise.resolve(proposal('swap', 'ghost2099', 'higgs-mass')),
+  });
+  assert.ok(pending.pending, pending.message);
+  assert.ok(pending.pendingChange?.includes(GATE_LEFT), pending.pendingChange);
+  const gates = join(kept, '.paper', 'gates');
+  const record = readFileSync(join(gates, readdirSync(gates)[0]!), 'utf8');
+  assert.ok(record.includes(JSON.stringify(GATE_LEFT).slice(1, -1)), record);
+});
+
+test('the approver is handed each change as its before and after only, and a count of untouched citations only when there are some', async () => {
+  const draft = DRAFT.replaceAll('numpy-braced', 'ghost2099');
+  const swapRoot = seed(draft, [renderPass1VerdictRow('ghost2099', 'FABRICATED', 0, 0, 'DOI did not resolve')]);
+  const swap = await revise(swapRoot, proposal('swap', 'ghost2099', 'higgs-mass'));
+  assert.equal(swap.res.accepted, true, swap.res.message);
+  assert.deepEqual(swap.shown[0]!.context, {
+    changes: [{
+      before: `NumPy offers what its authors call "${QUOTE}" [@ghost2099, p. 4].`,
+      after: `NumPy offers what its authors call "${QUOTE}" [@higgs-mass, p. 4].`,
+    }],
+    unchanged: 2,
+  });
+
+  const removeRoot = seed('Broadcasting removes loops [@ghost2099, p. 9].\n', [renderPass1VerdictRow('ghost2099', 'FABRICATED', 0, 0, 'DOI did not resolve')]);
+  const remove = await revise(removeRoot, proposal('remove', 'ghost2099', null));
+  assert.equal(remove.res.accepted, true, remove.res.message);
+  assert.deepEqual(remove.shown[0]!.context, {
+    changes: [{ before: 'Broadcasting removes loops [@ghost2099, p. 9].', after: 'Broadcasting removes loops.' }],
+  });
 });

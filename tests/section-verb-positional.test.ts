@@ -10,7 +10,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -100,4 +100,35 @@ test('audit #10: `plan` (no N) runs plan for the next pending section', () => {
     existsSync(join(root, '.paper', 'sections', '01-intro', 'PLAN.md')),
     '`plan` with no N must plan the next pending section (01-intro)',
   );
+});
+
+/** A paper whose next step is `verify 1`: section 1 (intro) is drafted and not verified yet. */
+function verifyReady(): string {
+  const root = freshRoot();
+  writeState(root, [{ n: 1, slug: 'intro' }]);
+  writeResearchedLibrary(root);
+  writePaperFile(root, 'OUTLINE.md');
+  writeFileSync(join(root, '.paper', 'CITATIONS.bib'), '');
+  const dir = join(root, '.paper', 'sections', '01-intro');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'PLAN.md'), [
+    '---', 'section: 1', 'slug: intro', 'title: Intro', 'depends_on: []', 'assigned_sources: []', 'status: written', '---', '', '## Brief', '',
+  ].join('\n'));
+  writeFileSync(join(dir, 'DRAFT.md'), 'Arrays hold numbers in a grid.\n');
+  return root;
+}
+
+test('`verify --research foo`: verify has no --research, so foo is its <n> and it refuses (exit 2), running nothing', () => {
+  const root = verifyReady();
+  const next = runCli(['--dry-run', 'next'], root, { PENSMITH_NO_LLM: '1' });
+  assert.match(next.stdout + next.stderr, /pensmith verify 1/, 'the fixture is ready to verify');
+
+  const res = runCli(['verify', '--research', 'foo'], root, { PENSMITH_NO_LLM: '1' });
+  // Never the router's `verify 1` with the typed option and its value dropped.
+  assert.equal(res.status, 2, `stdout=${res.stdout}\nstderr=${res.stderr}`);
+  assert.match(res.stderr, /<n> must be a positive integer up to 99; got "foo"/);
+  const dir = join(root, '.paper', 'sections', '01-intro');
+  assert.ok(!existsSync(join(dir, 'VERIFICATION.json')), 'no verification ran');
+  assert.ok(!existsSync(join(dir, 'VERIFICATION.md')), 'no verification ran');
+  assert.match(readFileSync(join(dir, 'PLAN.md'), 'utf8'), /^status: written$/m, 'the plan status is untouched');
 });

@@ -17,12 +17,16 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readAssignment } from '../bin/lib/intake-record.js';
 import { runCli } from './lib/export-fixture.js';
+
+const INTAKE_MOD = new URL('../bin/cli/intake.ts', import.meta.url).href;
+const TSX_LOADER = import.meta.resolve('tsx');
 
 const A1 = { topic: 'visible islands', discipline: 'other', length_words: '1500', citation_style: 'apa', audience: 'undergrads', counterargument: 'none' };
 const A2 = { topic: '1848 revolutions', discipline: 'history', length_words: '2000', citation_style: 'mla', audience: 'seminar', counterargument: 'none' };
@@ -130,4 +134,71 @@ test('an image-only assignment.pdf is named as having no readable text, not as m
   const pending = JSON.parse(r.stdout.trim().split('\n').at(-1)!) as { summary: string };
   assert.match(pending.summary, /no readable text/);
   assert.equal(existsSync(join(dir, '.paper', 'INTAKE.json')), false);
+});
+
+// `--force` copies each intake file aside, then removes the originals: the
+// kept folder holds the earlier intake's own bytes, nothing is removed until
+// every copy is made, and a dry run creates nothing.
+
+/** The one run folder in .paper/intake-replaced/. */
+function keptRun(dir: string): string {
+  const kept = join(dir, '.paper', 'intake-replaced');
+  const runs = readdirSync(kept);
+  assert.equal(runs.length, 1);
+  return join(kept, runs[0]!);
+}
+
+test('new --force keeps the earlier assignment itself when PROJECT.md is a symlink, never a link that no longer resolves', () => {
+  const dir = finished();
+  const project = join(dir, '.paper', 'PROJECT.md');
+  writeFileSync(join(dir, 'kept-project.md'), readFileSync(project, 'utf8'));
+  rmSync(project);
+  symlinkSync('../kept-project.md', project);
+  const r = runCli(['new', '--force', '--answers', JSON.stringify({ assignment: 'HIST 210 other assignment on 1848.', ...A2 })], dir);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const keptProject = join(keptRun(dir), 'PROJECT.md');
+  assert.ok(lstatSync(keptProject).isFile(), 'the kept PROJECT.md is a copy of the earlier assignment, not the link');
+  assert.match(readFileSync(keptProject, 'utf8'), /MATH 340/);
+  assert.match(readFileSync(join(dir, 'kept-project.md'), 'utf8'), /MATH 340/, 'the link\'s target is left as it is');
+  assert.match(readAssignment(dir) ?? '', /HIST 210/);
+});
+
+test('new --force with a folder where an intake file belongs fails and removes nothing from .paper/', () => {
+  const dir = finished();
+  const intakeMd = join(dir, '.paper', 'INTAKE.md');
+  rmSync(intakeMd);
+  mkdirSync(intakeMd);
+  writeFileSync(join(intakeMd, 'note.txt'), 'a note\n');
+  const before = intakeJson(dir);
+  const r = runCli(['new', '--force', '--answers', JSON.stringify({ assignment: 'HIST 210 other assignment on 1848.', ...A2 })], dir);
+  assert.notEqual(r.status, 0, r.stdout + r.stderr);
+  assert.ok(lstatSync(intakeMd).isDirectory(), 'the folder stays where it is');
+  assert.deepEqual(intakeJson(dir), before, 'the answers stay in place');
+  assert.match(readAssignment(dir) ?? '', /MATH 340/, 'so does the assignment');
+});
+
+test('a dry run of new --force creates nothing: no intake-replaced folder, every intake file in place', () => {
+  // The CLI never runs a verb in a dry run, so the command is called directly,
+  // in a process of its own (PENSMITH_DRY_RUN and the folder are process-wide):
+  // atomic-write's refusal is the backstop, and it must come before any folder is made.
+  const dir = tmp();
+  mkdirSync(join(dir, '.paper'));
+  writeFileSync(join(dir, '.paper', 'INTAKE.json'), '{"version":1,"intake":{}}\n');
+  writeFileSync(join(dir, '.paper', 'PROJECT.md'), '# proj\n');
+  const script = [
+    `const { intakeCommand } = await import(${JSON.stringify(INTAKE_MOD)});`,
+    'let thrown = null;',
+    'try { await intakeCommand.run({ args: { force: true }, rawArgs: [], cmd: intakeCommand }); } catch (e) { thrown = e?.code ?? String(e); }',
+    'process.stdout.write(`\\nTHROWN=${thrown}\\n`);',
+  ].join('\n');
+  const home = tmp();
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(process.env)) if (v !== undefined) env[k] = v;
+  for (const k of ['HOME', 'USERPROFILE', 'XDG_DATA_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'LOCALAPPDATA']) env[k] = home;
+  env['PENSMITH_DRY_RUN'] = '1';
+  env['PENSMITH_NO_LLM'] = '1';
+  const r = spawnSync(process.execPath, ['--import', TSX_LOADER, '--input-type=module', '-e', script], { cwd: dir, env, encoding: 'utf8' });
+  assert.match(r.stdout, /THROWN=PENSMITH_DRY_RUN/, r.stdout + r.stderr);
+  assert.equal(existsSync(join(dir, '.paper', 'intake-replaced')), false, 'a dry run makes no folder');
+  assert.deepEqual(readdirSync(join(dir, '.paper')).sort(), ['INTAKE.json', 'PROJECT.md']);
 });

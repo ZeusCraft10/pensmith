@@ -35,11 +35,10 @@
 
 import { defineCommand } from 'citty';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { loadPrompt, interpolate } from '../lib/prompt-loader.js';
 import { ask, canAskInTerminal, PromptAbortedError, PromptTimeoutError, type AskOptions } from '../lib/prompts.js';
-import { atomicRename, atomicWriteFile, removePath } from '../lib/atomic-write.js';
+import { atomicWriteFile, removePath } from '../lib/atomic-write.js';
 import { redactPii, diffPii } from '../lib/pii.js';
 import { complete, MissingApiKeyError, resolveProviderId } from '../lib/anthropic.js';
 import { getProviderApiKey } from '../lib/runtime.js';
@@ -253,15 +252,18 @@ function intakeFiles(cwd: string): string[] {
 
 /**
  * Start over: move the paper's intake files into .paper/intake-replaced/<time>/
- * (each renamed, so it is always in one place or the other). Returns the
- * folder, or null when there was nothing to move.
+ * (copied, then removed, so nothing is lost if a step fails). Each is copied
+ * as the bytes it holds, through atomicWriteFile: a symlinked file keeps its
+ * content, a folder in its place refuses before anything is removed, a copy
+ * works across devices, and a dry run creates nothing. Returns the folder, or
+ * null when there was nothing to move.
  */
 async function moveIntakeAside(cwd: string): Promise<string | null> {
   const present = intakeFiles(cwd).filter((f) => existsSync(f));
   if (present.length === 0) return null;
   const dir = intakeReplacedDir(cwd);
-  await mkdir(dir, { recursive: true });
-  for (const f of present) await atomicRename(f, path.join(dir, path.basename(f)));
+  for (const f of present) await atomicWriteFile(path.join(dir, path.basename(f)), readFileSync(f));
+  for (const f of present) await removePath(f);
   return dir;
 }
 

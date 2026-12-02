@@ -26,6 +26,7 @@ import { recordedSectionDecision, resolveNextAction } from '../bin/lib/router.js
 import { sectionDraft, sectionPlan } from '../bin/lib/paths.js';
 import { assignFolders } from '../bin/lib/outline-store.js';
 import { writeVerificationFixture } from './lib/verification-fixture.js';
+import { runCli } from './lib/export-fixture.js';
 
 type Section = { slug: string; title: string; purpose: string; depends_on: string[]; word_target: number; assigned_sources: string[]; counterargument: boolean };
 const sec = (slug: string, title: string, depends_on: string[] = []): Section =>
@@ -189,4 +190,33 @@ test('the approval of a new outline names a section with work in it that the out
   assert.match(pending.summary, /background/, pending.summary);
   assert.match(pending.summary, /verified/);
   assert.ok(existsSync(join(root, '.paper', 'sections', '01-background', 'DRAFT.md')));
+});
+
+// A plain `pensmith outline` re-saves the stored OUTLINE.json. Each section
+// keeps the folder it records, even where a hand-edited OUTLINE.json repeats
+// a slug and the by-slug lookup holds only the last folder.
+test('a re-saved outline keeps each section\'s own recorded folder, even where OUTLINE.json repeats a slug', () => {
+  assert.deepEqual(
+    assignFolders([{ n: 1, slug: 'a', dir: '01-a' }, { n: 2, slug: 'a', dir: '02-a' }], new Map([['a', '02-a']]), ['01-a', '02-a']),
+    ['01-a', '02-a'],
+  );
+  // A recorded folder of another slug is not the section's: it is looked up as usual.
+  assert.deepEqual(assignFolders([{ n: 1, slug: 'a', dir: '01-b' }], new Map([['a', '03-a']]), []), ['03-a']);
+});
+
+test('`pensmith outline` on an OUTLINE.json that repeats a slug records each section\'s own folder and orphans none', () => {
+  const root = mkdtempSync(join(tmpdir(), 'pensmith-outline-dup-slug-'));
+  const pdir = join(root, '.paper');
+  mkdirSync(join(pdir, 'sections', '01-a'), { recursive: true });
+  mkdirSync(join(pdir, 'sections', '02-a'), { recursive: true });
+  const section = (n: number, dir: string): Record<string, unknown> =>
+    ({ n, slug: 'a', title: 'A', purpose: 'A.', depends_on: [], word_target: 300, assigned_sources: [], counterargument: false, dir });
+  writeFileSync(join(pdir, 'OUTLINE.json'), JSON.stringify({
+    $schemaVersion: 1, title: 'T', thesis: '', sections: [section(1, '01-a'), section(2, '02-a')], outline_md_sha256: 'x',
+  }));
+  const r = runCli(['outline'], root);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.doesNotMatch(r.stderr, /not a section of the outline any more/, r.stderr);
+  const stored = JSON.parse(readFileSync(join(pdir, 'OUTLINE.json'), 'utf8')) as { sections: Array<{ n: number; dir: string }> };
+  assert.deepEqual(stored.sections.map((s) => [s.n, s.dir]), [[1, '01-a'], [2, '02-a']]);
 });

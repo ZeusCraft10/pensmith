@@ -213,7 +213,7 @@ test('D-50 oversize: 100KB payload truncates to <=16KB line; full payload spills
   );
 });
 
-test('D-52 setMirrorPromptsToStderr(true): mirrorPrompt echoes the prompt to stderr; log records never do', async () => {
+test('D-52 setMirrorPromptsToStderr(true): kind:prompt records and mirrorPrompt echo to stderr; other kinds do not', async () => {
   const tmp = mkTmp();
   setEnvForTmp(tmp);
   const captured: string[] = [];
@@ -227,10 +227,13 @@ test('D-52 setMirrorPromptsToStderr(true): mirrorPrompt echoes the prompt to std
   process.stderr.write = stub;
   try {
     mirrorPrompt('drafter', 'model-x', 'system text', [{ role: 'user', content: 'before the flag' }]);
+    const early = openSessionLog({ scope: 'global', cwd: tmp });
+    early.prompt({ p: 'record before the flag' });
+    await early.close();
     setMirrorPromptsToStderr(true);
     const log = openSessionLog({ scope: 'global', cwd: tmp });
     mirrorPrompt('drafter', 'model-x', 'system text', [{ role: 'user', content: 'gen 1' }]);
-    log.prompt({ p: 'prompt record should not mirror' });
+    log.prompt({ p: 'gen 1 record' });
     log.event({ note: 'should not mirror' });
     await log.close();
   } finally {
@@ -238,10 +241,13 @@ test('D-52 setMirrorPromptsToStderr(true): mirrorPrompt echoes the prompt to std
     process.stderr.write = original;
   }
   const all = captured.join('');
-  assert.ok(all.includes('[prompt role=drafter model=model-x]'), 'expected stderr to receive prompt mirror header');
+  assert.ok(all.includes('[prompt role=drafter model=model-x]'), 'expected stderr to receive the complete() prompt header');
   assert.ok(all.includes('gen 1'), 'the prompt text is echoed');
+  // The log record mirror (D-52): a kind:'prompt' record is echoed as well as logged.
+  assert.match(all, /\[prompt \S+ [0-9a-f-]{36}\] \{/, 'expected stderr to receive the prompt record mirror header');
+  assert.ok(all.includes('"p": "gen 1 record"'), 'the prompt record is echoed');
   assert.ok(!all.includes('before the flag'), 'nothing is echoed before the flag is set');
-  assert.ok(!all.includes('should not mirror'), 'log records must NOT mirror to stderr (the prompt would print twice)');
+  assert.ok(!all.includes('should not mirror'), 'event records must NOT mirror to stderr');
 });
 
 test('child bindings carry into every line; child shares parent run_id; bindings themselves redacted', async () => {
