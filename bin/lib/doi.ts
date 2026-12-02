@@ -313,10 +313,17 @@ export function arxivFromLink(url: string): string {
 /** The arXiv IDs printed in `text` ("arXiv:1706.03762", "arXiv 1706.03762v7", an arxiv.org link), bare, in order, each once. */
 export function arxivIdsIn(text: string): string[] {
   const out: string[] = [];
-  for (const m of text.matchAll(/\barxiv(?:\.org\/(?:abs|pdf)\/|[:\s]+)(\d{4}\.\d{4,5}(?:v\d+)?)/gi)) {
-    const id = bareArxivId(m[1]!);
+  const add = (raw: string): void => {
+    const id = bareArxivId(raw);
     if (id && !out.includes(id)) out.push(id);
-  }
+  };
+  // Any ID after "arXiv" ("arXiv:1706.03762", "arxiv.org/abs/hep-th/9711200");
+  // a new-style one only there, since bare, "1706.03762" is any number.
+  for (const m of text.matchAll(/\barxiv(?:\.org\/(?:abs|pdf)\/|[:\s]+)(\d{4}\.\d{4,5}(?:v\d+)?|[A-Za-z]+(?:-[A-Za-z]+)?(?:\.[A-Za-z]+(?:-[a-z]+)*)?\/\d{7}(?:v\d+)?)/gi)) add(m[1]!);
+  // An old-style ID is its archive (one arXiv had: bareArxivId checks) and
+  // seven digits, so it is read bare too, as a pre-2007 paper prints it
+  // ("hep-th/9711200", "math.DG/0211159"), but not inside another path.
+  for (const m of text.matchAll(/(?<![\w./-])(?:arxiv:\s*)?([A-Za-z]+(?:-[A-Za-z]+)?(?:\.[A-Za-z]+(?:-[a-z]+)*)?\/\d{7}(?:v\d+)?)(?![\w/])/gi)) add(m[1]!);
   return out;
 }
 

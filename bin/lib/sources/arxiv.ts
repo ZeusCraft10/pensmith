@@ -33,7 +33,7 @@ import { askRegistry, askSearch, unavailable, yearOf, type Lookup, type WorkReco
 // https only: search terms and IDs must never travel in cleartext.
 const BASE = 'https://export.arxiv.org';
 
-interface ArxivEntry {
+export interface ArxivEntry {
   id: string;
   title: string;
   published: string | undefined;
@@ -121,7 +121,8 @@ function isErrorEntry(e: ArxivEntry): boolean {
   return ARXIV_ERROR.test(e.id);
 }
 
-function toCandidate(entry: ArxivEntry): SourceCandidate | null {
+/** The research candidate for an entry of arXiv's feed, or null when it has no title or authors. */
+export function candidateFromArxiv(entry: ArxivEntry): SourceCandidate | null {
   if (!entry.id || !entry.title) return null;
   if (entry.authors.length === 0) return null;
 
@@ -178,7 +179,7 @@ function parseFeed(xml: string): SourceCandidate[] {
     return [];
   }
   return parseEntries(xml)
-    .map(toCandidate)
+    .map(candidateFromArxiv)
     .filter((c): c is SourceCandidate => c !== null);
 }
 

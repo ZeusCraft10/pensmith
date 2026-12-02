@@ -2,17 +2,19 @@
 // registry returned.
 //
 // `pensmith add <doi>` looks a DOI up as Pass 1 does (Crossref, then DataCite,
-// then doi.org content negotiation: bin/lib/verify/resolve.ts), so a DOI add
-// takes is one verify can check. This turns the record the registry answered
-// with into the library's candidate shape, from the registry's own fields:
-// a Crossref message as research reads it, a DataCite record, or the CSL-JSON
-// an agency serves through doi.org. A work with no authors is filed under its
+// then doi.org content negotiation: bin/lib/verify/resolve.ts), and an arXiv
+// ID from arXiv the same way, so a work add takes is one verify can check.
+// This turns the record the registry answered with into the library's
+// candidate shape, from the registry's own fields: a Crossref message as
+// research reads it, a DataCite record, the CSL-JSON an agency serves through
+// doi.org, or arXiv's feed entry. A work with no authors is filed under its
 // editors (an edited volume); one with neither, or with no title, gives null.
 
 import { generateCitekey } from '../citekey.js';
 import { displayName, nameFromParts, presentNames } from '../author-normalize.js';
 import { arxivFromDoi, normalizeIsbn } from '../doi.js';
 import type { CslName, SourceCandidate } from '../schemas/source-candidate.js';
+import { candidateFromArxiv, type ArxivEntry } from './arxiv.js';
 import { candidateFromCrossref, type CrossrefItem } from './crossref.js';
 import type { DataciteAttributes } from './datacite.js';
 import { allStrings, definedFields, firstString, str, wholeTitle, type WorkName, type WorkRecord } from './work-record.js';
@@ -83,6 +85,7 @@ function candidateOf(
  */
 export function candidateFromRecord(record: WorkRecord): SourceCandidate | null {
   if (record.registry === 'Crossref') return candidateFromCrossref(record.raw as CrossrefItem);
+  if (record.registry === 'arXiv') return candidateFromArxiv(record.raw as ArxivEntry);
   if (record.registry === 'DataCite') {
     const a: DataciteAttributes = (record.raw as { attributes?: DataciteAttributes } | null)?.attributes ?? {};
     const publisher = typeof a.publisher === 'string' ? a.publisher : a.publisher?.name;

@@ -31,7 +31,6 @@
 // local.
 
 import { search as crossrefSearch } from './sources/crossref.js';
-import { fetchById as arxivFetchById } from './sources/arxiv.js';
 import { candidateFromRecord } from './sources/record-candidate.js';
 import { failureList, LISTED_EDITION_ADVICE, registryList, resolveId } from './verify/resolve.js';
 import { escapeRe, upperBound } from './citation-grammar.js';
@@ -95,12 +94,24 @@ export async function hydrateDoi(doi: string): Promise<Hydration> {
   return { kind: 'found', candidate: hit, via: r.record.registry };
 }
 
-/** The arXiv record for `id` (with or without `arXiv:` and a version). */
+/**
+ * The arXiv record for `id` (with or without `arXiv:` and a version), asked
+ * for as Pass 1 asks (resolveId), so "arXiv has no such paper" and "arXiv did
+ * not answer" (a 429, a 5xx, a timeout) are told apart.
+ */
 export async function hydrateArxiv(id: string): Promise<Hydration> {
   const bare = bareArxivId(id);
   if (!bare) return { kind: 'none', reason: `${id} is not an arXiv ID` };
-  const hit = await arxivFetchById(bare);
-  return hit ? { kind: 'found', candidate: hit, via: 'arXiv' } : { kind: 'none', reason: `arXiv has no record of ${bare}` };
+  const r = await resolveId({ kind: 'arxiv', raw: id, value: bare, shown: `arXiv:${bare}` });
+  if (r.kind === 'unavailable') {
+    return {
+      kind: 'none',
+      reason: `arXiv could not be reached for arXiv:${bare} (${r.failures.map((f) => f.detail).join('; ')}), so nothing says whether it exists; try again when arXiv answers`,
+    };
+  }
+  if (r.kind !== 'found') return { kind: 'none', reason: `arXiv has no record of ${bare}` };
+  const hit = candidateFromRecord(r.record);
+  return hit ? { kind: 'found', candidate: hit, via: 'arXiv' } : { kind: 'none', reason: `arXiv's record of ${bare} has no title or names no authors` };
 }
 
 /**
