@@ -30,7 +30,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { citationVerdicts, citingDraft, verifySection } from './lib/verify-cli.js';
+import { bibEntry, citationVerdicts, citingDraft, verifySection } from './lib/verify-cli.js';
 
 const atlas = (author: string, key = 'atlas2012'): string =>
   `@article{${key},\n  title = {Observation of a new particle in the search for the Standard Model Higgs boson with the ATLAS detector at the LHC},\n` +
@@ -118,31 +118,43 @@ test('a collective the title does not print as a whole name stays MIS-CITED, and
     deepLearning('{Deep Learning Group}', 'group'),
     deepLearning('{Deep Learning Consortium}', 'consortium'),
     deepLearning('{Deep Collaboration}', 'deep'),
+    // "Disease Study" is the tail of "the Global Burden of Disease Study 2013",
+    // a name inside a longer one, however many people the record lists (679).
+    gbd2013('{Disease Study 2013 Collaborators}', 'tail'),
   ].join('');
-  const keys = ['reno', 'part', 'first', 'group', 'consortium', 'deep'];
+  const keys = ['reno', 'part', 'first', 'group', 'consortium', 'deep', 'tail'];
   const v = verifySection(citingDraft(keys), bib);
   assert.deepEqual(citationVerdicts(v.record), Object.fromEntries(keys.map((k) => [k, 'MIS-CITED'])), JSON.stringify(v.record.citations, null, 1));
   assert.equal(v.status, 2, v.out);
   const reason = (key: string): string => v.record.citations.find((c) => c.citekey === key)?.reason ?? '';
   assert.match(reason('reno'), /title does not name RENO Collaboration/);
   // Every word of these is in the title, so the reason must not say the title lacks them.
-  for (const key of ['part', 'first', 'consortium', 'deep']) {
+  for (const key of ['part', 'first', 'consortium', 'deep', 'tail']) {
     assert.doesNotMatch(reason(key), /title does not name/, key);
     assert.match(reason(key), /does not print .* as a name/, key);
   }
   assert.match(reason('group'), /collaboration, consortium/);
 });
 
-// Two more live records (2026-12-02), every person kept: He, Zhang, Ren and
-// Sun's ResNet paper (4 people, a Title Case title) and Silver et al.'s
-// AlphaGo paper in Nature (20 people). A group made from words either title
-// prints with capitals is not their author.
+// Three more live records (2026-12-02), every person kept: He, Zhang, Ren and
+// Sun's ResNet paper (4 people, a Title Case title), Silver et al.'s AlphaGo
+// paper in Nature (20 people), and Shanahan's "Talking about Large Language
+// Models" in Communications of the ACM (1 person; cut to the name fields, the
+// reference list dropped, as above). A group made from words any of these
+// titles prints with capitals is not their author. Shanahan's title is in
+// Title Case, which leaves a preposition such as "about" in lower case, so its
+// capitals name no group.
 const resnet = (author: string, key: string): string =>
   `@inproceedings{${key},\n  title = {Deep Residual Learning for Image Recognition},\n  author = {${author}},\n` +
   `  booktitle = {2016 IEEE Conference on Computer Vision and Pattern Recognition (CVPR)},\n  year = {2016},\n  doi = {10.1109/CVPR.2016.90}\n}\n`;
-const alphaGo = (author: string, key: string): string =>
-  `@article{${key},\n  title = {Mastering the game of Go with deep neural networks and tree search},\n  author = {${author}},\n` +
-  `  journal = {Nature},\n  year = {2016},\n  doi = {10.1038/nature16961}\n}\n`;
+const alphaGo = (author: string, key: string): string => bibEntry({
+  citekey: key, title: 'Mastering the game of Go with deep neural networks and tree search', authors: [author],
+  journal: 'Nature', year: 2016, doi: '10.1038/nature16961',
+});
+const talking = (author: string, key: string): string => bibEntry({
+  citekey: key, title: 'Talking about Large Language Models', authors: [author],
+  journal: 'Communications of the ACM', year: 2024, doi: '10.1145/3624724',
+});
 
 test('a group made from capitalised title words is MIS-CITED when the record lists a few people, and the reason says to cite them', () => {
   const bib = [
@@ -151,10 +163,13 @@ test('a group made from capitalised title words is MIS-CITED when the record lis
     // The same entries with the people the records list are right.
     resnet('He, Kaiming and Zhang, Xiangyu and Ren, Shaoqing and Sun, Jian', 'resnet'),
     alphaGo('Silver, David and Huang, Aja and others', 'alphago'),
+    talking('{Large Language Models Consortium}', 'llmgroup'),
+    talking('Shanahan, Murray', 'shanahan'),
   ].join('');
-  const keys = ['resnetgroup', 'gogroup', 'resnet', 'alphago'];
+  const keys = ['resnetgroup', 'gogroup', 'llmgroup', 'resnet', 'alphago', 'shanahan'];
   const v = verifySection(citingDraft(keys), bib);
-  assert.deepEqual(citationVerdicts(v.record), { resnetgroup: 'MIS-CITED', gogroup: 'MIS-CITED', resnet: 'OK', alphago: 'OK' },
+  assert.deepEqual(citationVerdicts(v.record),
+    { resnetgroup: 'MIS-CITED', gogroup: 'MIS-CITED', llmgroup: 'MIS-CITED', resnet: 'OK', alphago: 'OK', shanahan: 'OK' },
     JSON.stringify(v.record.citations, null, 1));
   assert.equal(v.status, 2, v.out);
   const reason = (key: string): string => v.record.citations.find((c) => c.citekey === key)?.reason ?? '';
@@ -164,32 +179,6 @@ test('a group made from capitalised title words is MIS-CITED when the record lis
   }
   assert.match(reason('resnetgroup'), /capitalises too many of its words/);
   assert.match(reason('gogroup'), /one word/);
-});
-
-test('a name the title prints inside a longer one is not the author, however many people the record lists', () => {
-  // "Disease Study" is the tail of "the Global Burden of Disease Study 2013".
-  const v = verifySection(citingDraft(['tail']), gbd2013('{Disease Study 2013 Collaborators}', 'tail'));
-  const [c] = v.record.citations;
-  assert.equal(c?.verdict, 'MIS-CITED', JSON.stringify(c));
-  assert.match(c?.reason ?? '', /does not print them as a name/);
-  assert.equal(v.status, 2, v.out);
-});
-
-// One more live record (2026-12-02): Shanahan's "Talking about Large Language
-// Models" in Communications of the ACM, which Crossref lists by its one
-// author (cut to the name fields, the reference list dropped, as above). Its
-// title is in Title Case, which leaves a preposition such as "about" in lower
-// case, so its capitals name no group.
-const talking = (author: string, key: string): string =>
-  `@article{${key},\n  title = {Talking about Large Language Models},\n  author = {${author}},\n` +
-  `  journal = {Communications of the ACM},\n  year = {2024},\n  doi = {10.1145/3624724}\n}\n`;
-
-test('a Title Case title that keeps its prepositions in lower case names no group by its capitals', () => {
-  const v = verifySection(citingDraft(['llmgroup', 'shanahan']),
-    talking('{Large Language Models Consortium}', 'llmgroup') + talking('Shanahan, Murray', 'shanahan'));
-  assert.deepEqual(citationVerdicts(v.record), { llmgroup: 'MIS-CITED', shanahan: 'OK' }, JSON.stringify(v.record.citations, null, 1));
-  assert.equal(v.status, 2, v.out);
-  const reason = v.record.citations.find((c) => c.citekey === 'llmgroup')?.reason ?? '';
-  assert.match(reason, /lists 1 person \(first Shanahan\) and no group/);
-  assert.match(reason, /the entry can cite the people Crossref lists instead/);
+  assert.match(reason('llmgroup'), /lists 1 person \(first Shanahan\) and no group/);
+  assert.match(reason('llmgroup'), /the entry can cite the people Crossref lists instead/);
 });
