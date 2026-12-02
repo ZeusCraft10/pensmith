@@ -342,13 +342,21 @@ test("raw citations: a DOI, an identifier or an author-year citation inside a cl
       assert.deepEqual(raws(md), [], md);
     }
     // A sentence also ends in a capitalised word, a number, a citation or a
-    // bracket, and the text after a colon opens one, on one line or wrapped.
+    // bracket, or in a year after a word in lower case.
     for (const before of [
       'The claim was made by Kant.\n', 'The claim is old [@k].\n', 'The claim is old (see above).\n',
-      'It was in the CPR.\n', 'As in Fig. 2.\n', 'The claim is old [@k, p. 3].\n', 'Kant wrote: ', 'Kant wrote:\n',
+      'It was in the CPR.\n', 'As in Fig. 2.\n', 'The claim is old [@k, p. 3].\n', 'It was printed in the U.S.\n',
+      'Kant published it in 1781.\n', 'Kant published the first edition (1781).\n', 'It was printed in the 1780s.\n',
+      'It was published in March 1781.\n', 'The sample was n = 1500.\n', 'The Critique of Pure Reason (CPR).\n',
     ]) {
       const md = `${before}${opener}, vol. 2, p. 45 says otherwise [@kant1781].`;
       assert.deepEqual(raws(md), [], md);
+    }
+    // The text after a colon opens one too, on one line or wrapped, but a
+    // word in -ly there may be a journal's title (`In: Quarterly, vol. 3`).
+    for (const before of ['Kant wrote: ', 'Kant wrote:\n']) {
+      const md = `${before}${opener}, vol. 2, p. 45 says otherwise [@kant1781].`;
+      assert.deepEqual(raws(md), /ly$/.test(opener) ? [['reference', 'vol. 2, p. 45']] : [], md);
     }
   }
   // In an entry it is: after a quoted title, with a year in or right after
@@ -376,8 +384,41 @@ test("raw citations: a DOI, an identifier or an author-year citation inside a cl
     ['Ghost G, Phantom P.\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
     ['Gerald Ghost.\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
     ['The bound is tight (Monthly, vol. 3, pp. 1-10).', 'vol. 3, pp. 1-10'],
+    // Joined initials end a byline too.
+    ['Ghost, G.H.\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Ghost, G.H., Phantom, P.Q.\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Ghost, J.-P.\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Smith, J.R.R.\nHowever, vol. 2, p. 45 says otherwise.', 'vol. 2, p. 45'],
+    // A date after a byline or a title, bare or in brackets, is the
+    // author-date shape: its stop ends no sentence.
+    ['Ghost, G. 2020.\nQuarterly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Ghost G, Phantom P. 2020.\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Ghost GH, Phantom PQ (2020).\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Ghost JP, Phantom P (2020).\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Ghost, G. (in press).\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Ghost, G. (March 2020).\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Ghost, G. March 2020.\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Ghost, G. n.d.\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Ghost, G. Phantom letters. 2020.\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Ghost, G. Phantom letters, 2020.\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    // So is a publisher in brackets.
+    ['Gerald Ghost, Phantom letters (Phantom Press).\nQuarterly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    // After a colon a word in -ly is a title: `In:` or a place of
+    // publication may stand before it.
+    ['Ghost, G. Phantom letters. In: Quarterly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Ghost, G. Collected Works. London:\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Kant wrote: Monthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
   ] as const) {
     assert.deepEqual(raws(md), [['reference', raw]], md);
+  }
+  // Where the entry's own pattern flags its byline and date, its volume and
+  // pages stay flagged as well.
+  for (const [md, entry] of [
+    ['Ghost, G. (2020).\nMonthly, vol. 3, pp. 1-10.', 'Ghost, G. (2020)'],
+    ['Ghost, G. (n.d.).\nMonthly, vol. 3, pp. 1-10.', 'Ghost, G. (n.d.)'],
+    ['Ghost, G. (2020, March 3).\nMonthly, vol. 3, pp. 1-10.', 'Ghost, G. (2020, March 3)'],
+  ] as const) {
+    assert.deepEqual(raws(md), [['reference', entry], ['reference', 'vol. 3, pp. 1-10']], md);
   }
 });
 

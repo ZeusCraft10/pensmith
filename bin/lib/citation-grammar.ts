@@ -1629,8 +1629,9 @@ const TITLE_SMALL_WORDS: ReadonlySet<string> = new Set([
 ]);
 
 // Words that open a sentence as adverbs or conjunctions (`However, vol. 2,
-// p. 45 says ...`), not as a title; an adverb in -ly is one too. After a
-// name or in a bracket the same word may be a title (`G. Ghost, Monthly`).
+// p. 45 says ...`), not as a title; an adverb in -ly is one too, after a
+// sentence's stop. After a name, a colon or in a bracket a word in -ly may
+// be a title (`G. Ghost, Monthly`, `In: Quarterly`, `London: Monthly`).
 const SENTENCE_OPENERS: ReadonlySet<string> = new Set([
   'however', 'moreover', 'furthermore', 'further', 'thus', 'hence', 'therefore', 'here', 'there', 'then', 'now',
   'also', 'indeed', 'again', 'still', 'yet', 'instead', 'meanwhile', 'nevertheless', 'nonetheless', 'otherwise',
@@ -1639,14 +1640,21 @@ const SENTENCE_OPENERS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * What a text opens after: a sentence's stop or a block's start, or a
+ * colon, where a listed opener starts a sentence but a word in -ly may be
+ * a title (`In: Quarterly`). Undefined where neither surely stands before it.
+ */
+type Opening = 'sentence' | 'colon' | undefined;
+
+/**
  * Whether `segment` reads as a title or a name, not as a clause: each word
  * capitalised or a word a title holds in lower case, one at least
  * capitalised (`Phantom Letters`, `Journal of Things`, but not `Kant argues`,
- * nor a lone `However` or `Specifically` that `opensSentence`).
+ * nor a lone `However`, nor a lone `Specifically` that opens a sentence).
  */
-function titleLike(segment: string, opensSentence: boolean): boolean {
+function titleLike(segment: string, opens?: Opening): boolean {
   const words = segment.replace(/[*_"“”‘’]/g, ' ').split(/\s+/).filter(Boolean);
-  if (opensSentence && words.length === 1 && (SENTENCE_OPENERS.has(words[0]!.toLowerCase()) || /ly$/i.test(words[0]!))) return false;
+  if (opens && words.length === 1 && (SENTENCE_OPENERS.has(words[0]!.toLowerCase()) || (opens === 'sentence' && /ly$/i.test(words[0]!)))) return false;
   return words.some((w) => /^\p{Lu}/u.test(w)) && words.every((w) => /^\p{Lu}/u.test(w) || TITLE_SMALL_WORDS.has(w));
 }
 
@@ -1666,35 +1674,60 @@ function inEntry(md: string, start: number, end: number): boolean {
   // before them: a comma, a semicolon, a colon, a bracket or a full stop.
   const m = /(^|[,;:([]|\.\s)([^,;:([]*)[,.]$/.exec(lead);
   const lineStart = start - before.length;
-  return titleLike(m?.[2] ?? '', (m?.[1] === '' && sentenceOpensAt(md, lineStart)) || m?.[1] === ':');
+  return titleLike(m?.[2] ?? '', m?.[1] === ':' ? 'colon' : m?.[1] === '' ? sentenceOpensAt(md, lineStart) : undefined);
 }
 
-// A capitalised word, or an initial with its full stop.
-const NAME_TOKEN = String.raw`\p{Lu}[\p{L}'’-]*\.?`;
+// A capitalised word, an initial with its full stop, or joined initials
+// (`G.H.`, `J.R.R.`, `J.-P.`).
+const NAME_TOKEN = String.raw`(?:\p{Lu}\.(?:-?\p{Lu}\.)+|\p{Lu}[\p{L}'’-]*\.?)`;
 // The end of a byline, where a full stop after a capitalised word ends a
 // name, not a sentence: `et al.`, given names or initials after a comma
-// (`Ghost, G.`, `Ghost, Gerald H.`), or two capitalised words or more
-// (`Gerald Ghost.`, `Smith J.`).
+// (`Ghost, G.`, `Ghost, Gerald H.`, `Smith, J.R.R.`), or two capitalised
+// words or more (`Gerald Ghost.`, `Smith J.`).
 const BYLINE_END = new RegExp(
   String.raw`(?:\bet al\.|,[ \t]*${NAME_TOKEN}(?:[ \t]+${NAME_TOKEN})*|(?:^|[^\p{L}\p{N}.'’-])${NAME_TOKEN}(?:[ \t]+${NAME_TOKEN})+)["'”’*_]*$`,
   'u',
 );
+// A date and the stop after it at the end of a line: a year (`2020.`,
+// `2020a.`, `the 1780s.`), `n.d.`, or a bracket that holds a year, `n.d.`
+// or `in press` (`(2020).`, `(2020, March 3).`, `(March 2020).`).
+const YEAR = String.raw`(?<![\p{L}\p{N}])(?:1\d|20)\d{2}[a-z]?(?!\p{N})`;
+const DATE_END = new RegExp(
+  String.raw`(?:${YEAR}[.!?]|(?<![\p{L}\p{N}])n\.[ \t]?d\.|\([^()]*(?:${YEAR}|n\.[ \t]?d\.|in press|forthcoming)[^()]*\)[.!?])["'”’*_]*$`,
+  'u',
+);
+// A month, and its day, before a year (`in March 1781.`).
+const MONTH_BEFORE = /\b(?:January|February|March|April|May|June|July|August|September|October|November|December|(?:Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)\.)(?:[ \t]+\d{1,2},?)?[ \t]*$/;
 
 /**
- * Whether a sentence surely opens at `at`, the start of a line: the line
- * opens a block, or the line before ends in a colon, or ends a sentence
- * with a stop after a word in lower case (`... is old.`), a number
- * (`Fig. 2.`), a closing bracket (`[@k].`, `(see above).`) or a capitalised
- * word (`by Kant.`). After a byline's names or `et al.` the stop may end a
- * name in an entry (`Ghost, G.`, `Ghost, Gerald.`), so it does not count.
+ * Whether a sentence surely opens at `at`, the start of a line, and after
+ * what (Opening): the line opens a block, or the line before ends in a
+ * colon, or ends a sentence with a stop after a word in lower case (`... is
+ * old.`), a number (`Fig. 2.`), a closing bracket (`[@k].`, `(see above).`)
+ * or a capitalised word (`by Kant.`). In an entry the stop may end something
+ * else, so it does not count there:
+ * - after a byline's names or `et al.` (`Ghost, G.`, `Smith, J.R.R.`);
+ * - after a date that follows a stop, a comma, a name or a title word, the
+ *   author-date shape (`Ghost, G. 2020.`, `Ghost GH (2020).`, `Phantom
+ *   letters. 2020.`), where `in 1781.` and `in March 1781.` end a sentence;
+ * - after a bracket of title words, as a publisher (`(Phantom Press).`), but
+ *   not an acronym (`(CPR).`).
  */
-function sentenceOpensAt(md: string, at: number): boolean {
+function sentenceOpensAt(md: string, at: number): Opening {
   const eol = md.indexOf('\n', at);
-  if (opensBlock(md, at, md.slice(at, eol === -1 ? md.length : eol))) return true;
+  if (opensBlock(md, at, md.slice(at, eol === -1 ? md.length : eol))) return 'sentence';
   const prev = md.slice(md.lastIndexOf('\n', at - 2) + 1, at).trimEnd();
-  if (/:["'”’*_]*$/u.test(prev) || /[\p{N})\]][.!?]["'”’*_]*$/u.test(prev)) return true;
-  if (/(?:^|[^\p{L}\p{N}])\p{Ll}[\p{L}\p{N}]*[.!?][)\]"'”’*_]*$/u.test(prev)) return !/\bet al\.$/u.test(prev);
-  return /\p{Lu}[\p{L}\p{N}'’-]*[.!?]["'”’*_]*$/u.test(prev) && !BYLINE_END.test(prev);
+  if (/:["'”’*_]*$/u.test(prev)) return 'colon';
+  const date = DATE_END.exec(prev);
+  if (date) {
+    const last = /\S*$/.exec(prev.slice(0, date.index).replace(MONTH_BEFORE, '').trimEnd())![0];
+    return last === '' || last === 'al' || /[.,;:]$/.test(last) || /^\p{Lu}/u.test(last) ? undefined : 'sentence';
+  }
+  const bracket = /\(([^()]*)\)[.!?]["'”’*_]*$/u.exec(prev);
+  if (bracket && titleLike(bracket[1]!) && !/^\s*\p{Lu}+\s*$/u.test(bracket[1]!)) return undefined;
+  if (/[\p{N})\]][.!?]["'”’*_]*$/u.test(prev)) return 'sentence';
+  if (/(?:^|[^\p{L}\p{N}])\p{Ll}[\p{L}\p{N}]*[.!?][)\]"'”’*_]*$/u.test(prev)) return /\bet al\.$/u.test(prev) ? undefined : 'sentence';
+  return /\p{Lu}[\p{L}\p{N}'’-]*[.!?]["'”’*_]*$/u.test(prev) && !BYLINE_END.test(prev) ? 'sentence' : undefined;
 }
 
 /** Whether `text`, one line, is the heading of a reference list (`References`, `## Bibliography`, `Works Cited`). */
