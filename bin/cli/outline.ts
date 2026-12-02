@@ -46,7 +46,6 @@ import {
   type OutlineRules,
 } from '../lib/outline-store.js';
 
-/** Ask the person at the terminal whether to accept the outline. */
 /** What approving `outline` would take out of the paper: its sections with work in them that it leaves out ('' when none). */
 function dropNote(root: string, outline: { sections: ReadonlyArray<{ slug: string }> }): string {
   const dropped = droppedWork(root, outline);
@@ -54,6 +53,7 @@ function dropNote(root: string, outline: { sections: ReadonlyArray<{ slug: strin
     : `It leaves out ${dropped.length} section(s) with work in them: ${dropped.join(', ')}; their folders are kept, but they are no longer part of the paper.`;
 }
 
+/** Ask the person at the terminal whether to accept the outline. */
 async function confirmAtTerminal(outlineMd: string, dropped = ''): Promise<boolean> {
   const clack = await import('@clack/prompts');
   clack.note(dropped ? `${outlineMd}\n\n${dropped}` : outlineMd, 'Proposed outline');

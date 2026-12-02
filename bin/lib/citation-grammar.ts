@@ -1006,32 +1006,9 @@ function citedKeyPattern(key: string): RegExp {
   return new RegExp(String.raw`@(?:\{${k}\}|${k}(?!${KEY_CHAR}|${KEY_PUNCT}${KEY_CHAR}|[:/]/))`, 'gu');
 }
 
-/** Apply `edit` to every citation of `key` in `md`, last first so offsets stay valid. */
-function editCitationsOf(md: string, key: string, edit: (c: Citation, text: string) => string): string {
-  let out = md;
-  for (const c of citationsOf(md, key).reverse()) out = edit(c, out);
-  return out;
-}
-
 /** `md` with every citation of `from` citing `to` instead; prefixes and locators stay. */
 export function renameCitedKey(md: string, from: string, to: string): string {
   return replaceCitations(md, (c) => c.raw.replace(citedKeyPattern(from), `@${to}`), citationsOf(md, from));
-}
-
-/**
- * `md` with `key` taken out of every bracketed cluster that cites it:
- * `[@a; @key, p. 4]` becomes `[@a]`, and a cluster citing only `key` goes,
- * with the space before it (` [@key].` becomes `.`). Narrative citations are
- * left alone, since removing one would leave a sentence without its subject.
- */
-export function dropCitedKey(md: string, key: string): string {
-  return editCitationsOf(md, key, (c, text) => {
-    if (c.narrative) return text;
-    const kept = clusterWithoutKey(c, key);
-    if (kept !== '') return `${text.slice(0, c.start)}${kept}${text.slice(c.end)}`;
-    const start = c.start - (/\s*$/.exec(text.slice(0, c.start))?.[0].length ?? 0);
-    return text.slice(0, start) + text.slice(c.end);
-  });
 }
 
 /**

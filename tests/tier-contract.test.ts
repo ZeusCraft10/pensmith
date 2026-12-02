@@ -627,7 +627,7 @@ function seedWaveDepsFixture(): string {
   return root;
 }
 
-test('tier-contract: write-wave 3-section deps parity — identical settled state, --max-parallel 1 honoured (D-24)', () => {
+test('tier-contract: write-wave 3-section deps parity — identical settled state, --max-parallel 1 honoured', () => {
   // --- Tier 2 (forced serial --max-parallel 1) ---
   const t2Root = seedWaveDepsFixture();
   const t2 = runCliCaptureBoth(['write', '--max-parallel', '1', '--yolo'], t2Root);

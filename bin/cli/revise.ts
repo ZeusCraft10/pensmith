@@ -50,11 +50,11 @@ export const reviseCommand = defineCommand({
     },
     slug: {
       type: 'string',
-      description: 'Section slug (lowercase-kebab; defaults to "placeholder").',
+      description: 'Section slug (lowercase-kebab); needed only with no outline, where it names the section\'s folder.',
     },
     research: {
       type: 'string',
-      description: 'Section-scoped additional research query (PLAN-03 / D-09).',
+      description: 'Not available in this version: no section-scoped search is wired, so it is refused and nothing is searched or written.',
     },
     yolo: {
       type: 'boolean',

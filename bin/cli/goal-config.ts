@@ -8,7 +8,7 @@
 
 import { readProjectConfig } from '../lib/project-config.js';
 
-/** The educator-mode goal enum (resolved Open-Q2). */
+/** The paper's goal: a draft, learning the topic, or both. */
 export type Goal = 'draft' | 'learning' | 'both';
 
 /**

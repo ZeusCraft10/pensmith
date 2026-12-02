@@ -141,7 +141,7 @@ export interface ReviseOptions {
   n: number;
   slug: string;
   yolo: boolean;
-  /** Section-scoped additional research query. */
+  /** Section-scoped additional research query; refused unless `researchAdapter` is given. */
   research?: string;
   /**
    * LLM call seam. Returns the raw strict-JSON string the revise-swap prompt
