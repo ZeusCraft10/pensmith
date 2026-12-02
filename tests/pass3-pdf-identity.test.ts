@@ -186,12 +186,13 @@ for (const heading of [
 }
 
 // A heading that ends its line in "to" can set the article's authors, or its
-// citation, between it and the title.
+// citation by them, or "the article" between it and the title.
 for (const lines of [
   ['Online Appendix to', ARAGON_BYLINE, ARAGON_TITLE],
   ['Online Appendix to', 'Aragón, Restuccia and Rud (2022)', ARAGON_TITLE, ARAGON_BYLINE],
-  ['Supplementary Information to', 'Food Policy 106, 102168 (2022)', ARAGON_TITLE, ARAGON_BYLINE],
+  ['Supplementary Information to', 'Aragón FM, Restuccia D, Rud JP. Food Policy 106, 102168 (2022)', ARAGON_TITLE, ARAGON_BYLINE],
   ['Online Appendix to', 'the article', `“${ARAGON_TITLE}”`, ARAGON_BYLINE],
+  ['Online Appendix to', 'the paper', ARAGON_TITLE, ARAGON_BYLINE],
 ]) {
   test(`pass 3: a supplement headed "${lines.slice(0, 2).join(' / ')}" over the article's title is not the article`, async () => {
     const supplement = textPdf([...lines, 'Table S1: Sample coverage', 'Notes: counts of households per county.']);
@@ -238,11 +239,14 @@ for (const above of [
 
 // The same footnote or banner, broken after "to" ("Supplementary material
 // to" / "this article is available online."): pdf.js can read a first page's
-// footnote before its title. What follows the "to" is not the title, so the
-// line is no supplement's heading, and the article is still the article.
+// footnote before its title. What follows the "to" is not the title, nor the
+// work's authors or "the article", so the line is no supplement's heading,
+// and the article is still the article.
 for (const above of [
   ['Supplementary material to', 'this article is available online.'], ['Supplementary data to', 'this article can be found online.'],
-  ['Supplement to', 'Food Policy'], ['Supplement to', 'Volume 106'],
+  ['Supplementary material to', 'this article may be found online.'], ['Supplementary data to', 'this article appears in the online edition.'],
+  ['Supplement to', 'Food Policy'], ['Supplement to', 'Volume 106'], ['Supplement to', 'Food Policy 106 (2022) 102168'],
+  ['Supplementary Information to', 'Food Policy 106, 102168 (2022)'],
 ]) {
   test(`pass 3: "${above.join(' / ')}" above an article's title does not make it a supplement`, async () => {
     const draft = [

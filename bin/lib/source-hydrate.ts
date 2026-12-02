@@ -313,9 +313,8 @@ function bylineAbove(c: NamedWork, block: readonly string[], first: number, afte
 const REFERENCE_START = /^\s*(?:\[\d+\]|\d+[.)]\s)/;
 // The year a reference prints: "1921", "2014b".
 const REF_YEAR = String.raw`(?:1[5-9]|20)\d\d[a-z]?`;
-// A reference's year as a word of its own, and in brackets: "(2014)".
+// A reference's year as a word of its own.
 const YEAR_TOKEN = new RegExp(`^${REF_YEAR}$`);
-const YEAR_IN_PARENS = new RegExp(String.raw`\(${REF_YEAR}\)`);
 // A reference's venue, volume or year: "13(2)", "pp. 22", "vol. 13", ", 2011."
 const REFERENCE_TAIL = new RegExp(
   String.raw`\b\d+\s*\(\s*\d+(?:\s*[-–]\s*\d+)?\s*\)|\bpp?\.\s*\d|\bvol(?:ume)?\.?\s*\d|,\s*${REF_YEAR}\s*[.;)]?\s*(?:$|doi\b)`,
@@ -376,10 +375,11 @@ const SUPPLEMENT_HEADING = new RegExp(
 );
 // A supplement's heading that ends its line in "to": LaTeX sets "Online
 // Appendix to" on a line of its own, with the title on the next, or with the
-// work's authors or citation between. A footnote or a banner can break there
-// too ("Supplementary material to" / "this article is available online.",
-// "Supplement to" / "Food Policy"), so where the title is known, the line is
-// a heading only when it goes on to the title (supplementToHeads).
+// work's authors, a citation by them or "the article" between. A footnote or
+// a banner can break there too ("Supplementary material to" / "this article
+// is available online.", "Supplement to" / "Food Policy"), so where the title
+// is known, the line is a heading only when it goes on to the title
+// (supplementToHeads).
 const SUPPLEMENT_TO = new RegExp(`${SUPPLEMENT_WORDS}\\s+to\\s*$`, 'i');
 // The same footnote broken after "to", which may also say its supplement "can be found online".
 const SUPPLEMENT_NOTE = new RegExp(`\\b(?:${FOOTNOTE_WORDS}|can be (?:found|accessed|downloaded|viewed))\\b`, 'i');
@@ -928,19 +928,24 @@ function namedIn(c: NamedWork, lines: readonly string[]): boolean {
   });
 }
 
+// What a supplement's heading can set between "to" and the work's title.
+const THE_WORK = /^\W*the\s+(?:article|paper)\W*$/i;
+
 /**
  * Whether line `i` of `opening`, if a supplement's heading that ends in "to"
  * (SUPPLEMENT_TO), goes on to the title that starts line `first`: the title
- * starts the next line, or the one after it, with the work's authors, its
- * citation ("Nature 512, 123 (2014)") or "the article" between. A footnote or
- * a banner broken after "to" goes on with what is none of those ("this
- * article is available online.", "Food Policy", "Volume 106").
+ * starts the next line, or the one after it, with the work's authors, a
+ * citation that names them, or "the article" or "the paper" between. A
+ * footnote or a banner broken after "to" goes on with anything else ("this
+ * article may be found online.", "Food Policy 106 (2022) 102168", "Volume
+ * 106"): the article's own first page is read rather than passed over, so a
+ * made-up quotation of it is still refused.
  */
 function supplementToHeads(work: NamedWork, opening: readonly string[], i: number, first: number): boolean {
   if ((i !== first - 1 && i !== first - 2) || !SUPPLEMENT_TO.test(opening[i]!)) return false;
   if (i === first - 1) return true;
   const mid = opening[i + 1]!;
-  return !SUPPLEMENT_NOTE.test(mid) && (namedIn(work, [mid]) || YEAR_IN_PARENS.test(mid) || /^\W*\p{Ll}/u.test(mid));
+  return !SUPPLEMENT_NOTE.test(mid) && (namedIn(work, [mid]) || THE_WORK.test(mid));
 }
 
 /** What the opening of a PDF's `text` shows about whether it is `work` (PdfIdentity). */
@@ -1016,9 +1021,16 @@ export function pdfIdentity(text: string, work: PrintedWork): PdfIdentity {
     if (!whole) why = 'it prints the title only within a longer line';
     else if (first >= blockEnd) why = 'it prints the title only below its opening lines';
     else {
+      // The rest of a footnote or a banner broken after "to" ("Supplementary
+      // data to" / "this article appears in the online edition.") reads as
+      // running text, but no line that ends in "to" heads this title, so it
+      // is the page's own.
+      const footnoteRest = (i: number): boolean => i > 0 && SUPPLEMENT_TO.test(above[i - 1]!);
       const other =
         (within !== undefined && within < first ? opening[within] : undefined) ??
-        above.find((l, i) => !citation.has(i) && (othersByline(work, l) || runningText(l) || bylineUnderTitle(work, above, i)));
+        above.find(
+          (l, i) => !citation.has(i) && (othersByline(work, l) || (runningText(l) && !footnoteRest(i)) || bylineUnderTitle(work, above, i)),
+        );
       if (other !== undefined) why = `"${other}" above the title may be another work's`;
       else if (hasAuthors) {
         if (!namedIn(work, near(last + 1, 1)) && !namedIn(work, near(first - 1, -1))) why = 'none of its authors is named next to the title';
