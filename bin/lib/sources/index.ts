@@ -20,8 +20,8 @@ export const sources = {
   pubmed,
   semanticscholar,
   unpaywall,
-  // RSCH-06: Zotero MCP source provider. On CI (absent + no client wired)
-  // search() safely returns [] (absence-non-breaking, ARCH-03).
+  // Zotero, through an MCP client the plugin wires in. With none wired,
+  // searchable() is false and research leaves it out.
   'zotero-mcp': zoteroMcp,
 } as const;
 

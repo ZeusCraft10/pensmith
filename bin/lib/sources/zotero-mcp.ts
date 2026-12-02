@@ -6,10 +6,13 @@
 // NORMALIZES each one to the SAME SourceCandidate shape every other adapter
 // returns (source:'zotero-mcp') so they flow into the research pipeline
 // (scoring + RSCH-11 retraction cross-check). When no client is wired OR the key
-// is unset, search() returns [] so research continues on the other 7 adapters
-// (ARCH-03). search() NEVER throws — absence MUST NOT break research. Whether a
-// Zotero MCP server is configured on disk is the doctor's question, not this
-// adapter's: without a client there is nothing to pull from either way.
+// is unset, search() returns [] and searchable() is false, so research leaves
+// Zotero out and goes on with the other registries: absence never breaks
+// research. A wired, authorised client that fails has not found nothing, so
+// search() throws SearchUnavailableError, as every other registry's does, and
+// research names Zotero among the registries that could not be searched.
+// Whether a Zotero MCP server is configured on disk is the doctor's question,
+// not this adapter's: without a client there is nothing to pull from either way.
 //
 // Transport reality (RESEARCH §Anti-Patterns; Assumption A4): a real MCP tool
 // call is issued from the Tier-1 workflow body (Claude Code Task tool), not from
@@ -32,6 +35,7 @@ import { generateCitekey } from '../citekey.js';
 import { displayName, nameFromParts, parseDisplayName, presentNames } from '../author-normalize.js';
 import { arxivFromDoi, bareArxivId, normalizeIsbn } from '../doi.js';
 import type { CslName, SourceCandidate } from '../schemas/source-candidate.js';
+import { SearchUnavailableError } from './work-record.js';
 
 /**
  * A single Zotero creator. The real MCP payload varies by server, so every
@@ -169,18 +173,16 @@ export function searchable(): boolean {
 }
 
 /**
- * Pull + normalize Zotero items into SourceCandidate[].
+ * Pull + normalize Zotero items into SourceCandidate[] (at most `limit`, 10
+ * by default, the options every registry's search takes).
  *
- * >>> CANONICAL GATE PREDICATE — SINGLE SOURCE OF TRUTH (H3 fix) <<<
- * This is the ONE authoritative definition of the client + auth gating.
- * tests/sources/zotero-mcp.test.ts leg (c) restates this block as its test
- * contract. The three steps below MUST stay in this order.
- *
- * The KEY contract: NEVER throw, ALWAYS return an array; and on the
- * client+authenticated path it ACTUALLY normalizes real items into
- * SourceCandidate[] (the H1 fix).
+ * The client + auth gate below is the one definition of when Zotero is
+ * asked (tests/sources/zotero-mcp.test.ts restates it); the three steps stay
+ * in this order. With no client or no key it returns []; on the wired and
+ * authorised path it normalizes real items, and a client that fails throws
+ * SearchUnavailableError.
  */
-export async function search(query: string, limit = 10): Promise<SourceCandidate[]> {
+export async function search(query: string, opts: { limit?: number } = {}): Promise<SourceCandidate[]> {
   // (1) NO-CLIENT GATE — nothing is wired to pull from (Tier-2 default, or Tier-1
   //     before the workflow body injects one), whatever MCP config is on disk. This
   //     keeps absence non-breaking and makes the (3) _client deref safe.
@@ -191,10 +193,12 @@ export async function search(query: string, limit = 10): Promise<SourceCandidate
   if (!isZoteroAuthenticated()) return []; // no ZOTERO_API_KEY → skip (Pitfall 6)
 
   // (3) PULL + NORMALIZE — reached only when a client is wired AND authenticated.
+  //     A client that fails got no answer, which is not "no works".
+  let items: ZoteroItem[];
   try {
-    const items = await _client.search(query, limit);
-    return items.map(toCandidate).filter((c): c is SourceCandidate => c !== null);
-  } catch {
-    return []; // ARCH-03: never throw, always an array
+    items = await _client.search(query, opts.limit ?? 10);
+  } catch (e) {
+    throw new SearchUnavailableError('Zotero', e instanceof Error ? e.message : String(e));
   }
+  return items.map(toCandidate).filter((c): c is SourceCandidate => c !== null);
 }

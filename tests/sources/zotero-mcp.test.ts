@@ -1,7 +1,7 @@
 // tests/sources/zotero-mcp.test.ts — Phase 10 Plan 10-00 Wave-0 RED scaffold (RSCH-06).
 //
 // Encodes BOTH legs of RSCH-06 SC3:
-//   (a) ABSENT/degrade leg     — search() never throws and returns an Array.
+//   (a) ABSENT/degrade leg     — with no client, search() does not throw and returns an Array.
 //   (b) registry leg           — 'zotero-mcp' is registered in sources.
 //   (c) PRESENT+AUTHENTICATED  — the H1 executable "used-as-source" proof: an
 //       injected fake ZoteroClient + ZOTERO_API_KEY drives the normalization path
@@ -60,7 +60,7 @@ test(`${ADAPTER}: 'zotero-mcp' registered in sources after import (RSCH-06 SC3 l
 //     the seam (no TypeError). Encodes the CANONICAL GATE PREDICATE (10-03 STEP B):
 //       (1) no-client: if (_client === null) return [];
 //       (2) auth:      if (!isZoteroAuthenticated()) return [];   // KEY-ONLY: !!process.env['ZOTERO_API_KEY']
-//       (3) try { pull via _client.search -> map(toCandidate).filter } catch { return []; }
+//       (3) pull via _client.search -> map(toCandidate).filter; a client that fails throws SearchUnavailableError
 //     Auth is KEY-ONLY (gate 2), so injecting a fake client + setting ZOTERO_API_KEY
 //     reaches normalization on CI with no Zotero MCP server configured on disk.
 test(`${ADAPTER}.search() pulls+normalizes via injected client when present+authenticated (RSCH-06 SC3 leg c)`, async (t) => {
@@ -109,4 +109,62 @@ test(`${ADAPTER}.search() pulls+normalizes via injected client when present+auth
     if (savedKey === undefined) delete process.env['ZOTERO_API_KEY'];
     else process.env['ZOTERO_API_KEY'] = savedKey;
   }
+});
+
+// A wired, authorised Zotero whose client fails has not found nothing: like
+// every other registry, it says it could not be searched, so research never
+// counts it as a registry that answered.
+async function withClient<T>(client: unknown, body: (adapter: typeof import('../../bin/lib/sources/zotero-mcp.js')) => Promise<T>): Promise<T> {
+  const adapter = await import('../../bin/lib/sources/zotero-mcp.js');
+  const savedKey = process.env['ZOTERO_API_KEY'];
+  process.env['ZOTERO_API_KEY'] = 'dummy-key-not-a-real-secret';
+  adapter.setZoteroClientForTest(client as Parameters<typeof adapter.setZoteroClientForTest>[0]);
+  try {
+    return await body(adapter);
+  } finally {
+    adapter.setZoteroClientForTest(null);
+    if (savedKey === undefined) delete process.env['ZOTERO_API_KEY'];
+    else process.env['ZOTERO_API_KEY'] = savedKey;
+  }
+}
+
+test(`${ADAPTER}.search(): a wired client that fails is "Zotero could not be searched", not no works`, async () => {
+  const { SearchUnavailableError } = await import('../../bin/lib/sources/work-record.js');
+  await withClient({ search: async () => { throw new Error('MCP server closed the connection'); } }, async (adapter) => {
+    await assert.rejects(adapter.search('attention', { limit: 10 }), (e: unknown) => {
+      assert.ok(e instanceof SearchUnavailableError, String(e));
+      assert.equal(e.registry, 'Zotero');
+      assert.match(e.detail, /MCP server closed the connection/);
+      return true;
+    });
+  });
+});
+
+test(`${ADAPTER}.search() asks the client for the limit research passes`, async () => {
+  const asked: unknown[] = [];
+  await withClient({ search: async (_q: string, limit: unknown) => { asked.push(limit); return []; } }, async (adapter) => {
+    assert.deepEqual(await adapter.search('attention', { limit: 7 }), []);
+    assert.deepEqual(await adapter.search('attention'), []);
+  });
+  assert.deepEqual(asked, [7, 10]);
+});
+
+test(`${ADAPTER}: research with every registry down and Zotero's client failing refuses, naming Zotero`, async () => {
+  const { runResearchOrchestrator, RegistriesUnreachableError } = await import('../../bin/lib/research-orchestrator.js');
+  const { SearchUnavailableError } = await import('../../bin/lib/sources/work-record.js');
+  await withClient({ search: async () => { throw new Error('MCP server closed the connection'); } }, async (adapter) => {
+    const registry = {
+      crossref: { search: async () => { throw new SearchUnavailableError('Crossref', 'HTTP 503'); } },
+      'zotero-mcp': adapter,
+    };
+    await assert.rejects(
+      runResearchOrchestrator(['attention'], { topic: 'attention', discipline: 'other', __adapterRegistry: registry }),
+      (e: unknown) => {
+        assert.ok(e instanceof RegistriesUnreachableError, String(e));
+        assert.match(e.message, /Crossref: HTTP 503/);
+        assert.match(e.message, /Zotero: MCP server closed the connection/);
+        return true;
+      },
+    );
+  });
 });
