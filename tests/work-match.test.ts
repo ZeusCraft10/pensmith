@@ -182,6 +182,20 @@ test('year: within one year of a year the record gives', () => {
   assert.ok(matchWork(base, rec).ok, 'an entry with no year is not compared');
 });
 
+test('year: a record of every version of a work (a concept DOI) takes the year of any version', () => {
+  const base = { title: 'A tool', authors: names({ literal: 'The Tool Team' }) };
+  const rec = record({ title: 'A tool', authors: names({ literal: 'The Tool Team' }), years: [2026], versions: { first: 2017 } });
+  for (const year of [2016, 2017, 2021, 2026, 2027]) assert.ok(matchWork({ ...base, year }, rec).ok, String(year));
+  assert.ok(!matchWork({ ...base, year: 2015 }, rec).ok);
+  assert.match(matchWork({ ...base, year: 2015 }, rec).problems.join(' '), /2017 to 2026/);
+  // No first version's year: only a year after the latest is refuted, and the note says so.
+  const unknown = { ...rec, versions: { first: null } };
+  const m = matchWork({ ...base, year: 2012 }, unknown);
+  assert.ok(m.ok);
+  assert.match(m.notes.join(' '), /checked only against its latest/);
+  assert.ok(!matchWork({ ...base, year: 2029 }, unknown).ok);
+});
+
 test('journals: abbreviations and acronyms match; a different journal does not', () => {
   assert.ok(venuesMatch('Phys. Rev. Lett.', 'Physical Review Letters'));
   assert.ok(venuesMatch('Proc. Natl. Acad. Sci. U.S.A.', 'Proceedings of the National Academy of Sciences'));

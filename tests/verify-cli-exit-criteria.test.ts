@@ -24,7 +24,7 @@ test('an arXiv DOI (10.48550, DataCite) and a Zenodo DOI are OK, checked against
     '@article{vaswani2017,\n  title = {Attention is all you need},\n  author = {Vaswani, A. and Shazeer, N. and others},\n' +
     '  journal = {arXiv preprint arXiv:1706.03762},\n  year = {2017},\n  doi = {10.48550/arXiv.1706.03762}\n}\n' +
     '@software{matplotlib,\n  title = {Matplotlib: Visualization with Python},\n  author = {{The Matplotlib Development Team}},\n' +
-    '  year = {2026},\n  doi = {10.5281/zenodo.592536}\n}\n';
+    '  year = {2023},\n  doi = {10.5281/zenodo.592536}\n}\n';
   const v = verifySection(citingDraft(['vaswani2017', 'matplotlib']), bib);
   assert.equal(v.status, 0, v.out);
   assert.equal(v.record.status, 'verified');

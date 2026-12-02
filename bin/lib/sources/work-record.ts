@@ -64,6 +64,13 @@ export interface WorkRecord {
   editors?: WorkName[];
   /** Every year the work is dated by: issued, print, online, preprint versions. */
   years: number[];
+  /**
+   * Set when the record stands for every version of a work (a DataCite
+   * concept DOI for software or data), whose `years` are its latest
+   * version's: `first` is the year of its first version, or null when the
+   * record does not say. An entry may give the year of any version.
+   */
+  versions?: { first: number | null };
   /** Journal or container names, full and abbreviated. */
   venues: string[];
   /** A journal article, whose journal name the bibliography must get right. */

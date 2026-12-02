@@ -20,7 +20,8 @@
 //            compared without particles ("van der Walt" is "Walt"), and
 //            corporate authors by their distinctive words;
 //   year     within one year of a year the record gives (online-first and
-//            print dates differ);
+//            print dates differ), or of any version's year for a record
+//            that names every version of a work (a Zenodo concept DOI);
 //   journal  for a journal article, the entry's journal shares a word or an
 //            abbreviation with the record's. This catches a different journal,
 //            not a sister one: "Nature" passes for "Nature Physics", "Cell"
@@ -595,6 +596,27 @@ const PREPRINT_VENUE = /\b(?:arxiv|biorxiv|medrxiv|chemrxiv|psyarxiv|ssrn|resear
 //   The whole match
 // ---------------------------------------------------------------------------
 
+/**
+ * The entry's year is within one of a year the record gives (online-first and
+ * print dates differ). A record that stands for every version of a work is
+ * dated by its latest: any year from its first version's to that one is the
+ * year of a version.
+ */
+function checkYear(year: number, record: WorkRecord, problems: string[], notes: string[]): void {
+  const latest = Math.max(...record.years);
+  const first = record.versions?.first;
+  if (record.versions && first === null) {
+    if (year <= latest + 1) notes.push(`${record.registry}'s record names every version of the work and gives no first version's year, so the year was checked only against its latest, ${latest}`);
+    else problems.push(`the year ${year} is after ${latest}, the year of the latest version ${record.registry} gives`);
+  } else if (first !== undefined && first !== null) {
+    if (year < first - 1 || year > latest + 1) {
+      problems.push(`the year ${year} is not within the years of the work's versions in ${record.registry}, ${first} to ${latest}`);
+    }
+  } else if (!record.years.some((y) => Math.abs(y - year) <= 1)) {
+    problems.push(`the year ${year} is not within a year of ${record.years.join(' or ')}, the year ${record.registry} gives`);
+  }
+}
+
 /** Compare a bibliography entry with the record a registry returned for its identifier. */
 export function matchWork(claimed: ClaimedWork, record: WorkRecord): WorkMatch {
   const problems: string[] = [];
@@ -608,9 +630,7 @@ export function matchWork(claimed: ClaimedWork, record: WorkRecord): WorkMatch {
 
   const authorScore = checkAuthors(claimed.authors, record, problems, notes);
 
-  if (claimed.year !== undefined && record.years.length > 0 && !record.years.some((y) => Math.abs(y - claimed.year!) <= 1)) {
-    problems.push(`the year ${claimed.year} is not within a year of ${record.years.join(' or ')}, the year ${record.registry} gives`);
-  }
+  if (claimed.year !== undefined && record.years.length > 0) checkYear(claimed.year, record, problems, notes);
 
   const venue = claimed.venue?.trim();
   if (venue && record.journalArticle && record.venues.length > 0 && !PREPRINT_VENUE.test(venue)

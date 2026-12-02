@@ -5,6 +5,13 @@
 // DataCite registers every arXiv DOI (10.48550/arXiv.*), Zenodo, figshare and
 // Dryad, and most dataset and software DOIs. Pass 1 asks it after Crossref
 // answers 404. No key or contact address is needed.
+//
+// A Zenodo or figshare concept DOI names every version of a work at once. Its
+// record carries the latest version's year (Matplotlib's, created in 2017 with
+// its first release, is dated by its hundredth), so a bibliography citing the
+// release its author used gives an earlier year; such a record says it has
+// versions (`versionCount`, `HasVersion` links), and was created with the
+// first.
 
 import { askRegistry, isGone, nameFromDisplay, yearOf, type Lookup, type WorkName, type WorkRecord } from './work-record.js';
 
@@ -32,6 +39,17 @@ export interface DataciteAttributes {
   dates?: Array<{ date?: string; dateType?: string }>;
   /** A string in older records, an object in schema 4.5. */
   publisher?: string | { name?: string };
+  /** When the DOI was registered: for a concept DOI, with its first version. */
+  created?: string;
+  /** How many versions a concept DOI names. */
+  versionCount?: number;
+  relatedIdentifiers?: Array<{ relationType?: string }>;
+}
+
+/** Whether the record is a concept DOI's, standing for every version of the work. */
+function namesVersions(a: DataciteAttributes): boolean {
+  return (typeof a.versionCount === 'number' && a.versionCount > 0)
+    || (a.relatedIdentifiers ?? []).some((r) => r?.relationType === 'HasVersion');
 }
 
 function creatorName(c: DataciteCreator): WorkName | null {
@@ -64,6 +82,7 @@ function toRecord(a: DataciteAttributes, raw: unknown): WorkRecord | null {
     raw,
   };
   if (a.doi) rec.doi = a.doi;
+  if (namesVersions(a)) rec.versions = { first: yearOf(a.created) ?? null };
   if (subtitle) rec.subtitle = subtitle;
   if (alt.length > 0) rec.altTitles = alt;
   return rec;
