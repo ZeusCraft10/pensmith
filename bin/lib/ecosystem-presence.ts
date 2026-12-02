@@ -41,6 +41,19 @@ export function isPandocPresent(): boolean {
   }
 }
 
+/**
+ * Probe whether `pdflatex`, the TeX engine Pandoc makes a PDF with, is on
+ * PATH and answers `--version`.
+ */
+export function isPdfEnginePresent(): boolean {
+  try {
+    execFileSync('pdflatex', ['--version'], { stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', timeout: 5000 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function readJson(p: string): unknown {
   try {
     return JSON.parse(readFileSync(p, 'utf8')) as unknown;

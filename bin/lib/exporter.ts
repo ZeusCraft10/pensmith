@@ -38,7 +38,7 @@ import { atomicRename, atomicWriteFile, makeTempDir, removePath, type AtomicWrit
 import { citedKeys, exportCitations, findCitations, type Citation } from './citation-grammar.js';
 import { cslHtmlToLatex, cslHtmlToMarkdown, escapeLatexText } from './csl-html.js';
 import { readBibEntries, readIdentifierFields, selectEntries, toBibtex, toRis, type CslEntry } from './export-bib.js';
-import { isHumanizerSkillPresent, isPandocPresent } from './ecosystem-presence.js';
+import { isHumanizerSkillPresent, isPandocPresent, isPdfEnginePresent } from './ecosystem-presence.js';
 import { exportReplacedDir, homeDirs, packageRoot, paperDir, paperFinalStagedFile, realPath } from './paths.js';
 import { describeFinding, EPOCH_W3CDTF, scanExportBuffer, type TraceFormat } from './trace-scan.js';
 import { lastLines, PANDOC_READER, PandocError, runPandoc, TEX_REFUSED_READ, TEX_SANDBOX_ENV } from './pandoc.js';
@@ -601,14 +601,28 @@ export type ExportFormat = (typeof EXPORT_FORMATS)[number];
 
 /**
  * Why `format` cannot be made on this machine, and what to install, or null
- * when it can: a docx or pdf needs Pandoc (and a pdf a TeX engine too).
+ * when it can: a docx or pdf needs Pandoc, and a pdf pdflatex too (the TeX
+ * engine Pandoc uses). `pdfEnginePresent` is asked only for a pdf.
  */
-export function formatUnavailable(format: ExportFormat, pandocPresent: boolean): { reason: string; remedy: string } | null {
-  if ((format !== 'docx' && format !== 'pdf') || pandocPresent) return null;
-  return {
-    reason: `Pandoc is not installed, so a .${format} cannot be made.`,
-    remedy: `Install Pandoc (https://pandoc.org/installing.html)${format === 'pdf' ? ' and a TeX engine' : ''}, or export with --format md.`,
-  };
+export function formatUnavailable(
+  format: ExportFormat,
+  pandocPresent: boolean,
+  pdfEnginePresent: () => boolean = isPdfEnginePresent,
+): { reason: string; remedy: string } | null {
+  if (format !== 'docx' && format !== 'pdf') return null;
+  if (!pandocPresent) {
+    return {
+      reason: `Pandoc is not installed, so a .${format} cannot be made.`,
+      remedy: `Install Pandoc (https://pandoc.org/installing.html)${format === 'pdf' ? ' and a TeX engine' : ''}, or export with --format md.`,
+    };
+  }
+  if (format === 'pdf' && !pdfEnginePresent()) {
+    return {
+      reason: 'No PDF engine is installed (Pandoc needs pdflatex), so a .pdf cannot be made.',
+      remedy: 'Install a TeX distribution with pdflatex (TeX Live, MiKTeX or MacTeX), or export with --format docx or md.',
+    };
+  }
+  return null;
 }
 
 export interface ExportOptions {

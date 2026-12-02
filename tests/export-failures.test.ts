@@ -12,7 +12,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { compiledPaper, fakePandocPath, pathWithoutPandoc, runCli } from './lib/export-fixture.js';
 
 const BIB = '@article{zeta2020, author = {Zeta, Zed}, title = {Tidal Sediment Transport}, journal = {J}, year = {2020}, doi = {10.1000/zeta}}\n';
@@ -95,4 +95,17 @@ test('done: files from an earlier export do not stay next to the new one', async
   const r = runCli(['done', '--yolo', '--raw', '--format', 'md'], root);
   assert.equal(r.status, 0, `stdout=${r.stdout}\nstderr=${r.stderr}`);
   assert.deepEqual(exportDir(root), ['CITATIONS.bib', 'CITATIONS.ris', 'DRAFT.md']);
+});
+
+test('done --format pdf with Pandoc but no TeX engine is refused before the audit, with nothing kept or sent', { skip: !POSIX }, async () => {
+  const root = await paper();
+  // Only a (fake) Pandoc on PATH: no pdflatex.
+  const PATH = fakePandocPath('exit 0').split(delimiter)[0]!;
+  // No terminal and no --yolo: past the format check, done would audit and keep a pending confirmation (exit 3).
+  const r = runCli(['done', '--raw', '--format', 'pdf'], root, { PATH });
+  assert.equal(r.status, 2, `stdout=${r.stdout}\nstderr=${r.stderr}`);
+  assert.match(r.stdout + r.stderr, /No PDF engine is installed/);
+  assert.match(r.stdout + r.stderr, /pdflatex|TeX/);
+  assert.ok(!existsSync(join(root, '.paper', 'gates', 'export.json')), 'no audit ran and none is kept');
+  assert.deepEqual(exportDir(root), []);
 });
