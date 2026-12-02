@@ -421,6 +421,12 @@ for (const [title, above] of [
   [TIME_CELLS, ['Academic Editor: Jane Editor', `Citation: Doe, J.; Roe, K. ${TIME_CELLS}. Brain Sci. 2014, 5, 123.`]],
   [TIME_CELLS, ['Reviewed by: John Reviewer', `Citation: Doe J and Roe K (2014) ${TIME_CELLS}. Front. Psychol. 5:123.`]],
   [TIME_CELLS, ['Correspondence: Jane Doe', `Citation: Doe J and Roe K (2014) ${TIME_CELLS}. Front. Psychol. 5:123.`]],
+  [TIME_CELLS, ['Correspondence to: Jane Doe', `Citation: Doe J and Roe K (2014) ${TIME_CELLS}. Front. Psychol. 5:123.`]],
+  [TIME_CELLS, ['Reprint requests to: Jane Doe', `Citation: Doe J and Roe K (2014) ${TIME_CELLS}. Front. Psychol. 5:123.`]],
+  // A field's label of the sidebar's own, with its value on the next line, is no heading that introduces another work.
+  [TIME_CELLS, ['DOI:', `Citation: Doe J and Roe K (2014) ${TIME_CELLS}. Front. Psychol. 5:123.`]],
+  [TIME_CELLS, ['Specialty section:', `Citation: Doe J and Roe K (2014) ${TIME_CELLS}. Front. Psychol. 5:123.`]],
+  [TIME_CELLS, ['Funding:', 'Citation:', `Doe J and Roe K (2014) ${TIME_CELLS}. Front. Psychol. 5:123.`]],
   // The work's own byline, set "By" its authors above its title.
   [TIME_CELLS, ['Research Article', 'By Jane Doe and Kim Roe']],
 ] as const) {

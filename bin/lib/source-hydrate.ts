@@ -719,11 +719,12 @@ function mayBeTitle(lines: readonly string[], i: number): boolean {
 
 // The field of a journal's sidebar that gives names: "Reviewed by:", "Edited
 // by: ...", "Academic Editor: ...", "Editor-in-Chief:", "Reviewers:",
-// "*Correspondence: ...", "Corresponding author:", "E-mail: ...". The text
-// before the colon is the field's label, so a title with a subtitle ("Time
-// Cells Revisited: Rhythm Not Attention") is not one.
+// "*Correspondence: ...", "Correspondence to: ...", "Address correspondence
+// to: ...", "Corresponding author:", "Reprint requests to: ...", "E-mail:
+// ...". The text before the colon is the field's label, so a title with a
+// subtitle ("Time Cells Revisited: Rhythm Not Attention") is not one.
 const NAME_FIELD =
-  /^\W*(?:(?:[\p{L}-]+\s+){0,2}(?:by|editors?(?:-in-chief)?|reviewers?|correspondence|(?:corresponding\s+)?authors?|contact)|e-?mail)\s*:/iu;
+  /^\W*(?:(?:[\p{L}-]+\s+){0,2}(?:by|editors?(?:-in-chief)?|reviewers?|correspondence|(?:corresponding\s+)?authors?|contact|reprints?|reprint\s+requests?)(?:\s+(?:to|for))?|e-?mail)\s*:/iu;
 // A sidebar's date or keywords: "Published: 12 May 2014", "Published 12 May
 // 2014", "Published: May 12, 2014", "Keywords: ...".
 const SIDEBAR_FIELD = /^\W*(?:(?:received|revised|accepted|published|available\s+online)\s*:?\s*(?:\d|\p{L}+\.?\s+\d)|key\s*words?\s*:)/iu;
@@ -829,10 +830,28 @@ function referenceAt(c: NamedWork, lines: readonly string[], at: number, before:
 // "Source:", "Target article:"), or a highlight's, a journal club's, an
 // evaluation's or a précis's label.
 const ABOUT_A_WORK = /^[^:]{1,40}:\s*$|\b(?:highlights?|spotlight|journal\s+club|evaluation|pr[ée]cis)\b/iu;
+// A field's label of a work's own first page or sidebar, set with its value
+// on the next line ("DOI:", "Specialty section:", "Funding:", "Received:"),
+// which introduces no other work.
+const OWN_FIELD_LABEL = new RegExp(
+  '^\\W*(?:' +
+    [
+      'doi', 'e?-?issn', 'orcid', 'specialty section', 'section', 'funding(?: information)?', 'financial support', 'received', 'revised',
+      'accepted', 'published(?: online)?', 'available online', 'key ?words?', 'article (?:history|info(?:rmation)?|type)', 'copyright',
+      'licen[cs]e', 'open access', 'abbreviations?', 'data availability(?: statement)?', 'competing interests?', 'conflicts? of interests?',
+      'author contributions?', 'acknowledge?ments?', "publisher['’]?s note", 'subjects?', 'subject areas?',
+    ].join('|') +
+    ')\\s*:\\s*$',
+  'i',
+);
 
-/** Whether `line` introduces a reference to another work (ABOUT_A_WORK), and is no sidebar field that gives names ("Reviewed by:"). */
+/**
+ * Whether `line` introduces a reference to another work (ABOUT_A_WORK), and
+ * is no sidebar field that gives names ("Reviewed by:") or other field of
+ * the work's own (OWN_FIELD_LABEL).
+ */
 function aboutAWork(line: string): boolean {
-  return ABOUT_A_WORK.test(line) && !NAME_FIELD.test(line);
+  return ABOUT_A_WORK.test(line) && !NAME_FIELD.test(line) && !OWN_FIELD_LABEL.test(line);
 }
 
 /** The text of `line` before its first `n` letters, as letters() counts them. */
