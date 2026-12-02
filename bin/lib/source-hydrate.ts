@@ -334,26 +334,39 @@ const NOTICE = new RegExp(
 // "Supplement to: <citation>", "Supporting Information", "SI Appendix",
 // "ONLINE APPENDIX - Not for publication". The heading is the whole line, or
 // goes on with "for", a colon, a full stop or a dash, or with a "to" that
-// ends the line, takes a colon or comes before a quoted title: LaTeX sets
-// "Online Appendix to" on a line of its own, with the title on the next.
-// "to accompany" goes on to the work too. Not one:
+// takes a colon or comes before a quoted title. "to accompany" goes on to the
+// work too. Not one:
 //   - "Supplementary information is available online", a first page's
 //     footnote, nor the same footnote after a colon or a full stop
 //     ("Supplementary Information: The online version contains ...");
 //   - "Supplement to Food Policy" or "Supplement to Volume 12", a journal's
 //     banner.
-const SUPPLEMENT_HEADING = new RegExp(
+// A "to" that ends the line is SUPPLEMENT_TO.
+const SUPPLEMENT_WORDS =
   '^\\W*(?:(?:online|electronic|web|si|data)\\s+)*' +
-    '(?:supplement(?:ary|al)?|appendix|appendices|supporting\\s+(?:information|materials?|data|text))' +
-    '(?:\\s+(?:(?:and|&)\\s+)?(?:online|content|data|materials?|information|appendix|text|figures?|tables?|methods|files?))*' +
+  '(?:supplement(?:ary|al)?|appendix|appendices|supporting\\s+(?:information|materials?|data|text))' +
+  '(?:\\s+(?:(?:and|&)\\s+)?(?:online|content|data|materials?|information|appendix|text|figures?|tables?|methods|files?))*';
+const SUPPLEMENT_HEADING = new RegExp(
+  SUPPLEMENT_WORDS +
     '(?:\\s+(?:s?\\d+|[a-z]))?' +
-    '\\s*(?:$|(?:[:.(–—-]|for\\b|to\\s*(?:$|[:“"‘\'«])|to\\s+accompany\\b)(?!.*\\b(?:online version|(?:is|are) available|available (?:at|from|online|to))\\b))',
+    '\\s*(?:$|(?:[:.(–—-]|for\\b|to\\s*[:“"‘\'«]|to\\s+accompany\\b)(?!.*\\b(?:online version|(?:is|are) available|available (?:at|from|online|to))\\b))',
   'i',
 );
+// A supplement's heading that ends its line in "to": LaTeX sets "Online
+// Appendix to" on a line of its own, with the title on the next. A footnote
+// or a banner can break there too ("Supplementary material to" / "this
+// article is available online.", "Supplement to" / "Food Policy"), so where
+// the title is known, the line is a heading only when the title starts the
+// next line.
+const SUPPLEMENT_TO = new RegExp(`${SUPPLEMENT_WORDS}\\s+to\\s*$`, 'i');
 
-/** Whether `line` is a notice's or a supplement's heading: the work under it is not the PDF's own. */
+/**
+ * Whether `line` is a notice's or a supplement's heading: the work under it
+ * is not the PDF's own. One that ends its line in "to" (SUPPLEMENT_TO) is
+ * taken for one, as the title may start the next line.
+ */
 function notTheWorkHeading(line: string): boolean {
-  return NOTICE.test(line) || SUPPLEMENT_HEADING.test(line);
+  return NOTICE.test(line) || SUPPLEMENT_HEADING.test(line) || SUPPLEMENT_TO.test(line);
 }
 
 /**
@@ -826,7 +839,10 @@ export function pdfIdentity(text: string, work: PrintedWork): PdfIdentity {
     const whole = p === starts[first] && p + title.length === starts[last]! + folded[last]!.length;
     // A notice's or a supplement's heading above the title, or one that the
     // title is printed within ("Commentary: <title>", "Supplement to: <citation>").
-    const marked = above.slice(0, blockEnd).find(notTheWorkHeading);
+    // One that ends its line in "to" heads the title only when the title starts the next line.
+    const marked = above
+      .slice(0, blockEnd)
+      .find((l, i) => NOTICE.test(l) || SUPPLEMENT_HEADING.test(l) || (SUPPLEMENT_TO.test(l) && i === first - 1 && p === starts[first]));
     const holds = p > starts[first]! && first < blockEnd && notTheWorkHeading(opening[first]!);
     if (marked !== undefined || holds) {
       const line = marked ?? opening[first]!;

@@ -220,6 +220,33 @@ for (const above of [
   });
 }
 
+// The same footnote or banner, broken after "to" ("Supplementary material
+// to" / "this article is available online."): pdf.js can read a first page's
+// footnote before its title. What follows the "to" is not the title, so the
+// line is no supplement's heading, and the article is still the article.
+for (const above of [['Supplementary material to', 'this article is available online.'], ['Supplement to', 'Food Policy']]) {
+  test(`pass 3: "${above.join(' / ')}" above an article's title does not make it a supplement`, async () => {
+    const article = textPdf([
+      ...above,
+      'Are small farms really more productive than large farms?',
+      'Fernando M. Aragón, Diego Restuccia, Juan Pablo Rud',
+      'Abstract',
+      'Farm size measures pick up size-dependent market distortions and decreasing returns to scale.',
+    ]);
+    const draft = [
+      '# Results',
+      '',
+      'Farm size measures "pick up size-dependent market distortions and decreasing returns to scale" [@aragon2022, p. 1].',
+      '',
+      'Aragón and colleagues note that "yields pick up size-dependent market distortions and decreasing returns to scale" [@aragon2022, p. 1].',
+      '',
+    ].join('\n');
+    const results = await pass3(draft, ARAGON_BIB, { '/article.pdf': article });
+    assert.deepEqual(results.map((r) => r.verdict), ['OK', 'NOT_FOUND'], showPass3(results));
+    for (const r of results) assert.doesNotMatch(r.reason, /heading|could not confirm/);
+  });
+}
+
 // A commentary or a reply prints the work it is about under its own title and
 // byline: that work's title, then its authors as a reference names them.
 // Frontiers' General Commentary also prints the work's title in its own
