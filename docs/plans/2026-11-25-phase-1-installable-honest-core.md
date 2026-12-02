@@ -67,7 +67,7 @@ Defaults (the owner may revise these later):
 
 ## Tasks
 
-Order: T01 → T13 and T15 run sequentially on the branch, with the controller follow-ups A2F (after T09), A3F (after T13) and A4F (after T15), then the hardening tasks H1–H10 from the whole-branch review. T14 (packaging) runs in a parallel worktree and is merged before T15.
+Order: T01 → T13 and T15 run sequentially on the branch, with the controller follow-ups A2F (after T09), A3F (after T13) and A4F (after T15), then the hardening tasks H1–H10 from the whole-branch review, with the follow-ups H1F and H2F. T14 (packaging) runs in a parallel worktree and is merged before T15.
 
 ### T01 — Live network by default; cassettes are test-only
 **Issues:** `cassette-replay-production-default`, `http-ignores-proxy-env`, `cassette-committed-personal-email`
@@ -548,6 +548,26 @@ Rules for every H task:
 - R73: the SessionStart hook works on the Claude Code versions the README says it supports. Do not rely on a hooks.json field older versions strip, and test the hook command as Claude Code would run it.
 - R74: Pass 2 and Pass 4 use the shared fence stripper (untrusted-fence.ts), and the injection test checks the production function, not a copy of it.
 - R75: the weekly cassette-refresh workflow either really re-records, through the recorder, with contact emails scrubbed, or it is removed.
+
+### H1F — Citation grammar follow-ups, and a Pandoc cross-check
+**Findings:** H1's three parked findings and its two minors. Their full text, with repros, is in `/tmp/claude-0/-home-user-pensmith/d215d403-59ed-5fd5-8322-103c08c7e93a/scratchpad/phase1/ha-results.json` (results[0].parked and .minors).
+- Critical: a single-quoted quotation that starts with a bracket, an ellipsis, a digit, emphasis or a link (`‘[e]very …’`, `'...every …'`, `‘40 per cent …’`, `'*every* …'`) is never checked. Open a `'` or `‘` before these as Pandoc does, and keep it only when a closer is found. Decades (`'90s`) and the clipped words stay apostrophes.
+- The apostrophe rule after emphasis, an abbreviation or math fails open inside a single quotation that Pandoc opened (`As 'the *survey' put it*'…' [@k]`). Read the `'` as an apostrophe only when Pandoc cannot be inside an open single quotation there; otherwise let it open.
+- `$…$` spans that cross list items, definition items, line blocks or table cells hide typed citations and quotations. End math spans at those boundaries. Inside math, keep flagging prefixed identifiers, author-year with a capitalised surname, and the arguments of `\operatorname`, `\mathtt`, `\mathsf` and the commands texmath cannot convert.
+- The two minors: author-date entries without list markers under a "Sources" heading, and a volume and pages typed as a parenthetical citation.
+- **Pandoc cross-check (the class fix).** Every gap so far is a place where the grammar reads markdown differently from Pandoc. So wherever Pandoc is available, take Pandoc's own reading as a second source of truth:
+  - `done` always has Pandoc for docx, pdf and tex. It parses the exact exported text with `pandoc -f markdown -t json`, using the exporter's reader options, and collects every `Cite` key and every `Quoted` span.
+  - `verify` does the same when Pandoc is on PATH. Without Pandoc it says once that the cross-check did not run.
+  - A `Cite` key the grammar did not find is checked by Pass 1.
+  - A `Quoted` span of the length Pass 3 checks that no grammar quotation covers blocks the section or export. Use UNPARSEABLE, or a new verdict that says the grammar and Pandoc disagree, and quote the span and its line. It never passes unchecked.
+  - Test it with every parked form above, through the real verify CLI in the export lane, and through done with a docx export.
+  - Document in the README that the full check needs Pandoc.
+
+### H2F — Pass 3 source identity follow-ups
+**Findings:** H2's parked finding and its two minors, in `scratchpad/phase1/ha-results.json` (results[1]).
+- A heading line that ends in "to" ("Online Appendix to", "Supplement to", "Appendix to", "Supplementary Material to"), set above a reprinted title, must refute the PDF as the work, as before. "Supplement to Food Policy" and "Supplement to Volume 106" stay journal banners. Test with pass3-pdf-identity cases and a source-hydrate refusal.
+- Commentary layouts outside NOTICE (`Discussion of`, `Invited commentary on`, `Authors' reply to`, `Re:`) are never confirmed as the work they discuss.
+- A work's own PDF with a `Running head:` line, or a citation line naming its own authors above the title, stays confirmed.
 
 ## Phase 1 exit criteria (controller verifies before declaring done)
 
