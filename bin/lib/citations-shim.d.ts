@@ -1,7 +1,7 @@
 // bin/lib/citations-shim.d.ts — Ambient declaration for citation-js's core.
 //
 // `@citation-js/core@0.7` ships no `.d.ts` and no @types package exists.
-// We declare only the narrow surface that the D-19 chokepoint
+// We declare only the narrow surface that the chokepoint
 // (bin/lib/citations.ts) consumes, plus the three plugins it loads for their
 // side effect (BibTeX, RIS, CSL):
 //   - `Cite` class with `data` field and `format()` method
@@ -23,9 +23,9 @@
 //
 // Widening this shim is a chokepoint-bypass smell — new fields go via
 // the citations.ts wrapper API, not by widening global typings.
-// Downstream callers (Plan 04 bin/lib/bibtex-write.ts, Plan 09
-// tests/bibtex-write.test.ts) import { Cite } from './citations.js' to
-// preserve the D-19 LOCKED chokepoint singleton.
+// Other modules (bin/lib/bibtex-write.ts, tests/bibtex-write.test.ts)
+// import { Cite } from './citations.js', so citations.ts stays the only
+// module that imports citation-js.
 
 declare module '@citation-js/core' {
   export interface CiteData extends Record<string, unknown> {

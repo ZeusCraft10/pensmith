@@ -1,4 +1,4 @@
-// bin/lib/citations.ts — BibTeX parse + APA render chokepoint per D-19 / CITE-04.
+// bin/lib/citations.ts — the BibTeX parse and citation render chokepoint.
 //
 // SOLE call site for citation-js in the repo. The ESLint chokepoint
 // (eslint.config.js → no-restricted-imports for `citation-js` and every
@@ -60,13 +60,12 @@
 // process. The Map check BEFORE every templates.add is the collision guard.
 //
 // =====================================================================
-//   Re-export Cite (CYCLE-3 NEW-H-1)
+//   Re-export Cite
 // =====================================================================
-// Downstream chokepoint consumers (Plan 04 bin/lib/bibtex-write.ts and
-// Plan 09 tests/bibtex-write.test.ts) need the Cite class. They import
-// `{ Cite } from './citations.js'` instead of from citation-js, preserving
-// the D-19 LOCKED chokepoint singleton: bin/lib/citations.ts remains the
-// SOLE source that imports citation-js.
+// Other modules that need the Cite class (bin/lib/bibtex-write.ts,
+// tests/bibtex-write.test.ts) import `{ Cite } from './citations.js'`
+// instead of from citation-js, so this file stays the only one that
+// imports citation-js.
 //
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -627,11 +626,10 @@ export function normalizeStyleName(name: string): string | null {
 }
 
 /**
- * The preset for a discipline slug, read from templates/presets/disciplines.json
- * (the one place presets are defined). An unknown discipline uses the `other`
- * preset; undefined when the presets cannot be read.
+ * The preset of `discipline` itself, read from templates/presets/disciplines.json
+ * (the one place presets are defined); undefined when it has none (no
+ * fallback to `other`) or the presets cannot be read.
  */
-/** The preset of `discipline` itself, or undefined when it has none (no fallback to `other`). */
 export function disciplinePresetOf(discipline: string): Record<string, unknown> | undefined {
   try {
     const presets = JSON.parse(readFileSync(path.join(PKG_ROOT, 'templates', 'presets', 'disciplines.json'), 'utf8')) as Record<string, Record<string, unknown> | undefined>;
@@ -641,13 +639,12 @@ export function disciplinePresetOf(discipline: string): Record<string, unknown> 
   }
 }
 
+/**
+ * The preset for a discipline slug, in any case. An unknown discipline uses
+ * the `other` preset; undefined when the presets cannot be read.
+ */
 export function disciplinePreset(discipline: string): Record<string, unknown> | undefined {
-  try {
-    const presets = JSON.parse(readFileSync(path.join(PKG_ROOT, 'templates', 'presets', 'disciplines.json'), 'utf8')) as Record<string, Record<string, unknown> | undefined>;
-    return presets[discipline.toLowerCase()] ?? presets['other'];
-  } catch {
-    return undefined;
-  }
+  return disciplinePresetOf(discipline.toLowerCase()) ?? disciplinePresetOf('other');
 }
 
 /** The default citation style for a discipline slug (its preset's `defaultCitationStyle`), else APA. */

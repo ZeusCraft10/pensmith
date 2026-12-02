@@ -78,7 +78,7 @@ test('COMP-05: computeCitationDensity NEVER throws and NEVER signals a block (wa
   assert.ok(!('refused' in (r as unknown as Record<string, unknown>)), 'density report must not carry a block/refuse signal');
 });
 
-test('COMP-05: the intake discipline names select their own preset band (templates/presets/disciplines.json)', () => {
+test('density: the intake discipline names select their own preset band (templates/presets/disciplines.json)', () => {
   // 25 citations per 1000 words: biology's own target, but above the default band.
   const text = `${Array(39).fill('word').join(' ')} [@a]`;
   for (const [discipline, comparison] of [['biology', 'within'], ['computer-science', 'within'], ['literature', 'above'], ['bio', 'within']] as const) {
