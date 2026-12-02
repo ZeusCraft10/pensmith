@@ -13,8 +13,9 @@
 // export of a text with an image is refused before anything is fetched:
 // Pandoc would read the image from wherever its address points. TeX math is
 // the one text Pandoc passes to TeX as written, so a pdf or .tex of math that
-// Pandoc's own math reader cannot read (an unknown command such as \input,
-// or TeX's ^^ character codes) is refused on any TeX engine; and TeX Live's
+// Pandoc's own math reader cannot read (an unknown command such as \input)
+// or passes over unread (a definition, a \tag's argument, TeX's ^^
+// character codes) is refused on any TeX engine; and TeX Live's
 // pdflatex also runs with file reads and writes kept to its own folder and
 // no shell. Pandoc's reading of the text for these checks runs in its
 // sandbox.
@@ -135,6 +136,22 @@ test('export: TeX in math that Pandoc cannot read as math is refused for a pdf o
     ['a command called by name', `$\\UseName{input}{${abs}}$`],
     ['math in a note', `Text.^[See $\\input{${abs}}$.]`],
     ['math in a heading', `### On $\\openin1=${abs}$`],
+    // Pandoc's math reader accepts a definition without reading the body of
+    // a macro the formula does not use. Redefining `\)`, which Pandoc writes
+    // to close the formula, runs the body there.
+    ['a redefined closing delimiter', `$\\renewcommand{\\)}{\\input{${abs}}\\csname ) \\endcsname}$`],
+    ['an unused new command', `$\\newcommand{\\x}{\\input{${abs}}}$`],
+    ['a redefined math command', `$\\renewcommand{\\alpha}{\\input{${abs}}}$`],
+    ['a new environment', `$\\newenvironment{x}{\\input{${abs}}}{}$`],
+    ['a provided command', `$\\providecommand*{\\x}{\\input{${abs}}}$`],
+    ['a math operator', `$\\DeclareMathOperator{\\x}{\\input{${abs}}}$`],
+    ['a definition of math alone', '$\\newcommand{\\x}{\\alpha} \\x$'],
+    // It takes a \tag's or \label's argument as written, too; TeX runs it,
+    // and prints a \tag's in the pdf.
+    ['a file command in a tag', `$$x \\tag{\\input ${abs} }$$`],
+    ['a command built in a tag', `$$x \\tag*{\\csname input\\endcsname ${abs} }$$`],
+    ['a file command in a label', `$x \\label{\\input ${abs} }$`],
+    ['a comment in a label', '$x \\label{a%}$'],
   ] as const;
   for (const format of ['pdf', 'latex'] as const) {
     for (const [form, body] of refused) {
@@ -150,11 +167,52 @@ test('export: TeX in math that Pandoc cannot read as math is refused for a pdf o
     'An integral $\\int_0^1 x^2\\,dx$, a fraction $\\frac{a}{b}$, $\\mathrm{input}$ and $\\text{input data}$.',
     '$$\\begin{aligned} a &= b \\\\ c &= d \\end{aligned}$$',
     'A matrix $\\begin{pmatrix} 1 & 2 \\end{pmatrix}$ and $\\sum_{i=1}^{n} \\alpha_i$.',
+    '$$E = mc^2 \\tag{1.2}$$ and $$F = ma \\label{eq:newton} \\tag*{A}$$',
+    'A line break before a variable: $$\\begin{aligned} a &= b \\\\def &= g \\end{aligned}$$',
   ];
   for (const format of ['pdf', 'latex'] as const) {
     for (const body of fine) assert.equal(await pandocRefusal(`# Paper\n\n${body}\n`, format), null, `${format}: ${body}`);
   }
+  // A command Pandoc's math reader does not know is refused even when it is
+  // harmless, as the README says: a cross-reference, a text command.
+  for (const body of ['$\\eqref{eq:one}$', '$\\emph{x}$']) {
+    const err = await pandocRefusal(`# Paper\n\n${body}\n`, 'latex');
+    assert.ok(err instanceof ExportError && err.kind === 'invalid-input', body);
+  }
   assert.equal(await pandocRefusal(`# Paper\n\n$\\input{${abs}}$\n`, 'docx'), null);
+});
+
+test('export: a .tex compiled by TeX that reads any file never gets math that redefines a command or runs one in a tag', tools(), async () => {
+  const secret = secretFile();
+  for (const [form, body] of [
+    ['a redefined closing delimiter', `A formula $\\renewcommand{\\)}{\\input{${secret}}\\csname ) \\endcsname}$ here.`],
+    ['a file command in a tag', `A formula\n\n$$x \\tag{\\input ${secret} }$$\n\nhere.`],
+  ] as const) {
+    // The case is live: the .tex Pandoc writes for it, compiled by a TeX that
+    // may read any file (MiKTeX, or TeX Live as installed), shows the file.
+    const stage = mkdtempSync(join(tmpdir(), 'pensmith-tex-compile-'));
+    writeFileSync(join(stage, 'manuscript.md'), `# Paper\n\n${body}\n`);
+    await runPandoc(['manuscript.md', ...PANDOC_READER, '--to', 'latex', '--standalone', '--output', 'out.tex'], { cwd: stage });
+    const tex = spawnSync('pdflatex', ['-interaction=nonstopmode', 'out.tex'], {
+      cwd: stage, encoding: 'utf8', env: { ...process.env, openin_any: 'a' },
+    });
+    assert.ok(existsSync(join(stage, 'out.pdf')), `${form}: ${tex.stdout.slice(-500)}`);
+    assert.ok(squeezed(await textOf(join(stage, 'out.pdf'))).includes(SECRET), `${form}: without the check, the file is in the pdf`);
+
+    // The export writes no such .tex, and no such pdf: the math is refused
+    // before TeX runs, not by TeX Live's sandbox or by the trace scan finding
+    // the file's path (a file outside the paper's, home and temporary folders
+    // has no path the scan looks for).
+    for (const format of ['latex', 'pdf'] as const) {
+      const { root, inputPath } = paper(`# Paper\n\n## Data\n\n${body}\n`);
+      await assert.rejects(
+        exportDraft({ inputPath, format, paperRoot: root }),
+        (err: unknown) => err instanceof ExportError && err.kind === 'invalid-input' && err.details.some((d) => d.startsWith('math: ')),
+        `${format}, ${form}`,
+      );
+      assert.ok(!existsSync(join(root, '.paper', 'export')), `${format}, ${form}: nothing is exported`);
+    }
+  }
 });
 
 test('export: a docx or pdf of a text with an image is refused, and nothing is read or fetched', tools(), async () => {

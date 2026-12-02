@@ -17,8 +17,8 @@
 // absolute path reaches its metadata. It reads raw TeX as text and no YAML
 // block as metadata (PANDOC_READER), a docx or pdf of a text with an image is
 // refused (Pandoc would read the file or fetch the address for it, outside
-// http.ts), and so is a pdf or .tex of math Pandoc's math reader cannot read
-// (TeX would run it as a command). TeX Live's TeX also runs with reads and
+// http.ts), and so is a pdf or .tex of math Pandoc's math reader does not
+// read as math (TeX would run it as a command). TeX Live's TeX also runs with reads and
 // writes kept to its own folder (TEX_SANDBOX_ENV): nothing in the text makes
 // either read a local file, fetch an address or run a program.
 //
@@ -508,6 +508,38 @@ const shown = (s: string): string => {
 // math reader takes it as text, so a formula holding it is refused itself.
 const TEX_CHAR_CODE = '^^';
 
+// A command, not preceded by an escaped backslash (`\\def` is a line break
+// and the letters d, e, f).
+const command = (names: string): RegExp => new RegExp(String.raw`(?<!\\)(?:\\\\)*\\(?:${names})(?![A-Za-z])`, 'g');
+
+// Pandoc's math reader accepts a definition (\newcommand and its kin)
+// without reading the body of a macro the formula does not use, and a
+// definition may change a command Pandoc's LaTeX writes after the formula,
+// its closing `\)` among them, which then runs the body. So every command
+// that defines a command, assigns to TeX's state or builds a command from its
+// name is refused wherever it stands, those the reader does not know too
+// (another version may know them). A formula never needs one.
+const TEX_DEFINITION = command(
+  [
+    '(?:re)?newcommand', 'providecommand', '(?:re)?newenvironment', 'provideenvironment',
+    'Declare[A-Za-z]*', '(?:New|Renew|Provide)[A-Za-z]*', 'newif',
+    '[gex]?def', '(?:char|mathchar|count|dimen|skip|muskip|toks)def', 'let', 'futurelet',
+    'global', 'long', 'outer', 'protected', 'every[a-z]+', 'after(?:group|assignment)',
+    'catcode', '[lu]ccode', 'mathcode', 'delcode', 'sfcode',
+    'csname', 'expandafter', 'noexpand', 'scantokens',
+  ].join('|'),
+);
+
+// It takes the argument of \label and \tag as written, to the first `}`,
+// without reading it; TeX runs it, and prints a \tag's in the pdf. One that
+// holds a command, a brace or a comment is refused (group 1 is unmatched).
+const TEX_LABEL = new RegExp(`${command('label|tag').source}(\\s*\\*?\\s*\\{[^{}\\\\%]*\\})?`, 'g');
+
+/** Whether TeX could run, in formula `tex`, a command Pandoc's math reader passes over. */
+function unreadByMathReader(tex: string): boolean {
+  return tex.includes(TEX_CHAR_CODE) || tex.search(TEX_DEFINITION) !== -1 || [...tex.matchAll(TEX_LABEL)].some((m) => m[1] === undefined);
+}
+
 /**
  * Why Pandoc may not make a .`format` of `md`, or null when it may: what in
  * it would make Pandoc or TeX read a local file, fetch an address or run a
@@ -517,12 +549,13 @@ const TEX_CHAR_CODE = '^^';
  *     itself, outside http.ts's checks and offline mode. (The LaTeX writer
  *     only names an image.)
  *   - In a pdf or a .tex, TeX math that Pandoc's own math reader cannot
- *     read, or that holds TeX's ^^ character codes. Math is the one text
- *     Pandoc passes to TeX as written, and the math reader knows only math
- *     commands, so this keeps out a command that reads a file (`\input`),
- *     writes one or runs a program (`\write18`), on any TeX engine: TeX
- *     Live's sandbox (TEX_SANDBOX_ENV) is not read by MiKTeX, and a .tex is
- *     compiled by the user's own TeX.
+ *     read, or that it passes over unread (unreadByMathReader: TeX's ^^
+ *     character codes, a definition, a \label's or \tag's argument). Math is
+ *     the one text Pandoc passes to TeX as written, and the math reader
+ *     knows only math commands, so this keeps out a command that reads a
+ *     file (`\input`), writes one or runs a program (`\write18`), on any TeX
+ *     engine: TeX Live's sandbox (TEX_SANDBOX_ENV) is not read by MiKTeX,
+ *     and a .tex is compiled by the user's own TeX.
  * The text is read in Pandoc's sandbox; with no Pandoc there is nothing to
  * ask (a .tex is then written by the offline writer, which escapes math).
  */
@@ -544,14 +577,15 @@ export async function pandocRefusal(md: string, format: ExportFormat): Promise<E
   const math = await mathPandocCannotRead(reading);
   if (math.status === 'failed') return new ExportError('tool-failed', `Pandoc could not read the paper's math (${math.why}).`);
   const unread = new Set(math.unread.map((m) => m.tex));
-  const unsafe = reading.math.filter((m) => unread.has(m.tex) || m.tex.includes(TEX_CHAR_CODE));
+  const unsafe = reading.math.filter((m) => unread.has(m.tex) || unreadByMathReader(m.tex));
   if (unsafe.length === 0) return null;
   const ext = format === 'latex' ? 'tex' : format;
   return new ExportError(
     'invalid-input',
-    `The paper's math holds TeX that Pandoc's math reader cannot read, which pensmith does not pass to TeX in a .${ext}: ` +
+    `The paper's math holds TeX that Pandoc's math reader does not read as math, which pensmith does not pass to TeX in a .${ext}: ` +
       'TeX would run it as a command, which may read a local file into the document or run a program. ' +
-      'Write the formula with standard math commands, without ^^ character codes ' +
+      'Write each formula with standard math commands only: no definition such as \\newcommand, no command in a \\label or ' +
+      '\\tag, no ^^ character codes, and no text or cross-reference command such as \\emph or \\eqref ' +
       '(an export with --format docx or md keeps it as written).',
     [...new Set(unsafe.map((m) => `math: ${shown(m.tex)}`))],
   );

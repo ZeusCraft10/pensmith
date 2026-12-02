@@ -24,7 +24,7 @@ export const PANDOC_READER: readonly string[] = ['--from', 'markdown-yaml_metada
  * The TeX engine's environment for a PDF export: kpathsea reads and writes
  * only files in TeX's own working folder (no absolute path, no `..`, no dot
  * file), and no shell command runs. TeX math is passed to TeX as written; the
- * exporter refuses math Pandoc's math reader cannot read before TeX runs
+ * exporter refuses math Pandoc's math reader does not read before TeX runs
  * (pandocRefusal), and this keeps `$\input{/a/file}$` from putting a local
  * file in the PDF should anything pass that. MiKTeX does not read these
  * variables, so on MiKTeX that refusal is the only guard.
