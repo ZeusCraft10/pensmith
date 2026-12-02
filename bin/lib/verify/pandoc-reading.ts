@@ -48,7 +48,7 @@ export interface PandocQuote {
 
 /** How Pandoc read a text, or why it did not. */
 export type PandocReading =
-  | { status: 'read'; keys: string[]; quotes: PandocQuote[] }
+  | { status: 'read'; keys: string[]; quotes: PandocQuote[]; images: string[] }
   | { status: 'missing' }
   | { status: 'failed'; why: string };
 
@@ -82,10 +82,11 @@ const BLOCKS = new Set([
   'Div', 'Table', 'Figure', 'MetaInlines', 'MetaBlocks', 'MetaString',
 ]);
 
-/** Every key Pandoc cites in `doc`, in order, and every quotation it reads, in order. */
-function readAst(doc: unknown): { keys: string[]; quotes: PandocQuote[] } {
+/** Every key Pandoc cites in `doc`, every quotation it reads, and every image's address, each in order. */
+function readAst(doc: unknown): { keys: string[]; quotes: PandocQuote[]; images: string[] } {
   const keys: string[] = [];
   const quotes: PandocQuote[] = [];
+  const images: string[] = [];
   // The words printed so far in the block being read, and its inline
   // quotations, each with where its words end, to take the words after it.
   let block: { words: string[]; open: Array<{ q: PandocQuote; end: number }> } = { words: [], open: [] };
@@ -114,6 +115,10 @@ function readAst(doc: unknown): { keys: string[]; quotes: PandocQuote[] } {
       return;
     }
     if (t === 'Note') { inBlockOfItsOwn(() => walk(n.c, false)); return; }
+    if (t === 'Image') {
+      const target = (n.c as unknown[])[2];
+      if (Array.isArray(target) && typeof target[0] === 'string') images.push(target[0]);
+    }
     if (NOT_QUOTED_TEXT.has(t)) return;
     if (t === 'Quoted') {
       const inner = (n.c as unknown[])[1];
@@ -133,7 +138,7 @@ function readAst(doc: unknown): { keys: string[]; quotes: PandocQuote[] } {
     else for (const v of Object.values(n)) walk(v, inQuote);
   };
   walk(doc, false);
-  return { keys, quotes };
+  return { keys, quotes, images };
 }
 
 // Pandoc older than 2.15 has no sandbox. Reading markdown into JSON reads no

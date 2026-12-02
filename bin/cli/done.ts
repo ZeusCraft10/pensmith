@@ -39,6 +39,7 @@ import {
   exportDraft,
   ExportError,
   formatUnavailable,
+  pandocRefusal,
   runHumanizer,
   type ExportFormat,
 } from '../lib/exporter.js';
@@ -761,6 +762,15 @@ export const doneCommand = defineCommand({
       );
       process.exitCode = EXIT_REFUSED;
       return { ok: false };
+    }
+    // What in the text Pandoc may not be given (an image it would read or
+    // fetch) is refused now too. The exporter checks the text it is given again.
+    const pandocRefused = await pandocRefusal(draftMd, format);
+    if (pandocRefused) {
+      process.stdout.write(`pensmith done: ${pandocRefused.message} Nothing was exported.\n`);
+      for (const d of pandocRefused.details) process.stdout.write(`  ${d}\n`);
+      process.exitCode = pandocRefused.kind === 'tool-failed' ? EXIT_ERROR : EXIT_REFUSED;
+      return { ok: false, exportFailed: pandocRefused.kind };
     }
 
     // An export confirmation kept from an earlier run without a terminal: its

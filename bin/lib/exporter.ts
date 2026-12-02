@@ -14,7 +14,12 @@
 //   latex  — Pandoc --standalone when present (a file that compiles), else
 //            the offline writer below.
 // Pandoc runs inside the staging folder with relative file names, so no
-// absolute path reaches its metadata.
+// absolute path reaches its metadata. It reads raw TeX as text and no YAML
+// block as metadata (PANDOC_READER), a docx or pdf of a text with an image is
+// refused (Pandoc would read the file or fetch the address for it, outside
+// http.ts), and TeX runs with reads and writes kept to its own folder
+// (TEX_SANDBOX_ENV): nothing in the text makes either read a local file or
+// fetch an address.
 //
 // A docx or pdf that cannot be made (no Pandoc, no TeX engine) is a refusal
 // that names the missing tool; it is never swapped for a Markdown file.
@@ -35,7 +40,8 @@ import { readBibEntries, readIdentifierFields, selectEntries, toBibtex, toRis, t
 import { isHumanizerSkillPresent, isPandocPresent } from './ecosystem-presence.js';
 import { homeDirs, packageRoot, paperDir, paperFinalStagedFile, realPath } from './paths.js';
 import { describeFinding, EPOCH_W3CDTF, scanExportBuffer, type TraceFormat } from './trace-scan.js';
-import { lastLines, PANDOC_READER, PandocError, runPandoc } from './pandoc.js';
+import { lastLines, PANDOC_READER, PandocError, runPandoc, TEX_REFUSED_READ, TEX_SANDBOX_ENV } from './pandoc.js';
+import { readWithPandoc } from './verify/pandoc-reading.js';
 
 // PKG_ROOT — templates/citation-styles/ resolves against the install root.
 const PKG_ROOT = packageRoot();
@@ -472,16 +478,48 @@ const STAGED: AtomicWriteOptions = { fsync: false };
 /** Run Pandoc for an export in `cwd`; its warnings (stderr), or an ExportError that names the failure. */
 async function runExportPandoc(args: string[], cwd: string, format: ExportFormat): Promise<string> {
   try {
-    return (await runPandoc(args, { cwd })).stderr;
+    return (await runPandoc(args, { cwd, ...(format === 'pdf' ? { env: TEX_SANDBOX_ENV } : {}) })).stderr;
   } catch (err) {
     if (!(err instanceof PandocError)) throw err;
     if (err.kind === 'missing') throw new ExportError('missing-tool', err.message);
     if (format === 'pdf' && (err.code === 47 || /not found\. Please select a different --pdf-engine/i.test(err.stderr))) {
       throw new ExportError('missing-tool', 'No PDF engine is installed (Pandoc needs pdflatex or another TeX engine).', [lastLines(err.stderr)]);
     }
+    const refused = TEX_REFUSED_READ.exec(err.stderr);
+    if (format === 'pdf' && refused) {
+      throw new ExportError(
+        'invalid-input',
+        `The paper asks TeX to read or write a file outside the export (${refused[1]}), most likely a command in TeX math; ` +
+          'pensmith never lets TeX open a local file. Remove the command from the text.',
+        [lastLines(err.stderr)],
+      );
+    }
     if (err.kind === 'timeout') throw new ExportError('tool-failed', 'Pandoc did not finish within 3 minutes.');
     throw new ExportError('tool-failed', err.message, [lastLines(err.stderr)]);
   }
+}
+
+/**
+ * Why Pandoc may not make a .`format` of `md`, or null when it may: what in
+ * it would make Pandoc read a local file or fetch an address. That is an
+ * image in a docx or pdf, which Pandoc embeds from wherever its address
+ * points: a path outside the paper, or a URL it would fetch itself, outside
+ * http.ts's checks and offline mode. (The LaTeX writer only names an image.)
+ * The text is read in Pandoc's sandbox; with no Pandoc there is nothing to ask.
+ */
+export async function pandocRefusal(md: string, format: ExportFormat): Promise<ExportError | null> {
+  if (format !== 'docx' && format !== 'pdf') return null;
+  const reading = await readWithPandoc(md);
+  if (reading.status === 'missing') return null;
+  if (reading.status === 'failed') return new ExportError('tool-failed', `Pandoc could not read the text (${reading.why}).`);
+  if (reading.images.length === 0) return null;
+  return new ExportError(
+    'invalid-input',
+    `The paper holds an image, which pensmith does not put in a .${format}: Pandoc would read the file or fetch the ` +
+      "address itself, outside pensmith's checks. Remove it and add the figure to the exported document yourself " +
+      '(an export with --format md keeps it as written).',
+    reading.images.map((src) => `image: ${src.length > 80 ? `${src.slice(0, 80)}…` : src}`),
+  );
 }
 
 /** Turn unknown narrative `@word`s into plain text so Pandoc does not cite them. */
@@ -504,7 +542,10 @@ async function pandocExport(
 ): Promise<string> {
   let manuscript = escapeUncited(md, ignored).replace(/\s+$/, '');
   if (cites.length > 0) manuscript += `\n\n## ${referencesHeading(style)}\n\n::: {#refs}\n:::`;
-  await atomicWriteFile(join(stage, 'manuscript.md'), `${manuscript}\n`, STAGED);
+  manuscript += '\n';
+  const refusal = await pandocRefusal(manuscript, format);
+  if (refusal) throw refusal;
+  await atomicWriteFile(join(stage, 'manuscript.md'), manuscript, STAGED);
 
   const ext = format === 'latex' ? 'tex' : format;
   const output = `${stem}.${ext}`;

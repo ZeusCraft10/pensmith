@@ -226,6 +226,9 @@ export default [
       // The MockAgent harness the two files above share: installs the agent
       // and points the HTTP cache at a per-test tmpdir.
       'tests/lib/mock-registries.ts',
+      // Runs a local node:http server that counts requests, to prove Pandoc
+      // and TeX fetch nothing for an export.
+      'tests/export-sandbox.test.ts',
     ],
     rules: {
       'no-restricted-imports': 'off',

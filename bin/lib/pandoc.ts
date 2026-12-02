@@ -10,12 +10,26 @@ import { execFile } from 'node:child_process';
 
 /**
  * How Pandoc reads a draft: the export and the verifier's cross-check alike.
- * pensmith's text takes nothing from document metadata (the title comes from
- * the outline, the references from CITATIONS.bib), so a YAML block in it is
- * never read as metadata, where `references:` would replace the checked
- * bibliography (the verifier blocks such a block too: metadata-block.ts).
+ * The text is model-written or hand-edited, so nothing in it is passed on as
+ * a command:
+ *   - no YAML block is read as document metadata, where `references:` would
+ *     replace the checked bibliography (the verifier blocks such a block
+ *     too: metadata-block.ts); the title comes from the outline;
+ *   - raw TeX (`\input{…}`) and raw-format blocks (```{=latex}) are read as
+ *     the text they are, so TeX never runs a command from the draft.
  */
-export const PANDOC_READER: readonly string[] = ['--from', 'markdown-yaml_metadata_block'];
+export const PANDOC_READER: readonly string[] = ['--from', 'markdown-yaml_metadata_block-raw_tex-raw_attribute'];
+
+/**
+ * The TeX engine's environment for a PDF export: kpathsea reads and writes
+ * only files in TeX's own working folder (no absolute path, no `..`, no dot
+ * file), and no shell command runs. TeX math is passed to TeX as written, so
+ * this is what keeps `$\input{/a/file}$` from putting a local file in the PDF.
+ */
+export const TEX_SANDBOX_ENV: Readonly<Record<string, string>> = { openin_any: 'p', openout_any: 'p', shell_escape: 'f' };
+
+/** What kpathsea prints when it refuses a file under TEX_SANDBOX_ENV. */
+export const TEX_REFUSED_READ = /Not (?:reading from|writing to) (.+?) \(open(?:in|out)_any = p\)/;
 
 /** Why a Pandoc run gave no output. */
 export type PandocFailureKind = 'missing' | 'timeout' | 'failed';
@@ -42,6 +56,8 @@ export interface PandocRunOptions {
   timeoutMs?: number;
   /** The most it may write to stdout or stderr, in bytes; default 64 MiB. */
   maxBuffer?: number;
+  /** Variables added to the inherited environment. */
+  env?: Readonly<Record<string, string>>;
 }
 
 const MAX_OUTPUT = 64 * 1024 * 1024;
@@ -58,7 +74,7 @@ export function runPandoc(args: readonly string[], opts: PandocRunOptions): Prom
     const child = execFile(
       'pandoc',
       args,
-      { cwd: opts.cwd, timeout: opts.timeoutMs ?? 180_000, maxBuffer },
+      { cwd: opts.cwd, timeout: opts.timeoutMs ?? 180_000, maxBuffer, ...(opts.env ? { env: { ...process.env, ...opts.env } } : {}) },
       (err, stdout, stderr) => {
         if (!err) {
           resolve({ stdout: String(stdout), stderr: String(stderr ?? '') });
