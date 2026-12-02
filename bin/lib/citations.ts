@@ -618,6 +618,16 @@ export function normalizeStyleName(name: string): string | null {
  * (the one place presets are defined). An unknown discipline uses the `other`
  * preset; undefined when the presets cannot be read.
  */
+/** The preset of `discipline` itself, or undefined when it has none (no fallback to `other`). */
+export function disciplinePresetOf(discipline: string): Record<string, unknown> | undefined {
+  try {
+    const presets = JSON.parse(readFileSync(path.join(PKG_ROOT, 'templates', 'presets', 'disciplines.json'), 'utf8')) as Record<string, Record<string, unknown> | undefined>;
+    return Object.hasOwn(presets, discipline) ? presets[discipline] : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function disciplinePreset(discipline: string): Record<string, unknown> | undefined {
   try {
     const presets = JSON.parse(readFileSync(path.join(PKG_ROOT, 'templates', 'presets', 'disciplines.json'), 'utf8')) as Record<string, Record<string, unknown> | undefined>;

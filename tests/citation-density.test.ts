@@ -77,3 +77,42 @@ test('COMP-05: computeCitationDensity NEVER throws and NEVER signals a block (wa
   assert.ok(Array.isArray(r.warnings), 'warnings is an array (advisory only)');
   assert.ok(!('refused' in (r as unknown as Record<string, unknown>)), 'density report must not carry a block/refuse signal');
 });
+
+test('COMP-05: the intake discipline names select their own preset band (templates/presets/disciplines.json)', () => {
+  // 25 citations per 1000 words: biology's own target, but above the default band.
+  const text = `${Array(39).fill('word').join(' ')} [@a]`;
+  for (const [discipline, comparison] of [['biology', 'within'], ['computer-science', 'within'], ['literature', 'above'], ['bio', 'within']] as const) {
+    const r = computeCitationDensity([{ n: 1, slug: 's', text }], discipline);
+    assert.equal(r.comparison, comparison, `${discipline}: ${JSON.stringify(r)}`);
+    assert.notEqual(r.discipline, 'default', `${discipline} is a known discipline`);
+  }
+  assert.equal(computeCitationDensity([{ n: 1, slug: 's', text }], 'biology').target, 25);
+});
+
+test('compile: the citation density target is the intake discipline, with no --discipline', async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { runCompile } = await import('../bin/lib/compile.js');
+  const { computeDraftHash } = await import('../bin/lib/draft-hash.js');
+  const { writeVerificationFixture } = await import('./lib/verification-fixture.js');
+  const root = mkdtempSync(join(tmpdir(), 'pensmith-density-intake-'));
+  const pdir = join(root, '.paper');
+  const sdir = join(pdir, 'sections', '01-intro');
+  mkdirSync(sdir, { recursive: true });
+  writeFileSync(join(pdir, 'OUTLINE.md'), '# P\n\n| # | slug | title | depends_on | word target | assigned_sources |\n| --- | --- | --- | --- | --- | --- |\n| 1 | intro | Intro | | 300 | |\n');
+  writeFileSync(join(pdir, 'CITATIONS.bib'), '');
+  writeFileSync(join(pdir, 'INTAKE.json'), JSON.stringify({
+    $schemaVersion: 1, topic: 'Cells', discipline: 'biology', length_words: 1500, citation_style: 'apa', audience: 'undergraduate', counterargument: 'none',
+  }));
+  // 25 per 1000 words, as in the case above, counted on prose with no citation the fixture would have to verify.
+  const draft = `${Array(39).fill('word').join(' ')} cells.\n`;
+  writeFileSync(join(sdir, 'DRAFT.md'), draft);
+  writeFileSync(join(sdir, 'PLAN.md'), `---\nsection: 1\nslug: intro\nstatus: verified\nassigned_sources: []\nverified_against_draft_hash: '${computeDraftHash(Buffer.from(draft), [])}'\n---\n`);
+  writeVerificationFixture(sdir, { n: 1, slug: 'intro', draft });
+  const warnings: string[] = [];
+  const r = await runCompile({ paperRoot: root, onWarn: (w: string) => warnings.push(w) });
+  assert.equal(r.refused, false, JSON.stringify(r.refuseReasons));
+  // No citations: below biology's band (15-35), named as biology, not the default.
+  assert.ok(warnings.some((w) => /BELOW the biology target band/.test(w)), warnings.join('\n'));
+});

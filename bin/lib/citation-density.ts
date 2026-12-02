@@ -1,6 +1,7 @@
 // bin/lib/citation-density.ts — COMP-05 citation density vs discipline target.
 //
-// Phase 4 Plan 04-05. PURE, deterministic — no LLM, no network, no I/O. Mirrors
+// Phase 4 Plan 04-05. Deterministic — no LLM, no network; it reads only the
+// bundled discipline presets. Mirrors
 // the structured-result-producer shape of bin/lib/verify/pass1.ts. WARN-ONLY:
 // the report carries warnings; it NEVER throws and NEVER signals a block (COMP-05
 // is advisory).
@@ -10,15 +11,14 @@
 // comparison of the paper-wide mean to the discipline preset target.
 //
 // Discipline preset target (COMP-05): the discipline chosen at intake drives the
-// target citations-per-1000-words band. The discipline is currently surfaced in
-// intake/outline prompts but is NOT yet persisted in a machine-readable config
-// file (Phase 6 export will formalize that). So this module ships a small
-// discipline→target lookup with a DOCUMENTED DEFAULT for any unknown/unset
-// discipline. The caller (compile.ts) passes whatever discipline string it can
-// resolve; the comparison degrades gracefully to the default when the discipline
-// is unknown. The comparison is WARN-only and NEVER blocks compile.
+// target citations-per-1000-words band, read from that discipline's preset
+// (`densityTarget` in templates/presets/disciplines.json, keyed by the names
+// intake stores: computer-science, biology, ...). compile passes the intake's
+// discipline (or --discipline); an unknown or unset one gets a documented
+// default band. The comparison is WARN-only and NEVER blocks compile.
 
 import { findCitations } from './citation-grammar.js';
+import { disciplinePresetOf } from './citations.js';
 
 export interface CitationDensitySectionEntry {
   n: number;
@@ -51,33 +51,22 @@ export interface CitationDensityReport {
   warnings: CitationDensityWarning[];
 }
 
-/**
- * Discipline → target citations-per-1000-words band centre. STEM disciplines
- * cite densely; humanities cite more sparsely. These are coarse defaults — the
- * comparison is advisory, so a rough band is sufficient. The `default` entry is
- * the documented fallback for an unknown / unset discipline.
- */
-const DISCIPLINE_TARGETS: Readonly<Record<string, number>> = {
-  cs: 20,
-  bio: 25,
-  psych: 22,
-  econ: 18,
-  history: 12,
-  lit: 10,
-  philosophy: 12,
-  other: 15,
-  // Documented fallback when the discipline is unknown or unset.
-  default: 15,
+/** The band for an unknown or unset discipline: ±50% around 15 per 1000 words. */
+const DEFAULT_TARGET = { low: 7.5, center: 15, high: 22.5 };
+
+/** Short names the --discipline flag has taken, for the preset each stands for. */
+const ALIASES: Readonly<Record<string, string>> = {
+  cs: 'computer-science', bio: 'biology', psych: 'psychology', econ: 'economics', lit: 'literature',
 };
 
-/** ±50% of the target is treated as "within band" (advisory tolerance). */
-const BAND_FRACTION = 0.5;
-
-function resolveTarget(discipline: string): { discipline: string; target: number } {
-  const key = (discipline ?? '').trim().toLowerCase();
-  const target = DISCIPLINE_TARGETS[key];
-  if (typeof target === 'number') return { discipline: key, target };
-  return { discipline: 'default', target: DISCIPLINE_TARGETS['default'] as number };
+function resolveTarget(discipline: string): { discipline: string; low: number; target: number; high: number } {
+  const raw = (discipline ?? '').trim().toLowerCase();
+  const key = ALIASES[raw] ?? raw;
+  const band = disciplinePresetOf(key)?.['densityTarget'] as { low?: unknown; center?: unknown; high?: unknown } | undefined;
+  if (band && typeof band.low === 'number' && typeof band.center === 'number' && typeof band.high === 'number') {
+    return { discipline: key, low: band.low, target: band.center, high: band.high };
+  }
+  return { discipline: 'default', low: DEFAULT_TARGET.low, target: DEFAULT_TARGET.center, high: DEFAULT_TARGET.high };
 }
 
 /** Count whitespace-delimited tokens (citation markers count as tokens too). */
@@ -104,7 +93,7 @@ export function computeCitationDensity(
   sections: Array<{ n: number; slug: string; text: string }>,
   discipline: string,
 ): CitationDensityReport {
-  const { discipline: resolvedDiscipline, target } = resolveTarget(discipline);
+  const { discipline: resolvedDiscipline, target, low: lowBand, high: highBand } = resolveTarget(discipline);
   const warnings: CitationDensityWarning[] = [];
 
   const entries: CitationDensitySectionEntry[] = (Array.isArray(sections) ? sections : []).map((s) => {
@@ -122,8 +111,6 @@ export function computeCitationDensity(
       : 0;
   const stdev = Math.sqrt(variance);
 
-  const lowBand = target * (1 - BAND_FRACTION);
-  const highBand = target * (1 + BAND_FRACTION);
   let comparison: 'below' | 'within' | 'above';
   if (entries.length === 0) {
     comparison = 'within'; // no sections → nothing to warn about

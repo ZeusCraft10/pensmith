@@ -56,6 +56,7 @@ import { atomicRename, atomicWriteFile, removePath } from './atomic-write.js';
 import { withLock } from './lock.js';
 import { runConsistencyScan, type SectionSpan } from './consistency-scan.js';
 import { computeCitationDensity } from './citation-density.js';
+import { readIntake } from './intake-record.js';
 import {
   citedKeys,
   codeRanges,
@@ -594,9 +595,10 @@ export async function runCompile(opts: RunCompileOpts): Promise<CompileResult> {
     const consistencyWarnings = runConsistencyScan(compiled, spans, { lintHeadings: opts.lintHeadings === true });
     const consistencyEntries: ConsistencyEntry[] = consistencyWarnings.map((w) => ({ detail: w.detail }));
 
+    // The density target: --discipline, else the discipline intake recorded.
     const densityReport = computeCitationDensity(
       loaded.map((s) => ({ n: s.outline.n, slug: s.slug, text: s.draft })),
-      opts.discipline ?? 'default',
+      opts.discipline ?? readIntake(opts.paperRoot)?.discipline ?? 'default',
     );
     const densityEntries: CitationDensityEntry[] = densityReport.sections.map((d) => ({
       section: `${d.n} (${d.slug})`,

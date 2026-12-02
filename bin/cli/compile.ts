@@ -85,7 +85,7 @@ export const compileCommand = defineCommand({
     },
     discipline: {
       type: 'string',
-      description: 'Discipline preset for the citation-density target (COMP-05; defaults to a documented fallback).',
+      description: 'Discipline preset for the citation-density target (computer-science, biology, ...; defaults to the discipline intake recorded).',
     },
   },
   async run({ args }) {
