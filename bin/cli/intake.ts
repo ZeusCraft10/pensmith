@@ -35,10 +35,11 @@
 
 import { defineCommand } from 'citty';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { loadPrompt, interpolate } from '../lib/prompt-loader.js';
 import { ask, canAskInTerminal, PromptAbortedError, PromptTimeoutError, type AskOptions } from '../lib/prompts.js';
-import { atomicWriteFile, removePath } from '../lib/atomic-write.js';
+import { atomicRename, atomicWriteFile, removePath } from '../lib/atomic-write.js';
 import { redactPii, diffPii } from '../lib/pii.js';
 import { complete, MissingApiKeyError, resolveProviderId } from '../lib/anthropic.js';
 import { getProviderApiKey } from '../lib/runtime.js';
@@ -246,19 +247,21 @@ function intakeReplacedDir(cwd: string): string {
 }
 
 /** The intake files `--force` moves aside before starting over. */
-const INTAKE_FILES = ['PROJECT.md', 'INTAKE.json', 'INTAKE.md', 'INTAKE.raw.local', 'INTAKE.pending.json'] as const;
+function intakeFiles(cwd: string): string[] {
+  return [paperProjectFile(cwd), paperIntakeFile(cwd), path.join(paperDir(cwd), 'INTAKE.md'), rawAssignmentFile(cwd), pendingFile(cwd)];
+}
 
 /**
  * Start over: move the paper's intake files into .paper/intake-replaced/<time>/
- * (copied, then removed, so nothing is lost if a step fails). Returns the
+ * (each renamed, so it is always in one place or the other). Returns the
  * folder, or null when there was nothing to move.
  */
 async function moveIntakeAside(cwd: string): Promise<string | null> {
-  const present = INTAKE_FILES.filter((f) => existsSync(path.join(paperDir(cwd), f)));
+  const present = intakeFiles(cwd).filter((f) => existsSync(f));
   if (present.length === 0) return null;
   const dir = intakeReplacedDir(cwd);
-  for (const f of present) await atomicWriteFile(path.join(dir, f), readFileSync(path.join(paperDir(cwd), f)));
-  for (const f of present) await removePath(path.join(paperDir(cwd), f));
+  await mkdir(dir, { recursive: true });
+  for (const f of present) await atomicRename(f, path.join(dir, path.basename(f)));
   return dir;
 }
 
@@ -420,12 +423,12 @@ async function keepAssignment(cwd: string, raw: string, piiRedact: boolean, repo
   const redacted = redactPii(raw);
   if (reportDiff) {
     // Kinds and counts only: the values are what the user asked to keep from the model.
+    const diffs = diffPii(raw, redacted);
     const counts = new Map<string, number>();
-    for (const d of diffPii(raw, redacted)) counts.set(d.kind, (counts.get(d.kind) ?? 0) + 1);
-    if (counts.size > 0) {
-      const total = [...counts.values()].reduce((a, b) => a + b, 0);
+    for (const d of diffs) counts.set(d.kind, (counts.get(d.kind) ?? 0) + 1);
+    if (diffs.length > 0) {
       process.stdout.write(
-        `pensmith new: redacted ${total} item(s) of personal information from the assignment ` +
+        `pensmith new: redacted ${diffs.length} item(s) of personal information from the assignment ` +
           `(${[...counts].map(([kind, n]) => `${n} ${kind}`).join(', ')}); the original is only in .paper/INTAKE.raw.local, which is kept out of git.\n`,
       );
     }
@@ -616,48 +619,49 @@ export const intakeCommand = defineCommand({
     const piiRedact = resolvePiiRedact(cwd, settings.pii_redaction);
 
     // ── A paper already here: never replaced in passing. ──
-    if (existsSync(paperIntakeFile(cwd))) {
-      if (args.force === true) {
-        const moved = await moveIntakeAside(cwd);
-        process.stderr.write(
-          `pensmith new: starting the paper over${moved ? `; the earlier assignment and answers are kept in ${moved}` : ''}. ` +
-            'Its outline, sections and library stay as they are, made for the earlier assignment: once this intake is done, ' +
-            'run `pensmith outline --force` to outline the new one.\n',
-        );
-      } else {
-        const stored = readIntake(cwd)?.intake ?? null;
-        const keptNow = readAssignment(cwd);
-        const keptBase = keptNow === null ? '' : splitThesis(piiRedact ? keptRawAssignment(cwd, keptNow) : keptNow).base;
-        const changes: string[] = [];
-        if (stored === null) changes.push('.paper/INTAKE.json cannot be read, so what this run would change cannot be told');
-        if (brought && brought !== keptBase && !(piiRedact && keptNow !== null && redactPii(brought).trim() === splitThesis(keptNow).base)) {
-          changes.push('the assignment (this run brings another)');
-        }
-        const storable = storableAnswers(answers, piiRedact);
-        for (const id of QUESTION_IDS) {
-          const now = storable[id];
-          if (stored !== null && now !== undefined && String(now) !== String(stored[id])) changes.push(`${id} (${String(stored[id])} → ${String(now)})`);
-        }
-        if (changes.length > 0) {
-          const style = changes.some((c) => c.startsWith('citation_style'))
-            ? ' To change only the citation style, set citation_style under [project] in .paper/config.toml, which the export reads first.'
-            : '';
-          return refuse(
-            `a paper is already started here (.paper/INTAKE.json), and this run would replace its ${changes.join('; ')}. ` +
-              'Nothing was changed. To start a different paper, use another folder; to start this one over, run ' +
-              `\`pensmith new --force\`, which keeps the current assignment and answers in .paper/intake-replaced/.${style}`,
-          );
-        }
-        // The paper's answers stand: nothing is asked again.
-        if (stored !== null) for (const id of QUESTION_IDS) if (answers[id] === undefined) answers[id] = stored[id];
-      }
+    const hasPaper = existsSync(paperIntakeFile(cwd));
+    if (hasPaper && args.force === true) {
+      const moved = await moveIntakeAside(cwd);
+      process.stderr.write(
+        `pensmith new: starting the paper over${moved ? `; the earlier assignment and answers are kept in ${moved}` : ''}. ` +
+          'Its outline, sections and library stay as they are, made for the earlier assignment: once this intake is done, ' +
+          'run `pensmith outline --force` to outline the new one.\n',
+      );
     }
 
-    // A run that brings no assignment text starts from the kept one, and a
-    // kept thesis stays unless this run gives another or clears it.
+    // The kept assignment (none once --force has moved it aside): a run that
+    // brings no assignment text starts from it, and a kept thesis stays unless
+    // this run gives another or clears it.
     const keptStored = readAssignment(cwd);
     const keptRaw = keptStored === null ? null : piiRedact ? keptRawAssignment(cwd, keptStored) : keptStored;
     const keptParts = keptRaw === null ? null : splitThesis(keptRaw);
+
+    if (hasPaper && args.force !== true) {
+      const stored = readIntake(cwd)?.intake ?? null;
+      const changes: string[] = [];
+      if (stored === null) changes.push('.paper/INTAKE.json cannot be read, so what this run would change cannot be told');
+      if (brought && brought !== (keptParts?.base ?? '') && !(piiRedact && keptStored !== null && redactPii(brought).trim() === splitThesis(keptStored).base)) {
+        changes.push('the assignment (this run brings another)');
+      }
+      const storable = storableAnswers(answers, piiRedact);
+      for (const id of QUESTION_IDS) {
+        const now = storable[id];
+        if (stored !== null && now !== undefined && String(now) !== String(stored[id])) changes.push(`${id} (${String(stored[id])} → ${String(now)})`);
+      }
+      if (changes.length > 0) {
+        const style = changes.some((c) => c.startsWith('citation_style'))
+          ? ' To change only the citation style, set citation_style under [project] in .paper/config.toml, which the export reads first.'
+          : '';
+        return refuse(
+          `a paper is already started here (.paper/INTAKE.json), and this run would replace its ${changes.join('; ')}. ` +
+            'Nothing was changed. To start a different paper, use another folder; to start this one over, run ' +
+            `\`pensmith new --force\`, which keeps the current assignment and answers in .paper/intake-replaced/.${style}`,
+        );
+      }
+      // The paper's answers stand: nothing is asked again.
+      if (stored !== null) for (const id of QUESTION_IDS) if (answers[id] === undefined) answers[id] = stored[id];
+    }
+
     const rawAssignment = withThesis(brought || keptParts?.base || '', thesisArg ?? keptParts?.thesis ?? '');
     let assignment: string;
     const projectMd = paperProjectFile(cwd);

@@ -14,10 +14,10 @@ import { defineCommand } from 'citty';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { paperDir } from '../lib/paths.js';
-import { decisionArgs, resolveNextAction } from '../lib/router.js';
+import { decisionArgs } from '../lib/router.js';
 import { HandoffSchema, type Handoff } from '../lib/schemas/handoff.js';
 import { dispatchVerb, nextStepLine } from '../pensmith.js';
-import { readGoalFromConfig, stopAfterResearchFor, renderLearningEndState } from './goal.js';
+import { renderLearningEndState, routeNext } from './goal.js';
 
 function safeReadHandoff(paperRoot: string): Handoff | null {
   const handoffPath = join(paperDir(paperRoot), 'HANDOFF.json');
@@ -56,9 +56,8 @@ export const resumeCommand = defineCommand({
 
     // Compute the next WORK verb via the HANDOFF-BLIND resolver — returns
     // plan/write/verify/compile/done (or a status terminus), NEVER 'resume'.
-    // Goal-aware tier: map goal → the router's goal-AGNOSTIC stopAfterResearch.
-    const stop = stopAfterResearchFor(readGoalFromConfig(paperRoot));
-    const decision = await resolveNextAction(paperRoot, { stopAfterResearch: stop });
+    // Goal-aware tier: the goal's stop after research applied (routeNext).
+    const { stop, decision } = await routeNext(paperRoot);
 
     // Learning hard-stop: render the per-claim learning end-state to TUTORIAL.md
     // INSTEAD OF dispatching the status verb's generic "ready to export" message.

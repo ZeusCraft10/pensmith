@@ -211,7 +211,11 @@ interface FailingCitation {
  * another work.
  */
 export function firstFailingCitation(verificationMd: string): FailingCitation | null {
-  const rows = parseVerdictRowDetails(verificationMd);
+  return firstFailingFrom(parseVerdictRowDetails(verificationMd));
+}
+
+/** firstFailingCitation of VERIFICATION.md's rows, read once by the caller. */
+function firstFailingFrom(rows: readonly VerdictRow[]): FailingCitation | null {
   const first = rows.find((r) => FAILING_VERDICTS.has(r.verdict));
   if (!first) return null;
   const row = rows.find((r) => r.citekey === first.citekey && r.quote !== undefined && FAILING_VERDICTS.has(r.verdict)) ?? first;
@@ -228,18 +232,17 @@ export function firstFailingCitation(verificationMd: string): FailingCitation | 
  * with its verdict. None is ever a replacement: a swap to one would be flagged
  * at the next verify and could be swapped straight back.
  */
-function failedWorks(verificationMd: string): Map<string, string> {
+function failedWorks(rows: readonly VerdictRow[]): Map<string, string> {
   const out = new Map<string, string>();
-  for (const r of parseVerdictRowDetails(verificationMd)) {
+  for (const r of rows) {
     if (r.quote === undefined && FAILING_VERDICTS.has(r.verdict) && !out.has(r.citekey)) out.set(r.citekey, r.verdict);
   }
   return out;
 }
 
 /** Blocking rows revise cannot repair with a swap or a remove (raw citations, broken keys, offline). */
-function unrepairableRows(verificationMd: string): VerdictRow[] {
-  return parseVerdictRowDetails(verificationMd)
-    .filter((r) => r.blocking && !FAILING_VERDICTS.has(r.verdict));
+function unrepairableRows(rows: readonly VerdictRow[]): VerdictRow[] {
+  return rows.filter((r) => r.blocking && !FAILING_VERDICTS.has(r.verdict));
 }
 
 // ---------------------------------------------------------------------------
@@ -271,8 +274,8 @@ function forTheModel(reason: string): string {
     .replace(/\bpensmith\b/gi, 'the verifier');
 }
 
-function claimContext(draftMd: string, failing: FailingCitation): string {
-  const span = shownSentence(draftMd, failing, findCitations(draftMd));
+function claimContext(draftMd: string, failing: FailingCitation, cites: readonly Citation[]): string {
+  const span = shownSentence(draftMd, failing, cites);
   return span ? draftMd.slice(span[0], span[1]).trim() : '(citation not found in DRAFT.md)';
 }
 
@@ -300,14 +303,13 @@ function passage(text: string): string {
   return one === '' ? '(deleted)' : one;
 }
 
-/** `changes` as the gate shows them, without their positions. */
-function plainChanges(changes: ReadonlyArray<PassageChange & { at: number }>): PassageChange[] {
-  return changes.map(({ before, after }) => ({ before, after }));
-}
-
 /** Each sentence of `md` that `edits` touch, as it is and as they leave it, with where it starts, in document order. */
-function sentenceChanges(md: string, edits: readonly Edit[], cites: readonly Citation[]): Array<PassageChange & { at: number }> {
-  const breaks = paragraphBreaks(md);
+function sentenceChanges(
+  md: string,
+  edits: readonly Edit[],
+  cites: readonly Citation[],
+  breaks: readonly number[] = paragraphBreaks(md),
+): Array<PassageChange & { at: number }> {
   const spans: Array<{ s: number; e: number; edits: Edit[] }> = [];
   for (const ed of [...edits].sort((a, b) => a.s - b.s)) {
     const [s, e] = sentenceSpan(md, ed.s, ed.e, cites, breaks);
@@ -376,9 +378,9 @@ function cut(md: string, s: number, e: number): string {
 function withoutQuotations(
   md: string,
   key: string,
-  misquoted?: { start: string; foundIn: readonly string[] },
+  misquoted: { start: string; foundIn: readonly string[] } | undefined,
+  cites: readonly Citation[],
 ): { text: string; removed: string[]; changes: PassageChange[] } {
-  const cites = findCitations(md);
   const breaks = paragraphBreaks(md);
   const spans: Array<[number, number]> = [];
   const rewrites: Array<{ s: number; e: number; text: string }> = [];
@@ -415,9 +417,9 @@ function withoutQuotations(
   // What the gate shows: each deleted passage, and each sentence a citation leaves.
   const changes = [
     ...deletions.map(([s, e]) => ({ at: s, before: passage(md.slice(s, e)), after: '(deleted)' })),
-    ...sentenceChanges(md, kept, cites),
+    ...sentenceChanges(md, kept, cites, breaks),
   ].sort((a, b) => a.at - b.at);
-  return { text, removed: deletions.map(([s, e]) => md.slice(s, e).trim()), changes: plainChanges(changes) };
+  return { text, removed: deletions.map(([s, e]) => md.slice(s, e).trim()), changes };
 }
 
 // ---------------------------------------------------------------------------
@@ -481,6 +483,11 @@ function describeReplacement(r: SourceContextEntry): string {
   ].join('\n');
 }
 
+/** What a swap says of the flagged key's `n` citations it leaves as they are. */
+function othersLeft(n: number, key: string): string {
+  return `${n} other citation(s) of [@${key}] make other claims and are left as they are: verify flags them again, and revise proposes a repair for each.`;
+}
+
 /**
  * What the approval gate shows: every passage the change touches, before and
  * after (from the draft; a note built from a bare proposal shows its excerpt),
@@ -490,9 +497,7 @@ export function gateNote(proposal: ReviseSwapProposal, context: ReviseGateContex
   const passages = context.changes && context.changes.length > 0
     ? context.changes.map((c) => `- ${c.before}\n+ ${c.after}`).join('\n\n')
     : `- ${proposal.patch.before_excerpt}\n+ ${proposal.patch.after_excerpt}`;
-  const left = context.unchanged
-    ? `\n\n${context.unchanged} other citation(s) of [@${proposal.flagged_citekey}] are left as they are: verify flags them again, and each gets a proposal of its own.`
-    : '';
+  const left = context.unchanged ? `\n\n${othersLeft(context.unchanged, proposal.flagged_citekey)}` : '';
   const change = passages + left;
   if (context.replacement) return `${change}\n\n${describeReplacement(context.replacement)}`;
   if (proposal.replacement_citekey) {
@@ -592,9 +597,9 @@ function patchFor(
   proposal: ReviseSwapProposal,
   draftMd: string,
   failing: FailingCitation,
+  all: readonly Citation[],
 ): Patch | { refused: string } {
   const flagged = proposal.flagged_citekey;
-  const all = findCitations(draftMd);
   const cites = citationsOf(draftMd, flagged, all);
   if (cites.length === 0) {
     return { refused: `the draft no longer cites ${flagged}, so the ${proposal.action} changed nothing — re-run verify` };
@@ -609,17 +614,17 @@ function patchFor(
     const patched = applyEdits(draftMd, edits);
     return patched === draftMd
       ? { refused: 'the swap changed nothing in DRAFT.md' }
-      : { patched, removed: [], changes: plainChanges(sentenceChanges(draftMd, edits, all)), unchanged: cites.length - shown.length };
+      : { patched, removed: [], changes: sentenceChanges(draftMd, edits, all), unchanged: cites.length - shown.length };
   }
   // A misquotation: the quotation goes, and the work stays cited where Pass 1
   // confirmed it. A failed citation: the quotations it alone supports go, then the key.
-  const { text, removed, changes } = withoutQuotations(draftMd, flagged, failing.misquoted);
+  const { text, removed, changes } = withoutQuotations(draftMd, flagged, failing.misquoted, all);
   if (failing.misquoted) {
     return text === draftMd
       ? { refused: `the draft no longer holds the quotation "${failing.misquoted.start}…" cited to ${flagged} — re-run verify` }
       : { patched: text, removed, changes, unchanged: 0 };
   }
-  const left = findCitations(text);
+  const left = text === draftMd ? all : findCitations(text);
   const own = citationsOf(text, flagged, left);
   if (own.some((c) => c.narrative)) {
     return { refused: `@${flagged} is a narrative citation in running text; removing it would break the sentence — edit DRAFT.md by hand or swap it` };
@@ -628,12 +633,12 @@ function patchFor(
   const edits = own.map((c): Edit => {
     const kept = clusterWithoutKey(c, flagged);
     if (kept !== '') return { s: c.start, e: c.end, text: kept };
-    return { s: c.start - (/\s*$/.exec(text.slice(0, c.start))?.[0].length ?? 0), e: c.end, text: '' };
+    return { s: text.slice(0, c.start).trimEnd().length, e: c.end, text: '' };
   });
   const patched = applyEdits(text, edits);
   return patched === draftMd
     ? { refused: 'the remove changed nothing in DRAFT.md' }
-    : { patched, removed, changes: [...changes, ...plainChanges(sentenceChanges(text, edits, left))], unchanged: 0 };
+    : { patched, removed, changes: [...changes, ...sentenceChanges(text, edits, left)], unchanged: 0 };
 }
 
 /** How much deleted text the message shows. */
@@ -803,9 +808,10 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
     return { ...base, message: `${base.message} No VERIFICATION.md at section ${opts.n} — nothing to revise.`.trim() };
   }
   const verificationMd = readFileSync(verifPath, 'utf8');
-  const failing = firstFailingCitation(verificationMd);
+  const rows = parseVerdictRowDetails(verificationMd);
+  const failing = firstFailingFrom(rows);
   if (!failing) {
-    const other = unrepairableRows(verificationMd);
+    const other = unrepairableRows(rows);
     if (other.length > 0) {
       const named = other.map((r) => `${r.citekey} (${r.verdict})`).join('; ');
       const why =
@@ -827,14 +833,15 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
   const proposeSwap = opts.proposeSwap ?? defaultProposeSwap;
   const approve = opts.approve ?? defaultApprove;
   const draftMd = readFileSync(draftPath, 'utf8');
+  const draftCites = findCitations(draftMd);
 
-  const failed = failedWorks(verificationMd);
+  const failed = failedWorks(rows);
   const failedOthers = [...failed].filter(([key]) => key !== failing.citekey && assignedSources.includes(key));
   const { sources, missing } = sourceContext(await libraryOrNull(opts.paperRoot), assignedSources);
   const vars: ReviseSwapVars = {
     flagged_citekey: failing.citekey,
     verifier_reason: forTheModel(failing.reason),
-    claim_context: claimContext(draftMd, failing),
+    claim_context: claimContext(draftMd, failing, draftCites),
     available_sources: renderSourceContext(sources) + (missing.length > 0
       ? `\n\nAssigned, but with no record in the library to judge them by: ${stripFenceMarkers(missing.join(', '))}.`
       : '') + (failedOthers.length > 0
@@ -850,7 +857,7 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
 
   /** The patch for `proposal`, and what the approval gate shows for it. */
   const prepare = (proposal: ReviseSwapProposal): Patch & { shown: ReviseSwapProposal; context: ReviseGateContext } | { refused: string } => {
-    const patch = patchFor(proposal, draftMd, failing);
+    const patch = patchFor(proposal, draftMd, failing, draftCites);
     if ('refused' in patch) return patch;
     // The gate shows every passage the patch changes, from the draft, never
     // the model's own excerpt.
@@ -862,7 +869,7 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
     return {
       ...patch,
       shown,
-      context: { ...(replacement ? { replacement } : {}), changes: patch.changes, ...(patch.unchanged > 0 ? { unchanged: patch.unchanged } : {}) },
+      context: { ...(replacement ? { replacement } : {}), changes: patch.changes, unchanged: patch.unchanged },
     };
   };
 
@@ -875,8 +882,7 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
     const what = failing.misquoted ? 'the misquotation'
       : patch.removed.length === 1 ? 'the quotation it alone supported' : `${patch.removed.length} passages with quotations it alone supported`;
     const deleted = patch.removed.length === 0 ? '' : ` Deleted ${what}: "${excerpt(patch.removed[0]!)}".`;
-    const left = patch.unchanged === 0 ? ''
-      : ` ${patch.unchanged} other citation(s) of [@${failing.citekey}] make other claims and are unchanged: verify flags them again, and revise proposes a repair for each.`;
+    const left = patch.unchanged === 0 ? '' : ` ${othersLeft(patch.unchanged, failing.citekey)}`;
     return {
       ...base,
       accepted: true,

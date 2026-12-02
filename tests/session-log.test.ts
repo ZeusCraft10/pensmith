@@ -21,7 +21,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { openSessionLog, setMirrorPromptsToStderr } from '../bin/lib/session-log.js';
+import { mirrorPrompt, openSessionLog, setMirrorPromptsToStderr } from '../bin/lib/session-log.js';
 
 // ---- HARD-03 skip gate: probe deepRedactPii export from pii.ts ----
 // Path resolution via fileURLToPath — Phase-11 spaced-path safe.
@@ -213,7 +213,7 @@ test('D-50 oversize: 100KB payload truncates to <=16KB line; full payload spills
   );
 });
 
-test('D-52 setMirrorPromptsToStderr(true): kind:prompt mirrors to stderr; other kinds do not', async () => {
+test('D-52 setMirrorPromptsToStderr(true): mirrorPrompt echoes the prompt to stderr; log records never do', async () => {
   const tmp = mkTmp();
   setEnvForTmp(tmp);
   const captured: string[] = [];
@@ -226,9 +226,11 @@ test('D-52 setMirrorPromptsToStderr(true): kind:prompt mirrors to stderr; other 
   }) as unknown as typeof process.stderr.write;
   process.stderr.write = stub;
   try {
+    mirrorPrompt('drafter', 'model-x', 'system text', [{ role: 'user', content: 'before the flag' }]);
     setMirrorPromptsToStderr(true);
     const log = openSessionLog({ scope: 'global', cwd: tmp });
-    log.prompt({ p: 'gen 1' });
+    mirrorPrompt('drafter', 'model-x', 'system text', [{ role: 'user', content: 'gen 1' }]);
+    log.prompt({ p: 'prompt record should not mirror' });
     log.event({ note: 'should not mirror' });
     await log.close();
   } finally {
@@ -236,8 +238,10 @@ test('D-52 setMirrorPromptsToStderr(true): kind:prompt mirrors to stderr; other 
     process.stderr.write = original;
   }
   const all = captured.join('');
-  assert.ok(all.includes('[prompt'), 'expected stderr to receive prompt mirror header');
-  assert.ok(!all.includes('should not mirror'), 'event records must NOT mirror to stderr');
+  assert.ok(all.includes('[prompt role=drafter model=model-x]'), 'expected stderr to receive prompt mirror header');
+  assert.ok(all.includes('gen 1'), 'the prompt text is echoed');
+  assert.ok(!all.includes('before the flag'), 'nothing is echoed before the flag is set');
+  assert.ok(!all.includes('should not mirror'), 'log records must NOT mirror to stderr (the prompt would print twice)');
 });
 
 test('child bindings carry into every line; child shares parent run_id; bindings themselves redacted', async () => {

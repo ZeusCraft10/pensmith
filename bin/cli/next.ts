@@ -11,9 +11,9 @@
 // (tier/scripting parity).
 
 import { defineCommand } from 'citty';
-import { decisionArgs, resolveNextAction } from '../lib/router.js';
+import { decisionArgs } from '../lib/router.js';
 import { dispatchVerb, nextStepLine } from '../pensmith.js';
-import { readGoalFromConfig, stopAfterResearchFor, renderLearningEndState } from './goal.js';
+import { renderLearningEndState, routeNext } from './goal.js';
 
 export const nextCommand = defineCommand({
   meta: {
@@ -30,10 +30,9 @@ export const nextCommand = defineCommand({
   },
   async run({ args }) {
     const paperRoot = process.cwd();
-    // Goal-aware tier: read goal and map it to the router's goal-AGNOSTIC
-    // stopAfterResearch flag (H1 — the mapping lives in goal.ts, not the router).
-    const stop = stopAfterResearchFor(readGoalFromConfig(paperRoot));
-    const decision = await resolveNextAction(paperRoot, { stopAfterResearch: stop });
+    // Goal-aware tier: the goal's stop after research is applied in goal.ts,
+    // not the router (H1).
+    const { stop, decision } = await routeNext(paperRoot);
 
     // Learning hard-stop: when the stop fired (status/done reached via the stop),
     // render the per-claim learning end-state to TUTORIAL.md INSTEAD OF dispatching

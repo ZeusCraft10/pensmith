@@ -544,32 +544,49 @@ export function sectionDirName(n: number, slug: string, letter?: string): string
 // and cached until OUTLINE.json is replaced (an atomic write gives it a new
 // inode). A folder the record names must parse as a section folder of that
 // very slug, so the record can never point a path outside .paper/sections/.
-const outlineFolderCache = new Map<string, { key: string; folders: Map<string, string> }>();
+interface OutlineRecord {
+  /** Each section's recorded folder, by slug. */
+  folders: Map<string, string>;
+  /** Each section listed with a number and a valid slug, in order. */
+  sections: Array<{ n: number; slug: string }>;
+}
 
-/** Each section's folder as OUTLINE.json under `root` records it, by slug; empty when it records none. */
-function recordedFolders(root: string): Map<string, string> {
+const outlineRecordCache = new Map<string, { key: string; record: OutlineRecord }>();
+
+/** The sections and folders OUTLINE.json under `root` records; empty when it records none. */
+function outlineRecord(root: string): OutlineRecord {
   const file = paperOutlineFile(root);
   let key: string;
   try {
     const st = statSync(file);
     key = `${st.ino}:${st.size}:${st.mtimeMs}`;
   } catch {
-    return new Map();
+    return { folders: new Map(), sections: [] };
   }
-  const hit = outlineFolderCache.get(file);
-  if (hit?.key === key) return hit.folders;
-  const folders = new Map<string, string>();
+  const hit = outlineRecordCache.get(file);
+  if (hit?.key === key) return hit.record;
+  const record: OutlineRecord = { folders: new Map(), sections: [] };
   try {
     const sections = (JSON.parse(readFileSync(file, 'utf8')) as { sections?: unknown }).sections;
     for (const s of Array.isArray(sections) ? sections : []) {
-      const { slug, dir } = (s ?? {}) as { slug?: unknown; dir?: unknown };
-      if (typeof slug === 'string' && typeof dir === 'string' && parseSectionDirName(dir)?.slug === slug) folders.set(slug, dir);
+      const { n, slug, dir } = (s ?? {}) as { n?: unknown; slug?: unknown; dir?: unknown };
+      if (typeof slug === 'string' && typeof dir === 'string' && parseSectionDirName(dir)?.slug === slug) record.folders.set(slug, dir);
+      if (typeof n === 'number' && typeof slug === 'string' && SLUG_RE.test(slug)) record.sections.push({ n, slug });
     }
   } catch {
     // An unreadable OUTLINE.json records no folder; readers report it themselves.
   }
-  outlineFolderCache.set(file, { key, folders });
-  return folders;
+  outlineRecordCache.set(file, { key, record });
+  return record;
+}
+
+/**
+ * Each section OUTLINE.json under `root` lists, as its number and slug there,
+ * read as leniently as the folders are: a section's folder is
+ * sectionFolderName of these.
+ */
+export function recordedSections(root: string = projectRoot()): ReadonlyArray<{ n: number; slug: string }> {
+  return outlineRecord(root).sections;
 }
 
 /**
@@ -578,7 +595,7 @@ function recordedFolders(root: string): Map<string, string> {
  */
 export function sectionFolderName(n: number, slug: string, root: string = projectRoot()): string {
   validateSlug(slug);
-  return recordedFolders(root).get(slug) ?? sectionDirName(n, slug);
+  return outlineRecord(root).folders.get(slug) ?? sectionDirName(n, slug);
 }
 
 /**

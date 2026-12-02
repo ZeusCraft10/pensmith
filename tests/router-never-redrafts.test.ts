@@ -14,18 +14,13 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { resolveNextAction, type RouterDecision } from '../bin/lib/router.js';
 import { computeDraftHash } from '../bin/lib/draft-hash.js';
 import { writeVerificationFixture, type VerificationSpec } from './lib/verification-fixture.js';
-import { isolatedCliEnv } from './lib/cli-env.js';
-
-const PENSMITH_TS = fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url));
-const TSX_LOADER = import.meta.resolve('tsx');
+import { runCli } from './lib/export-fixture.js';
 
 /** Run `fn` with `vars` set (undefined unsets), then restore them. */
 async function withEnv(vars: Record<string, string | undefined>, fn: () => Promise<void>): Promise<void> {
@@ -103,27 +98,16 @@ test('a placeholder draft under PENSMITH_NO_LLM needs attention: write --force w
   });
 });
 
-function cli(root: string, args: string[]): { status: number | null; stdout: string; stderr: string } {
-  const r = spawnSync(process.execPath, ['--import', TSX_LOADER, PENSMITH_TS, ...args], {
-    cwd: root,
-    env: isolatedCliEnv({ PENSMITH_NO_LLM: '1', ANTHROPIC_API_KEY: undefined, PENSMITH_TEST_CASSETTES: '1' }),
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-    timeout: 120_000,
-  });
-  return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
-}
-
 test('bare pensmith, run again and again on a hand-written uncited draft, never replaces it', () => {
   // The user wrote the section themselves; the real verify fails it as uncited.
   const root = paper(USER_DRAFT, 'written', null);
   const draftPath = join(root, '.paper', 'sections', '01-intro', 'DRAFT.md');
-  const verify = cli(root, ['verify', '1']);
+  const verify = runCli(['verify', '1'], root);
   assert.equal(verify.status, 2, verify.stdout + verify.stderr);
   assert.match(readFileSync(join(root, '.paper', 'sections', '01-intro', 'VERIFICATION.md'), 'utf8'), /cites none of its assigned sources/);
 
   for (let lap = 0; lap < 3; lap++) {
-    const r = cli(root, []);
+    const r = runCli([], root);
     assert.equal(readFileSync(draftPath, 'utf8'), USER_DRAFT, `lap ${lap}: the user's draft is still DRAFT.md\n${r.stdout}${r.stderr}`);
     assert.equal(existsSync(`${draftPath}.bak`), false, `lap ${lap}: nothing moved it aside`);
     assert.match(r.stdout + r.stderr, /attention/, `lap ${lap}: bare pensmith stops and says the section needs attention`);

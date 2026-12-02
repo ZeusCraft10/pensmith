@@ -18,9 +18,9 @@ import { defineCommand } from 'citty';
 import { loadState, StateNotFoundError } from '../lib/state.js';
 import { readOutline } from '../lib/outline-read.js';
 import type { State } from '../lib/schemas/state.js';
-import { decisionFlags, resolveNextAction, readSectionState } from '../lib/router.js';
+import { decisionFlags, readSectionState } from '../lib/router.js';
 import { sectionPlan } from '../lib/paths.js';
-import { readGoalFromConfig, stopAfterResearchFor } from './goal.js';
+import { routeNext } from './goal.js';
 import { EXIT_ERROR, EXIT_REFUSED } from '../lib/exit-codes.js';
 
 export const statusCommand = defineCommand({
@@ -76,8 +76,7 @@ export const statusCommand = defineCommand({
     // "next" line reflects the learning hard-stop. status is a READ-ONLY view —
     // it does NOT render TUTORIAL.md (rendering belongs to the action-taking
     // callers next/resume/bare; status only reports).
-    const stop = stopAfterResearchFor(readGoalFromConfig(paperRoot));
-    const decision = await resolveNextAction(paperRoot, { stopAfterResearch: stop });
+    const { decision } = await routeNext(paperRoot);
     const next =
       decision.verb === 'status'
         ? `status (${decision.reason})`

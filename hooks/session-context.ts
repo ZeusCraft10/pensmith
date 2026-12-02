@@ -6,9 +6,9 @@
 // stops after research), so there is no second state source to drift.
 // The text is a few sentences regardless of how many sections the paper has.
 
-import { resolveNextAction, type RouterDecision } from '../bin/lib/router.js';
+import type { RouterDecision } from '../bin/lib/router.js';
 import { closeSessionLog } from '../bin/lib/session-log.js';
-import { readGoalFromConfig, stopAfterResearchFor } from '../bin/cli/goal-config.js';
+import { routeNext } from '../bin/cli/goal-config.js';
 
 // The router takes the state lock; if a long-running pensmith command holds it,
 // do not stall session start waiting for it.
@@ -18,8 +18,11 @@ function safeSlug(slug: string): string {
   return slug.replace(/[^a-z0-9-]/gi, '').slice(0, 60);
 }
 
-/** One sentence naming the next step and the command that runs it. */
-export function describeNextStep(d: RouterDecision): string {
+/**
+ * One sentence naming the next step and the command that runs it. `stop` is
+ * whether the paper's goal stops it after research (routeNext).
+ */
+export function describeNextStep(d: RouterDecision, stop = false): string {
   switch (d.verb) {
     case 'new':
       return 'start the paper with intake (`pensmith new`)';
@@ -44,7 +47,7 @@ export function describeNextStep(d: RouterDecision): string {
     case 'status':
       if (d.reason === 'done') {
         // A learning paper is through once research is done; say so, not that it is complete.
-        return /stops after research/.test(d.why)
+        return stop
           ? 'nothing more: research is done, and this paper stops after research (`pensmith status` summarises it)'
           : 'nothing: the paper is complete (`pensmith status` summarises it)';
       }
@@ -56,14 +59,13 @@ export function describeNextStep(d: RouterDecision): string {
   }
 }
 
-async function nextStepWithin(projectDir: string, ms: number): Promise<RouterDecision | null> {
+async function nextStepWithin(projectDir: string, ms: number): Promise<Awaited<ReturnType<typeof routeNext>> | null> {
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<null>((resolve) => {
     timer = setTimeout(() => resolve(null), ms);
   });
   try {
-    const stopAfterResearch = stopAfterResearchFor(readGoalFromConfig(projectDir));
-    return await Promise.race([resolveNextAction(projectDir, { stopAfterResearch }), timeout]);
+    return await Promise.race([routeNext(projectDir), timeout]);
   } finally {
     if (timer) clearTimeout(timer);
   }
@@ -71,18 +73,17 @@ async function nextStepWithin(projectDir: string, ms: number): Promise<RouterDec
 
 /** The additionalContext text for a session that opened in `projectDir`. */
 export async function buildSessionContext(projectDir: string): Promise<string> {
-  const decision = await nextStepWithin(projectDir, ROUTER_TIMEOUT_MS);
+  const next = await nextStepWithin(projectDir, ROUTER_TIMEOUT_MS);
   try {
     await closeSessionLog();
   } catch {
     // Logging is best-effort here; never let it block session start.
   }
-  const next = decision
-    ? `Pensmith's next step is to ${describeNextStep(decision)}.`
-    : 'Run `pensmith status` to see the next step.';
   return [
     'This project contains a pensmith academic-paper workspace (.paper/).',
-    next,
+    next
+      ? `Pensmith's next step is to ${describeNextStep(next.decision, next.stop)}.`
+      : 'Run `pensmith status` to see the next step.',
     'When the user wants to work on the paper, use the pensmith skill: it runs the `pensmith` CLI and relays its approval questions.',
     'Change paper files through pensmith rather than editing .paper/ by hand, so citation verification stays valid.',
   ].join(' ');

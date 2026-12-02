@@ -130,7 +130,7 @@ function webLikeDomain(link: string): boolean {
  * would follow to a page no verifier has checked. Trailing sentence
  * punctuation is not part of a link.
  */
-export function webLinks(md: string): Array<{ start: number; end: number; url: string }> {
+function webLinks(md: string): Array<{ start: number; end: number; url: string }> {
   const code = codeRanges(md);
   const out: Array<{ start: number; end: number; url: string }> = [];
   for (const m of md.matchAll(WEB_LINK)) {
@@ -167,13 +167,13 @@ export function draftProblems(d: SectionDraft, sourceKeys: readonly string[]): s
         'cite each source as [@citekey] where it supports a claim',
     );
   }
-  for (const r of findRawCitations(d.draft, cites)) {
+  const raw = findRawCitations(d.draft, cites);
+  for (const r of raw) {
     problems.push(r.kind === 'reference'
       ? `it types a reference list, "${r.raw.slice(0, QUOTED)}"; leave it out (the reference list is written from the sources) and cite each source as [@citekey] where it supports a claim`
       : `it writes a citation as text, "${r.raw.slice(0, QUOTED)}"; cite a source as [@citekey], or leave the claim out and list it in gaps`);
   }
   // A link to a DOI, arXiv or PubMed page is reported once, as the citation written as text above.
-  const raw = findRawCitations(d.draft, cites);
   for (const l of webLinks(d.draft)) {
     if (raw.some((r) => l.start < r.end && l.end > r.start)) continue;
     problems.push(

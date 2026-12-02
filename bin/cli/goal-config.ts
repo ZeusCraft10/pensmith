@@ -1,12 +1,13 @@
 // bin/cli/goal-config.ts — the paper's goal, and what it means for routing.
 //
 // The CLI tier owns the goal (the router stays goal-unaware): every caller that
-// asks the router for the next step maps the goal through here, the SessionStart
-// hook included, so `pensmith next`, `status`, bare `pensmith` and the hook make
-// the same decision. Kept apart from goal.ts so the hook's bundle does not take
+// asks the router for the next step does so through routeNext here, the
+// SessionStart hook included, so `pensmith next`, `status`, bare `pensmith` and
+// the hook make the same decision. Kept apart from goal.ts so the hook's bundle does not take
 // in the tutorial and library code the learning end-state needs.
 
 import { readProjectConfig } from '../lib/project-config.js';
+import { resolveNextAction, type RouterDecision } from '../lib/router.js';
 
 /** The paper's goal: a draft, learning the topic, or both. */
 export type Goal = 'draft' | 'learning' | 'both';
@@ -28,4 +29,10 @@ export function readGoalFromConfig(paperRoot: string): Goal {
  */
 export function stopAfterResearchFor(goal: Goal): boolean {
   return goal === 'learning';
+}
+
+/** The router's next step for the paper, with its goal's stop after research applied (`stop`). */
+export async function routeNext(paperRoot: string): Promise<{ stop: boolean; decision: RouterDecision }> {
+  const stop = stopAfterResearchFor(readGoalFromConfig(paperRoot));
+  return { stop, decision: await resolveNextAction(paperRoot, { stopAfterResearch: stop }) };
 }

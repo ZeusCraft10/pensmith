@@ -74,9 +74,10 @@ const MAX_RECORD_BYTES = 16 * 1024;       // D-50 — per-record size limit
 const HEAD_TAIL_BYTES = 4 * 1024;         // D-50 — head + tail slice when truncating
 
 // ---------------------------------------------------------------------------
-// D-52 stderr-mirror toggle (module-scope).
-// Phase 7's CLI flag --show-prompts will call setMirrorPromptsToStderr(true).
-// Phase 1 only ships the setter.
+// D-52 stderr mirror (module-scope): the CLI's --show-prompts calls
+// setMirrorPromptsToStderr(true), and complete() hands every prompt to
+// mirrorPrompt before it is sent. This is the one place a prompt is echoed:
+// to stderr only, and complete() writes none into SESSION.log.
 // ---------------------------------------------------------------------------
 
 let mirrorPromptsToStderr = false;
@@ -85,9 +86,18 @@ export function setMirrorPromptsToStderr(enabled: boolean): void {
   mirrorPromptsToStderr = !!enabled;
 }
 
-/** True when --show-prompts asked for every model prompt to be echoed to stderr. */
-export function mirrorsPromptsToStderr(): boolean {
-  return mirrorPromptsToStderr;
+/** With --show-prompts, the prompt about to be sent to `model` for `role`, in full on stderr. */
+export function mirrorPrompt(
+  role: string,
+  model: string,
+  system: string,
+  messages: ReadonlyArray<{ role: string; content: string }>,
+): void {
+  if (!mirrorPromptsToStderr) return;
+  process.stderr.write(
+    `[prompt role=${role} model=${model}]\n--- system ---\n${system}\n` +
+      messages.map((m) => `--- ${m.role} ---\n${m.content}\n`).join('') + '[end prompt]\n',
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -323,26 +333,6 @@ async function maybeRotate(filePath: string, maxBytes: number, maxBackups: numbe
 }
 
 // ---------------------------------------------------------------------------
-// Stderr mirror helper (D-52).
-//
-// Only kind === 'prompt' records mirror. Mirror is in addition to the
-// file write, not a replacement. Runs synchronously before the async
-// file write so the caller doesn't race the queue.
-// ---------------------------------------------------------------------------
-
-function mirrorIfPrompt(record: BaseRecord): void {
-  if (!mirrorPromptsToStderr) return;
-  if (record.kind !== 'prompt') return;
-  try {
-    process.stderr.write(
-      `[prompt ${record.at} ${record.run_id}] ${JSON.stringify(record, null, 2)}\n`,
-    );
-  } catch {
-    /* never throw from logger */
-  }
-}
-
-// ---------------------------------------------------------------------------
 // Public API.
 // ---------------------------------------------------------------------------
 
@@ -363,8 +353,6 @@ export function openSessionLog(opts: OpenSessionLogOptions = {}): SessionLogger 
   function makeLogger(bindings: Record<string, unknown>): SessionLogger {
     function emit(kind: Kind, payload: Record<string, unknown>): void {
       const record = buildRecord(kind, payload, bindings, run_id);
-      // Mirror BEFORE async write so it's synchronous from caller's POV.
-      mirrorIfPrompt(record);
       // A dry run changes no file, the log included.
       if (isDryRun()) return;
       enqueue(async () => {

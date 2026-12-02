@@ -28,7 +28,17 @@ import {
   type OutlineSection,
   type StoredOutline,
 } from './outline-read.js';
-import { paperDir, paperOutlineFile, parseSectionDirName, sectionDirName, sectionFolderName, sectionPlan, SLUG_RE } from './paths.js';
+import {
+  paperDir,
+  paperOutlineFile,
+  parseSectionDirName,
+  recordedSections,
+  sectionDirName,
+  sectionDraft,
+  sectionFolderName,
+  sectionPlan,
+  SLUG_RE,
+} from './paths.js';
 import { initState, StateAlreadyExistsError, updateState } from './state.js';
 
 /** A section as the outline author proposes it (structured output). */
@@ -141,50 +151,51 @@ function sectionFoldersOnDisk(root: string): string[] {
  * folders are never renamed.
  */
 export function assignFolders(
-  sections: ReadonlyArray<{ n: number; slug: string; dir?: string | undefined }>,
+  sections: ReadonlyArray<{ n: number; slug: string }>,
   prior: ReadonlyMap<string, string>,
   onDisk: readonly string[],
 ): string[] {
-  const out: Array<string | undefined> = sections.map((s) => {
-    if (s.dir !== undefined && parseSectionDirName(s.dir)?.slug === s.slug) return s.dir;
-    const was = prior.get(s.slug);
-    if (was !== undefined) return was;
-    const found = onDisk.filter((d) => parseSectionDirName(d)?.slug === s.slug);
-    return found.length === 1 ? found[0] : undefined;
+  const onDiskBySlug = new Map<string, string[]>();
+  for (const d of onDisk) {
+    const slug = parseSectionDirName(d)?.slug;
+    if (slug !== undefined) onDiskBySlug.set(slug, [...(onDiskBySlug.get(slug) ?? []), d]);
+  }
+  const out = sections.map((s): string | undefined => {
+    const found = onDiskBySlug.get(s.slug) ?? [];
+    return prior.get(s.slug) ?? (found.length === 1 ? found[0] : undefined);
   });
-  const ids = (): Set<string> => new Set(out.flatMap((d) => {
+  const lastKept = out.map((d) => d !== undefined).lastIndexOf(true);
+  // The folders taken so far, parsed: the kept ones, then each one given below.
+  const taken = out.flatMap((d) => {
     const p = d === undefined ? null : parseSectionDirName(d);
-    return p ? [`${p.n}${p.letterSuffix ?? ''}`] : [];
-  }));
-  const numbers = (): Set<number> => new Set(out.flatMap((d) => {
-    const p = d === undefined ? null : parseSectionDirName(d);
-    return p ? [p.n] : [];
-  }));
-  const kept = out.map((d) => d !== undefined);
+    return p ? [p] : [];
+  });
   sections.forEach((s, i) => {
     if (out[i] !== undefined) return;
-    const before = out.slice(0, i).reverse().find((d) => d !== undefined);
+    // Every section before this one has its folder by now.
+    const before = i === 0 ? undefined : out[i - 1];
     const base = before === undefined ? 0 : parseSectionDirName(before)!.n;
-    const appended = !kept.slice(i + 1).some(Boolean);
-    if (appended && (before === undefined || s.n > base) && !numbers().has(s.n)) {
-      out[i] = sectionDirName(s.n, s.slug);
-      return;
+    let dir: string;
+    if (i > lastKept && (before === undefined || s.n > base) && !taken.some((p) => p.n === s.n)) {
+      dir = sectionDirName(s.n, s.slug);
+    } else {
+      const letter = FOLDER_LETTERS.find((l) => !taken.some((p) => p.n === base && p.letterSuffix === l));
+      if (letter === undefined) throw new Error(`no section folder is left after ${base}: ${base}b to ${base}z are all taken`);
+      dir = sectionDirName(base, s.slug, letter);
     }
-    const taken = ids();
-    const letter = 'bcdefghijklmnopqrstuvwxyz'.split('').find((l) => !taken.has(`${base}${l}`));
-    if (letter === undefined) throw new Error(`no section folder is left after ${base}: ${base}b to ${base}z are all taken`);
-    out[i] = sectionDirName(base, s.slug, letter);
+    out[i] = dir;
+    taken.push(parseSectionDirName(dir)!);
   });
   return out as string[];
 }
 
+/** The letters an inserted section's folder takes after its number, in order. */
+const FOLDER_LETTERS = 'bcdefghijklmnopqrstuvwxyz'.split('');
+
 /** Each section's folder as the OUTLINE.json being replaced records it (or `NN-slug` of its number there), by slug. */
 function priorFolders(root: string): Map<string, string> {
   try {
-    const sections = (JSON.parse(readFileSync(paperOutlineFile(root), 'utf8')) as { sections?: unknown }).sections;
-    if (!Array.isArray(sections)) return new Map();
-    return new Map(sections.flatMap((s: { n?: unknown; slug?: unknown }) =>
-      typeof s?.n === 'number' && typeof s.slug === 'string' && SLUG_RE.test(s.slug) ? [[s.slug, sectionFolderName(s.n, s.slug, root)] as const] : []));
+    return new Map(recordedSections(root).map((s) => [s.slug, sectionFolderName(s.n, s.slug, root)]));
   } catch {
     return new Map();
   }
@@ -197,12 +208,14 @@ function priorFolders(root: string): Map<string, string> {
  */
 export function droppedWork(root: string, outline: { sections: ReadonlyArray<{ slug: string }> }): string[] {
   const keep = new Set(outline.sections.map((s) => s.slug));
+  const numbers = new Map(recordedSections(root).map((s) => [s.slug, s.n]));
   const out: string[] = [];
-  for (const [slug, dir] of priorFolders(root)) {
+  // Through priorFolders, which is empty when a section in it has no usable folder.
+  for (const slug of priorFolders(root).keys()) {
     if (keep.has(slug)) continue;
-    const plan = path.join(paperDir(root), 'sections', dir, 'PLAN.md');
-    const status = existsSync(plan) ? planStatus(plan) : null;
-    const drafted = existsSync(path.join(paperDir(root), 'sections', dir, 'DRAFT.md'));
+    const n = numbers.get(slug)!;
+    const status = planStatus(sectionPlan(n, slug, root));
+    const drafted = existsSync(sectionDraft(n, slug, root));
     if ((status !== null && status !== 'stub') || drafted) out.push(`${slug} (${status ?? 'drafted'})`);
   }
   return out;
@@ -217,7 +230,8 @@ export function droppedWork(root: string, outline: { sections: ReadonlyArray<{ s
  */
 export async function writeOutline(root: string, outline: Outline, opts: { keepMd?: string } = {}): Promise<string[]> {
   const md = opts.keepMd ?? renderOutlineMd(outline);
-  const dirs = assignFolders(outline.sections, priorFolders(root), sectionFoldersOnDisk(root));
+  const onDisk = sectionFoldersOnDisk(root);
+  const dirs = assignFolders(outline.sections, priorFolders(root), onDisk);
   const sections = outline.sections.map((s, i) => ({ ...s, dir: dirs[i]! }));
   const stored: StoredOutline = StoredOutlineSchema.parse({ $schemaVersion: 1, ...outline, sections, outline_md_sha256: outlineMdHash(md) });
   if (opts.keepMd === undefined) await atomicWriteFile(path.join(paperDir(root), 'OUTLINE.md'), md);
@@ -236,9 +250,10 @@ export async function writeOutline(root: string, outline: Outline, opts: { keepM
     if (!existsSync(planPath) || planStatus(planPath) === 'stub') await atomicWriteFile(planPath, stubPlan(s));
   }
 
+  // Every folder made above is one of `dirs`, so the listing taken before is enough.
   const named = new Set(dirs);
   const warnings: string[] = [];
-  for (const d of sectionFoldersOnDisk(root)) {
+  for (const d of onDisk) {
     if (named.has(d)) continue;
     warnings.push(`.paper/sections/${d}/ is not a section of the outline any more; it was left as it is, and nothing reads it`);
   }

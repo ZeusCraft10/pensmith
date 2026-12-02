@@ -55,10 +55,10 @@ import { VERSION } from './lib/version.generated.js';
 import { UX02_VERBS, canonicalVerb, unknownOptionMessage, unknownVerbMessage, type Ux02Verb } from './lib/verbs.js';
 import { setMirrorPromptsToStderr } from './lib/session-log.js';
 import { projectEstimate } from './lib/estimator.js';
-import { decisionArgs, decisionCommand, resolveNextAction, type RouterDecision } from './lib/router.js';
+import { decisionArgs, decisionCommand, type RouterDecision } from './lib/router.js';
 import { migrateLegacyLayout } from './lib/migrations/layout.js';
 import { isDryRun } from './lib/atomic-write.js';
-import { readGoalFromConfig, stopAfterResearchFor, renderLearningEndState } from './cli/goal.js';
+import { renderLearningEndState, routeNext } from './cli/goal.js';
 import { EXIT_ERROR, EXIT_OK, EXIT_REFUSED } from './lib/exit-codes.js';
 import { OFFLINE_SKIP_NOTE, isOfflineMode } from './lib/network-mode.js';
 import { resolveCostCap } from './lib/budget.js';
@@ -110,6 +110,12 @@ export const REAL_VERB_LOADERS: Partial<Record<Ux02Verb, () => Promise<AnyComman
 /** The CommandDef for `verb`: its real loader, or the Phase 2 stub. */
 const loadVerbCommand = (verb: Ux02Verb): Promise<AnyCommandDef> =>
   (REAL_VERB_LOADERS[verb] ?? (() => Promise.resolve(makeStub(verb))))();
+
+/** The arguments `verb` declares, as citty parses them. */
+async function verbArgsDef(verb: Ux02Verb): Promise<ArgsDef> {
+  const cmd = await loadVerbCommand(verb);
+  return (typeof cmd.args === 'function' ? await cmd.args() : await cmd.args) ?? {};
+}
 
 /** Parsed global-flag bundle forwarded into a manually-dispatched verb. */
 export interface GlobalFlags {
@@ -302,21 +308,27 @@ function firstVerb(argv: string[]): Ux02Verb | null {
 // `pensmith write` must reach citty, not the single-section router path.
 const SECTION_SCOPED_VERBS: readonly Ux02Verb[] = ['plan', 'verify'];
 
-/** The options of `plan` and `verify` that take a value, which is not a positional. */
-const SECTION_VERB_VALUE_OPTIONS = new Set(['--slug', '--research']);
+/** The options `verb` declares as taking a value (`--slug`), whose value is not a positional. */
+async function valueOptions(verb: Ux02Verb): Promise<Set<string>> {
+  return new Set(Object.entries(await verbArgsDef(verb)).flatMap(([name, def]) =>
+    def.type === 'string' || def.type === 'enum'
+      ? [name, ...[def.alias ?? []].flat()].map((o) => (o.length === 1 ? `-${o}` : `--${o}`))
+      : []));
+}
 
 /**
  * True if `verb` is section-scoped AND no positional follows it in argv. Any
  * positional counts, not only a number: `plan abc` reaches the verb, which
  * refuses it, rather than running for the router's next section.
  */
-function isSectionVerbWithoutNumber(argv: string[], verb: Ux02Verb): boolean {
+async function isSectionVerbWithoutNumber(argv: string[], verb: Ux02Verb): Promise<boolean> {
   if (!SECTION_SCOPED_VERBS.includes(verb)) return false;
+  const valued = await valueOptions(verb);
   const verbIdx = argv.indexOf(verb);
   for (let i = verbIdx + 1; i < argv.length; i++) {
     const tok = argv[i];
     if (tok === undefined) continue;
-    if (SECTION_VERB_VALUE_OPTIONS.has(tok)) {
+    if (valued.has(tok)) {
       i++; // its value
       continue;
     }
@@ -350,13 +362,6 @@ export function nextStepLine(prefix: string, decision: RouterDecision): string {
   return `${prefix}: → ${step}${decision.why ? ` — ${decision.why}` : ''}`;
 }
 
-/** The router's next step for the paper, with the goal's stop-after-research applied. */
-async function routeNext(paperRoot: string): Promise<{ stop: boolean; decision: RouterDecision }> {
-  const stop = stopAfterResearchFor(readGoalFromConfig(paperRoot));
-  return { stop, decision: await resolveNextAction(paperRoot, { stopAfterResearch: stop }) };
-}
-
-
 /**
  * `--dry-run`: work out the step that would run — the named command with its
  * arguments, or the router's next step for bare `pensmith`, `next`, `resume`
@@ -367,13 +372,11 @@ async function runDryRun(argv: string[], verb: Ux02Verb | null): Promise<number>
   // Loaded here, not at startup: only a dry run needs it.
   const { describeStep, renderDryRun, DRY_RUN_TRAILER } = await import('./lib/dry-run.js');
   const paperRoot = process.cwd();
-  const bareSectionVerb = verb !== null && isSectionVerbWithoutNumber(argv, verb);
+  const bareSectionVerb = verb !== null && await isSectionVerbWithoutNumber(argv, verb);
   const routed = verb === null || verb === 'next' || verb === 'resume' || bareSectionVerb;
 
   if (!routed) {
-    const cmd = await loadVerbCommand(verb);
-    const argsDef = typeof cmd.args === 'function' ? await cmd.args() : await cmd.args;
-    const args = parseArgs(argv.slice(commandWordIndex(argv) + 1), argsDef ?? {}) as Record<string, unknown>;
+    const args = parseArgs(argv.slice(commandWordIndex(argv) + 1), await verbArgsDef(verb)) as Record<string, unknown>;
     const step = describeStep({ verb, args }, paperRoot);
     process.stdout.write(renderDryRun(`pensmith --dry-run: would run \`${step.command}\`.`, step));
     return EXIT_OK;
@@ -550,7 +553,7 @@ async function dispatchArgv(argv: string[]): Promise<void> {
     return;
   }
 
-  if (verb && !isSectionVerbWithoutNumber(argv, verb)) {
+  if (verb && !(await isSectionVerbWithoutNumber(argv, verb))) {
     // Explicit verb (with its required positional, if any) → citty parses
     // --yolo into the subcommand args itself; no manual forwarding needed. NO
     // root run() to fall through into (H2). A usage error propagates to

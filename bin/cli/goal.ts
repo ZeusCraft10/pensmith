@@ -14,7 +14,8 @@
 //     instead of keeping its own copy (resolves L5 duplication).
 //   - stopAfterResearchFor(goal): the ONLY goal→behavior mapping (learning ⇒
 //     true). The goal-aware callers feed its result to resolveNextAction's
-//     goal-AGNOSTIC stopAfterResearch param.
+//     goal-AGNOSTIC stopAfterResearch param. routeNext(paperRoot) asks the
+//     router with it, for every caller that wants the next step.
 //   - renderLearningEndState(paperRoot): the H2 learning END-STATE — at the
 //     research hard-stop, build a research.done payload from LIBRARY.json +
 //     RESEARCH.md and render per-claim provenance into TUTORIAL.md via the
@@ -29,7 +30,7 @@ import { TutorialSubscriber } from '../lib/tutorial.js';
 
 // The goal read and its mapping live in goal-config.ts, which the SessionStart
 // hook imports too without the tutorial and library code below.
-export { readGoalFromConfig, stopAfterResearchFor, type Goal } from './goal-config.js';
+export { readGoalFromConfig, routeNext, stopAfterResearchFor, type Goal } from './goal-config.js';
 
 /** One curated source in the research.done payload. */
 interface ResearchDoneSource {
