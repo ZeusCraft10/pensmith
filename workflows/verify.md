@@ -99,10 +99,13 @@ The implementation lives in `bin/cli/verify.ts` (created by Plan 07).
      If `text.replace(/\s/g, '').length < 50` → `verdict = 'TEXT_UNAVAILABLE'` (a scanned PDF).
      The PDF's opening is read for the cited work (`pdfIdentity`): it is the work when it prints the
      entry's title (as letters, run-together words aside) as a title of its own, with one of its
-     authors named next to it and no other work's text or byline above it, nor a line that prints
-     the title within longer text. A PDF that does not print the title, or prints it under or within
-     a supplement's or a notice's heading ("A commentary on", "Commentary: <title>", "Supplement
-     to: <citation>"), is passed over and the next link is tried. One that prints the title but not clearly as its own is kept, and read only when
+     authors named next to it and no other work's text or byline above it (one name under another
+     title counts), nor a line that prints the title within longer text other than its running head
+     or its own citation line (its authors named before the title as a reference names them). A PDF
+     that does not print the title, or prints it under or within a supplement's or a notice's
+     heading ("A commentary on", "Discussion of", "Authors' reply to", "Re:", "Commentary:
+     <title>", "Online Appendix to", "Supplement to: <citation>"), is passed over and the next link
+     is tried. One that prints the title but not clearly as its own is kept, and read only when
      no link is confirmed.
    - **(d)** Else match: `matchQuote(quote, prepareSource(text))`. Every quoted word must appear in
      order; an ellipsis, a bracketed insertion, a left-out reference marker and PDF extraction
