@@ -1264,9 +1264,17 @@ const LIST_MARKER = String.raw`^ {0,3}(?:[-*+]|\d{1,3}[.)]|\[\d{1,3}\])[ \t]+`;
 // The end of an entry's segment: `.`, `?` or `!`, maybe inside closing quotes or emphasis.
 const SEGMENT_END = String.raw`[.?!]["”’*_]*[ \t]+`;
 const ENTRY_BODY = String.raw`${ENTRY_AUTHORS}\.?(?<=\.)[ \t]+[^\n]{0,300}?${SEGMENT_END}[^\n]{0,300}?(?<![\p{L}\p{N}])(?:1[5-9]\d\d|20\d\d)[a-z]?(?![\p{L}\p{N}])[^\n]*`;
+//  - an author-date entry, the names and then the year as its own segment
+//    (`Ghost, G. 2021.`, `Gerald Ghost. 2021.`);
+const NAMES_FIRST = String.raw`(?:${ENTRY_AUTHORS}|${GIVEN_FIRST}(?:,?[ \t]+(?:and|&)[ \t]+${GIVEN_FIRST})*)`;
+const AUTHOR_DATE_BODY = String.raw`${NAMES_FIRST}\.?(?<=\.)[ \t]+\(?(?:1[5-9]\d\d|20\d\d)[a-z]?\)?[.,]`;
+//  - a note-style entry, the names, then a title in emphasis or quotes, then
+//    a year (`Gerald Ghost, *Phantom Title* (Phantom Press, 2021).`).
+const NOTE_BODY = String.raw`${NAMES_FIRST},[ \t]+(?:[*_]{1,2}|["“])[^\n]*?(?<![\p{L}\p{N}])(?:1[5-9]\d\d|20\d\d)[a-z]?(?![\p{L}\p{N}])`;
 // Under a reference list's heading, a list item or a line with a year is an
 // entry; under one that may name something else, a list item or a line
-// shaped like an entry (`Smith, John. Ghost Title. Phantom Press, 2020.`).
+// shaped like an entry (`Smith, John. Ghost Title. Phantom Press, 2020.`),
+// and once one is, every line with a year.
 const LIST_ITEM_LINE = new RegExp(LIST_MARKER, 'u');
 const YEAR_IN_LINE = /(?<![\p{L}\p{N}])(?:1[5-9]\d\d|20\d\d)[a-z]?(?![\p{L}\p{N}])|\bn\.\s?d\./u;
 
@@ -1308,7 +1316,7 @@ interface TypedPatterns {
   raw: readonly RawPattern[];
   /** A list item that leads with its authors, then a title and a year. */
   listEntry: RegExp;
-  /** A line shaped like an entry. */
+  /** A line shaped like an entry: title then year, author-date, or note style. */
   entryLine: RegExp;
   /** An author and year with no bracket. */
   bareWork: RegExp;
@@ -1344,20 +1352,43 @@ function typedCitationPatterns(): TypedPatterns {
       { kind: 'numeric', re: NUMERIC_MARKER },
     ],
     listEntry: new RegExp(String.raw`${LIST_MARKER}${ENTRY_BODY}`, 'gmu'),
-    entryLine: new RegExp(String.raw`^${ENTRY_BODY}`, 'u'),
+    entryLine: new RegExp(String.raw`^(?:${ENTRY_BODY}|${AUTHOR_DATE_BODY}|${NOTE_BODY})`, 'u'),
     bareWork: new RegExp(BARE_WORK, 'gu'),
   };
+}
+
+// Words a title holds in lower case.
+const TITLE_SMALL_WORDS: ReadonlySet<string> = new Set([
+  'a', 'an', 'and', 'the', 'of', 'in', 'on', 'for', 'to', 'at', 'by', 'with', 'from', 'or', '&',
+  'de', 'des', 'du', 'la', 'le', 'les', 'der', 'die', 'das', 'und', 'für', 'von', 'van', 'y', 'e', 'di', 'del',
+]);
+
+/**
+ * Whether `segment` reads as a title or a name, not as a clause: each word
+ * capitalised or a word a title holds in lower case, one at least
+ * capitalised (`Phantom Letters`, `Journal of Things`, but not `Kant argues`).
+ */
+function titleLike(segment: string): boolean {
+  const words = segment.replace(/[*_"“”‘’]/g, ' ').split(/\s+/).filter(Boolean);
+  return words.some((w) => /^\p{Lu}/u.test(w)) && words.every((w) => /^\p{Lu}/u.test(w) || TITLE_SMALL_WORDS.has(w));
 }
 
 /**
  * Whether the volume and pages from `start` to `end` stand in an entry, not
  * in running prose (`Kant argues, vol. 2, p. 45, that ...`): on a list
- * item's line, after a quoted title on their line, or with a year among them
- * or right after them.
+ * item's line, after a quoted title on their line, with a year among them
+ * or right after them, after a title or a name (`See Phantom Letters, vol.
+ * 3, pp. 1-10`), or in a bracket of their own (`(vol. 3, pp. 1-10)`).
  */
 function inEntry(md: string, start: number, end: number): boolean {
   const before = md.slice(md.lastIndexOf('\n', start - 1) + 1, start);
-  return LIST_ITEM_LINE.test(before) || QUOTED_TITLE.test(before) || YEAR_IN_LINE.test(md.slice(start, end)) || YEAR_AFTER_PAGES.test(md.slice(end));
+  if (LIST_ITEM_LINE.test(before) || QUOTED_TITLE.test(before) || YEAR_IN_LINE.test(md.slice(start, end)) || YEAR_AFTER_PAGES.test(md.slice(end))) return true;
+  const lead = before.trimEnd();
+  if (/[([]$/.test(lead)) return /^[ \t]*[,.;]?[ \t]*[)\]]/.test(md.slice(end));
+  // The words between the punctuation before the volume and the boundary
+  // before them: a comma, a semicolon, a colon, a bracket or a full stop.
+  const segment = /(?:^|[,;:([]|\.\s)([^,;:([]*)[,.]$/.exec(lead)?.[1] ?? '';
+  return titleLike(segment);
 }
 
 /** Whether `text`, one line, is the heading of a reference list (`References`, `## Bibliography`, `Works Cited`). */
@@ -1499,17 +1530,18 @@ export function findRawCitations(md: string, cites: readonly Citation[] = findCi
     // Up to the next heading, or the next reference list's heading, whose
     // own lines those are (a reference list may hold a "Sources" part).
     const until = headings.slice(hi + 1).find((n) => n.sure || !h.sure)?.start ?? md.length;
-    const entries: Array<{ at: number; text: string }> = [];
+    const lines: Array<{ at: number; text: string; entry: boolean }> = [];
     for (const line of mdLines(md.slice(from, until)).slice(1)) {
       if (ATX_HEADING.test(line.text)) break;
       const text = line.text.trim();
       if (text === '') continue;
       const at = from + line.start + line.text.indexOf(text);
       const shaped = (): boolean => patterns.entryLine.test(text) || out.some((r) => r.kind === 'reference' && r.start >= at && r.start < from + line.end);
-      if (LIST_ITEM_LINE.test(line.text) || (h.sure ? YEAR_IN_LINE.test(text) : shaped())) entries.push({ at, text });
+      lines.push({ at, text, entry: LIST_ITEM_LINE.test(line.text) || (h.sure ? YEAR_IN_LINE.test(text) : shaped()) });
     }
-    if (!h.sure && entries.length > 0) add('reference', h.start, h.raw);
-    for (const e of entries) add('reference', e.at, e.text);
+    const listed = lines.some((l) => l.entry);
+    if (!h.sure && listed) add('reference', h.start, h.raw);
+    for (const l of lines) if (l.entry || (listed && YEAR_IN_LINE.test(l.text))) add('reference', l.at, l.text);
   }
   for (const m of md.matchAll(patterns.listEntry)) {
     const text = m[0].trim();

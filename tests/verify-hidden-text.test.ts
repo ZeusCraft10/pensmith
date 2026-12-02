@@ -280,6 +280,27 @@ test('verify: a typed reference list and numeric [n] markers are RAW_CITATION an
   assert.match(ieee?.reason ?? '', /\\\[/, 'the reason says how to write a bracket that is not a citation');
 });
 
+test('verify: author-date entries under a Sources heading and a volume and pages typed in brackets are RAW_CITATION and block', () => {
+  const draft = [
+    '# Introduction',
+    '',
+    `Visible islands are rare [@${KEY}], as Ghost shows (Phantom Letters, vol. 3, pp. 1-10).`,
+    '',
+    '## Sources',
+    '',
+    'Ghost, G. 2021. Phantom title. Journal of Things 3: 1–10.',
+    'Gerald Ghost, *Phantom Title* (Phantom Press, 2021).',
+    '',
+  ].join('\n');
+  const v = verifySection(draft, BIB);
+  const raw = v.record.citations.filter((c) => c.verdict === 'RAW_CITATION').map((c) => c.citekey);
+  for (const typed of ['vol. 3, pp. 1-10', '## Sources', 'Ghost, G. 2021.', 'Gerald Ghost, *Phantom Title*']) {
+    assert.ok(raw.some((r) => r.includes(typed)), `${typed} is RAW_CITATION: ${JSON.stringify(raw)}`);
+  }
+  assert.equal(v.status, 2, v.out);
+  assert.equal(v.record.status, 'failed');
+});
+
 test("verify: a volume and page in a citation's locator, and a possessive after emphasis or an abbreviation, verify clean", () => {
   // `vol. 2, p. 45` is a Pandoc locator, not a reference list, and Pandoc
   // reads `*Nature*'s … the authors'` and `U.S.'s … the authors'` as

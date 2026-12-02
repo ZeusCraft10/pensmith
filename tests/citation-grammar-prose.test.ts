@@ -331,6 +331,17 @@ test("raw citations: a DOI, an identifier or an author-year citation inside a cl
   assert.deepEqual(raws('Smith, John. "Ghost Title." Phantom Letters, vol. 3, no. 2, 2020, pp. 1-10.'), [['reference', 'vol. 3, no. 2, 2020, pp. 1-10']]);
   assert.deepEqual(raws('G. Ghost, Phantom Letters, vol. 3, pp. 1-10, Jan. 2021.'), [['reference', 'vol. 3, pp. 1-10']]);
   assert.deepEqual(raws('- G. Ghost, Phantom Letters, vol. 3, pp. 1-10.'), [['reference', 'vol. 3, pp. 1-10']]);
+  // So it is after a title, in a bracket of its own, and in an entry with no year.
+  for (const [md, raw] of [
+    ['As Ghost shows (Phantom Letters, vol. 3, pp. 1-10), it holds.', 'vol. 3, pp. 1-10'],
+    ['See Phantom Letters, vol. 3, pp. 1-10 for the proof.', 'vol. 3, pp. 1-10'],
+    ['G. Ghost, Phantom Letters, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Ghost, G. Phantom Letters. Vol. 3, pp. 1-10.', 'Vol. 3, pp. 1-10'],
+    ['See Ghost, G., *Journal of Phantom Studies*, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['The bound is tight (vol. 3, pp. 1-10).', 'vol. 3, pp. 1-10'],
+  ] as const) {
+    assert.deepEqual(raws(md), [['reference', raw]], md);
+  }
 });
 
 test('raw citations: a bracket that cites a key but is no cluster prints its other parts as text, so a work typed there is flagged', () => {
@@ -470,6 +481,24 @@ test('raw citations: a reference list under another heading, in another language
   }
   assert.deepEqual(raws('## Sources\n\nGhost, G., & Phantom, P. (2021). Ghost reference. *Phantom Letters*.\n').map(([, r]) => r),
     ['## Sources', 'Ghost, G., & Phantom, P. (2021)']);
+  // Author-date and note-style entries with no list marker are entries too,
+  // and once one line is, every line with a year under the heading is.
+  for (const entry of [
+    'Ghost, G. 2021. Phantom title. Journal of Things 3: 1–10.',
+    'Gerald Ghost. 2021. Phantom Title. Phantom Press.',
+    'Gerald Ghost, *Phantom Title* (Phantom Press, 2021).',
+    'Gerald Ghost and Paul Phantom, "Phantom Title," *Phantom Letters* 3 (2021): 1–10.',
+  ]) {
+    assert.deepEqual(raws(`Text.\n\n## Sources\n\n${entry}\n`).map(([, r]) => r), ['## Sources', entry], entry);
+  }
+  assert.deepEqual(raws('## Sources\n\nGerald Ghost. 2021. Phantom Title. Phantom Press.\nThe harbour minutes of 1851.\n').map(([, r]) => r),
+    ['## Sources', 'Gerald Ghost. 2021. Phantom Title. Phantom Press.', 'The harbour minutes of 1851.']);
+  for (const prose of [
+    'John Smith, the archivist, collected the letters in 1850.',
+    'Most letters date from 1850. They were collected later, in 1902.',
+  ]) {
+    assert.deepEqual(raws(`Text.\n\n## Sources\n\n${prose}\n`), [], prose);
+  }
   // A list of events, people or places is not a reference list.
   assert.deepEqual(raws('- 1998: the first survey ran.\n- 2004: the second survey ran.\n'), []);
   assert.deepEqual(raws('- Paris, France, 2019: the summit met.\n- Rome, Italy, 2021: it met again.\n'), []);
