@@ -10,13 +10,16 @@
 // that no source supports ("gaps"), which stay out of the draft and are shown
 // to the author. draftProblems gives every reason a draft cannot be saved: it
 // is empty, cites a key outside the section's sources, cites none of them
-// when it has some, writes a citation as text, holds a metadata block, or
-// names the tool or echoes the prompt's data marker, which the export would
-// refuse as a trace. write.ts sends a failing draft back once, then refuses.
+// when it has some, writes a citation as text, backs a claim with a web link
+// (nothing checks a link, and the export would carry it as a live
+// hyperlink), holds a metadata block, or names the tool or echoes the
+// prompt's data marker, which the export would refuse as a trace. write.ts
+// sends a failing draft back once, then refuses.
 
 import { z } from 'zod/v4';
 import {
   citedKeys,
+  codeRanges,
   findCitations,
   findRawCitations,
   findUnparseableCitations,
@@ -87,6 +90,35 @@ export type SectionDraft = z.infer<typeof SectionDraftSchema>;
 /** How a problem quotes the text it is about. */
 const QUOTED = 80;
 
+// A web address: one with a scheme, one starting www., or a domain followed
+// by a path (`example.org/report.pdf`). A domain alone is not matched, so an
+// e-mail address or a name like `Node.js` is not taken for a link.
+const URL_CHARS = '[^\\s<>()[\\]{}"\'`]';
+const WEB_LINK = new RegExp(
+  `\\b(?:(?:https?|ftp)://${URL_CHARS}+` +
+    `|www\\.[a-z0-9-]+(?:\\.[a-z0-9-]+)+(?:/${URL_CHARS}*)?` +
+    `|(?<![@./\\w-])(?:[a-z0-9-]+\\.)+[a-z]{2,24}/${URL_CHARS}*)`,
+  'gi',
+);
+
+/**
+ * The web links in `md` outside code, each with its span: what a reader
+ * would follow to a page no verifier has checked. Trailing sentence
+ * punctuation is not part of a link.
+ */
+export function webLinks(md: string): Array<{ start: number; end: number; url: string }> {
+  const code = codeRanges(md);
+  const out: Array<{ start: number; end: number; url: string }> = [];
+  for (const m of md.matchAll(WEB_LINK)) {
+    const url = m[0].replace(/[.,;:!?*_~]+$/, '');
+    const start = m.index;
+    const end = start + url.length;
+    if (code.some(([a, b]) => start < b && end > a)) continue;
+    out.push({ start, end, url });
+  }
+  return out;
+}
+
 /** Every reason `d` cannot be saved as the section's draft; empty when it can. */
 export function draftProblems(d: SectionDraft, sourceKeys: readonly string[]): string[] {
   if (d.draft.trim().length === 0) return ['the draft is empty'];
@@ -114,6 +146,15 @@ export function draftProblems(d: SectionDraft, sourceKeys: readonly string[]): s
     problems.push(r.kind === 'reference'
       ? `it types a reference list, "${r.raw.slice(0, QUOTED)}"; leave it out (pensmith writes the reference list from the sources) and cite each source as [@citekey] where it supports a claim`
       : `it writes a citation as text, "${r.raw.slice(0, QUOTED)}"; cite a source as [@citekey], or leave the claim out and list it in gaps`);
+  }
+  // A link to a DOI, arXiv or PubMed page is reported once, as the citation written as text above.
+  const raw = findRawCitations(d.draft, cites);
+  for (const l of webLinks(d.draft)) {
+    if (raw.some((r) => l.start < r.end && l.end > r.start)) continue;
+    problems.push(
+      `it links to a web page as a source, "${l.url.slice(0, QUOTED)}"; nothing checks a link, so cite a source from the list ` +
+        'as [@citekey] where it supports the claim, or leave the claim out and list it in gaps',
+    );
   }
   for (const u of findUnparseableCitations(d.draft, cites)) {
     problems.push(`"${u.raw.slice(0, QUOTED)}" is not a citation pensmith can read; write [@citekey] with a key from the list`);

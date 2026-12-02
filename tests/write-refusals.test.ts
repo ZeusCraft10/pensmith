@@ -242,3 +242,20 @@ test('a hand-edited year that is not an integer is left out of the drafter\'s in
   assert.doesNotMatch(systems[0]!, /"year"/);
   assert.match(readFileSync(draftFile(root), 'utf8'), /\[@hayes2020\]/);
 });
+
+test('a draft that backs a claim with a web link is sent back once, then refused with exit 2 and nothing saved', async () => {
+  // The drafter prompt forbids a URL as a citation; a link is no checked source.
+  const root = await paper();
+  const calls: Call[] = [];
+  const linked = {
+    draft: 'Daily use predicted later anxiety [@hayes2020]. A 2023 survey found 87% of teens agree ([Teen Survey](https://example.com/teen-survey)).',
+    gaps: [],
+  };
+  _setGeneratorForTest(drafter(calls, [linked]));
+  const res = await runWrite(root, { n: 1 });
+  assert.equal(res['exitCode'], 2, io.stderr);
+  assert.equal(calls.length, 2, 'sent back once, then refused');
+  assert.match(calls[1]!.user, /https:\/\/example\.com\/teen-survey/, 'the repair turn names the link');
+  assert.match(io.stderr, /https:\/\/example\.com\/teen-survey/);
+  assert.equal(existsSync(draftFile(root)), false, 'nothing was saved');
+});
