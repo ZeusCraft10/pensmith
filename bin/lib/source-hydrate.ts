@@ -161,19 +161,31 @@ function titleBlock(opening: readonly string[]): string[] {
   return opening.slice(0, Math.min(abstractAt < 0 ? opening.length : abstractAt, TITLE_BLOCK_LINES));
 }
 
+// A line of digits alone inside a title is a sub- or superscript that the PDF
+// set on its own baseline, which the text extraction puts on a line of its
+// own: CO₂ comes out as "CO", "2". It prints as part of the word before it.
+const SCRIPT_LINE = /^\d{1,3}$/;
+
 /**
  * Where `title` is printed as whole lines of the title block, as [first,
  * last] line indexes: one line, or up to TITLE_MAX_LINES consecutive lines it
- * wraps onto. Whole lines, so a title quoted inside another ("Comment on
- * ...") is not this paper's.
+ * wraps onto, besides any sub- or superscript lines. Whole lines, so a title
+ * quoted inside another ("Comment on ...") is not this paper's.
  */
 function titleSpans(title: string, block: readonly string[]): Array<[number, number]> {
   const spans: Array<[number, number]> = [];
   for (let i = 0; i < block.length; i++) {
-    let span = '';
-    for (let k = i; k < Math.min(block.length, i + TITLE_MAX_LINES); k++) {
-      span = span ? `${span} ${block[k]}` : block[k]!;
-      if (sameWholeTitle(span, title)) spans.push([i, k]);
+    // The lines as printed, and with each script line joined to its word.
+    let spaced = '';
+    let joined = '';
+    let lines = 0;
+    for (let k = i; k < block.length; k++) {
+      const line = block[k]!;
+      const script = k > i && SCRIPT_LINE.test(line);
+      if (!script && ++lines > TITLE_MAX_LINES) break;
+      spaced = spaced ? `${spaced} ${line}` : line;
+      joined = !joined ? line : script ? `${joined}${line}` : `${joined} ${line}`;
+      if (sameWholeTitle(spaced, title) || sameWholeTitle(joined, title)) spans.push([i, k]);
     }
   }
   return spans;

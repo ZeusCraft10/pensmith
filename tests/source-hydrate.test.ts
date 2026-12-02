@@ -406,3 +406,14 @@ test('prose above a paper\'s title, and its own byline there, do not count again
   // The byline above the title, and an author named again below it.
   assert.match(await workOf([OWN_BYLINE, CITED, 'Correspondence: Gael Varoquaux, INRIA Saclay', NUMPY_DOI]), /NumPy/);
 });
+
+test('a title whose subscripts the PDF prints on lines of their own still heads the PDF', async () => {
+  // pdf-parse puts a glyph set on another baseline on a line of its own, so the
+  // title's C₂ and CO₂ (C<sub>2</sub>, CO<sub>2</sub> in Crossref) come out as
+  // "C", "2" and "CO", "2". They print as one word, as the record reads them.
+  const byline = 'Anna Loiudice, Peter Lobaccaro, Esmail A. Kamali, Timothy Thao, Brandon H. Huang';
+  const lines = ['Tailoring Copper Nanocrystals towards C', '2', ' Products in Electrochemical CO', '2', ' Reduction', byline, 'doi:10.1002/anie.201601582'];
+  assert.match(await workOf(lines), /^Tailoring Copper Nanocrystals/);
+  // A number the title does not have is still another title.
+  assert.doesNotMatch(await workOf(['Tailoring Copper Nanocrystals towards C', '3', ' Products in Electrochemical CO', '2', ' Reduction', byline, 'doi:10.1002/anie.201601582']), /^Tailoring/);
+});
