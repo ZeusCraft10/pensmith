@@ -101,7 +101,7 @@ function toCandidate(rec: PubmedRecord): SourceCandidate | null {
 
   const year = parseYear(rec.pubdate);
   const doi = articleId(rec, 'doi');
-  const citekey = generateCitekey({ authors, year });
+  const citekey = generateCitekey({ authors, names, title, ...(doi ? { doi } : {}), year });
   const pmcid = normalizePmcid(articleId(rec, 'pmc') ?? '');
 
   return {

@@ -653,8 +653,13 @@ export function importCslJson(lib: Library, items: unknown[], at: string, file: 
     const authors = Array.isArray(csl['author']) ? (csl['author'] as Array<Record<string, unknown>>) : [];
     const first = authors[0];
     const ownKey = [csl['citation-key'], csl['id']].find((k): k is string => typeof k === 'string' && IMPORTABLE_KEY.test(k));
+    const name = first && typeof first['literal'] === 'string' ? { literal: first['literal'] }
+      : first && typeof first['family'] === 'string' ? { family: first['family'] } : undefined;
     const key = ownKey ?? generateCitekey({
       authors: first ? [String(first['family'] ?? first['literal'] ?? first['given'] ?? '')] : [],
+      ...(name ? { names: [name] } : {}),
+      ...(typeof csl['title'] === 'string' ? { title: csl['title'] } : {}),
+      ...(typeof csl['DOI'] === 'string' ? { doi: csl['DOI'] } : {}),
       ...(Number.isInteger(year) ? { year } : {}),
     });
     const fields = Object.fromEntries(Object.entries(csl).filter(([k]) => k !== 'custom' && k !== 'citation-key'));

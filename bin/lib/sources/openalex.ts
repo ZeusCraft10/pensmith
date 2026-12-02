@@ -91,8 +91,8 @@ function toCandidate(item: OpenAlexWork): SourceCandidate | null {
       ? item.publication_year
       : undefined;
 
-  const citekey = generateCitekey({ authors, year });
   const doi = normalizeDoi(item.doi);
+  const citekey = generateCitekey({ authors, names, title, ...(doi ? { doi } : {}), year });
   const arxiv = bareArxivId(arxivFromLink(item.ids?.arxiv ?? '')) ?? (doi ? arxivFromDoi(doi) : null);
   const venue = item.primary_location?.source;
 

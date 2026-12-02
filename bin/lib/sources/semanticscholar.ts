@@ -93,7 +93,7 @@ function toCandidate(item: S2Paper): SourceCandidate | null {
 
   const ext = item.externalIds ?? {};
   const doi = ext.DOI;
-  const citekey = generateCitekey({ authors, year });
+  const citekey = generateCitekey({ authors, names, title, doi, year });
   const pmcid = ext.PubMedCentral ? normalizePmcid(`PMC${ext.PubMedCentral.replace(/^pmc/i, '')}`) : null;
 
   return {

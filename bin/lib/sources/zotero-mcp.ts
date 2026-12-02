@@ -135,7 +135,7 @@ function toCandidate(item: ZoteroItem): SourceCandidate | null {
   }
 
   const doi = item.DOI ? String(item.DOI) : undefined;
-  const citekey = generateCitekey({ authors, year });
+  const citekey = generateCitekey({ authors, names, title, ...(doi ? { doi } : {}), year });
   const arxivNote = /\barxiv:\s*(\S+)/i.exec(String(item.extra ?? ''))?.[1] ?? '';
   const arxivUrl = /arxiv\.org\/abs\/([^\s?#]+)/i.exec(String(item.url ?? ''))?.[1] ?? '';
   const arxiv = bareArxivId(arxivNote) ?? bareArxivId(arxivUrl) ?? (doi ? arxivFromDoi(doi) : null);

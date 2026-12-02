@@ -113,7 +113,7 @@ export function candidateFromCrossref(item: CrossrefItem): SourceCandidate | nul
   const authors = (names.length > 0 ? names : editors).map(displayName);
 
   const year = parseYear(item);
-  const citekey = generateCitekey({ authors, year });
+  const citekey = generateCitekey({ authors, names: names.length > 0 ? names : editors, title, doi, year });
   const isbn = (item.ISBN ?? []).map((i) => normalizeIsbn(i)).find((i): i is string => i !== null);
   const arxiv = arxivFromDoi(doi);
   const cslType = CSL_TYPE[item.type ?? ''] ?? 'document';

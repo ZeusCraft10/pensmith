@@ -140,7 +140,7 @@ export function candidateFromArxiv(entry: ArxivEntry): SourceCandidate | null {
   const names = presentNames(entry.authors.map(parseDisplayName));
   if (names.length === 0) return null;
   const authors = names.map(displayName);
-  const citekey = generateCitekey({ authors, year });
+  const citekey = generateCitekey({ authors, names, title: entry.title, year });
   const arxiv = bareArxivId(arxivFromLink(entry.id));
   const published = journalDoi(entry);
 

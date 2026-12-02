@@ -66,7 +66,7 @@ function toCandidate(item: UnpaywallResponse): SourceCandidate | null {
     ? oaPdf
     : undefined;
 
-  const citekey = generateCitekey({ authors, year });
+  const citekey = generateCitekey({ authors, names, title, doi, year });
 
   return {
     source: 'unpaywall',

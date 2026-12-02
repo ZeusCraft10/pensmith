@@ -74,7 +74,7 @@ function candidateOf(
     ...definedFields({ container_title: record.venues[0], publisher: extra.publisher }),
     retracted: false,
     last_verified: new Date().toISOString(),
-    citekey: generateCitekey({ authors: shown, year }),
+    citekey: generateCitekey({ authors: shown, names: filedUnder, title, doi, year }),
     raw: record.raw,
   };
 }

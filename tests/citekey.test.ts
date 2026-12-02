@@ -57,3 +57,50 @@ test('citekey 6: idempotency — 100 invocations all return identical string', (
     assert.equal(generateCitekey(input), expected);
   }
 });
+
+// A key names its work to the person writing: anon2016 (滑川), team2026 (The
+// Matplotlib Development Team) and centre2017 (European Commission. Joint
+// Research Centre.) did not, and NFKD leaves ø, ł and ß as no letter at all.
+
+test('citekey 7: a corporate first author is keyed by the first word of its name that is not "The"', () => {
+  assert.equal(generateCitekey({ authors: ['The Matplotlib Development Team'], names: [{ literal: 'The Matplotlib Development Team' }], year: 2026 }), 'matplotlib2026');
+  assert.equal(
+    generateCitekey({ authors: ['European Commission. Joint Research Centre.'], names: [{ literal: 'European Commission. Joint Research Centre.' }], year: 2017 }),
+    'european2017',
+  );
+  // An organisation a registry files as a family name with no given name.
+  assert.equal(generateCitekey({ authors: ['The Matplotlib Development Team'], names: [{ family: 'The Matplotlib Development Team' }], year: 2026 }), 'matplotlib2026');
+  // A display name read as an organisation, with no structured name given.
+  assert.equal(generateCitekey({ authors: ['The ATLAS Collaboration'], year: 2012 }), 'atlas2012');
+  // A person is still keyed by the family name.
+  assert.equal(generateCitekey({ authors: ['Team, Alice'], names: [{ family: 'Team', given: 'Alice' }], year: 2020 }), 'team2020');
+});
+
+test('citekey 8: Latin letters with no decomposition, Greek and Cyrillic surnames are spelled in ASCII letters', () => {
+  for (const [author, key] of [
+    ['Østergaard, Jens', 'ostergaard2020'],
+    ['Łukasiewicz, Jan', 'lukasiewicz2020'],
+    ['Gauß, Carl Friedrich', 'gauss2020'],
+    ['Æsir, Odd', 'aesir2020'],
+    ['Пушкин, Александр', 'pushkin2020'],
+    ['Щербаков, Юрий', 'shcherbakov2020'],
+    ['Чайковский, Пётр', 'chaykovskiy2020'],
+    ['Παπαδόπουλος, Γιώργος', 'papadopoulos2020'],
+  ] as const) {
+    const k = generateCitekey({ authors: [author], year: 2020 });
+    assert.equal(k, key, author);
+    assert.match(k, CITEKEY_RE);
+  }
+});
+
+test('citekey 9: a first author with no spelling in letters is keyed by the title, then the DOI, then anon', () => {
+  const author = ['滑川, 貴之'];
+  assert.equal(generateCitekey({ authors: author, title: 'Business support services of public libraries', year: 2016 }), 'business2016');
+  assert.equal(generateCitekey({ authors: author, title: 'The library as a business partner', year: 2016 }), 'library2016');
+  assert.equal(
+    generateCitekey({ authors: author, title: '起業者の情報行動からみた公共図書館のビジネス支援サービス', doi: '10.20651/jslis.62.1_1', year: 2016 }),
+    'jslis2016',
+  );
+  assert.equal(generateCitekey({ authors: author, title: '起業者の情報行動', year: 2016 }), 'anon2016');
+  assert.equal(generateCitekey({ authors: [], title: 'Attention is all you need', year: 2017 }), 'attention2017');
+});

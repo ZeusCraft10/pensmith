@@ -165,6 +165,11 @@ export function normalizeAuthorList(authors: string[]): string[] {
  */
 const CORPORATE = /\b(?:consortium|collaboration|group|committee|organi[sz]ation|association|institute|team|project|network|society|council|agency|foundation|university|department|initiative|alliance|investigators|developers|working party|task force)\b/i;
 
+/** Whether a display name names an organisation rather than a person ("The ATLAS Collaboration"). */
+export function isCorporateName(name: string): boolean {
+  return CORPORATE.test(name);
+}
+
 /** Generational suffixes written after a name ("Jr.", "III"). */
 const SUFFIX = /^(?:jr|sr|ii|iii|iv)\.?$/i;
 
