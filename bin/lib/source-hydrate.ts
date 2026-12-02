@@ -353,12 +353,14 @@ const SUPPLEMENT_HEADING = new RegExp(
   'i',
 );
 // A supplement's heading that ends its line in "to": LaTeX sets "Online
-// Appendix to" on a line of its own, with the title on the next. A footnote
-// or a banner can break there too ("Supplementary material to" / "this
-// article is available online.", "Supplement to" / "Food Policy"), so where
-// the title is known, the line is a heading only when the title starts the
-// next line.
+// Appendix to" on a line of its own, with the title on the next, or with the
+// work's authors or citation between. A footnote or a banner can break there
+// too ("Supplementary material to" / "this article is available online.",
+// "Supplement to" / "Food Policy"), so where the title is known, the line is
+// a heading only when it goes on to the title (supplementToHeads).
 const SUPPLEMENT_TO = new RegExp(`${SUPPLEMENT_WORDS}\\s+to\\s*$`, 'i');
+// What a first page's footnote on its supplement says: "... is available online", "... can be found online".
+const SUPPLEMENT_NOTE = /\b(?:online version|(?:is|are) available|available (?:at|from|online|to)|can be (?:found|accessed|downloaded|viewed))\b/i;
 
 /**
  * Whether `line` is a notice's or a supplement's heading: the work under it
@@ -849,6 +851,25 @@ function namedIn(c: NamedWork, lines: readonly string[]): boolean {
   });
 }
 
+/**
+ * Whether line `i` of `opening`, if a supplement's heading that ends in "to"
+ * (SUPPLEMENT_TO), goes on to the title that starts line `first`: the title
+ * starts the next line, or the one after it, with the work's authors, its
+ * citation ("Nature 512, 123 (2014)") or "the article" between. A footnote or
+ * a banner broken after "to" goes on with what is none of those ("this
+ * article is available online.", "Food Policy", "Volume 106").
+ */
+function supplementToHeads(work: NamedWork, opening: readonly string[], i: number, first: number): boolean {
+  if (!SUPPLEMENT_TO.test(opening[i]!)) return false;
+  if (i === first - 1) return true;
+  const mid = opening[i + 1]!;
+  return (
+    i === first - 2 &&
+    !SUPPLEMENT_NOTE.test(`${opening[i]} ${mid}`) &&
+    (namedIn(work, [mid]) || /\((?:1[5-9]|20)\d\d[a-z]?\)/.test(mid) || /^\W*\p{Ll}/u.test(mid))
+  );
+}
+
 /** What the opening of a PDF's `text` shows about whether it is `work` (PdfIdentity). */
 export function pdfIdentity(text: string, work: PrintedWork): PdfIdentity {
   const opening = openingLines(text);
@@ -889,10 +910,10 @@ export function pdfIdentity(text: string, work: PrintedWork): PdfIdentity {
     const whole = p === starts[first] && p + title.length === starts[last]! + folded[last]!.length;
     // A notice's or a supplement's heading above the title, or one that the
     // title is printed within ("Commentary: <title>", "Supplement to: <citation>").
-    // One that ends its line in "to" heads the title only when the title starts the next line.
+    // One that ends its line in "to" heads the title only when it goes on to the title, which starts its line.
     const marked = above
       .slice(0, blockEnd)
-      .find((l, i) => NOTICE.test(l) || SUPPLEMENT_HEADING.test(l) || (SUPPLEMENT_TO.test(l) && i === first - 1 && p === starts[first]));
+      .find((l, i) => NOTICE.test(l) || SUPPLEMENT_HEADING.test(l) || (p === starts[first] && supplementToHeads(work, opening, i, first)));
     const holds = p > starts[first]! && first < blockEnd && notTheWorkHeading(opening[first]!);
     if (marked !== undefined || holds) {
       const line = marked ?? opening[first]!;

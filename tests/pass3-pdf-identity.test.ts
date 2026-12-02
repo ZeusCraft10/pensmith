@@ -178,6 +178,23 @@ for (const heading of [
   });
 }
 
+// A heading that ends its line in "to" can set the article's authors, or its
+// citation, between it and the title.
+const ARAGON_BYLINE = 'Fernando M. Aragón, Diego Restuccia, Juan Pablo Rud';
+for (const lines of [
+  ['Online Appendix to', ARAGON_BYLINE, 'Are small farms really more productive than large farms?'],
+  ['Online Appendix to', 'Aragón, Restuccia and Rud (2022)', 'Are small farms really more productive than large farms?', ARAGON_BYLINE],
+  ['Supplementary Information to', 'Food Policy 106, 102168 (2022)', 'Are small farms really more productive than large farms?', ARAGON_BYLINE],
+  ['Online Appendix to', 'the article', '“Are small farms really more productive than large farms?”', ARAGON_BYLINE],
+]) {
+  test(`pass 3: a supplement headed "${lines.slice(0, 2).join(' / ')}" over the article's title is not the article`, async () => {
+    const supplement = textPdf([...lines, 'Table S1: Sample coverage', 'Notes: counts of households per county.']);
+    const results = await pass3(ARAGON_DRAFT, ARAGON_BIB, { '/supp.pdf': supplement });
+    assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE'], showPass3(results));
+    assert.match(results[0]!.reason, new RegExp(`supp\\.pdf: not the cited work: "${lines[0]}" above its title is a supplement's or an appendix's heading`));
+  });
+}
+
 // JAMA's supplement cites the article under its heading, and NEJM's prints
 // "Supplement to:" before the citation.
 const ARAGON_CITE = 'Aragón FM, Restuccia D, Rud JP. Are small farms really more productive than large farms? Food Policy. 2022;106:102168.';
@@ -224,7 +241,10 @@ for (const above of [
 // to" / "this article is available online."): pdf.js can read a first page's
 // footnote before its title. What follows the "to" is not the title, so the
 // line is no supplement's heading, and the article is still the article.
-for (const above of [['Supplementary material to', 'this article is available online.'], ['Supplement to', 'Food Policy']]) {
+for (const above of [
+  ['Supplementary material to', 'this article is available online.'], ['Supplementary data to', 'this article can be found online.'],
+  ['Supplement to', 'Food Policy'], ['Supplement to', 'Volume 106'],
+]) {
   test(`pass 3: "${above.join(' / ')}" above an article's title does not make it a supplement`, async () => {
     const article = textPdf([
       ...above,
