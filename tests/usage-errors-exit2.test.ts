@@ -1,0 +1,112 @@
+// tests/usage-errors-exit2.test.ts — a usage mistake is a refusal (exit 2), never a crash.
+//
+// `plan 0` and `plan 1.5` threw a plain Error (a stack trace, exit 1, the
+// code for an unexpected crash), `plan abc` dropped the argument and planned
+// the router's next section, `new --answers <a folder>` crashed with EISDIR,
+// an invalid --slug crashed in validateSlug, and one PLAN.md with a `wave:`
+// below its dependency's aborted the whole wave write, independent sections
+// included. `plan N --research` ran no search at all, said "--research
+// applied: 0 hit(s)", and wrote a RESEARCH.md the router then read as
+// research done.
+//
+// Now each is one line on stderr and exit 2, a bad wave override fails only
+// its own section (and those that depend on it), and `plan --research` is
+// refused, writing nothing.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { writeOutline, type Outline } from '../bin/lib/outline-store.js';
+import { renderPlan } from '../bin/lib/plan-store.js';
+import { initState } from '../bin/lib/state.js';
+import { runCli } from './lib/export-fixture.js';
+
+const OUTLINE: Outline = {
+  title: 'Arrays and Mass',
+  thesis: 'Both matter.',
+  sections: [
+    { n: 1, slug: 'arrays', title: 'Arrays', purpose: 'Arrays.', depends_on: [], word_target: 300, assigned_sources: ['a2020'], counterargument: false },
+    { n: 2, slug: 'mass', title: 'Mass', purpose: 'Mass.', depends_on: ['arrays'], word_target: 300, assigned_sources: ['a2020'], counterargument: false },
+  ],
+};
+
+async function paper(planned: boolean): Promise<string> {
+  const root = mkdtempSync(join(tmpdir(), 'pensmith-usage-'));
+  mkdirSync(join(root, '.paper'), { recursive: true });
+  await initState(root);
+  writeFileSync(join(root, '.paper', 'LIBRARY.json'), JSON.stringify({
+    $schemaVersion: 2, researched_at: '2026-11-01T00:00:00.000Z',
+    entries: [{
+      id: 'a2020', type: 'article-journal', title: 'Arrays in Physics', author: [{ family: 'Doe', given: 'J.' }], issued: { 'date-parts': [[2020]] },
+      DOI: '10.1000/a2020', custom: { identities: ['doi:10.1000/a2020'], added_at: '2026-11-01T00:00:00.000Z' },
+    }],
+  }));
+  writeFileSync(join(root, '.paper', 'CITATIONS.bib'), '@article{a2020, title={Arrays in Physics}, author={Doe, J.}, year={2020}, doi={10.1000/a2020}}\n');
+  await writeOutline(root, OUTLINE);
+  if (planned) {
+    for (const s of OUTLINE.sections) {
+      writeFileSync(
+        join(root, '.paper', 'sections', `0${s.n}-${s.slug}`, 'PLAN.md'),
+        renderPlan(
+          { n: s.n, slug: s.slug, title: s.title, depends_on: s.depends_on, purpose: s.purpose, word_target: s.word_target, assigned_sources: s.assigned_sources },
+          { assigned_sources: ['a2020'], claims: [{ claim: `${s.title} matter.`, sources: ['a2020'] }], brief: `Write about ${s.slug}.`, voice: 'plain' },
+        ),
+      );
+    }
+  }
+  return root;
+}
+
+function refused(r: { status: number | null; stdout: string; stderr: string }, why: RegExp): void {
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stderr, why);
+  assert.doesNotMatch(r.stderr, /\n\s+at .+:\d+:\d+/, `no stack trace:\n${r.stderr}`);
+}
+
+test('plan with a section number that is not a positive integer is refused with exit 2, never run for another section', async () => {
+  const root = await paper(false);
+  for (const bad of ['0', '1.5', 'abc']) {
+    const r = runCli(['plan', bad, '--yolo'], root);
+    refused(r, /<n> must be a positive integer/);
+    assert.match(readFileSync(join(root, '.paper', 'sections', '01-arrays', 'PLAN.md'), 'utf8'), /status: stub/, `plan ${bad} planned nothing`);
+  }
+});
+
+test('an invalid --slug is refused with exit 2, not a crash in the path helper', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'pensmith-usage-nooutline-'));
+  mkdirSync(join(root, '.paper'), { recursive: true });
+  await initState(root);
+  for (const args of [['write', '1', '--slug', '../../x'], ['plan', '1', '--slug', 'Intro'], ['verify', '1', '--slug', '../../x']]) {
+    refused(runCli(args, root), /--slug/);
+  }
+  assert.equal(existsSync(join(root, '..', 'x')), false);
+});
+
+test('new --answers naming a folder is refused with exit 2', () => {
+  const root = mkdtempSync(join(tmpdir(), 'pensmith-usage-answers-'));
+  mkdirSync(join(root, 'adir'));
+  refused(runCli(['new', '--answers', 'adir'], root), /--answers/);
+});
+
+test('plan --research is refused (exit 2): no search runs, so nothing claims one did, and research is not marked done', async () => {
+  const root = await paper(false);
+  const r = runCli(['plan', '1', '--research', 'residual networks'], root);
+  refused(r, /research/);
+  assert.doesNotMatch(r.stdout + r.stderr, /--research applied/);
+  assert.equal(existsSync(join(root, '.paper', 'RESEARCH.md')), false, 'no RESEARCH.md for a search that never ran');
+  assert.equal(existsSync(join(root, '.paper', 'sections', '01-arrays', 'RESEARCH-LOG.md')), false);
+});
+
+test('a PLAN.md whose wave override is below its dependency fails only its own section; the independent one is drafted', async () => {
+  const root = await paper(true);
+  const mass = join(root, '.paper', 'sections', '02-mass', 'PLAN.md');
+  writeFileSync(mass, readFileSync(mass, 'utf8').replace('status: planned', 'status: planned\nwave: 1'));
+  const r = runCli(['write', '--yolo'], root);
+  assert.equal(r.status, 2, `a refusal for that section, not a crash:\n${r.stdout}${r.stderr}`);
+  assert.doesNotMatch(r.stderr, /\n\s+at .+:\d+:\d+/, `no stack trace:\n${r.stderr}`);
+  assert.ok(existsSync(join(root, '.paper', 'sections', '01-arrays', 'DRAFT.md')), `section 1 is drafted:\n${r.stdout}${r.stderr}`);
+  assert.equal(existsSync(join(root, '.paper', 'sections', '02-mass', 'DRAFT.md')), false);
+  assert.match(r.stdout + r.stderr, /mass[\s\S]*wave/);
+});

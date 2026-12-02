@@ -36,7 +36,8 @@ import { frontmatterProblem, parseFrontmatter } from './frontmatter.js';
 import { sectionPlan } from './paths.js';
 import { PlanFrontmatterSchema, type PlanFrontmatter } from './schemas/plan-frontmatter.js';
 import { sectionVerb } from './router.js';
-import { buildWaveGraph, runWave } from './scheduler.js';
+import { buildWaveGraph, runWave, WaveOverrideError } from './scheduler.js';
+import { EXIT_REFUSED } from './exit-codes.js';
 import type { SectionNode } from './schemas/wave-graph.js';
 import { readFile } from 'node:fs/promises';
 import { ZodError } from 'zod';
@@ -198,12 +199,29 @@ export async function runAllSections(
       if (refusal) skipped.push({ slug: s.slug, n: s.n, status: 'skipped', error: refusal });
       else plans.set(s.slug, plan);
     } catch (e) {
-      unusable.push({ slug: s.slug, n: s.n, status: 'failed', error: unusablePlanReason(s.n, e), unusablePlan: true });
+      unusable.push({ slug: s.slug, n: s.n, status: 'failed', error: unusablePlanReason(s.n, e), unusablePlan: true, exitCode: EXIT_REFUSED });
     }
   }
 
   // 3. Build the wave graph (Kahn topo-sort + override validation + cycles).
-  const graph = buildWaveGraph(outline, plans);
+  //    A `wave:` override the section's dependencies make impossible fails
+  //    that section, as an unusable PLAN.md does, and the graph is built
+  //    again without it; its dependents are blocked below.
+  let graph: ReturnType<typeof buildWaveGraph>;
+  for (;;) {
+    try {
+      graph = buildWaveGraph(outline, plans);
+      break;
+    } catch (e) {
+      if (!(e instanceof WaveOverrideError) || !plans.has(e.slug)) throw e;
+      const n = outline.sections.find((s) => s.slug === e.slug)?.n ?? 0;
+      plans.delete(e.slug);
+      unusable.push({
+        slug: e.slug, n, status: 'failed', unusablePlan: true, exitCode: EXIT_REFUSED,
+        error: `its PLAN.md's wave: override cannot be used (${e.message.replace(/^scheduler: /, '')}); remove the wave: line from its PLAN.md, or set it at or above that wave`,
+      });
+    }
+  }
 
   // 4. Drain waves serially. Track slugs that ended `failed` or `blocked` so a
   //    downstream node whose deps include one is pruned from later waves (D-03).

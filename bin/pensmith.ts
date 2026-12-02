@@ -302,15 +302,25 @@ function firstVerb(argv: string[]): Ux02Verb | null {
 // `pensmith write` must reach citty, not the single-section router path.
 const SECTION_SCOPED_VERBS: readonly Ux02Verb[] = ['plan', 'verify'];
 
-/** True if `verb` is section-scoped AND no numeric positional follows it in argv. */
+/** The options of `plan` and `verify` that take a value, which is not a positional. */
+const SECTION_VERB_VALUE_OPTIONS = new Set(['--slug', '--research']);
+
+/**
+ * True if `verb` is section-scoped AND no positional follows it in argv. Any
+ * positional counts, not only a number: `plan abc` reaches the verb, which
+ * refuses it, rather than running for the router's next section.
+ */
 function isSectionVerbWithoutNumber(argv: string[], verb: Ux02Verb): boolean {
   if (!SECTION_SCOPED_VERBS.includes(verb)) return false;
   const verbIdx = argv.indexOf(verb);
   for (let i = verbIdx + 1; i < argv.length; i++) {
     const tok = argv[i];
     if (tok === undefined) continue;
-    // A bare numeric token after the verb is the section positional.
-    if (!tok.startsWith('-') && /^\d+$/.test(tok)) return false;
+    if (SECTION_VERB_VALUE_OPTIONS.has(tok)) {
+      i++; // its value
+      continue;
+    }
+    if (!tok.startsWith('-')) return false;
   }
   return true;
 }

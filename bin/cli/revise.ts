@@ -30,7 +30,7 @@ import { runRevise } from '../lib/revise.js';
 import { proposeSwap } from '../lib/revise-swap.js';
 import { MissingApiKeyError, resolveProviderId } from '../lib/anthropic.js';
 import { getProviderApiKey } from '../lib/runtime.js';
-import { sectionSlugArg } from '../lib/section-slug.js';
+import { sectionNumberArg, sectionSlugArg } from '../lib/section-slug.js';
 
 export const reviseCommand = defineCommand({
   meta: {
@@ -63,11 +63,8 @@ export const reviseCommand = defineCommand({
     },
   },
   async run({ args }) {
-    const rawN = (args.n ?? args.section) as string | number | undefined;
-    const n = Number(rawN);
-    if (!Number.isInteger(n) || n < 1) {
-      throw new Error(`pensmith revise: <n> (or --section) must be a positive integer; got ${JSON.stringify(rawN)}`);
-    }
+    const n = sectionNumberArg('revise', args.n ?? args.section);
+    if (n === null) return { ok: false, status: 'invalid-input' };
     const slug = sectionSlugArg('revise', process.cwd(), n, args.slug);
     if (slug === null) return { ok: false, status: 'not-in-outline' };
     const research = typeof args.research === 'string' && args.research.length > 0 ? args.research : undefined;

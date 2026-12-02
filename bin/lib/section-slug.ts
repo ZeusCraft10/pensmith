@@ -13,6 +13,7 @@
 
 import { EXIT_REFUSED } from './exit-codes.js';
 import { lastCheckedOutline } from './outline-read.js';
+import { SLUG_RE } from './paths.js';
 
 /** `raw` as a section number (a positive integer), or null. */
 export function parseSectionNumber(raw: unknown): number | null {
@@ -46,6 +47,11 @@ export function sectionSlugOrWhy(
   outline?: OutlineList,
 ): { slug: string } | { slug: null; why: string } {
   const explicit = typeof explicitSlug === 'string' && explicitSlug.length > 0 ? explicitSlug : null;
+  // A folder name is made from the slug, so one that is not a bare slug is
+  // refused here, before any path is built from it.
+  if (explicit !== null && !SLUG_RE.test(explicit)) {
+    return { slug: null, why: `--slug ${JSON.stringify(explicit)} is not a section slug: use lowercase letters, digits and hyphens` };
+  }
   const list = outline === undefined ? lastCheckedOutline(paperRoot ?? process.cwd()) : outline;
   if (list === null) {
     if (explicit !== null) return { slug: explicit };

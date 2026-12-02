@@ -273,7 +273,12 @@ function parseAnswersArg(raw: unknown): Record<string, unknown> {
   else throw new IntakeInputError('--answers takes a JSON object or the path of a JSON file');
   if (!text.startsWith('{')) {
     if (!existsSync(text)) throw new IntakeInputError(`--answers: no such file ${JSON.stringify(text)}, and it is not a JSON object`);
-    text = readFileSync(text, 'utf8');
+    try {
+      text = readFileSync(text, 'utf8');
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      throw new IntakeInputError(`--answers: ${JSON.stringify(text)} cannot be read as a file${code === 'EISDIR' ? ' (it is a folder)' : code ? ` (${code})` : ''}`);
+    }
   }
   let value: unknown;
   try {

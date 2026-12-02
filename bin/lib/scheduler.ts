@@ -61,6 +61,14 @@ export function kahnOrder(
   return { order, residual: [...indegree.keys()] };
 }
 
+/** A section's `wave:` override that its dependencies make impossible; `slug` names the section. */
+export class WaveOverrideError extends Error {
+  constructor(readonly slug: string, message: string) {
+    super(message);
+    this.name = 'WaveOverrideError';
+  }
+}
+
 /**
  * Build the in-memory wave graph (COMP-06 `computeWaves()`): Kahn topological
  * sort by `depends_on`, optional-override validation, and grouping into waves.
@@ -129,7 +137,8 @@ export function buildWaveGraph(
         : Math.max(...realDeps.map((d) => nodes.get(d)!.computed_wave)) + 1;
     if (node.wave_override !== undefined) {
       if (node.wave_override < depFloor) {
-        throw new Error(
+        throw new WaveOverrideError(
+          node.slug,
           `scheduler: invalid wave override for section "${node.slug}": ` +
             `declared wave ${node.wave_override} is below the minimum legal wave ${depFloor} ` +
             `(must be >= max(deps.computed_wave) + 1) (PLAN-03 / D-01)`,

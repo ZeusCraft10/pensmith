@@ -45,7 +45,7 @@ The implementation lives in `bin/cli/plan.ts` (created by Plan 07).
 
 6. **Section-isolation invariant** (TEST-09): this verb MUST NOT touch any file outside `.paper/sections/<NN>-<slug>/`. Use `bin/lib/paths.ts sectionDir(n, slug)` (Plan 03 Wave 2) as the only filesystem-write target. The `tests/section-isolation.test.ts` mtime gate enforces this in CI.
 
-7. **Shell fallback** (TIER-06 equivalence path): `pensmith plan <N> [--force] [--revise] [--research <query>] [--yolo]`.
+7. **Shell fallback** (TIER-06 equivalence path): `pensmith plan <N> [--force] [--revise] [--yolo]`. `<N>` that is not a positive integer, and a `--slug` that is not a bare slug, are refused with exit 2.
 
 ## Revise body (PLAN-02 / D-05 / D-06 — citation repair behind the approval gate)
 
@@ -55,7 +55,7 @@ The implementation lives in `bin/cli/plan.ts` (created by Plan 07).
 > CommandDef delegate to the SAME `bin/lib/revise.ts::runRevise` chokepoint
 > (D-06 — no divergent Tier-1/Tier-2 path). WRTE-02 is satisfied here.
 
-When invoked with `--revise` (or `--research <query>`), `pensmith plan <N>`
+When invoked with `--revise`, `pensmith plan <N>`
 repairs ONE verifier-flagged citation rather than authoring a fresh PLAN.md:
 
 1. **Parse the verdict** — read `<sectionVerification(n, slug)>` and take the
@@ -93,10 +93,8 @@ repairs ONE verifier-flagged citation rather than authoring a fresh PLAN.md:
    LLM prose rewrite). The patched DRAFT.md is written via
    `bin/lib/atomic-write.ts` and `verified_against_draft_hash` is reset to
    `null` (D-05), so the next `pensmith verify <N>` re-runs from scratch.
-6. **`--research <query>`** (PLAN-03 / D-09) — append findings to the
-   project-level `.paper/RESEARCH.md`, merge new entries into
-   `.paper/CITATIONS.bib` (with a non-standard `from_section: <N>` annotation),
-   and append a provenance row to `sections/<N>/RESEARCH-LOG.md` (query,
-   adapter, hit-count, citekeys-added, timestamp). This is the ONLY
-   section-level file `--research` creates — NO other section's files are
-   touched (section-as-phase isolation, TEST-09).
+6. **`--research <query>`** is refused with exit 2 in this version: no
+   section-scoped search is wired, so it searches nothing and writes nothing
+   (no RESEARCH.md, no RESEARCH-LOG.md), rather than report a search that did
+   not run. Use `pensmith research`, or `pensmith add` a work, then
+   `pensmith plan <N> --force`.

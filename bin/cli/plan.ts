@@ -10,8 +10,8 @@
 // 'planned') and a body made of the brief, the voice line and the claims.
 //
 // A section that already has a finished plan is refused unless --force is
-// given. `--revise` (and `--research`) repair a flagged citation through
-// bin/lib/revise.ts instead.
+// given. `--revise` repairs a flagged citation through bin/lib/revise.ts
+// instead. `--research` is refused: no section-scoped search is wired yet.
 
 import { defineCommand } from 'citty';
 import { readFileSync } from 'node:fs';
@@ -22,7 +22,7 @@ import { proposeSwap } from '../lib/revise-swap.js';
 import { MissingApiKeyError, resolveProviderId } from '../lib/anthropic.js';
 import { getProviderApiKey } from '../lib/runtime.js';
 import { loadPrompt, interpolate } from '../lib/prompt-loader.js';
-import { sectionSlugArg } from '../lib/section-slug.js';
+import { sectionNumberArg, sectionSlugArg } from '../lib/section-slug.js';
 import { isPlaceholderText } from '../lib/placeholder.js';
 import { readSectionState } from '../lib/router.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
@@ -107,7 +107,7 @@ export const planCommand = defineCommand({
     },
     research: {
       type: 'string',
-      description: 'Section-scoped additional research query.',
+      description: 'Not available in this version (refused, exit 2): use `pensmith research` or `pensmith add`.',
     },
     force: {
       type: 'boolean',
@@ -122,22 +122,31 @@ export const planCommand = defineCommand({
   },
   async run({ args }) {
     const root = process.cwd();
-    const n = Number(args.n);
-    if (!Number.isInteger(n) || n < 1) {
-      throw new Error(`pensmith plan: <n> must be a positive integer; got ${JSON.stringify(args.n)}`);
+    const n = sectionNumberArg('plan', args.n);
+    if (n === null) return { ok: false, mode: 'invalid-input' };
+    // No section-scoped search is wired in this version. Saying a search ran
+    // when none did, and writing a RESEARCH.md the router reads as research
+    // done, would tell the user the registries hold nothing.
+    if (typeof args.research === 'string') {
+      process.stderr.write(
+        'pensmith plan: --research is not available in this version, so nothing was searched or written. ' +
+          'Run `pensmith research` to search the registries for the paper, or `pensmith add <doi | arXiv ID | PDF>` to add a work, ' +
+          `then \`pensmith plan ${n} --force\` to plan the section with it.\n`,
+      );
+      process.exitCode = EXIT_REFUSED;
+      return { ok: false, mode: 'research-unavailable' };
     }
     const outline = lastCheckedOutline(root);
     const slug = sectionSlugArg('plan', root, n, args.slug, outline);
     if (slug === null) return { ok: false, mode: 'not-in-outline' };
 
-    // `plan <N> --revise` (and `--research`) repair a citation through runRevise,
-    // whose membership guard refuses a replacement outside assigned_sources.
+    // `plan <N> --revise` repairs a citation through runRevise, whose
+    // membership guard refuses a replacement outside assigned_sources.
     // A change kept for the user's approval is shown or applied with no model
     // call, so it needs no key; otherwise a missing key is said first. A kept
     // change that no longer applies needs a new proposal, which asks for the
     // key then.
-    const research = typeof args.research === 'string' && args.research.length > 0 ? args.research : undefined;
-    if (args.revise === true || research) {
+    if (args.revise === true) {
       const keptChange = args.yolo !== true && readGate(root, 'revise', n) !== null;
       if (!keptChange && await keyMissing()) return noKey();
       let result: Awaited<ReturnType<typeof runRevise>>;
@@ -147,7 +156,6 @@ export const planCommand = defineCommand({
           n,
           slug,
           yolo: args.yolo === true,
-          ...(research ? { research } : {}),
           // The key is checked again before each proposal, so one removed
           // between --yolo's attempts stops the next one.
           proposeSwap: async (vars, paperRoot) => {

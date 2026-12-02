@@ -154,7 +154,7 @@ export interface ReviseOptions {
    * TTY (exit code 3 in a non-TTY without --yolo). Tests inject a boolean.
    */
   approve?: (proposal: ReviseSwapProposal, context: ReviseGateContext) => Promise<boolean>;
-  /** --research adapter seam. Default uses bin/lib/sources/*. */
+  /** The --research search. None is wired in production yet, so --research is refused without one. */
   researchAdapter?: (query: string) => Promise<ResearchHit[]>;
 }
 
@@ -740,10 +740,14 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
     message: '',
   };
 
-  // --research is orthogonal to the swap loop and may run alongside it.
+  // --research is orthogonal to the swap loop and may run alongside it. With
+  // no search to run it does nothing: reporting "0 hits" and writing a
+  // RESEARCH.md the router reads as research done would both be untrue.
   if (opts.research && opts.research.trim().length > 0) {
-    const adapter = opts.researchAdapter ?? (() => Promise.resolve([] as ResearchHit[]));
-    const hits = await adapter(opts.research);
+    if (!opts.researchAdapter) {
+      return { ...base, rejectedReason: 'no section-scoped search is wired in this version', message: '--research did not run: no section-scoped search is wired in this version, so nothing was searched or written. Run `pensmith research`, or `pensmith add` a work.' };
+    }
+    const hits = await opts.researchAdapter(opts.research);
     const skipped = await applyResearch(opts, hits);
     base.researchApplied = true;
     base.message = `--research applied: ${hits.length} hit(s) for "${opts.research}"` +
