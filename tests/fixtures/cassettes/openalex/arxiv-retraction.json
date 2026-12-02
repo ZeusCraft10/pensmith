@@ -1,0 +1,77 @@
+[
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works/doi:10.48550/arxiv.2205.14719?select=id,doi,title,is_retracted",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W4281661111",
+      "doi": "https://doi.org/10.48550/arxiv.2205.14719",
+      "title": "A note on hardness of promise hypergraph colouring",
+      "is_retracted": false
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works/doi:10.1023/b:math.0000027508.00421.bf?select=id,doi,title,is_retracted",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W2071417479",
+      "doi": "https://doi.org/10.1023/b:math.0000027508.00421.bf",
+      "title": "Deformation Quantization of Poisson Manifolds",
+      "is_retracted": false
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works/doi:10.48550/arxiv.math/0211159?select=id,doi,title,is_retracted",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W1970564715",
+      "doi": "https://doi.org/10.48550/arxiv.math/0211159",
+      "title": "The entropy formula for the Ricci flow and its geometric applications",
+      "is_retracted": false
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works/doi:10.1023/a:1026654312961?select=id,doi,title,is_retracted",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W2166248051",
+      "doi": "https://doi.org/10.1023/a:1026654312961",
+      "title": "The Large-N Limit of Superconformal Field Theories and Supergravity",
+      "is_retracted": false
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works/doi:10.48550/arxiv.cs/0008019?select=id,doi,title,is_retracted",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W2085302848",
+      "doi": "https://doi.org/10.1145/345508.345569",
+      "title": "An experimental comparison of naive Bayesian and keyword-based anti-spam filtering with personal e-mail messages",
+      "is_retracted": false
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  }
+]

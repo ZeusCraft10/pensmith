@@ -83,7 +83,11 @@ test('arXiv ID lookup goes to https://export.arxiv.org', async () => {
     .reply(200, FEED, { headers: { 'content-type': 'application/atom+xml' } });
   const result = await fetchById('1706.03762');
   agent.assertNoPendingInterceptors();
-  assert.equal(result?.doi, '10.48550/arXiv.1706.03762');
+  // The https response is the one parsed. Its <arxiv:doi> is arXiv's own DOI
+  // for the preprint, not a published version's.
+  assert.equal(result?.arxiv, '1706.03762');
+  assert.equal(result?.doi, undefined);
+  assert.equal(result?.also_known_as, undefined);
 });
 
 test('no source adapter holds a plain-HTTP URL literal', () => {

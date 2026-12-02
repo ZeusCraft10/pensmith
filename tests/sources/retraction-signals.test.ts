@@ -230,3 +230,49 @@ test('Pass 1: a PubMed record linked to an expression of concern is EXPRESSION_O
   assert.doesNotMatch(r.reason, /Comment in|113001/, 'a comment is not a concern');
   assert.equal(isBlockingVerdict(r.verdict), false);
 });
+
+/** arXiv answers `id` with a one-entry feed for the Tidal Heating preprint, giving `journalDoi` when it is set. */
+function arxivHolds(id: string, journalDoi?: string): void {
+  const feed =
+    '<?xml version="1.0" encoding="UTF-8"?>\n<feed xmlns="http://www.w3.org/2005/Atom" xmlns:arxiv="http://arxiv.org/schemas/atom">\n' +
+    `  <entry>\n    <id>http://arxiv.org/abs/${id}v2</id>\n    <title>Tidal Heating in Icy Moons</title>\n` +
+    '    <published>2018-11-02T10:00:00Z</published>\n    <updated>2019-01-20T10:00:00Z</updated>\n' +
+    '    <author>\n      <name>Jane Roe</name>\n    </author>\n' +
+    (journalDoi ? `    <arxiv:doi>${journalDoi}</arxiv:doi>\n` : '') +
+    '  </entry>\n</feed>\n';
+  agent().get('https://export.arxiv.org')
+    .intercept({ path: (p) => p.startsWith(`/api/query?id_list=${encodeURIComponent(id)}`), method: 'GET' })
+    .reply(200, feed, { headers: { 'content-type': 'application/atom+xml; charset=utf-8' } })
+    .persist();
+}
+const arxivEntry = (id: string): string =>
+  `@misc{roe2019,\n  title = {Tidal Heating in Icy Moons},\n  author = {Roe, Jane},\n  year = {2018},\n  eprint = {${id}},\n  archiveprefix = {arXiv}\n}\n`;
+
+test('Pass 1: a work cited by its arXiv ID alone is asked of OpenAlex by the journal DOI arXiv gives', async () => {
+  const asked: string[] = [];
+  openAlexAnswers(asked, 200, { ...notRetracted, is_retracted: true });
+  arxivHolds('1811.00001', '10.5555/tidal.journal');
+  const r = await pass1Verdict(arxivEntry('1811.00001'));
+  assert.equal(r.verdict, 'RETRACTED', r.reason);
+  assert.match(r.reason, /10\.5555\/tidal\.journal/, 'the reason names the version found retracted');
+  assert.deepEqual(asked, ['10.5555/tidal.journal']);
+});
+
+test('Pass 1: a work cited by its arXiv ID, with no journal DOI, is asked of OpenAlex by its arXiv DOI', async () => {
+  const asked: string[] = [];
+  openAlexAnswers(asked, 200, { ...notRetracted, is_retracted: true });
+  arxivHolds('1811.00002');
+  const r = await pass1Verdict(arxivEntry('1811.00002'));
+  assert.equal(r.verdict, 'RETRACTED', r.reason);
+  assert.deepEqual(asked, ['10.48550/arxiv.1811.00002']);
+});
+
+test('Pass 1: a preprint OpenAlex lists as not retracted is OK, after one question', async () => {
+  const asked: string[] = [];
+  openAlexAnswers(asked, 200, notRetracted);
+  arxivHolds('1811.00003', '10.5555/tidal.journal3');
+  const r = await pass1Verdict(arxivEntry('1811.00003'));
+  assert.equal(r.verdict, 'OK', r.reason);
+  assert.doesNotMatch(r.reason, /could not be asked/);
+  assert.deepEqual(asked, ['10.5555/tidal.journal3'], 'the journal DOI answered; the arXiv DOI is not asked too');
+});

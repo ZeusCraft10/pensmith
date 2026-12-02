@@ -1,0 +1,62 @@
+[
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works/doi:10.1038/nature26142?select=id,doi,title,is_retracted",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W2766253867",
+      "doi": "https://doi.org/10.1038/nature26142",
+      "title": "RETRACTED ARTICLE: Quantized Majorana conductance",
+      "is_retracted": true
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works/doi:10.1088/0004-6256/137/3/3599?select=id,doi,title,is_retracted",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W1655532741",
+      "doi": "https://doi.org/10.1088/0004-6256/137/3/3599",
+      "title": "STAR FORMATION AROUND SUPERGIANT SHELLS IN THE LARGE MAGELLANIC CLOUD",
+      "is_retracted": false
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works/doi:10.1088/0004-637x/725/1/816?select=id,doi,title,is_retracted",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W1964315516",
+      "doi": "https://doi.org/10.1088/0004-637x/725/1/816",
+      "title": "DOUBLE COMPACT OBJECTS AS LOW-FREQUENCY GRAVITATIONAL WAVE SOURCES",
+      "is_retracted": false
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works/doi:10.48550/arxiv.1710.10701?select=id,doi,title,is_retracted",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W2766253867",
+      "doi": "https://doi.org/10.1038/nature26142",
+      "title": "RETRACTED ARTICLE: Quantized Majorana conductance",
+      "is_retracted": true
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  }
+]

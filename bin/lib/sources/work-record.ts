@@ -45,6 +45,13 @@ export interface WorkRecord {
   /** The DOI the registry reports for the work, when it has one. */
   doi?: string;
   /**
+   * DOIs of another version of the work that the registry links to it: the
+   * journal version arXiv gives for a preprint. That version has its own
+   * title, years and sometimes authors, so it is never compared with the
+   * entry; Pass 1 asks OpenAlex whether it was retracted.
+   */
+  relatedDois?: string[];
+  /**
    * Main title as the registry gives it; it may hold HTML, MathML or entities.
    * When the registry keeps the subtitle in its own field, this is only the
    * main title: wholeTitle() gives the work's whole title.

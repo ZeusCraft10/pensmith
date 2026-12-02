@@ -285,6 +285,12 @@ export function bareArxivId(input: string): string | null {
   return n === null ? null : n.replace(/^arxiv:/, '').replace(/v\d+$/, '');
 }
 
+/** arXiv's own DOI for the preprint `id` (10.48550/arxiv.<id>, normalized, no version), or null when `id` is no arXiv ID. */
+export function arxivDoi(id: string): string | null {
+  const bare = bareArxivId(id);
+  return bare ? normalizeDoi(`10.48550/arXiv.${bare}`) : null;
+}
+
 /** The arXiv ID that arXiv's own DOI (10.48550/arXiv.<id>) names, or null for any other DOI. */
 export function arxivFromDoi(doi: string): string | null {
   const m = /^10\.48550\/arxiv\.(.+)$/.exec(normalizeDoi(doi) ?? '');

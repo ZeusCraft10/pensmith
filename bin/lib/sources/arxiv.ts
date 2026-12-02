@@ -14,11 +14,18 @@
 //
 // An unknown ID gives an empty feed; a malformed one gives HTTP 400 and an
 // entry whose id is an api/errors link. Neither is a paper.
+//
+// <arxiv:doi> is the DOI of the published version, when the authors give
+// one, not the preprint's own: that version has its own title, years and
+// sometimes authors. It is kept as a related identifier, so the two are known
+// as one work and the published version's retraction reaches the preprint
+// (Pass 1 asks OpenAlex about it), but it is never printed as the preprint's
+// DOI, which verify would then compare with the journal version's record.
 
 import { fetch as httpFetch } from '../http.js';
 import { generateCitekey } from '../citekey.js';
 import { displayName, parseDisplayName, presentNames } from '../author-normalize.js';
-import { arxivFromLink, bareArxivId } from '../doi.js';
+import { arxivFromDoi, arxivFromLink, bareArxivId, normalizeDoi } from '../doi.js';
 import type { SourceCandidate } from '../schemas/source-candidate.js';
 import { askRegistry, unavailable, yearOf, type Lookup, type WorkRecord } from './work-record.js';
 
@@ -95,6 +102,16 @@ function parseEntry(entryXml: string): ArxivEntry | null {
   return { id, title, published, updated, authors, doi, summary };
 }
 
+/**
+ * The DOI of the published version the entry gives, normalized, or null. A
+ * DOI arXiv registered for the preprint itself (10.48550/arXiv.<id>) names no
+ * other version.
+ */
+function journalDoi(e: ArxivEntry): string | null {
+  const doi = e.doi ? normalizeDoi(e.doi) : null;
+  return doi && !arxivFromDoi(doi) ? doi : null;
+}
+
 // The id of the error entry arXiv answers a malformed ID with.
 const ARXIV_ERROR = /\/api\/errors/;
 
@@ -123,11 +140,12 @@ function toCandidate(entry: ArxivEntry): SourceCandidate | null {
   const authors = names.map(displayName);
   const citekey = generateCitekey({ authors, year });
   const arxiv = bareArxivId(arxivFromLink(entry.id));
+  const published = journalDoi(entry);
 
   return {
     source: 'arxiv',
     id: entry.id,
-    doi: entry.doi,
+    ...(published ? { also_known_as: [`doi:${published}`] } : {}),
     title: entry.title,
     authors,
     names,
@@ -228,6 +246,8 @@ export async function lookupArxiv(id: string): Promise<Lookup> {
       journalArticle: false,
       raw: entry,
     };
+    const published = journalDoi(entry);
+    if (published) record.relatedDois = [published];
     return { kind: 'found', registry: 'arXiv', record };
   });
 }

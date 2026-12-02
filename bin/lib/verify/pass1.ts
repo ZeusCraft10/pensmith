@@ -52,7 +52,7 @@ import {
 } from '../citation-grammar.js';
 import { isOfflineMode } from '../network-mode.js';
 import { oneLine } from './verdict-rows.js';
-import { normalizeDoi, sameDoi } from '../doi.js';
+import { arxivDoi, normalizeDoi, sameDoi } from '../doi.js';
 import type { WorkRecord } from '../sources/work-record.js';
 import { claimedWork, matchWork, withoutRetractionLabel, type ClaimedWork } from './work-match.js';
 import { containerIsbn, failureList, LISTED_EDITION_ADVICE, registryList, resolveId, workIdentifiers, type IdResolution, type WorkId } from './resolve.js';
@@ -170,20 +170,43 @@ function retractedResult(ctx: CiteContext, what: string, titleJW = 0, authorJW =
 }
 
 /**
+ * The DOIs OpenAlex is asked about for the work `record` describes, in turn,
+ * each with what a retraction listed under it says: the work's own DOI; or,
+ * for a preprint, which has none of its own in arXiv's record, the journal
+ * version's DOI arXiv gives, then arXiv's DOI for the preprint, which
+ * OpenAlex files under the published work when it knows it.
+ */
+function retractionDois(record: WorkRecord, id: WorkId): Array<{ doi: string; what: string }> {
+  const own = normalizeDoi(record.doi ?? '') ?? (id.kind === 'doi' ? id.value : null);
+  if (own) return [{ doi: own, what: 'listed as retracted' }];
+  const out = (record.relatedDois ?? [])
+    .map((d) => normalizeDoi(d))
+    .filter((d): d is string => d !== null)
+    .map((doi) => ({ doi, what: `its published version, DOI ${doi}, is listed as retracted` }));
+  const preprint = id.kind === 'arxiv' && id.value ? arxivDoi(id.value) : null;
+  if (preprint) out.push({ doi: preprint, what: `listed as retracted under its arXiv DOI ${preprint}` });
+  return out;
+}
+
+/**
  * Whether the work `record` describes is retracted, by what the record says,
- * or else by OpenAlex. `note` says when OpenAlex could not be asked; that
- * never blocks, since the registry's own record was read.
+ * or else by OpenAlex, asked about each of its DOIs (retractionDois) until
+ * one is held there. `note` says when OpenAlex could not be asked; that never
+ * blocks, since the registry's own record was read.
  */
 async function retractionOf(record: WorkRecord, id: WorkId): Promise<{ retracted: RetractionSignal[]; concerns: RetractionSignal[]; note: string | null }> {
   const signals = recordRetraction(record);
   const retracted = signals.filter((x) => x.kind === 'retracted');
   const concerns = signals.filter((x) => x.kind === 'concern');
   let note: string | null = null;
-  const doi = normalizeDoi(record.doi ?? '') ?? (id.kind === 'doi' ? id.value : null);
-  if (retracted.length === 0 && doi) {
-    const oa = await lookupRetraction(doi);
-    if (oa.kind === 'found' && oa.retracted) retracted.push({ kind: 'retracted', what: 'listed as retracted', by: 'OpenAlex' });
-    else if (oa.kind === 'unavailable') note = `OpenAlex could not be asked whether it is retracted (${oa.detail})`;
+  if (retracted.length === 0) {
+    for (const { doi, what } of retractionDois(record, id)) {
+      const oa = await lookupRetraction(doi);
+      if (oa.kind === 'not_found') continue;
+      if (oa.kind === 'found' && oa.retracted) retracted.push({ kind: 'retracted', what, by: 'OpenAlex' });
+      else if (oa.kind === 'unavailable') note = `OpenAlex could not be asked whether it is retracted (${oa.detail})`;
+      break;
+    }
   }
   return { retracted, concerns, note };
 }
