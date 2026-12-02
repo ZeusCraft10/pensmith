@@ -1666,20 +1666,35 @@ function inEntry(md: string, start: number, end: number): boolean {
   // before them: a comma, a semicolon, a colon, a bracket or a full stop.
   const m = /(^|[,;:([]|\.\s)([^,;:([]*)[,.]$/.exec(lead);
   const lineStart = start - before.length;
-  return titleLike(m?.[2] ?? '', m?.[1] === '' && sentenceOpensAt(md, lineStart));
+  return titleLike(m?.[2] ?? '', (m?.[1] === '' && sentenceOpensAt(md, lineStart)) || m?.[1] === ':');
 }
+
+// A capitalised word, or an initial with its full stop.
+const NAME_TOKEN = String.raw`\p{Lu}[\p{L}'’-]*\.?`;
+// The end of a byline, where a full stop after a capitalised word ends a
+// name, not a sentence: `et al.`, given names or initials after a comma
+// (`Ghost, G.`, `Ghost, Gerald H.`), or two capitalised words or more
+// (`Gerald Ghost.`, `Smith J.`).
+const BYLINE_END = new RegExp(
+  String.raw`(?:\bet al\.|,[ \t]*${NAME_TOKEN}(?:[ \t]+${NAME_TOKEN})*|(?:^|[^\p{L}\p{N}.'’-])${NAME_TOKEN}(?:[ \t]+${NAME_TOKEN})+)["'”’*_]*$`,
+  'u',
+);
 
 /**
  * Whether a sentence surely opens at `at`, the start of a line: the line
- * opens a block, or the line before ends a sentence in a word in lower case
- * (`... is old.`). After a capitalised word or `et al.` the stop may end a
+ * opens a block, or the line before ends in a colon, or ends a sentence
+ * with a stop after a word in lower case (`... is old.`), a number
+ * (`Fig. 2.`), a closing bracket (`[@k].`, `(see above).`) or a capitalised
+ * word (`by Kant.`). After a byline's names or `et al.` the stop may end a
  * name in an entry (`Ghost, G.`, `Ghost, Gerald.`), so it does not count.
  */
 function sentenceOpensAt(md: string, at: number): boolean {
   const eol = md.indexOf('\n', at);
   if (opensBlock(md, at, md.slice(at, eol === -1 ? md.length : eol))) return true;
   const prev = md.slice(md.lastIndexOf('\n', at - 2) + 1, at).trimEnd();
-  return /(?:^|[^\p{L}\p{N}])\p{Ll}[\p{L}\p{N}]*[.!?][)\]"'”’*_]*$/u.test(prev) && !/\bet al\.$/u.test(prev);
+  if (/:["'”’*_]*$/u.test(prev) || /[\p{N})\]][.!?]["'”’*_]*$/u.test(prev)) return true;
+  if (/(?:^|[^\p{L}\p{N}])\p{Ll}[\p{L}\p{N}]*[.!?][)\]"'”’*_]*$/u.test(prev)) return !/\bet al\.$/u.test(prev);
+  return /\p{Lu}[\p{L}\p{N}'’-]*[.!?]["'”’*_]*$/u.test(prev) && !BYLINE_END.test(prev);
 }
 
 /** Whether `text`, one line, is the heading of a reference list (`References`, `## Bibliography`, `Works Cited`). */

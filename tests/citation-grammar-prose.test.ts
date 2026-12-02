@@ -341,6 +341,15 @@ test("raw citations: a DOI, an identifier or an author-year citation inside a cl
       const md = `${before}${opener}, vol. 2, p. 45 says otherwise [@kant1781].`;
       assert.deepEqual(raws(md), [], md);
     }
+    // A sentence also ends in a capitalised word, a number, a citation or a
+    // bracket, and the text after a colon opens one, on one line or wrapped.
+    for (const before of [
+      'The claim was made by Kant.\n', 'The claim is old [@k].\n', 'The claim is old (see above).\n',
+      'It was in the CPR.\n', 'As in Fig. 2.\n', 'The claim is old [@k, p. 3].\n', 'Kant wrote: ', 'Kant wrote:\n',
+    ]) {
+      const md = `${before}${opener}, vol. 2, p. 45 says otherwise [@kant1781].`;
+      assert.deepEqual(raws(md), [], md);
+    }
   }
   // In an entry it is: after a quoted title, with a year in or right after
   // it, or on a list item's line.
@@ -363,6 +372,9 @@ test("raw citations: a DOI, an identifier or an author-year citation inside a cl
     ['Ghost, G.\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
     ['Ghost, Gerald.\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
     ['Ghost, G., et al.\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Ghost, Gerald H.\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Ghost G, Phantom P.\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Gerald Ghost.\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
     ['The bound is tight (Monthly, vol. 3, pp. 1-10).', 'vol. 3, pp. 1-10'],
   ] as const) {
     assert.deepEqual(raws(md), [['reference', raw]], md);
