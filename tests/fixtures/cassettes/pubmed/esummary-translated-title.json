@@ -1,0 +1,114 @@
+[
+  {
+    "scope": "https://eutils.ncbi.nlm.nih.gov",
+    "method": "GET",
+    "path": "/entrez/eutils/esummary.fcgi?db=pubmed&id=26551850&retmode=json",
+    "status": 200,
+    "response": {
+      "header": {
+        "type": "esummary",
+        "version": "0.3"
+      },
+      "result": {
+        "26551850": {
+          "uid": "26551850",
+          "pubdate": "2016 Oct",
+          "epubdate": "2015 Nov 9",
+          "source": "Gesundheitswesen",
+          "authors": [
+            {
+              "name": "Hartmann J",
+              "authtype": "Author",
+              "clusterid": ""
+            },
+            {
+              "name": "Weidmann C",
+              "authtype": "Author",
+              "clusterid": ""
+            },
+            {
+              "name": "Biehle R",
+              "authtype": "Author",
+              "clusterid": ""
+            }
+          ],
+          "lastauthor": "Biehle R",
+          "title": "[Validation of SHI Claims Data Exemplified by Gender-specific Diagnoses].",
+          "sorttitle": "validation of shi claims data exemplified by gender specific diagnoses",
+          "volume": "78",
+          "issue": "10",
+          "pages": "e53-e58",
+          "lang": [
+            "ger"
+          ],
+          "nlmuniqueid": "9204210",
+          "issn": "0941-3790",
+          "essn": "1439-4421",
+          "pubtype": [
+            "Journal Article",
+            "Validation Study"
+          ],
+          "recordstatus": "PubMed - indexed for MEDLINE",
+          "pubstatus": "256",
+          "articleids": [
+            {
+              "idtype": "pubmed",
+              "idtypen": 1,
+              "value": "26551850"
+            },
+            {
+              "idtype": "doi",
+              "idtypen": 3,
+              "value": "10.1055/s-0035-1565072"
+            }
+          ],
+          "history": [
+            {
+              "pubstatus": "pubmed",
+              "date": "2016/10/27 06:00"
+            },
+            {
+              "pubstatus": "medline",
+              "date": "2017/05/26 06:00"
+            },
+            {
+              "pubstatus": "entrez",
+              "date": "2015/11/10 06:00"
+            }
+          ],
+          "references": [],
+          "attributes": [
+            "Has Abstract"
+          ],
+          "pmcrefcount": "",
+          "fulljournalname": "Gesundheitswesen (Bundesverband der Arzte des Offentlichen Gesundheitsdienstes (Germany))",
+          "elocationid": "",
+          "doctype": "citation",
+          "srccontriblist": [],
+          "booktitle": "",
+          "medium": "",
+          "edition": "",
+          "publisherlocation": "",
+          "publishername": "",
+          "srcdate": "",
+          "reportnumber": "",
+          "availablefromurl": "",
+          "locationlabel": "",
+          "doccontriblist": [],
+          "docdate": "",
+          "bookname": "",
+          "chapter": "",
+          "sortpubdate": "2016/10/01 00:00",
+          "sortfirstauthor": "Hartmann J",
+          "vernaculartitle": "Validierung von GKV-Routinedaten am Beispiel von geschlechtsspezifischen Diagnosen."
+        },
+        "uids": [
+          "26551850"
+        ]
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json; charset=UTF-8"
+    }
+  }
+]

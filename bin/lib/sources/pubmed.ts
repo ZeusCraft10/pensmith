@@ -13,6 +13,11 @@
 //
 // RESEARCH pitfall: pubdate is a loose string like "2019 Jul" or "2020 May 12".
 // Year extraction = first 4-digit token only.
+//
+// For an article not in English, `title` is PubMed's English translation in
+// brackets ("[Validation of SHI Claims Data …]."), and `vernaculartitle` the
+// title it was published under, which Crossref and every reference list give.
+// That title is the work's; the translation is kept as an alternative title.
 
 import { fetch as httpFetch } from '../http.js';
 import { generateCitekey } from '../citekey.js';
@@ -43,6 +48,8 @@ interface PubmedRecord {
   issue?: string;
   pages?: string;
   articleids?: PubmedArticleId[];
+  /** The title in the article's own language, when PubMed's `title` is an English translation. */
+  vernaculartitle?: string;
   /** Set instead of the fields above when the PMID does not exist. */
   error?: string;
 }
@@ -53,6 +60,18 @@ function parseYear(pubdate: string | undefined): number | undefined {
   if (!m || !m[1]) return undefined;
   const y = Number(m[1]);
   return y >= 1800 && y <= 2100 ? y : undefined;
+}
+
+/**
+ * The article's title, and the English translation PubMed gives in its place
+ * for an article in another language (in brackets, which are dropped), when
+ * it has the original title to give instead.
+ */
+function titlesOf(rec: PubmedRecord): { title: string; translation?: string } {
+  const title = String(rec.title ?? '').trim();
+  const own = String(rec.vernaculartitle ?? '').trim();
+  const translated = /^\[([\s\S]+)\]\.?$/.exec(title);
+  return translated && own ? { title: own, translation: translated[1]!.trim() } : { title };
 }
 
 /** The article ID of type `idtype` ('doi', 'pmc'), or undefined. */
@@ -73,7 +92,7 @@ function cslName(a: PubmedAuthor): CslName | null {
 function toCandidate(rec: PubmedRecord): SourceCandidate | null {
   const pmid = rec.uid;
   if (!pmid) return null;
-  const title = String(rec.title ?? '').trim();
+  const { title } = titlesOf(rec);
   if (!title) return null;
 
   const names = presentNames((rec.authors ?? []).map(cslName));
@@ -195,12 +214,14 @@ export async function lookupPmid(pmid: string): Promise<Lookup> {
     if (typeof body.error === 'string') return unavailable('PubMed', body.error.slice(0, 120));
     const rec = recordsFromEsummary(body, [pmid])[0];
     if (rec?.error) return { kind: 'not_found', registry: 'PubMed', authoritative: true };
-    const title = String(rec?.title ?? '').trim();
-    if (!rec || !title) return null;
+    if (!rec) return null;
+    const { title, translation } = titlesOf(rec);
+    if (!title) return null;
     const years = [parseYear(rec.pubdate), parseYear(rec.epubdate)].filter((y): y is number => y !== undefined);
     const record: WorkRecord = {
       registry: 'PubMed',
       title,
+      ...(translation ? { altTitles: [translation] } : {}),
       authors: (rec.authors ?? []).map(pubmedName).filter((n): n is WorkName => n !== null),
       years: [...new Set(years)],
       venues: [rec.fulljournalname, rec.source].filter((v): v is string => typeof v === 'string' && v.trim() !== ''),
