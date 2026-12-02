@@ -131,3 +131,20 @@ test('without a terminal the kept change shows the real passage, and approving i
   assert.doesNotMatch(res.pendingChange ?? '', /\[@x\]/);
   assert.equal(draftOf(root), draft, 'nothing is applied before the answer');
 });
+
+test('the verifier reason the model is shown never names the tool (the export refuses a draft that does)', async () => {
+  const root = seed(DRAFT.replaceAll('numpy-braced', 'ghost2099'), [
+    renderPass1VerdictRow('ghost2099', 'RETRACTED', 1, 1,
+      'the work was retracted — if the paper must cite it, run `pensmith ack 1 ghost2099 --reason "<why>"`; or cite it from CITATIONS.bib (add it with `pensmith add` if it is missing), which pensmith could not confirm'),
+  ]);
+  const seen: string[] = [];
+  await runRevise({
+    paperRoot: root, n: 1, slug: 'arrays', yolo: false,
+    proposeSwap: (v) => { seen.push(v.verifier_reason); return Promise.resolve(proposal('remove', 'ghost2099', null)); },
+    approve: () => Promise.resolve(false),
+  });
+  assert.equal(seen.length, 1);
+  assert.match(seen[0]!, /RETRACTED/);
+  assert.match(seen[0]!, /retracted/, 'the reason itself is kept');
+  assert.doesNotMatch(seen[0]!, /pensmith/i, seen[0]);
+});

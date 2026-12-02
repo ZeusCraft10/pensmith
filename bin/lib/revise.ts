@@ -238,6 +238,19 @@ function shownSentence(draftMd: string, failing: FailingCitation, cites: readonl
   return c ? sentenceSpan(draftMd, c.start, c.end, cites) : null;
 }
 
+/**
+ * A verifier reason as the revise model is shown it: the advice in it is the
+ * author's (commands to run), and a model echoes what its prompt says, while
+ * the export refuses any text that names the tool. The commands go, and the
+ * name becomes "the verifier".
+ */
+function forTheModel(reason: string): string {
+  return reason
+    .replace(/\s*\([^()]*`pensmith [^`]*`[^()]*\)/gi, '')
+    .replace(/`pensmith [^`]*`/gi, 'the command given to the author')
+    .replace(/\bpensmith\b/gi, 'the verifier');
+}
+
 function claimContext(draftMd: string, failing: FailingCitation): string {
   const span = shownSentence(draftMd, failing, findCitations(draftMd));
   return span ? draftMd.slice(span[0], span[1]).trim() : '(citation not found in DRAFT.md)';
@@ -794,7 +807,7 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
   const { sources, missing } = sourceContext(await libraryOrNull(opts.paperRoot), assignedSources);
   const vars: ReviseSwapVars = {
     flagged_citekey: failing.citekey,
-    verifier_reason: failing.reason,
+    verifier_reason: forTheModel(failing.reason),
     claim_context: claimContext(draftMd, failing),
     available_sources: renderSourceContext(sources) + (missing.length > 0
       ? `\n\nAssigned, but with no record in the library to judge them by: ${stripFenceMarkers(missing.join(', '))}.`
