@@ -419,6 +419,9 @@ const LABEL_WORDS = new Set(
     // venues' acronyms: any other acronym can be a work's ("GPT Technical Report")
     'ieee acm siam plos one jama bmj bmc nejm pnas acs rsc aip aps iop ams apa embo mnras jmlr',
     'iclr icml neurips nips cvpr iccv eccv acl emnlp naacl aaai ijcai kdd sigir',
+    'sage febs aiaa mit cmaj tmlr tpami tkde tnnls chi aistats uai colt icra iros coling eacl icassp interspeech',
+    'miccai wacv bmvc corl sigmod vldb icde wsdm cikm recsys uist cscw sigcomm nsdi osdi sosp usenix isca asplos',
+    'pldi popl icse focs stoc soda icalp jacs jbc jmir asme asce aiche osa publishing',
   ]
     .join(' ')
     .split(' '),

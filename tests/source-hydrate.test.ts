@@ -383,6 +383,76 @@ test('a title below page furniture that ends in a comma or a joining word is sti
 
 // A label's words with an acronym no venue is known by make a title, not a
 // label ("GPT Technical Report"). A venue's acronym still reads as a label.
+// A venue's or publisher's acronym above a paper's title is a label like any
+// other: each of these headers once made the PDF's own printed DOI refused.
+test('a header naming a common venue or publisher by its acronym still lets the printed DOI name the paper', async () => {
+  for (const header of [
+    ['SAGE Open'],
+    ['Original Research', 'SAGE Open'],
+    ['FEBS Letters'],
+    ['AIAA Journal'],
+    ['The MIT Press'],
+    ['MIT Press'],
+    ['TPAMI Regular Paper'],
+    ['CMAJ Research'],
+    ['Published at TMLR'],
+    ['CHI Conference Paper'],
+    ['AISTATS 2021'],
+    ['UAI 2019'],
+    ['COLT 2020'],
+    ['ICRA 2022'],
+    ['IROS 2021'],
+    ['TACL'],
+    ['COLING 2020'],
+    ['EACL 2021'],
+    ['ICASSP 2020'],
+    ['INTERSPEECH 2019'],
+    ['MICCAI 2021'],
+    ['WACV 2022'],
+    ['BMVC 2020'],
+    ['CoRL 2021'],
+    ['SIGMOD 2020'],
+    ['VLDB 2019'],
+    ['ICDE 2021'],
+    ['WSDM 2022'],
+    ['CIKM 2020'],
+    ['RecSys 2021'],
+    ['UIST 2019'],
+    ['CSCW 2020'],
+    ['SIGCOMM 2019'],
+    ['NSDI 2021'],
+    ['OSDI 2020'],
+    ['SOSP 2019'],
+    ['USENIX Association'],
+    ['ISCA 2020'],
+    ['ASPLOS 2021'],
+    ['PLDI 2020'],
+    ['POPL 2021'],
+    ['ICSE 2022'],
+    ['FOCS 2019'],
+    ['STOC 2020'],
+    ['SODA 2021'],
+    ['ICALP 2020'],
+    ['IJCV'],
+    ['JAIR'],
+    ['IEEE TKDE'],
+    ['IEEE TNNLS'],
+    ['JACS Articles'],
+    ['JBC Papers in Press'],
+    ['SPIE Proceedings'],
+    ['ASME Journal'],
+    ['ASCE Journal'],
+    ['AIChE Journal'],
+    ['OSA Publishing'],
+    ['MDPI', 'Article'],
+    ['PeerJ'],
+    ['JMIR Research Protocols'],
+    ['eLife', 'Research Article'],
+  ]) {
+    assert.match(await workOf([...header, CITED, OWN_BYLINE, NUMPY_DOI]), /NumPy/, header.join(' / '));
+  }
+});
+
 test('a title made of a label\'s words and an acronym is not taken for a label', async () => {
   assert.doesNotMatch(await workOf(['GPT Technical Report', 'J. Roe', CITED, CITED_AUTHORS, NUMPY_DOI]), /NumPy/);
   assert.match(await workOf(['Workshop Track - ICLR 2018', CITED, OWN_BYLINE, NUMPY_DOI]), /NumPy/);
