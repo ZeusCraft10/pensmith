@@ -4,7 +4,7 @@
 // 04-01 read-only wave scheduler and the EXISTING per-section writer: when
 // `pensmith write` is invoked WITHOUT a section number, it loads the outline,
 // builds the wave graph, and drains the waves one at a time — running each
-// wave's sections in bounded parallel (Tier 1) or serially (Tier 2) by calling
+// wave's sections in bounded parallel (up to --max-parallel at once) by calling
 // `opts.writeSection` for each node.
 //
 // HARD INVARIANTS:
@@ -23,9 +23,8 @@
 //   - After a wave settles, any downstream node whose `depends_on` (transitively)
 //     includes a failed/blocked slug is marked `blocked` and SKIPPED in later
 //     waves (D-03). Orthogonal subtrees proceed normally.
-//   - Tier 2 forces maxParallel 1; when maxParallel === 1 we emit EXACTLY ONE
-//     WARN to stderr ("--max-parallel ignored") — stderr, never stdout, so
-//     stdout carries only the verb's own output.
+//   - opts.maxParallel caps how many sections of a wave are drafted at once,
+//     as given (write's --max-parallel, default 5); 1 drafts them in turn.
 //   - A thrown non-Error from writeSection is normalized to an Error by runWave
 //     (Research §P-5); we never nest Semaphore.withLock (§P-4).
 
@@ -80,7 +79,7 @@ export type SectionWrittenCallback = (opts: {
 }) => void;
 
 export interface RunAllSectionsOpts {
-  /** Per-wave concurrency cap. Tier 2 forces 1 (with a single WARN). */
+  /** How many sections of a wave are drafted at once (write's --max-parallel). */
   maxParallel: number;
   /** The existing per-section writer, invoked once per non-blocked node. */
   writeSection: (node: SectionNode) => Promise<void>;
@@ -166,14 +165,6 @@ export async function runAllSections(
   paperRoot: string,
   opts: RunAllSectionsOpts,
 ): Promise<WaveResult[]> {
-  // D-02: Tier 2 forces serial execution. Emit EXACTLY ONE WARN to stderr
-  // (never stdout, which carries only the verb's own output).
-  if (opts.maxParallel === 1) {
-    process.stderr.write(
-      'WARN: Tier 2 runs sections serially; --max-parallel ignored\n',
-    );
-  }
-
   // 1. Load + parse the outline (reader-order section list + dependency graph).
   const outline = opts.outline ?? readOutlineOrThrow(paperRoot);
 

@@ -331,7 +331,7 @@ export const writeCommand = defineCommand({
     'max-parallel': {
       type: 'string',
       description:
-        'Wave-mode concurrency cap (Tier 1 default 5; Tier 2 forces 1 with a WARN).',
+        'How many sections a wave write drafts at once (default 5; 1 drafts them one after another).',
     },
     force: {
       type: 'boolean',

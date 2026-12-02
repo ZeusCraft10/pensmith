@@ -11,7 +11,7 @@ required:
 degrade_if_missing:
   - wave mode — if no parallel capability (Task): invoke
     bin/lib/write-orchestrator.ts in-process and drain waves SERIALLY
-    (Semaphore(1) === Tier-2 forced --max-parallel 1) — same code path,
+    (Semaphore(1), as `--max-parallel 1` gives) — same code path,
     just a concurrency cap of 1
 </capability_check>
 
@@ -65,10 +65,8 @@ below is the prompt that drives the verb under both Tier 1 and Tier 2.
    and drain `graph.waves` serially — each wave's sections run in bounded parallel under
    `--max-parallel` (default 5). The orchestrator persists NO wave state (ARCH-20 / D-04);
    it only invokes the per-section writer, which performs the existing atomic writes.
-   - **Tier 1**: honors `--max-parallel` as given.
-   - **Tier 2** (portable CLI): forces `--max-parallel 1` and emits exactly ONE WARN to
-     stderr ("Tier 2 runs sections serially; --max-parallel ignored", D-02). The flag is
-     parsed, never error'd, so the same invocation works in both tiers.
+   - Both tiers honour `--max-parallel` as given (default 5); `--max-parallel 1` drafts the
+     sections one after another.
    - Only sections whose status is `planned` or `writing` are scheduled (any planned-or-later
      section with `--force`, never a `stub`). Each section left out is named on stderr with why;
      a section that depends on one is still drafted.

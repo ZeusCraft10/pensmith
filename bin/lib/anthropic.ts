@@ -31,6 +31,7 @@ import type { BudgetSpec } from './budget.js';
 import { isNoLlmMode, noLlmPlaceholderText } from './placeholder.js';
 import { isOfflineMode, OfflineEgressError } from './network-mode.js';
 import { callCost, resolveCall, type ResolvedCall } from './llm-config.js';
+import { mirrorsPromptsToStderr } from './session-log.js';
 import {
   GenerationError,
   ProviderError,
@@ -225,6 +226,14 @@ export async function complete(opts: CompleteOptions): Promise<CompleteResult> {
 
   const scope = opts.scope ?? 'task';
   const scopeId = opts.scopeId ?? call.role;
+  // --show-prompts: what is about to leave the machine, shown in full on
+  // stderr before it is sent (never in SESSION.log, which keeps no prompt text).
+  if (mirrorsPromptsToStderr()) {
+    process.stderr.write(
+      `[prompt role=${call.role} model=${call.model}]\n--- system ---\n${opts.system}\n` +
+        opts.messages.map((m) => `--- ${m.role} ---\n${m.content}\n`).join('') + '[end prompt]\n',
+    );
+  }
   let result;
   try {
     result = await generator.generate({

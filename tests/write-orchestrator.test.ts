@@ -7,8 +7,8 @@
 //   - D-03 within-wave failure policy: a sibling failure does NOT cancel
 //     in-flight siblings; a transitive-dep failure marks the dependent subtree
 //     `blocked` and skips it, while orthogonal subtrees still complete.
-//   - D-02 Tier-2 forced-serial: maxParallel: 1 produces a deterministic serial
-//     order and emits exactly one WARN containing "max-parallel ignored".
+//   - maxParallel: 1 drafts one section at a time, as asked, and says nothing
+//     about it being ignored (it is not).
 //
 // The per-section writer is STUBBED with synthetic resolved-promise ticks (NO
 // real sleeps). The stub records which slugs it was asked to write.
@@ -183,7 +183,7 @@ test('runAllSections: a failed sibling does NOT cancel its in-flight wave-peers 
   assert.deepEqual([...written].sort(), ['b', 'e']);
 });
 
-test('runAllSections: Tier-2 (maxParallel 1) runs serially and emits exactly one "max-parallel ignored" WARN (D-02)', async () => {
+test('runAllSections: maxParallel 1 drafts one section at a time, and never calls the value ignored', async () => {
   const root = seedPaper([
     { n: 1, slug: 'a', title: 'A', depends_on: [] },
     { n: 2, slug: 'b', title: 'B', depends_on: ['a'] },
@@ -200,11 +200,17 @@ test('runAllSections: Tier-2 (maxParallel 1) runs serially and emits exactly one
   process.stderr.write = patched as typeof process.stderr.write;
 
   let results: WaveResult[];
+  let inFlight = 0;
+  let most = 0;
   try {
     results = await runAllSections(root, {
       maxParallel: 1,
       writeSection: async () => {
+        inFlight += 1;
+        most = Math.max(most, inFlight);
         await Promise.resolve();
+        await Promise.resolve();
+        inFlight -= 1;
       },
     });
   } finally {
@@ -215,11 +221,8 @@ test('runAllSections: Tier-2 (maxParallel 1) runs serially and emits exactly one
   assert.equal(status.get('a'), 'done');
   assert.equal(status.get('b'), 'done');
   assert.equal(status.get('c'), 'done');
+  assert.equal(most, 1, 'b and c (one wave) were drafted one at a time');
 
-  const ignoredWarns = warnings.filter((w) => /max-parallel ignored/i.test(w));
-  assert.equal(
-    ignoredWarns.length,
-    1,
-    `expected exactly one "max-parallel ignored" WARN; got ${ignoredWarns.length}: ${JSON.stringify(warnings)}`,
-  );
+  // The value was honoured, so nothing may say it was ignored.
+  assert.deepEqual(warnings.filter((w) => /max-parallel ignored/i.test(w)), []);
 });

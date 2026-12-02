@@ -85,6 +85,11 @@ export function setMirrorPromptsToStderr(enabled: boolean): void {
   mirrorPromptsToStderr = !!enabled;
 }
 
+/** True when --show-prompts asked for every model prompt to be echoed to stderr. */
+export function mirrorsPromptsToStderr(): boolean {
+  return mirrorPromptsToStderr;
+}
+
 // ---------------------------------------------------------------------------
 // Path resolution (D-50).
 //

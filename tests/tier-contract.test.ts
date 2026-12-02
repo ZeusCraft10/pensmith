@@ -100,7 +100,7 @@ const PHASE_3_CASES: Phase3Case[] = [
     // tool only accepts a single-section `n` (no wave invocation yet), so this
     // case is CLI-only (mcpTool: null) with a documented asymmetry. The
     // dedicated standalone test below ('write-wave parity ...') exercises BOTH
-    // Tier 1 (default --max-parallel) and Tier 2 (forced serial + WARN) on a
+    // Tier 1 (default --max-parallel) and Tier 2 (--max-parallel 1, serial) on a
     // 2-section no-dep fixture and asserts both reach terminal state. Plan 05
     // Task 4 extends this with the full 3-section deps-b→a,c→a parity assertions.
     name: 'write-wave',
@@ -358,7 +358,7 @@ for (const tc of PHASE_3_CASES) {
 // tier-contract obligation is satisfied here (D-24). Wave mode is CLI-only at
 // Plan 04-03 (the MCP pensmith_write tool accepts only a single-section `n`),
 // so this case exercises BOTH tiers via the CLI: Tier 1 (default --max-parallel)
-// and Tier 2 (forced --max-parallel 1 + WARN). Both must reach terminal state
+// and Tier 2 (--max-parallel 1, serial). Both must reach terminal state
 // (every section's DRAFT.md written). Plan 05 Task 4 extends with the full
 // 3-section deps-b→a,c→a parity + Tier-2 serial-WARN assertions.
 
@@ -448,12 +448,8 @@ test('tier-contract: write-wave parity — both tiers schedule all sections to t
       `write-wave Tier 2: ${slug}/DRAFT.md must exist`,
     );
   }
-  // D-02: Tier-2 forced-serial WARN to stderr.
-  assert.match(
-    t2.stderr,
-    /max-parallel ignored/i,
-    `write-wave Tier 2: expected "max-parallel ignored" WARN on stderr; got: ${t2.stderr.slice(0, 400)}`,
-  );
+  // --max-parallel 1 is honoured (one section at a time), so nothing calls it ignored.
+  assert.doesNotMatch(t2.stderr, /max-parallel ignored/i, `write-wave Tier 2: ${t2.stderr.slice(0, 400)}`);
 
   // --- Tier 1 (default --max-parallel, bounded parallel): same final state ---
   const t1Root = seedWaveFixture();
@@ -631,12 +627,12 @@ function seedWaveDepsFixture(): string {
   return root;
 }
 
-test('tier-contract: write-wave 3-section deps parity — identical settled state + Tier-2 serial WARN (D-02, D-24)', () => {
+test('tier-contract: write-wave 3-section deps parity — identical settled state, --max-parallel 1 honoured (D-24)', () => {
   // --- Tier 2 (forced serial --max-parallel 1) ---
   const t2Root = seedWaveDepsFixture();
   const t2 = runCliCaptureBoth(['write', '--max-parallel', '1', '--yolo'], t2Root);
   assert.equal(t2.exitCode, 0, `write-wave deps Tier 2: exit 0 expected; got ${t2.exitCode}. stderr: ${t2.stderr.slice(0, 400)}`);
-  assert.match(t2.stderr, /max-parallel ignored/i, 'write-wave deps Tier 2: serial WARN must be on stderr');
+  assert.doesNotMatch(t2.stderr, /max-parallel ignored/i, 'write-wave deps Tier 2: an honoured --max-parallel 1 is not called ignored');
 
   // --- Tier 1 (default --max-parallel 5, b/c parallel) ---
   const t1Root = seedWaveDepsFixture();
