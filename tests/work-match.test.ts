@@ -159,6 +159,36 @@ test('authors: corporate names match by their telling words, not by "Collaborati
     'a consortium listed after the people');
 });
 
+test('authors: an organisation is never a person, but one name read both ways is the same name', () => {
+  // A made-up group whose name holds a listed author's surname is not that author.
+  assert.ok(!authorsOk(names({ literal: 'Adams Research Group' }), names({ family: 'Aad', given: 'G.' }, { family: 'Adams', given: 'D. L.' })));
+  assert.ok(!authorsOk(names({ family: 'Aad', given: 'G.' }, { literal: 'Adams Research Group' }), names({ family: 'Aad', given: 'G.' }, { family: 'Adams', given: 'D. L.' })));
+  // {UNESCO} in BibTeX reads as a surname; the registry lists the organisation.
+  assert.ok(authorsOk(names({ family: 'UNESCO' }), names({ literal: 'UNESCO' })));
+  // A collaboration written without braces reads as given "ATLAS", family "Collaboration".
+  assert.ok(authorsOk(names({ family: 'Collaboration', given: 'ATLAS' }), names({ family: 'Aad', given: 'G.' }, { literal: 'ATLAS Collaboration' })));
+});
+
+test('authors: a consortium a record lists only by its people is the author when the title names it', () => {
+  const people = names({ family: 'Aad', given: 'G.' }, { family: 'Abajyan', given: 'T.' });
+  const title = 'Observation of a new particle with the ATLAS detector at the LHC';
+  const work = (author: WorkName[]): ReturnType<typeof matchWork> =>
+    matchWork({ title, authors: author }, record({ title, authors: people }));
+  const atlas = work(names({ literal: 'ATLAS Collaboration' }));
+  assert.ok(atlas.ok, atlas.problems.join('; '));
+  assert.match(atlas.notes.join(' '), /lists no organisation/);
+  assert.ok(!work(names({ literal: 'CMS Collaboration' })).ok, 'a consortium the title does not name');
+  assert.ok(!work(names({ literal: 'ATLAS Collaboration' }, { family: 'Hinton', given: 'G.' })).ok, 'an invented co-author still fails');
+  // An acronym of title words names the consortium too.
+  const gbdTitle = 'Global burden of 369 diseases and injuries, 1990–2019: an analysis for the Global Burden of Disease Study 2019';
+  const gbd = matchWork({ title: gbdTitle, authors: names({ literal: 'GBD 2019 Diseases and Injuries Collaborators' }) },
+    record({ title: gbdTitle, authors: names({ family: 'Vos', given: 'T.' }) }));
+  assert.ok(gbd.ok, gbd.problems.join('; '));
+  // A record that lists organisations is compared with them.
+  assert.ok(!matchWork({ title, authors: names({ literal: 'ATLAS Collaboration' }) },
+    record({ title, authors: [...people, { literal: 'CMS Collaboration' }] })).ok);
+});
+
 test('authors: a truncated list ("and others") is fine; an invented co-author is not', () => {
   const work = names({ family: 'Vaswani', given: 'A.' }, { family: 'Shazeer', given: 'N.' }, { family: 'Parmar', given: 'N.' });
   assert.ok(authorsOk(names({ family: 'Vaswani', given: 'Ashish' }, { family: 'others' }), work));

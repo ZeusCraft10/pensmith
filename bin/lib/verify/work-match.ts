@@ -18,7 +18,9 @@
 //   authors  the first author is the record's first author, and every other
 //            author the entry names is an author of the work; surnames are
 //            compared without particles ("van der Walt" is "Walt"), and
-//            corporate authors by their distinctive words;
+//            corporate authors by their distinctive words, never with a
+//            person's surname; a consortium the registry lists only by its
+//            people is its author when the work's title names it (ATLAS);
 //   year     within one year of a year the record gives (online-first and
 //            print dates differ), or of any version's year for a record
 //            that names every version of a work (a Zenodo concept DOI);
@@ -419,6 +421,12 @@ const ORG_WORDS: ReadonlySet<string> = new Set([
   'investigators', 'board', 'office', 'department', 'centre', 'center', 'program', 'programme',
 ]);
 
+// Words that end only a collective's name. {ATLAS Collaboration} written
+// without its braces reads to BibTeX as a person, given name "ATLAS".
+const COLLECTIVE_ENDINGS: ReadonlySet<string> = new Set([
+  'collaboration', 'collaborators', 'consortium', 'investigators', 'contributors',
+]);
+
 interface NameKey {
   /** Distinctive tokens: surname parts for a person, telling words for an organization. */
   tokens: string[];
@@ -463,6 +471,7 @@ function nameKey(n: WorkName): NameKey | null {
     // A family name with no given name and several words ({World Health
     // Organization} in BibTeX) or an organization word is a corporate author.
     if (!n.given && !n.particle && (words.length >= 2 || words.some((w) => ORG_WORDS.has(w)))) return orgKey(n.family);
+    if (n.given && COLLECTIVE_ENDINGS.has(words[words.length - 1] ?? '')) return orgKey(`${n.given} ${n.family}`);
     const key = surnameKey([n.particle, n.family].filter(Boolean).join(' '), n.family);
     const given = n.given ? nameTokens(n.given).filter((t) => t.length > 1 || UNSPACED.test(t)).map(foldName) : [];
     return given.length > 0 ? { ...key, given } : key;
@@ -489,14 +498,38 @@ const within = (xs: string[], ys: string[]): boolean => xs.length > 0 && xs.ever
 
 /** Whether two names can be the same person or organization. */
 function namesMatch(a: NameKey, b: NameKey): boolean {
+  // An organisation is not a person, though its name may hold a surname
+  // ("Adams Research Group" is not Adams). Only the same name read both ways
+  // matches: a one-word body BibTeX reads as a surname ({UNESCO}).
+  if (a.corporate !== b.corporate) {
+    const person = a.corporate ? b : a;
+    const org = a.corporate ? a : b;
+    return !person.given && within(person.tokens, org.tokens) && within(org.tokens, person.tokens);
+  }
   const shared = a.tokens.filter((t) => b.tokens.some((u) => sameNameToken(t, u))).length;
   // A registry may give family and given name the other way round (common
   // for Chinese, Japanese and Korean names): "Li, Wang" for "Wang, Li".
-  if (shared === 0) return !a.corporate && !b.corporate && within(a.tokens, b.given ?? []) && within(b.tokens, a.given ?? []);
-  if (!a.corporate && !b.corporate) return true;
+  if (shared === 0) return !a.corporate && within(a.tokens, b.given ?? []) && within(b.tokens, a.given ?? []);
+  if (!a.corporate) return true;
   // Organizations: one name's telling words inside the other's, or most of them shared.
   const union = new Set([...a.tokens, ...b.tokens]).size;
   return shared >= Math.min(a.tokens.length, b.tokens.length) || shared / union >= 0.5;
+}
+
+/**
+ * Whether the record's title names the organisation `org`: each of its
+ * telling words is a word of the title, or an acronym of title words
+ * (GBD, "Global Burden of Disease"). A registry that lists a consortium's
+ * paper only by its people (Crossref, for Elsevier's deposits) leaves this as
+ * the evidence that the consortium is the author.
+ */
+function titleNames(org: NameKey, record: WorkRecord): boolean {
+  const words = [wholeTitle(record), ...(record.altTitles ?? [])].flatMap(tokens).map((w) => foldName(w));
+  const keys = new Set(words.map(wordKey));
+  const content = words.filter((w) => !TITLE_STOPWORDS.has(w));
+  const acronym = (t: string): boolean =>
+    /^\p{L}{2,6}$/u.test(t) && content.some((_, i) => i + t.length <= content.length && initials(content.slice(i, i + t.length)) === t);
+  return org.tokens.length > 0 && org.tokens.every((t) => keys.has(wordKey(t)) || acronym(t));
 }
 
 function checkAuthors(claimed: WorkName[], record: WorkRecord, problems: string[], notes: string[]): number {
@@ -510,13 +543,31 @@ function checkAuthors(claimed: WorkName[], record: WorkRecord, problems: string[
   }
   const [first, ...rest] = mine as [NameKey, ...NameKey[]];
   const firstPerson = theirs.find((k) => !k.corporate);
+  // A record that names no organisation lists a consortium's paper by its
+  // people alone: a corporate author is then taken as the author when the
+  // title names it, and only then.
+  const peopleOnly = !theirs.some((k) => k.corporate);
+  const accepted: string[] = [];
+  const isAuthor = (k: NameKey): boolean => {
+    if (theirs.some((t) => namesMatch(k, t))) return true;
+    if (!k.corporate || !peopleOnly || !titleNames(k, record)) return false;
+    accepted.push(k.shown);
+    return true;
+  };
   // A consortium is often listed after the people, so a corporate first author
   // may match any author; a person must be the record's first author.
   const firstOk = first.corporate
-    ? theirs.some((k) => namesMatch(first, k))
+    ? isAuthor(first)
     : namesMatch(first, theirs[0]!) || (firstPerson !== undefined && namesMatch(first, firstPerson));
-  if (!firstOk) problems.push(`first author ${first.shown} is not the first author ${record.registry} lists (${theirs[0]!.shown})`);
-  const strangers = rest.filter((k) => !theirs.some((t) => namesMatch(k, t)));
+  if (!firstOk) {
+    problems.push(first.corporate && peopleOnly
+      ? `first author ${first.shown} is not an author ${record.registry} lists: it lists people only (first ${theirs[0]!.shown}), and the work's title does not name ${first.shown}`
+      : `first author ${first.shown} is not the first author ${record.registry} lists (${theirs[0]!.shown})`);
+  }
+  const strangers = rest.filter((k) => !isAuthor(k));
+  if (accepted.length > 0) {
+    notes.push(`${record.registry} lists no organisation for this work, only its people; ${accepted.join(', ')} was taken as its author because the title names it`);
+  }
   if (strangers.length > 0) {
     const shown = strangers.slice(0, 3).map((k) => k.shown).join(', ') + (strangers.length > 3 ? ` and ${strangers.length - 3} more` : '');
     problems.push(`${shown} ${strangers.length === 1 ? 'is not an author' : 'are not authors'} of this work in ${record.registry}`);
