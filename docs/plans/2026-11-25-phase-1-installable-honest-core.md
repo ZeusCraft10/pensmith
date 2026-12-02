@@ -67,7 +67,7 @@ Defaults (the owner may revise these later):
 
 ## Tasks
 
-Order: T01 → T13 and T15 run sequentially on the branch, with the controller follow-ups A2F (after T09), A3F (after T13) and A4F (after T15), then the hardening tasks H1–H10 from the whole-branch review, with the follow-ups H1F and H2F. T14 (packaging) runs in a parallel worktree and is merged before T15.
+Order: T01 → T13 and T15 run sequentially on the branch, with the controller follow-ups A2F (after T09), A3F (after T13) and A4F (after T15), then the hardening tasks H1–H10 from the whole-branch review, with the follow-ups H1F, H2F, H1G, H2G, H4F and H5F. T14 (packaging) runs in a parallel worktree and is merged before T15. In wave HC the verifier and export follow-ups (H4F, H1G, H2G, H5F) run in a second worktree, in parallel with H6–H10, and are merged before the delta review.
 
 ### T01 — Live network by default; cassettes are test-only
 **Issues:** `cassette-replay-production-default`, `http-ignores-proxy-env`, `cassette-committed-personal-email`
@@ -509,6 +509,7 @@ Rules for every H task:
 - R54 and R55: the `write --max-parallel` help and `--show-prompts` describe what the code does, or the option is removed.
 - R63: the SessionStart hook routes as the CLI does, `stopAfterResearch` for goal=learning included.
 - R76: an image-only assignment.pdf gives one clear message.
+- From H5: `templates/prompts/revise-swap.md`, `outline-author.md` and `section-planner.md` still name the tool. The export's trace scan now refuses a draft that says "pensmith", so no prompt a model reads may name it, and a test pins that for every prompt template.
 
 ### H7 — CLI dispatch, the paper root and local safety
 **Findings:** R31, R32, R33, R37, R40, R41, R64, R71, C2, C3, C4.
@@ -541,6 +542,9 @@ Rules for every H task:
 - R23: importing a .bib whose `@string` macro is already defined with another value refuses or renames it. It never silently changes existing entries.
 - R50: `research --queries` is read, or it is removed from the help.
 - V1: add the common venue and publisher acronyms to `LABEL_WORDS`, each pinned by a header case in tests/source-hydrate.test.ts.
+- From H3: `add arXiv:<id>` reports a 429, 5xx or timeout as "arXiv could not be reached", never "arXiv has no record". The cleanest fix runs add's arXiv lookups through verify's resolver chain, as H3 did for DOIs (`hydrateDoi` generalised to any identifier `resolveId` reads). Start with a failing test: an arXiv 503 on `add arXiv:<id>`.
+- From H3: `add <pdf>` also reads an old-style arXiv ID (`hep-th/9711200`) printed on the PDF.
+- From H3 (minor): citekeys for a non-Latin or corporate first author are readable (not `anon2016`, `team2026` or `centre2017`).
 
 ### H10 — Packaging and test honesty
 **Findings:** R70, R73, R74, R75. R62 (`open`'s unread pointer and `resume`'s HANDOFF.json) is deferred to Phase 6 with the rest of the breadth restore; the README must not advertise them as working.
@@ -568,6 +572,39 @@ Rules for every H task:
 - A heading line that ends in "to" ("Online Appendix to", "Supplement to", "Appendix to", "Supplementary Material to"), set above a reprinted title, must refute the PDF as the work, as before. "Supplement to Food Policy" and "Supplement to Volume 106" stay journal banners. Test with pass3-pdf-identity cases and a source-hydrate refusal.
 - Commentary layouts outside NOTICE (`Discussion of`, `Invited commentary on`, `Authors' reply to`, `Re:`) are never confirmed as the work they discuss.
 - A work's own PDF with a `Running head:` line, or a citation line naming its own authors above the title, stays confirmed.
+
+### H1G — Citation grammar follow-ups, round two
+**Findings:** H1F's parked finding and its two minors, in `scratchpad/phase1/hb-results.json` (results[1].parked and .minors).
+- Important (a regression from H1F): math in a tight definition list now ends at any line that `mayEndMath` accepts (`+`, `-`, `*`, `1.`, `|`, rules, fences), but inside a definition Pandoc reads those lines as continuation text and carries math across them. The early end turns the closing `$` into an opener, which then hides a citation and a quotation that Pandoc prints. Without Pandoc, a known-bad quotation verifies. Pandoc splits a definition list into definitions, and a list into items, before it parses inlines. So math ends only at the line that opens the next sibling:
+  - in a definition list, whether it starts at the term or at a `:`/`~` line, at a definition line (`:`/`~` at indent 0–3);
+  - in a list, at a marker at the item's own indentation or less, never at a deeper `+`/`-` line;
+  - the line-block rule stays.
+  Check each rule against Pandoc 3.1.3. Add the repros (keys and quotation), the `|x| \le 10.0001/n` display-math case (no RAW_CITATION), and the loose-definition and indented-marker variants, which already failed open, to the prose test and the parity corpus. Add a verify-without-Pandoc end-to-end test of the Glossary draft that expects NOT_FOUND.
+- Minor (performance): the cross-check's place search is cubic in the length of an unprinted run such as a fenced code block (36.9 s for one real `verify`). The nearest unprinted match dominates any later one, so `optionsAt` needs at most two options. Share the failure memo across start positions in `placesOf` and in each `inContext` direction. Add a regression test: a 4000-word repetitive fenced block and five quotations, with compareReadings well under 1 s.
+- Minor: a lone opener (`However`, `Finally`, `Specifically`) that starts a hard-wrapped line after a sentence ending in a capitalised word, a number, a citation or a bracket now gives a blocking RAW_CITATION for a following `vol. N, p. M`. A stop after `]`, `)` or a digit ends a sentence, as does a stop after a capitalised word unless the line ends in a byline shape (`Surname, G.`, `et al.`), and an opener after `:` starts one. Add the repros as `raws(md) == []`.
+- Minor: named HTML entities that Pandoc decodes are decoded on the grammar's side too, so the cross-check does not report a quotation the grammar found as UNPARSEABLE.
+
+### H2G — Pass 3 source identity follow-ups, round two
+**Findings:** H2F's parked finding and its three minors, in `scratchpad/phase1/hb-results.json` (results[2].parked and .minors), and two items its simplify pass skipped (results[2].simplify.skipped).
+- Important: a labelled citation line (`Citation: Doe J, Roe K (2014) <title>. …`) under a short Title Case or capitals commentary title ('Rhythmic Attention Revisited', 'TIME CELLS RECONSIDERED') is still confirmed as the work, so the commentary's sentence verifies OK as the cited work's. In referenceAt's labelled branch, do not use mayBeTitle with its surelyNames veto. The reference is not the work's own when the line above is title-like, is not a label, heading, affiliation, name field or sidebar field, and does not surely hold names in the othersByline sense (two or more names, initials, or a trailing full stop); or when aboutAWork() holds for it. Test aboutAWork on the NFC form. Guards: PDF_UNAVAILABLE "could not confirm" for both titles, over a one-line and a two-line citation.
+- Minor: a short Title Case or capitals title over a one-name byline is still confirmed, and README line 77 and workflows/verify.md line 103 claim it is covered. Stacked lone names are rare in a work's own opening, so do not take a 3–4-word line without initials as surely a name when the line under it is itself a lone name. Add the 'Rhythmic Attention Revisited' / 'John Smith' guard, and make the docs say exactly what is covered.
+- Minor (a regression): supplementToHeads refutes the work's own PDF under a broken footnote ('Supplementary material to' / 'this article may be found online.') or a 'Supplement to' / journal-citation banner. Accept the middle line only on positive evidence that it continues a heading: it names the work's authors, or is 'the article' / 'the paper', or is a citation that names the authors. Guards expect confirmed and NOT_FOUND.
+- Minor (a regression): NAME_FIELD misses 'Correspondence to:' and 'Reprint requests to:', and ABOUT_A_WORK's bare-colon arm catches 'DOI:' and 'Specialty section:', so the work's own citation line becomes uncertain. Fix both and add own-PDF guards.
+- From H2F's simplify pass: a byline written 'By John Smith and Ann Other', or with an email on the line, above the title is read as a byline by both bylineUnderTitle and othersByline (one shared bylineOf), so the commentary is uncertain. The one-line footnote 'Supplementary material for this article can be found online.' at the top of a work's own PDF is a footnote, not a supplement heading. Each change needs a failing test first.
+
+### H4F — Corporate authors: the title-words hole
+**Finding:** H4's parked finding, in `scratchpad/phase1/hb-results.json` (results[3].parked).
+- Important: `printsName` lets a made-up group built from capitalised title words pass as the author of a people-only record. Live: {Image Recognition Consortium} on 10.1109/CVPR.2016.90 and {Go Collaboration} on 10.1038/nature16961 go from MIS-CITED to OK. So do {Sun Collaboration}, {European Consortium} and {Bayesian Network Consortium} ('Network' is not in the title).
+- Ruling (fail closed, per the non-negotiables): keep the strong-evidence paths (two or more capitals, an acronym of three or more title words). The printsName path then needs both of these:
+  1. Only collective words (COLLECTIVE_WORDS, and 'group' after 'study', 'research' or 'collaborative') are dropped from the end of the name. Every other word of the name, including ORG_WORDS such as 'network', 'society', 'university' and 'project', must be in the printed run.
+  2. A corroborator that a made-up attribution cannot supply. Either the run holds at least two capitalised content words that are not the first word of the title or of a sentence, in a title that is not in Title Case (in a Title Case title, capitals are no evidence); or the record lists a consortium-sized group of people (50 or more). The Daya Bay PRL title is in Title Case, so it passes on the second leg (271 people); ResNet (4) and AlphaGo (20) do not.
+- The cassettes for these tests keep the full author list, so the count is the registry's. If the 50 KB budget needs it, trim each author entry to its name fields, never the list, and say so in the test.
+- Live-recorded RED tests (no contact email): the two live repros are MIS-CITED, while Daya Bay (10.1103/PhysRevLett.108.171803) and GBD 2013 (10.1016/S0140-6736(15)60692-4) stay OK. Add the matchWork probes above as a table.
+- The MIS-CITED reason for a people-only record says that the record lists people, not the group, and that the entry can cite the people it lists. The README says exactly which group names count. A single-word name such as {Planck Collaboration} on a people-only record stays MIS-CITED, and the README says so.
+
+### H5F — Export follow-up: TeX commands in math
+**Finding:** H5's minor, in `scratchpad/phase1/hb-results.json` (results[4].minors).
+- The pdf and latex math gate still depends on texmath accepting a formula, and texmath reads some argument positions character by character where TeX reads one control sequence. Add a second, independent gate: tokenize each pdf/latex formula as TeX does (a control word is a backslash plus a maximal run of letters; a control symbol is a backslash plus one non-letter) and refuse any control word that is not on an explicit allowlist of math commands, `\text`-family commands and environment names. Build the allowlist from the commands texmath converts, and keep the texmath MathML check. Regression test in tests/export-sandbox.test.ts: a formula where texmath reads a control word's letters as separate arguments is refused for pdf and latex, and the export-lane corpus of real math still exports.
 
 ## Phase 1 exit criteria (controller verifies before declaring done)
 
