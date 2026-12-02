@@ -67,12 +67,17 @@ test("scanner: the tool's name, the prompt's data marker and the paper folder ar
     ['As pensmith requires, every claim here is checked against its source.', 'tool name'],
     [`Sources follow.\n\n${marker}`, 'tool name'],
     ['the data marker 7f3a9c2e-4b8d-4f1a-a0e2-1c5d7b9f3e6a', 'data marker'],
-    ['<<<END_UNTRUSTED_DATA>>>', 'data marker'],
+    ['<<<END_PENSMITH_UNTRUSTED_DATA>>>', 'data marker'],
     ['The notes are in .paper/sources/smith2020.txt.', 'paper folder path'],
   ] as const) {
     const found = scanText(text, { authorText: text });
     assert.ok(found.some((f) => f.what === what), `${JSON.stringify(text)} must be caught as ${what} though the manuscript holds it: ${JSON.stringify(found)}`);
   }
+});
+
+test("scanner: a word such as untrusted_data in the manuscript is the author's, not the data marker", () => {
+  const text = 'Taint tracking marks each untrusted_data flow and each UNTRUSTED_DATA sink.';
+  assert.deepEqual(scanText(text, { authorText: text }), []);
 });
 
 test('scanner: a PDF with an info dictionary or XMP is refused; one without passes', async () => {

@@ -24,7 +24,8 @@ import {
 import { findMetadataBlocks } from './metadata-block.js';
 import { interpolate, loadPrompt } from './prompt-loader.js';
 import { renderSourceContext, SourceContextEntrySchema } from './source-context.js';
-import { FENCE_ID, promptText } from './untrusted-fence.js';
+import { pensmithMark } from './trace-scan.js';
+import { promptText } from './untrusted-fence.js';
 
 /** Everything the drafter prompt is rendered from, and nothing else. */
 export const DrafterInputSchema = z.object({
@@ -86,10 +87,6 @@ export type SectionDraft = z.infer<typeof SectionDraftSchema>;
 /** How a problem quotes the text it is about. */
 const QUOTED = 80;
 
-// pensmith's own marks, which no exported paper may carry (trace-scan.ts):
-// its name, and the marker round the data the prompt shows.
-const TOOL_MARK = new RegExp(`pensmith|UNTRUSTED_DATA|${FENCE_ID}`, 'i');
-
 /** Every reason `d` cannot be saved as the section's draft; empty when it can. */
 export function draftProblems(d: SectionDraft, sourceKeys: readonly string[]): string[] {
   if (d.draft.trim().length === 0) return ['the draft is empty'];
@@ -121,9 +118,11 @@ export function draftProblems(d: SectionDraft, sourceKeys: readonly string[]): s
   for (const u of findUnparseableCitations(d.draft, cites)) {
     problems.push(`"${u.raw.slice(0, QUOTED)}" is not a citation pensmith can read; write [@citekey] with a key from the list`);
   }
-  const mark = TOOL_MARK.exec(d.draft);
+  // The marks the export refuses whoever wrote them (trace-scan.ts): the
+  // tool's name, the marker round the source data, a path in the paper folder.
+  const mark = pensmithMark(d.draft);
   if (mark) {
-    problems.push(`it names the tool or repeats the marker round the source data ("${mark[0]}"); leave it out: the paper must carry no trace of how it was drafted`);
+    problems.push(`it carries a trace of how it was drafted (${mark.what}: "${mark.match}"); leave it out: the paper must carry no such trace`);
   }
   for (const b of findMetadataBlocks(d.draft)) {
     problems.push(`line ${b.line} opens a YAML metadata block (--- … ---), which the export would read as document metadata; leave it out, and use --- only as a rule with blank lines around it`);

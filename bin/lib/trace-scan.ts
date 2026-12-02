@@ -57,20 +57,29 @@ interface Pattern {
   kind: 'word' | 'path' | 'mark';
 }
 
-// A stamp may be wrapped across lines, so words are separated by any whitespace.
-const WORD_PATTERNS: readonly Pattern[] = [
-  { what: 'tool name', re: /pensmith/gi, kind: 'mark' },
-  { what: 'data marker', re: new RegExp(`UNTRUSTED_DATA|${FENCE_ID}`, 'gi'), kind: 'mark' },
-  { what: 'generator stamp', re: /generated\s+(?:by|with)\b/gi, kind: 'word' },
-  { what: 'generator stamp', re: /\bvia\s+pandoc\b/gi, kind: 'word' },
-];
-
 // Path fragments that only ever come from a local machine. A URL such as
 // https://example.org/home/ does not match: the lookbehind rules out a host
 // or path character before the slash. Each match runs to the end of the path.
 const PATH_TAIL = String.raw`[^\s"'<>(){}\[\]]*`;
+
+// pensmith's own marks: its name, the marker round the data its prompts show
+// (the marker's name or its ID, not the words "untrusted data", which a
+// paper may use), and a path in its paper folder. The drafter sends back a
+// draft holding one (drafter-input.ts).
+const TOOL_NAME: Pattern = { what: 'tool name', re: /pensmith/gi, kind: 'mark' };
+const DATA_MARKER: Pattern = { what: 'data marker', re: new RegExp(`PENSMITH_UNTRUSTED_DATA|${FENCE_ID}`, 'gi'), kind: 'mark' };
+const PAPER_PATH: Pattern = { what: 'paper folder path', re: new RegExp(String.raw`(?<![\w.-])\.paper[\\/]${PATH_TAIL}`, 'g'), kind: 'mark' };
+
+// A stamp may be wrapped across lines, so words are separated by any whitespace.
+const WORD_PATTERNS: readonly Pattern[] = [
+  TOOL_NAME,
+  DATA_MARKER,
+  { what: 'generator stamp', re: /generated\s+(?:by|with)\b/gi, kind: 'word' },
+  { what: 'generator stamp', re: /\bvia\s+pandoc\b/gi, kind: 'word' },
+];
+
 const PATH_PATTERNS: readonly Pattern[] = [
-  { what: 'paper folder path', re: new RegExp(String.raw`(?<![\w.-])\.paper[\\/]${PATH_TAIL}`, 'g'), kind: 'mark' },
+  PAPER_PATH,
   { what: 'Claude folder path', re: new RegExp(String.raw`(?<![\w.-])\.claude[\\/]${PATH_TAIL}`, 'g'), kind: 'path' },
   {
     what: 'absolute local path',
@@ -84,6 +93,15 @@ const PATH_PATTERNS: readonly Pattern[] = [
 ];
 
 const BASE_PATTERNS: readonly Pattern[] = [...WORD_PATTERNS, ...PATH_PATTERNS];
+
+/** The first of pensmith's own marks in `text`, which the export refuses whoever wrote it; null when there is none. */
+export function pensmithMark(text: string): { what: string; match: string } | null {
+  for (const p of [TOOL_NAME, DATA_MARKER, PAPER_PATH]) {
+    const m = text.match(p.re);
+    if (m) return { what: p.what, match: shorten(m[0]) };
+  }
+  return null;
+}
 
 // TeX and PDF tools sign their output; none of it belongs in the deliverable.
 const PDF_STAMPS: readonly Pattern[] = [

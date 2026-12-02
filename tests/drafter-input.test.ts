@@ -96,3 +96,13 @@ test('drafter: a draft that names the tool or echoes the data marker is sent bac
   }
   assert.deepEqual(draftProblems({ draft: 'Barrages trap sediment [@a].\n', gaps: [] }, ['a']), []);
 });
+
+test('drafter: a draft that names a path in the paper folder is sent back, as the export would refuse it', () => {
+  const problems = draftProblems({ draft: 'Barrages trap sediment [@a], as .paper/notes.md records.\n', gaps: [] }, ['a']);
+  assert.ok(problems.some((p) => /trace/i.test(p) && p.includes('.paper/notes.md')), problems.join('\n'));
+});
+
+test("drafter: a word such as untrusted_data is the paper's own, not the data marker", () => {
+  const draft = 'Taint tracking marks each untrusted_data flow and each UNTRUSTED_DATA sink [@a].\n';
+  assert.deepEqual(draftProblems({ draft, gaps: [] }, ['a']), []);
+});
