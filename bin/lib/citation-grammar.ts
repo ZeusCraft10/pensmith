@@ -1569,11 +1569,14 @@ const QUOTE_MARKS: Readonly<Record<string, QuoteMark>> = {
 // TeX's ``double quotes'', which Pandoc prints as two backticks and two apostrophes.
 const TEX_QUOTE: QuoteMark = { closers: "''", spaced: false };
 
-// Words clipped with a leading apostrophe ('em, 'tis, rock 'n' roll): the
-// apostrophe is part of the word, not an opening quote mark. A capital after
-// the mark opens a quotation (`'Cause and effect ...'`, `'Til the end ...'`),
-// except in 'Tis and 'Twas, which open a sentence clipped as well.
-const CLIPPED_WORD = /^(?:em|tis|twas|til|cause|n|bout|nuff|Tis|Twas)(?![\p{L}\p{N}])/u;
+// Words clipped with a leading apostrophe ('em, 'tis, rock 'n' roll) and a
+// decade ('90s): the apostrophe is part of the word, not an opening quote
+// mark. A capital after the mark opens a quotation (`'Cause and effect ...'`,
+// `'Til the end ...'`), except in 'Tis and 'Twas, which open a sentence
+// clipped as well. Pandoc opens a single mark before any other character but
+// a space, a bracket, an ellipsis, a digit or emphasis included, so the
+// grammar does too.
+const CLIPPED_WORD = /^(?:em|tis|twas|til|cause|n|bout|nuff|Tis|Twas|\d\ds)(?![\p{L}\p{N}])/u;
 
 // A backslash before ASCII punctuation, which prints the character it escapes.
 const ESCAPED_PUNCT = new RegExp(String.raw`\\([${ASCII_PUNCT}])`, 'g');
@@ -1890,7 +1893,7 @@ function quotesIn(
     const next = md[i + width];
     if (next === undefined || next === '\n' || (!mark.spaced && /\s/.test(next))) continue;
     if ((open === '"' || open === "'" || tex) && !afterCite(i) && (open === "'" ? endsWord(i) : isWordChar(md[i - 1]))) continue;
-    if ((open === "'" || open === '‘') && (!/\p{L}/u.test(next) || CLIPPED_WORD.test(md.slice(i + 1, i + 8)))) continue;
+    if ((open === "'" || open === '‘') && CLIPPED_WORD.test(md.slice(i + 1, i + 8))) continue;
     const within = citeAt(i);
     // A block quote is checked whole, but its citations' own text is not in it.
     if (inBlock(i) && !within) continue;

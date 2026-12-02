@@ -222,6 +222,18 @@ const QUOTE_CORPUS = [
   "The bound $$n^2$$'every point is visible here' [@k].",
   "- $x\n- y$'every point is visible here' [@k].",
   "--- ---\n$ab b$'every point is visible here' [@k]\n--- ---\n",
+  // A single quote mark opens before a bracket, an ellipsis, a digit,
+  // emphasis, a link or other punctuation, straight or curly.
+  "They claim '[e]very point is visible here' [@k].",
+  'They claim ‘[e]very point is visible here’ [@k].',
+  "They claim '...every point is visible here' [@k].",
+  'They claim ‘…every point is visible here’ [@k].',
+  "They found '40 per cent of points are visible' [@k].",
+  'They found ‘40 per cent of points are visible’ [@k].',
+  "They claim '*every* point is visible here' [@k].",
+  'They claim ‘_every_ point is visible here’ [@k].',
+  "They claim '[every point](https://example.org) is visible here' [@k].",
+  "They claim '(every) point is visible here' and '—every point is visible' [@k].",
 ];
 
 // Drafts with no quotation to Pandoc: a ' after a word that ends in closing

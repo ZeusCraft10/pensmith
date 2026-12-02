@@ -154,6 +154,33 @@ test('quotes: a quotation in emphasis, strikeout, after a colon or a dash is a q
   }
 });
 
+test('quotes: a single quotation that opens with a bracket, an ellipsis, a digit, emphasis or a link is a quotation', () => {
+  // Pandoc opens a single quote mark before any character but a space when
+  // it does not follow a word, and reads each of these as a quotation.
+  const rest = Q.slice('every'.length);
+  for (const [open, close] of [["'", "'"], ['‘', '’']] as const) {
+    for (const inner of [
+      `[e]very${rest}`,
+      `[E]very${rest}`,
+      `...${Q}`,
+      `…${Q}`,
+      `40 per cent of the time ${Q}`,
+      `*every*${rest}`,
+      `_every_${rest}`,
+      `**every**${rest}`,
+      `[every lattice](https://example.org)${Q.slice('every lattice'.length)}`,
+      `(every)${rest}`,
+      `—every${rest}`,
+    ]) {
+      const md = `The authors claim that ${open}${inner}${close} [@k].`;
+      assert.deepEqual(quotes(md), [[inner, ['k']]], md);
+    }
+  }
+  // A decade and the clipped words stay apostrophes.
+  assert.deepEqual(quotes("In the '90s and the ‘80s the result was new, and the authors' proof is short [@k]."), []);
+  assert.deepEqual(quotes("'Tis the season, and all of 'em came 'cause rock 'n' roll was on [@k]."), []);
+});
+
 test('quotes: guillemets, low-high quotes, single guillemets and corner brackets are quotation marks', () => {
   for (const md of [
     `Ils écrivent «${Q}» [@k].`,

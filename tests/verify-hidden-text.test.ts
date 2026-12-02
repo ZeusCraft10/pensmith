@@ -130,6 +130,43 @@ test('verify: a quotation after a * or $ that Pandoc reads as literal, or after 
   assertEachNotFound(v, cases);
 });
 
+test('verify: a single-quoted quotation that opens with a bracket, an ellipsis, a digit, emphasis or a link is checked', () => {
+  // British and Australian style quotes in single marks, and a quotation
+  // often opens with a bracketed capital, an ellipsis or a number. Pandoc
+  // prints each as a quotation, so a made-up one must be NOT_FOUND.
+  const made = 'every point set in general position contains a visible island of every size, without exception';
+  const forms: Array<[string, string]> = [
+    ['a bracket, curly', `The authors claim that ‘[e]${made.slice(1)}’ [@${KEY}].`],
+    ['a bracket, straight', `The authors claim that '[E]${made.slice(1)}' [@${KEY}].`],
+    ['an ellipsis, straight', `The authors claim that '...${made}' [@${KEY}].`],
+    ['an ellipsis, curly', `The authors claim that ‘…${made}’ [@${KEY}].`],
+    ['a digit', `As the survey found, ‘40 per cent of all point sets in general position contain no visible island of any size’ [@${KEY}].`],
+    ['emphasis', `The authors claim that '*every* point set in general position contains a visible island' [@${KEY}].`],
+    ['a link', `The authors claim that ‘[every point set](https://example.org) in general position holds a visible island’ [@${KEY}].`],
+  ];
+  const draft = `# Introduction\n\n${forms.map(([, p]) => p).join('\n\n')}\n`;
+  const v = verifySection(draft, BIB);
+  const notFound = v.record.quotes.filter((r) => r.verdict === 'NOT_FOUND');
+  assert.equal(notFound.length, forms.length, `each form has a NOT_FOUND row\n${JSON.stringify(v.record.quotes, null, 1)}`);
+  assert.equal(v.status, 2, v.out);
+  assert.equal(v.record.status, 'failed');
+});
+
+test("verify: a decade or a clipped word in single marks is an apostrophe, and verifies clean", () => {
+  const draft = [
+    '# Introduction',
+    '',
+    `In the '90s the construction was new [@${KEY}].`,
+    '',
+    `Rock 'n' roll is older than the construction [@${KEY}].`,
+    '',
+  ].join('\n');
+  const v = verifySection(draft, BIB);
+  assert.deepEqual(v.record.quotes, [], v.out);
+  assert.equal(v.status, 0, v.out);
+  assert.equal(v.record.status, 'verified');
+});
+
 test("verify: a quotation or a typed citation in a cluster's prefix or suffix is checked", () => {
   const draft = [
     '# Introduction',
