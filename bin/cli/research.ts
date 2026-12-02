@@ -22,8 +22,8 @@
 //      (exit 2, research not marked done).
 //      Without a terminal each gate keeps its choice (.paper/gates/) and
 //      prints it as JSON with exit 3; `pensmith gate answer <ref> <option>`
-//      continues from there with the author's answer, searching nothing
-//      again for a kept candidate list.
+//      continues from there with the author's answer, under the --queries
+//      it was asked under, searching nothing again for a kept candidate list.
 //   9. Merge the approved candidates (marked retracted where their own
 //      records say so) into .paper/LIBRARY.json (bin/lib/library.ts), which writes
 //      CITATIONS.bib and CITATIONS.ris from it. A work the library already
@@ -171,6 +171,20 @@ async function askCandidates(candidates: SourceCandidate[], evaluated: boolean):
   return Array.isArray(value) ? value.map(String) : [];
 }
 
+/** Keep the choice among `scopes` for the author, with the --queries it is asked under. */
+function openScopeGate(root: string, scopes: Scope[], binding: GateRecord['binding'], queries: unknown): Promise<GateRecord> {
+  return openGate(root, {
+    gate: 'research-scope',
+    args: keptArgs(queries),
+    summary: 'Which search scope should research use?',
+    options: scopes.map((sc) => sc.label),
+    default: [scopes[0]!.label],
+    binding,
+    payload: { scopes },
+    shown: { pending: 'research-scope', extra: { scopes } },
+  });
+}
+
 /** Print the kept scope choice (`scopes`, the ones an answer chooses from) and stop for the author's answer (exit 3). */
 function showScopes(record: GateRecord, scopes: Scope[]): Record<string, unknown> {
   return stopForAnswer(
@@ -212,6 +226,24 @@ function queryLimit(raw: unknown): number | null {
   return /^[1-9]\d*$/.test(text) ? Number(text) : null;
 }
 
+/**
+ * The arguments a decision is kept with. `pensmith gate answer` runs research
+ * again with them, so the answer searches under the --queries it was asked under.
+ */
+function keptArgs(queries: unknown): GateRecord['args'] {
+  return typeof queries === 'string' ? { queries } : {};
+}
+
+/** Refuse a --queries value that names no number of queries (exit 2). */
+function refuseQueries(raw: unknown, kept: boolean): Record<string, unknown> {
+  process.stderr.write(
+    `pensmith research: --queries takes a whole number of queries, 1 or more (got ${JSON.stringify(raw)}` +
+      `${kept ? ', kept with the scope choice' : ''}). Nothing was searched.\n`,
+  );
+  process.exitCode = EXIT_REFUSED;
+  return { ok: false, mode: 'usage' };
+}
+
 export const researchCommand = defineCommand({
   meta: {
     name: 'research',
@@ -230,14 +262,9 @@ export const researchCommand = defineCommand({
   },
   async run({ args }) {
     const yolo = args.yolo === true;
-    const maxQueries = queryLimit(args.queries);
-    if (maxQueries === null) {
-      process.stderr.write(
-        `pensmith research: --queries takes a whole number of queries, 1 or more (got ${JSON.stringify(args.queries)}). Nothing was searched.\n`,
-      );
-      process.exitCode = EXIT_REFUSED;
-      return { ok: false, mode: 'usage' };
-    }
+    // This run's --queries; a scope choice kept without a terminal brings its own.
+    let queries: unknown = args.queries;
+    if (queryLimit(queries) === null) return refuseQueries(queries, false);
 
     // Both prompts load first: one that drifted from its pinned hash stops the run here.
     loadPrompt('topic-disambiguator');
@@ -314,7 +341,16 @@ export const researchCommand = defineCommand({
       if (keptScope && !yolo) {
         const kept = ScopesSchema.safeParse(keptScope.payload);
         if (kept.success && gateStillApplies(keptScope, binding)) {
-          if (!keptScope.answer && !canAskInTerminal(process.stdout)) return showScopes(keptScope, kept.data.scopes);
+          if (!keptScope.answer && !canAskInTerminal(process.stdout)) {
+            // Asked again under another --queries: the answer searches under the one asked last.
+            const asked = args.queries === undefined || args.queries === keptScope.args['queries']
+              ? keptScope
+              : await openScopeGate(root, kept.data.scopes, binding, args.queries);
+            return showScopes(asked, kept.data.scopes);
+          }
+          // The choice is searched under the --queries it was asked under, unless this run names its own.
+          queries ??= keptScope.args['queries'];
+          if (queryLimit(queries) === null) return refuseQueries(queries, true);
           chosenScope = keptScope.answer ? scopeNamed(kept.data.scopes, keptScope.answer.options[0]) : await askScope(kept.data.scopes);
         }
       }
@@ -328,16 +364,7 @@ export const researchCommand = defineCommand({
         //    author's choice (exit 3). ──
         if (scopes.length > 1 && !yolo) {
           if (!canAskInTerminal(process.stdout)) {
-            const record = await openGate(root, {
-              gate: 'research-scope',
-              summary: 'Which search scope should research use?',
-              options: scopes.map((sc) => sc.label),
-              default: [scopes[0]!.label],
-              binding,
-              payload: { scopes },
-              shown: { pending: 'research-scope', extra: { scopes } },
-            });
-            return showScopes(record, scopes);
+            return showScopes(await openScopeGate(root, scopes, binding, queries), scopes);
           }
           chosenScope = await askScope(scopes);
         }
@@ -352,7 +379,7 @@ export const researchCommand = defineCommand({
       let keptNone = false;
       try {
         candidates = await runResearchOrchestrator(
-          chosenScope.queries.slice(0, maxQueries),
+          chosenScope.queries.slice(0, queryLimit(queries) ?? Infinity),
           {
             topic,
             discipline,
@@ -400,6 +427,8 @@ export const researchCommand = defineCommand({
           const because = noneChosenBecause(kept);
           const record = await openGate(root, {
             gate: 'research-candidates',
+            // A list that no longer applies when answered is searched for again, under the same --queries.
+            args: keptArgs(queries),
             summary: `Which of the ${candidates.length} candidate sources should the library keep?` +
               (because ? ` ${because}, so none is chosen for you.` : ''),
             options: candidates.map((c) => c.citekey),
