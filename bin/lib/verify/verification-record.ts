@@ -110,7 +110,7 @@ export function fileSha256(file: string): string | null {
 }
 
 /** `value` as JSON with every object's keys sorted, so equal data always hashes the same. */
-function canonicalJson(value: unknown): string {
+export function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
   if (value && typeof value === 'object') {
     const entries = Object.entries(value as Record<string, unknown>)

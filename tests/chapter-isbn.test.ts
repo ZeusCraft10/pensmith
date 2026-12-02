@@ -119,6 +119,39 @@ test('Pass 1 does not compare a chapter with its book\'s ISBN record: with no id
   assert.equal(v.status, 2, v.out);
 });
 
+test('adding the same .bib again does not add a chapter whose only identifier is its book\'s ISBN a second time', () => {
+  // A user re-runs `pensmith add refs.bib` after re-exporting it from Zotero.
+  const root = mkdtempSync(join(tmpdir(), 'pensmith-chapter-reimport-'));
+  mkdirSync(join(root, '.paper'));
+  writeFileSync(join(root, 'refs.bib'), PDP_CHAPTER);
+  const first = cli(root, ['add', join(root, 'refs.bib')]);
+  assert.equal(first.status, 0, first.out);
+  assert.match(first.out, /added rumelhart1986learning\./);
+  const again = cli(root, ['add', join(root, 'refs.bib')]);
+  assert.equal(again.status, 0, again.out);
+  assert.match(again.out, /already in the library as rumelhart1986learning; nothing added/, again.out);
+  assert.doesNotMatch(again.out, /added rumelhart1986learning/);
+  const bib = readFileSync(join(root, '.paper', 'CITATIONS.bib'), 'utf8');
+  assert.equal([...bib.matchAll(/^@/gm)].length, 1, bib);
+  assert.ok(bib.includes(PDP_CHAPTER.trim()), 'the entry is written back as it was imported');
+});
+
+test('an entry with no identifier is found again under the key an earlier import gave it, and a different work under its key is still added', async () => {
+  const lib = emptyLibrary();
+  // Another work already holds the chapter's key, so the first import files it under the next free one.
+  const other = '@misc{rumelhart1986learning,\n  title = {Lecture notes on learning},\n  author = {Rumelhart, David E.},\n  year = {1986}\n}\n';
+  await importBibliography(lib, other, AT, 'notes.bib');
+  const first = await importBibliography(lib, PDP_CHAPTER, AT, 'refs.bib');
+  assert.deepEqual(first.works.map((w) => [w.citekey, w.status]), [['rumelhart1986learninga', 'added']]);
+  const again = await importBibliography(lib, PDP_CHAPTER, AT, 'refs.bib');
+  assert.deepEqual(again.works.map((w) => [w.citekey, w.status]), [['rumelhart1986learninga', 'existing']]);
+  assert.deepEqual(lib.entries.map((e) => e.id), ['rumelhart1986learning', 'rumelhart1986learninga']);
+  // A third file with a different work under the same key: nothing but the key says it is the same, so it is added.
+  const third = '@misc{rumelhart1986learning,\n  title = {Seminar notes on learning},\n  author = {Rumelhart, David E.},\n  year = {1986}\n}\n';
+  const r = await importBibliography(lib, third, AT, 'seminar.bib');
+  assert.deepEqual(r.works.map((w) => [w.citekey, w.status]), [['rumelhart1986learningb', 'added']]);
+});
+
 test('pensmith add warns that a chapter with only its book\'s ISBN cannot be confirmed', () => {
   const root = mkdtempSync(join(tmpdir(), 'pensmith-chapter-bib-'));
   mkdirSync(join(root, '.paper'));

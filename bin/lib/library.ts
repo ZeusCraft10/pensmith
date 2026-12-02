@@ -34,6 +34,7 @@ import { libraryRis } from './ris-write.js';
 import { candidateIdentities, identityKeys, itemFromBibEntry, itemFromCandidate, itemIdentities } from './library-item.js';
 import { arxivFromLink, bareArxivId } from './doi.js';
 import { parseBibForPass1 } from './verify/pass1.js';
+import { canonicalJson } from './verify/verification-record.js';
 import {
   CURRENT_LIBRARY_VERSION,
   LibraryItemSchema,
@@ -435,15 +436,43 @@ function identityIndex(lib: Library): IdentityIndex {
   return { find, note };
 }
 
+// The citekey in a BibTeX entry's header, after `@type{`.
+const ENTRY_KEY = /^(@\s*\w+\s*[{(]\s*)[^,\s]+/;
+
+/** What an imported entry says, whatever key it is filed under: its CSL variables and its BibTeX text. */
+function importedContent(item: LibraryItem): string {
+  const csl = Object.fromEntries(Object.entries(item).filter(([k]) => k !== 'id' && k !== 'custom'));
+  return canonicalJson({ csl, bibtex: item.custom.bibtex?.replace(ENTRY_KEY, '$1') });
+}
+
+/**
+ * The entry an earlier import made of `item`, which has no identifier: one
+ * under its key, or under the key an import gave it when its own was taken,
+ * that says exactly what it says. Without an identifier only the entry itself
+ * shows that a file added again holds the same work; a different work that
+ * shares the key is still a new one.
+ */
+function sameImportedEntry(lib: Library, item: LibraryItem): number | undefined {
+  const own = item.id.toLowerCase();
+  const content = importedContent(item);
+  const at = lib.entries.findIndex((e) => {
+    const key = e.id.toLowerCase();
+    const keyed = key === own || (key.startsWith(own) && /^[a-z]+$/.test(key.slice(own.length)));
+    return keyed && importedContent(e) === content;
+  });
+  return at < 0 ? undefined : at;
+}
+
 /**
  * Put an imported `item` into `lib`: a work the library already holds (by
- * identifier) keeps its key and is not added again; a new one keeps its own
- * key when no work has it, and otherwise gets the next free one. Returns the
- * work and the key it is filed under.
+ * identifier, or for an entry with none, the same entry imported before)
+ * keeps its key and is not added again; a new one keeps its own key when no
+ * work has it, and otherwise gets the next free one. Returns the work and the
+ * key it is filed under.
  */
 function placeImported(lib: Library, item: LibraryItem, taken: Set<string>, index: IdentityIndex): Omit<MergedWork, 'candidates'> {
   const ids = itemIdentities(item);
-  const at = index.find(ids);
+  const at = ids.length > 0 ? index.find(ids) : sameImportedEntry(lib, item);
   if (at !== undefined) {
     const known = lib.entries[at]!;
     known.custom.identities = [...new Set([...known.custom.identities, ...ids])];
@@ -454,7 +483,7 @@ function placeImported(lib: Library, item: LibraryItem, taken: Set<string>, inde
   const key = freeCitekey(item.id, taken);
   if (key !== item.id) {
     // The entry is written as it was imported, under its new key.
-    if (item.custom.bibtex) item.custom.bibtex = item.custom.bibtex.replace(/^(@\s*\w+\s*[{(]\s*)[^,\s]+/, `$1${key}`);
+    if (item.custom.bibtex) item.custom.bibtex = item.custom.bibtex.replace(ENTRY_KEY, `$1${key}`);
     item.id = key;
   }
   lib.entries.push(item);
