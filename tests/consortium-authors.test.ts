@@ -174,3 +174,22 @@ test('a name the title prints inside a longer one is not the author, however man
   assert.match(c?.reason ?? '', /does not print them as a name/);
   assert.equal(v.status, 2, v.out);
 });
+
+// One more live record (2026-12-02): Shanahan's "Talking about Large Language
+// Models" in Communications of the ACM, which Crossref lists by its one
+// author (cut to the name fields, the reference list dropped, as above). Its
+// title is in Title Case, which leaves a preposition such as "about" in lower
+// case, so its capitals name no group.
+const talking = (author: string, key: string): string =>
+  `@article{${key},\n  title = {Talking about Large Language Models},\n  author = {${author}},\n` +
+  `  journal = {Communications of the ACM},\n  year = {2024},\n  doi = {10.1145/3624724}\n}\n`;
+
+test('a Title Case title that keeps its prepositions in lower case names no group by its capitals', () => {
+  const v = verifySection(citingDraft(['llmgroup', 'shanahan']),
+    talking('{Large Language Models Consortium}', 'llmgroup') + talking('Shanahan, Murray', 'shanahan'));
+  assert.deepEqual(citationVerdicts(v.record), { llmgroup: 'MIS-CITED', shanahan: 'OK' }, JSON.stringify(v.record.citations, null, 1));
+  assert.equal(v.status, 2, v.out);
+  const reason = v.record.citations.find((c) => c.citekey === 'llmgroup')?.reason ?? '';
+  assert.match(reason, /lists 1 person \(first Shanahan\) and no group/);
+  assert.match(reason, /the entry can cite the people Crossref lists instead/);
+});

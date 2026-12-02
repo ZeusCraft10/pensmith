@@ -348,6 +348,21 @@ test('authors: capitals alone do not make a title\'s words the name of a people-
     ['Observation of Electron-Antineutrino Disappearance at Daya Bay', 'Daya Bay Collaboration', two, /capitalises too many of its words/],
     // The tail of a longer name, "the Global Burden of Disease Study".
     ['A systematic analysis for the Global Burden of Disease Study 2013', 'Disease Study Collaborators', crowd(300), /does not print them as a name/],
+    // Title Case leaves prepositions and conjunctions in lower case, and some
+    // styles every preposition, whatever its length: "about", "over",
+    // "through", "without" and "under" do not make a title sentence case.
+    ['Talking about Large Language Models', 'Large Language Models Consortium', names({ family: 'Shanahan', given: 'Murray' }),
+      /capitalises too many of its words.*1 person is too few/],
+    ['Attention over Image Recognition', 'Image Recognition Consortium', two, /capitalises too many of its words/],
+    ['Learning through Image Recognition', 'Image Recognition Consortium', two, /capitalises too many of its words/],
+    ['Reasoning about Knowledge Graphs', 'Knowledge Graphs Consortium', two, /capitalises too many of its words/],
+    ['Learning without Forgetting under Domain Shift', 'Domain Shift Collaboration', two, /capitalises too many of its words/],
+    ['Humans versus Speech Recognition', 'Speech Recognition Consortium', two, /capitalises too many of its words/],
+    ['Humans vs Speech Recognition', 'Speech Recognition Consortium', two, /capitalises too many of its words/],
+    // "Group" says a body is a collective only after "Study" or
+    // "Collaborative": a research group is a group.
+    ['Reduction in the incidence of type 2 diabetes in the Diabetes Prevention Program', 'Diabetes Prevention Program Research Group', crowd(300),
+      /Diabetes Prevention Program Research Group does not call itself a collaboration, consortium or study group/],
   ];
   for (const [title, org, by, why] of refused) {
     const m = work(title, org, by);
@@ -359,6 +374,8 @@ test('authors: capitals alone do not make a title\'s words the name of a people-
   const accepted: Array<[string, string, WorkName[]]> = [
     ['Observation of Electron-Antineutrino Disappearance at Daya Bay', 'Daya Bay Collaboration', crowd(50)],
     ['Neutrino oscillations at Daya Bay', 'Daya Bay Collaboration', two],
+    // A sentence-case title is read as one by its other words, whatever its prepositions.
+    ['Reactor antineutrino oscillations measured over three years at Daya Bay', 'Daya Bay Collaboration', two],
     ['MRC/BHF Heart Protection Study of cholesterol lowering with simvastatin in 20 536 high-risk individuals: a randomised placebocontrolled trial',
       'Heart Protection Study Collaborative Group', two],
   ];
@@ -373,6 +390,21 @@ test('authors: capitals alone do not make a title\'s words the name of a people-
   for (const made of ['Higgs Boson Search Group', 'Standard Model Consortium', 'Higgs Collaboration', 'Particle Search Collaboration']) {
     assert.ok(!work(atlas, made, crowd(2932)).ok, made);
   }
+});
+
+test('authors: a made-up group among the co-authors of a people-only record is told to cite the people, a made-up person is not', () => {
+  // The group's reason says what the record lists instead; a person who is not
+  // an author keeps the plain one.
+  const title = 'Deep Residual Learning for Image Recognition';
+  const m = matchWork(
+    { title, authors: names({ family: 'He', given: 'K.' }, { literal: 'Image Recognition Consortium' }, { family: 'Hinton', given: 'G.' }) },
+    record({ title, authors: names({ family: 'He', given: 'Kaiming' }, { family: 'Zhang', given: 'Xiangyu' }) }));
+  assert.ok(!m.ok);
+  assert.equal(m.problems.length, 2, m.problems.join('; '));
+  const group = m.problems.find((p) => p.startsWith('Image Recognition Consortium')) ?? '';
+  assert.match(group, /^Image Recognition Consortium is not an author Crossref lists: it lists 2 people \(first He\) and no group, and /);
+  assert.match(group, /the entry can cite the people Crossref lists instead$/);
+  assert.equal(m.problems.find((p) => p.startsWith('Hinton')), 'Hinton is not an author of this work in Crossref');
 });
 
 test('authors: a collaborative group the title names is the author of a record that lists its writing committee', () => {

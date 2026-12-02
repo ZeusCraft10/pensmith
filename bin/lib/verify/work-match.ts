@@ -543,6 +543,22 @@ function isCollective(name: string): boolean {
   return words.some((w, i) => COLLECTIVE_WORDS.has(w) || (w === 'study' && words[i + 1] === 'group'));
 }
 
+// Words a Title Case title may print in lower case besides the stopwords:
+// conjunctions and prepositions, which some styles leave in lower case
+// whatever their length ("Talking about Large Language Models", "Learning
+// without Forgetting under Domain Shift"). In lower case they are printed
+// alike in Title Case and sentence case, so they say nothing about which the
+// title is in. They are not TITLE_STOPWORDS, which a title may gain or lose
+// and stay the same title.
+const TITLE_CASE_SMALL: ReadonlySet<string> = new Set([
+  'but', 'nor', 'so', 'yet', 'if', 'than', 'vs', 'versus', 'per', 'like', 'plus', 'minus', 'circa',
+  'aboard', 'about', 'above', 'across', 'after', 'against', 'along', 'alongside', 'amid', 'amidst', 'among',
+  'amongst', 'around', 'atop', 'before', 'behind', 'below', 'beneath', 'beside', 'besides', 'between',
+  'beyond', 'despite', 'down', 'during', 'except', 'inside', 'near', 'off', 'onto', 'opposite', 'out',
+  'outside', 'over', 'past', 'since', 'through', 'throughout', 'till', 'toward', 'towards', 'under',
+  'underneath', 'unlike', 'until', 'unto', 'up', 'upon', 'within', 'without',
+]);
+
 /** A word of a title as printed, with what its place and capitals say about it. */
 interface PrintedWord {
   key: string;
@@ -559,9 +575,10 @@ interface PrintedWord {
   /**
    * The case it shows the title is set in, or null for a word that is
    * capitalised alike in Title Case and sentence case or may be lower case in
-   * either: a stopword, a number, an acronym, a single letter, a word that
-   * opens the title or a sentence, and the part of a hyphenated word after
-   * the hyphen ("Back-propagating").
+   * either: a stopword, a conjunction or preposition (TITLE_CASE_SMALL), a
+   * number, an acronym, a single letter, a word that opens the title or a
+   * sentence, and the part of a hyphenated word after the hyphen
+   * ("Back-propagating").
    */
   style: 'upper' | 'lower' | null;
 }
@@ -580,7 +597,7 @@ function printedWords(title: string): PrintedWord[] {
     const capital = /^\p{Lu}/u.test(w) || (/^\p{N}/u.test(w) && capitals > 0);
     const stop = TITLE_STOPWORDS.has(lower);
     const opens = out.length === 0 || /[:.?!]/.test(gap);
-    const plainWord = !number && !stop && !opens && capitals < 2 && /^\p{L}{2,}$/u.test(w) && !/[-‐‑]$/.test(gap);
+    const plainWord = !number && !stop && !TITLE_CASE_SMALL.has(lower) && !opens && capitals < 2 && /^\p{L}{2,}$/u.test(w) && !/[-‐‑]$/.test(gap);
     out.push({
       key: wordKey(foldName(lower)),
       capital,
@@ -604,10 +621,11 @@ const NAME_ENDS: ReadonlySet<string> = new Set([
   'initiative', 'network',
 ].map(wordKey));
 
-// "Group" says what kind of body a name is only after these words: the
-// Scandinavian Simvastatin Survival Study Group is the "Scandinavian
-// Simvastatin Survival Study" in a title, while a "Learning Group" is a group.
-const GROUP_KINDS: ReadonlySet<string> = new Set(['study', 'research', 'collaborative']);
+// "Group" says what kind of body a name is only after these words, as
+// isCollective reads it: the Scandinavian Simvastatin Survival Study Group is
+// the "Scandinavian Simvastatin Survival Study" in a title, while a "Learning
+// Group" or a "Research Group" is a group.
+const GROUP_KINDS: ReadonlySet<string> = new Set(['study', 'collaborative']);
 
 /**
  * The words a title must print for a collective's name: all of it but the

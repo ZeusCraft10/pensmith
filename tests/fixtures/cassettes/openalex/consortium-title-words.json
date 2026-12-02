@@ -28,5 +28,20 @@
     "responseHeaders": {
       "content-type": "application/json"
     }
+  },
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works/doi:10.1145/3624724?select=id,doi,title,is_retracted",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W4391215636",
+      "doi": "https://doi.org/10.1145/3624724",
+      "title": "Talking about Large Language Models",
+      "is_retracted": false
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
   }
 ]

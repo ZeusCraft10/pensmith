@@ -422,5 +422,207 @@
     "responseHeaders": {
       "content-type": "application/json"
     }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.1145/3624724",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "indexed": {
+          "date-parts": [
+            [
+              2026,
+              11,
+              29
+            ]
+          ],
+          "date-time": "2026-11-29T04:20:18Z",
+          "timestamp": 1795926018267,
+          "version": "4.11.3"
+        },
+        "reference-count": 41,
+        "publisher": "Association for Computing Machinery (ACM)",
+        "issue": "2",
+        "license": [
+          {
+            "start": {
+              "date-parts": [
+                [
+                  2024,
+                  1,
+                  25
+                ]
+              ],
+              "date-time": "2024-01-25T00:00:00Z",
+              "timestamp": 1706140800000
+            },
+            "content-version": "vor",
+            "delay-in-days": 0,
+            "URL": "https://www.acm.org/publications/policies/copyright_policy#Background"
+          }
+        ],
+        "content-domain": {
+          "domain": [
+            "dl.acm.org"
+          ],
+          "crossmark-restriction": true
+        },
+        "short-container-title": [
+          "Commun. ACM"
+        ],
+        "published-print": {
+          "date-parts": [
+            [
+              2024,
+              2
+            ]
+          ]
+        },
+        "abstract": "<jats:p>Interacting with a contemporary LLM-based conversational agent can create an illusion of being in the presence of a thinking creature. Yet, in their very nature, such systems are fundamentally not like us.</jats:p>",
+        "DOI": "10.1145/3624724",
+        "type": "journal-article",
+        "created": {
+          "date-parts": [
+            [
+              2024,
+              1,
+              25
+            ]
+          ],
+          "date-time": "2024-01-25T11:39:18Z",
+          "timestamp": 1706182758000
+        },
+        "page": "68-79",
+        "update-policy": "https://doi.org/10.1145/crossmark-policy",
+        "source": "Crossref",
+        "is-referenced-by-count": 393,
+        "title": [
+          "Talking about Large Language Models"
+        ],
+        "prefix": "10.1145",
+        "volume": "67",
+        "author": [
+          {"given": "Murray", "family": "Shanahan"}
+        ],
+        "member": "320",
+        "published-online": {
+          "date-parts": [
+            [
+              2024,
+              1,
+              25
+            ]
+          ]
+        },
+        "container-title": [
+          "Communications of the ACM"
+        ],
+        "original-title": [],
+        "language": "en",
+        "link": [
+          {
+            "URL": "https://dl.acm.org/doi/10.1145/3624724",
+            "content-type": "unspecified",
+            "content-version": "vor",
+            "intended-application": "text-mining"
+          },
+          {
+            "URL": "https://dl.acm.org/doi/pdf/10.1145/3624724",
+            "content-type": "unspecified",
+            "content-version": "vor",
+            "intended-application": "similarity-checking"
+          }
+        ],
+        "deposited": {
+          "date-parts": [
+            [
+              2025,
+              6,
+              17
+            ]
+          ],
+          "date-time": "2025-06-17T12:35:44Z",
+          "timestamp": 1750163744000
+        },
+        "score": 1,
+        "resource": {
+          "primary": {
+            "URL": "https://dl.acm.org/doi/10.1145/3624724"
+          }
+        },
+        "subtitle": [],
+        "short-title": [],
+        "issued": {
+          "date-parts": [
+            [
+              2024,
+              1,
+              25
+            ]
+          ]
+        },
+        "references-count": 41,
+        "journal-issue": {
+          "issue": "2",
+          "published-print": {
+            "date-parts": [
+              [
+                2024,
+                2
+              ]
+            ]
+          }
+        },
+        "alternative-id": [
+          "10.1145/3624724"
+        ],
+        "URL": "https://doi.org/10.1145/3624724",
+        "relation": {},
+        "ISSN": [
+          "0001-0782",
+          "1557-7317"
+        ],
+        "issn-type": [
+          {
+            "value": "0001-0782",
+            "type": "print"
+          },
+          {
+            "value": "1557-7317",
+            "type": "electronic"
+          }
+        ],
+        "subject": [],
+        "published": {
+          "date-parts": [
+            [
+              2024,
+              1,
+              25
+            ]
+          ]
+        },
+        "assertion": [
+          {
+            "value": "2024-01-25",
+            "order": 2,
+            "name": "published",
+            "label": "Published",
+            "group": {
+              "name": "publication_history",
+              "label": "Publication History"
+            }
+          }
+        ]
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
   }
 ]
