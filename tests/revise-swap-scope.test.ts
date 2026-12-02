@@ -90,6 +90,34 @@ test('under --yolo a misquotation swap is never applied either', async () => {
   assert.doesNotMatch(draftOf(root), /higgs-mass/);
 });
 
+// Pass 3 checks every quotation whatever Pass 1 said, and VERIFICATION.md lists
+// the Pass-1 rows first: a quoted work that is also RETRACTED or MIS-CITED has
+// its Pass-1 row first, and the misquotation must still never be swapped.
+for (const pass1 of ['RETRACTED', 'MIS-CITED'] as const) {
+  const rows = [
+    renderPass1VerdictRow('numpy-braced', pass1, 1, 1, 'the work failed Pass 1'),
+    renderPass3VerdictRow('numpy-braced', QUOTE, 'NOT_FOUND', 0.4, 'not in the source text'),
+  ];
+  for (const yolo of [false, true]) {
+    test(`a misquoted work that is also ${pass1} is never swapped${yolo ? ' under --yolo' : ''}: DRAFT.md is unchanged`, async () => {
+      const root = seed(DRAFT, rows);
+      const { res, shown } = await revise(root, proposal('swap', 'numpy-braced', 'higgs-mass'), { yolo });
+      assert.equal(res.accepted, false, res.message);
+      assert.equal(shown.length, 0, 'nothing is put to the person');
+      assert.equal(draftOf(root), DRAFT);
+      assert.doesNotMatch(draftOf(root), /higgs-mass/);
+    });
+  }
+  test(`a remove for a misquoted work that is also ${pass1} takes the misquotation out first`, async () => {
+    const root = seed(DRAFT, rows);
+    const { res } = await revise(root, proposal('remove', 'numpy-braced', null));
+    assert.equal(res.accepted, true, res.message);
+    const after = draftOf(root);
+    assert.ok(!after.includes(QUOTE), after);
+    assert.match(after, /explicit loops \[@numpy-braced, p\. 9\]/, `the work's other claims are left for the ${pass1} repair`);
+  });
+}
+
 test('a swap of a failed key renames only the citations in the sentence the model was shown', async () => {
   const draft = DRAFT.replaceAll('numpy-braced', 'ghost2099');
   const root = seed(draft, [renderPass1VerdictRow('ghost2099', 'FABRICATED', 0, 0, 'DOI did not resolve')]);
@@ -106,6 +134,28 @@ test('a swap of a failed key renames only the citations in the sentence the mode
   assert.ok(note.includes(`- NumPy offers what its authors call "${QUOTE}" [@ghost2099, p. 4].`), note);
   assert.ok(note.includes(`+ NumPy offers what its authors call "${QUOTE}" [@higgs-mass, p. 4].`), note);
   assert.doesNotMatch(note, /\[@x\]|\[@y\]/, 'the model\'s own excerpt is not what the gate shows');
+});
+
+test('a swap to an assigned work this record itself fails is refused, so revise never swaps back and forth', async () => {
+  const draft = DRAFT.replaceAll('numpy-braced', 'ghost2099');
+  const root = seed(draft, [
+    renderPass1VerdictRow('ghost2099', 'FABRICATED', 0, 0, 'DOI did not resolve'),
+    renderPass1VerdictRow('higgs-mass', 'RETRACTED', 1, 1, 'the work was retracted'),
+  ]);
+  const sourcesSeen: string[] = [];
+  for (const yolo of [false, true]) {
+    const res = await runRevise({
+      paperRoot: root, n: 1, slug: 'arrays', yolo,
+      proposeSwap: (v) => { sourcesSeen.push(v.available_sources); return Promise.resolve(proposal('swap', 'ghost2099', 'higgs-mass')); },
+      approve: () => Promise.resolve(true),
+    });
+    assert.equal(res.accepted, false, res.message);
+    assert.match(res.rejectedReason ?? '', /higgs-mass/);
+    assert.match(res.rejectedReason ?? '', /RETRACTED/);
+    assert.equal(draftOf(root), draft);
+  }
+  // The model is told which assigned works failed here, so it does not propose them.
+  assert.match(sourcesSeen[0]!, /higgs-mass \(RETRACTED\)/, sourcesSeen[0]);
 });
 
 test('a remove of a failed key shows every citation it takes out', async () => {

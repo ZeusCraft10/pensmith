@@ -203,17 +203,37 @@ interface FailingCitation {
  * of appearance), read with the parser compile and done use, so every key
  * compile blocks on is found here too. Returns null when the
  * section has no FABRICATED / MIS-CITED / NOT_FOUND / RETRACTED citation.
+ *
+ * A key that holds a misquotation is repaired for the misquotation first.
+ * Pass 3 checks every quotation whatever Pass 1 said, and the Pass-1 rows come
+ * first, so a quoted work that is also RETRACTED or MIS-CITED would otherwise
+ * be handled as a plain failed citation, and its misquotation swapped to
+ * another work.
  */
 export function firstFailingCitation(verificationMd: string): FailingCitation | null {
   const rows = parseVerdictRowDetails(verificationMd);
-  const row = rows.find((r) => FAILING_VERDICTS.has(r.verdict));
-  if (!row) return null;
+  const first = rows.find((r) => FAILING_VERDICTS.has(r.verdict));
+  if (!first) return null;
+  const row = rows.find((r) => r.citekey === first.citekey && r.quote !== undefined && FAILING_VERDICTS.has(r.verdict)) ?? first;
   const failing: FailingCitation = { citekey: row.citekey, reason: `${row.verdict}: ${row.detail}` };
   if (row.quote !== undefined) {
     const foundIn = rows.filter((r) => r.verdict === 'OK' && r.quote === row.quote && r.citekey !== row.citekey).map((r) => r.citekey);
     failing.misquoted = { start: row.quote, foundIn };
   }
   return failing;
+}
+
+/**
+ * The works this record itself fails (FABRICATED, MIS-CITED, RETRACTED), each
+ * with its verdict. None is ever a replacement: a swap to one would be flagged
+ * at the next verify and could be swapped straight back.
+ */
+function failedWorks(verificationMd: string): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const r of parseVerdictRowDetails(verificationMd)) {
+    if (r.quote === undefined && FAILING_VERDICTS.has(r.verdict) && !out.has(r.citekey)) out.set(r.citekey, r.verdict);
+  }
+  return out;
 }
 
 /** Blocking rows revise cannot repair with a swap or a remove (raw citations, broken keys, offline). */
@@ -400,7 +420,6 @@ function withoutQuotations(
   return { text, removed: deletions.map(([s, e]) => md.slice(s, e).trim()), changes: plainChanges(changes) };
 }
 
-
 // ---------------------------------------------------------------------------
 // The assigned works the swap is proposed from.
 // ---------------------------------------------------------------------------
@@ -497,21 +516,22 @@ async function defaultApprove(proposal: ReviseSwapProposal, context: ReviseGateC
 type CheckedProposal = { ok: true; proposal: ReviseSwapProposal } | { ok: false; reason: string };
 
 /** The model's answer `raw` (JSON text), checked as checkProposal checks it. */
-function validateProposal(raw: string, failing: FailingCitation, assignedSources: readonly string[]): CheckedProposal {
+function validateProposal(raw: string, failing: FailingCitation, assignedSources: readonly string[], failed: ReadonlyMap<string, string>): CheckedProposal {
   let json: unknown;
   try {
     json = JSON.parse(raw);
   } catch {
     return { ok: false, reason: 'LLM response was not valid JSON' };
   }
-  return checkProposal(json, failing, assignedSources);
+  return checkProposal(json, failing, assignedSources, failed);
 }
 
 /**
  * `json` as a proposal for `failing`: the strict schema, the membership guard
- * (no new citekey), and no swap for a misquotation.
+ * (no new citekey), no swap for a misquotation, and no swap to a work the
+ * record fails (`failed`).
  */
-function checkProposal(json: unknown, failing: FailingCitation, assignedSources: readonly string[]): CheckedProposal {
+function checkProposal(json: unknown, failing: FailingCitation, assignedSources: readonly string[], failed: ReadonlyMap<string, string>): CheckedProposal {
   const flagged = failing.citekey;
   const parsed = ReviseSwapSchema.safeParse(json);
   if (!parsed.success) {
@@ -538,6 +558,10 @@ function checkProposal(json: unknown, failing: FailingCitation, assignedSources:
     if (!assignedSources.includes(p.replacement_citekey)) {
       return { ok: false, reason: `replacement_citekey "${p.replacement_citekey}" is not in assigned_sources (no new citekeys allowed)` };
     }
+    const verdict = failed.get(p.replacement_citekey);
+    if (verdict !== undefined) {
+      return { ok: false, reason: `replacement_citekey "${p.replacement_citekey}" is ${verdict} in this section's verification, so it cannot replace "${flagged}"` };
+    }
   } else {
     // remove
     if (p.replacement_citekey !== null) {
@@ -551,11 +575,6 @@ function checkProposal(json: unknown, failing: FailingCitation, assignedSources:
 // Apply an accepted proposal: patch DRAFT.md + reset the hash under withLock.
 // ---------------------------------------------------------------------------
 
-/**
- * The patched draft for an accepted proposal and the text it deletes, or why
- * it cannot be applied: the citation or quotation is no longer in the draft,
- * or removing a narrative citation would leave a sentence without its subject.
- */
 /** An accepted proposal's patched draft, the text it deletes, every passage it changes, and the flagged citations it leaves. */
 interface Patch {
   patched: string;
@@ -564,6 +583,11 @@ interface Patch {
   unchanged: number;
 }
 
+/**
+ * The patch for an accepted proposal, or why it cannot be applied: the
+ * citation or quotation is no longer in the draft, or removing a narrative
+ * citation would leave a sentence without its subject.
+ */
 function patchFor(
   proposal: ReviseSwapProposal,
   draftMd: string,
@@ -804,6 +828,8 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
   const approve = opts.approve ?? defaultApprove;
   const draftMd = readFileSync(draftPath, 'utf8');
 
+  const failed = failedWorks(verificationMd);
+  const failedOthers = [...failed].filter(([key]) => key !== failing.citekey && assignedSources.includes(key));
   const { sources, missing } = sourceContext(await libraryOrNull(opts.paperRoot), assignedSources);
   const vars: ReviseSwapVars = {
     flagged_citekey: failing.citekey,
@@ -811,6 +837,8 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
     claim_context: claimContext(draftMd, failing),
     available_sources: renderSourceContext(sources) + (missing.length > 0
       ? `\n\nAssigned, but with no record in the library to judge them by: ${stripFenceMarkers(missing.join(', '))}.`
+      : '') + (failedOthers.length > 0
+      ? `\n\nAssigned, but failed verification in this section, so never a replacement: ${stripFenceMarkers(failedOthers.map(([key, verdict]) => `${key} (${verdict})`).join(', '))}.`
       : ''),
     voice_hint: voiceHint(planMd),
   };
@@ -864,7 +892,7 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
   if (kept && (!opts.yolo || kept.answer)) {
     // The binding first: a change proposed for another draft is not prepared at all.
     const checked = gateStillApplies(kept, binding)
-      ? checkProposal((kept.payload as { proposal?: unknown } | null)?.proposal, failing, assignedSources)
+      ? checkProposal((kept.payload as { proposal?: unknown } | null)?.proposal, failing, assignedSources, failed)
       : null;
     const prepared = checked?.ok ? prepare(checked.proposal) : null;
     if (checked?.ok && prepared && !('refused' in prepared)) {
@@ -890,7 +918,7 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
   let lastRejection = '';
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     const raw = await proposeSwap(vars, opts.paperRoot);
-    const validated = validateProposal(raw, failing, assignedSources);
+    const validated = validateProposal(raw, failing, assignedSources, failed);
     if (!validated.ok) {
       lastRejection = validated.reason;
       continue; // --yolo retries; single-attempt mode falls through to reject

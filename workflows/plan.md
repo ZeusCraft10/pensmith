@@ -59,8 +59,10 @@ When invoked with `--revise`, `pensmith plan <N>`
 repairs ONE verifier-flagged citation rather than authoring a fresh PLAN.md:
 
 1. **Parse the verdict** — read `<sectionVerification(n, slug)>` and take the
-   FIRST `FABRICATED` / `MIS-CITED` / `NOT_FOUND` citation in order of
-   appearance (one-at-a-time; re-run until clean).
+   FIRST `FABRICATED` / `MIS-CITED` / `NOT_FOUND` / `RETRACTED` citation in
+   order of appearance (one-at-a-time; re-run until clean). A work that also
+   holds a misquotation (quote `NOT_FOUND`) is repaired for the misquotation
+   first.
 2. **Load `assigned_sources` + voice hint** from `<sectionPlan(n, slug)>`
    frontmatter and `## Brief` (WRTE-02 per-section voice consume point — the
    voice line is threaded into the swap prompt vars).
@@ -68,9 +70,11 @@ repairs ONE verifier-flagged citation rather than authoring a fresh PLAN.md:
    with the works LIBRARY.json holds for `assigned_sources` (title, authors,
    year, venue, abstract; `bin/lib/source-context.ts`) and the citing
    sentence, both inside the untrusted-data fence, and `ReviseSwapSchema` as
-   the answer's JSON Schema. REJECT the answer if `action ∉ {swap, remove}` or
-   `replacement_citekey ∉ assigned_sources` (T-04-14 — no new citekeys ever
-   reach DRAFT.md).
+   the answer's JSON Schema. REJECT the answer if `action ∉ {swap, remove}`,
+   if `replacement_citekey ∉ assigned_sources` (no new citekeys ever reach
+   DRAFT.md), or if the replacement is a work this VERIFICATION.md itself
+   fails (FABRICATED, MIS-CITED or RETRACTED), so revise never swaps back and
+   forth; the model is told which assigned works failed.
 4. **Approval gate (default-on, PRD §19)** — render the real before and after
    of every passage the change touches (taken from DRAFT.md, never the
    model's own excerpt), with the replacement's title and abstract so the
