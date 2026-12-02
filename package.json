@@ -36,8 +36,11 @@
   ],
   "dependencies": {
     "@anthropic-ai/sdk": "^0.93.0",
+    "@citation-js/core": "0.7.21",
+    "@citation-js/plugin-bibtex": "0.7.21",
+    "@citation-js/plugin-csl": "0.7.22",
+    "@citation-js/plugin-ris": "0.7.21",
     "@clack/prompts": "^0.7",
-    "citation-js": "0.7.22",
     "citty": "^0.2.2",
     "jszip": "^3.10.1",
     "pdf-lib": "^1.17.1",

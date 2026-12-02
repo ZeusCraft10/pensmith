@@ -245,6 +245,18 @@ test('the bundles are minified, keep their names and carry the bundled licence n
   assert.match(readFileSync(built('dist/pensmith.mjs'), 'utf8'), /Bundled license information:[\s\S]*Copyright/);
 });
 
+test("the bundle carries none of citation-js's network inputs: no Wikidata or DOI plugin, no fetch", () => {
+  // pensmith's requests all go through bin/lib/http.ts; citation-js's own
+  // fetching (its Wikidata and DOI inputs, and the fetch behind a URL input)
+  // would bypass it.
+  const cli = readFileSync(built('dist/pensmith.mjs'), 'utf8');
+  for (const s of ['@wikidata/', 'wikidata.org', '@doi/', 'node-fetch']) {
+    assert.ok(!cli.includes(s), `the bundle contains ${s}`);
+  }
+  // The core's fetch packages are replaced by a stub that refuses.
+  assert.ok(cli.includes('pensmith does not fetch through citation-js'), 'the fetch stub is in the bundle');
+});
+
 test('every package-root lookup in shipped source recognises the installed plugin root', () => {
   // The bundle runs from plugin/dist with no package.json above it, so each
   // module that locates templates/ or references/ must also stop at the

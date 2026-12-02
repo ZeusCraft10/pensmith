@@ -92,6 +92,26 @@ const BUFFER_PATCHES = [
     ],
   },
 ];
+// citation-js's core fetches a URL input itself, through these two packages:
+// outside bin/lib/http.ts, so with no SSRF check, offline mode or cassettes.
+// bin/lib/citations.ts drops that input and names every input's type; the
+// bundle carries a stub in their place that refuses, so no fetch code from
+// citation-js ships at all.
+const NO_CITATION_FETCH = /^(?:sync-fetch|fetch-ponyfill)$/;
+const REFUSE = "'pensmith does not fetch through citation-js: every request goes through its own HTTP module'";
+const CITATION_FETCH_STUBS = {
+  // A function that fetches when called, with a Headers class on it.
+  'sync-fetch': `function syncFetch() { throw new Error(${REFUSE}); }\nsyncFetch.Headers = class Headers {};\nmodule.exports = syncFetch;\n`,
+  // A factory, called when the core loads, that returns { fetch, Headers }.
+  'fetch-ponyfill': `module.exports = function () { return { fetch() { return Promise.reject(new Error(${REFUSE})); }, Headers: class Headers {} }; };\n`,
+};
+const noCitationFetch = {
+  name: 'no-citation-fetch',
+  setup(b) {
+    b.onResolve({ filter: NO_CITATION_FETCH }, (args) => ({ path: args.path, namespace: 'no-citation-fetch' }));
+    b.onLoad({ filter: /.*/, namespace: 'no-citation-fetch' }, (args) => ({ contents: CITATION_FETCH_STUBS[args.path], loader: 'js' }));
+  },
+};
 const noBufferConstructor = {
   name: 'no-buffer-constructor',
   setup(b) {
@@ -133,13 +153,13 @@ const common = {
   logLevel: 'warning',
   // Cassette recording loads nock lazily and only under the test runner.
   external: ['nock'],
-  // Old whatwg-url/tr46 (under citation-js's fetch) require Node's deprecated
-  // punycode core module, which prints DEP0040 on every run; bundle the
-  // userland package of the same API instead.
+  // Should a dependency require Node's deprecated punycode core module (old
+  // whatwg-url/tr46 did, under citation-js's fetch, now stubbed out), bundle
+  // the userland package of the same API instead: no DEP0040 on every run.
   alias: { punycode: 'punycode/' },
   define: { __dirname: '__pensmithDirnameValue', __filename: '__pensmithFilename' },
   banner: { js: ESM_SHIMS },
-  plugins: [pdfParsePin, noBufferConstructor],
+  plugins: [pdfParsePin, noBufferConstructor, noCitationFetch],
 };
 
 /** Every generated file: payload-relative path → contents. */

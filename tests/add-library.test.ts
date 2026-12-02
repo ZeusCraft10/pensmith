@@ -480,3 +480,22 @@ test('add <file.json> reads number variables given as numbers and names with an 
   assert.match(bib, /number = \{1\}/, bib);
   assert.match(bib, /author = \{\{Aspelmeyer\}\},/, 'the empty given name is dropped, the second, empty name too');
 });
+
+// citation-js guessed an item's type from its keys when none was forced, and
+// an item with `entities` read as a Wikidata entity: writing CITATIONS.ris
+// then fetched Wikidata outside bin/lib/http.ts (offline too) and wrote its
+// record instead of the user's; in the bundle it crashed, and every later add
+// failed the same way.
+test('add <file.json>: an item that looks like a Wikidata entity is filed and written as the CSL item it is, with nothing fetched', () => {
+  const root = project();
+  const file = join(root, 'evil.json');
+  writeFileSync(file, JSON.stringify([{ ...ZOTERO_ITEM, id: 'adams2009', entities: { Q42: { id: 'Q42' } } }]));
+  const r = cli(root, ['add', file, '--yolo', '--offline']);
+  assert.equal(r.status, 0, r.out);
+  const ris = readFileSync(join(root, '.paper', 'CITATIONS.ris'), 'utf8');
+  assert.match(ris, /TI {2}- Measured measurement/, ris);
+  assert.match(ris, /AU {2}- Aspelmeyer, Markus/, ris);
+  assert.doesNotMatch(ris, /Wikidata|Adams, Douglas/, ris);
+  const next = cli(root, ['add', join(root, 'evil.json'), '--yolo', '--offline']);
+  assert.equal(next.status, 0, `a later add still works: ${next.out}`);
+});

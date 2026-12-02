@@ -53,6 +53,11 @@ const CITATION_JS_PATH = {
   name: 'citation-js',
   message: 'citation-js must only be imported from bin/lib/citations.ts (D-19 chokepoint). All BibTeX parsing and APA rendering routes through that single wrapper.',
 };
+// citations.ts imports citation-js's core and the plugins it uses; no other file may.
+const CITATION_JS_PATTERN = {
+  group: ['@citation-js/*'],
+  message: CITATION_JS_PATH.message,
+};
 
 export default [
   ...tseslint.configs.recommended,
@@ -69,6 +74,7 @@ export default [
       // === D-19 (Phase 3): citation-js chokepoint — applies EVERYWHERE by default ===
       'no-restricted-imports': ['error', {
         paths: [...HTTP_PATHS, ...PDF_PARSE_PATHS, CITATION_JS_PATH],
+        patterns: [CITATION_JS_PATTERN],
       }],
 
       // === D-07 (Phase 0): DOI regex chokepoint ===
@@ -127,7 +133,7 @@ export default [
     rules: {
       'no-restricted-imports': ['error', {
         paths: [...HTTP_PATHS, ...PDF_PARSE_PATHS, CITATION_JS_PATH],
-        patterns: [HTTP_MOCK_PATTERN],
+        patterns: [HTTP_MOCK_PATTERN, CITATION_JS_PATTERN],
       }],
     },
   },
@@ -148,7 +154,7 @@ export default [
       'no-restricted-imports': ['error', {
         // pdf-parse is ALLOWED in this file only (exempted by omission from the list).
         paths: [...HTTP_PATHS, CITATION_JS_PATH],
-        patterns: [HTTP_MOCK_PATTERN],
+        patterns: [HTTP_MOCK_PATTERN, CITATION_JS_PATTERN],
       }],
     },
   },

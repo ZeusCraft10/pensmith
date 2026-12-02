@@ -1,13 +1,14 @@
-// bin/lib/citations-shim.d.ts — Ambient declaration for citation-js.
+// bin/lib/citations-shim.d.ts — Ambient declaration for citation-js's core.
 //
-// `citation-js@0.7.22` ships no `.d.ts` and no @types/citation-js exists.
+// `@citation-js/core@0.7` ships no `.d.ts` and no @types package exists.
 // We declare only the narrow surface that the D-19 chokepoint
-// (bin/lib/citations.ts) consumes:
+// (bin/lib/citations.ts) consumes, plus the three plugins it loads for their
+// side effect (BibTeX, RIS, CSL):
 //   - `Cite` class with `data` field and `format()` method
 //   - `plugins.config.get('@csl').templates.add(name, csl)` for the
 //     custom-template registration path (RESEARCH.md Pitfall #4 — lazy
 //     CSL template loader).
-//   - `plugins.config.get('@csl').engine(...)` and `Cite.util.downgradeCsl`,
+//   - `plugins.config.get('@csl').engine(...)` and `util.downgradeCsl`,
 //     so a whole document's citations render in one citeproc session.
 //   - `plugins.config.get('@bibtex').format.asciiOnly`, so formatBibtex can
 //     write UTF-8 BibTeX instead of dropping non-Latin text.
@@ -17,7 +18,8 @@
 //     formatRis returns.
 //   - `plugins.input.chain(text, { target: '@bibtex/entries+list' })`, the
 //     parsed BibTeX entries with their raw fields, so Pass 1 can read the
-//     identifier fields CSL has no slot for (eprint, pmid).
+//     identifier fields CSL has no slot for (eprint, pmid);
+//   - `plugins.input.remove(format)`, to drop core's URL input, which fetches.
 //
 // Widening this shim is a chokepoint-bypass smell — new fields go via
 // the citations.ts wrapper API, not by widening global typings.
@@ -25,7 +27,7 @@
 // tests/bibtex-write.test.ts) import { Cite } from './citations.js' to
 // preserve the D-19 LOCKED chokepoint singleton.
 
-declare module 'citation-js' {
+declare module '@citation-js/core' {
   export interface CiteData extends Record<string, unknown> {
     id?: string;
     type?: string;
@@ -62,6 +64,8 @@ declare module 'citation-js' {
   export interface PluginRegistry {
     input: {
       chain(input: string, options: { forceType: string; target: string; generateGraph?: boolean }): unknown;
+      remove(format: string): void;
+      list(): string[];
     };
     config: {
       get(plugin: '@csl'): CslPluginConfig;
@@ -83,11 +87,13 @@ declare module 'citation-js' {
     format(name: 'bibtex', options: { format: 'object' }): BibtexRecord[];
     format(name: 'ris', options: { spec: 'new' | 'old'; format: 'text' }): string;
     format(name: string, options?: CiteFormatOptions): string;
-    // The `plugins` registry hangs off the class (citation-js@0.7
-    // exposes it as a static-like property on the default export).
-    static plugins: PluginRegistry;
-    static util: { downgradeCsl(data: unknown[]): unknown[] };
   }
 
-  export default Cite;
+  export const plugins: PluginRegistry;
+  export const util: { downgradeCsl(data: unknown[]): unknown[] };
 }
+
+// Loaded for their side effect: each registers its formats with the core.
+declare module '@citation-js/plugin-bibtex';
+declare module '@citation-js/plugin-ris';
+declare module '@citation-js/plugin-csl';

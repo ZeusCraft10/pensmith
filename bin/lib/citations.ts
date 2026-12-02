@@ -1,10 +1,22 @@
 // bin/lib/citations.ts — BibTeX parse + APA render chokepoint per D-19 / CITE-04.
 //
-// SOLE call site for `citation-js` in the repo. The ESLint chokepoint
-// (eslint.config.js → no-restricted-imports for `citation-js`) bans this
-// import everywhere EXCEPT this file (per-file `no-restricted-imports`
-// override). The red-team fixture at
+// SOLE call site for citation-js in the repo. The ESLint chokepoint
+// (eslint.config.js → no-restricted-imports for `citation-js` and
+// `@citation-js/*`) bans it everywhere EXCEPT this file (per-file
+// `no-restricted-imports` override). The red-team fixture at
 // tests/fixtures/lint-chokepoint-fixture.ts is the regression gate.
+//
+// =====================================================================
+//   Only the core and the BibTeX, RIS and CSL plugins
+// =====================================================================
+// The `citation-js` package also registers inputs that fetch: Wikidata and
+// DOI lookups, and a URL input, all through its own fetch, outside
+// bin/lib/http.ts (no SSRF check, no offline mode, no cassettes). An item
+// whose keys looked like a Wikidata entity made writing CITATIONS.ris fetch
+// Wikidata. So this file loads the core and the three plugins it uses, drops
+// the core's URL input, and names the type of every input it hands over;
+// the bundle replaces the core's fetch with a stub that refuses
+// (scripts/bundle.mjs).
 //
 // =====================================================================
 //   renderCitationsInDocument — the exporter's renderer
@@ -52,30 +64,29 @@
 // =====================================================================
 // Downstream chokepoint consumers (Plan 04 bin/lib/bibtex-write.ts and
 // Plan 09 tests/bibtex-write.test.ts) need the Cite class. They import
-// `{ Cite } from './citations.js'` instead of `from 'citation-js'`,
-// preserving the D-19 LOCKED chokepoint singleton: bin/lib/citations.ts
-// remains the SOLE source whose body contains `from 'citation-js'`.
+// `{ Cite } from './citations.js'` instead of from citation-js, preserving
+// the D-19 LOCKED chokepoint singleton: bin/lib/citations.ts remains the
+// SOLE source that imports citation-js.
 //
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { packageRoot } from './paths.js';
 
-// `citation-js@0.7` ships a single default-export class; the `plugins`
-// registry hangs off the class (`Cite.plugins`). A `import { plugins }`
-// named-import works under esbuild's tsx (which synthesizes CJS-default
-// destructure) but FAILS under real Node ESM with
-// "does not provide an export named 'plugins'". We bind via the class
-// to stay portable across both runtimes.
-import Cite, { type BibtexRecord } from 'citation-js';
+// @citation-js/core is CommonJS; Node's ESM loader finds its named exports
+// (Cite, plugins, util), and esbuild bundles them the same way.
+import { Cite, plugins, util as citeUtil, type BibtexRecord } from '@citation-js/core';
+import '@citation-js/plugin-bibtex';
+import '@citation-js/plugin-ris';
+import '@citation-js/plugin-csl';
 import type { Citation, CiteItem } from './citation-grammar.js';
 import { escapeLatexText } from './csl-html.js';
-const plugins = Cite.plugins;
 
-// CYCLE-3 NEW-H-1: re-export Cite so downstream Plan 04 / Plan 09
-// modules can import { Cite } from './citations.js' without ever
-// importing 'citation-js' directly. The D-19 chokepoint stays intact:
-// this file remains the SOLE module whose body contains
-// `from 'citation-js'`.
+// The core reads a string that looks like a URL by fetching it. pensmith
+// never hands it one, and its requests go through http.ts only.
+if (plugins.input.list().includes('@else/url')) plugins.input.remove('@else/url');
+
+// Re-exported so other modules use Cite through this file, never by
+// importing citation-js themselves.
 export { Cite };
 
 // =====================================================================
@@ -372,7 +383,9 @@ export function formatBibtex(
 /** RIS (RIS2001, the spec reference managers read) for CSL-JSON `entries`; '' for none. */
 export function formatRis(entries: readonly object[]): string {
   if (entries.length === 0) return '';
-  return new Cite(entries.map((e) => ({ ...e }))).format('ris', { spec: 'new', format: 'text' });
+  // The type is named, not guessed from the item's keys: an item with
+  // `entities` would otherwise read as a Wikidata entity.
+  return new Cite(entries.map((e) => ({ ...e })), { forceType: '@csl/list+object' }).format('ris', { spec: 'new', format: 'text' });
 }
 
 // =====================================================================
@@ -513,7 +526,7 @@ export function renderCitationsInDocument(
       if (!known.has(it.key)) throw new Error(`no bibliography entry for cited key '${it.key}'`);
     }
   }
-  const engine = plugins.config.get('@csl').engine(Cite.util.downgradeCsl(entries), `pensmith-${style}`, 'en-US', 'html');
+  const engine = plugins.config.get('@csl').engine(citeUtil.downgradeCsl(entries), `pensmith-${style}`, 'en-US', 'html');
   const noteStyle = engine.opt?.xclass === 'note';
 
   // A narrative citation becomes two citeproc citations: the author alone, and
