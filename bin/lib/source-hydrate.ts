@@ -581,8 +581,9 @@ function whyNot(shown: string, r: Hydration, titlePrinted: boolean): string {
  *     in its title block, with one of its authors named next to it and no
  *     other work above it: no other work's byline (one name under a title
  *     counts) or running text, and no line that prints the title within
- *     longer text, but for the work's own citation line, which names its
- *     authors before the title as a reference does, and a running head.
+ *     longer text, but for a running head and the work's own citation line:
+ *     its authors before the title as a reference names them, after a
+ *     citation label or at the head of the page, under no other title.
  *   - `refuted`: it does not print the title at all, which fails to show
  *     that it is the work, or prints it under or within a notice's or a
  *     supplement's heading ("A commentary on", "Commentary: <title>"), which
@@ -647,39 +648,98 @@ function nameBeforeAffiliation(line: string): string[] | undefined {
 function bylineUnderTitle(c: NamedWork, lines: readonly string[], i: number): boolean {
   const names = i > 0 ? (bylineNames(lines[i]!) ?? nameBeforeAffiliation(lines[i]!)) : undefined;
   if (!names || label(lines[i]!) || names.some((n) => shareNamed(c, bylineWords(n)) > 0)) return false;
-  const title = lines[i - 1]!;
+  return mayBeTitle(lines[i - 1]!);
+}
+
+/**
+ * Whether `line` may be a work's title: it can be a title (titleLike), and it
+ * is no label, heading, byline or affiliation, no field's label ("Reviewed
+ * by:"), no editor's field (EDITOR_FIELD) nor any field with the names it
+ * gives ("Reviewed by: John Smith"), and does not run on to the next line
+ * ("Translated by").
+ */
+function mayBeTitle(line: string): boolean {
+  const value = line.slice(line.indexOf(':') + 1);
   return (
-    titleLike(title) && !label(title) && !notTheWorkHeading(title) && !bylineNames(title) && !AFFILIATION.test(title) &&
-    !/:\s*$/.test(title) && !RUNS_ON.test(title)
+    titleLike(line) && !label(line) && !notTheWorkHeading(line) && !bylineNames(line) && !AFFILIATION.test(line) &&
+    !/:\s*$/.test(line) && !EDITOR_FIELD.test(line) && !(line.includes(':') && (bylineNames(value) ?? nameBeforeAffiliation(value))) &&
+    !RUNS_ON.test(line)
   );
 }
 
-// The label of a work's own citation line ("Citation:", "To cite this article:").
+// The field of a journal's sidebar that names a work's editor ("Academic Editor: ...", "Handling Editor: ...").
+const EDITOR_FIELD = /^\W*(?:\p{L}+\s+)?editors?\s*:/iu;
+
+// The label of a work's own citation line, which ends in a colon or "as":
+// "Citation:", "To cite this article:", "How to cite:", "Cite as:", "Please
+// cite this article in press as". "Citation impact of ..." is no label.
 const CITE_LABEL =
-  /^\W*(?:citation|cite (?:this|as)|to cite this (?:article|paper)|how to cite(?: this (?:article|paper))?|please cite this (?:article|paper)(?: in press)? as)\b/i;
+  /^\W*(?:(?:please\s+)?cite\s+(?:this\s+(?:article|paper)\s+)?(?:in\s+press\s+)?as\b\s*:?|(?:citation|(?:how\s+)?to\s+cite(?:\s+this\s+(?:article|paper))?|cite\s+this\s+(?:article|paper))\s*:)/i;
+// Initials ("J", "JA") once a name's full stops are gone.
+const BARE_INITIALS = /^\p{Lu}{1,3}$/u;
 
 /**
- * Whether `text` names one of `c`'s authors as a reference does: after a
- * citation line's label, or with initials ("Doe J", "Doe, J.", "Doe JA",
- * "J. Doe"). A work's own citation line does so before its title
- * ("Citation: Doe J, Roe K. <title>. Brain Sci. 2014"); a work about it names
- * them as prose does ("Doe and Roe's <title> revisited").
+ * Whether `text` is the list of authors a reference starts with, and nothing
+ * else, naming one of `c`'s: names, initials, "and", "&", "et al." and a
+ * year, with punctuation between. A citation line's label before it
+ * (`labelled`) shows it is a citation, so it may spell out given names ("Jane
+ * Doe & Kim Roe (2014)"). With no label, it must start with one of `c`'s
+ * authors and set each name with its initials ("Doe J", "Doe, J.", "J.
+ * Doe"), as a reference does: "Revisiting Doe J, Roe K." is a title that
+ * names them.
  */
-function citesAuthor(c: NamedWork, text: string): boolean {
-  if (CITE_LABEL.test(text) && shareNamed(c, bylineWords(text)) > 0) return true;
-  // Accents go and case stays, so initials can be told from words.
-  const cased = nfkcNormalize(text);
-  const lower = cased.toLowerCase();
-  return familyKeys(c).some((k) => {
-    if (k.length < 2) return false;
-    for (let at = lower.indexOf(k); at >= 0; at = lower.indexOf(k, at + 1)) {
-      const end = at + k.length;
-      if (/\p{L}/u.test(lower[at - 1] ?? '') || /\p{L}/u.test(lower[end] ?? '')) continue;
-      if (/^,?\s+\p{Lu}(?:\.|\p{Lu}{0,2}(?!\p{L}))/u.test(cased.slice(end)) || /\p{Lu}\.\s*$/u.test(cased.slice(0, at))) return true;
-    }
-    return false;
-  });
+function referenceAuthors(c: NamedWork, text: string, labelled: boolean): boolean {
+  const tokens = text
+    .normalize('NFC')
+    .split(/[\s,;:.()[\]&·•]+/u)
+    .map((t) => t.replace(/^[-‐]+|[-‐]+$/gu, ''))
+    .filter(Boolean);
+  const keys = familyKeys(c);
+  const isInitials = (t: string | undefined): boolean => t !== undefined && BARE_INITIALS.test(t);
+  if (!labelled) {
+    // The first name: initials and particles, then a family name.
+    const family = tokens.find((t) => !isInitials(t) && !PARTICLE.test(t));
+    if (family === undefined || !keys.includes(words(family).split(' ').pop()!)) return false;
+  }
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i]!;
+    if (isInitials(t) || PARTICLE.test(t) || /^(?:and|et|al)$/i.test(t) || /^(?:1[5-9]|20)\d\d[a-z]?$/.test(t)) continue;
+    if (!/^\p{Lu}[\p{L}'’-]*$/u.test(t) || NOT_A_NAME.has(t.toLowerCase())) return false;
+    if (!labelled && !isInitials(tokens[i - 1]) && !isInitials(tokens[i + 1])) return false;
+  }
+  return shareNamed(c, bylineWords(text)) > 0;
 }
+
+/**
+ * The reference to `c` that prints its title after `before`, the text that
+ * comes first on line `at` ("Citation: Doe J, Roe K. <title>. Brain Sci.
+ * 2014"), or undefined when `before` is not a reference's start: a citation
+ * label, then the authors (referenceAuthors). The label may stand on the line
+ * above. `top` is the reference's first line. `own`: it is the work's own
+ * citation line. A work about the cited one can print a reference to it under
+ * its own title ("Why rhythm is not attention" / "Doe J, Roe K (2014)
+ * <title>. ..."), or under a heading that introduces it (ABOUT_A_WORK), so a
+ * labelled line is the work's own only with neither right above it, and an
+ * unlabelled one only with nothing above it but page furniture no rule takes
+ * for a title, labels included ("Journal Club", "Research Highlight").
+ */
+function referenceAt(c: NamedWork, lines: readonly string[], at: number, before: string): { top: number; own: boolean } | undefined {
+  const label = CITE_LABEL.exec(before);
+  const labelAbove = !label && at > 0 && CITE_LABEL.test(lines[at - 1]!) && lines[at - 1]!.replace(CITE_LABEL, '').trim() === '';
+  const labelled = label !== null || labelAbove;
+  if (!referenceAuthors(c, label ? before.slice(label[0].length) : before, labelled)) return undefined;
+  const top = labelAbove ? at - 1 : at;
+  const own = labelled
+    ? top === 0 || !(mayBeTitle(lines[top - 1]!) || ABOUT_A_WORK.test(lines[top - 1]!))
+    : lines.slice(0, top).every((l) => !titleLike(l));
+  return { top, own };
+}
+
+// A heading that introduces a reference to another work, which a piece about
+// that work sets above it: one that ends "of:", "on:" or the like
+// ("Evaluation of:"), or a highlight's or a journal club's label. A sidebar's
+// fields end "by:" ("Reviewed by:").
+const ABOUT_A_WORK = /\b(?:of|on|to|regarding|about)\s*:\s*$|\b(?:highlights?|spotlight|journal\s+club|evaluation)\b/i;
 
 /** The text of `line` before its first `n` letters, as letters() counts them. */
 function beforeLetters(line: string, n: number): string {
@@ -778,11 +838,15 @@ export function pdfIdentity(text: string, work: PrintedWork): PdfIdentity {
       (within !== undefined && within < first ? opening[within] : undefined) ??
       above.find((l, i) => !citation.has(i) && (othersByline(work, l) || runningText(l) || bylineUnderTitle(work, above, i)));
     if (!whole) {
-      // The authors a citation line names before the title: on the title's line, or on the line before when the title starts its line.
+      // What comes before the title: on its line, or the line before when the title starts its line.
       const mid = p > starts[first]!;
-      if (citesAuthor(work, mid ? beforeLetters(opening[first]!, p - starts[first]!) : (opening[first - 1] ?? ''))) {
-        for (let i = mid ? first : first - 1; i <= last; i++) citation.add(i);
-      } else if (first < blockEnd && titleLike(opening[first]!)) {
+      const at = mid ? first : first - 1;
+      const before = mid ? beforeLetters(opening[first]!, p - starts[first]!) : (opening[at] ?? '');
+      const reference = at >= 0 ? referenceAt(work, opening, at, before) : undefined;
+      if (reference?.own) {
+        for (let i = reference.top; i <= last; i++) citation.add(i);
+      } else if (first < blockEnd && (reference !== undefined || titleLike(opening[first]!))) {
+        // A line that can be a title, or another work's reference to this one, which no title rule reads ("... 5:123 (2014).").
         within ??= first;
       }
     }

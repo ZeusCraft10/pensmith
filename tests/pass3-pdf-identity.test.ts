@@ -341,6 +341,10 @@ for (const [title, above] of [
   // A citation line that wraps before or after the title.
   [TIME_CELLS, ['Citation: Doe J, Roe K.', `${TIME_CELLS}. Brain Sci. 2014, 5, 123.`]],
   [TIME_CELLS, [`Citation: Doe J, Roe K. ${TIME_CELLS}.`, 'Brain Sci. 2014, 5, 123.']],
+  // Its label on a line of its own, under the dates of a journal's sidebar.
+  [TIME_CELLS, ['Received: 1 May 2014', 'Citation:', `Doe J and Roe K (2014) ${TIME_CELLS}. Front. Psychol. 5:123.`]],
+  [TIME_CELLS, ['Research Article', `Cite this article as: Doe and Roe: ${TIME_CELLS}. BMC Neurosci 2014, 5:123.`]],
+  [TIME_CELLS, ['Academic Editor: Jane Editor', `Citation: Doe, J.; Roe, K. ${TIME_CELLS}. Brain Sci. 2014, 5, 123.`]],
 ] as const) {
   test(`pass 3: a work's own PDF with "${above.join(' / ').slice(0, 50)}" above its title is the work`, async () => {
     const own = textPdf([...above, title, 'Jane Doe and Kim Roe', 'Abstract', OWN_SAYS]);
@@ -351,14 +355,30 @@ for (const [title, above] of [
 }
 
 // A work about the cited one that names its authors before the title, as
-// prose or as a reference does, is still not confirmed as the work.
-for (const above of [
-  ['Retrospective', `Doe and Roe’s “${TIME_CELLS}” revisited`, 'John Smith'],
-  [`Revisiting Doe J, Roe K. ${TIME_CELLS}`, 'John Smith, University of Somewhere'],
-  [`Revisiting Doe J, Roe K. ${TIME_CELLS}`, 'J. Smith'],
-]) {
-  test(`pass 3: "${above.join(' / ').slice(0, 60)}" above the work's title and byline is not confirmed as the work`, async () => {
-    const results = await pass3(COMMENTARY_DRAFT, doeBib(TIME_CELLS), { '/r.pdf': textPdf([...above, TIME_CELLS, 'Jane Doe and Kim Roe', COMMENTARY_SAYS]) });
+// prose or as a reference does, is still not confirmed as the work. A
+// journal club, a highlight or an evaluation prints a reference to the work
+// under its own title or label, with no byline of its own above the work's.
+for (const [above, below] of [
+  [['Retrospective', `Doe and Roe’s “${TIME_CELLS}” revisited`, 'John Smith']],
+  [[`Revisiting Doe J, Roe K. ${TIME_CELLS}`, 'John Smith, University of Somewhere']],
+  [[`Revisiting Doe J, Roe K. ${TIME_CELLS}`, 'J. Smith']],
+  [[`Revisiting Doe J, Roe K. ${TIME_CELLS}`]],
+  [['Journal Club', 'Why rhythm is not attention', `Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
+  [['Journal Club', 'Why rhythm is not attention', `Citation: Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
+  [['Evaluation of:', `Doe J, Roe K. ${TIME_CELLS}. Brain Sci 2014;5:123.`]],
+  [['Research Highlight', 'Doe J, Roe K.', `${TIME_CELLS}. Brain Sci 2014;5:123.`]],
+  // The same with a citation's label, which a sidebar's own citation line prints.
+  [['Evaluation of:', `Citation: Doe J, Roe K. ${TIME_CELLS}. Brain Sci 2014;5:123.`]],
+  [['Research Highlight', `Citation: Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
+  // A reference no title rule reads as a line of its own ("5:123 (2014)").
+  [['Why rhythm is not attention', `Doe J, Roe K. ${TIME_CELLS}. Brain Sci 5:123 (2014).`]],
+  // The commentary's byline set below the work's.
+  [['Why rhythm is not attention', `Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`], ['John Smith']],
+  [[`Citation impact of Doe and Roe: ${TIME_CELLS}`]],
+] as Array<[string[], string[]?]>) {
+  test(`pass 3: "${above.join(' / ').slice(0, 70)}"${below ? ` and "${below.join(' / ')}" below` : ''} over the work's title and byline is not confirmed as the work`, async () => {
+    const pdf = textPdf([...above, TIME_CELLS, 'Jane Doe and Kim Roe', ...(below ?? []), COMMENTARY_SAYS]);
+    const results = await pass3(COMMENTARY_DRAFT, doeBib(TIME_CELLS), { '/r.pdf': pdf });
     assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE'], showPass3(results));
     assert.match(results[0]!.reason, /^quote found word for word, but in the .*\/r\.pdf, which pensmith could not confirm is the cited work \(/);
   });
