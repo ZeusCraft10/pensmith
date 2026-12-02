@@ -411,3 +411,27 @@ test('a dry run names the routed command with its flags (write --force for place
   assert.equal(dry.status, 0, dry.stderr);
   assert.match(dry.stdout, /the next step is `pensmith write 1 --force`, because section 1 \(intro\) was not verified: DRAFT\.md is placeholder text/);
 });
+
+test('a dry run under a PENSMITH_NO_LLM the user set describes the step the real run takes, not write --force', () => {
+  const root = paper({
+    1: { status: 'failed', draft: PLACEHOLDER_DRAFT, record: { status: 'failed', checked: false, citations: [], reason: 'DRAFT.md is placeholder text from PENSMITH_NO_LLM, not a draft' } },
+  });
+  const real = cli(root, ['status']);
+  assert.match(real.stdout, /attention/, real.stdout + real.stderr);
+  const dry = cli(root, ['--dry-run']);
+  assert.equal(dry.status, 0, dry.stderr);
+  assert.doesNotMatch(dry.stdout, /the next step is `pensmith write 1 --force`/, dry.stdout);
+  assert.match(dry.stdout, /needs attention[\s\S]*PENSMITH_NO_LLM set no model can draft it/, dry.stdout);
+});
+
+test('a dry run predicts plan --force for a placeholder PLAN.md when a model is configured, and write when the user set PENSMITH_NO_LLM', () => {
+  const root = paper({ 1: { status: 'planned', draft: null, record: null } });
+  writeFileSync(join(root, '.paper', 'sections', '01-intro', 'PLAN.md'),
+    '---\nsection: 1\nslug: intro\nstatus: planned\nassigned_sources: [a2020]\nplaceholder: true\n---\n[PENSMITH_NO_LLM placeholder — plan]\n');
+  const withModel = cli(root, ['--dry-run'], { PENSMITH_NO_LLM: undefined, ANTHROPIC_API_KEY: 'sk-ant-dry-run-not-sent' });
+  assert.equal(withModel.status, 0, withModel.stderr);
+  assert.match(withModel.stdout, /the next step is `pensmith plan 1 --force`/, withModel.stdout);
+  const noModel = cli(root, ['--dry-run']);
+  assert.equal(noModel.status, 0, noModel.stderr);
+  assert.match(noModel.stdout, /the next step is `pensmith write 1`/, noModel.stdout);
+});

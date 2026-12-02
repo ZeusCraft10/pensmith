@@ -63,7 +63,7 @@ import { EXIT_ERROR, EXIT_OK, EXIT_REFUSED } from './lib/exit-codes.js';
 import { OFFLINE_SKIP_NOTE, isOfflineMode } from './lib/network-mode.js';
 import { resolveCostCap } from './lib/budget.js';
 import { describeModelFailure } from './lib/failure.js';
-import { isNoLlmMode } from './lib/placeholder.js';
+import { isNoLlmMode, noLlmForDryRun } from './lib/placeholder.js';
 
 // CommandDef<any> is intentional here: each real verb declares its own
 // strongly-typed ArgsDef (e.g., doctor declares { json: BooleanArgDef }),
@@ -481,7 +481,7 @@ async function dispatchArgv(argv: string[]): Promise<void> {
   if (hasFlag(argv, 'offline') || isDryRun()) {
     process.env['PENSMITH_OFFLINE'] = '1';
   }
-  if (isDryRun()) process.env['PENSMITH_NO_LLM'] = '1';
+  if (isDryRun()) noLlmForDryRun();
 
   // A project an older pensmith laid out with STATE.json and config.toml in
   // the project root is moved into .paper/ before anything reads its settings

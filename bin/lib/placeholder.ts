@@ -14,6 +14,27 @@ export function isNoLlmMode(): boolean {
   return process.env['PENSMITH_NO_LLM'] === '1';
 }
 
+/** True once a dry run has turned PENSMITH_NO_LLM on itself. */
+let setForDryRun = false;
+
+/**
+ * Turn PENSMITH_NO_LLM on for a dry run, so nothing it reads can call a
+ * model, remembering whether the person had set it already.
+ */
+export function noLlmForDryRun(): void {
+  if (!isNoLlmMode()) setForDryRun = true;
+  process.env['PENSMITH_NO_LLM'] = '1';
+}
+
+/**
+ * Whether the run being described has no model: PENSMITH_NO_LLM as the person
+ * set it. A dry run describes the real run's step, so the setting it turned
+ * on itself does not count.
+ */
+export function noModelInRealRun(): boolean {
+  return isNoLlmMode() && !setForDryRun;
+}
+
 /** How every PENSMITH_NO_LLM placeholder starts. */
 export const NO_LLM_PLACEHOLDER_PREFIX = '[PENSMITH_NO_LLM placeholder';
 

@@ -80,8 +80,7 @@ import { readExportRecord } from './export-record.js';
 import { currentReviseOutcome } from './revise-outcome.js';
 import { readCompileRefusal, refusalFor, type CompileRefusal } from './compile-refusal.js';
 import { isOfflineMode, networkMode } from './network-mode.js';
-import { isNoLlmMode, isPlaceholderParsed, isPlaceholderText } from './placeholder.js';
-import { isDryRun } from './atomic-write.js';
+import { isPlaceholderParsed, isPlaceholderText, noModelInRealRun } from './placeholder.js';
 import { isBlockingVerdict, REPAIRABLE_VERDICTS, TEXT_VERDICTS } from './verify/verdict-rows.js';
 import { fileSha256, readVerificationRecord, sha256, UNCHECKED_QUOTE, type VerificationRecord } from './verify/verification-record.js';
 import { VERSION } from './version.generated.js';
@@ -163,7 +162,7 @@ export function readSectionState(planPath: string): SectionStateRead {
  * and a model is configured, which write refuses to draft from.
  */
 export function needsRealPlan(r: SectionStateRead): boolean {
-  return (r.status === 'planned' || r.status === 'writing') && r.placeholder && !isNoLlmMode();
+  return (r.status === 'planned' || r.status === 'writing') && r.placeholder && !noModelInRealRun();
 }
 
 /**
@@ -357,9 +356,7 @@ function routeRecorded(
     if (record.status === 'failed') {
       const text = draft.toString('utf8');
       const placeholder = isPlaceholderText(text);
-      // A dry run sets PENSMITH_NO_LLM only so that nothing can call a model;
-      // it describes the step a real run would take.
-      if (placeholder && isNoLlmMode() && !isDryRun()) {
+      if (placeholder && noModelInRealRun()) {
         return {
           verb: 'status', reason: 'attention', section: s,
           why: `${where} was not verified: ${reason}; with PENSMITH_NO_LLM set no model can draft it — configure a model, then run \`pensmith write ${n} --force\``,
