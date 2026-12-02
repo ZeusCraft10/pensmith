@@ -84,6 +84,16 @@ test('an invalid --slug is refused with exit 2, not a crash in the path helper',
   assert.equal(existsSync(join(root, '..', 'x')), false);
 });
 
+test('a section number above 99 is refused with exit 2, also with --slug and no outline', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'pensmith-usage-over99-'));
+  mkdirSync(join(root, '.paper'), { recursive: true });
+  await initState(root);
+  for (const verb of ['plan', 'write', 'verify']) {
+    refused(runCli([verb, '100', '--slug', 'x'], root), /<n> must be a positive integer up to 99/);
+  }
+  assert.equal(existsSync(join(root, '.paper', 'sections')), false, 'no section folder is made');
+});
+
 test('new --answers naming a folder is refused with exit 2', () => {
   const root = mkdtempSync(join(tmpdir(), 'pensmith-usage-answers-'));
   mkdirSync(join(root, 'adir'));

@@ -130,8 +130,8 @@ test('add --remap --section: a section that cannot be resolved gets the reason, 
     [bare, ['--section', '2'],
       'pensmith add: --section 2: section 2 is not in the outline, so there is no such section — run `pensmith outline` first ' +
       '(or `pensmith status` to see the sections), or name the section\'s folder with --slug. No sections remapped.'],
-    [bare, ['--section', 'abc'], 'pensmith add: --section abc: a section number is a positive integer. No sections remapped.'],
-    [bare, ['--section', '0'], 'pensmith add: --section 0: a section number is a positive integer. No sections remapped.'],
+    [bare, ['--section', 'abc'], 'pensmith add: --section abc: a section number is a positive integer up to 99. No sections remapped.'],
+    [bare, ['--section', '0'], 'pensmith add: --section 0: a section number is a positive integer up to 99. No sections remapped.'],
     [outlined, ['--section', '2', '--slug', 'foo'],
       'pensmith add: --section 2: --slug foo is not section 2\'s folder: the outline names it \'methods\' — ' +
       'drop --slug, or change the outline with `pensmith outline`. No sections remapped.'],

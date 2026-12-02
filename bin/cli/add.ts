@@ -327,7 +327,7 @@ export const addCommand = defineCommand({
           return addedResult(keys);
         };
         const n = parseSectionNumber(secRaw);
-        if (n === null) return unresolved('a section number is a positive integer');
+        if (n === null) return unresolved('a section number is a positive integer up to 99');
         const found = sectionSlugOrWhy(paperRoot, n, args.slug);
         if (found.slug === null) return unresolved(found.why);
         only = { n, slug: found.slug };

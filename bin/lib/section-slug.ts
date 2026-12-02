@@ -15,10 +15,13 @@ import { EXIT_REFUSED } from './exit-codes.js';
 import { lastCheckedOutline } from './outline-read.js';
 import { SLUG_RE } from './paths.js';
 
-/** `raw` as a section number (a positive integer), or null. */
+/** The highest section number: a section folder's number has two digits, as an outline's does. */
+const MAX_SECTION = 99;
+
+/** `raw` as a section number (a positive integer up to 99), or null. */
 export function parseSectionNumber(raw: unknown): number | null {
   const n = Number(raw);
-  return Number.isInteger(n) && n >= 1 ? n : null;
+  return Number.isInteger(n) && n >= 1 && n <= MAX_SECTION ? n : null;
 }
 
 /**
@@ -28,7 +31,7 @@ export function parseSectionNumber(raw: unknown): number | null {
 export function sectionNumberArg(verb: string, raw: unknown): number | null {
   const n = parseSectionNumber(raw);
   if (n === null) {
-    process.stderr.write(`pensmith ${verb}: <n> must be a positive integer; got ${JSON.stringify(raw)}\n`);
+    process.stderr.write(`pensmith ${verb}: <n> must be a positive integer up to ${MAX_SECTION}; got ${JSON.stringify(raw)}\n`);
     process.exitCode = EXIT_REFUSED;
   }
   return n;
