@@ -22,6 +22,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { VISIBLE_ISLANDS_BIB, verifySection, type VerifiedSection } from './lib/verify-cli.js';
+import { pathWithoutPandoc } from './lib/export-fixture.js';
 
 const KEY = 'islands';
 const BIB = VISIBLE_ISLANDS_BIB(KEY);
@@ -196,6 +197,29 @@ test('verify: `$` signs in other list items, definitions or table cells hide no 
   }
   assert.equal(v.record.citations.find((c) => c.citekey === KEY)?.verdict, 'OK', 'the citation in the first item is read and verifies');
   assertEachNotFound(v, [['a quotation between $ signs in two list items', BAD[0]!]]);
+});
+
+test('verify without Pandoc: `$` signs in two definitions of one term hide no citation or quotation', () => {
+  // With no blank line after the term, Pandoc ends math that opens in one
+  // definition at the next one and prints the rest. Without Pandoc there is
+  // no cross-check, so the grammar alone must read the quotation and the key.
+  const draft = [
+    '# Introduction',
+    '',
+    'Glossary',
+    ':   Each test cost US$5 to run.',
+    `:   The authors write "${BAD[2]}" [@${KEY}], a bound ($n$ points) that holds.`,
+    '',
+    'Terms',
+    '~   A bound of $x',
+    '~   holds for doi:10.9999/defined y$ here.',
+    '',
+  ].join('\n');
+  const v = verifySection(draft, BIB, { PATH: pathWithoutPandoc() });
+  assert.equal(v.record.citations.find((c) => c.citekey === KEY)?.verdict, 'OK', `the citation in the second definition is read\n${v.out}`);
+  const raw = v.record.citations.filter((c) => c.verdict === 'RAW_CITATION').map((c) => c.citekey);
+  assert.ok(raw.includes('doi:10.9999/defined'), `the DOI is RAW_CITATION: ${JSON.stringify(v.record.citations)}`);
+  assertEachNotFound(v, [['a quotation between $ signs in two definitions', BAD[2]!]]);
 });
 
 test("verify: a decade or a clipped word in single marks is an apostrophe, and verifies clean", () => {

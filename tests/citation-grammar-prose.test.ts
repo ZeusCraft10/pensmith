@@ -423,6 +423,13 @@ test('math does not run across list items, definitions, line blocks or table cel
     assert.deepEqual(raws(md).map(([, r]) => r), ['doi:10.9999/fake'], JSON.stringify(md));
   }
   assert.deepEqual(quotes(`- Tickets cost $5 [@k].\n- They wrote "${Q}" at 10$ each [@k].`), [[Q, ['k']]]);
+  // In a definition list with no blank line after its term, math that opens
+  // in one definition ends at the next, as it does in a list item.
+  for (const mark of [':', '~']) {
+    assert.deepEqual(keys(`Term\n${mark}   first $x\n${mark}   second [@k] y$ more`), ['k'], mark);
+    assert.deepEqual(quotes(`Term\n${mark}   first $x\n${mark}   They wrote "${Q}" [@k] y$ more`), [[Q, ['k']]], mark);
+    assert.deepEqual(keys(`Term\n${mark}   first $x\n    lazy\n${mark}   second [@k] y$ more`), ['k'], mark);
+  }
   // Math on one line, or across lines of one paragraph, is still math.
   assert.deepEqual(raws('A bound $x = 10.0001/n$ and $y\n= 10.0002/m$ here [@k].'), []);
   // In a paragraph, Pandoc reads math across a line that looks like a list

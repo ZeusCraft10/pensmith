@@ -160,6 +160,10 @@ const CORPUS = [
   '- Tickets cost $5 in the US [@k].\n- Doe (2019) found prices of 10$ in Europe [@m].\n',
   'Term $x [@k]\n:   see the bound$ here [@m].\n',
   '| $x [@k]\n| y$ [@m]\n',
+  // Nor in two definitions of one term, with no blank line after the term.
+  'Term\n:   first $x\n:   second [@k] y$ more\n',
+  'Term\n~   first $x\n~   second [@k] y$ more\n',
+  'Term\n:   first $x\n    lazy\n:   second [@k] y$ more\n',
 ];
 
 // Drafts where a code span runs on past a line break. Pandoc reads it as
@@ -237,8 +241,10 @@ const QUOTE_CORPUS = [
   'They claim ‘_every_ point is visible here’ [@k].',
   "They claim '[every point](https://example.org) is visible here' [@k].",
   "They claim '(every) point is visible here' and '—every point is visible' [@k].",
-  // `$` signs in two list items are no math.
+  // `$` signs in two list items, or in two definitions of one term, are no math.
   '- Tickets cost $5 [@k].\n- They wrote "every point is visible here" at 10$ each [@k].',
+  'Term\n:   first $x\n:   They wrote "every point is visible here" [@k] y$ more',
+  'Term\n~   first $x\n~   They wrote "every point is visible here" [@k] y$ more',
 ];
 
 // Drafts with no quotation to Pandoc: a ' after a word that ends in closing

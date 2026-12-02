@@ -445,16 +445,17 @@ function mayEndMath(text: string): boolean {
   return MAY_OPEN_ITEM.test(text) || LINE_BLOCK_LINE.test(text) || RULE_LINE.test(text) || FENCE_OPEN.test(text);
 }
 const LINE_BLOCK_LINE = /^[ \t]*\|/;
-// The line after a definition's term, which is one line.
+// The line after a definition's term, which is one line: with no blank line
+// between them, the block that starts at the term is a definition list.
 const DEFINITION_LINE = /^ {0,3}[:~](?:[ \t]|$)/;
 
 /**
  * The end of TeX math that opens at `at` (a `$`), or -1: `$...$` with no
  * space inside either `$` and no digit after the closing one, or `$$...$$`,
  * neither across a blank line nor into a line `endsAt` says may hold
- * another block (given the offset of the line break before it and its text).
+ * another block (given its text).
  */
-function mathEnd(md: string, at: number, endsAt: (lineBreak: number, text: string) => boolean): number {
+function mathEnd(md: string, at: number, endsAt: (text: string) => boolean): number {
   const display = md[at + 1] === '$';
   let q = at + (display ? 2 : 1);
   if (!display && (q >= md.length || /\s/.test(md[q]!))) return -1;
@@ -464,7 +465,7 @@ function mathEnd(md: string, at: number, endsAt: (lineBreak: number, text: strin
     if (ch === '\n') {
       if (blankLineAt(md, q)) return -1;
       const next = md.indexOf('\n', q + 1);
-      if (endsAt(q, md.slice(q + 1, next === -1 ? md.length : next).replace(/\r$/, ''))) return -1;
+      if (endsAt(md.slice(q + 1, next === -1 ? md.length : next).replace(/\r$/, ''))) return -1;
     }
     if (ch !== '$') continue;
     if (display) return md[q + 1] === '$' ? q + 2 : -1;
@@ -541,12 +542,13 @@ function scanBlock(md: string, ls: readonly MdLine[], first: number, ctx: BlockC
     return !(r.listStops && ctx.inList && OPENS_ITEM.test(ls[nx]!.text));
   };
   // Where math that opens in this block ends at a line break: in a list
-  // item, a definition or a line block, at a line that may open another; in
-  // a definition's term (its first line), at the definition after it.
+  // item, a definition list or a line block, at a line that may open another
+  // item, definition or line. A definition list may start at its term, so
+  // math in its term or in any of its definitions ends at the next `:` line.
   const firstText = ls[first]!.text;
-  const inItems = ctx.inList || MAY_OPEN_ITEM.test(firstText) || LINE_BLOCK_LINE.test(firstText);
-  const mathStops = (lineBreak: number, text: string): boolean =>
-    (inItems && mayEndMath(text)) || (lineBreak === ls[first]!.end && DEFINITION_LINE.test(text));
+  const inItems = ctx.inList || MAY_OPEN_ITEM.test(firstText) || LINE_BLOCK_LINE.test(firstText) ||
+    (first + 1 < ls.length && DEFINITION_LINE.test(ls[first + 1]!.text));
+  const mathStops = (text: string): boolean => inItems && mayEndMath(text);
   let li = first;
   let p = ls[first]!.start;
   let keyEnd = -1; // where the last citation key read ended
