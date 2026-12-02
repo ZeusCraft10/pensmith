@@ -1026,6 +1026,11 @@ export const doneCommand = defineCommand({
           '(pensmith did not write them, or they were changed since it did).\n',
       );
     }
+    for (const r of result.recovered) {
+      process.stdout.write(
+        `pensmith done: an earlier export was stopped part way; the files it had moved aside (${r.names.join(', ')}) are in ${r.dir}.\n`,
+      );
+    }
 
     // Write the whole-paper VERIFICATION.md (a SOURCE artifact, not the export dir).
     const verificationPath = join(paperDir(paperRoot), 'VERIFICATION.md');

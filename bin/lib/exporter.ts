@@ -698,6 +698,8 @@ export interface ExportResult {
   files: Record<string, string>;
   /** Files of the previous export kept rather than deleted (see previousFiles), and where; null when none. */
   kept: { dir: string; names: string[] } | null;
+  /** Files an earlier export that was stopped part way had moved aside, and where they are now. */
+  recovered: Array<{ dir: string; names: string[] }>;
 }
 
 const DELIVERABLE_EXTS = ['md', 'docx', 'pdf', 'tex'];
@@ -722,6 +724,61 @@ function lockedError(exportDir: string, name: string, err: unknown, leftIn: stri
   );
 }
 
+// The holding folder a replacement moves the previous export into, beside
+// the export folder, named with the process ID of the run that made it.
+const HOLD_PREFIX = '.export-old-';
+const HOLD_NAME = /^\.export-old-(?:(\d+)-)?/;
+
+/** Whether process `pid` is running (one of another user's counts). */
+function running(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+/**
+ * Holding folders that an earlier run left beside the export folder: it was
+ * stopped (killed, or the machine lost power) between moving the previous
+ * export aside and putting it back or deleting it, so they hold the user's
+ * earlier files. Each is moved to `${keepDir}-stopped-<n>`, where done names
+ * it. One whose run is still going (this process, or a running one) is
+ * another export at work and is left alone.
+ */
+async function recoverStoppedHolds(parent: string, keepDir: string): Promise<Array<{ dir: string; names: string[] }>> {
+  let entries: string[];
+  try {
+    entries = await fsp.readdir(parent);
+  } catch {
+    return [];
+  }
+  const out: Array<{ dir: string; names: string[] }> = [];
+  for (const name of entries.sort()) {
+    const m = HOLD_NAME.exec(name);
+    if (!m) continue;
+    const pid = m[1] === undefined ? null : Number(m[1]);
+    if (pid !== null && (pid === process.pid || running(pid))) continue;
+    const from = join(parent, name);
+    const names = await fsp.readdir(from).catch(() => null);
+    if (names === null) continue;
+    if (names.length === 0) {
+      await removePath(from);
+      continue;
+    }
+    const to = `${keepDir}-stopped-${out.length + 1}`;
+    try {
+      await fsp.mkdir(dirname(to), { recursive: true });
+      await atomicRename(from, to);
+      out.push({ dir: to, names: names.sort() });
+    } catch {
+      out.push({ dir: from, names: names.sort() });
+    }
+  }
+  return out;
+}
+
 /**
  * Put `files` into `exportDir` in place of the previous export, whole or not
  * at all. Every file there with one of `names` is first moved aside into a
@@ -731,6 +788,8 @@ function lockedError(exportDir: string, name: string, err: unknown, leftIn: stri
  * one cannot be, that is undone the same way. Last, each old file whose bytes
  * are those the previous export wrote (`previous`) is deleted; any other was
  * not written by pensmith or was changed since, so it is moved to `keepDir`.
+ * First, what an earlier run that was stopped part way left in its holding
+ * folder is moved out of it (recoverStoppedHolds).
  */
 async function replaceExport(
   exportDir: string,
@@ -738,10 +797,11 @@ async function replaceExport(
   files: ReadonlyArray<{ name: string; bytes: Buffer }>,
   previous: Readonly<Record<string, string>>,
   keepDir: string,
-): Promise<{ dir: string; names: string[] } | null> {
+): Promise<{ kept: { dir: string; names: string[] } | null; recovered: Array<{ dir: string; names: string[] }> }> {
   await fsp.mkdir(exportDir, { recursive: true });
+  const recovered = await recoverStoppedHolds(dirname(exportDir), keepDir);
   const present = names.filter((n) => existsSync(join(exportDir, n)));
-  const hold = await makeTempDir(dirname(exportDir), '.export-old-');
+  const hold = await makeTempDir(dirname(exportDir), `${HOLD_PREFIX}${process.pid}-`);
   const moved: string[] = [];
   /** Put the moved files back; the holding folder, when one could not be. */
   const putBack = async (): Promise<string | null> => {
@@ -790,14 +850,14 @@ async function replaceExport(
   }
   if (kept.length === 0) {
     await removePath(hold);
-    return null;
+    return { kept: null, recovered };
   }
   try {
     await fsp.mkdir(dirname(keepDir), { recursive: true });
     await atomicRename(hold, keepDir);
-    return { dir: keepDir, names: kept };
+    return { kept: { dir: keepDir, names: kept }, recovered };
   } catch {
-    return { dir: hold, names: kept };
+    return { kept: { dir: hold, names: kept }, recovered };
   }
 }
 
@@ -900,7 +960,7 @@ export async function exportDraft(opts: ExportOptions): Promise<ExportResult> {
     const stale = [...new Set(['DRAFT', 'FINAL', stem])].flatMap((s) => DELIVERABLE_EXTS.map((ext) => `${s}.${ext}`));
     const out = files.map((f, i) => ({ name: basename(f), bytes: bytes[i]! }));
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-    const kept = await replaceExport(
+    const { kept, recovered } = await replaceExport(
       exportDir,
       ['CITATIONS.bib', 'CITATIONS.ris', ...stale],
       out,
@@ -918,6 +978,7 @@ export async function exportDraft(opts: ExportOptions): Promise<ExportResult> {
       citedKeys: keys,
       files: Object.fromEntries(out.map((f) => [f.name, sha256(f.bytes)])),
       kept,
+      recovered,
     };
   } finally {
     await removePath(stage);

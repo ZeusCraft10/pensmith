@@ -17,7 +17,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync, appendFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileHashes } from './lib/files.js';
 import { compiledPaper, runCli } from './lib/export-fixture.js';
@@ -128,4 +128,32 @@ test('re-export: in another format, the earlier files pensmith wrote go and noth
   const kept = replaced(root);
   assert.equal(kept.length, 1, JSON.stringify(kept));
   assert.deepEqual(kept[0]!.files, ['DRAFT.pdf']);
+});
+
+test('re-export: files a stopped export left in its holding folder are moved where done says, and a running one is left alone', async () => {
+  const root = await paper();
+  assert.equal(runCli(['done', '--yolo', '--raw', '--format', 'md'], root).status, 0);
+  // A run killed after moving the previous DRAFT.md aside: the file sits in a
+  // hidden holding folder, and the export folder has none. Its process is gone
+  // (no such process ID can be running).
+  const pdir = join(root, '.paper');
+  const stopped = join(pdir, '.export-old-999999999-AbC123');
+  mkdirSync(stopped);
+  renameSync(join(exportDir(root), 'DRAFT.md'), join(stopped, 'DRAFT.md'));
+  appendFileSync(join(stopped, 'DRAFT.md'), '\nAcknowledgements: my own edit.\n');
+  // One whose process is still running (this test's) is another export at work.
+  const running = join(pdir, `.export-old-${process.pid}-XyZ789`);
+  mkdirSync(running);
+  writeFileSync(join(running, 'DRAFT.md'), 'in use');
+
+  const again = runCli(['done', '--yolo', '--raw', '--format', 'md'], root);
+  assert.equal(again.status, 0, `${again.stdout}\n${again.stderr}`);
+  assert.ok(!existsSync(stopped), 'the stopped run\'s holding folder is gone');
+  const kept = replaced(root);
+  assert.equal(kept.length, 1, JSON.stringify(kept));
+  assert.deepEqual(kept[0]!.files, ['DRAFT.md']);
+  assert.match(readFileSync(join(kept[0]!.dir, 'DRAFT.md'), 'utf8'), /my own edit/);
+  assert.match(again.stdout, new RegExp(`stopped[^\\n]*DRAFT\\.md[^\\n]*${kept[0]!.dir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`), 'done says where they are');
+  assert.equal(readFileSync(join(running, 'DRAFT.md'), 'utf8'), 'in use', 'a running export\'s folder is not touched');
+  assert.deepEqual(listed(exportDir(root)), ['CITATIONS.bib', 'CITATIONS.ris', 'DRAFT.md']);
 });
