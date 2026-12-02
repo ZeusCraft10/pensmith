@@ -488,15 +488,97 @@ function placeImported(lib: Library, item: LibraryItem, taken: Set<string>, inde
   return { citekey: key, status: 'added', title: item.title };
 }
 
+/** An import refused because a macro it defines would change entries the library already holds. */
+export class MacroConflictError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'MacroConflictError';
+  }
+}
+
+/** An @string macro: its name as BibTeX compares it (lowercased), its value to compare, and the value as shown. */
+interface Macro {
+  name: string;
+  value: string;
+  shown: string;
+}
+
+// `@string{name = value}` or `@string(name = value)`.
+const STRING_BLOCK = /^\s*@\s*string\s*[{(]\s*([^\s=,{}()"#%]+)\s*=\s*([\s\S]*?)\s*[})]\s*$/i;
+
+/**
+ * The macro an @string block defines, or null when it cannot be read. "x" and
+ * {x} are the same text; any other value is compared as it is written.
+ */
+function macroOf(block: string): Macro | null {
+  const m = STRING_BLOCK.exec(block.trim());
+  if (!m) return null;
+  const raw = m[2]!.replace(/\s+/g, ' ');
+  const literal = /^"([^"{}]*)"$/.exec(raw)?.[1] ?? /^\{([^{}]*)\}$/.exec(raw)?.[1];
+  return literal === undefined
+    ? { name: m[1]!.toLowerCase(), value: `raw:${raw}`, shown: raw }
+    : { name: m[1]!.toLowerCase(), value: `text:${literal}`, shown: `"${literal}"` };
+}
+
+/** Whether a BibTeX entry's text uses macro `name` in a field's value (`= name` or `# name`). */
+function usesMacro(entry: string, name: string): boolean {
+  return new RegExp(`(?:=|#)\\s*${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*(?=[,})#]|$)`, 'i').test(entry);
+}
+
+/**
+ * The @string and @preamble blocks of an imported file that the library does
+ * not have yet. A macro is read by name, as BibTeX reads it, and the later of
+ * two definitions wins for every entry: so a file that defines a macro the
+ * library already has with another value, or one that entries already in the
+ * library use without its being defined, would silently change those entries.
+ * That is refused (MacroConflictError), naming the macro.
+ */
+function newMacroBlocks(lib: Library, incoming: readonly BibBlock[], file: string): string[] {
+  const defined = new Map<string, Macro>();
+  for (const block of lib.bibtex_preamble) {
+    const m = /^\s*@\s*string\b/i.test(block) ? macroOf(block) : null;
+    if (m) defined.set(m.name, m);
+  }
+  const added: string[] = [];
+  for (const b of incoming) {
+    const text = b.text.trim();
+    if (b.type !== 'string') {
+      if (!lib.bibtex_preamble.includes(text) && !added.includes(text)) added.push(text);
+      continue;
+    }
+    const m = macroOf(text);
+    if (!m) throw new MacroConflictError(`${file} has an @string block that cannot be read (${text.slice(0, 80)}), so what it would change is unknown`);
+    const known = defined.get(m.name);
+    if (known && known.value === m.value) continue;
+    if (known) {
+      throw new MacroConflictError(
+        `${file} defines @string ${m.name} as ${m.shown}, but the library already defines ${m.name} as ${known.shown}, ` +
+          `and the entries that use it would change. Rename the macro in ${file} (and in its entries that use it), then add it again`,
+      );
+    }
+    const users = lib.entries.filter((e) => e.custom.bibtex !== undefined && usesMacro(e.custom.bibtex, m.name)).map((e) => e.id);
+    if (users.length > 0) {
+      throw new MacroConflictError(
+        `${file} defines @string ${m.name}, which ${users.join(', ')} in the library already use${users.length === 1 ? 's' : ''} without its being defined, ` +
+          `so they would change. Rename the macro in ${file} (and in its entries that use it), then add it again`,
+      );
+    }
+    defined.set(m.name, m);
+    added.push(text);
+  }
+  return added;
+}
+
 /**
  * Import the entries of BibTeX `text` (read from `file`) into `lib`, each
  * written back exactly as it is in the file (under a new key only when its
  * own is taken). @string blocks it defines are kept for the entries that use
- * them.
+ * them; one that would change an entry already in the library refuses the
+ * whole import (MacroConflictError) before anything changes.
  */
 export async function importBibliography(lib: Library, rawText: string, at: string, file: string): Promise<ImportResult> {
-  const { text, blocks, macros } = readBlocks(rawText);
-  for (const p of macros) if (!lib.bibtex_preamble.includes(p)) lib.bibtex_preamble.push(p);
+  const { text, blocks } = readBlocks(rawText);
+  lib.bibtex_preamble.push(...newMacroBlocks(lib, blocks.filter((b) => b.type === 'string' || b.type === 'preamble'), file));
   const bib = await parseBibForPass1(text);
   const taken = takenKeys(lib);
   const index = identityIndex(lib);

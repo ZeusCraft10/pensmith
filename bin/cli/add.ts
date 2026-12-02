@@ -46,7 +46,7 @@ import { parseSectionNumber, sectionSlugOrWhy } from '../lib/section-slug.js';
 import { readOutline } from '../lib/outline-read.js';
 import { fetch as httpFetch } from '../lib/http.js';
 import { isOfflineMode } from '../lib/network-mode.js';
-import { importBibliography, importCslJson, mergeCandidates, updateLibrary, type ImportResult } from '../lib/library.js';
+import { importBibliography, importCslJson, MacroConflictError, mergeCandidates, updateLibrary, type ImportResult } from '../lib/library.js';
 import { hydrateArxiv, hydrateDoi, hydrateFromText, type Hydration } from '../lib/source-hydrate.js';
 import { crossCheckRetractions } from '../lib/sources/retraction-cross-check.js';
 
@@ -264,7 +264,11 @@ export const addCommand = defineCommand({
         result = await updateLibrary(paperRoot, (lib, at) =>
           ing.kind === 'bibtex' ? importBibliography(lib, ing.text, at, ing.file) : importCslJson(lib, ing.items, at, ing.file));
       } catch (e) {
-        process.stdout.write(`pensmith add: could not read "${source}": ${(e as Error).message}. Nothing added.\n`);
+        process.stdout.write(
+          e instanceof MacroConflictError
+            ? `pensmith add: ${e.message}. Nothing added.\n`
+            : `pensmith add: could not read "${source}": ${(e as Error).message}. Nothing added.\n`,
+        );
         return refuse();
       }
       if (result.works.length === 0) {
