@@ -798,7 +798,8 @@ export const doneCommand = defineCommand({
       return { ok: false };
     }
     // What in the text Pandoc may not be given (an image it would read or
-    // fetch) is refused now too. The exporter checks the text it is given again.
+    // fetch, math TeX would run as a command) is refused now too. The
+    // exporter checks the text it is given again.
     const pandocRefused = await pandocRefusal(draftMd, format);
     if (pandocRefused) {
       process.stdout.write(`pensmith done: ${pandocRefused.message} Nothing was exported.\n`);

@@ -9,11 +9,15 @@
 // image URL made Pandoc fetch it, outside bin/lib/http.ts (its SSRF checks,
 // offline mode) with paper words in the URL.
 //
-// Now raw TeX and raw-format blocks are read as text, TeX runs with file
-// reads and writes kept to its own folder and no shell, and a docx or pdf
+// Now raw TeX and raw-format blocks are read as text, and a docx or pdf
 // export of a text with an image is refused before anything is fetched:
-// Pandoc would read the image from wherever its address points. Pandoc's
-// reading of the text for that check runs in its sandbox.
+// Pandoc would read the image from wherever its address points. TeX math is
+// the one text Pandoc passes to TeX as written, so a pdf or .tex of math that
+// Pandoc's own math reader cannot read (an unknown command such as \input,
+// or TeX's ^^ character codes) is refused on any TeX engine; and TeX Live's
+// pdflatex also runs with file reads and writes kept to its own folder and
+// no shell. Pandoc's reading of the text for these checks runs in its
+// sandbox.
 //
 // These need Pandoc and pdflatex, so they run in the export CI lane
 // (PENSMITH_REQUIRE_EXPORT_TOOLS=1).
@@ -26,10 +30,16 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFil
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import JSZip from 'jszip';
-import { exportDraft, ExportError } from '../bin/lib/exporter.js';
+import { exportDraft, ExportError, pandocRefusal, runExportPandoc } from '../bin/lib/exporter.js';
+import { PANDOC_READER, runPandoc } from '../bin/lib/pandoc.js';
 import { compiledPaper, needsTool, runCli } from './lib/export-fixture.js';
 
-const SECRET = 'HOST-SECRET-WORDS-7d2f';
+// Letters only: in TeX math a hyphen prints as a minus sign and the letters
+// are spaced, so the text is compared squeezed, which these survive.
+const SECRET = 'HOSTSECRETWORDSQZJ';
+
+/** `s` with its spacing, hyphens and minus signs taken out, so a secret set in TeX math still reads as one word. */
+const squeezed = (s: string): string => s.normalize('NFKC').replace(/[\s−-]/g, '');
 
 /** A file outside every folder the export may read, holding SECRET. */
 function secretFile(): string {
@@ -89,9 +99,62 @@ test('export: raw TeX in the text cannot make TeX read a local file into a pdf',
       assert.ok(err instanceof ExportError, `${form}: ${String(err)}`);
       assert.notEqual(err.kind, 'tool-failed', `${form}: a file TeX may not read is a refusal, not a crash: ${err.message} ${err.details.join(' ')}`);
     }
-    if (out !== null) assert.doesNotMatch(await textOf(out), new RegExp(SECRET), `${form}: the file's text is not in the pdf`);
+    if (out !== null) assert.ok(!squeezed(await textOf(out)).includes(SECRET), `${form}: the file's text is not in the pdf`);
     else assert.ok(!existsSync(join(root, '.paper', 'export', 'DRAFT.pdf')), form);
+    if (form === 'TeX in math') assert.equal(out, null, 'TeX in math that reads a file is refused');
   }
+});
+
+test("export: TeX's own sandbox refuses a file read from math, and the export says so", tools(), async () => {
+  const secret = secretFile();
+  const stage = mkdtempSync(join(tmpdir(), 'pensmith-tex-sandbox-'));
+  writeFileSync(join(stage, 'manuscript.md'), `# Paper\n\nA formula $\\input{${secret}}$ here.\n`);
+  const args = ['manuscript.md', ...PANDOC_READER, '--to', 'pdf', '--output', 'out.pdf'];
+  // The case is live: without the sandbox, this TeX puts the file in the pdf.
+  await runPandoc(args, { cwd: stage });
+  assert.ok(squeezed(await textOf(join(stage, 'out.pdf'))).includes(SECRET), 'without the sandbox the file is read');
+  // The export's own run of Pandoc refuses it, naming the read.
+  await assert.rejects(
+    runExportPandoc(args, stage, 'pdf'),
+    (err: unknown) => err instanceof ExportError && err.kind === 'invalid-input' && /read or write a file outside the export/.test(err.message),
+  );
+});
+
+test('export: TeX in math that Pandoc cannot read as math is refused for a pdf or a .tex, before any TeX runs', needsTool('pandoc'), async () => {
+  const abs = secretFile();
+  const refused = [
+    ['a file command', `$\\input{${abs}}$`],
+    ['a file command in display math', `$$\\InputIfFileExists{${abs}}{}{}$$`],
+    ['an environment named for a command', `$\\begin{input}{${abs}}\\end{input}$`],
+    ['a name built from parts', `$\\csname input\\endcsname{${abs}}$`],
+    ['a shell command', '$\\immediate\\write18{touch pwned}$'],
+    ['a pdfTeX file primitive', `$\\pdfobj file {${abs}}$`],
+    ['an internal command', `$\\makeatletter\\@@input ${abs}$`],
+    ['a command from character codes', `$x^^5cinput{${abs}}$`],
+    ['character codes in text', `$\\text{^^5cinput{${abs}}}$`],
+    ['a command called by name', `$\\UseName{input}{${abs}}$`],
+    ['math in a note', `Text.^[See $\\input{${abs}}$.]`],
+    ['math in a heading', `### On $\\openin1=${abs}$`],
+  ] as const;
+  for (const format of ['pdf', 'latex'] as const) {
+    for (const [form, body] of refused) {
+      const err = await pandocRefusal(`# Paper\n\n## Data\n\n${body}\n`, format);
+      assert.ok(err instanceof ExportError, `${format}, ${form}: refused`);
+      assert.equal(err.kind, 'invalid-input', `${format}, ${form}`);
+      assert.match(err.message, /math/i, `${format}, ${form}`);
+      assert.ok(err.details.some((d) => d.startsWith('math: ')), `${format}, ${form}: ${err.details.join(' | ')}`);
+    }
+  }
+  // Ordinary math is exported; a docx never runs TeX, so its math is never refused.
+  const fine = [
+    'An integral $\\int_0^1 x^2\\,dx$, a fraction $\\frac{a}{b}$, $\\mathrm{input}$ and $\\text{input data}$.',
+    '$$\\begin{aligned} a &= b \\\\ c &= d \\end{aligned}$$',
+    'A matrix $\\begin{pmatrix} 1 & 2 \\end{pmatrix}$ and $\\sum_{i=1}^{n} \\alpha_i$.',
+  ];
+  for (const format of ['pdf', 'latex'] as const) {
+    for (const body of fine) assert.equal(await pandocRefusal(`# Paper\n\n${body}\n`, format), null, `${format}: ${body}`);
+  }
+  assert.equal(await pandocRefusal(`# Paper\n\n$\\input{${abs}}$\n`, 'docx'), null);
 });
 
 test('export: a docx or pdf of a text with an image is refused, and nothing is read or fetched', tools(), async () => {
@@ -153,4 +216,17 @@ test('done --format docx: a paper with an image is refused before the audit, and
   } finally {
     srv.server.close();
   }
+});
+
+test('done --format latex: TeX in math that reads a file is refused before the audit, and nothing is exported', needsTool('pandoc'), async () => {
+  const root = await compiledPaper({
+    title: 'Tidal Barrages', bib: '',
+    sections: [{ slug: 'data', title: 'Data', draft: `The model is $\\input{${secretFile()}}$ here.\n` }],
+  });
+  // No terminal and no --yolo: past the check, done would keep a pending confirmation (exit 3).
+  const r = runCli(['done', '--raw', '--format', 'latex'], root);
+  assert.equal(r.status, 2, `stdout=${r.stdout}\nstderr=${r.stderr}`);
+  assert.match(r.stdout + r.stderr, /math/i);
+  assert.ok(!existsSync(join(root, '.paper', 'gates', 'export.json')), 'no audit was kept: it was refused before');
+  assert.ok(!existsSync(join(root, '.paper', 'export')) || readdirSync(join(root, '.paper', 'export')).length === 0);
 });

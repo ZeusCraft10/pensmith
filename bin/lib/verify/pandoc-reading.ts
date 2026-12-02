@@ -46,9 +46,23 @@ export interface PandocQuote {
   after: string[];
 }
 
+/** A formula of TeX math as Pandoc reads it: passed to TeX as written in a pdf or .tex export. */
+export interface PandocMath {
+  display: boolean;
+  tex: string;
+}
+
 /** How Pandoc read a text, or why it did not. */
 export type PandocReading =
-  | { status: 'read'; keys: string[]; quotes: PandocQuote[]; images: string[] }
+  | {
+    status: 'read';
+    keys: string[];
+    quotes: PandocQuote[];
+    images: string[];
+    math: PandocMath[];
+    /** The version of Pandoc's document format it wrote, to give a document back to it. */
+    apiVersion: unknown;
+  }
   | { status: 'missing' }
   | { status: 'failed'; why: string };
 
@@ -82,11 +96,12 @@ const BLOCKS = new Set([
   'Div', 'Table', 'Figure', 'MetaInlines', 'MetaBlocks', 'MetaString',
 ]);
 
-/** Every key Pandoc cites in `doc`, every quotation it reads, and every image's address, each in order. */
-function readAst(doc: unknown): { keys: string[]; quotes: PandocQuote[]; images: string[] } {
+/** Every key Pandoc cites in `doc`, every quotation it reads, every image's address and every formula, each in order. */
+function readAst(doc: unknown): { keys: string[]; quotes: PandocQuote[]; images: string[]; math: PandocMath[] } {
   const keys: string[] = [];
   const quotes: PandocQuote[] = [];
   const images: string[] = [];
+  const math: PandocMath[] = [];
   // The words printed so far in the block being read, and its inline
   // quotations, each with where its words end, to take the words after it.
   let block: { words: string[]; open: Array<{ q: PandocQuote; end: number }> } = { words: [], open: [] };
@@ -119,6 +134,10 @@ function readAst(doc: unknown): { keys: string[]; quotes: PandocQuote[]; images:
       const target = (n.c as unknown[])[2];
       if (Array.isArray(target) && typeof target[0] === 'string') images.push(target[0]);
     }
+    if (t === 'Math') {
+      const [kind, tex] = n.c as [AstNode, unknown];
+      math.push({ display: isNode(kind) && kind.t === 'DisplayMath', tex: String(tex) });
+    }
     if (NOT_QUOTED_TEXT.has(t)) return;
     if (t === 'Quoted') {
       const inner = (n.c as unknown[])[1];
@@ -138,7 +157,7 @@ function readAst(doc: unknown): { keys: string[]; quotes: PandocQuote[]; images:
     else for (const v of Object.values(n)) walk(v, inQuote);
   };
   walk(doc, false);
-  return { keys, quotes, images };
+  return { keys, quotes, images, math };
 }
 
 // Pandoc older than 2.15 has no sandbox. Reading markdown into JSON reads no
@@ -149,20 +168,18 @@ const NO_SANDBOX = /unknown option[^\n]*--sandbox/i;
 const stderrTail = (s: string): string => oneLine(lastLines(s, 3)).slice(0, 300);
 
 /**
- * How Pandoc reads `md`: the keys it cites and the quotations it reads; or
- * that Pandoc is not installed, or why it could not read `md`.
+ * Run Pandoc with `args` on `input` in its sandbox, which reads no file and
+ * fetches nothing; its stdout, or that it is not installed, or why it failed.
  */
-export async function readWithPandoc(md: string): Promise<PandocReading> {
-  const args = [...PANDOC_READER, '--to', 'json'];
+async function runSandboxed(args: readonly string[], input: string): Promise<{ stdout: string } | { status: 'missing' } | { status: 'failed'; why: string }> {
   const run = (sandbox: boolean): Promise<{ stdout: string }> =>
-    runPandoc(sandbox ? ['--sandbox', ...args] : args, { cwd: tmpdir(), input: md, timeoutMs: 60_000 });
-  let stdout: string;
+    runPandoc(sandbox ? ['--sandbox', ...args] : args, { cwd: tmpdir(), input, timeoutMs: 60_000 });
   try {
     try {
-      ({ stdout } = await run(true));
+      return await run(true);
     } catch (err) {
       if (!(err instanceof PandocError && err.kind === 'failed' && NO_SANDBOX.test(err.stderr))) throw err;
-      ({ stdout } = await run(false));
+      return await run(false);
     }
   } catch (err) {
     if (!(err instanceof PandocError)) throw err;
@@ -170,6 +187,17 @@ export async function readWithPandoc(md: string): Promise<PandocReading> {
     const tail = stderrTail(err.stderr);
     return { status: 'failed', why: `${err.message}${tail ? ` ${tail}` : ''}` };
   }
+}
+
+/**
+ * How Pandoc reads `md`: the keys it cites, the quotations it reads, its
+ * images and its math; or that Pandoc is not installed, or why it could not
+ * read `md`.
+ */
+export async function readWithPandoc(md: string): Promise<PandocReading> {
+  const ran = await runSandboxed([...PANDOC_READER, '--to', 'json'], md);
+  if (!('stdout' in ran)) return ran;
+  const { stdout } = ran;
   let doc: unknown;
   try {
     doc = JSON.parse(stdout);
@@ -179,7 +207,33 @@ export async function readWithPandoc(md: string): Promise<PandocReading> {
   if (!isNode(doc) || !Array.isArray((doc as { blocks?: unknown }).blocks)) {
     return { status: 'failed', why: 'Pandoc wrote no JSON document' };
   }
-  return { status: 'read', ...readAst(doc) };
+  return { status: 'read', ...readAst(doc), apiVersion: (doc as Record<string, unknown>)['pandoc-api-version'] };
+}
+
+/**
+ * The formulas of a reading that Pandoc's own TeX math reader (texmath, which
+ * renders math in a docx) cannot read, or why Pandoc could not be asked.
+ * texmath knows only math commands, so this is what tells math from a TeX
+ * command that reads a file or runs a program, on any TeX engine. Each
+ * formula is given to Pandoc as a paragraph of its own and written as
+ * MathML: a paragraph with no MathML is one texmath could not read (Pandoc
+ * then prints the TeX as text). Nothing else is in that document, so no
+ * markup in the paper can stand in for a formula's MathML.
+ */
+export async function mathPandocCannotRead(
+  reading: Extract<PandocReading, { status: 'read' }>,
+): Promise<{ status: 'read'; unread: PandocMath[] } | { status: 'failed'; why: string }> {
+  const formulas = [...new Map(reading.math.map((m) => [`${m.display ? 'D' : 'I'}${m.tex}`, m])).values()];
+  if (formulas.length === 0) return { status: 'read', unread: [] };
+  const doc = {
+    'pandoc-api-version': reading.apiVersion,
+    meta: {},
+    blocks: formulas.map((m) => ({ t: 'Para', c: [{ t: 'Math', c: [{ t: m.display ? 'DisplayMath' : 'InlineMath' }, m.tex] }] })),
+  };
+  const ran = await runSandboxed(['--from', 'json', '--to', 'html', '--mathml'], JSON.stringify(doc));
+  if (!('stdout' in ran)) return { status: 'failed', why: ran.status === 'missing' ? 'Pandoc is no longer installed' : ran.why };
+  const paragraphs = ran.stdout.split('</p>');
+  return { status: 'read', unread: formulas.filter((_, i) => !(paragraphs[i] ?? '').includes('<math')) };
 }
 
 /** The words of `s`, folded: letters and digits only, lower case. */

@@ -17,9 +17,10 @@
 // absolute path reaches its metadata. It reads raw TeX as text and no YAML
 // block as metadata (PANDOC_READER), a docx or pdf of a text with an image is
 // refused (Pandoc would read the file or fetch the address for it, outside
-// http.ts), and TeX runs with reads and writes kept to its own folder
-// (TEX_SANDBOX_ENV): nothing in the text makes either read a local file or
-// fetch an address.
+// http.ts), and so is a pdf or .tex of math Pandoc's math reader cannot read
+// (TeX would run it as a command). TeX Live's TeX also runs with reads and
+// writes kept to its own folder (TEX_SANDBOX_ENV): nothing in the text makes
+// either read a local file, fetch an address or run a program.
 //
 // A docx or pdf that cannot be made (no Pandoc, no TeX engine) is a refusal
 // that names the missing tool; it is never swapped for a Markdown file.
@@ -42,7 +43,7 @@ import { isPandocPresent, isPdfEnginePresent } from './ecosystem-presence.js';
 import { exportReplacedDir, homeDirs, packageRoot, paperDir, paperFinalStagedFile, realPath } from './paths.js';
 import { describeFinding, EPOCH_W3CDTF, scanExportBuffer, type TraceFormat } from './trace-scan.js';
 import { lastLines, PANDOC_READER, PandocError, runPandoc, TEX_REFUSED_READ, TEX_SANDBOX_ENV } from './pandoc.js';
-import { readWithPandoc } from './verify/pandoc-reading.js';
+import { mathPandocCannotRead, readWithPandoc } from './verify/pandoc-reading.js';
 
 // PKG_ROOT — templates/citation-styles/ resolves against the install root.
 const PKG_ROOT = packageRoot();
@@ -468,8 +469,12 @@ function renderLatex(doc: OfflineDoc): string {
 // export ends, and only the copies in the export folder need to be durable.
 const STAGED: AtomicWriteOptions = { fsync: false };
 
-/** Run Pandoc for an export in `cwd`; its warnings (stderr), or an ExportError that names the failure. */
-async function runExportPandoc(args: string[], cwd: string, format: ExportFormat): Promise<string> {
+/**
+ * Run Pandoc for an export in `cwd`; its warnings (stderr), or an ExportError
+ * that names the failure. A pdf runs TeX in its sandbox (TEX_SANDBOX_ENV).
+ * Exported for its test.
+ */
+export async function runExportPandoc(args: string[], cwd: string, format: ExportFormat): Promise<string> {
   try {
     return (await runPandoc(args, { cwd, ...(format === 'pdf' ? { env: TEX_SANDBOX_ENV } : {}) })).stderr;
   } catch (err) {
@@ -492,26 +497,63 @@ async function runExportPandoc(args: string[], cwd: string, format: ExportFormat
   }
 }
 
+/** `s` on one line, cut to 80 characters, for a refusal's details. */
+const shown = (s: string): string => {
+  const line = s.replace(/\s+/g, ' ').trim();
+  return line.length > 80 ? `${line.slice(0, 80)}…` : line;
+};
+
+// TeX's ^^ notation turns character codes into characters, a backslash
+// among them, before TeX reads a command: `^^5cinput` is `\input`. Pandoc's
+// math reader takes it as text, so a formula holding it is refused itself.
+const TEX_CHAR_CODE = '^^';
+
 /**
  * Why Pandoc may not make a .`format` of `md`, or null when it may: what in
- * it would make Pandoc read a local file or fetch an address. That is an
- * image in a docx or pdf, which Pandoc embeds from wherever its address
- * points: a path outside the paper, or a URL it would fetch itself, outside
- * http.ts's checks and offline mode. (The LaTeX writer only names an image.)
- * The text is read in Pandoc's sandbox; with no Pandoc there is nothing to ask.
+ * it would make Pandoc or TeX read a local file, fetch an address or run a
+ * program.
+ *   - An image in a docx or pdf, which Pandoc embeds from wherever its
+ *     address points: a path outside the paper, or a URL it would fetch
+ *     itself, outside http.ts's checks and offline mode. (The LaTeX writer
+ *     only names an image.)
+ *   - In a pdf or a .tex, TeX math that Pandoc's own math reader cannot
+ *     read, or that holds TeX's ^^ character codes. Math is the one text
+ *     Pandoc passes to TeX as written, and the math reader knows only math
+ *     commands, so this keeps out a command that reads a file (`\input`),
+ *     writes one or runs a program (`\write18`), on any TeX engine: TeX
+ *     Live's sandbox (TEX_SANDBOX_ENV) is not read by MiKTeX, and a .tex is
+ *     compiled by the user's own TeX.
+ * The text is read in Pandoc's sandbox; with no Pandoc there is nothing to
+ * ask (a .tex is then written by the offline writer, which escapes math).
  */
 export async function pandocRefusal(md: string, format: ExportFormat): Promise<ExportError | null> {
-  if (format !== 'docx' && format !== 'pdf') return null;
+  if (format === 'md') return null;
   const reading = await readWithPandoc(md);
   if (reading.status === 'missing') return null;
   if (reading.status === 'failed') return new ExportError('tool-failed', `Pandoc could not read the text (${reading.why}).`);
-  if (reading.images.length === 0) return null;
+  if (format !== 'latex' && reading.images.length > 0) {
+    return new ExportError(
+      'invalid-input',
+      `The paper holds an image, which pensmith does not put in a .${format}: Pandoc would read the file or fetch the ` +
+        "address itself, outside pensmith's checks. Remove it and add the figure to the exported document yourself " +
+        '(an export with --format md keeps it as written).',
+      reading.images.map((src) => `image: ${shown(src)}`),
+    );
+  }
+  if (format === 'docx') return null;
+  const math = await mathPandocCannotRead(reading);
+  if (math.status === 'failed') return new ExportError('tool-failed', `Pandoc could not read the paper's math (${math.why}).`);
+  const unread = new Set(math.unread.map((m) => m.tex));
+  const unsafe = reading.math.filter((m) => unread.has(m.tex) || m.tex.includes(TEX_CHAR_CODE));
+  if (unsafe.length === 0) return null;
+  const ext = format === 'latex' ? 'tex' : format;
   return new ExportError(
     'invalid-input',
-    `The paper holds an image, which pensmith does not put in a .${format}: Pandoc would read the file or fetch the ` +
-      "address itself, outside pensmith's checks. Remove it and add the figure to the exported document yourself " +
-      '(an export with --format md keeps it as written).',
-    reading.images.map((src) => `image: ${src.length > 80 ? `${src.slice(0, 80)}…` : src}`),
+    `The paper's math holds TeX that Pandoc's math reader cannot read, which pensmith does not pass to TeX in a .${ext}: ` +
+      'TeX would run it as a command, which may read a local file into the document or run a program. ' +
+      'Write the formula with standard math commands, without ^^ character codes ' +
+      '(an export with --format docx or md keeps it as written).',
+    [...new Set(unsafe.map((m) => `math: ${shown(m.tex)}`))],
   );
 }
 
