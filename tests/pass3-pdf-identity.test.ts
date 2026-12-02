@@ -326,6 +326,44 @@ for (const reviewed of ['Reviewed by:', 'Reviewed by']) {
   });
 }
 
+// A work's own PDF can print its title within a longer line above its title
+// that is no other work's: a manuscript's running head, or the work's own
+// citation line, which names its authors before the title as a reference
+// does. Such a PDF is still the work.
+for (const [title, above] of [
+  ['Deep Learning', ['Running head: DEEP LEARNING']],
+  [TIME_CELLS, ['Running head: TIME CELLS IN THE HIPPOCAMPUS']],
+  ['Time Cells in the Hippocampus', ['Citation: Doe J, Roe K. Time Cells in the Hippocampus. Brain Sci. 2014, 5, 123.']],
+  [TIME_CELLS, [`Citation: Doe J, Roe K. ${TIME_CELLS}. Brain Sci. 2014, 5, 123.`]],
+  [TIME_CELLS, [`Doe, J., & Roe, K. (2014). ${TIME_CELLS}. Brain Sci., 5, 123.`]],
+  [TIME_CELLS, [`Please cite this article as: J. Doe, K. Roe, ${TIME_CELLS}, Brain Sci. (2014)`]],
+  [TIME_CELLS, [`To cite this article: Jane Doe & Kim Roe (2014) ${TIME_CELLS}, Brain Sci, 5:2, 123-145`]],
+  // A citation line that wraps before or after the title.
+  [TIME_CELLS, ['Citation: Doe J, Roe K.', `${TIME_CELLS}. Brain Sci. 2014, 5, 123.`]],
+  [TIME_CELLS, [`Citation: Doe J, Roe K. ${TIME_CELLS}.`, 'Brain Sci. 2014, 5, 123.']],
+] as const) {
+  test(`pass 3: a work's own PDF with "${above.join(' / ').slice(0, 50)}" above its title is the work`, async () => {
+    const own = textPdf([...above, title, 'Jane Doe and Kim Roe', 'Abstract', OWN_SAYS]);
+    const results = await pass3(OWN_DRAFT, doeBib(title), { '/own.pdf': own });
+    assert.deepEqual(results.map((r) => r.verdict), ['OK', 'NOT_FOUND'], showPass3(results));
+    for (const r of results) assert.doesNotMatch(r.reason, /could not confirm/);
+  });
+}
+
+// A work about the cited one that names its authors before the title, as
+// prose or as a reference does, is still not confirmed as the work.
+for (const above of [
+  ['Retrospective', `Doe and Roe’s “${TIME_CELLS}” revisited`, 'John Smith'],
+  [`Revisiting Doe J, Roe K. ${TIME_CELLS}`, 'John Smith, University of Somewhere'],
+  [`Revisiting Doe J, Roe K. ${TIME_CELLS}`, 'J. Smith'],
+]) {
+  test(`pass 3: "${above.join(' / ').slice(0, 60)}" above the work's title and byline is not confirmed as the work`, async () => {
+    const results = await pass3(COMMENTARY_DRAFT, doeBib(TIME_CELLS), { '/r.pdf': textPdf([...above, TIME_CELLS, 'Jane Doe and Kim Roe', COMMENTARY_SAYS]) });
+    assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE'], showPass3(results));
+    assert.match(results[0]!.reason, /^quote found word for word, but in the .*\/r\.pdf, which pensmith could not confirm is the cited work \(/);
+  });
+}
+
 test('pass 3: a commentary listed after the work\'s own doubtful copy is not read in its place', async () => {
   const title = 'Time cells in the hippocampus';
   // pdf.js ran the label into the title, so the work's own copy is only suspected of being it.

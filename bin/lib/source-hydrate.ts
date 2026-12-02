@@ -487,9 +487,9 @@ function wholeTitleOf(c: SourceCandidate): string {
 // 36(1), 2020", "Advance Access Publication Date"), templates' headers
 // ("Noname manuscript No.", "Typeset using LATEX"), a permission notice, the
 // editor who handled the paper (EDITED_BY, "... handled this article"),
-// identifiers.
+// identifiers, a manuscript's running head ("Running head: DEEP LEARNING").
 const NOT_A_TITLE =
-  /https?:\/\/|www\.|©|\bcopyright\b|\blicen[cs]e|\bdoi\b|\barxiv\b|\bissn\b|\bpreprint\b|\bjournal of\b|\bproceedings\b|\bvol(?:ume)?\.?\s*\d|\bpp\.\s*\d|\d\s*\((?:1[89]|20)\d\d\)|\((?:1[89]|20)\d\d\)[\s,.:;]*\d|\breceived\b|\baccepted\b|\bsciencedirect\b|\bcontents lists available\b|\bpublished (?:as|in|online|by)\b|\bunder review\b|\bto appear in\b|\bpage \d+ of \d+\b|\bnoname manuscript\b|\bwill be inserted by the editor\b|\btypeset using\b|^\W*draft version\b|\bauthor manuscript\b|\bhereby grants?\b|\bgrants? permission\b|\bproper attribution\b|^\W*special (?:issue|section)\b|\bthis (?:article|paper) is part of\b|^\W*retracted article\W*$|^\W*\d+\W*$|\bhandled (?:this|the) (?:article|paper|manuscript)\b|\b\d+\s*\(\s*\d+(?:\s*[-–]\s*\d+)?\s*\)\s*[,:]|\bpublication date\b|\badvance access\b|\b[a-z0-9-]+\.(?:com|org|net|edu|gov)\//i;
+  /^\W*(?:running (?:head|title)|short title)\s*:|https?:\/\/|www\.|©|\bcopyright\b|\blicen[cs]e|\bdoi\b|\barxiv\b|\bissn\b|\bpreprint\b|\bjournal of\b|\bproceedings\b|\bvol(?:ume)?\.?\s*\d|\bpp\.\s*\d|\d\s*\((?:1[89]|20)\d\d\)|\((?:1[89]|20)\d\d\)[\s,.:;]*\d|\breceived\b|\baccepted\b|\bsciencedirect\b|\bcontents lists available\b|\bpublished (?:as|in|online|by)\b|\bunder review\b|\bto appear in\b|\bpage \d+ of \d+\b|\bnoname manuscript\b|\bwill be inserted by the editor\b|\btypeset using\b|^\W*draft version\b|\bauthor manuscript\b|\bhereby grants?\b|\bgrants? permission\b|\bproper attribution\b|^\W*special (?:issue|section)\b|\bthis (?:article|paper) is part of\b|^\W*retracted article\W*$|^\W*\d+\W*$|\bhandled (?:this|the) (?:article|paper|manuscript)\b|\b\d+\s*\(\s*\d+(?:\s*[-–]\s*\d+)?\s*\)\s*[,:]|\bpublication date\b|\badvance access\b|\b[a-z0-9-]+\.(?:com|org|net|edu|gov)\//i;
 
 // The editor who handled a paper ("Communicated by ...", "Edited by ...").
 const EDITED_BY = /^\W*(?:communicated|edited|handled|recommended) by\b/i;
@@ -581,7 +581,8 @@ function whyNot(shown: string, r: Hydration, titlePrinted: boolean): string {
  *     in its title block, with one of its authors named next to it and no
  *     other work above it: no other work's byline (one name under a title
  *     counts) or running text, and no line that prints the title within
- *     longer text.
+ *     longer text, but for the work's own citation line, which names its
+ *     authors before the title as a reference does, and a running head.
  *   - `refuted`: it does not print the title at all, which fails to show
  *     that it is the work, or prints it under or within a notice's or a
  *     supplement's heading ("A commentary on", "Commentary: <title>"), which
@@ -653,6 +654,45 @@ function bylineUnderTitle(c: NamedWork, lines: readonly string[], i: number): bo
   );
 }
 
+// The label of a work's own citation line ("Citation:", "To cite this article:").
+const CITE_LABEL =
+  /^\W*(?:citation|cite (?:this|as)|to cite this (?:article|paper)|how to cite(?: this (?:article|paper))?|please cite this (?:article|paper)(?: in press)? as)\b/i;
+
+/**
+ * Whether `text` names one of `c`'s authors as a reference does: after a
+ * citation line's label, or with initials ("Doe J", "Doe, J.", "Doe JA",
+ * "J. Doe"). A work's own citation line does so before its title
+ * ("Citation: Doe J, Roe K. <title>. Brain Sci. 2014"); a work about it names
+ * them as prose does ("Doe and Roe's <title> revisited").
+ */
+function citesAuthor(c: NamedWork, text: string): boolean {
+  if (CITE_LABEL.test(text) && shareNamed(c, bylineWords(text)) > 0) return true;
+  // Accents go and case stays, so initials can be told from words.
+  const cased = nfkcNormalize(text);
+  const lower = cased.toLowerCase();
+  return familyKeys(c).some((k) => {
+    if (k.length < 2) return false;
+    for (let at = lower.indexOf(k); at >= 0; at = lower.indexOf(k, at + 1)) {
+      const end = at + k.length;
+      if (/\p{L}/u.test(lower[at - 1] ?? '') || /\p{L}/u.test(lower[end] ?? '')) continue;
+      if (/^,?\s+\p{Lu}(?:\.|\p{Lu}{0,2}(?!\p{L}))/u.test(cased.slice(end)) || /\p{Lu}\.\s*$/u.test(cased.slice(0, at))) return true;
+    }
+    return false;
+  });
+}
+
+/** The text of `line` before its first `n` letters, as letters() counts them. */
+function beforeLetters(line: string, n: number): string {
+  let count = 0;
+  let at = 0;
+  for (const ch of line) {
+    if (count >= n) break;
+    count += letters(ch).length;
+    at += ch.length;
+  }
+  return line.slice(0, at);
+}
+
 /**
  * Whether `line` is running text, as another work's above a title is: seven
  * words or more of a sentence, which is no licence or other furniture
@@ -715,6 +755,10 @@ export function pdfIdentity(text: string, work: PrintedWork): PdfIdentity {
   // work about the cited one can do that above the title and byline it
   // reprints ("Revisiting “<title>”"), so no title below it is confirmed.
   let within: number | undefined;
+  // The lines of the work's own citation line, which prints its title within
+  // longer text after its authors ("Citation: Doe J, Roe K. <title>. Brain
+  // Sci. 2014"), and is no other work's.
+  const citation = new Set<number>();
   for (let p = title ? all.indexOf(title) : -1; p >= 0; p = all.indexOf(title, p + 1)) {
     const first = lineAt(p);
     const last = lineAt(p + title.length - 1);
@@ -732,8 +776,16 @@ export function pdfIdentity(text: string, work: PrintedWork): PdfIdentity {
     }
     const other =
       (within !== undefined && within < first ? opening[within] : undefined) ??
-      above.find((l, i) => othersByline(work, l) || runningText(l) || bylineUnderTitle(work, above, i));
-    if (!whole && first < blockEnd && titleLike(opening[first]!)) within ??= first;
+      above.find((l, i) => !citation.has(i) && (othersByline(work, l) || runningText(l) || bylineUnderTitle(work, above, i)));
+    if (!whole) {
+      // The authors a citation line names before the title: on the title's line, or on the line before when the title starts its line.
+      const mid = p > starts[first]!;
+      if (citesAuthor(work, mid ? beforeLetters(opening[first]!, p - starts[first]!) : (opening[first - 1] ?? ''))) {
+        for (let i = mid ? first : first - 1; i <= last; i++) citation.add(i);
+      } else if (first < blockEnd && titleLike(opening[first]!)) {
+        within ??= first;
+      }
+    }
     let why: string | undefined;
     if (!whole) why = 'it prints the title only within a longer line';
     else if (first >= blockEnd) why = 'it prints the title only below its opening lines';

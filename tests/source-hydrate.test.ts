@@ -357,6 +357,9 @@ test('a publisher\'s labels, running heads and editor lines above a paper\'s tit
     ['Version of Record', 'Accepted Manuscript'],
     ['Workshop Track - ICLR 2018'],
     ['Check for updates'],
+    // An APA manuscript's running head.
+    ['Running head: NUMPY ARRAYS'],
+    ['Running head: THE NUMPY ARRAY: A STRUCTURE FOR EFFICIENT NUMERICAL COMPUTATION'],
   ]) {
     assert.match(await workOf([...header, CITED, OWN_BYLINE, NUMPY_DOI]), /NumPy/, header.join(' / '));
   }
