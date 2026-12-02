@@ -26,7 +26,14 @@
 //         retraction `pensmith ack` too; but when the last revise of this
 //         same draft and record changed nothing (REVISE.json) → attention,
 //         with why, so the same refusal is not paid for again;
-//       * failed on placeholder, empty or uncited text → write N --force;
+//       * failed on placeholder or empty text → write N --force, which loses
+//         nothing; but under PENSMITH_NO_LLM, where write would only save
+//         another placeholder, attention;
+//       * failed on a draft that cites none of its assigned sources →
+//         attention: the drafter never saves one, so the user wrote it or a
+//         revise took its last citation out, and bare `pensmith` never
+//         replaces it (redrafting it is the user's call, and with only
+//         blocked sources it would loop through revise forever);
 //       * failed only because a registry did not answer (UNRESOLVED) → verify;
 //         an UNRESOLVED that verify would only repeat (the entry has no
 //         identifier of its own, as a chapter whose only ISBN is its
@@ -73,7 +80,8 @@ import { readExportRecord } from './export-record.js';
 import { currentReviseOutcome } from './revise-outcome.js';
 import { readCompileRefusal, refusalFor, type CompileRefusal } from './compile-refusal.js';
 import { isOfflineMode, networkMode } from './network-mode.js';
-import { isNoLlmMode, isPlaceholderParsed } from './placeholder.js';
+import { isNoLlmMode, isPlaceholderParsed, isPlaceholderText } from './placeholder.js';
+import { isDryRun } from './atomic-write.js';
 import { isBlockingVerdict, REPAIRABLE_VERDICTS, TEXT_VERDICTS } from './verify/verdict-rows.js';
 import { fileSha256, readVerificationRecord, sha256, UNCHECKED_QUOTE, type VerificationRecord } from './verify/verification-record.js';
 import { VERSION } from './version.generated.js';
@@ -339,9 +347,23 @@ function routeRecorded(
 
   if (!record.checked) {
     // verify stopped before checking anything (placeholder or empty text, no
-    // bibliography): its reason says what to do.
+    // bibliography): its reason says what to do. Redrafting replaces only a
+    // placeholder or an empty draft, never text someone wrote; and a
+    // placeholder under PENSMITH_NO_LLM would only be replaced by another.
     const reason = record.reason ?? 'verify could not check it';
-    if (record.status === 'failed') return { verb: 'write', n, slug, force: true, why: `${where} was not verified: ${reason}` };
+    if (record.status === 'failed') {
+      const text = draft.toString('utf8');
+      const placeholder = isPlaceholderText(text);
+      // A dry run sets PENSMITH_NO_LLM only so that nothing can call a model;
+      // it describes the step a real run would take.
+      if (placeholder && isNoLlmMode() && !isDryRun()) {
+        return {
+          verb: 'status', reason: 'attention', section: s,
+          why: `${where} was not verified: ${reason}; with PENSMITH_NO_LLM set no model can draft it — configure a model, then run \`pensmith write ${n} --force\``,
+        };
+      }
+      if (placeholder || text.trim() === '') return { verb: 'write', n, slug, force: true, why: `${where} was not verified: ${reason}` };
+    }
     return { verb: 'status', reason: 'attention', section: s, why: `${where} could not be verified: ${reason}` };
   }
 
@@ -359,10 +381,20 @@ function routeRecorded(
   // Failed on its verdicts.
   const blocking = blockingVerdicts(record);
   if (blocking.length === 0) {
-    const reason = record.reason ?? `verify failed it (PLAN.md says ${planStatus})`;
     // decideStatus's only failure without a blocking verdict: a draft that
-    // cites none of its assigned sources, which a new draft fixes.
-    return { verb: 'write', n, slug, force: true, why: `${where} failed verification: ${reason}` };
+    // cites none of its assigned sources. The drafter never saves one, so
+    // the user wrote it, or a revise took out its last citation; a new draft
+    // would replace the user's words, or loop back through revise when the
+    // section's only sources are blocked. The user decides.
+    const reason = record.reason ?? `verify failed it (PLAN.md says ${planStatus})`;
+    const sources = assignedSources.length > 0 ? ` (${assignedSources.map((k) => `[@${k}]`).join(', ')})` : '';
+    return {
+      verb: 'status', reason: 'attention', section: s,
+      why: `${where} failed verification: ${reason} — cite one of its assigned sources${sources} in DRAFT.md where it supports a claim, ` +
+        `or change assigned_sources in its PLAN.md (\`pensmith plan ${n} --force\` plans it again), or redraft it with \`pensmith write ${n} --force\` ` +
+        '(which replaces DRAFT.md, keeping the current one as DRAFT.md.bak); bare `pensmith` never replaces a draft on its own; ' +
+        `then run \`pensmith verify ${n}\``,
+    };
   }
   const repairable = blocking.filter((b) => REPAIRABLE_VERDICTS.has(b.verdict));
   if (repairable.length > 0) {

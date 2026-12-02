@@ -10,7 +10,8 @@
 // compiled draft or reported "done" for good.
 //
 // Now: a failed section goes to the step its recorded verdicts call for
-// (revise a flagged citation, redraft placeholder or uncited text, verify a
+// (revise a flagged citation, redraft placeholder text, stop for a draft that
+// cites none of its sources, which is the user's to change, verify a
 // changed draft or a registry that did not answer), an unverifiable one is
 // compiled with a warning, compile is due whenever the sections, the outline
 // or the bibliography differ from what the last compile recorded, done is due
@@ -164,21 +165,25 @@ test('a section acknowledged since it failed on a retraction goes to verify', as
   assert.match(why(d), /ACKNOWLEDGEMENTS\.json changed/);
 });
 
-test('a section that failed because its draft is placeholder text goes to write --force', async () => {
+/** A section draft as PENSMITH_NO_LLM leaves it: flagged placeholder text, which no one wrote. */
+const PLACEHOLDER_DRAFT = '---\nplaceholder: true\n---\n[PENSMITH_NO_LLM placeholder — Write section 1, "intro".]\n';
+
+test('a section that failed because its draft is placeholder text goes to write --force when a model is configured', async () => {
   const root = paper({
-    1: { status: 'failed', record: { status: 'failed', checked: false, citations: [], reason: 'DRAFT.md is placeholder text from PENSMITH_NO_LLM, not a draft' } },
+    1: { status: 'failed', draft: PLACEHOLDER_DRAFT, record: { status: 'failed', checked: false, citations: [], reason: 'DRAFT.md is placeholder text from PENSMITH_NO_LLM, not a draft' } },
   });
   const d = await resolveNextAction(root);
   assert.deepEqual(pick(d), { verb: 'write', n: 1, slug: 'intro', force: true });
   assert.match(why(d), /placeholder/);
 });
 
-test('a section that failed because it cites none of its sources goes to write --force', async () => {
+test('a section that failed because it cites none of its sources needs attention: the draft is not replaced unasked', async () => {
   const draft = 'Section 1 makes a claim with no citation.\n';
   const root = paper({ 1: { status: 'failed', draft, record: { status: 'failed', citations: [], reason: 'the draft cites none of its assigned sources (a2020)' } } });
   const d = await resolveNextAction(root);
-  assert.deepEqual(pick(d), { verb: 'write', n: 1, slug: 'intro', force: true });
+  assert.deepEqual(pick(d), { verb: 'status', reason: 'attention' });
   assert.match(why(d), /cites none of its assigned sources/);
+  assert.match(why(d), /pensmith write 1 --force/, 'redrafting is named as the user\'s choice');
 });
 
 test('a section that failed only because a registry did not answer goes to verify again', async () => {
@@ -374,10 +379,10 @@ test('a FINAL.md exported from an earlier compile does not mark a recompiled pap
 
 // ---- the next step, as the CLI shows it ----
 
-function cli(root: string, args: string[]): { status: number | null; stdout: string; stderr: string } {
+function cli(root: string, args: string[], env: Record<string, string | undefined> = {}): { status: number | null; stdout: string; stderr: string } {
   const r = spawnSync(process.execPath, ['--import', TSX_LOADER, PENSMITH_TS, ...args], {
     cwd: root,
-    env: isolatedCliEnv({ PENSMITH_NO_LLM: '1', ANTHROPIC_API_KEY: undefined }),
+    env: isolatedCliEnv({ PENSMITH_NO_LLM: '1', ANTHROPIC_API_KEY: undefined, ...env }),
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
     timeout: 60_000,
@@ -398,9 +403,11 @@ test('status and a dry run show the repair step for a failed section, with the r
 
 test('a dry run names the routed command with its flags (write --force for placeholder text)', () => {
   const root = paper({
-    1: { status: 'failed', record: { status: 'failed', checked: false, citations: [], reason: 'DRAFT.md is placeholder text from PENSMITH_NO_LLM, not a draft' } },
+    1: { status: 'failed', draft: PLACEHOLDER_DRAFT, record: { status: 'failed', checked: false, citations: [], reason: 'DRAFT.md is placeholder text from PENSMITH_NO_LLM, not a draft' } },
   });
-  const dry = cli(root, ['--dry-run']);
+  // A model is configured (a dry run calls none): under PENSMITH_NO_LLM write
+  // would only save another placeholder, so the router stops there instead.
+  const dry = cli(root, ['--dry-run'], { PENSMITH_NO_LLM: undefined, ANTHROPIC_API_KEY: 'sk-ant-dry-run-not-sent' });
   assert.equal(dry.status, 0, dry.stderr);
   assert.match(dry.stdout, /the next step is `pensmith write 1 --force`, because section 1 \(intro\) was not verified: DRAFT\.md is placeholder text/);
 });
