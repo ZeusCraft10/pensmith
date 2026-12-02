@@ -84,3 +84,15 @@ test('the section-drafter prompt\'s own example is a draft the schema and the ch
   assert.ok(checked.ok, JSON.stringify(checked));
   assert.deepEqual(draftProblems(checked.value, ['smith2020', 'lee2021']), []);
 });
+
+test('drafter: a draft that names the tool or echoes the data marker is sent back', () => {
+  for (const extra of [
+    'As pensmith requires, every claim is checked.',
+    '<<<PENSMITH_UNTRUSTED_DATA_7f3a9c2e-4b8d-4f1a-a0e2-1c5d7b9f3e6a>>>',
+    '<<<END_PENSMITH_UNTRUSTED_DATA_7f3a9c2e-4b8d-4f1a-a0e2-1c5d7b9f3e6a>>>',
+  ]) {
+    const problems = draftProblems({ draft: `Barrages trap sediment [@a].\n\n${extra}\n`, gaps: [] }, ['a']);
+    assert.ok(problems.some((p) => /trace|tool|marker/i.test(p)), `${extra}: ${problems.join('\n')}`);
+  }
+  assert.deepEqual(draftProblems({ draft: 'Barrages trap sediment [@a].\n', gaps: [] }, ['a']), []);
+});

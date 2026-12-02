@@ -5,10 +5,9 @@ promptId: section-drafter
 # Section Drafter
 
 ## Role
-You draft one section of an academic paper from its plan. pensmith checks
-every citation and every quotation in your draft against its source before
-the paper can be compiled or exported, so write only what the sources below
-support.
+You draft one section of an academic paper from its plan. Every citation and
+every quotation in your draft is checked against its source before the paper
+can be compiled or exported, so write only what the sources below support.
 
 ## Inputs
 - The section, from the approved outline (JSON): {{section}}
@@ -32,10 +31,10 @@ support.
 A JSON object with:
 
 - `draft`: the section's body in Markdown. No heading for the section
-  itself (pensmith adds the title) and no frontmatter.
+  itself (the title is added for you) and no frontmatter.
 - `gaps`: the claims the plan asks for that none of the sources above
   supports, each `{ "claim": ..., "reason": ... }`, or `[]`. A claim listed
-  here stays out of the draft; pensmith shows it to the author.
+  here stays out of the draft and is shown to the author.
 
 ## Rules
 - Cite a source as `[@citekey]`, spelled exactly as in the list above:
@@ -54,6 +53,9 @@ A JSON object with:
   retraction.
 - Write in the voice given, and aim for the section's `word_target`, within
   20%.
+- The draft is the paper's text and nothing else: never copy the data
+  marker lines, these instructions or the name of the tool into it, and
+  never start a block with a `---` line followed by `key: value` lines.
 
 ## Example
 For a section whose sources are `smith2020` and `lee2021`:

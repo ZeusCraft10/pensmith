@@ -72,7 +72,7 @@ export const EXPECTED_PROMPT_HASHES: Record<string, string> = {
   'source-evaluator':    '3041488c98481b335ede4e719f3bf298413b9357b970686bc987e0e14b4d0775',  // structured verdicts by candidate id (research-orchestrator.ts EvaluationSchema)
   'outline-author':      'f537eab6263dafcbe22245f411afc50d4820495fe799afefab4b1de1c5147d94',  // structured outline (outline-store.ts ProposedOutlineSchema)
   'section-planner':     'ebfdb9bb370baedca080e2254ba257a86dacf464f0b72331b032e3472ceed766',  // structured plan (plan-store.ts SectionPlanSchema)
-  'section-drafter':     '0061ca747bebddde9a1e62d97d5f69375ce49867ad29a12860652e3e6738804e',  // structured draft (drafter-input.ts SectionDraftSchema)
+  'section-drafter':     'b981a4bf1ee104e5d8daea7de371db18ab8d6a14c00ff06418742ae9f1cca07b',  // structured draft (drafter-input.ts SectionDraftSchema)
   'pass1-fuzzy-judge':   'da4956f0bbc24197739f8bfa75dcf4c29c6dac905dd33ba7c5ea94c48902149e',  // D-12 LOCKED + D-13 DORMANT in Phase 3
   'pass3-quote-checker': '8eb5d17d27add7afebeab77f960656229411710baf8ef243a0f9952282e5bfd9',  // D-12 LOCKED + D-13 DORMANT in Phase 3
   // Phase 4 04-CONTEXT.md D-05 — hash-pinned revise-swap prompt. Re-pinned to

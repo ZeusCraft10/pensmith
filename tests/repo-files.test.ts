@@ -306,7 +306,7 @@ export const PENDING_HASH_PINS: ReadonlyArray<{ slug: string; path: string; deci
   { slug: 'source-evaluator',    path: 'templates/prompts/source-evaluator.md',    decision: 'D-12', hash: '3041488c98481b335ede4e719f3bf298413b9357b970686bc987e0e14b4d0775' },
   { slug: 'outline-author',      path: 'templates/prompts/outline-author.md',      decision: 'D-12', hash: 'f537eab6263dafcbe22245f411afc50d4820495fe799afefab4b1de1c5147d94' },  // structured outline, matching ProposedOutlineSchema
   { slug: 'section-planner',     path: 'templates/prompts/section-planner.md',     decision: 'D-12', hash: 'ebfdb9bb370baedca080e2254ba257a86dacf464f0b72331b032e3472ceed766' },  // structured plan, matching SectionPlanSchema
-  { slug: 'section-drafter',     path: 'templates/prompts/section-drafter.md',     decision: 'D-12', hash: '0061ca747bebddde9a1e62d97d5f69375ce49867ad29a12860652e3e6738804e' },
+  { slug: 'section-drafter',     path: 'templates/prompts/section-drafter.md',     decision: 'D-12', hash: 'b981a4bf1ee104e5d8daea7de371db18ab8d6a14c00ff06418742ae9f1cca07b' },
   { slug: 'pass1-fuzzy-judge',   path: 'templates/prompts/pass1-fuzzy-judge.md',   decision: 'D-12 + D-13 DORMANT in Phase 3', hash: 'da4956f0bbc24197739f8bfa75dcf4c29c6dac905dd33ba7c5ea94c48902149e' },
   { slug: 'pass3-quote-checker', path: 'templates/prompts/pass3-quote-checker.md', decision: 'D-12 + D-13 DORMANT in Phase 3', hash: '8eb5d17d27add7afebeab77f960656229411710baf8ef243a0f9952282e5bfd9' },
   { slug: 'apa-csl',             path: 'templates/citation-styles/apa.csl',        decision: 'D-22 (different chokepoint)',    hash: '249341f13df5cff992efdc71e12b9888678f8e4ad69e17fe12bd2c5245681094' },

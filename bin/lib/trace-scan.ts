@@ -9,7 +9,10 @@
 //
 // The paper's own words are not a trace. A match inside the document body that
 // also appears in the author's manuscript (or, for words, in the titles and
-// names of the cited works) is allowed. Metadata parts get no such allowance.
+// names of the cited works) is allowed. Metadata parts get no such allowance,
+// and neither do pensmith's own marks: its name, the marker round the data its
+// prompts show, and its paper folder. The manuscript is model-written, and a
+// drafter can echo its prompt, so those are never the author's words.
 
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -17,6 +20,7 @@ import { pathToFileURL } from 'node:url';
 import JSZip from 'jszip';
 import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFStream, PDFString } from 'pdf-lib';
 import { realPath } from './paths.js';
+import { FENCE_ID } from './untrusted-fence.js';
 
 /** The one timestamp an exported docx carries (the scrubber writes it, the scanner allows it). */
 export const EPOCH_W3CDTF = '1970-01-01T00:00:00Z';
@@ -46,13 +50,17 @@ export interface TraceScanContext {
 interface Pattern {
   what: string;
   re: RegExp;
-  /** A path is never excused by the bibliography, only by the author's text. */
-  kind: 'word' | 'path';
+  /**
+   * A path is never excused by the bibliography, only by the author's text;
+   * pensmith's own marks (`mark`) are never excused at all.
+   */
+  kind: 'word' | 'path' | 'mark';
 }
 
 // A stamp may be wrapped across lines, so words are separated by any whitespace.
 const WORD_PATTERNS: readonly Pattern[] = [
-  { what: 'tool name', re: /pensmith/gi, kind: 'word' },
+  { what: 'tool name', re: /pensmith/gi, kind: 'mark' },
+  { what: 'data marker', re: new RegExp(`UNTRUSTED_DATA|${FENCE_ID}`, 'gi'), kind: 'mark' },
   { what: 'generator stamp', re: /generated\s+(?:by|with)\b/gi, kind: 'word' },
   { what: 'generator stamp', re: /\bvia\s+pandoc\b/gi, kind: 'word' },
 ];
@@ -62,7 +70,7 @@ const WORD_PATTERNS: readonly Pattern[] = [
 // or path character before the slash. Each match runs to the end of the path.
 const PATH_TAIL = String.raw`[^\s"'<>(){}\[\]]*`;
 const PATH_PATTERNS: readonly Pattern[] = [
-  { what: 'paper folder path', re: new RegExp(String.raw`(?<![\w.-])\.paper[\\/]${PATH_TAIL}`, 'g'), kind: 'path' },
+  { what: 'paper folder path', re: new RegExp(String.raw`(?<![\w.-])\.paper[\\/]${PATH_TAIL}`, 'g'), kind: 'mark' },
   { what: 'Claude folder path', re: new RegExp(String.raw`(?<![\w.-])\.claude[\\/]${PATH_TAIL}`, 'g'), kind: 'path' },
   {
     what: 'absolute local path',
@@ -145,7 +153,7 @@ function prepare(ctx: TraceScanContext): Prepared {
 }
 
 function excused(match: string, kind: Pattern['kind'], prep: Prepared, strict: boolean): boolean {
-  if (strict) return false;
+  if (strict || kind === 'mark') return false;
   const m = comparable(match);
   if (prep.author !== null && prep.author.includes(m)) return true;
   return kind === 'word' && prep.bibliographic !== null && prep.bibliographic.includes(m);

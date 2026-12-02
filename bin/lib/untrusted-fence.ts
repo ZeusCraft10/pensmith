@@ -19,7 +19,8 @@
 
 import { escapeTemplateTokens } from './intake-parse.js';
 
-const FENCE_ID = '7f3a9c2e-4b8d-4f1a-a0e2-1c5d7b9f3e6a';
+/** The marker's own ID: unique to pensmith, so it is a trace wherever it turns up (trace-scan.ts). */
+export const FENCE_ID = '7f3a9c2e-4b8d-4f1a-a0e2-1c5d7b9f3e6a';
 export const FENCE_OPEN = `<<<PENSMITH_UNTRUSTED_DATA_${FENCE_ID}>>>`;
 export const FENCE_CLOSE = `<<<END_PENSMITH_UNTRUSTED_DATA_${FENCE_ID}>>>`;
 
