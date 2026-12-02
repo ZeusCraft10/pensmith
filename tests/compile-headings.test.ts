@@ -85,3 +85,21 @@ test('compile: with no paper title in the outline, sections still get headings',
   const root = seed('', [{ slug: 'intro', title: 'Introduction', draft: 'Body.\n' }]);
   assert.equal(await compiled(root), '## Introduction\n\nBody.\n');
 });
+
+test('compile: a draft that opens with a subheading keeps its section title, and its headings nest under it', async () => {
+  const root = seed('Paper', [
+    { slug: 'intro', title: 'Introduction', draft: 'Intro body.\n' },
+    { slug: 'methods', title: 'Methods', draft: '### Data sources\n\nWe used X.\n\n### Analysis\n\nWe did Y.\n' },
+    // A level-2 heading that is not the section's title is a subheading of it.
+    { slug: 'results', title: 'Results', draft: '## Background\n\nB.\n\n### Detail\n\nD.\n' },
+    // So is a top-level one.
+    { slug: 'discussion', title: 'Discussion', draft: '# Limits\n\nL.\n' },
+  ]);
+  assert.equal(
+    await compiled(root),
+    '# Paper\n\n## Introduction\n\nIntro body.\n\n' +
+      '## Methods\n\n### Data sources\n\nWe used X.\n\n### Analysis\n\nWe did Y.\n\n' +
+      '## Results\n\n### Background\n\nB.\n\n#### Detail\n\nD.\n\n' +
+      '## Discussion\n\n### Limits\n\nL.\n',
+  );
+});

@@ -171,22 +171,43 @@ function normalizeTrailingNewline(s: string): string {
   return s.replace(/\n+$/, '') + '\n';
 }
 
+/** A heading's text as compared with an outline title: closing #s, case and spacing aside. */
+function headingText(s: string): string {
+  return s.replace(/\s+#+\s*$/, '').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+/** `body` with each heading outside code moved `by` levels down (up for a negative `by`), kept between 1 and 6. */
+function shiftHeadings(body: string, by: number): string {
+  if (by === 0) return body;
+  const code = codeRanges(body);
+  return body.replace(/^(#{1,6})(?=\s)/gm, (m: string, hashes: string, at: number) =>
+    code.some(([a, b]) => at >= a && at < b) ? m : '#'.repeat(Math.min(6, Math.max(1, hashes.length + by))),
+  );
+}
+
 /**
- * `draft` under a `## <title>` heading. A draft that already opens with a
- * heading keeps it; one that opens with a top-level `# ` heading has all its
- * headings moved down a level, so the paper title stays the only `# `.
- * A `#` line inside a code block is code and stays as it is.
+ * `draft` under a `## <title>` heading. A draft that opens with its own title
+ * as a heading keeps it, moved to level 2 with the headings under it. Any
+ * other draft gets the outline's title, and its own headings move down so
+ * the shallowest is level 3: a subheading the draft opens with, or a `## `
+ * or `# ` heading of another name, is part of the section, never its title.
+ * The paper title stays the only `# `. A `#` line inside a code block is code
+ * and stays as it is.
  */
 function withSectionHeading(draft: string, title: string): string {
   const body = draft.replace(/^\s+/, '');
-  if (/^#{2,6}\s/.test(body)) return body;
-  if (/^#\s/.test(body)) {
-    const code = codeRanges(body);
-    return body.replace(/^(#{1,5})(?=\s)/gm, (m: string, hashes: string, at: number) =>
-      code.some(([a, b]) => at >= a && at < b) ? m : `#${hashes}`,
-    );
+  const name = title.trim();
+  const code = codeRanges(body);
+  const levels = [...body.matchAll(/^(#{1,6})\s/gm)]
+    .filter((m) => !code.some(([a, b]) => m.index >= a && m.index < b))
+    .map((m) => m[1]!.length);
+  const opening = /^(#{1,2})\s+(.*)$/m.exec(body.split('\n', 1)[0] ?? '');
+  if (opening && (!name || headingText(opening[2]!) === headingText(name))) {
+    return shiftHeadings(body, 2 - opening[1]!.length);
   }
-  return title.trim() ? `## ${title.trim()}\n\n${body}` : body;
+  if (!name) return body;
+  const shallowest = levels.length > 0 ? Math.min(...levels) : 3;
+  return `## ${name}\n\n${shiftHeadings(body, Math.max(0, 3 - shallowest))}`;
 }
 
 /** Split markdown into paragraphs (blocks separated by blank lines). */
