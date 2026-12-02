@@ -705,8 +705,6 @@ export interface ExportOptions {
   paperRoot?: string;
   /** Injectable Pandoc presence (deterministic tests); defaults to a live probe. */
   pandocPresent?: boolean;
-  /** Whether pdflatex is present, as the caller already probed it; probed live otherwise (only for a pdf). */
-  pdfEnginePresent?: boolean;
   /** Citation style key (`apa`, `ieee`, ...). Defaults to `apa`. */
   style?: string;
   /**
@@ -821,19 +819,24 @@ async function moveFolder(from: string, to: string): Promise<string> {
 }
 
 /**
- * Run `step` on every item at once and wait for all of them: the items it
- * succeeded for, and the first item (in order) it failed for, with the error.
+ * Run `step` on each item in order, stopping at the first failure: the items
+ * it succeeded for, and the item it failed for, with the error. The items
+ * after a failure are never touched.
  */
-async function settleEach<T>(
+async function eachUntilFailure<T>(
   items: readonly T[],
   step: (item: T) => Promise<unknown>,
 ): Promise<{ done: T[]; failed: { item: T; err: unknown } | null }> {
-  const results = await Promise.allSettled(items.map(step));
-  const at = results.findIndex((r) => r.status === 'rejected');
-  return {
-    done: items.filter((_, i) => results[i]!.status === 'fulfilled'),
-    failed: at === -1 ? null : { item: items[at]!, err: (results[at] as PromiseRejectedResult).reason },
-  };
+  const done: T[] = [];
+  for (const item of items) {
+    try {
+      await step(item);
+    } catch (err) {
+      return { done, failed: { item, err } };
+    }
+    done.push(item);
+  }
+  return { done, failed: null };
 }
 
 /**
@@ -873,11 +876,11 @@ async function replaceExport(
     await removePath(hold);
     return null;
   };
-  const moves = await settleEach(present, (n) => atomicRename(join(exportDir, n), join(hold, n)));
+  const moves = await eachUntilFailure(present, (n) => atomicRename(join(exportDir, n), join(hold, n)));
   const moved = moves.done;
   if (moves.failed) throw lockedError(exportDir, moves.failed.item, moves.failed.err, await putBack(moved));
   // Written from the bytes scanned rather than moved: the export folder may be on another disk.
-  const writes = await settleEach(files, (f) => atomicWriteFile(join(exportDir, f.name), f.bytes));
+  const writes = await eachUntilFailure(files, (f) => atomicWriteFile(join(exportDir, f.name), f.bytes));
   if (writes.failed) {
     for (const f of writes.done) await removePath(join(exportDir, f.name)).catch(() => undefined);
     throw lockedError(exportDir, writes.failed.item.name, writes.failed.err, await putBack(moved));
@@ -952,7 +955,7 @@ export async function exportDraft(opts: ExportOptions): Promise<ExportResult> {
 
   // A Markdown export never needs Pandoc, so it is not probed for.
   const pandoc = format === 'md' ? false : (opts.pandocPresent ?? isPandocPresent());
-  const unavailable = formatUnavailable(format, pandoc, () => opts.pdfEnginePresent ?? isPdfEnginePresent());
+  const unavailable = formatUnavailable(format, pandoc);
   if (unavailable) throw new ExportError('missing-tool', `${unavailable.reason} ${unavailable.remedy}`);
 
   const stage = await makeTempDir(paper, '.export-');

@@ -47,7 +47,7 @@ import {
 import { paperDir, paperFinalFile, paperFinalStagedFile, sectionDirName } from '../lib/paths.js';
 import { closeGate, gateStillApplies, openGate, readGate, stopForAnswer } from '../lib/gates.js';
 import { resolveCitationStyle } from '../lib/citation-style.js';
-import { isPandocPresent, isPdfEnginePresent } from '../lib/ecosystem-presence.js';
+import { isPandocPresent } from '../lib/ecosystem-presence.js';
 import { atomicWriteFile, removePath } from '../lib/atomic-write.js';
 import { canAskInTerminal, confirmOrNo, type PromptQuestion } from '../lib/prompts.js';
 import {
@@ -794,9 +794,7 @@ export const doneCommand = defineCommand({
     // A Markdown export never needs Pandoc, so it is not probed for.
     const pandoc = requested === 'md' ? false : isPandocPresent();
     const format: ExportFormat = (requested as ExportFormat | undefined) ?? (pandoc ? 'docx' : 'md');
-    // pdflatex is probed once, here, and the answer given to the exporter (it is asked only for a pdf).
-    const pdfEngine = format === 'pdf' && pandoc && isPdfEnginePresent();
-    const unavailable = formatUnavailable(format, pandoc, () => pdfEngine);
+    const unavailable = formatUnavailable(format, pandoc);
     if (unavailable) {
       process.stdout.write(
         `pensmith done: ${unavailable.reason} Nothing was exported.\n  ${unavailable.remedy}\n`,
@@ -1004,7 +1002,6 @@ export const doneCommand = defineCommand({
         format,
         paperRoot,
         pandocPresent: pandoc,
-        pdfEnginePresent: pdfEngine,
         style: citation.style,
         previousFiles: readExportRecord(paperRoot)?.files ?? {},
       });

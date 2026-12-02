@@ -11,7 +11,8 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { compiledPaper, fakePandocPath, pathWithoutPandoc, runCli } from './lib/export-fixture.js';
 
@@ -108,4 +109,26 @@ test('done --format pdf with Pandoc but no TeX engine is refused before the audi
   assert.match(r.stdout + r.stderr, /pdflatex|TeX/);
   assert.ok(!existsSync(join(root, '.paper', 'gates', 'export.json')), 'no audit ran and none is kept');
   assert.deepEqual(exportDir(root), []);
+});
+
+test('done --format pdf: a TeX engine gone by the time of the export is refused with what to install, and Pandoc is not run', { skip: !POSIX }, async () => {
+  const root = await paper();
+  // A fake Pandoc that notes being asked for the pdf, and a pdflatex that
+  // answers done's first check and is then gone (uninstalled, or PATH changed,
+  // while the audit ran).
+  const asked = join(mkdtempSync(join(tmpdir(), 'pensmith-pdf-asked-')), 'asked');
+  const dir = fakePandocPath(
+    `: > '${asked}'; echo "pdflatex not found. Please select a different --pdf-engine or install pdflatex" >&2; exit 47`,
+  ).split(delimiter)[0]!;
+  const engine = join(dir, 'pdflatex');
+  writeFileSync(engine, `#!/bin/sh\n/bin/rm -f '${engine}'\necho "pdfTeX 3.141592653-2.6-1.40.25"\n`);
+  chmodSync(engine, 0o755);
+  const r = runCli(['done', '--yolo', '--raw', '--format', 'pdf'], root, { PATH: dir });
+  assert.equal(r.status, 2, `stdout=${r.stdout}\nstderr=${r.stderr}`);
+  assert.ok(!existsSync(engine), 'done asked pdflatex before the audit');
+  assert.match(r.stdout, /export failed — No PDF engine is installed/, 'the engine was there when done started');
+  assert.match(r.stdout, /Install a TeX distribution with pdflatex/, 'the refusal says what to install');
+  assert.ok(!existsSync(asked), 'Pandoc is not asked for a pdf with no engine to make it');
+  assert.deepEqual(exportDir(root), []);
+  assert.ok(!existsSync(join(root, '.paper', 'FINAL.md')));
 });

@@ -105,3 +105,20 @@ test('compile: the citation density target is the intake discipline, with no --d
   // No citations: below biology's band (15-35), named as biology, not the default.
   assert.ok(warnings.some((w) => /BELOW the biology target band/.test(w)), warnings.join('\n'));
 });
+
+test('density: --discipline takes a preset name or one of the short names cs, bio, psych, econ and lit; any other word gets the default band', () => {
+  // 5 citations per 1000 words: below the default band, within history's and philosophy's.
+  const text = `${Array(199).fill('word').join(' ')} [@a]`;
+  const shortNames = [['cs', 'computer-science'], ['bio', 'biology'], ['psych', 'psychology'], ['econ', 'economics'], ['lit', 'literature'], [' History ', 'history']];
+  for (const [name, preset] of shortNames) {
+    assert.equal(computeCitationDensity([{ n: 1, slug: 's', text }], name!).discipline, preset, `${name}`);
+  }
+  // Intake reads these answers as a discipline, but the flag is not an intake answer: none is a preset or a short name.
+  for (const name of ['hist', 'phil', 'soc', 'english', 'ai', 'ml', 'ethics', 'computer science', 'economic history']) {
+    const r = computeCitationDensity([{ n: 1, slug: 's', text }], name);
+    assert.equal(r.discipline, 'default', `${name}: ${JSON.stringify(r)}`);
+    assert.equal(r.target, 15, name);
+    assert.equal(r.comparison, 'below', name);
+    assert.match(r.warnings[0]?.detail ?? '', /BELOW the default target band \(~15\/1000, band 7\.5–22\.5\)/, name);
+  }
+});

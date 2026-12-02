@@ -19,7 +19,6 @@
 
 import { findCitations } from './citation-grammar.js';
 import { disciplinePresetOf } from './citations.js';
-import { disciplineFromAnswer } from './intake-record.js';
 
 export interface CitationDensitySectionEntry {
   n: number;
@@ -55,15 +54,18 @@ export interface CitationDensityReport {
 /** The band for an unknown or unset discipline: ±50% around 15 per 1000 words. */
 const DEFAULT_TARGET = { low: 7.5, center: 15, high: 22.5 };
 
+/** Short names the --discipline flag has taken, for the preset each stands for. */
+const ALIASES: Readonly<Record<string, string>> = {
+  cs: 'computer-science', bio: 'biology', psych: 'psychology', econ: 'economics', lit: 'literature',
+};
+
 /**
- * The discipline `discipline` names, read as intake reads an answer (`cs`,
- * `hist`, `computer science`, ...), and its preset's band; the default band
- * for a name that is no discipline (`default` included).
+ * The preset `discipline` names (a preset's name, or one of ALIASES) and its
+ * band; the default band for any other name (`default` included).
  */
 function resolveTarget(discipline: string): { discipline: string; low: number; center: number; high: number } {
   const raw = (discipline ?? '').trim().toLowerCase();
-  const slug = disciplineFromAnswer(raw);
-  const key = slug === 'other' && raw !== 'other' ? raw : slug;
+  const key = ALIASES[raw] ?? raw;
   const band = disciplinePresetOf(key)?.['densityTarget'] as { low?: unknown; center?: unknown; high?: unknown } | undefined;
   if (band && typeof band.low === 'number' && typeof band.center === 'number' && typeof band.high === 'number') {
     return { discipline: key, low: band.low, center: band.center, high: band.high };

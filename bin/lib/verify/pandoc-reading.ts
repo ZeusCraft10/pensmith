@@ -164,9 +164,6 @@ function readAst(doc: unknown): { keys: string[]; quotes: PandocQuote[]; images:
 // file and fetches nothing there either, so such a Pandoc is read without it.
 const NO_SANDBOX = /unknown option[^\n]*--sandbox/i;
 
-/** This process's Pandoc refused --sandbox once, so later runs go without it from the start. */
-let sandboxUnsupported = false;
-
 /** The last lines of Pandoc's stderr, on one line. */
 const stderrTail = (s: string): string => oneLine(lastLines(s, 3)).slice(0, 300);
 
@@ -179,10 +176,9 @@ async function runSandboxed(args: readonly string[], input: string): Promise<{ s
     runPandoc(sandbox ? ['--sandbox', ...args] : args, { cwd: tmpdir(), input, timeoutMs: 60_000 });
   try {
     try {
-      return await run(!sandboxUnsupported);
+      return await run(true);
     } catch (err) {
       if (!(err instanceof PandocError && err.kind === 'failed' && NO_SANDBOX.test(err.stderr))) throw err;
-      sandboxUnsupported = true;
       return await run(false);
     }
   } catch (err) {

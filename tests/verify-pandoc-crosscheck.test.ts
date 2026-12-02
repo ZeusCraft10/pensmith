@@ -15,7 +15,8 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { citingDraft, VISIBLE_ISLANDS_BIB, verifySection, type VerifiedSection } from './lib/verify-cli.js';
 import { compiledPaper, fakePandocPath, needsTool, pathWithoutPandoc, runCli } from './lib/export-fixture.js';
@@ -269,6 +270,38 @@ test('cross-check: a Pandoc too old for --sandbox reads the text without it', { 
   const v = verifySection(citingDraft([KEY]), BIB, { PATH });
   assert.ok(crossRows(v).some((r) => r.citekey === '“only Pandoc quotes”'), JSON.stringify(v.record.citations, null, 1));
   assert.ok(!crossRows(v).some((r) => r.citekey === 'Pandoc could not read the text'), 'the read without --sandbox succeeded');
+});
+
+test('cross-check: a Pandoc that refused --sandbox once is still asked with --sandbox on the next read', { skip: !POSIX }, async () => {
+  // A refusal that comes once (a Pandoc upgraded mid-run, a wrapper that failed
+  // once) says nothing about the next run: every read tries the sandbox first.
+  const scratch = mkdtempSync(join(tmpdir(), 'pensmith-sandbox-once-'));
+  const log = join(scratch, 'calls');
+  const refused = join(scratch, 'refused');
+  const PATH = fakePandocPath(
+    `echo "$*" >> '${log}'\n` +
+    `case " $* " in *" --sandbox "*) if [ ! -e '${refused}' ]; then : > '${refused}'; echo "Unknown option --sandbox." >&2; exit 6; fi;; esac\n` +
+    `echo '{"pandoc-api-version":[1,23,1],"meta":{},"blocks":[]}'`,
+    { readsJson: false },
+  );
+  const saved = process.env['PATH'];
+  process.env['PATH'] = PATH;
+  let first, second;
+  try {
+    first = await readWithPandoc('One claim.\n');
+    second = await readWithPandoc('Another claim.\n');
+  } finally {
+    if (saved === undefined) delete process.env['PATH'];
+    else process.env['PATH'] = saved;
+  }
+  assert.equal(first.status, 'read', JSON.stringify(first));
+  assert.equal(second.status, 'read', JSON.stringify(second));
+  const calls = readFileSync(log, 'utf8').trim().split('\n');
+  assert.deepEqual(
+    calls.map((c) => c.split(' ').includes('--sandbox')),
+    [true, false, true],
+    `the refused read is retried without --sandbox, and the next read asks for it again:\n${calls.join('\n')}`,
+  );
 });
 
 /** A one-section paper verified and compiled for a clean draft, whose DRAFT.md is then `edited`. */
