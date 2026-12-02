@@ -63,6 +63,7 @@ import {
   exportCitations,
   findCitations,
   findRawCitations,
+  inSorted,
   replaceCitations,
 } from './citation-grammar.js';
 import { deepEqual } from './deep-equal.js';
@@ -177,12 +178,17 @@ function headingText(s: string): string {
   return s.replace(/\s+#+\s*$/, '').replace(/\s+/g, ' ').trim().toLowerCase();
 }
 
-/** `body` with each heading outside code moved `by` levels down (up for a negative `by`), kept between 1 and 6. */
-function shiftHeadings(body: string, by: number): string {
+// A heading's marker: one to six #s at the start of a line, then a space.
+const HEADING_MARK = /^(#{1,6})(?=\s)/gm;
+
+/**
+ * `body` with each heading outside code (`code`: codeRanges(body)) moved `by`
+ * levels down (up for a negative `by`), kept between 1 and 6.
+ */
+function shiftHeadings(body: string, by: number, code: ReadonlyArray<readonly [number, number]>): string {
   if (by === 0) return body;
-  const code = codeRanges(body);
-  return body.replace(/^(#{1,6})(?=\s)/gm, (m: string, hashes: string, at: number) =>
-    code.some(([a, b]) => at >= a && at < b) ? m : '#'.repeat(Math.min(6, Math.max(1, hashes.length + by))),
+  return body.replace(HEADING_MARK, (m: string, hashes: string, at: number) =>
+    inSorted(code, at) ? m : '#'.repeat(Math.min(6, Math.max(1, hashes.length + by))),
   );
 }
 
@@ -199,16 +205,14 @@ function withSectionHeading(draft: string, title: string): string {
   const body = draft.replace(/^\s+/, '');
   const name = title.trim();
   const code = codeRanges(body);
-  const levels = [...body.matchAll(/^(#{1,6})\s/gm)]
-    .filter((m) => !code.some(([a, b]) => m.index >= a && m.index < b))
-    .map((m) => m[1]!.length);
   const opening = /^(#{1,2})\s+(.*)$/m.exec(body.split('\n', 1)[0] ?? '');
   if (opening && (!name || headingText(opening[2]!) === headingText(name))) {
-    return shiftHeadings(body, 2 - opening[1]!.length);
+    return shiftHeadings(body, 2 - opening[1]!.length, code);
   }
   if (!name) return body;
+  const levels = [...body.matchAll(HEADING_MARK)].filter((m) => !inSorted(code, m.index)).map((m) => m[1]!.length);
   const shallowest = levels.length > 0 ? Math.min(...levels) : 3;
-  return `## ${name}\n\n${shiftHeadings(body, Math.max(0, 3 - shallowest))}`;
+  return `## ${name}\n\n${shiftHeadings(body, Math.max(0, 3 - shallowest), code)}`;
 }
 
 /** Split markdown into paragraphs (blocks separated by blank lines). */

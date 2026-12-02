@@ -27,7 +27,7 @@
 import { defineCommand } from 'citty';
 import { readFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
-import { runFreshnessForDraft, renderFreshnessTable, parseBibForPass1 } from '../lib/verify/pass1.js';
+import { runFreshnessForDraft, renderFreshnessTable, parseBibForPass1, type Bib } from '../lib/verify/pass1.js';
 import { NO_PANDOC_WARNING } from '../lib/verify/pandoc-reading.js';
 import { runPass2, renderPass2Section } from '../lib/verify/pass2.js';
 import { runPass4, renderPass4Section } from '../lib/verify/pass4.js';
@@ -157,7 +157,7 @@ export const verifyCommand = defineCommand({
     // Pass 1 still runs, and every key the draft cites is FABRICATED. One
     // that cannot be read or parsed checks nothing, so it is a refusal.
     let bibText: string;
-    let bib: Awaited<ReturnType<typeof parseBibForPass1>>;
+    let bib: Bib;
     try {
       bibText = readFileSync(bibPath, 'utf8');
       bib = await parseBibForPass1(bibText);

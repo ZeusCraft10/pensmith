@@ -19,6 +19,7 @@
 
 import { findCitations } from './citation-grammar.js';
 import { disciplinePresetOf } from './citations.js';
+import { disciplineFromAnswer } from './intake-record.js';
 
 export interface CitationDensitySectionEntry {
   n: number;
@@ -54,19 +55,20 @@ export interface CitationDensityReport {
 /** The band for an unknown or unset discipline: ±50% around 15 per 1000 words. */
 const DEFAULT_TARGET = { low: 7.5, center: 15, high: 22.5 };
 
-/** Short names the --discipline flag has taken, for the preset each stands for. */
-const ALIASES: Readonly<Record<string, string>> = {
-  cs: 'computer-science', bio: 'biology', psych: 'psychology', econ: 'economics', lit: 'literature',
-};
-
-function resolveTarget(discipline: string): { discipline: string; low: number; target: number; high: number } {
+/**
+ * The discipline `discipline` names, read as intake reads an answer (`cs`,
+ * `hist`, `computer science`, ...), and its preset's band; the default band
+ * for a name that is no discipline (`default` included).
+ */
+function resolveTarget(discipline: string): { discipline: string; low: number; center: number; high: number } {
   const raw = (discipline ?? '').trim().toLowerCase();
-  const key = ALIASES[raw] ?? raw;
+  const slug = disciplineFromAnswer(raw);
+  const key = slug === 'other' && raw !== 'other' ? raw : slug;
   const band = disciplinePresetOf(key)?.['densityTarget'] as { low?: unknown; center?: unknown; high?: unknown } | undefined;
   if (band && typeof band.low === 'number' && typeof band.center === 'number' && typeof band.high === 'number') {
-    return { discipline: key, low: band.low, target: band.center, high: band.high };
+    return { discipline: key, low: band.low, center: band.center, high: band.high };
   }
-  return { discipline: 'default', low: DEFAULT_TARGET.low, target: DEFAULT_TARGET.center, high: DEFAULT_TARGET.high };
+  return { discipline: 'default', ...DEFAULT_TARGET };
 }
 
 /** Count whitespace-delimited tokens (citation markers count as tokens too). */
@@ -93,7 +95,7 @@ export function computeCitationDensity(
   sections: Array<{ n: number; slug: string; text: string }>,
   discipline: string,
 ): CitationDensityReport {
-  const { discipline: resolvedDiscipline, target, low: lowBand, high: highBand } = resolveTarget(discipline);
+  const { discipline: resolvedDiscipline, low, center: target, high } = resolveTarget(discipline);
   const warnings: CitationDensityWarning[] = [];
 
   const entries: CitationDensitySectionEntry[] = (Array.isArray(sections) ? sections : []).map((s) => {
@@ -114,15 +116,15 @@ export function computeCitationDensity(
   let comparison: 'below' | 'within' | 'above';
   if (entries.length === 0) {
     comparison = 'within'; // no sections → nothing to warn about
-  } else if (mean < lowBand) {
+  } else if (mean < low) {
     comparison = 'below';
     warnings.push({
-      detail: `paper-wide citation density mean ${mean.toFixed(1)}/1000 words is BELOW the ${resolvedDiscipline} target band (~${target}/1000, band ${lowBand.toFixed(1)}–${highBand.toFixed(1)})`,
+      detail: `paper-wide citation density mean ${mean.toFixed(1)}/1000 words is BELOW the ${resolvedDiscipline} target band (~${target}/1000, band ${low.toFixed(1)}–${high.toFixed(1)})`,
     });
-  } else if (mean > highBand) {
+  } else if (mean > high) {
     comparison = 'above';
     warnings.push({
-      detail: `paper-wide citation density mean ${mean.toFixed(1)}/1000 words is ABOVE the ${resolvedDiscipline} target band (~${target}/1000, band ${lowBand.toFixed(1)}–${highBand.toFixed(1)})`,
+      detail: `paper-wide citation density mean ${mean.toFixed(1)}/1000 words is ABOVE the ${resolvedDiscipline} target band (~${target}/1000, band ${low.toFixed(1)}–${high.toFixed(1)})`,
     });
   } else {
     comparison = 'within';

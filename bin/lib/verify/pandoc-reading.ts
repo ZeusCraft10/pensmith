@@ -164,6 +164,9 @@ function readAst(doc: unknown): { keys: string[]; quotes: PandocQuote[]; images:
 // file and fetches nothing there either, so such a Pandoc is read without it.
 const NO_SANDBOX = /unknown option[^\n]*--sandbox/i;
 
+/** This process's Pandoc refused --sandbox once, so later runs go without it from the start. */
+let sandboxUnsupported = false;
+
 /** The last lines of Pandoc's stderr, on one line. */
 const stderrTail = (s: string): string => oneLine(lastLines(s, 3)).slice(0, 300);
 
@@ -176,9 +179,10 @@ async function runSandboxed(args: readonly string[], input: string): Promise<{ s
     runPandoc(sandbox ? ['--sandbox', ...args] : args, { cwd: tmpdir(), input, timeoutMs: 60_000 });
   try {
     try {
-      return await run(true);
+      return await run(!sandboxUnsupported);
     } catch (err) {
       if (!(err instanceof PandocError && err.kind === 'failed' && NO_SANDBOX.test(err.stderr))) throw err;
+      sandboxUnsupported = true;
       return await run(false);
     }
   } catch (err) {
@@ -218,13 +222,14 @@ export async function readWithPandoc(md: string): Promise<PandocReading> {
  * formula is given to Pandoc as a paragraph of its own and written as
  * MathML: a paragraph with no MathML is one texmath could not read (Pandoc
  * then prints the TeX as text). Nothing else is in that document, so no
- * markup in the paper can stand in for a formula's MathML.
+ * markup in the paper can stand in for a formula's MathML. `unread` holds the
+ * TeX of each formula texmath could not read, inline or display.
  */
 export async function mathPandocCannotRead(
   reading: Extract<PandocReading, { status: 'read' }>,
-): Promise<{ status: 'read'; unread: PandocMath[] } | { status: 'failed'; why: string }> {
+): Promise<{ status: 'read'; unread: Set<string> } | { status: 'failed'; why: string }> {
   const formulas = [...new Map(reading.math.map((m) => [`${m.display ? 'D' : 'I'}${m.tex}`, m])).values()];
-  if (formulas.length === 0) return { status: 'read', unread: [] };
+  if (formulas.length === 0) return { status: 'read', unread: new Set() };
   const doc = {
     'pandoc-api-version': reading.apiVersion,
     meta: {},
@@ -233,7 +238,7 @@ export async function mathPandocCannotRead(
   const ran = await runSandboxed(['--from', 'json', '--to', 'html', '--mathml'], JSON.stringify(doc));
   if (!('stdout' in ran)) return { status: 'failed', why: ran.status === 'missing' ? 'Pandoc is no longer installed' : ran.why };
   const paragraphs = ran.stdout.split('</p>');
-  return { status: 'read', unread: formulas.filter((_, i) => !(paragraphs[i] ?? '').includes('<math')) };
+  return { status: 'read', unread: new Set(formulas.filter((_, i) => !(paragraphs[i] ?? '').includes('<math')).map((m) => m.tex)) };
 }
 
 /** The words of `s`, folded: letters and digits only, lower case. */
@@ -488,11 +493,14 @@ export interface CrossCheck {
 /** The longest a quotation's text runs in its row's key. */
 const KEY_CHARS = 80;
 
-/** `lines` as a reason reads them: `on line 3`, `on lines 3 and 7`. */
+/** One or more line numbers as people read them: `line 3`, `lines 3, 5 and 9`. */
+export function lineList(lines: readonly number[]): string {
+  return lines.length === 1 ? `line ${lines[0]}` : `lines ${lines.slice(0, -1).join(', ')} and ${lines.at(-1)}`;
+}
+
+/** `lines` as a reason reads them: `on line 3`, `on lines 3 and 7`, or nothing for none. */
 function onLines(lines: readonly number[]): string {
-  if (lines.length === 0) return '';
-  if (lines.length === 1) return ` on line ${lines[0]}`;
-  return ` on lines ${lines.slice(0, -1).join(', ')} and ${lines.at(-1)}`;
+  return lines.length === 0 ? '' : ` on ${lineList(lines)}`;
 }
 
 /**

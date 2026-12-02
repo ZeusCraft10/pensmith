@@ -23,14 +23,11 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { claudeConfigDir, claudeJsonPath, isInsideSyncFolder, paperDir } from './paths.js';
 
-/**
- * Probe whether `pandoc` is on PATH and answers `--version`.
- * D-15 mapping: PASS -> present=true, WARN -> present=false.
- */
-export function isPandocPresent(): boolean {
+/** Whether `bin` is on PATH and answers `--version`. */
+function answersVersion(bin: string): boolean {
   try {
     // execFileSync — NEVER exec (shell-interpolation risk).
-    execFileSync('pandoc', ['--version'], {
+    execFileSync(bin, ['--version'], {
       stdio: ['ignore', 'pipe', 'pipe'],
       encoding: 'utf8',
       timeout: 5000,
@@ -42,16 +39,19 @@ export function isPandocPresent(): boolean {
 }
 
 /**
+ * Probe whether `pandoc` is on PATH and answers `--version`.
+ * D-15 mapping: PASS -> present=true, WARN -> present=false.
+ */
+export function isPandocPresent(): boolean {
+  return answersVersion('pandoc');
+}
+
+/**
  * Probe whether `pdflatex`, the TeX engine Pandoc makes a PDF with, is on
  * PATH and answers `--version`.
  */
 export function isPdfEnginePresent(): boolean {
-  try {
-    execFileSync('pdflatex', ['--version'], { stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', timeout: 5000 });
-    return true;
-  } catch {
-    return false;
-  }
+  return answersVersion('pdflatex');
 }
 
 function readJson(p: string): unknown {

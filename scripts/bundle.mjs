@@ -97,7 +97,6 @@ const BUFFER_PATCHES = [
 // bin/lib/citations.ts drops that input and names every input's type; the
 // bundle carries a stub in their place that refuses, so no fetch code from
 // citation-js ships at all.
-const NO_CITATION_FETCH = /^(?:sync-fetch|fetch-ponyfill)$/;
 const REFUSE = "'pensmith does not fetch through citation-js: every request goes through its own HTTP module'";
 const CITATION_FETCH_STUBS = {
   // A function that fetches when called, with a Headers class on it.
@@ -105,6 +104,8 @@ const CITATION_FETCH_STUBS = {
   // A factory, called when the core loads, that returns { fetch, Headers }.
   'fetch-ponyfill': `module.exports = function () { return { fetch() { return Promise.reject(new Error(${REFUSE})); }, Headers: class Headers {} }; };\n`,
 };
+// The packages stubbed, matched by exact name.
+const NO_CITATION_FETCH = new RegExp(`^(?:${Object.keys(CITATION_FETCH_STUBS).join('|')})$`);
 const noCitationFetch = {
   name: 'no-citation-fetch',
   setup(b) {

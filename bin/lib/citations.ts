@@ -625,18 +625,28 @@ export function normalizeStyleName(name: string): string | null {
   }
 }
 
-/**
- * The preset of `discipline` itself, read from templates/presets/disciplines.json
- * (the one place presets are defined); undefined when it has none (no
- * fallback to `other`) or the presets cannot be read.
- */
-export function disciplinePresetOf(discipline: string): Record<string, unknown> | undefined {
+type Presets = Record<string, Record<string, unknown> | undefined>;
+
+/** templates/presets/disciplines.json (the one place presets are defined), or undefined when it cannot be read. */
+function readPresets(): Presets | undefined {
   try {
-    const presets = JSON.parse(readFileSync(path.join(PKG_ROOT, 'templates', 'presets', 'disciplines.json'), 'utf8')) as Record<string, Record<string, unknown> | undefined>;
-    return Object.hasOwn(presets, discipline) ? presets[discipline] : undefined;
+    return JSON.parse(readFileSync(path.join(PKG_ROOT, 'templates', 'presets', 'disciplines.json'), 'utf8')) as Presets;
   } catch {
     return undefined;
   }
+}
+
+/** `presets`' own entry for `discipline` (never a prototype property such as `constructor`). */
+const presetIn = (presets: Presets, discipline: string): Record<string, unknown> | undefined =>
+  Object.hasOwn(presets, discipline) ? presets[discipline] : undefined;
+
+/**
+ * The preset of `discipline` itself; undefined when it has none (no
+ * fallback to `other`) or the presets cannot be read.
+ */
+export function disciplinePresetOf(discipline: string): Record<string, unknown> | undefined {
+  const presets = readPresets();
+  return presets ? presetIn(presets, discipline) : undefined;
 }
 
 /**
@@ -644,7 +654,8 @@ export function disciplinePresetOf(discipline: string): Record<string, unknown> 
  * the `other` preset; undefined when the presets cannot be read.
  */
 export function disciplinePreset(discipline: string): Record<string, unknown> | undefined {
-  return disciplinePresetOf(discipline.toLowerCase()) ?? disciplinePresetOf('other');
+  const presets = readPresets();
+  return presets ? presetIn(presets, discipline.toLowerCase()) ?? presetIn(presets, 'other') : undefined;
 }
 
 /** The default citation style for a discipline slug (its preset's `defaultCitationStyle`), else APA. */

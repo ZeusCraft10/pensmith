@@ -274,7 +274,7 @@ test('the outline-author prompt\'s own example is an outline the schema and the 
 });
 
 test('the export confirmation lists only the outline\'s sections, not a folder it no longer names', async () => {
-  const { readSectionUnsupported } = await import('../bin/cli/done.js');
+  const { readSectionPass2Issues } = await import('../bin/cli/done.js');
   const root = await paper({ counterargument: 'optional' });
   writeFileSync(join(root, '.paper', 'OUTLINE.md'), [
     '# P', '', '| # | slug | title | depends_on | word target | assigned_sources |', '| --- | --- | --- | --- | --- | --- |',
@@ -283,7 +283,7 @@ test('the export confirmation lists only the outline\'s sections, not a folder i
   const orphan = join(root, '.paper', 'sections', '02-old');
   mkdirSync(orphan, { recursive: true });
   writeFileSync(join(orphan, 'VERIFICATION.md'), readFileSync(new URL('./fixtures/section-pass2-unsupported/VERIFICATION.md', import.meta.url), 'utf8'));
-  assert.deepEqual(readSectionUnsupported(root), []);
+  assert.deepEqual(readSectionPass2Issues(root), []);
 });
 
 test('a deleted OUTLINE.md is rendered again from OUTLINE.json', async () => {

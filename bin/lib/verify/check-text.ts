@@ -12,8 +12,8 @@
 import { citedKeys, findCitations, findQuotes } from '../citation-grammar.js';
 import { runPass1, type Bib, type Pass1Result } from './pass1.js';
 import { runPass3, type Pass3Result } from './pass3.js';
-import { compareReadings, readWithPandoc, type CrossCheck } from './pandoc-reading.js';
-import { findMetadataBlocks, type MetadataBlock } from '../metadata-block.js';
+import { compareReadings, lineList, readWithPandoc, type CrossCheck, type PandocReading } from './pandoc-reading.js';
+import { findMetadataBlocks } from '../metadata-block.js';
 import type { Acknowledgement } from './acknowledgements.js';
 
 export interface CheckedText {
@@ -27,6 +27,8 @@ export interface CheckedText {
   citedKeys: string[];
   /** Whether Pandoc's reading was compared: `missing` when Pandoc is not installed. */
   pandoc: CrossCheck['status'];
+  /** Pandoc's reading of the text, for a caller that needs it again. */
+  reading: PandocReading;
 }
 
 export interface CheckTextOptions {
@@ -36,12 +38,6 @@ export interface CheckTextOptions {
   section?: number;
   /** False when the caller has already run Pass 3 on this exact text. */
   pass3?: boolean;
-}
-
-/** `blocks` as people read them: `line 3`, `lines 3 and 9`. */
-function linesOf(blocks: readonly MetadataBlock[]): string {
-  const lines = blocks.map((b) => b.line);
-  return lines.length === 1 ? `line ${lines[0]}` : `lines ${lines.slice(0, -1).join(', ')} and ${lines.at(-1)}`;
 }
 
 /**
@@ -57,7 +53,7 @@ export function metadataBlockRows(text: string): Pass1Result[] {
   const sets = keys.length > 0 ? ` (it sets ${keys.slice(0, 6).join(', ')}${keys.length > 6 ? ', …' : ''})` : '';
   return [{
     citekey: 'YAML metadata block', verdict: 'UNPARSEABLE', titleJW: 0, authorJW: 0,
-    reason: `${linesOf(blocks)} open${blocks.length === 1 ? 's' : ''} a YAML metadata block (a --- line, key: value lines, then --- or ...)${sets}, ` +
+    reason: `${lineList(blocks.map((b) => b.line))} open${blocks.length === 1 ? 's' : ''} a YAML metadata block (a --- line, key: value lines, then --- or ...)${sets}, ` +
       'which Pandoc reads as document metadata: references there replace or add to CITATIONS.bib, and other keys hide their text ' +
       'from the export — delete the block, or put a blank line after the first --- if it is a rule',
   }];
@@ -65,9 +61,10 @@ export function metadataBlockRows(text: string): Pass1Result[] {
 
 export async function checkCitationsAndQuotes(text: string, opts: CheckTextOptions): Promise<CheckedText> {
   // Pandoc reads the text in a process of its own while the grammar reads it here.
-  const reading = readWithPandoc(text);
+  const read = readWithPandoc(text);
   const cites = findCitations(text);
-  const cross = compareReadings(text, await reading, { cites, quotes: findQuotes(text, cites) });
+  const reading = await read;
+  const cross = compareReadings(text, reading, { cites, quotes: findQuotes(text, cites) });
   const pass1 = await runPass1(text, opts.bib, {
     ...(opts.acknowledgements ? { acknowledgements: opts.acknowledgements } : {}),
     ...(opts.section !== undefined ? { section: opts.section } : {}),
@@ -77,5 +74,5 @@ export async function checkCitationsAndQuotes(text: string, opts: CheckTextOptio
   const pass3 = opts.pass3 === false
     ? []
     : await runPass3(text, opts.bib.entries, opts.bib.fields);
-  return { pass1, pass3, citedKeys: [...citedKeys(cites), ...cross.pandocOnlyKeys], pandoc: cross.status };
+  return { pass1, pass3, citedKeys: [...citedKeys(cites), ...cross.pandocOnlyKeys], pandoc: cross.status, reading };
 }

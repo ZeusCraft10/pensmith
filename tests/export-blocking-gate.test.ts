@@ -15,7 +15,7 @@ import assert from 'node:assert/strict';
 import { appendFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readSectionUnsupported, runExportBlockingGate } from '../bin/cli/done.js';
+import { readSectionPass2Issues, runExportBlockingGate } from '../bin/cli/done.js';
 import { recheckExportText } from '../bin/lib/export-gate.js';
 import { checkCitationsAndQuotes } from '../bin/lib/verify/check-text.js';
 import { parseBibForPass1 } from '../bin/lib/verify/pass1.js';
@@ -201,7 +201,7 @@ test('export confirmation: UNSUPPORTED claims come from the recorded verdicts, s
   ].join('\n');
   const root = await seed([{ slug: 'intro', advisoryMarkdown }]);
   writeFileSync(join(root, '.paper', 'sections', '01-intro', 'VERIFICATION.md'), '# VERIFICATION (Section 1, intro)\n\nStatus: verified\n');
-  const rows = readSectionUnsupported(root);
+  const rows = readSectionPass2Issues(root);
   assert.deepEqual(rows.map((r) => [r.citekey, r.verdict]), [['smith2020', 'UNSUPPORTED']]);
 });
 

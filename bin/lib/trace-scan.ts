@@ -20,7 +20,7 @@ import { pathToFileURL } from 'node:url';
 import JSZip from 'jszip';
 import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFStream, PDFString } from 'pdf-lib';
 import { realPath } from './paths.js';
-import { FENCE_ID } from './untrusted-fence.js';
+import { DATA_MARKER, PAPER_PATH, PATH_TAIL, shorten, TOOL_NAME, type Pattern } from './pensmith-marks.js';
 
 /** The one timestamp an exported docx carries (the scrubber writes it, the scanner allows it). */
 export const EPOCH_W3CDTF = '1970-01-01T00:00:00Z';
@@ -47,28 +47,8 @@ export interface TraceScanContext {
   sensitivePaths?: string[];
 }
 
-interface Pattern {
-  what: string;
-  re: RegExp;
-  /**
-   * A path is never excused by the bibliography, only by the author's text;
-   * pensmith's own marks (`mark`) are never excused at all.
-   */
-  kind: 'word' | 'path' | 'mark';
-}
-
-// Path fragments that only ever come from a local machine. A URL such as
-// https://example.org/home/ does not match: the lookbehind rules out a host
-// or path character before the slash. Each match runs to the end of the path.
-const PATH_TAIL = String.raw`[^\s"'<>(){}\[\]]*`;
-
-// pensmith's own marks: its name, the marker round the data its prompts show
-// (the marker's name or its ID, not the words "untrusted data", which a
-// paper may use), and a path in its paper folder. The drafter sends back a
-// draft holding one (drafter-input.ts).
-const TOOL_NAME: Pattern = { what: 'tool name', re: /pensmith/gi, kind: 'mark' };
-const DATA_MARKER: Pattern = { what: 'data marker', re: new RegExp(`PENSMITH_UNTRUSTED_DATA|${FENCE_ID}`, 'gi'), kind: 'mark' };
-const PAPER_PATH: Pattern = { what: 'paper folder path', re: new RegExp(String.raw`(?<![\w.-])\.paper[\\/]${PATH_TAIL}`, 'g'), kind: 'mark' };
+// pensmith's own marks (TOOL_NAME, DATA_MARKER, PAPER_PATH) are declared in
+// pensmith-marks.ts, which the drafter's check reads too.
 
 // A stamp may be wrapped across lines, so words are separated by any whitespace.
 const WORD_PATTERNS: readonly Pattern[] = [
@@ -94,15 +74,6 @@ const PATH_PATTERNS: readonly Pattern[] = [
 
 const BASE_PATTERNS: readonly Pattern[] = [...WORD_PATTERNS, ...PATH_PATTERNS];
 
-/** The first of pensmith's own marks in `text`, which the export refuses whoever wrote it; null when there is none. */
-export function pensmithMark(text: string): { what: string; match: string } | null {
-  for (const p of [TOOL_NAME, DATA_MARKER, PAPER_PATH]) {
-    const m = text.match(p.re);
-    if (m) return { what: p.what, match: shorten(m[0]) };
-  }
-  return null;
-}
-
 // TeX and PDF tools sign their output; none of it belongs in the deliverable.
 const PDF_STAMPS: readonly Pattern[] = [
   { what: 'PDF producer stamp', re: /This is (?:pdf|lua|xe|e-)?TeX/gi, kind: 'word' },
@@ -113,11 +84,6 @@ const PDF_STAMPS: readonly Pattern[] = [
 
 const AUTHOR_DOCX_PART = /^word\/(document|header\d*|footer\d*|footnotes|endnotes|comments)\.xml$/i;
 const BINARY_DOCX_PART = /^(word\/(media|embeddings|fonts)\/|docprops\/thumbnail)|\.(png|jpe?g|gif|bmp|tiff?|emf|wmf|bin|ttf|otf|odttf|woff2?|eot)$/i;
-
-function shorten(s: string): string {
-  const one = s.replace(/\s+/g, ' ');
-  return one.length > 120 ? `${one.slice(0, 117)}...` : one;
-}
 
 function pathVariants(p: string): string[] {
   const out = new Set<string>();

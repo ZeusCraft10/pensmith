@@ -268,9 +268,10 @@ function blankLineAt(md: string, i: number): boolean {
 // item, a link or math around them).
 
 /** One line of a draft: `end` is the offset of its `\n` (or the end of the text); `text` has no `\r`. */
-interface MdLine { start: number; end: number; text: string }
+export interface MdLine { start: number; end: number; text: string }
 
-function mdLines(md: string): MdLine[] {
+/** The lines of `md`, with where each starts and ends. */
+export function mdLines(md: string): MdLine[] {
   const out: MdLine[] = [];
   let pos = 0;
   for (;;) {

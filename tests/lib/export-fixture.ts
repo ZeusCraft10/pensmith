@@ -136,6 +136,13 @@ export function runCli(args: string[], cwd: string, extraEnv: Record<string, str
   return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '', home };
 }
 
+/** The last decision line done printed when it needed an answer (`{"pending": …}`), parsed. */
+export function pendingDecision(stdout: string): Record<string, unknown> {
+  const line = stdout.split('\n').filter((l) => l.includes('{"pending":')).pop();
+  if (line === undefined) throw new Error(`no decision line on stdout:\n${stdout}`);
+  return JSON.parse(line.slice(line.indexOf('{"pending":'))) as Record<string, unknown>;
+}
+
 /** A CLI run as the CLI tests read it: the exit status, and stdout then stderr. */
 export interface CliOutput { status: number | null; out: string }
 

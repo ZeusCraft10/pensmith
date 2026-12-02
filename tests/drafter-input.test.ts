@@ -17,6 +17,7 @@ import {
 } from '../bin/lib/drafter-input.js';
 import { checkModelJson } from '../bin/lib/schemas/model-json.js';
 import { readFileSync } from 'node:fs';
+import { FENCE_CLOSE, FENCE_OPEN } from './lib/fence.js';
 
 const INPUT: DrafterInput = {
   section: { number: 2, slug: 'background', title: 'Background', purpose: 'Set out the prior work.', depends_on: [], word_target: 600 },
@@ -88,8 +89,8 @@ test('the section-drafter prompt\'s own example is a draft the schema and the ch
 test('drafter: a draft that names the tool or echoes the data marker is sent back', () => {
   for (const extra of [
     'As pensmith requires, every claim is checked.',
-    '<<<PENSMITH_UNTRUSTED_DATA_7f3a9c2e-4b8d-4f1a-a0e2-1c5d7b9f3e6a>>>',
-    '<<<END_PENSMITH_UNTRUSTED_DATA_7f3a9c2e-4b8d-4f1a-a0e2-1c5d7b9f3e6a>>>',
+    FENCE_OPEN,
+    FENCE_CLOSE,
   ]) {
     const problems = draftProblems({ draft: `Barrages trap sediment [@a].\n\n${extra}\n`, gaps: [] }, ['a']);
     assert.ok(problems.some((p) => /trace|tool|marker/i.test(p)), `${extra}: ${problems.join('\n')}`);

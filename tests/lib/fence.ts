@@ -1,5 +1,5 @@
 // tests/lib/fence.ts — the untrusted-data fence as a prompt test reads it,
-// shared by revise-swap-context, source-evaluator and write-source-feed.
+// shared by the prompt, drafter and trace-scan tests.
 //
 // The markers are written out here, not imported from bin/lib/untrusted-fence.ts,
 // so a test fails if the code's markers stop being the ones the prompts name.

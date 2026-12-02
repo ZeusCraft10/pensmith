@@ -41,12 +41,13 @@ import {
   formatUnavailable,
   pandocRefusal,
   runHumanizer,
+  type ExportFailureKind,
   type ExportFormat,
 } from '../lib/exporter.js';
 import { paperDir, paperFinalFile, paperFinalStagedFile, sectionDirName } from '../lib/paths.js';
 import { closeGate, gateStillApplies, openGate, readGate, stopForAnswer } from '../lib/gates.js';
 import { resolveCitationStyle } from '../lib/citation-style.js';
-import { isPandocPresent } from '../lib/ecosystem-presence.js';
+import { isPandocPresent, isPdfEnginePresent } from '../lib/ecosystem-presence.js';
 import { atomicWriteFile, removePath } from '../lib/atomic-write.js';
 import { canAskInTerminal, confirmOrNo, type PromptQuestion } from '../lib/prompts.js';
 import {
@@ -241,7 +242,7 @@ export async function runWholePaperPass4(paperRoot: string): Promise<Pass4Result
 export { runExportBlockingGate, type ExportBlock } from '../lib/export-gate.js';
 
 // ---------------------------------------------------------------------------
-// readSectionUnsupported — the FAIL-SAFE section Pass-2 UNSUPPORTED reader (HIGH-3)
+// readSectionPass2Issues — the FAIL-SAFE section Pass-2 UNSUPPORTED/UNCLEAR reader (HIGH-3)
 // ---------------------------------------------------------------------------
 
 // PINNED Pass-2 table contract (HIGH-3). The SINGLE writer of this shape is
@@ -279,7 +280,7 @@ function unparseableSentinel(sectionName: string): Pass2Result {
  *   - NO `## Pass-2` heading at all → return [] (nothing to report — clean).
  *   - the `_(no citations to judge)_` empty marker → return [] (clean).
  *   - heading present + header matches the pinned contract + rows parse →
- *     return the **UNSUPPORTED** rows (filtering out SUPPORTED/PARTIAL/UNCLEAR).
+ *     return the UNSUPPORTED and UNCLEAR rows (filtering out SUPPORTED/PARTIAL).
  *   - heading present but the header does NOT match the pinned contract, OR a
  *     data row cannot be split into the expected 4 cells → return a synthetic
  *     `<unparseable>` UNSUPPORTED sentinel so hasIssues becomes true and the
@@ -362,14 +363,6 @@ function parseSectionPass2(md: string, sectionName: string): Pass2Result[] {
     }
   }
   return out;
-}
-
-/**
- * The ## Pass-2 UNSUPPORTED rows of each section, as Pass2Result[]
- * (readSectionPass2Issues without the claims no model judged).
- */
-export function readSectionUnsupported(paperRoot: string): Pass2Result[] {
-  return readSectionPass2Issues(paperRoot).filter((r) => r.verdict === 'UNSUPPORTED');
 }
 
 /**
@@ -699,6 +692,18 @@ function buildVerificationReport(
   ].join('\n');
 }
 
+/**
+ * Report an export that failed or was refused (`lead` comes before the
+ * message) and set the exit code: a tool that crashed is an error, anything
+ * else a refusal.
+ */
+function reportExportFailure(err: ExportError, lead: string): { ok: false; exportFailed: ExportFailureKind } {
+  process.stdout.write(`pensmith done: ${lead}${err.message} Nothing was exported.\n`);
+  for (const d of err.details) process.stdout.write(`  ${d.replace(/\n/g, '\n  ')}\n`);
+  process.exitCode = err.kind === 'tool-failed' ? EXIT_ERROR : EXIT_REFUSED;
+  return { ok: false, exportFailed: err.kind };
+}
+
 export const doneCommand = defineCommand({
   meta: {
     name: 'done',
@@ -789,7 +794,9 @@ export const doneCommand = defineCommand({
     // A Markdown export never needs Pandoc, so it is not probed for.
     const pandoc = requested === 'md' ? false : isPandocPresent();
     const format: ExportFormat = (requested as ExportFormat | undefined) ?? (pandoc ? 'docx' : 'md');
-    const unavailable = formatUnavailable(format, pandoc);
+    // pdflatex is probed once, here, and the answer given to the exporter (it is asked only for a pdf).
+    const pdfEngine = format === 'pdf' && pandoc && isPdfEnginePresent();
+    const unavailable = formatUnavailable(format, pandoc, () => pdfEngine);
     if (unavailable) {
       process.stdout.write(
         `pensmith done: ${unavailable.reason} Nothing was exported.\n  ${unavailable.remedy}\n`,
@@ -799,14 +806,10 @@ export const doneCommand = defineCommand({
     }
     // What in the text Pandoc may not be given (an image it would read or
     // fetch, math TeX would run as a command) is refused now too. The
-    // exporter checks the text it is given again.
-    const pandocRefused = await pandocRefusal(draftMd, format);
-    if (pandocRefused) {
-      process.stdout.write(`pensmith done: ${pandocRefused.message} Nothing was exported.\n`);
-      for (const d of pandocRefused.details) process.stdout.write(`  ${d}\n`);
-      process.exitCode = pandocRefused.kind === 'tool-failed' ? EXIT_ERROR : EXIT_REFUSED;
-      return { ok: false, exportFailed: pandocRefused.kind };
-    }
+    // exporter checks the text it is given again. The re-check's reading of
+    // the draft is the one asked here.
+    const pandocRefused = await pandocRefusal(draftMd, format, recheck.reading);
+    if (pandocRefused) return reportExportFailure(pandocRefused, '');
 
     // An export confirmation kept from an earlier run without a terminal: its
     // audit is reused (nothing is searched, scored or humanized again), and an
@@ -1001,6 +1004,7 @@ export const doneCommand = defineCommand({
         format,
         paperRoot,
         pandocPresent: pandoc,
+        pdfEnginePresent: pdfEngine,
         style: citation.style,
         previousFiles: readExportRecord(paperRoot)?.files ?? {},
       });
@@ -1013,11 +1017,7 @@ export const doneCommand = defineCommand({
         if (finalPath !== null) await removePath(finalPath);
         await closeGate(paperRoot, 'export');
       }
-      process.stdout.write(`pensmith done: export failed — ${err.message} Nothing was exported.\n`);
-      for (const d of err.details) process.stdout.write(`  ${d.replace(/\n/g, '\n  ')}\n`);
-      // A tool that crashed is an error; everything else is a refusal.
-      process.exitCode = err.kind === 'tool-failed' ? EXIT_ERROR : EXIT_REFUSED;
-      return { ok: false, exportFailed: err.kind };
+      return reportExportFailure(err, 'export failed — ');
     }
     await closeGate(paperRoot, 'export');
     if (result.kept) {

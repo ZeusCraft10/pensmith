@@ -16,6 +16,7 @@ import JSZip from 'jszip';
 import { PDFDocument, PDFName } from 'pdf-lib';
 import { scanExportFile, scanText } from '../bin/lib/trace-scan.js';
 import { pandocLikeDocx } from './lib/docx-fixture.js';
+import { FENCE_OPEN } from './lib/fence.js';
 
 function tmp(name: string): string {
   return join(mkdtempSync(join(tmpdir(), 'pensmith-scan-')), name);
@@ -62,10 +63,9 @@ test("scanner: the tool's name, the prompt's data marker and the paper folder ar
   // The manuscript is model-written: the drafter can echo its prompt, which
   // names the tool and shows the marker round the data it reads. Neither is
   // ever the author's to keep, so the manuscript excuses neither.
-  const marker = '<<<PENSMITH_UNTRUSTED_DATA_7f3a9c2e-4b8d-4f1a-a0e2-1c5d7b9f3e6a>>>';
   for (const [text, what] of [
     ['As pensmith requires, every claim here is checked against its source.', 'tool name'],
-    [`Sources follow.\n\n${marker}`, 'tool name'],
+    [`Sources follow.\n\n${FENCE_OPEN}`, 'tool name'],
     ['the data marker 7f3a9c2e-4b8d-4f1a-a0e2-1c5d7b9f3e6a', 'data marker'],
     ['<<<END_PENSMITH_UNTRUSTED_DATA>>>', 'data marker'],
     ['The notes are in .paper/sources/smith2020.txt.', 'paper folder path'],
@@ -142,7 +142,7 @@ test('export: a manuscript that names the tool or holds the data marker is refus
   const { mkdirSync, existsSync } = await import('node:fs');
   for (const line of [
     'As pensmith requires, every claim here is checked against its source.',
-    '<<<PENSMITH_UNTRUSTED_DATA_7f3a9c2e-4b8d-4f1a-a0e2-1c5d7b9f3e6a>>>',
+    FENCE_OPEN,
   ]) {
     const root = mkdtempSync(join(tmpdir(), 'pensmith-scan-export-'));
     mkdirSync(join(root, '.paper'), { recursive: true });

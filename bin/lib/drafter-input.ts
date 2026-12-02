@@ -24,7 +24,7 @@ import {
 import { findMetadataBlocks } from './metadata-block.js';
 import { interpolate, loadPrompt } from './prompt-loader.js';
 import { renderSourceContext, SourceContextEntrySchema } from './source-context.js';
-import { pensmithMark } from './trace-scan.js';
+import { pensmithMark } from './pensmith-marks.js';
 import { promptText } from './untrusted-fence.js';
 
 /** Everything the drafter prompt is rendered from, and nothing else. */
@@ -118,7 +118,7 @@ export function draftProblems(d: SectionDraft, sourceKeys: readonly string[]): s
   for (const u of findUnparseableCitations(d.draft, cites)) {
     problems.push(`"${u.raw.slice(0, QUOTED)}" is not a citation pensmith can read; write [@citekey] with a key from the list`);
   }
-  // The marks the export refuses whoever wrote them (trace-scan.ts): the
+  // The marks the export refuses whoever wrote them (pensmith-marks.ts): the
   // tool's name, the marker round the source data, a path in the paper folder.
   const mark = pensmithMark(d.draft);
   if (mark) {

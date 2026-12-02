@@ -18,7 +18,7 @@
 // text. YAML it cannot parse stops Pandoc altogether, so that is reported too.
 
 import { parse } from 'yaml';
-import { codeRanges, inSorted } from './citation-grammar.js';
+import { codeRanges, inSorted, mdLines } from './citation-grammar.js';
 
 export interface MetadataBlock {
   /** The 1-based line of its opening `---`. */
@@ -46,16 +46,12 @@ const ENDS_BLOCK = /^(?:`{3,}|~{3,}|:{3,}|\+)|\||>[ \t]*$|^[-=+: \t]*[-=]{3,}[-=
 
 interface Line { text: string; content: string; prefix: string; start: number }
 
+/** The lines of `md`, each with its container prefix split from its content. */
 function linesOf(md: string): Line[] {
-  const out: Line[] = [];
-  let start = 0;
-  for (const raw of md.split('\n')) {
-    const text = raw.replace(/\r$/, '');
+  return mdLines(md).map(({ text, start }) => {
     const prefix = CONTAINER.exec(text)![0];
-    out.push({ text, content: text.slice(prefix.length), prefix, start });
-    start += raw.length + 1;
-  }
-  return out;
+    return { text, content: text.slice(prefix.length), prefix, start };
+  });
 }
 
 /** The keys of the YAML `text` as Pandoc takes it, `undefined` when Pandoc reads it as text, or null when it cannot parse it. */
@@ -85,8 +81,9 @@ export function findMetadataBlocks(md: string): MetadataBlock[] {
     if (next === undefined || next.content.trim() === '') continue;
     const prev = lines[i - 1];
     if (prev !== undefined && prev.content.trim() !== '' && !ENDS_BLOCK.test(prev.content)) continue;
-    const close = lines.findIndex((l, j) => j > i && CLOSER.test(l.content));
-    if (close === -1) continue;
+    let close = i + 1;
+    while (close < lines.length && !CLOSER.test(lines[close]!.content)) close += 1;
+    if (close === lines.length) continue;
     const yaml = lines.slice(i + 1, close)
       .map((l) => (l.text.startsWith(open.prefix) ? l.text.slice(open.prefix.length) : l.content))
       .join('\n');

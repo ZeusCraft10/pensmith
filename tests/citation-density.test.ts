@@ -17,7 +17,12 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { computeCitationDensity, type CitationDensityReport } from '../bin/lib/citation-density.js';
+import { runCompile } from '../bin/lib/compile.js';
+import { compiledPaper } from './lib/export-fixture.js';
+import { INTAKE_ANSWERS } from './lib/intake-answers.js';
 
 test('COMP-05: per-section citations_per_1000_words is computed from citekeys + word count', () => {
   // 10 words, 2 distinct citations → 2 / 10 * 1000 = 200 per 1000 words.
@@ -90,26 +95,10 @@ test('density: the intake discipline names select their own preset band (templat
 });
 
 test('compile: the citation density target is the intake discipline, with no --discipline', async () => {
-  const { mkdtempSync, mkdirSync, writeFileSync } = await import('node:fs');
-  const { tmpdir } = await import('node:os');
-  const { join } = await import('node:path');
-  const { runCompile } = await import('../bin/lib/compile.js');
-  const { computeDraftHash } = await import('../bin/lib/draft-hash.js');
-  const { writeVerificationFixture } = await import('./lib/verification-fixture.js');
-  const root = mkdtempSync(join(tmpdir(), 'pensmith-density-intake-'));
-  const pdir = join(root, '.paper');
-  const sdir = join(pdir, 'sections', '01-intro');
-  mkdirSync(sdir, { recursive: true });
-  writeFileSync(join(pdir, 'OUTLINE.md'), '# P\n\n| # | slug | title | depends_on | word target | assigned_sources |\n| --- | --- | --- | --- | --- | --- |\n| 1 | intro | Intro | | 300 | |\n');
-  writeFileSync(join(pdir, 'CITATIONS.bib'), '');
-  writeFileSync(join(pdir, 'INTAKE.json'), JSON.stringify({
-    $schemaVersion: 1, topic: 'Cells', discipline: 'biology', length_words: 1500, citation_style: 'apa', audience: 'undergraduate', counterargument: 'none',
-  }));
   // 25 per 1000 words, as in the case above, counted on prose with no citation the fixture would have to verify.
   const draft = `${Array(39).fill('word').join(' ')} cells.\n`;
-  writeFileSync(join(sdir, 'DRAFT.md'), draft);
-  writeFileSync(join(sdir, 'PLAN.md'), `---\nsection: 1\nslug: intro\nstatus: verified\nassigned_sources: []\nverified_against_draft_hash: '${computeDraftHash(Buffer.from(draft), [])}'\n---\n`);
-  writeVerificationFixture(sdir, { n: 1, slug: 'intro', draft });
+  const root = await compiledPaper({ bib: '', sections: [{ slug: 'intro', title: 'Intro', draft }] });
+  writeFileSync(join(root, '.paper', 'INTAKE.json'), JSON.stringify({ $schemaVersion: 1, ...INTAKE_ANSWERS, discipline: 'biology' }));
   const warnings: string[] = [];
   const r = await runCompile({ paperRoot: root, onWarn: (w: string) => warnings.push(w) });
   assert.equal(r.refused, false, JSON.stringify(r.refuseReasons));

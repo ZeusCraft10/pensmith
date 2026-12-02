@@ -28,7 +28,6 @@
 // All file writes go through the atomic-write chokepoint.
 
 import * as fsp from 'node:fs/promises';
-import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path, { basename, dirname, extname, join } from 'node:path';
@@ -43,7 +42,8 @@ import { isPandocPresent, isPdfEnginePresent } from './ecosystem-presence.js';
 import { exportReplacedDir, homeDirs, packageRoot, paperDir, paperFinalStagedFile, realPath } from './paths.js';
 import { describeFinding, EPOCH_W3CDTF, scanExportBuffer, type TraceFormat } from './trace-scan.js';
 import { lastLines, PANDOC_READER, PandocError, runPandoc, TEX_REFUSED_READ, TEX_SANDBOX_ENV } from './pandoc.js';
-import { mathPandocCannotRead, readWithPandoc } from './verify/pandoc-reading.js';
+import { mathPandocCannotRead, readWithPandoc, type PandocReading } from './verify/pandoc-reading.js';
+import { sha256 } from './verify/verification-record.js';
 
 // PKG_ROOT — templates/citation-styles/ resolves against the install root.
 const PKG_ROOT = packageRoot();
@@ -91,8 +91,7 @@ const HUMANIZER_NOT_RUN = 'pensmith done: the humanizer does not run in this ver
  *     atomicWriteFile, and return that path. This is the only path that
  *     returns a non-null value. The text is staged, not FINAL.md: FINAL.md
  *     marks a finished export, and done moves the staged text there only once
- *     the export succeeds. The skill-presence check is bypassed when a runner
- *     is explicitly wired (the runner IS the transport + skill).
+ *     the export succeeds.
  *   - _taskRunner === null (every production run in this version: nothing
  *     wires a runner yet): print that the humanizer does not run in this
  *     version, whether or not the skill is installed, and return null. The
@@ -110,10 +109,8 @@ export async function runHumanizer(
   paperRoot?: string,
 ): Promise<string | null> {
   try {
-    // Tier-1 path: an injectable TaskRunner is present (live Task API or test
-    // seam). Invoke the runner, stage the output, and return its path. The
-    // skill-presence check is bypassed — the runner IS the transport; callers
-    // that wire it have already confirmed availability.
+    // Tier-1 path: an injected TaskRunner (live Task API or test seam) runs
+    // the humanizer; stage its output and return the path.
     if (_taskRunner !== null) {
       const { output } = await _taskRunner('humanizer', { draft: draftMd });
       const stagedPath = paperFinalStagedFile(paperRoot);
@@ -556,12 +553,13 @@ function unreadByMathReader(tex: string): boolean {
  *     file (`\input`), writes one or runs a program (`\write18`), on any TeX
  *     engine: TeX Live's sandbox (TEX_SANDBOX_ENV) is not read by MiKTeX,
  *     and a .tex is compiled by the user's own TeX.
- * The text is read in Pandoc's sandbox; with no Pandoc there is nothing to
- * ask (a .tex is then written by the offline writer, which escapes math).
+ * The text is read in Pandoc's sandbox (`prior`: a reading of `md` the
+ * caller already has); with no Pandoc there is nothing to ask (a .tex is
+ * then written by the offline writer, which escapes math).
  */
-export async function pandocRefusal(md: string, format: ExportFormat): Promise<ExportError | null> {
+export async function pandocRefusal(md: string, format: ExportFormat, prior?: PandocReading): Promise<ExportError | null> {
   if (format === 'md') return null;
-  const reading = await readWithPandoc(md);
+  const reading = prior ?? await readWithPandoc(md);
   if (reading.status === 'missing') return null;
   if (reading.status === 'failed') return new ExportError('tool-failed', `Pandoc could not read the text (${reading.why}).`);
   if (format !== 'latex' && reading.images.length > 0) {
@@ -576,8 +574,7 @@ export async function pandocRefusal(md: string, format: ExportFormat): Promise<E
   if (format === 'docx') return null;
   const math = await mathPandocCannotRead(reading);
   if (math.status === 'failed') return new ExportError('tool-failed', `Pandoc could not read the paper's math (${math.why}).`);
-  const unread = new Set(math.unread.map((m) => m.tex));
-  const unsafe = reading.math.filter((m) => unread.has(m.tex) || unreadByMathReader(m.tex));
+  const unsafe = [...new Set(reading.math.map((m) => m.tex))].filter((tex) => math.unread.has(tex) || unreadByMathReader(tex));
   if (unsafe.length === 0) return null;
   const ext = format === 'latex' ? 'tex' : format;
   return new ExportError(
@@ -587,7 +584,7 @@ export async function pandocRefusal(md: string, format: ExportFormat): Promise<E
       'Write each formula with standard math commands only: no definition such as \\newcommand, no command in a \\label or ' +
       '\\tag, no ^^ character codes, and no text or cross-reference command such as \\emph or \\eqref ' +
       '(an export with --format docx or md keeps it as written).',
-    [...new Set(unsafe.map((m) => `math: ${shown(m.tex)}`))],
+    [...new Set(unsafe.map((tex) => `math: ${shown(tex)}`))],
   );
 }
 
@@ -708,6 +705,8 @@ export interface ExportOptions {
   paperRoot?: string;
   /** Injectable Pandoc presence (deterministic tests); defaults to a live probe. */
   pandocPresent?: boolean;
+  /** Whether pdflatex is present, as the caller already probed it; probed live otherwise (only for a pdf). */
+  pdfEnginePresent?: boolean;
   /** Citation style key (`apa`, `ieee`, ...). Defaults to `apa`. */
   style?: string;
   /**
@@ -731,9 +730,15 @@ export interface ExportResult {
   /** Each file this export wrote, by name, with the SHA-256 of its bytes. */
   files: Record<string, string>;
   /** Files of the previous export kept rather than deleted (see previousFiles), and where; null when none. */
-  kept: { dir: string; names: string[] } | null;
+  kept: MovedFiles | null;
   /** Files an earlier export that was stopped part way had moved aside, and where they are now. */
-  recovered: Array<{ dir: string; names: string[] }>;
+  recovered: MovedFiles[];
+}
+
+/** Files of an earlier export moved out of the export folder, and the folder they are in. */
+export interface MovedFiles {
+  dir: string;
+  names: string[];
 }
 
 const DELIVERABLE_EXTS = ['md', 'docx', 'pdf', 'tex'];
@@ -745,8 +750,6 @@ function traceFormat(file: string): TraceFormat {
   const ext = extname(file).slice(1);
   return ext === 'tex' ? 'latex' : (ext as TraceFormat);
 }
-
-const sha256 = (b: Buffer): string => createHash('sha256').update(b).digest('hex');
 
 /** The refusal for a file of the export folder that could not be moved or written. */
 function lockedError(exportDir: string, name: string, err: unknown, leftIn: string | null): ExportError {
@@ -761,7 +764,7 @@ function lockedError(exportDir: string, name: string, err: unknown, leftIn: stri
 // The holding folder a replacement moves the previous export into, beside
 // the export folder, named with the process ID of the run that made it.
 const HOLD_PREFIX = '.export-old-';
-const HOLD_NAME = /^\.export-old-(?:(\d+)-)?/;
+const HOLD_NAME = new RegExp(`^${HOLD_PREFIX.replace(/\./g, '\\.')}(?:(\\d+)-)?`);
 
 /** Whether process `pid` is running (one of another user's counts). */
 function running(pid: number): boolean {
@@ -781,14 +784,14 @@ function running(pid: number): boolean {
  * it. One whose run is still going (this process, or a running one) is
  * another export at work and is left alone.
  */
-async function recoverStoppedHolds(parent: string, keepDir: string): Promise<Array<{ dir: string; names: string[] }>> {
+async function recoverStoppedHolds(parent: string, keepDir: string): Promise<MovedFiles[]> {
   let entries: string[];
   try {
     entries = await fsp.readdir(parent);
   } catch {
     return [];
   }
-  const out: Array<{ dir: string; names: string[] }> = [];
+  const out: MovedFiles[] = [];
   for (const name of entries.sort()) {
     const m = HOLD_NAME.exec(name);
     if (!m) continue;
@@ -801,16 +804,36 @@ async function recoverStoppedHolds(parent: string, keepDir: string): Promise<Arr
       await removePath(from);
       continue;
     }
-    const to = `${keepDir}-stopped-${out.length + 1}`;
-    try {
-      await fsp.mkdir(dirname(to), { recursive: true });
-      await atomicRename(from, to);
-      out.push({ dir: to, names: names.sort() });
-    } catch {
-      out.push({ dir: from, names: names.sort() });
-    }
+    out.push({ dir: await moveFolder(from, `${keepDir}-stopped-${out.length + 1}`), names: names.sort() });
   }
   return out;
+}
+
+/** Move folder `from` to `to`; the folder the files are in afterwards (`from` when the move failed). */
+async function moveFolder(from: string, to: string): Promise<string> {
+  try {
+    await fsp.mkdir(dirname(to), { recursive: true });
+    await atomicRename(from, to);
+    return to;
+  } catch {
+    return from;
+  }
+}
+
+/**
+ * Run `step` on every item at once and wait for all of them: the items it
+ * succeeded for, and the first item (in order) it failed for, with the error.
+ */
+async function settleEach<T>(
+  items: readonly T[],
+  step: (item: T) => Promise<unknown>,
+): Promise<{ done: T[]; failed: { item: T; err: unknown } | null }> {
+  const results = await Promise.allSettled(items.map(step));
+  const at = results.findIndex((r) => r.status === 'rejected');
+  return {
+    done: items.filter((_, i) => results[i]!.status === 'fulfilled'),
+    failed: at === -1 ? null : { item: items[at]!, err: (results[at] as PromiseRejectedResult).reason },
+  };
 }
 
 /**
@@ -832,13 +855,12 @@ async function replaceExport(
   files: ReadonlyArray<{ name: string; bytes: Buffer }>,
   previous: Readonly<Record<string, string>>,
   keepDir: string,
-): Promise<{ kept: { dir: string; names: string[] } | null; recovered: Array<{ dir: string; names: string[] }> }> {
+): Promise<Pick<ExportResult, 'kept' | 'recovered'>> {
   await fsp.mkdir(exportDir, { recursive: true });
   const present = names.filter((n) => existsSync(join(exportDir, n)));
   const hold = await makeTempDir(dirname(exportDir), `${HOLD_PREFIX}${process.pid}-`);
-  const moved: string[] = [];
-  /** Put the moved files back; the holding folder, when one could not be. */
-  const putBack = async (): Promise<string | null> => {
+  /** Put the `moved` files back; the holding folder, when one could not be. */
+  const putBack = async (moved: readonly string[]): Promise<string | null> => {
     let stuck = false;
     for (const n of moved) {
       try {
@@ -851,49 +873,33 @@ async function replaceExport(
     await removePath(hold);
     return null;
   };
-  for (const n of present) {
-    try {
-      await atomicRename(join(exportDir, n), join(hold, n));
-      moved.push(n);
-    } catch (err) {
-      throw lockedError(exportDir, n, err, await putBack());
-    }
-  }
+  const moves = await settleEach(present, (n) => atomicRename(join(exportDir, n), join(hold, n)));
+  const moved = moves.done;
+  if (moves.failed) throw lockedError(exportDir, moves.failed.item, moves.failed.err, await putBack(moved));
   // Written from the bytes scanned rather than moved: the export folder may be on another disk.
-  const written: string[] = [];
-  for (const f of files) {
-    try {
-      await atomicWriteFile(join(exportDir, f.name), f.bytes);
-      written.push(f.name);
-    } catch (err) {
-      for (const n of written) await removePath(join(exportDir, n)).catch(() => undefined);
-      throw lockedError(exportDir, f.name, err, await putBack());
-    }
+  const writes = await settleEach(files, (f) => atomicWriteFile(join(exportDir, f.name), f.bytes));
+  if (writes.failed) {
+    for (const f of writes.done) await removePath(join(exportDir, f.name)).catch(() => undefined);
+    throw lockedError(exportDir, writes.failed.item.name, writes.failed.err, await putBack(moved));
   }
   // The export is in place. What pensmith wrote last time goes; anything else stays, in keepDir.
+  const same = await Promise.all(
+    moved.map(async (n) => {
+      try {
+        return previous[n] !== undefined && sha256(await fsp.readFile(join(hold, n))) === previous[n];
+      } catch {
+        return false;
+      }
+    }),
+  );
   const kept: string[] = [];
-  for (const n of moved) {
-    let same = false;
-    try {
-      same = previous[n] !== undefined && sha256(await fsp.readFile(join(hold, n))) === previous[n];
-    } catch {
-      same = false;
-    }
-    if (same) await removePath(join(hold, n));
+  for (const [i, n] of moved.entries()) {
+    if (same[i]) await removePath(join(hold, n));
     else kept.push(n);
   }
-  let keptIn: { dir: string; names: string[] } | null = null;
-  if (kept.length === 0) {
-    await removePath(hold);
-  } else {
-    try {
-      await fsp.mkdir(dirname(keepDir), { recursive: true });
-      await atomicRename(hold, keepDir);
-      keptIn = { dir: keepDir, names: kept };
-    } catch {
-      keptIn = { dir: hold, names: kept };
-    }
-  }
+  let keptIn: MovedFiles | null = null;
+  if (kept.length === 0) await removePath(hold);
+  else keptIn = { dir: await moveFolder(hold, keepDir), names: kept };
   return { kept: keptIn, recovered: await recoverStoppedHolds(dirname(exportDir), keepDir) };
 }
 
@@ -946,7 +952,7 @@ export async function exportDraft(opts: ExportOptions): Promise<ExportResult> {
 
   // A Markdown export never needs Pandoc, so it is not probed for.
   const pandoc = format === 'md' ? false : (opts.pandocPresent ?? isPandocPresent());
-  const unavailable = formatUnavailable(format, pandoc);
+  const unavailable = formatUnavailable(format, pandoc, () => opts.pdfEnginePresent ?? isPdfEnginePresent());
   if (unavailable) throw new ExportError('missing-tool', `${unavailable.reason} ${unavailable.remedy}`);
 
   const stage = await makeTempDir(paper, '.export-');

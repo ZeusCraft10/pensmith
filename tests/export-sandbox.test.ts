@@ -33,6 +33,7 @@ import { join } from 'node:path';
 import JSZip from 'jszip';
 import { exportDraft, ExportError, pandocRefusal, runExportPandoc } from '../bin/lib/exporter.js';
 import { PANDOC_READER, runPandoc } from '../bin/lib/pandoc.js';
+import { docxParts } from './lib/docx-fixture.js';
 import { compiledPaper, needsTool, runCli } from './lib/export-fixture.js';
 
 // Letters only: in TeX math a hyphen prints as a minus sign and the letters
@@ -70,11 +71,7 @@ function paper(md: string): { root: string; inputPath: string } {
 
 /** The words of an exported file: the docx body or the PDF's text. */
 async function textOf(file: string): Promise<string> {
-  if (file.endsWith('.docx')) {
-    const zip = await JSZip.loadAsync(readFileSync(file));
-    const parts = await Promise.all(Object.values(zip.files).filter((f) => !f.dir).map((f) => f.async('string')));
-    return parts.join('\n');
-  }
+  if (file.endsWith('.docx')) return [...(await docxParts(file)).values()].join('\n');
   const r = spawnSync('pdftotext', [file, '-'], { encoding: 'utf8' });
   return `${r.stdout}\n${readFileSync(file).toString('latin1')}`;
 }

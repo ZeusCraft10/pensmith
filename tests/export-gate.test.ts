@@ -14,7 +14,7 @@
 //       called once) and { exported:true } — the generic gate fires even on a
 //       clean paper.
 //
-// NOTE: the disk→gate feed (readSectionUnsupported over the section VERIFICATION.md
+// NOTE: the disk→gate feed (readSectionPass2Issues over the section VERIFICATION.md
 // fixture) + the non-yolo on-disk integration test are added in Plan 06-05 (HIGH-3).
 // This file pins the gate-LOGIC contract; 06-05 pins the disk-feed contract.
 //
@@ -123,13 +123,13 @@ test('export-gate: zero issues + approve=true → generic confirm STILL runs, { 
 );
 
 // ============================================================================
-// HIGH-3 — the disk→gate feed (readSectionUnsupported over real on-disk
+// HIGH-3 — the disk→gate feed (readSectionPass2Issues over real on-disk
 // section VERIFICATION.md) + the fail-safe + the non-yolo on-disk integration.
 // These are the tests Plan 06-05 adds (the Wave-0 file pinned the gate LOGIC;
 // these pin the DISK-FEED contract that the gate logic actually consumes).
 // ============================================================================
 
-type ReadSectionUnsupported = (paperRoot: string) => Pass2Result[];
+type ReadSectionPass2Issues = (paperRoot: string) => Pass2Result[];
 type CollectGateIssues = (input: {
   pass2Results: Pass2Result[];
   pass4Results: Pass4Result[];
@@ -145,13 +145,13 @@ function seedSection(verificationMd: string, sectionDir = '01-intro'): string {
   return root;
 }
 
-test('export-gate HIGH-3: readSectionUnsupported parses the renderPass2Section UNSUPPORTED row, filters SUPPORTED',
+test('export-gate HIGH-3: readSectionPass2Issues parses the renderPass2Section UNSUPPORTED row, filters SUPPORTED',
   { skip: !existsSync(doneSrcPath) },
   async () => {
-    const mod = await import(doneModUrl.href) as { readSectionUnsupported: ReadSectionUnsupported };
+    const mod = await import(doneModUrl.href) as { readSectionPass2Issues: ReadSectionPass2Issues };
     const fixture = readFileSync(PASS2_FIXTURE, 'utf8');
     const root = seedSection(fixture);
-    const rows = mod.readSectionUnsupported(root);
+    const rows = mod.readSectionPass2Issues(root);
     // The fixture has smith2020 **UNSUPPORTED** + vaswani2017 **SUPPORTED**.
     assert.ok(rows.length >= 1, 'at least one UNSUPPORTED row must be detected');
     assert.ok(
@@ -169,10 +169,10 @@ test('export-gate HIGH-3: readSectionUnsupported parses the renderPass2Section U
   },
 );
 
-test('export-gate HIGH-3: readSectionUnsupported FAILS SAFE on a present-but-unparseable Pass-2 table; absent heading is clean',
+test('export-gate HIGH-3: readSectionPass2Issues FAILS SAFE on a present-but-unparseable Pass-2 table; absent heading is clean',
   { skip: !existsSync(doneSrcPath) },
   async () => {
-    const mod = await import(doneModUrl.href) as { readSectionUnsupported: ReadSectionUnsupported };
+    const mod = await import(doneModUrl.href) as { readSectionPass2Issues: ReadSectionPass2Issues };
 
     // (a) present ## Pass-2 heading but a DELIBERATELY MALFORMED (3-column) table.
     const malformed = [
@@ -186,7 +186,7 @@ test('export-gate HIGH-3: readSectionUnsupported FAILS SAFE on a present-but-unp
       '',
     ].join('\n');
     const malRoot = seedSection(malformed, '02-x');
-    const malRows = mod.readSectionUnsupported(malRoot);
+    const malRows = mod.readSectionPass2Issues(malRoot);
     assert.ok(
       malRows.length >= 1,
       'an unparseable-but-present Pass-2 table must yield a NON-empty result (fail safe)',
@@ -207,7 +207,7 @@ test('export-gate HIGH-3: readSectionUnsupported FAILS SAFE on a present-but-unp
     ].join('\n');
     const cleanRoot = seedSection(noPass2, '03-clean');
     assert.deepEqual(
-      mod.readSectionUnsupported(cleanRoot),
+      mod.readSectionPass2Issues(cleanRoot),
       [],
       'a section with no ## Pass-2 heading must contribute nothing (absent = clean)',
     );
@@ -218,7 +218,7 @@ test('export-gate HIGH-3: NON-yolo on-disk gate integration — gate fires from 
   { skip: !existsSync(doneSrcPath) },
   async () => {
     const mod = await import(doneModUrl.href) as {
-      readSectionUnsupported: ReadSectionUnsupported;
+      readSectionPass2Issues: ReadSectionPass2Issues;
       collectGateIssues: CollectGateIssues;
       runDoneGate: RunDoneGate;
     };
@@ -226,7 +226,7 @@ test('export-gate HIGH-3: NON-yolo on-disk gate integration — gate fires from 
     const root = seedSection(fixture);
 
     // Drive the gate from the ON-DISK Pass-2 data (the load-bearing feed).
-    const pass2Results = mod.readSectionUnsupported(root);
+    const pass2Results = mod.readSectionPass2Issues(root);
     const issues = mod.collectGateIssues({
       pass2Results,
       pass4Results: [],

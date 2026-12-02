@@ -30,7 +30,7 @@ import { isOfflineMode } from './network-mode.js';
 import { parseBibForPass1, pass1CitedKeys, readBibText, type Bib } from './verify/pass1.js';
 import { readAcknowledgements, type Acknowledgement } from './verify/acknowledgements.js';
 import { checkCitationsAndQuotes } from './verify/check-text.js';
-import type { CrossCheck } from './verify/pandoc-reading.js';
+import type { CrossCheck, PandocReading } from './verify/pandoc-reading.js';
 import { blockingReasons, citationWarnings, uncheckedQuoteWarning } from './verify/verdict-rows.js';
 import {
   bibEntryHashes,
@@ -219,14 +219,14 @@ function reportedBySections(paperRoot: string, sections: readonly SectionRef[]):
  * expression of concern since verify, a quotation whose source text can no
  * longer be read), is a warning. `pandoc` says whether Pandoc's reading of
  * the text was compared with the grammar's (`missing`: Pandoc is not
- * installed). An unexpected failure of the check throws: nothing is
+ * installed), and `reading` is that reading. An unexpected failure of the check throws: nothing is
  * exported, and it is not a verdict.
  */
 export async function recheckExportText(
   paperRoot: string,
   text: string,
   opts: { pass3?: boolean; label?: string; bibText?: string } = {},
-): Promise<ExportBlock & { pandoc?: CrossCheck['status'] }> {
+): Promise<ExportBlock & { pandoc?: CrossCheck['status']; reading?: PandocReading }> {
   const label = opts.label ?? 'the exported text';
   const bib = await readBib(paperRoot, opts.bibText);
   if ('error' in bib) return { blocked: true, reasons: [bib.error], warnings: [] };
@@ -244,5 +244,5 @@ export async function recheckExportText(
   if (unchecked.length > 0) {
     warnings.push(`${uncheckedQuoteWarning(label, unchecked.length)}: ${unchecked.map((r) => `[@${r.citekey}] "${r.quoteSnippet}"`).join('; ')}`);
   }
-  return { blocked: reasons.length > 0, reasons, warnings, pandoc: checked.pandoc };
+  return { blocked: reasons.length > 0, reasons, warnings, pandoc: checked.pandoc, reading: checked.reading };
 }

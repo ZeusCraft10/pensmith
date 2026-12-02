@@ -20,7 +20,7 @@ import { spawnSync } from 'node:child_process';
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileHashes } from './lib/files.js';
-import { compiledPaper, runCli } from './lib/export-fixture.js';
+import { compiledPaper, pendingDecision, runCli } from './lib/export-fixture.js';
 
 const BIB = '@article{zeta2020, author = {Zeta, Zed}, title = {Tidal Sediment Transport}, journal = {J}, year = {2020}, doi = {10.1000/zeta}}\n';
 const POSIX = process.platform !== 'win32';
@@ -40,13 +40,6 @@ const listed = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir).so
 function replaced(root: string): Array<{ dir: string; files: string[] }> {
   const base = join(root, '.paper', 'export-replaced');
   return listed(base).map((d) => ({ dir: join(base, d), files: listed(join(base, d)) }));
-}
-
-/** The decision line done prints when it needs an answer. */
-function pendingRef(stdout: string): string {
-  const line = stdout.split('\n').filter((l) => l.includes('{"pending":')).pop();
-  assert.ok(line, stdout);
-  return String((JSON.parse(line.slice(line.indexOf('{"pending":'))) as Record<string, unknown>)['ref']);
 }
 
 /**
@@ -73,7 +66,7 @@ test('re-export: a file that cannot be replaced leaves the previous export as it
   // Ask again with no terminal: the audit is kept for the user's answer.
   const asked = runCli(['done', '--raw', '--format', 'md'], root);
   assert.equal(asked.status, 3, `${asked.stdout}\n${asked.stderr}`);
-  const ref = pendingRef(asked.stdout);
+  const ref = String(pendingDecision(asked.stdout)['ref']);
 
   const locked = lock(join(exportDir(root), 'DRAFT.md'));
   let answered;

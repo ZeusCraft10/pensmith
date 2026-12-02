@@ -9,7 +9,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { runCli } from './lib/export-fixture.js';
+import { pendingDecision, runCli } from './lib/export-fixture.js';
 import { VISIBLE_ISLANDS_BIB, verifySection } from './lib/verify-cli.js';
 import { collectGateIssues } from '../bin/cli/done.js';
 
@@ -23,8 +23,7 @@ test('export confirmation: claims Pass 2 could not judge are reported as not che
 
   const d = runCli(['done', '--format', 'md'], v.root);
   assert.equal(d.status, 3, `${d.stdout}\n${d.stderr}`);
-  const line = d.stdout.split('\n').filter((l) => l.includes('{"pending":')).pop()!;
-  const pending = JSON.parse(line.slice(line.indexOf('{"pending":'))) as { summary: string; issues?: Record<string, unknown> } & Record<string, unknown>;
+  const pending = pendingDecision(d.stdout) as { summary: string } & Record<string, unknown>;
   assert.doesNotMatch(pending.summary, /No advisory issues were found/);
   assert.match(pending.summary, /1 claim\(s\) Pass 2 could not judge/);
   assert.match(d.stdout, /"claims_not_judged":1/);
