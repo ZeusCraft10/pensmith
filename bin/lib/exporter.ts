@@ -27,18 +27,19 @@
 // All file writes go through the atomic-write chokepoint.
 
 import * as fsp from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path, { basename, dirname, extname, join } from 'node:path';
 import JSZip from 'jszip';
 import { PDFDict, PDFDocument, PDFName, PDFRef, PDFStream } from 'pdf-lib';
 import { cslFilePath, renderCitationsInDocument, SUPPORTED_STYLES, type RenderedCitations } from './citations.js';
-import { atomicWriteFile, makeTempDir, removePath, type AtomicWriteOptions } from './atomic-write.js';
+import { atomicRename, atomicWriteFile, makeTempDir, removePath, type AtomicWriteOptions } from './atomic-write.js';
 import { citedKeys, exportCitations, findCitations, type Citation } from './citation-grammar.js';
 import { cslHtmlToLatex, cslHtmlToMarkdown, escapeLatexText } from './csl-html.js';
 import { readBibEntries, readIdentifierFields, selectEntries, toBibtex, toRis, type CslEntry } from './export-bib.js';
 import { isHumanizerSkillPresent, isPandocPresent } from './ecosystem-presence.js';
-import { homeDirs, packageRoot, paperDir, paperFinalStagedFile, realPath } from './paths.js';
+import { exportReplacedDir, homeDirs, packageRoot, paperDir, paperFinalStagedFile, realPath } from './paths.js';
 import { describeFinding, EPOCH_W3CDTF, scanExportBuffer, type TraceFormat } from './trace-scan.js';
 import { lastLines, PANDOC_READER, PandocError, runPandoc, TEX_REFUSED_READ, TEX_SANDBOX_ENV } from './pandoc.js';
 import { readWithPandoc } from './verify/pandoc-reading.js';
@@ -298,7 +299,9 @@ export type ExportFailureKind =
   /** A citation names a work that is not in CITATIONS.bib. */
   | 'unresolved-citation'
   /** The bibliography or the requested style cannot be used. */
-  | 'invalid-input';
+  | 'invalid-input'
+  /** A file of the previous export could not be replaced (open in another program, a read-only folder). */
+  | 'output-locked';
 
 /** Why an export did not happen. Nothing was written to the export folder. */
 export class ExportError extends Error {
@@ -627,6 +630,13 @@ export interface ExportOptions {
   pandocPresent?: boolean;
   /** Citation style key (`apa`, `ieee`, ...). Defaults to `apa`. */
   style?: string;
+  /**
+   * The files the previous export wrote, by name, with the SHA-256 of their
+   * bytes (EXPORT.json). An old file of a deliverable's name whose bytes
+   * differ, or that is not listed, was not written by pensmith or was changed
+   * since, so it is kept, not deleted.
+   */
+  previousFiles?: Readonly<Record<string, string>>;
 }
 
 export interface ExportResult {
@@ -638,6 +648,10 @@ export interface ExportResult {
   risPath?: string;
   /** The keys the exported paper cites, in first-appearance order. */
   citedKeys: string[];
+  /** Each file this export wrote, by name, with the SHA-256 of its bytes. */
+  files: Record<string, string>;
+  /** Files of the previous export kept rather than deleted (see previousFiles), and where; null when none. */
+  kept: { dir: string; names: string[] } | null;
 }
 
 const DELIVERABLE_EXTS = ['md', 'docx', 'pdf', 'tex'];
@@ -650,10 +664,102 @@ function traceFormat(file: string): TraceFormat {
   return ext === 'tex' ? 'latex' : (ext as TraceFormat);
 }
 
+const sha256 = (b: Buffer): string => createHash('sha256').update(b).digest('hex');
+
+/** The refusal for a file of the export folder that could not be moved or written. */
+function lockedError(exportDir: string, name: string, err: unknown, leftIn: string | null): ExportError {
+  const code = (err as NodeJS.ErrnoException | null)?.code ?? (err instanceof Error ? err.message : String(err));
+  return new ExportError(
+    'output-locked',
+    `${join(exportDir, name)} could not be replaced (${code}): it may be open in another program, or the folder may be read-only. ` +
+      `Close it and run pensmith done again. ${leftIn === null ? 'The previous export was left as it was.' : `Some files of the previous export could not be put back; they are in ${leftIn}.`}`,
+  );
+}
+
+/**
+ * Put `files` into `exportDir` in place of the previous export, whole or not
+ * at all. Every file there with one of `names` is first moved aside into a
+ * holding folder beside the export folder; if one cannot be moved (open in
+ * another program on Windows, a read-only folder), those already moved are
+ * put back and nothing has changed. Then the new files are written, and if
+ * one cannot be, that is undone the same way. Last, each old file whose bytes
+ * are those the previous export wrote (`previous`) is deleted; any other was
+ * not written by pensmith or was changed since, so it is moved to `keepDir`.
+ */
+async function replaceExport(
+  exportDir: string,
+  names: readonly string[],
+  files: ReadonlyArray<{ name: string; bytes: Buffer }>,
+  previous: Readonly<Record<string, string>>,
+  keepDir: string,
+): Promise<{ dir: string; names: string[] } | null> {
+  await fsp.mkdir(exportDir, { recursive: true });
+  const present = names.filter((n) => existsSync(join(exportDir, n)));
+  const hold = await makeTempDir(dirname(exportDir), '.export-old-');
+  const moved: string[] = [];
+  /** Put the moved files back; the holding folder, when one could not be. */
+  const putBack = async (): Promise<string | null> => {
+    let stuck = false;
+    for (const n of moved) {
+      try {
+        await atomicRename(join(hold, n), join(exportDir, n));
+      } catch {
+        stuck = true;
+      }
+    }
+    if (stuck) return hold;
+    await removePath(hold);
+    return null;
+  };
+  for (const n of present) {
+    try {
+      await atomicRename(join(exportDir, n), join(hold, n));
+      moved.push(n);
+    } catch (err) {
+      throw lockedError(exportDir, n, err, await putBack());
+    }
+  }
+  // Written from the bytes scanned rather than moved: the export folder may be on another disk.
+  const written: string[] = [];
+  for (const f of files) {
+    try {
+      await atomicWriteFile(join(exportDir, f.name), f.bytes);
+      written.push(f.name);
+    } catch (err) {
+      for (const n of written) await removePath(join(exportDir, n)).catch(() => undefined);
+      throw lockedError(exportDir, f.name, err, await putBack());
+    }
+  }
+  // The export is in place. What pensmith wrote last time goes; anything else stays, in keepDir.
+  const kept: string[] = [];
+  for (const n of moved) {
+    let same = false;
+    try {
+      same = previous[n] !== undefined && sha256(await fsp.readFile(join(hold, n))) === previous[n];
+    } catch {
+      same = false;
+    }
+    if (same) await removePath(join(hold, n));
+    else kept.push(n);
+  }
+  if (kept.length === 0) {
+    await removePath(hold);
+    return null;
+  }
+  try {
+    await fsp.mkdir(dirname(keepDir), { recursive: true });
+    await atomicRename(hold, keepDir);
+    return { dir: keepDir, names: kept };
+  } catch {
+    return { dir: hold, names: kept };
+  }
+}
+
 /**
  * Export one manuscript in one format. Builds every file in a staging folder,
- * scans each for traces, then replaces the previous export with them. On any
- * failure it throws an ExportError and leaves the export folder as it was.
+ * scans each for traces, then replaces the previous export with them
+ * (replaceExport). On any failure it throws an ExportError and leaves the
+ * export folder as it was.
  */
 export async function exportDraft(opts: ExportOptions): Promise<ExportResult> {
   const { inputPath, format } = opts;
@@ -743,13 +849,18 @@ export async function exportDraft(opts: ExportOptions): Promise<ExportResult> {
       );
     }
 
-    // Replace the previous export: no stale file from an earlier run stays.
-    // Every old file is removed before any new one is written.
-    await fsp.mkdir(exportDir, { recursive: true });
+    // Replace the previous export, whole or not at all: no stale file from
+    // an earlier run stays, and none the user changed is lost.
     const stale = [...new Set(['DRAFT', 'FINAL', stem])].flatMap((s) => DELIVERABLE_EXTS.map((ext) => `${s}.${ext}`));
-    await Promise.all([...stale, 'CITATIONS.bib', 'CITATIONS.ris'].map((name) => removePath(join(exportDir, name))));
-    // Copied rather than renamed: the export folder may be on another disk.
-    await Promise.all(files.map((f, i) => atomicWriteFile(join(exportDir, basename(f)), bytes[i]!)));
+    const out = files.map((f, i) => ({ name: basename(f), bytes: bytes[i]! }));
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const kept = await replaceExport(
+      exportDir,
+      ['CITATIONS.bib', 'CITATIONS.ris', ...stale],
+      out,
+      opts.previousFiles ?? {},
+      join(exportReplacedDir(opts.paperRoot), stamp),
+    );
 
     return {
       outputPath: join(exportDir, basename(outputFile)),
@@ -759,6 +870,8 @@ export async function exportDraft(opts: ExportOptions): Promise<ExportResult> {
         ? { bibPath: join(exportDir, 'CITATIONS.bib'), risPath: join(exportDir, 'CITATIONS.ris') }
         : {}),
       citedKeys: keys,
+      files: Object.fromEntries(out.map((f) => [f.name, sha256(f.bytes)])),
+      kept,
     };
   } finally {
     await removePath(stage);

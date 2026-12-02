@@ -2,7 +2,7 @@
 //
 // done writes .paper/EXPORT.json after an export succeeds, beside FINAL.md
 // (the text it shipped): the SHA-256 of the compiled .paper/DRAFT.md the
-// export was checked against and of FINAL.md. The router counts a paper as
+// export was checked against, of FINAL.md and of each file it wrote. The router counts a paper as
 // done only while both still match, so a recompile, or a FINAL.md left by
 // anything but a finished export, sends it back to `done`.
 
@@ -20,6 +20,12 @@ export const ExportRecordSchema = z.object({
   final_sha256: HEX64,
   format: z.string().min(1),
   humanized: z.boolean(),
+  /**
+   * Each file the export wrote into .paper/export, with the SHA-256 of its
+   * bytes, so the next export can tell them from files the user changed or
+   * added (absent in a record from an earlier version: none is known).
+   */
+  files: z.record(HEX64).optional(),
 }).strict();
 
 export type ExportRecord = z.infer<typeof ExportRecordSchema>;

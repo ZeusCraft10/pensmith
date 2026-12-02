@@ -614,6 +614,15 @@ export function exportRecordPath(root: string = projectRoot()): string {
   return path.join(paperDir(root), 'EXPORT.json');
 }
 
+/**
+ * `<root>/.paper/export-replaced/`: files a re-export moved out of the export
+ * folder because pensmith did not write them, or they changed since it did
+ * (bin/lib/exporter.ts), one folder per export.
+ */
+export function exportReplacedDir(root: string = projectRoot()): string {
+  return path.join(paperDir(root), 'export-replaced');
+}
+
 /** A section's acknowledged verdicts (bin/lib/verify/acknowledgements.ts). */
 export function sectionAcknowledgements(
   n: number,

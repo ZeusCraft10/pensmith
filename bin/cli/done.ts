@@ -62,7 +62,7 @@ import { isPlaceholderText } from '../lib/placeholder.js';
 import { recheckExportText, runExportBlockingGate } from '../lib/export-gate.js';
 import { NO_PANDOC_WARNING } from '../lib/verify/pandoc-reading.js';
 import { readVerificationRecord, sha256 } from '../lib/verify/verification-record.js';
-import { writeExportRecord } from '../lib/export-record.js';
+import { readExportRecord, writeExportRecord } from '../lib/export-record.js';
 
 // ---------------------------------------------------------------------------
 // DONE-09 gate-issue collection
@@ -944,7 +944,6 @@ export const doneCommand = defineCommand({
       });
       if (gateResult.exported !== true) return cancel();
     }
-    await closeGate(paperRoot, 'export');
 
     // The export, into the exporter's own export folder.
 
@@ -965,15 +964,29 @@ export const doneCommand = defineCommand({
         paperRoot,
         pandocPresent: pandoc,
         style: citation.style,
+        previousFiles: readExportRecord(paperRoot)?.files ?? {},
       });
     } catch (err) {
       if (!(err instanceof ExportError)) throw err;
-      if (finalPath !== null) await removePath(finalPath);
+      // A file that could not be replaced is a retry once it is closed: the
+      // confirmation, its audit and the staged text are kept for it, so the
+      // retry asks nothing and sends nothing out again.
+      if (err.kind !== 'output-locked') {
+        if (finalPath !== null) await removePath(finalPath);
+        await closeGate(paperRoot, 'export');
+      }
       process.stdout.write(`pensmith done: export failed — ${err.message} Nothing was exported.\n`);
       for (const d of err.details) process.stdout.write(`  ${d.replace(/\n/g, '\n  ')}\n`);
       // A tool that crashed is an error; everything else is a refusal.
       process.exitCode = err.kind === 'tool-failed' ? EXIT_ERROR : EXIT_REFUSED;
       return { ok: false, exportFailed: err.kind };
+    }
+    await closeGate(paperRoot, 'export');
+    if (result.kept) {
+      process.stdout.write(
+        `pensmith done: kept ${result.kept.names.join(', ')} from the earlier export in ${result.kept.dir} ` +
+          '(pensmith did not write them, or they were changed since it did).\n',
+      );
     }
 
     // Write the whole-paper VERIFICATION.md (a SOURCE artifact, not the export dir).
@@ -995,6 +1008,7 @@ export const doneCommand = defineCommand({
       final_sha256: sha256(Buffer.from(exported, 'utf8')),
       format,
       humanized: finalMd !== null,
+      files: result.files,
     });
     if (finalPath !== null) await removePath(finalPath);
 
