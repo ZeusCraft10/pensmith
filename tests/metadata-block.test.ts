@@ -60,6 +60,15 @@ const BLOCKS: ReadonlyArray<readonly [string, string, string[], number]> = [
   ['with trailing spaces on its lines', `Text [@${KEY}].\n\n---  \nfoo: bar\n---  \n`, ['foo'], 3],
   ['only comments', `Text [@${KEY}].\n\n---\n# a comment\n---\n`, [], 3],
   ['with CRLF line ends', `Text [@${KEY}].\r\n\r\n---\r\nfoo: bar\r\n---\r\n`, ['foo'], 3],
+  ['right after an HTML block', `Text [@${KEY}].\n\n<div>\nx\n</div>\n---\nfoo: bar\n---\n`, ['foo'], 6],
+  ['right after an HTML block in a list item', `Text [@${KEY}].\n\n- item\n\n  <div>\n  x\n  </div>\n  ---\n  foo: bar\n  ---\n`, ['foo'], 8],
+  ['right after a pipe table', `Text [@${KEY}].\n\n| a | b |\n|---|---|\n| 1 | 2 |\n---\nfoo: bar\n---\n`, ['foo'], 6],
+  ['right after a pipe table with no outer pipes', `Text [@${KEY}].\n\na | b\n--|--\n1 | 2\n---\nfoo: bar\n---\n`, ['foo'], 6],
+  ['right after a pipe table in a block quote', `Text [@${KEY}].\n\n> | a | b |\n> |---|---|\n> | 1 | 2 |\n> ---\n> foo: bar\n> ---\n`, ['foo'], 6],
+  ['right after a grid table', `Text [@${KEY}].\n\n+---+---+\n| a | b |\n+===+===+\n| 1 | 2 |\n+---+---+\n---\nfoo: bar\n---\n`, ['foo'], 8],
+  ['right after a table closed by a dashed line', `Text [@${KEY}].\n\n---------\n  a   b\n---  ---\n  1   2\n---------\n---\nfoo: bar\n---\n`, ['foo'], 8],
+  ['right under a setext heading', `Text [@${KEY}].\n\nResults\n=======\n---\nfoo: bar\n---\n`, ['foo'], 5],
+  ['right under a setext heading underlined with dashes', `Text [@${KEY}].\n\nResults\n-------\n---\nfoo: bar\n---\n`, ['foo'], 5],
 ];
 
 // None of these is metadata to Pandoc.
@@ -67,6 +76,8 @@ const NOT_BLOCKS: ReadonlyArray<readonly [string, string]> = [
   ['a rule with a blank line after it', `Text [@${KEY}].\n\n---\n\nMore text.\n\n---\n\nEnd.\n`],
   ['a setext heading underline', `Text [@${KEY}].\n\nBackground\n---\nfoo: bar\n---\n`],
   ['after a list item line', `- item\n---\nfoo: bar\n---\n`],
+  ['after a heading', `# Results\n---\nfoo: bar\n---\n`],
+  ['after a block quote line', `> Quoted.\n---\nfoo: bar\n---\n`],
   ['a scalar between the lines', `Text [@${KEY}].\n\n---\nJust a line.\n---\n`],
   ['a sequence between the lines', `Text [@${KEY}].\n\n---\n- a\n- b\n---\n`],
   ['four or five dashes', `Text [@${KEY}].\n\n----\nfoo: bar\n----\n\n-----\nfoo: bar\n-----\n`],

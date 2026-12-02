@@ -2,7 +2,8 @@
 //
 // Pandoc reads a block that opens with a `---` line and closes with a `---`
 // or `...` line as document metadata wherever a block may start: at the top,
-// after a blank line or a fenced block, and inside a block quote, a list
+// after a blank line or a block that ends at its own line (a fenced block, an
+// HTML block, a table, a setext heading), and inside a block quote, a list
 // item, a note or a div. Citeproc lets `references:` there replace or add to
 // the bibliography file, and `nocite`, `suppress-bibliography` or
 // `link-citations` change the reference list; any other key just hides its
@@ -34,9 +35,14 @@ export interface MetadataBlock {
 const CONTAINER = /^(?:[ \t]*>[ \t]?)*[ \t]*/;
 const OPENER = /^---[ \t]*$/;
 const CLOSER = /^(?:---|\.\.\.)[ \t]*$/;
-// A fenced code block or a fenced div ends a block, so a `---` right after
-// one of its fence lines starts a new block.
-const FENCE = /^(?:`{3,}|~{3,}|:{3,})/;
+// A line that may end a block needing no blank line after it, so that a
+// `---` right after it starts a new block: a fenced code block's or div's
+// fence; the last line of an HTML block (ending in `>`); a table's row or
+// border (holding `|`, or starting with `+`); a line of dashes or equals
+// signs (a table's border, a setext heading's underline). A paragraph line
+// can look like one of these (ending in an inline tag, holding `|`), and
+// is taken too: that only reports a block Pandoc would read as headings.
+const ENDS_BLOCK = /^(?:`{3,}|~{3,}|:{3,}|\+)|\||>[ \t]*$|^[-=+: \t]*[-=]{3,}[-=+: \t]*$/;
 
 interface Line { text: string; content: string; prefix: string; start: number }
 
@@ -78,7 +84,7 @@ export function findMetadataBlocks(md: string): MetadataBlock[] {
     const next = lines[i + 1];
     if (next === undefined || next.content.trim() === '') continue;
     const prev = lines[i - 1];
-    if (prev !== undefined && prev.content.trim() !== '' && !FENCE.test(prev.content)) continue;
+    if (prev !== undefined && prev.content.trim() !== '' && !ENDS_BLOCK.test(prev.content)) continue;
     const close = lines.findIndex((l, j) => j > i && CLOSER.test(l.content));
     if (close === -1) continue;
     const yaml = lines.slice(i + 1, close)
