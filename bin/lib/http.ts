@@ -1099,6 +1099,47 @@ export async function fetch(url: string, opts: FetchOptions = {}): Promise<HttpR
 }
 
 // ============================================================
+//   Public: fetchFollowingRedirects (a page a user names)
+// ============================================================
+
+/** Redirects fetchFollowingRedirects follows from one URL. */
+const MAX_REDIRECTS = 5;
+
+/** A redirect that could not be followed: no location, one that cannot be read or leaves http(s), or too many. */
+export class RedirectNotFollowedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'RedirectNotFollowedError';
+  }
+}
+
+/**
+ * GET `url` and follow its redirects, at most MAX_REDIRECTS. undici follows
+ * none, so each hop is a fetch() of its own as an untrusted URL: the SSRF guard
+ * checks every one before it is asked. The final answer, whatever its status,
+ * and the URL that gave it.
+ */
+export async function fetchFollowingRedirects(url: string, opts: Omit<FetchOptions, 'method' | 'body' | 'untrusted'> = {}): Promise<{ response: HttpResponse; url: string }> {
+  let current = url;
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+    const response = await fetch(current, { ...opts, untrusted: true });
+    if (response.status < 300 || response.status >= 400 || response.status === 304) return { response, url: current };
+    const location = response.headers['location'];
+    const from = new URL(current).host;
+    if (!location) throw new RedirectNotFollowedError(`${from} answered HTTP ${response.status} with no location`);
+    let next: string;
+    try {
+      next = new URL(location, current).toString();
+    } catch {
+      throw new RedirectNotFollowedError(`${from} redirected to a location that cannot be read`);
+    }
+    if (!/^https?:/i.test(next)) throw new RedirectNotFollowedError(`${from} redirected away from http(s)`);
+    current = next;
+  }
+  throw new RedirectNotFollowedError(`more than ${MAX_REDIRECTS} redirects`);
+}
+
+// ============================================================
 //   Public: chokepointFetch (a WHATWG fetch for API SDKs)
 // ============================================================
 

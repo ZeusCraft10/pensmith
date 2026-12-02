@@ -39,6 +39,7 @@ import { arxivFromDoi, arxivIdsIn, bareArxivId, doisIn, normalizeDoi, sameDoi } 
 import { normalizeForFuzzy } from './fuzzy.js';
 import { nfkcNormalize } from './normalize.js';
 import { firstString, SearchUnavailableError, wholeTitle } from './sources/work-record.js';
+import { pageWork } from './page-metadata.js';
 import { sameWholeTitle } from './verify/work-match.js';
 import type { SourceCandidate } from './schemas/source-candidate.js';
 
@@ -101,6 +102,34 @@ export async function hydrateArxiv(id: string): Promise<Hydration> {
   const hit = await arxivFetchById(bare);
   return hit ? { kind: 'found', candidate: hit, via: 'arXiv' } : { kind: 'none', reason: `arXiv has no record of ${bare}` };
 }
+
+/**
+ * The work an HTML page is, by the one DOI its own citation metadata names
+ * (pageWork: citation <meta> tags and top-level JSON-LD), never a DOI elsewhere
+ * on the page, which may be a cited work's. Refused when the metadata names
+ * none or more than one, or titles the page otherwise than that DOI's record.
+ */
+export async function hydrateFromPage(html: string): Promise<Hydration> {
+  const page = pageWork(html);
+  const [doi, other] = page.dois;
+  if (!doi) {
+    return { kind: 'none', reason: `the page names no DOI of its own in its citation metadata (citation_doi, dc.identifier or JSON-LD)${ADD_BY_DOI}` };
+  }
+  if (other) return { kind: 'none', reason: `the page's citation metadata names more than one DOI (${page.dois.join(', ')})${ADD_BY_DOI}` };
+  const r = await hydrateDoi(doi);
+  if (r.kind !== 'found') return r;
+  const titles = [r.candidate.title, wholeTitleOf(r.candidate)];
+  if (page.titles.length > 0 && !page.titles.some((t) => titles.some((w) => sameWholeTitle(t, w)))) {
+    return {
+      kind: 'none',
+      reason: `the page's DOI ${doi} is the record of "${titles[1]}", but the page is titled "${page.titles[0]}"${ADD_BY_DOI}`,
+    };
+  }
+  return { ...r, via: `${r.via}, by the DOI the page's citation metadata names (${doi})` };
+}
+
+// What a refused page's reason ends with: the way to add the work anyway.
+const ADD_BY_DOI = ' — add the work by its DOI instead: `pensmith add <doi>`';
 
 /** How much of a PDF's text counts as its opening, where its own identifiers are printed. */
 const OPENING_CHARS = 6000;

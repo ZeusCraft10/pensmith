@@ -16,7 +16,9 @@
 //               is about (bin/lib/source-hydrate.ts);
 //               one it cannot identify is refused.
 //               Its text is kept under .paper/sources/ for the quotation check;
-//   - URL       an HTML page with a DOI in its citation <meta> tags;
+//   - URL       an HTML page, by the one DOI its own citation metadata names
+//               (citation <meta> tags, top-level JSON-LD), never a DOI
+//               elsewhere on it; redirects are followed;
 //   - .bib      every entry, written back as it is in the file;
 //   - .json     CSL-JSON items.
 // A work the library already holds (by DOI, arXiv ID, PMID or ISBN) is not
@@ -36,7 +38,7 @@ import { defineCommand } from 'citty';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { extractPdfText, MAX_PDF_BYTES } from '../lib/pdf-text.js';
-import { bareArxivId, isDoi, normalizeDoi } from '../lib/doi.js';
+import { bareArxivId, isDoi } from '../lib/doi.js';
 import { updateFrontmatter } from '../lib/frontmatter.js';
 import { atomicWriteFile } from '../lib/atomic-write.js';
 import { withLock } from '../lib/lock.js';
@@ -44,10 +46,10 @@ import { canAskInTerminal, confirmOrNo } from '../lib/prompts.js';
 import { paperSourceText, sectionPlan } from '../lib/paths.js';
 import { parseSectionNumber, sectionSlugOrWhy } from '../lib/section-slug.js';
 import { readOutline } from '../lib/outline-read.js';
-import { fetch as httpFetch } from '../lib/http.js';
+import { fetchFollowingRedirects, type HttpResponse } from '../lib/http.js';
 import { isOfflineMode } from '../lib/network-mode.js';
 import { importBibliography, importCslJson, MacroConflictError, mergeCandidates, updateLibrary, type ImportResult } from '../lib/library.js';
-import { hydrateArxiv, hydrateDoi, hydrateFromText, type Hydration } from '../lib/source-hydrate.js';
+import { hydrateArxiv, hydrateDoi, hydrateFromPage, hydrateFromText, type Hydration } from '../lib/source-hydrate.js';
 import { crossCheckRetractions } from '../lib/sources/retraction-cross-check.js';
 
 /** True for an http(s) URL — a URL ending in .pdf must not be read as a local file. */
@@ -78,15 +80,6 @@ function reportOffline(what: string): { ok: false } {
   return refuse();
 }
 
-/** Scrape a DOI out of an HTML body's citation <meta> tags (best-effort). */
-function scrapeDoiFromHtml(html: string): string | null {
-  const meta = /<meta[^>]+(?:name|property)=["'](?:citation_doi|dc\.identifier|doi)["'][^>]+content=["']([^"']+)["']/i.exec(html);
-  if (meta?.[1]) return normalizeDoi(meta[1]);
-  // Only the first DOI-shaped text: a later one may be a cited work's.
-  const inline = /\b10\.\d{4,9}\/[^\s"'<>]+/.exec(html);
-  return inline ? normalizeDoi(inline[0]) : null;
-}
-
 /** What a source turned out to be. */
 type Ingested =
   | { kind: 'work'; hydration: Hydration; pdfText?: string; file?: string }
@@ -111,20 +104,26 @@ async function ingest(source: string): Promise<Ingested> {
     if (isOfflineMode()) return { kind: 'refused', result: reportOffline('URL ingestion') };
     const abs = /arxiv\.org\/abs\/([^\s?#]+)/i.exec(source)?.[1];
     if (abs && bareArxivId(abs)) return { kind: 'work', hydration: await hydrateArxiv(abs) };
+    let res: HttpResponse;
     try {
-      // noCache: a PDF must be read as the bytes served, never as cached text.
-      // A response past the PDF size limit is refused while it downloads.
-      const res = await httpFetch(source, { source: 'generic', noCache: true, maxBodyBytes: MAX_PDF_BYTES });
-      const ct = (res.headers['content-type'] ?? '').toLowerCase();
-      if (ct.includes('application/pdf') || source.toLowerCase().endsWith('.pdf')) {
-        return await fromPdf(res.bodyBytes ?? Buffer.from(res.body, 'binary'), source);
-      }
-      const doi = scrapeDoiFromHtml(res.body);
-      if (doi) return { kind: 'work', hydration: await hydrateDoi(doi) };
-      return { kind: 'work', hydration: { kind: 'none', reason: 'the page names no DOI' } };
+      // Redirects are followed, each hop through the SSRF guard. noCache: a
+      // PDF must be read as the bytes served, never as cached text. A
+      // response past the PDF size limit is refused while it downloads.
+      res = (await fetchFollowingRedirects(source, { source: 'generic', noCache: true, maxBodyBytes: MAX_PDF_BYTES })).response;
     } catch (e) {
       return { kind: 'work', hydration: { kind: 'none', reason: `the page could not be read (${(e as Error).message})` } };
     }
+    // An error page says nothing about the work, whatever it holds.
+    if (res.status < 200 || res.status >= 300) return { kind: 'work', hydration: { kind: 'none', reason: `the page answered HTTP ${res.status}` } };
+    const ct = (res.headers['content-type'] ?? '').toLowerCase();
+    if (ct.includes('application/pdf') || source.toLowerCase().endsWith('.pdf')) {
+      try {
+        return await fromPdf(res.bodyBytes ?? Buffer.from(res.body, 'binary'), source);
+      } catch (e) {
+        return { kind: 'work', hydration: { kind: 'none', reason: `the PDF could not be read (${(e as Error).message})` } };
+      }
+    }
+    return { kind: 'work', hydration: await hydrateFromPage(res.body) };
   }
 
   const local = path.resolve(source);

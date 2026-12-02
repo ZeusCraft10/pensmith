@@ -386,13 +386,13 @@ test('add <pdf> takes the arXiv ID printed in a paper whose first page sets a pe
   assert.match(bib, /eprint = \{1706\.03762\}/);
 });
 
-test('add <url> of a page with no citation meta tag reads only the first DOI-shaped text on it', () => {
-  // The page's first DOI-shaped text is not a DOI ("10.5555/)"); a later DOI
-  // on the page may be a cited work's, so the page is not taken to name it.
+test('add <url> of a page with no citation metadata takes no DOI from its text', () => {
+  // The page prints a DOI ("doi.org/10.1038/nphys1170") that may be a cited
+  // work's, so the page is not taken to name it (tests/add-url.test.ts).
   const root = project();
   const r = cli(root, ['add', 'https://example.org/pensmith-first-doi-unreadable', '--yolo']);
   assert.equal(r.status, 2, r.out);
-  assert.match(r.out, /the page names no DOI/, r.out);
+  assert.match(r.out, /the page names no DOI of its own/, r.out);
   assert.equal(existsSync(join(root, '.paper', 'CITATIONS.bib')), false, 'nothing was written');
 });
 

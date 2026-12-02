@@ -1,0 +1,83 @@
+[
+  {
+    "scope": "https://example.org",
+    "method": "GET",
+    "path": "/pensmith-page-cites-a-doi",
+    "status": 200,
+    "responseHeaders": {
+      "content-type": "text/html; charset=UTF-8"
+    },
+    "response": "<!DOCTYPE html><html><head><title>Measurement in optomechanics - Encyclopedia</title><script type=\"application/ld+json\">{\"@context\":\"https://schema.org\",\"@type\":\"Article\",\"name\":\"Measurement in optomechanics\",\"url\":\"https://example.org/pensmith-page-cites-a-doi\"}</script></head><body><p>A news piece about it: <a href=\"https://doi.org/10.1038/nphys1170\">doi:10.1038/nphys1170</a>.</p></body></html>"
+  },
+  {
+    "scope": "http://example.org",
+    "method": "GET",
+    "path": "/pensmith-numpy-article",
+    "status": 301,
+    "responseHeaders": {
+      "location": "https://example.org/pensmith-numpy-article",
+      "content-type": "text/html"
+    },
+    "response": "<html><body>Moved Permanently</body></html>"
+  },
+  {
+    "scope": "https://example.org",
+    "method": "GET",
+    "path": "/pensmith-numpy-article",
+    "status": 200,
+    "responseHeaders": {
+      "content-type": "text/html; charset=UTF-8"
+    },
+    "response": "<!DOCTYPE html><html><head><title>NumPy article page</title><meta name=\"dc.identifier\" content=\"hdl:1234/5678\"><meta content=\"10.1109/MCSE.2011.37\" name=\"citation_doi\"><meta name=\"citation_title\" content=\"The NumPy Array: A Structure for Efficient Numerical Computation\"></head><body><p>Cited: doi:10.1038/nphys1170</p></body></html>"
+  },
+  {
+    "scope": "https://example.org",
+    "method": "GET",
+    "path": "/pensmith-numpy-jsonld",
+    "status": 200,
+    "responseHeaders": {
+      "content-type": "text/html; charset=UTF-8"
+    },
+    "response": "<!DOCTYPE html><html><head><script type=\"application/ld+json\">{\"@context\": \"https://schema.org\", \"@graph\": [{\"@type\": \"WebPage\", \"name\": \"Article page\"}, {\"@type\": \"ScholarlyArticle\", \"headline\": \"The NumPy Array: A Structure for Efficient Numerical Computation\", \"identifier\": {\"@type\": \"PropertyValue\", \"propertyID\": \"DOI\", \"value\": \"10.1109/MCSE.2011.37\"}, \"citation\": [{\"@type\": \"ScholarlyArticle\", \"sameAs\": \"https://doi.org/10.1038/nphys1170\"}]}]}</script></head><body></body></html>"
+  },
+  {
+    "scope": "https://example.org",
+    "method": "GET",
+    "path": "/pensmith-two-dois",
+    "status": 200,
+    "responseHeaders": {
+      "content-type": "text/html; charset=UTF-8"
+    },
+    "response": "<!DOCTYPE html><html><head><meta name=\"citation_doi\" content=\"10.1109/MCSE.2011.37\"><meta name=\"dc.identifier\" content=\"doi:10.1038/nphys1170\"></head><body></body></html>"
+  },
+  {
+    "scope": "https://example.org",
+    "method": "GET",
+    "path": "/pensmith-wrong-title",
+    "status": 200,
+    "responseHeaders": {
+      "content-type": "text/html; charset=UTF-8"
+    },
+    "response": "<!DOCTYPE html><html><head><meta name=\"citation_doi\" content=\"10.1109/MCSE.2011.37\"><meta name=\"citation_title\" content=\"Arrays of Telescopes for Numerical Astronomy\"></head><body></body></html>"
+  },
+  {
+    "scope": "https://example.org",
+    "method": "GET",
+    "path": "/pensmith-gone",
+    "status": 404,
+    "responseHeaders": {
+      "content-type": "text/html; charset=UTF-8"
+    },
+    "response": "<!DOCTYPE html><html><head><meta name=\"citation_doi\" content=\"10.1109/MCSE.2011.37\"></head><body><p>Not found</p></body></html>"
+  },
+  {
+    "scope": "https://example.org",
+    "method": "GET",
+    "path": "/pensmith-redirect-loop",
+    "status": 302,
+    "responseHeaders": {
+      "location": "/pensmith-redirect-loop"
+    },
+    "response": ""
+  }
+]
