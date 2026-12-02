@@ -24,6 +24,7 @@ import { findCitations, findQuotes } from '../bin/lib/citation-grammar.js';
 import { compareReadings, readWithPandoc } from '../bin/lib/verify/pandoc-reading.js';
 import { PANDOC_READER } from '../bin/lib/pandoc.js';
 import { needsTool } from './lib/export-fixture.js';
+import { MATH_ENDS, MATH_RUNS_ON, quotationAfterMathInDefinition } from './lib/math-lines.js';
 
 /** Pandoc's AST of `md`, read as the export and the cross-check read it (PANDOC_READER). */
 function pandocAst(md: string): unknown {
@@ -165,6 +166,12 @@ const CORPUS = [
   'Term\n:   first $x\n:   second [@k] y$ more\n',
   'Term\n~   first $x\n~   second [@k] y$ more\n',
   'Term\n:   first $x\n    lazy\n:   second [@k] y$ more\n',
+  // Math runs on in an item or a definition across a line that only looks
+  // like a nested item, a `|` line or a deeper `:` line, and ends where the
+  // next sibling opens.
+  ...MATH_RUNS_ON,
+  ...MATH_ENDS,
+  'Norm\n:   For every vector [@k],\n    $$\n    |x| \\le 10.0001/n\n    $$\n',
 ];
 
 // Drafts where a code span runs on past a line break. Pandoc reads it as
@@ -246,6 +253,8 @@ const QUOTE_CORPUS = [
   '- Tickets cost $5 [@k].\n- They wrote "every point is visible here" at 10$ each [@k].',
   'Term\n:   first $x\n:   They wrote "every point is visible here" [@k] y$ more',
   'Term\n~   first $x\n~   They wrote "every point is visible here" [@k] y$ more',
+  // Math that runs on in a definition, with a formula in brackets later.
+  ...quotationAfterMathInDefinition('every point is visible here'),
 ];
 
 // Drafts with no quotation to Pandoc: a ' after a word that ends in closing

@@ -13,6 +13,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { codeRanges, findCitations, findQuotes, findRawCitations } from '../bin/lib/citation-grammar.js';
 import { draftProblems } from '../bin/lib/drafter-input.js';
+import { MATH_ENDS, MATH_RUNS_ON, quotationAfterMathInDefinition } from './lib/math-lines.js';
 
 const keys = (md: string): string[] => findCitations(md).flatMap((c) => c.items.map((i) => i.key));
 const code = (md: string): string[] => codeRanges(md).map(([a, b]) => md.slice(a, b));
@@ -445,8 +446,9 @@ test('math does not run across list items, definitions, line blocks or table cel
   assert.deepEqual(raws('A bound $x = 10.0001/n$ and $y\n= 10.0002/m$ here [@k].'), []);
   // In a paragraph, Pandoc reads math across a line that looks like a list
   // item, a line of a line block, a definition, a rule or a fence: none of
-  // them can interrupt a paragraph. Only in a list item, a definition (whose
-  // term is one line) or a line block does such a line end the math.
+  // them can interrupt a paragraph. Only the line that opens the next list
+  // item, definition or line of a line block, or the end of a definition's
+  // term, ends the math (the test below).
   for (const md of [
     '$$\nx = 10.0001/n\n+ y\n$$',
     '$$\nx = 10.0001/n\n- y\n$$',
@@ -460,6 +462,20 @@ test('math does not run across list items, definitions, line blocks or table cel
   ]) {
     assert.deepEqual(raws(md), [], JSON.stringify(md));
   }
+});
+
+test('math in a list item, a definition, a line block or a note runs on as far as Pandoc reads it, and ends only where Pandoc splits the block', () => {
+  // A closing `$` read as an opener would make math of the text up to the
+  // next `$`, hiding the citation and the quotation Pandoc prints there.
+  for (const md of quotationAfterMathInDefinition(Q)) {
+    assert.deepEqual(keys(md), ['islands'], JSON.stringify(md));
+    assert.deepEqual(quotes(md), [[Q, ['islands']]], JSON.stringify(md));
+  }
+  // Display math in a definition is one formula, with nothing typed in it.
+  const norm = 'Norm\n:   For every vector [@k],\n    $$\n    |x| \\le 10.0001/n\n    $$';
+  assert.deepEqual(raws(norm), []);
+  assert.deepEqual(keys(norm), ['k']);
+  for (const md of [...MATH_RUNS_ON, ...MATH_ENDS]) assert.deepEqual(keys(md), ['k'], JSON.stringify(md));
 });
 
 test('raw citations: numeric markers are typed citations, but not an interval, a reference link, a definition, math or an escape', () => {

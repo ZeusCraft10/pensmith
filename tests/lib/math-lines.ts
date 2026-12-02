@@ -1,0 +1,96 @@
+// tests/lib/math-lines.ts — drafts where `$...$` math meets a line break in a
+// list, a definition list, a line block or a footnote.
+//
+// Pandoc splits a list into its items, a definition list into its
+// definitions, a line block into its lines and a footnote block into its
+// notes before it reads any inline markup. Inside one of those, math runs on
+// across any line that is not blank: a line that looks like a nested list
+// item, a `|` line, a rule or a fence is text of the same paragraph there.
+// Every draft below was read by Pandoc 3.1.3, which cites `k` in each one.
+// The prose test checks the grammar against these readings without Pandoc;
+// the parity test checks them against Pandoc itself.
+
+// Pandoc reads `$x ... y$` as one formula: the `$` after `y` closes it and
+// opens nothing, so `[@k]` is a citation. Read as two `$` signs, the second
+// would open math that hides `[@k]`.
+const RUNS_ON = '$, and [@k] for n$ more';
+
+/** Drafts whose math runs on to the next line, as Pandoc reads them. */
+export const MATH_RUNS_ON = [
+  `Glossary\n:   The bound is $x\n    + y${RUNS_ON}`,
+  `Term\n\n:   The cost is $x\n    + y${RUNS_ON}`,
+  `- The cost is $x\n  + y${RUNS_ON}`,
+  `- a\n  more $x\n  + y${RUNS_ON}`,
+  `-   a $x\n    + y${RUNS_ON}`,
+  `1. a $x\n   2. y${RUNS_ON}`,
+  `Term\n:   first $x\n   : y${RUNS_ON}`,
+  `Term\n:   para\n    - item $x\n    - y${RUNS_ON}`,
+  `Term\n:   first $x\n    | y${RUNS_ON}`,
+  `| a $x\n  y${RUNS_ON}`,
+  `- a $x\n  | y${RUNS_ON}`,
+  `- a $x\n  - b\n  - y${RUNS_ON}`,
+  `Term\n: - a $x\n  - y${RUNS_ON}`,
+  `- Term\n  : def $x\n    - y${RUNS_ON}`,
+  `[^1]: a $x\n    + y${RUNS_ON}\n\nText[^1]`,
+  `A. Smith wrote $x\n+ y${RUNS_ON}`,
+  `- a $x\nA. y${RUNS_ON}`,
+  `-\ta $x\n\t+ y${RUNS_ON}`,
+  `Term\n:   first\n    second $x\n    : y${RUNS_ON}`,
+  `- a\n  b $x\n  : y${RUNS_ON}`,
+  `- a\n\n  para $x\n  - y${RUNS_ON}`,
+  `Term\n:   first $x\nTerm2 y${RUNS_ON}`,
+  // A block that opens with `:` is a paragraph where no term or definition
+  // stands one blank line above it.
+  `:   a $x\n    : y${RUNS_ON}`,
+  `# Head\n\n:   def $x\n    : y${RUNS_ON}`,
+  `Term\n\n\n:   def $x\n    : y${RUNS_ON}`,
+  // A backslash takes the line break with it.
+  `- a $x\\\n  + y${RUNS_ON}`,
+];
+
+// Pandoc ends the math at the line break, so `[@k]` is a citation and the
+// `$` after `y`, before a space, opens nothing. Read as one formula, the
+// math would hide `[@k]`.
+const ENDED = ' [@k] y$ more';
+
+/**
+ * Drafts whose math ends at the line break, as Pandoc reads them: the next
+ * line opens a sibling list item, definition, line or note, or the line with
+ * the `$` is a definition's term.
+ */
+export const MATH_ENDS = [
+  `- a\n  + b $x\n  + c${ENDED}`,
+  `- a $x\n + c${ENDED}`,
+  `-   a $x\n   + c${ENDED}`,
+  `Term\n:   - item $x\n    - c${ENDED}`,
+  `Term\n:   first $x\n  : c${ENDED}`,
+  `Term\n:   first $x\n    : c${ENDED}`,
+  `- a $x\n  : c${ENDED}`,
+  `- a\n  + b\n  more $x\n  + c${ENDED}`,
+  `| a $x\nc${ENDED}`,
+  `| a $x\n- c${ENDED}`,
+  `- | a $x\n  c${ENDED}`,
+  `Term\n:   | a $x\n    | c${ENDED}`,
+  `- - a $x\n  - c${ENDED}`,
+  `[^1]: a $x\n[^2] c${ENDED}\n\nText[^1]`,
+  `- a $x\n(@) c${ENDED}`,
+  `-\ta $x\n  + c${ENDED}`,
+  `a) a $x\nb) c${ENDED}`,
+  `- a\n\n  para one\n  - b $x\n  - c${ENDED}`,
+  `- a\n\n  para $x\n- c${ENDED}`,
+  `Term\n:   first $x\nTerm2\n:   c${ENDED}`,
+  `Term\n\n:   def1\n\n    more\n\n:   def2 $x\n    : c${ENDED}`,
+  `Term\n :   - a $x\n      a) c${ENDED}`,
+  // But not into the next item.
+  `- a $x\\\n- c${ENDED}`,
+];
+
+/**
+ * Drafts with a quotation after math that runs on in a definition (`$a + b$`)
+ * and a formula in brackets later (`($n$ ...)`): read as two `$` signs, the
+ * second would open math up to the `$n`, hiding the quotation and `[@islands]`.
+ */
+export const quotationAfterMathInDefinition = (q: string): string[] => [
+  `Glossary\n:   The bound is $a\n    + b$, and the authors write "${q}" [@islands], a bound ($n$ points) that holds.`,
+  `Glossary\n:   The bound is $a\n    - b$. The authors write "${q}" [@islands] for sets ($n \\ge 3$).`,
+];

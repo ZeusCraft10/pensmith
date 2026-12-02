@@ -222,6 +222,23 @@ test('verify without Pandoc: `$` signs in two definitions of one term hide no ci
   assertEachNotFound(v, [['a quotation between $ signs in two definitions', BAD[2]!]]);
 });
 
+test('verify without Pandoc: math that runs on in a definition hides no citation or quotation after it', () => {
+  // Inside a definition, Pandoc reads `$a` and `+ b$` as one formula across
+  // the line that looks like a list item. Read as two `$` signs, the second
+  // would open math up to `($n$`, hiding the quotation and its citation.
+  const draft = [
+    '# Introduction',
+    '',
+    'Glossary',
+    `:   The bound is $a`,
+    `    + b$, and the authors write "${BAD[2]}" [@${KEY}], a bound ($n$ points) that holds.`,
+    '',
+  ].join('\n');
+  const v = verifySection(draft, BIB, { PATH: pathWithoutPandoc() });
+  assert.equal(v.record.citations.find((c) => c.citekey === KEY)?.verdict, 'OK', `the citation after the formula is read\n${v.out}`);
+  assertEachNotFound(v, [['a quotation after math that runs on in a definition', BAD[2]!]]);
+});
+
 test("verify: a decade or a clipped word in single marks is an apostrophe, and verifies clean", () => {
   const draft = [
     '# Introduction',
