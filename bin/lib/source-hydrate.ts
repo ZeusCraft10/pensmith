@@ -299,8 +299,16 @@ function bylineAbove(c: NamedWork, block: readonly string[], first: number, afte
 
 // The start of a numbered reference: "[1] ", "1. ", "12) ".
 const REFERENCE_START = /^\s*(?:\[\d+\]|\d+[.)]\s)/;
+// The year a reference prints: "1921", "2014b".
+const REF_YEAR = String.raw`(?:1[5-9]|20)\d\d[a-z]?`;
+// A reference's year as a word of its own, and in brackets: "(2014)".
+const YEAR_TOKEN = new RegExp(`^${REF_YEAR}$`);
+const YEAR_IN_PARENS = new RegExp(String.raw`\(${REF_YEAR}\)`);
 // A reference's venue, volume or year: "13(2)", "pp. 22", "vol. 13", ", 2011."
-const REFERENCE_TAIL = /\b\d+\s*\(\s*\d+(?:\s*[-–]\s*\d+)?\s*\)|\bpp?\.\s*\d|\bvol(?:ume)?\.?\s*\d|,\s*(?:1[5-9]|20)\d\d[a-z]?\s*[.;)]?\s*(?:$|doi\b)/i;
+const REFERENCE_TAIL = new RegExp(
+  String.raw`\b\d+\s*\(\s*\d+(?:\s*[-–]\s*\d+)?\s*\)|\bpp?\.\s*\d|\bvol(?:ume)?\.?\s*\d|,\s*${REF_YEAR}\s*[.;)]?\s*(?:$|doi\b)`,
+  'i',
+);
 
 // The opening of a notice about another work: a correction, a comment, a
 // reply, a retraction notice, a review or an obituary prints that work's
@@ -346,10 +354,12 @@ const SUPPLEMENT_WORDS =
   '^\\W*(?:(?:online|electronic|web|si|data)\\s+)*' +
   '(?:supplement(?:ary|al)?|appendix|appendices|supporting\\s+(?:information|materials?|data|text))' +
   '(?:\\s+(?:(?:and|&)\\s+)?(?:online|content|data|materials?|information|appendix|text|figures?|tables?|methods|files?))*';
+// What a first page's footnote on its supplement says: "... is available online", "The online version contains ...".
+const FOOTNOTE_WORDS = 'online version|(?:is|are) available|available (?:at|from|online|to)';
 const SUPPLEMENT_HEADING = new RegExp(
   SUPPLEMENT_WORDS +
     '(?:\\s+(?:s?\\d+|[a-z]))?' +
-    '\\s*(?:$|(?:[:.(–—-]|for\\b|to\\s*[:“"‘\'«]|to\\s+accompany\\b)(?!.*\\b(?:online version|(?:is|are) available|available (?:at|from|online|to))\\b))',
+    `\\s*(?:$|(?:[:.(–—-]|for\\b|to\\s*[:“"‘'«]|to\\s+accompany\\b)(?!.*\\b(?:${FOOTNOTE_WORDS})\\b))`,
   'i',
 );
 // A supplement's heading that ends its line in "to": LaTeX sets "Online
@@ -359,8 +369,8 @@ const SUPPLEMENT_HEADING = new RegExp(
 // "Supplement to" / "Food Policy"), so where the title is known, the line is
 // a heading only when it goes on to the title (supplementToHeads).
 const SUPPLEMENT_TO = new RegExp(`${SUPPLEMENT_WORDS}\\s+to\\s*$`, 'i');
-// What a first page's footnote on its supplement says: "... is available online", "... can be found online".
-const SUPPLEMENT_NOTE = /\b(?:online version|(?:is|are) available|available (?:at|from|online|to)|can be (?:found|accessed|downloaded|viewed))\b/i;
+// The same footnote broken after "to", which may also say its supplement "can be found online".
+const SUPPLEMENT_NOTE = new RegExp(`\\b(?:${FOOTNOTE_WORDS}|can be (?:found|accessed|downloaded|viewed))\\b`, 'i');
 
 /**
  * Whether `line` is a notice's or a supplement's heading: the work under it
@@ -554,14 +564,19 @@ function bylineWords(text: string): Set<string> {
 // asked about the same candidate for every line near each title span.
 const familyKeysOf = new WeakMap<NamedWork, readonly string[]>();
 
-/** The word each of the candidate's family names is matched by: its last word, one per named author. */
+/** The word a family name is matched by: its last word. */
+function familyKey(family: string): string {
+  return words(family).split(' ').pop() ?? '';
+}
+
+/** The candidate's family keys (familyKey), one per named author. */
 function familyKeys(c: NamedWork): readonly string[] {
   let keys = familyKeysOf.get(c);
   if (keys === undefined) {
     keys = (c.names ?? [])
       .map((n) => n.family ?? '')
       .filter(Boolean)
-      .map((f) => words(f).split(' ').pop() ?? '');
+      .map(familyKey);
     familyKeysOf.set(c, keys);
   }
   return keys;
@@ -703,15 +718,17 @@ const SIDEBAR_FIELD = /^\W*(?:(?:received|revised|accepted|published|available\s
 
 // Capitalised words a title prints and a name does not: "Why Rhythm Is Not
 // Attention", "TIME CELLS OF THE HIPPOCAMPUS", "Timing Without Time Cells".
-const TITLE_WORDS = new Set(
-  [
-    'as at for from in of on or that to which with is are was were be been not why how what when where whether who',
-    'versus vs without within beyond toward towards against between among into onto upon through across about after',
-    'before under over does its their our',
+// The function words, but for "a" and "an", which a byline prints as an
+// initial or a family name ("John A Smith", "Kim An").
+const TITLE_WORDS = new Set([
+  ...FUNCTION_WORDS.filter((w) => w !== 'a' && w !== 'an'),
+  ...[
+    'is are was were be been not why how what when where whether who versus vs without within beyond toward towards',
+    'against between among into onto upon through across about after before under over does its their our',
   ]
     .join(' ')
     .split(' '),
-);
+]);
 
 /**
  * Whether `line` is surely a byline, not a title set in title case or in
@@ -758,11 +775,11 @@ function referenceAuthors(c: NamedWork, text: string, labelled: boolean): boolea
   if (!labelled) {
     // The first name: initials and particles, then a family name.
     const family = tokens.find((t) => !isInitials(t) && !PARTICLE.test(t));
-    if (family === undefined || !keys.includes(words(family).split(' ').pop()!)) return false;
+    if (family === undefined || !keys.includes(familyKey(family))) return false;
   }
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i]!;
-    if (isInitials(t) || PARTICLE.test(t) || /^(?:and|et|al)$/i.test(t) || /^(?:1[5-9]|20)\d\d[a-z]?$/.test(t)) continue;
+    if (isInitials(t) || PARTICLE.test(t) || /^(?:and|et|al)$/i.test(t) || YEAR_TOKEN.test(t)) continue;
     if (!/^\p{Lu}[\p{L}'’-]*$/u.test(t) || NOT_A_NAME.has(t.toLowerCase())) return false;
     if (!labelled && !isInitials(tokens[i - 1]) && !isInitials(tokens[i + 1])) return false;
   }
@@ -860,14 +877,10 @@ function namedIn(c: NamedWork, lines: readonly string[]): boolean {
  * article is available online.", "Food Policy", "Volume 106").
  */
 function supplementToHeads(work: NamedWork, opening: readonly string[], i: number, first: number): boolean {
-  if (!SUPPLEMENT_TO.test(opening[i]!)) return false;
+  if ((i !== first - 1 && i !== first - 2) || !SUPPLEMENT_TO.test(opening[i]!)) return false;
   if (i === first - 1) return true;
   const mid = opening[i + 1]!;
-  return (
-    i === first - 2 &&
-    !SUPPLEMENT_NOTE.test(`${opening[i]} ${mid}`) &&
-    (namedIn(work, [mid]) || /\((?:1[5-9]|20)\d\d[a-z]?\)/.test(mid) || /^\W*\p{Ll}/u.test(mid))
-  );
+  return !SUPPLEMENT_NOTE.test(mid) && (namedIn(work, [mid]) || YEAR_IN_PARENS.test(mid) || /^\W*\p{Ll}/u.test(mid));
 }
 
 /** What the opening of a PDF's `text` shows about whether it is `work` (PdfIdentity). */
@@ -907,32 +920,34 @@ export function pdfIdentity(text: string, work: PrintedWork): PdfIdentity {
     const first = lineAt(p);
     const last = lineAt(p + title.length - 1);
     const above = opening.slice(0, first);
-    const whole = p === starts[first] && p + title.length === starts[last]! + folded[last]!.length;
+    const startsLine = p === starts[first];
+    const whole = startsLine && p + title.length === starts[last]! + folded[last]!.length;
     // A notice's or a supplement's heading above the title, or one that the
     // title is printed within ("Commentary: <title>", "Supplement to: <citation>").
     // One that ends its line in "to" heads the title only when it goes on to the title, which starts its line.
     const marked = above
       .slice(0, blockEnd)
-      .find((l, i) => NOTICE.test(l) || SUPPLEMENT_HEADING.test(l) || (p === starts[first] && supplementToHeads(work, opening, i, first)));
-    const holds = p > starts[first]! && first < blockEnd && notTheWorkHeading(opening[first]!);
+      .find((l, i) => notTheWorkHeading(l) && (!SUPPLEMENT_TO.test(l) || (startsLine && supplementToHeads(work, opening, i, first))));
+    const holds = !startsLine && first < blockEnd && notTheWorkHeading(opening[first]!);
     if (marked !== undefined || holds) {
       const line = marked ?? opening[first]!;
       const what = NOTICE.test(line) ? 'a notice\'s heading' : 'a supplement\'s or an appendix\'s heading';
       refutedBy ??= marked !== undefined ? `"${line}" above its title is ${what}` : `it prints its title within "${line}", ${what}`;
       continue;
     }
-    const other =
-      (within !== undefined && within < first ? opening[within] : undefined) ??
-      above.find((l, i) => !citation.has(i) && (othersByline(work, l) || runningText(l) || bylineUnderTitle(work, above, i)));
-    if (!whole) {
-      // What comes before the title: on its line, or the line before when the title starts its line.
-      const mid = p > starts[first]!;
-      const at = mid ? first : first - 1;
-      const before = mid ? beforeLetters(opening[first]!, p - starts[first]!) : (opening[at] ?? '');
-      const reference = at >= 0 ? referenceAt(work, opening, at, before) : undefined;
+    // A title within a longer line is the work's own citation line, or a line
+    // that may be another work's, for the titles after it. Only a title in the
+    // title block is confirmed, and every title after one below it is below it.
+    if (!whole && first < blockEnd) {
+      // The reference that prints the title after what comes before it: on its line, or the line before when the title starts its line.
+      const reference = !startsLine
+        ? referenceAt(work, opening, first, beforeLetters(opening[first]!, p - starts[first]!))
+        : first > 0
+          ? referenceAt(work, opening, first - 1, opening[first - 1]!)
+          : undefined;
       if (reference?.own) {
         for (let i = reference.top; i <= last; i++) citation.add(i);
-      } else if (first < blockEnd && (reference !== undefined || titleLike(opening[first]!))) {
+      } else if (reference !== undefined || titleLike(opening[first]!)) {
         // A line that can be a title, or another work's reference to this one, which no title rule reads ("... 5:123 (2014).").
         within ??= first;
       }
@@ -940,11 +955,16 @@ export function pdfIdentity(text: string, work: PrintedWork): PdfIdentity {
     let why: string | undefined;
     if (!whole) why = 'it prints the title only within a longer line';
     else if (first >= blockEnd) why = 'it prints the title only below its opening lines';
-    else if (other !== undefined) why = `"${other}" above the title may be another work's`;
-    else if (hasAuthors) {
-      if (!namedIn(work, near(last + 1, 1)) && !namedIn(work, near(first - 1, -1))) why = 'none of its authors is named next to the title';
-    } else if (!above.every(furniture)) {
-      why = 'it has no author to look for next to the title, and lines above the title may be another work\'s';
+    else {
+      const other =
+        (within !== undefined && within < first ? opening[within] : undefined) ??
+        above.find((l, i) => !citation.has(i) && (othersByline(work, l) || runningText(l) || bylineUnderTitle(work, above, i)));
+      if (other !== undefined) why = `"${other}" above the title may be another work's`;
+      else if (hasAuthors) {
+        if (!namedIn(work, near(last + 1, 1)) && !namedIn(work, near(first - 1, -1))) why = 'none of its authors is named next to the title';
+      } else if (!above.every(furniture)) {
+        why = 'it has no author to look for next to the title, and lines above the title may be another work\'s';
+      }
     }
     if (why === undefined) return { kind: 'confirmed' };
     doubt ??= why;

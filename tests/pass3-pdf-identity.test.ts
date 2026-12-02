@@ -35,6 +35,7 @@ import { fileURLToPath } from 'node:url';
 import { runPass3, type Pass3Result } from '../bin/lib/verify/pass3.js';
 import { parseBibForPass1 } from '../bin/lib/verify/pass1.js';
 import { _resetWarnedForTest } from '../bin/lib/http.js';
+import { escapeRe } from '../bin/lib/citation-grammar.js';
 import { listOaPdfs, showPass3, useMockRegistries, withPublicDns } from './lib/mock-registries.js';
 import { textPdf } from './lib/pdf-fixture.js';
 import { verifySection } from './lib/verify-cli.js';
@@ -92,6 +93,11 @@ const ARAGON_BIB =
   '  volume = {106},\n  pages = {102168},\n  year = {2022},\n  doi = {10.1016/j.foodpol.2021.102168}\n}\n';
 const ARAGON_DRAFT =
   'Aragón and colleagues note that "yields pick up size-dependent market distortions and decreasing returns to scale" [@aragon2022, p. 1].\n';
+const ARAGON_TITLE = 'Are small farms really more productive than large farms?';
+const ARAGON_BYLINE = 'Fernando M. Aragón, Diego Restuccia, Juan Pablo Rud';
+/** The article's own first page, under `above`. */
+const aragonArticle = (above: readonly string[]): Buffer =>
+  textPdf([...above, ARAGON_TITLE, ARAGON_BYLINE, 'Abstract', 'Farm size measures pick up size-dependent market distortions and decreasing returns to scale.']);
 const APPENDIX_PDF = textPdf([
   'ONLINE APPENDIX - Not for publication',
   'A Additional figures and tables',
@@ -167,8 +173,8 @@ for (const heading of [
   test(`pass 3: a supplement headed "${heading}" that reprints the article's title and byline is not the article`, async () => {
     const supplement = textPdf([
       heading,
-      'Are small farms really more productive than large farms?',
-      'Fernando M. Aragón, Diego Restuccia, Juan Pablo Rud',
+      ARAGON_TITLE,
+      ARAGON_BYLINE,
       'Table S1: Sample coverage',
       'Notes: counts of households per county.',
     ]);
@@ -180,12 +186,11 @@ for (const heading of [
 
 // A heading that ends its line in "to" can set the article's authors, or its
 // citation, between it and the title.
-const ARAGON_BYLINE = 'Fernando M. Aragón, Diego Restuccia, Juan Pablo Rud';
 for (const lines of [
-  ['Online Appendix to', ARAGON_BYLINE, 'Are small farms really more productive than large farms?'],
-  ['Online Appendix to', 'Aragón, Restuccia and Rud (2022)', 'Are small farms really more productive than large farms?', ARAGON_BYLINE],
-  ['Supplementary Information to', 'Food Policy 106, 102168 (2022)', 'Are small farms really more productive than large farms?', ARAGON_BYLINE],
-  ['Online Appendix to', 'the article', '“Are small farms really more productive than large farms?”', ARAGON_BYLINE],
+  ['Online Appendix to', ARAGON_BYLINE, ARAGON_TITLE],
+  ['Online Appendix to', 'Aragón, Restuccia and Rud (2022)', ARAGON_TITLE, ARAGON_BYLINE],
+  ['Supplementary Information to', 'Food Policy 106, 102168 (2022)', ARAGON_TITLE, ARAGON_BYLINE],
+  ['Online Appendix to', 'the article', `“${ARAGON_TITLE}”`, ARAGON_BYLINE],
 ]) {
   test(`pass 3: a supplement headed "${lines.slice(0, 2).join(' / ')}" over the article's title is not the article`, async () => {
     const supplement = textPdf([...lines, 'Table S1: Sample coverage', 'Notes: counts of households per county.']);
@@ -201,7 +206,7 @@ const ARAGON_CITE = 'Aragón FM, Restuccia D, Rud JP. Are small farms really mor
 for (const head of [
   ['Supplementary Online Content', ARAGON_CITE], ['Supplementary Appendix', `Supplement to: ${ARAGON_CITE}`], [`Supplement to: ${ARAGON_CITE}`],
   // The title quoted on the heading's own line.
-  ['Online Appendix to “Are small farms really more productive than large farms?”', 'Fernando M. Aragón, Diego Restuccia, Juan Pablo Rud'],
+  [`Online Appendix to “${ARAGON_TITLE}”`, ARAGON_BYLINE],
 ]) {
   test(`pass 3: a supplement that cites the article under "${head[0]!.slice(0, 30)}" is not the article`, async () => {
     const supplement = textPdf([...head, 'eTable 1. Sample coverage', 'eFigure 1. Households per county']);
@@ -223,14 +228,7 @@ for (const above of [
   'Electronic supplementary material: The online version of this article contains supplementary material, which is available to authorized users.',
 ]) {
   test(`pass 3: "${above.slice(0, 40)}", which only starts like a supplement's heading, does not make an article a supplement`, async () => {
-    const article = textPdf([
-      above,
-      'Are small farms really more productive than large farms?',
-      'Fernando M. Aragón, Diego Restuccia, Juan Pablo Rud',
-      'Abstract',
-      'Farm size measures pick up size-dependent market distortions and decreasing returns to scale.',
-    ]);
-    const results = await pass3(ARAGON_DRAFT, ARAGON_BIB, { '/article.pdf': article });
+    const results = await pass3(ARAGON_DRAFT, ARAGON_BIB, { '/article.pdf': aragonArticle([above]) });
     // Checked against the article, so the made-up wording is refused.
     assert.deepEqual(results.map((r) => r.verdict), ['NOT_FOUND'], showPass3(results));
     assert.doesNotMatch(results[0]!.reason, /heading/);
@@ -246,22 +244,14 @@ for (const above of [
   ['Supplement to', 'Food Policy'], ['Supplement to', 'Volume 106'],
 ]) {
   test(`pass 3: "${above.join(' / ')}" above an article's title does not make it a supplement`, async () => {
-    const article = textPdf([
-      ...above,
-      'Are small farms really more productive than large farms?',
-      'Fernando M. Aragón, Diego Restuccia, Juan Pablo Rud',
-      'Abstract',
-      'Farm size measures pick up size-dependent market distortions and decreasing returns to scale.',
-    ]);
     const draft = [
       '# Results',
       '',
       'Farm size measures "pick up size-dependent market distortions and decreasing returns to scale" [@aragon2022, p. 1].',
       '',
-      'Aragón and colleagues note that "yields pick up size-dependent market distortions and decreasing returns to scale" [@aragon2022, p. 1].',
-      '',
+      ARAGON_DRAFT,
     ].join('\n');
-    const results = await pass3(draft, ARAGON_BIB, { '/article.pdf': article });
+    const results = await pass3(draft, ARAGON_BIB, { '/article.pdf': aragonArticle(above) });
     assert.deepEqual(results.map((r) => r.verdict), ['OK', 'NOT_FOUND'], showPass3(results));
     for (const r of results) assert.doesNotMatch(r.reason, /heading|could not confirm/);
   });
@@ -302,10 +292,12 @@ for (const title of ['Time cells in the hippocampus', 'Attention is not unitary'
 // Other journals open a commentary, a discussion or a reply with other words,
 // on a line of their own between its own title and byline and the work's.
 const TIME_CELLS = 'Time cells in the hippocampus';
-const aboutTimeCells = (intro: string[]): string[] => [
-  'Why rhythm is not attention', 'John Smith', 'University of Somewhere', ...intro, TIME_CELLS,
-  'by Doe, J., and Roe, K. (2014). Front. Psychol. 5:123.', COMMENTARY_SAYS,
-];
+/** A piece about the work: `above`, then the work's title and authors as a reference names them, then the piece's own sentence. */
+const overTimeCells = (above: readonly string[]): string[] => [...above, TIME_CELLS, 'by Doe, J., and Roe, K. (2014). Front. Psychol. 5:123.', COMMENTARY_SAYS];
+const aboutTimeCells = (intro: readonly string[]): string[] => overTimeCells(['Why rhythm is not attention', 'John Smith', 'University of Somewhere', ...intro]);
+/** The reason Pass 3 gives for a PDF it reads but could not confirm, as `line` above the title may be another work's. */
+const anotherWorks = (line: string): RegExp =>
+  new RegExp(`could not confirm is the cited work \\("${escapeRe(line)}" above the title may be another work's\\)`);
 for (const intro of [
   ['Discussion of'], ['Invited commentary on'], ['Invited Commentary on'], ['Authors\' reply to'], ['Authors’ Response to'], ['Author\'s reply to'],
   ['Re:'], ['Commentary to'], ['A commentary to'], ['Commentary regarding'], ['Rejoinder to'],
@@ -344,7 +336,7 @@ test('pass 3: another work\'s title over a one-name byline with its affiliation 
   const pdf = textPdf(['Why rhythm is not attention', 'John Smith, University of Somewhere', 'Reply', TIME_CELLS, 'by Doe, J., and Roe, K.', COMMENTARY_SAYS]);
   const results = await pass3(COMMENTARY_DRAFT, doeBib(TIME_CELLS), { '/c.pdf': pdf });
   assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE'], showPass3(results));
-  assert.match(results[0]!.reason, /could not confirm is the cited work \("John Smith, University of Somewhere" above the title may be another work's\)/);
+  assert.match(results[0]!.reason, anotherWorks('John Smith, University of Somewhere'));
 });
 
 // Most journals set a title in title case or in capitals, which can read as a
@@ -360,10 +352,9 @@ for (const above of [
   ['Why Rhythm Is Not Attention', 'John Smith, University of Somewhere'],
 ]) {
   test(`pass 3: another work's title "${above[0]}" over the byline "${above[1]}" above the work's title is not confirmed as the work`, async () => {
-    const pdf = textPdf([...above, TIME_CELLS, 'by Doe, J., and Roe, K. (2014). Front. Psychol. 5:123.', COMMENTARY_SAYS]);
-    const results = await pass3(COMMENTARY_DRAFT, doeBib(TIME_CELLS), { '/c.pdf': pdf });
+    const results = await pass3(COMMENTARY_DRAFT, doeBib(TIME_CELLS), { '/c.pdf': textPdf(overTimeCells(above)) });
     assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE'], showPass3(results));
-    assert.match(results[0]!.reason, new RegExp(`could not confirm is the cited work \\("${above[1]}" above the title may be another work's\\)`));
+    assert.match(results[0]!.reason, anotherWorks(above[1]!));
   });
 }
 
@@ -372,10 +363,10 @@ for (const above of [
 for (const byline of ['By John Smith', 'BY JOHN SMITH', 'John Smith (john.smith@somewhere.edu)', 'John Smith john.smith@somewhere.edu']) {
   for (const intro of [['Reply'], []]) {
     test(`pass 3: another work's title over the byline "${byline}", with ${intro.length ? `"${intro[0]}"` : 'no opening line'}, is not confirmed as the work`, async () => {
-      const pdf = textPdf(['Why rhythm is not attention', byline, ...intro, TIME_CELLS, 'by Doe, J., and Roe, K. (2014). Front. Psychol. 5:123.', COMMENTARY_SAYS]);
+      const pdf = textPdf(overTimeCells(['Why rhythm is not attention', byline, ...intro]));
       const results = await pass3(COMMENTARY_DRAFT, doeBib(TIME_CELLS), { '/c.pdf': pdf });
       assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE'], showPass3(results));
-      assert.match(results[0]!.reason, new RegExp(`could not confirm is the cited work \\("${byline.replace(/[.()]/g, '\\$&')}" above the title may be another work's\\)`));
+      assert.match(results[0]!.reason, anotherWorks(byline));
     });
   }
 }
