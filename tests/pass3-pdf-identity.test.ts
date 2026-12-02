@@ -36,6 +36,7 @@ import { runPass3, type Pass3Result } from '../bin/lib/verify/pass3.js';
 import { parseBibForPass1 } from '../bin/lib/verify/pass1.js';
 import { _resetWarnedForTest } from '../bin/lib/http.js';
 import { escapeRe } from '../bin/lib/citation-grammar.js';
+import { pdfIdentity } from '../bin/lib/source-hydrate.js';
 import { listOaPdfs, showPass3, useMockRegistries, withPublicDns } from './lib/mock-registries.js';
 import { textPdf } from './lib/pdf-fixture.js';
 import { verifySection } from './lib/verify-cli.js';
@@ -427,6 +428,8 @@ for (const [title, above] of [
   [TIME_CELLS, ['DOI:', `Citation: Doe J and Roe K (2014) ${TIME_CELLS}. Front. Psychol. 5:123.`]],
   [TIME_CELLS, ['Specialty section:', `Citation: Doe J and Roe K (2014) ${TIME_CELLS}. Front. Psychol. 5:123.`]],
   [TIME_CELLS, ['Funding:', 'Citation:', `Doe J and Roe K (2014) ${TIME_CELLS}. Front. Psychol. 5:123.`]],
+  // Reviewers named one to a line under the field's label.
+  [TIME_CELLS, ['Reviewed by:', 'Maria Rossi', 'Paolo Bianchi', 'Citation:', `Doe J and Roe K (2014) ${TIME_CELLS}. Front. Psychol. 5:123.`]],
   // The work's own byline, set "By" its authors above its title.
   [TIME_CELLS, ['Research Article', 'By Jane Doe and Kim Roe']],
 ] as const) {
@@ -465,6 +468,14 @@ for (const [above, below] of [
   [['Timing Without Time Cells', `Cite as: Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
   [['Why Rhythm Is Not Attention', 'Citation:', `Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
   [['Time Cells Revisited: Rhythm Not Attention', `Citation: Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
+  // A short title of a few capitalised words, which reads as one name, over a
+  // citation line on one line or two, and a title that reads as two names.
+  [['Rhythmic Attention Revisited', `Citation: Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
+  [['TIME CELLS RECONSIDERED', `Citation: Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
+  [['RHYTHMIC ATTENTION REVISITED', `Citation: Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
+  [['Rhythmic Attention Revisited', 'Citation:', `Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
+  [['TIME CELLS RECONSIDERED', 'Citation:', `Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
+  [['Rhythm and Attention', `Citation: Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
   // A reference under a field's label that introduces it, or a précis's.
   [['Source:', `Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
   [['Paper:', `Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
@@ -478,6 +489,18 @@ for (const [above, below] of [
     assert.match(results[0]!.reason, /^quote found word for word, but in the .*\/r\.pdf, which pensmith could not confirm is the cited work \(/);
   });
 }
+
+// pdf.js can give an accent as a letter and a combining mark ("Précis"),
+// which the test PDF's font cannot print, so the PDF's text is read directly.
+test('pass 3: a précis\'s heading with its accent as a combining mark, over a reference to the work, is not confirmed as the work', () => {
+  const decomposed = 'Précis'.normalize('NFD');
+  assert.notEqual(decomposed, 'Précis');
+  for (const reference of [`Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`, `Citation: Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]) {
+    const text = [decomposed, reference, TIME_CELLS, 'Jane Doe and Kim Roe', COMMENTARY_SAYS].join('\n');
+    const identity = pdfIdentity(text, { title: TIME_CELLS, names: [{ family: 'Doe' }, { family: 'Roe' }] });
+    assert.equal(identity.kind, 'uncertain', reference);
+  }
+});
 
 test('pass 3: a commentary listed after the work\'s own doubtful copy is not read in its place', async () => {
   const title = 'Time cells in the hippocampus';

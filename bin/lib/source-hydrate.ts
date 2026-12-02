@@ -656,17 +656,24 @@ function letters(s: string): string {
 const SIGNATURE = /^\s*(?:\p{Lu}\.\s*(?:-\s*)?){1,3}\p{Lu}[\p{L}'’-]+\.?\s*$/u;
 
 /**
- * Whether `line` reads as the byline of another work than `c`: names, none
- * of them one of `c`'s authors, that are surely names, since a label or a
- * subject heading ("Infectious Disease") reads as one name: two or more, or
- * one with initials, or a signature ending in a full stop.
+ * The names `line` prints when they are surely names wherever the line
+ * stands, else undefined: two or more, or one with initials, or a signature
+ * ending in a full stop. A label, a subject heading ("Infectious Disease")
+ * or a short title in title case or capitals ("Rhythmic Attention
+ * Revisited") reads as one name.
  */
+function certainNames(line: string): string[] | undefined {
+  const names = bylineNames(line) ?? (SIGNATURE.test(line.normalize('NFC')) ? [line] : undefined);
+  if (!names) return undefined;
+  const surely = names.length >= 2 || /\.\s*$/.test(line) || names.some((n) => n.split(/\s+/).some((t) => INITIALS.test(t)));
+  return surely ? names : undefined;
+}
+
+/** Whether `line` reads as the byline of another work than `c`: names that are certainly names (certainNames), none of them one of `c`'s authors. */
 function othersByline(c: NamedWork, line: string): boolean {
   if (label(line)) return false;
-  const names = bylineNames(line) ?? (SIGNATURE.test(line.normalize('NFC')) ? [line] : undefined);
-  if (!names) return false;
-  const surely = names.length >= 2 || /\.\s*$/.test(line) || names.some((n) => n.split(/\s+/).some((t) => INITIALS.test(t)));
-  return surely && names.every((n) => shareNamed(c, bylineWords(n)) === 0);
+  const names = certainNames(line);
+  return names !== undefined && names.every((n) => shareNamed(c, bylineWords(n)) === 0);
 }
 
 // Words an affiliation prints.
@@ -697,24 +704,38 @@ function bylineUnderTitle(c: NamedWork, lines: readonly string[], i: number): bo
   const line = lines[i]!.replace(/^\s*by\s+/i, '').replace(BYLINE_EMAIL, '');
   const names = bylineNames(line) ?? nameBeforeAffiliation(line);
   if (!names || names.some((n) => shareNamed(c, bylineWords(n)) > 0)) return false;
-  return mayBeTitle(lines, i - 1);
+  return mayBeTitle(lines, i - 1, (l) => surelyNames(l));
 }
 
 /**
  * Whether line `i` of `lines` may be a work's title: it can be a title
- * (titleLike), and it is no label, heading, affiliation or byline that is
- * surely one (surelyNames), no field's label ("Reviewed by:"), no sidebar
+ * (titleLike), and it is no label, heading, affiliation or byline that
+ * `byline` says is surely one, no field's label ("Reviewed by:"), no sidebar
  * field that gives names (NAME_FIELD) or a date or keywords (SIDEBAR_FIELD),
- * no name set under a field's label ("Edited by:" / "Jane Editor"), and does
- * not run on to the next line ("Translated by").
+ * no name set under a field's label (underNameField), and does not run on to
+ * the next line ("Translated by").
  */
-function mayBeTitle(lines: readonly string[], i: number): boolean {
+function mayBeTitle(lines: readonly string[], i: number, byline: (line: string) => boolean): boolean {
   const line = lines[i]!;
   return (
-    titleLike(line) && !label(line) && !notTheWorkHeading(line) && !surelyNames(line) && !AFFILIATION.test(line) &&
-    !/:\s*$/.test(line) && !NAME_FIELD.test(line) && !SIDEBAR_FIELD.test(line) && !RUNS_ON.test(line) &&
-    !(i > 0 && NAME_FIELD.test(lines[i - 1]!) && /:\s*$/.test(lines[i - 1]!))
+    titleLike(line) && !label(line) && !notTheWorkHeading(line) && !byline(line) && !AFFILIATION.test(line) &&
+    !/:\s*$/.test(line) && !NAME_FIELD.test(line) && !SIDEBAR_FIELD.test(line) && !RUNS_ON.test(line) && !underNameField(lines, i)
   );
+}
+
+/**
+ * Whether line `i` of `lines` is set under a field's label that gives names:
+ * right under it ("Edited by:" / "Jane Editor"), or in a list of names one to
+ * a line under it ("Reviewed by:" / "Maria Rossi" / "Paolo Bianchi"). A name
+ * in such a list is surely one only when short (surelyNames of two words): a
+ * short title in title case reads as a name of three or four.
+ */
+function underNameField(lines: readonly string[], i: number): boolean {
+  const field = (k: number): boolean => k >= 0 && NAME_FIELD.test(lines[k]!) && /:\s*$/.test(lines[k]!);
+  if (field(i - 1)) return true;
+  let k = i;
+  while (k >= 0 && surelyNames(lines[k]!, 2)) k--;
+  return k < i && field(k);
 }
 
 // The field of a journal's sidebar that gives names: "Reviewed by:", "Edited
@@ -748,15 +769,15 @@ const TITLE_WORDS = new Set([
  * capitals, which bylineNames reads as a name ("Why Rhythm Is Not
  * Attention"): it names no word that a title prints and a name does not
  * (TITLE_WORDS), and gives two or more names, a name with initials, or one
- * name of at most four words.
+ * name of at most `words` words, not counting initials and particles.
  */
-function surelyNames(line: string): boolean {
+function surelyNames(line: string, words = 4): boolean {
   const names = bylineNames(line);
   if (!names) return false;
   const tokens = names.flatMap((n) => n.split(/\s+/));
   if (tokens.some((t) => TITLE_WORDS.has(t.toLowerCase()))) return false;
   if (names.length >= 2 || tokens.some((t) => /^\p{Lu}\./u.test(t))) return true;
-  return tokens.filter((t) => !INITIALS.test(t) && !PARTICLE.test(t)).length <= 4;
+  return tokens.filter((t) => !INITIALS.test(t) && !PARTICLE.test(t)).length <= words;
 }
 
 // The label of a work's own citation line, which ends in a colon or "as":
@@ -811,7 +832,10 @@ function referenceAuthors(c: NamedWork, text: string, labelled: boolean): boolea
  * labelled line is the work's own only with neither right above it, and an
  * unlabelled one only with nothing above it but page furniture no rule takes
  * for a title or for such a heading, labels included ("Journal Club",
- * "Research Highlight", "Source:").
+ * "Research Highlight", "Source:"). Right above a labelled line, a line read
+ * as one name is taken for a title unless it certainly holds names
+ * (certainNames) or is set under a field's label: a short title in title case
+ * or capitals ("Rhythmic Attention Revisited") reads as one name.
  */
 function referenceAt(c: NamedWork, lines: readonly string[], at: number, before: string): { top: number; own: boolean } | undefined {
   const label = CITE_LABEL.exec(before);
@@ -820,7 +844,7 @@ function referenceAt(c: NamedWork, lines: readonly string[], at: number, before:
   if (!referenceAuthors(c, label ? before.slice(label[0].length) : before, labelled)) return undefined;
   const top = labelAbove ? at - 1 : at;
   const own = labelled
-    ? top === 0 || !(mayBeTitle(lines, top - 1) || aboutAWork(lines[top - 1]!))
+    ? top === 0 || !(mayBeTitle(lines, top - 1, (l) => certainNames(l) !== undefined) || aboutAWork(lines[top - 1]!))
     : lines.slice(0, top).every((l) => !titleLike(l) && !aboutAWork(l));
   return { top, own };
 }
@@ -848,10 +872,11 @@ const OWN_FIELD_LABEL = new RegExp(
 /**
  * Whether `line` introduces a reference to another work (ABOUT_A_WORK), and
  * is no sidebar field that gives names ("Reviewed by:") or other field of
- * the work's own (OWN_FIELD_LABEL).
+ * the work's own (OWN_FIELD_LABEL). Read in NFC, as pdf.js can give an
+ * accent as a letter and a combining mark ("Précis").
  */
 function aboutAWork(line: string): boolean {
-  return ABOUT_A_WORK.test(line) && !NAME_FIELD.test(line) && !OWN_FIELD_LABEL.test(line);
+  return ABOUT_A_WORK.test(line.normalize('NFC')) && !NAME_FIELD.test(line) && !OWN_FIELD_LABEL.test(line);
 }
 
 /** The text of `line` before its first `n` letters, as letters() counts them. */
