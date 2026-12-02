@@ -401,8 +401,11 @@ for (const [title, above] of [
   // A citation line that wraps before or after the title.
   [TIME_CELLS, ['Citation: Doe J, Roe K.', `${TIME_CELLS}. Brain Sci. 2014, 5, 123.`]],
   [TIME_CELLS, [`Citation: Doe J, Roe K. ${TIME_CELLS}.`, 'Brain Sci. 2014, 5, 123.']],
-  // Its label on a line of its own, under the dates of a journal's sidebar.
-  [TIME_CELLS, ['Received: 1 May 2014', 'Citation:', `Doe J and Roe K (2014) ${TIME_CELLS}. Front. Psychol. 5:123.`]],
+  // Its label on a line of its own, under the dates of a journal's sidebar, as Frontiers sets them.
+  [TIME_CELLS, ['Accepted: 8 May 2014', 'Published: 12 May 2014', 'Citation:', `Doe J and Roe K (2014) ${TIME_CELLS}. Front. Psychol. 5:123.`]],
+  // Under the sidebar's other fields: an editor named under the field's label, keywords.
+  [TIME_CELLS, ['Edited by:', 'Jane Editor', 'Citation:', `Doe J and Roe K (2014) ${TIME_CELLS}. Front. Psychol. 5:123.`]],
+  [TIME_CELLS, ['Keywords: time cells, hippocampus, memory', `Citation: Doe J and Roe K (2014) ${TIME_CELLS}. Front. Psychol. 5:123.`]],
   [TIME_CELLS, ['Research Article', `Cite this article as: Doe and Roe: ${TIME_CELLS}. BMC Neurosci 2014, 5:123.`]],
   [TIME_CELLS, ['Academic Editor: Jane Editor', `Citation: Doe, J.; Roe, K. ${TIME_CELLS}. Brain Sci. 2014, 5, 123.`]],
   [TIME_CELLS, ['Reviewed by: John Reviewer', `Citation: Doe J and Roe K (2014) ${TIME_CELLS}. Front. Psychol. 5:123.`]],

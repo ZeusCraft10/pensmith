@@ -674,15 +674,17 @@ function bylineUnderTitle(c: NamedWork, lines: readonly string[], i: number): bo
 /**
  * Whether line `i` of `lines` may be a work's title: it can be a title
  * (titleLike), and it is no label, heading, affiliation or byline that is
- * surely one (surelyNames), no field's label ("Reviewed by:") nor a sidebar
- * field that gives names (NAME_FIELD), and does not run on to the next line
- * ("Translated by").
+ * surely one (surelyNames), no field's label ("Reviewed by:"), no sidebar
+ * field that gives names (NAME_FIELD) or a date or keywords (SIDEBAR_FIELD),
+ * no name set under a field's label ("Edited by:" / "Jane Editor"), and does
+ * not run on to the next line ("Translated by").
  */
 function mayBeTitle(lines: readonly string[], i: number): boolean {
   const line = lines[i]!;
   return (
     titleLike(line) && !label(line) && !notTheWorkHeading(line) && !surelyNames(line) && !AFFILIATION.test(line) &&
-    !/:\s*$/.test(line) && !NAME_FIELD.test(line) && !RUNS_ON.test(line)
+    !/:\s*$/.test(line) && !NAME_FIELD.test(line) && !SIDEBAR_FIELD.test(line) && !RUNS_ON.test(line) &&
+    !(i > 0 && NAME_FIELD.test(lines[i - 1]!) && /:\s*$/.test(lines[i - 1]!))
   );
 }
 
@@ -693,6 +695,9 @@ function mayBeTitle(lines: readonly string[], i: number): boolean {
 // Cells Revisited: Rhythm Not Attention") is not one.
 const NAME_FIELD =
   /^\W*(?:(?:[\p{L}-]+\s+){0,2}(?:by|editors?(?:-in-chief)?|reviewers?|correspondence|(?:corresponding\s+)?authors?|contact)|e-?mail)\s*:/iu;
+// A sidebar's date or keywords: "Published: 12 May 2014", "Published 12 May
+// 2014", "Published: May 12, 2014", "Keywords: ...".
+const SIDEBAR_FIELD = /^\W*(?:(?:received|revised|accepted|published|available\s+online)\s*:?\s*(?:\d|\p{L}+\.?\s+\d)|key\s*words?\s*:)/iu;
 
 // Capitalised words a title prints and a name does not: "Why Rhythm Is Not
 // Attention", "TIME CELLS OF THE HIPPOCAMPUS", "Timing Without Time Cells".
