@@ -7,7 +7,8 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { matchTitle, matchWork, sameWholeTitle, stripMarkup, venuesMatch, withoutRetractionLabel, type ClaimedWork } from '../bin/lib/verify/work-match.js';
+import { claimedWork, matchTitle, matchWork, sameWholeTitle, stripMarkup, venuesMatch, withoutRetractionLabel, type ClaimedWork } from '../bin/lib/verify/work-match.js';
+import { parseBibForPass1 } from '../bin/lib/verify/pass1.js';
 import type { WorkName, WorkRecord } from '../bin/lib/sources/work-record.js';
 
 function record(over: Partial<WorkRecord>): WorkRecord {
@@ -167,6 +168,39 @@ test('authors: an organisation is never a person, but one name read both ways is
   assert.ok(authorsOk(names({ family: 'UNESCO' }), names({ literal: 'UNESCO' })));
   // A collaboration written without braces reads as given "ATLAS", family "Collaboration".
   assert.ok(authorsOk(names({ family: 'Collaboration', given: 'ATLAS' }), names({ family: 'Aad', given: 'G.' }, { literal: 'ATLAS Collaboration' })));
+});
+
+test('authors: a body\'s name split into given and family names is still that body', () => {
+  // BibTeX reads an unbraced "World Bank" as given World, family Bank, and a
+  // registry can deposit a body the same way. Read whole, it is the same name.
+  const split = (given: string, family: string, particle?: string): WorkName => (particle ? { given, family, particle } : { given, family });
+  const cases: Array<[WorkName, string]> = [
+    [split('World', 'Bank'), 'World Bank'],
+    [split('European', 'Commission'), 'European Commission'],
+    [split('World Health', 'Organization'), 'World Health Organization'],
+    [split('Bank', 'England', 'of'), 'Bank of England'],
+  ];
+  for (const [person, body] of cases) {
+    assert.ok(authorsOk([person], names({ literal: body })), `unbraced ${body} against the registry's ${body}`);
+    assert.ok(authorsOk(names({ literal: body }), [person]), `${body} against a registry's split name`);
+    assert.ok(authorsOk(names({ family: body }), [person]), `{${body}} against a registry's split name`);
+  }
+  // A person whose surname is one word of a body's name is still not the body.
+  assert.ok(!authorsOk(names({ literal: 'Adams Research Group' }), names({ family: 'Adams', given: 'David' })));
+  assert.ok(!authorsOk(names({ literal: 'Adams Group' }), names({ family: 'Adams', given: 'D. L.' })));
+  assert.ok(!authorsOk([split('World', 'Bank')], names({ literal: 'Bank of England' })));
+});
+
+test('authors: "World Bank" without braces in a .bib, as Pass 1 reads it, is the registry\'s World Bank', async () => {
+  const bib = await parseBibForPass1(
+    '@techreport{wb, title = {A study}, author = {World Bank}, year = {2020}}\n' +
+    '@techreport{wbb, title = {A study}, author = {{World Bank}}, year = {2020}}\n');
+  const unbraced = claimedWork(bib.entries.get('wb')!);
+  assert.deepEqual(unbraced.authors.map((n) => [n.given, n.family]), [['World', 'Bank']], 'BibTeX reads it as a person');
+  const literal = matchWork(unbraced, record({ title: 'A study', authors: [{ literal: 'World Bank' }], years: [2020] }));
+  assert.ok(literal.ok, literal.problems.join('; '));
+  const split = matchWork(claimedWork(bib.entries.get('wbb')!), record({ title: 'A study', authors: [{ given: 'World', family: 'Bank' }], years: [2020] }));
+  assert.ok(split.ok, split.problems.join('; '));
 });
 
 test('authors: a consortium a record lists only by its people is the author when the title names it', () => {

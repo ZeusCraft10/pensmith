@@ -437,6 +437,8 @@ interface NameKey {
   tokens: string[];
   /** Given-name tokens of a structured personal name, for a registry that swapped the parts. */
   given?: string[];
+  /** An organization's whole name, stopwords aside, to compare with a name read as a person's. */
+  whole?: string[];
   corporate: boolean;
   shown: string;
 }
@@ -453,7 +455,7 @@ function nameTokens(s: string): string[] {
 function orgKey(name: string): NameKey {
   const all = nameTokens(name).filter((t) => !TITLE_STOPWORDS.has(t));
   const telling = all.filter((t) => !ORG_WORDS.has(t));
-  return { tokens: (telling.length > 0 ? telling : all).map(foldName), corporate: true, shown: name };
+  return { tokens: (telling.length > 0 ? telling : all).map(foldName), whole: all.map(foldName), corporate: true, shown: name };
 }
 
 function surnameKey(surname: string, shown: string): NameKey {
@@ -505,11 +507,15 @@ const within = (xs: string[], ys: string[]): boolean => xs.length > 0 && xs.ever
 function namesMatch(a: NameKey, b: NameKey): boolean {
   // An organisation is not a person, though its name may hold a surname
   // ("Adams Research Group" is not Adams). Only the same name read both ways
-  // matches: a one-word body BibTeX reads as a surname ({UNESCO}).
+  // matches: a body BibTeX or a registry read as a person, split into given
+  // and family names ("World Bank": given World, family Bank) or taken whole
+  // for a surname ({UNESCO}). Every word of each must be in the other.
   if (a.corporate !== b.corporate) {
     const person = a.corporate ? b : a;
     const org = a.corporate ? a : b;
-    return !person.given && within(person.tokens, org.tokens) && within(org.tokens, person.tokens);
+    const read = [...(person.given ?? []), ...person.tokens].filter((t) => !TITLE_STOPWORDS.has(t));
+    const whole = org.whole ?? org.tokens;
+    return within(read, whole) && within(whole, read);
   }
   const shared = a.tokens.filter((t) => b.tokens.some((u) => sameNameToken(t, u))).length;
   // A registry may give family and given name the other way round (common
