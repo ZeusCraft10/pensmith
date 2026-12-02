@@ -202,6 +202,16 @@ function showCandidates(record: GateRecord, kept: z.infer<typeof KeptCandidatesS
   );
 }
 
+/**
+ * The most queries `--queries` lets research search: every one when it is not
+ * given, else the positive whole number it names; null when it names none.
+ */
+function queryLimit(raw: unknown): number | null {
+  if (raw === undefined) return Infinity;
+  const text = typeof raw === 'string' ? raw.trim() : '';
+  return /^[1-9]\d*$/.test(text) ? Number(text) : null;
+}
+
 export const researchCommand = defineCommand({
   meta: {
     name: 'research',
@@ -210,7 +220,7 @@ export const researchCommand = defineCommand({
   args: {
     queries: {
       type: 'string',
-      description: 'Max number of disambiguation queries to issue (optional).',
+      description: 'Search at most this many of the chosen scope\'s queries (default: all of them).',
     },
     yolo: {
       type: 'boolean',
@@ -220,6 +230,14 @@ export const researchCommand = defineCommand({
   },
   async run({ args }) {
     const yolo = args.yolo === true;
+    const maxQueries = queryLimit(args.queries);
+    if (maxQueries === null) {
+      process.stderr.write(
+        `pensmith research: --queries takes a whole number of queries, 1 or more (got ${JSON.stringify(args.queries)}). Nothing was searched.\n`,
+      );
+      process.exitCode = EXIT_REFUSED;
+      return { ok: false, mode: 'usage' };
+    }
 
     // Both prompts load first: one that drifted from its pinned hash stops the run here.
     loadPrompt('topic-disambiguator');
@@ -334,7 +352,7 @@ export const researchCommand = defineCommand({
       let keptNone = false;
       try {
         candidates = await runResearchOrchestrator(
-          chosenScope.queries,
+          chosenScope.queries.slice(0, maxQueries),
           {
             topic,
             discipline,

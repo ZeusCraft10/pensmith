@@ -62,4 +62,4 @@ workflow body below is the prompt that drives the verb under both Tier 1
 
 7. **`.paper/CITATIONS.bib` and `.paper/CITATIONS.ris`** are written from LIBRARY.json in the same update (`bin/lib/library.ts`, through `formatBibtex`): they are views of the library, never edited on their own. The verify verb reads CITATIONS.bib at Pass-1 time.
 
-8. **Shell fallback** (TIER-06 equivalence path): `pensmith research [--queries <n>] [--yolo]`.
+8. **Shell fallback** (TIER-06 equivalence path): `pensmith research [--queries <n>] [--yolo]`. `--queries <n>` searches at most the first n queries of the chosen scope (all of them by default); anything but a whole number of 1 or more is refused (exit 2) before anything is searched.
