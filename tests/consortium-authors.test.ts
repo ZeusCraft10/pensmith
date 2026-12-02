@@ -11,9 +11,13 @@
 // person's surname.
 //
 // Now an organisation is never matched against a person. When the record lists
-// no organisation, a corporate author is accepted only when the record's title
-// names it (ATLAS, CMS, "Global Burden of Disease" for GBD); otherwise it is
-// MIS-CITED, as an unknown author would be.
+// no organisation, a corporate author is accepted only when it calls itself a
+// collective (a collaboration, consortium, its collaborators or investigators,
+// a study group) and the record's title names it: every telling word of it is
+// in the title, and one is a name the title prints in capitals (ATLAS, CMS) or
+// spells out ("Global Burden of Disease" for GBD). Otherwise it is MIS-CITED,
+// as an unknown author would be: ordinary title words make up any number of
+// groups.
 //
 // The real CLI on live Crossref and OpenAlex recordings (2026-12-02). Each
 // Crossref record's author list is cut to its first 20 people, and its
@@ -56,4 +60,14 @@ test('a consortium the title does not name is MIS-CITED when the record lists on
   const [c] = v.record.citations;
   assert.equal(c?.verdict, 'MIS-CITED', JSON.stringify(c));
   assert.match(c?.reason ?? '', /CMS Collaboration/);
+});
+
+test('an organisation made up of the title\'s ordinary words is MIS-CITED when the record lists only people', () => {
+  // Each is built from the ATLAS paper's own title words, and none is its author.
+  const made = ['{Higgs Boson Search Group}', '{Standard Model Consortium}', '{LHC Detector Team}'];
+  const keys = made.map((_, i) => `made${i}`);
+  const v = verifySection(citingDraft(keys), made.map((a, i) => atlas(a, keys[i])).join(''));
+  assert.deepEqual(citationVerdicts(v.record), { made0: 'MIS-CITED', made1: 'MIS-CITED', made2: 'MIS-CITED' }, JSON.stringify(v.record.citations, null, 1));
+  assert.match(v.record.citations.find((c) => c.citekey === 'made0')?.reason ?? '', /lists people only/);
+  assert.equal(v.status, 2, v.out);
 });

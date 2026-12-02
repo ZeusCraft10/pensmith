@@ -20,7 +20,8 @@
 //            compared without particles ("van der Walt" is "Walt"), and
 //            corporate authors by their distinctive words, never with a
 //            person's surname; a consortium the registry lists only by its
-//            people is its author when the work's title names it (ATLAS);
+//            people is its author when the work's title names it (ATLAS,
+//            printed in capitals; GBD, spelled out);
 //   year     within one year of a year the record gives (online-first and
 //            print dates differ), or of any version's year for a record
 //            that names every version of a work (a Zenodo concept DOI);
@@ -426,6 +427,10 @@ const ORG_WORDS: ReadonlySet<string> = new Set([
 const COLLECTIVE_ENDINGS: ReadonlySet<string> = new Set([
   'collaboration', 'collaborators', 'consortium', 'investigators', 'contributors',
 ]);
+// Words by which a consortium names itself as a study's author ("ISIS-2
+// Collaborative Group", "Early Breast Cancer Trialists' Collaborative Group");
+// "study group" counts too, but "group" or "team" alone does not.
+const COLLECTIVE_WORDS: ReadonlySet<string> = new Set([...COLLECTIVE_ENDINGS, 'collaborative', 'trialists']);
 
 interface NameKey {
   /** Distinctive tokens: surname parts for a person, telling words for an organization. */
@@ -516,20 +521,45 @@ function namesMatch(a: NameKey, b: NameKey): boolean {
   return shared >= Math.min(a.tokens.length, b.tokens.length) || shared / union >= 0.5;
 }
 
+/** Whether an organisation's name says it is the collective that wrote a study. */
+function isCollective(name: string): boolean {
+  const words = nameTokens(name);
+  return words.some((w, i) => COLLECTIVE_WORDS.has(w) || (w === 'study' && words[i + 1] === 'group'));
+}
+
 /**
- * Whether the record's title names the organisation `org`: each of its
- * telling words is a word of the title, or an acronym of title words
- * (GBD, "Global Burden of Disease"). A registry that lists a consortium's
- * paper only by its people (Crossref, for Elsevier's deposits) leaves this as
- * the evidence that the consortium is the author.
+ * The words a title prints as names, in lower case: those with two capitals or
+ * more (ATLAS, LHCb, IceCube), roman numerals aside. A title set in capitals
+ * throughout prints none.
+ */
+function capitalNames(title: string): string[] {
+  const text = plain(title);
+  if (!/\p{Ll}/u.test(text)) return [];
+  return text.split(/[^\p{L}\p{N}]+/u)
+    .filter((w) => (w.match(/\p{Lu}/gu) ?? []).length >= 2 && !ROMAN.test(w.toLowerCase()))
+    .map((w) => foldName(w.toLowerCase()));
+}
+
+/**
+ * Whether the record's title names the consortium `org`. A registry that lists
+ * a consortium's paper only by its people (Crossref, for Elsevier's deposits)
+ * leaves this as the evidence that the consortium is the author, so it must be
+ * strong: any number of groups can be named from a title's ordinary words
+ * ("Deep Learning Group"). The organisation calls itself a collective, each of
+ * its telling words is a word of the title or an acronym of title words, and
+ * one of them is a name: printed in capitals (ATLAS, CMS) or an acronym of
+ * three title words or more (GBD, "Global Burden of Disease").
  */
 function titleNames(org: NameKey, record: WorkRecord): boolean {
-  const words = [wholeTitle(record), ...(record.altTitles ?? [])].flatMap(tokens).map((w) => foldName(w));
+  if (org.tokens.length === 0 || !isCollective(org.shown)) return false;
+  const titles = [wholeTitle(record), ...(record.altTitles ?? [])];
+  const words = titles.flatMap(tokens).map((w) => foldName(w));
   const keys = new Set(words.map(wordKey));
   const content = words.filter((w) => !TITLE_STOPWORDS.has(w));
   const acronym = (t: string): boolean =>
-    /^\p{L}{2,6}$/u.test(t) && content.some((_, i) => i + t.length <= content.length && initials(content.slice(i, i + t.length)) === t);
-  return org.tokens.length > 0 && org.tokens.every((t) => keys.has(wordKey(t)) || acronym(t));
+    /^\p{L}{3,6}$/u.test(t) && content.some((_, i) => i + t.length <= content.length && initials(content.slice(i, i + t.length)) === t);
+  const names = new Set(titles.flatMap(capitalNames));
+  return org.tokens.every((t) => keys.has(wordKey(t)) || acronym(t)) && org.tokens.some((t) => names.has(t) || acronym(t));
 }
 
 function checkAuthors(claimed: WorkName[], record: WorkRecord, problems: string[], notes: string[]): number {

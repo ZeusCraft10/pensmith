@@ -189,6 +189,29 @@ test('authors: a consortium a record lists only by its people is the author when
     record({ title, authors: [...people, { literal: 'CMS Collaboration' }] })).ok);
 });
 
+test('authors: title words alone do not make an organisation the author of a work listed by its people', () => {
+  // Any group can be named from a title's ordinary words. The consortium must
+  // call itself one, and the title must print its name in capitals or spell
+  // out its acronym of three letters or more.
+  const deep = record({ title: 'Deep learning', authors: names({ family: 'LeCun', given: 'Yann' }, { family: 'Bengio', given: 'Yoshua' }, { family: 'Hinton', given: 'Geoffrey' }) });
+  for (const made of ['Deep Learning Group', 'Deep Learning Consortium', 'Learning Team', 'DL Collaboration']) {
+    assert.ok(!matchWork({ title: 'Deep learning', authors: names({ literal: made }) }, deep).ok, made);
+  }
+  const title = 'Observation of a new particle in the search for the Standard Model Higgs boson with the ATLAS detector at the LHC';
+  const atlas = record({ title, authors: names({ family: 'Aad', given: 'G.' }, { family: 'Abajyan', given: 'T.' }) });
+  for (const made of ['Higgs Boson Search Group', 'Standard Model Consortium', 'LHC Detector Team', 'Particle Search Collaboration']) {
+    assert.ok(!matchWork({ title, authors: names({ literal: made }) }, atlas).ok, made);
+  }
+  // A title set in capitals throughout prints no name in capitals of its own.
+  const caps = 'OBSERVATION OF A NEW PARTICLE WITH THE ATLAS DETECTOR';
+  assert.ok(!matchWork({ title: caps, authors: names({ literal: 'Particle Detector Collaboration' }) }, record({ title: caps, authors: atlas.authors })).ok);
+  // The consortia that do write such papers still pass.
+  for (const real of ['ATLAS Collaboration', 'The ATLAS Collaboration']) {
+    const m = matchWork({ title, authors: names({ literal: real }) }, atlas);
+    assert.ok(m.ok, `${real}: ${m.problems.join('; ')}`);
+  }
+});
+
 test('authors: a truncated list ("and others") is fine; an invented co-author is not', () => {
   const work = names({ family: 'Vaswani', given: 'A.' }, { family: 'Shazeer', given: 'N.' }, { family: 'Parmar', given: 'N.' });
   assert.ok(authorsOk(names({ family: 'Vaswani', given: 'Ashish' }, { family: 'others' }), work));
