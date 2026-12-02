@@ -252,7 +252,7 @@ interface DraftWord {
 }
 
 // A run of a word's characters, entities included, in the draft.
-const RAW_WORD = /(?:[\p{L}\p{N}\p{M}]|&(?:#[xX][0-9a-fA-F]{1,6}|#\d{1,7}|[A-Za-z]+);)+/gu;
+const RAW_WORD = /(?:[\p{L}\p{N}\p{M}]|&(?:#[xX][0-9a-fA-F]{1,6}|#\d{1,7}|[A-Za-z][A-Za-z0-9]*);)+/gu;
 
 /** The words of `md` in order, entities decoded (which Pandoc prints as the characters). */
 function draftWords(md: string, unprinted: ReadonlyArray<readonly [number, number]>): DraftWord[] {

@@ -381,3 +381,16 @@ test('cross-check: quotations are placed fast beside a long code block of their 
   assert.deepEqual(missed.rows.map((r) => r.citekey), [`“${q}”`]);
   assert.match(missed.rows[0]!.reason, /on lines 3, 5, 7, 9 and 11/);
 });
+
+test('cross-check: a quotation whose words hold named HTML entities is covered by the grammar quotation Pandoc decodes them in', () => {
+  // Pandoc prints every HTML5 named entity as its characters (`&eacute;` as
+  // é, `&NotNestedLessLess;` as two code points), and an unknown name as
+  // typed. The draft's words must be read the same way, or the quotation the
+  // grammar found is reported as one it did not.
+  const md = 'They wrote "the caf&eacute; and its na&iuml;ve &OElig;uvre are &frac12; visible &ndash; from here &bogus; on" [@k].';
+  const reading: PandocReading = {
+    status: 'read', keys: ['k'], images: [], math: [], apiVersion: [1, 23, 1],
+    quotes: [{ block: false, text: 'the café and its naïve Œuvre are ½ visible – from here &bogus; on', nested: false, before: ['they', 'wrote'], after: [] }],
+  };
+  assert.deepEqual(compareReadings(md, reading).rows, []);
+});

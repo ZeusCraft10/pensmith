@@ -23,6 +23,8 @@ import fc from 'fast-check';
 import { findCitations, findQuotes } from '../bin/lib/citation-grammar.js';
 import { compareReadings, readWithPandoc } from '../bin/lib/verify/pandoc-reading.js';
 import { PANDOC_READER } from '../bin/lib/pandoc.js';
+import { decodeEntities } from '../bin/lib/csl-html.js';
+import { namedEntities } from '../bin/lib/html-entities.js';
 import { needsTool } from './lib/export-fixture.js';
 import { MATH_ENDS, MATH_RUNS_ON, quotationAfterMathInDefinition } from './lib/math-lines.js';
 
@@ -255,6 +257,8 @@ const QUOTE_CORPUS = [
   'Term\n~   first $x\n~   They wrote "every point is visible here" [@k] y$ more',
   // Math that runs on in a definition, with a formula in brackets later.
   ...quotationAfterMathInDefinition('every point is visible here'),
+  // Named entities, which Pandoc prints as their characters.
+  'They wrote "the caf&eacute; and its na&iuml;ve &OElig;uvre are &frac12; visible &ndash; from &NotNestedLessLess; here &bogus; on" [@k].',
 ];
 
 // Drafts with no quotation to Pandoc: a ' after a word that ends in closing
@@ -307,6 +311,27 @@ test('pandoc parity: where a code span runs on past a line break, the grammar re
 
 test('pandoc parity: every quotation Pandoc reads is one the grammar finds', needsTool('pandoc'), async () => {
   for (const md of [...QUOTE_CORPUS, ...CORPUS, ...READS_MORE, ...NO_QUOTE_CORPUS]) assert.deepEqual(await quotesMissed(md), [], md);
+});
+
+test('pandoc parity: every named HTML entity decodes to the characters Pandoc prints for it', needsTool('pandoc'), () => {
+  // The cross-check reads a draft's words with entities decoded, as Pandoc
+  // prints them; a name decoded otherwise would make a quotation the grammar
+  // found look like one it missed.
+  const names = [...namedEntities().keys(), 'bogus', 'Amp', 'eacute'];
+  const typed = names.map((n) => (n === 'eacute' ? 'a&eacuteb' : `a&${n};b`));
+  const printed = (n: unknown): string => {
+    if (Array.isArray(n)) return n.map(printed).join('');
+    if (n === null || typeof n !== 'object') return '';
+    const node = n as { t?: string; c?: unknown };
+    if (node.t === 'Str') return String(node.c);
+    if (node.t === 'Space') return ' ';
+    if (node.t === 'SoftBreak' || node.t === 'LineBreak') return '\n';
+    return printed(node.c);
+  };
+  const blocks = pandocAst(typed.join('\n\n')) as Array<{ c?: unknown }>;
+  assert.equal(blocks.length, typed.length);
+  const differ = typed.filter((t, i) => printed(blocks[i]!.c) !== decodeEntities(t));
+  assert.deepEqual(differ, []);
 });
 
 test('pandoc parity: words Pandoc quotes past an apostrophe inside its own quotation are inside a quotation the grammar finds', needsTool('pandoc'), () => {
