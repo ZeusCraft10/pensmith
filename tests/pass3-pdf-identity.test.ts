@@ -351,6 +351,13 @@ for (const above of [
   ['Why Rhythm Is Not Attention', 'John Smith'],
   ['WHY RHYTHM IS NOT ATTENTION', 'John Smith'],
   ['Why Rhythm Is Not Attention', 'John Smith, University of Somewhere'],
+  // A short title of three or four capitalised words reads as one name, but a
+  // name stacked over another lone name is rare in a work's own opening.
+  ['Rhythmic Attention Revisited', 'John Smith'],
+  ['Time Cells Reconsidered', 'John Smith'],
+  ['RHYTHMIC ATTENTION REVISITED', 'John Smith'],
+  ['Hippocampal Timing Mechanisms Reconsidered', 'John Smith'],
+  ['Rhythmic Attention Revisited', 'John Smith', 'Reply'],
 ]) {
   test(`pass 3: another work's title "${above[0]}" over the byline "${above[1]}" above the work's title is not confirmed as the work`, async () => {
     const results = await pass3(COMMENTARY_DRAFT, doeBib(TIME_CELLS), { '/c.pdf': textPdf(overTimeCells(above)) });
@@ -430,6 +437,9 @@ for (const [title, above] of [
   [TIME_CELLS, ['Funding:', 'Citation:', `Doe J and Roe K (2014) ${TIME_CELLS}. Front. Psychol. 5:123.`]],
   // Reviewers named one to a line under the field's label.
   [TIME_CELLS, ['Reviewed by:', 'Maria Rossi', 'Paolo Bianchi', 'Citation:', `Doe J and Roe K (2014) ${TIME_CELLS}. Front. Psychol. 5:123.`]],
+  // ... and right above the title, a name of three words first.
+  [TIME_CELLS, ['Reviewed by:', 'Maria Rossi', 'Paolo Bianchi']],
+  [TIME_CELLS, ['Reviewed by:', 'Anna Maria Verdi', 'Paolo Bianchi']],
   // The work's own byline, set "By" its authors above its title.
   [TIME_CELLS, ['Research Article', 'By Jane Doe and Kim Roe']],
 ] as const) {

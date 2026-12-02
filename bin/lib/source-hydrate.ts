@@ -697,14 +697,18 @@ const BYLINE_EMAIL = /[\s,;]*[(<[]?\s*[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{
  * is a byline. The line above is no title when it names a field ("Reviewed
  * by:"), runs on to the name ("Translated by"), or is an affiliation. Some
  * journals set the byline "By John Smith", or with the author's email after
- * the name; neither is a name.
+ * the name; neither is a name. Over one name, a line of three or four
+ * capitalised words is taken for a title ("Rhythmic Attention Revisited" /
+ * "John Smith"), though it reads as a name: a work's own opening rarely
+ * stacks lone names but under a field's label. One of two words ("Timing
+ * Matters") is still read as a name.
  */
 function bylineUnderTitle(c: NamedWork, lines: readonly string[], i: number): boolean {
   if (i === 0 || label(lines[i]!)) return false;
   const line = lines[i]!.replace(/^\s*by\s+/i, '').replace(BYLINE_EMAIL, '');
   const names = bylineNames(line) ?? nameBeforeAffiliation(line);
   if (!names || names.some((n) => shareNamed(c, bylineWords(n)) > 0)) return false;
-  return mayBeTitle(lines, i - 1, (l) => surelyNames(l));
+  return mayBeTitle(lines, i - 1, (l) => surelyNames(l, names.length === 1 ? 2 : 4));
 }
 
 /**
