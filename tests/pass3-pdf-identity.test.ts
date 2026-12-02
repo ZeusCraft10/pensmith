@@ -157,10 +157,12 @@ test('pass 3: an online appendix is not the article, so a real quotation of the 
 
 // A supplement can reprint the article's title and byline under its heading:
 // the heading shows it is not the article, so a real quotation of the article
-// is not refused against it.
+// is not refused against it. LaTeX supplements often end the heading's line
+// with "to" and set the title on the next ("Online Appendix to\\ ``Title''").
 for (const heading of [
   'Online Supplement', 'Data Supplement', 'Supplementary Data', 'Supplementary Materials for', 'Supporting Information', 'SI Appendix',
   'Supplementary Online Content', 'Supplementary Figures and Tables',
+  'Online Appendix to', 'Supplement to', 'Appendix to', 'Supplementary Material to', 'Online Appendix to Accompany',
 ]) {
   test(`pass 3: a supplement headed "${heading}" that reprints the article's title and byline is not the article`, async () => {
     const supplement = textPdf([
@@ -179,7 +181,11 @@ for (const heading of [
 // JAMA's supplement cites the article under its heading, and NEJM's prints
 // "Supplement to:" before the citation.
 const ARAGON_CITE = 'Aragón FM, Restuccia D, Rud JP. Are small farms really more productive than large farms? Food Policy. 2022;106:102168.';
-for (const head of [['Supplementary Online Content', ARAGON_CITE], ['Supplementary Appendix', `Supplement to: ${ARAGON_CITE}`], [`Supplement to: ${ARAGON_CITE}`]]) {
+for (const head of [
+  ['Supplementary Online Content', ARAGON_CITE], ['Supplementary Appendix', `Supplement to: ${ARAGON_CITE}`], [`Supplement to: ${ARAGON_CITE}`],
+  // The title quoted on the heading's own line.
+  ['Online Appendix to “Are small farms really more productive than large farms?”', 'Fernando M. Aragón, Diego Restuccia, Juan Pablo Rud'],
+]) {
   test(`pass 3: a supplement that cites the article under "${head[0]!.slice(0, 30)}" is not the article`, async () => {
     const supplement = textPdf([...head, 'eTable 1. Sample coverage', 'eFigure 1. Households per county']);
     const results = await pass3(ARAGON_DRAFT, ARAGON_BIB, { '/supp.pdf': supplement });

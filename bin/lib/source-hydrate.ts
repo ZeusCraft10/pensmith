@@ -330,7 +330,10 @@ const NOTICE = new RegExp(
 // "Supplementary Figures and Tables", "Supplementary Materials for",
 // "Supplement to: <citation>", "Supporting Information", "SI Appendix",
 // "ONLINE APPENDIX - Not for publication". The heading is the whole line, or
-// goes on with "for", "to:", a colon, a full stop or a dash. Not one:
+// goes on with "for", a colon, a full stop or a dash, or with a "to" that
+// ends the line, takes a colon or comes before a quoted title: LaTeX sets
+// "Online Appendix to" on a line of its own, with the title on the next.
+// "to accompany" goes on to the work too. Not one:
 //   - "Supplementary information is available online", a first page's
 //     footnote, nor the same footnote after a colon or a full stop
 //     ("Supplementary Information: The online version contains ...");
@@ -341,7 +344,7 @@ const SUPPLEMENT_HEADING = new RegExp(
     '(?:supplement(?:ary|al)?|appendix|appendices|supporting\\s+(?:information|materials?|data|text))' +
     '(?:\\s+(?:(?:and|&)\\s+)?(?:online|content|data|materials?|information|appendix|text|figures?|tables?|methods|files?))*' +
     '(?:\\s+(?:s?\\d+|[a-z]))?' +
-    '\\s*(?:$|(?:[:.(–—-]|for\\b|to\\s*:)(?!.*\\b(?:online version|(?:is|are) available|available (?:at|from|online|to))\\b))',
+    '\\s*(?:$|(?:[:.(–—-]|for\\b|to\\s*(?:$|[:“"‘\'«])|to\\s+accompany\\b)(?!.*\\b(?:online version|(?:is|are) available|available (?:at|from|online|to))\\b))',
   'i',
 );
 

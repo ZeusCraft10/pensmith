@@ -276,6 +276,8 @@ test('a supplement or an appendix that reprints a work\'s title and byline is no
   for (const heading of [
     'Online Supplement', 'Data Supplement', 'Online Data Supplement', 'Supplementary Data', 'Supplement', 'Supplementary Materials for', 'Supporting Information',
     'Supplementary Online Content', 'Supplementary Figures and Tables',
+    // A heading whose line ends in "to", with the title on the next line.
+    'Supplement to', 'Online Appendix to', 'Appendix to', 'Supplementary Material to', 'Online Appendix to Accompany',
   ]) {
     assert.doesNotMatch(await workOf([heading, CITED, OWN_BYLINE, NUMPY_DOI]), /NumPy/, heading);
   }
@@ -292,6 +294,7 @@ test('a commentary that reprints a work\'s title and authors under its own is no
 test('a line above the title that only starts like a supplement\'s heading does not refuse the work', async () => {
   for (const above of [
     'Supplement to Computing in Science & Engineering',
+    'Supplement to Volume 13',
     'Supplementary Information: The online version contains supplementary material available at https://doi.org/10.1109/MCSE.2011.37.',
     'Electronic supplementary material: The online version of this article (https://doi.org/10.1109/MCSE.2011.37) contains supplementary material.',
   ]) {
