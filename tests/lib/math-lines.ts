@@ -115,6 +115,9 @@ export const MATH_ENDS = [
   `- a $x\\\n- c${ENDED}`,
 ];
 
+/** Display math in a definition: one formula, with nothing typed in it, and `[@k]` before it. */
+export const DISPLAY_MATH_IN_DEFINITION = 'Norm\n:   For every vector [@k],\n    $$\n    |x| \\le 10.0001/n\n    $$';
+
 /**
  * Drafts with a quotation after math that runs on in a definition (`$a + b$`)
  * and a formula in brackets later (`($n$ ...)`): read as two `$` signs, the

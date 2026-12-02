@@ -7,7 +7,9 @@
 //
 // PURE module: no I/O.
 
-import { namedEntity } from './html-entities.js';
+import { ENTITY_NAME, namedEntity } from './html-entities.js';
+
+const CHARACTER_REFERENCE = new RegExp(String.raw`&(#x[0-9a-f]+|#\d+|${ENTITY_NAME});`, 'gi');
 
 /**
  * Decode HTML character references: numeric ones, and each name HTML5
@@ -15,7 +17,7 @@ import { namedEntity } from './html-entities.js';
  * character (`&#0;`, past U+10FFFF, `&bogus;`) is left as it is.
  */
 export function decodeEntities(s: string): string {
-  return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]*);/gi, (m, body: string) => {
+  return s.replace(CHARACTER_REFERENCE, (m, body: string) => {
     if (body[0] === '#') {
       const code = body[1] === 'x' || body[1] === 'X' ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
       return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : m;

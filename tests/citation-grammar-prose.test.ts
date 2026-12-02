@@ -13,7 +13,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { codeRanges, findCitations, findQuotes, findRawCitations } from '../bin/lib/citation-grammar.js';
 import { draftProblems } from '../bin/lib/drafter-input.js';
-import { MATH_ENDS, MATH_RUNS_ON, quotationAfterMathInDefinition } from './lib/math-lines.js';
+import { DISPLAY_MATH_IN_DEFINITION, MATH_ENDS, MATH_RUNS_ON, quotationAfterMathInDefinition } from './lib/math-lines.js';
 
 const keys = (md: string): string[] => findCitations(md).flatMap((c) => c.items.map((i) => i.key));
 const code = (md: string): string[] => codeRanges(md).map(([a, b]) => md.slice(a, b));
@@ -337,13 +337,10 @@ test("raw citations: a DOI, an identifier or an author-year citation inside a cl
   // A word that opens a sentence as an adverb or a conjunction is no title,
   // on the line before or after a blank line too.
   for (const opener of ['However', 'Moreover', 'Thus', 'Here', 'Hence', 'Indeed', 'Specifically', 'Finally']) {
-    for (const before of ['', 'The claim is old.\n', 'The claim is old?\n', 'A paragraph\n\n']) {
-      const md = `${before}${opener}, vol. 2, p. 45 says otherwise [@kant1781].`;
-      assert.deepEqual(raws(md), [], md);
-    }
-    // A sentence also ends in a capitalised word, a number, a citation or a
-    // bracket, or in a year after a word in lower case.
     for (const before of [
+      '', 'The claim is old.\n', 'The claim is old?\n', 'A paragraph\n\n',
+      // A sentence also ends in a capitalised word, a number, a citation or
+      // a bracket, or in a year after a word in lower case.
       'The claim was made by Kant.\n', 'The claim is old [@k].\n', 'The claim is old (see above).\n',
       'It was in the CPR.\n', 'As in Fig. 2.\n', 'The claim is old [@k, p. 3].\n', 'It was printed in the U.S.\n',
       'Kant published it in 1781.\n', 'Kant published the first edition (1781).\n', 'It was printed in the 1780s.\n',
@@ -525,9 +522,8 @@ test('math in a list item, a definition, a line block or a note runs on as far a
     assert.deepEqual(quotes(md), [[Q, ['islands']]], JSON.stringify(md));
   }
   // Display math in a definition is one formula, with nothing typed in it.
-  const norm = 'Norm\n:   For every vector [@k],\n    $$\n    |x| \\le 10.0001/n\n    $$';
-  assert.deepEqual(raws(norm), []);
-  assert.deepEqual(keys(norm), ['k']);
+  assert.deepEqual(raws(DISPLAY_MATH_IN_DEFINITION), []);
+  assert.deepEqual(keys(DISPLAY_MATH_IN_DEFINITION), ['k']);
   for (const md of [...MATH_RUNS_ON, ...MATH_ENDS]) assert.deepEqual(keys(md), ['k'], JSON.stringify(md));
 });
 

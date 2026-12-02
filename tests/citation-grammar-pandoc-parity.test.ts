@@ -26,7 +26,7 @@ import { PANDOC_READER } from '../bin/lib/pandoc.js';
 import { decodeEntities } from '../bin/lib/csl-html.js';
 import { namedEntities } from '../bin/lib/html-entities.js';
 import { needsTool } from './lib/export-fixture.js';
-import { MATH_ENDS, MATH_RUNS_ON, quotationAfterMathInDefinition } from './lib/math-lines.js';
+import { DISPLAY_MATH_IN_DEFINITION, MATH_ENDS, MATH_RUNS_ON, quotationAfterMathInDefinition } from './lib/math-lines.js';
 
 /** Pandoc's AST of `md`, read as the export and the cross-check read it (PANDOC_READER). */
 function pandocAst(md: string): unknown {
@@ -173,7 +173,7 @@ const CORPUS = [
   // next sibling opens.
   ...MATH_RUNS_ON,
   ...MATH_ENDS,
-  'Norm\n:   For every vector [@k],\n    $$\n    |x| \\le 10.0001/n\n    $$\n',
+  `${DISPLAY_MATH_IN_DEFINITION}\n`,
 ];
 
 // Drafts where a code span runs on past a line break. Pandoc reads it as
@@ -310,15 +310,21 @@ test('pandoc parity: where a code span runs on past a line break, the grammar re
 });
 
 test('pandoc parity: every quotation Pandoc reads is one the grammar finds', needsTool('pandoc'), async () => {
-  for (const md of [...QUOTE_CORPUS, ...CORPUS, ...READS_MORE, ...NO_QUOTE_CORPUS]) assert.deepEqual(await quotesMissed(md), [], md);
+  // Pandoc reads a few drafts at a time: each read is a process of its own.
+  const drafts = [...QUOTE_CORPUS, ...CORPUS, ...READS_MORE, ...NO_QUOTE_CORPUS];
+  for (let i = 0; i < drafts.length; i += 8) {
+    const batch = drafts.slice(i, i + 8);
+    const missed = await Promise.all(batch.map(quotesMissed));
+    batch.forEach((md, k) => assert.deepEqual(missed[k], [], md));
+  }
 });
 
 test('pandoc parity: every named HTML entity decodes to the characters Pandoc prints for it', needsTool('pandoc'), () => {
   // The cross-check reads a draft's words with entities decoded, as Pandoc
   // prints them; a name decoded otherwise would make a quotation the grammar
   // found look like one it missed.
-  const names = [...namedEntities().keys(), 'bogus', 'Amp', 'eacute'];
-  const typed = names.map((n) => (n === 'eacute' ? 'a&eacuteb' : `a&${n};b`));
+  // A name Pandoc does not know, or one without its `;`, stays as typed.
+  const typed = [...[...namedEntities().keys(), 'bogus', 'Amp'].map((n) => `a&${n};b`), 'a&eacuteb'];
   const printed = (n: unknown): string => {
     if (Array.isArray(n)) return n.map(printed).join('');
     if (n === null || typeof n !== 'object') return '';

@@ -23,6 +23,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { VISIBLE_ISLANDS_BIB, verifySection, type VerifiedSection } from './lib/verify-cli.js';
 import { pathWithoutPandoc } from './lib/export-fixture.js';
+import { quotationAfterMathInDefinition } from './lib/math-lines.js';
 
 const KEY = 'islands';
 const BIB = VISIBLE_ISLANDS_BIB(KEY);
@@ -226,14 +227,8 @@ test('verify without Pandoc: math that runs on in a definition hides no citation
   // Inside a definition, Pandoc reads `$a` and `+ b$` as one formula across
   // the line that looks like a list item. Read as two `$` signs, the second
   // would open math up to `($n$`, hiding the quotation and its citation.
-  const draft = [
-    '# Introduction',
-    '',
-    'Glossary',
-    `:   The bound is $a`,
-    `    + b$, and the authors write "${BAD[2]}" [@${KEY}], a bound ($n$ points) that holds.`,
-    '',
-  ].join('\n');
+  // The helper's draft cites `[@islands]`, KEY.
+  const draft = ['# Introduction', '', quotationAfterMathInDefinition(BAD[2]!)[0]!, ''].join('\n');
   const v = verifySection(draft, BIB, { PATH: pathWithoutPandoc() });
   assert.equal(v.record.citations.find((c) => c.citekey === KEY)?.verdict, 'OK', `the citation after the formula is read\n${v.out}`);
   assertEachNotFound(v, [['a quotation after math that runs on in a definition', BAD[2]!]]);

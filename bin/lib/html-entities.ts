@@ -267,6 +267,13 @@ ZeroWidthSpace:200b Zeta:396 zeta:3b6 Zfr:2128 zfr:1d537 ZHcy:416 zhcy:436 zigra
 Zscr:1d4b5 zscr:1d4cf zwj:200d zwnj:200c
 `;
 
+/**
+ * The name in a character reference `&name;`: a letter, then letters and
+ * digits (`&frac12;`). decodeEntities and the verifier's reading of a
+ * draft's words both use it, so they agree on what a reference is.
+ */
+export const ENTITY_NAME = '[A-Za-z][A-Za-z0-9]*';
+
 let table: Map<string, string> | null = null;
 
 /** Each name HTML5 defines, without its `&` and `;`, and the characters it stands for. */

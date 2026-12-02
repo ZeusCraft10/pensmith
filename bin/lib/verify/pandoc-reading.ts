@@ -28,8 +28,9 @@
 
 import { tmpdir } from 'node:os';
 import { lastLines, PANDOC_READER, PandocError, runPandoc } from '../pandoc.js';
-import { citedKeys, findCitations, findQuotes, inSorted, mergeRanges, nonProseRanges, type Citation, type Quote } from '../citation-grammar.js';
+import { citedKeys, findCitations, findQuotes, inSorted, mergeRanges, nonProseRanges, upperBound, type Citation, type Quote } from '../citation-grammar.js';
 import { decodeEntities } from '../csl-html.js';
+import { ENTITY_NAME } from '../html-entities.js';
 import { checkedWordCount, MIN_SHORT_WORDS } from './quote-match.js';
 import { oneLine } from './verdict-rows.js';
 import type { Pass1Result } from './pass1.js';
@@ -252,7 +253,7 @@ interface DraftWord {
 }
 
 // A run of a word's characters, entities included, in the draft.
-const RAW_WORD = /(?:[\p{L}\p{N}\p{M}]|&(?:#[xX][0-9a-fA-F]{1,6}|#\d{1,7}|[A-Za-z][A-Za-z0-9]*);)+/gu;
+const RAW_WORD = new RegExp(String.raw`(?:[\p{L}\p{N}\p{M}]|&(?:#[xX][0-9a-fA-F]{1,6}|#\d{1,7}|${ENTITY_NAME});)+`, 'gu');
 
 /** The words of `md` in order, entities decoded (which Pandoc prints as the characters). */
 function draftWords(md: string, unprinted: ReadonlyArray<readonly [number, number]>): DraftWord[] {
@@ -324,17 +325,10 @@ function indexDraft(d: readonly DraftWord[]): DraftIndex {
 
 /** The nearest of the sorted indices `list` to `j` looking in the direction `step`, `j` itself included, or -1. */
 function nearestFrom(list: readonly number[], j: number, step: 1 | -1): number {
-  let lo = 0;
-  let hi = list.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (list[mid]! < j) lo = mid + 1;
-    else hi = mid;
-  }
-  // `lo` is the first index at or after `j`.
-  if (step === 1) return lo < list.length ? list[lo]! : -1;
-  if (lo < list.length && list[lo] === j) return j;
-  return lo > 0 ? list[lo - 1]! : -1;
+  // The first index past `j - 1` holds the first at or after `j`; the one
+  // before the first past `j`, the last at or before it.
+  const i = upperBound(list, step === 1 ? j - 1 : j);
+  return (step === 1 ? list[i] : list[i - 1]) ?? -1;
 }
 
 /**
