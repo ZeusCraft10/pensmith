@@ -24,7 +24,7 @@ import { generateCitekey } from '../citekey.js';
 import { displayName, parsePubmedName, presentNames } from '../author-normalize.js';
 import { normalizePmcid } from '../doi.js';
 import type { CslName, SourceCandidate } from '../schemas/source-candidate.js';
-import { askRegistry, definedFields, firstString, str, unavailable, type Lookup, type WorkName, type WorkRecord } from './work-record.js';
+import { askRegistry, definedFields, firstString, unavailable, type Lookup, type WorkName, type WorkRecord } from './work-record.js';
 
 const BASE = 'https://eutils.ncbi.nlm.nih.gov/entrez/eutils';
 
@@ -68,8 +68,8 @@ function parseYear(pubdate: string | undefined): number | undefined {
  * it has the original title to give instead.
  */
 function titlesOf(rec: PubmedRecord): { title: string; translation?: string } {
-  const title = str(rec.title);
-  const own = str(rec.vernaculartitle);
+  const title = String(rec.title ?? '').trim();
+  const own = String(rec.vernaculartitle ?? '').trim();
   const translated = /^\[([\s\S]+)\]\.?$/.exec(title);
   return translated && own ? { title: own, translation: translated[1]!.trim() } : { title };
 }

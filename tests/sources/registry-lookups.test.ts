@@ -374,6 +374,32 @@ test('PubMed: a 200 whose fields are the wrong type is unavailable, and Pass 1 s
   assert.match(r.reason, /PMID 31452104 could not be checked \(PubMed: unreadable response\)/);
 });
 
+// esummary's answer for a work whose title is given as `title`, a JSON number
+// or list for "1984".
+const pubmedTitled = (pmid: string, title: unknown): string => JSON.stringify({
+  result: {
+    uids: [pmid],
+    [pmid]: { uid: pmid, title, authors: [{ name: 'Orwell G' }], pubdate: '1949 Jun', source: 'Lancet', fulljournalname: 'Lancet' },
+  },
+});
+const orwell = (title: string, pmid: string): string =>
+  `@article{orwell1949,\n  title = {${title}},\n  author = {Orwell, G.},\n  journal = {Lancet},\n  year = {1949},\n  pmid = {${pmid}}\n}\n`;
+
+test('PubMed: a title given as a number or a list is read as its text, and Pass 1 compares it', async () => {
+  // The title is still the work's title: Pass 1 compares it with the entry's,
+  // as it does a string, rather than calling the answer unreadable.
+  for (const [pmid, title, text] of [['31415926', 1984, '1984'], ['31415927', ['A', 'B'], 'A,B']] as const) {
+    pubmedAnswers(agent(), pmid, 200, pubmedTitled(pmid, title));
+    const r = await lookupPmid(pmid);
+    assert.equal(r.kind === 'found' ? r.record.title : r.kind, text);
+    assert.equal((await pubmedFetchById(pmid))?.title, text, 'research reads it as a candidate');
+    const same = await pass1Verdict(orwell(text, pmid));
+    assert.equal(same.verdict, 'OK', same.reason);
+    const other = await pass1Verdict(orwell('Animal Farm', pmid));
+    assert.equal(other.verdict, 'MIS-CITED', other.reason);
+  }
+});
+
 // ---------------------------------------------------------------------------
 //   Each source under its own key spellings
 // ---------------------------------------------------------------------------

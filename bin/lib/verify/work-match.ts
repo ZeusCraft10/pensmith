@@ -39,7 +39,6 @@
 // sibling papers that differ by one word through, and blocked real ones whose
 // registry title carried <i> tags or whose surname had a particle.
 
-import { MARKUP_TAG } from '../csl-html.js';
 import { levenshtein } from '../fuzzy.js';
 import { nfkcNormalize } from '../normalize.js';
 import { cslDateYear, cslNames, firstString, wholeTitle, type WorkName, type WorkRecord } from '../sources/work-record.js';
@@ -109,20 +108,24 @@ function decodeEntities(s: string): string {
 
 // A sub- or superscript prints as part of the word it is attached to:
 // CO<sub>2</sub> is CO2, as the Unicode CO₂ a bibliography may hold reads
-// under NFKC. Its tags (by name, without a namespace prefix) join; any other
+// under NFKC. Its tags join under any namespace prefix, or chain of them
+// (<jats:sub>, or the <ns1:sub> a generic XML serialiser writes); any other
 // tag is a word break.
-const SCRIPT_TAG = /^(?:sub|sup|inf)$/i;
+const SCRIPT_TAG = /^(?:[A-Za-z][\w.-]*:)*(?:sub|sup|inf)$/i;
 
 /**
  * `s` without HTML, JATS or MathML tags, comments and entities. Crossref titles
  * carry `<i>Escherichia coli</i>`, `CO<sub>2</sub>` and whole `<mml:math>`
  * blocks; citation-js turns `\textit{}` into `<i>` and `\textsubscript{}` into
  * `<sub>`. Only tag-shaped text is removed, so "p < 0.05" keeps its words.
+ * The tag grammar is wider than csl-html.ts's MARKUP_TAG: a name may hold
+ * colons anywhere (`<ns:_x>`, `<x:1>`), so a label such as "RETRACTED:"
+ * behind such a tag is still read.
  */
 export function stripMarkup(s: string): string {
   return decodeEntities(
     s.replace(/<!--[\s\S]*?-->/g, ' ')
-      .replace(MARKUP_TAG, (_m, name: string) => (SCRIPT_TAG.test(name) ? '' : ' ')),
+      .replace(/<\/?([A-Za-z][\w:.-]*)(?:\s[^<>]*)?\/?>/g, (_m, name: string) => (SCRIPT_TAG.test(name) ? '' : ' ')),
   );
 }
 
@@ -587,20 +590,21 @@ const NAME_ENDS: ReadonlySet<string> = new Set([
 ].map(wordKey));
 
 /**
- * Whether the title prints the organisation's name (`whole`, its NameKey's
- * whole name), without the words that say what kind of body it is, as a name
- * of its own: its words in one run, in order, each capitalised or a number,
- * and not as part of a longer name ("Standard Model" of "Standard Model
- * Higgs"). A capital a word has only for standing first is no evidence. A
- * longer name may add an acronym in front (the MRC/BHF Heart Protection Study)
- * or end in a word for an experiment or study (the Daya Bay Reactor Neutrino
- * Experiment).
+ * Whether the title prints the organisation's name, without the words that say
+ * what kind of body it is, as a name of its own: its words in one run, in
+ * order, each capitalised or a number, and not as part of a longer name
+ * ("Standard Model" of "Standard Model Higgs"). A capital a word has only for
+ * standing first is no evidence. A longer name may add an acronym in front
+ * (the MRC/BHF Heart Protection Study) or end in a word for an experiment or
+ * study (the Daya Bay Reactor Neutrino Experiment). The kind-of-body words are
+ * trimmed from the name as written, before folding: a word of the name that
+ * only folds into one ("Teaem" into "team") stays a word the title must print.
  */
-function printsName(whole: readonly string[], title: string): boolean {
-  const named = [...whole];
+function printsName(orgName: string, title: string): boolean {
+  const named = nameTokens(orgName).filter((t) => !TITLE_STOPWORDS.has(t));
   while (named.length > 0 && ORG_WORDS.has(named[named.length - 1]!)) named.pop();
   if (!named.some((t) => /\p{L}/u.test(t))) return false;
-  const want = named.map(wordKey);
+  const want = named.map((t) => wordKey(foldName(t)));
   const words = printedWords(title);
   const content = words.flatMap((w, i) => (w.stop ? [] : [i]));
   for (let s = 0; s + want.length <= content.length; s++) {
@@ -669,7 +673,7 @@ function whyTitleDoesNotName(org: NameKey, record: WorkRecord): string | null {
   const names = new Set(cased.flatMap(capitalNames));
   const inTitle = org.tokens.every((t) => keys.has(wordKey(t)) || acronym(t));
   if (inTitle && org.tokens.some((t) => names.has(t) || acronym(t))) return null;
-  if (cased.some((t) => printsName(org.whole!, t))) return null;
+  if (cased.some((t) => printsName(org.shown, t))) return null;
   return inTitle
     ? `the work's title has the words of ${org.shown} but does not print them as a name`
     : `the work's title does not name ${org.shown}`;

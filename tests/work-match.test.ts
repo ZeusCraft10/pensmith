@@ -9,6 +9,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { claimedWork, matchTitle, matchWork, sameWholeTitle, stripMarkup, venuesMatch, withoutRetractionLabel, type ClaimedWork } from '../bin/lib/verify/work-match.js';
 import { parseBibForPass1 } from '../bin/lib/verify/pass1.js';
+import { recordRetraction } from '../bin/lib/verify/retraction.js';
 import type { WorkName, WorkRecord } from '../bin/lib/sources/work-record.js';
 
 function record(over: Partial<WorkRecord>): WorkRecord {
@@ -43,6 +44,40 @@ test('titles: a sub- or superscript in <sub>/<sup> markup or TeX reads as the te
   assert.ok(!titleOk('Global CO3 emissions and 13C uptake', record), 'another number is another title');
   assert.ok(!titleOk('Global CO emissions and 13C uptake', record), 'a dropped subscript is another title');
   assert.ok(titleOk('Mechanisms of fatigue, Part 2', 'Mechanisms of <i>fatigue</i>, Part II'), 'other tags still part words');
+});
+
+test('titles: a sub- or superscript tag joins under any namespace prefix', () => {
+  // A namespace prefix is the depositor's choice: a generic XML serialiser
+  // writes ns0:, ns1: where JATS writes jats:, and <ns1:sub> is the same
+  // subscript as <jats:sub>. Only a prefix of letters alone used to join, so
+  // the record read "CO 2" and a correct entry was MIS-CITED.
+  assert.equal(stripMarkup('CO<ns1:sub>2</ns1:sub> capture'), 'CO2 capture');
+  assert.equal(stripMarkup('CO<a:b:sub>2</a:b:sub> capture'), 'CO2 capture');
+  assert.equal(stripMarkup('H<x-y:sup>+</x-y:sup> transport'), 'H+ transport');
+  const title = 'CO<ns1:sub>2</ns1:sub> capture by amine scrubbing';
+  const authors = names({ family: 'Roe', given: 'Jane' });
+  const m = matchWork({ title: 'CO2 capture by amine scrubbing', authors }, record({ title, authors }));
+  assert.ok(m.ok, m.problems.join('; '));
+  assert.ok(sameWholeTitle('CO2 capture by amine scrubbing', title), 'add <pdf> reads the record the same way');
+  assert.ok(!titleOk('CO3 capture by amine scrubbing', title), 'another number is another title');
+  // A tag of another name still parts words, whatever its prefix.
+  assert.equal(stripMarkup('CO<mml:msub>2</mml:msub>'), 'CO 2 ');
+  assert.equal(stripMarkup('CO<ns1:subscript>2</ns1:subscript>'), 'CO 2 ');
+});
+
+test('titles: any tag-shaped text is markup, so a label behind an unusual tag is still read', () => {
+  // A tag's name may hold a colon anywhere: "_" may start a namespaced name
+  // (<ns:_t>), and a malformed one (<x:1>) is still not text the title prints.
+  // A "RETRACTED:" label behind either is still a retraction label.
+  assert.equal(stripMarkup('<ns:_t>RETRACTED: Foo bar baz</ns:_t>'), ' RETRACTED: Foo bar baz ');
+  assert.equal(stripMarkup('<x:1>RETRACTED: Foo bar baz'), ' RETRACTED: Foo bar baz');
+  assert.equal(stripMarkup('Effect <R:2> of <a:>dose'), 'Effect   of  dose');
+  assert.equal(withoutRetractionLabel('<x:1>RETRACTED: Foo bar baz'), 'Foo bar baz');
+  assert.ok(sameWholeTitle('Foo bar baz', '<x:1>RETRACTED: Foo bar baz'));
+  assert.deepEqual(recordRetraction({ registry: 'Crossref', title: '<x:1>RETRACTED: Foo bar baz', raw: {} }).map((s) => s.kind), ['retracted']);
+  assert.ok(titleOk('Odds ratio estimates in cohort studies', 'Odds <R:2> ratio estimates in cohort studies'));
+  // A name with an empty or digit-led part is no sub- or superscript: it parts words.
+  assert.equal(stripMarkup('CO<a::sub>2</a::sub>'), 'CO 2 ');
 });
 
 test('titles: a subtitle may be missing on either side, but not replaced by another', () => {
@@ -260,6 +295,9 @@ test('authors: a consortium the title prints whole as a name, in ordinary capita
     [atlas, 'Higgs Collaboration', unprinted],
     [atlas, 'Higgs Boson Search Group', /Higgs Boson Search Group does not call itself a collaboration, consortium or study group/],
     ['OBSERVATION OF ELECTRON-ANTINEUTRINO DISAPPEARANCE AT DAYA BAY', 'Daya Bay Collaboration', unprinted],
+    // "Teaem" folds into "team", a word for a kind of body, but it is a word
+    // of this name, and the title does not print it.
+    [daya, 'Daya Bay Teaem Collaboration', /the work's title does not name Daya Bay Teaem Collaboration/],
   ];
   for (const [title, org, why] of refused) {
     const m = work(title, org);
