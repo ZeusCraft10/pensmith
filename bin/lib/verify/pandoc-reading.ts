@@ -302,87 +302,114 @@ function unprintedRanges(md: string, cites: readonly Citation[]): Array<[number,
   return mergeRanges(rs);
 }
 
-/**
- * The indices of the draft's words that `words` match, in order, looking
- * from index `from` on in the direction `step`: each word where it stands,
- * passing over only unprinted ones before it; or null where they do not run
- * on there. An unprinted word that is also the next word Pandoc prints may be
- * either, so each word takes its first place (optionsAt) and, where the rest
- * does not run on from there and a word had another, every other way is
- * searched (searchRun, whose first path is this one).
- */
-function runOn(words: readonly string[], d: readonly DraftWord[], from: number, step: 1 | -1): number[] | null {
-  const path: number[] = [];
-  let other = false; // a word had another place it might have stood
-  for (let k = 0, j = from; k < words.length; k += 1) {
-    const o = optionsAt(words[k]!, d, j, step);
-    if (o.length === 0) return other ? searchRun(words, d, from, step) : null;
-    if (o.length > 1) other = true;
-    path.push(o[0]!);
-    j = o[0]! + step;
+/** The draft's words, with what a search for a quotation's words in them looks up. */
+interface DraftIndex {
+  d: readonly DraftWord[];
+  /** Where each word stands in the draft, in order. */
+  at: ReadonlyMap<string, readonly number[]>;
+  /** The first printed word at or after each index (`d.length` for none), and at or before it (-1 for none). */
+  printedAfter: Int32Array;
+  printedBefore: Int32Array;
+}
+
+function indexDraft(d: readonly DraftWord[]): DraftIndex {
+  const at = new Map<string, number[]>();
+  d.forEach((w, i) => { const list = at.get(w.word); if (list) list.push(i); else at.set(w.word, [i]); });
+  const printedAfter = new Int32Array(d.length);
+  const printedBefore = new Int32Array(d.length);
+  for (let i = d.length - 1, next = d.length; i >= 0; i -= 1) printedAfter[i] = next = d[i]!.unprinted ? next : i;
+  for (let i = 0, last = -1; i < d.length; i += 1) printedBefore[i] = last = d[i]!.unprinted ? last : i;
+  return { d, at, printedAfter, printedBefore };
+}
+
+/** The nearest of the sorted indices `list` to `j` looking in the direction `step`, `j` itself included, or -1. */
+function nearestFrom(list: readonly number[], j: number, step: 1 | -1): number {
+  let lo = 0;
+  let hi = list.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (list[mid]! < j) lo = mid + 1;
+    else hi = mid;
   }
-  return path;
+  // `lo` is the first index at or after `j`.
+  if (step === 1) return lo < list.length ? list[lo]! : -1;
+  if (lo < list.length && list[lo] === j) return j;
+  return lo > 0 ? list[lo - 1]! : -1;
 }
 
 /**
- * Where `word` may stand in the draft `d`, looking from index `j` on in the
- * direction `step`: the first printed word, if it is `word`, then each
- * unprinted `word` before it.
+ * Where `word` may stand looking from index `j` in the direction `step`: the
+ * next printed word, if it is `word`, and the nearest unprinted `word` before
+ * it. A farther unprinted one is never needed: every place the rest of the
+ * quotation may take after it, it may take after the nearer one too.
  */
-function optionsAt(word: string, d: readonly DraftWord[], j: number, step: 1 | -1): number[] {
-  const out: number[] = [];
-  for (let p = j; p >= 0 && p < d.length; p += step) {
-    if (!d[p]!.unprinted) {
-      if (d[p]!.word === word) out.unshift(p);
-      break;
-    }
-    if (d[p]!.word === word) out.push(p);
-  }
-  return out;
+function optionsAt(x: DraftIndex, word: string, j: number, step: 1 | -1): number[] {
+  const occurs = x.at.get(word);
+  if (!occurs || j < 0 || j >= x.d.length) return [];
+  const printed = step === 1 ? x.printedAfter[j]! : x.printedBefore[j]!;
+  const near = nearestFrom(occurs, j, step);
+  if (near < 0) return [];
+  if (near === printed) return [printed];
+  if (step === 1 ? near > printed : near < printed) return [];
+  return x.d[printed]?.word === word ? [printed, near] : [near];
 }
 
-/** runOn's search over every place each word may stand, each word's places in optionsAt's order. */
-function searchRun(words: readonly string[], d: readonly DraftWord[], from: number, step: 1 | -1): number[] | null {
-  // Looking for word `k` from `j` is the same search however the words
-  // before it got there, so one that fails is not tried again.
+/**
+ * A search for `words` in the draft, looking in the direction `step`: from
+ * an index, the indices of the draft's words they match, in order, each word
+ * where it stands, passing over only unprinted ones before it; or null where
+ * they do not run on there. An unprinted word that is also the next word
+ * Pandoc prints may be either, so both are tried, the printed one first.
+ * Looking for word `k` from index `j` fails or not however the words before
+ * it got there, so a search that failed is never made again, from any start
+ * the same search is asked for: each word is looked for at most once from
+ * each index of the draft.
+ */
+function wordRun(x: DraftIndex, words: readonly string[], step: 1 | -1): (from: number) => number[] | null {
   const failed = new Set<number>();
-  const state = (k: number, j: number): number => k * (d.length + 2) + j + 1;
-  const path: number[] = [];
-  const options: number[][] = [optionsAt(words[0]!, d, from, step)];
-  while (options.length > 0) {
-    const k = options.length - 1;
-    const next = options[k]!.shift();
-    if (next === undefined) {
-      failed.add(state(k, k === 0 ? from : path[k - 1]! + step));
-      options.pop();
-      path.pop();
-      continue;
+  const state = (k: number, j: number): number => k * (x.d.length + 2) + j + 1;
+  return (from) => {
+    if (words.length === 0) return [];
+    if (failed.has(state(0, from))) return null;
+    const path: number[] = [];
+    const options: number[][] = [optionsAt(x, words[0]!, from, step)];
+    while (options.length > 0) {
+      const k = options.length - 1;
+      const next = options[k]!.shift();
+      if (next === undefined) {
+        failed.add(state(k, k === 0 ? from : path[k - 1]! + step));
+        options.pop();
+        path.pop();
+        continue;
+      }
+      path.push(next);
+      if (path.length === words.length) return path;
+      if (failed.has(state(k + 1, next + step))) { path.pop(); continue; }
+      options.push(optionsAt(x, words[k + 1]!, next + step, step));
     }
-    path.push(next);
-    if (path.length === words.length) return path;
-    if (failed.has(state(k + 1, next + step))) { path.pop(); continue; }
-    options.push(optionsAt(words[k + 1]!, d, next + step, step));
-  }
-  return null;
+    return null;
+  };
 }
 
 /**
- * Each place `words` stand in the draft `d`, in order: the indices of the
+ * Each place `words` stand in the draft, in order: the indices of the
  * draft's words they match, passing over only unprinted ones between them.
  */
-function placesOf(words: readonly string[], d: readonly DraftWord[], at: ReadonlyMap<string, readonly number[]>): number[][] {
+function placesOf(x: DraftIndex, words: readonly string[]): number[][] {
   const out: number[][] = [];
-  const rest = words.slice(1);
-  for (const first of at.get(words[0]!) ?? []) {
-    const after = runOn(rest, d, first + 1, 1);
+  const rest = wordRun(x, words.slice(1), 1);
+  for (const first of x.at.get(words[0]!) ?? []) {
+    const after = rest(first + 1);
     if (after) out.push([first, ...after]);
   }
   return out;
 }
 
-/** Whether the words around `place` in `d` are those Pandoc prints around the quotation, unprinted ones passed over. */
-function inContext(d: readonly DraftWord[], place: readonly number[], before: readonly string[], after: readonly string[]): boolean {
-  return runOn([...before].reverse(), d, place[0]! - 1, -1) !== null && runOn(after, d, place.at(-1)! + 1, 1) !== null;
+/** Whether the words around a place are those Pandoc prints around the quotation (`before`, `after`), unprinted ones passed over. */
+function contextOf(x: DraftIndex, before: readonly string[], after: readonly string[]): (place: readonly number[]) => boolean {
+  const back = wordRun(x, [...before].reverse(), -1);
+  const on = wordRun(x, after, 1);
+  return (place) => back(place[0]! - 1) !== null && on(place.at(-1)! + 1) !== null;
 }
 
 /** The 1-based line of offset `i` in `md`. */
@@ -408,8 +435,7 @@ function uncoveredQuotes(
   grammar: { cites: readonly Citation[]; quotes: readonly Quote[] },
 ): Array<{ q: PandocQuote; line: number | null }> {
   const d = draftWords(md, unprintedRanges(md, grammar.cites));
-  const at = new Map<string, number[]>();
-  d.forEach((w, i) => { const list = at.get(w.word); if (list) list.push(i); else at.set(w.word, [i]); });
+  const x = indexDraft(d);
   const taken = new Set<number>();
   // The citations inside each quotation the grammar reads, found once.
   const citesIn = new Map<Quote, Citation[]>();
@@ -459,8 +485,8 @@ function uncoveredQuotes(
     .filter(({ q, words }) => !q.nested && words.length > 0 && checkedWordCount(q.text) >= MIN_SHORT_WORDS)
     .sort((a, b) => b.words.length - a.words.length);
   for (const { q, words } of checked) {
-    const free = placesOf(words, d, at).filter((p) => !p.some((i) => taken.has(i)));
-    const located = free.filter((p) => inContext(d, p, q.before, q.after));
+    const free = placesOf(x, words).filter((p) => !p.some((i) => taken.has(i)));
+    const located = free.filter(contextOf(x, q.before, q.after));
     const candidates = located.length > 0 ? located : free;
     let best: { place: number[]; spare: number } | null = null;
     for (const place of candidates) {

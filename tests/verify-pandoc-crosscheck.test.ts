@@ -20,7 +20,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { citingDraft, VISIBLE_ISLANDS_BIB, verifySection, type VerifiedSection } from './lib/verify-cli.js';
 import { compiledPaper, fakePandocPath, needsTool, pathWithoutPandoc, runCli } from './lib/export-fixture.js';
-import { compareReadings, readWithPandoc } from '../bin/lib/verify/pandoc-reading.js';
+import { compareReadings, readWithPandoc, type PandocQuote, type PandocReading } from '../bin/lib/verify/pandoc-reading.js';
 import { findQuotes } from '../bin/lib/citation-grammar.js';
 import { parseBibForPass1, runPass1 } from '../bin/lib/verify/pass1.js';
 
@@ -347,4 +347,37 @@ test('Pass 1 checks a key only Pandoc reads, and says so', async () => {
   const row = rows.find((r) => r.citekey === KEY);
   assert.equal(row?.verdict, 'OK', JSON.stringify(rows));
   assert.match(row.reason, /Pandoc/);
+});
+
+// Pandoc 3.1.3 reads `Claim N: the authors write "<q>" [@kN].` as a quotation
+// of `q` with these words before it and none after it.
+const quotedAsPandocReadsIt = (q: string): PandocQuote => ({ block: false, text: q, nested: false, before: ['the', 'authors', 'write'], after: [] });
+
+test('cross-check: quotations are placed fast beside a long code block of their own words', () => {
+  // Pandoc prints no word of a code block, so a quotation's words may stand
+  // anywhere in one: each word of the block that starts the quotation is a
+  // place to try. That search must not grow with the cube of the block.
+  const q = 'every lattice point in the plane is visible from the origin';
+  const vocabulary = q.split(' ').filter((w) => w !== 'origin');
+  let seed = 7;
+  const words: string[] = [];
+  for (let i = 0; i < 4000; i += 1) {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    words.push(vocabulary[Math.floor((seed / 2147483648) * vocabulary.length)]!);
+  }
+  const lines: string[] = [];
+  for (let i = 0; i < words.length; i += 10) lines.push(words.slice(i, i + 10).join(' '));
+  const keys = [1, 2, 3, 4, 5].map((n) => `k${n}`);
+  const md = ['# Introduction', '', ...keys.map((k, i) => `Claim ${i + 1}: the authors write "${q}" [@${k}].\n`), '```text', ...lines, '```', ''].join('\n');
+  const reading: PandocReading = { status: 'read', keys, quotes: keys.map(() => quotedAsPandocReadsIt(q)), images: [], math: [], apiVersion: [1, 23, 1] };
+  let t = performance.now();
+  assert.deepEqual(compareReadings(md, reading).rows, [], 'the grammar reads each quotation');
+  assert.ok(performance.now() - t < 1000, `covered: ${Math.round(performance.now() - t)} ms`);
+  // Read by a grammar that found none of them, no place covers any of them:
+  // every start is searched to its end.
+  t = performance.now();
+  const missed = compareReadings(md, reading, { cites: [], quotes: [] });
+  assert.ok(performance.now() - t < 1000, `uncovered: ${Math.round(performance.now() - t)} ms`);
+  assert.deepEqual(missed.rows.map((r) => r.citekey), [`“${q}”`]);
+  assert.match(missed.rows[0]!.reason, /on lines 3, 5, 7, 9 and 11/);
 });
