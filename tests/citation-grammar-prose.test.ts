@@ -478,6 +478,15 @@ test('math in a list item, a definition, a line block or a note runs on as far a
   for (const md of [...MATH_RUNS_ON, ...MATH_ENDS]) assert.deepEqual(keys(md), ['k'], JSON.stringify(md));
 });
 
+test('math in a long loose definition list is read in time that grows with its length, not its square', () => {
+  // Whether a block that opens with `:` continues a definition list depends
+  // on every block above it up to the term.
+  const md = ['Term', '', ...Array.from({ length: 4000 }, (_, i) => `:   def ${i} $x$ and $y\n    + z$ [@k${i}]\n`)].join('\n');
+  const t = performance.now();
+  assert.equal(keys(md).length, 4000);
+  assert.ok(performance.now() - t < 2000, `${Math.round(performance.now() - t)} ms`);
+});
+
 test('raw citations: numeric markers are typed citations, but not an interval, a reference link, a definition, math or an escape', () => {
   assert.deepEqual(raws('It holds [1]. Others agree [2-4], [5, 7] and [8–10; 12].'), [
     ['numeric', '[1]'], ['numeric', '[2-4]'], ['numeric', '[5, 7]'], ['numeric', '[8–10; 12]'],

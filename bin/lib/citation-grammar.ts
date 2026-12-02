@@ -527,16 +527,30 @@ function definitionLine(text: string): boolean {
  * may stand after any number of blank lines.
  */
 function continuesDefinitions(ls: readonly MdLine[], first: number): boolean {
+  // Each block up the list asks the same of the block above it, so every
+  // answer is kept: a long loose list is walked once, not once per block.
+  let known = definitionsGoOn.get(ls);
+  if (!known) definitionsGoOn.set(ls, (known = new Map()));
   const blank = (i: number): boolean => BLANK_TEXT.test(ls[i]!.text);
+  // The questions asked on the way up, each its block's first line times
+  // two, plus one where the block is a definition's indented text.
+  const asked: number[] = [];
+  const answer = (yes: boolean): boolean => {
+    for (const q of asked) known.set(q, yes);
+    return yes;
+  };
   let at = first;
   let indented = false; // the block at `at` is a definition's indented text
   for (;;) {
+    const kept = known.get(at * 2 + (indented ? 1 : 0));
+    if (kept !== undefined) return answer(kept);
+    asked.push(at * 2 + (indented ? 1 : 0));
     let p = at - 1;
     while (p >= 0 && blank(p)) p -= 1;
-    if (p < 0 || (!indented && p !== at - 2)) return false;
+    if (p < 0 || (!indented && p !== at - 2)) return answer(false);
     let start = p;
     while (start > 0 && !blank(start - 1)) start -= 1;
-    for (let k = start + 1; k <= p; k += 1) if (definitionLine(ls[k]!.text)) return true;
+    for (let k = start + 1; k <= p; k += 1) if (definitionLine(ls[k]!.text)) return answer(true);
     const head = indentAndText(ls[start]!.text);
     if (definitionLine(ls[start]!.text)) {
       at = start;
@@ -552,10 +566,12 @@ function continuesDefinitions(ls: readonly MdLine[], first: number): boolean {
     }
     // A term: one line of plain text, neither a heading, a list item, a line
     // block's line nor a note.
-    return !indented && start === p && head.indent < 4 && !ATX_HEADING.test(head.t) && listContentColumn(head.t) < 0 &&
-      !LINE_OPENS.test(head.t) && !NOTE_OPENS.test(head.t);
+    return answer(!indented && start === p && head.indent < 4 && !ATX_HEADING.test(head.t) && listContentColumn(head.t) < 0 &&
+      !LINE_OPENS.test(head.t) && !NOTE_OPENS.test(head.t));
   }
 }
+// continuesDefinitions' answers for each draft's lines, by question.
+const definitionsGoOn = new WeakMap<readonly MdLine[], Map<number, boolean>>();
 
 /**
  * Where math that opens in the block at line `first` may run on to:
