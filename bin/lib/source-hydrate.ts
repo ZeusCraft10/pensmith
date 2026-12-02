@@ -668,27 +668,59 @@ function bylineUnderTitle(c: NamedWork, lines: readonly string[], i: number): bo
   const line = lines[i]!.replace(/^\s*by\s+/i, '').replace(BYLINE_EMAIL, '');
   const names = bylineNames(line) ?? nameBeforeAffiliation(line);
   if (!names || names.some((n) => shareNamed(c, bylineWords(n)) > 0)) return false;
-  return mayBeTitle(lines[i - 1]!);
+  return mayBeTitle(lines, i - 1);
 }
 
 /**
- * Whether `line` may be a work's title: it can be a title (titleLike), and it
- * is no label, heading, byline or affiliation, no field's label ("Reviewed
- * by:"), no editor's field (EDITOR_FIELD) nor any field with the names it
- * gives ("Reviewed by: John Smith"), and does not run on to the next line
+ * Whether line `i` of `lines` may be a work's title: it can be a title
+ * (titleLike), and it is no label, heading, affiliation or byline that is
+ * surely one (surelyNames), no field's label ("Reviewed by:") nor a sidebar
+ * field that gives names (NAME_FIELD), and does not run on to the next line
  * ("Translated by").
  */
-function mayBeTitle(line: string): boolean {
-  const value = line.slice(line.indexOf(':') + 1);
+function mayBeTitle(lines: readonly string[], i: number): boolean {
+  const line = lines[i]!;
   return (
-    titleLike(line) && !label(line) && !notTheWorkHeading(line) && !bylineNames(line) && !AFFILIATION.test(line) &&
-    !/:\s*$/.test(line) && !EDITOR_FIELD.test(line) && !(line.includes(':') && (bylineNames(value) ?? nameBeforeAffiliation(value))) &&
-    !RUNS_ON.test(line)
+    titleLike(line) && !label(line) && !notTheWorkHeading(line) && !surelyNames(line) && !AFFILIATION.test(line) &&
+    !/:\s*$/.test(line) && !NAME_FIELD.test(line) && !RUNS_ON.test(line)
   );
 }
 
-// The field of a journal's sidebar that names a work's editor ("Academic Editor: ...", "Handling Editor: ...").
-const EDITOR_FIELD = /^\W*(?:\p{L}+\s+)?editors?\s*:/iu;
+// The field of a journal's sidebar that gives names: "Reviewed by:", "Edited
+// by: ...", "Academic Editor: ...", "Editor-in-Chief:", "Reviewers:",
+// "*Correspondence: ...", "Corresponding author:", "E-mail: ...". The text
+// before the colon is the field's label, so a title with a subtitle ("Time
+// Cells Revisited: Rhythm Not Attention") is not one.
+const NAME_FIELD =
+  /^\W*(?:(?:[\p{L}-]+\s+){0,2}(?:by|editors?(?:-in-chief)?|reviewers?|correspondence|(?:corresponding\s+)?authors?|contact)|e-?mail)\s*:/iu;
+
+// Capitalised words a title prints and a name does not: "Why Rhythm Is Not
+// Attention", "TIME CELLS OF THE HIPPOCAMPUS", "Timing Without Time Cells".
+const TITLE_WORDS = new Set(
+  [
+    'as at for from in of on or that to which with is are was were be been not why how what when where whether who',
+    'versus vs without within beyond toward towards against between among into onto upon through across about after',
+    'before under over does its their our',
+  ]
+    .join(' ')
+    .split(' '),
+);
+
+/**
+ * Whether `line` is surely a byline, not a title set in title case or in
+ * capitals, which bylineNames reads as a name ("Why Rhythm Is Not
+ * Attention"): it names no word that a title prints and a name does not
+ * (TITLE_WORDS), and gives two or more names, a name with initials, or one
+ * name of at most four words.
+ */
+function surelyNames(line: string): boolean {
+  const names = bylineNames(line);
+  if (!names) return false;
+  const tokens = names.flatMap((n) => n.split(/\s+/));
+  if (tokens.some((t) => TITLE_WORDS.has(t.toLowerCase()))) return false;
+  if (names.length >= 2 || tokens.some((t) => /^\p{Lu}\./u.test(t))) return true;
+  return tokens.filter((t) => !INITIALS.test(t) && !PARTICLE.test(t)).length <= 4;
+}
 
 // The label of a work's own citation line, which ends in a colon or "as":
 // "Citation:", "To cite this article:", "How to cite:", "Cite as:", "Please
@@ -738,10 +770,11 @@ function referenceAuthors(c: NamedWork, text: string, labelled: boolean): boolea
  * above. `top` is the reference's first line. `own`: it is the work's own
  * citation line. A work about the cited one can print a reference to it under
  * its own title ("Why rhythm is not attention" / "Doe J, Roe K (2014)
- * <title>. ..."), or under a heading that introduces it (ABOUT_A_WORK), so a
+ * <title>. ..."), or under a heading that introduces it (aboutAWork), so a
  * labelled line is the work's own only with neither right above it, and an
  * unlabelled one only with nothing above it but page furniture no rule takes
- * for a title, labels included ("Journal Club", "Research Highlight").
+ * for a title or for such a heading, labels included ("Journal Club",
+ * "Research Highlight", "Source:").
  */
 function referenceAt(c: NamedWork, lines: readonly string[], at: number, before: string): { top: number; own: boolean } | undefined {
   const label = CITE_LABEL.exec(before);
@@ -750,16 +783,21 @@ function referenceAt(c: NamedWork, lines: readonly string[], at: number, before:
   if (!referenceAuthors(c, label ? before.slice(label[0].length) : before, labelled)) return undefined;
   const top = labelAbove ? at - 1 : at;
   const own = labelled
-    ? top === 0 || !(mayBeTitle(lines[top - 1]!) || ABOUT_A_WORK.test(lines[top - 1]!))
-    : lines.slice(0, top).every((l) => !titleLike(l));
+    ? top === 0 || !(mayBeTitle(lines, top - 1) || aboutAWork(lines[top - 1]!))
+    : lines.slice(0, top).every((l) => !titleLike(l) && !aboutAWork(l));
   return { top, own };
 }
 
 // A heading that introduces a reference to another work, which a piece about
-// that work sets above it: one that ends "of:", "on:" or the like
-// ("Evaluation of:"), or a highlight's or a journal club's label. A sidebar's
-// fields end "by:" ("Reviewed by:").
-const ABOUT_A_WORK = /\b(?:of|on|to|regarding|about)\s*:\s*$|\b(?:highlights?|spotlight|journal\s+club|evaluation)\b/i;
+// that work sets above it: a field's label of its own ("Evaluation of:",
+// "Source:", "Target article:"), or a highlight's, a journal club's, an
+// evaluation's or a précis's label.
+const ABOUT_A_WORK = /^[^:]{1,40}:\s*$|\b(?:highlights?|spotlight|journal\s+club|evaluation|pr[ée]cis)\b/iu;
+
+/** Whether `line` introduces a reference to another work (ABOUT_A_WORK), and is no sidebar field that gives names ("Reviewed by:"). */
+function aboutAWork(line: string): boolean {
+  return ABOUT_A_WORK.test(line) && !NAME_FIELD.test(line);
+}
 
 /** The text of `line` before its first `n` letters, as letters() counts them. */
 function beforeLetters(line: string, n: number): string {

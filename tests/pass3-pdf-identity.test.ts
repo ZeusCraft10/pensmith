@@ -327,6 +327,26 @@ test('pass 3: another work\'s title over a one-name byline with its affiliation 
   assert.match(results[0]!.reason, /could not confirm is the cited work \("John Smith, University of Somewhere" above the title may be another work's\)/);
 });
 
+// Most journals set a title in title case or in capitals, which can read as a
+// name of many words, and many give it a subtitle after a colon. Either way it
+// is a title, and the one name under it is its byline.
+for (const above of [
+  ['Time Cells Revisited: Rhythm Not Attention', 'John Smith'],
+  ['Time Cells Revisited: Rhythm Not Attention', 'John Smith', 'Reply'],
+  ['TIME CELLS REVISITED: RHYTHM NOT ATTENTION', 'John Smith'],
+  ['Time Cells Revisited: Rhythm Not Attention', 'John Smith, University of Somewhere'],
+  ['Why Rhythm Is Not Attention', 'John Smith'],
+  ['WHY RHYTHM IS NOT ATTENTION', 'John Smith'],
+  ['Why Rhythm Is Not Attention', 'John Smith, University of Somewhere'],
+]) {
+  test(`pass 3: another work's title "${above[0]}" over the byline "${above[1]}" above the work's title is not confirmed as the work`, async () => {
+    const pdf = textPdf([...above, TIME_CELLS, 'by Doe, J., and Roe, K. (2014). Front. Psychol. 5:123.', COMMENTARY_SAYS]);
+    const results = await pass3(COMMENTARY_DRAFT, doeBib(TIME_CELLS), { '/c.pdf': pdf });
+    assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE'], showPass3(results));
+    assert.match(results[0]!.reason, new RegExp(`could not confirm is the cited work \\("${above[1]}" above the title may be another work's\\)`));
+  });
+}
+
 // Some journals set a commentary's byline "By" its author, or with the
 // author's email on the same line.
 for (const byline of ['By John Smith', 'BY JOHN SMITH', 'John Smith (john.smith@somewhere.edu)', 'John Smith john.smith@somewhere.edu']) {
@@ -385,6 +405,8 @@ for (const [title, above] of [
   [TIME_CELLS, ['Received: 1 May 2014', 'Citation:', `Doe J and Roe K (2014) ${TIME_CELLS}. Front. Psychol. 5:123.`]],
   [TIME_CELLS, ['Research Article', `Cite this article as: Doe and Roe: ${TIME_CELLS}. BMC Neurosci 2014, 5:123.`]],
   [TIME_CELLS, ['Academic Editor: Jane Editor', `Citation: Doe, J.; Roe, K. ${TIME_CELLS}. Brain Sci. 2014, 5, 123.`]],
+  [TIME_CELLS, ['Reviewed by: John Reviewer', `Citation: Doe J and Roe K (2014) ${TIME_CELLS}. Front. Psychol. 5:123.`]],
+  [TIME_CELLS, ['Correspondence: Jane Doe', `Citation: Doe J and Roe K (2014) ${TIME_CELLS}. Front. Psychol. 5:123.`]],
   // The work's own byline, set "By" its authors above its title.
   [TIME_CELLS, ['Research Article', 'By Jane Doe and Kim Roe']],
 ] as const) {
@@ -417,6 +439,17 @@ for (const [above, below] of [
   // The commentary's byline set below the work's.
   [['Why rhythm is not attention', `Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`], ['John Smith']],
   [[`Citation impact of Doe and Roe: ${TIME_CELLS}`]],
+  // A labelled reference under another title in title case or capitals.
+  [['Why Rhythm Is Not Attention', `Citation: Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
+  [['WHY RHYTHM IS NOT ATTENTION', `Citation: Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
+  [['Timing Without Time Cells', `Cite as: Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
+  [['Why Rhythm Is Not Attention', 'Citation:', `Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
+  [['Time Cells Revisited: Rhythm Not Attention', `Citation: Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
+  // A reference under a field's label that introduces it, or a précis's.
+  [['Source:', `Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
+  [['Paper:', `Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
+  [['Précis', `Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
+  [['Target article:', `Citation: Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
 ] as Array<[string[], string[]?]>) {
   test(`pass 3: "${above.join(' / ').slice(0, 70)}"${below ? ` and "${below.join(' / ')}" below` : ''} over the work's title and byline is not confirmed as the work`, async () => {
     const pdf = textPdf([...above, TIME_CELLS, 'Jane Doe and Kim Roe', ...(below ?? []), COMMENTARY_SAYS]);
