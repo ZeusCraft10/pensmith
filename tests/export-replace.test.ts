@@ -157,3 +157,33 @@ test('re-export: files a stopped export left in its holding folder are moved whe
   assert.equal(readFileSync(join(running, 'DRAFT.md'), 'utf8'), 'in use', 'a running export\'s folder is not touched');
   assert.deepEqual(listed(exportDir(root)), ['CITATIONS.bib', 'CITATIONS.ris', 'DRAFT.md']);
 });
+
+test('re-export: an export refused for a locked file leaves a stopped export\'s files where they were, and the next one moves them and says so', { skip: !POSIX }, async () => {
+  const root = await paper();
+  assert.equal(runCli(['done', '--yolo', '--raw', '--format', 'md'], root).status, 0);
+  const stopped = join(root, '.paper', '.export-old-999999999-AbC123');
+  mkdirSync(stopped);
+  writeFileSync(join(stopped, 'DRAFT.docx'), 'the user\'s earlier docx');
+
+  const locked = lock(join(exportDir(root), 'DRAFT.md'));
+  let refused;
+  try {
+    refused = runCli(['done', '--yolo', '--raw', '--format', 'md'], root);
+  } finally {
+    locked.undo();
+  }
+  assert.equal(refused.status, 2, `${refused.stdout}\n${refused.stderr}`);
+  assert.match(refused.stdout + refused.stderr, /could not be replaced/);
+  // Nothing is moved that done does not name: the refusal says nothing of
+  // them, so they stay where the stopped export left them.
+  assert.equal(readFileSync(join(stopped, 'DRAFT.docx'), 'utf8'), 'the user\'s earlier docx');
+  assert.deepEqual(replaced(root), []);
+
+  const again = runCli(['done', '--yolo', '--raw', '--format', 'md'], root);
+  assert.equal(again.status, 0, `${again.stdout}\n${again.stderr}`);
+  assert.ok(!existsSync(stopped));
+  const moved = replaced(root);
+  assert.equal(moved.length, 1, JSON.stringify(moved));
+  assert.deepEqual(moved[0]!.files, ['DRAFT.docx']);
+  assert.match(again.stdout, /stopped part way[^\n]*DRAFT\.docx/, 'done says where they are');
+});

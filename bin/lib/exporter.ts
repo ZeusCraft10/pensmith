@@ -822,8 +822,9 @@ async function recoverStoppedHolds(parent: string, keepDir: string): Promise<Arr
  * one cannot be, that is undone the same way. Last, each old file whose bytes
  * are those the previous export wrote (`previous`) is deleted; any other was
  * not written by pensmith or was changed since, so it is moved to `keepDir`.
- * First, what an earlier run that was stopped part way left in its holding
- * folder is moved out of it (recoverStoppedHolds).
+ * Then, and only then, what an earlier run that was stopped part way left in
+ * its holding folder is moved out of it (recoverStoppedHolds): done names
+ * those files only when the export succeeds, so a refused one moves none.
  */
 async function replaceExport(
   exportDir: string,
@@ -833,7 +834,6 @@ async function replaceExport(
   keepDir: string,
 ): Promise<{ kept: { dir: string; names: string[] } | null; recovered: Array<{ dir: string; names: string[] }> }> {
   await fsp.mkdir(exportDir, { recursive: true });
-  const recovered = await recoverStoppedHolds(dirname(exportDir), keepDir);
   const present = names.filter((n) => existsSync(join(exportDir, n)));
   const hold = await makeTempDir(dirname(exportDir), `${HOLD_PREFIX}${process.pid}-`);
   const moved: string[] = [];
@@ -882,17 +882,19 @@ async function replaceExport(
     if (same) await removePath(join(hold, n));
     else kept.push(n);
   }
+  let keptIn: { dir: string; names: string[] } | null = null;
   if (kept.length === 0) {
     await removePath(hold);
-    return { kept: null, recovered };
+  } else {
+    try {
+      await fsp.mkdir(dirname(keepDir), { recursive: true });
+      await atomicRename(hold, keepDir);
+      keptIn = { dir: keepDir, names: kept };
+    } catch {
+      keptIn = { dir: hold, names: kept };
+    }
   }
-  try {
-    await fsp.mkdir(dirname(keepDir), { recursive: true });
-    await atomicRename(hold, keepDir);
-    return { kept: { dir: keepDir, names: kept }, recovered };
-  } catch {
-    return { kept: { dir: hold, names: kept }, recovered };
-  }
+  return { kept: keptIn, recovered: await recoverStoppedHolds(dirname(exportDir), keepDir) };
 }
 
 /**
