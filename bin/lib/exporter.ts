@@ -527,6 +527,11 @@ const TEX_DEFINITION = command(
   ].join('|'),
 );
 
+/** Whether TeX `tex` holds a command that defines a command, assigns to TeX's state or builds one from its name. */
+export function definesCommand(tex: string): boolean {
+  return tex.search(TEX_DEFINITION) !== -1;
+}
+
 // It takes the argument of \label and \tag as written, to the first `}`,
 // without reading it; TeX runs it, and prints a \tag's in the pdf. One that
 // holds a command, a brace or a comment is refused (group 1 is unmatched).
@@ -534,7 +539,7 @@ const TEX_LABEL = new RegExp(`${command('label|tag').source}(\\s*\\*?\\s*\\{[^{}
 
 /** Whether TeX could run, in formula `tex`, a command Pandoc's math reader passes over. */
 function unreadByMathReader(tex: string): boolean {
-  return tex.includes(TEX_CHAR_CODE) || tex.search(TEX_DEFINITION) !== -1 || [...tex.matchAll(TEX_LABEL)].some((m) => m[1] === undefined);
+  return tex.includes(TEX_CHAR_CODE) || definesCommand(tex) || [...tex.matchAll(TEX_LABEL)].some((m) => m[1] === undefined);
 }
 
 /**

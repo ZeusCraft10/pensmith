@@ -8,7 +8,8 @@ name: Export
 # and done block a quotation Pandoc prints that the grammar did not read,
 # that a YAML metadata block in a draft is blocked and never read as
 # metadata, that raw TeX and images in a draft make neither Pandoc nor TeX
-# read a local file or fetch an address, and that the export leaves code and
+# read a local file or fetch an address, that every command the export lets
+# TeX run in math is one Pandoc's math reader converts, and that the export leaves code and
 # link addresses as written, and runs the journey test (assignment to export
 # through bare `pensmith`) to a .docx; the main matrix runs the same journey
 # to Markdown.
@@ -60,4 +61,5 @@ jobs:
           tests/verify-pandoc-crosscheck.test.ts
           tests/metadata-block.test.ts
           tests/export-sandbox.test.ts
+          tests/tex-math-names.test.ts
           tests/journey.test.ts
