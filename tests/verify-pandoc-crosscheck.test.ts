@@ -257,13 +257,13 @@ test("cross-check: done refuses a docx export of a bare DOI in math Pandoc print
   const root = await compiledPaper({
     title: 'Visible Islands',
     bib: BIB,
-    sections: [{ slug: 'intro', title: 'Introduction', draft: `A bound $\\right 10.9999/right$ holds [@${KEY}].\n`, sources: [KEY] }],
+    sections: [{ slug: 'intro', title: 'Introduction', draft: `A bound $x \\big 10.9999/big$ holds [@${KEY}].\n`, sources: [KEY] }],
   });
   const r = runCli(['done', '--yolo', '--raw', '--format', 'docx'], root);
   const out = r.stdout + r.stderr;
   assert.equal(r.status, 2, out);
   assert.match(out, /BLOCKED/);
-  assert.match(out, /10\.9999\/right/);
+  assert.match(out, /10\.9999\/big/);
   const exportDir = join(root, '.paper', 'export');
   assert.deepEqual(existsSync(exportDir) ? readdirSync(exportDir) : [], [], 'nothing is exported');
 });
@@ -275,24 +275,24 @@ test("cross-check: done refuses a docx export of a bare DOI in math Pandoc print
 const QUOTED_MATH = [
   `One claim rests on this work [@${KEY}].`,
   '',
-  '> A bound $\\right',
-  '> 10.9999/right$ holds.',
+  '> A bound $x \\big',
+  '> 10.9999/quote$ holds.',
   '',
   '> $$',
   '> \\left 10.9999/left',
   '> $$',
   '',
-  'And $\\right 10.9999/gg \\$$ holds.',
+  'And $x \\big 10.9999/gg \\$$ holds.',
   '',
 ].join('\n');
 
 test("cross-check: through the real verify, a bare DOI in math Pandoc prints as typed is RAW_CITATION in a block quote and before an escaped dollar", needsTool('pandoc'), async () => {
   const reading = await readWithPandoc(QUOTED_MATH);
   assert.equal(reading.status, 'read');
-  assert.deepEqual(reading.math.map((m) => m.tex), ['\\right 10.9999/right', '\n\\left 10.9999/left\n', '\\right 10.9999/gg \\$'], 'Pandoc reads each formula as math');
+  assert.deepEqual(reading.math.map((m) => m.tex), ['x \\big 10.9999/quote', '\n\\left 10.9999/left\n', 'x \\big 10.9999/gg \\$'], 'Pandoc reads each formula as math');
   const v = verifySection(`# Introduction\n\n${QUOTED_MATH}`, BIB);
   const rows = v.record.citations.filter((c) => c.verdict === 'RAW_CITATION');
-  assert.deepEqual(rows.map((c) => c.citekey).sort(), ['10.9999/gg', '10.9999/left', '10.9999/right'], JSON.stringify(v.record.citations));
+  assert.deepEqual(rows.map((c) => c.citekey).sort(), ['10.9999/gg', '10.9999/left', '10.9999/quote'], JSON.stringify(v.record.citations));
   // The grammar found each formula in Pandoc's answer itself: no row is one
   // of the backstops behind it, which read Pandoc's own TeX or prose and say so.
   for (const c of rows) assert.doesNotMatch(c.reason, /stands in the formula|Pandoc prints it as text/, `${c.citekey}: ${c.reason}`);
@@ -311,7 +311,7 @@ test('cross-check: done refuses a docx export of a bare DOI in math Pandoc print
   const out = r.stdout + r.stderr;
   assert.equal(r.status, 2, out);
   assert.match(out, /BLOCKED/);
-  for (const doi of ['10.9999/right', '10.9999/left', '10.9999/gg']) assert.ok(out.includes(`"${doi}" is RAW_CITATION`), `${doi} is named: ${out}`);
+  for (const doi of ['10.9999/quote', '10.9999/left', '10.9999/gg']) assert.ok(out.includes(`"${doi}" is RAW_CITATION`), `${doi} is named: ${out}`);
   assert.doesNotMatch(out, /stands in the formula|Pandoc prints it as text/, 'the grammar found each formula itself');
   const exportDir = join(root, '.paper', 'export');
   assert.deepEqual(existsSync(exportDir) ? readdirSync(exportDir) : [], [], 'nothing is exported');
@@ -419,12 +419,12 @@ test("cross-check: compile's re-check refuses a section edited since verify that
 });
 
 test("cross-check: compile's re-check refuses a section edited since verify that holds a bare DOI in math Pandoc prints as typed", needsTool('pandoc'), async () => {
-  const root = await editedSinceVerify(`One claim rests on this work [@${KEY}], and a bound $\\right 10.9999/right$ holds.\n`);
+  const root = await editedSinceVerify(`One claim rests on this work [@${KEY}], and a bound $x \\big 10.9999/big$ holds.\n`);
   const r = runCli(['compile', '--yolo'], root);
   const out = r.stdout + r.stderr;
   assert.equal(r.status, 2, out);
   assert.match(out, /REFUSED/);
-  assert.match(out, /RAW_CITATION[\s\S]*10\.9999\/right/, 'the refusal names the DOI');
+  assert.match(out, /RAW_CITATION[\s\S]*10\.9999\/big/, 'the refusal names the DOI');
   assert.match(out, /No DRAFT\.md written/);
 });
 
@@ -529,12 +529,12 @@ test("cross-check: through the real verify and done, a DOI Pandoc prints as text
 
 test("cross-check: through the real verify and done, a DOI in display math Pandoc ends at the first `$$` after a backslash blocks", needsTool('pandoc'), async () => {
   // Pandoc ends display math at the first `$$`, a `\$$` too, so it reads
-  // `\right 10.9999/dd \` and prints it as typed; the grammar's span runs on
+  // `x \big 10.9999/dd \` and prints it as typed; the grammar's span runs on
   // to the third `$`, so Pandoc's TeX is not the draft's.
-  const draft = `One claim rests on this work [@${KEY}].\n\nA bound $$\\right 10.9999/dd \\$$$ holds.\n`;
+  const draft = `One claim rests on this work [@${KEY}].\n\nA bound $$x \\big 10.9999/dd \\$$$ holds.\n`;
   const reading = await readWithPandoc(draft);
   assert.equal(reading.status, 'read');
-  assert.deepEqual(reading.math.map((m) => m.tex), ['\\right 10.9999/dd \\']);
+  assert.deepEqual(reading.math.map((m) => m.tex), ['x \\big 10.9999/dd \\']);
   const v = verifySection(`# Introduction\n\n${draft}`, BIB);
   assert.deepEqual(v.record.citations.filter((c) => c.verdict === 'RAW_CITATION').map((c) => c.citekey), ['10.9999/dd'], JSON.stringify(v.record.citations));
   assert.equal(v.status, 2, v.out);

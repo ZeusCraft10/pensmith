@@ -79,7 +79,7 @@ export async function checkCitationsAndQuotes(text: string, opts: CheckTextOptio
   const cites = findCitations(text);
   const reading = await read;
   // A formula's commands may each be on the math reader's list and still not
-  // convert where they stand (`\right` with no delimiter): Pandoc's own
+  // convert where they stand (`\big` with no delimiter): Pandoc's own
   // answer says which formulas it prints as typed. Its math reader runs while
   // the readings are compared here.
   const unconverted = unconvertedMath(reading);

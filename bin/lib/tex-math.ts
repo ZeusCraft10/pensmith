@@ -13,7 +13,8 @@
 // text Pandoc prints. The reader converts siunitx's units only in a unit's
 // argument, so the grammar also reads a formula with a unit anywhere else
 // as typed (unitsOutsideUnitArgument), and one with a `\\` the reader cannot
-// read as a line break (lineBreakOutsideRows). A command that defines a
+// read as a line break or a brace it cannot pair, a `%` comment's taken
+// into account (lineBreakOutsideRows). A command that defines a
 // command is never listed, whatever the reader does with it (definesCommand).
 
 import { MATH_COMMANDS, MATH_ENVIRONMENTS, MATH_UNITS } from './tex-math-names.js';
@@ -98,28 +99,50 @@ const OPTION_COMMANDS: ReadonlyMap<string, string> = new Map([
   ['SI', 'OmOm'], ['si', 'Om'], ['qty', 'OmOm'], ['unit', 'Om'], ['num', 'Om'], ['numlist', 'Om'], ['numrange', 'OmOmO'],
   ['SIrange', 'OmOmOm'], ['qtyrange', 'OmOmOm'], ['ang', 'Om'],
 ]);
-// A command as TeX reads it, a brace, a closing bracket, or a comment.
-const ROW_TOKEN = /\\([\p{L}\p{M}]+|[\s\S])|[{}\]%]/gu;
+// The commands whose argument in braces the reader reads as text: a `%`
+// there is a percent sign, and a group in it is text too, but `$…$` or
+// `\(…\)` in it is math again, where a `%` is a comment.
+const TEXT_COMMANDS: ReadonlySet<string> = new Set(['text', 'textrm', 'textbf', 'textit', 'textsf', 'texttt', 'mbox']);
+// What \label and \tag (and \tag*) take: their argument as it stands, up to
+// the first `}`, a `%`, a `$` or a `{` in it included (so the `}` that would
+// close that `{` closes nothing). The group holds the `}`, if there is one.
+const AS_IT_STANDS = /\s*\*?\s*\{[^}]*(\})?/y;
+// A command as TeX reads it, a brace, a closing bracket, a comment, or a `$`.
+const ROW_TOKEN = /\\([\p{L}\p{M}]+|[\s\S])|[{}\]%$]/gu;
 // A brace or bracket after any spaces, read where the scan stands.
 const ARGUMENT_OPENS = /\s*([{[])/y;
+// The end of TeX that may still want an argument: a `^` or `_`, a command,
+// or an argument in braces or brackets after one (how many arguments each
+// command takes is not known here), but not \end and its environment.
+const ARGUMENT_DUE = /(?<!\\)(?:\\\\)*(?:[\^_}\]]|\\[\p{L}\p{M}]+)$/u;
+const ENVIRONMENT_ENDS = /(?<!\\)(?:\\\\)*\\end\s*\{[A-Za-z]+\*?\}$/;
 
 /**
  * Whether formula `tex` holds a `\\` that Pandoc's math reader cannot read
- * as a line break, so it cannot convert the formula and Pandoc prints it as
- * typed. The reader breaks a line only between the rows of an environment
- * (ROW_ENVIRONMENTS) or of \substack's argument, and only at their own
- * level: not at the top of a formula, nor in a group, between \left and
- * \right, in an option in brackets or as the argument of ^ or _. Like TeX,
- * it reads `\\ref` as a line break and the letters r, e, f, so in the rows
- * of `aligned` it converts that, and anywhere else it cannot. A `%` comment
- * runs to the end of its line, and in `inline` math to the end of the
- * formula: Pandoc reads an inline formula's line breaks as spaces.
+ * as a line break, or a brace, bracket or environment it cannot pair, so it
+ * cannot convert the formula and Pandoc prints it as typed. The reader breaks
+ * a line only between the rows of an environment (ROW_ENVIRONMENTS) or of
+ * \substack's argument, and only at their own level: not at the top of a
+ * formula, nor in a group, between \left and \right, in an option in brackets
+ * or as the argument of ^ or _. Like TeX, it reads `\\ref` as a line break
+ * and the letters r, e, f, so in the rows of `aligned` it converts that, and
+ * anywhere else it cannot. A `}`, \end or \right that closes nothing open
+ * and a group, option or environment still open at the end it cannot read
+ * either (a \left still open it can). A `%` is a percent sign in a text
+ * command's argument (TEXT_COMMANDS) and in \label's or \tag's, and a comment
+ * anywhere else, up to the end of its line, and in `inline` math up to the
+ * end of the formula: Pandoc reads an inline formula's line breaks as spaces.
+ * A comment that runs to the end of the formula leaves the reader only what
+ * stands before it, which is read as typed if it ends where an argument may
+ * be due (ARGUMENT_DUE): that errs toward typed after a command that takes
+ * none (`\alpha % …`).
  */
 export function lineBreakOutsideRows(tex: string, { inline = false } = {}): boolean {
   // The groups open where the scan stands, innermost last: what closes each,
-  // whether a `\\` directly in it breaks a row, and, for an argument of an
-  // OPTION_COMMANDS command, the arguments that may follow it.
-  const open: Array<{ closer: string; rows: boolean; rest?: string }> = [];
+  // whether a `\\` directly in it breaks a row, for an argument of an
+  // OPTION_COMMANDS command the arguments that may follow it, and for text,
+  // whether math is open in it.
+  const open: Array<{ closer: string; rows: boolean; rest?: string; text?: boolean; math?: boolean }> = [];
   const token = new RegExp(ROW_TOKEN);
   // The brace or bracket that opens after any spaces where the scan stands.
   const opener = (): { ch: string; end: number } | null => {
@@ -142,36 +165,50 @@ export function lineBreakOutsideRows(tex: string, { inline = false } = {}): bool
       if (!option) return;
     }
   };
-  // A closer that does not close the innermost group closes nothing: a `]`
-  // outside an option, or a group TeX would not accept. What stays open
-  // then reads every `\\` after it as no line break, which errs toward typed.
-  const close = (closer: string): void => {
-    if (open.at(-1)?.closer !== closer) return;
+  // Whether `closer` closes the innermost group, which it then closes. A `]`
+  // that does not is a plain bracket.
+  const close = (closer: string): boolean => {
+    if (open.at(-1)?.closer !== closer) return false;
     const { rest } = open.pop()!;
     if (rest !== undefined) argumentNext(rest);
+    return true;
   };
   for (let m = token.exec(tex); m; m = token.exec(tex)) {
     const name = m[1];
+    const top = open.at(-1);
+    const inText = top?.text === true && top.math !== true;
     if (m[0] === '%') {
+      if (inText) continue;
       const end = inline ? -1 : tex.indexOf('\n', m.index);
-      if (end < 0) break;
-      token.lastIndex = end;
+      if (end >= 0) {
+        token.lastIndex = end;
+        continue;
+      }
+      const before = tex.slice(0, m.index).trimEnd();
+      if (tex.slice(m.index + 1).trim() !== '' && ARGUMENT_DUE.test(before) && !ENVIRONMENT_ENDS.test(before)) return true;
+      break;
+    } else if (m[0] === '$') {
+      if (top?.text === true) top.math = !top.math;
     } else if (name === undefined) {
-      if (m[0] === '{') open.push({ closer: '}', rows: false });
-      else close(m[0]);
+      if (m[0] === '{') open.push({ closer: '}', rows: false, text: inText });
+      else if (m[0] === ']') close(']');
+      else if (top?.math === true || !close('}')) return true;
+    } else if (name === '(' || name === ')') {
+      if (top?.text === true) top.math = name === '(';
     } else if (name === '\\') {
       let before = m.index;
       while (before > 0 && /\s/.test(tex[before - 1]!)) before -= 1;
-      if (open.at(-1)?.rows !== true || tex[before - 1] === '^' || tex[before - 1] === '_') return true;
+      if (top?.rows !== true || tex[before - 1] === '^' || tex[before - 1] === '_') return true;
     } else if (name === 'begin' || name === 'end') {
       const env = ENVIRONMENT_NAME.exec(tex.slice(token.lastIndex));
       if (env) token.lastIndex += env[0].length;
-      if (name === 'end') close('end');
-      else open.push({ closer: 'end', rows: env !== null && ROW_ENVIRONMENTS.has(env[1]!) });
+      const closer = `end{${env?.[1] ?? ''}}`;
+      if (name === 'begin') open.push({ closer, rows: env !== null && ROW_ENVIRONMENTS.has(env[1]!) });
+      else if (!close(closer)) return true;
     } else if (name === 'left') {
       open.push({ closer: 'right', rows: false });
     } else if (name === 'right') {
-      close('right');
+      if (!close('right')) return true;
     } else if (name === 'substack') {
       // Only a braced argument holds rows; a bracket after it is read as text.
       const next = opener();
@@ -179,12 +216,25 @@ export function lineBreakOutsideRows(tex: string, { inline = false } = {}): bool
         token.lastIndex = next.end;
         open.push({ closer: '}', rows: true });
       }
+    } else if (TEXT_COMMANDS.has(name)) {
+      const next = opener();
+      if (next?.ch === '{') {
+        token.lastIndex = next.end;
+        open.push({ closer: '}', rows: false, text: true });
+      }
+    } else if (name === 'label' || name === 'tag') {
+      AS_IT_STANDS.lastIndex = token.lastIndex;
+      const argument = AS_IT_STANDS.exec(tex);
+      if (argument) {
+        if (argument[1] === undefined) return true;
+        token.lastIndex = AS_IT_STANDS.lastIndex;
+      }
     } else {
       const signature = OPTION_COMMANDS.get(name);
       if (signature !== undefined) argumentNext(signature);
     }
   }
-  return false;
+  return open.some((g) => g.closer !== 'right');
 }
 
 // siunitx's commands that take a unit, and which of their braced arguments

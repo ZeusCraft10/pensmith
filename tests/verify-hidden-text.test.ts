@@ -20,9 +20,10 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { VISIBLE_ISLANDS_BIB, verifySection, type VerifiedSection } from './lib/verify-cli.js';
-import { pathWithoutPandoc } from './lib/export-fixture.js';
+import { compiledPaper, pathWithoutPandoc, runCli } from './lib/export-fixture.js';
 import { quotationAfterMathInDefinition } from './lib/math-lines.js';
 
 const KEY = 'islands';
@@ -276,6 +277,48 @@ test('verify without Pandoc: a bare DOI in math with a command the math reader d
   assert.match(v.out, /Pandoc is not installed/);
   assert.equal(v.status, 2, v.out);
   assert.equal(v.record.status, 'failed');
+});
+
+// Formulas Pandoc prints as typed, the DOI included, for a `%`: in \text's
+// argument it is a percent sign, so the `\\` stands outside any rows, and
+// elsewhere it is a comment that leaves a group open at the formula's end.
+// The `aligned` formula Pandoc converts: its `%` is a percent sign and its
+// `\\` stands between rows, so that number is part of a formula.
+const PERCENT_MATH = [
+  `A bound $\\text{50%} \\\\ 10.9999/text$ holds [@${KEY}].`,
+  '',
+  'A bound $\\mathrm{a%b} \\\\ 10.9999/mathrm$ holds.',
+  '',
+  'A bound $\\frac{a % }{b} \\\\ 10.9999/frac$ holds.',
+  '',
+  'A system $$\\begin{aligned} \\text{50%} &= 10.0001/n \\\\ y \\end{aligned}$$ holds.',
+  '',
+].join('\n');
+const PERCENT_DOIS = ['10.9999/text', '10.9999/mathrm', '10.9999/frac'];
+
+test('verify without Pandoc: a bare DOI in math whose `%` leaves a `\\\\` outside any rows is RAW_CITATION and blocks', () => {
+  const v = verifySection(`# Introduction\n\n${PERCENT_MATH}`, BIB, { PATH: pathWithoutPandoc() });
+  const raw = v.record.citations.filter((c) => c.verdict === 'RAW_CITATION').map((c) => c.citekey);
+  assert.deepEqual(raw, PERCENT_DOIS, JSON.stringify(v.record.citations));
+  assert.equal(v.record.citations.find((c) => c.citekey === KEY)?.verdict, 'OK', v.out);
+  assert.match(v.out, /Pandoc is not installed/);
+  assert.equal(v.status, 2, v.out);
+  assert.equal(v.record.status, 'failed');
+});
+
+test('done without Pandoc: a Markdown export of a bare DOI in math whose `%` leaves a `\\\\` outside any rows is refused', async () => {
+  const root = await compiledPaper({
+    title: 'Visible Islands',
+    bib: BIB,
+    sections: [{ slug: 'intro', title: 'Introduction', draft: PERCENT_MATH, sources: [KEY] }],
+  });
+  const r = runCli(['done', '--yolo', '--raw', '--format', 'md'], root, { PATH: pathWithoutPandoc() });
+  const out = r.stdout + r.stderr;
+  assert.equal(r.status, 2, out);
+  assert.match(out, /BLOCKED/);
+  for (const doi of PERCENT_DOIS) assert.ok(out.includes(`"${doi}" is RAW_CITATION`), `${doi} is named: ${out}`);
+  const exportDir = join(root, '.paper', 'export');
+  assert.deepEqual(existsSync(exportDir) ? readdirSync(exportDir) : [], [], 'nothing is exported');
 });
 
 test("verify: a decade or a clipped word in single marks is an apostrophe, and verifies clean", () => {

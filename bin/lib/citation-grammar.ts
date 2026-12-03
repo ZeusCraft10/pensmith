@@ -1840,17 +1840,25 @@ const spacedTex = (tex: string): string => tex.replace(/\s+/g, ' ').trim();
 const QUOTE_MARKERS = /\n[ \t]*(?:>[ \t]?)+/g;
 
 /**
- * The TeX of the span of math `body` as Pandoc's reading may hold it, each as
- * spacedTex reads it: inside one pair of delimiters (`$$` when the span opens
- * with `$$`, else `$`, so an escaped `\$` before the closing `$` stays), as
- * typed, and with a block quote's markers left out after each line break.
- * Both are kept because the grammar does not know whether the span is in a
- * block quote; looking up one more form only reads more math as typed.
+ * The TeX of the span of math `body` inside one pair of delimiters: `$$` when
+ * the span opens with `$$`, else `$`, so an escaped `\$` before the closing
+ * `$` stays.
  */
-function pandocTexForms(body: string): string[] {
+function mathTex(body: string): string {
   const open = body.startsWith('$$') ? 2 : body.startsWith('$') ? 1 : 0;
   const close = open > 0 && body.length >= 2 * open && body.endsWith('$'.repeat(open)) ? open : 0;
-  const tex = body.slice(open, body.length - close);
+  return body.slice(open, body.length - close);
+}
+
+/**
+ * The TeX of the span of math `body` as Pandoc's reading may hold it, each as
+ * spacedTex reads it: inside its delimiters (mathTex), as typed, and with a
+ * block quote's markers left out after each line break. Both are kept
+ * because the grammar does not know whether the span is in a block quote;
+ * looking up one more form only reads more math as typed.
+ */
+function pandocTexForms(body: string): string[] {
+  const tex = mathTex(body);
   return [spacedTex(tex), spacedTex(tex.replace(QUOTE_MARKERS, '\n'))];
 }
 
@@ -1859,16 +1867,18 @@ function pandocTexForms(body: string): string[] {
  * the TeX it was typed as, not as a formula, because texmath cannot convert
  * it: it holds a command, read as TeX reads it, that is not one texmath
  * converts (unlistedMathCommands), a siunitx unit outside a unit's argument
- * (unitsOutsideUnitArgument), or a `\\` anywhere but between the rows of an
- * environment (lineBreakOutsideRows: `$x \\ref 10.1234/abcd$`, which TeX
- * reads as a line break and three letters); or Pandoc said so
+ * (unitsOutsideUnitArgument), or, read between its delimiters with its `%`
+ * comments, a `\\` anywhere but between the rows of an environment or a
+ * brace texmath cannot pair (lineBreakOutsideRows: `$x \\ref 10.1234/abcd$`,
+ * which TeX reads as a line break and three letters, and
+ * `$\text{50%} \\ 10.1234/abcd$`, whose `%` is a percent sign); or Pandoc said so
  * (`unconverted`, empty without Pandoc, looked up by the TeX Pandoc reads
  * for the span: pandocTexForms). Pandoc's answer is needed too because the
  * list says nothing of where a command stands: `\right` is on it, but
  * texmath cannot convert it with no delimiter after it.
  */
 function printedAsTyped(body: string, unconverted: ReadonlySet<string>): boolean {
-  return lineBreakOutsideRows(body, { inline: !body.startsWith('$$') }) || unlistedMathCommands(body).length > 0 || unitsOutsideUnitArgument(body).length > 0 ||
+  return lineBreakOutsideRows(mathTex(body), { inline: !body.startsWith('$$') }) || unlistedMathCommands(body).length > 0 || unitsOutsideUnitArgument(body).length > 0 ||
     pandocTexForms(body).some((tex) => unconverted.has(tex));
 }
 

@@ -558,16 +558,21 @@ test("raw citations: Pandoc's answer finds the draft's formula through a block q
   // of math holds the markers and its `$` signs, so it is read as Pandoc
   // reads it before it is looked up in Pandoc's answer.
   for (const [md, tex, raw] of [
-    ['> A bound $\\right\n> 10.9999/right$ holds.\n', '\\right 10.9999/right', '10.9999/right'],
+    ['> A bound $x \\big\n> 10.9999/quote$ holds.\n', 'x \\big 10.9999/quote', '10.9999/quote'],
     ['> $$\n> \\left 10.9999/left\n> $$\n', '\n\\left 10.9999/left\n', '10.9999/left'],
-    ['A bound $\\right 10.9999/gg \\$$ holds.\n', '\\right 10.9999/gg \\$', '10.9999/gg'],
+    ['A bound $x \\big 10.9999/gg \\$$ holds.\n', 'x \\big 10.9999/gg \\$', '10.9999/gg'],
     ['> > A bound $x \\big\n> > 10.9999/nested$ holds.\n', 'x \\big 10.9999/nested', '10.9999/nested'],
     ['- > A bound $x \\big\n  > 10.9999/item$ holds.\n', 'x \\big 10.9999/item', '10.9999/item'],
   ] as const) {
     assert.deepEqual(findRawCitations(md, undefined, { unconvertedMath: new Set([tex]) }).map((r) => r.raw), [raw], JSON.stringify(md));
-    // Without Pandoc's answer each is a formula: \right, \left and \big are on the list.
+    // Without Pandoc's answer each is a formula: \left and \big are on the list.
     assert.deepEqual(findRawCitations(md), [], JSON.stringify(md));
   }
+  // A `\right` that closes no `\left` is typed without Pandoc's answer too.
+  for (const [md, raw] of [
+    ['> A bound $\\right\n> 10.9999/right$ holds.\n', '10.9999/right'],
+    ['A bound $\\right 10.9999/gg \\$$ holds.\n', '10.9999/gg'],
+  ] as const) assert.deepEqual(findRawCitations(md).map((r) => r.raw), [raw], JSON.stringify(md));
 });
 
 test("raw citations: math Pandoc's math reader says it cannot convert is typed text, whatever its commands", () => {

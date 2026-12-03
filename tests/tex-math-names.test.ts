@@ -122,6 +122,75 @@ test('a `\\\\` line break is in place only between the rows of an environment or
   assert.equal(lineBreakOutsideRows(commented, { inline: true }), false);
 });
 
+test("a `%` is read as Pandoc's math reader reads it, and a formula it cannot finish is typed", () => {
+  // Each answer was asked of Pandoc 3.1.3, inline and display: [formula,
+  // typed inline, typed in display math].
+  const cases: Array<[string, boolean, boolean]> = [
+    // In the argument of \text and its kin a `%` is a percent sign, and so
+    // in a group inside it, unless math opens there again (`$…$`, `\(…\)`).
+    ['\\begin{aligned} \\text{50%} \\\\ y \\end{aligned}', false, false],
+    ['\\text{50%} = x', false, false],
+    ['\\begin{aligned} \\textbf{a {b % c} d} \\\\ y \\end{aligned}', false, false],
+    ['\\begin{aligned} \\text{a \\(x\\) % b} \\\\ y \\end{aligned}', false, false],
+    ['\\text{a $x$ % b} = z', false, false],
+    ['\\text{a {b $x$ % c} d} = z', false, false],
+    ['\\text{50%} \\\\ y', true, true],
+    ['\\mbox{5%} \\\\ y', true, true],
+    ['\\text{a \\(x % y\\) b} = z', true, true],
+    ['\\text{a $x % y$ b} = z', true, true],
+    ['\\text{a {b $x % y$ c} d} = z', true, true],
+    // \label and \tag take theirs as it stands, up to the first `}`.
+    ['\\begin{aligned} \\label{a%b} \\\\ y \\end{aligned}', false, false],
+    ['\\begin{aligned} \\tag*{5%} \\\\ y \\end{aligned}', false, false],
+    ['\\label{a $x % y$} = x', false, false],
+    ['\\label{a {b % c}} = x', true, true],
+    // Anywhere else it is a comment. One that runs to the end of the formula
+    // (inline, or with no line break after it) leaves the reader only what
+    // stands before it: a group, an option or an environment still open
+    // there, or an argument still due, and it cannot convert the formula.
+    ['\\mathrm{a%b} \\\\ y', true, true],
+    ['\\operatorname{a%} \\\\ y', true, true],
+    ['\\frac{a % }{b} \\\\ y', true, true],
+    ['{a % } = x', true, true],
+    ['\\sqrt[3 % ]{x} = y', true, true],
+    ['\\begin{aligned} a % \\end{aligned}', true, true],
+    ['\\frac{a} % \\\\ y', true, true],
+    ['x^ % \\\\ y', true, true],
+    ['\\sqrt[a] % \\\\ y', true, true],
+    ['a % } = x', false, false],
+    ['x = 5 % \\\\ y', false, false],
+    ['\\begin{aligned} a \\\\ b \\end{aligned} % {', false, false],
+    // A \left left open it converts.
+    ['\\left( a % \\right) = x', false, false],
+    ['\\left( a = x', false, false],
+    // In display math a comment ends at its line's end, so what it hid
+    // before there may leave a closer that closes nothing open.
+    ['a % {\n } = x', false, true],
+    ['a % }\n { = x', false, true],
+    ['\\begin{aligned} a % \\begin{matrix}\n \\end{matrix}', true, true],
+    // Without a comment too: a closer that closes nothing open, or a group
+    // left open at the end.
+    ['a } = x', true, true],
+    ['\\end{aligned} = x', true, true],
+    ['\\begin{aligned} a \\right) \\\\ b \\end{aligned}', true, true],
+    ['\\begin{aligned} {a \\end{aligned}}', true, true],
+    ['{a = x', true, true],
+    ['\\frac{a}{b = x', true, true],
+    ['\\sqrt[3 = x', true, true],
+    ['\\text{a = x', true, true],
+  ];
+  for (const [tex, inline, display] of cases) {
+    assert.equal(lineBreakOutsideRows(tex, { inline: true }), inline, `inline: ${JSON.stringify(tex)}`);
+    assert.equal(lineBreakOutsideRows(tex), display, `display: ${JSON.stringify(tex)}`);
+  }
+  // The grammar does not know how many arguments each command takes, so a
+  // comment that hides text after a command or its argument makes the
+  // formula typed, though Pandoc converts this one: that errs toward typed.
+  assert.equal(lineBreakOutsideRows('\\mathbf{x} % \\\\ y', { inline: true }), true);
+  // A comment that hides nothing changes nothing.
+  assert.equal(lineBreakOutsideRows('\\mathbf{x} %', { inline: true }), false);
+});
+
 // Formulas with a `\\` in and out of the rows Pandoc's math reader breaks.
 const LINE_BREAKS = [
   'x \\\\ y', 'x \\\\ref y', '\\\\ x', 'x \\\\', 'x \\\\[2pt] y', 'x \\\\* y',
@@ -156,15 +225,29 @@ const LINE_BREAKS = [
   '\\begin{aligned} \\sqrt{x} [0, 1) \\\\ y \\end{aligned}', '\\begin{aligned} \\SI{3}{\\metre} [0, 1) \\\\ y \\end{aligned}',
   '\\begin{aligned} \\xrightarrow{f} [0, 1) \\\\ y \\end{aligned}', '\\begin{aligned} \\numrange{1}{2} [0, 1) \\\\ y \\end{aligned}',
   '\\begin{aligned} \\sqrt[a][b \\\\ c]{x} \\end{aligned}', '\\begin{aligned} \\SI[a][b \\\\ c]{3}{\\metre} \\end{aligned}',
+  // In a text argument a `%` is a percent sign, unless math opens there
+  // again; \label and \tag take theirs as it stands, up to the first `}`.
+  '\\text{50%} \\\\ y', '\\mbox{5%} \\\\ y', '\\textrm{5%} \\\\ y', '\\begin{aligned} \\text{50%} \\\\ y \\end{aligned}',
+  '\\begin{aligned} \\textbf{a {b % c} d} \\\\ y \\end{aligned}', '\\begin{aligned} \\text{a\n% b} \\\\ c \\end{aligned}',
+  '\\begin{aligned} \\text{a \\(x\\) % b} \\\\ y \\end{aligned}', '\\begin{aligned} \\text{a \\(x % y\\) b} \\\\ y \\end{aligned}',
+  '\\begin{aligned} \\label{a%b} \\\\ y \\end{aligned}', '\\begin{aligned} \\tag{5%} \\\\ y \\end{aligned}', '\\label{a {b % c}} \\\\ y',
+  // Anywhere else it is a comment, which in display math ends at its line's
+  // end: a formula whose comment leaves a group, an option or an
+  // environment open, or an argument due, or hides an opener, is typed.
+  '\\mathrm{a%b} \\\\ y', '\\operatorname{a%} \\\\ y', '\\frac{a % }{b} \\\\ y', '{a % } \\\\ y', '\\sqrt[3 % ]{x} \\\\ y',
+  '\\frac{a} % \\\\ y', 'x^ % \\\\ y', '\\sqrt[a] % \\\\ y', '\\left( \\begin{aligned} a % \\\\ b \\end{aligned} \\right)',
+  '\\begin{aligned} a % {\n \\\\ b \\end{aligned}', '\\begin{aligned} a % {\n } \\\\ b \\end{aligned}',
+  '\\begin{aligned} a % \\begin{matrix}\n \\end{matrix} \\\\ b \\end{aligned}', '\\begin{aligned} a % \\end{aligned}\n \\end{aligned}',
+  '\\begin{aligned} \\left( a % \\right)\n \\right) \\\\ b \\end{aligned}', '\\begin{aligned} a \\\\ b % c\n \\end{aligned}',
+  '\\begin{aligned} a \\\\ b \\end{aligned} % {',
+  // A closer that closes nothing open.
+  '\\begin{aligned} a } \\\\ b \\end{aligned}', '\\begin{aligned} a \\right) \\\\ b \\end{aligned}', '\\begin{aligned} {a \\end{aligned}}',
 ].map((tex) => `${tex} = 10.1234/abcd`).concat([
   // A comment hides a `\\` after it on its line, and in inline math, whose
   // line breaks Pandoc reads as spaces, up to the formula's end.
   '\\begin{aligned} a \\\\ b \\end{aligned} = 10.1234/abcd % \\\\ c',
   '\\begin{aligned} a \\\\ b \\end{aligned} = 10.1234/abcd % x\n \\\\ c',
 ]);
-// A comment Pandoc reads apart from its formula only in display math:
-// inline, it comments out the `\end` after it.
-const DISPLAY_LINE_BREAKS = ['\\begin{aligned} a % {\n \\\\ b \\end{aligned} = 10.1234/abcd'];
 
 test('without Pandoc, the grammar reads a formula with a `\\\\` as typed exactly where Pandoc prints it as typed', needsTool('pandoc'), async () => {
   // Pandoc prints a formula its math reader cannot convert as typed, the
@@ -173,7 +256,7 @@ test('without Pandoc, the grammar reads a formula with a `\\\\` as typed exactly
   // not in the other.
   for (const paragraphs of [
     LINE_BREAKS.map((tex) => `A ratio $${tex}$ holds.`),
-    [...LINE_BREAKS, ...DISPLAY_LINE_BREAKS].map((tex) => `$$${tex}$$`),
+    LINE_BREAKS.map((tex) => `$$${tex}$$`),
   ]) {
     const reading = await readWithPandoc(paragraphs.join('\n\n'));
     assert.equal(reading.status, 'read');
