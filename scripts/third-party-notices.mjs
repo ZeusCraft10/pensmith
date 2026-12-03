@@ -29,10 +29,10 @@ import path from 'node:path';
 /** The payload path of the notices file. */
 export const NOTICES_FILE = 'THIRD-PARTY-NOTICES';
 
-const LICENCE_FILE = /^(licen[cs]e|copying|notice|third[-_]?party[-_]?(licen[cs]es?|notices?))/i;
+const OWN_LICENCE_FILE = /^(licen[cs]e|copying|notice)/i;
 // One that lists the licences of code a package took from others. At the
 // package root it is not the package's own licence.
-const THIRD_PARTY_FILE = /^third[-_]?party/i;
+const THIRD_PARTY_FILE = /^third[-_]?party[-_]?(licen[cs]e|notice)/i;
 // A source file named like one, such as jszip's lib/license_header.js, is a
 // build banner, not a licence file.
 const SOURCE_FILE = /\.[cm]?[jt]sx?$/i;
@@ -85,14 +85,15 @@ function licenceFiles(repoRoot, dir, inputs) {
   const found = [];
   for (const folder of folders) {
     for (const name of readdirSync(path.join(repoRoot, folder))) {
-      if (!LICENCE_FILE.test(name) || SOURCE_FILE.test(name)) continue;
+      const thirdParty = THIRD_PARTY_FILE.test(name);
+      if (!(thirdParty || OWN_LICENCE_FILE.test(name)) || SOURCE_FILE.test(name)) continue;
       const at = path.posix.join(folder, name);
       const files = statSync(path.join(repoRoot, at)).isDirectory()
         ? readdirSync(path.join(repoRoot, at)).map((f) => path.posix.join(at, f))
         : [at];
       for (const f of files) {
         if (statSync(path.join(repoRoot, f)).isFile()) {
-          found.push({ rel: path.posix.relative(dir, f), own: folder === dir && !THIRD_PARTY_FILE.test(name) });
+          found.push({ rel: path.posix.relative(dir, f), own: folder === dir && !thirdParty });
         }
       }
     }
@@ -127,7 +128,7 @@ function readmeLicence(repoRoot, dir) {
   const readme = readdirSync(path.join(repoRoot, dir)).find((f) => /^readme/i.test(f));
   if (readme === undefined) return [];
   const lines = tidy(readFileSync(path.join(repoRoot, dir, readme), 'utf8')).split('\n');
-  const copyrights = [...new Set(lines.filter((l) => /\bcopyright\b|©/i.test(l)).map((l) => l.trim()))];
+  let section = null;
   for (let i = 0; i < lines.length; i++) {
     const h = headingAt(lines, i);
     if (h === null || !/licen[cs]e|copyright/i.test(h.text)) continue;
@@ -136,14 +137,20 @@ function readmeLicence(repoRoot, dir) {
       const next = headingAt(lines, end);
       if (next !== null && next.level <= h.level) break;
     }
-    const section = tidy(lines.slice(i, end).join('\n'));
-    const elsewhere = copyrights.filter((l) => !bare(section).includes(bare(l)));
-    return [
-      { heading: `The licence section of ${readme}:`, text: section },
-      ...(elsewhere.length > 0 ? [{ heading: `The other copyright lines of ${readme}:`, text: elsewhere.join('\n') }] : []),
-    ];
+    section = tidy(lines.slice(i, end).join('\n'));
+    break;
   }
-  return copyrights.length > 0 ? [{ heading: `The copyright lines of ${readme}:`, text: copyrights.join('\n') }] : [];
+  const out = [];
+  let copyrights = [...new Set(lines.filter((l) => /\bcopyright\b|©/i.test(l)).map((l) => l.trim()))];
+  if (section !== null) {
+    out.push({ heading: `The licence section of ${readme}:`, text: section });
+    const inSection = bare(section);
+    copyrights = copyrights.filter((l) => !inSection.includes(bare(l)));
+  }
+  if (copyrights.length > 0) {
+    out.push({ heading: `The ${section === null ? '' : 'other '}copyright lines of ${readme}:`, text: copyrights.join('\n') });
+  }
+  return out;
 }
 
 /**

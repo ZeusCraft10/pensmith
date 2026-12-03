@@ -211,18 +211,20 @@ test('a cap written as a plain number, quoted or not, is read as one', () => {
   assert.deepEqual(resolveCostCap(root), { capUsd: 0.25, warnAtUsd: null, source: 'PENSMITH_COST_CAP_USD' });
 });
 
+/** The refusal of a paid call under a cap of 0. */
+const noPaidCalls = (e: unknown): boolean => {
+  assert.ok(e instanceof CostCapExceededError, `got ${String(e)}`);
+  assert.equal(e.exitCode, 2);
+  assert.equal(e.cap, 0);
+  assert.match(e.message, /cost cap is \$0\.00 .*which allows no paid calls/, e.message);
+  assert.match(e.message, /Nothing was sent/);
+  return true;
+};
+
 // 0 is a cap, not a mistake: it allows no paid call at all.
 test('a cap of 0 refuses every paid call, from config.toml or from PENSMITH_COST_CAP_USD', async () => {
   writeFileSync(path.join(root, '.paper', 'config.toml'), '[budget]\ncost_cap_usd = 0\n');
   assert.deepEqual(resolveCostCap(root), { capUsd: 0, warnAtUsd: null, source: 'config.toml' });
-  const noPaidCalls = (e: unknown): boolean => {
-    assert.ok(e instanceof CostCapExceededError, `got ${String(e)}`);
-    assert.equal(e.exitCode, 2);
-    assert.equal(e.cap, 0);
-    assert.match(e.message, /cost cap is \$0\.00 .*which allows no paid calls/, e.message);
-    assert.match(e.message, /Nothing was sent/);
-    return true;
-  };
   await assert.rejects(complete(ASK), noPaidCalls);
   rmSync(path.join(root, '.paper', 'config.toml'));
   process.env['PENSMITH_COST_CAP_USD'] = '0';
@@ -259,11 +261,7 @@ test('a call that costs nothing runs under any cap, a cap of 0 after earlier spe
     // The same paper's paid calls are still refused, a cap of 0 with its own message.
     writeFileSync(runtime, JSON.stringify({ $schemaVersion: 1, providers: { local: { ...free, pricePerMtok: { input: 1, output: 1 } } } }));
     process.env['PENSMITH_COST_CAP_USD'] = '0';
-    await assert.rejects(complete(ASK), (e: unknown) => {
-      assert.ok(e instanceof CostCapExceededError, `got ${String(e)}`);
-      assert.match(e.message, /this step makes a paid call, and the paper's cost cap is \$0\.00/, e.message);
-      return true;
-    });
+    await assert.rejects(complete(ASK), noPaidCalls);
     process.env['PENSMITH_COST_CAP_USD'] = '0.10';
     await assert.rejects(complete(ASK), (e: unknown) => {
       assert.ok(e instanceof CostCapExceededError, `got ${String(e)}`);

@@ -301,7 +301,7 @@ export class CostCapExceededError extends BudgetExceededError {
     this.byHolds = heldUsd > 0 && spent + estimatedAdd <= cap.capUsd;
     const raise = 'raise PENSMITH_COST_CAP_USD, or cost_cap_usd under [budget] in .paper/config.toml; ' +
       '.paper/COSTS.jsonl lists what was spent.';
-    if (cap.capUsd === 0 && estimatedAdd > 0) {
+    if (cap.capUsd === 0) {
       this.message = `this step makes a paid call, and the paper's cost cap is $0.00 (${CAP_SOURCE_TEXT[cap.source]}), ` +
         `which allows no paid calls. Nothing was sent. To allow them, ${raise}`;
       return;

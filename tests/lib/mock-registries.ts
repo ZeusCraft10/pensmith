@@ -114,32 +114,33 @@ export type DnsAnswer = Array<{ address: string; family: number }>;
 /**
  * Answer every DNS lookup in this process, the socket's own (dns.lookup) and
  * the promise API's alike, with `answer(hostname, n)`, where n counts the
- * lookups from 1. Undefined means the name does not resolve. The lookups are
- * put back afterwards.
+ * lookups from 1. Undefined means the name does not resolve; a promise
+ * answers when it settles (late, or never). The lookups are put back
+ * afterwards.
  */
-export async function withDns<T>(answer: (hostname: string, n: number) => DnsAnswer | undefined, fn: () => Promise<T>): Promise<T> {
+export async function withDns<T>(
+  answer: (hostname: string, n: number) => DnsAnswer | undefined | Promise<DnsAnswer | undefined>,
+  fn: () => Promise<T>,
+): Promise<T> {
   let n = 0;
-  const resolve = (hostname: string): DnsAnswer => {
-    n += 1;
-    const got = answer(hostname, n);
-    if (!got) throw Object.assign(new Error(`getaddrinfo ENOTFOUND ${hostname}`), { code: 'ENOTFOUND', hostname });
-    return got;
-  };
+  const notFound = (hostname: string): Error =>
+    Object.assign(new Error(`getaddrinfo ENOTFOUND ${hostname}`), { code: 'ENOTFOUND', hostname });
   type Cb = (err: Error | null, address?: string | DnsAnswer, family?: number) => void;
   const callbackLookup = mock.method(dns, 'lookup', (hostname: string, options: unknown, cb?: Cb) => {
     const done = (typeof options === 'function' ? options : cb) as Cb;
     const all = typeof options === 'object' && options !== null && (options as { all?: boolean }).all === true;
-    let got: DnsAnswer;
-    try {
-      got = resolve(hostname);
-    } catch (err) {
-      process.nextTick(() => done(err as Error));
-      return;
-    }
-    process.nextTick(() => (all ? done(null, got) : done(null, got[0]!.address, got[0]!.family)));
+    const reply = (got: DnsAnswer | undefined): void => {
+      if (!got) done(notFound(hostname));
+      else if (all) done(null, got);
+      else done(null, got[0]!.address, got[0]!.family);
+    };
+    const got = answer(hostname, ++n);
+    if (got instanceof Promise) void got.then(reply, (err: Error) => done(err));
+    else process.nextTick(() => reply(got));
   });
   const promiseLookup = mock.method(dnsPromises, 'lookup', async (hostname: string, options?: { all?: boolean }) => {
-    const got = resolve(hostname);
+    const got = await answer(hostname, ++n);
+    if (!got) throw notFound(hostname);
     return options?.all ? got : got[0];
   });
   syncBuiltinESMExports();

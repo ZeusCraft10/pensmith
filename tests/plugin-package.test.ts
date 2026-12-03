@@ -298,7 +298,7 @@ test('THIRD-PARTY-NOTICES holds the licence of every package esbuild inlines int
   // a build banner.
   const licenceFilesIn = (folder: string): string[] =>
     readdirSync(path.join(repoRoot, folder), { withFileTypes: true })
-      .filter((e) => /^(licen[cs]e|copying|notice|third[-_]?party[-_]?(licen[cs]es?|notices?))/i.test(e.name) && !/\.[cm]?[jt]sx?$/i.test(e.name))
+      .filter((e) => /^(licen[cs]e|copying|notice|third[-_]?party[-_]?(licen[cs]e|notice))/i.test(e.name) && !/\.[cm]?[jt]sx?$/i.test(e.name))
       .flatMap((e) => (e.isDirectory() ? readdirSync(path.join(repoRoot, folder, e.name)).map((f) => `${folder}/${e.name}/${f}`) : [`${folder}/${e.name}`]));
   // A third-party licences file covers code the package took from others, not the package.
   const ownLicenceFilesIn = (dir: string): string[] => licenceFilesIn(dir).filter((f) => !/^third[-_]?party/i.test(f.slice(dir.length + 1)));
