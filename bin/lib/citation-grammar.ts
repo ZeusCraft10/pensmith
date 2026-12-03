@@ -1841,6 +1841,25 @@ const UNCONVERTED_COMMAND = /\\(?:textnormal|textup|textsc|textsl|textmd|emph|[h
 /** TeX with each run of white space read as one space and none at the ends, as a span of the draft and Pandoc's reading of it compare. */
 const spacedTex = (tex: string): string => tex.replace(/\s+/g, ' ').trim();
 
+// A block quote's markers at the start of a line: Pandoc reads them as the
+// quote's, so a formula that wraps in a block quote holds none of them.
+const QUOTE_MARKERS = /\n[ \t]*(?:>[ \t]?)+/g;
+
+/**
+ * The TeX of the span of math `body` as Pandoc's reading may hold it, each as
+ * spacedTex reads it: inside one pair of delimiters (`$$` when the span opens
+ * with `$$`, else `$`, so an escaped `\$` before the closing `$` stays), as
+ * typed, and with a block quote's markers left out after each line break.
+ * Both are kept because the grammar does not know whether the span is in a
+ * block quote; looking up one more form only reads more math as typed.
+ */
+function pandocTexForms(body: string): string[] {
+  const open = body.startsWith('$$') ? 2 : body.startsWith('$') ? 1 : 0;
+  const close = open > 0 && body.length >= 2 * open && body.endsWith('$'.repeat(open)) ? open : 0;
+  const tex = body.slice(open, body.length - close);
+  return [spacedTex(tex), spacedTex(tex.replace(QUOTE_MARKERS, '\n'))];
+}
+
 /**
  * Whether Pandoc prints the span of math `body` (its `$` signs included) as
  * the TeX it was typed as, not as a formula, because texmath cannot convert
@@ -1848,13 +1867,14 @@ const spacedTex = (tex: string): string => tex.replace(/\s+/g, ' ').trim();
  * (UNCONVERTED_COMMAND), a command, read as TeX reads it, that is not one
  * texmath converts (unlistedMathCommands), or a siunitx unit outside a
  * unit's argument (unitsOutsideUnitArgument); or Pandoc said so
- * (`unconverted`, empty without Pandoc). Pandoc's answer is needed too
- * because the list says nothing of where a command stands: `\right` is on
- * it, but texmath cannot convert it with no delimiter after it.
+ * (`unconverted`, empty without Pandoc, looked up by the TeX Pandoc reads
+ * for the span: pandocTexForms). Pandoc's answer is needed too because the
+ * list says nothing of where a command stands: `\right` is on it, but
+ * texmath cannot convert it with no delimiter after it.
  */
 function printedAsTyped(body: string, unconverted: ReadonlySet<string>): boolean {
   return UNCONVERTED_COMMAND.test(body) || unlistedMathCommands(body).length > 0 || unitsOutsideUnitArgument(body).length > 0 ||
-    unconverted.has(spacedTex(body.replace(/^\$\$?|\$\$?$/g, '')));
+    pandocTexForms(body).some((tex) => unconverted.has(tex));
 }
 
 /**

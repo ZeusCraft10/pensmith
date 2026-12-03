@@ -268,6 +268,51 @@ test("cross-check: done refuses a docx export of a bare DOI in math Pandoc print
   assert.deepEqual(existsSync(exportDir) ? readdirSync(exportDir) : [], [], 'nothing is exported');
 });
 
+// Formulas Pandoc prints as typed whose span in the draft is not the TeX
+// Pandoc reads: one that wraps in a block quote keeps the quote's `> `
+// markers in the draft, and inline math that ends in an escaped dollar keeps
+// the `\$` in Pandoc's reading. Each docx prints its DOI.
+const QUOTED_MATH = [
+  `One claim rests on this work [@${KEY}].`,
+  '',
+  '> A bound $\\right',
+  '> 10.9999/right$ holds.',
+  '',
+  '> $$',
+  '> \\left 10.9999/left',
+  '> $$',
+  '',
+  'And $\\right 10.9999/gg \\$$ holds.',
+  '',
+].join('\n');
+
+test("cross-check: through the real verify, a bare DOI in math Pandoc prints as typed is RAW_CITATION in a block quote and before an escaped dollar", needsTool('pandoc'), async () => {
+  const reading = await readWithPandoc(QUOTED_MATH);
+  assert.equal(reading.status, 'read');
+  assert.deepEqual(reading.math.map((m) => m.tex), ['\\right 10.9999/right', '\n\\left 10.9999/left\n', '\\right 10.9999/gg \\$'], 'Pandoc reads each formula as math');
+  const v = verifySection(`# Introduction\n\n${QUOTED_MATH}`, BIB);
+  const raw = v.record.citations.filter((c) => c.verdict === 'RAW_CITATION').map((c) => c.citekey);
+  assert.deepEqual(raw.sort(), ['10.9999/gg', '10.9999/left', '10.9999/right'], JSON.stringify(v.record.citations));
+  assert.equal(v.record.citations.find((c) => c.citekey === KEY)?.verdict, 'OK');
+  assert.equal(v.status, 2, v.out);
+  assert.equal(v.record.status, 'failed');
+});
+
+test('cross-check: done refuses a docx export of a bare DOI in math Pandoc prints as typed, in a block quote and before an escaped dollar', needsTool('pandoc'), async () => {
+  const root = await compiledPaper({
+    title: 'Visible Islands',
+    bib: BIB,
+    sections: [{ slug: 'intro', title: 'Introduction', draft: QUOTED_MATH, sources: [KEY] }],
+  });
+  const r = runCli(['done', '--yolo', '--raw', '--format', 'docx'], root);
+  const out = r.stdout + r.stderr;
+  assert.equal(r.status, 2, out);
+  assert.match(out, /BLOCKED/);
+  for (const doi of ['10.9999/right', '10.9999/left', '10.9999/gg']) assert.ok(out.includes(`"${doi}" is RAW_CITATION`), `${doi} is named: ${out}`);
+  const exportDir = join(root, '.paper', 'export');
+  assert.deepEqual(existsSync(exportDir) ? readdirSync(exportDir) : [], [], 'nothing is exported');
+});
+
 test('cross-check: without Pandoc, verify says once that it did not run, and verifies as before', () => {
   const v = verifySection(citingDraft([KEY]), BIB, { PATH: pathWithoutPandoc() });
   assert.equal(v.status, 0, v.out);
