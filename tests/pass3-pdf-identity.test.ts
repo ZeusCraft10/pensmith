@@ -228,8 +228,12 @@ for (const above of [
   'Supplement to Food Policy',
   'Supplementary Information: The online version contains supplementary material available at',
   'Electronic supplementary material: The online version of this article contains supplementary material, which is available to authorized users.',
+  // A footnote that says where its supplement "can be found".
+  'Supplementary material for this article can be found online.',
+  'Supplementary data for this article may be found online.',
+  'Supporting information for this article can be accessed online.',
 ]) {
-  test(`pass 3: "${above.slice(0, 40)}", which only starts like a supplement's heading, does not make an article a supplement`, async () => {
+  test(`pass 3: "${above.slice(0, 64)}", which only starts like a supplement's heading, does not make an article a supplement`, async () => {
     const results = await pass3(ARAGON_DRAFT, ARAGON_BIB, { '/article.pdf': aragonArticle([above]) });
     // Checked against the article, so the made-up wording is refused.
     assert.deepEqual(results.map((r) => r.verdict), ['NOT_FOUND'], showPass3(results));

@@ -355,7 +355,8 @@ const NOTICE = new RegExp(
 // goes on with "for", a colon, a full stop or a dash, or with a "to" that
 // takes a colon or comes before a quoted title. "to accompany" goes on to the
 // work too. Not one:
-//   - "Supplementary information is available online", a first page's
+//   - "Supplementary information is available online" or "Supplementary
+//     material for this article can be found online", a first page's
 //     footnote, nor the same footnote after a colon or a full stop
 //     ("Supplementary Information: The online version contains ...");
 //   - "Supplement to Food Policy" or "Supplement to Volume 12", a journal's
@@ -365,8 +366,10 @@ const SUPPLEMENT_WORDS =
   '^\\W*(?:(?:online|electronic|web|si|data)\\s+)*' +
   '(?:supplement(?:ary|al)?|appendix|appendices|supporting\\s+(?:information|materials?|data|text))' +
   '(?:\\s+(?:(?:and|&)\\s+)?(?:online|content|data|materials?|information|appendix|text|figures?|tables?|methods|files?))*';
-// What a first page's footnote on its supplement says: "... is available online", "The online version contains ...".
-const FOOTNOTE_WORDS = 'online version|(?:is|are) available|available (?:at|from|online|to)';
+// What a first page's footnote on its supplement says: "... is available
+// online", "The online version contains ...", "... can be found online".
+const FOOTNOTE_WORDS =
+  'online version|(?:is|are) available|available (?:at|from|online|to)|(?:can|may) be (?:found|accessed|downloaded|viewed)';
 const SUPPLEMENT_HEADING = new RegExp(
   SUPPLEMENT_WORDS +
     '(?:\\s+(?:s?\\d+|[a-z]))?' +
@@ -381,8 +384,8 @@ const SUPPLEMENT_HEADING = new RegExp(
 // is known, the line is a heading only when it goes on to the title
 // (supplementToHeads).
 const SUPPLEMENT_TO = new RegExp(`${SUPPLEMENT_WORDS}\\s+to\\s*$`, 'i');
-// The same footnote broken after "to", which may also say its supplement "can be found online".
-const SUPPLEMENT_NOTE = new RegExp(`\\b(?:${FOOTNOTE_WORDS}|can be (?:found|accessed|downloaded|viewed))\\b`, 'i');
+// The same footnote broken after "to".
+const SUPPLEMENT_NOTE = new RegExp(`\\b(?:${FOOTNOTE_WORDS})\\b`, 'i');
 
 /**
  * Whether `line` is a notice's or a supplement's heading: the work under it
