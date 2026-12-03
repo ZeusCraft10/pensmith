@@ -9,7 +9,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,6 +19,8 @@ import { INTAKE_ANSWERS_JSON } from './lib/intake-answers.js';
 
 const JOURNEY_MODEL = fileURLToPath(new URL('./lib/journey-generator.ts', import.meta.url));
 const FAILING_MODEL = fileURLToPath(new URL('./lib/failing-generator.ts', import.meta.url));
+// Proposes two search scopes, so research stops to ask which (tests/research-queries.test.ts).
+const SCOPES_MODEL = fileURLToPath(new URL('./lib/research-queries-generator.ts', import.meta.url));
 
 /** A paper whose intake is done, so its next step (research) asks the model first. */
 function startedPaper(): string {
@@ -89,4 +91,36 @@ test('gate answer: the step it finishes fails the way the step does when typed',
   assert.equal(r.status, 2, r.stdout + r.stderr);
   assert.match(failureLine(r.stderr), /^pensmith: REFUSED — refused to write .*symbolic link/);
   assert.doesNotMatch(r.stderr, /dispatch of/);
+});
+
+test('gate answer: a step it finishes that the cost cap refuses fails exactly as the typed step does', () => {
+  // Research stops to ask which scope to search. The answer runs the search
+  // (recorded Crossref works), and the source evaluator's model call is the
+  // one the cap refuses.
+  const root = mkdtempSync(join(tmpdir(), 'pensmith-umbrella-scope-'));
+  mkdirSync(join(root, '.paper'), { recursive: true });
+  writeFileSync(join(root, '.paper', 'INTAKE.md'), '# Intake\n\nTopic: a topic no recorded registry answers\nDiscipline: other\n');
+  const works = { RESEARCH_QUERIES_FIRST: 'citekey stability first run' };
+  const asked = scriptedCli(SCOPES_MODEL, works)(root, ['research', '--queries=1']);
+  assert.equal(asked.status, 3, asked.stdout + asked.stderr);
+  const ref = String(pendingDecision(asked.stdout)['ref']);
+
+  // The same paper with the same answer recorded, for the step typed by hand.
+  const typedRoot = mkdtempSync(join(tmpdir(), 'pensmith-umbrella-typed-'));
+  cpSync(root, typedRoot, { recursive: true });
+  const gateFile = join(typedRoot, '.paper', 'gates', 'research-scope.json');
+  const record = JSON.parse(readFileSync(gateFile, 'utf8')) as Record<string, unknown>;
+  writeFileSync(gateFile, JSON.stringify({ ...record, answer: { options: ['three queries'], answered_at: new Date().toISOString() } }));
+
+  const capped = scriptedCli(SCOPES_MODEL, { ...works, PENSMITH_COST_CAP_USD: '0.000001' });
+  const typed = capped(typedRoot, ['research']);
+  assert.equal(typed.status, 2, typed.stdout + typed.stderr);
+  const expected = failureLine(typed.stderr);
+  assert.match(expected, /^pensmith: REFUSED — .*cost cap/);
+
+  const r = capped(root, ['gate', 'answer', ref, 'three queries']);
+  assert.equal(r.status, typed.status, r.stdout + r.stderr);
+  assert.equal(failureLine(r.stderr), expected);
+  assert.doesNotMatch(r.stderr, /dispatch of/);
+  assert.doesNotMatch(r.stderr, /\n\s+at /, 'no stack trace');
 });
