@@ -67,6 +67,7 @@ export const MATH_RUNS_ON = [
   // the next line is a definition's text.
   `- a $x\\\n  + y${RUNS_ON}`,
   `Term\n:   def $x \\\n\n    y${RUNS_ON}`,
+  `a $x \\\n\ny${RUNS_ON}`,
   // A block quote is read as a draft of its own, as at top level: its lines,
   // a lazy line without `>` included, are one paragraph, an item's or a
   // definition's, up to a `>` line with nothing after it, and a later `>`
@@ -83,6 +84,10 @@ export const MATH_RUNS_ON = [
   `> a\n>\nb $x\n> - y${RUNS_ON}`,
   `- > a $x\n  > - y${RUNS_ON}`,
   `> a $x \\\n>\n> y${RUNS_ON}`,
+  // A fence under a line of a paragraph in a block quote is text of that
+  // paragraph, so math runs on across it.
+  `> a $x\n> ~~~\n> b\n> ~~~\n> y${RUNS_ON}`,
+  `> a $x\n> \`\`\`\n> b\n> \`\`\`\n> y${RUNS_ON}`,
 ];
 
 // Pandoc ends the math at the line break, so `[@k]` is a citation and the
@@ -161,6 +166,20 @@ export const MATH_ENDS = [
   `> - a $x\n  - c${ENDED}`,
   `> a $x\n    > c\n${ENDED.trimStart()}`,
   `> a $x\n\t> c\n${ENDED.trimStart()}`,
+  // In a block quote, a heading, a rule and a fenced code block are blocks
+  // of their own, so the line under one opens a block: a term, or a list.
+  `> # H\n> a $x\n> :${ENDED}`,
+  `> ## H\n> Term $x\n> :${ENDED}`,
+  `> ---\n> Term $x\n> :${ENDED}`,
+  `> ***\n> - a $x\n> -${ENDED}`,
+  `> ~~~\n> b\n> ~~~\n> Term $x\n> :${ENDED}`,
+  // An item with no text after its marker takes its text from the next
+  // line, a lazy one too, which opens a block there: a term ends the math.
+  `> - \n:   $x\n:${ENDED}`,
+  `> -\n:   $x\n:${ENDED}`,
+  `> - \n> :   $x\n> :${ENDED}`,
+  `> - \nTerm $x\n:${ENDED}`,
+  `1. \n:   $x\n:${ENDED}`,
 ];
 
 /**
@@ -183,6 +202,38 @@ export const DOLLAR_IN_ITEM_CODE = [
   '- a\n  - b\n\n        code $x\n    [@k] y$ more',
   'Term\n:   def\n\n        code $x\n    [@k] y$ more',
   '[^1]: note\n\n        code $x\n    [@k] y$ more\n\nText[^1]',
+  // After a blank line, a block indented less than the text of every item,
+  // definition and note of the list ends the list, so a line four columns
+  // in under it is code at the margin.
+  '-   a\n\n  Out of the list.\n\n      code $x\n  [@k] y$ more',
+  '1.  a\n\n   Out of the list.\n\n      code $x\n   [@k] y$ more',
+  '-   a\n\n  Out of the list.\n\n    code $x\n  [@k] y$ more',
+  '- a\n  - b\n\n Out of the list.\n\n     code $x\n [@k] y$ more',
+  'Term\n:   def\n\n  Out of the list.\n\n      code $x\n  [@k] y$ more',
+  '[^1]: note\n\n  Out of the note.\n\n      code $x\n  [@k] y$ more\n\nText[^1]',
+];
+
+/**
+ * Drafts whose `$` stands in a fenced code block in a block quote or a list
+ * item: Pandoc reads a quote's or an item's text as a draft of its own, so
+ * a fence that opens a block there opens a code block however far in the
+ * item's text stands, and a lazy line in it is code too. The `$` opens no
+ * math, and Pandoc cites `k` under the closer.
+ */
+export const DOLLAR_IN_SPLIT_FENCE = [
+  '> ~~~\n> code $x\n> ~~~\n> [@k] y$ more',
+  '> ```\n> code $x\n> ```\n> [@k] y$ more',
+  '> ~~~ {.python}\n> code $x\n> ~~~\n> [@k] y$ more',
+  '> ~~~~\n> code $x\n> ~~~\n> ~~~~\n> [@k] y$ more',
+  '> text\n>\n> ~~~\n> code $x\n> ~~~\n> [@k] y$ more',
+  '> > ~~~\n> > code $x\n> > ~~~\n> > [@k] y$ more',
+  '> - a\n>\n>   ~~~\n>   code $x\n>   ~~~\n>   [@k] y$ more',
+  '- > ~~~\n  > code $x\n  > ~~~\n  > [@k] y$ more',
+  '> ~~~\ncode $x\n> ~~~\n> [@k] y$ more',
+  '> ~~~\n> code $x\n~~~\n> [@k] y$ more',
+  '-   ~~~\n    code $x\n    ~~~\n    [@k] y$ more',
+  '1.  ~~~\n    code $x\n    ~~~\n    [@k] y$ more',
+  '-   a\n\n    ~~~\n    code $x\n    ~~~\n    [@k] y$ more',
 ];
 
 /**
@@ -217,15 +268,25 @@ const typedAfter = (doi: string): string => `in ${doi}, 12(3), 45-67 and [1] it 
 
 /**
  * Drafts in which a `$` opens no formula that Pandoc 3.1.3 reads: math in a
- * block quote ends at the next item of a list there, or at a `>` line with
- * nothing else on it, and a `$` in an indented code block in a list item is
- * code. Each prints `doi`, a volume and its pages and a numeric marker as
- * text after it; read as one formula, the `$` signs would hide all three. In
- * a block quote that text is a quotation (`quoted`), and a numeric marker in
- * a quotation is read as the source's own.
+ * block quote ends at the next item of a list or the next definition there,
+ * or at a `>` line with nothing else on it, and a `$` in a fenced code block
+ * in a block quote, or in an indented code block in a list item or under
+ * one, is code. Each prints `doi`, a volume and its pages and a numeric
+ * marker as text after it; read as one formula, the `$` signs would hide all
+ * three. In a block quote that text is a quotation (`quoted`), and a numeric
+ * marker in a quotation is read as the source's own wherever the math ends,
+ * so there only the DOI and the pages show where the math ended.
  */
 export const TYPED_AFTER_ENDED_MATH: ReadonlyArray<{ shape: string; md: string; doi: string; quoted: boolean }> = [
   { shape: 'a list in a block quote', md: `> - A bound $x\n> - ${typedAfter('10.9999/q1')}`, doi: '10.9999/q1', quoted: true },
   { shape: 'a blank `>` line', md: `> A bound $x \\big\n>\n> ${typedAfter('10.9999/b8')}`, doi: '10.9999/b8', quoted: true },
   { shape: 'an indented code block in a list item', md: `- A list\n\n      code $x\n  ${typedAfter('10.9999/c1')}`, doi: '10.9999/c1', quoted: false },
+  { shape: 'a definition list in a block quote', md: `> Term\n> : A bound $x\n> : ${typedAfter('10.9999/d1')}`, doi: '10.9999/d1', quoted: true },
+  { shape: 'a fenced code block in a block quote', md: `> ~~~\n> code $x\n> ~~~\n> ${typedAfter('10.9999/f1')}`, doi: '10.9999/f1', quoted: true },
+  {
+    shape: 'an indented code block under a list a paragraph ended',
+    md: `-   A list\n\n  A paragraph after it.\n\n      code $x\n  ${typedAfter('10.9999/c2')}`,
+    doi: '10.9999/c2',
+    quoted: false,
+  },
 ];

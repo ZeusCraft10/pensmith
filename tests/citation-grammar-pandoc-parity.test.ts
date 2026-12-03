@@ -27,7 +27,8 @@ import { decodeEntities } from '../bin/lib/csl-html.js';
 import { namedEntities } from '../bin/lib/html-entities.js';
 import { needsTool } from './lib/export-fixture.js';
 import {
-  DISPLAY_MATH_IN_DEFINITION, DOLLAR_IN_ITEM_CODE, DOLLAR_NOT_IN_ITEM_CODE, MATH_ENDS, MATH_RUNS_ON, quotationAfterMathInDefinition,
+  DISPLAY_MATH_IN_DEFINITION, DOLLAR_IN_ITEM_CODE, DOLLAR_IN_SPLIT_FENCE, DOLLAR_NOT_IN_ITEM_CODE, MATH_ENDS, MATH_RUNS_ON,
+  quotationAfterMathInDefinition,
 } from './lib/math-lines.js';
 
 /** Pandoc's AST of `md`, read as the export and the cross-check read it (PANDOC_READER). */
@@ -175,11 +176,23 @@ const CORPUS = [
   // next sibling opens.
   ...MATH_RUNS_ON,
   ...MATH_ENDS,
-  // A `$` in an indented code block in a list item opens no math; one in a
-  // line indented less is a paragraph's.
+  // A `$` in an indented code block in a list item, or in a fenced one in a
+  // block quote or a list item, opens no math; one in a line indented less
+  // is a paragraph's.
   ...DOLLAR_IN_ITEM_CODE,
+  ...DOLLAR_IN_SPLIT_FENCE,
   ...DOLLAR_NOT_IN_ITEM_CODE,
   `${DISPLAY_MATH_IN_DEFINITION}\n`,
+];
+
+// Drafts with a fenced code block in a block quote, under a paragraph of
+// it. The grammar reads the code's text into the quote's quotation, which
+// Pandoc's leaves out, so the cross-check reports Pandoc's quotation as one
+// the grammar does not read, and verify blocks. A case the grammar comes to
+// read as Pandoc does fails below; drop it from this list then.
+const QUOTE_WITH_FENCE = [
+  '> text\n>\n> ~~~\n> code $x\n> ~~~\n> [@k] y$ more',
+  '> - a\n>\n>   ~~~\n>   code $x\n>   ~~~\n>   [@k] y$ more',
 ];
 
 // Drafts where a code span runs on past a line break. Pandoc reads it as
@@ -317,11 +330,18 @@ test('pandoc parity: where a code span runs on past a line break, the grammar re
 
 test('pandoc parity: every quotation Pandoc reads is one the grammar finds', needsTool('pandoc'), async () => {
   // Pandoc reads a few drafts at a time: each read is a process of its own.
-  const drafts = [...QUOTE_CORPUS, ...CORPUS, ...READS_MORE, ...NO_QUOTE_CORPUS];
+  const drafts = [...QUOTE_CORPUS, ...CORPUS, ...READS_MORE, ...NO_QUOTE_CORPUS].filter((md) => !QUOTE_WITH_FENCE.includes(md));
   for (let i = 0; i < drafts.length; i += 8) {
     const batch = drafts.slice(i, i + 8);
     const missed = await Promise.all(batch.map(quotesMissed));
     batch.forEach((md, k) => assert.deepEqual(missed[k], [], md));
+  }
+});
+
+test('pandoc parity: a quotation in a block quote that holds a fenced code block is one the cross-check reports', needsTool('pandoc'), async () => {
+  for (const md of QUOTE_WITH_FENCE) {
+    assert.ok(CORPUS.includes(md), md);
+    assert.notDeepEqual(await quotesMissed(md), [], md);
   }
 });
 

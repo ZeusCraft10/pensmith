@@ -555,12 +555,14 @@ test("Pandoc's reading holds the text it prints as prose: no math, code, raw mar
   ], reading.prose);
 });
 
-// Pandoc ends math in a block quote at the next item of a list there or at
-// a `>` line with nothing else on it, and reads an indented line after a
-// blank one in a list item as code, so the docx holds the DOI, the volume and
-// its pages and the numeric marker after the `$`. Pandoc's own prose holds the
-// DOI, but only the grammar reports the other two, so it must read the same.
-test('cross-check: through the real verify and done, typed citations after a `$` that ends in a block quote or stands in a list item\'s indented code are RAW_CITATION and block', needsTool('pandoc'), async () => {
+// Pandoc ends math in a block quote at the next item of a list or the next
+// definition there or at a `>` line with nothing else on it, and reads a
+// fenced code block in a block quote, and an indented line after a blank one
+// in a list item or under one, as code, so the docx holds the DOI, the volume
+// and its pages and the numeric marker after the `$`. Pandoc's own prose
+// holds the DOI, but only the grammar reports the other two, so it must read
+// the same.
+test('cross-check: through the real verify and done, typed citations after a `$` that ends in a block quote or stands in code there or in a list item are RAW_CITATION and block', needsTool('pandoc'), async () => {
   for (const { shape, md, doi, quoted } of TYPED_AFTER_ENDED_MATH) {
     const draft = `One claim rests on this work [@${KEY}].\n\n${md}\n`;
     const reading = await readWithPandoc(draft);
@@ -568,7 +570,8 @@ test('cross-check: through the real verify and done, typed citations after a `$`
     if (reading.status !== 'read') continue;
     assert.deepEqual(reading.math, [], `${shape}: Pandoc reads no math here`);
     // In a block quote the typed citations are a quotation, whose numeric
-    // markers are the source's own.
+    // markers are the source's own: no `[1]` row there is that rule, not a
+    // sign of where the math ended, which the DOI's and the pages' rows show.
     const typed = quoted ? [doi, '12(3), 45-67'] : [doi, '12(3), 45-67', '[1]'];
     const v = verifySection(`# Introduction\n\n${draft}`, BIB);
     assert.deepEqual(rawKeys(v), typed, `${shape}: ${JSON.stringify(v.record.citations)}`);

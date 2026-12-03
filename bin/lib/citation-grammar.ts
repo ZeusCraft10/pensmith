@@ -648,9 +648,12 @@ function mathLines(
   inInline: (offset: number) => boolean,
 ): (a: number, b: number, escaped: boolean) => boolean {
   // The splits each line ends in, from `first` on, how many of them stand
-  // outside the frame where it is blank (InSplits.blankAt), and its text
-  // there when it opens a block of that frame (or null).
-  const placed: Array<{ splits: Split[]; blankAt: number; opens: string | null }> = [];
+  // outside the frame where it is blank (InSplits.blankAt), its text there
+  // when it opens a block of that frame (or null), for a line of a fenced
+  // code block in a split the line that closes it (or -1), and whether the
+  // line under it opens a block: it is an ATX heading or a rule that opens
+  // one, or a list item with no text after its marker.
+  const placed: Array<{ splits: Split[]; blankAt: number; opens: string | null; fenceTo: number; opensUnder: boolean }> = [];
   const indents: Array<{ indent: number; t: string }> = []; // each line's, from `first` on
   const indentOf = (line: number): { indent: number; t: string } => (indents[line - first] ??= indentAndText(ls[line]!.text));
   // A block that opens at the margin with no list marker stands in no list
@@ -700,14 +703,48 @@ function mathLines(
     }
     return { kept: splits.length, r, t, blankAt };
   };
+  // Pandoc reads a block quote's text, a list item's, a definition's and a
+  // note's as a draft of its own, so a fence that opens a block there opens
+  // a code block as at the margin, however far the split's text is
+  // indented. Its closer is the first later line that closes it in the same
+  // frame (`splits`), with no line between that leaves the frame; with none,
+  // the fence is text. A search that found no closer saw no run of `ch` as
+  // long as the fence's, so a later fence of the same frame and `ch`, no
+  // shorter, has none either (`noCloser`).
+  const noCloser = new Map<string, { to: number; longest: number }>();
+  const splitFenceCloser = (splits: readonly Split[], line: number, ch: string, size: number): number => {
+    const frame = `${ch}${splits.map((s) => `${s.kind}:${s.dedent}:${s.capped}:${s.marginUnknown === true}`).join('|')}`;
+    const seen = noCloser.get(frame);
+    if (seen !== undefined && line < seen.to && size > seen.longest) return -1;
+    let longest = 0; // the longest run of `ch` alone on a line passed over
+    let blankAbove = Infinity;
+    let k = line + 1;
+    for (; k < ls.length; k += 1) {
+      const at = walk(splits, k, blankAbove);
+      if (at.kept < splits.length) break;
+      const run = at.r <= 3 ? runLength(at.t, 0, ch) : 0;
+      if (run > 0 && BLANK_TEXT.test(at.t.slice(run))) {
+        if (run >= size) return k;
+        longest = Math.max(longest, run);
+      }
+      blankAbove = at.blankAt;
+    }
+    noCloser.set(frame, { to: k, longest });
+    return -1;
+  };
   // The splits line `line` ends in, given those of the line before it.
   const place = (above: (typeof placed)[number] | undefined, line: number): (typeof placed)[number] => {
     const j = line - first;
     const before = above?.splits ?? [];
+    // A line of a fenced code block in a split, up to its closer, is code:
+    // it opens nothing, and the line after the closer opens a block.
+    if (above !== undefined && above.fenceTo >= line) {
+      return { splits: [...before], blankAt: walk(before, line, Infinity).blankAt, opens: null, fenceTo: above.fenceTo, opensUnder: false };
+    }
     // After the first line, a line in no split opens none: a line opens one
     // only where it ends one or stands in a list item.
     if (j > 0 && (before.length === 0 || inInline(ls[line]!.start))) {
-      return { splits: [...before], blankAt: walk(before, line, Infinity).blankAt, opens: null };
+      return { splits: [...before], blankAt: walk(before, line, Infinity).blankAt, opens: null, fenceTo: -1, opensUnder: false };
     }
     // Where the line above is blank in the splits it ends in: in the same
     // frames as in those it was read in, as a blank line opens none.
@@ -724,9 +761,12 @@ function mathLines(
       r = 0;
     }
     const lineStart = out.length;
-    // A line under one blank where it stands opens a block there.
+    // A line under one blank where it stands opens a block there, as does
+    // one under a code block's closer, a heading, a rule or an item with no
+    // text: Pandoc reads the item's text from the next line, so a term or a
+    // list item there is one (`> - ` / `:   a $x` / `: [@k] y$`).
     const afterBlank = blankAbove <= keep;
-    let fresh = j === 0 || ended === 'lines' || ended === 'term' || afterBlank;
+    let fresh = j === 0 || ended === 'lines' || ended === 'term' || afterBlank || above?.fenceTo === line - 1 || above?.opensUnder === true;
     let opens: string | null = null;
     for (;;) {
       const capped = out.length > 0 || !listed;
@@ -781,18 +821,34 @@ function mathLines(
         r = rest.length - t.length;
         continue;
       }
+      // In a split, a fence that opens a block and closes there opens a
+      // code block, so a `$` in it opens no math (`> ~~~` / `> code $x`).
+      // At the margin the blocks are read before math is (readStructure).
+      const blockStart = fresh && r <= 3 && out.length > 0;
+      const fence = blockStart ? FENCE_OPEN.exec(t) : null;
+      if (fence && FENCE_INFO.test(fence[2]!)) {
+        const closer = splitFenceCloser(out, line, fence[1]![0]!, fence[1]!.length);
+        if (closer > line) return { splits: out, blankAt: at.blankAt, opens: null, fenceTo: closer, opensUnder: false };
+      }
       if (fresh && t !== '') opens = ' '.repeat(r) + t;
       // A paragraph's first line is a term when a definition follows it.
+      // Otherwise a heading or a rule that opens a block in a split is a
+      // block of one line, and the line under it opens one.
       const next = line + 1 < ls.length ? walk(out, line + 1, Infinity) : null;
       if (fresh && t !== '' && next && next.kept === out.length && DEFINITION_MARKER.test(next.t) && next.r <= 2) {
         out.push({ kind: 'term', dedent: 0, capped: true });
+      } else if (blockStart && (ATX_HEADING.test(t) || BULLET_RULE.test(t))) {
+        return { splits: out, blankAt: at.blankAt, opens, fenceTo: -1, opensUnder: true };
       }
       break;
     }
-    return { splits: out, blankAt: at.blankAt, opens };
+    const emptyItem = t === '' && out.length > lineStart && out.at(-1)!.kind === 'item';
+    return { splits: out, blankAt: at.blankAt, opens, fenceTo: -1, opensUnder: emptyItem };
   };
   return (a, b, escaped) => {
     for (let line = first + placed.length; line <= a; line += 1) placed.push(place(placed.at(-1), line));
+    // Math does not open in a code block: a `$` there is code.
+    if (placed[a - first]!.fenceTo >= 0) return true;
     const splits = placed[a - first]!.splits;
     // The line above `b` stays in every split, or the math would have ended there.
     const at = walk(splits, b, walk(splits, b - 1, Infinity).blankAt);
@@ -817,6 +873,9 @@ function mathEnd(md: string, at: number, line: number, endsAt: (a: number, b: nu
     if (ch === '\\') {
       // A backslash takes the next character, a line break too (Pandoc then
       // reads on past a blank line), but not into a block Pandoc split off.
+      // Pandoc reads a CRLF line break as a `\n` one, so the backslash takes
+      // the `\r` with the `\n`.
+      if (md[q + 1] === '\r' && md[q + 2] === '\n') q += 1;
       if (md[q + 1] === '\n') {
         b += 1;
         if (endsAt(line, b, true)) return -1;
@@ -1079,22 +1138,29 @@ interface Opener { marker: number; text: number }
  * Push onto `open` the list items, definitions and notes `text` opens, after
  * taking off those it is not in: those whose text stands right of its own
  * marker. A definition's or a note's text stands four columns past its
- * marker, an item's where listContentColumn says.
+ * marker, an item's where listContentColumn says. Gives the least column a
+ * line after a blank one may stand at and still be in one it opens with its
+ * marker three columns in or less (or Infinity): an item's text, and four
+ * for a definition or a note, which Pandoc reads on in from four columns
+ * past the block it stands in, wherever its marker is.
  */
-function pushOpeners(open: Opener[], text: string): void {
+function pushOpeners(open: Opener[], text: string): number {
   let { indent: col, t } = indentAndText(text);
   if (col <= 3 && (NOTE_OPENS.test(t) || DEFINITION_MARKER.test(t) || /^[:~]$/.test(t))) {
     closeOpeners(open, col);
     open.push({ marker: col, text: col + 4 });
-    return;
+    return 4;
   }
+  let first = Infinity;
   for (let w = listContentColumn(t); w >= 0; w = listContentColumn(t)) {
     closeOpeners(open, col);
     open.push({ marker: col, text: col + w });
+    if (col <= 3 && first === Infinity) first = col + w;
     const rest = t.slice(w);
     t = rest.trimStart();
     col += w + rest.length - t.length;
   }
+  return first;
 }
 
 /** Take off `open` the openers a line at `indent` stands outside: those whose text stands right of it. */
@@ -1133,6 +1199,11 @@ function readStructure(
   // the outermost: after a blank line, a block in one is code from four
   // columns past its text.
   const openers: Opener[] = [];
+  // The least column a line after a blank one may stand at and still be in
+  // a list item, a definition or a note opened three columns in or less
+  // since the text was last at the margin (pushOpeners): one indented less
+  // stands in none of them, whatever `openers` holds.
+  let listMargin = Infinity;
   // Read as code the indented code block at line `from`: it runs on over
   // lines blank or indented `min` columns or more. Gives its last line.
   const indentedCode = (from: number, min: number): number => {
@@ -1148,8 +1219,15 @@ function readStructure(
   for (let i = 0; i < ls.length;) {
     const text = ls[i]!.text;
     if (BLANK_TEXT.test(text)) { afterBlank = true; closed = false; i += 1; continue; }
-    // A block at the margin after a blank line ends any list before it.
-    if (afterBlank && indentWidth(text) === 0 && !MAY_OPEN_ITEM.test(text)) { inList = false; mayBeInList = false; openers.length = 0; }
+    // A block at the margin after a blank line ends any list before it, and
+    // so does one indented less than the text of every item, definition and
+    // note of the list: Pandoc reads on in one only from its text's column.
+    if (afterBlank && indentWidth(text) < Math.max(1, listMargin) && !MAY_OPEN_ITEM.test(text)) {
+      inList = false;
+      mayBeInList = false;
+      openers.length = 0;
+      listMargin = Infinity;
+    }
     // After a blank line, a line is in only the items, definitions and notes
     // it is indented to the text of.
     if (afterBlank) closeOpeners(openers, indentWidth(text));
@@ -1211,7 +1289,7 @@ function readStructure(
     code.push(...inline);
     for (let j = i; j <= block.last; j += 1) {
       if (MAY_OPEN_ITEM.test(ls[j]!.text)) mayBeInList = true;
-      pushOpeners(openers, ls[j]!.text);
+      listMargin = Math.min(listMargin, pushOpeners(openers, ls[j]!.text));
     }
     i = block.last + 1;
     afterBlank = false;

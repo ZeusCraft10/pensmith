@@ -239,13 +239,16 @@ test('verify without Pandoc: math that runs on in a definition hides no citation
   assertEachNotFound(v, [['a quotation after math that runs on in a definition', BAD[2]!]]);
 });
 
-test("verify without Pandoc: typed citations after a `$` that ends in a block quote or stands in a list item's indented code are RAW_CITATION and block", () => {
-  // Pandoc ends math in a block quote at the next item of a list there or at
-  // a blank `>` line, and reads an indented line after a blank one in a list
-  // item as code, so it prints the DOI, the volume and its pages and the
-  // numeric marker after the `$`. Without Pandoc the grammar alone must read
-  // them. In a block quote they are a quotation, whose numeric markers are
-  // the source's own.
+test("verify without Pandoc: typed citations after a `$` that ends in a block quote or stands in code there or in a list item are RAW_CITATION and block", () => {
+  // Pandoc ends math in a block quote at the next item of a list or the next
+  // definition there or at a blank `>` line, and reads a fenced code block in
+  // a block quote, and an indented line after a blank one in a list item or
+  // under one, as code, so it prints the DOI, the volume and its pages and
+  // the numeric marker after the `$`. Without Pandoc the grammar alone must
+  // read them. In a block quote they are a quotation, whose numeric markers
+  // are the source's own: there no `[1]` row is a rule for quotations, not a
+  // sign of where the math ended, which the DOI's and the pages' rows show
+  // (the prose test checks the `[1]` is prose too).
   for (const { shape, md, doi, quoted } of TYPED_AFTER_ENDED_MATH) {
     const v = verifySection(`# Introduction\n\nOne claim rests on this work [@${KEY}].\n\n${md}\n`, BIB, { PATH: pathWithoutPandoc() });
     const raw = v.record.citations.filter((c) => c.verdict === 'RAW_CITATION').map((c) => c.citekey);

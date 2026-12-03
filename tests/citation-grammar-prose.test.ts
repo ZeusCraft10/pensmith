@@ -11,10 +11,11 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { codeRanges, findCitations, findQuotes, findRawCitations } from '../bin/lib/citation-grammar.js';
+import { codeRanges, findCitations, findQuotes, findRawCitations, inSorted, nonProseRanges } from '../bin/lib/citation-grammar.js';
 import { draftProblems } from '../bin/lib/drafter-input.js';
 import {
-  DISPLAY_MATH_IN_DEFINITION, DOLLAR_IN_ITEM_CODE, DOLLAR_NOT_IN_ITEM_CODE, MATH_ENDS, MATH_RUNS_ON, quotationAfterMathInDefinition,
+  DISPLAY_MATH_IN_DEFINITION, DOLLAR_IN_ITEM_CODE, DOLLAR_IN_SPLIT_FENCE, DOLLAR_NOT_IN_ITEM_CODE, MATH_ENDS, MATH_RUNS_ON,
+  quotationAfterMathInDefinition, TYPED_AFTER_ENDED_MATH,
 } from './lib/math-lines.js';
 
 const keys = (md: string): string[] => findCitations(md).flatMap((c) => c.items.map((i) => i.key));
@@ -675,6 +676,13 @@ test('math in a list item, a definition, a line block or a note runs on as far a
   assert.deepEqual(raws(DISPLAY_MATH_IN_DEFINITION), []);
   assert.deepEqual(keys(DISPLAY_MATH_IN_DEFINITION), ['k']);
   for (const md of [...MATH_RUNS_ON, ...MATH_ENDS]) assert.deepEqual(keys(md), ['k'], JSON.stringify(md));
+  // Pandoc reads a CRLF line break as a `\n` one, one a backslash takes too:
+  // read as a backslash before a `\r`, it would end the math at a blank line,
+  // and its closing `$` would open math that hides `[@k]`.
+  for (const md of [...MATH_RUNS_ON, ...MATH_ENDS]) {
+    const crlf = md.replace(/\n/g, '\r\n');
+    assert.deepEqual(keys(crlf), ['k'], JSON.stringify(crlf));
+  }
 });
 
 test('a `$` in an indented code block in a list item, a definition or a note opens no math, and one in a paragraph there does', () => {
@@ -683,6 +691,25 @@ test('a `$` in an indented code block in a list item, a definition or a note ope
   // hiding the citation Pandoc prints on the line under the code.
   for (const md of DOLLAR_IN_ITEM_CODE) assert.deepEqual(keys(md), ['k'], JSON.stringify(md));
   for (const md of DOLLAR_NOT_IN_ITEM_CODE) assert.deepEqual(keys(md), [], JSON.stringify(md));
+});
+
+test('a `$` in a fenced code block in a block quote or a list item opens no math', () => {
+  // Pandoc reads the fence there as a code block. Read as an opener, its `$`
+  // would make math up to the next `$`, hiding the citation under the closer.
+  for (const md of DOLLAR_IN_SPLIT_FENCE) assert.deepEqual(keys(md), ['k'], JSON.stringify(md));
+});
+
+test('typed citations after a `$` that opens no math Pandoc reads stand in prose, a numeric marker in a quotation too', () => {
+  // A numeric marker in a block quote is not reported, as the source's own,
+  // so the verify tests cannot see whether math hides it: this checks it is
+  // prose, as the DOI and the volume and its pages are.
+  for (const { shape, md, doi } of TYPED_AFTER_ENDED_MATH) {
+    const skip = nonProseRanges(md);
+    for (const typed of [doi, '12(3), 45-67', '[1]']) {
+      const at = md.indexOf(typed);
+      assert.ok(at >= 0 && !inSorted(skip, at) && !inSorted(skip, at + typed.length - 1), `${shape}: ${typed}`);
+    }
+  }
 });
 
 test('math in a long loose definition list is read in time that grows with its length, not its square', () => {
