@@ -25,7 +25,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { packageRoot, paperConfigFile } from './paths.js';
-import { fetch as httpFetch } from './http.js';
+import { fetch as httpFetch, mayHaveReachedServer } from './http.js';
 import { isOfflineMode, OFFLINE_SKIP_NOTE } from './network-mode.js';
 import { assertBudget, reserveWithinCostCap, appendCost, type CostCapHold } from './budget.js';
 import { confirmOrNo } from './prompts.js';
@@ -398,7 +398,24 @@ async function scoreWithGptzero(
     }, opts.paperRoot);
 
     return parseGptzeroResponse(JSON.parse(resp.body));
-  } catch {
+  } catch (err) {
+    // A request that may have reached GPTZero before the connection broke may
+    // be billed with no answer back: the cap is charged its estimate (the
+    // hold is released only after, in finally).
+    if (mayHaveReachedServer(err)) {
+      try {
+        await appendCost({
+          ts: new Date().toISOString(),
+          scope: 'paper',
+          scopeId: HONESTY_BUDGET_SCOPE_ID,
+          provider: 'other',
+          costUsd: HONESTY_CALL_EST_USD,
+          estimated: true,
+        }, opts.paperRoot);
+      } catch {
+        // The score is advisory: a ledger that cannot be written does not stop the export.
+      }
+    }
     // Transport / budget / parse error → clean null skip (advisory-never-throws,
     // Pitfall 4 429 handling). The key value never enters this catch path.
     return null;

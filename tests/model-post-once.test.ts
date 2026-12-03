@@ -197,6 +197,17 @@ for (const failure of ['reset', 500] as const) {
       const score = await scoreHonestyWithOptions('Some paper text to score.', { consentGranted: true, disclosed: true, paperRoot: root });
       assert.equal(score, null);
       assert.equal(hits, 1);
+      // A connection lost after the request was sent may still be billed, so
+      // the cap is charged the score's estimate; an error answer is not.
+      const rows = costRows();
+      if (failure === 'reset') {
+        assert.equal(rows.length, 1, JSON.stringify(rows));
+        assert.equal(rows[0]!['scopeId'], 'honesty-gptzero');
+        assert.equal(rows[0]!['costUsd'], 0.02);
+        assert.equal(rows[0]!['estimated'], true);
+      } else {
+        assert.deepEqual(rows, []);
+      }
     } finally {
       setGlobalDispatcher(prev);
       await agent.close();
