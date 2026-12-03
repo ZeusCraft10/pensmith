@@ -658,14 +658,17 @@ const SIGNATURE = /^\s*(?:\p{Lu}\.\s*(?:-\s*)?){1,3}\p{Lu}[\p{L}'’-]+\.?\s*$/u
 /**
  * The names `line` prints when they are surely names wherever the line
  * stands, else undefined: two or more, or one with initials, or a signature
- * ending in a full stop. A label, a subject heading ("Infectious Disease")
+ * ending in a full stop. The byline is read as bylineOf reads it, set "By"
+ * its authors or with an email or an affiliation after them. A label, a subject heading ("Infectious Disease")
  * or a short title in title case or capitals ("Rhythmic Attention
  * Revisited") reads as one name.
  */
 function certainNames(line: string): string[] | undefined {
-  const names = bylineNames(line) ?? (SIGNATURE.test(line.normalize('NFC')) ? [line] : undefined);
+  const byline = bylineOf(line);
+  const names = byline?.names ?? (SIGNATURE.test(line.normalize('NFC')) ? [line] : undefined);
   if (!names) return undefined;
-  const surely = names.length >= 2 || /\.\s*$/.test(line) || names.some((n) => n.split(/\s+/).some((t) => INITIALS.test(t)));
+  // The full stop is the names' own, not the end of an affiliation after them.
+  const surely = names.length >= 2 || /\.\s*$/.test(byline?.text ?? line) || names.some((n) => n.split(/\s+/).some((t) => INITIALS.test(t)));
   return surely ? names : undefined;
 }
 
@@ -679,14 +682,24 @@ function othersByline(c: NamedWork, line: string): boolean {
 // Words an affiliation prints.
 const AFFILIATION = /\b(?:universit(?:y|ies|é|ät|à|ad)|department|institute|college|school|laborator(?:y|ies)|centre|center|hospital|faculty|academy)\b/i;
 
-/** The name of a byline that sets its affiliation after it on the same line ("John Smith, University of Somewhere"). */
-function nameBeforeAffiliation(line: string): string[] | undefined {
-  const at = line.search(/[,(]/);
-  return at > 0 && AFFILIATION.test(line.slice(at)) ? bylineNames(line.slice(0, at)) : undefined;
-}
-
 // An email address at the end of a byline, bare or in brackets ("John Smith (john@example.edu)").
 const BYLINE_EMAIL = /[\s,;]*[(<[]?\s*[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+\s*[)>\]]?\s*$/u;
+
+/**
+ * The names `line` prints as a byline, and the text that holds them, else
+ * undefined. Some journals set the byline "By John Smith", with the author's
+ * email after the names, or with the affiliation after them on the same line
+ * ("John Smith, University of Somewhere"); none of that is a name.
+ */
+function bylineOf(line: string): { names: string[]; text: string } | undefined {
+  const text = line.replace(/^\s*by\s+/i, '').replace(BYLINE_EMAIL, '');
+  const names = bylineNames(text);
+  if (names) return { names, text };
+  const at = text.search(/[,(]/);
+  if (at <= 0 || !AFFILIATION.test(text.slice(at))) return undefined;
+  const before = bylineNames(text.slice(0, at));
+  return before && { names: before, text: text.slice(0, at) };
+}
 
 /**
  * Whether line `i` of `lines` is another work's byline of one name, set
@@ -695,18 +708,15 @@ const BYLINE_EMAIL = /[\s,;]*[(<[]?\s*[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{
  * othersByline does not take one name on its own, since a subject heading
  * reads as one ("Infectious Disease"); under a line that could be a title, it
  * is a byline. The line above is no title when it names a field ("Reviewed
- * by:"), runs on to the name ("Translated by"), or is an affiliation. Some
- * journals set the byline "By John Smith", or with the author's email after
- * the name; neither is a name. Over one name, a line of three or four
- * capitalised words is taken for a title ("Rhythmic Attention Revisited" /
- * "John Smith"), though it reads as a name: a work's own opening rarely
- * stacks lone names but under a field's label. One of two words ("Timing
- * Matters") is still read as a name.
+ * by:"), runs on to the name ("Translated by"), or is an affiliation. Over
+ * one name, a line of three or four capitalised words is taken for a title
+ * ("Rhythmic Attention Revisited" / "John Smith"), though it reads as a
+ * name: a work's own opening rarely stacks lone names but under a field's
+ * label. One of two words ("Timing Matters") is still read as a name.
  */
 function bylineUnderTitle(c: NamedWork, lines: readonly string[], i: number): boolean {
   if (i === 0 || label(lines[i]!)) return false;
-  const line = lines[i]!.replace(/^\s*by\s+/i, '').replace(BYLINE_EMAIL, '');
-  const names = bylineNames(line) ?? nameBeforeAffiliation(line);
+  const names = bylineOf(lines[i]!)?.names;
   if (!names || names.some((n) => shareNamed(c, bylineWords(n)) > 0)) return false;
   return mayBeTitle(lines, i - 1, (l) => surelyNames(l, names.length === 1 ? 2 : 4));
 }

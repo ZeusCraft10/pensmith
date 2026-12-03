@@ -383,6 +383,22 @@ for (const byline of ['By John Smith', 'BY JOHN SMITH', 'John Smith (john.smith@
   }
 }
 
+// A byline of two names or more is another work's under a label or with no
+// title above it, also when set "By" its authors, with an email after them or
+// with their affiliation on the same line.
+for (const byline of [
+  'By John Smith and Ann Other', 'BY JOHN SMITH AND ANN OTHER', 'John Smith and Ann Other (john.smith@somewhere.edu)',
+  'John Smith and Ann Other john.smith@somewhere.edu', 'John Smith and Ann Other, University of Somewhere',
+]) {
+  for (const intro of [['Reply'], ['COMMENTARY'], []]) {
+    test(`pass 3: the byline "${byline}"${intro.length ? ` under "${intro[0]}"` : ''} above the work's title is another work's`, async () => {
+      const results = await pass3(COMMENTARY_DRAFT, doeBib(TIME_CELLS), { '/c.pdf': textPdf(overTimeCells([...intro, byline])) });
+      assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE'], showPass3(results));
+      assert.match(results[0]!.reason, anotherWorks(byline));
+    });
+  }
+}
+
 // The work's own PDF, with a real sentence of it and a made-up one.
 const OWN_SAYS = 'Hippocampal neurons fire at successive moments of a delay between two events.';
 const OWN_DRAFT = [
@@ -444,8 +460,12 @@ for (const [title, above] of [
   // ... and right above the title, a name of three words first.
   [TIME_CELLS, ['Reviewed by:', 'Maria Rossi', 'Paolo Bianchi']],
   [TIME_CELLS, ['Reviewed by:', 'Anna Maria Verdi', 'Paolo Bianchi']],
-  // The work's own byline, set "By" its authors above its title.
+  // The work's own byline, set "By" its authors above its title, or with an email or an affiliation.
   [TIME_CELLS, ['Research Article', 'By Jane Doe and Kim Roe']],
+  [TIME_CELLS, ['Research Article', 'By Jane Doe and Kim Roe (jane.doe@somewhere.edu)']],
+  [TIME_CELLS, ['Jane Doe and Kim Roe, University of Somewhere']],
+  // A sidebar's reviewer with an affiliation on the same line that ends in a full stop.
+  [TIME_CELLS, ['Reviewed by:', 'Ann Other, Institute of Things, Germany.']],
 ] as const) {
   test(`pass 3: a work's own PDF with "${above.join(' / ').slice(0, 50)}" above its title is the work`, async () => {
     const own = textPdf([...above, title, 'Jane Doe and Kim Roe', 'Abstract', OWN_SAYS]);
