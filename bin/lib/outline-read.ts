@@ -221,6 +221,13 @@ export function readOutline(root: string): OutlineRead {
     if (e instanceof PaperLinkError) throw e;
     return { ok: false, problem: 'invalid', detail: `.paper/OUTLINE.json cannot be read (${(e as Error).message.split('\n')[0]})` };
   }
+  // The list is checked as a table is, before anything uses it, even as the
+  // list last checked while an OUTLINE.md edit waits: a slug used twice would
+  // put two sections in one folder. Its sources are not checked here: the
+  // library changes after the outline is made (`pensmith revise` removes
+  // sources), and a read that refused then would stop every verb.
+  const problems = [...structureProblems(stored.sections), ...headingProblems(stored.title, stored.sections)];
+  if (problems.length > 0) return { ok: false, problem: 'invalid', detail: `.paper/OUTLINE.json: ${problems.join('; ')}` };
   if (md !== null && outlineMdHash(md) !== stored.outline_md_sha256) {
     return {
       ok: false,

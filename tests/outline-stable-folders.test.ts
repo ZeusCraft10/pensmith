@@ -193,8 +193,9 @@ test('the approval of a new outline names a section with work in it that the out
 });
 
 // A plain `pensmith outline` re-saves the stored OUTLINE.json. Each section
-// keeps the folder it records, even where a hand-edited OUTLINE.json repeats
-// a slug and the by-slug lookup holds only the last folder.
+// keeps the folder it records, even where a list repeats a slug and the
+// by-slug lookup holds only the last folder. (An OUTLINE.json that repeats a
+// slug is refused when it is read, so this is the folder lookup on its own.)
 test('a re-saved outline keeps each section\'s own recorded folder, even where OUTLINE.json repeats a slug', () => {
   assert.deepEqual(
     assignFolders([{ n: 1, slug: 'a', dir: '01-a' }, { n: 2, slug: 'a', dir: '02-a' }], new Map([['a', '02-a']]), ['01-a', '02-a']),
@@ -204,7 +205,7 @@ test('a re-saved outline keeps each section\'s own recorded folder, even where O
   assert.deepEqual(assignFolders([{ n: 1, slug: 'a', dir: '01-b' }], new Map([['a', '03-a']]), []), ['03-a']);
 });
 
-test('`pensmith outline` on an OUTLINE.json that repeats a slug records each section\'s own folder and orphans none', () => {
+test('`pensmith outline` refuses an OUTLINE.json that repeats a slug, saves nothing and orphans no folder', () => {
   const root = mkdtempSync(join(tmpdir(), 'pensmith-outline-dup-slug-'));
   const pdir = join(root, '.paper');
   mkdirSync(join(pdir, 'sections', '01-a'), { recursive: true });
@@ -214,9 +215,12 @@ test('`pensmith outline` on an OUTLINE.json that repeats a slug records each sec
   writeFileSync(join(pdir, 'OUTLINE.json'), JSON.stringify({
     $schemaVersion: 1, title: 'T', thesis: '', sections: [section(1, '01-a'), section(2, '02-a')], outline_md_sha256: 'x',
   }));
+  const before = readFileSync(join(pdir, 'OUTLINE.json'), 'utf8');
   const r = runCli(['outline'], root);
-  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stderr, /OUTLINE\.json: .*the slug a is used twice/, r.stderr);
   assert.doesNotMatch(r.stderr, /not a section of the outline any more/, r.stderr);
-  const stored = JSON.parse(readFileSync(join(pdir, 'OUTLINE.json'), 'utf8')) as { sections: Array<{ n: number; dir: string }> };
-  assert.deepEqual(stored.sections.map((s) => [s.n, s.dir]), [[1, '01-a'], [2, '02-a']]);
+  assert.equal(readFileSync(join(pdir, 'OUTLINE.json'), 'utf8'), before, 'OUTLINE.json is not saved again');
+  assert.ok(!existsSync(join(pdir, 'OUTLINE.md')), 'no OUTLINE.md is rendered from it');
+  assert.deepEqual(readdirSync(join(pdir, 'sections')).sort(), ['01-a', '02-a'], 'both folders stay');
 });
