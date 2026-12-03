@@ -194,7 +194,11 @@ export function structureTexmathCannotRead(tex: string, { inline = false } = {})
     } else if (name === '(' || name === ')') {
       if (top?.text === true) top.math = name === '(';
     } else if (name === '\\') {
-      if (top?.rows !== true || /[\^_]\s*$/.test(tex.slice(0, m.index))) return true;
+      // Look back over the spaces before the `\\` only, so a formula of many
+      // rows is read in time that grows with its length.
+      let before = m.index;
+      while (before > 0 && /\s/.test(tex[before - 1]!)) before -= 1;
+      if (top?.rows !== true || tex[before - 1] === '^' || tex[before - 1] === '_') return true;
     } else if (name === 'begin' || name === 'end') {
       const env = ENVIRONMENT_NAME.exec(tex.slice(token.lastIndex));
       if (env) token.lastIndex += env[0].length;

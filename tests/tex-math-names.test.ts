@@ -122,6 +122,24 @@ test('a `\\\\` line break is in place only between the rows of an environment or
   assert.equal(structureTexmathCannotRead(commented, { inline: true }), false);
 });
 
+test('a `\\\\` in a long environment is read in time that grows with its rows, not their square', () => {
+  // Each `\\` looks back only over the spaces before it for a `^` or `_`,
+  // not over the whole formula up to it. The draft is the user's text, and
+  // findRawCitations runs again in verify, compile, done, revise and the
+  // humanizer gate.
+  const rows = (n: number, last = ''): string => `\\begin{aligned}${' a_i &= b^i + c \\\\'.repeat(n)}${last} \\end{aligned}`;
+  let t = performance.now();
+  assert.equal(structureTexmathCannotRead(rows(20_000)), false);
+  // A `^` before the last `\\` is still read, however far into the formula.
+  assert.equal(structureTexmathCannotRead(rows(20_000, ' a^ \t\n \\\\ b')), true);
+  assert.ok(performance.now() - t < 1000, `structureTexmathCannotRead: ${Math.round(performance.now() - t)} ms`);
+  // A bare DOI in a formula Pandoc converts makes the grammar read its rows.
+  const md = `# Results\n\nThe bound holds.\n\n$$\\begin{aligned} x &= 10.0001/n \\\\${' a_i &= b^i + c \\\\'.repeat(20_000)} \\end{aligned}$$\n`;
+  t = performance.now();
+  assert.deepEqual(findRawCitations(md), []);
+  assert.ok(performance.now() - t < 1000, `findRawCitations: ${Math.round(performance.now() - t)} ms`);
+});
+
 test("a `%` is read as Pandoc's math reader reads it, and a formula it cannot finish is typed", () => {
   // Each answer was asked of Pandoc 3.1.3, inline and display: [formula,
   // typed inline, typed in display math].
