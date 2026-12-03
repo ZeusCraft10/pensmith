@@ -22,10 +22,10 @@
 // =====================================================================
 // We use `execFile` with an ARGS ARRAY — NOT a shell string — so there is no
 // shell to interpret metacharacters in the first place. The only path that
-// reaches the interpreter is an INTERNALLY-generated tmpfile path (never user
+// reaches the interpreter is an INTERNALLY-generated file path (never user
 // input), and it is embedded into the Python `-c` script via `JSON.stringify`,
 // so it arrives as a properly-quoted Python string literal with no metacharacter
-// injection surface. The untrusted PDF BYTES go to disk (the tmpfile), never to
+// injection surface. The untrusted PDF BYTES go to disk (a file in a fresh folder), never to
 // the command line.
 //
 // =====================================================================
@@ -33,15 +33,26 @@
 // =====================================================================
 // - timeout 15s + maxBuffer 10MB bound a runaway/hung interpreter; either ->
 //   caught -> null.
-// - The tmpfile lives in os.tmpdir() with a random suffix and is ALWAYS unlinked
-//   in a `finally` (unlink errors ignored) so PDF bytes do not leak to disk.
+// - The PDF is written to a fresh folder of its own, which is ALWAYS removed in
+//   a `finally` (errors ignored) so PDF bytes do not leak to disk.
+//
+// =====================================================================
+//   No code from the paper folder
+// =====================================================================
+// Python run with `-c` puts its current folder first on the module path, and
+// the CLI runs in the paper folder, which may have come from someone else: a
+// `fitz.py` there would run as the user. So Python runs isolated (`-I`: no
+// current folder, no PYTHON* variables, no user site-packages on the path)
+// from that fresh, empty folder, which on Windows is also where a bare
+// `python` would be looked for first. The user's own site-packages is then
+// added back at the end of the path, since `pip install --user pymupdf` puts
+// PyMuPDF there; only the user can write to it.
 
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { atomicWriteFile } from './atomic-write.js';
+import { atomicWriteFile, makeTempDir, removePath } from './atomic-write.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -72,30 +83,30 @@ export function pythonCandidates(): string[] {
  * module, used as a fallback when `pdf-parse` yields near-empty text.
  *
  * Contract:
- *   - Writes `buf` to an internally-generated tmpfile (never a user-supplied
- *     path), shells out to `<python> -c "import fitz; ..."` via execFile with an
- *     ARGS ARRAY, and returns the extracted text.
+ *   - Writes `buf` to an internally-generated file in a fresh folder (never a
+ *     user-supplied path), shells out to `<python> -I -c "...import fitz..."`
+ *     from that folder via execFile with an ARGS ARRAY, and returns the text.
  *   - Returns `null` (NEVER throws) on ANY failure: interpreter absent (ENOENT),
  *     `import fitz` failing (non-zero exit), timeout, or empty output.
- *   - The tmpfile is ALWAYS unlinked in a `finally` (errors ignored).
+ *   - The folder is ALWAYS removed in a `finally` (errors ignored).
  */
 export async function pymupdfShellout(buf: Buffer): Promise<string | null> {
-  // Internal tmpfile path — NOT derived from any user input (T-08-03-01).
-  const tmp = path.join(
-    os.tmpdir(),
-    `pensmith-pdf-${Date.now()}-${Math.random().toString(36).slice(2)}.pdf`,
-  );
+  let dir: string | undefined;
   try {
-    // Write the untrusted PDF bytes through the D-07 atomic-write chokepoint
-    // (direct fs.writeFile is banned outside bin/lib/atomic-write.ts). The
-    // tmpfile lands fully-written or not at all; fsync is irrelevant for an
-    // ephemeral scratch file, so it stays on (cheap) rather than special-casing.
-    await atomicWriteFile(tmp, buf);
-    // The tmpfile path is JSON.stringify-embedded into the Python source so it
+    // An internal path in a fresh folder, never derived from user input; the
+    // folder is also Python's current folder, so it holds nothing to import.
+    dir = await makeTempDir(os.tmpdir(), 'pensmith-pdf-');
+    const pdf = path.join(dir, 'scan.pdf');
+    // Write the untrusted PDF bytes through the atomic-write chokepoint
+    // (direct fs.writeFile is banned outside bin/lib/atomic-write.ts).
+    await atomicWriteFile(pdf, buf);
+    // The path is JSON.stringify-embedded into the Python source so it
     // arrives as a quoted Python string literal — no shell, no metacharacters.
     const script = [
-      'import sys, fitz',
-      `doc = fitz.open(${JSON.stringify(tmp.replace(/\\/g, '/'))})`,
+      'import site, sys',
+      'sys.path.append(site.getusersitepackages())',
+      'import fitz',
+      `doc = fitz.open(${JSON.stringify(pdf.replace(/\\/g, '/'))})`,
       'text = "".join(page.get_text() for page in doc)',
       'sys.stdout.write(text)',
     ].join('; ');
@@ -106,7 +117,8 @@ export async function pymupdfShellout(buf: Buffer): Promise<string | null> {
     // falls back to pdf-parse text.
     for (const bin of pythonCandidates()) {
       try {
-        const { stdout } = await execFileAsync(bin, ['-c', script], {
+        const { stdout } = await execFileAsync(bin, ['-I', '-c', script], {
+          cwd: dir,
           timeout: PYMUPDF_TIMEOUT_MS,
           maxBuffer: PYMUPDF_MAX_BUFFER,
         });
@@ -117,9 +129,9 @@ export async function pymupdfShellout(buf: Buffer): Promise<string | null> {
     }
     return null;
   } catch {
-    // A failure OUTSIDE the per-interpreter loop (e.g. the tmpfile write).
+    // A failure OUTSIDE the per-interpreter loop (e.g. the PDF write).
     return null;
   } finally {
-    fs.promises.unlink(tmp).catch(() => {});
+    if (dir !== undefined) await removePath(dir).catch(() => {});
   }
 }
