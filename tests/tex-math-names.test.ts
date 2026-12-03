@@ -11,8 +11,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { definesCommand } from '../bin/lib/exporter.js';
-import { unitsOutsideUnitArgument, unlistedMathCommands } from '../bin/lib/tex-math.js';
+import { definesCommand, unitsOutsideUnitArgument, unlistedMathCommands } from '../bin/lib/tex-math.js';
 import { MATH_COMMANDS, MATH_ENVIRONMENTS, MATH_UNITS, PROBED_PANDOC } from '../bin/lib/tex-math-names.js';
 import { COMMAND_SHAPES, ENVIRONMENT_SHAPES, namesPandocConverts, pandocVersion, UNIT_SHAPES } from '../scripts/tex-math-names.js';
 import { needsTool } from './lib/export-fixture.js';
@@ -96,15 +95,20 @@ test("every listed command and environment is one Pandoc's math reader converts"
       'write it again from the installed one with `npx tsx scripts/tex-math-names.ts $(command -v pandoc)`';
   // The export lane installs the Pandoc the list was written from.
   if (process.env['PENSMITH_REQUIRE_EXPORT_TOOLS'] === '1') assert.equal(installed, PROBED_PANDOC, regenerate);
-  const commands = await namesPandocConverts([...MATH_COMMANDS].filter((n) => !MATH_UNITS.has(n)), COMMAND_SHAPES);
-  assert.deepEqual([...MATH_COMMANDS].filter((n) => !MATH_UNITS.has(n) && !commands.has(n)), [], regenerate);
+  const general = [...MATH_COMMANDS].filter((n) => !MATH_UNITS.has(n));
+  const [commands, units, unitsElsewhere, environments, unknown] = await Promise.all([
+    namesPandocConverts(general, COMMAND_SHAPES),
+    namesPandocConverts(MATH_UNITS, UNIT_SHAPES),
+    namesPandocConverts(MATH_UNITS, COMMAND_SHAPES),
+    namesPandocConverts(MATH_ENVIRONMENTS, ENVIRONMENT_SHAPES),
+    namesPandocConverts(['input', 'jobname'], [...COMMAND_SHAPES, ...UNIT_SHAPES]),
+  ]);
+  assert.deepEqual(general.filter((n) => !commands.has(n)), [], regenerate);
   // A unit converts as a unit and in no other shape: the grammar reads a
   // formula with one anywhere but a unit's argument as typed.
-  const units = await namesPandocConverts(MATH_UNITS, UNIT_SHAPES);
   assert.deepEqual([...MATH_UNITS].filter((n) => !units.has(n)), [], regenerate);
-  assert.deepEqual([...await namesPandocConverts(MATH_UNITS, COMMAND_SHAPES)], [], regenerate);
-  const environments = await namesPandocConverts(MATH_ENVIRONMENTS, ENVIRONMENT_SHAPES);
+  assert.deepEqual([...unitsElsewhere], [], regenerate);
   assert.deepEqual([...MATH_ENVIRONMENTS].filter((e) => !environments.has(e)), [], regenerate);
   // And a name it does not know is not listed: the check is not vacuous.
-  assert.equal((await namesPandocConverts(['input', 'jobname'], [...COMMAND_SHAPES, ...UNIT_SHAPES])).size, 0);
+  assert.equal(unknown.size, 0);
 });

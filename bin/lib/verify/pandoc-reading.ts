@@ -211,6 +211,13 @@ export async function readWithPandoc(md: string): Promise<PandocReading> {
   return { status: 'read', ...readAst(doc), apiVersion: (doc as Record<string, unknown>)['pandoc-api-version'] };
 }
 
+type MathAnswer = { status: 'read'; unread: Set<string> } | { status: 'failed'; why: string };
+
+// The math reader's answer for each reading it was asked about, so the
+// verifier's check of a text and the exporter's check of the same reading
+// share one Pandoc run. A failure is not kept: the next caller asks again.
+const mathAsked = new WeakMap<object, Promise<MathAnswer>>();
+
 /**
  * The formulas of a reading that Pandoc's own TeX math reader (texmath, which
  * renders math in a docx) cannot read, or why Pandoc could not be asked.
@@ -220,11 +227,23 @@ export async function readWithPandoc(md: string): Promise<PandocReading> {
  * MathML: a paragraph with no MathML is one texmath could not read (Pandoc
  * then prints the TeX as text). Nothing else is in that document, so no
  * markup in the paper can stand in for a formula's MathML. `unread` holds the
- * TeX of each formula texmath could not read, inline or display.
+ * TeX of each formula texmath could not read, inline or display. The answer
+ * for a reading is asked once (mathAsked).
  */
-export async function mathPandocCannotRead(
-  reading: Extract<PandocReading, { status: 'read' }>,
-): Promise<{ status: 'read'; unread: Set<string> } | { status: 'failed'; why: string }> {
+export function mathPandocCannotRead(reading: Extract<PandocReading, { status: 'read' }>): Promise<MathAnswer> {
+  let asked = mathAsked.get(reading);
+  if (!asked) {
+    asked = askMathReader(reading);
+    mathAsked.set(reading, asked);
+    const forget = (): void => {
+      mathAsked.delete(reading);
+    };
+    void asked.then((a) => (a.status === 'read' ? undefined : forget()), forget);
+  }
+  return asked;
+}
+
+async function askMathReader(reading: Extract<PandocReading, { status: 'read' }>): Promise<MathAnswer> {
   const formulas = [...new Map(reading.math.map((m) => [`${m.display ? 'D' : 'I'}${m.tex}`, m])).values()];
   if (formulas.length === 0) return { status: 'read', unread: new Set() };
   const doc = {

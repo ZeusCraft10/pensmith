@@ -298,22 +298,24 @@ const REAL_MATH = [
   '$\\phantom{x}$, $a \\quad b \\qquad c \\, d \\: e \\; f \\! g$, $50\\%$, $\\#S$, $\\ldots$, $\\cdots$, $\\vdots$, $\\ddots$',
 ] as const;
 
+// Nor are siunitx's quantities, which the math reader converts. Pandoc's own
+// preamble does not load siunitx, so only a .tex compiled with it loaded
+// prints them; the pdf exported below holds none.
+const SIUNITX_MATH = [
+  '$\\SI{3}{\\metre}$', '$\\unit{\\kilo\\gram\\per\\second\\squared}$', '$\\SIrange{1}{2}{\\milli\\metre}$', '$\\numrange{1}{2}$',
+  '$\\qtyrange{1}{2}{\\metre\\tothe{3}}$',
+] as const;
+
 test('export: math as papers write it is not refused, and a pdf and a .tex of it export', tools(), async () => {
-  for (const format of ['pdf', 'latex'] as const) {
-    for (const formula of REAL_MATH) {
-      const err = await pandocRefusal(`# Paper\n\n${formula}\n`, format);
+  // Each formula is read once, and that reading is checked for both formats.
+  await Promise.all([...REAL_MATH, ...SIUNITX_MATH].map(async (formula) => {
+    const md = `# Paper\n\n${formula}\n`;
+    const reading = await readWithPandoc(md);
+    for (const format of ['pdf', 'latex'] as const) {
+      const err = await pandocRefusal(md, format, reading);
       assert.equal(err, null, `${format}: ${formula}: ${err?.details.join(' | ') ?? ''}`);
     }
-  }
-  // Nor are siunitx's quantities, which the math reader converts. Pandoc's
-  // own preamble does not load siunitx, so only a .tex compiled with it
-  // loaded prints them; the pdf exported below holds none.
-  for (const format of ['pdf', 'latex'] as const) {
-    for (const formula of ['$\\SI{3}{\\metre}$', '$\\unit{\\kilo\\gram\\per\\second\\squared}$', '$\\SIrange{1}{2}{\\milli\\metre}$', '$\\numrange{1}{2}$', '$\\qtyrange{1}{2}{\\metre\\tothe{3}}$']) {
-      const err = await pandocRefusal(`# Paper\n\n${formula}\n`, format);
-      assert.equal(err, null, `${format}: ${formula}: ${err?.details.join(' | ') ?? ''}`);
-    }
-  }
+  }));
   for (const format of ['pdf', 'latex'] as const) {
     const { root, inputPath } = paper(`# Paper\n\n## Model\n\n${REAL_MATH.join('\n\n')}\n`);
     const res = await exportDraft({ inputPath, format, paperRoot: root });

@@ -77,15 +77,17 @@ export async function checkCitationsAndQuotes(text: string, opts: CheckTextOptio
   const read = readWithPandoc(text);
   const cites = findCitations(text);
   const reading = await read;
+  // A formula's commands may each be on the math reader's list and still not
+  // convert where they stand (`\right` with no delimiter): Pandoc's own
+  // answer says which formulas it prints as typed. Its math reader runs while
+  // the readings are compared here.
+  const unconverted = unconvertedMath(reading);
   const cross = compareReadings(text, reading, { cites, quotes: findQuotes(text, cites) });
   const pass1 = await runPass1(text, opts.bib, {
     ...(opts.acknowledgements ? { acknowledgements: opts.acknowledgements } : {}),
     ...(opts.section !== undefined ? { section: opts.section } : {}),
     extraKeys: cross.pandocOnlyKeys,
-    // A formula's commands may each be on the math reader's list and still
-    // not convert where they stand (`\right` with no delimiter): Pandoc's
-    // own answer says which formulas it prints as typed.
-    unconvertedMath: await unconvertedMath(reading),
+    unconvertedMath: await unconverted,
   });
   pass1.push(...cross.rows, ...metadataBlockRows(text));
   const pass3 = opts.pass3 === false

@@ -49,6 +49,7 @@ import {
   findRawCitations,
   findUnparseableCitations,
   type RawCitationKind,
+  type RawCitationOptions,
 } from '../citation-grammar.js';
 import { isOfflineMode } from '../network-mode.js';
 import { oneLine } from './verdict-rows.js';
@@ -68,7 +69,8 @@ export type Pass1Verdict =
   | 'OK' | 'MIS-CITED' | 'FABRICATED' | 'UNRESOLVED' | 'RAW_CITATION' | 'UNPARSEABLE'
   | 'RETRACTED' | 'RETRACTED_ACKNOWLEDGED' | 'EXPRESSION_OF_CONCERN';
 
-export interface Pass1Options {
+/** Pass 1's options, and the grammar's (RawCitationOptions) for the text typed as a citation. */
+export interface Pass1Options extends RawCitationOptions {
   /** The acknowledgements recorded in the section being verified. */
   acknowledgements?: readonly Acknowledgement[];
   /** The section's number, for the `pensmith ack` command a RETRACTED reason gives. */
@@ -78,12 +80,6 @@ export interface Pass1Options {
    * (pandoc-reading.ts): each is checked like any other cited key.
    */
   extraKeys?: readonly string[];
-  /**
-   * The TeX of each formula Pandoc's math reader cannot convert
-   * (mathPandocCannotRead), which Pandoc prints as typed: a DOI in one is
-   * RAW_CITATION.
-   */
-  unconvertedMath?: ReadonlySet<string>;
 }
 
 export interface Pass1Result {
@@ -450,10 +446,9 @@ export async function runPass1(
     if (i >= keys.length) r.reason += ' (Pandoc reads this citation where the verifier did not, so it was checked from Pandoc\'s reading)';
     results.push(r);
   }
-  const mathOpts = opts.unconvertedMath ? { unconvertedMath: opts.unconvertedMath } : {};
   // The row key for text that is not a citation is the text itself, on one
   // line: a draft wrapped mid-citation must still give a row compile reads.
-  for (const raw of findRawCitations(draftMd, cites, mathOpts)) {
+  for (const raw of findRawCitations(draftMd, cites, opts)) {
     results.push({
       citekey: oneLine(raw.raw), verdict: 'RAW_CITATION', titleJW: 0, authorJW: 0,
       reason: RAW_REASON[raw.kind],

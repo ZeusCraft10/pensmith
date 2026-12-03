@@ -12,9 +12,39 @@
 // any other command, and the citation grammar reads such a formula as the
 // text Pandoc prints. The reader converts siunitx's units only in a unit's
 // argument, so the grammar also reads a formula with a unit anywhere else
-// as typed (unitsOutsideUnitArgument).
+// as typed (unitsOutsideUnitArgument). A command that defines a command is
+// never listed, whatever the reader does with it (definesCommand).
 
 import { MATH_COMMANDS, MATH_ENVIRONMENTS, MATH_UNITS } from './tex-math-names.js';
+
+// A command, not preceded by an escaped backslash (`\\def` is a line break
+// and the letters d, e, f).
+export const commandPattern = (names: string): RegExp => new RegExp(String.raw`(?<!\\)(?:\\\\)*\\(?:${names})(?![A-Za-z])`, 'g');
+
+// Pandoc's math reader accepts a definition (\newcommand and its kin)
+// without reading the body of a macro the formula does not use, and a
+// definition may change a command Pandoc's LaTeX writes after the formula,
+// its closing `\)` among them, which then runs the body. So every command
+// that defines a command, assigns to TeX's state or builds a command from its
+// name is left off the list (scripts/tex-math-names.ts), and the exporter
+// refuses a formula holding any command not on it (unlistedMathCommands):
+// those the reader does not know too (another version may know them). A
+// formula never needs one.
+const TEX_DEFINITION = commandPattern(
+  [
+    '(?:re)?newcommand', 'providecommand', '(?:re)?newenvironment', 'provideenvironment',
+    'Declare[A-Za-z]*', '(?:New|Renew|Provide)[A-Za-z]*', 'newif',
+    '[gex]?def', '(?:char|mathchar|count|dimen|skip|muskip|toks)def', 'let', 'futurelet',
+    'global', 'long', 'outer', 'protected', 'every[a-z]+', 'after(?:group|assignment)',
+    'catcode', '[lu]ccode', 'mathcode', 'delcode', 'sfcode',
+    'csname', 'expandafter', 'noexpand', 'scantokens',
+  ].join('|'),
+);
+
+/** Whether TeX `tex` holds a command that defines a command, assigns to TeX's state or builds one from its name. */
+export function definesCommand(tex: string): boolean {
+  return tex.search(TEX_DEFINITION) !== -1;
+}
 
 // A command as TeX reads it: a backslash and every letter after it (a
 // control word), or a backslash and the one character after it (a control
@@ -55,7 +85,7 @@ export function unlistedMathCommands(tex: string): string[] {
 const UNIT_ARGUMENT: ReadonlyMap<string, number> = new Map([['si', 1], ['unit', 1], ['SI', 2], ['qty', 2], ['SIrange', 3], ['qtyrange', 3]]);
 
 /** Just past the `}` that closes the group opening at `open`, or the `]` that closes an option list there; -1 if none does. */
-function argumentEnd(tex: string, open: number): number {
+export function argumentEnd(tex: string, open: number): number {
   let depth = 0;
   for (let i = open; i < tex.length; i += 1) {
     const ch = tex[i]!;
@@ -70,9 +100,12 @@ function argumentEnd(tex: string, open: number): number {
   return -1;
 }
 
-/** The unit argument of each siunitx command in `tex` that takes one, from its `{` to just past its `}`. */
-function unitArguments(tex: string): Array<[number, number]> {
-  const out: Array<[number, number]> = [];
+/**
+ * The offset of each command in `tex` that stands directly in the unit
+ * argument of a siunitx command that takes one, not in a group inside it.
+ */
+function commandsInUnitArguments(tex: string): Set<number> {
+  const out = new Set<number>();
   for (const m of tex.matchAll(TEX_COMMAND)) {
     const which = UNIT_ARGUMENT.get(m[1]!);
     if (which === undefined) continue;
@@ -83,24 +116,20 @@ function unitArguments(tex: string): Array<[number, number]> {
       const end = argumentEnd(tex, at);
       if (end < 0) break;
       if (tex[at] === '{' && ++seen === which) {
-        out.push([at, end]);
+        let depth = 0;
+        for (let i = at + 1; i < end - 1; i += 1) {
+          if (tex[i] === '\\') {
+            if (depth === 0) out.add(i);
+            i += 1;
+          } else if (tex[i] === '{') depth += 1;
+          else if (tex[i] === '}') depth -= 1;
+        }
         break;
       }
       at = end;
     }
   }
   return out;
-}
-
-/** Whether offset `at` of `tex` stands in the group that opens at `open` itself, not in a group inside it. */
-function directlyIn(tex: string, open: number, at: number): boolean {
-  let depth = 0;
-  for (let i = open + 1; i < at; i += 1) {
-    if (tex[i] === '\\') i += 1;
-    else if (tex[i] === '{') depth += 1;
-    else if (tex[i] === '}') depth -= 1;
-  }
-  return depth === 0;
 }
 
 /**
@@ -112,11 +141,8 @@ function directlyIn(tex: string, open: number, at: number): boolean {
  * typed. unlistedMathCommands takes them for listed wherever they stand.
  */
 export function unitsOutsideUnitArgument(tex: string): string[] {
-  const args = unitArguments(tex);
+  const direct = commandsInUnitArguments(tex);
   const out = new Set<string>();
-  for (const m of tex.matchAll(TEX_COMMAND)) {
-    if (!MATH_UNITS.has(m[1]!)) continue;
-    if (!args.some(([open, end]) => m.index > open && m.index < end && directlyIn(tex, open, m.index))) out.add(`\\${m[1]!}`);
-  }
+  for (const m of tex.matchAll(TEX_COMMAND)) if (MATH_UNITS.has(m[1]!) && !direct.has(m.index)) out.add(`\\${m[1]!}`);
   return [...out];
 }

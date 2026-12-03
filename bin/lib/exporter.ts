@@ -43,7 +43,7 @@ import { isPandocPresent, isPdfEnginePresent } from './ecosystem-presence.js';
 import { exportReplacedDir, homeDirs, packageRoot, paperDir, paperFinalStagedFile, realPath } from './paths.js';
 import { describeFinding, EPOCH_W3CDTF, scanExportBuffer, type TraceFormat } from './trace-scan.js';
 import { lastLines, PANDOC_READER, PandocError, runPandoc, TEX_REFUSED_READ, TEX_SANDBOX_ENV } from './pandoc.js';
-import { unlistedMathCommands } from './tex-math.js';
+import { commandPattern, unlistedMathCommands } from './tex-math.js';
 import { mathPandocCannotRead, readWithPandoc, type PandocReading } from './verify/pandoc-reading.js';
 import { sha256 } from './verify/verification-record.js';
 
@@ -507,42 +507,18 @@ const shown = (s: string): string => {
 // math reader takes it as text, so a formula holding it is refused itself.
 const TEX_CHAR_CODE = '^^';
 
-// A command, not preceded by an escaped backslash (`\\def` is a line break
-// and the letters d, e, f).
-const command = (names: string): RegExp => new RegExp(String.raw`(?<!\\)(?:\\\\)*\\(?:${names})(?![A-Za-z])`, 'g');
-
-// Pandoc's math reader accepts a definition (\newcommand and its kin)
-// without reading the body of a macro the formula does not use, and a
-// definition may change a command Pandoc's LaTeX writes after the formula,
-// its closing `\)` among them, which then runs the body. So every command
-// that defines a command, assigns to TeX's state or builds a command from its
-// name is refused wherever it stands, those the reader does not know too
-// (another version may know them). A formula never needs one.
-const TEX_DEFINITION = command(
-  [
-    '(?:re)?newcommand', 'providecommand', '(?:re)?newenvironment', 'provideenvironment',
-    'Declare[A-Za-z]*', '(?:New|Renew|Provide)[A-Za-z]*', 'newif',
-    '[gex]?def', '(?:char|mathchar|count|dimen|skip|muskip|toks)def', 'let', 'futurelet',
-    'global', 'long', 'outer', 'protected', 'every[a-z]+', 'after(?:group|assignment)',
-    'catcode', '[lu]ccode', 'mathcode', 'delcode', 'sfcode',
-    'csname', 'expandafter', 'noexpand', 'scantokens',
-  ].join('|'),
-);
-
-/** Whether TeX `tex` holds a command that defines a command, assigns to TeX's state or builds one from its name. */
-export function definesCommand(tex: string): boolean {
-  return tex.search(TEX_DEFINITION) !== -1;
-}
-
 // It takes the argument of \label and \tag as written, to the first `}`,
 // without reading it; TeX runs it, and prints a \tag's in the pdf. One that
 // holds a command, a brace or a comment is refused (group 1 is unmatched).
-const TEX_LABEL = new RegExp(`${command('label|tag').source}(\\s*\\*?\\s*\\{[^{}\\\\%]*\\})?`, 'g');
+const TEX_LABEL = new RegExp(`${commandPattern('label|tag').source}(\\s*\\*?\\s*\\{[^{}\\\\%]*\\})?`, 'g');
 
-/** Whether TeX could run, in formula `tex`, a command Pandoc's math reader passes over. */
+/**
+ * Whether TeX could run, in formula `tex`, a command Pandoc's math reader
+ * passes over: a definition is not on the list (definesCommand), so
+ * unlistedMathCommands finds it too.
+ */
 function unreadByMathReader(tex: string): boolean {
-  return tex.includes(TEX_CHAR_CODE) || definesCommand(tex) || [...tex.matchAll(TEX_LABEL)].some((m) => m[1] === undefined) ||
-    unlistedMathCommands(tex).length > 0;
+  return tex.includes(TEX_CHAR_CODE) || [...tex.matchAll(TEX_LABEL)].some((m) => m[1] === undefined) || unlistedMathCommands(tex).length > 0;
 }
 
 /**
@@ -555,8 +531,9 @@ function unreadByMathReader(tex: string): boolean {
  *     only names an image.)
  *   - In a pdf or a .tex, TeX math that Pandoc's own math reader cannot
  *     read, or that it passes over unread (unreadByMathReader: TeX's ^^
- *     character codes, a definition, a \label's or \tag's argument, and any
- *     command, read as TeX reads it, that the reader does not convert).
+ *     character codes, a \label's or \tag's argument, and any command, read
+ *     as TeX reads it, that the reader does not convert, a definition among
+ *     them).
  *     Math is the one text Pandoc passes to TeX as written, and the math
  *     reader knows only math commands, so this keeps out a command that
  *     reads a file (`\input`), writes one or runs a program (`\write18`), on

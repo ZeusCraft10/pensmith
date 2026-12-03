@@ -22,8 +22,8 @@
 import { closeSync, openSync, readSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { definesCommand } from '../bin/lib/exporter.js';
 import { runPandoc } from '../bin/lib/pandoc.js';
+import { definesCommand } from '../bin/lib/tex-math.js';
 import { MATH_COMMANDS, MATH_ENVIRONMENTS } from '../bin/lib/tex-math-names.js';
 import { mathPandocCannotRead, readWithPandoc } from '../bin/lib/verify/pandoc-reading.js';
 
@@ -62,23 +62,37 @@ const ENVIRONMENT_CANDIDATES = `
   tabular minipage center verbatim math displaymath document
 `.split(/\s+/).filter(Boolean).flatMap((n) => [n, `${n}*`]);
 
+// Formulas per document given to the math reader, and how many formulas
+// may be asked at once, in documents read side by side.
+const BATCH = 2000;
+const AT_ONCE = 4 * BATCH;
+
+// A reading of an empty paper, for its pandoc-api-version, read once.
+let blank: ReturnType<typeof readWithPandoc> | undefined;
+
 /**
  * The names for which one of `shapes` is a formula Pandoc's math reader
  * converts, asked the way the exporter asks (mathPandocCannotRead): a shape is
- * tried only for the names no earlier shape converted.
+ * tried only for the names no earlier shape converted, and once every shape
+ * left fits AT_ONCE formulas for the names left, those shapes are asked
+ * together (a name is converted when any shape converts it, so the answer is
+ * the same).
  */
 export async function namesPandocConverts(names: Iterable<string>, shapes: ReadonlyArray<(name: string) => string>): Promise<Set<string>> {
-  const empty = await readWithPandoc('x');
+  const empty = await (blank ??= readWithPandoc('x'));
   if (empty.status !== 'read') throw new Error(`Pandoc could not be asked: ${empty.status === 'failed' ? empty.why : 'it is not installed'}`);
   const converted = new Set<string>();
   let left = [...new Set(names)];
-  for (const shape of shapes) {
-    for (let i = 0; i < left.length; i += 2000) {
-      const batch = left.slice(i, i + 2000).map((name) => ({ name, tex: shape(name) }));
+  for (let s = 0; s < shapes.length && left.length > 0;) {
+    const now = left.length * (shapes.length - s) <= AT_ONCE ? shapes.slice(s) : [shapes[s]!];
+    const asked = left.flatMap((name) => now.map((shape) => ({ name, tex: shape(name) })));
+    const batches = Array.from({ length: Math.ceil(asked.length / BATCH) }, (_, i) => asked.slice(i * BATCH, (i + 1) * BATCH));
+    await Promise.all(batches.map(async (batch) => {
       const read = await mathPandocCannotRead({ ...empty, math: batch.map(({ tex }) => ({ display: false, tex })) });
       if (read.status !== 'read') throw new Error(`Pandoc could not read the math: ${read.why}`);
       for (const { name, tex } of batch) if (!read.unread.has(tex)) converted.add(name);
-    }
+    }));
+    s += now.length;
     left = left.filter((n) => !converted.has(n));
   }
   return converted;
