@@ -402,7 +402,10 @@ test('a stream that goes quiet after part of its answer is charged the output it
   process.env['no_proxy'] = '127.0.0.1';
   setGlobalDispatcher(prevDispatcher);
   try {
-    _setGeneratorForTest(anthropicGenerator({ apiKey: KEY, baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, timeoutMs: 200 }));
+    // One deadline covers the connection and the response head as well as the
+    // quiet gap, so it is long enough for a slow runner to get the head in
+    // time; the server then stays silent for good.
+    _setGeneratorForTest(anthropicGenerator({ apiKey: KEY, baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, timeoutMs: 1500 }));
     await assert.rejects(complete({ ...ASK, role: 'write' }), (e: unknown) => {
       assert.ok(e instanceof ProviderError, `got ${String(e)}`);
       assert.equal(e.kind, 'timeout');
