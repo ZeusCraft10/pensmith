@@ -34,7 +34,7 @@
 // ahead, with the stored answers as the paper's answers.
 
 import { defineCommand } from 'citty';
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { loadPrompt, interpolate } from '../lib/prompt-loader.js';
 import { ask, canAskInTerminal, PromptAbortedError, PromptTimeoutError, type AskOptions } from '../lib/prompts.js';
@@ -249,13 +249,23 @@ function intakeFiles(cwd: string): string[] {
   return [paperProjectFile(cwd), paperIntakeFile(cwd), path.join(paperDir(cwd), 'INTAKE.md'), rawAssignmentFile(cwd), pendingFile(cwd)];
 }
 
+/** Whether `p` is a folder (or a link to one). */
+function isFolder(p: string): boolean {
+  try {
+    return statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Start over: move the paper's intake files into .paper/intake-replaced/<time>/
  * (copied, then removed, so nothing is lost if a step fails). Each is copied
  * as the bytes it holds, through atomicWriteFile: a file linked to another
  * inside .paper/ keeps its content, one linked out of .paper/ is refused
  * before anything is removed, a copy works across devices, and a dry run
- * creates nothing. Returns the folder, or null when there was nothing to move.
+ * creates nothing. The caller refuses a folder in an intake file's place
+ * first. Returns the folder, or null when there was nothing to move.
  */
 async function moveIntakeAside(cwd: string): Promise<string | null> {
   const present = intakeFiles(cwd).filter((f) => existsSync(f));
@@ -642,6 +652,14 @@ export const intakeCommand = defineCommand({
     // ── A paper already here: never replaced in passing. ──
     const hasPaper = existsSync(paperIntakeFile(root));
     if (hasPaper && args.force === true) {
+      // A folder can only be moved aside by a person: pensmith keeps files there.
+      const folder = intakeFiles(root).find(isFolder);
+      if (folder) {
+        return refuse(
+          `${path.relative(root, folder)} is a folder, not the file pensmith keeps there, so the paper cannot be started over; nothing was moved. ` +
+            'Move the folder out of .paper/, then run `pensmith new --force` again.',
+        );
+      }
       const moved = await moveIntakeAside(root);
       process.stderr.write(
         `pensmith new: starting the paper over${moved ? `; the earlier assignment and answers are kept in ${moved}` : ''}. ` +

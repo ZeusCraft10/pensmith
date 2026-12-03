@@ -181,7 +181,7 @@ test('new --force refuses a PROJECT.md that links out of .paper/, and moves noth
   assert.match(readFileSync(join(dir, 'kept-project.md'), 'utf8'), /MATH 340/, 'the link\'s target is left as it is');
 });
 
-test('new --force with a folder where an intake file belongs fails and removes nothing from .paper/', () => {
+test('new --force with a folder where an intake file belongs refuses (exit 2), names it, and moves nothing', () => {
   const dir = finished();
   const intakeMd = join(dir, '.paper', 'INTAKE.md');
   rmSync(intakeMd);
@@ -189,8 +189,13 @@ test('new --force with a folder where an intake file belongs fails and removes n
   writeFileSync(join(intakeMd, 'note.txt'), 'a note\n');
   const before = intakeJson(dir);
   const r = runCli(['new', '--force', '--answers', JSON.stringify({ assignment: 'HIST 210 other assignment on 1848.', ...A2 })], dir);
-  assert.notEqual(r.status, 0, r.stdout + r.stderr);
+  const out = r.stdout + r.stderr;
+  assert.equal(r.status, 2, out);
+  assert.match(out, /pensmith new: .*INTAKE\.md is a folder/, out);
+  assert.doesNotMatch(out, /EISDIR|\n\s+at /, 'a refusal, not a stack trace');
+  assert.ok(!existsSync(join(dir, '.paper', 'intake-replaced')), 'nothing was moved aside');
   assert.ok(lstatSync(intakeMd).isDirectory(), 'the folder stays where it is');
+  assert.equal(readFileSync(join(intakeMd, 'note.txt'), 'utf8'), 'a note\n', 'with what it holds');
   assert.deepEqual(intakeJson(dir), before, 'the answers stay in place');
   assert.match(readAssignment(dir) ?? '', /MATH 340/, 'so does the assignment');
 });
