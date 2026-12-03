@@ -67,7 +67,7 @@ Defaults (the owner may revise these later):
 
 ## Tasks
 
-Order: T01 → T13 and T15 run sequentially on the branch, with the controller follow-ups A2F (after T09), A3F (after T13) and A4F (after T15), then the hardening tasks H1–H10 from the whole-branch review, with the follow-ups H1F, H2F, H1G, H2G, H4F, H5F, H5G and H1H. T14 (packaging) runs in a parallel worktree and is merged before T15. In wave HC the verifier and export follow-ups (H4F, H1G, H2G, H5F, then H5G and H1H) run in a second worktree, in parallel with H6–H10, and are merged before the delta review.
+Order: T01 → T13 and T15 run sequentially on the branch, with the controller follow-ups A2F (after T09), A3F (after T13) and A4F (after T15), then the hardening tasks H1–H10 from the whole-branch review, with the follow-ups H1F, H2F, H1G, H2G, H4F, H5F, H5G, H1H, H7F and H8F. T14 (packaging) runs in a parallel worktree and is merged before T15. In wave HC the verifier and export follow-ups (H4F, H1G, H2G, H5F, then H5G and H1H) run in a second worktree, in parallel with H6–H10, and are merged before the delta review.
 
 ### T01 — Live network by default; cassettes are test-only
 **Issues:** `cassette-replay-production-default`, `http-ignores-proxy-env`, `cassette-committed-personal-email`
@@ -622,6 +622,22 @@ Rules for every H task:
 - Typed-entry shapes that still give no RAW_CITATION on a wrapped line: a year in square brackets (`Ghost, G. [2020].`), a bracket of title words (`[Internet]`, `[Review]`), an editor marker before the date (`(ed.) 2020.`), initials joined with a no-break or narrow space, and `(in press).`. Widen DATE_END and the bracket rule to `[…]`, read `(ed.)`/`(eds.)` like a name before a date, and allow U+00A0/U+202F between initials. Failing-first cases go next to the `Ghost, G.\nMonthly` guards.
 - Pass 3 compares a named entity in a quotation as typed (`caf&eacute;` reads as `caf eacute`), which gives a false NOT_FOUND. Decode entities in the quotation as Pandoc does, using the same decoder as the cross-check.
 - From H4F: the participial prepositions (regarding, concerning, including, excluding, following, considering, notwithstanding, pending, barring, save) count neither way in the Title Case vote. Add matchWork probe rows for each ({Image Recognition Consortium} on 'Questions regarding Image Recognition' with 2 people is MIS-CITED). Make the README sentence about which small words do not vote list exactly the words the code uses.
+
+### H7F — Local safety and CLI follow-ups
+**Findings:** concerns and minors from H6 and H7, in `scratchpad/phase1/hcb-results.json` (results[0] and results[2]: minors, impl_concerns, simplify.skipped and simplify.behaviour.fix.not_addressed).
+- Security: reads that follow a symlink inside `.paper/` are not refused (H7 covered writes only). A `DRAFT.md`, `PLAN.md`, source text or library file linked to a file outside `.paper/` would be read and sent to the model. Every read of a paper file whose real path leaves `.paper/` refuses (exit 2) and names the file, through one shared helper next to the write guard.
+- Security: the exporter and the verifier's Pandoc cross-check run `pandoc` (and pdflatex) by name, so an empty or relative PATH entry can run a planted binary from the working folder. Run the absolute path the doctor's probe finds (findProgram), for Pandoc and the PDF engine both, and refuse when PATH offers only a relative one.
+- `new --force` with a folder at an intake file's name exits 1 with an EISDIR stack trace. Refuse it with exit 2 and a message.
+- An OUTLINE.json with a duplicate slug, or any other structure problem, is refused when it is read, not re-saved.
+- `verify --research=foo` (the `=` form) and every other unknown-flag form on an explicit verb exit 2, as R32 asks. Add the `=` forms to the flag tests.
+- A pending intake (started, answers outstanding, no STATE.json yet) is found from a subfolder.
+- From H6 (minor, R26): `webLinks` misses bare two-label addresses on country domains that are also code endings (`gazeta.pl/raport`, `notion.so/x`, `docs.rs/serde`, `bun.sh/install`) and an upper-case TLD (`Example.COM/about`). Fold the TLD's case. Take a two-label code ending as a file name only when the first label looks like one (`main.py/utils.py`), or drop the real country domains pl, so, sh, rs, md, cc and ml from CODE_ENDINGS. Add those cases as tests.
+
+### H8F — Network, cost and packaging follow-ups
+**Findings:** H8's and H10's minors and concerns, in `scratchpad/phase1/hcb-results.json` (results[3] and results[4]).
+- The SSRF pre-flight runs before the request deadline starts, so a slow or hanging resolver pushes an untrusted request past `timeoutMs`. Start the deadline before the pre-flight, send nothing once it has passed, and word HttpDeadlineError for a lookup that ran out of time. Test with a resolver that hangs.
+- With a cost cap of 0, a free call (a local model priced at 0) is refused once COSTS.jsonl holds any spending, and the message calls it a paid call. A call that adds no cost runs under any cap. Use the cap-0 message only for a call that would add cost, and make the README sentence match. Test: cap 0, earlier spending, a zero-price call.
+- THIRD-PARTY-NOTICES: a package with no licence file also gets the README copyright lines that are outside its licence section, and `third-party-licenses`/`third-party-notices` style files are read as licence files, in bundle.mjs and in the test's copy of the pattern. Add a unit fixture for each.
 
 ## Phase 1 exit criteria (controller verifies before declaring done)
 
