@@ -597,6 +597,31 @@ test('cross-check: through the real verify and done, a bare DOI in a block quote
   assert.deepEqual(existsSync(exportDir) ? readdirSync(exportDir) : [], [], 'nothing is exported');
 });
 
+// A DOI typed with Markdown in it, the grammar's row for it, and the text
+// Pandoc 3.1.3 prints for it: the quotes curled, the marks of emphasis,
+// strong emphasis, superscript and subscript dropped, an entity decoded.
+const MARKED_UP_DOIS: ReadonlyArray<readonly [md: string, row: string, prose: string]> = [
+  ["As 10.9999/apos's record shows.\n", "10.9999/apos's", 'As 10.9999/apos’s record shows.'],
+  ['As 10.9999/*em* shows.\n', '10.9999/*em*', 'As 10.9999/em shows.'],
+  ['As 10.9999/sup^2^ shows.\n', '10.9999/sup^2^', 'As 10.9999/sup2 shows.'],
+  ['As 10.9999/sub~2~ shows.\n', '10.9999/sub~2~', 'As 10.9999/sub2 shows.'],
+  ['As 10.9999/**st**x shows.\n', '10.9999/**st**x', 'As 10.9999/stx shows.'],
+  ['As 10.9999/q"x" shows.\n', '10.9999/q"x', 'As 10.9999/q”x” shows.'],
+  ['As 10.9999/‘x’ shows.\n', '10.9999/‘x', 'As 10.9999/“x” shows.'],
+  ['As 10.9999/a&amp;b shows.\n', '10.9999/a&amp;b', 'As 10.9999/a&b shows.'],
+];
+
+test('Pass 1 reports a DOI typed with Markdown in it once, as Pandoc reads the draft', needsTool('pandoc'), async () => {
+  const bib = await parseBibForPass1('');
+  for (const [md, row] of MARKED_UP_DOIS) {
+    const reading = await readWithPandoc(md);
+    assert.equal(reading.status, 'read', md);
+    if (reading.status !== 'read') continue;
+    const rows = (await runPass1(md, bib, { pandocProse: reading.prose })).filter((r) => r.verdict === 'RAW_CITATION');
+    assert.deepEqual(rows.map((r) => r.citekey), [row], md);
+  }
+});
+
 test('Pass 1 reads the text Pandoc prints as prose, so a bare DOI there blocks though the grammar read it as part of a formula', async () => {
   const bib = await parseBibForPass1('');
   const rawRows = async (md: string, prose: string): Promise<Pass1Result[]> =>
@@ -612,6 +637,8 @@ test('Pass 1 reads the text Pandoc prints as prose, so a bare DOI there blocks t
   // A DOI the grammar already reports is reported once, its escapes, dashes
   // and ellipsis as Pandoc prints them.
   assert.deepEqual(await raw('As 10.9999/a\\_b--c says, and 10.9999/e... too.\n', 'As 10.9999/a_b–c says, and 10.9999/e… too.'), ['10.9999/a\\_b--c', '10.9999/e']);
+  // ... and its quotes, emphasis, super- and subscript and entities as well.
+  for (const [md, row, prose] of MARKED_UP_DOIS) assert.deepEqual(await raw(md, prose), [row], md);
   // Only a bare DOI is read: a volume and its pages, or a numeric marker,
   // may be escaped (`3\(2), 1-10`, `\[1]`) or need context Pandoc's
   // printed text does not keep, and the grammar reports those in math anyway

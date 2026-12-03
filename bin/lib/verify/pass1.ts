@@ -36,6 +36,7 @@
 // scores (0..1) for the record that was compared.
 
 import { parseBibByCitekey, parseBibFieldsByCitekey } from '../citations.js';
+import { decodeEntities } from '../csl-html.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { paperDir } from '../paths.js';
@@ -411,9 +412,18 @@ const RAW_REASON: Readonly<Record<RawCitationKind, string>> = {
     'and leave it out: pensmith writes the reference list from CITATIONS.bib',
 };
 
-/** Text as Pandoc prints it: a backslash escape dropped, `---`, `--` and `...` as a dash and an ellipsis. */
+/**
+ * A token as Pandoc prints it, to tell when a DOI read from Pandoc's prose is
+ * one a row already names: a backslash escape dropped, an entity decoded,
+ * `---`, `--` and `...` as a dash and an ellipsis, the marks of emphasis,
+ * strong emphasis, superscript and subscript (`*`, `_`, `^`, `~`) dropped and
+ * every quote, straight or curled, read as one. Two spellings of one token
+ * compare equal; it is not the printed text itself.
+ */
 const asPrinted = (s: string): string =>
-  s.replace(/\\([!-/:-@[-`{-~])/g, '$1').replace(/---/g, '—').replace(/--/g, '–').replace(/\.\.\./g, '…');
+  decodeEntities(s.replace(/\\([!-/:-@[-`{-~])/g, '$1'))
+    .replace(/---/g, '—').replace(/--/g, '–').replace(/\.\.\./g, '…')
+    .replace(/[*_^~]/g, '').replace(/[‘’'“”"]/g, "'");
 
 /** The line of `text` around `length` characters at `start`, on one line, cut to about 30 characters each side. */
 function excerpt(text: string, start: number, length: number): string {
