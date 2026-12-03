@@ -99,20 +99,29 @@ The implementation lives in `bin/cli/verify.ts` (created by Plan 07).
      If `text.replace(/\s/g, '').length < 50` → `verdict = 'TEXT_UNAVAILABLE'` (a scanned PDF).
      The PDF's opening is read for the cited work (`pdfIdentity`): it is the work when it prints the
      entry's title (as letters, run-together words aside) as a title of its own, with one of its
-     authors named next to it and no other work's text or byline above it (one name under another
-     title counts, a title in title case, in capitals or with a subtitle too, and "By John Smith"
-     or with an email too), nor a line that prints the title within longer text other than its
-     running head or its own citation line: only its authors before the title, as a reference
-     names them, after a citation label ("Citation:", "To cite this article:") with no title or
-     heading such as "Evaluation of:", "Source:" or "Research Highlight" right above (its
-     sidebar's dates, keywords or editor may be), or with initials and only page furniture, no
+     authors named next to it and no other work's text or byline above it, nor a line that prints
+     the title within longer text other than its running head or its own citation line. Another
+     work's byline is two or more names or a name with initials anywhere above the title, or one
+     name under another title: in sentence case, with a subtitle, or of three words or more in
+     title case or capitals ("Rhythmic Attention Revisited" / "John Smith"). A title of two
+     capitalised words ("Timing Matters") reads as a name, so the name under it is not caught.
+     "By John Smith and Ann Other", or names with an email or an affiliation after them on their
+     line, count too. The citation line names only the work's authors before the title, as a
+     reference names them, after a citation label ("Citation:", "To cite this article:") with no
+     title (a short one in title case or capitals too) or heading such as "Evaluation of:",
+     "Source:" or "Research Highlight" right above (its sidebar's dates, keywords,
+     "Correspondence to:" line or a field's label alone on its line, such as "DOI:", may be, and
+     so may names listed under "Edited by:" or "Reviewed by:", though a list with a name of three
+     words or more may leave the PDF unconfirmed), or with initials and only page furniture, no
      such heading, above. A reference to the work under another title or label is another
      work's. A PDF that does not print the title, or prints it under or within a supplement's or
      a notice's heading ("A commentary on", "Discussion of", "Authors' reply to", "Re:",
-     "Commentary: <title>", "Online Appendix to" over the title, or over the work's authors or
-     citation and then its title, "Supplement to: <citation>"), is passed over and the next link
-     is tried. One that prints the title but not clearly as its own is kept, and read only when
-     no link is confirmed.
+     "Commentary: <title>", "Online Appendix to" over the title, or over the work's authors, a
+     citation that names them, or "the article" or "the paper" and then its title, "Supplement
+     to: <citation>"), is passed over and the next link is tried. A first page's footnote that
+     its supplement is online ("... can be found online"), whole or broken after "to", is no
+     such heading. One that prints the title but not clearly as its own is kept, and read only
+     when no link is confirmed.
    - **(d)** Else match: `matchQuote(quote, prepareSource(text))`. Every quoted word must appear in
      order; an ellipsis, a bracketed insertion, a left-out reference marker and PDF extraction
      noise are allowed. No spacing difference is taken at a negation, next to a listed word that
