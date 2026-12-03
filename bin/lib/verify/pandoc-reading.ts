@@ -89,6 +89,8 @@ function printedText(n: unknown): string {
   if (!isNode(n)) return '';
   if (n.t === 'Str') return String(n.c);
   if (n.t === 'Space' || n.t === 'SoftBreak' || n.t === 'LineBreak' || NOT_QUOTED_TEXT.has(String(n.t))) return ' ';
+  // A line block's lines, each a list of inlines Pandoc breaks after.
+  if (n.t === 'LineBlock') return ` ${(n.c as unknown[]).map(printedText).join(' ')} `;
   // A link's or an image's text, not its address; a quotation's words, not its kind.
   if (n.t === 'Link' || n.t === 'Image' || n.t === 'Quoted' || n.t === 'Span') return ` ${printedText((n.c as unknown[])[1])} `;
   return ` ${printedText(n.c)} `;
@@ -116,6 +118,7 @@ function proseOf(n: unknown): string {
   }
   if (t === 'Link' || t === 'Image') return proseOf((n.c as unknown[])[1]);
   if (t === 'Quoted') return `“${proseOf((n.c as unknown[])[1])}”`;
+  if (t === 'LineBlock') return `\n${(n.c as unknown[]).map(proseOf).join('\n')}\n`;
   if (BLOCKS.has(t) || t === 'Note') return `\n${proseOf(n.c)}\n`;
   return proseOf(n.c);
 }

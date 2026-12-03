@@ -655,6 +655,18 @@ test('cross-check: quotations are placed fast beside a long code block of their 
   assert.match(missed.rows[0]!.reason, /on lines 3, 5, 7, 9 and 11/);
 });
 
+test('cross-check: a block quote of a line block, a quoted poem, is the quotation the grammar reads, its lines apart', needsTool('pandoc'), async () => {
+  // Pandoc breaks each line of a line block, so its last word and the next
+  // line's first are two words, in its quotations and in its prose.
+  const md = 'As the poet wrote [@k]:\n\n> | Two roads diverged in a yellow wood\n> | And sorry I could not travel both\n';
+  const reading = await readWithPandoc(md);
+  assert.equal(reading.status, 'read');
+  if (reading.status !== 'read') return;
+  assert.deepEqual(reading.quotes.map((q) => q.text), ['Two roads diverged in a yellow wood And sorry I could not travel both']);
+  assert.match(reading.prose, /yellow wood\nAnd sorry/);
+  assert.deepEqual(compareReadings(md, reading).rows, []);
+});
+
 test('cross-check: a quotation whose words hold named HTML entities is covered by the grammar quotation Pandoc decodes them in', () => {
   // Pandoc prints every HTML5 named entity as its characters (`&eacute;` as
   // é, `&NotNestedLessLess;` as two code points), and an unknown name as
