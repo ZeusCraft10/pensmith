@@ -73,13 +73,14 @@ test('gate answer: the step it finishes fails the way the step does when typed',
   const asked = cli(root, ['outline']);
   assert.equal(asked.status, 3, asked.stdout + asked.stderr);
   const ref = String(pendingDecision(asked.stdout)['ref']);
-  // The approved outline's section folders would go through a link.
+  // The approved outline's section folders would go through a link, so the
+  // step is refused when it first reads that folder.
   const outside = mkdtempSync(join(tmpdir(), 'pensmith-umbrella-outside-'));
   mkdirSync(join(root, '.paper'), { recursive: true });
   symlinkSync(outside, join(root, '.paper', 'sections'), 'dir');
   const r = cli(root, ['gate', 'answer', ref, 'approve']);
   assert.equal(r.status, 2, r.stdout + r.stderr);
-  assert.match(failureLine(r.stderr), /^pensmith: REFUSED — refused to write .*symbolic link/);
+  assert.match(failureLine(r.stderr), /^pensmith: REFUSED — refused to read .*sections.*symbolic link/);
   assert.doesNotMatch(r.stderr, /dispatch of/);
 });
 

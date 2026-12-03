@@ -29,6 +29,7 @@
 //     (Research §P-5); we never nest Semaphore.withLock (§P-4).
 
 import { Semaphore } from './budget.js';
+import { readFileGuarded } from './atomic-write.js';
 import type { ParsedOutline } from './outline-parse.js';
 import { readOutlineOrThrow } from './outline-read.js';
 import { frontmatterProblem, parseFrontmatter } from './frontmatter.js';
@@ -38,7 +39,6 @@ import { sectionVerb } from './router.js';
 import { buildWaveGraph, runWave, WaveOverrideError } from './scheduler.js';
 import { EXIT_REFUSED } from './exit-codes.js';
 import type { SectionNode } from './schemas/wave-graph.js';
-import { readFile } from 'node:fs/promises';
 import { ZodError } from 'zod';
 
 /** Per-section outcome within a wave (final settled status only). */
@@ -132,7 +132,7 @@ export interface SectionPlanFile {
 export async function loadSectionPlan(paperRoot: string, n: number, slug: string): Promise<SectionPlanFile | null> {
   let text: string;
   try {
-    text = await readFile(sectionPlan(n, slug, paperRoot), 'utf8');
+    text = await readFileGuarded(sectionPlan(n, slug, paperRoot), 'utf8');
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw err;

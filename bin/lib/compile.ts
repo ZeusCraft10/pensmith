@@ -38,7 +38,7 @@
 // The smoother and re-verify are injectable seams, so tests never reach a
 // model or the network. bin/cli/compile.ts wires the production re-verify.
 
-import { readFileSync, existsSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   paperDir,
@@ -52,7 +52,7 @@ import {
 import { type ParsedOutlineSection } from './outline-parse.js';
 import { readOutline } from './outline-read.js';
 import { parseFrontmatter } from './frontmatter.js';
-import { atomicRename, atomicWriteFile, removePath } from './atomic-write.js';
+import { atomicRename, atomicWriteFile, readFileGuardedSync, removePath } from './atomic-write.js';
 import { withLock } from './lock.js';
 import { runConsistencyScan, type SectionSpan } from './consistency-scan.js';
 import { computeCitationDensity } from './citation-density.js';
@@ -300,13 +300,13 @@ async function loadSection(
   }
   if (!existsSync(draftPath) || !existsSync(planPath)) return 'missing PLAN.md or DRAFT.md';
 
-  const draftBytes = readFileSync(draftPath);
+  const draftBytes = readFileGuardedSync(draftPath);
   return {
     outline: outlineSection,
     slug,
     draft: normalizeTrailingNewline(draftBytes.toString('utf8')),
     draftBytes,
-    assignedSources: assignedSourcesFrom(parseFrontmatter(readFileSync(planPath, 'utf8')).frontmatter),
+    assignedSources: assignedSourcesFrom(parseFrontmatter(readFileGuardedSync(planPath, 'utf8')).frontmatter),
   };
 }
 

@@ -34,9 +34,8 @@
 // matches W10/W11 plans: state.ts/runtime.ts will pass writeBack:true; the
 // session-log replay path (Phase 7) will pass writeBack:false.
 
-import * as fsp from 'node:fs/promises';
 import { z } from 'zod';
-import { atomicWriteFile, isDryRun } from '../atomic-write.js';
+import { atomicWriteFile, isDryRun, readFileGuarded } from '../atomic-write.js';
 
 export type Migration = (input: unknown) => unknown;
 
@@ -133,7 +132,7 @@ export function migrateValue<TSchema extends z.ZodTypeAny>(
 export async function loadAndMigrate<TSchema extends z.ZodTypeAny>(
   opts: LoadOptions<TSchema>,
 ): Promise<z.infer<TSchema>> {
-  const raw = await fsp.readFile(opts.file, 'utf8');
+  const raw = await readFileGuarded(opts.file, 'utf8');
   const { value, migrated } = migrateValue(JSON.parse(raw), opts);
 
   // Write-back gate: only if a migration actually ran (v advanced beyond

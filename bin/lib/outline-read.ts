@@ -13,7 +13,8 @@
 // through the router.
 
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
+import { PaperLinkError, readFileGuardedSync } from './atomic-write.js';
 import path from 'node:path';
 import { z } from 'zod';
 import { findCitations, findRawCitations, findUnparseableCitations, isReferenceHeading } from './citation-grammar.js';
@@ -145,10 +146,11 @@ export function sourceProblems(sections: readonly CheckedSection[], libraryKeys:
  */
 function libraryKeys(root: string): Set<string> | null {
   try {
-    const v = JSON.parse(readFileSync(path.join(paperDir(root), 'LIBRARY.json'), 'utf8')) as { $schemaVersion?: unknown; entries?: unknown };
+    const v = JSON.parse(readFileGuardedSync(path.join(paperDir(root), 'LIBRARY.json'), 'utf8')) as { $schemaVersion?: unknown; entries?: unknown };
     if (v.$schemaVersion !== 2 || !Array.isArray(v.entries)) return null;
     return new Set(v.entries.map((e: { id?: unknown } | null) => e?.id).filter((id): id is string => typeof id === 'string'));
-  } catch {
+  } catch (err) {
+    if (err instanceof PaperLinkError) throw err;
     return null;
   }
 }
@@ -195,15 +197,17 @@ function readMdOutline(root: string, md: string): OutlineRead {
 }
 
 /**
- * The paper's section list. Never throws: a missing, placeholder, hand-edited
- * or unusable outline is reported, with the reason, instead.
+ * The paper's section list. Never throws (except to refuse a link out of
+ * .paper/): a missing, placeholder, hand-edited or unusable outline is
+ * reported, with the reason, instead.
  */
 export function readOutline(root: string): OutlineRead {
   const jsonFile = paperOutlineFile(root);
   let md: string | null;
   try {
-    md = readFileSync(path.join(paperDir(root), 'OUTLINE.md'), 'utf8');
-  } catch {
+    md = readFileGuardedSync(path.join(paperDir(root), 'OUTLINE.md'), 'utf8');
+  } catch (err) {
+    if (err instanceof PaperLinkError) throw err;
     md = null;
   }
   if (!existsSync(jsonFile)) {
@@ -212,8 +216,9 @@ export function readOutline(root: string): OutlineRead {
   }
   let stored: StoredOutline;
   try {
-    stored = StoredOutlineSchema.parse(JSON.parse(readFileSync(jsonFile, 'utf8')));
+    stored = StoredOutlineSchema.parse(JSON.parse(readFileGuardedSync(jsonFile, 'utf8')));
   } catch (e) {
+    if (e instanceof PaperLinkError) throw e;
     return { ok: false, problem: 'invalid', detail: `.paper/OUTLINE.json cannot be read (${(e as Error).message.split('\n')[0]})` };
   }
   if (md !== null && outlineMdHash(md) !== stored.outline_md_sha256) {

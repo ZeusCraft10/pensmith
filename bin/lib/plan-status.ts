@@ -9,9 +9,9 @@
 // forward instead of the router looping on the same verb (audit #8/#9). Before
 // this, neither verb touched PLAN.md, so the router never saw the transition.
 
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { updateFrontmatter } from './frontmatter.js';
-import { atomicWriteFile } from './atomic-write.js';
+import { atomicWriteFile, PaperLinkError, readFileGuardedSync } from './atomic-write.js';
 
 /**
  * The citekeys a section's PLAN.md frontmatter assigns it (`assigned_sources`),
@@ -39,10 +39,11 @@ export async function updatePlanFrontmatter(
 ): Promise<boolean> {
   if (!existsSync(planPath)) return false;
   try {
-    const updated = updateFrontmatter(readFileSync(planPath, 'utf8'), mutate);
+    const updated = updateFrontmatter(readFileGuardedSync(planPath, 'utf8'), mutate);
     await atomicWriteFile(planPath, updated);
     return true;
-  } catch {
+  } catch (err) {
+    if (err instanceof PaperLinkError) throw err;
     return false;
   }
 }

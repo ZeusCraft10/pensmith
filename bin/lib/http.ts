@@ -69,12 +69,11 @@ import { request, getGlobalDispatcher, EnvHttpProxyAgent, Pool, type Dispatcher 
 import { createHash } from 'node:crypto';
 import { lookup as dnsLookup } from 'node:dns/promises';
 import type { LookupFunction } from 'node:net';
-import { readFileSync } from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import path from 'node:path';
 import { packageRoot, pensmithHttpCacheDir } from './paths.js';
 import { VERSION } from './version.generated.js';
-import { atomicWriteFile } from './atomic-write.js';
+import { atomicWriteFile, readdirGuarded, readFileGuarded, readFileGuardedSync } from './atomic-write.js';
 import { retry, parseRetryAfter } from './retry.js';
 import { isOfflineMode, isCassetteMode, OfflineEgressError } from './network-mode.js';
 
@@ -595,7 +594,7 @@ function loadWarnString(): string {
   if (warnString !== null) return warnString;
   let md: string;
   try {
-    md = readFileSync(WARN_FILE, 'utf8');
+    md = readFileGuardedSync(WARN_FILE, 'utf8');
   } catch {
     // Defensive fallback if the references file is missing — should never
     // happen in shipped builds because references/ is in package.json files[].
@@ -928,7 +927,7 @@ async function readCache(key: string, ttlMs: number): Promise<HttpResponse | nul
   const file = path.join(pensmithHttpCacheDir(), `${key}.json`);
   let raw: string;
   try {
-    raw = await fsp.readFile(file, 'utf8');
+    raw = await readFileGuarded(file, 'utf8');
   } catch {
     return null;
   }
@@ -1528,7 +1527,7 @@ export async function clearCache(): Promise<void> {
   const dir = pensmithHttpCacheDir();
   let entries: string[];
   try {
-    entries = await fsp.readdir(dir);
+    entries = await readdirGuarded(dir);
   } catch {
     return;
   }

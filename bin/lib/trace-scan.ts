@@ -14,8 +14,8 @@
 // prompts show, and its paper folder. The manuscript is model-written, and a
 // drafter can echo its prompt, so those are never the author's words.
 
-import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { readFileGuarded } from './atomic-write.js';
 import { pathToFileURL } from 'node:url';
 import JSZip from 'jszip';
 import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFStream, PDFString } from 'pdf-lib';
@@ -312,7 +312,7 @@ export async function scanExportFile(
   format: TraceFormat,
   ctx: TraceScanContext,
 ): Promise<TraceFinding[]> {
-  return scanExportBuffer(await readFile(filePath), path.basename(filePath), format, ctx);
+  return scanExportBuffer(await readFileGuarded(filePath), path.basename(filePath), format, ctx);
 }
 
 /** One line per finding, for a refusal message. */

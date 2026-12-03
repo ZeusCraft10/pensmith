@@ -22,8 +22,8 @@
 //     log payload, the cost ledger, stdout, or a return value (presence-check
 //     only at the call boundary).
 
-import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { readFileGuardedSync } from './atomic-write.js';
 import { packageRoot, paperConfigFile } from './paths.js';
 import { fetch as httpFetch, mayHaveReachedServer } from './http.js';
 import { isOfflineMode, OFFLINE_SKIP_NOTE } from './network-mode.js';
@@ -77,7 +77,7 @@ function loadFramingNote(): string {
   if (framingNote !== null) return framingNote;
   let md: string;
   try {
-    md = readFileSync(FRAMING_FILE, 'utf8');
+    md = readFileGuardedSync(FRAMING_FILE, 'utf8');
   } catch {
     framingNote =
       'Note: this score reflects prose patterns. The humanizer improves readability; it does not promise to make output undetectable.';
@@ -145,7 +145,7 @@ function loadDisclosureNote(): string {
   if (disclosureNote !== null) return disclosureNote;
   let md: string;
   try {
-    md = readFileSync(FRAMING_FILE, 'utf8');
+    md = readFileGuardedSync(FRAMING_FILE, 'utf8');
   } catch {
     disclosureNote =
       'Disclosure: the honesty check sends your full paper text to GPTZero (api.gptzero.me), an external service, for AI-detection scoring. This is for your transparency only — it does NOT make your output undetectable. No data is sent without your consent.';

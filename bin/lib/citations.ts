@@ -67,7 +67,8 @@
 // instead of from citation-js, so this file stays the only one that
 // imports citation-js.
 //
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
+import { readFileGuardedSync } from './atomic-write.js';
 import path from 'node:path';
 import { packageRoot } from './paths.js';
 
@@ -144,7 +145,7 @@ export function cslFilePath(style: string): string {
 // name+bytes the old renderApa used → byte-identical output.
 function ensureStyleTemplate(style: string): void {
   if (registeredStyles.get(style)) return;
-  const cslString = readFileSync(cslFilePath(style), 'utf8');
+  const cslString = readFileGuardedSync(cslFilePath(style), 'utf8');
   plugins.config.get('@csl').templates.add(`pensmith-${style}`, cslString);
   registeredStyles.set(style, true);
 }
@@ -630,7 +631,7 @@ type Presets = Record<string, Record<string, unknown> | undefined>;
 /** templates/presets/disciplines.json (the one place presets are defined), or undefined when it cannot be read. */
 function readPresets(): Presets | undefined {
   try {
-    return JSON.parse(readFileSync(path.join(PKG_ROOT, 'templates', 'presets', 'disciplines.json'), 'utf8')) as Presets;
+    return JSON.parse(readFileGuardedSync(path.join(PKG_ROOT, 'templates', 'presets', 'disciplines.json'), 'utf8')) as Presets;
   } catch {
     return undefined;
   }

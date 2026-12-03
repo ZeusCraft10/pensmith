@@ -19,7 +19,8 @@
 //     plugin.json `mcpServers`, its skills/).
 
 import { execFileSync } from 'node:child_process';
-import { accessSync, constants, readFileSync, readdirSync, statSync } from 'node:fs';
+import { accessSync, constants, statSync } from 'node:fs';
+import { readdirGuardedSync, readFileGuardedSync } from './atomic-write.js';
 import { delimiter, isAbsolute, join, resolve } from 'node:path';
 import { claudeConfigDir, claudeJsonPath, isInsideSyncFolder, paperDir } from './paths.js';
 
@@ -83,7 +84,7 @@ export function isPdfEnginePresent(): boolean {
 
 function readJson(p: string): unknown {
   try {
-    return JSON.parse(readFileSync(p, 'utf8')) as unknown;
+    return JSON.parse(readFileGuardedSync(p, 'utf8')) as unknown;
   } catch {
     return undefined; // absent or malformed: treat as "nothing configured here"
   }
@@ -170,7 +171,7 @@ export function humanizerSkillScan(cwd: string = process.cwd()): { locations: st
   const present = locations.some((dir) => {
     try {
       // Throws for a missing directory or a file, so only a non-empty directory counts.
-      return readdirSync(dir).length > 0;
+      return readdirGuardedSync(dir).length > 0;
     } catch {
       return false;
     }

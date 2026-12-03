@@ -8,7 +8,8 @@
 // research, outline and done read the fields from INTAKE.json. Each answer is
 // checked here when it is given, so a stored intake is always usable.
 
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
+import { PaperLinkError, readFileGuardedSync } from './atomic-write.js';
 import path from 'node:path';
 import { z } from 'zod/v4';
 import { escapeRe } from './citation-grammar.js';
@@ -238,12 +239,13 @@ export function renderProjectMd(title: string, assignment: string): string {
  */
 export function readAssignment(root: string): string | null {
   try {
-    const text = readFileSync(paperProjectFile(root), 'utf8');
+    const text = readFileGuardedSync(paperProjectFile(root), 'utf8');
     const m = /^## Assignment[ \t]*\r?\n/m.exec(text);
     if (!m) return null;
     const body = text.slice(m.index + m[0].length).trim();
     return body ? body : null;
-  } catch {
+  } catch (err) {
+    if (err instanceof PaperLinkError) throw err;
     return null;
   }
 }
@@ -266,14 +268,15 @@ export function readIntake(root: string): IntakeRead | null {
   const file = paperIntakeFile(root);
   if (existsSync(file)) {
     try {
-      const intake = IntakeSchema.parse(JSON.parse(readFileSync(file, 'utf8')));
+      const intake = IntakeSchema.parse(JSON.parse(readFileGuardedSync(file, 'utf8')));
       return { topic: intake.topic, discipline: intake.discipline, assignment, citation_style: intake.citation_style, intake };
-    } catch {
+    } catch (err) {
+      if (err instanceof PaperLinkError) throw err;
       // fall through to INTAKE.md
     }
   }
   try {
-    const md = readFileSync(path.join(paperDir(root), 'INTAKE.md'), 'utf8');
+    const md = readFileGuardedSync(path.join(paperDir(root), 'INTAKE.md'), 'utf8');
     const parsed = parseIntakeMd(md);
     return {
       topic: parsed.topic,
@@ -282,7 +285,8 @@ export function readIntake(root: string): IntakeRead | null {
       citation_style: parsed.citation_style,
       intake: null,
     };
-  } catch {
+  } catch (err) {
+    if (err instanceof PaperLinkError) throw err;
     return assignment
       ? { topic: parseIntakeMd(assignment).topic, discipline: 'other', assignment, citation_style: null, intake: null }
       : null;

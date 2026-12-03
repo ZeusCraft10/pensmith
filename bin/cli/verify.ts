@@ -25,7 +25,8 @@
 //   6. Atomic-write VERIFICATION.json and VERIFICATION.md, then PLAN.md.
 
 import { defineCommand } from 'citty';
-import { readFileSync, existsSync } from 'node:fs';
+import { existsSync } from 'node:fs';
+import { PaperLinkError, readFileGuardedSync } from '../lib/atomic-write.js';
 import path from 'node:path';
 import { runFreshnessForDraft, renderFreshnessTable, parseBibForPass1, type Bib } from '../lib/verify/pass1.js';
 import { NO_PANDOC_WARNING } from '../lib/verify/pandoc-reading.js';
@@ -60,8 +61,9 @@ import { sectionVerb } from '../lib/router.js';
 function assignedSourcesOf(planPath: string): string[] {
   try {
     if (!existsSync(planPath)) return [];
-    return assignedSourcesFrom(parseFrontmatter(readFileSync(planPath, 'utf8')).frontmatter);
-  } catch {
+    return assignedSourcesFrom(parseFrontmatter(readFileGuardedSync(planPath, 'utf8')).frontmatter);
+  } catch (err) {
+    if (err instanceof PaperLinkError) throw err;
     return [];
   }
 }
@@ -130,7 +132,7 @@ export const verifyCommand = defineCommand({
       return { ok: false, status: 'unverifiable', path: verifPath };
     }
     // The only read of the draft: the verdicts and the hashes are about these bytes.
-    const draftBytes = readFileSync(draftPath);
+    const draftBytes = readFileGuardedSync(draftPath);
     const draftMd = draftBytes.toString('utf8');
     // Placeholder text (PENSMITH_NO_LLM) is not a draft: no verdict on it may
     // read as clean, so it fails before any pass runs.
@@ -160,9 +162,10 @@ export const verifyCommand = defineCommand({
     let bibText: string;
     let bib: Bib;
     try {
-      bibText = readFileSync(bibPath, 'utf8');
+      bibText = readFileGuardedSync(bibPath, 'utf8');
       bib = await parseBibForPass1(bibText);
     } catch (err) {
+      if (err instanceof PaperLinkError) throw err;
       const why = oneLine(err instanceof Error ? err.message : String(err)).slice(0, 300);
       const reason = `.paper/CITATIONS.bib could not be read (${why}) — fix it (a brace left open, an entry cut short) and verify again.`;
       await refuse('unverifiable', reason, draftBytes);

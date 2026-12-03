@@ -8,7 +8,8 @@
 // (readPaperConfigStrict). A config.toml in the project root is the user's own
 // file and is never read (an older pensmith's is moved by migrations/layout.ts).
 
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
+import { readFileGuardedSync } from './atomic-write.js';
 import { parse as parseToml } from 'smol-toml';
 import { paperConfigFile } from './paths.js';
 
@@ -47,7 +48,7 @@ export function readConfigTableStrict(file: string, table: string): Record<strin
   if (!existsSync(file)) return {};
   let text: string;
   try {
-    text = readFileSync(file, 'utf8');
+    text = readFileGuardedSync(file, 'utf8');
   } catch (e) {
     throw new ConfigFileError(file, `could not be read (${(e as Error).message})`, { cause: e });
   }

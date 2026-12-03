@@ -22,7 +22,8 @@
 //     TutorialSubscriber, with NO section ever written. Non-fatal (mirrors
 //     runStyleProducerNonFatal): a bad render must never break the verb.
 
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
+import { PaperLinkError, readFileGuardedSync } from '../lib/atomic-write.js';
 import path from 'node:path';
 import { paperDir } from '../lib/paths.js';
 import { readLibrarySync } from '../lib/library.js';
@@ -87,8 +88,9 @@ export function buildResearchDonePayload(
   let researchMd = '';
   try {
     const rPath = path.join(pDir, 'RESEARCH.md');
-    if (existsSync(rPath)) researchMd = readFileSync(rPath, 'utf8');
-  } catch {
+    if (existsSync(rPath)) researchMd = readFileGuardedSync(rPath, 'utf8');
+  } catch (err) {
+    if (err instanceof PaperLinkError) throw err;
     researchMd = '';
   }
   const claimMap = parseResearchClaims(researchMd);

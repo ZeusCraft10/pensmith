@@ -16,9 +16,9 @@
 // taken in as the list; one that cannot be read is refused, not overwritten.
 
 import { defineCommand } from 'citty';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { atomicWriteFile, removePath } from '../lib/atomic-write.js';
+import { atomicWriteFile, readFileGuardedSync, removePath } from '../lib/atomic-write.js';
 import { paperDir, paperIntakeFile, paperOutlineFile, projectRoot } from '../lib/paths.js';
 import { closeGate, gateStillApplies, openGate, readGate, stopForAnswer, type GateRecord } from '../lib/gates.js';
 import { fileSha256 } from '../lib/verify/verification-record.js';
@@ -234,7 +234,7 @@ export const outlineCommand = defineCommand({
     if (existing?.ok && existing.source === 'json') {
       const stored = existing.outline.stored!;
       // A deleted OUTLINE.md is rendered again from the list.
-      const count = await save(root, stored, existsSync(outlinePath) ? readFileSync(outlinePath, 'utf8') : undefined);
+      const count = await save(root, stored, existsSync(outlinePath) ? readFileGuardedSync(outlinePath, 'utf8') : undefined);
       process.stdout.write(`pensmith outline: OUTLINE.json already has ${count} section(s); not regenerating — pass --force to redo.\n`);
       return { ok: true, path: outlinePath, mode: 'existing', sections: count };
     }
@@ -245,7 +245,7 @@ export const outlineCommand = defineCommand({
 
     if (existing !== null) {
       if ((existing.ok && existing.source === 'md') || (!existing.ok && existing.problem === 'edited')) {
-        const md = readFileSync(outlinePath, 'utf8');
+        const md = readFileGuardedSync(outlinePath, 'utf8');
         // The list as last checked, when there is one: an 'md' outline has no OUTLINE.json.
         const prior: StoredOutline | null = existing.ok ? null : existing.stored;
         let outline: Outline;

@@ -52,8 +52,8 @@
 // Every write goes through atomicWriteFile, never raw fs.
 
 import { z } from 'zod/v4';
-import { readFileSync, existsSync } from 'node:fs';
-import { atomicWriteFile } from './atomic-write.js';
+import { existsSync } from 'node:fs';
+import { atomicWriteFile, readFileGuardedSync } from './atomic-write.js';
 import { updateFrontmatter, parseFrontmatter } from './frontmatter.js';
 import { withLock } from './lock.js';
 import {
@@ -652,7 +652,7 @@ async function applyProposal(draftPath: string, planPath: string, patched: strin
 
   // Reset verified_against_draft_hash → null under a per-PLAN.md lock.
   await withLock(planPath, async () => {
-    const cur = readFileSync(planPath, 'utf8');
+    const cur = readFileGuardedSync(planPath, 'utf8');
     const next = updateFrontmatter(cur, (fm) => {
       fm['verified_against_draft_hash'] = null;
     });
@@ -706,7 +706,7 @@ async function applyResearch(opts: ReviseOptions, hits: ResearchHit[]): Promise<
 
   // 2. Append to project-level .paper/RESEARCH.md (append, never overwrite).
   const researchPath = `${paperDir(root)}/RESEARCH.md`;
-  const prior = existsSync(researchPath) ? readFileSync(researchPath, 'utf8') : '';
+  const prior = existsSync(researchPath) ? readFileGuardedSync(researchPath, 'utf8') : '';
   const block = [
     prior.endsWith('\n') || prior.length === 0 ? '' : '\n',
     `\n## Section ${opts.n} additional research — ${now}`,
@@ -721,7 +721,7 @@ async function applyResearch(opts: ReviseOptions, hits: ResearchHit[]): Promise<
   // 3. Append a provenance row to sections/<N>/RESEARCH-LOG.md (the ONLY
   //    section-level file --research writes).
   const logPath = sectionResearch(opts.n, opts.slug, root).replace(/RESEARCH\.md$/, 'RESEARCH-LOG.md');
-  const priorLog = existsSync(logPath) ? readFileSync(logPath, 'utf8') : '# RESEARCH-LOG (section provenance)\n\n| timestamp | query | adapter | hits | citekeys-added |\n| --- | --- | --- | --- | --- |\n';
+  const priorLog = existsSync(logPath) ? readFileGuardedSync(logPath, 'utf8') : '# RESEARCH-LOG (section provenance)\n\n| timestamp | query | adapter | hits | citekeys-added |\n| --- | --- | --- | --- | --- |\n';
   const row = `| ${now} | ${query} | revise --research | ${hits.length} | ${citekeysAdded.join(', ')} |\n`;
   await atomicWriteFile(logPath, priorLog + row);
   return skipped;
@@ -732,7 +732,7 @@ async function applyResearch(opts: ReviseOptions, hits: ResearchHit[]): Promise<
 // ---------------------------------------------------------------------------
 
 async function writeRetryExhausted(verifPath: string, flagged: string): Promise<void> {
-  const cur = existsSync(verifPath) ? readFileSync(verifPath, 'utf8') : '';
+  const cur = existsSync(verifPath) ? readFileGuardedSync(verifPath, 'utf8') : '';
   const note = [
     '',
     '## Revise (RETRY_EXHAUSTED)',
@@ -804,7 +804,7 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
   if (!existsSync(verifPath)) {
     return { ...base, message: `${base.message} No VERIFICATION.md at section ${opts.n} — nothing to revise.`.trim() };
   }
-  const verificationMd = readFileSync(verifPath, 'utf8');
+  const verificationMd = readFileGuardedSync(verifPath, 'utf8');
   const rows = parseVerdictRowDetails(verificationMd);
   const failing = firstFailingFrom(rows);
   if (!failing) {
@@ -824,12 +824,12 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
   if (!existsSync(planPath) || !existsSync(draftPath)) {
     return { ...base, message: `${base.message} Section ${opts.n} is missing PLAN.md or DRAFT.md.`.trim() };
   }
-  const planMd = readFileSync(planPath, 'utf8');
+  const planMd = readFileGuardedSync(planPath, 'utf8');
   const assignedSources = assignedSourcesFrom(parseFrontmatter(planMd).frontmatter);
 
   const proposeSwap = opts.proposeSwap ?? defaultProposeSwap;
   const approve = opts.approve ?? defaultApprove;
-  const draftMd = readFileSync(draftPath, 'utf8');
+  const draftMd = readFileGuardedSync(draftPath, 'utf8');
   const draftCites = findCitations(draftMd);
 
   const failed = failedWorks(rows);

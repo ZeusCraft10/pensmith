@@ -16,10 +16,9 @@
 // without redoing the work. A record whose files changed since is dropped and
 // the work done afresh. Nothing here ever suggests --yolo.
 
-import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { removePath } from './atomic-write.js';
+import { PaperLinkError, readdirGuardedSync, removePath } from './atomic-write.js';
 import { EXIT_NEEDS_ANSWER } from './exit-codes.js';
 import { readJsonRecord, writeJsonRecord } from './json-record.js';
 import { paperGatesDir } from './paths.js';
@@ -116,17 +115,17 @@ export async function openGate(paperRoot: string, spec: OpenGate): Promise<GateR
   });
 }
 
-/** The record at `file`, or null when there is none or it cannot be trusted. Never throws. */
+/** The record at `file`, or null when there is none or it cannot be trusted. Never throws, except to refuse a link out of .paper/ (PaperLinkError). */
 function readGateFile(file: string): GateRecord | null {
   return readJsonRecord(file, GateRecordSchema);
 }
 
-/** The decision kept for `gate` (section `n`), or null. Never throws. */
+/** The decision kept for `gate` (section `n`), or null. Never throws, except to refuse a link out of .paper/ (PaperLinkError). */
 export function readGate(paperRoot: string, gate: GateName, n?: number): GateRecord | null {
   return readGateFile(gateFile(paperRoot, gateId(gate, n)));
 }
 
-/** The decision whose ref is `ref` (`<id>-<12 hex>`, in `<id>.json`), or null. Never throws. */
+/** The decision whose ref is `ref` (`<id>-<12 hex>`, in `<id>.json`), or null. Never throws, except to refuse a link out of .paper/ (PaperLinkError). */
 export function readGateByRef(paperRoot: string, ref: string): GateRecord | null {
   const id = ref.replace(/-[0-9a-f]{12}$/, '');
   if (id === ref || !GATE_ID.test(id)) return null;
@@ -134,12 +133,13 @@ export function readGateByRef(paperRoot: string, ref: string): GateRecord | null
   return record?.ref === ref ? record : null;
 }
 
-/** Every decision kept for the paper, oldest first. Never throws. */
+/** Every decision kept for the paper, oldest first. Never throws, except to refuse a link out of .paper/ (PaperLinkError). */
 export function listGates(paperRoot: string): GateRecord[] {
   let names: string[];
   try {
-    names = readdirSync(paperGatesDir(paperRoot)).filter((f) => f.endsWith('.json'));
-  } catch {
+    names = readdirGuardedSync(paperGatesDir(paperRoot)).filter((f) => f.endsWith('.json'));
+  } catch (err) {
+    if (err instanceof PaperLinkError) throw err;
     return [];
   }
   return names

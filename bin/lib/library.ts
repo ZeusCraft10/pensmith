@@ -20,10 +20,9 @@
 // Every write goes through updateLibrary: one lock on LIBRARY.json for the
 // read, the change and the three writes.
 
-import { existsSync, readFileSync } from 'node:fs';
-import * as fsp from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { atomicWriteFile } from './atomic-write.js';
+import { atomicWriteFile, PaperLinkError, readFileGuarded, readFileGuardedSync } from './atomic-write.js';
 import { withLock } from './lock.js';
 import { loadAndMigrate, migrateValue, type Migration } from './migrations/loader.js';
 import { migrateWithReport as v1ToV2WithReport, type LeftOut } from './migrations/library/v1_to_v2.js';
@@ -100,8 +99,9 @@ export function readLibrarySync(root: string): Library | null {
   const file = libraryFile(root);
   if (!existsSync(file)) return emptyLibrary();
   try {
-    return migrateValue(JSON.parse(readFileSync(file, 'utf8')), { ...LIBRARY_SCHEMA, migrations: migrationsInto() }).value as Library;
-  } catch {
+    return migrateValue(JSON.parse(readFileGuardedSync(file, 'utf8')), { ...LIBRARY_SCHEMA, migrations: migrationsInto() }).value as Library;
+  } catch (err) {
+    if (err instanceof PaperLinkError) throw err;
     return null;
   }
 }
@@ -190,7 +190,7 @@ export async function updateLibrary<T>(root: string, fn: (lib: Library, at: stri
     const leftOut: LeftOut[] = [];
     const lib = await readFrom(file, leftOut);
     const at = new Date().toISOString();
-    const bibText = existsSync(bibPath) ? await fsp.readFile(bibPath, 'utf8') : '';
+    const bibText = existsSync(bibPath) ? await readFileGuarded(bibPath, 'utf8') : '';
     await readInBibliography(lib, bibText, at);
     const result = await fn(lib, at);
     const valid = LibrarySchema.parse(lib);

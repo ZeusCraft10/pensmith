@@ -9,9 +9,9 @@
 // (it does not parse, or holds the table in a form this edit cannot change,
 // such as an inline table), it is left as it is and the caller is told.
 
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
-import { atomicWriteFile } from './atomic-write.js';
+import { atomicWriteFile, readFileGuardedSync } from './atomic-write.js';
 import { escapeRe } from './citation-grammar.js';
 
 type Scalar = string | number | boolean;
@@ -57,7 +57,7 @@ export async function setConfigValues(file: string, table: string, values: Recor
   if (Object.keys(values).length === 0) return null;
   let text = '';
   if (existsSync(file)) {
-    text = readFileSync(file, 'utf8');
+    text = readFileGuardedSync(file, 'utf8');
     try {
       parseToml(text);
     } catch (e) {

@@ -41,7 +41,7 @@ import * as fs from 'node:fs';
 import { existsSync } from 'node:fs';
 import * as path from 'node:path';
 import { join } from 'node:path';
-import { atomicWriteFile } from './atomic-write.js';
+import { atomicWriteFile, PaperLinkError, readFileGuardedSync } from './atomic-write.js';
 import { withLock } from './lock.js';
 import { loadAndMigrate } from './migrations/loader.js';
 import { loadState, StateNotFoundError } from './state.js';
@@ -456,15 +456,16 @@ function loadStateSync(folderPath: string): SyncStateRead {
   // STATE.json that is not a valid pensmith state is not the paper's.
   if (!fs.existsSync(paperStateFile(folderPath))) {
     try {
-      return { absent: false, corrupt: false, state: StateSchema.parse(JSON.parse(fs.readFileSync(legacyStateFile(folderPath), 'utf8'))) };
+      return { absent: false, corrupt: false, state: StateSchema.parse(JSON.parse(readFileGuardedSync(legacyStateFile(folderPath), 'utf8'))) };
     } catch {
       return { absent: true, corrupt: false };
     }
   }
   let raw: string;
   try {
-    raw = fs.readFileSync(paperStateFile(folderPath), 'utf8');
+    raw = readFileGuardedSync(paperStateFile(folderPath), 'utf8');
   } catch (e) {
+    if (e instanceof PaperLinkError) throw e;
     const code = (e as NodeJS.ErrnoException | null)?.code;
     if (code === 'ENOENT') return { absent: true, corrupt: false };
     // EACCES / EPERM / EISDIR / etc. — present but unreadable.

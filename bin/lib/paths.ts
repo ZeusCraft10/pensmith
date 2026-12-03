@@ -25,7 +25,8 @@
 //   one of these sync roots.
 
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, realpathSync, statSync } from 'node:fs';
+import { PaperLinkError, readFileGuardedSync } from './atomic-write.js';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -286,8 +287,9 @@ export function pensmithStateId(text: string): string | null {
 /** The identity of the STATE.json pensmith wrote at `file`; null for any other file, or none. */
 export function pensmithStateIdAt(file: string): string | null {
   try {
-    return pensmithStateId(readFileSync(file, 'utf8'));
-  } catch {
+    return pensmithStateId(readFileGuardedSync(file, 'utf8'));
+  } catch (err) {
+    if (err instanceof PaperLinkError) throw err;
     return null;
   }
 }
@@ -747,13 +749,14 @@ function outlineRecord(root: string): OutlineRecord {
   if (hit?.key === key) return hit.record;
   const record: OutlineRecord = { folders: new Map(), sections: [] };
   try {
-    const sections = (JSON.parse(readFileSync(file, 'utf8')) as { sections?: unknown }).sections;
+    const sections = (JSON.parse(readFileGuardedSync(file, 'utf8')) as { sections?: unknown }).sections;
     for (const s of Array.isArray(sections) ? sections : []) {
       const { n, slug, dir } = (s ?? {}) as { n?: unknown; slug?: unknown; dir?: unknown };
       if (typeof slug === 'string' && typeof dir === 'string' && parseSectionDirName(dir)?.slug === slug) record.folders.set(slug, dir);
       if (typeof n === 'number' && typeof slug === 'string' && SLUG_RE.test(slug)) record.sections.push({ n, slug });
     }
-  } catch {
+  } catch (err) {
+    if (err instanceof PaperLinkError) throw err;
     // An unreadable OUTLINE.json records no folder; readers report it themselves.
   }
   outlineRecordCache.set(file, { key, record });

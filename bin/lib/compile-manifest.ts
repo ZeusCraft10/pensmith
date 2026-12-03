@@ -7,7 +7,8 @@
 // manuscript edited after compile, a section redone without a recompile, or a
 // bibliography entry pointed at another work is refused, not exported.
 
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
+import { PaperLinkError, readFileGuardedSync } from './atomic-write.js';
 import { z } from 'zod';
 import { writeJsonRecord } from './json-record.js';
 import { compileManifestPath, SLUG_RE } from './paths.js';
@@ -62,14 +63,15 @@ export async function writeCompileManifest(paperRoot: string, manifest: CompileM
   await writeJsonRecord(compileManifestPath(paperRoot), CompileManifestSchema, manifest);
 }
 
-/** The manifest of the last compile, or why there is none to trust. Never throws. */
+/** The manifest of the last compile, or why there is none to trust. Never throws, except to refuse a link out of .paper/ (PaperLinkError). */
 export function readCompileManifest(paperRoot: string): { ok: true; manifest: CompileManifest } | { ok: false; why: string } {
   const file = compileManifestPath(paperRoot);
   if (!existsSync(file)) return { ok: false, why: 'no .paper/COMPILE-MANIFEST.json' };
   try {
-    const parsed = CompileManifestSchema.safeParse(JSON.parse(readFileSync(file, 'utf8')));
+    const parsed = CompileManifestSchema.safeParse(JSON.parse(readFileGuardedSync(file, 'utf8')));
     return parsed.success ? { ok: true, manifest: parsed.data } : { ok: false, why: '.paper/COMPILE-MANIFEST.json does not match its schema' };
-  } catch {
+  } catch (err) {
+    if (err instanceof PaperLinkError) throw err;
     return { ok: false, why: '.paper/COMPILE-MANIFEST.json could not be read' };
   }
 }

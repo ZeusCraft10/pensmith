@@ -1,0 +1,175 @@
+// tests/paper-read-links.test.ts — no pensmith read follows a symbolic link out of .paper/.
+//
+// Git keeps symbolic links, so a paper folder someone shares (a classmate's
+// repo, a zip) can carry `.paper/sections/01-x/DRAFT.md -> ../../../../.netrc`
+// or `.paper/PROJECT.md -> ~/notes/private.md`. Writes through such a link are
+// refused already; reads were not, so pensmith read the user's file and sent
+// it to the model (the assignment goes to the topic disambiguator, a draft
+// to verify and revise) or printed it. Every read of a file whose real path
+// leaves .paper/ now refuses with exit 2 and names the file, before anything
+// is read; a link that stays inside .paper/ is read as before.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  PaperLinkError, readdirGuarded, readdirGuardedSync, readFileGuarded, readFileGuardedSync,
+} from '../bin/lib/atomic-write.js';
+import { scriptedCli } from './lib/cli-env.js';
+import { compiledPaper, runCli, startedPaper } from './lib/export-fixture.js';
+
+const SCOPES_MODEL = fileURLToPath(new URL('./lib/research-queries-generator.ts', import.meta.url));
+const SECRET = 'H7F-SECRET-NEVER-READ-5c1e';
+
+function tmp(prefix: string): string {
+  return mkdtempSync(join(tmpdir(), `pensmith-read-links-${prefix}-`));
+}
+
+/** A file outside any paper holding `text` (with SECRET in it); its path. */
+function outsideFile(name: string, text: string): string {
+  const file = join(tmp('outside'), name);
+  writeFileSync(file, text);
+  return file;
+}
+
+/** Replace `file` with a relative symbolic link to `target`. */
+function linkTo(file: string, target: string): void {
+  rmSync(file, { recursive: true, force: true });
+  symlinkSync(relative(join(file, '..'), target), file);
+}
+
+/** Every file's text under `dir`, links not followed. */
+function textUnder(dir: string): string {
+  let out = '';
+  for (const name of readdirSync(dir, { withFileTypes: true })) {
+    const p = join(dir, name.name);
+    if (name.isSymbolicLink()) continue;
+    if (name.isDirectory()) out += textUnder(p);
+    else out += readFileSync(p, 'utf8');
+  }
+  return out;
+}
+
+const DRAFT = 'Attention lets a model weigh every token of its input.\n';
+
+/** A compiled, verified one-section paper; its folder and its section folder. */
+async function verifiedPaper(): Promise<{ root: string; section: string }> {
+  const root = await compiledPaper({ sections: [{ slug: 'intro', title: 'Introduction', draft: DRAFT }], bib: '' });
+  return { root, section: join(root, '.paper', 'sections', '01-intro') };
+}
+
+function assertRefusedRead(r: { status: number | null; stdout: string; stderr: string }, name: string): void {
+  const out = r.stdout + r.stderr;
+  assert.equal(r.status, 2, out);
+  assert.match(r.stderr, /refused to read/, out);
+  assert.ok(r.stderr.includes(name), `the refusal names ${name}:\n${out}`);
+  assert.match(r.stderr, /symbolic link/, out);
+  assert.doesNotMatch(r.stderr, /\n\s+at /, 'a refusal, not a stack trace');
+  assert.ok(!out.includes(SECRET), `the linked file's text was printed:\n${out}`);
+}
+
+test('verify refuses a section DRAFT.md that links out of .paper/, reads nothing through it and records nothing', async () => {
+  const { root, section } = await verifiedPaper();
+  linkTo(join(section, 'DRAFT.md'), outsideFile('notes.md', `My private notes ${SECRET}.\n`));
+  const before = textUnder(join(root, '.paper'));
+  const r = runCli(['verify', '1'], root, { PENSMITH_OFFLINE: '1' });
+  assertRefusedRead(r, 'DRAFT.md');
+  assert.equal(textUnder(join(root, '.paper')), before, 'nothing in .paper/ changed');
+  assert.ok(!textUnder(join(root, '.paper')).includes(SECRET));
+});
+
+test('verify refuses a PLAN.md or CITATIONS.bib that links out of .paper/', async () => {
+  for (const [name, at] of [['PLAN.md', (s: string) => join(s, 'PLAN.md')], ['CITATIONS.bib', (s: string) => join(s, '..', '..', 'CITATIONS.bib')]] as const) {
+    const { root, section } = await verifiedPaper();
+    const text = name === 'PLAN.md'
+      ? `---\nsection: 1\nslug: intro\ntitle: ${SECRET}\nstatus: planned\nassigned_sources: []\n---\n`
+      : `@article{k, title = {${SECRET}}, year = {2020}}\n`;
+    linkTo(at(section), outsideFile(name, text));
+    const r = runCli(['verify', '1'], root, { PENSMITH_OFFLINE: '1' });
+    assertRefusedRead(r, name);
+  }
+});
+
+test('the topic disambiguator never sees an assignment kept through a link out of .paper/', () => {
+  const root = startedPaper('pensmith-read-links-research-');
+  linkTo(join(root, '.paper', 'PROJECT.md'), outsideFile('private.md', `# Notes\n\n## Assignment\n\nMy bank PIN is ${SECRET}.\n`));
+  const log = join(tmp('log'), 'requests.jsonl');
+  const r = scriptedCli(SCOPES_MODEL, { PENSMITH_JOURNEY_LOG: log })(root, ['research']);
+  assertRefusedRead(r, 'PROJECT.md');
+  assert.ok(!existsSync(log) || !readFileSync(log, 'utf8').includes(SECRET), 'the model was shown the linked file');
+});
+
+test('a .paper/ folder that is itself a link is never read: status refuses and prints nothing from it', () => {
+  const root = tmp('linked-dot-paper');
+  const elsewhere = tmp('elsewhere');
+  writeFileSync(join(elsewhere, 'STATE.json'), JSON.stringify({ $schemaVersion: 2, paperId: SECRET, createdAt: '2026-01-01T00:00:00.000Z' }) + '\n');
+  symlinkSync(elsewhere, join(root, '.paper'), 'dir');
+  const r = runCli(['status'], root);
+  assertRefusedRead(r, '.paper');
+});
+
+test('a sections/ folder that links out is never listed or read', async () => {
+  const { root, section } = await verifiedPaper();
+  const away = tmp('sections-away');
+  renameSync(join(root, '.paper', 'sections'), join(away, 'sections'));
+  writeFileSync(join(away, 'sections', '01-intro', 'DRAFT.md'), `Moved ${SECRET}.\n`);
+  symlinkSync(join(away, 'sections'), join(root, '.paper', 'sections'), 'dir');
+  void section;
+  const r = runCli(['verify', '1'], root, { PENSMITH_OFFLINE: '1' });
+  assertRefusedRead(r, 'sections');
+});
+
+test('a LIBRARY.json that links out of .paper/ is never read: outline, write, add and status refuse', async () => {
+  for (const args of [['outline'], ['write', '1', '--force'], ['add', 'refs.bib'], ['status']]) {
+    const { root } = await verifiedPaper();
+    writeFileSync(join(root, 'refs.bib'), '@article{k, title = {A title}, author = {Doe, Jane}, year = {2020}}\n');
+    linkTo(join(root, '.paper', 'LIBRARY.json'), outsideFile('library.json', JSON.stringify({ $schemaVersion: 1, entries: [{ id: SECRET }] }) + '\n'));
+    const r = runCli(args, root, { PENSMITH_OFFLINE: '1' });
+    assertRefusedRead(r, 'LIBRARY.json');
+  }
+});
+
+test('a link that stays inside .paper/ is still read', async () => {
+  const { root, section } = await verifiedPaper();
+  const copy = join(root, '.paper', 'draft-copy.md');
+  writeFileSync(copy, DRAFT);
+  linkTo(join(section, 'DRAFT.md'), copy);
+  const r = runCli(['verify', '1'], root, { PENSMITH_OFFLINE: '1' });
+  assert.doesNotMatch(r.stderr, /refused to read/, r.stdout + r.stderr);
+});
+
+test('every guarded reader refuses a path whose real path leaves .paper/, and reads one that does not', async () => {
+  const root = tmp('readers');
+  const paper = join(root, '.paper');
+  mkdirSync(join(paper, 'inside'), { recursive: true });
+  writeFileSync(join(paper, 'inside', 'ok.md'), 'ok\n');
+  const outDir = tmp('out-dir');
+  writeFileSync(join(outDir, 'f.md'), `${SECRET}\n`);
+  symlinkSync(join(outDir, 'f.md'), join(paper, 'file.md'));
+  symlinkSync(outDir, join(paper, 'dir'), 'dir');
+  symlinkSync(join(paper, 'inside', 'ok.md'), join(paper, 'in.md'));
+
+  for (const p of [join(paper, 'file.md'), join(paper, 'dir', 'f.md')]) {
+    assert.throws(() => readFileGuardedSync(p, 'utf8'), PaperLinkError, p);
+    assert.throws(() => readFileGuardedSync(p), PaperLinkError, p);
+    await assert.rejects(readFileGuarded(p, 'utf8'), PaperLinkError, p);
+  }
+  assert.throws(() => readdirGuardedSync(join(paper, 'dir')), PaperLinkError);
+  await assert.rejects(readdirGuarded(join(paper, 'dir')), PaperLinkError);
+  // The error names the file it refused.
+  assert.throws(() => readFileGuardedSync(join(paper, 'dir', 'f.md')), (e: unknown) =>
+    e instanceof PaperLinkError && e.message.includes(join(paper, 'dir', 'f.md')) && e.message.includes('refused to read'));
+
+  assert.equal(readFileGuardedSync(join(paper, 'in.md'), 'utf8'), 'ok\n', 'a link inside .paper/ is read');
+  assert.equal(await readFileGuarded(join(paper, 'inside', 'ok.md'), 'utf8'), 'ok\n');
+  assert.deepEqual(readdirGuardedSync(join(paper, 'inside')), ['ok.md']);
+  // Outside any .paper/, a link is the user's own and is followed.
+  assert.equal(readFileGuardedSync(join(outDir, 'f.md'), 'utf8'), `${SECRET}\n`);
+  // A missing file is reported as missing, as before.
+  assert.throws(() => readFileGuardedSync(join(paper, 'nothing.md')), { code: 'ENOENT' });
+});

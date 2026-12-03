@@ -23,10 +23,16 @@
 // methods (fs.writeFile, fs.promises.writeFile, FileHandle#writeFile).
 // The eslint chokepoint at eslint.config.js (D-07) enforces it via a
 // per-file exemption forward-declared in W0.
+//
+// It is also the sole production file that calls the node:fs readers: every
+// read goes through readFileGuarded(Sync) and readdirGuarded(Sync), which
+// refuse a path under .paper/ whose real path leaves the paper folder, so a
+// link in a shared paper can never put one of the user's own files in a
+// prompt or an export. eslint.config.js bans the readers everywhere else.
 
 import type { FileHandle } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
-import { constants as fsConstants } from 'node:fs';
+import { constants as fsConstants, lstatSync, readdirSync, readFileSync, realpathSync, type Dirent } from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import { EXIT_REFUSED } from './exit-codes.js';
@@ -55,16 +61,21 @@ export class DryRunWriteError extends Error {
 }
 
 /**
- * Thrown for a write under `.paper/` that would go through a symbolic link:
- * the paper folder itself, a folder in it, or the file written.
+ * Thrown for a write under `.paper/` that would go through a symbolic link
+ * (the paper folder itself, a folder in it, or the file written), or for a
+ * read of a file under `.paper/` whose real path leaves the paper folder.
  */
 export class PaperLinkError extends Error {
   readonly code = 'PENSMITH_PAPER_LINK';
   readonly exitCode = EXIT_REFUSED;
-  constructor(readonly targetPath: string, readonly link: string) {
+  constructor(readonly targetPath: string, readonly link: string, readonly op: 'write' | 'read' = 'write') {
     super(
-      `refused to write ${targetPath}: ${link} is a symbolic link, and pensmith never writes through a link ` +
-        'in .paper/ (it could point at any file). Replace the link with the real file or folder.',
+      op === 'write'
+        ? `refused to write ${targetPath}: ${link} is a symbolic link, and pensmith never writes through a link ` +
+            'in .paper/ (it could point at any file). Replace the link with the real file or folder.'
+        : `refused to read ${targetPath}: ${link} is a symbolic link that leads out of .paper/, and pensmith never ` +
+            'reads a paper file from outside its .paper/ folder (the link could point at any of your files, and what ' +
+            'pensmith reads can go to the model or into an export). Replace the link with the real file or folder.',
     );
     this.name = 'PaperLinkError';
   }
@@ -97,6 +108,82 @@ async function assertNoLinkInPaper(targetPath: string, checkTarget = true): Prom
     }
     if (isLink) throw new PaperLinkError(targetPath, at);
   }
+}
+
+/**
+ * Refuse a read of `target` when its real path leaves the `.paper` folder it
+ * is in: the paper folder is itself a link, or a link in it (a folder on the
+ * way, or the file) leads outside it. A shared paper folder can carry
+ * `.paper/sections/01-x/DRAFT.md -> ~/.netrc`; following it would put one of
+ * the user's own files in a model's prompt or in an export. A link that stays
+ * inside the paper folder is read as usual, and so is any path with no
+ * `.paper` part (the user's own files, pensmith's data and package folders).
+ * A path that does not exist is left for the read to report.
+ */
+function assertReadInPaper(target: string): void {
+  const abs = path.resolve(target);
+  const parts = abs.split(path.sep);
+  let at = -1;
+  for (let i = parts.length - 1; i >= 0 && at < 0; i--) if (isPaperFolderName(parts[i]!)) at = i;
+  if (at < 0) return;
+  const paper = parts.slice(0, at + 1).join(path.sep) || path.sep;
+  let paperReal: string;
+  let real: string;
+  try {
+    if (lstatSync(paper).isSymbolicLink()) throw new PaperLinkError(target, paper, 'read');
+    paperReal = realpathSync(paper);
+    real = realpathSync(abs);
+  } catch (err) {
+    if (err instanceof PaperLinkError) throw err;
+    // Missing (or a link to nothing): the read itself says so.
+    return;
+  }
+  if (real === paperReal || real.startsWith(paperReal + path.sep)) return;
+  // Name the first link on the way, which is what the user has to replace.
+  for (let i = at + 2; i <= parts.length; i++) {
+    const p = parts.slice(0, i).join(path.sep);
+    if (lstatSync(p).isSymbolicLink()) throw new PaperLinkError(target, p, 'read');
+  }
+  throw new PaperLinkError(target, abs, 'read');
+}
+
+/**
+ * The file `file` as bytes, or as text in `encoding`. Every read of a file
+ * goes through these readers, so none follows a link out of `.paper/`
+ * (assertReadInPaper). A file descriptor (0 for stdin) is read as it is.
+ */
+export function readFileGuardedSync(file: string | number): Buffer;
+export function readFileGuardedSync(file: string | number, encoding: BufferEncoding): string;
+export function readFileGuardedSync(file: string | number, encoding?: BufferEncoding): string | Buffer {
+  if (typeof file === 'string') assertReadInPaper(file);
+  return encoding ? readFileSync(file, encoding) : readFileSync(file);
+}
+
+/** readFileGuardedSync, asynchronously. */
+export async function readFileGuarded(file: string): Promise<Buffer>;
+export async function readFileGuarded(file: string, encoding: BufferEncoding): Promise<string>;
+export async function readFileGuarded(file: string, encoding?: BufferEncoding): Promise<string | Buffer> {
+  assertReadInPaper(file);
+  return encoding ? fsp.readFile(file, encoding) : fsp.readFile(file);
+}
+
+/**
+ * The names in folder `dir` (or its entries, with `withFileTypes`), never
+ * listed through a link out of `.paper/`.
+ */
+export function readdirGuardedSync(dir: string): string[];
+export function readdirGuardedSync(dir: string, options: { withFileTypes: true }): Dirent[];
+export function readdirGuardedSync(dir: string, options?: { withFileTypes: true }): string[] | Dirent[] {
+  assertReadInPaper(dir);
+  return options ? readdirSync(dir, options) : readdirSync(dir);
+}
+
+/** readdirGuardedSync, asynchronously. */
+export async function readdirGuarded(dir: string): Promise<string[]>;
+export async function readdirGuarded(dir: string, options: { withFileTypes: true }): Promise<Dirent[]>;
+export async function readdirGuarded(dir: string, options?: { withFileTypes: true }): Promise<string[] | Dirent[]> {
+  assertReadInPaper(dir);
+  return options ? fsp.readdir(dir, options) : fsp.readdir(dir);
 }
 
 /** Create folder `dir` and any missing parents, never through a link in `.paper/`. */

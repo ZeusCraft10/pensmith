@@ -25,7 +25,7 @@
 
 import { defineCommand } from 'citty';
 import { z } from 'zod';
-import { readFileSync, existsSync, readdirSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { runPass4, renderPass4Section, type Pass4Result } from '../lib/verify/pass4.js';
 import { runPass3 } from '../lib/verify/pass3.js';
@@ -48,7 +48,7 @@ import { paperDir, paperFinalFile, paperFinalStagedFile, sectionFolderName, proj
 import { closeGate, gateStillApplies, openGate, readGate, stopForAnswer } from '../lib/gates.js';
 import { resolveCitationStyle } from '../lib/citation-style.js';
 import { isPandocPresent } from '../lib/ecosystem-presence.js';
-import { atomicWriteFile, removePath } from '../lib/atomic-write.js';
+import { atomicWriteFile, PaperLinkError, readdirGuardedSync, readFileGuardedSync, removePath } from '../lib/atomic-write.js';
 import { canAskInTerminal, confirmOrNo, type PromptQuestion } from '../lib/prompts.js';
 import {
   citedKeys,
@@ -212,14 +212,16 @@ export async function runDoneGate(input: {
  * Run the whole-paper Pass 4 orphan audit on the compiled `.paper/DRAFT.md`
  * (DONE-01). Reads the draft via paperDir; a missing draft yields [] (the
  * caller surfaces the missing-draft error separately). runPass4 is deterministic
- * and offline under PENSMITH_NO_LLM=1 (CI path). Never throws.
+ * and offline under PENSMITH_NO_LLM=1 (CI path). Never throws, except to refuse
+ * a link out of .paper/.
  */
 export async function runWholePaperPass4(paperRoot: string): Promise<Pass4Result[]> {
   const draftPath = join(paperDir(paperRoot), 'DRAFT.md');
   let draftMd: string;
   try {
-    draftMd = readFileSync(draftPath, 'utf8');
-  } catch {
+    draftMd = readFileGuardedSync(draftPath, 'utf8');
+  } catch (err) {
+    if (err instanceof PaperLinkError) throw err;
     return [];
   }
   try {
@@ -375,7 +377,8 @@ function parseSectionPass2(md: string, sectionName: string): Pass2Result[] {
  * the fail-safe sentinel.
  *
  * Defensive on I/O ONLY: a missing sections dir or an unreadable report is
- * SKIPPED (contributes nothing for that section) and never throws. This is
+ * SKIPPED (contributes nothing for that section) and never throws (a link out
+ * of .paper/ is refused, not skipped). This is
  * DISTINCT from the fail-safe in parseSectionPass2: missing/absent = clean;
  * present-but-unparseable = a synthetic UNSUPPORTED issue.
  */
@@ -389,8 +392,9 @@ export function readSectionPass2Issues(paperRoot: string): Pass2Result[] {
     entries = outline.outline.sections.map((s) => sectionFolderName(s.n, s.slug, paperRoot));
   } else {
     try {
-      entries = readdirSync(sectionsDir);
-    } catch {
+      entries = readdirGuardedSync(sectionsDir);
+    } catch (err) {
+      if (err instanceof PaperLinkError) throw err;
       return []; // no sections dir → nothing to report
     }
   }
@@ -409,8 +413,9 @@ export function readSectionPass2Issues(paperRoot: string): Pass2Result[] {
     let md: string;
     try {
       if (!existsSync(vPath)) continue;
-      md = readFileSync(vPath, 'utf8');
-    } catch {
+      md = readFileGuardedSync(vPath, 'utf8');
+    } catch (err) {
+      if (err instanceof PaperLinkError) throw err;
       continue; // unreadable file → skip (I/O defensive only)
     }
     out.push(...parseSectionPass2(md, entry));
@@ -473,7 +478,7 @@ function describeQuotation(span: string): string {
  *     NOT_FOUND quote is a HARD block. Each source is read again for this
  *     check, so FINAL.md is checked against the source as it is now.
  *
- * Never throws. Returns { passed: boolean; reason: string }.
+ * Never throws, except to refuse a link out of .paper/. Returns { passed: boolean; reason: string }.
  */
 export async function reCheckFinalMd(
   finalMd: string,
@@ -540,8 +545,9 @@ export async function reCheckFinalMd(
   // Step (c): Pass-3 quote re-check only when the citations match.
   let bibText = '';
   try {
-    if (existsSync(bibPath)) bibText = readFileSync(bibPath, 'utf8');
-  } catch {
+    if (existsSync(bibPath)) bibText = readFileGuardedSync(bibPath, 'utf8');
+  } catch (err) {
+    if (err instanceof PaperLinkError) throw err;
     // Unreadable: read as an empty library.
   }
 
@@ -735,8 +741,9 @@ export const doneCommand = defineCommand({
 
     let draftBytes: Buffer;
     try {
-      draftBytes = readFileSync(draftPath);
-    } catch {
+      draftBytes = readFileGuardedSync(draftPath);
+    } catch (err) {
+      if (err instanceof PaperLinkError) throw err;
       process.stdout.write(
         `pensmith done: no compiled draft at ${draftPath} — run 'pensmith compile' first.\n`,
       );
@@ -823,7 +830,7 @@ export const doneCommand = defineCommand({
     let answer: boolean | null = null;
     if (keptGate && args.yolo !== true) {
       const kept = ExportAuditSchema.safeParse(keptGate.payload);
-      const staged = existsSync(stagedPath) ? sha256(readFileSync(stagedPath)) : null;
+      const staged = existsSync(stagedPath) ? sha256(readFileGuardedSync(stagedPath)) : null;
       if (!kept.success) {
         process.stderr.write('pensmith done: the export confirmation kept earlier cannot be read by this version of pensmith; the audit runs again.\n');
       } else if (gateStillApplies(keptGate, { ...binding, staged_sha256: staged })) {
@@ -868,8 +875,9 @@ export const doneCommand = defineCommand({
         humanizedPath = await runHumanizer(draftMd, paperRoot);
         if (humanizedPath !== null && before !== null) {
           try {
-            after = await scoreHonesty(readFileSync(humanizedPath, 'utf8'), undefined, scoring);
-          } catch {
+            after = await scoreHonesty(readFileGuardedSync(humanizedPath, 'utf8'), undefined, scoring);
+          } catch (err) {
+            if (err instanceof PaperLinkError) throw err;
             after = null;
           }
         }
@@ -901,7 +909,7 @@ export const doneCommand = defineCommand({
     let finalMd: string | null = null;
     let finalBytes: Buffer | null = null;
     if (finalPath !== null) {
-      finalBytes = readFileSync(finalPath);
+      finalBytes = readFileGuardedSync(finalPath);
       finalMd = finalBytes.toString('utf8');
       const refuseHumanized = async <T>(result: T): Promise<T> => {
         await removePath(finalPath);

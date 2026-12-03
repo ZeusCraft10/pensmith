@@ -40,7 +40,7 @@ import * as path from 'node:path';
 import { extractPdfText, MAX_PDF_BYTES } from '../lib/pdf-text.js';
 import { bareArxivId, isDoi } from '../lib/doi.js';
 import { updateFrontmatter } from '../lib/frontmatter.js';
-import { atomicWriteFile } from '../lib/atomic-write.js';
+import { atomicWriteFile, PaperLinkError, readFileGuarded } from '../lib/atomic-write.js';
 import { withLock } from '../lib/lock.js';
 import { canAskInTerminal, confirmOrNo } from '../lib/prompts.js';
 import { paperSourceText, sectionPlan, projectRoot } from '../lib/paths.js';
@@ -131,7 +131,7 @@ async function ingest(source: string): Promise<Ingested> {
   if (fs.existsSync(local) || ext === '.pdf' || ext === '.bib' || ext === '.json') {
     let bytes: Buffer;
     try {
-      bytes = await fs.promises.readFile(local);
+      bytes = await readFileGuarded(local);
     } catch (e) {
       process.stderr.write(`pensmith add: could not read local ${ext === '.pdf' ? 'PDF' : 'file'} "${source}": ${(e as Error).message}\n`);
       return { kind: 'refused', result: refuse() };
@@ -207,7 +207,7 @@ async function remapSections(
     const planPath = sectionPlan(n, slug, paperRoot);
     if (!fs.existsSync(planPath)) continue;
     await withLock(planPath, async () => {
-      const text = await fs.promises.readFile(planPath, 'utf8');
+      const text = await readFileGuarded(planPath, 'utf8');
       const updated = updateFrontmatter(text, (fm) => {
         const existing = Array.isArray(fm.assigned_sources)
           ? (fm.assigned_sources as unknown[])
@@ -263,6 +263,7 @@ export const addCommand = defineCommand({
         result = await updateLibrary(paperRoot, (lib, at) =>
           ing.kind === 'bibtex' ? importBibliography(lib, ing.text, at, ing.file) : importCslJson(lib, ing.items, at, ing.file));
       } catch (e) {
+        if (e instanceof PaperLinkError) throw e;
         process.stdout.write(
           e instanceof MacroConflictError
             ? `pensmith add: ${e.message}. Nothing added.\n`

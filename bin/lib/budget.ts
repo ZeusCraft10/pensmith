@@ -26,9 +26,8 @@
 //   Used by Phase 2+ wave scheduler to bound parallel section drafting.
 
 import path from 'node:path';
-import * as fsp from 'node:fs/promises';
 import { paperDir, projectRoot } from './paths.js';
-import { atomicAppendFile } from './atomic-write.js';
+import { atomicAppendFile, readFileGuarded } from './atomic-write.js';
 import { ConfigFileError, readPaperConfigStrict } from './project-config.js';
 
 export interface BudgetSpec {
@@ -97,7 +96,7 @@ export async function totalCost(
   const file = costsPath(root);
   let raw: string;
   try {
-    raw = await fsp.readFile(file, 'utf8');
+    raw = await readFileGuarded(file, 'utf8');
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return 0;
     throw err;

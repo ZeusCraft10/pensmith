@@ -148,19 +148,37 @@ function keptRun(dir: string): string {
   return join(kept, runs[0]!);
 }
 
-test('new --force keeps the earlier assignment itself when PROJECT.md is a symlink, never a link that no longer resolves', () => {
+test('new --force keeps the earlier assignment itself when PROJECT.md is a symlink inside .paper/, never a link that no longer resolves', () => {
   const dir = finished();
   const project = join(dir, '.paper', 'PROJECT.md');
-  writeFileSync(join(dir, 'kept-project.md'), readFileSync(project, 'utf8'));
+  writeFileSync(join(dir, '.paper', 'kept-project.md'), readFileSync(project, 'utf8'));
   rmSync(project);
-  symlinkSync('../kept-project.md', project);
+  symlinkSync('kept-project.md', project);
   const r = runCli(['new', '--force', '--answers', JSON.stringify({ assignment: 'HIST 210 other assignment on 1848.', ...A2 })], dir);
   assert.equal(r.status, 0, r.stdout + r.stderr);
   const keptProject = join(keptRun(dir), 'PROJECT.md');
   assert.ok(lstatSync(keptProject).isFile(), 'the kept PROJECT.md is a copy of the earlier assignment, not the link');
   assert.match(readFileSync(keptProject, 'utf8'), /MATH 340/);
-  assert.match(readFileSync(join(dir, 'kept-project.md'), 'utf8'), /MATH 340/, 'the link\'s target is left as it is');
+  assert.match(readFileSync(join(dir, '.paper', 'kept-project.md'), 'utf8'), /MATH 340/, 'the link\'s target is left as it is');
   assert.match(readAssignment(dir) ?? '', /HIST 210/);
+});
+
+test('new --force refuses a PROJECT.md that links out of .paper/, and moves nothing', () => {
+  // The link could point at any of the user's files; copying it into
+  // intake-replaced/ would read it. pensmith refuses before anything moves.
+  const dir = finished();
+  const project = join(dir, '.paper', 'PROJECT.md');
+  writeFileSync(join(dir, 'kept-project.md'), readFileSync(project, 'utf8'));
+  rmSync(project);
+  symlinkSync('../kept-project.md', project);
+  const before = intakeJson(dir);
+  const r = runCli(['new', '--force', '--answers', JSON.stringify({ assignment: 'HIST 210 other assignment on 1848.', ...A2 })], dir);
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stderr, /refused to read .*PROJECT\.md/, r.stdout + r.stderr);
+  assert.ok(!existsSync(join(dir, '.paper', 'intake-replaced')), 'nothing was moved aside');
+  assert.ok(lstatSync(project).isSymbolicLink(), 'the link stays where it is');
+  assert.deepEqual(intakeJson(dir), before, 'the answers stay in place');
+  assert.match(readFileSync(join(dir, 'kept-project.md'), 'utf8'), /MATH 340/, 'the link\'s target is left as it is');
 });
 
 test('new --force with a folder where an intake file belongs fails and removes nothing from .paper/', () => {

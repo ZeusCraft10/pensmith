@@ -14,9 +14,9 @@
 //
 // `kind` leaves room for other verdicts an author may acknowledge.
 
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { z } from 'zod';
-import { atomicWriteFile } from '../atomic-write.js';
+import { atomicWriteFile, PaperLinkError, readFileGuardedSync } from '../atomic-write.js';
 import { workIdentifiers } from './resolve.js';
 import { sha256 as sha256Hex } from './verification-record.js';
 
@@ -70,8 +70,9 @@ export function readAcknowledgements(file: string): {
   if (!existsSync(file)) return { acknowledgements: [], unreadable: false, sha256: null };
   let bytes: Buffer;
   try {
-    bytes = readFileSync(file);
-  } catch {
+    bytes = readFileGuardedSync(file);
+  } catch (err) {
+    if (err instanceof PaperLinkError) throw err;
     return { acknowledgements: [], unreadable: true, sha256: null };
   }
   const sha256 = sha256Hex(bytes);

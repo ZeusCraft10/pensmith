@@ -28,14 +28,13 @@
 //
 // All file writes go through the atomic-write chokepoint.
 
-import * as fsp from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path, { basename, dirname, extname, join } from 'node:path';
 import JSZip from 'jszip';
 import { PDFDict, PDFDocument, PDFName, PDFRef, PDFStream } from 'pdf-lib';
 import { cslFilePath, renderCitationsInDocument, SUPPORTED_STYLES, type RenderedCitations } from './citations.js';
-import { atomicRename, atomicWriteFile, ensureDir, makeTempDir, removePath, type AtomicWriteOptions } from './atomic-write.js';
+import { atomicRename, atomicWriteFile, ensureDir, makeTempDir, readdirGuarded, readFileGuarded, removePath, type AtomicWriteOptions } from './atomic-write.js';
 import { citedKeys, exportCitations, findCitations, type Citation } from './citation-grammar.js';
 import { cslHtmlToLatex, cslHtmlToMarkdown, escapeLatexText } from './csl-html.js';
 import { readBibEntries, readIdentifierFields, selectEntries, toBibtex, toRis, type CslEntry } from './export-bib.js';
@@ -183,7 +182,7 @@ function elementAttrs(xml: string, tag: string): Array<Record<string, string>> {
  * Idempotent. `opts` is passed to the write.
  */
 export async function zeroTracePatch(docxPath: string, opts: AtomicWriteOptions = {}): Promise<void> {
-  const zip = await JSZip.loadAsync(await fsp.readFile(docxPath));
+  const zip = await JSZip.loadAsync(await readFileGuarded(docxPath));
 
   const rels = (await zip.file('_rels/.rels')?.async('string')) ?? '';
   const mainTarget =
@@ -249,7 +248,7 @@ export async function zeroTracePatch(docxPath: string, opts: AtomicWriteOptions 
  * cross-reference offsets. Idempotent. `opts` is passed to the write.
  */
 export async function zeroTracePdf(pdfPath: string, opts: AtomicWriteOptions = {}): Promise<void> {
-  const pdf = await PDFDocument.load(await fsp.readFile(pdfPath), { updateMetadata: false });
+  const pdf = await PDFDocument.load(await readFileGuarded(pdfPath), { updateMetadata: false });
   const ctx = pdf.context;
 
   const oldInfo = ctx.trailerInfo.Info;
@@ -618,7 +617,7 @@ async function pandocExport(
   ];
   if (format === 'latex') args.push('--standalone');
   if (cites.length > 0) {
-    await atomicWriteFile(join(stage, 'style.csl'), await fsp.readFile(cslFilePath(style)), STAGED);
+    await atomicWriteFile(join(stage, 'style.csl'), await readFileGuarded(cslFilePath(style)), STAGED);
     args.push('--citeproc', '--csl', 'style.csl', '--bibliography', 'CITATIONS.bib');
   }
 
@@ -634,7 +633,7 @@ async function pandocExport(
     else if (format === 'pdf') await zeroTracePdf(outPath, STAGED);
     else {
       // Pandoc's LaTeX template signs the PDF it will make: pdfcreator={LaTeX via pandoc}.
-      const tex = await fsp.readFile(outPath, 'utf8');
+      const tex = await readFileGuarded(outPath, 'utf8');
       await atomicWriteFile(outPath, tex.replace(/pdfcreator=\{LaTeX via pandoc\}/g, 'pdfcreator={}'), STAGED);
     }
   } catch (err) {
@@ -775,7 +774,7 @@ function running(pid: number): boolean {
 async function recoverStoppedHolds(parent: string, keepDir: string): Promise<MovedFiles[]> {
   let entries: string[];
   try {
-    entries = await fsp.readdir(parent);
+    entries = await readdirGuarded(parent);
   } catch {
     return [];
   }
@@ -786,7 +785,7 @@ async function recoverStoppedHolds(parent: string, keepDir: string): Promise<Mov
     const pid = m[1] === undefined ? null : Number(m[1]);
     if (pid !== null && (pid === process.pid || running(pid))) continue;
     const from = join(parent, name);
-    const names = await fsp.readdir(from).catch(() => null);
+    const names = await readdirGuarded(from).catch(() => null);
     if (names === null) continue;
     if (names.length === 0) {
       await removePath(from);
@@ -879,7 +878,7 @@ async function replaceExport(
   const same = await Promise.all(
     moved.map(async (n) => {
       try {
-        return previous[n] !== undefined && sha256(await fsp.readFile(join(hold, n))) === previous[n];
+        return previous[n] !== undefined && sha256(await readFileGuarded(join(hold, n))) === previous[n];
       } catch {
         return false;
       }
@@ -921,11 +920,11 @@ export async function exportDraft(opts: ExportOptions): Promise<ExportResult> {
       `The export folder ${exportDir} holds the manuscript or the paper's own files, which an export would replace. Choose another folder.`,
     );
   }
-  const md = opts.markdown ?? await fsp.readFile(inputPath, 'utf8');
+  const md = opts.markdown ?? await readFileGuarded(inputPath, 'utf8');
 
   // Citations and the works they cite.
   const bibPathSrc = join(paper, 'CITATIONS.bib');
-  const bibText = opts.bibText ?? (existsSync(bibPathSrc) ? await fsp.readFile(bibPathSrc, 'utf8') : '');
+  const bibText = opts.bibText ?? (existsSync(bibPathSrc) ? await readFileGuarded(bibPathSrc, 'utf8') : '');
   let entries: CslEntry[] = [];
   let identifiers = new Map<string, Record<string, string>>();
   try {
@@ -978,7 +977,7 @@ export async function exportDraft(opts: ExportOptions): Promise<ExportResult> {
       bibliographicText: JSON.stringify(exported),
       sensitivePaths: [...homeDirs(), paper, path.resolve(opts.paperRoot ?? process.cwd()), PKG_ROOT, tmpdir(), stage],
     };
-    const bytes = await Promise.all(files.map((f) => fsp.readFile(f)));
+    const bytes = await Promise.all(files.map((f) => readFileGuarded(f)));
     const findings = (
       await Promise.all(files.map((f, i) => scanExportBuffer(bytes[i]!, basename(f), traceFormat(f), ctx)))
     ).flat();

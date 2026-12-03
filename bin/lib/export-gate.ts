@@ -20,8 +20,8 @@
 //
 // Neither --raw nor --yolo skips either step.
 
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { PaperLinkError, readFileGuardedSync } from './atomic-write.js';
 import { paperDir, sectionAcknowledgements, sectionDraft, sectionVerificationRecord } from './paths.js';
 import { readOutline } from './outline-read.js';
 import { readCompileManifest, type ManifestSection } from './compile-manifest.js';
@@ -63,8 +63,9 @@ const RECOMPILE = "run 'pensmith compile' again";
 /** The bytes at `path`, or why they could not be read. */
 function readBytes(path: string): { bytes: Buffer } | { error: string } {
   try {
-    return { bytes: readFileSync(path) };
+    return { bytes: readFileGuardedSync(path) };
   } catch (err) {
+    if (err instanceof PaperLinkError) throw err;
     return { error: (err as NodeJS.ErrnoException).code ?? String(err) };
   }
 }
@@ -91,7 +92,7 @@ async function readBib(paperRoot: string, bibText?: string): Promise<Bib | { err
  * .paper/DRAFT.md) may be exported: it is the one the last gated compile
  * wrote, from sections and a bibliography (`bibText`, else read from
  * .paper/CITATIONS.bib) that have not changed since, and every section's
- * recorded verdicts pass. Deterministic and offline; never throws.
+ * recorded verdicts pass. Deterministic and offline; never throws, except to refuse a link out of .paper/.
  */
 export async function runExportBlockingGate(paperRoot: string, compiled?: Buffer, bibText?: string): Promise<ExportBlock> {
   const reasons: string[] = [];
@@ -101,8 +102,9 @@ export async function runExportBlockingGate(paperRoot: string, compiled?: Buffer
   const draftPath = join(paperDir(paperRoot), 'DRAFT.md');
   let bytes: Buffer;
   try {
-    bytes = compiled ?? readFileSync(draftPath);
-  } catch {
+    bytes = compiled ?? readFileGuardedSync(draftPath);
+  } catch (err) {
+    if (err instanceof PaperLinkError) throw err;
     reasons.push("no compiled draft at .paper/DRAFT.md — run 'pensmith compile' first");
     return blocked();
   }

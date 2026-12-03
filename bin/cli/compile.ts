@@ -16,7 +16,7 @@
 // report emission all run in Tier 2.
 
 import { defineCommand } from 'citty';
-import { readFileSync } from 'node:fs';
+import { PaperLinkError, readFileGuardedSync } from '../lib/atomic-write.js';
 import { join } from 'node:path';
 import { runCompile, type ReVerifyInput, type ReVerifyResult } from '../lib/compile.js';
 import { parseBibForPass1 } from '../lib/verify/pass1.js';
@@ -41,9 +41,10 @@ async function productionReVerify(paperRoot: string, input: ReVerifyInput): Prom
   let bibText: string;
   let planMd: string;
   try {
-    bibText = readFileSync(join(paperDir(paperRoot), 'CITATIONS.bib'), 'utf8');
-    planMd = readFileSync(sectionPlan(n, slug, paperRoot), 'utf8');
-  } catch {
+    bibText = readFileGuardedSync(join(paperDir(paperRoot), 'CITATIONS.bib'), 'utf8');
+    planMd = readFileGuardedSync(sectionPlan(n, slug, paperRoot), 'utf8');
+  } catch (err) {
+    if (err instanceof PaperLinkError) throw err;
     // Missing inputs → treat as a re-verify failure (fail-safe: never let a
     // stale section escape unverified).
     return { passed: false, failingCitekeys: [] };

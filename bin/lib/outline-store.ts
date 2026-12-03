@@ -13,10 +13,10 @@
 // PRD §17), so nothing is renumbered. A folder no section in the list names
 // any more is reported, never deleted.
 
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod/v4';
-import { atomicWriteFile } from './atomic-write.js';
+import { atomicWriteFile, PaperLinkError, readdirGuardedSync, readFileGuardedSync } from './atomic-write.js';
 import { frontmatterProblem, parseFrontmatter, serializeFrontmatter } from './frontmatter.js';
 import {
   headingProblems,
@@ -109,11 +109,12 @@ export function renderOutlineMd(outline: Outline): string {
  */
 function planStatus(planPath: string): string | null {
   try {
-    const text = readFileSync(planPath, 'utf8');
+    const text = readFileGuardedSync(planPath, 'utf8');
     if (frontmatterProblem(text) !== null) return null;
     const status = parseFrontmatter(text).frontmatter['status'];
     return typeof status === 'string' ? status : 'stub';
-  } catch {
+  } catch (err) {
+    if (err instanceof PaperLinkError) throw err;
     return null;
   }
 }
@@ -134,8 +135,9 @@ export function stubPlan(s: OutlineSection): string {
 /** The section folders under `root`'s .paper/sections/, by name. */
 function sectionFoldersOnDisk(root: string): string[] {
   try {
-    return readdirSync(path.join(paperDir(root), 'sections')).filter((d) => parseSectionDirName(d) !== null).sort();
-  } catch {
+    return readdirGuardedSync(path.join(paperDir(root), 'sections')).filter((d) => parseSectionDirName(d) !== null).sort();
+  } catch (err) {
+    if (err instanceof PaperLinkError) throw err;
     return [];
   }
 }

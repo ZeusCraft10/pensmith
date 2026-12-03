@@ -34,11 +34,11 @@
 // ahead, with the stored answers as the paper's answers.
 
 import { defineCommand } from 'citty';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { loadPrompt, interpolate } from '../lib/prompt-loader.js';
 import { ask, canAskInTerminal, PromptAbortedError, PromptTimeoutError, type AskOptions } from '../lib/prompts.js';
-import { atomicWriteFile, removePath } from '../lib/atomic-write.js';
+import { atomicWriteFile, PaperLinkError, readdirGuardedSync, readFileGuardedSync, removePath } from '../lib/atomic-write.js';
 import { redactPii, diffPii } from '../lib/pii.js';
 import { complete, keyMissing, refuseNoKey } from '../lib/anthropic.js';
 import { SUPPORTED_STYLES } from '../lib/citations.js';
@@ -224,7 +224,7 @@ const ASSIGNMENT_FILE = /^assignment\.(txt|md|markdown|pdf)$/i;
 function findAssignmentFile(cwd: string): string | null {
   let names: string[];
   try {
-    names = readdirSync(cwd).filter((n) => ASSIGNMENT_FILE.test(n));
+    names = readdirGuardedSync(cwd).filter((n) => ASSIGNMENT_FILE.test(n));
   } catch {
     return null;
   }
@@ -233,8 +233,8 @@ function findAssignmentFile(cwd: string): string | null {
 }
 
 async function readAssignmentFile(file: string): Promise<string> {
-  if (file === '-') return readFileSync(0, 'utf8');
-  const bytes = readFileSync(file);
+  if (file === '-') return readFileGuardedSync(0, 'utf8');
+  const bytes = readFileGuardedSync(file);
   // A scanned assignment is reported by intake itself, as an assignment.
   return file.toLowerCase().endsWith('.pdf') ? extractPdfText(bytes, { warnImageOnly: false }) : bytes.toString('utf8');
 }
@@ -252,16 +252,16 @@ function intakeFiles(cwd: string): string[] {
 /**
  * Start over: move the paper's intake files into .paper/intake-replaced/<time>/
  * (copied, then removed, so nothing is lost if a step fails). Each is copied
- * as the bytes it holds, through atomicWriteFile: a symlinked file keeps its
- * content, a folder in its place refuses before anything is removed, a copy
- * works across devices, and a dry run creates nothing. Returns the folder, or
- * null when there was nothing to move.
+ * as the bytes it holds, through atomicWriteFile: a file linked to another
+ * inside .paper/ keeps its content, one linked out of .paper/ is refused
+ * before anything is removed, a copy works across devices, and a dry run
+ * creates nothing. Returns the folder, or null when there was nothing to move.
  */
 async function moveIntakeAside(cwd: string): Promise<string | null> {
   const present = intakeFiles(cwd).filter((f) => existsSync(f));
   if (present.length === 0) return null;
   const dir = intakeReplacedDir(cwd);
-  for (const f of present) await atomicWriteFile(path.join(dir, path.basename(f)), readFileSync(f));
+  for (const f of present) await atomicWriteFile(path.join(dir, path.basename(f)), readFileGuardedSync(f));
   for (const f of present) await removePath(f);
   return dir;
 }
@@ -278,8 +278,9 @@ function parseAnswersArg(raw: unknown): Record<string, unknown> {
   if (!text.startsWith('{')) {
     if (!existsSync(text)) throw new IntakeInputError(`--answers: no such file ${JSON.stringify(text)}, and it is not a JSON object`);
     try {
-      text = readFileSync(text, 'utf8');
+      text = readFileGuardedSync(text, 'utf8');
     } catch (e) {
+      if (e instanceof PaperLinkError) throw e;
       const code = (e as NodeJS.ErrnoException).code;
       throw new IntakeInputError(`--answers: ${JSON.stringify(text)} cannot be read as a file${code === 'EISDIR' ? ' (it is a folder)' : code ? ` (${code})` : ''}`);
     }
@@ -328,9 +329,10 @@ interface RunSettings {
 /** The pending file as JSON, or null (none, or a file pensmith cannot use). */
 function readPendingJson(cwd: string): Record<string, unknown> | null {
   try {
-    const v: unknown = JSON.parse(readFileSync(pendingFile(cwd), 'utf8'));
+    const v: unknown = JSON.parse(readFileGuardedSync(pendingFile(cwd), 'utf8'));
     return v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
-  } catch {
+  } catch (err) {
+    if (err instanceof PaperLinkError) throw err;
     return null;
   }
 }
@@ -445,9 +447,10 @@ async function keepAssignment(cwd: string, raw: string, piiRedact: boolean, repo
  */
 function keptRawAssignment(cwd: string, stored: string): string {
   try {
-    const raw = readFileSync(rawAssignmentFile(cwd), 'utf8').trim();
+    const raw = readFileGuardedSync(rawAssignmentFile(cwd), 'utf8').trim();
     if (raw && redactPii(raw).trim() === stored) return raw;
-  } catch {
+  } catch (err) {
+    if (err instanceof PaperLinkError) throw err;
     // none kept: PROJECT.md's text is the one there is
   }
   return stored;

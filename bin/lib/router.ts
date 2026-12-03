@@ -55,12 +55,15 @@
 //
 // NEVER-THROW INVARIANT (load-bearing): resolveNextAction is total over its
 // input and never throws or returns undefined. Every read is guarded, and an
-// outer try/catch backstops anything unforeseen as status/attention.
+// outer try/catch backstops anything unforeseen as status/attention. The one
+// exception is a read refused because a link leads out of .paper/
+// (PaperLinkError): it stops the verb with exit 2, naming the link.
 //
 // readSectionState is the single guarded per-section PLAN.md read; status.ts
 // reuses it, so nothing does a raw unguarded parse of a PLAN.md.
 
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
+import { PaperLinkError, readFileGuardedSync } from './atomic-write.js';
 import { join } from 'node:path';
 import { loadState, StateNotFoundError } from './state.js';
 import {
@@ -127,7 +130,7 @@ export interface SectionStateRead {
  * The single guarded per-section PLAN.md read. resolveNextAction's section
  * walk uses it, and bin/cli/status.ts reuses it.
  *
- * Never throws:
+ * Never throws, except to refuse a link out of .paper/ (PaperLinkError):
  *   - absent file                                   → { status:'stub', corrupt:false, absent:true }
  *   - present but unreadable or malformed YAML      → { status:'stub', corrupt:true,  absent:false }
  *                                                     + one-line stderr diagnostic
@@ -138,7 +141,7 @@ export function readSectionState(planPath: string): SectionStateRead {
     return { status: 'stub', corrupt: false, absent: true, assignedSources: [], placeholder: false };
   }
   try {
-    const text = readFileSync(planPath, 'utf8');
+    const text = readFileGuardedSync(planPath, 'utf8');
     const { frontmatter } = parseFrontmatter(text);
     const status = (frontmatter as { status?: unknown }).status;
     return {
@@ -149,6 +152,7 @@ export function readSectionState(planPath: string): SectionStateRead {
       placeholder: isPlaceholderParsed(text, frontmatter),
     };
   } catch (e) {
+    if (e instanceof PaperLinkError) throw e;
     process.stderr.write(
       `[pensmith] PLAN.md at ${planPath} is unreadable/corrupt: ${(e as Error).message}\n`,
     );
@@ -196,20 +200,21 @@ export function sectionVerb(status: string): 'plan' | 'write' | 'verify' | 'veri
  * the legacy RESEARCH.md exists, or LIBRARY.json records a research run.
  * `pensmith add` writes LIBRARY.json too, so the file being there is not
  * enough; a v1 library (or the older bare list) was written only by research.
- * Null when LIBRARY.json is there but cannot be read. Never throws.
+ * Null when LIBRARY.json is there but cannot be read. Never throws, except to refuse a link out of .paper/.
  */
 export function researchDone(pDir: string): boolean | null {
   if (existsSync(join(pDir, 'RESEARCH.md'))) return true;
   const file = join(pDir, 'LIBRARY.json');
   if (!existsSync(file)) return false;
   try {
-    const lib: unknown = JSON.parse(readFileSync(file, 'utf8'));
+    const lib: unknown = JSON.parse(readFileGuardedSync(file, 'utf8'));
     if (Array.isArray(lib)) return true;
     if (!lib || typeof lib !== 'object') return null;
     const { $schemaVersion: version, researched_at: at } = lib as { $schemaVersion?: unknown; researched_at?: unknown };
     if (typeof version !== 'number' || version < 2) return true;
     return typeof at === 'string';
-  } catch {
+  } catch (err) {
+    if (err instanceof PaperLinkError) throw err;
     return null;
   }
 }
@@ -230,8 +235,9 @@ export interface ResolveOptions {
 /** The bytes at `path`, or null when it cannot be read. */
 function bytesOrNull(path: string): Buffer | null {
   try {
-    return readFileSync(path);
-  } catch {
+    return readFileGuardedSync(path);
+  } catch (err) {
+    if (err instanceof PaperLinkError) throw err;
     return null;
   }
 }
@@ -531,6 +537,7 @@ export async function resolveNextAction(
     try {
       await loadState(paperRoot);
     } catch (e) {
+      if (e instanceof PaperLinkError) throw e;
       if (e instanceof StateNotFoundError) return { verb: 'new', why: 'no paper has been started here' };
       process.stderr.write(
         `[pensmith] STATE.json at ${paperRoot} is unreadable/corrupt: ${(e as Error).message}\n`,
@@ -599,6 +606,8 @@ export async function resolveNextAction(
     const note = warnings.length > 0 ? ` (WARN: ${warnings.join('; ')})` : '';
     return { ...next, why: `${next.why}${note}` };
   } catch (e) {
+    // A read refused for a link out of .paper/ stops the verb, as it does everywhere.
+    if (e instanceof PaperLinkError) throw e;
     // Backstop: anything that throws despite the per-read guards.
     process.stderr.write(
       `[pensmith] router resolveNextAction hit an unexpected error: ${(e as Error).message}\n`,

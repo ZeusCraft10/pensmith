@@ -4,20 +4,21 @@
 // COMPILE-REFUSAL.json, REVISE.json, .paper/gates/<id>.json) are each read the
 // same way: a file that is missing, unreadable, not JSON or not of the schema
 // is no record, and the read never throws (the router's never-throw
-// invariant rests on it). Each is written the same way too: checked against
+// invariant rests on it), except to refuse a link out of .paper/. Each is written the same way too: checked against
 // its schema, then written through atomicWriteFile.
 
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import type { z } from 'zod';
-import { atomicWriteFile } from './atomic-write.js';
+import { atomicWriteFile, PaperLinkError, readFileGuardedSync } from './atomic-write.js';
 
-/** The record at `file` when it parses and matches `schema`, else null. Never throws. */
+/** The record at `file` when it parses and matches `schema`, else null. Never throws, except to refuse a link out of .paper/ (PaperLinkError). */
 export function readJsonRecord<S extends z.ZodTypeAny>(file: string, schema: S): z.infer<S> | null {
   if (!existsSync(file)) return null;
   try {
-    const parsed = schema.safeParse(JSON.parse(readFileSync(file, 'utf8')));
+    const parsed = schema.safeParse(JSON.parse(readFileGuardedSync(file, 'utf8')));
     return parsed.success ? (parsed.data as z.infer<S>) : null;
-  } catch {
+  } catch (err) {
+    if (err instanceof PaperLinkError) throw err;
     return null;
   }
 }

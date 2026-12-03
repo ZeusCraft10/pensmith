@@ -8,9 +8,9 @@
 // A missing .gitignore is written whole. An existing one is the user's: the
 // lines it lacks are appended and nothing else in it changes.
 
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { atomicWriteFile } from './atomic-write.js';
+import { atomicWriteFile, PaperLinkError, readFileGuardedSync } from './atomic-write.js';
 import { paperDir, projectRoot } from './paths.js';
 
 const REQUIRED_LINES = ['INTAKE.raw.local', '*.local', 'sources/'];
@@ -27,7 +27,9 @@ const NEW_FILE = [
 
 /**
  * Make `<root>/.paper/.gitignore` ignore the files above. Best-effort: a
- * .paper/ that cannot be written must not stop the verb that called it.
+ * .paper/ that cannot be written must not stop the verb that called it. A
+ * .gitignore that is a link out of .paper/ does: it is refused, as every
+ * read and write through such a link is.
  */
 export async function ensurePaperGitignore(root: string = projectRoot()): Promise<void> {
   const file = path.join(paperDir(root), '.gitignore');
@@ -36,13 +38,14 @@ export async function ensurePaperGitignore(root: string = projectRoot()): Promis
       await atomicWriteFile(file, NEW_FILE);
       return;
     }
-    const text = readFileSync(file, 'utf8');
+    const text = readFileGuardedSync(file, 'utf8');
     const have = new Set(text.split(/\r?\n/).map((l) => l.trim()));
     const missing = REQUIRED_LINES.filter((l) => !have.has(l));
     if (missing.length === 0) return;
     const sep = text === '' || text.endsWith('\n') ? '' : '\n';
     await atomicWriteFile(file, `${text}${sep}${missing.join('\n')}\n`);
-  } catch {
+  } catch (err) {
+    if (err instanceof PaperLinkError) throw err;
     // best-effort, see above
   }
 }

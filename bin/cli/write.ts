@@ -15,9 +15,9 @@
 // order (bin/lib/write-orchestrator.ts), each through the same writer.
 
 import { defineCommand } from 'citty';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { atomicWriteFile } from '../lib/atomic-write.js';
+import { atomicWriteFile, PaperLinkError, readFileGuardedSync } from '../lib/atomic-write.js';
 import { readGoalFromConfig } from './goal.js';
 import { sectionDraft, sectionPlan, paperDir, projectRoot } from '../lib/paths.js';
 import { updatePlanFrontmatter } from '../lib/plan-status.js';
@@ -114,8 +114,9 @@ function loadStyleProfile(paperRoot: string): StyleProfile | undefined {
   const stylePath = path.join(paperDir(paperRoot), 'STYLE.json');
   if (!existsSync(stylePath)) return undefined;
   try {
-    return StyleProfileSchema.parse(JSON.parse(readFileSync(stylePath, 'utf8')));
-  } catch {
+    return StyleProfileSchema.parse(JSON.parse(readFileGuardedSync(stylePath, 'utf8')));
+  } catch (err) {
+    if (err instanceof PaperLinkError) throw err;
     return undefined;
   }
 }
@@ -290,7 +291,7 @@ async function writeOneSection(
   // A draft about to be replaced (only --force, or a re-plan, gets here with
   // one) is kept beside the new one.
   const targetPath = sectionDraft(n, slug, paperRoot);
-  if (existsSync(targetPath)) await atomicWriteFile(`${targetPath}.bak`, readFileSync(targetPath));
+  if (existsSync(targetPath)) await atomicWriteFile(`${targetPath}.bak`, readFileGuardedSync(targetPath));
   if ('placeholder' in answer) {
     await atomicWriteFile(targetPath, artifactText(answer.placeholder));
   } else {

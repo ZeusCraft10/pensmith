@@ -10,7 +10,8 @@
 // (C4-HIGH attention terminus) AND a corrupt per-section PLAN.md (C6-HIGH) into,
 // so it must survive both. A StateNotFoundError prints "no active paper"; any
 // other load error prints "STATE.json unreadable/corrupt"; a corrupt PLAN.md is
-// rendered as an attention row (readSectionState never throws).
+// rendered as an attention row (readSectionState never throws). A read refused
+// for a link out of .paper/ stops status with exit 2, as it stops every verb.
 //
 // stdout-only (no console.*, so stdout carries only what the verb prints).
 
@@ -22,6 +23,7 @@ import { decisionFlags, readSectionState } from '../lib/router.js';
 import { sectionPlan, projectRoot } from '../lib/paths.js';
 import { routeNext } from './goal.js';
 import { EXIT_ERROR, EXIT_REFUSED } from '../lib/exit-codes.js';
+import { PaperLinkError } from '../lib/atomic-write.js';
 
 export const statusCommand = defineCommand({
   meta: {
@@ -36,6 +38,7 @@ export const statusCommand = defineCommand({
     try {
       state = await loadState(paperRoot);
     } catch (e) {
+      if (e instanceof PaperLinkError) throw e;
       if (e instanceof StateNotFoundError) {
         process.stdout.write('pensmith status: no active paper — run `pensmith new` to start.\n');
         process.exitCode = EXIT_REFUSED;
@@ -60,7 +63,8 @@ export const statusCommand = defineCommand({
     } else {
       for (const { n, slug } of [...sections].sort((a, b) => a.n - b.n)) {
         // C6-HIGH: the ONE guarded per-section read path — NEVER a raw
-        // parseFrontmatter(readFileSync(planPath)). readSectionState never throws.
+        // parseFrontmatter(readFileSync(planPath)). readSectionState never throws
+        // (beyond refusing a link out of .paper/).
         const r = readSectionState(sectionPlan(n, slug, paperRoot));
         const cell = r.absent
           ? 'not planned'

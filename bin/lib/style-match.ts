@@ -43,7 +43,7 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import JSZip from 'jszip';
-import { atomicWriteFile } from './atomic-write.js';
+import { atomicWriteFile, readdirGuarded, readFileGuarded } from './atomic-write.js';
 import { withLock } from './lock.js';
 import { pensmithStyleFingerprintsPath } from './paths.js';
 import {
@@ -106,7 +106,7 @@ const TOP_N = 10;
  */
 async function readSampleText(absFile: string): Promise<string> {
   if (/\.docx$/i.test(absFile)) {
-    const buf = await fs.promises.readFile(absFile);
+    const buf = await readFileGuarded(absFile);
     const zip = await JSZip.loadAsync(buf);
     const doc = zip.file('word/document.xml');
     if (!doc) return '';
@@ -118,7 +118,7 @@ async function readSampleText(absFile: string): Promise<string> {
       .replace(/<w:br\s*\/?>/gi, '\n')
       .replace(/<[^>]+>/g, ' ');
   }
-  return fs.promises.readFile(absFile, 'utf8');
+  return readFileGuarded(absFile, 'utf8');
 }
 
 /** Sentence segmentation: split on sentence-final punctuation + space + capital. */
@@ -185,7 +185,7 @@ export async function buildStyleProfile(samplesDir: string): Promise<StyleProfil
   // Path-traversal mitigation (T-08-02-03): resolve before any read.
   const resolved = path.resolve(samplesDir);
 
-  const files = (await fs.promises.readdir(resolved))
+  const files = (await readdirGuarded(resolved))
     .filter((f) => SAMPLE_EXT_RE.test(f))
     .sort(); // deterministic order
 
@@ -202,7 +202,7 @@ export async function buildStyleProfile(samplesDir: string): Promise<StyleProfil
   const texts: string[] = [];
   for (const f of files) {
     const abs = path.join(resolved, f);
-    const bytes = await fs.promises.readFile(abs);
+    const bytes = await readFileGuarded(abs);
     perFileHashes.push(createHash('sha256').update(bytes).digest('hex'));
     texts.push(await readSampleText(abs));
   }
@@ -368,7 +368,7 @@ export async function checkAndRegisterFingerprint(
 async function loadRegistry(registryPath: string): Promise<FingerprintRegistry> {
   let raw: string;
   try {
-    raw = await fs.promises.readFile(registryPath, 'utf8');
+    raw = await readFileGuarded(registryPath, 'utf8');
   } catch (e) {
     if ((e as NodeJS.ErrnoException | null)?.code === 'ENOENT') return {};
     throw e;

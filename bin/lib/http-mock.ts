@@ -22,7 +22,8 @@
 // no identifying query parameter (contact emails, keys; scrubRecordedPath drops
 // them), and tests/cassette-no-leak.test.ts checks every committed file for both.
 
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
+import { readdirGuardedSync, readFileGuardedSync } from './atomic-write.js';
 import { join } from 'node:path';
 import { packageRoot } from './paths.js';
 
@@ -119,7 +120,7 @@ let index: CassetteIndex | null = null;
 
 /** Read a cassette file; throws on corrupt JSON so a broken fixture fails loudly. */
 function readCassetteArray(file: string): Cassette[] {
-  const parsed = JSON.parse(readFileSync(file, 'utf8')) as unknown;
+  const parsed = JSON.parse(readFileGuardedSync(file, 'utf8')) as unknown;
   if (!Array.isArray(parsed)) {
     throw new Error(`Cassette ${file} is not a JSON array (got ${typeof parsed})`);
   }
@@ -137,7 +138,7 @@ function toReplay(c: Cassette, dir: string, file: string): CassetteReplay {
     if (typeof c.responseFile !== 'string' || !/^[\w.-]+$/.test(c.responseFile)) {
       throw new Error(`Cassette ${file} has an invalid responseFile ${JSON.stringify(c.responseFile)}`);
     }
-    const bytes = readFileSync(join(dir, c.responseFile));
+    const bytes = readFileGuardedSync(join(dir, c.responseFile));
     return { status: c.status, headers, body: bytes.toString('utf8'), bytes };
   }
   let body: string;
@@ -161,12 +162,12 @@ function buildIndex(root: string): CassetteIndex {
   const rawByKey = new Map<string, string | undefined>();
   const ambiguous = new Set<string>();
   if (!existsSync(root)) return { byKey, ambiguous };
-  const dirs = readdirSync(root, { withFileTypes: true })
+  const dirs = readdirGuardedSync(root, { withFileTypes: true })
     .filter((d) => d.isDirectory())
     .map((d) => d.name)
     .sort();
   for (const dir of dirs) {
-    const files = readdirSync(join(root, dir)).filter((f) => f.endsWith('.json')).sort();
+    const files = readdirGuardedSync(join(root, dir)).filter((f) => f.endsWith('.json')).sort();
     for (const f of files) {
       const file = join(root, dir, f);
       for (const c of readCassetteArray(file)) {

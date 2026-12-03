@@ -13,9 +13,9 @@
 //   - .paper/.gitignore gains the lines pensmith needs (paper-gitignore.ts).
 // The move runs once: it is keyed on the root STATE.json, which goes last.
 
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
-import { atomicWriteFile, isDryRun, removePath } from '../atomic-write.js';
+import { atomicWriteFile, isDryRun, readFileGuardedSync, removePath } from '../atomic-write.js';
 import { withLock } from '../lock.js';
 import { ensurePaperGitignore } from '../paper-gitignore.js';
 import {
@@ -44,7 +44,7 @@ async function moveLegacyConfig(root: string): Promise<void> {
   let text: string;
   let doc: Record<string, unknown>;
   try {
-    text = readFileSync(from, 'utf8');
+    text = readFileGuardedSync(from, 'utf8');
     doc = parseToml(text) as Record<string, unknown>;
   } catch (e) {
     process.stderr.write(
@@ -116,7 +116,7 @@ export async function migrateLegacyLayout(root: string): Promise<boolean> {
   let moved = false;
   await withLock(target, async () => {
     if (!existsSync(legacy) || existsSync(target)) return; // another process moved it
-    const text = readFileSync(legacy, 'utf8');
+    const text = readFileGuardedSync(legacy, 'utf8');
     if (pensmithStateId(text) === null) return;
     await moveLegacyConfig(root);
     await ensurePaperGitignore(root);

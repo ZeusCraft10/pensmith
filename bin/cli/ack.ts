@@ -14,7 +14,8 @@
 // now. --yolo never acknowledges anything; only this command does.
 
 import { defineCommand } from 'citty';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
+import { readFileGuardedSync } from '../lib/atomic-write.js';
 import path from 'node:path';
 import { parseBibForPass1 } from '../lib/verify/pass1.js';
 import { paperDir, sectionAcknowledgements, sectionVerificationRecord, projectRoot } from '../lib/paths.js';
@@ -73,7 +74,7 @@ export const ackCommand = defineCommand({
     if (slug === null) return { ok: false, status: 'not-in-outline' };
     const bibPath = path.join(paperDir(), 'CITATIONS.bib');
     // Read as Pass 1 reads it, so the acknowledgement binds the work Pass 1 checks.
-    const bib = await parseBibForPass1(existsSync(bibPath) ? readFileSync(bibPath, 'utf8') : '');
+    const bib = await parseBibForPass1(existsSync(bibPath) ? readFileGuardedSync(bibPath, 'utf8') : '');
     const entry = bib.entries.get(citekey);
     if (!entry) return refuse(`[@${citekey}] is not in .paper/CITATIONS.bib, so there is no work to acknowledge.`);
 

@@ -36,7 +36,8 @@
 // scores (0..1) for the record that was compared.
 
 import { parseBibByCitekey, parseBibFieldsByCitekey } from '../citations.js';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
+import { readFileGuardedSync } from '../atomic-write.js';
 import { join } from 'node:path';
 import { paperDir } from '../paths.js';
 import { probeFreshnessAll, type FreshnessResult } from './freshness.js';
@@ -375,13 +376,13 @@ export async function parseBibForPass1(text: string): Promise<Bib> {
  * draft cites is then FABRICATED.
  */
 function readBib(citationsBibPath: string): Promise<Bib> {
-  return parseBibForPass1(readFileSync(citationsBibPath, 'utf8'));
+  return parseBibForPass1(readFileGuardedSync(citationsBibPath, 'utf8'));
 }
 
 /** The text of .paper/CITATIONS.bib, or null when there is none. Throws when it cannot be read. */
 export function readBibText(paperRoot: string): string | null {
   const bibPath = join(paperDir(paperRoot), 'CITATIONS.bib');
-  return existsSync(bibPath) ? readFileSync(bibPath, 'utf8') : null;
+  return existsSync(bibPath) ? readFileGuardedSync(bibPath, 'utf8') : null;
 }
 
 const FROM_BIB = 'from CITATIONS.bib (add it with `pensmith add` if it is missing)';

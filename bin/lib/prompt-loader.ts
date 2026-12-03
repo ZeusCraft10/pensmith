@@ -36,8 +36,8 @@
 // module so the test pins and the runtime pins are GUARANTEED in lockstep
 // (single source of truth — WN-3).
 
-import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { readFileGuardedSync } from './atomic-write.js';
 import path from 'node:path';
 import { packageRoot } from './paths.js';
 
@@ -147,7 +147,7 @@ export function loadPrompt(name: string): string {
   }
 
   const promptPath = path.join(PKG_ROOT, 'templates', 'prompts', `${name}.md`);
-  const bytes = readFileSync(promptPath);
+  const bytes = readFileGuardedSync(promptPath);
   const actual = createHash('sha256').update(bytes).digest('hex');
   const text = bytes.toString('utf8');
 

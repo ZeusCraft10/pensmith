@@ -19,9 +19,9 @@
 // ran, and `reason` says why. It never lets a section through.
 
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { z } from 'zod';
-import { atomicWriteFile } from '../atomic-write.js';
+import { atomicWriteFile, PaperLinkError, readFileGuardedSync } from '../atomic-write.js';
 import { networkMode } from '../network-mode.js';
 import { VERSION } from '../version.generated.js';
 import { computeDraftHash } from '../draft-hash.js';
@@ -100,11 +100,12 @@ export type VerificationStatus = VerificationRecord['status'];
 
 export const sha256 = (bytes: Buffer | string): string => createHash('sha256').update(bytes).digest('hex');
 
-/** The SHA-256 of the bytes at `file`, or null when there is none or it cannot be read. Never throws. */
+/** The SHA-256 of the bytes at `file`, or null when there is none or it cannot be read. Never throws, except to refuse a link out of .paper/ (PaperLinkError). */
 export function fileSha256(file: string): string | null {
   try {
-    return sha256(readFileSync(file));
-  } catch {
+    return sha256(readFileGuardedSync(file));
+  } catch (err) {
+    if (err instanceof PaperLinkError) throw err;
     return null;
   }
 }
@@ -281,13 +282,14 @@ export type ReadVerification =
   | { ok: true; record: VerificationRecord; sha256: string }
   | { ok: false; problem: 'missing' | 'unreadable'; detail: string };
 
-/** The record at `jsonPath`, with the hash of its bytes. Never throws. */
+/** The record at `jsonPath`, with the hash of its bytes. Never throws, except to refuse a link out of .paper/ (PaperLinkError). */
 export function readVerificationRecord(jsonPath: string): ReadVerification {
   if (!existsSync(jsonPath)) return { ok: false, problem: 'missing', detail: 'no VERIFICATION.json' };
   let bytes: Buffer;
   try {
-    bytes = readFileSync(jsonPath);
+    bytes = readFileGuardedSync(jsonPath);
   } catch (err) {
+    if (err instanceof PaperLinkError) throw err;
     return { ok: false, problem: 'unreadable', detail: (err as NodeJS.ErrnoException).code ?? String(err) };
   }
   let parsed: unknown;

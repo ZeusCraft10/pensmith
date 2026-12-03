@@ -14,8 +14,7 @@
 // instead. `--research` is refused: no section-scoped search is wired yet.
 
 import { defineCommand } from 'citty';
-import { readFileSync } from 'node:fs';
-import { atomicWriteFile } from '../lib/atomic-write.js';
+import { atomicWriteFile, PaperLinkError, readFileGuardedSync } from '../lib/atomic-write.js';
 import { sectionPlan, projectRoot } from '../lib/paths.js';
 import { runRevise } from '../lib/revise.js';
 import { proposeSwap } from '../lib/revise-swap.js';
@@ -46,9 +45,10 @@ function upstreamPlans(root: string, outline: CheckedOutline, entry: SectionEntr
     const s = outline.sections.find((x) => x.slug === dep);
     if (!s) continue;
     try {
-      const { body, frontmatter } = parseFrontmatter(readFileSync(sectionPlan(s.n, s.slug, root), 'utf8'));
+      const { body, frontmatter } = parseFrontmatter(readFileGuardedSync(sectionPlan(s.n, s.slug, root), 'utf8'));
       if (frontmatter['status'] !== 'stub' && frontmatter['placeholder'] !== true) out.push({ slug: s.slug, brief: body.trim().slice(0, 2000) });
-    } catch {
+    } catch (err) {
+      if (err instanceof PaperLinkError) throw err;
       // not planned yet
     }
   }
@@ -169,8 +169,9 @@ export const planCommand = defineCommand({
     if (!existing.absent && args.force !== true) {
       let text = '';
       try {
-        text = readFileSync(targetPath, 'utf8');
-      } catch {
+        text = readFileGuardedSync(targetPath, 'utf8');
+      } catch (err) {
+        if (err instanceof PaperLinkError) throw err;
         // unreadable: refused below, as corrupt
       }
       const broken = existing.corrupt ? 'it cannot be read' : frontmatterProblem(text);
