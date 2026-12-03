@@ -11,16 +11,17 @@
 // - the licence, copying and notice files in the package root and in every
 //   folder between a bundled file and that root (undici keeps the fetch code
 //   it took from another project under that project's LICENSE, in
-//   lib/web/fetch/);
+//   lib/web/fetch/), third-party licence and notice files among them (citty
+//   lists the scule code it inlines in dist/THIRD-PARTY-LICENSES.md);
 // - any copyright or licence comment that opens one of its bundled files and
 //   is not already in them (pdf.js, inside pdf-parse, is Mozilla's Apache-2.0
 //   code with only such a header);
-// - for a package with no licence file at its root, the licence its
-//   package.json declares, its README's licence section or copyright lines
-//   (isarray 1.0.0 names its copyright holder only there), and that
-//   licence's text from scripts/licenses/ when the README does not already
-//   hold it. A declared licence with no text there stops the build, so a new
-//   dependency is never shipped without its notice.
+// - for a package with no licence file of its own at its root, the licence
+//   its package.json declares, its README's licence section and every
+//   copyright line it gives (isarray 1.0.0 names its copyright holder only
+//   there), and that licence's text from scripts/licenses/ when the README
+//   does not already hold it. A declared licence with no text there stops
+//   the build, so a new dependency is never shipped without its notice.
 
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -28,7 +29,10 @@ import path from 'node:path';
 /** The payload path of the notices file. */
 export const NOTICES_FILE = 'THIRD-PARTY-NOTICES';
 
-const LICENCE_FILE = /^(licen[cs]e|copying|notice)/i;
+const LICENCE_FILE = /^(licen[cs]e|copying|notice|third[-_]?party[-_]?(licen[cs]es?|notices?))/i;
+// One that lists the licences of code a package took from others. At the
+// package root it is not the package's own licence.
+const THIRD_PARTY_FILE = /^third[-_]?party/i;
 // A source file named like one, such as jszip's lib/license_header.js, is a
 // build banner, not a licence file.
 const SOURCE_FILE = /\.[cm]?[jt]sx?$/i;
@@ -68,6 +72,7 @@ function headerNotice(src) {
  * root `dir` and in each folder between an input and the root, as paths
  * relative to `dir`, root ones first. A folder named like a licence file
  * (`licenses/`) stands for the files in it. Texts found twice are kept once.
+ * `own` marks the package's own licence: at its root, and not a third-party one.
  */
 function licenceFiles(repoRoot, dir, inputs) {
   const folders = new Set();
@@ -86,15 +91,17 @@ function licenceFiles(repoRoot, dir, inputs) {
         ? readdirSync(path.join(repoRoot, at)).map((f) => path.posix.join(at, f))
         : [at];
       for (const f of files) {
-        if (statSync(path.join(repoRoot, f)).isFile()) found.push({ rel: path.posix.relative(dir, f), atRoot: folder === dir });
+        if (statSync(path.join(repoRoot, f)).isFile()) {
+          found.push({ rel: path.posix.relative(dir, f), own: folder === dir && !THIRD_PARTY_FILE.test(name) });
+        }
       }
     }
   }
   found.sort((a, b) => a.rel.split('/').length - b.rel.split('/').length || (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
   const texts = [];
-  for (const { rel, atRoot } of found) {
+  for (const { rel, own } of found) {
     const text = tidy(readFileSync(path.join(repoRoot, dir, rel), 'utf8'));
-    if (!texts.some((t) => t.text === text)) texts.push({ heading: `${rel}:`, text, atRoot });
+    if (!texts.some((t) => t.text === text)) texts.push({ heading: `${rel}:`, text, own });
   }
   return texts;
 }
@@ -112,12 +119,15 @@ function headingAt(lines, i) {
 
 /**
  * What a package's README says about its licence: the section headed
- * "License" (or "Copyright"), or failing that every line naming a copyright.
+ * "License" (or "Copyright"), and every line naming a copyright that the
+ * section does not hold (MIT asks that the holder's line goes with every
+ * copy, and a README may put it under another heading).
  */
 function readmeLicence(repoRoot, dir) {
   const readme = readdirSync(path.join(repoRoot, dir)).find((f) => /^readme/i.test(f));
-  if (readme === undefined) return null;
+  if (readme === undefined) return [];
   const lines = tidy(readFileSync(path.join(repoRoot, dir, readme), 'utf8')).split('\n');
+  const copyrights = [...new Set(lines.filter((l) => /\bcopyright\b|©/i.test(l)).map((l) => l.trim()))];
   for (let i = 0; i < lines.length; i++) {
     const h = headingAt(lines, i);
     if (h === null || !/licen[cs]e|copyright/i.test(h.text)) continue;
@@ -126,10 +136,14 @@ function readmeLicence(repoRoot, dir) {
       const next = headingAt(lines, end);
       if (next !== null && next.level <= h.level) break;
     }
-    return { heading: `The licence section of ${readme}:`, text: tidy(lines.slice(i, end).join('\n')) };
+    const section = tidy(lines.slice(i, end).join('\n'));
+    const elsewhere = copyrights.filter((l) => !bare(section).includes(bare(l)));
+    return [
+      { heading: `The licence section of ${readme}:`, text: section },
+      ...(elsewhere.length > 0 ? [{ heading: `The other copyright lines of ${readme}:`, text: elsewhere.join('\n') }] : []),
+    ];
   }
-  const copyrights = lines.filter((l) => /\bcopyright\b|©/i.test(l)).map((l) => l.trim());
-  return copyrights.length > 0 ? { heading: `The copyright lines of ${readme}:`, text: copyrights.join('\n') } : null;
+  return copyrights.length > 0 ? [{ heading: `The copyright lines of ${readme}:`, text: copyrights.join('\n') }] : [];
 }
 
 /**
@@ -165,7 +179,7 @@ export function thirdPartyNotices(repoRoot, bundles) {
     const author = typeof pkg.author === 'string' ? pkg.author : pkg.author?.name;
     const repository = typeof pkg.repository === 'string' ? pkg.repository : pkg.repository?.url;
     let note = null;
-    if (!texts.some((t) => t.atRoot)) {
+    if (!texts.some((t) => t.own)) {
       // No licence of its own: what the package says about it elsewhere, then the declared licence's text.
       let fallback;
       try {
@@ -181,8 +195,8 @@ export function thirdPartyNotices(repoRoot, bundles) {
         `${author ? `, with ${author} as its author` : ''}${repository ? `, and its source is at ${repository}` : ''}.`;
       // The licence files found are a vendored part's, not the package's own.
       const readme = readmeLicence(repoRoot, dir);
-      if (readme !== null) texts.unshift(readme);
-      if (readme === null || !bare(readme.text).includes(bare(fallback))) {
+      texts.unshift(...readme);
+      if (!bare(readme.map((t) => t.text).join('\n')).includes(bare(fallback))) {
         texts.push({ heading: `The ${declared} licence reads:`, text: fallback });
       }
     }

@@ -293,12 +293,15 @@ test('THIRD-PARTY-NOTICES holds the licence of every package esbuild inlines int
   assert.ok(folders.size >= 30, `esbuild reported only ${folders.size} packages`);
   const lf = (s: string): string => s.replace(/\r\n?/g, '\n').trim();
   const mit = lf(readFileSync(path.join(repoRoot, 'scripts', 'licenses', 'MIT.txt'), 'utf8'));
-  // A licence, copying or notice file (a folder so named holds them); a
-  // source file such as jszip's lib/license_header.js is a build banner.
+  // A licence, copying, notice or third-party licences file (a folder so
+  // named holds them); a source file such as jszip's lib/license_header.js is
+  // a build banner.
   const licenceFilesIn = (folder: string): string[] =>
     readdirSync(path.join(repoRoot, folder), { withFileTypes: true })
-      .filter((e) => /^(licen[cs]e|copying|notice)/i.test(e.name) && !/\.[cm]?[jt]sx?$/i.test(e.name))
+      .filter((e) => /^(licen[cs]e|copying|notice|third[-_]?party[-_]?(licen[cs]es?|notices?))/i.test(e.name) && !/\.[cm]?[jt]sx?$/i.test(e.name))
       .flatMap((e) => (e.isDirectory() ? readdirSync(path.join(repoRoot, folder, e.name)).map((f) => `${folder}/${e.name}/${f}`) : [`${folder}/${e.name}`]));
+  // A third-party licences file covers code the package took from others, not the package.
+  const ownLicenceFilesIn = (dir: string): string[] => licenceFilesIn(dir).filter((f) => !/^third[-_]?party/i.test(f.slice(dir.length + 1)));
   for (const [dir, seen] of folders) {
     const pkgJson = readJson<{ name: string; version: string; license?: string }>(path.join(repoRoot, dir, 'package.json'));
     assert.ok(notices.includes(`\n${pkgJson.name} ${pkgJson.version}\nLicense: `), `THIRD-PARTY-NOTICES has no entry for ${pkgJson.name} ${pkgJson.version} (${dir})`);
@@ -307,7 +310,7 @@ test('THIRD-PARTY-NOTICES holds the licence of every package esbuild inlines int
         assert.ok(notices.includes(lf(readFileSync(path.join(repoRoot, f), 'utf8'))), `THIRD-PARTY-NOTICES lacks ${f}`);
       }
     }
-    if (licenceFilesIn(dir).length === 0) {
+    if (ownLicenceFilesIn(dir).length === 0) {
       assert.equal(pkgJson.license, 'MIT', `${dir} ships no licence file; its declared licence needs its text`);
       assert.ok(notices.includes(mit), 'the MIT text is given for a package that ships no licence file');
       // Its README may still name the copyright holder, which MIT asks to keep.
@@ -319,8 +322,9 @@ test('THIRD-PARTY-NOTICES holds the licence of every package esbuild inlines int
   // The notices the old bundles lost: pdf.js's Mozilla header (Apache-2.0) and
   // the licence it points to, citeproc's, and zod's. Then undici's fetch code,
   // taken from another project, under that project's LICENSE in
-  // lib/web/fetch/, and isarray 1.0.0, whose copyright line is only in its
-  // README.
+  // lib/web/fetch/, isarray 1.0.0, whose copyright line is only in its
+  // README, and the scule code citty inlines, listed in its
+  // dist/THIRD-PARTY-LICENSES.md.
   for (const s of [
     'Copyright 2017 Mozilla Foundation',
     'TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION',
@@ -328,6 +332,7 @@ test('THIRD-PARTY-NOTICES holds the licence of every package esbuild inlines int
     'Colin McDonnell',
     'Copyright (c) 2020 Ethan Arrowood',
     'Copyright (c) 2013 Julian Gruber',
+    '\ndist/THIRD-PARTY-LICENSES.md:\n',
   ]) {
     assert.ok(notices.includes(s), `THIRD-PARTY-NOTICES lacks "${s}"`);
   }

@@ -144,6 +144,73 @@ test('a package with no licence file at its root gets its declared licence text 
   assert.equal(count(entry, 'Permission is hereby granted'), 2, 'the vendored licence and the declared MIT text');
 });
 
+test("a package with no licence file carries the README's copyright lines outside its licence section too", () => {
+  // MIT asks that the copyright line goes with every copy, wherever the README
+  // puts it: here the License section names only the licence, and the holder
+  // is under Authors.
+  const root = fakeRepo({
+    'node_modules/footer/package.json': pkgJson('footer', 'MIT'),
+    'node_modules/footer/index.js': 'module.exports = 1;\n',
+    'node_modules/footer/README.md': [
+      '# footer',
+      '',
+      'Does one thing.',
+      '',
+      '## License',
+      '',
+      'MIT. Copyright (c) 2014 Section Holder',
+      '',
+      '## Authors',
+      '',
+      'Copyright (c) 2015 Footer Holder',
+      '',
+      'Send patches.',
+      '',
+    ].join('\n'),
+  });
+  const entry = entryOf(thirdPartyNotices(root, bundle('node_modules/footer/index.js')), 'footer');
+  assert.match(entry, /ships no licence file/);
+  assert.ok(entry.includes('## License\n\nMIT. Copyright (c) 2014 Section Holder'), entry);
+  assert.ok(entry.includes('Copyright (c) 2015 Footer Holder'), `the copyright line under Authors is dropped:\n${entry}`);
+  assert.equal(count(entry, 'Copyright (c) 2014 Section Holder'), 1, 'a copyright line the section holds is printed once');
+  assert.ok(!entry.includes('Send patches'), 'only copyright lines are taken from outside the section');
+  assert.equal(count(entry, 'Permission is hereby granted'), 1, 'the declared MIT text, which the section does not hold');
+});
+
+test('third-party licence and notice files are licence files, whatever their spelling', () => {
+  // citty inlines scule and lists scule's licence only in
+  // dist/THIRD-PARTY-LICENSES.md, beside the bundled chunk.
+  const root = fakeRepo({
+    'node_modules/vendoring/package.json': pkgJson('vendoring', 'MIT'),
+    'node_modules/vendoring/LICENSE': `Copyright (c) 2010 Vendoring Author\n\n${MIT}`,
+    'node_modules/vendoring/dist/index.mjs': 'export default 1;\n',
+    'node_modules/vendoring/dist/THIRD-PARTY-LICENSES.md': `# Licenses of bundled dependencies\n\n## scule\n\nCopyright (c) 2011 Other Holder\n\n${MIT}`,
+    'node_modules/vendoring/dist/_chunks/libs/scule.mjs': 'export const x = 1;\n',
+    'node_modules/vendoring/dist/_chunks/third_party_notices.txt': 'Portions Copyright 2012 Underscore Holder\n',
+    'node_modules/vendoring/dist/_chunks/libs/ThirdPartyNotices.txt': 'Portions Copyright 2013 Camel Holder\n',
+  });
+  const entry = entryOf(thirdPartyNotices(root, bundle('node_modules/vendoring/dist/index.mjs', 'node_modules/vendoring/dist/_chunks/libs/scule.mjs')), 'vendoring');
+  assert.match(entry, /\nLICENSE:\n\nCopyright \(c\) 2010 Vendoring Author\n/);
+  assert.match(entry, /\ndist\/THIRD-PARTY-LICENSES\.md:\n\n# Licenses of bundled dependencies\n\n## scule\n\nCopyright \(c\) 2011 Other Holder\n/);
+  assert.match(entry, /\ndist\/_chunks\/third_party_notices\.txt:\n\nPortions Copyright 2012 Underscore Holder\n/);
+  assert.match(entry, /\ndist\/_chunks\/libs\/ThirdPartyNotices\.txt:\n\nPortions Copyright 2013 Camel Holder\n/);
+  assert.ok(!entry.includes('ships no licence file'), 'the package has its own licence file');
+});
+
+test("a third-party licences file at a package's root is not the package's own licence", () => {
+  // It covers code the package took from others, so the package's own
+  // declared licence is still given.
+  const root = fakeRepo({
+    'node_modules/onlyvendor/package.json': pkgJson('onlyvendor', 'MIT', { author: 'Onlyvendor Author' }),
+    'node_modules/onlyvendor/index.js': 'module.exports = 1;\n',
+    'node_modules/onlyvendor/THIRD_PARTY_LICENSES': `Copyright (c) 2016 Taken From\n\n${MIT}`,
+  });
+  const entry = entryOf(thirdPartyNotices(root, bundle('node_modules/onlyvendor/index.js')), 'onlyvendor');
+  assert.match(entry, /\nTHIRD_PARTY_LICENSES:\n\nCopyright \(c\) 2016 Taken From\n/);
+  assert.match(entry, /ships no licence file\. Its package\.json declares the MIT licence, with Onlyvendor Author as its author/);
+  assert.equal(count(entry, 'Permission is hereby granted'), 2, 'the vendored licence and the declared MIT text');
+});
+
 test('a bundled package with no licence file and a declared licence with no text in scripts/licenses/ stops the bundle', () => {
   const root = fakeRepo({
     'node_modules/wtfpl-pkg/package.json': pkgJson('wtfpl-pkg', 'WTFPL'),
