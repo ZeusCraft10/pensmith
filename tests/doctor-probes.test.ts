@@ -1,7 +1,8 @@
 // tests/doctor-probes.test.ts
 //
 // DOCT-01, DOCT-02 (3 ecosystem probes), DOCT-03, DOCT-04, DOCT-05, DOCT-07
-// + D-03(d) http-crossref-ping + D-19 read-only assertion + D-20 keying assertion.
+// + D-19 read-only assertion + D-20 keying assertion. What the probes say is
+// checked against the real CLI in tests/doctor-honest.test.ts.
 //
 // D-12 sentinel-value leak test: OPENALEX_API_KEY injected as sentinel; asserted
 // that it NEVER appears in probe detail or summary output (T-01-07 carry-forward).
@@ -20,7 +21,7 @@ import { contactEmailPresenceProbe } from '../bin/lib/doctor/probes/contact-emai
 import { syncFolderDetectionProbe } from '../bin/lib/doctor/probes/sync-folder-detection.js';
 import { runtimeConfigPresenceProbe } from '../bin/lib/doctor/probes/runtime-config-presence.js';
 import { buildArtifactResolvesProbe } from '../bin/lib/doctor/probes/build-artifact-resolves.js';
-import { httpCrossrefPingProbe } from '../bin/lib/doctor/probes/http-crossref-ping.js';
+import { runCli } from './lib/export-fixture.js';
 
 test('DOCT-01 node-version returns PASS on current Node', async () => {
   const r = await nodeVersionProbe.run();
@@ -103,20 +104,12 @@ test('DOCT-03 contact-email-presence PASS when env set', async () => {
   }
 });
 
-test('DOCT-04 sync-folder-detection WARN when paperDir is inside /OneDrive/', async () => {
-  // WR-05: canonical env var name is PENSMITH_PAPER_ROOT.
-  // The transitional PENSMITH_PAPER_DIR fallback was dropped from
-  // bin/lib/ecosystem-presence.ts in the same commit.
-  const prev = process.env.PENSMITH_PAPER_ROOT;
-  // Use a synthetic path that matches SYNC_FOLDER_PATTERNS regardless of OS.
-  process.env.PENSMITH_PAPER_ROOT = '/tmp/fake/OneDrive/project';
-  try {
-    const r = await syncFolderDetectionProbe.run();
-    assert.equal(r.severity, 'WARN');
-  } finally {
-    if (prev !== undefined) process.env.PENSMITH_PAPER_ROOT = prev;
-    else delete process.env.PENSMITH_PAPER_ROOT;
-  }
+test('DOCT-04 sync-folder-detection reads the paper this folder belongs to (PASS or WARN, never crashes)', async () => {
+  // The warning itself, from a paper inside a OneDrive folder, is checked
+  // through the CLI in tests/doctor-honest.test.ts.
+  const r = await syncFolderDetectionProbe.run();
+  assert.equal(r.id, 'sync-folder-detection');
+  assert.ok(['PASS', 'WARN'].includes(r.severity));
 });
 
 test('DOCT-05 build-artifact-resolves returns one of {PASS,FAIL}', async () => {
@@ -125,16 +118,6 @@ test('DOCT-05 build-artifact-resolves returns one of {PASS,FAIL}', async () => {
   const r = await buildArtifactResolvesProbe.run();
   assert.equal(r.id, 'build-artifact-resolves');
   assert.ok(['PASS', 'FAIL'].includes(r.severity));
-});
-
-test('D-03(d) http-crossref-ping returns SKIP (shipped reality — cassette path active, SKIP outside repo)', async () => {
-  // bin/lib/http-mock.ts shipped in Phase 3 as the production-tree cassette chokepoint.
-  // The probe returns SKIP when cassettes are not shipped (i.e. outside the repo).
-  // PASS/FAIL discrimination is active in CI (OFFLINE mode with cassettes present).
-  const r = await httpCrossrefPingProbe.run();
-  assert.equal(r.id, 'http-crossref-ping');
-  assert.equal(r.severity, 'SKIP', 'probe returns SKIP outside the repo where cassettes are not shipped');
-  assert.match(r.summary, /cassette-wiring probe|SKIP outside the repo/i, 'summary must describe the shipped cassette-wiring probe');
 });
 
 test('DOCT-07 runtime-config-presence WARN when no provider keys present + no value leak', async () => {
@@ -170,29 +153,16 @@ test('DOCT-07 runtime-config-presence WARN when no provider keys present + no va
   }
 });
 
-test('D-19: runDoctor is read-only — does not create files in the configured paper root', async () => {
-  // IN-02 fix: previous version mutated process.cwd() via process.chdir(tmp).
-  // After the CR-02 fix the probes resolve their inputs from import.meta.url
-  // (findPkgRoot) and from PENSMITH_PAPER_ROOT — NOT from cwd. So the chdir
-  // dance was decorative; worse, it mutated a process-wide global that other
-  // top-level tests could observe if the runner ever flipped them concurrent.
-  // We exercise the actual contract by pointing the canonical paper-root env
-  // var at a tmp dir and asserting it stays empty.
+test('D-19: doctor is read-only — it writes nothing in the folder it runs in', () => {
+  // Run through the CLI, in a folder of its own, so that the probes resolve
+  // the paper from that folder as every verb does (no process.chdir here).
   const tmp = mkdtempSync(join(tmpdir(), 'pensmith-doctor-readonly-'));
-  const before = readdirSync(tmp);
-  const prevRoot = process.env.PENSMITH_PAPER_ROOT;
-  process.env.PENSMITH_PAPER_ROOT = tmp;
-  try {
-    await runDoctor();
-  } finally {
-    if (prevRoot === undefined) delete process.env.PENSMITH_PAPER_ROOT;
-    else process.env.PENSMITH_PAPER_ROOT = prevRoot;
-  }
-  const after = readdirSync(tmp);
-  assert.deepEqual(after, before, 'D-19: doctor MUST NOT create files under the paper root');
+  const r = runCli(['doctor', '--json'], tmp);
+  assert.ok(r.status === 0 || r.status === 1, r.stdout + r.stderr);
+  assert.deepEqual(readdirSync(tmp), [], 'D-19: doctor MUST NOT create files where it runs');
 });
 
-test('D-20: runDoctor returns Record keyed by probe.id (10 probes)', async () => {
+test('D-20: runDoctor returns Record keyed by probe.id (9 probes)', async () => {
   const r = await runDoctor();
   assert.ok(!Array.isArray(r), 'must be object, not array');
   assert.ok('node-version' in r);
@@ -203,8 +173,7 @@ test('D-20: runDoctor returns Record keyed by probe.id (10 probes)', async () =>
   assert.ok('sync-folder-detection' in r);
   assert.ok('runtime-config-presence' in r);
   assert.ok('build-artifact-resolves' in r);
-  assert.ok('http-crossref-ping' in r);
   // DOCT-05 (Plan 03-09 Task 9.1) — the real intake/outline/verify wiring probe.
   assert.ok('intake-outline-verify-wiring' in r);
-  assert.equal(Object.keys(r).length, 10, 'expected exactly 10 probes');
+  assert.equal(Object.keys(r).length, 9, 'expected exactly 9 probes');
 });

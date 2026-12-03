@@ -163,11 +163,13 @@ export function isHumanizerSkillPresent(cwd: string = process.cwd()): boolean {
  * paper-dir path that matched (or null) for capabilities.ts
  * (`sync_folder_match`, per WR-02 — string|null, not boolean).
  *
- * Env-var resolution: PENSMITH_PAPER_ROOT → paperDir().
+ * The paper is the one the current folder belongs to (projectRoot), the
+ * same one every verb writes to. No environment variable points it
+ * elsewhere: one did, and it turned the warning into a PASS while the paper
+ * stayed in the synced folder.
  */
 export function detectSyncFolder(): { detected: boolean; match: string | null; dir: string } {
-  const envRoot = process.env.PENSMITH_PAPER_ROOT;
-  const dir = envRoot && envRoot.length > 0 ? envRoot : paperDir();
+  const dir = paperDir();
   const detected = isInsideSyncFolder(dir);
   return { detected, match: detected ? dir : null, dir };
 }

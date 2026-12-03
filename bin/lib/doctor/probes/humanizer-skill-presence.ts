@@ -24,7 +24,7 @@ export const humanizerSkillPresenceProbe: Probe = {
       severity: 'WARN',
       summary: 'Humanizer skill not found (optional; in this alpha `pensmith done` skips the humanize step either way).',
       detail: `Checked: ${locations.join(', ')}`,
-      fix: 'Install a skill named `humanizer` (user skills: ~/.claude/skills/humanizer/). It improves readability; see the README.',
+      // No fix: installing it changes nothing pensmith does yet.
     };
   },
 };

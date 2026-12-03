@@ -1,9 +1,8 @@
 // bin/lib/doctor/probes/sync-folder-detection.ts
 //
-// DOCT-04: Cloud sync folder detection probe.
-// D-15 severity: WARN when paperDir() is inside a cloud-sync folder; PASS otherwise.
-// D-17: path-substring match against OneDrive / iCloud / Dropbox / Google Drive patterns.
-// D-19 read-only: paperDir() + isInsideSyncFolder() are pure path functions, no writes.
+// Cloud sync folder detection: WARN when the paper's .paper/ folder is inside
+// a OneDrive, iCloud Drive, Dropbox or Google Drive folder (a path match),
+// PASS otherwise. Read-only: pure path functions, no writes.
 
 import type { Probe, ProbeResult } from '../probes.js';
 import { detectSyncFolder } from '../../ecosystem-presence.js';
@@ -13,20 +12,20 @@ export const syncFolderDetectionProbe: Probe = {
   async run(): Promise<ProbeResult> {
     // CR-01: share the detection algorithm with bin/lib/capabilities.ts via
     // ecosystem-presence.ts so both tiers agree on `onedrive_detected`.
-    // The paper root comes from PENSMITH_PAPER_ROOT when set, else paperDir().
+    // The paper is the one the current folder belongs to, as for every verb.
     const { detected, dir } = detectSyncFolder();
     if (detected) {
       return {
         id: 'sync-folder-detection',
         severity: 'WARN',
-        summary: `paperDir() ${dir} is inside a cloud-sync folder — locks and SQLite WALs may corrupt.`,
-        fix: 'Move the paper project outside OneDrive/Dropbox/Google Drive/iCloud, or set PENSMITH_PAPER_ROOT to an unsynced path.',
+        summary: `The paper folder ${dir} is inside a cloud-sync folder: the sync client can copy, lock or roll back pensmith's files (lock files, STATE.json, drafts) while a step writes them.`,
+        fix: 'Move the paper project out of OneDrive, Dropbox, Google Drive and iCloud Drive, or pause syncing while pensmith runs.',
       };
     }
     return {
       id: 'sync-folder-detection',
       severity: 'PASS',
-      summary: `paperDir() ${dir} is not inside a known sync folder.`,
+      summary: `The paper folder ${dir} is not inside a known sync folder.`,
     };
   },
 };

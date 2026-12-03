@@ -1,0 +1,75 @@
+// tests/doctor-honest.test.ts — what `pensmith doctor` says is what the code does.
+//
+// The doctor reported a probe that checked nothing (http-crossref-ping, a
+// hard-coded SKIP that claimed to exercise test cassettes), let
+// PENSMITH_PAPER_ROOT turn the sync-folder warning into a PASS while the
+// paper stayed in OneDrive (and advised setting it, which only hid the
+// warning), said a missing key meant "offline mode", and named plan phases.
+// These cases run the real CLI and read its JSON.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { runCli } from './lib/export-fixture.js';
+
+interface Probe { id: string; severity: string; summary: string; detail?: string; fix?: string }
+
+function doctor(cwd: string, env: Record<string, string> = {}): Record<string, Probe> {
+  const r = runCli(['doctor', '--json'], cwd, env);
+  assert.ok(r.status === 0 || r.status === 1, r.stdout + r.stderr);
+  return (JSON.parse(r.stdout) as { probes: Record<string, Probe> }).probes;
+}
+
+/** A paper inside a folder named OneDrive, and a subfolder of it. */
+function syncedPaper(): { root: string; sub: string } {
+  const root = join(mkdtempSync(join(tmpdir(), 'pensmith-doctor-')), 'OneDrive', 'paper');
+  mkdirSync(join(root, '.paper'), { recursive: true });
+  writeFileSync(join(root, '.paper', 'STATE.json'), JSON.stringify({ $schemaVersion: 2, paperId: 'p', createdAt: '2026-01-01T00:00:00.000Z' }));
+  const sub = join(root, 'notes');
+  mkdirSync(sub);
+  return { root, sub };
+}
+
+test('a paper in a sync folder is warned about, whatever PENSMITH_PAPER_ROOT says', () => {
+  const { root, sub } = syncedPaper();
+  const unsynced = mkdtempSync(join(tmpdir(), 'pensmith-doctor-unsynced-'));
+  for (const cwd of [root, sub]) {
+    const probe = doctor(cwd, { PENSMITH_PAPER_ROOT: unsynced })['sync-folder-detection'];
+    assert.ok(probe, 'no sync-folder probe');
+    assert.equal(probe.severity, 'WARN', `from ${cwd}: ${probe.summary}`);
+    assert.ok(probe.summary.includes(join(root, '.paper')), `the warning names the paper's folder: ${probe.summary}`);
+    assert.doesNotMatch(`${probe.summary} ${probe.fix ?? ''}`, /PENSMITH_PAPER_ROOT|paperDir\(\)/);
+  }
+});
+
+test('the doctor runs no probe that checks nothing, and names no plan phase or decision', () => {
+  const { root } = syncedPaper();
+  const probes = doctor(root);
+  assert.equal(probes['http-crossref-ping'], undefined, 'the cassette "probe" was a hard-coded SKIP');
+  for (const p of Object.values(probes)) {
+    const text = `${p.summary} ${p.detail ?? ''} ${p.fix ?? ''}`;
+    assert.doesNotMatch(text, /\bPhase \d|\b(D|DOCT|ARCH|RSCH|GATE)-\d|cassette/i, `${p.id}: ${text}`);
+  }
+});
+
+test('with no model key, the doctor says which steps stop, not that pensmith runs "offline"', () => {
+  const { root } = syncedPaper();
+  const probe = doctor(root)['runtime-config-presence'];
+  assert.ok(probe);
+  assert.equal(probe.severity, 'WARN');
+  assert.doesNotMatch(probe.summary, /offline/i);
+  assert.match(probe.summary, /outline/);
+  assert.match(probe.fix ?? '', /ANTHROPIC_API_KEY/);
+});
+
+test('without Pandoc, the doctor says what that costs today', () => {
+  const { root } = syncedPaper();
+  const emptyPath = mkdtempSync(join(tmpdir(), 'pensmith-doctor-path-'));
+  const probe = doctor(root, { PATH: emptyPath })['pandoc-presence'];
+  assert.ok(probe);
+  assert.equal(probe.severity, 'WARN');
+  assert.match(probe.summary, /Markdown/);
+  assert.doesNotMatch(probe.summary, /Phase|`export` verb/);
+});

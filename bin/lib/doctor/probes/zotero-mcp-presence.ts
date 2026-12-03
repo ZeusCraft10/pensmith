@@ -53,7 +53,7 @@ export const zoteroMcpPresenceProbe: Probe = {
         severity: 'WARN',
         summary: `Zotero MCP server not configured (optional; ${NOT_A_SOURCE_YET}).`,
         detail: `Checked: ${checked.join(', ')}`,
-        fix: 'Add a Zotero MCP server to Claude Code (`claude mcp add`), then set ZOTERO_API_KEY.',
+        // No fix: setting one up changes nothing pensmith does yet.
       };
     }
 

@@ -1,7 +1,7 @@
 // bin/lib/doctor/probes/pandoc-presence.ts
 //
-// DOCT-02c: Pandoc binary on PATH probe.
-// D-15 severity: PASS when pandoc --version exits 0; WARN when missing.
+// Pandoc binary on PATH probe: PASS when pandoc --version exits 0; WARN when
+// missing, saying what is lost without it.
 // D-19 read-only: spawns read-only binary query only.
 // Pitfall 8: NEVER exec() (shell-interpolation risk) — always execFileSync with argv array.
 
@@ -24,7 +24,7 @@ export const pandocPresenceProbe: Probe = {
     return {
       id: 'pandoc-presence',
       severity: 'WARN',
-      summary: 'pandoc not found on PATH — the `export` verb (Phase 3+) will be unavailable.',
+      summary: 'pandoc not found on PATH: `pensmith done` can export Markdown only (no .docx, .pdf or LaTeX), and the verifier cannot compare its reading of the citations with the one Pandoc prints.',
       fix: 'Install pandoc: https://pandoc.org/installing.html',
     };
   },

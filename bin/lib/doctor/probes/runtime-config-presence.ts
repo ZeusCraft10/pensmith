@@ -8,7 +8,8 @@
 //   - Only boolean `present` and env-var NAME escape this probe.
 //   - The resolved API key value NEVER appears in any probe output, log line,
 //     error message, or detail string.
-// D-15 severity: WARN if no provider has its env-var set; PASS if at least one.
+// Severity: WARN if no provider has its env-var set (and says which steps then
+// stop), PASS if at least one does.
 // D-19 read-only: no filesystem writes.
 //
 // Acceptable env-check pattern (the ONLY one the lint permits):
@@ -52,9 +53,9 @@ export const runtimeConfigPresenceProbe: Probe = {
       : {
           id: 'runtime-config-presence',
           severity: 'WARN',
-          summary: 'No provider keys resolvable — pensmith will run in offline mode for any verb that needs a provider.',
+          summary: 'No model provider key is set, so the steps that ask the model (the questions `new` asks, research, outline, plan, write and a `plan --revise` repair) stop with an error until one is.',
           detail,
-          fix: `Set one of: ${providers.map((p) => p.apiKeyEnv).join(', ')}.`,
+          fix: `Set ${providers.map((p) => p.apiKeyEnv).join(' or ')}, or name another provider in runtime.json.`,
         };
   },
 };

@@ -1292,8 +1292,8 @@ async function replayFromCassette(
 //   Public: clearCache
 // ============================================================
 /**
- * Remove every cache file under `pensmithHttpCacheDir()`. Called by Phase 2's
- * `/pensmith doctor --clear-cache` and by tests that need a known empty state.
+ * Remove every cache file under `pensmithHttpCacheDir()`. Called by tests
+ * that need a known empty state (no command clears the cache yet).
  *
  * Best-effort: missing dir, missing files, and permission errors are
  * swallowed — the post-condition is "no readable cache files remain", not

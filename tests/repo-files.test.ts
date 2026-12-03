@@ -173,7 +173,7 @@ test('references/doctor-output.md hash-pin (D-18)', () => {
   const hash = createHash('sha256').update(bytes).digest('hex');
   // PINNED-HASH below: regenerate by running `node -e "console.log(require('node:crypto').createHash('sha256').update(require('node:fs').readFileSync('references/doctor-output.md')).digest('hex'))"`
   // after every intentional edit. The PR diff makes the change visible.
-  const PINNED = '09aaf8da874921c5a8913c7d72e3ba3d406682a7fce4764d209c8864f03e0271';
+  const PINNED = '7a79e51566d6006b2bfce79a3a0660c38924eb5df2742d4963b1e43207d8b040';
   assert.equal(hash, PINNED, `references/doctor-output.md drifted from locked copy. Update PINNED to ${hash} if the edit was intentional.`);
 });
 
@@ -246,7 +246,8 @@ test('references/doctor-output.md retains all probe section anchors (Phase 2 + P
   assert.match(copy, /humanizer-skill-presence \(DOCT-02 ecosystem\)/);
   // Phase 2 probes added in 02-05:
   assert.match(copy, /build-artifact-resolves/);
-  assert.match(copy, /http-crossref-ping/);
+  // The cassette-wiring "probe" (a fixed SKIP) was deleted: it checked nothing.
+  assert.doesNotMatch(copy, /http-crossref-ping/);
   // Phase 3 Plan 03-09 Task 9.1: real DOCT-05 wiring-smoke anchor.
   // The original "anti-drift block" that asserted DOCT-05 absence has been
   // intentionally REMOVED — the probe is live now (intake-outline-verify-wiring).

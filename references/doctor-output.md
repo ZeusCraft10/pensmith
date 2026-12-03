@@ -30,16 +30,16 @@ in Plan 03-09 Task 9.1 — its locked copy is the `intake-outline-verify-wiring
 > PENSMITH_CONTACT_EMAIL environment variable presence — see references/http-warnings.md for the full WARN copy. (Canonical probe id per 02-05 line 45.)
 
 ### sync-folder-detection (DOCT-04)
-> .paper/ inside cloud sync folder (OneDrive / iCloud / Dropbox / Google Drive) detection — WARN if matched.
+> The .paper/ folder of the paper the current folder belongs to (the one every verb writes to) inside a cloud sync folder (OneDrive / iCloud / Dropbox / Google Drive) — WARN if matched. No environment variable points it elsewhere.
 
 ### runtime-config-presence (DOCT-07)
-> Runtime config provider API-key resolvability — WARN if no provider has its env-var set. Per-provider `{name, apiKeyEnv, present:boolean}` shape only — the resolved value never leaves loadRuntimeConfig (symmetric to T-01-07 / D-12).
+> Runtime config provider API-key resolvability — WARN if no provider has its env-var set, naming the steps that stop without one. Per-provider `{name, apiKeyEnv, present:boolean}` shape only — the resolved value never leaves loadRuntimeConfig (symmetric to T-01-07 / D-12).
 
 ### zotero-mcp-presence (DOCT-02 ecosystem)
 > Zotero MCP server configured where Claude Code reads MCP servers: ~/.claude.json (or $CLAUDE_CONFIG_DIR/.claude.json; user scope and the project's local scope), the project's .mcp.json, and installed plugins — WARN if not configured or if ZOTERO_API_KEY is unset. Optional: research does not read from Zotero yet in this alpha.
 
 ### pandoc-presence (DOCT-02 ecosystem)
-> Pandoc binary on PATH — WARN if not found. Required by Phase 10 export.
+> Pandoc binary on PATH — WARN if not found. Without it `pensmith done` exports Markdown only (no .docx, .pdf or LaTeX), and the verifier cannot compare its reading of the citations with the one Pandoc prints.
 
 ### humanizer-skill-presence (DOCT-02 ecosystem)
 > Humanizer skill installed as a user skill (~/.claude/skills/humanizer/, or under $CLAUDE_CONFIG_DIR), a project skill (.claude/skills/humanizer/) or a plugin skill — WARN if missing. Optional.
@@ -47,10 +47,6 @@ in Plan 03-09 Task 9.1 — its locked copy is the `intake-outline-verify-wiring
 ### build-artifact-resolves (Phase 2 substitute for deferred DOCT-05)
 
 > Install completeness probe — finds the CLI entry for the running layout (dist/pensmith.mjs in the plugin, dist/bin/pensmith.js in a source build), confirms `--version` exits 0, and confirms the runtime assets the CLI reads (prompt templates, CSL styles, reference copy) are present. FAIL names what is missing.
-
-### http-crossref-ping (D-03(d) cassette wiring)
-
-> D-03(d) Crossref-adapter cassette-wiring probe — exercises the recorded fixture cassette to confirm the offline HTTP path is reachable. PR-time CI runs OFFLINE; this probe is the canary for cassette parse / schema drift. PASS in CI; SKIP outside the repo where cassettes are not shipped.
 
 ### intake-outline-verify-wiring (DOCT-05)
 
@@ -72,7 +68,6 @@ in Plan 03-09 Task 9.1 — its locked copy is the `intake-outline-verify-wiring
     "pandoc-presence":          { "..." : "..." },
     "humanizer-skill-presence": { "..." : "..." },
     "build-artifact-resolves":  { "..." : "..." },
-    "http-crossref-ping":       { "..." : "..." },
     "intake-outline-verify-wiring": { "..." : "..." }
   },
   "summary": { "pass": 0, "warn": 0, "fail": 0, "skip": 0 }
