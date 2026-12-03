@@ -307,15 +307,16 @@ const SIUNITX_MATH = [
 ] as const;
 
 test('export: math as papers write it is not refused, and a pdf and a .tex of it export', tools(), async () => {
-  // Each formula is read once, and that reading is checked for both formats.
-  await Promise.all([...REAL_MATH, ...SIUNITX_MATH].map(async (formula) => {
+  // Each formula is read once, and that reading is checked for both formats,
+  // one formula after another, so no Pandoc run waits on others for its time.
+  for (const formula of [...REAL_MATH, ...SIUNITX_MATH]) {
     const md = `# Paper\n\n${formula}\n`;
     const reading = await readWithPandoc(md);
     for (const format of ['pdf', 'latex'] as const) {
       const err = await pandocRefusal(md, format, reading);
       assert.equal(err, null, `${format}: ${formula}: ${err?.details.join(' | ') ?? ''}`);
     }
-  }));
+  }
   for (const format of ['pdf', 'latex'] as const) {
     const { root, inputPath } = paper(`# Paper\n\n## Model\n\n${REAL_MATH.join('\n\n')}\n`);
     const res = await exportDraft({ inputPath, format, paperRoot: root });
