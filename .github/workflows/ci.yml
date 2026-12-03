@@ -51,7 +51,9 @@ jobs:
         shell: bash
         run: npm run test:coverage < /dev/null
 
-      # Exact version the plugin smoke was last verified with; bump deliberately.
+      # Exact version the plugin smoke was last verified with; bump deliberately,
+      # with release.yml and the oldest version README and plugin/README.md
+      # promise (tests/docs.test.ts checks they agree).
       - name: Install the Claude Code CLI
         run: npm install -g @anthropic-ai/claude-code@2.1.331
 

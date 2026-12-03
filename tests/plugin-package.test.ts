@@ -166,7 +166,13 @@ test('the skill body drives the CLI, its exit codes and the pending-decision pro
     'the skill must not frame anything as detection evasion');
 });
 
-test('hooks.json declares one SessionStart hook in the spec format, exec form', () => {
+// Claude Code versions without exec-form hooks keep only the command-hook
+// fields they know, and `args` is not one of them, so a hook that put its
+// script in `args` ran bare `node`, which read the hook input as JavaScript
+// and failed at every session start. The command alone must run the hook.
+const PORTABLE_HOOK_FIELDS = ['type', 'command', 'timeout'];
+
+function sessionStartHook(): Record<string, unknown> {
   const hooks = readJson<{ hooks: Record<string, Array<{ matcher?: string; hooks: Array<Record<string, unknown>> }>> }>(
     at('hooks', 'hooks.json'),
   );
@@ -176,10 +182,18 @@ test('hooks.json declares one SessionStart hook in the spec format, exec form', 
   assert.equal(groups.length, 1);
   assert.equal(groups[0]!.matcher, 'startup|resume|compact');
   assert.equal(groups[0]!.hooks.length, 1);
-  const h = groups[0]!.hooks[0]!;
+  return groups[0]!.hooks[0]!;
+}
+
+test('hooks.json declares one SessionStart hook in the spec format, with only fields every Claude Code keeps', () => {
+  const h = sessionStartHook();
   assert.equal(h['type'], 'command');
-  assert.equal(h['command'], 'node');
-  assert.deepEqual(h['args'], ['${CLAUDE_PLUGIN_ROOT}/dist/hook.mjs']);
+  for (const key of Object.keys(h)) {
+    assert.ok(PORTABLE_HOOK_FIELDS.includes(key), `hooks.json uses "${key}", which older Claude Code drops`);
+  }
+  // Double quotes keep a plugin directory with a space in it one argument,
+  // in sh and in cmd.exe.
+  assert.equal(h['command'], 'node "${CLAUDE_PLUGIN_ROOT}/dist/hook.mjs"');
   assert.equal(typeof h['timeout'], 'number');
 });
 
@@ -465,6 +479,39 @@ test('the installed hook is silent outside a paper and gives context inside one'
   writeFileSync(path.join(paper, 'notes.txt'), 'x');
   const loud = spawnSync(process.execPath, [hook], { input: JSON.stringify({ cwd: paper, source: 'compact' }), encoding: 'utf8', timeout: 30_000 });
   assert.equal(loud.status, 0, loud.stderr);
+  const frame = JSON.parse(loud.stdout) as { hookSpecificOutput: { hookEventName: string; additionalContext: string } };
+  assert.equal(frame.hookSpecificOutput.hookEventName, 'SessionStart');
+  assert.match(frame.hookSpecificOutput.additionalContext, /pensmith skill/);
+});
+
+test('the hooks.json command runs the installed hook as Claude Code runs it, from a plugin directory with a space', () => {
+  // Claude Code replaces ${CLAUDE_PLUGIN_ROOT} in the command text with the
+  // plugin's directory, sets CLAUDE_PLUGIN_ROOT, and runs the text through a
+  // shell in the project directory with the hook input on stdin. The hook is
+  // run with only the fields older versions keep.
+  const kept = Object.fromEntries(Object.entries(sessionStartHook()).filter(([k]) => PORTABLE_HOOK_FIELDS.includes(k)));
+  const root = path.join(mkdtempSync(path.join(tmpdir(), 'pensmith plugin root-')), 'pensmith');
+  cpSync(installedCopy(), root, { recursive: true });
+  const run = (cwd: string, source: string) =>
+    spawnSync(String(kept['command']).replaceAll('${CLAUDE_PLUGIN_ROOT}', root), {
+      shell: true,
+      cwd,
+      env: { ...process.env, CLAUDE_PLUGIN_ROOT: root },
+      input: JSON.stringify({ hook_event_name: 'SessionStart', cwd, source }),
+      encoding: 'utf8',
+      timeout: 30_000,
+    });
+
+  const plain = mkdtempSync(path.join(tmpdir(), 'pensmith-plain-'));
+  const quiet = run(plain, 'startup');
+  assert.equal(quiet.status, 0, `the hook failed outside a paper: ${quiet.stderr}`);
+  assert.equal(quiet.stdout, '');
+  assert.deepEqual(readdirSync(plain), []);
+
+  const paper = mkdtempSync(path.join(tmpdir(), 'pensmith-paper-'));
+  mkdirSync(path.join(paper, '.paper'));
+  const loud = run(paper, 'resume');
+  assert.equal(loud.status, 0, `the hook failed inside a paper: ${loud.stderr}`);
   const frame = JSON.parse(loud.stdout) as { hookSpecificOutput: { hookEventName: string; additionalContext: string } };
   assert.equal(frame.hookSpecificOutput.hookEventName, 'SessionStart');
   assert.match(frame.hookSpecificOutput.additionalContext, /pensmith skill/);

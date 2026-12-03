@@ -79,6 +79,21 @@ test('README install section says Node must be on PATH and how to check it', () 
   assert.match(install, /hook/i, 'say that the session-start hook runs with node');
 });
 
+test('README and the plugin README name the oldest Claude Code the plugin is tested with: the one CI installs', () => {
+  // Older Claude Code refuses parts of the plugin (its manifest, the bin/
+  // directory on PATH, hook fields), so the docs promise only the version
+  // the plugin smoke runs against.
+  const pins = ['.github/workflows/ci.yml', '.github/workflows/release.yml'].map((f) => {
+    const m = /npm install -g @anthropic-ai\/claude-code@(\d+\.\d+\.\d+)/.exec(read(f));
+    assert.ok(m, `${f} must install an exact Claude Code version`);
+    return m[1]!;
+  });
+  assert.equal(pins[0], pins[1], 'ci.yml and release.yml must test the same Claude Code');
+  const claim = `Claude Code ${pins[0]} or newer`;
+  assert.ok(section(readme, 'Install').includes(claim), `README's Install section must say "${claim}"`);
+  assert.ok(read('plugin/README.md').includes(claim), `plugin/README.md must say "${claim}"`);
+});
+
 test('README install steps match the plugin layout', () => {
   assert.match(readme, /plugin marketplace add/);
   assert.match(readme, /plugin install pensmith@pensmith/);

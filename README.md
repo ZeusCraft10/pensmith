@@ -97,6 +97,8 @@ Edits made after verification are detected with a hash of the draft, so a stale 
 
 > **You need Node.js 22.12 or newer on your `PATH`, for the plugin too.** The plugin's session-start hook and its bundled `pensmith` command both run with `node`, and Claude Code's native installer does not install Node. In the shell you start Claude Code from, `node --version` must print `v22.12.0` or later.
 
+> **You need Claude Code 2.1.331 or newer**, the version the plugin is tested with. Older versions may refuse its manifest, or leave its `pensmith` command off the Bash tool's `PATH`.
+
 **Claude Code plugin**
 
 In Claude Code:
