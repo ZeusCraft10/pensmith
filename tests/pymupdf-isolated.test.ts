@@ -14,7 +14,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFi
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { pymupdfShellout } from '../bin/lib/pymupdf-shellout.js';
+import { pymupdfShellout, pythonEnv } from '../bin/lib/pymupdf-shellout.js';
 import { runCli } from './lib/export-fixture.js';
 
 const SCANNED_PDF = fileURLToPath(new URL('./fixtures/sample-zero-trace.pdf', import.meta.url));
@@ -74,21 +74,55 @@ test('a PyMuPDF installed with pip install --user is still used', { skip: NO_PYT
     [
       'class _Page:',
       '    def get_text(self):',
-      '        return "Text recovered from the scanned page by the user-installed PyMuPDF. " * 3',
+      '        import os',
+      '        secret = "secret visible" if os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("PENSMITH_TEST_SECRET") else "no secret"',
+      '        return ("Text recovered from the scanned page by the user-installed PyMuPDF. " * 3) + secret',
       'def open(path):',
       '    return [_Page()]',
       '',
     ].join('\n'),
   );
-  const saved = { HOME: process.env['HOME'], USERPROFILE: process.env['USERPROFILE'], APPDATA: process.env['APPDATA'] };
-  Object.assign(process.env, { HOME: env.HOME, USERPROFILE: env.USERPROFILE, APPDATA: env.APPDATA });
+  const saved = {
+    HOME: process.env['HOME'],
+    USERPROFILE: process.env['USERPROFILE'],
+    APPDATA: process.env['APPDATA'],
+    ANTHROPIC_API_KEY: process.env['ANTHROPIC_API_KEY'],
+    PENSMITH_TEST_SECRET: process.env['PENSMITH_TEST_SECRET'],
+  };
+  // Keys the user set for pensmith are no business of the extraction script.
+  Object.assign(process.env, {
+    HOME: env.HOME,
+    USERPROFILE: env.USERPROFILE,
+    APPDATA: env.APPDATA,
+    ANTHROPIC_API_KEY: 'sk-ant-sentinel',
+    PENSMITH_TEST_SECRET: 'sentinel',
+  });
   try {
     const text = await pymupdfShellout(readFileSync(SCANNED_PDF));
     assert.match(text ?? '', /recovered from the scanned page by the user-installed PyMuPDF/);
+    assert.match(text ?? '', /no secret$/, 'the script saw no API key or other variable pensmith was given');
   } finally {
     for (const [k, v] of Object.entries(saved)) {
       if (v === undefined) delete process.env[k];
       else process.env[k] = v;
     }
   }
+});
+
+test('Python is given only the variables it needs to run and find the user\'s site-packages', () => {
+  const given = {
+    PATH: '/usr/bin',
+    HOME: '/home/u',
+    LANG: 'en_GB.UTF-8',
+    PYTHONUSERBASE: '/home/u/.pybase',
+    ANTHROPIC_API_KEY: 'sk-ant-sentinel',
+    OPENAI_API_KEY: 'sk-sentinel',
+    GPTZERO_API_KEY: 'sentinel',
+    PENSMITH_CONTACT_EMAIL: 'someone@example.edu',
+    AWS_SECRET_ACCESS_KEY: 'sentinel',
+  };
+  assert.deepEqual(pythonEnv(given), { PATH: '/usr/bin', HOME: '/home/u', LANG: 'en_GB.UTF-8', PYTHONUSERBASE: '/home/u/.pybase' });
+  // Windows spells some names in mixed case; they are kept as spelled.
+  const windows = { Path: 'C:\\Windows', SystemRoot: 'C:\\Windows', USERPROFILE: 'C:\\Users\\u', APPDATA: 'C:\\Users\\u\\AppData\\Roaming', ANTHROPIC_API_KEY: 'sk-ant-sentinel' };
+  assert.deepEqual(pythonEnv(windows), { Path: 'C:\\Windows', SystemRoot: 'C:\\Windows', USERPROFILE: 'C:\\Users\\u', APPDATA: 'C:\\Users\\u\\AppData\\Roaming' });
 });

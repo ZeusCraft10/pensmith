@@ -46,7 +46,9 @@
 // from that fresh, empty folder, which on Windows is also where a bare
 // `python` would be looked for first. The user's own site-packages is then
 // added back at the end of the path, since `pip install --user pymupdf` puts
-// PyMuPDF there; only the user can write to it.
+// PyMuPDF there; only the user can write to it. Python is given only the
+// variables it needs to run and find that folder, never the API keys or
+// other settings pensmith itself was given.
 
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -79,13 +81,32 @@ export function pythonCandidates(): string[] {
 }
 
 /**
+ * The variables Python needs to run, find the user's site-packages and write
+ * text: the search path, the home and profile folders, the temp folder, the
+ * locale and, on Windows, the system folder. Names are matched in any case,
+ * as Windows does, and kept as spelled.
+ */
+const PYTHON_VARS = new Set([
+  'PATH', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'PYTHONUSERBASE',
+  'SYSTEMROOT', 'WINDIR', 'TMPDIR', 'TEMP', 'TMP', 'LANG', 'LC_ALL', 'LC_CTYPE',
+]);
+
+/** `env` cut down to the variables in PYTHON_VARS. */
+export function pythonEnv(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(env)) if (v !== undefined && PYTHON_VARS.has(k.toUpperCase())) out[k] = v;
+  return out;
+}
+
+/**
  * Attempt a higher-fidelity PDF text extraction via the Python `fitz` (PyMuPDF)
  * module, used as a fallback when `pdf-parse` yields near-empty text.
  *
  * Contract:
  *   - Writes `buf` to an internally-generated file in a fresh folder (never a
  *     user-supplied path), shells out to `<python> -I -c "...import fitz..."`
- *     from that folder via execFile with an ARGS ARRAY, and returns the text.
+ *     from that folder via execFile with an ARGS ARRAY and only the variables
+ *     Python needs (pythonEnv), and returns the text.
  *   - Returns `null` (NEVER throws) on ANY failure: interpreter absent (ENOENT),
  *     `import fitz` failing (non-zero exit), timeout, or empty output.
  *   - The folder is ALWAYS removed in a `finally` (errors ignored).
@@ -119,6 +140,7 @@ export async function pymupdfShellout(buf: Buffer): Promise<string | null> {
       try {
         const { stdout } = await execFileAsync(bin, ['-I', '-c', script], {
           cwd: dir,
+          env: pythonEnv(),
           timeout: PYMUPDF_TIMEOUT_MS,
           maxBuffer: PYMUPDF_MAX_BUFFER,
         });
