@@ -14,21 +14,18 @@
 // Every name here is under .example, every lookup is answered by a stub, and
 // every server is on 127.0.0.1, so nothing leaves the machine.
 
-import { test, mock, before, after } from 'node:test';
+import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import * as net from 'node:net';
-import dns from 'node:dns';
-import dnsPromises from 'node:dns/promises';
-import { syncBuiltinESMExports } from 'node:module';
+import type * as net from 'node:net';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { MockAgent, getGlobalDispatcher, setGlobalDispatcher } from 'undici';
 import { checkSsrf, fetch as httpFetch, SsrfBlockedError, _resetBucketsForTest } from '../bin/lib/http.js';
 import { workText } from '../bin/lib/verify/source-text.js';
-import { withNetworkEnv } from './lib/net-harness.js';
-import { JSON_HEADERS } from './lib/mock-registries.js';
+import { startFakeProxy, withNetworkEnv } from './lib/net-harness.js';
+import { JSON_HEADERS, withDns, type DnsAnswer } from './lib/mock-registries.js';
 
 // The live transport is under test, not cassette replay (each test file runs
 // in its own process).
@@ -50,50 +47,8 @@ after(() => {
   rmSync(home, { recursive: true, force: true });
 });
 
-type Answer = Array<{ address: string; family: number }>;
-
-/**
- * Answer every DNS lookup in this process, the socket's own (dns.lookup) and
- * the promise API's alike, with `answer(hostname, n)`, where n counts the
- * lookups from 1. Undefined means the name does not resolve.
- */
-async function withDns<T>(answer: (hostname: string, n: number) => Answer | undefined, fn: () => Promise<T>): Promise<T> {
-  let n = 0;
-  const resolve = (hostname: string): Answer => {
-    n += 1;
-    const got = answer(hostname, n);
-    if (!got) throw Object.assign(new Error(`getaddrinfo ENOTFOUND ${hostname}`), { code: 'ENOTFOUND', hostname });
-    return got;
-  };
-  type Cb = (err: Error | null, address?: string | Answer, family?: number) => void;
-  const callbackLookup = mock.method(dns, 'lookup', (hostname: string, options: unknown, cb?: Cb) => {
-    const done = (typeof options === 'function' ? options : cb) as Cb;
-    const all = typeof options === 'object' && options !== null && (options as { all?: boolean }).all === true;
-    let got: Answer;
-    try {
-      got = resolve(hostname);
-    } catch (err) {
-      process.nextTick(() => done(err as Error));
-      return;
-    }
-    process.nextTick(() => (all ? done(null, got) : done(null, got[0]!.address, got[0]!.family)));
-  });
-  const promiseLookup = mock.method(dnsPromises, 'lookup', async (hostname: string, options?: { all?: boolean }) => {
-    const got = resolve(hostname);
-    return options?.all ? got : got[0];
-  });
-  syncBuiltinESMExports();
-  try {
-    return await fn();
-  } finally {
-    callbackLookup.mock.restore();
-    promiseLookup.mock.restore();
-    syncBuiltinESMExports();
-  }
-}
-
-const PUBLIC: Answer = [{ address: '93.184.215.14', family: 4 }];
-const LOOPBACK: Answer = [{ address: '127.0.0.1', family: 4 }];
+const PUBLIC: DnsAnswer = [{ address: '93.184.215.14', family: 4 }];
+const LOOPBACK: DnsAnswer = [{ address: '127.0.0.1', family: 4 }];
 
 /** A server on 127.0.0.1 that answers every request with a PDF, counting them. */
 async function loopbackServer<T>(fn: (port: number, hits: () => number) => Promise<T>): Promise<T> {
@@ -121,68 +76,37 @@ const isBlocked = (reason: string) => (err: unknown): boolean => {
 
 test('a name that answers a public address to the check and 127.0.0.1 to the connection never reaches loopback', async () => {
   await loopbackServer(async (port, hits) => {
-    await withNetworkEnv({}, () => withDns(
-      (_host, n) => (n === 1 ? PUBLIC : LOOPBACK),
-      async () => {
-        await assert.rejects(
-          httpFetch(`http://rebind.example:${port}/paper.pdf`, { source: 'generic', noCache: true, noRetry: true, timeoutMs: 5_000 }),
-          isBlocked('private_address'),
-        );
-      },
-    ));
+    const get = () => httpFetch(`http://rebind.example:${port}/paper.pdf`, { source: 'generic', noCache: true, noRetry: true, timeoutMs: 5_000 });
+    // A proxy is configured, so pensmith looks the name up before the
+    // request; NO_PROXY then sends it direct, and the connection looks it up
+    // again.
+    const unusedProxy = 'http://127.0.0.1:9';
+    await withNetworkEnv({ HTTP_PROXY: unusedProxy, http_proxy: unusedProxy, NO_PROXY: 'rebind.example', no_proxy: 'rebind.example' }, () =>
+      withDns((_host, n) => (n === 1 ? PUBLIC : LOOPBACK), () => assert.rejects(get(), isBlocked('private_address'))));
+    // With no proxy, the connection's own lookup is the only check.
+    await withNetworkEnv({}, () => withDns(() => LOOPBACK, () => assert.rejects(get(), isBlocked('private_address'))));
     assert.equal(hits(), 0, 'the request reached the loopback server');
   });
 });
 
-/** A proxy on 127.0.0.1 that opens every CONNECT tunnel and answers the tunnelled request itself. */
-async function tunnellingProxy<T>(fn: (url: string, seen: string[]) => Promise<T>): Promise<T> {
-  const seen: string[] = [];
-  const sockets = new Set<net.Socket>();
-  const server = net.createServer((sock) => {
-    sockets.add(sock);
-    sock.on('close', () => sockets.delete(sock));
-    sock.on('error', () => { /* the client may hang up */ });
-    let buf = '';
-    let tunnelled = false;
-    sock.on('data', (chunk: Buffer) => {
-      buf += chunk.toString('latin1');
-      const end = buf.indexOf('\r\n\r\n');
-      if (end < 0) return;
-      const line = buf.slice(0, buf.indexOf('\r\n'));
-      buf = buf.slice(end + 4);
-      if (!tunnelled && line.startsWith('CONNECT ')) {
-        seen.push(line);
-        tunnelled = true;
-        sock.write('HTTP/1.1 200 Connection Established\r\n\r\n');
-        return;
-      }
-      const body = '%PDF-1.4 via the proxy';
-      sock.end(`HTTP/1.1 200 OK\r\nContent-Type: application/pdf\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n${body}`);
-    });
-  });
-  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
-  try {
-    return await fn(`http://127.0.0.1:${(server.address() as net.AddressInfo).port}`, seen);
-  } finally {
-    for (const s of sockets) s.destroy();
-    await new Promise<void>((r) => server.close(() => r()));
-  }
-}
-
 test('on a network where only the proxy resolves names, a link a registry names is fetched through the proxy', async () => {
-  await tunnellingProxy(async (proxy, seen) => {
-    const res = await withNetworkEnv({ HTTP_PROXY: proxy, http_proxy: proxy, NO_PROXY: '', no_proxy: '' }, () =>
+  const proxy = await startFakeProxy();
+  try {
+    const res = await withNetworkEnv({ HTTP_PROXY: proxy.url, http_proxy: proxy.url, NO_PROXY: '', no_proxy: '' }, () =>
       withDns(() => undefined, () =>
         httpFetch('http://pdfs.publisher.example/p.pdf', { source: 'generic', noCache: true, noRetry: true, timeoutMs: 5_000 })));
     assert.equal(res.status, 200);
-    assert.match(res.body, /via the proxy/);
-    assert.deepEqual(seen, ['CONNECT pdfs.publisher.example:80 HTTP/1.1']);
-  });
+    assert.match(res.body, /"via":"proxy"/);
+    assert.deepEqual(proxy.requestLines.filter((l) => l.startsWith('CONNECT ')), ['CONNECT pdfs.publisher.example:80 HTTP/1.1']);
+  } finally {
+    await proxy.close();
+  }
 });
 
 test('through a proxy, local addresses and names are still refused before anything is sent', async () => {
-  await tunnellingProxy(async (proxy, seen) => {
-    await withNetworkEnv({ HTTP_PROXY: proxy, http_proxy: proxy, NO_PROXY: '', no_proxy: '' }, () =>
+  const proxy = await startFakeProxy();
+  try {
+    await withNetworkEnv({ HTTP_PROXY: proxy.url, http_proxy: proxy.url, NO_PROXY: '', no_proxy: '' }, () =>
       withDns((host) => (host === 'wiki.example' ? [{ address: '10.1.2.3', family: 4 }] : undefined), async () => {
         const refused: Array<[url: string, reason: string]> = [
           ['http://127.0.0.1:8080/x', 'private_address'],
@@ -206,12 +130,14 @@ test('through a proxy, local addresses and names are still refused before anythi
           await assert.rejects(httpFetch(url, { source: 'generic', noCache: true, noRetry: true, timeoutMs: 5_000 }), isBlocked(reason), url);
         }
       }));
-    assert.deepEqual(seen, [], 'a refused link never reaches the proxy');
-  });
+    assert.deepEqual(proxy.requestLines, [], 'a refused link never reaches the proxy');
+  } finally {
+    await proxy.close();
+  }
 });
 
 test('the guard refuses the reserved ranges that embed or stand for a local address', async () => {
-  const answering = (address: string) => async (): Promise<Answer> => [{ address, family: address.includes(':') ? 6 : 4 }];
+  const answering = (address: string) => async (): Promise<DnsAnswer> => [{ address, family: address.includes(':') ? 6 : 4 }];
   const blocked = [
     '0:0:0:0:0:0:0:1', // loopback, written out
     '::7f00:1', // IPv4-compatible 127.0.0.1
@@ -235,7 +161,7 @@ test('the guard refuses the reserved ranges that embed or stand for a local addr
     await assert.doesNotReject(checkSsrf('https://host.example/x', answering(address)), address);
   }
   // A literal address is judged as written, without a lookup.
-  const noLookup = async (): Promise<Answer> => { throw new Error('a literal address was looked up'); };
+  const noLookup = async (): Promise<DnsAnswer> => { throw new Error('a literal address was looked up'); };
   await assert.rejects(checkSsrf('http://[64:ff9b::a00:1]/x', noLookup), isBlocked('private_address'));
   await assert.rejects(checkSsrf('http://[2002:c0a8:101::1]/x', noLookup), isBlocked('private_address'));
   await assert.doesNotReject(checkSsrf('http://93.184.215.14/x', noLookup));

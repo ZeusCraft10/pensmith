@@ -29,7 +29,7 @@
 // request header.
 
 import { getProviderApiKey, MissingApiKeyError, noKeyMessage } from './runtime.js';
-import { appendCost, reserveWithinCostCap } from './budget.js';
+import { appendCost, withinCostCap } from './budget.js';
 import type { BudgetSpec } from './budget.js';
 import { isNoLlmMode, noLlmPlaceholderText } from './placeholder.js';
 import { isOfflineMode, OfflineEgressError } from './network-mode.js';
@@ -258,16 +258,13 @@ export async function complete(opts: CompleteOptions): Promise<CompleteResult> {
     cacheReadTokens: 0,
     cacheWriteTokens: 0,
   };
-  const estimateUsd = callCost(call, expected);
-  const releaseHold = await reserveWithinCostCap(estimateUsd, opts.paperRoot);
-
   const scope = opts.scope ?? 'task';
   const scopeId = opts.scopeId ?? call.role;
-  let result;
-  let costUsd: number;
-  try {
+  // The hold ends once the call's cost is in the ledger, where the next check sees it.
+  const { result, costUsd } = await withinCostCap(callCost(call, expected), opts.paperRoot, async () => {
     // --show-prompts: what is about to leave the machine, shown before it is sent.
     mirrorPrompt(call.role, call.model, opts.system, opts.messages);
+    let result;
     try {
       result = await generator.generate({
         model: call.model,
@@ -284,11 +281,8 @@ export async function complete(opts: CompleteOptions): Promise<CompleteResult> {
       else if (err instanceof GenerationError && err.mayHaveBilled) await recordCost(call, [expected], scope, scopeId, opts.paperRoot, true);
       throw withOutputLimitHint(err, call.role, call.maxTokens);
     }
-    costUsd = await recordCost(call, result.usage, scope, scopeId, opts.paperRoot);
-  } finally {
-    // Only now is the call's cost in the ledger, where the next check sees it.
-    releaseHold();
-  }
+    return { result, costUsd: await recordCost(call, result.usage, scope, scopeId, opts.paperRoot) };
+  });
 
   if (result.stop === 'truncated') throw new TruncatedError(result.model, call.maxTokens);
   if (result.stop === 'refused') {

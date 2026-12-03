@@ -27,7 +27,7 @@ import path from 'node:path';
 import { packageRoot, paperConfigFile } from './paths.js';
 import { fetch as httpFetch, mayHaveReachedServer } from './http.js';
 import { isOfflineMode, OFFLINE_SKIP_NOTE } from './network-mode.js';
-import { assertBudget, reserveWithinCostCap, appendCost, type CostCapHold } from './budget.js';
+import { assertBudget, withinCostCap, appendCost } from './budget.js';
 import { confirmOrNo } from './prompts.js';
 import { readPaperConfig } from './project-config.js';
 import { setConfigValues } from './config-edit.js';
@@ -355,7 +355,16 @@ async function scoreWithGptzero(
     );
   }
 
-  let releaseHold: CostCapHold | null = null;
+  // One GPTZero call on the ledger: its estimate, also when no answer came back.
+  const charge = (estimated: boolean) => appendCost({
+    ts: new Date().toISOString(),
+    scope: 'paper',
+    scopeId: HONESTY_BUDGET_SCOPE_ID,
+    provider: 'other',
+    costUsd: HONESTY_CALL_EST_USD,
+    ...(estimated ? { estimated: true } : {}),
+  }, opts.paperRoot);
+
   try {
     // ARCH-10 pre-call gate: assertBudget BEFORE the scored API call. A
     // BudgetExceededError here aborts the call (financial-safety boundary) and
@@ -367,60 +376,48 @@ async function scoreWithGptzero(
     );
     // The score is paid like a model call, so it counts against the paper's
     // cost cap too, held until its cost is in the ledger.
-    releaseHold = await reserveWithinCostCap(HONESTY_CALL_EST_USD, opts.paperRoot);
-
-    const resp = await httpFetch(GPTZERO_URL, {
-      method: 'POST',
-      source: 'generic',
-      // IN-02: GPTZERO_URL is a hardcoded constant — not user-supplied — so the
-      // SSRF DNS pre-flight is unnecessary and adds latency + a false-block risk
-      // if api.gptzero.me ever resolves through a CDN with a CGNAT address.
-      // untrusted:false overrides the source==='generic' default in http.ts.
-      untrusted: false,
-      noCache: true,
-      headers: {
-        // The resolved key reaches ONLY this header. http.ts's cache-header
-        // allowlist drops x-api-key from any persisted envelope (T-06-03-01).
-        'x-api-key': apiKey,
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify({ document: postText }),
-    });
-
-    if (resp.status !== 200) return null; // non-200 (incl. 429) → skip, no fabrication.
-
-    await appendCost({
-      ts: new Date().toISOString(),
-      scope: 'paper',
-      scopeId: HONESTY_BUDGET_SCOPE_ID,
-      provider: 'other',
-      costUsd: HONESTY_CALL_EST_USD,
-    }, opts.paperRoot);
-
-    return parseGptzeroResponse(JSON.parse(resp.body));
-  } catch (err) {
-    // A request that may have reached GPTZero before the connection broke may
-    // be billed with no answer back: the cap is charged its estimate (the
-    // hold is released only after, in finally).
-    if (mayHaveReachedServer(err)) {
+    return await withinCostCap(HONESTY_CALL_EST_USD, opts.paperRoot, async () => {
+      let resp;
       try {
-        await appendCost({
-          ts: new Date().toISOString(),
-          scope: 'paper',
-          scopeId: HONESTY_BUDGET_SCOPE_ID,
-          provider: 'other',
-          costUsd: HONESTY_CALL_EST_USD,
-          estimated: true,
-        }, opts.paperRoot);
-      } catch {
-        // The score is advisory: a ledger that cannot be written does not stop the export.
+        resp = await httpFetch(GPTZERO_URL, {
+          method: 'POST',
+          source: 'generic',
+          // IN-02: GPTZERO_URL is a hardcoded constant — not user-supplied — so the
+          // SSRF DNS pre-flight is unnecessary and adds latency + a false-block risk
+          // if api.gptzero.me ever resolves through a CDN with a CGNAT address.
+          // untrusted:false overrides the source==='generic' default in http.ts.
+          untrusted: false,
+          noCache: true,
+          headers: {
+            // The resolved key reaches ONLY this header. http.ts's cache-header
+            // allowlist drops x-api-key from any persisted envelope (T-06-03-01).
+            'x-api-key': apiKey,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({ document: postText }),
+        });
+      } catch (err) {
+        // A request that may have reached GPTZero before the connection broke
+        // may be billed with no answer back: the cap is charged its estimate.
+        if (mayHaveReachedServer(err)) {
+          try {
+            await charge(true);
+          } catch {
+            // The score is advisory: a ledger that cannot be written does not stop the export.
+          }
+        }
+        throw err;
       }
-    }
+
+      if (resp.status !== 200) return null; // non-200 (incl. 429) → skip, no fabrication.
+
+      await charge(false);
+      return parseGptzeroResponse(JSON.parse(resp.body));
+    });
+  } catch {
     // Transport / budget / parse error → clean null skip (advisory-never-throws,
     // Pitfall 4 429 handling). The key value never enters this catch path.
     return null;
-  } finally {
-    releaseHold?.();
   }
 }
 

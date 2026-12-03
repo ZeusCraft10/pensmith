@@ -11,6 +11,7 @@
 
 import { fetch as httpFetch, mayHaveReachedServer, missedDeadline } from '../http.js';
 import {
+  brokenConnectionError,
   GenerationError,
   ProviderError,
   timeoutError,
@@ -57,10 +58,8 @@ function statusError(status: number, body: string, host: string): ProviderError 
   if (status === 502 || status === 504) {
     // A gateway answered for the server behind it, which may still have
     // generated (and billed) the answer.
-    const e = new ProviderError('server', status, `${host} answered HTTP ${status} for the server behind it, so the model may have worked on the request ` +
-      `and it may still be billed; it was not sent again, and its estimated cost is counted in .paper/COSTS.jsonl: ${detail}`);
-    e.mayHaveBilled = true;
-    return e;
+    return unansweredError('server', `${host} answered HTTP ${status} for the server behind it, so the model may have worked on the request ` +
+      `and it may still be billed; it was not sent again, and its estimated cost is counted in .paper/COSTS.jsonl: ${detail}`, undefined, status);
   }
   if (status >= 500) return new ProviderError('server', status, `${host} failed (HTTP ${status}); the request was not sent again: ${detail}`);
   return new ProviderError('bad_request', status, `${host} refused the request (HTTP ${status}): ${detail}`);
@@ -114,10 +113,7 @@ export function openAiGenerator(opts: OpenAiGeneratorOptions): Generator {
         const missed = missedDeadline(err);
         if (missed) throw timeoutError(missed, req.model, timeoutMs, err);
         const detail = err instanceof Error ? err.message : String(err);
-        if (mayHaveReachedServer(err)) {
-          throw unansweredError('connection', `the connection to ${host} broke after the request was sent (${detail}). It was not sent again, ` +
-            'because it may have reached the model and may still be billed; its estimated cost is counted in .paper/COSTS.jsonl. Run the step again.', err);
-        }
+        if (mayHaveReachedServer(err)) throw brokenConnectionError(host, detail, err);
         throw new ProviderError('connection', null, `could not reach ${host}: ${detail}`, { cause: err });
       }
       if (res.status >= 400) throw statusError(res.status, res.body, host);

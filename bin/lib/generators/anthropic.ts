@@ -30,8 +30,8 @@ import {
   EFFORTS,
   GenerationError,
   ProviderError,
+  brokenConnectionError,
   timeoutError,
-  unansweredError,
   withStreamedOutput,
   type Effort,
   type GenerateRequest,
@@ -202,11 +202,7 @@ function providerError(err: unknown, model: string, timeoutMs: number): Generati
     return new ProviderError('timeout', null, `the request to the Anthropic API timed out (${model})`, { cause: err });
   }
   if (err instanceof Anthropic.APIConnectionError) {
-    if (mayHaveReachedServer(err)) {
-      return unansweredError('connection', `the connection to the Anthropic API broke after the request was sent (${firstFailure(err)}). ` +
-        'It was not sent again, because it may have reached the model and may still be billed; its estimated cost is counted in ' +
-        '.paper/COSTS.jsonl. Run the step again.', err);
-    }
+    if (mayHaveReachedServer(err)) return brokenConnectionError('the Anthropic API', firstFailure(err), err);
     const cause = (err as { cause?: unknown }).cause;
     const detail = cause instanceof Error ? cause.message : err.message;
     return new ProviderError('connection', null, `could not reach the Anthropic API: ${detail}`, { cause: err });
@@ -214,6 +210,7 @@ function providerError(err: unknown, model: string, timeoutMs: number): Generati
   if (err instanceof Anthropic.APIError) {
     const status = typeof err.status === 'number' ? err.status : null;
     const apiType = (err.error as { error?: { type?: string } } | undefined)?.error?.type;
+    const overloaded = apiType === 'overloaded_error';
     const detail = err.message.replace(/[\r\n]+/g, ' ').slice(0, 300);
     if (status === 401) return new ProviderError('auth', status, 'the Anthropic API rejected the API key (HTTP 401). Check ANTHROPIC_API_KEY, or the apiKeyEnv the provider names in runtime.json.', { cause: err });
     if (status === 403) return new ProviderError('permission', status, `the API key may not use ${model} (HTTP 403): ${detail}`, { cause: err });
@@ -221,13 +218,13 @@ function providerError(err: unknown, model: string, timeoutMs: number): Generati
     if (status === 429) return new ProviderError('rate_limited', status, `the Anthropic API is rate limiting this key and kept refusing after retries (HTTP 429): ${detail}`, { cause: err });
     if (status === null) {
       // An error event in a stream that had started: the SDK does not retry it.
-      return new ProviderError(apiType === 'overloaded_error' ? 'overloaded' : 'server', null,
-        `the Anthropic API stopped ${model}'s answer partway with ${apiType ?? 'an error'}${apiType === 'overloaded_error' ? ' (it is overloaded)' : ''}; ` +
+      return new ProviderError(overloaded ? 'overloaded' : 'server', null,
+        `the Anthropic API stopped ${model}'s answer partway with ${apiType ?? 'an error'}${overloaded ? ' (it is overloaded)' : ''}; ` +
         'nothing was saved, and what it used so far is counted in .paper/COSTS.jsonl. ' +
-        `Run the step again${apiType === 'overloaded_error' ? ' in a few minutes' : ''}.`, { cause: err });
+        `Run the step again${overloaded ? ' in a few minutes' : ''}.`, { cause: err });
     }
-    if (status === 529 || apiType === 'overloaded_error') return new ProviderError('overloaded', status, `the Anthropic API is overloaded and kept refusing after retries (HTTP ${status}). Try again in a few minutes.`, { cause: err });
-    if (status !== null && status >= 500) return new ProviderError('server', status, `the Anthropic API failed (HTTP ${status}): ${detail}`, { cause: err });
+    if (status === 529 || overloaded) return new ProviderError('overloaded', status, `the Anthropic API is overloaded and kept refusing after retries (HTTP ${status}). Try again in a few minutes.`, { cause: err });
+    if (status >= 500) return new ProviderError('server', status, `the Anthropic API failed (HTTP ${status}): ${detail}`, { cause: err });
     return new ProviderError('bad_request', status, `the Anthropic API refused the request${status ? ` (HTTP ${status})` : ''}: ${detail}`, { cause: err });
   }
   return new GenerationError('LLM_FAILED', `the Anthropic request failed: ${err instanceof Error ? err.message : String(err)}`, 1, { cause: err });
@@ -248,14 +245,10 @@ export function anthropicGenerator(opts: AnthropicGeneratorOptions): Generator {
       });
       const stream = client.beta.messages.stream(anthropicParams(req));
       // This SDK's stream does not keep stop_details, which says why a refusal happened.
-      const seen: { stopDetails: StopDetails | null; streamedChars: number } = { stopDetails: null, streamedChars: 0 };
+      const seen: { stopDetails: StopDetails | null } = { stopDetails: null };
       stream.on('streamEvent', (event) => {
-        const delta = (event as { delta?: { stop_details?: StopDetails | null; text?: unknown; thinking?: unknown } }).delta;
-        if (event.type === 'message_delta' && delta?.stop_details) seen.stopDetails = delta.stop_details;
-        if (event.type === 'content_block_delta') {
-          // A stream reports its output total only at the end; a failed one is charged what it sent.
-          for (const part of [delta?.text, delta?.thinking]) if (typeof part === 'string') seen.streamedChars += part.length;
-        }
+        const details = (event as { delta?: { stop_details?: StopDetails | null } }).delta?.stop_details;
+        if (event.type === 'message_delta' && details) seen.stopDetails = details;
       });
 
       let message;
@@ -263,7 +256,13 @@ export function anthropicGenerator(opts: AnthropicGeneratorOptions): Generator {
         message = await stream.finalMessage();
       } catch (err) {
         const failure = providerError(err, req.model, timeoutMs);
-        failure.usage = withStreamedOutput(usageRows(stream.currentMessage, req.model), seen.streamedChars, stream.currentMessage?.model || req.model);
+        // What the stream had sent, as the SDK built it. Its output total
+        // arrives only in its last event, so a failed one is charged the
+        // answer and thinking it had streamed.
+        const partial = stream.currentMessage;
+        const chars = (partial?.content ?? []).reduce(
+          (n, b) => n + (b.type === 'text' ? b.text.length : b.type === 'thinking' ? b.thinking.length : 0), 0);
+        failure.usage = withStreamedOutput(usageRows(partial, req.model), chars, partial?.model || req.model);
         throw failure;
       }
 

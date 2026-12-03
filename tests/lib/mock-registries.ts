@@ -7,6 +7,7 @@
 // Not a test file (the runner collects only *.test.ts).
 
 import { beforeEach, afterEach, mock } from 'node:test';
+import dns from 'node:dns';
 import dnsPromises from 'node:dns/promises';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
@@ -107,20 +108,57 @@ export function listOaPdfs(agent: MockAgent, urls: readonly string[]): void {
     { headers: JSON_HEADERS }).persist();
 }
 
+/** What a DNS lookup answers: every address of the name. */
+export type DnsAnswer = Array<{ address: string; family: number }>;
+
 /**
- * `fn` run with DNS answering every host name with a public address: the
- * SSRF guard resolves a host name (arxiv.org) before a request, and a public
- * address answers in place of real DNS. The lookup is put back afterwards.
+ * Answer every DNS lookup in this process, the socket's own (dns.lookup) and
+ * the promise API's alike, with `answer(hostname, n)`, where n counts the
+ * lookups from 1. Undefined means the name does not resolve. The lookups are
+ * put back afterwards.
  */
-export async function withPublicDns<T>(fn: () => Promise<T>): Promise<T> {
-  const lookup = mock.method(dnsPromises, 'lookup', async () => [{ address: '93.184.215.14', family: 4 }]);
+export async function withDns<T>(answer: (hostname: string, n: number) => DnsAnswer | undefined, fn: () => Promise<T>): Promise<T> {
+  let n = 0;
+  const resolve = (hostname: string): DnsAnswer => {
+    n += 1;
+    const got = answer(hostname, n);
+    if (!got) throw Object.assign(new Error(`getaddrinfo ENOTFOUND ${hostname}`), { code: 'ENOTFOUND', hostname });
+    return got;
+  };
+  type Cb = (err: Error | null, address?: string | DnsAnswer, family?: number) => void;
+  const callbackLookup = mock.method(dns, 'lookup', (hostname: string, options: unknown, cb?: Cb) => {
+    const done = (typeof options === 'function' ? options : cb) as Cb;
+    const all = typeof options === 'object' && options !== null && (options as { all?: boolean }).all === true;
+    let got: DnsAnswer;
+    try {
+      got = resolve(hostname);
+    } catch (err) {
+      process.nextTick(() => done(err as Error));
+      return;
+    }
+    process.nextTick(() => (all ? done(null, got) : done(null, got[0]!.address, got[0]!.family)));
+  });
+  const promiseLookup = mock.method(dnsPromises, 'lookup', async (hostname: string, options?: { all?: boolean }) => {
+    const got = resolve(hostname);
+    return options?.all ? got : got[0];
+  });
   syncBuiltinESMExports();
   try {
     return await fn();
   } finally {
-    lookup.mock.restore();
+    callbackLookup.mock.restore();
+    promiseLookup.mock.restore();
     syncBuiltinESMExports();
   }
+}
+
+/**
+ * `fn` run with DNS answering every host name with a public address: the
+ * SSRF guard resolves a host name (arxiv.org) before a request, and a public
+ * address answers in place of real DNS.
+ */
+export async function withPublicDns<T>(fn: () => Promise<T>): Promise<T> {
+  return withDns(() => [{ address: '93.184.215.14', family: 4 }], fn);
 }
 
 /** Pass 3's verdicts and reasons, one per line, for an assertion's message. */

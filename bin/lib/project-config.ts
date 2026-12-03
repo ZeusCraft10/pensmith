@@ -14,11 +14,12 @@ import { paperConfigFile } from './paths.js';
 
 /** A config.toml that exists but could not be read or parsed. */
 export class ConfigFileError extends Error {
-  readonly file: string;
+  /** What is wrong with the file, without its path. */
+  readonly detail: string;
   constructor(file: string, detail: string, options?: { cause?: unknown }) {
     super(`${file}: ${detail}`, options);
     this.name = 'ConfigFileError';
-    this.file = file;
+    this.detail = detail;
   }
 }
 

@@ -184,7 +184,7 @@ function dollars(v: unknown): number | null {
 
 /** `v` as it was written, quoted when it is text, and cut short when it is long. */
 function shown(v: unknown): string {
-  const text = typeof v === 'string' ? JSON.stringify(v) : typeof v === 'number' ? String(v) : (JSON.stringify(v) ?? String(v));
+  const text = typeof v === 'number' ? String(v) : (JSON.stringify(v) ?? String(v));
   return text.length > 60 ? `${text.slice(0, 59)}…` : text;
 }
 
@@ -204,7 +204,7 @@ export class CostCapConfigError extends Error {
   /** .paper/config.toml exists but cannot be read or parsed. */
   static unreadable(err: ConfigFileError): CostCapConfigError {
     return new CostCapConfigError(
-      `.paper/config.toml ${err.message.slice(err.file.length + 2)}, so the paper's cost cap is unknown and nothing ` +
+      `.paper/config.toml ${err.detail}, so the paper's cost cap is unknown and nothing ` +
       'was sent. Fix the file (the cap is cost_cap_usd under [budget]) and run the step again.',
       { cause: err },
     );
@@ -319,8 +319,8 @@ let warnedAtUsd: number | null = null;
 
 /** Per paper (its resolved root): the estimates held by calls still running. */
 const heldByPaper = new Map<string, number>();
-/** Per paper: the tail of the queue of cap checks, so check and hold happen as one step. */
-const checkQueue = new Map<string, Promise<void>>();
+/** Per paper: a lock around each cap check, so check and hold happen as one step, in call order. */
+const checkLocks = new Map<string, Semaphore>();
 
 /** Give back a cost-cap hold. Call it once the call's cost is in the ledger, or the call has failed. */
 export type CostCapHold = () => void;
@@ -341,15 +341,14 @@ export type CostCapHold = () => void;
  */
 export async function reserveWithinCostCap(estimateUsd: number, root: string = projectRoot()): Promise<CostCapHold> {
   const key = path.resolve(root);
-  // The ledger read is async, so two checks on the same paper would both see
-  // the total before either holds anything; each check waits for the last.
-  const before = checkQueue.get(key) ?? Promise.resolve();
-  let done!: () => void;
-  const turn = new Promise<void>((resolve) => { done = resolve; });
-  const mine = before.then(() => turn);
-  checkQueue.set(key, mine);
-  await before;
-  try {
+  // The ledger read is async; the checks on one paper take turns, in the order
+  // they were made.
+  let lock = checkLocks.get(key);
+  if (!lock) {
+    lock = new Semaphore(1);
+    checkLocks.set(key, lock);
+  }
+  await lock.withLock(async () => {
     const cap = resolveCostCap(root);
     const spent = await totalCost({}, root);
     const held = heldByPaper.get(key) ?? 0;
@@ -362,10 +361,7 @@ export async function reserveWithinCostCap(estimateUsd: number, root: string = p
         `(warn_at_usd is $${cap.warnAtUsd.toFixed(2)}).\n`,
       );
     }
-  } finally {
-    done();
-    if (checkQueue.get(key) === mine) checkQueue.delete(key);
-  }
+  });
   let released = false;
   return () => {
     if (released) return;
@@ -375,6 +371,22 @@ export async function reserveWithinCostCap(estimateUsd: number, root: string = p
     if (left > 1e-12) heldByPaper.set(key, left);
     else heldByPaper.delete(key);
   };
+}
+
+/**
+ * Run the paid call `call` under a cost-cap hold of `estimateUsd` (see
+ * reserveWithinCostCap). The hold is released when `call` settles, so `call`
+ * must write its cost row, on failure too, before it returns or throws.
+ *
+ * @throws CostCapExceededError / CostCapConfigError — refused; `call` never runs
+ */
+export async function withinCostCap<T>(estimateUsd: number, root: string | undefined, call: () => Promise<T>): Promise<T> {
+  const release = await reserveWithinCostCap(estimateUsd, root);
+  try {
+    return await call();
+  } finally {
+    release();
+  }
 }
 
 // ---------- Semaphore (D-50) ----------

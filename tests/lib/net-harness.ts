@@ -1,8 +1,10 @@
 // tests/lib/net-harness.ts — shared helpers for the in-process tests that
-// drive bin/lib/http.ts against local servers: http-deadline and http-proxy.
+// drive bin/lib/http.ts against local servers: http-deadline, http-proxy and
+// ssrf-pinned among them.
 //
 // Not a test file (the runner collects only *.test.ts).
 
+import * as net from 'node:net';
 import { fetch as httpFetch, _resetBucketsForTest } from '../../bin/lib/http.js';
 
 /** Variables that pick the network route or mode; cleared around each in-process run. */
@@ -76,4 +78,106 @@ export function providerPost(url: string, timeoutMs: number): ReturnType<typeof 
     untrusted: false,
     timeoutMs,
   });
+}
+
+/** What the fake proxy answers every request with, itself or through a tunnel. */
+const BODY = JSON.stringify({ via: 'proxy' });
+const CANNED =
+  'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n' +
+  `Content-Length: ${Buffer.byteLength(BODY)}\r\nConnection: close\r\n\r\n${BODY}`;
+
+export interface FakeProxy {
+  url: string;
+  requestLines: string[];
+  /** TCP connections the proxy accepted. */
+  connections: () => number;
+  /** Connections that carried a CONNECT and are still open. */
+  openConnects: () => number;
+  close: () => Promise<void>;
+}
+
+export type ConnectBehaviour = 'tunnel' | 'refuse' | 'stall' | 'hang-up';
+
+/** Read from `sock` until a full request head (\r\n\r\n) has arrived. */
+function onHead(sock: net.Socket, cb: (head: string) => void): void {
+  let buf = '';
+  const onData = (chunk: Buffer): void => {
+    buf += chunk.toString('latin1');
+    const end = buf.indexOf('\r\n\r\n');
+    if (end < 0) return;
+    sock.off('data', onData);
+    cb(buf.slice(0, end));
+  };
+  sock.on('data', onData);
+}
+
+/**
+ * A proxy on 127.0.0.1 that records each request line it receives (a
+ * tunnelled one as `tunnel: <line>`) and answers {"via":"proxy"} itself, so
+ * nothing leaves the machine. `onConnect` picks how each CONNECT is handled;
+ * a function lets a test change behaviour between attempts (the n-th CONNECT
+ * is passed, counting from 1) or by tunnel target (`host:port`).
+ * `answerAfterMs` delays the tunnelled answer.
+ */
+export async function startFakeProxy(
+  opts: {
+    onConnect?: ConnectBehaviour | ((n: number, target: string) => ConnectBehaviour);
+    answerAfterMs?: (target: string) => number;
+  } = {},
+): Promise<FakeProxy> {
+  const requestLines: string[] = [];
+  const sockets = new Set<net.Socket>();
+  const connectSockets = new Set<net.Socket>();
+  let accepted = 0;
+  let connects = 0;
+  const server = net.createServer((sock) => {
+    accepted += 1;
+    sockets.add(sock);
+    sock.on('close', () => {
+      sockets.delete(sock);
+      connectSockets.delete(sock);
+    });
+    sock.on('error', () => { /* client may hang up mid-test */ });
+    onHead(sock, (head) => {
+      const line = head.split('\r\n')[0] ?? '';
+      requestLines.push(line);
+      if (line.startsWith('CONNECT ')) {
+        connects += 1;
+        connectSockets.add(sock);
+        const target = line.split(' ')[1] ?? '';
+        const pick = opts.onConnect ?? 'tunnel';
+        const behaviour = typeof pick === 'function' ? pick(connects, target) : pick;
+        if (behaviour === 'refuse') {
+          sock.end('HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n');
+          return;
+        }
+        if (behaviour === 'stall') return; // read the CONNECT, never answer
+        if (behaviour === 'hang-up') {
+          sock.destroy();
+          return;
+        }
+        sock.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+        onHead(sock, (inner) => {
+          requestLines.push(`tunnel: ${inner.split('\r\n')[0] ?? ''}`);
+          const delay = opts.answerAfterMs?.(target) ?? 0;
+          if (delay === 0) sock.end(CANNED);
+          else setTimeout(() => { if (!sock.destroyed) sock.end(CANNED); }, delay);
+        });
+        return;
+      }
+      sock.end(CANNED);
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as net.AddressInfo;
+  return {
+    url: `http://127.0.0.1:${port}`,
+    requestLines,
+    connections: () => accepted,
+    openConnects: () => connectSockets.size,
+    close: () => new Promise<void>((resolve) => {
+      for (const s of sockets) s.destroy();
+      server.close(() => resolve());
+    }),
+  };
 }

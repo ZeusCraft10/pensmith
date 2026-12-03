@@ -11,7 +11,7 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fsp from 'node:fs/promises';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -30,7 +30,10 @@ import { anthropicGenerator } from '../bin/lib/generators/anthropic.js';
 import { openAiGenerator } from '../bin/lib/generators/openai.js';
 import { pensmithDataDir } from '../bin/lib/paths.js';
 import { estimateCost } from '../bin/lib/pricing.js';
+import { CHARS_PER_TOKEN } from '../bin/lib/generator.js';
+import { costRows } from './lib/cost-ledger.js';
 import { messageStream, sse } from './lib/messages-stream.js';
+import { withNetworkEnv } from './lib/net-harness.js';
 
 const ENV_KEYS = [
   'PENSMITH_TEST_CASSETTES', 'PENSMITH_OFFLINE', 'PENSMITH_NO_LLM', 'PENSMITH_COST_CAP_USD',
@@ -100,12 +103,6 @@ function answerMessages(...answers: Array<{ status?: number; body: string; heade
   return seen;
 }
 
-function costRows(): Array<Record<string, unknown>> {
-  const file = path.join(root, '.paper', 'COSTS.jsonl');
-  if (!existsSync(file)) return [];
-  return readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>);
-}
-
 async function writeRuntime(providers: Record<string, unknown>): Promise<void> {
   const dir = pensmithDataDir();
   await fsp.mkdir(dir, { recursive: true });
@@ -140,7 +137,7 @@ test('an answer that starts with thinking blocks returns its text blocks, and it
   assert.equal(messages.at(-1)?.role, 'user', 'no assistant prefill');
   assert.doesNotMatch(sent.headers['user-agent'] ?? '', /someone@example\.org/, 'the registries\' contact email is not sent to the model provider');
 
-  const rows = costRows();
+  const rows = costRows(root);
   assert.equal(rows.length, 1);
   assert.equal(rows[0]!['provider'], 'anthropic');
   assert.equal(rows[0]!['model'], 'claude-opus-5-5');
@@ -152,14 +149,14 @@ test('an answer cut off at max_tokens is a TruncatedError, and its cost is still
   answerMessages({ body: messageStream({ blocks: [{ type: 'text', text: 'Coherence persists in' }], stopReason: 'max_tokens' }) });
   await assert.rejects(complete({ ...ASK, role: 'write', maxTokens: 64 }), (e: unknown) =>
     e instanceof TruncatedError && e.maxTokens === 64 && /cut off/.test(e.message));
-  assert.equal(costRows().length, 1, 'the tokens a truncated answer used are on the ledger');
+  assert.equal(costRows(root).length, 1, 'the tokens a truncated answer used are on the ledger');
 });
 
 test('a declined request is a RefusalError carrying the category', async () => {
   answerMessages({ body: messageStream({ blocks: [], stopReason: 'refusal', stopDetails: { type: 'refusal', category: 'bio', explanation: 'policy' } }) });
   await assert.rejects(complete({ ...ASK, role: 'write' }), (e: unknown) =>
     e instanceof RefusalError && e.category === 'bio' && e.exitCode === 2 && /declined/.test(e.message));
-  assert.equal(costRows().length, 1);
+  assert.equal(costRows(root).length, 1);
 });
 
 test('a 529 overload is retried by the SDK, honouring retry-after', async () => {
@@ -174,7 +171,7 @@ test('a 529 that does not clear is a ProviderError of kind overloaded', async ()
   const seen = answerMessages({ status: 529, body: JSON.stringify({ type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } }), headers: { 'retry-after-ms': '5' } });
   await assert.rejects(complete({ ...ASK, role: 'plan' }), (e: unknown) => e instanceof ProviderError && e.kind === 'overloaded' && e.status === 529);
   assert.equal(seen.length, 3, 'the first attempt and two retries');
-  assert.equal(costRows().length, 0, 'nothing was generated, so nothing is charged');
+  assert.equal(costRows(root).length, 0, 'nothing was generated, so nothing is charged');
 });
 
 test('an answer that does not start within the deadline is a timeout, and the request is sent once', async () => {
@@ -203,39 +200,43 @@ test('an answer that does not start within the deadline is a timeout, and the re
   assert.equal(hits, 1, 'one request reached the API');
 });
 
-test('a stream that goes quiet partway is a timeout, and the tokens it reported are charged', async () => {
-  // MockAgent cannot stall a body halfway, so a local server sends the start
-  // of an answer and then nothing.
+/**
+ * Run `fn` against a local server on 127.0.0.1 that answers every request
+ * with `events` and then goes quiet (MockAgent cannot stall a body halfway).
+ * `fn` gets the server's base URL; the requests go to it directly.
+ */
+async function quietServer<T>(events: string, fn: (base: string) => Promise<T>): Promise<T> {
   const server = createServer((req, res) => {
     req.resume();
     req.on('end', () => {
       res.writeHead(200, { 'content-type': 'text/event-stream' });
-      res.write(messageStream({ blocks: [], stopReason: 'end_turn', inputTokens: 1200 }).split('event: message_delta')[0]);
+      res.write(events);
     });
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
-  const savedNoProxy = [process.env['NO_PROXY'], process.env['no_proxy']];
-  process.env['NO_PROXY'] = '127.0.0.1';
-  process.env['no_proxy'] = '127.0.0.1';
   setGlobalDispatcher(prevDispatcher);
   try {
-    _setGeneratorForTest(anthropicGenerator({ apiKey: KEY, baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, timeoutMs: 200 }));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    return await withNetworkEnv({ NO_PROXY: '127.0.0.1', no_proxy: '127.0.0.1' }, () => fn(base));
+  } finally {
+    setGlobalDispatcher(agent);
+    server.closeAllConnections();
+    await new Promise<void>((r) => server.close(() => r()));
+  }
+}
+
+test('a stream that goes quiet partway is a timeout, and the tokens it reported are charged', async () => {
+  // The start of an answer, and then nothing.
+  await quietServer(messageStream({ blocks: [], stopReason: 'end_turn', inputTokens: 1200 }).split('event: message_delta')[0]!, async (base) => {
+    _setGeneratorForTest(anthropicGenerator({ apiKey: KEY, baseUrl: base, timeoutMs: 200 }));
     await assert.rejects(complete({ ...ASK, role: 'write' }), (e: unknown) => {
       assert.ok(e instanceof ProviderError, `got ${String(e)}`);
       assert.equal(e.kind, 'timeout');
       assert.match(e.message, /stopped sending for 200 ms partway through its answer/);
       return true;
     });
-    assert.equal(costRows()[0]?.['inputTokens'], 1200);
-  } finally {
-    setGlobalDispatcher(agent);
-    for (const [k, v] of [['NO_PROXY', savedNoProxy[0]], ['no_proxy', savedNoProxy[1]]] as const) {
-      if (v === undefined) delete process.env[k];
-      else process.env[k] = v;
-    }
-    server.closeAllConnections();
-    await new Promise<void>((r) => server.close(() => r()));
-  }
+    assert.equal(costRows(root)[0]?.['inputTokens'], 1200);
+  });
 });
 
 test('a rejected key is a ProviderError of kind auth that does not echo the key', async () => {
@@ -270,7 +271,7 @@ test('a server-side fallback is priced per model, and its marker block is not te
   }) });
   const res = await complete({ ...ASK, role: 'write' });
   assert.equal(res.text, 'Answered by the fallback.');
-  const rows = costRows();
+  const rows = costRows(root);
   assert.deepEqual(rows.map((r) => r['model']), ['claude-opus-5-5', 'claude-opus-4-8']);
   assert.ok(Math.abs(Number(rows[0]!['costUsd']) - 1000 * 4 / 1e6) < 1e-12);
   assert.ok(Math.abs(Number(rows[1]!['costUsd']) - (1000 * 5 + 400 * 25) / 1e6) < 1e-12);
@@ -292,7 +293,7 @@ test('a provider keyed "claude" in runtime.json is priced as Anthropic', async (
   answerMessages({ body: messageStream({ blocks: [{ type: 'text', text: 'ok' }], stopReason: 'end_turn', inputTokens: 100, outputTokens: 10 }) });
   const res = await complete({ ...ASK });
   assert.equal(res.text, 'ok');
-  assert.equal(costRows()[0]!['provider'], 'anthropic');
+  assert.equal(costRows(root)[0]!['provider'], 'anthropic');
   assert.ok(Math.abs(res.costUsd! - estimateCost({ provider: 'anthropic', modelId: 'claude-opus-5-5', inputTokens: 100, outputTokens: 10 })) < 1e-12);
 });
 
@@ -347,7 +348,7 @@ test('an error event mid-stream is a ProviderError, and the tokens used so far a
   ]);
   answerMessages({ body: partial });
   await assert.rejects(complete({ ...ASK, role: 'write' }), (e: unknown) => e instanceof ProviderError && e.kind === 'overloaded');
-  const rows = costRows();
+  const rows = costRows(root);
   assert.equal(rows.length, 1, 'the partial attempt is on the ledger');
   assert.equal(rows[0]!['inputTokens'], 2000);
 });
@@ -359,15 +360,8 @@ test('an error event mid-stream is a ProviderError, and the tokens used so far a
 test('a stream that fails partway is charged the output it streamed, and its error says it stopped partway', async () => {
   const text = 'word '.repeat(1400); // 7,000 characters
   const thinking = 'step '.repeat(700); // 3,500 characters
-  const partial = sse([
-    { type: 'message_start', message: { id: 'm', type: 'message', role: 'assistant', model: 'claude-opus-5-5', content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 2000, output_tokens: 1 } } },
-    { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '', signature: '' } },
-    { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking } },
-    { type: 'content_block_stop', index: 0 },
-    { type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } },
-    { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text } },
-    { type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } },
-  ]);
+  const partial = messageStream({ blocks: [{ type: 'thinking', thinking }, { type: 'text', text }], stopReason: 'end_turn', inputTokens: 2000 })
+    .split('event: message_delta')[0]! + sse([{ type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } }]);
   const seen = answerMessages({ body: partial });
   await assert.rejects(complete({ ...ASK, role: 'write' }), (e: unknown) => {
     assert.ok(e instanceof ProviderError, `got ${String(e)}`);
@@ -377,53 +371,29 @@ test('a stream that fails partway is charged the output it streamed, and its err
     return true;
   });
   assert.equal(seen.length, 1, 'a stream that had started is not retried');
-  const rows = costRows();
+  const rows = costRows(root);
   assert.equal(rows.length, 1);
   assert.equal(rows[0]!['inputTokens'], 2000);
-  assert.ok(Number(rows[0]!['outputTokens']) >= Math.ceil((text.length + thinking.length) / 3.5), `output charged: ${JSON.stringify(rows[0])}`);
+  assert.ok(Number(rows[0]!['outputTokens']) >= Math.ceil((text.length + thinking.length) / CHARS_PER_TOKEN), `output charged: ${JSON.stringify(rows[0])}`);
 });
 
 test('a stream that goes quiet after part of its answer is charged the output it streamed', async () => {
   const text = 'word '.repeat(700); // 3,500 characters
-  const server = createServer((req, res) => {
-    req.resume();
-    req.on('end', () => {
-      res.writeHead(200, { 'content-type': 'text/event-stream' });
-      res.write(sse([
-        { type: 'message_start', message: { id: 'm', type: 'message', role: 'assistant', model: 'claude-opus-5-5', content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1200, output_tokens: 1 } } },
-        { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
-        { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } },
-      ]));
-    });
-  });
-  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
-  const savedNoProxy = [process.env['NO_PROXY'], process.env['no_proxy']];
-  process.env['NO_PROXY'] = '127.0.0.1';
-  process.env['no_proxy'] = '127.0.0.1';
-  setGlobalDispatcher(prevDispatcher);
-  try {
+  await quietServer(messageStream({ blocks: [{ type: 'text', text }], stopReason: 'end_turn', inputTokens: 1200 }).split('event: message_delta')[0]!, async (base) => {
     // One deadline covers the connection and the response head as well as the
     // quiet gap, so it is long enough for a slow runner to get the head in
     // time; the server then stays silent for good.
-    _setGeneratorForTest(anthropicGenerator({ apiKey: KEY, baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, timeoutMs: 1500 }));
+    _setGeneratorForTest(anthropicGenerator({ apiKey: KEY, baseUrl: base, timeoutMs: 1500 }));
     await assert.rejects(complete({ ...ASK, role: 'write' }), (e: unknown) => {
       assert.ok(e instanceof ProviderError, `got ${String(e)}`);
       assert.equal(e.kind, 'timeout');
       assert.match(e.message, /partway through its answer/);
       return true;
     });
-    const rows = costRows();
+    const rows = costRows(root);
     assert.equal(rows[0]?.['inputTokens'], 1200);
     assert.ok(Number(rows[0]?.['outputTokens']) >= 1000, `output charged: ${JSON.stringify(rows[0])}`);
-  } finally {
-    setGlobalDispatcher(agent);
-    for (const [k, v] of [['NO_PROXY', savedNoProxy[0]], ['no_proxy', savedNoProxy[1]]] as const) {
-      if (v === undefined) delete process.env[k];
-      else process.env[k] = v;
-    }
-    server.closeAllConnections();
-    await new Promise<void>((r) => server.close(() => r()));
-  }
+  });
 });
 
 test('a fake Generator can stand in for the provider; the cost cap and ledger still apply', async () => {
@@ -435,7 +405,7 @@ test('a fake Generator can stand in for the provider; the cost cap and ledger st
   });
   const res = await complete({ ...ASK, role: 'plan' });
   assert.equal(res.text, 'echo Write the introduction.');
-  assert.equal(costRows().length, 1);
+  assert.equal(costRows(root).length, 1);
 });
 
 // ---------------------------------------------------------------------------
@@ -602,5 +572,5 @@ test('an empty user turn is refused before any provider is asked', async () => {
     await assert.rejects(complete({ system: 'S', messages: [{ role: 'user', content }], role: 'intake' }), /empty/);
   }
   assert.equal(calls, 0);
-  assert.equal(costRows().length, 0);
+  assert.equal(costRows(root).length, 0);
 });

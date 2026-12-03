@@ -5,9 +5,10 @@
 // proxy variables, so on proxy-only university or corporate networks every
 // registry call failed at connect and Pass 1 labelled every citation FABRICATED.
 //
-// The "proxy" here is a tiny TCP server on 127.0.0.1 that records the request
-// line it receives. For CONNECT it accepts the tunnel and answers the tunnelled
-// HTTP request itself; nothing leaves the machine.
+// The "proxy" here is a tiny TCP server on 127.0.0.1 (startFakeProxy in
+// tests/lib/net-harness.ts) that records the request line it receives. For
+// CONNECT it accepts the tunnel and answers the tunnelled HTTP request
+// itself; nothing leaves the machine.
 //
 // Two broken proxies are modelled as well, because a proxy that misbehaves must
 // not hang the CLI or be hammered with reconnects: one accepts the CONNECT and
@@ -15,108 +16,10 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import * as net from 'node:net';
 import { fetch as httpFetch } from '../bin/lib/http.js';
-import { providerPost, settle, withNetworkEnv as withProxyEnv } from './lib/net-harness.js';
+import { providerPost, settle, startFakeProxy, withNetworkEnv as withProxyEnv, type FakeProxy } from './lib/net-harness.js';
 
 const PROBE_HOST = 'pensmith-proxy-probe.invalid';
-const BODY = JSON.stringify({ via: 'proxy' });
-const CANNED =
-  'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n' +
-  `Content-Length: ${Buffer.byteLength(BODY)}\r\nConnection: close\r\n\r\n${BODY}`;
-
-interface FakeProxy {
-  url: string;
-  requestLines: string[];
-  /** TCP connections the proxy accepted. */
-  connections: () => number;
-  /** Connections that carried a CONNECT and are still open. */
-  openConnects: () => number;
-  close: () => Promise<void>;
-}
-
-type ConnectBehaviour = 'tunnel' | 'refuse' | 'stall' | 'hang-up';
-
-/** Read from `sock` until a full request head (\r\n\r\n) has arrived. */
-function onHead(sock: net.Socket, cb: (head: string) => void): void {
-  let buf = '';
-  const onData = (chunk: Buffer): void => {
-    buf += chunk.toString('latin1');
-    const end = buf.indexOf('\r\n\r\n');
-    if (end < 0) return;
-    sock.off('data', onData);
-    cb(buf.slice(0, end));
-  };
-  sock.on('data', onData);
-}
-
-/**
- * `onConnect` picks how each CONNECT is handled; a function lets a test change
- * behaviour between attempts (the n-th CONNECT is passed, counting from 1) or
- * by tunnel target (`host:port`). `answerAfterMs` delays the tunnelled answer.
- */
-async function startFakeProxy(
-  opts: {
-    onConnect?: ConnectBehaviour | ((n: number, target: string) => ConnectBehaviour);
-    answerAfterMs?: (target: string) => number;
-  } = {},
-): Promise<FakeProxy> {
-  const requestLines: string[] = [];
-  const sockets = new Set<net.Socket>();
-  const connectSockets = new Set<net.Socket>();
-  let accepted = 0;
-  let connects = 0;
-  const server = net.createServer((sock) => {
-    accepted += 1;
-    sockets.add(sock);
-    sock.on('close', () => {
-      sockets.delete(sock);
-      connectSockets.delete(sock);
-    });
-    sock.on('error', () => { /* client may hang up mid-test */ });
-    onHead(sock, (head) => {
-      const line = head.split('\r\n')[0] ?? '';
-      requestLines.push(line);
-      if (line.startsWith('CONNECT ')) {
-        connects += 1;
-        connectSockets.add(sock);
-        const target = line.split(' ')[1] ?? '';
-        const pick = opts.onConnect ?? 'tunnel';
-        const behaviour = typeof pick === 'function' ? pick(connects, target) : pick;
-        if (behaviour === 'refuse') {
-          sock.end('HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n');
-          return;
-        }
-        if (behaviour === 'stall') return; // read the CONNECT, never answer
-        if (behaviour === 'hang-up') {
-          sock.destroy();
-          return;
-        }
-        sock.write('HTTP/1.1 200 Connection Established\r\n\r\n');
-        onHead(sock, (inner) => {
-          requestLines.push(`tunnel: ${inner.split('\r\n')[0] ?? ''}`);
-          const delay = opts.answerAfterMs?.(target) ?? 0;
-          if (delay === 0) sock.end(CANNED);
-          else setTimeout(() => { if (!sock.destroyed) sock.end(CANNED); }, delay);
-        });
-        return;
-      }
-      sock.end(CANNED);
-    });
-  });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const { port } = server.address() as net.AddressInfo;
-  return {
-    url: `http://127.0.0.1:${port}`,
-    requestLines,
-    connections: () => accepted,
-    openConnects: () => connectSockets.size,
-    close: () => new Promise<void>((resolve) => {
-      for (const s of sockets) s.destroy();
-      server.close(() => resolve());
-    }),
-  };
-}
 
 test('http proxy: HTTP_PROXY routes registry requests through the proxy', async () => {
   const proxy = await startFakeProxy();

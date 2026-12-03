@@ -92,12 +92,13 @@ export class GenerationError extends Error {
    * usage came back (the connection broke, or no answer came in time). The
    * call is charged its estimate, so the cost cap still sees it.
    */
-  mayHaveBilled = false;
-  constructor(code: string, message: string, exitCode = 1, options?: { cause?: unknown }) {
+  readonly mayHaveBilled: boolean;
+  constructor(code: string, message: string, exitCode = 1, options?: { cause?: unknown; mayHaveBilled?: boolean }) {
     super(message, options);
     this.name = 'GenerationError';
     this.code = code;
     this.exitCode = exitCode;
+    this.mayHaveBilled = options?.mayHaveBilled ?? false;
   }
 }
 
@@ -146,7 +147,7 @@ export type ProviderErrorKind =
 export class ProviderError extends GenerationError {
   readonly kind: ProviderErrorKind;
   readonly status: number | null;
-  constructor(kind: ProviderErrorKind, status: number | null, message: string, options?: { cause?: unknown }) {
+  constructor(kind: ProviderErrorKind, status: number | null, message: string, options?: { cause?: unknown; mayHaveBilled?: boolean }) {
     super('LLM_PROVIDER', message, 1, options);
     this.name = 'ProviderError';
     this.kind = kind;
@@ -175,12 +176,17 @@ export function timeoutError(missed: 'head' | 'idle', model: string, timeoutMs: 
 
 /**
  * The error for a request that may have reached the provider and got no
- * answer: it is not sent again, and complete() charges its estimate.
+ * answer it could use: it is not sent again, and complete() charges its
+ * estimate. `status` is the HTTP status a gateway answered with, if any.
  */
-export function unansweredError(kind: ProviderErrorKind, message: string, cause: unknown): ProviderError {
-  const e = new ProviderError(kind, null, message, { cause });
-  e.mayHaveBilled = true;
-  return e;
+export function unansweredError(kind: ProviderErrorKind, message: string, cause?: unknown, status: number | null = null): ProviderError {
+  return new ProviderError(kind, status, message, { ...(cause === undefined ? {} : { cause }), mayHaveBilled: true });
+}
+
+/** The error for a connection to `where` that broke after the request was sent (`detail` says how). */
+export function brokenConnectionError(where: string, detail: string, cause: unknown): ProviderError {
+  return unansweredError('connection', `the connection to ${where} broke after the request was sent (${detail}). It was not sent again, ` +
+    'because it may have reached the model and may still be billed; its estimated cost is counted in .paper/COSTS.jsonl. Run the step again.', cause);
 }
 
 /**

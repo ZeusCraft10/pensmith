@@ -15,7 +15,7 @@ import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { MockAgent, setGlobalDispatcher, getGlobalDispatcher, type Dispatcher } from 'undici';
@@ -24,6 +24,7 @@ import { fetch as httpFetch } from '../bin/lib/http.js';
 import { anthropicGenerator } from '../bin/lib/generators/anthropic.js';
 import { openAiGenerator } from '../bin/lib/generators/openai.js';
 import { scoreHonestyWithOptions } from '../bin/lib/honesty.js';
+import { costRows } from './lib/cost-ledger.js';
 import { withNetworkEnv } from './lib/net-harness.js';
 
 // These tests drive the live transport against local servers and MockAgents,
@@ -54,12 +55,6 @@ afterEach(() => {
   }
   rmSync(root, { recursive: true, force: true });
 });
-
-function costRows(): Array<Record<string, unknown>> {
-  const file = path.join(root, '.paper', 'COSTS.jsonl');
-  if (!existsSync(file)) return [];
-  return readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>);
-}
 
 type Failure = 'reset' | 500 | 502 | 504;
 
@@ -108,12 +103,12 @@ for (const failure of ['reset', 500, 502, 504] as const) {
       assert.equal(hits(), 1, 'one billed generation was asked for');
     });
     if (failure === 500) {
-      assert.equal(costRows().length, 0, 'the server answered that it failed; nothing is charged');
+      assert.equal(costRows(root).length, 0, 'the server answered that it failed; nothing is charged');
     } else {
       // A broken connection, or a gateway answering for the model behind it:
       // the model may have worked on it, and nothing says what it used, so
       // its estimate is charged.
-      const rows = costRows();
+      const rows = costRows(root);
       assert.equal(rows.length, 1, JSON.stringify(rows));
       assert.equal(rows[0]!['estimated'], true);
       assert.ok(Number(rows[0]!['outputTokens']) > 0);
@@ -136,7 +131,7 @@ test('an Anthropic request reset after the API read it is not handed back to the
     });
     assert.equal(hits(), 1, 'the SDK retry was refused');
   });
-  const rows = costRows();
+  const rows = costRows(root);
   assert.equal(rows.length, 1, JSON.stringify(rows));
   assert.equal(rows[0]!['estimated'], true);
 });
@@ -201,7 +196,7 @@ for (const failure of ['reset', 500] as const) {
       assert.equal(hits, 1);
       // A connection lost after the request was sent may still be billed, so
       // the cap is charged the score's estimate; an error answer is not.
-      const rows = costRows();
+      const rows = costRows(root);
       if (failure === 'reset') {
         assert.equal(rows.length, 1, JSON.stringify(rows));
         assert.equal(rows[0]!['scopeId'], 'honesty-gptzero');
