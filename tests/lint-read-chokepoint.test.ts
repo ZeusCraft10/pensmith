@@ -28,7 +28,25 @@ const FORMS = [
   "fs.createReadStream('/x');",
   "fs.opendirSync('/x');",
   'const { readFileSync: read } = fs;',
+  // Opening a file gives a handle that reads it, a descriptor is read with
+  // readSync, and a copy reads its source through any link.
+  "import { openSync } from 'node:fs';",
+  "import { open } from 'node:fs/promises';",
+  "import { copyFile } from 'fs/promises';",
+  "import { cp } from 'node:fs';",
+  "fs.openSync('/x', 'r');",
+  'fs.readSync(0, buf);',
+  "fs.copyFileSync('/x', '/y');",
+  "fs.cpSync('/x', '/y');",
+  "fsp.open('/x');",
+  "fs.promises.open('/x');",
+  "fs.promises.cp('/x', '/y');",
+  "fsp.copyFile('/x', '/y');",
+  'const { copyFileSync: copy } = fs;',
 ];
+
+// `open` is also an ordinary property name; only a call by it is a read.
+const NOT_READS = ['block.open.push(q);', 'const isOpen = block.open.length > 0;'];
 
 async function projectEslint(): Promise<ESLint> {
   const config = (await import(new URL('../eslint.config.js', import.meta.url).href) as { default: Record<string, unknown>[] }).default;
@@ -45,11 +63,22 @@ async function readFindings(eslint: ESLint, code: string, filePath: string): Pro
 
 test('the project config flags every unguarded node:fs read in production code', async () => {
   const eslint = await projectEslint();
-  for (const file of ['bin/lib/read-probe.ts', 'bin/cli/read-probe.ts', 'hooks/read-probe.ts']) {
+  // doi.ts may hold the DOI regex, nothing more: the read ban applies to it too.
+  for (const file of ['bin/lib/read-probe.ts', 'bin/cli/read-probe.ts', 'hooks/read-probe.ts', 'bin/lib/doi.ts']) {
     for (const form of FORMS) {
       const found = await readFindings(eslint, `${form}\n`, file);
       assert.equal(found.length, 1, `${file}: \`${form}\` must be flagged once; got ${JSON.stringify(found)}`);
     }
+    for (const code of NOT_READS) assert.deepEqual(await readFindings(eslint, `${code}\n`, file), [], `${file}: \`${code}\``);
+  }
+});
+
+test('lock.ts may open its lock stub, and nothing else', async () => {
+  const eslint = await projectEslint();
+  for (const form of FORMS) {
+    const found = await readFindings(eslint, `${form}\n`, 'bin/lib/lock.ts');
+    const allowed = /^fsp?\.(promises\.)?open\(/.test(form);
+    assert.equal(found.length, allowed ? 0 : 1, `bin/lib/lock.ts: \`${form}\` ${allowed ? 'is allowed' : 'must be flagged once'}; got ${JSON.stringify(found)}`);
   }
 });
 
