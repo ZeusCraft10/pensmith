@@ -143,3 +143,15 @@ test('one command keeps the paper root it found, even if the paper changes under
   });
   assert.equal(existsSync(join(root, '.paper', 'STATE.json')), false);
 });
+
+test('a .paper/ whose intake is under way (INTAKE.pending.json, no STATE.json yet) is found from a subfolder', () => {
+  const root = mkdtempSync(join(tmpdir(), 'pensmith-find-root-'));
+  mkdirSync(join(root, '.paper'));
+  writeFileSync(join(root, '.paper', 'INTAKE.pending.json'), '{}');
+  const deep = join(root, 'a', 'b');
+  mkdirSync(deep, { recursive: true });
+  assert.equal(findPaperRoot(deep, NO_HOMES), root);
+  assert.equal(findPaperRoot(root, NO_HOMES), root);
+  const owner = statSync(join(root, '.paper')).uid;
+  assert.equal(findPaperRoot(deep, { homes: [], uid: owner + 1 }), null, 'someone else’s .paper/ in a shared folder is still passed over');
+});

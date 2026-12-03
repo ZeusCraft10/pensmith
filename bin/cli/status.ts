@@ -8,19 +8,22 @@
 //
 // NEVER CRASHES: status is the verb the router routes BOTH a corrupt STATE.json
 // (C4-HIGH attention terminus) AND a corrupt per-section PLAN.md (C6-HIGH) into,
-// so it must survive both. A StateNotFoundError prints "no active paper"; any
+// so it must survive both. A StateNotFoundError prints "no active paper" (or,
+// while the intake is under way, where to answer it); any
 // other load error prints "STATE.json unreadable/corrupt"; a corrupt PLAN.md is
 // rendered as an attention row (readSectionState never throws). A read refused
 // for a link out of .paper/ stops status with exit 2, as it stops every verb.
 //
 // stdout-only (no console.*, so stdout carries only what the verb prints).
 
+import { existsSync } from 'node:fs';
+import path from 'node:path';
 import { defineCommand } from 'citty';
 import { loadState, StateNotFoundError } from '../lib/state.js';
 import { readOutline } from '../lib/outline-read.js';
 import type { State } from '../lib/schemas/state.js';
 import { decisionFlags, readSectionState } from '../lib/router.js';
-import { sectionPlan, projectRoot } from '../lib/paths.js';
+import { paperDir, sectionPlan, projectRoot } from '../lib/paths.js';
 import { routeNext } from './goal.js';
 import { EXIT_ERROR, EXIT_REFUSED } from '../lib/exit-codes.js';
 import { PaperLinkError } from '../lib/atomic-write.js';
@@ -40,6 +43,12 @@ export const statusCommand = defineCommand({
     } catch (e) {
       if (e instanceof PaperLinkError) throw e;
       if (e instanceof StateNotFoundError) {
+        // An intake under way has no STATE.json yet; `pensmith new` goes on with it only in the paper's own folder.
+        if (existsSync(path.join(paperDir(paperRoot), 'INTAKE.pending.json'))) {
+          process.stdout.write(`pensmith status: the paper in ${paperRoot} has its intake under way — run \`pensmith new\` in ${paperRoot} to answer its questions.\n`);
+          process.exitCode = EXIT_REFUSED;
+          return { ok: false, reason: 'intake-pending' };
+        }
         process.stdout.write('pensmith status: no active paper — run `pensmith new` to start.\n');
         process.exitCode = EXIT_REFUSED;
         return { ok: false, reason: 'no-paper' };

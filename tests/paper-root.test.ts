@@ -6,7 +6,8 @@
 // took .paper/ for the paper's folder, and the old-layout move then carried
 // the paper's own STATE.json and config.toml into .paper/.paper/. The paper is
 // now the nearest folder at or above the current one whose .paper/ holds
-// pensmith's STATE.json; the search never goes above the home folder. Paths
+// pensmith's STATE.json (or an intake still under way); the search never
+// goes above the home folder. Paths
 // typed on the command line still resolve against the current folder.
 // `pensmith new` is the exception: run from a subfolder of a paper it names
 // the paper and refuses, since it would otherwise change that paper's intake.
@@ -164,4 +165,34 @@ test('pensmith new in a folder inside another tool’s .paper folder starts the 
   assert.ok(existsSync(join(proj, '.paper', 'STATE.json')), 'the paper is in the folder new was run in');
   assert.equal(existsSync(join(outer, '.paper', 'STATE.json')), false, 'nothing of it went into the other tool’s folder');
   assert.equal(existsSync(join(outer, '.paper', 'INTAKE.json')), false);
+});
+
+test('a paper whose intake is under way (no STATE.json yet) is found from a subfolder, and no second paper starts there', () => {
+  // Until the intake's questions are answered the paper's .paper/ holds only
+  // INTAKE.pending.json and PROJECT.md. The search took a .paper/ for a paper
+  // only by its STATE.json, so from a subfolder `pensmith new` started a
+  // second paper there and status said there was none.
+  const root = tmp('pending');
+  writeFileSync(join(root, 'assignment.txt'), 'Write a 2000-word essay on attention mechanisms.\n');
+  const asked = runCli(['new'], root);
+  assert.equal(asked.status, 3, asked.stdout + asked.stderr);
+  assert.ok(existsSync(join(root, '.paper', 'INTAKE.pending.json')), 'the intake is under way');
+  assert.equal(existsSync(join(root, '.paper', 'STATE.json')), false, 'and has no STATE.json yet');
+  const notes = join(root, 'notes');
+  mkdirSync(notes);
+  const pending = readFileSync(join(root, '.paper', 'INTAKE.pending.json'), 'utf8');
+
+  const answered = runCli(['new', '--answers', INTAKE_ANSWERS_JSON], notes);
+  assert.equal(answered.status, 2, answered.stdout + answered.stderr);
+  assert.ok(answered.stderr.includes(realpathSync(root)), `the refusal names the paper's folder\n${answered.stderr}`);
+  assert.equal(existsSync(join(notes, '.paper')), false, 'no paper was started in the subfolder');
+  assert.equal(readFileSync(join(root, '.paper', 'INTAKE.pending.json'), 'utf8'), pending, 'the intake is unchanged');
+
+  const bare = runCli([], notes);
+  assert.equal(existsSync(join(notes, '.paper')), false, `bare pensmith started a nested paper\n${bare.stdout}${bare.stderr}`);
+  assert.doesNotMatch(bare.stdout + bare.stderr, /starting a new paper in/, bare.stdout + bare.stderr);
+
+  const status = runCli(['status'], notes);
+  assert.doesNotMatch(status.stdout + status.stderr, /no active paper/, status.stdout + status.stderr);
+  assert.ok(status.stdout.includes(`the paper in ${realpathSync(root)} has its intake under way`), status.stdout + status.stderr);
 });

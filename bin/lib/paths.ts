@@ -353,9 +353,11 @@ function folderKey(p: string): string {
 }
 
 /**
- * Whether `dir` is a paper's folder: its .paper/ holds pensmith's STATE.json,
- * or (the layout before v0.3) it has a .paper/ and pensmith's STATE.json
- * beside it. `uid`, when given, is the user that .paper/ must belong to.
+ * Whether `dir` is a paper's folder: its .paper/ is pensmith's
+ * (isPensmithPaperFolder: pensmith's STATE.json in it or, in the layout
+ * before v0.3, beside it, or a file only pensmith keeps there, such as the
+ * INTAKE.pending.json of an intake under way, which has no STATE.json yet).
+ * `uid`, when given, is the user that .paper/ must belong to.
  */
 function holdsPaper(dir: string, uid: number | null): boolean {
   const paper = path.join(dir, '.paper');
@@ -367,13 +369,14 @@ function holdsPaper(dir: string, uid: number | null): boolean {
   }
   if (!st.isDirectory()) return false;
   if (uid !== null && st.uid !== uid) return false;
-  return hasPensmithState(paper);
+  return isPensmithPaperFolder(paper);
 }
 
 /**
  * The paper a command run in `start` works on, found as git finds a
  * repository: the nearest folder at or above `start` (leaving out any
- * `.paper` folder on the way) whose `.paper/` holds pensmith's STATE.json.
+ * `.paper` folder on the way) whose `.paper/` is pensmith's: it holds
+ * pensmith's STATE.json, or the files of an intake still under way.
  * Null when there is none. The search ends at the user's home folder or the
  * filesystem root, so a paper above home never claims a project in it. A
  * folder above `start` counts only when its .paper/ belongs to the user
