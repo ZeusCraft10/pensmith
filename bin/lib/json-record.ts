@@ -9,16 +9,16 @@
 
 import { existsSync } from 'node:fs';
 import type { z } from 'zod';
-import { atomicWriteFile, PaperLinkError, readFileGuardedSync } from './atomic-write.js';
+import { atomicWriteFile, readFileOrNullSync } from './atomic-write.js';
 
 /** The record at `file` when it parses and matches `schema`, else null. Never throws, except to refuse a link out of .paper/ (PaperLinkError). */
 export function readJsonRecord<S extends z.ZodTypeAny>(file: string, schema: S): z.infer<S> | null {
-  if (!existsSync(file)) return null;
+  const text = existsSync(file) ? readFileOrNullSync(file, 'utf8') : null;
+  if (text === null) return null;
   try {
-    const parsed = schema.safeParse(JSON.parse(readFileGuardedSync(file, 'utf8')));
+    const parsed = schema.safeParse(JSON.parse(text));
     return parsed.success ? (parsed.data as z.infer<S>) : null;
-  } catch (err) {
-    if (err instanceof PaperLinkError) throw err;
+  } catch {
     return null;
   }
 }

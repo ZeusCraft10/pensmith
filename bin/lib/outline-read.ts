@@ -14,7 +14,7 @@
 
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { PaperLinkError, readFileGuardedSync } from './atomic-write.js';
+import { PaperLinkError, readFileGuardedSync, readFileOrNullSync } from './atomic-write.js';
 import path from 'node:path';
 import { z } from 'zod';
 import { findCitations, findRawCitations, findUnparseableCitations, isReferenceHeading } from './citation-grammar.js';
@@ -76,7 +76,7 @@ export interface CheckedSection {
 }
 
 /** Why `sections` cannot be walked: bad or repeated slugs and numbers, dependencies that do not resolve or form a cycle. */
-export function structureProblems(sections: readonly CheckedSection[]): string[] {
+function structureProblems(sections: readonly CheckedSection[]): string[] {
   const problems: string[] = [];
   const at = (s: { n: number; slug: string }): string => `section ${s.n} (${s.slug})`;
   const slugs = new Set<string>();
@@ -129,6 +129,16 @@ export function headingProblems(title: string, sections: readonly CheckedSection
   return problems;
 }
 
+/**
+ * Why `title` and `sections` cannot be the paper's section list, whatever the
+ * library holds: its structure and its headings. Every list is checked this
+ * way, whether it comes from `pensmith outline`, OUTLINE.json or an
+ * OUTLINE.md table.
+ */
+export function listProblems(title: string, sections: readonly CheckedSection[]): string[] {
+  return [...structureProblems(sections), ...headingProblems(title, sections)];
+}
+
 /** Why `sections` assign a source `libraryKeys` does not hold. */
 export function sourceProblems(sections: readonly CheckedSection[], libraryKeys: ReadonlySet<string>): string[] {
   const problems: string[] = [];
@@ -145,12 +155,13 @@ export function sourceProblems(sections: readonly CheckedSection[], libraryKeys:
  * when there is no such file, or it is in a shape only library.ts reads.
  */
 function libraryKeys(root: string): Set<string> | null {
+  const text = readFileOrNullSync(path.join(paperDir(root), 'LIBRARY.json'), 'utf8');
+  if (text === null) return null;
   try {
-    const v = JSON.parse(readFileGuardedSync(path.join(paperDir(root), 'LIBRARY.json'), 'utf8')) as { $schemaVersion?: unknown; entries?: unknown };
+    const v = JSON.parse(text) as { $schemaVersion?: unknown; entries?: unknown };
     if (v.$schemaVersion !== 2 || !Array.isArray(v.entries)) return null;
     return new Set(v.entries.map((e: { id?: unknown } | null) => e?.id).filter((id): id is string => typeof id === 'string'));
-  } catch (err) {
-    if (err instanceof PaperLinkError) throw err;
+  } catch {
     return null;
   }
 }
@@ -187,11 +198,7 @@ function readMdOutline(root: string, md: string): OutlineRead {
   }
   if (parsed.sections.length === 0) return { ok: false, problem: 'invalid', detail: 'OUTLINE.md has no sections in its table' };
   const keys = libraryKeys(root);
-  const problems = [
-    ...structureProblems(parsed.sections),
-    ...headingProblems(parsed.paper_title, parsed.sections),
-    ...(keys ? sourceProblems(parsed.sections, keys) : []),
-  ];
+  const problems = [...listProblems(parsed.paper_title, parsed.sections), ...(keys ? sourceProblems(parsed.sections, keys) : [])];
   if (problems.length > 0) return { ok: false, problem: 'invalid', detail: `OUTLINE.md: ${problems.join('; ')}` };
   return { ok: true, source: 'md', outline: { ...parsed, stored: null } };
 }
@@ -203,13 +210,7 @@ function readMdOutline(root: string, md: string): OutlineRead {
  */
 export function readOutline(root: string): OutlineRead {
   const jsonFile = paperOutlineFile(root);
-  let md: string | null;
-  try {
-    md = readFileGuardedSync(path.join(paperDir(root), 'OUTLINE.md'), 'utf8');
-  } catch (err) {
-    if (err instanceof PaperLinkError) throw err;
-    md = null;
-  }
+  const md = readFileOrNullSync(path.join(paperDir(root), 'OUTLINE.md'), 'utf8');
   if (!existsSync(jsonFile)) {
     if (md === null) return { ok: false, problem: 'missing', detail: "there is no outline yet — run 'pensmith outline'" };
     return readMdOutline(root, md);
@@ -226,7 +227,7 @@ export function readOutline(root: string): OutlineRead {
   // put two sections in one folder. Its sources are not checked here: the
   // library changes after the outline is made (`pensmith revise` removes
   // sources), and a read that refused then would stop every verb.
-  const problems = [...structureProblems(stored.sections), ...headingProblems(stored.title, stored.sections)];
+  const problems = listProblems(stored.title, stored.sections);
   if (problems.length > 0) return { ok: false, problem: 'invalid', detail: `.paper/OUTLINE.json: ${problems.join('; ')}` };
   if (md !== null && outlineMdHash(md) !== stored.outline_md_sha256) {
     return {

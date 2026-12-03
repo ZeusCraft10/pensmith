@@ -22,7 +22,7 @@
 
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { atomicWriteFile, PaperLinkError, readFileGuarded, readFileGuardedSync } from './atomic-write.js';
+import { atomicWriteFile, readFileGuarded, readFileOrNullSync } from './atomic-write.js';
 import { withLock } from './lock.js';
 import { loadAndMigrate, migrateValue, type Migration } from './migrations/loader.js';
 import { migrateWithReport as v1ToV2WithReport, type LeftOut } from './migrations/library/v1_to_v2.js';
@@ -98,10 +98,11 @@ export async function loadLibrary(root: string): Promise<Library> {
 export function readLibrarySync(root: string): Library | null {
   const file = libraryFile(root);
   if (!existsSync(file)) return emptyLibrary();
+  const text = readFileOrNullSync(file, 'utf8');
+  if (text === null) return null;
   try {
-    return migrateValue(JSON.parse(readFileGuardedSync(file, 'utf8')), { ...LIBRARY_SCHEMA, migrations: migrationsInto() }).value as Library;
-  } catch (err) {
-    if (err instanceof PaperLinkError) throw err;
+    return migrateValue(JSON.parse(text), { ...LIBRARY_SCHEMA, migrations: migrationsInto() }).value as Library;
+  } catch {
     return null;
   }
 }

@@ -29,6 +29,9 @@
 // refuse a path under .paper/ whose real path leaves the paper folder, so a
 // link in a shared paper can never put one of the user's own files in a
 // prompt or an export. eslint.config.js bans the readers everywhere else.
+// readFileOrNullSync and readdirOrNullSync are their best-effort forms: null
+// for what cannot be read, while a link out of .paper/ is still refused, so a
+// caller's fallback never turns the refusal into a missing file.
 
 import type { FileHandle } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
@@ -126,25 +129,31 @@ function assertReadInPaper(target: string): void {
   let at = -1;
   for (let i = parts.length - 1; i >= 0 && at < 0; i--) if (isPaperFolderName(parts[i]!)) at = i;
   if (at < 0) return;
+  // The first link from the paper folder down to the file, which is what the
+  // user has to replace. With none, the real path is the paper folder's plus
+  // the rest, which cannot leave it, so no real path is worked out.
+  let link: string | null = null;
+  try {
+    for (let i = at + 1; i <= parts.length && link === null; i++) {
+      const p = parts.slice(0, i).join(path.sep) || path.sep;
+      if (lstatSync(p).isSymbolicLink()) link = p;
+    }
+  } catch {
+    return; // Missing: the read itself says so.
+  }
+  if (link === null) return;
   const paper = parts.slice(0, at + 1).join(path.sep) || path.sep;
+  if (link === paper) throw new PaperLinkError(target, paper, 'read');
   let paperReal: string;
   let real: string;
   try {
-    if (lstatSync(paper).isSymbolicLink()) throw new PaperLinkError(target, paper, 'read');
     paperReal = realpathSync(paper);
     real = realpathSync(abs);
-  } catch (err) {
-    if (err instanceof PaperLinkError) throw err;
-    // Missing (or a link to nothing): the read itself says so.
-    return;
+  } catch {
+    return; // A link to nothing: the read itself says so.
   }
   if (real === paperReal || real.startsWith(paperReal + path.sep)) return;
-  // Name the first link on the way, which is what the user has to replace.
-  for (let i = at + 2; i <= parts.length; i++) {
-    const p = parts.slice(0, i).join(path.sep);
-    if (lstatSync(p).isSymbolicLink()) throw new PaperLinkError(target, p, 'read');
-  }
-  throw new PaperLinkError(target, abs, 'read');
+  throw new PaperLinkError(target, link, 'read');
 }
 
 /**
@@ -184,6 +193,32 @@ export async function readdirGuarded(dir: string, options: { withFileTypes: true
 export async function readdirGuarded(dir: string, options?: { withFileTypes: true }): Promise<string[] | Dirent[]> {
   assertReadInPaper(dir);
   return options ? fsp.readdir(dir, options) : fsp.readdir(dir);
+}
+
+/**
+ * readFileGuardedSync for a read that may find nothing: null when the file
+ * cannot be read (missing, a folder, no permission). A link out of `.paper/`
+ * is still refused (PaperLinkError), never read as a missing file.
+ */
+export function readFileOrNullSync(file: string): Buffer | null;
+export function readFileOrNullSync(file: string, encoding: BufferEncoding): string | null;
+export function readFileOrNullSync(file: string, encoding?: BufferEncoding): string | Buffer | null {
+  try {
+    return encoding ? readFileGuardedSync(file, encoding) : readFileGuardedSync(file);
+  } catch (err) {
+    if (err instanceof PaperLinkError) throw err;
+    return null;
+  }
+}
+
+/** readdirGuardedSync, or null when folder `dir` cannot be listed; a link out of `.paper/` is still refused. */
+export function readdirOrNullSync(dir: string): string[] | null {
+  try {
+    return readdirGuardedSync(dir);
+  } catch (err) {
+    if (err instanceof PaperLinkError) throw err;
+    return null;
+  }
 }
 
 /** Create folder `dir` and any missing parents, never through a link in `.paper/`. */

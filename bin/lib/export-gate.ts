@@ -21,7 +21,7 @@
 // Neither --raw nor --yolo skips either step.
 
 import { join } from 'node:path';
-import { PaperLinkError, readFileGuardedSync } from './atomic-write.js';
+import { PaperLinkError, readFileGuardedSync, readFileOrNullSync } from './atomic-write.js';
 import { paperDir, sectionAcknowledgements, sectionDraft, sectionVerificationRecord } from './paths.js';
 import { readOutline } from './outline-read.js';
 import { readCompileManifest, type ManifestSection } from './compile-manifest.js';
@@ -100,11 +100,8 @@ export async function runExportBlockingGate(paperRoot: string, compiled?: Buffer
   const blocked = (): ExportBlock => ({ blocked: reasons.length > 0, reasons, warnings });
 
   const draftPath = join(paperDir(paperRoot), 'DRAFT.md');
-  let bytes: Buffer;
-  try {
-    bytes = compiled ?? readFileGuardedSync(draftPath);
-  } catch (err) {
-    if (err instanceof PaperLinkError) throw err;
+  const bytes = compiled ?? readFileOrNullSync(draftPath);
+  if (bytes === null) {
     reasons.push("no compiled draft at .paper/DRAFT.md — run 'pensmith compile' first");
     return blocked();
   }

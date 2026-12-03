@@ -9,7 +9,7 @@
 // checked here when it is given, so a stored intake is always usable.
 
 import { existsSync } from 'node:fs';
-import { PaperLinkError, readFileGuardedSync } from './atomic-write.js';
+import { readFileOrNullSync } from './atomic-write.js';
 import path from 'node:path';
 import { z } from 'zod/v4';
 import { escapeRe } from './citation-grammar.js';
@@ -238,16 +238,12 @@ export function renderProjectMd(title: string, assignment: string): string {
  * a rubric's own `## Requirements` heading is part of the assignment.
  */
 export function readAssignment(root: string): string | null {
-  try {
-    const text = readFileGuardedSync(paperProjectFile(root), 'utf8');
-    const m = /^## Assignment[ \t]*\r?\n/m.exec(text);
-    if (!m) return null;
-    const body = text.slice(m.index + m[0].length).trim();
-    return body ? body : null;
-  } catch (err) {
-    if (err instanceof PaperLinkError) throw err;
-    return null;
-  }
+  const text = readFileOrNullSync(paperProjectFile(root), 'utf8');
+  if (text === null) return null;
+  const m = /^## Assignment[ \t]*\r?\n/m.exec(text);
+  if (!m) return null;
+  const body = text.slice(m.index + m[0].length).trim();
+  return body ? body : null;
 }
 
 /** What readIntake gives. `citation_style` is the stored answer, or INTAKE.md's "Citation style:" line. */
@@ -266,17 +262,17 @@ export interface IntakeRead {
 export function readIntake(root: string): IntakeRead | null {
   const assignment = withoutThesisMark(readAssignment(root) ?? '');
   const file = paperIntakeFile(root);
-  if (existsSync(file)) {
+  const json = existsSync(file) ? readFileOrNullSync(file, 'utf8') : null;
+  if (json !== null) {
     try {
-      const intake = IntakeSchema.parse(JSON.parse(readFileGuardedSync(file, 'utf8')));
+      const intake = IntakeSchema.parse(JSON.parse(json));
       return { topic: intake.topic, discipline: intake.discipline, assignment, citation_style: intake.citation_style, intake };
-    } catch (err) {
-      if (err instanceof PaperLinkError) throw err;
+    } catch {
       // fall through to INTAKE.md
     }
   }
-  try {
-    const md = readFileGuardedSync(path.join(paperDir(root), 'INTAKE.md'), 'utf8');
+  const md = readFileOrNullSync(path.join(paperDir(root), 'INTAKE.md'), 'utf8');
+  if (md !== null) {
     const parsed = parseIntakeMd(md);
     return {
       topic: parsed.topic,
@@ -285,10 +281,8 @@ export function readIntake(root: string): IntakeRead | null {
       citation_style: parsed.citation_style,
       intake: null,
     };
-  } catch (err) {
-    if (err instanceof PaperLinkError) throw err;
-    return assignment
-      ? { topic: parseIntakeMd(assignment).topic, discipline: 'other', assignment, citation_style: null, intake: null }
-      : null;
   }
+  return assignment
+    ? { topic: parseIntakeMd(assignment).topic, discipline: 'other', assignment, citation_style: null, intake: null }
+    : null;
 }

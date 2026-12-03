@@ -48,7 +48,7 @@ import { paperDir, paperFinalFile, paperFinalStagedFile, sectionFolderName, proj
 import { closeGate, gateStillApplies, openGate, readGate, stopForAnswer } from '../lib/gates.js';
 import { resolveCitationStyle } from '../lib/citation-style.js';
 import { isPandocPresent } from '../lib/ecosystem-presence.js';
-import { atomicWriteFile, PaperLinkError, readdirGuardedSync, readFileGuardedSync, removePath } from '../lib/atomic-write.js';
+import { atomicWriteFile, PaperLinkError, readdirOrNullSync, readFileGuardedSync, readFileOrNullSync, removePath } from '../lib/atomic-write.js';
 import { canAskInTerminal, confirmOrNo, type PromptQuestion } from '../lib/prompts.js';
 import {
   citedKeys,
@@ -216,14 +216,8 @@ export async function runDoneGate(input: {
  * a link out of .paper/.
  */
 export async function runWholePaperPass4(paperRoot: string): Promise<Pass4Result[]> {
-  const draftPath = join(paperDir(paperRoot), 'DRAFT.md');
-  let draftMd: string;
-  try {
-    draftMd = readFileGuardedSync(draftPath, 'utf8');
-  } catch (err) {
-    if (err instanceof PaperLinkError) throw err;
-    return [];
-  }
+  const draftMd = readFileOrNullSync(join(paperDir(paperRoot), 'DRAFT.md'), 'utf8');
+  if (draftMd === null) return [];
   try {
     return await runPass4(draftMd, { n: 0 });
   } catch {
@@ -387,17 +381,9 @@ export function readSectionPass2Issues(paperRoot: string): Pass2Result[] {
   // The outline's sections only: a folder the outline no longer names is not
   // part of the paper. Without an outline, every section folder is read.
   const outline = readOutline(paperRoot);
-  let entries: string[];
-  if (outline.ok) {
-    entries = outline.outline.sections.map((s) => sectionFolderName(s.n, s.slug, paperRoot));
-  } else {
-    try {
-      entries = readdirGuardedSync(sectionsDir);
-    } catch (err) {
-      if (err instanceof PaperLinkError) throw err;
-      return []; // no sections dir → nothing to report
-    }
-  }
+  const entries = outline.ok
+    ? outline.outline.sections.map((s) => sectionFolderName(s.n, s.slug, paperRoot))
+    : (readdirOrNullSync(sectionsDir) ?? []); // no sections dir → nothing to report
   const out: Pass2Result[] = [];
   for (const entry of entries) {
     const record = readVerificationRecord(join(sectionsDir, entry, 'VERIFICATION.json'));
@@ -410,14 +396,8 @@ export function readSectionPass2Issues(paperRoot: string): Pass2Result[] {
       continue;
     }
     const vPath = join(sectionsDir, entry, 'VERIFICATION.md');
-    let md: string;
-    try {
-      if (!existsSync(vPath)) continue;
-      md = readFileGuardedSync(vPath, 'utf8');
-    } catch (err) {
-      if (err instanceof PaperLinkError) throw err;
-      continue; // unreadable file → skip (I/O defensive only)
-    }
+    const md = existsSync(vPath) ? readFileOrNullSync(vPath, 'utf8') : null;
+    if (md === null) continue; // missing or unreadable → skip (I/O defensive only)
     out.push(...parseSectionPass2(md, entry));
   }
   return out;
@@ -543,13 +523,8 @@ export async function reCheckFinalMd(
   }
 
   // Step (c): Pass-3 quote re-check only when the citations match.
-  let bibText = '';
-  try {
-    if (existsSync(bibPath)) bibText = readFileGuardedSync(bibPath, 'utf8');
-  } catch (err) {
-    if (err instanceof PaperLinkError) throw err;
-    // Unreadable: read as an empty library.
-  }
+  // Missing or unreadable: read as an empty library.
+  const bibText = (existsSync(bibPath) ? readFileOrNullSync(bibPath, 'utf8') : null) ?? '';
 
   // Read as Pass 1 reads it: the raw fields hold an arXiv ID, which citation-js drops.
   let bib: Bib;
@@ -739,11 +714,8 @@ export const doneCommand = defineCommand({
     const paperRoot = projectRoot();
     const draftPath = join(paperDir(paperRoot), 'DRAFT.md');
 
-    let draftBytes: Buffer;
-    try {
-      draftBytes = readFileGuardedSync(draftPath);
-    } catch (err) {
-      if (err instanceof PaperLinkError) throw err;
+    const draftBytes = readFileOrNullSync(draftPath);
+    if (draftBytes === null) {
       process.stdout.write(
         `pensmith done: no compiled draft at ${draftPath} — run 'pensmith compile' first.\n`,
       );

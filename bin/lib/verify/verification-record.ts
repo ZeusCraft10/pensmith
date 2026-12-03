@@ -21,7 +21,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { z } from 'zod';
-import { atomicWriteFile, PaperLinkError, readFileGuardedSync } from '../atomic-write.js';
+import { atomicWriteFile, PaperLinkError, readFileGuardedSync, readFileOrNullSync } from '../atomic-write.js';
 import { networkMode } from '../network-mode.js';
 import { VERSION } from '../version.generated.js';
 import { computeDraftHash } from '../draft-hash.js';
@@ -102,12 +102,8 @@ export const sha256 = (bytes: Buffer | string): string => createHash('sha256').u
 
 /** The SHA-256 of the bytes at `file`, or null when there is none or it cannot be read. Never throws, except to refuse a link out of .paper/ (PaperLinkError). */
 export function fileSha256(file: string): string | null {
-  try {
-    return sha256(readFileGuardedSync(file));
-  } catch (err) {
-    if (err instanceof PaperLinkError) throw err;
-    return null;
-  }
+  const bytes = readFileOrNullSync(file);
+  return bytes === null ? null : sha256(bytes);
 }
 
 /** `value` as JSON with every object's keys sorted, so equal data always hashes the same. */

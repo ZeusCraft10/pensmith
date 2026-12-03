@@ -16,7 +16,7 @@
 // report emission all run in Tier 2.
 
 import { defineCommand } from 'citty';
-import { PaperLinkError, readFileGuardedSync } from '../lib/atomic-write.js';
+import { readFileOrNullSync } from '../lib/atomic-write.js';
 import { join } from 'node:path';
 import { runCompile, type ReVerifyInput, type ReVerifyResult } from '../lib/compile.js';
 import { parseBibForPass1 } from '../lib/verify/pass1.js';
@@ -38,17 +38,12 @@ import { readAcknowledgements } from '../lib/verify/acknowledgements.js';
  */
 async function productionReVerify(paperRoot: string, input: ReVerifyInput): Promise<ReVerifyResult> {
   const { n, slug, draft } = input;
-  let bibText: string;
-  let planMd: string;
-  try {
-    bibText = readFileGuardedSync(join(paperDir(paperRoot), 'CITATIONS.bib'), 'utf8');
-    planMd = readFileGuardedSync(sectionPlan(n, slug, paperRoot), 'utf8');
-  } catch (err) {
-    if (err instanceof PaperLinkError) throw err;
-    // Missing inputs → treat as a re-verify failure (fail-safe: never let a
-    // stale section escape unverified).
-    return { passed: false, failingCitekeys: [] };
-  }
+  // Missing inputs → treat as a re-verify failure (fail-safe: never let a
+  // stale section escape unverified).
+  const bibText = readFileOrNullSync(join(paperDir(paperRoot), 'CITATIONS.bib'), 'utf8');
+  if (bibText === null) return { passed: false, failingCitekeys: [] };
+  const planMd = readFileOrNullSync(sectionPlan(n, slug, paperRoot), 'utf8');
+  if (planMd === null) return { passed: false, failingCitekeys: [] };
   const assignedSources = assignedSourcesFrom(parseFrontmatter(planMd).frontmatter);
   // An empty CITATIONS.bib is an empty library: every cited key is FABRICATED.
   // The section's acknowledgements apply here as they do in verify.

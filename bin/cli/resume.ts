@@ -11,8 +11,8 @@
 // stdout-only for the underlying verb; the resume summary goes to STDERR (parity).
 
 import { defineCommand } from 'citty';
-import { existsSync, rmSync } from 'node:fs';
-import { PaperLinkError, readFileGuardedSync } from '../lib/atomic-write.js';
+import { rmSync } from 'node:fs';
+import { readJsonRecord } from '../lib/json-record.js';
 import { join } from 'node:path';
 import { paperDir, projectRoot } from '../lib/paths.js';
 import { decisionArgs } from '../lib/router.js';
@@ -21,16 +21,7 @@ import { dispatchVerb, nextStepLine } from '../pensmith.js';
 import { renderLearningEndState, routeNext } from './goal.js';
 
 function safeReadHandoff(paperRoot: string): Handoff | null {
-  const handoffPath = join(paperDir(paperRoot), 'HANDOFF.json');
-  if (!existsSync(handoffPath)) return null;
-  try {
-    const raw = JSON.parse(readFileGuardedSync(handoffPath, 'utf8'));
-    const r = HandoffSchema.safeParse(raw);
-    return r.success ? r.data : null;
-  } catch (err) {
-    if (err instanceof PaperLinkError) throw err;
-    return null;
-  }
+  return readJsonRecord(join(paperDir(paperRoot), 'HANDOFF.json'), HandoffSchema);
 }
 
 export const resumeCommand = defineCommand({

@@ -26,7 +26,7 @@
 
 import { defineCommand } from 'citty';
 import { existsSync } from 'node:fs';
-import { PaperLinkError, readFileGuardedSync } from '../lib/atomic-write.js';
+import { PaperLinkError, readFileGuardedSync, readFileOrNullSync } from '../lib/atomic-write.js';
 import path from 'node:path';
 import { runFreshnessForDraft, renderFreshnessTable, parseBibForPass1, type Bib } from '../lib/verify/pass1.js';
 import { NO_PANDOC_WARNING } from '../lib/verify/pandoc-reading.js';
@@ -59,11 +59,11 @@ import { sectionVerb } from '../lib/router.js';
 
 /** The section's assigned sources from PLAN.md, read once; none when PLAN.md is absent or unreadable. */
 function assignedSourcesOf(planPath: string): string[] {
+  const text = existsSync(planPath) ? readFileOrNullSync(planPath, 'utf8') : null;
+  if (text === null) return [];
   try {
-    if (!existsSync(planPath)) return [];
-    return assignedSourcesFrom(parseFrontmatter(readFileGuardedSync(planPath, 'utf8')).frontmatter);
-  } catch (err) {
-    if (err instanceof PaperLinkError) throw err;
+    return assignedSourcesFrom(parseFrontmatter(text).frontmatter);
+  } catch {
     return [];
   }
 }

@@ -113,19 +113,24 @@ test('done --format docx refuses (exit 2) when PATH offers Pandoc only through a
 });
 
 test('done --format pdf refuses (exit 2) when PATH offers pdflatex only through a relative entry, before anything runs', { skip: !POSIX }, async () => {
-  const { root, abs, log, env } = await plantedPaper();
-  const pandocOnly = tmp('pandoc-only');
-  copyFileSync(join(abs, 'pandoc'), join(pandocOnly, 'pandoc'));
-  chmodSync(join(pandocOnly, 'pandoc'), 0o755);
-  const r = runCli(['done', '--yolo', '--raw', '--format', 'pdf'], root, { ...env, PATH: ['plant', pandocOnly].join(delimiter) });
-  const out = r.stdout + r.stderr;
-  assert.equal(r.status, 2, out);
-  assert.match(out, /pdflatex is found only through the relative PATH entry "plant"/, out);
-  assert.doesNotMatch(out, /No PDF engine is installed/, 'not told to install what is there');
-  const ran = logOf(log);
-  assert.doesNotMatch(ran, /PLANTED/, ran);
-  assert.doesNotMatch(ran, /--to pdf/, `Pandoc was not asked for a PDF:\n${ran}`);
-  assert.ok(!existsSync(join(root, '.paper', 'FINAL.md')), 'the paper is not marked done');
+  // `../../plant` names <root>/plant from the staging folder in .paper/, where
+  // the export runs Pandoc and the PDF engine, but nothing from the paper's
+  // own folder. The check made before the export must look where the run will.
+  for (const entry of ['plant', '../../plant']) {
+    const { root, abs, log, env } = await plantedPaper();
+    const pandocOnly = tmp('pandoc-only');
+    copyFileSync(join(abs, 'pandoc'), join(pandocOnly, 'pandoc'));
+    chmodSync(join(pandocOnly, 'pandoc'), 0o755);
+    const r = runCli(['done', '--yolo', '--raw', '--format', 'pdf'], root, { ...env, PATH: [entry, pandocOnly].join(delimiter) });
+    const out = r.stdout + r.stderr;
+    assert.equal(r.status, 2, out);
+    assert.ok(out.includes(`pdflatex is found only through the relative PATH entry ${JSON.stringify(entry)}`), out);
+    assert.doesNotMatch(out, /No PDF engine is installed/, 'not told to install what is there');
+    const ran = logOf(log);
+    assert.doesNotMatch(ran, /PLANTED/, ran);
+    assert.doesNotMatch(ran, /--to pdf/, `Pandoc was not asked for a PDF:\n${ran}`);
+    assert.ok(!existsSync(join(root, '.paper', 'FINAL.md')), 'the paper is not marked done');
+  }
 });
 
 /**
@@ -165,23 +170,4 @@ test('runPandoc runs the pandoc of the first absolute PATH folder, never one in 
     if (before === undefined) delete process.env['PATH'];
     else process.env['PATH'] = before;
   }
-});
-
-test('done --format pdf names a relative PATH entry that offers pdflatex only from the export’s staging folder', { skip: !POSIX }, async () => {
-  // `../../plant` names <root>/plant from the staging folder in .paper/, where
-  // the export runs Pandoc and the PDF engine, but nothing from the paper's
-  // own folder. The check made before the export must look where the run will.
-  const { root, abs, log, env } = await plantedPaper();
-  const pandocOnly = tmp('pandoc-only');
-  copyFileSync(join(abs, 'pandoc'), join(pandocOnly, 'pandoc'));
-  chmodSync(join(pandocOnly, 'pandoc'), 0o755);
-  const r = runCli(['done', '--yolo', '--raw', '--format', 'pdf'], root, { ...env, PATH: ['../../plant', pandocOnly].join(delimiter) });
-  const out = r.stdout + r.stderr;
-  assert.equal(r.status, 2, out);
-  assert.match(out, /pdflatex is found only through the relative PATH entry "\.\.\/\.\.\/plant"/, out);
-  assert.doesNotMatch(out, /No PDF engine is installed/, 'not told to install what is there');
-  const ran = logOf(log);
-  assert.doesNotMatch(ran, /PLANTED/, ran);
-  assert.doesNotMatch(ran, /--to pdf/, `Pandoc was not asked for a PDF:\n${ran}`);
-  assert.ok(!existsSync(join(root, '.paper', 'FINAL.md')), 'the paper is not marked done');
 });

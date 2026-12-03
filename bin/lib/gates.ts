@@ -18,7 +18,7 @@
 
 import { join } from 'node:path';
 import { z } from 'zod';
-import { PaperLinkError, readdirGuardedSync, removePath } from './atomic-write.js';
+import { readdirOrNullSync, removePath } from './atomic-write.js';
 import { EXIT_NEEDS_ANSWER } from './exit-codes.js';
 import { readJsonRecord, writeJsonRecord } from './json-record.js';
 import { paperGatesDir } from './paths.js';
@@ -135,14 +135,8 @@ export function readGateByRef(paperRoot: string, ref: string): GateRecord | null
 
 /** Every decision kept for the paper, oldest first. Never throws, except to refuse a link out of .paper/ (PaperLinkError). */
 export function listGates(paperRoot: string): GateRecord[] {
-  let names: string[];
-  try {
-    names = readdirGuardedSync(paperGatesDir(paperRoot)).filter((f) => f.endsWith('.json'));
-  } catch (err) {
-    if (err instanceof PaperLinkError) throw err;
-    return [];
-  }
-  return names
+  return (readdirOrNullSync(paperGatesDir(paperRoot)) ?? [])
+    .filter((f) => f.endsWith('.json'))
     .map((f) => readGateFile(join(paperGatesDir(paperRoot), f)))
     .filter((r): r is GateRecord => r !== null)
     .sort((a, b) => a.created_at.localeCompare(b.created_at));

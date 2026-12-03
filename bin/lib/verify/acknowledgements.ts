@@ -16,7 +16,7 @@
 
 import { existsSync } from 'node:fs';
 import { z } from 'zod';
-import { atomicWriteFile, PaperLinkError, readFileGuardedSync } from '../atomic-write.js';
+import { atomicWriteFile, readFileOrNullSync } from '../atomic-write.js';
 import { workIdentifiers } from './resolve.js';
 import { sha256 as sha256Hex } from './verification-record.js';
 
@@ -68,13 +68,8 @@ export function readAcknowledgements(file: string): {
   sha256: string | null;
 } {
   if (!existsSync(file)) return { acknowledgements: [], unreadable: false, sha256: null };
-  let bytes: Buffer;
-  try {
-    bytes = readFileGuardedSync(file);
-  } catch (err) {
-    if (err instanceof PaperLinkError) throw err;
-    return { acknowledgements: [], unreadable: true, sha256: null };
-  }
+  const bytes = readFileOrNullSync(file);
+  if (bytes === null) return { acknowledgements: [], unreadable: true, sha256: null };
   const sha256 = sha256Hex(bytes);
   try {
     const parsed = AcknowledgementsFileSchema.safeParse(JSON.parse(bytes.toString('utf8')));

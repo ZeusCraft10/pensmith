@@ -38,10 +38,10 @@ import { atomicRename, atomicWriteFile, ensureDir, makeTempDir, readdirGuarded, 
 import { citedKeys, exportCitations, findCitations, type Citation } from './citation-grammar.js';
 import { cslHtmlToLatex, cslHtmlToMarkdown, escapeLatexText } from './csl-html.js';
 import { readBibEntries, readIdentifierFields, selectEntries, toBibtex, toRis, type CslEntry } from './export-bib.js';
-import { isPandocPresent, isPdfEnginePresent, programToRun, relativePathProgram } from './ecosystem-presence.js';
+import { isPandocPresent, isPdfEnginePresent, programToRun, relativeEntryReason, relativeEntryRemedy, relativePathProgram } from './ecosystem-presence.js';
 import { exportReplacedDir, homeDirs, packageRoot, paperDir, paperFinalStagedFile, realPath } from './paths.js';
 import { describeFinding, EPOCH_W3CDTF, scanExportBuffer, type TraceFormat } from './trace-scan.js';
-import { lastLines, PANDOC_READER, PandocError, runPandoc, TEX_REFUSED_READ, TEX_SANDBOX_ENV } from './pandoc.js';
+import { lastLines, PANDOC_READER, PandocError, runPandoc, TEX_REFUSED_READ, TEX_SANDBOX_ENV, type PandocRunOptions } from './pandoc.js';
 import { commandPattern, unlistedMathCommands } from './tex-math.js';
 import { mathPandocCannotRead, readWithPandoc, type PandocReading } from './verify/pandoc-reading.js';
 import { sha256 } from './verify/verification-record.js';
@@ -474,14 +474,14 @@ const STAGED: AtomicWriteOptions = { fsync: false };
  * the engine up by name from the export's folder. Exported for its test.
  */
 export async function runExportPandoc(args: string[], cwd: string, format: ExportFormat): Promise<string> {
-  let engine: string[] = [];
+  let run: { args: string[]; opts: PandocRunOptions } = { args, opts: { cwd } };
   if (format === 'pdf') {
     const pdflatex = programToRun('pdflatex', cwd);
     if (pdflatex === null) throw new ExportError('missing-tool', 'No PDF engine is installed (Pandoc needs pdflatex).');
-    engine = [`--pdf-engine=${pdflatex}`];
+    run = { args: [...args, `--pdf-engine=${pdflatex}`], opts: { cwd, env: TEX_SANDBOX_ENV } };
   }
   try {
-    return (await runPandoc([...args, ...engine], { cwd, ...(format === 'pdf' ? { env: TEX_SANDBOX_ENV } : {}) })).stderr;
+    return (await runPandoc(run.args, run.opts)).stderr;
   } catch (err) {
     if (!(err instanceof PandocError)) throw err;
     if (err.kind === 'missing') throw new ExportError('missing-tool', err.message);
@@ -678,9 +678,9 @@ export function formatUnavailable(
   if (format !== 'docx' && format !== 'pdf') return null;
   // The staging folder is made only once the export starts; a name in the
   // same folder resolves a relative entry (`../../tools`) as it will.
-  const runFrom = [join(paper, STAGE_PREFIX), process.cwd()];
+  const stage = join(paper, STAGE_PREFIX);
   if (!pandocPresent) {
-    const relative = relativePathProgram('pandoc', runFrom);
+    const relative = relativePathProgram('pandoc', stage);
     if (relative) return onRelativePath('Pandoc', relative.entry, format, 'md');
     return {
       reason: `Pandoc is not installed, so a .${format} cannot be made.`,
@@ -688,7 +688,7 @@ export function formatUnavailable(
     };
   }
   if (format === 'pdf' && !pdfEnginePresent()) {
-    const relative = relativePathProgram('pdflatex', runFrom);
+    const relative = relativePathProgram('pdflatex', stage);
     if (relative) return onRelativePath('pdflatex', relative.entry, format, 'docx or md');
     return {
       reason: 'No PDF engine is installed (Pandoc needs pdflatex), so a .pdf cannot be made.',
@@ -705,8 +705,8 @@ export function formatUnavailable(
  */
 function onRelativePath(program: string, entry: string, format: ExportFormat, other: string): { reason: string; remedy: string } {
   return {
-    reason: `${program} is found only through the relative PATH entry ${JSON.stringify(entry)}, and pensmith runs ${program} only from an absolute PATH folder, so a .${format} cannot be made.`,
-    remedy: `If that is the ${program} you installed, put its folder on PATH as an absolute path; or export with --format ${other}.`,
+    reason: `${relativeEntryReason(program, entry)}, so a .${format} cannot be made.`,
+    remedy: `${relativeEntryRemedy(program)}; or export with --format ${other}.`,
   };
 }
 

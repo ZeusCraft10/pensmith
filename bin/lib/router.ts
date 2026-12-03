@@ -63,7 +63,7 @@
 // reuses it, so nothing does a raw unguarded parse of a PLAN.md.
 
 import { existsSync } from 'node:fs';
-import { PaperLinkError, readFileGuardedSync } from './atomic-write.js';
+import { PaperLinkError, readFileGuardedSync, readFileOrNullSync } from './atomic-write.js';
 import { join } from 'node:path';
 import { loadState, StateNotFoundError } from './state.js';
 import {
@@ -206,15 +206,16 @@ export function researchDone(pDir: string): boolean | null {
   if (existsSync(join(pDir, 'RESEARCH.md'))) return true;
   const file = join(pDir, 'LIBRARY.json');
   if (!existsSync(file)) return false;
+  const text = readFileOrNullSync(file, 'utf8');
+  if (text === null) return null;
   try {
-    const lib: unknown = JSON.parse(readFileGuardedSync(file, 'utf8'));
+    const lib: unknown = JSON.parse(text);
     if (Array.isArray(lib)) return true;
     if (!lib || typeof lib !== 'object') return null;
     const { $schemaVersion: version, researched_at: at } = lib as { $schemaVersion?: unknown; researched_at?: unknown };
     if (typeof version !== 'number' || version < 2) return true;
     return typeof at === 'string';
-  } catch (err) {
-    if (err instanceof PaperLinkError) throw err;
+  } catch {
     return null;
   }
 }
@@ -230,16 +231,6 @@ export interface ResolveOptions {
    * `{ verb:'status', reason:'done' }` instead of advancing to outline.
    */
   stopAfterResearch?: boolean;
-}
-
-/** The bytes at `path`, or null when it cannot be read. */
-function bytesOrNull(path: string): Buffer | null {
-  try {
-    return readFileGuardedSync(path);
-  } catch (err) {
-    if (err instanceof PaperLinkError) throw err;
-    return null;
-  }
 }
 
 /** Each blocking verdict of `record` as `VERDICT [@key]` (or the text, for a citation typed as text). */
@@ -311,7 +302,7 @@ function routeRecorded(
   if (record.slug !== slug) {
     return { verb: 'verify', n, slug, why: `${where}'s VERIFICATION.json is the record of section ${record.section} (${record.slug})` };
   }
-  const draft = bytesOrNull(sectionDraft(n, slug, paperRoot));
+  const draft = readFileOrNullSync(sectionDraft(n, slug, paperRoot));
   if (draft === null) {
     return { verb: 'write', n, slug, force: true, why: `${where} has no DRAFT.md to compile` };
   }
@@ -485,7 +476,7 @@ function compileDue(
   through: ReadonlyMap<string, { draft: string; verification: string }>,
 ): RouterDecision {
   const pDir = paperDir(paperRoot);
-  const draft = bytesOrNull(join(pDir, 'DRAFT.md'));
+  const draft = readFileOrNullSync(join(pDir, 'DRAFT.md'));
   if (draft === null) return { verb: 'compile', why: 'every section is through verification and nothing is compiled yet' };
   const read = readCompileManifest(paperRoot);
   if (!read.ok) return { verb: 'compile', why: `.paper/DRAFT.md was not produced by a gated compile (${read.why})` };
@@ -506,15 +497,14 @@ function compileDue(
     if (h.verification !== s.verification_sha256) return { verb: 'compile', why: `${where} was verified again since compile` };
   }
   if (m.bib_sha256 !== undefined) {
-    const bib = bytesOrNull(join(pDir, 'CITATIONS.bib'));
-    if (bibFileSha256(bib === null ? null : bib.toString('utf8')) !== m.bib_sha256) {
+    if (bibFileSha256(readFileOrNullSync(join(pDir, 'CITATIONS.bib'), 'utf8')) !== m.bib_sha256) {
       return { verb: 'compile', why: '.paper/CITATIONS.bib changed since compile' };
     }
   }
 
   // Compiled from the paper as it is: exported yet?
   const exported = readExportRecord(paperRoot);
-  const final = bytesOrNull(paperFinalFile(paperRoot));
+  const final = readFileOrNullSync(paperFinalFile(paperRoot));
   if (exported === null || final === null) return { verb: 'done', why: 'the compiled draft has not been exported yet' };
   if (exported.draft_sha256 !== m.draft_sha256 || sha256(final) !== exported.final_sha256) {
     return { verb: 'done', why: 'the last export was of an earlier compile' };

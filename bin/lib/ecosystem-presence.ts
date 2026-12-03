@@ -48,7 +48,7 @@ function executable(file: string): string | null {
  * before PATH, and an empty or relative PATH entry does the same anywhere.
  * Every program pensmith runs is run by the path this gives.
  */
-export function findProgram(bin: string): string | null {
+function findProgram(bin: string): string | null {
   for (const dir of pathEntries(process.env['PATH'])) {
     if (!isAbsolute(dir)) continue;
     for (const name of programNames(bin)) {
@@ -57,6 +57,21 @@ export function findProgram(bin: string): string | null {
     }
   }
   return null;
+}
+
+/**
+ * Why pensmith will not run `program`, which PATH offers only through the
+ * relative entry `entry` (found as `file`, when given). The run's refusal and
+ * the export's check made before it both say it this way.
+ */
+export function relativeEntryReason(program: string, entry: string, file?: string): string {
+  return `${program} is found only through the relative PATH entry ${JSON.stringify(entry)}${file === undefined ? '' : ` (${file})`}, ` +
+    `and pensmith runs ${program} only from an absolute PATH folder`;
+}
+
+/** What to do about the relative PATH entry relativeEntryReason names. */
+export function relativeEntryRemedy(program: string): string {
+  return `If that is the ${program} you installed, put its folder on PATH as an absolute path`;
 }
 
 /**
@@ -69,9 +84,8 @@ export class RelativeProgramPathError extends Error {
   readonly exitCode = EXIT_REFUSED;
   constructor(program: string, entry: string, file: string) {
     super(
-      `${program} is found only through the relative PATH entry ${JSON.stringify(entry)} (${file}), and pensmith runs ${program} only ` +
-        `from an absolute PATH folder: a relative entry finds whatever ${program} the folder it runs in holds. ` +
-        `If that is the ${program} you installed, put its folder on PATH as an absolute path.`,
+      `${relativeEntryReason(program, entry, file)}: a relative entry finds whatever ${program} the folder it runs in holds. ` +
+        `${relativeEntryRemedy(program)}.`,
     );
     this.name = 'RelativeProgramPathError';
   }
@@ -79,15 +93,16 @@ export class RelativeProgramPathError extends Error {
 
 /**
  * When `bin` is in no absolute PATH folder (findProgram gives null), the
- * relative or empty PATH entry that would find it from one of `cwds`, and
- * the file it would find; null when none does.
+ * relative or empty PATH entry that would find it from `cwd`, the folder it
+ * is to run in, or from the current folder, and the file it would find; null
+ * when none does.
  */
-export function relativePathProgram(bin: string, cwds: readonly string[] = [process.cwd()]): { entry: string; file: string } | null {
+export function relativePathProgram(bin: string, cwd: string): { entry: string; file: string } | null {
   for (const entry of pathEntries(process.env['PATH'])) {
     if (isAbsolute(entry)) continue;
-    for (const cwd of cwds) {
+    for (const from of [cwd, process.cwd()]) {
       for (const name of programNames(bin)) {
-        const file = executable(resolve(cwd, entry, name));
+        const file = executable(resolve(from, entry, name));
         if (file !== null) return { entry, file };
       }
     }
@@ -103,7 +118,7 @@ export function relativePathProgram(bin: string, cwds: readonly string[] = [proc
 export function programToRun(bin: string, cwd: string): string | null {
   const file = findProgram(bin);
   if (file !== null) return file;
-  const relative = relativePathProgram(bin, [cwd, process.cwd()]);
+  const relative = relativePathProgram(bin, cwd);
   if (relative) throw new RelativeProgramPathError(bin, relative.entry, relative.file);
   return null;
 }

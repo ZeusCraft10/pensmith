@@ -17,7 +17,8 @@
 import { defineCommand } from 'citty';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { atomicWriteFile, PaperLinkError, readFileGuardedSync } from '../lib/atomic-write.js';
+import { atomicWriteFile, readFileGuardedSync } from '../lib/atomic-write.js';
+import { readJsonRecord } from '../lib/json-record.js';
 import { readGoalFromConfig } from './goal.js';
 import { sectionDraft, sectionPlan, paperDir, projectRoot } from '../lib/paths.js';
 import { updatePlanFrontmatter } from '../lib/plan-status.js';
@@ -111,14 +112,7 @@ export function resolveVoiceHint(input: {
  * partial STYLE.json falls back to the default tone; it never stops `write`.
  */
 function loadStyleProfile(paperRoot: string): StyleProfile | undefined {
-  const stylePath = path.join(paperDir(paperRoot), 'STYLE.json');
-  if (!existsSync(stylePath)) return undefined;
-  try {
-    return StyleProfileSchema.parse(JSON.parse(readFileGuardedSync(stylePath, 'utf8')));
-  } catch (err) {
-    if (err instanceof PaperLinkError) throw err;
-    return undefined;
-  }
+  return readJsonRecord(path.join(paperDir(paperRoot), 'STYLE.json'), StyleProfileSchema) ?? undefined;
 }
 
 /**

@@ -26,7 +26,7 @@
 
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, realpathSync, statSync } from 'node:fs';
-import { PaperLinkError, readFileGuardedSync } from './atomic-write.js';
+import { PaperLinkError, readFileGuardedSync, readFileOrNullSync } from './atomic-write.js';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -286,12 +286,8 @@ export function pensmithStateId(text: string): string | null {
 
 /** The identity of the STATE.json pensmith wrote at `file`; null for any other file, or none. */
 export function pensmithStateIdAt(file: string): string | null {
-  try {
-    return pensmithStateId(readFileGuardedSync(file, 'utf8'));
-  } catch (err) {
-    if (err instanceof PaperLinkError) throw err;
-    return null;
-  }
+  const text = readFileOrNullSync(file, 'utf8');
+  return text === null ? null : pensmithStateId(text);
 }
 
 /**
@@ -362,8 +358,8 @@ function folderKey(p: string): string {
  * (/tmp, a scratch disk) could leave one there, and a paper read through it
  * is refused, so taking it would stop pensmith in every folder below. The
  * current folder's own .paper is taken even as a link, so that the command
- * refuses it by name. `uid`, when given, is the user that .paper/ must
- * belong to.
+ * refuses it by name. `uid`, when given, is the user that the .paper/ of a
+ * folder above must belong to.
  */
 function holdsPaper(dir: string, above: boolean, uid: number | null): boolean {
   const paper = path.join(dir, '.paper');
@@ -374,7 +370,7 @@ function holdsPaper(dir: string, above: boolean, uid: number | null): boolean {
     return false;
   }
   if (!st.isDirectory()) return false;
-  if (uid !== null && st.uid !== uid) return false;
+  if (above && uid !== null && st.uid !== uid) return false;
   return isPensmithPaperFolder(paper);
 }
 
@@ -398,7 +394,7 @@ export function findPaperRoot(
   const homes = new Set((opts.homes ?? homeDirs()).flatMap((h) => [folderKey(h), folderKey(realPath(h))]));
   const uid = opts.uid !== undefined ? opts.uid : typeof process.getuid === 'function' ? process.getuid() : null;
   for (let dir = first; ; dir = path.dirname(dir)) {
-    if (dir === first ? holdsPaper(dir, false, null) : holdsPaper(dir, true, uid)) return dir;
+    if (holdsPaper(dir, dir !== first, uid)) return dir;
     if (homes.has(folderKey(dir)) || path.dirname(dir) === dir) return null;
   }
 }
@@ -492,6 +488,18 @@ export function paperOutlineFile(root: string = projectRoot()): string {
 /** `<root>/.paper/INTAKE.json`: the answers intake collected (bin/lib/intake-record.ts). */
 export function paperIntakeFile(root: string = projectRoot()): string {
   return path.join(paperDir(root), 'INTAKE.json');
+}
+
+/**
+ * `<root>/.paper/INTAKE.pending.json`: where intake (bin/cli/intake.ts) keeps
+ * what a run without a terminal left open: the options it was given, the
+ * questions it is waiting on and the answers already given, the last two
+ * keyed on the assignment. The answering run then asks the model nothing,
+ * need not repeat the options, and a client can answer the questions a few at
+ * a time. It is there before STATE.json is.
+ */
+export function paperIntakePendingFile(root: string = projectRoot()): string {
+  return path.join(paperDir(root), 'INTAKE.pending.json');
 }
 
 /** `<root>/.paper/PROJECT.md`: the assignment intake keeps, word for word (bin/lib/intake-record.ts). */

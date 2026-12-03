@@ -38,12 +38,12 @@ import { existsSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { loadPrompt, interpolate } from '../lib/prompt-loader.js';
 import { ask, canAskInTerminal, PromptAbortedError, PromptTimeoutError, type AskOptions } from '../lib/prompts.js';
-import { atomicWriteFile, PaperLinkError, readdirGuardedSync, readFileGuardedSync, removePath } from '../lib/atomic-write.js';
+import { atomicWriteFile, PaperLinkError, readdirGuardedSync, readFileGuardedSync, readFileOrNullSync, removePath } from '../lib/atomic-write.js';
 import { redactPii, diffPii } from '../lib/pii.js';
 import { complete, keyMissing, refuseNoKey } from '../lib/anthropic.js';
 import { SUPPORTED_STYLES } from '../lib/citations.js';
 import { EXIT_NEEDS_ANSWER, EXIT_REFUSED } from '../lib/exit-codes.js';
-import { currentFolderRoot, paperConfigFile, paperDir, paperIntakeFile, paperProjectFile, paperStateFile, projectRoot } from '../lib/paths.js';
+import { currentFolderRoot, paperConfigFile, paperDir, paperIntakeFile, paperIntakePendingFile, paperProjectFile, paperStateFile, projectRoot } from '../lib/paths.js';
 import { ensurePaperGitignore } from '../lib/paper-gitignore.js';
 import { readProjectConfig } from '../lib/project-config.js';
 import { setConfigValues } from '../lib/config-edit.js';
@@ -247,7 +247,7 @@ function intakeReplacedDir(cwd: string): string {
 
 /** The intake files `--force` moves aside before starting over. */
 function intakeFiles(cwd: string): string[] {
-  return [paperProjectFile(cwd), paperIntakeFile(cwd), path.join(paperDir(cwd), 'INTAKE.md'), rawAssignmentFile(cwd), pendingFile(cwd)];
+  return [paperProjectFile(cwd), paperIntakeFile(cwd), path.join(paperDir(cwd), 'INTAKE.md'), rawAssignmentFile(cwd), paperIntakePendingFile(cwd)];
 }
 
 /** Whether `p` is a folder (or a link to one). */
@@ -313,17 +313,6 @@ function parseAnswersArg(raw: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-/**
- * Where intake keeps what a run without a terminal left open: the options it
- * was given, the questions it is waiting on and the answers already given,
- * the last two keyed on the assignment. The answering run then asks the model
- * nothing, need not repeat the options, and a client can answer the questions
- * a few at a time.
- */
-function pendingFile(cwd: string): string {
-  return path.join(paperDir(cwd), 'INTAKE.pending.json');
-}
-
 type Answers = Partial<Record<QuestionId, string | number>>;
 
 /**
@@ -339,11 +328,12 @@ interface RunSettings {
 
 /** The pending file as JSON, or null (none, or a file pensmith cannot use). */
 function readPendingJson(cwd: string): Record<string, unknown> | null {
+  const text = readFileOrNullSync(paperIntakePendingFile(cwd), 'utf8');
+  if (text === null) return null;
   try {
-    const v: unknown = JSON.parse(readFileGuardedSync(pendingFile(cwd), 'utf8'));
+    const v: unknown = JSON.parse(text);
     return v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
-  } catch (err) {
-    if (err instanceof PaperLinkError) throw err;
+  } catch {
     return null;
   }
 }
@@ -411,7 +401,7 @@ async function writePending(
   cwd: string,
   kept: { assignment_sha256?: string; answers_key?: string | null; questions?: Question[]; answers: Answers; settings: RunSettings },
 ): Promise<void> {
-  await atomicWriteFile(pendingFile(cwd), JSON.stringify(kept, null, 2) + '\n');
+  await atomicWriteFile(paperIntakePendingFile(cwd), JSON.stringify(kept, null, 2) + '\n');
 }
 
 /** Where the raw assignment is kept when PII redaction is on (.paper/.gitignore keeps it out of git). */
@@ -457,14 +447,9 @@ async function keepAssignment(cwd: string, raw: string, piiRedact: boolean, repo
  * PROJECT.md's own text.
  */
 function keptRawAssignment(cwd: string, stored: string): string {
-  try {
-    const raw = readFileGuardedSync(rawAssignmentFile(cwd), 'utf8').trim();
-    if (raw && redactPii(raw).trim() === stored) return raw;
-  } catch (err) {
-    if (err instanceof PaperLinkError) throw err;
-    // none kept: PROJECT.md's text is the one there is
-  }
-  return stored;
+  // None kept: PROJECT.md's text is the one there is.
+  const raw = readFileOrNullSync(rawAssignmentFile(cwd), 'utf8')?.trim();
+  return raw && redactPii(raw).trim() === stored ? raw : stored;
 }
 
 /** The clarifier's answer for `assignment`, or null when no model ran. */
@@ -614,7 +599,7 @@ export const intakeCommand = defineCommand({
     // Where a new paper goes, said once by the run that keeps its first part
     // (the assignment, or answers waiting for it), so one started in the
     // wrong folder is seen at once.
-    const startsNew = ![paperStateFile(root), paperIntakeFile(root), paperProjectFile(root), pendingFile(root)].some((f) => existsSync(f));
+    const startsNew = ![paperStateFile(root), paperIntakeFile(root), paperProjectFile(root), paperIntakePendingFile(root)].some((f) => existsSync(f));
     const announce = (): void => {
       if (startsNew) process.stdout.write(`pensmith new: starting a new paper in ${root}\n`);
     };
@@ -835,7 +820,7 @@ export const intakeCommand = defineCommand({
     await atomicWriteFile(paperIntakeFile(root), JSON.stringify(intake, null, 2) + '\n');
     const intakeMd = path.join(paperDir(root), 'INTAKE.md');
     await atomicWriteFile(intakeMd, renderIntakeMd(intake));
-    await removePath(pendingFile(root));
+    await removePath(paperIntakePendingFile(root));
 
     try {
       await initState(root);

@@ -12,7 +12,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync,
+  existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
@@ -25,6 +25,7 @@ import { resolveCitationStyle } from '../bin/lib/citation-style.js';
 import { readGptzeroConsent } from '../bin/lib/honesty.js';
 import { readPaperConfigStrict, readProjectConfig } from '../bin/lib/project-config.js';
 import { scriptedCli } from './lib/cli-env.js';
+import { filesUnder } from './lib/files.js';
 import { compiledPaper, runCli, startedPaper } from './lib/export-fixture.js';
 import { INTAKE_ANSWERS_JSON } from './lib/intake-answers.js';
 
@@ -50,14 +51,7 @@ function linkTo(file: string, target: string): void {
 
 /** Every file's text under `dir`, links not followed. */
 function textUnder(dir: string): string {
-  let out = '';
-  for (const name of readdirSync(dir, { withFileTypes: true })) {
-    const p = join(dir, name.name);
-    if (name.isSymbolicLink()) continue;
-    if (name.isDirectory()) out += textUnder(p);
-    else out += readFileSync(p, 'utf8');
-  }
-  return out;
+  return filesUnder(dir).filter((f) => !lstatSync(f).isSymbolicLink()).map((f) => readFileSync(f, 'utf8')).join('');
 }
 
 const DRAFT = 'Attention lets a model weigh every token of its input.\n';
@@ -119,12 +113,11 @@ test('a .paper/ folder that is itself a link is never read: status refuses and p
 });
 
 test('a sections/ folder that links out is never listed or read', async () => {
-  const { root, section } = await verifiedPaper();
+  const { root } = await verifiedPaper();
   const away = tmp('sections-away');
   renameSync(join(root, '.paper', 'sections'), join(away, 'sections'));
   writeFileSync(join(away, 'sections', '01-intro', 'DRAFT.md'), `Moved ${SECRET}.\n`);
   symlinkSync(join(away, 'sections'), join(root, '.paper', 'sections'), 'dir');
-  void section;
   const r = runCli(['verify', '1'], root, { PENSMITH_OFFLINE: '1' });
   assertRefusedRead(r, 'sections');
 });

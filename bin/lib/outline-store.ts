@@ -16,14 +16,13 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod/v4';
-import { atomicWriteFile, PaperLinkError, readdirGuardedSync, readFileGuardedSync } from './atomic-write.js';
+import { atomicWriteFile, readdirOrNullSync, readFileOrNullSync } from './atomic-write.js';
 import { frontmatterProblem, parseFrontmatter, serializeFrontmatter } from './frontmatter.js';
 import {
-  headingProblems,
+  listProblems,
   outlineMdHash,
   sourceProblems,
   StoredOutlineSchema,
-  structureProblems,
   type CheckedSection,
   type OutlineSection,
   type StoredOutline,
@@ -77,7 +76,7 @@ export interface OutlineRules {
 
 /** Every reason `outline` cannot be the paper's section list; empty when it can. */
 export function outlineProblems(outline: { title: string; sections: readonly CheckedSection[] }, rules: OutlineRules): string[] {
-  const problems = [...structureProblems(outline.sections), ...headingProblems(outline.title, outline.sections)];
+  const problems = listProblems(outline.title, outline.sections);
   if (rules.counterargumentRequired && !outline.sections.some((s) => s.counterargument === true)) {
     problems.push('the paper needs a counterargument and rebuttal section, and no section is marked as one');
   }
@@ -108,13 +107,13 @@ export function renderOutlineMd(outline: Outline): string {
  * user's to fix, not a stub to replace).
  */
 function planStatus(planPath: string): string | null {
+  const text = readFileOrNullSync(planPath, 'utf8');
+  if (text === null) return null;
   try {
-    const text = readFileGuardedSync(planPath, 'utf8');
     if (frontmatterProblem(text) !== null) return null;
     const status = parseFrontmatter(text).frontmatter['status'];
     return typeof status === 'string' ? status : 'stub';
-  } catch (err) {
-    if (err instanceof PaperLinkError) throw err;
+  } catch {
     return null;
   }
 }
@@ -134,12 +133,7 @@ export function stubPlan(s: OutlineSection): string {
 
 /** The section folders under `root`'s .paper/sections/, by name. */
 function sectionFoldersOnDisk(root: string): string[] {
-  try {
-    return readdirGuardedSync(path.join(paperDir(root), 'sections')).filter((d) => parseSectionDirName(d) !== null).sort();
-  } catch (err) {
-    if (err instanceof PaperLinkError) throw err;
-    return [];
-  }
+  return (readdirOrNullSync(path.join(paperDir(root), 'sections')) ?? []).filter((d) => parseSectionDirName(d) !== null).sort();
 }
 
 /**

@@ -17,13 +17,12 @@
 // stdout-only (no console.*, so stdout carries only what the verb prints).
 
 import { existsSync } from 'node:fs';
-import path from 'node:path';
 import { defineCommand } from 'citty';
 import { loadState, StateNotFoundError } from '../lib/state.js';
 import { readOutline } from '../lib/outline-read.js';
 import type { State } from '../lib/schemas/state.js';
 import { decisionFlags, readSectionState } from '../lib/router.js';
-import { paperDir, sectionPlan, projectRoot } from '../lib/paths.js';
+import { paperIntakePendingFile, sectionPlan, projectRoot } from '../lib/paths.js';
 import { routeNext } from './goal.js';
 import { EXIT_ERROR, EXIT_REFUSED } from '../lib/exit-codes.js';
 import { PaperLinkError } from '../lib/atomic-write.js';
@@ -44,7 +43,7 @@ export const statusCommand = defineCommand({
       if (e instanceof PaperLinkError) throw e;
       if (e instanceof StateNotFoundError) {
         // An intake under way has no STATE.json yet; `pensmith new` goes on with it only in the paper's own folder.
-        if (existsSync(path.join(paperDir(paperRoot), 'INTAKE.pending.json'))) {
+        if (existsSync(paperIntakePendingFile(paperRoot))) {
           process.stdout.write(`pensmith status: the paper in ${paperRoot} has its intake under way — run \`pensmith new\` in ${paperRoot} to answer its questions.\n`);
           process.exitCode = EXIT_REFUSED;
           return { ok: false, reason: 'intake-pending' };

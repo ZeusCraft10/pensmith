@@ -14,7 +14,7 @@
 // instead. `--research` is refused: no section-scoped search is wired yet.
 
 import { defineCommand } from 'citty';
-import { atomicWriteFile, PaperLinkError, readFileGuardedSync } from '../lib/atomic-write.js';
+import { atomicWriteFile, readFileOrNullSync } from '../lib/atomic-write.js';
 import { sectionPlan, projectRoot } from '../lib/paths.js';
 import { runRevise } from '../lib/revise.js';
 import { proposeSwap } from '../lib/revise-swap.js';
@@ -44,12 +44,13 @@ function upstreamPlans(root: string, outline: CheckedOutline, entry: SectionEntr
   for (const dep of entry.depends_on) {
     const s = outline.sections.find((x) => x.slug === dep);
     if (!s) continue;
+    const text = readFileOrNullSync(sectionPlan(s.n, s.slug, root), 'utf8');
+    if (text === null) continue; // not planned yet
     try {
-      const { body, frontmatter } = parseFrontmatter(readFileGuardedSync(sectionPlan(s.n, s.slug, root), 'utf8'));
+      const { body, frontmatter } = parseFrontmatter(text);
       if (frontmatter['status'] !== 'stub' && frontmatter['placeholder'] !== true) out.push({ slug: s.slug, brief: body.trim().slice(0, 2000) });
-    } catch (err) {
-      if (err instanceof PaperLinkError) throw err;
-      // not planned yet
+    } catch {
+      // frontmatter that cannot be read: not planned yet
     }
   }
   return escapeTemplateTokens(JSON.stringify(out, null, 2));
@@ -167,13 +168,8 @@ export const planCommand = defineCommand({
     const targetPath = sectionPlan(n, slug, root);
     const existing = readSectionState(targetPath);
     if (!existing.absent && args.force !== true) {
-      let text = '';
-      try {
-        text = readFileGuardedSync(targetPath, 'utf8');
-      } catch (err) {
-        if (err instanceof PaperLinkError) throw err;
-        // unreadable: refused below, as corrupt
-      }
+      // unreadable: refused below, as corrupt
+      const text = readFileOrNullSync(targetPath, 'utf8') ?? '';
       const broken = existing.corrupt ? 'it cannot be read' : frontmatterProblem(text);
       if (!isPlaceholderText(text) && (broken !== null || existing.status !== 'stub')) {
         process.stderr.write(
