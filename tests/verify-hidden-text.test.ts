@@ -24,7 +24,9 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { rawKeys, VISIBLE_ISLANDS_BIB, verifySection, type VerifiedSection } from './lib/verify-cli.js';
 import { compiledPaper, pathWithoutPandoc, runCli } from './lib/export-fixture.js';
-import { quotationAfterMathInDefinition, TYPED_AFTER_ENDED_MATH, TYPED_AFTER_RUN_ON_MATH, typedRows } from './lib/math-lines.js';
+import {
+  quotationAfterMathInDefinition, TYPED_AFTER_ENDED_MATH, TYPED_AFTER_RUN_ON_MATH, TYPED_IN_LAZY_NOTE, typedRows,
+} from './lib/math-lines.js';
 
 const KEY = 'islands';
 const BIB = VISIBLE_ISLANDS_BIB(KEY);
@@ -259,6 +261,30 @@ test("verify without Pandoc: typed citations after a `$` that ends math where Pa
     assert.match(v.out, /Pandoc is not installed/, shape);
     assert.equal(v.status, 2, `${shape}\n${v.out}`);
     assert.equal(v.record.status, 'failed', shape);
+  }
+});
+
+test('verify and done without Pandoc: typed citations in a note or a definition after a list-marker line that continues it lazily are RAW_CITATION and block', async () => {
+  // Pandoc keeps the lazy line in the note or the definition, so the
+  // paragraph after it, four columns in, is the note's text and Pandoc
+  // prints the typed citations there. Read as out of the note, it would be
+  // an indented code block, and without Pandoc nothing else reads it.
+  const PATH = pathWithoutPandoc();
+  for (const typed of TYPED_IN_LAZY_NOTE) {
+    const { shape, md } = typed;
+    const draft = `One claim rests on this work [@${KEY}].\n\n${md}\n`;
+    const v = verifySection(`# Introduction\n\n${draft}`, BIB, { PATH });
+    assert.deepEqual(rawKeys(v), typedRows(typed), `${shape}: ${JSON.stringify(v.record.citations)}`);
+    assert.equal(v.record.citations.find((c) => c.citekey === KEY)?.verdict, 'OK', `${shape}\n${v.out}`);
+    assert.equal(v.status, 2, `${shape}\n${v.out}`);
+    assert.equal(v.record.status, 'failed', shape);
+    const root = await compiledPaper({ title: 'Visible Islands', bib: BIB, sections: [{ slug: 'intro', title: 'Introduction', draft, sources: [KEY] }] });
+    const r = runCli(['done', '--yolo', '--raw', '--format', 'md'], root, { PATH });
+    const out = r.stdout + r.stderr;
+    assert.equal(r.status, 2, `${shape}\n${out}`);
+    for (const key of typedRows(typed)) assert.ok(out.includes(`"${key}" is RAW_CITATION`), `${shape}: ${key}\n${out}`);
+    const exportDir = join(root, '.paper', 'export');
+    assert.deepEqual(existsSync(exportDir) ? readdirSync(exportDir) : [], [], `${shape}: nothing is exported`);
   }
 });
 

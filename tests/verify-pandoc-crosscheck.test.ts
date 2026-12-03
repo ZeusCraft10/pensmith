@@ -20,7 +20,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { citingDraft, rawKeys, VISIBLE_ISLANDS_BIB, verifySection, type VerifiedSection } from './lib/verify-cli.js';
 import { compiledPaper, fakePandocPath, needsTool, pathWithoutPandoc, runCli } from './lib/export-fixture.js';
-import { TYPED_AFTER_ENDED_MATH, TYPED_AFTER_RUN_ON_MATH, typedRows, type TypedCitations } from './lib/math-lines.js';
+import { TYPED_AFTER_ENDED_MATH, TYPED_AFTER_RUN_ON_MATH, TYPED_IN_LAZY_NOTE, typedRows, type TypedCitations } from './lib/math-lines.js';
 import { compareReadings, readWithPandoc, type PandocMath, type PandocQuote, type PandocReading } from '../bin/lib/verify/pandoc-reading.js';
 import { findQuotes, typedDoisIn } from '../bin/lib/citation-grammar.js';
 import { parseBibForPass1, runPass1, type Pass1Options, type Pass1Result } from '../bin/lib/verify/pass1.js';
@@ -608,6 +608,18 @@ test('cross-check: through the real verify and done, typed citations after a `$`
     const math = await typedCitationsBlock(typed, readings[k]!);
     assert.equal(math.length, 1, `${shape}: Pandoc reads one formula: ${JSON.stringify(math)}`);
     assert.match(math[0]!.tex, /^x\s+[-:] y$/, `${shape}: from \`$x\` to \`y$\`: ${JSON.stringify(math)}`);
+  }
+});
+
+// Pandoc keeps a list-marker line that continues a note or a definition
+// with no blank line before it in the note or the definition, so the
+// paragraph after it, four columns in, is the note's text and the docx
+// holds the typed citations there. Pandoc's own prose holds the DOI, but the
+// grammar must read the other two as well.
+test('cross-check: through the real verify and done, typed citations in a note or a definition after a lazy list-marker line are RAW_CITATION and block', needsTool('pandoc'), async () => {
+  const readings = await readEach(TYPED_IN_LAZY_NOTE);
+  for (const [k, typed] of TYPED_IN_LAZY_NOTE.entries()) {
+    assert.deepEqual(await typedCitationsBlock(typed, readings[k]!), [], `${typed.shape}: Pandoc reads no math here`);
   }
 });
 

@@ -338,6 +338,37 @@ export const DOLLAR_NOT_IN_ITEM_CODE = [
   ' * a\n\n    b\n:    a\n\n         code $x\n   [@k] y$ more',
 ];
 
+/**
+ * Drafts where a list-marker line continues a note or a definition with no
+ * blank line before it (a lazy line). Pandoc keeps every such line in the
+ * note or the definition, so the line ends only the list items above it:
+ * the paragraph after the blank line, four columns in, is the note's or
+ * the definition's text, and Pandoc cites `k` there. The list the line opens
+ * stands in the note's text, so its item's text is four columns further in
+ * than the line's own (`  10. a` has its text at column 10), and a line
+ * after a blank one is in the item, or code in it, from there; `[@c]` stands
+ * where Pandoc reads code.
+ */
+export const LAZY_ITEM_IN_NOTE = [
+  '[^1]: - b\n10.  a\n\n    More [@k] text.\n\nText[^1]',
+  '[^1]: A note.\n\n    - a point\n10.  b\n\n    More text [@k].\n\nText[^1]',
+  'Term\n:   - b\n10.  a\n\n    More [@k] text.',
+  'Term\n:   A def.\n\n    - a point\n10.  b\n\n    More text [@k].',
+  '[^1]: - b\n1.   x\n\n    More [@k] text.\n\nText[^1]',
+  '[^1]: - b\n-    x\n\n    More [@k] text.\n\nText[^1]',
+  '[^1]: - b\n 10. x\n\n    More [@k] text.\n\nText[^1]',
+  '[^1]: - b\n  - c\n10.  a\n\n    More [@k] text.\n\nText[^1]',
+  '[^1]: - b\n10.  a\n\n         item [@k] text.\n\nText[^1]',
+  '[^1]: - b\n10.  a\n\n             code [@c] text.\n\n    More [@k].\n\nText[^1]',
+  '[^1]: - b\n  10. a\n\n         x [@c]\n\n    y [@k]\n\nText[^1]',
+  '[^1]: - b\n  10. a\n\n          x [@k]\n\nText[^1]',
+  'Term\n:   - b\n10.  a\n\n         item [@k] text.',
+  'Term\n:   - b\n10.  a\n\n             code [@c] text.\n\n    More [@k].',
+  '- x\n\n  Term\n  :   - b\n  10.  a\n\n      More [@k] text.',
+  // A list marker in a note's paragraph is text: it opens no list there.
+  '[^1]: Note.\n10.  c\n\n         x [@c]\n\n    More [@k].\n\nText[^1]',
+];
+
 /** Display math in a definition: one formula, with nothing typed in it, and `[@k]` before it. */
 export const DISPLAY_MATH_IN_DEFINITION = 'Norm\n:   For every vector [@k],\n    $$\n    |x| \\le 10.0001/n\n    $$';
 
@@ -443,4 +474,22 @@ export const TYPED_AFTER_RUN_ON_MATH: readonly TypedCitations[] = [
   },
   { shape: 'a rule with a setext underline in a block quote', md: `> ***\n> -\n> $x\n> - y$${typedAfterClose('10.9999/h5')}`, doi: '10.9999/h5', quoted: true },
   { shape: 'an item with no text in a block quote', md: `>-\n$x\n>     : y$${typedAfterClose('10.9999/h6')}`, doi: '10.9999/h6', quoted: true },
+];
+
+/**
+ * Drafts whose typed citations (typedAfter) stand in a note's or a
+ * definition's paragraph after a list-marker line that continues it with no
+ * blank line before it: Pandoc keeps that line in the note or the
+ * definition, so it prints all three as text in the paragraph. Read as out
+ * of the note, the paragraph would be an indented code block that hides them.
+ */
+export const TYPED_IN_LAZY_NOTE: readonly TypedCitations[] = [
+  { shape: 'a note', md: `[^1]: - b\n10.  a\n\n    More text, ${typedAfter('10.9999/l1')}\n\nText[^1]`, doi: '10.9999/l1', quoted: false },
+  { shape: 'a definition', md: `Term\n:   - b\n10.  a\n\n    More text, ${typedAfter('10.9999/l2')}`, doi: '10.9999/l2', quoted: false },
+  {
+    shape: 'a note whose list follows a blank line',
+    md: `[^1]: A note.\n\n    - a point\n10.  b\n\n    More text, ${typedAfter('10.9999/l3')}\n\nText[^1]`,
+    doi: '10.9999/l3',
+    quoted: false,
+  },
 ];

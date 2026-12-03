@@ -27,7 +27,7 @@ import { decodeEntities } from '../bin/lib/csl-html.js';
 import { namedEntities } from '../bin/lib/html-entities.js';
 import { needsTool } from './lib/export-fixture.js';
 import {
-  DISPLAY_MATH_IN_DEFINITION, DOLLAR_IN_ITEM_CODE, DOLLAR_IN_SPLIT_FENCE, DOLLAR_NOT_IN_ITEM_CODE, MATH_ENDS, MATH_RUNS_ON,
+  DISPLAY_MATH_IN_DEFINITION, DOLLAR_IN_ITEM_CODE, DOLLAR_IN_SPLIT_FENCE, DOLLAR_NOT_IN_ITEM_CODE, LAZY_ITEM_IN_NOTE, MATH_ENDS, MATH_RUNS_ON,
   quotationAfterMathInDefinition,
 } from './lib/math-lines.js';
 
@@ -182,6 +182,9 @@ const CORPUS = [
   ...DOLLAR_IN_ITEM_CODE,
   ...DOLLAR_IN_SPLIT_FENCE,
   ...DOLLAR_NOT_IN_ITEM_CODE,
+  // A lazy list-marker line in a note or a definition ends only the items
+  // above it, so the paragraph after it, four columns in, is the note's.
+  ...LAZY_ITEM_IN_NOTE,
   `${DISPLAY_MATH_IN_DEFINITION}\n`,
   // A list marker or a note's label in a paragraph opens nothing, but in a
   // list item's (or a note's label in a note's), so the item, definition or

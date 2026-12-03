@@ -1251,10 +1251,12 @@ interface Opener {
  * (Pandoc reads the line on lazily, so `- a` over `: b` is a definition list
  * in the item): it ends only a definition of its own list and what that
  * holds, and its text stands four columns past the text of the block it is
- * in.
+ * in. A list item on a line with no blank line above it (`lazy`) ends no
+ * note or definition it is in.
  */
 function pushOpeners(
   open: Opener[], text: string, indented: { indent: number; t: string }, opens: boolean, block: number, later: boolean,
+  lazy: boolean,
 ): void {
   let { indent: col, t } = indented;
   const note = NOTE_OPENS.test(t);
@@ -1277,8 +1279,27 @@ function pushOpeners(
     t = t.slice(note ? t.indexOf(':') + 1 : 1).trimStart();
     col += 4 + extra;
   }
+  // A list-marker line with no blank line above it, in a note or a
+  // definition, is in it (Pandoc reads the line on lazily), so it ends only
+  // the items above the note or the definition. Pandoc reads the line from
+  // the margin of the block the note or the definition stands in, as it reads
+  // a line after a blank one from four columns past that margin (its
+  // `reach`), so the line stands as far past `reach` as it stands past that
+  // margin.
+  let frame = -1;
+  if (opens && lazy) {
+    frame = open.length - 1;
+    while (frame >= 0 && open[frame]!.kind === 'item') frame -= 1;
+    if (frame >= 0 && open[frame]!.maybe) frame = -1;
+  }
   for (let w = listContentColumn(t); w >= 0; w = listContentColumn(t)) {
-    if (opens) closeOpeners(open, col);
+    if (frame >= 0) {
+      const { reach } = open[frame]!;
+      if (col < reach) col = reach + Math.max(0, col - (reach - 4));
+      while (open.length > frame + 1 && open.at(-1)!.reach > col) open.pop();
+    } else if (opens) {
+      closeOpeners(open, col);
+    }
     open.push({ kind: 'item', marker: col, text: col + w, reach: col + w, maybe: !opens, block });
     const after = indentAndText(t.slice(w));
     t = after.t;
@@ -1437,7 +1458,7 @@ function readStructure(
       // a paragraph's later lines that only look like a block's.
       const starts = j === i && (afterBlank || closed);
       const indented = indentAndText(ls[j]!.text);
-      pushOpeners(openers, ls[j]!.text, indented, starts || opensInBlock(openers, indented, j === i + 1), i, j > i);
+      pushOpeners(openers, ls[j]!.text, indented, starts || opensInBlock(openers, indented, j === i + 1), i, j > i, j > i || !afterBlank);
     }
     i = block.last + 1;
     afterBlank = false;
