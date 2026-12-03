@@ -11,7 +11,7 @@
 
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -148,29 +148,142 @@ test('a missing config.toml is no error: the cap is the default', () => {
   assert.deepEqual(resolveCostCap(root), { capUsd: 5, warnAtUsd: null, source: 'default' });
 });
 
-test('the CLI refuses a paid step over a config.toml it cannot parse with exit 2 and the parse error, with or without --yolo', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'pensmith-cost-cap-toml-'));
+// A cap that parses as TOML but is not an amount in dollars used to be
+// ignored the same way: `cost_cap_usd = "$0.10"`, "1,50", 0 or -1 each gave
+// the $5 default with no warning, as did a PENSMITH_COST_CAP_USD that was set
+// but was not a number. Each now refuses, quoting the value.
+for (const [what, toml, key, shown] of [
+  ['a dollar sign in a quoted cap', '[budget]\ncost_cap_usd = "$0.10"\n', 'cost_cap_usd', '"$0.10"'],
+  ['a comma in a quoted cap', '[budget]\ncost_cap_usd = "1,50"\n', 'cost_cap_usd', '"1,50"'],
+  ['a negative cap', '[budget]\ncost_cap_usd = -1\n', 'cost_cap_usd', '-1'],
+  ['a cap that is not a number at all', '[budget]\ncost_cap_usd = true\n', 'cost_cap_usd', 'true'],
+  ['an infinite cap', '[budget]\ncost_cap_usd = inf\n', 'cost_cap_usd', 'Infinity'],
+  ['an empty quoted cap', '[budget]\ncost_cap_usd = ""\n', 'cost_cap_usd', '""'],
+  ['a dollar sign in a quoted warn_at_usd', '[budget]\ncost_cap_usd = 0.10\nwarn_at_usd = "$2"\n', 'warn_at_usd', '"$2"'],
+] as const) {
+  test(`a config.toml with ${what} refuses every paid call quoting the value, never the $5 default`, async () => {
+    writeFileSync(path.join(root, '.paper', 'config.toml'), toml);
+    const refusal = (e: unknown): boolean => {
+      assert.ok(e instanceof CostCapConfigError, `got ${String(e)}`);
+      assert.equal(e.exitCode, 2);
+      assert.ok(e.message.includes(`${key} under [budget] in .paper/config.toml is ${shown},`), e.message);
+      assert.match(e.message, /cost cap/);
+      assert.match(e.message, /nothing was sent/);
+      assert.doesNotMatch(e.message, /\$5\.00|the default/);
+      return true;
+    };
+    assert.throws(() => resolveCostCap(root), refusal);
+    await assert.rejects(complete(ASK), refusal);
+    // The file's mistake is reported whatever the variable says.
+    process.env['PENSMITH_COST_CAP_USD'] = '20';
+    await assert.rejects(complete(ASK), refusal);
+    assert.equal(calls, 0, 'the provider was not called');
+  });
+}
+
+for (const value of ['$0.10', '1,50', '-1', 'abc', '', ' ', '0x10', '1e3', 'Infinity', 'NaN']) {
+  test(`PENSMITH_COST_CAP_USD=${JSON.stringify(value)} refuses every paid call quoting the value, never the $5 default`, async () => {
+    process.env['PENSMITH_COST_CAP_USD'] = value;
+    const refusal = (e: unknown): boolean => {
+      assert.ok(e instanceof CostCapConfigError, `got ${String(e)}`);
+      assert.equal(e.exitCode, 2);
+      assert.ok(e.message.startsWith(`PENSMITH_COST_CAP_USD is ${JSON.stringify(value)},`), e.message);
+      assert.match(e.message, /cost cap/);
+      assert.doesNotMatch(e.message, /\$5\.00|the default/);
+      return true;
+    };
+    assert.throws(() => resolveCostCap(root), refusal);
+    // A good cap in the file does not stand in for it: the variable is meant to override the file.
+    writeFileSync(path.join(root, '.paper', 'config.toml'), '[budget]\ncost_cap_usd = 0.10\n');
+    await assert.rejects(complete(ASK), refusal);
+    assert.equal(calls, 0, 'the provider was not called');
+  });
+}
+
+test('a cap written as a plain number, quoted or not, is read as one', () => {
+  for (const [toml, cap] of [['"0.10"', 0.1], ['" 2.5 "', 2.5], ['".5"', 0.5], ['3', 3], ['"7."', 7]] as const) {
+    writeFileSync(path.join(root, '.paper', 'config.toml'), `[budget]\ncost_cap_usd = ${toml}\nwarn_at_usd = ${toml}\n`);
+    assert.deepEqual(resolveCostCap(root), { capUsd: cap, warnAtUsd: cap, source: 'config.toml' }, toml);
+  }
+  rmSync(path.join(root, '.paper', 'config.toml'));
+  process.env['PENSMITH_COST_CAP_USD'] = ' 0.25 ';
+  assert.deepEqual(resolveCostCap(root), { capUsd: 0.25, warnAtUsd: null, source: 'PENSMITH_COST_CAP_USD' });
+});
+
+// 0 is a cap, not a mistake: it allows no paid call at all.
+test('a cap of 0 refuses every paid call, from config.toml or from PENSMITH_COST_CAP_USD', async () => {
+  writeFileSync(path.join(root, '.paper', 'config.toml'), '[budget]\ncost_cap_usd = 0\n');
+  assert.deepEqual(resolveCostCap(root), { capUsd: 0, warnAtUsd: null, source: 'config.toml' });
+  const noPaidCalls = (e: unknown): boolean => {
+    assert.ok(e instanceof CostCapExceededError, `got ${String(e)}`);
+    assert.equal(e.exitCode, 2);
+    assert.equal(e.cap, 0);
+    assert.match(e.message, /cost cap is \$0\.00 .*which allows no paid calls/, e.message);
+    assert.match(e.message, /Nothing was sent/);
+    return true;
+  };
+  await assert.rejects(complete(ASK), noPaidCalls);
+  rmSync(path.join(root, '.paper', 'config.toml'));
+  process.env['PENSMITH_COST_CAP_USD'] = '0';
+  assert.equal(resolveCostCap(root).capUsd, 0);
+  await assert.rejects(complete(ASK), noPaidCalls);
+  process.env['GPTZERO_API_KEY'] = 'test-key-offline';
+  process.env['PENSMITH_TEST_CASSETTES'] = '1';
+  assert.equal(await scoreHonestyWithOptions('some text', { consentGranted: true }), null, 'no score either');
+  assert.equal(calls, 0, 'the provider was not called');
+});
+
+/** A paper with one section to plan and a work to plan it from, so only the cost cap can stop `plan 1`. */
+async function plannablePaper(prefix: string): Promise<string> {
+  const dir = mkdtempSync(path.join(tmpdir(), prefix));
   mkdirSync(path.join(dir, '.paper'), { recursive: true });
-  // A section to plan, with a work to plan it from: only the config stops it.
   await writeOutline(dir, numberOutline({
     title: 'Capped', thesis: '',
     sections: [{ slug: 'intro', title: 'Introduction', purpose: 'Open.', depends_on: [], word_target: 300, assigned_sources: ['doe2020'], counterargument: false }],
   }));
   await updateLibrary(dir, (lib, at) => importBibliography(lib, '@article{doe2020,\n  title = {A Study},\n  author = {Doe, Jane},\n  year = {2020},\n  doi = {10.1000/real}\n}\n', at, 'refs.bib'));
+  return dir;
+}
+
+/** The real CLI in `dir`, live (no stub model), with a key that is never sent. */
+function cli(dir: string, args: readonly string[], env: Record<string, string | undefined> = {}): SpawnSyncReturns<string> {
+  return spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'), fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url)), ...args], {
+    cwd: dir,
+    env: isolatedCliEnv({ ANTHROPIC_API_KEY: 'sk-ant-dummy', PENSMITH_NO_LLM: undefined, PENSMITH_COST_CAP_USD: undefined, ...env }),
+    encoding: 'utf8',
+    timeout: 60_000,
+  });
+}
+
+test('the CLI refuses a paid step over a config.toml it cannot parse with exit 2 and the parse error, with or without --yolo', async () => {
+  const dir = await plannablePaper('pensmith-cost-cap-toml-');
   writeFileSync(path.join(dir, '.paper', 'config.toml'), '[budget]\ncost_cap_usd = 0.10\n\n[project]\ntitle = "Coastal wetlands\n');
   try {
     for (const args of [['plan', '1'], ['plan', '1', '--yolo']]) {
-      const r = spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'), fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url)), ...args], {
-        cwd: dir,
-        env: isolatedCliEnv({ ANTHROPIC_API_KEY: 'sk-ant-dummy', PENSMITH_NO_LLM: undefined, PENSMITH_COST_CAP_USD: undefined }),
-        encoding: 'utf8',
-        timeout: 60_000,
-      });
+      const r = cli(dir, args);
       assert.equal(r.status, 2, `${args.join(' ')}: stdout=${r.stdout} stderr=${r.stderr}`);
       assert.match(r.stderr, /REFUSED — .*\.paper\/config\.toml.*line 5, column 26/, args.join(' '));
       assert.doesNotMatch(r.stderr, /\n\s+at /, 'no stack trace');
       assert.match(readFileSync(path.join(dir, '.paper', 'sections', '01-intro', 'PLAN.md'), 'utf8'), /^status: stub$/m, 'the plan was not written');
     }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the CLI refuses a paid step over a cap that is not a number, in config.toml or PENSMITH_COST_CAP_USD, with exit 2 and the value', async () => {
+  const dir = await plannablePaper('pensmith-cost-cap-value-');
+  try {
+    writeFileSync(path.join(dir, '.paper', 'config.toml'), '[budget]\ncost_cap_usd = "$0.10"\n');
+    const fromFile = cli(dir, ['plan', '1']);
+    assert.equal(fromFile.status, 2, `stdout=${fromFile.stdout} stderr=${fromFile.stderr}`);
+    assert.match(fromFile.stderr, /REFUSED — cost_cap_usd under \[budget\] in \.paper\/config\.toml is "\$0\.10",/);
+    rmSync(path.join(dir, '.paper', 'config.toml'));
+    const fromEnv = cli(dir, ['plan', '1'], { PENSMITH_COST_CAP_USD: '1,50' });
+    assert.equal(fromEnv.status, 2, `stdout=${fromEnv.stdout} stderr=${fromEnv.stderr}`);
+    assert.match(fromEnv.stderr, /REFUSED — PENSMITH_COST_CAP_USD is "1,50",/);
+    for (const r of [fromFile, fromEnv]) assert.doesNotMatch(r.stderr, /\n\s+at /, 'no stack trace');
+    assert.match(readFileSync(path.join(dir, '.paper', 'sections', '01-intro', 'PLAN.md'), 'utf8'), /^status: stub$/m, 'the plan was not written');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -274,21 +387,9 @@ test('the GPTZero score is skipped when the paper is at its cost cap', async () 
 });
 
 test('the CLI refuses a step over the cap with exit 2 and a plain message', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'pensmith-cost-cap-cli-'));
-  mkdirSync(path.join(dir, '.paper'), { recursive: true });
-  // A section to plan, with a work to plan it from: only the cap stops it.
-  await writeOutline(dir, numberOutline({
-    title: 'Capped', thesis: '',
-    sections: [{ slug: 'intro', title: 'Introduction', purpose: 'Open.', depends_on: [], word_target: 300, assigned_sources: ['doe2020'], counterargument: false }],
-  }));
-  await updateLibrary(dir, (lib, at) => importBibliography(lib, '@article{doe2020,\n  title = {A Study},\n  author = {Doe, Jane},\n  year = {2020},\n  doi = {10.1000/real}\n}\n', at, 'refs.bib'));
+  const dir = await plannablePaper('pensmith-cost-cap-cli-');
   spent(dir, [['write-1', 5]]);
-  const r = spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'), fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url)), 'plan', '1'], {
-    cwd: dir,
-    env: isolatedCliEnv({ ANTHROPIC_API_KEY: 'sk-ant-dummy', PENSMITH_NO_LLM: undefined, PENSMITH_COST_CAP_USD: undefined }),
-    encoding: 'utf8',
-    timeout: 60_000,
-  });
+  const r = cli(dir, ['plan', '1']);
   assert.equal(r.status, 2, `stdout=${r.stdout} stderr=${r.stderr}`);
   assert.match(r.stderr, /REFUSED/);
   assert.match(r.stderr, /cost cap/);
@@ -297,34 +398,58 @@ test('the CLI refuses a step over the cap with exit 2 and a plain message', asyn
   rmSync(dir, { recursive: true, force: true });
 });
 
-test('a wave write at the cap names each refused section and exits 2', () => {
-  // `pensmith write` with no section number drafts every planned section. Each
-  // section's error used to be reduced to a "failed" count, exit 1, so the
-  // cost-cap refusal never reached the person running it.
-  const dir = mkdtempSync(path.join(tmpdir(), 'pensmith-cost-cap-wave-'));
+/** A paper whose sections, one per slug, are planned and independent: a wave write drafts them all. */
+function wavePaper(prefix: string, slugs: readonly string[]): string {
+  const dir = mkdtempSync(path.join(tmpdir(), prefix));
   const paper = path.join(dir, '.paper');
   mkdirSync(paper, { recursive: true });
   writeFileSync(path.join(paper, 'OUTLINE.md'),
     '# Paper\n\n| # | slug | title | depends_on | word target | assigned_sources |\n| --- | --- | --- | --- | --- | --- |\n' +
-    '| 1 | intro | Intro | | 300 | |\n| 2 | method | Method | | 300 | |\n');
-  for (const [n, slug] of [[1, 'intro'], [2, 'method']] as const) {
-    const sec = path.join(paper, 'sections', `0${n}-${slug}`);
+    slugs.map((slug, i) => `| ${i + 1} | ${slug} | ${slug} | | 300 | |\n`).join(''));
+  slugs.forEach((slug, i) => {
+    const sec = path.join(paper, 'sections', `0${i + 1}-${slug}`);
     mkdirSync(sec, { recursive: true });
-    writeFileSync(path.join(sec, 'PLAN.md'), `---\nsection: ${n}\nslug: ${slug}\ntitle: ${slug}\nstatus: planned\nassigned_sources: []\n---\n# ${slug}\n\nBrief.\n`);
-  }
-  spent(dir, [['write-1', 5]]);
-  const r = spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'), fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url)), 'write'], {
-    cwd: dir,
-    env: isolatedCliEnv({ ANTHROPIC_API_KEY: 'sk-ant-dummy', PENSMITH_NO_LLM: undefined, PENSMITH_COST_CAP_USD: undefined }),
-    encoding: 'utf8',
-    timeout: 60_000,
+    writeFileSync(path.join(sec, 'PLAN.md'), `---\nsection: ${i + 1}\nslug: ${slug}\ntitle: ${slug}\nstatus: planned\nassigned_sources: []\n---\n# ${slug}\n\nBrief.\n`);
   });
+  return dir;
+}
+
+test('a wave write at the cap names each refused section and exits 2', () => {
+  // `pensmith write` with no section number drafts every planned section. Each
+  // section's error used to be reduced to a "failed" count, exit 1, so the
+  // cost-cap refusal never reached the person running it.
+  const dir = wavePaper('pensmith-cost-cap-wave-', ['intro', 'method']);
+  spent(dir, [['write-1', 5]]);
+  const r = cli(dir, ['write']);
   try {
     assert.equal(r.status, 2, `stdout=${r.stdout} stderr=${r.stderr}`);
     assert.match(r.stderr, /section 1 \(intro\): REFUSED — this step could take the paper past its cost cap/);
     assert.match(r.stderr, /section 2 \(method\):/, 'the second section is accounted for too');
     assert.doesNotMatch(r.stderr, /\n\s+at /, 'no stack trace');
-    assert.ok(!existsSync(path.join(paper, 'sections', '01-intro', 'DRAFT.md')), 'nothing was drafted');
+    assert.ok(!existsSync(path.join(dir, '.paper', 'sections', '01-intro', 'DRAFT.md')), 'nothing was drafted');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a wave write over a config.toml it cannot parse refuses the first section with the parse error and names each one it then skips, exit 2', () => {
+  // One section at a time, so the second and third have not started when the
+  // first is refused: they are skipped, each with the reason.
+  const dir = wavePaper('pensmith-cost-cap-wave-toml-', ['intro', 'method', 'results']);
+  writeFileSync(path.join(dir, '.paper', 'config.toml'), '[budget]\ncost_cap_usd = 0.10\n\n[project]\ntitle = "Coastal wetlands\n');
+  const r = cli(dir, ['write', '--max-parallel', '1']);
+  try {
+    assert.equal(r.status, 2, `stdout=${r.stdout} stderr=${r.stderr}`);
+    const refused = r.stderr.match(/section \d \(\w+\): REFUSED — \.paper\/config\.toml is not valid TOML \(line 5, column 26/g) ?? [];
+    const skipped = r.stderr.match(/section \d \(\w+\): not drafted, because its cost cap cannot be read\./g) ?? [];
+    assert.equal(refused.length, 1, r.stderr);
+    assert.equal(skipped.length, 2, r.stderr);
+    for (const [n, slug] of [[1, 'intro'], [2, 'method'], [3, 'results']] as const) {
+      assert.ok([...refused, ...skipped].some((l) => l.startsWith(`section ${n} (${slug}):`)), `section ${n} is named\n${r.stderr}`);
+      assert.ok(!existsSync(path.join(dir, '.paper', 'sections', `0${n}-${slug}`, 'DRAFT.md')), `section ${n} was not drafted`);
+    }
+    assert.doesNotMatch(r.stderr, /\$5\.00|the default/);
+    assert.doesNotMatch(r.stderr, /\n\s+at /, 'no stack trace');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

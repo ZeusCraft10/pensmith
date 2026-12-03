@@ -36,7 +36,7 @@ import { sourceContext } from '../lib/source-context.js';
 import { sectionNumberArg, sectionSlugArg } from '../lib/section-slug.js';
 import { artifactText, isPlaceholderParsed } from '../lib/placeholder.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
-import { CostCapConfigError, isCostCapRefusal, type CostCapExceededError } from '../lib/budget.js';
+import { CostCapConfigError, CostCapExceededError, isCostCapRefusal } from '../lib/budget.js';
 import { describeFailure } from '../lib/failure.js';
 
 const DEFAULT_MAX_PARALLEL = 5;
@@ -386,7 +386,9 @@ export const writeCommand = defineCommand({
       const run = writeRun(paperRoot, outline.outline);
       // Once one section is refused over the cost cap, the paper is at its
       // ceiling (or its cap cannot be read): sections not yet started are not
-      // attempted.
+      // attempted. A refusal over only the estimates held by sections still
+      // running says nothing about the next section, which may start after
+      // they finish: that one checks the cap for itself.
       let capRefusal: CostCapExceededError | CostCapConfigError | null = null;
       const results = await runAllSections(paperRoot, {
         maxParallel,
@@ -404,7 +406,7 @@ export const writeCommand = defineCommand({
           try {
             await writeOneSection(node.n, node.slug, force, run);
           } catch (e) {
-            if (isCostCapRefusal(e)) capRefusal ??= e;
+            if (isCostCapRefusal(e) && !(e instanceof CostCapExceededError && e.byHolds)) capRefusal ??= e;
             process.stderr.write(`pensmith write: section ${node.n} (${node.slug}): ${failureLine(e)}\n`);
             throw e;
           }

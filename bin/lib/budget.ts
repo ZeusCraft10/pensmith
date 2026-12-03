@@ -171,26 +171,60 @@ export interface CostCap {
   source: 'PENSMITH_COST_CAP_USD' | 'config.toml' | 'default';
 }
 
-/** A positive finite number, or null. */
-function positive(v: unknown): number | null {
-  const n = typeof v === 'string' && v.trim() !== '' ? Number(v) : v;
-  return typeof n === 'number' && Number.isFinite(n) && n > 0 ? n : null;
+/** A plain number of dollars, 0 or more: `2`, `0.10`, `.5`, quoted or not. Nothing else is read as one. */
+const DOLLARS = /^(?:\d+(?:\.\d*)?|\.\d+)$/;
+
+/** `v` as an amount in dollars (0 or more), or null when it is not one. */
+function dollars(v: unknown): number | null {
+  // Math.abs turns a written -0 into 0.
+  if (typeof v === 'number') return Number.isFinite(v) && v >= 0 ? Math.abs(v) : null;
+  if (typeof v === 'string' && DOLLARS.test(v.trim())) return Number(v.trim());
+  return null;
+}
+
+/** `v` as it was written, quoted when it is text, and cut short when it is long. */
+function shown(v: unknown): string {
+  const text = typeof v === 'string' ? JSON.stringify(v) : typeof v === 'number' ? String(v) : (JSON.stringify(v) ?? String(v));
+  return text.length > 60 ? `${text.slice(0, 59)}…` : text;
 }
 
 /**
- * The paper's .paper/config.toml exists but cannot be parsed, so the cost cap
- * it may set is unknown. Every paid call is refused (exit 2) until the file is
- * fixed: falling back to the default would lift a lower cap the user set.
+ * The paper's cost cap cannot be known, so every paid call is refused (exit
+ * 2) until it can: .paper/config.toml exists but cannot be parsed, or the cap
+ * it or PENSMITH_COST_CAP_USD sets is not an amount in dollars. Falling back
+ * to the default would lift a lower cap the user set.
  */
 export class CostCapConfigError extends Error {
   readonly exitCode = 2;
-  constructor(err: ConfigFileError) {
-    super(
+  private constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = 'CostCapConfigError';
+  }
+
+  /** .paper/config.toml exists but cannot be read or parsed. */
+  static unreadable(err: ConfigFileError): CostCapConfigError {
+    return new CostCapConfigError(
       `.paper/config.toml ${err.message.slice(err.file.length + 2)}, so the paper's cost cap is unknown and nothing ` +
       'was sent. Fix the file (the cap is cost_cap_usd under [budget]) and run the step again.',
       { cause: err },
     );
-    this.name = 'CostCapConfigError';
+  }
+
+  /** `key` under [budget] in .paper/config.toml is there, but is not an amount in dollars. */
+  static badSetting(key: 'cost_cap_usd' | 'warn_at_usd', value: unknown): CostCapConfigError {
+    const what = key === 'cost_cap_usd' ? "the paper's cost cap is unknown" : 'pensmith cannot tell when to warn about the cost cap';
+    return new CostCapConfigError(
+      `${key} under [budget] in .paper/config.toml is ${shown(value)}, not a plain number of dollars (0 or more), so ${what} and ` +
+      `nothing was sent. Write it like ${key} = ${key === 'cost_cap_usd' ? '0.10 (0 allows no paid calls)' : '2.00'} and run the step again.`,
+    );
+  }
+
+  /** PENSMITH_COST_CAP_USD is set, but is not an amount in dollars. */
+  static badVariable(value: string): CostCapConfigError {
+    return new CostCapConfigError(
+      `PENSMITH_COST_CAP_USD is ${shown(value)}, not a plain number of dollars (0 or more), so the paper's cost cap is unknown ` +
+      'and nothing was sent. Set it like PENSMITH_COST_CAP_USD=0.10 (0 allows no paid calls), or unset it, and run the step again.',
+    );
   }
 }
 
@@ -199,27 +233,42 @@ export function isCostCapRefusal(e: unknown): e is CostCapExceededError | CostCa
   return e instanceof CostCapExceededError || e instanceof CostCapConfigError;
 }
 
+/** `key` under [budget]: absent (null), or an amount in dollars; anything else refuses. */
+function setting(table: Record<string, unknown>, key: 'cost_cap_usd' | 'warn_at_usd'): number | null {
+  if (!(key in table)) return null;
+  const usd = dollars(table[key]);
+  if (usd === null) throw CostCapConfigError.badSetting(key, table[key]);
+  return usd;
+}
+
 /**
  * The cost cap for the paper at `root`: PENSMITH_COST_CAP_USD, then
  * `cost_cap_usd` under `[budget]` in .paper/config.toml, then
- * DEFAULT_COST_CAP_USD. A value that is not a positive
- * number is ignored. `warn_at_usd` comes from the same table.
+ * DEFAULT_COST_CAP_USD. `warn_at_usd` comes from the same table. Each is a
+ * plain number of dollars, quoted or not; a cap of 0 allows no paid calls.
  *
- * @throws CostCapConfigError — .paper/config.toml exists but does not parse
- *   (whatever PENSMITH_COST_CAP_USD says: the rest of the file is unread too)
+ * @throws CostCapConfigError — .paper/config.toml exists but does not parse,
+ *   or `cost_cap_usd`, `warn_at_usd` or PENSMITH_COST_CAP_USD is set to
+ *   something that is not an amount in dollars (a mistake in the file is
+ *   reported whatever the variable says: the file's other values are unread
+ *   or wrong too)
  */
 export function resolveCostCap(root: string = projectRoot()): CostCap {
   let table: Record<string, unknown>;
   try {
     table = readPaperConfigStrict(root, 'budget');
   } catch (e) {
-    if (e instanceof ConfigFileError) throw new CostCapConfigError(e);
+    if (e instanceof ConfigFileError) throw CostCapConfigError.unreadable(e);
     throw e;
   }
-  const warnAtUsd = positive(table['warn_at_usd']);
-  const env = positive(process.env['PENSMITH_COST_CAP_USD']);
-  if (env !== null) return { capUsd: env, warnAtUsd, source: 'PENSMITH_COST_CAP_USD' };
-  const configured = positive(table['cost_cap_usd']);
+  const warnAtUsd = setting(table, 'warn_at_usd');
+  const configured = setting(table, 'cost_cap_usd');
+  const variable = process.env['PENSMITH_COST_CAP_USD'];
+  if (variable !== undefined) {
+    const env = dollars(variable);
+    if (env === null) throw CostCapConfigError.badVariable(variable);
+    return { capUsd: env, warnAtUsd, source: 'PENSMITH_COST_CAP_USD' };
+  }
   if (configured !== null) return { capUsd: configured, warnAtUsd, source: 'config.toml' };
   return { capUsd: DEFAULT_COST_CAP_USD, warnAtUsd, source: 'default' };
 }
@@ -239,17 +288,30 @@ export class CostCapExceededError extends BudgetExceededError {
   readonly source: CostCap['source'];
   /** The estimates held by this paper's calls that were still running. */
   readonly heldUsd: number;
+  /**
+   * Only the estimates held by calls still running stood in the way: what the
+   * paper has spent, plus this call's estimate, fits under the cap. Once those
+   * calls finish, the same call may fit.
+   */
+  readonly byHolds: boolean;
   constructor(cap: CostCap, spent: number, estimatedAdd: number, heldUsd = 0) {
     super({ scope: 'paper', scopeId: 'cost-cap', cap: cap.capUsd }, spent, estimatedAdd);
     this.name = 'CostCapExceededError';
     this.source = cap.source;
     this.heldUsd = heldUsd;
+    this.byHolds = heldUsd > 0 && spent + estimatedAdd <= cap.capUsd;
+    const raise = 'raise PENSMITH_COST_CAP_USD, or cost_cap_usd under [budget] in .paper/config.toml; ' +
+      '.paper/COSTS.jsonl lists what was spent.';
+    if (cap.capUsd === 0) {
+      this.message = `this step makes a paid call, and the paper's cost cap is $0.00 (${CAP_SOURCE_TEXT[cap.source]}), ` +
+        `which allows no paid calls. Nothing was sent. To allow them, ${raise}`;
+      return;
+    }
     const held = heldUsd > 0 ? `, about $${heldUsd.toFixed(4)} for calls still running,` : '';
     this.message =
       `this step could take the paper past its cost cap: $${spent.toFixed(4)} spent so far${held} plus about ` +
       `$${estimatedAdd.toFixed(4)} for this call is more than the $${cap.capUsd.toFixed(2)} cap (${CAP_SOURCE_TEXT[cap.source]}). ` +
-      'Nothing was sent. To allow more, raise PENSMITH_COST_CAP_USD, or cost_cap_usd under [budget] in .paper/config.toml; ' +
-      '.paper/COSTS.jsonl lists what was spent.';
+      `Nothing was sent. ${this.byHolds ? 'Run the step again once the calls running now have finished. ' : ''}To allow more, ${raise}`;
   }
 }
 
