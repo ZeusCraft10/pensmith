@@ -8,7 +8,6 @@
 // max_tokens), and finish_reason says whether the answer is whole.
 
 import { fetch as httpFetch, missedDeadline } from '../http.js';
-import { VERSION } from '../version.generated.js';
 import {
   GenerationError,
   ProviderError,
@@ -88,8 +87,6 @@ export function openAiGenerator(opts: OpenAiGeneratorOptions): Generator {
           headers: {
             'content-type': 'application/json',
             authorization: `Bearer ${opts.apiKey}`,
-            // The registries' User-Agent carries the contact email; a model provider has no use for it.
-            'user-agent': `pensmith/${VERSION}`,
           },
           body: JSON.stringify(body),
           // The base URL is the endpoint the user configured, a local server included.

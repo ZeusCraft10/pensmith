@@ -31,11 +31,15 @@ a model server on your own machine works.
 | `html.duckduckgo.com` | The plagiarism check during `pensmith done` | Up to ten phrases of up to eight words, one per paragraph, each searched as an exact quoted phrase. A search DuckDuckGo blocks or does not answer is reported as not checked. |
 | `api.gptzero.me` | The AI-likelihood score during `pensmith done`, only with `GPTZERO_API_KEY` set and your consent: asked once per paper at a terminal (default no) or given with `pensmith done --score`, and kept in `.paper/config.toml`. `--yolo` never gives it, and `--no-score` skips the score | Your paper text, cut to 50 KB. |
 
-When `PENSMITH_CONTACT_EMAIL` is set, requests to the scholarly registries
-carry it in the `User-Agent` header, and requests to Crossref and OpenAlex
-also carry it as a `mailto` parameter, as their polite-use policies ask.
-Requests to the model provider do not. It is not stored or logged. When it is
-not set, nothing identifying is sent.
+When `PENSMITH_CONTACT_EMAIL` is set, it goes only to the registries whose
+polite-use policies ask for a contact address: `api.crossref.org`,
+`api.openalex.org`, `api.unpaywall.org` and `eutils.ncbi.nlm.nih.gov`, in the
+`User-Agent` header, and to Crossref and OpenAlex also as a `mailto`
+parameter and to Unpaywall as an `email` parameter. Every other host gets a
+`User-Agent` of `pensmith/<version>` and nothing else identifying: the other
+registries, publisher and repository hosts, pages you add, DuckDuckGo,
+GPTZero and the model provider. It is not stored or logged. When it is not
+set, nothing identifying is sent.
 
 Pensmith does not contact Zotero itself. It only reads your Claude Code
 config to see whether a Zotero MCP server is set up there.

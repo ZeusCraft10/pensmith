@@ -8,9 +8,12 @@
 //   Polite scholarly client (D-23, D-24)
 // =================================================================
 // User-Agent: pensmith/{version} ({PENSMITH_CONTACT_EMAIL || 'no-contact'})
+// to the registries whose polite pools ask for a contact address
+// (CONTACT_EMAIL_HOSTS), and plain pensmith/{version} to every other host.
 // On missing PENSMITH_CONTACT_EMAIL, WARN-once stderr banner from
 // references/http-warnings.md (locked string — Phase 2 doctor reuses it
-// verbatim, so drift is a lint failure).
+// verbatim, so drift is a lint failure), the first time one of those
+// registries is asked.
 //
 // =================================================================
 //   Per-source TTL disk cache (D-30)
@@ -447,7 +450,27 @@ export function _resetWarnedForTest(): void {
 // ============================================================
 //   User-Agent
 // ============================================================
-function userAgent(): string {
+/**
+ * The hosts whose polite-use policies ask for a contact address: Crossref,
+ * OpenAlex, Unpaywall and NCBI's E-utilities (PubMed). Only these are sent
+ * PENSMITH_CONTACT_EMAIL. It is decided by the host a request goes to, not by
+ * the caller, so a link a registry hands over (a publisher's PDF, a redirect)
+ * never carries it. PRIVACY.md lists the same hosts.
+ */
+export const CONTACT_EMAIL_HOSTS: readonly string[] = ['api.crossref.org', 'api.openalex.org', 'api.unpaywall.org', 'eutils.ncbi.nlm.nih.gov'];
+
+function asksForContact(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return u.protocol === 'https:' && CONTACT_EMAIL_HOSTS.includes(u.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+/** The User-Agent for a request to `url`: with the contact address only for a host that asks for one. */
+function userAgent(url: string): string {
+  if (!asksForContact(url)) return `pensmith/${VERSION}`;
   const email = process.env.PENSMITH_CONTACT_EMAIL?.trim();
   if (!email) {
     warnNoEmailOnce();
@@ -977,7 +1000,7 @@ export async function fetch(url: string, opts: FetchOptions = {}): Promise<HttpR
   if (isCassetteMode()) return replayFromCassette(method, url, maxBodyBytes);
 
   const headers: Record<string, string> = {
-    'user-agent': userAgent(),
+    'user-agent': userAgent(url),
     accept: 'application/json',
     ...opts.headers,
   };

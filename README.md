@@ -188,7 +188,7 @@ In this alpha, `pensmith done` skips the humanize step (see [Status](#status)).
 | Variable | Purpose |
 |----------|---------|
 | `ANTHROPIC_API_KEY` | Model provider key. Needed for intake questions, outlines, plans and drafts in this alpha, in the plugin and on the command line. |
-| `PENSMITH_CONTACT_EMAIL` | Contact address sent to the scholarly registries in the `User-Agent`, and to Crossref and OpenAlex as a `mailto` parameter, as their polite-use policies ask. Unpaywall needs it: without it, Pass 3 finds open-access text through OpenAlex only. |
+| `PENSMITH_CONTACT_EMAIL` | Contact address sent only to the registries whose polite-use policies ask for one (Crossref, OpenAlex, Unpaywall and NCBI's PubMed service), in the `User-Agent`, and to Crossref and OpenAlex as a `mailto` parameter. No other host gets it ([PRIVACY.md](PRIVACY.md) lists where it goes). Unpaywall needs it: without it, Pass 3 finds open-access text through OpenAlex only. |
 | `PENSMITH_COST_CAP_USD` | The paper's cost cap in USD (default 5; see [Models and cost](#models-and-cost)). It overrides `cost_cap_usd` in `.paper/config.toml`. |
 | `PENSMITH_S2_API_KEY` | *Optional.* Semantic Scholar API key. |
 | `GPTZERO_API_KEY` | *Optional.* Enables the AI-likelihood score during `pensmith done`, once you consent: asked once per paper at a terminal (the default is no), or given with `pensmith done --score`, and kept in `.paper/config.toml`. Without consent nothing is sent. |
