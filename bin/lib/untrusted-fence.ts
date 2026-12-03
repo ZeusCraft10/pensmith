@@ -14,8 +14,9 @@
 // in a key is never read as a slot, and the key is shown exactly as a swap
 // must name it.
 //
-// The markers are the ones the claim-support and orphan-label prompts name
-// (verify/pass2.ts and verify/pass4.ts import them from here).
+// The claim-support and orphan-label templates hold these markers around
+// each value, and verify/pass2.ts and verify/pass4.ts pass the values through
+// promptText.
 
 import { escapeTemplateTokens } from './intake-parse.js';
 

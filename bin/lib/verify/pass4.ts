@@ -58,25 +58,7 @@
 import { complete } from '../anthropic.js';
 import { loadPrompt, interpolate } from '../prompt-loader.js';
 import { findCitations } from '../citation-grammar.js';
-import { FENCE_CLOSE, FENCE_OPEN } from '../untrusted-fence.js';
-
-// WR-04 (HARD-04c fence-marker breakout mitigation).
-//
-// The fence delimiter is in public source, so untrusted text that contains the
-// exact CLOSE marker could break out of the data block and inject instructions.
-// Strip/neutralize any occurrence of the fence open/close substrings from
-// user-supplied variables BEFORE interpolation. The prompt template bodies are
-// NOT changed by this fix, so no WN-3 re-pin is needed.
-
-/**
- * Remove any occurrence of the fence open/close markers from a string that
- * is about to be interpolated into an LLM prompt. This prevents a crafted
- * draft sentence or paragraph context from breaking out of the data fence.
- */
-function stripFenceMarkers(s: string): string {
-  return s.replaceAll(FENCE_OPEN, '[REDACTED-FENCE-MARKER]')
-          .replaceAll(FENCE_CLOSE, '[REDACTED-FENCE-MARKER]');
-}
+import { promptText } from '../untrusted-fence.js';
 
 // ---- Named knob constants (PINNED rule — quote-extractor.ts constant-at-top style).
 
@@ -403,13 +385,12 @@ export async function runPass4(
     for (const { index, claim } of audit.ambiguous) {
       let label: OrphanLabel = orphanLabelPlaceholder();
       try {
-        // WR-04: sanitize untrusted variables (sentence comes from draft text;
-        // paragraph_context is a slice of the same draft) before interpolation
-        // so neither can embed the fence close marker and break out of the
-        // data block.
+        // Both values are the draft's text, which a model wrote from
+        // registry data. The template fences them; promptText takes out
+        // anything a model could read as a fence marker.
         const prompt = interpolate(promptTemplate, {
-          sentence: stripFenceMarkers(claim.sentence),
-          paragraph_context: stripFenceMarkers(paraText.slice(0, 500)),
+          sentence: promptText(claim.sentence),
+          paragraph_context: promptText(paraText.slice(0, 500)),
         });
 
         // complete() is the one model-call path: the http.ts

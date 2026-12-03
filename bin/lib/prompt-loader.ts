@@ -101,7 +101,7 @@ export const EXPECTED_PROMPT_HASHES: Record<string, string> = {
   // loadPrompt('claim-support') / loadPrompt('orphan-label') succeed WITHOUT
   // PENSMITH_ALLOW_PENDING_PROMPT_HASHES; runtime drift detection is restored).
   // Mirrors the Phase-4 smoother re-pin precedent exactly (Plan 04-05 Task 4).
-  'claim-support':       '38a28b6b8c997e56951799705b2337f2cdb24fe6c97fae4c631fd30f0fedaa26',   // Phase 5 D-12 (re-pinned real at Plan 05-05 Task 1 — WN-3 lockstep with repo-files pin; ACTIVE Pass 2 via pass2.ts; HARD-04c fence added Plan 15-06)
+  'claim-support':       'd106e71c4e062df8430b72490a26eb7f199598ba7fd2428c99254431e0c7ecf6',   // Phase 5 D-12 (re-pinned real at Plan 05-05 Task 1 — WN-3 lockstep with repo-files pin; ACTIVE Pass 2 via pass2.ts; HARD-04c fence added Plan 15-06)
   'orphan-label':        '68330195e2cf4109d40ffbaf366e8d800d395153cb6add2cadbb0f244aefe974',   // Phase 5 D-12 (re-pinned real at Plan 05-05 Task 1 — WN-3 lockstep with repo-files pin; ACTIVE Pass 4 Step 3 via pass4.ts; HARD-04c fence added Plan 15-06)
   // Phase 9 D-12 — tutorial/educator teaching-wrapper prompts (Plan 09-02 wires the
   // TutorialSubscriber render seam). RE-PINNED to the real SHA-256 in Plan 09-03 Task 3

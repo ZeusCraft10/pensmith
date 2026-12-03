@@ -27,25 +27,7 @@
 import { complete } from '../anthropic.js';
 import { loadPrompt, interpolate } from '../prompt-loader.js';
 import { findCitations, paragraphBreaks, sentenceSpan } from '../citation-grammar.js';
-import { FENCE_CLOSE, FENCE_OPEN } from '../untrusted-fence.js';
-
-// WR-04 (HARD-04c fence-marker breakout mitigation).
-//
-// The fence delimiter is in public source, so untrusted text that contains the
-// exact CLOSE marker could break out of the data block and inject instructions.
-// Strip/neutralize any occurrence of the fence open/close substrings from
-// user-supplied variables BEFORE interpolation. The prompt template bodies are
-// NOT changed by this fix, so no WN-3 re-pin is needed.
-
-/**
- * Remove any occurrence of the fence open/close markers from a string that
- * is about to be interpolated into an LLM prompt. This prevents a crafted
- * source abstract or draft sentence from breaking out of the data fence.
- */
-function stripFenceMarkers(s: string): string {
-  return s.replaceAll(FENCE_OPEN, '[REDACTED-FENCE-MARKER]')
-          .replaceAll(FENCE_CLOSE, '[REDACTED-FENCE-MARKER]');
-}
+import { promptText } from '../untrusted-fence.js';
 
 export type Pass2Verdict = 'SUPPORTED' | 'PARTIAL' | 'UNSUPPORTED' | 'UNCLEAR';
 
@@ -203,17 +185,16 @@ export async function runPass2(
     const bibEntry = bibByCitekey.get(pair.citekey);
     const abstract = bibEntry?.abstract ?? '';
     try {
-      // WR-04: sanitize untrusted variables (claim_sentence comes from draft
-      // text; source_abstract comes from CrossRef API) before interpolation
-      // so neither can embed the fence close marker and break out of the
-      // data block. Trusted metadata fields (citekey, title, authors) are
-      // sanitized as well for defense-in-depth.
+      // The claim sentence is the draft's, and the title, authors and
+      // abstract come from a registry anyone can publish to. The template
+      // fences each of them; promptText takes out anything in them that a
+      // model could read as a fence marker, so none can close its fence.
       const prompt = interpolate(promptTemplate, {
-        citekey: stripFenceMarkers(pair.citekey),
-        claim_sentence: stripFenceMarkers(pair.claimSentence),
-        source_abstract: stripFenceMarkers(abstract),
-        source_title: stripFenceMarkers(normalizeTitle(bibEntry?.title)),
-        source_authors: stripFenceMarkers(normalizeAuthors(bibEntry?.author)),
+        citekey: promptText(pair.citekey),
+        claim_sentence: promptText(pair.claimSentence),
+        source_abstract: promptText(abstract),
+        source_title: promptText(normalizeTitle(bibEntry?.title)),
+        source_authors: promptText(normalizeAuthors(bibEntry?.author)),
       });
 
       // complete() is the one model-call path: the http.ts
