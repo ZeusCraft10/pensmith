@@ -41,6 +41,13 @@ test('a paper in a sync folder is warned about, whatever PENSMITH_PAPER_ROOT say
     assert.equal(probe.severity, 'WARN', `from ${cwd}: ${probe.summary}`);
     assert.ok(probe.summary.includes(join(root, '.paper')), `the warning names the paper's folder: ${probe.summary}`);
     assert.doesNotMatch(`${probe.summary} ${probe.fix ?? ''}`, /PENSMITH_PAPER_ROOT|paperDir\(\)/);
+    // The files it says the sync client can touch are ones kept in .paper/
+    // (lock files are kept in pensmith's data folder, not here).
+    const listed = /\(([^)]*)\)/.exec(probe.summary)?.[1]?.split(/,\s*/) ?? [];
+    assert.ok(listed.length > 0, `the warning lists the files at risk: ${probe.summary}`);
+    for (const item of listed) {
+      assert.ok(['STATE.json', 'config.toml', 'LIBRARY.json', 'OUTLINE.json', 'drafts', 'sources'].includes(item), `"${item}" is not kept in .paper/: ${probe.summary}`);
+    }
   }
 });
 

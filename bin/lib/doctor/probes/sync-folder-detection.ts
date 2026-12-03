@@ -18,7 +18,7 @@ export const syncFolderDetectionProbe: Probe = {
       return {
         id: 'sync-folder-detection',
         severity: 'WARN',
-        summary: `The paper folder ${dir} is inside a cloud-sync folder: the sync client can copy, lock or roll back pensmith's files (lock files, STATE.json, drafts) while a step writes them.`,
+        summary: `The paper folder ${dir} is inside a cloud-sync folder: the sync client can copy, lock or roll back pensmith's files (STATE.json, drafts, sources) while a step writes them.`,
         fix: 'Move the paper project out of OneDrive, Dropbox, Google Drive and iCloud Drive, or pause syncing while pensmith runs.',
       };
     }
