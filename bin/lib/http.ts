@@ -68,6 +68,7 @@
 import { request, getGlobalDispatcher, EnvHttpProxyAgent, Pool, type Dispatcher } from 'undici';
 import { createHash } from 'node:crypto';
 import { lookup as dnsLookup } from 'node:dns/promises';
+import type { LookupFunction } from 'node:net';
 import { readFileSync } from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -88,12 +89,14 @@ import { isOfflineMode, isCassetteMode, OfflineEgressError } from './network-mod
 // A dispatcher installed globally after this module loaded (a test MockAgent,
 // or a host application's own agent) is used as-is instead.
 //
-// The SSRF guard below still resolves untrusted hostnames locally before the
-// request is made. With a proxy in the path the proxy performs the final DNS
-// resolution, so the local check is a pre-flight filter, not a guarantee about
-// the address the proxy connects to.
+// Links a registry record or a page names (untrusted) go through an agent of
+// their own, whose direct connections look the host up in pinnedLookup: the
+// SSRF guard checks the very answer the socket connects to, so a name that
+// answers a public address to a check and 127.0.0.1 to the connection never
+// reaches loopback. A proxy looks names up itself, so through a proxy the
+// guard can only refuse what its own lookup sees (see refuseLocalAnswer).
 const initialGlobalDispatcher: Dispatcher = getGlobalDispatcher();
-let proxyAgent: { env: string; agent: Dispatcher } | null = null;
+let routes: { env: string; trusted: Dispatcher; untrusted: Dispatcher } | null = null;
 
 function proxyEnvFingerprint(): string {
   const e = process.env;
@@ -104,16 +107,28 @@ function proxyEnvFingerprint(): string {
   ].join('\n');
 }
 
-function dispatcherForRequest(): Dispatcher {
+/** A dispatcher someone installed globally after this module loaded, if any. */
+function installedDispatcher(): Dispatcher | null {
   const installed = getGlobalDispatcher();
-  if (installed !== initialGlobalDispatcher) return installed;
+  return installed === initialGlobalDispatcher ? null : installed;
+}
+
+function dispatcherForRequest(untrusted: boolean): Dispatcher {
+  const installed = installedDispatcher();
+  if (installed) return installed;
   const env = proxyEnvFingerprint();
-  if (!proxyAgent || proxyAgent.env !== env) {
-    const previous = proxyAgent?.agent;
-    proxyAgent = { env, agent: new EnvHttpProxyAgent({ clientFactory: proxyClientFactory }) };
-    void previous?.close().catch(() => { /* idle sockets only */ });
+  if (!routes || routes.env !== env) {
+    const previous = routes;
+    routes = {
+      env,
+      trusted: new EnvHttpProxyAgent({ clientFactory: proxyClientFactory }),
+      // A proxied request ignores `connect`: the proxy connection is made to
+      // the configured proxy, and the tunnel to the host by the proxy.
+      untrusted: new EnvHttpProxyAgent({ clientFactory: proxyClientFactory, connect: { lookup: pinnedLookup } }),
+    };
+    for (const agent of [previous?.trusted, previous?.untrusted]) void agent?.close().catch(() => { /* idle sockets only */ });
   }
-  return proxyAgent.agent;
+  return untrusted ? routes.untrusted : routes.trusted;
 }
 
 /** The proxy closed or broke the connection while a tunnel was being opened. */
@@ -321,83 +336,227 @@ async function withDeadline<T>(
 }
 
 // ============================================================
-//   SSRF guard — HARD-02 (T-15-02)
+//   SSRF guard
 // ============================================================
-// Mirrors CACHE_HEADER_ALLOWLIST pattern (http.ts:408) for scheme enforcement.
+// A link a registry record or a page names may point anywhere, including the
+// machine pensmith runs on and its local network. Such a link is refused when
+// it names a local host or an address in a private or reserved range, or when
+// its host's name looks up to one. A direct connection goes to the address the
+// guard checked (pinnedLookup). Through a proxy the guard refuses what its own
+// lookup sees; a lookup that fails there is no refusal, since on a network
+// where only the proxy resolves names every lookup fails.
 const SSRF_ALLOWED_SCHEMES: ReadonlySet<string> = new Set(['https:', 'http:']);
 
-/**
- * Classify an IP address (v4 or v6) as private/reserved.
- *
- * Covers (per RESEARCH A6 / RFC1918 / IANA reserved ranges):
- *   IPv4 : 10/8, 172.16-31, 192.168/16, 127/8, 169.254/16, 0.x,
- *           100.64.0.0/10 CGNAT (RFC 6598)
- *   IPv6 : ::1 (loopback), :: (unspecified), fe80::/10 (link-local),
- *           fc/fd::/7 (ULA), ff00::/8 (multicast)
- *   IPv4-mapped IPv6 (::ffff:x.x.x.x dotted OR ::ffff:hhhh:hhhh hex-colon) —
- *   extracts the embedded v4 and re-checks.
- */
-function isPrivateIp(addr: string): boolean {
-  // Handle IPv4-mapped IPv6.
-  // Dotted form:     ::ffff:127.0.0.1
-  // Hex-colon form:  ::ffff:7f00:0001  (e.g. returned by some DNS resolvers)
-  const mapped = addr.match(
-    /^::ffff:(?:(\d+\.\d+\.\d+\.\d+)|([0-9a-f]{1,4}:[0-9a-f]{1,4}))$/i,
-  );
-  if (mapped) {
-    if (mapped[1]) return isPrivateIp(mapped[1]);      // dotted form — recurse
-    // Hex-colon form: split on ':', parse two 16-bit halves into a 32-bit int,
-    // then decompose into four octets and recurse as a dotted-quad.
-    const hexParts = (mapped[2] as string).split(':');
-    const hi = parseInt(hexParts[0] as string, 16);
-    const lo = parseInt(hexParts[1] as string, 16);
-    const n = (hi << 16) | lo;
-    const a = (n >>> 24) & 0xff;
-    const b = (n >>> 16) & 0xff;
-    const c = (n >>> 8) & 0xff;
-    const d = n & 0xff;
-    return isPrivateIp(`${a}.${b}.${c}.${d}`);
-  }
+/** The four bytes of a dotted IPv4 address, or null. */
+function ipv4Bytes(addr: string): number[] | null {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(addr);
+  if (!m) return null;
+  const bytes = m.slice(1).map(Number);
+  return bytes.every((b) => b <= 255) ? bytes : null;
+}
 
-  // IPv4
-  const v4 = addr.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
-  if (v4) {
-    const a = Number(v4[1]);
-    const b = Number(v4[2]);
-    if (a === 10) return true;                           // 10.0.0.0/8
-    if (a === 172 && b >= 16 && b <= 31) return true;   // 172.16.0.0/12
-    if (a === 192 && b === 168) return true;             // 192.168.0.0/16
-    if (a === 127) return true;                          // 127.0.0.0/8 loopback
-    if (a === 169 && b === 254) return true;             // 169.254.0.0/16 link-local
-    if (a === 0) return true;                            // 0.0.0.0/8
-    if (a === 100 && b >= 64 && b <= 127) return true;  // 100.64.0.0/10 CGNAT (RFC 6598)
-    return false;
+/** The eight 16-bit words of an IPv6 address, or null. */
+function ipv6Words(addr: string): number[] | null {
+  let s = addr.toLowerCase().replace(/%.*$/, '');
+  // A trailing dotted IPv4 part (::ffff:127.0.0.1) is the last two words.
+  let tail: number[] | null = null;
+  const lastColon = s.lastIndexOf(':');
+  if (lastColon >= 0 && s.slice(lastColon + 1).includes('.')) {
+    const v4 = ipv4Bytes(s.slice(lastColon + 1));
+    if (!v4) return null;
+    tail = [(v4[0]! << 8) | v4[1]!, (v4[2]! << 8) | v4[3]!];
+    s = `${s.slice(0, lastColon + 1)}0:0`;
   }
-
-  // IPv6
-  const lc = addr.toLowerCase();
-  if (lc === '::1') return true;                         // loopback
-  if (lc === '::' || lc === '0:0:0:0:0:0:0:0') return true; // unspecified (RFC 4291)
-  if (lc.startsWith('ff')) return true;                  // ff00::/8 multicast
-  if (lc.startsWith('fe80:') || lc.startsWith('fe8') || lc.startsWith('fe9') ||
-      lc.startsWith('fea') || lc.startsWith('feb')) return true; // fe80::/10 link-local
-  if (lc.startsWith('fc') || lc.startsWith('fd')) return true;   // fc00::/7 ULA
-  return false;
+  const halves = s.split('::');
+  if (halves.length > 2) return null;
+  const groups = (h: string): string[] => (h === '' ? [] : h.split(':'));
+  const head = groups(halves[0]!);
+  const rest = halves.length === 2 ? groups(halves[1]!) : [];
+  if (halves.length === 2 && head.length + rest.length > 7) return null;
+  const all = halves.length === 2
+    ? [...head, ...Array<string>(8 - head.length - rest.length).fill('0'), ...rest]
+    : head;
+  if (all.length !== 8 || !all.every((g) => /^[0-9a-f]{1,4}$/.test(g))) return null;
+  const words = all.map((g) => parseInt(g, 16));
+  if (tail) words.splice(6, 2, ...tail);
+  return words;
 }
 
 /**
- * The SSRF guard refused a URL before any connection was made. Callers tell
- * it apart with instanceof; it keeps Error's name and has no code, so it
- * prints and serialises as the plain Error it always was.
+ * IPv4 ranges no public host is at: this network (0/8), RFC 1918 (10/8,
+ * 172.16/12, 192.168/16), shared address space (100.64/10), loopback (127/8),
+ * link-local (169.254/16), IETF protocol assignments (192.0.0/24), the
+ * documentation nets, the old 6to4 relay (192.88.99/24), benchmarking
+ * (198.18/15), multicast (224/4), reserved (240/4) and broadcast.
  */
-export class SsrfBlockedError extends Error {}
+function isPrivateIpv4([a, b, c]: number[]): boolean {
+  return a === 0 || a === 10 || a === 127 || a! >= 224 ||
+    (a === 100 && b! >= 64 && b! <= 127) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b! >= 16 && b! <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 192 && b === 0 && (c === 0 || c === 2)) ||
+    (a === 192 && b === 88 && c === 99) ||
+    (a === 198 && (b === 18 || b === 19)) ||
+    (a === 198 && b === 51 && c === 100) ||
+    (a === 203 && b === 0 && c === 113);
+}
+
+/** The IPv4 address in words `hi` and `lo`. */
+const embeddedV4 = (hi: number, lo: number): number[] => [hi >> 8, hi & 0xff, lo >> 8, lo & 0xff];
 
 /**
- * SSRF pre-flight guard (HARD-02 / T-15-02).
- *
- * Resolves the hostname via DNS and throws if any resolved address is in a
- * private/reserved range. Also rejects non-http(s) schemes. Fail-CLOSED:
- * a DNS resolver error for an untrusted URL is treated as a block, not a pass.
+ * IPv6 ranges no public host is at, and the forms that carry an IPv4 address
+ * (mapped, translated, NAT64, 6to4), judged by the address they carry.
+ */
+function isPrivateIpv6(w: number[]): boolean {
+  const zeros = (from: number, to: number): boolean => w.slice(from, to).every((x) => x === 0);
+  // ::/96, IPv4-compatible (deprecated), with :: and ::1.
+  if (zeros(0, 6)) return true;
+  // ::ffff:0:0/96 mapped and ::ffff:0:0:0/96 translated.
+  if (zeros(0, 5) && w[5] === 0xffff) return isPrivateIpv4(embeddedV4(w[6]!, w[7]!));
+  if (zeros(0, 4) && w[4] === 0xffff && w[5] === 0) return isPrivateIpv4(embeddedV4(w[6]!, w[7]!));
+  if (w[0] === 0x64 && w[1] === 0xff9b) {
+    // 64:ff9b::/96 is NAT64 of the IPv4 address it ends in; 64:ff9b:1::/48 is local-use NAT64.
+    if (zeros(2, 6)) return isPrivateIpv4(embeddedV4(w[6]!, w[7]!));
+    if (w[2] === 1) return true;
+  }
+  if (w[0] === 0x2002) return isPrivateIpv4(embeddedV4(w[1]!, w[2]!)); // 6to4
+  if (w[0] === 0x100 && zeros(1, 4)) return true; // 100::/64 discard-only
+  if (w[0] === 0x2001 && (w[1]! < 0x200 || w[1] === 0xdb8)) return true; // IETF protocol assignments, documentation
+  if (w[0] === 0x3fff && w[1]! < 0x1000) return true; // documentation (3fff::/20)
+  const top = w[0]!;
+  return (top & 0xfe00) === 0xfc00 || // fc00::/7 unique local
+    (top & 0xffc0) === 0xfe80 || // fe80::/10 link-local
+    (top & 0xffc0) === 0xfec0 || // fec0::/10 site-local (deprecated)
+    (top & 0xff00) === 0xff00; // ff00::/8 multicast
+}
+
+/**
+ * Whether `addr` is an address no public host is at. Anything that is not an
+ * IP address counts as one: the guard fails closed.
+ */
+function isPrivateIp(addr: string): boolean {
+  const v4 = ipv4Bytes(addr);
+  if (v4) return isPrivateIpv4(v4);
+  const v6 = ipv6Words(addr);
+  return v6 ? isPrivateIpv6(v6) : true;
+}
+
+/**
+ * Names that are local by definition: a name with no dot (looked up in the
+ * local network's search domains), localhost and *.localhost (RFC 6761),
+ * *.local (multicast DNS), *.home.arpa (home networks) and *.internal (private
+ * use, as cloud metadata hosts are named).
+ */
+function isLocalName(host: string): boolean {
+  const h = host.toLowerCase().replace(/\.$/, '');
+  if (!h.includes('.')) return true;
+  return h === 'localhost.localdomain' || /\.(?:localhost|local|home\.arpa|internal)$/.test(h);
+}
+
+/** Why the SSRF guard refused a URL. */
+export type SsrfBlockReason = 'invalid_url' | 'bad_scheme' | 'local_name' | 'private_address' | 'dns_failed';
+
+/**
+ * The SSRF guard refused a URL before any of the request was sent. Callers
+ * tell it apart with instanceof and read `reason`, which lives on the
+ * prototype: the error keeps Error's name and has no code, so it prints and
+ * serialises as the plain Error it always was.
+ */
+export class SsrfBlockedError extends Error {
+  readonly #reason: SsrfBlockReason;
+  constructor(reason: SsrfBlockReason, message: string) {
+    super(message);
+    this.#reason = reason;
+  }
+  get reason(): SsrfBlockReason {
+    return this.#reason;
+  }
+}
+
+/**
+ * The checks that need no lookup: an http(s) URL, not a local name, and not a
+ * private or reserved address written as a literal. Returns the host as a
+ * lookup takes it (an IPv6 literal without its brackets).
+ */
+function refuseLocalTarget(url: string): { host: string; literal: boolean } {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new SsrfBlockedError('invalid_url', `SSRF guard: invalid URL "${url}"`);
+  }
+  if (!SSRF_ALLOWED_SCHEMES.has(parsed.protocol)) {
+    throw new SsrfBlockedError('bad_scheme', `SSRF guard: scheme "${parsed.protocol}" not allowed — only http/https permitted`);
+  }
+  const host = parsed.hostname.replace(/^\[(.*)\]$/, '$1');
+  const literal = ipv4Bytes(host) !== null || host.includes(':');
+  if (literal && isPrivateIp(host)) {
+    throw new SsrfBlockedError('private_address', `SSRF guard: ${host} is a private or reserved address — blocked`);
+  }
+  if (!literal && isLocalName(host)) {
+    throw new SsrfBlockedError('local_name', `SSRF guard: "${host}" is a local host name — blocked`);
+  }
+  return { host, literal };
+}
+
+/** Throw if any address `host` looked up to is private or reserved. */
+function refusePrivateAnswer(host: string, addrs: ReadonlyArray<{ address: string }>): void {
+  for (const { address } of addrs) {
+    if (isPrivateIp(address)) {
+      throw new SsrfBlockedError(
+        'private_address',
+        `SSRF guard: "${host}" resolves to private/reserved IP ${address} — blocked (RFC1918/loopback/link-local)`,
+      );
+    }
+  }
+}
+
+/**
+ * Before a request the guard's own dispatcher carries: refuse a host whose
+ * lookup answers a private address. A failed lookup is no refusal. Through a
+ * proxy, which looks the name up itself, it may be the only answer there is;
+ * a direct connection looks the name up again in pinnedLookup, which fails
+ * closed.
+ */
+async function refuseLocalAnswer(host: string): Promise<void> {
+  let addrs: Array<{ address: string }>;
+  try {
+    addrs = await dnsLookup(host, { all: true });
+  } catch {
+    return;
+  }
+  refusePrivateAnswer(host, addrs);
+}
+
+/**
+ * The lookup an untrusted direct connection makes (net.connect's `lookup`).
+ * It checks every address the name looks up to and hands the socket those
+ * same addresses, so the guard and the connection see one answer.
+ */
+const pinnedLookup: LookupFunction = (hostname, options, callback) => {
+  dnsLookup(hostname, { ...options, all: true }).then(
+    (addrs) => {
+      try {
+        refusePrivateAnswer(hostname, addrs);
+      } catch (err) {
+        callback(err as NodeJS.ErrnoException, '');
+        return;
+      }
+      const first = addrs[0];
+      if (!first) callback(Object.assign(new Error(`getaddrinfo ENOTFOUND ${hostname}`), { code: 'ENOTFOUND', hostname }), '');
+      else if (options.all) callback(null, addrs);
+      else callback(null, first.address, first.family);
+    },
+    (err: NodeJS.ErrnoException) => callback(err, ''),
+  );
+};
+
+/**
+ * The SSRF check of `url` on its own, failing closed: a host whose lookup
+ * fails is refused as well. Used before a request a dispatcher installed by
+ * someone else carries, since pensmith cannot see where that one connects.
  *
  * @param url       The URL to check (must be valid http/https).
  * @param resolveFn Injectable DNS resolver — defaults to node:dns/promises
@@ -408,34 +567,15 @@ export async function checkSsrf(
   resolveFn: (hostname: string) => Promise<Array<{ address: string; family: number }>> = (h) =>
     dnsLookup(h, { all: true }),
 ): Promise<void> {
-  let parsed: URL;
-  try {
-    parsed = new URL(url);
-  } catch {
-    throw new SsrfBlockedError(`SSRF guard: invalid URL "${url}"`);
-  }
-
-  if (!SSRF_ALLOWED_SCHEMES.has(parsed.protocol)) {
-    throw new SsrfBlockedError(`SSRF guard: scheme "${parsed.protocol}" not allowed — only http/https permitted`);
-  }
-
+  const { host, literal } = refuseLocalTarget(url);
+  if (literal) return;
   let addrs: Array<{ address: string; family: number }>;
   try {
-    addrs = await resolveFn(parsed.hostname);
+    addrs = await resolveFn(host);
   } catch (e) {
-    // Fail-CLOSED for untrusted URLs: resolver error → block, not pass.
-    throw new SsrfBlockedError(
-      `SSRF guard: DNS lookup failed for "${parsed.hostname}" (blocked, fail-closed): ${String(e)}`,
-    );
+    throw new SsrfBlockedError('dns_failed', `SSRF guard: DNS lookup failed for "${host}" (blocked, fail-closed): ${String(e)}`);
   }
-
-  for (const { address } of addrs) {
-    if (isPrivateIp(address)) {
-      throw new SsrfBlockedError(
-        `SSRF guard: "${parsed.hostname}" resolves to private/reserved IP ${address} — blocked (RFC1918/loopback/link-local)`,
-      );
-    }
-  }
+  refusePrivateAnswer(host, addrs);
 }
 
 // IN-03: resolve references/ against the install root (paths.ts
@@ -580,7 +720,7 @@ export interface FetchOptions {
   /** Skip the retry wrapper (fire-and-fail). */
   noRetry?: boolean;
   /**
-   * Override the SSRF pre-flight trust decision.
+   * Override the SSRF guard's trust decision.
    *   - undefined (default): trust inferred from `source` (generic → untrusted).
    *   - true:  force SSRF guard ON even for non-generic sources.
    *   - false: bypass SSRF guard for hardcoded trusted URLs (IN-02).
@@ -980,8 +1120,11 @@ function isRetryable(err: unknown, method: string): boolean {
 
 /**
  * Send one request and wait for its response head under the deadline (see
- * withDeadline). Runs the SSRF pre-flight first when `untrusted`. A caller's
- * `signal` aborts the request too.
+ * withDeadline). When `untrusted`, the SSRF guard refuses a local target
+ * first; a direct connection is then checked again on the answer it connects
+ * to (pinnedLookup). A dispatcher someone else installed connects where
+ * pensmith cannot see, so before one of those the check fails closed
+ * (checkSsrf). A caller's `signal` aborts the request too.
  */
 async function openResponse(url: string, o: {
   method: Dispatcher.HttpMethod;
@@ -991,15 +1134,18 @@ async function openResponse(url: string, o: {
   untrusted: boolean;
   signal?: AbortSignal;
 }): Promise<Dispatcher.ResponseData<unknown>> {
-  // SSRF pre-flight: throws on private IP / bad scheme / resolver error.
-  if (o.untrusted) await checkSsrf(url);
+  if (o.untrusted) {
+    const target = refuseLocalTarget(url);
+    if (installedDispatcher()) await checkSsrf(url);
+    else if (!target.literal) await refuseLocalAnswer(target.host);
+  }
   const abort = new AbortController();
   const reqInit: Parameters<typeof request>[1] = {
     method: o.method,
     headers: o.headers,
     headersTimeout: o.timeoutMs,
     bodyTimeout: o.timeoutMs,
-    dispatcher: dispatcherForRequest(),
+    dispatcher: dispatcherForRequest(o.untrusted),
     signal: o.signal ? AbortSignal.any([o.signal, abort.signal]) : abort.signal,
   };
   if (o.body !== undefined) reqInit.body = o.body;
@@ -1068,20 +1214,21 @@ export async function fetch(url: string, opts: FetchOptions = {}): Promise<HttpR
   }
 
   // --- 2. Single dispatch helper (excluding bucket / retry) ---
-  // HARD-02: for untrusted (source==='generic') URLs, run the SSRF pre-flight
-  // guard before connecting. Trusted hardcoded API hosts (crossref/openalex/
-  // arxiv/pubmed/s2/unpaywall/gptzero/ddg) skip the DNS
-  // pre-flight because their URLs are built from constants, not user input.
+  // Untrusted (source==='generic') URLs go through the SSRF guard (see
+  // openResponse). Trusted hardcoded API hosts (crossref/openalex/
+  // arxiv/pubmed/s2/unpaywall/gptzero/ddg) skip it because their URLs are
+  // built from constants, not user input.
   //
-  // IN-02: an explicit `untrusted: false` in opts overrides the source==='generic'
+  // An explicit `untrusted: false` in opts overrides the source==='generic'
   // default. This lets callers that use source='generic' for rate-bucket purposes
-  // but have a hardcoded trusted URL (e.g. honesty.ts → GPTZERO_URL) bypass the
-  // unnecessary SSRF DNS pre-flight. NEVER set untrusted:false for user-supplied URLs.
+  // but have a hardcoded trusted URL (e.g. honesty.ts → GPTZERO_URL), or the
+  // model endpoint the user configured, skip the guard. NEVER set
+  // untrusted:false for user-supplied URLs.
   //
   // Redirect handling: undici request() does NOT auto-follow redirects by default
   // (confirmed: it returns 301/302 as normal responses). Any redirect-following
-  // done by callers routes back through fetch() → callOnce, so checkSsrf re-fires
-  // on each hop URL automatically. maxRedirections is NOT set here — the existing
+  // done by callers routes back through fetch() → callOnce, so the guard runs
+  // again on each hop URL. maxRedirections is NOT set here — the existing
   // behavior (callers handle 3xx manually) is the correct approach.
   const untrusted = opts.untrusted === false ? false
     : (source === 'generic' || opts.untrusted === true);
@@ -1229,7 +1376,7 @@ export interface ChokepointFetchOptions {
   /** The most bytes one response body may have (ResponseTooLargeError past it). */
   maxBodyBytes: number;
   /**
-   * Run the SSRF pre-flight. An SDK talks to the endpoint the user configured
+   * Run the SSRF guard. An SDK talks to the endpoint the user configured
    * (a local model server is a valid one), so callers pass false.
    */
   untrusted: boolean;

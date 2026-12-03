@@ -7,10 +7,15 @@ logs live in your user data folder.
 
 What does leave your machine is listed below: requests to scholarly
 registries, to the model provider you configure, and to the optional checks
-you turn on. All of them go through one HTTP module (`bin/lib/http.ts`), which
-refuses private, loopback and link-local addresses in links that come from a
-registry or a page. The model endpoint you configure is used as you set it, so
-a model server on your own machine works.
+you turn on. All of them go through one HTTP module (`bin/lib/http.ts`). It
+refuses a link that comes from a registry or a page when the link names a
+local host (`localhost`, a `.local` or `.internal` name, a name with no dot)
+or a private, loopback, link-local or other reserved address, or when the
+host's name looks up to one. A direct connection goes to the address that was
+checked. Through a proxy, which looks the name up itself, pensmith refuses
+what its own lookup sees, and sends the link on when it cannot look the name
+up. The model endpoint you configure is used as you set it, so a model server
+on your own machine works.
 
 ## Hosts pensmith contacts
 

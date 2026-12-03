@@ -238,6 +238,9 @@ export default [
       // Counts the POSTs a failing model server or GPTZero gets, with a local
       // node:http server and a MockAgent, to prove a billed request is sent once.
       'tests/model-post-once.test.ts',
+      // Runs a loopback server, a CONNECT proxy and a MockAgent, with DNS
+      // stubbed, to prove the SSRF guard checks the address it connects to.
+      'tests/ssrf-pinned.test.ts',
     ],
     rules: {
       'no-restricted-imports': 'off',

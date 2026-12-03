@@ -24,7 +24,7 @@
 // would let a made-up quotation of the work pass as unverifiable, so it is
 // still read, and the caller says the PDF was not confirmed.
 
-import { fetch as httpFetch, ResponseTooLargeError, SsrfBlockedError } from '../http.js';
+import { fetch as httpFetch, ResponseTooLargeError, SsrfBlockedError, type SsrfBlockReason } from '../http.js';
 import { extractPdfText, isImageOnlyText, MAX_PDF_BYTES } from '../pdf-text.js';
 import { lookupOaPdfs as openAlexPdfs } from '../sources/openalex.js';
 import { lookupOaPdfs as unpaywallPdfs } from '../sources/unpaywall.js';
@@ -51,6 +51,15 @@ function isPdf(bytes: Buffer, contentType: string): boolean {
   return !TEXT_TYPE.test(contentType) && bytes.subarray(0, 1024).includes('%PDF-');
 }
 
+/** Why the SSRF guard refused a PDF link, in the words of what it saw. */
+const REFUSED: Record<SsrfBlockReason, string> = {
+  private_address: 'refused: the link points to a private or local address',
+  local_name: 'refused: the link names a host on the local network',
+  dns_failed: 'the link\'s host name could not be looked up',
+  bad_scheme: 'refused: not an http(s) link',
+  invalid_url: 'refused: not an http(s) link',
+};
+
 /**
  * The bytes of the PDF at `url`, following redirects, or why there are none.
  * Each hop is a fetch() of its own as an untrusted URL, so the SSRF guard
@@ -74,7 +83,7 @@ async function fetchPdf(url: string): Promise<{ bytes: Buffer } | { reason: stri
         headers: { accept: 'application/pdf,*/*;q=0.5' },
       });
     } catch (err) {
-      if (err instanceof SsrfBlockedError) return { reason: 'refused: the link points to a private or local address' };
+      if (err instanceof SsrfBlockedError) return { reason: REFUSED[err.reason] };
       if (err instanceof ResponseTooLargeError) return { reason: `the PDF is larger than ${MAX_PDF_BYTES / (1024 * 1024)} MB` };
       return { reason: unavailableDetail(err) };
     }
