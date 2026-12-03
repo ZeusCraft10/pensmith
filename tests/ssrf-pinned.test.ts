@@ -240,22 +240,19 @@ const LATE_MS = TIMEOUT_MS + 400;
 
 /**
  * GET http://<host>/paper.pdf under TIMEOUT_MS, with every DNS lookup in this
- * process answering PUBLIC after `afterMs`, or never when it is null. An
- * answer that comes after the deadline is waited for, and 300 ms more, so a
- * request sent on it would be seen.
+ * process answering PUBLIC after `afterMs`, or never when it is null. When the
+ * answer comes after the deadline, the helper waits `afterMs` + 300 ms once the
+ * request has settled, well past that answer, so a request sent on it would be
+ * seen. The wait is fixed, not tied to the answer, so a regression that never
+ * looks the name up still fails at once instead of hanging the file.
  */
 async function fetchWithSlowDns(host: string, afterMs: number | null) {
-  let answered = (): void => {};
-  const lateAnswer = new Promise<void>((r) => { answered = r; });
   const slow = (): Promise<DnsAnswer> => new Promise((r) => {
-    if (afterMs !== null) setTimeout(() => { r(PUBLIC); answered(); }, afterMs);
+    if (afterMs !== null) setTimeout(() => r(PUBLIC), afterMs);
   });
   return withDns(slow, async () => {
     const got = await settle(httpFetch(`http://${host}/paper.pdf`, { source: 'generic', noCache: true, noRetry: true, timeoutMs: TIMEOUT_MS }), GUARD_MS);
-    if (afterMs !== null && afterMs > TIMEOUT_MS) {
-      await lateAnswer;
-      await new Promise((r) => setTimeout(r, 300));
-    }
+    if (afterMs !== null && afterMs > TIMEOUT_MS) await new Promise((r) => setTimeout(r, afterMs + 300));
     return got;
   });
 }
