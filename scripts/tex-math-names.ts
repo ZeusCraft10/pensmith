@@ -25,7 +25,11 @@ import { runPandoc } from '../bin/lib/pandoc.js';
 import { MATH_COMMANDS, MATH_ENVIRONMENTS } from '../bin/lib/tex-math-names.js';
 import { mathPandocCannotRead, readWithPandoc } from '../bin/lib/verify/pandoc-reading.js';
 
-/** Shapes a command is tried in: alone, with arguments, as a delimiter, as a limit, infix, in text. */
+/**
+ * Shapes a command is tried in: alone, with arguments, as a delimiter, as a
+ * limit, infix, in text, and as siunitx takes it (a unit, a prefix or a power
+ * in a unit, and a range of two numbers).
+ */
 export const COMMAND_SHAPES: ReadonlyArray<(name: string) => string> = [
   (n) => `\\${n}`, (n) => `\\${n}{x}`, (n) => `\\${n}{x}{y}`, (n) => `\\${n}{x}{y}{z}`, (n) => `\\${n}{x}{y}{z}{w}`,
   (n) => `\\${n}[2]{x}`, (n) => `\\${n}(`, (n) => `\\left(x\\${n}|y\\right)`, (n) => `\\sum\\${n}_{i}`, (n) => `a\\${n} b`,
@@ -33,6 +37,8 @@ export const COMMAND_SHAPES: ReadonlyArray<(name: string) => string> = [
   (n) => `\\${n}{1em}`, (n) => `\\${n}{3mu}`, (n) => `\\${n} 3mu`, (n) => `\\${n}\\alpha`, (n) => `\\${n}{0x41}`, (n) => `\\${n}( x \\right)`,
   (n) => `\\left( x \\${n})`, (n) => `\\begin{array}{c} a \\\\ \\${n} b \\end{array}`, (n) => `\\${n}{x}[y]`, (n) => `\\${n}{red}{x}`,
   (n) => `\\${n}{red}`, (n) => `\\${n}{x}{y}{z}{w}{v}{u}`, (n) => `\\${n}[x]{y}`, (n) => `x \\${n}{y}`, (n) => `\\${n}{x}x`,
+  (n) => `\\SI{1}{\\${n}}`, (n) => `\\unit{\\${n}}`, (n) => `\\unit{\\${n}\\metre}`, (n) => `\\unit{\\metre\\${n}}`,
+  (n) => `\\unit{\\metre\\${n}{3}}`, (n) => `\\${n}{1}{2}`, (n) => `\\${n}{1}{2}{\\metre}`,
 ];
 
 /** Shapes an environment is tried in: bare, with a column or count argument, with a position. */
@@ -70,6 +76,11 @@ export async function namesPandocConverts(names: Iterable<string>, shapes: Reado
     left = left.filter((n) => !converted.has(n));
   }
   return converted;
+}
+
+/** The installed Pandoc, as the first line of `pandoc --version` names it (`pandoc 3.1.3`). */
+export async function pandocVersion(): Promise<string> {
+  return (await runPandoc(['--version'], { cwd: tmpdir() })).stdout.split('\n')[0]!.trim();
 }
 
 // A name in a compiled string: `\name` anywhere, or a whole string of letters
@@ -116,7 +127,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const candidates = new Set([...MATH_COMMANDS, ...(binary ? namesInBinary(binary) : [])]);
   const commands = [...await namesPandocConverts(candidates, COMMAND_SHAPES)].filter((n) => !definesCommand(`\\${n}`));
   const environments = [...await namesPandocConverts([...MATH_ENVIRONMENTS, ...ENVIRONMENT_CANDIDATES], ENVIRONMENT_SHAPES)];
-  const version = (await runPandoc(['--version'], { cwd: tmpdir() })).stdout.split('\n')[0]!.trim();
+  const version = await pandocVersion();
   const out = `// bin/lib/tex-math-names.ts — written by \`npx tsx scripts/tex-math-names.ts\`; do not edit.
 //
 // The TeX commands and environments Pandoc's math reader (texmath) converts,
@@ -124,6 +135,9 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
 // written, and the exporter refuses a formula holding any other command or
 // environment (unlistedMathCommands in exporter.ts). The script says how
 // the names were found.
+
+/** The Pandoc whose math reader was asked, as \`pandoc --version\` names it. */
+export const PROBED_PANDOC = '${version}';
 
 /** Command names, without the backslash. */
 export const MATH_COMMANDS: ReadonlySet<string> = new Set(\`

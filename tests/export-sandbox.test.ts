@@ -243,7 +243,7 @@ test("export: a command whose letters Pandoc's math reader takes as separate arg
     await assert.rejects(
       exportDraft({ inputPath, format, paperRoot: root }),
       (err: unknown) => err instanceof ExportError && err.kind === 'invalid-input' &&
-        err.details.some((d) => d.startsWith('math: ') && d.includes('\\input')),
+        err.details.some((d) => d.startsWith('math: ') && d.endsWith(' (not math: \\input)')),
       format,
     );
     assert.ok(!existsSync(join(root, '.paper', 'export')), `${format}: nothing is exported`);
@@ -251,16 +251,16 @@ test("export: a command whose letters Pandoc's math reader takes as separate arg
 
   // So is every other command or environment TeX would find where the math
   // reader reads letters: none of these is math, and the reader converts each.
-  for (const [form, formula] of [
-    ['in display math', `$$\\genfrac\\input{${secret}}{}{}{}{a}{b}$$`],
-    ['an environment named for a command', `$\\genfrac\\begin{input}{${secret}}{}{}{a}{b}$`],
-    ['a file primitive', '$\\genfrac\\openin ab$'],
-    ['a harmless command that is not math', '$\\genfrac\\jobname xy$'],
+  for (const [form, formula, named] of [
+    ['in display math', `$$\\genfrac\\input{${secret}}{}{}{}{a}{b}$$`, '\\input'],
+    ['an environment named for a command', `$\\genfrac\\begin{input}{${secret}}{}{}{a}{b}$`, '\\begin{input}'],
+    ['a file primitive', '$\\genfrac\\openin ab$', '\\openin'],
+    ['a harmless command that is not math', '$\\genfrac\\jobname xy$', '\\jobname'],
   ] as const) {
     for (const format of ['pdf', 'latex'] as const) {
       const err = await pandocRefusal(`# Paper\n\n${formula}\n`, format);
       assert.ok(err instanceof ExportError && err.kind === 'invalid-input', `${format}, ${form}: refused`);
-      assert.ok(err.details.some((d) => d.startsWith('math: ')), `${format}, ${form}: ${err.details.join(' | ')}`);
+      assert.ok(err.details.some((d) => d.startsWith('math: ') && d.endsWith(` (not math: ${named})`)), `${format}, ${form}: ${err.details.join(' | ')}`);
     }
   }
 });
@@ -301,6 +301,15 @@ const REAL_MATH = [
 test('export: math as papers write it is not refused, and a pdf and a .tex of it export', tools(), async () => {
   for (const format of ['pdf', 'latex'] as const) {
     for (const formula of REAL_MATH) {
+      const err = await pandocRefusal(`# Paper\n\n${formula}\n`, format);
+      assert.equal(err, null, `${format}: ${formula}: ${err?.details.join(' | ') ?? ''}`);
+    }
+  }
+  // Nor are siunitx's quantities, which the math reader converts. Pandoc's
+  // own preamble does not load siunitx, so only a .tex compiled with it
+  // loaded prints them; the pdf exported below holds none.
+  for (const format of ['pdf', 'latex'] as const) {
+    for (const formula of ['$\\SI{3}{\\metre}$', '$\\unit{\\kilo\\gram\\per\\second\\squared}$', '$\\SIrange{1}{2}{\\milli\\metre}$', '$\\numrange{1}{2}$', '$\\qtyrange{1}{2}{\\metre\\tothe{3}}$']) {
       const err = await pandocRefusal(`# Paper\n\n${formula}\n`, format);
       assert.equal(err, null, `${format}: ${formula}: ${err?.details.join(' | ') ?? ''}`);
     }

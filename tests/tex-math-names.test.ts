@@ -12,8 +12,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { definesCommand, unlistedMathCommands } from '../bin/lib/exporter.js';
-import { MATH_COMMANDS, MATH_ENVIRONMENTS } from '../bin/lib/tex-math-names.js';
-import { COMMAND_SHAPES, ENVIRONMENT_SHAPES, namesPandocConverts } from '../scripts/tex-math-names.js';
+import { MATH_COMMANDS, MATH_ENVIRONMENTS, PROBED_PANDOC } from '../bin/lib/tex-math-names.js';
+import { COMMAND_SHAPES, ENVIRONMENT_SHAPES, namesPandocConverts, pandocVersion } from '../scripts/tex-math-names.js';
 import { needsTool } from './lib/export-fixture.js';
 
 test('a formula is read as TeX reads it: every control word, wherever the math reader reads letters', () => {
@@ -39,6 +39,10 @@ test('a formula is read as TeX reads it: every control word, wherever the math r
   assert.deepEqual(unlistedMathCommands('\\begin{ cases}'), ['\\begin']);
   // Each command once, in order.
   assert.deepEqual(unlistedMathCommands('\\jobname \\input \\jobname'), ['\\jobname', '\\input']);
+  // The reader converts siunitx's units, prefixes, powers and ranges, so a
+  // .tex compiled with siunitx loaded may use them.
+  assert.deepEqual(unlistedMathCommands('\\SI{3}{\\metre} \\unit{\\kilo\\gram\\per\\second\\squared} \\qty{1}{\\cubic\\metre}'), []);
+  assert.deepEqual(unlistedMathCommands('\\SIrange{1}{2}{\\metre} \\numrange{1}{2} \\qtyrange{1}{2}{\\metre\\tothe{3}}'), []);
 });
 
 test('no listed command reads or writes a file, runs a program, defines a command or builds one from its name', () => {
@@ -61,10 +65,20 @@ test('no listed command reads or writes a file, runs a program, defines a comman
 });
 
 test("every listed command and environment is one Pandoc's math reader converts", needsTool('pandoc'), async () => {
+  // The list is the vocabulary of one Pandoc's math reader. Another Pandoc
+  // may convert other names, so a failure here may only mean the list is to
+  // be written again from the installed one.
+  const installed = await pandocVersion();
+  const regenerate = installed === PROBED_PANDOC
+    ? `the list was written from this Pandoc (${installed})`
+    : `the list was written from ${PROBED_PANDOC}, and ${installed} is installed: ` +
+      'write it again from the installed one with `npx tsx scripts/tex-math-names.ts $(command -v pandoc)`';
+  // The export lane installs the Pandoc the list was written from.
+  if (process.env['PENSMITH_REQUIRE_EXPORT_TOOLS'] === '1') assert.equal(installed, PROBED_PANDOC, regenerate);
   const commands = await namesPandocConverts(MATH_COMMANDS, COMMAND_SHAPES);
-  assert.deepEqual([...MATH_COMMANDS].filter((n) => !commands.has(n)), []);
+  assert.deepEqual([...MATH_COMMANDS].filter((n) => !commands.has(n)), [], regenerate);
   const environments = await namesPandocConverts(MATH_ENVIRONMENTS, ENVIRONMENT_SHAPES);
-  assert.deepEqual([...MATH_ENVIRONMENTS].filter((e) => !environments.has(e)), []);
+  assert.deepEqual([...MATH_ENVIRONMENTS].filter((e) => !environments.has(e)), [], regenerate);
   // And a name it does not know is not listed: the check is not vacuous.
   assert.equal((await namesPandocConverts(['input', 'jobname'], COMMAND_SHAPES)).size, 0);
 });
