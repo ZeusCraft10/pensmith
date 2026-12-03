@@ -123,11 +123,11 @@ The implementation lives in `bin/cli/verify.ts` (created by Plan 07).
      work's. A PDF that does not print the title, or prints it under or within a supplement's or
      a notice's heading ("A commentary on", "Discussion of", "Authors' reply to", "Re:",
      "Commentary: <title>", "Online Appendix to" over the title, or over the work's authors, a
-     citation that names them, or "the article" or "the paper" and then its title, "Supplement
-     to: <citation>"), is passed over and the next link is tried. A first page's footnote that
-     its supplement is online ("... can be found online"), whole or broken after "to", is no
-     such heading. One that prints the title but not clearly as its own is kept, and read only
-     when no link is confirmed.
+     citation that names them, or "the article" or "the paper" ("the article entitled") and then
+     its title, "Supplement to: <citation>"), is passed over and the next link is tried. A first
+     page's footnote that its supplement is online ("... can be found online"), whole or broken
+     after "to", is no such heading. One that prints the title but not clearly as its own is
+     kept, and read only when no link is confirmed.
    - **(d)** Else match: `matchQuote(quote, prepareSource(text))`. Every quoted word must appear in
      order; an ellipsis, a bracketed insertion, a left-out reference marker and PDF extraction
      noise are allowed. No spacing difference is taken at a negation, next to a listed word that

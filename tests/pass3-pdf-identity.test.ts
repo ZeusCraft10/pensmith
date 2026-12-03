@@ -193,6 +193,8 @@ for (const lines of [
   ['Supplementary Information to', 'Aragón FM, Restuccia D, Rud JP. Food Policy 106, 102168 (2022)', ARAGON_TITLE, ARAGON_BYLINE],
   ['Online Appendix to', 'the article', `“${ARAGON_TITLE}”`, ARAGON_BYLINE],
   ['Online Appendix to', 'the paper', ARAGON_TITLE, ARAGON_BYLINE],
+  ['Online Appendix to', 'the article entitled', ARAGON_TITLE, ARAGON_BYLINE],
+  ['Online Appendix to', 'the paper titled', `“${ARAGON_TITLE}”`, ARAGON_BYLINE],
 ]) {
   test(`pass 3: a supplement headed "${lines.slice(0, 2).join(' / ')}" over the article's title is not the article`, async () => {
     const supplement = textPdf([...lines, 'Table S1: Sample coverage', 'Notes: counts of households per county.']);
@@ -265,6 +267,22 @@ for (const above of [
     for (const r of results) assert.doesNotMatch(r.reason, /heading|could not confirm/);
   });
 }
+
+// Only a footnote's rest ("this article ...") is let off after a line broken
+// after "to": another work's running text there still may be that work's.
+test('pass 3: running text under a line that ends in "to", above an article\'s title, still leaves the article unconfirmed', async () => {
+  const draft = [
+    '# Results',
+    '',
+    'Farm size measures "pick up size-dependent market distortions and decreasing returns to scale" [@aragon2022, p. 1].',
+    '',
+    ARAGON_DRAFT,
+  ].join('\n');
+  const above = ['Supplementary material to', 'In this reply we argue that the original authors overlooked a confound in their delay task.'];
+  const results = await pass3(draft, ARAGON_BIB, { '/article.pdf': aragonArticle(above) });
+  assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE', 'NOT_FOUND'], showPass3(results));
+  assert.match(results[0]!.reason, new RegExp(`could not confirm is the cited work \\("${escapeRe(above[1]!)}" above the title may be another work's\\)`));
+});
 
 // A commentary or a reply prints the work it is about under its own title and
 // byline: that work's title, then its authors as a reference names them.

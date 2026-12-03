@@ -1006,18 +1006,22 @@ function namedIn(c: NamedWork, lines: readonly string[]): boolean {
   });
 }
 
-// What a supplement's heading can set between "to" and the work's title.
-const THE_WORK = /^\W*the\s+(?:article|paper)\W*$/i;
+// What a supplement's heading can set between "to" and the work's title:
+// "the article", "the paper", "the article entitled".
+const THE_WORK = /^\W*the\s+(?:article|paper)(?:\s+(?:entitled|titled))?\W*$/i;
+// How a footnote broken after "to" goes on: about the article ("this article
+// appears in the online edition."), or where its supplement is (SUPPLEMENT_NOTE).
+const FOOTNOTE_REST = /^\W*this\s+(?:article|paper)\b/i;
 
 /**
  * Whether line `i` of `opening`, if a supplement's heading that ends in "to"
  * (SUPPLEMENT_TO), goes on to the title that starts line `first`: the title
  * starts the next line, or the one after it, with the work's authors, a
- * citation that names them, or "the article" or "the paper" between. A
- * footnote or a banner broken after "to" goes on with anything else ("this
- * article may be found online.", "Food Policy 106 (2022) 102168", "Volume
- * 106"): the article's own first page is read rather than passed over, so a
- * made-up quotation of it is still refused.
+ * citation that names them, or "the article" or "the paper" (THE_WORK)
+ * between. A footnote or a banner broken after "to" goes on with anything
+ * else ("this article may be found online.", "Food Policy 106 (2022)
+ * 102168", "Volume 106"): the article's own first page is read rather than
+ * passed over, so a made-up quotation of it is still refused.
  */
 function supplementToHeads(work: NamedWork, opening: readonly string[], i: number, first: number): boolean {
   if ((i !== first - 1 && i !== first - 2) || !SUPPLEMENT_TO.test(opening[i]!)) return false;
@@ -1099,11 +1103,12 @@ export function pdfIdentity(text: string, work: PrintedWork): PdfIdentity {
     if (!whole) why = 'it prints the title only within a longer line';
     else if (first >= blockEnd) why = 'it prints the title only below its opening lines';
     else {
-      // The rest of a footnote or a banner broken after "to" ("Supplementary
-      // data to" / "this article appears in the online edition.") reads as
-      // running text, but no line that ends in "to" heads this title, so it
-      // is the page's own.
-      const footnoteRest = (i: number): boolean => i > 0 && SUPPLEMENT_TO.test(above[i - 1]!);
+      // The rest of a footnote broken after "to" ("Supplementary data to" /
+      // "this article appears in the online edition.") reads as running
+      // text, but no line that ends in "to" heads this title, so it is the
+      // page's own. Other running text there may still be another work's.
+      const footnoteRest = (i: number): boolean =>
+        i > 0 && SUPPLEMENT_TO.test(above[i - 1]!) && (FOOTNOTE_REST.test(above[i]!) || SUPPLEMENT_NOTE.test(above[i]!));
       const other =
         (within !== undefined && within < first ? opening[within] : undefined) ??
         above.find(
