@@ -448,6 +448,76 @@ test('Pass 1 checks a key only Pandoc reads, and says so', async () => {
   assert.match(row.reason, /Pandoc/);
 });
 
+test("Pass 1 reads Pandoc's own TeX of a formula it prints as typed, so a DOI there blocks though the grammar did not find the formula", async () => {
+  const bib = await parseBibForPass1('');
+  // The grammar reads `$x = 10.9999/hidden$` as a formula; Pandoc's reading
+  // holds other TeX for it, as a future difference between the two would.
+  const raw = async (md: string, unconverted: string[]): Promise<string[]> =>
+    (await runPass1(md, bib, { unconvertedMath: new Set(unconverted) })).filter((r) => r.verdict === 'RAW_CITATION').map((r) => r.citekey);
+  assert.deepEqual(await raw('A ratio $x = 10.9999/hidden$ holds.\n', []), [], 'a formula on its own');
+  assert.deepEqual(await raw('A ratio $x = 10.9999/hidden$ holds.\n', ['x = 10.9999/hidden + \\right']), ['10.9999/hidden']);
+  // A volume, its issue and its pages too.
+  assert.deepEqual(await raw('A ratio $x$ holds.\n', ['\\right 12(3), 45-67']), ['12(3), 45-67']);
+  // A DOI the grammar already reports is reported once.
+  assert.deepEqual(await raw('As 10.9999/typed says, $x$ holds.\n', ['\\right 10.9999/typed']), ['10.9999/typed']);
+  const rows = await runPass1('A ratio $x$ holds.\n', bib, { unconvertedMath: new Set(['x \\big 10.9999/hidden']) });
+  assert.match(rows.find((r) => r.citekey === '10.9999/hidden')?.reason ?? '', /x \\big 10\.9999\/hidden/, 'the reason shows the formula');
+  // A cited key that looks like the DOI does not stand for it.
+  assert.deepEqual(await raw('See [@10.9999/key], and $x$ holds.\n', ['\\right 10.9999/key']), ['10.9999/key']);
+});
+
+// A Pandoc whose reading holds `tex` for the draft's formula, which its math
+// reader cannot convert: Pandoc then prints the TeX as typed.
+const pandocPrintingTyped = (tex: string): string => {
+  const doc = { 'pandoc-api-version': [1, 23, 1], meta: {}, blocks: [{ t: 'Para', c: [{ t: 'Math', c: [{ t: 'InlineMath' }, tex] }] }] };
+  return fakePandocPath(
+    `case " $* " in *" --from json "*) echo '<p>typed</p>'; exit 0;; *" --to json "*) printf '%s\\n' '${JSON.stringify(doc)}'; exit 0;; esac\nexit 3`,
+    { readsJson: false },
+  );
+};
+
+test("cross-check: through the real verify, a DOI in a formula Pandoc prints as typed blocks though its TeX is not the draft's", { skip: !POSIX }, () => {
+  const v = verifySection(`# Introduction\n\nA ratio $x = 10.9999/hidden$ holds [@${KEY}].\n`, BIB, { PATH: pandocPrintingTyped('x = 10.9999/hidden + y') });
+  const raw = v.record.citations.filter((c) => c.verdict === 'RAW_CITATION').map((c) => c.citekey);
+  assert.deepEqual(raw, ['10.9999/hidden'], JSON.stringify(v.record.citations));
+  assert.equal(v.status, 2, v.out);
+  assert.equal(v.record.status, 'failed');
+});
+
+test("cross-check: done refuses an export of a DOI in a formula Pandoc prints as typed though its TeX is not the draft's", { skip: !POSIX }, async () => {
+  const root = await compiledPaper({
+    title: 'Visible Islands',
+    bib: BIB,
+    sections: [{ slug: 'intro', title: 'Introduction', draft: `A ratio $x = 10.9999/hidden$ holds [@${KEY}].\n`, sources: [KEY] }],
+  });
+  const r = runCli(['done', '--yolo', '--raw', '--format', 'docx'], root, { PATH: pandocPrintingTyped('x = 10.9999/hidden + y') });
+  const out = r.stdout + r.stderr;
+  assert.equal(r.status, 2, out);
+  assert.match(out, /BLOCKED/);
+  assert.match(out, /"10\.9999\/hidden" is RAW_CITATION/);
+  const exportDir = join(root, '.paper', 'export');
+  assert.deepEqual(existsSync(exportDir) ? readdirSync(exportDir) : [], [], 'nothing is exported');
+});
+
+test("cross-check: through the real verify and done, a DOI in display math Pandoc ends at the first `$$` after a backslash blocks", needsTool('pandoc'), async () => {
+  // Pandoc ends display math at the first `$$`, a `\$$` too, so it reads
+  // `\right 10.9999/dd \` and prints it as typed; the grammar's span runs on
+  // to the third `$`, so Pandoc's TeX is not the draft's.
+  const draft = `One claim rests on this work [@${KEY}].\n\nA bound $$\\right 10.9999/dd \\$$$ holds.\n`;
+  const reading = await readWithPandoc(draft);
+  assert.equal(reading.status, 'read');
+  assert.deepEqual(reading.math.map((m) => m.tex), ['\\right 10.9999/dd \\']);
+  const v = verifySection(`# Introduction\n\n${draft}`, BIB);
+  assert.deepEqual(v.record.citations.filter((c) => c.verdict === 'RAW_CITATION').map((c) => c.citekey), ['10.9999/dd'], JSON.stringify(v.record.citations));
+  assert.equal(v.status, 2, v.out);
+  const root = await compiledPaper({ title: 'Visible Islands', bib: BIB, sections: [{ slug: 'intro', title: 'Introduction', draft, sources: [KEY] }] });
+  const r = runCli(['done', '--yolo', '--raw', '--format', 'docx'], root);
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stdout + r.stderr, /"10\.9999\/dd" is RAW_CITATION/);
+  const exportDir = join(root, '.paper', 'export');
+  assert.deepEqual(existsSync(exportDir) ? readdirSync(exportDir) : [], [], 'nothing is exported');
+});
+
 // Pandoc 3.1.3 reads `Claim N: the authors write "<q>" [@kN].` as a quotation
 // of `q` with these words before it and none after it.
 const quotedAsPandocReadsIt = (q: string): PandocQuote => ({ block: false, text: q, nested: false, before: ['the', 'authors', 'write'], after: [] });

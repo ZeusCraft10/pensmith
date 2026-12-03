@@ -1910,6 +1910,29 @@ function trimIdentifier(raw: string): string {
 }
 
 /**
+ * The bare DOI-like numbers and the volume, issue and page forms of an entry
+ * in `tex`, the TeX of a formula as Pandoc's reading holds it, in order.
+ * These are what the grammar takes for part of a formula where Pandoc prints
+ * one (mathOutsideText). In a formula Pandoc prints as typed they are typed
+ * citations, so Pass 1 reads Pandoc's own TeX of each such formula with this:
+ * a formula whose span in the draft the grammar reads differently from Pandoc
+ * then still blocks.
+ */
+export function rawCitationsInTypedMath(tex: string): Array<Pick<RawCitation, 'kind' | 'raw'>> {
+  const out: RawCitation[] = [];
+  for (const p of typedCitationPatterns().raw) {
+    if (!p.mathlike) continue;
+    for (const m of tex.matchAll(p.re)) {
+      const end = m.index + m[0].length;
+      if (out.some((r) => m.index < r.end && end > r.start) || (p.accept && !p.accept(tex, m.index, end))) continue;
+      const raw = p.kind === 'doi' ? trimIdentifier(m[0]) : m[0].trimEnd();
+      if (raw !== '') out.push({ kind: p.kind, start: m.index, end, raw });
+    }
+  }
+  return out.sort((a, b) => a.start - b.start).map(({ kind, raw }) => ({ kind, raw }));
+}
+
+/**
  * Every DOI, arXiv ID, PMID, author-year citation, numeric marker and
  * reference list typed as text in `md`, in document order. The text of a
  * Pandoc citation's prefix, locator and suffix is read like any other (only

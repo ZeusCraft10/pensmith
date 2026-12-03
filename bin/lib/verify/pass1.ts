@@ -48,6 +48,7 @@ import {
   findCitations,
   findRawCitations,
   findUnparseableCitations,
+  rawCitationsInTypedMath,
   type RawCitationKind,
   type RawCitationOptions,
 } from '../citation-grammar.js';
@@ -453,6 +454,25 @@ export async function runPass1(
       citekey: oneLine(raw.raw), verdict: 'RAW_CITATION', titleJW: 0, authorJW: 0,
       reason: RAW_REASON[raw.kind],
     });
+  }
+  // Pandoc prints a formula its math reader cannot convert as typed, so a
+  // DOI-like number or a volume and its pages there is a typed citation. The
+  // grammar finds those in the draft's own span of math; Pandoc's TeX of the
+  // formula is read too, so a formula the grammar reads differently from
+  // Pandoc still blocks rather than passing.
+  const named = results.filter((r) => r.verdict === 'RAW_CITATION').map((r) => r.citekey);
+  for (const tex of opts.unconvertedMath ?? []) {
+    for (const raw of rawCitationsInTypedMath(tex)) {
+      const citekey = oneLine(raw.raw);
+      if (named.some((n) => n.includes(citekey))) continue;
+      named.push(citekey);
+      const formula = oneLine(tex).trim();
+      results.push({
+        citekey, verdict: 'RAW_CITATION', titleJW: 0, authorJW: 0,
+        reason: `${RAW_REASON[raw.kind]} (it stands in the formula \`${formula.length > 80 ? `${formula.slice(0, 79)}…` : formula}\`, ` +
+          "which Pandoc's math reader cannot convert, so Pandoc prints it as typed)",
+      });
+    }
   }
   for (const u of findUnparseableCitations(draftMd, cites)) {
     results.push({
