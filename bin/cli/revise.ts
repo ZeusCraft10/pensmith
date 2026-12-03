@@ -31,6 +31,7 @@ import { proposeSwap } from '../lib/revise-swap.js';
 import { MissingApiKeyError, resolveProviderId } from '../lib/anthropic.js';
 import { getProviderApiKey } from '../lib/runtime.js';
 import { sectionNumberArg, sectionSlugArg } from '../lib/section-slug.js';
+import { projectRoot } from '../lib/paths.js';
 
 export const reviseCommand = defineCommand({
   meta: {
@@ -65,7 +66,7 @@ export const reviseCommand = defineCommand({
   async run({ args }) {
     const n = sectionNumberArg('revise', args.n ?? args.section);
     if (n === null) return { ok: false, status: 'invalid-input' };
-    const slug = sectionSlugArg('revise', process.cwd(), n, args.slug);
+    const slug = sectionSlugArg('revise', projectRoot(), n, args.slug);
     if (slug === null) return { ok: false, status: 'not-in-outline' };
     const research = typeof args.research === 'string' && args.research.length > 0 ? args.research : undefined;
 
@@ -98,7 +99,7 @@ export const reviseCommand = defineCommand({
     }
 
     const result = await runRevise({
-      paperRoot: process.cwd(),
+      paperRoot: projectRoot(),
       n,
       slug,
       yolo: args.yolo === true,

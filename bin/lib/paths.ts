@@ -267,12 +267,102 @@ export function packageRoot(): string {
 }
 
 /**
- * Resolves the project root to an absolute, normalized path. Defaults to
- * `process.cwd()`. Used as the input to `projectHash` and as the base of
+ * For the JSON pensmith wrote as STATE.json (a $schemaVersion, a paperId and
+ * a createdAt), the paper's identity: its paperId and createdAt. Null for any
+ * other text, such as another tool's STATE.json.
+ */
+export function pensmithStateId(text: string): string | null {
+  try {
+    const v = JSON.parse(text) as Record<string, unknown> | null;
+    if (v === null || typeof v !== 'object' || Array.isArray(v)) return null;
+    const { $schemaVersion, paperId, createdAt } = v;
+    return typeof $schemaVersion === 'number' && typeof paperId === 'string' && typeof createdAt === 'string'
+      ? `${paperId} ${createdAt}`
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether `file` holds a STATE.json pensmith wrote. */
+function isPensmithState(file: string): boolean {
+  try {
+    return pensmithStateId(readFileSync(file, 'utf8')) !== null;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * `p` with any `.paper` folder on it and everything below cut off: the folder
+ * that holds the outermost `.paper`, or `p` itself when it is not inside one.
+ * A paper's own folders (.paper/, a section folder) are never a paper's root.
+ */
+function outsidePaperFolder(p: string): string {
+  let out = p;
+  for (let dir = p; ; dir = path.dirname(dir)) {
+    if (path.basename(dir) === '.paper') out = path.dirname(dir);
+    if (path.dirname(dir) === dir) return out;
+  }
+}
+
+/** The same folder, however it is spelled, compares equal (case too on Windows). */
+function folderKey(p: string): string {
+  const abs = path.resolve(p);
+  return process.platform === 'win32' ? abs.toLowerCase() : abs;
+}
+
+/**
+ * Whether `dir` is a paper's folder: its .paper/ holds pensmith's STATE.json,
+ * or (the layout before v0.3) it has a .paper/ and pensmith's STATE.json
+ * beside it. `uid`, when given, is the user that .paper/ must belong to.
+ */
+function holdsPaper(dir: string, uid: number | null): boolean {
+  const paper = path.join(dir, '.paper');
+  let st;
+  try {
+    st = statSync(paper);
+  } catch {
+    return false;
+  }
+  if (!st.isDirectory()) return false;
+  if (uid !== null && st.uid !== uid) return false;
+  return isPensmithState(path.join(paper, 'STATE.json')) || isPensmithState(path.join(dir, 'STATE.json'));
+}
+
+/**
+ * The paper a command run in `start` works on, found as git finds a
+ * repository: the nearest folder at or above `start` (leaving out any
+ * `.paper` folder on the way) whose `.paper/` holds pensmith's STATE.json.
+ * Null when there is none. The search ends at the user's home folder or the
+ * filesystem root, so a paper above home never claims a project in it. A
+ * folder above `start` counts only when its .paper/ belongs to the user
+ * running pensmith (on systems with user ids), so a .paper/ someone else left
+ * in a shared folder such as /tmp is never picked up.
+ */
+export function findPaperRoot(
+  start: string = process.cwd(),
+  opts: { homes?: readonly string[]; uid?: number | null } = {},
+): string | null {
+  const first = outsidePaperFolder(path.resolve(start));
+  const homes = new Set((opts.homes ?? homeDirs()).flatMap((h) => [folderKey(h), folderKey(realPath(h))]));
+  const uid = opts.uid !== undefined ? opts.uid : typeof process.getuid === 'function' ? process.getuid() : null;
+  for (let dir = first; ; dir = path.dirname(dir)) {
+    if (holdsPaper(dir, dir === first ? null : uid)) return dir;
+    if (homes.has(folderKey(dir)) || path.dirname(dir) === dir) return null;
+  }
+}
+
+/**
+ * The project root as an absolute, normalized path: `root` when given.
+ * Without one, the paper the current folder is in (findPaperRoot), else the
+ * current folder itself, minus any `.paper` folder on it: where a new paper
+ * would start. Used as the input to `projectHash` and as the base of
  * `paperDir` / `sectionDir`.
  */
-export function projectRoot(cwd: string = process.cwd()): string {
-  return path.resolve(cwd);
+export function projectRoot(root?: string): string {
+  if (root !== undefined) return path.resolve(root);
+  return findPaperRoot() ?? outsidePaperFolder(process.cwd());
 }
 
 /**

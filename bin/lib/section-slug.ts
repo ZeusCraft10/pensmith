@@ -13,7 +13,7 @@
 
 import { EXIT_REFUSED } from './exit-codes.js';
 import { lastCheckedOutline } from './outline-read.js';
-import { SLUG_RE } from './paths.js';
+import { SLUG_RE, projectRoot } from './paths.js';
 
 /** The highest section number: a section folder's number has two digits, as an outline's does. */
 const MAX_SECTION = 99;
@@ -55,7 +55,7 @@ export function sectionSlugOrWhy(
   if (explicit !== null && !SLUG_RE.test(explicit)) {
     return { slug: null, why: `--slug ${JSON.stringify(explicit)} is not a section slug: use lowercase letters, digits and hyphens` };
   }
-  const list = outline === undefined ? lastCheckedOutline(paperRoot ?? process.cwd()) : outline;
+  const list = outline === undefined ? lastCheckedOutline(paperRoot ?? projectRoot()) : outline;
   if (list === null) {
     if (explicit !== null) return { slug: explicit };
     return {

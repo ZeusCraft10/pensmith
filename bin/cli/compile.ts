@@ -22,7 +22,7 @@ import { runCompile, type ReVerifyInput, type ReVerifyResult } from '../lib/comp
 import { parseBibForPass1 } from '../lib/verify/pass1.js';
 import { checkCitationsAndQuotes } from '../lib/verify/check-text.js';
 import { buildVerificationRecord, decideStatus, verificationGate } from '../lib/verify/verification-record.js';
-import { sectionAcknowledgements, sectionPlan, paperDir } from '../lib/paths.js';
+import { sectionAcknowledgements, sectionPlan, paperDir, projectRoot } from '../lib/paths.js';
 import { parseFrontmatter } from '../lib/frontmatter.js';
 import { assignedSourcesFrom } from '../lib/plan-status.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
@@ -89,7 +89,7 @@ export const compileCommand = defineCommand({
     },
   },
   async run({ args }) {
-    const paperRoot = process.cwd();
+    const paperRoot = projectRoot();
     const discipline = typeof args.discipline === 'string' && args.discipline.length > 0 ? args.discipline : undefined;
 
     const result = await runCompile({

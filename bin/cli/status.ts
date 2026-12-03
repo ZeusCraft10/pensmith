@@ -19,7 +19,7 @@ import { loadState, StateNotFoundError } from '../lib/state.js';
 import { readOutline } from '../lib/outline-read.js';
 import type { State } from '../lib/schemas/state.js';
 import { decisionFlags, readSectionState } from '../lib/router.js';
-import { sectionPlan } from '../lib/paths.js';
+import { sectionPlan, projectRoot } from '../lib/paths.js';
 import { routeNext } from './goal.js';
 import { EXIT_ERROR, EXIT_REFUSED } from '../lib/exit-codes.js';
 
@@ -29,7 +29,7 @@ export const statusCommand = defineCommand({
     description: 'Show the active paper state: phase, per-section status, and the next action.',
   },
   async run() {
-    const paperRoot = process.cwd();
+    const paperRoot = projectRoot();
 
     // Load STATE.json. C4-HIGH: never crash — classify the failure.
     let state: State;

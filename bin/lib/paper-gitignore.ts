@@ -11,7 +11,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { atomicWriteFile } from './atomic-write.js';
-import { paperDir } from './paths.js';
+import { paperDir, projectRoot } from './paths.js';
 
 const REQUIRED_LINES = ['INTAKE.raw.local', '*.local', 'sources/'];
 
@@ -29,7 +29,7 @@ const NEW_FILE = [
  * Make `<root>/.paper/.gitignore` ignore the files above. Best-effort: a
  * .paper/ that cannot be written must not stop the verb that called it.
  */
-export async function ensurePaperGitignore(root: string = process.cwd()): Promise<void> {
+export async function ensurePaperGitignore(root: string = projectRoot()): Promise<void> {
   const file = path.join(paperDir(root), '.gitignore');
   try {
     if (!existsSync(file)) {

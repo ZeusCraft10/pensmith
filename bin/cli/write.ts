@@ -19,7 +19,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { atomicWriteFile } from '../lib/atomic-write.js';
 import { readGoalFromConfig } from './goal.js';
-import { sectionDraft, sectionPlan, paperDir } from '../lib/paths.js';
+import { sectionDraft, sectionPlan, paperDir, projectRoot } from '../lib/paths.js';
 import { updatePlanFrontmatter } from '../lib/plan-status.js';
 import { draftProblems, renderDrafterPrompt, SectionDraftSchema, type DrafterInput, type SectionDraft } from '../lib/drafter-input.js';
 import { draftRefusal, loadSectionPlan, runAllSections, unusablePlanReason, type SectionPlanFile } from '../lib/write-orchestrator.js';
@@ -224,7 +224,7 @@ async function writeOneSection(
   force: boolean,
   run: WriteRun,
 ): Promise<{ path: string; assigned: string[] }> {
-  const paperRoot = process.cwd();
+  const paperRoot = projectRoot();
   const planPath = sectionPlan(n, slug, paperRoot);
   // The PLAN.md is checked as a wave write checks it: one that cannot be
   // read, or whose frontmatter cannot be used, is planned again with --force.
@@ -378,7 +378,7 @@ export const writeCommand = defineCommand({
       const rawMax = typeof args['max-parallel'] === 'string' ? Number(args['max-parallel']) : DEFAULT_MAX_PARALLEL;
       const maxParallel = Number.isInteger(rawMax) && rawMax >= 1 ? rawMax : DEFAULT_MAX_PARALLEL;
 
-      const paperRoot = process.cwd();
+      const paperRoot = projectRoot();
 
       // A missing, placeholder, hand-edited or section-less outline is
       // reported here with its reason, and the list is handed to the wave
@@ -486,7 +486,7 @@ export const writeCommand = defineCommand({
     // ---- Single-section mode: positional <n> present ----
     // The slug is the outline's for section n, and a --slug must match it
     // (it names the folder only when there is no outline).
-    const paperRoot = process.cwd();
+    const paperRoot = projectRoot();
     const outline = lastCheckedOutline(paperRoot);
     const slug = sectionSlugArg('write', paperRoot, n, args.slug, outline);
     if (slug === null) return { ok: false, mode: 'not-in-outline' };

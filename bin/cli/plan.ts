@@ -16,7 +16,7 @@
 import { defineCommand } from 'citty';
 import { readFileSync } from 'node:fs';
 import { atomicWriteFile } from '../lib/atomic-write.js';
-import { sectionPlan } from '../lib/paths.js';
+import { sectionPlan, projectRoot } from '../lib/paths.js';
 import { runRevise } from '../lib/revise.js';
 import { proposeSwap } from '../lib/revise-swap.js';
 import { MissingApiKeyError, resolveProviderId } from '../lib/anthropic.js';
@@ -121,7 +121,7 @@ export const planCommand = defineCommand({
     },
   },
   async run({ args }) {
-    const root = process.cwd();
+    const root = projectRoot();
     const n = sectionNumberArg('plan', args.n);
     if (n === null) return { ok: false, mode: 'invalid-input' };
     // No section-scoped search is wired in this version. Saying a search ran

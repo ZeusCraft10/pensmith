@@ -13,7 +13,7 @@
 
 import { statSync } from 'node:fs';
 import path from 'node:path';
-import { paperDir } from '../bin/lib/paths.js';
+import { findPaperRoot, paperDir } from '../bin/lib/paths.js';
 
 const STDIN_TIMEOUT_MS = 1000;
 
@@ -64,14 +64,17 @@ function isDirectory(p: string): boolean {
 
 async function main(): Promise<void> {
   const projectDir = projectDirFrom(await readStdin());
-  // The gate: no .paper/ directory means this is not a paper project.
-  if (!isDirectory(paperDir(projectDir))) return;
+  // The gate: the paper the session is in, found as the CLI finds it (a
+  // session opened in a subfolder of a paper is in that paper), or a .paper/
+  // right here whose intake has not finished. Anything else is not a paper.
+  const root = findPaperRoot(projectDir) ?? (isDirectory(paperDir(projectDir)) ? projectDir : null);
+  if (root === null) return;
 
   // Load the router only for paper projects, and resolve paths the way the
-  // CLI does when it runs from the project directory.
-  process.chdir(projectDir);
+  // CLI does when it runs from the paper's folder.
+  process.chdir(root);
   const { buildSessionContext } = await import('./session-context.js');
-  const additionalContext = await buildSessionContext(projectDir);
+  const additionalContext = await buildSessionContext(root);
   const frame = { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext } };
   await new Promise<void>((resolve) => process.stdout.write(JSON.stringify(frame) + '\n', () => resolve()));
 }

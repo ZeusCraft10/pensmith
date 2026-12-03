@@ -45,6 +45,7 @@ import {
   sectionVerificationRecord,
   sectionPlan,
   paperDir,
+  projectRoot,
 } from '../lib/paths.js';
 import { citationWarnings, oneLine, recordOnlyRetractionWarning, unattributedWarning } from '../lib/verify/verdict-rows.js';
 import { readAcknowledgements } from '../lib/verify/acknowledgements.js';
@@ -92,7 +93,7 @@ export const verifyCommand = defineCommand({
     if (n === null) return { ok: false, status: 'invalid-input' };
     // The slug is the outline's for section n, and a --slug must match it
     // (it names the folder only when there is no outline).
-    const slug = sectionSlugArg('verify', process.cwd(), n, args.slug);
+    const slug = sectionSlugArg('verify', projectRoot(), n, args.slug);
     if (slug === null) return { ok: false, status: 'not-in-outline' };
     const draftPath = sectionDraft(n, slug);
     const verifPath = sectionVerification(n, slug);

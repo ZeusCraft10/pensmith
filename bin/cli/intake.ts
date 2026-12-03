@@ -44,7 +44,7 @@ import { complete, MissingApiKeyError, resolveProviderId } from '../lib/anthropi
 import { getProviderApiKey } from '../lib/runtime.js';
 import { SUPPORTED_STYLES } from '../lib/citations.js';
 import { EXIT_NEEDS_ANSWER, EXIT_REFUSED } from '../lib/exit-codes.js';
-import { paperConfigFile, paperDir, paperIntakeFile, paperProjectFile } from '../lib/paths.js';
+import { paperConfigFile, paperDir, paperIntakeFile, paperProjectFile, paperStateFile, projectRoot } from '../lib/paths.js';
 import { ensurePaperGitignore } from '../lib/paper-gitignore.js';
 import { readProjectConfig } from '../lib/project-config.js';
 import { setConfigValues } from '../lib/config-edit.js';
@@ -544,7 +544,7 @@ export const intakeCommand = defineCommand({
     },
   },
   async run({ args }) {
-    const cwd = process.cwd();
+    const root = projectRoot();
 
     // ── Check the arguments before anything is written. ──
     let given: Record<string, unknown>;
@@ -579,7 +579,7 @@ export const intakeCommand = defineCommand({
       return refuse(`no such assignment file: ${fromArg}`);
     }
     // An option given now wins; else the one an earlier run of this intake kept.
-    const settings: RunSettings = readKeptSettings(cwd);
+    const settings: RunSettings = readKeptSettings(root);
     if (goalArg !== undefined) settings.goal = goalArg;
     if (piiArg !== undefined) settings.pii_redaction = piiArg;
     // A thesis given now ('' clears it), else the one kept in PROJECT.md.
@@ -588,15 +588,17 @@ export const intakeCommand = defineCommand({
 
     // PRD §3 disclaimer, before any question or model call.
     process.stdout.write(DISCLAIMER + '\n\n');
+    // Where the paper goes, so one started in the wrong folder is seen at once.
+    if (!existsSync(paperStateFile(root))) process.stdout.write(`pensmith new: starting a new paper in ${root}\n`);
 
     // The raw-PII file and the source texts are kept out of git before anything is written.
-    await ensurePaperGitignore(cwd);
+    await ensurePaperGitignore(root);
 
     // ── 1. The assignment. ──
     let brought = '';
     // A file found or named that holds no text (a scanned PDF): said as such.
     let unreadable: string | null = null;
-    const file = fromArg ?? findAssignmentFile(cwd);
+    const file = fromArg ?? findAssignmentFile(root);
     if (file !== null) {
       try {
         brought = (await readAssignmentFile(file)).trim();
@@ -618,12 +620,12 @@ export const intakeCommand = defineCommand({
     }
 
     // Resolved before the assignment is redacted and hashed, so an answering run finds what was kept for it.
-    const piiRedact = resolvePiiRedact(cwd, settings.pii_redaction);
+    const piiRedact = resolvePiiRedact(root, settings.pii_redaction);
 
     // ── A paper already here: never replaced in passing. ──
-    const hasPaper = existsSync(paperIntakeFile(cwd));
+    const hasPaper = existsSync(paperIntakeFile(root));
     if (hasPaper && args.force === true) {
-      const moved = await moveIntakeAside(cwd);
+      const moved = await moveIntakeAside(root);
       process.stderr.write(
         `pensmith new: starting the paper over${moved ? `; the earlier assignment and answers are kept in ${moved}` : ''}. ` +
           'Its outline, sections and library stay as they are, made for the earlier assignment: once this intake is done, ' +
@@ -634,12 +636,12 @@ export const intakeCommand = defineCommand({
     // The kept assignment (none once --force has moved it aside): a run that
     // brings no assignment text starts from it, and a kept thesis stays unless
     // this run gives another or clears it.
-    const keptStored = readAssignment(cwd);
-    const keptRaw = keptStored === null ? null : piiRedact ? keptRawAssignment(cwd, keptStored) : keptStored;
+    const keptStored = readAssignment(root);
+    const keptRaw = keptStored === null ? null : piiRedact ? keptRawAssignment(root, keptStored) : keptStored;
     const keptParts = keptRaw === null ? null : splitThesis(keptRaw);
 
     if (hasPaper && args.force !== true) {
-      const stored = readIntake(cwd)?.intake ?? null;
+      const stored = readIntake(root)?.intake ?? null;
       const changes: string[] = [];
       if (stored === null) changes.push('.paper/INTAKE.json cannot be read, so what this run would change cannot be told');
       if (brought && brought !== (keptParts?.base ?? '') && !(piiRedact && keptStored !== null && redactPii(brought).trim() === splitThesis(keptStored).base)) {
@@ -666,16 +668,16 @@ export const intakeCommand = defineCommand({
 
     const rawAssignment = withThesis(brought || keptParts?.base || '', thesisArg ?? keptParts?.thesis ?? '');
     let assignment: string;
-    const projectMd = paperProjectFile(cwd);
+    const projectMd = paperProjectFile(root);
     if (rawAssignment) {
       // The raw text goes only to INTAKE.raw.local; everything else sees the redacted text.
-      assignment = await keepAssignment(cwd, rawAssignment, piiRedact, brought !== '' || rawAssignment !== keptRaw);
+      assignment = await keepAssignment(root, rawAssignment, piiRedact, brought !== '' || rawAssignment !== keptRaw);
     } else {
       // The kept text was only a thesis, and this run clears it, with the
       // raw text PII redaction kept of it.
       if (keptStored !== null) {
         await removePath(projectMd);
-        await removePath(rawAssignmentFile(cwd));
+        await removePath(rawAssignmentFile(root));
       }
       if (_ask || canAskInTerminal(process.stdout)) {
         const typed = await (_ask ?? askInTerminal)({
@@ -684,12 +686,12 @@ export const intakeCommand = defineCommand({
           suggested: '',
         });
         if (!typed?.trim()) return refuse('no assignment was given; nothing was saved.');
-        assignment = await keepAssignment(cwd, typed.trim(), piiRedact, false);
+        assignment = await keepAssignment(root, typed.trim(), piiRedact, false);
       } else {
         // The options and answers given so far are kept for the run that brings the assignment.
-        const keptAnswers: Answers = { ...readPending(cwd, null)?.answers, ...storableAnswers(answers, piiRedact) };
+        const keptAnswers: Answers = { ...readPending(root, null)?.answers, ...storableAnswers(answers, piiRedact) };
         if (Object.keys(keptAnswers).length > 0 || Object.keys(settings).length > 0) {
-          await writePending(cwd, { answers: keptAnswers, settings });
+          await writePending(root, { answers: keptAnswers, settings });
         }
         process.stderr.write(unreadable
           ? `pensmith new: there is no assignment to start from: ${unreadable} has no readable text. Save the prompt as text ` +
@@ -714,15 +716,15 @@ export const intakeCommand = defineCommand({
         return { ok: false, mode: 'pending', pending: ['assignment'] };
       }
     }
-    const meta = resolvePaperMeta(cwd);
-    if (readAssignment(cwd) !== assignment) {
+    const meta = resolvePaperMeta(root);
+    if (readAssignment(root) !== assignment) {
       await atomicWriteFile(projectMd, renderProjectMd(meta.name, assignment));
       process.stdout.write(`pensmith new: kept the assignment in ${projectMd}\n`);
     }
 
     // ── 2. The questions still to answer, with the clarifier's suggestions. ──
     // Answers an earlier run kept for this assignment count; one given now wins.
-    const pending = readPending(cwd, assignment);
+    const pending = readPending(root, assignment);
     for (const id of QUESTION_IDS) {
       const kept = pending?.answers[id];
       if (answers[id] === undefined && kept !== undefined) answers[id] = kept;
@@ -779,7 +781,7 @@ export const intakeCommand = defineCommand({
         }
       } else {
         const given = storableAnswers(answers, piiRedact);
-        await writePending(cwd, { assignment_sha256: sha256(assignment), answers_key: answersKey(assignment), questions, answers: given, settings });
+        await writePending(root, { assignment_sha256: sha256(assignment), answers_key: answersKey(assignment), questions, answers: given, settings });
         const keptIds = QUESTION_IDS.filter((id) => given[id] !== undefined);
         process.stderr.write(
           `pensmith new: ${waiting.length} intake question(s) need your answers and there is no terminal to ask in. ` +
@@ -805,13 +807,13 @@ export const intakeCommand = defineCommand({
 
     // ── 4. Save. ──
     const intake = intakeFromAnswers(storableAnswers(answers, piiRedact) as Record<QuestionId, string | number>);
-    await atomicWriteFile(paperIntakeFile(cwd), JSON.stringify(intake, null, 2) + '\n');
-    const intakeMd = path.join(paperDir(cwd), 'INTAKE.md');
+    await atomicWriteFile(paperIntakeFile(root), JSON.stringify(intake, null, 2) + '\n');
+    const intakeMd = path.join(paperDir(root), 'INTAKE.md');
     await atomicWriteFile(intakeMd, renderIntakeMd(intake));
-    await removePath(pendingFile(cwd));
+    await removePath(pendingFile(root));
 
     try {
-      await initState(cwd);
+      await initState(root);
     } catch (e) {
       if (!(e instanceof StateAlreadyExistsError)) throw e;
     }
@@ -821,7 +823,7 @@ export const intakeCommand = defineCommand({
     const project: Record<string, string | boolean> = { citation_style: intake.citation_style };
     if (settings.goal !== undefined) project['goal'] = settings.goal;
     if (settings.pii_redaction !== undefined) project['pii_redaction'] = settings.pii_redaction;
-    const configFile = paperConfigFile(cwd);
+    const configFile = paperConfigFile(root);
     const notWritten = await setConfigValues(configFile, 'project', project);
     if (notWritten) {
       process.stderr.write(
@@ -830,11 +832,11 @@ export const intakeCommand = defineCommand({
       );
     }
 
-    process.stdout.write(`pensmith new: wrote ${paperIntakeFile(cwd)} and ${intakeMd}\n`);
-    const paperId = await resolvePaperId(cwd);
-    await registerPaperNonFatal(cwd, paperId, meta);
-    if (settings.style_samples) await runStyleProducerNonFatal(cwd, settings.style_samples, paperId, meta.name);
-    return { ok: true, path: paperIntakeFile(cwd), mode: 'real', intake };
+    process.stdout.write(`pensmith new: wrote ${paperIntakeFile(root)} and ${intakeMd}\n`);
+    const paperId = await resolvePaperId(root);
+    await registerPaperNonFatal(root, paperId, meta);
+    if (settings.style_samples) await runStyleProducerNonFatal(root, settings.style_samples, paperId, meta.name);
+    return { ok: true, path: paperIntakeFile(root), mode: 'real', intake };
   },
 });
 

@@ -43,7 +43,7 @@ import { updateFrontmatter } from '../lib/frontmatter.js';
 import { atomicWriteFile } from '../lib/atomic-write.js';
 import { withLock } from '../lib/lock.js';
 import { canAskInTerminal, confirmOrNo } from '../lib/prompts.js';
-import { paperSourceText, sectionPlan } from '../lib/paths.js';
+import { paperSourceText, sectionPlan, projectRoot } from '../lib/paths.js';
 import { parseSectionNumber, sectionSlugOrWhy } from '../lib/section-slug.js';
 import { readOutline } from '../lib/outline-read.js';
 import { fetchFollowingRedirects, type HttpResponse } from '../lib/http.js';
@@ -234,7 +234,7 @@ export const addCommand = defineCommand({
     yolo: { type: 'boolean', description: 'Skip the remap approval gate.', default: false },
   },
   async run({ args }) {
-    const paperRoot = process.cwd();
+    const paperRoot = projectRoot();
     const source = String(args.source);
 
     // (1) Find the work, or read the file.

@@ -14,33 +14,21 @@
 // The move runs once: it is keyed on the root STATE.json, which goes last.
 
 import { existsSync, readFileSync } from 'node:fs';
+import * as path from 'node:path';
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
 import { atomicWriteFile, isDryRun, removePath } from '../atomic-write.js';
 import { withLock } from '../lock.js';
 import { ensurePaperGitignore } from '../paper-gitignore.js';
-import { legacyConfigFile, legacyStateFile, paperConfigFile, paperStateFile } from '../paths.js';
+import { legacyConfigFile, legacyStateFile, paperConfigFile, paperStateFile, pensmithStateId } from '../paths.js';
 
 /** The top-level keys of a config.toml that PRD §10 documents. */
 const PENSMITH_CONFIG_KEYS = new Set([
   'schema_version', 'project', 'sources', 'verification', 'humanizer', 'style', 'runtime', 'budget', 'network',
 ]);
 
-/**
- * For the JSON pensmith wrote as STATE.json (a $schemaVersion, a paperId and
- * a createdAt), the paper's identity: its paperId and createdAt. Null for any
- * other text.
- */
-function pensmithStateId(text: string): string | null {
-  try {
-    const v = JSON.parse(text) as Record<string, unknown> | null;
-    if (v === null || typeof v !== 'object' || Array.isArray(v)) return null;
-    const { $schemaVersion, paperId, createdAt } = v;
-    return typeof $schemaVersion === 'number' && typeof paperId === 'string' && typeof createdAt === 'string'
-      ? `${paperId} ${createdAt}`
-      : null;
-  } catch {
-    return null;
-  }
+/** Whether `root` is .paper/ or a folder in it. */
+function insidePaperFolder(root: string): boolean {
+  return path.resolve(root).split(path.sep).includes('.paper');
 }
 
 function isTable(v: unknown): v is Record<string, unknown> {
@@ -86,6 +74,7 @@ async function moveLegacyConfig(root: string): Promise<void> {
  * STATE.json in the project root and none in .paper/.
  */
 export function hasLegacyLayout(root: string): boolean {
+  if (insidePaperFolder(root)) return false;
   const legacy = legacyStateFile(root);
   if (!existsSync(legacy) || existsSync(paperStateFile(root))) return false;
   try {
@@ -125,6 +114,9 @@ async function removeLeftoverState(legacy: string, target: string): Promise<void
  * writers do.
  */
 export async function migrateLegacyLayout(root: string): Promise<boolean> {
+  // A folder in a paper's .paper/ is never a project root: the STATE.json in
+  // .paper/ is the paper's own, already where it belongs.
+  if (insidePaperFolder(root)) return false;
   const legacy = legacyStateFile(root);
   const target = paperStateFile(root);
   if (!existsSync(legacy) || isDryRun()) return false;

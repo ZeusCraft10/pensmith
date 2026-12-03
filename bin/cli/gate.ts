@@ -16,6 +16,7 @@ import { defineCommand } from 'citty';
 import { answerGate, GATE_VERBS, listGates, parseAnswer, pendingDecision, readGateByRef } from '../lib/gates.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
 import { dispatchVerb } from '../pensmith.js';
+import { projectRoot } from '../lib/paths.js';
 
 export const gateCommand = defineCommand({
   meta: {
@@ -41,7 +42,7 @@ export const gateCommand = defineCommand({
     },
   },
   async run({ args }) {
-    const root = process.cwd();
+    const root = projectRoot();
     const action = typeof args.action === 'string' && args.action.length > 0 ? args.action : 'list';
 
     if (action === 'list') {

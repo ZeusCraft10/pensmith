@@ -64,6 +64,7 @@ import { OFFLINE_SKIP_NOTE, isOfflineMode } from './lib/network-mode.js';
 import { resolveCostCap } from './lib/budget.js';
 import { describeFailure } from './lib/failure.js';
 import { isNoLlmMode, noLlmForDryRun } from './lib/placeholder.js';
+import { projectRoot } from './lib/paths.js';
 
 // CommandDef<any> is intentional here: each real verb declares its own
 // strongly-typed ArgsDef (e.g., doctor declares { json: BooleanArgDef }),
@@ -269,7 +270,7 @@ export function shouldRunYoloCapPreflight(argv: string[]): boolean {
  * then [budget] cost_cap_usd in config.toml, then $5.
  */
 function configuredCapUsd(): number {
-  return resolveCostCap(process.cwd()).capUsd;
+  return resolveCostCap(projectRoot()).capUsd;
 }
 
 /** The section number typed after a section verb (`write 3`), or null. */
@@ -282,7 +283,7 @@ function typedSectionNumber(argv: string[]): number | null {
 /** The --estimate / --yolo projection of what this argv would run. */
 function estimateFor(argv: string[]): ReturnType<typeof projectEstimate> {
   return projectEstimate({
-    paperRoot: process.cwd(),
+    paperRoot: projectRoot(),
     sessionCapUsd: configuredCapUsd(),
     verb: firstVerb(argv),
     n: typedSectionNumber(argv),
@@ -371,7 +372,7 @@ export function nextStepLine(prefix: string, decision: RouterDecision): string {
 async function runDryRun(argv: string[], verb: Ux02Verb | null): Promise<number> {
   // Loaded here, not at startup: only a dry run needs it.
   const { describeStep, renderDryRun, DRY_RUN_TRAILER } = await import('./lib/dry-run.js');
-  const paperRoot = process.cwd();
+  const paperRoot = projectRoot();
   const bareSectionVerb = verb !== null && await isSectionVerbWithoutNumber(argv, verb);
   const routed = verb === null || verb === 'next' || verb === 'resume' || bareSectionVerb;
 
@@ -493,7 +494,7 @@ async function dispatchArgv(argv: string[]): Promise<void> {
   // change nothing, so they skip this.
   if (!isDryRun() && !wantsHelp(argv) && !hasFlag(argv, 'version') && !hasFlag(argv, 'estimate')) {
     try {
-      await migrateLegacyLayout(process.cwd());
+      await migrateLegacyLayout(projectRoot());
     } catch (e) {
       process.stderr.write(`pensmith: WARN — could not move STATE.json and config.toml into .paper/: ${(e as Error).message}\n`);
     }
@@ -570,7 +571,7 @@ async function dispatchArgv(argv: string[]): Promise<void> {
   // 'No command specified' on bare, or reject the missing required positional).
   //
   // Goal-aware tier: map goal → the router's goal-AGNOSTIC stopAfterResearch.
-  const paperRoot = process.cwd();
+  const paperRoot = projectRoot();
   const { stop, decision } = await routeNext(paperRoot);
 
   // Audit #10: a section-scoped verb (plan/verify) typed WITHOUT its section

@@ -37,7 +37,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { loadPrompt, interpolate } from '../lib/prompt-loader.js';
 import { mergeCandidates, updateLibrary } from '../lib/library.js';
-import { paperDir, paperIntakeFile } from '../lib/paths.js';
+import { paperDir, paperIntakeFile, projectRoot } from '../lib/paths.js';
 import { SourceCandidateSchema, type SourceCandidate } from '../lib/schemas/source-candidate.js';
 import { complete, MissingApiKeyError, resolveProviderId } from '../lib/anthropic.js';
 import { getProviderApiKey } from '../lib/runtime.js';
@@ -274,7 +274,7 @@ export const researchCommand = defineCommand({
     const libraryPath = path.join(paperDir(), 'LIBRARY.json');
     const bibPath = path.join(paperDir(), 'CITATIONS.bib');
     const risPath = path.join(paperDir(), 'CITATIONS.ris');
-    const root = process.cwd();
+    const root = projectRoot();
     const binding = { intake_sha256: intakeFingerprint(root) };
 
     // A list of candidates kept for the author's choice: take their answer,
@@ -459,7 +459,7 @@ export const researchCommand = defineCommand({
     // note = {RETRACTED}.
     // The run is recorded even when it found nothing: it is how the router
     // knows research is done (`pensmith add` writes the library too).
-    const merged = await updateLibrary(process.cwd(), (lib, at) => {
+    const merged = await updateLibrary(projectRoot(), (lib, at) => {
       lib.researched_at = at;
       // The orchestrator already merged each work's records under the
       // discipline's source preference, so these are one candidate per work.

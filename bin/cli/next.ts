@@ -14,6 +14,7 @@ import { defineCommand } from 'citty';
 import { decisionArgs } from '../lib/router.js';
 import { dispatchVerb, nextStepLine } from '../pensmith.js';
 import { renderLearningEndState, routeNext } from './goal.js';
+import { projectRoot } from '../lib/paths.js';
 
 export const nextCommand = defineCommand({
   meta: {
@@ -29,7 +30,7 @@ export const nextCommand = defineCommand({
     'show-prompts': { type: 'boolean', description: 'Echo every LLM prompt to stderr.', default: false },
   },
   async run({ args }) {
-    const paperRoot = process.cwd();
+    const paperRoot = projectRoot();
     // Goal-aware tier: the goal's stop after research is applied in goal.ts,
     // not the router (H1).
     const { stop, decision } = await routeNext(paperRoot);

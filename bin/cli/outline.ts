@@ -19,7 +19,7 @@ import { defineCommand } from 'citty';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { atomicWriteFile, removePath } from '../lib/atomic-write.js';
-import { paperDir, paperIntakeFile, paperOutlineFile } from '../lib/paths.js';
+import { paperDir, paperIntakeFile, paperOutlineFile, projectRoot } from '../lib/paths.js';
 import { closeGate, gateStillApplies, openGate, readGate, stopForAnswer, type GateRecord } from '../lib/gates.js';
 import { fileSha256 } from '../lib/verify/verification-record.js';
 import { canAskInTerminal } from '../lib/prompts.js';
@@ -186,7 +186,7 @@ export const outlineCommand = defineCommand({
     },
   },
   async run({ args }) {
-    const root = process.cwd();
+    const root = projectRoot();
     const outlinePath = path.join(paperDir(root), 'OUTLINE.md');
     const flags: OutlineFlags = { force: args.force === true, 'no-counter': args['no-counter'] === true };
 

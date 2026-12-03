@@ -44,7 +44,7 @@ import {
   type ExportFailureKind,
   type ExportFormat,
 } from '../lib/exporter.js';
-import { paperDir, paperFinalFile, paperFinalStagedFile, sectionFolderName } from '../lib/paths.js';
+import { paperDir, paperFinalFile, paperFinalStagedFile, sectionFolderName, projectRoot } from '../lib/paths.js';
 import { closeGate, gateStillApplies, openGate, readGate, stopForAnswer } from '../lib/gates.js';
 import { resolveCitationStyle } from '../lib/citation-style.js';
 import { isPandocPresent } from '../lib/ecosystem-presence.js';
@@ -730,7 +730,7 @@ export const doneCommand = defineCommand({
     },
   },
   async run({ args }) {
-    const paperRoot = process.cwd();
+    const paperRoot = projectRoot();
     const draftPath = join(paperDir(paperRoot), 'DRAFT.md');
 
     let draftBytes: Buffer;
