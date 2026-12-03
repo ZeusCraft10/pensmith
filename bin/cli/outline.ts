@@ -24,8 +24,7 @@ import { closeGate, gateStillApplies, openGate, readGate, stopForAnswer, type Ga
 import { fileSha256 } from '../lib/verify/verification-record.js';
 import { canAskInTerminal } from '../lib/prompts.js';
 import { loadPrompt, interpolate } from '../lib/prompt-loader.js';
-import { MissingApiKeyError, resolveProviderId } from '../lib/anthropic.js';
-import { getProviderApiKey, noKeyMessage } from '../lib/runtime.js';
+import { keyMissing, refuseNoKey } from '../lib/anthropic.js';
 import { artifactText } from '../lib/placeholder.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
 import { escapeTemplateTokens } from '../lib/intake-parse.js';
@@ -192,11 +191,9 @@ export const outlineCommand = defineCommand({
   async run({ args }) {
     const root = projectRoot();
     const outlinePath = path.join(paperDir(root), 'OUTLINE.md');
-    // A step finished through `gate answer` gets the args it was proposed under, `no-counter` among them.
-    const flags: OutlineFlags = {
-      force: args.force === true,
-      'no-counter': args.counter === false || (args as Record<string, unknown>)['no-counter'] === true,
-    };
+    // A proposal kept for approval is applied with the waiver it was made
+    // under, read from the gate record (pending.args) below.
+    const flags: OutlineFlags = { force: args.force === true, 'no-counter': args.counter === false };
 
     // A proposal kept for the user's approval, still about the intake and the
     // outline it was made to replace: apply their answer, ask at a terminal,
@@ -278,19 +275,8 @@ export const outlineCommand = defineCommand({
       return refuse(rules.problems, 'Nothing was asked or written. Run `pensmith research`, or repair .paper/LIBRARY.json.');
     }
 
-    const noLlm = process.env['PENSMITH_NO_LLM'] === '1';
-    if (!noLlm) {
-      try {
-        await getProviderApiKey(await resolveProviderId());
-      } catch (e) {
-        if (e instanceof MissingApiKeyError) {
-          process.stderr.write(noKeyMessage('outline', e));
-          process.exitCode = 1;
-          return { ok: false, mode: 'no-key-configured' };
-        }
-        throw e;
-      }
-    }
+    const noKey = await keyMissing();
+    if (noKey) return refuseNoKey('outline', noKey);
 
     const length = intake?.intake?.length_words ?? 2000;
     const system = interpolate(loadPrompt('outline-author'), {

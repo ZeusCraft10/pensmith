@@ -8,16 +8,12 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { atomicAppendFile, PaperLinkError } from '../bin/lib/atomic-write.js';
 import { _resetProjectRootForTest, findPaperRoot, projectRoot } from '../bin/lib/paths.js';
-
-const HOOK = fileURLToPath(new URL('../hooks/session-start.ts', import.meta.url));
-const TSX_LOADER = import.meta.resolve('tsx');
+import { hookInput, runHook } from './lib/hook.js';
 const STATE = JSON.stringify({ $schemaVersion: 2, paperId: 'p', createdAt: '2026-01-01T00:00:00.000Z' });
 
 function paperAt(stateIn: '.paper' | 'root' = '.paper'): { root: string; deep: string } {
@@ -75,15 +71,7 @@ test('the search does not go above a home folder', () => {
 
 test('the SessionStart hook opened in a subfolder of a paper gives that paper’s context', () => {
   const { deep } = paperAt();
-  const env: NodeJS.ProcessEnv = { ...process.env, PENSMITH_NO_LLM: '1' };
-  delete env['CLAUDE_PROJECT_DIR'];
-  const res = spawnSync(process.execPath, ['--import', TSX_LOADER, HOOK], {
-    cwd: tmpdir(),
-    input: JSON.stringify({ session_id: 's', cwd: deep, hook_event_name: 'SessionStart', source: 'startup' }),
-    encoding: 'utf8',
-    env,
-    timeout: 30_000,
-  });
+  const res = runHook({ processCwd: tmpdir(), stdin: hookInput(deep), env: { PENSMITH_NO_LLM: '1' } });
   assert.equal(res.status, 0, res.stderr);
   assert.match(res.stdout, /pensmith academic-paper workspace/);
 });

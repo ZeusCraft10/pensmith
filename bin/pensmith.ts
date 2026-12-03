@@ -72,7 +72,7 @@ import { renderLearningEndState, routeNext } from './cli/goal.js';
 import { EXIT_ERROR, EXIT_OK, EXIT_REFUSED } from './lib/exit-codes.js';
 import { OFFLINE_SKIP_NOTE, isOfflineMode } from './lib/network-mode.js';
 import { resolveCostCap } from './lib/budget.js';
-import { describeFailure } from './lib/failure.js';
+import { reportFailure } from './lib/failure.js';
 import { isNoLlmMode, noLlmForDryRun } from './lib/placeholder.js';
 import { projectRoot } from './lib/paths.js';
 
@@ -183,12 +183,7 @@ export async function dispatchVerb(
     // A failure the user can act on (a refusal over the cost cap, a model
     // call that failed, a write refused through a link) reads and exits
     // exactly as it does when the verb is typed.
-    const failure = describeFailure(e);
-    if (failure) {
-      process.stderr.write(`pensmith: ${failure.text}\n`);
-      process.exitCode = failure.exitCode;
-      return undefined;
-    }
+    if (reportFailure(e)) return undefined;
     // Anything else is a bug: still never an uncaught crash out of the
     // bare/next/resume/gate umbrella.
     process.stderr.write(
@@ -359,14 +354,6 @@ function firstVerb(argv: string[]): Ux02Verb | null {
 // `pensmith write` must reach citty, not the single-section router path.
 const SECTION_SCOPED_VERBS: readonly Ux02Verb[] = ['plan', 'verify'];
 
-/** The options `verb` declares as taking a value (`--slug`), whose value is not a positional. */
-async function valueOptions(verb: Ux02Verb): Promise<Set<string>> {
-  return new Set(Object.entries(await verbArgsDef(verb)).flatMap(([name, def]) =>
-    def.type === 'string' || def.type === 'enum'
-      ? [name, ...[def.alias ?? []].flat()].map((o) => (o.length === 1 ? `-${o}` : `--${o}`))
-      : []));
-}
-
 /**
  * True if `verb` is section-scoped AND no positional follows it in argv. Any
  * positional counts, not only a number: `plan abc` reaches the verb, which
@@ -374,12 +361,14 @@ async function valueOptions(verb: Ux02Verb): Promise<Set<string>> {
  */
 async function isSectionVerbWithoutNumber(argv: string[], verb: Ux02Verb): Promise<boolean> {
   if (!SECTION_SCOPED_VERBS.includes(verb)) return false;
-  const valued = await valueOptions(verb);
+  // The options that take a value (`--slug intro`), in every spelling the
+  // flag check let through; the word after one is its value, not a positional.
+  const { valued } = commandOptions(await verbArgsDef(verb));
   const verbIdx = argv.indexOf(verb);
   for (let i = verbIdx + 1; i < argv.length; i++) {
     const tok = argv[i];
     if (tok === undefined) continue;
-    if (valued.has(tok)) {
+    if (tok.startsWith('--') && !tok.includes('=') && valued.has(tok.slice(2))) {
       i++; // its value
       continue;
     }
@@ -481,12 +470,7 @@ export async function dispatch(argv: string[] = process.argv.slice(2)): Promise<
     // (cut off, declined, the provider failing), or a write refused because it
     // would go through a link in .paper/, is reported in plain words, not as a
     // stack trace.
-    const failure = describeFailure(e);
-    if (failure) {
-      process.stderr.write(`pensmith: ${failure.text}\n`);
-      process.exitCode = failure.exitCode;
-      return;
-    }
+    if (reportFailure(e)) return;
     process.stderr.write(`${inspect(e)}\n`);
     process.exit(EXIT_ERROR);
   }

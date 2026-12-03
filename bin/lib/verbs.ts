@@ -81,6 +81,12 @@ function closeNames(word: string, names: readonly string[]): string[] {
     .map(({ name }) => name);
 }
 
+/** The "Did you mean" line for a mistyped flag, when one of `names` is close; none otherwise. */
+function didYouMean(flag: string, names: readonly string[]): string[] {
+  const close = closeNames(flag, names);
+  return close.length > 0 ? [`  Did you mean ${close.map((o) => `\`${o}\``).join(' or ')}?`] : [];
+}
+
 /** The error text for a first word that is not a verb (no trailing newline). */
 export function unknownVerbMessage(word: string): string {
   const lines = [`pensmith: unknown command '${word}'.`];
@@ -103,8 +109,7 @@ export function unknownVerbMessage(word: string): string {
  */
 export function unknownOptionMessage(flag: string, options: readonly string[]): string {
   const lines = [`pensmith: unknown option '${flag}'.`];
-  const close = closeNames(flag, options);
-  if (close.length > 0) lines.push(`  Did you mean ${close.map((o) => `\`${o}\``).join(' or ')}?`);
+  lines.push(...didYouMean(flag, options));
   lines.push(`  Without a command, pensmith takes only: ${options.join(', ')}.`);
   lines.push('  Run `pensmith --help` for usage.');
   return lines.join('\n');
@@ -116,8 +121,7 @@ export function unknownOptionMessage(flag: string, options: readonly string[]): 
  */
 export function unknownVerbOptionMessage(verb: Ux02Verb, flag: string, options: readonly string[], globals: readonly string[]): string {
   const lines = [`pensmith ${verb}: unknown option '${flag}'.`];
-  const close = closeNames(flag, [...options, ...globals]);
-  if (close.length > 0) lines.push(`  Did you mean ${close.map((o) => `\`${o}\``).join(' or ')}?`);
+  lines.push(...didYouMean(flag, [...options, ...globals]));
   if (options.length > 0) lines.push(`  \`pensmith ${verb}\` takes: ${options.join(', ')}.`);
   lines.push(`  Every command also takes: ${globals.join(', ')}.`);
   lines.push(`  Run \`pensmith ${verb} --help\` for usage.`);

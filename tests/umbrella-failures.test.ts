@@ -14,22 +14,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { scriptedCli } from './lib/cli-env.js';
-import { pendingDecision, runCli } from './lib/export-fixture.js';
-import { INTAKE_ANSWERS_JSON } from './lib/intake-answers.js';
+import { pendingDecision, runCli, startedPaper } from './lib/export-fixture.js';
 
 const JOURNEY_MODEL = fileURLToPath(new URL('./lib/journey-generator.ts', import.meta.url));
 const FAILING_MODEL = fileURLToPath(new URL('./lib/failing-generator.ts', import.meta.url));
 // Proposes two search scopes, so research stops to ask which (tests/research-queries.test.ts).
 const SCOPES_MODEL = fileURLToPath(new URL('./lib/research-queries-generator.ts', import.meta.url));
-
-/** A paper whose intake is done, so its next step (research) asks the model first. */
-function startedPaper(): string {
-  const root = mkdtempSync(join(tmpdir(), 'pensmith-umbrella-'));
-  writeFileSync(join(root, 'assignment.txt'), 'Write a 2000-word essay on attention mechanisms.\n');
-  const r = runCli(['new', '--answers', INTAKE_ANSWERS_JSON], root);
-  assert.equal(r.status, 0, r.stdout + r.stderr);
-  return root;
-}
 
 /** The line a failed step printed: its REFUSED or ERROR line on stderr. */
 function failureLine(stderr: string): string {
@@ -39,7 +29,7 @@ function failureLine(stderr: string): string {
 }
 
 test('a step refused over the cost cap exits 2 with the verb’s own line through bare pensmith, next and resume', () => {
-  const root = startedPaper();
+  const root = startedPaper('pensmith-umbrella-');
   // Live (no stub model), with a key that is never sent: the cap refuses
   // the first model call before anything goes out.
   const capped = { ANTHROPIC_API_KEY: 'sk-ant-not-sent', PENSMITH_NO_LLM: '0', PENSMITH_COST_CAP_USD: '0.000001' };
@@ -58,7 +48,7 @@ test('a step refused over the cost cap exits 2 with the verb’s own line throug
 });
 
 test('a model failure exits 1 with the verb’s own line through bare pensmith', () => {
-  const root = startedPaper();
+  const root = startedPaper('pensmith-umbrella-');
   const cli = scriptedCli(FAILING_MODEL);
   const typed = cli(root, ['research']);
   assert.equal(typed.status, 1, typed.stdout + typed.stderr);
@@ -71,7 +61,7 @@ test('a model failure exits 1 with the verb’s own line through bare pensmith',
 });
 
 test('gate answer: the step it finishes fails the way the step does when typed', () => {
-  const root = startedPaper();
+  const root = startedPaper('pensmith-umbrella-');
   writeFileSync(
     join(root, 'refs.bib'),
     '@article{visible2022,\n  title = {Visible islands in planar point sets},\n  author = {Leuchtner, Nicolas},\n  year = {2022},\n  journal = {Periodica Mathematica Hungarica}\n}\n' +

@@ -14,22 +14,24 @@
 // The move runs once: it is keyed on the root STATE.json, which goes last.
 
 import { existsSync, readFileSync } from 'node:fs';
-import * as path from 'node:path';
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
 import { atomicWriteFile, isDryRun, removePath } from '../atomic-write.js';
 import { withLock } from '../lock.js';
 import { ensurePaperGitignore } from '../paper-gitignore.js';
-import { isPaperFolderName, legacyConfigFile, legacyStateFile, paperConfigFile, paperStateFile, pensmithStateId } from '../paths.js';
+import {
+  isInPaperFolder,
+  legacyConfigFile,
+  legacyStateFile,
+  paperConfigFile,
+  paperStateFile,
+  pensmithStateId,
+  pensmithStateIdAt,
+} from '../paths.js';
 
 /** The top-level keys of a config.toml that PRD §10 documents. */
 const PENSMITH_CONFIG_KEYS = new Set([
   'schema_version', 'project', 'sources', 'verification', 'humanizer', 'style', 'runtime', 'budget', 'network',
 ]);
-
-/** Whether `root` is .paper/ or a folder in it. */
-function insidePaperFolder(root: string): boolean {
-  return path.resolve(root).split(path.sep).some(isPaperFolderName);
-}
 
 function isTable(v: unknown): v is Record<string, unknown> {
   return v !== null && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Date);
@@ -74,23 +76,10 @@ async function moveLegacyConfig(root: string): Promise<void> {
  * STATE.json in the project root and none in .paper/.
  */
 export function hasLegacyLayout(root: string): boolean {
-  if (insidePaperFolder(root)) return false;
+  if (isInPaperFolder(root)) return false;
   const legacy = legacyStateFile(root);
   if (!existsSync(legacy) || existsSync(paperStateFile(root))) return false;
-  try {
-    return pensmithStateId(readFileSync(legacy, 'utf8')) !== null;
-  } catch {
-    return false;
-  }
-}
-
-/** The paperId and createdAt of the pensmith STATE.json at `file`, or null. */
-function stateIdentity(file: string): string | null {
-  try {
-    return pensmithStateId(readFileSync(file, 'utf8'));
-  } catch {
-    return null;
-  }
+  return pensmithStateIdAt(legacy) !== null;
 }
 
 /**
@@ -99,8 +88,8 @@ function stateIdentity(file: string): string | null {
  */
 async function removeLeftoverState(legacy: string, target: string): Promise<void> {
   await withLock(target, async () => {
-    const left = stateIdentity(legacy);
-    if (left !== null && left === stateIdentity(target)) await removePath(legacy);
+    const left = pensmithStateIdAt(legacy);
+    if (left !== null && left === pensmithStateIdAt(target)) await removePath(legacy);
   });
 }
 
@@ -116,7 +105,7 @@ async function removeLeftoverState(legacy: string, target: string): Promise<void
 export async function migrateLegacyLayout(root: string): Promise<boolean> {
   // A folder in a paper's .paper/ is never a project root: the STATE.json in
   // .paper/ is the paper's own, already where it belongs.
-  if (insidePaperFolder(root)) return false;
+  if (isInPaperFolder(root)) return false;
   const legacy = legacyStateFile(root);
   const target = paperStateFile(root);
   if (!existsSync(legacy) || isDryRun()) return false;

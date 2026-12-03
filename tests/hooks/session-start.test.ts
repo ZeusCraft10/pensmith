@@ -14,44 +14,13 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { initState, initSection } from '../../bin/lib/state.js';
 import { resolveNextAction } from '../../bin/lib/router.js';
 import { describeNextStep } from '../../hooks/session-context.js';
-
-const HOOK = fileURLToPath(new URL('../../hooks/session-start.ts', import.meta.url));
-// Absolute loader URL so the child can load tsx from any cwd.
-const TSX_LOADER = import.meta.resolve('tsx');
-
-interface HookRun { status: number | null; stdout: string; stderr: string }
-
-function runHook(opts: { processCwd: string; stdin: string; projectDir?: string }): HookRun {
-  const env: NodeJS.ProcessEnv = { ...process.env };
-  delete env['CLAUDE_PROJECT_DIR'];
-  if (opts.projectDir !== undefined) env['CLAUDE_PROJECT_DIR'] = opts.projectDir;
-  const res = spawnSync(process.execPath, ['--import', TSX_LOADER, HOOK], {
-    cwd: opts.processCwd,
-    input: opts.stdin,
-    encoding: 'utf8',
-    env,
-    timeout: 30_000,
-  });
-  return { status: res.status, stdout: res.stdout, stderr: res.stderr };
-}
-
-function hookInput(cwd: string, source = 'startup'): string {
-  return JSON.stringify({
-    session_id: 'test-session',
-    transcript_path: join(cwd, 'transcript.jsonl'),
-    cwd,
-    hook_event_name: 'SessionStart',
-    source,
-  });
-}
+import { hookInput, runHook } from '../lib/hook.js';
 
 function tmp(prefix: string): string {
   return mkdtempSync(join(tmpdir(), `pensmith-hook-${prefix}-`));

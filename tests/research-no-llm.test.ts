@@ -7,17 +7,10 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { runCli } from './lib/export-fixture.js';
-import { INTAKE_ANSWERS_JSON } from './lib/intake-answers.js';
+import { runCli, startedPaper } from './lib/export-fixture.js';
 
 test('research under PENSMITH_NO_LLM says no model ran, not that its answer was bad', () => {
-  const root = mkdtempSync(join(tmpdir(), 'pensmith-research-no-llm-'));
-  writeFileSync(join(root, 'assignment.txt'), 'Write a 2000-word essay on attention mechanisms.\n');
-  const started = runCli(['new', '--answers', INTAKE_ANSWERS_JSON], root);
-  assert.equal(started.status, 0, started.stdout + started.stderr);
+  const root = startedPaper('pensmith-research-no-llm-');
 
   const r = runCli(['research'], root);
   const out = r.stdout + r.stderr;

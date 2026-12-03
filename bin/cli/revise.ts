@@ -19,17 +19,12 @@
 // if no API key is configured (and PENSMITH_NO_LLM=1 is not set), the verb
 // prints a banner to stderr + sets exitCode=1 + returns ok:false without calling
 // runRevise. The membership guard in runRevise (T-04-14 / T-11-09) is untouched.
-//
-// Key ordering (Pitfall 6): isNoLlmMode() inside complete() fires BEFORE
-// getProviderApiKey — so PENSMITH_NO_LLM=1 bypasses MissingApiKeyError.
-// The fail-loud probe here uses the same try/catch idiom as the other wired verbs
-// (intake.ts, outline.ts, write.ts — Phase 11 plan 11-03).
+// The probe is the one every verb that asks the model makes (keyMissing).
 
 import { defineCommand } from 'citty';
 import { runRevise } from '../lib/revise.js';
 import { proposeSwap } from '../lib/revise-swap.js';
-import { MissingApiKeyError, resolveProviderId } from '../lib/anthropic.js';
-import { getProviderApiKey, noKeyMessage } from '../lib/runtime.js';
+import { keyMissing, refuseNoKey } from '../lib/anthropic.js';
 import { sectionNumberArg, sectionSlugArg } from '../lib/section-slug.js';
 import { projectRoot } from '../lib/paths.js';
 
@@ -66,36 +61,19 @@ export const reviseCommand = defineCommand({
   async run({ args }) {
     const n = sectionNumberArg('revise', args.n ?? args.section);
     if (n === null) return { ok: false, status: 'invalid-input' };
-    const slug = sectionSlugArg('revise', projectRoot(), n, args.slug);
+    const root = projectRoot();
+    const slug = sectionSlugArg('revise', root, n, args.slug);
     if (slug === null) return { ok: false, status: 'not-in-outline' };
     const research = typeof args.research === 'string' && args.research.length > 0 ? args.research : undefined;
 
-    // GEN-06 fail-loud probe: assert a key is configured BEFORE calling runRevise.
-    // CRITICAL ordering (Pitfall 6): isNoLlmMode() inside complete() fires BEFORE
-    // getProviderApiKey. When PENSMITH_NO_LLM=1 is set, complete() short-circuits to
-    // the offline mock — MissingApiKeyError is never thrown. The probe here is ONLY
-    // for the non-offline case: if no key and no offline mode, we fail loud.
-    // NEVER log the resolved key value — T-11-12 / T-01-07.
-    const noLlm = process.env['PENSMITH_NO_LLM'] === '1';
-    if (!noLlm) {
-      try {
-        // CR-01: resolve provider ID dynamically so OpenAI-only configs don't
-        // false-positive with "no config for 'anthropic'". resolveProviderId()
-        // is the single source of truth (shared with complete()).
-        const providerId = await resolveProviderId();
-        await getProviderApiKey(providerId);
-      } catch (e) {
-        if (e instanceof MissingApiKeyError) {
-          process.stderr.write(noKeyMessage('revise', e));
-          process.exitCode = 1;
-          return { ok: false, mode: 'no-key-configured' };
-        }
-        throw e;
-      }
-    }
+    // GEN-06 fail-loud probe: a key must be configured BEFORE runRevise
+    // (PENSMITH_NO_LLM=1 answers from the offline mock and needs none). The
+    // key's value is never logged — T-11-12 / T-01-07.
+    const noKey = await keyMissing();
+    if (noKey) return refuseNoKey('revise', noKey);
 
     const result = await runRevise({
-      paperRoot: projectRoot(),
+      paperRoot: root,
       n,
       slug,
       yolo: args.yolo === true,

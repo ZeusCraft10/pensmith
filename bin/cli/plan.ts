@@ -19,8 +19,7 @@ import { atomicWriteFile } from '../lib/atomic-write.js';
 import { sectionPlan, projectRoot } from '../lib/paths.js';
 import { runRevise } from '../lib/revise.js';
 import { proposeSwap } from '../lib/revise-swap.js';
-import { MissingApiKeyError, resolveProviderId } from '../lib/anthropic.js';
-import { getProviderApiKey, noKeyMessage } from '../lib/runtime.js';
+import { keyMissing, MissingApiKeyError, refuseNoKey, requireKey } from '../lib/anthropic.js';
 import { loadPrompt, interpolate } from '../lib/prompt-loader.js';
 import { sectionNumberArg, sectionSlugArg } from '../lib/section-slug.js';
 import { isPlaceholderText } from '../lib/placeholder.js';
@@ -54,30 +53,6 @@ function upstreamPlans(root: string, outline: CheckedOutline, entry: SectionEntr
     }
   }
   return escapeTemplateTokens(JSON.stringify(out, null, 2));
-}
-
-/** Throws MissingApiKeyError when no model key is configured (PENSMITH_NO_LLM needs none). */
-async function requireKey(): Promise<void> {
-  if (process.env['PENSMITH_NO_LLM'] === '1') return;
-  await getProviderApiKey(await resolveProviderId());
-}
-
-/** Why no model key is configured, or null when one is; any other failure is thrown. */
-async function keyMissing(): Promise<MissingApiKeyError | null> {
-  try {
-    await requireKey();
-    return null;
-  } catch (e) {
-    if (e instanceof MissingApiKeyError) return e;
-    throw e;
-  }
-}
-
-/** Say there is no model key, and stop (exit 1). */
-function noKey(err: MissingApiKeyError): { ok: false; mode: 'no-key-configured' } {
-  process.stderr.write(noKeyMessage('plan', err));
-  process.exitCode = 1;
-  return { ok: false, mode: 'no-key-configured' };
 }
 
 export const planCommand = defineCommand({
@@ -145,7 +120,7 @@ export const planCommand = defineCommand({
     if (args.revise === true) {
       const keptChange = args.yolo !== true && readGate(root, 'revise', n) !== null;
       const missing = keptChange ? null : await keyMissing();
-      if (missing !== null) return noKey(missing);
+      if (missing !== null) return refuseNoKey('plan', missing);
       let result: Awaited<ReturnType<typeof runRevise>>;
       try {
         result = await runRevise({
@@ -161,7 +136,7 @@ export const planCommand = defineCommand({
           },
         });
       } catch (e) {
-        if (e instanceof MissingApiKeyError) return noKey(e);
+        if (e instanceof MissingApiKeyError) return refuseNoKey('plan', e);
         throw e;
       }
       if (result.pending) {
@@ -184,7 +159,7 @@ export const planCommand = defineCommand({
 
     // Without a key there is no planner to ask, and plan says so.
     const missing = await keyMissing();
-    if (missing !== null) return noKey(missing);
+    if (missing !== null) return refuseNoKey('plan', missing);
 
     // A finished plan is the user's work, and so is a PLAN.md they broke while
     // editing it: replace either only when asked to. An outline stub, and a

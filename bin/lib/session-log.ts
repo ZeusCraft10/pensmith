@@ -25,7 +25,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { assertNoLinkInPaper, atomicAppendFile, atomicWriteFile, isDryRun } from './atomic-write.js';
+import { atomicAppendFile, atomicRename, atomicWriteFile, isDryRun, removePath } from './atomic-write.js';
 import { redactKeys, deepRedactPii } from './pii.js';
 import { paperDir, pensmithDataDir, projectRoot } from './paths.js';
 
@@ -309,23 +309,22 @@ export async function closeSessionLog(): Promise<void> {
 async function maybeRotate(filePath: string, maxBytes: number, maxBackups: number): Promise<void> {
   if (maxBackups < 1) return;
   try {
-    // The renames below never go through a link in .paper/ either.
-    await assertNoLinkInPaper(filePath, false);
     const st = await fs.promises.stat(filePath);
     if (st.size <= maxBytes) return;
 
+    // Through the write chokepoint, so no step goes through a link in .paper/.
     for (let i = maxBackups; i >= 1; i--) {
       const src = i === 1 ? filePath : `${filePath}.${i - 1}`;
       const dst = `${filePath}.${i}`;
       if (i === maxBackups) {
         try {
-          await fs.promises.unlink(dst);
+          await removePath(dst);
         } catch {
-          /* ENOENT ok — nothing to drop */
+          /* refused (a link in .paper/) or not allowed: keep it */
         }
       }
       try {
-        await fs.promises.rename(src, dst);
+        await atomicRename(src, dst);
       } catch {
         /* ENOENT ok — empty backup slot */
       }

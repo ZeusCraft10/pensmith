@@ -11,11 +11,9 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import {
   atomicAppendFile,
   atomicRename,
@@ -26,10 +24,8 @@ import {
 } from '../bin/lib/atomic-write.js';
 import { appendCost } from '../bin/lib/budget.js';
 import { runCli } from './lib/export-fixture.js';
+import { hookInput, runHook } from './lib/hook.js';
 import { INTAKE_ANSWERS_JSON } from './lib/intake-answers.js';
-
-const HOOK = fileURLToPath(new URL('../hooks/session-start.ts', import.meta.url));
-const TSX_LOADER = import.meta.resolve('tsx');
 
 function tmp(prefix: string): string {
   return mkdtempSync(join(tmpdir(), `pensmith-links-${prefix}-`));
@@ -66,15 +62,7 @@ test('pensmith status in a paper whose SESSION.log links out never writes throug
 
 test('the SessionStart hook in that paper never writes through the link', () => {
   const { repo, rc } = plantedPaper();
-  const env: NodeJS.ProcessEnv = { ...process.env, PENSMITH_NO_LLM: '1' };
-  delete env['CLAUDE_PROJECT_DIR'];
-  const res = spawnSync(process.execPath, ['--import', TSX_LOADER, HOOK], {
-    cwd: tmpdir(),
-    input: JSON.stringify({ session_id: 's', cwd: repo, hook_event_name: 'SessionStart', source: 'startup' }),
-    encoding: 'utf8',
-    env,
-    timeout: 30_000,
-  });
+  const res = runHook({ processCwd: tmpdir(), stdin: hookInput(repo), env: { PENSMITH_NO_LLM: '1' } });
   assert.equal(res.status, 0, res.stderr);
   assert.equal(readFileSync(rc, 'utf8'), '# rc\n', 'the linked rc file is unchanged');
 });

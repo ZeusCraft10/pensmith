@@ -16,7 +16,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { runCli } from './lib/export-fixture.js';
+import { runCli, startedPaper } from './lib/export-fixture.js';
 import { INTAKE_ANSWERS, INTAKE_ANSWERS_JSON } from './lib/intake-answers.js';
 
 function tmp(prefix: string): string {
@@ -37,11 +37,8 @@ function handPaper(...subs: string[]): string {
 }
 
 /** A paper started by `pensmith new`, with an empty subfolder `notes/`. */
-function startedPaper(): { root: string; notes: string } {
-  const root = tmp('started');
-  writeFileSync(join(root, 'assignment.txt'), 'Write a 2000-word essay on attention mechanisms.\n');
-  const r = runCli(['new', '--answers', INTAKE_ANSWERS_JSON], root);
-  assert.equal(r.status, 0, r.stdout + r.stderr);
+function startedPaperWithNotes(): { root: string; notes: string } {
+  const root = startedPaper('pensmith-root-started-');
   const notes = join(root, 'notes');
   mkdirSync(notes);
   return { root, notes };
@@ -67,7 +64,7 @@ test('a verb run from inside .paper/ works on the paper and moves none of its fi
 });
 
 test('bare pensmith from a subfolder never starts a second paper there', () => {
-  const { notes } = startedPaper();
+  const { notes } = startedPaperWithNotes();
   const r = runCli([], notes);
   assert.equal(existsSync(join(notes, '.paper')), false, `a nested paper was started\n${r.stdout}${r.stderr}`);
   assert.doesNotMatch(r.stdout + r.stderr, /no paper has been started here/);
@@ -79,7 +76,7 @@ test('pensmith new from a subfolder of a paper refuses, names the paper folder, 
   // in the subfolder and rewrote the paper's intake, and with other answers it
   // said a paper was "already started here" and advised --force, which would
   // have reset the paper above.
-  const { root, notes } = startedPaper();
+  const { root, notes } = startedPaperWithNotes();
   const deeper = join(notes, 'deeper');
   mkdirSync(deeper);
   writeFileSync(join(deeper, 'assignment.txt'), 'Write a 1500-word essay on why cats sleep so much.\n');
@@ -100,7 +97,7 @@ test('pensmith new from a subfolder of a paper refuses, names the paper folder, 
 });
 
 test('add from a subfolder adds to the paper, and its path argument is read from the subfolder', () => {
-  const { root, notes } = startedPaper();
+  const { root, notes } = startedPaperWithNotes();
   writeFileSync(
     join(notes, 'refs.bib'),
     '@article{vaswani2017,\n  title = {Attention Is All You Need},\n  author = {Vaswani, Ashish},\n  year = {2017},\n  journal = {NeurIPS}\n}\n',

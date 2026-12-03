@@ -284,12 +284,12 @@ export function pensmithStateId(text: string): string | null {
   }
 }
 
-/** Whether `file` holds a STATE.json pensmith wrote. */
-function isPensmithState(file: string): boolean {
+/** The identity of the STATE.json pensmith wrote at `file`; null for any other file, or none. */
+export function pensmithStateIdAt(file: string): string | null {
   try {
-    return pensmithStateId(readFileSync(file, 'utf8')) !== null;
+    return pensmithStateId(readFileSync(file, 'utf8'));
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -303,8 +303,24 @@ export function isPaperFolderName(name: string): boolean {
   return (process.platform === 'win32' || process.platform === 'darwin') && name.toLowerCase() === '.paper';
 }
 
+/** Whether `p` is a folder named .paper (pensmith's or not) or anything in one. */
+export function isInPaperFolder(p: string): boolean {
+  return path.resolve(p).split(path.sep).some(isPaperFolderName);
+}
+
 /** Files only pensmith keeps in a paper folder, there while an intake is under way too. */
 const PAPER_FILES = ['INTAKE.json', 'INTAKE.pending.json', 'OUTLINE.json', 'LIBRARY.json'];
+
+/**
+ * Whether pensmith's STATE.json is in `dotPaper`, a folder named .paper, or
+ * (the layout before v0.3) beside it.
+ */
+function hasPensmithState(dotPaper: string): boolean {
+  return (
+    pensmithStateIdAt(path.join(dotPaper, 'STATE.json')) !== null ||
+    pensmithStateIdAt(path.join(path.dirname(dotPaper), 'STATE.json')) !== null
+  );
+}
 
 /**
  * Whether `dotPaper`, a folder named .paper, is a pensmith paper's: it holds
@@ -312,11 +328,7 @@ const PAPER_FILES = ['INTAKE.json', 'INTAKE.pending.json', 'OUTLINE.json', 'LIBR
  * a file only pensmith keeps there. Another tool's .paper folder is not.
  */
 function isPensmithPaperFolder(dotPaper: string): boolean {
-  return (
-    isPensmithState(path.join(dotPaper, 'STATE.json')) ||
-    isPensmithState(path.join(path.dirname(dotPaper), 'STATE.json')) ||
-    PAPER_FILES.some((f) => existsSync(path.join(dotPaper, f)))
-  );
+  return hasPensmithState(dotPaper) || PAPER_FILES.some((f) => existsSync(path.join(dotPaper, f)));
 }
 
 /**
@@ -354,7 +366,7 @@ function holdsPaper(dir: string, uid: number | null): boolean {
   }
   if (!st.isDirectory()) return false;
   if (uid !== null && st.uid !== uid) return false;
-  return isPensmithState(path.join(paper, 'STATE.json')) || isPensmithState(path.join(dir, 'STATE.json'));
+  return hasPensmithState(paper);
 }
 
 /**
@@ -395,7 +407,10 @@ let foundRoot: { key: string; root: string } | undefined;
 export function projectRoot(root?: string): string {
   if (root !== undefined) return path.resolve(root);
   const cwd = process.cwd();
-  const key = [cwd, ...homeDirs()].join('\0');
+  // The home folders findPaperRoot stops at change only with HOME or
+  // USERPROFILE (the account's own is fixed for the process), so the key is
+  // read from them without the user-database lookup homeDirs() makes.
+  const key = [cwd, process.env['HOME'] ?? '', process.env['USERPROFILE'] ?? ''].join('\0');
   if (foundRoot?.key !== key) foundRoot = { key, root: findPaperRoot(cwd) ?? outsidePaperFolder(cwd) };
   return foundRoot.root;
 }

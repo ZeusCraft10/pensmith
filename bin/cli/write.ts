@@ -28,12 +28,11 @@ import type { SectionNode } from '../lib/schemas/wave-graph.js';
 import { styleMatchToVoiceHint } from '../lib/style-match.js';
 import { StyleProfileSchema, type StyleProfile } from '../lib/schemas/style.js';
 import { TutorialSubscriber } from '../lib/tutorial.js';
-import { isNoLlmMode, MissingApiKeyError, resolveProviderId } from '../lib/anthropic.js';
+import { isNoLlmMode, keyMissing, refuseNoKey } from '../lib/anthropic.js';
 import { completeChecked } from '../lib/structured-call.js';
 import { loadLibrary, type Library } from '../lib/library.js';
 import { sectionEntry } from '../lib/plan-store.js';
 import { sourceContext } from '../lib/source-context.js';
-import { getProviderApiKey, noKeyMessage } from '../lib/runtime.js';
 import { sectionNumberArg, sectionSlugArg } from '../lib/section-slug.js';
 import { artifactText, isPlaceholderParsed } from '../lib/placeholder.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
@@ -353,18 +352,8 @@ export const writeCommand = defineCommand({
     if (!waveMode && n === null) return { ok: false, mode: 'invalid-input' };
     // Without a key there is no drafter to ask, and write says so before it
     // looks at any section (in a wave, before the first one starts).
-    if (!isNoLlmMode()) {
-      try {
-        await getProviderApiKey(await resolveProviderId());
-      } catch (e) {
-        if (e instanceof MissingApiKeyError) {
-          process.stderr.write(noKeyMessage('write', e));
-          process.exitCode = 1;
-          return { ok: false, mode: 'no-key-configured' };
-        }
-        throw e;
-      }
-    }
+    const noKey = await keyMissing();
+    if (noKey) return refuseNoKey('write', noKey);
 
     // ---- Wave mode: no positional <n> ----
     // When <n> is absent, schedule the sections that have something to draft

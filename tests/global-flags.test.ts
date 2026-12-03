@@ -10,44 +10,19 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
-import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { REAL_VERB_LOADERS } from '../bin/pensmith.js';
 import { scriptedCli } from './lib/cli-env.js';
-import { runCli } from './lib/export-fixture.js';
-import { INTAKE_ANSWERS_JSON } from './lib/intake-answers.js';
+import { runCli, startedPaper } from './lib/export-fixture.js';
+import { fileHashes } from './lib/files.js';
 
 const JOURNEY_MODEL = fileURLToPath(new URL('./lib/journey-generator.ts', import.meta.url));
 
-/** A paper whose intake is done, so its next step is research. */
-function startedPaper(): string {
-  const root = mkdtempSync(join(tmpdir(), 'pensmith-global-flags-'));
-  writeFileSync(join(root, 'assignment.txt'), 'Write a 2000-word essay on attention mechanisms.\n');
-  const r = runCli(['new', '--answers', INTAKE_ANSWERS_JSON], root);
-  assert.equal(r.status, 0, r.stdout + r.stderr);
-  return root;
-}
-
-/** Every file under `dir` with a hash of its content, to see whether a run wrote anything. */
-function snapshot(dir: string): Record<string, string> {
-  const out: Record<string, string> = {};
-  const walk = (d: string): void => {
-    for (const name of readdirSync(d)) {
-      const p = join(d, name);
-      if (statSync(p).isDirectory()) walk(p);
-      else out[p.slice(dir.length)] = createHash('sha256').update(readFileSync(p)).digest('hex');
-    }
-  };
-  walk(dir);
-  return out;
-}
-
 /** A paper with the two-source library the journey model outlines from. */
 function paperWithLibrary(): string {
-  const root = startedPaper();
+  const root = startedPaper('pensmith-global-flags-');
   writeFileSync(
     join(root, 'refs.bib'),
     '@article{visible2022,\n  title = {Visible islands in planar point sets},\n  author = {Leuchtner, Nicolas},\n  year = {2022},\n  journal = {Periodica Mathematica Hungarica}\n}\n' +
@@ -59,8 +34,8 @@ function paperWithLibrary(): string {
 }
 
 test('--dry-run in each form the parser takes runs nothing and writes nothing', () => {
-  const root = startedPaper();
-  const before = snapshot(root);
+  const root = startedPaper('pensmith-global-flags-');
+  const before = fileHashes(root);
   for (const args of [
     ['research', '--dry-run=true'],
     ['research', '--dryRun'],
@@ -73,12 +48,12 @@ test('--dry-run in each form the parser takes runs nothing and writes nothing', 
     const label = `pensmith ${args.join(' ')}`;
     assert.equal(r.status, 0, `${label}\n${r.stdout}${r.stderr}`);
     assert.match(r.stdout, /pensmith --dry-run: would run `pensmith research/, label);
-    assert.deepEqual(snapshot(root), before, `${label} wrote to the paper`);
+    assert.deepEqual(fileHashes(root), before, `${label} wrote to the paper`);
   }
 });
 
 test('--offline in each form the parser takes refuses the lookup', () => {
-  const root = startedPaper();
+  const root = startedPaper('pensmith-global-flags-');
   for (const args of [
     ['add', '10.1234/never-looked-up', '--offline=true'],
     ['--offline', 'add', '10.1234/never-looked-up'],
@@ -123,8 +98,8 @@ test('outline --no-counter reaches outline (it was read as a switch named "count
 });
 
 test('a global flag given a value other than true or false is refused, not guessed', () => {
-  const root = startedPaper();
-  const before = snapshot(root);
+  const root = startedPaper('pensmith-global-flags-');
+  const before = fileHashes(root);
   for (const args of [
     ['research', '--dry-run=maybe'],
     ['--offline=1', 'research'],
@@ -135,13 +110,13 @@ test('a global flag given a value other than true or false is refused, not guess
     const label = `pensmith ${args.join(' ')}`;
     assert.equal(r.status, 2, `${label}\n${r.stdout}${r.stderr}`);
     assert.match(r.stderr, /takes no value|true or false/, label);
-    assert.deepEqual(snapshot(root), before, `${label} wrote to the paper`);
+    assert.deepEqual(fileHashes(root), before, `${label} wrote to the paper`);
   }
 });
 
 test('an explicit verb refuses a flag it does not take, and runs nothing', () => {
-  const root = startedPaper();
-  const before = snapshot(root);
+  const root = startedPaper('pensmith-global-flags-');
+  const before = fileHashes(root);
   for (const [args, suggestion] of [
     [['research', '--dryrun'], /--dry-run/],
     [['status', '--josn'], null],
@@ -154,12 +129,12 @@ test('an explicit verb refuses a flag it does not take, and runs nothing', () =>
     assert.match(r.stderr, /unknown option/, label);
     assert.match(r.stderr, new RegExp(`pensmith ${args[0]}\\b`), `${label}: the message names the command`);
     if (suggestion) assert.match(r.stderr, suggestion, label);
-    assert.deepEqual(snapshot(root), before, `${label} wrote to the paper`);
+    assert.deepEqual(fileHashes(root), before, `${label} wrote to the paper`);
   }
 });
 
 test('an explicit verb still takes its own flags, in kebab and camel case, and a value that looks like a flag', () => {
-  const root = startedPaper();
+  const root = startedPaper('pensmith-global-flags-');
   // Each runs as a dry run; the point is that the flags parse.
   for (const args of [
     ['write', '1', '--maxParallel', '2', '--dry-run'],

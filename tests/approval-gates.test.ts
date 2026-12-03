@@ -300,7 +300,7 @@ test('outline --no-counter without a terminal: approving applies the waiver the 
     citation_style: 'apa', audience: 'a course', counterargument: 'required',
   }));
   _setGeneratorForTest(model([], () => OUTLINE));
-  const r = await verb('outline', root, { yolo: false, force: false, 'no-counter': true });
+  const r = await verb('outline', root, { yolo: false, force: false, counter: false });
   assert.equal(r.exit, 3, `${out}\n${err}`);
   const a = await verb('gate', root, { action: 'answer', ref: pending()['ref'], option: 'approve' });
   assert.equal(a.exit, 0, `${out}\n${err}`);

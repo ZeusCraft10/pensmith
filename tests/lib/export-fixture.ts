@@ -1,6 +1,7 @@
 // tests/lib/export-fixture.ts — a compiled, verified paper ready for `pensmith done`,
 // and a runner for the real CLI with isolated global state.
 
+import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -10,6 +11,7 @@ import { computeDraftHash } from '../../bin/lib/draft-hash.js';
 import { fixtureBibHashes, writeCompileManifestFixture, writeVerificationFixture } from './verification-fixture.js';
 import { parseBibForPass1 } from '../../bin/lib/verify/pass1.js';
 import { readAcknowledgements, recordAcknowledgement, workBinding } from '../../bin/lib/verify/acknowledgements.js';
+import { INTAKE_ANSWERS_JSON } from './intake-answers.js';
 
 const PENSMITH_TS = fileURLToPath(new URL('../../bin/pensmith.ts', import.meta.url));
 const TSX_LOADER = import.meta.resolve('tsx');
@@ -134,6 +136,19 @@ export function runCli(args: string[], cwd: string, extraEnv: Record<string, str
     timeout: 120_000,
   });
   return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '', home };
+}
+
+/**
+ * A new folder (named from `prefix`) holding a paper whose intake `pensmith
+ * new` finished, from an assignment.txt and INTAKE_ANSWERS: its next step is
+ * research.
+ */
+export function startedPaper(prefix: string): string {
+  const root = mkdtempSync(join(tmpdir(), prefix));
+  writeFileSync(join(root, 'assignment.txt'), 'Write a 2000-word essay on attention mechanisms.\n');
+  const r = runCli(['new', '--answers', INTAKE_ANSWERS_JSON], root);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  return root;
 }
 
 /** The last decision line done printed when it needed an answer (`{"pending": …}`), parsed. */

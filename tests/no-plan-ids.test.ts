@@ -9,13 +9,13 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync, statSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { readFileSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
-import { runCli } from './lib/export-fixture.js';
-import { INTAKE_ANSWERS_JSON } from './lib/intake-answers.js';
+import { runCli, startedPaper } from './lib/export-fixture.js';
+import { filesUnder } from './lib/files.js';
 
 const REPO = fileURLToPath(new URL('..', import.meta.url));
 
@@ -25,11 +25,7 @@ const PLAN_ID = /\b[A-Z][A-Z0-9]{0,6}-\d+[a-z]?(?:-\d+)*\b|\bPhase \d|\bPlan \d{
 const NOT_AN_ID = new Set(['UTF-8', 'SHA-256', 'SHA-1', 'ISO-8601', 'ISBN-10', 'ISBN-13']);
 
 function sourceFiles(dir: string): string[] {
-  return readdirSync(dir).flatMap((name) => {
-    const p = join(dir, name);
-    if (statSync(p).isDirectory()) return sourceFiles(p);
-    return p.endsWith('.ts') && !p.endsWith('.d.ts') ? [p] : [];
-  });
+  return filesUnder(dir, { keep: (n) => n.endsWith('.ts') && !n.endsWith('.d.ts') });
 }
 
 /** Every plan ID found in a string (or template text) in `file`, with its line. */
@@ -69,9 +65,7 @@ test('the scan sees an ID in a string and ignores one in a comment', () => {
 });
 
 test('research prints no plan ID', () => {
-  const root = mkdtempSync(join(tmpdir(), 'pensmith-plan-ids-paper-'));
-  writeFileSync(join(root, 'assignment.txt'), 'Write a 2000-word essay on attention mechanisms.\n');
-  assert.equal(runCli(['new', '--answers', INTAKE_ANSWERS_JSON], root).status, 0);
+  const root = startedPaper('pensmith-plan-ids-paper-');
   const r = runCli(['research'], root);
   const ids = [...`${r.stdout}${r.stderr}`.matchAll(PLAN_ID)].map((m) => m[0]).filter((id) => !NOT_AN_ID.has(id));
   assert.deepEqual(ids, [], r.stdout + r.stderr);

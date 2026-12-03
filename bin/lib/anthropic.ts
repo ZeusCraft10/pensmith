@@ -25,12 +25,12 @@
 // The API key is never logged or written anywhere; it reaches only the
 // request header.
 
-import { getProviderApiKey, MissingApiKeyError } from './runtime.js';
+import { getProviderApiKey, MissingApiKeyError, noKeyMessage } from './runtime.js';
 import { appendCost, assertWithinCostCap } from './budget.js';
 import type { BudgetSpec } from './budget.js';
 import { isNoLlmMode, noLlmPlaceholderText } from './placeholder.js';
 import { isOfflineMode, OfflineEgressError } from './network-mode.js';
-import { callCost, resolveCall, type ResolvedCall } from './llm-config.js';
+import { callCost, resolveCall, resolveProviderId, type ResolvedCall } from './llm-config.js';
 import { mirrorPrompt } from './session-log.js';
 import {
   GenerationError,
@@ -125,6 +125,34 @@ async function generatorFor(call: ResolvedCall): Promise<Generator> {
   const apiKey = await getProviderApiKey(call.providerId);
   const opts = { apiKey, ...(call.baseUrl ? { baseUrl: call.baseUrl } : {}) };
   return call.providerName === 'openai' ? openAiGenerator(opts) : anthropicGenerator(opts);
+}
+
+// ============================================================
+//   The key check a step makes before it asks the model
+// ============================================================
+
+/** Throws MissingApiKeyError when no model key is configured (PENSMITH_NO_LLM needs none). */
+export async function requireKey(): Promise<void> {
+  if (isNoLlmMode()) return;
+  await getProviderApiKey(await resolveProviderId());
+}
+
+/** Why no model key is configured, or null when one is (or none is needed); any other failure is thrown. */
+export async function keyMissing(): Promise<MissingApiKeyError | null> {
+  try {
+    await requireKey();
+    return null;
+  } catch (e) {
+    if (e instanceof MissingApiKeyError) return e;
+    throw e;
+  }
+}
+
+/** Say that `verb`'s step has no model key (with the further line `also`), and stop with exit 1. */
+export function refuseNoKey(verb: string, err: MissingApiKeyError, also?: string): { ok: false; mode: 'no-key-configured' } {
+  process.stderr.write(noKeyMessage(verb, err, also));
+  process.exitCode = 1;
+  return { ok: false, mode: 'no-key-configured' };
 }
 
 // ============================================================

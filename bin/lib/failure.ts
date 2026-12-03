@@ -15,7 +15,19 @@ import { PaperLinkError } from './atomic-write.js';
  * `.paper/`; null for anything else.
  */
 export function describeFailure(e: unknown): { text: string; exitCode: number } | null {
-  if (e instanceof PaperLinkError) return { text: `REFUSED — ${e.message}`, exitCode: e.exitCode };
-  if (!(e instanceof GenerationError || e instanceof CostCapExceededError)) return null;
+  if (!(e instanceof GenerationError || e instanceof CostCapExceededError || e instanceof PaperLinkError)) return null;
   return { text: `${e.exitCode === EXIT_REFUSED ? 'REFUSED' : 'ERROR'} — ${e.message}`, exitCode: e.exitCode };
+}
+
+/**
+ * Print `e` as `pensmith: <line>` and set its exit code, when describeFailure
+ * knows it; false (nothing printed) for anything else. Every dispatch path
+ * reports through here, so a failure reads the same however the step was run.
+ */
+export function reportFailure(e: unknown): boolean {
+  const failure = describeFailure(e);
+  if (!failure) return false;
+  process.stderr.write(`pensmith: ${failure.text}\n`);
+  process.exitCode = failure.exitCode;
+  return true;
 }

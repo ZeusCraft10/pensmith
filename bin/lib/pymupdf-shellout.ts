@@ -119,8 +119,9 @@ export async function pymupdfShellout(buf: Buffer): Promise<string | null> {
     dir = await makeTempDir(os.tmpdir(), 'pensmith-pdf-');
     const pdf = path.join(dir, 'scan.pdf');
     // Write the untrusted PDF bytes through the atomic-write chokepoint
-    // (direct fs.writeFile is banned outside bin/lib/atomic-write.ts).
-    await atomicWriteFile(pdf, buf);
+    // (direct fs.writeFile is banned outside bin/lib/atomic-write.ts). No
+    // fsync: the file lives only as long as the Python run below.
+    await atomicWriteFile(pdf, buf, { fsync: false });
     // The path is JSON.stringify-embedded into the Python source so it
     // arrives as a quoted Python string literal — no shell, no metacharacters.
     const script = [
@@ -136,11 +137,12 @@ export async function pymupdfShellout(buf: Buffer): Promise<string | null> {
     // (non-zero exit), or a timeout just advances to the next candidate. If none
     // succeed the loop falls through to null — graceful degradation, the caller
     // falls back to pdf-parse text.
+    const env = pythonEnv();
     for (const bin of pythonCandidates()) {
       try {
         const { stdout } = await execFileAsync(bin, ['-I', '-c', script], {
           cwd: dir,
-          env: pythonEnv(),
+          env,
           timeout: PYMUPDF_TIMEOUT_MS,
           maxBuffer: PYMUPDF_MAX_BUFFER,
         });

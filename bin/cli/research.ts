@@ -39,8 +39,7 @@ import { loadPrompt, interpolate } from '../lib/prompt-loader.js';
 import { mergeCandidates, updateLibrary } from '../lib/library.js';
 import { paperDir, paperIntakeFile, projectRoot } from '../lib/paths.js';
 import { SourceCandidateSchema, type SourceCandidate } from '../lib/schemas/source-candidate.js';
-import { complete, MissingApiKeyError, resolveProviderId } from '../lib/anthropic.js';
-import { getProviderApiKey, noKeyMessage } from '../lib/runtime.js';
+import { complete, keyMissing, refuseNoKey } from '../lib/anthropic.js';
 import { ask, canAskInTerminal } from '../lib/prompts.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
 import { closeGate, gateStillApplies, openGate, readGate, stopForAnswer, type GateRecord } from '../lib/gates.js';
@@ -319,18 +318,8 @@ export const researchCommand = defineCommand({
       // A key must be configured before any model work. PENSMITH_NO_LLM=1
       // answers from the offline mock inside complete(), so it needs none.
       // The key's value is never printed.
-      if (process.env['PENSMITH_NO_LLM'] !== '1') {
-        try {
-          await getProviderApiKey(await resolveProviderId());
-        } catch (e) {
-          if (e instanceof MissingApiKeyError) {
-            process.stderr.write(noKeyMessage('research', e));
-            process.exitCode = 1;
-            return { ok: false, mode: 'no-key-configured' };
-          }
-          throw e;
-        }
-      }
+      const noKey = await keyMissing();
+      if (noKey) return refuseNoKey('research', noKey);
 
       // The topic, discipline and assignment intake kept.
       const intake = readIntake(root);
@@ -465,7 +454,7 @@ export const researchCommand = defineCommand({
     // note = {RETRACTED}.
     // The run is recorded even when it found nothing: it is how the router
     // knows research is done (`pensmith add` writes the library too).
-    const merged = await updateLibrary(projectRoot(), (lib, at) => {
+    const merged = await updateLibrary(root, (lib, at) => {
       lib.researched_at = at;
       // The orchestrator already merged each work's records under the
       // discipline's source preference, so these are one candidate per work.

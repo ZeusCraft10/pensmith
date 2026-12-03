@@ -40,8 +40,7 @@ import { loadPrompt, interpolate } from '../lib/prompt-loader.js';
 import { ask, canAskInTerminal, PromptAbortedError, PromptTimeoutError, type AskOptions } from '../lib/prompts.js';
 import { atomicWriteFile, removePath } from '../lib/atomic-write.js';
 import { redactPii, diffPii } from '../lib/pii.js';
-import { complete, MissingApiKeyError, resolveProviderId } from '../lib/anthropic.js';
-import { getProviderApiKey, noKeyMessage } from '../lib/runtime.js';
+import { complete, keyMissing, refuseNoKey } from '../lib/anthropic.js';
 import { SUPPORTED_STYLES } from '../lib/citations.js';
 import { EXIT_NEEDS_ANSWER, EXIT_REFUSED } from '../lib/exit-codes.js';
 import { currentFolderRoot, paperConfigFile, paperDir, paperIntakeFile, paperProjectFile, paperStateFile, projectRoot } from '../lib/paths.js';
@@ -601,10 +600,9 @@ export const intakeCommand = defineCommand({
     // Where a new paper goes, said once by the run that keeps its first part
     // (the assignment, or answers waiting for it), so one started in the
     // wrong folder is seen at once.
-    let unannounced = ![paperStateFile(root), paperIntakeFile(root), paperProjectFile(root), pendingFile(root)].some((f) => existsSync(f));
+    const startsNew = ![paperStateFile(root), paperIntakeFile(root), paperProjectFile(root), pendingFile(root)].some((f) => existsSync(f));
     const announce = (): void => {
-      if (unannounced) process.stdout.write(`pensmith new: starting a new paper in ${root}\n`);
-      unannounced = false;
+      if (startsNew) process.stdout.write(`pensmith new: starting a new paper in ${root}\n`);
     };
 
     // The raw-PII file and the source texts are kept out of git before anything is written.
@@ -755,20 +753,8 @@ export const intakeCommand = defineCommand({
         questions = pending.questions;
       } else {
         // Without a key there is no model to ask, and intake says so.
-        if (process.env['PENSMITH_NO_LLM'] !== '1') {
-          try {
-            await getProviderApiKey(await resolveProviderId());
-          } catch (e) {
-            if (e instanceof MissingApiKeyError) {
-              process.stderr.write(
-                noKeyMessage('new', e, `Or give every answer with --answers (${QUESTION_IDS.join(', ')}).`),
-              );
-              process.exitCode = 1;
-              return { ok: false, mode: 'no-key-configured' };
-            }
-            throw e;
-          }
-        }
+        const noKey = await keyMissing();
+        if (noKey) return refuseNoKey('new', noKey, `Or give every answer with --answers (${QUESTION_IDS.join(', ')}).`);
         // A reader is given the assignment without the thesis mark.
         const readable = withoutThesisMark(assignment);
         questions = buildQuestions(readable, await askClarifier(readable));
