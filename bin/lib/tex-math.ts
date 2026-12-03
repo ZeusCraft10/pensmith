@@ -84,15 +84,22 @@ export function unlistedMathCommands(tex: string): string[] {
 // The environments whose rows Pandoc's math reader breaks at a `\\`: every
 // listed one but `equation`, which holds a single row.
 const ROW_ENVIRONMENTS: ReadonlySet<string> = new Set([...MATH_ENVIRONMENTS].filter((e) => !/^equation\*?$/.test(e)));
-// The listed commands whose `[…]` the reader takes as an option (\genfrac
-// takes the bracket as a delimiter and what follows as its arguments), so a
-// `\\` in it is no line break; tests/tex-math-names.test.ts asks Pandoc.
-const OPTION_COMMANDS: ReadonlySet<string> = new Set([
-  'sqrt', 'surd', 'xleftarrow', 'xrightarrow', 'hyperref', 'genfrac',
-  'SI', 'si', 'qty', 'unit', 'num', 'numlist', 'numrange', 'SIrange', 'qtyrange', 'ang',
+// The listed commands whose `[…]` the reader takes as an option, so a `\\`
+// in it is no line break, and where it takes one: each `m` is an argument
+// in braces, and an `o` before it one option in brackets, an `O` any number
+// of them (\genfrac takes a bracket as a delimiter and what follows as its
+// arguments). A bracket anywhere else is a plain one, after the last
+// argument above all (`\sqrt{x} [0, 1)`). Where Pandoc prints the formula as
+// typed with a plain bracket there too (between \SIrange's arguments, after
+// \numrange's), an option is allowed, which errs toward typed.
+// tests/tex-math-names.test.ts asks Pandoc.
+const OPTION_COMMANDS: ReadonlyMap<string, string> = new Map([
+  ['sqrt', 'om'], ['surd', 'om'], ['xleftarrow', 'om'], ['xrightarrow', 'om'], ['hyperref', 'Om'], ['genfrac', 'OmOmOmOmmm'],
+  ['SI', 'OmOm'], ['si', 'Om'], ['qty', 'OmOm'], ['unit', 'Om'], ['num', 'Om'], ['numlist', 'Om'], ['numrange', 'OmOmO'],
+  ['SIrange', 'OmOmOm'], ['qtyrange', 'OmOmOm'], ['ang', 'Om'],
 ]);
-// A command as TeX reads it, a brace, or a closing bracket.
-const ROW_TOKEN = /\\([\p{L}\p{M}]+|[\s\S])|[{}\]]/gu;
+// A command as TeX reads it, a brace, a closing bracket, or a comment.
+const ROW_TOKEN = /\\([\p{L}\p{M}]+|[\s\S])|[{}\]%]/gu;
 // A brace or bracket after any spaces, read where the scan stands.
 const ARGUMENT_OPENS = /\s*([{[])/y;
 
@@ -104,35 +111,53 @@ const ARGUMENT_OPENS = /\s*([{[])/y;
  * level: not at the top of a formula, nor in a group, between \left and
  * \right, in an option in brackets or as the argument of ^ or _. Like TeX,
  * it reads `\\ref` as a line break and the letters r, e, f, so in the rows
- * of `aligned` it converts that, and anywhere else it cannot.
+ * of `aligned` it converts that, and anywhere else it cannot. A `%` comment
+ * runs to the end of its line, and in `inline` math to the end of the
+ * formula: Pandoc reads an inline formula's line breaks as spaces.
  */
-export function lineBreakOutsideRows(tex: string): boolean {
+export function lineBreakOutsideRows(tex: string, { inline = false } = {}): boolean {
   // The groups open where the scan stands, innermost last: what closes each,
-  // whether a `\\` directly in it breaks a row, and whether it is an
-  // argument of an OPTION_COMMANDS command, which may take another after it.
-  const open: Array<{ closer: string; rows: boolean; argument: boolean }> = [];
+  // whether a `\\` directly in it breaks a row, and, for an argument of an
+  // OPTION_COMMANDS command, the arguments that may follow it.
+  const open: Array<{ closer: string; rows: boolean; rest?: string }> = [];
   const token = new RegExp(ROW_TOKEN);
-  const opensHere = (): RegExpExecArray | null => {
+  // The brace or bracket that opens after any spaces where the scan stands.
+  const opener = (): { ch: string; end: number } | null => {
     ARGUMENT_OPENS.lastIndex = token.lastIndex;
     const next = ARGUMENT_OPENS.exec(tex);
-    if (next) token.lastIndex = ARGUMENT_OPENS.lastIndex;
-    return next;
+    return next ? { ch: next[1]!, end: ARGUMENT_OPENS.lastIndex } : null;
   };
-  const argumentNext = (): void => {
-    const next = opensHere();
-    if (next) open.push({ closer: next[1] === '{' ? '}' : ']', rows: false, argument: true });
+  // Open the argument of a command that stands here, of those its signature
+  // says may still come (OPTION_COMMANDS).
+  const argumentNext = (signature: string): void => {
+    for (let sig = signature; sig !== ''; sig = sig.slice(1)) {
+      const option = sig[0] !== 'm';
+      const next = opener();
+      if (next?.ch === (option ? '[' : '{')) {
+        token.lastIndex = next.end;
+        open.push({ closer: option ? ']' : '}', rows: false, rest: sig[0] === 'O' ? sig : sig.slice(1) });
+        return;
+      }
+      // An argument not in braces is one token, whose end is not read here.
+      if (!option) return;
+    }
   };
   // A closer that does not close the innermost group closes nothing: a `]`
   // outside an option, or a group TeX would not accept. What stays open
   // then reads every `\\` after it as no line break, which errs toward typed.
   const close = (closer: string): void => {
     if (open.at(-1)?.closer !== closer) return;
-    if (open.pop()!.argument) argumentNext();
+    const { rest } = open.pop()!;
+    if (rest !== undefined) argumentNext(rest);
   };
   for (let m = token.exec(tex); m; m = token.exec(tex)) {
     const name = m[1];
-    if (name === undefined) {
-      if (m[0] === '{') open.push({ closer: '}', rows: false, argument: false });
+    if (m[0] === '%') {
+      const end = inline ? -1 : tex.indexOf('\n', m.index);
+      if (end < 0) break;
+      token.lastIndex = end;
+    } else if (name === undefined) {
+      if (m[0] === '{') open.push({ closer: '}', rows: false });
       else close(m[0]);
     } else if (name === '\\') {
       let before = m.index;
@@ -142,18 +167,21 @@ export function lineBreakOutsideRows(tex: string): boolean {
       const env = ENVIRONMENT_NAME.exec(tex.slice(token.lastIndex));
       if (env) token.lastIndex += env[0].length;
       if (name === 'end') close('end');
-      else open.push({ closer: 'end', rows: env !== null && ROW_ENVIRONMENTS.has(env[1]!), argument: false });
+      else open.push({ closer: 'end', rows: env !== null && ROW_ENVIRONMENTS.has(env[1]!) });
     } else if (name === 'left') {
-      open.push({ closer: 'right', rows: false, argument: false });
+      open.push({ closer: 'right', rows: false });
     } else if (name === 'right') {
       close('right');
     } else if (name === 'substack') {
       // Only a braced argument holds rows; a bracket after it is read as text.
-      const at = token.lastIndex;
-      if (opensHere()?.[1] === '{') open.push({ closer: '}', rows: true, argument: false });
-      else token.lastIndex = at;
-    } else if (OPTION_COMMANDS.has(name)) {
-      argumentNext();
+      const next = opener();
+      if (next?.ch === '{') {
+        token.lastIndex = next.end;
+        open.push({ closer: '}', rows: true });
+      }
+    } else {
+      const signature = OPTION_COMMANDS.get(name);
+      if (signature !== undefined) argumentNext(signature);
     }
   }
   return false;

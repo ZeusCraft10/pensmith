@@ -82,6 +82,15 @@ test('a `\\\\` line break is in place only between the rows of an environment or
     '\\begin{aligned}\\begin{matrix} a \\\\ b\\end{matrix} \\\\ c\\end{aligned}',
     '\\begin{aligned} \\{ a \\\\ b \\} \\end{aligned}',
     'x \\, y \\{ z \\}',
+    // A bracket after a command's last argument is a plain one, and only
+    // \SI and its kin take a second option.
+    '\\begin{aligned} \\sqrt{x} [0, 1) \\\\ y \\end{aligned}',
+    '\\begin{aligned} \\SI{3}{\\metre} [0, 1) \\\\ y \\end{aligned}',
+    '\\begin{aligned} \\xrightarrow{f} [0, 1) \\\\ y \\end{aligned}',
+    '\\begin{aligned} \\sqrt[a][b \\\\ c]{x} \\end{aligned}',
+    // A comment runs to the end of its line.
+    '\\begin{aligned} a % {\n \\\\ b \\end{aligned}',
+    '\\begin{aligned} a \\\\ b \\end{aligned} % \\\\ c',
   ]) {
     assert.equal(lineBreakOutsideRows(tex), false, tex);
   }
@@ -101,9 +110,16 @@ test('a `\\\\` line break is in place only between the rows of an environment or
     '\\begin{aligned} a^\\\\ b \\end{aligned}',
     '\\begin{aligned} a_ \\\\ b \\end{aligned}',
     '\\begin{aligned} \\SI{1}[a \\\\ b]{\\metre} \\end{aligned}',
+    '\\begin{aligned} \\SI[a][b \\\\ c]{3}{\\metre} \\end{aligned}',
+    '\\begin{aligned} \\numrange{1}{2} [a \\\\ b] \\end{aligned}',
   ]) {
     assert.equal(lineBreakOutsideRows(tex), true, tex);
   }
+  // Pandoc reads an inline formula's line breaks as spaces, so there a
+  // comment runs to the end of the formula.
+  const commented = '\\begin{aligned} a \\\\ b \\end{aligned} % x\n \\\\ c';
+  assert.equal(lineBreakOutsideRows(commented), true);
+  assert.equal(lineBreakOutsideRows(commented, { inline: true }), false);
 });
 
 // Formulas with a `\\` in and out of the rows Pandoc's math reader breaks.
@@ -135,22 +151,44 @@ const LINE_BREAKS = [
   '\\begin{aligned} \\alpha [a \\\\ b] \\end{aligned}', '\\begin{aligned} \\bigl[ a \\\\ b \\bigr] \\end{aligned}',
   '\\begin{aligned} \\xrightarrow[a \\\\ b]{c} \\end{aligned}', '\\begin{aligned} \\SI{1}[a \\\\ b]{\\metre} \\end{aligned}',
   '\\begin{aligned} \\left[ a \\\\ b \\right] \\end{aligned}', '\\begin{aligned} \\genfrac[a \\\\ b]{0pt}{}{c}{d} \\end{aligned}',
-].map((tex) => `${tex} = 10.1234/abcd`);
+  // A bracket after a command's last argument, a half-open interval
+  // included, is a plain one; only some commands take a second option.
+  '\\begin{aligned} \\sqrt{x} [0, 1) \\\\ y \\end{aligned}', '\\begin{aligned} \\SI{3}{\\metre} [0, 1) \\\\ y \\end{aligned}',
+  '\\begin{aligned} \\xrightarrow{f} [0, 1) \\\\ y \\end{aligned}', '\\begin{aligned} \\numrange{1}{2} [0, 1) \\\\ y \\end{aligned}',
+  '\\begin{aligned} \\sqrt[a][b \\\\ c]{x} \\end{aligned}', '\\begin{aligned} \\SI[a][b \\\\ c]{3}{\\metre} \\end{aligned}',
+].map((tex) => `${tex} = 10.1234/abcd`).concat([
+  // A comment hides a `\\` after it on its line, and in inline math, whose
+  // line breaks Pandoc reads as spaces, up to the formula's end.
+  '\\begin{aligned} a \\\\ b \\end{aligned} = 10.1234/abcd % \\\\ c',
+  '\\begin{aligned} a \\\\ b \\end{aligned} = 10.1234/abcd % x\n \\\\ c',
+]);
+// A comment Pandoc reads apart from its formula only in display math:
+// inline, it comments out the `\end` after it.
+const DISPLAY_LINE_BREAKS = ['\\begin{aligned} a % {\n \\\\ b \\end{aligned} = 10.1234/abcd'];
 
 test('without Pandoc, the grammar reads a formula with a `\\\\` as typed exactly where Pandoc prints it as typed', needsTool('pandoc'), async () => {
   // Pandoc prints a formula its math reader cannot convert as typed, the
   // DOI in it included; one it converts holds a number, not a citation.
-  const paragraphs = LINE_BREAKS.flatMap((tex) => [`A ratio $${tex}$ holds.`, `$$${tex}$$`]);
-  const reading = await readWithPandoc(paragraphs.join('\n\n'));
-  assert.equal(reading.status, 'read');
-  if (reading.status !== 'read') return;
-  const answer = await mathPandocCannotRead(reading);
-  assert.equal(answer.status, 'read');
-  if (answer.status !== 'read') return;
-  const differ = paragraphs.filter((md, i) => (findRawCitations(md).length > 0) !== answer.unread.has(LINE_BREAKS[Math.floor(i / 2)]!));
-  assert.deepEqual(differ, []);
-  // Both answers come up: the corpus is not all typed or all converted.
-  assert.ok(answer.unread.size > 10 && answer.unread.size < LINE_BREAKS.length - 10, `${answer.unread.size} of ${LINE_BREAKS.length} unread`);
+  // Each mode is asked apart: Pandoc may convert a formula in one mode and
+  // not in the other.
+  for (const paragraphs of [
+    LINE_BREAKS.map((tex) => `A ratio $${tex}$ holds.`),
+    [...LINE_BREAKS, ...DISPLAY_LINE_BREAKS].map((tex) => `$$${tex}$$`),
+  ]) {
+    const reading = await readWithPandoc(paragraphs.join('\n\n'));
+    assert.equal(reading.status, 'read');
+    if (reading.status !== 'read') return;
+    assert.equal(reading.math.length, paragraphs.length, 'one formula in each paragraph');
+    const answer = await mathPandocCannotRead(reading);
+    assert.equal(answer.status, 'read');
+    if (answer.status !== 'read') return;
+    const typed = reading.math.map((m) => answer.unread.has(m.tex));
+    const differ = paragraphs.filter((md, i) => (findRawCitations(md).length > 0) !== typed[i]);
+    assert.deepEqual(differ, []);
+    // Both answers come up: the corpus is not all typed or all converted.
+    const count = typed.filter(Boolean).length;
+    assert.ok(count > 10 && count < paragraphs.length - 10, `${count} of ${paragraphs.length} typed`);
+  }
 });
 
 test('a `\\\\` in a bracket after any listed command is read as Pandoc reads it: no line break in an option, a row break in plain brackets', needsTool('pandoc'), async () => {

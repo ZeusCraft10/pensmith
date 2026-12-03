@@ -1868,7 +1868,7 @@ function pandocTexForms(body: string): string[] {
  * texmath cannot convert it with no delimiter after it.
  */
 function printedAsTyped(body: string, unconverted: ReadonlySet<string>): boolean {
-  return lineBreakOutsideRows(body) || unlistedMathCommands(body).length > 0 || unitsOutsideUnitArgument(body).length > 0 ||
+  return lineBreakOutsideRows(body, { inline: !body.startsWith('$$') }) || unlistedMathCommands(body).length > 0 || unitsOutsideUnitArgument(body).length > 0 ||
     pandocTexForms(body).some((tex) => unconverted.has(tex));
 }
 

@@ -291,8 +291,11 @@ test("cross-check: through the real verify, a bare DOI in math Pandoc prints as 
   assert.equal(reading.status, 'read');
   assert.deepEqual(reading.math.map((m) => m.tex), ['\\right 10.9999/right', '\n\\left 10.9999/left\n', '\\right 10.9999/gg \\$'], 'Pandoc reads each formula as math');
   const v = verifySection(`# Introduction\n\n${QUOTED_MATH}`, BIB);
-  const raw = v.record.citations.filter((c) => c.verdict === 'RAW_CITATION').map((c) => c.citekey);
-  assert.deepEqual(raw.sort(), ['10.9999/gg', '10.9999/left', '10.9999/right'], JSON.stringify(v.record.citations));
+  const rows = v.record.citations.filter((c) => c.verdict === 'RAW_CITATION');
+  assert.deepEqual(rows.map((c) => c.citekey).sort(), ['10.9999/gg', '10.9999/left', '10.9999/right'], JSON.stringify(v.record.citations));
+  // The grammar found each formula in Pandoc's answer itself: no row is one
+  // of the backstops behind it, which read Pandoc's own TeX or prose and say so.
+  for (const c of rows) assert.doesNotMatch(c.reason, /stands in the formula|Pandoc prints it as text/, `${c.citekey}: ${c.reason}`);
   assert.equal(v.record.citations.find((c) => c.citekey === KEY)?.verdict, 'OK');
   assert.equal(v.status, 2, v.out);
   assert.equal(v.record.status, 'failed');
@@ -309,6 +312,7 @@ test('cross-check: done refuses a docx export of a bare DOI in math Pandoc print
   assert.equal(r.status, 2, out);
   assert.match(out, /BLOCKED/);
   for (const doi of ['10.9999/right', '10.9999/left', '10.9999/gg']) assert.ok(out.includes(`"${doi}" is RAW_CITATION`), `${doi} is named: ${out}`);
+  assert.doesNotMatch(out, /stands in the formula|Pandoc prints it as text/, 'the grammar found each formula itself');
   const exportDir = join(root, '.paper', 'export');
   assert.deepEqual(existsSync(exportDir) ? readdirSync(exportDir) : [], [], 'nothing is exported');
 });
