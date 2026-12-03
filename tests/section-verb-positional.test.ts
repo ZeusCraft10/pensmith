@@ -118,17 +118,21 @@ function verifyReady(): string {
   return root;
 }
 
-test('`verify --research foo`: verify has no --research, so it refuses the option (exit 2), running nothing', () => {
+test('`verify --research foo` and `verify --research=foo`: verify has no --research, so it refuses the option (exit 2), running nothing', () => {
   const root = verifyReady();
   const next = runCli(['--dry-run', 'next'], root, { PENSMITH_NO_LLM: '1' });
   assert.match(next.stdout + next.stderr, /pensmith verify 1/, 'the fixture is ready to verify');
 
-  const res = runCli(['verify', '--research', 'foo'], root, { PENSMITH_NO_LLM: '1' });
-  // Never the router's `verify 1` with the typed option and its value dropped.
-  assert.equal(res.status, 2, `stdout=${res.stdout}\nstderr=${res.stderr}`);
-  assert.match(res.stderr, /pensmith verify: unknown option '--research'/);
-  const dir = join(root, '.paper', 'sections', '01-intro');
-  assert.ok(!existsSync(join(dir, 'VERIFICATION.json')), 'no verification ran');
-  assert.ok(!existsSync(join(dir, 'VERIFICATION.md')), 'no verification ran');
-  assert.match(readFileSync(join(dir, 'PLAN.md'), 'utf8'), /^status: written$/m, 'the plan status is untouched');
+  // Never the router's `verify 1` with the typed option and its value
+  // dropped, whether the value follows the option or is joined to it by `=`.
+  for (const args of [['verify', '--research', 'foo'], ['verify', '--research=foo'], ['verify', '1', '--research=foo']]) {
+    const res = runCli(args, root, { PENSMITH_NO_LLM: '1' });
+    const label = `pensmith ${args.join(' ')}`;
+    assert.equal(res.status, 2, `${label}\nstdout=${res.stdout}\nstderr=${res.stderr}`);
+    assert.match(res.stderr, /pensmith verify: unknown option '--research'/, label);
+    const dir = join(root, '.paper', 'sections', '01-intro');
+    assert.ok(!existsSync(join(dir, 'VERIFICATION.json')), `${label}: no verification ran`);
+    assert.ok(!existsSync(join(dir, 'VERIFICATION.md')), `${label}: no verification ran`);
+    assert.match(readFileSync(join(dir, 'PLAN.md'), 'utf8'), /^status: written$/m, `${label}: the plan status is untouched`);
+  }
 });

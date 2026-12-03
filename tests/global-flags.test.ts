@@ -105,6 +105,7 @@ test('a global flag given a value other than true or false is refused, not guess
     ['--offline=1', 'research'],
     ['outline', '--yolo=0'],
     ['--no-yolo=true'],
+    ['verify', '--no-research=1'],
   ]) {
     const r = runCli(args, root);
     const label = `pensmith ${args.join(' ')}`;
@@ -122,6 +123,18 @@ test('an explicit verb refuses a flag it does not take, and runs nothing', () =>
     [['status', '--josn'], null],
     [['write', '1', '--froce'], /--force/],
     [['write', '-1'], null],
+    // The same flags written with `=`, which citty would otherwise read as
+    // an option it does not check, and with a value given to a flag the verb
+    // lacks: each is refused just the same.
+    [['research', '--dryrun=1'], /--dry-run/],
+    [['status', '--josn='], null],
+    [['write', '1', '--froce=true'], /--force/],
+    [['verify', '--research=foo'], null],
+    [['verify', '1', '--research=foo'], null],
+    [['verify', '--research='], null],
+    [['verify', '--Research=foo'], null],
+    [['verify', '--no-research'], null],
+    [['verify', '--=foo'], null],
   ] as Array<[string[], RegExp | null]>) {
     const r = runCli(args, root);
     const label = `pensmith ${args.join(' ')}`;
