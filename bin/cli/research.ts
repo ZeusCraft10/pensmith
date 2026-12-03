@@ -40,7 +40,7 @@ import { mergeCandidates, updateLibrary } from '../lib/library.js';
 import { paperDir, paperIntakeFile, projectRoot } from '../lib/paths.js';
 import { SourceCandidateSchema, type SourceCandidate } from '../lib/schemas/source-candidate.js';
 import { complete, MissingApiKeyError, resolveProviderId } from '../lib/anthropic.js';
-import { getProviderApiKey } from '../lib/runtime.js';
+import { getProviderApiKey, noKeyMessage } from '../lib/runtime.js';
 import { ask, canAskInTerminal } from '../lib/prompts.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
 import { closeGate, gateStillApplies, openGate, readGate, stopForAnswer, type GateRecord } from '../lib/gates.js';
@@ -324,11 +324,7 @@ export const researchCommand = defineCommand({
           await getProviderApiKey(await resolveProviderId());
         } catch (e) {
           if (e instanceof MissingApiKeyError) {
-            process.stderr.write(
-              `pensmith research: ERROR — no LLM key configured.\n` +
-              `Set ANTHROPIC_API_KEY (or configure a provider in runtime.json) to enable real generation.\n` +
-              `Run inside Claude Code (Tier 1) for key-free operation.\n`,
-            );
+            process.stderr.write(noKeyMessage('research', e));
             process.exitCode = 1;
             return { ok: false, mode: 'no-key-configured' };
           }

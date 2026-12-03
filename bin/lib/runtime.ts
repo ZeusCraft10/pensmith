@@ -104,6 +104,23 @@ export class MissingApiKeyError extends Error {
   }
 }
 
+/**
+ * What a step that asks the model prints when no key is set, before it exits 1.
+ *
+ * The plugin runs this same CLI, so a step needs the key inside Claude Code
+ * too: the message names the variable the provider reads (from `err`, which
+ * never holds a key's value) and offers no other way round. `also` is a
+ * further line a step can add, such as another way to give what it needs.
+ */
+export function noKeyMessage(verb: string, err: MissingApiKeyError, also?: string): string {
+  return (
+    `pensmith ${verb}: ERROR — no LLM key configured: ${err.message}.\n` +
+    `This step asks the model, which needs a key, in Claude Code as well. ` +
+    `Set it, or name another provider in runtime.json, then run the step again.\n` +
+    (also !== undefined ? `${also}\n` : '')
+  );
+}
+
 // Re-export the RuntimeConfig type so callers can import it from this module
 // (consistent with state.ts / library.ts / checkpoint.ts).
 export type { RuntimeConfig };

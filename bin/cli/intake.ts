@@ -41,7 +41,7 @@ import { ask, canAskInTerminal, PromptAbortedError, PromptTimeoutError, type Ask
 import { atomicWriteFile, removePath } from '../lib/atomic-write.js';
 import { redactPii, diffPii } from '../lib/pii.js';
 import { complete, MissingApiKeyError, resolveProviderId } from '../lib/anthropic.js';
-import { getProviderApiKey } from '../lib/runtime.js';
+import { getProviderApiKey, noKeyMessage } from '../lib/runtime.js';
 import { SUPPORTED_STYLES } from '../lib/citations.js';
 import { EXIT_NEEDS_ANSWER, EXIT_REFUSED } from '../lib/exit-codes.js';
 import { paperConfigFile, paperDir, paperIntakeFile, paperProjectFile, paperStateFile, projectRoot } from '../lib/paths.js';
@@ -742,9 +742,7 @@ export const intakeCommand = defineCommand({
           } catch (e) {
             if (e instanceof MissingApiKeyError) {
               process.stderr.write(
-                'pensmith new: ERROR — no LLM key configured.\n' +
-                  'Set ANTHROPIC_API_KEY (or configure a provider in runtime.json) to enable real generation,\n' +
-                  `or give every answer with --answers (${QUESTION_IDS.join(', ')}).\n`,
+                noKeyMessage('new', e, `Or give every answer with --answers (${QUESTION_IDS.join(', ')}).`),
               );
               process.exitCode = 1;
               return { ok: false, mode: 'no-key-configured' };

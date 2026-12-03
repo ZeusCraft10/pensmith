@@ -25,7 +25,7 @@ import { fileSha256 } from '../lib/verify/verification-record.js';
 import { canAskInTerminal } from '../lib/prompts.js';
 import { loadPrompt, interpolate } from '../lib/prompt-loader.js';
 import { MissingApiKeyError, resolveProviderId } from '../lib/anthropic.js';
-import { getProviderApiKey } from '../lib/runtime.js';
+import { getProviderApiKey, noKeyMessage } from '../lib/runtime.js';
 import { artifactText } from '../lib/placeholder.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
 import { escapeTemplateTokens } from '../lib/intake-parse.js';
@@ -284,11 +284,7 @@ export const outlineCommand = defineCommand({
         await getProviderApiKey(await resolveProviderId());
       } catch (e) {
         if (e instanceof MissingApiKeyError) {
-          process.stderr.write(
-            'pensmith outline: ERROR — no LLM key configured.\n' +
-            'Set ANTHROPIC_API_KEY (or configure a provider in runtime.json) to enable real generation.\n' +
-            'Run inside Claude Code (Tier 1) for key-free operation.\n',
-          );
+          process.stderr.write(noKeyMessage('outline', e));
           process.exitCode = 1;
           return { ok: false, mode: 'no-key-configured' };
         }

@@ -33,7 +33,7 @@ import { completeChecked } from '../lib/structured-call.js';
 import { loadLibrary, type Library } from '../lib/library.js';
 import { sectionEntry } from '../lib/plan-store.js';
 import { sourceContext } from '../lib/source-context.js';
-import { getProviderApiKey } from '../lib/runtime.js';
+import { getProviderApiKey, noKeyMessage } from '../lib/runtime.js';
 import { sectionNumberArg, sectionSlugArg } from '../lib/section-slug.js';
 import { artifactText, isPlaceholderParsed } from '../lib/placeholder.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
@@ -358,11 +358,7 @@ export const writeCommand = defineCommand({
         await getProviderApiKey(await resolveProviderId());
       } catch (e) {
         if (e instanceof MissingApiKeyError) {
-          process.stderr.write(
-            'pensmith write: ERROR — no LLM key configured.\n' +
-            'Set ANTHROPIC_API_KEY (or configure a provider in runtime.json) to enable real generation.\n' +
-            'Run inside Claude Code (Tier 1) for key-free operation.\n',
-          );
+          process.stderr.write(noKeyMessage('write', e));
           process.exitCode = 1;
           return { ok: false, mode: 'no-key-configured' };
         }

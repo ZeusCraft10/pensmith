@@ -20,7 +20,7 @@ import { sectionPlan, projectRoot } from '../lib/paths.js';
 import { runRevise } from '../lib/revise.js';
 import { proposeSwap } from '../lib/revise-swap.js';
 import { MissingApiKeyError, resolveProviderId } from '../lib/anthropic.js';
-import { getProviderApiKey } from '../lib/runtime.js';
+import { getProviderApiKey, noKeyMessage } from '../lib/runtime.js';
 import { loadPrompt, interpolate } from '../lib/prompt-loader.js';
 import { sectionNumberArg, sectionSlugArg } from '../lib/section-slug.js';
 import { isPlaceholderText } from '../lib/placeholder.js';
@@ -62,24 +62,20 @@ async function requireKey(): Promise<void> {
   await getProviderApiKey(await resolveProviderId());
 }
 
-/** True when no model key is configured; any other failure is thrown. */
-async function keyMissing(): Promise<boolean> {
+/** Why no model key is configured, or null when one is; any other failure is thrown. */
+async function keyMissing(): Promise<MissingApiKeyError | null> {
   try {
     await requireKey();
-    return false;
+    return null;
   } catch (e) {
-    if (e instanceof MissingApiKeyError) return true;
+    if (e instanceof MissingApiKeyError) return e;
     throw e;
   }
 }
 
 /** Say there is no model key, and stop (exit 1). */
-function noKey(): { ok: false; mode: 'no-key-configured' } {
-  process.stderr.write(
-    `pensmith plan: ERROR — no LLM key configured.\n` +
-    `Set ANTHROPIC_API_KEY (or configure a provider in runtime.json) to enable real generation.\n` +
-    `Run inside Claude Code (Tier 1) for key-free operation.\n`,
-  );
+function noKey(err: MissingApiKeyError): { ok: false; mode: 'no-key-configured' } {
+  process.stderr.write(noKeyMessage('plan', err));
   process.exitCode = 1;
   return { ok: false, mode: 'no-key-configured' };
 }
@@ -148,7 +144,8 @@ export const planCommand = defineCommand({
     // key then.
     if (args.revise === true) {
       const keptChange = args.yolo !== true && readGate(root, 'revise', n) !== null;
-      if (!keptChange && await keyMissing()) return noKey();
+      const missing = keptChange ? null : await keyMissing();
+      if (missing !== null) return noKey(missing);
       let result: Awaited<ReturnType<typeof runRevise>>;
       try {
         result = await runRevise({
@@ -164,7 +161,7 @@ export const planCommand = defineCommand({
           },
         });
       } catch (e) {
-        if (e instanceof MissingApiKeyError) return noKey();
+        if (e instanceof MissingApiKeyError) return noKey(e);
         throw e;
       }
       if (result.pending) {
@@ -186,7 +183,8 @@ export const planCommand = defineCommand({
     }
 
     // Without a key there is no planner to ask, and plan says so.
-    if (await keyMissing()) return noKey();
+    const missing = await keyMissing();
+    if (missing !== null) return noKey(missing);
 
     // A finished plan is the user's work, and so is a PLAN.md they broke while
     // editing it: replace either only when asked to. An outline stub, and a

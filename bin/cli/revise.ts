@@ -29,7 +29,7 @@ import { defineCommand } from 'citty';
 import { runRevise } from '../lib/revise.js';
 import { proposeSwap } from '../lib/revise-swap.js';
 import { MissingApiKeyError, resolveProviderId } from '../lib/anthropic.js';
-import { getProviderApiKey } from '../lib/runtime.js';
+import { getProviderApiKey, noKeyMessage } from '../lib/runtime.js';
 import { sectionNumberArg, sectionSlugArg } from '../lib/section-slug.js';
 import { projectRoot } from '../lib/paths.js';
 
@@ -86,11 +86,7 @@ export const reviseCommand = defineCommand({
         await getProviderApiKey(providerId);
       } catch (e) {
         if (e instanceof MissingApiKeyError) {
-          process.stderr.write(
-            `pensmith revise: ERROR — no LLM key configured.\n` +
-            `Set ANTHROPIC_API_KEY (or configure a provider in runtime.json) to enable real generation.\n` +
-            `Run inside Claude Code (Tier 1) for key-free operation.\n`,
-          );
+          process.stderr.write(noKeyMessage('revise', e));
           process.exitCode = 1;
           return { ok: false, mode: 'no-key-configured' };
         }
