@@ -106,14 +106,20 @@ The implementation lives in `bin/cli/verify.ts` (created by Plan 07).
      title case or capitals ("Rhythmic Attention Revisited" / "John Smith"). A title of two
      capitalised words ("Timing Matters") reads as a name, so the name under it is not caught.
      "By John Smith and Ann Other", or names with an email or an affiliation after them on their
-     line, count too. The citation line names only the work's authors before the title, as a
-     reference names them, after a citation label ("Citation:", "To cite this article:") with no
-     title (a short one in title case or capitals too) or heading such as "Evaluation of:",
+     line, count too. Names listed under "Edited by:", "Reviewed by:" or "Academic Editor:" are a
+     journal's editors and reviewers, not a byline: right under the label in any of those forms,
+     and lower in the list one name with its affiliation or email on its line (a name with
+     initials and nothing after it, or two names, lower in the list still read as a byline).
+     The citation line names only the work's authors before the title, as a reference names
+     them, after a citation label ("Citation:", "To cite this article:") with no title (a short
+     one in title case or capitals too, but for one that reads only as names, with no word such
+     as "Why", "Beyond" or "Not": "Doe and Roe Revisited") or heading such as "Evaluation of:",
      "Source:" or "Research Highlight" right above (its sidebar's dates, keywords,
      "Correspondence to:" line or a field's label alone on its line, such as "DOI:", may be, and
-     so may names listed under "Edited by:" or "Reviewed by:", though a list with a name of three
-     words or more may leave the PDF unconfirmed), or with initials and only page furniture, no
-     such heading, above. A reference to the work under another title or label is another
+     so may editors and reviewers listed under "Edited by:" or "Reviewed by:", though a list with
+     a name of three words or more, or a name below the first with initials and nothing after
+     it, may leave the PDF unconfirmed), or with initials and only page furniture, no such
+     heading, above. A reference to the work under another title or label is another
      work's. A PDF that does not print the title, or prints it under or within a supplement's or
      a notice's heading ("A commentary on", "Discussion of", "Authors' reply to", "Re:",
      "Commentary: <title>", "Online Appendix to" over the title, or over the work's authors, a

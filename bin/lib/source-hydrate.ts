@@ -686,11 +686,63 @@ function certainNamesNoTitle(line: string): boolean {
   return names !== undefined && !names.some((n) => n.split(/\s+/).some((t) => TITLE_WORDS.has(t.toLowerCase())));
 }
 
-/** Whether `line` reads as the byline of another work than `c`: names that are certainly names (certainNames), none of them one of `c`'s authors. */
-function othersByline(c: NamedWork, line: string): boolean {
+/**
+ * Whether line `i` of `lines` reads as the byline of another work than `c`:
+ * names that are certainly names (certainNames), none of them one of `c`'s
+ * authors, that do not list a journal's editors or reviewers (editorsListed).
+ */
+function othersByline(c: NamedWork, lines: readonly string[], i: number): boolean {
+  const line = lines[i]!;
   if (label(line)) return false;
   const names = certainNames(line);
-  return names !== undefined && names.every((n) => shareNamed(c, bylineWords(n)) === 0);
+  return names !== undefined && names.every((n) => shareNamed(c, bylineWords(n)) === 0) && !editorsListed(lines, i);
+}
+
+// The label of a journal's sidebar field that lists its editors or reviewers
+// ("Edited by:", "Reviewed by:", "Academic Editor:", "Reviewers:"). Not one
+// that names the PDF's own authors ("Correspondence:", "Written by:"), as a
+// commentary sets its own byline under those.
+const EDITORS_FIELD =
+  /^\W*(?:(?:edited|reviewed|handled|communicated|recommended)\s+by|(?:(?:academic|associate|handling|section|guest|managing|senior|consulting|review|area|subject)\s+)?(?:editors?(?:-in-chief)?|reviewers?))\s*(?::|$)/iu;
+
+/** The text after `line`'s label when it is an editors' or reviewers' field's label (EDITORS_FIELD), else undefined. */
+function editorsField(line: string): string | undefined {
+  const m = EDITORS_FIELD.exec(line);
+  return m ? line.slice(m[0].length).trim() : undefined;
+}
+
+/**
+ * Whether line `i` of `lines` lists a journal's editors or reviewers rather
+ * than another work's authors: right under their field's label alone on its
+ * line, in any byline's form ("Edited by:" / "By Anna M. Verdi", "Reviewed
+ * by:" / "Maria Rossi and Paolo Bianchi (maria@x.edu)"); or lower in the
+ * list, one name with an affiliation or an email after it on its line
+ * ("Paolo G. Bianchi, University of Pisa, Italy"), under the list's other
+ * names (listEntry). Lower in the list, a name with initials and nothing
+ * after it, or two names, is still read as a byline: a commentary can set
+ * its own under a sidebar.
+ */
+function editorsListed(lines: readonly string[], i: number): boolean {
+  if (i > 0 && editorsField(lines[i - 1]!) === '') return true;
+  const byline = bylineOf(lines[i]!);
+  if (byline?.names.length !== 1 || byline.text.trim() === lines[i]!.replace(/^\s*by\s+/i, '').trim()) return false;
+  let k = i - 1;
+  while (k >= 0 && listEntry(lines, k)) k--;
+  return k >= 0 && editorsField(lines[k]!) !== undefined;
+}
+
+/**
+ * Whether line `k` of `lines` can be an entry in a sidebar's list of names:
+ * one name, with initials or of two words at most, with its affiliation or
+ * email on the line or not ("Maria R. Rossi, University of Elsewhere", "Jane
+ * Editor,", "J. Reviewer"), or an affiliation on a line of its own under a
+ * name that ends in a comma ("Jane Editor," / "University of Elsewhere, UK").
+ */
+function listEntry(lines: readonly string[], k: number): boolean {
+  const line = lines[k]!;
+  const names = bylineOf(line)?.names ?? certainNames(line);
+  if (names?.length === 1) return surelyNames(names[0]!, 2) || SIGNATURE.test(names[0]!.normalize('NFC'));
+  return names === undefined && AFFILIATION.test(line) && k > 0 && /,\s*$/.test(lines[k - 1]!);
 }
 
 // Words an affiliation prints.
@@ -1055,7 +1107,7 @@ export function pdfIdentity(text: string, work: PrintedWork): PdfIdentity {
       const other =
         (within !== undefined && within < first ? opening[within] : undefined) ??
         above.find(
-          (l, i) => !citation.has(i) && (othersByline(work, l) || (runningText(l) && !footnoteRest(i)) || bylineUnderTitle(work, above, i)),
+          (l, i) => !citation.has(i) && (othersByline(work, above, i) || (runningText(l) && !footnoteRest(i)) || bylineUnderTitle(work, above, i)),
         );
       if (other !== undefined) why = `"${other}" above the title may be another work's`;
       else if (hasAuthors) {

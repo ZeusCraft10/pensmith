@@ -403,6 +403,26 @@ for (const byline of [
   }
 }
 
+// Only a journal's editors and reviewers are listed under their field's
+// label, not another work's authors: a byline under any other label, two
+// names or a name with initials alone set below a reviewer, or a reviewer
+// list with its own title above it, is still another work's.
+for (const above of [
+  ['Why rhythm is not attention', 'Written by:', 'John R. Smith, University of Somewhere'],
+  ['Commentary by:', 'John R. Smith, University of Somewhere'],
+  ['Why rhythm is not attention', '*Correspondence:', 'John R. Smith, University of Somewhere'],
+  ['From the Editor:', 'John R. Smith, University of Somewhere'],
+  ['Why rhythm is not attention', 'Reviewed by:', 'Maria R. Rossi, University of Elsewhere, Spain', 'John R. Smith and Ann Other'],
+  ['Reply', 'Reviewed by:', 'Maria R. Rossi', 'John R. Smith'],
+  ['Reviewed by:', 'Maria R. Rossi', 'Why Rhythm Is Not Attention', 'John R. Smith, University of Somewhere'],
+]) {
+  test(`pass 3: the byline "${above.at(-1)}" under "${above.slice(0, -1).join(' / ')}" above the work's title is not confirmed as the work`, async () => {
+    const results = await pass3(COMMENTARY_DRAFT, doeBib(TIME_CELLS), { '/c.pdf': textPdf(overTimeCells(above)) });
+    assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE'], showPass3(results));
+    assert.match(results[0]!.reason, /could not confirm is the cited work \(".*" above the title may be another work's\)/);
+  });
+}
+
 // The work's own PDF, with a real sentence of it and a made-up one.
 const OWN_SAYS = 'Hippocampal neurons fire at successive moments of a delay between two events.';
 const OWN_DRAFT = [
@@ -470,8 +490,24 @@ for (const [title, above] of [
   [TIME_CELLS, ['Jane Doe and Kim Roe, University of Somewhere']],
   // A sidebar's reviewer with an affiliation on the same line that ends in a full stop.
   [TIME_CELLS, ['Reviewed by:', 'Ann Other, Institute of Things, Germany.']],
+  // Editors and reviewers with initials, and an affiliation or an email on
+  // their line, or set "By"; in a list, one to a line.
+  [TIME_CELLS, ['Reviewed by:', 'Maria R. Rossi, University of Elsewhere, Spain']],
+  [TIME_CELLS, ['Academic Editor:', 'Paolo G. Bianchi (University of Pisa)']],
+  [TIME_CELLS, ['Edited by:', 'Anna M. Verdi (anna.verdi@unimi.it)']],
+  [TIME_CELLS, ['Reviewed by:', 'Maria Rossi and Paolo Bianchi (maria@x.edu)']],
+  [TIME_CELLS, ['Edited by:', 'By Anna M. Verdi']],
+  [TIME_CELLS, ['Reviewed by:', 'J. Reviewer']],
+  [TIME_CELLS, [
+    'OPEN ACCESS', 'Edited by:', 'Anna M. Verdi, University of Somewhere, Italy', 'Reviewed by:',
+    'Maria R. Rossi, University of Elsewhere, Spain', 'Paolo G. Bianchi, University of Pisa, Italy',
+  ]],
+  [TIME_CELLS, [
+    'Reviewed by:', 'Maria R. Rossi, University of Elsewhere', 'Paolo G. Bianchi, University of Pisa', 'Citation:',
+    `Doe J and Roe K (2014) ${TIME_CELLS}. Front. Psychol. 5:123.`,
+  ]],
 ] as const) {
-  test(`pass 3: a work's own PDF with "${above.join(' / ').slice(0, 50)}" above its title is the work`, async () => {
+  test(`pass 3: a work's own PDF with "${above.join(' / ').slice(0, 120)}" above its title is the work`, async () => {
     const own = textPdf([...above, title, 'Jane Doe and Kim Roe', 'Abstract', OWN_SAYS]);
     const results = await pass3(OWN_DRAFT, doeBib(title), { '/own.pdf': own });
     assert.deepEqual(results.map((r) => r.verdict), ['OK', 'NOT_FOUND'], showPass3(results));
