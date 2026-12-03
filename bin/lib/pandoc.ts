@@ -4,9 +4,12 @@
 // it reads a draft (bin/lib/verify/pandoc-reading.ts). Both spawn it here,
 // with the same reader options, so what the verifier compares against is how
 // the export reads the text. (The presence checks that ask `pandoc
-// --version` run it on their own.)
+// --version` run it on their own.) It runs the pandoc of the first absolute
+// PATH folder, never one a relative PATH entry finds in the folder it runs
+// in, and gives it a PATH of absolute folders only.
 
 import { execFile } from 'node:child_process';
+import { absolutePathEnv, programToRun } from './ecosystem-presence.js';
 
 /**
  * How Pandoc reads a draft: the export and the verifier's cross-check alike.
@@ -39,7 +42,7 @@ export type PandocFailureKind = 'missing' | 'timeout' | 'failed';
 
 export class PandocError extends Error {
   constructor(
-    /** missing: no `pandoc` on PATH; timeout: it did not finish; failed: it exited with an error or wrote too much. */
+    /** missing: no `pandoc` in an absolute PATH folder; timeout: it did not finish; failed: it exited with an error or wrote too much. */
     readonly kind: PandocFailureKind,
     /** Its exit code, when it exited with one. */
     readonly code: number | string | undefined,
@@ -70,14 +73,23 @@ export function lastLines(s: string, n = 12): string {
   return s.trim().split(/\r?\n/).slice(-n).join('\n');
 }
 
-/** Run `pandoc` with `args`; its stdout and stderr, or a PandocError. */
+/**
+ * Run `pandoc` with `args`; its stdout and stderr, or a PandocError. A
+ * RelativeProgramPathError (exit 2) when PATH offers pandoc only through a
+ * relative entry.
+ */
 export function runPandoc(args: readonly string[], opts: PandocRunOptions): Promise<{ stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
+    const program = programToRun('pandoc', opts.cwd);
+    if (program === null) {
+      reject(new PandocError('missing', undefined, ''));
+      return;
+    }
     const maxBuffer = opts.maxBuffer ?? MAX_OUTPUT;
     const child = execFile(
-      'pandoc',
+      program,
       args,
-      { cwd: opts.cwd, timeout: opts.timeoutMs ?? 180_000, maxBuffer, ...(opts.env ? { env: { ...process.env, ...opts.env } } : {}) },
+      { cwd: opts.cwd, timeout: opts.timeoutMs ?? 180_000, maxBuffer, env: absolutePathEnv({ ...process.env, ...opts.env }) },
       (err, stdout, stderr) => {
         if (!err) {
           resolve({ stdout: String(stdout), stderr: String(stderr ?? '') });

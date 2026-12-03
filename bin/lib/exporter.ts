@@ -38,7 +38,7 @@ import { atomicRename, atomicWriteFile, ensureDir, makeTempDir, readdirGuarded, 
 import { citedKeys, exportCitations, findCitations, type Citation } from './citation-grammar.js';
 import { cslHtmlToLatex, cslHtmlToMarkdown, escapeLatexText } from './csl-html.js';
 import { readBibEntries, readIdentifierFields, selectEntries, toBibtex, toRis, type CslEntry } from './export-bib.js';
-import { isPandocPresent, isPdfEnginePresent } from './ecosystem-presence.js';
+import { isPandocPresent, isPdfEnginePresent, programToRun, relativePathProgram } from './ecosystem-presence.js';
 import { exportReplacedDir, homeDirs, packageRoot, paperDir, paperFinalStagedFile, realPath } from './paths.js';
 import { describeFinding, EPOCH_W3CDTF, scanExportBuffer, type TraceFormat } from './trace-scan.js';
 import { lastLines, PANDOC_READER, PandocError, runPandoc, TEX_REFUSED_READ, TEX_SANDBOX_ENV } from './pandoc.js';
@@ -469,12 +469,19 @@ const STAGED: AtomicWriteOptions = { fsync: false };
 
 /**
  * Run Pandoc for an export in `cwd`; its warnings (stderr), or an ExportError
- * that names the failure. A pdf runs TeX in its sandbox (TEX_SANDBOX_ENV).
- * Exported for its test.
+ * that names the failure. A pdf runs TeX in its sandbox (TEX_SANDBOX_ENV),
+ * and names the pdflatex to run by its absolute path, so Pandoc never looks
+ * the engine up by name from the export's folder. Exported for its test.
  */
 export async function runExportPandoc(args: string[], cwd: string, format: ExportFormat): Promise<string> {
+  let engine: string[] = [];
+  if (format === 'pdf') {
+    const pdflatex = programToRun('pdflatex', cwd);
+    if (pdflatex === null) throw new ExportError('missing-tool', 'No PDF engine is installed (Pandoc needs pdflatex).');
+    engine = [`--pdf-engine=${pdflatex}`];
+  }
   try {
-    return (await runPandoc(args, { cwd, ...(format === 'pdf' ? { env: TEX_SANDBOX_ENV } : {}) })).stderr;
+    return (await runPandoc([...args, ...engine], { cwd, ...(format === 'pdf' ? { env: TEX_SANDBOX_ENV } : {}) })).stderr;
   } catch (err) {
     if (!(err instanceof PandocError)) throw err;
     if (err.kind === 'missing') throw new ExportError('missing-tool', err.message);
@@ -663,18 +670,34 @@ export function formatUnavailable(
 ): { reason: string; remedy: string } | null {
   if (format !== 'docx' && format !== 'pdf') return null;
   if (!pandocPresent) {
+    const relative = relativePathProgram('pandoc');
+    if (relative) return onRelativePath('Pandoc', relative.entry, format, 'md');
     return {
       reason: `Pandoc is not installed, so a .${format} cannot be made.`,
       remedy: `Install Pandoc (https://pandoc.org/installing.html)${format === 'pdf' ? ' and a TeX engine' : ''}, or export with --format md.`,
     };
   }
   if (format === 'pdf' && !pdfEnginePresent()) {
+    const relative = relativePathProgram('pdflatex');
+    if (relative) return onRelativePath('pdflatex', relative.entry, format, 'docx or md');
     return {
       reason: 'No PDF engine is installed (Pandoc needs pdflatex), so a .pdf cannot be made.',
       remedy: 'Install a TeX distribution with pdflatex (TeX Live, MiKTeX or MacTeX), or export with --format docx or md.',
     };
   }
   return null;
+}
+
+/**
+ * Why `format` cannot be made when PATH offers `program` only through the
+ * relative entry `entry`: pensmith runs a program only from an absolute PATH
+ * folder, as a relative entry finds whatever the current folder holds.
+ */
+function onRelativePath(program: string, entry: string, format: ExportFormat, other: string): { reason: string; remedy: string } {
+  return {
+    reason: `${program} is found only through the relative PATH entry ${JSON.stringify(entry)}, and pensmith runs ${program} only from an absolute PATH folder, so a .${format} cannot be made.`,
+    remedy: `If that is the ${program} you installed, put its folder on PATH as an absolute path; or export with --format ${other}.`,
+  };
 }
 
 export interface ExportOptions {

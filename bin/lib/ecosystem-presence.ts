@@ -22,40 +22,114 @@ import { execFileSync } from 'node:child_process';
 import { accessSync, constants, statSync } from 'node:fs';
 import { readdirGuardedSync, readFileGuardedSync } from './atomic-write.js';
 import { delimiter, isAbsolute, join, resolve } from 'node:path';
+import { EXIT_REFUSED } from './exit-codes.js';
 import { claudeConfigDir, claudeJsonPath, isInsideSyncFolder, paperDir } from './paths.js';
+
+/** The program file names Windows runs for `bin` without a shell (.com, .exe), as a bare-name lookup did; elsewhere `bin`. */
+const programNames = (bin: string): string[] => (process.platform === 'win32' ? [`${bin}.com`, `${bin}.exe`] : [bin]);
+
+/** The PATH entries, each without the quotes Windows allows around one. */
+const pathEntries = (value: string | undefined): string[] => (value ?? '').split(delimiter).map((e) => e.replace(/^"(.*)"$/, '$1'));
+
+/** `file` when it is an executable file, else null. */
+function executable(file: string): string | null {
+  try {
+    accessSync(file, constants.X_OK);
+    return statSync(file).isFile() ? file : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * The program `bin` in the first absolute PATH folder that holds it, or null.
  * A bare name is never handed to the system to look up: on Windows that looks
  * in the current folder (the paper's, which may have come from someone else)
  * before PATH, and an empty or relative PATH entry does the same anywhere.
+ * Every program pensmith runs is run by the path this gives.
  */
-function onPath(bin: string): string | null {
-  // Windows runs only .com and .exe files without a shell, as a bare-name lookup did.
-  const names = process.platform === 'win32' ? [`${bin}.com`, `${bin}.exe`] : [bin];
-  for (const entry of (process.env['PATH'] ?? '').split(delimiter)) {
-    const dir = entry.replace(/^"(.*)"$/, '$1');
+export function findProgram(bin: string): string | null {
+  for (const dir of pathEntries(process.env['PATH'])) {
     if (!isAbsolute(dir)) continue;
-    for (const name of names) {
-      const file = join(dir, name);
-      try {
-        accessSync(file, constants.X_OK);
-        if (statSync(file).isFile()) return file;
-      } catch {
-        // not here
+    for (const name of programNames(bin)) {
+      const file = executable(join(dir, name));
+      if (file !== null) return file;
+    }
+  }
+  return null;
+}
+
+/**
+ * pensmith refuses to run `program` (exit 2): PATH offers it only through a
+ * relative or empty entry, which names a folder by where the program happens
+ * to run (a paper folder, a temporary folder), so the one found there may be
+ * anyone's.
+ */
+export class RelativeProgramPathError extends Error {
+  readonly exitCode = EXIT_REFUSED;
+  constructor(program: string, entry: string, file: string) {
+    super(
+      `${program} is found only through the relative PATH entry ${JSON.stringify(entry)} (${file}), and pensmith runs ${program} only ` +
+        `from an absolute PATH folder: a relative entry finds whatever ${program} the folder it runs in holds. ` +
+        `If that is the ${program} you installed, put its folder on PATH as an absolute path.`,
+    );
+    this.name = 'RelativeProgramPathError';
+  }
+}
+
+/**
+ * When `bin` is in no absolute PATH folder (findProgram gives null), the
+ * relative or empty PATH entry that would find it from one of `cwds`, and
+ * the file it would find; null when none does.
+ */
+export function relativePathProgram(bin: string, cwds: readonly string[] = [process.cwd()]): { entry: string; file: string } | null {
+  for (const entry of pathEntries(process.env['PATH'])) {
+    if (isAbsolute(entry)) continue;
+    for (const cwd of cwds) {
+      for (const name of programNames(bin)) {
+        const file = executable(resolve(cwd, entry, name));
+        if (file !== null) return { entry, file };
       }
     }
   }
   return null;
 }
 
-/** Whether `bin` is in a PATH folder and answers `--version`. */
+/**
+ * The absolute path of `bin` to run from `cwd`: the one findProgram finds.
+ * Throws RelativeProgramPathError when PATH offers it only through a relative
+ * entry; null when it is not installed.
+ */
+export function programToRun(bin: string, cwd: string): string | null {
+  const file = findProgram(bin);
+  if (file !== null) return file;
+  const relative = relativePathProgram(bin, [cwd, process.cwd()]);
+  if (relative) throw new RelativeProgramPathError(bin, relative.entry, relative.file);
+  return null;
+}
+
+/**
+ * `env` with only the absolute folders of its PATH, for a program pensmith
+ * runs: Pandoc and the TeX engine look their own helpers up by name too.
+ * Windows spells the variable in any case (`Path`), so every spelling is
+ * filtered.
+ */
+export function absolutePathEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = { ...env };
+  for (const key of Object.keys(out)) {
+    if (key.toUpperCase() === 'PATH') out[key] = pathEntries(out[key]).filter((e) => isAbsolute(e)).join(delimiter);
+  }
+  return out;
+}
+
+/** Whether `bin` is in an absolute PATH folder and answers `--version`. */
 function answersVersion(bin: string): boolean {
-  const file = onPath(bin);
+  const file = findProgram(bin);
   if (file === null) return false;
   try {
     // execFileSync — NEVER exec (shell-interpolation risk).
     execFileSync(file, ['--version'], {
+      env: absolutePathEnv(),
       stdio: ['ignore', 'pipe', 'pipe'],
       encoding: 'utf8',
       timeout: 5000,
