@@ -121,9 +121,12 @@ const isCodeFileName = (name: string): boolean => {
 /**
  * Whether `link`, a domain and path with no scheme, reads as a web address
  * rather than a dotted name before a slash. A name written all in capitals
- * (`ASP.NET/MVC`, `VB.NET/WinForms`) is a framework's; any other is a
- * domain, whatever the case of its ending (`Example.COM/about`), unless that
- * ending is a file or framework ending too and the name has only two
+ * (`ASP.NET/MVC`, `VB.NET/WinForms`) is a framework's, and so are two
+ * capitalised names on either side of the slash (`Socket.IO/Redis`,
+ * `Microsoft.NET/Mono`, `Phys.Rev/Lett`): the name starts with a capital,
+ * its ending has one, and so does what follows the slash. Any other name is
+ * a domain, whatever the case of its ending (`Example.COM/about`), unless
+ * that ending is a file or framework ending too and the name has only two
  * labels. Such a name is a file name when it reads as one: its first label
  * has a capital (`Node.js/Deno`, `README.md/…`), or the slash leads to
  * another file name (`main.py/utils.py`, `lib.rs/main.rs`). Otherwise it is
@@ -135,9 +138,12 @@ function webLikeDomain(link: string): boolean {
   const host = link.slice(0, slash);
   if (!/[a-z]/.test(host)) return false;
   const labels = host.split('.');
-  if (labels.length >= 3 || !CODE_ENDINGS.has(labels[labels.length - 1]!.toLowerCase())) return true;
+  const last = labels[labels.length - 1]!;
+  const next = link.slice(slash + 1).split('/')[0]!;
+  if (/^[A-Z]/.test(labels[0]!) && /[A-Z]/.test(last) && /^[A-Z]/.test(next)) return false;
+  if (labels.length >= 3 || !CODE_ENDINGS.has(last.toLowerCase())) return true;
   if (/[A-Z]/.test(labels[0]!)) return false;
-  return !isCodeFileName(link.slice(slash + 1).split('/')[0]!);
+  return !isCodeFileName(next);
 }
 
 /**

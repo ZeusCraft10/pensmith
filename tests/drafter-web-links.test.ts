@@ -52,6 +52,11 @@ for (const text of [
   'The parser is split across lib.rs/main.rs and documented in README.md/CONTRIBUTING.md.',
   'Scripts such as build.sh/deploy.sh and Node.JS/Deno glue it together.',
   'Desktop clients were written in VB.NET/WinForms.',
+  // Two capitalised names either side of the slash, whatever the ending's case.
+  'Realtime updates use Socket.IO/Redis, and the server ran on Microsoft.NET/Mono.',
+  'The result appeared in Phys.Rev/Lett (see Fig.Ab/Cd).',
+  'Her title was Ph.Dr/MD.',
+  'It renders with Three.JS/WebGL.',
 ]) {
   test(`a dotted name is not a web link: ${text}`, () => {
     assert.deepEqual(draftProblems({ draft: `${CITED} ${text}\n`, gaps: [] }, KEYS), []);
@@ -74,6 +79,9 @@ for (const [text, url] of [
   // A domain's ending in capitals is still a domain.
   ['The page Example.COM/about says so.', 'Example.COM/about'],
   ['The page example.Org/about says so.', 'example.Org/about'],
+  // A capitalised name over a lower-case path is still a domain and a page on it.
+  ['The archive at Nature.Com/articles lists it.', 'Nature.Com/articles'],
+  ['The page Socket.IO/docs says so.', 'Socket.IO/docs'],
 ] as const) {
   test(`a domain with a path is still a web link: ${url}`, () => {
     assert.ok(problemsOf(text).includes(url), problemsOf(text));
