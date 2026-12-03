@@ -106,3 +106,16 @@ test('pensmith new says where it starts a paper', () => {
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.ok(r.stdout.includes(`starting a new paper in ${dir}`), r.stdout);
 });
+
+test('pensmith new in a folder inside another tool’s .paper folder starts the paper there, not in that folder', () => {
+  const outer = tmp('other-tool');
+  const proj = join(outer, '.paper', 'proj');
+  mkdirSync(proj, { recursive: true });
+  writeFileSync(join(outer, '.paper', 'settings.json'), '{"theme":"dark"}');
+  writeFileSync(join(proj, 'assignment.txt'), 'Write a 2000-word essay on attention mechanisms.\n');
+  const r = runCli(['new', '--answers', INTAKE_ANSWERS_JSON], proj);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.ok(existsSync(join(proj, '.paper', 'STATE.json')), 'the paper is in the folder new was run in');
+  assert.equal(existsSync(join(outer, '.paper', 'STATE.json')), false, 'nothing of it went into the other tool’s folder');
+  assert.equal(existsSync(join(outer, '.paper', 'INTAKE.json')), false);
+});

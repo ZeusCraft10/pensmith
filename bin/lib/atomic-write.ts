@@ -29,6 +29,7 @@ import { randomBytes } from 'node:crypto';
 import { constants as fsConstants } from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
+import { isPaperFolderName } from './paths.js';
 
 export interface AtomicWriteOptions {
   encoding?: BufferEncoding;
@@ -71,7 +72,7 @@ export class PaperLinkError extends Error {
 
 /** True when `targetPath` is in a paper folder. */
 function inPaper(targetPath: string): boolean {
-  return path.resolve(targetPath).split(path.sep).includes('.paper');
+  return path.resolve(targetPath).split(path.sep).some(isPaperFolderName);
 }
 
 /**
@@ -87,7 +88,7 @@ function inPaper(targetPath: string): boolean {
  */
 export async function assertNoLinkInPaper(targetPath: string, checkTarget = true): Promise<void> {
   const parts = path.resolve(targetPath).split(path.sep);
-  const start = parts.indexOf('.paper');
+  const start = parts.findIndex(isPaperFolderName);
   if (start < 0) return;
   const last = checkTarget ? parts.length : parts.length - 1;
   for (let i = start + 1; i <= last; i++) {

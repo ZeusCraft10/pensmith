@@ -25,7 +25,7 @@
 //   one of these sync roots.
 
 import { createHash } from 'node:crypto';
-import { readFileSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -294,14 +294,41 @@ function isPensmithState(file: string): boolean {
 }
 
 /**
- * `p` with any `.paper` folder on it and everything below cut off: the folder
- * that holds the outermost `.paper`, or `p` itself when it is not inside one.
- * A paper's own folders (.paper/, a section folder) are never a paper's root.
+ * Whether a part of a path names a paper folder: `.paper`, or on Windows and
+ * macOS, whose filesystems ignore case by default, any spelling of it
+ * (`.Paper` is the same folder there).
+ */
+export function isPaperFolderName(name: string): boolean {
+  if (name === '.paper') return true;
+  return (process.platform === 'win32' || process.platform === 'darwin') && name.toLowerCase() === '.paper';
+}
+
+/** Files only pensmith keeps in a paper folder, there while an intake is under way too. */
+const PAPER_FILES = ['INTAKE.json', 'INTAKE.pending.json', 'OUTLINE.json', 'LIBRARY.json'];
+
+/**
+ * Whether `dotPaper`, a folder named .paper, is a pensmith paper's: it holds
+ * pensmith's STATE.json (or, in the layout before v0.3, has it beside it) or
+ * a file only pensmith keeps there. Another tool's .paper folder is not.
+ */
+function isPensmithPaperFolder(dotPaper: string): boolean {
+  return (
+    isPensmithState(path.join(dotPaper, 'STATE.json')) ||
+    isPensmithState(path.join(path.dirname(dotPaper), 'STATE.json')) ||
+    PAPER_FILES.some((f) => existsSync(path.join(dotPaper, f)))
+  );
+}
+
+/**
+ * `p` with any pensmith paper folder on it and everything below cut off: the
+ * folder that holds the outermost one, or `p` itself when it is not inside
+ * one. A paper's own folders (.paper/, a section folder) are never a paper's
+ * root; a folder inside another tool's `.paper` folder can be.
  */
 function outsidePaperFolder(p: string): string {
   let out = p;
   for (let dir = p; ; dir = path.dirname(dir)) {
-    if (path.basename(dir) === '.paper') out = path.dirname(dir);
+    if (isPaperFolderName(path.basename(dir)) && isPensmithPaperFolder(dir)) out = path.dirname(dir);
     if (path.dirname(dir) === dir) return out;
   }
 }
@@ -353,16 +380,38 @@ export function findPaperRoot(
   }
 }
 
+/** The root projectRoot() found, and the current and home folders it was found for. */
+let foundRoot: { key: string; root: string } | undefined;
+
 /**
  * The project root as an absolute, normalized path: `root` when given.
  * Without one, the paper the current folder is in (findPaperRoot), else the
  * current folder itself, minus any `.paper` folder on it: where a new paper
  * would start. Used as the input to `projectHash` and as the base of
- * `paperDir` / `sectionDir`.
+ * `paperDir` / `sectionDir`. It is searched for once per current folder: the
+ * many calls one command makes skip the walk up the folders, and all of them
+ * get the same root even if the paper is moved while the command runs.
  */
 export function projectRoot(root?: string): string {
   if (root !== undefined) return path.resolve(root);
-  return findPaperRoot() ?? outsidePaperFolder(process.cwd());
+  const cwd = process.cwd();
+  const key = [cwd, ...homeDirs()].join('\0');
+  if (foundRoot?.key !== key) foundRoot = { key, root: findPaperRoot(cwd) ?? outsidePaperFolder(cwd) };
+  return foundRoot.root;
+}
+
+/** Forget the root projectRoot() found, as a new command would. For tests that run several in one process. */
+export function _resetProjectRootForTest(): void {
+  foundRoot = undefined;
+}
+
+/**
+ * The current folder minus any paper folder on it: where `pensmith new` run
+ * here starts a paper. When projectRoot() is another folder, the current one
+ * is inside the paper there.
+ */
+export function currentFolderRoot(): string {
+  return outsidePaperFolder(process.cwd());
 }
 
 /**

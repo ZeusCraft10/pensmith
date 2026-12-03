@@ -19,7 +19,7 @@ import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
 import { atomicWriteFile, isDryRun, removePath } from '../atomic-write.js';
 import { withLock } from '../lock.js';
 import { ensurePaperGitignore } from '../paper-gitignore.js';
-import { legacyConfigFile, legacyStateFile, paperConfigFile, paperStateFile, pensmithStateId } from '../paths.js';
+import { isPaperFolderName, legacyConfigFile, legacyStateFile, paperConfigFile, paperStateFile, pensmithStateId } from '../paths.js';
 
 /** The top-level keys of a config.toml that PRD §10 documents. */
 const PENSMITH_CONFIG_KEYS = new Set([
@@ -28,7 +28,7 @@ const PENSMITH_CONFIG_KEYS = new Set([
 
 /** Whether `root` is .paper/ or a folder in it. */
 function insidePaperFolder(root: string): boolean {
-  return path.resolve(root).split(path.sep).includes('.paper');
+  return path.resolve(root).split(path.sep).some(isPaperFolderName);
 }
 
 function isTable(v: unknown): v is Record<string, unknown> {
