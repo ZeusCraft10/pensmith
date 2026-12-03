@@ -24,7 +24,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { VISIBLE_ISLANDS_BIB, verifySection, type VerifiedSection } from './lib/verify-cli.js';
 import { compiledPaper, pathWithoutPandoc, runCli } from './lib/export-fixture.js';
-import { quotationAfterMathInDefinition, TYPED_AFTER_ENDED_MATH } from './lib/math-lines.js';
+import { quotationAfterMathInDefinition, TYPED_AFTER_ENDED_MATH, TYPED_AFTER_RUN_ON_MATH } from './lib/math-lines.js';
 
 const KEY = 'islands';
 const BIB = VISIBLE_ISLANDS_BIB(KEY);
@@ -239,17 +239,20 @@ test('verify without Pandoc: math that runs on in a definition hides no citation
   assertEachNotFound(v, [['a quotation after math that runs on in a definition', BAD[2]!]]);
 });
 
-test("verify without Pandoc: typed citations after a `$` that ends in a block quote or stands in code there or in a list item are RAW_CITATION and block", () => {
+test("verify without Pandoc: typed citations after a `$` that ends math where Pandoc ends it, or stands in code, are RAW_CITATION and block", () => {
   // Pandoc ends math in a block quote at the next item of a list or the next
   // definition there or at a blank `>` line, and reads a fenced code block in
   // a block quote, and an indented line after a blank one in a list item or
   // under one, as code, so it prints the DOI, the volume and its pages and
-  // the numeric marker after the `$`. Without Pandoc the grammar alone must
-  // read them. In a block quote they are a quotation, whose numeric markers
-  // are the source's own: there no `[1]` row is a rule for quotations, not a
-  // sign of where the math ended, which the DOI's and the pages' rows show
-  // (the prose test checks the `[1]` is prose too).
-  for (const { shape, md, doi, quoted } of TYPED_AFTER_ENDED_MATH) {
+  // the numeric marker after the `$`. It runs math on past a `#` line that
+  // stands a column or more in, past a rule a setext underline makes a
+  // heading's text, and into an item with no text, so the `$` after them
+  // closes it and it prints what follows. Without Pandoc the grammar alone
+  // must read them. In a block quote they are a quotation, whose numeric
+  // markers are the source's own: there no `[1]` row is a rule for
+  // quotations, not a sign of where the math ended, which the DOI's and the
+  // pages' rows show (the prose test checks the `[1]` is prose too).
+  for (const { shape, md, doi, quoted } of [...TYPED_AFTER_ENDED_MATH, ...TYPED_AFTER_RUN_ON_MATH]) {
     const v = verifySection(`# Introduction\n\nOne claim rests on this work [@${KEY}].\n\n${md}\n`, BIB, { PATH: pathWithoutPandoc() });
     const raw = v.record.citations.filter((c) => c.verdict === 'RAW_CITATION').map((c) => c.citekey);
     assert.deepEqual(raw, quoted ? [doi, '12(3), 45-67'] : [doi, '12(3), 45-67', '[1]'], `${shape}: ${JSON.stringify(v.record.citations)}`);

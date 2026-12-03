@@ -15,7 +15,7 @@ import { codeRanges, findCitations, findQuotes, findRawCitations, inSorted, nonP
 import { draftProblems } from '../bin/lib/drafter-input.js';
 import {
   DISPLAY_MATH_IN_DEFINITION, DOLLAR_IN_ITEM_CODE, DOLLAR_IN_SPLIT_FENCE, DOLLAR_NOT_IN_ITEM_CODE, MATH_ENDS, MATH_RUNS_ON,
-  quotationAfterMathInDefinition, TYPED_AFTER_ENDED_MATH,
+  quotationAfterMathInDefinition, TYPED_AFTER_ENDED_MATH, TYPED_AFTER_RUN_ON_MATH,
 } from './lib/math-lines.js';
 
 const keys = (md: string): string[] => findCitations(md).flatMap((c) => c.items.map((i) => i.key));
@@ -703,7 +703,7 @@ test('typed citations after a `$` that opens no math Pandoc reads stand in prose
   // A numeric marker in a block quote is not reported, as the source's own,
   // so the verify tests cannot see whether math hides it: this checks it is
   // prose, as the DOI and the volume and its pages are.
-  for (const { shape, md, doi } of TYPED_AFTER_ENDED_MATH) {
+  for (const { shape, md, doi } of [...TYPED_AFTER_ENDED_MATH, ...TYPED_AFTER_RUN_ON_MATH]) {
     const skip = nonProseRanges(md);
     for (const typed of [doi, '12(3), 45-67', '[1]']) {
       const at = md.indexOf(typed);

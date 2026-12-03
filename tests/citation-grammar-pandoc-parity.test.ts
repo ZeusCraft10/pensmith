@@ -183,16 +183,37 @@ const CORPUS = [
   ...DOLLAR_IN_SPLIT_FENCE,
   ...DOLLAR_NOT_IN_ITEM_CODE,
   `${DISPLAY_MATH_IN_DEFINITION}\n`,
+  // A list marker or a note's label in a paragraph opens nothing, but in a
+  // list item's (or a note's label in a note's), so the item, definition or
+  // note above is the one a line after a blank stands in.
+  '  [^1]: b\n  1.   a $u\n code [@k3]\n\n    [@k1] y$ more\n\nText[^1]',
+  '[^1]: b\n\n    More.\n  -    b\n\n    [@k1] y$ more\n\n    code [@k3]\n\nText[^1]',
+  '  10. [@k0]\n\n More.\n\n[^1]: [@k0]\n  10. [@k0]\n    code [@k3]\n         b y$\n\n     [@k1] y$ more\n\nText[^1]',
+  '  [^1]: b\n  * a $u\n  -   a $u\n\n    [@k1] y$ more\n\n          code $x\n\nText[^1]',
+  ' * a $u\n [^1]: [@k0]\n\n   [@k2]\n\n         d\n\n      code [@k3]\n\n   [@k2]\n\nText[^1]',
+  '  1. a $u\n\n [^1]: a $u\n  1.   a\n\n     Para $v\n\n    code [@k3]\n   More.\n\n   More.\n\nText[^1]',
+  // Nor at one four columns in or more that stands short of the item's text,
+  // and a line that may only seem to be in a paragraph keeps what it may
+  // open, so a line under it is not taken for code too soon.
+  '1.   [@k0]\n  [@k2]\n    1. c\n\n         b y$\n\n       code [@k3]',
+  ':    [@k0]\n\n    : d\n   1. c\n\n         [@k1] y$ more',
+  ' :    [@k0]\n\n    More.\n - b\n\n    Para $v\n\n   code $x\n    d\n\n     [@k2]\n       b y$',
+  // A definition under a term in a list item stays in the item, wherever its
+  // marker stands.
+  '  * b\n\n * a $u\n\n    b\n:    a\n         d\n\n   [@k2]\n  More.\n\n      code [@k3]',
 ];
 
 // Drafts with a fenced code block in a block quote, under a paragraph of
-// it. The grammar reads the code's text into the quote's quotation, which
-// Pandoc's leaves out, so the cross-check reports Pandoc's quotation as one
-// the grammar does not read, and verify blocks. A case the grammar comes to
-// read as Pandoc does fails below; drop it from this list then.
+// it, or an indented one under a heading of it. The grammar reads the
+// code's text into the quote's quotation, which Pandoc's leaves out, so the
+// cross-check reports Pandoc's quotation as one the grammar does not read,
+// and verify blocks. A case the grammar comes to read as Pandoc does fails
+// below; drop it from this list then.
 const QUOTE_WITH_FENCE = [
   '> text\n>\n> ~~~\n> code $x\n> ~~~\n> [@k] y$ more',
   '> - a\n>\n>   ~~~\n>   code $x\n>   ~~~\n>   [@k] y$ more',
+  '> # H\n>     code $x\n> [@k] y$ more',
+  '> # H\n>     code $x\n>\n>     more $z\n> [@k] y$ more',
 ];
 
 // Drafts where a code span runs on past a line break. Pandoc reads it as

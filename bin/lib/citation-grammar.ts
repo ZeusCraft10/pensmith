@@ -354,6 +354,12 @@ const MAY_OPEN_ITEM = new RegExp(
   String.raw`^[ \t]*(?:[-*+]|\(?(?:${LIST_ORDINAL})[.)])(?:[ \t]|$)|^ {0,3}\[\^[^\]\s]+\]:|^ {0,3}[:~](?:[ \t]|$)`,
 );
 const ATX_HEADING = /^ {0,3}#{1,6}(?:[ \t]|$)/;
+// An ATX heading as Pandoc reads one: at its block's own column, with no
+// space before the `#` (ATX_HEADING also takes up to three, for a line that
+// may head a reference list).
+const ATX_LINE = /^#{1,6}(?:[ \t]|$)/;
+// The underline of a setext heading, at its block's own column.
+const SETEXT_UNDERLINE = /^(?:=+|-+)[ \t]*$/;
 // A horizontal rule, or the underline of a setext heading.
 const RULE_LINE = /^ {0,3}(?:=+|-+|(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})[ \t]*$/;
 // An HTML comment that opens a block.
@@ -552,6 +558,17 @@ function indentAndText(text: string): { indent: number; t: string } {
   return { indent: wide.length - t.length, t };
 }
 
+/**
+ * How far a note's text stands in from its frame, on the line `text` that
+ * opens the note: Pandoc takes four spaces or a tab after the `[^1]:`, or
+ * none where there are fewer, and the rest indent the text, so
+ * `[^1]:  # H` is a paragraph and `[^1]:    # H` a heading.
+ */
+function noteTextIndent(text: string): number {
+  const after = /\[\^[^\]\s]+\]:([ \t]*)/.exec(text)?.[1] ?? '';
+  return indentWidth(after.startsWith('\t') ? after.slice(1) : after.startsWith('    ') ? after.slice(4) : after);
+}
+
 /** Whether `text` opens a definition at its list's margin. */
 function definitionLine(text: string): boolean {
   const { indent, t } = indentAndText(text);
@@ -574,7 +591,7 @@ const HTML_BLOCK_LINE = new RegExp(
  */
 function termLine(text: string): boolean {
   const { indent, t } = indentAndText(text);
-  return indent < 4 && t !== '' && !ATX_HEADING.test(t) && listContentColumn(t) < 0 && !LINE_OPENS.test(t) &&
+  return indent < 4 && t !== '' && !(indent === 0 && ATX_LINE.test(t)) && listContentColumn(t) < 0 && !LINE_OPENS.test(t) &&
     !NOTE_OPENS.test(t) && !t.startsWith('>') && !BULLET_RULE.test(t) && !HTML_BLOCK_LINE.test(t);
 }
 
@@ -650,10 +667,17 @@ function mathLines(
   // The splits each line ends in, from `first` on, how many of them stand
   // outside the frame where it is blank (InSplits.blankAt), its text there
   // when it opens a block of that frame (or null), for a line of a fenced
-  // code block in a split the line that closes it (or -1), and whether the
-  // line under it opens a block: it is an ATX heading or a rule that opens
-  // one, or a list item with no text after its marker.
-  const placed: Array<{ splits: Split[]; blankAt: number; opens: string | null; fenceTo: number; opensUnder: boolean }> = [];
+  // code block in a split the line that closes it (or -1; for a line of an
+  // indented one, itself), whether the line under it opens a block (it is
+  // an ATX heading or a rule that opens one, a setext heading's underline,
+  // or a list item with no text after its marker), whether the line under
+  // it is its setext underline, and whether a line under it four columns
+  // into its frame is an indented code block (it is a heading, a rule, a
+  // fence's closer, or a line of an indented code block or a blank line in
+  // one).
+  const placed: Array<{
+    splits: Split[]; blankAt: number; opens: string | null; fenceTo: number; opensUnder: boolean; underlined?: true; codeUnder?: true;
+  }> = [];
   const indents: Array<{ indent: number; t: string }> = []; // each line's, from `first` on
   const indentOf = (line: number): { indent: number; t: string } => (indents[line - first] ??= indentAndText(ls[line]!.text));
   // A block that opens at the margin with no list marker stands in no list
@@ -739,7 +763,23 @@ function mathLines(
     // A line of a fenced code block in a split, up to its closer, is code:
     // it opens nothing, and the line after the closer opens a block.
     if (above !== undefined && above.fenceTo >= line) {
-      return { splits: [...before], blankAt: walk(before, line, Infinity).blankAt, opens: null, fenceTo: above.fenceTo, opensUnder: false };
+      const closer = above.fenceTo === line ? { codeUnder: true as const } : {};
+      return { splits: [...before], blankAt: walk(before, line, Infinity).blankAt, opens: null, fenceTo: above.fenceTo, opensUnder: false, ...closer };
+    }
+    // A setext underline under a heading or a rule ends that heading, so the
+    // line under it opens a block (`> ***` / `> -` / `> - a $x`).
+    if (above?.underlined === true) {
+      return { splits: [...before], blankAt: walk(before, line, Infinity).blankAt, opens: null, fenceTo: -1, opensUnder: true, codeUnder: true };
+    }
+    // Under a heading, a rule or a code block, a line four columns into its
+    // frame is an indented code block, and a blank line under one keeps it
+    // open (`> # H` / `>     code $x`).
+    if (above?.codeUnder === true) {
+      const at = walk(before, line, Infinity);
+      if (at.kept === before.length && (at.t === '' ? above.fenceTo === line - 1 : at.r >= 4)) {
+        const blank = at.t === '';
+        return { splits: [...before], blankAt: at.blankAt, opens: null, fenceTo: blank ? -1 : line, opensUnder: false, codeUnder: true };
+      }
     }
     // After the first line, a line in no split opens none: a line opens one
     // only where it ends one or stands in a list item.
@@ -762,12 +802,27 @@ function mathLines(
     }
     const lineStart = out.length;
     // A line under one blank where it stands opens a block there, as does
-    // one under a code block's closer, a heading, a rule or an item with no
-    // text: Pandoc reads the item's text from the next line, so a term or a
-    // list item there is one (`> - ` / `:   a $x` / `: [@k] y$`).
+    // one that ends a note (it opens with a note's label), and one under a
+    // code block's closer, a heading, a rule or an item with no text: Pandoc
+    // reads the item's text from the next line, so a term or a list item
+    // there is one (`> - ` / `:   a $x` / `: [@k] y$`).
     const afterBlank = blankAbove <= keep;
-    let fresh = j === 0 || ended === 'lines' || ended === 'term' || afterBlank || above?.fenceTo === line - 1 || above?.opensUnder === true;
+    let fresh = j === 0 || ended === 'lines' || ended === 'term' || ended === 'note' || afterBlank || above?.fenceTo === line - 1 ||
+      above?.opensUnder === true;
     let opens: string | null = null;
+    // Whether the next line is a setext underline in `splits`, at its own column.
+    const underlinedIn = (splits: readonly Split[]): boolean => {
+      if (line + 1 >= ls.length) return false;
+      const n = walk(splits, line + 1, Infinity);
+      return n.kept === splits.length && n.r === 0 && SETEXT_UNDERLINE.test(n.t);
+    };
+    // Whether the next line opens a definition in `splits`.
+    const definitionUnder = (splits: readonly Split[]): boolean => {
+      if (line + 1 >= ls.length) return false;
+      const n = walk(splits, line + 1, Infinity);
+      return n.kept === splits.length && DEFINITION_MARKER.test(n.t) && n.r <= 2;
+    };
+    let setext = false; // the line is a setext heading's text
     for (;;) {
       const capped = out.length > 0 || !listed;
       const top = out.at(-1)?.kind;
@@ -775,7 +830,9 @@ function mathLines(
       // A list item opens a block, continues a list (a sibling), or, in a
       // list item's paragraph, opens a nested list.
       if (w >= 0 && (!capped || r <= 3) && (fresh || ended === 'item' || top === 'item')) {
-        out.push({ kind: 'item', dedent: r + w, capped });
+        // A marker with nothing after it takes no space: Pandoc reads the
+        // item's later lines in from the column right after it.
+        out.push({ kind: 'item', dedent: r + (t.length === w - 1 ? w - 1 : w), capped });
         const rest = t.slice(w);
         t = rest.trimStart();
         r = rest.length - t.length;
@@ -801,10 +858,17 @@ function mathLines(
         fresh = true;
         continue;
       }
-      if (NOTE_OPENS.test(t) && r <= 3 && out.length === 0 && !listed && (fresh || ended === 'note')) {
+      // A note opens at the margin, or in a block quote there, unless a
+      // setext underline under it makes it a heading's text, or a definition
+      // under it a term: Pandoc reads headings and definition lists first.
+      if (NOTE_OPENS.test(t) && r <= 3 && out.every((s) => s.kind === 'quote') && !listed && fresh && !definitionUnder(out)) {
+        if (underlinedIn(out)) {
+          setext = true;
+          break;
+        }
         out.push({ kind: 'note', dedent: 4, capped: true });
         t = t.slice(t.indexOf(':') + 1).trimStart();
-        r = 0;
+        r = noteTextIndent(ls[line]!.text);
         fresh = true;
         continue;
       }
@@ -831,16 +895,26 @@ function mathLines(
         if (closer > line) return { splits: out, blankAt: at.blankAt, opens: null, fenceTo: closer, opensUnder: false };
       }
       if (fresh && t !== '') opens = ' '.repeat(r) + t;
-      // A paragraph's first line is a term when a definition follows it.
-      // Otherwise a heading or a rule that opens a block in a split is a
-      // block of one line, and the line under it opens one.
-      const next = line + 1 < ls.length ? walk(out, line + 1, Infinity) : null;
-      if (fresh && t !== '' && next && next.kept === out.length && DEFINITION_MARKER.test(next.t) && next.r <= 2) {
+      // A paragraph's first line is a term when a definition follows it, but
+      // an ATX heading is none: Pandoc reads headings first, and math in one
+      // runs on into the line under it (`# H $x` / `: y$`). Otherwise a
+      // heading or a rule that opens a block in a split is a block of one
+      // line, and the line under it opens one. Pandoc reads an ATX heading
+      // only at its block's own column (`>  # H` is text), and a heading or
+      // a rule with a setext underline under it is that heading's text, so
+      // the line under the underline opens a block.
+      const atx = r === 0 && ATX_LINE.test(t);
+      if (fresh && t !== '' && !atx && definitionUnder(out)) {
         out.push({ kind: 'term', dedent: 0, capped: true });
-      } else if (blockStart && (ATX_HEADING.test(t) || BULLET_RULE.test(t))) {
-        return { splits: out, blankAt: at.blankAt, opens, fenceTo: -1, opensUnder: true };
+      } else if (blockStart && (atx || BULLET_RULE.test(t))) {
+        setext = underlinedIn(out);
+        if (!setext) return { splits: out, blankAt: at.blankAt, opens, fenceTo: -1, opensUnder: true, codeUnder: true };
       }
       break;
+    }
+    if (setext) {
+      if (fresh && t !== '') opens ??= ' '.repeat(r) + t;
+      return { splits: out, blankAt: at.blankAt, opens, fenceTo: -1, opensUnder: false, underlined: true };
     }
     const emptyItem = t === '' && out.length > lineStart && out.at(-1)!.kind === 'item';
     return { splits: out, blankAt: at.blankAt, opens, fenceTo: -1, opensUnder: emptyItem };
@@ -1131,41 +1205,108 @@ const BLOCK_READINGS: readonly BlockReading[] = [
   { rawBlocks: false, closerIndented: false, tildeInterrupts: true },
 ];
 
-/** A list item, a definition or a note a line opens: the column of its marker and of its text. */
-interface Opener { marker: number; text: number }
+/**
+ * A list item, a definition or a note a line opens: the column of its
+ * marker and of its text, and the least column a line after a blank one may
+ * stand at and still be in it (`reach`): an item's text, and four past the
+ * block a definition or a note stands in, wherever its marker is, as Pandoc
+ * reads on in one from there.
+ */
+interface Opener {
+  kind: 'item' | 'definition' | 'note';
+  marker: number;
+  text: number;
+  reach: number;
+  /** A line Pandoc reads as text in a paragraph opened it, if anything (pushOpeners). */
+  maybe: boolean;
+  /** The first line of the block whose line opened it. */
+  block: number;
+}
 
 /**
  * Push onto `open` the list items, definitions and notes `text` opens, after
  * taking off those it is not in: those whose text stands right of its own
  * marker. A definition's or a note's text stands four columns past its
- * marker, an item's where listContentColumn says. Gives the least column a
- * line after a blank one may stand at and still be in one it opens with its
- * marker three columns in or less (or Infinity): an item's text, and four
- * for a definition or a note, which Pandoc reads on in from four columns
- * past the block it stands in, wherever its marker is.
+ * marker, an item's where listContentColumn says; a list item that opens a
+ * definition's or a note's text opens in from that column (`:   - a`). A
+ * line Pandoc reads as text in a paragraph (`opens` false, opensInBlock)
+ * takes none off: it may still open what it seems to, if the paragraph is
+ * something else, but it ends nothing. A definition on a later line of the
+ * block that starts at line `block` stands under its term, in what the term
+ * stands in, however far in its marker is (Pandoc reads the line on lazily,
+ * so `- a` over `: b` is a definition list in the item): it ends only a
+ * definition of its own list and what that holds, and its text stands four
+ * columns past the text of the block it is in.
  */
-function pushOpeners(open: Opener[], text: string): number {
+function pushOpeners(open: Opener[], text: string, opens: boolean, block: number, later: boolean): void {
   let { indent: col, t } = indentAndText(text);
   if (col <= 3 && (NOTE_OPENS.test(t) || DEFINITION_MARKER.test(t) || /^[:~]$/.test(t))) {
-    closeOpeners(open, col);
-    open.push({ marker: col, text: col + 4 });
-    return 4;
+    const note = NOTE_OPENS.test(t);
+    let inFrame = col; // the marker's column in the block it stands in, where it is lazy
+    if (opens && later && !note) {
+      let own = open.length - 1;
+      while (own >= 0 && !(open[own]!.kind === 'definition' && open[own]!.block === block)) own -= 1;
+      if (own >= 0) open.length = own;
+      const frame = open.at(-1)?.text ?? 0;
+      if (col < frame) {
+        col = frame;
+        inFrame = 0;
+      }
+    } else if (opens) {
+      closeOpeners(open, col);
+    }
+    open.push({ kind: note ? 'note' : 'definition', marker: col, text: col + 4, reach: (open.at(-1)?.text ?? 0) + 4, maybe: !opens, block });
+    // The marker takes the spaces up to the fourth column (a note's, four
+    // spaces or a tab); the rest indent the text.
+    const spaces = note ? 0 : /^ */.exec(t.slice(1))![0].length;
+    const extra = note ? noteTextIndent(text) : Math.max(0, spaces - Math.max(1, 3 - inFrame));
+    t = t.slice(note ? t.indexOf(':') + 1 : 1).trimStart();
+    col += 4 + extra;
   }
-  let first = Infinity;
   for (let w = listContentColumn(t); w >= 0; w = listContentColumn(t)) {
-    closeOpeners(open, col);
-    open.push({ marker: col, text: col + w });
-    if (col <= 3 && first === Infinity) first = col + w;
+    if (opens) closeOpeners(open, col);
+    open.push({ kind: 'item', marker: col, text: col + w, reach: col + w, maybe: !opens, block });
     const rest = t.slice(w);
     t = rest.trimStart();
     col += w + rest.length - t.length;
   }
-  return first;
 }
 
-/** Take off `open` the openers a line at `indent` stands outside: those whose text stands right of it. */
+/**
+ * Whether a line of a block under its first opens a list item, a definition
+ * or a note (pushOpeners), in the openers `open` of the lines above it:
+ * Pandoc ends no paragraph at a list marker but a list item's, and there
+ * only at one three columns in or less, or three or less past an item's
+ * text (`1.   a` / `    1. b` is one paragraph); nor at a note's label but
+ * a note's (`- a` / `[^1]: b` is one); and reads a definition under a term
+ * of one line (`second`) or in a definition list. Only what lines Pandoc
+ * reads as openers opened counts.
+ */
+function opensInBlock(open: readonly Opener[], text: string, second: boolean): boolean {
+  const { indent, t } = indentAndText(text);
+  const opened = open.filter((o) => !o.maybe);
+  if (indent <= 3 && NOTE_OPENS.test(t)) return opened.some((o) => o.kind === 'note');
+  if (indent <= 3 && (DEFINITION_MARKER.test(t) || /^[:~]$/.test(t))) return second || opened.some((o) => o.kind === 'definition');
+  return opened.some((o) => o.kind === 'item' && (indent <= 3 || (o.text <= indent && indent - o.text <= 3)));
+}
+
+/** Take off `open` the openers a line at `indent` stands outside: those it does not reach. */
 function closeOpeners(open: Opener[], indent: number): void {
-  while (open.length > 0 && open.at(-1)!.text > indent) open.pop();
+  while (open.length > 0 && open.at(-1)!.reach > indent) open.pop();
+}
+
+/**
+ * The least column a line after a blank one may stand at and still be in a
+ * list item, a definition or a note of `open` that opened three columns in
+ * or less (or Infinity): a line indented less is out of the list. Only those
+ * still open count, so a list whose later item's text stands further in
+ * than an earlier one's (`9.` then `10.`, `- a` then `-   b`) ends at a
+ * line indented less than the later item's text, as Pandoc ends it.
+ */
+function listMarginOf(open: readonly Opener[]): number {
+  let margin = Infinity;
+  for (const o of open) if (o.marker <= 3) margin = Math.min(margin, o.reach);
+  return margin;
 }
 
 /**
@@ -1199,11 +1340,6 @@ function readStructure(
   // the outermost: after a blank line, a block in one is code from four
   // columns past its text.
   const openers: Opener[] = [];
-  // The least column a line after a blank one may stand at and still be in
-  // a list item, a definition or a note opened three columns in or less
-  // since the text was last at the margin (pushOpeners): one indented less
-  // stands in none of them, whatever `openers` holds.
-  let listMargin = Infinity;
   // Read as code the indented code block at line `from`: it runs on over
   // lines blank or indented `min` columns or more. Gives its last line.
   const indentedCode = (from: number, min: number): number => {
@@ -1221,12 +1357,12 @@ function readStructure(
     if (BLANK_TEXT.test(text)) { afterBlank = true; closed = false; i += 1; continue; }
     // A block at the margin after a blank line ends any list before it, and
     // so does one indented less than the text of every item, definition and
-    // note of the list: Pandoc reads on in one only from its text's column.
-    if (afterBlank && indentWidth(text) < Math.max(1, listMargin) && !MAY_OPEN_ITEM.test(text)) {
+    // note it could still be in (listMarginOf): Pandoc reads on in one only
+    // from its text's column.
+    if (afterBlank && indentWidth(text) < Math.max(1, listMarginOf(openers)) && !MAY_OPEN_ITEM.test(text)) {
       inList = false;
       mayBeInList = false;
       openers.length = 0;
-      listMargin = Infinity;
     }
     // After a blank line, a line is in only the items, definitions and notes
     // it is indented to the text of.
@@ -1273,7 +1409,7 @@ function readStructure(
       continue;
     }
     const ctx: BlockContext = {
-      heading: ATX_HEADING.test(text), endsAtRule: br.rawBlocks, tildeInterrupts: br.tildeInterrupts, inList, fenceEnd, continuesDefinitions,
+      heading: ATX_LINE.test(text), endsAtRule: br.rawBlocks, tildeInterrupts: br.tildeInterrupts, inList, fenceEnd, continuesDefinitions,
     };
     const block = scanBlock(md, ls, i, ctx, PANDOC_READING);
     markup.push(...block.markup);
@@ -1289,7 +1425,10 @@ function readStructure(
     code.push(...inline);
     for (let j = i; j <= block.last; j += 1) {
       if (MAY_OPEN_ITEM.test(ls[j]!.text)) mayBeInList = true;
-      listMargin = Math.min(listMargin, pushOpeners(openers, ls[j]!.text));
+      // A block that opens with no blank line or block end above it may be
+      // a paragraph's later lines that only look like a block's.
+      const starts = j === i && (afterBlank || closed);
+      pushOpeners(openers, ls[j]!.text, starts || opensInBlock(openers, ls[j]!.text, j === i + 1), i, j > i);
     }
     i = block.last + 1;
     afterBlank = false;

@@ -19,6 +19,17 @@ const RUNS_ON = '$, and [@k] for n$ more';
 
 /** Drafts whose math runs on to the next line, as Pandoc reads them. */
 export const MATH_RUNS_ON = [
+  // An ATX heading is no definition's term: Pandoc reads headings first,
+  // and math in one runs on into the line under it.
+  `# The bound $x\n: y${RUNS_ON}`,
+  `> # The bound $x\n> : y${RUNS_ON}`,
+  `-\n# The bound $x\n: y${RUNS_ON}`,
+  `> [^1]: * * *\n> > # The bound $x\n> > : y${RUNS_ON}\n\nText[^1]`,
+  // A note's label ends the note above, and the line opens a block: with a
+  // definition under it, it is a term, so a later line that opens with a
+  // note's label is in the definition.
+  `> [^1]: A note.\n> [^2]: Term\n> : A definition $x\n> [^3] y${RUNS_ON}\n\nText[^1]`,
+  `> [^1]: a\n[^2]: b\n: c $x\n[^3]\ny${RUNS_ON}\n\nText[^1][^2]`,
   `Glossary\n:   The bound is $x\n    + y${RUNS_ON}`,
   `Term\n\n:   The cost is $x\n    + y${RUNS_ON}`,
   `- The cost is $x\n  + y${RUNS_ON}`,
@@ -88,6 +99,26 @@ export const MATH_RUNS_ON = [
   // paragraph, so math runs on across it.
   `> a $x\n> ~~~\n> b\n> ~~~\n> y${RUNS_ON}`,
   `> a $x\n> \`\`\`\n> b\n> \`\`\`\n> y${RUNS_ON}`,
+  // A `#` line is an ATX heading only at its block's own column. One or
+  // more columns in, at the margin or in a block quote, a definition's text
+  // or a note's text (`[^1]:` takes four spaces after it, or none), it is
+  // paragraph text, so a list marker under it is text of that paragraph.
+  ` # H\n- a $x\n- y${RUNS_ON}`,
+  `>  # H\n> - a $x\n> - y${RUNS_ON}`,
+  `Term\n:    # H\n     - b $x\n     - y${RUNS_ON}`,
+  `Term\n:     # H\n      - b $x\n      - y${RUNS_ON}`,
+  `[^1]:  # H\n    - b $x\n    - y${RUNS_ON}\n\nText[^1]`,
+  `[^1]:     # H\n    - b $x\n    - y${RUNS_ON}\n\nText[^1]`,
+  // A rule with a setext underline under it is a heading's text, so the
+  // line under the underline opens a paragraph, which a list marker under
+  // it does not end.
+  `>***\n    -\n$x\n- y${RUNS_ON}`,
+  `> ***\n> -\n> $x\n> - y${RUNS_ON}`,
+  // An item with nothing after its marker reads its later lines in from the
+  // column right after the marker, so a `:` three columns past that is text
+  // of the item's paragraph, not a definition.
+  `>-\n$x\n>     : y${RUNS_ON}`,
+  `-\n$x\n    : y${RUNS_ON}`,
 ];
 
 // Pandoc ends the math at the line break, so `[@k]` is a citation and the
@@ -180,6 +211,24 @@ export const MATH_ENDS = [
   `> - \n> :   $x\n> :${ENDED}`,
   `> - \nTerm $x\n:${ENDED}`,
   `1. \n:   $x\n:${ENDED}`,
+  // A `#` line at its block's own column is a heading: `[^1]:` takes four
+  // spaces after it, and a quote one space after its `>`.
+  `[^1]:    # H\n    - b $x\n    - c${ENDED}\n\nText[^1]`,
+  `> # H\n> - a $x\n> - c${ENDED}`,
+  // A heading or a rule with a setext underline under it is a heading of
+  // two lines, so the line under the underline opens a block.
+  `> # H\n> -\n> - a $x\n> - c${ENDED}`,
+  `> ***\n> ==\n> - a $x\n> - c${ENDED}`,
+  `> ***\n> --\n> Term $x\n> :${ENDED}`,
+  `- ***\n  -\n  - a $x\n  - c${ENDED}`,
+  // Pandoc reads a heading and a definition list before a note, so a
+  // `[^1]:` line with a setext underline or a definition under it is a
+  // heading's text or a term.
+  `> [^1]: a\n> -\n> - b $x\n> - c${ENDED}\n\nText[^1]`,
+  `> [^1]: a\n> : b $x\n> : c${ENDED}\n\nText[^1]`,
+  `[^1]: a\n: b $x\n: c${ENDED}\n\nText[^1]`,
+  // A note in a block quote is split off as at the margin.
+  `> [^1]: a $x\n> [^2] c${ENDED}\n\nText[^1]`,
 ];
 
 /**
@@ -201,6 +250,10 @@ export const DOLLAR_IN_ITEM_CODE = [
   '- a\n\n  - b\n\n        code $x\n    [@k] y$ more',
   '- a\n  - b\n\n        code $x\n    [@k] y$ more',
   'Term\n:   def\n\n        code $x\n    [@k] y$ more',
+  // A definition under a list item's one-line text is in the item: code is
+  // four columns past the item's text, or eight past it in the definition.
+  '- a\n:   b\n\n   p\n\n       code $x\n   [@k] y$ more',
+  ' * a\n\n    b\n:    a\n\n           code $x\n   [@k] y$ more',
   '[^1]: note\n\n        code $x\n    [@k] y$ more\n\nText[^1]',
   // After a blank line, a block indented less than the text of every item,
   // definition and note of the list ends the list, so a line four columns
@@ -211,6 +264,12 @@ export const DOLLAR_IN_ITEM_CODE = [
   '- a\n  - b\n\n Out of the list.\n\n     code $x\n [@k] y$ more',
   'Term\n:   def\n\n  Out of the list.\n\n      code $x\n  [@k] y$ more',
   '[^1]: note\n\n  Out of the note.\n\n      code $x\n  [@k] y$ more\n\nText[^1]',
+  // Only the items still open count: once a later item's text stands
+  // further in than an earlier one's (`9.` then `10.`, `- a` then `-   b`),
+  // a block indented less than the later item's text is out of the list.
+  '1. a\n\n   b\n\n10. c\n\n   Out of the list.\n\n       code $x\n   [@k] y$ more',
+  '- a\n-   b\n\n  Out of the list.\n\n      code $x\n  [@k] y$ more',
+  '* a\n\n * b\n\n  Out of the list.\n\n      code $x\n  [@k] y$ more',
 ];
 
 /**
@@ -218,7 +277,9 @@ export const DOLLAR_IN_ITEM_CODE = [
  * item: Pandoc reads a quote's or an item's text as a draft of its own, so
  * a fence that opens a block there opens a code block however far in the
  * item's text stands, and a lazy line in it is code too. The `$` opens no
- * math, and Pandoc cites `k` under the closer.
+ * math, and Pandoc cites `k` under the closer. The last few hold an
+ * indented code block instead, which opens under a heading, a rule or a
+ * code block as after a blank line.
  */
 export const DOLLAR_IN_SPLIT_FENCE = [
   '> ~~~\n> code $x\n> ~~~\n> [@k] y$ more',
@@ -234,19 +295,47 @@ export const DOLLAR_IN_SPLIT_FENCE = [
   '-   ~~~\n    code $x\n    ~~~\n    [@k] y$ more',
   '1.  ~~~\n    code $x\n    ~~~\n    [@k] y$ more',
   '-   a\n\n    ~~~\n    code $x\n    ~~~\n    [@k] y$ more',
+  // A note in a block quote reads its text as a draft of its own too.
+  '> [^1]: ~~~\n>     code $x\n>     ~~~\n>     [@k] y$ more\n\nText[^1]',
+  '> [^1]:  ~~~\n>     code $x\n>     ~~~\n>     [@k] y$ more\n\nText[^1]',
+  // Right under a heading, a rule or a code block's last line, there or
+  // at the margin under a setext heading, a line four columns in is an
+  // indented code block, a blank line in it and all.
+  '> # H\n>     code $x\n> [@k] y$ more',
+  '> ***\n>     code $x\n> [@k] y$ more',
+  '> ***\n> -\n>     code $x\n> [@k] y$ more',
+  '> # H\n>     code $x\n>\n>     more $z\n> [@k] y$ more',
+  '- # H\n      code $x\n  [@k] y$ more',
+  '> ~~~\n> a\n> ~~~\n>     code $x\n> [@k] y$ more',
+  '[^1]: A heading\n-\n    code $x\n[@k] y$ more',
 ];
 
 /**
  * Drafts whose indented line in a list item is no code block: it is
  * indented less than four columns past the item's text (a tab is four
  * columns), so Pandoc reads one formula from its `$` that hides `[@k]`. The
- * last is the plan's own draft, whose `y$` Pandoc reads as an opener.
+ * fourth is the plan's own draft, whose `y$` Pandoc reads as an opener.
  */
 export const DOLLAR_NOT_IN_ITEM_CODE = [
   '- a\n\n     code $x\n  [@k] y$ more',
   '- a\n\n\tcode $x\n  [@k] y$ more',
   '- a\n  - b\n\n      code $x\n  [@k] y$ more',
   '- a\n\n      code $x\n  y$, and [@k] for n$ more',
+  // A list item that opens a definition's or a note's text has its text two
+  // columns past the definition's, so the line is four in from neither.
+  'Term\n:   - a\n\n        code $x\n      [@k] y$ more',
+  'Term\n: - a\n\n        code $x\n      [@k] y$ more',
+  '[^1]: - a\n\n        code $x\n      [@k] y$ more\n\nText[^1]',
+  // A note's label in an item's paragraph opens no note: the item is still
+  // the one the lines after the blank stand in.
+  ' * a\n [^1]: b\n\n   c\n\n      code $x\n   [@k] y$ more',
+  // A definition under a term in a list item is in the item, wherever its
+  // marker stands (Pandoc reads the line on lazily), and its text stands
+  // four columns past the item's: a line after a blank one six columns in
+  // is in the item, nine in is in the definition, and neither is code.
+  ' * a\n\n    b\n:    a\n\n   p\n\n      code $x\n   [@k] y$ more',
+  ' * a\n\n    b\n:    a\n:    c\n\n   p\n\n      code $x\n   [@k] y$ more',
+  ' * a\n\n    b\n:    a\n\n         code $x\n   [@k] y$ more',
 ];
 
 /** Display math in a definition: one formula, with nothing typed in it, and `[@k]` before it. */
@@ -289,4 +378,50 @@ export const TYPED_AFTER_ENDED_MATH: ReadonlyArray<{ shape: string; md: string; 
     doi: '10.9999/c2',
     quoted: false,
   },
+  {
+    shape: 'an indented code block under a list whose later item stands further in',
+    md: `1. A list\n\n   b\n\n10. c\n\n   A paragraph after it.\n\n       code $x\n   ${typedAfter('10.9999/c3')}`,
+    doi: '10.9999/c3',
+    quoted: false,
+  },
+  {
+    shape: 'a fenced code block in a note in a block quote',
+    md: `> [^1]: ~~~\n>     code $x\n>     ~~~\n>     ${typedAfter('10.9999/f2')}\n\nText[^1]`,
+    doi: '10.9999/f2',
+    quoted: true,
+  },
+];
+
+// The same typed citations right after a `$` that closes a formula Pandoc
+// runs on across a line break: read as an opener, it would make math of
+// them up to the `w$`.
+const typedAfterClose = (doi: string): string => `z, in ${doi}, 12(3), 45-67 and [1] it holds, w$ here.`;
+
+/**
+ * Drafts in which Pandoc 3.1.3 reads one formula from `$x` across a line
+ * break to `y$`: the `#` line above is no heading, as it stands one column
+ * or more in (at the margin, in a block quote, a definition's text or a
+ * note's text), a rule above is a setext heading's text, or an item with no
+ * text reads its later lines from the column right after its marker. Each
+ * prints `doi`, a volume and its pages and a numeric marker after the `y$`;
+ * read as ending at the line break, the math would leave that `$` to open a
+ * formula that hides all three. `quoted` is as in TYPED_AFTER_ENDED_MATH.
+ */
+export const TYPED_AFTER_RUN_ON_MATH: ReadonlyArray<{ shape: string; md: string; doi: string; quoted: boolean }> = [
+  { shape: 'a `#` line one column in at the margin', md: ` # H\n- a $x\n- y$${typedAfterClose('10.9999/h1')}`, doi: '10.9999/h1', quoted: false },
+  { shape: 'a `#` line one column into a block quote', md: `>  # H\n> - a $x\n> - y$${typedAfterClose('10.9999/h2')}`, doi: '10.9999/h2', quoted: true },
+  {
+    shape: "a `#` line one column into a definition's text",
+    md: `Term\n:    # H\n     - b $x\n     - y$${typedAfterClose('10.9999/h3')}`,
+    doi: '10.9999/h3',
+    quoted: false,
+  },
+  {
+    shape: "a `#` line two columns into a note's text",
+    md: `[^1]:  # H\n    - b $x\n    - y$${typedAfterClose('10.9999/h4')}\n\nText[^1]`,
+    doi: '10.9999/h4',
+    quoted: false,
+  },
+  { shape: 'a rule with a setext underline in a block quote', md: `> ***\n> -\n> $x\n> - y$${typedAfterClose('10.9999/h5')}`, doi: '10.9999/h5', quoted: true },
+  { shape: 'an item with no text in a block quote', md: `>-\n$x\n>     : y$${typedAfterClose('10.9999/h6')}`, doi: '10.9999/h6', quoted: true },
 ];
