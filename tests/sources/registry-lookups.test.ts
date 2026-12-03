@@ -564,7 +564,7 @@ test('arXiv: fetchById says on stderr why it reads nothing from an oversized fee
     process.stderr.write = write;
   }
   assert.equal(r, null);
-  assert.ok(written.some((w) => /\[arxiv\] feed body exceeds 10000000 bytes/.test(w)), written.join(''));
+  assert.ok(written.some((w) => /pensmith: arXiv feed body exceeds 10000000 bytes .*its results are skipped/.test(w)), written.join(''));
 });
 
 test('PubMed: fetchById reads the fields a candidate needs, whatever epubdate holds', async () => {
