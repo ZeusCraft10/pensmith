@@ -330,9 +330,11 @@ test('verify without Pandoc: a bare DOI in math with a command the math reader d
 
 // Formulas Pandoc prints as typed, the DOI included, for a `%`: in \text's
 // argument it is a percent sign, so the `\\` stands outside any rows, and
-// elsewhere it is a comment that leaves a group open at the formula's end.
-// The `aligned` formula Pandoc converts: its `%` is a percent sign and its
-// `\\` stands between rows, so that number is part of a formula.
+// elsewhere it is a comment that leaves a group open at the formula's end,
+// or leaves `\frac` with one argument not in braces (`\frac a`), so the
+// reader cannot convert what stands before it. The `aligned` formula Pandoc
+// converts: its `%` is a percent sign and its `\\` stands between rows, so
+// that number is part of a formula.
 const PERCENT_MATH = [
   `A bound $\\text{50%} \\\\ 10.9999/text$ holds [@${KEY}].`,
   '',
@@ -340,10 +342,12 @@ const PERCENT_MATH = [
   '',
   'A bound $\\frac{a % }{b} \\\\ 10.9999/frac$ holds.',
   '',
+  'A bound $\\frac a % \\\\ 10.9999/unbraced$ holds.',
+  '',
   'A system $$\\begin{aligned} \\text{50%} &= 10.0001/n \\\\ y \\end{aligned}$$ holds.',
   '',
 ].join('\n');
-const PERCENT_DOIS = ['10.9999/text', '10.9999/mathrm', '10.9999/frac'];
+const PERCENT_DOIS = ['10.9999/text', '10.9999/mathrm', '10.9999/frac', '10.9999/unbraced'];
 
 test('verify without Pandoc: a bare DOI in math whose `%` leaves a `\\\\` outside any rows is RAW_CITATION and blocks', () => {
   const v = verifySection(`# Introduction\n\n${PERCENT_MATH}`, BIB, { PATH: pathWithoutPandoc() });

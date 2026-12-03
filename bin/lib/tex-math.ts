@@ -110,11 +110,6 @@ const AS_IT_STANDS = /\s*\*?\s*\{[^}]*(\})?/y;
 const ROW_TOKEN = new RegExp(String.raw`${TEX_COMMAND.source}|[{}\]%$]`, 'gu');
 // A brace or bracket after any spaces, read where the scan stands.
 const ARGUMENT_OPENS = /\s*([{[])/y;
-// The end of TeX that may still want an argument: a `^` or `_`, a command,
-// or an argument in braces or brackets after one (how many arguments each
-// command takes is not known here), but not \end and its environment.
-const ARGUMENT_DUE = /(?<!\\)(?:\\\\)*(?:[\^_}\]]|\\[\p{L}\p{M}]+)$/u;
-const ENVIRONMENT_ENDS = /(?<!\\)(?:\\\\)*\\end\s*\{[A-Za-z]+\*?\}$/;
 
 /**
  * Whether formula `tex` holds structure Pandoc's math reader cannot read, so
@@ -132,10 +127,12 @@ const ENVIRONMENT_ENDS = /(?<!\\)(?:\\\\)*\\end\s*\{[A-Za-z]+\*?\}$/;
  * \label's or \tag's, and a comment anywhere else, up to the end of its
  * line, and in `inline` math up to the end of the formula: Pandoc reads an
  * inline formula's line breaks as spaces.
- * A comment that runs to the end of the formula leaves the reader only what
- * stands before it, which is read as typed if it ends where an argument may
- * be due (ARGUMENT_DUE): that errs toward typed after a command that takes
- * none (`\alpha % …`).
+ * A comment that runs to the end of the formula and hides any text there
+ * leaves the reader only what stands before it, which it may not convert:
+ * `\frac a`, `\binom a`, `\text 5` or a stray `&` still wants more. Whether
+ * it does turns on how many arguments each command takes, which is not known
+ * here, so such a formula is read as typed whatever stands before the
+ * comment. That errs toward typed (`$x = 5 % y$` converts).
  */
 export function structureTexmathCannotRead(tex: string, { inline = false } = {}): boolean {
   // The groups open where the scan stands, innermost last: what closes each,
@@ -182,8 +179,7 @@ export function structureTexmathCannotRead(tex: string, { inline = false } = {})
         token.lastIndex = end;
         continue;
       }
-      const before = tex.slice(0, m.index).trimEnd();
-      if (tex.slice(m.index + 1).trim() !== '' && ARGUMENT_DUE.test(before) && !ENVIRONMENT_ENDS.test(before)) return true;
+      if (tex.slice(m.index + 1).trim() !== '') return true;
       break;
     } else if (m[0] === '$') {
       if (top?.text === true) top.math = !top.math;

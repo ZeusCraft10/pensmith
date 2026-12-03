@@ -2223,7 +2223,8 @@ function mathTex(body: string): string {
  * (structureTexmathCannotRead): a `\\` anywhere but between the rows of an
  * environment (`$x \\ref 10.1234/abcd$`, which TeX reads as a line break and
  * three letters, and `$\text{50%} \\ 10.1234/abcd$`, whose `%` is a percent
- * sign) or a brace texmath cannot pair; or Pandoc said so (`unconverted`,
+ * sign), a brace texmath cannot pair, or a comment that runs to the
+ * formula's end and hides text there; or Pandoc said so (`unconverted`,
  * empty without Pandoc). That set is looked up by the TeX as spacedTex reads
  * it, both as typed and with a block quote's markers left out after each
  * line break: the grammar does not know whether the span is in a block
