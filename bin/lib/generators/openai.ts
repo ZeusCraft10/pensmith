@@ -2,16 +2,19 @@
 // or a server you run, such as Ollama or vLLM, at a configured base URL).
 //
 // The request goes through bin/lib/http.ts like any other. It does not stream,
-// so it gets a minutes-long deadline, and http.ts never sends a POST again
-// once it may have reached the server. The output limit is sent as
+// so it gets a minutes-long deadline. It is sent once: http.ts sends a POST
+// again only after a 429 or a failure that proves it never reached the
+// server, never after a 5xx, a broken connection or a missed deadline. The
+// output limit is sent as
 // max_completion_tokens, which OpenAI's reasoning models require (they refuse
 // max_tokens), and finish_reason says whether the answer is whole.
 
-import { fetch as httpFetch, missedDeadline } from '../http.js';
+import { fetch as httpFetch, mayHaveReachedServer, missedDeadline } from '../http.js';
 import {
   GenerationError,
   ProviderError,
   timeoutError,
+  unansweredError,
   type GenerateRequest,
   type GenerateResult,
   type Generator,
@@ -51,7 +54,15 @@ function statusError(status: number, body: string, host: string): ProviderError 
   if (status === 403) return new ProviderError('permission', status, `${host} refused the request (HTTP 403): ${detail}`);
   if (status === 404) return new ProviderError('not_found', status, `${host} does not know this model or path (HTTP 404): ${detail}`);
   if (status === 429) return new ProviderError('rate_limited', status, `${host} kept rate limiting after retries (HTTP 429): ${detail}`);
-  if (status >= 500) return new ProviderError('server', status, `${host} failed (HTTP ${status}): ${detail}`);
+  if (status === 502 || status === 504) {
+    // A gateway answered for the server behind it, which may still have
+    // generated (and billed) the answer.
+    const e = new ProviderError('server', status, `${host} answered HTTP ${status} for the server behind it, so the model may have worked on the request ` +
+      `and it may still be billed; it was not sent again, and its estimated cost is counted in .paper/COSTS.jsonl: ${detail}`);
+    e.mayHaveBilled = true;
+    return e;
+  }
+  if (status >= 500) return new ProviderError('server', status, `${host} failed (HTTP ${status}); the request was not sent again: ${detail}`);
   return new ProviderError('bad_request', status, `${host} refused the request (HTTP ${status}): ${detail}`);
 }
 
@@ -103,6 +114,10 @@ export function openAiGenerator(opts: OpenAiGeneratorOptions): Generator {
         const missed = missedDeadline(err);
         if (missed) throw timeoutError(missed, req.model, timeoutMs, err);
         const detail = err instanceof Error ? err.message : String(err);
+        if (mayHaveReachedServer(err)) {
+          throw unansweredError('connection', `the connection to ${host} broke after the request was sent (${detail}). It was not sent again, ` +
+            'because it may have reached the model and may still be billed; its estimated cost is counted in .paper/COSTS.jsonl. Run the step again.', err);
+        }
         throw new ProviderError('connection', null, `could not reach ${host}: ${detail}`, { cause: err });
       }
       if (res.status >= 400) throw statusError(res.status, res.body, host);

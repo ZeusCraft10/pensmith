@@ -46,6 +46,11 @@ export interface CostRecord {
   inputTokens?: number;
   outputTokens?: number;
   costUsd: number;
+  /**
+   * Priced from pensmith's estimate: the request may have been billed, but
+   * the provider reported no usage for it.
+   */
+  estimated?: boolean;
 }
 
 /**

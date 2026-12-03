@@ -352,6 +352,77 @@ test('an error event mid-stream is a ProviderError, and the tokens used so far a
   assert.equal(rows[0]!['inputTokens'], 2000);
 });
 
+// The usage a stream reports arrives at its start (input, one output token)
+// and in its last event. A stream that failed in between was charged about
+// nothing for the output it had already produced, and a mid-stream overload
+// read as "kept refusing after retries (HTTP 529)", which had not happened.
+test('a stream that fails partway is charged the output it streamed, and its error says it stopped partway', async () => {
+  const text = 'word '.repeat(1400); // 7,000 characters
+  const thinking = 'step '.repeat(700); // 3,500 characters
+  const partial = sse([
+    { type: 'message_start', message: { id: 'm', type: 'message', role: 'assistant', model: 'claude-opus-5-5', content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 2000, output_tokens: 1 } } },
+    { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '', signature: '' } },
+    { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking } },
+    { type: 'content_block_stop', index: 0 },
+    { type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } },
+    { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text } },
+    { type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } },
+  ]);
+  const seen = answerMessages({ body: partial });
+  await assert.rejects(complete({ ...ASK, role: 'write' }), (e: unknown) => {
+    assert.ok(e instanceof ProviderError, `got ${String(e)}`);
+    assert.equal(e.kind, 'overloaded');
+    assert.match(e.message, /partway/, e.message);
+    assert.doesNotMatch(e.message, /HTTP 529|after retries/, e.message);
+    return true;
+  });
+  assert.equal(seen.length, 1, 'a stream that had started is not retried');
+  const rows = costRows();
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]!['inputTokens'], 2000);
+  assert.ok(Number(rows[0]!['outputTokens']) >= Math.ceil((text.length + thinking.length) / 3.5), `output charged: ${JSON.stringify(rows[0])}`);
+});
+
+test('a stream that goes quiet after part of its answer is charged the output it streamed', async () => {
+  const text = 'word '.repeat(700); // 3,500 characters
+  const server = createServer((req, res) => {
+    req.resume();
+    req.on('end', () => {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write(sse([
+        { type: 'message_start', message: { id: 'm', type: 'message', role: 'assistant', model: 'claude-opus-5-5', content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1200, output_tokens: 1 } } },
+        { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+        { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } },
+      ]));
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const savedNoProxy = [process.env['NO_PROXY'], process.env['no_proxy']];
+  process.env['NO_PROXY'] = '127.0.0.1';
+  process.env['no_proxy'] = '127.0.0.1';
+  setGlobalDispatcher(prevDispatcher);
+  try {
+    _setGeneratorForTest(anthropicGenerator({ apiKey: KEY, baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, timeoutMs: 200 }));
+    await assert.rejects(complete({ ...ASK, role: 'write' }), (e: unknown) => {
+      assert.ok(e instanceof ProviderError, `got ${String(e)}`);
+      assert.equal(e.kind, 'timeout');
+      assert.match(e.message, /partway through its answer/);
+      return true;
+    });
+    const rows = costRows();
+    assert.equal(rows[0]?.['inputTokens'], 1200);
+    assert.ok(Number(rows[0]?.['outputTokens']) >= 1000, `output charged: ${JSON.stringify(rows[0])}`);
+  } finally {
+    setGlobalDispatcher(agent);
+    for (const [k, v] of [['NO_PROXY', savedNoProxy[0]], ['no_proxy', savedNoProxy[1]]] as const) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    server.closeAllConnections();
+    await new Promise<void>((r) => server.close(() => r()));
+  }
+});
+
 test('a fake Generator can stand in for the provider; the cost cap and ledger still apply', async () => {
   delete process.env['ANTHROPIC_API_KEY'];
   _setGeneratorForTest({

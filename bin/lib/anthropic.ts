@@ -17,7 +17,9 @@
 //      generators/openai.ts for OpenAI-compatible servers, both through
 //      bin/lib/http.ts;
 //   7. the tokens the provider reports are priced and written to
-//      .paper/COSTS.jsonl, also when the call failed after using some;
+//      .paper/COSTS.jsonl, also when the call failed after using some; a
+//      call that may have been billed with nothing reported (the connection
+//      broke, or no answer came in time) is written at its estimate;
 //   8. only then is the answer checked: cut off at the token limit
 //      (TruncatedError), declined (RefusalError), empty, or not the JSON a
 //      schema asked for are typed errors, so nothing truncated or refused is
@@ -34,6 +36,7 @@ import { isOfflineMode, OfflineEgressError } from './network-mode.js';
 import { callCost, resolveCall, resolveProviderId, type ResolvedCall } from './llm-config.js';
 import { mirrorPrompt } from './session-log.js';
 import {
+  CHARS_PER_TOKEN,
   GenerationError,
   ProviderError,
   RefusalError,
@@ -160,11 +163,11 @@ export function refuseNoKey(verb: string, err: MissingApiKeyError, also?: string
 //   Cost
 // ============================================================
 
-/** Characters per token for the pre-call estimate; current tokenizers give a little under 4. */
-const CHARS_PER_TOKEN = 3.5;
-
-/** Write one COSTS.jsonl row per model the call used; returns the total. */
-async function recordCost(call: ResolvedCall, rows: readonly UsageRow[], scope: BudgetSpec['scope'], scopeId: string, paperRoot?: string): Promise<number> {
+/**
+ * Write one COSTS.jsonl row per model the call used; returns the total.
+ * `estimated` marks rows priced from pensmith's estimate, not the provider's count.
+ */
+async function recordCost(call: ResolvedCall, rows: readonly UsageRow[], scope: BudgetSpec['scope'], scopeId: string, paperRoot?: string, estimated = false): Promise<number> {
   let total = 0;
   for (const r of rows) {
     const costUsd = callCost(call, r);
@@ -178,6 +181,7 @@ async function recordCost(call: ResolvedCall, rows: readonly UsageRow[], scope: 
       inputTokens: r.inputTokens + r.cacheReadTokens + r.cacheWriteTokens,
       outputTokens: r.outputTokens,
       costUsd,
+      ...(estimated ? { estimated: true } : {}),
     }, paperRoot);
   }
   return total;
@@ -247,10 +251,14 @@ export async function complete(opts: CompleteOptions): Promise<CompleteResult> {
   const generator = await generatorFor(call);
 
   const chars = opts.system.length + opts.messages.reduce((n, m) => n + m.content.length, 0);
-  const estimateUsd = callCost(call, {
+  const expected: UsageRow = {
+    model: call.model,
     inputTokens: Math.ceil(chars / CHARS_PER_TOKEN),
     outputTokens: call.expectedOutputTokens,
-  });
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+  };
+  const estimateUsd = callCost(call, expected);
   const releaseHold = await reserveWithinCostCap(estimateUsd, opts.paperRoot);
 
   const scope = opts.scope ?? 'task';
@@ -272,6 +280,8 @@ export async function complete(opts: CompleteOptions): Promise<CompleteResult> {
     } catch (err) {
       const used = err instanceof GenerationError ? err.usage : [];
       if (used.length > 0) await recordCost(call, used, scope, scopeId, opts.paperRoot);
+      // Sent, maybe billed, nothing reported: the cap still has to see it.
+      else if (err instanceof GenerationError && err.mayHaveBilled) await recordCost(call, [expected], scope, scopeId, opts.paperRoot, true);
       throw withOutputLimitHint(err, call.role, call.maxTokens);
     }
     costUsd = await recordCost(call, result.usage, scope, scopeId, opts.paperRoot);

@@ -48,6 +48,13 @@ export interface UsageRow {
   cacheWriteTokens: number;
 }
 
+/**
+ * Characters per token, for an estimate where no provider count exists: the
+ * pre-call cost-cap check, and the output of a stream that failed before it
+ * reported its total. Current tokenizers give a little under 4.
+ */
+export const CHARS_PER_TOKEN = 3.5;
+
 /** How the answer ended: in full, at the token limit, declined, or some other way. */
 export type StopKind = 'complete' | 'truncated' | 'refused' | 'incomplete';
 
@@ -80,6 +87,12 @@ export class GenerationError extends Error {
   readonly code: string;
   readonly exitCode: number;
   usage: UsageRow[] = [];
+  /**
+   * The request may have reached the provider, which may bill it, but no
+   * usage came back (the connection broke, or no answer came in time). The
+   * call is charged its estimate, so the cost cap still sees it.
+   */
+  mayHaveBilled = false;
   constructor(code: string, message: string, exitCode = 1, options?: { cause?: unknown }) {
     super(message, options);
     this.name = 'GenerationError';
@@ -149,13 +162,37 @@ export class ProviderError extends GenerationError {
 export function timeoutError(missed: 'head' | 'idle', model: string, timeoutMs: number, cause: unknown): ProviderError {
   const seconds = timeoutMs >= 1000 ? `${Math.round(timeoutMs / 1000)} s` : `${timeoutMs} ms`;
   if (missed === 'idle') {
-    return new ProviderError('timeout', null, `${model} stopped sending for ${seconds} partway through its answer; nothing was saved. Run the step again.`, { cause });
+    return new ProviderError('timeout', null, `${model} stopped sending for ${seconds} partway through its answer; nothing was saved, ` +
+      'and what it used so far is counted in .paper/COSTS.jsonl. Run the step again.', { cause });
   }
-  return new ProviderError(
+  return unansweredError(
     'timeout',
-    null,
     `${model} did not answer within ${seconds}. The request was not sent again, because the ` +
-    'first attempt may have reached the API and may still be billed. Run the step again.',
-    { cause },
+    'first attempt may have reached the API and may still be billed; its estimated cost is counted in .paper/COSTS.jsonl. Run the step again.',
+    cause,
   );
+}
+
+/**
+ * The error for a request that may have reached the provider and got no
+ * answer: it is not sent again, and complete() charges its estimate.
+ */
+export function unansweredError(kind: ProviderErrorKind, message: string, cause: unknown): ProviderError {
+  const e = new ProviderError(kind, null, message, { cause });
+  e.mayHaveBilled = true;
+  return e;
+}
+
+/**
+ * `rows` (what a failed stream reported) with the last row's output raised to
+ * what `streamedChars` characters of answer and thinking come to. A stream
+ * reports its output total only in its last event, so one that failed partway
+ * reports about none of what it produced.
+ */
+export function withStreamedOutput(rows: readonly UsageRow[], streamedChars: number, model: string): UsageRow[] {
+  if (streamedChars <= 0) return [...rows];
+  const streamed = Math.ceil(streamedChars / CHARS_PER_TOKEN);
+  if (rows.length === 0) return [{ model, inputTokens: 0, outputTokens: streamed, cacheReadTokens: 0, cacheWriteTokens: 0 }];
+  const last = rows[rows.length - 1]!;
+  return [...rows.slice(0, -1), { ...last, outputTokens: Math.max(last.outputTokens, streamed) }];
 }

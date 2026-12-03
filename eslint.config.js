@@ -235,6 +235,9 @@ export default [
       // Runs a local node:http server that counts requests, to prove Pandoc
       // and TeX fetch nothing for an export.
       'tests/export-sandbox.test.ts',
+      // Counts the POSTs a failing model server or GPTZero gets, with a local
+      // node:http server and a MockAgent, to prove a billed request is sent once.
+      'tests/model-post-once.test.ts',
     ],
     rules: {
       'no-restricted-imports': 'off',

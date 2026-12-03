@@ -34,8 +34,10 @@
 // Retryable error codes:  ETIMEDOUT, ECONNRESET, ENOTFOUND, EAI_AGAIN, plus the
 //                         undici socket/connect codes (see RETRYABLE_ERR_CODES)
 // Missed deadline:        retried for GET and HEAD, and for any method whose
-//                         proxy never opened the tunnel. A POST that may have
-//                         reached the server is not sent again.
+//                         proxy never opened the tunnel.
+// A POST (a billed generation or score) is sent again only after a 429 or a
+// failure that proves it never reached the server (no address, no connection,
+// no tunnel): never after a 5xx, a broken connection or a missed deadline.
 // Backoff:                full-jitter via bin/lib/retry.ts (NOT p-retry's
 //                         bounded multiplicative jitter — see retry.ts header)
 // 4xx OTHER than 429 are NOT retried (they are application errors).
@@ -215,13 +217,25 @@ export class ResponseTooLargeError extends Error {
  * A request that may already have reached the server, unanswered, was asked
  * for again. An API SDK retries a failed fetch on its own; for a POST that
  * could start a second billed generation, so the retry is refused instead.
+ * Its cause is how the first attempt failed.
  */
 export class RequestNotResentError extends Error {
   readonly code = 'PENSMITH_HTTP_NOT_RESENT';
-  constructor(url: string) {
-    super(`http: not sending the request to ${new URL(url).host} again; the first attempt may have reached it`);
+  constructor(url: string, first: unknown) {
+    super(`http: not sending the request to ${new URL(url).host} again; the first attempt may have reached it`, { cause: first });
     this.name = 'RequestNotResentError';
   }
+}
+
+/** `err` and the errors it was caused by, outermost first (an SDK wraps a fetch failure). */
+function causeChain(err: unknown): Error[] {
+  const out: Error[] = [];
+  let e: unknown = err;
+  for (let depth = 0; e instanceof Error && depth < 6; depth += 1) {
+    out.push(e);
+    e = (e as { cause?: unknown }).cause;
+  }
+  return out;
 }
 
 /**
@@ -231,14 +245,45 @@ export class RequestNotResentError extends Error {
  * wraps both as a connection or generic error, which they are not.
  */
 export function missedDeadline(err: unknown): 'head' | 'idle' | null {
-  let e: unknown = err;
-  for (let depth = 0; e instanceof Error && depth < 5; depth += 1) {
-    if (e instanceof RequestNotResentError) return 'head';
+  for (const e of causeChain(err)) {
     if (e instanceof HttpDeadlineError && e.mayHaveReachedServer) return 'head';
     if ((e as { code?: unknown }).code === 'UND_ERR_BODY_TIMEOUT') return 'idle';
-    e = (e as { cause?: unknown }).cause;
   }
   return null;
+}
+
+/**
+ * Error codes that prove a request never reached the server: its host name
+ * did not resolve, or no connection or proxy tunnel to it was opened.
+ */
+const NOT_SENT_CODES: ReadonlySet<string> = new Set([
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'ECONNREFUSED',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'PENSMITH_PROXY_TUNNEL',
+]);
+
+/** Whether `err` proves the request never reached the server, so sending it again cannot repeat its work. */
+function provablyNotSent(err: unknown): boolean {
+  if (err instanceof HttpDeadlineError) return !err.mayHaveReachedServer;
+  if (err instanceof SsrfBlockedError || err instanceof OfflineEgressError) return true;
+  const code = (err as { code?: unknown } | null)?.code;
+  return typeof code === 'string' && NOT_SENT_CODES.has(code);
+}
+
+/**
+ * Whether the request `err` ended may have reached the server with no answer
+ * back: the connection broke or the deadline passed after it was sent, or a
+ * retry of such a request was refused. A provider may bill such a request.
+ */
+export function mayHaveReachedServer(err: unknown): boolean {
+  return causeChain(err).some((e) => {
+    const code = (e as { code?: unknown }).code;
+    return e instanceof RequestNotResentError
+      || (e instanceof HttpDeadlineError && e.mayHaveReachedServer)
+      || (typeof code === 'string' && SENT_THEN_BROKEN_CODES.has(code));
+  });
 }
 
 /**
@@ -893,6 +938,9 @@ export const RETRY_AFTER_CAP_MS = 30_000;
 export function cappedRetryAfterMs(rawHeader: string | undefined, nowMs: number): number {
   return Math.min(parseRetryAfter(rawHeader, nowMs), RETRY_AFTER_CAP_MS);
 }
+/** Socket failures that can come after the request was written: the server may have read it. */
+const SENT_THEN_BROKEN_CODES: ReadonlySet<string> = new Set(['ETIMEDOUT', 'ECONNRESET', 'EPIPE', 'UND_ERR_SOCKET']);
+
 const RETRYABLE_ERR_CODES: ReadonlySet<string> = new Set([
   'ETIMEDOUT',
   'ECONNRESET',
@@ -904,26 +952,30 @@ const RETRYABLE_ERR_CODES: ReadonlySet<string> = new Set([
   'PENSMITH_PROXY_TUNNEL',
 ]);
 
-// Methods that are safe to send twice. A missed deadline on anything else (a
-// POST to an LLM provider is a billed generation) is not retried unless the
-// request provably never reached the server.
+// Methods that are safe to send twice. Anything else (a POST to a model
+// provider is a billed generation, the GPTZero POST is a billed score) is
+// sent again only after a failure that proves the server did no work on it.
 const IDEMPOTENT_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD']);
 
 /**
- * True when `err` is a missed deadline after the request may have reached the
- * server, and `method` is not safe to send twice: the request must not be
- * sent again.
+ * True when the request `err` ended may have reached the server, and `method`
+ * is not safe to send twice: the request must not be sent again.
  */
 function mustNotResend(err: unknown, method: string): boolean {
-  return err instanceof HttpDeadlineError && err.mayHaveReachedServer && !IDEMPOTENT_METHODS.has(method);
+  return !IDEMPOTENT_METHODS.has(method) && !provablyNotSent(err);
 }
 
 function isRetryable(err: unknown, method: string): boolean {
   const e = err as { status?: number; code?: string } | null;
   if (!e) return false;
-  if (typeof e.status === 'number' && RETRYABLE_STATUSES.has(e.status)) return true;
+  if (typeof e.status === 'number') {
+    // A 429 is refused before any work. A 5xx may come after the server (or
+    // the model behind a gateway) worked on the request, possibly billed.
+    if (e.status === 429) return true;
+    return RETRYABLE_STATUSES.has(e.status) && IDEMPOTENT_METHODS.has(method);
+  }
   if (err instanceof HttpDeadlineError) return !mustNotResend(err, method);
-  return typeof e.code === 'string' && RETRYABLE_ERR_CODES.has(e.code);
+  return typeof e.code === 'string' && RETRYABLE_ERR_CODES.has(e.code) && !mustNotResend(err, method);
 }
 
 /**
@@ -1238,13 +1290,14 @@ function cappedStream(body: Dispatcher.ResponseData['body'], url: string, limit:
  *
  * It does not retry or cache: the SDK retries 429, 529 and 5xx answers
  * itself, honouring retry-after. What it adds is the rule fetch() applies to a
- * POST: once a request has missed its deadline after it may have reached the
- * server, this fetch refuses to send it again (RequestNotResentError), so an
- * SDK retry cannot start a second billed generation. Make one per logical
- * request, so that rule covers exactly that request's retries.
+ * POST: once a request may have reached the server and got no answer (its
+ * deadline passed, or the connection broke after it was sent), this fetch
+ * refuses to send it again (RequestNotResentError), so an SDK retry cannot
+ * start a second billed generation. Make one per logical request, so that
+ * rule covers exactly that request's retries.
  */
 export function chokepointFetch(opts: ChokepointFetchOptions): (input: string | URL | Request, init?: RequestInit) => Promise<Response> {
-  let mayHaveDelivered = false;
+  let unanswered: { failure: unknown } | null = null;
   return async (input, init = {}) => {
     if (typeof input !== 'string' && !(input instanceof URL)) {
       throw new TypeError('chokepointFetch: pass the URL and a RequestInit, not a Request');
@@ -1252,7 +1305,7 @@ export function chokepointFetch(opts: ChokepointFetchOptions): (input: string | 
     const url = input.toString();
     const method = (init.method ?? 'GET').toUpperCase();
     if (isOfflineMode()) throw new OfflineEgressError(url);
-    if (mayHaveDelivered && !IDEMPOTENT_METHODS.has(method)) throw new RequestNotResentError(url);
+    if (unanswered && !IDEMPOTENT_METHODS.has(method)) throw new RequestNotResentError(url, unanswered.failure);
 
     if (isCassetteMode()) {
       const r = await replayFromCassette(method, url, opts.maxBodyBytes);
@@ -1275,7 +1328,7 @@ export function chokepointFetch(opts: ChokepointFetchOptions): (input: string | 
         ...(init.signal ? { signal: init.signal } : {}),
       });
     } catch (e) {
-      if (mustNotResend(e, method)) mayHaveDelivered = true;
+      if (mustNotResend(e, method)) unanswered = { failure: e };
       throw e;
     }
     const { statusCode, headers: rh, body: resBody } = head;
