@@ -20,8 +20,13 @@ import { fileURLToPath } from 'node:url';
 import {
   PaperLinkError, readdirGuarded, readdirGuardedSync, readFileGuarded, readFileGuardedSync,
 } from '../bin/lib/atomic-write.js';
+import { readGoalFromConfig } from '../bin/cli/goal-config.js';
+import { resolveCitationStyle } from '../bin/lib/citation-style.js';
+import { readGptzeroConsent } from '../bin/lib/honesty.js';
+import { readPaperConfigStrict, readProjectConfig } from '../bin/lib/project-config.js';
 import { scriptedCli } from './lib/cli-env.js';
 import { compiledPaper, runCli, startedPaper } from './lib/export-fixture.js';
+import { INTAKE_ANSWERS_JSON } from './lib/intake-answers.js';
 
 const SCOPES_MODEL = fileURLToPath(new URL('./lib/research-queries-generator.ts', import.meta.url));
 const SECRET = 'H7F-SECRET-NEVER-READ-5c1e';
@@ -172,4 +177,43 @@ test('every guarded reader refuses a path whose real path leaves .paper/, and re
   assert.equal(readFileGuardedSync(join(outDir, 'f.md'), 'utf8'), `${SECRET}\n`);
   // A missing file is reported as missing, as before.
   assert.throws(() => readFileGuardedSync(join(paper, 'nothing.md')), { code: 'ENOENT' });
+});
+
+// .paper/config.toml holds the PII opt-in, the goal, the citation style and
+// the GPTZero consent. Its best-effort readers fall back to defaults for a
+// missing or broken file, but a link out of .paper/ is refused like any other
+// read: falling back would quietly turn PII redaction off, and the refusal
+// came only after the unredacted assignment was already in PROJECT.md.
+const EMAIL = 'jane.doe@example.edu';
+const PHONE = '+1 415 555 0134';
+
+test('new refuses a config.toml that links out of .paper/ before it keeps any of the assignment', () => {
+  const root = tmp('linked-config-new');
+  mkdirSync(join(root, '.paper'));
+  linkTo(join(root, '.paper', 'config.toml'), outsideFile('config.toml', `# ${SECRET}\n[project]\npii_redaction = true\n`));
+  writeFileSync(join(root, 'assignment.txt'), `Write a 2000-word essay on attention mechanisms. Questions to ${EMAIL} or ${PHONE}.\n`);
+  const r = runCli(['new', '--answers', INTAKE_ANSWERS_JSON], root);
+  assertRefusedRead(r, 'config.toml');
+  assert.ok(!existsSync(join(root, '.paper', 'PROJECT.md')), 'PROJECT.md was written');
+  const kept = textUnder(join(root, '.paper'));
+  assert.ok(!kept.includes(EMAIL) && !kept.includes('555 0134'), `the unredacted assignment was kept:\n${kept}`);
+});
+
+test('the goal, citation style, GPTZero consent and project readers refuse a config.toml linked out of .paper/', async () => {
+  const { root } = await verifiedPaper();
+  linkTo(join(root, '.paper', 'config.toml'), outsideFile('config.toml', `# ${SECRET}\n[project]\ngoal = "learning"\ncitation_style = "apa"\n[honesty]\ngptzero_consent = true\n`));
+  const refused = (e: unknown): boolean => e instanceof PaperLinkError && e.message.includes('config.toml');
+  assert.throws(() => readProjectConfig(root), refused);
+  // The cost cap's strict reader gives the refusal itself, not a "could not be read" ConfigFileError.
+  assert.throws(() => readPaperConfigStrict(root, 'budget'), refused);
+  assert.throws(() => readGoalFromConfig(root), refused);
+  assert.throws(() => resolveCitationStyle(root), refused);
+  assert.throws(() => readGptzeroConsent(root), refused);
+  // The router reads the goal: status and bare pensmith refuse rather than route as if the goal were draft.
+  for (const args of [['status'], []]) assertRefusedRead(runCli(args, root, { PENSMITH_OFFLINE: '1' }), 'config.toml');
+  // A config.toml that is merely broken still falls back.
+  rmSync(join(root, '.paper', 'config.toml'));
+  writeFileSync(join(root, '.paper', 'config.toml'), '[project\n');
+  assert.deepEqual(readProjectConfig(root), {});
+  assert.equal(readGoalFromConfig(root), 'draft');
 });

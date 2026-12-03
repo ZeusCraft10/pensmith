@@ -128,7 +128,8 @@ export async function askInTerminal(q: Question, invalid?: string, opts: AskOpti
 
 /**
  * Resolve the paper's display name + class: [project] title and class in
- * .paper/config.toml, else the folder's name and 'Unfiled'. Never throws.
+ * .paper/config.toml, else the folder's name and 'Unfiled'. Never throws,
+ * except to refuse a config.toml linked out of .paper/ (PaperLinkError).
  */
 function resolvePaperMeta(cwd: string): { name: string; class: string } {
   const name = path.basename(cwd) || 'Untitled paper';

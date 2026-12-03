@@ -5,11 +5,14 @@
 // or malformed file means "nothing configured", never an error. The cost cap
 // is the exception: it is a safety limit, so a file that does not parse must
 // stop paid calls rather than quietly lift the cap to the default
-// (readPaperConfigStrict). A config.toml in the project root is the user's own
-// file and is never read (an older pensmith's is moved by migrations/layout.ts).
+// (readPaperConfigStrict). A config.toml that is a link out of .paper/ is
+// refused by every reader (PaperLinkError), never read as "nothing configured":
+// that would quietly turn off a setting such as PII redaction. A config.toml
+// in the project root is the user's own file and is never read (an older
+// pensmith's is moved by migrations/layout.ts).
 
 import { existsSync } from 'node:fs';
-import { readFileGuardedSync } from './atomic-write.js';
+import { PaperLinkError, readFileGuardedSync } from './atomic-write.js';
 import { parse as parseToml } from 'smol-toml';
 import { paperConfigFile } from './paths.js';
 
@@ -43,6 +46,7 @@ function parseDetail(err: unknown): string {
  * missing or has no such table.
  *
  * @throws ConfigFileError — the file exists but cannot be read or is not TOML
+ * @throws PaperLinkError — the file is a link out of .paper/
  */
 export function readConfigTableStrict(file: string, table: string): Record<string, unknown> {
   if (!existsSync(file)) return {};
@@ -50,6 +54,7 @@ export function readConfigTableStrict(file: string, table: string): Record<strin
   try {
     text = readFileGuardedSync(file, 'utf8');
   } catch (e) {
+    if (e instanceof PaperLinkError) throw e;
     throw new ConfigFileError(file, `could not be read (${(e as Error).message})`, { cause: e });
   }
   try {
@@ -61,12 +66,14 @@ export function readConfigTableStrict(file: string, table: string): Record<strin
 
 /**
  * The `[table]` table of the config.toml at `file`. Empty when the file is
- * missing, unreadable or malformed, or has no such table. Never throws.
+ * missing, unreadable or malformed, or has no such table. Never throws, except
+ * to refuse a link out of .paper/ (PaperLinkError).
  */
 export function readConfigTable(file: string, table: string): Record<string, unknown> {
   try {
     return readConfigTableStrict(file, table);
-  } catch {
+  } catch (e) {
+    if (e instanceof PaperLinkError) throw e;
     return {};
   }
 }

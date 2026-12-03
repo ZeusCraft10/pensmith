@@ -21,13 +21,13 @@ export interface ResolvedStyle {
   warning?: string;
 }
 
-/** `[project] citation_style` from .paper/config.toml, if any. An unreadable file gives no choice. */
+/** `[project] citation_style` from .paper/config.toml, if any. An unreadable file gives no choice; a link out of .paper/ is refused. */
 function configuredStyle(paperRoot: string): string | null {
   const v = readProjectConfig(paperRoot)['citation_style'];
   return typeof v === 'string' && v.trim() ? v.trim() : null;
 }
 
-/** The citation style for the paper at `paperRoot`. Never throws. */
+/** The citation style for the paper at `paperRoot`. Never throws, except to refuse a link out of .paper/ (PaperLinkError). */
 export function resolveCitationStyle(paperRoot: string): ResolvedStyle {
   // The intake's answer: INTAKE.json's, or (for a paper an older intake
   // wrote) INTAKE.md's "Citation style:" line (intake-record.ts readIntake).

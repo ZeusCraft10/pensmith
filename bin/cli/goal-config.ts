@@ -15,7 +15,8 @@ export type Goal = 'draft' | 'learning' | 'both';
 /**
  * Read the educator-mode `goal` from .paper/config.toml `[project] goal`. Best-effort:
  * a missing/malformed config.toml or an unrecognized value defaults to 'draft'.
- * NEVER throws (readProjectConfig).
+ * Never throws, except to refuse a config.toml linked out of .paper/
+ * (PaperLinkError, from readProjectConfig).
  */
 export function readGoalFromConfig(paperRoot: string): Goal {
   const g = readProjectConfig(paperRoot)['goal'];
