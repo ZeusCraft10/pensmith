@@ -345,6 +345,10 @@ test("raw citations: a DOI, an identifier or an author-year citation inside a cl
       'It was in the CPR.\n', 'As in Fig. 2.\n', 'The claim is old [@k, p. 3].\n', 'It was printed in the U.S.\n',
       'Kant published it in 1781.\n', 'Kant published the first edition (1781).\n', 'It was printed in the 1780s.\n',
       'It was published in March 1781.\n', 'The sample was n = 1500.\n', 'The Critique of Pure Reason (CPR).\n',
+      // A square bracket ends one as a round one does: after a year in lower
+      // case, a citation with a year, words in lower case or an acronym.
+      'Kant published it [in 1781].\n', 'The claim is old [@k, 2020].\n', 'The claim is old [see above].\n',
+      'The Critique of Pure Reason [CPR].\n',
     ]) {
       const md = `${before}${opener}, vol. 2, p. 45 says otherwise [@kant1781].`;
       assert.deepEqual(raws(md), [], md);
@@ -398,8 +402,30 @@ test("raw citations: a DOI, an identifier or an author-year citation inside a cl
     ['Ghost, G. n.d.\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
     ['Ghost, G. Phantom letters. 2020.\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
     ['Ghost, G. Phantom letters, 2020.\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
-    // So is a publisher in brackets.
+    // A date in square brackets is one too, and so is a bracket that says
+    // the work is not out yet, whatever stands before it.
+    ['Ghost, G. [2020].\nQuarterly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Ghost, G. [n.d.].\nQuarterly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Ghost, G. [2020, March 3].\nQuarterly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Ghost, G. Phantom letters (in press).\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Ghost, G. Phantom letters (forthcoming).\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Ghost, G. Phantom letters [in press].\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    // An editor's marker before the date stands where a name would.
+    ['Ghost, G. (ed.) 2020.\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Ghost, G. (Ed.) 2020.\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Ghost, G., Phantom, P. (eds.) 2020.\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Ghost, G., Phantom, P. (Eds.) 2020.\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Ghost, G. (ed.) (2020).\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Ghost, G. [ed.] 2020.\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    // Initials and names joined by a no-break or a narrow no-break space.
+    ['Ghost, G. H.\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Ghost, G. H.\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Ghost, G. H.\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Gerald Ghost.\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    // So is a publisher in brackets, and a bracket of title words in either kind.
     ['Gerald Ghost, Phantom letters (Phantom Press).\nQuarterly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Ghost G, Phantom P. Phantom letters [Internet].\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Ghost, G. Phantom Letters [Review].\nQuarterly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
     // After a colon a word in -ly is a title: `In:` or a place of
     // publication may stand before it.
     ['Ghost, G. Phantom letters. In: Quarterly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],

@@ -1746,24 +1746,35 @@ function inEntry(md: string, start: number, end: number): boolean {
 // A capitalised word, an initial with its full stop, or joined initials
 // (`G.H.`, `J.R.R.`, `J.-P.`).
 const NAME_TOKEN = String.raw`(?:\p{Lu}\.(?:-?\p{Lu}\.)+|\p{Lu}[\p{L}'’-]*\.?)`;
+// The space between a byline's names: a no-break or a narrow no-break space
+// may keep initials together (`G.\u00a0H.`).
+const NAME_SPACE = String.raw`[ \t\u00a0\u202f]`;
 // The end of a byline, its closing marks taken off (sentenceOpensAt), where
 // a full stop after a capitalised word ends a name, not a sentence: `et
 // al.`, given names or initials after a comma (`Ghost, G.`, `Ghost, Gerald
 // H.`, `Smith, J.R.R.`), or two capitalised words or more (`Gerald Ghost.`,
 // `Smith J.`).
 const BYLINE_END = new RegExp(
-  String.raw`(?:\bet al\.|,[ \t]*${NAME_TOKEN}(?:[ \t]+${NAME_TOKEN})*|(?:^|[^\p{L}\p{N}.'’-])${NAME_TOKEN}(?:[ \t]+${NAME_TOKEN})+)$`,
+  String.raw`(?:\bet al\.|,${NAME_SPACE}*${NAME_TOKEN}(?:${NAME_SPACE}+${NAME_TOKEN})*|(?:^|[^\p{L}\p{N}.'’-])${NAME_TOKEN}(?:${NAME_SPACE}+${NAME_TOKEN})+)$`,
   'u',
 );
 // A date and the stop after it at the end of a line, its closing marks
-// taken off: a year (`2020.`, `2020a.`, `the 1780s.`), `n.d.`, or a bracket
-// that holds a year, `n.d.` or `in press` (`(2020).`, `(2020, March 3).`,
-// `(March 2020).`).
+// taken off: a year (`2020.`, `2020a.`, `the 1780s.`), `n.d.`, or a round or
+// square bracket that holds a year, `n.d.` or `in press` (`(2020).`, `(2020,
+// March 3).`, `(March 2020).`, `[2020].`). A square bracket that cites
+// (`[@k, 2020].`) is a citation, not a date.
 const YEAR = String.raw`(?<![\p{L}\p{N}])(?:1\d|20)\d{2}[a-z]?(?!\p{N})`;
+const DATED = String.raw`(?:${YEAR}|n\.[ \t]?d\.|in press|forthcoming)`;
 const DATE_END = new RegExp(
-  String.raw`(?:${YEAR}[.!?]|(?<![\p{L}\p{N}])n\.[ \t]?d\.|\([^()]*(?:${YEAR}|n\.[ \t]?d\.|in press|forthcoming)[^()]*\)[.!?])$`,
+  String.raw`(?:${YEAR}[.!?]|(?<![\p{L}\p{N}])n\.[ \t]?d\.|(?:\([^()]*${DATED}[^()]*\)|\[[^[\]@]*${DATED}[^[\]@]*\])[.!?])$`,
   'u',
 );
+// A bracket that says only that a work has no date yet (`(in press).`,
+// `[forthcoming].`, `(n.d.).`): an entry's, whatever word stands before it.
+const UNDATED_END = /[([][ \t]*(?:in press|forthcoming|n\.[ \t]?d\.)[ \t]*[)\]][.!?]$/u;
+// An editor's mark, which stands where a name would before a date (`Ghost,
+// G. (ed.) 2020.`).
+const EDITOR_MARK = /^[([]eds?\.[)\]]$/iu;
 // A month, and its day, before a year (`in March 1781.`).
 const MONTH_BEFORE = new RegExp(String.raw`\b(?:${MONTHS.join('|')}|(?:${MONTH_ABBREVIATIONS.join('|')})\.)(?:[ \t]+\d{1,2},?)?[ \t]*$`);
 
@@ -1790,11 +1801,13 @@ function sentenceOpensAt(md: string, at: number): Opening {
   if (bare.endsWith(':')) return 'colon';
   const date = DATE_END.exec(bare);
   if (date) {
+    if (UNDATED_END.test(bare)) return undefined;
     const last = /\S*$/.exec(bare.slice(0, date.index).replace(MONTH_BEFORE, '').trimEnd())![0];
-    return last === '' || last === 'al' || /[.,;:]$/.test(last) || /^\p{Lu}/u.test(last) ? undefined : 'sentence';
+    return last === '' || last === 'al' || /[.,;:]$/.test(last) || /^\p{Lu}/u.test(last) || EDITOR_MARK.test(last) ? undefined : 'sentence';
   }
-  const bracket = /\(([^()]*)\)[.!?]$/u.exec(bare);
-  if (bracket && titleLike(bracket[1]!) && !/^\s*\p{Lu}+\s*$/u.test(bracket[1]!)) return undefined;
+  const bracket = /(?:\(([^()]*)\)|\[([^[\]]*)\])[.!?]$/u.exec(bare);
+  const inBracket = bracket?.[1] ?? bracket?.[2];
+  if (inBracket !== undefined && titleLike(inBracket) && !/^\s*\p{Lu}+\s*$/u.test(inBracket)) return undefined;
   if (/[\p{N})\]][.!?]$/u.test(bare)) return 'sentence';
   if (/(?:^|[^\p{L}\p{N}])\p{Ll}[\p{L}\p{N}]*[.!?][)\]"'”’*_]*$/u.test(prev)) return /\bet al\.$/u.test(prev) ? undefined : 'sentence';
   return /\p{Lu}[\p{L}\p{N}'’-]*[.!?]$/u.test(bare) && !BYLINE_END.test(bare) ? 'sentence' : undefined;
