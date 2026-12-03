@@ -25,7 +25,7 @@
 // Anthropic recommends for it.
 
 import Anthropic from '@anthropic-ai/sdk';
-import { chokepointFetch, mayHaveReachedServer, missedDeadline } from '../http.js';
+import { causeChain, chokepointFetch, mayHaveReachedServer, missedDeadline } from '../http.js';
 import {
   EFFORTS,
   GenerationError,
@@ -190,13 +190,7 @@ function usageRows(
 
 /** The message of the innermost error `err` was caused by: what actually failed under the SDK's wrapping. */
 function firstFailure(err: unknown): string {
-  let e: unknown = err;
-  let message = err instanceof Error ? err.message : String(err);
-  for (let depth = 0; e instanceof Error && depth < 6; depth += 1) {
-    message = e.message;
-    e = (e as { cause?: unknown }).cause;
-  }
-  return message;
+  return causeChain(err).at(-1)?.message ?? String(err);
 }
 
 /** A pensmith error for what the SDK threw. */

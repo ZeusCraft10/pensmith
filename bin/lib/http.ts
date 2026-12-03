@@ -242,8 +242,8 @@ export class RequestNotResentError extends Error {
   }
 }
 
-/** `err` and the errors it was caused by, outermost first (an SDK wraps a fetch failure). */
-function causeChain(err: unknown): Error[] {
+/** `err` and the errors it was caused by, outermost first, at most six deep (an SDK wraps a fetch failure). */
+export function causeChain(err: unknown): Error[] {
   const out: Error[] = [];
   let e: unknown = err;
   for (let depth = 0; e instanceof Error && depth < 6; depth += 1) {

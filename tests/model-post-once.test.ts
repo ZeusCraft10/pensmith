@@ -130,6 +130,8 @@ test('an Anthropic request reset after the API read it is not handed back to the
       assert.match(e.message, /not sent again/, e.message);
       assert.match(e.message, /may still be billed/);
       assert.doesNotMatch(e.message, /could not reach|did not answer within/);
+      // It names what failed under the SDK's wrapping, not the wrapper.
+      assert.match(e.message, /broke after the request was sent \((other side closed|socket hang up|[^)]*ECONNRESET)/, e.message);
       return true;
     });
     assert.equal(hits(), 1, 'the SDK retry was refused');
