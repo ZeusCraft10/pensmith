@@ -19,7 +19,9 @@
 //
 // PURE module: no I/O.
 
+import { decodeEntities } from './csl-html.js';
 import { trimIdentifierTail } from './doi.js';
+import { ENTITY_NAME } from './html-entities.js';
 import { argumentEnd, structureTexmathCannotRead, TEXT_COMMANDS, unitsOutsideUnitArgument, unlistedMathCommands } from './tex-math.js';
 
 /** One cited work inside a cluster. */
@@ -2144,6 +2146,12 @@ const MAY_CLOSE_SINGLE = /(?<=\S)['’](?![\p{L}\p{N}])/gu;
 
 // A backslash before ASCII punctuation, which prints the character it escapes.
 export const ESCAPED_PUNCT = new RegExp(String.raw`\\([${ASCII_PUNCT}])`, 'g');
+// What Pandoc prints otherwise than typed in a quotation's text: a backslash
+// escape, and a character reference (`&rsquo;`, `&#8209;`), outside a code
+// span. A code span, an escaped `\&` and a name HTML does not define are
+// printed as typed. A run of backticks that no run as long closes is not
+// code, though its last backtick may open a shorter span, as in Pandoc.
+const PRINTED_OTHERWISE = new RegExp(String.raw`(\`+)(?!\`)[\s\S]*?(?<!\`)\1(?!\`)|\\([${ASCII_PUNCT}])|&(?:#[xX][0-9a-fA-F]+|#\d+|${ENTITY_NAME});`, 'g');
 
 function quoteText(inner: string): string {
   // Last first, on the text already edited, and not through replaceCitations:
@@ -2155,7 +2163,10 @@ function quoteText(inner: string): string {
   const cites = inner.includes('@') ? findCitations(inner) : [];
   lastStructure = saved;
   for (const c of cites.reverse()) text = text.slice(0, c.start) + text.slice(c.end);
-  text = text.replace(ESCAPED_PUNCT, '$1');
+  // The words as Pandoc prints them, so that Pass 3 compares what the reader
+  // sees: "Horton&rsquo;s" is "Horton’s".
+  text = text.replace(PRINTED_OTHERWISE, (m, code: string | undefined, escaped: string | undefined) =>
+    code !== undefined ? m : escaped ?? decodeEntities(m));
   return text.replace(/\s+/g, ' ').trim().replace(/[\s.,;:]+$/u, '');
 }
 

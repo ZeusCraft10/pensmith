@@ -89,6 +89,33 @@ test('pass 3: a DOI written as a link, with a doi: prefix or only in the url fie
   }
 });
 
+// Pandoc prints a named or numeric character reference as its character
+// ("Horton&rsquo;s" as "Horton’s"), so the quotation the reader sees is the
+// source's words. Pass 3 compared the reference as typed ("Horton rsquo s")
+// and blocked a faithful quotation. One escaped with a backslash, or in code,
+// is printed as typed, and so is a name HTML does not define.
+test('pass 3: a character reference in a quotation is read as the character Pandoc prints', async () => {
+  const quotes = [
+    'Our main result shows that by modifying Horton&rsquo;s construction',
+    'A natural approach to the Big&#8209;line Big&ndash;clique Conjecture is to find&nbsp;holes in planar point sets',
+    'Our main result shows that by modifying Horton&#x2019;s construction',
+    // Printed as typed, so the reader sees words the source does not print.
+    'Our main result shows that by modifying Horton\\&rsquo;s construction',
+    'Our main result shows that by modifying Horton&bogus;s construction',
+    'Our main result shows that by modifying `Horton&rsquo;s` construction',
+    // A changed word is still found out.
+    'Our main result shows that by changing Horton&rsquo;s construction',
+  ];
+  const results = await withContactEmail(undefined, () => runPass3(draftQuoting(quotes), new Map([[KEY, { DOI, ...WORK }]])));
+  assert.deepEqual(
+    results.map((r) => r.verdict),
+    ['OK', 'OK', 'OK', 'NOT_FOUND', 'NOT_FOUND', 'NOT_FOUND', 'NOT_FOUND'],
+    results.map((r) => `${r.verdict}: ${r.quoteSnippet}: ${r.reason}`).join('\n'),
+  );
+  // The row shows the quotation as the reader sees it.
+  assert.equal(results[1]!.quoteSnippet, 'A natural approach to the Big‑line Big–c');
+});
+
 test('pass 3: a quotation of two words outside its bracket is left alone, never NOT_FOUND', async () => {
   const results = await withContactEmail(undefined, () => runPass3(draftQuoting(['[Horton\'s construction] is false', '[It] is false']), new Map([[KEY, { DOI, ...WORK }]])));
   assert.deepEqual(results, []);
