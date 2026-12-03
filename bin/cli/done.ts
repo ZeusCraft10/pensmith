@@ -801,7 +801,7 @@ export const doneCommand = defineCommand({
     // A Markdown export never needs Pandoc, so it is not probed for.
     const pandoc = requested === 'md' ? false : isPandocPresent();
     const format: ExportFormat = (requested as ExportFormat | undefined) ?? (pandoc ? 'docx' : 'md');
-    const unavailable = formatUnavailable(format, pandoc);
+    const unavailable = formatUnavailable(format, pandoc, paperDir(paperRoot));
     if (unavailable) {
       process.stdout.write(
         `pensmith done: ${unavailable.reason} Nothing was exported.\n  ${unavailable.remedy}\n`,

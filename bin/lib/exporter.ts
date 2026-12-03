@@ -658,19 +658,29 @@ async function pandocExport(
 export const EXPORT_FORMATS = ['docx', 'pdf', 'latex', 'md'] as const;
 export type ExportFormat = (typeof EXPORT_FORMATS)[number];
 
+/** The start of the name of an export's staging folder, made in .paper/ (mkdtemp adds the rest). */
+const STAGE_PREFIX = '.export-';
+
 /**
  * Why `format` cannot be made on this machine, and what to install, or null
  * when it can: a docx or pdf needs Pandoc, and a pdf pdflatex too (the TeX
- * engine Pandoc uses). `pdfEnginePresent` is asked only for a pdf.
+ * engine Pandoc uses). `pdfEnginePresent` is asked only for a pdf. A program
+ * PATH offers only through a relative entry is named (the export would
+ * refuse to run it), looked for from where the export runs it: its staging
+ * folder in `paper` (the paper's .paper/ folder), and the current folder.
  */
 export function formatUnavailable(
   format: ExportFormat,
   pandocPresent: boolean,
+  paper: string,
   pdfEnginePresent: () => boolean = isPdfEnginePresent,
 ): { reason: string; remedy: string } | null {
   if (format !== 'docx' && format !== 'pdf') return null;
+  // The staging folder is made only once the export starts; a name in the
+  // same folder resolves a relative entry (`../../tools`) as it will.
+  const runFrom = [join(paper, STAGE_PREFIX), process.cwd()];
   if (!pandocPresent) {
-    const relative = relativePathProgram('pandoc');
+    const relative = relativePathProgram('pandoc', runFrom);
     if (relative) return onRelativePath('Pandoc', relative.entry, format, 'md');
     return {
       reason: `Pandoc is not installed, so a .${format} cannot be made.`,
@@ -678,7 +688,7 @@ export function formatUnavailable(
     };
   }
   if (format === 'pdf' && !pdfEnginePresent()) {
-    const relative = relativePathProgram('pdflatex');
+    const relative = relativePathProgram('pdflatex', runFrom);
     if (relative) return onRelativePath('pdflatex', relative.entry, format, 'docx or md');
     return {
       reason: 'No PDF engine is installed (Pandoc needs pdflatex), so a .pdf cannot be made.',
@@ -967,10 +977,10 @@ export async function exportDraft(opts: ExportOptions): Promise<ExportResult> {
 
   // A Markdown export never needs Pandoc, so it is not probed for.
   const pandoc = format === 'md' ? false : (opts.pandocPresent ?? isPandocPresent());
-  const unavailable = formatUnavailable(format, pandoc);
+  const unavailable = formatUnavailable(format, pandoc, paper);
   if (unavailable) throw new ExportError('missing-tool', `${unavailable.reason} ${unavailable.remedy}`);
 
-  const stage = await makeTempDir(paper, '.export-');
+  const stage = await makeTempDir(paper, STAGE_PREFIX);
   try {
     const files: string[] = [];
     if (exported.length > 0) {
