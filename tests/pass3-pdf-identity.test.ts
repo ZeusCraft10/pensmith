@@ -319,6 +319,12 @@ for (const title of ['Time cells in the hippocampus', 'Attention is not unitary'
 // Other journals open a commentary, a discussion or a reply with other words,
 // on a line of their own between its own title and byline and the work's.
 const TIME_CELLS = 'Time cells in the hippocampus';
+// The work as a reference names it: as a journal club or a highlight prints
+// it (DOE_REF), and as a Frontiers sidebar's citation line does (FRONTIERS_REF).
+const DOE_REF = `Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`;
+const FRONTIERS_REF = `Doe J and Roe K (2014) ${TIME_CELLS}. Front. Psychol. 5:123.`;
+/** The work, as pdfIdentity is asked about it. */
+const DOE_ROE_WORK = { title: TIME_CELLS, names: [{ family: 'Doe' }, { family: 'Roe' }] };
 /** A piece about the work: `above`, then the work's title and authors as a reference names them, then the piece's own sentence. */
 const overTimeCells = (above: readonly string[]): string[] => [...above, TIME_CELLS, 'by Doe, J., and Roe, K. (2014). Front. Psychol. 5:123.', COMMENTARY_SAYS];
 const aboutTimeCells = (intro: readonly string[]): string[] => overTimeCells(['Why rhythm is not attention', 'John Smith', 'University of Somewhere', ...intro]);
@@ -495,22 +501,22 @@ for (const [title, above] of [
   [TIME_CELLS, ['Citation: Doe J, Roe K.', `${TIME_CELLS}. Brain Sci. 2014, 5, 123.`]],
   [TIME_CELLS, [`Citation: Doe J, Roe K. ${TIME_CELLS}.`, 'Brain Sci. 2014, 5, 123.']],
   // Its label on a line of its own, under the dates of a journal's sidebar, as Frontiers sets them.
-  [TIME_CELLS, ['Accepted: 8 May 2014', 'Published: 12 May 2014', 'Citation:', `Doe J and Roe K (2014) ${TIME_CELLS}. Front. Psychol. 5:123.`]],
+  [TIME_CELLS, ['Accepted: 8 May 2014', 'Published: 12 May 2014', 'Citation:', FRONTIERS_REF]],
   // Under the sidebar's other fields: an editor named under the field's label, keywords.
-  [TIME_CELLS, ['Edited by:', 'Jane Editor', 'Citation:', `Doe J and Roe K (2014) ${TIME_CELLS}. Front. Psychol. 5:123.`]],
-  [TIME_CELLS, ['Keywords: time cells, hippocampus, memory', `Citation: Doe J and Roe K (2014) ${TIME_CELLS}. Front. Psychol. 5:123.`]],
+  [TIME_CELLS, ['Edited by:', 'Jane Editor', 'Citation:', FRONTIERS_REF]],
+  [TIME_CELLS, ['Keywords: time cells, hippocampus, memory', `Citation: ${FRONTIERS_REF}`]],
   [TIME_CELLS, ['Research Article', `Cite this article as: Doe and Roe: ${TIME_CELLS}. BMC Neurosci 2014, 5:123.`]],
   [TIME_CELLS, ['Academic Editor: Jane Editor', `Citation: Doe, J.; Roe, K. ${TIME_CELLS}. Brain Sci. 2014, 5, 123.`]],
-  [TIME_CELLS, ['Reviewed by: John Reviewer', `Citation: Doe J and Roe K (2014) ${TIME_CELLS}. Front. Psychol. 5:123.`]],
-  [TIME_CELLS, ['Correspondence: Jane Doe', `Citation: Doe J and Roe K (2014) ${TIME_CELLS}. Front. Psychol. 5:123.`]],
-  [TIME_CELLS, ['Correspondence to: Jane Doe', `Citation: Doe J and Roe K (2014) ${TIME_CELLS}. Front. Psychol. 5:123.`]],
-  [TIME_CELLS, ['Reprint requests to: Jane Doe', `Citation: Doe J and Roe K (2014) ${TIME_CELLS}. Front. Psychol. 5:123.`]],
+  [TIME_CELLS, ['Reviewed by: John Reviewer', `Citation: ${FRONTIERS_REF}`]],
+  [TIME_CELLS, ['Correspondence: Jane Doe', `Citation: ${FRONTIERS_REF}`]],
+  [TIME_CELLS, ['Correspondence to: Jane Doe', `Citation: ${FRONTIERS_REF}`]],
+  [TIME_CELLS, ['Reprint requests to: Jane Doe', `Citation: ${FRONTIERS_REF}`]],
   // A field's label of the sidebar's own, with its value on the next line, is no heading that introduces another work.
-  [TIME_CELLS, ['DOI:', `Citation: Doe J and Roe K (2014) ${TIME_CELLS}. Front. Psychol. 5:123.`]],
-  [TIME_CELLS, ['Specialty section:', `Citation: Doe J and Roe K (2014) ${TIME_CELLS}. Front. Psychol. 5:123.`]],
-  [TIME_CELLS, ['Funding:', 'Citation:', `Doe J and Roe K (2014) ${TIME_CELLS}. Front. Psychol. 5:123.`]],
+  [TIME_CELLS, ['DOI:', `Citation: ${FRONTIERS_REF}`]],
+  [TIME_CELLS, ['Specialty section:', `Citation: ${FRONTIERS_REF}`]],
+  [TIME_CELLS, ['Funding:', 'Citation:', FRONTIERS_REF]],
   // Reviewers named one to a line under the field's label.
-  [TIME_CELLS, ['Reviewed by:', 'Maria Rossi', 'Paolo Bianchi', 'Citation:', `Doe J and Roe K (2014) ${TIME_CELLS}. Front. Psychol. 5:123.`]],
+  [TIME_CELLS, ['Reviewed by:', 'Maria Rossi', 'Paolo Bianchi', 'Citation:', FRONTIERS_REF]],
   // ... and right above the title, a name of three words first.
   [TIME_CELLS, ['Reviewed by:', 'Maria Rossi', 'Paolo Bianchi']],
   [TIME_CELLS, ['Reviewed by:', 'Anna Maria Verdi', 'Paolo Bianchi']],
@@ -533,7 +539,7 @@ for (const [title, above] of [
   ]],
   [TIME_CELLS, [
     'Reviewed by:', 'Maria R. Rossi, University of Elsewhere', 'Paolo G. Bianchi, University of Pisa', 'Citation:',
-    `Doe J and Roe K (2014) ${TIME_CELLS}. Front. Psychol. 5:123.`,
+    FRONTIERS_REF,
   ]],
   // Each name in the list set the same way: with an email, under a label
   // that gives its first name and affiliation on its line, or with an
@@ -578,44 +584,44 @@ for (const [above, below] of [
   [[`Revisiting Doe J, Roe K. ${TIME_CELLS}`, 'John Smith, University of Somewhere']],
   [[`Revisiting Doe J, Roe K. ${TIME_CELLS}`, 'J. Smith']],
   [[`Revisiting Doe J, Roe K. ${TIME_CELLS}`]],
-  [['Journal Club', 'Why rhythm is not attention', `Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
-  [['Journal Club', 'Why rhythm is not attention', `Citation: Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
+  [['Journal Club', 'Why rhythm is not attention', DOE_REF]],
+  [['Journal Club', 'Why rhythm is not attention', `Citation: ${DOE_REF}`]],
   [['Evaluation of:', `Doe J, Roe K. ${TIME_CELLS}. Brain Sci 2014;5:123.`]],
   [['Research Highlight', 'Doe J, Roe K.', `${TIME_CELLS}. Brain Sci 2014;5:123.`]],
   // The same with a citation's label, which a sidebar's own citation line prints.
   [['Evaluation of:', `Citation: Doe J, Roe K. ${TIME_CELLS}. Brain Sci 2014;5:123.`]],
-  [['Research Highlight', `Citation: Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
+  [['Research Highlight', `Citation: ${DOE_REF}`]],
   // A reference no title rule reads as a line of its own ("5:123 (2014)").
   [['Why rhythm is not attention', `Doe J, Roe K. ${TIME_CELLS}. Brain Sci 5:123 (2014).`]],
   // The commentary's byline set below the work's.
-  [['Why rhythm is not attention', `Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`], ['John Smith']],
+  [['Why rhythm is not attention', DOE_REF], ['John Smith']],
   [[`Citation impact of Doe and Roe: ${TIME_CELLS}`]],
   // A labelled reference under another title in title case or capitals.
-  [['Why Rhythm Is Not Attention', `Citation: Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
-  [['WHY RHYTHM IS NOT ATTENTION', `Citation: Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
-  [['Timing Without Time Cells', `Cite as: Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
-  [['Why Rhythm Is Not Attention', 'Citation:', `Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
-  [['Time Cells Revisited: Rhythm Not Attention', `Citation: Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
+  [['Why Rhythm Is Not Attention', `Citation: ${DOE_REF}`]],
+  [['WHY RHYTHM IS NOT ATTENTION', `Citation: ${DOE_REF}`]],
+  [['Timing Without Time Cells', `Cite as: ${DOE_REF}`]],
+  [['Why Rhythm Is Not Attention', 'Citation:', DOE_REF]],
+  [['Time Cells Revisited: Rhythm Not Attention', `Citation: ${DOE_REF}`]],
   // A short title of a few capitalised words, which reads as one name, over a
   // citation line on one line or two, and a title that reads as two names.
-  [['Rhythmic Attention Revisited', `Citation: Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
-  [['TIME CELLS RECONSIDERED', `Citation: Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
-  [['RHYTHMIC ATTENTION REVISITED', `Citation: Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
-  [['Rhythmic Attention Revisited', 'Citation:', `Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
-  [['TIME CELLS RECONSIDERED', 'Citation:', `Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
-  [['Rhythm and Attention', `Citation: Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
+  [['Rhythmic Attention Revisited', `Citation: ${DOE_REF}`]],
+  [['TIME CELLS RECONSIDERED', `Citation: ${DOE_REF}`]],
+  [['RHYTHMIC ATTENTION REVISITED', `Citation: ${DOE_REF}`]],
+  [['Rhythmic Attention Revisited', 'Citation:', DOE_REF]],
+  [['TIME CELLS RECONSIDERED', 'Citation:', DOE_REF]],
+  [['Rhythm and Attention', `Citation: ${DOE_REF}`]],
   // A title that names the work's authors, which reads as two names ("Why Doe", "Roe Are Wrong").
-  [['Why Doe and Roe Are Wrong', `Citation: Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
-  [['What Doe and Roe Missed', 'Citation:', `Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
+  [['Why Doe and Roe Are Wrong', `Citation: ${DOE_REF}`]],
+  [['What Doe and Roe Missed', 'Citation:', DOE_REF]],
   // ... or as one name that ends in a full stop, of more words than a name has.
-  [["Doe's Hippocampal Clock Model Reconsidered.", `Citation: Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
-  [["Doe's Hippocampal Clock Model Reconsidered.", 'Citation:', `Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
-  [["DOE'S HIPPOCAMPAL CLOCK MODEL RECONSIDERED.", `Citation: Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
+  [["Doe's Hippocampal Clock Model Reconsidered.", `Citation: ${DOE_REF}`]],
+  [["Doe's Hippocampal Clock Model Reconsidered.", 'Citation:', DOE_REF]],
+  [["DOE'S HIPPOCAMPAL CLOCK MODEL RECONSIDERED.", `Citation: ${DOE_REF}`]],
   // A reference under a field's label that introduces it, or a précis's.
-  [['Source:', `Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
-  [['Paper:', `Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
-  [['Précis', `Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
-  [['Target article:', `Citation: Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
+  [['Source:', DOE_REF]],
+  [['Paper:', DOE_REF]],
+  [['Précis', DOE_REF]],
+  [['Target article:', `Citation: ${DOE_REF}`]],
 ] as Array<[string[], string[]?]>) {
   test(`pass 3: "${above.join(' / ').slice(0, 70)}"${below ? ` and "${below.join(' / ')}" below` : ''} over the work's title and byline is not confirmed as the work`, async () => {
     const pdf = textPdf([...above, TIME_CELLS, 'Jane Doe and Kim Roe', ...(below ?? []), COMMENTARY_SAYS]);
@@ -630,9 +636,9 @@ for (const [above, below] of [
 test('pass 3: a précis\'s heading with its accent as a combining mark, over a reference to the work, is not confirmed as the work', () => {
   const decomposed = 'Précis'.normalize('NFD');
   assert.notEqual(decomposed, 'Précis');
-  for (const reference of [`Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`, `Citation: Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]) {
+  for (const reference of [DOE_REF, `Citation: ${DOE_REF}`]) {
     const text = [decomposed, reference, TIME_CELLS, 'Jane Doe and Kim Roe', COMMENTARY_SAYS].join('\n');
-    const identity = pdfIdentity(text, { title: TIME_CELLS, names: [{ family: 'Doe' }, { family: 'Roe' }] });
+    const identity = pdfIdentity(text, DOE_ROE_WORK);
     assert.equal(identity.kind, 'uncertain', reference);
   }
 });
@@ -645,11 +651,10 @@ test('pass 3: a title in title case or capitals that names the work\'s authors, 
     'Beyond Doe and Roe', 'Against Doe and Roe', 'Why Doe and Roe Are Wrong', 'Time Without Doe and Roe', 'After Doe and Roe',
     'Not So Fast, Doe and Roe', 'BEYOND DOE AND ROE', 'Beyond Time Cells, Doe and Roe', 'What Doe and Roe Missed',
   ];
-  const reference = `Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`;
   for (const title of titles) {
-    for (const cite of [[`Citation: ${reference}`], ['Citation:', reference]]) {
+    for (const cite of [[`Citation: ${DOE_REF}`], ['Citation:', DOE_REF]]) {
       const text = [title, ...cite, TIME_CELLS, 'Jane Doe and Kim Roe', COMMENTARY_SAYS].join('\n');
-      const identity = pdfIdentity(text, { title: TIME_CELLS, names: [{ family: 'Doe' }, { family: 'Roe' }] });
+      const identity = pdfIdentity(text, DOE_ROE_WORK);
       assert.equal(identity.kind, 'uncertain', [title, ...cite].join(' / '));
     }
   }
