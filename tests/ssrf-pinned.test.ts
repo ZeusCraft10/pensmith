@@ -1,7 +1,8 @@
 // tests/ssrf-pinned.test.ts — the SSRF guard checks the address pensmith
-// connects to, and does not refuse every link on a proxy-only network.
+// connects to, does not refuse every link on a proxy-only network, and its
+// lookup counts against the request's deadline.
 //
-// Two defects in bin/lib/http.ts:
+// Three defects in bin/lib/http.ts:
 //
 // - The guard looked a host up, checked the answer, and then let the socket
 //   look it up again. A name whose first answer is public and whose second is
@@ -10,22 +11,30 @@
 //   and the guard, failing closed, refused every link a registry record or a
 //   page names: each Pass 3 PDF and each `add <url>`. Pass 3 then said the
 //   link "points to a private or local address", which it never saw.
+// - The guard's lookup ran before the request's timeoutMs started. A resolver
+//   that hangs then held the request, and the command waiting on it, for as
+//   long as the resolver liked; and a lookup that answered late still sent the
+//   request, with a fresh deadline.
 //
-// Every name here is under .example, every lookup is answered by a stub, and
-// every server is on 127.0.0.1, so nothing leaves the machine.
+// Every name here is under .example, every lookup is answered by a stub (late,
+// or never, in the deadline tests), and every server is on 127.0.0.1, so
+// nothing leaves the machine.
 
-import { test, before, after } from 'node:test';
+import { test, before, after, mock } from 'node:test';
 import assert from 'node:assert/strict';
+import dns from 'node:dns';
+import dnsPromises from 'node:dns/promises';
 import diagnosticsChannel from 'node:diagnostics_channel';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { syncBuiltinESMExports } from 'node:module';
 import type * as net from 'node:net';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { MockAgent, getGlobalDispatcher, setGlobalDispatcher } from 'undici';
-import { checkSsrf, fetch as httpFetch, SsrfBlockedError, _resetBucketsForTest } from '../bin/lib/http.js';
+import { checkSsrf, fetch as httpFetch, HttpDeadlineError, SsrfBlockedError, _resetBucketsForTest } from '../bin/lib/http.js';
 import { workText } from '../bin/lib/verify/source-text.js';
-import { startFakeProxy, withNetworkEnv } from './lib/net-harness.js';
+import { settle, startFakeProxy, withNetworkEnv, type FakeProxy } from './lib/net-harness.js';
 import { JSON_HEADERS, withDns, type DnsAnswer } from './lib/mock-registries.js';
 
 // The live transport is under test, not cassette replay (each test file runs
@@ -90,25 +99,31 @@ test('a name that answers a public address to the check and 127.0.0.1 to the con
   });
 });
 
+/** Requests undici created for `host` while `fn` ran, as origin + path. */
+async function requestsCreatedFor<T>(host: string, fn: () => Promise<T>): Promise<{ value: T; created: string[] }> {
+  const created: string[] = [];
+  const onCreate = (message: unknown): void => {
+    const { origin, path: reqPath } = (message as { request: { origin: unknown; path: string } }).request;
+    if (String(origin).includes(host)) created.push(`${String(origin)}${reqPath}`);
+  };
+  diagnosticsChannel.subscribe('undici:request:create', onCreate);
+  try {
+    return { value: await fn(), created };
+  } finally {
+    diagnosticsChannel.unsubscribe('undici:request:create', onCreate);
+  }
+}
+
 // A refusal made only when a socket connects never sees a request sent on a
 // kept-alive socket, opened while the name still answered a public address.
 // So a direct request is refused on pensmith's own lookup before it is handed
 // to the connection pool, and the connection checks its own answer again.
 test('with no proxy, a name that looks up to a private address is refused before the request is handed to the connection pool', async () => {
-  const dispatched: string[] = [];
-  const onCreate = (message: unknown): void => {
-    const { origin, path: reqPath } = (message as { request: { origin: unknown; path: string } }).request;
-    if (String(origin).includes('pooled.example')) dispatched.push(`${String(origin)}${reqPath}`);
-  };
-  diagnosticsChannel.subscribe('undici:request:create', onCreate);
-  try {
-    await withNetworkEnv({}, () => withDns(() => LOOPBACK, () => assert.rejects(
+  const { created } = await requestsCreatedFor('pooled.example', () =>
+    withNetworkEnv({}, () => withDns(() => LOOPBACK, () => assert.rejects(
       httpFetch('http://pooled.example/paper.pdf', { source: 'generic', noCache: true, noRetry: true, timeoutMs: 5_000 }),
-      isBlocked('private_address'))));
-  } finally {
-    diagnosticsChannel.unsubscribe('undici:request:create', onCreate);
-  }
-  assert.deepEqual(dispatched, [], 'the request was handed to the connection pool before it was refused');
+      isBlocked('private_address')))));
+  assert.deepEqual(created, [], 'the request was handed to the connection pool before it was refused');
 });
 
 test('on a network where only the proxy resolves names, a link a registry names is fetched through the proxy', async () => {
@@ -213,4 +228,133 @@ test('Pass 3 says a PDF link\'s host could not be looked up, never that it is a 
     setGlobalDispatcher(prev);
     await agent.close();
   }
+});
+
+// ---- The guard's lookup and the request's deadline ----
+
+const TIMEOUT_MS = 300;
+// Keeps a regression from hanging the run; far above TIMEOUT_MS.
+const GUARD_MS = 5_000;
+
+/**
+ * Answer every DNS lookup in this process with PUBLIC after `afterMs`, or
+ * never when it is null. The lookups are put back afterwards.
+ */
+async function withSlowDns<T>(afterMs: number | null, fn: () => Promise<T>): Promise<T> {
+  const answer = (): Promise<DnsAnswer> => new Promise((resolve) => {
+    if (afterMs !== null) setTimeout(() => resolve(PUBLIC), afterMs);
+  });
+  type Cb = (err: Error | null, address?: string | DnsAnswer, family?: number) => void;
+  const callbackLookup = mock.method(dns, 'lookup', (_host: string, options: unknown, cb?: Cb) => {
+    const done = (typeof options === 'function' ? options : cb) as Cb;
+    const all = typeof options === 'object' && options !== null && (options as { all?: boolean }).all === true;
+    void answer().then((got) => (all ? done(null, got) : done(null, got[0]!.address, got[0]!.family)));
+  });
+  const promiseLookup = mock.method(dnsPromises, 'lookup', async (_host: string, options?: { all?: boolean }) => {
+    const got = await answer();
+    return options?.all ? got : got[0];
+  });
+  syncBuiltinESMExports();
+  try {
+    return await fn();
+  } finally {
+    callbackLookup.mock.restore();
+    promiseLookup.mock.restore();
+    syncBuiltinESMExports();
+  }
+}
+
+const getPdf = (url: string) => httpFetch(url, { source: 'generic', noCache: true, noRetry: true, timeoutMs: TIMEOUT_MS });
+
+function assertLookupDeadline(r: Awaited<ReturnType<typeof settle>>, host: string): void {
+  assert.notEqual(r.outcome, 'hung', `the request was still waiting on the lookup after ${GUARD_MS} ms; timeoutMs was ${TIMEOUT_MS}`);
+  assert.equal(r.outcome, 'error', 'the request must fail at its deadline');
+  assert.ok(r.error instanceof HttpDeadlineError, `expected a deadline error, got ${String(r.error)}`);
+  assert.equal(r.error.mayHaveReachedServer, false, 'nothing was sent while the name was being looked up');
+  assert.match(r.error.message, new RegExp(`looking up ${host.replace(/\./g, '\\.')} took more than ${TIMEOUT_MS} ms`), r.error.message);
+  assert.ok(r.ms < 2_000, `failed after ${r.ms} ms; timeoutMs was ${TIMEOUT_MS}`);
+}
+
+/** Run `fn` with a fake proxy configured for every request, then close it. */
+async function viaProxy<T>(fn: (proxy: FakeProxy) => Promise<T>): Promise<T> {
+  const proxy = await startFakeProxy();
+  try {
+    return await withNetworkEnv({ HTTP_PROXY: proxy.url, http_proxy: proxy.url, NO_PROXY: '', no_proxy: '' }, () => fn(proxy));
+  } finally {
+    await proxy.close();
+  }
+}
+
+test('a lookup that never answers ends a direct request at its deadline, with nothing sent', async () => {
+  const host = 'hang-direct.example';
+  const { value: r, created } = await requestsCreatedFor(host, () =>
+    withNetworkEnv({}, () => withSlowDns(null, () => settle(getPdf(`http://${host}/paper.pdf`), GUARD_MS))));
+  assertLookupDeadline(r, host);
+  assert.deepEqual(created, [], 'a request was handed to the connection pool');
+});
+
+test('a lookup that never answers ends a proxied request at its deadline, and the proxy is never asked', async () => {
+  const host = 'hang-proxied.example';
+  await viaProxy(async (proxy) => {
+    const r = await withSlowDns(null, () => settle(getPdf(`http://${host}/paper.pdf`), GUARD_MS));
+    assertLookupDeadline(r, host);
+    assert.deepEqual(proxy.requestLines, [], 'the proxy was sent the request');
+  });
+});
+
+test('a lookup that never answers ends the request at its deadline under a dispatcher someone else installed', async () => {
+  const host = 'hang-installed.example';
+  const prev = getGlobalDispatcher();
+  const agent = new MockAgent();
+  agent.disableNetConnect();
+  agent.get(`http://${host}`).intercept({ path: '/paper.pdf' }).reply(200, '%PDF-1.4');
+  setGlobalDispatcher(agent);
+  _resetBucketsForTest();
+  try {
+    const r = await withNetworkEnv({}, () => withSlowDns(null, () => settle(getPdf(`http://${host}/paper.pdf`), GUARD_MS)));
+    assertLookupDeadline(r, host);
+    assert.equal(agent.pendingInterceptors().length, 1, 'the installed dispatcher was sent the request');
+  } finally {
+    setGlobalDispatcher(prev);
+    await agent.close();
+  }
+});
+
+// The lookup answers a public address, but only after the deadline: the
+// request has already failed, so it must not be sent once the answer comes.
+const LATE_MS = TIMEOUT_MS + 400;
+const afterLateAnswer = (): Promise<void> => new Promise((r) => setTimeout(r, LATE_MS + 300));
+
+test('a lookup that answers after the deadline sends nothing on a direct route', async () => {
+  const host = 'late-direct.example';
+  const { value: r, created } = await requestsCreatedFor(host, () =>
+    withNetworkEnv({}, () => withSlowDns(LATE_MS, async () => {
+      const got = await settle(getPdf(`http://${host}/paper.pdf`), GUARD_MS);
+      await afterLateAnswer();
+      return got;
+    })));
+  assertLookupDeadline(r, host);
+  assert.deepEqual(created, [], 'the request was handed to the connection pool after its deadline');
+});
+
+test('a lookup that answers after the deadline sends nothing through a proxy', async () => {
+  const host = 'late-proxied.example';
+  await viaProxy(async (proxy) => {
+    const r = await withSlowDns(LATE_MS, async () => {
+      const got = await settle(getPdf(`http://${host}/paper.pdf`), GUARD_MS);
+      await afterLateAnswer();
+      return got;
+    });
+    assertLookupDeadline(r, host);
+    assert.deepEqual(proxy.requestLines, [], 'the proxy was sent the request after its deadline');
+  });
+});
+
+test('a lookup that answers in time leaves the rest of the deadline to the request, which succeeds', async () => {
+  await viaProxy(async (proxy) => {
+    const r = await withSlowDns(50, () => settle(getPdf('http://prompt.example/paper.pdf'), GUARD_MS));
+    assert.equal(r.outcome, 'ok', `the request must succeed; got ${String(r.error)}`);
+    assert.equal(r.value?.status, 200);
+    assert.deepEqual(proxy.requestLines, ['CONNECT prompt.example:80 HTTP/1.1', 'tunnel: GET /paper.pdf HTTP/1.1']);
+  });
 });

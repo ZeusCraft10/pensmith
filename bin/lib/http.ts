@@ -198,21 +198,34 @@ function tunnelsStillOpening(first: number, last: number): AbortController[] {
   return out;
 }
 
+/**
+ * Where a request was when its deadline passed: pensmith was still looking
+ * its host up before sending it, the proxy had not opened its tunnel, or it
+ * had been sent and no response head came back.
+ */
+export type DeadlineStage = 'lookup' | 'tunnel' | 'response';
+
+const DEADLINE_TEXT: Record<DeadlineStage, (host: string, timeoutMs: number) => string> = {
+  lookup: (host, ms) => `http: looking up ${host} took more than ${ms} ms, so nothing was sent (deadline exceeded)`,
+  tunnel: (host, ms) => `http: the proxy did not open a tunnel to ${host} within ${ms} ms (deadline exceeded)`,
+  response: (host, ms) => `http: no response from ${host} within ${ms} ms (deadline exceeded)`,
+};
+
 /** No response headers arrived within the request's timeout. */
 export class HttpDeadlineError extends Error {
   readonly code = 'PENSMITH_HTTP_DEADLINE';
+  readonly stage: DeadlineStage;
   /**
-   * False only when the request was still waiting for the proxy to open its
-   * tunnel, so none of it reached the server and sending it again is safe.
+   * False when the request was still being looked up, or still waiting for
+   * the proxy to open its tunnel: none of it reached the server, and sending
+   * it again is safe.
    */
   readonly mayHaveReachedServer: boolean;
-  constructor(url: string, timeoutMs: number, mayHaveReachedServer: boolean) {
-    const host = new URL(url).host;
-    super(mayHaveReachedServer
-      ? `http: no response from ${host} within ${timeoutMs} ms (deadline exceeded)`
-      : `http: the proxy did not open a tunnel to ${host} within ${timeoutMs} ms (deadline exceeded)`);
+  constructor(url: string, timeoutMs: number, stage: DeadlineStage) {
+    super(DEADLINE_TEXT[stage](new URL(url).host, timeoutMs));
     this.name = 'HttpDeadlineError';
-    this.mayHaveReachedServer = mayHaveReachedServer;
+    this.stage = stage;
+    this.mayHaveReachedServer = stage === 'response';
   }
 }
 
@@ -301,27 +314,38 @@ export function mayHaveReachedServer(err: unknown): boolean {
 }
 
 /**
- * Wait for the response head, but never longer than `timeoutMs` in total.
- * undici's headersTimeout starts only once a connection exists, and through a
- * proxy the CONNECT runs on the proxy pool's own 300 s default, so a stalled
- * proxy would otherwise hold the request (and the CLI process) for minutes.
+ * What openResponse has done so far: `tunnels` is null until the request is
+ * handed to undici, and then the CONNECTs it started (numbered first..last).
+ */
+interface Attempt {
+  tunnels: { first: number; last: number } | null;
+}
+
+/**
+ * Wait for the response head, but never longer than `timeoutMs` in total,
+ * counting the SSRF guard's lookup before the request is sent. getaddrinfo has
+ * no timeout of its own, undici's headersTimeout starts only once a
+ * connection exists, and through a proxy the CONNECT runs on the proxy pool's
+ * own 300 s default, so a hanging resolver or a stalled proxy would otherwise
+ * hold the request (and the CLI process) for minutes.
  *
- * `tunnels` are the CONNECTs this request started. On expiry the request is
- * aborted, and so is any of those CONNECTs the proxy has not answered. Other
- * requests are not touched.
+ * On expiry the request is aborted, and so is any CONNECT it started that the
+ * proxy has not answered. Other requests are not touched.
  */
 async function withDeadline<T>(
   pending: Promise<T>,
   url: string,
   timeoutMs: number,
   abort: AbortController,
-  tunnels: { first: number; last: number },
+  attempt: Attempt,
 ): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
   const deadline = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => {
-      const stuck = tunnelsStillOpening(tunnels.first, tunnels.last);
-      const err = new HttpDeadlineError(url, timeoutMs, stuck.length === 0);
+      const { tunnels } = attempt;
+      const stuck = tunnels ? tunnelsStillOpening(tunnels.first, tunnels.last) : [];
+      const stage: DeadlineStage = !tunnels ? 'lookup' : stuck.length > 0 ? 'tunnel' : 'response';
+      const err = new HttpDeadlineError(url, timeoutMs, stage);
       abort.abort(err);
       for (const t of stuck) t.abort(err);
       reject(err);
@@ -1133,30 +1157,37 @@ async function openResponse(url: string, o: {
   untrusted: boolean;
   signal?: AbortSignal;
 }): Promise<Dispatcher.ResponseData<unknown>> {
-  if (o.untrusted) {
-    if (installedDispatcher()) await checkSsrf(url);
-    else {
-      const target = refuseLocalTarget(url);
-      if (!target.literal) await refuseLocalAnswer(target.host);
-    }
-  }
   const abort = new AbortController();
-  const reqInit: Parameters<typeof request>[1] = {
-    method: o.method,
-    headers: o.headers,
-    headersTimeout: o.timeoutMs,
-    bodyTimeout: o.timeoutMs,
-    dispatcher: dispatcherForRequest(o.untrusted),
-    signal: o.signal ? AbortSignal.any([o.signal, abort.signal]) : abort.signal,
+  const attempt: Attempt = { tunnels: null };
+  const send = async (): Promise<Dispatcher.ResponseData<unknown>> => {
+    if (o.untrusted) {
+      if (installedDispatcher()) await checkSsrf(url);
+      else {
+        const target = refuseLocalTarget(url);
+        if (!target.literal) await refuseLocalAnswer(target.host);
+      }
+      // The lookup can answer after the deadline has failed the request; a
+      // request that has already failed is never sent.
+      abort.signal.throwIfAborted();
+    }
+    const reqInit: Parameters<typeof request>[1] = {
+      method: o.method,
+      headers: o.headers,
+      headersTimeout: o.timeoutMs,
+      bodyTimeout: o.timeoutMs,
+      dispatcher: dispatcherForRequest(o.untrusted),
+      signal: o.signal ? AbortSignal.any([o.signal, abort.signal]) : abort.signal,
+    };
+    if (o.body !== undefined) reqInit.body = o.body;
+    // undici dispatches a request with no body, a string body or a Buffer body
+    // synchronously, so a CONNECT sent while request() runs is the tunnel this
+    // request waits on.
+    const firstTunnel = tunnelSeq + 1;
+    const pending = request(url, reqInit);
+    attempt.tunnels = { first: firstTunnel, last: tunnelSeq };
+    return pending;
   };
-  if (o.body !== undefined) reqInit.body = o.body;
-  // undici dispatches a request with no body, a string body or a Buffer body
-  // synchronously, so a CONNECT sent while request() runs is the tunnel this
-  // request waits on.
-  const firstTunnel = tunnelSeq + 1;
-  const pending = request(url, reqInit);
-  const tunnels = { first: firstTunnel, last: tunnelSeq };
-  return withDeadline(pending, url, o.timeoutMs, abort, tunnels);
+  return withDeadline(send(), url, o.timeoutMs, abort, attempt);
 }
 
 // A body the cache can keep as text: no content type (the registries' plain

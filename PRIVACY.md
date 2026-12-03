@@ -14,7 +14,9 @@ or a private, loopback, link-local or other reserved address, or when the
 host's name looks up to one. A direct connection goes to the address that was
 checked. Through a proxy, which looks the name up itself, pensmith refuses
 what its own lookup sees, and sends the link on when it cannot look the name
-up. The model endpoint you configure is used as you set it, so a model server
+up. That lookup counts against the request's time limit: a lookup still
+running when the limit passes ends the request, and nothing is sent. The
+model endpoint you configure is used as you set it, so a model server
 on your own machine works.
 
 ## Hosts pensmith contacts
