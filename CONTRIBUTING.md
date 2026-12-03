@@ -41,11 +41,12 @@ build or `npm install` for it. So:
   the licence and notices of each package inlined into them
   (`scripts/third-party-notices.mjs`), and `plugin/templates/`,
   `plugin/references/` and `plugin/LICENSE` are copies. `npm run bundle`
-  generates all of them. A new dependency that ships no licence file stops the
-  bundle until its declared licence's text is in `scripts/licenses/`. They are gitignored and never committed: a release
+  generates all of them. They are gitignored and never committed: a release
   publishes the built `plugin/` on the `release` branch, which is what users
-  install. Tests that need the bundle fail with "run `npm run bundle`" when it
-  is missing; `npm run check` builds it before the tests.
+  install. Tests that need the bundle fail with "run `npm run bundle`" when
+  it is missing; `npm run check` builds it before the tests. A new
+  dependency that ships no licence file stops the bundle until its declared
+  licence's text is in `scripts/licenses/`.
 - The rest is written by hand: `.claude-plugin/plugin.json`, the one skill
   (`skills/pensmith/SKILL.md`), `hooks/hooks.json`, the `bin/` shims, and
   `README.md`. On the release branch `plugin/` is the whole repository, so its

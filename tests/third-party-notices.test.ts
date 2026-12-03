@@ -1,0 +1,162 @@
+// tests/third-party-notices.test.ts
+//
+// scripts/third-party-notices.mjs writes plugin/THIRD-PARTY-NOTICES from the
+// files esbuild reports it inlined. These tests run it on a throwaway
+// node_modules, so each way a package can carry its notices is checked
+// without depending on what today's dependencies happen to ship.
+// tests/plugin-package.test.ts checks the real bundles.
+
+import { after, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const repoRoot = fileURLToPath(new URL('..', import.meta.url));
+type Bundle = { out: string; metafile: { inputs: Record<string, unknown> } };
+const { thirdPartyNotices } = (await import(pathToFileURL(path.join(repoRoot, 'scripts', 'third-party-notices.mjs')).href)) as {
+  thirdPartyNotices: (root: string, bundles: Bundle[]) => string;
+};
+
+const MIT = readFileSync(path.join(repoRoot, 'scripts', 'licenses', 'MIT.txt'), 'utf8');
+const roots: string[] = [];
+after(() => {
+  for (const r of roots) rmSync(r, { recursive: true, force: true });
+});
+
+/** A repository root with the committed licence texts and the given files under it. */
+function fakeRepo(files: Record<string, string>): string {
+  const root = mkdtempSync(path.join(tmpdir(), 'pensmith-notices-'));
+  roots.push(root);
+  mkdirSync(path.join(root, 'scripts', 'licenses'), { recursive: true });
+  for (const t of ['MIT.txt', 'Apache-2.0.txt']) {
+    copyFileSync(path.join(repoRoot, 'scripts', 'licenses', t), path.join(root, 'scripts', 'licenses', t));
+  }
+  for (const [rel, text] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+    writeFileSync(path.join(root, rel), text);
+  }
+  return root;
+}
+
+const pkgJson = (name: string, license: string, extra: Record<string, unknown> = {}): string =>
+  JSON.stringify({ name, version: '1.0.0', license, ...extra });
+
+/** One bundle that inlined `inputs`. */
+const bundle = (...inputs: string[]): Bundle[] => [{ out: 'dist/pensmith.mjs', metafile: { inputs: Object.fromEntries(inputs.map((i) => [i, {}])) } }];
+
+/** The notices entry of one package: from its heading to the next package's. */
+function entryOf(notices: string, name: string): string {
+  const start = notices.indexOf(`\n${name} 1.0.0\nLicense: `);
+  assert.ok(start >= 0, `no entry for ${name}`);
+  const next = notices.indexOf(`\n${'='.repeat(80)}\n`, start);
+  return notices.slice(start, next < 0 ? undefined : next);
+}
+
+const count = (s: string, sub: string): number => s.split(sub).length - 1;
+
+test('a licence file in a folder between a bundled file and its package root is carried, as well as the root one', () => {
+  // undici keeps the fetch code it took from another project, under that
+  // project's own MIT licence, in lib/web/fetch/ with its own LICENSE.
+  const root = fakeRepo({
+    'node_modules/nested/package.json': pkgJson('nested', 'MIT'),
+    'node_modules/nested/LICENSE': `Copyright (c) 2001 Root Author\n\n${MIT}`,
+    'node_modules/nested/index.js': 'module.exports = 1;\n',
+    'node_modules/nested/lib/vendor/LICENSE': `MIT License\n\nCopyright (c) 2002 Vendor Author\n\n${MIT}`,
+    'node_modules/nested/lib/vendor/a.js': 'module.exports = 2;\n',
+    // The same text again in another folder is printed once.
+    'node_modules/nested/lib/other/LICENSE': `Copyright (c) 2001 Root Author\n\n${MIT}`,
+    'node_modules/nested/lib/other/b.js': 'module.exports = 3;\n',
+    // A build banner is code, not a licence file.
+    'node_modules/nested/lib/license_header.js': '/*! banner v__VERSION__ */\n',
+  });
+  const notices = thirdPartyNotices(root, bundle('node_modules/nested/index.js', 'node_modules/nested/lib/vendor/a.js', 'node_modules/nested/lib/other/b.js'));
+  const entry = entryOf(notices, 'nested');
+  assert.match(entry, /\nLICENSE:\n\nCopyright \(c\) 2001 Root Author\n/);
+  assert.match(entry, /\nlib\/vendor\/LICENSE:\n\nMIT License\n\nCopyright \(c\) 2002 Vendor Author\n/);
+  assert.equal(count(entry, 'Copyright (c) 2001 Root Author'), 1, 'a licence text found twice is printed once');
+  assert.ok(!entry.includes('license_header'), 'a source file named like a licence is not one');
+  assert.ok(!entry.includes('ships no licence file'), 'the package has a licence file at its root');
+});
+
+test('a folder named like a licence file contributes the files in it, and does not stop the bundle', () => {
+  const root = fakeRepo({
+    'node_modules/licdir/package.json': pkgJson('licdir', 'MIT'),
+    'node_modules/licdir/index.js': 'module.exports = 1;\n',
+    'node_modules/licdir/licenses/MIT.txt': `Copyright (c) 2003 Folder Author\n\n${MIT}`,
+  });
+  const entry = entryOf(thirdPartyNotices(root, bundle('node_modules/licdir/index.js')), 'licdir');
+  assert.match(entry, /\nlicenses\/MIT\.txt:\n\nCopyright \(c\) 2003 Folder Author\n/);
+  assert.ok(!entry.includes('ships no licence file'), 'the licences folder at the root is its licence file');
+});
+
+test("a package with no licence file carries its README's licence section, copyright line included", () => {
+  // isarray 1.0.0 ships no LICENSE; its README's License section holds its
+  // copyright line and the MIT text, and MIT asks that the copyright line
+  // goes with every copy.
+  const root = fakeRepo({
+    'node_modules/readme/package.json': pkgJson('readme', 'MIT', { author: 'Readme Author' }),
+    'node_modules/readme/index.js': 'module.exports = 1;\n',
+    'node_modules/readme/README.md': [
+      '# readme',
+      '',
+      'Does one thing.',
+      '',
+      'License',
+      '-------',
+      '',
+      '(MIT)',
+      '',
+      'Copyright (c) 2013 Readme Author &lt;readme@example.org&gt;',
+      '',
+      MIT,
+      'Contributing',
+      '------------',
+      '',
+      'Send patches.',
+      '',
+    ].join('\n'),
+  });
+  const entry = entryOf(thirdPartyNotices(root, bundle('node_modules/readme/index.js')), 'readme');
+  assert.ok(entry.includes('Copyright (c) 2013 Readme Author &lt;readme@example.org&gt;'), entry);
+  assert.match(entry, /ships no licence file/);
+  assert.ok(!entry.includes('Send patches'), 'only the licence section is copied');
+  assert.ok(!entry.includes('Does one thing'), 'only the licence section is copied');
+  // The section already holds the MIT text, so it is not repeated.
+  assert.equal(count(entry, 'Permission is hereby granted'), 1);
+});
+
+test('a package with no licence file at its root gets its declared licence text and any copyright line its README gives', () => {
+  const root = fakeRepo({
+    'node_modules/bare/package.json': pkgJson('bare', 'MIT'),
+    'node_modules/bare/index.js': 'module.exports = 1;\n',
+    'node_modules/bare/README.md': '# bare\n\nDoes one thing.\n\nCopyright 2005 Only Author\n',
+    // A vendored file's licence is not the package's own.
+    'node_modules/bare/lib/vendor/LICENSE': `Copyright (c) 2004 Vendored Author\n\n${MIT}`,
+    'node_modules/bare/lib/vendor/a.js': 'module.exports = 2;\n',
+  });
+  const entry = entryOf(thirdPartyNotices(root, bundle('node_modules/bare/index.js', 'node_modules/bare/lib/vendor/a.js')), 'bare');
+  assert.match(entry, /ships no licence file/);
+  assert.ok(entry.includes('Copyright 2005 Only Author'), entry);
+  assert.ok(!entry.includes('Does one thing'));
+  assert.match(entry, /\nlib\/vendor\/LICENSE:\n\nCopyright \(c\) 2004 Vendored Author\n/);
+  assert.equal(count(entry, 'Permission is hereby granted'), 2, 'the vendored licence and the declared MIT text');
+});
+
+test('a bundled package with no licence file and a declared licence with no text in scripts/licenses/ stops the bundle', () => {
+  const root = fakeRepo({
+    'node_modules/wtfpl-pkg/package.json': pkgJson('wtfpl-pkg', 'WTFPL'),
+    'node_modules/wtfpl-pkg/index.js': 'module.exports = 1;\n',
+    'node_modules/wtfpl-pkg/README.md': '# wtfpl-pkg\n\n## License\n\nWTFPL, Copyright 2006 Someone\n',
+  });
+  assert.throws(
+    () => thirdPartyNotices(root, bundle('node_modules/wtfpl-pkg/index.js')),
+    (err: Error) => {
+      assert.match(err.message, /wtfpl-pkg@1\.0\.0/);
+      assert.match(err.message, /"WTFPL"/);
+      assert.match(err.message, /scripts\/licenses\//);
+      return true;
+    },
+  );
+});

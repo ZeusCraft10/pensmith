@@ -269,33 +269,59 @@ test('THIRD-PARTY-NOTICES holds the licence of every package esbuild inlines int
   const esbuild = (await import('esbuild')) as { build: (o: Record<string, unknown>) => Promise<{ metafile: Metafile }> };
   const optionsModule = pathToFileURL(path.join(repoRoot, 'scripts', 'bundle-options.mjs')).href;
   const { BUILD_OPTIONS } = (await import(optionsModule)) as { BUILD_OPTIONS: Record<string, unknown> };
-  const dirs = new Set<string>();
+  // package dir → every folder from one of its inlined files up to the package root.
+  const folders = new Map<string, Set<string>>();
   for (const [entry, out] of [['bin/pensmith.ts', 'dist/pensmith.mjs'], ['hooks/session-start.ts', 'dist/hook.mjs']] as const) {
     const { metafile } = await esbuild.build({ ...BUILD_OPTIONS, entryPoints: [entry], outfile: path.join(tmpdir(), out), write: false, metafile: true });
     for (const input of Object.keys(metafile.inputs)) {
       // The package an input file belongs to: the directory after its last node_modules/.
-      const m = /^(.*node_modules\/(?:@[^/]+\/)?[^/]+)\//.exec(input);
-      if (m) dirs.add(m[1]!);
+      const m = /^(.*node_modules\/(?:@[^/]+\/)?[^/]+)\/(.*)$/.exec(input);
+      if (!m) continue;
+      const seen = folders.get(m[1]!) ?? new Set<string>();
+      const inside = m[2]!.split('/').slice(0, -1);
+      for (let n = 0; n <= inside.length; n++) seen.add([m[1]!, ...inside.slice(0, n)].join('/'));
+      folders.set(m[1]!, seen);
     }
   }
-  assert.ok(dirs.size >= 30, `esbuild reported only ${dirs.size} packages`);
+  assert.ok(folders.size >= 30, `esbuild reported only ${folders.size} packages`);
   const lf = (s: string): string => s.replace(/\r\n?/g, '\n').trim();
   const mit = lf(readFileSync(path.join(repoRoot, 'scripts', 'licenses', 'MIT.txt'), 'utf8'));
-  for (const dir of dirs) {
+  // A licence, copying or notice file (a folder so named holds them); a
+  // source file such as jszip's lib/license_header.js is a build banner.
+  const licenceFilesIn = (folder: string): string[] =>
+    readdirSync(path.join(repoRoot, folder), { withFileTypes: true })
+      .filter((e) => /^(licen[cs]e|copying|notice)/i.test(e.name) && !/\.[cm]?[jt]sx?$/i.test(e.name))
+      .flatMap((e) => (e.isDirectory() ? readdirSync(path.join(repoRoot, folder, e.name)).map((f) => `${folder}/${e.name}/${f}`) : [`${folder}/${e.name}`]));
+  for (const [dir, seen] of folders) {
     const pkgJson = readJson<{ name: string; version: string; license?: string }>(path.join(repoRoot, dir, 'package.json'));
     assert.ok(notices.includes(`\n${pkgJson.name} ${pkgJson.version}\nLicense: `), `THIRD-PARTY-NOTICES has no entry for ${pkgJson.name} ${pkgJson.version} (${dir})`);
-    const files = readdirSync(path.join(repoRoot, dir)).filter((f) => /^(licen[cs]e|copying|notice)/i.test(f));
-    for (const f of files) {
-      assert.ok(notices.includes(lf(readFileSync(path.join(repoRoot, dir, f), 'utf8'))), `THIRD-PARTY-NOTICES lacks ${dir}/${f}`);
+    for (const folder of seen) {
+      for (const f of licenceFilesIn(folder)) {
+        assert.ok(notices.includes(lf(readFileSync(path.join(repoRoot, f), 'utf8'))), `THIRD-PARTY-NOTICES lacks ${f}`);
+      }
     }
-    if (files.length === 0) {
+    if (licenceFilesIn(dir).length === 0) {
       assert.equal(pkgJson.license, 'MIT', `${dir} ships no licence file; its declared licence needs its text`);
       assert.ok(notices.includes(mit), 'the MIT text is given for a package that ships no licence file');
+      // Its README may still name the copyright holder, which MIT asks to keep.
+      const readme = readdirSync(path.join(repoRoot, dir)).find((f) => /^readme/i.test(f));
+      const copyrights = readme ? readFileSync(path.join(repoRoot, dir, readme), 'utf8').split(/\r?\n/).filter((l) => /\bcopyright\b|©/i.test(l)) : [];
+      for (const line of copyrights) assert.ok(notices.includes(line.trim()), `THIRD-PARTY-NOTICES lacks ${dir}/${readme}'s "${line.trim()}"`);
     }
   }
   // The notices the old bundles lost: pdf.js's Mozilla header (Apache-2.0) and
-  // the licence it points to, citeproc's, and zod's.
-  for (const s of ['Copyright 2017 Mozilla Foundation', 'TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION', 'Copyright (c) 2009-2019 Frank Bennett', 'Colin McDonnell']) {
+  // the licence it points to, citeproc's, and zod's. Then undici's fetch code,
+  // taken from another project, under that project's LICENSE in
+  // lib/web/fetch/, and isarray 1.0.0, whose copyright line is only in its
+  // README.
+  for (const s of [
+    'Copyright 2017 Mozilla Foundation',
+    'TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION',
+    'Copyright (c) 2009-2019 Frank Bennett',
+    'Colin McDonnell',
+    'Copyright (c) 2020 Ethan Arrowood',
+    'Copyright (c) 2013 Julian Gruber',
+  ]) {
     assert.ok(notices.includes(s), `THIRD-PARTY-NOTICES lacks "${s}"`);
   }
   // It ships: the release tree carries every built file, and the notices file is one.

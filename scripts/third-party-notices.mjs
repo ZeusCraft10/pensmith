@@ -7,21 +7,31 @@
 // only the comments a package marks as legal (`/*!`, @license, @preserve),
 // which few packages do, so scripts/bundle.mjs writes THIRD-PARTY-NOTICES
 // next to the bundles from esbuild's own list of the files it read. For each
-// package that list touches, it holds the package's licence and notice
-// files, and any copyright or licence comment that opens one of its bundled
-// files and is not already in them (pdf.js, inside pdf-parse, is Mozilla's
-// Apache-2.0 code with only such a header). A package that ships no licence
-// file is listed with the licence its package.json declares, followed by
-// that licence's text from scripts/licenses/; a licence with no text there
-// stops the build, so a new dependency is never shipped without its notice.
+// package that list touches, it holds:
+// - the licence, copying and notice files in the package root and in every
+//   folder between a bundled file and that root (undici keeps the fetch code
+//   it took from another project under that project's LICENSE, in
+//   lib/web/fetch/);
+// - any copyright or licence comment that opens one of its bundled files and
+//   is not already in them (pdf.js, inside pdf-parse, is Mozilla's Apache-2.0
+//   code with only such a header);
+// - for a package with no licence file at its root, the licence its
+//   package.json declares, its README's licence section or copyright lines
+//   (isarray 1.0.0 names its copyright holder only there), and that
+//   licence's text from scripts/licenses/ when the README does not already
+//   hold it. A declared licence with no text there stops the build, so a new
+//   dependency is never shipped without its notice.
 
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 
 /** The payload path of the notices file. */
 export const NOTICES_FILE = 'THIRD-PARTY-NOTICES';
 
 const LICENCE_FILE = /^(licen[cs]e|copying|notice)/i;
+// A source file named like one, such as jszip's lib/license_header.js, is a
+// build banner, not a licence file.
+const SOURCE_FILE = /\.[cm]?[jt]sx?$/i;
 const RULE = '='.repeat(80);
 const THIN_RULE = '-'.repeat(80);
 
@@ -54,6 +64,75 @@ function headerNotice(src) {
 }
 
 /**
+ * The licence files that cover a package's bundled `inputs`: those in its
+ * root `dir` and in each folder between an input and the root, as paths
+ * relative to `dir`, root ones first. A folder named like a licence file
+ * (`licenses/`) stands for the files in it. Texts found twice are kept once.
+ */
+function licenceFiles(repoRoot, dir, inputs) {
+  const folders = new Set();
+  for (const input of inputs) {
+    for (let d = path.posix.dirname(input); !folders.has(d); d = path.posix.dirname(d)) {
+      folders.add(d);
+      if (d === dir || !d.startsWith(`${dir}/`)) break;
+    }
+  }
+  const found = [];
+  for (const folder of folders) {
+    for (const name of readdirSync(path.join(repoRoot, folder))) {
+      if (!LICENCE_FILE.test(name) || SOURCE_FILE.test(name)) continue;
+      const at = path.posix.join(folder, name);
+      const files = statSync(path.join(repoRoot, at)).isDirectory()
+        ? readdirSync(path.join(repoRoot, at)).map((f) => path.posix.join(at, f))
+        : [at];
+      for (const f of files) {
+        if (statSync(path.join(repoRoot, f)).isFile()) found.push({ rel: path.posix.relative(dir, f), atRoot: folder === dir });
+      }
+    }
+  }
+  found.sort((a, b) => a.rel.split('/').length - b.rel.split('/').length || (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
+  const texts = [];
+  for (const { rel, atRoot } of found) {
+    const text = tidy(readFileSync(path.join(repoRoot, dir, rel), 'utf8'));
+    if (!texts.some((t) => t.text === text)) texts.push({ heading: `${rel}:`, text, atRoot });
+  }
+  return texts;
+}
+
+/** A markdown heading at `lines[i]`: its level and text, or null. */
+function headingAt(lines, i) {
+  const atx = /^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$/.exec(lines[i]);
+  if (atx) return { level: atx[1].length, text: atx[2] };
+  const underline = /^ {0,3}(=+|-+)\s*$/.exec(lines[i + 1] ?? '');
+  if (underline && lines[i].trim() !== '' && !/^ {0,3}(=+|-+)\s*$/.test(lines[i])) {
+    return { level: underline[1][0] === '=' ? 1 : 2, text: lines[i].trim(), setext: true };
+  }
+  return null;
+}
+
+/**
+ * What a package's README says about its licence: the section headed
+ * "License" (or "Copyright"), or failing that every line naming a copyright.
+ */
+function readmeLicence(repoRoot, dir) {
+  const readme = readdirSync(path.join(repoRoot, dir)).find((f) => /^readme/i.test(f));
+  if (readme === undefined) return null;
+  const lines = tidy(readFileSync(path.join(repoRoot, dir, readme), 'utf8')).split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const h = headingAt(lines, i);
+    if (h === null || !/licen[cs]e|copyright/i.test(h.text)) continue;
+    let end = i + (h.setext ? 2 : 1);
+    for (; end < lines.length; end++) {
+      const next = headingAt(lines, end);
+      if (next !== null && next.level <= h.level) break;
+    }
+    return { heading: `The licence section of ${readme}:`, text: tidy(lines.slice(i, end).join('\n')) };
+  }
+  const copyrights = lines.filter((l) => /\bcopyright\b|©/i.test(l)).map((l) => l.trim());
+  return copyrights.length > 0 ? { heading: `The copyright lines of ${readme}:`, text: copyrights.join('\n') } : null;
+}
+
+/**
  * THIRD-PARTY-NOTICES for `bundles`, each `{ out, metafile }` with the
  * esbuild metafile of the bundle written to payload path `out`.
  */
@@ -73,8 +152,7 @@ export function thirdPartyNotices(repoRoot, bundles) {
 
   const packages = [...found].map(([dir, { inputs, outs }]) => {
     const pkg = JSON.parse(readFileSync(path.join(repoRoot, dir, 'package.json'), 'utf8'));
-    const files = readdirSync(path.join(repoRoot, dir)).filter((f) => LICENCE_FILE.test(f)).sort();
-    const texts = files.map((f) => ({ file: f, text: tidy(readFileSync(path.join(repoRoot, dir, f), 'utf8')) }));
+    const texts = licenceFiles(repoRoot, dir, inputs);
     const inFiles = bare(texts.map((t) => t.text).join('\n'));
     const headers = [];
     for (const input of [...inputs].sort()) {
@@ -84,21 +162,31 @@ export function thirdPartyNotices(repoRoot, bundles) {
       headers.push({ input: path.posix.relative(dir, input), notice });
     }
     const declared = typeof pkg.license === 'string' ? pkg.license : JSON.stringify(pkg.license ?? null);
-    if (texts.length === 0) {
+    const author = typeof pkg.author === 'string' ? pkg.author : pkg.author?.name;
+    const repository = typeof pkg.repository === 'string' ? pkg.repository : pkg.repository?.url;
+    let note = null;
+    if (!texts.some((t) => t.atRoot)) {
+      // No licence of its own: what the package says about it elsewhere, then the declared licence's text.
       let fallback;
       try {
-        fallback = licenceText(repoRoot, declared);
+        fallback = tidy(licenceText(repoRoot, declared));
       } catch {
         throw new Error(
           `${pkg.name}@${pkg.version} (${dir}) is bundled, ships no licence file and declares "${declared}", ` +
             `which has no text in scripts/licenses/: add it there before bundling the package`,
         );
       }
-      texts.push({ file: null, text: tidy(fallback) });
+      note =
+        `The package ships no licence file. Its package.json declares the ${declared} licence` +
+        `${author ? `, with ${author} as its author` : ''}${repository ? `, and its source is at ${repository}` : ''}.`;
+      // The licence files found are a vendored part's, not the package's own.
+      const readme = readmeLicence(repoRoot, dir);
+      if (readme !== null) texts.unshift(readme);
+      if (readme === null || !bare(readme.text).includes(bare(fallback))) {
+        texts.push({ heading: `The ${declared} licence reads:`, text: fallback });
+      }
     }
-    const author = typeof pkg.author === 'string' ? pkg.author : pkg.author?.name;
-    const repository = typeof pkg.repository === 'string' ? pkg.repository : pkg.repository?.url;
-    return { name: pkg.name, version: pkg.version, declared, author, repository, outs: [...outs].sort(), texts, headers };
+    return { name: pkg.name, version: pkg.version, declared, outs: [...outs].sort(), note, texts, headers };
   });
   packages.sort((a, b) => (a.name === b.name ? a.version.localeCompare(b.version) : a.name < b.name ? -1 : 1));
 
@@ -107,9 +195,10 @@ export function thirdPartyNotices(repoRoot, bundles) {
     '',
     "pensmith's plugin bundles, dist/pensmith.mjs and dist/hook.mjs, contain code",
     'from the npm packages listed below, each under its own licence. Each entry',
-    'gives the licence its package.json declares, the bundles that hold it, its',
-    'licence and notice files, and any copyright or licence notice printed at the',
-    'top of one of its bundled files that those files do not already hold.',
+    'gives the licence its package.json declares, the bundles that hold it, the',
+    'licence and notice files that cover its bundled code (named by their path in',
+    'the package), and any copyright or licence notice printed at the top of one',
+    'of its bundled files that those files do not already hold.',
     "pensmith's own licence, the GNU AGPL version 3 or later, is in LICENSE.",
     '',
     `Packages (${packages.length}):`,
@@ -119,18 +208,9 @@ export function thirdPartyNotices(repoRoot, bundles) {
   let apacheIncluded = false;
   for (const p of packages) {
     lines.push('', RULE, `${p.name} ${p.version}`, `License: ${p.declared}`, `Bundled in: ${p.outs.join(', ')}`, THIN_RULE);
-    for (const { file, text } of p.texts) {
-      if (file === null) {
-        lines.push(
-          '',
-          `The package ships no licence file. Its package.json declares the ${p.declared} licence` +
-            `${p.author ? `, with ${p.author} as its author` : ''}${p.repository ? `, and its source is at ${p.repository}` : ''}.`,
-          `The ${p.declared} licence reads:`,
-        );
-      } else {
-        lines.push('', `${file}:`);
-      }
-      lines.push('', text);
+    if (p.note !== null) lines.push('', p.note);
+    for (const { heading, text } of p.texts) {
+      lines.push('', heading, '', text);
       if (/TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION/.test(text)) apacheIncluded = true;
       if (/Apache License|Apache 2\.0/i.test(text)) apacheCited = true;
     }
