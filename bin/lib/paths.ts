@@ -25,7 +25,7 @@
 //   one of these sync roots.
 
 import { createHash } from 'node:crypto';
-import { existsSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, realpathSync, statSync } from 'node:fs';
 import { PaperLinkError, readFileGuardedSync } from './atomic-write.js';
 import os from 'node:os';
 import path from 'node:path';
@@ -357,13 +357,19 @@ function folderKey(p: string): string {
  * (isPensmithPaperFolder: pensmith's STATE.json in it or, in the layout
  * before v0.3, beside it, or a file only pensmith keeps there, such as the
  * INTAKE.pending.json of an intake under way, which has no STATE.json yet).
- * `uid`, when given, is the user that .paper/ must belong to.
+ * For a folder above the one the command runs in (`above`), a .paper that
+ * is a symbolic link is not a paper: anyone who can write to a shared folder
+ * (/tmp, a scratch disk) could leave one there, and a paper read through it
+ * is refused, so taking it would stop pensmith in every folder below. The
+ * current folder's own .paper is taken even as a link, so that the command
+ * refuses it by name. `uid`, when given, is the user that .paper/ must
+ * belong to.
  */
-function holdsPaper(dir: string, uid: number | null): boolean {
+function holdsPaper(dir: string, above: boolean, uid: number | null): boolean {
   const paper = path.join(dir, '.paper');
   let st;
   try {
-    st = statSync(paper);
+    st = above ? lstatSync(paper) : statSync(paper);
   } catch {
     return false;
   }
@@ -379,9 +385,10 @@ function holdsPaper(dir: string, uid: number | null): boolean {
  * pensmith's STATE.json, or the files of an intake still under way.
  * Null when there is none. The search ends at the user's home folder or the
  * filesystem root, so a paper above home never claims a project in it. A
- * folder above `start` counts only when its .paper/ belongs to the user
- * running pensmith (on systems with user ids), so a .paper/ someone else left
- * in a shared folder such as /tmp is never picked up.
+ * folder above `start` counts only when its .paper/ is a real folder (not a
+ * symbolic link) that belongs to the user running pensmith (on systems with
+ * user ids), so a .paper/ someone else left in a shared folder such as /tmp
+ * is never picked up.
  */
 export function findPaperRoot(
   start: string = process.cwd(),
@@ -391,7 +398,7 @@ export function findPaperRoot(
   const homes = new Set((opts.homes ?? homeDirs()).flatMap((h) => [folderKey(h), folderKey(realPath(h))]));
   const uid = opts.uid !== undefined ? opts.uid : typeof process.getuid === 'function' ? process.getuid() : null;
   for (let dir = first; ; dir = path.dirname(dir)) {
-    if (holdsPaper(dir, dir === first ? null : uid)) return dir;
+    if (dir === first ? holdsPaper(dir, false, null) : holdsPaper(dir, true, uid)) return dir;
     if (homes.has(folderKey(dir)) || path.dirname(dir) === dir) return null;
   }
 }

@@ -14,7 +14,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runCli, startedPaper } from './lib/export-fixture.js';
@@ -195,4 +195,32 @@ test('a paper whose intake is under way (no STATE.json yet) is found from a subf
   const status = runCli(['status'], notes);
   assert.doesNotMatch(status.stdout + status.stderr, /no active paper/, status.stdout + status.stderr);
   assert.ok(status.stdout.includes(`the paper in ${realpathSync(root)} has its intake under way`), status.stdout + status.stderr);
+});
+
+test('a .paper link left in a folder above blocks nothing below it: status finds no paper and new starts one in the subfolder', () => {
+  // On a shared folder (/tmp, a scratch disk) anyone can leave `.paper`
+  // linked to one of the user's own folders. Its paper is never read through
+  // the link, and it is not the paper of the folders below either.
+  const shared = tmp('shared');
+  const elsewhere = tmp('elsewhere');
+  writeFileSync(join(elsewhere, 'STATE.json'), STATE);
+  symlinkSync(elsewhere, join(shared, '.paper'), 'dir');
+  const work = join(shared, 'mywork');
+  mkdirSync(work);
+  writeFileSync(join(work, 'assignment.txt'), 'Write a 2000-word essay on attention mechanisms.\n');
+
+  const status = runCli(['status'], work);
+  assert.match(status.stdout + status.stderr, /no active paper/, status.stdout + status.stderr);
+  assert.doesNotMatch(status.stdout + status.stderr, /refused|symbolic link|WARN/, status.stdout + status.stderr);
+
+  const made = runCli(['new', '--answers', INTAKE_ANSWERS_JSON], work);
+  assert.equal(made.status, 0, made.stdout + made.stderr);
+  assert.doesNotMatch(made.stdout + made.stderr, /refused|symbolic link|WARN/, made.stdout + made.stderr);
+  assert.ok(existsSync(join(work, '.paper', 'STATE.json')), 'the paper starts in the subfolder');
+  assert.deepEqual(readdirSync(elsewhere), ['STATE.json'], 'nothing was written through the link');
+
+  // Run in the folder that holds the link, it is still refused by name.
+  const own = runCli(['status'], shared);
+  assert.equal(own.status, 2, own.stdout + own.stderr);
+  assert.match(own.stderr, /refused to read .*\.paper.*symbolic link/, own.stdout + own.stderr);
 });

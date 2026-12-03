@@ -155,3 +155,29 @@ test('a .paper/ whose intake is under way (INTAKE.pending.json, no STATE.json ye
   const owner = statSync(join(root, '.paper')).uid;
   assert.equal(findPaperRoot(deep, { homes: [], uid: owner + 1 }), null, 'someone else’s .paper/ in a shared folder is still passed over');
 });
+
+test('a .paper/ above the current folder that is a symbolic link is passed over; the current folder’s own is still refused', () => {
+  // A link anyone can leave in a shared folder (/tmp, a scratch disk), to a
+  // folder of the user's own, so that it passes the owner check.
+  const root = mkdtempSync(join(tmpdir(), 'pensmith-find-root-'));
+  const elsewhere = mkdtempSync(join(tmpdir(), 'pensmith-find-root-elsewhere-'));
+  writeFileSync(join(elsewhere, 'STATE.json'), STATE);
+  symlinkSync(elsewhere, join(root, '.paper'), 'dir');
+  const work = join(root, 'mywork', 'notes');
+  mkdirSync(work, { recursive: true });
+  const owner = statSync(elsewhere).uid;
+  for (const uid of [owner, null]) {
+    assert.equal(findPaperRoot(work, { homes: [], uid }), null, `uid ${String(uid)}`);
+    assert.equal(findPaperRoot(join(root, 'mywork'), { homes: [], uid }), null);
+  }
+  // A real paper further up is still found past the link.
+  const outer = mkdtempSync(join(tmpdir(), 'pensmith-find-root-outer-'));
+  mkdirSync(join(outer, '.paper'));
+  writeFileSync(join(outer, '.paper', 'STATE.json'), STATE);
+  const inner = join(outer, 'shared');
+  mkdirSync(join(inner, 'mywork'), { recursive: true });
+  symlinkSync(elsewhere, join(inner, '.paper'), 'dir');
+  assert.equal(findPaperRoot(join(inner, 'mywork'), NO_HOMES), outer);
+  // Run in the folder that holds the link, the paper is that folder's, and its first read refuses the link.
+  assert.throws(() => findPaperRoot(root, NO_HOMES), PaperLinkError);
+});
