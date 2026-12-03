@@ -198,7 +198,7 @@ export function describeStep(target: DryRunTarget, paperRoot: string): DryRunSte
     case 'open':
       return {
         command: typeof args['name'] === 'string' ? `${command} ${args['name']}` : command,
-        summary: 'Switch the active paper.',
+        summary: 'Record the active-paper pointer (no other verb reads it yet).',
         reads: ['the global list of papers'],
         writes: ['the active-paper pointer'],
         model: NO_MODEL,

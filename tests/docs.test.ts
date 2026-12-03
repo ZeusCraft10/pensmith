@@ -142,6 +142,22 @@ test('README makes none of the claims the code does not back', () => {
   for (const [re, why] of banned) assert.ok(!re.test(readme), `README must not claim ${re}: ${why}`);
 });
 
+test('README and the skill do not offer open or resume as working', () => {
+  // `open` records an active-paper pointer that no verb reads yet, and nothing
+  // writes the handoff `resume` would summarize: every verb works on the paper
+  // in the current folder.
+  const skill = read('plugin/skills/pensmith/SKILL.md');
+  for (const [name, text] of [['README.md', readme], ['SKILL.md', skill]] as const) {
+    for (const re of [/switch(es)? the active (paper|one)/i, /summari[sz]es? the last handoff/i, /pick up the active paper/i]) {
+      assert.doesNotMatch(text, re, `${name} must not claim ${re}`);
+    }
+  }
+  const row = (verb: string): string => readme.split('\n').find((l) => l.startsWith(`| \`pensmith ${verb}`)) ?? '';
+  for (const verb of ['open', 'resume']) {
+    assert.match(row(verb), /current folder/, `README's ${verb} row must say the verbs work on the paper in the current folder`);
+  }
+});
+
 // Every verdict name the verifier writes or the design names. A verdict that is
 // not listed here but is named in README's verifier section is checked too.
 const KNOWN_VERDICTS = [

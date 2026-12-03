@@ -34,7 +34,7 @@ function safeReadHandoff(paperRoot: string): Handoff | null {
 export const resumeCommand = defineCommand({
   meta: {
     name: 'resume',
-    description: 'Resume the active paper: summarize the last handoff and run the next work verb.',
+    description: 'Run the next step for the paper in the current folder, as pensmith next does.',
   },
   args: {
     'dry-run': { type: 'boolean', description: 'Show what would run; run nothing, write nothing.', default: false },

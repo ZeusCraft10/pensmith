@@ -48,8 +48,8 @@ specific step:
 | `pensmith done` | Final audit and export; the user confirms. |
 | `pensmith add` | Add a source by DOI, arXiv ID, PDF, URL, or a .bib or CSL-JSON file. |
 | `pensmith gate` | `pensmith gate answer <ref> <option>` passes the user's answer to a waiting decision back; `pensmith gate list` shows what is waiting. |
-| `pensmith list` / `pensmith open` | List papers, switch the active one. |
-| `pensmith resume` | Pick up the active paper where it stopped. |
+| `pensmith list` | List papers and where each one is. Every command works on the paper in the current folder, so `cd` to a paper's folder to work on it; `pensmith open` does not switch papers yet. |
+| `pensmith resume` | The same as `pensmith next`, for the paper in the current folder. |
 | `pensmith sketch` | Explore a thesis before starting a paper. |
 
 Where a command offers `--json`, use it and read the fields rather than

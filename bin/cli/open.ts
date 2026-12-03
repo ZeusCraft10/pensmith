@@ -1,5 +1,6 @@
-// bin/cli/open.ts — `pensmith open <name>` verb (LIB-03). Switch the active paper
-// by name without a `cd`.
+// bin/cli/open.ts — `pensmith open <name>` verb (LIB-03). Records a paper as
+// the active one. No other verb reads the pointer yet; each works on the paper
+// in the current folder.
 //
 // THIN ORCHESTRATOR (status.ts shape): loadGlobalLibrary() → find entry by name
 // → if found AND its folderPath exists on disk, write the active-paper pointer
@@ -28,7 +29,7 @@ import { EXIT_REFUSED } from '../lib/exit-codes.js';
 export const openCommand = defineCommand({
   meta: {
     name: 'open',
-    description: 'Switch the active paper by name (writes the active-paper pointer).',
+    description: 'Record a paper as the active one. No other verb reads that yet: each works on the paper in the current folder, so cd to it.',
   },
   args: {
     name: {
@@ -77,8 +78,11 @@ export const openCommand = defineCommand({
       ) + '\n',
     );
 
+    // No verb reads the pointer yet, so say where the paper is rather than
+    // that pensmith now works on it.
     process.stdout.write(
-      `pensmith open: switched to "${entry.name}" at ${entry.folderPath}\n`,
+      `pensmith open: recorded "${entry.name}" as the active paper. ` +
+        `Other pensmith commands still work on the paper in the current folder; run them in ${entry.folderPath}\n`,
     );
     return { ok: true, folderPath: entry.folderPath };
   },

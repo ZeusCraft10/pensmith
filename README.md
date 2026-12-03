@@ -163,9 +163,9 @@ The first run starts intake, and each later run advances one step (`pensmith nex
 | `pensmith verify <n>` | Run deterministic Pass-1 + Pass-3 verification on a section DRAFT.md. |
 | `pensmith compile` | Assemble all verified section drafts into .paper/DRAFT.md + COMPILE-REPORT.md. |
 | `pensmith done` | Finalize the paper: audit and export with no metadata trace (the humanizer does not run in this version). |
-| `pensmith resume` | Resume the active paper: summarize the last handoff and run the next work verb. |
+| `pensmith resume` | Run the next step for the paper in the current folder, as pensmith next does. |
 | `pensmith list` | List all papers grouped by class, with each paper’s live lifecycle status. |
-| `pensmith open <name>` | Switch the active paper by name (writes the active-paper pointer). |
+| `pensmith open <name>` | Record a paper as the active one. No other verb reads that yet: each works on the paper in the current folder, so cd to it. |
 | `pensmith sketch` | Thinking-partner thesis discovery before intake (no state created until you confirm). |
 | `pensmith add <source>` | Ingest a source mid-paper (DOI, arXiv ID, local PDF, URL, .bib or CSL-JSON file) and optionally remap sections. |
 | `pensmith ack <n> <citekey>` | Acknowledge a RETRACTED citation in section &lt;n&gt; that the paper must cite, with your reason, so it no longer blocks. |
