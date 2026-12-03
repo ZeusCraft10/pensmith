@@ -107,12 +107,6 @@ function proxyEnvFingerprint(): string {
   ].join('\n');
 }
 
-/** Whether a proxy variable is set, so a request may go through a proxy (EnvHttpProxyAgent reads the same four). */
-function proxyConfigured(): boolean {
-  const e = process.env;
-  return Boolean(e['http_proxy'] || e['HTTP_PROXY'] || e['https_proxy'] || e['HTTPS_PROXY']);
-}
-
 /** A dispatcher someone installed globally after this module loaded, if any. */
 function installedDispatcher(): Dispatcher | null {
   const installed = getGlobalDispatcher();
@@ -520,12 +514,11 @@ function refusePrivateAnswer(host: string, addrs: ReadonlyArray<{ address: strin
 }
 
 /**
- * Before a request the guard's own dispatcher may send through a proxy:
- * refuse a host whose lookup answers a private address. A failed lookup is no
- * refusal. The proxy looks the name up itself, so this may be the only answer
- * pensmith sees; a request that goes direct after all (NO_PROXY) is checked
- * again in pinnedLookup, which fails closed. With no proxy configured,
- * pinnedLookup is the only lookup.
+ * Before a request the guard's own dispatcher carries: refuse a host whose
+ * lookup answers a private address. A failed lookup is no refusal. Through a
+ * proxy, which looks the name up itself, it may be the only answer there is;
+ * a direct connection looks the name up again in pinnedLookup, which fails
+ * closed.
  */
 async function refuseLocalAnswer(host: string): Promise<void> {
   let addrs: Array<{ address: string }>;
@@ -1128,12 +1121,10 @@ function isRetryable(err: unknown, method: string): boolean {
 /**
  * Send one request and wait for its response head under the deadline (see
  * withDeadline). When `untrusted`, the SSRF guard refuses a local target
- * first; a direct connection is then checked on the answer it connects to
- * (pinnedLookup), and when a proxy may carry the request, pensmith's own
- * lookup is checked before it is sent (refuseLocalAnswer). A dispatcher
- * someone else installed connects where pensmith cannot see, so before one
- * of those the check fails closed (checkSsrf). A caller's `signal` aborts the
- * request too.
+ * first; a direct connection is then checked again on the answer it connects
+ * to (pinnedLookup). A dispatcher someone else installed connects where
+ * pensmith cannot see, so before one of those the check fails closed
+ * (checkSsrf). A caller's `signal` aborts the request too.
  */
 async function openResponse(url: string, o: {
   method: Dispatcher.HttpMethod;
@@ -1147,7 +1138,7 @@ async function openResponse(url: string, o: {
     if (installedDispatcher()) await checkSsrf(url);
     else {
       const target = refuseLocalTarget(url);
-      if (!target.literal && proxyConfigured()) await refuseLocalAnswer(target.host);
+      if (!target.literal) await refuseLocalAnswer(target.host);
     }
   }
   const abort = new AbortController();

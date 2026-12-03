@@ -16,6 +16,7 @@
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import diagnosticsChannel from 'node:diagnostics_channel';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type * as net from 'node:net';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -77,16 +78,37 @@ const isBlocked = (reason: string) => (err: unknown): boolean => {
 test('a name that answers a public address to the check and 127.0.0.1 to the connection never reaches loopback', async () => {
   await loopbackServer(async (port, hits) => {
     const get = () => httpFetch(`http://rebind.example:${port}/paper.pdf`, { source: 'generic', noCache: true, noRetry: true, timeoutMs: 5_000 });
-    // A proxy is configured, so pensmith looks the name up before the
-    // request; NO_PROXY then sends it direct, and the connection looks it up
-    // again.
+    // pensmith looks the name up before the request (PUBLIC), and the
+    // connection looks it up again (LOOPBACK): with no proxy, and with a proxy
+    // that NO_PROXY sends this host past.
     const unusedProxy = 'http://127.0.0.1:9';
-    await withNetworkEnv({ HTTP_PROXY: unusedProxy, http_proxy: unusedProxy, NO_PROXY: 'rebind.example', no_proxy: 'rebind.example' }, () =>
-      withDns((_host, n) => (n === 1 ? PUBLIC : LOOPBACK), () => assert.rejects(get(), isBlocked('private_address'))));
-    // With no proxy, the connection's own lookup is the only check.
-    await withNetworkEnv({}, () => withDns(() => LOOPBACK, () => assert.rejects(get(), isBlocked('private_address'))));
+    for (const env of [{}, { HTTP_PROXY: unusedProxy, http_proxy: unusedProxy, NO_PROXY: 'rebind.example', no_proxy: 'rebind.example' }]) {
+      await withNetworkEnv(env, () =>
+        withDns((_host, n) => (n === 1 ? PUBLIC : LOOPBACK), () => assert.rejects(get(), isBlocked('private_address'))));
+    }
     assert.equal(hits(), 0, 'the request reached the loopback server');
   });
+});
+
+// A refusal made only when a socket connects never sees a request sent on a
+// kept-alive socket, opened while the name still answered a public address.
+// So a direct request is refused on pensmith's own lookup before it is handed
+// to the connection pool, and the connection checks its own answer again.
+test('with no proxy, a name that looks up to a private address is refused before the request is handed to the connection pool', async () => {
+  const dispatched: string[] = [];
+  const onCreate = (message: unknown): void => {
+    const { origin, path: reqPath } = (message as { request: { origin: unknown; path: string } }).request;
+    if (String(origin).includes('pooled.example')) dispatched.push(`${String(origin)}${reqPath}`);
+  };
+  diagnosticsChannel.subscribe('undici:request:create', onCreate);
+  try {
+    await withNetworkEnv({}, () => withDns(() => LOOPBACK, () => assert.rejects(
+      httpFetch('http://pooled.example/paper.pdf', { source: 'generic', noCache: true, noRetry: true, timeoutMs: 5_000 }),
+      isBlocked('private_address'))));
+  } finally {
+    diagnosticsChannel.unsubscribe('undici:request:create', onCreate);
+  }
+  assert.deepEqual(dispatched, [], 'the request was handed to the connection pool before it was refused');
 });
 
 test('on a network where only the proxy resolves names, a link a registry names is fetched through the proxy', async () => {
