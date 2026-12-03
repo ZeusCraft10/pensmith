@@ -191,13 +191,14 @@ CI makes no live requests. Two tests guard the recordings:
   recording (drop irrelevant fields) rather than raising the cap.
 - `cassette-no-leak`: no cassette may carry `Authorization`, `Cookie`,
   `Set-Cookie` or `X-Api-Key` headers, or a contact address or key in a
-  recorded query string (`mailto=`, `email=`, `api_key=`). The recorder strips
-  those parameters before writing.
+  recorded query string (`mailto=`, `email=`, `api_key=`).
 
-`.github/workflows/cassette-refresh.yml` is meant to re-record them weekly,
-but it does not re-record anything yet (it re-runs the tier-contract suite).
-Until a real recorder lands, record new cassettes by hand and review the diff
-for personal data before committing.
+Cassettes are recorded by hand: make the request against the live registry,
+save it in the shape `bin/lib/http-mock.ts` describes, drop the contact
+address and any key from the path (`scrubRecordedPath` does it), and review
+the diff for personal data before committing. Nothing re-records them on a
+schedule, and production never reads them, so a registry that changes its
+answers shows up in a test only when someone records that request again.
 
 ## Network modes
 

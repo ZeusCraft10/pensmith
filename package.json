@@ -24,7 +24,6 @@
     "docs:verbs": "tsx scripts/verb-table.ts",
     "dev": "tsx",
     "pensmith": "tsx bin/pensmith.ts",
-    "test:cassettes": "node scripts/run-tests.mjs tests/tier-contract.test.ts",
     "check": "npm run prebuild && npm run lint && npm run typecheck && npm run build && npm run bundle && npm test",
     "test:coverage": "c8 node scripts/run-tests.mjs"
   },
@@ -58,7 +57,6 @@
     "esbuild": "0.27.7",
     "eslint": "^9.0.0",
     "fast-check": "^3",
-    "nock": "^14",
     "tsx": "^4.0.0",
     "typescript": "^5.6.0",
     "typescript-eslint": "^8.0.0"

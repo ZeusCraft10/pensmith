@@ -5,9 +5,8 @@
 // `responseHeaders` OR `requestHeaders`/`reqheaders` keys.
 //
 // Single source of truth: SENSITIVE_HEADERS is imported from
-// bin/lib/http-mock.ts. The recorder uses the same set when scrubbing
-// during finalizeRecording(); this test is the second-line defense that
-// catches a leak even if the recorder were misconfigured.
+// bin/lib/http-mock.ts. Cassettes are recorded by hand, so this scan of the
+// committed files is what keeps a leaked header out.
 //
 // Threat model: T-3-02 / T-01-07 — never persist Authorization,
 // x-api-key, Cookie, Set-Cookie, x-amz-security-token, x-csrf-token,
@@ -47,7 +46,7 @@ function scanHeaderMap(
   for (const key of Object.keys(obj as Record<string, unknown>)) {
     assert.ok(
       !SENSITIVE_HEADERS.has(key.toLowerCase()),
-      `Cassette ${filePath} ${bucketName}.${key} is on the SENSITIVE_HEADERS deny-list — recorder leak (T-3-02 / T-01-07)`,
+      `Cassette ${filePath} ${bucketName}.${key} is on the SENSITIVE_HEADERS deny-list: remove it from the recording`,
     );
   }
 }
@@ -84,20 +83,22 @@ test('cassette-no-leak: no committed cassette carries SENSITIVE_HEADERS (T-3-02 
 
 // Contact addresses and keys travel in query strings (OpenAlex `mailto=`,
 // Unpaywall `email=`), which header scrubbing never sees. Recorded paths must
-// carry none of them, and the recorder must strip them before writing.
+// carry none of them, and scrubRecordedPath must strip them (a cassette miss
+// prints the path through it).
 //
-// This list is the test's own, not the recorder's set: a name dropped from the
-// recorder is still caught in a committed cassette, and the test below fails.
+// This list is the test's own, not http-mock's set: a name dropped from
+// IDENTIFYING_PARAMS is still caught in a committed cassette, and the test
+// below fails.
 const IDENTIFYING_PARAMS = ['mailto', 'email', 'api_key', 'apikey', 'key', 'token'];
 
-test('cassette-no-leak: the recorder strips every identifying query param this test scans for', async () => {
+test('cassette-no-leak: scrubRecordedPath strips every identifying query param this test scans for', async () => {
   const { scrubRecordedPath } = await import('../bin/lib/http-mock.js');
   for (const name of IDENTIFYING_PARAMS) {
     assert.ok(
       RECORDER_IDENTIFYING_PARAMS.has(name),
-      `?${name}= is missing from IDENTIFYING_PARAMS in bin/lib/http-mock.ts, so the recorder would write it`,
+      `?${name}= is missing from IDENTIFYING_PARAMS in bin/lib/http-mock.ts, so scrubRecordedPath keeps it`,
     );
-    assert.equal(scrubRecordedPath(`/v1/x?q=foo&${name}=SECRET`), '/v1/x?q=foo', `the recorder keeps ?${name}=`);
+    assert.equal(scrubRecordedPath(`/v1/x?q=foo&${name}=SECRET`), '/v1/x?q=foo', `scrubRecordedPath keeps ?${name}=`);
   }
 });
 
@@ -116,7 +117,7 @@ test('cassette-no-leak: no committed cassette path carries a contact address or 
   }
 });
 
-test('cassette-no-leak: the recorder strips identifying query params from recorded paths', async () => {
+test('cassette-no-leak: scrubRecordedPath strips identifying query params from a path', async () => {
   const { scrubRecordedPath } = await import('../bin/lib/http-mock.js');
   assert.equal(
     scrubRecordedPath('/works?search=attention+mechanisms&per-page=20&mailto=someone%40example.org'),

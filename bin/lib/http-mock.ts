@@ -1,4 +1,4 @@
-// bin/lib/http-mock.ts — test-only cassette replay and recording.
+// bin/lib/http-mock.ts — test-only cassette replay.
 //
 // Nothing in production imports this module. bin/lib/http.ts loads it lazily,
 // and only when PENSMITH_TEST_CASSETTES=1 (set by scripts/run-tests.mjs), so a
@@ -10,24 +10,20 @@
 // CassetteMissError; it never borrows "the first record" of some other cassette.
 // That keeps a test honest: an unknown DOI stays unknown.
 //
-// Cassette file shape (nock recorder output):
+// Cassette file shape (the one nock's recorder writes):
 //   [{ scope: 'https://api.crossref.org', method: 'GET', path: '/works?query=...',
 //      status: 200, response: <object for JSON APIs, string for HTML/XML>,
 //      responseHeaders?: { 'content-type': 'application/json' } }]
 // A binary body (a PDF) is a file beside the cassette, named by
 // `responseFile` instead of `response`: bytes do not survive a JSON string.
 //
-// Recording strips sensitive headers (SENSITIVE_HEADERS) and identifying query
-// parameters (contact emails, keys) before anything is written, because the
-// cassettes are committed and ship with every git clone.
+// Cassettes are recorded by hand (CONTRIBUTING.md). They are committed and
+// ship with every git clone, so a recording carries no sensitive header
+// (SENSITIVE_HEADERS) and no identifying query parameter (contact emails,
+// keys; scrubRecordedPath drops them), and tests/cassette-no-leak.test.ts
+// checks every committed file for both.
 
-import {
-  existsSync,
-  readdirSync,
-  readFileSync,
-  writeFileSync,
-  mkdirSync,
-} from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { packageRoot } from './paths.js';
 
@@ -85,7 +81,7 @@ export const SENSITIVE_HEADERS: ReadonlySet<string> = new Set([
 ]);
 
 // Query parameters that identify the caller rather than the records asked for.
-// They are stripped when recording and ignored when matching.
+// scrubRecordedPath drops them, and matching ignores them.
 // tests/cassette-no-leak.test.ts keeps its own list and checks each name is here.
 export const IDENTIFYING_PARAMS: ReadonlySet<string> = new Set([
   'mailto', 'email', 'api_key', 'apikey', 'key', 'token',
@@ -253,13 +249,14 @@ export function loadCassetteFile(adapter: string, basename: string): Cassette[] 
 }
 
 // ---------------------------------------------------------------------
-//   Recording
+//   Scrubbing
 // ---------------------------------------------------------------------
 
 /**
  * Drop identifying query parameters (contact email, API keys) from a request
- * path. Works on the raw string so the remaining parameters keep their exact
- * recorded encoding and order.
+ * path, for a miss message and for a recording before it is committed. Works
+ * on the raw string so the remaining parameters keep their exact encoding and
+ * order.
  */
 export function scrubRecordedPath(pathAndQuery: string): string {
   const q = pathAndQuery.indexOf('?');
@@ -274,80 +271,4 @@ export function scrubRecordedPath(pathAndQuery: string): string {
     });
   const base = pathAndQuery.slice(0, q);
   return kept.length > 0 ? `${base}?${kept.join('&')}` : base;
-}
-
-/**
- * Open the nock recorder for an adapter. Requires PENSMITH_NETWORK_TESTS=1 and
- * PENSMITH_RECORD_CASSETTES=1. Callers must pair it with finalizeRecording in a
- * finally block, or a recorder left running poisons later requests.
- */
-export async function recordCassettes(adapter: string): Promise<void> {
-  if (
-    process.env['PENSMITH_NETWORK_TESTS'] !== '1' ||
-    process.env['PENSMITH_RECORD_CASSETTES'] !== '1'
-  ) {
-    throw new Error(
-      `recordCassettes(${adapter}) requires PENSMITH_NETWORK_TESTS=1 AND PENSMITH_RECORD_CASSETTES=1`,
-    );
-  }
-  // nock is a dev dependency; import it only here so a production install never needs it.
-  const { default: nock } = await import('nock');
-  nock.recorder.rec({
-    output_objects: true,
-    dont_print: true,
-    // Request headers (Authorization, x-api-key) never reach the recorder.
-    enable_reqheaders_recording: false,
-  });
-}
-
-/**
- * Drain the recorder, scrub sensitive headers and identifying query parameters,
- * and write one cassette file per recorded request under
- * tests/fixtures/cassettes/<adapter>/. Always clears the recorder.
- */
-export async function finalizeRecording(adapter: string): Promise<void> {
-  const { default: nock } = await import('nock');
-  const recorded = nock.recorder.play() as unknown as Array<{
-    scope: string;
-    method: string;
-    path: string;
-    status: number;
-    response: unknown;
-    rawHeaders?: string[];
-    reqheaders?: Record<string, string>;
-  }>;
-  try {
-    const outDir = join(CASSETTES_ROOT, adapter);
-    mkdirSync(outDir, { recursive: true });
-    for (const rec of recorded) {
-      // rawHeaders is interleaved k,v,k,v,...
-      const cleanedHeaders: Record<string, string> = {};
-      const raw = rec.rawHeaders ?? [];
-      for (let i = 0; i + 1 < raw.length; i += 2) {
-        const rawK = raw[i];
-        const rawV = raw[i + 1];
-        if (rawK === undefined || rawV === undefined) continue;
-        const k = rawK.toLowerCase();
-        if (!SENSITIVE_HEADERS.has(k)) cleanedHeaders[k] = rawV;
-      }
-      const cleanedReqHeaders: Record<string, string> = {};
-      for (const [k, v] of Object.entries(rec.reqheaders ?? {})) {
-        if (!SENSITIVE_HEADERS.has(k.toLowerCase())) cleanedReqHeaders[k] = v;
-      }
-      const path = scrubRecordedPath(rec.path);
-      const fileName = `${path.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80)}.json`;
-      const cassette: Cassette = {
-        scope: rec.scope,
-        method: rec.method.toUpperCase() as Cassette['method'],
-        path,
-        status: rec.status,
-        response: rec.response,
-        responseHeaders: cleanedHeaders,
-        requestHeaders: cleanedReqHeaders,
-      };
-      writeFileSync(join(outDir, fileName), JSON.stringify([cassette], null, 2));
-    }
-  } finally {
-    nock.recorder.clear();
-  }
 }

@@ -40,8 +40,7 @@ function packageOf(specifier: string): string | null {
 /**
  * Packages the shipped source loads. `eager` covers value imports, side-effect
  * imports and requires, which must resolve whenever the module loads. Dynamic
- * `import()` is lazy: test-only paths (cassette recording loads nock) may
- * import a devDependency that way.
+ * `import()` is lazy: a test-only path may import a devDependency that way.
  */
 function runtimeImports(kind: 'eager' | 'all'): Map<string, string[]> {
   const found = new Map<string, string[]>();

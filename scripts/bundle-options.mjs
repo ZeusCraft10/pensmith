@@ -143,8 +143,6 @@ export const BUILD_OPTIONS = {
   legalComments: 'eof',
   write: false,
   logLevel: 'warning',
-  // Cassette recording loads nock lazily and only under the test runner.
-  external: ['nock'],
   // Should a dependency require Node's deprecated punycode core module (old
   // whatwg-url/tr46 did, under citation-js's fetch, now stubbed out), bundle
   // the userland package of the same API instead: no DEP0040 on every run.

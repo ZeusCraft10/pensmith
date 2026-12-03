@@ -39,8 +39,8 @@ function fixtureRepo(t: TestContext, files: Record<string, string>): string {
   return repo;
 }
 
-function runRunner(repo: string, env: Record<string, string> = {}): Run {
-  const r = spawnSync(process.execPath, [path.join(repo, 'scripts', 'run-tests.mjs')], {
+function runRunner(repo: string, env: Record<string, string> = {}, args: string[] = []): Run {
+  const r = spawnSync(process.execPath, [path.join(repo, 'scripts', 'run-tests.mjs'), ...args], {
     cwd: repo,
     env: { ...process.env, ...env },
     encoding: 'utf8',
@@ -164,4 +164,22 @@ test('a todo test that fails is counted as todo, as node:test counts it, and doe
   assert.match(r.out, /# pensmith tests: 1 file, 3 tests: 1 passed, 0 failed, 0 skipped, 2 todo/);
   assert.match(r.out, /# todo: tests\/todo\.test\.ts › not written yet — later/, 'todos are listed by name, as skips are');
   assert.doesNotMatch(r.out, /# FAILED/);
+});
+
+test('an argument that is not a test file stops the run before any test, so no flag is silently ignored', (t) => {
+  // A CI step once passed `--refresh` here, expecting cassettes to be
+  // re-recorded; the runner dropped it and passed, so nothing was recorded.
+  const ran = path.join(tempDir(t, 'pensmith-runner-ran-'), 'ran');
+  const repo = fixtureRepo(t, {
+    'ok.test.ts': `import { test } from 'node:test';\nimport { writeFileSync } from 'node:fs';\ntest('one', () => { writeFileSync(${JSON.stringify(ran)}, 'x'); });\n`,
+  });
+  for (const args of [['tests/ok.test.ts', '--refresh'], ['--refresh'], ['tests/ok.test.js']]) {
+    const r = runRunner(repo, {}, args);
+    assert.equal(r.status, 2, `${args.join(' ')}: ${r.out}`);
+    assert.match(r.out, new RegExp(`not a test file: ${args.at(-1)!.replace(/[.-]/g, '\\$&')}`), r.out);
+    assert.ok(!existsSync(ran), `${args.join(' ')}: a test ran`);
+  }
+  const ok = runRunner(repo, {}, ['tests/ok.test.ts']);
+  assert.equal(ok.status, 0, ok.out);
+  assert.ok(existsSync(ran), 'a test file named alone still runs');
 });

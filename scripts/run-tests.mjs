@@ -52,9 +52,17 @@ function discoverTestFiles(dir) {
     .sort();
 }
 
-// Explicit test files may be passed (npm run test:cassettes, the export
-// lane); otherwise every tests/**/*.test.ts is run.
-const explicit = process.argv.slice(2).filter((a) => a.endsWith('.test.ts'));
+// Explicit test files may be passed (the export lane); otherwise every
+// tests/**/*.test.ts is run. Any other argument stops the run: the runner
+// takes no flags, and one it dropped would leave a caller believing it did
+// something.
+const explicit = process.argv.slice(2);
+const notFiles = explicit.filter((a) => !a.endsWith('.test.ts'));
+if (notFiles.length > 0) {
+  for (const a of notFiles) console.error(`run-tests: not a test file: ${a}`);
+  console.error('usage: node scripts/run-tests.mjs [tests/<name>.test.ts ...]');
+  process.exit(2);
+}
 const files = explicit.length > 0 ? explicit.map((f) => path.resolve(repoRoot, f)) : discoverTestFiles(testsDir);
 console.log(`discovered ${files.length} test files`);
 if (files.length === 0) {
