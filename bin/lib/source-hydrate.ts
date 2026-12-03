@@ -714,21 +714,39 @@ function editorsField(line: string): string | undefined {
 /**
  * Whether line `i` of `lines` lists a journal's editors or reviewers rather
  * than another work's authors: right under their field's label alone on its
- * line, in any byline's form ("Edited by:" / "By Anna M. Verdi", "Reviewed
- * by:" / "Maria Rossi and Paolo Bianchi (maria@x.edu)"); or lower in the
- * list, one name with an affiliation or an email after it on its line
- * ("Paolo G. Bianchi, University of Pisa, Italy"), under the list's other
- * names (listEntry). Lower in the list, a name with initials and nothing
- * after it, or two names, is still read as a byline: a commentary can set
- * its own under a sidebar.
+ * line, one name in any byline's form ("Edited by:" / "By Anna M. Verdi",
+ * "Reviewed by:" / "J. Reviewer"); or lower in the list, one name with an
+ * affiliation or an email after it on its line ("Paolo G. Bianchi,
+ * University of Pisa, Italy"), under the list's other names (listEntry) when
+ * each of them, and the name the label gives on its own line, has its
+ * affiliation or email too. A list sets each of its names the same way, so
+ * one set otherwise is a byline set under a sidebar, as a commentary can set
+ * its own ("Reviewed by:" / "Maria R. Rossi" / "John R. Smith, University of
+ * Somewhere"), as are two names on a line, also right under a label whose
+ * value stands elsewhere.
  */
 function editorsListed(lines: readonly string[], i: number): boolean {
-  if (i > 0 && editorsField(lines[i - 1]!) === '') return true;
-  const byline = bylineOf(lines[i]!);
-  if (byline?.names.length !== 1 || byline.text.trim() === lines[i]!.replace(/^\s*by\s+/i, '').trim()) return false;
+  const line = lines[i]!;
+  if (i > 0 && editorsField(lines[i - 1]!) === '') return listNames(line)?.length === 1;
+  if (bylineOf(line)?.names.length !== 1 || !placed(line)) return false;
   let k = i - 1;
-  while (k >= 0 && listEntry(lines, k)) k--;
-  return k >= 0 && editorsField(lines[k]!) !== undefined;
+  for (; k >= 0 && listEntry(lines, k); k--) {
+    // An affiliation on a line of its own is the name's above it.
+    if (listNames(lines[k]!) !== undefined && !placed(lines[k]!)) return false;
+  }
+  const field = k >= 0 ? editorsField(lines[k]!) : undefined;
+  return field !== undefined && (field === '' || placed(field));
+}
+
+/** Whether `line` is a byline (bylineOf) with an affiliation or an email after its names on the line. */
+function placed(line: string): boolean {
+  const byline = bylineOf(line);
+  return byline !== undefined && byline.text.trim() !== line.replace(/^\s*by\s+/i, '').trim();
+}
+
+/** The names `line` prints as a byline (bylineOf) or a signature (certainNames), else undefined. */
+function listNames(line: string): string[] | undefined {
+  return bylineOf(line)?.names ?? certainNames(line);
 }
 
 /**
@@ -740,7 +758,7 @@ function editorsListed(lines: readonly string[], i: number): boolean {
  */
 function listEntry(lines: readonly string[], k: number): boolean {
   const line = lines[k]!;
-  const names = bylineOf(line)?.names ?? certainNames(line);
+  const names = listNames(line);
   if (names?.length === 1) return surelyNames(names[0]!, 2) || SIGNATURE.test(names[0]!.normalize('NFC'));
   return names === undefined && AFFILIATION.test(line) && k > 0 && /,\s*$/.test(lines[k - 1]!);
 }

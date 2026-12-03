@@ -433,6 +433,18 @@ for (const above of [
   ['Why rhythm is not attention', 'Reviewed by:', 'Maria R. Rossi, University of Elsewhere, Spain', 'John R. Smith and Ann Other'],
   ['Reply', 'Reviewed by:', 'Maria R. Rossi', 'John R. Smith'],
   ['Reviewed by:', 'Maria R. Rossi', 'Why Rhythm Is Not Attention', 'John R. Smith, University of Somewhere'],
+  // One name with its affiliation or email set under a list whose names
+  // above it have none, or under a label that gives its one name on its own
+  // line with none: a list sets each of its names the same way, so this is a
+  // byline set under a sidebar. And two names right under a label alone on
+  // its line, whose value is elsewhere.
+  ['Why rhythm is not attention', 'Reviewed by:', 'Maria R. Rossi', 'John R. Smith, University of Somewhere'],
+  ['Why rhythm is not attention', 'Reviewed by:', 'Maria R. Rossi', 'John R. Smith (john.smith@somewhere.edu)'],
+  ['COMMENTARY', 'Reviewed by:', 'Maria R. Rossi', 'John R. Smith, University of Somewhere'],
+  ['Reviewed by:', 'Maria Rossi', 'John R. Smith, University of Somewhere'],
+  ['Why rhythm is not attention', 'Edited by: Anna M. Verdi', 'John R. Smith, University of Somewhere'],
+  ['Why rhythm is not attention', 'Editor:', 'John R. Smith and Ann Other'],
+  ['Why rhythm is not attention', 'Reviewed by:', 'John Smith and Ann Other (john.smith@somewhere.edu)'],
 ]) {
   test(`pass 3: the byline "${above.at(-1)}" under "${above.slice(0, -1).join(' / ')}" above the work's title is not confirmed as the work`, async () => {
     const results = await pass3(COMMENTARY_DRAFT, doeBib(TIME_CELLS), { '/c.pdf': textPdf(overTimeCells(above)) });
@@ -513,7 +525,6 @@ for (const [title, above] of [
   [TIME_CELLS, ['Reviewed by:', 'Maria R. Rossi, University of Elsewhere, Spain']],
   [TIME_CELLS, ['Academic Editor:', 'Paolo G. Bianchi (University of Pisa)']],
   [TIME_CELLS, ['Edited by:', 'Anna M. Verdi (anna.verdi@unimi.it)']],
-  [TIME_CELLS, ['Reviewed by:', 'Maria Rossi and Paolo Bianchi (maria@x.edu)']],
   [TIME_CELLS, ['Edited by:', 'By Anna M. Verdi']],
   [TIME_CELLS, ['Reviewed by:', 'J. Reviewer']],
   [TIME_CELLS, [
@@ -524,12 +535,37 @@ for (const [title, above] of [
     'Reviewed by:', 'Maria R. Rossi, University of Elsewhere', 'Paolo G. Bianchi, University of Pisa', 'Citation:',
     `Doe J and Roe K (2014) ${TIME_CELLS}. Front. Psychol. 5:123.`,
   ]],
+  // Each name in the list set the same way: with an email, under a label
+  // that gives its first name and affiliation on its line, or with an
+  // affiliation that runs on to the next line.
+  [TIME_CELLS, ['Reviewed by:', 'Maria R. Rossi (maria.rossi@elsewhere.es)', 'Paolo G. Bianchi (paolo.bianchi@unipi.it)']],
+  [TIME_CELLS, ['Edited by: Anna M. Verdi, University of Somewhere', 'Maria R. Rossi, University of Elsewhere']],
+  [TIME_CELLS, [
+    'Reviewed by:', 'Maria R. Rossi, Department of Psychology,', 'University of Elsewhere, Spain', 'Paolo G. Bianchi, University of Pisa, Italy',
+  ]],
 ] as const) {
   test(`pass 3: a work's own PDF with "${above.join(' / ').slice(0, 120)}" above its title is the work`, async () => {
     const own = textPdf([...above, title, 'Jane Doe and Kim Roe', 'Abstract', OWN_SAYS]);
     const results = await pass3(OWN_DRAFT, doeBib(title), { '/own.pdf': own });
     assert.deepEqual(results.map((r) => r.verdict), ['OK', 'NOT_FOUND'], showPass3(results));
     for (const r of results) assert.doesNotMatch(r.reason, /could not confirm/);
+  });
+}
+
+// Two names on a line right under a reviewers' label alone on its line, or a
+// reviewer with an affiliation listed under one without, read as a
+// commentary's byline set under a sidebar does. The work's own PDF set that
+// way is not confirmed: a real sentence of it is unverifiable, never OK, and
+// a made-up one is still NOT_FOUND.
+for (const above of [
+  ['Reviewed by:', 'Maria Rossi and Paolo Bianchi (maria@x.edu)'],
+  ['Reviewed by:', 'Maria Rossi', 'Paolo G. Bianchi, University of Pisa'],
+]) {
+  test(`pass 3: a work's own PDF with "${above.join(' / ')}" above its title is not confirmed, and a made-up quote is still NOT_FOUND`, async () => {
+    const own = textPdf([...above, TIME_CELLS, 'Jane Doe and Kim Roe', 'Abstract', OWN_SAYS]);
+    const results = await pass3(OWN_DRAFT, doeBib(TIME_CELLS), { '/own.pdf': own });
+    assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE', 'NOT_FOUND'], showPass3(results));
+    assert.match(results[0]!.reason, new RegExp(`could not confirm is the cited work \\("${escapeRe(above.at(-1)!)}" above the title may be another work's\\)`));
   });
 }
 

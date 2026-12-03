@@ -107,18 +107,20 @@ The implementation lives in `bin/cli/verify.ts` (created by Plan 07).
      capitalised words ("Timing Matters") reads as a name, so the name under it is not caught.
      "By John Smith and Ann Other", or names with an email or an affiliation after them on their
      line, count too. Names listed under "Edited by:", "Reviewed by:" or "Academic Editor:" are a
-     journal's editors and reviewers, not a byline: right under the label in any of those forms,
-     and lower in the list one name with its affiliation or email on its line (a name with
-     initials and nothing after it, or two names, lower in the list still read as a byline).
-     The citation line names only the work's authors before the title, as a reference names
+     journal's editors and reviewers, not a byline: one name right under the label alone on its
+     line, in any of those forms, and lower in the list one name with its affiliation or email on
+     its line when each name above it, and a name the label gives on its line, has one too (two
+     names on a line, or lower in the list a name with initials set otherwise, still read as a
+     byline). A commentary's one-name byline set just as a listed name is reads as one, so that
+     commentary is not caught. The citation line names only the work's authors before the title, as a reference names
      them, after a citation label ("Citation:", "To cite this article:") with no title (a short
      one in title case or capitals too, but for one that reads only as names, with no word such
      as "Why", "Beyond" or "Not": "Doe and Roe Revisited") or heading such as "Evaluation of:",
      "Source:" or "Research Highlight" right above (its sidebar's dates, keywords,
      "Correspondence to:" line or a field's label alone on its line, such as "DOI:", may be, and
      so may editors and reviewers listed under "Edited by:" or "Reviewed by:", though a list with
-     a name of three words or more, or a name below the first with initials and nothing after
-     it, may leave the PDF unconfirmed), or with initials and only page furniture, no such
+     a name of three words or more, or one that reads as a byline as above, may leave the PDF
+     unconfirmed), or with initials and only page furniture, no such
      heading, above. A reference to the work under another title or label is another
      work's. A PDF that does not print the title, or prints it under or within a supplement's or
      a notice's heading ("A commentary on", "Discussion of", "Authors' reply to", "Re:",
