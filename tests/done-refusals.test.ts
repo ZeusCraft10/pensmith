@@ -97,7 +97,7 @@ test('done: a humanized FINAL.md that changes the cited keys is refused with exi
   const root = await compiledPaper();
   const r = await runDoneWithHumanizer(root, '# Intro\n\nTidal barrages reshape estuaries [@ghost2021].\n');
   assert.equal(r.exitCode, 2, r.stdout);
-  assert.match(r.stdout, /GATE-04 BLOCKED .*citekey-set mismatch/);
+  assert.match(r.stdout, /BLOCKED — FINAL\.md failed re-verification: .*citekey-set mismatch/);
   assert.ok(!existsSync(join(root, '.paper', 'export')), 'nothing may be exported');
 });
 

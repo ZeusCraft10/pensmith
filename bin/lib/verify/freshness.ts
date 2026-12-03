@@ -116,7 +116,7 @@ export async function probeFreshnessAll(
  */
 export function renderFreshnessTable(results: ReadonlyArray<FreshnessResult>): string {
   const lines = [
-    '## Source Freshness (RSCH-10)',
+    '## Source Freshness',
     '',
     '| Citekey | Probe | Status | Detail |',
     '|---------|-------|--------|--------|',

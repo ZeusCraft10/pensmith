@@ -38,17 +38,17 @@ test('section-isolation: slug regex ^[a-z0-9-]+$ is enforced by strict path help
     for (const fn of strict) {
       assert.throws(
         () => fn(1, '../etc/passwd'),
-        /invalid.*slug|T-3-12/i,
+        /invalid.*slug/i,
         `${fn.name} must throw on path-traversal slug`,
       );
       assert.throws(
         () => fn(1, 'UPPERCASE'),
-        /invalid.*slug|T-3-12/i,
+        /invalid.*slug/i,
         `${fn.name} must throw on uppercase slug`,
       );
       assert.throws(
         () => fn(1, 'has spaces'),
-        /invalid.*slug|T-3-12/i,
+        /invalid.*slug/i,
         `${fn.name} must throw on whitespace-containing slug`,
       );
       // Valid bare slug must not throw:

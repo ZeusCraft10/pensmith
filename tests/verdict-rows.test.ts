@@ -127,7 +127,7 @@ test('GATE-02: freshness-table immunity — table rows are NOT matched by parseV
   // The table uses pipe-delimited format; the parser regex anchors on '^\s*-\s*'
   // (list-item syntax) and must exclude these rows.
   const bodyWithTable = [
-    '## Source Freshness (RSCH-10)',
+    '## Source Freshness',
     '',
     '| citekey | probe | status | detail |',
     '| --- | --- | --- | --- |',

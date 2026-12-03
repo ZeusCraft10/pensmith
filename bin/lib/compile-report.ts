@@ -20,8 +20,8 @@
 
 import { CompileReportSchema, COMPILE_REPORT_SCHEMA_VERSION } from './schemas/compile-report.js';
 
-/** The Phase-4 empty marker for the Advisory Findings slot (D-14). */
-export const ADVISORY_EMPTY_MARKER = '_No advisory passes ran — Phase 5 will populate._';
+/** What the Advisory Findings slot says when no advisory pass ran. */
+export const ADVISORY_EMPTY_MARKER = '_No advisory passes ran._';
 
 /** One smoothed-boundary entry for the Transitions Changed section. */
 export interface TransitionEntry {

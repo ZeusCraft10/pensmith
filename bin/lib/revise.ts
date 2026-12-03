@@ -735,7 +735,7 @@ async function writeRetryExhausted(verifPath: string, flagged: string): Promise<
   const cur = existsSync(verifPath) ? readFileSync(verifPath, 'utf8') : '';
   const note = [
     '',
-    '## Revise (RETRY_EXHAUSTED — D-06)',
+    '## Revise (RETRY_EXHAUSTED)',
     '',
     `- ${flagged}: **RETRY_EXHAUSTED** — --yolo auto-revise reached the ${YOLO_RETRY_CAP}-retry cap without a valid swap. Human review required.`,
     '',

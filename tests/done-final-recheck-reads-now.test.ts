@@ -154,7 +154,7 @@ test('done: the quotations in FINAL.md are checked against the source as it is s
   const r = await runDone(root, keepQuotation);
   assert.equal(downloads(), 2, `the source is downloaded for each check:\n${r.out}`);
   assert.equal(r.exitCode, 2, r.out);
-  assert.match(r.out, /GATE-04 BLOCKED — FINAL\.md failed re-verification: Pass-3 quote NOT_FOUND in humanized FINAL\.md: \[@k\]/);
+  assert.match(r.out, /pensmith done: BLOCKED — FINAL\.md failed re-verification: Pass-3 quote NOT_FOUND in humanized FINAL\.md: \[@k\]/);
   assert.ok(!existsSync(join(root, '.paper', 'export')), 'nothing may be exported');
 });
 

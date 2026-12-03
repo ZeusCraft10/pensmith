@@ -34,7 +34,7 @@ const VALID_FRONTMATTER = {
   abstract: '',
 };
 
-const ADVISORY_EMPTY_MARKER = '_No advisory passes ran — Phase 5 will populate._';
+const ADVISORY_EMPTY_MARKER = '_No advisory passes ran._';
 
 const D14_BODY_ORDER = [
   '## Transitions Changed',

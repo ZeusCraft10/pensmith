@@ -172,7 +172,7 @@ const ARXIV_MAX_BODY_BYTES = 10_000_000;
 function parseFeed(xml: string): SourceCandidate[] {
   if (xml.length > ARXIV_MAX_BODY_BYTES) {
     process.stderr.write(
-      `[arxiv] feed body exceeds ${ARXIV_MAX_BODY_BYTES} bytes (got ${xml.length}); bailing (CR-05)\n`,
+      `pensmith: arXiv feed body exceeds ${ARXIV_MAX_BODY_BYTES} bytes (got ${xml.length}); its results are skipped\n`,
     );
     return [];
   }

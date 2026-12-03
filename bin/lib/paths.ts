@@ -61,7 +61,7 @@ export function validateSlug(slug: string): void {
   if (typeof slug !== 'string' || !SLUG_RE.test(slug)) {
     throw new Error(
       `Invalid slug ${JSON.stringify(slug)}: must match /^[a-z0-9-]+$/ ` +
-        `(T-3-12 path traversal mitigation)`,
+        `(a slug names a folder, so it may hold nothing that leaves it)`,
     );
   }
 }

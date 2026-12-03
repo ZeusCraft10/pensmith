@@ -346,9 +346,9 @@ export function renderPlagiarismSection(
   results: ReadonlyArray<PlagiarismResult>,
 ): string {
   const lines = [
-    '## Plagiarism Check (DONE-02)',
+    '## Plagiarism Check',
     '',
-    'Advisory only — never blocks export; feeds the export-confirmation gate (DONE-09).',
+    'Advisory only — never blocks export; it is shown again when you confirm the export.',
     '',
   ];
   if (results.length > 0) lines.push(plagiarismCoverage(results), '');

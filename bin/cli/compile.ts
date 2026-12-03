@@ -80,7 +80,7 @@ export const compileCommand = defineCommand({
     },
     lintHeadings: {
       type: 'boolean',
-      description: 'Enable the opt-in heading-tense consistency heuristic (COMP-04).',
+      description: 'Enable the opt-in heading-tense consistency heuristic.',
       default: false,
     },
     discipline: {

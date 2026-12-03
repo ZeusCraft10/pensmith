@@ -141,7 +141,7 @@ export function buildWaveGraph(
           node.slug,
           `scheduler: invalid wave override for section "${node.slug}": ` +
             `declared wave ${node.wave_override} is below the minimum legal wave ${depFloor} ` +
-            `(must be >= max(deps.computed_wave) + 1) (PLAN-03 / D-01)`,
+            `(a section is written in a wave after every section it depends on)`,
         );
       }
       node.computed_wave = node.wave_override;

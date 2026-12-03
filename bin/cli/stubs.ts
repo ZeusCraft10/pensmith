@@ -10,7 +10,7 @@ export function makeStub(verb: string) {
   return defineCommand({
     meta: {
       name: verb,
-      description: `(Phase 2 stub) ${verb} — not implemented yet`,
+      description: `${verb} — not implemented yet`,
     },
     run() {
       process.stdout.write(`pensmith ${verb}: not implemented yet\n`);

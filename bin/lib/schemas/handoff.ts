@@ -45,6 +45,6 @@ export const HandoffSchema = z.object({
   })),
 }).refine(
   (h) => Buffer.byteLength(JSON.stringify(h), 'utf8') <= HANDOFF_MAX_BYTES,
-  { message: `HANDOFF serialized size must be <= ${HANDOFF_MAX_BYTES} bytes (D-17)` },
+  { message: `HANDOFF serialized size must be <= ${HANDOFF_MAX_BYTES} bytes` },
 );
 export type Handoff = z.infer<typeof HandoffSchema>;

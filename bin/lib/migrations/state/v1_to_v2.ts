@@ -131,7 +131,7 @@ export function migrate(input: unknown): unknown {
   if (version > 2) {
     throw new Error(
       `pensmith: refuse-forward — state schema_version=${version} is newer than ` +
-        `CURRENT_STATE_VERSION=2 (D-09 / ARCH-07). Upgrade pensmith, or restore from a ` +
+        `the newest this pensmith reads (2). Upgrade pensmith, or restore from a ` +
         `v2-or-older snapshot.`,
     );
   }

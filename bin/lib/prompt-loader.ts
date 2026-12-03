@@ -153,7 +153,7 @@ export function loadPrompt(name: string): string {
   if (!expected) {
     throw new Error(
       `loadPrompt: unknown prompt "${name}" — no entry in EXPECTED_PROMPT_HASHES. ` +
-      `If this is a new slug, add it to bin/lib/prompt-loader.ts (D-12 LOCKED).`,
+      `If this is a new slug, add its hash to bin/lib/prompt-loader.ts.`,
     );
   }
 
@@ -167,8 +167,8 @@ export function loadPrompt(name: string): string {
     if (process.env['PENSMITH_ALLOW_PENDING_PROMPT_HASHES'] !== '1') {
       throw new Error(
         `loadPrompt: prompt "${name}" hash is a __PENDING_HASH_${name}__ sentinel. ` +
-        `Set PENSMITH_ALLOW_PENDING_PROMPT_HASHES=1 to bypass (Wave 1-7 only); ` +
-        `Plan 03-09 will replace all sentinels with real SHA-256 values.`,
+        `Set PENSMITH_ALLOW_PENDING_PROMPT_HASHES=1 to bypass while the prompt is being written, ` +
+        `then pin its real SHA-256.`,
       );
     }
     return stripFrontmatter(text);
@@ -178,11 +178,9 @@ export function loadPrompt(name: string): string {
     throw new Error(
       `loadPrompt: prompt "${name}" drifted at runtime. ` +
       `Expected SHA-256 ${expected}, got ${actual}. ` +
-      `Update EXPECTED_PROMPT_HASHES in bin/lib/prompt-loader.ts (single source of ` +
-      `truth — tests/repo-files.test.ts imports this map per WN-3) together (D-12). ` +
-      `Note: pass1-fuzzy-judge + pass3-quote-checker are D-13 DORMANT in Phase 3 — ` +
-      `if you are seeing this error for one of those slugs at runtime in Phase 3, ` +
-      `the workflow body is incorrectly invoking a dormant prompt.`,
+      `The prompt file is not the one this pensmith was released with; reinstall pensmith. ` +
+      `(In a source checkout, update EXPECTED_PROMPT_HASHES in bin/lib/prompt-loader.ts, ` +
+      `which tests/repo-files.test.ts reads too.)`,
     );
   }
 

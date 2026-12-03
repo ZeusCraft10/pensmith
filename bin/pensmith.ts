@@ -582,7 +582,7 @@ async function dispatchArgv(argv: string[]): Promise<void> {
     const est = await estimateFor(argv);
     if (est.exceedsHalfCap) {
       process.stderr.write(
-        'pensmith: REFUSED — --yolo estimate exceeds 50% of the session cap (ARCH-11).\n',
+        'pensmith: REFUSED — --yolo estimate exceeds 50% of the session cap. Run without --yolo, or raise the cap (PENSMITH_COST_CAP_USD).\n',
       );
       process.exit(EXIT_REFUSED); // HARD refusal — not advisory, not nested in --estimate
     }

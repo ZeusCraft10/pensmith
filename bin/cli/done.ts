@@ -128,7 +128,7 @@ export interface DoneGateResult {
  * example citekeys / phrases). Called BEFORE approve() when hasIssues is true.
  */
 function writeGateSummary(issues: GateIssues): void {
-  process.stdout.write('pensmith done: advisory issues found before export (DONE-09):\n');
+  process.stdout.write('pensmith done: advisory issues found before export:\n');
   if (issues.unsupported.length > 0) {
     const sample = issues.unsupported
       .slice(0, 3)
@@ -564,7 +564,7 @@ export async function reCheckFinalMd(
     // a humanizer-introduced NOT_FOUND quote that also triggers a runPass3 bug
     // cannot silently escape the gate. Log to stderr and block export.
     process.stderr.write(
-      `pensmith done: GATE-04 Pass-3 re-check failed unexpectedly (${
+      `pensmith done: the quote re-check of FINAL.md failed unexpectedly (${
         err instanceof Error ? err.message : String(err)
       }) — blocking export (fail-closed verifier gate).\n`,
     );
@@ -681,7 +681,7 @@ function buildVerificationReport(
   return [
     '# Paper Verification (done)',
     '',
-    '## Honesty (DONE-04)',
+    '## Honesty',
     '',
     honestyReport,
     '',
@@ -917,7 +917,7 @@ export const doneCommand = defineCommand({
       const gate4 = await reCheckFinalMd(finalMd, draftMd, bibPath);
       if (!gate4.passed) {
         process.stdout.write(
-          `pensmith done: GATE-04 BLOCKED — FINAL.md failed re-verification: ${gate4.reason}\n`,
+          `pensmith done: BLOCKED — FINAL.md failed re-verification: ${gate4.reason}\n`,
         );
         process.exitCode = EXIT_REFUSED;
         return refuseHumanized({ ok: false });

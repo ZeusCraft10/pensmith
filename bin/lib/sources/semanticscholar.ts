@@ -52,7 +52,7 @@ function warnKeylessOnce(): void {
   // D-16: WARN-once on stderr. No value leaked — we just announce the
   // env-var was absent and the adapter is degrading to anonymous mode.
   process.stderr.write(
-    'pensmith: PENSMITH_S2_API_KEY not set — Semantic Scholar in keyless mode (reduced rate limit). (D-16)\n',
+    'pensmith: PENSMITH_S2_API_KEY not set — Semantic Scholar in keyless mode (reduced rate limit).\n',
   );
 }
 

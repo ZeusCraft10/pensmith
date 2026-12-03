@@ -404,7 +404,7 @@ export async function runResearchOrchestrator(
         } else {
           process.stderr.write(
             `pensmith research: WARN — adapter "${adapterName}" returned a candidate ` +
-            `that failed SourceCandidateSchema validation (dropped, T-11-10): ` +
+            `that failed SourceCandidateSchema validation (dropped): ` +
             `${parsed.error.message.slice(0, 120)}\n`,
           );
         }

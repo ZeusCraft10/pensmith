@@ -61,6 +61,6 @@ export const PlanFrontmatterSchema = z.object({
   placeholder: z.boolean().optional(),
 }).refine(
   (p) => !p.depends_on.includes(p.slug),
-  { message: 'depends_on must not contain own slug (D-04 no-self-ref)' },
+  { message: 'depends_on must not contain own slug (a section cannot depend on itself)' },
 );
 export type PlanFrontmatter = z.infer<typeof PlanFrontmatterSchema>;
