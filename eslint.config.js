@@ -59,6 +59,63 @@ const CITATION_JS_PATTERN = {
   message: CITATION_JS_PATH.message,
 };
 
+// The no-restricted-syntax chokepoints every file shares (see the comments
+// where the base block uses them).
+const CHOKEPOINT_SYNTAX = [
+  {
+    selector: 'Literal[regex.pattern=/^\\^10\\\\\\./]',
+    message: 'DOI regex /^10\\./ is a chokepoint — use bin/lib/doi.ts only',
+  },
+  {
+    selector: "CallExpression[callee.property.name='writeFile']",
+    message: 'Direct fs.writeFile is forbidden (ARCH-05 / D-07) — use bin/lib/atomic-write.ts',
+  },
+  {
+    selector: "MemberExpression[object.name='os'][property.name='homedir']",
+    message: 'os.homedir() is a chokepoint (D-41) — use bin/lib/paths.ts',
+  },
+  // A named `import { homedir } from 'node:os'` and its bare call slip past
+  // the member selector above, so ban both forms too.
+  {
+    selector: "ImportSpecifier[imported.name='homedir']",
+    message: 'homedir is a chokepoint (D-41) — import home-directory paths from bin/lib/paths.ts',
+  },
+  {
+    selector: "CallExpression[callee.type='Identifier'][callee.name='homedir']",
+    message: 'homedir() is a chokepoint (D-41) — use bin/lib/paths.ts',
+  },
+  {
+    selector: "MemberExpression[object.object.name='process'][object.property.name='env'][property.name='LOCALAPPDATA']",
+    message: 'process.env.LOCALAPPDATA is a chokepoint (D-41) — use bin/lib/paths.ts',
+  },
+  {
+    selector: "MemberExpression[object.object.name='process'][object.property.name='env'][property.name='APPDATA']",
+    message: 'process.env.APPDATA is a chokepoint (D-41) — use bin/lib/paths.ts (use LOCALAPPDATA, not APPDATA — Pitfall 4)',
+  },
+  {
+    selector: "MemberExpression[object.object.name='process'][object.property.name='env'][property.name='XDG_DATA_HOME']",
+    message: 'process.env.XDG_DATA_HOME is a chokepoint (D-41) — use bin/lib/paths.ts',
+  },
+];
+
+// Production code reads files only through bin/lib/atomic-write.ts's readers,
+// which refuse a path under .paper/ whose real path leaves the paper folder:
+// a shared paper can link .paper/sections/01-x/DRAFT.md to ~/.netrc, and what
+// pensmith reads goes to the model or into an export. A named import of a
+// node:fs reader is banned (FS_READ_IMPORT), and so is every property access
+// by a reader's name (fs.readFileSync, fsp.readFile, fs.promises.readdir, and
+// `const { readFileSync } = fs`, which no-restricted-properties also checks).
+const FS_READ_NAMES = ['readFile', 'readFileSync', 'readdir', 'readdirSync', 'createReadStream', 'opendir', 'opendirSync'];
+const FS_READ_MESSAGE =
+  'Read files only through bin/lib/atomic-write.ts (readFileGuarded, readFileGuardedSync, readdirGuarded, readdirGuardedSync), ' +
+  'which never follow a link out of .paper/';
+// esquery regexes cannot hold a forward slash, so `.` stands for the one in fs/promises.
+const FS_READ_IMPORT = {
+  selector: `ImportDeclaration[source.value=/^(node:)?fs(.promises)?$/] > ImportSpecifier[imported.name=/^(${FS_READ_NAMES.join('|')})$/]`,
+  message: FS_READ_MESSAGE,
+};
+const FS_READ_PROPERTIES = FS_READ_NAMES.map((property) => ({ property, message: FS_READ_MESSAGE }));
+
 export default [
   ...tseslint.configs.recommended,
 
@@ -87,47 +144,14 @@ export default [
       // NOTE (Pitfall B5): D-41 is enforced via no-restricted-syntax MemberExpression
       // selectors, NOT no-restricted-globals — the latter cannot ban member access
       // patterns like process.env.X (it only bans bare global identifiers).
-      'no-restricted-syntax': ['error',
-        {
-          selector: 'Literal[regex.pattern=/^\\^10\\\\\\./]',
-          message: 'DOI regex /^10\\./ is a chokepoint — use bin/lib/doi.ts only',
-        },
-        {
-          selector: "CallExpression[callee.property.name='writeFile']",
-          message: 'Direct fs.writeFile is forbidden (ARCH-05 / D-07) — use bin/lib/atomic-write.ts',
-        },
-        {
-          selector: "MemberExpression[object.name='os'][property.name='homedir']",
-          message: 'os.homedir() is a chokepoint (D-41) — use bin/lib/paths.ts',
-        },
-        // A named `import { homedir } from 'node:os'` and its bare call slip past
-        // the member selector above, so ban both forms too.
-        {
-          selector: "ImportSpecifier[imported.name='homedir']",
-          message: 'homedir is a chokepoint (D-41) — import home-directory paths from bin/lib/paths.ts',
-        },
-        {
-          selector: "CallExpression[callee.type='Identifier'][callee.name='homedir']",
-          message: 'homedir() is a chokepoint (D-41) — use bin/lib/paths.ts',
-        },
-        {
-          selector: "MemberExpression[object.object.name='process'][object.property.name='env'][property.name='LOCALAPPDATA']",
-          message: 'process.env.LOCALAPPDATA is a chokepoint (D-41) — use bin/lib/paths.ts',
-        },
-        {
-          selector: "MemberExpression[object.object.name='process'][object.property.name='env'][property.name='APPDATA']",
-          message: 'process.env.APPDATA is a chokepoint (D-41) — use bin/lib/paths.ts (use LOCALAPPDATA, not APPDATA — Pitfall 4)',
-        },
-        {
-          selector: "MemberExpression[object.object.name='process'][object.property.name='env'][property.name='XDG_DATA_HOME']",
-          message: 'process.env.XDG_DATA_HOME is a chokepoint (D-41) — use bin/lib/paths.ts',
-        },
-      ],
+      'no-restricted-syntax': ['error', ...CHOKEPOINT_SYNTAX],
     },
   },
 
   // === Test-fixture isolation for production code ===
-  // Same restricted paths as above, plus the cassette module.
+  // Same restricted paths as above, plus the cassette module. Production code
+  // also reads files only through atomic-write.ts (FS_READ_IMPORT and
+  // FS_READ_PROPERTIES).
   {
     files: ['bin/**/*.ts', 'mcp/**/*.ts', 'hooks/**/*.ts'],
     rules: {
@@ -135,6 +159,8 @@ export default [
         paths: [...HTTP_PATHS, ...PDF_PARSE_PATHS, CITATION_JS_PATH],
         patterns: [HTTP_MOCK_PATTERN, CITATION_JS_PATTERN],
       }],
+      'no-restricted-syntax': ['error', ...CHOKEPOINT_SYNTAX, FS_READ_IMPORT],
+      'no-restricted-properties': ['error', ...FS_READ_PROPERTIES],
     },
   },
 
@@ -181,15 +207,18 @@ export default [
   },
 
   // === atomic-write chokepoint EXEMPTION for bin/lib/atomic-write.ts (lands Phase 1, Wave 2) ===
+  // It holds the writers and the guarded readers, so it alone may call
+  // fs.writeFile and the node:fs readers.
   {
     files: ['bin/lib/atomic-write.ts'],
-    rules: { 'no-restricted-syntax': 'off' },
+    rules: { 'no-restricted-syntax': 'off', 'no-restricted-properties': 'off' },
   },
 
   // === paths chokepoint EXEMPTION for bin/lib/paths.ts (lands Phase 1, Wave 1) ===
+  // It still reads files only through atomic-write.ts.
   {
     files: ['bin/lib/paths.ts'],
-    rules: { 'no-restricted-syntax': 'off' },
+    rules: { 'no-restricted-syntax': ['error', FS_READ_IMPORT] },
   },
 
   // === HTTP/path chokepoint EXEMPTIONS for HTTP test files (Wave 5) ===
@@ -349,6 +378,7 @@ export default [
     ignores: ['bin/lib/doctor/probes/runtime-config-presence.ts'],
     rules: {
       'no-restricted-syntax': ['error',
+        FS_READ_IMPORT,
         {
           selector: "MemberExpression[object.object.name='process'][object.property.name='env'][computed=true]",
           message: 'D-12 (doctor-probe scope): computed process.env[…] reads are forbidden in doctor probes other than runtime-config-presence.ts. Only the runtime-config-presence probe is permitted to bind process.env[provider.apiKeyEnv] (with immediate length-test discard, T-02-05-01 sentinel-tested).',
@@ -367,6 +397,7 @@ export default [
     files: ['bin/lib/doctor/probes/runtime-config-presence.ts'],
     rules: {
       'no-restricted-syntax': ['error',
+        FS_READ_IMPORT,
         {
           selector: "CallExpression[callee.object.name='JSON'][callee.property.name='stringify'] Identifier[name=/^(v|value|secret|token|apiKey|providerKey)$/]",
           message: 'D-12: runtime-config-presence.ts must NEVER JSON.stringify a resolved-key identifier. Serialise only the {name, apiKeyEnv, present} shape.',
