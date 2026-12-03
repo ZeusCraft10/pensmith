@@ -18,8 +18,9 @@
 // block as metadata (PANDOC_READER), a docx or pdf of a text with an image is
 // refused (Pandoc would read the file or fetch the address for it, outside
 // http.ts), and so is a pdf or .tex of math Pandoc's math reader does not
-// read as math (TeX would run it as a command). TeX Live's TeX also runs with reads and
-// writes kept to its own folder (TEX_SANDBOX_ENV): nothing in the text makes
+// read as math, or that holds, read as TeX reads it, a command the reader
+// does not convert (TeX would run it as a command). TeX Live's TeX also runs
+// with reads and writes kept to its own folder (TEX_SANDBOX_ENV): nothing in the text makes
 // either read a local file, fetch an address or run a program.
 //
 // A docx or pdf that cannot be made (no Pandoc, no TeX engine) is a refusal
@@ -42,6 +43,7 @@ import { isPandocPresent, isPdfEnginePresent } from './ecosystem-presence.js';
 import { exportReplacedDir, homeDirs, packageRoot, paperDir, paperFinalStagedFile, realPath } from './paths.js';
 import { describeFinding, EPOCH_W3CDTF, scanExportBuffer, type TraceFormat } from './trace-scan.js';
 import { lastLines, PANDOC_READER, PandocError, runPandoc, TEX_REFUSED_READ, TEX_SANDBOX_ENV } from './pandoc.js';
+import { MATH_COMMANDS, MATH_ENVIRONMENTS } from './tex-math-names.js';
 import { mathPandocCannotRead, readWithPandoc, type PandocReading } from './verify/pandoc-reading.js';
 import { sha256 } from './verify/verification-record.js';
 
@@ -537,9 +539,44 @@ export function definesCommand(tex: string): boolean {
 // holds a command, a brace or a comment is refused (group 1 is unmatched).
 const TEX_LABEL = new RegExp(`${command('label|tag').source}(\\s*\\*?\\s*\\{[^{}\\\\%]*\\})?`, 'g');
 
+// A command as TeX reads it: a backslash and every letter after it (a
+// control word), or a backslash and the one character after it (a control
+// symbol, such as `\\` or `\{`). pdfTeX counts only A-Z and a-z as letters;
+// XeTeX and LuaTeX count every letter, so a word runs on through any letter
+// here, and one with a letter outside ASCII is on no list.
+const TEX_COMMAND = /\\([\p{L}\p{M}]+|[\s\S])/gu;
+const LETTER = /^[\p{L}\p{M}]/u;
+// What \begin and \end take, as TeX reads it: a name in braces, after any spaces.
+const ENVIRONMENT_NAME = /^\s*\{([A-Za-z]+\*?)\}/;
+
+/**
+ * Every command in formula `tex`, as TeX reads it, that is not one Pandoc's
+ * math reader converts (MATH_COMMANDS), and every \begin or \end whose
+ * environment it does not know (MATH_ENVIRONMENTS), in order, each once.
+ * The reader is not asked here: in some argument positions it takes a
+ * command's letters one by one as arguments (`\genfrac\input{…}` passes it
+ * as six one-character delimiters), and TeX then runs a command the reader
+ * never read. A comment is read too, so a command after a `%` counts.
+ */
+export function unlistedMathCommands(tex: string): string[] {
+  const out = new Set<string>();
+  for (const m of tex.matchAll(TEX_COMMAND)) {
+    const name = m[1]!;
+    if (!LETTER.test(name)) continue;
+    if (name === 'begin' || name === 'end') {
+      const env = ENVIRONMENT_NAME.exec(tex.slice(m.index + m[0].length));
+      if (!env || !MATH_ENVIRONMENTS.has(env[1]!)) out.add(env ? `\\${name}{${env[1]!}}` : `\\${name}`);
+    } else if (!MATH_COMMANDS.has(name)) {
+      out.add(`\\${name}`);
+    }
+  }
+  return [...out];
+}
+
 /** Whether TeX could run, in formula `tex`, a command Pandoc's math reader passes over. */
 function unreadByMathReader(tex: string): boolean {
-  return tex.includes(TEX_CHAR_CODE) || definesCommand(tex) || [...tex.matchAll(TEX_LABEL)].some((m) => m[1] === undefined);
+  return tex.includes(TEX_CHAR_CODE) || definesCommand(tex) || [...tex.matchAll(TEX_LABEL)].some((m) => m[1] === undefined) ||
+    unlistedMathCommands(tex).length > 0;
 }
 
 /**
@@ -552,12 +589,13 @@ function unreadByMathReader(tex: string): boolean {
  *     only names an image.)
  *   - In a pdf or a .tex, TeX math that Pandoc's own math reader cannot
  *     read, or that it passes over unread (unreadByMathReader: TeX's ^^
- *     character codes, a definition, a \label's or \tag's argument). Math is
- *     the one text Pandoc passes to TeX as written, and the math reader
- *     knows only math commands, so this keeps out a command that reads a
- *     file (`\input`), writes one or runs a program (`\write18`), on any TeX
- *     engine: TeX Live's sandbox (TEX_SANDBOX_ENV) is not read by MiKTeX,
- *     and a .tex is compiled by the user's own TeX.
+ *     character codes, a definition, a \label's or \tag's argument, and any
+ *     command, read as TeX reads it, that the reader does not convert).
+ *     Math is the one text Pandoc passes to TeX as written, and the math
+ *     reader knows only math commands, so this keeps out a command that
+ *     reads a file (`\input`), writes one or runs a program (`\write18`), on
+ *     any TeX engine: TeX Live's sandbox (TEX_SANDBOX_ENV) is not read by
+ *     MiKTeX, and a .tex is compiled by the user's own TeX.
  * The text is read in Pandoc's sandbox (`prior`: a reading of `md` the
  * caller already has); with no Pandoc there is nothing to ask (a .tex is
  * then written by the offline writer, which escapes math).
@@ -582,6 +620,10 @@ export async function pandocRefusal(md: string, format: ExportFormat, prior?: Pa
   const unsafe = [...new Set(reading.math.map((m) => m.tex))].filter((tex) => math.unread.has(tex) || unreadByMathReader(tex));
   if (unsafe.length === 0) return null;
   const ext = format === 'latex' ? 'tex' : format;
+  const detail = (tex: string): string => {
+    const unknown = unlistedMathCommands(tex);
+    return `math: ${shown(tex)}${unknown.length > 0 ? ` (not math: ${unknown.slice(0, 3).join(' ')})` : ''}`;
+  };
   return new ExportError(
     'invalid-input',
     `The paper's math holds TeX that Pandoc's math reader does not read as math, which pensmith does not pass to TeX in a .${ext}: ` +
@@ -589,7 +631,7 @@ export async function pandocRefusal(md: string, format: ExportFormat, prior?: Pa
       'Write each formula with standard math commands only: no definition such as \\newcommand, no command in a \\label or ' +
       '\\tag, no ^^ character codes, and no text or cross-reference command such as \\emph or \\eqref ' +
       '(an export with --format docx or md keeps it as written).',
-    [...new Set(unsafe.map((tex) => `math: ${shown(tex)}`))],
+    [...new Set(unsafe.map(detail))],
   );
 }
 
