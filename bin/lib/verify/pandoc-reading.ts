@@ -77,9 +77,11 @@ interface AstNode { t?: unknown; c?: unknown }
 
 const isNode = (n: unknown): n is AstNode => typeof n === 'object' && n !== null && !Array.isArray(n);
 
-// Inlines and blocks whose words are no part of a quotation's text: a
-// citation, code, math, raw markup, and a note's own text.
-const NOT_QUOTED_TEXT = new Set(['Cite', 'Note', 'Code', 'CodeBlock', 'Math', 'RawInline', 'RawBlock']);
+// What Pandoc prints as no prose: math, code and raw markup.
+const NOT_PROSE = new Set(['Code', 'CodeBlock', 'Math', 'RawInline', 'RawBlock']);
+// Inlines and blocks whose words are no part of a quotation's text: those,
+// a citation, and a note's own text.
+const NOT_QUOTED_TEXT = new Set([...NOT_PROSE, 'Cite', 'Note']);
 
 /** The words of an AST node as Pandoc prints them, with a space around each node so no two words run together. */
 function printedText(n: unknown): string {
@@ -92,9 +94,6 @@ function printedText(n: unknown): string {
   return ` ${printedText(n.c)} `;
 }
 
-// What Pandoc prints as no prose: math, code and raw markup.
-const NOT_PROSE = new Set(['Code', 'CodeBlock', 'Math', 'RawInline', 'RawBlock']);
-
 /**
  * The text Pandoc prints as prose in an AST node: its words as Pandoc holds
  * them (escapes dropped, `--` a dash), inline markup such as emphasis run
@@ -106,8 +105,8 @@ const NOT_PROSE = new Set(['Code', 'CodeBlock', 'Math', 'RawInline', 'RawBlock']
 function proseOf(n: unknown): string {
   if (Array.isArray(n)) return n.map(proseOf).join('');
   if (!isNode(n)) return '';
-  const t = n.t === undefined ? undefined : String(n.t);
-  if (t === undefined) return proseOf(Object.values(n));
+  if (n.t === undefined) return proseOf(Object.values(n));
+  const t = String(n.t);
   if (t === 'Str') return String(n.c);
   if (t === 'Space') return ' ';
   if (t === 'SoftBreak' || t === 'LineBreak' || NOT_PROSE.has(t)) return '\n';

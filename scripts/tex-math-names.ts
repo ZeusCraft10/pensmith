@@ -11,7 +11,9 @@
 // converts. Commands that define a command are left out whatever the reader
 // does with them. The names it converts only as a siunitx unit are listed
 // again on their own: anywhere but a unit's argument it cannot convert them,
-// so the citation grammar reads them as a formula only there.
+// so the citation grammar reads them as a formula only there. So are the
+// environments whose rows it breaks at a `\\`: anywhere else it cannot read
+// a `\\` as a line break, and the grammar reads the formula as typed.
 //
 //   npx tsx scripts/tex-math-names.ts [path to the pandoc binary]
 //
@@ -52,6 +54,11 @@ export const ENVIRONMENT_SHAPES: ReadonlyArray<(name: string) => string> = [
   (e) => `\\begin{${e}} x \\end{${e}}`, (e) => `\\begin{${e}} x & y \\\\ z & w \\end{${e}}`, (e) => `\\begin{${e}}{cc} x & y \\end{${e}}`,
   (e) => `\\begin{${e}}{2} x & y \\end{${e}}`, (e) => `\\begin{${e}}[t]{cc} x & y \\end{${e}}`, (e) => `\\begin{${e}}[c] x & y \\end{${e}}`,
   (e) => `\\begin{${e}}{c} x \\end{${e}}`, (e) => `\\begin{${e}} x @>>> y \\end{${e}}`,
+];
+
+/** Shapes an environment's rows are tried in: two rows, bare or after a column argument. */
+export const ROW_SHAPES: ReadonlyArray<(name: string) => string> = [
+  (e) => `\\begin{${e}} a \\\\ b \\end{${e}}`, (e) => `\\begin{${e}}{c} a \\\\ b \\end{${e}}`,
 ];
 
 /** Environment names to try beyond those listed: LaTeX's, amsmath's, mathtools' and others'. */
@@ -140,6 +147,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const commands = listed([...general, ...unitOnly]);
   const units = listed(unitOnly);
   const environments = [...await namesPandocConverts([...MATH_ENVIRONMENTS, ...ENVIRONMENT_CANDIDATES], ENVIRONMENT_SHAPES)];
+  const rowEnvironments = await namesPandocConverts(environments, ROW_SHAPES);
   const version = await pandocVersion();
   const out = `// bin/lib/tex-math-names.ts — written by \`npx tsx scripts/tex-math-names.ts\`; do not edit.
 //
@@ -171,6 +179,15 @@ ${wrapped(units)}
 /** Environment names, as \`\\begin{…}\` takes them. */
 export const MATH_ENVIRONMENTS: ReadonlySet<string> = new Set(\`
 ${wrapped(environments)}
+\`.split(/\\s+/).filter(Boolean));
+
+/**
+ * The environments of MATH_ENVIRONMENTS whose rows the reader breaks at a
+ * \`\\\\\`: anywhere else it cannot read a \`\\\\\` as a line break, and it cannot
+ * convert the formula.
+ */
+export const MATH_ROW_ENVIRONMENTS: ReadonlySet<string> = new Set(\`
+${wrapped(rowEnvironments)}
 \`.split(/\\s+/).filter(Boolean));
 `;
   writeFileSync(new URL('../bin/lib/tex-math-names.ts', import.meta.url), out);

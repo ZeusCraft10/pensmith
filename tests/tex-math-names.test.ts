@@ -9,7 +9,7 @@
 // the list of those the reader converts (bin/lib/tex-math-names.ts, written
 // by scripts/tex-math-names.ts). Where a `\\` stands is read too: the reader
 // breaks a line only between the rows of an environment, and prints a
-// formula with a `\\` anywhere else as typed (lineBreakOutsideRows).
+// formula with a `\\` anywhere else as typed (structureTexmathCannotRead).
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -18,10 +18,10 @@ import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { findRawCitations } from '../bin/lib/citation-grammar.js';
-import { definesCommand, lineBreakOutsideRows, unitsOutsideUnitArgument, unlistedMathCommands } from '../bin/lib/tex-math.js';
-import { MATH_COMMANDS, MATH_ENVIRONMENTS, MATH_UNITS, PROBED_PANDOC } from '../bin/lib/tex-math-names.js';
+import { definesCommand, structureTexmathCannotRead, unitsOutsideUnitArgument, unlistedMathCommands } from '../bin/lib/tex-math.js';
+import { MATH_COMMANDS, MATH_ENVIRONMENTS, MATH_ROW_ENVIRONMENTS, MATH_UNITS, PROBED_PANDOC } from '../bin/lib/tex-math-names.js';
 import { mathPandocCannotRead, readWithPandoc } from '../bin/lib/verify/pandoc-reading.js';
-import { COMMAND_SHAPES, ENVIRONMENT_SHAPES, namesPandocConverts, pandocVersion, UNIT_SHAPES } from '../scripts/tex-math-names.js';
+import { COMMAND_SHAPES, ENVIRONMENT_SHAPES, namesPandocConverts, pandocVersion, ROW_SHAPES, UNIT_SHAPES } from '../scripts/tex-math-names.js';
 import { needsTool } from './lib/export-fixture.js';
 
 test('a formula is read as TeX reads it: every control word, wherever the math reader reads letters', () => {
@@ -92,7 +92,7 @@ test('a `\\\\` line break is in place only between the rows of an environment or
     '\\begin{aligned} a % {\n \\\\ b \\end{aligned}',
     '\\begin{aligned} a \\\\ b \\end{aligned} % \\\\ c',
   ]) {
-    assert.equal(lineBreakOutsideRows(tex), false, tex);
+    assert.equal(structureTexmathCannotRead(tex), false, tex);
   }
   // Anywhere else: at the top, in `equation`, in a group, between \left and
   // \right, in an option, or after the environment has ended.
@@ -113,13 +113,13 @@ test('a `\\\\` line break is in place only between the rows of an environment or
     '\\begin{aligned} \\SI[a][b \\\\ c]{3}{\\metre} \\end{aligned}',
     '\\begin{aligned} \\numrange{1}{2} [a \\\\ b] \\end{aligned}',
   ]) {
-    assert.equal(lineBreakOutsideRows(tex), true, tex);
+    assert.equal(structureTexmathCannotRead(tex), true, tex);
   }
   // Pandoc reads an inline formula's line breaks as spaces, so there a
   // comment runs to the end of the formula.
   const commented = '\\begin{aligned} a \\\\ b \\end{aligned} % x\n \\\\ c';
-  assert.equal(lineBreakOutsideRows(commented), true);
-  assert.equal(lineBreakOutsideRows(commented, { inline: true }), false);
+  assert.equal(structureTexmathCannotRead(commented), true);
+  assert.equal(structureTexmathCannotRead(commented, { inline: true }), false);
 });
 
 test("a `%` is read as Pandoc's math reader reads it, and a formula it cannot finish is typed", () => {
@@ -180,15 +180,15 @@ test("a `%` is read as Pandoc's math reader reads it, and a formula it cannot fi
     ['\\text{a = x', true, true],
   ];
   for (const [tex, inline, display] of cases) {
-    assert.equal(lineBreakOutsideRows(tex, { inline: true }), inline, `inline: ${JSON.stringify(tex)}`);
-    assert.equal(lineBreakOutsideRows(tex), display, `display: ${JSON.stringify(tex)}`);
+    assert.equal(structureTexmathCannotRead(tex, { inline: true }), inline, `inline: ${JSON.stringify(tex)}`);
+    assert.equal(structureTexmathCannotRead(tex), display, `display: ${JSON.stringify(tex)}`);
   }
   // The grammar does not know how many arguments each command takes, so a
   // comment that hides text after a command or its argument makes the
   // formula typed, though Pandoc converts this one: that errs toward typed.
-  assert.equal(lineBreakOutsideRows('\\mathbf{x} % \\\\ y', { inline: true }), true);
+  assert.equal(structureTexmathCannotRead('\\mathbf{x} % \\\\ y', { inline: true }), true);
   // A comment that hides nothing changes nothing.
-  assert.equal(lineBreakOutsideRows('\\mathbf{x} %', { inline: true }), false);
+  assert.equal(structureTexmathCannotRead('\\mathbf{x} %', { inline: true }), false);
 });
 
 // Formulas with a `\\` in and out of the rows Pandoc's math reader breaks.
@@ -252,12 +252,12 @@ const LINE_BREAKS = [
 test('without Pandoc, the grammar reads a formula with a `\\\\` as typed exactly where Pandoc prints it as typed', needsTool('pandoc'), async () => {
   // Pandoc prints a formula its math reader cannot convert as typed, the
   // DOI in it included; one it converts holds a number, not a citation.
-  // Each mode is asked apart: Pandoc may convert a formula in one mode and
-  // not in the other.
-  for (const paragraphs of [
+  // Each mode is asked apart, and both at once: Pandoc may convert a formula
+  // in one mode and not in the other.
+  await Promise.all([
     LINE_BREAKS.map((tex) => `A ratio $${tex}$ holds.`),
     LINE_BREAKS.map((tex) => `$$${tex}$$`),
-  ]) {
+  ].map(async (paragraphs) => {
     const reading = await readWithPandoc(paragraphs.join('\n\n'));
     assert.equal(reading.status, 'read');
     if (reading.status !== 'read') return;
@@ -271,7 +271,7 @@ test('without Pandoc, the grammar reads a formula with a `\\\\` as typed exactly
     // Both answers come up: the corpus is not all typed or all converted.
     const count = typed.filter(Boolean).length;
     assert.ok(count > 10 && count < paragraphs.length - 10, `${count} of ${paragraphs.length} typed`);
-  }
+  }));
 });
 
 test('a `\\\\` in a bracket after any listed command is read as Pandoc reads it: no line break in an option, a row break in plain brackets', needsTool('pandoc'), async () => {
@@ -293,7 +293,7 @@ test('a `\\\\` in a bracket after any listed command is read as Pandoc reads it:
     const broken = await namesPandocConverts(plain, [(n) => formula(n, 'a \\\\ b')]);
     for (const n of plain) {
       if (!broken.has(n)) options.push(n);
-      if (lineBreakOutsideRows(formula(n, 'a \\\\ b')) === broken.has(n)) differ.push(formula(n, 'a \\\\ b'));
+      if (structureTexmathCannotRead(formula(n, 'a \\\\ b')) === broken.has(n)) differ.push(formula(n, 'a \\\\ b'));
     }
   }
   assert.deepEqual(differ, []);
@@ -346,6 +346,11 @@ test("every listed command and environment is one Pandoc's math reader converts"
   assert.deepEqual([...await namesPandocConverts(MATH_UNITS, COMMAND_SHAPES)], [], regenerate);
   const environments = await namesPandocConverts(MATH_ENVIRONMENTS, ENVIRONMENT_SHAPES);
   assert.deepEqual([...MATH_ENVIRONMENTS].filter((e) => !environments.has(e)), [], regenerate);
+  // The environments whose rows it breaks at a `\\` are exactly those listed
+  // as such: the grammar reads a `\\` anywhere else as one it cannot read.
+  const rows = await namesPandocConverts(MATH_ENVIRONMENTS, ROW_SHAPES);
+  assert.deepEqual([...MATH_ENVIRONMENTS].filter((e) => rows.has(e) !== MATH_ROW_ENVIRONMENTS.has(e)), [], regenerate);
+  assert.ok(!MATH_ROW_ENVIRONMENTS.has('equation'), '`equation` holds a single row');
   // And a name it does not know is not listed: the check is not vacuous.
   assert.equal((await namesPandocConverts(['input', 'jobname'], [...COMMAND_SHAPES, ...UNIT_SHAPES])).size, 0);
 });

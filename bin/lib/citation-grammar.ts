@@ -20,7 +20,7 @@
 // PURE module: no I/O.
 
 import { trimIdentifierTail } from './doi.js';
-import { argumentEnd, lineBreakOutsideRows, unitsOutsideUnitArgument, unlistedMathCommands } from './tex-math.js';
+import { argumentEnd, structureTexmathCannotRead, TEXT_COMMANDS, unitsOutsideUnitArgument, unlistedMathCommands } from './tex-math.js';
 
 /** One cited work inside a cluster. */
 export interface CiteItem {
@@ -183,8 +183,8 @@ function inRanges(rs: ReadonlyArray<readonly [number, number]>, i: number): bool
   return rs.some(([a, b]) => i >= a && i < b);
 }
 
-/** Whether `i` falls inside one of `rs`, sorted by start and not overlapping. */
-export function inSorted(rs: ReadonlyArray<readonly [number, number]>, i: number): boolean {
+/** The index of the one of `rs`, sorted by start and not overlapping, that `i` falls inside; -1 if none. */
+function sortedIndex(rs: ReadonlyArray<readonly [number, number]>, i: number): number {
   let lo = 0;
   let hi = rs.length;
   while (lo < hi) {
@@ -192,7 +192,12 @@ export function inSorted(rs: ReadonlyArray<readonly [number, number]>, i: number
     if (rs[mid]![1] <= i) lo = mid + 1;
     else hi = mid;
   }
-  return lo < rs.length && rs[lo]![0] <= i;
+  return lo < rs.length && rs[lo]![0] <= i ? lo : -1;
+}
+
+/** Whether `i` falls inside one of `rs`, sorted by start and not overlapping. */
+export function inSorted(rs: ReadonlyArray<readonly [number, number]>, i: number): boolean {
+  return sortedIndex(rs, i) >= 0;
 }
 
 /** `rs` sorted by start, overlapping and touching ranges joined. */
@@ -1828,9 +1833,9 @@ function keySpans(c: Citation): Range[] {
   return out;
 }
 
-// TeX commands whose argument Pandoc prints as words, or as letters set
-// upright, not as a formula.
-const TEXT_COMMAND = /\\(?:text|textrm|textit|textbf|textsf|texttt|mathrm|mbox|operatorname\*?|mathtt|mathsf)\s*\{/g;
+// TeX commands whose argument Pandoc prints as words (TEXT_COMMANDS), or as
+// letters set upright, not as a formula.
+const TEXT_COMMAND = new RegExp(String.raw`\\(?:${[...TEXT_COMMANDS, 'mathrm', String.raw`operatorname\*?`, 'mathtt', 'mathsf'].join('|')})\s*\{`, 'g');
 
 /** TeX with each run of white space read as one space and none at the ends, as a span of the draft and Pandoc's reading of it compare. */
 const spacedTex = (tex: string): string => tex.replace(/\s+/g, ' ').trim();
@@ -1846,40 +1851,34 @@ const QUOTE_MARKERS = /\n[ \t]*(?:>[ \t]?)+/g;
  */
 function mathTex(body: string): string {
   const open = body.startsWith('$$') ? 2 : body.startsWith('$') ? 1 : 0;
-  const close = open > 0 && body.length >= 2 * open && body.endsWith('$'.repeat(open)) ? open : 0;
+  const close = body.length >= 2 * open && body.endsWith('$'.repeat(open)) ? open : 0;
   return body.slice(open, body.length - close);
-}
-
-/**
- * The TeX of the span of math `body` as Pandoc's reading may hold it, each as
- * spacedTex reads it: inside its delimiters (mathTex), as typed, and with a
- * block quote's markers left out after each line break. Both are kept
- * because the grammar does not know whether the span is in a block quote;
- * looking up one more form only reads more math as typed.
- */
-function pandocTexForms(body: string): string[] {
-  const tex = mathTex(body);
-  return [spacedTex(tex), spacedTex(tex.replace(QUOTE_MARKERS, '\n'))];
 }
 
 /**
  * Whether Pandoc prints the span of math `body` (its `$` signs included) as
  * the TeX it was typed as, not as a formula, because texmath cannot convert
- * it: it holds a command, read as TeX reads it, that is not one texmath
- * converts (unlistedMathCommands), a siunitx unit outside a unit's argument
- * (unitsOutsideUnitArgument), or, read between its delimiters with its `%`
- * comments, a `\\` anywhere but between the rows of an environment or a
- * brace texmath cannot pair (lineBreakOutsideRows: `$x \\ref 10.1234/abcd$`,
- * which TeX reads as a line break and three letters, and
- * `$\text{50%} \\ 10.1234/abcd$`, whose `%` is a percent sign); or Pandoc said so
- * (`unconverted`, empty without Pandoc, looked up by the TeX Pandoc reads
- * for the span: pandocTexForms). Pandoc's answer is needed too because the
- * list says nothing of where a command stands: `\right` is on it, but
- * texmath cannot convert it with no delimiter after it.
+ * the TeX between its delimiters (mathTex): it holds a command, read as TeX
+ * reads it, that is not one texmath converts (unlistedMathCommands), a
+ * siunitx unit outside a unit's argument (unitsOutsideUnitArgument), or,
+ * with its `%` comments read, structure texmath cannot read
+ * (structureTexmathCannotRead): a `\\` anywhere but between the rows of an
+ * environment (`$x \\ref 10.1234/abcd$`, which TeX reads as a line break and
+ * three letters, and `$\text{50%} \\ 10.1234/abcd$`, whose `%` is a percent
+ * sign) or a brace texmath cannot pair; or Pandoc said so (`unconverted`,
+ * empty without Pandoc). That set is looked up by the TeX as spacedTex reads
+ * it, both as typed and with a block quote's markers left out after each
+ * line break: the grammar does not know whether the span is in a block
+ * quote, and looking up one more form only reads more math as typed.
+ * Pandoc's answer is needed too because the list says nothing of where a
+ * command stands: `\right` is on it, but texmath cannot convert it with no
+ * delimiter after it.
  */
 function printedAsTyped(body: string, unconverted: ReadonlySet<string>): boolean {
-  return lineBreakOutsideRows(mathTex(body), { inline: !body.startsWith('$$') }) || unlistedMathCommands(body).length > 0 || unitsOutsideUnitArgument(body).length > 0 ||
-    pandocTexForms(body).some((tex) => unconverted.has(tex));
+  const tex = mathTex(body);
+  return structureTexmathCannotRead(tex, { inline: !body.startsWith('$$') }) || unlistedMathCommands(tex).length > 0 ||
+    unitsOutsideUnitArgument(tex).length > 0 ||
+    (unconverted.size > 0 && [tex, tex.replace(QUOTE_MARKERS, '\n')].some((t) => unconverted.has(spacedTex(t))));
 }
 
 /**
@@ -1914,6 +1913,10 @@ function trimIdentifier(raw: string): string {
   return trimIdentifierTail(raw, '!?’”>}$…');
 }
 
+/** The text of a match of a typed citation's pattern: an identifier trimmed as one (trimIdentifier), anything else without trailing space. */
+const matchedText = (kind: RawCitationKind, s: string): string =>
+  kind === 'doi' || kind === 'arxiv' || kind === 'pmid' ? trimIdentifier(s) : s.trimEnd();
+
 /**
  * The bare DOIs in `text`, the text Pandoc prints as prose (PandocReading's
  * `prose`), in order. The grammar reports a bare DOI anywhere in prose, with
@@ -1925,7 +1928,7 @@ function trimIdentifier(raw: string): string {
  * escaped (`3\(2), 1-10`, `\[1]`), which Pandoc prints as the form itself.
  */
 export function typedDoisIn(text: string): Array<{ raw: string; start: number }> {
-  return [...text.matchAll(BARE_DOI)].map((m) => ({ raw: trimIdentifier(m[0]), start: m.index })).filter((d) => d.raw !== '');
+  return [...text.matchAll(BARE_DOI)].map((m) => ({ raw: trimIdentifier(m[0]), start: m.index }));
 }
 
 /**
@@ -1937,18 +1940,17 @@ export function typedDoisIn(text: string): Array<{ raw: string; start: number }>
  * a formula whose span in the draft the grammar reads differently from Pandoc
  * then still blocks.
  */
-export function rawCitationsInTypedMath(tex: string): Array<Pick<RawCitation, 'kind' | 'raw'>> {
+export function rawCitationsInTypedMath(tex: string): RawCitation[] {
   const out: RawCitation[] = [];
   for (const p of typedCitationPatterns().raw) {
     if (!p.mathlike) continue;
     for (const m of tex.matchAll(p.re)) {
       const end = m.index + m[0].length;
       if (out.some((r) => m.index < r.end && end > r.start) || (p.accept && !p.accept(tex, m.index, end))) continue;
-      const raw = p.kind === 'doi' ? trimIdentifier(m[0]) : m[0].trimEnd();
-      if (raw !== '') out.push({ kind: p.kind, start: m.index, end, raw });
+      out.push({ kind: p.kind, start: m.index, end, raw: matchedText(p.kind, m[0]) });
     }
   }
-  return out.sort((a, b) => a.start - b.start).map(({ kind, raw }) => ({ kind, raw }));
+  return out.sort((a, b) => a.start - b.start);
 }
 
 /**
@@ -1972,7 +1974,17 @@ export function findRawCitations(md: string, cites: readonly Citation[] = findCi
   const patterns = typedCitationPatterns();
   const spans = cites.map(keySpans);
   const taken: Range[] = [...code, ...spans.flat()];
-  const mathOnly = mathOutsideText(md, math, new Set([...(opts.unconvertedMath ?? [])].map(spacedTex)));
+  const unconverted = new Set([...(opts.unconvertedMath ?? [])].map(spacedTex));
+  // Whether `i` falls where Pandoc prints a formula (mathOutsideText), each
+  // span of math read only when a match falls in it.
+  const formulaParts = new Map<number, Range[]>();
+  const inFormula = (i: number): boolean => {
+    const k = sortedIndex(math, i);
+    if (k < 0) return false;
+    let parts = formulaParts.get(k);
+    if (parts === undefined) formulaParts.set(k, parts = mathOutsideText(md, [math[k]!], unconverted));
+    return inSorted(parts, i);
+  };
   const overlaps = (a: number, b: number): boolean => taken.some(([x, y]) => a < y && b > x);
   const inCitation = (i: number): boolean => cites.some((c) => i >= c.start && i < c.end);
   let quoted: Range[] | null = null;
@@ -1983,7 +1995,7 @@ export function findRawCitations(md: string, cites: readonly Citation[] = findCi
   const out: RawCitation[] = [];
   const add = (kind: RawCitationKind, start: number, raw: string, mathlike = false): void => {
     const end = start + raw.length;
-    if (raw.length === 0 || overlaps(start, end) || (mathlike && inSorted(mathOnly, start))) return;
+    if (raw.length === 0 || overlaps(start, end) || (mathlike && inFormula(start))) return;
     if ((md[start] === '(' || md[start] === '[') && escapedAt(md, start)) return;
     if (kind === 'numeric' && (inSorted(math, start) || inQuotation(start))) return;
     out.push({ kind, start, end, raw });
@@ -1995,7 +2007,7 @@ export function findRawCitations(md: string, cites: readonly Citation[] = findCi
       if (within && p.insideCitation === 'skip') continue;
       if (p.accept && !p.accept(md, m.index, m.index + m[0].length)) continue;
       const kind = within && p.insideCitation === 'author-year' ? 'author-year' : p.kind;
-      add(kind, m.index, p.kind === 'doi' || p.kind === 'arxiv' || p.kind === 'pmid' ? trimIdentifier(m[0]) : m[0].trimEnd(), p.mathlike);
+      add(kind, m.index, matchedText(p.kind, m[0]), p.mathlike);
     }
   }
   // The entries under a reference list's heading, up to the next heading. A
@@ -2131,7 +2143,7 @@ const CLIPPED_WORD = /^(?:em|tis|twas|til|cause|n|bout|nuff|Tis|Twas|\d\ds)(?![\
 const MAY_CLOSE_SINGLE = /(?<=\S)['’](?![\p{L}\p{N}])/gu;
 
 // A backslash before ASCII punctuation, which prints the character it escapes.
-const ESCAPED_PUNCT = new RegExp(String.raw`\\([${ASCII_PUNCT}])`, 'g');
+export const ESCAPED_PUNCT = new RegExp(String.raw`\\([${ASCII_PUNCT}])`, 'g');
 
 function quoteText(inner: string): string {
   // Last first, on the text already edited, and not through replaceCitations:
