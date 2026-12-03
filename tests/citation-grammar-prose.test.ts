@@ -475,6 +475,25 @@ test('raw citations: in math, Pandoc prints an identifier, an author and year, a
   }
 });
 
+test('raw citations: a command texmath never converts makes the math typed text right after a `\\\\` line break too', () => {
+  // Pandoc cannot convert `$x \\ref 10.1234/abcd$` ("unexpected control
+  // sequence \\") and prints the whole formula as typed, the DOI included.
+  // Read as TeX reads it, `\\` is a line break and `ref` three letters, so
+  // the list of commands the reader converts does not catch it; the names
+  // texmath never converts in math still do, without Pandoc.
+  for (const [md, raw] of [
+    ['$x \\\\ref 10.1234/abcd$', '10.1234/abcd'],
+    ['$\\mbox{\\\\ref} 10.1234/abcd$', '10.1234/abcd'],
+    ['$x \\\\emph{y} 10.1234/abcd$', '10.1234/abcd'],
+    ['$\\\\Bbb 10.5555/xy.z$', '10.5555/xy.z'],
+    ['$x \\\\cite{k} 10.1234/abcd$', '10.1234/abcd'],
+  ] as const) {
+    assert.deepEqual(raws(`A ratio ${md} holds.`).map(([, r]) => r), [raw], md);
+  }
+  // A formula with no such command stays a formula.
+  assert.deepEqual(raws('A ratio $x = 10.1234/abcd$ holds.'), []);
+});
+
 test("raw citations: a siunitx unit is part of a formula only in a unit's argument, where the math reader converts it", () => {
   // The math reader converts \metre, \kilo or \per only where siunitx reads
   // a unit: the unit argument of \SI, \si, \qty, \unit, \SIrange or

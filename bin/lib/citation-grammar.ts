@@ -1828,21 +1828,32 @@ function keySpans(c: Citation): Range[] {
 // TeX commands whose argument Pandoc prints as words, or as letters set
 // upright, not as a formula.
 const TEXT_COMMAND = /\\(?:text|textrm|textit|textbf|textsf|texttt|mathrm|mbox|operatorname\*?|mathtt|mathsf)\s*\{/g;
+// Commands texmath cannot convert, named here as well as left off the list
+// of those it does (unlistedMathCommands): Pandoc then prints the whole span
+// of math as the TeX it was typed as, every word in it included. Unlike the
+// list, this reads a name right after `\\` too: TeX reads `\\ref` as a line
+// break and three letters, but texmath cannot convert an inline formula
+// holding it either, so without Pandoc this is what still catches it. (In a
+// display environment such as `aligned` texmath may convert it; there this
+// errs toward typed text.)
+const UNCONVERTED_COMMAND = /\\(?:textnormal|textup|textsc|textsl|textmd|emph|[hvf]box|framebox|makebox|parbox|url|href|cite[A-Za-z]*|footnote|ref|eqref|textcolor|color|verb|mathnormal|Bbb|unicode)(?![A-Za-z])/;
+
 /** TeX with each run of white space read as one space and none at the ends, as a span of the draft and Pandoc's reading of it compare. */
 const spacedTex = (tex: string): string => tex.replace(/\s+/g, ' ').trim();
 
 /**
  * Whether Pandoc prints the span of math `body` (its `$` signs included) as
  * the TeX it was typed as, not as a formula, because texmath cannot convert
- * it: it holds a command, read as TeX reads it, that is not one texmath
- * converts (unlistedMathCommands: \emph, \textsc, \hbox and the like), or a
- * siunitx unit outside a unit's argument (unitsOutsideUnitArgument); or
- * Pandoc said so (`unconverted`, empty without Pandoc). Pandoc's answer is
- * needed too because the list says nothing of where a command stands:
- * `\right` is on it, but texmath cannot convert it with no delimiter after it.
+ * it: it holds a command texmath never converts in math
+ * (UNCONVERTED_COMMAND), a command, read as TeX reads it, that is not one
+ * texmath converts (unlistedMathCommands), or a siunitx unit outside a
+ * unit's argument (unitsOutsideUnitArgument); or Pandoc said so
+ * (`unconverted`, empty without Pandoc). Pandoc's answer is needed too
+ * because the list says nothing of where a command stands: `\right` is on
+ * it, but texmath cannot convert it with no delimiter after it.
  */
 function printedAsTyped(body: string, unconverted: ReadonlySet<string>): boolean {
-  return unlistedMathCommands(body).length > 0 || unitsOutsideUnitArgument(body).length > 0 ||
+  return UNCONVERTED_COMMAND.test(body) || unlistedMathCommands(body).length > 0 || unitsOutsideUnitArgument(body).length > 0 ||
     unconverted.has(spacedTex(body.replace(/^\$\$?|\$\$?$/g, '')));
 }
 
