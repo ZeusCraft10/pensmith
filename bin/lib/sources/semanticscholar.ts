@@ -9,8 +9,8 @@
 // When present we add `x-api-key: <secret>` header. When absent we WARN-once on
 // stderr and fall back to keyless mode (S2 still serves anonymous traffic at a
 // reduced rate). The key value never leaves bin/lib/runtime.ts.getS2ApiKey()
-// → this module → the header — no logging, no cassette persistence (recorder
-// scrubs `x-api-key` via SENSITIVE_HEADERS).
+// → this module → the header — no logging, no cassette persistence
+// (tests/cassette-no-leak.test.ts rejects a committed cassette that carries it).
 //
 // Fields requested are intentionally narrow: title, authors, year, externalIds,
 // abstract. This keeps response size predictable for the cassette budget.

@@ -142,6 +142,8 @@ export const BUILD_OPTIONS = {
   charset: 'utf8',
   legalComments: 'eof',
   write: false,
+  // third-party-notices.mjs reads the inputs.
+  metafile: true,
   logLevel: 'warning',
   // Should a dependency require Node's deprecated punycode core module (old
   // whatwg-url/tr46 did, under citation-js's fetch, now stubbed out), bundle

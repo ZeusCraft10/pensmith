@@ -15,7 +15,7 @@ import { chmodSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } f
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BUILD_OPTIONS } from './bundle-options.mjs';
-import { ASSET_DIRS, ASSET_FILES, BUNDLES, filesUnder } from './release-tree.mjs';
+import { ASSET_DIRS, ASSET_FILES, BUILT_FILES, BUNDLES, filesUnder } from './release-tree.mjs';
 import { NOTICES_FILE, thirdPartyNotices } from './third-party-notices.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -26,7 +26,7 @@ async function generate() {
   const files = new Map();
   const built = [];
   for (const b of BUNDLES) {
-    const result = await build({ ...BUILD_OPTIONS, entryPoints: [b.entry], outfile: path.join(pluginDir, b.out), metafile: true });
+    const result = await build({ ...BUILD_OPTIONS, entryPoints: [b.entry], outfile: path.join(pluginDir, b.out) });
     const [output] = result.outputFiles;
     if (output.text.includes('new Buffer(')) {
       throw new Error(`${b.out} calls new Buffer(), which prints DEP0005 for users; patch it in BUFFER_PATCHES in scripts/bundle-options.mjs`);
@@ -50,7 +50,9 @@ const files = await generate();
 // Everything under these payload paths is generated. Clear them only once the
 // build has succeeded, so files whose source is gone are dropped, then write
 // the fresh set.
-for (const top of ['dist', NOTICES_FILE, ...ASSET_DIRS, ...ASSET_FILES]) rmSync(path.join(pluginDir, top), { recursive: true, force: true });
+for (const top of new Set([...BUILT_FILES.map((f) => f.split('/')[0]), ...ASSET_DIRS, ...ASSET_FILES])) {
+  rmSync(path.join(pluginDir, top), { recursive: true, force: true });
+}
 for (const [rel, contents] of files) {
   const p = path.join(pluginDir, rel);
   mkdirSync(path.dirname(p), { recursive: true });
@@ -60,4 +62,4 @@ for (const b of BUNDLES) {
   if (b.executable && process.platform !== 'win32') chmodSync(path.join(pluginDir, b.out), 0o755);
 }
 const sizes = BUNDLES.map((b) => `${b.out} ${(statSync(path.join(pluginDir, b.out)).size / 1024 / 1024).toFixed(1)} MB`);
-console.log(`bundled ${sizes.join(', ')}; wrote ${NOTICES_FILE}; copied ${files.size - BUNDLES.length - 1} asset files`);
+console.log(`bundled ${sizes.join(', ')}; wrote ${NOTICES_FILE}; copied ${files.size - BUILT_FILES.length} asset files`);

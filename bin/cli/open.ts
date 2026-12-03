@@ -47,8 +47,7 @@ export const openCommand = defineCommand({
       return { ok: false, reason: 'not-found' };
     }
 
-    // Never record a missing or relocated folder. existsSync never throws
-    // (returns false on any error).
+    // existsSync never throws (false on any error).
     if (!fs.existsSync(entry.folderPath)) {
       process.stdout.write(
         `pensmith open: folder not found for "${entry.name}": ${entry.folderPath}\n`,
@@ -57,8 +56,7 @@ export const openCommand = defineCommand({
       return { ok: false, reason: 'folder-missing' };
     }
 
-    // Through atomicWriteFile, never a raw fs.writeFile. pensmithDataDir() may
-    // not exist yet.
+    // pensmithDataDir() may not exist yet.
     const activePtr = pensmithActivePointerPath();
     await fs.promises.mkdir(path.dirname(activePtr), { recursive: true });
     await atomicWriteFile(
@@ -74,8 +72,6 @@ export const openCommand = defineCommand({
       ) + '\n',
     );
 
-    // No verb reads the pointer yet, so say where the paper is rather than
-    // that pensmith now works on it.
     process.stdout.write(
       `pensmith open: recorded "${entry.name}" as the active paper. ` +
         `Other pensmith commands still work on the paper in the current folder; run them in ${entry.folderPath}\n`,

@@ -190,10 +190,11 @@ export function thirdPartyNotices(repoRoot, bundles) {
   });
   packages.sort((a, b) => (a.name === b.name ? a.version.localeCompare(b.version) : a.name < b.name ? -1 : 1));
 
+  const outs = [...new Set(bundles.map((b) => b.out))].join(' and ');
   const lines = [
     'THIRD-PARTY NOTICES',
     '',
-    "pensmith's plugin bundles, dist/pensmith.mjs and dist/hook.mjs, contain code",
+    `pensmith's plugin bundles, ${outs}, contain code`,
     'from the npm packages listed below, each under its own licence. Each entry',
     'gives the licence its package.json declares, the bundles that hold it, the',
     'licence and notice files that cover its bundled code (named by their path in',
@@ -204,22 +205,19 @@ export function thirdPartyNotices(repoRoot, bundles) {
     `Packages (${packages.length}):`,
     ...packages.map((p) => `  ${p.name} ${p.version}: ${p.declared}`),
   ];
-  let apacheCited = false;
-  let apacheIncluded = false;
   for (const p of packages) {
     lines.push('', RULE, `${p.name} ${p.version}`, `License: ${p.declared}`, `Bundled in: ${p.outs.join(', ')}`, THIN_RULE);
     if (p.note !== null) lines.push('', p.note);
-    for (const { heading, text } of p.texts) {
-      lines.push('', heading, '', text);
-      if (/TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION/.test(text)) apacheIncluded = true;
-      if (/Apache License|Apache 2\.0/i.test(text)) apacheCited = true;
-    }
-    for (const { input, notice } of p.headers) {
-      lines.push('', `Notice at the top of ${input}:`, '', notice);
-      if (/Apache License|Apache 2\.0/i.test(notice)) apacheCited = true;
-    }
+    for (const { heading, text } of p.texts) lines.push('', heading, '', text);
+    for (const { input, notice } of p.headers) lines.push('', `Notice at the top of ${input}:`, '', notice);
   }
-  if (apacheCited && !apacheIncluded) {
+  // The Apache licence itself, when a text or notice cites it and no licence text above holds it.
+  const licenceTexts = packages.flatMap((p) => p.texts.map((t) => t.text));
+  const headerTexts = packages.flatMap((p) => p.headers.map((h) => h.notice));
+  if (
+    [...licenceTexts, ...headerTexts].some((t) => /Apache License|Apache 2\.0/i.test(t)) &&
+    !licenceTexts.some((t) => /TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION/.test(t))
+  ) {
     lines.push('', RULE, 'The Apache License, Version 2.0, which notices above refer to', THIN_RULE, '', tidy(licenceText(repoRoot, 'Apache-2.0')));
   }
   return `${lines.join('\n')}\n`;

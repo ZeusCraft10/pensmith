@@ -88,13 +88,10 @@ export const EXPECTED_PROMPT_HASHES: Record<string, string> = {
   // then agree and loadPrompt('smoother') succeeds WITHOUT the pending bypass).
   'smoother':            'ee934f8eee89bf239a95bd8b3eebf04f7802eeb39b0cadb8510c5cddc49097f5',  // Phase 4 D-12 (re-pinned real at Plan 04-05 Task 4 — WN-3 lockstep with repo-files pin)
   // The advisory verifier prompts: claim-support for Pass 2 (bin/lib/verify/pass2.ts)
-  // and orphan-label for Pass 4 (pass4.ts). Each template fences every untrusted
-  // value with the markers bin/lib/untrusted-fence.ts strips: claim-support the
-  // source's title, authors and abstract and the draft's claim, orphan-label the
-  // sentence and its paragraph. A template edit re-pins its hash here and in
-  // tests/repo-files.test.ts together.
-  'claim-support':       'd106e71c4e062df8430b72490a26eb7f199598ba7fd2428c99254431e0c7ecf6',
-  'orphan-label':        '68330195e2cf4109d40ffbaf366e8d800d395153cb6add2cadbb0f244aefe974',
+  // and orphan-label for Pass 4 (pass4.ts). A template edit re-pins its hash
+  // here and in tests/repo-files.test.ts together.
+  'claim-support':       '23aaae6d8db1d8c222735dfde8704b4178a4abfaf97bc9177f5e6f51ecda69fc',
+  'orphan-label':        'c32a3c9a92de6ea8be6e6c1724b59bad73474c0673f0723d4e691470602d7b59',
   // Phase 9 D-12 — tutorial/educator teaching-wrapper prompts (Plan 09-02 wires the
   // TutorialSubscriber render seam). RE-PINNED to the real SHA-256 in Plan 09-03 Task 3
   // (the prompt bodies are byte-stable since 09-00 — see the byte-identical guard in

@@ -27,7 +27,7 @@
 import { complete } from '../anthropic.js';
 import { loadPrompt, interpolate } from '../prompt-loader.js';
 import { findCitations, paragraphBreaks, sentenceSpan } from '../citation-grammar.js';
-import { promptText } from '../untrusted-fence.js';
+import { promptFenced, promptText } from '../untrusted-fence.js';
 
 export type Pass2Verdict = 'SUPPORTED' | 'PARTIAL' | 'UNSUPPORTED' | 'UNCLEAR';
 
@@ -186,15 +186,14 @@ export async function runPass2(
     const abstract = bibEntry?.abstract ?? '';
     try {
       // The claim sentence is the draft's, and the title, authors and
-      // abstract come from a registry anyone can publish to. The template
-      // fences each of them; promptText takes out anything in them that a
-      // model could read as a fence marker, so none can close its fence.
+      // abstract come from a registry anyone can publish to, so each goes in
+      // fenced as data.
       const prompt = interpolate(promptTemplate, {
         citekey: promptText(pair.citekey),
-        claim_sentence: promptText(pair.claimSentence),
-        source_abstract: promptText(abstract),
-        source_title: promptText(normalizeTitle(bibEntry?.title)),
-        source_authors: promptText(normalizeAuthors(bibEntry?.author)),
+        claim_sentence: promptFenced(pair.claimSentence),
+        source_abstract: promptFenced(abstract),
+        source_title: promptFenced(normalizeTitle(bibEntry?.title)),
+        source_authors: promptFenced(normalizeAuthors(bibEntry?.author)),
       });
 
       // complete() is the one model-call path: the http.ts

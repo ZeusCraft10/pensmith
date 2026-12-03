@@ -13,10 +13,6 @@
 // only stripped (stripFenceMarkers). interpolate() makes one pass, so a `{{`
 // in a key is never read as a slot, and the key is shown exactly as a swap
 // must name it.
-//
-// The claim-support and orphan-label templates hold these markers around
-// each value, and verify/pass2.ts and verify/pass4.ts pass the values through
-// promptText.
 
 import { escapeTemplateTokens } from './intake-parse.js';
 

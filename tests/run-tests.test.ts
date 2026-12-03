@@ -176,7 +176,7 @@ test('an argument that is not a test file stops the run before any test, so no f
   for (const args of [['tests/ok.test.ts', '--refresh'], ['--refresh'], ['tests/ok.test.js']]) {
     const r = runRunner(repo, {}, args);
     assert.equal(r.status, 2, `${args.join(' ')}: ${r.out}`);
-    assert.match(r.out, new RegExp(`not a test file: ${args.at(-1)!.replace(/[.-]/g, '\\$&')}`), r.out);
+    assert.ok(r.out.includes(`not a test file: ${args.at(-1)}`), r.out);
     assert.ok(!existsSync(ran), `${args.join(' ')}: a test ran`);
   }
   const ok = runRunner(repo, {}, ['tests/ok.test.ts']);

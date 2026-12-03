@@ -4,9 +4,8 @@
 // contains any header from SENSITIVE_HEADERS (case-insensitive) in either
 // `responseHeaders` OR `requestHeaders`/`reqheaders` keys.
 //
-// Single source of truth: SENSITIVE_HEADERS is imported from
-// bin/lib/http-mock.ts. Cassettes are recorded by hand, so this scan of the
-// committed files is what keeps a leaked header out.
+// SENSITIVE_HEADERS is this test's own list. Cassettes are recorded by hand,
+// so this scan of the committed files is what keeps a leaked header out.
 //
 // Threat model: T-3-02 / T-01-07 — never persist Authorization,
 // x-api-key, Cookie, Set-Cookie, x-amz-security-token, x-csrf-token,
@@ -17,7 +16,18 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { IDENTIFYING_PARAMS as RECORDER_IDENTIFYING_PARAMS, SENSITIVE_HEADERS } from '../bin/lib/http-mock.js';
+import { IDENTIFYING_PARAMS as RECORDER_IDENTIFYING_PARAMS, scrubRecordedPath } from '../bin/lib/http-mock.js';
+
+/** Headers a committed cassette must never carry. */
+const SENSITIVE_HEADERS = new Set([
+  'authorization',
+  'x-api-key',
+  'cookie',
+  'set-cookie',
+  'x-amz-security-token',
+  'x-csrf-token',
+  'proxy-authorization',
+]);
 
 const CASSETTE_ROOT = fileURLToPath(
   new URL('../tests/fixtures/cassettes', import.meta.url),
@@ -91,8 +101,7 @@ test('cassette-no-leak: no committed cassette carries SENSITIVE_HEADERS (T-3-02 
 // below fails.
 const IDENTIFYING_PARAMS = ['mailto', 'email', 'api_key', 'apikey', 'key', 'token'];
 
-test('cassette-no-leak: scrubRecordedPath strips every identifying query param this test scans for', async () => {
-  const { scrubRecordedPath } = await import('../bin/lib/http-mock.js');
+test('cassette-no-leak: scrubRecordedPath strips every identifying query param this test scans for', () => {
   for (const name of IDENTIFYING_PARAMS) {
     assert.ok(
       RECORDER_IDENTIFYING_PARAMS.has(name),
@@ -117,8 +126,7 @@ test('cassette-no-leak: no committed cassette path carries a contact address or 
   }
 });
 
-test('cassette-no-leak: scrubRecordedPath strips identifying query params from a path', async () => {
-  const { scrubRecordedPath } = await import('../bin/lib/http-mock.js');
+test('cassette-no-leak: scrubRecordedPath strips identifying query params from a path', () => {
   assert.equal(
     scrubRecordedPath('/works?search=attention+mechanisms&per-page=20&mailto=someone%40example.org'),
     '/works?search=attention+mechanisms&per-page=20',

@@ -18,10 +18,9 @@
 // `responseFile` instead of `response`: bytes do not survive a JSON string.
 //
 // Cassettes are recorded by hand (CONTRIBUTING.md). They are committed and
-// ship with every git clone, so a recording carries no sensitive header
-// (SENSITIVE_HEADERS) and no identifying query parameter (contact emails,
-// keys; scrubRecordedPath drops them), and tests/cassette-no-leak.test.ts
-// checks every committed file for both.
+// ship with every git clone, so a recording carries no sensitive header and
+// no identifying query parameter (contact emails, keys; scrubRecordedPath drops
+// them), and tests/cassette-no-leak.test.ts checks every committed file for both.
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -65,20 +64,6 @@ export class CassetteMissError extends Error {
     this.name = 'CassetteMissError';
   }
 }
-
-/**
- * Headers never written to a cassette. tests/cassette-no-leak.test.ts imports
- * this same set to scan the committed files.
- */
-export const SENSITIVE_HEADERS: ReadonlySet<string> = new Set([
-  'authorization',
-  'x-api-key',
-  'cookie',
-  'set-cookie',
-  'x-amz-security-token',
-  'x-csrf-token',
-  'proxy-authorization',
-]);
 
 // Query parameters that identify the caller rather than the records asked for.
 // scrubRecordedPath drops them, and matching ignores them.

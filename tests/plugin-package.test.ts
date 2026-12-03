@@ -30,6 +30,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parse as parseYaml } from 'yaml';
 import { builtPluginFile } from './lib/built-plugin.js';
 import { fileHashes, filesUnder } from './lib/files.js';
+import { hookInput } from './lib/hook.js';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const pluginDir = path.join(repoRoot, 'plugin');
@@ -269,10 +270,16 @@ test('THIRD-PARTY-NOTICES holds the licence of every package esbuild inlines int
   const esbuild = (await import('esbuild')) as { build: (o: Record<string, unknown>) => Promise<{ metafile: Metafile }> };
   const optionsModule = pathToFileURL(path.join(repoRoot, 'scripts', 'bundle-options.mjs')).href;
   const { BUILD_OPTIONS } = (await import(optionsModule)) as { BUILD_OPTIONS: Record<string, unknown> };
+  const { BUNDLES: RELEASE_BUNDLES, BUILT_FILES } = (await import(pathToFileURL(path.join(repoRoot, 'scripts', 'release-tree.mjs')).href)) as {
+    BUNDLES: Array<{ entry: string; out: string }>;
+    BUILT_FILES: string[];
+  };
   // package dir → every folder from one of its inlined files up to the package root.
   const folders = new Map<string, Set<string>>();
-  for (const [entry, out] of [['bin/pensmith.ts', 'dist/pensmith.mjs'], ['hooks/session-start.ts', 'dist/hook.mjs']] as const) {
-    const { metafile } = await esbuild.build({ ...BUILD_OPTIONS, entryPoints: [entry], outfile: path.join(tmpdir(), out), write: false, metafile: true });
+  for (const { entry, out } of RELEASE_BUNDLES) {
+    // Only the inputs are read, and the options that shape the output leave them as they are.
+    const fast = { minify: false, keepNames: false, legalComments: 'none' };
+    const { metafile } = await esbuild.build({ ...BUILD_OPTIONS, ...fast, entryPoints: [entry], outfile: path.join(tmpdir(), out) });
     for (const input of Object.keys(metafile.inputs)) {
       // The package an input file belongs to: the directory after its last node_modules/.
       const m = /^(.*node_modules\/(?:@[^/]+\/)?[^/]+)\/(.*)$/.exec(input);
@@ -325,7 +332,6 @@ test('THIRD-PARTY-NOTICES holds the licence of every package esbuild inlines int
     assert.ok(notices.includes(s), `THIRD-PARTY-NOTICES lacks "${s}"`);
   }
   // It ships: the release tree carries every built file, and the notices file is one.
-  const { BUILT_FILES } = (await import(pathToFileURL(path.join(repoRoot, 'scripts', 'release-tree.mjs')).href)) as { BUILT_FILES: string[] };
   assert.ok(BUILT_FILES.includes('THIRD-PARTY-NOTICES'), 'the release tree must carry THIRD-PARTY-NOTICES');
 });
 
@@ -491,43 +497,11 @@ test('the installed CLI parses a PDF without printing a Buffer() deprecation war
   }
 });
 
-test('the installed hook is silent outside a paper and gives context inside one', () => {
-  const copy = installedCopy();
-  const hook = path.join(copy, 'dist', 'hook.mjs');
-  const plain = mkdtempSync(path.join(tmpdir(), 'pensmith-plain-'));
-  const quiet = spawnSync(process.execPath, [hook], { input: JSON.stringify({ cwd: plain, source: 'startup' }), encoding: 'utf8', timeout: 30_000 });
-  assert.equal(quiet.status, 0, quiet.stderr);
-  assert.equal(quiet.stdout, '');
-  assert.deepEqual(readdirSync(plain), []);
-
-  const paper = mkdtempSync(path.join(tmpdir(), 'pensmith-paper-'));
-  mkdirSync(path.join(paper, '.paper'));
-  writeFileSync(path.join(paper, 'notes.txt'), 'x');
-  const loud = spawnSync(process.execPath, [hook], { input: JSON.stringify({ cwd: paper, source: 'compact' }), encoding: 'utf8', timeout: 30_000 });
-  assert.equal(loud.status, 0, loud.stderr);
-  const frame = JSON.parse(loud.stdout) as { hookSpecificOutput: { hookEventName: string; additionalContext: string } };
-  assert.equal(frame.hookSpecificOutput.hookEventName, 'SessionStart');
-  assert.match(frame.hookSpecificOutput.additionalContext, /pensmith skill/);
-});
-
-test('the hooks.json command runs the installed hook as Claude Code runs it, from a plugin directory with a space', () => {
-  // Claude Code replaces ${CLAUDE_PLUGIN_ROOT} in the command text with the
-  // plugin's directory, sets CLAUDE_PLUGIN_ROOT, and runs the text through a
-  // shell in the project directory with the hook input on stdin. The hook is
-  // run with only the fields older versions keep.
-  const kept = Object.fromEntries(Object.entries(sessionStartHook()).filter(([k]) => PORTABLE_HOOK_FIELDS.includes(k)));
-  const root = path.join(mkdtempSync(path.join(tmpdir(), 'pensmith plugin root-')), 'pensmith');
-  cpSync(installedCopy(), root, { recursive: true });
-  const run = (cwd: string, source: string) =>
-    spawnSync(String(kept['command']).replaceAll('${CLAUDE_PLUGIN_ROOT}', root), {
-      shell: true,
-      cwd,
-      env: { ...process.env, CLAUDE_PLUGIN_ROOT: root },
-      input: JSON.stringify({ hook_event_name: 'SessionStart', cwd, source }),
-      encoding: 'utf8',
-      timeout: 30_000,
-    });
-
+/**
+ * What the installed hook must do, however it is started: nothing outside a
+ * paper, and the SessionStart context inside one.
+ */
+function assertHookContract(run: (cwd: string, source: string) => { status: number | null; stdout: string; stderr: string }): void {
   const plain = mkdtempSync(path.join(tmpdir(), 'pensmith-plain-'));
   const quiet = run(plain, 'startup');
   assert.equal(quiet.status, 0, `the hook failed outside a paper: ${quiet.stderr}`);
@@ -536,9 +510,37 @@ test('the hooks.json command runs the installed hook as Claude Code runs it, fro
 
   const paper = mkdtempSync(path.join(tmpdir(), 'pensmith-paper-'));
   mkdirSync(path.join(paper, '.paper'));
-  const loud = run(paper, 'resume');
+  writeFileSync(path.join(paper, 'notes.txt'), 'x');
+  const loud = run(paper, 'compact');
   assert.equal(loud.status, 0, `the hook failed inside a paper: ${loud.stderr}`);
   const frame = JSON.parse(loud.stdout) as { hookSpecificOutput: { hookEventName: string; additionalContext: string } };
   assert.equal(frame.hookSpecificOutput.hookEventName, 'SessionStart');
   assert.match(frame.hookSpecificOutput.additionalContext, /pensmith skill/);
+}
+
+test('the installed hook is silent outside a paper and gives context inside one', () => {
+  const hook = path.join(installedCopy(), 'dist', 'hook.mjs');
+  assertHookContract((cwd, source) =>
+    spawnSync(process.execPath, [hook], { input: hookInput(cwd, source), encoding: 'utf8', timeout: 30_000 }),
+  );
+});
+
+test('the hooks.json command runs the installed hook as Claude Code runs it, from a plugin directory with a space', () => {
+  // Claude Code replaces ${CLAUDE_PLUGIN_ROOT} in the command text with the
+  // plugin's directory, sets CLAUDE_PLUGIN_ROOT, and runs the text through a
+  // shell in the project directory with the hook input on stdin. Only the
+  // command runs: the hook must need no other field.
+  const command = String(sessionStartHook()['command']);
+  const root = path.join(mkdtempSync(path.join(tmpdir(), 'pensmith plugin root-')), 'pensmith');
+  cpSync(installedCopy(), root, { recursive: true });
+  assertHookContract((cwd, source) =>
+    spawnSync(command.replaceAll('${CLAUDE_PLUGIN_ROOT}', root), {
+      shell: true,
+      cwd,
+      env: { ...process.env, CLAUDE_PLUGIN_ROOT: root },
+      input: hookInput(cwd, source),
+      encoding: 'utf8',
+      timeout: 30_000,
+    }),
+  );
 });

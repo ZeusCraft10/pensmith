@@ -83,13 +83,10 @@ test('README and the plugin README name the oldest Claude Code the plugin is tes
   // Older Claude Code refuses parts of the plugin (its manifest, the bin/
   // directory on PATH, hook fields), so the docs promise only the version
   // the plugin smoke runs against.
-  const pins = ['.github/workflows/ci.yml', '.github/workflows/release.yml'].map((f) => {
-    const m = /npm install -g @anthropic-ai\/claude-code@(\d+\.\d+\.\d+)/.exec(read(f));
-    assert.ok(m, `${f} must install an exact Claude Code version`);
-    return m[1]!;
-  });
-  assert.equal(pins[0], pins[1], 'ci.yml and release.yml must test the same Claude Code');
-  const claim = `Claude Code ${pins[0]} or newer`;
+  // tests/release-workflow.test.ts checks release.yml installs the same one.
+  const pin = /npm install -g @anthropic-ai\/claude-code@(\d+\.\d+\.\d+)/.exec(read('.github/workflows/ci.yml'))?.[1];
+  assert.ok(pin, 'ci.yml must install an exact Claude Code version');
+  const claim = `Claude Code ${pin} or newer`;
   assert.ok(section(readme, 'Install').includes(claim), `README's Install section must say "${claim}"`);
   assert.ok(read('plugin/README.md').includes(claim), `plugin/README.md must say "${claim}"`);
 });
@@ -148,8 +145,9 @@ test('README, the skill and the workflow docs do not offer open or resume as wor
   // in the current folder.
   const docs = ['README.md', 'plugin/skills/pensmith/SKILL.md', 'workflows/open.md', 'workflows/resume.md'];
   for (const name of docs) {
+    const text = name === 'README.md' ? readme : read(name);
     for (const re of [/switch(es|ing)? (to )?the active (paper|one)/i, /summari[sz]es? the last handoff/i, /pick up the active paper/i, /switched to "/i]) {
-      assert.doesNotMatch(read(name), re, `${name} must not claim ${re}`);
+      assert.doesNotMatch(text, re, `${name} must not claim ${re}`);
     }
   }
   const row = (verb: string): string => readme.split('\n').find((l) => l.startsWith(`| \`pensmith ${verb}`)) ?? '';

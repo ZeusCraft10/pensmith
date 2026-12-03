@@ -6,8 +6,9 @@
 //
 // Not a test file (the runner collects only *.test.ts).
 
-export const FENCE_OPEN = '<<<PENSMITH_UNTRUSTED_DATA_7f3a9c2e-4b8d-4f1a-a0e2-1c5d7b9f3e6a>>>';
-export const FENCE_CLOSE = '<<<END_PENSMITH_UNTRUSTED_DATA_7f3a9c2e-4b8d-4f1a-a0e2-1c5d7b9f3e6a>>>';
+export const FENCE_ID = '7f3a9c2e-4b8d-4f1a-a0e2-1c5d7b9f3e6a';
+export const FENCE_OPEN = `<<<PENSMITH_UNTRUSTED_DATA_${FENCE_ID}>>>`;
+export const FENCE_CLOSE = `<<<END_PENSMITH_UNTRUSTED_DATA_${FENCE_ID}>>>`;
 
 /** The text inside each fence of `text` (a mention of the markers in prose included). */
 export function fencedBlocks(text: string): string[] {

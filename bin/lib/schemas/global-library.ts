@@ -12,8 +12,7 @@
 //      Path-FREE by design (hashes + paper identity only, no folderPath).
 //
 // The PAPER registry entry keeps `folderPath` (an absolute path) on purpose:
-//   - `open` records that folderPath in the active-paper pointer (no verb
-//     reads the pointer yet; each works on the paper in the current folder).
+//   - `open` records that folderPath in the active-paper pointer.
 //   - `list` loads each paper's authoritative STATE.json from that folderPath to
 //     derive its lifecycle status at display time.
 // The "path-free" constraint applies ONLY to the SEPARATE fingerprint registry

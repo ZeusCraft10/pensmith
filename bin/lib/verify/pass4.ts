@@ -58,7 +58,7 @@
 import { complete } from '../anthropic.js';
 import { loadPrompt, interpolate } from '../prompt-loader.js';
 import { findCitations } from '../citation-grammar.js';
-import { promptText } from '../untrusted-fence.js';
+import { promptFenced } from '../untrusted-fence.js';
 
 // ---- Named knob constants (PINNED rule — quote-extractor.ts constant-at-top style).
 
@@ -381,16 +381,15 @@ export async function runPass4(
   const promptTemplate = loadPrompt('orphan-label');
 
   for (const audit of audits) {
-    const paraText = (paragraphs[audit.result.paragraphIndex] ?? '').trim();
+    // Both values are the draft's text, which a model wrote from registry
+    // data, so each goes in fenced as data.
+    const paragraphContext = promptFenced((paragraphs[audit.result.paragraphIndex] ?? '').trim().slice(0, 500));
     for (const { index, claim } of audit.ambiguous) {
       let label: OrphanLabel = orphanLabelPlaceholder();
       try {
-        // Both values are the draft's text, which a model wrote from
-        // registry data. The template fences them; promptText takes out
-        // anything a model could read as a fence marker.
         const prompt = interpolate(promptTemplate, {
-          sentence: promptText(claim.sentence),
-          paragraph_context: promptText(paraText.slice(0, 500)),
+          sentence: promptFenced(claim.sentence),
+          paragraph_context: paragraphContext,
         });
 
         // complete() is the one model-call path: the http.ts
