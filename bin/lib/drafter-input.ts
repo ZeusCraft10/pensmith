@@ -103,26 +103,41 @@ const WEB_LINK = new RegExp(
 );
 
 // Endings of file and framework names (`main.py`, `Node.js`, `lib.rs`,
-// `README.md`). Several are also country domains, so a name such as
-// `main.py/utils.py` is a web address only with a third label
-// (`uni.example.py/x`).
+// `README.md`). Several are also country domains (`gazeta.pl`, `docs.rs`,
+// `notion.so`, `bun.sh`), so such an ending makes a two-label name before a
+// slash a file name only when it reads as one (webLikeDomain).
 const CODE_ENDINGS = new Set([
   'cc', 'cjs', 'cpp', 'cs', 'css', 'csv', 'go', 'hpp', 'hs', 'ipynb', 'java', 'jl', 'js', 'json', 'jsx', 'kt', 'lua',
   'md', 'ml', 'mjs', 'php', 'pl', 'py', 'rb', 'rs', 'sh', 'so', 'sql', 'swift', 'tex', 'toml', 'ts', 'tsx', 'txt',
   'xml', 'yaml', 'yml',
 ]);
 
+/** A file name with a file or framework ending (`utils.py`, `main.rs`). */
+const isCodeFileName = (name: string): boolean => {
+  const m = /^[\w-]+\.([a-z0-9]+)$/i.exec(name);
+  return m !== null && CODE_ENDINGS.has(m[1]!.toLowerCase());
+};
+
 /**
  * Whether `link`, a domain and path with no scheme, reads as a web address
- * rather than a dotted name before a slash: its last label is written in
- * lower case, as a domain is (`ASP.NET/MVC` is a framework's name), and a
- * file or framework ending needs a third label.
+ * rather than a dotted name before a slash. A name written all in capitals
+ * (`ASP.NET/MVC`, `VB.NET/WinForms`) is a framework's; any other is a
+ * domain, whatever the case of its ending (`Example.COM/about`), unless that
+ * ending is a file or framework ending too and the name has only two
+ * labels. Such a name is a file name when it reads as one: its first label
+ * has a capital (`Node.js/Deno`, `README.md/…`), or the slash leads to
+ * another file name (`main.py/utils.py`, `lib.rs/main.rs`). Otherwise it is
+ * a web address (`gazeta.pl/raport`, `docs.rs/serde`), since a link the
+ * verifier never checks must not pass for a file name.
  */
 function webLikeDomain(link: string): boolean {
-  const labels = link.slice(0, link.indexOf('/')).split('.');
-  const last = labels[labels.length - 1]!;
-  if (last !== last.toLowerCase()) return false;
-  return !CODE_ENDINGS.has(last) || labels.length >= 3;
+  const slash = link.indexOf('/');
+  const host = link.slice(0, slash);
+  if (!/[a-z]/.test(host)) return false;
+  const labels = host.split('.');
+  if (labels.length >= 3 || !CODE_ENDINGS.has(labels[labels.length - 1]!.toLowerCase())) return true;
+  if (/[A-Z]/.test(labels[0]!)) return false;
+  return !isCodeFileName(link.slice(slash + 1).split('/')[0]!);
 }
 
 /**

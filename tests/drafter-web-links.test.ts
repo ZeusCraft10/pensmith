@@ -50,6 +50,8 @@ for (const text of [
   'Models were trained in TensorFlow.js/PyTorch.',
   'The pipeline lives in main.py/utils.py.',
   'The parser is split across lib.rs/main.rs and documented in README.md/CONTRIBUTING.md.',
+  'Scripts such as build.sh/deploy.sh and Node.JS/Deno glue it together.',
+  'Desktop clients were written in VB.NET/WinForms.',
 ]) {
   test(`a dotted name is not a web link: ${text}`, () => {
     assert.deepEqual(draftProblems({ draft: `${CITED} ${text}\n`, gaps: [] }, KEYS), []);
@@ -60,6 +62,18 @@ for (const [text, url] of [
   ['The guide (nodejs.org/en/docs) says so.', 'nodejs.org/en/docs'],
   ['The survey (survey.uni-wroc.pl/report) says so.', 'survey.uni-wroc.pl/report'],
   ['The page Example.com/about says so.', 'Example.com/about'],
+  // A country domain that is also a file ending, with two labels: a web
+  // address unless it reads as a file name (main.py/utils.py above).
+  ['The report (gazeta.pl/raport) says so.', 'gazeta.pl/raport'],
+  ['The notes (notion.so/x) say so.', 'notion.so/x'],
+  ['The crate docs (docs.rs/serde) say so.', 'docs.rs/serde'],
+  ['Install it from bun.sh/install first.', 'bun.sh/install'],
+  ['The page example.md/news says so.', 'example.md/news'],
+  ['The page example.cc/news says so.', 'example.cc/news'],
+  ['The page example.ml/news says so.', 'example.ml/news'],
+  // A domain's ending in capitals is still a domain.
+  ['The page Example.COM/about says so.', 'Example.COM/about'],
+  ['The page example.Org/about says so.', 'example.Org/about'],
 ] as const) {
   test(`a domain with a path is still a web link: ${url}`, () => {
     assert.ok(problemsOf(text).includes(url), problemsOf(text));
