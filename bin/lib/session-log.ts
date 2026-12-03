@@ -298,7 +298,7 @@ export async function closeSessionLog(): Promise<void> {
 //
 // Algorithm (highest-numbered slot first; Windows-rename safe):
 //   For maxBackups=3:
-//     - unlink .3 (drop oldest)
+//     - unlink .3 (drop oldest; a folder there is never deleted)
 //     - rename .2 → .3
 //     - rename .1 → .2
 //     - rename current → .1
@@ -318,9 +318,10 @@ async function maybeRotate(filePath: string, maxBytes: number, maxBackups: numbe
       const dst = `${filePath}.${i}`;
       if (i === maxBackups) {
         try {
-          await removePath(dst);
+          // Only a file: a folder in this slot is not a backup, so it stays.
+          await removePath(dst, { recursive: false });
         } catch {
-          /* refused (a link in .paper/) or not allowed: keep it */
+          /* a folder, refused (a link in .paper/) or not allowed: keep it */
         }
       }
       try {

@@ -252,13 +252,15 @@ export async function atomicRename(fromPath: string, toPath: string): Promise<vo
 
 /**
  * Delete a file or folder (recursively); a missing path is not an error.
+ * With `recursive: false` only a file or link is deleted: a folder is refused
+ * (ERR_FS_EISDIR) and left as it is.
  * Lives here so a dry run cannot delete anything either.
  */
-export async function removePath(targetPath: string): Promise<void> {
+export async function removePath(targetPath: string, opts: { recursive?: boolean } = {}): Promise<void> {
   assertWritable(targetPath);
   // rm deletes a link itself, not what it points at.
   await assertNoLinkInPaper(targetPath, false);
-  await fsp.rm(targetPath, { recursive: true, force: true });
+  await fsp.rm(targetPath, { recursive: opts.recursive ?? true, force: true });
 }
 
 /** Create a new, empty, uniquely named folder inside `parent`. */

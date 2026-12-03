@@ -177,6 +177,27 @@ test('D-51 rotation: writing past maxBytes rotates current -> .1; depth capped a
   }
 });
 
+// Rotation drops the oldest backup, a file. A folder that happens to sit in
+// that slot (a shared paper folder, a user's own folder) is not a backup: it
+// stays, with everything in it, and rotation carries on around it.
+for (const scope of ['paper', 'global'] as const) {
+  test(`D-51 rotation never deletes a folder in the oldest backup slot (${scope} log)`, async () => {
+    const tmp = mkTmp();
+    setEnvForTmp(tmp);
+    const base = scope === 'paper' ? path.join(tmp, '.paper', 'SESSION.log') : await logFilePath();
+    const kept = path.join(`${base}.3`, 'sub', 'keep.txt');
+    fs.mkdirSync(path.dirname(kept), { recursive: true });
+    fs.writeFileSync(kept, 'not a log backup\n');
+
+    const log = openSessionLog({ scope, cwd: tmp, maxBytes: 10, maxBackups: 3 });
+    log.event({ what: 'past maxBytes' });
+    await log.close();
+
+    assert.ok(fs.existsSync(`${base}.1`), 'the log still rotated into .1');
+    assert.equal(fs.readFileSync(kept, 'utf8'), 'not a log backup\n', `${base}.3/ and what is in it were deleted`);
+  });
+}
+
 test('D-50 oversize: 100KB payload truncates to <=16KB line; full payload spills to sessions/${run_id}/${seq}.json', async () => {
   const tmp = mkTmp();
   setEnvForTmp(tmp);

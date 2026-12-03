@@ -119,9 +119,8 @@ export async function pymupdfShellout(buf: Buffer): Promise<string | null> {
     dir = await makeTempDir(os.tmpdir(), 'pensmith-pdf-');
     const pdf = path.join(dir, 'scan.pdf');
     // Write the untrusted PDF bytes through the atomic-write chokepoint
-    // (direct fs.writeFile is banned outside bin/lib/atomic-write.ts). No
-    // fsync: the file lives only as long as the Python run below.
-    await atomicWriteFile(pdf, buf, { fsync: false });
+    // (direct fs.writeFile is banned outside bin/lib/atomic-write.ts).
+    await atomicWriteFile(pdf, buf);
     // The path is JSON.stringify-embedded into the Python source so it
     // arrives as a quoted Python string literal — no shell, no metacharacters.
     const script = [
