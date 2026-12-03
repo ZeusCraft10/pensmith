@@ -301,7 +301,7 @@ export class CostCapExceededError extends BudgetExceededError {
     this.byHolds = heldUsd > 0 && spent + estimatedAdd <= cap.capUsd;
     const raise = 'raise PENSMITH_COST_CAP_USD, or cost_cap_usd under [budget] in .paper/config.toml; ' +
       '.paper/COSTS.jsonl lists what was spent.';
-    if (cap.capUsd === 0) {
+    if (cap.capUsd === 0 && estimatedAdd > 0) {
       this.message = `this step makes a paid call, and the paper's cost cap is $0.00 (${CAP_SOURCE_TEXT[cap.source]}), ` +
         `which allows no paid calls. Nothing was sent. To allow them, ${raise}`;
       return;
@@ -328,7 +328,8 @@ export type CostCapHold = () => void;
  * Refuse a paid call that, with everything the paper has spent (every row of
  * .paper/COSTS.jsonl, whatever step it was for) and the estimates held by its
  * calls still running, could pass the cost cap; otherwise hold this call's
- * estimate against the cap until the returned function is called. Call it
+ * estimate against the cap until the returned function is called. A call
+ * estimated at nothing is never refused by the cap. Call it
  * before the request is sent, and release the hold only after the call's cost
  * row is written (a moment counted twice is safe; a moment counted nowhere
  * is not).
@@ -351,7 +352,9 @@ export async function reserveWithinCostCap(estimateUsd: number, root: string = p
     const cap = resolveCostCap(root);
     const spent = await totalCost({}, root);
     const held = heldByPaper.get(key) ?? 0;
-    if (spent + held + estimateUsd > cap.capUsd) throw new CostCapExceededError(cap, spent, estimateUsd, held);
+    // A call that adds no cost (a local model priced at 0) cannot take the
+    // paper past any cap, not even one it has already passed.
+    if (estimateUsd > 0 && spent + held + estimateUsd > cap.capUsd) throw new CostCapExceededError(cap, spent, estimateUsd, held);
     heldByPaper.set(key, held + estimateUsd);
     if (cap.warnAtUsd !== null && spent + held + estimateUsd > cap.warnAtUsd && warnedAtUsd !== cap.warnAtUsd) {
       warnedAtUsd = cap.warnAtUsd;

@@ -21,6 +21,7 @@ import { CostCapConfigError, CostCapExceededError, resolveCostCap } from '../bin
 import { scoreHonestyWithOptions } from '../bin/lib/honesty.js';
 import { numberOutline, writeOutline } from '../bin/lib/outline-store.js';
 import { importBibliography, updateLibrary } from '../bin/lib/library.js';
+import { pensmithDataDir } from '../bin/lib/paths.js';
 import { isolatedCliEnv } from './lib/cli-env.js';
 
 const ENV_KEYS = ['PENSMITH_NO_LLM', 'PENSMITH_COST_CAP_USD', 'PENSMITH_OFFLINE', 'GPTZERO_API_KEY', 'PENSMITH_TEST_CASSETTES'];
@@ -231,6 +232,48 @@ test('a cap of 0 refuses every paid call, from config.toml or from PENSMITH_COST
   process.env['PENSMITH_TEST_CASSETTES'] = '1';
   assert.equal(await scoreHonestyWithOptions('some text', { consentGranted: true }), null, 'no score either');
   assert.equal(calls, 0, 'the provider was not called');
+});
+
+// A local model priced at 0 (an Ollama server, say) adds nothing to what the
+// paper spends, so no cap can refuse it: not a cap of 0 set to rule out paid
+// calls once the paper has spent something, and not a cap the paper has
+// already passed. It used to be refused as "a paid call" once COSTS.jsonl
+// held any spending.
+test('a call that costs nothing runs under any cap, a cap of 0 after earlier spending included', async () => {
+  const runtime = path.join(pensmithDataDir(), 'runtime.json');
+  mkdirSync(path.dirname(runtime), { recursive: true });
+  const free = { name: 'openai', apiKeyEnv: 'OPENAI_API_KEY', defaultModel: 'llama3.3', baseUrl: 'http://127.0.0.1:11434/v1', pricePerMtok: { input: 0, output: 0 } };
+  writeFileSync(runtime, JSON.stringify({ $schemaVersion: 1, providers: { local: free } }));
+  try {
+    spent(root, [['write-1', 0.2]]);
+    writeFileSync(path.join(root, '.paper', 'config.toml'), '[budget]\ncost_cap_usd = 0\n');
+    const res = await complete(ASK);
+    assert.equal(res.text, 'An answer.');
+    assert.equal(res.costUsd, 0);
+    process.env['PENSMITH_COST_CAP_USD'] = '0';
+    await complete(ASK);
+    process.env['PENSMITH_COST_CAP_USD'] = '0.10';
+    await complete(ASK);
+    assert.equal(calls, 3, 'every free call was sent');
+
+    // The same paper's paid calls are still refused, a cap of 0 with its own message.
+    writeFileSync(runtime, JSON.stringify({ $schemaVersion: 1, providers: { local: { ...free, pricePerMtok: { input: 1, output: 1 } } } }));
+    process.env['PENSMITH_COST_CAP_USD'] = '0';
+    await assert.rejects(complete(ASK), (e: unknown) => {
+      assert.ok(e instanceof CostCapExceededError, `got ${String(e)}`);
+      assert.match(e.message, /this step makes a paid call, and the paper's cost cap is \$0\.00/, e.message);
+      return true;
+    });
+    process.env['PENSMITH_COST_CAP_USD'] = '0.10';
+    await assert.rejects(complete(ASK), (e: unknown) => {
+      assert.ok(e instanceof CostCapExceededError, `got ${String(e)}`);
+      assert.match(e.message, /\$0\.2000 spent so far/, e.message);
+      return true;
+    });
+    assert.equal(calls, 3, 'no paid call was sent');
+  } finally {
+    rmSync(runtime, { force: true });
+  }
 });
 
 /** A paper with one section to plan and a work to plan it from, so only the cost cap can stop `plan 1`. */
