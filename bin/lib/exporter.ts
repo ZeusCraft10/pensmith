@@ -43,7 +43,7 @@ import { isPandocPresent, isPdfEnginePresent } from './ecosystem-presence.js';
 import { exportReplacedDir, homeDirs, packageRoot, paperDir, paperFinalStagedFile, realPath } from './paths.js';
 import { describeFinding, EPOCH_W3CDTF, scanExportBuffer, type TraceFormat } from './trace-scan.js';
 import { lastLines, PANDOC_READER, PandocError, runPandoc, TEX_REFUSED_READ, TEX_SANDBOX_ENV } from './pandoc.js';
-import { MATH_COMMANDS, MATH_ENVIRONMENTS } from './tex-math-names.js';
+import { unlistedMathCommands } from './tex-math.js';
 import { mathPandocCannotRead, readWithPandoc, type PandocReading } from './verify/pandoc-reading.js';
 import { sha256 } from './verify/verification-record.js';
 
@@ -538,40 +538,6 @@ export function definesCommand(tex: string): boolean {
 // without reading it; TeX runs it, and prints a \tag's in the pdf. One that
 // holds a command, a brace or a comment is refused (group 1 is unmatched).
 const TEX_LABEL = new RegExp(`${command('label|tag').source}(\\s*\\*?\\s*\\{[^{}\\\\%]*\\})?`, 'g');
-
-// A command as TeX reads it: a backslash and every letter after it (a
-// control word), or a backslash and the one character after it (a control
-// symbol, such as `\\` or `\{`). pdfTeX counts only A-Z and a-z as letters;
-// XeTeX and LuaTeX count every letter, so a word runs on through any letter
-// here, and one with a letter outside ASCII is on no list.
-const TEX_COMMAND = /\\([\p{L}\p{M}]+|[\s\S])/gu;
-const LETTER = /^[\p{L}\p{M}]/u;
-// What \begin and \end take, as TeX reads it: a name in braces, after any spaces.
-const ENVIRONMENT_NAME = /^\s*\{([A-Za-z]+\*?)\}/;
-
-/**
- * Every command in formula `tex`, as TeX reads it, that is not one Pandoc's
- * math reader converts (MATH_COMMANDS), and every \begin or \end whose
- * environment it does not know (MATH_ENVIRONMENTS), in order, each once.
- * The reader is not asked here: in some argument positions it takes a
- * command's letters one by one as arguments (`\genfrac\input{…}` passes it
- * as six one-character delimiters), and TeX then runs a command the reader
- * never read. A comment is read too, so a command after a `%` counts.
- */
-export function unlistedMathCommands(tex: string): string[] {
-  const out = new Set<string>();
-  for (const m of tex.matchAll(TEX_COMMAND)) {
-    const name = m[1]!;
-    if (!LETTER.test(name)) continue;
-    if (name === 'begin' || name === 'end') {
-      const env = ENVIRONMENT_NAME.exec(tex.slice(m.index + m[0].length));
-      if (!env || !MATH_ENVIRONMENTS.has(env[1]!)) out.add(env ? `\\${name}{${env[1]!}}` : `\\${name}`);
-    } else if (!MATH_COMMANDS.has(name)) {
-      out.add(`\\${name}`);
-    }
-  }
-  return [...out];
-}
 
 /** Whether TeX could run, in formula `tex`, a command Pandoc's math reader passes over. */
 function unreadByMathReader(tex: string): boolean {

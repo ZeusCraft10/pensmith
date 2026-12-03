@@ -190,10 +190,14 @@ test('verify: `$` signs in other list items, definitions or table cells hide no 
     '',
     `Inline $(Ghost, 2019)$ and $\\operatorname{doi:10.9999/operator}$ give a bound [@${KEY}].`,
     '',
+    // Pandoc's math reader converts no \\jobname, so Pandoc prints the
+    // formula as typed, the DOI in it included.
+    `A model $\\jobname 10.9999/jobname$ holds [@${KEY}].`,
+    '',
   ].join('\n');
   const v = verifySection(draft, BIB);
   const raw = v.record.citations.filter((c) => c.verdict === 'RAW_CITATION').map((c) => c.citekey);
-  for (const typed of ['Doe (2019)', 'doi:10.9999/fake.2019', 'doi:10.9999/defined', '(Ghost, 2019)', 'doi:10.9999/operator']) {
+  for (const typed of ['Doe (2019)', 'doi:10.9999/fake.2019', 'doi:10.9999/defined', '(Ghost, 2019)', 'doi:10.9999/operator', '10.9999/jobname']) {
     assert.ok(raw.includes(typed), `${typed} is RAW_CITATION: ${JSON.stringify(v.record.citations)}`);
   }
   assert.equal(v.record.citations.find((c) => c.citekey === KEY)?.verdict, 'OK', 'the citation in the first item is read and verifies');

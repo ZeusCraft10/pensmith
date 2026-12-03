@@ -3,8 +3,9 @@
 // The TeX commands and environments Pandoc's math reader (texmath) converts,
 // as probed in pandoc 3.1.3. A pdf or .tex export passes TeX math to TeX as
 // written, and the exporter refuses a formula holding any other command or
-// environment (unlistedMathCommands in exporter.ts). The script says how
-// the names were found.
+// environment (unlistedMathCommands in tex-math.ts), and the citation
+// grammar reads math holding one as the text Pandoc prints. The script says
+// how the names were found.
 
 /** The Pandoc whose math reader was asked, as `pandoc --version` names it. */
 export const PROBED_PANDOC = 'pandoc 3.1.3';

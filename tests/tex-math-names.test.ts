@@ -11,7 +11,8 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { definesCommand, unlistedMathCommands } from '../bin/lib/exporter.js';
+import { definesCommand } from '../bin/lib/exporter.js';
+import { unlistedMathCommands } from '../bin/lib/tex-math.js';
 import { MATH_COMMANDS, MATH_ENVIRONMENTS, PROBED_PANDOC } from '../bin/lib/tex-math-names.js';
 import { COMMAND_SHAPES, ENVIRONMENT_SHAPES, namesPandocConverts, pandocVersion } from '../scripts/tex-math-names.js';
 import { needsTool } from './lib/export-fixture.js';

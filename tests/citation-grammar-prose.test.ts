@@ -437,6 +437,8 @@ test('raw citations: an identifier or an author-year citation inside TeX math is
   assert.deepEqual(raws('The set $[1, 2]$ is closed.'), []);
   // A ratio in math is not a DOI.
   assert.deepEqual(raws('The ratio $x = 10.0001/n$ is small [@k], and $\\frac{n}{10.0001/2}$ too.'), []);
+  // Nor is it in math whose every command the math reader converts.
+  assert.deepEqual(raws('A rate $\\SI{3}{\\metre\\per\\second} = 10.0001/n$ and $\\begin{aligned} y &= 10.0002/m \\end{aligned}$ [@k].'), []);
   // An identifier typed right before math is still one, without the `$`.
   assert.deepEqual(raws('See doi:10.9999/fake$x$ here.'), [['doi', 'doi:10.9999/fake$x']]);
 });
@@ -461,6 +463,13 @@ test('raw citations: in math, Pandoc prints an identifier, an author and year, a
     ['$\\emph{see 10.9999/fake}$', '10.9999/fake'],
     ['$\\hbox{see 10.9999/fake}$', '10.9999/fake'],
     ['$x \\textcolor{red}{y} = 10.9999/fake$', '10.9999/fake'],
+    // So does any command the math reader does not convert, read as TeX
+    // reads it, wherever it stands, and an environment it does not know.
+    ['$\\jobname 10.9999/fake$', '10.9999/fake'],
+    ['$\\foo 10.9999/fake$', '10.9999/fake'],
+    ['$\\alphax = 10.9999/fake$', '10.9999/fake'],
+    ['$\\text{\\jobname} = 10.9999/fake$', '10.9999/fake'],
+    ['$\\begin{foo} x \\end{foo} = 10.9999/fake$', '10.9999/fake'],
   ] as const) {
     assert.deepEqual(raws(`The value ${md} holds.`).map(([, r]) => r), [raw], md);
   }

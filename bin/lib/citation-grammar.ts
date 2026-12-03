@@ -20,6 +20,7 @@
 // PURE module: no I/O.
 
 import { trimIdentifierTail } from './doi.js';
+import { unlistedMathCommands } from './tex-math.js';
 
 /** One cited work inside a cluster. */
 export interface CiteItem {
@@ -1817,22 +1818,26 @@ function keySpans(c: Citation): Range[] {
 // TeX commands whose argument Pandoc prints as words, or as letters set
 // upright, not as a formula.
 const TEXT_COMMAND = /\\(?:text|textrm|textit|textbf|textsf|texttt|mathrm|mbox|operatorname\*?|mathtt|mathsf)\s*\{/g;
-// Commands texmath cannot convert: Pandoc then prints the whole span of math
-// as the TeX it was typed as, every word in it included.
+// Commands texmath cannot convert, named here as well as left off the list
+// of those it does (unlistedMathCommands): Pandoc then prints the whole span
+// of math as the TeX it was typed as, every word in it included.
 const UNCONVERTED_COMMAND = /\\(?:textnormal|textup|textsc|textsl|textmd|emph|[hvf]box|framebox|makebox|parbox|url|href|cite[A-Za-z]*|footnote|ref|eqref|textcolor|color|verb|mathnormal|Bbb|unicode)(?![A-Za-z])/;
 
 /**
  * The spans of `math` that Pandoc prints as a formula: math with no command
  * texmath cannot convert, outside the argument of a text command such as
  * `\text{...}` or `\operatorname{...}`. A bare DOI-like number or a volume
- * and its pages there is part of the formula (`$x = 10.0001/n$`).
+ * and its pages there is part of the formula (`$x = 10.0001/n$`). Math with
+ * any command, read as TeX reads it, that is not one texmath converts
+ * (unlistedMathCommands), or one it never converts in math
+ * (UNCONVERTED_COMMAND), is printed as typed (`$\jobname 10.1234/abcd$`).
  */
 function mathOutsideText(md: string, math: readonly Range[]): Range[] {
   const out: Range[] = [];
   for (const [a, b] of math) {
     let from = a;
     const body = md.slice(a, b);
-    if (UNCONVERTED_COMMAND.test(body)) continue;
+    if (UNCONVERTED_COMMAND.test(body) || unlistedMathCommands(body).length > 0) continue;
     TEXT_COMMAND.lastIndex = 0;
     for (let m = TEXT_COMMAND.exec(body); m; m = TEXT_COMMAND.exec(body)) {
       const open = a + m.index + m[0].length;
