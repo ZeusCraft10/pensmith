@@ -19,15 +19,42 @@
 //     plugin.json `mcpServers`, its skills/).
 
 import { execFileSync } from 'node:child_process';
-import { readFileSync, readdirSync } from 'node:fs';
-import { isAbsolute, join, resolve } from 'node:path';
+import { accessSync, constants, readFileSync, readdirSync, statSync } from 'node:fs';
+import { delimiter, isAbsolute, join, resolve } from 'node:path';
 import { claudeConfigDir, claudeJsonPath, isInsideSyncFolder, paperDir } from './paths.js';
 
-/** Whether `bin` is on PATH and answers `--version`. */
+/**
+ * The program `bin` in the first absolute PATH folder that holds it, or null.
+ * A bare name is never handed to the system to look up: on Windows that looks
+ * in the current folder (the paper's, which may have come from someone else)
+ * before PATH, and an empty or relative PATH entry does the same anywhere.
+ */
+function onPath(bin: string): string | null {
+  // Windows runs only .com and .exe files without a shell, as a bare-name lookup did.
+  const names = process.platform === 'win32' ? [`${bin}.com`, `${bin}.exe`] : [bin];
+  for (const entry of (process.env['PATH'] ?? '').split(delimiter)) {
+    const dir = entry.replace(/^"(.*)"$/, '$1');
+    if (!isAbsolute(dir)) continue;
+    for (const name of names) {
+      const file = join(dir, name);
+      try {
+        accessSync(file, constants.X_OK);
+        if (statSync(file).isFile()) return file;
+      } catch {
+        // not here
+      }
+    }
+  }
+  return null;
+}
+
+/** Whether `bin` is in a PATH folder and answers `--version`. */
 function answersVersion(bin: string): boolean {
+  const file = onPath(bin);
+  if (file === null) return false;
   try {
     // execFileSync — NEVER exec (shell-interpolation risk).
-    execFileSync(bin, ['--version'], {
+    execFileSync(file, ['--version'], {
       stdio: ['ignore', 'pipe', 'pipe'],
       encoding: 'utf8',
       timeout: 5000,
