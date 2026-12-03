@@ -38,7 +38,7 @@ import { sectionNumberArg, sectionSlugArg } from '../lib/section-slug.js';
 import { artifactText, isPlaceholderParsed } from '../lib/placeholder.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
 import { CostCapExceededError } from '../lib/budget.js';
-import { describeModelFailure } from '../lib/failure.js';
+import { describeFailure } from '../lib/failure.js';
 
 const DEFAULT_MAX_PARALLEL = 5;
 
@@ -52,9 +52,9 @@ export class DraftRefusedError extends Error {
 }
 
 /** One section's failure in plain words, as the CLI prints an unhandled one. */
-function describeFailure(e: unknown): string {
+function failureLine(e: unknown): string {
   if (e instanceof DraftRefusedError) return `REFUSED — ${e.message}`;
-  return describeModelFailure(e)?.text ?? `ERROR — ${e instanceof Error ? e.message : String(e)}`;
+  return describeFailure(e)?.text ?? `ERROR — ${e instanceof Error ? e.message : String(e)}`;
 }
 
 // The voice when neither the plan nor a style profile gives one.
@@ -420,7 +420,7 @@ export const writeCommand = defineCommand({
             await writeOneSection(node.n, node.slug, force, run);
           } catch (e) {
             if (e instanceof CostCapExceededError) capRefusal ??= e;
-            process.stderr.write(`pensmith write: section ${node.n} (${node.slug}): ${describeFailure(e)}\n`);
+            process.stderr.write(`pensmith write: section ${node.n} (${node.slug}): ${failureLine(e)}\n`);
             throw e;
           }
           process.stdout.write(
@@ -501,7 +501,7 @@ export const writeCommand = defineCommand({
       written = await writeOneSection(n, slug, force, writeRun(paperRoot, outline));
     } catch (e) {
       if (e instanceof DraftRefusedError) {
-        process.stderr.write(`pensmith write: section ${n} (${slug}): ${describeFailure(e)}\n`);
+        process.stderr.write(`pensmith write: section ${n} (${slug}): ${failureLine(e)}\n`);
         process.exitCode = e.exitCode;
         return { ok: false, mode: 'refused' };
       }

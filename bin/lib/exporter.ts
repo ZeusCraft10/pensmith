@@ -34,7 +34,7 @@ import path, { basename, dirname, extname, join } from 'node:path';
 import JSZip from 'jszip';
 import { PDFDict, PDFDocument, PDFName, PDFRef, PDFStream } from 'pdf-lib';
 import { cslFilePath, renderCitationsInDocument, SUPPORTED_STYLES, type RenderedCitations } from './citations.js';
-import { atomicRename, atomicWriteFile, makeTempDir, removePath, type AtomicWriteOptions } from './atomic-write.js';
+import { atomicRename, atomicWriteFile, ensureDir, makeTempDir, removePath, type AtomicWriteOptions } from './atomic-write.js';
 import { citedKeys, exportCitations, findCitations, type Citation } from './citation-grammar.js';
 import { cslHtmlToLatex, cslHtmlToMarkdown, escapeLatexText } from './csl-html.js';
 import { readBibEntries, readIdentifierFields, selectEntries, toBibtex, toRis, type CslEntry } from './export-bib.js';
@@ -810,7 +810,7 @@ async function recoverStoppedHolds(parent: string, keepDir: string): Promise<Mov
 /** Move folder `from` to `to`; the folder the files are in afterwards (`from` when the move failed). */
 async function moveFolder(from: string, to: string): Promise<string> {
   try {
-    await fsp.mkdir(dirname(to), { recursive: true });
+    await ensureDir(dirname(to));
     await atomicRename(from, to);
     return to;
   } catch {
@@ -859,7 +859,7 @@ async function replaceExport(
   previous: Readonly<Record<string, string>>,
   keepDir: string,
 ): Promise<Pick<ExportResult, 'kept' | 'recovered'>> {
-  await fsp.mkdir(exportDir, { recursive: true });
+  await ensureDir(exportDir);
   const present = names.filter((n) => existsSync(join(exportDir, n)));
   const hold = await makeTempDir(dirname(exportDir), `${HOLD_PREFIX}${process.pid}-`);
   /** Put the `moved` files back; the holding folder, when one could not be. */

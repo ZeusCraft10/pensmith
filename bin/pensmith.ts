@@ -62,7 +62,7 @@ import { renderLearningEndState, routeNext } from './cli/goal.js';
 import { EXIT_ERROR, EXIT_OK, EXIT_REFUSED } from './lib/exit-codes.js';
 import { OFFLINE_SKIP_NOTE, isOfflineMode } from './lib/network-mode.js';
 import { resolveCostCap } from './lib/budget.js';
-import { describeModelFailure } from './lib/failure.js';
+import { describeFailure } from './lib/failure.js';
 import { isNoLlmMode, noLlmForDryRun } from './lib/placeholder.js';
 
 // CommandDef<any> is intentional here: each real verb declares its own
@@ -426,10 +426,11 @@ export async function dispatch(argv: string[] = process.argv.slice(2)): Promise<
       await refuseUsage(argv, e);
       return;
     }
-    // A model call refused over the cost cap, or one that gave no usable answer
-    // (cut off, declined, the provider failing), is reported in plain words,
-    // not as a stack trace.
-    const failure = describeModelFailure(e);
+    // A model call refused over the cost cap, one that gave no usable answer
+    // (cut off, declined, the provider failing), or a write refused because it
+    // would go through a link in .paper/, is reported in plain words, not as a
+    // stack trace.
+    const failure = describeFailure(e);
     if (failure) {
       process.stderr.write(`pensmith: ${failure.text}\n`);
       process.exitCode = failure.exitCode;

@@ -25,7 +25,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { atomicAppendFile, atomicWriteFile, isDryRun } from './atomic-write.js';
+import { assertNoLinkInPaper, atomicAppendFile, atomicWriteFile, isDryRun } from './atomic-write.js';
 import { redactKeys, deepRedactPii } from './pii.js';
 import { paperDir, pensmithDataDir } from './paths.js';
 
@@ -309,6 +309,8 @@ export async function closeSessionLog(): Promise<void> {
 async function maybeRotate(filePath: string, maxBytes: number, maxBackups: number): Promise<void> {
   if (maxBackups < 1) return;
   try {
+    // The renames below never go through a link in .paper/ either.
+    await assertNoLinkInPaper(filePath, false);
     const st = await fs.promises.stat(filePath);
     if (st.size <= maxBytes) return;
 

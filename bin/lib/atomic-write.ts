@@ -26,6 +26,7 @@
 
 import type { FileHandle } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
+import { constants as fsConstants } from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 
@@ -49,6 +50,64 @@ export class DryRunWriteError extends Error {
     super(`dry run: refused to write ${targetPath} (a dry run changes nothing)`);
     this.name = 'DryRunWriteError';
   }
+}
+
+/**
+ * Thrown for a write under `.paper/` that would go through a symbolic link:
+ * the paper folder itself, a folder in it, or the file written.
+ */
+export class PaperLinkError extends Error {
+  readonly code = 'PENSMITH_PAPER_LINK';
+  /** A refusal, not a crash: the CLI exits 2. */
+  readonly exitCode = 2;
+  constructor(readonly targetPath: string, readonly link: string) {
+    super(
+      `refused to write ${targetPath}: ${link} is a symbolic link, and pensmith never writes through a link ` +
+        'in .paper/ (it could point at any file). Replace the link with the real file or folder.',
+    );
+    this.name = 'PaperLinkError';
+  }
+}
+
+/** True when `targetPath` is in a paper folder. */
+function inPaper(targetPath: string): boolean {
+  return path.resolve(targetPath).split(path.sep).includes('.paper');
+}
+
+/**
+ * Refuse a write to `targetPath` when a symbolic link stands between the
+ * paper folder and it: `.paper` itself, any folder under it on the way, and,
+ * with `checkTarget`, the file itself. A paper folder can be shared (a
+ * cloned repo, a zip) with a link such as `.paper/SESSION.log -> ~/.bashrc`;
+ * following it would let a stranger's folder choose which of the user's files
+ * pensmith appends to. Paths with no `.paper` component (the user's own
+ * folders, pensmith's data folder) are not checked: links there are the
+ * user's. A part of the path that does not exist yet is not a link, and
+ * nothing below it can be either.
+ */
+export async function assertNoLinkInPaper(targetPath: string, checkTarget = true): Promise<void> {
+  const parts = path.resolve(targetPath).split(path.sep);
+  const start = parts.indexOf('.paper');
+  if (start < 0) return;
+  const last = checkTarget ? parts.length : parts.length - 1;
+  for (let i = start + 1; i <= last; i++) {
+    const at = parts.slice(0, i).join(path.sep) || path.sep;
+    let isLink: boolean;
+    try {
+      isLink = (await fsp.lstat(at)).isSymbolicLink();
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException | null)?.code === 'ENOENT') return;
+      throw err;
+    }
+    if (isLink) throw new PaperLinkError(targetPath, at);
+  }
+}
+
+/** Create folder `dir` and any missing parents, never through a link in `.paper/`. */
+export async function ensureDir(dir: string): Promise<void> {
+  assertWritable(dir);
+  await assertNoLinkInPaper(dir);
+  await fsp.mkdir(dir, { recursive: true });
 }
 
 /**
@@ -115,6 +174,7 @@ export async function atomicWriteFile(
   opts: AtomicWriteOptions = {},
 ): Promise<void> {
   assertWritable(targetPath);
+  await assertNoLinkInPaper(targetPath);
   const dir = path.dirname(targetPath);
   await fsp.mkdir(dir, { recursive: true });
 
@@ -186,6 +246,10 @@ export async function atomicWriteFile(
 export async function atomicRename(fromPath: string, toPath: string): Promise<void> {
   assertWritable(fromPath);
   assertWritable(toPath);
+  // rename moves a link itself rather than what it points at, so only the
+  // folders on the way to each name need checking.
+  await assertNoLinkInPaper(fromPath, false);
+  await assertNoLinkInPaper(toPath, false);
   await fsp.rename(fromPath, toPath);
   await syncDir(path.dirname(toPath));
 }
@@ -196,12 +260,15 @@ export async function atomicRename(fromPath: string, toPath: string): Promise<vo
  */
 export async function removePath(targetPath: string): Promise<void> {
   assertWritable(targetPath);
+  // rm deletes a link itself, not what it points at.
+  await assertNoLinkInPaper(targetPath, false);
   await fsp.rm(targetPath, { recursive: true, force: true });
 }
 
 /** Create a new, empty, uniquely named folder inside `parent`. */
 export async function makeTempDir(parent: string, prefix: string): Promise<string> {
   assertWritable(path.join(parent, prefix));
+  await assertNoLinkInPaper(parent);
   await fsp.mkdir(parent, { recursive: true });
   return fsp.mkdtemp(path.join(parent, prefix));
 }
@@ -226,6 +293,7 @@ export async function atomicAppendFile(
   opts: AtomicWriteOptions = {},
 ): Promise<void> {
   assertWritable(targetPath);
+  await assertNoLinkInPaper(targetPath);
   const dir = path.dirname(targetPath);
   await fsp.mkdir(dir, { recursive: true });
 
@@ -233,8 +301,18 @@ export async function atomicAppendFile(
   const doFsync = opts.fsync !== false;
   const encoding = opts.encoding ?? 'utf8';
 
-  // 'a' = O_WRONLY | O_CREAT | O_APPEND
-  const fh = await fsp.open(targetPath, 'a', mode);
+  // O_WRONLY | O_CREAT | O_APPEND; in `.paper/` also O_NOFOLLOW where the
+  // platform has it, so a link put in place after the check above is still
+  // not followed.
+  const noFollow = inPaper(targetPath) ? (fsConstants.O_NOFOLLOW ?? 0) : 0;
+  const flags = fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_APPEND | noFollow;
+  let fh: FileHandle;
+  try {
+    fh = await fsp.open(targetPath, flags, mode);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException | null)?.code === 'ELOOP') throw new PaperLinkError(targetPath, targetPath);
+    throw err;
+  }
   try {
     await fh.writeFile(line, { encoding });
     if (doFsync) {
