@@ -240,10 +240,13 @@ test('git tracks only the hand-written payload; built output stays out of source
 
 test('the bundles are minified, keep their names and carry the bundled licence notices', () => {
   // Each release commits the built payload to the release branch, so the
-  // bundle size is what every release adds to that branch's history. Before
-  // minifying, the CLI was 8.9 MB and the hook 0.5 MB.
+  // bundle size is what every release adds to that branch's history. Each
+  // budget sits between the minified and the unminified size, so a build that
+  // skips minifying fails here. Unminified, the CLI is 8.8 MiB and the hook
+  // 0.72 MiB (the hook routes through the outline reader, which carries the
+  // citation grammar); minified, 4.1 MiB and 0.36 MiB.
   const MiB = 1024 * 1024;
-  const budgets: Array<[string, number]> = [['dist/pensmith.mjs', 7 * MiB], ['dist/hook.mjs', 0.35 * MiB]];
+  const budgets: Array<[string, number]> = [['dist/pensmith.mjs', 7 * MiB], ['dist/hook.mjs', 0.5 * MiB]];
   for (const [f, max] of budgets) {
     const size = statSync(built(f)).size;
     assert.ok(size <= max, `plugin/${f} is ${(size / MiB).toFixed(2)} MiB, over its ${(max / MiB).toFixed(2)} MiB budget: build it minified`);
