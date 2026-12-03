@@ -1,0 +1,628 @@
+[
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.1109/CVPR.2016.90",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "indexed": {
+          "date-parts": [
+            [
+              2026,
+              12,
+              2
+            ]
+          ],
+          "date-time": "2026-12-02T12:50:35Z",
+          "timestamp": 1796215835256,
+          "version": "4.11.3"
+        },
+        "reference-count": 49,
+        "publisher": "IEEE",
+        "content-domain": {
+          "domain": [],
+          "crossmark-restriction": false
+        },
+        "short-container-title": [],
+        "published-print": {
+          "date-parts": [
+            [
+              2016,
+              6
+            ]
+          ]
+        },
+        "DOI": "10.1109/cvpr.2016.90",
+        "type": "proceedings-article",
+        "created": {
+          "date-parts": [
+            [
+              2016,
+              12,
+              12
+            ]
+          ],
+          "date-time": "2016-12-12T20:38:49Z",
+          "timestamp": 1481575129000
+        },
+        "page": "770-778",
+        "source": "Crossref",
+        "is-referenced-by-count": 182464,
+        "title": [
+          "Deep Residual Learning for Image Recognition"
+        ],
+        "prefix": "10.1109",
+        "author": [
+          {"given": "Kaiming", "family": "He"},
+          {"given": "Xiangyu", "family": "Zhang"},
+          {"given": "Shaoqing", "family": "Ren"},
+          {"given": "Jian", "family": "Sun"}
+        ],
+        "member": "263",
+        "event": {
+          "name": "2016 IEEE Conference on Computer Vision and Pattern Recognition (CVPR)",
+          "location": "Las Vegas, NV, USA",
+          "start": {
+            "date-parts": [
+              [
+                2016,
+                6,
+                27
+              ]
+            ]
+          },
+          "end": {
+            "date-parts": [
+              [
+                2016,
+                6,
+                30
+              ]
+            ]
+          }
+        },
+        "container-title": [
+          "2016 IEEE Conference on Computer Vision and Pattern Recognition (CVPR)"
+        ],
+        "original-title": [],
+        "link": [
+          {
+            "URL": "http://xplorestaging.ieee.org/ielx7/7776647/7780329/07780459.pdf?arnumber=7780459",
+            "content-type": "unspecified",
+            "content-version": "vor",
+            "intended-application": "similarity-checking"
+          }
+        ],
+        "deposited": {
+          "date-parts": [
+            [
+              2025,
+              6,
+              13
+            ]
+          ],
+          "date-time": "2025-06-13T10:31:40Z",
+          "timestamp": 1749810700000
+        },
+        "score": 1,
+        "resource": {
+          "primary": {
+            "URL": "http://ieeexplore.ieee.org/document/7780459/"
+          }
+        },
+        "subtitle": [],
+        "short-title": [],
+        "issued": {
+          "date-parts": [
+            [
+              2016,
+              6
+            ]
+          ]
+        },
+        "references-count": 49,
+        "URL": "https://doi.org/10.1109/cvpr.2016.90",
+        "relation": {},
+        "subject": [],
+        "published": {
+          "date-parts": [
+            [
+              2016,
+              6
+            ]
+          ]
+        }
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.1038/nature16961",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "indexed": {
+          "date-parts": [
+            [
+              2026,
+              12,
+              2
+            ]
+          ],
+          "date-time": "2026-12-02T12:11:16Z",
+          "timestamp": 1796213476496,
+          "version": "4.11.3"
+        },
+        "reference-count": 62,
+        "publisher": "Springer Science and Business Media LLC",
+        "issue": "7587",
+        "license": [
+          {
+            "start": {
+              "date-parts": [
+                [
+                  2016,
+                  1,
+                  27
+                ]
+              ],
+              "date-time": "2016-01-27T00:00:00Z",
+              "timestamp": 1453852800000
+            },
+            "content-version": "tdm",
+            "delay-in-days": 0,
+            "URL": "https://www.springer.com/tdm"
+          },
+          {
+            "start": {
+              "date-parts": [
+                [
+                  2016,
+                  1,
+                  27
+                ]
+              ],
+              "date-time": "2016-01-27T00:00:00Z",
+              "timestamp": 1453852800000
+            },
+            "content-version": "vor",
+            "delay-in-days": 0,
+            "URL": "https://www.springer.com/tdm"
+          }
+        ],
+        "content-domain": {
+          "domain": [
+            "link.springer.com"
+          ],
+          "crossmark-restriction": false
+        },
+        "short-container-title": [
+          "Nature"
+        ],
+        "published-print": {
+          "date-parts": [
+            [
+              2016,
+              1,
+              28
+            ]
+          ]
+        },
+        "DOI": "10.1038/nature16961",
+        "type": "journal-article",
+        "created": {
+          "date-parts": [
+            [
+              2016,
+              1,
+              26
+            ]
+          ],
+          "date-time": "2016-01-26T12:44:19Z",
+          "timestamp": 1453812259000
+        },
+        "page": "484-489",
+        "update-policy": "https://doi.org/10.1007/springer_crossmark_policy",
+        "source": "Crossref",
+        "is-referenced-by-count": 12083,
+        "title": [
+          "Mastering the game of Go with deep neural networks and tree search"
+        ],
+        "prefix": "10.1038",
+        "volume": "529",
+        "author": [
+          {"given": "David", "family": "Silver"},
+          {"given": "Aja", "family": "Huang"},
+          {"given": "Chris J.", "family": "Maddison"},
+          {"given": "Arthur", "family": "Guez"},
+          {"given": "Laurent", "family": "Sifre"},
+          {"given": "George", "family": "van den Driessche"},
+          {"given": "Julian", "family": "Schrittwieser"},
+          {"given": "Ioannis", "family": "Antonoglou"},
+          {"given": "Veda", "family": "Panneershelvam"},
+          {"given": "Marc", "family": "Lanctot"},
+          {"given": "Sander", "family": "Dieleman"},
+          {"given": "Dominik", "family": "Grewe"},
+          {"given": "John", "family": "Nham"},
+          {"given": "Nal", "family": "Kalchbrenner"},
+          {"given": "Ilya", "family": "Sutskever"},
+          {"given": "Timothy", "family": "Lillicrap"},
+          {"given": "Madeleine", "family": "Leach"},
+          {"given": "Koray", "family": "Kavukcuoglu"},
+          {"given": "Thore", "family": "Graepel"},
+          {"given": "Demis", "family": "Hassabis"}
+        ],
+        "member": "297",
+        "published-online": {
+          "date-parts": [
+            [
+              2016,
+              1,
+              27
+            ]
+          ]
+        },
+        "container-title": [
+          "Nature"
+        ],
+        "original-title": [],
+        "language": "en",
+        "link": [
+          {
+            "URL": "http://www.nature.com/articles/nature16961.pdf",
+            "content-type": "application/pdf",
+            "content-version": "vor",
+            "intended-application": "text-mining"
+          },
+          {
+            "URL": "http://www.nature.com/articles/nature16961",
+            "content-type": "text/html",
+            "content-version": "vor",
+            "intended-application": "text-mining"
+          },
+          {
+            "URL": "http://www.nature.com/articles/nature16961.pdf",
+            "content-type": "application/pdf",
+            "content-version": "vor",
+            "intended-application": "similarity-checking"
+          }
+        ],
+        "deposited": {
+          "date-parts": [
+            [
+              2023,
+              5,
+              18
+            ]
+          ],
+          "date-time": "2023-05-18T13:49:53Z",
+          "timestamp": 1684417793000
+        },
+        "score": 1,
+        "resource": {
+          "primary": {
+            "URL": "https://www.nature.com/articles/nature16961"
+          }
+        },
+        "subtitle": [],
+        "short-title": [],
+        "issued": {
+          "date-parts": [
+            [
+              2016,
+              1,
+              27
+            ]
+          ]
+        },
+        "references-count": 62,
+        "journal-issue": {
+          "issue": "7587",
+          "published-print": {
+            "date-parts": [
+              [
+                2016,
+                1,
+                28
+              ]
+            ]
+          }
+        },
+        "alternative-id": [
+          "BFnature16961"
+        ],
+        "URL": "https://doi.org/10.1038/nature16961",
+        "relation": {
+          "has-review": [
+            {
+              "id-type": "doi",
+              "id": "10.3410/f.726105619.793525345",
+              "asserted-by": "object"
+            }
+          ]
+        },
+        "ISSN": [
+          "0028-0836",
+          "1476-4687"
+        ],
+        "issn-type": [
+          {
+            "value": "0028-0836",
+            "type": "print"
+          },
+          {
+            "value": "1476-4687",
+            "type": "electronic"
+          }
+        ],
+        "subject": [],
+        "published": {
+          "date-parts": [
+            [
+              2016,
+              1,
+              27
+            ]
+          ]
+        },
+        "assertion": [
+          {
+            "value": "11 November 2015",
+            "order": 1,
+            "name": "received",
+            "label": "Received",
+            "group": {
+              "name": "ArticleHistory",
+              "label": "Article History"
+            }
+          },
+          {
+            "value": "5 January 2016",
+            "order": 2,
+            "name": "accepted",
+            "label": "Accepted",
+            "group": {
+              "name": "ArticleHistory",
+              "label": "Article History"
+            }
+          },
+          {
+            "value": "27 January 2016",
+            "order": 3,
+            "name": "first_online",
+            "label": "First Online",
+            "group": {
+              "name": "ArticleHistory",
+              "label": "Article History"
+            }
+          },
+          {
+            "value": "The authors declare no competing financial interests.",
+            "order": 1,
+            "name": "Ethics",
+            "group": {
+              "name": "EthicsHeading",
+              "label": "Competing interests"
+            }
+          }
+        ]
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.1145/3624724",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "indexed": {
+          "date-parts": [
+            [
+              2026,
+              11,
+              29
+            ]
+          ],
+          "date-time": "2026-11-29T04:20:18Z",
+          "timestamp": 1795926018267,
+          "version": "4.11.3"
+        },
+        "reference-count": 41,
+        "publisher": "Association for Computing Machinery (ACM)",
+        "issue": "2",
+        "license": [
+          {
+            "start": {
+              "date-parts": [
+                [
+                  2024,
+                  1,
+                  25
+                ]
+              ],
+              "date-time": "2024-01-25T00:00:00Z",
+              "timestamp": 1706140800000
+            },
+            "content-version": "vor",
+            "delay-in-days": 0,
+            "URL": "https://www.acm.org/publications/policies/copyright_policy#Background"
+          }
+        ],
+        "content-domain": {
+          "domain": [
+            "dl.acm.org"
+          ],
+          "crossmark-restriction": true
+        },
+        "short-container-title": [
+          "Commun. ACM"
+        ],
+        "published-print": {
+          "date-parts": [
+            [
+              2024,
+              2
+            ]
+          ]
+        },
+        "abstract": "<jats:p>Interacting with a contemporary LLM-based conversational agent can create an illusion of being in the presence of a thinking creature. Yet, in their very nature, such systems are fundamentally not like us.</jats:p>",
+        "DOI": "10.1145/3624724",
+        "type": "journal-article",
+        "created": {
+          "date-parts": [
+            [
+              2024,
+              1,
+              25
+            ]
+          ],
+          "date-time": "2024-01-25T11:39:18Z",
+          "timestamp": 1706182758000
+        },
+        "page": "68-79",
+        "update-policy": "https://doi.org/10.1145/crossmark-policy",
+        "source": "Crossref",
+        "is-referenced-by-count": 393,
+        "title": [
+          "Talking about Large Language Models"
+        ],
+        "prefix": "10.1145",
+        "volume": "67",
+        "author": [
+          {"given": "Murray", "family": "Shanahan"}
+        ],
+        "member": "320",
+        "published-online": {
+          "date-parts": [
+            [
+              2024,
+              1,
+              25
+            ]
+          ]
+        },
+        "container-title": [
+          "Communications of the ACM"
+        ],
+        "original-title": [],
+        "language": "en",
+        "link": [
+          {
+            "URL": "https://dl.acm.org/doi/10.1145/3624724",
+            "content-type": "unspecified",
+            "content-version": "vor",
+            "intended-application": "text-mining"
+          },
+          {
+            "URL": "https://dl.acm.org/doi/pdf/10.1145/3624724",
+            "content-type": "unspecified",
+            "content-version": "vor",
+            "intended-application": "similarity-checking"
+          }
+        ],
+        "deposited": {
+          "date-parts": [
+            [
+              2025,
+              6,
+              17
+            ]
+          ],
+          "date-time": "2025-06-17T12:35:44Z",
+          "timestamp": 1750163744000
+        },
+        "score": 1,
+        "resource": {
+          "primary": {
+            "URL": "https://dl.acm.org/doi/10.1145/3624724"
+          }
+        },
+        "subtitle": [],
+        "short-title": [],
+        "issued": {
+          "date-parts": [
+            [
+              2024,
+              1,
+              25
+            ]
+          ]
+        },
+        "references-count": 41,
+        "journal-issue": {
+          "issue": "2",
+          "published-print": {
+            "date-parts": [
+              [
+                2024,
+                2
+              ]
+            ]
+          }
+        },
+        "alternative-id": [
+          "10.1145/3624724"
+        ],
+        "URL": "https://doi.org/10.1145/3624724",
+        "relation": {},
+        "ISSN": [
+          "0001-0782",
+          "1557-7317"
+        ],
+        "issn-type": [
+          {
+            "value": "0001-0782",
+            "type": "print"
+          },
+          {
+            "value": "1557-7317",
+            "type": "electronic"
+          }
+        ],
+        "subject": [],
+        "published": {
+          "date-parts": [
+            [
+              2024,
+              1,
+              25
+            ]
+          ]
+        },
+        "assertion": [
+          {
+            "value": "2024-01-25",
+            "order": 2,
+            "name": "published",
+            "label": "Published",
+            "group": {
+              "name": "publication_history",
+              "label": "Publication History"
+            }
+          }
+        ]
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  }
+]

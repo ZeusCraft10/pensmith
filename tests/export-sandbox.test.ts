@@ -15,7 +15,8 @@
 // the one text Pandoc passes to TeX as written, so a pdf or .tex of math that
 // Pandoc's own math reader cannot read (an unknown command such as \input)
 // or passes over unread (a definition, a \tag's argument, TeX's ^^
-// character codes) is refused on any TeX engine; and TeX Live's
+// character codes, a command it reads as separate letters, such as \input
+// as \genfrac's delimiters) is refused on any TeX engine; and TeX Live's
 // pdflatex also runs with file reads and writes kept to its own folder and
 // no shell. Pandoc's reading of the text for these checks runs in its
 // sandbox.
@@ -33,6 +34,7 @@ import { join } from 'node:path';
 import JSZip from 'jszip';
 import { exportDraft, ExportError, pandocRefusal, runExportPandoc } from '../bin/lib/exporter.js';
 import { PANDOC_READER, runPandoc } from '../bin/lib/pandoc.js';
+import { mathPandocCannotRead, readWithPandoc } from '../bin/lib/verify/pandoc-reading.js';
 import { docxParts } from './lib/docx-fixture.js';
 import { compiledPaper, needsTool, runCli } from './lib/export-fixture.js';
 
@@ -80,6 +82,22 @@ const tools = (): { skip: string | false } => {
   const p = needsTool('pandoc');
   return p.skip ? p : needsTool('pdflatex');
 };
+
+/**
+ * Whether the .tex Pandoc writes for `body`, compiled by a TeX that may read
+ * any file (MiKTeX, or TeX Live as installed) and goes on past errors, shows
+ * SECRET: that a formula pensmith refuses would really read the file.
+ */
+async function compiledShowsSecret(body: string, form: string): Promise<boolean> {
+  const stage = mkdtempSync(join(tmpdir(), 'pensmith-tex-compile-'));
+  writeFileSync(join(stage, 'manuscript.md'), `# Paper\n\n${body}\n`);
+  await runPandoc(['manuscript.md', ...PANDOC_READER, '--to', 'latex', '--standalone', '--output', 'out.tex'], { cwd: stage });
+  const tex = spawnSync('pdflatex', ['-interaction=nonstopmode', 'out.tex'], {
+    cwd: stage, encoding: 'utf8', env: { ...process.env, openin_any: 'a' },
+  });
+  assert.ok(existsSync(join(stage, 'out.pdf')), `${form}: ${tex.stdout.slice(-500)}`);
+  return squeezed(await textOf(join(stage, 'out.pdf'))).includes(SECRET);
+}
 
 test('export: raw TeX in the text cannot make TeX read a local file into a pdf', tools(), async () => {
   const secret = secretFile();
@@ -187,14 +205,7 @@ test('export: a .tex compiled by TeX that reads any file never gets math that re
   ] as const) {
     // The case is live: the .tex Pandoc writes for it, compiled by a TeX that
     // may read any file (MiKTeX, or TeX Live as installed), shows the file.
-    const stage = mkdtempSync(join(tmpdir(), 'pensmith-tex-compile-'));
-    writeFileSync(join(stage, 'manuscript.md'), `# Paper\n\n${body}\n`);
-    await runPandoc(['manuscript.md', ...PANDOC_READER, '--to', 'latex', '--standalone', '--output', 'out.tex'], { cwd: stage });
-    const tex = spawnSync('pdflatex', ['-interaction=nonstopmode', 'out.tex'], {
-      cwd: stage, encoding: 'utf8', env: { ...process.env, openin_any: 'a' },
-    });
-    assert.ok(existsSync(join(stage, 'out.pdf')), `${form}: ${tex.stdout.slice(-500)}`);
-    assert.ok(squeezed(await textOf(join(stage, 'out.pdf'))).includes(SECRET), `${form}: without the check, the file is in the pdf`);
+    assert.ok(await compiledShowsSecret(body, form), `${form}: without the check, the file is in the pdf`);
 
     // The export writes no such .tex, and no such pdf: the math is refused
     // before TeX runs, not by TeX Live's sandbox or by the trace scan finding
@@ -209,6 +220,107 @@ test('export: a .tex compiled by TeX that reads any file never gets math that re
       );
       assert.ok(!existsSync(join(root, '.paper', 'export')), `${format}, ${form}: nothing is exported`);
     }
+  }
+});
+
+test("export: a command whose letters Pandoc's math reader takes as separate arguments is refused for a pdf or a .tex", tools(), async () => {
+  const secret = secretFile();
+  // Pandoc's math reader takes each of \genfrac's delimiter arguments as one
+  // character, so in `\genfrac\input{…}` it reads `\`, `i`, `n`, `p`, `u`
+  // and `t` as arguments and converts the formula. TeX reads one token,
+  // \input, which \genfrac's delimiter scan expands: it reads the file.
+  const body = `A formula $\\genfrac\\input{${secret}}{}{}{}{a}{b}$ here.`;
+  const reading = await readWithPandoc(`# Paper\n\n${body}\n`);
+  assert.equal(reading.status, 'read');
+  if (reading.status !== 'read') return;
+  const math = await mathPandocCannotRead(reading);
+  assert.deepEqual(math.status === 'read' ? [...math.unread] : math, [], "the math reader converts it: its check alone lets it through");
+  assert.ok(await compiledShowsSecret(body, 'genfrac'), 'the case is live: compiled by TeX, the .tex shows the file');
+
+  // The export refuses it before TeX runs, naming the command.
+  for (const format of ['latex', 'pdf'] as const) {
+    const { root, inputPath } = paper(`# Paper\n\n## Data\n\n${body}\n`);
+    await assert.rejects(
+      exportDraft({ inputPath, format, paperRoot: root }),
+      (err: unknown) => err instanceof ExportError && err.kind === 'invalid-input' &&
+        err.details.some((d) => d.startsWith('math: ') && d.endsWith(' (not math: \\input)')),
+      format,
+    );
+    assert.ok(!existsSync(join(root, '.paper', 'export')), `${format}: nothing is exported`);
+  }
+
+  // So is every other command or environment TeX would find where the math
+  // reader reads letters: none of these is math, and the reader converts each.
+  for (const [form, formula, named] of [
+    ['in display math', `$$\\genfrac\\input{${secret}}{}{}{}{a}{b}$$`, '\\input'],
+    ['an environment named for a command', `$\\genfrac\\begin{input}{${secret}}{}{}{a}{b}$`, '\\begin{input}'],
+    ['a file primitive', '$\\genfrac\\openin ab$', '\\openin'],
+    ['a harmless command that is not math', '$\\genfrac\\jobname xy$', '\\jobname'],
+  ] as const) {
+    for (const format of ['pdf', 'latex'] as const) {
+      const err = await pandocRefusal(`# Paper\n\n${formula}\n`, format);
+      assert.ok(err instanceof ExportError && err.kind === 'invalid-input', `${format}, ${form}: refused`);
+      assert.ok(err.details.some((d) => d.startsWith('math: ') && d.endsWith(` (not math: ${named})`)), `${format}, ${form}: ${err.details.join(' | ')}`);
+    }
+  }
+});
+
+// Math as papers write it: every formula is read by Pandoc's math reader and
+// uses only its commands and environments, so none is refused, and a pdf of
+// all of them compiles.
+const REAL_MATH = [
+  '$\\int_{-\\infty}^{\\infty} e^{-x^2}\\,\\mathrm{d}x = \\sqrt{\\pi}$',
+  '$\\frac{\\partial f}{\\partial x} + \\nabla \\cdot \\mathbf{E} = \\frac{\\rho}{\\varepsilon_0}$',
+  '$\\sum_{i=1}^{n} \\alpha_i x_i \\leq \\prod_{j=1}^{m} \\beta_j$',
+  '$\\lim_{n \\to \\infty} \\left(1 + \\frac{1}{n}\\right)^n = e$',
+  '$\\hat{\\beta} = (X^\\top X)^{-1} X^\\top y$ and $\\bar{x} \\pm \\tilde{\\sigma}$',
+  '$\\operatorname*{arg\\,max}_{\\theta} \\log p(\\mathbf{x} \\mid \\theta)$ and $\\arg\\max_k f(k)$',
+  '$\\mathrm{Var}(X) = \\mathbb{E}[X^2] - (\\mathbb{E}[X])^2$ and $X \\sim \\mathcal{N}(\\mu, \\sigma^2)$',
+  '$\\Pr(A \\mid B) = \\dfrac{\\Pr(B \\mid A)\\Pr(A)}{\\Pr(B)}$, $\\tfrac{1}{2}$ and $\\binom{n}{k}$',
+  '$\\genfrac{(}{)}{0pt}{}{n}{k}$ and $\\sqrt[3]{x}$ and $\\mathcal{O}(n \\log n)$',
+  '$\\left\\langle x, y \\right\\rangle$, $\\lVert x \\rVert_2$, $\\lvert z \\rvert$, $\\lfloor x \\rfloor$, $\\lceil x \\rceil$',
+  '$\\forall \\epsilon > 0 \\; \\exists \\delta > 0 : |x - a| < \\delta \\implies |f(x) - f(a)| < \\epsilon$',
+  '$A \\subseteq B \\cup C$, $A \\cap B = \\emptyset$, $x \\in \\mathbb{R}^n$, $\\{ x \\mid x > 0 \\}$, $A \\setminus B$',
+  '$f : X \\to Y$, $x \\mapsto x^2$, $P \\Rightarrow Q$, $P \\iff Q$, $g \\circ f$, $a \\equiv b \\pmod{n}$',
+  '$\\hbar \\omega$, $\\ell^2$, $\\Re(z)$, $\\Im(z)$, $\\aleph_0$, $\\infty$, $f\'(x)$, $\\Delta t$, $\\Gamma(\\tfrac{1}{2})$',
+  '$\\vec{v} \\times \\vec{w}$, $\\dot{x}$, $\\ddot{x}$, $\\overline{AB}$, $\\widehat{ABC}$, $A \\otimes B \\oplus C$',
+  '$\\overbrace{a + b}^{n}$, $\\underbrace{x + y}_{m}$, $\\overset{!}{=}$, $\\stackrel{\\text{def}}{=}$, $\\xrightarrow{f}$',
+  '$\\big( \\Big[ \\bigg\\{ x \\bigg\\} \\Big] \\big)$, $\\approx$, $\\propto$, $\\neq$, $\\geq$, $\\ll$, $\\perp$, $\\neg p \\land q \\lor r$',
+  '$\\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\end{pmatrix}$, $\\begin{bmatrix} a \\\\ b \\end{bmatrix}$, $\\det\\begin{vmatrix} a & b \\\\ c & d \\end{vmatrix}$',
+  '$|x| = \\begin{cases} x & \\text{if } x \\geq 0 \\\\ -x & \\text{otherwise} \\end{cases}$',
+  '$$\\begin{aligned} f(x) &= (x + 1)^2 \\\\ &= x^2 + 2x + 1 \\end{aligned}$$',
+  '$$\\begin{array}{lcr} a & b & c \\\\ 1 & 2 & 3 \\end{array}$$',
+  '$$\\mathcal{L}(\\theta) = -\\frac{1}{N} \\sum_{i=1}^{N} \\log p_\\theta(y_i \\mid x_i) \\tag{1}$$',
+  '$$E = mc^2 \\label{eq:energy} \\tag{2}$$',
+  '$$\\boxed{\\displaystyle \\oint_C \\mathbf{F} \\cdot d\\mathbf{r} = \\iint_S (\\nabla \\times \\mathbf{F}) \\cdot d\\mathbf{S}}$$',
+  '$\\textbf{w}^{(t+1)} = \\textbf{w}^{(t)} - \\eta \\nabla_{\\mathbf{w}} \\mathcal{L}$, $\\mathfrak{g}$, $\\mathsf{T}$, $\\mathtt{x}$',
+  '$\\sum_{\\substack{i < j \\\\ i, j \\in S}} a_{ij}$, $\\max_{x} \\min_{y}$, $\\sup$, $\\inf$, $\\limsup$, $\\exp(-\\lambda t)$, $\\sin \\theta \\cos \\phi$',
+  '$\\phantom{x}$, $a \\quad b \\qquad c \\, d \\: e \\; f \\! g$, $50\\%$, $\\#S$, $\\ldots$, $\\cdots$, $\\vdots$, $\\ddots$',
+] as const;
+
+// Nor are siunitx's quantities, which the math reader converts. Pandoc's own
+// preamble does not load siunitx, so only a .tex compiled with it loaded
+// prints them; the pdf exported below holds none.
+const SIUNITX_MATH = [
+  '$\\SI{3}{\\metre}$', '$\\unit{\\kilo\\gram\\per\\second\\squared}$', '$\\SIrange{1}{2}{\\milli\\metre}$', '$\\numrange{1}{2}$',
+  '$\\qtyrange{1}{2}{\\metre\\tothe{3}}$',
+] as const;
+
+test('export: math as papers write it is not refused, and a pdf and a .tex of it export', tools(), async () => {
+  // Each formula is read once, and that reading is checked for both formats,
+  // one formula after another, so no Pandoc run waits on others for its time.
+  for (const formula of [...REAL_MATH, ...SIUNITX_MATH]) {
+    const md = `# Paper\n\n${formula}\n`;
+    const reading = await readWithPandoc(md);
+    for (const format of ['pdf', 'latex'] as const) {
+      const err = await pandocRefusal(md, format, reading);
+      assert.equal(err, null, `${format}: ${formula}: ${err?.details.join(' | ') ?? ''}`);
+    }
+  }
+  for (const format of ['pdf', 'latex'] as const) {
+    const { root, inputPath } = paper(`# Paper\n\n## Model\n\n${REAL_MATH.join('\n\n')}\n`);
+    const res = await exportDraft({ inputPath, format, paperRoot: root });
+    assert.ok(existsSync(res.outputPath), format);
   }
 });
 

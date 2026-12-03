@@ -258,52 +258,152 @@ test('authors: a consortium a record lists only by its people is the author when
     record({ title, authors: [...people, { literal: 'CMS Collaboration' }] })).ok);
 });
 
+/** `n` people, as a consortium's paper lists them. */
+const crowd = (n: number): WorkName[] => Array.from({ length: n }, (_, i) => ({ family: `Person${i + 1}`, given: 'A.' }));
+
+/** The organisation `org` cited as the author of `title`, against a record of the people `by`. */
+const citedAs = (title: string, org: string, by: WorkName[]): ReturnType<typeof matchWork> =>
+  matchWork({ title, authors: names({ literal: org }) }, record({ title, authors: by }));
+const DAYA_BAY_TITLE = 'Observation of Electron-Antineutrino Disappearance at Daya Bay';
+const ATLAS_TITLE = 'Observation of a new particle in the search for the Standard Model Higgs boson with the ATLAS detector at the LHC';
+
 test('authors: a consortium the title prints whole as a name, in ordinary capitals or in full, is the author of a people-only record', () => {
   // Daya Bay and the Global Burden of Disease Study 2013 are printed as names
   // are, neither in capitals nor as an acronym. A Title Case title capitalises
   // every word, so the name must stand apart: a stopword, a mark or a
   // lower-case word on either side, not a capitalised word that makes it part
   // of a longer name, unless that name is the experiment's or study's own.
+  // There its capitals are no evidence, so the record must list a consortium's
+  // people (Daya Bay's paper lists 271).
   const people = names({ family: 'An', given: 'F. P.' }, { family: 'Bai', given: 'J. Z.' });
-  const work = (title: string, org: string): ReturnType<typeof matchWork> =>
-    matchWork({ title, authors: names({ literal: org }) }, record({ title, authors: people }));
-  const daya = 'Observation of Electron-Antineutrino Disappearance at Daya Bay';
+  const consortium = [...people, ...crowd(269)];
   const gbd = 'Global, regional, and national incidence, prevalence, and years lived with disability for 301 acute and chronic diseases ' +
     'and injuries in 188 countries, 1990–2013: a systematic analysis for the Global Burden of Disease Study 2013';
-  const atlas = 'Observation of a new particle in the search for the Standard Model Higgs boson with the ATLAS detector at the LHC';
-  const accepted: Array<[string, string]> = [
-    [daya, 'Daya Bay Collaboration'],
-    [daya, 'The Daya Bay Collaboration'],
-    [gbd, 'Global Burden of Disease Study 2013 Collaborators'],
-    ['Measurement of the reactor antineutrino flux with the Daya Bay Reactor Neutrino Experiment', 'Daya Bay Collaboration'],
-    ['Cosmic-ray anisotropy observed at the Pierre Auger Observatory', 'Pierre Auger Collaboration'],
+  const accepted: Array<[string, string, WorkName[]]> = [
+    [DAYA_BAY_TITLE, 'Daya Bay Collaboration', consortium],
+    [DAYA_BAY_TITLE, 'The Daya Bay Collaboration', consortium],
+    // Sentence case: two words of the name with capitals of their own.
+    [gbd, 'Global Burden of Disease Study 2013 Collaborators', people],
+    ['Measurement of the reactor antineutrino flux with the Daya Bay Reactor Neutrino Experiment', 'Daya Bay Collaboration', people],
+    ['Cosmic-ray anisotropy observed at the Pierre Auger Observatory', 'Pierre Auger Collaboration', people],
     ['Randomised trial of cholesterol lowering in 4444 patients with coronary heart disease: the Scandinavian Simvastatin Survival Study (4S)',
-      'Scandinavian Simvastatin Survival Study Group'],
+      'Scandinavian Simvastatin Survival Study Group', people],
   ];
-  for (const [title, org] of accepted) {
-    const m = work(title, org);
+  for (const [title, org, by] of accepted) {
+    const m = citedAs(title, org, by);
     assert.ok(m.ok, `${org}: ${m.problems.join('; ')}`);
     assert.match(m.notes.join(' '), /lists no organisation/, org);
   }
   const unprinted = /the work's title has the words of .+ but does not print them as a name/;
   const refused: Array<[string, string, RegExp]> = [
-    [daya, 'RENO Collaboration', /the work's title does not name RENO Collaboration/],
-    [daya, 'Disappearance Collaboration', unprinted], // the tail of "Electron-Antineutrino Disappearance"
-    [daya, 'Observation Collaboration', unprinted], // capitalised only for coming first
+    [DAYA_BAY_TITLE, 'RENO Collaboration', /the work's title does not name RENO Collaboration/],
+    [DAYA_BAY_TITLE, 'Disappearance Collaboration', unprinted], // the tail of "Electron-Antineutrino Disappearance"
+    [DAYA_BAY_TITLE, 'Observation Collaboration', unprinted], // capitalised only for coming first
     [gbd, 'Global Collaboration', unprinted],
-    [atlas, 'Standard Model Consortium', unprinted], // the head of "Standard Model Higgs"
-    [atlas, 'Higgs Collaboration', unprinted],
-    [atlas, 'Higgs Boson Search Group', /Higgs Boson Search Group does not call itself a collaboration, consortium or study group/],
+    [ATLAS_TITLE, 'Standard Model Consortium', unprinted], // the head of "Standard Model Higgs"
+    [ATLAS_TITLE, 'Higgs Collaboration', unprinted],
+    [ATLAS_TITLE, 'Higgs Boson Search Group', /Higgs Boson Search Group does not call itself a collaboration, consortium or study group/],
     ['OBSERVATION OF ELECTRON-ANTINEUTRINO DISAPPEARANCE AT DAYA BAY', 'Daya Bay Collaboration', unprinted],
     // "Teaem" folds into "team", a word for a kind of body, but it is a word
     // of this name, and the title does not print it.
-    [daya, 'Daya Bay Teaem Collaboration', /the work's title does not name Daya Bay Teaem Collaboration/],
+    [DAYA_BAY_TITLE, 'Daya Bay Teaem Collaboration', /the work's title does not name Daya Bay Teaem Collaboration/],
   ];
   for (const [title, org, why] of refused) {
-    const m = work(title, org);
+    const m = citedAs(title, org, people);
     assert.ok(!m.ok, org);
     assert.match(m.problems.join(' '), why, org);
   }
+});
+
+test('authors: capitals alone do not make a title\'s words the name of a people-only record\'s author', () => {
+  // A title prints any number of capitalised words: every word of a Title
+  // Case title, and proper names and adjectives in any title. Each group below
+  // was taken as the author of a two-person record because the title printed
+  // its words with capitals ("Image Recognition", "Go", "Sun"), or its name
+  // words such as "Network" were never looked for.
+  const two = names({ family: 'Smith', given: 'A.' }, { family: 'Jones', given: 'B.' });
+  const alphaGoTitleCase = 'Mastering the Game of Go with Deep Neural Networks and Tree Search';
+  const nmt = 'Neural Machine Translation by Jointly Learning to Align and Translate';
+  const refused: Array<[string, string, WorkName[], RegExp]> = [
+    // Title Case: capitals are no evidence, and a few people are no consortium.
+    ['Deep Residual Learning for Image Recognition', 'Image Recognition Consortium', two, /capitalises too many of its words.*2 people/],
+    [alphaGoTitleCase, 'Tree Search Collaboration', two, /capitalises too many of its words/],
+    [nmt, 'Neural Machine Translation Consortium', two, /capitalises too many of its words/],
+    ['Deep Learning', 'Deep Learning Consortium', two, /capitalises too many of its words/],
+    // One word is any title word, however many people the record lists.
+    ['Mastering the game of Go with deep neural networks and tree search', 'Go Collaboration', two, /one word/],
+    ['Neutrinos from the primary proton-proton fusion process in the Sun', 'Sun Collaboration', two, /one word/],
+    ['Genetic risk factors in European populations', 'European Consortium', two, /one word/],
+    [nmt, 'Align Collaboration', two, /one word/],
+    ['Neutrinos from the primary proton-proton fusion process in the Sun', 'Sun Collaboration', crowd(300), /one word/],
+    ['Constraints on inflation from Planck', 'Planck Collaboration', crowd(300), /one word/],
+    // Only the collective words may be left out of the printed name: "Network",
+    // "Study", "University" and the like must be printed too.
+    ['A Bayesian approach to model selection', 'Bayesian Network Consortium', two, /title does not name Bayesian Network Consortium/],
+    ['A Bayesian approach to model selection', 'Bayesian Network Consortium', crowd(300), /title does not name Bayesian Network Consortium/],
+    ['Deep Learning', 'Deep Learning Study Group', crowd(300), /title does not name Deep Learning Study Group/],
+    // Sentence case: one word of the name has a capital only for opening the title.
+    ['Daya Bay results on reactor antineutrino oscillation', 'Daya Bay Collaboration', two, /only one word of Daya Bay Collaboration a capital of its own/],
+    // A Title Case title over a few people, though the name is a real one.
+    [DAYA_BAY_TITLE, 'Daya Bay Collaboration', two, /capitalises too many of its words/],
+    // The tail of a longer name, "the Global Burden of Disease Study".
+    ['A systematic analysis for the Global Burden of Disease Study 2013', 'Disease Study Collaborators', crowd(300), /does not print them as a name/],
+    // Title Case leaves prepositions and conjunctions in lower case, and some
+    // styles every preposition, whatever its length: "about", "over",
+    // "through", "without" and "under" do not make a title sentence case.
+    ['Talking about Large Language Models', 'Large Language Models Consortium', names({ family: 'Shanahan', given: 'Murray' }),
+      /capitalises too many of its words.*1 person is too few/],
+    ['Attention over Image Recognition', 'Image Recognition Consortium', two, /capitalises too many of its words/],
+    ['Learning through Image Recognition', 'Image Recognition Consortium', two, /capitalises too many of its words/],
+    ['Reasoning about Knowledge Graphs', 'Knowledge Graphs Consortium', two, /capitalises too many of its words/],
+    ['Learning without Forgetting under Domain Shift', 'Domain Shift Collaboration', two, /capitalises too many of its words/],
+    ['Humans versus Speech Recognition', 'Speech Recognition Consortium', two, /capitalises too many of its words/],
+    ['Humans vs Speech Recognition', 'Speech Recognition Consortium', two, /capitalises too many of its words/],
+    // "Group" says a body is a collective only after "Study" or
+    // "Collaborative": a research group is a group.
+    ['Reduction in the incidence of type 2 diabetes in the Diabetes Prevention Program', 'Diabetes Prevention Program Research Group', crowd(300),
+      /Diabetes Prevention Program Research Group does not call itself a collaboration, consortium or study group/],
+  ];
+  for (const [title, org, by, why] of refused) {
+    const m = citedAs(title, org, by);
+    assert.ok(!m.ok, `${org} on "${title}" (${by.length} people)`);
+    assert.match(m.problems.join(' '), why, org);
+  }
+  // A consortium-sized list over a Title Case title, or two capitals of the
+  // name's own in a sentence-case title, is evidence the made-up cases lack.
+  const accepted: Array<[string, string, WorkName[]]> = [
+    [DAYA_BAY_TITLE, 'Daya Bay Collaboration', crowd(50)],
+    ['Neutrino oscillations at Daya Bay', 'Daya Bay Collaboration', two],
+    // A sentence-case title is read as one by its other words, whatever its prepositions.
+    ['Reactor antineutrino oscillations measured over three years at Daya Bay', 'Daya Bay Collaboration', two],
+    ['MRC/BHF Heart Protection Study of cholesterol lowering with simvastatin in 20 536 high-risk individuals: a randomised placebocontrolled trial',
+      'Heart Protection Study Collaborative Group', two],
+  ];
+  for (const [title, org, by] of accepted) {
+    const m = citedAs(title, org, by);
+    assert.ok(m.ok, `${org}: ${m.problems.join('; ')}`);
+  }
+  // 49 people are not a consortium's list.
+  assert.ok(!citedAs(DAYA_BAY_TITLE, 'Daya Bay Collaboration', crowd(49)).ok);
+  // With a consortium's people, the made-up groups of the ATLAS title still fail.
+  for (const made of ['Higgs Boson Search Group', 'Standard Model Consortium', 'Higgs Collaboration', 'Particle Search Collaboration']) {
+    assert.ok(!citedAs(ATLAS_TITLE, made, crowd(2932)).ok, made);
+  }
+});
+
+test('authors: a made-up group among the co-authors of a people-only record is told to cite the people, a made-up person is not', () => {
+  // The group's reason says what the record lists instead; a person who is not
+  // an author keeps the plain one.
+  const title = 'Deep Residual Learning for Image Recognition';
+  const m = matchWork(
+    { title, authors: names({ family: 'He', given: 'K.' }, { literal: 'Image Recognition Consortium' }, { family: 'Hinton', given: 'G.' }) },
+    record({ title, authors: names({ family: 'He', given: 'Kaiming' }, { family: 'Zhang', given: 'Xiangyu' }) }));
+  assert.ok(!m.ok);
+  assert.equal(m.problems.length, 2, m.problems.join('; '));
+  const group = m.problems.find((p) => p.startsWith('Image Recognition Consortium')) ?? '';
+  assert.match(group, /^Image Recognition Consortium is not an author Crossref lists: it lists 2 people \(first He\) and no group, and /);
+  assert.match(group, /the entry can cite the people Crossref lists instead$/);
+  assert.equal(m.problems.find((p) => p.startsWith('Hinton')), 'Hinton is not an author of this work in Crossref');
 });
 
 test('authors: a collaborative group the title names is the author of a record that lists its writing committee', () => {

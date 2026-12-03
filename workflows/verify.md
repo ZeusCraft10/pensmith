@@ -62,7 +62,7 @@ The implementation lives in `bin/cli/verify.ts` (created by Plan 07).
    - A citekey absent from `.paper/CITATIONS.bib` → `FABRICATED`. An entry with an empty title or no authors → `MIS-CITED`. A retraction recorded in the bib (`note = {RETRACTED}`) → `RETRACTED`, offline too.
    - Read the entry's identifiers, most reliable first: DOI (or a doi.org link in `url`), arXiv ID, PMID, ISBN (`bin/lib/verify/resolve.ts`). The ISBN of a chapter or a conference paper is its book's, so it is not looked up: such an entry with no other identifier is `UNRESOLVED`, saying so. Ask the registries that hold each: Crossref, then DataCite, then doi.org content negotiation for a DOI; the arXiv API; PubMed esummary; Open Library.
    - `FABRICATED` only when every registry asked answers "no such work" authoritatively. A registry that gives no answer (offline, timeout, 429, 5xx) → `UNRESOLVED`, which blocks and is retried on the next verify. An entry with no identifier, a book Open Library does not list, or a DOI registered with an agency that gives no metadata pensmith can read → `UNRESOLVED`, which verify again would not change. A malformed identifier → `MIS-CITED`.
-   - Compare the entry with the record found (`bin/lib/verify/work-match.ts`): the title word by word (markup, case, spelling and a missing subtitle set aside; a sub- or superscript in markup or TeX is part of its word; numbers must match; a PubMed record's own-language title, with its English translation as an alternative), the first author and every other named author (an organisation only against an organisation, or a name split into given and family that reads the same in full; a consortium the record lists only by its people counts when it calls itself one and the title prints its name in capitals, spells out its acronym, or prints its name whole as a name, as "at Daya Bay"), the year within one (for a DataCite concept DOI, any year up to its latest version's, as the record does not date the first), and a journal article's journal. Any mismatch → `MIS-CITED`, with each problem in the reason.
+   - Compare the entry with the record found (`bin/lib/verify/work-match.ts`): the title word by word (markup, case, spelling and a missing subtitle set aside; a sub- or superscript in markup or TeX is part of its word; numbers must match; a PubMed record's own-language title, with its English translation as an alternative), the first author and every other named author (an organisation only against an organisation, or a name split into given and family that reads the same in full; a consortium the record lists only by its people counts when it calls itself one and the title prints its name in capitals, spells out its acronym, or prints its name whole as a name of two words or more, every word but the collective words at its end, backed by two capitals of its own in a sentence-case title (more of its other words in lower case than capitalised, articles, conjunctions and prepositions aside) or by a record of 50 people or more, as "at Daya Bay" with 271; otherwise the reason says to cite the people the record lists), the year within one (for a DataCite concept DOI, any year up to its latest version's, as the record does not date the first), and a journal article's journal. Any mismatch → `MIS-CITED`, with each problem in the reason.
    - Retraction (`bin/lib/verify/retraction.ts`), read from the same record: a Crossref `updated-by` notice of type retraction, partial retraction, withdrawal or removal (or an `update-to` naming the work's own DOI, a retraction in place), PubMed's "Retracted Publication" type, or a "RETRACTED:" / "WITHDRAWN:" title label (which is not part of the title for the comparison above). When the record says nothing, OpenAlex `is_retracted` is asked, about the work's DOI or, for a record found by arXiv ID, the published version's DOI arXiv gives and then the preprint's arXiv DOI; no answer from OpenAlex never blocks, and the reason says it could not be asked. A retracted work → `RETRACTED` (blocking), unless the section's `ACKNOWLEDGEMENTS.json` holds an acknowledgement for that citekey and that work (`pensmith ack`, `workflows/ack.md`) → `RETRACTED_ACKNOWLEDGED` (not blocking; verify, compile and done warn). An expression of concern → `EXPRESSION_OF_CONCERN` (not blocking; they warn). Otherwise `OK`.
 
 5. **Narrate Pass-1 results into VERIFICATION.md** via TEMPLATE LITERAL (no LLM): for each `pass1Result`, format as a Markdown table row:
@@ -99,20 +99,38 @@ The implementation lives in `bin/cli/verify.ts` (created by Plan 07).
      If `text.replace(/\s/g, '').length < 50` → `verdict = 'TEXT_UNAVAILABLE'` (a scanned PDF).
      The PDF's opening is read for the cited work (`pdfIdentity`): it is the work when it prints the
      entry's title (as letters, run-together words aside) as a title of its own, with one of its
-     authors named next to it and no other work's text or byline above it (one name under another
-     title counts, a title in title case, in capitals or with a subtitle too, and "By John Smith"
-     or with an email too), nor a line that prints the title within longer text other than its
-     running head or its own citation line: only its authors before the title, as a reference
-     names them, after a citation label ("Citation:", "To cite this article:") with no title or
-     heading such as "Evaluation of:", "Source:" or "Research Highlight" right above (its
-     sidebar's dates, keywords or editor may be), or with initials and only page furniture, no
-     such heading, above. A reference to the work under another title or label is another
-     work's. A PDF that does not print the title, or prints it under or within a supplement's or
-     a notice's heading ("A commentary on", "Discussion of", "Authors' reply to", "Re:",
-     "Commentary: <title>", "Online Appendix to" over the title, or over the work's authors or
-     citation and then its title, "Supplement to: <citation>"), is passed over and the next link
-     is tried. One that prints the title but not clearly as its own is kept, and read only when
-     no link is confirmed.
+     authors named next to it and no other work's text or byline above it, nor a line that prints
+     the title within longer text other than its running head or its own citation line. Another
+     work's byline is two or more names or a name with initials anywhere above the title, or one
+     name under another title: in sentence case, with a subtitle, or of three words or more in
+     title case or capitals ("Rhythmic Attention Revisited" / "John Smith"). A title of two
+     capitalised words ("Timing Matters") reads as a name, so the name under it is not caught.
+     "By John Smith and Ann Other", or names with an email or an affiliation after them on their
+     line, count too. Names listed under "Edited by:", "Reviewed by:" or "Academic Editor:" are a
+     journal's editors and reviewers, not a byline: one name right under the label alone on its
+     line, in any of those forms, and lower in the list one name with its affiliation or email on
+     its line when each name above it, and a name the label gives on its line, has one too (two
+     names on a line, or lower in the list a name with initials set otherwise, still read as a
+     byline). A commentary's one-name byline set just as a listed name is reads as one, so that
+     commentary is not caught. The citation line names only the work's authors before the
+     title, as a reference names them, after a citation label ("Citation:", "To cite this
+     article:") with no title (a short one in title case or capitals too, but for one that reads
+     only as names, with no word such as "Why", "Beyond" or "Not": as two names, "Doe and Roe
+     Revisited", or as one with initials, or of four words at most ending in a full stop, "Doe
+     Revisited.") or heading such as "Evaluation of:", "Source:" or "Research Highlight" right
+     above (its sidebar's dates, keywords, "Correspondence to:" line or a field's label alone on
+     its line, such as "DOI:", may be, and so may editors and reviewers listed under "Edited
+     by:" or "Reviewed by:", though a list with a name of three words or more, or one that reads
+     as a byline as above, may leave the PDF unconfirmed), or with initials and only page
+     furniture, no such heading, above. A reference to the work under another title or label is
+     another work's. A PDF that does not print the title, or prints it under or within a
+     supplement's or a notice's heading ("A commentary on", "Discussion of", "Authors' reply to",
+     "Re:", "Commentary: <title>", "Online Appendix to" over the title, or over the work's authors, a
+     citation that names them, or "the article" or "the paper" ("the article entitled") and then
+     its title, "Supplement to: <citation>"), is passed over and the next link is tried. A first
+     page's footnote that its supplement is online ("... can be found online"), whole or broken
+     after "to", is no such heading. One that prints the title but not clearly as its own is
+     kept, and read only when no link is confirmed.
    - **(d)** Else match: `matchQuote(quote, prepareSource(text))`. Every quoted word must appear in
      order; an ellipsis, a bracketed insertion, a left-out reference marker and PDF extraction
      noise are allowed. No spacing difference is taken at a negation, next to a listed word that

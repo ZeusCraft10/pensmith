@@ -36,6 +36,7 @@ import { runPass3, type Pass3Result } from '../bin/lib/verify/pass3.js';
 import { parseBibForPass1 } from '../bin/lib/verify/pass1.js';
 import { _resetWarnedForTest } from '../bin/lib/http.js';
 import { escapeRe } from '../bin/lib/citation-grammar.js';
+import { pdfIdentity } from '../bin/lib/source-hydrate.js';
 import { listOaPdfs, showPass3, useMockRegistries, withPublicDns } from './lib/mock-registries.js';
 import { textPdf } from './lib/pdf-fixture.js';
 import { verifySection } from './lib/verify-cli.js';
@@ -185,12 +186,15 @@ for (const heading of [
 }
 
 // A heading that ends its line in "to" can set the article's authors, or its
-// citation, between it and the title.
+// citation by them, or "the article" between it and the title.
 for (const lines of [
   ['Online Appendix to', ARAGON_BYLINE, ARAGON_TITLE],
   ['Online Appendix to', 'Aragón, Restuccia and Rud (2022)', ARAGON_TITLE, ARAGON_BYLINE],
-  ['Supplementary Information to', 'Food Policy 106, 102168 (2022)', ARAGON_TITLE, ARAGON_BYLINE],
+  ['Supplementary Information to', 'Aragón FM, Restuccia D, Rud JP. Food Policy 106, 102168 (2022)', ARAGON_TITLE, ARAGON_BYLINE],
   ['Online Appendix to', 'the article', `“${ARAGON_TITLE}”`, ARAGON_BYLINE],
+  ['Online Appendix to', 'the paper', ARAGON_TITLE, ARAGON_BYLINE],
+  ['Online Appendix to', 'the article entitled', ARAGON_TITLE, ARAGON_BYLINE],
+  ['Online Appendix to', 'the paper titled', `“${ARAGON_TITLE}”`, ARAGON_BYLINE],
 ]) {
   test(`pass 3: a supplement headed "${lines.slice(0, 2).join(' / ')}" over the article's title is not the article`, async () => {
     const supplement = textPdf([...lines, 'Table S1: Sample coverage', 'Notes: counts of households per county.']);
@@ -226,8 +230,12 @@ for (const above of [
   'Supplement to Food Policy',
   'Supplementary Information: The online version contains supplementary material available at',
   'Electronic supplementary material: The online version of this article contains supplementary material, which is available to authorized users.',
+  // A footnote that says where its supplement "can be found".
+  'Supplementary material for this article can be found online.',
+  'Supplementary data for this article may be found online.',
+  'Supporting information for this article can be accessed online.',
 ]) {
-  test(`pass 3: "${above.slice(0, 40)}", which only starts like a supplement's heading, does not make an article a supplement`, async () => {
+  test(`pass 3: "${above.slice(0, 64)}", which only starts like a supplement's heading, does not make an article a supplement`, async () => {
     const results = await pass3(ARAGON_DRAFT, ARAGON_BIB, { '/article.pdf': aragonArticle([above]) });
     // Checked against the article, so the made-up wording is refused.
     assert.deepEqual(results.map((r) => r.verdict), ['NOT_FOUND'], showPass3(results));
@@ -237,11 +245,14 @@ for (const above of [
 
 // The same footnote or banner, broken after "to" ("Supplementary material
 // to" / "this article is available online."): pdf.js can read a first page's
-// footnote before its title. What follows the "to" is not the title, so the
-// line is no supplement's heading, and the article is still the article.
+// footnote before its title. What follows the "to" is not the title, nor the
+// work's authors or "the article", so the line is no supplement's heading,
+// and the article is still the article.
 for (const above of [
   ['Supplementary material to', 'this article is available online.'], ['Supplementary data to', 'this article can be found online.'],
-  ['Supplement to', 'Food Policy'], ['Supplement to', 'Volume 106'],
+  ['Supplementary material to', 'this article may be found online.'], ['Supplementary data to', 'this article appears in the online edition.'],
+  ['Supplement to', 'Food Policy'], ['Supplement to', 'Volume 106'], ['Supplement to', 'Food Policy 106 (2022) 102168'],
+  ['Supplementary Information to', 'Food Policy 106, 102168 (2022)'],
 ]) {
   test(`pass 3: "${above.join(' / ')}" above an article's title does not make it a supplement`, async () => {
     const draft = [
@@ -256,6 +267,22 @@ for (const above of [
     for (const r of results) assert.doesNotMatch(r.reason, /heading|could not confirm/);
   });
 }
+
+// Only a footnote's rest ("this article ...") is let off after a line broken
+// after "to": another work's running text there still may be that work's.
+test('pass 3: running text under a line that ends in "to", above an article\'s title, still leaves the article unconfirmed', async () => {
+  const draft = [
+    '# Results',
+    '',
+    'Farm size measures "pick up size-dependent market distortions and decreasing returns to scale" [@aragon2022, p. 1].',
+    '',
+    ARAGON_DRAFT,
+  ].join('\n');
+  const above = ['Supplementary material to', 'In this reply we argue that the original authors overlooked a confound in their delay task.'];
+  const results = await pass3(draft, ARAGON_BIB, { '/article.pdf': aragonArticle(above) });
+  assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE', 'NOT_FOUND'], showPass3(results));
+  assert.match(results[0]!.reason, new RegExp(`could not confirm is the cited work \\("${escapeRe(above[1]!)}" above the title may be another work's\\)`));
+});
 
 // A commentary or a reply prints the work it is about under its own title and
 // byline: that work's title, then its authors as a reference names them.
@@ -292,6 +319,12 @@ for (const title of ['Time cells in the hippocampus', 'Attention is not unitary'
 // Other journals open a commentary, a discussion or a reply with other words,
 // on a line of their own between its own title and byline and the work's.
 const TIME_CELLS = 'Time cells in the hippocampus';
+// The work as a reference names it: as a journal club or a highlight prints
+// it (DOE_REF), and as a Frontiers sidebar's citation line does (FRONTIERS_REF).
+const DOE_REF = `Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`;
+const FRONTIERS_REF = `Doe J and Roe K (2014) ${TIME_CELLS}. Front. Psychol. 5:123.`;
+/** The work, as pdfIdentity is asked about it. */
+const DOE_ROE_WORK = { title: TIME_CELLS, names: [{ family: 'Doe' }, { family: 'Roe' }] };
 /** A piece about the work: `above`, then the work's title and authors as a reference names them, then the piece's own sentence. */
 const overTimeCells = (above: readonly string[]): string[] => [...above, TIME_CELLS, 'by Doe, J., and Roe, K. (2014). Front. Psychol. 5:123.', COMMENTARY_SAYS];
 const aboutTimeCells = (intro: readonly string[]): string[] => overTimeCells(['Why rhythm is not attention', 'John Smith', 'University of Somewhere', ...intro]);
@@ -350,6 +383,13 @@ for (const above of [
   ['Why Rhythm Is Not Attention', 'John Smith'],
   ['WHY RHYTHM IS NOT ATTENTION', 'John Smith'],
   ['Why Rhythm Is Not Attention', 'John Smith, University of Somewhere'],
+  // A short title of three or four capitalised words reads as one name, but a
+  // name stacked over another lone name is rare in a work's own opening.
+  ['Rhythmic Attention Revisited', 'John Smith'],
+  ['Time Cells Reconsidered', 'John Smith'],
+  ['RHYTHMIC ATTENTION REVISITED', 'John Smith'],
+  ['Hippocampal Timing Mechanisms Reconsidered', 'John Smith'],
+  ['Rhythmic Attention Revisited', 'John Smith', 'Reply'],
 ]) {
   test(`pass 3: another work's title "${above[0]}" over the byline "${above[1]}" above the work's title is not confirmed as the work`, async () => {
     const results = await pass3(COMMENTARY_DRAFT, doeBib(TIME_CELLS), { '/c.pdf': textPdf(overTimeCells(above)) });
@@ -369,6 +409,54 @@ for (const byline of ['By John Smith', 'BY JOHN SMITH', 'John Smith (john.smith@
       assert.match(results[0]!.reason, anotherWorks(byline));
     });
   }
+}
+
+// A byline of two names or more is another work's under a label or with no
+// title above it, also when set "By" its authors, with an email after them or
+// with their affiliation on the same line.
+for (const byline of [
+  'By John Smith and Ann Other', 'BY JOHN SMITH AND ANN OTHER', 'John Smith and Ann Other (john.smith@somewhere.edu)',
+  'John Smith and Ann Other john.smith@somewhere.edu', 'John Smith and Ann Other, University of Somewhere',
+]) {
+  for (const intro of [['Reply'], ['COMMENTARY'], []]) {
+    test(`pass 3: the byline "${byline}"${intro.length ? ` under "${intro[0]}"` : ''} above the work's title is another work's`, async () => {
+      const results = await pass3(COMMENTARY_DRAFT, doeBib(TIME_CELLS), { '/c.pdf': textPdf(overTimeCells([...intro, byline])) });
+      assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE'], showPass3(results));
+      assert.match(results[0]!.reason, anotherWorks(byline));
+    });
+  }
+}
+
+// Only a journal's editors and reviewers are listed under their field's
+// label, not another work's authors: a byline under any other label, two
+// names or a name with initials alone set below a reviewer, or a reviewer
+// list with its own title above it, is still another work's.
+for (const above of [
+  ['Why rhythm is not attention', 'Written by:', 'John R. Smith, University of Somewhere'],
+  ['Commentary by:', 'John R. Smith, University of Somewhere'],
+  ['Why rhythm is not attention', '*Correspondence:', 'John R. Smith, University of Somewhere'],
+  ['From the Editor:', 'John R. Smith, University of Somewhere'],
+  ['Why rhythm is not attention', 'Reviewed by:', 'Maria R. Rossi, University of Elsewhere, Spain', 'John R. Smith and Ann Other'],
+  ['Reply', 'Reviewed by:', 'Maria R. Rossi', 'John R. Smith'],
+  ['Reviewed by:', 'Maria R. Rossi', 'Why Rhythm Is Not Attention', 'John R. Smith, University of Somewhere'],
+  // One name with its affiliation or email set under a list whose names
+  // above it have none, or under a label that gives its one name on its own
+  // line with none: a list sets each of its names the same way, so this is a
+  // byline set under a sidebar. And two names right under a label alone on
+  // its line, whose value is elsewhere.
+  ['Why rhythm is not attention', 'Reviewed by:', 'Maria R. Rossi', 'John R. Smith, University of Somewhere'],
+  ['Why rhythm is not attention', 'Reviewed by:', 'Maria R. Rossi', 'John R. Smith (john.smith@somewhere.edu)'],
+  ['COMMENTARY', 'Reviewed by:', 'Maria R. Rossi', 'John R. Smith, University of Somewhere'],
+  ['Reviewed by:', 'Maria Rossi', 'John R. Smith, University of Somewhere'],
+  ['Why rhythm is not attention', 'Edited by: Anna M. Verdi', 'John R. Smith, University of Somewhere'],
+  ['Why rhythm is not attention', 'Editor:', 'John R. Smith and Ann Other'],
+  ['Why rhythm is not attention', 'Reviewed by:', 'John Smith and Ann Other (john.smith@somewhere.edu)'],
+]) {
+  test(`pass 3: the byline "${above.at(-1)}" under "${above.slice(0, -1).join(' / ')}" above the work's title is not confirmed as the work`, async () => {
+    const results = await pass3(COMMENTARY_DRAFT, doeBib(TIME_CELLS), { '/c.pdf': textPdf(overTimeCells(above)) });
+    assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE'], showPass3(results));
+    assert.match(results[0]!.reason, /could not confirm is the cited work \(".*" above the title may be another work's\)/);
+  });
 }
 
 // The work's own PDF, with a real sentence of it and a made-up one.
@@ -413,22 +501,77 @@ for (const [title, above] of [
   [TIME_CELLS, ['Citation: Doe J, Roe K.', `${TIME_CELLS}. Brain Sci. 2014, 5, 123.`]],
   [TIME_CELLS, [`Citation: Doe J, Roe K. ${TIME_CELLS}.`, 'Brain Sci. 2014, 5, 123.']],
   // Its label on a line of its own, under the dates of a journal's sidebar, as Frontiers sets them.
-  [TIME_CELLS, ['Accepted: 8 May 2014', 'Published: 12 May 2014', 'Citation:', `Doe J and Roe K (2014) ${TIME_CELLS}. Front. Psychol. 5:123.`]],
+  [TIME_CELLS, ['Accepted: 8 May 2014', 'Published: 12 May 2014', 'Citation:', FRONTIERS_REF]],
   // Under the sidebar's other fields: an editor named under the field's label, keywords.
-  [TIME_CELLS, ['Edited by:', 'Jane Editor', 'Citation:', `Doe J and Roe K (2014) ${TIME_CELLS}. Front. Psychol. 5:123.`]],
-  [TIME_CELLS, ['Keywords: time cells, hippocampus, memory', `Citation: Doe J and Roe K (2014) ${TIME_CELLS}. Front. Psychol. 5:123.`]],
+  [TIME_CELLS, ['Edited by:', 'Jane Editor', 'Citation:', FRONTIERS_REF]],
+  [TIME_CELLS, ['Keywords: time cells, hippocampus, memory', `Citation: ${FRONTIERS_REF}`]],
   [TIME_CELLS, ['Research Article', `Cite this article as: Doe and Roe: ${TIME_CELLS}. BMC Neurosci 2014, 5:123.`]],
   [TIME_CELLS, ['Academic Editor: Jane Editor', `Citation: Doe, J.; Roe, K. ${TIME_CELLS}. Brain Sci. 2014, 5, 123.`]],
-  [TIME_CELLS, ['Reviewed by: John Reviewer', `Citation: Doe J and Roe K (2014) ${TIME_CELLS}. Front. Psychol. 5:123.`]],
-  [TIME_CELLS, ['Correspondence: Jane Doe', `Citation: Doe J and Roe K (2014) ${TIME_CELLS}. Front. Psychol. 5:123.`]],
-  // The work's own byline, set "By" its authors above its title.
+  [TIME_CELLS, ['Reviewed by: John Reviewer', `Citation: ${FRONTIERS_REF}`]],
+  [TIME_CELLS, ['Correspondence: Jane Doe', `Citation: ${FRONTIERS_REF}`]],
+  [TIME_CELLS, ['Correspondence to: Jane Doe', `Citation: ${FRONTIERS_REF}`]],
+  [TIME_CELLS, ['Reprint requests to: Jane Doe', `Citation: ${FRONTIERS_REF}`]],
+  // A field's label of the sidebar's own, with its value on the next line, is no heading that introduces another work.
+  [TIME_CELLS, ['DOI:', `Citation: ${FRONTIERS_REF}`]],
+  [TIME_CELLS, ['Specialty section:', `Citation: ${FRONTIERS_REF}`]],
+  [TIME_CELLS, ['Funding:', 'Citation:', FRONTIERS_REF]],
+  // Reviewers named one to a line under the field's label.
+  [TIME_CELLS, ['Reviewed by:', 'Maria Rossi', 'Paolo Bianchi', 'Citation:', FRONTIERS_REF]],
+  // ... and right above the title, a name of three words first.
+  [TIME_CELLS, ['Reviewed by:', 'Maria Rossi', 'Paolo Bianchi']],
+  [TIME_CELLS, ['Reviewed by:', 'Anna Maria Verdi', 'Paolo Bianchi']],
+  // The work's own byline, set "By" its authors above its title, or with an email or an affiliation.
   [TIME_CELLS, ['Research Article', 'By Jane Doe and Kim Roe']],
+  [TIME_CELLS, ['Research Article', 'By Jane Doe and Kim Roe (jane.doe@somewhere.edu)']],
+  [TIME_CELLS, ['Jane Doe and Kim Roe, University of Somewhere']],
+  // A sidebar's reviewer with an affiliation on the same line that ends in a full stop.
+  [TIME_CELLS, ['Reviewed by:', 'Ann Other, Institute of Things, Germany.']],
+  // Editors and reviewers with initials, and an affiliation or an email on
+  // their line, or set "By"; in a list, one to a line.
+  [TIME_CELLS, ['Reviewed by:', 'Maria R. Rossi, University of Elsewhere, Spain']],
+  [TIME_CELLS, ['Academic Editor:', 'Paolo G. Bianchi (University of Pisa)']],
+  [TIME_CELLS, ['Edited by:', 'Anna M. Verdi (anna.verdi@unimi.it)']],
+  [TIME_CELLS, ['Edited by:', 'By Anna M. Verdi']],
+  [TIME_CELLS, ['Reviewed by:', 'J. Reviewer']],
+  [TIME_CELLS, [
+    'OPEN ACCESS', 'Edited by:', 'Anna M. Verdi, University of Somewhere, Italy', 'Reviewed by:',
+    'Maria R. Rossi, University of Elsewhere, Spain', 'Paolo G. Bianchi, University of Pisa, Italy',
+  ]],
+  [TIME_CELLS, [
+    'Reviewed by:', 'Maria R. Rossi, University of Elsewhere', 'Paolo G. Bianchi, University of Pisa', 'Citation:',
+    FRONTIERS_REF,
+  ]],
+  // Each name in the list set the same way: with an email, under a label
+  // that gives its first name and affiliation on its line, or with an
+  // affiliation that runs on to the next line.
+  [TIME_CELLS, ['Reviewed by:', 'Maria R. Rossi (maria.rossi@elsewhere.es)', 'Paolo G. Bianchi (paolo.bianchi@unipi.it)']],
+  [TIME_CELLS, ['Edited by: Anna M. Verdi, University of Somewhere', 'Maria R. Rossi, University of Elsewhere']],
+  [TIME_CELLS, [
+    'Reviewed by:', 'Maria R. Rossi, Department of Psychology,', 'University of Elsewhere, Spain', 'Paolo G. Bianchi, University of Pisa, Italy',
+  ]],
 ] as const) {
-  test(`pass 3: a work's own PDF with "${above.join(' / ').slice(0, 50)}" above its title is the work`, async () => {
+  test(`pass 3: a work's own PDF with "${above.join(' / ').slice(0, 120)}" above its title is the work`, async () => {
     const own = textPdf([...above, title, 'Jane Doe and Kim Roe', 'Abstract', OWN_SAYS]);
     const results = await pass3(OWN_DRAFT, doeBib(title), { '/own.pdf': own });
     assert.deepEqual(results.map((r) => r.verdict), ['OK', 'NOT_FOUND'], showPass3(results));
     for (const r of results) assert.doesNotMatch(r.reason, /could not confirm/);
+  });
+}
+
+// Two names on a line right under a reviewers' label alone on its line, or a
+// reviewer with an affiliation listed under one without, read as a
+// commentary's byline set under a sidebar does. The work's own PDF set that
+// way is not confirmed: a real sentence of it is unverifiable, never OK, and
+// a made-up one is still NOT_FOUND.
+for (const above of [
+  ['Reviewed by:', 'Maria Rossi and Paolo Bianchi (maria@x.edu)'],
+  ['Reviewed by:', 'Maria Rossi', 'Paolo G. Bianchi, University of Pisa'],
+]) {
+  test(`pass 3: a work's own PDF with "${above.join(' / ')}" above its title is not confirmed, and a made-up quote is still NOT_FOUND`, async () => {
+    const own = textPdf([...above, TIME_CELLS, 'Jane Doe and Kim Roe', 'Abstract', OWN_SAYS]);
+    const results = await pass3(OWN_DRAFT, doeBib(TIME_CELLS), { '/own.pdf': own });
+    assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE', 'NOT_FOUND'], showPass3(results));
+    assert.match(results[0]!.reason, new RegExp(`could not confirm is the cited work \\("${escapeRe(above.at(-1)!)}" above the title may be another work's\\)`));
   });
 }
 
@@ -441,29 +584,44 @@ for (const [above, below] of [
   [[`Revisiting Doe J, Roe K. ${TIME_CELLS}`, 'John Smith, University of Somewhere']],
   [[`Revisiting Doe J, Roe K. ${TIME_CELLS}`, 'J. Smith']],
   [[`Revisiting Doe J, Roe K. ${TIME_CELLS}`]],
-  [['Journal Club', 'Why rhythm is not attention', `Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
-  [['Journal Club', 'Why rhythm is not attention', `Citation: Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
+  [['Journal Club', 'Why rhythm is not attention', DOE_REF]],
+  [['Journal Club', 'Why rhythm is not attention', `Citation: ${DOE_REF}`]],
   [['Evaluation of:', `Doe J, Roe K. ${TIME_CELLS}. Brain Sci 2014;5:123.`]],
   [['Research Highlight', 'Doe J, Roe K.', `${TIME_CELLS}. Brain Sci 2014;5:123.`]],
   // The same with a citation's label, which a sidebar's own citation line prints.
   [['Evaluation of:', `Citation: Doe J, Roe K. ${TIME_CELLS}. Brain Sci 2014;5:123.`]],
-  [['Research Highlight', `Citation: Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
+  [['Research Highlight', `Citation: ${DOE_REF}`]],
   // A reference no title rule reads as a line of its own ("5:123 (2014)").
   [['Why rhythm is not attention', `Doe J, Roe K. ${TIME_CELLS}. Brain Sci 5:123 (2014).`]],
   // The commentary's byline set below the work's.
-  [['Why rhythm is not attention', `Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`], ['John Smith']],
+  [['Why rhythm is not attention', DOE_REF], ['John Smith']],
   [[`Citation impact of Doe and Roe: ${TIME_CELLS}`]],
   // A labelled reference under another title in title case or capitals.
-  [['Why Rhythm Is Not Attention', `Citation: Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
-  [['WHY RHYTHM IS NOT ATTENTION', `Citation: Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
-  [['Timing Without Time Cells', `Cite as: Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
-  [['Why Rhythm Is Not Attention', 'Citation:', `Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
-  [['Time Cells Revisited: Rhythm Not Attention', `Citation: Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
+  [['Why Rhythm Is Not Attention', `Citation: ${DOE_REF}`]],
+  [['WHY RHYTHM IS NOT ATTENTION', `Citation: ${DOE_REF}`]],
+  [['Timing Without Time Cells', `Cite as: ${DOE_REF}`]],
+  [['Why Rhythm Is Not Attention', 'Citation:', DOE_REF]],
+  [['Time Cells Revisited: Rhythm Not Attention', `Citation: ${DOE_REF}`]],
+  // A short title of a few capitalised words, which reads as one name, over a
+  // citation line on one line or two, and a title that reads as two names.
+  [['Rhythmic Attention Revisited', `Citation: ${DOE_REF}`]],
+  [['TIME CELLS RECONSIDERED', `Citation: ${DOE_REF}`]],
+  [['RHYTHMIC ATTENTION REVISITED', `Citation: ${DOE_REF}`]],
+  [['Rhythmic Attention Revisited', 'Citation:', DOE_REF]],
+  [['TIME CELLS RECONSIDERED', 'Citation:', DOE_REF]],
+  [['Rhythm and Attention', `Citation: ${DOE_REF}`]],
+  // A title that names the work's authors, which reads as two names ("Why Doe", "Roe Are Wrong").
+  [['Why Doe and Roe Are Wrong', `Citation: ${DOE_REF}`]],
+  [['What Doe and Roe Missed', 'Citation:', DOE_REF]],
+  // ... or as one name that ends in a full stop, of more words than a name has.
+  [["Doe's Hippocampal Clock Model Reconsidered.", `Citation: ${DOE_REF}`]],
+  [["Doe's Hippocampal Clock Model Reconsidered.", 'Citation:', DOE_REF]],
+  [["DOE'S HIPPOCAMPAL CLOCK MODEL RECONSIDERED.", `Citation: ${DOE_REF}`]],
   // A reference under a field's label that introduces it, or a précis's.
-  [['Source:', `Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
-  [['Paper:', `Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
-  [['Précis', `Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
-  [['Target article:', `Citation: Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
+  [['Source:', DOE_REF]],
+  [['Paper:', DOE_REF]],
+  [['Précis', DOE_REF]],
+  [['Target article:', `Citation: ${DOE_REF}`]],
 ] as Array<[string[], string[]?]>) {
   test(`pass 3: "${above.join(' / ').slice(0, 70)}"${below ? ` and "${below.join(' / ')}" below` : ''} over the work's title and byline is not confirmed as the work`, async () => {
     const pdf = textPdf([...above, TIME_CELLS, 'Jane Doe and Kim Roe', ...(below ?? []), COMMENTARY_SAYS]);
@@ -472,6 +630,35 @@ for (const [above, below] of [
     assert.match(results[0]!.reason, /^quote found word for word, but in the .*\/r\.pdf, which pensmith could not confirm is the cited work \(/);
   });
 }
+
+// pdf.js can give an accent as a letter and a combining mark ("Précis"),
+// which the test PDF's font cannot print, so the PDF's text is read directly.
+test('pass 3: a précis\'s heading with its accent as a combining mark, over a reference to the work, is not confirmed as the work', () => {
+  const decomposed = 'Précis'.normalize('NFD');
+  assert.notEqual(decomposed, 'Précis');
+  for (const reference of [DOE_REF, `Citation: ${DOE_REF}`]) {
+    const text = [decomposed, reference, TIME_CELLS, 'Jane Doe and Kim Roe', COMMENTARY_SAYS].join('\n');
+    const identity = pdfIdentity(text, DOE_ROE_WORK);
+    assert.equal(identity.kind, 'uncertain', reference);
+  }
+});
+
+// A commentary's title can name the authors it answers, and then reads as
+// two names ("Why Doe", "Roe Are Wrong"); a word that a title prints and a
+// name does not shows it is a title, over a citation line on one line or two.
+test('pass 3: a title in title case or capitals that names the work\'s authors, over a citation line, is not confirmed as the work', () => {
+  const titles = [
+    'Beyond Doe and Roe', 'Against Doe and Roe', 'Why Doe and Roe Are Wrong', 'Time Without Doe and Roe', 'After Doe and Roe',
+    'Not So Fast, Doe and Roe', 'BEYOND DOE AND ROE', 'Beyond Time Cells, Doe and Roe', 'What Doe and Roe Missed',
+  ];
+  for (const title of titles) {
+    for (const cite of [[`Citation: ${DOE_REF}`], ['Citation:', DOE_REF]]) {
+      const text = [title, ...cite, TIME_CELLS, 'Jane Doe and Kim Roe', COMMENTARY_SAYS].join('\n');
+      const identity = pdfIdentity(text, DOE_ROE_WORK);
+      assert.equal(identity.kind, 'uncertain', [title, ...cite].join(' / '));
+    }
+  }
+});
 
 test('pass 3: a commentary listed after the work\'s own doubtful copy is not read in its place', async () => {
   const title = 'Time cells in the hippocampus';

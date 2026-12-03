@@ -7,18 +7,22 @@
 //
 // PURE module: no I/O.
 
-const NAMED_ENTITIES: Readonly<Record<string, string>> = {
-  amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0',
-};
+import { ENTITY_NAME, namedEntity } from './html-entities.js';
 
-/** Decode HTML character references; one that names no character (`&#0;`, past U+10FFFF) is left as it is. */
+const CHARACTER_REFERENCE = new RegExp(String.raw`&(#x[0-9a-f]+|#\d+|${ENTITY_NAME});`, 'gi');
+
+/**
+ * Decode HTML character references: numeric ones, and each name HTML5
+ * defines (`&eacute;`, `&frac12;`), as Pandoc does. One that names no
+ * character (`&#0;`, past U+10FFFF, `&bogus;`) is left as it is.
+ */
 export function decodeEntities(s: string): string {
-  return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, body: string) => {
+  return s.replace(CHARACTER_REFERENCE, (m, body: string) => {
     if (body[0] === '#') {
       const code = body[1] === 'x' || body[1] === 'X' ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
       return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : m;
     }
-    return NAMED_ENTITIES[body.toLowerCase()] ?? m;
+    return namedEntity(body) ?? m;
   });
 }
 

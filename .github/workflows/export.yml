@@ -8,7 +8,8 @@ name: Export
 # and done block a quotation Pandoc prints that the grammar did not read,
 # that a YAML metadata block in a draft is blocked and never read as
 # metadata, that raw TeX and images in a draft make neither Pandoc nor TeX
-# read a local file or fetch an address, and that the export leaves code and
+# read a local file or fetch an address, that every command the export lets
+# TeX run in math is one Pandoc's math reader converts, and that the export leaves code and
 # link addresses as written, and runs the journey test (assignment to export
 # through bare `pensmith`) to a .docx; the main matrix runs the same journey
 # to Markdown.
@@ -21,7 +22,10 @@ on:
 
 jobs:
   export:
-    runs-on: ubuntu-latest
+    # Pinned with Pandoc below: bin/lib/tex-math-names.ts lists the commands
+    # this Pandoc's math reader converts (tests/tex-math-names.test.ts checks
+    # that the installed Pandoc is that one).
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
@@ -33,7 +37,7 @@ jobs:
       - name: Install Pandoc and TeX
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pandoc texlive-latex-base texlive-latex-recommended texlive-latex-extra texlive-fonts-recommended lmodern
+          sudo apt-get install -y --no-install-recommends pandoc=3.1.3+ds-2 texlive-latex-base texlive-latex-recommended texlive-latex-extra texlive-fonts-recommended lmodern
           pandoc --version | head -1
           pdflatex --version | head -1
 
@@ -60,4 +64,5 @@ jobs:
           tests/verify-pandoc-crosscheck.test.ts
           tests/metadata-block.test.ts
           tests/export-sandbox.test.ts
+          tests/tex-math-names.test.ts
           tests/journey.test.ts

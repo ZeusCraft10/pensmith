@@ -20,7 +20,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { citingDraft, VISIBLE_ISLANDS_BIB, verifySection, type VerifiedSection } from './lib/verify-cli.js';
 import { compiledPaper, fakePandocPath, needsTool, pathWithoutPandoc, runCli } from './lib/export-fixture.js';
-import { compareReadings, readWithPandoc } from '../bin/lib/verify/pandoc-reading.js';
+import { compareReadings, readWithPandoc, type PandocQuote, type PandocReading } from '../bin/lib/verify/pandoc-reading.js';
 import { findQuotes } from '../bin/lib/citation-grammar.js';
 import { parseBibForPass1, runPass1 } from '../bin/lib/verify/pass1.js';
 
@@ -224,6 +224,50 @@ test('cross-check: done exports a docx of text Pandoc and the grammar read alike
   assert.ok(readdirSync(join(root, '.paper', 'export')).some((f) => f.endsWith('.docx')));
 });
 
+// Formulas whose every command is one Pandoc's math reader converts, but not
+// where it stands: a siunitx unit outside a unit's argument, \right with no
+// \left, \big with no delimiter. Pandoc warns that it cannot convert them and
+// prints each as typed, the DOI included, while its reading still holds a
+// Math node there.
+const UNCONVERTED = [
+  `A model $\\metre 10.9999/metre$ holds [@${KEY}].`,
+  '',
+  'A bound $\\right 10.9999/right$ holds, and so does $x \\big 10.9999/big$.',
+  '',
+  // Formulas the reader converts stay formulas.
+  'A rate $\\SI{3}{\\metre} = 10.0001/n$, and $\\left( x \\right) = 10.0002/n$ and $\\big( x \\big) = 10.0003/n$.',
+  '',
+].join('\n');
+
+test("cross-check: through the real verify, a bare DOI in math Pandoc's math reader cannot convert is RAW_CITATION, whatever its commands", needsTool('pandoc'), async () => {
+  const reading = await readWithPandoc(UNCONVERTED);
+  assert.equal(reading.status, 'read');
+  assert.equal(reading.math.length, 6, 'Pandoc reads each formula as math');
+  const v = verifySection(`# Introduction\n\n${UNCONVERTED}`, BIB);
+  const raw = v.record.citations.filter((c) => c.verdict === 'RAW_CITATION').map((c) => c.citekey);
+  assert.deepEqual(raw.sort(), ['10.9999/big', '10.9999/metre', '10.9999/right'], JSON.stringify(v.record.citations));
+  assert.equal(v.record.citations.find((c) => c.citekey === KEY)?.verdict, 'OK');
+  assert.equal(v.status, 2, v.out);
+  assert.equal(v.record.status, 'failed');
+});
+
+test("cross-check: done refuses a docx export of a bare DOI in math Pandoc prints as typed", needsTool('pandoc'), async () => {
+  // The section's record is clean (the fixture writes it), so this is
+  // done's own check of the exact text it exports.
+  const root = await compiledPaper({
+    title: 'Visible Islands',
+    bib: BIB,
+    sections: [{ slug: 'intro', title: 'Introduction', draft: `A bound $\\right 10.9999/right$ holds [@${KEY}].\n`, sources: [KEY] }],
+  });
+  const r = runCli(['done', '--yolo', '--raw', '--format', 'docx'], root);
+  const out = r.stdout + r.stderr;
+  assert.equal(r.status, 2, out);
+  assert.match(out, /BLOCKED/);
+  assert.match(out, /10\.9999\/right/);
+  const exportDir = join(root, '.paper', 'export');
+  assert.deepEqual(existsSync(exportDir) ? readdirSync(exportDir) : [], [], 'nothing is exported');
+});
+
 test('cross-check: without Pandoc, verify says once that it did not run, and verifies as before', () => {
   const v = verifySection(citingDraft([KEY]), BIB, { PATH: pathWithoutPandoc() });
   assert.equal(v.status, 0, v.out);
@@ -325,6 +369,16 @@ test("cross-check: compile's re-check refuses a section edited since verify that
   assert.match(out, /No DRAFT\.md written/);
 });
 
+test("cross-check: compile's re-check refuses a section edited since verify that holds a bare DOI in math Pandoc prints as typed", needsTool('pandoc'), async () => {
+  const root = await editedSinceVerify(`One claim rests on this work [@${KEY}], and a bound $\\right 10.9999/right$ holds.\n`);
+  const r = runCli(['compile', '--yolo'], root);
+  const out = r.stdout + r.stderr;
+  assert.equal(r.status, 2, out);
+  assert.match(out, /REFUSED/);
+  assert.match(out, /RAW_CITATION[\s\S]*10\.9999\/right/, 'the refusal names the DOI');
+  assert.match(out, /No DRAFT\.md written/);
+});
+
 test("cross-check: compile's re-check checks the keys only Pandoc reads, and counts them as cited", { skip: !POSIX }, async () => {
   // A Pandoc whose reading cites `keys`; the grammar reads no citation in the draft.
   const pandocCiting = (keys: string[]): string => {
@@ -347,4 +401,50 @@ test('Pass 1 checks a key only Pandoc reads, and says so', async () => {
   const row = rows.find((r) => r.citekey === KEY);
   assert.equal(row?.verdict, 'OK', JSON.stringify(rows));
   assert.match(row.reason, /Pandoc/);
+});
+
+// Pandoc 3.1.3 reads `Claim N: the authors write "<q>" [@kN].` as a quotation
+// of `q` with these words before it and none after it.
+const quotedAsPandocReadsIt = (q: string): PandocQuote => ({ block: false, text: q, nested: false, before: ['the', 'authors', 'write'], after: [] });
+
+test('cross-check: quotations are placed fast beside a long code block of their own words', () => {
+  // Pandoc prints no word of a code block, so a quotation's words may stand
+  // anywhere in one: each word of the block that starts the quotation is a
+  // place to try. That search must not grow with the cube of the block.
+  const q = 'every lattice point in the plane is visible from the origin';
+  const vocabulary = q.split(' ').filter((w) => w !== 'origin');
+  let seed = 7;
+  const words: string[] = [];
+  for (let i = 0; i < 4000; i += 1) {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    words.push(vocabulary[Math.floor((seed / 2147483648) * vocabulary.length)]!);
+  }
+  const lines: string[] = [];
+  for (let i = 0; i < words.length; i += 10) lines.push(words.slice(i, i + 10).join(' '));
+  const keys = [1, 2, 3, 4, 5].map((n) => `k${n}`);
+  const md = ['# Introduction', '', ...keys.map((k, i) => `Claim ${i + 1}: the authors write "${q}" [@${k}].\n`), '```text', ...lines, '```', ''].join('\n');
+  const reading: PandocReading = { status: 'read', keys, quotes: keys.map(() => quotedAsPandocReadsIt(q)), images: [], math: [], apiVersion: [1, 23, 1] };
+  let t = performance.now();
+  assert.deepEqual(compareReadings(md, reading).rows, [], 'the grammar reads each quotation');
+  assert.ok(performance.now() - t < 1000, `covered: ${Math.round(performance.now() - t)} ms`);
+  // Read by a grammar that found none of them, no place covers any of them:
+  // every start is searched to its end.
+  t = performance.now();
+  const missed = compareReadings(md, reading, { cites: [], quotes: [] });
+  assert.ok(performance.now() - t < 1000, `uncovered: ${Math.round(performance.now() - t)} ms`);
+  assert.deepEqual(missed.rows.map((r) => r.citekey), [`“${q}”`]);
+  assert.match(missed.rows[0]!.reason, /on lines 3, 5, 7, 9 and 11/);
+});
+
+test('cross-check: a quotation whose words hold named HTML entities is covered by the grammar quotation Pandoc decodes them in', () => {
+  // Pandoc prints every HTML5 named entity as its characters (`&eacute;` as
+  // é, `&NotNestedLessLess;` as two code points), and an unknown name as
+  // typed. The draft's words must be read the same way, or the quotation the
+  // grammar found is reported as one it did not.
+  const md = 'They wrote "the caf&eacute; and its na&iuml;ve &OElig;uvre are &frac12; visible &ndash; from here &bogus; on" [@k].';
+  const reading: PandocReading = {
+    status: 'read', keys: ['k'], images: [], math: [], apiVersion: [1, 23, 1],
+    quotes: [{ block: false, text: 'the café and its naïve Œuvre are ½ visible – from here &bogus; on', nested: false, before: ['they', 'wrote'], after: [] }],
+  };
+  assert.deepEqual(compareReadings(md, reading).rows, []);
 });

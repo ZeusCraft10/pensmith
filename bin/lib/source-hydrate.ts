@@ -353,9 +353,8 @@ function bylineAbove(c: NamedWork, block: readonly string[], first: number, afte
 const REFERENCE_START = /^\s*(?:\[\d+\]|\d+[.)]\s)/;
 // The year a reference prints: "1921", "2014b".
 const REF_YEAR = String.raw`(?:1[5-9]|20)\d\d[a-z]?`;
-// A reference's year as a word of its own, and in brackets: "(2014)".
+// A reference's year as a word of its own.
 const YEAR_TOKEN = new RegExp(`^${REF_YEAR}$`);
-const YEAR_IN_PARENS = new RegExp(String.raw`\(${REF_YEAR}\)`);
 // A reference's venue, volume or year: "13(2)", "pp. 22", "vol. 13", ", 2011."
 const REFERENCE_TAIL = new RegExp(
   String.raw`\b\d+\s*\(\s*\d+(?:\s*[-–]\s*\d+)?\s*\)|\bpp?\.\s*\d|\bvol(?:ume)?\.?\s*\d|,\s*${REF_YEAR}\s*[.;)]?\s*(?:$|doi\b)`,
@@ -396,7 +395,8 @@ const NOTICE = new RegExp(
 // goes on with "for", a colon, a full stop or a dash, or with a "to" that
 // takes a colon or comes before a quoted title. "to accompany" goes on to the
 // work too. Not one:
-//   - "Supplementary information is available online", a first page's
+//   - "Supplementary information is available online" or "Supplementary
+//     material for this article can be found online", a first page's
 //     footnote, nor the same footnote after a colon or a full stop
 //     ("Supplementary Information: The online version contains ...");
 //   - "Supplement to Food Policy" or "Supplement to Volume 12", a journal's
@@ -406,8 +406,10 @@ const SUPPLEMENT_WORDS =
   '^\\W*(?:(?:online|electronic|web|si|data)\\s+)*' +
   '(?:supplement(?:ary|al)?|appendix|appendices|supporting\\s+(?:information|materials?|data|text))' +
   '(?:\\s+(?:(?:and|&)\\s+)?(?:online|content|data|materials?|information|appendix|text|figures?|tables?|methods|files?))*';
-// What a first page's footnote on its supplement says: "... is available online", "The online version contains ...".
-const FOOTNOTE_WORDS = 'online version|(?:is|are) available|available (?:at|from|online|to)';
+// What a first page's footnote on its supplement says: "... is available
+// online", "The online version contains ...", "... can be found online".
+const FOOTNOTE_WORDS =
+  'online version|(?:is|are) available|available (?:at|from|online|to)|(?:can|may) be (?:found|accessed|downloaded|viewed)';
 const SUPPLEMENT_HEADING = new RegExp(
   SUPPLEMENT_WORDS +
     '(?:\\s+(?:s?\\d+|[a-z]))?' +
@@ -416,13 +418,14 @@ const SUPPLEMENT_HEADING = new RegExp(
 );
 // A supplement's heading that ends its line in "to": LaTeX sets "Online
 // Appendix to" on a line of its own, with the title on the next, or with the
-// work's authors or citation between. A footnote or a banner can break there
-// too ("Supplementary material to" / "this article is available online.",
-// "Supplement to" / "Food Policy"), so where the title is known, the line is
-// a heading only when it goes on to the title (supplementToHeads).
+// work's authors, a citation by them or "the article" between. A footnote or
+// a banner can break there too ("Supplementary material to" / "this article
+// is available online.", "Supplement to" / "Food Policy"), so where the title
+// is known, the line is a heading only when it goes on to the title
+// (supplementToHeads).
 const SUPPLEMENT_TO = new RegExp(`${SUPPLEMENT_WORDS}\\s+to\\s*$`, 'i');
-// The same footnote broken after "to", which may also say its supplement "can be found online".
-const SUPPLEMENT_NOTE = new RegExp(`\\b(?:${FOOTNOTE_WORDS}|can be (?:found|accessed|downloaded|viewed))\\b`, 'i');
+// The same footnote broken after "to".
+const SUPPLEMENT_NOTE = new RegExp(`\\b(?:${FOOTNOTE_WORDS})\\b`, 'i');
 
 /**
  * Whether `line` is a notice's or a supplement's heading: the work under it
@@ -571,8 +574,13 @@ function wholeTitleOf(c: SourceCandidate): string {
 const NOT_A_TITLE =
   /^\W*(?:running (?:head|title)|short title)\s*:|https?:\/\/|www\.|©|\bcopyright\b|\blicen[cs]e|\bdoi\b|\barxiv\b|\bissn\b|\bpreprint\b|\bjournal of\b|\bproceedings\b|\bvol(?:ume)?\.?\s*\d|\bpp\.\s*\d|\d\s*\((?:1[89]|20)\d\d\)|\((?:1[89]|20)\d\d\)[\s,.:;]*\d|\breceived\b|\baccepted\b|\bsciencedirect\b|\bcontents lists available\b|\bpublished (?:as|in|online|by)\b|\bunder review\b|\bto appear in\b|\bpage \d+ of \d+\b|\bnoname manuscript\b|\bwill be inserted by the editor\b|\btypeset using\b|^\W*draft version\b|\bauthor manuscript\b|\bhereby grants?\b|\bgrants? permission\b|\bproper attribution\b|^\W*special (?:issue|section)\b|\bthis (?:article|paper) is part of\b|^\W*retracted article\W*$|^\W*\d+\W*$|\bhandled (?:this|the) (?:article|paper|manuscript)\b|\b\d+\s*\(\s*\d+(?:\s*[-–]\s*\d+)?\s*\)\s*[,:]|\bpublication date\b|\badvance access\b|\b[a-z0-9-]+\.(?:com|org|net|edu|gov)\//i;
 
+// The verbs of the editor who handled a paper ("Communicated by ...", "Edited
+// by ..."), and the labels of a journal's editors and reviewers ("Editor",
+// "Editor-in-Chief", "Reviewers"), as EDITED_BY, EDITORS_FIELD and NAME_FIELD read them.
+const HANDLED_BY = 'communicated|edited|handled|recommended';
+const EDITOR_WORDS = 'editors?(?:-in-chief)?|reviewers?';
 // The editor who handled a paper ("Communicated by ...", "Edited by ...").
-const EDITED_BY = /^\W*(?:communicated|edited|handled|recommended) by\b/i;
+const EDITED_BY = new RegExp(String.raw`^\W*(?:${HANDLED_BY}) by\b`, 'i');
 
 /** Whether `line` can be a title: 8 to 300 characters, and not page furniture. */
 function titleLike(line: string): boolean {
@@ -698,31 +706,151 @@ function letters(s: string): string {
 // initials and a family name ("N. ANNANDALE.").
 const SIGNATURE = /^\s*(?:\p{Lu}\.\s*(?:-\s*)?){1,3}\p{Lu}[\p{L}'’-]+\.?\s*$/u;
 
+/** Whether `s` is a signature (SIGNATURE), read in NFC, as pdf.js can give an accent as a letter and a combining mark. */
+function signature(s: string): boolean {
+  return SIGNATURE.test(s.normalize('NFC'));
+}
+
 /**
- * Whether `line` reads as the byline of another work than `c`: names, none
- * of them one of `c`'s authors, that are surely names, since a label or a
- * subject heading ("Infectious Disease") reads as one name: two or more, or
- * one with initials, or a signature ending in a full stop.
+ * The names `line` prints when they are surely names wherever the line
+ * stands, else undefined: two or more, or one with initials, or a signature
+ * ending in a full stop. `byline` is `line` read as bylineOf reads it, set
+ * "By" its authors or with an email or an affiliation after them. A label, a
+ * subject heading ("Infectious Disease") or a short title in title case or
+ * capitals ("Rhythmic Attention Revisited") reads as one name.
  */
-function othersByline(c: NamedWork, line: string): boolean {
+function certainNames(line: string, byline: Byline | undefined): string[] | undefined {
+  const names = byline?.names ?? (signature(line) ? [line] : undefined);
+  if (!names) return undefined;
+  // The full stop is the names' own, not the end of an affiliation after them.
+  const surely = names.length >= 2 || /\.\s*$/.test(byline?.text ?? line) || names.some((n) => n.split(/\s+/).some((t) => INITIALS.test(t)));
+  return surely ? names : undefined;
+}
+
+/**
+ * Whether `line` holds names that are certainly names (certainNames), no
+ * word that a title prints and a name does not (TITLE_WORDS), and, when it
+ * is one name with no initials and no signature, four words at most
+ * (surelyNames). A title in title case or capitals that names the authors it
+ * answers reads as two names ("Why Doe and Roe Are Wrong": "Why Doe", "Roe
+ * Are Wrong"), or as one that ends in a full stop ("Doe's Hippocampal Clock
+ * Model Reconsidered.").
+ */
+function certainNamesNoTitle(line: string): boolean {
+  const byline = bylineOf(line);
+  const names = certainNames(line, byline);
+  if (names === undefined) return false;
+  // A signature is one name with initials; a byline's names must be surely names.
+  return byline === undefined ? !hasTitleWord(names) : surelyNamesOf(names);
+}
+
+/**
+ * Whether line `i` of `lines` reads as the byline of another work than `c`:
+ * names that are certainly names (certainNames), none of them one of `c`'s
+ * authors, that do not list a journal's editors or reviewers (editorsListed).
+ */
+function othersByline(c: NamedWork, lines: readonly string[], i: number): boolean {
+  const line = lines[i]!;
   if (label(line)) return false;
-  const names = bylineNames(line) ?? (SIGNATURE.test(line.normalize('NFC')) ? [line] : undefined);
-  if (!names) return false;
-  const surely = names.length >= 2 || /\.\s*$/.test(line) || names.some((n) => n.split(/\s+/).some((t) => INITIALS.test(t)));
-  return surely && names.every((n) => shareNamed(c, bylineWords(n)) === 0);
+  const names = certainNames(line, bylineOf(line));
+  return names !== undefined && names.every((n) => shareNamed(c, bylineWords(n)) === 0) && !editorsListed(lines, i, names);
+}
+
+// The label of a journal's sidebar field that lists its editors or reviewers
+// ("Edited by:", "Reviewed by:", "Academic Editor:", "Reviewers:"). Not one
+// that names the PDF's own authors ("Correspondence:", "Written by:"), as a
+// commentary sets its own byline under those.
+const EDITORS_FIELD = new RegExp(
+  String.raw`^\W*(?:(?:${HANDLED_BY}|reviewed)\s+by|(?:(?:academic|associate|handling|section|guest|managing|senior|consulting|review|area|subject)\s+)?(?:${EDITOR_WORDS}))\s*(?::|$)`,
+  'iu',
+);
+
+/** The text after `line`'s label when it is an editors' or reviewers' field's label (EDITORS_FIELD), else undefined. */
+function editorsField(line: string): string | undefined {
+  const m = EDITORS_FIELD.exec(line);
+  return m ? line.slice(m[0].length).trim() : undefined;
+}
+
+/**
+ * Whether line `i` of `lines`, which prints `names` (certainNames), lists a
+ * journal's editors or reviewers rather than another work's authors: right
+ * under their field's label alone on its line, one name in any byline's form
+ * ("Edited by:" / "By Anna M. Verdi", "Reviewed by:" / "J. Reviewer"); or
+ * lower in the list, one name with an affiliation or an email after it on its
+ * line ("Paolo G. Bianchi, University of Pisa, Italy"), under the list's
+ * other names (listEntry) when each of them, and the name the label gives on
+ * its own line, has its affiliation or email too. A list sets each of its
+ * names the same way, so one set otherwise is a byline set under a sidebar,
+ * as a commentary can set its own ("Reviewed by:" / "Maria R. Rossi" / "John
+ * R. Smith, University of Somewhere"), as are two names on a line, also right
+ * under a label whose value stands elsewhere.
+ */
+function editorsListed(lines: readonly string[], i: number, names: readonly string[]): boolean {
+  if (names.length !== 1) return false;
+  if (i > 0 && editorsField(lines[i - 1]!) === '') return true;
+  if (!bylineOf(lines[i]!)?.placed) return false;
+  let k = i - 1;
+  for (; k >= 0; k--) {
+    const byline = bylineOf(lines[k]!);
+    const listed = listNames(lines[k]!, byline);
+    if (!listEntry(lines, k, listed)) break;
+    // An affiliation on a line of its own is the name's above it.
+    if (listed !== undefined && !byline?.placed) return false;
+  }
+  const field = k >= 0 ? editorsField(lines[k]!) : undefined;
+  return field !== undefined && (field === '' || bylineOf(field)?.placed === true);
+}
+
+/** The names `line`, read as `byline` (bylineOf), prints as a byline or a signature (certainNames), else undefined. */
+function listNames(line: string, byline: Byline | undefined): string[] | undefined {
+  return byline?.names ?? certainNames(line, byline);
+}
+
+/**
+ * Whether line `k` of `lines`, which prints `names` (listNames), can be an
+ * entry in a sidebar's list of names: one name, with initials or of two
+ * words at most, with its affiliation or email on the line or not ("Maria R.
+ * Rossi, University of Elsewhere", "Jane Editor,", "J. Reviewer"), or an
+ * affiliation on a line of its own under a name that ends in a comma ("Jane
+ * Editor," / "University of Elsewhere, UK").
+ */
+function listEntry(lines: readonly string[], k: number, names: readonly string[] | undefined): boolean {
+  if (names?.length === 1) return surelyNames(names[0]!, 2) || signature(names[0]!);
+  return names === undefined && AFFILIATION.test(lines[k]!) && k > 0 && /,\s*$/.test(lines[k - 1]!);
 }
 
 // Words an affiliation prints.
 const AFFILIATION = /\b(?:universit(?:y|ies|é|ät|à|ad)|department|institute|college|school|laborator(?:y|ies)|centre|center|hospital|faculty|academy)\b/i;
 
-/** The name of a byline that sets its affiliation after it on the same line ("John Smith, University of Somewhere"). */
-function nameBeforeAffiliation(line: string): string[] | undefined {
-  const at = line.search(/[,(]/);
-  return at > 0 && AFFILIATION.test(line.slice(at)) ? bylineNames(line.slice(0, at)) : undefined;
-}
-
 // An email address at the end of a byline, bare or in brackets ("John Smith (john@example.edu)").
 const BYLINE_EMAIL = /[\s,;]*[(<[]?\s*[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+\s*[)>\]]?\s*$/u;
+
+/** A line read as a byline (bylineOf). */
+interface Byline {
+  /** The names it prints. */
+  names: string[];
+  /** The text that holds them. */
+  text: string;
+  /** Whether an affiliation or an email follows the names on the line. */
+  placed: boolean;
+}
+
+/**
+ * `line` read as a byline, else undefined. Some journals set the byline "By
+ * John Smith", with the author's email after the names, or with the
+ * affiliation after them on the same line ("John Smith, University of
+ * Somewhere"); none of that is a name.
+ */
+function bylineOf(line: string): Byline | undefined {
+  const bare = line.replace(/^\s*by\s+/i, '');
+  const text = bare.replace(BYLINE_EMAIL, '');
+  const names = bylineNames(text);
+  if (names) return { names, text, placed: text !== bare };
+  const at = text.search(/[,(]/);
+  if (at <= 0 || !AFFILIATION.test(text.slice(at))) return undefined;
+  const before = bylineNames(text.slice(0, at));
+  return before && { names: before, text: text.slice(0, at), placed: true };
+}
 
 /**
  * Whether line `i` of `lines` is another work's byline of one name, set
@@ -731,45 +859,65 @@ const BYLINE_EMAIL = /[\s,;]*[(<[]?\s*[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{
  * othersByline does not take one name on its own, since a subject heading
  * reads as one ("Infectious Disease"); under a line that could be a title, it
  * is a byline. The line above is no title when it names a field ("Reviewed
- * by:"), runs on to the name ("Translated by"), or is an affiliation. Some
- * journals set the byline "By John Smith", or with the author's email after
- * the name; neither is a name.
+ * by:"), runs on to the name ("Translated by"), or is an affiliation. Over
+ * one name, a line of three or four capitalised words is taken for a title
+ * ("Rhythmic Attention Revisited" / "John Smith"), though it reads as a
+ * name: a work's own opening rarely stacks lone names but under a field's
+ * label. One of two words ("Timing Matters") is still read as a name.
  */
 function bylineUnderTitle(c: NamedWork, lines: readonly string[], i: number): boolean {
   if (i === 0 || label(lines[i]!)) return false;
-  const line = lines[i]!.replace(/^\s*by\s+/i, '').replace(BYLINE_EMAIL, '');
-  const names = bylineNames(line) ?? nameBeforeAffiliation(line);
+  const names = bylineOf(lines[i]!)?.names;
   if (!names || names.some((n) => shareNamed(c, bylineWords(n)) > 0)) return false;
-  return mayBeTitle(lines, i - 1);
+  return mayBeTitle(lines, i - 1, (l) => surelyNames(l, names.length === 1 ? 2 : 4));
 }
 
 /**
  * Whether line `i` of `lines` may be a work's title: it can be a title
- * (titleLike), and it is no label, heading, affiliation or byline that is
- * surely one (surelyNames), no field's label ("Reviewed by:"), no sidebar
+ * (titleLike), and it is no label, heading, affiliation or byline that
+ * `byline` says is surely one, no field's label ("Reviewed by:"), no sidebar
  * field that gives names (NAME_FIELD) or a date or keywords (SIDEBAR_FIELD),
- * no name set under a field's label ("Edited by:" / "Jane Editor"), and does
- * not run on to the next line ("Translated by").
+ * no name set under a field's label (underNameField), and does not run on to
+ * the next line ("Translated by").
  */
-function mayBeTitle(lines: readonly string[], i: number): boolean {
+function mayBeTitle(lines: readonly string[], i: number, byline: (line: string) => boolean): boolean {
   const line = lines[i]!;
   return (
-    titleLike(line) && !label(line) && !notTheWorkHeading(line) && !surelyNames(line) && !AFFILIATION.test(line) &&
-    !/:\s*$/.test(line) && !NAME_FIELD.test(line) && !SIDEBAR_FIELD.test(line) && !RUNS_ON.test(line) &&
-    !(i > 0 && NAME_FIELD.test(lines[i - 1]!) && /:\s*$/.test(lines[i - 1]!))
+    titleLike(line) && !label(line) && !notTheWorkHeading(line) && !byline(line) && !AFFILIATION.test(line) &&
+    !/:\s*$/.test(line) && !NAME_FIELD.test(line) && !SIDEBAR_FIELD.test(line) && !RUNS_ON.test(line) && !underNameField(lines, i)
   );
+}
+
+/**
+ * Whether line `i` of `lines` is set under a field's label that gives names:
+ * right under it ("Edited by:" / "Jane Editor"), or in a list of names one to
+ * a line under it ("Reviewed by:" / "Maria Rossi" / "Paolo Bianchi"). A name
+ * in such a list is surely one only when short (surelyNames of two words): a
+ * short title in title case reads as a name of three or four.
+ */
+function underNameField(lines: readonly string[], i: number): boolean {
+  const field = (k: number): boolean => k >= 0 && NAME_FIELD.test(lines[k]!) && /:\s*$/.test(lines[k]!);
+  if (field(i - 1)) return true;
+  let k = i;
+  while (k >= 0 && surelyNames(lines[k]!, 2)) k--;
+  return k < i && field(k);
 }
 
 // The field of a journal's sidebar that gives names: "Reviewed by:", "Edited
 // by: ...", "Academic Editor: ...", "Editor-in-Chief:", "Reviewers:",
-// "*Correspondence: ...", "Corresponding author:", "E-mail: ...". The text
-// before the colon is the field's label, so a title with a subtitle ("Time
-// Cells Revisited: Rhythm Not Attention") is not one.
-const NAME_FIELD =
-  /^\W*(?:(?:[\p{L}-]+\s+){0,2}(?:by|editors?(?:-in-chief)?|reviewers?|correspondence|(?:corresponding\s+)?authors?|contact)|e-?mail)\s*:/iu;
+// "*Correspondence: ...", "Correspondence to: ...", "Address correspondence
+// to: ...", "Corresponding author:", "Reprint requests to: ...", "E-mail:
+// ...". The text before the colon is the field's label, so a title with a
+// subtitle ("Time Cells Revisited: Rhythm Not Attention") is not one.
+const NAME_FIELD = new RegExp(
+  String.raw`^\W*(?:(?:[\p{L}-]+\s+){0,2}(?:by|${EDITOR_WORDS}|correspondence|(?:corresponding\s+)?authors?|contact|reprints?|reprint\s+requests?)(?:\s+(?:to|for))?|e-?mail)\s*:`,
+  'iu',
+);
+// The labels of a sidebar's dates, as SIDEBAR_FIELD and OWN_FIELD_LABEL read them.
+const SIDEBAR_DATE_LABELS = ['received', 'revised', 'accepted', 'published', String.raw`available\s+online`];
 // A sidebar's date or keywords: "Published: 12 May 2014", "Published 12 May
 // 2014", "Published: May 12, 2014", "Keywords: ...".
-const SIDEBAR_FIELD = /^\W*(?:(?:received|revised|accepted|published|available\s+online)\s*:?\s*(?:\d|\p{L}+\.?\s+\d)|key\s*words?\s*:)/iu;
+const SIDEBAR_FIELD = new RegExp(String.raw`^\W*(?:(?:${SIDEBAR_DATE_LABELS.join('|')})\s*:?\s*(?:\d|\p{L}+\.?\s+\d)|key\s*words?\s*:)`, 'iu');
 
 // Capitalised words a title prints and a name does not: "Why Rhythm Is Not
 // Attention", "TIME CELLS OF THE HIPPOCAMPUS", "Timing Without Time Cells".
@@ -790,15 +938,24 @@ const TITLE_WORDS = new Set([
  * capitals, which bylineNames reads as a name ("Why Rhythm Is Not
  * Attention"): it names no word that a title prints and a name does not
  * (TITLE_WORDS), and gives two or more names, a name with initials, or one
- * name of at most four words.
+ * name of at most `words` words, not counting initials and particles.
  */
-function surelyNames(line: string): boolean {
+function surelyNames(line: string, words = 4): boolean {
   const names = bylineNames(line);
-  if (!names) return false;
+  return names !== undefined && surelyNamesOf(names, words);
+}
+
+/** Whether `names`, as bylineNames reads them off a line, are surely names (surelyNames). */
+function surelyNamesOf(names: readonly string[], words = 4): boolean {
+  if (hasTitleWord(names)) return false;
   const tokens = names.flatMap((n) => n.split(/\s+/));
-  if (tokens.some((t) => TITLE_WORDS.has(t.toLowerCase()))) return false;
   if (names.length >= 2 || tokens.some((t) => /^\p{Lu}\./u.test(t))) return true;
-  return tokens.filter((t) => !INITIALS.test(t) && !PARTICLE.test(t)).length <= 4;
+  return tokens.filter((t) => !INITIALS.test(t) && !PARTICLE.test(t)).length <= words;
+}
+
+/** Whether one of `names` holds a word that a title prints and a name does not (TITLE_WORDS). */
+function hasTitleWord(names: readonly string[]): boolean {
+  return names.some((n) => n.split(/\s+/).some((t) => TITLE_WORDS.has(t.toLowerCase())));
 }
 
 // The label of a work's own citation line, which ends in a colon or "as":
@@ -853,7 +1010,12 @@ function referenceAuthors(c: NamedWork, text: string, labelled: boolean): boolea
  * labelled line is the work's own only with neither right above it, and an
  * unlabelled one only with nothing above it but page furniture no rule takes
  * for a title or for such a heading, labels included ("Journal Club",
- * "Research Highlight", "Source:").
+ * "Research Highlight", "Source:"). Right above a labelled line, a line read
+ * as names is taken for a title unless it certainly holds names and no title's
+ * word (certainNamesNoTitle) or is set under a field's label: a short title in
+ * title case or capitals reads as one name ("Rhythmic Attention Revisited"),
+ * and one that names the authors it answers as two ("Why Doe and Roe Are
+ * Wrong").
  */
 function referenceAt(c: NamedWork, lines: readonly string[], at: number, before: string): { top: number; own: boolean } | undefined {
   const label = CITE_LABEL.exec(before);
@@ -862,7 +1024,7 @@ function referenceAt(c: NamedWork, lines: readonly string[], at: number, before:
   if (!referenceAuthors(c, label ? before.slice(label[0].length) : before, labelled)) return undefined;
   const top = labelAbove ? at - 1 : at;
   const own = labelled
-    ? top === 0 || !(mayBeTitle(lines, top - 1) || aboutAWork(lines[top - 1]!))
+    ? top === 0 || !(mayBeTitle(lines, top - 1, certainNamesNoTitle) || aboutAWork(lines[top - 1]!))
     : lines.slice(0, top).every((l) => !titleLike(l) && !aboutAWork(l));
   return { top, own };
 }
@@ -872,10 +1034,29 @@ function referenceAt(c: NamedWork, lines: readonly string[], at: number, before:
 // "Source:", "Target article:"), or a highlight's, a journal club's, an
 // evaluation's or a précis's label.
 const ABOUT_A_WORK = /^[^:]{1,40}:\s*$|\b(?:highlights?|spotlight|journal\s+club|evaluation|pr[ée]cis)\b/iu;
+// A field's label of a work's own first page or sidebar, set with its value
+// on the next line ("DOI:", "Specialty section:", "Funding:", "Received:"),
+// which introduces no other work.
+const OWN_FIELD_LABEL = new RegExp(
+  '^\\W*(?:' +
+    [
+      'doi', 'e?-?issn', 'orcid', 'specialty section', 'section', 'funding(?: information)?', 'financial support', ...SIDEBAR_DATE_LABELS,
+      'published online', 'key ?words?', 'article (?:history|info(?:rmation)?|type)', 'copyright',
+      'licen[cs]e', 'open access', 'abbreviations?', 'data availability(?: statement)?', 'competing interests?', 'conflicts? of interests?',
+      'author contributions?', 'acknowledge?ments?', "publisher['’]?s note", 'subjects?', 'subject areas?',
+    ].join('|') +
+    ')\\s*:\\s*$',
+  'i',
+);
 
-/** Whether `line` introduces a reference to another work (ABOUT_A_WORK), and is no sidebar field that gives names ("Reviewed by:"). */
+/**
+ * Whether `line` introduces a reference to another work (ABOUT_A_WORK), and
+ * is no sidebar field that gives names ("Reviewed by:") or other field of
+ * the work's own (OWN_FIELD_LABEL). Read in NFC, as pdf.js can give an
+ * accent as a letter and a combining mark ("Précis").
+ */
 function aboutAWork(line: string): boolean {
-  return ABOUT_A_WORK.test(line) && !NAME_FIELD.test(line);
+  return ABOUT_A_WORK.test(line.normalize('NFC')) && !NAME_FIELD.test(line) && !OWN_FIELD_LABEL.test(line);
 }
 
 /** The text of `line` before its first `n` letters, as letters() counts them. */
@@ -923,19 +1104,40 @@ function namedIn(c: NamedWork, lines: readonly string[]): boolean {
   });
 }
 
+// What a supplement's heading can set between "to" and the work's title:
+// "the article", "the paper", "the article entitled".
+const THE_WORK = /^\W*the\s+(?:article|paper)(?:\s+(?:entitled|titled))?\W*$/i;
+// How a footnote broken after "to" goes on: about the article ("this article
+// appears in the online edition."), or where its supplement is (FOOTNOTE_WORDS,
+// as SUPPLEMENT_NOTE reads them).
+const FOOTNOTE_REST = new RegExp(String.raw`^\W*this\s+(?:article|paper)\b|\b(?:${FOOTNOTE_WORDS})\b`, 'i');
+
+/**
+ * Whether line `i` of `lines` is the rest of a footnote broken after "to"
+ * (FOOTNOTE_REST under SUPPLEMENT_TO: "Supplementary data to" / "this
+ * article appears in the online edition."). It reads as running text, but
+ * where no line that ends in "to" heads the title (supplementToHeads), it is
+ * the page's own.
+ */
+function footnoteRest(lines: readonly string[], i: number): boolean {
+  return i > 0 && SUPPLEMENT_TO.test(lines[i - 1]!) && FOOTNOTE_REST.test(lines[i]!);
+}
+
 /**
  * Whether line `i` of `opening`, if a supplement's heading that ends in "to"
  * (SUPPLEMENT_TO), goes on to the title that starts line `first`: the title
- * starts the next line, or the one after it, with the work's authors, its
- * citation ("Nature 512, 123 (2014)") or "the article" between. A footnote or
- * a banner broken after "to" goes on with what is none of those ("this
- * article is available online.", "Food Policy", "Volume 106").
+ * starts the next line, or the one after it, with the work's authors, a
+ * citation that names them, or "the article" or "the paper" (THE_WORK)
+ * between. A footnote or a banner broken after "to" goes on with anything
+ * else ("this article may be found online.", "Food Policy 106 (2022)
+ * 102168", "Volume 106"): the article's own first page is read rather than
+ * passed over, so a made-up quotation of it is still refused.
  */
 function supplementToHeads(work: NamedWork, opening: readonly string[], i: number, first: number): boolean {
   if ((i !== first - 1 && i !== first - 2) || !SUPPLEMENT_TO.test(opening[i]!)) return false;
   if (i === first - 1) return true;
   const mid = opening[i + 1]!;
-  return !SUPPLEMENT_NOTE.test(mid) && (namedIn(work, [mid]) || YEAR_IN_PARENS.test(mid) || /^\W*\p{Ll}/u.test(mid));
+  return !SUPPLEMENT_NOTE.test(mid) && (namedIn(work, [mid]) || THE_WORK.test(mid));
 }
 
 /** What the opening of a PDF's `text` shows about whether it is `work` (PdfIdentity). */
@@ -1011,9 +1213,14 @@ export function pdfIdentity(text: string, work: PrintedWork): PdfIdentity {
     if (!whole) why = 'it prints the title only within a longer line';
     else if (first >= blockEnd) why = 'it prints the title only below its opening lines';
     else {
+      // Running text above the title may be another work's, but for the rest
+      // of a footnote broken after "to" (footnoteRest): no line that ends in
+      // "to" heads this title, so it is the page's own.
       const other =
         (within !== undefined && within < first ? opening[within] : undefined) ??
-        above.find((l, i) => !citation.has(i) && (othersByline(work, l) || runningText(l) || bylineUnderTitle(work, above, i)));
+        above.find(
+          (l, i) => !citation.has(i) && (othersByline(work, above, i) || (runningText(l) && !footnoteRest(above, i)) || bylineUnderTitle(work, above, i)),
+        );
       if (other !== undefined) why = `"${other}" above the title may be another work's`;
       else if (hasAuthors) {
         if (!namedIn(work, near(last + 1, 1)) && !namedIn(work, near(first - 1, -1))) why = 'none of its authors is named next to the title';

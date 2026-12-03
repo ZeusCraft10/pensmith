@@ -23,7 +23,10 @@ import fc from 'fast-check';
 import { findCitations, findQuotes } from '../bin/lib/citation-grammar.js';
 import { compareReadings, readWithPandoc } from '../bin/lib/verify/pandoc-reading.js';
 import { PANDOC_READER } from '../bin/lib/pandoc.js';
+import { decodeEntities } from '../bin/lib/csl-html.js';
+import { namedEntities } from '../bin/lib/html-entities.js';
 import { needsTool } from './lib/export-fixture.js';
+import { DISPLAY_MATH_IN_DEFINITION, MATH_ENDS, MATH_RUNS_ON, quotationAfterMathInDefinition } from './lib/math-lines.js';
 
 /** Pandoc's AST of `md`, read as the export and the cross-check read it (PANDOC_READER). */
 function pandocAst(md: string): unknown {
@@ -165,6 +168,12 @@ const CORPUS = [
   'Term\n:   first $x\n:   second [@k] y$ more\n',
   'Term\n~   first $x\n~   second [@k] y$ more\n',
   'Term\n:   first $x\n    lazy\n:   second [@k] y$ more\n',
+  // Math runs on in an item or a definition across a line that only looks
+  // like a nested item, a `|` line or a deeper `:` line, and ends where the
+  // next sibling opens.
+  ...MATH_RUNS_ON,
+  ...MATH_ENDS,
+  `${DISPLAY_MATH_IN_DEFINITION}\n`,
 ];
 
 // Drafts where a code span runs on past a line break. Pandoc reads it as
@@ -246,6 +255,10 @@ const QUOTE_CORPUS = [
   '- Tickets cost $5 [@k].\n- They wrote "every point is visible here" at 10$ each [@k].',
   'Term\n:   first $x\n:   They wrote "every point is visible here" [@k] y$ more',
   'Term\n~   first $x\n~   They wrote "every point is visible here" [@k] y$ more',
+  // Math that runs on in a definition, with a formula in brackets later.
+  ...quotationAfterMathInDefinition('every point is visible here'),
+  // Named entities, which Pandoc prints as their characters.
+  'They wrote "the caf&eacute; and its na&iuml;ve &OElig;uvre are &frac12; visible &ndash; from &NotNestedLessLess; here &bogus; on" [@k].',
 ];
 
 // Drafts with no quotation to Pandoc: a ' after a word that ends in closing
@@ -297,7 +310,72 @@ test('pandoc parity: where a code span runs on past a line break, the grammar re
 });
 
 test('pandoc parity: every quotation Pandoc reads is one the grammar finds', needsTool('pandoc'), async () => {
-  for (const md of [...QUOTE_CORPUS, ...CORPUS, ...READS_MORE, ...NO_QUOTE_CORPUS]) assert.deepEqual(await quotesMissed(md), [], md);
+  // Pandoc reads a few drafts at a time: each read is a process of its own.
+  const drafts = [...QUOTE_CORPUS, ...CORPUS, ...READS_MORE, ...NO_QUOTE_CORPUS];
+  for (let i = 0; i < drafts.length; i += 8) {
+    const batch = drafts.slice(i, i + 8);
+    const missed = await Promise.all(batch.map(quotesMissed));
+    batch.forEach((md, k) => assert.deepEqual(missed[k], [], md));
+  }
+});
+
+/**
+ * The paragraphs the entity test types, one entity each: every HTML5 name
+ * with its `;`, then a name Pandoc does not know, a known name in the wrong
+ * case and a known name without its `;` (those three stay as typed).
+ */
+function entityDrafts(): string[] {
+  return [...[...namedEntities().keys(), 'bogus', 'Amp'].map((n) => `a&${n};b`), 'a&eacuteb'];
+}
+
+let printedEntities: string[] | undefined;
+
+/** The characters Pandoc prints for each of entityDrafts(), read once. */
+function entitiesAsPandocPrints(): string[] {
+  const printed = (n: unknown): string => {
+    if (Array.isArray(n)) return n.map(printed).join('');
+    if (n === null || typeof n !== 'object') return '';
+    const node = n as { t?: string; c?: unknown };
+    if (node.t === 'Str') return String(node.c);
+    if (node.t === 'Space') return ' ';
+    if (node.t === 'SoftBreak' || node.t === 'LineBreak') return '\n';
+    return printed(node.c);
+  };
+  if (printedEntities === undefined) {
+    const typed = entityDrafts();
+    const blocks = pandocAst(typed.join('\n\n')) as Array<{ c?: unknown }>;
+    assert.equal(blocks.length, typed.length);
+    printedEntities = blocks.map((b) => printed(b.c));
+  }
+  return printedEntities;
+}
+
+/** The entity drafts that `decode` reads as other characters than Pandoc prints. */
+function entitiesDecodedOtherwise(decode: (s: string) => string): string[] {
+  const printed = entitiesAsPandocPrints();
+  return entityDrafts().filter((t, i) => printed[i] !== decode(t));
+}
+
+test('pandoc parity: every named HTML entity decodes to the characters Pandoc prints for it', needsTool('pandoc'), () => {
+  // The cross-check reads a draft's words with entities decoded, as Pandoc
+  // prints them; a name decoded otherwise would make a quotation the grammar
+  // found look like one it missed.
+  assert.deepEqual(entitiesDecodedOtherwise(decodeEntities), []);
+});
+
+test('pandoc parity: the entity test types every HTML5 name with its `;`, each once, and a name without its `;`', () => {
+  // A special case for the name typed without its `;` once also caught the
+  // HTML5 name of the same spelling, so `&eacute;` was never compared.
+  const typed = entityDrafts();
+  assert.equal(new Set(typed).size, typed.length, 'no paragraph is typed twice');
+  const missing = [...namedEntities().keys()].filter((n) => !typed.includes(`a&${n};b`));
+  assert.deepEqual(missing, []);
+  assert.ok(typed.includes('a&eacuteb'));
+});
+
+test('pandoc parity: the entity test catches a decoding of `&eacute;` that differs from Pandoc', needsTool('pandoc'), () => {
+  const wrong = (s: string): string => decodeEntities(s.replaceAll('&eacute;', 'e'));
+  assert.deepEqual(entitiesDecodedOtherwise(wrong), ['a&eacute;b']);
 });
 
 test('pandoc parity: words Pandoc quotes past an apostrophe inside its own quotation are inside a quotation the grammar finds', needsTool('pandoc'), () => {

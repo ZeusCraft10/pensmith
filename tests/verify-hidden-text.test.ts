@@ -23,6 +23,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { VISIBLE_ISLANDS_BIB, verifySection, type VerifiedSection } from './lib/verify-cli.js';
 import { pathWithoutPandoc } from './lib/export-fixture.js';
+import { quotationAfterMathInDefinition } from './lib/math-lines.js';
 
 const KEY = 'islands';
 const BIB = VISIBLE_ISLANDS_BIB(KEY);
@@ -189,10 +190,14 @@ test('verify: `$` signs in other list items, definitions or table cells hide no 
     '',
     `Inline $(Ghost, 2019)$ and $\\operatorname{doi:10.9999/operator}$ give a bound [@${KEY}].`,
     '',
+    // Pandoc's math reader converts no \\jobname, so Pandoc prints the
+    // formula as typed, the DOI in it included.
+    `A model $\\jobname 10.9999/jobname$ holds [@${KEY}].`,
+    '',
   ].join('\n');
   const v = verifySection(draft, BIB);
   const raw = v.record.citations.filter((c) => c.verdict === 'RAW_CITATION').map((c) => c.citekey);
-  for (const typed of ['Doe (2019)', 'doi:10.9999/fake.2019', 'doi:10.9999/defined', '(Ghost, 2019)', 'doi:10.9999/operator']) {
+  for (const typed of ['Doe (2019)', 'doi:10.9999/fake.2019', 'doi:10.9999/defined', '(Ghost, 2019)', 'doi:10.9999/operator', '10.9999/jobname']) {
     assert.ok(raw.includes(typed), `${typed} is RAW_CITATION: ${JSON.stringify(v.record.citations)}`);
   }
   assert.equal(v.record.citations.find((c) => c.citekey === KEY)?.verdict, 'OK', 'the citation in the first item is read and verifies');
@@ -220,6 +225,32 @@ test('verify without Pandoc: `$` signs in two definitions of one term hide no ci
   const raw = v.record.citations.filter((c) => c.verdict === 'RAW_CITATION').map((c) => c.citekey);
   assert.ok(raw.includes('doi:10.9999/defined'), `the DOI is RAW_CITATION: ${JSON.stringify(v.record.citations)}`);
   assertEachNotFound(v, [['a quotation between $ signs in two definitions', BAD[2]!]]);
+});
+
+test('verify without Pandoc: math that runs on in a definition hides no citation or quotation after it', () => {
+  // Inside a definition, Pandoc reads `$a` and `+ b$` as one formula across
+  // the line that looks like a list item. Read as two `$` signs, the second
+  // would open math up to `($n$`, hiding the quotation and its citation.
+  // The helper's draft cites `[@islands]`, KEY.
+  const draft = ['# Introduction', '', quotationAfterMathInDefinition(BAD[2]!)[0]!, ''].join('\n');
+  const v = verifySection(draft, BIB, { PATH: pathWithoutPandoc() });
+  assert.equal(v.record.citations.find((c) => c.citekey === KEY)?.verdict, 'OK', `the citation after the formula is read\n${v.out}`);
+  assertEachNotFound(v, [['a quotation after math that runs on in a definition', BAD[2]!]]);
+});
+
+test("verify without Pandoc: a bare DOI in math with a siunitx unit outside a unit's argument is RAW_CITATION and blocks", () => {
+  // Pandoc's math reader converts \metre only in a unit's argument
+  // (`\SI{3}{\metre}`), so Pandoc prints `$\metre 10.9999/metre$` as typed,
+  // the DOI included. Without Pandoc nothing asks its reader, so the
+  // grammar reads that itself.
+  const draft = ['# Introduction', '', `A model $\\metre 10.9999/metre$ holds, as does $\\SI{3}{\\metre} = 10.0001/n$ [@${KEY}].`, ''].join('\n');
+  const v = verifySection(draft, BIB, { PATH: pathWithoutPandoc() });
+  const raw = v.record.citations.filter((c) => c.verdict === 'RAW_CITATION').map((c) => c.citekey);
+  assert.deepEqual(raw, ['10.9999/metre'], JSON.stringify(v.record.citations));
+  assert.equal(v.record.citations.find((c) => c.citekey === KEY)?.verdict, 'OK', v.out);
+  assert.match(v.out, /Pandoc is not installed/);
+  assert.equal(v.status, 2, v.out);
+  assert.equal(v.record.status, 'failed');
 });
 
 test("verify: a decade or a clipped word in single marks is an apostrophe, and verifies clean", () => {

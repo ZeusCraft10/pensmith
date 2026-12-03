@@ -20,6 +20,7 @@
 // PURE module: no I/O.
 
 import { trimIdentifierTail } from './doi.js';
+import { argumentEnd, unitsOutsideUnitArgument, unlistedMathCommands } from './tex-math.js';
 
 /** One cited work inside a cluster. */
 export interface CiteItem {
@@ -315,17 +316,35 @@ function closesFence(text: string, ch: string, size: number): boolean {
   return n >= size && BLANK_TEXT.test(body.slice(n));
 }
 
+/**
+ * The first of lines `i + 1` to `last` that closes a fenced code block
+ * opening at line `i` (closesFence), indented at least as far as the
+ * opener where `closerIndented`; or -1, for no closer or no opener there.
+ */
+function fenceCloser(ls: readonly MdLine[], i: number, last: number, closerIndented = false): number {
+  const m = FENCE_OPEN.exec(ls[i]!.text);
+  if (!m || !FENCE_INFO.test(m[2]!)) return -1;
+  const indent = indentWidth(ls[i]!.text);
+  for (let j = i + 1; j <= last; j += 1) {
+    const t = ls[j]!.text;
+    if (closesFence(t, m[1]![0]!, m[1]!.length) && (!closerIndented || indentWidth(t) >= indent)) return j;
+  }
+  return -1;
+}
+
 // A line that opens a list item for sure: inside a list, it starts the next
 // item, which a code span cannot run into. A horizontal rule is not one.
 const OPENS_ITEM = /^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+(?![-*_][ \t]*[-*_][ \t]*[-*_])\S/;
 // What may number an ordered list item in Pandoc: a number, `#`, a letter or
 // a roman numeral.
 const ORDINAL = String.raw`\d{1,9}|#|[A-Za-z]|[ivxlcdmIVXLCDM]{1,8}`;
+// An ordinal or an example label (`@`, `@good`).
+const LIST_ORDINAL = String.raw`${ORDINAL}|@[\w-]*`;
 // A line that may open a list item (any Pandoc marker, a lone capital or a
 // roman numeral included), a footnote or a definition. An indented line after
 // one may continue it, so it is never taken for an indented code block.
 const MAY_OPEN_ITEM = new RegExp(
-  String.raw`^[ \t]*(?:[-*+]|\(?(?:${ORDINAL}|@[\w-]*)[.)])(?:[ \t]|$)|^ {0,3}\[\^[^\]\s]+\]:|^ {0,3}[:~](?:[ \t]|$)`,
+  String.raw`^[ \t]*(?:[-*+]|\(?(?:${LIST_ORDINAL})[.)])(?:[ \t]|$)|^ {0,3}\[\^[^\]\s]+\]:|^ {0,3}[:~](?:[ \t]|$)`,
 );
 const ATX_HEADING = /^ {0,3}#{1,6}(?:[ \t]|$)/;
 // A horizontal rule, or the underline of a setext heading.
@@ -436,39 +455,303 @@ function laxLinkTargetEnd(md: string, at: number): number {
   return md[q] === ')' ? q + 1 : -1;
 }
 
-// A line that may start a list item, a footnote, a definition, a line of a
-// line block or a table row, a rule or a setext underline, or a fence. In a
-// list item, a definition or a line block, math that reaches one may end in
-// another item, definition or line, where Pandoc reads no math and prints
-// the text, so the grammar reads it as prose. In a paragraph none of these
-// can interrupt it, and Pandoc reads the math across them.
-function mayEndMath(text: string): boolean {
-  return MAY_OPEN_ITEM.test(text) || LINE_BLOCK_LINE.test(text) || RULE_LINE.test(text) || FENCE_OPEN.test(text);
+// Where math may run on to.
+//
+// Pandoc splits a list into its items, a definition list into its
+// definitions, a line block into its lines and a footnote block into its
+// notes before it reads any inline markup, so `$...$` never runs from one of
+// these into the next, nor out of a definition's term, which is one line.
+// Inside one it runs on across any line that is not blank: a line that only
+// looks like a nested list item, a `|` line, a rule or a fence is text of the
+// same paragraph there, because the formula takes the line break before the
+// paragraph could end at it. A closing `$` read as an opener would make math
+// of the text up to the next `$`, so both ways matter.
+
+/** A block Pandoc splits off before it reads inlines: a list item, a definition, a line block, a note, a term. */
+interface Split {
+  kind: 'item' | 'definition' | 'lines' | 'note' | 'term';
+  /**
+   * The columns it takes off each later line in its parent's frame: a list
+   * item's content column, four for a definition or a note. A line indented
+   * less keeps its indentation, as a lazy line does in Pandoc.
+   */
+  dedent: number;
+  /** Its markers stand at most three columns into its parent's frame (false where the block's margin is not known). */
+  capped: boolean;
 }
-const LINE_BLOCK_LINE = /^[ \t]*\|/;
-// The line after a definition's term, which is one line: with no blank line
-// between them, the block that starts at the term is a definition list.
-const DEFINITION_LINE = /^ {0,3}[:~](?:[ \t]|$)/;
+
+// A list marker, its indentation removed: a bullet, or a number, `#`, a
+// letter, a roman numeral or an example label with `.` or `)` or in
+// brackets; then a space or the line's end.
+const ITEM_MARKER = new RegExp(String.raw`^(?:[-*+]|\((?:${LIST_ORDINAL})\)|(?:${LIST_ORDINAL})[.)])(?= |$)`);
+const BULLET_RULE = /^(?:(?:\* *){3,}|(?:- *){3,}|(?:_ *){3,})$/;
+// A definition's marker; a footnote's label `[^1]`, which ends a footnote's
+// text, and its opening `[^1]:`; a line block's `|`.
+const DEFINITION_MARKER = /^[:~] /;
+const NOTE_LABEL = /^\[\^[^\]\s]+\]/;
+const NOTE_OPENS = new RegExp(`${NOTE_LABEL.source}:`);
+const LINE_OPENS = /^\|(?: |$)/;
+
+/** `text` with each tab widened to the next multiple of four columns, as Pandoc counts them. */
+function expandTabs(text: string): string {
+  if (!text.includes('\t')) return text;
+  let out = '';
+  for (const ch of text) out += ch === '\t' ? ' '.repeat(4 - (out.length % 4)) : ch;
+  return out;
+}
 
 /**
- * The end of TeX math that opens at `at` (a `$`), or -1: `$...$` with no
- * space inside either `$` and no digit after the closing one, or `$$...$$`,
- * neither across a blank line nor, in a block that holds items
- * (BlockContext.holdsItems), into a line that may open another (mayEndMath).
+ * The content column of the list item `t` opens, counted from its marker
+ * (the marker and one to four spaces after it), or -1 where `t`, a line
+ * without its indentation, opens none: a rule, `p. 5`, or a capital with a
+ * full stop before a single space (`A. Smith` is a name).
  */
-function mathEnd(md: string, at: number, inItems: boolean): number {
+function listContentColumn(t: string): number {
+  if (BULLET_RULE.test(t) || /^p\. \d/.test(t)) return -1;
+  const m = ITEM_MARKER.exec(t);
+  if (!m) return -1;
+  const w = m[0].length;
+  if (/^[A-Z]\.$/.test(m[0]) && t.length > w + 1 && t[w + 1] !== ' ') return -1;
+  if (t.length === w) return w + 1;
+  const spaces = /^ */.exec(t.slice(w))![0].length;
+  return spaces >= 5 ? w + 1 : w + spaces;
+}
+
+/** The indentation `indent` (columns) has in the frame inside `splits`. */
+function indentIn(splits: readonly Split[], indent: number): number {
+  let r = indent;
+  for (const s of splits) if (r >= s.dedent) r -= s.dedent;
+  return r;
+}
+
+/** A line's indentation in columns, and its text after it. */
+function indentAndText(text: string): { indent: number; t: string } {
+  const wide = expandTabs(text);
+  const t = wide.trimStart();
+  return { indent: wide.length - t.length, t };
+}
+
+/** Whether `text` opens a definition at its list's margin. */
+function definitionLine(text: string): boolean {
+  const { indent, t } = indentAndText(text);
+  return indent <= 2 && DEFINITION_MARKER.test(t);
+}
+
+// A line Pandoc reads as a raw HTML block of its own: a block-level tag
+// (opening or closing) with nothing after it, a processing instruction, or
+// a whole comment. With text after the tag, the line may still be a term.
+const HTML_BLOCK_LINE = new RegExp(
+  String.raw`^(?:<\/?(?:address|applet|area|article|aside|audio|blockquote|body|button|canvas|caption|center|col|colgroup|dd|del|details|dir|div|dl|dt|embed|fieldset|figcaption|figure|footer|form|frameset|h[1-6]|head|header|hgroup|hr|html|iframe|ins|isindex|li|main|map|menu|meta|nav|noframes|noscript|object|ol|output|p|pre|progress|script|section|source|style|summary|svg|table|tbody|td|textarea|tfoot|th|thead|tr|ul|video)(?:[ \t][^>]*)?\/?>|<\?.*\?>|<!--.*-->)[ \t]*$`,
+  'i',
+);
+
+/**
+ * Whether `text`, the first line of a block, may be a definition list's
+ * term: text Pandoc reads as a paragraph's line, not a heading, a list item,
+ * a line block's line, a note, a block quote, a rule or a raw HTML block. A
+ * fence that never closes is text, so it may be one.
+ */
+function termLine(text: string): boolean {
+  const { indent, t } = indentAndText(text);
+  return indent < 4 && t !== '' && !ATX_HEADING.test(t) && listContentColumn(t) < 0 && !LINE_OPENS.test(t) &&
+    !NOTE_OPENS.test(t) && !t.startsWith('>') && !BULLET_RULE.test(t) && !HTML_BLOCK_LINE.test(t);
+}
+
+/**
+ * Whether a block that opens with a definition's marker at each line of
+ * `ls` continues a definition list. Pandoc reads it as a paragraph
+ * otherwise. One blank line must stand between it and a one-line term, or a
+ * block of the same list: a term with a definition right under it, one that
+ * opens with a definition that continues the list, or a definition's
+ * indented text, which may stand after any number of blank lines. A
+ * definition line further down a paragraph, a list item or a code block
+ * above is text there. Each block's answer depends only on the block above
+ * it, so one pass from the top decides every block.
+ */
+function definitionBlocks(ls: readonly MdLine[]): (line: number) => boolean {
+  const blank = (i: number): boolean => BLANK_TEXT.test(ls[i]!.text);
+  // The last line of each block that a `:` block one blank line under it continues.
+  const continued = new Set<number>();
+  // For the block above: whether a `:` block one blank line under it, and a
+  // definition's indented text any number of blank lines under it, continue
+  // the list.
+  let asDefinition = false;
+  let asIndentedText = false;
+  let above = -1; // the block above's last line
+  for (let start = 0; start < ls.length; start += 1) {
+    if (blank(start)) continue;
+    let end = start;
+    while (end + 1 < ls.length && !blank(end + 1)) end += 1;
+    // This block, as a definition and as a definition's indented text.
+    const ownDefinition: boolean = asDefinition && above === start - 2;
+    const ownIndentedText: boolean = asIndentedText;
+    // A term and its definition, whatever follows them in the block. A line
+    // that opens with `:` is a term too when a definition follows it.
+    const term = termLine(ls[start]!.text) && fenceCloser(ls, start, end) < 0;
+    if (term && start < end && definitionLine(ls[start + 1]!.text)) asDefinition = asIndentedText = true;
+    else if (definitionLine(ls[start]!.text)) asDefinition = asIndentedText = ownDefinition;
+    else if (ls.slice(start, end + 1).every((l) => indentAndText(l.text).indent >= 4)) asDefinition = asIndentedText = ownIndentedText;
+    else {
+      // A term alone, one line (termLine).
+      asDefinition = start === end && term;
+      asIndentedText = false;
+    }
+    if (asDefinition) continued.add(end);
+    above = end;
+    start = end;
+  }
+  // A block two lines under a block's last line has one blank line between them.
+  return (line) => continued.has(line - 2);
+}
+
+/**
+ * Where math that opens in the block at line `first` may run on to:
+ * `endsAt(a, b)` says whether math that opens on line `a` ends at the line
+ * break before line `b`, a later line of the same paragraph. Each line is
+ * placed in the splits Pandoc makes (Split), from the block's first line
+ * down, once math that opens in the block asks. `inList` says the block is
+ * in a list whose margin is not known; `closedFence(i)` that a fence opening
+ * at line `i` closes; `continuesDefinitions(i)` that a block opening with a
+ * definition at line `i` continues a definition list (definitionBlocks);
+ * `inInline(o)` that offset `o` is in math or code read earlier, so a line
+ * that starts there opens nothing.
+ */
+function mathLines(
+  ls: readonly MdLine[],
+  first: number,
+  inList: boolean,
+  closedFence: (line: number) => boolean,
+  continuesDefinitions: (line: number) => boolean,
+  inInline: (offset: number) => boolean,
+): (a: number, b: number) => boolean {
+  const placed: Split[][] = []; // the splits each line ends in, from `first` on
+  const indents: Array<{ indent: number; t: string }> = []; // each line's, from `first` on
+  const indentOf = (line: number): { indent: number; t: string } => (indents[line - first] ??= indentAndText(ls[line]!.text));
+  // A block that opens at the margin with no list marker stands in no list
+  // item, whatever list is above it: a `:` or `[^1]:` line there opens a
+  // definition or a note only as it would outside a list.
+  const head = indentOf(first);
+  const listed = inList && (head.indent > 0 || listContentColumn(head.t) >= 0);
+  // How many of `splits` line `line` stays in: it ends the outermost split
+  // that it opens a sibling of, or that cannot run on into it.
+  const kept = (splits: readonly Split[], line: number): number => {
+    if (splits.length === 0) return 0;
+    const { indent, t } = indentOf(line);
+    let r = indent; // its indentation in the frame inside the splits before `k`
+    for (let k = 0; k < splits.length; k += 1) {
+      const s = splits[k]!;
+      const ends =
+        s.kind === 'term' ||
+        (s.kind === 'item' && r < s.dedent && ((listContentColumn(t) >= 0 && (!s.capped || r <= 3)) || closedFence(line))) ||
+        (s.kind === 'definition' && DEFINITION_MARKER.test(t) && (!s.capped || r <= 2)) ||
+        (s.kind === 'note' && NOTE_LABEL.test(t) && r <= 3) ||
+        (s.kind === 'lines' && r === 0);
+      if (ends) return k;
+      if (r >= s.dedent) r -= s.dedent;
+    }
+    return splits.length;
+  };
+  // The splits line `line` ends in, given those of the line before it.
+  const place = (before: readonly Split[], line: number): Split[] => {
+    const j = line - first;
+    // After the first line, a line in no split opens none: a line opens one
+    // only where it ends one or stands in a list item.
+    if (j > 0 && (before.length === 0 || inInline(ls[line]!.start))) return [...before];
+    const keep = kept(before, line);
+    const ended = before[keep]?.kind;
+    const out = before.slice(0, keep);
+    const own = indentOf(line);
+    let t = own.t;
+    let r = indentIn(out, own.indent);
+    // A block in a list that opens with no marker continues an item whose
+    // content column is its own indentation.
+    if (j === 0 && listed && listContentColumn(t) < 0) {
+      out.push({ kind: 'item', dedent: r, capped: false });
+      r = 0;
+    }
+    const lineStart = out.length;
+    let fresh = j === 0 || ended === 'lines' || ended === 'term';
+    for (;;) {
+      const capped = out.length > 0 || !listed;
+      const top = out.at(-1)?.kind;
+      const w = listContentColumn(t);
+      // A list item opens a block, continues a list (a sibling), or, in a
+      // list item's paragraph, opens a nested list.
+      if (w >= 0 && (!capped || r <= 3) && (fresh || ended === 'item' || top === 'item')) {
+        out.push({ kind: 'item', dedent: r + w, capped });
+        const rest = t.slice(w);
+        t = rest.trimStart();
+        r = rest.length - t.length;
+        fresh = true;
+        continue;
+      }
+      // A definition follows its term or another definition, or opens a
+      // block that continues a definition list.
+      const opensBlock = j === 0 && out.length === lineStart;
+      if (DEFINITION_MARKER.test(t) && (!capped || r <= 2) &&
+        ((opensBlock && (listed || continuesDefinitions(first))) || ended === 'definition' || ended === 'term')) {
+        out.push({ kind: 'definition', dedent: 4, capped });
+        // The marker takes the spaces up to the fourth column, or all of
+        // them where there are fewer; the rest indent the definition's text.
+        const spaces = /^ */.exec(t.slice(1))![0].length;
+        const reach = Math.max(1, 3 - r);
+        t = t.slice(1).trimStart();
+        r = spaces >= reach ? spaces - reach : 0;
+        fresh = true;
+        continue;
+      }
+      if (NOTE_OPENS.test(t) && r <= 3 && out.length === 0 && !listed && (fresh || ended === 'note')) {
+        out.push({ kind: 'note', dedent: 4, capped: true });
+        t = t.slice(t.indexOf(':') + 1).trimStart();
+        r = 0;
+        fresh = true;
+        continue;
+      }
+      if (fresh && r === 0 && LINE_OPENS.test(t)) {
+        out.push({ kind: 'lines', dedent: 0, capped: true });
+        break;
+      }
+      // A paragraph's first line is a term when a definition follows it.
+      const next = line + 1 < ls.length ? indentOf(line + 1) : null;
+      if (fresh && t !== '' && next && DEFINITION_MARKER.test(next.t) && indentIn(out, next.indent) <= 2) {
+        out.push({ kind: 'term', dedent: 0, capped: true });
+      }
+      break;
+    }
+    return out;
+  };
+  return (a, b) => {
+    for (let line = first + placed.length; line <= a; line += 1) placed.push(place(placed.at(-1) ?? [], line));
+    const splits = placed[a - first]!;
+    return kept(splits, b) < splits.length;
+  };
+}
+
+/**
+ * The end of TeX math that opens at `at` (a `$`) on line `line`, or -1:
+ * `$...$` with no space inside either `$` and no digit after the closing one,
+ * or `$$...$$`, neither across a blank line nor into a line where Pandoc
+ * splits the block (`endsAt`, mathLines).
+ */
+function mathEnd(md: string, at: number, line: number, endsAt: (a: number, b: number) => boolean): number {
   const display = md[at + 1] === '$';
   let q = at + (display ? 2 : 1);
   if (!display && (q >= md.length || /\s/.test(md[q]!))) return -1;
-  for (; q < md.length; q += 1) {
+  for (let b = line; q < md.length; q += 1) {
     const ch = md[q]!;
-    if (ch === '\\') { q += 1; continue; }
-    if (ch === '\n') {
-      if (blankLineAt(md, q)) return -1;
-      if (inItems) {
-        const next = md.indexOf('\n', q + 1);
-        if (mayEndMath(md.slice(q + 1, next === -1 ? md.length : next).replace(/\r$/, ''))) return -1;
+    if (ch === '\\') {
+      // A backslash takes the next character, a line break too (Pandoc then
+      // reads on past a blank line), but not into a block Pandoc split off.
+      if (md[q + 1] === '\n') {
+        b += 1;
+        if (endsAt(line, b)) return -1;
       }
+      q += 1;
+      continue;
+    }
+    if (ch === '\n') {
+      b += 1;
+      if (blankLineAt(md, q) || endsAt(line, b)) return -1;
     }
     if (ch !== '$') continue;
     if (display) return md[q + 1] === '$' ? q + 2 : -1;
@@ -522,17 +805,10 @@ interface BlockContext {
   tildeInterrupts: boolean;
   /** The block is in a list for sure. */
   inList: boolean;
-  /**
-   * The block may hold list items, definitions or line-block lines, so math
-   * that opens in it ends at a line break before a line that may open
-   * another (mathEnd): it is in a list, its first line may open an item or a
-   * line-block line, or its second is a definition's `:` line (a definition
-   * list may start at its term, so math in its term or in any of its
-   * definitions ends at the next `:` line).
-   */
-  holdsItems: boolean;
   /** The index of the line that closes a fence opening at a line, or -1. */
   fenceEnd: (line: number) => number;
+  /** Whether a block opening with a definition at a line continues a definition list (definitionBlocks). */
+  continuesDefinitions: (line: number) => boolean;
 }
 
 /**
@@ -558,6 +834,10 @@ function scanBlock(md: string, ls: readonly MdLine[], first: number, ctx: BlockC
   let keyEnd = -1; // where the last citation key read ended
   const opens: number[] = []; // where each open bracket that may be a link's text opened
   const advanceTo = (q: number): void => { p = q; while (li < ls.length - 1 && ls[li]!.end < p) li += 1; };
+  // Where math that opens in the block may run on to.
+  const mathEndsAt = mathLines(
+    ls, first, ctx.inList, (i) => ctx.fenceEnd(i) >= 0, ctx.continuesDefinitions, (o) => inSorted(out.math, o) || inSorted(out.code, o),
+  );
   for (;;) {
     if (p >= ls[li]!.end) {
       const nx = li + 1;
@@ -635,7 +915,7 @@ function scanBlock(md: string, ls: readonly MdLine[], first: number, ctx: BlockC
       };
       if (c === '<' && (construct(AUTOLINK_AT) || construct(HTML_COMMENT_AT) || construct(HTML_TAG_AT))) continue;
       if (c === '$') {
-        const end = mathEnd(md, p, ctx.holdsItems);
+        const end = mathEnd(md, p, li, mathEndsAt);
         if (end > 0 && end <= blockEnd) {
           out.math.push([p, end]);
           advanceTo(end);
@@ -722,7 +1002,12 @@ const BLOCK_READINGS: readonly BlockReading[] = [
  * inline code spans every reading of a block's backticks agrees on), markup
  * and math; `pandocCode` keeps each inline code span Pandoc's rules give.
  */
-function readStructure(md: string, ls: readonly MdLine[], br: BlockReading): { code: Range[]; markup: Range[]; math: Range[]; pandocCode: Range[] } {
+function readStructure(
+  md: string,
+  ls: readonly MdLine[],
+  br: BlockReading,
+  continuesDefinitions: (line: number) => boolean,
+): { code: Range[]; markup: Range[]; math: Range[]; pandocCode: Range[] } {
   const blockCode: Range[] = [];
   const code: Range[] = []; // inline code spans
   const pandocCode: Range[] = [];
@@ -731,18 +1016,7 @@ function readStructure(md: string, ls: readonly MdLine[], br: BlockReading): { c
   const fenceEnds = new Map<number, number>();
   const fenceEnd = (i: number): number => {
     let end = fenceEnds.get(i);
-    if (end === undefined) {
-      end = -1;
-      const m = FENCE_OPEN.exec(ls[i]!.text);
-      if (m && FENCE_INFO.test(m[2]!)) {
-        const indent = indentWidth(ls[i]!.text);
-        for (let j = i + 1; j < ls.length; j += 1) {
-          const t = ls[j]!.text;
-          if (closesFence(t, m[1]![0]!, m[1]!.length) && (!br.closerIndented || indentWidth(t) >= indent)) { end = j; break; }
-        }
-      }
-      fenceEnds.set(i, end);
-    }
+    if (end === undefined) fenceEnds.set(i, (end = fenceCloser(ls, i, ls.length - 1, br.closerIndented)));
     return end;
   };
 
@@ -799,9 +1073,9 @@ function readStructure(md: string, ls: readonly MdLine[], br: BlockReading): { c
       closed = false;
       continue;
     }
-    const holdsItems = inList || MAY_OPEN_ITEM.test(text) || LINE_BLOCK_LINE.test(text) ||
-      (i + 1 < ls.length && DEFINITION_LINE.test(ls[i + 1]!.text));
-    const ctx: BlockContext = { heading: ATX_HEADING.test(text), endsAtRule: br.rawBlocks, tildeInterrupts: br.tildeInterrupts, inList, holdsItems, fenceEnd };
+    const ctx: BlockContext = {
+      heading: ATX_HEADING.test(text), endsAtRule: br.rawBlocks, tildeInterrupts: br.tildeInterrupts, inList, fenceEnd, continuesDefinitions,
+    };
     const block = scanBlock(md, ls, i, ctx, PANDOC_READING);
     markup.push(...block.markup);
     math.push(...block.math);
@@ -845,7 +1119,10 @@ function structureOf(md: string): Structure {
   const readings = ls.some((l) => FENCE_OPEN.test(l.text) || HTML_COMMENT_OPENS.test(l.text) || RULE_LINE.test(l.text))
     ? BLOCK_READINGS
     : BLOCK_READINGS.slice(0, 1);
-  const [first, ...rest] = readings.map((br) => readStructure(md, ls, br));
+  // Every reading asks the same of a block that opens with a definition.
+  let definitions: ((line: number) => boolean) | null = null;
+  const continuesDefinitions = (line: number): boolean => (definitions ??= definitionBlocks(ls))(line);
+  const [first, ...rest] = readings.map((br) => readStructure(md, ls, br, continuesDefinitions));
   const tables = tableRanges(md);
   // Math outside anything that may be a table (Structure.math).
   const firstMath = first!.math.filter(([a, b]) => !tables.some(([x, y]) => a < y && b > x));
@@ -1170,11 +1447,24 @@ export interface RawCitation {
   raw: string;
 }
 
+export interface RawCitationOptions {
+  /**
+   * The TeX of each formula Pandoc's math reader cannot convert, as Pandoc's
+   * reading holds it (mathPandocCannotRead in verify/pandoc-reading.ts).
+   * Pandoc prints those as typed, so a DOI in one is typed text, whatever
+   * commands it holds.
+   */
+  unconvertedMath?: ReadonlySet<string>;
+}
+
+// The months, and their abbreviations before a full stop.
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const MONTH_ABBREVIATIONS = ['Jan', 'Feb', 'Mar', 'Apr', 'Jun', 'Jul', 'Aug', 'Sep', 'Sept', 'Oct', 'Nov', 'Dec'];
 // Words that sit before a year in brackets but are not names: dates, and the
 // laws, treaties, events and studies that are named with their year.
 const NOT_A_NAME = String.raw`(?!(?:${[
-  'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December',
-  'Jan', 'Feb', 'Mar', 'Apr', 'Jun', 'Jul', 'Aug', 'Sep', 'Sept', 'Oct', 'Nov', 'Dec',
+  ...MONTHS,
+  ...MONTH_ABBREVIATIONS,
   'Spring', 'Summer', 'Autumn', 'Fall', 'Winter',
   'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday',
   'In', 'On', 'At', 'The', 'This', 'That', 'These', 'Those', 'Since', 'From', 'By', 'Until', 'Till', 'During',
@@ -1372,8 +1662,9 @@ const TITLE_SMALL_WORDS: ReadonlySet<string> = new Set([
 ]);
 
 // Words that open a sentence as adverbs or conjunctions (`However, vol. 2,
-// p. 45 says ...`), not as a title; an adverb in -ly is one too. After a
-// name or in a bracket the same word may be a title (`G. Ghost, Monthly`).
+// p. 45 says ...`), not as a title; an adverb in -ly is one too, after a
+// sentence's stop. After a name, a colon or in a bracket a word in -ly may
+// be a title (`G. Ghost, Monthly`, `In: Quarterly`, `London: Monthly`).
 const SENTENCE_OPENERS: ReadonlySet<string> = new Set([
   'however', 'moreover', 'furthermore', 'further', 'thus', 'hence', 'therefore', 'here', 'there', 'then', 'now',
   'also', 'indeed', 'again', 'still', 'yet', 'instead', 'meanwhile', 'nevertheless', 'nonetheless', 'otherwise',
@@ -1382,14 +1673,21 @@ const SENTENCE_OPENERS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * What a text opens after: a sentence's stop or a block's start, or a
+ * colon, where a listed opener starts a sentence but a word in -ly may be
+ * a title (`In: Quarterly`). Undefined where neither surely stands before it.
+ */
+type Opening = 'sentence' | 'colon' | undefined;
+
+/**
  * Whether `segment` reads as a title or a name, not as a clause: each word
  * capitalised or a word a title holds in lower case, one at least
  * capitalised (`Phantom Letters`, `Journal of Things`, but not `Kant argues`,
- * nor a lone `However` or `Specifically` that `opensSentence`).
+ * nor a lone `However`, nor a lone `Specifically` that opens a sentence).
  */
-function titleLike(segment: string, opensSentence: boolean): boolean {
+function titleLike(segment: string, opens?: Opening): boolean {
   const words = segment.replace(/[*_"“”‘’]/g, ' ').split(/\s+/).filter(Boolean);
-  if (opensSentence && words.length === 1 && (SENTENCE_OPENERS.has(words[0]!.toLowerCase()) || /ly$/i.test(words[0]!))) return false;
+  if (opens && words.length === 1 && (SENTENCE_OPENERS.has(words[0]!.toLowerCase()) || (opens === 'sentence' && /ly$/i.test(words[0]!)))) return false;
   return words.some((w) => /^\p{Lu}/u.test(w)) && words.every((w) => /^\p{Lu}/u.test(w) || TITLE_SMALL_WORDS.has(w));
 }
 
@@ -1409,20 +1707,64 @@ function inEntry(md: string, start: number, end: number): boolean {
   // before them: a comma, a semicolon, a colon, a bracket or a full stop.
   const m = /(^|[,;:([]|\.\s)([^,;:([]*)[,.]$/.exec(lead);
   const lineStart = start - before.length;
-  return titleLike(m?.[2] ?? '', m?.[1] === '' && sentenceOpensAt(md, lineStart));
+  return titleLike(m?.[2] ?? '', m?.[1] === ':' ? 'colon' : m?.[1] === '' ? sentenceOpensAt(md, lineStart) : undefined);
 }
 
+// A capitalised word, an initial with its full stop, or joined initials
+// (`G.H.`, `J.R.R.`, `J.-P.`).
+const NAME_TOKEN = String.raw`(?:\p{Lu}\.(?:-?\p{Lu}\.)+|\p{Lu}[\p{L}'’-]*\.?)`;
+// The end of a byline, its closing marks taken off (sentenceOpensAt), where
+// a full stop after a capitalised word ends a name, not a sentence: `et
+// al.`, given names or initials after a comma (`Ghost, G.`, `Ghost, Gerald
+// H.`, `Smith, J.R.R.`), or two capitalised words or more (`Gerald Ghost.`,
+// `Smith J.`).
+const BYLINE_END = new RegExp(
+  String.raw`(?:\bet al\.|,[ \t]*${NAME_TOKEN}(?:[ \t]+${NAME_TOKEN})*|(?:^|[^\p{L}\p{N}.'’-])${NAME_TOKEN}(?:[ \t]+${NAME_TOKEN})+)$`,
+  'u',
+);
+// A date and the stop after it at the end of a line, its closing marks
+// taken off: a year (`2020.`, `2020a.`, `the 1780s.`), `n.d.`, or a bracket
+// that holds a year, `n.d.` or `in press` (`(2020).`, `(2020, March 3).`,
+// `(March 2020).`).
+const YEAR = String.raw`(?<![\p{L}\p{N}])(?:1\d|20)\d{2}[a-z]?(?!\p{N})`;
+const DATE_END = new RegExp(
+  String.raw`(?:${YEAR}[.!?]|(?<![\p{L}\p{N}])n\.[ \t]?d\.|\([^()]*(?:${YEAR}|n\.[ \t]?d\.|in press|forthcoming)[^()]*\)[.!?])$`,
+  'u',
+);
+// A month, and its day, before a year (`in March 1781.`).
+const MONTH_BEFORE = new RegExp(String.raw`\b(?:${MONTHS.join('|')}|(?:${MONTH_ABBREVIATIONS.join('|')})\.)(?:[ \t]+\d{1,2},?)?[ \t]*$`);
+
 /**
- * Whether a sentence surely opens at `at`, the start of a line: the line
- * opens a block, or the line before ends a sentence in a word in lower case
- * (`... is old.`). After a capitalised word or `et al.` the stop may end a
- * name in an entry (`Ghost, G.`, `Ghost, Gerald.`), so it does not count.
+ * Whether a sentence surely opens at `at`, the start of a line, and after
+ * what (Opening): the line opens a block, or the line before ends in a
+ * colon, or ends a sentence with a stop after a word in lower case (`... is
+ * old.`), a number (`Fig. 2.`), a closing bracket (`[@k].`, `(see above).`)
+ * or a capitalised word (`by Kant.`). In an entry the stop may end something
+ * else, so it does not count there:
+ * - after a byline's names or `et al.` (`Ghost, G.`, `Smith, J.R.R.`);
+ * - after a date that follows a stop, a comma, a name or a title word, the
+ *   author-date shape (`Ghost, G. 2020.`, `Ghost GH (2020).`, `Phantom
+ *   letters. 2020.`), where `in 1781.` and `in March 1781.` end a sentence;
+ * - after a bracket of title words, as a publisher (`(Phantom Press).`), but
+ *   not an acronym (`(CPR).`).
  */
-function sentenceOpensAt(md: string, at: number): boolean {
+function sentenceOpensAt(md: string, at: number): Opening {
   const eol = md.indexOf('\n', at);
-  if (opensBlock(md, at, md.slice(at, eol === -1 ? md.length : eol))) return true;
+  if (opensBlock(md, at, md.slice(at, eol === -1 ? md.length : eol))) return 'sentence';
   const prev = md.slice(md.lastIndexOf('\n', at - 2) + 1, at).trimEnd();
-  return /(?:^|[^\p{L}\p{N}])\p{Ll}[\p{L}\p{N}]*[.!?][)\]"'”’*_]*$/u.test(prev) && !/\bet al\.$/u.test(prev);
+  // The line before without the quote marks or emphasis that close it.
+  const bare = prev.replace(/["'”’*_]+$/u, '');
+  if (bare.endsWith(':')) return 'colon';
+  const date = DATE_END.exec(bare);
+  if (date) {
+    const last = /\S*$/.exec(bare.slice(0, date.index).replace(MONTH_BEFORE, '').trimEnd())![0];
+    return last === '' || last === 'al' || /[.,;:]$/.test(last) || /^\p{Lu}/u.test(last) ? undefined : 'sentence';
+  }
+  const bracket = /\(([^()]*)\)[.!?]$/u.exec(bare);
+  if (bracket && titleLike(bracket[1]!) && !/^\s*\p{Lu}+\s*$/u.test(bracket[1]!)) return undefined;
+  if (/[\p{N})\]][.!?]$/u.test(bare)) return 'sentence';
+  if (/(?:^|[^\p{L}\p{N}])\p{Ll}[\p{L}\p{N}]*[.!?][)\]"'”’*_]*$/u.test(prev)) return /\bet al\.$/u.test(prev) ? undefined : 'sentence';
+  return /\p{Lu}[\p{L}\p{N}'’-]*[.!?]$/u.test(bare) && !BYLINE_END.test(bare) ? 'sentence' : undefined;
 }
 
 /** Whether `text`, one line, is the heading of a reference list (`References`, `## Bibliography`, `Works Cited`). */
@@ -1463,33 +1805,53 @@ function keySpans(c: Citation): Range[] {
 // TeX commands whose argument Pandoc prints as words, or as letters set
 // upright, not as a formula.
 const TEXT_COMMAND = /\\(?:text|textrm|textit|textbf|textsf|texttt|mathrm|mbox|operatorname\*?|mathtt|mathsf)\s*\{/g;
-// Commands texmath cannot convert: Pandoc then prints the whole span of math
-// as the TeX it was typed as, every word in it included.
+// Commands texmath cannot convert, named here as well as left off the list
+// of those it does (unlistedMathCommands): Pandoc then prints the whole span
+// of math as the TeX it was typed as, every word in it included. Unlike the
+// list, this reads a name right after `\\` too: TeX reads `\\ref` as a line
+// break and three letters, but texmath cannot convert an inline formula
+// holding it either, so without Pandoc this is what still catches it. (In a
+// display environment such as `aligned` texmath may convert it; there this
+// errs toward typed text.)
 const UNCONVERTED_COMMAND = /\\(?:textnormal|textup|textsc|textsl|textmd|emph|[hvf]box|framebox|makebox|parbox|url|href|cite[A-Za-z]*|footnote|ref|eqref|textcolor|color|verb|mathnormal|Bbb|unicode)(?![A-Za-z])/;
 
+/** TeX with each run of white space read as one space and none at the ends, as a span of the draft and Pandoc's reading of it compare. */
+const spacedTex = (tex: string): string => tex.replace(/\s+/g, ' ').trim();
+
 /**
- * The spans of `math` that Pandoc prints as a formula: math with no command
- * texmath cannot convert, outside the argument of a text command such as
- * `\text{...}` or `\operatorname{...}`. A bare DOI-like number or a volume
- * and its pages there is part of the formula (`$x = 10.0001/n$`).
+ * Whether Pandoc prints the span of math `body` (its `$` signs included) as
+ * the TeX it was typed as, not as a formula, because texmath cannot convert
+ * it: it holds a command texmath never converts in math
+ * (UNCONVERTED_COMMAND), a command, read as TeX reads it, that is not one
+ * texmath converts (unlistedMathCommands), or a siunitx unit outside a
+ * unit's argument (unitsOutsideUnitArgument); or Pandoc said so
+ * (`unconverted`, empty without Pandoc). Pandoc's answer is needed too
+ * because the list says nothing of where a command stands: `\right` is on
+ * it, but texmath cannot convert it with no delimiter after it.
  */
-function mathOutsideText(md: string, math: readonly Range[]): Range[] {
+function printedAsTyped(body: string, unconverted: ReadonlySet<string>): boolean {
+  return UNCONVERTED_COMMAND.test(body) || unlistedMathCommands(body).length > 0 || unitsOutsideUnitArgument(body).length > 0 ||
+    unconverted.has(spacedTex(body.replace(/^\$\$?|\$\$?$/g, '')));
+}
+
+/**
+ * The spans of `math` that Pandoc prints as a formula: math texmath can
+ * convert (printedAsTyped), outside the argument of a text command such as
+ * `\text{...}` or `\operatorname{...}`. A bare DOI-like number or a volume
+ * and its pages there is part of the formula (`$x = 10.0001/n$`); in math
+ * Pandoc prints as typed (`$\jobname 10.1234/abcd$`) it is typed text.
+ */
+function mathOutsideText(md: string, math: readonly Range[], unconverted: ReadonlySet<string>): Range[] {
   const out: Range[] = [];
   for (const [a, b] of math) {
     let from = a;
     const body = md.slice(a, b);
-    if (UNCONVERTED_COMMAND.test(body)) continue;
+    if (printedAsTyped(body, unconverted)) continue;
     TEXT_COMMAND.lastIndex = 0;
     for (let m = TEXT_COMMAND.exec(body); m; m = TEXT_COMMAND.exec(body)) {
       const open = a + m.index + m[0].length;
-      let depth = 1;
-      let k = open;
-      for (; k < b && depth > 0; k += 1) {
-        if (md[k] === '\\') k += 1;
-        else if (md[k] === '{') depth += 1;
-        else if (md[k] === '}') depth -= 1;
-      }
-      const close = depth === 0 ? k - 1 : b;
+      const end = argumentEnd(body, m.index + m[0].length - 1);
+      const close = end < 0 ? b : a + end - 1;
       out.push([from, open]);
       from = close;
       TEXT_COMMAND.lastIndex = Math.max(close - a, m.index + m[0].length);
@@ -1520,12 +1882,12 @@ function trimIdentifier(raw: string): string {
  * an entry are taken for part of a formula, and then only where Pandoc
  * prints a formula (mathOutsideText).
  */
-export function findRawCitations(md: string, cites: readonly Citation[] = findCitations(md)): RawCitation[] {
+export function findRawCitations(md: string, cites: readonly Citation[] = findCitations(md), opts: RawCitationOptions = {}): RawCitation[] {
   const { code, math, notProse } = structureOf(md);
   const patterns = typedCitationPatterns();
   const spans = cites.map(keySpans);
   const taken: Range[] = [...code, ...spans.flat()];
-  const mathOnly = mathOutsideText(md, math);
+  const mathOnly = mathOutsideText(md, math, new Set([...(opts.unconvertedMath ?? [])].map(spacedTex)));
   const overlaps = (a: number, b: number): boolean => taken.some(([x, y]) => a < y && b > x);
   const inCitation = (i: number): boolean => cites.some((c) => i >= c.start && i < c.end);
   let quoted: Range[] | null = null;
