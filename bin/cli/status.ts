@@ -26,7 +26,7 @@ import { EXIT_ERROR, EXIT_REFUSED } from '../lib/exit-codes.js';
 export const statusCommand = defineCommand({
   meta: {
     name: 'status',
-    description: 'Show the active paper state: phase, per-section status, and the next action.',
+    description: 'Show the state of the paper in the current folder: phase, per-section status, and the next action.',
   },
   async run() {
     const paperRoot = projectRoot();

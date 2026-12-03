@@ -19,7 +19,7 @@ import { projectRoot } from '../lib/paths.js';
 export const nextCommand = defineCommand({
   meta: {
     name: 'next',
-    description: 'Resolve and execute the next pending action for the active paper.',
+    description: 'Resolve and execute the next pending action for the paper in the current folder.',
   },
   // Declare the four global flags so `pensmith next --yolo` parses; they are
   // forwarded into the dispatched verb's args via dispatchVerb (C3-HIGH-2).

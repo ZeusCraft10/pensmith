@@ -29,7 +29,7 @@ async function generate() {
     const result = await build({ ...BUILD_OPTIONS, entryPoints: [b.entry], outfile: path.join(pluginDir, b.out), metafile: true });
     const [output] = result.outputFiles;
     if (output.text.includes('new Buffer(')) {
-      throw new Error(`${b.out} calls new Buffer(), which prints DEP0005 for users; patch it in BUFFER_PATCHES`);
+      throw new Error(`${b.out} calls new Buffer(), which prints DEP0005 for users; patch it in BUFFER_PATCHES in scripts/bundle-options.mjs`);
     }
     files.set(b.out, Buffer.from(output.contents));
     built.push({ out: b.out, metafile: result.metafile });

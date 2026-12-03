@@ -1,6 +1,7 @@
 # pensmith resume
 
-> Resume an interrupted workflow: summarize the last handoff, compute the next work verb, and dispatch it.
+> Run the next step for the paper in the current folder, as `pensmith next` does. It would first print the
+> handoff summary from `.paper/HANDOFF.json`, but nothing writes that file yet.
 
 <capability_check>
 required:
@@ -26,7 +27,7 @@ structurally incapable of returning `{ verb:'resume' }`.
 
 ## Body
 
-1. **Read HANDOFF.json** (summary only, via `safeReadHandoff()` — `existsSync` + `JSON.parse` + `HandoffSchema.safeParse`, never throws). Print to stderr: `pensmith resume: last at phase='X', section='Y'. Next: Z`. If HANDOFF absent or done, skip the summary print.
+1. **Read HANDOFF.json** (summary only, via `safeReadHandoff()` — `existsSync` + `JSON.parse` + `HandoffSchema.safeParse`, never throws). Print to stderr: `pensmith resume: last at phase='X', section='Y'. Next: Z`. If HANDOFF absent or done, skip the summary print. Nothing writes HANDOFF.json yet, so the summary is skipped.
 
 2. **Read the paper mode** via `readGoalFromConfig(paperRoot)` + `stopAfterResearchFor(config)`.
 

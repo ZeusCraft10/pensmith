@@ -87,22 +87,14 @@ export const EXPECTED_PROMPT_HASHES: Record<string, string> = {
   // already carries (the prompt body is byte-stable on creation — both surfaces
   // then agree and loadPrompt('smoother') succeeds WITHOUT the pending bypass).
   'smoother':            'ee934f8eee89bf239a95bd8b3eebf04f7802eeb39b0cadb8510c5cddc49097f5',  // Phase 4 D-12 (re-pinned real at Plan 04-05 Task 4 — WN-3 lockstep with repo-files pin)
-  // Phase 5 05-CONTEXT.md D-12 — hash-pinned claim-support + orphan-label prompts
-  // (Plans 05-02/05-03). These are the ACTIVE Phase-5 advisory prompts: claim-support
-  // is invoked from bin/lib/verify/pass2.ts (Pass 2 claim-support) and orphan-label
-  // from bin/lib/verify/pass4.ts (Pass 4 Step-3 edge-case label) — NOT from
-  // bin/cli/verify.ts (the D-13 chokepoint file is unaffected; verify.ts never loads
-  // a prompt). pass1-fuzzy-judge + pass3-quote-checker remain D-13 DORMANT.
-  // WN-3: they landed here as __PENDING_HASH_<slug>__ sentinels in Wave 0 (Plan 05-01)
-  // BEFORE the pass modules existed, so the loader could resolve the slugs the moment
-  // Plans 05-02/05-03 wired the LLM seams. Plan 05-05 Task 1 now re-pins them
-  // ATOMICALLY to the SAME real SHA-256 the tests/repo-files.test.ts byte-pins have
-  // carried since creation (single source of truth — both surfaces now agree and
-  // loadPrompt('claim-support') / loadPrompt('orphan-label') succeed WITHOUT
-  // PENSMITH_ALLOW_PENDING_PROMPT_HASHES; runtime drift detection is restored).
-  // Mirrors the Phase-4 smoother re-pin precedent exactly (Plan 04-05 Task 4).
-  'claim-support':       'd106e71c4e062df8430b72490a26eb7f199598ba7fd2428c99254431e0c7ecf6',   // Phase 5 D-12 (re-pinned real at Plan 05-05 Task 1 — WN-3 lockstep with repo-files pin; ACTIVE Pass 2 via pass2.ts; HARD-04c fence added Plan 15-06)
-  'orphan-label':        '68330195e2cf4109d40ffbaf366e8d800d395153cb6add2cadbb0f244aefe974',   // Phase 5 D-12 (re-pinned real at Plan 05-05 Task 1 — WN-3 lockstep with repo-files pin; ACTIVE Pass 4 Step 3 via pass4.ts; HARD-04c fence added Plan 15-06)
+  // The advisory verifier prompts: claim-support for Pass 2 (bin/lib/verify/pass2.ts)
+  // and orphan-label for Pass 4 (pass4.ts). Each template fences every untrusted
+  // value with the markers bin/lib/untrusted-fence.ts strips: claim-support the
+  // source's title, authors and abstract and the draft's claim, orphan-label the
+  // sentence and its paragraph. A template edit re-pins its hash here and in
+  // tests/repo-files.test.ts together.
+  'claim-support':       'd106e71c4e062df8430b72490a26eb7f199598ba7fd2428c99254431e0c7ecf6',
+  'orphan-label':        '68330195e2cf4109d40ffbaf366e8d800d395153cb6add2cadbb0f244aefe974',
   // Phase 9 D-12 — tutorial/educator teaching-wrapper prompts (Plan 09-02 wires the
   // TutorialSubscriber render seam). RE-PINNED to the real SHA-256 in Plan 09-03 Task 3
   // (the prompt bodies are byte-stable since 09-00 — see the byte-identical guard in

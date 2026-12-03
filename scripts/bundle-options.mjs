@@ -32,7 +32,7 @@ const pdfParsePin = {
       const src = readFileSync(args.path, 'utf8');
       const dynamic = 'require(`./pdf.js/${options.version}/build/pdf.js`)';
       if (!src.includes(dynamic) || !src.includes(`version: '${PDF_JS_DEFAULT}'`)) {
-        throw new Error(`pdf-parse changed shape; update the pdf.js pin in scripts/bundle.mjs (${args.path})`);
+        throw new Error(`pdf-parse changed shape; update the pdf.js pin in scripts/bundle-options.mjs (${args.path})`);
       }
       return { contents: src.replace(dynamic, `require('./pdf.js/${PDF_JS_DEFAULT}/build/pdf.js')`), loader: 'js' };
     });
@@ -110,7 +110,7 @@ const noBufferConstructor = {
         let src = readFileSync(args.path, 'utf8');
         for (const [from, to] of patch.edits) {
           if (src.split(from).length !== 2) {
-            throw new Error(`${args.path} changed shape; update BUFFER_PATCHES in scripts/bundle.mjs (${from})`);
+            throw new Error(`${args.path} changed shape; update BUFFER_PATCHES in scripts/bundle-options.mjs (${from})`);
           }
           src = src.replace(from, to);
         }
@@ -118,7 +118,7 @@ const noBufferConstructor = {
         // zero-argument `new Buffer()` as `new Buffer`, which the bundle-wide
         // check below cannot see.
         if (src.includes('new Buffer(')) {
-          throw new Error(`${args.path} still calls new Buffer(); add it to BUFFER_PATCHES in scripts/bundle.mjs`);
+          throw new Error(`${args.path} still calls new Buffer(); add it to BUFFER_PATCHES in scripts/bundle-options.mjs`);
         }
         return { contents: src, loader: 'js' };
       });

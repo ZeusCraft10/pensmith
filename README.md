@@ -154,8 +154,8 @@ The first run starts intake, and each later run advances one step (`pensmith nex
 | --- | --- |
 | `pensmith doctor` | Ecosystem self-check. |
 | `pensmith new` | Start a new paper: keep the assignment and answer the clarifying questions. |
-| `pensmith next` | Resolve and execute the next pending action for the active paper. |
-| `pensmith status` | Show the active paper state: phase, per-section status, and the next action. |
+| `pensmith next` | Resolve and execute the next pending action for the paper in the current folder. |
+| `pensmith status` | Show the state of the paper in the current folder: phase, per-section status, and the next action. |
 | `pensmith research` | Discover sources and build the working library. |
 | `pensmith outline` | Propose a section outline (approval-gated unless --yolo). |
 | `pensmith plan <n>` | Generate a per-section PLAN.md (one section at a time). --revise repairs a verifier-flagged citation. |

@@ -318,13 +318,12 @@ export const PENDING_HASH_PINS: ReadonlyArray<{ slug: string; path: string; deci
   // holds a __PENDING_HASH_smoother__ sentinel until Plan 04-05 Task 4 re-pins the
   // SAME real SHA-256 there (WN-3 lockstep — both surfaces then agree).
   { slug: 'smoother',            path: 'templates/prompts/smoother.md',            decision: 'Phase 4 D-12',                   hash: 'ee934f8eee89bf239a95bd8b3eebf04f7802eeb39b0cadb8510c5cddc49097f5' },
-  // Phase 5 05-CONTEXT.md D-12 — new claim-support + orphan-label prompts (Plans
-  // 05-02/05-03 advisory Pass 2/4). The byte-pins below are the REAL SHA-256 and are
-  // GREEN from Wave 0 (Plan 05-01) the moment the prompt files are byte-stable.
-  // bin/lib/prompt-loader.ts holds __PENDING_HASH_<slug>__ sentinels until Plan 05-05
-  // re-pins the SAME real SHA-256 there (WN-3 lockstep — both surfaces then agree).
-  { slug: 'claim-support',       path: 'templates/prompts/claim-support.md',       decision: 'Phase 5 D-12 / Phase 15 HARD-04c', hash: 'd106e71c4e062df8430b72490a26eb7f199598ba7fd2428c99254431e0c7ecf6' },
-  { slug: 'orphan-label',        path: 'templates/prompts/orphan-label.md',        decision: 'Phase 5 D-12 / Phase 15 HARD-04c', hash: '68330195e2cf4109d40ffbaf366e8d800d395153cb6add2cadbb0f244aefe974' },
+  // The advisory Pass 2 and Pass 4 prompts. Each fences every untrusted value
+  // (claim-support: the source's title, authors and abstract and the draft's
+  // claim; orphan-label: the sentence and its paragraph); bin/lib/prompt-loader.ts
+  // pins the same hashes.
+  { slug: 'claim-support',       path: 'templates/prompts/claim-support.md',       decision: 'untrusted values fenced', hash: 'd106e71c4e062df8430b72490a26eb7f199598ba7fd2428c99254431e0c7ecf6' },
+  { slug: 'orphan-label',        path: 'templates/prompts/orphan-label.md',        decision: 'untrusted values fenced', hash: '68330195e2cf4109d40ffbaf366e8d800d395153cb6add2cadbb0f244aefe974' },
   // Phase 9 D-12 — tutorial/educator teaching-wrapper prompts. RE-PINNED to the real
   // SHA-256 in Plan 09-03 Task 3 (WN-3 lockstep — the SAME commit re-pins bin/lib/
   // prompt-loader.ts EXPECTED_PROMPT_HASHES, so drift between the two surfaces is

@@ -1,19 +1,15 @@
-// bin/cli/open.ts — `pensmith open <name>` verb (LIB-03). Records a paper as
+// bin/cli/open.ts — `pensmith open <name>` verb. Records a paper as
 // the active one. No other verb reads the pointer yet; each works on the paper
 // in the current folder.
 //
-// THIN ORCHESTRATOR (status.ts shape): loadGlobalLibrary() → find entry by name
-// → if found AND its folderPath exists on disk, write the active-paper pointer
-// via atomicWriteFile (D-07 chokepoint — NEVER raw fs.writeFile) and report the
-// switch. stdout-only (no console.*).
+// loadGlobalLibrary() → find the entry by name → if its folderPath exists on
+// disk, write the pointer via atomicWriteFile and say where the paper is.
+// stdout-only (no console.*).
 //
-// SECURITY (T-08-01-03 / T-08-01-04):
-//   - The active pointer write goes through atomicWriteFile (D-07), never a raw
-//     fs.writeFile, and lives in pensmithDataDir() (never a sync-folder-risk
-//     `.paper/`).
-//   - A missing/relocated folderPath is guarded with fs.existsSync BEFORE
-//     switching: never crash, return { ok: false } with a clear message (the
-//     status.ts never-crash precedent).
+// The pointer write goes through atomicWriteFile, never a raw fs.writeFile, and
+// lives in pensmithDataDir(), never inside a `.paper/`. A missing or relocated
+// folderPath is checked with fs.existsSync before anything is recorded: a clear
+// message and exit 2, never a crash.
 //
 // The untrusted `<name>` arg is used only for an exact-match lookup against the
 // registry — it never reaches path.join, so no traversal surface.
@@ -51,8 +47,8 @@ export const openCommand = defineCommand({
       return { ok: false, reason: 'not-found' };
     }
 
-    // T-08-01-04: never switch to a missing/relocated folder. existsSync never
-    // throws (returns false on any error).
+    // Never record a missing or relocated folder. existsSync never throws
+    // (returns false on any error).
     if (!fs.existsSync(entry.folderPath)) {
       process.stdout.write(
         `pensmith open: folder not found for "${entry.name}": ${entry.folderPath}\n`,
@@ -61,8 +57,8 @@ export const openCommand = defineCommand({
       return { ok: false, reason: 'folder-missing' };
     }
 
-    // T-08-01-03: write the active pointer via the D-07 atomicWriteFile
-    // chokepoint (NEVER raw fs.writeFile). pensmithDataDir() may not exist yet.
+    // Through atomicWriteFile, never a raw fs.writeFile. pensmithDataDir() may
+    // not exist yet.
     const activePtr = pensmithActivePointerPath();
     await fs.promises.mkdir(path.dirname(activePtr), { recursive: true });
     await atomicWriteFile(

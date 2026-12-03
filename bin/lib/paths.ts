@@ -186,10 +186,9 @@ export function pensmithGlobalLibraryIndexPath(
 }
 
 /**
- * Returns `<pensmithDataDir>/active.json` — the active-paper pointer (LIB-03).
- * Written by `open` to switch the active paper; read by callers that need the
- * active paperRoot from a different cwd. Lives in pensmithDataDir(), never
- * inside a `.paper/`.
+ * Returns `<pensmithDataDir>/active.json`, the active-paper pointer `open`
+ * records. No verb reads it yet: each works on the paper in the current
+ * folder. Lives in pensmithDataDir(), never inside a `.paper/`.
  */
 export function pensmithActivePointerPath(
   platform: NodeJS.Platform = process.platform,

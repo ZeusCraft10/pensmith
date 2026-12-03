@@ -1036,10 +1036,10 @@ test('tier-contract: list parity — both tier paths produce equivalent grouped 
   );
 });
 
-test('tier-contract: open parity — both tier paths switch the active paper + write an equivalent pointer (D-24)', () => {
+test('tier-contract: open parity — both tier paths record an equivalent active-paper pointer, which no verb reads yet (D-24)', () => {
   // open is pure-local + deterministic: two runs of the SAME bin/cli/open.ts path
   // against the SAME registered paper-name must each write the active pointer
-  // (pensmithDataDir()/active.json) and report the switch (±20%, TIER-07).
+  // (pensmithDataDir()/active.json) and report where the paper is (±20%, TIER-07).
   const a = seedGlobalRegistry();
   const t1 = runCliWithDataDir(['open', a.paperName], a.paperRoot, a.dataDir);
   assert.equal(t1.exitCode, 0, `open Tier 1: exit 0 expected; got ${t1.exitCode}. stderr: ${t1.stderr.slice(0, 400)}`);
@@ -1058,10 +1058,10 @@ test('tier-contract: open parity — both tier paths switch the active paper + w
     assert.equal(parsed.paperId, 'tier-lib-paper', 'open: active pointer must echo the paperId');
     assert.ok(typeof parsed.folderPath === 'string' && parsed.folderPath.length > 0, 'open: active pointer must carry folderPath');
   }
-  // ±20% length equivalence on the switch confirmation (TIER-07).
+  // ±20% length equivalence on the confirmation (TIER-07).
   assertEquivalent(
     { mcpText: t1.stdout, cliText: t2.stdout, mcpFacts: {}, cliFacts: {} },
-    { tolerance: 0.20, label: 'open switch confirmation (Tier 1 ↔ Tier 2)' },
+    { tolerance: 0.20, label: 'open confirmation (Tier 1 ↔ Tier 2)' },
   );
 });
 

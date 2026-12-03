@@ -142,19 +142,22 @@ test('README makes none of the claims the code does not back', () => {
   for (const [re, why] of banned) assert.ok(!re.test(readme), `README must not claim ${re}: ${why}`);
 });
 
-test('README and the skill do not offer open or resume as working', () => {
+test('README, the skill and the workflow docs do not offer open or resume as working', () => {
   // `open` records an active-paper pointer that no verb reads yet, and nothing
   // writes the handoff `resume` would summarize: every verb works on the paper
   // in the current folder.
-  const skill = read('plugin/skills/pensmith/SKILL.md');
-  for (const [name, text] of [['README.md', readme], ['SKILL.md', skill]] as const) {
-    for (const re of [/switch(es)? the active (paper|one)/i, /summari[sz]es? the last handoff/i, /pick up the active paper/i]) {
-      assert.doesNotMatch(text, re, `${name} must not claim ${re}`);
+  const docs = ['README.md', 'plugin/skills/pensmith/SKILL.md', 'workflows/open.md', 'workflows/resume.md'];
+  for (const name of docs) {
+    for (const re of [/switch(es|ing)? (to )?the active (paper|one)/i, /summari[sz]es? the last handoff/i, /pick up the active paper/i, /switched to "/i]) {
+      assert.doesNotMatch(read(name), re, `${name} must not claim ${re}`);
     }
   }
   const row = (verb: string): string => readme.split('\n').find((l) => l.startsWith(`| \`pensmith ${verb}`)) ?? '';
-  for (const verb of ['open', 'resume']) {
+  for (const verb of ['open', 'resume', 'next', 'status']) {
     assert.match(row(verb), /current folder/, `README's ${verb} row must say the verbs work on the paper in the current folder`);
+  }
+  for (const verb of ['next', 'status']) {
+    assert.doesNotMatch(row(verb), /active paper/, `README's ${verb} row must not name an active paper: open's pointer is read by no verb`);
   }
 });
 

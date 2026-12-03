@@ -1,22 +1,21 @@
-// bin/lib/schemas/global-library.ts — the GLOBAL PAPER REGISTRY schema (LIB-01).
+// bin/lib/schemas/global-library.ts — the GLOBAL PAPER REGISTRY schema.
 //
 // ⚠️ THIS IS THE *PAPER* REGISTRY — NOT the per-paper citation store and NOT the
 // fingerprint registry. Three distinct on-disk stores live in this codebase; do
 // not conflate them:
 //
-//   1. PER-PAPER citation store  — bin/lib/schemas/library.ts (D-59) at
+//   1. PER-PAPER citation store  — bin/lib/schemas/library.ts at
 //      <paperRoot>/.paper/LIBRARY.json. Sources / cite-keys for ONE paper.
 //   2. GLOBAL PAPER registry     — THIS FILE at pensmithDataDir()/library/index.json.
 //      One entry per PAPER (across all projects). KEEPS folderPath.
-//   3. STYLE FINGERPRINT registry — pensmithDataDir()/style-fingerprints.json
-//      (08-02). Path-FREE by design (hashes + paper identity only, no folderPath).
+//   3. STYLE FINGERPRINT registry — pensmithDataDir()/style-fingerprints.json.
+//      Path-FREE by design (hashes + paper identity only, no folderPath).
 //
-// LIB-03 / LOAD-BEARING: the PAPER registry entry RETAINS `folderPath` (an
-// absolute path). This is deliberate and required:
-//   - `open` switches the active paper by writing that folderPath into the
-//     active pointer.
-//   - `list` loads each paper's authoritative STATE.json FROM that folderPath to
-//     DERIVE the LIB-05 lifecycle status at display time.
+// The PAPER registry entry keeps `folderPath` (an absolute path) on purpose:
+//   - `open` records that folderPath in the active-paper pointer (no verb
+//     reads the pointer yet; each works on the paper in the current folder).
+//   - `list` loads each paper's authoritative STATE.json from that folderPath to
+//     derive its lifecycle status at display time.
 // The "path-free" constraint applies ONLY to the SEPARATE fingerprint registry
 // (#3 above) — it must NEVER be applied to this file.
 //
