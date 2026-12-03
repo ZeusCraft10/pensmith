@@ -112,19 +112,20 @@ The implementation lives in `bin/cli/verify.ts` (created by Plan 07).
      its line when each name above it, and a name the label gives on its line, has one too (two
      names on a line, or lower in the list a name with initials set otherwise, still read as a
      byline). A commentary's one-name byline set just as a listed name is reads as one, so that
-     commentary is not caught. The citation line names only the work's authors before the title, as a reference names
-     them, after a citation label ("Citation:", "To cite this article:") with no title (a short
-     one in title case or capitals too, but for one that reads only as names, with no word such
-     as "Why", "Beyond" or "Not": "Doe and Roe Revisited") or heading such as "Evaluation of:",
-     "Source:" or "Research Highlight" right above (its sidebar's dates, keywords,
-     "Correspondence to:" line or a field's label alone on its line, such as "DOI:", may be, and
-     so may editors and reviewers listed under "Edited by:" or "Reviewed by:", though a list with
-     a name of three words or more, or one that reads as a byline as above, may leave the PDF
-     unconfirmed), or with initials and only page furniture, no such
-     heading, above. A reference to the work under another title or label is another
-     work's. A PDF that does not print the title, or prints it under or within a supplement's or
-     a notice's heading ("A commentary on", "Discussion of", "Authors' reply to", "Re:",
-     "Commentary: <title>", "Online Appendix to" over the title, or over the work's authors, a
+     commentary is not caught. The citation line names only the work's authors before the
+     title, as a reference names them, after a citation label ("Citation:", "To cite this
+     article:") with no title (a short one in title case or capitals too, but for one that reads
+     only as names, with no word such as "Why", "Beyond" or "Not": as two names, "Doe and Roe
+     Revisited", or as one with initials, or of four words at most ending in a full stop, "Doe
+     Revisited.") or heading such as "Evaluation of:", "Source:" or "Research Highlight" right
+     above (its sidebar's dates, keywords, "Correspondence to:" line or a field's label alone on
+     its line, such as "DOI:", may be, and so may editors and reviewers listed under "Edited
+     by:" or "Reviewed by:", though a list with a name of three words or more, or one that reads
+     as a byline as above, may leave the PDF unconfirmed), or with initials and only page
+     furniture, no such heading, above. A reference to the work under another title or label is
+     another work's. A PDF that does not print the title, or prints it under or within a
+     supplement's or a notice's heading ("A commentary on", "Discussion of", "Authors' reply to",
+     "Re:", "Commentary: <title>", "Online Appendix to" over the title, or over the work's authors, a
      citation that names them, or "the article" or "the paper" ("the article entitled") and then
      its title, "Supplement to: <citation>"), is passed over and the next link is tried. A first
      page's footnote that its supplement is online ("... can be found online"), whole or broken

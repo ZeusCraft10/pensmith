@@ -676,14 +676,18 @@ function certainNames(line: string): string[] | undefined {
 }
 
 /**
- * Whether `line` holds names that are certainly names (certainNames) and no
- * word that a title prints and a name does not (TITLE_WORDS). A title in
- * title case or capitals that names the authors it answers reads as two
- * names ("Why Doe and Roe Are Wrong": "Why Doe", "Roe Are Wrong").
+ * Whether `line` holds names that are certainly names (certainNames), no
+ * word that a title prints and a name does not (TITLE_WORDS), and, when it
+ * is one name with no initials and no signature, four words at most
+ * (surelyNames). A title in title case or capitals that names the authors it
+ * answers reads as two names ("Why Doe and Roe Are Wrong": "Why Doe", "Roe
+ * Are Wrong"), or as one that ends in a full stop ("Doe's Hippocampal Clock
+ * Model Reconsidered.").
  */
 function certainNamesNoTitle(line: string): boolean {
   const names = certainNames(line);
-  return names !== undefined && !names.some((n) => n.split(/\s+/).some((t) => TITLE_WORDS.has(t.toLowerCase())));
+  if (names === undefined || names.some((n) => n.split(/\s+/).some((t) => TITLE_WORDS.has(t.toLowerCase())))) return false;
+  return SIGNATURE.test(line.normalize('NFC')) || surelyNames(bylineOf(line)?.text ?? line);
 }
 
 /**

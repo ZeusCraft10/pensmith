@@ -607,6 +607,10 @@ for (const [above, below] of [
   // A title that names the work's authors, which reads as two names ("Why Doe", "Roe Are Wrong").
   [['Why Doe and Roe Are Wrong', `Citation: Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
   [['What Doe and Roe Missed', 'Citation:', `Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
+  // ... or as one name that ends in a full stop, of more words than a name has.
+  [["Doe's Hippocampal Clock Model Reconsidered.", `Citation: Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
+  [["Doe's Hippocampal Clock Model Reconsidered.", 'Citation:', `Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
+  [["DOE'S HIPPOCAMPAL CLOCK MODEL RECONSIDERED.", `Citation: Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
   // A reference under a field's label that introduces it, or a précis's.
   [['Source:', `Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
   [['Paper:', `Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
