@@ -16,7 +16,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fetch as httpFetch } from '../bin/lib/http.js';
+import { chokepointFetch, fetch as httpFetch, HttpDeadlineError } from '../bin/lib/http.js';
 import { providerPost, settle, startFakeProxy, withNetworkEnv as withProxyEnv, type FakeProxy } from './lib/net-harness.js';
 
 const PROBE_HOST = 'pensmith-proxy-probe.invalid';
@@ -108,11 +108,38 @@ test('http proxy: a proxy that accepts the CONNECT and never answers fails withi
     );
     assert.equal(r.outcome, 'error', `the request must reject, not ${r.outcome} (after ${r.ms} ms)`);
     assert.match(String(r.error), /deadline/i);
+    assert.ok(r.error instanceof HttpDeadlineError, `expected a deadline error, got ${String(r.error)}`);
+    assert.equal(r.error.stage, 'tunnel', 'the deadline passed while the proxy was opening the tunnel');
+    assert.equal(r.error.mayHaveReachedServer, false);
     assert.ok(r.ms < 2_500, `rejected after ${r.ms} ms; timeoutMs was 500`);
     // The abandoned CONNECT must be closed too. Left open it would wait out the
     // proxy connection's own 300 s timeout and keep the CLI process alive.
     assert.ok(await waitFor(() => proxy.openConnects() === 0, 1_000),
       `${proxy.openConnects()} CONNECT connection(s) still open after the deadline`);
+  } finally {
+    await proxy.close();
+  }
+});
+
+// A request its caller has already cancelled is not handed to undici, which
+// would send the CONNECT (naming the host to the proxy) before aborting it, and
+// on a stalled proxy report the cancel as a deadline instead.
+test('http proxy: a request its caller has already cancelled is never sent to the proxy, and fails with the caller\'s reason', async () => {
+  const proxy = await startFakeProxy({ onConnect: 'stall' });
+  try {
+    const cancelled = new AbortController();
+    const reason = new Error('cancelled by the caller');
+    cancelled.abort(reason);
+    const f = chokepointFetch({ source: 'generic', timeoutMs: 300, maxBodyBytes: 1_000_000, untrusted: false });
+    const r = await withProxyEnv({ HTTPS_PROXY: proxy.url, https_proxy: proxy.url, NO_PROXY: '', no_proxy: '' }, () =>
+      settleWithin(f(`https://${PROBE_HOST}/v1/messages`, { method: 'POST', body: '{}', signal: cancelled.signal })),
+    );
+    assert.equal(r.outcome, 'error', `the request must fail, not ${r.outcome}`);
+    // Give a CONNECT sent for it time to arrive.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.deepEqual(proxy.requestLines, [], 'the proxy was asked to open a tunnel for a request already cancelled');
+    assert.equal(proxy.connections(), 0);
+    assert.equal(r.error, reason, `the request must fail with the caller's reason, not ${String(r.error)}`);
   } finally {
     await proxy.close();
   }

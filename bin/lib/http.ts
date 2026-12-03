@@ -203,7 +203,7 @@ function tunnelsStillOpening(first: number, last: number): AbortController[] {
  * its host up before sending it, the proxy had not opened its tunnel, or it
  * had been sent and no response head came back.
  */
-type DeadlineStage = 'lookup' | 'tunnel' | 'response';
+export type DeadlineStage = 'lookup' | 'tunnel' | 'response';
 
 const DEADLINE_TEXT: Record<DeadlineStage, (host: string, timeoutMs: number) => string> = {
   lookup: (host, ms) => `http: looking up ${host} took more than ${ms} ms, so nothing was sent (deadline exceeded)`,
@@ -214,6 +214,7 @@ const DEADLINE_TEXT: Record<DeadlineStage, (host: string, timeoutMs: number) => 
 /** No response headers arrived within the request's timeout. */
 export class HttpDeadlineError extends Error {
   readonly code = 'PENSMITH_HTTP_DEADLINE';
+  readonly stage: DeadlineStage;
   /**
    * False when the request was still being looked up, or still waiting for
    * the proxy to open its tunnel: none of it reached the server, and sending
@@ -223,6 +224,7 @@ export class HttpDeadlineError extends Error {
   constructor(url: string, timeoutMs: number, stage: DeadlineStage) {
     super(DEADLINE_TEXT[stage](new URL(url).host, timeoutMs));
     this.name = 'HttpDeadlineError';
+    this.stage = stage;
     this.mayHaveReachedServer = stage === 'response';
   }
 }
@@ -1161,7 +1163,11 @@ async function openResponse(url: string, o: {
       }
     }
     // The lookup can answer after the deadline (or the caller) has failed the
-    // request; a request that has already failed is never sent.
+    // request; a request that has already failed is never sent. That covers a
+    // caller's signal aborted before the call, too: undici would still open
+    // the connection (a TLS handshake naming the host, or a proxy CONNECT) and
+    // only then abort, and a stalled connect would report the caller's cancel
+    // as a deadline that may have reached the server.
     signal.throwIfAborted();
     const reqInit: Parameters<typeof request>[1] = {
       method: o.method,

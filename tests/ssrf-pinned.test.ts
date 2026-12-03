@@ -264,6 +264,7 @@ function assertLookupDeadline(r: Awaited<ReturnType<typeof settle>>, host: strin
   assert.notEqual(r.outcome, 'hung', `the request was still waiting on the lookup after ${GUARD_MS} ms; timeoutMs was ${TIMEOUT_MS}`);
   assert.equal(r.outcome, 'error', 'the request must fail at its deadline');
   assert.ok(r.error instanceof HttpDeadlineError, `expected a deadline error, got ${String(r.error)}`);
+  assert.equal(r.error.stage, 'lookup', 'the deadline passed while the name was being looked up');
   assert.equal(r.error.mayHaveReachedServer, false, 'nothing was sent while the name was being looked up');
   assert.match(r.error.message, new RegExp(`looking up ${host.replace(/\./g, '\\.')} took more than ${TIMEOUT_MS} ms`), r.error.message);
   assert.ok(r.ms < 2_000, `failed after ${r.ms} ms; timeoutMs was ${TIMEOUT_MS}`);

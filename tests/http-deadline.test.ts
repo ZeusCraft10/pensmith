@@ -10,6 +10,10 @@
 //     the same moment (research fans out across registries) keep going, are not
 //     sent twice, and do not fail with an error naming someone else's deadline.
 //
+// A request its caller has already cancelled never gets that far: it fails with
+// the caller's reason before any connection is opened, so a slow connect cannot
+// turn the cancel into a deadline that "may have reached the server".
+//
 // The servers are tiny TCP listeners on 127.0.0.1 that speak just enough HTTP
 // to count the requests they receive. Proxy variables are cleared, so every
 // request here is a direct connection. Proxy tunnels are covered in
@@ -18,7 +22,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as net from 'node:net';
-import { fetch as httpFetch } from '../bin/lib/http.js';
+import { chokepointFetch, fetch as httpFetch, HttpDeadlineError } from '../bin/lib/http.js';
 import { providerPost, settle, withNetworkEnv } from './lib/net-harness.js';
 
 const withDirectNetwork = <T>(fn: () => Promise<T>): Promise<T> => withNetworkEnv({}, fn);
@@ -27,6 +31,8 @@ interface CountingServer {
   url: string;
   /** Requests whose head the server received. */
   hits: () => number;
+  /** TCP connections the server accepted. */
+  connections: () => number;
   close: () => Promise<void>;
 }
 
@@ -36,6 +42,7 @@ interface CountingServer {
  */
 async function startServer(answerAfterMs: (n: number) => number | null): Promise<CountingServer> {
   let hits = 0;
+  let connections = 0;
   const timers = new Set<NodeJS.Timeout>();
   const sockets = new Set<net.Socket>();
   const answer = (sock: net.Socket, n: number): void => {
@@ -53,6 +60,7 @@ async function startServer(answerAfterMs: (n: number) => number | null): Promise
     timers.add(t);
   };
   const server = net.createServer((sock) => {
+    connections += 1;
     sockets.add(sock);
     sock.on('close', () => sockets.delete(sock));
     sock.on('error', () => { /* the client may abort mid-request */ });
@@ -83,6 +91,7 @@ async function startServer(answerAfterMs: (n: number) => number | null): Promise
   return {
     url: `http://127.0.0.1:${port}`,
     hits: () => hits,
+    connections: () => connections,
     close: () => new Promise<void>((resolve) => {
       for (const t of timers) clearTimeout(t);
       for (const s of sockets) s.destroy();
@@ -101,6 +110,8 @@ test('http deadline: a POST whose response is slower than timeoutMs reaches the 
     const r = await withDirectNetwork(() => settleWithin(providerPost(`${server.url}/v1/messages`, 300)));
     assert.ok(r.error, `the request must fail at its deadline; it resolved after ${r.ms} ms`);
     assert.match(String(r.error), /deadline/i);
+    assert.ok(r.error instanceof HttpDeadlineError, `expected a deadline error, got ${String(r.error)}`);
+    assert.equal(r.error.stage, 'response', 'the deadline passed while waiting for the response');
     assert.equal(server.hits(), 1, `the provider received the same POST ${server.hits()} times`);
     assert.ok(r.ms < 2_000, `failed after ${r.ms} ms; timeoutMs was 300`);
   } finally {
@@ -141,3 +152,27 @@ for (const noRetry of [true, false]) {
     }
   });
 }
+
+// An API SDK may hand chokepointFetch an AbortSignal. undici, given one that
+// is already aborted, still opens the connection (a TLS handshake that names
+// the host, or a CONNECT to the proxy) and aborts only once it is open.
+test('http deadline: a request its caller has already cancelled fails with the caller\'s reason and opens no connection', async () => {
+  const server = await startServer(() => 0);
+  try {
+    const cancelled = new AbortController();
+    const reason = new Error('cancelled by the caller');
+    cancelled.abort(reason);
+    const f = chokepointFetch({ source: 'generic', timeoutMs: 300, maxBodyBytes: 1_000_000, untrusted: false });
+    const r = await withDirectNetwork(() => settleWithin(f(`${server.url}/v1/messages`, {
+      method: 'POST', body: '{}', signal: cancelled.signal,
+    })));
+    assert.equal(r.outcome, 'error', `the request must fail, not ${r.outcome}`);
+    // Give a connection opened for it time to be seen.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.equal(server.connections(), 0, 'a connection was opened for a request its caller had already cancelled');
+    assert.equal(server.hits(), 0);
+    assert.equal(r.error, reason, `the request must fail with the caller's reason, not ${String(r.error)}`);
+  } finally {
+    await server.close();
+  }
+});
