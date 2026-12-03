@@ -274,6 +274,21 @@ test('a call that costs nothing runs under any cap, a cap of 0 after earlier spe
   }
 });
 
+// The cap-of-0 wording says "this step makes a paid call", so it is used only
+// for a call with a cost. A refusal built for a call with no estimate states
+// the figures it was given instead of calling the step paid.
+test('the cost-cap refusal says a step makes a paid call only when its estimate is above 0', () => {
+  const capOf0 = { capUsd: 0, warnAtUsd: null, source: 'config.toml' } as const;
+  for (const estimate of [0, -1]) {
+    const e = new CostCapExceededError(capOf0, 0.2, estimate);
+    assert.doesNotMatch(e.message, /makes a paid call/, `estimate ${estimate}: ${e.message}`);
+    const figures = `$0.2000 spent so far plus about $${estimate.toFixed(4)} for this call is more than the $0.00 cap (set in config.toml)`;
+    assert.ok(e.message.startsWith(`this step could take the paper past its cost cap: ${figures}. Nothing was sent.`), e.message);
+    assert.equal(e.exitCode, 2);
+  }
+  assert.ok(noPaidCalls(new CostCapExceededError(capOf0, 0.2, 0.01)));
+});
+
 /** A paper with one section to plan and a work to plan it from, so only the cost cap can stop `plan 1`. */
 async function plannablePaper(prefix: string): Promise<string> {
   const dir = mkdtempSync(path.join(tmpdir(), prefix));
