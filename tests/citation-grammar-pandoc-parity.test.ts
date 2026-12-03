@@ -360,10 +360,9 @@ test('pandoc parity: every quotation Pandoc reads is one the grammar finds', nee
 });
 
 test('pandoc parity: a quotation in a block quote that holds a fenced code block is one the cross-check reports', needsTool('pandoc'), async () => {
-  for (const md of QUOTE_WITH_FENCE) {
-    assert.ok(CORPUS.includes(md), md);
-    assert.notDeepEqual(await quotesMissed(md), [], md);
-  }
+  for (const md of QUOTE_WITH_FENCE) assert.ok(CORPUS.includes(md), md);
+  const missed = await Promise.all(QUOTE_WITH_FENCE.map(quotesMissed));
+  QUOTE_WITH_FENCE.forEach((md, k) => assert.notDeepEqual(missed[k], [], md));
 });
 
 /**

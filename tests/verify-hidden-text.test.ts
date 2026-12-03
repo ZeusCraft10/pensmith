@@ -22,9 +22,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { VISIBLE_ISLANDS_BIB, verifySection, type VerifiedSection } from './lib/verify-cli.js';
+import { rawKeys, VISIBLE_ISLANDS_BIB, verifySection, type VerifiedSection } from './lib/verify-cli.js';
 import { compiledPaper, pathWithoutPandoc, runCli } from './lib/export-fixture.js';
-import { quotationAfterMathInDefinition, TYPED_AFTER_ENDED_MATH, TYPED_AFTER_RUN_ON_MATH } from './lib/math-lines.js';
+import { quotationAfterMathInDefinition, TYPED_AFTER_ENDED_MATH, TYPED_AFTER_RUN_ON_MATH, typedRows } from './lib/math-lines.js';
 
 const KEY = 'islands';
 const BIB = VISIBLE_ISLANDS_BIB(KEY);
@@ -197,7 +197,7 @@ test('verify: `$` signs in other list items, definitions or table cells hide no 
     '',
   ].join('\n');
   const v = verifySection(draft, BIB);
-  const raw = v.record.citations.filter((c) => c.verdict === 'RAW_CITATION').map((c) => c.citekey);
+  const raw = rawKeys(v);
   for (const typed of ['Doe (2019)', 'doi:10.9999/fake.2019', 'doi:10.9999/defined', '(Ghost, 2019)', 'doi:10.9999/operator', '10.9999/jobname']) {
     assert.ok(raw.includes(typed), `${typed} is RAW_CITATION: ${JSON.stringify(v.record.citations)}`);
   }
@@ -223,7 +223,7 @@ test('verify without Pandoc: `$` signs in two definitions of one term hide no ci
   ].join('\n');
   const v = verifySection(draft, BIB, { PATH: pathWithoutPandoc() });
   assert.equal(v.record.citations.find((c) => c.citekey === KEY)?.verdict, 'OK', `the citation in the second definition is read\n${v.out}`);
-  const raw = v.record.citations.filter((c) => c.verdict === 'RAW_CITATION').map((c) => c.citekey);
+  const raw = rawKeys(v);
   assert.ok(raw.includes('doi:10.9999/defined'), `the DOI is RAW_CITATION: ${JSON.stringify(v.record.citations)}`);
   assertEachNotFound(v, [['a quotation between $ signs in two definitions', BAD[2]!]]);
 });
@@ -248,14 +248,13 @@ test("verify without Pandoc: typed citations after a `$` that ends math where Pa
   // stands a column or more in, past a rule a setext underline makes a
   // heading's text, and into an item with no text, so the `$` after them
   // closes it and it prints what follows. Without Pandoc the grammar alone
-  // must read them. In a block quote they are a quotation, whose numeric
-  // markers are the source's own: there no `[1]` row is a rule for
-  // quotations, not a sign of where the math ended, which the DOI's and the
-  // pages' rows show (the prose test checks the `[1]` is prose too).
-  for (const { shape, md, doi, quoted } of [...TYPED_AFTER_ENDED_MATH, ...TYPED_AFTER_RUN_ON_MATH]) {
-    const v = verifySection(`# Introduction\n\nOne claim rests on this work [@${KEY}].\n\n${md}\n`, BIB, { PATH: pathWithoutPandoc() });
-    const raw = v.record.citations.filter((c) => c.verdict === 'RAW_CITATION').map((c) => c.citekey);
-    assert.deepEqual(raw, quoted ? [doi, '12(3), 45-67'] : [doi, '12(3), 45-67', '[1]'], `${shape}: ${JSON.stringify(v.record.citations)}`);
+  // must read them. In a block quote no `[1]` row is a rule for quotations
+  // (typedRows; the prose test checks the `[1]` is prose too).
+  const PATH = pathWithoutPandoc();
+  for (const typed of [...TYPED_AFTER_ENDED_MATH, ...TYPED_AFTER_RUN_ON_MATH]) {
+    const { shape, md } = typed;
+    const v = verifySection(`# Introduction\n\nOne claim rests on this work [@${KEY}].\n\n${md}\n`, BIB, { PATH });
+    assert.deepEqual(rawKeys(v), typedRows(typed), `${shape}: ${JSON.stringify(v.record.citations)}`);
     assert.equal(v.record.citations.find((c) => c.citekey === KEY)?.verdict, 'OK', `${shape}\n${v.out}`);
     assert.match(v.out, /Pandoc is not installed/, shape);
     assert.equal(v.status, 2, `${shape}\n${v.out}`);
@@ -270,7 +269,7 @@ test("verify without Pandoc: a bare DOI in math with a siunitx unit outside a un
   // grammar reads that itself.
   const draft = ['# Introduction', '', `A model $\\metre 10.9999/metre$ holds, as does $\\SI{3}{\\metre} = 10.0001/n$ [@${KEY}].`, ''].join('\n');
   const v = verifySection(draft, BIB, { PATH: pathWithoutPandoc() });
-  const raw = v.record.citations.filter((c) => c.verdict === 'RAW_CITATION').map((c) => c.citekey);
+  const raw = rawKeys(v);
   assert.deepEqual(raw, ['10.9999/metre'], JSON.stringify(v.record.citations));
   assert.equal(v.record.citations.find((c) => c.citekey === KEY)?.verdict, 'OK', v.out);
   assert.match(v.out, /Pandoc is not installed/);
@@ -295,7 +294,7 @@ test('verify without Pandoc: a bare DOI in math with a command the math reader d
     '',
   ].join('\n');
   const v = verifySection(draft, BIB, { PATH: pathWithoutPandoc() });
-  const raw = v.record.citations.filter((c) => c.verdict === 'RAW_CITATION').map((c) => c.citekey);
+  const raw = rawKeys(v);
   assert.deepEqual(raw, ['10.1234/abcd', '10.1234/efgh'], JSON.stringify(v.record.citations));
   assert.equal(v.record.citations.find((c) => c.citekey === KEY)?.verdict, 'OK', v.out);
   assert.match(v.out, /Pandoc is not installed/);
@@ -322,7 +321,7 @@ const PERCENT_DOIS = ['10.9999/text', '10.9999/mathrm', '10.9999/frac'];
 
 test('verify without Pandoc: a bare DOI in math whose `%` leaves a `\\\\` outside any rows is RAW_CITATION and blocks', () => {
   const v = verifySection(`# Introduction\n\n${PERCENT_MATH}`, BIB, { PATH: pathWithoutPandoc() });
-  const raw = v.record.citations.filter((c) => c.verdict === 'RAW_CITATION').map((c) => c.citekey);
+  const raw = rawKeys(v);
   assert.deepEqual(raw, PERCENT_DOIS, JSON.stringify(v.record.citations));
   assert.equal(v.record.citations.find((c) => c.citekey === KEY)?.verdict, 'OK', v.out);
   assert.match(v.out, /Pandoc is not installed/);
@@ -380,7 +379,7 @@ test("verify: a quotation or a typed citation in a cluster's prefix or suffix is
   ].join('\n');
   const v = verifySection(draft, BIB);
   assertEachNotFound(v, [['in a cluster suffix', BAD[4]!]]);
-  const raw = v.record.citations.filter((c) => c.verdict === 'RAW_CITATION').map((c) => c.citekey);
+  const raw = rawKeys(v);
   // `[@KEY, p. 3; see Doe, 2019]` is no cluster: Pandoc prints a narrative
   // citation in brackets, then `see Doe, 2019` as words.
   for (const typed of ['(Fabricated, 2019)', 'doi:10.9999/invented.2019', 'Doe, 2019', 'Phantom 2020']) {
@@ -420,7 +419,7 @@ test('verify: a typed reference list and numeric [n] markers are RAW_CITATION an
   const v = verifySection(draft, BIB);
   assert.equal(v.status, 2, v.out);
   assert.equal(v.record.status, 'failed');
-  const raw = v.record.citations.filter((c) => c.verdict === 'RAW_CITATION').map((c) => c.citekey);
+  const raw = rawKeys(v);
   for (const typed of [
     '[1]', '[2-4]', '### References', 'Ghost, G., & Phantom, P. (2021)', '2020;4(1):11-20',
     '## Sources', '1. Smith J. Ghost paper', '2. Doe A. Another ghost', '## Further Reading', '- Smith, John.', '## Références', '- Dupont, Jean.',
@@ -445,7 +444,7 @@ test('verify: author-date entries under a Sources heading and a volume and pages
     '',
   ].join('\n');
   const v = verifySection(draft, BIB);
-  const raw = v.record.citations.filter((c) => c.verdict === 'RAW_CITATION').map((c) => c.citekey);
+  const raw = rawKeys(v);
   for (const typed of ['vol. 3, pp. 1-10', '## Sources', 'Ghost, G. 2021.', 'Gerald Ghost, *Phantom Title*']) {
     assert.ok(raw.some((r) => r.includes(typed)), `${typed} is RAW_CITATION: ${JSON.stringify(raw)}`);
   }

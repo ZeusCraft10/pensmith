@@ -355,6 +355,25 @@ export const quotationAfterMathInDefinition = (q: string): string[] => [
 // and its pages and a numeric marker, closed by a `y$` that opens nothing.
 const typedAfter = (doi: string): string => `in ${doi}, 12(3), 45-67 and [1] it holds y$ here.`;
 
+/** A draft whose typed citations (typedAfter) a `$` must not hide. */
+export interface TypedCitations {
+  shape: string;
+  md: string;
+  doi: string;
+  /** The typed citations stand in a block quote, as a quotation. */
+  quoted: boolean;
+}
+
+/**
+ * The keys of the RAW_CITATION rows verify gives typed citations: the DOI,
+ * the volume and its pages and, out of a block quote, the numeric marker. In a block quote
+ * the typed citations are a quotation, whose numeric markers are the
+ * source's own: no `[1]` row there is that rule, not a sign of where the math
+ * ended, which the DOI's and the pages' rows show.
+ */
+export const typedRows = ({ doi, quoted }: TypedCitations): string[] =>
+  quoted ? [doi, '12(3), 45-67'] : [doi, '12(3), 45-67', '[1]'];
+
 /**
  * Drafts in which a `$` opens no formula that Pandoc 3.1.3 reads: math in a
  * block quote ends at the next item of a list or the next definition there,
@@ -366,7 +385,7 @@ const typedAfter = (doi: string): string => `in ${doi}, 12(3), 45-67 and [1] it 
  * marker in a quotation is read as the source's own wherever the math ends,
  * so there only the DOI and the pages show where the math ended.
  */
-export const TYPED_AFTER_ENDED_MATH: ReadonlyArray<{ shape: string; md: string; doi: string; quoted: boolean }> = [
+export const TYPED_AFTER_ENDED_MATH: readonly TypedCitations[] = [
   { shape: 'a list in a block quote', md: `> - A bound $x\n> - ${typedAfter('10.9999/q1')}`, doi: '10.9999/q1', quoted: true },
   { shape: 'a blank `>` line', md: `> A bound $x \\big\n>\n> ${typedAfter('10.9999/b8')}`, doi: '10.9999/b8', quoted: true },
   { shape: 'an indented code block in a list item', md: `- A list\n\n      code $x\n  ${typedAfter('10.9999/c1')}`, doi: '10.9999/c1', quoted: false },
@@ -407,7 +426,7 @@ const typedAfterClose = (doi: string): string => `z, in ${doi}, 12(3), 45-67 and
  * read as ending at the line break, the math would leave that `$` to open a
  * formula that hides all three. `quoted` is as in TYPED_AFTER_ENDED_MATH.
  */
-export const TYPED_AFTER_RUN_ON_MATH: ReadonlyArray<{ shape: string; md: string; doi: string; quoted: boolean }> = [
+export const TYPED_AFTER_RUN_ON_MATH: readonly TypedCitations[] = [
   { shape: 'a `#` line one column in at the margin', md: ` # H\n- a $x\n- y$${typedAfterClose('10.9999/h1')}`, doi: '10.9999/h1', quoted: false },
   { shape: 'a `#` line one column into a block quote', md: `>  # H\n> - a $x\n> - y$${typedAfterClose('10.9999/h2')}`, doi: '10.9999/h2', quoted: true },
   {

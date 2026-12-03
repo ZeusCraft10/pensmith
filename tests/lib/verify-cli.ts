@@ -45,6 +45,11 @@ export function citingDraft(keys: readonly string[]): string {
   return `# Introduction\n\n${keys.map((k) => `One claim here rests on this work [@${k}].`).join('\n')}\n`;
 }
 
+/** The keys of the rows of `v` for citations typed as text. */
+export function rawKeys(v: VerifiedSection): string[] {
+  return v.record.citations.filter((c) => c.verdict === 'RAW_CITATION').map((c) => c.citekey);
+}
+
 /** Each citekey's Pass 1 verdict, from the record. */
 export function citationVerdicts(record: VerificationRecord): Record<string, string> {
   return Object.fromEntries(record.citations.map((c) => [c.citekey, c.verdict]));

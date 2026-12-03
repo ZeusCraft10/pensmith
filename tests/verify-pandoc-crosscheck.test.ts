@@ -18,9 +18,9 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { citingDraft, VISIBLE_ISLANDS_BIB, verifySection, type VerifiedSection } from './lib/verify-cli.js';
+import { citingDraft, rawKeys, VISIBLE_ISLANDS_BIB, verifySection, type VerifiedSection } from './lib/verify-cli.js';
 import { compiledPaper, fakePandocPath, needsTool, pathWithoutPandoc, runCli } from './lib/export-fixture.js';
-import { TYPED_AFTER_ENDED_MATH, TYPED_AFTER_RUN_ON_MATH } from './lib/math-lines.js';
+import { TYPED_AFTER_ENDED_MATH, TYPED_AFTER_RUN_ON_MATH, typedRows, type TypedCitations } from './lib/math-lines.js';
 import { compareReadings, readWithPandoc, type PandocMath, type PandocQuote, type PandocReading } from '../bin/lib/verify/pandoc-reading.js';
 import { findQuotes, typedDoisIn } from '../bin/lib/citation-grammar.js';
 import { parseBibForPass1, runPass1, type Pass1Options, type Pass1Result } from '../bin/lib/verify/pass1.js';
@@ -46,9 +46,6 @@ const PARKED: ReadonlyArray<readonly [string, string]> = [
 /** The rows of `v` the cross-check added: quotations only Pandoc reads, or its failure. */
 const crossRows = (v: VerifiedSection): VerifiedSection['record']['citations'] =>
   v.record.citations.filter((c) => c.verdict === 'UNPARSEABLE');
-
-/** The keys of the rows of `v` for citations typed as text. */
-const rawKeys = (v: VerifiedSection): string[] => v.record.citations.filter((c) => c.verdict === 'RAW_CITATION').map((c) => c.citekey);
 
 /** The rows Pass 1 gives `md`, with `opts` and no bibliography, for citations typed as text. */
 const rawRows = async (md: string, opts: Pass1Options): Promise<Pass1Result[]> =>
@@ -555,30 +552,34 @@ test("Pandoc's reading holds the text it prints as prose: no math, code, raw mar
   ], reading.prose);
 });
 
+/** The draft of the typed citations' tests: a citation of KEY, then `md`. */
+const typedDraft = (md: string): string => `One claim rests on this work [@${KEY}].\n\n${md}\n`;
+
+/** Pandoc's reading of each draft of `cases`, read at once: each read is a process of its own. */
+const readEach = (cases: readonly TypedCitations[]): Promise<PandocReading[]> =>
+  Promise.all(cases.map(({ md }) => readWithPandoc(typedDraft(md))));
+
 /**
  * Check, through the real verify and `done --format docx`, that the typed
- * citations of `md` (a DOI, a volume and its pages and, out of a block
+ * citations of `typed` (a DOI, a volume and its pages and, out of a block
  * quote, a numeric marker) are RAW_CITATION rows and block, and that the
- * grammar reads what Pandoc prints. Gives Pandoc's math.
+ * grammar reads what Pandoc prints (`reading`). Gives Pandoc's math.
  */
-async function typedCitationsBlock(shape: string, md: string, doi: string, quoted: boolean): Promise<PandocMath[]> {
-  const draft = `One claim rests on this work [@${KEY}].\n\n${md}\n`;
-  const reading = await readWithPandoc(draft);
+async function typedCitationsBlock(typed: TypedCitations, reading: PandocReading): Promise<PandocMath[]> {
+  const { shape } = typed;
   assert.equal(reading.status, 'read', shape);
   if (reading.status !== 'read') return [];
-  // In a block quote the typed citations are a quotation, whose numeric
-  // markers are the source's own: no `[1]` row there is that rule, not a
-  // sign of where the math ended, which the DOI's and the pages' rows show.
-  const typed = quoted ? [doi, '12(3), 45-67'] : [doi, '12(3), 45-67', '[1]'];
+  const draft = typedDraft(typed.md);
+  const rows = typedRows(typed);
   const v = verifySection(`# Introduction\n\n${draft}`, BIB);
-  assert.deepEqual(rawKeys(v), typed, `${shape}: ${JSON.stringify(v.record.citations)}`);
+  assert.deepEqual(rawKeys(v), rows, `${shape}: ${JSON.stringify(v.record.citations)}`);
   assert.deepEqual(crossRows(v), [], `${shape}: the grammar reads what Pandoc prints`);
   assert.equal(v.record.citations.find((c) => c.citekey === KEY)?.verdict, 'OK', shape);
   assert.equal(v.status, 2, `${shape}\n${v.out}`);
   assert.equal(v.record.status, 'failed', shape);
   const out = await refusedExport(draft);
   assert.match(out, /BLOCKED/, shape);
-  for (const key of typed) assert.ok(out.includes(`"${key}" is RAW_CITATION`), `${shape}: ${key}\n${out}`);
+  for (const key of rows) assert.ok(out.includes(`"${key}" is RAW_CITATION`), `${shape}: ${key}\n${out}`);
   return reading.math;
 }
 
@@ -590,8 +591,9 @@ async function typedCitationsBlock(shape: string, md: string, doi: string, quote
 // holds the DOI, but only the grammar reports the other two, so it must read
 // the same.
 test('cross-check: through the real verify and done, typed citations after a `$` that ends in a block quote or stands in code there or in a list item are RAW_CITATION and block', needsTool('pandoc'), async () => {
-  for (const { shape, md, doi, quoted } of TYPED_AFTER_ENDED_MATH) {
-    assert.deepEqual(await typedCitationsBlock(shape, md, doi, quoted), [], `${shape}: Pandoc reads no math here`);
+  const readings = await readEach(TYPED_AFTER_ENDED_MATH);
+  for (const [k, typed] of TYPED_AFTER_ENDED_MATH.entries()) {
+    assert.deepEqual(await typedCitationsBlock(typed, readings[k]!), [], `${typed.shape}: Pandoc reads no math here`);
   }
 });
 
@@ -600,8 +602,10 @@ test('cross-check: through the real verify and done, typed citations after a `$`
 // so the `$` after the line break closes one formula and the docx holds the
 // typed citations after it.
 test('cross-check: through the real verify and done, typed citations after a `$` that closes math Pandoc runs on past a `#` line, a setext heading or an empty item are RAW_CITATION and block', needsTool('pandoc'), async () => {
-  for (const { shape, md, doi, quoted } of TYPED_AFTER_RUN_ON_MATH) {
-    const math = await typedCitationsBlock(shape, md, doi, quoted);
+  const readings = await readEach(TYPED_AFTER_RUN_ON_MATH);
+  for (const [k, typed] of TYPED_AFTER_RUN_ON_MATH.entries()) {
+    const { shape } = typed;
+    const math = await typedCitationsBlock(typed, readings[k]!);
     assert.equal(math.length, 1, `${shape}: Pandoc reads one formula: ${JSON.stringify(math)}`);
     assert.match(math[0]!.tex, /^x\s+[-:] y$/, `${shape}: from \`$x\` to \`y$\`: ${JSON.stringify(math)}`);
   }

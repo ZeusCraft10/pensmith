@@ -9,7 +9,8 @@
 
 import { ENTITY_NAME, namedEntity } from './html-entities.js';
 
-const CHARACTER_REFERENCE = new RegExp(String.raw`&(#x[0-9a-f]+|#\d+|${ENTITY_NAME});`, 'gi');
+/** An HTML character reference, numeric or named: what decodeEntities decodes. */
+export const CHARACTER_REFERENCE = new RegExp(String.raw`&(#[xX][0-9a-fA-F]+|#\d+|${ENTITY_NAME});`, 'g');
 
 /**
  * Decode HTML character references: numeric ones, and each name HTML5

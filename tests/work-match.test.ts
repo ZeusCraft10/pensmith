@@ -265,11 +265,6 @@ test('authors: a consortium a record lists only by its people is the author when
 /** `n` people, as a consortium's paper lists them. */
 const crowd = (n: number): WorkName[] => Array.from({ length: n }, (_, i) => ({ family: `Person${i + 1}`, given: 'A.' }));
 
-/** Prepositions formed from a participle, which Title Case may leave in lower case. */
-const PARTICIPIAL_PREPOSITIONS = [
-  'regarding', 'concerning', 'including', 'excluding', 'following', 'considering', 'notwithstanding', 'pending', 'barring', 'save',
-];
-
 /** The organisation `org` cited as the author of `title`, against a record of the people `by`. */
 const citedAs = (title: string, org: string, by: WorkName[]): ReturnType<typeof matchWork> =>
   matchWork({ title, authors: names({ literal: org }) }, record({ title, authors: by }));
@@ -337,6 +332,7 @@ test('authors: README lists exactly the small words that do not vote on a title\
   for (const word of words) {
     const m = citedAs(`Questions ${word} Image Recognition`, 'Image Recognition Consortium', two);
     assert.ok(!m.ok, `"${word}" must not vote`);
+    assert.match(m.problems.join(' '), /capitalises too many of its words/, word);
   }
   assert.ok(citedAs('Questions because Image Recognition', 'Image Recognition Consortium', two).ok, 'a word not listed votes');
 });
@@ -391,8 +387,6 @@ test('authors: capitals alone do not make a title\'s words the name of a people-
     ['Notes concerning Knowledge Graphs', 'Knowledge Graphs Consortium', two, /capitalises too many of its words/],
     ['Learning following Domain Shift', 'Domain Shift Collaboration', two, /capitalises too many of its words/],
     ['Benchmarks including Image Recognition', 'Image Recognition Consortium', two, /capitalises too many of its words/],
-    ...PARTICIPIAL_PREPOSITIONS.map((word): [string, string, WorkName[], RegExp] =>
-      [`Questions ${word} Image Recognition`, 'Image Recognition Consortium', two, /capitalises too many of its words/]),
     // "Group" says a body is a collective only after "Study" or
     // "Collaborative": a research group is a group.
     ['Reduction in the incidence of type 2 diabetes in the Diabetes Prevention Program', 'Diabetes Prevention Program Research Group', crowd(300),
