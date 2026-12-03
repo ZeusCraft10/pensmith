@@ -475,6 +475,52 @@ test('raw citations: in math, Pandoc prints an identifier, an author and year, a
   }
 });
 
+test("raw citations: a siunitx unit is part of a formula only in a unit's argument, where the math reader converts it", () => {
+  // The math reader converts \metre, \kilo or \per only where siunitx reads
+  // a unit: the unit argument of \SI, \si, \qty, \unit, \SIrange or
+  // \qtyrange. Anywhere else it cannot convert the formula, and Pandoc
+  // prints it as typed, the DOI included. The grammar reads this itself, so
+  // it holds without Pandoc.
+  for (const md of [
+    '$\\metre 10.9999/fake$',
+    '$x \\per 10.9999/fake$',
+    '$\\kilo\\gram = 10.9999/fake$',
+    '$\\SI{3}{\\metre} \\kilo = 10.9999/fake$',
+    '$\\num{\\metre} = 10.9999/fake$',
+    '$\\SI{\\metre}{\\metre} = 10.9999/fake$',
+    '$\\SI{1}{{\\metre}} = 10.9999/fake$',
+    '$\\text{\\metre} = 10.9999/fake$',
+  ]) {
+    assert.deepEqual(raws(`The value ${md} holds.`).map(([, r]) => r), ['10.9999/fake'], md);
+  }
+  for (const md of [
+    '$\\SI{3}{\\metre} = 10.0001/n$',
+    '$\\si{\\metre\\per\\second} = 10.0001/n$',
+    '$\\qty[x]{1}{\\cubic\\metre} = 10.0001/n$',
+    '$\\SIrange{1}{2}{\\metre} = 10.0001/n$',
+    '$\\qtyrange{1}{2}{\\metre\\tothe{3}} = 10.0001/n$',
+    '$\\unit{\\kilo\\gram} = 10.0001/n$',
+    '$\\SI {1} {\\metre} = 10.0001/n$',
+    '$\\SI[per-mode=symbol]{1}{\\metre\\per\\second} = 10.0001/n$',
+    '$\\SI{1}[\\pounds]{\\metre} = 10.0001/n$',
+  ]) {
+    assert.deepEqual(raws(`The value ${md} holds.`), [], md);
+  }
+});
+
+test("raw citations: math Pandoc's math reader says it cannot convert is typed text, whatever its commands", () => {
+  // \right, \big and \middle are commands the math reader converts beside a
+  // delimiter, not standing alone: Pandoc then prints each formula as typed.
+  // Where Pandoc is installed, the checks ask it which formulas its math
+  // reader cannot convert and pass their TeX here, as Pandoc's reading
+  // holds it (inline math's line breaks read as spaces).
+  const md = 'A model $\\right 10.9999/right$ holds, $x \\big\n10.9999/big$ too, and\n$$\n\\middle 10.9999/middle\n$$\nas well, but not $x = 10.0001/n$.\n';
+  const unconvertedMath = new Set(['\\right 10.9999/right', 'x \\big 10.9999/big', '\n\\middle 10.9999/middle\n']);
+  assert.deepEqual(findRawCitations(md, undefined, { unconvertedMath }).map((r) => r.raw), ['10.9999/right', '10.9999/big', '10.9999/middle']);
+  // Math the reader converts stays a formula.
+  assert.deepEqual(findRawCitations('A ratio $x = 10.0001/n$ holds.', undefined, { unconvertedMath }), []);
+});
+
 test('math does not run across list items, definitions, line blocks or table cells, as in Pandoc', () => {
   // Pandoc reads none of these `$...$` as math: each `$` is in another list
   // item, definition, line or cell, so the text between them is prose.

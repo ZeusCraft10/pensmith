@@ -224,6 +224,50 @@ test('cross-check: done exports a docx of text Pandoc and the grammar read alike
   assert.ok(readdirSync(join(root, '.paper', 'export')).some((f) => f.endsWith('.docx')));
 });
 
+// Formulas whose every command is one Pandoc's math reader converts, but not
+// where it stands: a siunitx unit outside a unit's argument, \right with no
+// \left, \big with no delimiter. Pandoc warns that it cannot convert them and
+// prints each as typed, the DOI included, while its reading still holds a
+// Math node there.
+const UNCONVERTED = [
+  `A model $\\metre 10.9999/metre$ holds [@${KEY}].`,
+  '',
+  'A bound $\\right 10.9999/right$ holds, and so does $x \\big 10.9999/big$.',
+  '',
+  // Formulas the reader converts stay formulas.
+  'A rate $\\SI{3}{\\metre} = 10.0001/n$, and $\\left( x \\right) = 10.0002/n$ and $\\big( x \\big) = 10.0003/n$.',
+  '',
+].join('\n');
+
+test("cross-check: through the real verify, a bare DOI in math Pandoc's math reader cannot convert is RAW_CITATION, whatever its commands", needsTool('pandoc'), async () => {
+  const reading = await readWithPandoc(UNCONVERTED);
+  assert.equal(reading.status, 'read');
+  assert.equal(reading.math.length, 6, 'Pandoc reads each formula as math');
+  const v = verifySection(`# Introduction\n\n${UNCONVERTED}`, BIB);
+  const raw = v.record.citations.filter((c) => c.verdict === 'RAW_CITATION').map((c) => c.citekey);
+  assert.deepEqual(raw.sort(), ['10.9999/big', '10.9999/metre', '10.9999/right'], JSON.stringify(v.record.citations));
+  assert.equal(v.record.citations.find((c) => c.citekey === KEY)?.verdict, 'OK');
+  assert.equal(v.status, 2, v.out);
+  assert.equal(v.record.status, 'failed');
+});
+
+test("cross-check: done refuses a docx export of a bare DOI in math Pandoc prints as typed", needsTool('pandoc'), async () => {
+  // The section's record is clean (the fixture writes it), so this is
+  // done's own check of the exact text it exports.
+  const root = await compiledPaper({
+    title: 'Visible Islands',
+    bib: BIB,
+    sections: [{ slug: 'intro', title: 'Introduction', draft: `A bound $\\right 10.9999/right$ holds [@${KEY}].\n`, sources: [KEY] }],
+  });
+  const r = runCli(['done', '--yolo', '--raw', '--format', 'docx'], root);
+  const out = r.stdout + r.stderr;
+  assert.equal(r.status, 2, out);
+  assert.match(out, /BLOCKED/);
+  assert.match(out, /10\.9999\/right/);
+  const exportDir = join(root, '.paper', 'export');
+  assert.deepEqual(existsSync(exportDir) ? readdirSync(exportDir) : [], [], 'nothing is exported');
+});
+
 test('cross-check: without Pandoc, verify says once that it did not run, and verifies as before', () => {
   const v = verifySection(citingDraft([KEY]), BIB, { PATH: pathWithoutPandoc() });
   assert.equal(v.status, 0, v.out);
@@ -322,6 +366,16 @@ test("cross-check: compile's re-check refuses a section edited since verify that
   assert.equal(r.status, 2, out);
   assert.match(out, /REFUSED/);
   assert.match(out, /UNPARSEABLE[\s\S]*every point set in general position/, 'the refusal names the quotation');
+  assert.match(out, /No DRAFT\.md written/);
+});
+
+test("cross-check: compile's re-check refuses a section edited since verify that holds a bare DOI in math Pandoc prints as typed", needsTool('pandoc'), async () => {
+  const root = await editedSinceVerify(`One claim rests on this work [@${KEY}], and a bound $\\right 10.9999/right$ holds.\n`);
+  const r = runCli(['compile', '--yolo'], root);
+  const out = r.stdout + r.stderr;
+  assert.equal(r.status, 2, out);
+  assert.match(out, /REFUSED/);
+  assert.match(out, /RAW_CITATION[\s\S]*10\.9999\/right/, 'the refusal names the DOI');
   assert.match(out, /No DRAFT\.md written/);
 });
 

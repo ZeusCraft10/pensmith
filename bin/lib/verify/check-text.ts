@@ -4,15 +4,16 @@
 // re-check of the exact text it exports all run the same deterministic
 // checks: Pandoc's reading of the text compared with the grammar's
 // (pandoc-reading.ts), Pass 1 (each citation against its registries, the
-// keys only Pandoc reads included), Pass 3 (each quotation word for word in
-// its open-access source), and a search for YAML metadata blocks, which
-// Pandoc would read as document metadata (metadata-block.ts). No model is
-// involved.
+// keys only Pandoc reads included, and a DOI typed in a formula Pandoc's
+// math reader cannot convert, which Pandoc prints as typed), Pass 3 (each
+// quotation word for word in its open-access source), and a search for
+// YAML metadata blocks, which Pandoc would read as document metadata
+// (metadata-block.ts). No model is involved.
 
 import { citedKeys, findCitations, findQuotes } from '../citation-grammar.js';
 import { runPass1, type Bib, type Pass1Result } from './pass1.js';
 import { runPass3, type Pass3Result } from './pass3.js';
-import { compareReadings, lineList, readWithPandoc, type CrossCheck, type PandocReading } from './pandoc-reading.js';
+import { compareReadings, lineList, mathPandocCannotRead, readWithPandoc, type CrossCheck, type PandocReading } from './pandoc-reading.js';
 import { findMetadataBlocks } from '../metadata-block.js';
 import type { Acknowledgement } from './acknowledgements.js';
 
@@ -59,6 +60,18 @@ export function metadataBlockRows(text: string): Pass1Result[] {
   }];
 }
 
+/**
+ * The TeX of each formula in `reading` that Pandoc's math reader cannot
+ * convert, which Pandoc prints as typed: every formula when the reader could
+ * not be asked, and none without a reading (the grammar's own reading of
+ * math then stands alone).
+ */
+async function unconvertedMath(reading: PandocReading): Promise<ReadonlySet<string>> {
+  if (reading.status !== 'read') return new Set();
+  const math = await mathPandocCannotRead(reading);
+  return math.status === 'read' ? math.unread : new Set(reading.math.map((m) => m.tex));
+}
+
 export async function checkCitationsAndQuotes(text: string, opts: CheckTextOptions): Promise<CheckedText> {
   // Pandoc reads the text in a process of its own while the grammar reads it here.
   const read = readWithPandoc(text);
@@ -69,6 +82,10 @@ export async function checkCitationsAndQuotes(text: string, opts: CheckTextOptio
     ...(opts.acknowledgements ? { acknowledgements: opts.acknowledgements } : {}),
     ...(opts.section !== undefined ? { section: opts.section } : {}),
     extraKeys: cross.pandocOnlyKeys,
+    // A formula's commands may each be on the math reader's list and still
+    // not convert where they stand (`\right` with no delimiter): Pandoc's
+    // own answer says which formulas it prints as typed.
+    unconvertedMath: await unconvertedMath(reading),
   });
   pass1.push(...cross.rows, ...metadataBlockRows(text));
   const pass3 = opts.pass3 === false

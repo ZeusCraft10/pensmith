@@ -12,9 +12,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { definesCommand } from '../bin/lib/exporter.js';
-import { unlistedMathCommands } from '../bin/lib/tex-math.js';
-import { MATH_COMMANDS, MATH_ENVIRONMENTS, PROBED_PANDOC } from '../bin/lib/tex-math-names.js';
-import { COMMAND_SHAPES, ENVIRONMENT_SHAPES, namesPandocConverts, pandocVersion } from '../scripts/tex-math-names.js';
+import { unitsOutsideUnitArgument, unlistedMathCommands } from '../bin/lib/tex-math.js';
+import { MATH_COMMANDS, MATH_ENVIRONMENTS, MATH_UNITS, PROBED_PANDOC } from '../bin/lib/tex-math-names.js';
+import { COMMAND_SHAPES, ENVIRONMENT_SHAPES, namesPandocConverts, pandocVersion, UNIT_SHAPES } from '../scripts/tex-math-names.js';
 import { needsTool } from './lib/export-fixture.js';
 
 test('a formula is read as TeX reads it: every control word, wherever the math reader reads letters', () => {
@@ -46,6 +46,22 @@ test('a formula is read as TeX reads it: every control word, wherever the math r
   assert.deepEqual(unlistedMathCommands('\\SIrange{1}{2}{\\metre} \\numrange{1}{2} \\qtyrange{1}{2}{\\metre\\tothe{3}}'), []);
 });
 
+test("a siunitx unit is in place only directly in a unit's argument, where the math reader converts it", () => {
+  // In the unit argument of \SI, \si, \qty, \unit, \SIrange or \qtyrange,
+  // after any option list.
+  assert.deepEqual(unitsOutsideUnitArgument('\\SI{3}{\\metre} \\si{\\metre\\per\\second} \\qty[x]{1}{\\cubic\\metre}'), []);
+  assert.deepEqual(unitsOutsideUnitArgument('\\SIrange{1}{2}{\\metre} \\qtyrange{1}{2}{\\metre\\tothe{3}} \\unit{\\kilo\\gram}'), []);
+  assert.deepEqual(unitsOutsideUnitArgument('\\SI [per-mode=symbol] {1} [\\pounds] {\\metre\\per\\second} \\SI{1}{\\metre{}}'), []);
+  // Anywhere else, the reader cannot convert the formula.
+  assert.deepEqual(unitsOutsideUnitArgument('\\metre 10.1234/abcd'), ['\\metre']);
+  assert.deepEqual(unitsOutsideUnitArgument('\\SI{3}{\\metre} \\kilo\\gram'), ['\\kilo', '\\gram']);
+  assert.deepEqual(unitsOutsideUnitArgument('\\SI{\\metre}{\\second}'), ['\\metre']);
+  assert.deepEqual(unitsOutsideUnitArgument('\\num{\\metre} \\text{\\metre} \\SI{1}{{\\metre}}'), ['\\metre']);
+  assert.deepEqual(unitsOutsideUnitArgument('\\SI{1}\\metre'), ['\\metre']);
+  // A command the reader converts elsewhere too is no unit here.
+  assert.deepEqual(unitsOutsideUnitArgument('\\alpha \\SI \\unit \\frac{a}{b}'), []);
+});
+
 test('no listed command reads or writes a file, runs a program, defines a command or builds one from its name', () => {
   const never = [
     'input', 'include', 'InputIfFileExists', 'IfFileExists', 'endinput', 'openin', 'openout', 'read', 'readline', 'write',
@@ -63,6 +79,10 @@ test('no listed command reads or writes a file, runs a program, defines a comman
   assert.deepEqual([...MATH_ENVIRONMENTS].filter((e) => !/^[A-Za-z]+\*?$/.test(e) || ['input', 'document', 'verbatim'].includes(e)), []);
   // Every name is a whole control word as TeX reads it.
   assert.deepEqual([...MATH_COMMANDS].filter((n) => !/^[A-Za-z]+$/.test(n)), []);
+  // The units are listed commands, and siunitx's own commands are not units.
+  assert.deepEqual([...MATH_UNITS].filter((n) => !MATH_COMMANDS.has(n)), []);
+  for (const unit of ['metre', 'kilo', 'gram', 'per', 'squared', 'tothe']) assert.ok(MATH_UNITS.has(unit), unit);
+  for (const command of ['SI', 'si', 'qty', 'unit', 'SIrange', 'qtyrange', 'numrange', 'num', 'alpha', 'frac']) assert.ok(!MATH_UNITS.has(command), command);
 });
 
 test("every listed command and environment is one Pandoc's math reader converts", needsTool('pandoc'), async () => {
@@ -76,10 +96,15 @@ test("every listed command and environment is one Pandoc's math reader converts"
       'write it again from the installed one with `npx tsx scripts/tex-math-names.ts $(command -v pandoc)`';
   // The export lane installs the Pandoc the list was written from.
   if (process.env['PENSMITH_REQUIRE_EXPORT_TOOLS'] === '1') assert.equal(installed, PROBED_PANDOC, regenerate);
-  const commands = await namesPandocConverts(MATH_COMMANDS, COMMAND_SHAPES);
-  assert.deepEqual([...MATH_COMMANDS].filter((n) => !commands.has(n)), [], regenerate);
+  const commands = await namesPandocConverts([...MATH_COMMANDS].filter((n) => !MATH_UNITS.has(n)), COMMAND_SHAPES);
+  assert.deepEqual([...MATH_COMMANDS].filter((n) => !MATH_UNITS.has(n) && !commands.has(n)), [], regenerate);
+  // A unit converts as a unit and in no other shape: the grammar reads a
+  // formula with one anywhere but a unit's argument as typed.
+  const units = await namesPandocConverts(MATH_UNITS, UNIT_SHAPES);
+  assert.deepEqual([...MATH_UNITS].filter((n) => !units.has(n)), [], regenerate);
+  assert.deepEqual([...await namesPandocConverts(MATH_UNITS, COMMAND_SHAPES)], [], regenerate);
   const environments = await namesPandocConverts(MATH_ENVIRONMENTS, ENVIRONMENT_SHAPES);
   assert.deepEqual([...MATH_ENVIRONMENTS].filter((e) => !environments.has(e)), [], regenerate);
   // And a name it does not know is not listed: the check is not vacuous.
-  assert.equal((await namesPandocConverts(['input', 'jobname'], COMMAND_SHAPES)).size, 0);
+  assert.equal((await namesPandocConverts(['input', 'jobname'], [...COMMAND_SHAPES, ...UNIT_SHAPES])).size, 0);
 });

@@ -238,6 +238,21 @@ test('verify without Pandoc: math that runs on in a definition hides no citation
   assertEachNotFound(v, [['a quotation after math that runs on in a definition', BAD[2]!]]);
 });
 
+test("verify without Pandoc: a bare DOI in math with a siunitx unit outside a unit's argument is RAW_CITATION and blocks", () => {
+  // Pandoc's math reader converts \metre only in a unit's argument
+  // (`\SI{3}{\metre}`), so Pandoc prints `$\metre 10.9999/metre$` as typed,
+  // the DOI included. Without Pandoc nothing asks its reader, so the
+  // grammar reads that itself.
+  const draft = ['# Introduction', '', `A model $\\metre 10.9999/metre$ holds, as does $\\SI{3}{\\metre} = 10.0001/n$ [@${KEY}].`, ''].join('\n');
+  const v = verifySection(draft, BIB, { PATH: pathWithoutPandoc() });
+  const raw = v.record.citations.filter((c) => c.verdict === 'RAW_CITATION').map((c) => c.citekey);
+  assert.deepEqual(raw, ['10.9999/metre'], JSON.stringify(v.record.citations));
+  assert.equal(v.record.citations.find((c) => c.citekey === KEY)?.verdict, 'OK', v.out);
+  assert.match(v.out, /Pandoc is not installed/);
+  assert.equal(v.status, 2, v.out);
+  assert.equal(v.record.status, 'failed');
+});
+
 test("verify: a decade or a clipped word in single marks is an apostrophe, and verifies clean", () => {
   const draft = [
     '# Introduction',

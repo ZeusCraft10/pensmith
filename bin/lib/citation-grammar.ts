@@ -20,7 +20,7 @@
 // PURE module: no I/O.
 
 import { trimIdentifierTail } from './doi.js';
-import { unlistedMathCommands } from './tex-math.js';
+import { unitsOutsideUnitArgument, unlistedMathCommands } from './tex-math.js';
 
 /** One cited work inside a cluster. */
 export interface CiteItem {
@@ -1470,6 +1470,16 @@ export interface RawCitation {
   raw: string;
 }
 
+export interface RawCitationOptions {
+  /**
+   * The TeX of each formula Pandoc's math reader cannot convert, as Pandoc's
+   * reading holds it (mathPandocCannotRead in verify/pandoc-reading.ts).
+   * Pandoc prints those as typed, so a DOI in one is typed text, whatever
+   * commands it holds.
+   */
+  unconvertedMath?: ReadonlySet<string>;
+}
+
 // The months, and their abbreviations before a full stop.
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const MONTH_ABBREVIATIONS = ['Jan', 'Feb', 'Mar', 'Apr', 'Jun', 'Jul', 'Aug', 'Sep', 'Sept', 'Oct', 'Nov', 'Dec'];
@@ -1823,21 +1833,38 @@ const TEXT_COMMAND = /\\(?:text|textrm|textit|textbf|textsf|texttt|mathrm|mbox|o
 // of math as the TeX it was typed as, every word in it included.
 const UNCONVERTED_COMMAND = /\\(?:textnormal|textup|textsc|textsl|textmd|emph|[hvf]box|framebox|makebox|parbox|url|href|cite[A-Za-z]*|footnote|ref|eqref|textcolor|color|verb|mathnormal|Bbb|unicode)(?![A-Za-z])/;
 
+/** TeX with each run of white space read as one space and none at the ends, as a span of the draft and Pandoc's reading of it compare. */
+const spacedTex = (tex: string): string => tex.replace(/\s+/g, ' ').trim();
+
 /**
- * The spans of `math` that Pandoc prints as a formula: math with no command
- * texmath cannot convert, outside the argument of a text command such as
- * `\text{...}` or `\operatorname{...}`. A bare DOI-like number or a volume
- * and its pages there is part of the formula (`$x = 10.0001/n$`). Math with
- * any command, read as TeX reads it, that is not one texmath converts
- * (unlistedMathCommands), or one it never converts in math
- * (UNCONVERTED_COMMAND), is printed as typed (`$\jobname 10.1234/abcd$`).
+ * Whether Pandoc prints the span of math `body` (its `$` signs included) as
+ * the TeX it was typed as, not as a formula, because texmath cannot convert
+ * it: it holds a command texmath never converts in math
+ * (UNCONVERTED_COMMAND), a command, read as TeX reads it, that is not one
+ * texmath converts (unlistedMathCommands), or a siunitx unit outside a
+ * unit's argument (unitsOutsideUnitArgument); or Pandoc said so
+ * (`unconverted`, empty without Pandoc). Pandoc's answer is needed too
+ * because the list says nothing of where a command stands: `\right` is on
+ * it, but texmath cannot convert it with no delimiter after it.
  */
-function mathOutsideText(md: string, math: readonly Range[]): Range[] {
+function printedAsTyped(body: string, unconverted: ReadonlySet<string>): boolean {
+  return UNCONVERTED_COMMAND.test(body) || unlistedMathCommands(body).length > 0 || unitsOutsideUnitArgument(body).length > 0 ||
+    (unconverted.size > 0 && unconverted.has(spacedTex(body.replace(/^\$\$?|\$\$?$/g, ''))));
+}
+
+/**
+ * The spans of `math` that Pandoc prints as a formula: math texmath can
+ * convert (printedAsTyped), outside the argument of a text command such as
+ * `\text{...}` or `\operatorname{...}`. A bare DOI-like number or a volume
+ * and its pages there is part of the formula (`$x = 10.0001/n$`); in math
+ * Pandoc prints as typed (`$\jobname 10.1234/abcd$`) it is typed text.
+ */
+function mathOutsideText(md: string, math: readonly Range[], unconverted: ReadonlySet<string>): Range[] {
   const out: Range[] = [];
   for (const [a, b] of math) {
     let from = a;
     const body = md.slice(a, b);
-    if (UNCONVERTED_COMMAND.test(body) || unlistedMathCommands(body).length > 0) continue;
+    if (printedAsTyped(body, unconverted)) continue;
     TEXT_COMMAND.lastIndex = 0;
     for (let m = TEXT_COMMAND.exec(body); m; m = TEXT_COMMAND.exec(body)) {
       const open = a + m.index + m[0].length;
@@ -1879,12 +1906,12 @@ function trimIdentifier(raw: string): string {
  * an entry are taken for part of a formula, and then only where Pandoc
  * prints a formula (mathOutsideText).
  */
-export function findRawCitations(md: string, cites: readonly Citation[] = findCitations(md)): RawCitation[] {
+export function findRawCitations(md: string, cites: readonly Citation[] = findCitations(md), opts: RawCitationOptions = {}): RawCitation[] {
   const { code, math, notProse } = structureOf(md);
   const patterns = typedCitationPatterns();
   const spans = cites.map(keySpans);
   const taken: Range[] = [...code, ...spans.flat()];
-  const mathOnly = mathOutsideText(md, math);
+  const mathOnly = mathOutsideText(md, math, new Set([...(opts.unconvertedMath ?? [])].map(spacedTex)));
   const overlaps = (a: number, b: number): boolean => taken.some(([x, y]) => a < y && b > x);
   const inCitation = (i: number): boolean => cites.some((c) => i >= c.start && i < c.end);
   let quoted: Range[] | null = null;

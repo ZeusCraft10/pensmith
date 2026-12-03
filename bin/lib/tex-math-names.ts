@@ -4,7 +4,8 @@
 // as probed in pandoc 3.1.3. A pdf or .tex export passes TeX math to TeX as
 // written, and the exporter refuses a formula holding any other command or
 // environment (unlistedMathCommands in tex-math.ts), and the citation
-// grammar reads math holding one as the text Pandoc prints. The script says
+// grammar reads math holding one, or a unit outside a unit's argument
+// (unitsOutsideUnitArgument), as the text Pandoc prints. The script says
 // how the names were found.
 
 /** The Pandoc whose math reader was asked, as `pandoc --version` names it. */
@@ -319,6 +320,23 @@ whiteinwhitetriangle whitepointerleft whitepointerright whitesquaretickleft whit
 whthorzoval whtvertoval wideangledown wideangleup widebridgeabove widehat wideparen widetilde
 wideutilde wp wr xbsol xi xleftarrow xrightarrow xsol yen yinyang yocto yotta zcmp zepto zeta zetta
 zhide zpipe zproject
+`.split(/\s+/).filter(Boolean));
+
+/**
+ * The commands of MATH_COMMANDS the reader converts only as a siunitx unit,
+ * prefix or power, in a unit's argument (`\SI{3}{\metre}`): anywhere else
+ * it cannot convert the formula, and Pandoc prints it as typed.
+ */
+export const MATH_UNITS: ReadonlySet<string> = new Set(`
+A F GHz GPa GW GeV Hz J K MHz MN MPa MW MeV Mohm N Pa THz TeV V W ampere amu angstrom arcmin
+arcminute arcsecond as astronomicalunit atomicmassunit atto barn becquerel bel bohr candela celsius
+centi clight cm coulomb cubed cubic dB dalton day deca deci decibel degree degreeCelsius deka dm eV
+electronmass electronvolt elementarycharge exa fF farad femto fg fmol fs g giga gram gray hL hartree
+hectare hecto henry hertz hl hour joule kA kHz kJ kN kPa kV kW kWh katal keV kelvin kg kilo kilogram
+km kmol knot kohm liter litre lumen lux m mA mHz mJ mL mN mV mW meV mega meter metre mg micro milli
+minute ml mm mmHg mmol mohm mol mole ms nA nV nano nauticalmile neper newton ng nm nmol ns ohm pA pF
+pV pascal per peta pg pico planckbar pmol ps radian s siemens sievert squared steradian tera tesla
+tonne tothe uA uJ uL uV uW ug ul um umol us volt watt weber yocto yotta zepto zetta
 `.split(/\s+/).filter(Boolean));
 
 /** Environment names, as `\begin{…}` takes them. */

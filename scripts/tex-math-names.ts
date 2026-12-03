@@ -9,7 +9,9 @@
 // candidate name is given to Pandoc's math reader in the shapes below, the
 // way the exporter's own check gives it a formula, and kept when one shape
 // converts. Commands that define a command are left out whatever the reader
-// does with them.
+// does with them. The names it converts only as a siunitx unit are listed
+// again on their own: anywhere but a unit's argument it cannot convert them,
+// so the citation grammar reads them as a formula only there.
 //
 //   npx tsx scripts/tex-math-names.ts [path to the pandoc binary]
 //
@@ -27,8 +29,7 @@ import { mathPandocCannotRead, readWithPandoc } from '../bin/lib/verify/pandoc-r
 
 /**
  * Shapes a command is tried in: alone, with arguments, as a delimiter, as a
- * limit, infix, in text, and as siunitx takes it (a unit, a prefix or a power
- * in a unit, and a range of two numbers).
+ * limit, infix, in text, and as siunitx takes a range of two numbers.
  */
 export const COMMAND_SHAPES: ReadonlyArray<(name: string) => string> = [
   (n) => `\\${n}`, (n) => `\\${n}{x}`, (n) => `\\${n}{x}{y}`, (n) => `\\${n}{x}{y}{z}`, (n) => `\\${n}{x}{y}{z}{w}`,
@@ -37,8 +38,13 @@ export const COMMAND_SHAPES: ReadonlyArray<(name: string) => string> = [
   (n) => `\\${n}{1em}`, (n) => `\\${n}{3mu}`, (n) => `\\${n} 3mu`, (n) => `\\${n}\\alpha`, (n) => `\\${n}{0x41}`, (n) => `\\${n}( x \\right)`,
   (n) => `\\left( x \\${n})`, (n) => `\\begin{array}{c} a \\\\ \\${n} b \\end{array}`, (n) => `\\${n}{x}[y]`, (n) => `\\${n}{red}{x}`,
   (n) => `\\${n}{red}`, (n) => `\\${n}{x}{y}{z}{w}{v}{u}`, (n) => `\\${n}[x]{y}`, (n) => `x \\${n}{y}`, (n) => `\\${n}{x}x`,
+  (n) => `\\${n}{1}{2}`, (n) => `\\${n}{1}{2}{\\metre}`,
+];
+
+/** Shapes a siunitx unit is tried in: a unit, a prefix or a power, in the unit argument of \SI or \unit. */
+export const UNIT_SHAPES: ReadonlyArray<(name: string) => string> = [
   (n) => `\\SI{1}{\\${n}}`, (n) => `\\unit{\\${n}}`, (n) => `\\unit{\\${n}\\metre}`, (n) => `\\unit{\\metre\\${n}}`,
-  (n) => `\\unit{\\metre\\${n}{3}}`, (n) => `\\${n}{1}{2}`, (n) => `\\${n}{1}{2}{\\metre}`,
+  (n) => `\\unit{\\metre\\${n}{3}}`,
 ];
 
 /** Shapes an environment is tried in: bare, with a column or count argument, with a position. */
@@ -125,7 +131,11 @@ function wrapped(names: Iterable<string>): string {
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const binary = process.argv[2];
   const candidates = new Set([...MATH_COMMANDS, ...(binary ? namesInBinary(binary) : [])]);
-  const commands = [...await namesPandocConverts(candidates, COMMAND_SHAPES)].filter((n) => !definesCommand(`\\${n}`));
+  const general = await namesPandocConverts(candidates, COMMAND_SHAPES);
+  const unitOnly = await namesPandocConverts([...candidates].filter((n) => !general.has(n)), UNIT_SHAPES);
+  const listed = (names: Iterable<string>): string[] => [...names].filter((n) => !definesCommand(`\\${n}`));
+  const commands = listed([...general, ...unitOnly]);
+  const units = listed(unitOnly);
   const environments = [...await namesPandocConverts([...MATH_ENVIRONMENTS, ...ENVIRONMENT_CANDIDATES], ENVIRONMENT_SHAPES)];
   const version = await pandocVersion();
   const out = `// bin/lib/tex-math-names.ts — written by \`npx tsx scripts/tex-math-names.ts\`; do not edit.
@@ -134,7 +144,8 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
 // as probed in ${version}. A pdf or .tex export passes TeX math to TeX as
 // written, and the exporter refuses a formula holding any other command or
 // environment (unlistedMathCommands in tex-math.ts), and the citation
-// grammar reads math holding one as the text Pandoc prints. The script says
+// grammar reads math holding one, or a unit outside a unit's argument
+// (unitsOutsideUnitArgument), as the text Pandoc prints. The script says
 // how the names were found.
 
 /** The Pandoc whose math reader was asked, as \`pandoc --version\` names it. */
@@ -145,11 +156,20 @@ export const MATH_COMMANDS: ReadonlySet<string> = new Set(\`
 ${wrapped(commands)}
 \`.split(/\\s+/).filter(Boolean));
 
+/**
+ * The commands of MATH_COMMANDS the reader converts only as a siunitx unit,
+ * prefix or power, in a unit's argument (\`\\SI{3}{\\metre}\`): anywhere else
+ * it cannot convert the formula, and Pandoc prints it as typed.
+ */
+export const MATH_UNITS: ReadonlySet<string> = new Set(\`
+${wrapped(units)}
+\`.split(/\\s+/).filter(Boolean));
+
 /** Environment names, as \`\\begin{…}\` takes them. */
 export const MATH_ENVIRONMENTS: ReadonlySet<string> = new Set(\`
 ${wrapped(environments)}
 \`.split(/\\s+/).filter(Boolean));
 `;
   writeFileSync(new URL('../bin/lib/tex-math-names.ts', import.meta.url), out);
-  console.log(`bin/lib/tex-math-names.ts: ${commands.length} commands, ${environments.length} environments (from ${candidates.size} candidate commands)`);
+  console.log(`bin/lib/tex-math-names.ts: ${commands.length} commands (${units.length} only as units), ${environments.length} environments (from ${candidates.size} candidate commands)`);
 }
