@@ -10,8 +10,9 @@
 //      (bin/lib/llm-config.ts) and the role's defaults;
 //   4. the API key is read from the provider's environment variable;
 //   5. the paper's cost cap is checked against everything the paper has
-//      spent plus this call's estimate, before anything is sent
-//      (bin/lib/budget.ts);
+//      spent, plus the estimates of its calls still running, plus this
+//      call's estimate, before anything is sent; the estimate is held until
+//      this call's cost is in the ledger (bin/lib/budget.ts);
 //   6. the generator runs: generators/anthropic.ts on the official SDK, or
 //      generators/openai.ts for OpenAI-compatible servers, both through
 //      bin/lib/http.ts;
@@ -26,7 +27,7 @@
 // request header.
 
 import { getProviderApiKey, MissingApiKeyError, noKeyMessage } from './runtime.js';
-import { appendCost, assertWithinCostCap } from './budget.js';
+import { appendCost, reserveWithinCostCap } from './budget.js';
 import type { BudgetSpec } from './budget.js';
 import { isNoLlmMode, noLlmPlaceholderText } from './placeholder.js';
 import { isOfflineMode, OfflineEgressError } from './network-mode.js';
@@ -250,28 +251,34 @@ export async function complete(opts: CompleteOptions): Promise<CompleteResult> {
     inputTokens: Math.ceil(chars / CHARS_PER_TOKEN),
     outputTokens: call.expectedOutputTokens,
   });
-  await assertWithinCostCap(estimateUsd, opts.paperRoot);
+  const releaseHold = await reserveWithinCostCap(estimateUsd, opts.paperRoot);
 
   const scope = opts.scope ?? 'task';
   const scopeId = opts.scopeId ?? call.role;
-  // --show-prompts: what is about to leave the machine, shown before it is sent.
-  mirrorPrompt(call.role, call.model, opts.system, opts.messages);
   let result;
+  let costUsd: number;
   try {
-    result = await generator.generate({
-      model: call.model,
-      system: opts.system,
-      messages: opts.messages,
-      maxTokens: call.maxTokens,
-      ...(call.effort ? { effort: call.effort } : {}),
-      ...(opts.jsonSchema ? { jsonSchema: opts.jsonSchema } : {}),
-    });
-  } catch (err) {
-    const used = err instanceof GenerationError ? err.usage : [];
-    if (used.length > 0) await recordCost(call, used, scope, scopeId, opts.paperRoot);
-    throw withOutputLimitHint(err, call.role, call.maxTokens);
+    // --show-prompts: what is about to leave the machine, shown before it is sent.
+    mirrorPrompt(call.role, call.model, opts.system, opts.messages);
+    try {
+      result = await generator.generate({
+        model: call.model,
+        system: opts.system,
+        messages: opts.messages,
+        maxTokens: call.maxTokens,
+        ...(call.effort ? { effort: call.effort } : {}),
+        ...(opts.jsonSchema ? { jsonSchema: opts.jsonSchema } : {}),
+      });
+    } catch (err) {
+      const used = err instanceof GenerationError ? err.usage : [];
+      if (used.length > 0) await recordCost(call, used, scope, scopeId, opts.paperRoot);
+      throw withOutputLimitHint(err, call.role, call.maxTokens);
+    }
+    costUsd = await recordCost(call, result.usage, scope, scopeId, opts.paperRoot);
+  } finally {
+    // Only now is the call's cost in the ledger, where the next check sees it.
+    releaseHold();
   }
-  const costUsd = await recordCost(call, result.usage, scope, scopeId, opts.paperRoot);
 
   if (result.stop === 'truncated') throw new TruncatedError(result.model, call.maxTokens);
   if (result.stop === 'refused') {

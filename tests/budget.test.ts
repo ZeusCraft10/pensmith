@@ -96,7 +96,7 @@ test('appendCost + totalCost: roundtrip sums match', async () => {
 test('the cost ledger and the cost cap are those of the paper root given, not of the cwd', async () => {
   // A caller that names its paper (done scoring with GPTZero, an in-process
   // run) must not write a cost row into whatever folder the process is in.
-  const { assertWithinCostCap, CostCapExceededError } = await import('../bin/lib/budget.js');
+  const { reserveWithinCostCap, CostCapExceededError } = await import('../bin/lib/budget.js');
   const cwd = await fsp.mkdtemp(path.join(os.tmpdir(), 'pensmith-budget-cwd-'));
   const paper = await fsp.mkdtemp(path.join(os.tmpdir(), 'pensmith-budget-paper-'));
   await fsp.mkdir(path.join(paper, '.paper'), { recursive: true });
@@ -110,8 +110,8 @@ test('the cost ledger and the cost cap are those of the paper root given, not of
     await fsp.access(path.join(paper, '.paper', 'COSTS.jsonl'));
     await assert.rejects(fsp.access(path.join(cwd, '.paper')), 'nothing is written under the cwd');
     // The paper's own cap (0.25) with its own spend (0.20): another 0.10 is refused.
-    await assert.rejects(assertWithinCostCap(0.10, paper), (e: unknown) => e instanceof CostCapExceededError);
-    await assertWithinCostCap(0.10);
+    await assert.rejects(reserveWithinCostCap(0.10, paper), (e: unknown) => e instanceof CostCapExceededError);
+    (await reserveWithinCostCap(0.10))();
     await assertBudget({ scope: 'section', scopeId: '01', cap: 0.25 }, 0.01, paper);
     await assert.rejects(assertBudget({ scope: 'section', scopeId: '01', cap: 0.25 }, 0.10, paper), BudgetExceededError);
   } finally {

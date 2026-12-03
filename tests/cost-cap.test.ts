@@ -16,7 +16,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { complete, _setGeneratorForTest, type Generator } from '../bin/lib/anthropic.js';
+import { complete, GenerationError, _setGeneratorForTest, type Generator } from '../bin/lib/anthropic.js';
 import { CostCapConfigError, CostCapExceededError, resolveCostCap } from '../bin/lib/budget.js';
 import { scoreHonestyWithOptions } from '../bin/lib/honesty.js';
 import { numberOutline, writeOutline } from '../bin/lib/outline-store.js';
@@ -204,6 +204,65 @@ test('a call made for a named paper is capped and recorded on that paper, not wh
   writeFileSync(path.join(other, '.paper', 'config.toml'), '[budget]\ncost_cap_usd = 0.000001\n');
   await assert.rejects(complete({ ...ASK, paperRoot: other }), CostCapExceededError);
   rmSync(other, { recursive: true, force: true });
+});
+
+// A wave write drafts up to five sections at once. Each call used to compare
+// the ledger with the cap on its own, and the ledger row is written only when
+// a call returns, so every section of the wave passed against the same total
+// and the wave spent well past the cap. Each call running now holds its
+// estimate against the cap until its cost is in the ledger.
+test('calls running at the same time each hold their estimate against the cap, so a parallel wave cannot all pass', async () => {
+  process.env['PENSMITH_COST_CAP_USD'] = '0.000001';
+  const estimate = await complete(ASK).then(
+    () => assert.fail('a call past a tiny cap should be refused'),
+    (e: unknown) => (e as CostCapExceededError).estimatedAdd,
+  );
+  assert.ok(estimate > 0);
+  // Room for two calls' estimates, not three.
+  process.env['PENSMITH_COST_CAP_USD'] = String(estimate * 2.5);
+
+  let open!: () => void;
+  const gate = new Promise<void>((resolve) => { open = resolve; });
+  let started = 0;
+  _setGeneratorForTest({
+    async generate(req) {
+      started += 1;
+      await gate;
+      // The call costs about what it was expected to: its output, priced like the estimate.
+      return { text: 'An answer.', model: req.model, stop: 'complete', stopReason: 'end_turn', usage: [{ model: req.model, inputTokens: 0, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 }] };
+    },
+  });
+  const refusals: CostCapExceededError[] = [];
+  const runs = Array.from({ length: 5 }, () => complete(ASK).then(
+    () => 'ran',
+    (e: unknown) => {
+      if (!(e instanceof CostCapExceededError)) throw e;
+      refusals.push(e);
+      return 'refused';
+    },
+  ));
+  // Wait until every call has either reached the provider or been refused.
+  for (let i = 0; i < 500 && started + refusals.length < 5; i++) await new Promise((r) => setTimeout(r, 2));
+  assert.equal(started, 2, 'only the calls whose estimates fit under the cap together reach the provider');
+  assert.equal(refusals.length, 3);
+  for (const e of refusals) {
+    assert.match(e.message, /still running/, e.message);
+    assert.equal(calls, 0);
+  }
+  open();
+  assert.deepEqual((await Promise.all(runs)).sort(), ['ran', 'ran', 'refused', 'refused', 'refused']);
+
+  // Once those calls are in the ledger, what they held is free again.
+  _setGeneratorForTest(echo);
+  await complete(ASK);
+  assert.equal(calls, 1);
+  // A call that fails gives its share back too.
+  _setGeneratorForTest({ async generate() { throw new GenerationError('LLM_EMPTY', 'no answer'); } });
+  await assert.rejects(complete(ASK), GenerationError);
+  await assert.rejects(complete(ASK), GenerationError);
+  _setGeneratorForTest(echo);
+  await complete(ASK);
+  assert.equal(calls, 2);
 });
 
 test('the GPTZero score is skipped when the paper is at its cost cap', async () => {

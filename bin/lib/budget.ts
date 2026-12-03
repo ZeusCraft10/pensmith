@@ -1,11 +1,14 @@
 // bin/lib/budget.ts — budget assertion + cost ledger + concurrency primitive.
 //
 // Pre-call gates:
-//   Every model call passes assertWithinCostCap before anything is sent: the
-//   paper's whole spend (every COSTS.jsonl row) plus the call's estimate must
-//   stay within the cost cap (PENSMITH_COST_CAP_USD, then [budget]
-//   cost_cap_usd in config.toml, then $5), or CostCapExceededError refuses it.
-//   complete() in anthropic.ts does this for every model call.
+//   Every model call takes a hold with reserveWithinCostCap before anything is
+//   sent: the paper's whole spend (every COSTS.jsonl row), plus the estimates
+//   still held by calls that are running, plus this call's estimate must stay
+//   within the cost cap (PENSMITH_COST_CAP_USD, then [budget] cost_cap_usd in
+//   config.toml, then $5), or CostCapExceededError refuses it. The hold is
+//   released once the call's cost is in the ledger, so sections drafted in
+//   parallel cannot all pass against the same total. complete() in
+//   anthropic.ts does this for every model call.
 //   assertBudget is the general form for one scope's own allowance (the
 //   GPTZero score uses it as well as the paper cap). Either way the caller
 //   never reaches the paid call when the gate throws; NO post-call gate exists.
@@ -123,10 +126,10 @@ export async function totalCost(
  * The caller's API call is never made — this is the financial-safety
  * boundary.
  *
- * Race note (T-01-RACE-03): two concurrent assertBudget calls can both pass
- * the check before either's appendCost lands. v0.1 accepts this TOCTOU
- * window; per-section caps bound the worst-case overrun to one extra
- * estimate per parallel section.
+ * Unlike the paper's cost cap (reserveWithinCostCap), it holds nothing for
+ * calls still running: two concurrent calls can both pass before either's
+ * appendCost lands. Its one caller (the GPTZero score) runs once per export
+ * and also takes a cost-cap hold.
  */
 export async function assertBudget(spec: BudgetSpec, estimateUsd: number, root: string = projectRoot()): Promise<void> {
   const spent = await totalCost({ scope: spec.scope, scopeId: spec.scopeId }, root);
@@ -229,12 +232,16 @@ const CAP_SOURCE_TEXT: Record<CostCap['source'], string> = {
 export class CostCapExceededError extends BudgetExceededError {
   readonly exitCode = 2;
   readonly source: CostCap['source'];
-  constructor(cap: CostCap, spent: number, estimatedAdd: number) {
+  /** The estimates held by this paper's calls that were still running. */
+  readonly heldUsd: number;
+  constructor(cap: CostCap, spent: number, estimatedAdd: number, heldUsd = 0) {
     super({ scope: 'paper', scopeId: 'cost-cap', cap: cap.capUsd }, spent, estimatedAdd);
     this.name = 'CostCapExceededError';
     this.source = cap.source;
+    this.heldUsd = heldUsd;
+    const held = heldUsd > 0 ? `, about $${heldUsd.toFixed(4)} for calls still running,` : '';
     this.message =
-      `this step could take the paper past its cost cap: $${spent.toFixed(4)} spent so far plus about ` +
+      `this step could take the paper past its cost cap: $${spent.toFixed(4)} spent so far${held} plus about ` +
       `$${estimatedAdd.toFixed(4)} for this call is more than the $${cap.capUsd.toFixed(2)} cap (${CAP_SOURCE_TEXT[cap.source]}). ` +
       'Nothing was sent. To allow more, raise PENSMITH_COST_CAP_USD, or cost_cap_usd under [budget] in .paper/config.toml; ' +
       '.paper/COSTS.jsonl lists what was spent.';
@@ -243,25 +250,64 @@ export class CostCapExceededError extends BudgetExceededError {
 
 let warnedAtUsd: number | null = null;
 
+/** Per paper (its resolved root): the estimates held by calls still running. */
+const heldByPaper = new Map<string, number>();
+/** Per paper: the tail of the queue of cap checks, so check and hold happen as one step. */
+const checkQueue = new Map<string, Promise<void>>();
+
+/** Give back a cost-cap hold. Call it once the call's cost is in the ledger, or the call has failed. */
+export type CostCapHold = () => void;
+
 /**
  * Refuse a paid call that, with everything the paper has spent (every row of
- * .paper/COSTS.jsonl, whatever step it was for), could pass the cost cap.
- * Call it before the request is sent, with the call's estimated cost.
+ * .paper/COSTS.jsonl, whatever step it was for) and the estimates held by its
+ * calls still running, could pass the cost cap; otherwise hold this call's
+ * estimate against the cap until the returned function is called. Call it
+ * before the request is sent, and release the hold only after the call's cost
+ * row is written (a moment counted twice is safe; a moment counted nowhere
+ * is not).
  *
- * The estimate is what the call is expected to use, not its output limit, so
- * one call can end a little past the cap; the next one is then refused.
+ * Holds are kept in this process, which is where a wave write drafts its
+ * sections in parallel. The estimate is what the call is expected to use, not
+ * its output limit, so a call can end a little past its estimate and the paper
+ * a little past the cap; the next call is then refused.
  */
-export async function assertWithinCostCap(estimateUsd: number, root: string = projectRoot()): Promise<void> {
-  const cap = resolveCostCap(root);
-  const spent = await totalCost({}, root);
-  if (spent + estimateUsd > cap.capUsd) throw new CostCapExceededError(cap, spent, estimateUsd);
-  if (cap.warnAtUsd !== null && spent + estimateUsd > cap.warnAtUsd && warnedAtUsd !== cap.warnAtUsd) {
-    warnedAtUsd = cap.warnAtUsd;
-    process.stderr.write(
-      `pensmith: WARN — this paper has spent $${spent.toFixed(2)} of the $${cap.capUsd.toFixed(2)} cost cap ` +
-      `(warn_at_usd is $${cap.warnAtUsd.toFixed(2)}).\n`,
-    );
+export async function reserveWithinCostCap(estimateUsd: number, root: string = projectRoot()): Promise<CostCapHold> {
+  const key = path.resolve(root);
+  // The ledger read is async, so two checks on the same paper would both see
+  // the total before either holds anything; each check waits for the last.
+  const before = checkQueue.get(key) ?? Promise.resolve();
+  let done!: () => void;
+  const turn = new Promise<void>((resolve) => { done = resolve; });
+  const mine = before.then(() => turn);
+  checkQueue.set(key, mine);
+  await before;
+  try {
+    const cap = resolveCostCap(root);
+    const spent = await totalCost({}, root);
+    const held = heldByPaper.get(key) ?? 0;
+    if (spent + held + estimateUsd > cap.capUsd) throw new CostCapExceededError(cap, spent, estimateUsd, held);
+    heldByPaper.set(key, held + estimateUsd);
+    if (cap.warnAtUsd !== null && spent + held + estimateUsd > cap.warnAtUsd && warnedAtUsd !== cap.warnAtUsd) {
+      warnedAtUsd = cap.warnAtUsd;
+      process.stderr.write(
+        `pensmith: WARN — this paper has spent $${spent.toFixed(2)} of the $${cap.capUsd.toFixed(2)} cost cap ` +
+        `(warn_at_usd is $${cap.warnAtUsd.toFixed(2)}).\n`,
+      );
+    }
+  } finally {
+    done();
+    if (checkQueue.get(key) === mine) checkQueue.delete(key);
   }
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const left = (heldByPaper.get(key) ?? 0) - estimateUsd;
+    // Float sums of the same estimates can leave a crumb short of zero.
+    if (left > 1e-12) heldByPaper.set(key, left);
+    else heldByPaper.delete(key);
+  };
 }
 
 // ---------- Semaphore (D-50) ----------

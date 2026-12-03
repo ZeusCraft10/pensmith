@@ -27,7 +27,7 @@ import path from 'node:path';
 import { packageRoot, paperConfigFile } from './paths.js';
 import { fetch as httpFetch } from './http.js';
 import { isOfflineMode, OFFLINE_SKIP_NOTE } from './network-mode.js';
-import { assertBudget, assertWithinCostCap, appendCost } from './budget.js';
+import { assertBudget, reserveWithinCostCap, appendCost, type CostCapHold } from './budget.js';
 import { confirmOrNo } from './prompts.js';
 import { readPaperConfig } from './project-config.js';
 import { setConfigValues } from './config-edit.js';
@@ -355,6 +355,7 @@ async function scoreWithGptzero(
     );
   }
 
+  let releaseHold: CostCapHold | null = null;
   try {
     // ARCH-10 pre-call gate: assertBudget BEFORE the scored API call. A
     // BudgetExceededError here aborts the call (financial-safety boundary) and
@@ -365,8 +366,8 @@ async function scoreWithGptzero(
       opts.paperRoot,
     );
     // The score is paid like a model call, so it counts against the paper's
-    // cost cap too.
-    await assertWithinCostCap(HONESTY_CALL_EST_USD, opts.paperRoot);
+    // cost cap too, held until its cost is in the ledger.
+    releaseHold = await reserveWithinCostCap(HONESTY_CALL_EST_USD, opts.paperRoot);
 
     const resp = await httpFetch(GPTZERO_URL, {
       method: 'POST',
@@ -401,6 +402,8 @@ async function scoreWithGptzero(
     // Transport / budget / parse error → clean null skip (advisory-never-throws,
     // Pitfall 4 429 handling). The key value never enters this catch path.
     return null;
+  } finally {
+    releaseHold?.();
   }
 }
 
