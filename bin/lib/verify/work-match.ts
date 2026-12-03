@@ -557,10 +557,11 @@ function isCollective(name: string): boolean {
 // Words a Title Case title may print in lower case besides the stopwords:
 // conjunctions and prepositions, which some styles leave in lower case
 // whatever their length ("Talking about Large Language Models", "Learning
-// without Forgetting under Domain Shift"). In lower case they are printed
-// alike in Title Case and sentence case, so they say nothing about which the
-// title is in. They are not TITLE_STOPWORDS, which a title may gain or lose
-// and stay the same title.
+// without Forgetting under Domain Shift"), those formed from a participle
+// among them ("Questions regarding Image Recognition"). In lower case they
+// are printed alike in Title Case and sentence case, so they say nothing
+// about which the title is in. They are not TITLE_STOPWORDS, which a title
+// may gain or lose and stay the same title.
 const TITLE_CASE_SMALL: ReadonlySet<string> = new Set([
   'but', 'nor', 'so', 'yet', 'if', 'than', 'vs', 'versus', 'per', 'like', 'plus', 'minus', 'circa',
   'aboard', 'about', 'above', 'across', 'after', 'against', 'along', 'alongside', 'amid', 'amidst', 'among',
@@ -568,7 +569,15 @@ const TITLE_CASE_SMALL: ReadonlySet<string> = new Set([
   'beyond', 'despite', 'down', 'during', 'except', 'inside', 'near', 'off', 'onto', 'opposite', 'out',
   'outside', 'over', 'past', 'since', 'through', 'throughout', 'till', 'toward', 'towards', 'under',
   'underneath', 'unlike', 'until', 'unto', 'up', 'upon', 'within', 'without',
+  'regarding', 'concerning', 'including', 'excluding', 'following', 'considering', 'notwithstanding',
+  'pending', 'barring', 'save',
 ]);
+
+/**
+ * The small words that count neither way when a title's case is judged: the
+ * stopwords and TITLE_CASE_SMALL. README lists exactly these.
+ */
+export const WORDS_THAT_DO_NOT_VOTE: readonly string[] = [...TITLE_STOPWORDS, ...TITLE_CASE_SMALL];
 
 /** A word of a title as printed, with what its place and capitals say about it. */
 interface PrintedWord {
