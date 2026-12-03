@@ -475,22 +475,46 @@ test('raw citations: in math, Pandoc prints an identifier, an author and year, a
   }
 });
 
-test('raw citations: a command texmath never converts makes the math typed text right after a `\\\\` line break too', () => {
-  // Pandoc cannot convert `$x \\ref 10.1234/abcd$` ("unexpected control
-  // sequence \\") and prints the whole formula as typed, the DOI included.
-  // Read as TeX reads it, `\\` is a line break and `ref` three letters, so
-  // the list of commands the reader converts does not catch it; the names
-  // texmath never converts in math still do, without Pandoc.
+test('raw citations: a `\\\\` line break anywhere but between the rows of an environment makes the math typed text', () => {
+  // Pandoc's math reader breaks a line only between the rows of an
+  // environment such as `aligned` or `pmatrix` (not `equation`), or of
+  // \substack, and only at the environment's own level, not inside a group,
+  // \left…\right or an option in brackets. Anywhere else it cannot convert
+  // the formula ("unexpected control sequence \\") and Pandoc prints it as
+  // typed, the DOI included: `$x \\ref 10.1234/abcd$`, where TeX reads a
+  // line break and the letters r, e, f, as well as `$x \\ y 10.1234/abcd$`.
   for (const [md, raw] of [
     ['$x \\\\ref 10.1234/abcd$', '10.1234/abcd'],
+    ['$x \\\\ y 10.1234/abcd$', '10.1234/abcd'],
     ['$\\mbox{\\\\ref} 10.1234/abcd$', '10.1234/abcd'],
     ['$x \\\\emph{y} 10.1234/abcd$', '10.1234/abcd'],
     ['$\\\\Bbb 10.5555/xy.z$', '10.5555/xy.z'],
     ['$x \\\\cite{k} 10.1234/abcd$', '10.1234/abcd'],
+    ['$x \\\\[2pt] y = 10.1234/abcd$', '10.1234/abcd'],
+    ['$\\begin{equation} a \\\\ b \\end{equation} = 10.1234/abcd$', '10.1234/abcd'],
+    ['$\\begin{aligned} a \\end{aligned} \\\\ b = 10.1234/abcd$', '10.1234/abcd'],
+    ['$\\begin{aligned} {a \\\\ b} \\end{aligned} = 10.1234/abcd$', '10.1234/abcd'],
+    ['$\\begin{aligned} \\left( a \\\\ b \\right) \\end{aligned} = 10.1234/abcd$', '10.1234/abcd'],
+    ['$\\begin{aligned} \\sqrt[a \\\\ b]{c} \\end{aligned} = 10.1234/abcd$', '10.1234/abcd'],
+    ['$\\substack{{a \\\\ b}} = 10.1234/abcd$', '10.1234/abcd'],
   ] as const) {
     assert.deepEqual(raws(`A ratio ${md} holds.`).map(([, r]) => r), [raw], md);
   }
-  // A formula with no such command stays a formula.
+  // Between the rows a `\\` is a line break, and the formula one the reader
+  // converts. That holds for `\\ref` too: in `aligned` the reader reads a new
+  // row and the letters r, e, f, and Pandoc prints a formula, so the number
+  // in it is part of the formula, not a citation typed as text.
+  for (const md of [
+    '$$\\begin{aligned} a &= 10.0001/n \\\\ref \\end{aligned}$$',
+    '$\\begin{aligned} a &= 10.0001/n \\\\ b &= c \\end{aligned}$',
+    '$\\begin{pmatrix} a \\\\ b \\end{pmatrix} = 10.0001/n$',
+    '$\\sum_{\\substack{i \\\\ j}} x = 10.0001/n$',
+    '$\\begin{aligned} \\sqrt[3]{x} \\\\ [a, b) \\\\ \\bigl( c \\\\ d \\bigr) \\end{aligned} = 10.0001/n$',
+    '$\\begin{array}{c} a \\\\[2pt] b \\end{array} = 10.0001/n$',
+  ]) {
+    assert.deepEqual(raws(`A ratio ${md} holds.`), [], md);
+  }
+  // A formula with no `\\` stays a formula.
   assert.deepEqual(raws('A ratio $x = 10.1234/abcd$ holds.'), []);
 });
 

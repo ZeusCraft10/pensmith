@@ -253,6 +253,31 @@ test("verify without Pandoc: a bare DOI in math with a siunitx unit outside a un
   assert.equal(v.record.status, 'failed');
 });
 
+test('verify without Pandoc: a bare DOI in math with a command the math reader does not convert, or a `\\\\` outside the rows of an environment, is RAW_CITATION and blocks', () => {
+  // Pandoc prints each of these formulas as typed, the DOI included: its
+  // math reader does not know \jobname, and it breaks a line only between
+  // the rows of an environment such as `aligned` (or of \substack). The
+  // `aligned` formula it converts, `\\ref` and all, so that number is part
+  // of a formula.
+  const draft = [
+    '# Introduction',
+    '',
+    `A model $\\jobname 10.1234/abcd$ here [@${KEY}].`,
+    '',
+    'A ratio $x \\\\ y 10.1234/efgh$ holds.',
+    '',
+    'A system $$\\begin{aligned} a &= 10.0001/n \\\\ref \\end{aligned}$$ holds.',
+    '',
+  ].join('\n');
+  const v = verifySection(draft, BIB, { PATH: pathWithoutPandoc() });
+  const raw = v.record.citations.filter((c) => c.verdict === 'RAW_CITATION').map((c) => c.citekey);
+  assert.deepEqual(raw, ['10.1234/abcd', '10.1234/efgh'], JSON.stringify(v.record.citations));
+  assert.equal(v.record.citations.find((c) => c.citekey === KEY)?.verdict, 'OK', v.out);
+  assert.match(v.out, /Pandoc is not installed/);
+  assert.equal(v.status, 2, v.out);
+  assert.equal(v.record.status, 'failed');
+});
+
 test("verify: a decade or a clipped word in single marks is an apostrophe, and verifies clean", () => {
   const draft = [
     '# Introduction',

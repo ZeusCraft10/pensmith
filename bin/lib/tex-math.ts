@@ -12,8 +12,9 @@
 // any other command, and the citation grammar reads such a formula as the
 // text Pandoc prints. The reader converts siunitx's units only in a unit's
 // argument, so the grammar also reads a formula with a unit anywhere else
-// as typed (unitsOutsideUnitArgument). A command that defines a command is
-// never listed, whatever the reader does with it (definesCommand).
+// as typed (unitsOutsideUnitArgument), and one with a `\\` the reader cannot
+// read as a line break (lineBreakOutsideRows). A command that defines a
+// command is never listed, whatever the reader does with it (definesCommand).
 
 import { MATH_COMMANDS, MATH_ENVIRONMENTS, MATH_UNITS } from './tex-math-names.js';
 
@@ -78,6 +79,84 @@ export function unlistedMathCommands(tex: string): string[] {
     }
   }
   return [...out];
+}
+
+// The environments whose rows Pandoc's math reader breaks at a `\\`: every
+// listed one but `equation`, which holds a single row.
+const ROW_ENVIRONMENTS: ReadonlySet<string> = new Set([...MATH_ENVIRONMENTS].filter((e) => !/^equation\*?$/.test(e)));
+// The listed commands whose `[…]` the reader takes as an option (\genfrac
+// takes the bracket as a delimiter and what follows as its arguments), so a
+// `\\` in it is no line break; tests/tex-math-names.test.ts asks Pandoc.
+const OPTION_COMMANDS: ReadonlySet<string> = new Set([
+  'sqrt', 'surd', 'xleftarrow', 'xrightarrow', 'hyperref', 'genfrac',
+  'SI', 'si', 'qty', 'unit', 'num', 'numlist', 'numrange', 'SIrange', 'qtyrange', 'ang',
+]);
+// A command as TeX reads it, a brace, or a closing bracket.
+const ROW_TOKEN = /\\([\p{L}\p{M}]+|[\s\S])|[{}\]]/gu;
+// A brace or bracket after any spaces, read where the scan stands.
+const ARGUMENT_OPENS = /\s*([{[])/y;
+
+/**
+ * Whether formula `tex` holds a `\\` that Pandoc's math reader cannot read
+ * as a line break, so it cannot convert the formula and Pandoc prints it as
+ * typed. The reader breaks a line only between the rows of an environment
+ * (ROW_ENVIRONMENTS) or of \substack's argument, and only at their own
+ * level: not at the top of a formula, nor in a group, between \left and
+ * \right, in an option in brackets or as the argument of ^ or _. Like TeX,
+ * it reads `\\ref` as a line break and the letters r, e, f, so in the rows
+ * of `aligned` it converts that, and anywhere else it cannot.
+ */
+export function lineBreakOutsideRows(tex: string): boolean {
+  // The groups open where the scan stands, innermost last: what closes each,
+  // whether a `\\` directly in it breaks a row, and whether it is an
+  // argument of an OPTION_COMMANDS command, which may take another after it.
+  const open: Array<{ closer: string; rows: boolean; argument: boolean }> = [];
+  const token = new RegExp(ROW_TOKEN);
+  const opensHere = (): RegExpExecArray | null => {
+    ARGUMENT_OPENS.lastIndex = token.lastIndex;
+    const next = ARGUMENT_OPENS.exec(tex);
+    if (next) token.lastIndex = ARGUMENT_OPENS.lastIndex;
+    return next;
+  };
+  const argumentNext = (): void => {
+    const next = opensHere();
+    if (next) open.push({ closer: next[1] === '{' ? '}' : ']', rows: false, argument: true });
+  };
+  // A closer that does not close the innermost group closes nothing: a `]`
+  // outside an option, or a group TeX would not accept. What stays open
+  // then reads every `\\` after it as no line break, which errs toward typed.
+  const close = (closer: string): void => {
+    if (open.at(-1)?.closer !== closer) return;
+    if (open.pop()!.argument) argumentNext();
+  };
+  for (let m = token.exec(tex); m; m = token.exec(tex)) {
+    const name = m[1];
+    if (name === undefined) {
+      if (m[0] === '{') open.push({ closer: '}', rows: false, argument: false });
+      else close(m[0]);
+    } else if (name === '\\') {
+      let before = m.index;
+      while (before > 0 && /\s/.test(tex[before - 1]!)) before -= 1;
+      if (open.at(-1)?.rows !== true || tex[before - 1] === '^' || tex[before - 1] === '_') return true;
+    } else if (name === 'begin' || name === 'end') {
+      const env = ENVIRONMENT_NAME.exec(tex.slice(token.lastIndex));
+      if (env) token.lastIndex += env[0].length;
+      if (name === 'end') close('end');
+      else open.push({ closer: 'end', rows: env !== null && ROW_ENVIRONMENTS.has(env[1]!), argument: false });
+    } else if (name === 'left') {
+      open.push({ closer: 'right', rows: false, argument: false });
+    } else if (name === 'right') {
+      close('right');
+    } else if (name === 'substack') {
+      // Only a braced argument holds rows; a bracket after it is read as text.
+      const at = token.lastIndex;
+      if (opensHere()?.[1] === '{') open.push({ closer: '}', rows: true, argument: false });
+      else token.lastIndex = at;
+    } else if (OPTION_COMMANDS.has(name)) {
+      argumentNext();
+    }
+  }
+  return false;
 }
 
 // siunitx's commands that take a unit, and which of their braced arguments
