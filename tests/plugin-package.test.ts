@@ -26,7 +26,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parse as parseYaml } from 'yaml';
 import { builtPluginFile } from './lib/built-plugin.js';
 import { fileHashes, filesUnder } from './lib/files.js';
@@ -243,6 +243,50 @@ test('the bundles are minified, keep their names and carry the bundled licence n
   }
   // The licence comments of the inlined packages, collected at the end of the file.
   assert.match(readFileSync(built('dist/pensmith.mjs'), 'utf8'), /Bundled license information:[\s\S]*Copyright/);
+});
+
+test('THIRD-PARTY-NOTICES holds the licence of every package esbuild inlines into the bundles', async () => {
+  // MIT and BSD ask that every copy carries the copyright and permission
+  // notice, Apache-2.0 a copy of the licence and the attribution notices.
+  // esbuild keeps only the comments a package marks as legal, so the notices
+  // file is checked against esbuild's own list of what each bundle read.
+  const notices = readFileSync(built('THIRD-PARTY-NOTICES'), 'utf8');
+  type Metafile = { inputs: Record<string, unknown> };
+  const esbuild = (await import('esbuild')) as { build: (o: Record<string, unknown>) => Promise<{ metafile: Metafile }> };
+  const optionsModule = pathToFileURL(path.join(repoRoot, 'scripts', 'bundle-options.mjs')).href;
+  const { BUILD_OPTIONS } = (await import(optionsModule)) as { BUILD_OPTIONS: Record<string, unknown> };
+  const dirs = new Set<string>();
+  for (const [entry, out] of [['bin/pensmith.ts', 'dist/pensmith.mjs'], ['hooks/session-start.ts', 'dist/hook.mjs']] as const) {
+    const { metafile } = await esbuild.build({ ...BUILD_OPTIONS, entryPoints: [entry], outfile: path.join(tmpdir(), out), write: false, metafile: true });
+    for (const input of Object.keys(metafile.inputs)) {
+      // The package an input file belongs to: the directory after its last node_modules/.
+      const m = /^(.*node_modules\/(?:@[^/]+\/)?[^/]+)\//.exec(input);
+      if (m) dirs.add(m[1]!);
+    }
+  }
+  assert.ok(dirs.size >= 30, `esbuild reported only ${dirs.size} packages`);
+  const lf = (s: string): string => s.replace(/\r\n?/g, '\n').trim();
+  const mit = lf(readFileSync(path.join(repoRoot, 'scripts', 'licenses', 'MIT.txt'), 'utf8'));
+  for (const dir of dirs) {
+    const pkgJson = readJson<{ name: string; version: string; license?: string }>(path.join(repoRoot, dir, 'package.json'));
+    assert.ok(notices.includes(`\n${pkgJson.name} ${pkgJson.version}\nLicense: `), `THIRD-PARTY-NOTICES has no entry for ${pkgJson.name} ${pkgJson.version} (${dir})`);
+    const files = readdirSync(path.join(repoRoot, dir)).filter((f) => /^(licen[cs]e|copying|notice)/i.test(f));
+    for (const f of files) {
+      assert.ok(notices.includes(lf(readFileSync(path.join(repoRoot, dir, f), 'utf8'))), `THIRD-PARTY-NOTICES lacks ${dir}/${f}`);
+    }
+    if (files.length === 0) {
+      assert.equal(pkgJson.license, 'MIT', `${dir} ships no licence file; its declared licence needs its text`);
+      assert.ok(notices.includes(mit), 'the MIT text is given for a package that ships no licence file');
+    }
+  }
+  // The notices the old bundles lost: pdf.js's Mozilla header (Apache-2.0) and
+  // the licence it points to, citeproc's, and zod's.
+  for (const s of ['Copyright 2017 Mozilla Foundation', 'TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION', 'Copyright (c) 2009-2019 Frank Bennett', 'Colin McDonnell']) {
+    assert.ok(notices.includes(s), `THIRD-PARTY-NOTICES lacks "${s}"`);
+  }
+  // It ships: the release tree carries every built file, and the notices file is one.
+  const { BUILT_FILES } = (await import(pathToFileURL(path.join(repoRoot, 'scripts', 'release-tree.mjs')).href)) as { BUILT_FILES: string[] };
+  assert.ok(BUILT_FILES.includes('THIRD-PARTY-NOTICES'), 'the release tree must carry THIRD-PARTY-NOTICES');
 });
 
 test("the bundle carries none of citation-js's network inputs: no Wikidata or DOI plugin, no fetch", () => {

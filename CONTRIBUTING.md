@@ -37,9 +37,12 @@ Run `npm run smoke:plugin` locally if you have `claude` on your `PATH`.
 build or `npm install` for it. So:
 
 - `plugin/dist/pensmith.mjs` and `plugin/dist/hook.mjs` are minified esbuild
-  bundles with every dependency inlined, and `plugin/templates/`,
+  bundles with every dependency inlined, `plugin/THIRD-PARTY-NOTICES` holds
+  the licence and notices of each package inlined into them
+  (`scripts/third-party-notices.mjs`), and `plugin/templates/`,
   `plugin/references/` and `plugin/LICENSE` are copies. `npm run bundle`
-  generates all of them. They are gitignored and never committed: a release
+  generates all of them. A new dependency that ships no licence file stops the
+  bundle until its declared licence's text is in `scripts/licenses/`. They are gitignored and never committed: a release
   publishes the built `plugin/` on the `release` branch, which is what users
   install. Tests that need the bundle fail with "run `npm run bundle`" when it
   is missing; `npm run check` builds it before the tests.

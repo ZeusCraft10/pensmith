@@ -276,3 +276,5 @@ This tool is for your own writing, research, and learning. **It is not a guarant
 ## License
 
 [AGPL-3.0-or-later](LICENSE) © Akhil Achanta
+
+The plugin bundles inline other packages' code under their own licences; a release carries their notices in `THIRD-PARTY-NOTICES`.

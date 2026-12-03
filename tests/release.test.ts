@@ -51,10 +51,11 @@ function setVersion(fx: Fixture, version: string): void {
   put(path.join(fx.src, 'plugin', '.claude-plugin', 'plugin.json'), `${JSON.stringify({ name: 'fixture', version }, null, 2)}\n`);
 }
 
-/** What `npm run bundle` leaves behind: gitignored bundles and copies of the root assets. */
+/** What `npm run bundle` leaves behind: gitignored bundles, their licence notices and copies of the root assets. */
 function bundle(fx: Fixture, marker: string): void {
   put(path.join(fx.src, 'plugin', 'dist', 'pensmith.mjs'), `#!/usr/bin/env node\n// ${marker}\n`);
   put(path.join(fx.src, 'plugin', 'dist', 'hook.mjs'), `// ${marker}\n`);
+  put(path.join(fx.src, 'plugin', 'THIRD-PARTY-NOTICES'), `Notices for ${marker}.\n`);
   for (const asset of ['templates/prompt.md', 'LICENSE']) {
     const to = path.join(fx.src, 'plugin', ...asset.split('/'));
     mkdirSync(path.dirname(to), { recursive: true });
@@ -94,7 +95,7 @@ function fixture(): Fixture {
   // The generated payload, and the repository's patterns for local files that
   // must never ship (an unredacted intake, a paper workspace, secrets, logs).
   put(path.join(fx.src, '.gitignore'), [
-    '/plugin/dist/', '/plugin/templates/', '/plugin/LICENSE',
+    '/plugin/dist/', '/plugin/templates/', '/plugin/LICENSE', '/plugin/THIRD-PARTY-NOTICES',
     '.paper/', '.env', '*.log', '**/INTAKE.raw.local', '',
   ].join('\n'));
   setVersion(fx, '1.2.3');
@@ -151,6 +152,7 @@ function blob(fx: Fixture, spec: string): Buffer {
 const PAYLOAD = [
   '.claude-plugin/plugin.json',
   'LICENSE',
+  'THIRD-PARTY-NOTICES',
   'bin/pensmith',
   'bin/pensmith.cmd',
   'dist/hook.mjs',
@@ -265,6 +267,14 @@ test('publish refuses an unbuilt payload, a wrong tag or uncommitted changes, an
   rmSync(path.join(fx.src, 'plugin', 'dist'), { recursive: true });
   let r = release(fx, 'publish', 'v1.2.3');
   assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /run `npm run bundle`/);
+  bundle(fx, 'build 1.2.3');
+
+  // The bundles without the licence notices of the packages inlined in them.
+  rmSync(path.join(fx.src, 'plugin', 'THIRD-PARTY-NOTICES'));
+  r = release(fx, 'publish', 'v1.2.3');
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /plugin\/THIRD-PARTY-NOTICES/);
   assert.match(r.stderr, /run `npm run bundle`/);
   bundle(fx, 'build 1.2.3');
 

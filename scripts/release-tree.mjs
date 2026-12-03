@@ -9,6 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { NOTICES_FILE } from './third-party-notices.mjs';
 
 /**
  * The bundles `npm run bundle` builds (scripts/bundle.mjs), by entry point and
@@ -20,8 +21,12 @@ export const BUNDLES = [
   { entry: 'hooks/session-start.ts', out: 'dist/hook.mjs', executable: false },
 ];
 
-/** Payload files `npm run bundle` builds. They are gitignored, so they must be built first. */
-export const BUILT_FILES = BUNDLES.map((b) => b.out);
+/**
+ * Payload files `npm run bundle` builds: the bundles and the licence notices
+ * of the packages inlined into them. They are gitignored, so they must be
+ * built first.
+ */
+export const BUILT_FILES = [...BUNDLES.map((b) => b.out), NOTICES_FILE];
 
 /** Root directories and files `npm run bundle` copies into the payload at the same path. */
 export const ASSET_DIRS = ['templates', 'references'];
