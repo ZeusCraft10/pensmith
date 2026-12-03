@@ -1,0 +1,92 @@
+// tests/umbrella-failures.test.ts — a step's failure reads the same through bare pensmith.
+//
+// Bare `pensmith`, `next`, `resume` and `gate answer` run a step for the user.
+// A step refused over the cost cap, or one whose model call failed, exits 2
+// or 1 with a plain line when the verb is typed; run for the user, the same
+// failure came out as "[pensmith] dispatch of '<verb>' failed: …" with exit
+// 1, so a refusal looked like a crash and scripts could not tell the two
+// apart. Each now exits as the verb does, with the verb's own line.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { scriptedCli } from './lib/cli-env.js';
+import { pendingDecision, runCli } from './lib/export-fixture.js';
+import { INTAKE_ANSWERS_JSON } from './lib/intake-answers.js';
+
+const JOURNEY_MODEL = fileURLToPath(new URL('./lib/journey-generator.ts', import.meta.url));
+const FAILING_MODEL = fileURLToPath(new URL('./lib/failing-generator.ts', import.meta.url));
+
+/** A paper whose intake is done, so its next step (research) asks the model first. */
+function startedPaper(): string {
+  const root = mkdtempSync(join(tmpdir(), 'pensmith-umbrella-'));
+  writeFileSync(join(root, 'assignment.txt'), 'Write a 2000-word essay on attention mechanisms.\n');
+  const r = runCli(['new', '--answers', INTAKE_ANSWERS_JSON], root);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  return root;
+}
+
+/** The line a failed step printed: its REFUSED or ERROR line on stderr. */
+function failureLine(stderr: string): string {
+  const line = stderr.split('\n').find((l) => /\b(REFUSED|ERROR) — /.test(l));
+  assert.ok(line, `no REFUSED or ERROR line on stderr:\n${stderr}`);
+  return line;
+}
+
+test('a step refused over the cost cap exits 2 with the verb’s own line through bare pensmith, next and resume', () => {
+  const root = startedPaper();
+  // Live (no stub model), with a key that is never sent: the cap refuses
+  // the first model call before anything goes out.
+  const capped = { ANTHROPIC_API_KEY: 'sk-ant-not-sent', PENSMITH_NO_LLM: '0', PENSMITH_COST_CAP_USD: '0.000001' };
+  const typed = runCli(['research'], root, capped);
+  assert.equal(typed.status, 2, typed.stdout + typed.stderr);
+  const expected = failureLine(typed.stderr);
+  assert.match(expected, /REFUSED — .*cost cap/);
+  for (const args of [[], ['next'], ['resume']]) {
+    const r = runCli(args, root, capped);
+    const label = `pensmith ${args.join(' ')}`.trim();
+    assert.equal(r.status, 2, `${label}\n${r.stdout}${r.stderr}`);
+    assert.equal(failureLine(r.stderr), expected, label);
+    assert.doesNotMatch(r.stderr, /dispatch of/, label);
+    assert.doesNotMatch(r.stderr, /\n\s+at /, `${label}: no stack trace`);
+  }
+});
+
+test('a model failure exits 1 with the verb’s own line through bare pensmith', () => {
+  const root = startedPaper();
+  const cli = scriptedCli(FAILING_MODEL);
+  const typed = cli(root, ['research']);
+  assert.equal(typed.status, 1, typed.stdout + typed.stderr);
+  const expected = failureLine(typed.stderr);
+  assert.match(expected, /^pensmith: ERROR — the Anthropic request failed/);
+  const r = cli(root, []);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.equal(failureLine(r.stderr), expected);
+  assert.doesNotMatch(r.stderr, /dispatch of/);
+});
+
+test('gate answer: the step it finishes fails the way the step does when typed', () => {
+  const root = startedPaper();
+  writeFileSync(
+    join(root, 'refs.bib'),
+    '@article{visible2022,\n  title = {Visible islands in planar point sets},\n  author = {Leuchtner, Nicolas},\n  year = {2022},\n  journal = {Periodica Mathematica Hungarica}\n}\n' +
+      '@incollection{covering2013,\n  title = {Covering islands in plane point sets},\n  author = {Fabila-Monroy, Ruy},\n  year = {2013},\n  booktitle = {Computational Geometry}\n}\n',
+  );
+  const added = runCli(['add', 'refs.bib'], root);
+  assert.equal(added.status, 0, added.stdout + added.stderr);
+  const cli = scriptedCli(JOURNEY_MODEL);
+  const asked = cli(root, ['outline']);
+  assert.equal(asked.status, 3, asked.stdout + asked.stderr);
+  const ref = String(pendingDecision(asked.stdout)['ref']);
+  // The approved outline's section folders would go through a link.
+  const outside = mkdtempSync(join(tmpdir(), 'pensmith-umbrella-outside-'));
+  mkdirSync(join(root, '.paper'), { recursive: true });
+  symlinkSync(outside, join(root, '.paper', 'sections'), 'dir');
+  const r = cli(root, ['gate', 'answer', ref, 'approve']);
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(failureLine(r.stderr), /^pensmith: REFUSED — refused to write .*symbolic link/);
+  assert.doesNotMatch(r.stderr, /dispatch of/);
+});

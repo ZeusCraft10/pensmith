@@ -170,8 +170,17 @@ export async function dispatchVerb(
     if (typeof run !== 'function') return undefined;
     return await run({ args: mergedArgs, rawArgs: [], cmd });
   } catch (e) {
-    // C6-HIGH BACKSTOP: never let a dispatched verb's throw escape the
-    // bare/next/resume umbrella as an uncaught crash.
+    // A failure the user can act on (a refusal over the cost cap, a model
+    // call that failed, a write refused through a link) reads and exits
+    // exactly as it does when the verb is typed.
+    const failure = describeFailure(e);
+    if (failure) {
+      process.stderr.write(`pensmith: ${failure.text}\n`);
+      process.exitCode = failure.exitCode;
+      return undefined;
+    }
+    // Anything else is a bug: still never an uncaught crash out of the
+    // bare/next/resume/gate umbrella.
     process.stderr.write(
       `[pensmith] dispatch of '${verb}' failed: ${(e as Error).message}\n`,
     );
