@@ -179,16 +179,24 @@ export const outlineCommand = defineCommand({
       description: 'Propose a new outline, replacing the existing one.',
       default: false,
     },
-    'no-counter': {
+    // Declared as `counter`, on by default, so that the parser reads the
+    // typed `--no-counter` as turning it off. Declared as `no-counter`, the
+    // typed flag was read as a switch named `counter` and never reached here.
+    counter: {
       type: 'boolean',
-      description: 'Do not require a counterargument and rebuttal section for this paper.',
-      default: false,
+      description: 'Require a counterargument and rebuttal section when the intake asks for one (the default).',
+      negativeDescription: 'Do not require a counterargument and rebuttal section for this paper.',
+      default: true,
     },
   },
   async run({ args }) {
     const root = projectRoot();
     const outlinePath = path.join(paperDir(root), 'OUTLINE.md');
-    const flags: OutlineFlags = { force: args.force === true, 'no-counter': args['no-counter'] === true };
+    // A step finished through `gate answer` gets the args it was proposed under, `no-counter` among them.
+    const flags: OutlineFlags = {
+      force: args.force === true,
+      'no-counter': args.counter === false || (args as Record<string, unknown>)['no-counter'] === true,
+    };
 
     // A proposal kept for the user's approval, still about the intake and the
     // outline it was made to replace: apply their answer, ask at a terminal,

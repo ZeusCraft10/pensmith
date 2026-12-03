@@ -109,3 +109,30 @@ export function unknownOptionMessage(flag: string, options: readonly string[]): 
   lines.push('  Run `pensmith --help` for usage.');
   return lines.join('\n');
 }
+
+/**
+ * The error text for a flag `pensmith <verb>` does not take (no trailing
+ * newline). `options` are its own options; `globals` the flags every command takes.
+ */
+export function unknownVerbOptionMessage(verb: Ux02Verb, flag: string, options: readonly string[], globals: readonly string[]): string {
+  const lines = [`pensmith ${verb}: unknown option '${flag}'.`];
+  const close = closeNames(flag, [...options, ...globals]);
+  if (close.length > 0) lines.push(`  Did you mean ${close.map((o) => `\`${o}\``).join(' or ')}?`);
+  if (options.length > 0) lines.push(`  \`pensmith ${verb}\` takes: ${options.join(', ')}.`);
+  lines.push(`  Every command also takes: ${globals.join(', ')}.`);
+  lines.push(`  Run \`pensmith ${verb} --help\` for usage.`);
+  return lines.join('\n');
+}
+
+/**
+ * The error text for a flag typed before the command that only the command
+ * itself could take (no trailing newline): pensmith reads only the global
+ * flags there.
+ */
+export function optionBeforeVerbMessage(verb: Ux02Verb, flag: string, globals: readonly string[]): string {
+  return [
+    `pensmith: '${flag}' is not one of the flags every command takes, so it cannot come before \`${verb}\`.`,
+    `  Put it after the command: \`pensmith ${verb} … ${flag}\`.`,
+    `  The flags that can come first: ${globals.join(', ')}.`,
+  ].join('\n');
+}

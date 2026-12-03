@@ -40,10 +40,11 @@
 //     the parsed global flags (≥ yolo) exactly as if invoked explicitly
 //     (C3-HIGH-2), wrapped in an OUTER try/catch backstop so the bare/next/
 //     resume umbrella NEVER crashes with an uncaught exception (C6-HIGH).
-//   - Four global flags (--dry-run/--estimate/--yolo/--show-prompts) are applied
-//     in a PRE-DISPATCH argv pre-parse BEFORE citty runs (NOT a root run() — citty
-//     falls through to a root run() after every verb, H2). The root command
-//     keeps subCommands ONLY and NO run().
+//   - The five global flags (--dry-run/--offline/--estimate/--yolo/--show-prompts)
+//     are applied in a PRE-DISPATCH argv pre-parse BEFORE citty runs (NOT a root
+//     run() — citty falls through to a root run() after every verb, H2). The
+//     root command keeps subCommands ONLY and NO run(). bin/lib/cli-flags.ts
+//     reads them in every form citty accepts, before or after the verb.
 
 import { realpathSync } from 'node:fs';
 import { resolve as resolvePath } from 'node:path';
@@ -52,7 +53,16 @@ import { inspect } from 'node:util';
 import { defineCommand, parseArgs, renderUsage, runCommand, runMain, type ArgsDef, type CommandDef } from 'citty';
 import { makeStub } from './cli/stubs.js';
 import { VERSION } from './lib/version.generated.js';
-import { UX02_VERBS, canonicalVerb, unknownOptionMessage, unknownVerbMessage, type Ux02Verb } from './lib/verbs.js';
+import {
+  UX02_VERBS,
+  canonicalVerb,
+  optionBeforeVerbMessage,
+  unknownOptionMessage,
+  unknownVerbMessage,
+  unknownVerbOptionMessage,
+  type Ux02Verb,
+} from './lib/verbs.js';
+import { commandOptions, readFlags, type CommandOptions, type FlagProblem, type FlagsRead } from './lib/cli-flags.js';
 import { setMirrorPromptsToStderr } from './lib/session-log.js';
 import { projectEstimate } from './lib/estimator.js';
 import { decisionArgs, decisionCommand, type RouterDecision } from './lib/router.js';
@@ -210,14 +220,45 @@ const ROOT_ARGS = {
   'show-prompts': { type: 'boolean', description: 'Echo every LLM prompt to stderr.', default: false },
 } as const satisfies ArgsDef;
 
+/** The global flags' names: every command takes them, before or after it. */
+const GLOBAL_FLAGS: readonly string[] = Object.keys(ROOT_ARGS);
+
 /** Every flag bare `pensmith` (no command word) accepts. */
 const ROOT_OPTIONS: readonly string[] = [
-  ...Object.keys(ROOT_ARGS).map((k) => `--${k}`),
+  ...GLOBAL_FLAGS.map((k) => `--${k}`),
   '--version',
   '-v',
   '--help',
   '-h',
 ];
+
+/** The flags every command takes, as the errors list them. */
+const EVERY_COMMAND_OPTIONS: readonly string[] = [...GLOBAL_FLAGS.map((k) => `--${k}`), '--help', '--version'];
+
+/** No options of a command's own: what may come before the command word. */
+const NO_OPTIONS: CommandOptions = { switches: new Set(), valued: new Set(), shown: [] };
+
+/** The flags the dispatcher handles itself, before the command word (or with none). */
+const DISPATCHER_FLAGS: ReadonlySet<string> = new Set(['help', 'h', 'version', 'v']);
+
+/** The same after a command word, where `-v` is not taken. */
+const DISPATCHER_FLAGS_AFTER_VERB: ReadonlySet<string> = new Set(['help', 'h', 'version']);
+
+/** The global flags that are on, in the one form the rest of the dispatcher reads. */
+function globalsOn(globals: Map<string, boolean>): string[] {
+  return GLOBAL_FLAGS.filter((g) => globals.get(g) === true).map((g) => `--${g}`);
+}
+
+/** The dispatcher's own flags from words read before any command word, `-v` spelled `--version`. */
+function dispatcherFlags(read: FlagsRead): string[] {
+  return read.rest.map((tok) => (tok === '-v' ? '--version' : tok));
+}
+
+/** Write the refusal for words readFlags would not take; exit 2. */
+function refuseFlags(problem: FlagProblem, unknown: (flag: string) => string): void {
+  process.stderr.write(`${problem.kind === 'value' ? problem.message : unknown(problem.flag)}\n`);
+  process.exitCode = EXIT_REFUSED;
+}
 
 export const command = defineCommand({
   meta: {
@@ -460,6 +501,12 @@ async function dispatchArgv(argv: string[]): Promise<void> {
   // The first word that is not a flag must name a verb. Anything else used to
   // fall through to the router and run a different step with the flags dropped.
   // Only an argv with no command word at all is a bare `pensmith`.
+  //
+  // The flags are read here the way citty will read them, and put back in one
+  // form: each global flag that is on as `--<name>` right after the command
+  // word, where both this dispatcher and the command see it. A flag the
+  // command does not take, or a switch given a value that is neither true nor
+  // false, is refused instead of being dropped or guessed at.
   const wordAt = commandWordIndex(argv);
   if (wordAt !== -1) {
     const word = argv[wordAt] ?? '';
@@ -469,18 +516,29 @@ async function dispatchArgv(argv: string[]): Promise<void> {
       process.exitCode = EXIT_REFUSED;
       return;
     }
+    const before = readFlags(argv.slice(0, wordAt), GLOBAL_FLAGS, NO_OPTIONS, DISPATCHER_FLAGS);
+    if (!('rest' in before)) {
+      refuseFlags(before, (flag) => optionBeforeVerbMessage(verb, flag, EVERY_COMMAND_OPTIONS));
+      return;
+    }
+    const options = commandOptions(await verbArgsDef(verb));
+    const after = readFlags(argv.slice(wordAt + 1), GLOBAL_FLAGS, options, DISPATCHER_FLAGS_AFTER_VERB);
+    if (!('rest' in after)) {
+      refuseFlags(after, (flag) => unknownVerbOptionMessage(verb, flag, options.shown, EVERY_COMMAND_OPTIONS));
+      return;
+    }
     // An alias is rewritten to its verb so it takes exactly the verb's arguments.
-    if (verb !== word) argv = [...argv.slice(0, wordAt), verb, ...argv.slice(wordAt + 1)];
+    const globals = new Map([...before.globals, ...after.globals]);
+    argv = [verb, ...globalsOn(globals), ...dispatcherFlags(before), ...after.rest];
   } else {
     // With no command word, only the root flags mean anything. A typo such as
     // `--verison` used to be dropped and the next step run in its place.
-    const unknown = argv.find((tok) => !ROOT_OPTIONS.includes(tok));
-    if (unknown !== undefined) {
-      process.stderr.write(`${unknownOptionMessage(unknown, ROOT_OPTIONS)}\n`);
-      process.exitCode = EXIT_REFUSED;
+    const read = readFlags(argv, GLOBAL_FLAGS, NO_OPTIONS, DISPATCHER_FLAGS);
+    if (!('rest' in read)) {
+      refuseFlags(read, (flag) => unknownOptionMessage(flag, ROOT_OPTIONS));
       return;
     }
-    argv = argv.map((tok) => (tok === '-v' ? '--version' : tok));
+    argv = [...globalsOn(read.globals), ...dispatcherFlags(read)];
   }
 
   // (a) --show-prompts → mirror prompts to stderr (BEFORE any LLM call).

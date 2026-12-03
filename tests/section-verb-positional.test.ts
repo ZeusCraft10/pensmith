@@ -118,7 +118,7 @@ function verifyReady(): string {
   return root;
 }
 
-test('`verify --research foo`: verify has no --research, so foo is its <n> and it refuses (exit 2), running nothing', () => {
+test('`verify --research foo`: verify has no --research, so it refuses the option (exit 2), running nothing', () => {
   const root = verifyReady();
   const next = runCli(['--dry-run', 'next'], root, { PENSMITH_NO_LLM: '1' });
   assert.match(next.stdout + next.stderr, /pensmith verify 1/, 'the fixture is ready to verify');
@@ -126,7 +126,7 @@ test('`verify --research foo`: verify has no --research, so foo is its <n> and i
   const res = runCli(['verify', '--research', 'foo'], root, { PENSMITH_NO_LLM: '1' });
   // Never the router's `verify 1` with the typed option and its value dropped.
   assert.equal(res.status, 2, `stdout=${res.stdout}\nstderr=${res.stderr}`);
-  assert.match(res.stderr, /<n> must be a positive integer up to 99; got "foo"/);
+  assert.match(res.stderr, /pensmith verify: unknown option '--research'/);
   const dir = join(root, '.paper', 'sections', '01-intro');
   assert.ok(!existsSync(join(dir, 'VERIFICATION.json')), 'no verification ran');
   assert.ok(!existsSync(join(dir, 'VERIFICATION.md')), 'no verification ran');

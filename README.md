@@ -174,9 +174,10 @@ In this alpha, `pensmith done` skips the humanize step (see [Status](#status)).
 
 ## Configuration
 
-**Flags** (on any command where they apply):
+**Flags** (on any command where they apply). They can come before or after the command, as `--dry-run`, `--dry-run=true` or `--dryRun`, and `--no-dry-run` or `--dry-run=false` turns one off. A flag the command does not take, or a value other than true or false, is refused with exit 2 rather than ignored.
 
 - `--dry-run`: print what a step would do and run nothing: no model call, no registry lookup, no file written.
+- `--offline`: make no network request. A lookup reports that it was skipped, and a citation that needs one stays UNRESOLVED.
 - `--estimate`: print the projected token use and cost of what the command would still run, priced with the configured model, and run nothing.
 - `--show-prompts`: echo every model prompt to stderr.
 - `--yolo`: skip the approval gates (the outline, research's scope and sources, a revise repair, the export confirmation). It never waives a citation verdict, never sends your paper to GPTZero, and it refuses to start when the estimated cost of what it would run is more than half of the cost cap.
