@@ -67,7 +67,7 @@ Defaults (the owner may revise these later):
 
 ## Tasks
 
-Order: T01 → T13 and T15 run sequentially on the branch, with the controller follow-ups A2F (after T09), A3F (after T13) and A4F (after T15), then the hardening tasks H1–H10 from the whole-branch review, with the follow-ups H1F, H2F, H1G, H2G, H4F and H5F. T14 (packaging) runs in a parallel worktree and is merged before T15. In wave HC the verifier and export follow-ups (H4F, H1G, H2G, H5F) run in a second worktree, in parallel with H6–H10, and are merged before the delta review.
+Order: T01 → T13 and T15 run sequentially on the branch, with the controller follow-ups A2F (after T09), A3F (after T13) and A4F (after T15), then the hardening tasks H1–H10 from the whole-branch review, with the follow-ups H1F, H2F, H1G, H2G, H4F, H5F, H5G and H1H. T14 (packaging) runs in a parallel worktree and is merged before T15. In wave HC the verifier and export follow-ups (H4F, H1G, H2G, H5F, then H5G and H1H) run in a second worktree, in parallel with H6–H10, and are merged before the delta review.
 
 ### T01 — Live network by default; cassettes are test-only
 **Issues:** `cassette-replay-production-default`, `http-ignores-proxy-env`, `cassette-committed-personal-email`
@@ -605,6 +605,23 @@ Rules for every H task:
 ### H5F — Export follow-up: TeX commands in math
 **Finding:** H5's minor, in `scratchpad/phase1/hb-results.json` (results[4].minors).
 - The pdf and latex math gate still depends on texmath accepting a formula, and texmath reads some argument positions character by character where TeX reads one control sequence. Add a second, independent gate: tokenize each pdf/latex formula as TeX does (a control word is a backslash plus a maximal run of letters; a control symbol is a backslash plus one non-letter) and refuse any control word that is not on an explicit allowlist of math commands, `\text`-family commands and environment names. Build the allowlist from the commands texmath converts, and keep the texmath MathML check. Regression test in tests/export-sandbox.test.ts: a formula where texmath reads a control word's letters as separate arguments is refused for pdf and latex, and the export-lane corpus of real math still exports.
+
+### H5G — Math that the grammar and Pandoc read differently
+**Findings:** H5F's parked finding, and the UNCONVERTED_COMMAND concern, in `scratchpad/phase1/hca-results.json` (results[3].parked, .impl_concerns and .simplify.behaviour.fix.not_addressed).
+- Important: Pandoc's "cannot convert" answer is matched to the draft's math span by exact TeX string. A formula that wraps inside a block quote keeps the `> ` markers in the draft slice, and the delimiter strip cuts a trailing `\$`, so the lookup misses. A bare DOI in that math then gets no RAW_CITATION, verify passes, and the docx prints the DOI. Repros through the real CLI: `> A bound $\right\n> 10.9999/right$ holds.`, `> $$\n> \left 10.9999/left\n> $$` and `$\right 10.9999/gg \$$`. Fix:
+  - normalise the body before the lookup: drop block-quote markers after each line break, and strip exactly one delimiter pair (`$$…$$` when the span opens with `$$`, else `$…$`); or match the grammar's math spans to Pandoc's Math nodes by order and position;
+  - add a fail-closed backstop in check-text and Pass 1: any formula in Pandoc's unread set that holds a DOI-like or volume/page token gives RAW_CITATION from Pandoc's own TeX when no grammar row names that token, so a future mismatch blocks instead of passing.
+  Test each repro through the real verify and through `done --format docx`.
+- From H5F's concerns: `citation-grammar.ts` UNCONVERTED_COMMAND is a denylist, so `A model $\jobname 10.1234/abcd$ here.` gives no RAW_CITATION without Pandoc, yet Pandoc prints that math as typed. Read math as typed text wherever it holds a command that is not on the generated MATH_COMMANDS list (the list H5F built from Pandoc's math reader). That fails closed. Pin the `\\ref` inside `aligned` case either way, with a comment saying which way it goes and why.
+
+### H1H — Grammar containers and typed-entry residuals
+**Findings:** H1G's minor and concerns, and H4F's minor, in `scratchpad/phase1/hca-results.json` (results[1] and results[0]).
+- Block quotes are containers. Inside one, math ends where Pandoc splits the quote's list items, definitions and paragraphs (`> - a $x\n> - b y$`), just as at top level.
+- After a blank line, an indented code block inside a list item is code, so a `$` in it opens no math (`- a\n\n      code $x\n  y$, and [@k] for n$ more`).
+  Both of these fail open without Pandoc today, which matters for an md export. Check each rule against Pandoc 3.1.3 and add the cases to the parity corpus.
+- Typed-entry shapes that still give no RAW_CITATION on a wrapped line: a year in square brackets (`Ghost, G. [2020].`), a bracket of title words (`[Internet]`, `[Review]`), an editor marker before the date (`(ed.) 2020.`), initials joined with a no-break or narrow space, and `(in press).`. Widen DATE_END and the bracket rule to `[…]`, read `(ed.)`/`(eds.)` like a name before a date, and allow U+00A0/U+202F between initials. Failing-first cases go next to the `Ghost, G.\nMonthly` guards.
+- Pass 3 compares a named entity in a quotation as typed (`caf&eacute;` reads as `caf eacute`), which gives a false NOT_FOUND. Decode entities in the quotation as Pandoc does, using the same decoder as the cross-check.
+- From H4F: the participial prepositions (regarding, concerning, including, excluding, following, considering, notwithstanding, pending, barring, save) count neither way in the Title Case vote. Add matchWork probe rows for each ({Image Recognition Consortium} on 'Questions regarding Image Recognition' with 2 people is MIS-CITED). Make the README sentence about which small words do not vote list exactly the words the code uses.
 
 ## Phase 1 exit criteria (controller verifies before declaring done)
 
