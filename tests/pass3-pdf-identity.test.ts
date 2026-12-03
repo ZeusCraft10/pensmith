@@ -514,6 +514,9 @@ for (const [above, below] of [
   [['Rhythmic Attention Revisited', 'Citation:', `Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
   [['TIME CELLS RECONSIDERED', 'Citation:', `Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
   [['Rhythm and Attention', `Citation: Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
+  // A title that names the work's authors, which reads as two names ("Why Doe", "Roe Are Wrong").
+  [['Why Doe and Roe Are Wrong', `Citation: Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
+  [['What Doe and Roe Missed', 'Citation:', `Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
   // A reference under a field's label that introduces it, or a précis's.
   [['Source:', `Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
   [['Paper:', `Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`]],
@@ -537,6 +540,24 @@ test('pass 3: a précis\'s heading with its accent as a combining mark, over a r
     const text = [decomposed, reference, TIME_CELLS, 'Jane Doe and Kim Roe', COMMENTARY_SAYS].join('\n');
     const identity = pdfIdentity(text, { title: TIME_CELLS, names: [{ family: 'Doe' }, { family: 'Roe' }] });
     assert.equal(identity.kind, 'uncertain', reference);
+  }
+});
+
+// A commentary's title can name the authors it answers, and then reads as
+// two names ("Why Doe", "Roe Are Wrong"); a word that a title prints and a
+// name does not shows it is a title, over a citation line on one line or two.
+test('pass 3: a title in title case or capitals that names the work\'s authors, over a citation line, is not confirmed as the work', () => {
+  const titles = [
+    'Beyond Doe and Roe', 'Against Doe and Roe', 'Why Doe and Roe Are Wrong', 'Time Without Doe and Roe', 'After Doe and Roe',
+    'Not So Fast, Doe and Roe', 'BEYOND DOE AND ROE', 'Beyond Time Cells, Doe and Roe', 'What Doe and Roe Missed',
+  ];
+  const reference = `Doe J, Roe K (2014) ${TIME_CELLS}. Brain Sci 5:123.`;
+  for (const title of titles) {
+    for (const cite of [[`Citation: ${reference}`], ['Citation:', reference]]) {
+      const text = [title, ...cite, TIME_CELLS, 'Jane Doe and Kim Roe', COMMENTARY_SAYS].join('\n');
+      const identity = pdfIdentity(text, { title: TIME_CELLS, names: [{ family: 'Doe' }, { family: 'Roe' }] });
+      assert.equal(identity.kind, 'uncertain', [title, ...cite].join(' / '));
+    }
   }
 });
 

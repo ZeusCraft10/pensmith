@@ -675,6 +675,17 @@ function certainNames(line: string): string[] | undefined {
   return surely ? names : undefined;
 }
 
+/**
+ * Whether `line` holds names that are certainly names (certainNames) and no
+ * word that a title prints and a name does not (TITLE_WORDS). A title in
+ * title case or capitals that names the authors it answers reads as two
+ * names ("Why Doe and Roe Are Wrong": "Why Doe", "Roe Are Wrong").
+ */
+function certainNamesNoTitle(line: string): boolean {
+  const names = certainNames(line);
+  return names !== undefined && !names.some((n) => n.split(/\s+/).some((t) => TITLE_WORDS.has(t.toLowerCase())));
+}
+
 /** Whether `line` reads as the byline of another work than `c`: names that are certainly names (certainNames), none of them one of `c`'s authors. */
 function othersByline(c: NamedWork, line: string): boolean {
   if (label(line)) return false;
@@ -850,9 +861,11 @@ function referenceAuthors(c: NamedWork, text: string, labelled: boolean): boolea
  * unlabelled one only with nothing above it but page furniture no rule takes
  * for a title or for such a heading, labels included ("Journal Club",
  * "Research Highlight", "Source:"). Right above a labelled line, a line read
- * as one name is taken for a title unless it certainly holds names
- * (certainNames) or is set under a field's label: a short title in title case
- * or capitals ("Rhythmic Attention Revisited") reads as one name.
+ * as names is taken for a title unless it certainly holds names and no title's
+ * word (certainNamesNoTitle) or is set under a field's label: a short title in
+ * title case or capitals reads as one name ("Rhythmic Attention Revisited"),
+ * and one that names the authors it answers as two ("Why Doe and Roe Are
+ * Wrong").
  */
 function referenceAt(c: NamedWork, lines: readonly string[], at: number, before: string): { top: number; own: boolean } | undefined {
   const label = CITE_LABEL.exec(before);
@@ -861,7 +874,7 @@ function referenceAt(c: NamedWork, lines: readonly string[], at: number, before:
   if (!referenceAuthors(c, label ? before.slice(label[0].length) : before, labelled)) return undefined;
   const top = labelAbove ? at - 1 : at;
   const own = labelled
-    ? top === 0 || !(mayBeTitle(lines, top - 1, (l) => certainNames(l) !== undefined) || aboutAWork(lines[top - 1]!))
+    ? top === 0 || !(mayBeTitle(lines, top - 1, certainNamesNoTitle) || aboutAWork(lines[top - 1]!))
     : lines.slice(0, top).every((l) => !titleLike(l) && !aboutAWork(l));
   return { top, own };
 }
