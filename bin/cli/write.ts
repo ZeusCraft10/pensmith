@@ -36,7 +36,7 @@ import { sourceContext } from '../lib/source-context.js';
 import { sectionNumberArg, sectionSlugArg } from '../lib/section-slug.js';
 import { artifactText, isPlaceholderParsed } from '../lib/placeholder.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
-import { CostCapExceededError } from '../lib/budget.js';
+import { CostCapConfigError, isCostCapRefusal, type CostCapExceededError } from '../lib/budget.js';
 import { describeFailure } from '../lib/failure.js';
 
 const DEFAULT_MAX_PARALLEL = 5;
@@ -385,17 +385,17 @@ export const writeCommand = defineCommand({
       const subscriber = makeSubscriberNonFatal(paperRoot);
       const run = writeRun(paperRoot, outline.outline);
       // Once one section is refused over the cost cap, the paper is at its
-      // ceiling: sections not yet started are not attempted.
-      let capRefusal: CostCapExceededError | null = null;
+      // ceiling (or its cap cannot be read): sections not yet started are not
+      // attempted.
+      let capRefusal: CostCapExceededError | CostCapConfigError | null = null;
       const results = await runAllSections(paperRoot, {
         maxParallel,
         outline: outline.outline,
         force,
         writeSection: async (node: SectionNode) => {
           if (capRefusal) {
-            process.stderr.write(
-              `pensmith write: section ${node.n} (${node.slug}): not drafted, because the paper is at its cost cap.\n`,
-            );
+            const why = capRefusal instanceof CostCapConfigError ? 'its cost cap cannot be read' : 'the paper is at its cost cap';
+            process.stderr.write(`pensmith write: section ${node.n} (${node.slug}): not drafted, because ${why}.\n`);
             throw capRefusal;
           }
           process.stdout.write(
@@ -404,7 +404,7 @@ export const writeCommand = defineCommand({
           try {
             await writeOneSection(node.n, node.slug, force, run);
           } catch (e) {
-            if (e instanceof CostCapExceededError) capRefusal ??= e;
+            if (isCostCapRefusal(e)) capRefusal ??= e;
             process.stderr.write(`pensmith write: section ${node.n} (${node.slug}): ${failureLine(e)}\n`);
             throw e;
           }

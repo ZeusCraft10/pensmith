@@ -1,14 +1,61 @@
 // bin/lib/project-config.ts — read a table of the paper's config.toml.
 //
-// Every reader of a paper's settings (goal, class, title, PII opt-in, citation
-// style, the cost cap) reads .paper/config.toml (PRD §10) the same
-// best-effort way: a missing or malformed file means "nothing configured",
-// never an error. A config.toml in the project root is the user's own file and
-// is never read (an older pensmith's is moved by migrations/layout.ts).
+// Most readers of a paper's settings (goal, class, title, PII opt-in, citation
+// style) read .paper/config.toml (PRD §10) the same best-effort way: a missing
+// or malformed file means "nothing configured", never an error. The cost cap
+// is the exception: it is a safety limit, so a file that does not parse must
+// stop paid calls rather than quietly lift the cap to the default
+// (readPaperConfigStrict). A config.toml in the project root is the user's own
+// file and is never read (an older pensmith's is moved by migrations/layout.ts).
 
 import { existsSync, readFileSync } from 'node:fs';
 import { parse as parseToml } from 'smol-toml';
 import { paperConfigFile } from './paths.js';
+
+/** A config.toml that exists but could not be read or parsed. */
+export class ConfigFileError extends Error {
+  readonly file: string;
+  constructor(file: string, detail: string, options?: { cause?: unknown }) {
+    super(`${file}: ${detail}`, options);
+    this.name = 'ConfigFileError';
+    this.file = file;
+  }
+}
+
+/** The `[table]` table of a parsed document, or {} when it has none. */
+function tableOf(doc: Record<string, unknown>, table: string): Record<string, unknown> {
+  const value = doc[table];
+  return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+}
+
+/** Where and why smol-toml refused the text: its first line, with the line and column it gives. */
+function parseDetail(err: unknown): string {
+  const e = err as { message?: unknown; line?: unknown; column?: unknown };
+  const first = String(e.message ?? err).split('\n')[0]!.replace(/^Invalid TOML document:\s*/i, '');
+  const at = typeof e.line === 'number' && typeof e.column === 'number' ? `line ${e.line}, column ${e.column}: ` : '';
+  return `${at}${first}`;
+}
+
+/**
+ * The `[table]` table of the config.toml at `file`. Empty when the file is
+ * missing or has no such table.
+ *
+ * @throws ConfigFileError — the file exists but cannot be read or is not TOML
+ */
+export function readConfigTableStrict(file: string, table: string): Record<string, unknown> {
+  if (!existsSync(file)) return {};
+  let text: string;
+  try {
+    text = readFileSync(file, 'utf8');
+  } catch (e) {
+    throw new ConfigFileError(file, `could not be read (${(e as Error).message})`, { cause: e });
+  }
+  try {
+    return tableOf(parseToml(text) as Record<string, unknown>, table);
+  } catch (e) {
+    throw new ConfigFileError(file, `is not valid TOML (${parseDetail(e)})`, { cause: e });
+  }
+}
 
 /**
  * The `[table]` table of the config.toml at `file`. Empty when the file is
@@ -16,9 +63,7 @@ import { paperConfigFile } from './paths.js';
  */
 export function readConfigTable(file: string, table: string): Record<string, unknown> {
   try {
-    if (!existsSync(file)) return {};
-    const value = (parseToml(readFileSync(file, 'utf8')) as Record<string, unknown>)[table];
-    return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+    return readConfigTableStrict(file, table);
   } catch {
     return {};
   }
@@ -27,6 +72,11 @@ export function readConfigTable(file: string, table: string): Record<string, unk
 /** The `[table]` table of the paper at `root`'s .paper/config.toml (see readConfigTable). */
 export function readPaperConfig(root: string, table: string): Record<string, unknown> {
   return readConfigTable(paperConfigFile(root), table);
+}
+
+/** The `[table]` table of the paper at `root`'s .paper/config.toml (see readConfigTableStrict). */
+export function readPaperConfigStrict(root: string, table: string): Record<string, unknown> {
+  return readConfigTableStrict(paperConfigFile(root), table);
 }
 
 /** The `[project]` table of the paper at `root`. */

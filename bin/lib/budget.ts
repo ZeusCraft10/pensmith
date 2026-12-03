@@ -26,7 +26,7 @@ import path from 'node:path';
 import * as fsp from 'node:fs/promises';
 import { paperDir, projectRoot } from './paths.js';
 import { atomicAppendFile } from './atomic-write.js';
-import { readPaperConfig } from './project-config.js';
+import { ConfigFileError, readPaperConfigStrict } from './project-config.js';
 
 export interface BudgetSpec {
   scope: 'paper' | 'section' | 'task';
@@ -170,13 +170,44 @@ function positive(v: unknown): number | null {
 }
 
 /**
+ * The paper's .paper/config.toml exists but cannot be parsed, so the cost cap
+ * it may set is unknown. Every paid call is refused (exit 2) until the file is
+ * fixed: falling back to the default would lift a lower cap the user set.
+ */
+export class CostCapConfigError extends Error {
+  readonly exitCode = 2;
+  constructor(err: ConfigFileError) {
+    super(
+      `.paper/config.toml ${err.message.slice(err.file.length + 2)}, so the paper's cost cap is unknown and nothing ` +
+      'was sent. Fix the file (the cap is cost_cap_usd under [budget]) and run the step again.',
+      { cause: err },
+    );
+    this.name = 'CostCapConfigError';
+  }
+}
+
+/** Whether `e` is a paid call refused over the cost cap: past it, or with no cap that can be read. */
+export function isCostCapRefusal(e: unknown): e is CostCapExceededError | CostCapConfigError {
+  return e instanceof CostCapExceededError || e instanceof CostCapConfigError;
+}
+
+/**
  * The cost cap for the paper at `root`: PENSMITH_COST_CAP_USD, then
  * `cost_cap_usd` under `[budget]` in .paper/config.toml, then
  * DEFAULT_COST_CAP_USD. A value that is not a positive
  * number is ignored. `warn_at_usd` comes from the same table.
+ *
+ * @throws CostCapConfigError — .paper/config.toml exists but does not parse
+ *   (whatever PENSMITH_COST_CAP_USD says: the rest of the file is unread too)
  */
 export function resolveCostCap(root: string = projectRoot()): CostCap {
-  const table = readPaperConfig(root, 'budget');
+  let table: Record<string, unknown>;
+  try {
+    table = readPaperConfigStrict(root, 'budget');
+  } catch (e) {
+    if (e instanceof ConfigFileError) throw new CostCapConfigError(e);
+    throw e;
+  }
   const warnAtUsd = positive(table['warn_at_usd']);
   const env = positive(process.env['PENSMITH_COST_CAP_USD']);
   if (env !== null) return { capUsd: env, warnAtUsd, source: 'PENSMITH_COST_CAP_USD' };

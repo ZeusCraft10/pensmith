@@ -17,7 +17,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { complete, _setGeneratorForTest, type Generator } from '../bin/lib/anthropic.js';
-import { CostCapExceededError, resolveCostCap } from '../bin/lib/budget.js';
+import { CostCapConfigError, CostCapExceededError, resolveCostCap } from '../bin/lib/budget.js';
 import { scoreHonestyWithOptions } from '../bin/lib/honesty.js';
 import { numberOutline, writeOutline } from '../bin/lib/outline-store.js';
 import { importBibliography, updateLibrary } from '../bin/lib/library.js';
@@ -114,6 +114,66 @@ test('[budget] cost_cap_usd in .paper/config.toml sets it, and the variable over
   assert.equal(resolveCostCap(root).source, 'PENSMITH_COST_CAP_USD');
   await complete(ASK);
   assert.equal(calls, 1);
+});
+
+// A cap the user set, then a hand edit with a TOML mistake anywhere in the
+// file: the cap used to become the $5 default (50 times what was set), with
+// no warning, and a later refusal even called it "the default".
+for (const [what, toml] of [
+  ['an unterminated string in another table', '[budget]\ncost_cap_usd = 0.10\n\n[project]\ntitle = "Coastal wetlands\n'],
+  ['a comma in the cap', '[budget]\ncost_cap_usd = 1,50\n'],
+  ['a dollar sign in warn_at_usd', '[budget]\ncost_cap_usd = 0.10\nwarn_at_usd = $2\n'],
+] as const) {
+  test(`a config.toml with ${what} refuses every paid call with the parse error, never the $5 default`, async () => {
+    writeFileSync(path.join(root, '.paper', 'config.toml'), toml);
+    const refusal = (e: unknown): boolean => {
+      assert.ok(e instanceof CostCapConfigError, `got ${String(e)}`);
+      assert.equal(e.exitCode, 2);
+      assert.match(e.message, /\.paper\/config\.toml/);
+      assert.match(e.message, /line \d+, column \d+/);
+      assert.match(e.message, /cost cap/);
+      assert.doesNotMatch(e.message, /\$5\.00|the default/);
+      return true;
+    };
+    assert.throws(() => resolveCostCap(root), refusal);
+    await assert.rejects(complete(ASK), refusal);
+    // The variable does not paper over it: the rest of the file is unread too.
+    process.env['PENSMITH_COST_CAP_USD'] = '20';
+    await assert.rejects(complete(ASK), refusal);
+    assert.equal(calls, 0, 'the provider was not called');
+  });
+}
+
+test('a missing config.toml is no error: the cap is the default', () => {
+  assert.deepEqual(resolveCostCap(root), { capUsd: 5, warnAtUsd: null, source: 'default' });
+});
+
+test('the CLI refuses a paid step over a config.toml it cannot parse with exit 2 and the parse error, with or without --yolo', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'pensmith-cost-cap-toml-'));
+  mkdirSync(path.join(dir, '.paper'), { recursive: true });
+  // A section to plan, with a work to plan it from: only the config stops it.
+  await writeOutline(dir, numberOutline({
+    title: 'Capped', thesis: '',
+    sections: [{ slug: 'intro', title: 'Introduction', purpose: 'Open.', depends_on: [], word_target: 300, assigned_sources: ['doe2020'], counterargument: false }],
+  }));
+  await updateLibrary(dir, (lib, at) => importBibliography(lib, '@article{doe2020,\n  title = {A Study},\n  author = {Doe, Jane},\n  year = {2020},\n  doi = {10.1000/real}\n}\n', at, 'refs.bib'));
+  writeFileSync(path.join(dir, '.paper', 'config.toml'), '[budget]\ncost_cap_usd = 0.10\n\n[project]\ntitle = "Coastal wetlands\n');
+  try {
+    for (const args of [['plan', '1'], ['plan', '1', '--yolo']]) {
+      const r = spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'), fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url)), ...args], {
+        cwd: dir,
+        env: isolatedCliEnv({ ANTHROPIC_API_KEY: 'sk-ant-dummy', PENSMITH_NO_LLM: undefined, PENSMITH_COST_CAP_USD: undefined }),
+        encoding: 'utf8',
+        timeout: 60_000,
+      });
+      assert.equal(r.status, 2, `${args.join(' ')}: stdout=${r.stdout} stderr=${r.stderr}`);
+      assert.match(r.stderr, /REFUSED — .*\.paper\/config\.toml.*line 5, column 26/, args.join(' '));
+      assert.doesNotMatch(r.stderr, /\n\s+at /, 'no stack trace');
+      assert.match(readFileSync(path.join(dir, '.paper', 'sections', '01-intro', 'PLAN.md'), 'utf8'), /^status: stub$/m, 'the plan was not written');
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('warn_at_usd prints the running total once when spending passes it', async () => {
