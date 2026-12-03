@@ -396,6 +396,60 @@ test('a stream that goes quiet after part of its answer is charged the output it
   });
 });
 
+// The SDK drops its snapshot of the message when a stream ends without one,
+// so the output a failed stream sent is counted from its deltas as they
+// arrive. A body that ends cleanly partway (a gateway closing it, say) used to
+// be charged nothing.
+test('a stream whose body ends partway, with no message_stop, is charged the output it streamed', async () => {
+  const text = 'word '.repeat(700); // 3,500 characters
+  answerMessages({ body: messageStream({ blocks: [{ type: 'text', text }], stopReason: 'end_turn', inputTokens: 1200 }).split('event: content_block_stop')[0]! });
+  await assert.rejects(complete({ ...ASK, role: 'write' }), (e: unknown) => {
+    assert.ok(e instanceof GenerationError, `got ${String(e)}`);
+    assert.match(e.message, /stream ended without producing a Message/, e.message);
+    return true;
+  });
+  const rows = costRows(root);
+  assert.equal(rows.length, 1, 'the partial answer is on the ledger');
+  assert.ok(Number(rows[0]!['outputTokens']) >= Math.ceil(text.length / CHARS_PER_TOKEN), `output charged: ${JSON.stringify(rows[0])}`);
+});
+
+// A server that only claims to speak the Messages API (one reached through a
+// base URL) may leave fields out. A text block that starts without its text
+// field and then an error event is still that error, and is still charged.
+test('a text block that starts without its text, then an error event, is still the provider error, and is charged', async () => {
+  const partial = sse([
+    { type: 'message_start', message: { id: 'm', type: 'message', role: 'assistant', model: 'claude-opus-5-5', content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1200, output_tokens: 1 } } },
+    { type: 'content_block_start', index: 0, content_block: { type: 'text' } },
+    { type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } },
+  ]);
+  answerMessages({ body: partial });
+  await assert.rejects(complete({ ...ASK, role: 'write' }), (e: unknown) => {
+    assert.ok(e instanceof ProviderError, `got ${String(e)}`);
+    assert.equal(e.kind, 'overloaded');
+    return true;
+  });
+  const rows = costRows(root);
+  assert.equal(rows.length, 1, 'the partial attempt is on the ledger');
+  assert.equal(rows[0]!['inputTokens'], 1200);
+});
+
+// Text a server puts in a block's start event rather than in its deltas was
+// streamed all the same, so a failed stream is charged it too.
+test('a failed stream is charged the text a block started with, not only its deltas', async () => {
+  const text = 'word '.repeat(700); // 3,500 characters
+  const partial = sse([
+    { type: 'message_start', message: { id: 'm', type: 'message', role: 'assistant', model: 'claude-opus-5-5', content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1200, output_tokens: 1 } } },
+    { type: 'content_block_start', index: 0, content_block: { type: 'text', text } },
+    { type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } },
+  ]);
+  answerMessages({ body: partial });
+  await assert.rejects(complete({ ...ASK, role: 'write' }), (e: unknown) => e instanceof ProviderError && e.kind === 'overloaded');
+  const rows = costRows(root);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]!['inputTokens'], 1200);
+  assert.ok(Number(rows[0]!['outputTokens']) >= Math.ceil(text.length / CHARS_PER_TOKEN), `output charged: ${JSON.stringify(rows[0])}`);
+});
+
 test('a fake Generator can stand in for the provider; the cost cap and ledger still apply', async () => {
   delete process.env['ANTHROPIC_API_KEY'];
   _setGeneratorForTest({

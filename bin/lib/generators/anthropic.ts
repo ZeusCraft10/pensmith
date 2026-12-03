@@ -188,6 +188,22 @@ function usageRows(
   return [row(served, usage)];
 }
 
+/**
+ * The answer and thinking characters in the SDK's snapshot of a message that
+ * was still streaming. A server can put text in a block's start event rather
+ * than in its deltas, and the snapshot holds it; a block that left the field
+ * out counts nothing.
+ */
+function snapshotChars(message: { content?: ReadonlyArray<{ type: string }> } | undefined): number {
+  let n = 0;
+  for (const block of message?.content ?? []) {
+    const { text, thinking } = block as { text?: unknown; thinking?: unknown };
+    const part = block.type === 'text' ? text : block.type === 'thinking' ? thinking : undefined;
+    if (typeof part === 'string') n += part.length;
+  }
+  return n;
+}
+
 /** The message of the innermost error `err` was caused by: what actually failed under the SDK's wrapping. */
 function firstFailure(err: unknown): string {
   return causeChain(err).at(-1)?.message ?? String(err);
@@ -245,10 +261,15 @@ export function anthropicGenerator(opts: AnthropicGeneratorOptions): Generator {
       });
       const stream = client.beta.messages.stream(anthropicParams(req));
       // This SDK's stream does not keep stop_details, which says why a refusal happened.
-      const seen: { stopDetails: StopDetails | null } = { stopDetails: null };
+      const seen: { stopDetails: StopDetails | null; streamedChars: number } = { stopDetails: null, streamedChars: 0 };
       stream.on('streamEvent', (event) => {
-        const details = (event as { delta?: { stop_details?: StopDetails | null } }).delta?.stop_details;
-        if (event.type === 'message_delta' && details) seen.stopDetails = details;
+        const delta = (event as { delta?: { stop_details?: StopDetails | null; text?: unknown; thinking?: unknown } }).delta;
+        if (event.type === 'message_delta' && delta?.stop_details) seen.stopDetails = delta.stop_details;
+        if (event.type === 'content_block_delta') {
+          // A stream reports its output total only at the end; a failed one is charged what it sent.
+          // Counted as it arrives: the SDK drops its snapshot of the message when a body ends without one.
+          for (const part of [delta?.text, delta?.thinking]) if (typeof part === 'string') seen.streamedChars += part.length;
+        }
       });
 
       let message;
@@ -256,12 +277,8 @@ export function anthropicGenerator(opts: AnthropicGeneratorOptions): Generator {
         message = await stream.finalMessage();
       } catch (err) {
         const failure = providerError(err, req.model, timeoutMs);
-        // What the stream had sent, as the SDK built it. Its output total
-        // arrives only in its last event, so a failed one is charged the
-        // answer and thinking it had streamed.
         const partial = stream.currentMessage;
-        const chars = (partial?.content ?? []).reduce(
-          (n, b) => n + (b.type === 'text' ? b.text.length : b.type === 'thinking' ? b.thinking.length : 0), 0);
+        const chars = Math.max(seen.streamedChars, snapshotChars(partial));
         failure.usage = withStreamedOutput(usageRows(partial, req.model), chars, partial?.model || req.model);
         throw failure;
       }
