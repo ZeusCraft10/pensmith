@@ -44,7 +44,7 @@ import { complete, MissingApiKeyError, resolveProviderId } from '../lib/anthropi
 import { getProviderApiKey, noKeyMessage } from '../lib/runtime.js';
 import { SUPPORTED_STYLES } from '../lib/citations.js';
 import { EXIT_NEEDS_ANSWER, EXIT_REFUSED } from '../lib/exit-codes.js';
-import { paperConfigFile, paperDir, paperIntakeFile, paperProjectFile, paperStateFile, projectRoot } from '../lib/paths.js';
+import { currentFolderRoot, paperConfigFile, paperDir, paperIntakeFile, paperProjectFile, paperStateFile, projectRoot } from '../lib/paths.js';
 import { ensurePaperGitignore } from '../lib/paper-gitignore.js';
 import { readProjectConfig } from '../lib/project-config.js';
 import { setConfigValues } from '../lib/config-edit.js';
@@ -545,6 +545,16 @@ export const intakeCommand = defineCommand({
   },
   async run({ args }) {
     const root = projectRoot();
+    // Run in a folder inside a paper, intake would take that paper for the
+    // one meant here, read its assignment and change its answers: it names
+    // the paper and stops instead.
+    const here = currentFolderRoot();
+    if (here !== root) {
+      return refuse(
+        `${here} is inside the paper in ${root}, so nothing was started or changed. ` +
+          `To start a separate paper, run \`pensmith new\` in a folder outside ${root}; to change that paper's intake, run it in ${root}.`,
+      );
+    }
 
     // ── Check the arguments before anything is written. ──
     let given: Record<string, unknown>;
@@ -588,8 +598,14 @@ export const intakeCommand = defineCommand({
 
     // PRD §3 disclaimer, before any question or model call.
     process.stdout.write(DISCLAIMER + '\n\n');
-    // Where the paper goes, so one started in the wrong folder is seen at once.
-    if (!existsSync(paperStateFile(root))) process.stdout.write(`pensmith new: starting a new paper in ${root}\n`);
+    // Where a new paper goes, said once by the run that keeps its first part
+    // (the assignment, or answers waiting for it), so one started in the
+    // wrong folder is seen at once.
+    let unannounced = ![paperStateFile(root), paperIntakeFile(root), paperProjectFile(root), pendingFile(root)].some((f) => existsSync(f));
+    const announce = (): void => {
+      if (unannounced) process.stdout.write(`pensmith new: starting a new paper in ${root}\n`);
+      unannounced = false;
+    };
 
     // The raw-PII file and the source texts are kept out of git before anything is written.
     await ensurePaperGitignore(root);
@@ -657,9 +673,9 @@ export const intakeCommand = defineCommand({
           ? ' To change only the citation style, set citation_style under [project] in .paper/config.toml, which the export reads first.'
           : '';
         return refuse(
-          `a paper is already started here (.paper/INTAKE.json), and this run would replace its ${changes.join('; ')}. ` +
+          `a paper is already started in ${root} (.paper/INTAKE.json), and this run would replace its ${changes.join('; ')}. ` +
             'Nothing was changed. To start a different paper, use another folder; to start this one over, run ' +
-            `\`pensmith new --force\`, which keeps the current assignment and answers in .paper/intake-replaced/.${style}`,
+            `\`pensmith new --force\` in ${root}, which keeps the current assignment and answers in .paper/intake-replaced/.${style}`,
         );
       }
       // The paper's answers stand: nothing is asked again.
@@ -670,6 +686,7 @@ export const intakeCommand = defineCommand({
     let assignment: string;
     const projectMd = paperProjectFile(root);
     if (rawAssignment) {
+      announce();
       // The raw text goes only to INTAKE.raw.local; everything else sees the redacted text.
       assignment = await keepAssignment(root, rawAssignment, piiRedact, brought !== '' || rawAssignment !== keptRaw);
     } else {
@@ -686,11 +703,13 @@ export const intakeCommand = defineCommand({
           suggested: '',
         });
         if (!typed?.trim()) return refuse('no assignment was given; nothing was saved.');
+        announce();
         assignment = await keepAssignment(root, typed.trim(), piiRedact, false);
       } else {
         // The options and answers given so far are kept for the run that brings the assignment.
         const keptAnswers: Answers = { ...readPending(root, null)?.answers, ...storableAnswers(answers, piiRedact) };
         if (Object.keys(keptAnswers).length > 0 || Object.keys(settings).length > 0) {
+          announce();
           await writePending(root, { answers: keptAnswers, settings });
         }
         process.stderr.write(unreadable

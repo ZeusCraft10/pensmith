@@ -8,14 +8,16 @@
 // now the nearest folder at or above the current one whose .paper/ holds
 // pensmith's STATE.json; the search never goes above the home folder. Paths
 // typed on the command line still resolve against the current folder.
+// `pensmith new` is the exception: run from a subfolder of a paper it names
+// the paper and refuses, since it would otherwise change that paper's intake.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runCli } from './lib/export-fixture.js';
-import { INTAKE_ANSWERS_JSON } from './lib/intake-answers.js';
+import { INTAKE_ANSWERS, INTAKE_ANSWERS_JSON } from './lib/intake-answers.js';
 
 function tmp(prefix: string): string {
   return mkdtempSync(join(tmpdir(), `pensmith-root-${prefix}-`));
@@ -71,10 +73,30 @@ test('bare pensmith from a subfolder never starts a second paper there', () => {
   assert.doesNotMatch(r.stdout + r.stderr, /no paper has been started here/);
 });
 
-test('pensmith new from a subfolder of a paper starts no second paper', () => {
-  const { notes } = startedPaper();
-  runCli(['new', '--answers', INTAKE_ANSWERS_JSON], notes);
-  assert.equal(existsSync(join(notes, '.paper')), false);
+test('pensmith new from a subfolder of a paper refuses, names the paper folder, and changes nothing', () => {
+  // `new` is the one verb that must not quietly take the paper above for the
+  // one the user meant: it read the paper's assignment.txt instead of the one
+  // in the subfolder and rewrote the paper's intake, and with other answers it
+  // said a paper was "already started here" and advised --force, which would
+  // have reset the paper above.
+  const { root, notes } = startedPaper();
+  const deeper = join(notes, 'deeper');
+  mkdirSync(deeper);
+  writeFileSync(join(deeper, 'assignment.txt'), 'Write a 1500-word essay on why cats sleep so much.\n');
+  const kept = ['INTAKE.json', 'PROJECT.md', 'config.toml'];
+  const before = kept.map((f) => readFileSync(join(root, '.paper', f), 'utf8'));
+  const other = JSON.stringify({ ...INTAKE_ANSWERS, topic: 'why cats sleep so much' });
+  for (const args of [['new', '--answers', INTAKE_ANSWERS_JSON], ['new', '--answers', other], ['new', '--force', '--answers', other], ['new']]) {
+    const label = `pensmith ${args.join(' ')}`;
+    const r = runCli(args, deeper);
+    assert.equal(r.status, 2, `${label}\n${r.stdout}${r.stderr}`);
+    assert.ok(r.stderr.includes(realpathSync(root)), `${label}: the refusal names the paper's folder\n${r.stderr}`);
+    assert.doesNotMatch(r.stderr, /already started here|new --force/, label);
+    assert.deepEqual(kept.map((f) => readFileSync(join(root, '.paper', f), 'utf8')), before, `${label}: the paper's intake is unchanged`);
+    assert.equal(existsSync(join(root, '.paper', 'intake-replaced')), false, `${label}: nothing was moved aside`);
+    assert.equal(existsSync(join(deeper, '.paper')), false, `${label}: no paper was started in the subfolder`);
+    assert.equal(existsSync(join(notes, '.paper')), false, label);
+  }
 });
 
 test('add from a subfolder adds to the paper, and its path argument is read from the subfolder', () => {
@@ -104,7 +126,34 @@ test('pensmith new says where it starts a paper', () => {
   writeFileSync(join(dir, 'assignment.txt'), 'Write a 2000-word essay on attention mechanisms.\n');
   const r = runCli(['new', '--answers', INTAKE_ANSWERS_JSON], dir);
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.ok(r.stdout.includes(`starting a new paper in ${dir}`), r.stdout);
+  // The folder as the CLI sees it (on macOS the temp folder is reached through a link).
+  assert.ok(r.stdout.includes(`starting a new paper in ${realpathSync(dir)}`), r.stdout);
+});
+
+test('pensmith new says it starts a paper only on the run that starts one', () => {
+  const dir = tmp('once');
+  const NOTICE = /starting a new paper/;
+  // No assignment: nothing is kept, so nothing is started.
+  const none = runCli(['new'], dir);
+  assert.equal(none.status, 3, none.stdout + none.stderr);
+  assert.doesNotMatch(none.stdout, NOTICE);
+  // An assignment that cannot be read is refused before anything starts.
+  mkdirSync(join(dir, 'a-folder'));
+  const unreadable = runCli(['new', '--from', 'a-folder'], dir);
+  assert.equal(unreadable.status, 2, unreadable.stdout + unreadable.stderr);
+  assert.doesNotMatch(unreadable.stdout, NOTICE);
+  // The run that keeps the assignment starts the paper and says where.
+  writeFileSync(join(dir, 'assignment.txt'), 'Write a 2000-word essay on attention mechanisms.\n');
+  const first = runCli(['new'], dir);
+  assert.equal(first.status, 3, first.stdout + first.stderr);
+  assert.ok(first.stdout.includes(`starting a new paper in ${realpathSync(dir)}`), first.stdout);
+  // The runs that answer its questions go on with that paper.
+  for (const answers of [{ topic: INTAKE_ANSWERS.topic }, INTAKE_ANSWERS]) {
+    const r = runCli(['new', '--answers', JSON.stringify(answers)], dir);
+    assert.ok(r.status === 3 || r.status === 0, r.stdout + r.stderr);
+    assert.doesNotMatch(r.stdout, NOTICE, JSON.stringify(answers));
+  }
+  assert.ok(existsSync(join(dir, '.paper', 'INTAKE.json')), 'intake completed');
 });
 
 test('pensmith new in a folder inside another tool’s .paper folder starts the paper there, not in that folder', () => {
