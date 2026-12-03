@@ -49,6 +49,7 @@ import {
   findRawCitations,
   findUnparseableCitations,
   rawCitationsInTypedMath,
+  typedDoisIn,
   type RawCitationKind,
   type RawCitationOptions,
 } from '../citation-grammar.js';
@@ -81,6 +82,11 @@ export interface Pass1Options extends RawCitationOptions {
    * (pandoc-reading.ts): each is checked like any other cited key.
    */
   extraKeys?: readonly string[];
+  /**
+   * The text Pandoc prints as prose in the draft (PandocReading's `prose`):
+   * a bare DOI there that no row names is RAW_CITATION too.
+   */
+  pandocProse?: string;
 }
 
 export interface Pass1Result {
@@ -405,6 +411,19 @@ const RAW_REASON: Readonly<Record<RawCitationKind, string>> = {
     'and leave it out: pensmith writes the reference list from CITATIONS.bib',
 };
 
+/** Text as Pandoc prints it: a backslash escape dropped, `---`, `--` and `...` as a dash and an ellipsis. */
+const asPrinted = (s: string): string =>
+  s.replace(/\\([!-/:-@[-`{-~])/g, '$1').replace(/---/g, '—').replace(/--/g, '–').replace(/\.\.\./g, '…');
+
+/** The line of `text` around `length` characters at `start`, on one line, cut to about 30 characters each side. */
+function excerpt(text: string, start: number, length: number): string {
+  const lineStart = text.lastIndexOf('\n', start - 1) + 1;
+  const lineEnd = text.indexOf('\n', start + length);
+  const from = Math.max(lineStart, start - 30);
+  const to = Math.min(lineEnd === -1 ? text.length : lineEnd, start + length + 30);
+  return `${from > lineStart ? '…' : ''}${oneLine(text.slice(from, to)).trim()}${to < (lineEnd === -1 ? text.length : lineEnd) ? '…' : ''}`;
+}
+
 /**
  * Every key `draftMd` cites, in first-appearance order, in any Pandoc form:
  * clusters with prefixes and locators, `-@key`, and narrative `@key`.
@@ -460,19 +479,28 @@ export async function runPass1(
   // grammar finds those in the draft's own span of math; Pandoc's TeX of the
   // formula is read too, so a formula the grammar reads differently from
   // Pandoc still blocks rather than passing.
-  const named = results.filter((r) => r.verdict === 'RAW_CITATION').map((r) => r.citekey);
+  // A token is reported once: not again when a row already names it, as
+  // the draft holds it or as Pandoc prints it.
+  const named = results.filter((r) => r.verdict === 'RAW_CITATION').map((r) => asPrinted(r.citekey));
+  const report = (kind: RawCitationKind, raw: string, where: string): void => {
+    const citekey = oneLine(raw);
+    if (named.some((n) => n.includes(asPrinted(citekey)))) return;
+    named.push(asPrinted(citekey));
+    results.push({ citekey, verdict: 'RAW_CITATION', titleJW: 0, authorJW: 0, reason: `${RAW_REASON[kind]} (${where})` });
+  };
   for (const tex of opts.unconvertedMath ?? []) {
+    const formula = oneLine(tex).trim();
     for (const raw of rawCitationsInTypedMath(tex)) {
-      const citekey = oneLine(raw.raw);
-      if (named.some((n) => n.includes(citekey))) continue;
-      named.push(citekey);
-      const formula = oneLine(tex).trim();
-      results.push({
-        citekey, verdict: 'RAW_CITATION', titleJW: 0, authorJW: 0,
-        reason: `${RAW_REASON[raw.kind]} (it stands in the formula \`${formula.length > 80 ? `${formula.slice(0, 79)}…` : formula}\`, ` +
-          "which Pandoc's math reader cannot convert, so Pandoc prints it as typed)",
-      });
+      report(raw.kind, raw.raw, `it stands in the formula \`${formula.length > 80 ? `${formula.slice(0, 79)}…` : formula}\`, ` +
+        "which Pandoc's math reader cannot convert, so Pandoc prints it as typed");
     }
+  }
+  // Pandoc's prose is read for a bare DOI as well, which the grammar reports
+  // anywhere in prose: one no row names stands where the grammar read math
+  // (or code) but Pandoc prints text, so it blocks rather than passing.
+  const prose = opts.pandocProse ?? '';
+  for (const doi of typedDoisIn(prose)) {
+    report('doi', doi.raw, `Pandoc prints it as text: "${excerpt(prose, doi.start, doi.raw.length)}"; the verifier read it as part of a formula or code there`);
   }
   for (const u of findUnparseableCitations(draftMd, cites)) {
     results.push({

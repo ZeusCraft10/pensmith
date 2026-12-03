@@ -1648,6 +1648,9 @@ interface TypedPatterns {
 // when a draft is first read for typed citations.
 let typedPatterns: TypedPatterns | undefined;
 
+// A bare DOI: `10.`, the registrant's digits, a slash and its suffix.
+const BARE_DOI = /(?<![\p{L}\p{N}_./])10\.\d{4,9}\/\S+/gu;
+
 function typedCitationPatterns(): TypedPatterns {
   return typedPatterns ??= {
     raw: [
@@ -1655,7 +1658,7 @@ function typedCitationPatterns(): TypedPatterns {
       { kind: 'arxiv', re: /\bhttps?:\/\/(?:www\.|export\.)?arxiv\.org\/(?:abs|pdf)\/\S+/giu },
       { kind: 'pmid', re: /\bhttps?:\/\/(?:www\.)?(?:pubmed\.ncbi\.nlm\.nih\.gov|ncbi\.nlm\.nih\.gov\/(?:pubmed|pmc\/articles))\/\S+/giu },
       { kind: 'doi', re: /\bdoi:\s*10\.\d{4,9}\/\S+/giu },
-      { kind: 'doi', re: /(?<![\p{L}\p{N}_./])10\.\d{4,9}\/\S+/gu, mathlike: true },
+      { kind: 'doi', re: BARE_DOI, mathlike: true },
       { kind: 'arxiv', re: /\barxiv:\s*(?:\d{4}\.\d{4,5}(?:v\d+)?|[a-z-]+(?:\.[a-z]{2})?\/\d{7}(?:v\d+)?)/giu },
       { kind: 'pmid', re: /\bPMID:?\s*\d{1,9}\b/giu },
       { kind: 'pmid', re: /\b(?:PMCID:?\s*)?PMC\d{4,9}\b/giu },
@@ -1896,9 +1899,23 @@ function mathOutsideText(md: string, math: readonly Range[], unconverted: Readon
   return out;
 }
 
-/** Drop sentence punctuation, a closing `$`, `}` or `>` and unbalanced closing brackets from the end of an identifier. */
+/** Drop sentence punctuation, an ellipsis, a closing `$`, `}` or `>` and unbalanced closing brackets from the end of an identifier. */
 function trimIdentifier(raw: string): string {
-  return trimIdentifierTail(raw, '!?’”>}$');
+  return trimIdentifierTail(raw, '!?’”>}$…');
+}
+
+/**
+ * The bare DOIs in `text`, the text Pandoc prints as prose (PandocReading's
+ * `prose`), in order. The grammar reports a bare DOI anywhere in prose, with
+ * no context needed and no escape but code, so one Pandoc prints as text that
+ * no row of the grammar's names is one it read differently from Pandoc (as
+ * part of a formula Pandoc does not read as math), and Pass 1 reports it.
+ * The volume and page forms of an entry and numeric markers are not read
+ * here: they need context Pandoc's printed text does not keep, or may be
+ * escaped (`3\(2), 1-10`, `\[1]`), which Pandoc prints as the form itself.
+ */
+export function typedDoisIn(text: string): Array<{ raw: string; start: number }> {
+  return [...text.matchAll(BARE_DOI)].map((m) => ({ raw: trimIdentifier(m[0]), start: m.index })).filter((d) => d.raw !== '');
 }
 
 /**
