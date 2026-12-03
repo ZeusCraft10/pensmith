@@ -14,6 +14,9 @@
 //     words as Pass 3 checks, which no quotation the grammar finds holds,
 //     blocks as UNPARSEABLE, quoting the span and its line: it was never
 //     checked against its source.
+// The text Pandoc prints as prose is kept too, so Pass 1 reads a bare DOI
+// there that the grammar took for part of a formula Pandoc does not read as
+// math (pass1.ts).
 // Without Pandoc the comparison does not run, and the verbs say so. A Pandoc
 // that is installed but cannot read the text blocks: the check never passes
 // without running.
@@ -61,6 +64,8 @@ export type PandocReading =
     quotes: PandocQuote[];
     images: string[];
     math: PandocMath[];
+    /** The text Pandoc prints as prose (proseOf), each block on lines of its own. */
+    prose: string;
     /** The version of Pandoc's document format it wrote, to give a document back to it. */
     apiVersion: unknown;
   }
@@ -72,9 +77,11 @@ interface AstNode { t?: unknown; c?: unknown }
 
 const isNode = (n: unknown): n is AstNode => typeof n === 'object' && n !== null && !Array.isArray(n);
 
-// Inlines and blocks whose words are no part of a quotation's text: a
-// citation, code, math, raw markup, and a note's own text.
-const NOT_QUOTED_TEXT = new Set(['Cite', 'Note', 'Code', 'CodeBlock', 'Math', 'RawInline', 'RawBlock']);
+// What Pandoc prints as no prose: math, code and raw markup.
+const NOT_PROSE = new Set(['Code', 'CodeBlock', 'Math', 'RawInline', 'RawBlock']);
+// Inlines and blocks whose words are no part of a quotation's text: those,
+// a citation, and a note's own text.
+const NOT_QUOTED_TEXT = new Set([...NOT_PROSE, 'Cite', 'Note']);
 
 /** The words of an AST node as Pandoc prints them, with a space around each node so no two words run together. */
 function printedText(n: unknown): string {
@@ -82,9 +89,38 @@ function printedText(n: unknown): string {
   if (!isNode(n)) return '';
   if (n.t === 'Str') return String(n.c);
   if (n.t === 'Space' || n.t === 'SoftBreak' || n.t === 'LineBreak' || NOT_QUOTED_TEXT.has(String(n.t))) return ' ';
+  // A line block's lines, each a list of inlines Pandoc breaks after.
+  if (n.t === 'LineBlock') return ` ${(n.c as unknown[]).map(printedText).join(' ')} `;
   // A link's or an image's text, not its address; a quotation's words, not its kind.
   if (n.t === 'Link' || n.t === 'Image' || n.t === 'Quoted' || n.t === 'Span') return ` ${printedText((n.c as unknown[])[1])} `;
   return ` ${printedText(n.c)} `;
+}
+
+/**
+ * The text Pandoc prints as prose in an AST node: its words as Pandoc holds
+ * them (escapes dropped, `--` a dash), inline markup such as emphasis run
+ * together with the words around it as printed, a quotation in curly marks,
+ * and each block, note and citation's prefix and suffix on lines of its own.
+ * Math, code and raw markup are left out, and so are a link's address and a
+ * citation as typed, whose key may look like a DOI.
+ */
+function proseOf(n: unknown): string {
+  if (Array.isArray(n)) return n.map(proseOf).join('');
+  if (!isNode(n)) return '';
+  if (n.t === undefined) return proseOf(Object.values(n));
+  const t = String(n.t);
+  if (t === 'Str') return String(n.c);
+  if (t === 'Space') return ' ';
+  if (t === 'SoftBreak' || t === 'LineBreak' || NOT_PROSE.has(t)) return '\n';
+  if (t === 'Cite') {
+    const [citations] = n.c as [Array<{ citationPrefix?: unknown; citationSuffix?: unknown }>];
+    return citations.map((c) => `\n${proseOf(c.citationPrefix)}\n${proseOf(c.citationSuffix)}\n`).join('');
+  }
+  if (t === 'Link' || t === 'Image') return proseOf((n.c as unknown[])[1]);
+  if (t === 'Quoted') return `“${proseOf((n.c as unknown[])[1])}”`;
+  if (t === 'LineBlock') return `\n${(n.c as unknown[]).map(proseOf).join('\n')}\n`;
+  if (BLOCKS.has(t) || t === 'Note') return `\n${proseOf(n.c)}\n`;
+  return proseOf(n.c);
 }
 
 /** How many words around an inline quotation locate it in the draft. */
@@ -97,8 +133,8 @@ const BLOCKS = new Set([
   'Div', 'Table', 'Figure', 'MetaInlines', 'MetaBlocks', 'MetaString',
 ]);
 
-/** Every key Pandoc cites in `doc`, every quotation it reads, every image's address and every formula, each in order. */
-function readAst(doc: unknown): { keys: string[]; quotes: PandocQuote[]; images: string[]; math: PandocMath[] } {
+/** Every key Pandoc cites in `doc`, every quotation it reads, every image's address and every formula, each in order, and its prose. */
+function readAst(doc: unknown): { keys: string[]; quotes: PandocQuote[]; images: string[]; math: PandocMath[]; prose: string } {
   const keys: string[] = [];
   const quotes: PandocQuote[] = [];
   const images: string[] = [];
@@ -158,7 +194,7 @@ function readAst(doc: unknown): { keys: string[]; quotes: PandocQuote[]; images:
     else for (const v of Object.values(n)) walk(v, inQuote);
   };
   walk(doc, false);
-  return { keys, quotes, images, math };
+  return { keys, quotes, images, math, prose: proseOf(doc) };
 }
 
 // Pandoc older than 2.15 has no sandbox. Reading markdown into JSON reads no

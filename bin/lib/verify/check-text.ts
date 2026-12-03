@@ -4,8 +4,9 @@
 // re-check of the exact text it exports all run the same deterministic
 // checks: Pandoc's reading of the text compared with the grammar's
 // (pandoc-reading.ts), Pass 1 (each citation against its registries, the
-// keys only Pandoc reads included, and a DOI typed in a formula Pandoc's
-// math reader cannot convert, which Pandoc prints as typed), Pass 3 (each
+// keys only Pandoc reads included, a DOI typed in a formula Pandoc's math
+// reader cannot convert, which Pandoc prints as typed, and a bare DOI Pandoc
+// prints as text where the grammar read a formula), Pass 3 (each
 // quotation word for word in its open-access source), and a search for
 // YAML metadata blocks, which Pandoc would read as document metadata
 // (metadata-block.ts). No model is involved.
@@ -78,7 +79,7 @@ export async function checkCitationsAndQuotes(text: string, opts: CheckTextOptio
   const cites = findCitations(text);
   const reading = await read;
   // A formula's commands may each be on the math reader's list and still not
-  // convert where they stand (`\right` with no delimiter): Pandoc's own
+  // convert where they stand (`\big` with no delimiter): Pandoc's own
   // answer says which formulas it prints as typed. Its math reader runs while
   // the readings are compared here.
   const unconverted = unconvertedMath(reading);
@@ -88,6 +89,7 @@ export async function checkCitationsAndQuotes(text: string, opts: CheckTextOptio
     ...(opts.section !== undefined ? { section: opts.section } : {}),
     extraKeys: cross.pandocOnlyKeys,
     unconvertedMath: await unconverted,
+    ...(reading.status === 'read' ? { pandocProse: reading.prose } : {}),
   });
   pass1.push(...cross.rows, ...metadataBlockRows(text));
   const pass3 = opts.pass3 === false

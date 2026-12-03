@@ -7,7 +7,11 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { claimedWork, matchTitle, matchWork, sameWholeTitle, stripMarkup, venuesMatch, withoutRetractionLabel, type ClaimedWork } from '../bin/lib/verify/work-match.js';
+import { readFileSync } from 'node:fs';
+import {
+  claimedWork, matchTitle, matchWork, sameWholeTitle, stripMarkup, venuesMatch, withoutRetractionLabel, WORDS_THAT_DO_NOT_VOTE,
+  type ClaimedWork,
+} from '../bin/lib/verify/work-match.js';
 import { parseBibForPass1 } from '../bin/lib/verify/pass1.js';
 import { recordRetraction } from '../bin/lib/verify/retraction.js';
 import type { WorkName, WorkRecord } from '../bin/lib/sources/work-record.js';
@@ -261,6 +265,11 @@ test('authors: a consortium a record lists only by its people is the author when
 /** `n` people, as a consortium's paper lists them. */
 const crowd = (n: number): WorkName[] => Array.from({ length: n }, (_, i) => ({ family: `Person${i + 1}`, given: 'A.' }));
 
+/** Prepositions formed from a participle, which Title Case may leave in lower case. */
+const PARTICIPIAL_PREPOSITIONS = [
+  'regarding', 'concerning', 'including', 'excluding', 'following', 'considering', 'notwithstanding', 'pending', 'barring', 'save',
+];
+
 /** The organisation `org` cited as the author of `title`, against a record of the people `by`. */
 const citedAs = (title: string, org: string, by: WorkName[]): ReturnType<typeof matchWork> =>
   matchWork({ title, authors: names({ literal: org }) }, record({ title, authors: by }));
@@ -315,6 +324,24 @@ test('authors: a consortium the title prints whole as a name, in ordinary capita
   }
 });
 
+test('authors: README lists exactly the small words that do not vote on a title\'s case, and none of them votes', () => {
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  const listed = /These small words count neither way, since Title Case may leave them in lower case too: ([^.]+)\./.exec(readme)?.[1];
+  assert.ok(listed, 'README must list the small words that count neither way');
+  const words = listed.split(/,\s+|\s+and\s+(?=\S+$)/);
+  assert.deepEqual([...words].sort(), [...WORDS_THAT_DO_NOT_VOTE].sort(), 'README must list exactly the words the code leaves out of the vote');
+  // A word that voted lower case would make the title sentence case, where
+  // the name's own two capitals pass it; one that does not vote leaves the
+  // title in Title Case, where they do not.
+  const two = names({ family: 'Smith', given: 'A.' }, { family: 'Jones', given: 'B.' });
+  for (const word of words) {
+    const m = citedAs(`Questions ${word} Image Recognition`, 'Image Recognition Consortium', two);
+    assert.ok(!m.ok, `"${word}" must not vote`);
+    assert.match(m.problems.join(' '), /capitalises too many of its words/, word);
+  }
+  assert.ok(citedAs('Questions because Image Recognition', 'Image Recognition Consortium', two).ok, 'a word not listed votes');
+});
+
 test('authors: capitals alone do not make a title\'s words the name of a people-only record\'s author', () => {
   // A title prints any number of capitalised words: every word of a Title
   // Case title, and proper names and adjectives in any title. Each group below
@@ -359,6 +386,14 @@ test('authors: capitals alone do not make a title\'s words the name of a people-
     ['Learning without Forgetting under Domain Shift', 'Domain Shift Collaboration', two, /capitalises too many of its words/],
     ['Humans versus Speech Recognition', 'Speech Recognition Consortium', two, /capitalises too many of its words/],
     ['Humans vs Speech Recognition', 'Speech Recognition Consortium', two, /capitalises too many of its words/],
+    // A preposition formed from a participle is a preposition too, and Title
+    // Case leaves it in lower case as it does "about" or "through".
+    ['Questions regarding Image Recognition', 'Image Recognition Consortium', two, /capitalises too many of its words/],
+    ['Notes concerning Knowledge Graphs', 'Knowledge Graphs Consortium', two, /capitalises too many of its words/],
+    ['Learning following Domain Shift', 'Domain Shift Collaboration', two, /capitalises too many of its words/],
+    ['Benchmarks including Image Recognition', 'Image Recognition Consortium', two, /capitalises too many of its words/],
+    ...PARTICIPIAL_PREPOSITIONS.map((word): [string, string, WorkName[], RegExp] =>
+      [`Questions ${word} Image Recognition`, 'Image Recognition Consortium', two, /capitalises too many of its words/]),
     // "Group" says a body is a collective only after "Study" or
     // "Collaborative": a research group is a group.
     ['Reduction in the incidence of type 2 diabetes in the Diabetes Prevention Program', 'Diabetes Prevention Program Research Group', crowd(300),

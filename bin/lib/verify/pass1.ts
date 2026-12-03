@@ -38,6 +38,7 @@
 import { parseBibByCitekey, parseBibFieldsByCitekey } from '../citations.js';
 import { existsSync } from 'node:fs';
 import { readFileGuardedSync } from '../atomic-write.js';
+import { decodeEntities } from '../csl-html.js';
 import { join } from 'node:path';
 import { paperDir } from '../paths.js';
 import { probeFreshnessAll, type FreshnessResult } from './freshness.js';
@@ -46,9 +47,12 @@ import { describeSignal, recordRetraction, type RetractionSignal } from './retra
 import { findRetractionAck, workBinding, type Acknowledgement, type WorkBinding } from './acknowledgements.js';
 import {
   citedKeys,
+  ESCAPED_PUNCT,
   findCitations,
   findRawCitations,
   findUnparseableCitations,
+  rawCitationsInTypedMath,
+  typedDoisIn,
   type RawCitationKind,
   type RawCitationOptions,
 } from '../citation-grammar.js';
@@ -81,6 +85,11 @@ export interface Pass1Options extends RawCitationOptions {
    * (pandoc-reading.ts): each is checked like any other cited key.
    */
   extraKeys?: readonly string[];
+  /**
+   * The text Pandoc prints as prose in the draft (PandocReading's `prose`):
+   * a bare DOI there that no row names is RAW_CITATION too.
+   */
+  pandocProse?: string;
 }
 
 export interface Pass1Result {
@@ -406,6 +415,29 @@ const RAW_REASON: Readonly<Record<RawCitationKind, string>> = {
 };
 
 /**
+ * A token as Pandoc prints it, to tell when a DOI read from Pandoc's prose is
+ * one a row already names: a backslash escape dropped, an entity decoded,
+ * `---`, `--` and `...` as a dash and an ellipsis, the marks of emphasis,
+ * strong emphasis, superscript and subscript (`*`, `_`, `^`, `~`) dropped and
+ * every quote, straight or curled, read as one. Two spellings of one token
+ * compare equal; it is not the printed text itself.
+ */
+const asPrinted = (s: string): string =>
+  decodeEntities(s.replace(ESCAPED_PUNCT, '$1'))
+    .replace(/---/g, '—').replace(/--/g, '–').replace(/\.\.\./g, '…')
+    .replace(/[*_^~]/g, '').replace(/[‘’'“”"]/g, "'");
+
+/** The line of `text` around `length` characters at `start`, on one line, cut to about 30 characters each side. */
+function excerpt(text: string, start: number, length: number): string {
+  const lineStart = text.lastIndexOf('\n', start - 1) + 1;
+  const nl = text.indexOf('\n', start + length);
+  const lineEnd = nl === -1 ? text.length : nl;
+  const from = Math.max(lineStart, start - 30);
+  const to = Math.min(lineEnd, start + length + 30);
+  return `${from > lineStart ? '…' : ''}${oneLine(text.slice(from, to)).trim()}${to < lineEnd ? '…' : ''}`;
+}
+
+/**
  * Every key `draftMd` cites, in first-appearance order, in any Pandoc form:
  * clusters with prefixes and locators, `-@key`, and narrative `@key`.
  */
@@ -449,11 +481,40 @@ export async function runPass1(
   }
   // The row key for text that is not a citation is the text itself, on one
   // line: a draft wrapped mid-citation must still give a row compile reads.
-  for (const raw of findRawCitations(draftMd, cites, opts)) {
+  const rawRows = findRawCitations(draftMd, cites, opts);
+  for (const raw of rawRows) {
     results.push({
       citekey: oneLine(raw.raw), verdict: 'RAW_CITATION', titleJW: 0, authorJW: 0,
       reason: RAW_REASON[raw.kind],
     });
+  }
+  // Pandoc prints a formula its math reader cannot convert as typed, so a
+  // DOI-like number or a volume and its pages there is a typed citation. The
+  // grammar finds those in the draft's own span of math; Pandoc's TeX of the
+  // formula is read too, so a formula the grammar reads differently from
+  // Pandoc still blocks rather than passing.
+  // A token is reported once: not again when a row already names it, as
+  // the draft holds it or as Pandoc prints it.
+  const named = rawRows.map((r) => asPrinted(oneLine(r.raw)));
+  const report = (kind: RawCitationKind, raw: string, where: string): void => {
+    const citekey = oneLine(raw);
+    const printed = asPrinted(citekey);
+    if (named.some((n) => n.includes(printed))) return;
+    named.push(printed);
+    results.push({ citekey, verdict: 'RAW_CITATION', titleJW: 0, authorJW: 0, reason: `${RAW_REASON[kind]} (${where})` });
+  };
+  for (const tex of opts.unconvertedMath ?? []) {
+    const formula = oneLine(tex).trim();
+    const where = `it stands in the formula \`${formula.length > 80 ? `${formula.slice(0, 79)}…` : formula}\`, ` +
+      "which Pandoc's math reader cannot convert, so Pandoc prints it as typed";
+    for (const raw of rawCitationsInTypedMath(tex)) report(raw.kind, raw.raw, where);
+  }
+  // Pandoc's prose is read for a bare DOI as well, which the grammar reports
+  // anywhere in prose: one no row names stands where the grammar read math
+  // (or code) but Pandoc prints text, so it blocks rather than passing.
+  const prose = opts.pandocProse ?? '';
+  for (const doi of typedDoisIn(prose)) {
+    report('doi', doi.raw, `Pandoc prints it as text: "${excerpt(prose, doi.start, doi.raw.length)}"; the verifier read it as part of a formula or code there`);
   }
   for (const u of findUnparseableCitations(draftMd, cites)) {
     results.push({

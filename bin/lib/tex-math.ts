@@ -12,10 +12,13 @@
 // any other command, and the citation grammar reads such a formula as the
 // text Pandoc prints. The reader converts siunitx's units only in a unit's
 // argument, so the grammar also reads a formula with a unit anywhere else
-// as typed (unitsOutsideUnitArgument). A command that defines a command is
-// never listed, whatever the reader does with it (definesCommand).
+// as typed (unitsOutsideUnitArgument), and one whose structure the reader
+// cannot read, such as a `\\` it cannot read as a line break or a brace it
+// cannot pair, a `%` comment's taken into account
+// (structureTexmathCannotRead). A command that defines a command is never
+// listed, whatever the reader does with it (definesCommand).
 
-import { MATH_COMMANDS, MATH_ENVIRONMENTS, MATH_UNITS } from './tex-math-names.js';
+import { MATH_COMMANDS, MATH_ENVIRONMENTS, MATH_ROW_ENVIRONMENTS, MATH_UNITS } from './tex-math-names.js';
 
 // A command, not preceded by an escaped backslash (`\\def` is a line break
 // and the letters d, e, f).
@@ -80,9 +83,158 @@ export function unlistedMathCommands(tex: string): string[] {
   return [...out];
 }
 
+// The listed commands whose `[…]` the reader takes as an option, so a `\\`
+// in it is no line break, and where it takes one: each `m` is an argument
+// in braces, and an `o` before it one option in brackets, an `O` any number
+// of them (\genfrac takes a bracket as a delimiter and what follows as its
+// arguments). A bracket anywhere else is a plain one, after the last
+// argument above all (`\sqrt{x} [0, 1)`). Where Pandoc prints the formula as
+// typed with a plain bracket there too (between \SIrange's arguments, after
+// \numrange's), an option is allowed, which errs toward typed.
+// tests/tex-math-names.test.ts asks Pandoc.
+const OPTION_COMMANDS: ReadonlyMap<string, string> = new Map([
+  ['sqrt', 'om'], ['surd', 'om'], ['xleftarrow', 'om'], ['xrightarrow', 'om'], ['hyperref', 'Om'], ['genfrac', 'OmOmOmOmmm'],
+  ['SI', 'OmOm'], ['si', 'Om'], ['qty', 'OmOm'], ['unit', 'Om'], ['num', 'Om'], ['numlist', 'Om'], ['numrange', 'OmOmO'],
+  ['SIrange', 'OmOmOm'], ['qtyrange', 'OmOmOm'], ['ang', 'Om'],
+]);
+// The commands whose argument in braces the reader reads as text: a `%`
+// there is a percent sign, and a group in it is text too, but `$…$` or
+// `\(…\)` in it is math again, where a `%` is a comment.
+export const TEXT_COMMANDS: ReadonlySet<string> = new Set(['text', 'textrm', 'textbf', 'textit', 'textsf', 'texttt', 'mbox']);
+// What \label and \tag (and \tag*) take: their argument as it stands, up to
+// the first `}`, a `%`, a `$` or a `{` in it included (so the `}` that would
+// close that `{` closes nothing). The group holds the `}`, if there is one.
+const AS_IT_STANDS = /\s*\*?\s*\{[^}]*(\})?/y;
+// A command as TeX reads it (TEX_COMMAND), or a brace, a closing bracket, a
+// comment or a `$`.
+const ROW_TOKEN = new RegExp(String.raw`${TEX_COMMAND.source}|[{}\]%$]`, 'gu');
+// A brace or bracket after any spaces, read where the scan stands.
+const ARGUMENT_OPENS = /\s*([{[])/y;
+// The end of TeX that may still want an argument: a `^` or `_`, a command,
+// or an argument in braces or brackets after one (how many arguments each
+// command takes is not known here), but not \end and its environment.
+const ARGUMENT_DUE = /(?<!\\)(?:\\\\)*(?:[\^_}\]]|\\[\p{L}\p{M}]+)$/u;
+const ENVIRONMENT_ENDS = /(?<!\\)(?:\\\\)*\\end\s*\{[A-Za-z]+\*?\}$/;
+
+/**
+ * Whether formula `tex` holds structure Pandoc's math reader cannot read, so
+ * it cannot convert the formula and Pandoc prints it as typed: a `\\` it
+ * cannot read as a line break, or a brace, bracket or environment it cannot
+ * pair. The reader breaks a line only between the rows of an environment
+ * (MATH_ROW_ENVIRONMENTS) or of \substack's argument, and only at their own
+ * level: not at the top of a formula, nor in a group, between \left and
+ * \right, in an option in brackets or as the argument of ^ or _. Like TeX,
+ * it reads `\\ref` as a line break and the letters r, e, f, so in the rows
+ * of `aligned` it converts that, and anywhere else it cannot. A `}`, \end or
+ * \right that closes nothing open and a group, option or environment still
+ * open at the end it cannot read either (a \left still open it can). A `%`
+ * is a percent sign in a text command's argument (TEXT_COMMANDS) and in
+ * \label's or \tag's, and a comment anywhere else, up to the end of its
+ * line, and in `inline` math up to the end of the formula: Pandoc reads an
+ * inline formula's line breaks as spaces.
+ * A comment that runs to the end of the formula leaves the reader only what
+ * stands before it, which is read as typed if it ends where an argument may
+ * be due (ARGUMENT_DUE): that errs toward typed after a command that takes
+ * none (`\alpha % …`).
+ */
+export function structureTexmathCannotRead(tex: string, { inline = false } = {}): boolean {
+  // The groups open where the scan stands, innermost last: what closes each,
+  // whether a `\\` directly in it breaks a row, for an argument of an
+  // OPTION_COMMANDS command the arguments that may follow it, and for text,
+  // whether math is open in it.
+  type Group = { closer: string; rows: boolean; rest?: string; text?: boolean; math?: boolean };
+  const open: Group[] = [];
+  const token = new RegExp(ROW_TOKEN);
+  // Whether `ch` opens after any spaces where the scan stands; if it does, the
+  // scan moves past it into `group`, which its pair closes.
+  const openIf = (ch: '{' | '[', group: Omit<Group, 'closer'>): boolean => {
+    ARGUMENT_OPENS.lastIndex = token.lastIndex;
+    if (ARGUMENT_OPENS.exec(tex)?.[1] !== ch) return false;
+    token.lastIndex = ARGUMENT_OPENS.lastIndex;
+    open.push({ closer: ch === '{' ? '}' : ']', ...group });
+    return true;
+  };
+  // Open the argument of a command that stands here, of those its signature
+  // says may still come (OPTION_COMMANDS). An argument not in braces is one
+  // token, whose end is not read here.
+  const argumentNext = (signature: string): void => {
+    for (let sig = signature; sig !== ''; sig = sig.slice(1)) {
+      const option = sig[0] !== 'm';
+      if (openIf(option ? '[' : '{', { rows: false, rest: sig[0] === 'O' ? sig : sig.slice(1) }) || !option) return;
+    }
+  };
+  // Whether `closer` closes the innermost group, which it then closes. A `]`
+  // that does not is a plain bracket.
+  const close = (closer: string): boolean => {
+    if (open.at(-1)?.closer !== closer) return false;
+    const { rest } = open.pop()!;
+    if (rest !== undefined) argumentNext(rest);
+    return true;
+  };
+  for (let m = token.exec(tex); m; m = token.exec(tex)) {
+    const name = m[1];
+    const top = open.at(-1);
+    const inText = top?.text === true && top.math !== true;
+    if (m[0] === '%') {
+      if (inText) continue;
+      const end = inline ? -1 : tex.indexOf('\n', m.index);
+      if (end >= 0) {
+        token.lastIndex = end;
+        continue;
+      }
+      const before = tex.slice(0, m.index).trimEnd();
+      if (tex.slice(m.index + 1).trim() !== '' && ARGUMENT_DUE.test(before) && !ENVIRONMENT_ENDS.test(before)) return true;
+      break;
+    } else if (m[0] === '$') {
+      if (top?.text === true) top.math = !top.math;
+    } else if (name === undefined) {
+      if (m[0] === '{') open.push({ closer: '}', rows: false, text: inText });
+      else if (m[0] === ']') close(']');
+      else if (top?.math === true || !close('}')) return true;
+    } else if (name === '(' || name === ')') {
+      if (top?.text === true) top.math = name === '(';
+    } else if (name === '\\') {
+      // Look back over the spaces before the `\\` only, so a formula of many
+      // rows is read in time that grows with its length.
+      let before = m.index;
+      while (before > 0 && /\s/.test(tex[before - 1]!)) before -= 1;
+      if (top?.rows !== true || tex[before - 1] === '^' || tex[before - 1] === '_') return true;
+    } else if (name === 'begin' || name === 'end') {
+      const env = ENVIRONMENT_NAME.exec(tex.slice(token.lastIndex));
+      if (env) token.lastIndex += env[0].length;
+      const closer = `end{${env?.[1] ?? ''}}`;
+      if (name === 'begin') open.push({ closer, rows: env !== null && MATH_ROW_ENVIRONMENTS.has(env[1]!) });
+      else if (!close(closer)) return true;
+    } else if (name === 'left') {
+      open.push({ closer: 'right', rows: false });
+    } else if (name === 'right') {
+      if (!close('right')) return true;
+    } else if (name === 'substack') {
+      // Only a braced argument holds rows; a bracket after it is read as text.
+      openIf('{', { rows: true });
+    } else if (TEXT_COMMANDS.has(name)) {
+      openIf('{', { rows: false, text: true });
+    } else if (name === 'label' || name === 'tag') {
+      AS_IT_STANDS.lastIndex = token.lastIndex;
+      const argument = AS_IT_STANDS.exec(tex);
+      if (argument) {
+        if (argument[1] === undefined) return true;
+        token.lastIndex = AS_IT_STANDS.lastIndex;
+      }
+    } else {
+      const signature = OPTION_COMMANDS.get(name);
+      if (signature !== undefined) argumentNext(signature);
+    }
+  }
+  return open.some((g) => g.closer !== 'right');
+}
+
 // siunitx's commands that take a unit, and which of their braced arguments
-// holds it (an option list in brackets may stand before any of them).
-const UNIT_ARGUMENT: ReadonlyMap<string, number> = new Map([['si', 1], ['unit', 1], ['SI', 2], ['qty', 2], ['SIrange', 3], ['qtyrange', 3]]);
+// holds it: the last their signature names (OPTION_COMMANDS), so an option
+// list in brackets may stand before any of them.
+const UNIT_ARGUMENT: ReadonlyMap<string, number> = new Map(
+  ['si', 'unit', 'SI', 'qty', 'SIrange', 'qtyrange'].map((n): [string, number] => [n, OPTION_COMMANDS.get(n)!.replace(/[^m]/g, '').length]),
+);
 
 /** Just past the `}` that closes the group opening at `open`, or the `]` that closes an option list there; -1 if none does. */
 export function argumentEnd(tex: string, open: number): number {

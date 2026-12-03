@@ -11,9 +11,12 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { codeRanges, findCitations, findQuotes, findRawCitations } from '../bin/lib/citation-grammar.js';
+import { codeRanges, findCitations, findQuotes, findRawCitations, inSorted, nonProseRanges } from '../bin/lib/citation-grammar.js';
 import { draftProblems } from '../bin/lib/drafter-input.js';
-import { DISPLAY_MATH_IN_DEFINITION, MATH_ENDS, MATH_RUNS_ON, quotationAfterMathInDefinition } from './lib/math-lines.js';
+import {
+  DISPLAY_MATH_IN_DEFINITION, DOLLAR_IN_ITEM_CODE, DOLLAR_IN_SPLIT_FENCE, DOLLAR_NOT_IN_ITEM_CODE, MATH_ENDS, MATH_RUNS_ON,
+  quotationAfterMathInDefinition, TYPED_AFTER_ENDED_MATH, TYPED_AFTER_RUN_ON_MATH,
+} from './lib/math-lines.js';
 
 const keys = (md: string): string[] => findCitations(md).flatMap((c) => c.items.map((i) => i.key));
 const code = (md: string): string[] => codeRanges(md).map(([a, b]) => md.slice(a, b));
@@ -345,6 +348,10 @@ test("raw citations: a DOI, an identifier or an author-year citation inside a cl
       'It was in the CPR.\n', 'As in Fig. 2.\n', 'The claim is old [@k, p. 3].\n', 'It was printed in the U.S.\n',
       'Kant published it in 1781.\n', 'Kant published the first edition (1781).\n', 'It was printed in the 1780s.\n',
       'It was published in March 1781.\n', 'The sample was n = 1500.\n', 'The Critique of Pure Reason (CPR).\n',
+      // A square bracket ends one as a round one does: after a year in lower
+      // case, a citation with a year, words in lower case or an acronym.
+      'Kant published it [in 1781].\n', 'The claim is old [@k, 2020].\n', 'The claim is old [see above].\n',
+      'The Critique of Pure Reason [CPR].\n',
     ]) {
       const md = `${before}${opener}, vol. 2, p. 45 says otherwise [@kant1781].`;
       assert.deepEqual(raws(md), [], md);
@@ -398,8 +405,30 @@ test("raw citations: a DOI, an identifier or an author-year citation inside a cl
     ['Ghost, G. n.d.\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
     ['Ghost, G. Phantom letters. 2020.\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
     ['Ghost, G. Phantom letters, 2020.\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
-    // So is a publisher in brackets.
+    // A date in square brackets is one too, and so is a bracket that says
+    // the work is not out yet, whatever stands before it.
+    ['Ghost, G. [2020].\nQuarterly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Ghost, G. [n.d.].\nQuarterly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Ghost, G. [2020, March 3].\nQuarterly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Ghost, G. Phantom letters (in press).\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Ghost, G. Phantom letters (forthcoming).\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Ghost, G. Phantom letters [in press].\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    // An editor's marker before the date stands where a name would.
+    ['Ghost, G. (ed.) 2020.\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Ghost, G. (Ed.) 2020.\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Ghost, G., Phantom, P. (eds.) 2020.\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Ghost, G., Phantom, P. (Eds.) 2020.\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Ghost, G. (ed.) (2020).\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Ghost, G. [ed.] 2020.\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    // Initials and names joined by a no-break or a narrow no-break space.
+    ['Ghost, G. H.\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Ghost, G. H.\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Ghost, G. H.\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Gerald Ghost.\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    // So is a publisher in brackets, and a bracket of title words in either kind.
     ['Gerald Ghost, Phantom letters (Phantom Press).\nQuarterly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Ghost G, Phantom P. Phantom letters [Internet].\nMonthly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
+    ['Ghost, G. Phantom Letters [Review].\nQuarterly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
     // After a colon a word in -ly is a title: `In:` or a place of
     // publication may stand before it.
     ['Ghost, G. Phantom letters. In: Quarterly, vol. 3, pp. 1-10.', 'vol. 3, pp. 1-10'],
@@ -475,22 +504,46 @@ test('raw citations: in math, Pandoc prints an identifier, an author and year, a
   }
 });
 
-test('raw citations: a command texmath never converts makes the math typed text right after a `\\\\` line break too', () => {
-  // Pandoc cannot convert `$x \\ref 10.1234/abcd$` ("unexpected control
-  // sequence \\") and prints the whole formula as typed, the DOI included.
-  // Read as TeX reads it, `\\` is a line break and `ref` three letters, so
-  // the list of commands the reader converts does not catch it; the names
-  // texmath never converts in math still do, without Pandoc.
+test('raw citations: a `\\\\` line break anywhere but between the rows of an environment makes the math typed text', () => {
+  // Pandoc's math reader breaks a line only between the rows of an
+  // environment such as `aligned` or `pmatrix` (not `equation`), or of
+  // \substack, and only at the environment's own level, not inside a group,
+  // \left…\right or an option in brackets. Anywhere else it cannot convert
+  // the formula ("unexpected control sequence \\") and Pandoc prints it as
+  // typed, the DOI included: `$x \\ref 10.1234/abcd$`, where TeX reads a
+  // line break and the letters r, e, f, as well as `$x \\ y 10.1234/abcd$`.
   for (const [md, raw] of [
     ['$x \\\\ref 10.1234/abcd$', '10.1234/abcd'],
+    ['$x \\\\ y 10.1234/abcd$', '10.1234/abcd'],
     ['$\\mbox{\\\\ref} 10.1234/abcd$', '10.1234/abcd'],
     ['$x \\\\emph{y} 10.1234/abcd$', '10.1234/abcd'],
     ['$\\\\Bbb 10.5555/xy.z$', '10.5555/xy.z'],
     ['$x \\\\cite{k} 10.1234/abcd$', '10.1234/abcd'],
+    ['$x \\\\[2pt] y = 10.1234/abcd$', '10.1234/abcd'],
+    ['$\\begin{equation} a \\\\ b \\end{equation} = 10.1234/abcd$', '10.1234/abcd'],
+    ['$\\begin{aligned} a \\end{aligned} \\\\ b = 10.1234/abcd$', '10.1234/abcd'],
+    ['$\\begin{aligned} {a \\\\ b} \\end{aligned} = 10.1234/abcd$', '10.1234/abcd'],
+    ['$\\begin{aligned} \\left( a \\\\ b \\right) \\end{aligned} = 10.1234/abcd$', '10.1234/abcd'],
+    ['$\\begin{aligned} \\sqrt[a \\\\ b]{c} \\end{aligned} = 10.1234/abcd$', '10.1234/abcd'],
+    ['$\\substack{{a \\\\ b}} = 10.1234/abcd$', '10.1234/abcd'],
   ] as const) {
     assert.deepEqual(raws(`A ratio ${md} holds.`).map(([, r]) => r), [raw], md);
   }
-  // A formula with no such command stays a formula.
+  // Between the rows a `\\` is a line break, and the formula one the reader
+  // converts. That holds for `\\ref` too: in `aligned` the reader reads a new
+  // row and the letters r, e, f, and Pandoc prints a formula, so the number
+  // in it is part of the formula, not a citation typed as text.
+  for (const md of [
+    '$$\\begin{aligned} a &= 10.0001/n \\\\ref \\end{aligned}$$',
+    '$\\begin{aligned} a &= 10.0001/n \\\\ b &= c \\end{aligned}$',
+    '$\\begin{pmatrix} a \\\\ b \\end{pmatrix} = 10.0001/n$',
+    '$\\sum_{\\substack{i \\\\ j}} x = 10.0001/n$',
+    '$\\begin{aligned} \\sqrt[3]{x} \\\\ [a, b) \\\\ \\bigl( c \\\\ d \\bigr) \\end{aligned} = 10.0001/n$',
+    '$\\begin{array}{c} a \\\\[2pt] b \\end{array} = 10.0001/n$',
+  ]) {
+    assert.deepEqual(raws(`A ratio ${md} holds.`), [], md);
+  }
+  // A formula with no `\\` stays a formula.
   assert.deepEqual(raws('A ratio $x = 10.1234/abcd$ holds.'), []);
 });
 
@@ -525,6 +578,30 @@ test("raw citations: a siunitx unit is part of a formula only in a unit's argume
   ]) {
     assert.deepEqual(raws(`The value ${md} holds.`), [], md);
   }
+});
+
+test("raw citations: Pandoc's answer finds the draft's formula through a block quote's markers and before an escaped dollar", () => {
+  // Each TeX is what Pandoc 3.1.3 reads for the formula. A block quote's
+  // `> ` markers are the quote's, not the formula's, and only one `$` closes
+  // inline math, so a `\$` before it stays in the formula. The draft's span
+  // of math holds the markers and its `$` signs, so it is read as Pandoc
+  // reads it before it is looked up in Pandoc's answer.
+  for (const [md, tex, raw] of [
+    ['> A bound $x \\big\n> 10.9999/quote$ holds.\n', 'x \\big 10.9999/quote', '10.9999/quote'],
+    ['> $$\n> \\left 10.9999/left\n> $$\n', '\n\\left 10.9999/left\n', '10.9999/left'],
+    ['A bound $x \\big 10.9999/gg \\$$ holds.\n', 'x \\big 10.9999/gg \\$', '10.9999/gg'],
+    ['> > A bound $x \\big\n> > 10.9999/nested$ holds.\n', 'x \\big 10.9999/nested', '10.9999/nested'],
+    ['- > A bound $x \\big\n  > 10.9999/item$ holds.\n', 'x \\big 10.9999/item', '10.9999/item'],
+  ] as const) {
+    assert.deepEqual(findRawCitations(md, undefined, { unconvertedMath: new Set([tex]) }).map((r) => r.raw), [raw], JSON.stringify(md));
+    // Without Pandoc's answer each is a formula: \left and \big are on the list.
+    assert.deepEqual(findRawCitations(md), [], JSON.stringify(md));
+  }
+  // A `\right` that closes no `\left` is typed without Pandoc's answer too.
+  for (const [md, raw] of [
+    ['> A bound $\\right\n> 10.9999/right$ holds.\n', '10.9999/right'],
+    ['A bound $\\right 10.9999/gg \\$$ holds.\n', '10.9999/gg'],
+  ] as const) assert.deepEqual(findRawCitations(md).map((r) => r.raw), [raw], JSON.stringify(md));
 });
 
 test("raw citations: math Pandoc's math reader says it cannot convert is typed text, whatever its commands", () => {
@@ -599,6 +676,40 @@ test('math in a list item, a definition, a line block or a note runs on as far a
   assert.deepEqual(raws(DISPLAY_MATH_IN_DEFINITION), []);
   assert.deepEqual(keys(DISPLAY_MATH_IN_DEFINITION), ['k']);
   for (const md of [...MATH_RUNS_ON, ...MATH_ENDS]) assert.deepEqual(keys(md), ['k'], JSON.stringify(md));
+  // Pandoc reads a CRLF line break as a `\n` one, one a backslash takes too:
+  // read as a backslash before a `\r`, it would end the math at a blank line,
+  // and its closing `$` would open math that hides `[@k]`.
+  for (const md of [...MATH_RUNS_ON, ...MATH_ENDS]) {
+    const crlf = md.replace(/\n/g, '\r\n');
+    assert.deepEqual(keys(crlf), ['k'], JSON.stringify(crlf));
+  }
+});
+
+test('a `$` in an indented code block in a list item, a definition or a note opens no math, and one in a paragraph there does', () => {
+  // After a blank line, a line four columns past an item's text is code to
+  // Pandoc. Read as an opener, its `$` would make math up to the next `$`,
+  // hiding the citation Pandoc prints on the line under the code.
+  for (const md of DOLLAR_IN_ITEM_CODE) assert.deepEqual(keys(md), ['k'], JSON.stringify(md));
+  for (const md of DOLLAR_NOT_IN_ITEM_CODE) assert.deepEqual(keys(md), [], JSON.stringify(md));
+});
+
+test('a `$` in a fenced code block in a block quote or a list item opens no math', () => {
+  // Pandoc reads the fence there as a code block. Read as an opener, its `$`
+  // would make math up to the next `$`, hiding the citation under the closer.
+  for (const md of DOLLAR_IN_SPLIT_FENCE) assert.deepEqual(keys(md), ['k'], JSON.stringify(md));
+});
+
+test('typed citations after a `$` that opens no math Pandoc reads stand in prose, a numeric marker in a quotation too', () => {
+  // A numeric marker in a block quote is not reported, as the source's own,
+  // so the verify tests cannot see whether math hides it: this checks it is
+  // prose, as the DOI and the volume and its pages are.
+  for (const { shape, md, doi } of [...TYPED_AFTER_ENDED_MATH, ...TYPED_AFTER_RUN_ON_MATH]) {
+    const skip = nonProseRanges(md);
+    for (const typed of [doi, '12(3), 45-67', '[1]']) {
+      const at = md.indexOf(typed);
+      assert.ok(at >= 0 && !inSorted(skip, at) && !inSorted(skip, at + typed.length - 1), `${shape}: ${typed}`);
+    }
+  }
 });
 
 test('math in a long loose definition list is read in time that grows with its length, not its square', () => {

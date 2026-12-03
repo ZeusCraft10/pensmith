@@ -26,7 +26,10 @@ import { PANDOC_READER } from '../bin/lib/pandoc.js';
 import { decodeEntities } from '../bin/lib/csl-html.js';
 import { namedEntities } from '../bin/lib/html-entities.js';
 import { needsTool } from './lib/export-fixture.js';
-import { DISPLAY_MATH_IN_DEFINITION, MATH_ENDS, MATH_RUNS_ON, quotationAfterMathInDefinition } from './lib/math-lines.js';
+import {
+  DISPLAY_MATH_IN_DEFINITION, DOLLAR_IN_ITEM_CODE, DOLLAR_IN_SPLIT_FENCE, DOLLAR_NOT_IN_ITEM_CODE, MATH_ENDS, MATH_RUNS_ON,
+  quotationAfterMathInDefinition,
+} from './lib/math-lines.js';
 
 /** Pandoc's AST of `md`, read as the export and the cross-check read it (PANDOC_READER). */
 function pandocAst(md: string): unknown {
@@ -173,7 +176,44 @@ const CORPUS = [
   // next sibling opens.
   ...MATH_RUNS_ON,
   ...MATH_ENDS,
+  // A `$` in an indented code block in a list item, or in a fenced one in a
+  // block quote or a list item, opens no math; one in a line indented less
+  // is a paragraph's.
+  ...DOLLAR_IN_ITEM_CODE,
+  ...DOLLAR_IN_SPLIT_FENCE,
+  ...DOLLAR_NOT_IN_ITEM_CODE,
   `${DISPLAY_MATH_IN_DEFINITION}\n`,
+  // A list marker or a note's label in a paragraph opens nothing, but in a
+  // list item's (or a note's label in a note's), so the item, definition or
+  // note above is the one a line after a blank stands in.
+  '  [^1]: b\n  1.   a $u\n code [@k3]\n\n    [@k1] y$ more\n\nText[^1]',
+  '[^1]: b\n\n    More.\n  -    b\n\n    [@k1] y$ more\n\n    code [@k3]\n\nText[^1]',
+  '  10. [@k0]\n\n More.\n\n[^1]: [@k0]\n  10. [@k0]\n    code [@k3]\n         b y$\n\n     [@k1] y$ more\n\nText[^1]',
+  '  [^1]: b\n  * a $u\n  -   a $u\n\n    [@k1] y$ more\n\n          code $x\n\nText[^1]',
+  ' * a $u\n [^1]: [@k0]\n\n   [@k2]\n\n         d\n\n      code [@k3]\n\n   [@k2]\n\nText[^1]',
+  '  1. a $u\n\n [^1]: a $u\n  1.   a\n\n     Para $v\n\n    code [@k3]\n   More.\n\n   More.\n\nText[^1]',
+  // Nor at one four columns in or more that stands short of the item's text,
+  // and a line that may only seem to be in a paragraph keeps what it may
+  // open, so a line under it is not taken for code too soon.
+  '1.   [@k0]\n  [@k2]\n    1. c\n\n         b y$\n\n       code [@k3]',
+  ':    [@k0]\n\n    : d\n   1. c\n\n         [@k1] y$ more',
+  ' :    [@k0]\n\n    More.\n - b\n\n    Para $v\n\n   code $x\n    d\n\n     [@k2]\n       b y$',
+  // A definition under a term in a list item stays in the item, wherever its
+  // marker stands.
+  '  * b\n\n * a $u\n\n    b\n:    a\n         d\n\n   [@k2]\n  More.\n\n      code [@k3]',
+];
+
+// Drafts with a fenced code block in a block quote, under a paragraph of
+// it, or an indented one under a heading of it. The grammar reads the
+// code's text into the quote's quotation, which Pandoc's leaves out, so the
+// cross-check reports Pandoc's quotation as one the grammar does not read,
+// and verify blocks. A case the grammar comes to read as Pandoc does fails
+// below; drop it from this list then.
+const QUOTE_WITH_FENCE = [
+  '> text\n>\n> ~~~\n> code $x\n> ~~~\n> [@k] y$ more',
+  '> - a\n>\n>   ~~~\n>   code $x\n>   ~~~\n>   [@k] y$ more',
+  '> # H\n>     code $x\n> [@k] y$ more',
+  '> # H\n>     code $x\n>\n>     more $z\n> [@k] y$ more',
 ];
 
 // Drafts where a code span runs on past a line break. Pandoc reads it as
@@ -311,12 +351,18 @@ test('pandoc parity: where a code span runs on past a line break, the grammar re
 
 test('pandoc parity: every quotation Pandoc reads is one the grammar finds', needsTool('pandoc'), async () => {
   // Pandoc reads a few drafts at a time: each read is a process of its own.
-  const drafts = [...QUOTE_CORPUS, ...CORPUS, ...READS_MORE, ...NO_QUOTE_CORPUS];
+  const drafts = [...QUOTE_CORPUS, ...CORPUS, ...READS_MORE, ...NO_QUOTE_CORPUS].filter((md) => !QUOTE_WITH_FENCE.includes(md));
   for (let i = 0; i < drafts.length; i += 8) {
     const batch = drafts.slice(i, i + 8);
     const missed = await Promise.all(batch.map(quotesMissed));
     batch.forEach((md, k) => assert.deepEqual(missed[k], [], md));
   }
+});
+
+test('pandoc parity: a quotation in a block quote that holds a fenced code block is one the cross-check reports', needsTool('pandoc'), async () => {
+  for (const md of QUOTE_WITH_FENCE) assert.ok(CORPUS.includes(md), md);
+  const missed = await Promise.all(QUOTE_WITH_FENCE.map(quotesMissed));
+  QUOTE_WITH_FENCE.forEach((md, k) => assert.notDeepEqual(missed[k], [], md));
 });
 
 /**

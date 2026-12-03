@@ -346,3 +346,15 @@ alignedat* array array* bmatrix bmatrix* cases cases* eqnarray eqnarray* equatio
 flalign* gather gather* gathered gathered* matrix matrix* multline multline* multlined multlined*
 pmatrix pmatrix* smallmatrix smallmatrix* split split* vmatrix vmatrix*
 `.split(/\s+/).filter(Boolean));
+
+/**
+ * The environments of MATH_ENVIRONMENTS whose rows the reader breaks at a
+ * `\\`: anywhere else it cannot read a `\\` as a line break, and it cannot
+ * convert the formula.
+ */
+export const MATH_ROW_ENVIRONMENTS: ReadonlySet<string> = new Set(`
+Bmatrix Bmatrix* Vmatrix Vmatrix* align align* alignat alignat* aligned aligned* alignedat
+alignedat* array array* bmatrix bmatrix* cases cases* eqnarray eqnarray* flalign flalign* gather
+gather* gathered gathered* matrix matrix* multline multline* multlined multlined* pmatrix pmatrix*
+smallmatrix smallmatrix* split split* vmatrix vmatrix*
+`.split(/\s+/).filter(Boolean));

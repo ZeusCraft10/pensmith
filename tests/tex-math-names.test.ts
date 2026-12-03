@@ -7,7 +7,9 @@
 // delimiters, while TeX runs \input. So the exporter also reads each formula
 // as TeX does (unlistedMathCommands) and refuses any command that is not on
 // the list of those the reader converts (bin/lib/tex-math-names.ts, written
-// by scripts/tex-math-names.ts).
+// by scripts/tex-math-names.ts). Where a `\\` stands is read too: the reader
+// breaks a line only between the rows of an environment, and prints a
+// formula with a `\\` anywhere else as typed (structureTexmathCannotRead).
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -15,9 +17,11 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
-import { definesCommand, unitsOutsideUnitArgument, unlistedMathCommands } from '../bin/lib/tex-math.js';
-import { MATH_COMMANDS, MATH_ENVIRONMENTS, MATH_UNITS, PROBED_PANDOC } from '../bin/lib/tex-math-names.js';
-import { COMMAND_SHAPES, ENVIRONMENT_SHAPES, namesPandocConverts, pandocVersion, UNIT_SHAPES } from '../scripts/tex-math-names.js';
+import { findRawCitations } from '../bin/lib/citation-grammar.js';
+import { definesCommand, structureTexmathCannotRead, unitsOutsideUnitArgument, unlistedMathCommands } from '../bin/lib/tex-math.js';
+import { MATH_COMMANDS, MATH_ENVIRONMENTS, MATH_ROW_ENVIRONMENTS, MATH_UNITS, PROBED_PANDOC } from '../bin/lib/tex-math-names.js';
+import { mathPandocCannotRead, readWithPandoc } from '../bin/lib/verify/pandoc-reading.js';
+import { COMMAND_SHAPES, ENVIRONMENT_SHAPES, namesPandocConverts, pandocVersion, ROW_SHAPES, UNIT_SHAPES } from '../scripts/tex-math-names.js';
 import { needsTool } from './lib/export-fixture.js';
 
 test('a formula is read as TeX reads it: every control word, wherever the math reader reads letters', () => {
@@ -65,6 +69,256 @@ test("a siunitx unit is in place only directly in a unit's argument, where the m
   assert.deepEqual(unitsOutsideUnitArgument('\\alpha \\SI \\unit \\frac{a}{b}'), []);
 });
 
+test('a `\\\\` line break is in place only between the rows of an environment or of \\substack', () => {
+  // The rows of every listed environment but `equation`, and \substack's
+  // argument, at their own level, after any `[…]` option.
+  for (const tex of [
+    '\\begin{aligned} a &= b \\\\ c &= d \\end{aligned}',
+    '\\begin {aligned} a \\\\ref \\end {aligned}',
+    '\\begin{pmatrix} a \\\\ b \\end{pmatrix}',
+    '\\begin{array}{c} a \\\\[2pt] b \\end{array}',
+    '\\sum_{\\substack{i \\\\ j}} x',
+    '\\begin{aligned} \\sqrt[3]{x} \\\\ [a, b) \\\\ \\bigl( c \\\\ d \\bigr) \\end{aligned}',
+    '\\begin{aligned}\\begin{matrix} a \\\\ b\\end{matrix} \\\\ c\\end{aligned}',
+    '\\begin{aligned} \\{ a \\\\ b \\} \\end{aligned}',
+    'x \\, y \\{ z \\}',
+    // A bracket after a command's last argument is a plain one, and only
+    // \SI and its kin take a second option.
+    '\\begin{aligned} \\sqrt{x} [0, 1) \\\\ y \\end{aligned}',
+    '\\begin{aligned} \\SI{3}{\\metre} [0, 1) \\\\ y \\end{aligned}',
+    '\\begin{aligned} \\xrightarrow{f} [0, 1) \\\\ y \\end{aligned}',
+    '\\begin{aligned} \\sqrt[a][b \\\\ c]{x} \\end{aligned}',
+    // A comment runs to the end of its line.
+    '\\begin{aligned} a % {\n \\\\ b \\end{aligned}',
+    '\\begin{aligned} a \\\\ b \\end{aligned} % \\\\ c',
+  ]) {
+    assert.equal(structureTexmathCannotRead(tex), false, tex);
+  }
+  // Anywhere else: at the top, in `equation`, in a group, between \left and
+  // \right, in an option, or after the environment has ended.
+  for (const tex of [
+    'x \\\\ y',
+    'x \\\\ref y',
+    '\\begin{equation} a \\\\ b \\end{equation}',
+    '\\begin{aligned} {a \\\\ b} \\end{aligned}',
+    '\\begin{aligned} \\left( a \\\\ b \\right) \\end{aligned}',
+    '\\begin{aligned} \\sqrt[a \\\\ b]{c} \\end{aligned}',
+    '\\begin{aligned} a \\end{aligned} \\\\ b',
+    '\\substack{{a \\\\ b}}',
+    '\\substack{a \\\\ b} \\\\ c',
+    '\\begin{unknown} a \\\\ b \\end{unknown}',
+    '\\begin{aligned} a^\\\\ b \\end{aligned}',
+    '\\begin{aligned} a_ \\\\ b \\end{aligned}',
+    '\\begin{aligned} \\SI{1}[a \\\\ b]{\\metre} \\end{aligned}',
+    '\\begin{aligned} \\SI[a][b \\\\ c]{3}{\\metre} \\end{aligned}',
+    '\\begin{aligned} \\numrange{1}{2} [a \\\\ b] \\end{aligned}',
+  ]) {
+    assert.equal(structureTexmathCannotRead(tex), true, tex);
+  }
+  // Pandoc reads an inline formula's line breaks as spaces, so there a
+  // comment runs to the end of the formula.
+  const commented = '\\begin{aligned} a \\\\ b \\end{aligned} % x\n \\\\ c';
+  assert.equal(structureTexmathCannotRead(commented), true);
+  assert.equal(structureTexmathCannotRead(commented, { inline: true }), false);
+});
+
+test('a `\\\\` in a long environment is read in time that grows with its rows, not their square', () => {
+  // Each `\\` looks back only over the spaces before it for a `^` or `_`,
+  // not over the whole formula up to it. The draft is the user's text, and
+  // findRawCitations runs again in verify, compile, done, revise and the
+  // humanizer gate.
+  const rows = (n: number, last = ''): string => `\\begin{aligned}${' a_i &= b^i + c \\\\'.repeat(n)}${last} \\end{aligned}`;
+  let t = performance.now();
+  assert.equal(structureTexmathCannotRead(rows(20_000)), false);
+  // A `^` before the last `\\` is still read, however far into the formula.
+  assert.equal(structureTexmathCannotRead(rows(20_000, ' a^ \t\n \\\\ b')), true);
+  assert.ok(performance.now() - t < 1000, `structureTexmathCannotRead: ${Math.round(performance.now() - t)} ms`);
+  // A bare DOI in a formula Pandoc converts makes the grammar read its rows.
+  const md = `# Results\n\nThe bound holds.\n\n$$\\begin{aligned} x &= 10.0001/n \\\\${' a_i &= b^i + c \\\\'.repeat(20_000)} \\end{aligned}$$\n`;
+  t = performance.now();
+  assert.deepEqual(findRawCitations(md), []);
+  assert.ok(performance.now() - t < 1000, `findRawCitations: ${Math.round(performance.now() - t)} ms`);
+});
+
+test("a `%` is read as Pandoc's math reader reads it, and a formula it cannot finish is typed", () => {
+  // Each answer was asked of Pandoc 3.1.3, inline and display: [formula,
+  // typed inline, typed in display math].
+  const cases: Array<[string, boolean, boolean]> = [
+    // In the argument of \text and its kin a `%` is a percent sign, and so
+    // in a group inside it, unless math opens there again (`$…$`, `\(…\)`).
+    ['\\begin{aligned} \\text{50%} \\\\ y \\end{aligned}', false, false],
+    ['\\text{50%} = x', false, false],
+    ['\\begin{aligned} \\textbf{a {b % c} d} \\\\ y \\end{aligned}', false, false],
+    ['\\begin{aligned} \\text{a \\(x\\) % b} \\\\ y \\end{aligned}', false, false],
+    ['\\text{a $x$ % b} = z', false, false],
+    ['\\text{a {b $x$ % c} d} = z', false, false],
+    ['\\text{50%} \\\\ y', true, true],
+    ['\\mbox{5%} \\\\ y', true, true],
+    ['\\text{a \\(x % y\\) b} = z', true, true],
+    ['\\text{a $x % y$ b} = z', true, true],
+    ['\\text{a {b $x % y$ c} d} = z', true, true],
+    // \label and \tag take theirs as it stands, up to the first `}`.
+    ['\\begin{aligned} \\label{a%b} \\\\ y \\end{aligned}', false, false],
+    ['\\begin{aligned} \\tag*{5%} \\\\ y \\end{aligned}', false, false],
+    ['\\label{a $x % y$} = x', false, false],
+    ['\\label{a {b % c}} = x', true, true],
+    // Anywhere else it is a comment. One that runs to the end of the formula
+    // (inline, or with no line break after it) leaves the reader only what
+    // stands before it: a group, an option or an environment still open
+    // there, or an argument still due, and it cannot convert the formula.
+    ['\\mathrm{a%b} \\\\ y', true, true],
+    ['\\operatorname{a%} \\\\ y', true, true],
+    ['\\frac{a % }{b} \\\\ y', true, true],
+    ['{a % } = x', true, true],
+    ['\\sqrt[3 % ]{x} = y', true, true],
+    ['\\begin{aligned} a % \\end{aligned}', true, true],
+    ['\\frac{a} % \\\\ y', true, true],
+    ['x^ % \\\\ y', true, true],
+    ['\\sqrt[a] % \\\\ y', true, true],
+    ['a % } = x', false, false],
+    ['x = 5 % \\\\ y', false, false],
+    ['\\begin{aligned} a \\\\ b \\end{aligned} % {', false, false],
+    // A \left left open it converts.
+    ['\\left( a % \\right) = x', false, false],
+    ['\\left( a = x', false, false],
+    // In display math a comment ends at its line's end, so what it hid
+    // before there may leave a closer that closes nothing open.
+    ['a % {\n } = x', false, true],
+    ['a % }\n { = x', false, true],
+    ['\\begin{aligned} a % \\begin{matrix}\n \\end{matrix}', true, true],
+    // Without a comment too: a closer that closes nothing open, or a group
+    // left open at the end.
+    ['a } = x', true, true],
+    ['\\end{aligned} = x', true, true],
+    ['\\begin{aligned} a \\right) \\\\ b \\end{aligned}', true, true],
+    ['\\begin{aligned} {a \\end{aligned}}', true, true],
+    ['{a = x', true, true],
+    ['\\frac{a}{b = x', true, true],
+    ['\\sqrt[3 = x', true, true],
+    ['\\text{a = x', true, true],
+  ];
+  for (const [tex, inline, display] of cases) {
+    assert.equal(structureTexmathCannotRead(tex, { inline: true }), inline, `inline: ${JSON.stringify(tex)}`);
+    assert.equal(structureTexmathCannotRead(tex), display, `display: ${JSON.stringify(tex)}`);
+  }
+  // The grammar does not know how many arguments each command takes, so a
+  // comment that hides text after a command or its argument makes the
+  // formula typed, though Pandoc converts this one: that errs toward typed.
+  assert.equal(structureTexmathCannotRead('\\mathbf{x} % \\\\ y', { inline: true }), true);
+  // A comment that hides nothing changes nothing.
+  assert.equal(structureTexmathCannotRead('\\mathbf{x} %', { inline: true }), false);
+});
+
+// Formulas with a `\\` in and out of the rows Pandoc's math reader breaks.
+const LINE_BREAKS = [
+  'x \\\\ y', 'x \\\\ref y', '\\\\ x', 'x \\\\', 'x \\\\[2pt] y', 'x \\\\* y',
+  '\\begin{aligned} a \\\\ref \\end{aligned}', '\\begin{aligned} a &= b \\\\ c &= d \\end{aligned}',
+  '\\begin{array}{c} a \\\\ b \\end{array}', '\\begin{pmatrix} a \\\\ b \\end{pmatrix} \\\\ c',
+  '\\substack{a \\\\ b}', '\\sum_{\\substack{a \\\\ b}} x', '\\substack{{a \\\\ b}}', '\\substack {a \\\\ b}', '\\substack{a \\\\ b} \\\\ c',
+  '{x \\\\ y}', '\\text{a \\\\ b}', '\\frac{a \\\\ b}{c}', '\\mbox{\\\\ref}',
+  '\\begin{equation} a \\\\ b \\end{equation}', '\\begin{equation*} a \\\\ b \\end{equation*}',
+  '\\begin{aligned} {a \\\\ b} \\end{aligned}', '\\begin{aligned} \\frac{a \\\\ b}{c} \\end{aligned}',
+  '\\begin{aligned} a \\end{aligned} \\\\ b', '\\left( \\begin{matrix} a \\\\ b \\end{matrix} \\right)',
+  '\\begin{aligned} \\left( a \\\\ b \\right) \\end{aligned}', '\\begin{aligned} \\left. a \\\\ b \\right. \\end{aligned}',
+  '\\begin{aligned} \\sqrt[a \\\\ b]{c} \\end{aligned}', '\\begin{aligned} \\sqrt[3]{x} \\\\ y \\end{aligned}',
+  '\\begin{aligned} \\sqrt [3] {x} \\\\ y \\end{aligned}', '\\begin{aligned} x^[a \\\\ b] \\end{aligned}',
+  '\\begin{aligned} [a, b) \\\\ c \\end{aligned}', '\\begin{aligned} \\bigl( a \\\\ b \\bigr) \\end{aligned}',
+  '\\begin{aligned}\\begin{matrix} a \\\\ b\\end{matrix} \\\\ c\\end{aligned}', '\\begin {aligned} a \\\\ b \\end {aligned}',
+  '\\begin{aligned} a \\\\ \\substack{c \\\\ d} \\end{aligned}', '\\begin{aligned} \\operatorname{a \\\\ b} \\end{aligned}',
+  '\\begin{aligned} a \\\\ b \\end{aligned} \\\\ c', '\\begin{cases} a & b \\\\ c & d \\end{cases}',
+  '\\begin{aligned} a \\choose b \\\\ c \\end{aligned}', '\\begin{aligned} \\mathbf a \\\\ b \\end{aligned}',
+  '\\begin{aligned} a & \\text{x} \\\\ b \\end{aligned}', '\\begin{aligned} \\left( a \\right) \\\\ b \\end{aligned}',
+  '\\begin{gather} a \\\\ b \\end{gather}', '\\begin{alignat}{2} a & b \\\\ c & d \\end{alignat}',
+  '\\begin{aligned} \\{ a \\\\ b \\} \\end{aligned}', '\\begin{aligned} a \\} \\\\ b \\end{aligned}',
+  '\\begin{aligned} \\hat{a} \\\\ \\vec b \\end{aligned}', '\\begin{aligned} a_{i} \\\\ b^{2} \\end{aligned}',
+  '\\begin{aligned} \\mathrm{d}x \\\\ y \\end{aligned}', '\\begin{smallmatrix} a \\\\ b \\end{smallmatrix}',
+  '\\begin{aligned} a \\\\[3pt] b \\end{aligned}', '\\begin{aligned} a \\\\*[3pt] b \\end{aligned}',
+  '\\begin{aligned} a^\\\\ b \\end{aligned}', '\\begin{aligned} a^{\\\\} b \\end{aligned}', '\\begin{aligned} a_ \\\\ b \\end{aligned}',
+  '\\begin{aligned} a \\\\ \\\\ b \\end{aligned}', '\\begin{aligned} a & \\\\ b \\end{aligned}',
+  '\\begin{aligned} \\alpha [a \\\\ b] \\end{aligned}', '\\begin{aligned} \\bigl[ a \\\\ b \\bigr] \\end{aligned}',
+  '\\begin{aligned} \\xrightarrow[a \\\\ b]{c} \\end{aligned}', '\\begin{aligned} \\SI{1}[a \\\\ b]{\\metre} \\end{aligned}',
+  '\\begin{aligned} \\left[ a \\\\ b \\right] \\end{aligned}', '\\begin{aligned} \\genfrac[a \\\\ b]{0pt}{}{c}{d} \\end{aligned}',
+  // A bracket after a command's last argument, a half-open interval
+  // included, is a plain one; only some commands take a second option.
+  '\\begin{aligned} \\sqrt{x} [0, 1) \\\\ y \\end{aligned}', '\\begin{aligned} \\SI{3}{\\metre} [0, 1) \\\\ y \\end{aligned}',
+  '\\begin{aligned} \\xrightarrow{f} [0, 1) \\\\ y \\end{aligned}', '\\begin{aligned} \\numrange{1}{2} [0, 1) \\\\ y \\end{aligned}',
+  '\\begin{aligned} \\sqrt[a][b \\\\ c]{x} \\end{aligned}', '\\begin{aligned} \\SI[a][b \\\\ c]{3}{\\metre} \\end{aligned}',
+  // In a text argument a `%` is a percent sign, unless math opens there
+  // again; \label and \tag take theirs as it stands, up to the first `}`.
+  '\\text{50%} \\\\ y', '\\mbox{5%} \\\\ y', '\\textrm{5%} \\\\ y', '\\begin{aligned} \\text{50%} \\\\ y \\end{aligned}',
+  '\\begin{aligned} \\textbf{a {b % c} d} \\\\ y \\end{aligned}', '\\begin{aligned} \\text{a\n% b} \\\\ c \\end{aligned}',
+  '\\begin{aligned} \\text{a \\(x\\) % b} \\\\ y \\end{aligned}', '\\begin{aligned} \\text{a \\(x % y\\) b} \\\\ y \\end{aligned}',
+  '\\begin{aligned} \\label{a%b} \\\\ y \\end{aligned}', '\\begin{aligned} \\tag{5%} \\\\ y \\end{aligned}', '\\label{a {b % c}} \\\\ y',
+  // Anywhere else it is a comment, which in display math ends at its line's
+  // end: a formula whose comment leaves a group, an option or an
+  // environment open, or an argument due, or hides an opener, is typed.
+  '\\mathrm{a%b} \\\\ y', '\\operatorname{a%} \\\\ y', '\\frac{a % }{b} \\\\ y', '{a % } \\\\ y', '\\sqrt[3 % ]{x} \\\\ y',
+  '\\frac{a} % \\\\ y', 'x^ % \\\\ y', '\\sqrt[a] % \\\\ y', '\\left( \\begin{aligned} a % \\\\ b \\end{aligned} \\right)',
+  '\\begin{aligned} a % {\n \\\\ b \\end{aligned}', '\\begin{aligned} a % {\n } \\\\ b \\end{aligned}',
+  '\\begin{aligned} a % \\begin{matrix}\n \\end{matrix} \\\\ b \\end{aligned}', '\\begin{aligned} a % \\end{aligned}\n \\end{aligned}',
+  '\\begin{aligned} \\left( a % \\right)\n \\right) \\\\ b \\end{aligned}', '\\begin{aligned} a \\\\ b % c\n \\end{aligned}',
+  '\\begin{aligned} a \\\\ b \\end{aligned} % {',
+  // A closer that closes nothing open.
+  '\\begin{aligned} a } \\\\ b \\end{aligned}', '\\begin{aligned} a \\right) \\\\ b \\end{aligned}', '\\begin{aligned} {a \\end{aligned}}',
+].map((tex) => `${tex} = 10.1234/abcd`).concat([
+  // A comment hides a `\\` after it on its line, and in inline math, whose
+  // line breaks Pandoc reads as spaces, up to the formula's end.
+  '\\begin{aligned} a \\\\ b \\end{aligned} = 10.1234/abcd % \\\\ c',
+  '\\begin{aligned} a \\\\ b \\end{aligned} = 10.1234/abcd % x\n \\\\ c',
+]);
+
+test('without Pandoc, the grammar reads a formula with a `\\\\` as typed exactly where Pandoc prints it as typed', needsTool('pandoc'), async () => {
+  // Pandoc prints a formula its math reader cannot convert as typed, the
+  // DOI in it included; one it converts holds a number, not a citation.
+  // Each mode is asked apart, and both at once: Pandoc may convert a formula
+  // in one mode and not in the other.
+  await Promise.all([
+    LINE_BREAKS.map((tex) => `A ratio $${tex}$ holds.`),
+    LINE_BREAKS.map((tex) => `$$${tex}$$`),
+  ].map(async (paragraphs) => {
+    const reading = await readWithPandoc(paragraphs.join('\n\n'));
+    assert.equal(reading.status, 'read');
+    if (reading.status !== 'read') return;
+    assert.equal(reading.math.length, paragraphs.length, 'one formula in each paragraph');
+    const answer = await mathPandocCannotRead(reading);
+    assert.equal(answer.status, 'read');
+    if (answer.status !== 'read') return;
+    const typed = reading.math.map((m) => answer.unread.has(m.tex));
+    const differ = paragraphs.filter((md, i) => (findRawCitations(md).length > 0) !== typed[i]);
+    assert.deepEqual(differ, []);
+    // Both answers come up: the corpus is not all typed or all converted.
+    const count = typed.filter(Boolean).length;
+    assert.ok(count > 10 && count < paragraphs.length - 10, `${count} of ${paragraphs.length} typed`);
+  }));
+});
+
+test('a `\\\\` in a bracket after any listed command is read as Pandoc reads it: no line break in an option, a row break in plain brackets', needsTool('pandoc'), async () => {
+  // Each listed command in the rows of `aligned`, with a bracket after it
+  // and then arguments in the first shape in which Pandoc converts the
+  // formula with `a, b` in the bracket. A `\\` there is no line break only
+  // when the reader takes the bracket as an option (OPTION_COMMANDS in
+  // bin/lib/tex-math.ts): `\sqrt[a \\ b]{c}` is typed, `\alpha [a \\ b]` a
+  // formula. A \left with no \right is left out: TeX cannot read it, the
+  // reader takes its bracket as a plain one, and the grammar reads a `\\`
+  // after it as no line break, which errs toward typed.
+  let left = [...MATH_COMMANDS].filter((n) => !MATH_UNITS.has(n) && n !== 'left');
+  const differ: string[] = [];
+  const options: string[] = [];
+  for (const after of ['{c}{d}{e}', '{c}', ' c', '{1em}', '{1}', '{1}{2}', '{1}{\\metre}', '{1}{2}{\\metre}']) {
+    const formula = (name: string, inner: string): string => `\\begin{aligned} x \\${name}[${inner}]${after} \\end{aligned}`;
+    const plain = await namesPandocConverts(left, [(n) => formula(n, 'a, b')]);
+    left = left.filter((n) => !plain.has(n));
+    const broken = await namesPandocConverts(plain, [(n) => formula(n, 'a \\\\ b')]);
+    for (const n of plain) {
+      if (!broken.has(n)) options.push(n);
+      if (structureTexmathCannotRead(formula(n, 'a \\\\ b')) === broken.has(n)) differ.push(formula(n, 'a \\\\ b'));
+    }
+  }
+  assert.deepEqual(differ, []);
+  for (const n of ['sqrt', 'xrightarrow', 'SI']) assert.ok(options.includes(n), n);
+  for (const n of ['alpha', 'bigl', 'mathbf']) assert.ok(!options.includes(n), n);
+});
+
 test('no listed command reads or writes a file, runs a program, defines a command or builds one from its name', () => {
   const never = [
     'input', 'include', 'InputIfFileExists', 'IfFileExists', 'endinput', 'openin', 'openout', 'read', 'readline', 'write',
@@ -110,6 +364,11 @@ test("every listed command and environment is one Pandoc's math reader converts"
   assert.deepEqual([...await namesPandocConverts(MATH_UNITS, COMMAND_SHAPES)], [], regenerate);
   const environments = await namesPandocConverts(MATH_ENVIRONMENTS, ENVIRONMENT_SHAPES);
   assert.deepEqual([...MATH_ENVIRONMENTS].filter((e) => !environments.has(e)), [], regenerate);
+  // The environments whose rows it breaks at a `\\` are exactly those listed
+  // as such: the grammar reads a `\\` anywhere else as one it cannot read.
+  const rows = await namesPandocConverts(MATH_ENVIRONMENTS, ROW_SHAPES);
+  assert.deepEqual([...MATH_ENVIRONMENTS].filter((e) => rows.has(e) !== MATH_ROW_ENVIRONMENTS.has(e)), [], regenerate);
+  assert.ok(!MATH_ROW_ENVIRONMENTS.has('equation'), '`equation` holds a single row');
   // And a name it does not know is not listed: the check is not vacuous.
   assert.equal((await namesPandocConverts(['input', 'jobname'], [...COMMAND_SHAPES, ...UNIT_SHAPES])).size, 0);
 });
