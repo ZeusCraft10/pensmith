@@ -20,6 +20,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { citingDraft, VISIBLE_ISLANDS_BIB, verifySection, type VerifiedSection } from './lib/verify-cli.js';
 import { compiledPaper, fakePandocPath, needsTool, pathWithoutPandoc, runCli } from './lib/export-fixture.js';
+import { TYPED_AFTER_ENDED_MATH } from './lib/math-lines.js';
 import { compareReadings, readWithPandoc, type PandocQuote, type PandocReading } from '../bin/lib/verify/pandoc-reading.js';
 import { findQuotes, typedDoisIn } from '../bin/lib/citation-grammar.js';
 import { parseBibForPass1, runPass1, type Pass1Options, type Pass1Result } from '../bin/lib/verify/pass1.js';
@@ -554,25 +555,30 @@ test("Pandoc's reading holds the text it prints as prose: no math, code, raw mar
   ], reading.prose);
 });
 
-// Pandoc ends a block quote's paragraph at a `>` line with nothing else on
-// it, and with it any math, so it prints `10.9999/b8$ holds.` as text and
-// the docx holds the DOI. The grammar reads one formula across that line (a
-// reading H1H fixes); Pandoc's own prose is read too, so the DOI blocks.
-const SPLIT_QUOTE_MATH = `One claim rests on this work [@${KEY}].\n\n> A bound $x \\big\n>\n> 10.9999/b8$ holds.\n`;
-
-test('cross-check: through the real verify and done, a bare DOI in a block quote whose math Pandoc ends at a blank `>` line blocks', needsTool('pandoc'), async () => {
-  const reading = await readWithPandoc(SPLIT_QUOTE_MATH);
-  assert.equal(reading.status, 'read');
-  if (reading.status !== 'read') return;
-  assert.deepEqual(reading.math, [], 'Pandoc reads no math here');
-  const v = verifySection(`# Introduction\n\n${SPLIT_QUOTE_MATH}`, BIB);
-  assert.deepEqual(rawKeys(v), ['10.9999/b8'], JSON.stringify(v.record.citations));
-  assert.equal(v.record.citations.find((c) => c.citekey === KEY)?.verdict, 'OK');
-  assert.equal(v.status, 2, v.out);
-  assert.equal(v.record.status, 'failed');
-  const out = await refusedExport(SPLIT_QUOTE_MATH);
-  assert.match(out, /BLOCKED/);
-  assert.match(out, /"10\.9999\/b8" is RAW_CITATION/);
+// Pandoc ends math in a block quote at the next item of a list there or at
+// a `>` line with nothing else on it, so the docx holds the DOI, the volume
+// and its pages and the numeric marker after the `$`. Pandoc's own prose holds
+// the DOI, but only the grammar reports the other two, so it must read the same.
+test('cross-check: through the real verify and done, typed citations after a `$` whose math ends in a block quote are RAW_CITATION and block', needsTool('pandoc'), async () => {
+  for (const { shape, md, doi, quoted } of TYPED_AFTER_ENDED_MATH) {
+    const draft = `One claim rests on this work [@${KEY}].\n\n${md}\n`;
+    const reading = await readWithPandoc(draft);
+    assert.equal(reading.status, 'read', shape);
+    if (reading.status !== 'read') continue;
+    assert.deepEqual(reading.math, [], `${shape}: Pandoc reads no math here`);
+    // In a block quote the typed citations are a quotation, whose numeric
+    // markers are the source's own.
+    const typed = quoted ? [doi, '12(3), 45-67'] : [doi, '12(3), 45-67', '[1]'];
+    const v = verifySection(`# Introduction\n\n${draft}`, BIB);
+    assert.deepEqual(rawKeys(v), typed, `${shape}: ${JSON.stringify(v.record.citations)}`);
+    assert.deepEqual(crossRows(v), [], `${shape}: the grammar reads what Pandoc prints`);
+    assert.equal(v.record.citations.find((c) => c.citekey === KEY)?.verdict, 'OK', shape);
+    assert.equal(v.status, 2, `${shape}\n${v.out}`);
+    assert.equal(v.record.status, 'failed', shape);
+    const out = await refusedExport(draft);
+    assert.match(out, /BLOCKED/, shape);
+    for (const key of typed) assert.ok(out.includes(`"${key}" is RAW_CITATION`), `${shape}: ${key}\n${out}`);
+  }
 });
 
 // A DOI typed with Markdown in it, the grammar's row for it, and the text

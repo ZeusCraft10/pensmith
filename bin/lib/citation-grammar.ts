@@ -476,7 +476,12 @@ function laxLinkTargetEnd(md: string, at: number): number {
 
 /** A block Pandoc splits off before it reads inlines: a list item, a definition, a line block, a note, a term. */
 interface Split {
-  kind: 'item' | 'definition' | 'lines' | 'note' | 'term';
+  /**
+   * A block quote's lines are read as a draft of their own: each takes off
+   * its `>` mark (and one space after it), and a line with none is a lazy
+   * line of the quote's paragraph, read as typed.
+   */
+  kind: 'item' | 'definition' | 'lines' | 'note' | 'term' | 'quote';
   /**
    * The columns it takes off each later line in its parent's frame: a list
    * item's content column, four for a definition or a note. A line indented
@@ -485,6 +490,22 @@ interface Split {
   dedent: number;
   /** Its markers stand at most three columns into its parent's frame (false where the block's margin is not known). */
   capped: boolean;
+  /** An item whose text's column is not known: a block in a list continues it from its own indentation. */
+  marginUnknown?: boolean;
+}
+
+/** A line read in the splits of a line above it (mathLines). */
+interface InSplits {
+  /** How many of the splits it stays in: it ends the one after those. */
+  kept: number;
+  /** Its indentation and text in the frame inside the splits it stays in. */
+  r: number;
+  t: string;
+  /**
+   * How many splits stand outside the frame where the line is blank (it has
+   * nothing there, its `>` marks taken off), or Infinity where it is not.
+   */
+  blankAt: number;
 }
 
 // A list marker, its indentation removed: a bullet, or a number, `#`, a
@@ -522,13 +543,6 @@ function listContentColumn(t: string): number {
   if (t.length === w) return w + 1;
   const spaces = /^ */.exec(t.slice(w))![0].length;
   return spaces >= 5 ? w + 1 : w + spaces;
-}
-
-/** The indentation `indent` (columns) has in the frame inside `splits`. */
-function indentIn(splits: readonly Split[], indent: number): number {
-  let r = indent;
-  for (const s of splits) if (r >= s.dedent) r -= s.dedent;
-  return r;
 }
 
 /** A line's indentation in columns, and its text after it. */
@@ -613,15 +627,17 @@ function definitionBlocks(ls: readonly MdLine[]): (line: number) => boolean {
 
 /**
  * Where math that opens in the block at line `first` may run on to:
- * `endsAt(a, b)` says whether math that opens on line `a` ends at the line
- * break before line `b`, a later line of the same paragraph. Each line is
- * placed in the splits Pandoc makes (Split), from the block's first line
- * down, once math that opens in the block asks. `inList` says the block is
- * in a list whose margin is not known; `closedFence(i)` that a fence opening
- * at line `i` closes; `continuesDefinitions(i)` that a block opening with a
- * definition at line `i` continues a definition list (definitionBlocks);
- * `inInline(o)` that offset `o` is in math or code read earlier, so a line
- * that starts there opens nothing.
+ * `endsAt(a, b, escaped)` says whether math that opens on line `a` ends at
+ * the line break before line `b`, a later line of the same paragraph, or
+ * one a backslash took (`escaped`), which runs on past a line that is
+ * blank in a block quote too. Each line is placed in the splits Pandoc
+ * makes (Split), from the block's first line down, once math that opens in
+ * the block asks. `inList` says the block is in a list whose margin is not
+ * known; `closedFence(i)` that a fence opening at line `i` closes;
+ * `continuesDefinitions(i)` that a block opening with a definition at line
+ * `i` continues a definition list (definitionBlocks); `inInline(o)` that
+ * offset `o` is in math or code read earlier, so a line that starts there
+ * opens nothing.
  */
 function mathLines(
   ls: readonly MdLine[],
@@ -630,8 +646,11 @@ function mathLines(
   closedFence: (line: number) => boolean,
   continuesDefinitions: (line: number) => boolean,
   inInline: (offset: number) => boolean,
-): (a: number, b: number) => boolean {
-  const placed: Split[][] = []; // the splits each line ends in, from `first` on
+): (a: number, b: number, escaped: boolean) => boolean {
+  // The splits each line ends in, from `first` on, how many of them stand
+  // outside the frame where it is blank (InSplits.blankAt), and its text
+  // there when it opens a block of that frame (or null).
+  const placed: Array<{ splits: Split[]; blankAt: number; opens: string | null }> = [];
   const indents: Array<{ indent: number; t: string }> = []; // each line's, from `first` on
   const indentOf = (line: number): { indent: number; t: string } => (indents[line - first] ??= indentAndText(ls[line]!.text));
   // A block that opens at the margin with no list marker stands in no list
@@ -639,45 +658,76 @@ function mathLines(
   // definition or a note only as it would outside a list.
   const head = indentOf(first);
   const listed = inList && (head.indent > 0 || listContentColumn(head.t) >= 0);
-  // How many of `splits` line `line` stays in: it ends the outermost split
-  // that it opens a sibling of, or that cannot run on into it.
-  const kept = (splits: readonly Split[], line: number): number => {
-    if (splits.length === 0) return 0;
-    const { indent, t } = indentOf(line);
-    let r = indent; // its indentation in the frame inside the splits before `k`
+  // Line `line` read in `splits`, the line above it blank outside
+  // `blankAbove` of them (InSplits). It ends the outermost split that it
+  // opens a sibling of or that cannot run on into it: after a blank line, a
+  // line indented less than an item's, a definition's or a note's text ends
+  // it, and a line blank outside a block quote ends the quote.
+  const walk = (splits: readonly Split[], line: number, blankAbove: number): InSplits => {
+    let { indent: r, t } = indentOf(line);
+    let blankAt = t === '' ? 0 : Infinity;
     for (let k = 0; k < splits.length; k += 1) {
       const s = splits[k]!;
+      if (s.kind === 'quote') {
+        if (t === '') return { kept: k, r, t, blankAt };
+        if (r <= 3 && t.startsWith('>')) {
+          const rest = t.slice(t[1] === ' ' ? 2 : 1);
+          t = rest.trimStart();
+          r = rest.length - t.length;
+          if (t === '') blankAt = k + 1;
+          continue;
+        }
+        // A lazy line, its spaces taken off, unless it opens a backtick fence
+        // that closes at the margin, or, in a list, a list item, or then
+        // opens with `>`: Pandoc ends the quote there.
+        const inItem = listed || splits.slice(0, k).some((x) => x.kind === 'item');
+        if (t.startsWith('>') || (r === 0 && t.startsWith('```') && closedFence(line)) || (inItem && listContentColumn(t) >= 0)) {
+          return { kept: k, r, t, blankAt };
+        }
+        r = 0;
+        continue;
+      }
+      const afterBlank = blankAbove <= k && t !== '';
       const ends =
         s.kind === 'term' ||
-        (s.kind === 'item' && r < s.dedent && ((listContentColumn(t) >= 0 && (!s.capped || r <= 3)) || closedFence(line))) ||
-        (s.kind === 'definition' && DEFINITION_MARKER.test(t) && (!s.capped || r <= 2)) ||
-        (s.kind === 'note' && NOTE_LABEL.test(t) && r <= 3) ||
-        (s.kind === 'lines' && r === 0);
-      if (ends) return k;
+        (s.kind === 'item' && r < s.dedent &&
+          ((afterBlank && !s.marginUnknown) || (listContentColumn(t) >= 0 && (!s.capped || r <= 3)) || closedFence(line))) ||
+        (s.kind === 'definition' && ((afterBlank && r < s.dedent) || (DEFINITION_MARKER.test(t) && (!s.capped || r <= 2)))) ||
+        (s.kind === 'note' && ((afterBlank && r < s.dedent) || (NOTE_LABEL.test(t) && r <= 3))) ||
+        (s.kind === 'lines' && (r === 0 || afterBlank));
+      if (ends) return { kept: k, r, t, blankAt };
       if (r >= s.dedent) r -= s.dedent;
     }
-    return splits.length;
+    return { kept: splits.length, r, t, blankAt };
   };
   // The splits line `line` ends in, given those of the line before it.
-  const place = (before: readonly Split[], line: number): Split[] => {
+  const place = (above: (typeof placed)[number] | undefined, line: number): (typeof placed)[number] => {
     const j = line - first;
+    const before = above?.splits ?? [];
     // After the first line, a line in no split opens none: a line opens one
     // only where it ends one or stands in a list item.
-    if (j > 0 && (before.length === 0 || inInline(ls[line]!.start))) return [...before];
-    const keep = kept(before, line);
+    if (j > 0 && (before.length === 0 || inInline(ls[line]!.start))) {
+      return { splits: [...before], blankAt: walk(before, line, Infinity).blankAt, opens: null };
+    }
+    // Where the line above is blank in the splits it ends in: in the same
+    // frames as in those it was read in, as a blank line opens none.
+    const blankAbove = above?.blankAt ?? Infinity;
+    const at = walk(before, line, blankAbove);
+    const keep = at.kept;
     const ended = before[keep]?.kind;
     const out = before.slice(0, keep);
-    const own = indentOf(line);
-    let t = own.t;
-    let r = indentIn(out, own.indent);
+    let { t, r } = at;
     // A block in a list that opens with no marker continues an item whose
     // content column is its own indentation.
     if (j === 0 && listed && listContentColumn(t) < 0) {
-      out.push({ kind: 'item', dedent: r, capped: false });
+      out.push({ kind: 'item', dedent: r, capped: false, marginUnknown: true });
       r = 0;
     }
     const lineStart = out.length;
-    let fresh = j === 0 || ended === 'lines' || ended === 'term';
+    // A line under one blank where it stands opens a block there.
+    const afterBlank = blankAbove <= keep;
+    let fresh = j === 0 || ended === 'lines' || ended === 'term' || afterBlank;
+    let opens: string | null = null;
     for (;;) {
       const capped = out.length > 0 || !listed;
       const top = out.at(-1)?.kind;
@@ -693,10 +743,14 @@ function mathLines(
         continue;
       }
       // A definition follows its term or another definition, or opens a
-      // block that continues a definition list.
+      // block that continues a definition list: at the top of the block, or
+      // one blank line under a term of one line in the same frame.
       const opensBlock = j === 0 && out.length === lineStart;
+      const twoAbove = j >= 2 ? placed[j - 2]! : undefined;
+      const underTerm = afterBlank && out.length === keep && twoAbove?.splits.length === keep &&
+        twoAbove.opens !== null && termLine(twoAbove.opens);
       if (DEFINITION_MARKER.test(t) && (!capped || r <= 2) &&
-        ((opensBlock && (listed || continuesDefinitions(first))) || ended === 'definition' || ended === 'term')) {
+        ((opensBlock && (listed || continuesDefinitions(first))) || underTerm || ended === 'definition' || ended === 'term')) {
         out.push({ kind: 'definition', dedent: 4, capped });
         // The marker takes the spaces up to the fourth column, or all of
         // them where there are fewer; the rest indent the definition's text.
@@ -718,19 +772,33 @@ function mathLines(
         out.push({ kind: 'lines', dedent: 0, capped: true });
         break;
       }
+      // A block quote opens a block; its text after the `>` is read as a
+      // draft of its own.
+      if (fresh && r <= 3 && t.startsWith('>')) {
+        out.push({ kind: 'quote', dedent: 0, capped: true });
+        const rest = t.slice(t[1] === ' ' ? 2 : 1);
+        t = rest.trimStart();
+        r = rest.length - t.length;
+        continue;
+      }
+      if (fresh && t !== '') opens = ' '.repeat(r) + t;
       // A paragraph's first line is a term when a definition follows it.
-      const next = line + 1 < ls.length ? indentOf(line + 1) : null;
-      if (fresh && t !== '' && next && DEFINITION_MARKER.test(next.t) && indentIn(out, next.indent) <= 2) {
+      const next = line + 1 < ls.length ? walk(out, line + 1, Infinity) : null;
+      if (fresh && t !== '' && next && next.kept === out.length && DEFINITION_MARKER.test(next.t) && next.r <= 2) {
         out.push({ kind: 'term', dedent: 0, capped: true });
       }
       break;
     }
-    return out;
+    return { splits: out, blankAt: at.blankAt, opens };
   };
-  return (a, b) => {
-    for (let line = first + placed.length; line <= a; line += 1) placed.push(place(placed.at(-1) ?? [], line));
-    const splits = placed[a - first]!;
-    return kept(splits, b) < splits.length;
+  return (a, b, escaped) => {
+    for (let line = first + placed.length; line <= a; line += 1) placed.push(place(placed.at(-1), line));
+    const splits = placed[a - first]!.splits;
+    // The line above `b` stays in every split, or the math would have ended there.
+    const at = walk(splits, b, walk(splits, b - 1, Infinity).blankAt);
+    // A line blank inside the splits ends the paragraph, unless a backslash
+    // took the line break before it.
+    return at.kept < splits.length || (!escaped && at.blankAt <= at.kept);
   };
 }
 
@@ -740,7 +808,7 @@ function mathLines(
  * or `$$...$$`, neither across a blank line nor into a line where Pandoc
  * splits the block (`endsAt`, mathLines).
  */
-function mathEnd(md: string, at: number, line: number, endsAt: (a: number, b: number) => boolean): number {
+function mathEnd(md: string, at: number, line: number, endsAt: (a: number, b: number, escaped: boolean) => boolean): number {
   const display = md[at + 1] === '$';
   let q = at + (display ? 2 : 1);
   if (!display && (q >= md.length || /\s/.test(md[q]!))) return -1;
@@ -751,14 +819,14 @@ function mathEnd(md: string, at: number, line: number, endsAt: (a: number, b: nu
       // reads on past a blank line), but not into a block Pandoc split off.
       if (md[q + 1] === '\n') {
         b += 1;
-        if (endsAt(line, b)) return -1;
+        if (endsAt(line, b, true)) return -1;
       }
       q += 1;
       continue;
     }
     if (ch === '\n') {
       b += 1;
-      if (blankLineAt(md, q) || endsAt(line, b)) return -1;
+      if (blankLineAt(md, q) || endsAt(line, b, false)) return -1;
     }
     if (ch !== '$') continue;
     if (display) return md[q + 1] === '$' ? q + 2 : -1;

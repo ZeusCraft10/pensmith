@@ -1,14 +1,15 @@
 // tests/lib/math-lines.ts — drafts where `$...$` math meets a line break in a
-// list, a definition list, a line block or a footnote.
+// list, a definition list, a line block, a footnote or a block quote.
 //
 // Pandoc splits a list into its items, a definition list into its
 // definitions, a line block into its lines and a footnote block into its
-// notes before it reads any inline markup. Inside one of those, math runs on
-// across any line that is not blank: a line that looks like a nested list
-// item, a `|` line, a rule or a fence is text of the same paragraph there.
-// Every draft below was read by Pandoc 3.1.3, which cites `k` in each one.
-// The prose test checks the grammar against these readings without Pandoc;
-// the parity test checks them against Pandoc itself.
+// notes before it reads any inline markup, and reads a block quote's text,
+// its `>` marks taken off, as a draft of its own. Inside one of those, math
+// runs on across any line that is not blank: a line that looks like a nested
+// list item, a `|` line, a rule or a fence is text of the same paragraph
+// there. Every draft below was read by Pandoc 3.1.3, which cites `k` in each
+// one. The prose test checks the grammar against these readings without
+// Pandoc; the parity test checks them against Pandoc itself.
 
 // Pandoc reads `$x ... y$` as one formula: the `$` after `y` closes it and
 // opens nothing, so `[@k]` is a citation. Read as two `$` signs, the second
@@ -61,8 +62,26 @@ export const MATH_RUNS_ON = [
   `----\n\n:   def $x\nmore\n: y${RUNS_ON}`,
   `<div>\n\n:   def $x\nmore\n: y${RUNS_ON}`,
   `<!-- note -->\n\n:   def $x\nmore\n: y${RUNS_ON}`,
-  // A backslash takes the line break with it.
+  // A backslash takes the line break with it, past a blank line too, where
+  // the next line is a definition's text.
   `- a $x\\\n  + y${RUNS_ON}`,
+  `Term\n:   def $x \\\n\n    y${RUNS_ON}`,
+  // A block quote is read as a draft of its own, as at top level: its lines,
+  // a lazy line without `>` included, are one paragraph, an item's or a
+  // definition's, up to a `>` line with nothing after it, and a later `>`
+  // with text after it is text of that paragraph.
+  `> - a $x\n>   y${RUNS_ON}`,
+  `> a $x\nb y${RUNS_ON}`,
+  `> a $x\n> >\n> y${RUNS_ON}`,
+  `> a $x\n>> - y${RUNS_ON}`,
+  `> > a $x\n> - y${RUNS_ON}`,
+  `> a $x\n> | y${RUNS_ON}`,
+  `> Term\n> : a $x\n>   - y${RUNS_ON}`,
+  `> - a\n>\n> b $x\n> - y${RUNS_ON}`,
+  `> - a\n>\n>   b $x\n>   - y${RUNS_ON}`,
+  `> a\n>\nb $x\n> - y${RUNS_ON}`,
+  `- > a $x\n  > - y${RUNS_ON}`,
+  `> a $x \\\n>\n> y${RUNS_ON}`,
 ];
 
 // Pandoc ends the math at the line break, so `[@k]` is a citation and the
@@ -111,8 +130,36 @@ export const MATH_ENDS = [
   `- a\n\n  Term\n\n  :   def $x\n  more\n  : c${ENDED}`,
   // A note at the margin after a list is out of the list.
   `- a\n\n[^1]: a $x\n[^2] c${ENDED}\n\nText[^1]`,
-  // But not into the next item.
+  // But not into the next item, nor, past a blank line, into a line
+  // indented less than an item's, a definition's or a line's text.
   `- a $x\\\n- c${ENDED}`,
+  `- a $x \\\n\nc${ENDED}`,
+  `Term\n:   def $x \\\n\n  c${ENDED}`,
+  `| a $x \\\n\n  c${ENDED}`,
+  // In a block quote, as at top level: its list items, definitions and
+  // lines split it, a `>` line with nothing after it ends a paragraph, and
+  // a line with fewer `>` than a nested quote's and nothing after them ends
+  // that quote, past a backslash too.
+  `> - a $x\n> - c${ENDED}`,
+  `>- a $x\n>- c${ENDED}`,
+  `   > 1. a $x\n   > 2. c${ENDED}`,
+  `> - a $x\n- c${ENDED}`,
+  `> - a $x\n>\n> - c${ENDED}`,
+  `> Term\n> : a $x\n> : c${ENDED}`,
+  `> Term\n>\n> : a $x\n> : c${ENDED}`,
+  `Term\n\n> : a $x\n> : c${ENDED}`,
+  `> | a $x\n> | c${ENDED}`,
+  `> a $x\n>\n> c${ENDED}`,
+  `> a $x\n>\nc${ENDED}`,
+  `> > a $x\n>\n> > c${ENDED}`,
+  `> > a $x \\\n>\n> > c${ENDED}`,
+  `> - a\n>\n>   b $x\n> - c${ENDED}`,
+  `- > - a $x\n  > - c${ENDED}`,
+  // A lazy line loses the spaces before its text, so an indented item there
+  // is a sibling, and one that then opens with `>` ends the quote.
+  `> - a $x\n  - c${ENDED}`,
+  `> a $x\n    > c\n${ENDED.trimStart()}`,
+  `> a $x\n\t> c\n${ENDED.trimStart()}`,
 ];
 
 /** Display math in a definition: one formula, with nothing typed in it, and `[@k]` before it. */
@@ -126,4 +173,21 @@ export const DISPLAY_MATH_IN_DEFINITION = 'Norm\n:   For every vector [@k],\n   
 export const quotationAfterMathInDefinition = (q: string): string[] => [
   `Glossary\n:   The bound is $a\n    + b$, and the authors write "${q}" [@islands], a bound ($n$ points) that holds.`,
   `Glossary\n:   The bound is $a\n    - b$. The authors write "${q}" [@islands] for sets ($n \\ge 3$).`,
+];
+
+// Typed citations a drafter might leave in the text: a bare DOI, a volume
+// and its pages and a numeric marker, closed by a `y$` that opens nothing.
+const typedAfter = (doi: string): string => `in ${doi}, 12(3), 45-67 and [1] it holds y$ here.`;
+
+/**
+ * Drafts in which a `$` opens no formula that Pandoc 3.1.3 reads: math in a
+ * block quote ends at the next item of a list there, or at a `>` line with
+ * nothing else on it. Each prints `doi`, a volume and its pages and a numeric
+ * marker as text after it; read as one formula, the `$` signs would hide all
+ * three. In a block quote that text is a quotation (`quoted`), and a numeric
+ * marker in a quotation is read as the source's own.
+ */
+export const TYPED_AFTER_ENDED_MATH: ReadonlyArray<{ shape: string; md: string; doi: string; quoted: boolean }> = [
+  { shape: 'a list in a block quote', md: `> - A bound $x\n> - ${typedAfter('10.9999/q1')}`, doi: '10.9999/q1', quoted: true },
+  { shape: 'a blank `>` line', md: `> A bound $x \\big\n>\n> ${typedAfter('10.9999/b8')}`, doi: '10.9999/b8', quoted: true },
 ];
