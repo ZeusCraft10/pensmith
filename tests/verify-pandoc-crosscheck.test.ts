@@ -556,10 +556,11 @@ test("Pandoc's reading holds the text it prints as prose: no math, code, raw mar
 });
 
 // Pandoc ends math in a block quote at the next item of a list there or at
-// a `>` line with nothing else on it, so the docx holds the DOI, the volume
-// and its pages and the numeric marker after the `$`. Pandoc's own prose holds
-// the DOI, but only the grammar reports the other two, so it must read the same.
-test('cross-check: through the real verify and done, typed citations after a `$` whose math ends in a block quote are RAW_CITATION and block', needsTool('pandoc'), async () => {
+// a `>` line with nothing else on it, and reads an indented line after a
+// blank one in a list item as code, so the docx holds the DOI, the volume and
+// its pages and the numeric marker after the `$`. Pandoc's own prose holds the
+// DOI, but only the grammar reports the other two, so it must read the same.
+test('cross-check: through the real verify and done, typed citations after a `$` that ends in a block quote or stands in a list item\'s indented code are RAW_CITATION and block', needsTool('pandoc'), async () => {
   for (const { shape, md, doi, quoted } of TYPED_AFTER_ENDED_MATH) {
     const draft = `One claim rests on this work [@${KEY}].\n\n${md}\n`;
     const reading = await readWithPandoc(draft);

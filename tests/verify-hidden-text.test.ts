@@ -239,9 +239,10 @@ test('verify without Pandoc: math that runs on in a definition hides no citation
   assertEachNotFound(v, [['a quotation after math that runs on in a definition', BAD[2]!]]);
 });
 
-test('verify without Pandoc: typed citations after a `$` whose math ends in a block quote are RAW_CITATION and block', () => {
+test("verify without Pandoc: typed citations after a `$` that ends in a block quote or stands in a list item's indented code are RAW_CITATION and block", () => {
   // Pandoc ends math in a block quote at the next item of a list there or at
-  // a blank `>` line, so it prints the DOI, the volume and its pages and the
+  // a blank `>` line, and reads an indented line after a blank one in a list
+  // item as code, so it prints the DOI, the volume and its pages and the
   // numeric marker after the `$`. Without Pandoc the grammar alone must read
   // them. In a block quote they are a quotation, whose numeric markers are
   // the source's own.

@@ -26,7 +26,9 @@ import { PANDOC_READER } from '../bin/lib/pandoc.js';
 import { decodeEntities } from '../bin/lib/csl-html.js';
 import { namedEntities } from '../bin/lib/html-entities.js';
 import { needsTool } from './lib/export-fixture.js';
-import { DISPLAY_MATH_IN_DEFINITION, MATH_ENDS, MATH_RUNS_ON, quotationAfterMathInDefinition } from './lib/math-lines.js';
+import {
+  DISPLAY_MATH_IN_DEFINITION, DOLLAR_IN_ITEM_CODE, DOLLAR_NOT_IN_ITEM_CODE, MATH_ENDS, MATH_RUNS_ON, quotationAfterMathInDefinition,
+} from './lib/math-lines.js';
 
 /** Pandoc's AST of `md`, read as the export and the cross-check read it (PANDOC_READER). */
 function pandocAst(md: string): unknown {
@@ -173,6 +175,10 @@ const CORPUS = [
   // next sibling opens.
   ...MATH_RUNS_ON,
   ...MATH_ENDS,
+  // A `$` in an indented code block in a list item opens no math; one in a
+  // line indented less is a paragraph's.
+  ...DOLLAR_IN_ITEM_CODE,
+  ...DOLLAR_NOT_IN_ITEM_CODE,
   `${DISPLAY_MATH_IN_DEFINITION}\n`,
 ];
 

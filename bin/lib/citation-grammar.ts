@@ -1072,6 +1072,36 @@ const BLOCK_READINGS: readonly BlockReading[] = [
   { rawBlocks: false, closerIndented: false, tildeInterrupts: true },
 ];
 
+/** A list item, a definition or a note a line opens: the column of its marker and of its text. */
+interface Opener { marker: number; text: number }
+
+/**
+ * Push onto `open` the list items, definitions and notes `text` opens, after
+ * taking off those it is not in: those whose text stands right of its own
+ * marker. A definition's or a note's text stands four columns past its
+ * marker, an item's where listContentColumn says.
+ */
+function pushOpeners(open: Opener[], text: string): void {
+  let { indent: col, t } = indentAndText(text);
+  if (col <= 3 && (NOTE_OPENS.test(t) || DEFINITION_MARKER.test(t) || /^[:~]$/.test(t))) {
+    closeOpeners(open, col);
+    open.push({ marker: col, text: col + 4 });
+    return;
+  }
+  for (let w = listContentColumn(t); w >= 0; w = listContentColumn(t)) {
+    closeOpeners(open, col);
+    open.push({ marker: col, text: col + w });
+    const rest = t.slice(w);
+    t = rest.trimStart();
+    col += w + rest.length - t.length;
+  }
+}
+
+/** Take off `open` the openers a line at `indent` stands outside: those whose text stands right of it. */
+function closeOpeners(open: Opener[], indent: number): void {
+  while (open.length > 0 && open.at(-1)!.text > indent) open.pop();
+}
+
 /**
  * The structure of `md` in one block reading: its code (code blocks, and the
  * inline code spans every reading of a block's backticks agrees on), markup
@@ -1099,11 +1129,30 @@ function readStructure(
   let closed = false; // the previous line ended a block of its own (a heading, a code block)
   let inList = false; // in a list for sure
   let mayBeInList = false; // in a list, a footnote or a definition, perhaps
+  // The list items, definitions and notes the text may still be in, from
+  // the outermost: after a blank line, a block in one is code from four
+  // columns past its text.
+  const openers: Opener[] = [];
+  // Read as code the indented code block at line `from`: it runs on over
+  // lines blank or indented `min` columns or more. Gives its last line.
+  const indentedCode = (from: number, min: number): number => {
+    let lastLine = from;
+    for (let j = from + 1; j < ls.length; j += 1) {
+      if (BLANK_TEXT.test(ls[j]!.text)) continue;
+      if (indentWidth(ls[j]!.text) < min) break;
+      lastLine = j;
+    }
+    blockCode.push([ls[from]!.start, ls[lastLine]!.end]);
+    return lastLine;
+  };
   for (let i = 0; i < ls.length;) {
     const text = ls[i]!.text;
     if (BLANK_TEXT.test(text)) { afterBlank = true; closed = false; i += 1; continue; }
     // A block at the margin after a blank line ends any list before it.
-    if (afterBlank && indentWidth(text) === 0 && !MAY_OPEN_ITEM.test(text)) { inList = false; mayBeInList = false; }
+    if (afterBlank && indentWidth(text) === 0 && !MAY_OPEN_ITEM.test(text)) { inList = false; mayBeInList = false; openers.length = 0; }
+    // After a blank line, a line is in only the items, definitions and notes
+    // it is indented to the text of.
+    if (afterBlank) closeOpeners(openers, indentWidth(text));
     const fence = fenceEnd(i);
     if (fence >= 0) {
       blockCode.push([ls[i]!.start, ls[fence]!.end]);
@@ -1126,15 +1175,12 @@ function readStructure(
         continue;
       }
     }
-    if ((afterBlank || closed) && !mayBeInList && indentWidth(text) >= 4) {
-      let lastLine = i;
-      for (let j = i + 1; j < ls.length; j += 1) {
-        if (BLANK_TEXT.test(ls[j]!.text)) continue;
-        if (indentWidth(ls[j]!.text) < 4) break;
-        lastLine = j;
-      }
-      blockCode.push([ls[i]!.start, ls[lastLine]!.end]);
-      i = lastLine + 1;
+    // Indented code: four columns in at the margin, or, after a blank line,
+    // four columns past the text of the list item, definition or note the
+    // line is in.
+    const codeFrom = !mayBeInList ? 4 : afterBlank && openers.length > 0 ? openers.at(-1)!.text + 4 : Infinity;
+    if ((afterBlank || closed) && indentWidth(text) >= codeFrom) {
+      i = indentedCode(i, codeFrom) + 1;
       afterBlank = false;
       closed = true;
       continue;
@@ -1163,7 +1209,10 @@ function readStructure(
       inline = intersectRanges(inline, scanBlock(md, ls, i, ctx, r, block.last).code);
     }
     code.push(...inline);
-    for (let j = i; j <= block.last; j += 1) if (MAY_OPEN_ITEM.test(ls[j]!.text)) mayBeInList = true;
+    for (let j = i; j <= block.last; j += 1) {
+      if (MAY_OPEN_ITEM.test(ls[j]!.text)) mayBeInList = true;
+      pushOpeners(openers, ls[j]!.text);
+    }
     i = block.last + 1;
     afterBlank = false;
     closed = ctx.heading || block.fenceNext || block.ruleEnd;

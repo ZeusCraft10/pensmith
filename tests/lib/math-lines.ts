@@ -8,8 +8,9 @@
 // runs on across any line that is not blank: a line that looks like a nested
 // list item, a `|` line, a rule or a fence is text of the same paragraph
 // there. Every draft below was read by Pandoc 3.1.3, which cites `k` in each
-// one. The prose test checks the grammar against these readings without
-// Pandoc; the parity test checks them against Pandoc itself.
+// one but those of DOLLAR_NOT_IN_ITEM_CODE. The prose test checks the grammar
+// against these readings without Pandoc; the parity test checks them against
+// Pandoc itself.
 
 // Pandoc reads `$x ... y$` as one formula: the `$` after `y` closes it and
 // opens nothing, so `[@k]` is a citation. Read as two `$` signs, the second
@@ -162,6 +163,41 @@ export const MATH_ENDS = [
   `> a $x\n\t> c\n${ENDED.trimStart()}`,
 ];
 
+/**
+ * Drafts whose `$` stands in an indented code block in a list item, a
+ * definition or a note: after a blank line, a line indented four columns
+ * past the item's text is code, so the `$` opens no math, and Pandoc cites
+ * `k` in the paragraph under it.
+ */
+export const DOLLAR_IN_ITEM_CODE = [
+  '- a\n\n      code $x\n  [@k] y$ more',
+  '- a\n\n      code $x\n\n  [@k] y$ more',
+  '- a\n\n  b\n\n      code $x\n  [@k] y$ more',
+  '- a\nlazy\n\n      code $x\n  [@k] y$ more',
+  '- a\n\n  > q\n\n      code $x\n  [@k] y$ more',
+  '1. a\n\n       code $x\n   [@k] y$ more',
+  '1. a\n\n       code $x\n\n       more code\n   [@k] y$ more',
+  '-   a\n\n        code $x\n    [@k] y$ more',
+  '-\ta\n\n\t\tcode $x\n    [@k] y$ more',
+  '- a\n\n  - b\n\n        code $x\n    [@k] y$ more',
+  '- a\n  - b\n\n        code $x\n    [@k] y$ more',
+  'Term\n:   def\n\n        code $x\n    [@k] y$ more',
+  '[^1]: note\n\n        code $x\n    [@k] y$ more\n\nText[^1]',
+];
+
+/**
+ * Drafts whose indented line in a list item is no code block: it is
+ * indented less than four columns past the item's text (a tab is four
+ * columns), so Pandoc reads one formula from its `$` that hides `[@k]`. The
+ * last is the plan's own draft, whose `y$` Pandoc reads as an opener.
+ */
+export const DOLLAR_NOT_IN_ITEM_CODE = [
+  '- a\n\n     code $x\n  [@k] y$ more',
+  '- a\n\n\tcode $x\n  [@k] y$ more',
+  '- a\n  - b\n\n      code $x\n  [@k] y$ more',
+  '- a\n\n      code $x\n  y$, and [@k] for n$ more',
+];
+
 /** Display math in a definition: one formula, with nothing typed in it, and `[@k]` before it. */
 export const DISPLAY_MATH_IN_DEFINITION = 'Norm\n:   For every vector [@k],\n    $$\n    |x| \\le 10.0001/n\n    $$';
 
@@ -182,12 +218,14 @@ const typedAfter = (doi: string): string => `in ${doi}, 12(3), 45-67 and [1] it 
 /**
  * Drafts in which a `$` opens no formula that Pandoc 3.1.3 reads: math in a
  * block quote ends at the next item of a list there, or at a `>` line with
- * nothing else on it. Each prints `doi`, a volume and its pages and a numeric
- * marker as text after it; read as one formula, the `$` signs would hide all
- * three. In a block quote that text is a quotation (`quoted`), and a numeric
- * marker in a quotation is read as the source's own.
+ * nothing else on it, and a `$` in an indented code block in a list item is
+ * code. Each prints `doi`, a volume and its pages and a numeric marker as
+ * text after it; read as one formula, the `$` signs would hide all three. In
+ * a block quote that text is a quotation (`quoted`), and a numeric marker in
+ * a quotation is read as the source's own.
  */
 export const TYPED_AFTER_ENDED_MATH: ReadonlyArray<{ shape: string; md: string; doi: string; quoted: boolean }> = [
   { shape: 'a list in a block quote', md: `> - A bound $x\n> - ${typedAfter('10.9999/q1')}`, doi: '10.9999/q1', quoted: true },
   { shape: 'a blank `>` line', md: `> A bound $x \\big\n>\n> ${typedAfter('10.9999/b8')}`, doi: '10.9999/b8', quoted: true },
+  { shape: 'an indented code block in a list item', md: `- A list\n\n      code $x\n  ${typedAfter('10.9999/c1')}`, doi: '10.9999/c1', quoted: false },
 ];

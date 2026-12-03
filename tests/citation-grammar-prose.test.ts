@@ -13,7 +13,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { codeRanges, findCitations, findQuotes, findRawCitations } from '../bin/lib/citation-grammar.js';
 import { draftProblems } from '../bin/lib/drafter-input.js';
-import { DISPLAY_MATH_IN_DEFINITION, MATH_ENDS, MATH_RUNS_ON, quotationAfterMathInDefinition } from './lib/math-lines.js';
+import {
+  DISPLAY_MATH_IN_DEFINITION, DOLLAR_IN_ITEM_CODE, DOLLAR_NOT_IN_ITEM_CODE, MATH_ENDS, MATH_RUNS_ON, quotationAfterMathInDefinition,
+} from './lib/math-lines.js';
 
 const keys = (md: string): string[] => findCitations(md).flatMap((c) => c.items.map((i) => i.key));
 const code = (md: string): string[] => codeRanges(md).map(([a, b]) => md.slice(a, b));
@@ -673,6 +675,14 @@ test('math in a list item, a definition, a line block or a note runs on as far a
   assert.deepEqual(raws(DISPLAY_MATH_IN_DEFINITION), []);
   assert.deepEqual(keys(DISPLAY_MATH_IN_DEFINITION), ['k']);
   for (const md of [...MATH_RUNS_ON, ...MATH_ENDS]) assert.deepEqual(keys(md), ['k'], JSON.stringify(md));
+});
+
+test('a `$` in an indented code block in a list item, a definition or a note opens no math, and one in a paragraph there does', () => {
+  // After a blank line, a line four columns past an item's text is code to
+  // Pandoc. Read as an opener, its `$` would make math up to the next `$`,
+  // hiding the citation Pandoc prints on the line under the code.
+  for (const md of DOLLAR_IN_ITEM_CODE) assert.deepEqual(keys(md), ['k'], JSON.stringify(md));
+  for (const md of DOLLAR_NOT_IN_ITEM_CODE) assert.deepEqual(keys(md), [], JSON.stringify(md));
 });
 
 test('math in a long loose definition list is read in time that grows with its length, not its square', () => {
