@@ -117,6 +117,16 @@ async function proposeScopes(topic: string, discipline: string, assignment: stri
     scope: 'task',
     scopeId: 'research',
   });
+  const fallback: Scope[] = [{ label: 'auto', queries: [topic || 'research'] }];
+  // Under PENSMITH_NO_LLM no model ran, so there is no answer to read; saying
+  // the answer was bad would report a model fault that never happened.
+  if (llmResult.placeholder === true) {
+    process.stderr.write(
+      `pensmith research: WARN — no model ran (PENSMITH_NO_LLM), so no search scopes were proposed; ` +
+      `searching the topic as one query.\n`,
+    );
+    return fallback;
+  }
   // On any parse failure: WARN + fall back to a single auto scope.
   try {
     const zodResult = ScopesSchema.safeParse(JSON.parse(llmResult.text));
@@ -132,7 +142,7 @@ async function proposeScopes(topic: string, discipline: string, assignment: stri
       `falling back to single-scope with topic as query.\n`,
     );
   }
-  return [{ label: 'auto', queries: [topic || 'research'] }];
+  return fallback;
 }
 
 /** Ask the person at the terminal which scope to search; the scope they chose. */
