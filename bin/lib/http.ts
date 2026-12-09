@@ -199,9 +199,10 @@ function tunnelsStillOpening(first: number, last: number): AbortController[] {
 }
 
 /**
- * Where a request was when its deadline passed: pensmith was still looking
- * its host up before sending it, the proxy had not opened its tunnel, or it
- * had been sent and no response head came back.
+ * Where a request was when its deadline passed: its host was still being
+ * looked up (by the SSRF guard before it was handed on, or by the direct
+ * connection opened for it), the proxy had not opened its tunnel, or it had
+ * been sent and no response head came back.
  */
 export type DeadlineStage = 'lookup' | 'tunnel' | 'response';
 
@@ -313,6 +314,25 @@ export function mayHaveReachedServer(err: unknown): boolean {
   });
 }
 
+/** How far one attempt at a request has got, for the deadline to report. */
+interface Attempt {
+  /** The CONNECTs it started (numbered first..last); null until it is handed to undici. */
+  tunnels: { first: number; last: number } | null;
+  /**
+   * True while the direct connection undici opened for it is looking its host
+   * up (pinnedLookup). Until that answers there is no connection, so the
+   * request cannot have been sent.
+   */
+  connectionLookingUp: boolean;
+}
+
+// The attempt whose request undici is being handed right now. undici opens
+// the connection a request needs, and net.connect starts its lookup, before
+// request() returns, so a pinnedLookup called meanwhile is that attempt's own.
+// One called later (a kept-alive connection reopened for another request) is
+// no attempt's: its request may already have been sent on the old connection.
+let dispatching: Attempt | null = null;
+
 /**
  * Wait for the response head, but never longer than `timeoutMs` in total,
  * counting the SSRF guard's lookup before the request is sent. getaddrinfo has
@@ -321,9 +341,8 @@ export function mayHaveReachedServer(err: unknown): boolean {
  * own 300 s default, so a hanging resolver or a stalled proxy would otherwise
  * hold the request (and the CLI process) for minutes.
  *
- * `tunnelsSent` gives the CONNECTs the request started (numbered
- * first..last), or null while it has not been handed to undici. On expiry the
- * request is aborted, and so is any of those CONNECTs the proxy has not
+ * `attempt` says how far the request has got. On expiry the request is
+ * aborted, and so is any of the CONNECTs it started that the proxy has not
  * answered. Other requests are not touched.
  */
 async function withDeadline<T>(
@@ -331,14 +350,14 @@ async function withDeadline<T>(
   url: string,
   timeoutMs: number,
   abort: AbortController,
-  tunnelsSent: () => { first: number; last: number } | null,
+  attempt: Attempt,
 ): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
   const deadline = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => {
-      const tunnels = tunnelsSent();
+      const { tunnels } = attempt;
       const stuck = tunnels ? tunnelsStillOpening(tunnels.first, tunnels.last) : [];
-      const stage: DeadlineStage = !tunnels ? 'lookup' : stuck.length > 0 ? 'tunnel' : 'response';
+      const stage: DeadlineStage = !tunnels || attempt.connectionLookingUp ? 'lookup' : stuck.length > 0 ? 'tunnel' : 'response';
       const err = new HttpDeadlineError(url, timeoutMs, stage);
       abort.abort(err);
       for (const t of stuck) t.abort(err);
@@ -550,11 +569,19 @@ async function refuseLocalAnswer(host: string): Promise<void> {
 /**
  * The lookup an untrusted direct connection makes (net.connect's `lookup`).
  * It checks every address the name looks up to and hands the socket those
- * same addresses, so the guard and the connection see one answer.
+ * same addresses, so the guard and the connection see one answer. While it
+ * runs for the request being dispatched, that attempt is marked as still
+ * looking its host up, so a deadline that passes meanwhile says so.
  */
 const pinnedLookup: LookupFunction = (hostname, options, callback) => {
+  const attempt = dispatching;
+  if (attempt) attempt.connectionLookingUp = true;
+  const answered = (): void => {
+    if (attempt) attempt.connectionLookingUp = false;
+  };
   dnsLookup(hostname, { ...options, all: true }).then(
     (addrs) => {
+      answered();
       try {
         refusePrivateAnswer(hostname, addrs);
       } catch (err) {
@@ -566,7 +593,10 @@ const pinnedLookup: LookupFunction = (hostname, options, callback) => {
       else if (options.all) callback(null, addrs);
       else callback(null, first.address, first.family);
     },
-    (err: NodeJS.ErrnoException) => callback(err, ''),
+    (err: NodeJS.ErrnoException) => {
+      answered();
+      callback(err, '');
+    },
   );
 };
 
@@ -1152,7 +1182,7 @@ async function openResponse(url: string, o: {
   signal?: AbortSignal;
 }): Promise<Dispatcher.ResponseData<unknown>> {
   const abort = new AbortController();
-  let tunnels: { first: number; last: number } | null = null;
+  const attempt: Attempt = { tunnels: null, connectionLookingUp: false };
   const send = async (): Promise<Dispatcher.ResponseData<unknown>> => {
     const signal = o.signal ? AbortSignal.any([o.signal, abort.signal]) : abort.signal;
     if (o.untrusted) {
@@ -1180,13 +1210,17 @@ async function openResponse(url: string, o: {
     if (o.body !== undefined) reqInit.body = o.body;
     // undici dispatches a request with no body, a string body or a Buffer body
     // synchronously, so a CONNECT sent while request() runs is the tunnel this
-    // request waits on.
+    // request waits on, and a connection lookup started meanwhile is its own.
     const firstTunnel = tunnelSeq + 1;
-    const pending = request(url, reqInit);
-    tunnels = { first: firstTunnel, last: tunnelSeq };
-    return pending;
+    dispatching = attempt;
+    try {
+      return request(url, reqInit);
+    } finally {
+      dispatching = null;
+      attempt.tunnels = { first: firstTunnel, last: tunnelSeq };
+    }
   };
-  return withDeadline(send(), url, o.timeoutMs, abort, () => tunnels);
+  return withDeadline(send(), url, o.timeoutMs, abort, attempt);
 }
 
 // A body the cache can keep as text: no content type (the registries' plain

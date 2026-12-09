@@ -17,14 +17,15 @@
 //   request, with a fresh deadline.
 //
 // Every name here is under .example, every lookup is answered by a stub (late,
-// or never, in the deadline tests), and every server is on 127.0.0.1, so
-// nothing leaves the machine.
+// or never, in the deadline tests), and every server is on 127.0.0.1 (the one
+// connection to a public address is a stub that never opens), so nothing
+// leaves the machine.
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import diagnosticsChannel from 'node:diagnostics_channel';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import type * as net from 'node:net';
+import net from 'node:net';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -240,16 +241,17 @@ const LATE_MS = TIMEOUT_MS + 400;
 
 /**
  * GET http://<host>/paper.pdf under TIMEOUT_MS, with every DNS lookup in this
- * process answering PUBLIC after `afterMs`, or never when it is null. When the
+ * process answering PUBLIC after `afterMs`, or never when it is null. Lookups
+ * before the `slowFrom`-th (counted from 1) answer PUBLIC at once. When the
  * answer comes after the deadline, the helper waits `afterMs` + 300 ms once the
  * request has settled, well past that answer, so a request sent on it would be
  * seen. The wait is fixed, not tied to the answer, so a regression that never
  * looks the name up still fails at once instead of hanging the file.
  */
-async function fetchWithSlowDns(host: string, afterMs: number | null) {
-  const slow = (): Promise<DnsAnswer> => new Promise((r) => {
+async function fetchWithSlowDns(host: string, afterMs: number | null, slowFrom = 1) {
+  const slow = (_host: string, n: number): DnsAnswer | Promise<DnsAnswer> => (n < slowFrom ? PUBLIC : new Promise((r) => {
     if (afterMs !== null) setTimeout(() => r(PUBLIC), afterMs);
-  });
+  }));
   return withDns(slow, async () => {
     const got = await settle(httpFetch(`http://${host}/paper.pdf`, { source: 'generic', noCache: true, noRetry: true, timeoutMs: TIMEOUT_MS }), GUARD_MS);
     if (afterMs !== null && afterMs > TIMEOUT_MS) await new Promise((r) => setTimeout(r, afterMs + 300));
@@ -321,4 +323,49 @@ test('a lookup that answers in time leaves the rest of the deadline to the reque
     assert.equal(r.value?.status, 200);
     assert.deepEqual(proxy.requestLines, ['CONNECT prompt.example:80 HTTP/1.1', 'tunnel: GET /paper.pdf HTTP/1.1']);
   });
+});
+
+// On a direct route the connection looks the name up again, checking the very
+// answer it connects to, after the request has been handed to the connection
+// pool. A hang there was reported as "no response from <host>", a request
+// that may have reached the server, though no connection existed to send it on.
+test('a connection lookup that never answers, after the first lookup answered, ends a direct request as a lookup with nothing sent', async () => {
+  const host = 'hang-pinned.example';
+  const { value: r, created } = await requestsCreatedFor(host, () => withNetworkEnv({}, () => fetchWithSlowDns(host, null, 2)));
+  // The first lookup answered, so the request went on to the connection pool,
+  // whose connection made the lookup that hangs.
+  assert.deepEqual(created, [`http://${host}/paper.pdf`], 'the request never got as far as its connection');
+  assertLookupDeadline(r, host);
+});
+
+// The other half of that: once the connection's lookup has answered, a
+// deadline is "no response" again, because from then on the request may be on
+// its way. If the mark outlived the lookup, a request that was sent would be
+// called unsent, and a caller that never re-sends a sent POST would re-send
+// it. The socket is a stub that looks its host up through the lookup undici
+// gave it, as net.connect does, and then never opens, so nothing is sent to
+// the public address.
+test('a connection whose lookup answered and which then never opens ends a direct request as no response, which may have been sent', async (t) => {
+  const host = 'hang-connect.example';
+  let answers = 0;
+  const sockets: net.Socket[] = [];
+  t.mock.method(net, 'connect', (options: net.TcpNetConnectOpts) => {
+    const socket = new net.Socket();
+    sockets.push(socket);
+    options.lookup!(String(options.host), { all: true }, (err) => {
+      if (!err) answers += 1;
+    });
+    return socket;
+  });
+  t.after(() => {
+    for (const s of sockets) s.destroy();
+  });
+  const r = await withNetworkEnv({}, () => withDns(() => PUBLIC, () =>
+    settle(httpFetch(`http://${host}/paper.pdf`, { source: 'generic', noCache: true, noRetry: true, timeoutMs: TIMEOUT_MS }), GUARD_MS)));
+  assert.equal(answers, 1, 'the connection looked its host up once and was answered');
+  assert.equal(r.outcome, 'error', 'the request must fail at its deadline');
+  assert.ok(r.error instanceof HttpDeadlineError, `expected a deadline error, got ${String(r.error)}`);
+  assert.equal(r.error.stage, 'response', 'the lookup had answered when the deadline passed');
+  assert.equal(r.error.mayHaveReachedServer, true, 'a request whose connection had its address may have been sent');
+  assert.ok(r.error.message.includes(`no response from ${host} within ${TIMEOUT_MS} ms`), r.error.message);
 });
