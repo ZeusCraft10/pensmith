@@ -188,10 +188,11 @@ function shown(v: unknown): string {
 }
 
 /**
- * The paper's cost cap cannot be known, so every paid call is refused (exit
- * 2) until it can: .paper/config.toml exists but cannot be parsed, or the cap
- * it or PENSMITH_COST_CAP_USD sets is not an amount in dollars. Falling back
- * to the default would lift a lower cap the user set.
+ * The paper's cost cap cannot be known, so every model call is refused (exit
+ * 2) until it can, a call that costs nothing too: .paper/config.toml exists
+ * but cannot be parsed, or the cap it or PENSMITH_COST_CAP_USD sets is not an
+ * amount in dollars. Falling back to the default would lift a lower cap the
+ * user set, and the mistake is reported whatever the call costs.
  */
 export class CostCapConfigError extends Error {
   readonly exitCode = 2;
@@ -227,7 +228,7 @@ export class CostCapConfigError extends Error {
   }
 }
 
-/** Whether `e` is a paid call refused over the cost cap: past it, or with no cap that can be read. */
+/** Whether `e` is a call refused over the cost cap: a paid call that would pass it, or any call while the cap cannot be read. */
 export function isCostCapRefusal(e: unknown): e is CostCapExceededError | CostCapConfigError {
   return e instanceof CostCapExceededError || e instanceof CostCapConfigError;
 }
@@ -329,7 +330,8 @@ export type CostCapHold = () => void;
  * .paper/COSTS.jsonl, whatever step it was for) and the estimates held by its
  * calls still running, could pass the cost cap; otherwise hold this call's
  * estimate against the cap until the returned function is called. A call
- * estimated at nothing is never refused by the cap. Call it
+ * estimated at nothing is never refused by a cap that can be read; one that
+ * cannot (CostCapConfigError) refuses it like any other. Call it
  * before the request is sent, and release the hold only after the call's cost
  * row is written (a moment counted twice is safe; a moment counted nowhere
  * is not).

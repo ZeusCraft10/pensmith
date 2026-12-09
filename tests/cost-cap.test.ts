@@ -236,17 +236,32 @@ test('a cap of 0 refuses every paid call, from config.toml or from PENSMITH_COST
   assert.equal(calls, 0, 'the provider was not called');
 });
 
+/**
+ * Run `fn` with runtime.json naming one provider, a local model priced at 0;
+ * `priceAt(usd)` re-prices it per million tokens, in and out.
+ */
+async function withLocalModel(fn: (priceAt: (usdPerMtok: number) => void) => Promise<void>): Promise<void> {
+  const runtime = path.join(pensmithDataDir(), 'runtime.json');
+  mkdirSync(path.dirname(runtime), { recursive: true });
+  const priceAt = (usd: number): void => writeFileSync(runtime, JSON.stringify({
+    $schemaVersion: 1,
+    providers: { local: { name: 'openai', apiKeyEnv: 'OPENAI_API_KEY', defaultModel: 'llama3.3', baseUrl: 'http://127.0.0.1:11434/v1', pricePerMtok: { input: usd, output: usd } } },
+  }));
+  priceAt(0);
+  try {
+    await fn(priceAt);
+  } finally {
+    rmSync(runtime, { force: true });
+  }
+}
+
 // A local model priced at 0 (an Ollama server, say) adds nothing to what the
 // paper spends, so no cap can refuse it: not a cap of 0 set to rule out paid
 // calls once the paper has spent something, and not a cap the paper has
 // already passed. It used to be refused as "a paid call" once COSTS.jsonl
 // held any spending.
 test('a call that costs nothing runs under any cap, a cap of 0 after earlier spending included', async () => {
-  const runtime = path.join(pensmithDataDir(), 'runtime.json');
-  mkdirSync(path.dirname(runtime), { recursive: true });
-  const free = { name: 'openai', apiKeyEnv: 'OPENAI_API_KEY', defaultModel: 'llama3.3', baseUrl: 'http://127.0.0.1:11434/v1', pricePerMtok: { input: 0, output: 0 } };
-  writeFileSync(runtime, JSON.stringify({ $schemaVersion: 1, providers: { local: free } }));
-  try {
+  await withLocalModel(async (priceAt) => {
     spent(root, [['write-1', 0.2]]);
     writeFileSync(path.join(root, '.paper', 'config.toml'), '[budget]\ncost_cap_usd = 0\n');
     const res = await complete(ASK);
@@ -259,7 +274,7 @@ test('a call that costs nothing runs under any cap, a cap of 0 after earlier spe
     assert.equal(calls, 3, 'every free call was sent');
 
     // The same paper's paid calls are still refused, a cap of 0 with its own message.
-    writeFileSync(runtime, JSON.stringify({ $schemaVersion: 1, providers: { local: { ...free, pricePerMtok: { input: 1, output: 1 } } } }));
+    priceAt(1);
     process.env['PENSMITH_COST_CAP_USD'] = '0';
     await assert.rejects(complete(ASK), noPaidCalls);
     process.env['PENSMITH_COST_CAP_USD'] = '0.10';
@@ -269,10 +284,33 @@ test('a call that costs nothing runs under any cap, a cap of 0 after earlier spe
       return true;
     });
     assert.equal(calls, 3, 'no paid call was sent');
-  } finally {
-    rmSync(runtime, { force: true });
-  }
+  });
 });
+
+// "Under any cap" needs a cap that can be read. A config.toml that does not
+// parse, or a cap that is not a number, is a mistake reported whatever the
+// call costs: a free call is refused like any other, with the same message,
+// until the cap can be read.
+for (const [what, setCap, names] of [
+  ['a cost_cap_usd that is not a number', () => writeFileSync(path.join(root, '.paper', 'config.toml'), '[budget]\ncost_cap_usd = "$0.10"\n'), 'cost_cap_usd under [budget] in .paper/config.toml is "$0.10",'],
+  ['a config.toml that does not parse', () => writeFileSync(path.join(root, '.paper', 'config.toml'), '[budget]\ncost_cap_usd = 1,50\n'), '.paper/config.toml'],
+  ['a PENSMITH_COST_CAP_USD that is not a number', () => { process.env['PENSMITH_COST_CAP_USD'] = 'abc'; }, 'PENSMITH_COST_CAP_USD is "abc",'],
+] as const) {
+  test(`a call that costs nothing is refused too under ${what}`, async () => {
+    await withLocalModel(async () => {
+      setCap();
+      await assert.rejects(complete(ASK), (e: unknown) => {
+        assert.ok(e instanceof CostCapConfigError, `got ${String(e)}`);
+        assert.equal(e.exitCode, 2);
+        assert.ok(e.message.includes(names), e.message);
+        assert.match(e.message, /nothing was sent/);
+        return true;
+      });
+      assert.equal(calls, 0, 'the free call was sent');
+      assert.ok(!existsSync(path.join(root, '.paper', 'COSTS.jsonl')), 'a cost row was written');
+    });
+  });
+}
 
 // The cap-of-0 wording says "this step makes a paid call", so it is used only
 // for a call with a cost. A refusal built for a call with no estimate states
