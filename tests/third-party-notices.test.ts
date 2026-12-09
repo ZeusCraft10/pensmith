@@ -211,6 +211,39 @@ test("a third-party licences file at a package's root is not the package's own l
   assert.equal(count(entry, 'Permission is hereby granted'), 2, 'the vendored licence and the declared MIT text');
 });
 
+// The name can say so anywhere: LICENSE-THIRD-PARTY starts like the package's
+// own licence file, and counted as one, so the package lost its declared
+// licence text and its README's copyright line.
+for (const name of ['LICENSE-THIRD-PARTY', 'NOTICE-THIRD-PARTY.txt', 'LICENSE.third_party.md', 'licenses/ThirdParty.txt']) {
+  test(`a root ${name} covers code taken from others too, not the package itself`, () => {
+    const root = fakeRepo({
+      'node_modules/suffixed/package.json': pkgJson('suffixed', 'MIT', { author: 'Suffixed Author' }),
+      'node_modules/suffixed/index.js': 'module.exports = 1;\n',
+      'node_modules/suffixed/README.md': '# suffixed\n\nDoes one thing.\n\nCopyright 2018 Suffixed Author\n',
+      [`node_modules/suffixed/${name}`]: `Copyright (c) 2017 Taken From\n\n${MIT}`,
+    });
+    const entry = entryOf(thirdPartyNotices(root, bundle('node_modules/suffixed/index.js')), 'suffixed');
+    assert.ok(entry.includes(`\n${name}:\n\nCopyright (c) 2017 Taken From\n`), entry);
+    assert.match(entry, /ships no licence file\. Its package\.json declares the MIT licence, with Suffixed Author as its author/);
+    assert.ok(entry.includes('Copyright 2018 Suffixed Author'), `the README's copyright line is dropped:\n${entry}`);
+    assert.equal(count(entry, 'Permission is hereby granted'), 2, 'the vendored licence and the declared MIT text');
+  });
+}
+
+test("a package's own licence file beside a LICENSE-THIRD-PARTY is still its own", () => {
+  const root = fakeRepo({
+    'node_modules/both/package.json': pkgJson('both', 'MIT'),
+    'node_modules/both/index.js': 'module.exports = 1;\n',
+    'node_modules/both/LICENSE': `Copyright (c) 2019 Both Author\n\n${MIT}`,
+    'node_modules/both/LICENSE-THIRD-PARTY': 'Portions Copyright 2017 Taken From\n',
+  });
+  const entry = entryOf(thirdPartyNotices(root, bundle('node_modules/both/index.js')), 'both');
+  assert.match(entry, /\nLICENSE:\n\nCopyright \(c\) 2019 Both Author\n/);
+  assert.match(entry, /\nLICENSE-THIRD-PARTY:\n\nPortions Copyright 2017 Taken From\n/);
+  assert.ok(!entry.includes('ships no licence file'), 'the package has its own licence file');
+  assert.equal(count(entry, 'Permission is hereby granted'), 1, 'its own MIT text, once');
+});
+
 test('a bundled package with no licence file and a declared licence with no text in scripts/licenses/ stops the bundle', () => {
   const root = fakeRepo({
     'node_modules/wtfpl-pkg/package.json': pkgJson('wtfpl-pkg', 'WTFPL'),

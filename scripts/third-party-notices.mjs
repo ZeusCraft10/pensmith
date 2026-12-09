@@ -29,10 +29,12 @@ import path from 'node:path';
 /** The payload path of the notices file. */
 export const NOTICES_FILE = 'THIRD-PARTY-NOTICES';
 
-const OWN_LICENCE_FILE = /^(licen[cs]e|copying|notice)/i;
-// One that lists the licences of code a package took from others. At the
-// package root it is not the package's own licence.
-const THIRD_PARTY_FILE = /^third[-_]?party[-_]?(licen[cs]e|notice)/i;
+const LICENCE_FILE = /^(licen[cs]e|copying|notice|third[-_]?party[-_]?(licen[cs]e|notice))/i;
+// A licence file whose path in the package says "third party" anywhere
+// (`THIRD-PARTY-LICENSES.md`, `LICENSE-THIRD-PARTY`, `licenses/ThirdParty.txt`)
+// lists the licences of code the package took from others. At the package
+// root it is not the package's own licence.
+const ABOUT_THIRD_PARTY = /third[-_]?party/i;
 // A source file named like one, such as jszip's lib/license_header.js, is a
 // build banner, not a licence file.
 const SOURCE_FILE = /\.[cm]?[jt]sx?$/i;
@@ -85,15 +87,15 @@ function licenceFiles(repoRoot, dir, inputs) {
   const found = [];
   for (const folder of folders) {
     for (const name of readdirSync(path.join(repoRoot, folder))) {
-      const thirdParty = THIRD_PARTY_FILE.test(name);
-      if (!(thirdParty || OWN_LICENCE_FILE.test(name)) || SOURCE_FILE.test(name)) continue;
+      if (!LICENCE_FILE.test(name) || SOURCE_FILE.test(name)) continue;
       const at = path.posix.join(folder, name);
       const files = statSync(path.join(repoRoot, at)).isDirectory()
         ? readdirSync(path.join(repoRoot, at)).map((f) => path.posix.join(at, f))
         : [at];
       for (const f of files) {
         if (statSync(path.join(repoRoot, f)).isFile()) {
-          found.push({ rel: path.posix.relative(dir, f), own: folder === dir && !thirdParty });
+          const rel = path.posix.relative(dir, f);
+          found.push({ rel, own: folder === dir && !ABOUT_THIRD_PARTY.test(rel) });
         }
       }
     }
