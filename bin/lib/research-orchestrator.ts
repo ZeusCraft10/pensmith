@@ -48,6 +48,7 @@ import { disciplinePreset } from './citations.js';
 import { loadPrompt, interpolate } from './prompt-loader.js';
 import { isOfflineMode, OFFLINE_SKIP_NOTE } from './network-mode.js';
 import { completeChecked } from './structured-call.js';
+import { PaperLinkError } from './atomic-write.js';
 import { isCostCapRefusal } from './budget.js';
 import { plainAbstract } from './source-context.js';
 import { fencedJson, promptText } from './untrusted-fence.js';
@@ -207,9 +208,10 @@ async function evaluateCandidates(
       noun: 'evaluation',
     });
   } catch (err) {
-    // The paper is at its cost cap, or its cap cannot be read: that is a
-    // refusal of its own, not a bad answer.
-    if (isCostCapRefusal(err)) throw err;
+    // The paper is at its cost cap, its cap cannot be read, or config.toml
+    // (where the cap is kept) is a link out of .paper/: each is a refusal of
+    // its own, not a bad answer.
+    if (isCostCapRefusal(err) || err instanceof PaperLinkError) throw err;
     throw new SourceEvaluationError(candidates, err instanceof Error ? err.message : String(err));
   }
   if ('placeholder' in answer) {

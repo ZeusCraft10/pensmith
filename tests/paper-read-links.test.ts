@@ -172,6 +172,30 @@ test('every guarded reader refuses a path whose real path leaves .paper/, and re
   assert.throws(() => readFileGuardedSync(join(paper, 'nothing.md')), { code: 'ENOENT' });
 });
 
+// The source evaluator's model call reads the cost cap from config.toml. The
+// topic disambiguator's call reads it first on a fresh run, but not when the
+// scope was already chosen: answering a kept scope gate goes straight to the
+// search and the evaluator. Research took that refusal for an evaluator that
+// gave no usable answer, warned, and asked the author to choose candidates.
+test('research refuses a config.toml linked out of .paper/ when the source evaluator is its first reader, and asks nothing', () => {
+  const root = tmp('linked-config-evaluator');
+  mkdirSync(join(root, '.paper'));
+  writeFileSync(join(root, '.paper', 'INTAKE.md'), '# Intake\n\nTopic: a topic no recorded registry answers\nDiscipline: other\n');
+  // A first query Crossref answers with works, so there are candidates to judge.
+  const run = scriptedCli(SCOPES_MODEL, { RESEARCH_QUERIES_FIRST: 'citekey stability first run' });
+  const asked = run(root, ['research', '--queries=1']);
+  assert.equal(asked.status, 3, asked.stdout + asked.stderr);
+  const scope = JSON.parse(asked.stdout.trim().split('\n').filter((l) => l.startsWith('{')).pop() ?? '{}') as { gate?: string; ref?: string };
+  assert.equal(scope.gate, 'research-scope', asked.stdout);
+
+  linkTo(join(root, '.paper', 'config.toml'), outsideFile('config.toml', `# ${SECRET}\n[budget]\ncost_cap_usd = 100\n`));
+  const r = run(root, ['gate', 'answer', scope.ref ?? '', 'three queries']);
+  assertRefusedRead(r, 'config.toml');
+  assert.doesNotMatch(r.stdout + r.stderr, /source evaluator gave no usable answer/, 'the refusal was reported as a bad evaluation');
+  assert.ok(!existsSync(join(root, '.paper', 'gates', 'research-candidates.json')), 'a candidate gate was opened');
+  assert.ok(!existsSync(join(root, '.paper', 'LIBRARY.json')), 'candidates were kept');
+});
+
 // .paper/config.toml holds the PII opt-in, the goal, the citation style and
 // the GPTZero consent. Its best-effort readers fall back to defaults for a
 // missing or broken file, but a link out of .paper/ is refused like any other
