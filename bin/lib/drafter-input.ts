@@ -118,13 +118,22 @@ const isCodeFileName = (name: string): boolean => {
   return m !== null && CODE_ENDINGS.has(m[1]!.toLowerCase());
 };
 
+// The endings a web address carries far more often than a name does. Spelled
+// `NET`, all in capitals, the ending is the framework's (`Microsoft.NET`).
+const GENERIC_WEB_ENDINGS = new Set(['com', 'org', 'net', 'edu', 'gov']);
+const isGenericWebEnding = (ending: string): boolean =>
+  ending !== 'NET' && GENERIC_WEB_ENDINGS.has(ending.toLowerCase());
+
 /**
  * Whether `link`, a domain and path with no scheme, reads as a web address
  * rather than a dotted name before a slash. A name written all in capitals
  * (`ASP.NET/MVC`, `VB.NET/WinForms`) is a framework's, and so are two
- * capitalised names on either side of the slash (`Socket.IO/Redis`,
- * `Microsoft.NET/Mono`, `Phys.Rev/Lett`): the name starts with a capital,
- * its ending has one, and so does what follows the slash. Any other name is
+ * capitalised names on either side of one slash (`Socket.IO/Redis`,
+ * `Microsoft.NET/Mono`, `Phys.Rev/Lett`): the name has two labels and starts
+ * with a capital, its ending has one, and one capitalised name follows the
+ * slash. A generic web ending is never such a name's, however it is spelled
+ * (`Example.Com/Report`, `Example.COM/About`), and neither is a name with
+ * more labels or a longer path (`GitHub.Io/Owner/Repo`). Any other name is
  * a domain, whatever the case of its ending (`Example.COM/about`), unless
  * that ending is a file or framework ending too and the name has only two
  * labels. Such a name is a file name when it reads as one: its first label
@@ -139,8 +148,10 @@ function webLikeDomain(link: string): boolean {
   if (!/[a-z]/.test(host)) return false;
   const labels = host.split('.');
   const last = labels[labels.length - 1]!;
-  const next = link.slice(slash + 1).split('/')[0]!;
-  if (/^[A-Z]/.test(labels[0]!) && /[A-Z]/.test(last) && /^[A-Z]/.test(next)) return false;
+  const path = link.slice(slash + 1);
+  const next = path.split('/')[0]!;
+  const twoNames = labels.length === 2 && next === path && !isGenericWebEnding(last);
+  if (twoNames && /^[A-Z]/.test(labels[0]!) && /[A-Z]/.test(last) && /^[A-Z]/.test(next)) return false;
   if (labels.length >= 3 || !CODE_ENDINGS.has(last.toLowerCase())) return true;
   if (/[A-Z]/.test(labels[0]!)) return false;
   return !isCodeFileName(next);
