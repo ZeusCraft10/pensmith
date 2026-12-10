@@ -25,8 +25,9 @@ Windows. Every step must pass:
    a marketplace add + install into a throwaway `CLAUDE_CONFIG_DIR` that must
    list 1 skill, 1 hook and no MCP servers, a second install of the same tree
    through a git source with `core.autocrlf=true` that must keep every file
-   byte for byte, and `pensmith --version` run installed, through a symlink
-   and through `npm link`.
+   byte for byte, no file in the release tree's `bin/`, and `--version` run
+   with the installed skill's command, through the installed
+   `scripts/pensmith`, through a symlink and through `npm link`.
 6. The working tree is still clean afterwards.
 
 Run `npm run smoke:plugin` locally if you have `claude` on your `PATH`.
@@ -48,10 +49,20 @@ build or `npm install` for it. So:
   dependency that ships no licence file stops the bundle until its declared
   licence's text is in `scripts/licenses/`.
 - The rest is written by hand: `.claude-plugin/plugin.json`, the one skill
-  (`skills/pensmith/SKILL.md`), `hooks/hooks.json`, the `bin/` shims, and
+  (`skills/pensmith/SKILL.md`), `hooks/hooks.json`, the `scripts/` shims, and
   `README.md`. On the release branch `plugin/` is the whole repository, so its
   README is the one people (and the plugin directory) see there.
 - Keep `plugin/` free of `package.json` and lockfiles.
+- Keep `plugin/` free of a `bin/` folder. claude.ai and Cowork refuse a plugin
+  with files in one, and a release refuses to publish it. The skill runs the
+  CLI by its path, `node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs" <verb>`:
+  Claude Code puts the install path in for the variable in the skill's text
+  and in its `allowed-tools` rule, and does not set the variable for the
+  commands Claude runs. Every command the skill shows is written out in that
+  one spelling, so the rule approves it.
+- `plugin.json` lists under `network.hosts` the hosts the code names in a
+  request, and tests/plugin-package.test.ts reads that list from the code. A
+  new registry or service goes in the manifest and in PRIVACY.md's table.
 - Code that locates `templates/` or `references/` must treat a directory with
   `.claude-plugin/plugin.json` as the package root, because the payload has no
   `package.json` (tests/plugin-package.test.ts checks this).
