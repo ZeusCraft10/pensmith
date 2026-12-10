@@ -220,7 +220,8 @@ export async function runWholePaperPass4(paperRoot: string): Promise<Pass4Result
   if (draftMd === null) return [];
   try {
     return await runPass4(draftMd, { n: 0 });
-  } catch {
+  } catch (err) {
+    if (err instanceof PaperLinkError) throw err;
     // Advisory — a Pass-4 failure must never crash the export.
     return [];
   }

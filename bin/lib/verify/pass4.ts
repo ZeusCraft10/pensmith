@@ -56,6 +56,7 @@
 //   AMBIGUOUS claim is labeled 'UNCLEAR', and ZERO network calls are made (CI path).
 
 import { complete } from '../anthropic.js';
+import { PaperLinkError } from '../atomic-write.js';
 import { loadPrompt, interpolate } from '../prompt-loader.js';
 import { findCitations } from '../citation-grammar.js';
 import { promptFenced } from '../untrusted-fence.js';
@@ -340,6 +341,8 @@ function parseOrphanLabel(raw: string): OrphanLabel {
  * populates that record's `label` (and, when confirmed 'claim', its audit-only
  * per-claim `isOrphan`) — but NEVER changes orphanCount or reclassifies a HIGH
  * claim (R8 invariant). Advisory by construction — NEVER mutates hasFail/status.
+ *
+ * @throws PaperLinkError — config.toml, read for the cost cap, is a link out of .paper/
  */
 export async function runPass4(
   draftMd: string,
@@ -395,7 +398,7 @@ export async function runPass4(
         // complete() is the one model-call path: the http.ts
         // chokepoint, the paper's cost cap before the call and the cost ledger
         // after it. Errors are caught below as UNCLEAR (advisory must not
-        // crash verify).
+        // crash verify), except a config.toml linked out of .paper/.
         const res = await complete({
           system: '',
           messages: [{ role: 'user', content: prompt }],
@@ -406,9 +409,11 @@ export async function runPass4(
           scopeId,
         });
         label = parseOrphanLabel(res.text);
-      } catch {
-        // Any failure (budget, transport, parse) -> conservative UNCLEAR. Never
-        // thrown out of runPass4 (advisory must not crash verify).
+      } catch (err) {
+        // A link out of .paper/ stops verify like any other refused read. Any
+        // other failure (budget, transport, parse) -> conservative UNCLEAR,
+        // never thrown out of runPass4 (advisory must not crash verify).
+        if (err instanceof PaperLinkError) throw err;
         label = 'UNCLEAR';
       }
 
