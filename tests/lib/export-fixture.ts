@@ -140,16 +140,23 @@ export function runCli(args: string[], cwd: string, extraEnv: Record<string, str
 
 /**
  * What `done --yolo --raw --format <format>` prints, run with `env` in the
- * paper at `root`, once it is checked that done refused it (exit 2) and
- * exported nothing.
+ * paper at `root`, once it is checked that done refused it (exit 2). A test
+ * that runs done once per case passes the case's `label`, which opens the
+ * failure's message. Whether anything was exported is nothingExported's
+ * check, which a caller makes after its own checks of what done printed.
  */
-export function refusedDone(root: string, format: 'md' | 'docx', env: Record<string, string> = {}): string {
+export function refusedDone(root: string, format: 'md' | 'docx', env: Record<string, string> = {}, label?: string): string {
   const r = runCli(['done', '--yolo', '--raw', '--format', format], root, env);
   const out = r.stdout + r.stderr;
-  assert.equal(r.status, 2, out);
-  const exportDir = join(root, '.paper', 'export');
-  assert.deepEqual(existsSync(exportDir) ? readdirSync(exportDir) : [], [], `nothing is exported\n${out}`);
+  assert.equal(r.status, 2, label === undefined ? out : `${label}\n${out}`);
   return out;
+}
+
+/** Check that the paper at `root` holds no exported file. A failure's message opens with the case's `label`, when one is given. */
+export function nothingExported(root: string, label?: string): void {
+  const exportDir = join(root, '.paper', 'export');
+  const message = label === undefined ? 'nothing is exported' : `${label}: nothing is exported`;
+  assert.deepEqual(existsSync(exportDir) ? readdirSync(exportDir) : [], [], message);
 }
 
 /**

@@ -19,7 +19,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } fro
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { citingDraft, rawKeys, VISIBLE_ISLANDS_BIB, verifySection, type VerifiedSection } from './lib/verify-cli.js';
-import { compiledPaper, fakePandocPath, needsTool, pathWithoutPandoc, refusedDone, runCli } from './lib/export-fixture.js';
+import { compiledPaper, fakePandocPath, needsTool, nothingExported, pathWithoutPandoc, refusedDone, runCli } from './lib/export-fixture.js';
 import {
   ESCAPED_DOI_IN_MISREAD_BLOCK, TYPED_AFTER_ENDED_MATH, TYPED_AFTER_RUN_ON_MATH, TYPED_AS_ONLY_PANDOC_READS, TYPED_IN_LAZY_NOTE, TYPED_IN_MISREAD_BLOCK,
   typedRows, type TypedCitations, type TypedInMisreadBlock,
@@ -68,7 +68,9 @@ const rawKeysWith = async (md: string, prose: string | PrintedProse): Promise<st
  */
 async function refusedExport(draft: string, env: Record<string, string> = {}): Promise<string> {
   const root = await compiledPaper({ title: 'Visible Islands', bib: BIB, sections: [{ slug: 'intro', title: 'Introduction', draft, sources: [KEY] }] });
-  return refusedDone(root, 'docx', env);
+  const out = refusedDone(root, 'docx', env);
+  nothingExported(root);
+  return out;
 }
 
 test('cross-check: each form the grammar used to miss is a quotation Pandoc prints, so a grammar that missed it would block', needsTool('pandoc'), async () => {
