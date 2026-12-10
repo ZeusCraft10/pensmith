@@ -15,17 +15,11 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { gateNote, runRevise, type ReviseGateContext, type ReviseSwapProposal } from '../bin/lib/revise.js';
+import { gateNote, runRevise } from '../bin/lib/revise.js';
 import { renderPass1VerdictRow, renderPass3VerdictRow } from '../bin/lib/verify/verdict-rows.js';
-
-const PLAN = [
-  '---', 'section: 1', 'slug: arrays', 'title: Arrays', 'depends_on: []',
-  'assigned_sources:', '  - numpy-braced', '  - higgs-mass', '  - ghost2099',
-  "verified_against_draft_hash: 'deadbeefcafe'", 'status: failed', '---', '', '## Brief', '',
-].join('\n');
+import { draftOf, revise, seed } from './lib/revise-fixture.js';
 
 const QUOTE = 'a single, unified array model';
 
@@ -41,36 +35,12 @@ const DRAFT = [
 const CLAIM = 'NumPy offers a single, unified array model';
 const FAILED_DRAFT = DRAFT.replace(`NumPy offers what its authors call "${QUOTE}"`, CLAIM).replaceAll('numpy-braced', 'ghost2099');
 
-function seed(draft: string, rows: string[]): string {
-  const root = mkdtempSync(join(tmpdir(), 'pensmith-revise-scope-'));
-  const dir = join(root, '.paper', 'sections', '01-arrays');
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, 'DRAFT.md'), draft);
-  writeFileSync(join(dir, 'PLAN.md'), PLAN);
-  writeFileSync(join(dir, 'VERIFICATION.md'), ['# VERIFICATION (Section 1, arrays)', '', 'Status: failed', '', ...rows, ''].join('\n'));
-  return root;
-}
-
-const draftOf = (root: string): string => readFileSync(join(root, '.paper', 'sections', '01-arrays', 'DRAFT.md'), 'utf8');
-
 function proposal(action: 'swap' | 'remove', flagged: string, replacement: string | null): string {
   // The excerpt is the model's own and need not match the draft.
   return JSON.stringify({
     action, flagged_citekey: flagged, replacement_citekey: replacement, rationale: 'repair',
     patch: { before_excerpt: 'is "a single…" [@x]', after_excerpt: 'is "a single…" [@y]' },
   });
-}
-
-async function revise(root: string, raw: string, opts: { yolo?: boolean } = {}): Promise<{
-  res: Awaited<ReturnType<typeof runRevise>>; shown: Array<{ p: ReviseSwapProposal; context: ReviseGateContext }>;
-}> {
-  const shown: Array<{ p: ReviseSwapProposal; context: ReviseGateContext }> = [];
-  const res = await runRevise({
-    paperRoot: root, n: 1, slug: 'arrays', yolo: opts.yolo ?? false,
-    proposeSwap: () => Promise.resolve(raw),
-    ...(opts.yolo ? {} : { approve: (p: ReviseSwapProposal, context: ReviseGateContext) => { shown.push({ p, context }); return Promise.resolve(true); } }),
-  });
-  return { res, shown };
 }
 
 const MISQUOTE_ROWS = [

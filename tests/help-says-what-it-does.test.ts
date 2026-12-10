@@ -14,6 +14,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 import { scriptedCli } from './lib/cli-env.js';
 import { runCli } from './lib/export-fixture.js';
 import { GATE_VERBS, type GateName } from '../bin/lib/gates.js';
@@ -61,7 +62,6 @@ const GATE_WORD: Record<GateName, RegExp> = {
 const ASKED_BY_ONE_COMMAND: Record<string, RegExp> = { sketch: /\bsketch\b/, add: /\bremap\b/ };
 const NEVER_WAIVES = /never waives a citation verdict/i;
 
-const plain = (text: string): string => text.replace(/\u001b\[[0-9;]*m/g, '');
 const repoFile = (rel: string): string => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8');
 
 /** Fail unless `text` names every gate in the gate table and says what --yolo never does. */
@@ -77,18 +77,17 @@ function namesEveryGate(where: string, text: string): void {
 /** The `--yolo` line of a command's `--help`. */
 function yoloHelp(args: string[]): string {
   const r = runCli([...args, '--help'], mkdtempSync(join(tmpdir(), 'pensmith-help-yolo-')));
-  const line = plain(r.stdout + r.stderr).split('\n').find((l) => /^\s*--yolo\b/.test(l));
+  const line = stripVTControlCharacters(r.stdout + r.stderr).split('\n').find((l) => /^\s*--yolo\b/.test(l));
   assert.ok(line, `pensmith ${args.join(' ')} --help lists --yolo:\n${r.stdout}${r.stderr}`);
   return line;
 }
 
 test('--yolo: the help of bare pensmith, next and resume names every gate it settles, from the gate table', () => {
   // These three run whatever step is next, so their --yolo reaches every gate.
-  for (const args of [[], ['next'], ['resume']]) {
-    namesEveryGate(`\`pensmith ${[...args, '--help'].join(' ')}\``, yoloHelp(args));
-  }
-  // The flag is global, so the top-level help also covers the commands that ask outside the table.
   const root = yoloHelp([]);
+  namesEveryGate('`pensmith --help`', root);
+  for (const verb of ['next', 'resume']) namesEveryGate(`\`pensmith ${verb} --help\``, yoloHelp([verb]));
+  // The flag is global, so the top-level help also covers the commands that ask outside the table.
   for (const [verb, word] of Object.entries(ASKED_BY_ONE_COMMAND)) {
     assert.match(root, word, `\`pensmith --help\` must say what --yolo settles in \`pensmith ${verb}\`:\n${root}`);
   }

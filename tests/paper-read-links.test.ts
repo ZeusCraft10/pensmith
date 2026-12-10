@@ -254,7 +254,7 @@ test('done refuses a config.toml linked out of .paper/ when its whole-paper Pass
 // asked, kept the gate, and refused only when the answer came back. With
 // --yolo it ran the whole audit first.
 for (const flags of [[], ['--yolo']]) {
-  test(`done ${flags.join(' ')} refuses a linked config.toml before its audit and its export confirmation, when the citation style is the first reader`.replace('  ', ' '), async () => {
+  test(`${['done', ...flags].join(' ')} refuses a linked config.toml before its audit and its export confirmation, when the citation style is the first reader`, async () => {
     const root = await compiledPaper({ sections: [{ slug: 'intro', title: 'Introduction', draft: 'Sleep matters a lot.\n' }], bib: '' });
     const log = join(tmp('log'), 'requests.jsonl');
     const run = scriptedCli(SCOPES_MODEL, { PENSMITH_JOURNEY_LOG: log });

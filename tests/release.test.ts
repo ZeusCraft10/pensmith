@@ -67,12 +67,12 @@ function bundle(fx: Fixture, marker: string): void {
 const checkedOut = (dir: string): string[] =>
   filesUnder(dir, { skipDirs: ['.git'] }).map((f) => path.relative(dir, f).split(path.sep).join('/')).sort();
 
-/** Commit the working tree on main, tag it and push both, as a release is cut: its tag is on origin's main. */
-function commitAndTag(fx: Fixture, tag: string): void {
+/** Commit the working tree on `branch`, which is checked out, tag it and push both. A release is cut on main: its tag is on origin's main. */
+function commitAndTag(fx: Fixture, tag: string, branch = 'main'): void {
   git(fx, ['add', '-A']);
   git(fx, ['commit', '-q', '-m', `source for ${tag}`]);
   git(fx, ['tag', tag]);
-  git(fx, ['push', '-q', 'origin', 'main', tag]);
+  git(fx, ['push', '-q', 'origin', branch, tag]);
 }
 
 /** A source repository at v1.2.3 with a built payload, and an empty bare origin. */
@@ -130,6 +130,21 @@ function tagged(t: TestContext, files: string[], contents: string): Fixture {
   commitAndTag(fx, 'v1.2.4');
   bundle(fx, 'build 1.2.4');
   return fx;
+}
+
+/**
+ * `tag` checked out from origin the way the release workflow checks it out
+ * (actions/checkout: a clone one commit deep), and bundled with `marker`:
+ * `fx` with that clone as its source.
+ */
+function ciCheckout(fx: Fixture, tag: string, marker: string): Fixture {
+  const clone = path.join(fx.root, 'ci');
+  // A file:// URL, because git ignores --depth for a plain local path.
+  git(fx, ['clone', '-q', '--depth', '1', '--branch', tag, pathToFileURL(fx.origin).href, clone], fx.root);
+  const ci: Fixture = { ...fx, src: clone };
+  assert.equal(git(ci, ['rev-parse', '--is-shallow-repository']), 'true', 'like actions/checkout, a shallow clone');
+  bundle(ci, marker);
+  return ci;
 }
 
 const release = (fx: Fixture, ...args: string[]): Run => run(process.execPath, [script, ...args], fx.src, fx.env);
@@ -257,12 +272,7 @@ test('a later publish commits on top of the previous release and drops removed f
   rmSync(path.join(fx.src, 'plugin', 'skills', 'old'), { recursive: true });
   put(path.join(fx.src, 'plugin', 'skills', 'new', 'SKILL.md'), '---\nname: new\n---\n');
   commitAndTag(fx, 'v1.2.4');
-  const clone = path.join(fx.root, 'ci');
-  // A file:// URL, because git ignores --depth for a plain local path.
-  git(fx, ['clone', '-q', '--depth', '1', '--branch', 'v1.2.4', pathToFileURL(fx.origin).href, clone], fx.root);
-  const ci: Fixture = { ...fx, src: clone };
-  assert.equal(git(ci, ['rev-parse', '--is-shallow-repository']), 'true', 'like actions/checkout, a shallow clone');
-  bundle(ci, 'build 1.2.4');
+  const ci = ciCheckout(fx, 'v1.2.4', 'build 1.2.4');
   const r = release(ci, 'publish', 'v1.2.4');
   assert.equal(r.status, 0, r.stderr);
 
@@ -349,10 +359,7 @@ function taggedOffMain(t: TestContext): Fixture {
   t.after(() => rmSync(fx.root, { recursive: true, force: true }));
   git(fx, ['checkout', '-q', '-b', 'side']);
   setVersion(fx, '1.2.4');
-  git(fx, ['add', '-A']);
-  git(fx, ['commit', '-q', '-m', 'source for v1.2.4, on a side branch']);
-  git(fx, ['tag', 'v1.2.4']);
-  git(fx, ['push', '-q', 'origin', 'side', 'v1.2.4']);
+  commitAndTag(fx, 'v1.2.4', 'side');
   bundle(fx, 'build 1.2.4');
   return fx;
 }
@@ -380,10 +387,7 @@ test('check and publish refuse a tag whose commit is not on origin\'s main, and 
 test('the check holds in a shallow clone of the tag, as the release workflow checks it out', (t) => {
   // Off main: refused from a depth-1 clone too.
   const off = taggedOffMain(t);
-  const offClone = path.join(off.root, 'ci');
-  git(off, ['clone', '-q', '--depth', '1', '--branch', 'v1.2.4', pathToFileURL(off.origin).href, offClone], off.root);
-  const offCi: Fixture = { ...off, src: offClone };
-  bundle(offCi, 'build 1.2.4');
+  const offCi = ciCheckout(off, 'v1.2.4', 'build 1.2.4');
   for (const command of ['check', 'publish']) {
     const r = release(offCi, command, 'v1.2.4');
     assert.notEqual(r.status, 0, `${command} from a shallow clone`);
@@ -397,11 +401,7 @@ test('the check holds in a shallow clone of the tag, as the release workflow che
   put(path.join(on.src, 'bin', 'cli.ts'), 'export const later = true;\n');
   git(on, ['commit', '-q', '-am', 'work after the release']);
   git(on, ['push', '-q', 'origin', 'main']);
-  const onClone = path.join(on.root, 'ci');
-  git(on, ['clone', '-q', '--depth', '1', '--branch', 'v1.2.3', pathToFileURL(on.origin).href, onClone], on.root);
-  const onCi: Fixture = { ...on, src: onClone };
-  assert.equal(git(onCi, ['rev-parse', '--is-shallow-repository']), 'true');
-  bundle(onCi, 'build 1.2.3');
+  const onCi = ciCheckout(on, 'v1.2.3', 'build 1.2.3');
   assert.equal(release(onCi, 'check', 'v1.2.3').status, 0);
   const r = release(onCi, 'publish', 'v1.2.3');
   assert.equal(r.status, 0, r.stderr);

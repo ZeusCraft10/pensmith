@@ -15,57 +15,27 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findCitations, findQuotes } from '../bin/lib/citation-grammar.js';
 import { importBibliography, updateLibrary } from '../bin/lib/library.js';
 import { numberOutline, writeOutline } from '../bin/lib/outline-store.js';
-import { runRevise, type ReviseSwapProposal } from '../bin/lib/revise.js';
 import { renderPass1VerdictRow, renderPass3VerdictRow } from '../bin/lib/verify/verdict-rows.js';
 import { scriptedCli } from './lib/cli-env.js';
-
-const PLAN = [
-  '---', 'section: 1', 'slug: arrays', 'title: Arrays', 'depends_on: []',
-  'assigned_sources:', '  - numpy-braced', '  - higgs-mass', '  - ghost2099',
-  "verified_against_draft_hash: 'deadbeefcafe'", 'status: failed', '---', '', '## Brief', '',
-].join('\n');
+import { draftOf, revise, seed } from './lib/revise-fixture.js';
+import { corpusEntries, FABRICATED_BIB } from './lib/verify-cli.js';
 
 const QUOTE = 'a decisive and lasting break with every earlier array library';
 const QUOTING = `One report calls the approach "${QUOTE}" [@ghost2099, p. 3].`;
 const PLAIN = 'Broadcasting removes most explicit loops [@ghost2099, p. 9].';
-
-function seed(draft: string, rows: string[]): string {
-  const root = mkdtempSync(join(tmpdir(), 'pensmith-revise-quotation-'));
-  const dir = join(root, '.paper', 'sections', '01-arrays');
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, 'DRAFT.md'), draft);
-  writeFileSync(join(dir, 'PLAN.md'), PLAN);
-  writeFileSync(join(dir, 'VERIFICATION.md'), ['# VERIFICATION (Section 1, arrays)', '', 'Status: failed', '', ...rows, ''].join('\n'));
-  return root;
-}
-
-const draftOf = (root: string): string => readFileSync(join(root, '.paper', 'sections', '01-arrays', 'DRAFT.md'), 'utf8');
 
 function proposal(action: 'swap' | 'remove', flagged: string, replacement: string | null): string {
   return JSON.stringify({
     action, flagged_citekey: flagged, replacement_citekey: replacement, rationale: 'repair',
     patch: { before_excerpt: `[@${flagged}]`, after_excerpt: replacement === null ? '' : `[@${replacement}]` },
   });
-}
-
-interface Revised { res: Awaited<ReturnType<typeof runRevise>>; shown: ReviseSwapProposal[]; asked: number }
-
-async function revise(root: string, raw: string, opts: { yolo?: boolean } = {}): Promise<Revised> {
-  const shown: ReviseSwapProposal[] = [];
-  let asked = 0;
-  const res = await runRevise({
-    paperRoot: root, n: 1, slug: 'arrays', yolo: opts.yolo ?? false,
-    proposeSwap: () => { asked += 1; return Promise.resolve(raw); },
-    ...(opts.yolo ? {} : { approve: (p: ReviseSwapProposal) => { shown.push(p); return Promise.resolve(true); } }),
-  });
-  return { res, shown, asked };
 }
 
 /** The quotations in `md`, each with the keys it is attributed to. */
@@ -165,19 +135,9 @@ test('under --yolo every attempt at the swap is refused, and the section is left
 
 // The same through the real CLI: a section the CLI planned, drafted and
 // verified on the recorded registry answers, with a scripted model that
-// answers revise with a swap.
-const GENERATOR = fileURLToPath(new URL('./lib/swap-generator.ts', import.meta.url));
+// answers revise as PENSMITH_TEST_REVISE says: with a swap, or a remove.
+const GENERATOR = fileURLToPath(new URL('./lib/redo-generator.ts', import.meta.url));
 
-function corpusEntry(key: string): string {
-  const corpus = readFileSync(new URL('./fixtures/pass1-known-good.bib', import.meta.url), 'utf8');
-  const at = corpus.indexOf(`{${key},`);
-  assert.ok(at > 0, key);
-  return corpus.slice(corpus.lastIndexOf('@', at), corpus.indexOf('\n}\n', at) + 3);
-}
-
-const FABRICATED =
-  '@article{smith2024attention,\n  title = {Attention Mechanisms in Modern Transformer Architectures},\n  author = {Smith, A. B.},\n' +
-  '  year = {2024},\n  doi = {10.99999/fake.001}\n}\n';
 const CLI_QUOTE = 'the single most consequential architectural idea of the decade';
 
 test('pensmith plan --revise --yolo: a swap never puts a fabricated work\'s quotation under a real work, and the section stays blocked', async () => {
@@ -190,7 +150,7 @@ test('pensmith plan --revise --yolo: a swap never puts a fabricated work\'s quot
       assigned_sources: ['numpy-braced', 'smith2024attention'], counterargument: false,
     }],
   }));
-  await updateLibrary(root, (lib, at) => importBibliography(lib, `${corpusEntry('numpy-braced')}\n${FABRICATED}`, at, 'refs.bib'));
+  await updateLibrary(root, (lib, at) => importBibliography(lib, `${corpusEntries(['numpy-braced'])}\n${FABRICATED_BIB}`, at, 'refs.bib'));
   const cli = (answer: string) => {
     const run = scriptedCli(GENERATOR, { PENSMITH_TEST_REVISE: answer });
     return (...args: string[]) => {

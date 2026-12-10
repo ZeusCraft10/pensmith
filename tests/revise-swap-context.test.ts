@@ -8,7 +8,7 @@
 // fenced too, the answer is structured JSON, and the approval gate shows the
 // replacement's abstract so the author can judge the support.
 
-import test, { afterEach, beforeEach } from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -17,6 +17,7 @@ import { _setGeneratorForTest, type Generator } from '../bin/lib/anthropic.js';
 import { gateNote, runRevise, type ReviseGateContext, type ReviseSwapProposal, type ReviseSwapVars } from '../bin/lib/revise.js';
 import { proposeSwap } from '../bin/lib/revise-swap.js';
 import { fencedBlocks, FENCE_CLOSE, FENCE_OPEN } from './lib/fence.js';
+import { useReviseModel } from './lib/revise-fixture.js';
 
 function item(id: string, title: string, family: string, year: number, abstract: string): Record<string, unknown> {
   return {
@@ -58,20 +59,7 @@ const SWAP = {
   patch: { before_excerpt: '[@jones2019]', after_excerpt: '[@baker2018]' },
 };
 
-const ENV = ['PENSMITH_NO_LLM', 'ANTHROPIC_API_KEY'];
-const saved: Record<string, string | undefined> = {};
-beforeEach(() => {
-  for (const k of ENV) saved[k] = process.env[k];
-  delete process.env['PENSMITH_NO_LLM'];
-  process.env['ANTHROPIC_API_KEY'] = 'sk-ant-test-not-sent';
-});
-afterEach(() => {
-  _setGeneratorForTest(null);
-  for (const k of ENV) {
-    if (saved[k] === undefined) delete process.env[k];
-    else process.env[k] = saved[k];
-  }
-});
+useReviseModel();
 
 test('the swap is proposed from the assigned works in LIBRARY.json, fenced, and the gate shows the replacement\'s abstract', async () => {
   const root = seed();

@@ -24,7 +24,7 @@ import { importBibliography, updateLibrary } from '../bin/lib/library.js';
 import { scriptedCli } from './lib/cli-env.js';
 import type { CliOutput } from './lib/export-fixture.js';
 import { fileHashes } from './lib/files.js';
-import { VISIBLE_ISLANDS_BIB } from './lib/verify-cli.js';
+import { corpusEntries, FABRICATED_BIB, VISIBLE_ISLANDS_BIB } from './lib/verify-cli.js';
 
 test('section-isolation: slug regex ^[a-z0-9-]+$ is enforced by strict path helpers (T-3-12, ARCH-02)',
   async () => {
@@ -127,21 +127,6 @@ const SECTIONS = [
   { slug: 'islands', title: 'Visible Islands', keys: ['leuchtner2022'] },
 ];
 
-/** The known-good corpus's entries for `keys`, as they are written there. */
-function corpusEntries(keys: string[]): string {
-  const corpus = readFileSync(new URL('./fixtures/pass1-known-good.bib', import.meta.url), 'utf8');
-  return keys.map((k) => {
-    const at = corpus.indexOf(`{${k},`);
-    assert.ok(at > 0, k);
-    const start = corpus.lastIndexOf('@', at);
-    return corpus.slice(start, corpus.indexOf('\n}\n', at) + 3);
-  }).join('\n');
-}
-
-const FABRICATED =
-  '@article{smith2024attention,\n  title = {Attention Mechanisms in Modern Transformer Architectures},\n  author = {Smith, A. B.},\n' +
-  '  year = {2024},\n  doi = {10.99999/fake.001}\n}\n';
-
 test('re-doing section 3 of 5 (verify, plan --revise, write --force, verify) changes nothing outside section 3', async () => {
   const root = mkdtempSync(join(tmpdir(), 'pensmith-section-isolation-'));
   const cli = redoCli();
@@ -155,7 +140,7 @@ test('re-doing section 3 of 5 (verify, plan --revise, write --force, verify) cha
       assigned_sources: s.keys, counterargument: false,
     })),
   }));
-  const bib = corpusEntries(['numpy-braced', 'encode-doi', 'salmonella', 'higgs-mass']) + '\n' + VISIBLE_ISLANDS_BIB('leuchtner2022') + '\n' + FABRICATED;
+  const bib = corpusEntries(['numpy-braced', 'encode-doi', 'salmonella', 'higgs-mass']) + '\n' + VISIBLE_ISLANDS_BIB('leuchtner2022') + '\n' + FABRICATED_BIB;
   await updateLibrary(root, (lib, at) => importBibliography(lib, bib, at, 'refs.bib'));
 
   // Each section planned, drafted and verified by the real CLI.
