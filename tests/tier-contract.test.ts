@@ -23,6 +23,7 @@ import { pensmithDataDir } from '../bin/lib/paths.js';
 import { sources } from '../bin/lib/sources/index.js';
 import { INTAKE_ANSWERS_JSON } from './lib/intake-answers.js';
 import { outlineTable } from './lib/outline-fixture.js';
+import { skillCommands } from './lib/skill.js';
 
 const CLI_BIN = 'dist/bin/pensmith.js';
 
@@ -1154,10 +1155,6 @@ test('tier-contract: 18-verb bijection re-asserted — list/open/sketch/add pres
 // CLI verbs the dispatcher registers. This re-pins that the verbs it relies on
 // for the single-command loop exist, and that UX02_VERBS stays at 16.
 
-function readSkill(rel: string): string {
-  return readFileSync(fileURLToPath(new URL('../' + rel, import.meta.url)), 'utf8');
-}
-
 const VERB_SET = new Set<string>(UX02_VERBS as readonly string[]);
 
 test('tier-contract: verb-shortcut parity — next/status/resume live in BOTH tier surfaces (UX-02, 07-02 graduated)', () => {
@@ -1166,10 +1163,10 @@ test('tier-contract: verb-shortcut parity — next/status/resume live in BOTH ti
     assert.ok(VERB_SET.has(verb), `Tier 2: "${verb}" must be a member of UX02_VERBS (07-02 promoted it to a real verb)`);
   }
   // Tier 1 surface: the plugin skill runs those same verbs.
-  const skill = readSkill('plugin/skills/pensmith/SKILL.md');
-  assert.match(skill, /`pensmith status`/, 'Tier 1: the pensmith skill must use `pensmith status`');
-  assert.match(skill, /`pensmith resume`/, 'Tier 1: the pensmith skill must use `pensmith resume`');
-  assert.match(skill, /`pensmith next`/, 'Tier 1: the pensmith skill must use `pensmith next`');
+  const shown = skillCommands();
+  for (const verb of ['status', 'resume', 'next']) {
+    assert.ok(shown.includes(verb), `Tier 1: the pensmith skill must run the ${verb} verb`);
+  }
 });
 
 test('tier-contract: no unplanned verb — UX02_VERBS stays at exactly 18 (T-07-02)', () => {

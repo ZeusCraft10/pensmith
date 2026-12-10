@@ -10,5 +10,27 @@
   "repository": "https://github.com/ZeusCraft10/pensmith",
   "license": "AGPL-3.0-or-later",
   "keywords": ["academic-writing", "citation-verification", "research", "papers"],
-  "privacyPolicyUrl": "https://github.com/ZeusCraft10/pensmith/blob/main/PRIVACY.md"
+  "privacyPolicyUrl": "https://github.com/ZeusCraft10/pensmith/blob/main/PRIVACY.md",
+  "network": {
+    "hosts": [
+      "api.anthropic.com",
+      "api.openai.com",
+      "api.openalex.org",
+      "api.crossref.org",
+      "api.datacite.org",
+      "doi.org",
+      "data.crosscite.org",
+      "japanlinkcenter.org",
+      "data.medra.org",
+      "ra.publications.europa.eu",
+      "export.arxiv.org",
+      "arxiv.org",
+      "eutils.ncbi.nlm.nih.gov",
+      "openlibrary.org",
+      "api.semanticscholar.org",
+      "api.unpaywall.org",
+      "html.duckduckgo.com",
+      "api.gptzero.me"
+    ]
+  }
 }

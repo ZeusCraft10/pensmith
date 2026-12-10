@@ -6,14 +6,14 @@
 // against a throwaway source repository and a bare "origin", the way the
 // workflow runs it against GitHub.
 
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { filesUnder } from './lib/files.js';
+import { filesUnder, treeModes } from './lib/files.js';
 
 const script = fileURLToPath(new URL('../scripts/release.mjs', import.meta.url));
 
@@ -99,11 +99,11 @@ function fixture(): Fixture {
     '.paper/', '.env', '*.log', '**/INTAKE.raw.local', '',
   ].join('\n'));
   setVersion(fx, '1.2.3');
-  put(path.join(fx.src, 'plugin', 'bin', 'pensmith'), '#!/bin/sh\nexec node "$(dirname "$0")/../dist/pensmith.mjs" "$@"\n');
+  put(path.join(fx.src, 'plugin', 'scripts', 'pensmith'), '#!/bin/sh\nexec node "$(dirname "$0")/../dist/pensmith.mjs" "$@"\n');
   // Committed without the executable bit; the release tree must set it anyway.
-  chmodSync(path.join(fx.src, 'plugin', 'bin', 'pensmith'), 0o644);
+  chmodSync(path.join(fx.src, 'plugin', 'scripts', 'pensmith'), 0o644);
   // A Windows shim keeps its CRLF line endings.
-  put(path.join(fx.src, 'plugin', 'bin', 'pensmith.cmd'), '@echo off\r\nnode "%~dp0\\..\\dist\\pensmith.mjs" %*\r\n');
+  put(path.join(fx.src, 'plugin', 'scripts', 'pensmith.cmd'), '@echo off\r\nnode "%~dp0\\..\\dist\\pensmith.mjs" %*\r\n');
   put(path.join(fx.src, 'plugin', 'skills', 'old', 'SKILL.md'), '---\nname: old\n---\n');
   // Root assets that `npm run bundle` copies into the payload.
   put(path.join(fx.src, 'templates', 'prompt.md'), 'You are a careful drafter.\nCite only mapped sources.\n');
@@ -116,17 +116,29 @@ function fixture(): Fixture {
   return fx;
 }
 
+/**
+ * A fixture whose next version, v1.2.4, adds `files` (paths from the
+ * repository root), each holding `contents`: committed, tagged, pushed and
+ * bundled, so ready to publish. It is removed when the test `t` ends.
+ */
+function tagged(t: TestContext, files: string[], contents: string): Fixture {
+  const fx = fixture();
+  t.after(() => rmSync(fx.root, { recursive: true, force: true }));
+  setVersion(fx, '1.2.4');
+  for (const f of files) put(path.join(fx.src, ...f.split('/')), contents);
+  commitAndTag(fx, 'v1.2.4');
+  git(fx, ['push', '-q', 'origin', 'main', '--tags']);
+  bundle(fx, 'build 1.2.4');
+  return fx;
+}
+
 const release = (fx: Fixture, ...args: string[]): Run => run(process.execPath, [script, ...args], fx.src, fx.env);
 
 /** The release branch on origin: path -> mode, or null if it does not exist. */
 function releaseFiles(fx: Fixture): Map<string, string> | null {
   const head = run('git', ['--git-dir', fx.origin, 'rev-parse', '--verify', '--quiet', 'refs/heads/release'], fx.root, fx.env);
   if (head.status !== 0) return null;
-  const listing = git(fx, ['--git-dir', fx.origin, 'ls-tree', '-r', '--full-tree', 'refs/heads/release'], fx.root);
-  return new Map(listing.split('\n').map((line) => {
-    const [meta, file] = line.split('\t');
-    return [file!, meta!.split(' ')[0]!];
-  }));
+  return treeModes(git(fx, ['--git-dir', fx.origin, 'ls-tree', '-r', '--full-tree', 'refs/heads/release'], fx.root));
 }
 
 /** origin's release history, newest first: subject and parent count. */
@@ -141,7 +153,7 @@ function releaseLog(fx: Fixture): Array<{ subject: string; parents: number }> {
 
 const show = (fx: Fixture, spec: string): string => git(fx, ['--git-dir', fx.origin, 'show', spec], fx.root);
 
-/** The exact bytes of a blob on origin, such as `refs/heads/release:bin/pensmith`. */
+/** The exact bytes of a blob on origin, such as `refs/heads/release:scripts/pensmith`. */
 function blob(fx: Fixture, spec: string): Buffer {
   const res = spawnSync('git', ['--git-dir', fx.origin, 'cat-file', 'blob', spec], { cwd: fx.root, env: fx.env });
   assert.equal(res.status, 0, `git cat-file blob ${spec}: ${res.stderr}`);
@@ -153,10 +165,10 @@ const PAYLOAD = [
   '.claude-plugin/plugin.json',
   'LICENSE',
   'THIRD-PARTY-NOTICES',
-  'bin/pensmith',
-  'bin/pensmith.cmd',
   'dist/hook.mjs',
   'dist/pensmith.mjs',
+  'scripts/pensmith',
+  'scripts/pensmith.cmd',
   'skills/old/SKILL.md',
   'templates/prompt.md',
 ];
@@ -189,7 +201,7 @@ test('the first publish creates the release branch with the built payload at its
   assert.ok(files, 'origin must have a release branch');
   assert.deepEqual([...files.keys()].sort(), ['.gitattributes', ...PAYLOAD].sort(),
     'exactly plugin/, gitignored build output included, its own .gitattributes, and nothing from outside it');
-  assert.equal(files.get('bin/pensmith'), '100755');
+  assert.equal(files.get('scripts/pensmith'), '100755');
   assert.equal(files.get('dist/pensmith.mjs'), '100755');
   assert.match(show(fx, 'refs/heads/release:dist/pensmith.mjs'), /build 1\.2\.3/);
   assert.deepEqual(releaseLog(fx), [{ subject: 'release v1.2.3', parents: 0 }]);
@@ -204,19 +216,35 @@ test('publish refuses a .gitattributes anywhere in the payload', (t) => {
   // A nested one would turn it back on for its directory, so an autocrlf
   // checkout would rewrite hash-pinned prompt templates with CRLF.
   for (const file of ['plugin/.gitattributes', 'plugin/skills/old/.gitattributes', 'templates/.gitattributes']) {
-    const fx = fixture();
-    t.after(() => rmSync(fx.root, { recursive: true, force: true }));
-    setVersion(fx, '1.2.4');
-    put(path.join(fx.src, ...file.split('/')), '*.md text eol=crlf\n');
-    commitAndTag(fx, 'v1.2.4');
-    git(fx, ['push', '-q', 'origin', 'main', '--tags']);
-    bundle(fx, 'build 1.2.4');
+    const fx = tagged(t, [file], '*.md text eol=crlf\n');
     const r = release(fx, 'publish', 'v1.2.4');
     assert.notEqual(r.status, 0, `${file} must be refused`);
     const shown = file.startsWith('plugin/') ? file : `plugin/${file}`;
     assert.ok(r.stderr.includes(`${shown} would change how the release branch checks out its files`), `${file}: ${r.stderr}`);
     assert.equal(releaseFiles(fx), null, `${file}: nothing may be published`);
   }
+});
+
+test('publish refuses a file in the payload\'s top-level bin/ folder', (t) => {
+  // claude.ai and Cowork do not install a plugin with files in its bin/
+  // folder, so one must never reach the release branch.
+  const sh = '#!/bin/sh\necho hi\n';
+  // A bin/ further down only shares the name: nothing puts it on PATH.
+  const nested = 'plugin/skills/old/bin/notes.sh';
+  for (const file of ['plugin/bin/pensmith', 'plugin/bin/tools/helper.sh']) {
+    const fx = tagged(t, [file, nested], sh);
+    const r = release(fx, 'publish', 'v1.2.4');
+    assert.notEqual(r.status, 0, `${file} must be refused`);
+    assert.ok(r.stderr.includes(file), `${file}: ${r.stderr}`);
+    assert.ok(!r.stderr.includes(nested), `only the top-level bin/ is refused: ${r.stderr}`);
+    assert.match(r.stderr, /claude\.ai refuses a plugin with files in its bin\/ folder/);
+    assert.match(r.stderr, /plugin\/scripts\//, 'the refusal says where executables go');
+    assert.equal(releaseFiles(fx), null, `${file}: nothing may be published`);
+  }
+  const fx = tagged(t, [nested], sh);
+  const r = release(fx, 'publish', 'v1.2.4');
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(releaseFiles(fx)!.has('skills/old/bin/notes.sh'));
 });
 
 test('a later publish commits on top of the previous release and drops removed files', (t) => {
@@ -328,14 +356,14 @@ test('a clone of the release branch has the payload bytes even with core.autocrl
   // Claude Code installs the release branch with a plain `git clone`, which
   // follows the user's git config. Windows' default core.autocrlf=true would
   // otherwise check out CRLF copies: a prompt template whose hash no longer
-  // matches its pin, and a bin/pensmith whose `#!/bin/sh\r` cannot run.
+  // matches its pin, and a scripts/pensmith whose `#!/bin/sh\r` cannot run.
   const fx = fixture();
   t.after(() => rmSync(fx.root, { recursive: true, force: true }));
   assert.equal(release(fx, 'publish', 'v1.2.3').status, 0);
   const clone = path.join(fx.root, 'installed');
   git(fx, ['-c', 'core.autocrlf=true', 'clone', '-q', '--depth', '1', '--branch', 'release', pathToFileURL(fx.origin).href, clone], fx.root);
 
-  for (const f of ['bin/pensmith', 'templates/prompt.md', 'skills/old/SKILL.md']) {
+  for (const f of ['scripts/pensmith', 'templates/prompt.md', 'skills/old/SKILL.md']) {
     assert.ok(!readFileSync(path.join(clone, ...f.split('/'))).includes(0x0d), `${f} must have no CR`);
   }
   for (const f of PAYLOAD) {

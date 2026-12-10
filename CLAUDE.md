@@ -32,7 +32,7 @@ Every section gets its own `.paper/sections/<N>/` folder with its own PLAN.md, D
 ## Owner decisions (2026-11-25)
 
 - **Path:** hybrid rebuild in 7 phases (`docs/audit/2026-11-24/REPORT.md` §3). Keep the deterministic core; replace the integration layer.
-- **No MCP server in v0.x.** Claude reaches the engine through the bundled `pensmith` CLI on the plugin's `bin/` PATH.
+- **No MCP server in v0.x.** Claude reaches the engine through the bundled `pensmith` CLI. The decision had it as a bare command from the plugin's `bin/` folder. It is run by path since 2026-12-10 because claude.ai refuses a plugin with a `bin/` folder. Running it by path is a default taken during the rebuild, not an owner decision: the owner has still to confirm it. The alternative is to keep `bin/` for Claude Code only and stop validating with `--strict`.
 - **Claim support:** auto-repair up to 2 rounds, then a per-claim acknowledgement bound to the claim's text hash blocks export. Compile is still allowed, and `--yolo` can't waive it. Hard blocks are unchanged: FABRICATED, MIS-CITED, quote NOT_FOUND, plus RETRACTED (acknowledgeable) and UNRESOLVED.
 - **Defaults the owner may revise:**
   - GPTZero runs only with a configured key, after one-time consent that defaults to no.
@@ -66,10 +66,10 @@ When asked development questions:
 ## Repo layout (v0.3)
 
 - `bin/` is the engine and CLI (TypeScript). `bin/lib/paths.ts` is the only place that resolves the package root (`packageRoot()`) and home directories. `bin/lib/http.ts` is the only egress, and `bin/lib/network-mode.ts` decides live, offline or cassette.
-- `plugin/` is the only installed payload. Git tracks only its hand-written files: the manifest, `skills/pensmith/SKILL.md`, `hooks/hooks.json`, the `bin/` shims and README. `npm run bundle` writes `plugin/dist/` (minified esbuild bundles of the CLI and the SessionStart hook) and copies `templates/`, `references/` and `LICENSE` in. All of that is gitignored. `npm run check` and CI build it before the tests.
-- There is no MCP server. Claude reaches the engine through the bundled `pensmith` CLI on the plugin's `bin/` PATH.
+- `plugin/` is the only installed payload. Git tracks only its hand-written files: the manifest, `skills/pensmith/SKILL.md`, `hooks/hooks.json`, the `scripts/` shims and README. It has no `bin/` folder, and a release refuses to publish one. The manifest lists the hosts the code names in a request under `network.hosts`. `npm run bundle` writes `plugin/dist/` (minified esbuild bundles of the CLI and the SessionStart hook) and copies `templates/`, `references/` and `LICENSE` in. All of that is gitignored. `npm run check` and CI build it before the tests.
+- There is no MCP server. Claude reaches the engine through the bundled `pensmith` CLI, which the skill runs by path: `node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs" <verb>`. Claude Code puts the install path in for the variable in the skill's text and in its `allowed-tools` rule, which approves that one command, and does not set the variable for the commands Claude runs. Nothing is put on PATH, and the `scripts/` shims are for a terminal only. (The owner has still to confirm running it by path; see the owner decisions above.)
 - The root `.claude-plugin/marketplace.json` installs `{"source":"github","repo":"ZeusCraft10/pensmith","ref":"release"}`. A `v*` tag runs `.github/workflows/release.yml`, which checks that tag, package.json and plugin.json versions are equal, runs `npm run check` and the plugin smoke, and then `scripts/release.mjs publish` commits the built `plugin/` as `release <tag>` on the `release` branch (fast-forward only). Until the first tag is pushed, install from a checkout: `npm ci && npm run bundle && claude --plugin-dir plugin`.
-- `npm run smoke:plugin` runs `claude plugin validate --strict` on `plugin/` and the marketplace, installs the exact release tree from a throwaway local marketplace (1 skill, 1 SessionStart hook, 0 MCP servers), and runs `pensmith --version` installed, through a symlink and through `npm link`.
+- `npm run smoke:plugin` runs `claude plugin validate --strict` on `plugin/` and the marketplace, installs the exact release tree from a throwaway local marketplace (1 skill, 1 SessionStart hook, 0 MCP servers, nothing in `bin/`), and runs `--version` with the installed skill's command, through the installed `scripts/pensmith`, through a symlink and through `npm link`.
 
 ## Reference repos to clone if needed
 

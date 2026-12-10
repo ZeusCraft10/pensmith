@@ -16,7 +16,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { renderVerbTable, extractTable } from '../scripts/verb-table.js';
-import { filesUnder } from './lib/files.js';
+import { requestHosts } from './lib/request-hosts.js';
 import {
   parseVerdictRows,
   renderPass1VerdictRow,
@@ -80,9 +80,9 @@ test('README install section says Node must be on PATH and how to check it', () 
 });
 
 test('README and the plugin README name the oldest Claude Code the plugin is tested with: the one CI installs', () => {
-  // Older Claude Code refuses parts of the plugin (its manifest, the bin/
-  // directory on PATH, hook fields), so the docs promise only the version
-  // the plugin smoke runs against.
+  // Older Claude Code refuses parts of the plugin (its manifest, hook
+  // fields), so the docs promise only the version the plugin smoke runs
+  // against.
   // tests/release-workflow.test.ts checks release.yml installs the same one.
   const pin = /npm install -g @anthropic-ai\/claude-code@(\d+\.\d+\.\d+)/.exec(read('.github/workflows/ci.yml'))?.[1];
   assert.ok(pin, 'ci.yml must install an exact Claude Code version');
@@ -96,6 +96,29 @@ test('README install steps match the plugin layout', () => {
   assert.match(readme, /plugin install pensmith@pensmith/);
   assert.match(readme, /npm link/);
   assert.ok(!/npm run build[\s\S]{0,200}\/plugin marketplace add/.test(readme), 'installing the plugin needs no build step');
+});
+
+test('the docs describe the plugin as it is laid out: no bin/ folder, and the CLI run by its path', () => {
+  // claude.ai refuses a plugin with files in its bin/ folder, so the plugin
+  // has none: no `pensmith` command is on the Bash tool's PATH, the skill
+  // runs the bundled CLI by its path, and the shims are in plugin/scripts/.
+  const docs = ['README.md', 'plugin/README.md', 'README-DEV.md', 'CONTRIBUTING.md', 'CLAUDE.md'];
+  const old: RegExp[] = [/on the Bash tool's `?PATH`?/, /off the Bash tool's `?PATH`?/, /on the plugin's `bin\/` PATH/, /`bin\/` shims/, /plugin\/bin\//];
+  for (const name of docs) {
+    const text = name === 'README.md' ? readme : read(name);
+    for (const re of old) assert.doesNotMatch(text, re, `${name} still describes the bin/ layout`);
+  }
+  for (const name of ['README-DEV.md', 'CONTRIBUTING.md', 'CLAUDE.md']) {
+    assert.match(read(name), /`scripts\/` shims/, `${name} must say where the shims are`);
+  }
+  assert.match(section(readme, 'Architecture'), /runs it by its path/);
+  assert.match(read('plugin/README.md'), /runs by its path/);
+  // The layout follows from a default the owner has not ruled on yet, and
+  // the project memory must say so rather than record it as their decision.
+  const memory = read('CLAUDE.md');
+  assert.match(memory, /by path since 2026-12-10/);
+  assert.match(memory, /claude\.ai refuses a plugin with a `bin\/` folder/);
+  assert.match(memory, /owner has still to confirm/);
 });
 
 test('README installs the latest release, or a checkout only after building its bundle', () => {
@@ -214,21 +237,6 @@ test('README says research does not read from Zotero yet', () => {
   assert.ok(row, 'README must document ZOTERO_API_KEY');
   assert.match(row, /research does not read from Zotero yet/i);
 });
-
-/** Hosts named in string literals of modules that send requests through bin/lib/http.ts. */
-function requestHosts(): Map<string, string[]> {
-  const hosts = new Map<string, string[]>();
-  for (const file of filesUnder(path.join(repoRoot, 'bin'), { keep: (n) => n.endsWith('.ts') })) {
-    const src = readFileSync(file, 'utf8');
-    if (!/from ['"](\.\.?\/)+(lib\/)?http\.js['"]/.test(src)) continue;
-    const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '').replace(/\s\/\/ .*$/gm, '');
-    for (const m of code.matchAll(/['"`]https?:\/\/([a-z0-9.-]+\.[a-z]{2,})/gi)) {
-      const host = m[1]!.toLowerCase();
-      hosts.set(host, [...(hosts.get(host) ?? []), path.relative(repoRoot, file)]);
-    }
-  }
-  return hosts;
-}
 
 test('PRIVACY.md names every host the shipped code sends requests to', () => {
   const hosts = requestHosts();

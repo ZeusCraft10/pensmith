@@ -625,7 +625,12 @@ export function decisionFlags(decision: RouterDecision): string[] {
   ];
 }
 
+/** The step the decision runs: its verb, section and flags (`plan 2 --revise`). */
+export function decisionStep(decision: RouterDecision): string {
+  return [decision.verb, ...('n' in decision ? [String(decision.n)] : []), ...decisionFlags(decision)].join(' ');
+}
+
 /** The command the decision runs, as the user would type it (`pensmith plan 2 --revise`). */
 export function decisionCommand(decision: RouterDecision): string {
-  return ['pensmith', decision.verb, ...('n' in decision ? [String(decision.n)] : []), ...decisionFlags(decision)].join(' ');
+  return `pensmith ${decisionStep(decision)}`;
 }

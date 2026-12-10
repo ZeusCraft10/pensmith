@@ -13,6 +13,9 @@ const TSX_LOADER = import.meta.resolve('tsx');
 
 export interface HookRun { status: number | null; stdout: string; stderr: string }
 
+/** A command in backticks that only a `pensmith` on PATH could run; the hook's context must hold none. */
+export const BARE_PENSMITH_COMMAND = /`pensmith(\s[^`]*)?`/;
+
 /**
  * Run the hook in `processCwd` with `stdin`. CLAUDE_PROJECT_DIR is set only
  * from `projectDir`; `env` adds further variables.
