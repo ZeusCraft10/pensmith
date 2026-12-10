@@ -22,6 +22,7 @@ import { readdirOrNullSync, removePath } from './atomic-write.js';
 import { EXIT_NEEDS_ANSWER } from './exit-codes.js';
 import { readJsonRecord, writeJsonRecord } from './json-record.js';
 import { paperGatesDir } from './paths.js';
+import { andList } from './verify/verdict-rows.js';
 import { sha256 } from './verify/verification-record.js';
 
 /** The gates that wait this way, and the verb that owns each. */
@@ -47,7 +48,6 @@ const YOLO_APPROVES: Readonly<Record<GateName, string>> = {
   export: 'the export',
 };
 
-const andList = (items: readonly string[]): string => `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
 const YOLO_NEVER = 'Never waives a citation verdict.';
 
 /** `--yolo` in the help of `next` and `resume`, which run whatever step is next. */

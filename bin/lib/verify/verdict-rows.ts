@@ -60,6 +60,12 @@ export function oneLine(s: string): string {
   return s.replace(/\s+/g, ' ');
 }
 
+/** `items` as a sentence lists them: "a", "a and b", "a, b and c". */
+export function andList(items: readonly (string | number)[]): string {
+  if (items.length <= 1) return String(items[0] ?? '');
+  return `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
+}
+
 /**
  * Render a Pass-1 verdict row (writer side — verify.ts).
  *

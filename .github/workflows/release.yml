@@ -62,7 +62,9 @@ jobs:
 
       # The full check skips a test whose tool is missing. These are the tests
       # that guard the trace-free export, so here a missing Pandoc or pdflatex
-      # fails. The script reads the file list from export.yml.
+      # fails. The script reads the file list from export.yml. It also sets
+      # the variable below itself, whoever runs it: the copy here is a second
+      # lock, so that this step requires the tools whatever the script does.
       - name: Export tests against real Pandoc and pdflatex
         env:
           PENSMITH_REQUIRE_EXPORT_TOOLS: '1'

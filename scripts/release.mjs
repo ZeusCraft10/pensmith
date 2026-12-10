@@ -103,15 +103,14 @@ function assertOnMain({ root, tag, remote }) {
   // remote-tracking ref says nothing about what the remote holds. Fetched
   // without a depth, so that in CI's one-commit checkout of the tag the
   // history from main's tip down to that commit is present to be walked.
-  let tip;
   try {
     git(['fetch', '--quiet', '--no-tags', remote, `refs/heads/${MAIN}`], { cwd: root });
-    tip = git(['rev-parse', '--verify', '--quiet', 'FETCH_HEAD^{commit}'], { cwd: root });
   } catch (err) {
     fail(`cannot read ${remote}/${MAIN}, so nothing shows that tag ${tag} is on it:\n${err.message}`);
   }
-  // Exit 0: the tagged commit is main's tip or one of its ancestors. Exit 1: it is not.
-  const res = spawnSync('git', ['merge-base', '--is-ancestor', tagged, tip], { cwd: root, encoding: 'utf8' });
+  // FETCH_HEAD is main's tip, as just fetched. Exit 0: the tagged commit is
+  // that tip or one of its ancestors. Exit 1: it is not.
+  const res = spawnSync('git', ['merge-base', '--is-ancestor', tagged, 'FETCH_HEAD'], { cwd: root, encoding: 'utf8' });
   if (res.status === 0) return;
   if (res.status !== 1) {
     fail(`cannot tell whether tag ${tag} is on ${remote}/${MAIN}:\n${(res.error?.message ?? res.stderr ?? '').trim()}`);
