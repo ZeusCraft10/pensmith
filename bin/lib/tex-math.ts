@@ -127,12 +127,15 @@ const ARGUMENT_OPENS = /\s*([{[])/y;
  * \label's or \tag's, and a comment anywhere else, up to the end of its
  * line, and in `inline` math up to the end of the formula: Pandoc reads an
  * inline formula's line breaks as spaces.
- * A comment that runs to the end of the formula and hides any text there
- * leaves the reader only what stands before it, which it may not convert:
- * `\frac a`, `\binom a`, `\text 5` or a stray `&` still wants more. Whether
- * it does turns on how many arguments each command takes, which is not known
- * here, so such a formula is read as typed whatever stands before the
- * comment. That errs toward typed (`$x = 5 % y$` converts).
+ * The reader does not always pass over a comment. Where an argument is still
+ * due (`\frac a`, `\binom a`, `x^`) it takes the `%` as that argument and
+ * reads the comment's text as part of the formula, a `\\` in it included,
+ * and what stands before a comment may not convert without what it hides
+ * (`\text 5`, a stray `&`). Whether an argument is due turns on how many
+ * each command takes, which is not known here, so a formula whose comment
+ * hides any text is read as typed, whatever stands before the comment and
+ * whichever line of a display formula it stands on. That errs toward typed
+ * (`$x = 5 % y$` converts).
  */
 export function structureTexmathCannotRead(tex: string, { inline = false } = {}): boolean {
   // The groups open where the scan stands, innermost last: what closes each,
@@ -174,13 +177,10 @@ export function structureTexmathCannotRead(tex: string, { inline = false } = {})
     const inText = top?.text === true && top.math !== true;
     if (m[0] === '%') {
       if (inText) continue;
-      const end = inline ? -1 : tex.indexOf('\n', m.index);
-      if (end >= 0) {
-        token.lastIndex = end;
-        continue;
-      }
-      if (tex.slice(m.index + 1).trim() !== '') return true;
-      break;
+      const lineEnd = inline ? -1 : tex.indexOf('\n', m.index);
+      const end = lineEnd < 0 ? tex.length : lineEnd;
+      if (tex.slice(m.index + 1, end).trim() !== '') return true;
+      token.lastIndex = end;
     } else if (m[0] === '$') {
       if (top?.text === true) top.math = !top.math;
     } else if (name === undefined) {
