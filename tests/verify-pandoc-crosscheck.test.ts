@@ -1082,7 +1082,7 @@ test('cross-check: a quotation Pandoc prints whose words are nowhere in the draf
   // reason leaves the lines out: it never asks lineList to word an empty list.
   const md = 'The survey covers point sets in general position [@k].';
   const reading: PandocReading = {
-    status: 'read', keys: ['k'], images: [], math: [], prose: printedAs(''), apiVersion: [1, 23, 1],
+    status: 'read', keys: ['k'], citedWithin: [], images: [], math: [], prose: printedAs(''), refsContainers: 0, apiVersion: [1, 23, 1],
     quotes: [{ block: false, text: 'words that stand nowhere in this draft at all', nested: false, before: [], after: [] }],
   };
   const { rows } = compareReadings(md, reading, { cites: [], quotes: [] });
