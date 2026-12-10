@@ -19,7 +19,7 @@
 
 import { withCitekey } from '../citekey.js';
 import { displayName, nameFromParts, presentNames } from '../author-normalize.js';
-import { arxivFromDoi, normalizeDoi, normalizeIsbn, sameDoi } from '../doi.js';
+import { arxivFromDoi, normalizeIsbn, otherDois } from '../doi.js';
 import { isPartOfBook } from '../library-item.js';
 import type { SourceCandidate } from '../schemas/source-candidate.js';
 import { allStrings, askRegistry, askSearch, contactParam, cslDateYear, definedFields, firstString, isGone, recordFromCsl, RETRACTION_STATUS_TTL_MS, type Lookup } from './work-record.js';
@@ -165,16 +165,13 @@ export async function search(
  * as published.
  */
 function publishedDois(msg: Record<string, unknown>): string[] {
-  const own = normalizeDoi(typeof msg['DOI'] === 'string' ? msg['DOI'] : '');
   const relation = msg['relation'];
   const named: unknown = relation !== null && typeof relation === 'object' ? (relation as Record<string, unknown>)['is-preprint-of'] : null;
-  const dois = (Array.isArray(named) ? named : [])
-    .map((r: unknown) => {
-      const link = r !== null && typeof r === 'object' ? (r as Record<string, unknown>) : {};
-      return link['id-type'] === 'doi' && typeof link['id'] === 'string' ? normalizeDoi(link['id']) : null;
-    })
-    .filter((doi): doi is string => doi !== null && !sameDoi(doi, own));
-  return [...new Set(dois)];
+  const ids = (Array.isArray(named) ? named : []).map((r: unknown) => {
+    const link = r !== null && typeof r === 'object' ? (r as Record<string, unknown>) : {};
+    return link['id-type'] === 'doi' ? link['id'] : null;
+  });
+  return otherDois(ids, typeof msg['DOI'] === 'string' ? msg['DOI'] : null);
 }
 
 /**

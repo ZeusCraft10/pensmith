@@ -196,6 +196,9 @@ interface RetractionDoi { doi: string; what: string }
 
 const publishedVersion = (doi: string): RetractionDoi => ({ doi, what: `its published version, DOI ${doi}, is listed as retracted` });
 
+/** The DOI of the work `record` describes: the record's, or else the DOI `id` looked it up by. */
+const ownDoi = (record: WorkRecord, id: WorkId): string | null => normalizeDoi(record.doi ?? '') ?? (id.kind === 'doi' ? id.value : null);
+
 /**
  * The DOIs OpenAlex is asked about for the work `record` describes: the
  * work's own DOI; the DOI of every other version the record names (a
@@ -205,7 +208,7 @@ const publishedVersion = (doi: string): RetractionDoi => ({ doi, what: `its publ
  * when it knows it.
  */
 function retractionDois(record: WorkRecord, id: WorkId): RetractionDoi[] {
-  const own = normalizeDoi(record.doi ?? '') ?? (id.kind === 'doi' ? id.value : null);
+  const own = ownDoi(record, id);
   const out: RetractionDoi[] = [];
   if (own) out.push({ doi: own, what: 'listed as retracted' });
   const isPreprint = id.kind === 'arxiv' || (own !== null && arxivFromDoi(own) !== null);
@@ -227,7 +230,7 @@ function retractionDois(record: WorkRecord, id: WorkId): RetractionDoi[] {
  * names another version already.
  */
 async function arxivPublishedVersion(record: WorkRecord, id: WorkId): Promise<{ dois: RetractionDoi[]; note: string | null }> {
-  const own = normalizeDoi(record.doi ?? '') ?? (id.kind === 'doi' ? id.value : null);
+  const own = ownDoi(record, id);
   const arxivId = own ? arxivFromDoi(own) : null;
   if (!arxivId || (record.relatedDois ?? []).length > 0) return { dois: [], note: null };
   const r = await lookupArxiv(arxivId);
