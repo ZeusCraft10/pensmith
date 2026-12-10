@@ -59,7 +59,7 @@ Defaults (the owner may revise these later):
 - **Model IDs:** model IDs appear only as functional configuration values. Never add comments or prose stating which AI model wrote the code.
 - **Commits:** small, imperative conventional-commit subjects (`fix(verify): …`). Every commit message ends with exactly these two lines:
   ```
-  Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+  Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
   Claude-Session: https://claude.ai/code/session_01HhSkxqB7QtgUKSpvttjKii
   ```
   Commit only on the current branch `akhil/intelligent-franklin-vvn8rx`. Never push; the controller pushes after verification.
