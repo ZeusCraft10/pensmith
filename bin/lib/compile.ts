@@ -410,6 +410,11 @@ export async function runCompile(opts: RunCompileOpts): Promise<CompileResult> {
     const recheckRefused: RefusedSection[] = [];
     const stalenessResolved: StalenessEntry[] = [];
     const manifestSections: ManifestSection[] = [];
+    // Refuse for `reasons`, once the sections are read: each is warned of, and no DRAFT.md is written.
+    const refuseFor = (reasons: string[]): Promise<CompileResult> => {
+      for (const r of reasons) warn(`REFUSE: ${r}`);
+      return refuse(opts.paperRoot, warn, { refused: true, refuseReasons: reasons, sectionsCount: loaded.length, staleResolvedCount: stalenessResolved.length });
+    };
 
     for (const os of ordered) {
       const where = `section ${os.n} (${os.slug})`;
@@ -494,15 +499,7 @@ export async function runCompile(opts: RunCompileOpts): Promise<CompileResult> {
 
     // Refuse: no DRAFT.md is written, so a bad citation never escapes.
     await writeCompileRefusal(opts.paperRoot, recheckRefused);
-    if (refuseReasons.length > 0) {
-      for (const r of refuseReasons) warn(`REFUSE: ${r}`);
-      return refuse(opts.paperRoot, warn, {
-        refused: true,
-        refuseReasons,
-        sectionsCount: loaded.length,
-        staleResolvedCount: stalenessResolved.length,
-      });
-    }
+    if (refuseReasons.length > 0) return refuseFor(refuseReasons);
 
     // ---- Step 2: concatenate in outline order --------------------------------
     // Keep per-section draft strings so per-boundary smoothing can replace only
@@ -526,13 +523,7 @@ export async function runCompile(opts: RunCompileOpts): Promise<CompileResult> {
           `are set by position, ${why} — give it a label no other section uses, in its definition and wherever the section refers ` +
           `to it, then run 'pensmith verify ${r.n}' and compile again`;
       });
-      for (const r of reasons) warn(`REFUSE: ${r}`);
-      return refuse(opts.paperRoot, warn, {
-        refused: true,
-        refuseReasons: reasons,
-        sectionsCount: loaded.length,
-        staleResolvedCount: stalenessResolved.length,
-      });
+      return refuseFor(reasons);
     }
     const drafts = labelled.texts;
 
@@ -647,14 +638,7 @@ export async function runCompile(opts: RunCompileOpts): Promise<CompileResult> {
     // through the same function the exporter does.
     const { cites: rendered, unknownCited: missing } = exportCitations(compiled, new Set(bib.entries.keys()));
     if (missing.length > 0) {
-      const reasons = missing.map((key) => `citation [@${key}] has no entry in .paper/CITATIONS.bib — re-run research or \`pensmith add\` it, then verify`);
-      for (const r of reasons) warn(`REFUSE: ${r}`);
-      return refuse(opts.paperRoot, warn, {
-        refused: true,
-        refuseReasons: reasons,
-        sectionsCount: loaded.length,
-        staleResolvedCount: stalenessResolved.length,
-      });
+      return refuseFor(missing.map((key) => `citation [@${key}] has no entry in .paper/CITATIONS.bib — re-run research or \`pensmith add\` it, then verify`));
     }
 
     await invalidateExport(opts.paperRoot, warn);
