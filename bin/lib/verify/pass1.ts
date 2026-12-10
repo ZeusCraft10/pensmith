@@ -52,6 +52,7 @@ import {
   findCitations,
   findRawCitations,
   findUnparseableCitations,
+  isIdentifierKind,
   OBJECT_MARK,
   rawCitationsInProse,
   rawCitationsInTypedMath,
@@ -582,9 +583,11 @@ export async function runPass1(
   // the text differently from Pandoc (as math or code, say, or in a spelling
   // it does not know), so it blocks rather than passing. Pandoc prints a
   // typed citation the draft escapes (`\[1]`) with the escape dropped, so one
-  // that holds a bracket the draft escapes is none (escapedBrackets). An
-  // entry read as its whole line is one whatever brackets it holds, as in a
-  // draft.
+  // that holds a bracket the draft escapes is none (escapedBrackets). That
+  // holds for the kinds an escaped bracket makes text in a draft: an author
+  // and year, a numeric marker, a volume and its pages. An identifier is one
+  // whatever brackets it holds (only code says a DOI is text), and so is an
+  // entry read as its whole line.
   if (opts.pandocProse) {
     const prose = opts.pandocProse;
     const shown = prose.text.replaceAll(OBJECT_MARK, '…');
@@ -592,7 +595,7 @@ export async function runPass1(
     const isEscaped = (printed: string): boolean => (escaped ??= escapedBrackets(draftMd))(printed);
     for (const raw of rawCitationsInProse(prose)) {
       const where = `Pandoc prints it as text: "${excerpt(shown, raw.start, raw.raw.length)}", where the verifier's own reading of the draft found none`;
-      report(raw.kind, raw.raw, where, raw.whole ? undefined : isEscaped);
+      report(raw.kind, raw.raw, where, raw.whole || isIdentifierKind(raw.kind) ? undefined : isEscaped);
     }
   }
   for (const u of findUnparseableCitations(draftMd, cites)) {

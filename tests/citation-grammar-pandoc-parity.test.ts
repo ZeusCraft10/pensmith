@@ -33,7 +33,7 @@ import { namedEntities } from '../bin/lib/html-entities.js';
 import { needsTool } from './lib/export-fixture.js';
 import {
   DISPLAY_MATH_IN_DEFINITION, DOLLAR_IN_ITEM_CODE, DOLLAR_IN_SPLIT_FENCE, DOLLAR_NOT_IN_ITEM_CODE, LAZY_ITEM_IN_NOTE, MATH_ENDS, MATH_RUNS_ON,
-  quotationAfterMathInDefinition, TYPED_AS_ONLY_PANDOC_READS, TYPED_IN_MISREAD_BLOCK, type TypedInMisreadBlock,
+  ESCAPED_DOI_IN_MISREAD_BLOCK, quotationAfterMathInDefinition, TYPED_AS_ONLY_PANDOC_READS, TYPED_IN_MISREAD_BLOCK, type TypedInMisreadBlock,
 } from './lib/math-lines.js';
 
 /** Pandoc's AST of `md`, read as the export and the cross-check read it (PANDOC_READER). */
@@ -439,7 +439,7 @@ test('pandoc parity: every typed citation Pandoc prints is one the grammar repor
 // part of a formula or does not know their spelling, so Pandoc's own prose
 // is what blocks them. A case the grammar comes to read as Pandoc does fails
 // here; move it to TYPED_CORPUS then.
-const TYPED_PANDOC_ONLY: readonly TypedInMisreadBlock[] = [...TYPED_IN_MISREAD_BLOCK, ...TYPED_AS_ONLY_PANDOC_READS];
+const TYPED_PANDOC_ONLY: readonly TypedInMisreadBlock[] = [...TYPED_IN_MISREAD_BLOCK, ...ESCAPED_DOI_IN_MISREAD_BLOCK, ...TYPED_AS_ONLY_PANDOC_READS];
 
 test("pandoc parity: where the grammar still reads a draft differently, Pandoc's prose gives the typed citations it misses", needsTool('pandoc'), async () => {
   const extra = await Promise.all(TYPED_PANDOC_ONLY.map(({ md }) => typedOnlyPandocPrints(md)));

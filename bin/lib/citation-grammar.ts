@@ -2274,9 +2274,11 @@ function trimIdentifier(raw: string): string {
   return trimIdentifierTail(raw, '!?’”>}$…');
 }
 
+/** Whether `kind` is an identifier typed as text: a DOI, an arXiv ID or a PubMed ID, bare, prefixed or as a link. */
+export const isIdentifierKind = (kind: RawCitationKind): boolean => kind === 'doi' || kind === 'arxiv' || kind === 'pmid';
+
 /** The text of a match of a typed citation's pattern: an identifier trimmed as one (trimIdentifier), anything else without trailing space. */
-const matchedText = (kind: RawCitationKind, s: string): string =>
-  kind === 'doi' || kind === 'arxiv' || kind === 'pmid' ? trimIdentifier(s) : s.trimEnd();
+const matchedText = (kind: RawCitationKind, s: string): string => (isIdentifierKind(kind) ? trimIdentifier(s) : s.trimEnd());
 
 /**
  * The text Pandoc prints as prose in a draft (verify/pandoc-reading.ts), with

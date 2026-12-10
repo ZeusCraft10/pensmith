@@ -21,8 +21,8 @@ import { join } from 'node:path';
 import { citingDraft, rawKeys, VISIBLE_ISLANDS_BIB, verifySection, type VerifiedSection } from './lib/verify-cli.js';
 import { compiledPaper, fakePandocPath, needsTool, pathWithoutPandoc, runCli } from './lib/export-fixture.js';
 import {
-  TYPED_AFTER_ENDED_MATH, TYPED_AFTER_RUN_ON_MATH, TYPED_AS_ONLY_PANDOC_READS, TYPED_IN_LAZY_NOTE, TYPED_IN_MISREAD_BLOCK, typedRows,
-  type TypedCitations, type TypedInMisreadBlock,
+  ESCAPED_DOI_IN_MISREAD_BLOCK, TYPED_AFTER_ENDED_MATH, TYPED_AFTER_RUN_ON_MATH, TYPED_AS_ONLY_PANDOC_READS, TYPED_IN_LAZY_NOTE, TYPED_IN_MISREAD_BLOCK,
+  typedRows, type TypedCitations, type TypedInMisreadBlock,
 } from './lib/math-lines.js';
 import { compareReadings, readWithPandoc, type PandocMath, type PandocQuote, type PandocReading } from '../bin/lib/verify/pandoc-reading.js';
 import { findQuotes, findRawCitations, rawCitationsInProse, type PrintedProse } from '../bin/lib/citation-grammar.js';
@@ -739,6 +739,14 @@ test('cross-check: through the real verify and done, a typed citation spelled as
   await onlyPandocBlocks(TYPED_AS_ONLY_PANDOC_READS);
 });
 
+// An escaped bracket says that an author and year, a numeric marker or a
+// volume is text. A DOI is one whatever brackets it holds, escaped or not:
+// the docx held each of these, as Pandoc prints the DOI where the grammar
+// read a formula.
+test('cross-check: through the real verify and done, a DOI with an escaped bracket that Pandoc prints where the grammar reads math is RAW_CITATION and blocks', needsTool('pandoc'), async () => {
+  await onlyPandocBlocks(ESCAPED_DOI_IN_MISREAD_BLOCK);
+});
+
 // A DOI typed with Markdown in it, the grammar's row for it, and the text
 // Pandoc 3.1.3 prints for it: the quotes curled, the marks of emphasis,
 // strong emphasis, superscript and subscript dropped, an entity decoded.
@@ -831,6 +839,13 @@ test("Pass 1 reads no typed citation in Pandoc's prose that the draft escapes, q
   assert.deepEqual(
     await raw('See \\[*1*] and *12*\\(3), 45-67 and Smith *et al.* \\(2020).\n', proseWith('See [1] and 12(3), 45-67 and Smith et al. (2020).', {}, ['1', '12', 'et al.'])),
     [],
+  );
+  // An identifier is one whatever bracket the draft escapes in it: only
+  // code says a DOI, an arXiv ID or a PubMed link is text.
+  assert.deepEqual(await raw('    code 10.9999/ab\\(1\\)c and 10.9999/cd\\[2\\]e\n', 'code 10.9999/ab(1)c and 10.9999/cd[2]e'), ['10.9999/ab(1)c', '10.9999/cd[2]e']);
+  assert.deepEqual(
+    await raw('    code https://arxiv.org/abs/2101.00001\\(v2\\) and https://pubmed.ncbi.nlm.nih.gov/12345/\\[x\\]\n', 'code https://arxiv.org/abs/2101.00001(v2) and https://pubmed.ncbi.nlm.nih.gov/12345/[x]'),
+    ['https://arxiv.org/abs/2101.00001(v2)', 'https://pubmed.ncbi.nlm.nih.gov/12345/[x]'],
   );
   // An entry read as its whole line is one whatever bracket it holds, escaped or not.
   assert.deepEqual(

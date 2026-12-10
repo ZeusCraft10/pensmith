@@ -551,6 +551,32 @@ export const TYPED_IN_MISREAD_BLOCK: readonly TypedInMisreadBlock[] = [
 ];
 
 /**
+ * Drafts whose DOI holds a bracket the draft escapes, in shapes of
+ * TYPED_IN_MISREAD_BLOCK: the grammar takes the DOI for part of a formula,
+ * and Pandoc prints it as text with the escapes dropped. An escaped bracket
+ * says that an author and year, a numeric marker or a volume is text; an
+ * identifier is one whatever its brackets, as in a draft, where only code
+ * says it is text. Pandoc's own prose must block it.
+ */
+export const ESCAPED_DOI_IN_MISREAD_BLOCK: readonly TypedInMisreadBlock[] = [
+  {
+    shape: 'a DOI with escaped round brackets in a table of one column',
+    md: 'A bound $x\n---\nin 10.1016/S0140-6736\\(15\\)60692-4 it holds y$ here.',
+    rows: ['10.1016/S0140-6736(15)60692-4'],
+  },
+  {
+    shape: 'a DOI with escaped round brackets in an indented code block in a block quote',
+    md: '> A quoted line.\n>\n>     code $x\n> in 10.9999/ab\\(1\\)c it holds y$ here.',
+    rows: ['10.9999/ab(1)c'],
+  },
+  {
+    shape: 'a DOI with escaped square brackets in a fenced code block after a blank line in a note',
+    md: 'Text[^1].\n\n[^1]: A note.\n\n    ~~~\n    code $x\n    ~~~\n    in 10.9999/ab\\[1\\]c it holds y$ here.',
+    rows: ['10.9999/ab[1]c'],
+  },
+];
+
+/**
  * Typed citations spelled so that the grammar alone reports none of them
  * (README "Known limits"), though Pandoc 3.1.3 prints each as the citation
  * it is: a page range or a marker's range typed with `--`, which Pandoc
