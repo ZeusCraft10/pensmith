@@ -10,6 +10,7 @@ The full spec lives in `PRD.md` — that's the source of truth. When asked anyth
 
 **Current status (2026-12-10):** a full audit on 2026-11-25 found the v0.2.0 build not shippable, and a hybrid rebuild is under way (`docs/plans/`). Phase 1 (installable, honest core) is built on `akhil/intelligent-franklin-vvn8rx`. At `dff2149` strict plugin validation, the plugin smoke, `npm run check` and the export lane pass, and live probes against the real registries give the right verdicts. It is an alpha:
 - drafting still needs an API key until Phase 2 (no-key Tier 1);
+- the Phase 2 plan is a draft waiting for the owner: `docs/plans/2026-12-10-phase-2-no-key-tier-1.md`, with six questions at its end and its inputs in `docs/plans/phase-2-inputs/`. Nothing in it is built;
 - a second review left 146 unverified findings in `docs/audit/2026-12-10/`. Plan tasks H13 and H14 fixed the 19 integrity-critical ones. The other 127 are neither verified nor fixed, and that folder's README lists what the two tasks' own reviews left open;
 - three choices are waiting for the owner: how far the reader of citations typed as text should go, whether `done` needs Pandoc for every format, and how the skill spells the CLI command.
 
