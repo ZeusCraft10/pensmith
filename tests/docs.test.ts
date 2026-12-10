@@ -16,7 +16,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { renderVerbTable, extractTable } from '../scripts/verb-table.js';
-import { filesUnder } from './lib/files.js';
+import { requestHosts } from './lib/request-hosts.js';
 import {
   parseVerdictRows,
   renderPass1VerdictRow,
@@ -214,21 +214,6 @@ test('README says research does not read from Zotero yet', () => {
   assert.ok(row, 'README must document ZOTERO_API_KEY');
   assert.match(row, /research does not read from Zotero yet/i);
 });
-
-/** Hosts named in string literals of modules that send requests through bin/lib/http.ts. */
-function requestHosts(): Map<string, string[]> {
-  const hosts = new Map<string, string[]>();
-  for (const file of filesUnder(path.join(repoRoot, 'bin'), { keep: (n) => n.endsWith('.ts') })) {
-    const src = readFileSync(file, 'utf8');
-    if (!/from ['"](\.\.?\/)+(lib\/)?http\.js['"]/.test(src)) continue;
-    const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '').replace(/\s\/\/ .*$/gm, '');
-    for (const m of code.matchAll(/['"`]https?:\/\/([a-z0-9.-]+\.[a-z]{2,})/gi)) {
-      const host = m[1]!.toLowerCase();
-      hosts.set(host, [...(hosts.get(host) ?? []), path.relative(repoRoot, file)]);
-    }
-  }
-  return hosts;
-}
 
 test('PRIVACY.md names every host the shipped code sends requests to', () => {
   const hosts = requestHosts();

@@ -31,6 +31,7 @@ import { parse as parseYaml } from 'yaml';
 import { builtPluginFile } from './lib/built-plugin.js';
 import { fileHashes, filesUnder } from './lib/files.js';
 import { hookInput } from './lib/hook.js';
+import { requestHosts } from './lib/request-hosts.js';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const pluginDir = path.join(repoRoot, 'plugin');
@@ -105,6 +106,29 @@ test('plugin.json carries the required metadata and nothing that overrides disco
   assert.match(String(manifest['description']), /alpha/i, 'the description must say this is an alpha');
   // The SessionStart hook and the CLI run `node`, which the native installer does not provide.
   assert.match(String(manifest['description']), /Node\.js 22\.12\+? (or newer )?on (your )?PATH/, 'the description must name the Node requirement');
+});
+
+test('plugin.json lists under network.hosts the hosts the code names in a request, and no other', () => {
+  // The field allows and blocks nothing: it tells a reader, and `claude plugin
+  // validate`, what the plugin reaches. So it is checked against the code.
+  const declared = readJson<{ network?: { hosts?: unknown } }>(at('.claude-plugin', 'plugin.json')).network?.hosts;
+  assert.ok(Array.isArray(declared) && declared.every((h) => typeof h === 'string'), 'plugin.json must list network.hosts');
+  const hosts = declared as string[];
+  const named = requestHosts();
+  const undeclared = [...named.keys()].filter((h) => !hosts.includes(h));
+  assert.deepEqual(undeclared, [], `not in network.hosts: ${undeclared.map((h) => `${h} (${named.get(h)!.join(', ')})`).join('; ')}`);
+  assert.deepEqual(hosts.filter((h) => !named.has(h)), [], 'network.hosts lists a host no code names');
+  assert.equal(new Set(hosts).size, hosts.length, 'a host is listed twice');
+  // A host name as the sandbox's domain lists take it: no scheme, path or wildcard.
+  for (const h of hosts) assert.match(h, /^[a-z0-9-]+(\.[a-z0-9-]+)+$/, `"${h}" must be a bare host name`);
+  // PRIVACY.md says when each is contacted and what is sent, and that the
+  // hosts of an added page or an open-access PDF cannot be listed.
+  const privacy = readFileSync(path.join(repoRoot, 'PRIVACY.md'), 'utf8');
+  for (const h of hosts) assert.ok(privacy.includes(`\`${h}\``), `PRIVACY.md must name ${h}`);
+  const note = privacy.split(/\n\s*\n/).find((para) => para.includes('network.hosts'));
+  assert.ok(note, 'PRIVACY.md must say what the manifest\'s network.hosts list is');
+  assert.match(note, /allows and blocks nothing/);
+  assert.match(note, /cannot name/);
 });
 
 test('the payload has no package.json or lockfile, so no npm install ever runs', () => {

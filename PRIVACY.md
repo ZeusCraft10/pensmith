@@ -38,6 +38,12 @@ on your own machine works.
 | `html.duckduckgo.com` | The plagiarism check during `pensmith done` | Up to ten phrases of up to eight words, one per paragraph, each searched as an exact quoted phrase. A search DuckDuckGo blocks or does not answer is reported as not checked. |
 | `api.gptzero.me` | The AI-likelihood score during `pensmith done`, only with `GPTZERO_API_KEY` set and your consent: asked once per paper at a terminal (default no) or given with `pensmith done --score`, and kept in `.paper/config.toml`. `--yolo` never gives it, and `--no-score` skips the score | Your paper text, cut to 50 KB. |
 
+The plugin's manifest (`plugin.json`) lists the hosts this table names under
+`network.hosts`, so `claude plugin validate` and anyone reading the manifest
+can see them. That list allows and blocks nothing. It cannot name the
+publisher and repository hosts of an open-access PDF, the host of a page you
+add by its URL, or a model endpoint you configure yourself.
+
 When `PENSMITH_CONTACT_EMAIL` is set, it goes only to the registries whose
 polite-use policies ask for a contact address: `api.crossref.org`,
 `api.openalex.org`, `api.unpaywall.org` and `eutils.ncbi.nlm.nih.gov`, in the
