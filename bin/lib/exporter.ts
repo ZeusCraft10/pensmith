@@ -37,7 +37,7 @@ import JSZip from 'jszip';
 import { PDFDict, PDFDocument, PDFName, PDFRef, PDFStream } from 'pdf-lib';
 import { cslFilePath, renderCitationsInDocument, SUPPORTED_STYLES, type RenderedCitations } from './citations.js';
 import { atomicRename, atomicWriteFile, ensureDir, makeTempDir, readdirGuarded, readFileGuarded, removePath, type AtomicWriteOptions } from './atomic-write.js';
-import { citedKeys, exportCitations, findCitations, type Citation } from './citation-grammar.js';
+import { citedKeys, codeRanges, exportCitations, findCitations, inSorted, type Citation } from './citation-grammar.js';
 import { cslHtmlToLatex, cslHtmlToMarkdown, escapeLatexText } from './csl-html.js';
 import { readBibEntries, readIdentifierFields, selectEntries, toBibtex, toRis, type CslEntry } from './export-bib.js';
 import { isPandocPresent, isPdfEnginePresent, programToRun, relativeEntryReason, relativeEntryRemedy, relativePathProgram } from './ecosystem-presence.js';
@@ -677,12 +677,16 @@ const OWN_NOTE_DEFINITION = /^(?:[ \t>]|[-*+][ \t]|\d{1,9}[.)][ \t])*\[\^(\d+-[^
 
 /**
  * The notes of `md` that compile wrote a label for and no mark refers to, by
- * the text alone: the label stands nowhere in it but in its definitions. An
- * export made without Pandoc has no warning of Pandoc's to read.
+ * the text alone: the label stands nowhere in it but in its definitions. A
+ * definition shown in code is no note. An export made without Pandoc has no
+ * warning of Pandoc's to read.
  */
 function ownNotesUnmarked(md: string): string[] {
+  const code = codeRanges(md);
   const defined = new Map<string, number>();
-  for (const m of md.matchAll(OWN_NOTE_DEFINITION)) defined.set(m[1]!, (defined.get(m[1]!) ?? 0) + 1);
+  for (const m of md.matchAll(OWN_NOTE_DEFINITION)) {
+    if (!inSorted(code, m.index + m[0].indexOf('['))) defined.set(m[1]!, (defined.get(m[1]!) ?? 0) + 1);
+  }
   return [...defined].filter(([label, times]) => md.split(`[^${label}]`).length - 1 === times).map(([label]) => `[^${label}]`);
 }
 

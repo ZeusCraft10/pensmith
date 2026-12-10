@@ -652,5 +652,7 @@ test('export: a Markdown or offline LaTeX export of a manuscript with a note com
     // With its mark, and under a label the author typed, the note exports.
     await (await exportOf(body('[^2--1]', '2--1'), format)).run;
     await (await exportOf(body('', 'spare'), format)).run;
+    // A definition shown in a code block is no note.
+    await (await exportOf('# Tidal Barrages\n\nBarrages trap sediment [@zeta2020, p. 5]. A note is typed so:\n\n```\n[^2-1]: The text of the note.\n```\n', format)).run;
   }
 });
