@@ -68,8 +68,9 @@ repairs ONE verifier-flagged citation rather than authoring a fresh PLAN.md:
    voice line is threaded into the swap prompt vars).
 3. **Propose a swap** — invoke the hash-pinned `revise-swap` prompt (D-05)
    with the works LIBRARY.json holds for `assigned_sources` (title, authors,
-   year, venue, abstract; `bin/lib/source-context.ts`) and the citing
-   sentence, both inside the untrusted-data fence, and `ReviseSwapSchema` as
+   year, venue, abstract; `bin/lib/source-context.ts`), the citing sentence
+   and the verifier's reason (which quotes the registry's title and journal),
+   each inside the untrusted-data fence, and `ReviseSwapSchema` as
    the answer's JSON Schema. REJECT the answer if `action ∉ {swap, remove}`,
    if `replacement_citekey ∉ assigned_sources` (no new citekeys ever reach
    DRAFT.md), or if the replacement is a work this VERIFICATION.md itself
