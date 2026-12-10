@@ -526,7 +526,9 @@ const typedKinds = (entry = 'Ghost G. Title. J Things. 2020;4(1):11-20.'): strin
  * the source's own; a note's text is no part of the quotation its mark
  * stands in, so there the numeric marker blocks too. So does one typed
  * between guillemets there, which the grammar read in no quotation, though
- * the draft quotes a marker of the same text elsewhere.
+ * the draft quotes a marker of the same text elsewhere, and one beside a
+ * code span that holds the same marker after a backslash, which escapes
+ * nothing in code.
  */
 export const TYPED_IN_MISREAD_BLOCK: readonly TypedInMisreadBlock[] = [
   {
@@ -535,6 +537,11 @@ export const TYPED_IN_MISREAD_BLOCK: readonly TypedInMisreadBlock[] = [
     rows: ['12(3), 45-67', '2020;4(1):11-20'],
   },
   { shape: 'a table of one column', md: `A bound $x\n---\n${typedKinds()}`, rows: ['12(3), 45-67', '[1]', '2020;4(1):11-20'] },
+  {
+    shape: 'a numeric marker in a table of one column, beside a backslash and a bracket in a code span',
+    md: 'The pattern `\\[1]` matches a marker.\n\nA bound $x\n---\nin [1] it holds y$ here.',
+    rows: ['[1]'],
+  },
   {
     shape: 'a numeric marker between guillemets in a table of one column, beside one the draft quotes',
     md: 'They write « as [1] shows » there.\n\nA bound $x\n---\nas shown in «[1]» y$ here.',

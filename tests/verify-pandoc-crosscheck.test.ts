@@ -925,6 +925,13 @@ test("Pass 1 reads no typed citation in Pandoc's prose that the draft escapes, q
   assert.deepEqual(await raw('See \\[1], Smith \\(2020), \\(Doe, 2019) and 3\\(2), 1-10.\n', 'See [1], Smith (2020), (Doe, 2019) and 3(2), 1-10.'), []);
   // Each escape passes one token: a second `[1]` that only Pandoc prints blocks.
   assert.deepEqual(await raw('See \\[1] and $x$.\n', 'See [1] and\n[1].'), ['[1]']);
+  // A backslash before a bracket in code escapes nothing: Pandoc prints the
+  // code as typed, backslash and all, so it passes no token elsewhere.
+  assert.deepEqual(await raw('The regex `\\[1]` matches, and $x$.\n', 'The regex \uFFFC matches, and\n[1].'), ['[1]']);
+  assert.deepEqual(await raw('~~~\nre.match(r"\\[1]")\n~~~\n\nA bound $x$.\n', '\n\n\nA bound\n[1].\n'), ['[1]']);
+  // An escaped token that wraps in a block quote is found in the draft past
+  // the `>` that opens its second line.
+  assert.deepEqual(await raw('> As Smith\n> \\(2020) shows, and\n> > Doe\n> > \\(2019) too.\n', '\nAs Smith\n(2020) shows, and\n\nDoe\n(2019) too.\n'), []);
   // So is a bracket escaped in a spelling the grammar does not read, which
   // only Pandoc prints as a citation: a range typed `--`, a no-break space
   // typed `\ `, a marker or a volume in emphasis.

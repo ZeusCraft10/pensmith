@@ -2211,8 +2211,9 @@ const TEXT_COMMAND = new RegExp(String.raw`\\(?:${[...TEXT_COMMANDS, 'mathrm', S
 const spacedTex = (tex: string): string => tex.replace(/\s+/g, ' ').trim();
 
 // A block quote's markers at the start of a line: Pandoc reads them as the
-// quote's, so a formula that wraps in a block quote holds none of them.
-const QUOTE_MARKERS = /\n[ \t]*(?:>[ \t]?)+/g;
+// quote's, so a formula or a phrase that wraps in a block quote holds none
+// of them.
+export const QUOTE_MARKERS = /\n[ \t]*(?:>[ \t]?)+/g;
 
 /**
  * The TeX of the span of math `body` inside one pair of delimiters: `$$` when

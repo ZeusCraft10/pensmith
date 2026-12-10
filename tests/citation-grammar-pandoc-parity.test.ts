@@ -424,6 +424,8 @@ const TYPED_CORPUS = [
   'Ghost, Phantom Letters, vol. 3, `c` pp. 1-10.',
   // A bracket escaped in a spelling only Pandoc reads as a citation is no citation either.
   'See \\[2--4] here and \\(USSR, 1922--1991) there, as Smith\\ \\(2020) and Doe *et al.* \\(2019) show, with \\[*1*] and *12*\\(3), 45-67.',
+  // So is one that wraps in a block quote, whose second line opens with `>`.
+  '> As Smith\n> \\(2020) shows, with\n> 12\n> \\(3), 45-67 and\n>\n> > as Doe\n> > \\(2019) says.',
   // A table's cell or caption, or a figure's caption, that is a word a
   // reference list is headed with is no heading: the draft holds it in a
   // row, not on a line of its own, though Pandoc prints it on one. A year in

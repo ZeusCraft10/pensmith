@@ -47,13 +47,16 @@ import { describeSignal, recordRetraction, type RetractionSignal } from './retra
 import { findRetractionAck, workBinding, type Acknowledgement, type WorkBinding } from './acknowledgements.js';
 import {
   citedKeys,
+  codeRanges,
   ESCAPED_PUNCT,
   escapedAt,
   findCitations,
   findRawCitations,
   findUnparseableCitations,
+  inSorted,
   isIdentifierKind,
   OBJECT_MARK,
+  QUOTE_MARKERS,
   rawCitationsInProse,
   rawCitationsInTypedMath,
   type PrintedProse,
@@ -447,17 +450,22 @@ const unspaced = (s: string): string => s.replace(/\s+/g, '');
  * escaped bracket bare and gives no positions, so a printed token is looked
  * for in the draft as Pandoc prints its words, spaces apart: it is escaped
  * where it holds a bracket the draft escapes. Each escaped bracket passes
- * one token, so a second copy that only Pandoc prints still blocks.
+ * one token, so a second copy that only Pandoc prints still blocks. A
+ * backslash in code escapes nothing (Pandoc prints the code as typed), and
+ * the `>` that opens a later line of a block quote is no part of a token
+ * that wraps there.
  */
 function escapedBrackets(md: string): (printed: string) => boolean {
   let text = '';
   let from = 0;
   // Where in `text` each escaped bracket stands that has passed no token yet.
   let brackets: number[] = [];
+  const code = codeRanges(md);
   // An escaped space or line break is a space Pandoc prints.
-  const printedPart = (part: string): string => unspaced(printedText(part.replace(/\\([\s\S])/g, (pair, c: string) => (/\s/.test(c) ? c : pair))));
+  const printedPart = (part: string): string =>
+    unspaced(printedText(part.replace(QUOTE_MARKERS, '\n').replace(/\\([\s\S])/g, (pair, c: string) => (/\s/.test(c) ? c : pair))));
   for (const m of md.matchAll(/\\[()[\]]/g)) {
-    if (escapedAt(md, m.index)) continue;
+    if (escapedAt(md, m.index) || inSorted(code, m.index)) continue;
     text += printedPart(md.slice(from, m.index));
     brackets.push(text.length);
     text += m[0][1];
