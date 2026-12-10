@@ -80,7 +80,7 @@ export const EXPECTED_PROMPT_HASHES: Record<string, string> = {
   // matching pin in tests/repo-files.test.ts PENDING_HASH_PINS carries the same
   // value (WN-3 lockstep — both surfaces agree). loadPrompt('revise-swap') now
   // succeeds WITHOUT PENSMITH_ALLOW_PENDING_PROMPT_HASHES.
-  'revise-swap':         '92d016074e60acf8a343d8b0172f2917637720d0d101da4cead6afe21e7f72cb',  // Phase 4 D-05
+  'revise-swap':         '36b7a24c5a0773ee12d9ffda3b2c2171664288badd5ea8673b4f0e3370dd5bb0',  // Phase 4 D-05
   // Phase 4 04-CONTEXT.md D-12 — hash-pinned smoother prompt (Plan 04-05). Lands
   // here as a __PENDING_HASH_smoother__ sentinel at Task 1a (WN-3); Plan 04-05
   // Task 4 re-pins it to the SAME real SHA-256 the tests/repo-files.test.ts pin

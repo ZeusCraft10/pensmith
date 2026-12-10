@@ -4,9 +4,10 @@
 // scripts/plugin-smoke.mjs checks the tree a release publishes for one in two
 // ways: it lists the tree's files itself, and it reads what
 // `claude plugin validate` printed. What the validator prints depends on the
-// installed CLI: Claude Code 2.1.331, which CI pins, lists a bin/ folder only
-// in that letter case, and 2.1.341 lists Bin/ and BIN/ as well. The smoke's
-// own listing is the half that does not depend on it.
+// installed CLI: Claude Code 2.1.331 lists a bin/ folder only in that letter
+// case and does not say claude.ai refuses it; from 2.1.336, which CI pins, it
+// says so for Bin/ and BIN/ as well. The smoke's own listing is the half that
+// does not depend on it.
 //
 // The smoke needs the Claude Code CLI, which the tests do not have. Up to the
 // install it only runs `claude plugin validate`, so these cases run the real
@@ -68,8 +69,9 @@ test('the smoke checks the release tree for bin/ files, and this build has none'
 test('the smoke fails on a file in the release tree\'s bin/ that the validator does not list', POSIX_ONLY, (t) => {
   // payloadTree() refuses a payload file in a top-level bin/, in any letter
   // case, so no build puts one in the tree. The stand-in adds the file to the
-  // written-out tree itself and lists nothing, as Claude Code 2.1.331 lists
-  // nothing for Bin/: the smoke's own look at the tree is what must find it.
+  // written-out tree itself and lists nothing, as a Claude Code older than
+  // the pinned one lists nothing for Bin/: the smoke's own look at the tree
+  // is what must find it.
   const r = runSmoke(t, 'mkdir "$3/Bin" && : > "$3/Bin/tool"');
   assert.equal(r.status, 1, r.stdout + r.stderr);
   assert.match(r.stderr, /^FAIL no bin entries in the release tree\nBin\/tool$/m, r.stdout + r.stderr);

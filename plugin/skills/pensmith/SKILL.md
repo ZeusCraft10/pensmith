@@ -19,8 +19,11 @@ the Bash tool, from the paper's folder, always in this exact spelling:
 `node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs"`
 
 then a verb and its arguments, as every command below is written. Keep the
-double quotes: the path may hold spaces. That spelling runs without asking the
-user for permission; another spelling of it may not.
+double quotes: the path may hold spaces. While this skill is active, that
+spelling runs without asking the user for permission; another spelling of it
+may not. The approval ends with the turn that invoked the skill, so after the
+user's next message the same command may ask them to approve it. That is
+expected: keep the spelling and let them answer.
 
 - Do not run a bare pensmith command. This plugin puts none on PATH, and one
   found there belongs to another install.

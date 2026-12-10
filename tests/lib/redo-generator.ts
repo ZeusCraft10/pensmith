@@ -1,10 +1,11 @@
 // tests/lib/redo-generator.ts — the scripted model for re-doing one section
-// (tests/section-isolation.test.ts), loaded into the CLI process with
-// `node --import`.
+// (tests/section-isolation.test.ts, tests/revise-swap-quotation.test.ts),
+// loaded into the CLI process with `node --import`.
 //
 // plan assigns the works the outline gives the section; write drafts one
 // sentence citing the first work the drafter is shown; revise removes the
-// citation the verifier flagged. Nothing else is expected.
+// citation the verifier flagged, or answers what PENSMITH_TEST_REVISE names:
+// `swap:<citekey>` or `remove`. Nothing else is expected.
 //
 // Not a test file (the runner collects only *.test.ts).
 
@@ -26,6 +27,18 @@ installScriptedModel((req, step) => {
   if (step === 'revise') {
     const flagged = /^- Citekey: (\S+)$/m.exec(requestText(req, { system: false }))?.[1];
     if (!flagged) throw new Error('redo: the revise request names no flagged citation');
+    const answer = process.env['PENSMITH_TEST_REVISE'] ?? 'remove';
+    if (answer.startsWith('swap:')) {
+      const replacement = answer.slice('swap:'.length);
+      return {
+        action: 'swap',
+        flagged_citekey: flagged,
+        replacement_citekey: replacement,
+        rationale: 'The replacement covers the same topic.',
+        patch: { before_excerpt: `[@${flagged}]`, after_excerpt: `[@${replacement}]` },
+      };
+    }
+    if (answer !== 'remove') throw new Error(`redo: PENSMITH_TEST_REVISE is "${answer}", not swap:<citekey> or remove`);
     return {
       action: 'remove',
       flagged_citekey: flagged,

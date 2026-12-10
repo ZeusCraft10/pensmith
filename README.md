@@ -97,7 +97,7 @@ Edits made after verification are detected with a hash of the draft, so a stale 
 
 > **You need Node.js 22.12 or newer on your `PATH`, for the plugin too.** The plugin's session-start hook and its bundled CLI both run with `node`, and Claude Code's native installer does not install Node. In the shell you start Claude Code from, `node --version` must print `v22.12.0` or later.
 
-> **You need Claude Code 2.1.331 or newer**, the version the plugin is tested with. Older versions may refuse its manifest.
+> **You need Claude Code 2.1.336 or newer**, the version the plugin is tested with. Older versions may refuse its manifest.
 
 **Claude Code plugin**
 
@@ -182,7 +182,7 @@ In this alpha, `pensmith done` skips the humanize step (see [Status](#status)).
 - `--offline`: make no network request. A lookup reports that it was skipped, and a citation that needs one stays UNRESOLVED.
 - `--estimate`: print the projected token use and cost of what the command would still run, priced with the configured model, and run nothing.
 - `--show-prompts`: echo every model prompt to stderr.
-- `--yolo`: skip the approval gates (the outline, research's scope and sources, a revise repair, the export confirmation). It never waives a citation verdict, never sends your paper to GPTZero, and it refuses to start when the estimated cost of what it would run is more than half of the cost cap.
+- `--yolo`: skip the approval gates. It approves the outline, takes research's first search scope and keeps the sources its evaluator kept, applies a proposed citation repair to the draft (`pensmith plan N --revise`) and confirms the export. `pensmith sketch` goes on to intake with its thesis, and `pensmith add` does not ask about a remap. It never waives a citation verdict, never sends your paper to GPTZero, and it refuses to start when the estimated cost of what it would run is more than half of the cost cap.
 - `pensmith done --score` / `--no-score`: give consent to send the paper text to GPTZero for the AI-likelihood score (kept for this paper), or skip the score for this run.
 
 **Environment variables:**

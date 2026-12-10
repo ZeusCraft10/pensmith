@@ -25,7 +25,11 @@
 //      citations stay, for verify to flag again and revise to judge one by
 //      one. A misquotation is never swapped: the words are not in the cited
 //      work, and citing another work for them would leave them unchecked
-//      wherever that work has no text to read. `remove` is mechanical too (no
+//      wherever that work has no text to read. Nor is any sentence that
+//      quotes the flagged key, whatever Pass 3 said of the quotation: the
+//      words were quoted from that work, not from the replacement, and a
+//      fabricated work's quotation has no Pass-3 failure to stop it.
+//      `remove` is mechanical too (no
 //      model rewrite). For a misquotation (a Pass-3 NOT_FOUND row) it deletes
 //      the quotation, with the sentence or block quote that holds it, and
 //      leaves the work's other citations alone; a quotation that also cites a
@@ -279,6 +283,54 @@ function claimContext(draftMd: string, failing: FailingCitation, cites: readonly
   return span ? draftMd.slice(span[0], span[1]).trim() : '(citation not found in DRAFT.md)';
 }
 
+/**
+ * Whether a citation lies in `span`. A swap renames the flagged key's
+ * citations in the sentence the model is shown, and no others.
+ */
+const inside = (span: readonly [number, number]) => (c: { start: number; end: number }): boolean =>
+  c.start >= span[0] && c.end <= span[1];
+
+/** How much of a quotation a refusal shows: what a Pass-3 row shows of one. */
+const QUOTE_SHOWN = 40;
+
+/**
+ * The quotation a swap would move to another work, or undefined: one
+ * attributed to a citation the swap renames (a block quotation may stand
+ * after the sentence that cites it), or one in the sentence shown that is
+ * attributed to the key. Its Pass 3 verdict is not asked: a work that failed
+ * Pass 1 has no text to fail the quotation against, and words found in a
+ * retracted work are still not the replacement's.
+ */
+function quotationASwapWouldMove(draftMd: string, failing: FailingCitation, cites: readonly Citation[]): Quote | undefined {
+  const span = shownSentence(draftMd, failing, cites);
+  if (!span) return undefined;
+  // Every quotation here is attributed to a citation of the key.
+  return quotationsOf(draftMd, failing.citekey, undefined, cites)
+    .find((q) => inside(span)(q.citation!) || (q.start < span[1] && q.end > span[0]));
+}
+
+/**
+ * Why no swap can repair `failing`, or undefined when one can: only a remove
+ * is accepted for a misquotation, and for a sentence that quotes the flagged
+ * key. Decided once per revise, from the verdict rows and the draft.
+ */
+function swapRefusal(draftMd: string, failing: FailingCitation, cites: readonly Citation[]): string | undefined {
+  const flagged = failing.citekey;
+  // The quoted words are not in the cited work. Citing another work for
+  // them would have them checked only where that work's text can be read,
+  // and pass unchecked where it cannot.
+  if (failing.misquoted) {
+    return `the quotation "${failing.misquoted.start}…" is not in ${flagged}, so it can only be removed, not swapped to another work (a misquotation is never re-attributed)`;
+  }
+  // The words were quoted from the flagged work. Under another key they
+  // would read as that work's own, and go unchecked wherever it has no text.
+  const moved = quotationASwapWouldMove(draftMd, failing, cites);
+  if (moved) {
+    return `the sentence quotes ${flagged} ("${oneLine(moved.text).slice(0, QUOTE_SHOWN).trimEnd()}…"), and a swap would attribute those words to another work, so the citation can only be removed with its quotation, not swapped (a quotation is never re-attributed)`;
+  }
+  return undefined;
+}
+
 // ---------------------------------------------------------------------------
 // Edits, and the passages they change as the gate shows them
 // ---------------------------------------------------------------------------
@@ -517,24 +569,32 @@ async function defaultApprove(proposal: ReviseSwapProposal, context: ReviseGateC
 
 type CheckedProposal = { ok: true; proposal: ReviseSwapProposal } | { ok: false; reason: string };
 
+/** What a proposal is checked against: the flagged key, why no swap can repair it (swapRefusal), the section's sources, and the works the record fails. */
+interface ProposalRules {
+  flagged: string;
+  noSwap: string | undefined;
+  assignedSources: readonly string[];
+  failed: ReadonlyMap<string, string>;
+}
+
 /** The model's answer `raw` (JSON text), checked as checkProposal checks it. */
-function validateProposal(raw: string, failing: FailingCitation, assignedSources: readonly string[], failed: ReadonlyMap<string, string>): CheckedProposal {
+function validateProposal(raw: string, rules: ProposalRules): CheckedProposal {
   let json: unknown;
   try {
     json = JSON.parse(raw);
   } catch {
     return { ok: false, reason: 'LLM response was not valid JSON' };
   }
-  return checkProposal(json, failing, assignedSources, failed);
+  return checkProposal(json, rules);
 }
 
 /**
- * `json` as a proposal for `failing`: the strict schema, the membership guard
- * (no new citekey), no swap for a misquotation, and no swap to a work the
- * record fails (`failed`).
+ * `json` as a proposal for the flagged key: the strict schema, the membership
+ * guard (no new citekey), no swap for a misquotation or for a sentence that
+ * quotes the flagged key (`noSwap`), and no swap to a work the record fails
+ * (`failed`).
  */
-function checkProposal(json: unknown, failing: FailingCitation, assignedSources: readonly string[], failed: ReadonlyMap<string, string>): CheckedProposal {
-  const flagged = failing.citekey;
+function checkProposal(json: unknown, { flagged, noSwap, assignedSources, failed }: ProposalRules): CheckedProposal {
   const parsed = ReviseSwapSchema.safeParse(json);
   if (!parsed.success) {
     return { ok: false, reason: `LLM response failed strict schema: ${parsed.error.issues[0]?.message ?? 'invalid'}` };
@@ -544,12 +604,7 @@ function checkProposal(json: unknown, failing: FailingCitation, assignedSources:
     return { ok: false, reason: `LLM flagged_citekey "${p.flagged_citekey}" does not match the verifier-flagged "${flagged}"` };
   }
   if (p.action === 'swap') {
-    // The quoted words are not in the cited work. Citing another work for
-    // them would have them checked only where that work's text can be read,
-    // and pass unchecked where it cannot.
-    if (failing.misquoted) {
-      return { ok: false, reason: `the quotation "${failing.misquoted.start}…" is not in ${flagged}, so it can only be removed, not swapped to another work (a misquotation is never re-attributed)` };
-    }
+    if (noSwap !== undefined) return { ok: false, reason: noSwap };
     if (!p.replacement_citekey) {
       return { ok: false, reason: 'swap action requires a non-null replacement_citekey' };
     }
@@ -606,7 +661,7 @@ function patchFor(
     // each citation's prefix and locator kept. The key's other citations make
     // other claims, which nobody judged the replacement for.
     const span = shownSentence(draftMd, failing, all);
-    const shown = span ? cites.filter((c) => c.start >= span[0] && c.end <= span[1]) : [];
+    const shown = span ? cites.filter(inside(span)) : [];
     const edits = shown.map((c) => ({ s: c.start, e: c.end, text: renameCitedKey(c.raw, flagged, proposal.replacement_citekey as string) }));
     const patched = applyEdits(draftMd, edits);
     return patched === draftMd
@@ -833,6 +888,7 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
   const draftCites = findCitations(draftMd);
 
   const failed = failedWorks(rows);
+  const rules: ProposalRules = { flagged: failing.citekey, noSwap: swapRefusal(draftMd, failing, draftCites), assignedSources, failed };
   const failedOthers = [...failed].filter(([key]) => key !== failing.citekey && assignedSources.includes(key));
   const { sources, missing } = sourceContext(await libraryOrNull(opts.paperRoot), assignedSources);
   const vars: ReviseSwapVars = {
@@ -902,7 +958,7 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
   if (kept && (!opts.yolo || kept.answer)) {
     // The binding first: a change proposed for another draft is not prepared at all.
     const checked = gateStillApplies(kept, binding)
-      ? checkProposal((kept.payload as { proposal?: unknown } | null)?.proposal, failing, assignedSources, failed)
+      ? checkProposal((kept.payload as { proposal?: unknown } | null)?.proposal, rules)
       : null;
     const prepared = checked?.ok ? prepare(checked.proposal) : null;
     if (checked?.ok && prepared && !('refused' in prepared)) {
@@ -928,7 +984,7 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
   let lastRejection = '';
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     const raw = await proposeSwap(vars, opts.paperRoot);
-    const validated = validateProposal(raw, failing, assignedSources, failed);
+    const validated = validateProposal(raw, rules);
     if (!validated.ok) {
       lastRejection = validated.reason;
       continue; // --yolo retries; single-attempt mode falls through to reject

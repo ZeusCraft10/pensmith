@@ -113,12 +113,10 @@ test('the docs describe the plugin as it is laid out: no bin/ folder, and the CL
   }
   assert.match(section(readme, 'Architecture'), /runs it by its path/);
   assert.match(read('plugin/README.md'), /runs by its path/);
-  // The layout follows from a default the owner has not ruled on yet, and
-  // the project memory must say so rather than record it as their decision.
-  const memory = read('CLAUDE.md');
-  assert.match(memory, /by path since 2026-12-10/);
-  assert.match(memory, /claude\.ai refuses a plugin with a `bin\/` folder/);
-  assert.match(memory, /owner has still to confirm/);
+  // The project memory gives the reason for the layout. Whether the owner
+  // has confirmed it yet is status, which changes without the layout
+  // changing, so it is not checked here.
+  assert.match(read('CLAUDE.md'), /claude\.ai refuses a plugin with a `bin\/` folder/);
 });
 
 test('README installs the latest release, or a checkout only after building its bundle', () => {

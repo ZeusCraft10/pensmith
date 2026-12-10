@@ -30,6 +30,7 @@ import { lookupPmid } from '../sources/pubmed.js';
 import { lookupIsbn } from '../sources/openlibrary.js';
 import { str, type Lookup, type RegistryName, type WorkRecord } from '../sources/work-record.js';
 import { isbnNamesContainer } from '../library-item.js';
+import { andList } from './verdict-rows.js';
 
 export type WorkIdKind = 'doi' | 'arxiv' | 'pmid' | 'isbn';
 
@@ -182,8 +183,7 @@ export async function resolveId(id: WorkId): Promise<IdResolution> {
 
 /** "Crossref, DataCite and doi.org". */
 export function registryList(names: readonly string[]): string {
-  if (names.length <= 1) return names[0] ?? '';
-  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+  return andList(names);
 }
 
 /** The registries that gave no answer, each with why: "Crossref: HTTP 503; DataCite: timeout". */

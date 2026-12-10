@@ -22,6 +22,7 @@ import { readdirOrNullSync, removePath } from './atomic-write.js';
 import { EXIT_NEEDS_ANSWER } from './exit-codes.js';
 import { readJsonRecord, writeJsonRecord } from './json-record.js';
 import { paperGatesDir } from './paths.js';
+import { andList } from './verify/verdict-rows.js';
 import { sha256 } from './verify/verification-record.js';
 
 /** The gates that wait this way, and the verb that owns each. */
@@ -33,6 +34,32 @@ export const GATE_VERBS = {
   export: 'done',
 } as const;
 export type GateName = keyof typeof GATE_VERBS;
+
+/**
+ * What `--yolo` approves unasked at each gate, in the words `--help` prints.
+ * Keyed by the gate table: a gate added there does not compile until it is
+ * named here, so the help cannot name fewer gates than there are.
+ */
+const YOLO_APPROVES: Readonly<Record<GateName, string>> = {
+  outline: 'the outline',
+  'research-scope': "research's scope",
+  'research-candidates': "research's sources",
+  revise: 'a citation repair to the draft',
+  export: 'the export',
+};
+
+const YOLO_NEVER = 'Never waives a citation verdict.';
+
+/** `--yolo` in the help of `next` and `resume`, which run whatever step is next. */
+export const YOLO_HELP = `Skip approval of ${andList(Object.values(YOLO_APPROVES))}. ${YOLO_NEVER}`;
+
+/**
+ * `--yolo` in the top-level help. The flag is global, so this also covers the
+ * two questions asked outside the gate table: each is one command's prompt at
+ * a terminal, with nothing kept to answer later.
+ */
+export const YOLO_HELP_ALL_COMMANDS =
+  `Skip approval of ${andList([...Object.values(YOLO_APPROVES), "sketch's thesis"])}; add does not ask about a remap. ${YOLO_NEVER}`;
 
 const GATE_NAMES = Object.keys(GATE_VERBS) as [GateName, ...GateName[]];
 

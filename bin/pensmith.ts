@@ -75,6 +75,7 @@ import { resolveCostCap } from './lib/budget.js';
 import { reportFailure } from './lib/failure.js';
 import { isNoLlmMode, noLlmForDryRun } from './lib/placeholder.js';
 import { projectRoot } from './lib/paths.js';
+import { YOLO_HELP_ALL_COMMANDS } from './lib/gates.js';
 
 // CommandDef<any> is intentional here: each real verb declares its own
 // strongly-typed ArgsDef (e.g., doctor declares { json: BooleanArgDef }),
@@ -211,7 +212,7 @@ const ROOT_ARGS = {
   'dry-run': { type: 'boolean', description: 'Show what the step would read, write and call; run nothing, write nothing, no network.', default: false },
   offline: { type: 'boolean', description: `Refuse every network request; lookups report "${OFFLINE_SKIP_NOTE}" and citations UNRESOLVED.`, default: false },
   estimate: { type: 'boolean', description: 'Project token + USD cost; do not execute.', default: false },
-  yolo: { type: 'boolean', description: 'Skip outline + export approval gates.', default: false },
+  yolo: { type: 'boolean', description: YOLO_HELP_ALL_COMMANDS, default: false },
   'show-prompts': { type: 'boolean', description: 'Echo every LLM prompt to stderr.', default: false },
 } as const satisfies ArgsDef;
 

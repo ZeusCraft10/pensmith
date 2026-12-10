@@ -5,15 +5,19 @@
 // only when the user asked for 1, which it then honoured. `--show-prompts`
 // promised to echo every model prompt to stderr, and echoed nothing: no code
 // ever logged a prompt, so a user checking what leaves the machine saw an
-// empty stderr while the assignment went to the provider.
+// empty stderr while the assignment went to the provider. `--yolo`'s help
+// named two gates, the outline and the export; the flag also takes research's
+// scope and sources and rewrites a draft with a citation repair, unasked.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 import { scriptedCli } from './lib/cli-env.js';
 import { runCli } from './lib/export-fixture.js';
+import { GATE_VERBS, type GateName } from '../bin/lib/gates.js';
 
 test('write --max-parallel: the help states the default the CLI uses, and an honoured value is never called ignored', async () => {
   const help = runCli(['write', '--help'], mkdtempSync(join(tmpdir(), 'pensmith-help-')));
@@ -41,4 +45,64 @@ test('--show-prompts echoes the prompt sent to the model on stderr', () => {
   assert.equal(r.status, 3, r.stdout + r.stderr);
   assert.match(r.stderr, /\[prompt\b/, `a prompt marker on stderr:\n${r.stderr}`);
   assert.match(r.stderr, /visible islands in planar point sets/, 'the text sent is shown');
+});
+
+// The word a reader finds each gate by, in the help and in the docs. Keyed by
+// the gate table, so a gate added there fails the typecheck here until it has
+// a word, and then fails the test until the help and the docs use it.
+const GATE_WORD: Record<GateName, RegExp> = {
+  outline: /\boutline\b/,
+  'research-scope': /\bscope\b/,
+  'research-candidates': /\bsources\b/,
+  revise: /\bcitation repair\b/,
+  export: /\bexport\b/,
+};
+// Two questions --yolo also settles that are asked outside the gate table:
+// they are a terminal prompt of one command each, with nothing kept to answer later.
+const ASKED_BY_ONE_COMMAND: Record<string, RegExp> = { sketch: /\bsketch\b/, add: /\bremap\b/ };
+const NEVER_WAIVES = /never waives a citation verdict/i;
+
+const repoFile = (rel: string): string => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8');
+
+/** Fail unless `text` names every gate in the gate table and says what --yolo never does. */
+function namesEveryGate(where: string, text: string): void {
+  const gates = Object.keys(GATE_VERBS) as GateName[];
+  assert.ok(gates.length >= 5, 'the gate table lists the gates');
+  for (const gate of gates) {
+    assert.match(text, GATE_WORD[gate], `${where} must say --yolo settles the ${gate} gate of \`pensmith ${GATE_VERBS[gate]}\`:\n${text}`);
+  }
+  assert.match(text, NEVER_WAIVES, `${where} must say what --yolo never waives:\n${text}`);
+}
+
+/** The `--yolo` line of a command's `--help`. */
+function yoloHelp(args: string[]): string {
+  const r = runCli([...args, '--help'], mkdtempSync(join(tmpdir(), 'pensmith-help-yolo-')));
+  const line = stripVTControlCharacters(r.stdout + r.stderr).split('\n').find((l) => /^\s*--yolo\b/.test(l));
+  assert.ok(line, `pensmith ${args.join(' ')} --help lists --yolo:\n${r.stdout}${r.stderr}`);
+  return line;
+}
+
+test('--yolo: the help of bare pensmith, next and resume names every gate it settles, from the gate table', () => {
+  // These three run whatever step is next, so their --yolo reaches every gate.
+  const root = yoloHelp([]);
+  namesEveryGate('`pensmith --help`', root);
+  for (const verb of ['next', 'resume']) namesEveryGate(`\`pensmith ${verb} --help\``, yoloHelp([verb]));
+  // The flag is global, so the top-level help also covers the commands that ask outside the table.
+  for (const [verb, word] of Object.entries(ASKED_BY_ONE_COMMAND)) {
+    assert.match(root, word, `\`pensmith --help\` must say what --yolo settles in \`pensmith ${verb}\`:\n${root}`);
+  }
+  assert.doesNotMatch(root, /outline \+ export/, 'the two-gate wording is gone');
+});
+
+test('--yolo: the README and the skill name the same gates as the help', () => {
+  const readme = repoFile('README.md').split('\n').find((l) => l.startsWith('- `--yolo`:'));
+  assert.ok(readme, 'README lists --yolo among the global flags');
+  namesEveryGate('README.md', readme);
+  for (const [verb, word] of Object.entries(ASKED_BY_ONE_COMMAND)) assert.match(readme, word, `README.md must say what --yolo settles in \`pensmith ${verb}\``);
+
+  // The skill's flag list: from "Only add `--yolo`" to the next bullet.
+  const skill = /^- Only add `--yolo`[\s\S]*?(?=^- )/m.exec(repoFile('plugin/skills/pensmith/SKILL.md'))?.[0].replace(/\s+/g, ' ');
+  assert.ok(skill, 'SKILL.md says when --yolo may be added');
+  for (const gate of Object.keys(GATE_VERBS) as GateName[]) assert.match(skill, GATE_WORD[gate], `SKILL.md must name the ${gate} gate:\n${skill}`);
+  assert.match(skill, /never waives a citation check/i);
 });
