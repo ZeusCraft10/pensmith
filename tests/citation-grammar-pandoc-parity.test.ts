@@ -24,7 +24,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fc from 'fast-check';
-import { findCitations, findQuotes, findRawCitations } from '../bin/lib/citation-grammar.js';
+import { findCitations, findQuotes, findRawCitations, findUnparseableCitations } from '../bin/lib/citation-grammar.js';
 import { compareReadings, readWithPandoc } from '../bin/lib/verify/pandoc-reading.js';
 import { parseBibForPass1, runPass1, type Pass1Options } from '../bin/lib/verify/pass1.js';
 import { PANDOC_READER } from '../bin/lib/pandoc.js';
@@ -347,6 +347,38 @@ const SPLIT_QUOTE_CORPUS: ReadonlyArray<readonly [string, string]> = [
 
 test('pandoc parity: the grammar reads the same keys as Pandoc on a fixed corpus', needsTool('pandoc'), () => {
   for (const md of CORPUS) assert.deepEqual(grammarKeys(md), pandocKeys(md), md);
+});
+
+// Brackets with a second `@` after a citation's key. Where Pandoc reads a
+// citation within the citation there, it reads more citations than the
+// grammar, which renders and lists only the first: each such bracket must be
+// one the grammar reports, and no bracket Pandoc reads as the grammar does.
+const SECOND_AT_IN_BRACKETS: readonly string[] = [
+  '[@a, @b]', '[@a,@b]', '[@a and @b]', '[@a, see @b]', '[@a/@b]', '[@a&@b]', '[@a(@b)]', '[@a@b]', '[@a @b]', '[@a, -@b]', '[-@a, @b]',
+  '[@a,\n@b]', '[@a, "@b"]', '[@a, ‘@b’]', '[@a, (@b)]', '[@a, {@b}]', '[@a, *@b*]', '[@a, _@b_]', '[@a, <@b>]', '[@a, <span>@b</span>]',
+  '[@a, @{b}]', '[@a, &@b]', '[@a, x:@b]', '[@a, x-@b]', '[@a, x_@b]', '[@a, p. 3-@b]', '[@a, )@b]', '[@a, https://x.org/@b]', '[@a, \\\\@b]',
+  '[see @b and @a]', '[see @b, and also @a, p. 3]', '[foo @b bar @a baz]', '[*@a*, @b]', '[@a, p. 3 @b]', '[@a, p. 3 and @b, p. 4]',
+  '[@a; see @b and @c]', '[@a, @b@c]', '[@a, @a]', '[see @a, @a]',
+  // Read alike: one key to each part, or an `@` that opens no citation.
+  '[@a; @b]', '[@a, p. 3; @b]', '[@a,;@b]', '@a [p. 3, @b]', '@a [see @b]', '[@a, [@b]]', '[@a]{.x @b}', '(@b) [@a]',
+  '[@a, x@b]', '[@a, 10@b]', '[@a, x.@b]', '[@a, 1.@b]', '[@a, e.g.@b]', '[@a, é@b]', '[@a, cf. foo@b.org]', '[foo@b @a]', '[@a, \\@b]', '[@a, see\\@b]',
+  '[@a, `@b`]', '[@a, $@b$]', '[@a, <b@c.org>]', '[@a, <https://x.org/@b>]', '[@a, [x](http://y/@b)]', '[@a, <!-- @b -->]', '[@a, @]', '[@a, @ b]',
+];
+
+test('pandoc parity: a bracket in which Pandoc reads a citation within a citation is one the grammar reports, and no other is', needsTool('pandoc'), async () => {
+  let within = 0;
+  for (const cluster of SECOND_AT_IN_BRACKETS) {
+    const md = `Text ${cluster} more.\n`;
+    const grammar = grammarKeys(md);
+    // The verifier's own reading of Pandoc, which holds the keys cited in a citation's prefix and suffix too.
+    const reading = await readWithPandoc(md);
+    assert.equal(reading.status, 'read', cluster);
+    const pandoc = reading.status === 'read' ? reading.keys : [];
+    const reported = findUnparseableCitations(md).some((u) => u.inner !== undefined);
+    assert.equal(reported, pandoc.length > grammar.length, `${cluster}\npandoc ${JSON.stringify(pandoc)}\ngrammar ${JSON.stringify(grammar)}`);
+    if (reported) within += 1;
+  }
+  assert.equal(within, 39, 'the corpus holds both kinds');
 });
 
 test('pandoc parity: where a code span runs on past a line break, the grammar reads every key Pandoc reads, and more', needsTool('pandoc'), () => {

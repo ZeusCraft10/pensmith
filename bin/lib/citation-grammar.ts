@@ -1544,6 +1544,28 @@ function* bracketGroups(md: string, skip: readonly Range[]): Generator<{ start: 
   }
 }
 
+// An `@` and the key after it, braced or bare.
+const KEY_AFTER_AT = new RegExp(String.raw`@(?:\{([^{}]+)\}|(${KEY_BODY}))`, 'gu');
+
+/**
+ * Every `@key` of `md` outside `skip` that opens a citation wherever it
+ * stands, inside brackets or out: where its `@` is, where the key ends, and
+ * the key. As in Pandoc, an `@` right after a letter, a digit or a full stop
+ * is part of a word (an email address, `e.g.@x`), unless that is the end of
+ * another citation's key (`@a@b`), and `\@` is an escaped `@`.
+ */
+function keysAt(md: string, skip: readonly Range[]): Array<{ start: number; end: number; key: string }> {
+  const free = freeAts(md, skip);
+  const out: Array<{ start: number; end: number; key: string }> = [];
+  for (const m of md.matchAll(KEY_AFTER_AT)) {
+    const start = m.index;
+    if (!free.has(start) && WORD_BEFORE_AT.test(md[start - 1] ?? '')) continue;
+    if (inSorted(skip, start) || escapedAt(md, start)) continue;
+    out.push({ start, end: start + m[0].length, key: m[1] ?? m[2]! });
+  }
+  return out;
+}
+
 /**
  * Every citation in `md`, in document order. A bracketed group is a cluster
  * only when each `;`-separated part cites a key, as in Pandoc; otherwise it is
@@ -1569,18 +1591,10 @@ export function findCitations(md: string): Citation[] {
     claimed.push([start, end]);
   }
 
-  // Narrative citations: `@key`, optionally followed by ` [locator]`. As in
-  // Pandoc, an `@` right after a letter, a digit or a full stop is part of a
-  // word (an email address, `e.g.@x`), unless that is the end of another
-  // citation's key (`@a@b`), and `\@` is an escaped `@`.
-  const narrativeRe = new RegExp(String.raw`@(?:\{([^{}]+)\}|(${KEY_BODY}))`, 'gu');
-  const free = freeAts(md, skip);
-  for (const m of md.matchAll(narrativeRe)) {
-    const start = m.index;
-    if (!free.has(start) && WORD_BEFORE_AT.test(md[start - 1] ?? '')) continue;
-    if (inSorted(skip, start) || inRanges(claimed, start) || escapedAt(md, start)) continue;
-    const key = m[1] ?? m[2]!;
-    let end = start + m[0].length;
+  // Narrative citations: `@key`, optionally followed by ` [locator]`.
+  for (const { start, end: keyEnd, key } of keysAt(md, skip)) {
+    if (inRanges(claimed, start)) continue;
+    let end = keyEnd;
     const item: CiteItem = { key };
     const loc = /^ ?\[([^[\]@]*)\]/.exec(md.slice(end));
     if (loc && md[end + loc[0].length] !== '(') {
@@ -1605,17 +1619,19 @@ export function citedKeys(cites: readonly Citation[]): string[] {
  * the citations it renders, the narrative `@word`s with no entry that it
  * leaves as ordinary text (a handle, an email-like word, as it would read in
  * the source), and the keys of bracketed citations with no entry, which it
- * refuses. Compile refuses the same keys.
+ * refuses. Compile refuses the same keys. It refuses too each bracketed
+ * citation that holds a second key (`keyInside`, findUnparseableCitations).
  */
 export function exportCitations(
   md: string,
   known: ReadonlySet<string>,
-): { cites: Citation[]; ignored: Citation[]; unknownCited: string[] } {
+): { cites: Citation[]; ignored: Citation[]; unknownCited: string[]; keyInside: string[] } {
   const all = findCitations(md);
   return {
     cites: all.filter((c) => !c.narrative || known.has(c.items[0]!.key)),
     ignored: all.filter((c) => c.narrative && !known.has(c.items[0]!.key)),
     unknownCited: citedKeys(all.filter((c) => !c.narrative)).filter((k) => !known.has(k)),
+    keyInside: findUnparseableCitations(md, all).filter((u) => u.inner !== undefined).map((u) => u.raw),
   };
 }
 
@@ -2572,11 +2588,16 @@ export function findRawCitations(
   }, quotedMarkers);
 }
 
-/** A bracketed group that was meant as a citation but has no key that parses. */
+/**
+ * A bracketed group that was meant as a citation but cannot be read as one:
+ * it has no key that parses, or it holds a second key inside one citation.
+ */
 export interface UnparsedCitation {
   start: number;
   end: number;
   raw: string;
+  /** The second key inside one citation of the brackets (`b` in `[@a, @b]`), when that is what is wrong. */
+  inner?: string;
 }
 
 /**
@@ -2584,11 +2605,28 @@ export interface UnparsedCitation {
  * `[@]`, `[-@]`) that parse as no citation. Pandoc would print them as they
  * stand, so they must not pass as text. An `@` inside a word, as in an email
  * address, is not a citation.
+ *
+ * And bracketed citations with a second key in one `;`-separated part
+ * (`[@a, @b]`, `[see @a and @b]`). Pandoc reads a citation within the
+ * citation there. This grammar reads the first key and takes the rest for
+ * its suffix, so the export it renders would print the raw `@b`, and the one
+ * Pandoc renders would look for a work the paper's reference list was never
+ * given.
  */
 export function findUnparseableCitations(md: string, cites: readonly Citation[] = findCitations(md)): UnparsedCitation[] {
+  const skip = structureOf(md).notProse;
   const out: UnparsedCitation[] = [];
-  for (const { start, end, inner } of bracketGroups(md, structureOf(md).notProse)) {
-    if (cites.some((c) => !c.narrative && c.start === start)) continue;
+  let keys: ReturnType<typeof keysAt> | undefined;
+  for (const { start, end, inner } of bracketGroups(md, skip)) {
+    const cluster = cites.find((c) => !c.narrative && c.start === start);
+    if (cluster) {
+      // The first `@key` in the brackets that is not the key of one of its parts.
+      keys ??= keysAt(md, skip);
+      const own = keySpans(cluster);
+      const second = keys.find((k) => k.start > start && k.start < end && !own.some(([a, b]) => k.start >= a && k.start < b));
+      if (second) out.push({ start, end, raw: md.slice(start, end), inner: second.key });
+      continue;
+    }
     // An `@` where a key starts (the group's start, a space or `;`, then
     // `-?@`) that opens no narrative citation.
     const unparsed = [...inner.matchAll(/(^|[\s;])-?@/g)]

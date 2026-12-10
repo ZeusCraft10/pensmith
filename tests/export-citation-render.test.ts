@@ -15,8 +15,9 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { exportDraft } from '../bin/lib/exporter.js';
-import { compiledPaper, needsTool } from './lib/export-fixture.js';
+import { exportDraft, ExportError } from '../bin/lib/exporter.js';
+import { compiledPaper, needsTool, nothingExported, pathWithoutPandoc, refusedDone, runCli } from './lib/export-fixture.js';
+import { writtenSection } from './lib/verify-cli.js';
 
 // zeta2020 sorts after alpha2019 by key and by author, but the text cites it first.
 const BIB = [
@@ -132,5 +133,79 @@ test('offline LaTeX: numbered citations, a reference section, footnotes for note
     writeFileSync(join(dir, name), body);
     const c = spawnSync('pdflatex', ['-interaction=nonstopmode', '-halt-on-error', name], { cwd: dir, encoding: 'utf8', timeout: 120_000 });
     assert.equal(c.status, 0, `${name} does not compile:\n${c.stdout.slice(-2000)}`);
+  }
+});
+
+// A second key inside one citation's brackets. Pandoc reads a citation within
+// the citation there; the verifier's grammar read the first one's suffix. So
+// the work was checked from Pandoc's reading and the section verified and
+// compiled, and then a docx export failed for want of the work's entry while
+// a Markdown export printed the raw `@key`. Verify must read such a bracket
+// the way the export will, or refuse it.
+// Both works as the recorded registry answers give them, so each checks out.
+const CHECKED_BIB = [
+  '@article{zeta2020, author = {Zeta, Zed}, title = {Tidal Sediment Transport}, journal = {Estuarine Science}, year = {2020}, doi = {10.1000/zeta}}',
+  '@article{alpha2019, author = {Alpha, Al}, title = {Barrage Effects}, journal = {Coastal Engineering}, year = {2019}, doi = {10.1000/alpha}}',
+  '',
+].join('\n');
+const INNER = '[@zeta2020, @alpha2019]';
+const INNER_DRAFT = `# Introduction\n\nBarrages trap sediment ${INNER}.\n`;
+const BOTH_CITED = '# Introduction\n\nBarrages trap sediment [@zeta2020; @alpha2019].\n';
+const INNER_ROW = /\[@zeta2020, @alpha2019\]\S* is UNPARSEABLE — a second key, @alpha2019,[^\n]*\[@a; @b\]/;
+
+/** A one-section paper, verified and compiled, that cites both works; `draft` is its section's text. */
+const paperCitingBoth = (draft: string): Promise<string> =>
+  compiledPaper({ title: 'Tidal Barrages', bib: CHECKED_BIB, sections: [{ slug: 'intro', title: 'Introduction', draft, sources: ['zeta2020', 'alpha2019'] }] });
+
+for (const [label, env] of [['with Pandoc', {}], ['without Pandoc', { PATH: pathWithoutPandoc() }]] as const) {
+  test(`verify ${label}: a second key inside a citation's brackets fails the section (exit 2), and the row says how to write the two`, label === 'with Pandoc' ? needsTool('pandoc') : {}, () => {
+    // Both works are assigned to the section; the draft then holds the bracket.
+    const { root, section } = writtenSection(BOTH_CITED, CHECKED_BIB);
+    writeFileSync(join(section, 'DRAFT.md'), INNER_DRAFT);
+    const r = runCli(['verify', '1'], root, env);
+    assert.equal(r.status, 2, r.stdout + r.stderr);
+    const record = JSON.parse(readFileSync(join(section, 'VERIFICATION.json'), 'utf8')) as { status: string; citations: Array<{ citekey: string; verdict: string; reason: string }> };
+    assert.equal(record.status, 'failed');
+    const row = record.citations.find((c) => c.verdict === 'UNPARSEABLE');
+    assert.equal(row?.citekey, INNER, JSON.stringify(record.citations, null, 1));
+    assert.match(row.reason, /@alpha2019/, 'the reason names the key inside');
+    assert.match(row.reason, /\[@a; @b\]/, 'and how to cite two works in one bracket');
+  });
+}
+
+test("compile: a verified section edited to hold a second key inside a citation's brackets is refused by the re-check (exit 2)", needsTool('pandoc'), async () => {
+  const root = await paperCitingBoth(BOTH_CITED);
+  writeFileSync(join(root, '.paper', 'sections', '01-intro', 'DRAFT.md'), INNER_DRAFT);
+  const r = runCli(['compile', '--yolo'], root);
+  const out = r.stdout + r.stderr;
+  assert.equal(r.status, 2, out);
+  assert.match(out, INNER_ROW);
+  assert.match(out, /No DRAFT\.md written/);
+});
+
+for (const format of ['md', 'docx'] as const) {
+  test(`done --format ${format}: a compiled draft with a second key inside a citation's brackets is refused for that, and nothing is exported`, needsTool('pandoc'), async () => {
+    const root = await paperCitingBoth(INNER_DRAFT);
+    const out = refusedDone(root, format);
+    assert.match(out, INNER_ROW, 'the refusal is the verifier\'s row, not a citation Pandoc could not resolve');
+    assert.doesNotMatch(out, /no bibliography entry/);
+    nothingExported(root);
+  });
+}
+
+test("export: the exporter itself refuses a manuscript with a second key inside a citation's brackets, in a prefix too", async () => {
+  for (const cluster of [INNER, '[see @alpha2019 and @zeta2020, p. 3]', '[@zeta2020; cf. @alpha2019 and @zeta2020]']) {
+    const root = await compiledPaper({ bib: BIB, compiled: `# Tidal Barrages\n\nBarrages trap sediment ${cluster}.\n`, sections: [{ slug: 'intro', title: 'Introduction', draft: 'x\n' }] });
+    await assert.rejects(
+      exportDraft({ inputPath: join(root, '.paper', 'DRAFT.md'), format: 'md', paperRoot: root, pandocPresent: false, style: 'apa' }),
+      (err: unknown) => {
+        assert.ok(err instanceof ExportError, String(err));
+        assert.equal(err.kind, 'invalid-input', cluster);
+        assert.deepEqual(err.details, [cluster]);
+        assert.match(err.message, /\[@a; @b\]/);
+        return true;
+      },
+    );
+    nothingExported(root, cluster);
   }
 });

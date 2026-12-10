@@ -76,6 +76,31 @@ test('unparseable citations: an @ where a citation key should be, but no key par
   assert.deepEqual(findUnparseableCitations(md).map((u) => u.raw), ['[@ smith2020]', '[@]', '[-@]', '[@-x]']);
 });
 
+// A second key inside one citation's brackets is, to Pandoc, a citation
+// within the citation. Nothing renders or checks it there, so the bracket is
+// reported with that key.
+test("unparseable citations: a second key inside a citation's brackets, with the key", () => {
+  const inner = (md: string): Array<[string, string | undefined]> => findUnparseableCitations(md).map((u) => [u.raw, u.inner]);
+  for (const [md, key] of [
+    ['[@a, @b]', 'b'], ['[@a,@b]', 'b'], ['[@a and @b]', 'b'], ['[@a, see @b]', 'b'], ['[@a/@b]', 'b'], ['[@a&@b]', 'b'], ['[@a(@b)]', 'b'],
+    ['[@a@b]', 'b'], ['[@a @b]', 'b'], ['[@a, -@b]', 'b'], ['[-@a, @b]', 'b'], ['[@a,\n@b]', 'b'], ['[@a, "@b"]', 'b'], ['[@a, *@b*]', 'b'],
+    ['[see @b and @a]', 'a'], ['[see @b, and also @a, p. 3]', 'a'], ['[@a, p. 3 @b]', 'b'], ['[@a, p. 3 and @b, p. 4]', 'b'],
+    ['[@a; see @b and @c]', 'c'], ['[@a, @a]', 'a'],
+  ] as const) {
+    assert.deepEqual(inner(`Text ${md} more.`), [[md, key]], md);
+  }
+  // One key to each part between semicolons, an `@` inside a word, an escaped
+  // one, and one in code or math are no second key.
+  for (const md of [
+    '[@a; @b]', '[@a, p. 3; see @b, ch. 2]', '[@a, x@b]', '[@a, cf. foo@b.org]', '[@a, e.g.@b]', '[@a, 10@b]', '[@a, \\@b]',
+    '[@a, `@b`]', '[@a, $@b$]', '[foo@b @a]', '@a [p. 3]', '@a and @b', '[@a] [@b]',
+  ]) {
+    assert.deepEqual(inner(`Text ${md} more.`), [], md);
+  }
+  // A bracket with no key that parses carries no key.
+  assert.deepEqual(inner('Broken [@ smith2020].'), [['[@ smith2020]', undefined]]);
+});
+
 /** Each quotation as [quoted text, attributed keys]. */
 function quotes(md: string): Array<[string, string[]]> {
   return findQuotes(md).map((q) => [q.text, q.citation ? q.citation.items.map((i) => i.key) : []]);

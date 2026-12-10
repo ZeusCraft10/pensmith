@@ -222,7 +222,9 @@ export function draftProblems(d: SectionDraft, sourceKeys: readonly string[]): s
     );
   }
   for (const u of findUnparseableCitations(d.draft, cites)) {
-    problems.push(`"${u.raw.slice(0, QUOTED)}" is not a citation that can be read; write [@citekey] with a key from the list`);
+    problems.push(u.inner === undefined
+      ? `"${u.raw.slice(0, QUOTED)}" is not a citation that can be read; write [@citekey] with a key from the list`
+      : `"${u.raw.slice(0, QUOTED)}" holds a second key, @${u.inner}, inside one citation; cite several sources at once as [@a; @b], with a semicolon between them`);
   }
   // The marks the export refuses whoever wrote them (pensmith-marks.ts): the
   // tool's name, the marker round the source data, a path in the paper folder.

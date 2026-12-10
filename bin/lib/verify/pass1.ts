@@ -650,7 +650,11 @@ export async function runPass1(
   for (const u of findUnparseableCitations(draftMd, cites)) {
     results.push({
       citekey: oneLine(u.raw), verdict: 'UNPARSEABLE', titleJW: 0, authorJW: 0,
-      reason: 'a bracketed citation with no key that parses (a citekey starts right after @) — fix the key',
+      reason: u.inner === undefined
+        ? 'a bracketed citation with no key that parses (a citekey starts right after @) — fix the key'
+        : `a second key, @${u.inner}, stands inside one citation of these brackets: Pandoc reads it as a citation within the citation, ` +
+          'which the export neither renders nor lists — put a semicolon between the works of one bracket, as in [@a; @b], or cite the ' +
+          `second outside the brackets; if @${u.inner} is not a citation, write it as \\@${u.inner}`,
     });
   }
   return results;

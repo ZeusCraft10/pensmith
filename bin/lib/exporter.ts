@@ -1019,9 +1019,17 @@ export async function exportDraft(opts: ExportOptions): Promise<ExportResult> {
       throw new ExportError('invalid-input', `CITATIONS.bib could not be read: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
-  const { cites, ignored, unknownCited } = exportCitations(md, new Set(entries.map((e) => e.id)));
+  const { cites, ignored, unknownCited, keyInside } = exportCitations(md, new Set(entries.map((e) => e.id)));
   if (unknownCited.length > 0) {
     throw new ExportError('unresolved-citation', 'The paper cites works that are not in CITATIONS.bib.', unknownCited);
+  }
+  if (keyInside.length > 0) {
+    throw new ExportError(
+      'invalid-input',
+      'The paper holds a citation with a second key inside its brackets, which the export neither renders nor lists. ' +
+        'Put a semicolon between the works of one bracket, as in [@a; @b].',
+      keyInside,
+    );
   }
   const keys = citedKeys(cites);
   const { entries: exported } = selectEntries(entries, keys);
