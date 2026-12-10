@@ -213,8 +213,13 @@ test("a third-party licences file at a package's root is not the package's own l
 
 // The name can say so anywhere: LICENSE-THIRD-PARTY starts like the package's
 // own licence file, and counted as one, so the package lost its declared
-// licence text and its README's copyright line.
-for (const name of ['LICENSE-THIRD-PARTY', 'NOTICE-THIRD-PARTY.txt', 'LICENSE.third_party.md', 'licenses/ThirdParty.txt']) {
+// licence text and its README's copyright line. "3rd" says it as well as
+// "third", and the words may be set apart by a space: a name that opens with
+// one ("Third Party Notices.txt") was not read as a licence file at all.
+for (const name of [
+  'LICENSE-THIRD-PARTY', 'NOTICE-THIRD-PARTY.txt', 'LICENSE.third_party.md', 'licenses/ThirdParty.txt',
+  'LICENSE-3RD-PARTY', 'LICENSE.3rdparty.txt', 'Third Party Notices.txt', '3rd Party Licenses.txt',
+]) {
   test(`a root ${name} covers code taken from others too, not the package itself`, () => {
     const root = fakeRepo({
       'node_modules/suffixed/package.json': pkgJson('suffixed', 'MIT', { author: 'Suffixed Author' }),
