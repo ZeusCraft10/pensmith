@@ -57,11 +57,7 @@ Defaults (the owner may revise these later):
 - **Before every commit:** `npm run check` (isolated env) must be green. It runs prebuild, lint, typecheck, build, `npm run bundle` and the tests. A change to the CLI or its runtime assets also needs `node scripts/plugin-smoke.mjs` green.
 - **Dependencies:** no new runtime dependencies unless the task names them. Allowed new dev dependency: `esbuild` (T14). `@anthropic-ai/sdk` and `undici` are already present.
 - **Model IDs:** model IDs appear only as functional configuration values. Never add comments or prose stating which AI model wrote the code.
-- **Commits:** small, imperative conventional-commit subjects (`fix(verify): …`). Every commit message ends with exactly these two lines:
-  ```
-  Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-  Claude-Session: https://claude.ai/code/session_01HhSkxqB7QtgUKSpvttjKii
-  ```
+- **Commits:** small, imperative conventional-commit subjects (`fix(verify): …`). Every commit message ends with exactly the two attribution lines (`Co-Authored-By:` and `Claude-Session:`) that the task brief gives. The first line changed during the phase, so earlier commits carry the line that was current when they were made; they are not rewritten.
   Commit only on the current branch `akhil/intelligent-franklin-vvn8rx`. Never push; the controller pushes after verification.
 - **Comments:** write comments that explain *why* in plain words. Do not add decision IDs, plan numbers or reviewer names to new comments. When you touch a comment full of process history, trim it.
 
