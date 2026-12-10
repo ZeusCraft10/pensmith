@@ -20,10 +20,9 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { rawKeys, VISIBLE_ISLANDS_BIB, verifySection, type VerifiedSection } from './lib/verify-cli.js';
-import { compiledPaper, pathWithoutPandoc, runCli } from './lib/export-fixture.js';
+import { compiledPaper, pathWithoutPandoc, refusedDone } from './lib/export-fixture.js';
 import {
   quotationAfterMathInDefinition, TYPED_AFTER_ENDED_MATH, TYPED_AFTER_RUN_ON_MATH, TYPED_IN_LAZY_NOTE, typedRows,
 } from './lib/math-lines.js';
@@ -279,12 +278,8 @@ test('verify and done without Pandoc: typed citations in a note or a definition 
     assert.equal(v.status, 2, `${shape}\n${v.out}`);
     assert.equal(v.record.status, 'failed', shape);
     const root = await compiledPaper({ title: 'Visible Islands', bib: BIB, sections: [{ slug: 'intro', title: 'Introduction', draft, sources: [KEY] }] });
-    const r = runCli(['done', '--yolo', '--raw', '--format', 'md'], root, { PATH });
-    const out = r.stdout + r.stderr;
-    assert.equal(r.status, 2, `${shape}\n${out}`);
+    const out = refusedDone(root, 'md', { PATH });
     for (const key of typedRows(typed)) assert.ok(out.includes(`"${key}" is RAW_CITATION`), `${shape}: ${key}\n${out}`);
-    const exportDir = join(root, '.paper', 'export');
-    assert.deepEqual(existsSync(exportDir) ? readdirSync(exportDir) : [], [], `${shape}: nothing is exported`);
   }
 });
 
@@ -392,13 +387,9 @@ test('done without Pandoc: a Markdown export of a bare DOI in math whose `%` lea
     bib: BIB,
     sections: [{ slug: 'intro', title: 'Introduction', draft: PERCENT_MATH, sources: [KEY] }],
   });
-  const r = runCli(['done', '--yolo', '--raw', '--format', 'md'], root, { PATH: pathWithoutPandoc() });
-  const out = r.stdout + r.stderr;
-  assert.equal(r.status, 2, out);
+  const out = refusedDone(root, 'md', { PATH: pathWithoutPandoc() });
   assert.match(out, /BLOCKED/);
   for (const doi of PERCENT_DOIS) assert.ok(out.includes(`"${doi}" is RAW_CITATION`), `${doi} is named: ${out}`);
-  const exportDir = join(root, '.paper', 'export');
-  assert.deepEqual(existsSync(exportDir) ? readdirSync(exportDir) : [], [], 'nothing is exported');
 });
 
 test("verify: a decade or a clipped word in single marks is an apostrophe, and verifies clean", () => {

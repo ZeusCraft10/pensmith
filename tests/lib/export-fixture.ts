@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -136,6 +136,20 @@ export function runCli(args: string[], cwd: string, extraEnv: Record<string, str
     timeout: 120_000,
   });
   return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '', home };
+}
+
+/**
+ * What `done --yolo --raw --format <format>` prints, run with `env` in the
+ * paper at `root`, once it is checked that done refused it (exit 2) and
+ * exported nothing.
+ */
+export function refusedDone(root: string, format: 'md' | 'docx', env: Record<string, string> = {}): string {
+  const r = runCli(['done', '--yolo', '--raw', '--format', format], root, env);
+  const out = r.stdout + r.stderr;
+  assert.equal(r.status, 2, out);
+  const exportDir = join(root, '.paper', 'export');
+  assert.deepEqual(existsSync(exportDir) ? readdirSync(exportDir) : [], [], `nothing is exported\n${out}`);
+  return out;
 }
 
 /**
