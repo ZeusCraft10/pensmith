@@ -39,7 +39,7 @@ import {
 import { decodeEntities } from '../csl-html.js';
 import { ENTITY_NAME } from '../html-entities.js';
 import { checkedWordCount, MIN_SHORT_WORDS } from './quote-match.js';
-import { andList, oneLine } from './verdict-rows.js';
+import { oneLine } from './verdict-rows.js';
 import type { Pass1Result } from './pass1.js';
 
 /** A quotation Pandoc reads: a quoted span (`Quoted`) or a block quote (`BlockQuote`). */
@@ -666,7 +666,7 @@ const KEY_CHARS = 80;
 
 /** One or more line numbers as people read them: `line 3`, `lines 3, 5 and 9`. */
 export function lineList(lines: readonly number[]): string {
-  return `${lines.length === 1 ? 'line' : 'lines'} ${andList(lines)}`;
+  return lines.length === 1 ? `line ${lines[0]}` : `lines ${lines.slice(0, -1).join(', ')} and ${lines.at(-1)}`;
 }
 
 /** `lines` as a reason reads them: `on line 3`, `on lines 3 and 7`, or nothing for none. */
