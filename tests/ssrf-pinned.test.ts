@@ -240,7 +240,7 @@ const GUARD_MS = 5_000;
 const LATE_MS = TIMEOUT_MS + 400;
 
 /**
- * GET http://<host>/paper.pdf under TIMEOUT_MS, with every DNS lookup in this
+ * GET <scheme>://<host>/paper.pdf under TIMEOUT_MS, with every DNS lookup in this
  * process answering PUBLIC after `afterMs`, or never when it is null. Lookups
  * before the `slowFrom`-th (counted from 1) answer PUBLIC at once. When the
  * answer comes after the deadline, the helper waits `afterMs` + 300 ms once the
@@ -248,12 +248,12 @@ const LATE_MS = TIMEOUT_MS + 400;
  * seen. The wait is fixed, not tied to the answer, so a regression that never
  * looks the name up still fails at once instead of hanging the file.
  */
-async function fetchWithSlowDns(host: string, afterMs: number | null, slowFrom = 1) {
+async function fetchWithSlowDns(host: string, afterMs: number | null, slowFrom = 1, scheme: 'http' | 'https' = 'http') {
   const slow = (_host: string, n: number): DnsAnswer | Promise<DnsAnswer> => (n < slowFrom ? PUBLIC : new Promise((r) => {
     if (afterMs !== null) setTimeout(() => r(PUBLIC), afterMs);
   }));
   return withDns(slow, async () => {
-    const got = await settle(httpFetch(`http://${host}/paper.pdf`, { source: 'generic', noCache: true, noRetry: true, timeoutMs: TIMEOUT_MS }), GUARD_MS);
+    const got = await settle(httpFetch(`${scheme}://${host}/paper.pdf`, { source: 'generic', noCache: true, noRetry: true, timeoutMs: TIMEOUT_MS }), GUARD_MS);
     if (afterMs !== null && afterMs > TIMEOUT_MS) await new Promise((r) => setTimeout(r, afterMs + 300));
     return got;
   });
@@ -329,14 +329,19 @@ test('a lookup that answers in time leaves the rest of the deadline to the reque
 // answer it connects to, after the request has been handed to the connection
 // pool. A hang there was reported as "no response from <host>", a request
 // that may have reached the server, though no connection existed to send it on.
-test('a connection lookup that never answers, after the first lookup answered, ends a direct request as a lookup with nothing sent', async () => {
-  const host = 'hang-pinned.example';
-  const { value: r, created } = await requestsCreatedFor(host, () => withNetworkEnv({}, () => fetchWithSlowDns(host, null, 2)));
-  // The first lookup answered, so the request went on to the connection pool,
-  // whose connection made the lookup that hangs.
-  assert.deepEqual(created, [`http://${host}/paper.pdf`], 'the request never got as far as its connection');
-  assertLookupDeadline(r, host);
-});
+// The lookup is tied to its request only if the connection starts it while
+// the request is being handed over, and a plain and a TLS connection are
+// opened by different code, so each is run.
+for (const scheme of ['http', 'https'] as const) {
+  test(`a connection lookup that never answers, after the first lookup answered, ends a direct ${scheme} request as a lookup with nothing sent`, async () => {
+    const host = `hang-pinned-${scheme}.example`;
+    const { value: r, created } = await requestsCreatedFor(host, () => withNetworkEnv({}, () => fetchWithSlowDns(host, null, 2, scheme)));
+    // The first lookup answered, so the request went on to the connection pool,
+    // whose connection made the lookup that hangs.
+    assert.deepEqual(created, [`${scheme}://${host}/paper.pdf`], 'the request never got as far as its connection');
+    assertLookupDeadline(r, host);
+  });
+}
 
 // The other half of that: once the connection's lookup has answered, a
 // deadline is "no response" again, because from then on the request may be on
