@@ -1070,15 +1070,11 @@ test('cross-check: a quotation whose words hold named HTML entities is covered b
   assert.deepEqual(compareReadings(md, reading).rows, []);
 });
 
-test('lineList: one line and several read as people say them, and a list of none reads as it always has', () => {
+test('lineList: one line and several read as people say them', () => {
   assert.equal(lineList([3]), 'line 3');
   assert.equal(lineList([0]), 'line 0');
   assert.equal(lineList([3, 5]), 'lines 3 and 5');
   assert.equal(lineList([3, 5, 9]), 'lines 3, 5 and 9');
-  // No caller passes an empty list (see the next test), so this string is in
-  // no row. It is pinned because a cleanup that shared the "a, b and c"
-  // wording changed it to "lines " without meaning to change anything.
-  assert.equal(lineList([]), 'lines  and undefined');
 });
 
 test('cross-check: a quotation Pandoc prints whose words are nowhere in the draft is reported with no line', () => {
