@@ -372,3 +372,83 @@ test('Pass 1: a work DataCite links in another way is not asked about: a release
   assert.equal(r.verdict, 'OK', r.reason);
   assert.deepEqual(asked, ['10.5555/tidal.concept']);
 });
+
+// arXiv's own record names a preprint's published version too. Pass 1 holds
+// DataCite's record for an arXiv DOI, and when DataCite's API does not answer,
+// doi.org's, which names no other version: the published version was then
+// never asked about, and a retracted work verified OK with nothing said.
+
+/** Crossref has no record of `doi`, DataCite answers `dataciteStatus`, and doi.org sends the request on to DataCite's CSL-JSON of the Tidal Heating preprint. */
+function doiOrgHolds(doi: string, dataciteStatus = 503): void {
+  const path = (p: string): boolean => p.toLowerCase().includes(encodeURIComponent(doi).toLowerCase()) || p.toLowerCase().includes(doi.toLowerCase());
+  agent().get('https://api.crossref.org').intercept({ path, method: 'GET' }).reply(404, 'Resource not found.').persist();
+  agent().get('https://api.datacite.org').intercept({ path, method: 'GET' }).reply(dataciteStatus, '{"errors":[{"status":"503"}]}', { headers: JSON_HEADERS }).persist();
+  agent().get('https://doi.org').intercept({ path, method: 'GET' })
+    .reply(302, '', { headers: { location: `https://data.crosscite.org/${encodeURIComponent(doi)}` } }).persist();
+  agent().get('https://data.crosscite.org').intercept({ path, method: 'GET' })
+    .reply(200, JSON.stringify({
+      type: 'article', DOI: doi.toLowerCase(), title: 'Tidal Heating in Icy Moons', author: [{ family: 'Roe', given: 'Jane' }],
+      issued: { 'date-parts': [[2019]] }, publisher: 'arXiv',
+    }), { headers: { 'content-type': 'application/vnd.citationstyles.csl+json' } }).persist();
+}
+
+test('Pass 1: a retracted work cited by its arXiv DOI is RETRACTED when DataCite does not answer: arXiv names its published version', async () => {
+  const asked: string[] = [];
+  openAlexHolds(asked, { '10.48550/arxiv.1811.00099': { status: 200 }, '10.5555/tidal.journal99': { status: 200, retracted: true } });
+  doiOrgHolds('10.48550/arXiv.1811.00099');
+  arxivHolds('1811.00099', '10.5555/Tidal.Journal99');
+  const r = await pass1Verdict(entry('10.48550/arXiv.1811.00099'));
+  assert.equal(r.verdict, 'RETRACTED', r.reason);
+  assert.match(r.reason, /the doi\.org record for DOI 10\.48550\/arXiv\.1811\.00099/);
+  assert.match(r.reason, /its published version, DOI 10\.5555\/tidal\.journal99, is listed as retracted \(per OpenAlex\)/);
+  assert.deepEqual(asked, ['10.48550/arxiv.1811.00099', '10.5555/tidal.journal99']);
+});
+
+test('Pass 1: when neither DataCite nor arXiv can say whether an arXiv DOI has a published version, the verdict says so and does not block', async () => {
+  const asked: string[] = [];
+  openAlexHolds(asked, { '10.48550/arxiv.1811.00098': { status: 200 } });
+  doiOrgHolds('10.48550/arXiv.1811.00098');
+  arxivAnswers(agent(), '1811.00098', 503, 'Service Unavailable', { 'content-type': 'text/plain' });
+  const results = await runPass1('A claim [@roe2019].', bibFile(entry('10.48550/arXiv.1811.00098')));
+  const r = results[0]!;
+  assert.equal(r.verdict, 'OK', r.reason);
+  assert.match(r.reason, /arXiv could not be asked for its published version \(HTTP 503\)/);
+  assert.equal(r.retractionRecordOnly, true, 'verify warns that the check was not complete');
+  assert.deepEqual(asked, ['10.48550/arxiv.1811.00098']);
+});
+
+test('Pass 1: an arXiv DOI whose DataCite record names no other version is asked of arXiv too', async () => {
+  const asked: string[] = [];
+  openAlexHolds(asked, { '10.48550/arxiv.1811.00097': { status: 200 }, '10.5555/tidal.journal97': { status: 200, retracted: true } });
+  dataciteHolds('10.48550/arXiv.1811.00097', []);
+  arxivHolds('1811.00097', '10.5555/tidal.journal97');
+  const r = await pass1Verdict(entry('10.48550/arXiv.1811.00097'));
+  assert.equal(r.verdict, 'RETRACTED', r.reason);
+  assert.match(r.reason, /its published version, DOI 10\.5555\/tidal\.journal97, is listed as retracted \(per OpenAlex\)/);
+});
+
+test('Pass 1: an arXiv DOI with no published version in DataCite\'s record or arXiv\'s is OK, with nothing left unasked', async () => {
+  const asked: string[] = [];
+  openAlexHolds(asked, { '10.48550/arxiv.1811.00096': { status: 200 } });
+  doiOrgHolds('10.48550/arXiv.1811.00096');
+  arxivHolds('1811.00096');
+  const results = await runPass1('A claim [@roe2019].', bibFile(entry('10.48550/arXiv.1811.00096')));
+  const r = results[0]!;
+  assert.equal(r.verdict, 'OK', r.reason);
+  assert.doesNotMatch(r.reason, /could not be asked/);
+  assert.equal(r.retractionRecordOnly, undefined);
+  assert.deepEqual(asked, ['10.48550/arxiv.1811.00096']);
+});
+
+test('Pass 1: arXiv is not asked about an arXiv DOI whose DataCite record names the published version, nor about any other DOI', async () => {
+  const asked: string[] = [];
+  openAlexHolds(asked, { '10.48550/arxiv.1811.00095': { status: 200 }, '10.5555/tidal.journal95': { status: 200 }, '10.5555/tidal.plain': { status: 200 } });
+  // No arXiv answer is set up: a request to it would be refused, and the verdict would say arXiv could not be asked.
+  dataciteHolds('10.48550/arXiv.1811.00095', [versionOf('10.5555/tidal.journal95')]);
+  dataciteHolds('10.5555/tidal.plain', []);
+  for (const doi of ['10.48550/arXiv.1811.00095', '10.5555/tidal.plain']) {
+    const r = await pass1Verdict(entry(doi));
+    assert.equal(r.verdict, 'OK', r.reason);
+    assert.doesNotMatch(r.reason, /could not be asked/, doi);
+  }
+});

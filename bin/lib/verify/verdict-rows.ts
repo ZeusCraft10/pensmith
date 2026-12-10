@@ -174,14 +174,15 @@ export function uncheckedQuoteWarning(where: string, count: number): string {
 
 /**
  * The warning for `count` citations in `where` whose retraction status was read
- * from their registry record alone, since OpenAlex could not be asked.
+ * from their registry record alone, since OpenAlex could not be asked, or
+ * arXiv for the published version of a preprint.
  */
 export function recordOnlyRetractionWarning(where: string, count: number): string {
   const [what, them] = count === 1
     ? ['1 citation was read from its registry record', 'it']
     : [`${count} citations was read from their registry records`, 'them'];
-  return `${where}: the retraction status of ${what} alone, since OpenAlex could not be asked; ` +
-    `re-run verify later to check ${them} against OpenAlex too`;
+  return `${where}: the retraction status of ${what} alone, since OpenAlex could not be asked ` +
+    `(or arXiv, for a preprint's published version); re-run verify later to check ${them} again`;
 }
 
 /** How a refusal names what a verdict is about: `[@key]`, or the quoted text. */
