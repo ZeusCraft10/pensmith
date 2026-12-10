@@ -11,7 +11,11 @@
 // backticks, indented code, list items, link destinations, autolinks, raw
 // HTML and math. Where the grammar cannot tell what Pandoc does with a line
 // break (a span that runs on past one), it reads more than Pandoc, never
-// less: those drafts check only that every key Pandoc reads is read.
+// less: those drafts check only that every key Pandoc reads is read. Pandoc's
+// own prose is read for citations typed as text too (Pass 1): on a corpus
+// of every kind, and of text that only looks like one, it finds none the
+// grammar does not report, and where the grammar still reads a draft
+// differently it finds the ones the grammar misses.
 //
 // Needs Pandoc. It skips where Pandoc is missing, and the export CI lane sets
 // PENSMITH_REQUIRE_EXPORT_TOOLS=1, which turns a missing Pandoc into a failure.
@@ -20,15 +24,16 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fc from 'fast-check';
-import { findCitations, findQuotes } from '../bin/lib/citation-grammar.js';
+import { findCitations, findQuotes, findRawCitations } from '../bin/lib/citation-grammar.js';
 import { compareReadings, readWithPandoc } from '../bin/lib/verify/pandoc-reading.js';
+import { parseBibForPass1, runPass1, type Pass1Options } from '../bin/lib/verify/pass1.js';
 import { PANDOC_READER } from '../bin/lib/pandoc.js';
 import { decodeEntities } from '../bin/lib/csl-html.js';
 import { namedEntities } from '../bin/lib/html-entities.js';
 import { needsTool } from './lib/export-fixture.js';
 import {
-  DISPLAY_MATH_IN_DEFINITION, DOLLAR_IN_ITEM_CODE, DOLLAR_IN_SPLIT_FENCE, DOLLAR_NOT_IN_ITEM_CODE, MATH_ENDS, MATH_RUNS_ON,
-  quotationAfterMathInDefinition,
+  DISPLAY_MATH_IN_DEFINITION, DOLLAR_IN_ITEM_CODE, DOLLAR_IN_SPLIT_FENCE, DOLLAR_NOT_IN_ITEM_CODE, LAZY_ITEM_IN_NOTE, MATH_ENDS, MATH_RUNS_ON,
+  ESCAPED_DOI_IN_MISREAD_BLOCK, quotationAfterMathInDefinition, TYPED_AS_ONLY_PANDOC_READS, TYPED_IN_MISREAD_BLOCK, type TypedInMisreadBlock,
 } from './lib/math-lines.js';
 
 /** Pandoc's AST of `md`, read as the export and the cross-check read it (PANDOC_READER). */
@@ -182,6 +187,9 @@ const CORPUS = [
   ...DOLLAR_IN_ITEM_CODE,
   ...DOLLAR_IN_SPLIT_FENCE,
   ...DOLLAR_NOT_IN_ITEM_CODE,
+  // A lazy list-marker line in a note or a definition ends only the items
+  // above it, so the paragraph after it, four columns in, is the note's.
+  ...LAZY_ITEM_IN_NOTE,
   `${DISPLAY_MATH_IN_DEFINITION}\n`,
   // A list marker or a note's label in a paragraph opens nothing, but in a
   // list item's (or a note's label in a note's), so the item, definition or
@@ -363,6 +371,109 @@ test('pandoc parity: a quotation in a block quote that holds a fenced code block
   for (const md of QUOTE_WITH_FENCE) assert.ok(CORPUS.includes(md), md);
   const missed = await Promise.all(QUOTE_WITH_FENCE.map(quotesMissed));
   QUOTE_WITH_FENCE.forEach((md, k) => assert.notDeepEqual(missed[k], [], md));
+});
+
+/**
+ * The RAW_CITATION rows Pandoc's own prose adds to the grammar's for `md`:
+ * the typed citations Pandoc prints that the grammar does not report.
+ */
+async function typedOnlyPandocPrints(md: string): Promise<string[]> {
+  const reading = await readWithPandoc(md);
+  assert.equal(reading.status, 'read', md);
+  if (reading.status !== 'read') return [];
+  const bib = await parseBibForPass1('');
+  const raw = async (opts: Pass1Options): Promise<string[]> =>
+    (await runPass1(md, bib, opts)).filter((r) => r.verdict === 'RAW_CITATION').map((r) => r.citekey);
+  const grammar = await raw({});
+  return (await raw({ pandocProse: reading.prose })).slice(grammar.length);
+}
+
+// Typed citations of every kind where a draft writes them, and text that
+// only looks like one: escaped, quoted, in a citation's locator, a title in
+// emphasis or a link and the year after it, anything split by math or code,
+// or a year that names no work.
+const TYPED_CORPUS = [
+  'As Smith (2020) and (Doe, 2019; Roe, 2018) show, with [1] and [2-4], and [Smith, 2020].',
+  'Ghost Monthly 12(3), 45-67, and Ghost, *Phantom Letters*, vol. 3, pp. 1-10, and Ghost G. Title. J Things. 2020;4(1):11-20.',
+  '- Smith, John. Ghost Title. Phantom Press, 2020.\n- Doe, J. A. *Another Title*. Press, 2019.',
+  '1. Smith, John. Ghost Title. Phantom Press, 2020.\n2. Doe, Jane. Another Title. Press, 2019.',
+  '## References\n\nGhost, G. (2021). *Phantom title*. Press.\n\nDoe, Jane, and Paul Roe. 2019. Another. Press.\n\n## Next\n\nIn 2020 we found more.',
+  '## Sources\n\n* Smith, John. Ghost Title. Phantom Press, 2020.\n\nIn 2020 more.',
+  'See [@k, vol. 2, pp. 4-5] and [@k, Doe, 2019] and [see @k, 12(3), 45-67] and @k [vol. 3, pp. 1-10].',
+  'As [@k; Doe, 2019] and [@k, p. 3; Roe, 2018].',
+  'They wrote "as shown in [1] here" [@k].\n\n> as shown in [2] here and there [@k]',
+  'See \\[1], \\(Smith, 2020), 3\\(2), 1-10 and Smith \\(2020) and \\[Smith, 2020].',
+  '*On the Origin of Species* (1859) and (*Smith*, 2020) and *Nature* 12(3), 45-67.',
+  '*Smith* (2020) found it, as did **Doe** (2019), and *[1]*, **Smith (2020)** and ~~[2]~~.',
+  'A set $[1, 2]$ and $x = 10.0001/n$ and $x = 12(3), 45-67$ and `[1]` here.',
+  '<sup>[1]</sup> and Smith $x$ (2020) and Smith `x` (2020).',
+  '[Smith (2020)](https://x.org) and [see [1]](https://y.org), x [1]{.c} and [Smith (2020)]{.c}.',
+  '# Smith (2020)\n\nText [1].\n\n| a | b |\n|---|---|\n| [3] | Smith (2020) |',
+  'The Treaty (1648) and World War II (1939) and Darwin (1809–1882).',
+  'A note.^[See Smith (2020) and [3].]\n\nTerm\n:   Smith (2020) and [4].\n\n[^1]: A note [6] and Smith (2020).\n\nText[^1]',
+  '> - a list in a quote [5]\n> - Smith (2020)',
+  'Text with a line  \nbreak [7] here, prices of $5 and [8] and 10$ each, and Smith\\ (2020) and Smith (2020).',
+  "Smith (2020)'s view and 'Smith (2020)' and \"[1]\".",
+  'See https://doi.org/10.1234/abc and doi:10.1234/def and arXiv:2101.00001 and PMID: 12345.',
+  'Line one\nSmith\n(2020) wraps.',
+  // What Pandoc prints with a citation, a note's mark, code or a cell's edge
+  // between its parts is no typed citation, as in the draft.
+  'As argued by Smith [@smith2020] (2020), the Peace of Westphalia [@k] (1648), Ghost Monthly 12(3), [@k] 45-67 and (Doe, @k 2019).',
+  'Smith[^1] (2020) showed it, as did Doe^[See also Roe] (2019).\n\n[^1]: See also Jones',
+  '| Author | Year |\n|---|---|\n| Smith | (2020) |\n| Jones | (2019) |',
+  'Ghost, Phantom Letters, vol. 3, `c` pp. 1-10.',
+  // A bracket escaped in a spelling only Pandoc reads as a citation is no citation either.
+  'See \\[2--4] here and \\(USSR, 1922--1991) there, as Smith\\ \\(2020) and Doe *et al.* \\(2019) show, with \\[*1*] and *12*\\(3), 45-67.',
+  // So is one that wraps in a block quote, whose second line opens with `>`.
+  '> As Smith\n> \\(2020) shows, with\n> 12\n> \\(3), 45-67 and\n>\n> > as Doe\n> > \\(2019) says.',
+  // A table's cell or caption, or a figure's caption, that is a word a
+  // reference list is headed with is no heading: the draft holds it in a
+  // row, not on a line of its own, though Pandoc prints it on one. A year in
+  // a later cell, a later line with a year and a later list are no entries.
+  '| Method | Accuracy | Reference |\n|---|---|---|\n| Islands | 0.9 | [@k] |',
+  '| Work | References |\n|---|---|\n| Islands | 2022 |\n| Hulls | 2019 |\n\nThe study ran in 2021 and 2022.',
+  '| Sources | n |\n|---|---|\n| Archive | 3 |\n\nLater text.\n\n- A first point, made in 2020.\n- A second point.',
+  '| Quellen | Citations |\n|---|---|\n| Archiv | 3 |\n\n1. A first point, made in 2020.',
+  '| a | b |\n|---|---|\n| 1 | 2 |\n\n: References\n\nIn 2020 we found more.',
+  '+-----------+------+\n| Reference | Year |\n+===========+======+\n| Islands   | 2022 |\n+-----------+------+\n\nIn 2021 more.',
+  'Method     Bibliography\n---------  ------------\nIslands    2022\n\nIn 2021 more.',
+  '| Further reading | Notes and references |\n|---|---|\n| Islands (2022) is cited as [@k] | none |',
+  '![References](fig.png)\n\nIn 2021 more.',
+  // A source's own marker in a quotation between marks Pandoc prints as they
+  // stand, reading no quotation in them: guillemets either way round, single
+  // ones, low-high marks, corner brackets and TeX's quotes. A citation or a
+  // note's mark in the quotation does not end it.
+  'They write « However, a famous construction due to Horton [2] shows that this is false » [@k].',
+  'They write »However, a famous construction due to Horton [2] shows that this is false« [@k].',
+  'They write ‹as shown in [2] here› and ‚as shown in [3–5] here‘ [@k].',
+  'They write „However, a famous construction due to Horton [2] shows that this is false“ [@k].',
+  'They write 「as shown in [2] here」 and 『as shown in [3] here』 [@k].',
+  "They write ``However, a famous construction due to Horton [2] shows that this is false'' [@k].",
+  '« As shown by Horton [@k] in [2], this is false.[^1] See also [3] »\n\n[^1]: A note.',
+  '- « as shown in [2] here »\n\n> „as shown in [3] here“ and « as in [4] »',
+  // A heading or an entry the grammar reports is reported once, however the draft spells it.
+  'References\n==========\n\n- Smith, John. Ghost Title. Phantom Press, 2020.',
+  '- Smith, John. On $x$ bounds. Phantom Press, 2020.',
+];
+
+test('pandoc parity: every typed citation Pandoc prints is one the grammar reports', needsTool('pandoc'), async () => {
+  const extra = await Promise.all(TYPED_CORPUS.map(typedOnlyPandocPrints));
+  TYPED_CORPUS.forEach((md, k) => assert.deepEqual(extra[k], [], md));
+});
+
+// Drafts the grammar still reads differently from Pandoc: typed citations
+// Pandoc prints that the grammar alone does not report, as it takes them for
+// part of a formula or does not know their spelling, so Pandoc's own prose
+// is what blocks them. A case the grammar comes to read as Pandoc does fails
+// here; move it to TYPED_CORPUS then.
+const TYPED_PANDOC_ONLY: readonly TypedInMisreadBlock[] = [...TYPED_IN_MISREAD_BLOCK, ...ESCAPED_DOI_IN_MISREAD_BLOCK, ...TYPED_AS_ONLY_PANDOC_READS];
+
+test("pandoc parity: where the grammar still reads a draft differently, Pandoc's prose gives the typed citations it misses", needsTool('pandoc'), async () => {
+  const extra = await Promise.all(TYPED_PANDOC_ONLY.map(({ md }) => typedOnlyPandocPrints(md)));
+  TYPED_PANDOC_ONLY.forEach(({ shape, md, rows }, k) => {
+    assert.deepEqual(findRawCitations(md), [], `${shape}: the grammar alone reports none`);
+    assert.deepEqual([...extra[k]!].sort(), [...rows].sort(), shape);
+  });
 });
 
 /**

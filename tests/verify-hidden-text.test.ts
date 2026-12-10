@@ -20,11 +20,12 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { rawKeys, VISIBLE_ISLANDS_BIB, verifySection, type VerifiedSection } from './lib/verify-cli.js';
-import { compiledPaper, pathWithoutPandoc, runCli } from './lib/export-fixture.js';
-import { quotationAfterMathInDefinition, TYPED_AFTER_ENDED_MATH, TYPED_AFTER_RUN_ON_MATH, typedRows } from './lib/math-lines.js';
+import { compiledPaper, nothingExported, pathWithoutPandoc, refusedDone } from './lib/export-fixture.js';
+import {
+  quotationAfterMathInDefinition, TYPED_AFTER_ENDED_MATH, TYPED_AFTER_RUN_ON_MATH, TYPED_IN_LAZY_NOTE, typedRows,
+} from './lib/math-lines.js';
 
 const KEY = 'islands';
 const BIB = VISIBLE_ISLANDS_BIB(KEY);
@@ -262,6 +263,27 @@ test("verify without Pandoc: typed citations after a `$` that ends math where Pa
   }
 });
 
+test('verify and done without Pandoc: typed citations in a note or a definition after a list-marker line that continues it lazily are RAW_CITATION and block', async () => {
+  // Pandoc keeps the lazy line in the note or the definition, so the
+  // paragraph after it, four columns in, is the note's text and Pandoc
+  // prints the typed citations there. Read as out of the note, it would be
+  // an indented code block, and without Pandoc nothing else reads it.
+  const PATH = pathWithoutPandoc();
+  for (const typed of TYPED_IN_LAZY_NOTE) {
+    const { shape, md } = typed;
+    const draft = `One claim rests on this work [@${KEY}].\n\n${md}\n`;
+    const v = verifySection(`# Introduction\n\n${draft}`, BIB, { PATH });
+    assert.deepEqual(rawKeys(v), typedRows(typed), `${shape}: ${JSON.stringify(v.record.citations)}`);
+    assert.equal(v.record.citations.find((c) => c.citekey === KEY)?.verdict, 'OK', `${shape}\n${v.out}`);
+    assert.equal(v.status, 2, `${shape}\n${v.out}`);
+    assert.equal(v.record.status, 'failed', shape);
+    const root = await compiledPaper({ title: 'Visible Islands', bib: BIB, sections: [{ slug: 'intro', title: 'Introduction', draft, sources: [KEY] }] });
+    const out = refusedDone(root, 'md', { PATH }, shape);
+    for (const key of typedRows(typed)) assert.ok(out.includes(`"${key}" is RAW_CITATION`), `${shape}: ${key}\n${out}`);
+    nothingExported(root, shape);
+  }
+});
+
 test("verify without Pandoc: a bare DOI in math with a siunitx unit outside a unit's argument is RAW_CITATION and blocks", () => {
   // Pandoc's math reader converts \metre only in a unit's argument
   // (`\SI{3}{\metre}`), so Pandoc prints `$\metre 10.9999/metre$` as typed,
@@ -304,9 +326,13 @@ test('verify without Pandoc: a bare DOI in math with a command the math reader d
 
 // Formulas Pandoc prints as typed, the DOI included, for a `%`: in \text's
 // argument it is a percent sign, so the `\\` stands outside any rows, and
-// elsewhere it is a comment that leaves a group open at the formula's end.
-// The `aligned` formula Pandoc converts: its `%` is a percent sign and its
-// `\\` stands between rows, so that number is part of a formula.
+// elsewhere it is a comment that leaves a group open at the formula's end,
+// or leaves `\frac` with one argument not in braces (`\frac a`), so the
+// reader cannot convert what stands before it. In display math typed over
+// several lines it is the same, with the comment on the last line or on an
+// earlier one, after `\frac a`, `\text 5` or a stray `&`. The `aligned`
+// formula Pandoc converts: its `%` is a percent sign and its `\\` stands
+// between rows, so that number is part of a formula.
 const PERCENT_MATH = [
   `A bound $\\text{50%} \\\\ 10.9999/text$ holds [@${KEY}].`,
   '',
@@ -314,10 +340,37 @@ const PERCENT_MATH = [
   '',
   'A bound $\\frac{a % }{b} \\\\ 10.9999/frac$ holds.',
   '',
+  'A bound $\\frac a % \\\\ 10.9999/unbraced$ holds.',
+  '',
+  'A bound',
+  '',
+  '$$',
+  '\\frac a % \\\\ 10.9999/display',
+  '$$',
+  '',
+  'holds, as do',
+  '',
+  '$$',
+  'x = \\text 5 % 10.9999/displaytext',
+  '$$',
+  '',
+  '$$',
+  'a & b % 10.9999/displayamp',
+  '$$',
+  '',
+  'and',
+  '',
+  '$$',
+  '\\frac a % \\\\ 10.9999/midline',
+  '+ b',
+  '$$',
+  '',
   'A system $$\\begin{aligned} \\text{50%} &= 10.0001/n \\\\ y \\end{aligned}$$ holds.',
   '',
 ].join('\n');
-const PERCENT_DOIS = ['10.9999/text', '10.9999/mathrm', '10.9999/frac'];
+const PERCENT_DOIS = [
+  '10.9999/text', '10.9999/mathrm', '10.9999/frac', '10.9999/unbraced', '10.9999/display', '10.9999/displaytext', '10.9999/displayamp', '10.9999/midline',
+];
 
 test('verify without Pandoc: a bare DOI in math whose `%` leaves a `\\\\` outside any rows is RAW_CITATION and blocks', () => {
   const v = verifySection(`# Introduction\n\n${PERCENT_MATH}`, BIB, { PATH: pathWithoutPandoc() });
@@ -335,13 +388,10 @@ test('done without Pandoc: a Markdown export of a bare DOI in math whose `%` lea
     bib: BIB,
     sections: [{ slug: 'intro', title: 'Introduction', draft: PERCENT_MATH, sources: [KEY] }],
   });
-  const r = runCli(['done', '--yolo', '--raw', '--format', 'md'], root, { PATH: pathWithoutPandoc() });
-  const out = r.stdout + r.stderr;
-  assert.equal(r.status, 2, out);
+  const out = refusedDone(root, 'md', { PATH: pathWithoutPandoc() });
   assert.match(out, /BLOCKED/);
   for (const doi of PERCENT_DOIS) assert.ok(out.includes(`"${doi}" is RAW_CITATION`), `${doi} is named: ${out}`);
-  const exportDir = join(root, '.paper', 'export');
-  assert.deepEqual(existsSync(exportDir) ? readdirSync(exportDir) : [], [], 'nothing is exported');
+  nothingExported(root);
 });
 
 test("verify: a decade or a clipped word in single marks is an apostrophe, and verifies clean", () => {

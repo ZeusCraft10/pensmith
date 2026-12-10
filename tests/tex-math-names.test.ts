@@ -88,9 +88,9 @@ test('a `\\\\` line break is in place only between the rows of an environment or
     '\\begin{aligned} \\SI{3}{\\metre} [0, 1) \\\\ y \\end{aligned}',
     '\\begin{aligned} \\xrightarrow{f} [0, 1) \\\\ y \\end{aligned}',
     '\\begin{aligned} \\sqrt[a][b \\\\ c]{x} \\end{aligned}',
-    // A comment runs to the end of its line.
-    '\\begin{aligned} a % {\n \\\\ b \\end{aligned}',
-    '\\begin{aligned} a \\\\ b \\end{aligned} % \\\\ c',
+    // A comment that hides nothing runs to the end of its line.
+    '\\begin{aligned} a %\n \\\\ b \\end{aligned}',
+    '\\begin{aligned} a \\\\ b \\end{aligned} % \n',
   ]) {
     assert.equal(structureTexmathCannotRead(tex), false, tex);
   }
@@ -115,11 +115,13 @@ test('a `\\\\` line break is in place only between the rows of an environment or
   ]) {
     assert.equal(structureTexmathCannotRead(tex), true, tex);
   }
-  // Pandoc reads an inline formula's line breaks as spaces, so there a
-  // comment runs to the end of the formula.
-  const commented = '\\begin{aligned} a \\\\ b \\end{aligned} % x\n \\\\ c';
-  assert.equal(structureTexmathCannotRead(commented), true);
-  assert.equal(structureTexmathCannotRead(commented, { inline: true }), false);
+  // A comment that hides text makes a formula typed, inline or display (see
+  // the `%` test below). In display math it ends at its line's end, so what
+  // follows it is read: a `\\` at the top there is one the reader cannot read.
+  assert.equal(structureTexmathCannotRead('a %\n = b'), false);
+  assert.equal(structureTexmathCannotRead('a %\n \\\\ b'), true);
+  assert.equal(structureTexmathCannotRead('a % x\n = b'), true);
+  assert.equal(structureTexmathCannotRead('a % x\n = b', { inline: true }), true);
 });
 
 test('a `\\\\` in a long environment is read in time that grows with its rows, not their square', () => {
@@ -175,16 +177,19 @@ test("a `%` is read as Pandoc's math reader reads it, and a formula it cannot fi
     ['\\frac{a} % \\\\ y', true, true],
     ['x^ % \\\\ y', true, true],
     ['\\sqrt[a] % \\\\ y', true, true],
-    ['a % } = x', false, false],
-    ['x = 5 % \\\\ y', false, false],
-    ['\\begin{aligned} a \\\\ b \\end{aligned} % {', false, false],
+    // An argument not in braces still due, or a stray `&`, it cannot
+    // convert either.
+    ['\\frac a % \\\\ y', true, true],
+    ['\\frac1 % \\\\ y', true, true],
+    ['\\binom a % \\\\ y', true, true],
+    ['\\overset a % \\\\ y', true, true],
+    ['\\text 5 % \\\\ y', true, true],
+    ['a & b % \\\\ y', true, true],
     // A \left left open it converts.
-    ['\\left( a % \\right) = x', false, false],
     ['\\left( a = x', false, false],
     // In display math a comment ends at its line's end, so what it hid
     // before there may leave a closer that closes nothing open.
-    ['a % {\n } = x', false, true],
-    ['a % }\n { = x', false, true],
+    ['a % }\n { = x', true, true],
     ['\\begin{aligned} a % \\begin{matrix}\n \\end{matrix}', true, true],
     // Without a comment too: a closer that closes nothing open, or a group
     // left open at the end.
@@ -201,12 +206,48 @@ test("a `%` is read as Pandoc's math reader reads it, and a formula it cannot fi
     assert.equal(structureTexmathCannotRead(tex, { inline: true }), inline, `inline: ${JSON.stringify(tex)}`);
     assert.equal(structureTexmathCannotRead(tex), display, `display: ${JSON.stringify(tex)}`);
   }
-  // The grammar does not know how many arguments each command takes, so a
-  // comment that hides text after a command or its argument makes the
-  // formula typed, though Pandoc converts this one: that errs toward typed.
-  assert.equal(structureTexmathCannotRead('\\mathbf{x} % \\\\ y', { inline: true }), true);
+  // The reader does not always pass over a comment: where an argument is
+  // still due it takes the `%` as that argument and reads the comment's text
+  // as part of the formula (`\frac a % \\ y` is a fraction and then a `\\` it
+  // cannot read). Whether one is due turns on how many arguments each
+  // command before it takes, which the grammar does not know, so it reads any
+  // formula whose comment hides text as typed, wherever the comment stands.
+  // Pandoc 3.1.3 converts each of these where no `inline` or `display` is
+  // given: that errs toward typed.
+  const typedThoughConverted: Array<[string, 'inline' | 'both']> = [
+    ['\\mathbf{x} % \\\\ y', 'both'],
+    ['\\alpha % y', 'both'],
+    ['x = 5 % \\\\ y', 'both'],
+    ['a % } = x', 'both'],
+    ['\\begin{aligned} a \\\\ b \\end{aligned} % {', 'both'],
+    ['\\left( a % \\right) = x', 'both'],
+    // In display math this comment ends at its line's end, and Pandoc cannot
+    // read the `}` after it, which closes nothing open.
+    ['a % {\n } = x', 'inline'],
+    // Display math typed over several lines, the comment on any of them.
+    ['\nx = 5 % y\n', 'both'],
+    ['\nx = 5 % \\\\ y\n+ z\n', 'both'],
+    ['\n\\frac{a} % \\\\ y\n+ z\n', 'both'],
+    ['\\begin{aligned} a % {\n \\\\ b \\end{aligned}', 'both'],
+    ['\\begin{aligned} a \\\\ b \\end{aligned} % \\\\ c\n', 'both'],
+  ];
+  for (const [tex, converted] of typedThoughConverted) {
+    assert.equal(structureTexmathCannotRead(tex, { inline: true }), true, `inline: ${JSON.stringify(tex)}`);
+    assert.equal(structureTexmathCannotRead(tex), true, `display (${converted}): ${JSON.stringify(tex)}`);
+  }
+  // Display math typed over several lines that Pandoc 3.1.3 prints as typed:
+  // the comment stands on the last line or on an earlier one, after a
+  // command whose argument is still due, a `^` or `_`, or a stray `&`.
+  for (const tex of [
+    '\n\\frac a % \\\\ y\n', '\nx = \\text 5 % y\n', '\na & b % y\n', '\nx^ % y\n', '\r\n\\frac a % \\\\ y\r\n',
+    '\n\\frac a % \\\\ y\n+ b\n', '\nx_ % \\\\ y\n+ b\n', '\n\\frac a % y }\n+ b\n', '\n\\frac a % \\\\ y\n% more\n',
+  ]) {
+    assert.equal(structureTexmathCannotRead(tex), true, `display: ${JSON.stringify(tex)}`);
+  }
   // A comment that hides nothing changes nothing.
   assert.equal(structureTexmathCannotRead('\\mathbf{x} %', { inline: true }), false);
+  assert.equal(structureTexmathCannotRead('\\mathbf{x} % \n', { inline: false }), false);
+  assert.equal(structureTexmathCannotRead('\nx = 5 %\n+ y % \r\n', { inline: false }), false);
 });
 
 // Formulas with a `\\` in and out of the rows Pandoc's math reader breaks.
@@ -251,9 +292,11 @@ const LINE_BREAKS = [
   '\\begin{aligned} \\label{a%b} \\\\ y \\end{aligned}', '\\begin{aligned} \\tag{5%} \\\\ y \\end{aligned}', '\\label{a {b % c}} \\\\ y',
   // Anywhere else it is a comment, which in display math ends at its line's
   // end: a formula whose comment leaves a group, an option or an
-  // environment open, or an argument due, or hides an opener, is typed.
+  // environment open, or an argument due, or hides an opener, is typed, as
+  // is any other whose comment hides text (COMMENT_HIDES_TEXT).
   '\\mathrm{a%b} \\\\ y', '\\operatorname{a%} \\\\ y', '\\frac{a % }{b} \\\\ y', '{a % } \\\\ y', '\\sqrt[3 % ]{x} \\\\ y',
   '\\frac{a} % \\\\ y', 'x^ % \\\\ y', '\\sqrt[a] % \\\\ y', '\\left( \\begin{aligned} a % \\\\ b \\end{aligned} \\right)',
+  '\\frac a % \\\\ y', '\\frac1 % \\\\ y', '\\binom a % \\\\ y', '\\text 5 % \\\\ y', '\\overset a % \\\\ y', 'a & b % \\\\ y',
   '\\begin{aligned} a % {\n \\\\ b \\end{aligned}', '\\begin{aligned} a % {\n } \\\\ b \\end{aligned}',
   '\\begin{aligned} a % \\begin{matrix}\n \\end{matrix} \\\\ b \\end{aligned}', '\\begin{aligned} a % \\end{aligned}\n \\end{aligned}',
   '\\begin{aligned} \\left( a % \\right)\n \\right) \\\\ b \\end{aligned}', '\\begin{aligned} a \\\\ b % c\n \\end{aligned}',
@@ -266,16 +309,57 @@ const LINE_BREAKS = [
   '\\begin{aligned} a \\\\ b \\end{aligned} = 10.1234/abcd % \\\\ c',
   '\\begin{aligned} a \\\\ b \\end{aligned} = 10.1234/abcd % x\n \\\\ c',
 ]);
+// Display math typed over several lines, a `%` comment on one of them. The
+// reader takes a `%` as the argument a command, a `^` or a `_` before it
+// still waits for, and then reads the comment's text as part of the formula,
+// so a `\\` there is one it cannot read; a stray `&` or `\text 5` it cannot
+// convert with a comment or without.
+const DISPLAY_LINES = [
+  // Pandoc prints these as typed.
+  '\\frac a % \\\\ 10.1234/abcd', 'x = \\text 5 % 10.1234/abcd', 'a & b % 10.1234/abcd', 'x^ % 10.1234/abcd',
+  '\\frac a % \\\\ 10.1234/abcd\n+ b', 'x_ % \\\\ 10.1234/abcd\n+ b', '\\frac a % 10.1234/abcd }\n+ b', '\\frac a % \\\\ 10.1234/abcd\n% more',
+  'x = 10.1234/abcd \\\\ y % c\n+ b', '{x = 10.1234/abcd % c\n+ b',
+  // And converts these.
+  'x = 5 % 10.1234/abcd', 'x = 5 % \\\\ 10.1234/abcd\n+ b', '\\frac{a} % \\\\ 10.1234/abcd\n+ b', '\\frac a % 10.1234/abcd\nb',
+  'x = 10.1234/abcd %\n+ b', 'x = 10.1234/abcd\n+ b', '\\begin{aligned}\na &= 10.1234/abcd \\\\\nb &= c %\n\\end{aligned}',
+  'x = \\text{50% of} 10.0001/n\n+ b',
+].map((tex) => `$$\n${tex}\n$$`);
+
+// Of the paragraphs the test below builds from LINE_BREAKS and
+// DISPLAY_LINES, those whose comment hides text though Pandoc converts
+// them. Whether the reader passes over a comment or takes its `%` as an
+// argument turns on how many arguments each command before it takes, which
+// the grammar does not know, so it reads them all as typed. That errs
+// toward typed.
+const COMMENT_HIDES_TEXT = new Set([
+  'A ratio $\\begin{aligned} a \\\\ b \\end{aligned} = 10.1234/abcd % \\\\ c$ holds.',
+  'A ratio $\\begin{aligned} a \\\\ b \\end{aligned} = 10.1234/abcd % x\n \\\\ c$ holds.',
+  '$$\\begin{aligned} a \\\\ b \\end{aligned} = 10.1234/abcd % \\\\ c$$',
+  'A ratio $\\begin{aligned} a \\\\ b \\end{aligned} % { = 10.1234/abcd$ holds.',
+  '$$\\begin{aligned} a \\\\ b \\end{aligned} % { = 10.1234/abcd$$',
+  // In display math each of these comments ends at its line's end.
+  '$$\\begin{aligned} a % {\n \\\\ b \\end{aligned} = 10.1234/abcd$$',
+  '$$\\begin{aligned} a % \\end{aligned}\n \\end{aligned} = 10.1234/abcd$$',
+  '$$\\begin{aligned} \\left( a % \\right)\n \\right) \\\\ b \\end{aligned} = 10.1234/abcd$$',
+  '$$\\begin{aligned} a \\\\ b % c\n \\end{aligned} = 10.1234/abcd$$',
+  '$$\nx = 5 % 10.1234/abcd\n$$',
+  '$$\nx = 5 % \\\\ 10.1234/abcd\n+ b\n$$',
+  '$$\n\\frac{a} % \\\\ 10.1234/abcd\n+ b\n$$',
+  '$$\n\\frac a % 10.1234/abcd\nb\n$$',
+]);
 
 test('without Pandoc, the grammar reads a formula with a `\\\\` as typed exactly where Pandoc prints it as typed', needsTool('pandoc'), async () => {
   // Pandoc prints a formula its math reader cannot convert as typed, the
   // DOI in it included; one it converts holds a number, not a citation.
   // Each mode is asked apart, and both at once: Pandoc may convert a formula
   // in one mode and not in the other.
-  await Promise.all([
-    LINE_BREAKS.map((tex) => `A ratio $${tex}$ holds.`),
-    LINE_BREAKS.map((tex) => `$$${tex}$$`),
-  ].map(async (paragraphs) => {
+  // `least` is how many of the paragraphs at least Pandoc prints as typed,
+  // and how many it converts.
+  await Promise.all(([
+    [LINE_BREAKS.map((tex) => `A ratio $${tex}$ holds.`), 10],
+    [LINE_BREAKS.map((tex) => `$$${tex}$$`), 10],
+    [DISPLAY_LINES, 7],
+  ] as const).map(async ([paragraphs, least]) => {
     const reading = await readWithPandoc(paragraphs.join('\n\n'));
     assert.equal(reading.status, 'read');
     if (reading.status !== 'read') return;
@@ -285,10 +369,13 @@ test('without Pandoc, the grammar reads a formula with a `\\\\` as typed exactly
     if (answer.status !== 'read') return;
     const typed = reading.math.map((m) => answer.unread.has(m.tex));
     const differ = paragraphs.filter((md, i) => (findRawCitations(md).length > 0) !== typed[i]);
-    assert.deepEqual(differ, []);
+    // They differ only where the grammar reads as typed a formula Pandoc
+    // converts, and only for a comment that hides text.
+    assert.deepEqual(differ, paragraphs.filter((md) => COMMENT_HIDES_TEXT.has(md)));
+    for (const md of differ) assert.ok(findRawCitations(md).length > 0, md);
     // Both answers come up: the corpus is not all typed or all converted.
     const count = typed.filter(Boolean).length;
-    assert.ok(count > 10 && count < paragraphs.length - 10, `${count} of ${paragraphs.length} typed`);
+    assert.ok(count > least && count < paragraphs.length - least, `${count} of ${paragraphs.length} typed`);
   }));
 });
 

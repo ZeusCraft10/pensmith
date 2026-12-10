@@ -110,11 +110,6 @@ const AS_IT_STANDS = /\s*\*?\s*\{[^}]*(\})?/y;
 const ROW_TOKEN = new RegExp(String.raw`${TEX_COMMAND.source}|[{}\]%$]`, 'gu');
 // A brace or bracket after any spaces, read where the scan stands.
 const ARGUMENT_OPENS = /\s*([{[])/y;
-// The end of TeX that may still want an argument: a `^` or `_`, a command,
-// or an argument in braces or brackets after one (how many arguments each
-// command takes is not known here), but not \end and its environment.
-const ARGUMENT_DUE = /(?<!\\)(?:\\\\)*(?:[\^_}\]]|\\[\p{L}\p{M}]+)$/u;
-const ENVIRONMENT_ENDS = /(?<!\\)(?:\\\\)*\\end\s*\{[A-Za-z]+\*?\}$/;
 
 /**
  * Whether formula `tex` holds structure Pandoc's math reader cannot read, so
@@ -132,10 +127,15 @@ const ENVIRONMENT_ENDS = /(?<!\\)(?:\\\\)*\\end\s*\{[A-Za-z]+\*?\}$/;
  * \label's or \tag's, and a comment anywhere else, up to the end of its
  * line, and in `inline` math up to the end of the formula: Pandoc reads an
  * inline formula's line breaks as spaces.
- * A comment that runs to the end of the formula leaves the reader only what
- * stands before it, which is read as typed if it ends where an argument may
- * be due (ARGUMENT_DUE): that errs toward typed after a command that takes
- * none (`\alpha % …`).
+ * The reader does not always pass over a comment. Where an argument is still
+ * due (`\frac a`, `\binom a`, `x^`) it takes the `%` as that argument and
+ * reads the comment's text as part of the formula, a `\\` in it included,
+ * and what stands before a comment may not convert without what it hides
+ * (`\text 5`, a stray `&`). Whether an argument is due turns on how many
+ * each command takes, which is not known here, so a formula whose comment
+ * hides any text is read as typed, whatever stands before the comment and
+ * whichever line of a display formula it stands on. That errs toward typed
+ * (`$x = 5 % y$` converts).
  */
 export function structureTexmathCannotRead(tex: string, { inline = false } = {}): boolean {
   // The groups open where the scan stands, innermost last: what closes each,
@@ -177,14 +177,8 @@ export function structureTexmathCannotRead(tex: string, { inline = false } = {})
     const inText = top?.text === true && top.math !== true;
     if (m[0] === '%') {
       if (inText) continue;
-      const end = inline ? -1 : tex.indexOf('\n', m.index);
-      if (end >= 0) {
-        token.lastIndex = end;
-        continue;
-      }
-      const before = tex.slice(0, m.index).trimEnd();
-      if (tex.slice(m.index + 1).trim() !== '' && ARGUMENT_DUE.test(before) && !ENVIRONMENT_ENDS.test(before)) return true;
-      break;
+      const lineEnd = inline ? -1 : tex.indexOf('\n', m.index);
+      if (tex.slice(m.index + 1, lineEnd < 0 ? tex.length : lineEnd).trim() !== '') return true;
     } else if (m[0] === '$') {
       if (top?.text === true) top.math = !top.math;
     } else if (name === undefined) {

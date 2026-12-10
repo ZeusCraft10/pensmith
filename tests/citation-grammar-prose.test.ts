@@ -14,7 +14,7 @@ import assert from 'node:assert/strict';
 import { codeRanges, findCitations, findQuotes, findRawCitations, inSorted, nonProseRanges } from '../bin/lib/citation-grammar.js';
 import { draftProblems } from '../bin/lib/drafter-input.js';
 import {
-  DISPLAY_MATH_IN_DEFINITION, DOLLAR_IN_ITEM_CODE, DOLLAR_IN_SPLIT_FENCE, DOLLAR_NOT_IN_ITEM_CODE, MATH_ENDS, MATH_RUNS_ON,
+  DISPLAY_MATH_IN_DEFINITION, DOLLAR_IN_ITEM_CODE, DOLLAR_IN_SPLIT_FENCE, DOLLAR_NOT_IN_ITEM_CODE, LAZY_ITEM_IN_NOTE, MATH_ENDS, MATH_RUNS_ON,
   quotationAfterMathInDefinition, TYPED_AFTER_ENDED_MATH, TYPED_AFTER_RUN_ON_MATH,
 } from './lib/math-lines.js';
 
@@ -691,6 +691,16 @@ test('a `$` in an indented code block in a list item, a definition or a note ope
   // hiding the citation Pandoc prints on the line under the code.
   for (const md of DOLLAR_IN_ITEM_CODE) assert.deepEqual(keys(md), ['k'], JSON.stringify(md));
   for (const md of DOLLAR_NOT_IN_ITEM_CODE) assert.deepEqual(keys(md), [], JSON.stringify(md));
+});
+
+test('a list-marker line that continues a note or a definition lazily ends only the items above it, never the note or the definition', () => {
+  // Pandoc keeps a lazy line in the note or the definition, so the paragraph
+  // after the blank line, four columns in, is still its text. Read as out of
+  // the note, that paragraph would be an indented code block at the margin,
+  // and the citation and any typed citation in it would go unread.
+  for (const md of LAZY_ITEM_IN_NOTE) assert.deepEqual(keys(md), ['k'], JSON.stringify(md));
+  const typed = '[^1]: - first point\n10.  second point\n\n    More text, as Ghost Monthly 12(3), 45-67 shows [1] and 10.9999/n1.\n\nText[^1]';
+  assert.deepEqual(raws(typed), [['reference', '12(3), 45-67'], ['numeric', '[1]'], ['doi', '10.9999/n1']]);
 });
 
 test('a `$` in a fenced code block in a block quote or a list item opens no math', () => {
