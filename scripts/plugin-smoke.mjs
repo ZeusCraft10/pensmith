@@ -154,8 +154,10 @@ try {
   // outside it (such as the root README) can satisfy the plugin directory.
   check('the plugin directory would not refuse the release tree', !/the plugin directory refuses/.test(validated.out), validated.out);
   // claude.ai and Cowork do not install a plugin with files in its bin/ folder.
-  // payloadTree() has already refused any such file; this is the validator's own list.
-  check('claude plugin validate lists no bin entries for the release tree', !/^\s*> bin:/m.test(validated.out), validated.out);
+  // The tree is listed here as well, so the check does not rest on what the
+  // installed validator prints (tests/plugin-smoke.test.ts).
+  const inBin = filesUnder(releaseDir).filter((f) => f.split('/')[0].toLowerCase() === 'bin');
+  check('no bin entries in the release tree', inBin.length === 0 && !/^\s*> bin:/m.test(validated.out), `${inBin.join(', ')}\n${validated.out}`);
 
   // 3. Isolated install from a local marketplace: the real entry, pointed at that tree.
   installFrom({ dir: market, source: './plugin', env, what: 'of the release tree' });

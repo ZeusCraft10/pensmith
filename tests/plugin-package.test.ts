@@ -256,10 +256,11 @@ test('no file sits in a top-level bin/, in the checkout or in the tree a release
   const objects = mkdtempSync(path.join(tmpdir(), 'pensmith-release-tree-'));
   try {
     git(['init', '--quiet', '--bare', objects]);
-    // payloadTree() throws on a payload file in a top-level bin/ and writes no
-    // tree, so the tree it returns holds none.
     const tree = payloadTree(objects, pluginDir);
     const modes = treeModes(git([`--git-dir=${objects}`, 'ls-tree', '-r', '--full-tree', tree]));
+    // payloadTree() refuses such a file itself; the tree it wrote is read here
+    // too, so this does not rest on that refusal alone.
+    assert.deepEqual([...modes.keys()].filter((f) => f.split('/')[0]!.toLowerCase() === 'bin'), [], 'the release tree holds files in bin/');
     assert.equal(modes.get('scripts/pensmith'), '100755', 'the POSIX shim ships executable');
     assert.equal(modes.get('scripts/pensmith.cmd'), '100644');
     assert.equal(modes.get('dist/pensmith.mjs'), '100755');
