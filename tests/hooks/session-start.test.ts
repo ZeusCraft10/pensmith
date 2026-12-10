@@ -22,7 +22,7 @@ import { join } from 'node:path';
 import { initState, initSection } from '../../bin/lib/state.js';
 import { resolveNextAction, type RouterDecision } from '../../bin/lib/router.js';
 import { describeNextStep } from '../../hooks/session-context.js';
-import { hookInput, runHook } from '../lib/hook.js';
+import { BARE_PENSMITH_COMMAND, hookInput, runHook } from '../lib/hook.js';
 
 function tmp(prefix: string): string {
   return mkdtempSync(join(tmpdir(), `pensmith-hook-${prefix}-`));
@@ -38,9 +38,6 @@ async function paperWorkspace(sections: number): Promise<string> {
   for (let n = 1; n <= sections; n++) await initSection(root, n, `section-${n}`);
   return root;
 }
-
-// A command in backticks that only a `pensmith` on PATH could run.
-const BARE_COMMAND = /`pensmith(\s[^`]*)?`/;
 
 function parseContext(stdout: string): string {
   const lines = stdout.trim().split('\n');
@@ -76,7 +73,7 @@ test('inside a paper workspace the hook gives Claude the router\'s next step as 
   const ctx = parseContext(r.stdout);
   assert.ok(ctx.includes(describeNextStep(expected)), `context must state the router's next step.\ncontext: ${ctx}`);
   assert.match(ctx, /pensmith skill/, 'context must point Claude at the pensmith skill');
-  assert.doesNotMatch(ctx, BARE_COMMAND, `the context gives a bare pensmith command, which is not on PATH:\n${ctx}`);
+  assert.doesNotMatch(ctx, BARE_PENSMITH_COMMAND, `the context gives a bare pensmith command, which is not on PATH:\n${ctx}`);
   assert.ok(!/systemMessage/.test(r.stdout), 'the hook must not rely on a user-only systemMessage');
   assert.ok(!existsSync(join(root, '.paper', 'HANDOFF.json')), 'the hook must not write a handoff file');
 });
@@ -91,6 +88,8 @@ test('every next step is named by its verb and arguments, never as a bare pensmi
     [{ verb: 'outline', why }, '`outline`'],
     [{ verb: 'plan', n: 2, slug: 'methods', why }, '`plan 2`'],
     [{ verb: 'plan', n: 2, slug: 'methods', why, revise: true }, '`plan 2 --revise`'],
+    // A placeholder plan: the router replaces it with --force, and so does `pensmith next`.
+    [{ verb: 'plan', n: 2, slug: 'methods', why, force: true }, '`plan 2 --force`'],
     [{ verb: 'write', n: 3, slug: 'results', why }, '`write 3`'],
     [{ verb: 'write', n: 3, slug: 'results', why, force: true }, '`write 3 --force`'],
     [{ verb: 'verify', n: 3, slug: 'results', why }, '`verify 3`'],
@@ -105,7 +104,7 @@ test('every next step is named by its verb and arguments, never as a bare pensmi
     for (const stop of [false, true]) {
       const said = describeNextStep(decision, stop);
       assert.ok(said.includes(step), `${JSON.stringify(decision)} must name the step ${step}: ${said}`);
-      assert.doesNotMatch(said, BARE_COMMAND, said);
+      assert.doesNotMatch(said, BARE_PENSMITH_COMMAND, said);
     }
   }
 });
@@ -166,7 +165,7 @@ test('a corrupt STATE.json still yields context, never a crash', async () => {
   const ctx = parseContext(r.stdout);
   assert.match(ctx, /`status` step/);
   assert.match(ctx, /pensmith skill/);
-  assert.doesNotMatch(ctx, BARE_COMMAND, ctx);
+  assert.doesNotMatch(ctx, BARE_PENSMITH_COMMAND, ctx);
 });
 
 test('a paper set up for learning, whose research is done, is not steered into outlining by the hook', async () => {

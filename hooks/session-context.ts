@@ -11,7 +11,7 @@
 // the command that runs a step (the bundled CLI, by its path), and holds the
 // rules for approvals, so the context sends Claude there.
 
-import type { RouterDecision } from '../bin/lib/router.js';
+import { decisionStep, type RouterDecision } from '../bin/lib/router.js';
 import { closeSessionLog } from '../bin/lib/session-log.js';
 import { routeNext } from '../bin/cli/goal-config.js';
 
@@ -23,47 +23,45 @@ function safeSlug(slug: string): string {
   return slug.replace(/[^a-z0-9-]/gi, '').slice(0, 60);
 }
 
-/** How the context names a step: the verb and arguments the skill's command takes. */
-const step = (verbAndArguments: string): string => `the \`${verbAndArguments}\` step`;
-
 /**
  * One sentence naming the next step and the verb that runs it. `stop` is
  * whether the paper's goal stops it after research (routeNext).
  */
 export function describeNextStep(d: RouterDecision, stop = false): string {
+  // The verb and arguments the skill's command takes, as the router spells
+  // its own decision. `resume` runs the next step, so it is named as that.
+  const step = `the \`${d.verb === 'resume' ? 'next' : decisionStep(d)}\` step`;
   switch (d.verb) {
     case 'new':
-      return `start the paper with intake (${step('new')})`;
+      return `start the paper with intake (${step})`;
     case 'research':
-      return `find and screen sources (${step('research')})`;
+      return `find and screen sources (${step})`;
     case 'outline':
-      return `draft the outline, which the user must approve (${step('outline')})`;
+      return `draft the outline, which the user must approve (${step})`;
     case 'plan':
       return d.revise
-        ? `repair the citation the verifier flagged in section ${d.n} (${safeSlug(d.slug)}), which the user must approve (${step(`plan ${d.n} --revise`)})`
-        : `plan section ${d.n} (${safeSlug(d.slug)}) (${step(`plan ${d.n}`)})`;
+        ? `repair the citation the verifier flagged in section ${d.n} (${safeSlug(d.slug)}), which the user must approve (${step})`
+        : `plan section ${d.n} (${safeSlug(d.slug)}) (${step})`;
     case 'write':
-      return d.force
-        ? `draft section ${d.n} (${safeSlug(d.slug)}) again (${step(`write ${d.n} --force`)})`
-        : `draft section ${d.n} (${safeSlug(d.slug)}) (${step(`write ${d.n}`)})`;
+      return `draft section ${d.n} (${safeSlug(d.slug)})${d.force ? ' again' : ''} (${step})`;
     case 'verify':
-      return `verify the citations in section ${d.n} (${safeSlug(d.slug)}) (${step(`verify ${d.n}`)})`;
+      return `verify the citations in section ${d.n} (${safeSlug(d.slug)}) (${step})`;
     case 'compile':
-      return `compile the verified sections into one draft (${step('compile')})`;
+      return `compile the verified sections into one draft (${step})`;
     case 'done':
-      return `run the final audit and export, which the user must confirm (${step('done')})`;
+      return `run the final audit and export, which the user must confirm (${step})`;
     case 'status':
       if (d.reason === 'done') {
         // A learning paper is through once research is done; say so, not that it is complete.
         return stop
-          ? `nothing more: research is done, and this paper stops after research (${step('status')} summarises it)`
-          : `nothing: the paper is complete (${step('status')} summarises it)`;
+          ? `nothing more: research is done, and this paper stops after research (${step} summarises it)`
+          : `nothing: the paper is complete (${step} summarises it)`;
       }
       return d.section
-        ? `look at section ${d.section.n} (${safeSlug(d.section.slug)}), which needs attention (${step('status')})`
-        : `look at the workspace, which needs attention (${step('status')})`;
+        ? `look at section ${d.section.n} (${safeSlug(d.section.slug)}), which needs attention (${step})`
+        : `look at the workspace, which needs attention (${step})`;
     case 'resume':
-      return `continue where the last session stopped (${step('next')})`;
+      return `continue where the last session stopped (${step})`;
   }
 }
 
