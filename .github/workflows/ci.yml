@@ -51,11 +51,14 @@ jobs:
         shell: bash
         run: npm run test:coverage < /dev/null
 
-      # Exact version the plugin smoke was last verified with; bump deliberately,
-      # with release.yml and the oldest version README and plugin/README.md
-      # promise (tests/docs.test.ts checks they agree).
+      # The oldest version whose `claude plugin validate` reports files in a
+      # plugin's bin/ folder, which claude.ai refuses; the smoke reads that
+      # report (tests/ci-workflow.test.ts keeps the pin from going below it).
+      # Exact, and verified with the plugin smoke; bump deliberately, with
+      # release.yml and the oldest version README and plugin/README.md promise
+      # (tests/docs.test.ts and tests/release-workflow.test.ts check they agree).
       - name: Install the Claude Code CLI
-        run: npm install -g @anthropic-ai/claude-code@2.1.331
+        run: npm install -g @anthropic-ai/claude-code@2.1.336
 
       # claude plugin validate (plugin and marketplace, --strict), an isolated
       # marketplace add + install that must show 1 skill and 1 hook, the same
