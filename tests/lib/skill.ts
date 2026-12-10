@@ -14,7 +14,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
 
-export const SKILL_PATH = fileURLToPath(new URL('../../plugin/skills/pensmith/SKILL.md', import.meta.url));
+const SKILL_PATH = fileURLToPath(new URL('../../plugin/skills/pensmith/SKILL.md', import.meta.url));
 
 /** The variable Claude Code replaces with the plugin's install path. */
 export const PLUGIN_ROOT_VARIABLE = '${CLAUDE_PLUGIN_ROOT}';
@@ -25,7 +25,7 @@ export const PLUGIN_ROOT_VARIABLE = '${CLAUDE_PLUGIN_ROOT}';
  */
 export const SKILL_COMMAND = `node "${PLUGIN_ROOT_VARIABLE}/dist/pensmith.mjs"`;
 
-export interface Skill {
+interface Skill {
   data: Record<string, unknown>;
   body: string;
 }
@@ -34,7 +34,7 @@ export interface Skill {
  * A strict parse, not the engine's error-tolerant frontmatter reader: invalid
  * YAML in the shipped skill must fail the test, because Claude Code rejects it.
  */
-export function parseSkill(md: string): Skill {
+function parseSkill(md: string): Skill {
   const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(md);
   assert.ok(m, 'SKILL.md must start with YAML frontmatter');
   const data = (parseYaml(m[1]!) ?? {}) as Record<string, unknown>;
@@ -66,9 +66,16 @@ export function codeSpans(md: string): string[] {
   return spans;
 }
 
-/** What follows `command` in each code span of `md` that runs it: the verb and its arguments. */
-export function commandArguments(md: string, command: string): string[] {
-  return codeSpans(md)
-    .filter((s) => s === command || s.startsWith(`${command} `))
-    .map((s) => s.slice(command.length).trim());
+/**
+ * What follows the skill's command in each code span of `body` that runs it:
+ * the verb and its arguments. `body` is the shipped skill's unless given.
+ */
+export function skillCommands(body: string = readSkill().body): string[] {
+  return codeSpans(body)
+    .filter((s) => s === SKILL_COMMAND || s.startsWith(`${SKILL_COMMAND} `))
+    .map((s) => s.slice(SKILL_COMMAND.length).trim());
 }
+
+/** The verbs of the commands the skill shows: the first word after the command. */
+export const skillVerbs = (body?: string): Set<string> =>
+  new Set(skillCommands(body).map((a) => a.split(/\s+/)[0]!).filter(Boolean));

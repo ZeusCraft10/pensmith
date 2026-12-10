@@ -11,7 +11,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { UX02_VERBS } from '../bin/lib/verbs.js';
-import { commandArguments, readSkill, SKILL_COMMAND } from './lib/skill.js';
+import { skillVerbs } from './lib/skill.js';
 
 const VERB_SET = new Set<string>(UX02_VERBS as readonly string[]);
 
@@ -50,11 +50,7 @@ test('UX-05: the set of skill-mapped target verbs is a SUBSET of UX02_VERBS (no 
   () => {
     // Collect every command the skill tells Claude to run (the bundled CLI,
     // by its path, then a verb) and require each to be a real verb.
-    const referenced = new Set<string>();
-    for (const args of commandArguments(readSkill().body, SKILL_COMMAND)) {
-      const token = args.split(/\s+/)[0];
-      if (token) referenced.add(token);
-    }
+    const referenced = skillVerbs();
     assert.ok(referenced.size >= 8, `expected the skill to reference the pipeline verbs, found: ${[...referenced].join(', ')}`);
     for (const token of referenced) {
       assert.ok(

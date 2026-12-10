@@ -23,7 +23,7 @@ import { pensmithDataDir } from '../bin/lib/paths.js';
 import { sources } from '../bin/lib/sources/index.js';
 import { INTAKE_ANSWERS_JSON } from './lib/intake-answers.js';
 import { outlineTable } from './lib/outline-fixture.js';
-import { commandArguments, readSkill, SKILL_COMMAND } from './lib/skill.js';
+import { skillCommands } from './lib/skill.js';
 
 const CLI_BIN = 'dist/bin/pensmith.js';
 
@@ -1163,7 +1163,7 @@ test('tier-contract: verb-shortcut parity — next/status/resume live in BOTH ti
     assert.ok(VERB_SET.has(verb), `Tier 2: "${verb}" must be a member of UX02_VERBS (07-02 promoted it to a real verb)`);
   }
   // Tier 1 surface: the plugin skill runs those same verbs.
-  const shown = commandArguments(readSkill().body, SKILL_COMMAND);
+  const shown = skillCommands();
   for (const verb of ['status', 'resume', 'next']) {
     assert.ok(shown.includes(verb), `Tier 1: the pensmith skill must run the ${verb} verb`);
   }

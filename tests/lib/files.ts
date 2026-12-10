@@ -1,7 +1,8 @@
 // tests/lib/files.ts
 //
 // The one recursive file walker the tests share. Callers differ only in which
-// files they keep and which directories they skip.
+// files they keep and which directories they skip. The one reader of a
+// `git ls-tree` listing is here too.
 
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -32,4 +33,12 @@ export function filesUnder(dir: string, opts: FilesUnderOptions = {}): string[] 
 /** Every file under `dir`, by its path relative to `dir`, mapped to the SHA-256 of its bytes. */
 export function fileHashes(dir: string): Map<string, string> {
   return new Map(filesUnder(dir).map((f) => [path.relative(dir, f), createHash('sha256').update(readFileSync(f)).digest('hex')]));
+}
+
+/** The output of `git ls-tree -r`, as each file's path mapped to its mode (`100755`). */
+export function treeModes(listing: string): Map<string, string> {
+  return new Map(listing.split('\n').map((line) => {
+    const [meta, file] = line.split('\t');
+    return [file!, meta!.split(' ')[0]!];
+  }));
 }

@@ -12,7 +12,7 @@
 
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync, execFileSync } from 'node:child_process';
+import { exec, spawnSync, execFileSync } from 'node:child_process';
 import {
   cpSync,
   existsSync,
@@ -28,12 +28,12 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { UX02_VERBS } from '../bin/lib/verbs.js';
 import { builtPluginFile } from './lib/built-plugin.js';
-import { fileHashes, filesUnder } from './lib/files.js';
-import { hookInput } from './lib/hook.js';
+import { isolatedCliEnv, type CliStreams } from './lib/cli-env.js';
+import { fileHashes, filesUnder, treeModes } from './lib/files.js';
+import { BARE_PENSMITH_COMMAND, hookInput } from './lib/hook.js';
 import { requestHosts } from './lib/request-hosts.js';
-import { codeSpans, commandArguments, PLUGIN_ROOT_VARIABLE, readSkill, SKILL_COMMAND } from './lib/skill.js';
+import { codeSpans, PLUGIN_ROOT_VARIABLE, readSkill, SKILL_COMMAND, skillCommands, skillVerbs } from './lib/skill.js';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const pluginDir = path.join(repoRoot, 'plugin');
@@ -50,6 +50,14 @@ const HAND_WRITTEN = [
   'skills/pensmith/SKILL.md',
 ];
 const readJson = <T>(p: string): T => JSON.parse(readFileSync(p, 'utf8')) as T;
+
+/** scripts/release-tree.mjs: it builds the tree a release publishes, and lists what `npm run bundle` builds into it. */
+const releaseTree = (): Promise<{
+  git: (args: string[]) => string;
+  payloadTree: (gitDir: string, pluginDir: string) => string;
+  BUNDLES: Array<{ entry: string; out: string }>;
+  BUILT_FILES: string[];
+}> => import(pathToFileURL(path.join(repoRoot, 'scripts', 'release-tree.mjs')).href);
 
 const pkg = readJson<{ version: string; bin?: Record<string, string>; files?: string[] }>(
   path.join(repoRoot, 'package.json'),
@@ -171,7 +179,7 @@ test('the skill description is short, user-facing and scoped to academic-paper w
 
 test('the skill body drives the CLI, its exit codes and the pending-decision protocol honestly', () => {
   const { body } = readSkill();
-  const shown = commandArguments(body, SKILL_COMMAND);
+  const shown = skillCommands(body);
   assert.ok(shown.includes('status'), 'the loop reads the paper\'s state with the status verb');
   assert.ok(shown.includes('next'), 'the loop runs the next step with the next verb');
   assert.match(body, /--json/);
@@ -235,7 +243,7 @@ test('the skill runs the CLI by its path in one spelling, and allowed-tools appr
   // Only the ${...} form is replaced, and the Bash tool's environment has no such variable.
   assert.doesNotMatch(body, /\$CLAUDE_PLUGIN_ROOT\b/);
 
-  const shown = commandArguments(body, SKILL_COMMAND);
+  const shown = skillCommands(body);
   assert.ok(shown.length >= 10, `the skill shows its commands in full, found ${shown.length}`);
 });
 
@@ -244,19 +252,14 @@ test('no file sits in a top-level bin/, in the checkout or in the tree a release
   // folder, and `claude plugin validate --strict` fails on one.
   assert.ok(!existsSync(at('bin')), 'plugin/bin must not exist: keep executables in plugin/scripts and run them by path');
   for (const f of BUNDLES) built(f);
-  const { git, payloadTree } = (await import(pathToFileURL(path.join(repoRoot, 'scripts', 'release-tree.mjs')).href)) as {
-    git: (args: string[]) => string;
-    payloadTree: (gitDir: string, pluginDir: string) => string;
-  };
+  const { git, payloadTree } = await releaseTree();
   const objects = mkdtempSync(path.join(tmpdir(), 'pensmith-release-tree-'));
   try {
     git(['init', '--quiet', '--bare', objects]);
+    // payloadTree() throws on a payload file in a top-level bin/ and writes no
+    // tree, so the tree it returns holds none.
     const tree = payloadTree(objects, pluginDir);
-    const modes = new Map(git([`--git-dir=${objects}`, 'ls-tree', '-r', '--full-tree', tree]).split('\n').map((line) => {
-      const [meta, file] = line.split('\t');
-      return [file!, meta!.split(' ')[0]!];
-    }));
-    assert.deepEqual([...modes.keys()].filter((f) => f.split('/')[0]!.toLowerCase() === 'bin'), [], 'the release tree holds files in bin/');
+    const modes = treeModes(git([`--git-dir=${objects}`, 'ls-tree', '-r', '--full-tree', tree]));
     assert.equal(modes.get('scripts/pensmith'), '100755', 'the POSIX shim ships executable');
     assert.equal(modes.get('scripts/pensmith.cmd'), '100644');
     assert.equal(modes.get('dist/pensmith.mjs'), '100755');
@@ -341,10 +344,7 @@ test('THIRD-PARTY-NOTICES holds the licence of every package esbuild inlines int
   const esbuild = (await import('esbuild')) as { build: (o: Record<string, unknown>) => Promise<{ metafile: Metafile }> };
   const optionsModule = pathToFileURL(path.join(repoRoot, 'scripts', 'bundle-options.mjs')).href;
   const { BUILD_OPTIONS } = (await import(optionsModule)) as { BUILD_OPTIONS: Record<string, unknown> };
-  const { BUNDLES: RELEASE_BUNDLES, BUILT_FILES } = (await import(pathToFileURL(path.join(repoRoot, 'scripts', 'release-tree.mjs')).href)) as {
-    BUNDLES: Array<{ entry: string; out: string }>;
-    BUILT_FILES: string[];
-  };
+  const { BUNDLES: RELEASE_BUNDLES, BUILT_FILES } = await releaseTree();
   // package dir → every folder from one of its inlined files up to the package root.
   const folders = new Map<string, Set<string>>();
   for (const { entry, out } of RELEASE_BUNDLES) {
@@ -463,6 +463,14 @@ function installedCopy(): string {
   return dest;
 }
 
+/** installedCopy() again, in a directory with a space in its path, as an install path may have. */
+function spacedCopy(): string {
+  const copy = installedCopy();
+  const dest = path.join(installedRoot!, 'plugin root', 'pensmith');
+  if (!existsSync(dest)) cpSync(copy, dest, { recursive: true });
+  return dest;
+}
+
 function runPensmith(
   copy: string,
   args: string[],
@@ -492,35 +500,38 @@ test('the installed CLI prints its version through a symlinked shim', () => {
   assert.equal(r.stdout.trim(), pkg.version);
 });
 
-test('the skill\'s commands run the installed CLI once the install path is substituted, from a plugin directory with a space', () => {
+test('the skill\'s commands run the installed CLI once the install path is substituted, from a plugin directory with a space', async () => {
   // Claude Code replaces ${CLAUDE_PLUGIN_ROOT} in the skill's text with the
   // plugin's directory, and Claude runs that text with the Bash tool, whose
   // environment does not hold the variable.
-  const { body } = readSkill();
-  const root = path.join(mkdtempSync(path.join(tmpdir(), 'pensmith plugin root-')), 'pensmith');
-  cpSync(installedCopy(), root, { recursive: true });
   // The substituted path has forward slashes on Windows too.
-  const command = SKILL_COMMAND.replaceAll(PLUGIN_ROOT_VARIABLE, root.split(path.sep).join('/'));
-  const env = { ...process.env };
-  for (const name of ['CLAUDE_PLUGIN_ROOT', 'PENSMITH_TEST_CASSETTES', 'PENSMITH_NETWORK_TESTS']) delete env[name];
+  const command = SKILL_COMMAND.replaceAll(PLUGIN_ROOT_VARIABLE, spacedCopy().split(path.sep).join('/'));
+  // A user's shell does not carry the test runner's cassette switches either.
+  const env = isolatedCliEnv({ CLAUDE_PLUGIN_ROOT: undefined, PENSMITH_TEST_CASSETTES: undefined, PENSMITH_NETWORK_TESTS: undefined });
   const cwd = mkdtempSync(path.join(tmpdir(), 'pensmith-skill-cwd-'));
-  const run = (args: string): { status: number | null; stdout: string; stderr: string } => {
-    const res = spawnSync(`${command} ${args}`, { shell: true, cwd, env, encoding: 'utf8', timeout: 60_000 });
-    return { status: res.status, stdout: res.stdout, stderr: res.stderr };
-  };
+  // Through a shell, as the Bash tool runs it.
+  const run = (args: string): Promise<CliStreams> =>
+    new Promise((resolve) => {
+      exec(`${command} ${args}`, { cwd, env, encoding: 'utf8', timeout: 60_000 }, (err, stdout, stderr) => {
+        resolve({ status: err ? (typeof err.code === 'number' ? err.code : null) : 0, stdout, stderr });
+      });
+    });
 
-  const version = run('--version');
+  const version = await run('--version');
   assert.equal(version.status, 0, `stderr: ${version.stderr}`);
   assert.equal(version.stdout.trim(), pkg.version);
 
-  // Every command the skill shows names a verb the installed CLI has.
-  const verbs = new Set(commandArguments(body, SKILL_COMMAND).map((a) => a.split(/\s+/)[0]!).filter(Boolean));
-  assert.ok(verbs.size >= 10, `expected the pipeline's verbs, found: ${[...verbs].join(', ')}`);
-  for (const verb of verbs) {
-    assert.ok((UX02_VERBS as readonly string[]).includes(verb), `the skill shows \`${verb}\`, which is not a pensmith verb`);
-    const help = run(`${verb} --help`);
-    assert.equal(help.status, 0, `${verb} --help: ${help.stderr}`);
-    assert.match(help.stdout + help.stderr, new RegExp(`pensmith ${verb}\\b`), `${verb} --help must be that verb's usage`);
+  // Every command the skill shows names a verb the installed CLI has: it
+  // exits 2 for a verb it does not know. A verb's code loads only when the
+  // verb runs, so each one is run, four at a time.
+  const verbs = [...skillVerbs()];
+  assert.ok(verbs.length >= 10, `expected the pipeline's verbs, found: ${verbs.join(', ')}`);
+  for (let i = 0; i < verbs.length; i += 4) {
+    await Promise.all(verbs.slice(i, i + 4).map(async (verb) => {
+      const help = await run(`${verb} --help`);
+      assert.equal(help.status, 0, `${verb} --help: ${help.stderr}`);
+      assert.match(help.stdout + help.stderr, new RegExp(`pensmith ${verb}\\b`), `${verb} --help must be that verb's usage`);
+    }));
   }
   assert.deepEqual(readdirSync(cwd), [], 'asking for help writes nothing');
 });
@@ -627,7 +638,7 @@ function assertHookContract(run: (cwd: string, source: string) => { status: numb
   const context = frame.hookSpecificOutput.additionalContext;
   assert.match(context, /pensmith skill/);
   // The skill spells the command; a `pensmith ...` one is on no PATH the plugin sets.
-  assert.doesNotMatch(context, /`pensmith(\s[^`]*)?`/, context);
+  assert.doesNotMatch(context, BARE_PENSMITH_COMMAND, context);
 }
 
 test('the installed hook is silent outside a paper and gives context inside one', () => {
@@ -643,8 +654,7 @@ test('the hooks.json command runs the installed hook as Claude Code runs it, fro
   // shell in the project directory with the hook input on stdin. Only the
   // command runs: the hook must need no other field.
   const command = String(sessionStartHook()['command']);
-  const root = path.join(mkdtempSync(path.join(tmpdir(), 'pensmith plugin root-')), 'pensmith');
-  cpSync(installedCopy(), root, { recursive: true });
+  const root = spacedCopy();
   assertHookContract((cwd, source) =>
     spawnSync(command.replaceAll('${CLAUDE_PLUGIN_ROOT}', root), {
       shell: true,

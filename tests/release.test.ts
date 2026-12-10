@@ -6,14 +6,14 @@
 // against a throwaway source repository and a bare "origin", the way the
 // workflow runs it against GitHub.
 
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { filesUnder } from './lib/files.js';
+import { filesUnder, treeModes } from './lib/files.js';
 
 const script = fileURLToPath(new URL('../scripts/release.mjs', import.meta.url));
 
@@ -116,17 +116,29 @@ function fixture(): Fixture {
   return fx;
 }
 
+/**
+ * A fixture whose next version, v1.2.4, adds `files` (paths from the
+ * repository root), each holding `contents`: committed, tagged, pushed and
+ * bundled, so ready to publish. It is removed when the test `t` ends.
+ */
+function tagged(t: TestContext, files: string[], contents: string): Fixture {
+  const fx = fixture();
+  t.after(() => rmSync(fx.root, { recursive: true, force: true }));
+  setVersion(fx, '1.2.4');
+  for (const f of files) put(path.join(fx.src, ...f.split('/')), contents);
+  commitAndTag(fx, 'v1.2.4');
+  git(fx, ['push', '-q', 'origin', 'main', '--tags']);
+  bundle(fx, 'build 1.2.4');
+  return fx;
+}
+
 const release = (fx: Fixture, ...args: string[]): Run => run(process.execPath, [script, ...args], fx.src, fx.env);
 
 /** The release branch on origin: path -> mode, or null if it does not exist. */
 function releaseFiles(fx: Fixture): Map<string, string> | null {
   const head = run('git', ['--git-dir', fx.origin, 'rev-parse', '--verify', '--quiet', 'refs/heads/release'], fx.root, fx.env);
   if (head.status !== 0) return null;
-  const listing = git(fx, ['--git-dir', fx.origin, 'ls-tree', '-r', '--full-tree', 'refs/heads/release'], fx.root);
-  return new Map(listing.split('\n').map((line) => {
-    const [meta, file] = line.split('\t');
-    return [file!, meta!.split(' ')[0]!];
-  }));
+  return treeModes(git(fx, ['--git-dir', fx.origin, 'ls-tree', '-r', '--full-tree', 'refs/heads/release'], fx.root));
 }
 
 /** origin's release history, newest first: subject and parent count. */
@@ -204,13 +216,7 @@ test('publish refuses a .gitattributes anywhere in the payload', (t) => {
   // A nested one would turn it back on for its directory, so an autocrlf
   // checkout would rewrite hash-pinned prompt templates with CRLF.
   for (const file of ['plugin/.gitattributes', 'plugin/skills/old/.gitattributes', 'templates/.gitattributes']) {
-    const fx = fixture();
-    t.after(() => rmSync(fx.root, { recursive: true, force: true }));
-    setVersion(fx, '1.2.4');
-    put(path.join(fx.src, ...file.split('/')), '*.md text eol=crlf\n');
-    commitAndTag(fx, 'v1.2.4');
-    git(fx, ['push', '-q', 'origin', 'main', '--tags']);
-    bundle(fx, 'build 1.2.4');
+    const fx = tagged(t, [file], '*.md text eol=crlf\n');
     const r = release(fx, 'publish', 'v1.2.4');
     assert.notEqual(r.status, 0, `${file} must be refused`);
     const shown = file.startsWith('plugin/') ? file : `plugin/${file}`;
@@ -222,20 +228,11 @@ test('publish refuses a .gitattributes anywhere in the payload', (t) => {
 test('publish refuses a file in the payload\'s top-level bin/ folder', (t) => {
   // claude.ai and Cowork do not install a plugin with files in its bin/
   // folder, so one must never reach the release branch.
-  const tagged = (files: string[]): Fixture => {
-    const fx = fixture();
-    t.after(() => rmSync(fx.root, { recursive: true, force: true }));
-    setVersion(fx, '1.2.4');
-    for (const f of files) put(path.join(fx.src, ...f.split('/')), '#!/bin/sh\necho hi\n');
-    commitAndTag(fx, 'v1.2.4');
-    git(fx, ['push', '-q', 'origin', 'main', '--tags']);
-    bundle(fx, 'build 1.2.4');
-    return fx;
-  };
+  const sh = '#!/bin/sh\necho hi\n';
   // A bin/ further down only shares the name: nothing puts it on PATH.
   const nested = 'plugin/skills/old/bin/notes.sh';
   for (const file of ['plugin/bin/pensmith', 'plugin/bin/tools/helper.sh']) {
-    const fx = tagged([file, nested]);
+    const fx = tagged(t, [file, nested], sh);
     const r = release(fx, 'publish', 'v1.2.4');
     assert.notEqual(r.status, 0, `${file} must be refused`);
     assert.ok(r.stderr.includes(file), `${file}: ${r.stderr}`);
@@ -244,7 +241,7 @@ test('publish refuses a file in the payload\'s top-level bin/ folder', (t) => {
     assert.match(r.stderr, /plugin\/scripts\//, 'the refusal says where executables go');
     assert.equal(releaseFiles(fx), null, `${file}: nothing may be published`);
   }
-  const fx = tagged([nested]);
+  const fx = tagged(t, [nested], sh);
   const r = release(fx, 'publish', 'v1.2.4');
   assert.equal(r.status, 0, r.stderr);
   assert.ok(releaseFiles(fx)!.has('skills/old/bin/notes.sh'));
