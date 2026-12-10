@@ -29,7 +29,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { builtPluginFile } from './lib/built-plugin.js';
-import { isolatedCliEnv, type CliStreams } from './lib/cli-env.js';
+import type { CliStreams } from './lib/cli-env.js';
 import { fileHashes, filesUnder, treeModes } from './lib/files.js';
 import { BARE_PENSMITH_COMMAND, hookInput } from './lib/hook.js';
 import { requestHosts } from './lib/request-hosts.js';
@@ -507,8 +507,12 @@ test('the skill\'s commands run the installed CLI once the install path is subst
   // environment does not hold the variable.
   // The substituted path has forward slashes on Windows too.
   const command = SKILL_COMMAND.replaceAll(PLUGIN_ROOT_VARIABLE, spacedCopy().split(path.sep).join('/'));
-  // A user's shell does not carry the test runner's cassette switches either.
-  const env = isolatedCliEnv({ CLAUDE_PLUGIN_ROOT: undefined, PENSMITH_TEST_CASSETTES: undefined, PENSMITH_NETWORK_TESTS: undefined });
+  // The Bash tool's environment is the user's, HOME included: the `node` a
+  // version manager puts on PATH finds its install through it
+  // (tests/skill-command-env.test.ts). A user's shell does not carry the
+  // test runner's cassette switches either.
+  const env = { ...process.env };
+  for (const name of ['CLAUDE_PLUGIN_ROOT', 'PENSMITH_TEST_CASSETTES', 'PENSMITH_NETWORK_TESTS']) delete env[name];
   const cwd = mkdtempSync(path.join(tmpdir(), 'pensmith-skill-cwd-'));
   // Through a shell, as the Bash tool runs it.
   const run = (args: string): Promise<CliStreams> =>
