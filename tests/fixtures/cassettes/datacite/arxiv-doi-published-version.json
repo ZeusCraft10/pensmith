@@ -1,0 +1,349 @@
+[
+  {
+    "scope": "https://api.datacite.org",
+    "method": "GET",
+    "path": "/dois/10.48550/arXiv.1606.05712",
+    "status": 200,
+    "response": {
+      "data": {
+        "id": "10.48550/arxiv.1606.05712",
+        "type": "dois",
+        "attributes": {
+          "doi": "10.48550/arxiv.1606.05712",
+          "prefix": "10.48550",
+          "suffix": "arxiv.1606.05712",
+          "identifiers": [
+            {
+              "identifier": "1606.05712",
+              "identifierType": "arXiv"
+            }
+          ],
+          "alternateIdentifiers": [
+            {
+              "alternateIdentifierType": "arXiv",
+              "alternateIdentifier": "1606.05712"
+            }
+          ],
+          "creators": [
+            {
+              "name": "He, Qing Lin",
+              "nameType": "Personal",
+              "givenName": "Qing Lin",
+              "familyName": "He",
+              "affiliation": [],
+              "nameIdentifiers": []
+            },
+            {
+              "name": "Pan, Lei",
+              "nameType": "Personal",
+              "givenName": "Lei",
+              "familyName": "Pan",
+              "affiliation": [],
+              "nameIdentifiers": []
+            },
+            {
+              "name": "Stern, Alexander L.",
+              "nameType": "Personal",
+              "givenName": "Alexander L.",
+              "familyName": "Stern",
+              "affiliation": [],
+              "nameIdentifiers": []
+            },
+            {
+              "name": "Burks, Edward",
+              "nameType": "Personal",
+              "givenName": "Edward",
+              "familyName": "Burks",
+              "affiliation": [],
+              "nameIdentifiers": []
+            },
+            {
+              "name": "Che, Xiaoyu",
+              "nameType": "Personal",
+              "givenName": "Xiaoyu",
+              "familyName": "Che",
+              "affiliation": [],
+              "nameIdentifiers": []
+            },
+            {
+              "name": "Yin, Gen",
+              "nameType": "Personal",
+              "givenName": "Gen",
+              "familyName": "Yin",
+              "affiliation": [],
+              "nameIdentifiers": []
+            },
+            {
+              "name": "Wang, Jing",
+              "nameType": "Personal",
+              "givenName": "Jing",
+              "familyName": "Wang",
+              "affiliation": [],
+              "nameIdentifiers": []
+            },
+            {
+              "name": "Lian, Biao",
+              "nameType": "Personal",
+              "givenName": "Biao",
+              "familyName": "Lian",
+              "affiliation": [],
+              "nameIdentifiers": []
+            },
+            {
+              "name": "Zhou, Quan",
+              "nameType": "Personal",
+              "givenName": "Quan",
+              "familyName": "Zhou",
+              "affiliation": [],
+              "nameIdentifiers": []
+            },
+            {
+              "name": "Choi, Eun Sang",
+              "nameType": "Personal",
+              "givenName": "Eun Sang",
+              "familyName": "Choi",
+              "affiliation": [],
+              "nameIdentifiers": []
+            },
+            {
+              "name": "Murata, Koichi",
+              "nameType": "Personal",
+              "givenName": "Koichi",
+              "familyName": "Murata",
+              "affiliation": [],
+              "nameIdentifiers": []
+            },
+            {
+              "name": "Kou, Xufeng",
+              "nameType": "Personal",
+              "givenName": "Xufeng",
+              "familyName": "Kou",
+              "affiliation": [],
+              "nameIdentifiers": []
+            },
+            {
+              "name": "Nie, Tianxiao",
+              "nameType": "Personal",
+              "givenName": "Tianxiao",
+              "familyName": "Nie",
+              "affiliation": [],
+              "nameIdentifiers": []
+            },
+            {
+              "name": "Shao, Qiming",
+              "nameType": "Personal",
+              "givenName": "Qiming",
+              "familyName": "Shao",
+              "affiliation": [],
+              "nameIdentifiers": []
+            },
+            {
+              "name": "Fan, Yabin",
+              "nameType": "Personal",
+              "givenName": "Yabin",
+              "familyName": "Fan",
+              "affiliation": [],
+              "nameIdentifiers": []
+            },
+            {
+              "name": "Zhang, Shou-Cheng",
+              "nameType": "Personal",
+              "givenName": "Shou-Cheng",
+              "familyName": "Zhang",
+              "affiliation": [],
+              "nameIdentifiers": []
+            },
+            {
+              "name": "Liu, Kai",
+              "nameType": "Personal",
+              "givenName": "Kai",
+              "familyName": "Liu",
+              "affiliation": [],
+              "nameIdentifiers": []
+            },
+            {
+              "name": "Xia, Jing",
+              "nameType": "Personal",
+              "givenName": "Jing",
+              "familyName": "Xia",
+              "affiliation": [],
+              "nameIdentifiers": []
+            },
+            {
+              "name": "Wang, Kang L.",
+              "nameType": "Personal",
+              "givenName": "Kang L.",
+              "familyName": "Wang",
+              "affiliation": [],
+              "nameIdentifiers": []
+            }
+          ],
+          "titles": [
+            {
+              "title": "Chiral Majorana edge state in a quantum anomalous Hall insulator-superconductor structure"
+            }
+          ],
+          "publisher": "arXiv",
+          "container": {},
+          "publicationYear": 2016,
+          "subjects": [
+            {
+              "lang": "en",
+              "subject": "Superconductivity (cond-mat.supr-con)",
+              "subjectScheme": "arXiv"
+            },
+            {
+              "lang": "en",
+              "subject": "Mesoscale and Nanoscale Physics (cond-mat.mes-hall)",
+              "subjectScheme": "arXiv"
+            },
+            {
+              "lang": "en",
+              "subject": "Materials Science (cond-mat.mtrl-sci)",
+              "subjectScheme": "arXiv"
+            },
+            {
+              "lang": "en",
+              "subject": "Strongly Correlated Electrons (cond-mat.str-el)",
+              "subjectScheme": "arXiv"
+            },
+            {
+              "subject": "FOS: Physical sciences",
+              "subjectScheme": "Fields of Science and Technology (FOS)"
+            },
+            {
+              "subject": "FOS: Physical sciences",
+              "schemeUri": "http://www.oecd.org/science/inno/38235147.pdf",
+              "subjectScheme": "Fields of Science and Technology (FOS)"
+            }
+          ],
+          "contributors": [],
+          "dates": [
+            {
+              "date": "2016-06-18T01:05:52Z",
+              "dateType": "Submitted",
+              "dateInformation": "v1"
+            },
+            {
+              "date": "2017-07-25T00:10:27Z",
+              "dateType": "Updated",
+              "dateInformation": "v1"
+            },
+            {
+              "date": "2016-06",
+              "dateType": "Available",
+              "dateInformation": "v1"
+            },
+            {
+              "date": "2016",
+              "dateType": "Issued"
+            }
+          ],
+          "language": null,
+          "types": {
+            "ris": "RPRT",
+            "bibtex": "article",
+            "citeproc": "article-journal",
+            "schemaOrg": "ScholarlyArticle",
+            "resourceType": "Article",
+            "resourceTypeGeneral": "Text"
+          },
+          "relatedIdentifiers": [
+            {
+              "relationType": "IsVersionOf",
+              "relatedIdentifier": "10.1126/science.aag2792",
+              "relatedIdentifierType": "DOI"
+            }
+          ],
+          "relatedItems": [],
+          "sizes": [],
+          "formats": [],
+          "version": "1",
+          "rightsList": [
+            {
+              "rights": "arXiv.org perpetual, non-exclusive license",
+              "rightsUri": "http://arxiv.org/licenses/nonexclusive-distrib/1.0/"
+            }
+          ],
+          "descriptions": [
+            {
+              "description": "After the recognition of the possibility to implement Majorana fermions using the building blocks of solid-state matters, the detection of this peculiar particle has been an intense focus of research. Here we experimentally demonstrate a collection of Majorana fermions living in a one-dimensional transport channel at the boundary of a superconducting quantum anomalous Hall insulator thin film. A series of topological phase changes are controlled by the reversal of the magnetization, where a half-integer quantized conductance plateau (0.5e2/h) is observed as a clear signature of the Majorana phase. This transport signature can be well repeated during many magnetic reversal sweeps, and can be tracked at different temperatures, providing a promising evidence of the chiral Majorana edge modes in the system.",
+              "descriptionType": "Abstract"
+            },
+            {
+              "description": "20 pages, 3 figures",
+              "descriptionType": "Other"
+            }
+          ],
+          "geoLocations": [],
+          "fundingReferences": [],
+          "xml": "PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0idXRmLTgiPz4KPHJlc291cmNlIHhtbG5zPSJodHRwOi8vZGF0YWNpdGUub3JnL3NjaGVtYS9rZXJuZWwtNCIgeG1sbnM6eHNpPSJodHRwOi8vd3d3LnczLm9yZy8yMDAxL1hNTFNjaGVtYS1pbnN0YW5jZSIgeHNpOnNjaGVtYUxvY2F0aW9uPSJodHRwOi8vZGF0YWNpdGUub3JnL3NjaGVtYS9rZXJuZWwtNCBodHRwOi8vc2NoZW1hLmRhdGFjaXRlLm9yZy9tZXRhL2tlcm5lbC00LjMvbWV0YWRhdGEueHNkIj4KICA8aWRlbnRpZmllciBpZGVudGlmaWVyVHlwZT0iRE9JIj4xMC40ODU1MC9BUlhJVi4xNjA2LjA1NzEyPC9pZGVudGlmaWVyPgogIDxhbHRlcm5hdGVJZGVudGlmaWVycz4KICAgIDxhbHRlcm5hdGVJZGVudGlmaWVyIGFsdGVybmF0ZUlkZW50aWZpZXJUeXBlPSJhclhpdiI+MTYwNi4wNTcxMjwvYWx0ZXJuYXRlSWRlbnRpZmllcj4KICA8L2FsdGVybmF0ZUlkZW50aWZpZXJzPgogIDxjcmVhdG9ycz4KICAgIDxjcmVhdG9yPgogICAgICA8Y3JlYXRvck5hbWUgbmFtZVR5cGU9IlBlcnNvbmFsIj5IZSwgUWluZyBMaW48L2NyZWF0b3JOYW1lPgogICAgICA8Z2l2ZW5OYW1lPlFpbmcgTGluPC9naXZlbk5hbWU+CiAgICAgIDxmYW1pbHlOYW1lPkhlPC9mYW1pbHlOYW1lPgogICAgPC9jcmVhdG9yPgogICAgPGNyZWF0b3I+CiAgICAgIDxjcmVhdG9yTmFtZSBuYW1lVHlwZT0iUGVyc29uYWwiPlBhbiwgTGVpPC9jcmVhdG9yTmFtZT4KICAgICAgPGdpdmVuTmFtZT5MZWk8L2dpdmVuTmFtZT4KICAgICAgPGZhbWlseU5hbWU+UGFuPC9mYW1pbHlOYW1lPgogICAgPC9jcmVhdG9yPgogICAgPGNyZWF0b3I+CiAgICAgIDxjcmVhdG9yTmFtZSBuYW1lVHlwZT0iUGVyc29uYWwiPlN0ZXJuLCBBbGV4YW5kZXIgTC48L2NyZWF0b3JOYW1lPgogICAgICA8Z2l2ZW5OYW1lPkFsZXhhbmRlciBMLjwvZ2l2ZW5OYW1lPgogICAgICA8ZmFtaWx5TmFtZT5TdGVybjwvZmFtaWx5TmFtZT4KICAgIDwvY3JlYXRvcj4KICAgIDxjcmVhdG9yPgogICAgICA8Y3JlYXRvck5hbWUgbmFtZVR5cGU9IlBlcnNvbmFsIj5CdXJrcywgRWR3YXJkPC9jcmVhdG9yTmFtZT4KICAgICAgPGdpdmVuTmFtZT5FZHdhcmQ8L2dpdmVuTmFtZT4KICAgICAgPGZhbWlseU5hbWU+QnVya3M8L2ZhbWlseU5hbWU+CiAgICA8L2NyZWF0b3I+CiAgICA8Y3JlYXRvcj4KICAgICAgPGNyZWF0b3JOYW1lIG5hbWVUeXBlPSJQZXJzb25hbCI+Q2hlLCBYaWFveXU8L2NyZWF0b3JOYW1lPgogICAgICA8Z2l2ZW5OYW1lPlhpYW95dTwvZ2l2ZW5OYW1lPgogICAgICA8ZmFtaWx5TmFtZT5DaGU8L2ZhbWlseU5hbWU+CiAgICA8L2NyZWF0b3I+CiAgICA8Y3JlYXRvcj4KICAgICAgPGNyZWF0b3JOYW1lIG5hbWVUeXBlPSJQZXJzb25hbCI+WWluLCBHZW48L2NyZWF0b3JOYW1lPgogICAgICA8Z2l2ZW5OYW1lPkdlbjwvZ2l2ZW5OYW1lPgogICAgICA8ZmFtaWx5TmFtZT5ZaW48L2ZhbWlseU5hbWU+CiAgICA8L2NyZWF0b3I+CiAgICA8Y3JlYXRvcj4KICAgICAgPGNyZWF0b3JOYW1lIG5hbWVUeXBlPSJQZXJzb25hbCI+V2FuZywgSmluZzwvY3JlYXRvck5hbWU+CiAgICAgIDxnaXZlbk5hbWU+SmluZzwvZ2l2ZW5OYW1lPgogICAgICA8ZmFtaWx5TmFtZT5XYW5nPC9mYW1pbHlOYW1lPgogICAgPC9jcmVhdG9yPgogICAgPGNyZWF0b3I+CiAgICAgIDxjcmVhdG9yTmFtZSBuYW1lVHlwZT0iUGVyc29uYWwiPkxpYW4sIEJpYW88L2NyZWF0b3JOYW1lPgogICAgICA8Z2l2ZW5OYW1lPkJpYW88L2dpdmVuTmFtZT4KICAgICAgPGZhbWlseU5hbWU+TGlhbjwvZmFtaWx5TmFtZT4KICAgIDwvY3JlYXRvcj4KICAgIDxjcmVhdG9yPgogICAgICA8Y3JlYXRvck5hbWUgbmFtZVR5cGU9IlBlcnNvbmFsIj5aaG91LCBRdWFuPC9jcmVhdG9yTmFtZT4KICAgICAgPGdpdmVuTmFtZT5RdWFuPC9naXZlbk5hbWU+CiAgICAgIDxmYW1pbHlOYW1lPlpob3U8L2ZhbWlseU5hbWU+CiAgICA8L2NyZWF0b3I+CiAgICA8Y3JlYXRvcj4KICAgICAgPGNyZWF0b3JOYW1lIG5hbWVUeXBlPSJQZXJzb25hbCI+Q2hvaSwgRXVuIFNhbmc8L2NyZWF0b3JOYW1lPgogICAgICA8Z2l2ZW5OYW1lPkV1biBTYW5nPC9naXZlbk5hbWU+CiAgICAgIDxmYW1pbHlOYW1lPkNob2k8L2ZhbWlseU5hbWU+CiAgICA8L2NyZWF0b3I+CiAgICA8Y3JlYXRvcj4KICAgICAgPGNyZWF0b3JOYW1lIG5hbWVUeXBlPSJQZXJzb25hbCI+TXVyYXRhLCBLb2ljaGk8L2NyZWF0b3JOYW1lPgogICAgICA8Z2l2ZW5OYW1lPktvaWNoaTwvZ2l2ZW5OYW1lPgogICAgICA8ZmFtaWx5TmFtZT5NdXJhdGE8L2ZhbWlseU5hbWU+CiAgICA8L2NyZWF0b3I+CiAgICA8Y3JlYXRvcj4KICAgICAgPGNyZWF0b3JOYW1lIG5hbWVUeXBlPSJQZXJzb25hbCI+S291LCBYdWZlbmc8L2NyZWF0b3JOYW1lPgogICAgICA8Z2l2ZW5OYW1lPlh1ZmVuZzwvZ2l2ZW5OYW1lPgogICAgICA8ZmFtaWx5TmFtZT5Lb3U8L2ZhbWlseU5hbWU+CiAgICA8L2NyZWF0b3I+CiAgICA8Y3JlYXRvcj4KICAgICAgPGNyZWF0b3JOYW1lIG5hbWVUeXBlPSJQZXJzb25hbCI+TmllLCBUaWFueGlhbzwvY3JlYXRvck5hbWU+CiAgICAgIDxnaXZlbk5hbWU+VGlhbnhpYW88L2dpdmVuTmFtZT4KICAgICAgPGZhbWlseU5hbWU+TmllPC9mYW1pbHlOYW1lPgogICAgPC9jcmVhdG9yPgogICAgPGNyZWF0b3I+CiAgICAgIDxjcmVhdG9yTmFtZSBuYW1lVHlwZT0iUGVyc29uYWwiPlNoYW8sIFFpbWluZzwvY3JlYXRvck5hbWU+CiAgICAgIDxnaXZlbk5hbWU+UWltaW5nPC9naXZlbk5hbWU+CiAgICAgIDxmYW1pbHlOYW1lPlNoYW88L2ZhbWlseU5hbWU+CiAgICA8L2NyZWF0b3I+CiAgICA8Y3JlYXRvcj4KICAgICAgPGNyZWF0b3JOYW1lIG5hbWVUeXBlPSJQZXJzb25hbCI+RmFuLCBZYWJpbjwvY3JlYXRvck5hbWU+CiAgICAgIDxnaXZlbk5hbWU+WWFiaW48L2dpdmVuTmFtZT4KICAgICAgPGZhbWlseU5hbWU+RmFuPC9mYW1pbHlOYW1lPgogICAgPC9jcmVhdG9yPgogICAgPGNyZWF0b3I+CiAgICAgIDxjcmVhdG9yTmFtZSBuYW1lVHlwZT0iUGVyc29uYWwiPlpoYW5nLCBTaG91LUNoZW5nPC9jcmVhdG9yTmFtZT4KICAgICAgPGdpdmVuTmFtZT5TaG91LUNoZW5nPC9naXZlbk5hbWU+CiAgICAgIDxmYW1pbHlOYW1lPlpoYW5nPC9mYW1pbHlOYW1lPgogICAgPC9jcmVhdG9yPgogICAgPGNyZWF0b3I+CiAgICAgIDxjcmVhdG9yTmFtZSBuYW1lVHlwZT0iUGVyc29uYWwiPkxpdSwgS2FpPC9jcmVhdG9yTmFtZT4KICAgICAgPGdpdmVuTmFtZT5LYWk8L2dpdmVuTmFtZT4KICAgICAgPGZhbWlseU5hbWU+TGl1PC9mYW1pbHlOYW1lPgogICAgPC9jcmVhdG9yPgogICAgPGNyZWF0b3I+CiAgICAgIDxjcmVhdG9yTmFtZSBuYW1lVHlwZT0iUGVyc29uYWwiPlhpYSwgSmluZzwvY3JlYXRvck5hbWU+CiAgICAgIDxnaXZlbk5hbWU+SmluZzwvZ2l2ZW5OYW1lPgogICAgICA8ZmFtaWx5TmFtZT5YaWE8L2ZhbWlseU5hbWU+CiAgICA8L2NyZWF0b3I+CiAgICA8Y3JlYXRvcj4KICAgICAgPGNyZWF0b3JOYW1lIG5hbWVUeXBlPSJQZXJzb25hbCI+V2FuZywgS2FuZyBMLjwvY3JlYXRvck5hbWU+CiAgICAgIDxnaXZlbk5hbWU+S2FuZyBMLjwvZ2l2ZW5OYW1lPgogICAgICA8ZmFtaWx5TmFtZT5XYW5nPC9mYW1pbHlOYW1lPgogICAgPC9jcmVhdG9yPgogIDwvY3JlYXRvcnM+CiAgPHRpdGxlcz4KICAgIDx0aXRsZT5DaGlyYWwgTWFqb3JhbmEgZWRnZSBzdGF0ZSBpbiBhIHF1YW50dW0gYW5vbWFsb3VzIEhhbGwgaW5zdWxhdG9yLXN1cGVyY29uZHVjdG9yIHN0cnVjdHVyZTwvdGl0bGU+CiAgPC90aXRsZXM+CiAgPHB1Ymxpc2hlcj5hclhpdjwvcHVibGlzaGVyPgogIDxwdWJsaWNhdGlvblllYXI+MjAxNjwvcHVibGljYXRpb25ZZWFyPgogIDxzdWJqZWN0cz4KICAgIDxzdWJqZWN0IHhtbDpsYW5nPSJlbiIgc3ViamVjdFNjaGVtZT0iYXJYaXYiPlN1cGVyY29uZHVjdGl2aXR5IChjb25kLW1hdC5zdXByLWNvbik8L3N1YmplY3Q+CiAgICA8c3ViamVjdCB4bWw6bGFuZz0iZW4iIHN1YmplY3RTY2hlbWU9ImFyWGl2Ij5NZXNvc2NhbGUgYW5kIE5hbm9zY2FsZSBQaHlzaWNzIChjb25kLW1hdC5tZXMtaGFsbCk8L3N1YmplY3Q+CiAgICA8c3ViamVjdCB4bWw6bGFuZz0iZW4iIHN1YmplY3RTY2hlbWU9ImFyWGl2Ij5NYXRlcmlhbHMgU2NpZW5jZSAoY29uZC1tYXQubXRybC1zY2kpPC9zdWJqZWN0PgogICAgPHN1YmplY3QgeG1sOmxhbmc9ImVuIiBzdWJqZWN0U2NoZW1lPSJhclhpdiI+U3Ryb25nbHkgQ29ycmVsYXRlZCBFbGVjdHJvbnMgKGNvbmQtbWF0LnN0ci1lbCk8L3N1YmplY3Q+CiAgICA8c3ViamVjdCBzdWJqZWN0U2NoZW1lPSJGaWVsZHMgb2YgU2NpZW5jZSBhbmQgVGVjaG5vbG9neSAoRk9TKSI+Rk9TOiBQaHlzaWNhbCBzY2llbmNlczwvc3ViamVjdD4KICA8L3N1YmplY3RzPgogIDxkYXRlcz4KICAgIDxkYXRlIGRhdGVUeXBlPSJTdWJtaXR0ZWQiIGRhdGVJbmZvcm1hdGlvbj0idjEiPjIwMTYtMDYtMThUMDE6MDU6NTJaPC9kYXRlPgogICAgPGRhdGUgZGF0ZVR5cGU9IlVwZGF0ZWQiIGRhdGVJbmZvcm1hdGlvbj0idjEiPjIwMTctMDctMjVUMDA6MTA6MjdaPC9kYXRlPgogICAgPGRhdGUgZGF0ZVR5cGU9IkF2YWlsYWJsZSIgZGF0ZUluZm9ybWF0aW9uPSJ2MSI+MjAxNi0wNjwvZGF0ZT4KICA8L2RhdGVzPgogIDxyZXNvdXJjZVR5cGUgcmVzb3VyY2VUeXBlR2VuZXJhbD0iVGV4dCI+QXJ0aWNsZTwvcmVzb3VyY2VUeXBlPgogIDxyZWxhdGVkSWRlbnRpZmllcnM+CiAgICA8cmVsYXRlZElkZW50aWZpZXIgcmVsYXRlZElkZW50aWZpZXJUeXBlPSJET0kiIHJlbGF0aW9uVHlwZT0iSXNWZXJzaW9uT2YiPjEwLjExMjYvc2NpZW5jZS5hYWcyNzkyPC9yZWxhdGVkSWRlbnRpZmllcj4KICA8L3JlbGF0ZWRJZGVudGlmaWVycz4KICA8dmVyc2lvbj4xPC92ZXJzaW9uPgogIDxyaWdodHNMaXN0PgogICAgPHJpZ2h0cyByaWdodHNVUkk9Imh0dHA6Ly9hcnhpdi5vcmcvbGljZW5zZXMvbm9uZXhjbHVzaXZlLWRpc3RyaWIvMS4wLyI+YXJYaXYub3JnIHBlcnBldHVhbCwgbm9uLWV4Y2x1c2l2ZSBsaWNlbnNlPC9yaWdodHM+CiAgPC9yaWdodHNMaXN0PgogIDxkZXNjcmlwdGlvbnM+CiAgICA8ZGVzY3JpcHRpb24gZGVzY3JpcHRpb25UeXBlPSJBYnN0cmFjdCI+QWZ0ZXIgdGhlIHJlY29nbml0aW9uIG9mIHRoZSBwb3NzaWJpbGl0eSB0byBpbXBsZW1lbnQgTWFqb3JhbmEgZmVybWlvbnMgdXNpbmcgdGhlIGJ1aWxkaW5nIGJsb2NrcyBvZiBzb2xpZC1zdGF0ZSBtYXR0ZXJzLCB0aGUgZGV0ZWN0aW9uIG9mIHRoaXMgcGVjdWxpYXIgcGFydGljbGUgaGFzIGJlZW4gYW4gaW50ZW5zZSBmb2N1cyBvZiByZXNlYXJjaC4gSGVyZSB3ZSBleHBlcmltZW50YWxseSBkZW1vbnN0cmF0ZSBhIGNvbGxlY3Rpb24gb2YgTWFqb3JhbmEgZmVybWlvbnMgbGl2aW5nIGluIGEgb25lLWRpbWVuc2lvbmFsIHRyYW5zcG9ydCBjaGFubmVsIGF0IHRoZSBib3VuZGFyeSBvZiBhIHN1cGVyY29uZHVjdGluZyBxdWFudHVtIGFub21hbG91cyBIYWxsIGluc3VsYXRvciB0aGluIGZpbG0uIEEgc2VyaWVzIG9mIHRvcG9sb2dpY2FsIHBoYXNlIGNoYW5nZXMgYXJlIGNvbnRyb2xsZWQgYnkgdGhlIHJldmVyc2FsIG9mIHRoZSBtYWduZXRpemF0aW9uLCB3aGVyZSBhIGhhbGYtaW50ZWdlciBxdWFudGl6ZWQgY29uZHVjdGFuY2UgcGxhdGVhdSAoMC41ZTIvaCkgaXMgb2JzZXJ2ZWQgYXMgYSBjbGVhciBzaWduYXR1cmUgb2YgdGhlIE1ham9yYW5hIHBoYXNlLiBUaGlzIHRyYW5zcG9ydCBzaWduYXR1cmUgY2FuIGJlIHdlbGwgcmVwZWF0ZWQgZHVyaW5nIG1hbnkgbWFnbmV0aWMgcmV2ZXJzYWwgc3dlZXBzLCBhbmQgY2FuIGJlIHRyYWNrZWQgYXQgZGlmZmVyZW50IHRlbXBlcmF0dXJlcywgcHJvdmlkaW5nIGEgcHJvbWlzaW5nIGV2aWRlbmNlIG9mIHRoZSBjaGlyYWwgTWFqb3JhbmEgZWRnZSBtb2RlcyBpbiB0aGUgc3lzdGVtLjwvZGVzY3JpcHRpb24+CiAgICA8ZGVzY3JpcHRpb24gZGVzY3JpcHRpb25UeXBlPSJPdGhlciI+MjAgcGFnZXMsIDMgZmlndXJlczwvZGVzY3JpcHRpb24+CiAgPC9kZXNjcmlwdGlvbnM+CjwvcmVzb3VyY2U+",
+          "url": "https://arxiv.org/abs/1606.05712",
+          "contentUrl": null,
+          "metadataVersion": 0,
+          "schemaVersion": "http://datacite.org/schema/kernel-4",
+          "source": "mds",
+          "isActive": true,
+          "state": "findable",
+          "reason": null,
+          "viewCount": 0,
+          "viewsOverTime": [],
+          "downloadCount": 0,
+          "downloadsOverTime": [],
+          "referenceCount": 0,
+          "citationCount": 0,
+          "citationsOverTime": [],
+          "partCount": 0,
+          "partOfCount": 0,
+          "versionCount": 0,
+          "versionOfCount": 0,
+          "created": "2022-03-05T20:54:30.000Z",
+          "registered": "2022-03-05T20:54:31.000Z",
+          "published": "2016",
+          "updated": "2022-03-05T20:54:31.000Z"
+        },
+        "relationships": {
+          "client": {
+            "data": {
+              "id": "arxiv.content",
+              "type": "clients"
+            }
+          },
+          "provider": {
+            "data": {
+              "id": "arxiv",
+              "type": "providers"
+            }
+          },
+          "media": {
+            "data": {
+              "id": "10.48550/arxiv.1606.05712",
+              "type": "media"
+            }
+          },
+          "references": {
+            "data": []
+          },
+          "citations": {
+            "data": []
+          },
+          "parts": {
+            "data": []
+          },
+          "partOf": {
+            "data": []
+          },
+          "versions": {
+            "data": []
+          },
+          "versionOf": {
+            "data": []
+          }
+        }
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json; charset=utf-8"
+    }
+  }
+]

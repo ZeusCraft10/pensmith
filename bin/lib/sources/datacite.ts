@@ -14,6 +14,7 @@
 // the concept DOI was minted, and Zenodo minted them in 2017 for every record
 // it already held (Matplotlib's lists releases from 2014).
 
+import { normalizeDoi } from '../doi.js';
 import { askRegistry, isGone, nameFromDisplay, yearOf, type Lookup, type WorkName, type WorkRecord } from './work-record.js';
 
 const BASE = 'https://api.datacite.org';
@@ -42,7 +43,26 @@ export interface DataciteAttributes {
   publisher?: string | { name?: string };
   /** How many versions a concept DOI names. */
   versionCount?: number;
-  relatedIdentifiers?: Array<{ relationType?: string }>;
+  relatedIdentifiers?: Array<{ relationType?: string; relatedIdentifier?: string; relatedIdentifierType?: string }>;
+}
+
+// The relations that say the record's work is also the work under another
+// DOI: a version of it (arXiv's records name a preprint's journal version
+// this way), an earlier version of it, or the same work in another form.
+// HasVersion is not one: a concept DOI lists every release under it. Nor is
+// IsNewVersionOf: a work that replaces a retracted one is not retracted.
+const SAME_WORK_RELATIONS: ReadonlySet<string> = new Set([
+  'IsVersionOf', 'IsPreviousVersionOf', 'IsIdenticalTo', 'IsVariantFormOf', 'IsOriginalFormOf',
+]);
+
+/** The DOIs of the other versions of the work the record names (SAME_WORK_RELATIONS), normalized, each once. */
+function versionDois(a: DataciteAttributes): string[] {
+  const own = normalizeDoi(a.doi ?? '');
+  const dois = (a.relatedIdentifiers ?? [])
+    .filter((r) => r?.relatedIdentifierType === 'DOI' && SAME_WORK_RELATIONS.has(r.relationType ?? ''))
+    .map((r) => (typeof r.relatedIdentifier === 'string' ? normalizeDoi(r.relatedIdentifier) : null))
+    .filter((doi): doi is string => doi !== null && doi !== own);
+  return [...new Set(dois)];
 }
 
 /** Whether the record is a concept DOI's, standing for every version of the work. */
@@ -81,6 +101,8 @@ function toRecord(a: DataciteAttributes, raw: unknown): WorkRecord | null {
     raw,
   };
   if (a.doi) rec.doi = a.doi;
+  const versions = versionDois(a);
+  if (versions.length > 0) rec.relatedDois = versions;
   if (namesVersions(a)) rec.everyVersion = true;
   if (subtitle) rec.subtitle = subtitle;
   if (alt.length > 0) rec.altTitles = alt;

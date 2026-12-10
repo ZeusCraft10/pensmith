@@ -46,8 +46,9 @@ export interface WorkRecord {
   doi?: string;
   /**
    * DOIs of another version of the work that the registry links to it,
-   * normalized (normalizeDoi): the journal version arXiv gives for a preprint. That version has its own
-   * title, years and sometimes authors, so it is never compared with the
+   * normalized (normalizeDoi): the journal version arXiv gives for a
+   * preprint, and the versions a DataCite record names. That version has its
+   * own title, years and sometimes authors, so it is never compared with the
    * entry; Pass 1 asks OpenAlex whether it was retracted.
    */
   relatedDois?: string[];

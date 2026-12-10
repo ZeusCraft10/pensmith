@@ -66,7 +66,7 @@ import {
 } from '../citation-grammar.js';
 import { isOfflineMode } from '../network-mode.js';
 import { oneLine } from './verdict-rows.js';
-import { arxivDoi, normalizeDoi, sameDoi } from '../doi.js';
+import { arxivDoi, arxivFromDoi, normalizeDoi, sameDoi } from '../doi.js';
 import type { WorkRecord } from '../sources/work-record.js';
 import { claimedWork, matchWork, withoutRetractionLabel, type ClaimedWork } from './work-match.js';
 import { containerIsbn, failureList, LISTED_EDITION_ADVICE, registryList, resolveId, workIdentifiers, type IdResolution, type WorkId } from './resolve.js';
@@ -190,17 +190,23 @@ function retractedResult(ctx: CiteContext, what: string, titleJW = 0, authorJW =
 }
 
 /**
- * The DOIs OpenAlex is asked about for the work `record` describes, in turn,
- * each with what a retraction listed under it says: the work's own DOI; or,
- * for a preprint, which has none of its own in arXiv's record, the journal
- * version's DOI arXiv gives, then arXiv's DOI for the preprint, which
+ * The DOIs OpenAlex is asked about for the work `record` describes, each with
+ * what a retraction listed under it says: the work's own DOI; the DOI of
+ * every other version the record names (a preprint's journal version, from
+ * arXiv's record or DataCite's); and, for a preprint cited by its arXiv ID,
+ * which has no DOI of its own in arXiv's record, arXiv's DOI for it, which
  * OpenAlex files under the published work when it knows it.
  */
 function retractionDois(record: WorkRecord, id: WorkId): Array<{ doi: string; what: string }> {
   const own = normalizeDoi(record.doi ?? '') ?? (id.kind === 'doi' ? id.value : null);
-  if (own) return [{ doi: own, what: 'listed as retracted' }];
-  const out = (record.relatedDois ?? []).map((doi) => ({ doi, what: `its published version, DOI ${doi}, is listed as retracted` }));
-  const preprint = id.kind === 'arxiv' && id.value ? arxivDoi(id.value) : null;
+  const out: Array<{ doi: string; what: string }> = [];
+  if (own) out.push({ doi: own, what: 'listed as retracted' });
+  const isPreprint = id.kind === 'arxiv' || (own !== null && arxivFromDoi(own) !== null);
+  const version = isPreprint ? 'its published version' : 'another version of the work';
+  for (const doi of record.relatedDois ?? []) {
+    if (!sameDoi(doi, own)) out.push({ doi, what: `${version}, DOI ${doi}, is listed as retracted` });
+  }
+  const preprint = !own && id.kind === 'arxiv' && id.value ? arxivDoi(id.value) : null;
   if (preprint) out.push({ doi: preprint, what: `listed as retracted under its arXiv DOI ${preprint}` });
   return out;
 }
@@ -208,8 +214,11 @@ function retractionDois(record: WorkRecord, id: WorkId): Array<{ doi: string; wh
 /**
  * Whether the work `record` describes is retracted, by what the record says,
  * or else by OpenAlex, asked about each of its DOIs (retractionDois) until
- * one is held there. `note` says when OpenAlex could not be asked; that never
- * blocks, since the registry's own record was read.
+ * one is listed as retracted. OpenAlex may hold a preprint as a work of its
+ * own that is not retracted while the published version is, so a DOI it
+ * holds does not end the asking. `note` says when OpenAlex could not be asked
+ * about one of them; that never blocks, since the registry's own record was
+ * read.
  */
 async function retractionOf(record: WorkRecord, id: WorkId): Promise<{ retracted: RetractionSignal[]; concerns: RetractionSignal[]; note: string | null }> {
   const signals = recordRetraction(record);
@@ -219,13 +228,14 @@ async function retractionOf(record: WorkRecord, id: WorkId): Promise<{ retracted
   if (retracted.length === 0) {
     for (const { doi, what } of retractionDois(record, id)) {
       const oa = await lookupRetraction(doi);
-      if (oa.kind === 'not_found') continue;
-      if (oa.kind === 'found' && oa.retracted) retracted.push({ kind: 'retracted', what, by: 'OpenAlex' });
-      else if (oa.kind === 'unavailable') note = `OpenAlex could not be asked whether it is retracted (${oa.detail})`;
-      break;
+      if (oa.kind === 'found' && oa.retracted) {
+        retracted.push({ kind: 'retracted', what, by: 'OpenAlex' });
+        break;
+      }
+      if (oa.kind === 'unavailable') note ??= `OpenAlex could not be asked whether it is retracted (${oa.detail})`;
     }
   }
-  return { retracted, concerns, note };
+  return { retracted, concerns, note: retracted.length > 0 ? null : note };
 }
 
 /** The verdict for an entry claiming `work`, whose identifier `id` led to `record`. */

@@ -1,0 +1,92 @@
+[
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works/doi:10.48550/arxiv.1606.05712?select=id,doi,title,is_retracted",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W6948167773",
+      "doi": "https://doi.org/10.48550/arxiv.1606.05712",
+      "title": "Chiral Majorana edge state in a quantum anomalous Hall insulator-superconductor structure",
+      "is_retracted": false
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works/doi:10.1126/science.aag2792?select=id,doi,title,is_retracted",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W2473078624",
+      "doi": "https://doi.org/10.1126/science.aag2792",
+      "title": "RETRACTED: Chiral Majorana fermion modes in a quantum anomalous Hall insulator–superconductor structure",
+      "is_retracted": true
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works/doi:10.48550/arxiv.0901.0400?select=id,doi,title,is_retracted",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W1655532741",
+      "doi": "https://doi.org/10.1088/0004-6256/137/3/3599",
+      "title": "STAR FORMATION AROUND SUPERGIANT SHELLS IN THE LARGE MAGELLANIC CLOUD",
+      "is_retracted": false
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works/doi:10.48550/arxiv.0811.1602?select=id,doi,title,is_retracted",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W1964315516",
+      "doi": "https://doi.org/10.1088/0004-637x/725/1/816",
+      "title": "DOUBLE COMPACT OBJECTS AS LOW-FREQUENCY GRAVITATIONAL WAVE SOURCES",
+      "is_retracted": false
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works/doi:10.48550/arxiv.q-alg/9709040?select=id,doi,title,is_retracted",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W2071417479",
+      "doi": "https://doi.org/10.1023/b:math.0000027508.00421.bf",
+      "title": "Deformation Quantization of Poisson Manifolds",
+      "is_retracted": false
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works/doi:10.48550/arxiv.hep-th/9711200?select=id,doi,title,is_retracted",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W2166248051",
+      "doi": "https://doi.org/10.1023/a:1026654312961",
+      "title": "The Large-N Limit of Superconformal Field Theories and Supergravity",
+      "is_retracted": false
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  }
+]

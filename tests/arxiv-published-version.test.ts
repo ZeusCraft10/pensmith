@@ -28,6 +28,7 @@ import { citationVerdicts, citingDraft, verifySection } from './lib/verify-cli.j
 import { withNetworkEnv } from './lib/net-harness.js';
 import { fetchById, lookupArxiv } from '../bin/lib/sources/arxiv.js';
 import { candidateFromCrossref, lookupDoi, type CrossrefItem } from '../bin/lib/sources/crossref.js';
+import { lookupDoi as lookupDataciteDoi } from '../bin/lib/sources/datacite.js';
 import { groupCandidates } from '../bin/lib/library.js';
 import { itemFromCandidate } from '../bin/lib/library-item.js';
 
@@ -43,6 +44,40 @@ test('a retracted work cited by its arXiv ID alone is RETRACTED, through the jou
   assert.match(c?.reason ?? '', /10\.1038\/nature26142/, 'the reason names the published version it was found through');
   assert.match(c?.reason ?? '', /OpenAlex/);
   assert.match(c?.reason ?? '', /pensmith ack 1 zhang2018/, 'it can be acknowledged like any retraction');
+});
+
+// The same class of work cited by its arXiv DOI. The DOI chain answers a
+// 10.48550/arXiv.* DOI from DataCite, and OpenAlex holds the preprint as a work
+// of its own that is not retracted; asked about that DOI alone, the retracted
+// "Chiral Majorana edge state…" (arXiv:1606.05712, Science 2017, retracted
+// 2022) verified OK and exported. DataCite's record names the published
+// version (IsVersionOf), and OpenAlex is asked about it too. Recordings
+// (cassettes/*/arxiv-doi-published-version.json) are live answers of 2026-12-10.
+const CHIRAL_FIELDS =
+  '  author = {{He}, Qing Lin and {Pan}, Lei and {Wang}, Kang L.},\n' +
+  '  title = "{Chiral Majorana edge state in a quantum anomalous Hall insulator-superconductor structure}",\n' +
+  '  journal = {arXiv e-prints},\n  year = 2016,\n  doi = {10.48550/arXiv.1606.05712}';
+// As NASA ADS and Google Scholar print a preprint: the arXiv DOI beside the eprint.
+const CHIRAL_WITH_EPRINT = `@article{he2016,\n${CHIRAL_FIELDS},\n  archivePrefix = {arXiv},\n  eprint = {1606.05712}\n}\n`;
+const CHIRAL_DOI_ALONE = `@article{he2016,\n${CHIRAL_FIELDS}\n}\n`;
+
+for (const [shape, bib] of [['beside its eprint', CHIRAL_WITH_EPRINT], ['alone', CHIRAL_DOI_ALONE]] as const) {
+  test(`a retracted work cited by its arXiv DOI ${shape} is RETRACTED, through the published version DataCite names`, () => {
+    const v = verifySection(citingDraft(['he2016']), bib);
+    assert.equal(v.status, 2, `a retracted work blocks\n${v.out}`);
+    const [c] = v.record.citations;
+    assert.equal(c?.verdict, 'RETRACTED', JSON.stringify(c));
+    assert.match(c?.reason ?? '', /its published version, DOI 10\.1126\/science\.aag2792, is listed as retracted \(per OpenAlex\)/);
+    assert.match(c?.reason ?? '', /pensmith ack 1 he2016/, 'it can be acknowledged like any retraction');
+  });
+}
+
+test('the DataCite record Pass 1 reads keeps the DOIs of the versions it names as related DOIs', async () => {
+  const r = await withNetworkEnv({ PENSMITH_TEST_CASSETTES: '1' }, () => lookupDataciteDoi('10.48550/arXiv.1606.05712'));
+  assert.equal(r.kind, 'found');
+  if (r.kind !== 'found') return;
+  assert.equal(r.record.doi, '10.48550/arxiv.1606.05712', 'the preprint\'s own DOI');
+  assert.deepEqual(r.record.relatedDois, ['10.1126/science.aag2792']);
 });
 
 test('the arXiv record Pass 1 reads keeps the journal DOI as a related DOI, not as the preprint\'s own', async () => {
@@ -78,6 +113,8 @@ test('a preprint pensmith adds from arXiv is printed without its journal DOI, an
   const v = verifySection(citingDraft(keys), bib);
   assert.equal(v.status, 0, v.out);
   assert.deepEqual(citationVerdicts(v.record), Object.fromEntries(keys.map((k) => [k, 'OK'])), JSON.stringify(v.record.citations));
+  // OpenAlex answered for the journal DOI and for the arXiv DOI alike.
+  for (const c of v.record.citations) assert.doesNotMatch(c.reason, /could not be asked/, c.reason);
 });
 
 test('research: a preprint merged with its journal version prints only the identifiers of the record it is printed from', async () => {
