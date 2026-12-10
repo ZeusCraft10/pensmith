@@ -82,7 +82,8 @@ cut a release:
    <version>` also updates the lockfile) and in
    `plugin/.claude-plugin/plugin.json`. The two must match. Run
    `npm run check`: it names any other file that still carries the old
-   version, such as the README's status line. Commit the bump on `main`.
+   version, such as the README's status line. Commit the bump on `main` and
+   push `main`.
 2. Tag that commit with `v` and the version, and push the tag:
 
    ```bash
@@ -91,18 +92,28 @@ cut a release:
    ```
 
 3. `.github/workflows/release.yml` runs on the tag. It fails unless the tag
-   matches both versions, runs `npm ci`, `npm run check` and the plugin smoke,
-   then `node scripts/release.mjs publish <tag>`: that commits the built
+   matches both versions and its commit is on `origin/main`: a tag on a
+   branch that was never merged is refused. It installs the Pandoc and TeX
+   that `export.yml` pins, then runs `npm ci`, `npm run check`, the Export
+   workflow's tests with `PENSMITH_REQUIRE_EXPORT_TOOLS=1`
+   (`node scripts/export-lane.mjs`, which reads the file list from
+   `export.yml`, so a missing tool fails instead of skipping) and the plugin
+   smoke. Then `node scripts/release.mjs publish <tag>` commits the built
    `plugin/` as `release <tag>` on top of the previous release commit and
    pushes the `release` branch as a fast-forward, never forced. It refuses a
    version that is not newer than the last release, so a late or re-created
    tag cannot move installs back. Last, it creates a GitHub Release for the
    tag.
 
+The release job is one runner and one Node version. The OS and Node matrix
+and the coverage floor run in `ci.yml` on pushes and pull requests to `main`,
+which is why only a commit on `main` is released.
+
 To rehearse the publish step without touching GitHub, run it in a scratch
 clone whose `origin` is a scratch bare repository: `npm ci && npm run bundle`,
-tag the checked-out commit, run `node scripts/release.mjs publish <tag>`, and
-check out the bare repository's `release` branch.
+push `main` to that origin, tag the checked-out commit, run
+`node scripts/release.mjs publish <tag>`, and check out the bare repository's
+`release` branch.
 
 ## Architectural chokepoints (Phase 0+)
 

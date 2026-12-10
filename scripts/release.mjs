@@ -1,22 +1,30 @@
 #!/usr/bin/env node
 // scripts/release.mjs — check a release tag and publish the release branch.
 //
-//   node scripts/release.mjs check <tag>
-//       exit 1 unless <tag> is v<version> and package.json and
-//       plugin/.claude-plugin/plugin.json both carry that version
+//   node scripts/release.mjs check <tag> [--remote origin]
+//       exit 1 unless <tag> is v<version>, package.json and
+//       plugin/.claude-plugin/plugin.json both carry that version, and the
+//       commit <tag> points at is part of <remote>'s main branch
 //   node scripts/release.mjs publish <tag> [--remote origin] [--branch release]
 //       commit the built plugin/ payload as the whole tree of <branch>, on top
-//       of the previous release commit, and push it (never forced). Refuses a
-//       version that is not newer than the one <branch> already holds.
+//       of the previous release commit, and push it (never forced). Refuses
+//       what `check` refuses, and a version that is not newer than the one
+//       <branch> already holds.
 //
 // The marketplace entry installs the plugin from the release branch, so that
 // branch holds the built payload and nothing else, one commit per release.
 // .github/workflows/release.yml runs this from the tagged checkout after
-// `npm run check` (which builds the bundle) and the plugin smoke.
+// `npm run check` (which builds the bundle), the export tests and the plugin
+// smoke.
 
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { assertBuilt, git, payloadTree } from './release-tree.mjs';
+
+// The branch a release is cut from. Pull requests are reviewed into it and
+// CI runs on it; a tag can be pushed on any commit at all.
+const MAIN = 'main';
 
 function fail(message) {
   console.error(`release: ${message}`);
@@ -70,9 +78,48 @@ function parseArgs(argv) {
     opts[key] = rest[i + 1];
   }
   if (!['check', 'publish'].includes(command) || !tag) {
-    fail('usage: release.mjs check <tag> | publish <tag> [--remote <name>] [--branch <name>]');
+    fail('usage: release.mjs check <tag> [--remote <name>] | publish <tag> [--remote <name>] [--branch <name>]');
   }
   return { command, tag, ...opts };
+}
+
+/** The commit `tag` points at in the checkout at `root`; exits when there is no such tag. */
+function taggedCommit(root, tag) {
+  try {
+    return git(['rev-parse', '--verify', '--quiet', `refs/tags/${tag}^{commit}`], { cwd: root });
+  } catch {
+    return fail(`there is no tag ${tag} in this checkout`);
+  }
+}
+
+/**
+ * Exit unless the commit `tag` points at is part of `remote`'s main branch.
+ * Every install follows the release branch, so a tag pushed on a side branch,
+ * with changes main never took, must not reach it.
+ */
+function assertOnMain({ root, tag, remote }) {
+  const tagged = taggedCommit(root, tag);
+  // Ask the remote for its main as it is now; a local main or an old
+  // remote-tracking ref says nothing about what the remote holds. Fetched
+  // without a depth, so that in CI's one-commit checkout of the tag the
+  // history from main's tip down to that commit is present to be walked.
+  let tip;
+  try {
+    git(['fetch', '--quiet', '--no-tags', remote, `refs/heads/${MAIN}`], { cwd: root });
+    tip = git(['rev-parse', '--verify', '--quiet', 'FETCH_HEAD^{commit}'], { cwd: root });
+  } catch (err) {
+    fail(`cannot read ${remote}/${MAIN}, so nothing shows that tag ${tag} is on it:\n${err.message}`);
+  }
+  // Exit 0: the tagged commit is main's tip or one of its ancestors. Exit 1: it is not.
+  const res = spawnSync('git', ['merge-base', '--is-ancestor', tagged, tip], { cwd: root, encoding: 'utf8' });
+  if (res.status === 0) return;
+  if (res.status !== 1) {
+    fail(`cannot tell whether tag ${tag} is on ${remote}/${MAIN}:\n${(res.error?.message ?? res.stderr ?? '').trim()}`);
+  }
+  fail(
+    `tag ${tag} points at ${tagged}, which is not on ${remote}/${MAIN}. `
+    + `A release is cut from a commit ${MAIN} holds: merge it into ${MAIN}, then tag the commit on ${MAIN}.`,
+  );
 }
 
 function publish({ root, tag, version, remote, branch }) {
@@ -82,15 +129,10 @@ function publish({ root, tag, version, remote, branch }) {
   // The payload is built from the working tree, so it must be the tagged
   // source, unmodified, for the release to be what the tag says.
   const head = git(['rev-parse', 'HEAD'], { cwd: root });
-  let tagged;
-  try {
-    tagged = git(['rev-parse', '--verify', '--quiet', `refs/tags/${tag}^{commit}`], { cwd: root });
-  } catch {
-    fail(`there is no tag ${tag} in this checkout`);
-  }
-  if (tagged !== head) fail(`HEAD is not the commit tag ${tag} points at; check out ${tag} first`);
+  if (taggedCommit(root, tag) !== head) fail(`HEAD is not the commit tag ${tag} points at; check out ${tag} first`);
   const dirty = git(['status', '--porcelain', '--untracked-files=all'], { cwd: root });
   if (dirty) fail(`the checkout has uncommitted changes, so the bundle would not match ${tag}:\n${dirty}`);
+  assertOnMain({ root, tag, remote });
 
   const gitDir = git(['rev-parse', '--absolute-git-dir'], { cwd: root });
   const tree = payloadTree(gitDir, pluginDir);
@@ -137,7 +179,8 @@ const root = git(['rev-parse', '--show-toplevel']);
 const problems = tagProblems(args.tag, root);
 if (problems.length > 0) fail(problems.join('\n'));
 if (args.command === 'check') {
-  console.log(`${args.tag} matches package.json and plugin/.claude-plugin/plugin.json`);
+  assertOnMain({ root, ...args });
+  console.log(`${args.tag} matches package.json and plugin/.claude-plugin/plugin.json, and its commit is on ${args.remote}/${MAIN}`);
 } else {
   try {
     publish({ root, version: args.tag.slice(1), ...args });

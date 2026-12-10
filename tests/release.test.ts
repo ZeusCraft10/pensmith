@@ -67,10 +67,12 @@ function bundle(fx: Fixture, marker: string): void {
 const checkedOut = (dir: string): string[] =>
   filesUnder(dir, { skipDirs: ['.git'] }).map((f) => path.relative(dir, f).split(path.sep).join('/')).sort();
 
+/** Commit the working tree on main, tag it and push both, as a release is cut: its tag is on origin's main. */
 function commitAndTag(fx: Fixture, tag: string): void {
   git(fx, ['add', '-A']);
   git(fx, ['commit', '-q', '-m', `source for ${tag}`]);
   git(fx, ['tag', tag]);
+  git(fx, ['push', '-q', 'origin', 'main', tag]);
 }
 
 /** A source repository at v1.2.3 with a built payload, and an empty bare origin. */
@@ -109,9 +111,8 @@ function fixture(): Fixture {
   put(path.join(fx.src, 'templates', 'prompt.md'), 'You are a careful drafter.\nCite only mapped sources.\n');
   put(path.join(fx.src, 'LICENSE'), 'Fixture licence.\nAll rights reserved.\n');
   put(path.join(fx.src, 'bin', 'cli.ts'), 'export {};\n');
-  commitAndTag(fx, 'v1.2.3');
   git(fx, ['remote', 'add', 'origin', fx.origin]);
-  git(fx, ['push', '-q', 'origin', 'main', '--tags']);
+  commitAndTag(fx, 'v1.2.3');
   bundle(fx, 'build 1.2.3');
   return fx;
 }
@@ -127,7 +128,6 @@ function tagged(t: TestContext, files: string[], contents: string): Fixture {
   setVersion(fx, '1.2.4');
   for (const f of files) put(path.join(fx.src, ...f.split('/')), contents);
   commitAndTag(fx, 'v1.2.4');
-  git(fx, ['push', '-q', 'origin', 'main', '--tags']);
   bundle(fx, 'build 1.2.4');
   return fx;
 }
@@ -257,7 +257,6 @@ test('a later publish commits on top of the previous release and drops removed f
   rmSync(path.join(fx.src, 'plugin', 'skills', 'old'), { recursive: true });
   put(path.join(fx.src, 'plugin', 'skills', 'new', 'SKILL.md'), '---\nname: new\n---\n');
   commitAndTag(fx, 'v1.2.4');
-  git(fx, ['push', '-q', 'origin', 'main', '--tags']);
   const clone = path.join(fx.root, 'ci');
   // A file:// URL, because git ignores --depth for a plain local path.
   git(fx, ['clone', '-q', '--depth', '1', '--branch', 'v1.2.4', pathToFileURL(fx.origin).href, clone], fx.root);
@@ -341,6 +340,88 @@ test('publish refuses an unbuilt payload, a wrong tag or uncommitted changes, an
   assert.equal(releaseFiles(fx), null, 'nothing reached origin');
 });
 
+// A tag can be pushed on any commit: a branch nobody reviewed, or one that
+// never went through main's CI. Every install follows the release branch, so
+// only a commit that is part of origin's main may reach it.
+/** A fixture whose v1.2.4 is committed and tagged on a branch `side`, pushed with its tag, and bundled; main stays at v1.2.3. */
+function taggedOffMain(t: TestContext): Fixture {
+  const fx = fixture();
+  t.after(() => rmSync(fx.root, { recursive: true, force: true }));
+  git(fx, ['checkout', '-q', '-b', 'side']);
+  setVersion(fx, '1.2.4');
+  git(fx, ['add', '-A']);
+  git(fx, ['commit', '-q', '-m', 'source for v1.2.4, on a side branch']);
+  git(fx, ['tag', 'v1.2.4']);
+  git(fx, ['push', '-q', 'origin', 'side', 'v1.2.4']);
+  bundle(fx, 'build 1.2.4');
+  return fx;
+}
+
+test('check and publish refuse a tag whose commit is not on origin\'s main, and publish nothing', (t) => {
+  const fx = taggedOffMain(t);
+  for (const command of ['check', 'publish']) {
+    const r = release(fx, command, 'v1.2.4');
+    assert.notEqual(r.status, 0, `${command} must refuse a tag on a side branch`);
+    assert.match(r.stderr, /v1\.2\.4/, r.stderr);
+    assert.match(r.stderr, /not on origin\/main/, r.stderr);
+  }
+  assert.equal(releaseFiles(fx), null, 'nothing reached origin');
+
+  // Once main holds the commit, the same tag is released.
+  git(fx, ['checkout', '-q', 'main']);
+  git(fx, ['merge', '-q', '--ff-only', 'side']);
+  git(fx, ['push', '-q', 'origin', 'main']);
+  assert.equal(release(fx, 'check', 'v1.2.4').status, 0);
+  const r = release(fx, 'publish', 'v1.2.4');
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(releaseLog(fx), [{ subject: 'release v1.2.4', parents: 0 }]);
+});
+
+test('the check holds in a shallow clone of the tag, as the release workflow checks it out', (t) => {
+  // Off main: refused from a depth-1 clone too.
+  const off = taggedOffMain(t);
+  const offClone = path.join(off.root, 'ci');
+  git(off, ['clone', '-q', '--depth', '1', '--branch', 'v1.2.4', pathToFileURL(off.origin).href, offClone], off.root);
+  const offCi: Fixture = { ...off, src: offClone };
+  bundle(offCi, 'build 1.2.4');
+  for (const command of ['check', 'publish']) {
+    const r = release(offCi, command, 'v1.2.4');
+    assert.notEqual(r.status, 0, `${command} from a shallow clone`);
+    assert.match(r.stderr, /not on origin\/main/, r.stderr);
+  }
+  assert.equal(releaseFiles(off), null);
+
+  // On main, with main moved on since the tag: the tag's commit is still part of main.
+  const on = fixture();
+  t.after(() => rmSync(on.root, { recursive: true, force: true }));
+  put(path.join(on.src, 'bin', 'cli.ts'), 'export const later = true;\n');
+  git(on, ['commit', '-q', '-am', 'work after the release']);
+  git(on, ['push', '-q', 'origin', 'main']);
+  const onClone = path.join(on.root, 'ci');
+  git(on, ['clone', '-q', '--depth', '1', '--branch', 'v1.2.3', pathToFileURL(on.origin).href, onClone], on.root);
+  const onCi: Fixture = { ...on, src: onClone };
+  assert.equal(git(onCi, ['rev-parse', '--is-shallow-repository']), 'true');
+  bundle(onCi, 'build 1.2.3');
+  assert.equal(release(onCi, 'check', 'v1.2.3').status, 0);
+  const r = release(onCi, 'publish', 'v1.2.3');
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(releaseLog(on), [{ subject: 'release v1.2.3', parents: 0 }]);
+});
+
+test('a remote with no main branch cannot vouch for a tag', (t) => {
+  const fx = fixture();
+  t.after(() => rmSync(fx.root, { recursive: true, force: true }));
+  const elsewhere = path.join(fx.root, 'elsewhere.git');
+  git(fx, ['init', '-q', '--bare', elsewhere], fx.root);
+  git(fx, ['remote', 'add', 'elsewhere', elsewhere]);
+  git(fx, ['push', '-q', 'elsewhere', 'main:trunk', 'v1.2.3']);
+  const r = release(fx, 'publish', 'v1.2.3', '--remote', 'elsewhere');
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /elsewhere\/main/, r.stderr);
+  const head = run('git', ['--git-dir', elsewhere, 'rev-parse', '--verify', '--quiet', 'refs/heads/release'], fx.root, fx.env);
+  assert.notEqual(head.status, 0, 'nothing was published');
+});
+
 test('the release tree matches the plugin/ payload byte for byte', (t) => {
   const fx = fixture();
   t.after(() => rmSync(fx.root, { recursive: true, force: true }));
@@ -410,6 +491,7 @@ test('publish refuses a version that is not newer than the last release', (t) =>
   put(path.join(fx.src, 'plugin', 'skills', 'old', 'SKILL.md'), '---\nname: changed\n---\n');
   git(fx, ['commit', '-q', '-am', 'change after the release']);
   git(fx, ['tag', '-f', 'v1.2.4']);
+  git(fx, ['push', '-q', 'origin', 'main']);
   bundle(fx, 'build 1.2.4 rebuilt');
   r = release(fx, 'publish', 'v1.2.4');
   assert.notEqual(r.status, 0, 'a released version cannot be replaced');

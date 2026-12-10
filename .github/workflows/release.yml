@@ -1,10 +1,16 @@
 # .github/workflows/release.yml
 #
 # Publish a release. On a v* tag: check that the tag matches the versions in
-# package.json and plugin.json, run every gate CI runs, then commit the built
-# plugin/ payload as the next commit on the `release` branch. The marketplace
-# entry (.claude-plugin/marketplace.json) installs the plugin from that branch.
-# Its history is kept: the push is a plain fast-forward, never forced.
+# package.json and plugin.json and that its commit is on main, then run the
+# full check, the Export workflow's tests with Pandoc and TeX required, and
+# the plugin smoke. Only then commit the built plugin/ payload as the next
+# commit on the `release` branch. The marketplace entry
+# (.claude-plugin/marketplace.json) installs the plugin from that branch. Its
+# history is kept: the push is a plain fast-forward, never forced.
+#
+# This is one runner and one Node version. The OS and Node matrix and the
+# coverage floor run in ci.yml, on pushes and pull requests to main; a release
+# is cut from a commit main holds.
 
 name: Release
 
@@ -22,7 +28,9 @@ concurrency:
 
 jobs:
   release:
-    runs-on: ubuntu-latest
+    # The image export.yml pins: the Pandoc package below exists on it, and
+    # the export's list of math commands was written from that Pandoc.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
@@ -31,8 +39,19 @@ jobs:
           node-version: '22'
           cache: npm
 
-      - name: Tag matches package.json and plugin.json
+      # A tag can be pushed on any commit. Only one that main holds is released.
+      - name: Tag matches package.json and plugin.json, and its commit is on main
         run: node scripts/release.mjs check "$GITHUB_REF_NAME"
+
+      # The same step as in export.yml (tests/release-workflow.test.ts
+      # compares them). Installed before the full check, so the tests that
+      # need the tools run there too.
+      - name: Install Pandoc and TeX
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pandoc=3.1.3+ds-2 texlive-latex-base texlive-latex-recommended texlive-latex-extra texlive-fonts-recommended lmodern
+          pandoc --version | head -1
+          pdflatex --version | head -1
 
       - run: npm ci
 
@@ -40,6 +59,14 @@ jobs:
       - name: Full check (non-TTY stdin)
         shell: bash
         run: npm run check < /dev/null
+
+      # The full check skips a test whose tool is missing. These are the tests
+      # that guard the trace-free export, so here a missing Pandoc or pdflatex
+      # fails. The script reads the file list from export.yml.
+      - name: Export tests against real Pandoc and pdflatex
+        env:
+          PENSMITH_REQUIRE_EXPORT_TOOLS: '1'
+        run: node scripts/export-lane.mjs
 
       # The exact version ci.yml pins.
       - name: Install the Claude Code CLI
