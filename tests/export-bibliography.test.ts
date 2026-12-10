@@ -15,6 +15,7 @@ import { copyFileSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { compiledPaper, needsTool, runCli } from './lib/export-fixture.js';
+import { toBibtex, toRis } from '../bin/lib/export-bib.js';
 
 // Two cited works, one uncited candidate, one fabricated candidate.
 const BIB = [
@@ -197,3 +198,72 @@ for (const style of ['apa', 'mla']) {
     });
   }
 }
+
+// Keys as reference managers write them: Paperpile's hyphen, DBLP's colon and
+// slashes, a dotted key and a plus. Pandoc cites each as written, so the
+// export's bibliography must list each work under the same key: a renamed
+// entry leaves the paper citing a work its own bibliography does not hold.
+const MANAGER_KEYS = ['Zeta2020-ab', 'DBLP:journals/es/Alpha19', 'doe.2020', 'gauge+2021'];
+const MANAGER_KEYS_BIB = [
+  '@article{Zeta2020-ab, author = {Zeta, Zed}, title = {Tidal Sediment Transport}, journal = {Estuarine Science}, year = {2020}, doi = {10.1000/zeta}}',
+  '@article{DBLP:journals/es/Alpha19, author = {Alpha, Al}, title = {Barrage Effects}, journal = {Coastal Engineering}, year = {2019}, doi = {10.1000/alpha}}',
+  '@article{doe.2020, author = {Doe, Jane}, title = {Real}, journal = {Letters}, year = {2020}, doi = {10.1000/real}}',
+  '@misc{gauge+2021, author = {Doe, Jane}, title = {Tide gauge dataset}, year = {2021}, isbn = {9780000000019}}',
+  '',
+].join('\n');
+
+function managerKeysPaper(): Promise<string> {
+  return compiledPaper({
+    title: 'Keys',
+    bib: MANAGER_KEYS_BIB,
+    sections: [{
+      slug: 'intro',
+      title: 'Introduction',
+      draft: 'Sediment moves with the tide [@Zeta2020-ab, p. 4]. Barrages slow it [@DBLP:journals/es/Alpha19; @doe.2020], as gauges show [@gauge+2021].\n',
+      sources: MANAGER_KEYS,
+    }],
+  });
+}
+
+test('done --format md: the exported .bib and .ris list each work under the key the paper cites it by', async () => {
+  const root = await managerKeysPaper();
+  const r = runCli(['done', '--yolo', '--raw', '--format', 'md'], root);
+  assert.equal(r.status, 0, `stdout=${r.stdout}\nstderr=${r.stderr}`);
+  const bib = readFileSync(join(root, '.paper', 'export', 'CITATIONS.bib'), 'utf8');
+  const ris = readFileSync(join(root, '.paper', 'export', 'CITATIONS.ris'), 'utf8');
+  assert.deepEqual(keysInBib(bib), [...MANAGER_KEYS].sort(), bib);
+  assert.deepEqual(keysInRis(ris), [...MANAGER_KEYS].sort(), ris);
+  // Each record keeps its own fields under its own key: the DOI of a record type citation-js leaves it out of.
+  const zeta = ris.split(/^ER {2}- ?$/m).find((rec) => /^ID {2}- Zeta2020-ab$/m.test(rec)) ?? '';
+  assert.match(zeta, /^DO {2}- 10\.1000\/zeta$/m, ris);
+});
+
+test('done --format docx with real Pandoc: a paper citing a hyphen, a colon, a dot and a plus key exports with every work listed', needsTool('pandoc'), async () => {
+  const root = await managerKeysPaper();
+  const r = runCli(['done', '--yolo', '--raw', '--format', 'docx'], root);
+  assert.equal(r.status, 0, `stdout=${r.stdout}\nstderr=${r.stderr}`);
+  const bib = readFileSync(join(root, '.paper', 'export', 'CITATIONS.bib'), 'utf8');
+  assert.deepEqual(keysInBib(bib), [...MANAGER_KEYS].sort(), bib);
+  const copy = join(mkdtempSync(join(tmpdir(), 'pensmith-read-')), 'in.docx');
+  copyFileSync(join(root, '.paper', 'export', 'DRAFT.docx'), copy);
+  const plain = spawnSync('pandoc', [copy, '-f', 'docx', '-t', 'plain', '--wrap=none'], { encoding: 'utf8' });
+  assert.equal(plain.status, 0, plain.stderr);
+  // No citation is printed as its key, and the reference list holds all four works.
+  assert.doesNotMatch(plain.stdout, /@|Zeta2020-ab|DBLP|doe\.2020|gauge\+2021/, plain.stdout);
+  for (const title of ['Tidal Sediment Transport', 'Barrage Effects', 'Real', 'Tide gauge dataset']) {
+    assert.match(plain.stdout, new RegExp(`\\(20\\d\\d\\)\\. ${title}`), `${title} is missing from the reference list:\n${plain.stdout}`);
+  }
+});
+
+test('toBibtex and toRis: an entry keeps its key, and the identifier fields kept for that key, whatever characters the key holds', () => {
+  const keys = ['devlin-etal-2019-bert', 'Maldacena:1997re', 'DBLP:journals/nature/LeCunBH15', '2016ApJ...826...56R', 'lecun.2015', 'smith+jones2020', 'lecun_deep_2015', 'müller2019'];
+  const entries = keys.map((id) => ({
+    id, type: 'article-journal', title: 'Deep learning', author: [{ family: 'LeCun', given: 'Yann' }], issued: { 'date-parts': [[2015]] }, DOI: `10.1000/${keys.indexOf(id)}`,
+  }));
+  const bib = toBibtex(entries, new Map(keys.map((k) => [k, { eprint: `eprint-of-${keys.indexOf(k)}` }])));
+  assert.deepEqual([...bib.matchAll(/^@\w+\{([^,]+),/gm)].map((m) => m[1]), keys, bib);
+  const blocks = bib.split(/^(?=@)/m);
+  keys.forEach((k, i) => assert.ok(blocks[i]!.includes(`eprint = {eprint-of-${i}}`) && blocks[i]!.includes(`doi = {10.1000/${i}}`), `${k} lost its own fields:\n${blocks[i]}`));
+  const ris = toRis(entries);
+  assert.deepEqual(keysInRis(ris).sort(), [...keys].sort(), ris);
+});
