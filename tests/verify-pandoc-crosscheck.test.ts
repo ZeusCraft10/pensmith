@@ -51,7 +51,7 @@ const crossRows = (v: VerifiedSection): VerifiedSection['record']['citations'] =
   v.record.citations.filter((c) => c.verdict === 'UNPARSEABLE');
 
 /** Pandoc's prose that is `text` alone: no citation, quotation or inline element in it. */
-const printedAs = (text: string): PrintedProse => ({ text, citationTexts: [], quotations: [], elements: [], tables: [] });
+const printedAs = (text: string): PrintedProse => ({ text, citationTexts: [], quotations: [], plainQuotations: [], elements: [], tables: [] });
 
 /** The rows Pass 1 gives `md`, with `opts` and no bibliography, for citations typed as text. */
 const rawRows = async (md: string, opts: Pass1Options): Promise<Pass1Result[]> =>
@@ -595,6 +595,37 @@ test("Pandoc's reading keeps apart the words a citation, a note's mark or a cell
   assert.deepEqual(await typedIn('> A quoted line with [2] in it.[^1]\n\n[^1]: See [1].\n\nThey wrote "as [3] shows^[See [4].] here" [@k].'), ['[1]', '[4]']);
 });
 
+// Pandoc reads no quotation between guillemets, low-high marks, corner
+// brackets or TeX's quotes, so its prose holds a marker there as plain text.
+// The grammar's quotation rule reads those marks in the draft, and the
+// quotation is checked against its source there, so the marker passes where
+// the grammar read it in a quotation, and only there.
+test("Pass 1 takes a numeric marker Pandoc prints out of its own quotations for a quotation's own only where the grammar read it in one", needsTool('pandoc'), async () => {
+  const bib = await parseBibForPass1('');
+  const typedIn = async (md: string): Promise<string[]> => {
+    const reading = await readWithPandoc(md);
+    assert.equal(reading.status, 'read', md);
+    if (reading.status !== 'read') return [];
+    return (await runPass1(md, bib, { pandocProse: reading.prose })).filter((r) => r.verdict === 'RAW_CITATION').map((r) => r.citekey);
+  };
+  assert.deepEqual(await typedIn("They wrote « as [3] shows » [@k], „as [6] shows“, 「as [7] shows」 and ``as [8-9] shows''."), []);
+  assert.deepEqual(await typedIn('A claim.^[They write « as [2] shows » [@k].]\n\n- « as [2] shows »\n- »as [2] shows«'), []);
+  // A note written in the quotation is the draft's own text, as in a
+  // quotation Pandoc reads; a marker before a mark that opens nothing, or in
+  // the next paragraph, is in no quotation.
+  assert.deepEqual(await typedIn('They wrote « as [3] shows^[See [4].] here » [@k].'), ['[4]']);
+  assert.deepEqual(await typedIn('They wrote [5] « alone.\n\nA new paragraph with [6] » here.'), ['[5]', '[6]']);
+  // Each marker the grammar read in a quotation passes one that Pandoc
+  // prints. A copy typed where the grammar reads math and Pandoc a table
+  // still blocks: between guillemets or not, and whether Pandoc reads the
+  // draft's quotation as one (straight marks) or prints its marks as text.
+  const hidden = (typed: string): string => `A bound $x\n---\nas shown in ${typed} y$ here.`;
+  assert.deepEqual(await typedIn(hidden('«[3]»')), ['[3]']);
+  assert.deepEqual(await typedIn(`They wrote « as [3] shows » [@k].\n\n${hidden('«[3]»')}`), ['[3]']);
+  assert.deepEqual(await typedIn(`They wrote "as [3] shows" [@k].\n\n${hidden('«[3]»')}`), ['[3]']);
+  assert.deepEqual(await typedIn(`They wrote « as [3] shows » [@k] and „as [3] shows“ [@k].\n\n${hidden('[3]')}`), ['[3]']);
+});
+
 test("cross-check: through the real verify, a year after a citation, after a note's mark or in a table's next cell is no citation typed as text", needsTool('pandoc'), () => {
   const draft = [
     `As argued by Leuchtner [@${KEY}] (2022), every point set holds an island.[^1]`,
@@ -649,6 +680,30 @@ test('cross-check: through the real verify, a table column or caption named as a
   ].join('\n');
   const v = verifySection(`# Introduction\n\n${draft}`, BIB);
   assert.deepEqual(v.record.citations.map((c) => `${c.citekey}:${c.verdict}`), [`${KEY}:OK`], v.out);
+  assert.equal(v.status, 0, v.out);
+  assert.equal(v.record.status, 'verified');
+});
+
+// A correct, cited quotation that keeps the source's own reference marker,
+// in each kind of quotation mark Pandoc prints as it stands: Pandoc reads no
+// quotation there, so its prose holds the marker as plain text, and the
+// quotation rule is what says it is the source's own.
+test("cross-check: through the real verify, a source's own marker in a quotation in guillemets, low-high marks, corner brackets or TeX quotes is no citation typed as text", needsTool('pandoc'), () => {
+  const q = 'However, a famous construction due to Horton [2] shows that this is false';
+  const draft = [
+    `The authors write « ${q} » [@${KEY}].`,
+    `The authors write »${q}« [@${KEY}].`,
+    `The authors write „${q}“ [@${KEY}].`,
+    `The authors write ‚${q}‘ [@${KEY}].`,
+    `The authors write ‹${q}› [@${KEY}].`,
+    `The authors write 「${q}」 [@${KEY}].`,
+    `The authors write \`\`${q}'' [@${KEY}].`,
+    `The authors write "${q}" [@${KEY}].`,
+    '',
+  ].join('\n\n');
+  const v = verifySection(`# Introduction\n\n${draft}`, BIB);
+  assert.deepEqual(v.record.citations.map((c) => `${c.citekey}:${c.verdict}`), [`${KEY}:OK`], v.out);
+  assert.equal(v.record.quotes.length, 8, JSON.stringify(v.record.quotes));
   assert.equal(v.status, 0, v.out);
   assert.equal(v.record.status, 'verified');
 });
@@ -862,6 +917,7 @@ test("Pass 1 reads no typed citation in Pandoc's prose that the draft escapes, q
       citationTexts: (spans.citationTexts ?? []).map(at),
       quotations: (spans.quotations ?? []).map(at),
       elements: elements.map(at),
+      plainQuotations: [],
       tables: [],
     };
   };

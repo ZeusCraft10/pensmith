@@ -437,6 +437,18 @@ const TYPED_CORPUS = [
   'Method     Bibliography\n---------  ------------\nIslands    2022\n\nIn 2021 more.',
   '| Further reading | Notes and references |\n|---|---|\n| Islands (2022) is cited as [@k] | none |',
   '![References](fig.png)\n\nIn 2021 more.',
+  // A source's own marker in a quotation between marks Pandoc prints as they
+  // stand, reading no quotation in them: guillemets either way round, single
+  // ones, low-high marks, corner brackets and TeX's quotes. A citation or a
+  // note's mark in the quotation does not end it.
+  'They write « However, a famous construction due to Horton [2] shows that this is false » [@k].',
+  'They write »However, a famous construction due to Horton [2] shows that this is false« [@k].',
+  'They write ‹as shown in [2] here› and ‚as shown in [3–5] here‘ [@k].',
+  'They write „However, a famous construction due to Horton [2] shows that this is false“ [@k].',
+  'They write 「as shown in [2] here」 and 『as shown in [3] here』 [@k].',
+  "They write ``However, a famous construction due to Horton [2] shows that this is false'' [@k].",
+  '« As shown by Horton [@k] in [2], this is false.[^1] See also [3] »\n\n[^1]: A note.',
+  '- « as shown in [2] here »\n\n> „as shown in [3] here“ and « as in [4] »',
   // A heading or an entry the grammar reports is reported once, however the draft spells it.
   'References\n==========\n\n- Smith, John. Ghost Title. Phantom Press, 2020.',
   '- Smith, John. On $x$ bounds. Phantom Press, 2020.',

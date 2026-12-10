@@ -524,7 +524,9 @@ const typedKinds = (entry = 'Ghost G. Title. J Things. 2020;4(1):11-20.'): strin
  * The grammar alone reports none of them; Pandoc's own prose is what must
  * block them. In a block quote they are a quotation, whose numeric marker is
  * the source's own; a note's text is no part of the quotation its mark
- * stands in, so there the numeric marker blocks too.
+ * stands in, so there the numeric marker blocks too. So does one typed
+ * between guillemets there, which the grammar read in no quotation, though
+ * the draft quotes a marker of the same text elsewhere.
  */
 export const TYPED_IN_MISREAD_BLOCK: readonly TypedInMisreadBlock[] = [
   {
@@ -533,6 +535,11 @@ export const TYPED_IN_MISREAD_BLOCK: readonly TypedInMisreadBlock[] = [
     rows: ['12(3), 45-67', '2020;4(1):11-20'],
   },
   { shape: 'a table of one column', md: `A bound $x\n---\n${typedKinds()}`, rows: ['12(3), 45-67', '[1]', '2020;4(1):11-20'] },
+  {
+    shape: 'a numeric marker between guillemets in a table of one column, beside one the draft quotes',
+    md: 'They write « as [1] shows » there.\n\nA bound $x\n---\nas shown in «[1]» y$ here.',
+    rows: ['[1]'],
+  },
   {
     shape: 'a fenced code block after a blank line in a note',
     md: `Text[^1].\n\n[^1]: A note.\n\n    ~~~\n    code $x\n    ~~~\n    ${typedKinds()}`,

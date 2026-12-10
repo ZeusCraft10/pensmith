@@ -478,6 +478,36 @@ function escapedBrackets(md: string): (printed: string) => boolean {
 }
 
 /**
+ * Which numeric markers that Pandoc prints between quotation marks it reads
+ * no quotation in (guillemets, low-high marks, corner brackets, TeX's
+ * quotes) are a quotation's own. Nothing checks such a quotation but the
+ * grammar's reading of the draft, so a marker there passes only where the
+ * grammar read it in a quotation, which is then checked against its source:
+ * `inDraft` are the markers the grammar passed over in a quotation, and
+ * `inPandocQuotations` those Pandoc prints in a quotation it reads itself,
+ * which are passed over where they stand. Pandoc gives no positions, so the
+ * rest are matched by their text: each marker of the draft that none of
+ * Pandoc's quotations holds passes one printed marker. A copy only Pandoc
+ * prints (typed between such marks where the grammar read math, say) still
+ * blocks.
+ */
+function quotedMarkers(inDraft: readonly string[], inPandocQuotations: readonly string[]): (printed: string) => boolean {
+  const left = new Map<string, number>();
+  const count = (raw: string, n: number): void => {
+    const marker = unspaced(asPrinted(oneLine(raw)));
+    left.set(marker, (left.get(marker) ?? 0) + n);
+  };
+  for (const raw of inDraft) count(raw, 1);
+  for (const raw of inPandocQuotations) count(raw, -1);
+  return (printed) => {
+    const marker = unspaced(printed);
+    const n = left.get(marker) ?? 0;
+    if (n > 0) left.set(marker, n - 1);
+    return n > 0;
+  };
+}
+
+/**
  * Whether `row`, a row's token as printed (asPrinted), holds `printed`, a
  * token read from Pandoc's prose: its text, or, where an object mark
  * stands in it for a formula or a code span the row holds as typed, its
@@ -547,7 +577,8 @@ export async function runPass1(
   }
   // The row key for text that is not a citation is the text itself, on one
   // line: a draft wrapped mid-citation must still give a row compile reads.
-  const rawRows = findRawCitations(draftMd, cites, opts);
+  const quotedInDraft: string[] = [];
+  const rawRows = findRawCitations(draftMd, cites, { ...opts, quotedMarkers: quotedInDraft });
   for (const raw of rawRows) {
     results.push({
       citekey: oneLine(raw.raw), verdict: 'RAW_CITATION', titleJW: 0, authorJW: 0,
@@ -587,15 +618,23 @@ export async function runPass1(
   // holds for the kinds an escaped bracket makes text in a draft: an author
   // and year, a numeric marker, a volume and its pages. An identifier is one
   // whatever brackets it holds (only code says a DOI is text), and so is an
-  // entry read as its whole line.
+  // entry read as its whole line. A numeric marker between quotation marks
+  // Pandoc reads no quotation in is the source's own where the grammar read
+  // it in a quotation (quotedMarkers).
   if (opts.pandocProse) {
     const prose = opts.pandocProse;
     const shown = prose.text.replaceAll(OBJECT_MARK, '…');
     let escaped: ((printed: string) => boolean) | undefined;
     const isEscaped = (printed: string): boolean => (escaped ??= escapedBrackets(draftMd))(printed);
-    for (const raw of rawCitationsInProse(prose)) {
+    const quotedInProse: string[] = [];
+    const printedRows = rawCitationsInProse(prose, quotedInProse);
+    const isQuoted = quotedMarkers(quotedInDraft, quotedInProse);
+    for (const raw of printedRows) {
       const where = `Pandoc prints it as text: "${excerpt(shown, raw.start, raw.raw.length)}", where the verifier's own reading of the draft found none`;
-      report(raw.kind, raw.raw, where, raw.whole || isIdentifierKind(raw.kind) ? undefined : isEscaped);
+      const passes = raw.whole || isIdentifierKind(raw.kind) ? undefined
+        : raw.quoted ? (printed: string): boolean => isQuoted(printed) || isEscaped(printed)
+          : isEscaped;
+      report(raw.kind, raw.raw, where, passes);
     }
   }
   for (const u of findUnparseableCitations(draftMd, cites)) {

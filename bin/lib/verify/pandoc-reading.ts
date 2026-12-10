@@ -33,7 +33,8 @@
 import { tmpdir } from 'node:os';
 import { lastLines, PANDOC_READER, PandocError, runPandoc } from '../pandoc.js';
 import {
-  citedKeys, findCitations, findQuotes, inSorted, mergeRanges, nonProseRanges, OBJECT_MARK, upperBound, type Citation, type PrintedProse, type Quote,
+  citedKeys, findCitations, findQuotes, inSorted, mergeRanges, nonProseRanges, OBJECT_MARK, quotationsInPlainMarks, upperBound,
+  type Citation, type PrintedProse, type Quote,
 } from '../citation-grammar.js';
 import { decodeEntities } from '../csl-html.js';
 import { ENTITY_NAME } from '../html-entities.js';
@@ -121,23 +122,33 @@ const INLINE_ELEMENTS = new Set(['Emph', 'Strong', 'Strikeout', 'Superscript', '
  * citation's prefix and suffix, each quotation, each inline element's span
  * and each table's and figure's span are kept, as the grammar reads a draft
  * with them; a note's text is no part of a quotation its mark stands in.
+ * Pandoc reads no quotation between guillemets, low-high marks, corner
+ * brackets or TeX's quotes and prints the marks as text, so those are paired
+ * in the printed text, block by block, by the rules a draft's are.
  */
 function printedProse(doc: unknown): PrintedProse {
-  const prose: PrintedProse = { text: '', citationTexts: [], quotations: [], elements: [], tables: [] };
+  const prose: PrintedProse = { text: '', citationTexts: [], quotations: [], plainQuotations: [], elements: [], tables: [] };
   // The marker of the list item whose first block is still to come.
   let marker = '';
   let inTable = false;
   // Where each quotation still open began, or went on after a note in it.
   const quoted: number[] = [];
+  // Where each block starts and ends, and where each note's text starts,
+  // with where it ends: what a quotation between marks Pandoc does not pair
+  // cannot run past, and what is no part of it.
+  const blockEdges = new Set<number>();
+  const notes = new Map<number, number>();
   const objectLine = (): void => {
     prose.text += `\n${OBJECT_MARK}\n`;
   };
   const block = (read: () => void): void => {
+    blockEdges.add(prose.text.length);
     if (inTable) objectLine();
     prose.text += `\n${marker}`;
     marker = '';
     read();
     prose.text += '\n';
+    blockEdges.add(prose.text.length);
   };
   const quotation = (read: () => void): void => {
     quoted.push(prose.text.length);
@@ -171,9 +182,11 @@ function printedProse(doc: unknown): PrintedProse {
       }
       objectLine();
     } else if (t === 'Note') {
+      const start = prose.text.length;
       prose.text += ` ${OBJECT_MARK}`;
       outOfQuotations(() => block(() => put(n.c)));
       prose.text += OBJECT_MARK;
+      notes.set(start, prose.text.length);
     } else if (INLINE_ELEMENTS.has(t)) {
       const start = prose.text.length;
       // A link's or an image's text, not its address.
@@ -206,6 +219,7 @@ function printedProse(doc: unknown): PrintedProse {
     else put(n.c);
   };
   put(doc);
+  prose.plainQuotations = quotationsInPlainMarks(prose.text, blockEdges, notes, prose.citationTexts);
   return prose;
 }
 
