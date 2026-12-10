@@ -1975,6 +1975,8 @@ interface RawPattern {
   mathlike?: true;
   /** Whether a match from `start` to `end` counts. */
   accept?: (md: string, start: number, end: number) => boolean;
+  /** Whether a match is a reference list's heading, read only where a line may be one (TypedReading's `mayHead`). */
+  heading?: true;
 }
 
 /** The patterns findRawCitations reads a draft with. */
@@ -2013,7 +2015,7 @@ function typedCitationPatterns(): TypedPatterns {
       { kind: 'pmid', re: /\bPMID:?\s*\d{1,9}\b/giu },
       { kind: 'pmid', re: /\b(?:PMCID:?\s*)?PMC\d{4,9}\b/giu },
       // A heading that may name something else is reported with its entries.
-      { kind: 'reference', re: REFERENCE_HEADING, insideCitation: 'author-year', accept: surelyReferenceHeading },
+      { kind: 'reference', re: REFERENCE_HEADING, insideCitation: 'author-year', accept: surelyReferenceHeading, heading: true },
       { kind: 'reference', re: new RegExp(APA_ENTRY, 'gu'), insideCitation: 'author-year' },
       { kind: 'reference', re: VANCOUVER_ENTRY, insideCitation: 'skip', mathlike: true },
       { kind: 'reference', re: VOLUME_ISSUE_PAGES, insideCitation: 'skip', mathlike: true },
@@ -2308,6 +2310,13 @@ export interface PrintedProse {
    * it are no author and year (`*Origin of Species* (1859)`).
    */
   elements: Array<[number, number]>;
+  /**
+   * The spans of `text` that stand in a table or a figure. Pandoc prints
+   * each cell and caption there on a line of its own, which the draft holds
+   * in a row or after a marker, so no line there is a reference list's
+   * heading (a column named `Reference`, a caption `: Sources`).
+   */
+  tables: Array<[number, number]>;
 }
 
 /** What stands in PrintedProse's text where Pandoc prints something that is not prose: the object replacement character. */
@@ -2327,6 +2336,8 @@ interface TypedReading {
   texts(): Array<{ start: number; end: number; keys: Range[] }>;
   /** Whether a bracket escaped as `\(` or `\[` says the text is no citation: Pandoc's printed text holds no escape. */
   escapes: boolean;
+  /** Whether a line at `i` may be a reference list's heading: not one of a table's cell or caption (PrintedProse's `tables`). */
+  mayHead(i: number): boolean;
   /**
    * Whether the text from `start` to `end` is no typed citation of `kind`
    * for what parts it in Pandoc's printed prose: an object mark, whose two
@@ -2363,6 +2374,7 @@ function readTypedCitations(text: string, r: TypedReading): RawCitation[] {
     for (const m of text.matchAll(p.re)) {
       const within = r.inCitation(m.index);
       if (within && p.insideCitation === 'skip') continue;
+      if (p.heading && !r.mayHead(m.index)) continue;
       if (p.accept && !p.accept(text, m.index, m.index + m[0].length)) continue;
       const kind = within && p.insideCitation === 'author-year' ? 'author-year' : p.kind;
       add(kind, m.index, matchedText(p.kind, m[0]), p.mathlike ? { mathlike: true } : {});
@@ -2374,7 +2386,7 @@ function readTypedCitations(text: string, r: TypedReading): RawCitation[] {
   // entry's pattern may already have found. A heading that surely heads one
   // was reported with the patterns above.
   const headings = [...text.matchAll(REFERENCE_HEADING)]
-    .filter((m) => opensBlock(text, m.index, m[0]))
+    .filter((m) => r.mayHead(m.index) && opensBlock(text, m.index, m[0]))
     .map((m) => ({ start: m.index, raw: m[0].trimEnd(), sure: !MAYBE_REFERENCE_HEADING.test(m[0]) }));
   for (const [hi, h] of headings.entries()) {
     const from = h.start + h.raw.length;
@@ -2421,7 +2433,8 @@ function readTypedCitations(text: string, r: TypedReading): RawCitation[] {
  * (`vol. 2, p. 45`) is no entry and an author and year with no bracket is a
  * second work; Pandoc's quotations, where a numeric marker is the source's
  * own; the object marks, whose two sides Pandoc prints apart (`Smith [@k]
- * (2020)`); and the inline elements, where a name or a title in an element
+ * (2020)`); the tables and figures, where a cell or a caption on its line
+ * is no reference list's heading; and the inline elements, where a name or a title in an element
  * of its own and the year out of it are no author and year (`*Origin of
  * Species* (1859)`, and `*Smith* (2020)` with it: the two cannot be told
  * apart). Everything else is read through inline elements as Pandoc prints
@@ -2432,7 +2445,7 @@ function readTypedCitations(text: string, r: TypedReading): RawCitation[] {
  * prints bare; Pass 1 reports the first kind.
  */
 export function rawCitationsInProse(prose: PrintedProse): RawCitation[] {
-  const { text, citationTexts, quotations, elements } = prose;
+  const { text, citationTexts, quotations, elements, tables } = prose;
   // Whether an inline element holds every letter of the text from `start` to
   // `end` that is no part of the year, and not the whole of that text.
   const nameInElement = (start: number, end: number): boolean =>
@@ -2445,6 +2458,7 @@ export function rawCitationsInProse(prose: PrintedProse): RawCitation[] {
     inCitation: (i) => inRanges(citationTexts, i),
     texts: () => citationTexts.map(([start, end]) => ({ start, end, keys: [] })),
     escapes: false,
+    mayHead: (i) => !inRanges(tables, i),
     parted: (kind, start, end) => text.slice(start, end).includes(OBJECT_MARK) || (kind === 'author-year' && nameInElement(start, end)),
   });
 }
@@ -2468,6 +2482,7 @@ export function rawCitationsInTypedMath(tex: string): RawCitation[] {
     inCitation: () => false,
     texts: () => [],
     escapes: true,
+    mayHead: () => true,
     parted: () => false,
   });
 }
@@ -2524,6 +2539,7 @@ export function findRawCitations(md: string, cites: readonly Citation[] = findCi
       return texts;
     },
     escapes: true,
+    mayHead: () => true,
     parted: () => false,
   });
 }

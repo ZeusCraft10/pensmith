@@ -424,6 +424,19 @@ const TYPED_CORPUS = [
   'Ghost, Phantom Letters, vol. 3, `c` pp. 1-10.',
   // A bracket escaped in a spelling only Pandoc reads as a citation is no citation either.
   'See \\[2--4] here and \\(USSR, 1922--1991) there, as Smith\\ \\(2020) and Doe *et al.* \\(2019) show, with \\[*1*] and *12*\\(3), 45-67.',
+  // A table's cell or caption, or a figure's caption, that is a word a
+  // reference list is headed with is no heading: the draft holds it in a
+  // row, not on a line of its own, though Pandoc prints it on one. A year in
+  // a later cell, a later line with a year and a later list are no entries.
+  '| Method | Accuracy | Reference |\n|---|---|---|\n| Islands | 0.9 | [@k] |',
+  '| Work | References |\n|---|---|\n| Islands | 2022 |\n| Hulls | 2019 |\n\nThe study ran in 2021 and 2022.',
+  '| Sources | n |\n|---|---|\n| Archive | 3 |\n\nLater text.\n\n- A first point, made in 2020.\n- A second point.',
+  '| Quellen | Citations |\n|---|---|\n| Archiv | 3 |\n\n1. A first point, made in 2020.',
+  '| a | b |\n|---|---|\n| 1 | 2 |\n\n: References\n\nIn 2020 we found more.',
+  '+-----------+------+\n| Reference | Year |\n+===========+======+\n| Islands   | 2022 |\n+-----------+------+\n\nIn 2021 more.',
+  'Method     Bibliography\n---------  ------------\nIslands    2022\n\nIn 2021 more.',
+  '| Further reading | Notes and references |\n|---|---|\n| Islands (2022) is cited as [@k] | none |',
+  '![References](fig.png)\n\nIn 2021 more.',
   // A heading or an entry the grammar reports is reported once, however the draft spells it.
   'References\n==========\n\n- Smith, John. Ghost Title. Phantom Press, 2020.',
   '- Smith, John. On $x$ bounds. Phantom Press, 2020.',

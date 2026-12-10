@@ -118,12 +118,12 @@ const INLINE_ELEMENTS = new Set(['Emph', 'Strong', 'Strikeout', 'Superscript', '
  * or raw markup; a citation, with its prefix and its suffix on lines of
  * their own around the mark; a note's number, before and after the note's
  * text; and the edge of a table's cell, before each block in a table. Each
- * citation's prefix and suffix, each quotation and each inline element's
- * span are kept, as the grammar reads a draft with them; a note's text is
- * no part of a quotation its mark stands in.
+ * citation's prefix and suffix, each quotation, each inline element's span
+ * and each table's and figure's span are kept, as the grammar reads a draft
+ * with them; a note's text is no part of a quotation its mark stands in.
  */
 function printedProse(doc: unknown): PrintedProse {
-  const prose: PrintedProse = { text: '', citationTexts: [], quotations: [], elements: [] };
+  const prose: PrintedProse = { text: '', citationTexts: [], quotations: [], elements: [], tables: [] };
   // The marker of the list item whose first block is still to come.
   let marker = '';
   let inTable = false;
@@ -195,11 +195,13 @@ function printedProse(doc: unknown): PrintedProse {
           marker = '';
         }
       });
-    } else if (t === 'Table') {
+    } else if (t === 'Table' || t === 'Figure') {
       const outer = inTable;
-      inTable = true;
+      const start = prose.text.length;
+      inTable ||= t === 'Table';
       block(() => put(n.c));
       inTable = outer;
+      prose.tables.push([start, prose.text.length]);
     } else if (BLOCKS.has(t)) block(() => put(n.c));
     else put(n.c);
   };

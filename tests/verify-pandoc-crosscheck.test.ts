@@ -51,7 +51,7 @@ const crossRows = (v: VerifiedSection): VerifiedSection['record']['citations'] =
   v.record.citations.filter((c) => c.verdict === 'UNPARSEABLE');
 
 /** Pandoc's prose that is `text` alone: no citation, quotation or inline element in it. */
-const printedAs = (text: string): PrintedProse => ({ text, citationTexts: [], quotations: [], elements: [] });
+const printedAs = (text: string): PrintedProse => ({ text, citationTexts: [], quotations: [], elements: [], tables: [] });
 
 /** The rows Pass 1 gives `md`, with `opts` and no bibliography, for citations typed as text. */
 const rawRows = async (md: string, opts: Pass1Options): Promise<Pass1Result[]> =>
@@ -616,6 +616,43 @@ test("cross-check: through the real verify, a year after a citation, after a not
   assert.equal(v.record.status, 'verified');
 });
 
+// Pandoc prints a table's cells and caption each on a line of its own, where
+// the draft holds them in a row. A column or a caption named as a reference
+// list is no reference list's heading, and the years and the list after it
+// are no entries.
+test('cross-check: through the real verify, a table column or caption named as a reference list is no reference list typed as text', needsTool('pandoc'), () => {
+  const draft = [
+    `The methods compared are listed below [@${KEY}].`,
+    '',
+    '| Method | Accuracy | Reference |',
+    '|---|---|---|',
+    `| Islands | 0.9 | [@${KEY}] |`,
+    '',
+    '| Work | References | Sources |',
+    '|---|---|---|',
+    '| Islands | 2022 | 3 |',
+    '| Hulls | 2019 | 4 |',
+    '',
+    ': Bibliography',
+    '',
+    '+-----------------+------+',
+    '| Further reading | Year |',
+    '+=================+======+',
+    '| Islands         | 2022 |',
+    '+-----------------+------+',
+    '',
+    'The study ran in 2021 and 2022.',
+    '',
+    '- A first point, made in 2020.',
+    '- A second point.',
+    '',
+  ].join('\n');
+  const v = verifySection(`# Introduction\n\n${draft}`, BIB);
+  assert.deepEqual(v.record.citations.map((c) => `${c.citekey}:${c.verdict}`), [`${KEY}:OK`], v.out);
+  assert.equal(v.status, 0, v.out);
+  assert.equal(v.record.status, 'verified');
+});
+
 // The reason of a typed citation only Pandoc prints says to write its
 // bracket as `\(` or `\[` if it is no citation, so that must pass with
 // Pandoc as well, in a spelling the grammar itself does not read.
@@ -825,6 +862,7 @@ test("Pass 1 reads no typed citation in Pandoc's prose that the draft escapes, q
       citationTexts: (spans.citationTexts ?? []).map(at),
       quotations: (spans.quotations ?? []).map(at),
       elements: elements.map(at),
+      tables: [],
     };
   };
   // A bracket the draft escapes is no citation, and Pandoc prints it bare.
