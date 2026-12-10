@@ -60,8 +60,8 @@
 // section's own, so compile refuses that too, with the label and its line.
 
 import {
-  bracketPairs, codeRanges, COLUMNS_RULE, DASHED_LINE, escapedAt, GRID_TABLE_RULE, inSorted, LINK_DEFINITION, linkTargetAt, mdLines,
-  nonProseRanges, type BracketPair, type MdLine,
+  ATX_HEADING, bracketPairs, codeRanges, COLUMNS_RULE, DASHED_LINE, escapedAt, GRID_TABLE_RULE, inSorted, LINK_DEFINITION, linkTargetAt,
+  mdLines, nonProseRanges, type BracketPair, type MdLine,
 } from './citation-grammar.js';
 
 /** One section's draft, with the number its labels are written under. */
@@ -102,11 +102,17 @@ interface Edit {
 type Ranges = ReadonlyArray<readonly [number, number]>;
 
 // A footnote's label in its brackets, as Pandoc reads one: any run of
-// characters that are not white space, up to the `]`.
-const NOTE_TOKEN = /\[\^([^\]\s]+)\]/g;
+// characters that are not white space, up to the `]`. For matchAll only: it
+// is shared, and a test or exec would leave its place in it.
+export const NOTE_TOKEN = /\[\^([^\]\s]+)\]/g;
 // What may stand before a note's definition on its line: indentation, block
-// quote markers and a list item's marker.
-const BEFORE_DEFINITION = /^(?:[ \t>]|[-*+][ \t]|\d{1,9}[.)][ \t])*$/;
+// quote markers and a list item's marker. The export reads a definition's
+// line by the same pattern (exporter.ts, ownNotesUnmarked).
+export const BEFORE_NOTE_DEFINITION = String.raw`(?:[ \t>]|[-*+][ \t]|\d{1,9}[.)][ \t])*`;
+const BEFORE_DEFINITION = new RegExp(`^${BEFORE_NOTE_DEFINITION}$`);
+// How a label written here opens (withOwnLabels): its section's number, then
+// a dash. The export knows a note compile wrote a label for by it.
+export const OWN_LABEL_START = String.raw`\d+-`;
 // A bracket with no bracket and no line break inside it.
 const BRACKET = /\[([^[\]\n]+)\]/g;
 // The same over line breaks too: how a text may hold a link label.
@@ -115,8 +121,7 @@ const LOOSE_BRACKET_AT = /\[([^[\]]+)\]/y;
 // A note's mark closing the text before a bracket.
 const AFTER_NOTE = /\[\^[^\]\s]+\]$/;
 // Lines that are a block of their own, so that a block may open right under
-// them: a heading, a rule, and a fence (which closes a code block).
-const HEADING = /^ {0,3}#{1,6}(?:[ \t]|$)/;
+// them: a heading (ATX_HEADING), a rule, and a fence (which closes a code block).
 const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const FENCE = /^ {0,3}(?:`{3,}|~{3,})[ \t]*$/;
 
@@ -203,7 +208,7 @@ function linkEdits(text: string, code: Ranges, skip: Ranges, own: (label: string
     if (m) definitions.set(line.start + m[1]!.indexOf('['), m[1]!.slice(m[1]!.indexOf('[') + 1, m[1]!.lastIndexOf(']')));
     else if (line.text.trim() === '') mayOpen = true;
     else if (inCode) mayOpen = FENCE.test(line.text) && !inSorted(code, line.end + 1);
-    else mayOpen = mayOpen && (HEADING.test(line.text) || RULE.test(line.text));
+    else mayOpen = mayOpen && (ATX_HEADING.test(line.text) || RULE.test(line.text));
   }
   const defined = new Set([...definitions.values()].map(linkKey));
   const newLabel = new Map(
@@ -293,7 +298,7 @@ function tableFrames(lines: readonly MdLine[]): (li: number) => Frame | null {
   const dashed = (i: number): boolean => DASHED_LINE.test(norm[i]!);
   // A heading is a block of its own where a block may open, so a table may
   // open right under it; a `#` line further down a block is that block's.
-  const heading = (i: number): boolean => HEADING.test(norm[i]!) && (i === 0 || blank(i - 1) || heading(i - 1));
+  const heading = (i: number): boolean => ATX_HEADING.test(norm[i]!) && (i === 0 || blank(i - 1) || heading(i - 1));
   const first = (i: number): number => {
     let b = i;
     while (b > 0 && !blank(b - 1) && !heading(b - 1)) b -= 1;
@@ -337,17 +342,17 @@ function tableFrames(lines: readonly MdLine[]): (li: number) => Frame | null {
 }
 
 /**
- * What `edits` need on the lines of position-split tables of `text`: the
+ * What `edits` need on the lines of position-split tables of a text: the
  * edits that take each cell's added width out of the spaces that end it, and
- * the labels of the cells with no room for that.
+ * the labels of the cells with no room for that. `lines` are the text's, and
+ * `frameOf` their table reader (tableFrames).
  */
 function fitTables(
-  text: string,
+  lines: readonly MdLine[],
+  frameOf: (li: number) => Frame | null,
   edits: readonly Edit[],
   skip: Ranges,
 ): { edits: Array<Pick<Edit, 'start' | 'end' | 'text'>>; noRoom: Array<{ label: string; line: number }> } {
-  const lines = mdLines(text);
-  const frameOf = tableFrames(lines);
   const out: Array<Pick<Edit, 'start' | 'end' | 'text'>> = [];
   const noRoom: Array<{ label: string; line: number }> = [];
   const sorted = [...edits].sort((a, b) => a.at - b.at);
@@ -400,19 +405,23 @@ function fitTables(
 }
 
 /**
- * The labels `edits` write that also stand in `text` where none was written:
+ * The labels `edits` write that also stand in a text where none was written:
  * on a line of a simple or a multiline table that `skip` holds whole, as it
  * does an indented code block, while the table's rule is no code. Pandoc
  * takes every line under such a rule for a row of the table, however far it
  * is indented, so the label there is the section's too. A table whose rule
  * is indented as code is a code block to Pandoc as well, and a grid table's
- * lines all open at the margin.
+ * lines all open at the margin. `lines` and `frameOf` are as fitTables takes
+ * them.
  */
-function labelsInIndentedRows(text: string, edits: readonly Edit[], skip: Ranges): Array<{ label: string; line: number }> {
+function labelsInIndentedRows(
+  lines: readonly MdLine[],
+  frameOf: (li: number) => Frame | null,
+  edits: readonly Edit[],
+  skip: Ranges,
+): Array<{ label: string; line: number }> {
   const notes = new Set(edits.filter((e) => e.label.startsWith('[^')).map((e) => e.label));
   const links = new Set(edits.filter((e) => !e.label.startsWith('[^')).map((e) => linkKey(e.label.slice(1, -1))));
-  const lines = mdLines(text);
-  const frameOf = tableFrames(lines);
   const skippedWhole = (line: MdLine): boolean => skip.some(([a, b]) => a <= line.start && b >= line.end);
   const out: Array<{ label: string; line: number }> = [];
   lines.forEach((line, li) => {
@@ -451,9 +460,11 @@ export function withOwnLabels(sections: readonly SectionText[]): OwnLabels {
     const own = (label: string): string => `${s.n}${dash}${label}`;
     const edits = [...noteEdits(s.text, skip, own, shared), ...linkEdits(s.text, codeRanges(s.text), skip, own, shared)];
     if (edits.length === 0) return s.text;
-    const fitted = fitTables(s.text, edits, skip);
+    const lines = mdLines(s.text);
+    const frameOf = tableFrames(lines);
+    const fitted = fitTables(lines, frameOf, edits, skip);
     noRoom.push(...fitted.noRoom.map((r) => ({ n: s.n, ...r })));
-    noRoom.push(...labelsInIndentedRows(s.text, edits, skip).map((r) => ({ n: s.n, ...r, indented: true as const })));
+    noRoom.push(...labelsInIndentedRows(lines, frameOf, edits, skip).map((r) => ({ n: s.n, ...r, indented: true as const })));
     return applyEdits(s.text, [...edits, ...fitted.edits]);
   });
   return { texts, noRoom };

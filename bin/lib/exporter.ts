@@ -49,6 +49,7 @@ import { commandPattern, unlistedMathCommands } from './tex-math.js';
 import { mathPandocCannotRead, readWithPandoc, type PandocReading } from './verify/pandoc-reading.js';
 import { citedWithinUnreported, refsContainerProblem } from './verify/check-text.js';
 import { REFS_ID } from './refs-container.js';
+import { BEFORE_NOTE_DEFINITION, NOTE_TOKEN, OWN_LABEL_START } from './section-labels.js';
 import { sha256 } from './verify/verification-record.js';
 
 // PKG_ROOT — templates/citation-styles/ resolves against the install root.
@@ -398,7 +399,7 @@ function capitalize(html: string): string {
 
 /** `count` footnote labels 1, 2, ... skipping every label the manuscript already uses. */
 function freeNoteLabels(md: string, count: number): string[] {
-  const taken = new Set([...md.matchAll(/\[\^([^\]\s]+)\]/g)].map((m) => m[1]!.toLowerCase()));
+  const taken = new Set([...md.matchAll(NOTE_TOKEN)].map((m) => m[1]!.toLowerCase()));
   const out: string[] = [];
   for (let n = 1; out.length < count; n++) if (!taken.has(String(n))) out.push(String(n));
   return out;
@@ -607,7 +608,7 @@ export function markRefusal(md: string, name: string, reading?: PandocReading): 
   const printed = reading?.status === 'read' ? reading.prose.text : '';
   const marks = pensmithMarks(`${md}\n${printed}`);
   if (marks.length === 0) return null;
-  return new ExportError('trace-found', TRACE_REFUSAL, marks.map((m) => `${name}: ${m.what}: ${m.match}`));
+  return new ExportError('trace-found', TRACE_REFUSAL, marks.map((m) => describeFinding({ file: name, ...m })));
 }
 
 /**
@@ -661,19 +662,19 @@ function labelsDefinedTwice(warnings: string): string[] {
 // Pandoc's warning for a note nothing refers to, which it leaves out of the
 // document with the works cited in it: `Note with key '2-1' defined at line
 // 14 column 1 but not used.` Only a label in the form compile writes for a
-// label two sections share (`<section>-<label>`) is read: a note of that form
-// had a mark when its section was verified, unless the note was already
-// spare there.
-const UNUSED_OWN_NOTE = /Note with key '(\d+-[^']*)' defined at /g;
+// label two sections share (`<section>-<label>`, OWN_LABEL_START) is read: a
+// note of that form had a mark when its section was verified, unless the
+// note was already spare there.
+const UNUSED_OWN_NOTE = new RegExp(String.raw`Note with key '(${OWN_LABEL_START}[^']*)' defined at `, 'g');
 
 /** The notes compile wrote a label for that Pandoc's `warnings` say nothing uses, each once, as written: `[^2-1]`. */
 function ownNotesUnused(warnings: string): string[] {
   return [...new Set([...warnings.matchAll(UNUSED_OWN_NOTE)].map((m) => `[^${m[1]!}]`))];
 }
 
-// The definition of a note under a label of that form, where a line may open
-// with a block quote's or a list item's markers.
-const OWN_NOTE_DEFINITION = /^(?:[ \t>]|[-*+][ \t]|\d{1,9}[.)][ \t])*\[\^(\d+-[^\]\s]+)\]:/gm;
+// The definition of a note under a label of that form, after what compile
+// lets stand before a definition on its line (BEFORE_NOTE_DEFINITION).
+const OWN_NOTE_DEFINITION = new RegExp(String.raw`^${BEFORE_NOTE_DEFINITION}\[\^(${OWN_LABEL_START}[^\]\s]+)\]:`, 'gm');
 
 /**
  * The notes of `md` that compile wrote a label for and no mark refers to, by
@@ -1128,15 +1129,17 @@ export async function exportDraft(opts: ExportOptions): Promise<ExportResult> {
   if (unavailable) throw new ExportError('missing-tool', `${unavailable.reason} ${unavailable.remedy}`);
 
   // pensmith's own marks refuse the text itself, whatever format is asked
-  // for, and so does a container for the reference list. An export Pandoc
-  // makes reads them with Pandoc's reading of the text as well
-  // (pandocExport); the others are made from the text as written, and have
-  // no warning of Pandoc's for a note nothing refers to.
-  const byPandoc = format !== 'md' && !(format === 'latex' && !pandoc);
-  const refused = byPandoc ? null : markRefusal(md, basename(inputPath)) ?? refsContainerRefusal(md);
-  if (refused) throw refused;
-  const unmarked = byPandoc ? [] : ownNotesUnmarked(md);
-  if (unmarked.length > 0) throw unusedNotesRefusal(unmarked, 'whatever reads the exported file leaves the note out');
+  // for, and so does a container for the reference list. A docx or pdf with
+  // no Pandoc was refused just above, so `pandoc` now says whether Pandoc
+  // makes the export. One it makes reads them with Pandoc's reading of the
+  // text as well (pandocExport); the others are made from the text as
+  // written, and have no warning of Pandoc's for a note nothing refers to.
+  if (!pandoc) {
+    const refused = markRefusal(md, basename(inputPath)) ?? refsContainerRefusal(md);
+    if (refused) throw refused;
+    const unmarked = ownNotesUnmarked(md);
+    if (unmarked.length > 0) throw unusedNotesRefusal(unmarked, 'whatever reads the exported file leaves the note out');
+  }
 
   const stage = await makeTempDir(paper, STAGE_PREFIX);
   try {
@@ -1151,7 +1154,7 @@ export async function exportDraft(opts: ExportOptions): Promise<ExportResult> {
     if (format === 'md') {
       outputFile = join(stage, `${stem}.md`);
       await atomicWriteFile(outputFile, renderMarkdown(prepareOffline(md, cites, exported, style)), STAGED);
-    } else if (!byPandoc) {
+    } else if (!pandoc) {
       outputFile = join(stage, `${stem}.tex`);
       await atomicWriteFile(outputFile, renderLatex(prepareOffline(md, cites, exported, style)), STAGED);
     } else {
@@ -1190,7 +1193,7 @@ export async function exportDraft(opts: ExportOptions): Promise<ExportResult> {
     return {
       outputPath: join(exportDir, basename(outputFile)),
       format,
-      pandocUsed: byPandoc,
+      pandocUsed: pandoc,
       ...(exported.length > 0
         ? { bibPath: join(exportDir, 'CITATIONS.bib'), risPath: join(exportDir, 'CITATIONS.ris') }
         : {}),

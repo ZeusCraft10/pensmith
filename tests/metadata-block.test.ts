@@ -29,7 +29,7 @@ import { readWithPandoc } from '../bin/lib/verify/pandoc-reading.js';
 import { draftProblems } from '../bin/lib/drafter-input.js';
 import { exportDraft, ExportError } from '../bin/lib/exporter.js';
 import { VISIBLE_ISLANDS_BIB, verifySection, writtenSection } from './lib/verify-cli.js';
-import { compiledPaper, needsTool, nothingExported, runCli } from './lib/export-fixture.js';
+import { compiledPaper, needsTool, nothingExported, refusedDone, runCli } from './lib/export-fixture.js';
 
 const KEY = 'islands';
 const BIB = VISIBLE_ISLANDS_BIB(KEY);
@@ -296,9 +296,7 @@ for (const format of ['md', 'docx'] as const) {
         title: 'Islands', bib: BIB,
         sections: [{ slug: 'intro', title: 'Introduction', draft, sources: [KEY] }],
       });
-      const r = runCli(['done', '--yolo', '--raw', '--format', format], root);
-      assert.equal(r.status, 2, `${form}\nstdout=${r.stdout}\nstderr=${r.stderr}`);
-      assert.match(r.stdout + r.stderr, /reference-list container/i, form);
+      assert.match(refusedDone(root, format, {}, form), /reference-list container/i, form);
       nothingExported(root, form);
     }
   });

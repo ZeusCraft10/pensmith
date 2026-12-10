@@ -14,7 +14,7 @@
 // the concept DOI was minted, and Zenodo minted them in 2017 for every record
 // it already held (Matplotlib's lists releases from 2014).
 
-import { normalizeDoi, sameDoi } from '../doi.js';
+import { otherDois } from '../doi.js';
 import { askRegistry, isGone, nameFromDisplay, yearOf, type Lookup, type WorkName, type WorkRecord } from './work-record.js';
 
 const BASE = 'https://api.datacite.org';
@@ -57,12 +57,8 @@ const SAME_WORK_RELATIONS: ReadonlySet<string> = new Set([
 
 /** The DOIs of the other versions of the work the record names (SAME_WORK_RELATIONS), normalized, each once. */
 function versionDois(a: DataciteAttributes): string[] {
-  const own = normalizeDoi(a.doi ?? '');
-  const dois = (a.relatedIdentifiers ?? [])
-    .filter((r) => r?.relatedIdentifierType === 'DOI' && SAME_WORK_RELATIONS.has(r.relationType ?? ''))
-    .map((r) => (typeof r.relatedIdentifier === 'string' ? normalizeDoi(r.relatedIdentifier) : null))
-    .filter((doi): doi is string => doi !== null && !sameDoi(doi, own));
-  return [...new Set(dois)];
+  const named = (a.relatedIdentifiers ?? []).filter((r) => r?.relatedIdentifierType === 'DOI' && SAME_WORK_RELATIONS.has(r.relationType ?? ''));
+  return otherDois(named.map((r) => r.relatedIdentifier), a.doi);
 }
 
 /** Whether the record is a concept DOI's, standing for every version of the work. */

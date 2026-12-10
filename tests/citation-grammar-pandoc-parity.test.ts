@@ -38,12 +38,15 @@ import {
   ESCAPED_DOI_IN_MISREAD_BLOCK, quotationAfterMathInDefinition, TYPED_AS_ONLY_PANDOC_READS, TYPED_IN_MISREAD_BLOCK, type TypedInMisreadBlock,
 } from './lib/math-lines.js';
 
-/** Pandoc's AST of `md`, read as the export and the cross-check read it (PANDOC_READER). */
-function pandocAst(md: string): unknown {
+/** Pandoc's blocks for `md`, read as the export and the cross-check read it (PANDOC_READER), and what it warned of. */
+function pandocRead(md: string): { blocks: unknown[]; warnings: string } {
   const r = spawnSync('pandoc', [...PANDOC_READER, '-t', 'json'], { input: md, encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
-  return (JSON.parse(r.stdout) as { blocks: unknown }).blocks;
+  return { blocks: (JSON.parse(r.stdout) as { blocks: unknown[] }).blocks, warnings: r.stderr };
 }
+
+/** Pandoc's AST of `md` (pandocRead). */
+const pandocAst = (md: string): unknown => pandocRead(md).blocks;
 
 /** The words of an AST node's text, with citations and code left out. */
 function astWords(n: unknown): string[] {
@@ -530,10 +533,8 @@ const twinOf = (section: string): string => section.replace(/First/g, 'Second').
 
 /** Pandoc's blocks for `md` and what it warned of. A citation's number in the document is left out: it counts across sections. */
 function pandocBlocks(md: string): { blocks: string; warnings: string } {
-  const r = spawnSync('pandoc', [...PANDOC_READER, '-t', 'json'], { input: md, encoding: 'utf8' });
-  assert.equal(r.status, 0, r.stderr);
-  const blocks = JSON.stringify((JSON.parse(r.stdout) as { blocks: unknown[] }).blocks).replace(/"citationNoteNum":\d+/g, '"citationNoteNum":0');
-  return { blocks: blocks.slice(1, -1), warnings: r.stderr };
+  const { blocks, warnings } = pandocRead(md);
+  return { blocks: JSON.stringify(blocks).replace(/"citationNoteNum":\d+/g, '"citationNoteNum":0').slice(1, -1), warnings };
 }
 
 /** A section under its heading, as compile writes it. */

@@ -50,15 +50,25 @@ function crossrefHolds(doi: string, message: Record<string, unknown>): void {
     .persist();
 }
 
-/** OpenAlex answers every DOI with `status` and `work`; each DOI asked goes into `asked`. */
-function openAlexAnswers(asked: string[], status: number, work: Record<string, unknown> | string): void {
+/** What OpenAlex answers for one DOI: a status, and its record or the body as it stands. */
+interface OpenAlexAnswer { status: number; work: Record<string, unknown> | string }
+
+/** OpenAlex answers each DOI as `answer` says; each DOI asked goes into `asked`. */
+function openAlexReplies(asked: string[], answer: (doi: string) => OpenAlexAnswer): void {
   agent().get('https://api.openalex.org')
     .intercept({ path: (p) => p.startsWith('/works/doi:'), method: 'GET' })
     .reply((opts) => {
-      asked.push(decodeURIComponent(new URL(String(opts.path), 'https://api.openalex.org').pathname.slice('/works/doi:'.length)));
+      const doi = decodeURIComponent(new URL(String(opts.path), 'https://api.openalex.org').pathname.slice('/works/doi:'.length));
+      asked.push(doi);
+      const { status, work } = answer(doi);
       return { statusCode: status, data: typeof work === 'string' ? work : JSON.stringify(work), responseOptions: { headers: JSON_HEADERS } };
     })
     .persist();
+}
+
+/** OpenAlex answers every DOI with `status` and `work`; each DOI asked goes into `asked`. */
+function openAlexAnswers(asked: string[], status: number, work: Record<string, unknown> | string): void {
+  openAlexReplies(asked, () => ({ status, work }));
 }
 const notRetracted = { id: 'https://openalex.org/W1', title: 'Tidal Heating in Icy Moons', is_retracted: false };
 
@@ -307,16 +317,10 @@ const versionOf = (doi: string, relationType = 'IsVersionOf'): Record<string, st
 
 /** OpenAlex answers each DOI in `works` with its record, and has no record of any other; each DOI asked goes into `asked`. */
 function openAlexHolds(asked: string[], works: Record<string, { status: number; retracted?: boolean }>): void {
-  agent().get('https://api.openalex.org')
-    .intercept({ path: (p) => p.startsWith('/works/doi:'), method: 'GET' })
-    .reply((opts) => {
-      const doi = decodeURIComponent(new URL(String(opts.path), 'https://api.openalex.org').pathname.slice('/works/doi:'.length));
-      asked.push(doi);
-      const work = works[doi] ?? { status: 404 };
-      const data = work.status === 200 ? JSON.stringify({ ...notRetracted, is_retracted: work.retracted === true }) : '{"error":"x"}';
-      return { statusCode: work.status, data, responseOptions: { headers: JSON_HEADERS } };
-    })
-    .persist();
+  openAlexReplies(asked, (doi) => {
+    const held = works[doi] ?? { status: 404 };
+    return { status: held.status, work: held.status === 200 ? { ...notRetracted, is_retracted: held.retracted === true } : '{"error":"x"}' };
+  });
 }
 
 test('Pass 1: a work cited by its arXiv DOI is asked of OpenAlex by that DOI and by the published version DataCite names', async () => {

@@ -32,7 +32,11 @@ export interface MetadataBlock {
 // What may stand before a block's own column: block-quote markers and the
 // indentation of a list item, a note or a div's content. Any indentation is
 // taken, so a block Pandoc would read in some container is never missed.
-const CONTAINER = /^(?:[ \t]*>[ \t]?)*[ \t]*/;
+// One class of characters reads a line in one way. A pattern that pairs each
+// `>` with the spaces round it takes the same lines, but tries 2^k readings
+// of k markers before it gives up on a line that lacks what is to follow them
+// (the fence of refs-container.ts).
+export const CONTAINER = /^[ \t>]*/;
 const OPENER = /^---[ \t]*$/;
 const CLOSER = /^(?:---|\.\.\.)[ \t]*$/;
 // A line that may end a block needing no blank line after it, so that a

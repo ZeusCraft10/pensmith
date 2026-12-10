@@ -352,7 +352,7 @@ const LIST_ORDINAL = String.raw`${ORDINAL}|@[\w-]*`;
 const MAY_OPEN_ITEM = new RegExp(
   String.raw`^[ \t]*(?:[-*+]|\(?(?:${LIST_ORDINAL})[.)])(?:[ \t]|$)|^ {0,3}\[\^[^\]\s]+\]:|^ {0,3}[:~](?:[ \t]|$)`,
 );
-const ATX_HEADING = /^ {0,3}#{1,6}(?:[ \t]|$)/;
+export const ATX_HEADING = /^ {0,3}#{1,6}(?:[ \t]|$)/;
 // An ATX heading as Pandoc reads one: at its block's own column, with no
 // space before the `#` (ATX_HEADING also takes up to three, for a line that
 // may head a reference list).
@@ -1584,17 +1584,16 @@ function holdsRunningText(md: string, start: number, end: number, skip: readonly
  * The bracketed groups of `md` with no nested brackets and at least one `@`,
  * wholly in prose, not escaped as `\[`, and not a link (a bracket followed by
  * `(`) or a reference link (one followed by `[`, which Pandoc reads as text
- * when the reference is not defined). Each may be a citation cluster unless
- * it holds `runningText` (holdsRunningText).
+ * when the reference is not defined).
  */
-function* bracketGroups(md: string, skip: readonly Range[]): Generator<{ start: number; end: number; inner: string; runningText: boolean }> {
+function* bracketGroups(md: string, skip: readonly Range[]): Generator<{ start: number; end: number; inner: string }> {
   for (const m of md.matchAll(/\[([^[\]]*@[^[\]]*)\]/g)) {
     const start = m.index;
     const end = start + m[0].length;
     if (inSorted(skip, start) || inSorted(skip, end - 1)) continue;
     if (escapedAt(md, start)) continue;
     if (md[end] === '(' || md[end] === '[') continue;
-    yield { start, end, inner: m[1]!, runningText: holdsRunningText(md, start, end, skip) };
+    yield { start, end, inner: m[1]! };
   }
 }
 
@@ -1664,9 +1663,9 @@ export function findCitations(md: string): Citation[] {
   const out: Citation[] = [];
   const claimed: Array<[number, number]> = [];
 
-  for (const { start, end, inner, runningText } of bracketGroups(md, skip)) {
+  for (const { start, end, inner } of bracketGroups(md, skip)) {
     // The keys of a note's or a span's text are narrative citations, read below.
-    if (runningText) continue;
+    if (holdsRunningText(md, start, end, skip)) continue;
     // `@key [p. 4]` is a narrative citation's locator, handled below.
     const parts = inner.split(';');
     const items: CiteItem[] = [];
@@ -2704,16 +2703,17 @@ export interface UnparsedCitation {
  * given.
  */
 export function findUnparseableCitations(md: string, cites: readonly Citation[] = findCitations(md)): UnparsedCitation[] {
+  // Every bracket reported here holds an `@`.
+  if (!md.includes('@')) return [];
   const skip = structureOf(md).notProse;
+  const keys = keysAt(md, skip);
   const out: UnparsedCitation[] = [];
-  let keys: ReturnType<typeof keysAt> | undefined;
   for (const { start, end, inner } of bracketGroups(md, skip)) {
     const cluster = cites.find((c) => !c.narrative && c.start === start);
     if (cluster) {
       // The first `@key` in the brackets that is not the key of one of its parts.
-      keys ??= keysAt(md, skip);
       const own = keySpans(cluster);
-      const second = keys.find((k) => k.start > start && k.start < end && !own.some(([a, b]) => k.start >= a && k.start < b));
+      const second = keys.find((k) => k.start > start && k.start < end && !inRanges(own, k.start));
       if (second) out.push({ start, end, raw: md.slice(start, end), inner: second.key });
       continue;
     }
@@ -2723,12 +2723,10 @@ export function findUnparseableCitations(md: string, cites: readonly Citation[] 
       .some((a) => !cites.some((c) => c.narrative && c.start === start + a.index + a[0].length));
     if (unparsed) out.push({ start, end, raw: md.slice(start, end) });
   }
-  if (!md.includes('@')) return out;
   // Brackets that hold other brackets, which the groups above leave out. Where
   // the outer pair is no citation, a pair inside it may be one.
   const within = (pair: BracketPair): void => {
     if (pair.inside.length === 0) return;
-    keys ??= keysAt(md, skip);
     const second = secondKeyAround(md, pair, keys, skip);
     if (second !== null) out.push({ start: pair.start, end: pair.end, raw: md.slice(pair.start, pair.end), inner: second });
     else for (const p of pair.inside) within(p);

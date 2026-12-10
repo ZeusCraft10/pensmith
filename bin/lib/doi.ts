@@ -218,6 +218,20 @@ export function sameDoi(a: string | null | undefined, b: string | null | undefin
   return na !== null && na === (typeof b === 'string' ? normalizeDoi(b) : null);
 }
 
+/**
+ * The DOIs among `candidates` that are not `own`, normalized, in order, each
+ * once: the other versions a registry's record names for the work whose DOI
+ * is `own`. A candidate that is no string or no DOI is left out.
+ */
+export function otherDois(candidates: readonly unknown[], own: string | null | undefined): string[] {
+  const out: string[] = [];
+  for (const c of candidates) {
+    const doi = typeof c === 'string' ? normalizeDoi(c) : null;
+    if (doi && !sameDoi(doi, own) && !out.includes(doi)) out.push(doi);
+  }
+  return out;
+}
+
 // arXiv new format (post-2007): YYMM.NNNNN[vV]
 //   - YY = 00..99, MM = 01..12 — we accept any 4-digit prefix; the
 //     authoritative arXiv API will reject impossible months. We're a

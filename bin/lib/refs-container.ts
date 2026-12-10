@@ -19,6 +19,7 @@
 
 import { codeRanges, inSorted, mdLines } from './citation-grammar.js';
 import { decodeEntities } from './csl-html.js';
+import { CONTAINER } from './metadata-block.js';
 
 export interface RefsContainer {
   /** The 1-based line it opens on. */
@@ -32,11 +33,10 @@ export const REFS_ID = 'refs';
 /** The class of a div Pandoc's LaTeX writer sets as the reference list. */
 export const REFS_CLASS = 'csl-bib-body';
 
-// A fenced div's opening line: block-quote markers and the indentation of a
-// list item or a note, three or more colons, then its attributes. Any
-// indentation is taken, so a div Pandoc would read in some container is
-// never missed.
-const FENCE = /^(?:[ \t]*>[ \t]?)*[ \t]*:{3,}[ \t]*(.*)$/;
+// A fenced div's opening line: what may stand before a block's own column
+// (CONTAINER: block-quote markers and any indentation), three or more
+// colons, then its attributes.
+const FENCE = new RegExp(String.raw`${CONTAINER.source}:{3,}[ \t]*(.*)$`);
 // Attributes in braces may run over a few lines.
 const ATTRIBUTE_LINES = 5;
 // In a fenced div's attributes: `#refs`, or the id given as a key.
