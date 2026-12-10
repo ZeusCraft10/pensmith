@@ -1,7 +1,7 @@
 ---
 name: pensmith
 description: Writes academic papers with the pensmith CLI — intake, source research, an approved outline, then plan, draft and citation-check each section before compiling and exporting. Use when the user asks to start, continue, revise or export an academic paper, essay or thesis, or when the project has a .paper/ workspace. Not for ordinary coding or general writing.
-allowed-tools: Bash(pensmith:*)
+allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs" *)
 ---
 
 # pensmith
@@ -11,8 +11,23 @@ section gets its own folder under `.paper/sections/`, and every citation in a
 section is checked against Crossref and other scholarly registries before the
 section can be compiled or exported. This is an alpha release.
 
-The `pensmith` command is on PATH while this plugin is enabled. Run it with
-the Bash tool; do not reimplement its steps yourself.
+## Running pensmith
+
+Pensmith is a command-line program that ships inside this plugin. Run it with
+the Bash tool, from the paper's folder, always in this exact spelling:
+
+`node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs"`
+
+then a verb and its arguments, as every command below is written. Keep the
+double quotes: the path may hold spaces. That spelling runs without asking the
+user for permission; another spelling of it may not.
+
+- Do not run a bare pensmith command. This plugin puts none on PATH, and one
+  found there belongs to another install.
+- Pensmith's own messages name a step as "pensmith research" or "pensmith
+  plan 2 --revise". Run it the same way: the command above, then the verb and
+  arguments the message gives.
+- Do not reimplement pensmith's steps yourself.
 
 ## Before you start
 
@@ -20,16 +35,17 @@ the Bash tool; do not reimplement its steps yourself.
   own model calls, so they need `ANTHROPIC_API_KEY` set in the environment
   Claude Code was started from. Without a key those steps stop with an error.
   Tell the user this plainly instead of writing the sections yourself.
-- If anything fails unexpectedly, run `pensmith doctor --json` and read the
-  `probes` object: each probe has a `severity` (PASS, WARN, FAIL, SKIP), a
-  `summary` and usually a `fix`.
+- If anything fails unexpectedly, run
+  `node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs" doctor --json`
+  and read the `probes` object: each probe has a `severity` (PASS, WARN,
+  FAIL, SKIP), a `summary` and usually a `fix`.
 
 ## The loop
 
-1. `pensmith status` shows where the paper is and what comes next.
-2. `pensmith next` runs that next step: intake, research, the outline, then
+1. `node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs" status` shows where the paper is and what comes next.
+2. `node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs" next` runs that next step: intake, research, the outline, then
    plan, write and verify for each section, then compile and done.
-3. Tell the user what the step did, then repeat. `pensmith status` also says
+3. Tell the user what the step did, then repeat. The status command also says
    why the next step is the one it names (for a section that failed
    verification, which citation and how to repair it).
 
@@ -38,19 +54,21 @@ specific step:
 
 | Command | What it does |
 | --- | --- |
-| `pensmith new` | Start a paper: capture the assignment and clarify the topic. |
-| `pensmith research` | Find and screen sources into the paper's library. |
-| `pensmith outline` | Propose a section outline; the user approves it. |
-| `pensmith plan N` | Plan section N. `pensmith plan N --revise` repairs a citation the verifier flagged. |
-| `pensmith write N` | Draft section N from its assigned sources only. |
-| `pensmith verify N` | Check every citation and quote in section N. |
-| `pensmith compile` | Assemble the verified sections into one draft. |
-| `pensmith done` | Final audit and export; the user confirms. |
-| `pensmith add` | Add a source by DOI, arXiv ID, PDF, URL, or a .bib or CSL-JSON file. |
-| `pensmith gate` | `pensmith gate answer <ref> <option>` passes the user's answer to a waiting decision back; `pensmith gate list` shows what is waiting. |
-| `pensmith list` | List papers and where each one is. Every command works on the paper in the current folder, so `cd` to a paper's folder to work on it; `pensmith open` does not switch papers yet. |
-| `pensmith resume` | The same as `pensmith next`, for the paper in the current folder. |
-| `pensmith sketch` | Explore a thesis before starting a paper. |
+| `node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs" new` | Start a paper: capture the assignment and clarify the topic. |
+| `node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs" research` | Find and screen sources into the paper's library. |
+| `node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs" outline` | Propose a section outline; the user approves it. |
+| `node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs" plan N` | Plan section N. |
+| `node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs" plan N --revise` | Repair a citation the verifier flagged in section N; the user approves the change. |
+| `node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs" write N` | Draft section N from its assigned sources only. |
+| `node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs" verify N` | Check every citation and quote in section N. |
+| `node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs" compile` | Assemble the verified sections into one draft. |
+| `node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs" done` | Final audit and export; the user confirms. |
+| `node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs" add <source>` | Add a source by DOI, arXiv ID, PDF, URL, or a .bib or CSL-JSON file. |
+| `node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs" gate answer <ref> <option>` | Pass the user's answer to a waiting decision back. |
+| `node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs" gate list` | Show the decisions that are waiting. |
+| `node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs" list` | List papers and where each one is. Every command works on the paper in the current folder, so `cd` to a paper's folder to work on it; the open verb does not switch papers yet. |
+| `node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs" resume` | The same as the next command, for the paper in the current folder. |
+| `node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs" sketch` | Explore a thesis before starting a paper. |
 
 Where a command offers `--json`, use it and read the fields rather than
 parsing the prose output.
@@ -77,27 +95,26 @@ Read the exit status of every pensmith command.
   edit `DRAFT.md`, `VERIFICATION.md`, `VERIFICATION.json`, the compiled
   `.paper/DRAFT.md` or the bibliography to make a check pass: compile and
   done check those files against what verify and compile recorded.
-  A flagged citation is fixed with `pensmith plan N --revise` (the user
-  approves the change), then verify again; `pensmith next` takes these steps
+  A flagged citation is fixed with the plan command with `--revise` (the user
+  approves the change), then verify again; the next command takes these steps
   in turn and says why. UNRESOLVED means retry once the registry is reachable, or,
   for an entry with no identifier, tell the user which source needs one. For
   RAW_CITATION and UNPARSEABLE, revise names what to rewrite; show the user
   and let them decide. For RETRACTED, tell the user the work was retracted;
   the usual fix is another source. Only when the user says the paper must
   cite the retracted work (for example, it discusses the retraction), run
-  `pensmith ack N <citekey> --reason "<their reason, in their words>"`, then
-  verify again. Never acknowledge a retraction on your own.
+  `node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs" ack N <citekey> --reason "<their reason, in their words>"`
+  and then verify again. Never acknowledge a retraction on your own.
 - **Exit 3**: pensmith needs a decision or answers from the user before it
   can continue, such as approving the outline, choosing sources, approving a
   citation repair, confirming the export, or answering intake questions. The
   command prints one line of JSON describing what it is waiting for: the
   gate, a `ref`, a summary, the options, and what to show (the outline, the
   candidates, the change). Show that to the user and ask with
-  AskUserQuestion, offering exactly those options; then run
-  `pensmith gate answer <ref> <option>` with their choice, which finishes the
-  step. Intake's questions are free text: pass the answers back the way its
-  JSON says. Never choose for the user, and never use `--yolo` to get past a
-  gate.
+  AskUserQuestion, offering exactly those options; then run the gate answer
+  command with that `ref` and their choice, which finishes the step. Intake's
+  questions are free text: pass the answers back the way its JSON says. Never
+  choose for the user, and never use `--yolo` to get past a gate.
 
 ## Flags
 
@@ -106,7 +123,7 @@ Read the exit status of every pensmith command.
   sources, the approval of a citation repair, and the export confirmation.
   It never waives a citation check, and it never gives GPTZero consent.
 - Only add `--score` after the user agrees to send the paper text to GPTZero
-  for the AI-likelihood score; never add it yourself. `pensmith done` says
+  for the AI-likelihood score; never add it yourself. The done command says
   when that consent is missing.
 - `--dry-run` shows what a step would do without network access or writes.
 - `--estimate` shows the projected model cost without running anything.

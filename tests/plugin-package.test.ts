@@ -2,9 +2,10 @@
 //
 // plugin/ is the only installed payload. A marketplace install copies that
 // directory and nothing else, runs no npm install, and must end up with one
-// skill, one hook and a `pensmith` executable on the Bash tool's PATH. These
-// tests check the layout and then run the payload from a copy outside the
-// repository, which is how Claude Code runs it after an install.
+// skill, one hook and the bundled CLI, which the skill runs by its path. No
+// file sits in a top-level bin/: claude.ai refuses a plugin that has one.
+// These tests check the layout and then run the payload from a copy outside
+// the repository, which is how Claude Code runs it after an install.
 //
 // plugin/dist and the copied assets are built by `npm run bundle` and are
 // never committed; tests that need them fail with that instruction.
@@ -27,11 +28,12 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { parse as parseYaml } from 'yaml';
+import { UX02_VERBS } from '../bin/lib/verbs.js';
 import { builtPluginFile } from './lib/built-plugin.js';
 import { fileHashes, filesUnder } from './lib/files.js';
 import { hookInput } from './lib/hook.js';
 import { requestHosts } from './lib/request-hosts.js';
+import { codeSpans, commandArguments, PLUGIN_ROOT_VARIABLE, readSkill, SKILL_COMMAND } from './lib/skill.js';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const pluginDir = path.join(repoRoot, 'plugin');
@@ -42,9 +44,9 @@ const BUNDLES = ['dist/pensmith.mjs', 'dist/hook.mjs'];
 const HAND_WRITTEN = [
   '.claude-plugin/plugin.json',
   'README.md',
-  'bin/pensmith',
-  'bin/pensmith.cmd',
   'hooks/hooks.json',
+  'scripts/pensmith',
+  'scripts/pensmith.cmd',
   'skills/pensmith/SKILL.md',
 ];
 const readJson = <T>(p: string): T => JSON.parse(readFileSync(p, 'utf8')) as T;
@@ -52,16 +54,6 @@ const readJson = <T>(p: string): T => JSON.parse(readFileSync(p, 'utf8')) as T;
 const pkg = readJson<{ version: string; bin?: Record<string, string>; files?: string[] }>(
   path.join(repoRoot, 'package.json'),
 );
-
-// A strict parse, not the engine's error-tolerant frontmatter reader: invalid
-// YAML in the shipped skill must fail this test, because Claude Code rejects it.
-function frontmatter(md: string): { data: Record<string, unknown>; body: string } {
-  const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(md);
-  assert.ok(m, 'SKILL.md must start with YAML frontmatter');
-  const data = (parseYaml(m[1]!) ?? {}) as Record<string, unknown>;
-  assert.ok(Object.keys(data).length > 0, 'SKILL.md frontmatter must not be empty');
-  return { data, body: m[2]! };
-}
 
 // ---------------------------------------------------------------------------
 // Layout
@@ -159,7 +151,7 @@ test('there is exactly one skill, at skills/pensmith/SKILL.md', () => {
 });
 
 test('the skill description is short, user-facing and scoped to academic-paper work', () => {
-  const { data } = frontmatter(readFileSync(at('skills', 'pensmith', 'SKILL.md'), 'utf8'));
+  const { data } = readSkill();
   assert.equal(data['name'], 'pensmith');
   assert.match(String(data['name']), /^[a-z0-9-]+$/);
   const desc = String(data['description'] ?? '');
@@ -175,13 +167,13 @@ test('the skill description is short, user-facing and scoped to academic-paper w
   for (const jargon of [/§/, /\bPRD\b/, /\bD-\d+/, /\b\d{2}-\d{2}\b/, /locked-16/i, /\bPLUMBING\b/]) {
     assert.ok(!jargon.test(desc), `description must not contain ${jargon}`);
   }
-  assert.equal(data['allowed-tools'], 'Bash(pensmith:*)');
 });
 
 test('the skill body drives the CLI, its exit codes and the pending-decision protocol honestly', () => {
-  const { body } = frontmatter(readFileSync(at('skills', 'pensmith', 'SKILL.md'), 'utf8'));
-  assert.match(body, /pensmith status/);
-  assert.match(body, /pensmith next/);
+  const { body } = readSkill();
+  const shown = commandArguments(body, SKILL_COMMAND);
+  assert.ok(shown.includes('status'), 'the loop reads the paper\'s state with the status verb');
+  assert.ok(shown.includes('next'), 'the loop runs the next step with the next verb');
   assert.match(body, /--json/);
   assert.match(body, /exit (code )?3/i);
   assert.match(body, /AskUserQuestion/);
@@ -222,13 +214,65 @@ test('hooks.json declares one SessionStart hook in the spec format, with only fi
   assert.equal(typeof h['timeout'], 'number');
 });
 
-test('bin/pensmith is an executable POSIX shim and bin/pensmith.cmd exists', () => {
-  const shim = readFileSync(at('bin', 'pensmith'), 'utf8');
+test('the skill runs the CLI by its path in one spelling, and allowed-tools approves that command and nothing wider', () => {
+  // Claude Code replaces ${CLAUDE_PLUGIN_ROOT} in the skill's text and in the
+  // Bash rules of allowed-tools, so a command spelled exactly as the rule is
+  // runs without a permission prompt. A trailing " *" approves the command
+  // with any arguments, and alone; `node` with another script does not match.
+  const { data, body } = readSkill();
+  assert.equal(data['allowed-tools'], `Bash(${SKILL_COMMAND} *)`);
+
+  const spans = codeSpans(body);
+  // Nothing puts a `pensmith` command on the Bash tool's PATH: the plugin has no bin/.
+  assert.deepEqual(spans.filter((s) => /^pensmith(\s|$)/.test(s)), [], 'the skill shows a bare pensmith command, which is not on PATH');
+  assert.doesNotMatch(body, /\bon (the |your )?(Bash tool's )?`?PATH`? while/i, 'the skill must not say a pensmith command is on PATH');
+  // Every command that runs node is the one command, and the variable and the
+  // bundle are named nowhere else, so no second spelling can go unapproved.
+  assert.deepEqual(spans.filter((s) => /^node\b/.test(s) && s !== SKILL_COMMAND && !s.startsWith(`${SKILL_COMMAND} `)), []);
+  const count = (part: string): number => body.split(part).length - 1;
+  assert.equal(count(PLUGIN_ROOT_VARIABLE), count(SKILL_COMMAND), 'the plugin root is named outside the command');
+  assert.equal(count('pensmith.mjs'), count(SKILL_COMMAND), 'the bundle is named outside the command');
+  // Only the ${...} form is replaced, and the Bash tool's environment has no such variable.
+  assert.doesNotMatch(body, /\$CLAUDE_PLUGIN_ROOT\b/);
+
+  const shown = commandArguments(body, SKILL_COMMAND);
+  assert.ok(shown.length >= 10, `the skill shows its commands in full, found ${shown.length}`);
+});
+
+test('no file sits in a top-level bin/, in the checkout or in the tree a release publishes', async () => {
+  // claude.ai and Cowork refuse to install a plugin with files in its bin/
+  // folder, and `claude plugin validate --strict` fails on one.
+  assert.ok(!existsSync(at('bin')), 'plugin/bin must not exist: keep executables in plugin/scripts and run them by path');
+  for (const f of BUNDLES) built(f);
+  const { git, payloadTree } = (await import(pathToFileURL(path.join(repoRoot, 'scripts', 'release-tree.mjs')).href)) as {
+    git: (args: string[]) => string;
+    payloadTree: (gitDir: string, pluginDir: string) => string;
+  };
+  const objects = mkdtempSync(path.join(tmpdir(), 'pensmith-release-tree-'));
+  try {
+    git(['init', '--quiet', '--bare', objects]);
+    const tree = payloadTree(objects, pluginDir);
+    const modes = new Map(git([`--git-dir=${objects}`, 'ls-tree', '-r', '--full-tree', tree]).split('\n').map((line) => {
+      const [meta, file] = line.split('\t');
+      return [file!, meta!.split(' ')[0]!];
+    }));
+    assert.deepEqual([...modes.keys()].filter((f) => f.split('/')[0]!.toLowerCase() === 'bin'), [], 'the release tree holds files in bin/');
+    assert.equal(modes.get('scripts/pensmith'), '100755', 'the POSIX shim ships executable');
+    assert.equal(modes.get('scripts/pensmith.cmd'), '100644');
+    assert.equal(modes.get('dist/pensmith.mjs'), '100755');
+  } finally {
+    rmSync(objects, { recursive: true, force: true });
+  }
+});
+
+test('scripts/pensmith is an executable POSIX shim and scripts/pensmith.cmd exists', () => {
+  const shim = readFileSync(at('scripts', 'pensmith'), 'utf8');
   assert.match(shim, /^#!\/bin\/sh\n/);
   assert.match(shim, /dist\/pensmith\.mjs/);
-  const mode = execFileSync('git', ['ls-files', '--stage', '--', 'plugin/bin/pensmith'], { cwd: repoRoot, encoding: 'utf8' });
-  assert.match(mode, /^100755 /, `plugin/bin/pensmith must be committed executable, got: ${mode.trim()}`);
-  assert.match(readFileSync(at('bin', 'pensmith.cmd'), 'utf8'), /dist\\pensmith\.mjs/);
+  assert.doesNotMatch(shim, /Claude Code puts this directory on/, 'nothing puts scripts/ on PATH');
+  const mode = execFileSync('git', ['ls-files', '--stage', '--', 'plugin/scripts/pensmith'], { cwd: repoRoot, encoding: 'utf8' });
+  assert.match(mode, /^100755 /, `plugin/scripts/pensmith must be committed executable, got: ${mode.trim()}`);
+  assert.match(readFileSync(at('scripts', 'pensmith.cmd'), 'utf8'), /dist\\pensmith\.mjs/);
 });
 
 test('the bundles and runtime assets are built into plugin/', () => {
@@ -430,13 +474,13 @@ function runPensmith(
   delete env['PENSMITH_TEST_CASSETTES'];
   delete env['PENSMITH_NETWORK_TESTS'];
   if (process.platform === 'win32') {
-    const res = spawnSync('cmd.exe', ['/d', '/c', path.join(copy, 'bin', 'pensmith.cmd'), ...args], { cwd, encoding: 'utf8', env, timeout: 60_000 });
+    const res = spawnSync('cmd.exe', ['/d', '/c', path.join(copy, 'scripts', 'pensmith.cmd'), ...args], { cwd, encoding: 'utf8', env, timeout: 60_000 });
     return { status: res.status, stdout: res.stdout, stderr: res.stderr };
   }
-  // Through a symlink in another directory, the way a PATH entry or npm link reaches it.
+  // Through a symlink in another directory, the way a link in ~/.local/bin reaches it.
   const linkDir = mkdtempSync(path.join(tmpdir(), 'pensmith-link-'));
   const link = path.join(linkDir, 'pensmith');
-  symlinkSync(path.join(copy, 'bin', 'pensmith'), link);
+  symlinkSync(path.join(copy, 'scripts', 'pensmith'), link);
   const res = spawnSync(link, args, { cwd, encoding: 'utf8', env, timeout: 60_000 });
   return { status: res.status, stdout: res.stdout, stderr: res.stderr };
 }
@@ -446,6 +490,39 @@ test('the installed CLI prints its version through a symlinked shim', () => {
   const r = runPensmith(copy, ['--version'], tmpdir());
   assert.equal(r.status, 0, `stderr: ${r.stderr}`);
   assert.equal(r.stdout.trim(), pkg.version);
+});
+
+test('the skill\'s commands run the installed CLI once the install path is substituted, from a plugin directory with a space', () => {
+  // Claude Code replaces ${CLAUDE_PLUGIN_ROOT} in the skill's text with the
+  // plugin's directory, and Claude runs that text with the Bash tool, whose
+  // environment does not hold the variable.
+  const { body } = readSkill();
+  const root = path.join(mkdtempSync(path.join(tmpdir(), 'pensmith plugin root-')), 'pensmith');
+  cpSync(installedCopy(), root, { recursive: true });
+  // The substituted path has forward slashes on Windows too.
+  const command = SKILL_COMMAND.replaceAll(PLUGIN_ROOT_VARIABLE, root.split(path.sep).join('/'));
+  const env = { ...process.env };
+  for (const name of ['CLAUDE_PLUGIN_ROOT', 'PENSMITH_TEST_CASSETTES', 'PENSMITH_NETWORK_TESTS']) delete env[name];
+  const cwd = mkdtempSync(path.join(tmpdir(), 'pensmith-skill-cwd-'));
+  const run = (args: string): { status: number | null; stdout: string; stderr: string } => {
+    const res = spawnSync(`${command} ${args}`, { shell: true, cwd, env, encoding: 'utf8', timeout: 60_000 });
+    return { status: res.status, stdout: res.stdout, stderr: res.stderr };
+  };
+
+  const version = run('--version');
+  assert.equal(version.status, 0, `stderr: ${version.stderr}`);
+  assert.equal(version.stdout.trim(), pkg.version);
+
+  // Every command the skill shows names a verb the installed CLI has.
+  const verbs = new Set(commandArguments(body, SKILL_COMMAND).map((a) => a.split(/\s+/)[0]!).filter(Boolean));
+  assert.ok(verbs.size >= 10, `expected the pipeline's verbs, found: ${[...verbs].join(', ')}`);
+  for (const verb of verbs) {
+    assert.ok((UX02_VERBS as readonly string[]).includes(verb), `the skill shows \`${verb}\`, which is not a pensmith verb`);
+    const help = run(`${verb} --help`);
+    assert.equal(help.status, 0, `${verb} --help: ${help.stderr}`);
+    assert.match(help.stdout + help.stderr, new RegExp(`pensmith ${verb}\\b`), `${verb} --help must be that verb's usage`);
+  }
+  assert.deepEqual(readdirSync(cwd), [], 'asking for help writes nothing');
 });
 
 test('the bundled CLI runs through a symlink to the bundle itself, as npm link and package.json bin create', { skip: process.platform === 'win32' && 'npm creates .cmd shims on Windows, not symlinks' }, () => {

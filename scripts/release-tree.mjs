@@ -32,15 +32,19 @@ export const BUILT_FILES = [...BUNDLES.map((b) => b.out), NOTICES_FILE];
 export const ASSET_DIRS = ['templates', 'references'];
 export const ASSET_FILES = ['LICENSE'];
 
-/** Payload files that must be executable once installed, whatever the filesystem reports. */
-const EXECUTABLES = ['bin/pensmith', ...BUNDLES.filter((b) => b.executable).map((b) => b.out)];
+/**
+ * Payload files that must be executable once installed, whatever the
+ * filesystem reports. The shims are in scripts/, never in bin/: claude.ai and
+ * Cowork do not install a plugin that has files there.
+ */
+const EXECUTABLES = ['scripts/pensmith', ...BUNDLES.filter((b) => b.executable).map((b) => b.out)];
 
 // Claude Code installs the release branch with a plain `git clone`, which
 // follows the user's git config. Without this file, core.autocrlf=true (the
 // Windows default) would check out CRLF copies: prompt templates whose hashes
-// no longer match their pins, and a bin/pensmith whose `#!/bin/sh\r` cannot
-// run. The tree stores each file's exact bytes, CRLF .cmd shims included, so
-// no file is converted.
+// no longer match their pins, and a scripts/pensmith whose `#!/bin/sh\r`
+// cannot run. The tree stores each file's exact bytes, CRLF .cmd shims
+// included, so no file is converted.
 const RELEASE_GITATTRIBUTES = [
   '# The release branch holds the built plugin byte for byte. Never convert',
   '# line endings on checkout.',
@@ -90,7 +94,8 @@ function withTempIndex(fn) {
  * tracks, the bundles, and the copy of every tracked root asset. Nothing else
  * under plugin/ ships, so a local file git ignores there (.env, a .paper/
  * workspace, an unredacted intake) can never reach the release branch, even
- * though a clean-checkout check cannot see it. Throws if one is missing.
+ * though a clean-checkout check cannot see it. Throws if one is missing, or
+ * if one is a file the release branch must not hold.
  */
 function payloadFiles(pluginDir) {
   const work = path.resolve(pluginDir);
@@ -106,6 +111,11 @@ function payloadFiles(pluginDir) {
   const attributes = files.filter((f) => path.posix.basename(f) === '.gitattributes');
   if (attributes.length > 0) {
     throw new Error(`${attributes.map((f) => `plugin/${f}`).join(', ')} would change how the release branch checks out its files; remove it from the payload`);
+  }
+  // Only the top-level bin/ is the folder Claude Code puts on PATH.
+  const inBin = files.filter((f) => f.split('/')[0].toLowerCase() === 'bin');
+  if (inBin.length > 0) {
+    throw new Error(`${inBin.map((f) => `plugin/${f}`).join(', ')}: claude.ai refuses a plugin with files in its bin/ folder; keep executables in plugin/scripts/ and run them by path`);
   }
   const missing = files.filter((f) => !existsSync(path.join(work, f)));
   if (missing.length > 0) {

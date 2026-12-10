@@ -10,15 +10,8 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import { UX02_VERBS } from '../bin/lib/verbs.js';
-
-function repoPath(rel: string): string {
-  return fileURLToPath(new URL('../' + rel, import.meta.url));
-}
-
-const SKILL_FILES = [repoPath('plugin/skills/pensmith/SKILL.md')];
+import { commandArguments, readSkill, SKILL_COMMAND } from './lib/skill.js';
 
 const VERB_SET = new Set<string>(UX02_VERBS as readonly string[]);
 
@@ -55,17 +48,12 @@ test('UX-05: inline corrections (revise / swap-source / redo) map to the existin
 // === UX-05: every verb a skill body targets is a SUBSET of UX02_VERBS ===
 test('UX-05: the set of skill-mapped target verbs is a SUBSET of UX02_VERBS (no new verb names)',
   () => {
-    // Collect every command the skill tells Claude to run (`pensmith <verb>`
-    // inside backticks) and require each to be a real verb.
+    // Collect every command the skill tells Claude to run (the bundled CLI,
+    // by its path, then a verb) and require each to be a real verb.
     const referenced = new Set<string>();
-    for (const path of SKILL_FILES) {
-      const text = readFileSync(path, 'utf8');
-      const re = /`pensmith ([a-z][a-z-]*)/g;
-      let m: RegExpExecArray | null;
-      while ((m = re.exec(text)) !== null) {
-        const token = m[1];
-        if (token) referenced.add(token);
-      }
+    for (const args of commandArguments(readSkill().body, SKILL_COMMAND)) {
+      const token = args.split(/\s+/)[0];
+      if (token) referenced.add(token);
     }
     assert.ok(referenced.size >= 8, `expected the skill to reference the pipeline verbs, found: ${[...referenced].join(', ')}`);
     for (const token of referenced) {

@@ -7,16 +7,20 @@
 //   2. build the tree a release commits to the release branch (the same
 //      payloadTree() scripts/release.mjs publishes), write it out, and
 //      `claude plugin validate --strict` it, with no plugin-directory refusals
+//      and nothing in bin/ (claude.ai refuses a plugin with files there)
 //   3. in a throwaway CLAUDE_CONFIG_DIR/HOME: marketplace add a throwaway local
 //      marketplace whose one entry is "./plugin" (that tree), install
 //      pensmith@pensmith, and read `claude plugin details`: it must list
 //      exactly 1 skill, 1 hook and no MCP servers
-//   4. run the installed `pensmith --version`, and on POSIX the checkout's
-//      plugin/bin/pensmith through a symlink, the way a PATH entry reaches it
+//   4. run `--version` three ways: with the command the installed skill runs
+//      (the bundled CLI by its path, the install path put in as Claude Code
+//      puts it), through the installed scripts/pensmith shim, and on POSIX
+//      through a symlink to the checkout's plugin/scripts/pensmith, the way a
+//      link in ~/.local/bin reaches it
 //   5. commit that tree as the `release` branch of a throwaway repository and
 //      install it again through a git source, the way the real entry is
 //      installed, with core.autocrlf=true (the Windows default): every file
-//      must arrive byte for byte, and the installed `pensmith --version` run
+//      must arrive byte for byte, and the skill's command and the shim run
 //   6. `npm link` the checkout into a throwaway prefix and run the linked bin
 //
 // The real marketplace installs the release branch from GitHub, which holds
@@ -70,8 +74,26 @@ function installPathOf(configDir) {
   return installed.plugins['pensmith@pensmith'][0].installPath;
 }
 
-/** The shim an installed plugin puts on the Bash tool's PATH (pensmith.cmd on Windows). */
-const installedShim = (installPath) => path.join(installPath, 'bin', isWindows ? 'pensmith.cmd' : 'pensmith');
+/** The shim an installed plugin carries for a terminal (pensmith.cmd on Windows). Nothing puts it on PATH. */
+const installedShim = (installPath) => path.join(installPath, 'scripts', isWindows ? 'pensmith.cmd' : 'pensmith');
+
+/**
+ * Check that the command the installed skill runs prints the version. Claude
+ * Code replaces ${CLAUDE_PLUGIN_ROOT} with the install path in the skill's
+ * text and in its allowed-tools rule, and Claude runs that text with the Bash
+ * tool, whose environment does not hold the variable.
+ */
+function checkSkillCommand(label, installPath) {
+  const skill = readFileSync(path.join(installPath, 'skills', 'pensmith', 'SKILL.md'), 'utf8');
+  const rule = /^allowed-tools: Bash\((.+) \*\)$/m.exec(skill);
+  check(`${label}: allowed-tools approves one command`, rule !== null, skill.slice(0, 600));
+  // The path Claude Code puts in has forward slashes on Windows too.
+  const command = rule[1].replaceAll('${CLAUDE_PLUGIN_ROOT}', installPath.split(path.sep).join('/'));
+  const env = { ...process.env };
+  delete env.CLAUDE_PLUGIN_ROOT;
+  const r = run(`${command} --version`, [], { shell: true, env });
+  check(label, r.status === 0 && r.stdout.trim() === version, `${command} --version\n${r.out}`);
+}
 
 const unbuilt = (() => {
   try {
@@ -131,6 +153,9 @@ try {
   // On the release branch this tree is the whole repository, so nothing
   // outside it (such as the root README) can satisfy the plugin directory.
   check('the plugin directory would not refuse the release tree', !/the plugin directory refuses/.test(validated.out), validated.out);
+  // claude.ai and Cowork do not install a plugin with files in its bin/ folder.
+  const inBin = filesUnder(releaseDir).filter((f) => f.split('/')[0].toLowerCase() === 'bin');
+  check('no bin entries in the release tree', inBin.length === 0 && !/^\s*> bin:/m.test(validated.out), `${inBin.join(', ')}\n${validated.out}`);
 
   // 3. Isolated install from a local marketplace: the real entry, pointed at that tree.
   installFrom({ dir: market, source: './plugin', env, what: 'of the release tree' });
@@ -141,7 +166,9 @@ try {
   check('exactly 1 hook (SessionStart)', /Hooks \(1\)\s+SessionStart/.test(details.out), details.out);
   check('no MCP servers', /MCP servers \(0\)/.test(details.out), details.out);
 
-  checkVersion('installed pensmith --version', installedShim(installPathOf(env.CLAUDE_CONFIG_DIR)));
+  const installed = installPathOf(env.CLAUDE_CONFIG_DIR);
+  checkSkillCommand("the installed skill's command prints the version", installed);
+  checkVersion('installed scripts/pensmith --version', installedShim(installed));
 
   // 5. The same tree through a git source. Claude Code clones a git source
   // with the user's git config, as it does the real github entry, so set the
@@ -173,7 +200,8 @@ try {
     }
   });
   check('the git-installed plugin has every file byte for byte', changed.length === 0, `changed or missing: ${changed.join(', ')}`);
-  checkVersion('git-installed pensmith --version', installedShim(cloned));
+  checkSkillCommand("the git-installed skill's command prints the version", cloned);
+  checkVersion('git-installed scripts/pensmith --version', installedShim(cloned));
 } finally {
   rmSync(sandbox, { recursive: true, force: true });
 }
@@ -182,8 +210,8 @@ try {
 if (!isWindows) {
   const linkDir = mkdtempSync(path.join(tmpdir(), 'pensmith-link-'));
   const link = path.join(linkDir, 'pensmith');
-  symlinkSync(path.join(repoRoot, 'plugin', 'bin', 'pensmith'), link);
-  checkVersion('plugin/bin/pensmith --version through a symlink', link, { cwd: linkDir });
+  symlinkSync(path.join(repoRoot, 'plugin', 'scripts', 'pensmith'), link);
+  checkVersion('plugin/scripts/pensmith --version through a symlink', link, { cwd: linkDir });
   rmSync(linkDir, { recursive: true, force: true });
 }
 
