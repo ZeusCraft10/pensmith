@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { exportDraft, ExportError } from '../bin/lib/exporter.js';
 import { compiledPaper, needsTool, nothingExported, pathWithoutPandoc, refusedDone, runCli } from './lib/export-fixture.js';
@@ -302,24 +302,30 @@ test('export: the exporter itself refuses a manuscript in which Pandoc reads a c
 const SEDIMENT = 'Barrages trap sediment behind the wall.[^1] The bed rises for decades.\n\n[^1]: The sediment budget is worked out by Zeta [@zeta2020, p. 5].\n';
 const BEDS = 'Estuary beds upstream grow finer.[^1] The change is slow.\n\n[^1]: The grain sizes are tabulated by Alpha [@alpha2019, p. 12].\n';
 
-/** A paper of two sections with the drafts given, each verified by the real `pensmith verify` and then compiled by the real `pensmith compile`. */
-async function compiledFromTwo(first: string, second: string): Promise<string> {
-  const root = await compiledPaper({
-    title: 'Tidal Barrages',
-    bib: CHECKED_BIB,
-    sections: [
-      { slug: 'sediment', title: 'Sediment', draft: first, sources: ['zeta2020'] },
-      { slug: 'beds', title: 'Estuary Beds', draft: second, sources: ['alpha2019'] },
-    ],
-  });
-  for (const n of ['1', '2']) {
-    const v = runCli(['verify', n], root);
+/** A paper of the sections given, each verified by the real `pensmith verify`. */
+async function verifiedPaper(sections: Array<{ slug: string; title: string; draft: string; sources: string[] }>): Promise<string> {
+  const root = await compiledPaper({ title: 'Tidal Barrages', bib: CHECKED_BIB, sections });
+  for (let n = 1; n <= sections.length; n += 1) {
+    const v = runCli(['verify', String(n)], root);
     assert.equal(v.status, 0, `verify ${n}\n${v.stdout}${v.stderr}`);
   }
+  return root;
+}
+
+const twoSections = (first: string, second: string): Promise<string> => verifiedPaper([
+  { slug: 'sediment', title: 'Sediment', draft: first, sources: ['zeta2020'] },
+  { slug: 'beds', title: 'Estuary Beds', draft: second, sources: ['alpha2019'] },
+]);
+
+/** The verified paper at `root`, compiled by the real `pensmith compile`. */
+function compiled(root: string): string {
   const c = runCli(['compile', '--yolo'], root);
   assert.equal(c.status, 0, c.stdout + c.stderr);
   return root;
 }
+
+/** A paper of two sections with the drafts given, each verified and then compiled. */
+const compiledFromTwo = async (first: string, second: string): Promise<string> => compiled(await twoSections(first, second));
 
 /** `done --yolo --raw --format <format>` in `root`, which must export; the exported manuscript's path. */
 function exported(root: string, format: 'md' | 'docx'): string {
@@ -446,4 +452,88 @@ test('done --format docx: a section that defines one note label twice is refused
   assert.match(out, TWICE);
   assert.match(out, /\[\^1-1\]/);
   nothingExported(root);
+});
+
+// A table whose columns are set by position. Written as its section's own, a
+// label is longer: with every section's labels rewritten, the mark of a note
+// in a tight cell of a one-section paper ran into the next column, Pandoc
+// read no note there, and the note's source left the reference list while
+// every step exited 0.
+const TIGHT_TABLE = [
+  'Barrages trap sediment [@zeta2020, p. 5]. The beds were sampled at two sites.',
+  '',
+  'Site    Depth',
+  '------- -----',
+  'bed[^1] 12',
+  'wall    7',
+  '',
+  '[^1]: The grain sizes are tabulated by Alpha [@alpha2019, p. 12].',
+  '',
+].join('\n');
+const ROOMY_TABLE = TIGHT_TABLE.replace('Site    Depth\n------- -----\nbed[^1] 12\nwall    7', 'Site       Depth\n---------  -----\nbed[^1]    12\nwall       7');
+
+test('compile and done --format docx: a one-section paper with a note in a tight table cell keeps the table as typed, the note and both works', needsTool('pandoc'), async () => {
+  const root = compiled(await verifiedPaper([{ slug: 'sediment', title: 'Sediment', draft: TIGHT_TABLE, sources: ['zeta2020', 'alpha2019'] }]));
+  assert.match(readFileSync(join(root, '.paper', 'DRAFT.md'), 'utf8'), /^bed\[\^1\] 12$/m, 'no other section uses the label: it is left as typed');
+  const text = readBack(exported(root, 'docx'), 'plain');
+  assert.match(text, /bed\[1\]\s+12/, text);
+  assert.match(text, /\[1\] The grain sizes are tabulated by Alpha \(Alpha, 2019, p\. 12\)\./, text);
+  const references = text.slice(text.indexOf('References'));
+  assert.match(references, /Tidal Sediment Transport/, text);
+  assert.match(references, /Barrage Effects/, text);
+});
+
+test('compile and done --format docx: a note label two sections share, in a table cell with room, exports the table and each note under its own claim', needsTool('pandoc'), async () => {
+  const root = await compiledFromTwo(ROOMY_TABLE.replace('@alpha2019, p. 12', '@zeta2020, p. 9'), BEDS);
+  assert.match(readFileSync(join(root, '.paper', 'DRAFT.md'), 'utf8'), /^bed\[\^1-1\]  12$/m, 'the longer label takes two of the spaces that end its cell');
+  const text = readBack(exported(root, 'docx'), 'plain');
+  assert.match(text, /bed\[1\]\s+12/, text);
+  assert.match(text, /grow finer\.\[2\]/, text);
+  assert.match(text, /\[1\] The grain sizes are tabulated by Alpha \(Zeta, 2020, p\. 9\)\./, text);
+  assert.match(text, /\[2\] The grain sizes are tabulated by Alpha \(Alpha, 2019, p\. 12\)\./, text);
+});
+
+test('compile: a note label two sections share, in a table cell with no room for a longer label, is refused (exit 2) with its section, label and line', async () => {
+  const root = await twoSections(TIGHT_TABLE.replace('@alpha2019, p. 12', '@zeta2020, p. 9'), BEDS);
+  const r = runCli(['compile', '--yolo'], root);
+  const out = r.stdout + r.stderr;
+  assert.equal(r.status, 2, out);
+  assert.match(out, /REFUSE: section 1 \(sediment\): line 5 holds the label \[\^1\], which another section uses too, in a table/, out);
+  assert.match(out, /pensmith verify 1/, out);
+  assert.doesNotMatch(out, /REFUSE: section 2/, out);
+  assert.match(out, /No DRAFT\.md written/);
+  assert.equal(existsSync(join(root, '.paper', 'DRAFT.md')), false, 'no compiled draft');
+});
+
+test('export: a manuscript with a note compile wrote a label for that nothing refers to is refused, with the label', needsTool('pandoc'), async () => {
+  // As a table split by position leaves it when a longer label has pushed the mark out of its cell.
+  const body = (note: string): string => [
+    '# Tidal Barrages',
+    '',
+    'Barrages trap sediment [@zeta2020, p. 5].',
+    '',
+    'Site    Depth',
+    '------- -----',
+    `bed[^${note}] 12`,
+    '',
+    `[^${note}]: The grain sizes are tabulated by Alpha [@alpha2019, p. 12].`,
+    '',
+  ].join('\n');
+  for (const format of ['docx', 'latex'] as const) {
+    const root = await compiledPaper({ bib: BIB, compiled: body('2-1'), sections: [{ slug: 'intro', title: 'Introduction', draft: 'x\n' }] });
+    await assert.rejects(
+      exportDraft({ inputPath: join(root, '.paper', 'DRAFT.md'), format, paperRoot: root, style: 'apa' }),
+      (err: unknown) => {
+        assert.ok(err instanceof ExportError, String(err));
+        assert.equal(err.kind, 'invalid-input', format);
+        assert.match(err.message, /no mark in it refers to/);
+        assert.deepEqual(err.details, ['[^2-1]']);
+        return true;
+      },
+    );
+    nothingExported(root, format);
+  }
+  // The same table with the label as typed has its note, and exports.
+  const root = await compiledPaper({ bib: BIB, compiled: body('1'), sections: [{ slug: 'intro', title: 'Introduction', draft: 'x\n' }] });
+  await exportDraft({ inputPath: join(root, '.paper', 'DRAFT.md'), format: 'docx', paperRoot: root, style: 'apa' });
 });

@@ -658,6 +658,19 @@ function labelsDefinedTwice(warnings: string): string[] {
   return [...new Set(labels)];
 }
 
+// Pandoc's warning for a note nothing refers to, which it leaves out of the
+// document with the works cited in it: `Note with key '2-1' defined at line
+// 14 column 1 but not used.` Only a label in the form compile writes for a
+// label two sections share (`<section>-<label>`) is read: a note of that form
+// had a mark when its section was verified, unless the note was already
+// spare there.
+const UNUSED_OWN_NOTE = /Note with key '(\d+-[^']*)' defined at /g;
+
+/** The notes compile wrote a label for that Pandoc's `warnings` say nothing uses, each once, as written: `[^2-1]`. */
+function ownNotesUnused(warnings: string): string[] {
+  return [...new Set([...warnings.matchAll(UNUSED_OWN_NOTE)].map((m) => `[^${m[1]!}]`))];
+}
+
 /** Turn unknown narrative `@word`s into plain text so Pandoc does not cite them. */
 function escapeUncited(md: string, ignored: readonly Citation[]): string {
   let out = md;
@@ -724,6 +737,17 @@ async function pandocExport(
         'of the label, so a claim would be exported with another note or address. Give each note and each link a label of its own ' +
         '(compile writes a label as <section>-<label>), verify the section and compile again.',
       twice,
+    );
+  }
+  const unused = ownNotesUnused(warnings);
+  if (unused.length > 0) {
+    throw new ExportError(
+      'invalid-input',
+      'The paper defines a footnote that no mark in it refers to, so Pandoc leaves the note out, and the sources cited in it out of the ' +
+        'reference list. compile wrote its label as <section>-<label> because another section uses the label too; if the mark stood in a ' +
+        'table, the longer label may have moved it out of its cell. Give the note a label no other section uses (or delete a note ' +
+        'nothing refers to), verify the section and compile again.',
+      unused,
     );
   }
 

@@ -450,7 +450,36 @@ const LABELLED_SECTIONS = [
   'See [*emph* label] and [x][*emph* label].\n\n[*emph* label]: https://one.example\n',
   '- An item with [src].\n\n  [src]: https://one.example/item\n',
   '[src]: https://one.example/top\n\nSee [src], defined above.\n',
+  // A link's text holds no link: a label inside it is printed as typed.
+  '[see [src] here](https://x.example), [a [t][src] b](<https://y.example> "T") and [see [src] there][b]; but [see [src] yet][nowhere].\n\n[src]: https://one.example\n[b]: https://one.example/b\n',
+  'A note^[with [src] in it], a span [with [src] in it]{.x}, an image ![with [src] in it](pic.png) and [![chart][src] in a link](https://x.example).\n\n[src]: https://one.example\n',
+  // An image's label before a brace is still its label.
+  'An image ![src]{width=50%}, a span [src]{.mark} and an escaped \\![src]{.mark}.\n\n[src]: one.png\n',
+  // A definition right under a heading, a rule or a closed code block.
+  'See [src] and [two].\n\n### First links\n[src]: https://one.example/heading\n\n* * *\n[two]: https://one.example/rule\n',
+  'See [src].\n\n```\ncode\n```\n[src]: https://one.example/fence\n',
+  // Tables whose cells Pandoc splits by position: the longer label takes the cell's spaces.
+  'Site       Depth\n---------  -----\nfine[^1]   12\ncoarse     7\n\n[^1]: First note of a simple table.\n',
+  'Site      Depth\n--------  -----\nfine[^1]  12\n\n[^1]: First note, flush against the next column.\n',
+  'Site            Depth  Source\n--------------  -----  ----------\nfine            12     [src]\n[src]           7      [the data][src]\n\n[src]: https://one.example/table\n',
+  'Site           Depth\n-------------  -----\na[^1] b[^1]       12\nEbb’s—[^1]      7\n\n[^1]: First note, twice in a cell and after a curly quote.\n',
+  '-------   ------\nfine      12\nsilt[^1]  7\n-------   ------\n\n[^1]: First note of a table with no header.\n',
+  '----------------------\nSite[^1]     Depth\n(name)       (m)\n------------ ---------\nfine         12\n\ncoarse[^1]   7\nsand\n----------------------\n\n[^1]: First note of a multiline table.\n',
+  '+---------------+---------+\n| Site          | Depth   |\n+===============+=========+\n| fine[^1]      | 12      |\n+---------------+---------+\n| [src][]       | 7[^1]   |\n+---------------+---------+\n\n[^1]: First note of a grid table.\n\n[src]: https://one.example/grid\n',
+  '> Site          Depth\n> ------------  -----\n> fine[^1]      12\n\n[^1]: First note of a quoted table.\n',
+  '### First results\nSite       Depth\n---------  -----\n# 3        12\nfine[^1]   12\n\n[^1]: First note of a table right under a heading.\n',
+  '### First sites   here\n----------------  -----\nfine[^1]          12\n----------------  -----\n\n[^1]: First note of a table with no header right under a heading.\n',
+  '- An item.\n\n  Site       Depth\n  ---------  -----\n  fine[^1]   12\n\n[^1]: First note of a table in a list.\n',
+  'Site     Depth\n-------- -----\nfine     12\n\nA paragraph after the table, long enough to cross its columns.[^1] More.\n\n---\n\n[^1]: First note under a table.\n',
   'A link to a label defined nowhere: [the data][other] and [other].\n',
+];
+
+// Tables with no room for the longer label: nothing compile could write
+// would read as the section did, so it refuses (noRoom) and joins nothing.
+const TABLES_WITH_NO_ROOM = [
+  'Site     Depth\n-------- -----\nfine[^1] 12\n\n[^1]: First note.\n',
+  'Site[^1]    Depth\n---------   -----\nfine        12\n\n[^1]: First note.\n',
+  '+----------+-------+\n| fine[^1] | 12    |\n+----------+-------+\n\n[^1]: First note.\n',
 ];
 
 // Definitions compile leaves as typed: Pandoc reads each as a definition, in
@@ -458,6 +487,9 @@ const LABELLED_SECTIONS = [
 // Pandoc with it defined twice, which Pandoc warns of and the export refuses.
 const DEFINITIONS_LEFT_AS_TYPED = [
   'See [src].\n\n[src]:\n    https://one.example/next-line\n',
+  'See [src].\n\n<div>\nx\n</div>\n[src]: https://one.example/under-html\n',
+  'See [src].\n\nA heading\n---------\n[src]: https://one.example/under-setext\n',
+  'See [src].\n\n    indented code\n[src]: https://one.example/under-code\n',
   'See [a\\]b].\n\n[a\\]b]: https://one.example/escaped\n',
   'See [Foo Bar].\n\n[foo\nbar]: https://one.example/two-lines\n',
   '> See [src].\n>\n> [src]: https://one.example/quoted\n',
@@ -480,7 +512,8 @@ const under = (title: string, section: string): string => `## ${title}\n\n${sect
 test('pandoc parity: joined with their own labels, two sections that share every label read as each reads alone', needsTool('pandoc'), () => {
   for (const section of LABELLED_SECTIONS) {
     const twin = twinOf(section);
-    const [first, second] = withOwnLabels([{ n: 1, text: section }, { n: 2, text: twin }]);
+    const { texts: [first, second], noRoom } = withOwnLabels([{ n: 1, text: section }, { n: 2, text: twin }]);
+    assert.deepEqual(noRoom, [], section);
     const joined = pandocBlocks(under('One', first!) + under('Two', second!));
     assert.equal(joined.warnings, '', section);
     const alone = [pandocBlocks(under('One', section)).blocks, pandocBlocks(under('Two', twin)).blocks].filter(Boolean).join(',');
@@ -498,10 +531,23 @@ test('pandoc parity: the corpus of labelled sections fails when the sections are
   assert.equal(differing.length, LABELLED_SECTIONS.length - 1, 'every section but the one that defines no label');
 });
 
+test('pandoc parity: a table with no room for a longer label reads otherwise once the label is longer, and compile is told so', needsTool('pandoc'), () => {
+  for (const section of TABLES_WITH_NO_ROOM) {
+    const twin = twinOf(section);
+    const { noRoom } = withOwnLabels([{ n: 1, text: section }, { n: 2, text: twin }]);
+    assert.deepEqual(noRoom.map((r) => `${r.n}:${r.label}`), ['1:[^1]', '2:[^1]'], section);
+    // The same label two characters longer, with nothing else changed, is not the table the section held.
+    const longer = (text: string, n: number): string => text.replaceAll('[^1]', `[^${n}-1]`);
+    const typed = [pandocBlocks(under('One', section)).blocks, pandocBlocks(under('Two', twin)).blocks].join(',');
+    const read = pandocBlocks(under('One', longer(section, 1)) + under('Two', longer(twin, 2))).blocks;
+    assert.notEqual(read.replaceAll(/"[12]-1"/g, '"1"'), typed, section);
+  }
+});
+
 test('pandoc parity: a definition compile leaves as typed is one Pandoc warns of when two sections share its label', needsTool('pandoc'), () => {
   for (const section of DEFINITIONS_LEFT_AS_TYPED) {
     const twin = twinOf(section);
-    const [first, second] = withOwnLabels([{ n: 1, text: section }, { n: 2, text: twin }]);
+    const { texts: [first, second] } = withOwnLabels([{ n: 1, text: section }, { n: 2, text: twin }]);
     assert.deepEqual([first, second], [section, twin], 'left as typed');
     assert.match(pandocBlocks(under('One', first!) + under('Two', second!)).warnings, /Duplicate link reference/, section);
   }
