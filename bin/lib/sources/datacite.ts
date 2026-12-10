@@ -14,7 +14,7 @@
 // the concept DOI was minted, and Zenodo minted them in 2017 for every record
 // it already held (Matplotlib's lists releases from 2014).
 
-import { normalizeDoi } from '../doi.js';
+import { normalizeDoi, sameDoi } from '../doi.js';
 import { askRegistry, isGone, nameFromDisplay, yearOf, type Lookup, type WorkName, type WorkRecord } from './work-record.js';
 
 const BASE = 'https://api.datacite.org';
@@ -61,7 +61,7 @@ function versionDois(a: DataciteAttributes): string[] {
   const dois = (a.relatedIdentifiers ?? [])
     .filter((r) => r?.relatedIdentifierType === 'DOI' && SAME_WORK_RELATIONS.has(r.relationType ?? ''))
     .map((r) => (typeof r.relatedIdentifier === 'string' ? normalizeDoi(r.relatedIdentifier) : null))
-    .filter((doi): doi is string => doi !== null && doi !== own);
+    .filter((doi): doi is string => doi !== null && !sameDoi(doi, own));
   return [...new Set(dois)];
 }
 
