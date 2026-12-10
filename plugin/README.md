@@ -13,7 +13,7 @@ In Claude Code:
 /plugin install pensmith@pensmith
 ```
 
-You need Claude Code 2.1.331 or newer, the version the plugin is tested with, and Node.js 22.12 or newer on your `PATH`, because the hook and the bundled CLI run with `node`. Drafting currently calls the Anthropic API from that CLI, so set `ANTHROPIC_API_KEY` in the environment you start Claude Code from. Then run `/pensmith` in the folder you want the paper in.
+You need Claude Code 2.1.336 or newer, the version the plugin is tested with, and Node.js 22.12 or newer on your `PATH`, because the hook and the bundled CLI run with `node`. Drafting currently calls the Anthropic API from that CLI, so set `ANTHROPIC_API_KEY` in the environment you start Claude Code from. Then run `/pensmith` in the folder you want the paper in.
 
 ## More
 

@@ -72,12 +72,14 @@ export async function proposeSwap(vars: ReviseSwapVars, paperRoot?: string): Pro
   }
 
   // The citing sentence is the draft's text, written by a model that read
-  // third-party abstracts, so it goes in fenced like the sources (which
-  // runRevise rendered fenced already); the other values are stripped of
-  // anything that could pass for a fence marker.
+  // third-party abstracts, and the verifier's reason quotes a registry's
+  // title and journal name and lines of a PDF, which whoever published them
+  // wrote. Both go in fenced like the sources (which runRevise rendered
+  // fenced already); the other values are stripped of anything that could
+  // pass for a fence marker.
   const interpolated = interpolate(loadPrompt('revise-swap'), {
     flagged_citekey: promptText(vars.flagged_citekey),
-    verifier_reason: promptText(vars.verifier_reason),
+    verifier_reason: promptFenced(vars.verifier_reason),
     claim_context: promptFenced(vars.claim_context),
     available_sources: vars.available_sources,
     voice_hint: promptText(vars.voice_hint),

@@ -225,10 +225,19 @@ test('hooks.json declares one SessionStart hook in the spec format, with only fi
 test('the skill runs the CLI by its path in one spelling, and allowed-tools approves that command and nothing wider', () => {
   // Claude Code replaces ${CLAUDE_PLUGIN_ROOT} in the skill's text and in the
   // Bash rules of allowed-tools, so a command spelled exactly as the rule is
-  // runs without a permission prompt. A trailing " *" approves the command
-  // with any arguments, and alone; `node` with another script does not match.
+  // runs without a permission prompt while the skill is active. A trailing
+  // " *" approves the command with any arguments, and alone; `node` with
+  // another script does not match.
   const { data, body } = readSkill();
   assert.equal(data['allowed-tools'], `Bash(${SKILL_COMMAND} *)`);
+  // The approval lasts as long as the skill is active, which is the turn that
+  // invoked it: in a live session the same command asked for permission again
+  // after the user's next message. The skill must promise no more than that,
+  // or Claude reads the later question as a fault and tries another spelling.
+  const prose = body.replace(/\s+/g, ' ');
+  const promise = /[^.]*\bwithout asking the user for permission\b[^.]*\./.exec(prose)?.[0] ?? '';
+  assert.match(promise, /\bwhile this skill is active\b/i, `the skill promises no permission prompt without saying for how long: "${promise.trim()}"`);
+  assert.match(prose, /after the user's next message[^.]*\bmay ask\b/, 'the skill must say the same command may ask again later');
 
   const spans = codeSpans(body);
   // Nothing puts a `pensmith` command on the Bash tool's PATH: the plugin has no bin/.

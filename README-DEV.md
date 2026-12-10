@@ -13,7 +13,9 @@
   `claude plugin validate --strict` fails on it. So Claude gets no `pensmith`
   command, and the skill runs the CLI by its path,
   `node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs" <verb>`, the one command its
-  `allowed-tools` approves. The `scripts/` shims are for a terminal only.
+  `allowed-tools` approves while the skill is active (in a live session that
+  was the turn that invoked it; after the user's next message the command
+  asked for permission again). The `scripts/` shims are for a terminal only.
 - `templates/`, `references/` — prompt templates, CSL styles, presets and
   locked user-facing copy, read at run time (and copied into `plugin/`).
 - `workflows/` — the older per-verb workflow notes; nothing at run time reads

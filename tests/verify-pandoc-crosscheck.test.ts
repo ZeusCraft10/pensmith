@@ -24,7 +24,7 @@ import {
   ESCAPED_DOI_IN_MISREAD_BLOCK, TYPED_AFTER_ENDED_MATH, TYPED_AFTER_RUN_ON_MATH, TYPED_AS_ONLY_PANDOC_READS, TYPED_IN_LAZY_NOTE, TYPED_IN_MISREAD_BLOCK,
   typedRows, type TypedCitations, type TypedInMisreadBlock,
 } from './lib/math-lines.js';
-import { compareReadings, readWithPandoc, type PandocMath, type PandocQuote, type PandocReading } from '../bin/lib/verify/pandoc-reading.js';
+import { compareReadings, lineList, readWithPandoc, type PandocMath, type PandocQuote, type PandocReading } from '../bin/lib/verify/pandoc-reading.js';
 import { findQuotes, findRawCitations, OBJECT_MARK, rawCitationsInProse, type PrintedProse } from '../bin/lib/citation-grammar.js';
 import { parseBibForPass1, runPass1, type Pass1Options, type Pass1Result } from '../bin/lib/verify/pass1.js';
 
@@ -1068,4 +1068,25 @@ test('cross-check: a quotation whose words hold named HTML entities is covered b
     quotes: [{ block: false, text: 'the café and its naïve Œuvre are ½ visible – from here &bogus; on', nested: false, before: ['they', 'wrote'], after: [] }],
   };
   assert.deepEqual(compareReadings(md, reading).rows, []);
+});
+
+test('lineList: one line and several read as people say them', () => {
+  assert.equal(lineList([3]), 'line 3');
+  assert.equal(lineList([0]), 'line 0');
+  assert.equal(lineList([3, 5]), 'lines 3 and 5');
+  assert.equal(lineList([3, 5, 9]), 'lines 3, 5 and 9');
+});
+
+test('cross-check: a quotation Pandoc prints whose words are nowhere in the draft is reported with no line', () => {
+  // A row names the lines a quotation stands on. With none to name, the
+  // reason leaves the lines out: it never asks lineList to word an empty list.
+  const md = 'The survey covers point sets in general position [@k].';
+  const reading: PandocReading = {
+    status: 'read', keys: ['k'], images: [], math: [], prose: printedAs(''), apiVersion: [1, 23, 1],
+    quotes: [{ block: false, text: 'words that stand nowhere in this draft at all', nested: false, before: [], after: [] }],
+  };
+  const { rows } = compareReadings(md, reading, { cites: [], quotes: [] });
+  assert.equal(rows.length, 1, JSON.stringify(rows));
+  assert.match(rows[0]!.reason, /^Pandoc prints a quotation that the verifier did not read as one, /);
+  assert.doesNotMatch(rows[0]!.reason, /\blines? |undefined/);
 });

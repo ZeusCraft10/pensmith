@@ -3,6 +3,7 @@
 //
 // Not a test file (the runner collects only *.test.ts).
 
+import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -92,6 +93,22 @@ export function bibEntry(e: { citekey: string; title: string; authors: string[];
     '',
   ].join('\n');
 }
+
+/** The known-good corpus's entries for `keys` (tests/fixtures/pass1-known-good.bib), as they are written there. */
+export function corpusEntries(keys: readonly string[]): string {
+  const corpus = readFileSync(new URL('../fixtures/pass1-known-good.bib', import.meta.url), 'utf8');
+  return keys.map((k) => {
+    const at = corpus.indexOf(`{${k},`);
+    assert.ok(at > 0, k);
+    const start = corpus.lastIndexOf('@', at);
+    return corpus.slice(start, corpus.indexOf('\n}\n', at) + 3);
+  }).join('\n');
+}
+
+/** `smith2024attention`, as a bibliography writes it: a work that does not exist, under a DOI no registry holds. */
+export const FABRICATED_BIB =
+  '@article{smith2024attention,\n  title = {Attention Mechanisms in Modern Transformer Architectures},\n  author = {Smith, A. B.},\n' +
+  '  year = {2024},\n  doi = {10.99999/fake.001}\n}\n';
 
 /**
  * S. Leuchtner, C. M. Nicolás and A. Suk, "A Note on Visible Islands" (2022),

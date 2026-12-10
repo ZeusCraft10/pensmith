@@ -15,6 +15,7 @@ import { decisionArgs } from '../lib/router.js';
 import { dispatchVerb, nextStepLine } from '../pensmith.js';
 import { renderLearningEndState, routeNext } from './goal.js';
 import { projectRoot } from '../lib/paths.js';
+import { YOLO_HELP } from '../lib/gates.js';
 
 export const nextCommand = defineCommand({
   meta: {
@@ -26,7 +27,7 @@ export const nextCommand = defineCommand({
   args: {
     'dry-run': { type: 'boolean', description: 'Show what would run; run nothing, write nothing.', default: false },
     estimate: { type: 'boolean', description: 'Project cost; do not execute.', default: false },
-    yolo: { type: 'boolean', description: 'Skip approval gates.', default: false },
+    yolo: { type: 'boolean', description: YOLO_HELP, default: false },
     'show-prompts': { type: 'boolean', description: 'Echo every LLM prompt to stderr.', default: false },
   },
   async run({ args }) {

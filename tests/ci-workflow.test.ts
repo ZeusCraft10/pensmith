@@ -61,6 +61,19 @@ test('CI builds the plugin bundle before the tests and the smoke, and never chec
   assert.ok(!/bundle:check|bundle\.mjs --check/.test(runs), 'there is no committed bundle to check');
 });
 
+test('the pinned Claude Code is one whose validator checks a plugin for files in bin/', () => {
+  // claude.ai refuses a plugin with files in its bin/ folder, and
+  // `claude plugin validate` says so from Claude Code 2.1.336 on, for the
+  // folder in any letter case. 2.1.331 only listed `bin/` among what the
+  // plugin provides, and listed nothing for `Bin/`. The smoke reads the
+  // validator's report, so an older pin would pass a tree it never checked.
+  const pin = /npm install -g @anthropic-ai\/claude-code@(\d+)\.(\d+)\.(\d+)(\s|$)/.exec(runs)?.slice(1, 4).map(Number);
+  assert.ok(pin, 'ci.yml must install an exact Claude Code version');
+  const oldest = [2, 1, 336];
+  const differs = pin.findIndex((part, i) => part !== oldest[i]);
+  assert.ok(differs === -1 || pin[differs]! > oldest[differs]!, `ci.yml pins Claude Code ${pin.join('.')}; the bin/ check needs ${oldest.join('.')} or newer`);
+});
+
 test('npm run check builds the bundle before it runs the tests', () => {
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { scripts: Record<string, string> };
   const steps = (pkg.scripts['check'] ?? '').split('&&').map((s) => s.trim());

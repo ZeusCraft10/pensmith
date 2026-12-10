@@ -68,8 +68,9 @@ repairs ONE verifier-flagged citation rather than authoring a fresh PLAN.md:
    voice line is threaded into the swap prompt vars).
 3. **Propose a swap** — invoke the hash-pinned `revise-swap` prompt (D-05)
    with the works LIBRARY.json holds for `assigned_sources` (title, authors,
-   year, venue, abstract; `bin/lib/source-context.ts`) and the citing
-   sentence, both inside the untrusted-data fence, and `ReviseSwapSchema` as
+   year, venue, abstract; `bin/lib/source-context.ts`), the citing sentence
+   and the verifier's reason (which quotes the registry's title and journal),
+   each inside the untrusted-data fence, and `ReviseSwapSchema` as
    the answer's JSON Schema. REJECT the answer if `action ∉ {swap, remove}`,
    if `replacement_citekey ∉ assigned_sources` (no new citekeys ever reach
    DRAFT.md), or if the replacement is a work this VERIFICATION.md itself
@@ -93,8 +94,11 @@ repairs ONE verifier-flagged citation rather than authoring a fresh PLAN.md:
    the model was shown, keeping prefix and locator; the key's other citations
    make other claims and stay, for verify to flag again and revise to judge
    one by one. A misquotation (quote `NOT_FOUND`) is never swapped, only
-   removed. `remove` mechanically deletes the bracketed citation clause (NO
-   LLM prose rewrite). The patched DRAFT.md is written via
+   removed, and neither is a sentence that quotes the flagged key, whatever
+   Pass 3 said of the quotation: the words were quoted from that work, and
+   under another key they would pass unchecked wherever it has no text to
+   read. `remove` mechanically deletes the bracketed citation clause (NO
+   LLM prose rewrite), with every quotation the key alone supports. The patched DRAFT.md is written via
    `bin/lib/atomic-write.ts` and `verified_against_draft_hash` is reset to
    `null` (D-05), so the next `pensmith verify <N>` re-runs from scratch.
 6. **`--research <query>`** is refused with exit 2 in this version: no

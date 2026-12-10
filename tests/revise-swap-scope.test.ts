@@ -10,20 +10,16 @@
 // Now a misquotation can only be removed, a swap renames the citations in the
 // sentence the model was shown and nothing else, and the gate shows the real
 // before and after of every passage the change touches, built from the draft.
+// (A sentence that quotes the flagged key is not swapped at all, whatever
+// Pass 3 said of the quotation: tests/revise-swap-quotation.test.ts.)
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { gateNote, runRevise, type ReviseGateContext, type ReviseSwapProposal } from '../bin/lib/revise.js';
+import { gateNote, runRevise } from '../bin/lib/revise.js';
 import { renderPass1VerdictRow, renderPass3VerdictRow } from '../bin/lib/verify/verdict-rows.js';
-
-const PLAN = [
-  '---', 'section: 1', 'slug: arrays', 'title: Arrays', 'depends_on: []',
-  'assigned_sources:', '  - numpy-braced', '  - higgs-mass', '  - ghost2099',
-  "verified_against_draft_hash: 'deadbeefcafe'", 'status: failed', '---', '', '## Brief', '',
-].join('\n');
+import { draftOf, revise, seed } from './lib/revise-fixture.js';
 
 const QUOTE = 'a single, unified array model';
 
@@ -35,17 +31,9 @@ const DRAFT = [
   '',
 ].join('\n');
 
-function seed(draft: string, rows: string[]): string {
-  const root = mkdtempSync(join(tmpdir(), 'pensmith-revise-scope-'));
-  const dir = join(root, '.paper', 'sections', '01-arrays');
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, 'DRAFT.md'), draft);
-  writeFileSync(join(dir, 'PLAN.md'), PLAN);
-  writeFileSync(join(dir, 'VERIFICATION.md'), ['# VERIFICATION (Section 1, arrays)', '', 'Status: failed', '', ...rows, ''].join('\n'));
-  return root;
-}
-
-const draftOf = (root: string): string => readFileSync(join(root, '.paper', 'sections', '01-arrays', 'DRAFT.md'), 'utf8');
+// The same three claims by a work that failed Pass 1, none of them a quotation.
+const CLAIM = 'NumPy offers a single, unified array model';
+const FAILED_DRAFT = DRAFT.replace(`NumPy offers what its authors call "${QUOTE}"`, CLAIM).replaceAll('numpy-braced', 'ghost2099');
 
 function proposal(action: 'swap' | 'remove', flagged: string, replacement: string | null): string {
   // The excerpt is the model's own and need not match the draft.
@@ -53,18 +41,6 @@ function proposal(action: 'swap' | 'remove', flagged: string, replacement: strin
     action, flagged_citekey: flagged, replacement_citekey: replacement, rationale: 'repair',
     patch: { before_excerpt: 'is "a single…" [@x]', after_excerpt: 'is "a single…" [@y]' },
   });
-}
-
-async function revise(root: string, raw: string, opts: { yolo?: boolean } = {}): Promise<{
-  res: Awaited<ReturnType<typeof runRevise>>; shown: Array<{ p: ReviseSwapProposal; context: ReviseGateContext }>;
-}> {
-  const shown: Array<{ p: ReviseSwapProposal; context: ReviseGateContext }> = [];
-  const res = await runRevise({
-    paperRoot: root, n: 1, slug: 'arrays', yolo: opts.yolo ?? false,
-    proposeSwap: () => Promise.resolve(raw),
-    ...(opts.yolo ? {} : { approve: (p: ReviseSwapProposal, context: ReviseGateContext) => { shown.push({ p, context }); return Promise.resolve(true); } }),
-  });
-  return { res, shown };
 }
 
 const MISQUOTE_ROWS = [
@@ -119,25 +95,24 @@ for (const pass1 of ['RETRACTED', 'MIS-CITED'] as const) {
 }
 
 test('a swap of a failed key renames only the citations in the sentence the model was shown', async () => {
-  const draft = DRAFT.replaceAll('numpy-braced', 'ghost2099');
-  const root = seed(draft, [renderPass1VerdictRow('ghost2099', 'FABRICATED', 0, 0, 'DOI did not resolve')]);
+  const root = seed(FAILED_DRAFT, [renderPass1VerdictRow('ghost2099', 'FABRICATED', 0, 0, 'DOI did not resolve')]);
   const { res, shown } = await revise(root, proposal('swap', 'ghost2099', 'higgs-mass'));
   assert.equal(res.accepted, true, res.message);
   const after = draftOf(root);
-  assert.match(after, /"a single, unified array model" \[@higgs-mass, p\. 4\]\./, 'the shown sentence is swapped, its locator kept');
+  assert.match(after, /a single, unified array model \[@higgs-mass, p\. 4\]\./, 'the shown sentence is swapped, its locator kept');
   assert.match(after, /explicit loops \[@ghost2099, p\. 9\]/, 'a claim the model never saw keeps its citation');
   assert.match(after, /by default \[@ghost2099, p\. 12\]/, 'so does one in another paragraph');
   assert.match(res.message, /2 other citation/, 'the person is told the others are left for verify and revise');
 
   // The gate showed the real sentence, before and after, not the model's excerpt.
   const note = gateNote(shown[0]!.p, shown[0]!.context);
-  assert.ok(note.includes(`- NumPy offers what its authors call "${QUOTE}" [@ghost2099, p. 4].`), note);
-  assert.ok(note.includes(`+ NumPy offers what its authors call "${QUOTE}" [@higgs-mass, p. 4].`), note);
+  assert.ok(note.includes(`- ${CLAIM} [@ghost2099, p. 4].`), note);
+  assert.ok(note.includes(`+ ${CLAIM} [@higgs-mass, p. 4].`), note);
   assert.doesNotMatch(note, /\[@x\]|\[@y\]/, 'the model\'s own excerpt is not what the gate shows');
 });
 
 test('a swap to an assigned work this record itself fails is refused, so revise never swaps back and forth', async () => {
-  const draft = DRAFT.replaceAll('numpy-braced', 'ghost2099');
+  const draft = FAILED_DRAFT;
   const root = seed(draft, [
     renderPass1VerdictRow('ghost2099', 'FABRICATED', 0, 0, 'DOI did not resolve'),
     renderPass1VerdictRow('higgs-mass', 'RETRACTED', 1, 1, 'the work was retracted'),
@@ -170,7 +145,7 @@ test('a remove of a failed key shows every citation it takes out', async () => {
 });
 
 test('without a terminal the kept change shows the real passage, and approving it applies exactly that', async () => {
-  const draft = DRAFT.replaceAll('numpy-braced', 'ghost2099');
+  const draft = FAILED_DRAFT;
   const root = seed(draft, [renderPass1VerdictRow('ghost2099', 'FABRICATED', 0, 0, 'DOI did not resolve')]);
   const res = await runRevise({
     paperRoot: root, n: 1, slug: 'arrays', yolo: false,
@@ -205,7 +180,7 @@ const GATE_LEFT = '2 other citation(s) of [@ghost2099] are left as they are: ver
 const APPLIED_LEFT = '2 other citation(s) of [@ghost2099] make other claims and are unchanged: verify flags them again, and revise proposes a repair for each.';
 
 test('a swap that leaves other citations of the key says so in its own words at the gate, in the kept change and once applied', async () => {
-  const draft = DRAFT.replaceAll('numpy-braced', 'ghost2099');
+  const draft = FAILED_DRAFT;
   const rows = [renderPass1VerdictRow('ghost2099', 'FABRICATED', 0, 0, 'DOI did not resolve')];
   const root = seed(draft, rows);
   const { res, shown } = await revise(root, proposal('swap', 'ghost2099', 'higgs-mass'));
@@ -227,15 +202,11 @@ test('a swap that leaves other citations of the key says so in its own words at 
 });
 
 test('the approver is handed each change as its before and after only, and a count of untouched citations only when there are some', async () => {
-  const draft = DRAFT.replaceAll('numpy-braced', 'ghost2099');
-  const swapRoot = seed(draft, [renderPass1VerdictRow('ghost2099', 'FABRICATED', 0, 0, 'DOI did not resolve')]);
+  const swapRoot = seed(FAILED_DRAFT, [renderPass1VerdictRow('ghost2099', 'FABRICATED', 0, 0, 'DOI did not resolve')]);
   const swap = await revise(swapRoot, proposal('swap', 'ghost2099', 'higgs-mass'));
   assert.equal(swap.res.accepted, true, swap.res.message);
   assert.deepEqual(swap.shown[0]!.context, {
-    changes: [{
-      before: `NumPy offers what its authors call "${QUOTE}" [@ghost2099, p. 4].`,
-      after: `NumPy offers what its authors call "${QUOTE}" [@higgs-mass, p. 4].`,
-    }],
+    changes: [{ before: `${CLAIM} [@ghost2099, p. 4].`, after: `${CLAIM} [@higgs-mass, p. 4].` }],
     unchanged: 2,
   });
 
