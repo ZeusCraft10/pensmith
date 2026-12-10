@@ -55,6 +55,7 @@ import {
   findUnparseableCitations,
   inSorted,
   isIdentifierKind,
+  LINE_MARKER,
   OBJECT_MARK,
   QUOTE_MARKERS,
   rawCitationsInProse,
@@ -439,7 +440,7 @@ const printedText = (s: string): string =>
  * read from Pandoc's prose or TeX is one a row already names: without a
  * heading's `#` marks or a list item's marker before it.
  */
-const asPrinted = (s: string): string => printedText(s.replace(/^(?:#{1,6}|[-*+]|\d{1,3}[.)])[ \t]+/, ''));
+const asPrinted = (s: string): string => printedText(s.replace(LINE_MARKER, ''));
 
 /** `s` with no space in it: Pandoc prints a line break, an escaped space or `&nbsp;` where a draft has a space, or the other way round. */
 const unspaced = (s: string): string => s.replace(/\s+/g, '');
@@ -516,17 +517,17 @@ function quotedMarkers(inDraft: readonly string[], inPandocQuotations: readonly 
 }
 
 /**
- * Whether `row`, a row's token as printed (asPrinted), holds `printed`, a
- * token read from Pandoc's prose: its text, or, where an object mark
- * stands in it for a formula or a code span the row holds as typed, its
- * parts around each mark, in order.
+ * Whether `row`, a row's token as printed (asPrinted), holds a token read
+ * from Pandoc's prose: its text, or, where an object mark stands in it for
+ * a formula or a code span the row holds as typed, its parts around each
+ * mark, in order. `parts` are those parts, each trimmed.
  */
-function holdsPrinted(row: string, printed: string): boolean {
+function holdsPrinted(row: string, parts: readonly string[]): boolean {
   let from = 0;
-  for (const part of printed.split(OBJECT_MARK)) {
-    const at = row.indexOf(part.trim(), from);
+  for (const part of parts) {
+    const at = row.indexOf(part, from);
     if (at < 0) return false;
-    from = at + part.trim().length;
+    from = at + part.length;
   }
   return true;
 }
@@ -586,7 +587,7 @@ export async function runPass1(
   // The row key for text that is not a citation is the text itself, on one
   // line: a draft wrapped mid-citation must still give a row compile reads.
   const quotedInDraft: string[] = [];
-  const rawRows = findRawCitations(draftMd, cites, { ...opts, quotedMarkers: quotedInDraft });
+  const rawRows = findRawCitations(draftMd, cites, opts, quotedInDraft);
   for (const raw of rawRows) {
     results.push({
       citekey: oneLine(raw.raw), verdict: 'RAW_CITATION', titleJW: 0, authorJW: 0,
@@ -605,7 +606,8 @@ export async function runPass1(
   const named = rawRows.map((r) => asPrinted(oneLine(r.raw)));
   const report = (kind: RawCitationKind, raw: string, where: string, passes?: (printed: string) => boolean): void => {
     const printed = asPrinted(oneLine(raw));
-    if (named.some((n) => holdsPrinted(n, printed)) || passes?.(printed)) return;
+    const parts = printed.split(OBJECT_MARK).map((part) => part.trim());
+    if (named.some((n) => holdsPrinted(n, parts)) || passes?.(printed)) return;
     named.push(printed);
     // A whole entry may hold a formula or a code span, which stands in its row as `…`.
     const citekey = oneLine(raw.replaceAll(OBJECT_MARK, '…'));
@@ -639,9 +641,9 @@ export async function runPass1(
     const isQuoted = quotedMarkers(quotedInDraft, quotedInProse);
     for (const raw of printedRows) {
       const where = `Pandoc prints it as text: "${excerpt(shown, raw.start, raw.raw.length)}", where the verifier's own reading of the draft found none`;
-      const passes = raw.whole || isIdentifierKind(raw.kind) ? undefined
-        : raw.quoted ? (printed: string): boolean => isQuoted(printed) || isEscaped(printed)
-          : isEscaped;
+      const quoted = raw.kind === 'numeric' && inSorted(prose.plainQuotations, raw.start);
+      const passes = (printed: string): boolean =>
+        !raw.whole && !isIdentifierKind(raw.kind) && ((quoted && isQuoted(printed)) || isEscaped(printed));
       report(raw.kind, raw.raw, where, passes);
     }
   }

@@ -178,9 +178,7 @@ export function structureTexmathCannotRead(tex: string, { inline = false } = {})
     if (m[0] === '%') {
       if (inText) continue;
       const lineEnd = inline ? -1 : tex.indexOf('\n', m.index);
-      const end = lineEnd < 0 ? tex.length : lineEnd;
-      if (tex.slice(m.index + 1, end).trim() !== '') return true;
-      token.lastIndex = end;
+      if (tex.slice(m.index + 1, lineEnd < 0 ? tex.length : lineEnd).trim() !== '') return true;
     } else if (m[0] === '$') {
       if (top?.text === true) top.math = !top.math;
     } else if (name === undefined) {

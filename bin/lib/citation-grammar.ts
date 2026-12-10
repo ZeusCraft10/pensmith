@@ -1285,7 +1285,8 @@ function pushOpeners(
   // the margin of the block the note or the definition stands in, as it reads
   // a line after a blank one from four columns past that margin (its
   // `reach`), so the line stands as far past `reach` as it stands past that
-  // margin.
+  // margin. It reaches the note or the definition there, which closeOpeners
+  // then leaves open.
   let frame = -1;
   if (opens && lazy) {
     frame = open.length - 1;
@@ -1296,10 +1297,8 @@ function pushOpeners(
     if (frame >= 0) {
       const { reach } = open[frame]!;
       if (col < reach) col = reach + Math.max(0, col - (reach - 4));
-      while (open.length > frame + 1 && open.at(-1)!.reach > col) open.pop();
-    } else if (opens) {
-      closeOpeners(open, col);
     }
+    if (opens) closeOpeners(open, col);
     open.push({ kind: 'item', marker: col, text: col + w, reach: col + w, maybe: !opens, block });
     const after = indentAndText(t.slice(w));
     t = after.t;
@@ -1818,8 +1817,6 @@ export interface RawCitation {
   raw: string;
   /** An entry read as its whole line: a reference list's heading or one of its entries, or a list item shaped like an entry. */
   whole?: true;
-  /** A numeric marker in Pandoc's printed prose that stands in a quotation between marks Pandoc reads none in (PrintedProse's `plainQuotations`). */
-  quoted?: true;
 }
 
 export interface RawCitationOptions {
@@ -1830,12 +1827,6 @@ export interface RawCitationOptions {
    * commands it holds.
    */
   unconvertedMath?: ReadonlySet<string>;
-  /**
-   * Filled with each numeric marker passed over as a quotation's own, in
-   * order: the markers that the check of the quotation against its source
-   * covers.
-   */
-  quotedMarkers?: string[];
 }
 
 // The months, and their abbreviations before a full stop.
@@ -1939,7 +1930,10 @@ const NAME_FIRST = String.raw`${SURNAME_ANY},[ \t]+${GIVEN_NAMES}`;
 const GIVEN_FIRST = String.raw`${GIVEN_NAMES}[ \t]+${SURNAME_ANY}`;
 const VANCOUVER_NAME = String.raw`${SURNAME_ANY}[ \t]+\p{Lu}{1,3}`;
 const ENTRY_AUTHORS = String.raw`(?:${NAME_FIRST}(?:,?[ \t]+(?:and|&)[ \t]+(?:${NAME_FIRST}|${GIVEN_FIRST})|,[ \t]+${NAME_FIRST})*|${VANCOUVER_NAME}(?:,[ \t]+${VANCOUVER_NAME})*)(?:,?[ \t]+et[ \t]+al)?`;
-const LIST_MARKER = String.raw`^ {0,3}(?:[-*+]|\d{1,3}[.)]|\[\d{1,3}\])[ \t]+`;
+const BULLET_OR_NUMBER = String.raw`[-*+]|\d{1,3}[.)]`;
+const LIST_MARKER = String.raw`^ {0,3}(?:${BULLET_OR_NUMBER}|\[\d{1,3}\])[ \t]+`;
+/** The marker a typed citation's text may start with: a heading's `#` marks, or a list item's bullet or number. */
+export const LINE_MARKER = new RegExp(String.raw`^(?:#{1,6}|${BULLET_OR_NUMBER})[ \t]+`);
 // The end of an entry's segment: `.`, `?` or `!`, maybe inside closing quotes or emphasis.
 const SEGMENT_END = String.raw`[.?!]["”’*_]*[ \t]+`;
 const ENTRY_BODY = String.raw`${ENTRY_AUTHORS}\.?(?<=\.)[ \t]+[^\n]{0,300}?${SEGMENT_END}[^\n]{0,300}?(?<![\p{L}\p{N}])(?:1[5-9]\d\d|20\d\d)[a-z]?(?![\p{L}\p{N}])[^\n]*`;
@@ -2343,8 +2337,10 @@ interface TypedReading {
   taken: Range[];
   /** Whether a match of a pattern that a formula holds as often (`mathlike`) at `i` is part of a formula. */
   inFormula(i: number): boolean;
-  /** Whether the numeric marker `raw` at `i` is passed over: one in math, or in a quotation (the source's own). */
-  numericExempt(i: number, raw: string): boolean;
+  /** Whether a numeric marker at `i` stands in math, where it is an interval as often (`[1, 2]`) and is passed over. */
+  numericInMath(i: number): boolean;
+  /** Whether a numeric marker at `i` stands in a quotation, where it is the source's own and is passed over. */
+  inQuotation(i: number): boolean;
   /** Whether `i` stands in a citation's own text. */
   inCitation(i: number): boolean;
   /** The citation texts in which an author and year with no bracket count, each with the keys it holds. */
@@ -2367,9 +2363,10 @@ interface TypedReading {
  * The typed citations in `text`, read as `r` says, in document order: the
  * patterns of typedCitationPatterns, then the entries under a reference
  * list's heading, list items shaped like an entry, and an author and year
- * with no bracket in a citation's own text.
+ * with no bracket in a citation's own text. `quotedMarkers` is filled with
+ * each numeric marker passed over as a quotation's own, in order.
  */
-function readTypedCitations(text: string, r: TypedReading): RawCitation[] {
+function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: string[]): RawCitation[] {
   const patterns = typedCitationPatterns();
   const { taken } = r;
   const overlaps = (a: number, b: number): boolean => taken.some(([x, y]) => a < y && b > x);
@@ -2380,7 +2377,13 @@ function readTypedCitations(text: string, r: TypedReading): RawCitation[] {
     const end = start + raw.length;
     if (raw.length === 0 || overlaps(start, end) || (opts.mathlike && r.inFormula(start))) return;
     if (r.escapes && (text[start] === '(' || text[start] === '[') && escapedAt(text, start)) return;
-    if (kind === 'numeric' && r.numericExempt(start, raw)) return;
+    if (kind === 'numeric') {
+      if (r.numericInMath(start)) return;
+      if (r.inQuotation(start)) {
+        quotedMarkers?.push(raw);
+        return;
+      }
+    }
     if (!opts.whole && r.parted(kind, start, end)) return;
     out.push({ kind, start, end, raw, ...(opts.whole ? { whole: true as const } : {}) });
     taken.push([start, end]);
@@ -2447,9 +2450,10 @@ function readTypedCitations(text: string, r: TypedReading): RawCitation[] {
  * left needs its context: a citation's prefix and suffix, where a locator
  * (`vol. 2, p. 45`) is no entry and an author and year with no bracket is a
  * second work; Pandoc's quotations, where a numeric marker is the source's
- * own (one between marks Pandoc reads no quotation in is given as `quoted`,
- * for Pass 1 to say whether the grammar read it in a quotation); the object
- * marks, whose two sides Pandoc prints apart (`Smith [@k]
+ * own (one between marks Pandoc reads no quotation in, PrintedProse's
+ * `plainQuotations`, is given like any other, for Pass 1 to say whether the
+ * grammar read it in a quotation); the object marks, whose two sides Pandoc
+ * prints apart (`Smith [@k]
  * (2020)`); the tables and figures, where a cell or a caption on its line
  * is no reference list's heading; and the inline elements, where a name or a title in an element
  * of its own and the year out of it are no author and year (`*Origin of
@@ -2463,31 +2467,23 @@ function readTypedCitations(text: string, r: TypedReading): RawCitation[] {
  * each numeric marker passed over in a quotation of Pandoc's, in order.
  */
 export function rawCitationsInProse(prose: PrintedProse, quotedMarkers?: string[]): RawCitation[] {
-  const { text, citationTexts, quotations, plainQuotations, elements, tables } = prose;
-  const quotedAt = new Set<number>();
+  const { text, citationTexts, quotations, elements, tables } = prose;
   // Whether an inline element holds every letter of the text from `start` to
   // `end` that is no part of the year, and not the whole of that text.
   const nameInElement = (start: number, end: number): boolean =>
     elements.some(([a, b]) => b > start && a < end && (a > start || b < end)
       && !/\p{L}/u.test(text.slice(start, Math.max(start, a)) + text.slice(Math.min(end, b), end)));
-  const found = readTypedCitations(text, {
+  return readTypedCitations(text, {
     taken: [],
     inFormula: () => false,
-    numericExempt: (i, raw) => {
-      if (!inRanges(quotations, i)) return false;
-      if (quotedMarkers && !quotedAt.has(i)) {
-        quotedAt.add(i);
-        quotedMarkers.push(raw);
-      }
-      return true;
-    },
+    numericInMath: () => false,
+    inQuotation: (i) => inRanges(quotations, i),
     inCitation: (i) => inRanges(citationTexts, i),
     texts: () => citationTexts.map(([start, end]) => ({ start, end, keys: [] })),
     escapes: false,
     mayHead: (i) => !inRanges(tables, i),
     parted: (kind, start, end) => text.slice(start, end).includes(OBJECT_MARK) || (kind === 'author-year' && nameInElement(start, end)),
-  });
-  return found.map((c) => (c.kind === 'numeric' && inSorted(plainQuotations, c.start) ? { ...c, quoted: true as const } : c));
+  }, quotedMarkers);
 }
 
 /**
@@ -2505,7 +2501,8 @@ export function rawCitationsInTypedMath(tex: string): RawCitation[] {
   return readTypedCitations(tex, {
     taken: [],
     inFormula: () => false,
-    numericExempt: () => true,
+    numericInMath: () => true,
+    inQuotation: () => false,
     inCitation: () => false,
     texts: () => [],
     escapes: true,
@@ -2528,9 +2525,16 @@ export function rawCitationsInTypedMath(tex: string): RawCitation[] {
  * math too, so a prefixed identifier, a link or an author and year there is
  * typed text; only a bare DOI-like number and the volume and page forms of
  * an entry are taken for part of a formula, and then only where Pandoc
- * prints a formula (mathOutsideText).
+ * prints a formula (mathOutsideText). `quotedMarkers` is filled with each
+ * numeric marker passed over as a quotation's own, in order: the markers
+ * that the check of the quotation against its source covers.
  */
-export function findRawCitations(md: string, cites: readonly Citation[] = findCitations(md), opts: RawCitationOptions = {}): RawCitation[] {
+export function findRawCitations(
+  md: string,
+  cites: readonly Citation[] = findCitations(md),
+  opts: RawCitationOptions = {},
+  quotedMarkers?: string[],
+): RawCitation[] {
   const { code, math, notProse } = structureOf(md);
   const spans = cites.map(keySpans);
   const unconverted = new Set([...(opts.unconvertedMath ?? [])].map(spacedTex));
@@ -2545,20 +2549,11 @@ export function findRawCitations(md: string, cites: readonly Citation[] = findCi
     return inSorted(parts, i);
   };
   let quoted: Range[] | null = null;
-  const quotedAt = new Set<number>();
-  const inQuotation = (i: number, raw: string): boolean => {
-    quoted ??= findQuotes(md, cites).map((q): Range => [q.start, q.end]);
-    if (!inRanges(quoted, i)) return false;
-    if (opts.quotedMarkers && !quotedAt.has(i)) {
-      quotedAt.add(i);
-      opts.quotedMarkers.push(raw);
-    }
-    return true;
-  };
   return readTypedCitations(md, {
     taken: [...code, ...spans.flat()],
     inFormula,
-    numericExempt: (i, raw) => inSorted(math, i) || inQuotation(i, raw),
+    numericInMath: (i) => inSorted(math, i),
+    inQuotation: (i) => inRanges(quoted ??= findQuotes(md, cites).map((q): Range => [q.start, q.end]), i),
     inCitation: (i) => cites.some((c) => i >= c.start && i < c.end),
     // A citation's own text, and a bracket that is no cluster around a
     // narrative citation, read between their keys.
@@ -2574,7 +2569,7 @@ export function findRawCitations(md: string, cites: readonly Citation[] = findCi
     escapes: true,
     mayHead: () => true,
     parted: () => false,
-  });
+  }, quotedMarkers);
 }
 
 /** A bracketed group that was meant as a citation but has no key that parses. */
@@ -2679,6 +2674,8 @@ function markClosesAt(md: string, j: number, mark: QuoteMark, width: number): bo
 // The marks Pandoc pairs itself: a quotation between them is one it reads
 // (`Quoted`), and one it leaves unpaired opens none in what it prints.
 const PANDOC_PAIRED_MARKS = '"“\'‘';
+// A mark that may open a quotation Pandoc reads none in.
+const PLAIN_OPENING_MARK = new RegExp(`[${Object.keys(QUOTE_MARKS).filter((m) => !PANDOC_PAIRED_MARKS.includes(m)).join('')}]|\`\``);
 
 /**
  * The spans of `text`, Pandoc's printed prose, that stand between quotation
@@ -2698,6 +2695,8 @@ export function quotationsInPlainMarks(
   notes: ReadonlyMap<number, number>,
   citationTexts: ReadonlyArray<readonly [number, number]>,
 ): Range[] {
+  // Most prose holds none of those marks, and then no character need be read.
+  if (!PLAIN_OPENING_MARK.test(text)) return [];
   const out: Range[] = [];
   const read = (from: number, to: number): void => {
     // Where a mark out of any citation's text found no closer, up to where
