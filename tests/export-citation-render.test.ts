@@ -17,7 +17,7 @@ import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { exportDraft, ExportError } from '../bin/lib/exporter.js';
 import { compiledPaper, needsTool, nothingExported, pathWithoutPandoc, refusedDone, runCli } from './lib/export-fixture.js';
-import { writtenSection } from './lib/verify-cli.js';
+import { verifyWritten, writtenSection, type VerifiedSection } from './lib/verify-cli.js';
 
 // zeta2020 sorts after alpha2019 by key and by author, but the text cites it first.
 const BIB = [
@@ -153,6 +153,13 @@ const INNER_DRAFT = `# Introduction\n\nBarrages trap sediment ${INNER}.\n`;
 const BOTH_CITED = '# Introduction\n\nBarrages trap sediment [@zeta2020; @alpha2019].\n';
 const INNER_ROW = /\[@zeta2020, @alpha2019\]\S* is UNPARSEABLE — a second key, @alpha2019,[^\n]*\[@a; @b\]/;
 
+/** A section both works are assigned to, whose draft is then `draft`, run through `pensmith verify 1`. */
+function verifyWithBothAssigned(draft: string, env: Record<string, string> = {}): VerifiedSection {
+  const written = writtenSection(BOTH_CITED, CHECKED_BIB);
+  writeFileSync(join(written.section, 'DRAFT.md'), draft);
+  return verifyWritten(written, env);
+}
+
 /** A one-section paper, verified and compiled, that cites both works; `draft` is its section's text. */
 const paperCitingBoth = (draft: string): Promise<string> =>
   compiledPaper({ title: 'Tidal Barrages', bib: CHECKED_BIB, sections: [{ slug: 'intro', title: 'Introduction', draft, sources: ['zeta2020', 'alpha2019'] }] });
@@ -160,11 +167,8 @@ const paperCitingBoth = (draft: string): Promise<string> =>
 for (const [label, env] of [['with Pandoc', {}], ['without Pandoc', { PATH: pathWithoutPandoc() }]] as const) {
   test(`verify ${label}: a second key inside a citation's brackets fails the section (exit 2), and the row says how to write the two`, label === 'with Pandoc' ? needsTool('pandoc') : {}, () => {
     // Both works are assigned to the section; the draft then holds the bracket.
-    const { root, section } = writtenSection(BOTH_CITED, CHECKED_BIB);
-    writeFileSync(join(section, 'DRAFT.md'), INNER_DRAFT);
-    const r = runCli(['verify', '1'], root, env);
-    assert.equal(r.status, 2, r.stdout + r.stderr);
-    const record = JSON.parse(readFileSync(join(section, 'VERIFICATION.json'), 'utf8')) as { status: string; citations: Array<{ citekey: string; verdict: string; reason: string }> };
+    const { status, out, record } = verifyWithBothAssigned(INNER_DRAFT, env);
+    assert.equal(status, 2, out);
     assert.equal(record.status, 'failed');
     const row = record.citations.find((c) => c.verdict === 'UNPARSEABLE');
     assert.equal(row?.citekey, INNER, JSON.stringify(record.citations, null, 1));
@@ -226,11 +230,8 @@ const ONLY_PANDOC_DRAFT = `# Introduction\n\nBarrages trap sediment ${ONLY_PANDO
 
 for (const [label, env] of [['with Pandoc', {}], ['without Pandoc', { PATH: pathWithoutPandoc() }]] as const) {
   test(`verify ${label}: a second key after a bracket inside a citation's brackets fails the section (exit 2), in one row`, label === 'with Pandoc' ? needsTool('pandoc') : {}, () => {
-    const { root, section } = writtenSection(BOTH_CITED, CHECKED_BIB);
-    writeFileSync(join(section, 'DRAFT.md'), NESTED_DRAFT);
-    const r = runCli(['verify', '1'], root, env);
-    assert.equal(r.status, 2, r.stdout + r.stderr);
-    const record = JSON.parse(readFileSync(join(section, 'VERIFICATION.json'), 'utf8')) as { status: string; citations: Array<{ citekey: string; verdict: string; reason: string }> };
+    const { status, out, record } = verifyWithBothAssigned(NESTED_DRAFT, env);
+    assert.equal(status, 2, out);
     assert.equal(record.status, 'failed');
     const rows = record.citations.filter((c) => c.verdict === 'UNPARSEABLE');
     assert.deepEqual(rows.map((c) => c.citekey), [NESTED], JSON.stringify(record.citations, null, 1));
@@ -240,11 +241,8 @@ for (const [label, env] of [['with Pandoc', {}], ['without Pandoc', { PATH: path
 }
 
 test("verify with Pandoc: a citation only Pandoc reads inside another fails the section (exit 2), by Pandoc's reading", needsTool('pandoc'), () => {
-  const { root, section } = writtenSection(BOTH_CITED, CHECKED_BIB);
-  writeFileSync(join(section, 'DRAFT.md'), ONLY_PANDOC_DRAFT);
-  const r = runCli(['verify', '1'], root);
-  assert.equal(r.status, 2, r.stdout + r.stderr);
-  const record = JSON.parse(readFileSync(join(section, 'VERIFICATION.json'), 'utf8')) as { status: string; citations: Array<{ citekey: string; verdict: string; reason: string }> };
+  const { status, out, record } = verifyWithBothAssigned(ONLY_PANDOC_DRAFT);
+  assert.equal(status, 2, out);
   assert.equal(record.status, 'failed');
   const rows = record.citations.filter((c) => c.verdict === 'UNPARSEABLE');
   assert.deepEqual(rows.map((c) => c.citekey), ['@alpha2019 inside the citation of @zeta2020'], JSON.stringify(record.citations, null, 1));
@@ -303,21 +301,15 @@ const NOTE_WITH_UNKNOWN_WORK = '# Introduction\n\nBarrages trap sediment.^[See @
 for (const [label, env] of [['with Pandoc', {}], ['without Pandoc', { PATH: pathWithoutPandoc() }]] as const) {
   const tool = label === 'with Pandoc' ? needsTool('pandoc') : {};
   test(`verify ${label}: an inline note that cites two works verifies, with each work checked`, tool, () => {
-    const { root, section } = writtenSection(BOTH_CITED, CHECKED_BIB);
-    writeFileSync(join(section, 'DRAFT.md'), NOTE_DRAFT);
-    const r = runCli(['verify', '1'], root, env);
-    assert.equal(r.status, 0, r.stdout + r.stderr);
-    const record = JSON.parse(readFileSync(join(section, 'VERIFICATION.json'), 'utf8')) as { status: string; citations: Array<{ citekey: string; verdict: string }> };
+    const { status, out, record } = verifyWithBothAssigned(NOTE_DRAFT, env);
+    assert.equal(status, 0, out);
     assert.equal(record.status, 'verified');
     assert.deepEqual(record.citations.map((c) => [c.citekey, c.verdict]), [['zeta2020', 'OK'], ['alpha2019', 'OK']]);
   });
 
   test(`verify ${label}: the second work of an inline note is checked like any other, and one with no entry fails the section (exit 2)`, tool, () => {
-    const { root, section } = writtenSection(BOTH_CITED, CHECKED_BIB);
-    writeFileSync(join(section, 'DRAFT.md'), NOTE_WITH_UNKNOWN_WORK);
-    const r = runCli(['verify', '1'], root, env);
-    assert.equal(r.status, 2, r.stdout + r.stderr);
-    const record = JSON.parse(readFileSync(join(section, 'VERIFICATION.json'), 'utf8')) as { status: string; citations: Array<{ citekey: string; verdict: string }> };
+    const { status, out, record } = verifyWithBothAssigned(NOTE_WITH_UNKNOWN_WORK, env);
+    assert.equal(status, 2, out);
     assert.equal(record.status, 'failed');
     assert.deepEqual(record.citations.map((c) => [c.citekey, c.verdict]), [['zeta2020', 'OK'], ['ghost2021', 'FABRICATED']]);
   });

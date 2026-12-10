@@ -39,12 +39,20 @@ export function writtenSection(draft: string, bib: string): { root: string; sect
   return { root, section };
 }
 
-/** writtenSection(draft, bib) run through `pensmith verify 1` in the real CLI. */
-export function verifySection(draft: string, bib: string, env: Record<string, string> = {}): VerifiedSection {
-  const { root, section } = writtenSection(draft, bib);
+/**
+ * A written section (writtenSection) run through `pensmith verify 1` in the
+ * real CLI. A test that puts another draft in the section first, one citing
+ * keys the first was assigned, calls this itself.
+ */
+export function verifyWritten({ root, section }: { root: string; section: string }, env: Record<string, string> = {}): VerifiedSection {
   const r = runCli(['verify', '1'], root, env);
   const record = JSON.parse(readFileSync(join(section, 'VERIFICATION.json'), 'utf8')) as VerificationRecord;
   return { root, status: r.status, out: r.stdout + r.stderr, record };
+}
+
+/** writtenSection(draft, bib) run through `pensmith verify 1` in the real CLI. */
+export function verifySection(draft: string, bib: string, env: Record<string, string> = {}): VerifiedSection {
+  return verifyWritten(writtenSection(draft, bib), env);
 }
 
 /** A section's draft with one sentence citing each of `keys`. */
