@@ -118,13 +118,26 @@ const isCodeFileName = (name: string): boolean => {
   return m !== null && CODE_ENDINGS.has(m[1]!.toLowerCase());
 };
 
+// The generic endings, which a web address carries far more often than a name
+// does. Spelled `NET`, all in capitals, the ending is a framework's
+// (`Microsoft.NET`, `Infer.NET`): the frameworks are written that way and a
+// web address almost never is.
+const GENERIC_WEB_ENDINGS = new Set(['com', 'org', 'net', 'edu', 'gov', 'int', 'mil', 'info', 'biz']);
+const isGenericWebEnding = (ending: string): boolean =>
+  ending !== 'NET' && GENERIC_WEB_ENDINGS.has(ending.toLowerCase());
+
 /**
  * Whether `link`, a domain and path with no scheme, reads as a web address
  * rather than a dotted name before a slash. A name written all in capitals
  * (`ASP.NET/MVC`, `VB.NET/WinForms`) is a framework's, and so are two
- * capitalised names on either side of the slash (`Socket.IO/Redis`,
- * `Microsoft.NET/Mono`, `Phys.Rev/Lett`): the name starts with a capital,
- * its ending has one, and so does what follows the slash. Any other name is
+ * capitalised names on either side of one slash (`Socket.IO/Redis`,
+ * `Microsoft.NET/Mono`, `Phys.Rev/Lett`): the name has two labels and starts
+ * with a capital, its ending has one, and one capitalised name follows the
+ * slash. A generic web ending is never such a name's, however it is spelled
+ * (`Example.Com/Report`, `Example.COM/About`), and neither is a name with
+ * more labels or a longer path (`GitHub.Io/Owner/Repo`). No other ending is
+ * told apart from a name's, so `Europa.Eu/Report` still reads as two names,
+ * and `Example.NET/About` as a framework's. Any other name is
  * a domain, whatever the case of its ending (`Example.COM/about`), unless
  * that ending is a file or framework ending too and the name has only two
  * labels. Such a name is a file name when it reads as one: its first label
@@ -138,11 +151,15 @@ function webLikeDomain(link: string): boolean {
   const host = link.slice(0, slash);
   if (!/[a-z]/.test(host)) return false;
   const labels = host.split('.');
-  const last = labels[labels.length - 1]!;
-  const next = link.slice(slash + 1).split('/')[0]!;
-  if (/^[A-Z]/.test(labels[0]!) && /[A-Z]/.test(last) && /^[A-Z]/.test(next)) return false;
-  if (labels.length >= 3 || !CODE_ENDINGS.has(last.toLowerCase())) return true;
-  if (/[A-Z]/.test(labels[0]!)) return false;
+  if (labels.length >= 3) return true;
+  // WEB_LINK gives a domain at least two labels, so these are both of them.
+  const [first, last] = labels as [string, string];
+  const path = link.slice(slash + 1);
+  const next = path.split('/')[0]!;
+  const twoNames = next === path && !isGenericWebEnding(last) && /^[A-Z]/.test(first) && /[A-Z]/.test(last) && /^[A-Z]/.test(next);
+  if (twoNames) return false;
+  if (!CODE_ENDINGS.has(last.toLowerCase())) return true;
+  if (/[A-Z]/.test(first)) return false;
   return !isCodeFileName(next);
 }
 

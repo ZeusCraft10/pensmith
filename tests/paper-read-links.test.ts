@@ -22,12 +22,14 @@ import {
 } from '../bin/lib/atomic-write.js';
 import { readGoalFromConfig } from '../bin/cli/goal-config.js';
 import { resolveCitationStyle } from '../bin/lib/citation-style.js';
-import { readGptzeroConsent } from '../bin/lib/honesty.js';
+import { readGptzeroConsent, scoreHonestyWithOptions } from '../bin/lib/honesty.js';
 import { readPaperConfigStrict, readProjectConfig } from '../bin/lib/project-config.js';
 import { scriptedCli } from './lib/cli-env.js';
 import { filesUnder } from './lib/files.js';
 import { compiledPaper, runCli, startedPaper } from './lib/export-fixture.js';
 import { INTAKE_ANSWERS_JSON } from './lib/intake-answers.js';
+import { modelCalls } from './lib/scripted-model.js';
+import { citingDraft, VISIBLE_ISLANDS_BIB, writtenSection } from './lib/verify-cli.js';
 
 const SCOPES_MODEL = fileURLToPath(new URL('./lib/research-queries-generator.ts', import.meta.url));
 const SECRET = 'H7F-SECRET-NEVER-READ-5c1e';
@@ -172,6 +174,81 @@ test('every guarded reader refuses a path whose real path leaves .paper/, and re
   assert.throws(() => readFileGuardedSync(join(paper, 'nothing.md')), { code: 'ENOENT' });
 });
 
+// The source evaluator's model call reads the cost cap from config.toml. The
+// topic disambiguator's call reads it first on a fresh run, but not when the
+// scope was already chosen: answering a kept scope gate goes straight to the
+// search and the evaluator. Research took that refusal for an evaluator that
+// gave no usable answer, warned, and asked the author to choose candidates.
+test('research refuses a config.toml linked out of .paper/ when the source evaluator is its first reader, and asks nothing', () => {
+  const root = tmp('linked-config-evaluator');
+  mkdirSync(join(root, '.paper'));
+  writeFileSync(join(root, '.paper', 'INTAKE.md'), '# Intake\n\nTopic: a topic no recorded registry answers\nDiscipline: other\n');
+  // A first query Crossref answers with works, so there are candidates to judge.
+  const run = scriptedCli(SCOPES_MODEL, { RESEARCH_QUERIES_FIRST: 'citekey stability first run' });
+  const asked = run(root, ['research', '--queries=1']);
+  assert.equal(asked.status, 3, asked.stdout + asked.stderr);
+  // The decision must be the last JSON line on stdout, and the whole of it; pendingDecision would also accept text before it or a JSON line after it.
+  const scope = JSON.parse(asked.stdout.trim().split('\n').filter((l) => l.startsWith('{')).pop() ?? '{}') as { gate?: string; ref?: string };
+  assert.equal(scope.gate, 'research-scope', asked.stdout);
+
+  linkTo(join(root, '.paper', 'config.toml'), outsideFile('config.toml', `# ${SECRET}\n[budget]\ncost_cap_usd = 100\n`));
+  const r = run(root, ['gate', 'answer', scope.ref ?? '', 'three queries']);
+  assertRefusedRead(r, 'config.toml');
+  assert.doesNotMatch(r.stdout + r.stderr, /source evaluator gave no usable answer/, 'the refusal was reported as a bad evaluation');
+  assert.ok(!existsSync(join(root, '.paper', 'gates', 'research-candidates.json')), 'a candidate gate was opened');
+  assert.ok(!existsSync(join(root, '.paper', 'LIBRARY.json')), 'candidates were kept');
+});
+
+// verify's only model calls are its advisory passes, so they are the first to
+// read the cost cap from config.toml: Pass 2 for a cited claim, Pass 4 for an
+// uncited sentence that may be one. Each took the refusal for a model error
+// (Pass 2 wrote it into VERIFICATION.md as the reason for an UNCLEAR verdict)
+// and verify went on to record the section.
+for (const [pass, step, draft, bib] of [
+  ['Pass 2', 'claim-support', citingDraft(['islands']), VISIBLE_ISLANDS_BIB('islands')],
+  ['Pass 4', 'orphan-label', 'Screen time before bed is common among adolescents today.\n', ''],
+] as const) {
+  test(`verify refuses a config.toml linked out of .paper/ when ${pass} is its first reader, and records nothing`, () => {
+    const { root, section } = writtenSection(draft, bib);
+    const log = join(tmp('log'), 'requests.jsonl');
+    const run = scriptedCli(SCOPES_MODEL, { PENSMITH_JOURNEY_LOG: log });
+
+    // With a config.toml of the paper's own, the pass asks the model: the
+    // refusal below is the link's, not a pass that never ran.
+    writeFileSync(join(root, '.paper', 'config.toml'), '[budget]\ncost_cap_usd = 100\n');
+    const plain = run(root, ['verify', '1']);
+    assert.equal(plain.status, 0, plain.stdout + plain.stderr);
+    assert.deepEqual(modelCalls(log).map((c) => c.step), [step], 'the pass under test makes the only model call');
+
+    linkTo(join(root, '.paper', 'config.toml'), outsideFile('config.toml', `# ${SECRET}\n[budget]\ncost_cap_usd = 100\n`));
+    // What a verify run records: the section's files and the cost ledger.
+    const recorded = (): string => textUnder(section) + readFileSync(join(root, '.paper', 'COSTS.jsonl'), 'utf8');
+    const before = recorded();
+    const r = run(root, ['verify', '1']);
+    assertRefusedRead(r, 'config.toml');
+    assert.doesNotMatch(r.stdout, /wrote \w+ VERIFICATION\.md/, 'verify recorded the section');
+    assert.equal(recorded(), before, 'the section record, PLAN.md or the cost ledger changed');
+    assert.deepEqual(modelCalls(log).map((c) => c.step), [step], 'the model was asked again');
+    assert.ok(!textUnder(join(root, '.paper')).includes(SECRET));
+  });
+}
+
+// done audits the whole paper with Pass 4 before anything else reads
+// config.toml. The refusal was dropped there too: done went on to send
+// phrases of the paper to the plagiarism search and to ask for the export
+// confirmation, and refused only once that was answered.
+test('done refuses a config.toml linked out of .paper/ when its whole-paper Pass 4 is the first reader, and asks nothing', async () => {
+  const root = await compiledPaper({ sections: [{ slug: 'intro', title: 'Introduction', draft: 'Screen time before bed is common among adolescents today.\n' }], bib: '' });
+  const log = join(tmp('log'), 'requests.jsonl');
+  const run = scriptedCli(SCOPES_MODEL, { PENSMITH_JOURNEY_LOG: log });
+  linkTo(join(root, '.paper', 'config.toml'), outsideFile('config.toml', `# ${SECRET}\n[budget]\ncost_cap_usd = 100\n`));
+  const r = run(root, ['done', '--format', 'md', '--raw']);
+  assertRefusedRead(r, 'config.toml');
+  assert.doesNotMatch(r.stdout, /"pending":/, 'done asked for the export confirmation');
+  assert.ok(!existsSync(join(root, '.paper', 'gates', 'export.json')), 'an export gate was kept');
+  assert.ok(!existsSync(log), 'the model was asked');
+});
+
 // .paper/config.toml holds the PII opt-in, the goal, the citation style and
 // the GPTZero consent. Its best-effort readers fall back to defaults for a
 // missing or broken file, but a link out of .paper/ is refused like any other
@@ -209,4 +286,24 @@ test('the goal, citation style, GPTZero consent and project readers refuse a con
   writeFileSync(join(root, '.paper', 'config.toml'), '[project\n');
   assert.deepEqual(readProjectConfig(root), {});
   assert.equal(readGoalFromConfig(root), 'draft');
+});
+
+// The GPTZero score is paid, so it reads the cost cap from config.toml as a
+// model call does. Any other failure there means "no score", which the report
+// names; the link's refusal must not become one. (done refuses earlier, on the
+// consent it keeps in the same file; this is the scorer on its own.)
+test('the GPTZero scorer refuses a config.toml linked out of .paper/ instead of skipping the score', async (t) => {
+  const { root } = await verifiedPaper();
+  linkTo(join(root, '.paper', 'config.toml'), outsideFile('config.toml', `# ${SECRET}\n[budget]\ncost_cap_usd = 100\n`));
+  const saved = process.env['GPTZERO_API_KEY'];
+  process.env['GPTZERO_API_KEY'] = 'test-key-never-sent';
+  t.after(() => {
+    if (saved === undefined) delete process.env['GPTZERO_API_KEY'];
+    else process.env['GPTZERO_API_KEY'] = saved;
+  });
+  await assert.rejects(
+    scoreHonestyWithOptions('Attention lets a model weigh every token.', { consentGranted: true, disclosed: true, paperRoot: root }),
+    (e: unknown) => e instanceof PaperLinkError && e.message.includes('config.toml'),
+  );
+  assert.ok(!existsSync(join(root, '.paper', 'COSTS.jsonl')), 'a score was charged');
 });

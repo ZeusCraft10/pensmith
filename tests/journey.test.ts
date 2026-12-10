@@ -40,6 +40,7 @@ import { docxParts } from './lib/docx-fixture.js';
 import { hasTool, pathWithoutPandoc } from './lib/export-fixture.js';
 import { fileHashes } from './lib/files.js';
 import { DRAFTS, QUOTE, SECTIONS, VISIBLE } from './lib/journey-generator.js';
+import { modelCalls } from './lib/scripted-model.js';
 
 const GENERATOR = fileURLToPath(new URL('./lib/journey-generator.ts', import.meta.url));
 
@@ -79,9 +80,6 @@ async function docxText(file: string): Promise<string> {
   return xml.split(/<w:p[ >]/).map((p) => p.replace(/<[^>]+>/g, '')).join('\n')
     .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"');
 }
-
-const modelCalls = (log: string): Array<{ step: string; shown: string[]; user: string }> =>
-  existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l) as { step: string; shown: string[]; user: string }) : [];
 
 /** The router's choice, from the line bare `pensmith` prints on stderr: `pensmith: → <step> — <why>`. */
 function decision(stderr: string): { step: string; why: string } | null {

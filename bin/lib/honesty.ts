@@ -23,7 +23,7 @@
 //     only at the call boundary).
 
 import path from 'node:path';
-import { readFileGuardedSync } from './atomic-write.js';
+import { PaperLinkError, readFileGuardedSync } from './atomic-write.js';
 import { packageRoot, paperConfigFile } from './paths.js';
 import { fetch as httpFetch, mayHaveReachedServer } from './http.js';
 import { isOfflineMode, OFFLINE_SKIP_NOTE } from './network-mode.js';
@@ -319,7 +319,8 @@ export async function decideGptzeroConsent(
  *     POST with the x-api-key header through the http.ts chokepoint; status
  *     !== 200 → null; parse defensively; appendCost AFTER a successful call.
  *
- * NEVER throws and NEVER logs the resolved key value (presence-check only).
+ * Never throws, except to refuse a link out of .paper/ (PaperLinkError), and
+ * NEVER logs the resolved key value (presence-check only).
  */
 async function scoreWithGptzero(
   text: string,
@@ -414,7 +415,10 @@ async function scoreWithGptzero(
       await charge(false);
       return parseGptzeroResponse(JSON.parse(resp.body));
     });
-  } catch {
+  } catch (err) {
+    // A config.toml linked out of .paper/, where the cost cap is kept, is a
+    // refusal of its own, not a missing score.
+    if (err instanceof PaperLinkError) throw err;
     // Transport / budget / parse error → clean null skip (advisory-never-throws,
     // Pitfall 4 429 handling). The key value never enters this catch path.
     return null;
@@ -475,7 +479,8 @@ export function selectBackend(config?: { honestyBackend?: string }, opts?: Gptze
  * Compute the detection-aware honesty score for `text`. Resolves the backend
  * via selectBackend and delegates to it. Absent key / no consent /
  * offline / unexpected response → null (clean skip). Advisory by
- * construction — never throws, never blocks export.
+ * construction: never throws, except to refuse a link out of .paper/
+ * (PaperLinkError), and its score never blocks export.
  */
 export async function scoreHonesty(
   text: string,

@@ -154,25 +154,25 @@ function asTunnelError(err: unknown): unknown {
 // undici's ProxyAgent only calls the promise form of connect().
 type ConnectFn = (o: Dispatcher.ConnectOptions) => Promise<Dispatcher.ConnectData>;
 
-// The CONNECT requests the proxy has not answered yet, numbered in the order
-// they were sent. A request waiting for its tunnel cannot be aborted on its own
-// (undici only aborts a request once it has a connection), so when one misses
-// its deadline, the CONNECT it is waiting on is aborted instead. That touches
-// nothing else: no other request is queued on a connection that is still being
-// opened, and tunnels that are already open are left as they are.
-let tunnelSeq = 0;
-const openingTunnels = new Map<number, AbortController>();
-
-/** The connection pool to the proxy itself, which carries the CONNECT requests. */
+/**
+ * The connection pool to the proxy itself, which carries the CONNECT requests.
+ *
+ * A request waiting for its tunnel cannot be aborted on its own (undici only
+ * aborts a request once it has a connection), so when one misses its deadline,
+ * the CONNECT it is waiting on is aborted instead: each CONNECT the proxy has
+ * not answered yet is kept on the attempt it was sent for (Attempt). That
+ * touches nothing else: no other request is queued on a connection that is
+ * still being opened, and tunnels that are already open are left as they are.
+ */
 function proxyClientFactory(origin: URL, opts: object): Dispatcher {
   const pool = new Pool(origin, opts as Pool.Options);
   const connect = pool.connect.bind(pool) as ConnectFn;
-  // Everything before the first await runs synchronously when undici calls
-  // this, so each CONNECT takes its number in dispatch order.
   const guarded: ConnectFn = async (o) => {
-    const id = ++tunnelSeq;
+    // Everything before the first await runs synchronously when undici calls
+    // this, so the attempt being dispatched is the one this CONNECT is for.
+    const attempt = dispatching;
     const controller = new AbortController();
-    openingTunnels.set(id, controller);
+    attempt?.tunnelsOpening.add(controller);
     const signal = o.signal instanceof AbortSignal
       ? AbortSignal.any([o.signal, controller.signal])
       : controller.signal;
@@ -181,27 +181,18 @@ function proxyClientFactory(origin: URL, opts: object): Dispatcher {
     } catch (err) {
       throw asTunnelError(err);
     } finally {
-      openingTunnels.delete(id);
+      attempt?.tunnelsOpening.delete(controller);
     }
   };
   Object.assign(pool, { connect: guarded });
   return pool;
 }
 
-/** The CONNECTs numbered first..last that the proxy has still not answered. */
-function tunnelsStillOpening(first: number, last: number): AbortController[] {
-  const out: AbortController[] = [];
-  for (let id = first; id <= last; id++) {
-    const c = openingTunnels.get(id);
-    if (c) out.push(c);
-  }
-  return out;
-}
-
 /**
- * Where a request was when its deadline passed: pensmith was still looking
- * its host up before sending it, the proxy had not opened its tunnel, or it
- * had been sent and no response head came back.
+ * Where a request was when its deadline passed: its host was still being
+ * looked up (by the SSRF guard before it was handed on, or by the direct
+ * connection opened for it), the proxy had not opened its tunnel, or it had
+ * been sent and no response head came back.
  */
 export type DeadlineStage = 'lookup' | 'tunnel' | 'response';
 
@@ -313,6 +304,30 @@ export function mayHaveReachedServer(err: unknown): boolean {
   });
 }
 
+/** How far one attempt at a request has got, for the deadline to report. */
+interface Attempt {
+  /** False until the request has been handed to undici. */
+  handedOver: boolean;
+  /** The CONNECTs it started that the proxy has not answered yet (proxyClientFactory). */
+  tunnelsOpening: Set<AbortController>;
+  /**
+   * True while the direct connection undici opened for it is looking its host
+   * up (pinnedLookup). Until that answers there is no connection, so the
+   * request cannot have been sent.
+   */
+  connectionLookingUp: boolean;
+}
+
+// The attempt whose request undici is being handed right now. undici
+// dispatches a request with no body, a string body or a Buffer body
+// synchronously: it opens the connection the request needs (a proxy CONNECT,
+// or net.connect, which starts its lookup) before request() returns. So a
+// CONNECT sent meanwhile is the tunnel that attempt waits on, and a
+// pinnedLookup called meanwhile is its own. One started later (a kept-alive
+// connection reopened for another request) is no attempt's: its request may
+// already have been sent on the old connection.
+let dispatching: Attempt | null = null;
+
 /**
  * Wait for the response head, but never longer than `timeoutMs` in total,
  * counting the SSRF guard's lookup before the request is sent. getaddrinfo has
@@ -321,9 +336,8 @@ export function mayHaveReachedServer(err: unknown): boolean {
  * own 300 s default, so a hanging resolver or a stalled proxy would otherwise
  * hold the request (and the CLI process) for minutes.
  *
- * `tunnelsSent` gives the CONNECTs the request started (numbered
- * first..last), or null while it has not been handed to undici. On expiry the
- * request is aborted, and so is any of those CONNECTs the proxy has not
+ * `attempt` says how far the request has got. On expiry the request is
+ * aborted, and so is any of the CONNECTs it started that the proxy has not
  * answered. Other requests are not touched.
  */
 async function withDeadline<T>(
@@ -331,14 +345,13 @@ async function withDeadline<T>(
   url: string,
   timeoutMs: number,
   abort: AbortController,
-  tunnelsSent: () => { first: number; last: number } | null,
+  attempt: Attempt,
 ): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
   const deadline = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => {
-      const tunnels = tunnelsSent();
-      const stuck = tunnels ? tunnelsStillOpening(tunnels.first, tunnels.last) : [];
-      const stage: DeadlineStage = !tunnels ? 'lookup' : stuck.length > 0 ? 'tunnel' : 'response';
+      const stuck = [...attempt.tunnelsOpening];
+      const stage: DeadlineStage = !attempt.handedOver || attempt.connectionLookingUp ? 'lookup' : stuck.length > 0 ? 'tunnel' : 'response';
       const err = new HttpDeadlineError(url, timeoutMs, stage);
       abort.abort(err);
       for (const t of stuck) t.abort(err);
@@ -550,10 +563,16 @@ async function refuseLocalAnswer(host: string): Promise<void> {
 /**
  * The lookup an untrusted direct connection makes (net.connect's `lookup`).
  * It checks every address the name looks up to and hands the socket those
- * same addresses, so the guard and the connection see one answer.
+ * same addresses, so the guard and the connection see one answer. While it
+ * runs for the request being dispatched, that attempt is marked as still
+ * looking its host up, so a deadline that passes meanwhile says so.
  */
 const pinnedLookup: LookupFunction = (hostname, options, callback) => {
-  dnsLookup(hostname, { ...options, all: true }).then(
+  const attempt = dispatching;
+  if (attempt) attempt.connectionLookingUp = true;
+  dnsLookup(hostname, { ...options, all: true }).finally(() => {
+    if (attempt) attempt.connectionLookingUp = false;
+  }).then(
     (addrs) => {
       try {
         refusePrivateAnswer(hostname, addrs);
@@ -1152,7 +1171,7 @@ async function openResponse(url: string, o: {
   signal?: AbortSignal;
 }): Promise<Dispatcher.ResponseData<unknown>> {
   const abort = new AbortController();
-  let tunnels: { first: number; last: number } | null = null;
+  const attempt: Attempt = { handedOver: false, tunnelsOpening: new Set(), connectionLookingUp: false };
   const send = async (): Promise<Dispatcher.ResponseData<unknown>> => {
     const signal = o.signal ? AbortSignal.any([o.signal, abort.signal]) : abort.signal;
     if (o.untrusted) {
@@ -1178,15 +1197,16 @@ async function openResponse(url: string, o: {
       signal,
     };
     if (o.body !== undefined) reqInit.body = o.body;
-    // undici dispatches a request with no body, a string body or a Buffer body
-    // synchronously, so a CONNECT sent while request() runs is the tunnel this
-    // request waits on.
-    const firstTunnel = tunnelSeq + 1;
-    const pending = request(url, reqInit);
-    tunnels = { first: firstTunnel, last: tunnelSeq };
-    return pending;
+    // What undici starts while request() runs is this attempt's (dispatching).
+    dispatching = attempt;
+    try {
+      return request(url, reqInit);
+    } finally {
+      dispatching = null;
+      attempt.handedOver = true;
+    }
   };
-  return withDeadline(send(), url, o.timeoutMs, abort, () => tunnels);
+  return withDeadline(send(), url, o.timeoutMs, abort, attempt);
 }
 
 // A body the cache can keep as text: no content type (the registries' plain

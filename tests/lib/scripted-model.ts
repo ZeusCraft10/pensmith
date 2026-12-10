@@ -13,7 +13,7 @@
 //
 // Not a test file (the runner collects only *.test.ts).
 
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { _setGeneratorForTest } from '../../bin/lib/anthropic.js';
 import type { GenerateRequest, GenerateResult } from '../../bin/lib/generator.js';
 import { fencedBlocks } from './fence.js';
@@ -76,13 +76,25 @@ function advisoryAnswer(step: Step): unknown {
   return undefined;
 }
 
+/** A model call as the log keeps it: its step, the citekeys of the works it was shown, its last user turn. */
+export interface ModelCall { step: Step; shown: string[]; user: string }
+
+/** The model calls logged to `log` so far, oldest first; none when nothing was logged. */
+export function modelCalls(log: string): ModelCall[] {
+  return existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l) as ModelCall) : [];
+}
+
 /** Answer every model call with `answer(req, step)`, logging each request. */
 export function installScriptedModel(answer: (req: GenerateRequest, step: Step) => unknown): void {
   _setGeneratorForTest({
     async generate(req: GenerateRequest): Promise<GenerateResult> {
       const step = stepOf(req);
       const file = process.env['PENSMITH_JOURNEY_LOG'];
-      if (file) appendFileSync(file, `${JSON.stringify({ step, shown: [...worksShown(req).keys()], user: req.messages.at(-1)?.content ?? '' })}\n`);
+      // The works shown are read for the log only: a run that names no log is answered without it.
+      if (file) {
+        const call: ModelCall = { step, shown: [...worksShown(req).keys()], user: req.messages.at(-1)?.content ?? '' };
+        appendFileSync(file, `${JSON.stringify(call)}\n`);
+      }
       const a = advisoryAnswer(step) ?? answer(req, step);
       if (a === undefined) throw new Error(`scripted model: no answer for a ${step} request`);
       return {

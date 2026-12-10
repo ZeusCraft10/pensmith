@@ -29,10 +29,16 @@ import path from 'node:path';
 /** The payload path of the notices file. */
 export const NOTICES_FILE = 'THIRD-PARTY-NOTICES';
 
-const OWN_LICENCE_FILE = /^(licen[cs]e|copying|notice)/i;
-// One that lists the licences of code a package took from others. At the
-// package root it is not the package's own licence.
-const THIRD_PARTY_FILE = /^third[-_]?party[-_]?(licen[cs]e|notice)/i;
+// A licence file whose path in the package says "third party" or "3rd party"
+// anywhere, the words joined or set apart by a hyphen, an underscore or a
+// space (`THIRD-PARTY-LICENSES.md`, `LICENSE-3RD-PARTY`, `Third Party
+// Notices.txt`, `licenses/ThirdParty.txt`), lists the licences of code the
+// package took from others. At the package root it is not the package's own
+// licence.
+const ABOUT_THIRD_PARTY = /(third|3rd)[-_ ]?party/i;
+// The names of licence files. One that starts with the third-party words is
+// found by the same spelling that keeps it from being the package's own.
+const LICENCE_FILE = new RegExp(`^(licen[cs]e|copying|notice|${ABOUT_THIRD_PARTY.source}[-_ ]?(licen[cs]e|notice))`, 'i');
 // A source file named like one, such as jszip's lib/license_header.js, is a
 // build banner, not a licence file.
 const SOURCE_FILE = /\.[cm]?[jt]sx?$/i;
@@ -85,15 +91,15 @@ function licenceFiles(repoRoot, dir, inputs) {
   const found = [];
   for (const folder of folders) {
     for (const name of readdirSync(path.join(repoRoot, folder))) {
-      const thirdParty = THIRD_PARTY_FILE.test(name);
-      if (!(thirdParty || OWN_LICENCE_FILE.test(name)) || SOURCE_FILE.test(name)) continue;
+      if (!LICENCE_FILE.test(name) || SOURCE_FILE.test(name)) continue;
       const at = path.posix.join(folder, name);
       const files = statSync(path.join(repoRoot, at)).isDirectory()
         ? readdirSync(path.join(repoRoot, at)).map((f) => path.posix.join(at, f))
         : [at];
       for (const f of files) {
         if (statSync(path.join(repoRoot, f)).isFile()) {
-          found.push({ rel: path.posix.relative(dir, f), own: folder === dir && !thirdParty });
+          const rel = path.posix.relative(dir, f);
+          found.push({ rel, own: folder === dir && !ABOUT_THIRD_PARTY.test(rel) });
         }
       }
     }

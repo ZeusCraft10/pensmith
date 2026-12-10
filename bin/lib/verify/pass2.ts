@@ -25,6 +25,7 @@
 // resolved only there; it never reaches a log or the cost ledger.
 
 import { complete } from '../anthropic.js';
+import { PaperLinkError } from '../atomic-write.js';
 import { loadPrompt, interpolate } from '../prompt-loader.js';
 import { findCitations, paragraphBreaks, sentenceSpan } from '../citation-grammar.js';
 import { promptFenced, promptText } from '../untrusted-fence.js';
@@ -157,6 +158,8 @@ function parsePass2Response(
  * resolve a provider key) every result is the conservative UNCLEAR placeholder
  * and no usable network call is made. A draft with zero citations returns [].
  * Advisory by construction — this function NEVER mutates shared blocking state.
+ *
+ * @throws PaperLinkError — config.toml, read for the cost cap, is a link out of .paper/
  */
 export async function runPass2(
   draftMd: string,
@@ -199,7 +202,8 @@ export async function runPass2(
       // complete() is the one model-call path: the http.ts
       // chokepoint, the paper's cost cap before the call and the cost ledger
       // after it. The prompt is the user message (no system). A refusal over
-      // the cap or a transport error is caught below as UNCLEAR.
+      // the cap or a transport error is caught below as UNCLEAR; a config.toml
+      // linked out of .paper/, where the cap is kept, is not.
       const res = await complete({
         system: '',
         messages: [{ role: 'user', content: prompt }],
@@ -209,8 +213,10 @@ export async function runPass2(
       });
       results.push(parsePass2Response(res.text, pair.citekey, pair.claimSentence, abstract));
     } catch (err) {
-      // Any failure (budget, transport, parse) surfaces as a conservative
-      // UNCLEAR — never thrown out of runPass2 (advisory must not crash verify).
+      // A link out of .paper/ stops verify like any other refused read. Any
+      // other failure (budget, transport, parse) surfaces as a conservative
+      // UNCLEAR, never thrown out of runPass2 (advisory must not crash verify).
+      if (err instanceof PaperLinkError) throw err;
       results.push({
         citekey: pair.citekey,
         claimSentence: pair.claimSentence,

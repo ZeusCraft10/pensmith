@@ -4,7 +4,7 @@
 // style) read .paper/config.toml (PRD §10) the same best-effort way: a missing
 // or malformed file means "nothing configured", never an error. The cost cap
 // is the exception: it is a safety limit, so a file that does not parse must
-// stop paid calls rather than quietly lift the cap to the default
+// stop every model call rather than quietly lift the cap to the default
 // (readPaperConfigStrict). A config.toml that is a link out of .paper/ is
 // refused by every reader (PaperLinkError), never read as "nothing configured":
 // that would quietly turn off a setting such as PII redaction. A config.toml

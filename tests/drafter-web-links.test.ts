@@ -57,6 +57,10 @@ for (const text of [
   'The result appeared in Phys.Rev/Lett (see Fig.Ab/Cd).',
   'Her title was Ph.Dr/MD.',
   'It renders with Three.JS/WebGL.',
+  // A framework whose name ends in .NET is written with those capitals; a
+  // web address almost never is.
+  'The models were fitted with Infer.NET/Stan and Accord.NET/Weka.',
+  'The numerics come from Math.NET/NumPy.',
 ]) {
   test(`a dotted name is not a web link: ${text}`, () => {
     assert.deepEqual(draftProblems({ draft: `${CITED} ${text}\n`, gaps: [] }, KEYS), []);
@@ -82,6 +86,25 @@ for (const [text, url] of [
   // A capitalised name over a lower-case path is still a domain and a page on it.
   ['The archive at Nature.Com/articles lists it.', 'Nature.Com/articles'],
   ['The page Socket.IO/docs says so.', 'Socket.IO/docs'],
+  // A capitalised path does not make a capitalised domain a framework's name:
+  // a generic web ending is a domain's however it is spelled, and so is a
+  // name with more than two labels or a path of more than one part.
+  ['The page Example.Com/Report says so.', 'Example.Com/Report'],
+  ['The archive at Nature.Com/Articles/s41586 lists it.', 'Nature.Com/Articles/s41586'],
+  ['The preprint is at Arxiv.Org/Abs/2101.00001 now.', 'Arxiv.Org/Abs/2101.00001'],
+  ['The page Example.COM/About says so.', 'Example.COM/About'],
+  ['The code is at GitHub.Com/Owner/Repo for now.', 'GitHub.Com/Owner/Repo'],
+  ['The page Example.Net/Report says so.', 'Example.Net/Report'],
+  ['The page Example.Edu/Syllabus says so.', 'Example.Edu/Syllabus'],
+  ['The page Example.GOV/Data says so.', 'Example.GOV/Data'],
+  ['The guide at Example.Io/Docs/Guide says so.', 'Example.Io/Docs/Guide'],
+  ['The guide at Docs.Example.Io/Guide says so.', 'Docs.Example.Io/Guide'],
+  // The other generic endings are a domain's too.
+  ['The figures are at Who.Int/Publications now.', 'Who.Int/Publications'],
+  ['The page Example.Mil/Report says so.', 'Example.Mil/Report'],
+  ['The page Example.Info/Report says so.', 'Example.Info/Report'],
+  ['The page Example.BIZ/Offer says so.', 'Example.BIZ/Offer'],
+  ['The page Example.Info/Report?year=2024 says so.', 'Example.Info/Report?year=2024'],
 ] as const) {
   test(`a domain with a path is still a web link: ${url}`, () => {
     assert.ok(problemsOf(text).includes(url), problemsOf(text));
