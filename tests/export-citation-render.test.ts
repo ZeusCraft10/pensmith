@@ -293,6 +293,48 @@ test('export: the exporter itself refuses a manuscript in which Pandoc reads a c
   nothingExported(root);
 });
 
+// An inline note holds running text, and Pandoc reads the keys in it as
+// citations side by side. The verifier took the note's brackets for one
+// citation's and refused the section for a second key that is none there;
+// before that, with no Pandoc, the second work of such a note went unchecked.
+const NOTE_DRAFT = '# Introduction\n\nBarrages trap sediment.^[Compare @zeta2020 [p. 5] with @alpha2019 [p. 12].] The bed rises.\n';
+const NOTE_WITH_UNKNOWN_WORK = '# Introduction\n\nBarrages trap sediment.^[See @zeta2020 and @ghost2021 for reviews.] The bed rises.\n';
+
+for (const [label, env] of [['with Pandoc', {}], ['without Pandoc', { PATH: pathWithoutPandoc() }]] as const) {
+  const tool = label === 'with Pandoc' ? needsTool('pandoc') : {};
+  test(`verify ${label}: an inline note that cites two works verifies, with each work checked`, tool, () => {
+    const { root, section } = writtenSection(BOTH_CITED, CHECKED_BIB);
+    writeFileSync(join(section, 'DRAFT.md'), NOTE_DRAFT);
+    const r = runCli(['verify', '1'], root, env);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const record = JSON.parse(readFileSync(join(section, 'VERIFICATION.json'), 'utf8')) as { status: string; citations: Array<{ citekey: string; verdict: string }> };
+    assert.equal(record.status, 'verified');
+    assert.deepEqual(record.citations.map((c) => [c.citekey, c.verdict]), [['zeta2020', 'OK'], ['alpha2019', 'OK']]);
+  });
+
+  test(`verify ${label}: the second work of an inline note is checked like any other, and one with no entry fails the section (exit 2)`, tool, () => {
+    const { root, section } = writtenSection(BOTH_CITED, CHECKED_BIB);
+    writeFileSync(join(section, 'DRAFT.md'), NOTE_WITH_UNKNOWN_WORK);
+    const r = runCli(['verify', '1'], root, env);
+    assert.equal(r.status, 2, r.stdout + r.stderr);
+    const record = JSON.parse(readFileSync(join(section, 'VERIFICATION.json'), 'utf8')) as { status: string; citations: Array<{ citekey: string; verdict: string }> };
+    assert.equal(record.status, 'failed');
+    assert.deepEqual(record.citations.map((c) => [c.citekey, c.verdict]), [['zeta2020', 'OK'], ['ghost2021', 'FABRICATED']]);
+  });
+}
+
+for (const format of ['md', 'docx'] as const) {
+  test(`compile and done --format ${format}: an inline note that cites two works exports with both in the note and in the reference list`, needsTool('pandoc'), async () => {
+    const root = compiled(await verifiedPaper([{ slug: 'intro', title: 'Introduction', draft: NOTE_DRAFT, sources: ['zeta2020', 'alpha2019'] }]));
+    const path = exported(root, format);
+    const text = format === 'md' ? readFileSync(path, 'utf8') : readBack(path, 'plain');
+    assert.match(text, /Compare Zeta \(2020, p\. 5\) with Alpha \(2019, p\. 12\)\./, text);
+    const references = text.slice(text.indexOf('References'));
+    assert.match(references, /Tidal Sediment Transport/, text);
+    assert.match(references, /Barrage Effects/, text);
+  });
+}
+
 // Footnote and link labels belong to a section. Sections are written and
 // verified one at a time, so each numbers its notes from [^1]; Pandoc keeps
 // one definition of a label for the whole document. Joined as they stood,

@@ -378,6 +378,18 @@ const SECOND_AT_IN_BRACKETS: readonly string[] = [
   '[@a, p. 3 [emphasis added]]', '[see [x] and @a]', '[@a [x]; @b]', '[@a, [x]; [y] @b]', '[@a, [x] `@b`]', '[@a, [x] b@c.org]', '[@a, [x] \\@b]',
   '[x [y] z; @a, @b]', '[@a [x]; see below]', '[@a, [x]](http://y) and @b', '@a [p. 3 [x] @b]', '[@a, \\[x] @b]', '[see [x]@a, [y]@b]',
   '[@a, [sic]@b]', '[@a; [y]@b]', '[@a, [y]-@b]', '[[x]@a, @b]',
+  // An inline note's brackets and a span's hold running text: the keys in
+  // them are citations side by side, whatever other brackets stand there.
+  '^[Compare @a [p. 5] with @b [p. 12].]', '^[See @a and @b for reviews.]', '^[As @a argues [and see @b].]', '^[See [@a] and @b.]', '^[@a and @b]',
+  '^[@a, @b]', '^[@a and\n@b]', '^[see [@a; @b]]', '^[a ^[@a and @b] c]', '*^[@a and @b]*', '^[@a and @b]{.x}', '^[@a and @b](http://x.example)',
+  '[see @a and @b]{.smallcaps}', '[@a and @b]{#id}', '[@a and @b]{}', '[@a and @b]{x', '[@a [x] @b]{.y}', '[see @a [x] and @b]{.y}', '^[x [see @a and @b]{.y} z]',
+  '10^6^.^[See @a and @b.]', 'a^b^c^[@a and @b]', 'a\\^b^[@a and @b]', 'H~2~O^[@a and @b]', 'claim.^[See @a and @b.], and x^2^', '[x]^[@a and @b]',
+  // A citation's own brackets inside a note, and brackets that are no note's
+  // and no span's: the `^` closes a superscript or opens one around the
+  // brackets, or is escaped, and a `{` after a space or a backslash opens no
+  // attributes.
+  '^[A note [@a, and @b] here.]', '^[[@a, @b]]', 'x^2^[@a and @b]', 'a^b^[@a and @b]', '^[x]^[@a and @b]', '^[x y]^[@a and @b]', '^[note].^[@a and @b]',
+  '^[@a and @b]^', '^[See @a and @b.],^x^', '\\^[@a and @b]', '`a^`[@a and @b]', '[@a and @b] {.x}', '[@a and @b]\\{.x}',
 ];
 
 // Brackets the grammar reads as citations side by side in which Pandoc reads
@@ -405,7 +417,7 @@ test('pandoc parity: a bracket in which Pandoc reads a citation within a citatio
     assert.deepEqual(citedWithinRows(md, reading), [], cluster);
     if (reported) within += 1;
   }
-  assert.equal(within, 58, 'the corpus holds both kinds');
+  assert.equal(within, 71, 'the corpus holds both kinds');
 });
 
 test("pandoc parity: a citation within a citation that only Pandoc reads is a blocking row of the verifier's", needsTool('pandoc'), async () => {

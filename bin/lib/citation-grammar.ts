@@ -1535,19 +1535,66 @@ export function nonProseRanges(md: string): Array<[number, number]> {
 }
 
 /**
- * The bracketed groups of `md` that may be citation clusters: no nested
- * brackets, at least one `@`, wholly in prose, not escaped as `\[`, and not a
- * link (a bracket followed by `(`) or a reference link (one followed by `[`,
- * which Pandoc reads as text when the reference is not defined).
+ * Whether the brackets `[start, end)` of `md` are an inline note's
+ * (`^[...]`). Pandoc tries a `^` as a superscript before it tries it as a
+ * note, and a superscript runs to the next `^` with no space between the two
+ * outside brackets: the second `^` of `x^2^[@k]` closes one, and `^[@k]^` is
+ * one around the brackets, so neither bracket is a note's.
  */
-function* bracketGroups(md: string, skip: readonly Range[]): Generator<{ start: number; end: number; inner: string }> {
+function opensInlineNote(md: string, start: number, end: number, skip: readonly Range[]): boolean {
+  const plain = (i: number): boolean => !inSorted(skip, i) && !escapedAt(md, i);
+  if (md[start - 1] !== '^' || !plain(start - 1)) return false;
+  // How many `^` stand on one side of the brackets, from `from` in steps of
+  // `step` (-1 or 1) up to the first space outside brackets.
+  const carets = (from: number, step: number): number => {
+    const [opens, closes] = step > 0 ? '[]' : '][';
+    let n = 0;
+    let depth = 0;
+    for (let i = from; i >= 0 && i < md.length; i += step) {
+      const ch = md[i]!;
+      // No bracket pairs with one across a blank line.
+      if (ch === '\n' && (step > 0 ? blankLineAt(md, i) : /^[ \t\r]*$/.test(md.slice(md.lastIndexOf('\n', i - 1) + 1, i)))) break;
+      if (!plain(i)) continue;
+      if (ch === opens) depth += 1;
+      else if (ch === closes && depth === 0) break;
+      else if (ch === closes) depth -= 1;
+      else if (depth > 0) continue;
+      else if (/\s/.test(ch)) break;
+      else if (ch === '^') n += 1;
+    }
+    return n;
+  };
+  // Before the note's own `^`, each two are a superscript and an odd one is
+  // still open, to close here. One after the brackets closes a superscript
+  // around them.
+  return carets(start - 2, -1) % 2 === 0 && carets(end, 1) === 0;
+}
+
+/**
+ * Whether Pandoc reads what the brackets `[start, end)` of `md` hold as
+ * running text and never as one citation: an inline note's brackets, and
+ * brackets before a `{`, which are a span's. A key in them is a citation of
+ * its own, as it is in the text of a `[^1]:` note.
+ */
+function holdsRunningText(md: string, start: number, end: number, skip: readonly Range[]): boolean {
+  return md[end] === '{' || opensInlineNote(md, start, end, skip);
+}
+
+/**
+ * The bracketed groups of `md` with no nested brackets and at least one `@`,
+ * wholly in prose, not escaped as `\[`, and not a link (a bracket followed by
+ * `(`) or a reference link (one followed by `[`, which Pandoc reads as text
+ * when the reference is not defined). Each may be a citation cluster unless
+ * it holds `runningText` (holdsRunningText).
+ */
+function* bracketGroups(md: string, skip: readonly Range[]): Generator<{ start: number; end: number; inner: string; runningText: boolean }> {
   for (const m of md.matchAll(/\[([^[\]]*@[^[\]]*)\]/g)) {
     const start = m.index;
     const end = start + m[0].length;
     if (inSorted(skip, start) || inSorted(skip, end - 1)) continue;
     if (escapedAt(md, start)) continue;
     if (md[end] === '(' || md[end] === '[') continue;
-    yield { start, end, inner: m[1]! };
+    yield { start, end, inner: m[1]!, runningText: holdsRunningText(md, start, end, skip) };
   }
 }
 
@@ -1617,7 +1664,9 @@ export function findCitations(md: string): Citation[] {
   const out: Citation[] = [];
   const claimed: Array<[number, number]> = [];
 
-  for (const { start, end, inner } of bracketGroups(md, skip)) {
+  for (const { start, end, inner, runningText } of bracketGroups(md, skip)) {
+    // The keys of a note's or a span's text are narrative citations, read below.
+    if (runningText) continue;
     // `@key [p. 4]` is a narrative citation's locator, handled below.
     const parts = inner.split(';');
     const items: CiteItem[] = [];
@@ -2693,13 +2742,14 @@ export function findUnparseableCitations(md: string, cites: readonly Citation[] 
  * brackets (`[@a, p. 3 [emphasis added], and @b]`), or null. Pandoc reads
  * such brackets as a citation when each part between the semicolons outside
  * the inner brackets has a key outside them. It reads none when a key stands
- * right after an inner bracket that is plain text (`[@a, [sic]@b]`), and a
- * bracket before `(` or `[` is a link's text. Every other key of `keys` in
- * the brackets, inside an inner bracket or out, is a citation within that
+ * right after an inner bracket that is plain text (`[@a, [sic]@b]`), a
+ * bracket before `(` or `[` is a link's text, and a note's or a span's
+ * brackets hold running text (holdsRunningText). Every other key of `keys`
+ * in the brackets, inside an inner bracket or out, is a citation within that
  * citation.
  */
 function secondKeyAround(md: string, pair: BracketPair, keys: ReturnType<typeof keysAt>, skip: readonly Range[]): string | null {
-  if (md[pair.end] === '(' || md[pair.end] === '[') return null;
+  if (md[pair.end] === '(' || md[pair.end] === '[' || holdsRunningText(md, pair.start, pair.end, skip)) return null;
   const held = keys.filter((k) => k.start > pair.start && k.start < pair.end);
   if (held.length < 2) return null;
   const inInner = (i: number): boolean => pair.inside.some((p) => i >= p.start && i < p.end);
