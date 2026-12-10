@@ -8,9 +8,9 @@ Pensmith is a Claude Code plugin (Tier 1) + portable Node CLI (Tier 2) that help
 
 The full spec lives in `PRD.md` — that's the source of truth. When asked anything specific, check the PRD first. Where the owner decisions below change the PRD, the decisions win until the PRD is edited to match. The audit behind them is `docs/audit/2026-11-24/REPORT.md`, and the PRD edits it implies are in §5 of that report.
 
-**Current status (2026-12-10):** a full audit on 2026-11-25 found the v0.2.0 build not shippable, and a hybrid rebuild is under way (`docs/plans/`). Phase 1 (installable, honest core) is built on `akhil/intelligent-franklin-vvn8rx`. At `644a6aa` strict plugin validation, the plugin smoke, `npm run check` and the export lane pass, and live probes against the real registries give the right verdicts. It is an alpha:
+**Current status (2026-12-10):** a full audit on 2026-11-25 found the v0.2.0 build not shippable, and a hybrid rebuild is under way (`docs/plans/`). Phase 1 (installable, honest core) is built on `akhil/intelligent-franklin-vvn8rx`. At `dff2149` strict plugin validation, the plugin smoke, `npm run check` and the export lane pass, and live probes against the real registries give the right verdicts. It is an alpha:
 - drafting still needs an API key until Phase 2 (no-key Tier 1);
-- a second review left 146 unverified findings in `docs/audit/2026-12-10/`, and plan tasks H13 and H14 take the integrity-critical ones;
+- a second review left 146 unverified findings in `docs/audit/2026-12-10/`. Plan tasks H13 and H14 fixed the 19 integrity-critical ones. The other 127 are neither verified nor fixed, and that folder's README lists what the two tasks' own reviews left open;
 - three choices are waiting for the owner: how far the reader of citations typed as text should go, whether `done` needs Pandoc for every format, and how the skill spells the CLI command.
 
 ## The one mental model that drives everything
