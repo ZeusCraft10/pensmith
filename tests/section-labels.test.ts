@@ -92,6 +92,8 @@ test('a link label is rewritten only where Pandoc reads a link to it', () => {
   const out = (line: string): string => own(line + def, 3).split('\n')[0]!;
   // `[a][b][src]` is a link to b, then a link to src; a note's mark is no link text.
   assert.equal(out('[a][b][src] and x[^1][src]'), '[a][3-b][src][3-src] and x[^1][src][3-src]');
+  // A note's mark right after a link is no label for it either: the link is to its own text.
+  assert.equal(out('fine [src][^1] and [SRC][^a] here'), 'fine [src][3-src][^1] and [SRC][3-src][^a] here');
   // An inline link, a span, an inline note, code and an escape are not links to the label.
   for (const line of ['[src](https://x.example)', '[src]{.mark}', 'A note^[src] here', '`[src]` in code', '\\[src] escaped']) {
     assert.equal(out(line), line, line);

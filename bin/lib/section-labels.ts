@@ -242,11 +242,15 @@ function linkEdits(text: string, code: Ranges, skip: Ranges, own: (label: string
     if (isLabel) edits.push({ start: start + 1, end: end - 1, text: to, label: m[0], at: start });
     // `[label][]`: the empty brackets take the label.
     else if (next === '[' && text[end + 1] === ']') edits.push({ start: end + 1, end: end + 1, text: to, label: m[0], at: start });
-    // `[label]` alone. Before `(` or `[` it is a link's text, before `{` a
-    // span (an image's label still, since an image takes no span), after `^`
-    // an inline note, and opening a line before `:` a definition in a form
-    // not read here.
-    else if (next !== '(' && next !== '[' && (next !== '{' || image) && !before.endsWith('^') && !(next === ':' && /^ {0,3}$/.test(before))) {
+    // `[label]` alone. Before `(` or `[` it is a link's text, unless the `[`
+    // opens a note's mark (`[^`), which is no link's label. Before `{` it is
+    // a span (an image's label still, since an image takes no span), after
+    // `^` an inline note, and opening a line before `:` a definition in a
+    // form not read here.
+    else if (
+      next !== '(' && (next !== '[' || text[end + 1] === '^') && (next !== '{' || image) && !before.endsWith('^')
+      && !(next === ':' && /^ {0,3}$/.test(before))
+    ) {
       edits.push({ start: end, end, text: `[${to}]`, label: m[0], at: start });
     }
   }

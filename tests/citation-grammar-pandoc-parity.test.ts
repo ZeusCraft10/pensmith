@@ -454,6 +454,7 @@ const LABELLED_SECTIONS = [
   'An escaped \\[^1] and a real one.[^1] A class [^a-z], and a mark with no note.[^9]\n\n[^1]: First note.\n',
   'See [the data][src], ![a chart][src], [src][], [SRC] and ![src]. Also [My  Label] and [x][my label].\n\n[src]: https://one.example/data "First"\n[My Label]: <https://one.example/label>\n',
   '[a][b][src] and x[^1][src]\n\n[src]: https://one.example\n[b]: https://one.example/b\n',
+  'A link and then a note: fine [src][^1] and [SRC][^nowhere].\n\n[^1]: First note after a link.\n\n[src]: https://one.example\n',
   '[src](https://x.example) [src]{.mark} A note^[src] here, `[src]` in code, \\[src] escaped, [src]: text.\n\n[src]: https://one.example\n',
   'Link [text] [src] with a space, and [text]\n[src] over a line.\n\n[src]: https://one.example\n',
   'See [src] (paren), [src]\'s and [SRC][].\n\n[Src]: https://one.example \'First\'\n',
