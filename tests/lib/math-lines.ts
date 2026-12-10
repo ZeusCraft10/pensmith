@@ -393,6 +393,11 @@ export interface TypedCitations {
   doi: string;
   /** The typed citations stand in a block quote, as a quotation. */
   quoted: boolean;
+  /**
+   * They stand in a note whose label is in a block quote: Pandoc prints the
+   * note's text where the note is cited, out of any quotation.
+   */
+  printedUnquoted?: true;
 }
 
 /**
@@ -400,10 +405,12 @@ export interface TypedCitations {
  * the volume and its pages and, out of a block quote, the numeric marker. In a block quote
  * the typed citations are a quotation, whose numeric markers are the
  * source's own: no `[1]` row there is that rule, not a sign of where the math
- * ended, which the DOI's and the pages' rows show.
+ * ended, which the DOI's and the pages' rows show. With Pandoc (`pandoc`),
+ * a quotation is one Pandoc prints as one, so the numeric marker of a note
+ * Pandoc prints out of the quote (`printedUnquoted`) gives a row too.
  */
-export const typedRows = ({ doi, quoted }: TypedCitations): string[] =>
-  quoted ? [doi, '12(3), 45-67'] : [doi, '12(3), 45-67', '[1]'];
+export const typedRows = ({ doi, quoted, printedUnquoted }: TypedCitations, pandoc = false): string[] =>
+  quoted && !(pandoc && printedUnquoted) ? [doi, '12(3), 45-67'] : [doi, '12(3), 45-67', '[1]'];
 
 /**
  * Drafts in which a `$` opens no formula that Pandoc 3.1.3 reads: math in a
@@ -439,6 +446,7 @@ export const TYPED_AFTER_ENDED_MATH: readonly TypedCitations[] = [
     md: `> [^1]: ~~~\n>     code $x\n>     ~~~\n>     ${typedAfter('10.9999/f2')}\n\nText[^1]`,
     doi: '10.9999/f2',
     quoted: true,
+    printedUnquoted: true,
   },
 ];
 
@@ -491,5 +499,128 @@ export const TYPED_IN_LAZY_NOTE: readonly TypedCitations[] = [
     md: `[^1]: A note.\n\n    - a point\n10.  b\n\n    More text, ${typedAfter('10.9999/l3')}\n\nText[^1]`,
     doi: '10.9999/l3',
     quoted: false,
+  },
+];
+
+/** A draft whose typed citations Pandoc prints as text, and the keys of the RAW_CITATION rows they must give. */
+export interface TypedInMisreadBlock {
+  shape: string;
+  md: string;
+  rows: readonly string[];
+}
+
+// A volume and its pages, a numeric marker and a typed entry, closed by a
+// `y$`, and with `entry` in place of a Vancouver entry.
+const typedKinds = (entry = 'Ghost G. Title. J Things. 2020;4(1):11-20.'): string =>
+  `in Ghost Monthly 12(3), 45-67 and [1], or ${entry} y$ here.`;
+
+/**
+ * Drafts in shapes the grammar still reads differently from Pandoc 3.1.3
+ * (README "Known limits"): it takes the `$x` for math that runs on to the
+ * `y$`, where Pandoc ends the block first (an indented code block in a block
+ * quote after a blank line there, a table of one column, a fenced code block
+ * after a blank line in a note, an indented code block under a setext
+ * heading in a list item) and prints the typed citations after it as text.
+ * The grammar alone reports none of them; Pandoc's own prose is what must
+ * block them. In a block quote they are a quotation, whose numeric marker is
+ * the source's own; a note's text is no part of the quotation its mark
+ * stands in, so there the numeric marker blocks too.
+ */
+export const TYPED_IN_MISREAD_BLOCK: readonly TypedInMisreadBlock[] = [
+  {
+    shape: 'an indented code block in a block quote, after a blank line there',
+    md: `> A quoted line.\n>\n>     code $x\n> ${typedKinds()}`,
+    rows: ['12(3), 45-67', '2020;4(1):11-20'],
+  },
+  { shape: 'a table of one column', md: `A bound $x\n---\n${typedKinds()}`, rows: ['12(3), 45-67', '[1]', '2020;4(1):11-20'] },
+  {
+    shape: 'a fenced code block after a blank line in a note',
+    md: `Text[^1].\n\n[^1]: A note.\n\n    ~~~\n    code $x\n    ~~~\n    ${typedKinds()}`,
+    rows: ['12(3), 45-67', '[1]', '2020;4(1):11-20'],
+  },
+  {
+    shape: 'a fenced code block after a blank line in a note whose mark stands in a block quote',
+    md: `> A quoted line.[^1]\n\n[^1]: A note.\n\n    ~~~\n    code $x\n    ~~~\n    ${typedKinds()}`,
+    rows: ['12(3), 45-67', '[1]', '2020;4(1):11-20'],
+  },
+  {
+    shape: 'an indented code block under a setext heading in a list item',
+    md: `- A heading\n  ---\n      code $x\n  ${typedKinds('Ghost, *Phantom Letters*, vol. 3, pp. 1-10.')}`,
+    rows: ['12(3), 45-67', '[1]', 'vol. 3, pp. 1-10'],
+  },
+];
+
+/**
+ * Typed citations spelled so that the grammar alone reports none of them
+ * (README "Known limits"), though Pandoc 3.1.3 prints each as the citation
+ * it is: a page range or a marker's range typed with `--`, which Pandoc
+ * prints as a dash; a no-break space typed as `\ `, `&nbsp;` or a backslash
+ * line break between an author and the year; a bracket typed as a
+ * character reference; an author and year with emphasis in the name (`et
+ * al.` in italics); a reference list in a block quote; a reference heading
+ * with attributes or in emphasis; entries numbered `#.`, `(1)`, `a.` or
+ * `(@)`, or in a list that is nested, in a block quote or in a note; a
+ * marker or a volume in emphasis, which Pandoc prints run together with the
+ * rest; an entry that holds a code span, which stands in the row as `…`.
+ * Pandoc's own prose is what must block them. A case the grammar
+ * comes to read as Pandoc does is no limit any more: take it out of this
+ * list and out of the README's.
+ */
+export const TYPED_AS_ONLY_PANDOC_READS: readonly TypedInMisreadBlock[] = [
+  { shape: 'a page range and a range of markers typed with `--`', md: 'As 12(3), 45--67 shows, with [2--4].', rows: ['12(3), 45–67', '[2–4]'] },
+  {
+    shape: 'a no-break space typed as `\\ ` or `&nbsp;`, or a backslash line break, between an author and the year',
+    md: 'As Smith\\ (2020) and Doe&nbsp;(2019) show, as does Roe\\\n(2018).',
+    rows: ['Smith (2020)', 'Doe (2019)', 'Roe (2018)'],
+  },
+  { shape: 'a bracket typed as a character reference', md: 'See &#91;1&#93; and &lpar;Smith, 2020&rpar;.', rows: ['[1]', '(Smith, 2020)'] },
+  {
+    shape: 'an author and year with emphasis in the name',
+    md: 'Smith *et al.* (2020) found it, as others did (Doe *et al.*, 2019).',
+    rows: ['Smith et al. (2020)', '(Doe et al., 2019)'],
+  },
+  {
+    shape: 'a reference list in a block quote',
+    md: '> ## References\n>\n> - Smith, John. Ghost Title. Phantom Press, 2020.',
+    rows: ['## References', '- Smith, John. Ghost Title. Phantom Press, 2020.'],
+  },
+  { shape: 'a reference heading with attributes', md: '## References {#refs}\n\nSee the list.', rows: ['## References'] },
+  { shape: 'a reference heading in emphasis', md: '## *References*\n\nSee the list.', rows: ['## References'] },
+  {
+    shape: 'entries numbered `#.`, `(1)`, `a.` or `(@)`',
+    md: [
+      '#. Smith, John. Ghost Title. Phantom Press, 2020.',
+      '(1) Doe, Jane. Other Title. Phantom Press, 2019.',
+      'a. Roe, Paul. Third Title. Phantom Press, 2018.',
+      '(@) Poe, Edgar. Fourth Title. Phantom Press, 2017.',
+    ].join('\n\n'),
+    rows: [
+      '- Smith, John. Ghost Title. Phantom Press, 2020.',
+      '- Doe, Jane. Other Title. Phantom Press, 2019.',
+      '- Roe, Paul. Third Title. Phantom Press, 2018.',
+      '- Poe, Edgar. Fourth Title. Phantom Press, 2017.',
+    ],
+  },
+  {
+    shape: 'an entry in a list that is nested, in a block quote or in a note',
+    md: [
+      '- Works on islands.',
+      '    - Doe, Jane. Nested Title. Phantom Press, 2019.',
+      '> - Roe, Paul. Quoted Title. Phantom Press, 2018.',
+      'More text.[^1]',
+      '[^1]: - Poe, Edgar. Noted Title. Phantom Press, 2017.',
+    ].join('\n\n'),
+    rows: ['- Doe, Jane. Nested Title. Phantom Press, 2019.', '- Roe, Paul. Quoted Title. Phantom Press, 2018.', '- Poe, Edgar. Noted Title. Phantom Press, 2017.'],
+  },
+  {
+    shape: 'an entry numbered `#.` with an escaped bracket in it',
+    md: '#. Smith, John. Ghost \\(Title\\). Phantom Press, 2020.',
+    rows: ['- Smith, John. Ghost (Title). Phantom Press, 2020.'],
+  },
+  { shape: 'a marker and a volume in emphasis', md: 'See [*1*] and *Ghost Monthly*, *12*(3), 45-67.', rows: ['[1]', '12(3), 45-67'] },
+  {
+    shape: 'an entry that holds a code span',
+    md: '- Smith, John. Analysis of `foo`. Phantom Press, 2020.',
+    rows: ['- Smith, John. Analysis of …. Phantom Press, 2020.'],
   },
 ];

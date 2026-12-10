@@ -20,9 +20,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { citingDraft, rawKeys, VISIBLE_ISLANDS_BIB, verifySection, type VerifiedSection } from './lib/verify-cli.js';
 import { compiledPaper, fakePandocPath, needsTool, pathWithoutPandoc, runCli } from './lib/export-fixture.js';
-import { TYPED_AFTER_ENDED_MATH, TYPED_AFTER_RUN_ON_MATH, TYPED_IN_LAZY_NOTE, typedRows, type TypedCitations } from './lib/math-lines.js';
+import {
+  TYPED_AFTER_ENDED_MATH, TYPED_AFTER_RUN_ON_MATH, TYPED_AS_ONLY_PANDOC_READS, TYPED_IN_LAZY_NOTE, TYPED_IN_MISREAD_BLOCK, typedRows,
+  type TypedCitations, type TypedInMisreadBlock,
+} from './lib/math-lines.js';
 import { compareReadings, readWithPandoc, type PandocMath, type PandocQuote, type PandocReading } from '../bin/lib/verify/pandoc-reading.js';
-import { findQuotes, typedDoisIn } from '../bin/lib/citation-grammar.js';
+import { findQuotes, findRawCitations, rawCitationsInProse, type PrintedProse } from '../bin/lib/citation-grammar.js';
 import { parseBibForPass1, runPass1, type Pass1Options, type Pass1Result } from '../bin/lib/verify/pass1.js';
 
 const KEY = 'islands';
@@ -46,6 +49,9 @@ const PARKED: ReadonlyArray<readonly [string, string]> = [
 /** The rows of `v` the cross-check added: quotations only Pandoc reads, or its failure. */
 const crossRows = (v: VerifiedSection): VerifiedSection['record']['citations'] =>
   v.record.citations.filter((c) => c.verdict === 'UNPARSEABLE');
+
+/** Pandoc's prose that is `text` alone: no citation, quotation or inline element in it. */
+const printedAs = (text: string): PrintedProse => ({ text, citationTexts: [], quotations: [], elements: [] });
 
 /** The rows Pass 1 gives `md`, with `opts` and no bibliography, for citations typed as text. */
 const rawRows = async (md: string, opts: Pass1Options): Promise<Pass1Result[]> =>
@@ -513,6 +519,22 @@ test("cross-check: through the real verify and done, a DOI Pandoc prints as text
   assert.match(await refusedExport(draft, { PATH }), /"10\.9999\/hidden" is RAW_CITATION/);
 });
 
+test("cross-check: through the real verify and done, a volume and its pages, a numeric marker and an entry Pandoc prints as text where the grammar reads a formula block", { skip: !POSIX }, async () => {
+  // As above, Pandoc's reading holds no math: it prints each kind as text.
+  const draft = `A ratio $x = 12(3), 45-67 + [1] + 2020;4(1):11-20$ holds [@${KEY}].\n`;
+  const words = ['A', 'ratio', '12(3),', '45-67', '+', '[1]', '+', '2020;4(1):11-20'];
+  const PATH = pandocReadingAs(words.flatMap((w, i) => [...(i > 0 ? [{ t: 'Space' }] : []), { t: 'Str', c: w }]));
+  const rows = ['12(3), 45-67', '[1]', '2020;4(1):11-20'];
+  const v = verifySection(`# Introduction\n\n${draft}`, BIB, { PATH });
+  const raw = v.record.citations.filter((c) => c.verdict === 'RAW_CITATION');
+  assert.deepEqual(raw.map((c) => c.citekey), rows, JSON.stringify(v.record.citations));
+  for (const c of raw) assert.match(c.reason, /Pandoc prints it as text: "A ratio 12\(3\), 45-67 \+ \[1\] \+ 2020;4\(1\):11-20"/, c.reason);
+  assert.equal(v.status, 2, v.out);
+  assert.equal(v.record.status, 'failed');
+  const out = await refusedExport(draft, { PATH });
+  for (const key of rows) assert.ok(out.includes(`"${key}" is RAW_CITATION`), `${key}\n${out}`);
+});
+
 test("cross-check: through the real verify and done, a DOI in display math Pandoc ends at the first `$$` after a backslash blocks", needsTool('pandoc'), async () => {
   // Pandoc ends display math at the first `$$`, a `\$$` too, so it reads
   // `x \big 10.9999/dd \` and prints it as typed; the grammar's span runs on
@@ -547,9 +569,62 @@ test("Pandoc's reading holds the text it prints as prose: no math, code, raw mar
   const reading = await readWithPandoc(md);
   assert.equal(reading.status, 'read');
   if (reading.status !== 'read') return;
-  assert.deepEqual(typedDoisIn(reading.prose).map((d) => d.raw), [
+  assert.deepEqual(rawCitationsInProse(reading.prose).map((d) => d.raw), [
     '10.1111/emph', '10.4444/link', '10.6666/prefix', '10.7777/suffix', '10.9999/note', '10.1313/quote', '10.1515/curly',
-  ], reading.prose);
+  ], reading.prose.text);
+});
+
+test("Pandoc's reading keeps apart the words a citation, a note's mark or a cell's edge stands between, and a note's text out of the quotation its mark stands in", needsTool('pandoc'), async () => {
+  const typedIn = async (md: string): Promise<string[]> => {
+    const reading = await readWithPandoc(md);
+    assert.equal(reading.status, 'read', md);
+    return reading.status === 'read' ? rawCitationsInProse(reading.prose).map((r) => r.raw) : [];
+  };
+  // Pandoc prints the citation, the note's number or the cell's edge between
+  // the name and the year, so they are no author and year.
+  assert.deepEqual(await typedIn('As argued by Smith [@smith2020] (2020), and by Doe [see @doe, p. 3] (2019).'), []);
+  assert.deepEqual(await typedIn('Ghost Monthly 12(3), [@k] 45-67 and (Roe, @k 2018).'), []);
+  assert.deepEqual(await typedIn('Smith[^1] (2020) showed it, as did Doe^[See also Roe] (2019).\n\n[^1]: See also Jones'), []);
+  assert.deepEqual(await typedIn('| Author | Year |\n|---|---|\n| Smith | (2020) |\n| Jones | (2019) |'), []);
+  // Text that runs on in one cell, one note or one citation's text is read.
+  assert.deepEqual(await typedIn('| Work | n |\n|---|---|\n| Smith (2020) | [3] |\n\nA note.^[See Doe (2019).] And [@k, and Roe (2018)].'), [
+    'Smith (2020)', '[3]', 'Doe (2019)', 'Roe (2018)',
+  ]);
+  // A numeric marker in a quotation is the source's own; one in a note whose
+  // mark stands in the quotation is the draft's.
+  assert.deepEqual(await typedIn('> A quoted line with [2] in it.[^1]\n\n[^1]: See [1].\n\nThey wrote "as [3] shows^[See [4].] here" [@k].'), ['[1]', '[4]']);
+});
+
+test("cross-check: through the real verify, a year after a citation, after a note's mark or in a table's next cell is no citation typed as text", needsTool('pandoc'), () => {
+  const draft = [
+    `As argued by Leuchtner [@${KEY}] (2022), every point set holds an island.[^1]`,
+    '',
+    'Leuchtner[^2] (2022) showed the same for larger sets.',
+    '',
+    '| Author | Year |',
+    '|---|---|',
+    '| Leuchtner | (2022) |',
+    '',
+    '[^1]: See also Leuchtner',
+    '',
+    '[^2]: With Nicolás',
+    '',
+  ].join('\n');
+  const v = verifySection(`# Introduction\n\n${draft}`, BIB);
+  assert.deepEqual(v.record.citations.map((c) => `${c.citekey}:${c.verdict}`), [`${KEY}:OK`], v.out);
+  assert.equal(v.status, 0, v.out);
+  assert.equal(v.record.status, 'verified');
+});
+
+// The reason of a typed citation only Pandoc prints says to write its
+// bracket as `\(` or `\[` if it is no citation, so that must pass with
+// Pandoc as well, in a spelling the grammar itself does not read.
+test('cross-check: through the real verify, a bracket escaped in a spelling only Pandoc reads as a citation is no citation typed as text', needsTool('pandoc'), () => {
+  const draft = `A period such as \\(USSR, 1922--1991) and a range such as \\[2--4] are text, as is Leuchtner *et al.* \\(2022) [@${KEY}].\n`;
+  const v = verifySection(`# Introduction\n\n${draft}`, BIB);
+  assert.deepEqual(v.record.citations.map((c) => `${c.citekey}:${c.verdict}`), [`${KEY}:OK`], v.out);
+  assert.equal(v.status, 0, v.out);
+  assert.equal(v.record.status, 'verified');
 });
 
 /** The draft of the typed citations' tests: a citation of KEY, then `md`. */
@@ -561,16 +636,17 @@ const readEach = (cases: readonly TypedCitations[]): Promise<PandocReading[]> =>
 
 /**
  * Check, through the real verify and `done --format docx`, that the typed
- * citations of `typed` (a DOI, a volume and its pages and, out of a block
- * quote, a numeric marker) are RAW_CITATION rows and block, and that the
- * grammar reads what Pandoc prints (`reading`). Gives Pandoc's math.
+ * citations of `typed` (a DOI, a volume and its pages and, out of a
+ * quotation Pandoc prints, a numeric marker) are RAW_CITATION rows and
+ * block, and that the grammar reads what Pandoc prints (`reading`). Gives
+ * Pandoc's math.
  */
 async function typedCitationsBlock(typed: TypedCitations, reading: PandocReading): Promise<PandocMath[]> {
   const { shape } = typed;
   assert.equal(reading.status, 'read', shape);
   if (reading.status !== 'read') return [];
   const draft = typedDraft(typed.md);
-  const rows = typedRows(typed);
+  const rows = typedRows(typed, true);
   const v = verifySection(`# Introduction\n\n${draft}`, BIB);
   assert.deepEqual(rawKeys(v), rows, `${shape}: ${JSON.stringify(v.record.citations)}`);
   assert.deepEqual(crossRows(v), [], `${shape}: the grammar reads what Pandoc prints`);
@@ -623,6 +699,46 @@ test('cross-check: through the real verify and done, typed citations in a note o
   }
 });
 
+/**
+ * Check, through the real verify and `done --format docx`, that the typed
+ * citations of each draft of `cases`, none of which the grammar alone
+ * reports, are the RAW_CITATION rows Pandoc's own prose gives, and block.
+ */
+async function onlyPandocBlocks(cases: readonly TypedInMisreadBlock[]): Promise<void> {
+  const readings = await Promise.all(cases.map(({ md }) => readWithPandoc(typedDraft(md))));
+  for (const [k, { shape, md, rows }] of cases.entries()) {
+    const draft = typedDraft(md);
+    assert.equal(readings[k]!.status, 'read', shape);
+    assert.deepEqual(findRawCitations(draft), [], `${shape}: the grammar alone reports none of them`);
+    const v = verifySection(`# Introduction\n\n${draft}`, BIB);
+    const raw = v.record.citations.filter((c) => c.verdict === 'RAW_CITATION');
+    assert.deepEqual(raw.map((c) => c.citekey).sort(), [...rows].sort(), `${shape}: ${JSON.stringify(v.record.citations)}`);
+    for (const c of raw) assert.match(c.reason, /Pandoc prints it as text: "/, `${shape}: ${c.reason}`);
+    assert.equal(v.record.citations.find((c) => c.citekey === KEY)?.verdict, 'OK', shape);
+    assert.equal(v.status, 2, `${shape}\n${v.out}`);
+    assert.equal(v.record.status, 'failed', shape);
+    const out = await refusedExport(draft);
+    assert.match(out, /BLOCKED/, shape);
+    for (const key of rows) assert.ok(out.includes(`"${key}" is RAW_CITATION`), `${shape}: ${key}\n${out}`);
+  }
+}
+
+// In the shapes the grammar still reads differently from Pandoc, a volume
+// and its pages, a numeric marker and a typed entry are hidden from the
+// grammar, which takes them for part of a formula; Pandoc prints them as
+// text, so its own prose must block each kind.
+test('cross-check: through the real verify and done, a volume and its pages, a numeric marker and a typed entry Pandoc prints where the grammar reads math are RAW_CITATION and block', needsTool('pandoc'), async () => {
+  await onlyPandocBlocks(TYPED_IN_MISREAD_BLOCK);
+});
+
+// A typed citation spelled as the grammar does not read it (a range typed
+// `--`, a no-break space before the year, a reference list in a block quote
+// or numbered `#.`, a marker in emphasis) is one Pandoc prints all the same:
+// the docx held each of them before Pandoc's prose was read for every kind.
+test('cross-check: through the real verify and done, a typed citation spelled as the grammar does not read it is RAW_CITATION and blocks, as Pandoc prints it', needsTool('pandoc'), async () => {
+  await onlyPandocBlocks(TYPED_AS_ONLY_PANDOC_READS);
+});
+
 // A DOI typed with Markdown in it, the grammar's row for it, and the text
 // Pandoc 3.1.3 prints for it: the quotes curled, the marks of emphasis,
 // strong emphasis, superscript and subscript dropped, an entity decoded.
@@ -649,12 +765,13 @@ test('Pass 1 reports a DOI typed with Markdown in it once, as Pandoc reads the d
   }
 });
 
-test('Pass 1 reads the text Pandoc prints as prose, so a bare DOI there blocks though the grammar read it as part of a formula', async () => {
-  const raw = async (md: string, prose: string): Promise<string[]> => (await rawRows(md, { pandocProse: prose })).map((r) => r.citekey);
+test('Pass 1 reads the text Pandoc prints as prose, so a typed citation of any kind there blocks though the grammar read it as part of a formula', async () => {
+  const raw = async (md: string, prose: string | PrintedProse): Promise<string[]> =>
+    (await rawRows(md, { pandocProse: typeof prose === 'string' ? printedAs(prose) : prose })).map((r) => r.citekey);
   // A formula Pandoc prints as one holds a number, not a citation.
-  assert.deepEqual(await raw('A ratio $x = 10.9999/hidden$ holds.\n', 'A ratio holds.'), []);
+  assert.deepEqual(await raw('A ratio $x = 10.9999/hidden$ holds.\n', 'A ratio \uFFFC holds.'), []);
   // Pandoc prints the DOI as text, where the grammar read a formula.
-  const [row] = await rawRows('A ratio $x = 10.9999/hidden$ holds.\n', { pandocProse: 'A ratio\n10.9999/hidden$ holds.' });
+  const [row] = await rawRows('A ratio $x = 10.9999/hidden$ holds.\n', { pandocProse: printedAs('A ratio\n10.9999/hidden$ holds.') });
   assert.equal(row?.citekey, '10.9999/hidden');
   assert.match(row.reason, /a DOI typed as text/);
   assert.match(row.reason, /Pandoc prints it as text: "10\.9999\/hidden\$ holds\."/, 'the reason shows where');
@@ -663,11 +780,122 @@ test('Pass 1 reads the text Pandoc prints as prose, so a bare DOI there blocks t
   assert.deepEqual(await raw('As 10.9999/a\\_b--c says, and 10.9999/e... too.\n', 'As 10.9999/a_b–c says, and 10.9999/e… too.'), ['10.9999/a\\_b--c', '10.9999/e']);
   // ... and its quotes, emphasis, super- and subscript and entities as well.
   for (const [md, row, prose] of MARKED_UP_DOIS) assert.deepEqual(await raw(md, prose), [row], md);
-  // Only a bare DOI is read: a volume and its pages, or a numeric marker,
-  // may be escaped (`3\(2), 1-10`, `\[1]`) or need context Pandoc's
-  // printed text does not keep, and the grammar reports those in math anyway
-  // only where it reads a formula.
-  assert.deepEqual(await raw('A ratio $x$ holds.\n', 'See 12(3), 45-67 and [1], or Ghost, vol. 3, pp. 1-10.'), []);
+  // Every kind is read: a volume and its pages, a numeric marker and an
+  // entry's volume and pages that Pandoc prints where the grammar read a
+  // formula block as well.
+  assert.deepEqual(await raw('A ratio $x$ holds.\n', 'See 12(3), 45-67 and [1], or Ghost, vol. 3, pp. 1-10.'), ['12(3), 45-67', '[1]', 'vol. 3, pp. 1-10']);
+  // So do an author and year, and a reference list's heading and entries.
+  assert.deepEqual(
+    await raw('A ratio $x$ holds.\n', 'As Smith (2020) and (Doe, 2019) show.\n\n# References\n\n- Ghost, John. Ghost Title. Phantom Press, 2020.'),
+    ['Smith (2020)', '(Doe, 2019)', '# References', '- Ghost, John. Ghost Title. Phantom Press, 2020.'],
+  );
+});
+
+test('Pass 1 reads every kind of typed citation but a numeric marker in the TeX of a formula Pandoc prints as typed', async () => {
+  // Pandoc's TeX of a formula its math reader cannot convert, which the
+  // grammar read as other text: an author and year and a volume and its
+  // pages there are typed citations; a numeric marker in math is an interval
+  // as often, and an escaped bracket is no citation, as in a draft.
+  const tex = '\\jobname (Smith, 2020) and 12(3), 45-67 and [1] and \\(Doe, 2019)';
+  const rows = await rawRows('A ratio $x$ holds.\n', { unconvertedMath: new Set([tex]) });
+  assert.deepEqual(rows.map((r) => r.citekey), ['(Smith, 2020)', '12(3), 45-67']);
+  for (const r of rows) assert.match(r.reason, /stands in the formula `\\jobname/, r.reason);
+});
+
+test("Pass 1 reads no typed citation in Pandoc's prose that the draft escapes, quotes, cites or splits with markup", async () => {
+  const raw = async (md: string, prose: string | PrintedProse): Promise<string[]> =>
+    (await rawRows(md, { pandocProse: typeof prose === 'string' ? printedAs(prose) : prose })).map((r) => r.citekey);
+  /** Pandoc's prose `text`, its citation texts and quotations the spans that `spans` holds, and an inline element around each of `elements`. */
+  const proseWith = (text: string, spans: Partial<Record<'citationTexts' | 'quotations', string[]>>, elements: string[] = []): PrintedProse => {
+    const at = (s: string): [number, number] => {
+      const i = text.indexOf(s);
+      assert.ok(i >= 0, s);
+      return [i, i + s.length];
+    };
+    return {
+      text,
+      citationTexts: (spans.citationTexts ?? []).map(at),
+      quotations: (spans.quotations ?? []).map(at),
+      elements: elements.map(at),
+    };
+  };
+  // A bracket the draft escapes is no citation, and Pandoc prints it bare.
+  assert.deepEqual(await raw('See \\[1], Smith \\(2020), \\(Doe, 2019) and 3\\(2), 1-10.\n', 'See [1], Smith (2020), (Doe, 2019) and 3(2), 1-10.'), []);
+  // Each escape passes one token: a second `[1]` that only Pandoc prints blocks.
+  assert.deepEqual(await raw('See \\[1] and $x$.\n', 'See [1] and\n[1].'), ['[1]']);
+  // So is a bracket escaped in a spelling the grammar does not read, which
+  // only Pandoc prints as a citation: a range typed `--`, a no-break space
+  // typed `\ `, a marker or a volume in emphasis.
+  assert.deepEqual(await raw('See \\[2--4] and \\(USSR, 1922--1991).\n', 'See [2–4] and (USSR, 1922–1991).'), []);
+  assert.deepEqual(await raw('As Smith\\ \\(2020) and (Doe,\\ 2019\\) show.\n', 'As Smith\u00A0(2020) and (Doe,\u00A02019) show.'), []);
+  assert.deepEqual(
+    await raw('See \\[*1*] and *12*\\(3), 45-67 and Smith *et al.* \\(2020).\n', proseWith('See [1] and 12(3), 45-67 and Smith et al. (2020).', {}, ['1', '12', 'et al.'])),
+    [],
+  );
+  // An entry read as its whole line is one whatever bracket it holds, escaped or not.
+  assert.deepEqual(
+    await raw('#. Smith, John. Ghost \\(Title\\). Phantom Press, 2020.\n', '\n\n- Smith, John. Ghost (Title). Phantom Press, 2020.\n\n'),
+    ['- Smith, John. Ghost (Title). Phantom Press, 2020.'],
+  );
+  // A numeric marker in a quotation Pandoc reads is the source's own; the
+  // volume and its pages there are typed all the same.
+  assert.deepEqual(
+    await raw('A ratio $x$ holds.\n', proseWith('They wrote “as [1] shows” and\nas [2] and 12(3), 45-67 show\n', { quotations: ['“as [1] shows”', 'as [2] and 12(3), 45-67 show'] })),
+    ['12(3), 45-67'],
+  );
+  // In a citation's own text a locator is no entry; an author and year with
+  // no bracket there is a second work, as in the draft.
+  assert.deepEqual(await raw('A ratio $x$ holds.\n', proseWith('As\n\n, vol. 2, pp. 4-5, 12(3), 45-67\n shows.', { citationTexts: [', vol. 2, pp. 4-5, 12(3), 45-67'] })), []);
+  assert.deepEqual(await raw('A ratio $x$ holds.\n', proseWith('As\n\n, Doe, 2019\n shows.', { citationTexts: [', Doe, 2019'] })), ['Doe, 2019']);
+  // A name or a title in an inline element of its own and the year out of
+  // it are no author and year: a title in emphasis and its year, though
+  // Pandoc prints the words run together.
+  assert.deepEqual(
+    await raw('*On the Origin of Species* (1859), (*Leviathan*, 1651) and **Doe** (2019).\n', proseWith(
+      'On the Origin of Species (1859), (Leviathan, 1651) and Doe (2019).',
+      {},
+      ['On the Origin of Species', 'Leviathan', 'Doe'],
+    )),
+    [],
+  );
+  // With a part of the name out of the element it is an author and year
+  // all the same: `et al.` in italics, or the year in emphasis.
+  assert.deepEqual(
+    await raw('Smith *et al.* (2020) found it.\n', proseWith('Smith et al. (2020) found it.', {}, ['et al.'])),
+    ['Smith et al. (2020)'],
+  );
+  assert.deepEqual(
+    await raw('It holds (Doe *et al.*, 2019) and for Roe *(2018)*.\n', proseWith('It holds (Doe et al., 2019) and for Roe (2018).', {}, ['et al.', '(2018)'])),
+    ['(Doe et al., 2019)', 'Roe (2018)'],
+  );
+  // A numeric marker or a volume and its pages is one in emphasis too (a
+  // volume in italics, as APA sets it): Pandoc prints it whole, so it blocks.
+  assert.deepEqual(
+    await raw('See [*1*] and *Ghost Monthly*, *12*(3), 45-67.\n', proseWith('See [1] and Ghost Monthly, 12(3), 45-67.', {}, ['1', 'Ghost Monthly', '12'])),
+    ['[1]', '12(3), 45-67'],
+  );
+  // Where Pandoc prints something else between two words (a formula, a
+  // code span, a citation, a note's mark), an object mark stands, and
+  // nothing but a whole entry is read across it.
+  assert.deepEqual(await raw('As Smith $x$ (2020) shows.\n', 'As Smith \uFFFC (2020) shows.'), []);
+  assert.deepEqual(await raw('Ghost, Phantom Letters, vol. 3, `c` pp. 1-10.\n', 'Ghost, Phantom Letters, vol. 3, \uFFFC pp. 1-10.'), []);
+});
+
+test("Pass 1 reports a typed citation the grammar found once, though Pandoc prints its heading marks, list marker, formula or code otherwise", async () => {
+  const rows = async (md: string, prose: string): Promise<string[]> => (await rawRows(md, { pandocProse: printedAs(prose) })).map((r) => r.citekey);
+  const entry = '- Smith, John. Ghost Title. Phantom Press, 2020.';
+  // A setext heading is printed as a heading like any other, and a numbered item as an item.
+  assert.deepEqual(await rows(`References\n==========\n\n${entry}\n`, `\n# References\n\n\n${entry}\n\n`), ['References', entry]);
+  assert.deepEqual(await rows('## Works Cited ##\n\n1. Smith, John. Ghost Title. Phantom Press, 2020.\n', `\n## Works Cited\n\n\n${entry}\n\n`), [
+    '## Works Cited ##', '1. Smith, John. Ghost Title. Phantom Press, 2020.',
+  ]);
+  // An entry that holds a formula is printed around an object mark.
+  const withMath = '- Smith, John. On $x$ bounds. Phantom Press, 2020.';
+  assert.deepEqual(await rows(`${withMath}\n`, '\n\n- Smith, John. On  \uFFFC bounds. Phantom Press, 2020.\n\n'), [withMath]);
+  // One the grammar did not find is reported with `…` where the formula or the code stands.
+  const [row] = await rawRows('A ratio $x$ holds.\n', { pandocProse: printedAs('\n\n- Smith, John. Analysis of  \uFFFC. Phantom Press, 2020.\n\n') });
+  assert.equal(row?.citekey, '- Smith, John. Analysis of …. Phantom Press, 2020.');
+  assert.match(row.reason, /Pandoc prints it as text: "- Smith, John\. Analysis of …\. Phantom Press, 2020\."/, row.reason);
 });
 
 // Pandoc 3.1.3 reads `Claim N: the authors write "<q>" [@kN].` as a quotation
@@ -690,7 +918,7 @@ test('cross-check: quotations are placed fast beside a long code block of their 
   for (let i = 0; i < words.length; i += 10) lines.push(words.slice(i, i + 10).join(' '));
   const keys = [1, 2, 3, 4, 5].map((n) => `k${n}`);
   const md = ['# Introduction', '', ...keys.map((k, i) => `Claim ${i + 1}: the authors write "${q}" [@${k}].\n`), '```text', ...lines, '```', ''].join('\n');
-  const reading: PandocReading = { status: 'read', keys, quotes: keys.map(() => quotedAsPandocReadsIt(q)), images: [], math: [], prose: '', apiVersion: [1, 23, 1] };
+  const reading: PandocReading = { status: 'read', keys, quotes: keys.map(() => quotedAsPandocReadsIt(q)), images: [], math: [], prose: printedAs(''), apiVersion: [1, 23, 1] };
   let t = performance.now();
   assert.deepEqual(compareReadings(md, reading).rows, [], 'the grammar reads each quotation');
   assert.ok(performance.now() - t < 1000, `covered: ${Math.round(performance.now() - t)} ms`);
@@ -711,7 +939,7 @@ test('cross-check: a block quote of a line block, a quoted poem, is the quotatio
   assert.equal(reading.status, 'read');
   if (reading.status !== 'read') return;
   assert.deepEqual(reading.quotes.map((q) => q.text), ['Two roads diverged in a yellow wood And sorry I could not travel both']);
-  assert.match(reading.prose, /yellow wood\nAnd sorry/);
+  assert.match(reading.prose.text, /yellow wood\nAnd sorry/);
   assert.deepEqual(compareReadings(md, reading).rows, []);
 });
 
@@ -722,7 +950,7 @@ test('cross-check: a quotation whose words hold named HTML entities is covered b
   // grammar found is reported as one it did not.
   const md = 'They wrote "the caf&eacute; and its na&iuml;ve &OElig;uvre are &frac12; visible &ndash; from here &bogus; on" [@k].';
   const reading: PandocReading = {
-    status: 'read', keys: ['k'], images: [], math: [], prose: '', apiVersion: [1, 23, 1],
+    status: 'read', keys: ['k'], images: [], math: [], prose: printedAs(''), apiVersion: [1, 23, 1],
     quotes: [{ block: false, text: 'the café and its naïve Œuvre are ½ visible – from here &bogus; on', nested: false, before: ['they', 'wrote'], after: [] }],
   };
   assert.deepEqual(compareReadings(md, reading).rows, []);

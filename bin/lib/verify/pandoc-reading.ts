@@ -14,9 +14,10 @@
 //     words as Pass 3 checks, which no quotation the grammar finds holds,
 //     blocks as UNPARSEABLE, quoting the span and its line: it was never
 //     checked against its source.
-// The text Pandoc prints as prose is kept too, so Pass 1 reads a bare DOI
-// there that the grammar took for part of a formula Pandoc does not read as
-// math (pass1.ts).
+// The text Pandoc prints as prose is kept too, so Pass 1 reads every kind
+// of citation typed as text there as the grammar reads the draft: one the
+// grammar did not find, as it read that text differently from Pandoc (as
+// math or code, say), blocks too (pass1.ts).
 // Without Pandoc the comparison does not run, and the verbs say so. A Pandoc
 // that is installed but cannot read the text blocks: the check never passes
 // without running.
@@ -31,7 +32,9 @@
 
 import { tmpdir } from 'node:os';
 import { lastLines, PANDOC_READER, PandocError, runPandoc } from '../pandoc.js';
-import { citedKeys, findCitations, findQuotes, inSorted, mergeRanges, nonProseRanges, upperBound, type Citation, type Quote } from '../citation-grammar.js';
+import {
+  citedKeys, findCitations, findQuotes, inSorted, mergeRanges, nonProseRanges, OBJECT_MARK, upperBound, type Citation, type PrintedProse, type Quote,
+} from '../citation-grammar.js';
 import { decodeEntities } from '../csl-html.js';
 import { ENTITY_NAME } from '../html-entities.js';
 import { checkedWordCount, MIN_SHORT_WORDS } from './quote-match.js';
@@ -64,8 +67,8 @@ export type PandocReading =
     quotes: PandocQuote[];
     images: string[];
     math: PandocMath[];
-    /** The text Pandoc prints as prose (proseOf), each block on lines of its own. */
-    prose: string;
+    /** The text Pandoc prints as prose (printedProse), with what the grammar needs to read typed citations in it. */
+    prose: PrintedProse;
     /** The version of Pandoc's document format it wrote, to give a document back to it. */
     apiVersion: unknown;
   }
@@ -96,31 +99,112 @@ function printedText(n: unknown): string {
   return ` ${printedText(n.c)} `;
 }
 
+// Inline elements whose words Pandoc prints run together with the words
+// around them, which the draft keeps apart: `*Origin of Species* (1859)` is
+// a title and its year, no author and year, though Pandoc prints `Species
+// (1859)`.
+const INLINE_ELEMENTS = new Set(['Emph', 'Strong', 'Strikeout', 'Superscript', 'Subscript', 'SmallCaps', 'Underline', 'Span', 'Link', 'Image']);
+
 /**
- * The text Pandoc prints as prose in an AST node: its words as Pandoc holds
- * them (escapes dropped, `--` a dash), inline markup such as emphasis run
+ * The text Pandoc prints as prose in `doc` (PrintedProse): its words as
+ * Pandoc holds them (escapes dropped, `--` a dash), inline markup run
  * together with the words around it as printed, a quotation in curly marks,
- * and each block, note and citation's prefix and suffix on lines of its own.
- * Math, code and raw markup are left out, and so are a link's address and a
- * citation as typed, whose key may look like a DOI.
+ * each block and note on lines of its own, a heading after its `#` marks and
+ * a list item's first line after `- `, as a draft writes them. Code blocks
+ * and raw blocks are left out, and so are a link's address and a citation as
+ * typed, whose key may look like a DOI. Where Pandoc prints something other
+ * than the words on its two sides between them, an object mark stands, so
+ * they are not read as one typed citation: an inline formula, a code span
+ * or raw markup; a citation, with its prefix and its suffix on lines of
+ * their own around the mark; a note's number, before and after the note's
+ * text; and the edge of a table's cell, before each block in a table. Each
+ * citation's prefix and suffix, each quotation and each inline element's
+ * span are kept, as the grammar reads a draft with them; a note's text is
+ * no part of a quotation its mark stands in.
  */
-function proseOf(n: unknown): string {
-  if (Array.isArray(n)) return n.map(proseOf).join('');
-  if (!isNode(n)) return '';
-  if (n.t === undefined) return proseOf(Object.values(n));
-  const t = String(n.t);
-  if (t === 'Str') return String(n.c);
-  if (t === 'Space') return ' ';
-  if (t === 'SoftBreak' || t === 'LineBreak' || NOT_PROSE.has(t)) return '\n';
-  if (t === 'Cite') {
-    const [citations] = n.c as [Array<{ citationPrefix?: unknown; citationSuffix?: unknown }>];
-    return citations.map((c) => `\n${proseOf(c.citationPrefix)}\n${proseOf(c.citationSuffix)}\n`).join('');
-  }
-  if (t === 'Link' || t === 'Image') return proseOf((n.c as unknown[])[1]);
-  if (t === 'Quoted') return `“${proseOf((n.c as unknown[])[1])}”`;
-  if (t === 'LineBlock') return `\n${(n.c as unknown[]).map(proseOf).join('\n')}\n`;
-  if (BLOCKS.has(t) || t === 'Note') return `\n${proseOf(n.c)}\n`;
-  return proseOf(n.c);
+function printedProse(doc: unknown): PrintedProse {
+  const prose: PrintedProse = { text: '', citationTexts: [], quotations: [], elements: [] };
+  // The marker of the list item whose first block is still to come.
+  let marker = '';
+  let inTable = false;
+  // Where each quotation still open began, or went on after a note in it.
+  const quoted: number[] = [];
+  const objectLine = (): void => {
+    prose.text += `\n${OBJECT_MARK}\n`;
+  };
+  const block = (read: () => void): void => {
+    if (inTable) objectLine();
+    prose.text += `\n${marker}`;
+    marker = '';
+    read();
+    prose.text += '\n';
+  };
+  const quotation = (read: () => void): void => {
+    quoted.push(prose.text.length);
+    read();
+    prose.quotations.push([quoted.pop()!, prose.text.length]);
+  };
+  const outOfQuotations = (read: () => void): void => {
+    const open = quoted.splice(0);
+    for (const start of open) prose.quotations.push([start, prose.text.length]);
+    read();
+    quoted.push(...open.map(() => prose.text.length));
+  };
+  const put = (n: unknown): void => {
+    if (Array.isArray(n)) { for (const x of n) put(x); return; }
+    if (!isNode(n)) return;
+    if (n.t === undefined) { put(Object.values(n)); return; }
+    const t = String(n.t);
+    const c = n.c as unknown[];
+    if (t === 'Str') prose.text += String(n.c);
+    else if (t === 'Space') prose.text += ' ';
+    else if (t === 'SoftBreak' || t === 'LineBreak' || t === 'CodeBlock' || t === 'RawBlock') prose.text += '\n';
+    else if (NOT_PROSE.has(t)) prose.text += ` ${OBJECT_MARK}`;
+    else if (t === 'Cite') {
+      for (const cite of c[0] as Array<{ citationPrefix?: unknown; citationSuffix?: unknown }>) {
+        for (const own of [cite.citationPrefix, cite.citationSuffix]) {
+          objectLine();
+          const start = prose.text.length;
+          put(own);
+          prose.citationTexts.push([start, prose.text.length]);
+        }
+      }
+      objectLine();
+    } else if (t === 'Note') {
+      prose.text += ` ${OBJECT_MARK}`;
+      outOfQuotations(() => block(() => put(n.c)));
+      prose.text += OBJECT_MARK;
+    } else if (INLINE_ELEMENTS.has(t)) {
+      const start = prose.text.length;
+      // A link's or an image's text, not its address.
+      put(t === 'Link' || t === 'Image' ? c[1] : n.c);
+      prose.elements.push([start, prose.text.length]);
+    } else if (t === 'Quoted') {
+      quotation(() => { prose.text += '“'; put(c[1]); prose.text += '”'; });
+    } else if (t === 'LineBlock') {
+      block(() => c.forEach((line, i) => { prose.text += i > 0 ? '\n' : ''; put(line); }));
+    } else if (t === 'BlockQuote') {
+      quotation(() => block(() => put(n.c)));
+    } else if (t === 'Header') {
+      block(() => { prose.text += `${'#'.repeat(Number(c[0]))} `; put(c[2]); });
+    } else if (t === 'BulletList' || t === 'OrderedList') {
+      block(() => {
+        for (const item of (t === 'OrderedList' ? c[1] : c) as unknown[]) {
+          marker = '- ';
+          put(item);
+          marker = '';
+        }
+      });
+    } else if (t === 'Table') {
+      const outer = inTable;
+      inTable = true;
+      block(() => put(n.c));
+      inTable = outer;
+    } else if (BLOCKS.has(t)) block(() => put(n.c));
+    else put(n.c);
+  };
+  put(doc);
+  return prose;
 }
 
 /** How many words around an inline quotation locate it in the draft. */
@@ -134,7 +218,7 @@ const BLOCKS = new Set([
 ]);
 
 /** Every key Pandoc cites in `doc`, every quotation it reads, every image's address and every formula, each in order, and its prose. */
-function readAst(doc: unknown): { keys: string[]; quotes: PandocQuote[]; images: string[]; math: PandocMath[]; prose: string } {
+function readAst(doc: unknown): { keys: string[]; quotes: PandocQuote[]; images: string[]; math: PandocMath[]; prose: PrintedProse } {
   const keys: string[] = [];
   const quotes: PandocQuote[] = [];
   const images: string[] = [];
@@ -194,7 +278,7 @@ function readAst(doc: unknown): { keys: string[]; quotes: PandocQuote[]; images:
     else for (const v of Object.values(n)) walk(v, inQuote);
   };
   walk(doc, false);
-  return { keys, quotes, images, math, prose: proseOf(doc) };
+  return { keys, quotes, images, math, prose: printedProse(doc) };
 }
 
 // Pandoc older than 2.15 has no sandbox. Reading markdown into JSON reads no

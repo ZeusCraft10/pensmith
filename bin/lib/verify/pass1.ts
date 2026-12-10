@@ -48,11 +48,14 @@ import { findRetractionAck, workBinding, type Acknowledgement, type WorkBinding 
 import {
   citedKeys,
   ESCAPED_PUNCT,
+  escapedAt,
   findCitations,
   findRawCitations,
   findUnparseableCitations,
+  OBJECT_MARK,
+  rawCitationsInProse,
   rawCitationsInTypedMath,
-  typedDoisIn,
+  type PrintedProse,
   type RawCitationKind,
   type RawCitationOptions,
 } from '../citation-grammar.js';
@@ -87,9 +90,9 @@ export interface Pass1Options extends RawCitationOptions {
   extraKeys?: readonly string[];
   /**
    * The text Pandoc prints as prose in the draft (PandocReading's `prose`):
-   * a bare DOI there that no row names is RAW_CITATION too.
+   * a citation typed as text there that no row names is RAW_CITATION too.
    */
-  pandocProse?: string;
+  pandocProse?: PrintedProse;
 }
 
 export interface Pass1Result {
@@ -415,17 +418,79 @@ const RAW_REASON: Readonly<Record<RawCitationKind, string>> = {
 };
 
 /**
- * A token as Pandoc prints it, to tell when a DOI read from Pandoc's prose is
- * one a row already names: a backslash escape dropped, an entity decoded,
+ * Text as Pandoc prints it, to compare a spelling in the draft with the
+ * text Pandoc prints for it: a backslash escape dropped, an entity decoded,
  * `---`, `--` and `...` as a dash and an ellipsis, the marks of emphasis,
  * strong emphasis, superscript and subscript (`*`, `_`, `^`, `~`) dropped and
- * every quote, straight or curled, read as one. Two spellings of one token
+ * every quote, straight or curled, read as one. Two spellings of one text
  * compare equal; it is not the printed text itself.
  */
-const asPrinted = (s: string): string =>
+const printedText = (s: string): string =>
   decodeEntities(s.replace(ESCAPED_PUNCT, '$1'))
     .replace(/---/g, '—').replace(/--/g, '–').replace(/\.\.\./g, '…')
     .replace(/[*_^~]/g, '').replace(/[‘’'“”"]/g, "'");
+
+/**
+ * A token as Pandoc prints it (printedText), to tell when a typed citation
+ * read from Pandoc's prose or TeX is one a row already names: without a
+ * heading's `#` marks or a list item's marker before it.
+ */
+const asPrinted = (s: string): string => printedText(s.replace(/^(?:#{1,6}|[-*+]|\d{1,3}[.)])[ \t]+/, ''));
+
+/** `s` with no space in it: Pandoc prints a line break, an escaped space or `&nbsp;` where a draft has a space, or the other way round. */
+const unspaced = (s: string): string => s.replace(/\s+/g, '');
+
+/**
+ * The brackets `md` escapes (`\(`, `\[`, `\)`, `\]`), to tell which typed
+ * citations in Pandoc's prose the draft says are none. Pandoc prints an
+ * escaped bracket bare and gives no positions, so a printed token is looked
+ * for in the draft as Pandoc prints its words, spaces apart: it is escaped
+ * where it holds a bracket the draft escapes. Each escaped bracket passes
+ * one token, so a second copy that only Pandoc prints still blocks.
+ */
+function escapedBrackets(md: string): (printed: string) => boolean {
+  let text = '';
+  let from = 0;
+  // Where in `text` each escaped bracket stands that has passed no token yet.
+  let brackets: number[] = [];
+  // An escaped space or line break is a space Pandoc prints.
+  const printedPart = (part: string): string => unspaced(printedText(part.replace(/\\([\s\S])/g, (pair, c: string) => (/\s/.test(c) ? c : pair))));
+  for (const m of md.matchAll(/\\[()[\]]/g)) {
+    if (escapedAt(md, m.index)) continue;
+    text += printedPart(md.slice(from, m.index));
+    brackets.push(text.length);
+    text += m[0][1];
+    from = m.index + 2;
+  }
+  text += printedPart(md.slice(from));
+  return (printed) => {
+    const token = unspaced(printed);
+    if (token === '') return false;
+    for (let at = text.indexOf(token); at >= 0; at = text.indexOf(token, at + 1)) {
+      const within = (b: number): boolean => b >= at && b < at + token.length;
+      if (!brackets.some(within)) continue;
+      brackets = brackets.filter((b) => !within(b));
+      return true;
+    }
+    return false;
+  };
+}
+
+/**
+ * Whether `row`, a row's token as printed (asPrinted), holds `printed`, a
+ * token read from Pandoc's prose: its text, or, where an object mark
+ * stands in it for a formula or a code span the row holds as typed, its
+ * parts around each mark, in order.
+ */
+function holdsPrinted(row: string, printed: string): boolean {
+  let from = 0;
+  for (const part of printed.split(OBJECT_MARK)) {
+    const at = row.indexOf(part.trim(), from);
+    if (at < 0) return false;
+    from = at + part.trim().length;
+  }
+  return true;
+}
 
 /** The line of `text` around `length` characters at `start`, on one line, cut to about 30 characters each side. */
 function excerpt(text: string, start: number, length: number): string {
@@ -489,18 +554,21 @@ export async function runPass1(
     });
   }
   // Pandoc prints a formula its math reader cannot convert as typed, so a
-  // DOI-like number or a volume and its pages there is a typed citation. The
-  // grammar finds those in the draft's own span of math; Pandoc's TeX of the
-  // formula is read too, so a formula the grammar reads differently from
-  // Pandoc still blocks rather than passing.
+  // DOI-like number or a volume and its pages there is a typed citation, as
+  // every other kind but a numeric marker is in any math. The grammar finds
+  // those in the draft's own span of math; Pandoc's TeX of the formula is
+  // read too, so a formula the grammar reads differently from Pandoc still
+  // blocks rather than passing.
   // A token is reported once: not again when a row already names it, as
-  // the draft holds it or as Pandoc prints it.
+  // the draft holds it or as Pandoc prints it. `passes` says whether one
+  // that no row names is no citation all the same.
   const named = rawRows.map((r) => asPrinted(oneLine(r.raw)));
-  const report = (kind: RawCitationKind, raw: string, where: string): void => {
-    const citekey = oneLine(raw);
-    const printed = asPrinted(citekey);
-    if (named.some((n) => n.includes(printed))) return;
+  const report = (kind: RawCitationKind, raw: string, where: string, passes?: (printed: string) => boolean): void => {
+    const printed = asPrinted(oneLine(raw));
+    if (named.some((n) => holdsPrinted(n, printed)) || passes?.(printed)) return;
     named.push(printed);
+    // A whole entry may hold a formula or a code span, which stands in its row as `…`.
+    const citekey = oneLine(raw.replaceAll(OBJECT_MARK, '…'));
     results.push({ citekey, verdict: 'RAW_CITATION', titleJW: 0, authorJW: 0, reason: `${RAW_REASON[kind]} (${where})` });
   };
   for (const tex of opts.unconvertedMath ?? []) {
@@ -509,12 +577,23 @@ export async function runPass1(
       "which Pandoc's math reader cannot convert, so Pandoc prints it as typed";
     for (const raw of rawCitationsInTypedMath(tex)) report(raw.kind, raw.raw, where);
   }
-  // Pandoc's prose is read for a bare DOI as well, which the grammar reports
-  // anywhere in prose: one no row names stands where the grammar read math
-  // (or code) but Pandoc prints text, so it blocks rather than passing.
-  const prose = opts.pandocProse ?? '';
-  for (const doi of typedDoisIn(prose)) {
-    report('doi', doi.raw, `Pandoc prints it as text: "${excerpt(prose, doi.start, doi.raw.length)}"; the verifier read it as part of a formula or code there`);
+  // Pandoc's prose is read for every kind of typed citation as well, as the
+  // grammar reads the draft: one no row names stands where the grammar read
+  // the text differently from Pandoc (as math or code, say, or in a spelling
+  // it does not know), so it blocks rather than passing. Pandoc prints a
+  // typed citation the draft escapes (`\[1]`) with the escape dropped, so one
+  // that holds a bracket the draft escapes is none (escapedBrackets). An
+  // entry read as its whole line is one whatever brackets it holds, as in a
+  // draft.
+  if (opts.pandocProse) {
+    const prose = opts.pandocProse;
+    const shown = prose.text.replaceAll(OBJECT_MARK, '…');
+    let escaped: ((printed: string) => boolean) | undefined;
+    const isEscaped = (printed: string): boolean => (escaped ??= escapedBrackets(draftMd))(printed);
+    for (const raw of rawCitationsInProse(prose)) {
+      const where = `Pandoc prints it as text: "${excerpt(shown, raw.start, raw.raw.length)}", where the verifier's own reading of the draft found none`;
+      report(raw.kind, raw.raw, where, raw.whole ? undefined : isEscaped);
+    }
   }
   for (const u of findUnparseableCitations(draftMd, cites)) {
     results.push({
