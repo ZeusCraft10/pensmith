@@ -26,7 +26,7 @@ import { readGptzeroConsent, scoreHonestyWithOptions } from '../bin/lib/honesty.
 import { readPaperConfigStrict, readProjectConfig } from '../bin/lib/project-config.js';
 import { scriptedCli } from './lib/cli-env.js';
 import { filesUnder } from './lib/files.js';
-import { compiledPaper, pendingDecision, runCli, startedPaper } from './lib/export-fixture.js';
+import { compiledPaper, runCli, startedPaper } from './lib/export-fixture.js';
 import { INTAKE_ANSWERS_JSON } from './lib/intake-answers.js';
 import { modelCalls } from './lib/scripted-model.js';
 import { citingDraft, VISIBLE_ISLANDS_BIB, writtenSection } from './lib/verify-cli.js';
@@ -187,11 +187,12 @@ test('research refuses a config.toml linked out of .paper/ when the source evalu
   const run = scriptedCli(SCOPES_MODEL, { RESEARCH_QUERIES_FIRST: 'citekey stability first run' });
   const asked = run(root, ['research', '--queries=1']);
   assert.equal(asked.status, 3, asked.stdout + asked.stderr);
-  const scope = pendingDecision(asked.stdout);
-  assert.equal(scope['gate'], 'research-scope', asked.stdout);
+  // The decision must be the last JSON line on stdout, and the whole of it; pendingDecision would also accept text before it or a JSON line after it.
+  const scope = JSON.parse(asked.stdout.trim().split('\n').filter((l) => l.startsWith('{')).pop() ?? '{}') as { gate?: string; ref?: string };
+  assert.equal(scope.gate, 'research-scope', asked.stdout);
 
   linkTo(join(root, '.paper', 'config.toml'), outsideFile('config.toml', `# ${SECRET}\n[budget]\ncost_cap_usd = 100\n`));
-  const r = run(root, ['gate', 'answer', String(scope['ref']), 'three queries']);
+  const r = run(root, ['gate', 'answer', scope.ref ?? '', 'three queries']);
   assertRefusedRead(r, 'config.toml');
   assert.doesNotMatch(r.stdout + r.stderr, /source evaluator gave no usable answer/, 'the refusal was reported as a bad evaluation');
   assert.ok(!existsSync(join(root, '.paper', 'gates', 'research-candidates.json')), 'a candidate gate was opened');

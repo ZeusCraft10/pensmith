@@ -90,8 +90,11 @@ export function installScriptedModel(answer: (req: GenerateRequest, step: Step) 
     async generate(req: GenerateRequest): Promise<GenerateResult> {
       const step = stepOf(req);
       const file = process.env['PENSMITH_JOURNEY_LOG'];
-      const call: ModelCall = { step, shown: [...worksShown(req).keys()], user: req.messages.at(-1)?.content ?? '' };
-      if (file) appendFileSync(file, `${JSON.stringify(call)}\n`);
+      // The works shown are read for the log only: a run that names no log is answered without it.
+      if (file) {
+        const call: ModelCall = { step, shown: [...worksShown(req).keys()], user: req.messages.at(-1)?.content ?? '' };
+        appendFileSync(file, `${JSON.stringify(call)}\n`);
+      }
       const a = advisoryAnswer(step) ?? answer(req, step);
       if (a === undefined) throw new Error(`scripted model: no answer for a ${step} request`);
       return {
