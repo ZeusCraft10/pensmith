@@ -22,21 +22,27 @@ export interface VerifiedSection {
 }
 
 /**
- * A one-section paper ('01-intro') whose DRAFT.md is `draft` and whose
- * CITATIONS.bib is `bib`, its outline and plan assigning every key the draft
- * cites, run through `pensmith verify 1` in the real CLI.
+ * A one-section paper ('01-intro'), written and not yet verified: its DRAFT.md
+ * is `draft` and its CITATIONS.bib is `bib`, and its outline and plan assign
+ * every key the draft cites. The paper's folder and the section's.
  */
-export function verifySection(draft: string, bib: string, env: Record<string, string> = {}): VerifiedSection {
+export function writtenSection(draft: string, bib: string): { root: string; section: string } {
   const root = mkdtempSync(join(tmpdir(), 'pensmith-verify-cli-'));
-  const sec = join(root, '.paper', 'sections', '01-intro');
-  mkdirSync(sec, { recursive: true });
+  const section = join(root, '.paper', 'sections', '01-intro');
+  mkdirSync(section, { recursive: true });
   const keys = citedKeys(findCitations(draft));
   writeFileSync(join(root, '.paper', 'OUTLINE.md'), outlineTable([{ n: 1, slug: 'intro', title: 'Introduction', sources: keys }], 'Verified Section'));
   writeFileSync(join(root, '.paper', 'CITATIONS.bib'), bib);
-  writeFileSync(join(sec, 'PLAN.md'), `---\nsection: 1\nslug: intro\ntitle: Introduction\nstatus: written\nassigned_sources: [${keys.join(', ')}]\n---\n# Introduction\n`);
-  writeFileSync(join(sec, 'DRAFT.md'), draft);
+  writeFileSync(join(section, 'PLAN.md'), `---\nsection: 1\nslug: intro\ntitle: Introduction\nstatus: written\nassigned_sources: [${keys.join(', ')}]\n---\n# Introduction\n`);
+  writeFileSync(join(section, 'DRAFT.md'), draft);
+  return { root, section };
+}
+
+/** writtenSection(draft, bib) run through `pensmith verify 1` in the real CLI. */
+export function verifySection(draft: string, bib: string, env: Record<string, string> = {}): VerifiedSection {
+  const { root, section } = writtenSection(draft, bib);
   const r = runCli(['verify', '1'], root, env);
-  const record = JSON.parse(readFileSync(join(sec, 'VERIFICATION.json'), 'utf8')) as VerificationRecord;
+  const record = JSON.parse(readFileSync(join(section, 'VERIFICATION.json'), 'utf8')) as VerificationRecord;
   return { root, status: r.status, out: r.stdout + r.stderr, record };
 }
 

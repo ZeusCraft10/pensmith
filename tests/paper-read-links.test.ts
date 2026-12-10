@@ -26,10 +26,10 @@ import { readGptzeroConsent, scoreHonestyWithOptions } from '../bin/lib/honesty.
 import { readPaperConfigStrict, readProjectConfig } from '../bin/lib/project-config.js';
 import { scriptedCli } from './lib/cli-env.js';
 import { filesUnder } from './lib/files.js';
-import { compiledPaper, runCli, startedPaper } from './lib/export-fixture.js';
+import { compiledPaper, pendingDecision, runCli, startedPaper } from './lib/export-fixture.js';
 import { INTAKE_ANSWERS_JSON } from './lib/intake-answers.js';
-import { outlineTable } from './lib/outline-fixture.js';
-import { citingDraft, VISIBLE_ISLANDS_BIB } from './lib/verify-cli.js';
+import { modelCalls } from './lib/scripted-model.js';
+import { citingDraft, VISIBLE_ISLANDS_BIB, writtenSection } from './lib/verify-cli.js';
 
 const SCOPES_MODEL = fileURLToPath(new URL('./lib/research-queries-generator.ts', import.meta.url));
 const SECRET = 'H7F-SECRET-NEVER-READ-5c1e';
@@ -187,11 +187,11 @@ test('research refuses a config.toml linked out of .paper/ when the source evalu
   const run = scriptedCli(SCOPES_MODEL, { RESEARCH_QUERIES_FIRST: 'citekey stability first run' });
   const asked = run(root, ['research', '--queries=1']);
   assert.equal(asked.status, 3, asked.stdout + asked.stderr);
-  const scope = JSON.parse(asked.stdout.trim().split('\n').filter((l) => l.startsWith('{')).pop() ?? '{}') as { gate?: string; ref?: string };
-  assert.equal(scope.gate, 'research-scope', asked.stdout);
+  const scope = pendingDecision(asked.stdout);
+  assert.equal(scope['gate'], 'research-scope', asked.stdout);
 
   linkTo(join(root, '.paper', 'config.toml'), outsideFile('config.toml', `# ${SECRET}\n[budget]\ncost_cap_usd = 100\n`));
-  const r = run(root, ['gate', 'answer', scope.ref ?? '', 'three queries']);
+  const r = run(root, ['gate', 'answer', String(scope['ref']), 'three queries']);
   assertRefusedRead(r, 'config.toml');
   assert.doesNotMatch(r.stdout + r.stderr, /source evaluator gave no usable answer/, 'the refusal was reported as a bad evaluation');
   assert.ok(!existsSync(join(root, '.paper', 'gates', 'research-candidates.json')), 'a candidate gate was opened');
@@ -203,28 +203,21 @@ test('research refuses a config.toml linked out of .paper/ when the source evalu
 // uncited sentence that may be one. Each took the refusal for a model error
 // (Pass 2 wrote it into VERIFICATION.md as the reason for an UNCLEAR verdict)
 // and verify went on to record the section.
-for (const [pass, step, draft, bib, sources] of [
-  ['Pass 2', 'claim-support', citingDraft(['islands']), VISIBLE_ISLANDS_BIB('islands'), ['islands']],
-  ['Pass 4', 'orphan-label', 'Screen time before bed is common among adolescents today.\n', '', []],
+for (const [pass, step, draft, bib] of [
+  ['Pass 2', 'claim-support', citingDraft(['islands']), VISIBLE_ISLANDS_BIB('islands')],
+  ['Pass 4', 'orphan-label', 'Screen time before bed is common among adolescents today.\n', ''],
 ] as const) {
   test(`verify refuses a config.toml linked out of .paper/ when ${pass} is its first reader, and records nothing`, () => {
-    const root = tmp('linked-config-verify');
-    const section = join(root, '.paper', 'sections', '01-intro');
-    mkdirSync(section, { recursive: true });
-    writeFileSync(join(root, '.paper', 'OUTLINE.md'), outlineTable([{ n: 1, slug: 'intro', title: 'Introduction', sources: [...sources] }], 'Linked Config'));
-    writeFileSync(join(root, '.paper', 'CITATIONS.bib'), bib);
-    writeFileSync(join(section, 'PLAN.md'), `---\nsection: 1\nslug: intro\ntitle: Introduction\nstatus: written\nassigned_sources: [${sources.join(', ')}]\n---\n# Introduction\n`);
-    writeFileSync(join(section, 'DRAFT.md'), draft);
+    const { root, section } = writtenSection(draft, bib);
     const log = join(tmp('log'), 'requests.jsonl');
     const run = scriptedCli(SCOPES_MODEL, { PENSMITH_JOURNEY_LOG: log });
-    const asked = (): string[] => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map((l) => (JSON.parse(l) as { step: string }).step) : []);
 
     // With a config.toml of the paper's own, the pass asks the model: the
     // refusal below is the link's, not a pass that never ran.
     writeFileSync(join(root, '.paper', 'config.toml'), '[budget]\ncost_cap_usd = 100\n');
     const plain = run(root, ['verify', '1']);
     assert.equal(plain.status, 0, plain.stdout + plain.stderr);
-    assert.deepEqual(asked(), [step], 'the pass under test makes the only model call');
+    assert.deepEqual(modelCalls(log).map((c) => c.step), [step], 'the pass under test makes the only model call');
 
     linkTo(join(root, '.paper', 'config.toml'), outsideFile('config.toml', `# ${SECRET}\n[budget]\ncost_cap_usd = 100\n`));
     // What a verify run records: the section's files and the cost ledger.
@@ -234,7 +227,7 @@ for (const [pass, step, draft, bib, sources] of [
     assertRefusedRead(r, 'config.toml');
     assert.doesNotMatch(r.stdout, /wrote \w+ VERIFICATION\.md/, 'verify recorded the section');
     assert.equal(recorded(), before, 'the section record, PLAN.md or the cost ledger changed');
-    assert.deepEqual(asked(), [step], 'the model was asked again');
+    assert.deepEqual(modelCalls(log).map((c) => c.step), [step], 'the model was asked again');
     assert.ok(!textUnder(join(root, '.paper')).includes(SECRET));
   });
 }

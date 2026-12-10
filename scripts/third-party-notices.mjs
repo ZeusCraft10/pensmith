@@ -29,7 +29,6 @@ import path from 'node:path';
 /** The payload path of the notices file. */
 export const NOTICES_FILE = 'THIRD-PARTY-NOTICES';
 
-const LICENCE_FILE = /^(licen[cs]e|copying|notice|(third|3rd)[-_ ]?party[-_ ]?(licen[cs]e|notice))/i;
 // A licence file whose path in the package says "third party" or "3rd party"
 // anywhere, the words joined or set apart by a hyphen, an underscore or a
 // space (`THIRD-PARTY-LICENSES.md`, `LICENSE-3RD-PARTY`, `Third Party
@@ -37,6 +36,9 @@ const LICENCE_FILE = /^(licen[cs]e|copying|notice|(third|3rd)[-_ ]?party[-_ ]?(l
 // package took from others. At the package root it is not the package's own
 // licence.
 const ABOUT_THIRD_PARTY = /(third|3rd)[-_ ]?party/i;
+// The names of licence files. One that starts with the third-party words is
+// found by the same spelling that keeps it from being the package's own.
+const LICENCE_FILE = new RegExp(`^(licen[cs]e|copying|notice|${ABOUT_THIRD_PARTY.source}[-_ ]?(licen[cs]e|notice))`, 'i');
 // A source file named like one, such as jszip's lib/license_header.js, is a
 // build banner, not a licence file.
 const SOURCE_FILE = /\.[cm]?[jt]sx?$/i;

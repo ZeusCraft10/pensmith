@@ -151,13 +151,15 @@ function webLikeDomain(link: string): boolean {
   const host = link.slice(0, slash);
   if (!/[a-z]/.test(host)) return false;
   const labels = host.split('.');
-  const last = labels[labels.length - 1]!;
+  if (labels.length >= 3) return true;
+  // WEB_LINK gives a domain at least two labels, so these are both of them.
+  const [first, last] = labels as [string, string];
   const path = link.slice(slash + 1);
   const next = path.split('/')[0]!;
-  const twoNames = labels.length === 2 && next === path && !isGenericWebEnding(last);
-  if (twoNames && /^[A-Z]/.test(labels[0]!) && /[A-Z]/.test(last) && /^[A-Z]/.test(next)) return false;
-  if (labels.length >= 3 || !CODE_ENDINGS.has(last.toLowerCase())) return true;
-  if (/[A-Z]/.test(labels[0]!)) return false;
+  const twoNames = next === path && !isGenericWebEnding(last) && /^[A-Z]/.test(first) && /[A-Z]/.test(last) && /^[A-Z]/.test(next);
+  if (twoNames) return false;
+  if (!CODE_ENDINGS.has(last.toLowerCase())) return true;
+  if (/[A-Z]/.test(first)) return false;
   return !isCodeFileName(next);
 }
 
