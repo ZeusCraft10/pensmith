@@ -27,8 +27,14 @@
 // of a fenced code block. A link definition in a form not read here (its
 // destination on the next line, a label with a bracket in it or over two
 // lines, a definition inside a block quote or right under an HTML block, an
-// indented code block or an underlined heading) keeps its label, and the
-// export refuses the paper when Pandoc then finds the label defined twice.
+// indented code block or an underlined heading) keeps its label, and so does
+// a note's definition that opens a list item numbered with a letter, a roman
+// numeral, `#.` or `(1)`, or a definition's text (`:   [^1]:`). The export
+// refuses the paper when Pandoc then finds the label defined twice.
+//
+// What is code is read at the margin and in list items. An indented code
+// block inside a block quote or a fenced div is read as text, so a shared
+// label printed in such code is written in its longer form.
 //
 // A label is rewritten wherever it stands in prose, so two places that
 // Pandoc prints as typed print the new form instead: a note's mark inside a
@@ -46,6 +52,12 @@
 // longer text would change how the column is aligned), nothing written here
 // would read as the section did, and compile refuses with the label and its
 // line (LabelWithNoRoom).
+//
+// A row of such a table may open with four or more spaces (a right-aligned or
+// a centred first cell). Pandoc reads it as the table's row; read line by
+// line it is an indented code block, where no label is rewritten. A shared
+// label there would keep its typed form while its definition took the
+// section's own, so compile refuses that too, with the label and its line.
 
 import {
   bracketPairs, codeRanges, COLUMNS_RULE, DASHED_LINE, escapedAt, GRID_TABLE_RULE, inSorted, LINK_DEFINITION, linkTargetAt, mdLines,
@@ -58,7 +70,7 @@ export interface SectionText {
   text: string;
 }
 
-/** A label two sections share that stands in a table with no room for its section's own form. */
+/** A label two sections share that stands in a table where its section's own form cannot be written. */
 export interface LabelWithNoRoom {
   /** The section's number. */
   n: number;
@@ -66,6 +78,8 @@ export interface LabelWithNoRoom {
   label: string;
   /** The line of the section's text it stands on, from 1. */
   line: number;
+  /** The line is a table's row indented as a code block is, so no label on it is rewritten; otherwise its cell has no room. */
+  indented?: true;
 }
 
 /** The sections' texts as compile joins them, in the order given, and the labels it could not write. */
@@ -255,9 +269,9 @@ type Frame =
   // A grid table: the places its borders stand.
   | { grid: true; stops: number[] }
   // A simple or a multiline table: where each column starts and how long its
-  // dashes are, and whether this line is one Pandoc reads the columns'
-  // alignment from (a header's, or the first row's).
-  | { grid: false; columns: Array<{ start: number; dashes: number }>; setsAlignment: boolean };
+  // dashes are, whether this line is one Pandoc reads the columns' alignment
+  // from (a header's, or the first row's), and which line is the table's rule.
+  | { grid: false; columns: Array<{ start: number; dashes: number }>; setsAlignment: boolean; rule: number };
 
 /**
  * For the lines of a text, the table each may be a line of, or null. Read as
@@ -306,7 +320,7 @@ function tableFrames(lines: readonly MdLine[]): (li: number) => Frame | null {
     if (above >= 0 && isRule(above)) {
       const multiline = (above === first(above) || dashed(first(above))) && !blank(above + 1) && norm.slice(li + 1).some((t) => DASHED_LINE.test(t));
       // With no header above its rule, a table's first row sets the alignment.
-      if (above >= b || multiline) return { grid: false, columns: columnsOf(above), setsAlignment: li === above + 1 && above === first(above) };
+      if (above >= b || multiline) return { grid: false, columns: columnsOf(above), setsAlignment: li === above + 1 && above === first(above), rule: above };
     }
     // A header's line: right above a simple table's rule, or between the
     // dashed line that opens a multiline table and its rule.
@@ -314,7 +328,7 @@ function tableFrames(lines: readonly MdLine[]): (li: number) => Frame | null {
     if (below < 0 && li > b && dashed(b)) {
       for (let i = li + 1; i <= e && below < 0; i += 1) if (isRule(i)) below = i;
     }
-    return below < 0 ? null : { grid: false, columns: columnsOf(below), setsAlignment: true };
+    return below < 0 ? null : { grid: false, columns: columnsOf(below), setsAlignment: true, rule: below };
   };
 }
 
@@ -382,14 +396,44 @@ function fitTables(
 }
 
 /**
+ * The labels `edits` write that also stand in `text` where none was written:
+ * on a line of a simple or a multiline table that `skip` holds whole, as it
+ * does an indented code block, while the table's rule is no code. Pandoc
+ * takes every line under such a rule for a row of the table, however far it
+ * is indented, so the label there is the section's too. A table whose rule
+ * is indented as code is a code block to Pandoc as well, and a grid table's
+ * lines all open at the margin.
+ */
+function labelsInIndentedRows(text: string, edits: readonly Edit[], skip: Ranges): Array<{ label: string; line: number }> {
+  const notes = new Set(edits.filter((e) => e.label.startsWith('[^')).map((e) => e.label));
+  const links = new Set(edits.filter((e) => !e.label.startsWith('[^')).map((e) => linkKey(e.label.slice(1, -1))));
+  const lines = mdLines(text);
+  const frameOf = tableFrames(lines);
+  const skippedWhole = (line: MdLine): boolean => skip.some(([a, b]) => a <= line.start && b >= line.end);
+  const out: Array<{ label: string; line: number }> = [];
+  lines.forEach((line, li) => {
+    const held = new Set<string>();
+    for (const m of line.text.matchAll(BRACKET)) {
+      const written = m[1]!.startsWith('^') ? notes.has(m[0]) : links.has(linkKey(m[1]!));
+      if (written && !escapedAt(line.text, m.index)) held.add(m[0]);
+    }
+    if (held.size === 0 || !skippedWhole(line)) return;
+    const frame = frameOf(li);
+    if (!frame || frame.grid || skippedWhole(lines[frame.rule]!)) return;
+    for (const label of held) out.push({ label, line: li + 1 });
+  });
+  return out;
+}
+
+/**
  * Each section's text as compile joins it: the footnote and link-reference
  * labels it defines that another section's text holds too are written in the
  * section's own form, `<n>-<label>`, so that no label of one section is
  * another's in the paper. The dash is doubled (and so on) until no bracket
  * typed in any section opens with a section's number and it: no label left as
  * typed can then be one written here. `noRoom` lists the labels that stand in
- * a table with no room for the longer form; the texts are then not to be
- * joined.
+ * a table with no room for the longer form, or on a row of one that is
+ * indented as a code block; the texts are then not to be joined.
  */
 export function withOwnLabels(sections: readonly SectionText[]): OwnLabels {
   const numbers = sections.map((s) => String(s.n)).join('|');
@@ -405,6 +449,7 @@ export function withOwnLabels(sections: readonly SectionText[]): OwnLabels {
     if (edits.length === 0) return s.text;
     const fitted = fitTables(s.text, edits, skip);
     noRoom.push(...fitted.noRoom.map((r) => ({ n: s.n, ...r })));
+    noRoom.push(...labelsInIndentedRows(s.text, edits, skip).map((r) => ({ n: s.n, ...r, indented: true as const })));
     return applyEdits(s.text, [...edits, ...fitted.edits]);
   });
   return { texts, noRoom };

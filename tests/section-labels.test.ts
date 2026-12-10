@@ -187,6 +187,34 @@ test('a label with no room in its table cell is reported with its line, and so i
   assert.deepEqual(noRoom('Site      Depth\n--------  -----\nfine[^1]  12\n' + NOTE, 12), ['[^1]@3']);
 });
 
+test('a label on a table row indented as a code block is reported with its line: no label is written there', () => {
+  const cases: Array<[string, string[]]> = [
+    // A row whose first cell is right-aligned or centred opens with four or more spaces.
+    ['Site          Depth\n------------- -----\n      x[^1]   y\n', ['[^1]@3']],
+    // A header set off the same way, over its rule.
+    ['          Site[^1]  Depth\n------------------  -----\n              fine  12\n', ['[^1]@1']],
+    // A multiline table: its header, and a row after a blank line.
+    ['-------------------------\n     Site[^1]   Depth\n-------------- ---------\n     fine       12\n\n     coarse[^1] 7\n-------------------------\n', ['[^1]@2', '[^1]@6']],
+    // Each label once for its line.
+    ['Site          Depth\n------------- -----\n      x[^1]   y[^1]\n', ['[^1]@3']],
+  ];
+  for (const [typed, expected] of cases) assert.deepEqual(noRoom(typed + NOTE), expected, typed);
+  const link = 'Site          Source\n------------- -----------\n      x       [src] [SRC][]\n\n[src]: https://one.example\n';
+  assert.deepEqual(noRoom(link), ['[src]@3', '[SRC]@3']);
+  assert.deepEqual(joined(cases[0]![0] + NOTE).noRoom, [{ n: 9, label: '[^1]', line: 3, indented: true }, { n: 2, label: '[^1]', line: 3, indented: true }]);
+  // A label only this section holds needs no other form, there or anywhere.
+  assert.deepEqual(withOwnLabels([{ n: 1, text: cases[0]![0] + NOTE }, { n: 2, text: 'Another.[^a]\n\n[^a]: Its note.\n' }]).noRoom, []);
+  // A table typed as a code block, its rule indented too, is code: its text stays as typed.
+  for (const code of [
+    'A table is typed so.[^1]\n\n    Site       Depth\n    ---------  -----\n    fine[^1]   12\n',
+    'A table is typed so.[^1]\n\n```\nSite          Depth\n\n------------- -----\n      x[^1]   y\n```\n',
+    'A row is typed so.[^1]\n\n    fine[^1]   12\n',
+  ]) {
+    assert.deepEqual(noRoom(code + NOTE), [], code);
+    assert.equal(own(code + NOTE), (code + NOTE).replace('so.[^1]', 'so.[^2-1]').replace('\n[^1]:', '\n[^2-1]:'), code);
+  }
+});
+
 test('text that is no table line is never short of room, whatever dashed lines stand near it', () => {
   for (const typed of [
     // A paragraph after a table, with a rule further down.

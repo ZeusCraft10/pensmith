@@ -483,6 +483,8 @@ const LABELLED_SECTIONS = [
   '### First sites   here\n----------------  -----\nfine[^1]          12\n----------------  -----\n\n[^1]: First note of a table with no header right under a heading.\n',
   '- An item.\n\n  Site       Depth\n  ---------  -----\n  fine[^1]   12\n\n[^1]: First note of a table in a list.\n',
   'Site     Depth\n-------- -----\nfine     12\n\nA paragraph after the table, long enough to cross its columns.[^1] More.\n\n---\n\n[^1]: First note under a table.\n',
+  // A table typed as a code block, its rule indented too, is code to Pandoc: nothing in it is rewritten.
+  'A table is typed so.[^1]\n\n    Site       Depth\n    ---------  -----\n    fine[^1]   12\n\n[^1]: First note beside a code block.\n',
   'A link to a label defined nowhere: [the data][other] and [other].\n',
 ];
 
@@ -492,6 +494,21 @@ const TABLES_WITH_NO_ROOM = [
   'Site     Depth\n-------- -----\nfine[^1] 12\n\n[^1]: First note.\n',
   'Site[^1]    Depth\n---------   -----\nfine        12\n\n[^1]: First note.\n',
   '+----------+-------+\n| fine[^1] | 12    |\n+----------+-------+\n\n[^1]: First note.\n',
+];
+
+// Table rows and headers that open with four or more spaces. Pandoc reads
+// each as a line of its table, with the note or the link in it; read line by
+// line it is an indented code block, where compile writes no label. Compile
+// refuses these (noRoom): the mark would keep its typed form while its
+// definition took the section's own.
+const INDENTED_TABLE_ROWS: ReadonlyArray<[section: string, label: string, read: RegExp]> = [
+  ['Site          Depth\n------------- -----\n      x[^1]   y\n\n[^1]: First note.\n', '[^1]', /"t":"Note"/],
+  ['          Site[^1]  Depth\n------------------  -----\n              fine  12\n\n[^1]: First note in a header.\n', '[^1]', /"t":"Note"/],
+  [
+    '-------------------------\n     Site       Depth\n-------------- ---------\n     fine       12\n\n     coarse[^1] 7\n-------------------------\n\n[^1]: First note in a multiline table.\n',
+    '[^1]', /"t":"Note"/,
+  ],
+  ['Site          Source\n------------- -----------\n      x       [src]\n\n[src]: https://one.example/table\n', '[src]', /"t":"Link"/],
 ];
 
 // Definitions compile leaves as typed: Pandoc reads each as a definition, in
@@ -553,6 +570,24 @@ test('pandoc parity: a table with no room for a longer label reads otherwise onc
     const typed = [pandocBlocks(under('One', section)).blocks, pandocBlocks(under('Two', twin)).blocks].join(',');
     const read = pandocBlocks(under('One', longer(section, 1)) + under('Two', longer(twin, 2))).blocks;
     assert.notEqual(read.replaceAll(/"[12]-1"/g, '"1"'), typed, section);
+  }
+});
+
+test('pandoc parity: a label on a table row indented as a code block is one Pandoc reads in the table, and compile is told so', needsTool('pandoc'), () => {
+  for (const [section, label, read] of INDENTED_TABLE_ROWS) {
+    const twin = twinOf(section);
+    // Pandoc reads the row as the table's, with the note or the link in it.
+    const alone = [pandocBlocks(under('One', section)), pandocBlocks(under('Two', twin))];
+    for (const a of alone) {
+      assert.match(a.blocks, /"t":"Table"/, section);
+      assert.match(a.blocks, read, section);
+      assert.equal(a.warnings, '', section);
+    }
+    const { texts: [first, second], noRoom } = withOwnLabels([{ n: 1, text: section }, { n: 2, text: twin }]);
+    assert.deepEqual(noRoom.map((r) => `${r.n}:${r.label}:${r.indented === true}`), [`1:${label}:true`, `2:${label}:true`], section);
+    // The texts, with the definition's label written and the row's left, are not the sections compile was given.
+    const joined = pandocBlocks(under('One', first!) + under('Two', second!));
+    assert.notEqual(joined.blocks, alone.map((a) => a.blocks).join(','), section);
   }
 });
 

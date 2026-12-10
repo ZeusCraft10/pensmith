@@ -671,6 +671,32 @@ function ownNotesUnused(warnings: string): string[] {
   return [...new Set([...warnings.matchAll(UNUSED_OWN_NOTE)].map((m) => `[^${m[1]!}]`))];
 }
 
+// The definition of a note under a label of that form, where a line may open
+// with a block quote's or a list item's markers.
+const OWN_NOTE_DEFINITION = /^(?:[ \t>]|[-*+][ \t]|\d{1,9}[.)][ \t])*\[\^(\d+-[^\]\s]+)\]:/gm;
+
+/**
+ * The notes of `md` that compile wrote a label for and no mark refers to, by
+ * the text alone: the label stands nowhere in it but in its definitions. An
+ * export made without Pandoc has no warning of Pandoc's to read.
+ */
+function ownNotesUnmarked(md: string): string[] {
+  const defined = new Map<string, number>();
+  for (const m of md.matchAll(OWN_NOTE_DEFINITION)) defined.set(m[1]!, (defined.get(m[1]!) ?? 0) + 1);
+  return [...defined].filter(([label, times]) => md.split(`[^${label}]`).length - 1 === times).map(([label]) => `[^${label}]`);
+}
+
+/** The refusal for the notes `unused`, which compile wrote a label for and no mark refers to; `leftOut` says what becomes of such a note. */
+function unusedNotesRefusal(unused: readonly string[], leftOut: string): ExportError {
+  return new ExportError(
+    'invalid-input',
+    `The paper defines a footnote that no mark in it refers to, so ${leftOut}. compile wrote its label as <section>-<label> because ` +
+      'another section uses the label too; if the mark stood in a table, the longer label may have moved it out of its cell. Give the ' +
+      'note a label no other section uses (or delete a note nothing refers to), verify the section and compile again.',
+    [...unused],
+  );
+}
+
 /** Turn unknown narrative `@word`s into plain text so Pandoc does not cite them. */
 function escapeUncited(md: string, ignored: readonly Citation[]): string {
   let out = md;
@@ -741,14 +767,7 @@ async function pandocExport(
   }
   const unused = ownNotesUnused(warnings);
   if (unused.length > 0) {
-    throw new ExportError(
-      'invalid-input',
-      'The paper defines a footnote that no mark in it refers to, so Pandoc leaves the note out, and the sources cited in it out of the ' +
-        'reference list. compile wrote its label as <section>-<label> because another section uses the label too; if the mark stood in a ' +
-        'table, the longer label may have moved it out of its cell. Give the note a label no other section uses (or delete a note ' +
-        'nothing refers to), verify the section and compile again.',
-      unused,
-    );
+    throw unusedNotesRefusal(unused, 'Pandoc leaves the note out, and the sources cited in it out of the reference list');
   }
 
   const outPath = join(stage, output);
@@ -1107,10 +1126,13 @@ export async function exportDraft(opts: ExportOptions): Promise<ExportResult> {
   // pensmith's own marks refuse the text itself, whatever format is asked
   // for, and so does a container for the reference list. An export Pandoc
   // makes reads them with Pandoc's reading of the text as well
-  // (pandocExport); the others are made from the text as written.
+  // (pandocExport); the others are made from the text as written, and have
+  // no warning of Pandoc's for a note nothing refers to.
   const byPandoc = format !== 'md' && !(format === 'latex' && !pandoc);
   const refused = byPandoc ? null : markRefusal(md, basename(inputPath)) ?? refsContainerRefusal(md);
   if (refused) throw refused;
+  const unmarked = byPandoc ? [] : ownNotesUnmarked(md);
+  if (unmarked.length > 0) throw unusedNotesRefusal(unmarked, 'whatever reads the exported file leaves the note out');
 
   const stage = await makeTempDir(paper, STAGE_PREFIX);
   try {

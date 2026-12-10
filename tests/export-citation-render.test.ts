@@ -547,6 +547,47 @@ test('compile: a note label two sections share, in a table cell with no room for
   assert.equal(existsSync(join(root, '.paper', 'DRAFT.md')), false, 'no compiled draft');
 });
 
+// A row that opens with four or more spaces (a right-aligned first cell) is
+// the table's row to Pandoc and an indented code block read line by line.
+// compile wrote the shared label's definition in the section's own form and
+// left the mark in the row as typed: the note lost its mark, or the link its
+// address, with verify and compile exiting 0.
+const INDENTED_ROW = [
+  'Barrages trap sediment [@zeta2020, p. 5]. The beds were sampled at two sites.',
+  '',
+  '        Site  Depth',
+  '------------  -----',
+  '     bed[^1]  12',
+  '        wall  7',
+  '',
+  '[^1]: The grain sizes are tabulated by Zeta [@zeta2020, p. 9].',
+  '',
+].join('\n');
+const INDENTED_ROW_LINK = INDENTED_ROW.replace('     bed[^1]  12', '       [src]  12').replace(/\[\^1\]: .*/, '[src]: https://one.example/survey');
+const BEDS_LINK = 'Estuary beds grow finer [@alpha2019, p. 12]. See [the tide tables][src].\n\n[src]: https://two.example/tides\n';
+
+for (const [kind, first, second, label] of [['note', INDENTED_ROW, BEDS, '\\[\\^1\\]'], ['link', INDENTED_ROW_LINK, BEDS_LINK, '\\[src\\]']] as const) {
+  test(`compile: a ${kind} label two sections share, on a table row indented four or more spaces, is refused (exit 2) with its section, label and line`, async () => {
+    const root = await twoSections(first, second);
+    const r = runCli(['compile', '--yolo'], root);
+    const out = r.stdout + r.stderr;
+    assert.equal(r.status, 2, out);
+    assert.match(out, new RegExp(`REFUSE: section 1 \\(sediment\\): line 5 holds the label ${label}, which another section uses too, in a table[^\\n]*on a row indented four or more spaces`), out);
+    assert.match(out, /pensmith verify 1/, out);
+    assert.doesNotMatch(out, /REFUSE: section 2/, out);
+    assert.match(out, /No DRAFT\.md written/);
+    assert.equal(existsSync(join(root, '.paper', 'DRAFT.md')), false, 'no compiled draft');
+  });
+}
+
+test('compile and done --format docx: a label on an indented table row that no other section uses is left as typed, and the table exports with its note', needsTool('pandoc'), async () => {
+  const root = compiled(await verifiedPaper([{ slug: 'sediment', title: 'Sediment', draft: INDENTED_ROW, sources: ['zeta2020'] }]));
+  assert.match(readFileSync(join(root, '.paper', 'DRAFT.md'), 'utf8'), /^ {5}bed\[\^1\] {2}12$/m);
+  const text = readBack(exported(root, 'docx'), 'plain');
+  assert.match(text, /bed\[1\]\s+12/, text);
+  assert.match(text, /\[1\] The grain sizes are tabulated by Zeta \(Zeta, 2020, p\. 9\)\./, text);
+});
+
 test('export: a manuscript with a note compile wrote a label for that nothing refers to is refused, with the label', needsTool('pandoc'), async () => {
   // As a table split by position leaves it when a longer label has pushed the mark out of its cell.
   const body = (note: string): string => [
@@ -578,4 +619,38 @@ test('export: a manuscript with a note compile wrote a label for that nothing re
   // The same table with the label as typed has its note, and exports.
   const root = await compiledPaper({ bib: BIB, compiled: body('1'), sections: [{ slug: 'intro', title: 'Introduction', draft: 'x\n' }] });
   await exportDraft({ inputPath: join(root, '.paper', 'DRAFT.md'), format: 'docx', paperRoot: root, style: 'apa' });
+});
+
+// An export made without Pandoc has no warning of Pandoc's to read: the text
+// itself shows a label compile wrote that stands nowhere but in its definition.
+test('export: a Markdown or offline LaTeX export of a manuscript with a note compile wrote a label for that nothing refers to is refused, with the label', async () => {
+  const body = (mark: string, note: string): string => [
+    '# Tidal Barrages',
+    '',
+    `Barrages trap sediment [@zeta2020, p. 5]. The beds were sampled.${mark}`,
+    '',
+    `> [^${note}]: The grain sizes are tabulated by Alpha [@alpha2019, p. 12].`,
+    '',
+  ].join('\n');
+  const exportOf = async (compiled: string, format: 'md' | 'latex'): Promise<{ root: string; run: Promise<unknown> }> => {
+    const root = await compiledPaper({ bib: BIB, compiled, sections: [{ slug: 'intro', title: 'Introduction', draft: 'x\n' }] });
+    return { root, run: exportDraft({ inputPath: join(root, '.paper', 'DRAFT.md'), format, paperRoot: root, pandocPresent: false, style: 'apa' }) };
+  };
+  for (const format of ['md', 'latex'] as const) {
+    // The mark kept its typed label, or is gone; the definition has the label compile wrote.
+    for (const mark of ['[^1]', '']) {
+      const { root, run } = await exportOf(body(mark, '2--1'), format);
+      await assert.rejects(run, (err: unknown) => {
+        assert.ok(err instanceof ExportError, String(err));
+        assert.equal(err.kind, 'invalid-input', format);
+        assert.match(err.message, /no mark in it refers to/);
+        assert.deepEqual(err.details, ['[^2--1]']);
+        return true;
+      });
+      nothingExported(root, format);
+    }
+    // With its mark, and under a label the author typed, the note exports.
+    await (await exportOf(body('[^2--1]', '2--1'), format)).run;
+    await (await exportOf(body('', 'spare'), format)).run;
+  }
 });
