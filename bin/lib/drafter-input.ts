@@ -12,8 +12,9 @@
 // is empty, cites a key outside the section's sources, cites none of them
 // when it has some, writes a citation as text, backs a claim with a web link
 // (nothing checks a link, and the export would carry it as a live
-// hyperlink), holds a metadata block, or names the tool or echoes the
-// prompt's data marker, which the export would refuse as a trace. write.ts
+// hyperlink), holds a metadata block or a container for the reference list,
+// or names the tool or echoes the prompt's data marker, which the export
+// would refuse as a trace. write.ts
 // sends a failing draft back once, then refuses.
 
 import { z } from 'zod/v4';
@@ -25,6 +26,7 @@ import {
   findUnparseableCitations,
 } from './citation-grammar.js';
 import { findMetadataBlocks } from './metadata-block.js';
+import { findRefsContainers } from './refs-container.js';
 import { interpolate, loadPrompt } from './prompt-loader.js';
 import { renderSourceContext, SourceContextEntrySchema } from './source-context.js';
 import { pensmithMark } from './pensmith-marks.js';
@@ -220,7 +222,9 @@ export function draftProblems(d: SectionDraft, sourceKeys: readonly string[]): s
     );
   }
   for (const u of findUnparseableCitations(d.draft, cites)) {
-    problems.push(`"${u.raw.slice(0, QUOTED)}" is not a citation that can be read; write [@citekey] with a key from the list`);
+    problems.push(u.inner === undefined
+      ? `"${u.raw.slice(0, QUOTED)}" is not a citation that can be read; write [@citekey] with a key from the list`
+      : `"${u.raw.slice(0, QUOTED)}" holds a second key, @${u.inner}, inside one citation; cite several sources at once as [@a; @b], with a semicolon between them`);
   }
   // The marks the export refuses whoever wrote them (pensmith-marks.ts): the
   // tool's name, the marker round the source data, a path in the paper folder.
@@ -230,6 +234,9 @@ export function draftProblems(d: SectionDraft, sourceKeys: readonly string[]): s
   }
   for (const b of findMetadataBlocks(d.draft)) {
     problems.push(`line ${b.line} opens a YAML metadata block (--- … ---), which the export would read as document metadata; leave it out, and use --- only as a rule with blank lines around it`);
+  }
+  for (const c of findRefsContainers(d.draft)) {
+    problems.push(`line ${c.line} opens a div with the id refs (or the class csl-bib-body), which the export would fill with the reference list; leave it out, and write no reference list: one is added from the sources cited`);
   }
   return problems;
 }

@@ -70,6 +70,14 @@ test('draft problems: keys outside the section\'s sources, citations typed as te
   assert.match(draftProblems({ draft: 'It works (Vaswani et al., 2017).', gaps: [] }, ['vaswani2017']).join(), /as text/);
   assert.match(draftProblems({ draft: 'It works, see doi:10.48550/arXiv.1706.03762.', gaps: [] }, ['vaswani2017']).join(), /as text/);
   assert.match(draftProblems({ draft: 'It works [@ vaswani2017].', gaps: [] }, ['vaswani2017']).join(), /not a citation that can be read/);
+  // A second key inside one citation, which the export neither renders nor lists.
+  const twoInOne = draftProblems({ draft: 'It works [@vaswani2017, @devlin2018].', gaps: [] }, ['vaswani2017', 'devlin2018']);
+  assert.equal(twoInOne.length, 1, twoInOne.join('\n'));
+  assert.match(twoInOne[0]!, /"\[@vaswani2017, @devlin2018\]" holds a second key, @devlin2018, inside one citation.*\[@a; @b\]/);
+  // The same after a bracket inside the citation's brackets.
+  const afterBracket = draftProblems({ draft: 'It works [@vaswani2017, p. 3 [emphasis added], and @devlin2018].', gaps: [] }, ['vaswani2017', 'devlin2018']);
+  assert.equal(afterBracket.length, 1, afterBracket.join('\n'));
+  assert.match(afterBracket[0]!, /holds a second key, @devlin2018, inside one citation.*\[@a; @b\]/);
   assert.deepEqual(draftProblems({ draft: '\n  \n', gaps: [] }, ['vaswani2017']), ['the draft is empty']);
   // A draft that cites none of the section's sources fails verify, so it is sent back here.
   assert.match(draftProblems({ draft: 'Attention suffices for translation.', gaps: [] }, ['vaswani2017']).join(), /cites none of this section's sources \(vaswani2017\)/);

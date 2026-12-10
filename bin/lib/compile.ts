@@ -86,6 +86,7 @@ import {
 } from './verify/verification-record.js';
 import { bibFileSha256, manifestBibEntries, writeCompileManifest, type ManifestSection } from './compile-manifest.js';
 import { writeCompileRefusal, type RefusedSection } from './compile-refusal.js';
+import { withOwnLabels } from './section-labels.js';
 
 /** The boundary window handed to the (injectable) smoother seam. */
 export interface SmoothBoundaryInput {
@@ -506,7 +507,34 @@ export async function runCompile(opts: RunCompileOpts): Promise<CompileResult> {
     // ---- Step 2: concatenate in outline order --------------------------------
     // Keep per-section draft strings so per-boundary smoothing can replace only
     // the adjacent paragraphs without disturbing the rest of each section.
-    const drafts = loaded.map((s) => s.draft);
+    // A footnote or link label two sections share is written in each
+    // section's own form first: Pandoc keeps one definition of a label for
+    // the whole paper, so the `[^1]` of two sections would otherwise share
+    // one note. Where a table leaves no room for the longer label, or a row
+    // of it is indented as a code block is, the paper could not be joined as
+    // its sections were verified.
+    const labelled = withOwnLabels(loaded.map((s) => ({ n: s.outline.n, text: s.draft })));
+    if (labelled.noRoom.length > 0) {
+      const reasons = labelled.noRoom.map((r) => {
+        const slug = loaded.find((s) => s.outline.n === r.n)?.outline.slug ?? '';
+        const why = r.indented
+          ? 'on a row indented four or more spaces, which compile reads as a code block and writes no label in, so the label would ' +
+            `keep this form there while its definition took the one compile writes for this section (${r.n}-…)`
+          : `and the longer label compile would write for this section (${r.n}-…) does not fit its cell: too few spaces end the cell, ` +
+            'or a tab or a wide character stands in it';
+        return `section ${r.n} (${slug}): line ${r.line} holds the label ${r.label}, which another section uses too, in a table whose columns ` +
+          `are set by position, ${why} — give it a label no other section uses, in its definition and wherever the section refers ` +
+          `to it, then run 'pensmith verify ${r.n}' and compile again`;
+      });
+      for (const r of reasons) warn(`REFUSE: ${r}`);
+      return refuse(opts.paperRoot, warn, {
+        refused: true,
+        refuseReasons: reasons,
+        sectionsCount: loaded.length,
+        staleResolvedCount: stalenessResolved.length,
+      });
+    }
+    const drafts = labelled.texts;
 
     // ---- Step 3: smooth each boundary between sections ----------------------
     const transitions: TransitionEntry[] = [];

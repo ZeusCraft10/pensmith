@@ -369,7 +369,7 @@ const HTML_COMMENT_OPENS = /^ {0,3}<!--/;
 // with a quote mark), then an optional title in `"..."`, `'...'` or `(...)`,
 // and nothing else on the line. A line that has more, such as
 // `[Translation]: "..." [@key]`, is ordinary text, and `[^1]:` is a footnote.
-const LINK_DEFINITION = /^( {0,3}\[(?!\^)[^\]\n]+\]:[ \t]*)(?:<[^<>\n]*>|[^\s"'“‘(<]\S*)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?[ \t]*$/;
+export const LINK_DEFINITION = /^( {0,3}\[(?!\^)[^\]\n]+\]:[ \t]*)(?:<[^<>\n]*>|[^\s"'“‘(<]\S*)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?[ \t]*$/;
 
 // Inline constructs whose insides are not prose, matched where they start.
 const AUTOLINK_AT = /<(?:(?:https?|ftps?|mailto|file|doi):[^\s<>]*|[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+)>/uy;
@@ -378,6 +378,13 @@ const HTML_COMMENT_AT = /<!--[\s\S]*?-->/y;
 // A strict link destination with an optional quoted title: the part of a
 // link (`](...)`) whose insides are surely not prose.
 const LINK_TARGET_AT = /\(\s*(?:<[^<>\n]*>|(?:[^\s()\\]|\\.|\((?:[^\s()\\]|\\.)*\))*)(?:\s+(?:"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'))?\s*\)/y;
+
+/** Whether a link's destination, `(address "title")`, stands at `i` in `md`. */
+export function linkTargetAt(md: string, i: number): boolean {
+  LINK_TARGET_AT.lastIndex = i;
+  return LINK_TARGET_AT.test(md);
+}
+
 // The ASCII punctuation, as a character class's ranges.
 const ASCII_PUNCT = '!-/:-@[-`{-~';
 // `\` before any ASCII punctuation or a space escapes it.
@@ -1528,20 +1535,123 @@ export function nonProseRanges(md: string): Array<[number, number]> {
 }
 
 /**
- * The bracketed groups of `md` that may be citation clusters: no nested
- * brackets, at least one `@`, wholly in prose, not escaped as `\[`, and not a
- * link (a bracket followed by `(`) or a reference link (one followed by `[`,
- * which Pandoc reads as text when the reference is not defined).
+ * Whether the brackets `[start, end)` of `md` are an inline note's
+ * (`^[...]`). Pandoc tries a `^` as a superscript before it tries it as a
+ * note, and a superscript runs to the next `^` with no space between the two
+ * outside brackets: the second `^` of `x^2^[@k]` closes one, and `^[@k]^` is
+ * one around the brackets, so neither bracket is a note's.
  */
-function* bracketGroups(md: string, skip: readonly Range[]): Generator<{ start: number; end: number; inner: string }> {
+function opensInlineNote(md: string, start: number, end: number, skip: readonly Range[]): boolean {
+  const plain = (i: number): boolean => !inSorted(skip, i) && !escapedAt(md, i);
+  if (md[start - 1] !== '^' || !plain(start - 1)) return false;
+  // How many `^` stand on one side of the brackets, from `from` in steps of
+  // `step` (-1 or 1) up to the first space outside brackets.
+  const carets = (from: number, step: number): number => {
+    const [opens, closes] = step > 0 ? '[]' : '][';
+    let n = 0;
+    let depth = 0;
+    for (let i = from; i >= 0 && i < md.length; i += step) {
+      const ch = md[i]!;
+      // No bracket pairs with one across a blank line.
+      if (ch === '\n' && (step > 0 ? blankLineAt(md, i) : /^[ \t\r]*$/.test(md.slice(md.lastIndexOf('\n', i - 1) + 1, i)))) break;
+      if (!plain(i)) continue;
+      if (ch === opens) depth += 1;
+      else if (ch === closes && depth === 0) break;
+      else if (ch === closes) depth -= 1;
+      else if (depth > 0) continue;
+      else if (/\s/.test(ch)) break;
+      else if (ch === '^') n += 1;
+    }
+    return n;
+  };
+  // Before the note's own `^`, each two are a superscript and an odd one is
+  // still open, to close here. One after the brackets closes a superscript
+  // around them.
+  return carets(start - 2, -1) % 2 === 0 && carets(end, 1) === 0;
+}
+
+/**
+ * Whether Pandoc reads what the brackets `[start, end)` of `md` hold as
+ * running text and never as one citation: an inline note's brackets, and
+ * brackets before a `{`, which are a span's. A key in them is a citation of
+ * its own, as it is in the text of a `[^1]:` note.
+ */
+function holdsRunningText(md: string, start: number, end: number, skip: readonly Range[]): boolean {
+  return md[end] === '{' || opensInlineNote(md, start, end, skip);
+}
+
+/**
+ * The bracketed groups of `md` with no nested brackets and at least one `@`,
+ * wholly in prose, not escaped as `\[`, and not a link (a bracket followed by
+ * `(`) or a reference link (one followed by `[`, which Pandoc reads as text
+ * when the reference is not defined). Each may be a citation cluster unless
+ * it holds `runningText` (holdsRunningText).
+ */
+function* bracketGroups(md: string, skip: readonly Range[]): Generator<{ start: number; end: number; inner: string; runningText: boolean }> {
   for (const m of md.matchAll(/\[([^[\]]*@[^[\]]*)\]/g)) {
     const start = m.index;
     const end = start + m[0].length;
     if (inSorted(skip, start) || inSorted(skip, end - 1)) continue;
     if (escapedAt(md, start)) continue;
     if (md[end] === '(' || md[end] === '[') continue;
-    yield { start, end, inner: m[1]! };
+    yield { start, end, inner: m[1]!, runningText: holdsRunningText(md, start, end, skip) };
   }
+}
+
+/** A pair of brackets in a text, with the pairs that stand right inside it. */
+export interface BracketPair { start: number; end: number; inside: BracketPair[] }
+
+/**
+ * The outermost pairs of brackets in `md`, each with the pairs inside it. As
+ * in Pandoc, an escaped bracket and one in `skip` are no bracket, and none
+ * pairs with one across a blank line: a bracket left open is text, and the
+ * pairs inside it are outermost.
+ */
+export function bracketPairs(md: string, skip: ReadonlyArray<readonly [number, number]>): BracketPair[] {
+  const top: BracketPair[] = [];
+  let open: Array<{ start: number; inside: BracketPair[] }> = [];
+  const leaveOpen = (): void => {
+    for (const o of open) top.push(...o.inside);
+    open = [];
+  };
+  for (let i = 0; i < md.length; i += 1) {
+    const ch = md[i];
+    if (ch === '\n') {
+      if (open.length > 0 && blankLineAt(md, i)) leaveOpen();
+      continue;
+    }
+    if ((ch !== '[' && ch !== ']') || inSorted(skip, i) || escapedAt(md, i)) continue;
+    if (ch === '[') {
+      open.push({ start: i, inside: [] });
+      continue;
+    }
+    const o = open.pop();
+    if (o) (open.at(-1)?.inside ?? top).push({ start: o.start, end: i + 1, inside: o.inside });
+  }
+  leaveOpen();
+  return top.sort((a, b) => a.start - b.start);
+}
+
+// An `@` and the key after it, braced or bare.
+const KEY_AFTER_AT = new RegExp(String.raw`@(?:\{([^{}]+)\}|(${KEY_BODY}))`, 'gu');
+
+/**
+ * Every `@key` of `md` outside `skip` that opens a citation wherever it
+ * stands, inside brackets or out: where its `@` is, where the key ends, and
+ * the key. As in Pandoc, an `@` right after a letter, a digit or a full stop
+ * is part of a word (an email address, `e.g.@x`), unless that is the end of
+ * another citation's key (`@a@b`), and `\@` is an escaped `@`.
+ */
+function keysAt(md: string, skip: readonly Range[]): Array<{ start: number; end: number; key: string }> {
+  const free = freeAts(md, skip);
+  const out: Array<{ start: number; end: number; key: string }> = [];
+  for (const m of md.matchAll(KEY_AFTER_AT)) {
+    const start = m.index;
+    if (!free.has(start) && WORD_BEFORE_AT.test(md[start - 1] ?? '')) continue;
+    if (inSorted(skip, start) || escapedAt(md, start)) continue;
+    out.push({ start, end: start + m[0].length, key: m[1] ?? m[2]! });
+  }
+  return out;
 }
 
 /**
@@ -1554,7 +1664,9 @@ export function findCitations(md: string): Citation[] {
   const out: Citation[] = [];
   const claimed: Array<[number, number]> = [];
 
-  for (const { start, end, inner } of bracketGroups(md, skip)) {
+  for (const { start, end, inner, runningText } of bracketGroups(md, skip)) {
+    // The keys of a note's or a span's text are narrative citations, read below.
+    if (runningText) continue;
     // `@key [p. 4]` is a narrative citation's locator, handled below.
     const parts = inner.split(';');
     const items: CiteItem[] = [];
@@ -1569,18 +1681,10 @@ export function findCitations(md: string): Citation[] {
     claimed.push([start, end]);
   }
 
-  // Narrative citations: `@key`, optionally followed by ` [locator]`. As in
-  // Pandoc, an `@` right after a letter, a digit or a full stop is part of a
-  // word (an email address, `e.g.@x`), unless that is the end of another
-  // citation's key (`@a@b`), and `\@` is an escaped `@`.
-  const narrativeRe = new RegExp(String.raw`@(?:\{([^{}]+)\}|(${KEY_BODY}))`, 'gu');
-  const free = freeAts(md, skip);
-  for (const m of md.matchAll(narrativeRe)) {
-    const start = m.index;
-    if (!free.has(start) && WORD_BEFORE_AT.test(md[start - 1] ?? '')) continue;
-    if (inSorted(skip, start) || inRanges(claimed, start) || escapedAt(md, start)) continue;
-    const key = m[1] ?? m[2]!;
-    let end = start + m[0].length;
+  // Narrative citations: `@key`, optionally followed by ` [locator]`.
+  for (const { start, end: keyEnd, key } of keysAt(md, skip)) {
+    if (inRanges(claimed, start)) continue;
+    let end = keyEnd;
     const item: CiteItem = { key };
     const loc = /^ ?\[([^[\]@]*)\]/.exec(md.slice(end));
     if (loc && md[end + loc[0].length] !== '(') {
@@ -1605,17 +1709,19 @@ export function citedKeys(cites: readonly Citation[]): string[] {
  * the citations it renders, the narrative `@word`s with no entry that it
  * leaves as ordinary text (a handle, an email-like word, as it would read in
  * the source), and the keys of bracketed citations with no entry, which it
- * refuses. Compile refuses the same keys.
+ * refuses. Compile refuses the same keys. It refuses too each bracketed
+ * citation that holds a second key (`keyInside`, findUnparseableCitations).
  */
 export function exportCitations(
   md: string,
   known: ReadonlySet<string>,
-): { cites: Citation[]; ignored: Citation[]; unknownCited: string[] } {
+): { cites: Citation[]; ignored: Citation[]; unknownCited: string[]; keyInside: string[] } {
   const all = findCitations(md);
   return {
     cites: all.filter((c) => !c.narrative || known.has(c.items[0]!.key)),
     ignored: all.filter((c) => c.narrative && !known.has(c.items[0]!.key)),
     unknownCited: citedKeys(all.filter((c) => !c.narrative)).filter((k) => !known.has(k)),
+    keyInside: findUnparseableCitations(md, all).filter((u) => u.inner !== undefined).map((u) => u.raw),
   };
 }
 
@@ -2572,11 +2678,16 @@ export function findRawCitations(
   }, quotedMarkers);
 }
 
-/** A bracketed group that was meant as a citation but has no key that parses. */
+/**
+ * A bracketed group that was meant as a citation but cannot be read as one:
+ * it has no key that parses, or it holds a second key inside one citation.
+ */
 export interface UnparsedCitation {
   start: number;
   end: number;
   raw: string;
+  /** The second key inside one citation of the brackets (`b` in `[@a, @b]`), when that is what is wrong. */
+  inner?: string;
 }
 
 /**
@@ -2584,18 +2695,78 @@ export interface UnparsedCitation {
  * `[@]`, `[-@]`) that parse as no citation. Pandoc would print them as they
  * stand, so they must not pass as text. An `@` inside a word, as in an email
  * address, is not a citation.
+ *
+ * And bracketed citations with a second key in one `;`-separated part
+ * (`[@a, @b]`, `[see @a and @b]`). Pandoc reads a citation within the
+ * citation there. This grammar reads the first key and takes the rest for
+ * its suffix, so the export it renders would print the raw `@b`, and the one
+ * Pandoc renders would look for a work the paper's reference list was never
+ * given.
  */
 export function findUnparseableCitations(md: string, cites: readonly Citation[] = findCitations(md)): UnparsedCitation[] {
+  const skip = structureOf(md).notProse;
   const out: UnparsedCitation[] = [];
-  for (const { start, end, inner } of bracketGroups(md, structureOf(md).notProse)) {
-    if (cites.some((c) => !c.narrative && c.start === start)) continue;
+  let keys: ReturnType<typeof keysAt> | undefined;
+  for (const { start, end, inner } of bracketGroups(md, skip)) {
+    const cluster = cites.find((c) => !c.narrative && c.start === start);
+    if (cluster) {
+      // The first `@key` in the brackets that is not the key of one of its parts.
+      keys ??= keysAt(md, skip);
+      const own = keySpans(cluster);
+      const second = keys.find((k) => k.start > start && k.start < end && !own.some(([a, b]) => k.start >= a && k.start < b));
+      if (second) out.push({ start, end, raw: md.slice(start, end), inner: second.key });
+      continue;
+    }
     // An `@` where a key starts (the group's start, a space or `;`, then
     // `-?@`) that opens no narrative citation.
     const unparsed = [...inner.matchAll(/(^|[\s;])-?@/g)]
       .some((a) => !cites.some((c) => c.narrative && c.start === start + a.index + a[0].length));
     if (unparsed) out.push({ start, end, raw: md.slice(start, end) });
   }
-  return out;
+  if (!md.includes('@')) return out;
+  // Brackets that hold other brackets, which the groups above leave out. Where
+  // the outer pair is no citation, a pair inside it may be one.
+  const within = (pair: BracketPair): void => {
+    if (pair.inside.length === 0) return;
+    keys ??= keysAt(md, skip);
+    const second = secondKeyAround(md, pair, keys, skip);
+    if (second !== null) out.push({ start: pair.start, end: pair.end, raw: md.slice(pair.start, pair.end), inner: second });
+    else for (const p of pair.inside) within(p);
+  };
+  for (const pair of bracketPairs(md, skip)) within(pair);
+  return out.sort((a, b) => a.start - b.start);
+}
+
+/**
+ * The second key in one citation of the brackets `pair`, which hold other
+ * brackets (`[@a, p. 3 [emphasis added], and @b]`), or null. Pandoc reads
+ * such brackets as a citation when each part between the semicolons outside
+ * the inner brackets has a key outside them. It reads none when a key stands
+ * right after an inner bracket that is plain text (`[@a, [sic]@b]`), a
+ * bracket before `(` or `[` is a link's text, and a note's or a span's
+ * brackets hold running text (holdsRunningText). Every other key of `keys`
+ * in the brackets, inside an inner bracket or out, is a citation within that
+ * citation.
+ */
+function secondKeyAround(md: string, pair: BracketPair, keys: ReturnType<typeof keysAt>, skip: readonly Range[]): string | null {
+  if (md[pair.end] === '(' || md[pair.end] === '[' || holdsRunningText(md, pair.start, pair.end, skip)) return null;
+  const held = keys.filter((k) => k.start > pair.start && k.start < pair.end);
+  if (held.length < 2) return null;
+  const inInner = (i: number): boolean => pair.inside.some((p) => i >= p.start && i < p.end);
+  // An inner bracket before `(`, `[` or `{` is a link's or a span's text, not plain text.
+  const plainEnds = new Set(pair.inside.filter((p) => !'([{'.includes(md[p.end] ?? ' ')).map((p) => p.end));
+  if (held.some((k) => plainEnds.has(md[k.start - 1] === '-' ? k.start - 1 : k.start))) return null;
+  const own = new Set<number>();
+  let from = pair.start + 1;
+  for (let i = from; i < pair.end; i += 1) {
+    const partEnds = i === pair.end - 1 || (md[i] === ';' && !inInner(i) && !inSorted(skip, i) && !escapedAt(md, i));
+    if (!partEnds) continue;
+    const key = held.find((k) => k.start >= from && k.start < i && !inInner(k.start));
+    if (!key) return null;
+    own.add(key.start);
+    from = i + 1;
+  }
+  return held.find((k) => !own.has(k.start))?.key ?? null;
 }
 
 // ---------------------------------------------------------------------------
@@ -2928,10 +3099,10 @@ const CLEAN_BEFORE = /[\s([{«‹—–/'‘]/u;
 // separator (`|---|:--:|`, `--|--`), and the dashed line of a simple or a
 // multiline table of two or more columns (`---- ------`), which splits by
 // column, so that one space can end a cell.
-const GRID_TABLE_RULE = /^[ \t]*\+(?:[-=:]+\+)+[ \t]*$/;
+export const GRID_TABLE_RULE = /^[ \t]*\+(?:[-=:]+\+)+[ \t]*$/;
 const PIPE_TABLE_RULE = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:[|+][ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
-const COLUMNS_RULE = /^[ \t]*-+(?:[ \t]+-+)+[ \t]*$/;
-const DASHED_LINE = /^[ \t]*-+(?:[ \t]+-+)*[ \t]*$/;
+export const COLUMNS_RULE = /^[ \t]*-+(?:[ \t]+-+)+[ \t]*$/;
+export const DASHED_LINE = /^[ \t]*-+(?:[ \t]+-+)*[ \t]*$/;
 
 /**
  * The spans of `md` that may be tables: from the start of the block that

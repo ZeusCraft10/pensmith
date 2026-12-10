@@ -20,7 +20,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PDFDocument, PDFDict } from 'pdf-lib';
 import { docxParts } from './lib/docx-fixture.js';
-import { compiledPaper, needsTool, runCli } from './lib/export-fixture.js';
+import { compiledPaper, needsTool, nothingExported, runCli } from './lib/export-fixture.js';
 
 const BIB = [
   '@article{zeta2020,',
@@ -134,3 +134,41 @@ test('done --format docx: the export folder holds only the deliverable and the c
   // No staging folder is left behind in .paper/.
   assert.deepEqual(readdirSync(join(root, '.paper')).filter((n) => n.startsWith('.export-')), []);
 });
+
+// pensmith's own marks in a section's body: its name, a path in its paper
+// folder, and the marker round the data its prompts show. A hand edit or a
+// rewrite can put one there (only `pensmith write` checks a draft for them),
+// and verify and compile pass it. pdflatex compresses a PDF's page text, so a
+// scan of the finished file never saw the body: the PDF shipped what md, docx
+// and LaTeX refused. Each is spelled once plainly and once as Pandoc prints
+// it but the text does not spell it (an escape, a character reference).
+const MARKED_BODIES: ReadonlyArray<readonly [what: string, sentence: string]> = [
+  ['tool name', 'As pensmith requires, every claim here is checked against its source.'],
+  ['paper folder path', 'See the notes kept in .paper/sections/01-intro/PLAN.md for the plan.'],
+  ['data marker', 'The sources were shown between PENSMITH_UNTRUSTED_DATA markers.'],
+  ['tool name', 'As pen&#115;mith requires, every claim here is checked against its source.'],
+  ['paper folder path', 'See the notes kept in \\.paper/sections/01-intro/PLAN.md for the plan.'],
+];
+
+function markedPaper(sentence: string): Promise<string> {
+  return compiledPaper({
+    title: 'Tidal Barrages',
+    bib: '',
+    sections: [{ slug: 'intro', title: 'Introduction', draft: `Barrages trap sediment upstream of the wall.\n\n${sentence}\n` }],
+  });
+}
+
+for (const format of ['docx', 'latex', 'pdf'] as const) {
+  const tools = format === 'pdf' ? needsTool('pandoc').skip || needsTool('pdflatex').skip : needsTool('pandoc').skip;
+  test(`done --format ${format}: a body that prints pensmith's name, a .paper/ path or the data marker is refused`, { skip: tools }, async () => {
+    for (const [what, sentence] of MARKED_BODIES) {
+      const root = await markedPaper(sentence);
+      const r = runCli(['done', '--yolo', '--raw', '--format', format], root);
+      const out = r.stdout + r.stderr;
+      assert.equal(r.status, 2, `${sentence}\n${out}`);
+      assert.match(out, /would carry a trace of pensmith/, sentence);
+      assert.ok(out.includes(`${what}: `), `${sentence}: the refusal names the ${what}\n${out}`);
+      nothingExported(root, sentence);
+    }
+  });
+}

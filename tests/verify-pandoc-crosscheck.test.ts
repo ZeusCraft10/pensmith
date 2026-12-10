@@ -1032,7 +1032,7 @@ test('cross-check: quotations are placed fast beside a long code block of their 
   for (let i = 0; i < words.length; i += 10) lines.push(words.slice(i, i + 10).join(' '));
   const keys = [1, 2, 3, 4, 5].map((n) => `k${n}`);
   const md = ['# Introduction', '', ...keys.map((k, i) => `Claim ${i + 1}: the authors write "${q}" [@${k}].\n`), '```text', ...lines, '```', ''].join('\n');
-  const reading: PandocReading = { status: 'read', keys, quotes: keys.map(() => quotedAsPandocReadsIt(q)), images: [], math: [], prose: printedAs(''), apiVersion: [1, 23, 1] };
+  const reading: PandocReading = { status: 'read', keys, citedWithin: [], quotes: keys.map(() => quotedAsPandocReadsIt(q)), images: [], math: [], prose: printedAs(''), refsContainers: 0, apiVersion: [1, 23, 1] };
   let t = performance.now();
   assert.deepEqual(compareReadings(md, reading).rows, [], 'the grammar reads each quotation');
   assert.ok(performance.now() - t < 1000, `covered: ${Math.round(performance.now() - t)} ms`);
@@ -1064,7 +1064,7 @@ test('cross-check: a quotation whose words hold named HTML entities is covered b
   // grammar found is reported as one it did not.
   const md = 'They wrote "the caf&eacute; and its na&iuml;ve &OElig;uvre are &frac12; visible &ndash; from here &bogus; on" [@k].';
   const reading: PandocReading = {
-    status: 'read', keys: ['k'], images: [], math: [], prose: printedAs(''), apiVersion: [1, 23, 1],
+    status: 'read', keys: ['k'], citedWithin: [], images: [], math: [], prose: printedAs(''), refsContainers: 0, apiVersion: [1, 23, 1],
     quotes: [{ block: false, text: 'the café and its naïve Œuvre are ½ visible – from here &bogus; on', nested: false, before: ['they', 'wrote'], after: [] }],
   };
   assert.deepEqual(compareReadings(md, reading).rows, []);
@@ -1082,7 +1082,7 @@ test('cross-check: a quotation Pandoc prints whose words are nowhere in the draf
   // reason leaves the lines out: it never asks lineList to word an empty list.
   const md = 'The survey covers point sets in general position [@k].';
   const reading: PandocReading = {
-    status: 'read', keys: ['k'], images: [], math: [], prose: printedAs(''), apiVersion: [1, 23, 1],
+    status: 'read', keys: ['k'], citedWithin: [], images: [], math: [], prose: printedAs(''), refsContainers: 0, apiVersion: [1, 23, 1],
     quotes: [{ block: false, text: 'words that stand nowhere in this draft at all', nested: false, before: [], after: [] }],
   };
   const { rows } = compareReadings(md, reading, { cites: [], quotes: [] });

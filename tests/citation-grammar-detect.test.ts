@@ -76,6 +76,103 @@ test('unparseable citations: an @ where a citation key should be, but no key par
   assert.deepEqual(findUnparseableCitations(md).map((u) => u.raw), ['[@ smith2020]', '[@]', '[-@]', '[@-x]']);
 });
 
+// A second key inside one citation's brackets is, to Pandoc, a citation
+// within the citation. Nothing renders or checks it there, so the bracket is
+// reported with that key.
+test("unparseable citations: a second key inside a citation's brackets, with the key", () => {
+  const inner = (md: string): Array<[string, string | undefined]> => findUnparseableCitations(md).map((u) => [u.raw, u.inner]);
+  for (const [md, key] of [
+    ['[@a, @b]', 'b'], ['[@a,@b]', 'b'], ['[@a and @b]', 'b'], ['[@a, see @b]', 'b'], ['[@a/@b]', 'b'], ['[@a&@b]', 'b'], ['[@a(@b)]', 'b'],
+    ['[@a@b]', 'b'], ['[@a @b]', 'b'], ['[@a, -@b]', 'b'], ['[-@a, @b]', 'b'], ['[@a,\n@b]', 'b'], ['[@a, "@b"]', 'b'], ['[@a, *@b*]', 'b'],
+    ['[see @b and @a]', 'a'], ['[see @b, and also @a, p. 3]', 'a'], ['[@a, p. 3 @b]', 'b'], ['[@a, p. 3 and @b, p. 4]', 'b'],
+    ['[@a; see @b and @c]', 'c'], ['[@a, @a]', 'a'],
+  ] as const) {
+    assert.deepEqual(inner(`Text ${md} more.`), [[md, key]], md);
+  }
+  // One key to each part between semicolons, an `@` inside a word, an escaped
+  // one, and one in code or math are no second key.
+  for (const md of [
+    '[@a; @b]', '[@a, p. 3; see @b, ch. 2]', '[@a, x@b]', '[@a, cf. foo@b.org]', '[@a, e.g.@b]', '[@a, 10@b]', '[@a, \\@b]',
+    '[@a, `@b`]', '[@a, $@b$]', '[foo@b @a]', '@a [p. 3]', '@a and @b', '[@a] [@b]',
+  ]) {
+    assert.deepEqual(inner(`Text ${md} more.`), [], md);
+  }
+  // A bracket with no key that parses carries no key.
+  assert.deepEqual(inner('Broken [@ smith2020].'), [['[@ smith2020]', undefined]]);
+});
+
+// A citation's brackets may hold other brackets (`[emphasis added]`, a link,
+// a note). Pandoc reads the whole as one citation all the same, and a second
+// key in it, after the inner bracket or inside it, as a citation within the
+// citation.
+test("unparseable citations: a second key inside a citation's brackets that hold other brackets", () => {
+  const inner = (md: string): Array<[string, string | undefined]> => findUnparseableCitations(md).map((u) => [u.raw, u.inner]);
+  for (const [md, key] of [
+    ['[@a, p. 3 [emphasis added], and @b]', 'b'], ['[@a, see [the note] and @b]', 'b'], ['[see [x] @a, @b]', 'b'], ['[[x] @a and @b]', 'b'],
+    ['[@a, [@b]]', 'b'], ['[see [x @b] and @a]', 'b'], ['[@a [x] [y @b]]', 'b'], ['[@a, [x @b] y]', 'b'], ['[@a, [[x] @b]]', 'b'],
+    ['[@a, ^[a note on @b]]', 'b'], ['[@a, [x](https://y.example) @b]', 'b'], ['[@a, p. 3 [sic]; @b, and @c]', 'c'], ['[-@a, [x] -@b]', 'b'],
+    ['[*see [x]* @a, @b]', 'b'], ['[@a, p. 3 [emphasis added],\nand @b]', 'b'],
+  ] as const) {
+    assert.deepEqual(inner(`Text ${md} more.`), [[md, key]], md);
+  }
+  // The citation is the inner bracket when the outer one is none.
+  assert.deepEqual(inner('Text [note: [@a [x] @b] here] more.'), [['[@a [x] @b]', 'b']]);
+  // One key to each part, an inner bracket with no key, a key in a link's
+  // address or in code, a bracket that is a link's text or cites nothing in
+  // one of its parts, and an escaped bracket are no second key.
+  for (const md of [
+    '[@a, p. 3 [emphasis added]]', '[see [x] and @a]', '[@a [x]; @b]', '[@a, [x]; [y] @b]', '[@a, [x](http://y/@b)]', '[@a, [x] `@b`]',
+    '[@a, [x] b@c.org]', '[@a, [x] \\@b]', '[x [y] z; @a, @b]', '[@a [x]; see below]', '[@a, [x]](http://y) and @b', '@a [p. 3 [x] @b]',
+    '[@a, \\[x] @b]', '[see [x]@a, [y]@b]',
+  ]) {
+    assert.deepEqual(inner(`Text ${md} more.`), [], md);
+  }
+  // A bracket left open is text; the brackets inside it are read as they stand.
+  assert.deepEqual(inner('An open [bracket and [@a, [x] @b] here.\n\nAnother [@c, [y] and\n\n@d] paragraph.'), [['[@a, [x] @b]', 'b']]);
+});
+
+// An inline note (`^[...]`) and a span (`[...]{.class}`) hold running text.
+// Pandoc reads the keys in one as citations side by side, so each is a
+// citation of its own, checked with or without Pandoc, and none is a second
+// key of the brackets.
+test("citations: the keys in an inline note's or a span's brackets are citations of their own, and none is a second key", () => {
+  const read = (md: string): string[] => findCitations(md).map((c) => `${c.narrative ? 'narrative' : 'bracketed'} ${c.items.map((i) => i.key).join(' ')}`);
+  const inner = (md: string): Array<[string, string | undefined]> => findUnparseableCitations(md).map((u) => [u.raw, u.inner]);
+  for (const [md, cites] of [
+    ['^[Compare @a [p. 5] with @b [p. 12].]', ['narrative a', 'narrative b']],
+    ['^[See @a and @b for reviews.]', ['narrative a', 'narrative b']],
+    ['^[As @a argues [and see @b].]', ['narrative a', 'bracketed b']],
+    ['^[See [@a] and @b.]', ['bracketed a', 'narrative b']],
+    ['^[@a and @b]', ['narrative a', 'narrative b']],
+    ['^[@a, @b]', ['narrative a', 'narrative b']],
+    ['^[@a and\n@b]', ['narrative a', 'narrative b']],
+    ['^[see [@a; @b]]', ['bracketed a b']],
+    ['[see @a and @b]{.smallcaps}', ['narrative a', 'narrative b']],
+    ['[@a [x] @b]{.y}', ['narrative a', 'narrative b']],
+    ['^[x [see @a and @b]{.y} z]', ['narrative a', 'narrative b']],
+    ['^[@a and @b]{.x}', ['narrative a', 'narrative b']],
+    // A superscript closed before the note, and an escaped `^` before it.
+    ['10^6^.^[See @a and @b.]', ['narrative a', 'narrative b']],
+    ['a\\^b^[See @a and @b.]', ['narrative a', 'narrative b']],
+    ['claim.^[See @a and @b.], and x^2^', ['narrative a', 'narrative b']],
+  ] as const) {
+    assert.deepEqual(read(`Text ${md} more.`), cites, md);
+    assert.deepEqual(inner(`Text ${md} more.`), [], md);
+  }
+  // A citation's own brackets inside a note are read as anywhere else.
+  assert.deepEqual(inner('Text ^[A note [@a, and @b] here.] more.'), [['[@a, and @b]', 'b']]);
+  assert.deepEqual(inner('Text ^[[@a, @b]] more.'), [['[@a, @b]', 'b']]);
+  assert.deepEqual(inner('Text [@a, ^[a note on @b]] more.'), [['[@a, ^[a note on @b]]', 'b']]);
+  // No note and no span: the `^` closes a superscript or opens one around the
+  // brackets, or is escaped, and a `{` after a space or a backslash opens no
+  // attributes. Pandoc reads a citation there, with the second key inside it.
+  for (const md of ['x^2^[@a and @b]', '^[x]^[@a and @b]', '^[x y]^[@a and @b]', '^[@a and @b]^', '\\^[@a and @b]', '[@a and @b] {.x}', '[@a and @b]\\{.x}']) {
+    assert.deepEqual(inner(`Text ${md} more.`), [['[@a and @b]', 'b']], md);
+  }
+  // A bracket with no key that parses is reported in a note as anywhere else.
+  assert.deepEqual(inner('Broken ^[@ smith2020].'), [['[@ smith2020]', undefined]]);
+});
+
 /** Each quotation as [quoted text, attributed keys]. */
 function quotes(md: string): Array<[string, string[]]> {
   return findQuotes(md).map((q) => [q.text, q.citation ? q.citation.items.map((i) => i.key) : []]);

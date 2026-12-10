@@ -13,10 +13,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { exportDraft } from '../bin/lib/exporter.js';
-import { compiledPaper, needsTool } from './lib/export-fixture.js';
+import { exportDraft, ExportError } from '../bin/lib/exporter.js';
+import { compiledPaper, needsTool, nothingExported, pathWithoutPandoc, refusedDone, runCli } from './lib/export-fixture.js';
+import { writtenSection } from './lib/verify-cli.js';
 
 // zeta2020 sorts after alpha2019 by key and by author, but the text cites it first.
 const BIB = [
@@ -132,5 +133,526 @@ test('offline LaTeX: numbered citations, a reference section, footnotes for note
     writeFileSync(join(dir, name), body);
     const c = spawnSync('pdflatex', ['-interaction=nonstopmode', '-halt-on-error', name], { cwd: dir, encoding: 'utf8', timeout: 120_000 });
     assert.equal(c.status, 0, `${name} does not compile:\n${c.stdout.slice(-2000)}`);
+  }
+});
+
+// A second key inside one citation's brackets. Pandoc reads a citation within
+// the citation there; the verifier's grammar read the first one's suffix. So
+// the work was checked from Pandoc's reading and the section verified and
+// compiled, and then a docx export failed for want of the work's entry while
+// a Markdown export printed the raw `@key`. Verify must read such a bracket
+// the way the export will, or refuse it.
+// Both works as the recorded registry answers give them, so each checks out.
+const CHECKED_BIB = [
+  '@article{zeta2020, author = {Zeta, Zed}, title = {Tidal Sediment Transport}, journal = {Estuarine Science}, year = {2020}, doi = {10.1000/zeta}}',
+  '@article{alpha2019, author = {Alpha, Al}, title = {Barrage Effects}, journal = {Coastal Engineering}, year = {2019}, doi = {10.1000/alpha}}',
+  '',
+].join('\n');
+const INNER = '[@zeta2020, @alpha2019]';
+const INNER_DRAFT = `# Introduction\n\nBarrages trap sediment ${INNER}.\n`;
+const BOTH_CITED = '# Introduction\n\nBarrages trap sediment [@zeta2020; @alpha2019].\n';
+const INNER_ROW = /\[@zeta2020, @alpha2019\]\S* is UNPARSEABLE — a second key, @alpha2019,[^\n]*\[@a; @b\]/;
+
+/** A one-section paper, verified and compiled, that cites both works; `draft` is its section's text. */
+const paperCitingBoth = (draft: string): Promise<string> =>
+  compiledPaper({ title: 'Tidal Barrages', bib: CHECKED_BIB, sections: [{ slug: 'intro', title: 'Introduction', draft, sources: ['zeta2020', 'alpha2019'] }] });
+
+for (const [label, env] of [['with Pandoc', {}], ['without Pandoc', { PATH: pathWithoutPandoc() }]] as const) {
+  test(`verify ${label}: a second key inside a citation's brackets fails the section (exit 2), and the row says how to write the two`, label === 'with Pandoc' ? needsTool('pandoc') : {}, () => {
+    // Both works are assigned to the section; the draft then holds the bracket.
+    const { root, section } = writtenSection(BOTH_CITED, CHECKED_BIB);
+    writeFileSync(join(section, 'DRAFT.md'), INNER_DRAFT);
+    const r = runCli(['verify', '1'], root, env);
+    assert.equal(r.status, 2, r.stdout + r.stderr);
+    const record = JSON.parse(readFileSync(join(section, 'VERIFICATION.json'), 'utf8')) as { status: string; citations: Array<{ citekey: string; verdict: string; reason: string }> };
+    assert.equal(record.status, 'failed');
+    const row = record.citations.find((c) => c.verdict === 'UNPARSEABLE');
+    assert.equal(row?.citekey, INNER, JSON.stringify(record.citations, null, 1));
+    assert.match(row.reason, /@alpha2019/, 'the reason names the key inside');
+    assert.match(row.reason, /\[@a; @b\]/, 'and how to cite two works in one bracket');
+  });
+}
+
+test("compile: a verified section edited to hold a second key inside a citation's brackets is refused by the re-check (exit 2)", needsTool('pandoc'), async () => {
+  const root = await paperCitingBoth(BOTH_CITED);
+  writeFileSync(join(root, '.paper', 'sections', '01-intro', 'DRAFT.md'), INNER_DRAFT);
+  const r = runCli(['compile', '--yolo'], root);
+  const out = r.stdout + r.stderr;
+  assert.equal(r.status, 2, out);
+  assert.match(out, INNER_ROW);
+  assert.match(out, /No DRAFT\.md written/);
+});
+
+for (const format of ['md', 'docx'] as const) {
+  test(`done --format ${format}: a compiled draft with a second key inside a citation's brackets is refused for that, and nothing is exported`, needsTool('pandoc'), async () => {
+    const root = await paperCitingBoth(INNER_DRAFT);
+    const out = refusedDone(root, format);
+    assert.match(out, INNER_ROW, 'the refusal is the verifier\'s row, not a citation Pandoc could not resolve');
+    assert.doesNotMatch(out, /no bibliography entry/);
+    nothingExported(root);
+  });
+}
+
+test("export: the exporter itself refuses a manuscript with a second key inside a citation's brackets, in a prefix too", async () => {
+  for (const cluster of [INNER, '[see @alpha2019 and @zeta2020, p. 3]', '[@zeta2020; cf. @alpha2019 and @zeta2020]', '[@alpha2019, p. 3 [emphasis added], and @zeta2020]', '[@alpha2019, see [the note] and @zeta2020]']) {
+    const root = await compiledPaper({ bib: BIB, compiled: `# Tidal Barrages\n\nBarrages trap sediment ${cluster}.\n`, sections: [{ slug: 'intro', title: 'Introduction', draft: 'x\n' }] });
+    await assert.rejects(
+      exportDraft({ inputPath: join(root, '.paper', 'DRAFT.md'), format: 'md', paperRoot: root, pandocPresent: false, style: 'apa' }),
+      (err: unknown) => {
+        assert.ok(err instanceof ExportError, String(err));
+        assert.equal(err.kind, 'invalid-input', cluster);
+        assert.deepEqual(err.details, [cluster]);
+        assert.match(err.message, /\[@a; @b\]/);
+        return true;
+      },
+    );
+    nothingExported(root, cluster);
+  }
+});
+
+// The same when the citation's brackets hold other brackets. The grammar
+// read two citations side by side there (`@alpha2019 ... and @zeta2020`), so
+// both works were checked and the Markdown export printed both, while Pandoc
+// read the second inside the first and a docx printed the second alone: the
+// first work's citation and its page were gone from the claim, with every
+// step exiting 0.
+const NESTED = '[@alpha2019, p. 3 [emphasis added], and @zeta2020]';
+const NESTED_DRAFT = `# Introduction\n\nBarrages trap sediment ${NESTED}.\n`;
+const NESTED_ROW = /\[@alpha2019, p\. 3 \[emphasis added\], and @zeta2020\]\S* is UNPARSEABLE — a second key, @zeta2020,[^\n]*\[@a; @b\]/;
+// A bracket in which only Pandoc reads a citation within a citation: the
+// inner bracket closes the prefix of a citation of its own, `[sic]@alpha2019]`.
+const ONLY_PANDOC = '[@zeta2020, [sic]@alpha2019] upstream]';
+const ONLY_PANDOC_DRAFT = `# Introduction\n\nBarrages trap sediment ${ONLY_PANDOC}.\n`;
+
+for (const [label, env] of [['with Pandoc', {}], ['without Pandoc', { PATH: pathWithoutPandoc() }]] as const) {
+  test(`verify ${label}: a second key after a bracket inside a citation's brackets fails the section (exit 2), in one row`, label === 'with Pandoc' ? needsTool('pandoc') : {}, () => {
+    const { root, section } = writtenSection(BOTH_CITED, CHECKED_BIB);
+    writeFileSync(join(section, 'DRAFT.md'), NESTED_DRAFT);
+    const r = runCli(['verify', '1'], root, env);
+    assert.equal(r.status, 2, r.stdout + r.stderr);
+    const record = JSON.parse(readFileSync(join(section, 'VERIFICATION.json'), 'utf8')) as { status: string; citations: Array<{ citekey: string; verdict: string; reason: string }> };
+    assert.equal(record.status, 'failed');
+    const rows = record.citations.filter((c) => c.verdict === 'UNPARSEABLE');
+    assert.deepEqual(rows.map((c) => c.citekey), [NESTED], JSON.stringify(record.citations, null, 1));
+    assert.match(rows[0]!.reason, /@zeta2020/, 'the reason names the key inside');
+    assert.match(rows[0]!.reason, /\[@a; @b\]/, 'and how to cite two works in one bracket');
+  });
+}
+
+test("verify with Pandoc: a citation only Pandoc reads inside another fails the section (exit 2), by Pandoc's reading", needsTool('pandoc'), () => {
+  const { root, section } = writtenSection(BOTH_CITED, CHECKED_BIB);
+  writeFileSync(join(section, 'DRAFT.md'), ONLY_PANDOC_DRAFT);
+  const r = runCli(['verify', '1'], root);
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  const record = JSON.parse(readFileSync(join(section, 'VERIFICATION.json'), 'utf8')) as { status: string; citations: Array<{ citekey: string; verdict: string; reason: string }> };
+  assert.equal(record.status, 'failed');
+  const rows = record.citations.filter((c) => c.verdict === 'UNPARSEABLE');
+  assert.deepEqual(rows.map((c) => c.citekey), ['@alpha2019 inside the citation of @zeta2020'], JSON.stringify(record.citations, null, 1));
+  assert.match(rows[0]!.reason, /Pandoc reads the citation of @alpha2019 inside the citation of @zeta2020/);
+  assert.match(rows[0]!.reason, /\[@a; @b\]/);
+});
+
+test("compile: a verified section edited to hold a second key after a bracket inside a citation's brackets is refused by the re-check (exit 2)", needsTool('pandoc'), async () => {
+  const root = await paperCitingBoth(BOTH_CITED);
+  writeFileSync(join(root, '.paper', 'sections', '01-intro', 'DRAFT.md'), NESTED_DRAFT);
+  const r = runCli(['compile', '--yolo'], root);
+  const out = r.stdout + r.stderr;
+  assert.equal(r.status, 2, out);
+  assert.match(out, NESTED_ROW);
+  assert.match(out, /No DRAFT\.md written/);
+});
+
+for (const format of ['md', 'docx'] as const) {
+  test(`done --format ${format}: a compiled draft with a second key after a bracket inside a citation's brackets is refused for that, and nothing is exported`, needsTool('pandoc'), async () => {
+    const root = await paperCitingBoth(NESTED_DRAFT);
+    const out = refusedDone(root, format);
+    assert.match(out, NESTED_ROW);
+    nothingExported(root);
+  });
+}
+
+test('done --format docx: a compiled draft with a citation only Pandoc reads inside another is refused, and nothing is exported', needsTool('pandoc'), async () => {
+  const root = await paperCitingBoth(ONLY_PANDOC_DRAFT);
+  const out = refusedDone(root, 'docx');
+  assert.match(out, /@alpha2019 inside the citation of @zeta2020\S* is UNPARSEABLE/);
+  nothingExported(root);
+});
+
+test('export: the exporter itself refuses a manuscript in which Pandoc reads a citation inside another', needsTool('pandoc'), async () => {
+  const root = await compiledPaper({ bib: BIB, compiled: `# Tidal Barrages\n\nBarrages trap sediment ${ONLY_PANDOC}.\n`, sections: [{ slug: 'intro', title: 'Introduction', draft: 'x\n' }] });
+  await assert.rejects(
+    exportDraft({ inputPath: join(root, '.paper', 'DRAFT.md'), format: 'docx', paperRoot: root, style: 'apa' }),
+    (err: unknown) => {
+      assert.ok(err instanceof ExportError, String(err));
+      assert.equal(err.kind, 'invalid-input');
+      assert.deepEqual(err.details, ['@alpha2019 inside the citation of @zeta2020']);
+      assert.match(err.message, /\[@a; @b\]/);
+      return true;
+    },
+  );
+  nothingExported(root);
+});
+
+// An inline note holds running text, and Pandoc reads the keys in it as
+// citations side by side. The verifier took the note's brackets for one
+// citation's and refused the section for a second key that is none there;
+// before that, with no Pandoc, the second work of such a note went unchecked.
+const NOTE_DRAFT = '# Introduction\n\nBarrages trap sediment.^[Compare @zeta2020 [p. 5] with @alpha2019 [p. 12].] The bed rises.\n';
+const NOTE_WITH_UNKNOWN_WORK = '# Introduction\n\nBarrages trap sediment.^[See @zeta2020 and @ghost2021 for reviews.] The bed rises.\n';
+
+for (const [label, env] of [['with Pandoc', {}], ['without Pandoc', { PATH: pathWithoutPandoc() }]] as const) {
+  const tool = label === 'with Pandoc' ? needsTool('pandoc') : {};
+  test(`verify ${label}: an inline note that cites two works verifies, with each work checked`, tool, () => {
+    const { root, section } = writtenSection(BOTH_CITED, CHECKED_BIB);
+    writeFileSync(join(section, 'DRAFT.md'), NOTE_DRAFT);
+    const r = runCli(['verify', '1'], root, env);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const record = JSON.parse(readFileSync(join(section, 'VERIFICATION.json'), 'utf8')) as { status: string; citations: Array<{ citekey: string; verdict: string }> };
+    assert.equal(record.status, 'verified');
+    assert.deepEqual(record.citations.map((c) => [c.citekey, c.verdict]), [['zeta2020', 'OK'], ['alpha2019', 'OK']]);
+  });
+
+  test(`verify ${label}: the second work of an inline note is checked like any other, and one with no entry fails the section (exit 2)`, tool, () => {
+    const { root, section } = writtenSection(BOTH_CITED, CHECKED_BIB);
+    writeFileSync(join(section, 'DRAFT.md'), NOTE_WITH_UNKNOWN_WORK);
+    const r = runCli(['verify', '1'], root, env);
+    assert.equal(r.status, 2, r.stdout + r.stderr);
+    const record = JSON.parse(readFileSync(join(section, 'VERIFICATION.json'), 'utf8')) as { status: string; citations: Array<{ citekey: string; verdict: string }> };
+    assert.equal(record.status, 'failed');
+    assert.deepEqual(record.citations.map((c) => [c.citekey, c.verdict]), [['zeta2020', 'OK'], ['ghost2021', 'FABRICATED']]);
+  });
+}
+
+for (const format of ['md', 'docx'] as const) {
+  test(`compile and done --format ${format}: an inline note that cites two works exports with both in the note and in the reference list`, needsTool('pandoc'), async () => {
+    const root = compiled(await verifiedPaper([{ slug: 'intro', title: 'Introduction', draft: NOTE_DRAFT, sources: ['zeta2020', 'alpha2019'] }]));
+    const path = exported(root, format);
+    const text = format === 'md' ? readFileSync(path, 'utf8') : readBack(path, 'plain');
+    assert.match(text, /Compare Zeta \(2020, p\. 5\) with Alpha \(2019, p\. 12\)\./, text);
+    const references = text.slice(text.indexOf('References'));
+    assert.match(references, /Tidal Sediment Transport/, text);
+    assert.match(references, /Barrage Effects/, text);
+  });
+}
+
+// Footnote and link labels belong to a section. Sections are written and
+// verified one at a time, so each numbers its notes from [^1]; Pandoc keeps
+// one definition of a label for the whole document. Joined as they stood,
+// two such sections exported the first section's claim under the second
+// section's note and source, and dropped the first note's work from the
+// reference list, with every step exiting 0.
+const SEDIMENT = 'Barrages trap sediment behind the wall.[^1] The bed rises for decades.\n\n[^1]: The sediment budget is worked out by Zeta [@zeta2020, p. 5].\n';
+const BEDS = 'Estuary beds upstream grow finer.[^1] The change is slow.\n\n[^1]: The grain sizes are tabulated by Alpha [@alpha2019, p. 12].\n';
+
+/** A paper of the sections given, each verified by the real `pensmith verify`. */
+async function verifiedPaper(sections: Array<{ slug: string; title: string; draft: string; sources: string[] }>): Promise<string> {
+  const root = await compiledPaper({ title: 'Tidal Barrages', bib: CHECKED_BIB, sections });
+  for (let n = 1; n <= sections.length; n += 1) {
+    const v = runCli(['verify', String(n)], root);
+    assert.equal(v.status, 0, `verify ${n}\n${v.stdout}${v.stderr}`);
+  }
+  return root;
+}
+
+const twoSections = (first: string, second: string): Promise<string> => verifiedPaper([
+  { slug: 'sediment', title: 'Sediment', draft: first, sources: ['zeta2020'] },
+  { slug: 'beds', title: 'Estuary Beds', draft: second, sources: ['alpha2019'] },
+]);
+
+/** The verified paper at `root`, compiled by the real `pensmith compile`. */
+function compiled(root: string): string {
+  const c = runCli(['compile', '--yolo'], root);
+  assert.equal(c.status, 0, c.stdout + c.stderr);
+  return root;
+}
+
+/** A paper of two sections with the drafts given, each verified and then compiled. */
+const compiledFromTwo = async (first: string, second: string): Promise<string> => compiled(await twoSections(first, second));
+
+/** `done --yolo --raw --format <format>` in `root`, which must export; the exported manuscript's path. */
+function exported(root: string, format: 'md' | 'docx'): string {
+  const r = runCli(['done', '--yolo', '--raw', '--format', format], root);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  return join(root, '.paper', 'export', `DRAFT.${format}`);
+}
+
+/** How Pandoc reads the exported file at `path`, written as `to`. */
+function readBack(path: string, to: 'plain' | 'html'): string {
+  const r = spawnSync('pandoc', [path, '--to', to, '--wrap=none'], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  return r.stdout;
+}
+
+test('compile and done --format docx: two verified sections that both use [^1] export both notes, each under its own claim, and both works', needsTool('pandoc'), async () => {
+  const root = await compiledFromTwo(SEDIMENT, BEDS);
+  const text = readBack(exported(root, 'docx'), 'plain');
+  // Each claim carries its own section's note.
+  assert.match(text, /behind the wall\.\[1\]/, text);
+  assert.match(text, /grow finer\.\[2\]/, text);
+  assert.match(text, /\[1\] The sediment budget is worked out by Zeta \(Zeta, 2020, p\. 5\)\./, text);
+  assert.match(text, /\[2\] The grain sizes are tabulated by Alpha \(Alpha, 2019, p\. 12\)\./, text);
+  // And the reference list holds both works.
+  const references = text.slice(text.indexOf('References'));
+  assert.match(references, /Tidal Sediment Transport/, text);
+  assert.match(references, /Barrage Effects/, text);
+});
+
+test('compile and done --format md: each section\'s note keeps its own label, mark and definition alike', async () => {
+  const root = await compiledFromTwo(SEDIMENT, BEDS);
+  const md = readFileSync(exported(root, 'md'), 'utf8');
+  /** The text of the note whose mark follows `claim`. */
+  const noteAfter = (claim: string): string => {
+    const label = new RegExp(`${claim}\\[\\^([^\\]\\s]+)\\]`).exec(md)?.[1];
+    assert.ok(label, `no note mark after "${claim}":\n${md}`);
+    const definitions = md.split('\n').filter((line) => line.startsWith(`[^${label}]:`));
+    assert.equal(definitions.length, 1, `[^${label}] is defined ${definitions.length} times:\n${md}`);
+    return definitions[0]!;
+  };
+  assert.match(noteAfter('behind the wall\\.'), /The sediment budget is worked out by Zeta \(Zeta, 2020, p\. 5\)/);
+  assert.match(noteAfter('grow finer\\.'), /The grain sizes are tabulated by Alpha \(Alpha, 2019, p\. 12\)/);
+  assert.match(md, /Tidal Sediment Transport/);
+  assert.match(md, /Barrage Effects/);
+});
+
+test('compile and done --format docx: two sections that both name a link [src] export each link to its own address', needsTool('pandoc'), async () => {
+  const root = await compiledFromTwo(
+    'Barrages trap sediment [@zeta2020, p. 5]. The survey is public: see [the survey data][src] or [src].\n\n[src]: https://one.example/survey\n',
+    'Estuary beds grow finer [@alpha2019, p. 12]. The tables are public: see [the tide tables][src].\n\n[src]: https://two.example/tides\n',
+  );
+  const html = readBack(exported(root, 'docx'), 'html');
+  assert.match(html, /<a href="https:\/\/one\.example\/survey">the survey data<\/a> or <a href="https:\/\/one\.example\/survey">src<\/a>/, html);
+  assert.match(html, /<a href="https:\/\/two\.example\/tides">the tide tables<\/a>/, html);
+});
+
+test('compile and done: colliding notes that hold quotations export, and done does not read a quotation the sections never held', needsTool('pandoc'), async () => {
+  const root = await compiledFromTwo(
+    'Barrages trap sediment behind the wall.[^1]\n\n[^1]: Zeta calls the wall "a slow and patient trap" [@zeta2020, p. 5].\n',
+    'Estuary beds upstream grow finer.[^1]\n\n[^1]: Alpha calls the bed "a record of every tide" [@alpha2019, p. 12].\n',
+  );
+  const text = readBack(exported(root, 'docx'), 'plain');
+  assert.match(text, /\[1\] Zeta calls the wall “a slow and patient trap” \(Zeta, 2020, p\. 5\)\./, text);
+  assert.match(text, /\[2\] Alpha calls the bed “a record of every tide” \(Alpha, 2019, p\. 12\)\./, text);
+});
+
+// The backstop. compile reads a note's definition and a link's on one line.
+// A label defined twice in another form, or twice within one section, still
+// reaches Pandoc as one label with two definitions: Pandoc prints one of
+// them under every use and only warns. The export refuses on that warning.
+const TWICE = /defined more than once/;
+
+test('export: a manuscript in which Pandoc finds a note or a link label defined twice is refused, with each label', needsTool('pandoc'), async () => {
+  const compiled = [
+    '# Tidal Barrages',
+    '',
+    'Barrages trap sediment.[^1] See [the survey][src].',
+    '',
+    '[^1]: The budget is worked out by Zeta [@zeta2020, p. 5].',
+    '',
+    '[src]: https://one.example/survey',
+    '',
+    'Estuary beds grow finer.[^1] See [the tables][src].',
+    '',
+    '[^1]: The grain sizes are tabulated by Alpha [@alpha2019, p. 12].',
+    '',
+    '[src]: https://two.example/tides',
+    '',
+  ].join('\n');
+  for (const format of ['docx', 'latex'] as const) {
+    const root = await compiledPaper({ bib: BIB, compiled, sections: [{ slug: 'intro', title: 'Introduction', draft: 'x\n' }] });
+    await assert.rejects(
+      exportDraft({ inputPath: join(root, '.paper', 'DRAFT.md'), format, paperRoot: root, style: 'apa' }),
+      (err: unknown) => {
+        assert.ok(err instanceof ExportError, String(err));
+        assert.equal(err.kind, 'invalid-input', format);
+        assert.match(err.message, TWICE);
+        assert.deepEqual(err.details, ['[^1]', '[src]']);
+        return true;
+      },
+    );
+    nothingExported(root, format);
+  }
+});
+
+test('done --format docx: two sections whose [src] definitions compile does not read are refused (exit 2) with the label, and nothing is exported', needsTool('pandoc'), async () => {
+  // The address is on the line under the label, a form Pandoc reads as a definition.
+  const root = await compiledFromTwo(
+    'Barrages trap sediment [@zeta2020, p. 5]. See [the survey data][src].\n\n[src]:\n    https://one.example/survey\n',
+    'Estuary beds grow finer [@alpha2019, p. 12]. See [the tide tables][src].\n\n[src]:\n    https://two.example/tides\n',
+  );
+  const out = refusedDone(root, 'docx');
+  assert.match(out, TWICE);
+  assert.match(out, /\[src\]/);
+  nothingExported(root);
+});
+
+test('done --format docx: a section that defines one note label twice is refused (exit 2) with the label as compile wrote it', needsTool('pandoc'), async () => {
+  const root = await compiledFromTwo(
+    'Barrages trap sediment.[^1] The bed rises.[^1]\n\n[^1]: See Zeta [@zeta2020, p. 5].\n\n[^1]: See Zeta again [@zeta2020, p. 9].\n',
+    BEDS,
+  );
+  const out = refusedDone(root, 'docx');
+  assert.match(out, TWICE);
+  assert.match(out, /\[\^1-1\]/);
+  nothingExported(root);
+});
+
+// A table whose columns are set by position. Written as its section's own, a
+// label is longer: with every section's labels rewritten, the mark of a note
+// in a tight cell of a one-section paper ran into the next column, Pandoc
+// read no note there, and the note's source left the reference list while
+// every step exited 0.
+const TIGHT_TABLE = [
+  'Barrages trap sediment [@zeta2020, p. 5]. The beds were sampled at two sites.',
+  '',
+  'Site    Depth',
+  '------- -----',
+  'bed[^1] 12',
+  'wall    7',
+  '',
+  '[^1]: The grain sizes are tabulated by Alpha [@alpha2019, p. 12].',
+  '',
+].join('\n');
+const ROOMY_TABLE = TIGHT_TABLE.replace('Site    Depth\n------- -----\nbed[^1] 12\nwall    7', 'Site       Depth\n---------  -----\nbed[^1]    12\nwall       7');
+
+test('compile and done --format docx: a one-section paper with a note in a tight table cell keeps the table as typed, the note and both works', needsTool('pandoc'), async () => {
+  const root = compiled(await verifiedPaper([{ slug: 'sediment', title: 'Sediment', draft: TIGHT_TABLE, sources: ['zeta2020', 'alpha2019'] }]));
+  assert.match(readFileSync(join(root, '.paper', 'DRAFT.md'), 'utf8'), /^bed\[\^1\] 12$/m, 'no other section uses the label: it is left as typed');
+  const text = readBack(exported(root, 'docx'), 'plain');
+  assert.match(text, /bed\[1\]\s+12/, text);
+  assert.match(text, /\[1\] The grain sizes are tabulated by Alpha \(Alpha, 2019, p\. 12\)\./, text);
+  const references = text.slice(text.indexOf('References'));
+  assert.match(references, /Tidal Sediment Transport/, text);
+  assert.match(references, /Barrage Effects/, text);
+});
+
+test('compile and done --format docx: a note label two sections share, in a table cell with room, exports the table and each note under its own claim', needsTool('pandoc'), async () => {
+  const root = await compiledFromTwo(ROOMY_TABLE.replace('@alpha2019, p. 12', '@zeta2020, p. 9'), BEDS);
+  assert.match(readFileSync(join(root, '.paper', 'DRAFT.md'), 'utf8'), /^bed\[\^1-1\]  12$/m, 'the longer label takes two of the spaces that end its cell');
+  const text = readBack(exported(root, 'docx'), 'plain');
+  assert.match(text, /bed\[1\]\s+12/, text);
+  assert.match(text, /grow finer\.\[2\]/, text);
+  assert.match(text, /\[1\] The grain sizes are tabulated by Alpha \(Zeta, 2020, p\. 9\)\./, text);
+  assert.match(text, /\[2\] The grain sizes are tabulated by Alpha \(Alpha, 2019, p\. 12\)\./, text);
+});
+
+test('compile: a note label two sections share, in a table cell with no room for a longer label, is refused (exit 2) with its section, label and line', async () => {
+  const root = await twoSections(TIGHT_TABLE.replace('@alpha2019, p. 12', '@zeta2020, p. 9'), BEDS);
+  const r = runCli(['compile', '--yolo'], root);
+  const out = r.stdout + r.stderr;
+  assert.equal(r.status, 2, out);
+  assert.match(out, /REFUSE: section 1 \(sediment\): line 5 holds the label \[\^1\], which another section uses too, in a table/, out);
+  assert.match(out, /pensmith verify 1/, out);
+  assert.doesNotMatch(out, /REFUSE: section 2/, out);
+  assert.match(out, /No DRAFT\.md written/);
+  assert.equal(existsSync(join(root, '.paper', 'DRAFT.md')), false, 'no compiled draft');
+});
+
+// A row that opens with four or more spaces (a right-aligned first cell) is
+// the table's row to Pandoc and an indented code block read line by line.
+// compile wrote the shared label's definition in the section's own form and
+// left the mark in the row as typed: the note lost its mark, or the link its
+// address, with verify and compile exiting 0.
+const INDENTED_ROW = [
+  'Barrages trap sediment [@zeta2020, p. 5]. The beds were sampled at two sites.',
+  '',
+  '        Site  Depth',
+  '------------  -----',
+  '     bed[^1]  12',
+  '        wall  7',
+  '',
+  '[^1]: The grain sizes are tabulated by Zeta [@zeta2020, p. 9].',
+  '',
+].join('\n');
+const INDENTED_ROW_LINK = INDENTED_ROW.replace('     bed[^1]  12', '       [src]  12').replace(/\[\^1\]: .*/, '[src]: https://one.example/survey');
+const BEDS_LINK = 'Estuary beds grow finer [@alpha2019, p. 12]. See [the tide tables][src].\n\n[src]: https://two.example/tides\n';
+
+for (const [kind, first, second, label] of [['note', INDENTED_ROW, BEDS, '\\[\\^1\\]'], ['link', INDENTED_ROW_LINK, BEDS_LINK, '\\[src\\]']] as const) {
+  test(`compile: a ${kind} label two sections share, on a table row indented four or more spaces, is refused (exit 2) with its section, label and line`, async () => {
+    const root = await twoSections(first, second);
+    const r = runCli(['compile', '--yolo'], root);
+    const out = r.stdout + r.stderr;
+    assert.equal(r.status, 2, out);
+    assert.match(out, new RegExp(`REFUSE: section 1 \\(sediment\\): line 5 holds the label ${label}, which another section uses too, in a table[^\\n]*on a row indented four or more spaces`), out);
+    assert.match(out, /pensmith verify 1/, out);
+    assert.doesNotMatch(out, /REFUSE: section 2/, out);
+    assert.match(out, /No DRAFT\.md written/);
+    assert.equal(existsSync(join(root, '.paper', 'DRAFT.md')), false, 'no compiled draft');
+  });
+}
+
+test('compile and done --format docx: a label on an indented table row that no other section uses is left as typed, and the table exports with its note', needsTool('pandoc'), async () => {
+  const root = compiled(await verifiedPaper([{ slug: 'sediment', title: 'Sediment', draft: INDENTED_ROW, sources: ['zeta2020'] }]));
+  assert.match(readFileSync(join(root, '.paper', 'DRAFT.md'), 'utf8'), /^ {5}bed\[\^1\] {2}12$/m);
+  const text = readBack(exported(root, 'docx'), 'plain');
+  assert.match(text, /bed\[1\]\s+12/, text);
+  assert.match(text, /\[1\] The grain sizes are tabulated by Zeta \(Zeta, 2020, p\. 9\)\./, text);
+});
+
+test('export: a manuscript with a note compile wrote a label for that nothing refers to is refused, with the label', needsTool('pandoc'), async () => {
+  // As a table split by position leaves it when a longer label has pushed the mark out of its cell.
+  const body = (note: string): string => [
+    '# Tidal Barrages',
+    '',
+    'Barrages trap sediment [@zeta2020, p. 5].',
+    '',
+    'Site    Depth',
+    '------- -----',
+    `bed[^${note}] 12`,
+    '',
+    `[^${note}]: The grain sizes are tabulated by Alpha [@alpha2019, p. 12].`,
+    '',
+  ].join('\n');
+  for (const format of ['docx', 'latex'] as const) {
+    const root = await compiledPaper({ bib: BIB, compiled: body('2-1'), sections: [{ slug: 'intro', title: 'Introduction', draft: 'x\n' }] });
+    await assert.rejects(
+      exportDraft({ inputPath: join(root, '.paper', 'DRAFT.md'), format, paperRoot: root, style: 'apa' }),
+      (err: unknown) => {
+        assert.ok(err instanceof ExportError, String(err));
+        assert.equal(err.kind, 'invalid-input', format);
+        assert.match(err.message, /no mark in it refers to/);
+        assert.deepEqual(err.details, ['[^2-1]']);
+        return true;
+      },
+    );
+    nothingExported(root, format);
+  }
+  // The same table with the label as typed has its note, and exports.
+  const root = await compiledPaper({ bib: BIB, compiled: body('1'), sections: [{ slug: 'intro', title: 'Introduction', draft: 'x\n' }] });
+  await exportDraft({ inputPath: join(root, '.paper', 'DRAFT.md'), format: 'docx', paperRoot: root, style: 'apa' });
+});
+
+// An export made without Pandoc has no warning of Pandoc's to read: the text
+// itself shows a label compile wrote that stands nowhere but in its definition.
+test('export: a Markdown or offline LaTeX export of a manuscript with a note compile wrote a label for that nothing refers to is refused, with the label', async () => {
+  const body = (mark: string, note: string): string => [
+    '# Tidal Barrages',
+    '',
+    `Barrages trap sediment [@zeta2020, p. 5]. The beds were sampled.${mark}`,
+    '',
+    `> [^${note}]: The grain sizes are tabulated by Alpha [@alpha2019, p. 12].`,
+    '',
+  ].join('\n');
+  const exportOf = async (compiled: string, format: 'md' | 'latex'): Promise<{ root: string; run: Promise<unknown> }> => {
+    const root = await compiledPaper({ bib: BIB, compiled, sections: [{ slug: 'intro', title: 'Introduction', draft: 'x\n' }] });
+    return { root, run: exportDraft({ inputPath: join(root, '.paper', 'DRAFT.md'), format, paperRoot: root, pandocPresent: false, style: 'apa' }) };
+  };
+  for (const format of ['md', 'latex'] as const) {
+    // The mark kept its typed label, or is gone; the definition has the label compile wrote.
+    for (const mark of ['[^1]', '']) {
+      const { root, run } = await exportOf(body(mark, '2--1'), format);
+      await assert.rejects(run, (err: unknown) => {
+        assert.ok(err instanceof ExportError, String(err));
+        assert.equal(err.kind, 'invalid-input', format);
+        assert.match(err.message, /no mark in it refers to/);
+        assert.deepEqual(err.details, ['[^2--1]']);
+        return true;
+      });
+      nothingExported(root, format);
+    }
+    // With its mark, and under a label the author typed, the note exports.
+    await (await exportOf(body('[^2--1]', '2--1'), format)).run;
+    await (await exportOf(body('', 'spare'), format)).run;
+    // A definition shown in a code block is no note.
+    await (await exportOf('# Tidal Barrages\n\nBarrages trap sediment [@zeta2020, p. 5]. A note is typed so:\n\n```\n[^2-1]: The text of the note.\n```\n', format)).run;
   }
 });

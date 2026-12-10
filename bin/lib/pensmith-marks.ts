@@ -42,11 +42,19 @@ export function shorten(s: string): string {
   return one.length > 120 ? `${one.slice(0, 117)}...` : one;
 }
 
-/** The first of pensmith's own marks in `text`, which the export refuses whoever wrote it; null when there is none. */
-export function pensmithMark(text: string): { what: string; match: string } | null {
+/** Each of pensmith's own marks in `text`, once: the export refuses them whoever wrote the text. */
+export function pensmithMarks(text: string): Array<{ what: string; match: string }> {
+  const found = new Map<string, { what: string; match: string }>();
   for (const p of MARKS) {
-    const m = text.match(p.re);
-    if (m) return { what: p.what, match: shorten(m[0]) };
+    for (const m of text.matchAll(p.re)) {
+      const mark = { what: p.what, match: shorten(m[0]) };
+      found.set(`${mark.what}\u0000${mark.match}`, mark);
+    }
   }
-  return null;
+  return [...found.values()];
+}
+
+/** The first of pensmith's own marks in `text`; null when there is none. */
+export function pensmithMark(text: string): { what: string; match: string } | null {
+  return pensmithMarks(text)[0] ?? null;
 }

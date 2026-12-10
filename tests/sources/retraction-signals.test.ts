@@ -10,6 +10,10 @@
 //   - A "RETRACTED:" title from any registry is a retraction.
 //   - OpenAlex is asked when the record says nothing; a work it lists as
 //     retracted is RETRACTED, and no answer from it never blocks or accuses.
+//     It is asked about the work's own DOI and about each other version the
+//     record names (arXiv's journal DOI, DataCite's IsVersionOf, Crossref's
+//     is-preprint-of), and a DOI it holds as not retracted does not end the
+//     asking.
 //   - An alias DOI is judged by the record the registry returns for it.
 //   - A retraction recorded in CITATIONS.bib blocks even offline.
 
@@ -264,12 +268,221 @@ test('Pass 1: a work cited by its arXiv ID, with no journal DOI, is asked of Ope
   assert.deepEqual(asked, ['10.48550/arxiv.1811.00002']);
 });
 
-test('Pass 1: a preprint OpenAlex lists as not retracted is OK, after one question', async () => {
+test('Pass 1: a preprint OpenAlex lists as not retracted is OK, once it is asked about each DOI of the work', async () => {
   const asked: string[] = [];
   openAlexAnswers(asked, 200, notRetracted);
   arxivHolds('1811.00003', '10.5555/tidal.journal3');
   const r = await pass1Verdict(arxivEntry('1811.00003'));
   assert.equal(r.verdict, 'OK', r.reason);
   assert.doesNotMatch(r.reason, /could not be asked/);
-  assert.deepEqual(asked, ['10.5555/tidal.journal3'], 'the journal DOI answered; the arXiv DOI is not asked too');
+  // A DOI OpenAlex holds as not retracted does not end the asking: it may hold another version apart.
+  assert.deepEqual(asked, ['10.5555/tidal.journal3', '10.48550/arxiv.1811.00003']);
+});
+
+/** Crossref has no record of `doi`; DataCite holds the Tidal Heating preprint under it, with `related` as its relatedIdentifiers. */
+function dataciteHolds(doi: string, related: Array<Record<string, string>>): void {
+  agent().get('https://api.crossref.org')
+    .intercept({ path: (p) => p.toLowerCase().startsWith(`/works/${encodeURIComponent(doi).toLowerCase()}`), method: 'GET' })
+    .reply(404, 'Resource not found.')
+    .persist();
+  agent().get('https://api.datacite.org')
+    .intercept({ path: (p) => p.toLowerCase().startsWith(`/dois/${encodeURIComponent(doi).toLowerCase()}`), method: 'GET' })
+    .reply(200, JSON.stringify({
+      data: {
+        id: doi.toLowerCase(),
+        attributes: {
+          doi: doi.toLowerCase(),
+          titles: [{ title: 'Tidal Heating in Icy Moons' }],
+          creators: [{ nameType: 'Personal', givenName: 'Jane', familyName: 'Roe', name: 'Roe, Jane' }],
+          publicationYear: 2019,
+          types: { resourceTypeGeneral: 'Preprint' },
+          relatedIdentifiers: related,
+        },
+      },
+    }), { headers: { 'content-type': 'application/vnd.api+json' } })
+    .persist();
+}
+const versionOf = (doi: string, relationType = 'IsVersionOf'): Record<string, string> =>
+  ({ relationType, relatedIdentifier: doi, relatedIdentifierType: 'DOI' });
+
+/** OpenAlex answers each DOI in `works` with its record, and has no record of any other; each DOI asked goes into `asked`. */
+function openAlexHolds(asked: string[], works: Record<string, { status: number; retracted?: boolean }>): void {
+  agent().get('https://api.openalex.org')
+    .intercept({ path: (p) => p.startsWith('/works/doi:'), method: 'GET' })
+    .reply((opts) => {
+      const doi = decodeURIComponent(new URL(String(opts.path), 'https://api.openalex.org').pathname.slice('/works/doi:'.length));
+      asked.push(doi);
+      const work = works[doi] ?? { status: 404 };
+      const data = work.status === 200 ? JSON.stringify({ ...notRetracted, is_retracted: work.retracted === true }) : '{"error":"x"}';
+      return { statusCode: work.status, data, responseOptions: { headers: JSON_HEADERS } };
+    })
+    .persist();
+}
+
+test('Pass 1: a work cited by its arXiv DOI is asked of OpenAlex by that DOI and by the published version DataCite names', async () => {
+  const asked: string[] = [];
+  // OpenAlex holds the preprint as a work of its own, not retracted; the published version is.
+  openAlexHolds(asked, { '10.48550/arxiv.1811.00004': { status: 200 }, '10.5555/tidal.journal4': { status: 200, retracted: true } });
+  dataciteHolds('10.48550/arXiv.1811.00004', [versionOf('10.5555/Tidal.Journal4')]);
+  const r = await pass1Verdict(entry('10.48550/arXiv.1811.00004'));
+  assert.equal(r.verdict, 'RETRACTED', r.reason);
+  assert.match(r.reason, /its published version, DOI 10\.5555\/tidal\.journal4, is listed as retracted \(per OpenAlex\)/);
+  assert.deepEqual(asked, ['10.48550/arxiv.1811.00004', '10.5555/tidal.journal4']);
+});
+
+test('Pass 1: an earlier version of a retracted work (IsPreviousVersionOf) is RETRACTED, though OpenAlex has no record of its own DOI', async () => {
+  const asked: string[] = [];
+  openAlexHolds(asked, { '10.5555/tidal.v2': { status: 200, retracted: true } });
+  dataciteHolds('10.5555/tidal.v1', [versionOf('10.5555/tidal.v2', 'IsPreviousVersionOf')]);
+  const r = await pass1Verdict(entry('10.5555/tidal.v1'));
+  assert.equal(r.verdict, 'RETRACTED', r.reason);
+  assert.match(r.reason, /another version of the work, DOI 10\.5555\/tidal\.v2, is listed as retracted \(per OpenAlex\)/);
+  assert.deepEqual(asked, ['10.5555/tidal.v1', '10.5555/tidal.v2']);
+});
+
+test('Pass 1: OpenAlex failing for the work\'s own DOI does not end the asking: the published version it lists as retracted blocks', async () => {
+  const asked: string[] = [];
+  openAlexHolds(asked, { '10.48550/arxiv.1811.00005': { status: 503 }, '10.5555/tidal.journal5': { status: 200, retracted: true } });
+  dataciteHolds('10.48550/arXiv.1811.00005', [versionOf('10.5555/tidal.journal5')]);
+  const r = await pass1Verdict(entry('10.48550/arXiv.1811.00005'));
+  assert.equal(r.verdict, 'RETRACTED', r.reason);
+  assert.doesNotMatch(r.reason, /could not be asked/);
+});
+
+test('Pass 1: when OpenAlex cannot be asked about the published version, the verdict says so and does not block', async () => {
+  const asked: string[] = [];
+  openAlexHolds(asked, { '10.48550/arxiv.1811.00006': { status: 200 }, '10.5555/tidal.journal6': { status: 503 } });
+  dataciteHolds('10.48550/arXiv.1811.00006', [versionOf('10.5555/tidal.journal6')]);
+  const r = await pass1Verdict(entry('10.48550/arXiv.1811.00006'));
+  assert.equal(r.verdict, 'OK', r.reason);
+  assert.match(r.reason, /OpenAlex could not be asked whether it is retracted/);
+  assert.deepEqual([...new Set(asked)], ['10.48550/arxiv.1811.00006', '10.5555/tidal.journal6']);
+});
+
+test('Pass 1: a work DataCite links in another way is not asked about: a release of a concept DOI, the work a new version replaces, a cited work, a URL', async () => {
+  const asked: string[] = [];
+  openAlexHolds(asked, {});
+  dataciteHolds('10.5555/tidal.concept', [
+    versionOf('10.5555/tidal.release', 'HasVersion'),
+    versionOf('10.5555/tidal.replaced', 'IsNewVersionOf'),
+    versionOf('10.5555/tidal.cited', 'References'),
+    { relationType: 'IsVersionOf', relatedIdentifier: 'https://example.org/10.5555/tidal.url', relatedIdentifierType: 'URL' },
+    versionOf('10.5555/TIDAL.concept'),
+  ]);
+  const r = await pass1Verdict(entry('10.5555/tidal.concept'));
+  assert.equal(r.verdict, 'OK', r.reason);
+  assert.deepEqual(asked, ['10.5555/tidal.concept']);
+});
+
+// Crossref registers preprints too (bioRxiv, medRxiv, SSRN, Research Square),
+// and its record names the published article in `relation.is-preprint-of`.
+// OpenAlex may hold such a preprint as a work of its own, not retracted.
+const preprintOf = (...ids: Array<Record<string, string>>): Record<string, unknown> => ({ 'is-preprint-of': ids });
+const doiId = (id: string): Record<string, string> => ({ 'id-type': 'doi', id, 'asserted-by': 'subject' });
+
+test('Pass 1: a retracted article cited by the DOI of its preprint is RETRACTED: Crossref names the published version', async () => {
+  const asked: string[] = [];
+  openAlexHolds(asked, { '10.5555/tidal.preprint': { status: 200 }, '10.5555/tidal.article': { status: 200, retracted: true } });
+  crossrefHolds('10.5555/tidal.preprint', { ...WORK, DOI: '10.5555/tidal.preprint', relation: preprintOf(doiId('10.5555/Tidal.Article')) });
+  const r = await pass1Verdict(entry('10.5555/tidal.preprint'));
+  assert.equal(r.verdict, 'RETRACTED', r.reason);
+  assert.match(r.reason, /another version of the work, DOI 10\.5555\/tidal\.article, is listed as retracted \(per OpenAlex\)/);
+  assert.deepEqual(asked, ['10.5555/tidal.preprint', '10.5555/tidal.article']);
+});
+
+test('Pass 1: a work Crossref links in another way is not asked about: its own preprint, a work it reviews, an id that is no DOI', async () => {
+  const asked: string[] = [];
+  openAlexHolds(asked, { '10.5555/tidal.linked': { status: 200 } });
+  crossrefHolds('10.5555/tidal.linked', {
+    ...WORK,
+    DOI: '10.5555/tidal.linked',
+    relation: {
+      'has-preprint': [doiId('10.5555/tidal.itspreprint')],
+      'is-review-of': [doiId('10.5555/tidal.reviewed')],
+      ...preprintOf({ 'id-type': 'uri', id: 'https://example.org/10.5555/tidal.uri', 'asserted-by': 'subject' }, doiId('10.5555/TIDAL.linked')),
+    },
+  });
+  const r = await pass1Verdict(entry('10.5555/tidal.linked'));
+  assert.equal(r.verdict, 'OK', r.reason);
+  assert.deepEqual(asked, ['10.5555/tidal.linked']);
+});
+
+// arXiv's own record names a preprint's published version too. Pass 1 holds
+// DataCite's record for an arXiv DOI, and when DataCite's API does not answer,
+// doi.org's, which names no other version: the published version was then
+// never asked about, and a retracted work verified OK with nothing said.
+
+/** Crossref has no record of `doi`, DataCite answers `dataciteStatus`, and doi.org sends the request on to DataCite's CSL-JSON of the Tidal Heating preprint. */
+function doiOrgHolds(doi: string, dataciteStatus = 503): void {
+  const path = (p: string): boolean => p.toLowerCase().includes(encodeURIComponent(doi).toLowerCase()) || p.toLowerCase().includes(doi.toLowerCase());
+  agent().get('https://api.crossref.org').intercept({ path, method: 'GET' }).reply(404, 'Resource not found.').persist();
+  agent().get('https://api.datacite.org').intercept({ path, method: 'GET' }).reply(dataciteStatus, '{"errors":[{"status":"503"}]}', { headers: JSON_HEADERS }).persist();
+  agent().get('https://doi.org').intercept({ path, method: 'GET' })
+    .reply(302, '', { headers: { location: `https://data.crosscite.org/${encodeURIComponent(doi)}` } }).persist();
+  agent().get('https://data.crosscite.org').intercept({ path, method: 'GET' })
+    .reply(200, JSON.stringify({
+      type: 'article', DOI: doi.toLowerCase(), title: 'Tidal Heating in Icy Moons', author: [{ family: 'Roe', given: 'Jane' }],
+      issued: { 'date-parts': [[2019]] }, publisher: 'arXiv',
+    }), { headers: { 'content-type': 'application/vnd.citationstyles.csl+json' } }).persist();
+}
+
+test('Pass 1: a retracted work cited by its arXiv DOI is RETRACTED when DataCite does not answer: arXiv names its published version', async () => {
+  const asked: string[] = [];
+  openAlexHolds(asked, { '10.48550/arxiv.1811.00099': { status: 200 }, '10.5555/tidal.journal99': { status: 200, retracted: true } });
+  doiOrgHolds('10.48550/arXiv.1811.00099');
+  arxivHolds('1811.00099', '10.5555/Tidal.Journal99');
+  const r = await pass1Verdict(entry('10.48550/arXiv.1811.00099'));
+  assert.equal(r.verdict, 'RETRACTED', r.reason);
+  assert.match(r.reason, /the doi\.org record for DOI 10\.48550\/arXiv\.1811\.00099/);
+  assert.match(r.reason, /its published version, DOI 10\.5555\/tidal\.journal99, is listed as retracted \(per OpenAlex\)/);
+  assert.deepEqual(asked, ['10.48550/arxiv.1811.00099', '10.5555/tidal.journal99']);
+});
+
+test('Pass 1: when neither DataCite nor arXiv can say whether an arXiv DOI has a published version, the verdict says so and does not block', async () => {
+  const asked: string[] = [];
+  openAlexHolds(asked, { '10.48550/arxiv.1811.00098': { status: 200 } });
+  doiOrgHolds('10.48550/arXiv.1811.00098');
+  arxivAnswers(agent(), '1811.00098', 503, 'Service Unavailable', { 'content-type': 'text/plain' });
+  const results = await runPass1('A claim [@roe2019].', bibFile(entry('10.48550/arXiv.1811.00098')));
+  const r = results[0]!;
+  assert.equal(r.verdict, 'OK', r.reason);
+  assert.match(r.reason, /arXiv could not be asked for its published version \(HTTP 503\)/);
+  assert.equal(r.retractionRecordOnly, true, 'verify warns that the check was not complete');
+  assert.deepEqual(asked, ['10.48550/arxiv.1811.00098']);
+});
+
+test('Pass 1: an arXiv DOI whose DataCite record names no other version is asked of arXiv too', async () => {
+  const asked: string[] = [];
+  openAlexHolds(asked, { '10.48550/arxiv.1811.00097': { status: 200 }, '10.5555/tidal.journal97': { status: 200, retracted: true } });
+  dataciteHolds('10.48550/arXiv.1811.00097', []);
+  arxivHolds('1811.00097', '10.5555/tidal.journal97');
+  const r = await pass1Verdict(entry('10.48550/arXiv.1811.00097'));
+  assert.equal(r.verdict, 'RETRACTED', r.reason);
+  assert.match(r.reason, /its published version, DOI 10\.5555\/tidal\.journal97, is listed as retracted \(per OpenAlex\)/);
+});
+
+test('Pass 1: an arXiv DOI with no published version in DataCite\'s record or arXiv\'s is OK, with nothing left unasked', async () => {
+  const asked: string[] = [];
+  openAlexHolds(asked, { '10.48550/arxiv.1811.00096': { status: 200 } });
+  doiOrgHolds('10.48550/arXiv.1811.00096');
+  arxivHolds('1811.00096');
+  const results = await runPass1('A claim [@roe2019].', bibFile(entry('10.48550/arXiv.1811.00096')));
+  const r = results[0]!;
+  assert.equal(r.verdict, 'OK', r.reason);
+  assert.doesNotMatch(r.reason, /could not be asked/);
+  assert.equal(r.retractionRecordOnly, undefined);
+  assert.deepEqual(asked, ['10.48550/arxiv.1811.00096']);
+});
+
+test('Pass 1: arXiv is not asked about an arXiv DOI whose DataCite record names the published version, nor about any other DOI', async () => {
+  const asked: string[] = [];
+  openAlexHolds(asked, { '10.48550/arxiv.1811.00095': { status: 200 }, '10.5555/tidal.journal95': { status: 200 }, '10.5555/tidal.plain': { status: 200 } });
+  // No arXiv answer is set up: a request to it would be refused, and the verdict would say arXiv could not be asked.
+  dataciteHolds('10.48550/arXiv.1811.00095', [versionOf('10.5555/tidal.journal95')]);
+  dataciteHolds('10.5555/tidal.plain', []);
+  for (const doi of ['10.48550/arXiv.1811.00095', '10.5555/tidal.plain']) {
+    const r = await pass1Verdict(entry(doi));
+    assert.equal(r.verdict, 'OK', r.reason);
+    assert.doesNotMatch(r.reason, /could not be asked/, doi);
+  }
 });

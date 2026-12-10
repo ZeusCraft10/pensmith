@@ -349,7 +349,13 @@ function writeBibtexRecord({ type, label, properties }: BibtexRecord, extra: Rea
 
 /**
  * BibTeX for CSL-JSON `entries`, keyed by each entry's `citation-key` (or
- * `id`). Text in any script is kept as UTF-8.
+ * `id`) exactly as it is. Text in any script is kept as UTF-8.
+ *
+ * citation-js replaces a key that holds punctuation (a hyphen, a dot, a
+ * colon, a slash, a plus: the keys Paperpile, DBLP, INSPIRE and ADS write)
+ * with one it makes up from the author, year and title. A paper cites its
+ * works by their own keys, so each record is written under the key of the
+ * entry it was made from; citation-js keeps the entries' order.
  *
  * `extraFields` adds raw BibTeX fields CSL has no variable for, by citekey:
  * the `eprint` and `archiveprefix` of an arXiv preprint and the `pmid` of a
@@ -374,18 +380,41 @@ export function formatBibtex(
   config.asciiOnly = false;
   try {
     const records = new Cite(prepared, { forceType: '@csl/list+object' }).format('bibtex', { format: 'object' });
-    return records.map((r) => writeBibtexRecord(r, extraFields.get(r.label))).join('') + '\n';
+    if (records.length !== entries.length) {
+      throw new Error(`formatBibtex: ${entries.length} entries gave ${records.length} BibTeX records`);
+    }
+    return records.map((r, i) => {
+      const own = entries[i]!['citation-key'] ?? entries[i]!['id'];
+      const label = typeof own === 'string' && own.length > 0 ? own : r.label;
+      return writeBibtexRecord({ ...r, label }, extraFields.get(label));
+    }).join('') + '\n';
   } finally {
     config.asciiOnly = asciiOnly;
   }
 }
 
-/** RIS (RIS2001, the spec reference managers read) for CSL-JSON `entries`; '' for none. */
+// Stands for entry number <n>'s id while citation-js writes the RIS: private-use
+// characters, so no text of an entry can hold it.
+const RIS_ID = (i: number): string => `\uE010${i}\uE011`;
+const RIS_ID_LINE = /^ID {2}- \uE010(\d+)\uE011$/gm;
+
+/**
+ * RIS (RIS2001, the spec reference managers read) for CSL-JSON `entries`; ''
+ * for none. Each record's ID is its entry's `id` in full: citation-js cuts an
+ * ID to 20 characters, which names a work by a key the paper does not use
+ * (and gives two long keys with one opening the same ID), so it is given a
+ * short stand-in and the real id is written afterwards.
+ */
 export function formatRis(entries: readonly object[]): string {
   if (entries.length === 0) return '';
+  const ids = entries.map((e) => (e as { id?: unknown }).id);
   // The type is named, not guessed from the item's keys: an item with
   // `entities` would otherwise read as a Wikidata entity.
-  return new Cite(entries.map((e) => ({ ...e })), { forceType: '@csl/list+object' }).format('ris', { spec: 'new', format: 'text' });
+  const ris = new Cite(
+    entries.map((e, i) => (typeof ids[i] === 'string' && ids[i] !== '' ? { ...e, id: RIS_ID(i) } : { ...e })),
+    { forceType: '@csl/list+object' },
+  ).format('ris', { spec: 'new', format: 'text' });
+  return ris.replace(RIS_ID_LINE, (_line, i: string) => `ID  - ${String(ids[Number(i)])}`);
 }
 
 // =====================================================================

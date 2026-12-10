@@ -158,3 +158,21 @@ test('export: a manuscript that names the tool or holds the data marker is refus
     assert.ok(!existsSync(join(root, '.paper', 'export')), `${line}: nothing is exported`);
   }
 });
+
+test("done: a compiled draft holding one of pensmith's marks is refused before the audit, and no confirmation is asked", async () => {
+  const { compiledPaper, nothingExported, runCli } = await import('./lib/export-fixture.js');
+  const { existsSync } = await import('node:fs');
+  const root = await compiledPaper({
+    title: 'Tidal Barrages',
+    bib: '',
+    sections: [{ slug: 'intro', title: 'Introduction', draft: 'Barrages trap sediment.\n\nThe plan is kept in .paper/sections/01-intro/PLAN.md.\n' }],
+  });
+  // No --yolo and no terminal: an export that could go ahead would stop for its confirmation (exit 3).
+  const r = runCli(['done', '--raw', '--format', 'md'], root);
+  const out = r.stdout + r.stderr;
+  assert.equal(r.status, 2, out);
+  assert.match(out, /DRAFT\.md: paper folder path: \.paper\/sections\/01-intro\/PLAN\.md/);
+  assert.doesNotMatch(out, /"pending"|plagiarism/i, 'no audit ran and nothing was asked');
+  assert.ok(!existsSync(join(root, '.paper', 'gates', 'export.json')), 'no confirmation is kept');
+  nothingExported(root);
+});

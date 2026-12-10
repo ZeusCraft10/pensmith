@@ -24,10 +24,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import JSZip from 'jszip';
 import { findMetadataBlocks } from '../bin/lib/metadata-block.js';
+import { findRefsContainers } from '../bin/lib/refs-container.js';
+import { readWithPandoc } from '../bin/lib/verify/pandoc-reading.js';
 import { draftProblems } from '../bin/lib/drafter-input.js';
-import { exportDraft } from '../bin/lib/exporter.js';
-import { VISIBLE_ISLANDS_BIB, verifySection } from './lib/verify-cli.js';
-import { compiledPaper, needsTool, runCli } from './lib/export-fixture.js';
+import { exportDraft, ExportError } from '../bin/lib/exporter.js';
+import { VISIBLE_ISLANDS_BIB, verifySection, writtenSection } from './lib/verify-cli.js';
+import { compiledPaper, needsTool, nothingExported, runCli } from './lib/export-fixture.js';
 
 const KEY = 'islands';
 const BIB = VISIBLE_ISLANDS_BIB(KEY);
@@ -192,4 +194,130 @@ test('export: Pandoc never takes metadata from the manuscript, so a block that r
   assert.match(refs, /Leuchtner, S\./, 'the reference list is built from CITATIONS.bib');
   assert.doesNotMatch(refs, /Invented|Journal of Nothing|Does Not Exist/, 'the made-up reference is not in the reference list');
   assert.match(xml, /Key finding: the effect is robust/, 'the text between --- lines is printed, not dropped');
+});
+
+// ---------------------------------------------------------------------------
+// A reference-list container in a draft
+// ---------------------------------------------------------------------------
+//
+// Pandoc's citeproc puts the reference list into every div whose id is
+// `refs`, and its writers give such a div (in LaTeX, one of the class
+// `csl-bib-body` too) the bibliography's style. A section holding one passed
+// verify, compile and done: the text typed in it was printed as a reference,
+// styled like the real ones and next to them, and the real list was printed
+// again under References, where the export puts its own container.
+
+const TYPED_ENTRY = 'Ghost, Gary, and Paula Phantom. *A Decisive Break with Earlier Island Results*. Imaginary Press.';
+
+// Each draft holds a container Pandoc fills or styles as the reference list, on the line given.
+const REFS_CONTAINERS: ReadonlyArray<readonly [string, string, number]> = [
+  ['a fenced div', `Text [@${KEY}].\n\n::: {#refs}\n${TYPED_ENTRY}\n:::\n`, 3],
+  ['an empty fenced div', `Text [@${KEY}].\n\n::: {#refs}\n:::\n`, 3],
+  ['a fenced div with no space, and closing colons', `Text [@${KEY}].\n\n:::{#refs} :::\n${TYPED_ENTRY}\n:::\n`, 3],
+  ['a longer fence with a class and a key', `Text [@${KEY}].\n\n::::: {.note #refs k=v}\n${TYPED_ENTRY}\n:::::\n`, 3],
+  ['the id given as a key', `Text [@${KEY}].\n\n::: {id="refs"}\n${TYPED_ENTRY}\n:::\n`, 3],
+  ['attributes over two lines', `Text [@${KEY}].\n\n::: {#refs\n.note}\n${TYPED_ENTRY}\n:::\n`, 3],
+  ['in a block quote', `Text [@${KEY}].\n\n> ::: {#refs}\n> ${TYPED_ENTRY}\n> :::\n`, 3],
+  ['in a list item', `Text [@${KEY}].\n\n- item\n\n  ::: {#refs}\n  ${TYPED_ENTRY}\n  :::\n`, 5],
+  ['in a note', `Text[^1] [@${KEY}].\n\n[^1]: Note.\n\n    ::: {#refs}\n    ${TYPED_ENTRY}\n    :::\n`, 5],
+  ['an HTML div', `Text [@${KEY}].\n\n<div id="refs">\n${TYPED_ENTRY}\n</div>\n`, 3],
+  ['an empty HTML div', `Text [@${KEY}].\n\n<div id="refs"></div>\n`, 3],
+  ['an HTML div, single quotes', `Text [@${KEY}].\n\n<div id='refs'>\n${TYPED_ENTRY}\n</div>\n`, 3],
+  ['an HTML div, no quotes, capitals', `Text [@${KEY}].\n\n<DIV ID=refs>\n${TYPED_ENTRY}\n</DIV>\n`, 3],
+  ['an HTML div with other attributes over two lines', `Text [@${KEY}].\n\n<div class="x"\n  id = "refs">\n${TYPED_ENTRY}\n</div>\n`, 3],
+  ['an HTML div whose id is spelled with a character reference', `Text [@${KEY}].\n\n<div id="&#114;efs">\n${TYPED_ENTRY}\n</div>\n`, 3],
+  ['an HTML div inside a paragraph', `Text [@${KEY}] <div id="refs">${TYPED_ENTRY}</div> more.\n`, 1],
+  ['an HTML div inside other HTML', `Text [@${KEY}].\n\n<table><tr><td>\n<div id="refs">\n${TYPED_ENTRY}\n</div>\n</td></tr></table>\n`, 4],
+  ['a div of the class the LaTeX writer styles as the list', `Text [@${KEY}].\n\n::: {.csl-bib-body}\n${TYPED_ENTRY}\n:::\n`, 3],
+  ['that class as a bare word', `Text [@${KEY}].\n\n::: csl-bib-body\n${TYPED_ENTRY}\n:::\n`, 3],
+  ['that class on an HTML div', `Text [@${KEY}].\n\n<div class="a csl-bib-body">\n${TYPED_ENTRY}\n</div>\n`, 3],
+];
+
+// None of these is a container to Pandoc.
+const NOT_REFS_CONTAINERS: ReadonlyArray<readonly [string, string]> = [
+  ['a div with another id', `Text [@${KEY}].\n\n::: {#notes}\nAn aside.\n:::\n`],
+  ['a div of the class refs', `Text [@${KEY}].\n\n::: refs\nAn aside.\n:::\n`],
+  ['a heading with the id', `Text [@${KEY}].\n\n## Sources {#refs}\n\nMore.\n`],
+  ['a span with the id', `Text [@${KEY}] and [a phrase]{#refs}.\n`],
+  ['an HTML section with the id', `Text [@${KEY}].\n\n<section id="refs">\nAn aside.\n</section>\n`],
+  ['inside a fenced code block', `Text [@${KEY}].\n\n\`\`\`\n::: {#refs}\nx\n:::\n\`\`\`\n`],
+  ['inside a code span', `Text [@${KEY}] is written \`<div id="refs">\` in HTML.\n`],
+  ['the word in prose', `Text [@${KEY}]. The refs are listed below, and #refs is a tag.\n`],
+];
+
+test('reference-list container: found where Pandoc reads one, with its line', () => {
+  for (const [form, md, line] of REFS_CONTAINERS) {
+    const found = findRefsContainers(md);
+    assert.equal(found.length, 1, `${form}: ${JSON.stringify(found)}`);
+    assert.equal(found[0]!.line, line, `${form}: the line it opens on`);
+  }
+  for (const [form, md] of NOT_REFS_CONTAINERS) assert.deepEqual(findRefsContainers(md), [], form);
+});
+
+test('reference-list container: every one Pandoc reads is found, and none where Pandoc reads none', needsTool('pandoc'), async () => {
+  for (const [form, md] of [...REFS_CONTAINERS.map(([f, m]) => [f, m] as const), ...NOT_REFS_CONTAINERS]) {
+    const reading = await readWithPandoc(md);
+    assert.equal(reading.status, 'read', form);
+    if (reading.status !== 'read') continue;
+    assert.equal(findRefsContainers(md).length > 0, reading.refsContainers > 0, `${form}: Pandoc reads ${reading.refsContainers}`);
+  }
+});
+
+test('drafter: a draft holding a reference-list container is sent back', () => {
+  const problems = draftProblems({ draft: REFS_CONTAINERS[0]![1], gaps: [] }, [KEY]);
+  assert.ok(problems.some((p) => /line 3\b.*reference list/i.test(p)), problems.join('\n'));
+});
+
+test('verify: a section holding a reference-list container fails (exit 2), the container reported with its line', () => {
+  for (const [form, md, line] of [REFS_CONTAINERS[0]!, REFS_CONTAINERS[1]!, REFS_CONTAINERS[9]!]) {
+    const v = verifySection(md, BIB);
+    assert.equal(v.status, 2, `${form}\n${v.out}`);
+    assert.equal(v.record.status, 'failed', form);
+    const row = v.record.citations.find((c) => c.verdict === 'UNPARSEABLE' && /reference-list container/i.test(c.citekey));
+    assert.ok(row, `${form}: ${JSON.stringify(v.record.citations, null, 1)}`);
+    assert.match(row.reason, new RegExp(`line ${line}\\b`), `${form}: the reason gives its line`);
+  }
+});
+
+test('compile: a verified section edited to hold a reference-list container is refused by the re-check (exit 2)', () => {
+  const { root, section } = writtenSection(`Visible islands exist [@${KEY}].\n`, BIB);
+  assert.equal(runCli(['verify', '1'], root).status, 0);
+  writeFileSync(join(section, 'DRAFT.md'), REFS_CONTAINERS[0]![1]);
+  const c = runCli(['compile'], root);
+  assert.equal(c.status, 2, c.stdout + c.stderr);
+  assert.match(c.stdout + c.stderr, /reference-list container/i);
+  assert.ok(!existsSync(join(root, '.paper', 'DRAFT.md')), 'no manuscript is written');
+});
+
+for (const format of ['md', 'docx'] as const) {
+  test(`done --format ${format}: a compiled paper holding a reference-list container is refused (exit 2) and nothing is exported`, format === 'md' ? {} : needsTool('pandoc'), async () => {
+    for (const [form, draft] of [REFS_CONTAINERS[0]!, REFS_CONTAINERS[9]!]) {
+      const root = await compiledPaper({
+        title: 'Islands', bib: BIB,
+        sections: [{ slug: 'intro', title: 'Introduction', draft, sources: [KEY] }],
+      });
+      const r = runCli(['done', '--yolo', '--raw', '--format', format], root);
+      assert.equal(r.status, 2, `${form}\nstdout=${r.stdout}\nstderr=${r.stderr}`);
+      assert.match(r.stdout + r.stderr, /reference-list container/i, form);
+      nothingExported(root, form);
+    }
+  });
+}
+
+test('export: a manuscript with a reference-list container of its own is refused by the exporter itself', needsTool('pandoc'), async () => {
+  // exportDraft on its own, past every gate: only the container the export adds may be filled.
+  for (const [form, body] of [REFS_CONTAINERS[0]!, REFS_CONTAINERS[9]!, ['with no citation', `Plain text.\n\n::: {#refs}\n${TYPED_ENTRY}\n:::\n`] as const]) {
+    const root = mkdtempSync(join(tmpdir(), 'pensmith-refs-export-'));
+    mkdirSync(join(root, '.paper'), { recursive: true });
+    const inputPath = join(root, '.paper', 'DRAFT.md');
+    const md = `# Islands\n\n## Introduction\n\n${body}`;
+    writeFileSync(inputPath, md);
+    writeFileSync(join(root, '.paper', 'CITATIONS.bib'), BIB);
+    await assert.rejects(
+      exportDraft({ inputPath, markdown: md, bibText: BIB, format: 'docx', paperRoot: root }),
+      (err: unknown) => err instanceof ExportError && err.kind === 'invalid-input' && /reference list/i.test(err.message),
+      form,
+    );
+    assert.ok(!existsSync(join(root, '.paper', 'export')), `${form}: nothing is exported`);
+  }
 });

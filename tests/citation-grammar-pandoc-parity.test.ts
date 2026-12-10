@@ -24,10 +24,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fc from 'fast-check';
-import { findCitations, findQuotes, findRawCitations } from '../bin/lib/citation-grammar.js';
+import { findCitations, findQuotes, findRawCitations, findUnparseableCitations } from '../bin/lib/citation-grammar.js';
 import { compareReadings, readWithPandoc } from '../bin/lib/verify/pandoc-reading.js';
+import { citedWithinRows } from '../bin/lib/verify/check-text.js';
 import { parseBibForPass1, runPass1, type Pass1Options } from '../bin/lib/verify/pass1.js';
 import { PANDOC_READER } from '../bin/lib/pandoc.js';
+import { withOwnLabels } from '../bin/lib/section-labels.js';
 import { decodeEntities } from '../bin/lib/csl-html.js';
 import { namedEntities } from '../bin/lib/html-entities.js';
 import { needsTool } from './lib/export-fixture.js';
@@ -347,6 +349,256 @@ const SPLIT_QUOTE_CORPUS: ReadonlyArray<readonly [string, string]> = [
 
 test('pandoc parity: the grammar reads the same keys as Pandoc on a fixed corpus', needsTool('pandoc'), () => {
   for (const md of CORPUS) assert.deepEqual(grammarKeys(md), pandocKeys(md), md);
+});
+
+// Brackets with a second `@` after a citation's key. Where Pandoc reads a
+// citation within the citation there, a Pandoc export prints the inner one in
+// place of the outer, or neither, and the grammar renders and lists only the
+// first: each such bracket must be one the grammar reports, and no bracket
+// Pandoc reads as citations side by side.
+const SECOND_AT_IN_BRACKETS: readonly string[] = [
+  '[@a, @b]', '[@a,@b]', '[@a and @b]', '[@a, see @b]', '[@a/@b]', '[@a&@b]', '[@a(@b)]', '[@a@b]', '[@a @b]', '[@a, -@b]', '[-@a, @b]',
+  '[@a,\n@b]', '[@a, "@b"]', '[@a, ‘@b’]', '[@a, (@b)]', '[@a, {@b}]', '[@a, *@b*]', '[@a, _@b_]', '[@a, <@b>]', '[@a, <span>@b</span>]',
+  '[@a, @{b}]', '[@a, &@b]', '[@a, x:@b]', '[@a, x-@b]', '[@a, x_@b]', '[@a, p. 3-@b]', '[@a, )@b]', '[@a, https://x.org/@b]', '[@a, \\\\@b]',
+  '[see @b and @a]', '[see @b, and also @a, p. 3]', '[foo @b bar @a baz]', '[*@a*, @b]', '[@a, p. 3 @b]', '[@a, p. 3 and @b, p. 4]',
+  '[@a; see @b and @c]', '[@a, @b@c]', '[@a, @a]', '[see @a, @a]',
+  // The citation's brackets hold other brackets: the second key stands after one, or inside it.
+  '[@a, p. 3 [emphasis added], and @b]', '[@a, see [the note] and @b]', '[see [x] @a, @b]', '[[x] @a and @b]', '[*see [x]* @a, @b]',
+  '[@a, [@b]]', '[see [x @b] and @a]', '[@a [x] [y @b]]', '[@a, [x @b] y]', '[@a, [[x] @b]]', '[@a, ^[a note on @b]]',
+  '[@a, [x](https://y.example) @b]', '[@a, [x]{.y}@b]', '[@a, p. 3 [sic]; @b, and @c]', '[-@a, [x] -@b]', '[note: [@a [x] @b] here]',
+  '[@a, p. 3 [emphasis added],\nand @b]', '[@a, "[x]" @b]', '[@a, [x][y] @b]',
+  // Read side by side: one key to each part, or an `@` that opens no citation.
+  '[@a; @b]', '[@a, p. 3; @b]', '[@a,;@b]', '@a [p. 3, @b]', '@a [see @b]', '[@a]{.x @b}', '(@b) [@a]',
+  '[@a, x@b]', '[@a, 10@b]', '[@a, x.@b]', '[@a, 1.@b]', '[@a, e.g.@b]', '[@a, é@b]', '[@a, cf. foo@b.org]', '[foo@b @a]', '[@a, \\@b]', '[@a, see\\@b]',
+  '[@a, `@b`]', '[@a, $@b$]', '[@a, <b@c.org>]', '[@a, <https://x.org/@b>]', '[@a, [x](http://y/@b)]', '[@a, <!-- @b -->]', '[@a, @]', '[@a, @ b]',
+  // The same with other brackets inside: an inner bracket with no key, a key
+  // to each part, a bracket that cites nothing in one of its parts or is a
+  // link's text, an escaped bracket, and a key right after an inner bracket,
+  // where Pandoc reads no citation in the outer one.
+  '[@a, p. 3 [emphasis added]]', '[see [x] and @a]', '[@a [x]; @b]', '[@a, [x]; [y] @b]', '[@a, [x] `@b`]', '[@a, [x] b@c.org]', '[@a, [x] \\@b]',
+  '[x [y] z; @a, @b]', '[@a [x]; see below]', '[@a, [x]](http://y) and @b', '@a [p. 3 [x] @b]', '[@a, \\[x] @b]', '[see [x]@a, [y]@b]',
+  '[@a, [sic]@b]', '[@a; [y]@b]', '[@a, [y]-@b]', '[[x]@a, @b]',
+  // An inline note's brackets and a span's hold running text: the keys in
+  // them are citations side by side, whatever other brackets stand there.
+  '^[Compare @a [p. 5] with @b [p. 12].]', '^[See @a and @b for reviews.]', '^[As @a argues [and see @b].]', '^[See [@a] and @b.]', '^[@a and @b]',
+  '^[@a, @b]', '^[@a and\n@b]', '^[see [@a; @b]]', '^[a ^[@a and @b] c]', '*^[@a and @b]*', '^[@a and @b]{.x}', '^[@a and @b](http://x.example)',
+  '[see @a and @b]{.smallcaps}', '[@a and @b]{#id}', '[@a and @b]{}', '[@a and @b]{x', '[@a [x] @b]{.y}', '[see @a [x] and @b]{.y}', '^[x [see @a and @b]{.y} z]',
+  '10^6^.^[See @a and @b.]', 'a^b^c^[@a and @b]', 'a\\^b^[@a and @b]', 'H~2~O^[@a and @b]', 'claim.^[See @a and @b.], and x^2^', '[x]^[@a and @b]',
+  // A citation's own brackets inside a note, and brackets that are no note's
+  // and no span's: the `^` closes a superscript or opens one around the
+  // brackets, or is escaped, and a `{` after a space or a backslash opens no
+  // attributes.
+  '^[A note [@a, and @b] here.]', '^[[@a, @b]]', 'x^2^[@a and @b]', 'a^b^[@a and @b]', '^[x]^[@a and @b]', '^[x y]^[@a and @b]', '^[note].^[@a and @b]',
+  '^[@a and @b]^', '^[See @a and @b.],^x^', '\\^[@a and @b]', '`a^`[@a and @b]', '[@a and @b] {.x}', '[@a and @b]\\{.x}',
+];
+
+// Brackets the grammar reads as citations side by side in which Pandoc reads
+// a citation within a citation, by rules the grammar does not follow (a
+// bracket that closes a citation's prefix, as in `[sic]@b]`). The verifier's
+// row from Pandoc's own reading is what blocks these.
+const WITHIN_ONLY_TO_PANDOC: readonly string[] = ['[@a, [sic]@b] here]', '[@a, [x]@b]]', '[[x]@a, \\[x] @b]'];
+
+test('pandoc parity: a bracket in which Pandoc reads a citation within a citation is one the grammar reports, and no other is', needsTool('pandoc'), async () => {
+  let within = 0;
+  for (const cluster of SECOND_AT_IN_BRACKETS) {
+    const md = `Text ${cluster} more.\n`;
+    const grammar = grammarKeys(md);
+    // The verifier's own reading of Pandoc, which holds the keys cited in a
+    // citation's prefix and suffix too, and says which those are.
+    const reading = await readWithPandoc(md);
+    assert.equal(reading.status, 'read', cluster);
+    if (reading.status !== 'read') continue;
+    const reported = findUnparseableCitations(md).some((u) => u.inner !== undefined);
+    // Pandoc reads a citation within a citation, or more citations than the
+    // grammar renders (`[@a, _@b_]`, which it reads as two side by side).
+    const differs = reading.citedWithin.length > 0 || reading.keys.length > grammar.length;
+    assert.equal(reported, differs, `${cluster}\npandoc ${JSON.stringify(reading.keys)} within ${JSON.stringify(reading.citedWithin)}\ngrammar ${JSON.stringify(grammar)}`);
+    // And the verifier adds no row of Pandoc's for a bracket the grammar reported.
+    assert.deepEqual(citedWithinRows(md, reading), [], cluster);
+    if (reported) within += 1;
+  }
+  assert.equal(within, 71, 'the corpus holds both kinds');
+});
+
+test("pandoc parity: a citation within a citation that only Pandoc reads is a blocking row of the verifier's", needsTool('pandoc'), async () => {
+  for (const cluster of WITHIN_ONLY_TO_PANDOC) {
+    const md = `Text ${cluster} more.\n`;
+    assert.deepEqual(findUnparseableCitations(md).filter((u) => u.inner !== undefined), [], cluster);
+    const rows = citedWithinRows(md, await readWithPandoc(md));
+    assert.equal(rows.length, 1, cluster);
+    assert.equal(rows[0]!.verdict, 'UNPARSEABLE', cluster);
+    assert.match(rows[0]!.citekey, /^@[ab] inside the citation of @[ab]$/, cluster);
+    assert.match(rows[0]!.reason, /\[@a; @b\]/, cluster);
+  }
+});
+
+// Sections joined into one paper. Pandoc keeps one definition of a footnote
+// or link label for a whole document, so compile writes the labels two
+// sections share in each section's own form before it joins them
+// (withOwnLabels). Each text here is a section; its twin holds the same labels
+// with other notes and addresses, as a second section that numbers its notes
+// from [^1] does.
+const LABELLED_SECTIONS = [
+  'A claim.[^1] Another.[^b]\n\n[^1]: First note [@k, p. 2].\n\n[^b]: First other note.\n',
+  'A.[^q]\n\n> [^q]: First note in a quote.\n',
+  'A.[^i] B.[^j]\n\n- [^i]: First note in an item.\n\n  [^j]: First note under it.\n',
+  '[^1]: First note, defined above its mark.\n\nA mark after.[^1] And again.[^1]\n',
+  'A.[^1]\n\n[^1]:\n    First note, its text on the next line.\n',
+  'A.[^1]\n\n[^1]: First note.\n\n    Its second paragraph.\n\nB.[^2]\n\n[^2]: First note, the second.\n',
+  'A[^1].\n\n[^1]: First note.\n[^2]: First note right under it.\n\nB[^2].\n',
+  '   [^1]: First note, indented.\n\nA.[^1]\n',
+  'Term\n:   A definition.[^1]\n\n    [^1]: First note in a definition.\n',
+  '| a | b |\n|---|---|\n| x[^1] | [src] |\n\n[^1]: First note of a table.\n\n[src]: https://one.example/table\n',
+  'Marks [^A] and [^a] differ by case.\n\n[^a]: First note.\n',
+  'Code `[^1]` and math $x[^1]$ stay.[^1]\n\n```\n[^1]: not a note\n```\n\n    [^1]: indented code\n\n[^1]: First note.\n',
+  'An escaped \\[^1] and a real one.[^1] A class [^a-z], and a mark with no note.[^9]\n\n[^1]: First note.\n',
+  'See [the data][src], ![a chart][src], [src][], [SRC] and ![src]. Also [My  Label] and [x][my label].\n\n[src]: https://one.example/data "First"\n[My Label]: <https://one.example/label>\n',
+  '[a][b][src] and x[^1][src]\n\n[src]: https://one.example\n[b]: https://one.example/b\n',
+  'A link and then a note: fine [src][^1] and [SRC][^nowhere].\n\n[^1]: First note after a link.\n\n[src]: https://one.example\n',
+  '[src](https://x.example) [src]{.mark} A note^[src] here, `[src]` in code, \\[src] escaped, [src]: text.\n\n[src]: https://one.example\n',
+  'Link [text] [src] with a space, and [text]\n[src] over a line.\n\n[src]: https://one.example\n',
+  'See [src] (paren), [src]\'s and [SRC][].\n\n[Src]: https://one.example \'First\'\n',
+  'See [one][src].\n\n [src]: https://one.example\n  "First, on the next line"\n',
+  'An image ![alt][img] and [![inner][img]][src].\n\n[img]: one.png\n[src]: https://one.example\n',
+  'See [*emph* label] and [x][*emph* label].\n\n[*emph* label]: https://one.example\n',
+  '- An item with [src].\n\n  [src]: https://one.example/item\n',
+  '[src]: https://one.example/top\n\nSee [src], defined above.\n',
+  // A link's text holds no link: a label inside it is printed as typed.
+  '[see [src] here](https://x.example), [a [t][src] b](<https://y.example> "T") and [see [src] there][b]; but [see [src] yet][nowhere].\n\n[src]: https://one.example\n[b]: https://one.example/b\n',
+  'A note^[with [src] in it], a span [with [src] in it]{.x}, an image ![with [src] in it](pic.png) and [![chart][src] in a link](https://x.example).\n\n[src]: https://one.example\n',
+  // An image's label before a brace is still its label.
+  'An image ![src]{width=50%}, a span [src]{.mark} and an escaped \\![src]{.mark}.\n\n[src]: one.png\n',
+  // A definition right under a heading, a rule or a closed code block.
+  'See [src] and [two].\n\n### First links\n[src]: https://one.example/heading\n\n* * *\n[two]: https://one.example/rule\n',
+  'See [src].\n\n```\ncode\n```\n[src]: https://one.example/fence\n',
+  // Tables whose cells Pandoc splits by position: the longer label takes the cell's spaces.
+  'Site       Depth\n---------  -----\nfine[^1]   12\ncoarse     7\n\n[^1]: First note of a simple table.\n',
+  'Site      Depth\n--------  -----\nfine[^1]  12\n\n[^1]: First note, flush against the next column.\n',
+  'Site            Depth  Source\n--------------  -----  ----------\nfine            12     [src]\n[src]           7      [the data][src]\n\n[src]: https://one.example/table\n',
+  'Site           Depth\n-------------  -----\na[^1] b[^1]       12\nEbb’s—[^1]      7\n\n[^1]: First note, twice in a cell and after a curly quote.\n',
+  '-------   ------\nfine      12\nsilt[^1]  7\n-------   ------\n\n[^1]: First note of a table with no header.\n',
+  '----------------------\nSite[^1]     Depth\n(name)       (m)\n------------ ---------\nfine         12\n\ncoarse[^1]   7\nsand\n----------------------\n\n[^1]: First note of a multiline table.\n',
+  '+---------------+---------+\n| Site          | Depth   |\n+===============+=========+\n| fine[^1]      | 12      |\n+---------------+---------+\n| [src][]       | 7[^1]   |\n+---------------+---------+\n\n[^1]: First note of a grid table.\n\n[src]: https://one.example/grid\n',
+  '> Site          Depth\n> ------------  -----\n> fine[^1]      12\n\n[^1]: First note of a quoted table.\n',
+  '### First results\nSite       Depth\n---------  -----\n# 3        12\nfine[^1]   12\n\n[^1]: First note of a table right under a heading.\n',
+  '### First sites   here\n----------------  -----\nfine[^1]          12\n----------------  -----\n\n[^1]: First note of a table with no header right under a heading.\n',
+  '- An item.\n\n  Site       Depth\n  ---------  -----\n  fine[^1]   12\n\n[^1]: First note of a table in a list.\n',
+  'Site     Depth\n-------- -----\nfine     12\n\nA paragraph after the table, long enough to cross its columns.[^1] More.\n\n---\n\n[^1]: First note under a table.\n',
+  // A table typed as a code block, its rule indented too, is code to Pandoc: nothing in it is rewritten.
+  'A table is typed so.[^1]\n\n    Site       Depth\n    ---------  -----\n    fine[^1]   12\n\n[^1]: First note beside a code block.\n',
+  'A link to a label defined nowhere: [the data][other] and [other].\n',
+];
+
+// Tables with no room for the longer label: nothing compile could write
+// would read as the section did, so it refuses (noRoom) and joins nothing.
+const TABLES_WITH_NO_ROOM = [
+  'Site     Depth\n-------- -----\nfine[^1] 12\n\n[^1]: First note.\n',
+  'Site[^1]    Depth\n---------   -----\nfine        12\n\n[^1]: First note.\n',
+  '+----------+-------+\n| fine[^1] | 12    |\n+----------+-------+\n\n[^1]: First note.\n',
+];
+
+// Table rows and headers that open with four or more spaces. Pandoc reads
+// each as a line of its table, with the note or the link in it; read line by
+// line it is an indented code block, where compile writes no label. Compile
+// refuses these (noRoom): the mark would keep its typed form while its
+// definition took the section's own.
+const INDENTED_TABLE_ROWS: ReadonlyArray<[section: string, label: string, read: RegExp]> = [
+  ['Site          Depth\n------------- -----\n      x[^1]   y\n\n[^1]: First note.\n', '[^1]', /"t":"Note"/],
+  ['          Site[^1]  Depth\n------------------  -----\n              fine  12\n\n[^1]: First note in a header.\n', '[^1]', /"t":"Note"/],
+  [
+    '-------------------------\n     Site       Depth\n-------------- ---------\n     fine       12\n\n     coarse[^1] 7\n-------------------------\n\n[^1]: First note in a multiline table.\n',
+    '[^1]', /"t":"Note"/,
+  ],
+  ['Site          Source\n------------- -----------\n      x       [src]\n\n[src]: https://one.example/table\n', '[src]', /"t":"Link"/],
+];
+
+// Definitions compile leaves as typed: Pandoc reads each as a definition, in
+// a form withOwnLabels does not. Two sections that share such a label reach
+// Pandoc with it defined twice, which Pandoc warns of and the export refuses.
+const DEFINITIONS_LEFT_AS_TYPED = [
+  'See [src].\n\n[src]:\n    https://one.example/next-line\n',
+  'See [src].\n\n<div>\nx\n</div>\n[src]: https://one.example/under-html\n',
+  'See [src].\n\nA heading\n---------\n[src]: https://one.example/under-setext\n',
+  'See [src].\n\n    indented code\n[src]: https://one.example/under-code\n',
+  'See [a\\]b].\n\n[a\\]b]: https://one.example/escaped\n',
+  'See [Foo Bar].\n\n[foo\nbar]: https://one.example/two-lines\n',
+  '> See [src].\n>\n> [src]: https://one.example/quoted\n',
+];
+
+/** The same section with other notes and addresses under the same labels. */
+const twinOf = (section: string): string => section.replace(/First/g, 'Second').replace(/one\./g, 'two.');
+
+/** Pandoc's blocks for `md` and what it warned of. A citation's number in the document is left out: it counts across sections. */
+function pandocBlocks(md: string): { blocks: string; warnings: string } {
+  const r = spawnSync('pandoc', [...PANDOC_READER, '-t', 'json'], { input: md, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  const blocks = JSON.stringify((JSON.parse(r.stdout) as { blocks: unknown[] }).blocks).replace(/"citationNoteNum":\d+/g, '"citationNoteNum":0');
+  return { blocks: blocks.slice(1, -1), warnings: r.stderr };
+}
+
+/** A section under its heading, as compile writes it. */
+const under = (title: string, section: string): string => `## ${title}\n\n${section}\n`;
+
+test('pandoc parity: joined with their own labels, two sections that share every label read as each reads alone', needsTool('pandoc'), () => {
+  for (const section of LABELLED_SECTIONS) {
+    const twin = twinOf(section);
+    const { texts: [first, second], noRoom } = withOwnLabels([{ n: 1, text: section }, { n: 2, text: twin }]);
+    assert.deepEqual(noRoom, [], section);
+    const joined = pandocBlocks(under('One', first!) + under('Two', second!));
+    assert.equal(joined.warnings, '', section);
+    const alone = [pandocBlocks(under('One', section)).blocks, pandocBlocks(under('Two', twin)).blocks].filter(Boolean).join(',');
+    assert.equal(joined.blocks, alone, `${section}\nwritten as\n${first}`);
+  }
+});
+
+test('pandoc parity: the corpus of labelled sections fails when the sections are joined as typed', needsTool('pandoc'), () => {
+  // Joined as typed, nearly every pair reads differently: the check above can tell.
+  const differing = LABELLED_SECTIONS.filter((section) => {
+    const twin = twinOf(section);
+    const joined = pandocBlocks(under('One', section) + under('Two', twin));
+    return joined.blocks !== [pandocBlocks(under('One', section)).blocks, pandocBlocks(under('Two', twin)).blocks].join(',');
+  });
+  assert.equal(differing.length, LABELLED_SECTIONS.length - 1, 'every section but the one that defines no label');
+});
+
+test('pandoc parity: a table with no room for a longer label reads otherwise once the label is longer, and compile is told so', needsTool('pandoc'), () => {
+  for (const section of TABLES_WITH_NO_ROOM) {
+    const twin = twinOf(section);
+    const { noRoom } = withOwnLabels([{ n: 1, text: section }, { n: 2, text: twin }]);
+    assert.deepEqual(noRoom.map((r) => `${r.n}:${r.label}`), ['1:[^1]', '2:[^1]'], section);
+    // The same label two characters longer, with nothing else changed, is not the table the section held.
+    const longer = (text: string, n: number): string => text.replaceAll('[^1]', `[^${n}-1]`);
+    const typed = [pandocBlocks(under('One', section)).blocks, pandocBlocks(under('Two', twin)).blocks].join(',');
+    const read = pandocBlocks(under('One', longer(section, 1)) + under('Two', longer(twin, 2))).blocks;
+    assert.notEqual(read.replaceAll(/"[12]-1"/g, '"1"'), typed, section);
+  }
+});
+
+test('pandoc parity: a label on a table row indented as a code block is one Pandoc reads in the table, and compile is told so', needsTool('pandoc'), () => {
+  for (const [section, label, read] of INDENTED_TABLE_ROWS) {
+    const twin = twinOf(section);
+    // Pandoc reads the row as the table's, with the note or the link in it.
+    const alone = [pandocBlocks(under('One', section)), pandocBlocks(under('Two', twin))];
+    for (const a of alone) {
+      assert.match(a.blocks, /"t":"Table"/, section);
+      assert.match(a.blocks, read, section);
+      assert.equal(a.warnings, '', section);
+    }
+    const { texts: [first, second], noRoom } = withOwnLabels([{ n: 1, text: section }, { n: 2, text: twin }]);
+    assert.deepEqual(noRoom.map((r) => `${r.n}:${r.label}:${r.indented === true}`), [`1:${label}:true`, `2:${label}:true`], section);
+    // The texts, with the definition's label written and the row's left, are not the sections compile was given.
+    const joined = pandocBlocks(under('One', first!) + under('Two', second!));
+    assert.notEqual(joined.blocks, alone.map((a) => a.blocks).join(','), section);
+  }
+});
+
+test('pandoc parity: a definition compile leaves as typed is one Pandoc warns of when two sections share its label', needsTool('pandoc'), () => {
+  for (const section of DEFINITIONS_LEFT_AS_TYPED) {
+    const twin = twinOf(section);
+    const { texts: [first, second] } = withOwnLabels([{ n: 1, text: section }, { n: 2, text: twin }]);
+    assert.deepEqual([first, second], [section, twin], 'left as typed');
+    assert.match(pandocBlocks(under('One', first!) + under('Two', second!)).warnings, /Duplicate link reference/, section);
+  }
 });
 
 test('pandoc parity: where a code span runs on past a line break, the grammar reads every key Pandoc reads, and more', needsTool('pandoc'), () => {

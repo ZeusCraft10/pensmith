@@ -603,11 +603,12 @@ export async function importBibliography(lib: Library, rawText: string, at: stri
   return result;
 }
 
-// A key BibTeX takes as it is and a citation can name: letters, digits and
-// underscores, from a letter. citation-js writes any other key as a label of
-// its own making, which would file one work under two keys, one in
-// LIBRARY.json and another in CITATIONS.bib. Zotero's own export uses each
-// item's URI as its id.
+// An id of a CSL-JSON item that is kept as the work's key: letters, digits
+// and underscores, from a letter. Zotero's own export gives each item its URI
+// as its id, and other tools give a number: nothing an author would type in a
+// citation, so such an item gets a generated key. CITATIONS.bib is written
+// with every key as it stands, so a key with other punctuation (`doe-2020`)
+// could be kept as well; for now it gets a generated key too.
 const IMPORTABLE_KEY = /^[A-Za-z][A-Za-z0-9_]*$/;
 
 // CSL's name variables: lists of name objects.

@@ -1,10 +1,12 @@
 // bin/lib/exporter.ts — the trace-free export (`pensmith done`).
 //
 // Non-negotiable: no exported document carries a pensmith trace or a trace of
-// the machine it was made on, in any format. Each export is built in a fresh
-// staging folder inside .paper/, scrubbed, scanned by trace-scan.ts, and only
-// then moved into the export folder. Anything the scanner finds refuses the
-// export and nothing is written.
+// the machine it was made on, in any format. The text is first read for
+// pensmith's own marks (markRefusal), whatever format is asked for: a PDF's
+// page text is compressed, so a scan of the finished file cannot read it.
+// Each export is then built in a fresh staging folder inside .paper/,
+// scrubbed, scanned by trace-scan.ts, and only then moved into the export
+// folder. Anything either finds refuses the export and nothing is written.
 //
 // Formats:
 //   md     — always rendered here: one citeproc session over the whole paper
@@ -35,15 +37,18 @@ import JSZip from 'jszip';
 import { PDFDict, PDFDocument, PDFName, PDFRef, PDFStream } from 'pdf-lib';
 import { cslFilePath, renderCitationsInDocument, SUPPORTED_STYLES, type RenderedCitations } from './citations.js';
 import { atomicRename, atomicWriteFile, ensureDir, makeTempDir, readdirGuarded, readFileGuarded, removePath, type AtomicWriteOptions } from './atomic-write.js';
-import { citedKeys, exportCitations, findCitations, type Citation } from './citation-grammar.js';
+import { citedKeys, codeRanges, exportCitations, findCitations, inSorted, type Citation } from './citation-grammar.js';
 import { cslHtmlToLatex, cslHtmlToMarkdown, escapeLatexText } from './csl-html.js';
 import { readBibEntries, readIdentifierFields, selectEntries, toBibtex, toRis, type CslEntry } from './export-bib.js';
 import { isPandocPresent, isPdfEnginePresent, programToRun, relativeEntryReason, relativeEntryRemedy, relativePathProgram } from './ecosystem-presence.js';
 import { exportReplacedDir, homeDirs, packageRoot, paperDir, paperFinalStagedFile, realPath } from './paths.js';
 import { describeFinding, EPOCH_W3CDTF, scanExportBuffer, type TraceFormat } from './trace-scan.js';
 import { lastLines, PANDOC_READER, PandocError, runPandoc, TEX_REFUSED_READ, TEX_SANDBOX_ENV, type PandocRunOptions } from './pandoc.js';
+import { pensmithMarks } from './pensmith-marks.js';
 import { commandPattern, unlistedMathCommands } from './tex-math.js';
 import { mathPandocCannotRead, readWithPandoc, type PandocReading } from './verify/pandoc-reading.js';
+import { citedWithinUnreported, refsContainerProblem } from './verify/check-text.js';
+import { REFS_ID } from './refs-container.js';
 import { sha256 } from './verify/verification-record.js';
 
 // PKG_ROOT — templates/citation-styles/ resolves against the install root.
@@ -584,6 +589,118 @@ export async function pandocRefusal(md: string, format: ExportFormat, prior?: Pa
   );
 }
 
+const TRACE_REFUSAL = 'The exported file would carry a trace of pensmith or of this computer, so it was not written.';
+
+/**
+ * The refusal for pensmith's own marks (its name, the marker round the data
+ * its prompts show, a path in its paper folder) in the text an export is made
+ * from, or null when it holds none. `name` names the text in the refusal.
+ *
+ * The finished files are scanned too, but a scan of a file reads only what
+ * the format leaves readable: TeX compresses a PDF's page text, so a mark in
+ * a paper's body was in no byte the scan saw. The text is the same for every
+ * format, so it is read here, before any is made: as written, and as Pandoc
+ * prints it (`reading`: Pandoc's reading of the text, when there is one),
+ * where a character reference or an escape spells a mark the text does not.
+ */
+export function markRefusal(md: string, name: string, reading?: PandocReading): ExportError | null {
+  const printed = reading?.status === 'read' ? reading.prose.text : '';
+  const marks = pensmithMarks(`${md}\n${printed}`);
+  if (marks.length === 0) return null;
+  return new ExportError('trace-found', TRACE_REFUSAL, marks.map((m) => `${name}: ${m.what}: ${m.match}`));
+}
+
+/**
+ * The refusal for a reference-list container in the text an export is made
+ * from (refsContainerProblem), or null. The export adds the one such div the
+ * reference list belongs in; `own` is how many of those `md` holds (it is
+ * the text given to Pandoc), and `reading` Pandoc's reading of it.
+ */
+function refsContainerRefusal(md: string, reading?: PandocReading, own = 0): ExportError | null {
+  const problem = refsContainerProblem(md, reading, own);
+  if (problem === null) return null;
+  return new ExportError(
+    'invalid-input',
+    'The paper holds a container for the reference list, which pensmith does not export: only the reference list the export adds ' +
+      'itself, from CITATIONS.bib, may be printed as one. Delete the div and its text.',
+    [problem],
+  );
+}
+
+// How to write two works in one pair of brackets.
+const SECOND_KEY_ADVICE = 'Put a semicolon between the works of one bracket, as in [@a; @b].';
+
+/**
+ * The refusal for a citation Pandoc reads inside another citation of the text
+ * it is given (`reading`: its reading of `md`), where the grammar's own
+ * reading found no second key in a citation's brackets, or null. Pandoc
+ * prints such a citation in place of the outer one, or not at all.
+ */
+function citedWithinRefusal(md: string, reading: PandocReading): ExportError | null {
+  const within = citedWithinUnreported(md, reading);
+  if (within.length === 0) return null;
+  return new ExportError(
+    'invalid-input',
+    `The paper holds a citation that Pandoc reads inside another citation, which the export neither renders nor lists. ${SECOND_KEY_ADVICE}`,
+    within.map(({ key, within: outer }) => `@${key} inside the citation of @${outer}`),
+  );
+}
+
+// Pandoc's warning for a second definition of a label, which replaces the
+// first for every use of it: `Duplicate note reference '1' at line 7 column 1`
+// and `Duplicate link reference '[src]' at line 9 column 1`. A link label may
+// run over a line.
+const DUPLICATE_LABEL = /Duplicate (note|link) reference '([^]*?)' at /g;
+
+/** The labels Pandoc's `warnings` say are defined twice, each once, as typed in the text: `[^1]`, `[src]`. */
+function labelsDefinedTwice(warnings: string): string[] {
+  const labels = [...warnings.matchAll(DUPLICATE_LABEL)].map((m) => (m[1] === 'note' ? `[^${m[2]!}]` : m[2]!.replace(/\s+/g, ' ')));
+  return [...new Set(labels)];
+}
+
+// Pandoc's warning for a note nothing refers to, which it leaves out of the
+// document with the works cited in it: `Note with key '2-1' defined at line
+// 14 column 1 but not used.` Only a label in the form compile writes for a
+// label two sections share (`<section>-<label>`) is read: a note of that form
+// had a mark when its section was verified, unless the note was already
+// spare there.
+const UNUSED_OWN_NOTE = /Note with key '(\d+-[^']*)' defined at /g;
+
+/** The notes compile wrote a label for that Pandoc's `warnings` say nothing uses, each once, as written: `[^2-1]`. */
+function ownNotesUnused(warnings: string): string[] {
+  return [...new Set([...warnings.matchAll(UNUSED_OWN_NOTE)].map((m) => `[^${m[1]!}]`))];
+}
+
+// The definition of a note under a label of that form, where a line may open
+// with a block quote's or a list item's markers.
+const OWN_NOTE_DEFINITION = /^(?:[ \t>]|[-*+][ \t]|\d{1,9}[.)][ \t])*\[\^(\d+-[^\]\s]+)\]:/gm;
+
+/**
+ * The notes of `md` that compile wrote a label for and no mark refers to, by
+ * the text alone: the label stands nowhere in it but in its definitions. A
+ * definition shown in code is no note. An export made without Pandoc has no
+ * warning of Pandoc's to read.
+ */
+function ownNotesUnmarked(md: string): string[] {
+  const code = codeRanges(md);
+  const defined = new Map<string, number>();
+  for (const m of md.matchAll(OWN_NOTE_DEFINITION)) {
+    if (!inSorted(code, m.index + m[0].indexOf('['))) defined.set(m[1]!, (defined.get(m[1]!) ?? 0) + 1);
+  }
+  return [...defined].filter(([label, times]) => md.split(`[^${label}]`).length - 1 === times).map(([label]) => `[^${label}]`);
+}
+
+/** The refusal for the notes `unused`, which compile wrote a label for and no mark refers to; `leftOut` says what becomes of such a note. */
+function unusedNotesRefusal(unused: readonly string[], leftOut: string): ExportError {
+  return new ExportError(
+    'invalid-input',
+    `The paper defines a footnote that no mark in it refers to, so ${leftOut}. compile wrote its label as <section>-<label> because ` +
+      'another section uses the label too; if the mark stood in a table, the longer label may have moved it out of its cell. Give the ' +
+      'note a label no other section uses (or delete a note nothing refers to), verify the section and compile again.',
+    [...unused],
+  );
+}
+
 /** Turn unknown narrative `@word`s into plain text so Pandoc does not cite them. */
 function escapeUncited(md: string, ignored: readonly Citation[]): string {
   let out = md;
@@ -596,6 +713,8 @@ function escapeUncited(md: string, ignored: readonly Citation[]): string {
 async function pandocExport(
   stage: string,
   stem: string,
+  /** The manuscript's file name, for a refusal. */
+  name: string,
   md: string,
   cites: readonly Citation[],
   ignored: readonly Citation[],
@@ -603,9 +722,16 @@ async function pandocExport(
   format: 'docx' | 'pdf' | 'latex',
 ): Promise<string> {
   let manuscript = escapeUncited(md, ignored).replace(/\s+$/, '');
-  if (cites.length > 0) manuscript += `\n\n## ${referencesHeading(style)}\n\n::: {#refs}\n:::`;
+  // The one div citeproc is to fill with the reference list.
+  const ownRefs = cites.length > 0 ? 1 : 0;
+  if (ownRefs > 0) manuscript += `\n\n## ${referencesHeading(style)}\n\n::: {#${REFS_ID}}\n:::`;
   manuscript += '\n';
-  const refusal = await pandocRefusal(manuscript, format);
+  const reading = await readWithPandoc(manuscript);
+  // What Pandoc or TeX would read or run comes first: it says more of a text that holds both.
+  const refusal = await pandocRefusal(manuscript, format, reading)
+    ?? markRefusal(md, name, reading)
+    ?? refsContainerRefusal(manuscript, reading, ownRefs)
+    ?? citedWithinRefusal(manuscript, reading);
   if (refusal) throw refusal;
   await atomicWriteFile(join(stage, 'manuscript.md'), manuscript, STAGED);
 
@@ -632,6 +758,20 @@ async function pandocExport(
   const missing = [...warnings.matchAll(/Citeproc: citation (\S+) not found/g)].map((m) => m[1]!);
   if (missing.length > 0) {
     throw new ExportError('unresolved-citation', 'Pandoc found citations with no bibliography entry.', missing);
+  }
+  const twice = labelsDefinedTwice(warnings);
+  if (twice.length > 0) {
+    throw new ExportError(
+      'invalid-input',
+      'The paper holds a footnote or link label that is defined more than once. Pandoc prints one of the definitions under every use ' +
+        'of the label, so a claim would be exported with another note or address. Give each note and each link a label of its own ' +
+        '(compile writes a label as <section>-<label>), verify the section and compile again.',
+      twice,
+    );
+  }
+  const unused = ownNotesUnused(warnings);
+  if (unused.length > 0) {
+    throw unusedNotesRefusal(unused, 'Pandoc leaves the note out, and the sources cited in it out of the reference list');
   }
 
   const outPath = join(stage, output);
@@ -968,9 +1108,16 @@ export async function exportDraft(opts: ExportOptions): Promise<ExportResult> {
       throw new ExportError('invalid-input', `CITATIONS.bib could not be read: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
-  const { cites, ignored, unknownCited } = exportCitations(md, new Set(entries.map((e) => e.id)));
+  const { cites, ignored, unknownCited, keyInside } = exportCitations(md, new Set(entries.map((e) => e.id)));
   if (unknownCited.length > 0) {
     throw new ExportError('unresolved-citation', 'The paper cites works that are not in CITATIONS.bib.', unknownCited);
+  }
+  if (keyInside.length > 0) {
+    throw new ExportError(
+      'invalid-input',
+      `The paper holds a citation with a second key inside its brackets, which the export neither renders nor lists. ${SECOND_KEY_ADVICE}`,
+      keyInside,
+    );
   }
   const keys = citedKeys(cites);
   const { entries: exported } = selectEntries(entries, keys);
@@ -979,6 +1126,17 @@ export async function exportDraft(opts: ExportOptions): Promise<ExportResult> {
   const pandoc = format === 'md' ? false : (opts.pandocPresent ?? isPandocPresent());
   const unavailable = formatUnavailable(format, pandoc, paper);
   if (unavailable) throw new ExportError('missing-tool', `${unavailable.reason} ${unavailable.remedy}`);
+
+  // pensmith's own marks refuse the text itself, whatever format is asked
+  // for, and so does a container for the reference list. An export Pandoc
+  // makes reads them with Pandoc's reading of the text as well
+  // (pandocExport); the others are made from the text as written, and have
+  // no warning of Pandoc's for a note nothing refers to.
+  const byPandoc = format !== 'md' && !(format === 'latex' && !pandoc);
+  const refused = byPandoc ? null : markRefusal(md, basename(inputPath)) ?? refsContainerRefusal(md);
+  if (refused) throw refused;
+  const unmarked = byPandoc ? [] : ownNotesUnmarked(md);
+  if (unmarked.length > 0) throw unusedNotesRefusal(unmarked, 'whatever reads the exported file leaves the note out');
 
   const stage = await makeTempDir(paper, STAGE_PREFIX);
   try {
@@ -990,16 +1148,14 @@ export async function exportDraft(opts: ExportOptions): Promise<ExportResult> {
     }
 
     let outputFile: string;
-    let pandocUsed = false;
     if (format === 'md') {
       outputFile = join(stage, `${stem}.md`);
       await atomicWriteFile(outputFile, renderMarkdown(prepareOffline(md, cites, exported, style)), STAGED);
-    } else if (format === 'latex' && !pandoc) {
+    } else if (!byPandoc) {
       outputFile = join(stage, `${stem}.tex`);
       await atomicWriteFile(outputFile, renderLatex(prepareOffline(md, cites, exported, style)), STAGED);
     } else {
-      outputFile = await pandocExport(stage, stem, md, cites, ignored, style, format);
-      pandocUsed = true;
+      outputFile = await pandocExport(stage, stem, basename(inputPath), md, cites, ignored, style, format);
     }
     files.push(outputFile);
 
@@ -1015,11 +1171,7 @@ export async function exportDraft(opts: ExportOptions): Promise<ExportResult> {
       await Promise.all(files.map((f, i) => scanExportBuffer(bytes[i]!, basename(f), traceFormat(f), ctx)))
     ).flat();
     if (findings.length > 0) {
-      throw new ExportError(
-        'trace-found',
-        'The exported file would carry a trace of pensmith or of this computer, so it was not written.',
-        findings.map(describeFinding),
-      );
+      throw new ExportError('trace-found', TRACE_REFUSAL, findings.map(describeFinding));
     }
 
     // Replace the previous export, whole or not at all: no stale file from
@@ -1038,7 +1190,7 @@ export async function exportDraft(opts: ExportOptions): Promise<ExportResult> {
     return {
       outputPath: join(exportDir, basename(outputFile)),
       format,
-      pandocUsed,
+      pandocUsed: byPandoc,
       ...(exported.length > 0
         ? { bibPath: join(exportDir, 'CITATIONS.bib'), risPath: join(exportDir, 'CITATIONS.ris') }
         : {}),
