@@ -182,7 +182,7 @@ In this alpha, `pensmith done` skips the humanize step (see [Status](#status)).
 - `--offline`: make no network request. A lookup reports that it was skipped, and a citation that needs one stays UNRESOLVED.
 - `--estimate`: print the projected token use and cost of what the command would still run, priced with the configured model, and run nothing.
 - `--show-prompts`: echo every model prompt to stderr.
-- `--yolo`: skip the approval gates (the outline, research's scope and sources, a revise repair, the export confirmation). It never waives a citation verdict, never sends your paper to GPTZero, and it refuses to start when the estimated cost of what it would run is more than half of the cost cap.
+- `--yolo`: skip the approval gates. It approves the outline, takes research's first search scope and keeps the sources its evaluator kept, applies a proposed citation repair to the draft (`pensmith plan N --revise`) and confirms the export. `pensmith sketch` goes on to intake with its thesis, and `pensmith add` does not ask about a remap. It never waives a citation verdict, never sends your paper to GPTZero, and it refuses to start when the estimated cost of what it would run is more than half of the cost cap.
 - `pensmith done --score` / `--no-score`: give consent to send the paper text to GPTZero for the AI-likelihood score (kept for this paper), or skip the score for this run.
 
 **Environment variables:**

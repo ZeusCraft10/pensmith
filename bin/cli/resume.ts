@@ -15,6 +15,7 @@ import { rmSync } from 'node:fs';
 import { readJsonRecord } from '../lib/json-record.js';
 import { join } from 'node:path';
 import { paperDir, projectRoot } from '../lib/paths.js';
+import { YOLO_HELP } from '../lib/gates.js';
 import { decisionArgs } from '../lib/router.js';
 import { HandoffSchema, type Handoff } from '../lib/schemas/handoff.js';
 import { dispatchVerb, nextStepLine } from '../pensmith.js';
@@ -32,7 +33,7 @@ export const resumeCommand = defineCommand({
   args: {
     'dry-run': { type: 'boolean', description: 'Show what would run; run nothing, write nothing.', default: false },
     estimate: { type: 'boolean', description: 'Project cost; do not execute.', default: false },
-    yolo: { type: 'boolean', description: 'Skip approval gates.', default: false },
+    yolo: { type: 'boolean', description: YOLO_HELP, default: false },
     'show-prompts': { type: 'boolean', description: 'Echo every LLM prompt to stderr.', default: false },
   },
   async run({ args }) {
