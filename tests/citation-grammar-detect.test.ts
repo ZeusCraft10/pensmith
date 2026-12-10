@@ -101,6 +101,36 @@ test("unparseable citations: a second key inside a citation's brackets, with the
   assert.deepEqual(inner('Broken [@ smith2020].'), [['[@ smith2020]', undefined]]);
 });
 
+// A citation's brackets may hold other brackets (`[emphasis added]`, a link,
+// a note). Pandoc reads the whole as one citation all the same, and a second
+// key in it, after the inner bracket or inside it, as a citation within the
+// citation.
+test("unparseable citations: a second key inside a citation's brackets that hold other brackets", () => {
+  const inner = (md: string): Array<[string, string | undefined]> => findUnparseableCitations(md).map((u) => [u.raw, u.inner]);
+  for (const [md, key] of [
+    ['[@a, p. 3 [emphasis added], and @b]', 'b'], ['[@a, see [the note] and @b]', 'b'], ['[see [x] @a, @b]', 'b'], ['[[x] @a and @b]', 'b'],
+    ['[@a, [@b]]', 'b'], ['[see [x @b] and @a]', 'b'], ['[@a [x] [y @b]]', 'b'], ['[@a, [x @b] y]', 'b'], ['[@a, [[x] @b]]', 'b'],
+    ['[@a, ^[a note on @b]]', 'b'], ['[@a, [x](https://y.example) @b]', 'b'], ['[@a, p. 3 [sic]; @b, and @c]', 'c'], ['[-@a, [x] -@b]', 'b'],
+    ['[*see [x]* @a, @b]', 'b'], ['[@a, p. 3 [emphasis added],\nand @b]', 'b'],
+  ] as const) {
+    assert.deepEqual(inner(`Text ${md} more.`), [[md, key]], md);
+  }
+  // The citation is the inner bracket when the outer one is none.
+  assert.deepEqual(inner('Text [note: [@a [x] @b] here] more.'), [['[@a [x] @b]', 'b']]);
+  // One key to each part, an inner bracket with no key, a key in a link's
+  // address or in code, a bracket that is a link's text or cites nothing in
+  // one of its parts, and an escaped bracket are no second key.
+  for (const md of [
+    '[@a, p. 3 [emphasis added]]', '[see [x] and @a]', '[@a [x]; @b]', '[@a, [x]; [y] @b]', '[@a, [x](http://y/@b)]', '[@a, [x] `@b`]',
+    '[@a, [x] b@c.org]', '[@a, [x] \\@b]', '[x [y] z; @a, @b]', '[@a [x]; see below]', '[@a, [x]](http://y) and @b', '@a [p. 3 [x] @b]',
+    '[@a, \\[x] @b]', '[see [x]@a, [y]@b]',
+  ]) {
+    assert.deepEqual(inner(`Text ${md} more.`), [], md);
+  }
+  // A bracket left open is text; the brackets inside it are read as they stand.
+  assert.deepEqual(inner('An open [bracket and [@a, [x] @b] here.\n\nAnother [@c, [y] and\n\n@d] paragraph.'), [['[@a, [x] @b]', 'b']]);
+});
+
 /** Each quotation as [quoted text, attributed keys]. */
 function quotes(md: string): Array<[string, string[]]> {
   return findQuotes(md).map((q) => [q.text, q.citation ? q.citation.items.map((i) => i.key) : []]);

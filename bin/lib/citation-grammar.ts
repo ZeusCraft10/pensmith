@@ -378,6 +378,13 @@ const HTML_COMMENT_AT = /<!--[\s\S]*?-->/y;
 // A strict link destination with an optional quoted title: the part of a
 // link (`](...)`) whose insides are surely not prose.
 const LINK_TARGET_AT = /\(\s*(?:<[^<>\n]*>|(?:[^\s()\\]|\\.|\((?:[^\s()\\]|\\.)*\))*)(?:\s+(?:"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'))?\s*\)/y;
+
+/** Whether a link's destination, `(address "title")`, stands at `i` in `md`. */
+export function linkTargetAt(md: string, i: number): boolean {
+  LINK_TARGET_AT.lastIndex = i;
+  return LINK_TARGET_AT.test(md);
+}
+
 // The ASCII punctuation, as a character class's ranges.
 const ASCII_PUNCT = '!-/:-@[-`{-~';
 // `\` before any ASCII punctuation or a space escapes it.
@@ -1544,6 +1551,40 @@ function* bracketGroups(md: string, skip: readonly Range[]): Generator<{ start: 
   }
 }
 
+/** A pair of brackets in a text, with the pairs that stand right inside it. */
+export interface BracketPair { start: number; end: number; inside: BracketPair[] }
+
+/**
+ * The outermost pairs of brackets in `md`, each with the pairs inside it. As
+ * in Pandoc, an escaped bracket and one in `skip` are no bracket, and none
+ * pairs with one across a blank line: a bracket left open is text, and the
+ * pairs inside it are outermost.
+ */
+export function bracketPairs(md: string, skip: ReadonlyArray<readonly [number, number]>): BracketPair[] {
+  const top: BracketPair[] = [];
+  let open: Array<{ start: number; inside: BracketPair[] }> = [];
+  const leaveOpen = (): void => {
+    for (const o of open) top.push(...o.inside);
+    open = [];
+  };
+  for (let i = 0; i < md.length; i += 1) {
+    const ch = md[i];
+    if (ch === '\n') {
+      if (open.length > 0 && blankLineAt(md, i)) leaveOpen();
+      continue;
+    }
+    if ((ch !== '[' && ch !== ']') || inSorted(skip, i) || escapedAt(md, i)) continue;
+    if (ch === '[') {
+      open.push({ start: i, inside: [] });
+      continue;
+    }
+    const o = open.pop();
+    if (o) (open.at(-1)?.inside ?? top).push({ start: o.start, end: i + 1, inside: o.inside });
+  }
+  leaveOpen();
+  return top.sort((a, b) => a.start - b.start);
+}
+
 // An `@` and the key after it, braced or bare.
 const KEY_AFTER_AT = new RegExp(String.raw`@(?:\{([^{}]+)\}|(${KEY_BODY}))`, 'gu');
 
@@ -2633,7 +2674,49 @@ export function findUnparseableCitations(md: string, cites: readonly Citation[] 
       .some((a) => !cites.some((c) => c.narrative && c.start === start + a.index + a[0].length));
     if (unparsed) out.push({ start, end, raw: md.slice(start, end) });
   }
-  return out;
+  if (!md.includes('@')) return out;
+  // Brackets that hold other brackets, which the groups above leave out. Where
+  // the outer pair is no citation, a pair inside it may be one.
+  const within = (pair: BracketPair): void => {
+    if (pair.inside.length === 0) return;
+    keys ??= keysAt(md, skip);
+    const second = secondKeyAround(md, pair, keys, skip);
+    if (second !== null) out.push({ start: pair.start, end: pair.end, raw: md.slice(pair.start, pair.end), inner: second });
+    else for (const p of pair.inside) within(p);
+  };
+  for (const pair of bracketPairs(md, skip)) within(pair);
+  return out.sort((a, b) => a.start - b.start);
+}
+
+/**
+ * The second key in one citation of the brackets `pair`, which hold other
+ * brackets (`[@a, p. 3 [emphasis added], and @b]`), or null. Pandoc reads
+ * such brackets as a citation when each part between the semicolons outside
+ * the inner brackets has a key outside them. It reads none when a key stands
+ * right after an inner bracket that is plain text (`[@a, [sic]@b]`), and a
+ * bracket before `(` or `[` is a link's text. Every other key of `keys` in
+ * the brackets, inside an inner bracket or out, is a citation within that
+ * citation.
+ */
+function secondKeyAround(md: string, pair: BracketPair, keys: ReturnType<typeof keysAt>, skip: readonly Range[]): string | null {
+  if (md[pair.end] === '(' || md[pair.end] === '[') return null;
+  const held = keys.filter((k) => k.start > pair.start && k.start < pair.end);
+  if (held.length < 2) return null;
+  const inInner = (i: number): boolean => pair.inside.some((p) => i >= p.start && i < p.end);
+  // An inner bracket before `(`, `[` or `{` is a link's or a span's text, not plain text.
+  const plainEnds = new Set(pair.inside.filter((p) => !'([{'.includes(md[p.end] ?? ' ')).map((p) => p.end));
+  if (held.some((k) => plainEnds.has(md[k.start - 1] === '-' ? k.start - 1 : k.start))) return null;
+  const own = new Set<number>();
+  let from = pair.start + 1;
+  for (let i = from; i < pair.end; i += 1) {
+    const partEnds = i === pair.end - 1 || (md[i] === ';' && !inInner(i) && !inSorted(skip, i) && !escapedAt(md, i));
+    if (!partEnds) continue;
+    const key = held.find((k) => k.start >= from && k.start < i && !inInner(k.start));
+    if (!key) return null;
+    own.add(key.start);
+    from = i + 1;
+  }
+  return held.find((k) => !own.has(k.start))?.key ?? null;
 }
 
 // ---------------------------------------------------------------------------
@@ -2966,10 +3049,10 @@ const CLEAN_BEFORE = /[\s([{«‹—–/'‘]/u;
 // separator (`|---|:--:|`, `--|--`), and the dashed line of a simple or a
 // multiline table of two or more columns (`---- ------`), which splits by
 // column, so that one space can end a cell.
-const GRID_TABLE_RULE = /^[ \t]*\+(?:[-=:]+\+)+[ \t]*$/;
+export const GRID_TABLE_RULE = /^[ \t]*\+(?:[-=:]+\+)+[ \t]*$/;
 const PIPE_TABLE_RULE = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:[|+][ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
-const COLUMNS_RULE = /^[ \t]*-+(?:[ \t]+-+)+[ \t]*$/;
-const DASHED_LINE = /^[ \t]*-+(?:[ \t]+-+)*[ \t]*$/;
+export const COLUMNS_RULE = /^[ \t]*-+(?:[ \t]+-+)+[ \t]*$/;
+export const DASHED_LINE = /^[ \t]*-+(?:[ \t]+-+)*[ \t]*$/;
 
 /**
  * The spans of `md` that may be tables: from the start of the block that

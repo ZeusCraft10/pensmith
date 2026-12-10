@@ -66,6 +66,13 @@ export type PandocReading =
   | {
     status: 'read';
     keys: string[];
+    /**
+     * Each citation it reads inside another citation, in that one's prefix or
+     * suffix (the `@b` of `[@a, @b]`): the key cited, and the key of the
+     * citation it stands in. A Pandoc export prints such a citation in place
+     * of the outer one, or not at all.
+     */
+    citedWithin: Array<{ key: string; within: string }>;
     quotes: PandocQuote[];
     images: string[];
     math: PandocMath[];
@@ -237,12 +244,15 @@ const BLOCKS = new Set([
 ]);
 
 /**
- * Every key Pandoc cites in `doc`, every quotation it reads, every image's
- * address and every formula, each in order, its prose, and how many of its
- * divs are a reference-list container.
+ * Every key Pandoc cites in `doc`, those it cites inside another citation,
+ * every quotation it reads, every image's address and every formula, each in
+ * order, its prose, and how many of its divs are a reference-list container.
  */
-function readAst(doc: unknown): { keys: string[]; quotes: PandocQuote[]; images: string[]; math: PandocMath[]; prose: PrintedProse; refsContainers: number } {
+function readAst(doc: unknown): Omit<Extract<PandocReading, { status: 'read' }>, 'status' | 'apiVersion'> {
   const keys: string[] = [];
+  const citedWithin: Array<{ key: string; within: string }> = [];
+  // The key of the citation whose prefix or suffix is being read.
+  let within: string | null = null;
   const quotes: PandocQuote[] = [];
   const images: string[] = [];
   const math: PandocMath[] = [];
@@ -268,9 +278,14 @@ function readAst(doc: unknown): { keys: string[]; quotes: PandocQuote[]; images:
       // second part is the citation as typed, which holds no quotation.
       const [citations] = n.c as [Array<{ citationId?: unknown; citationPrefix?: unknown; citationSuffix?: unknown }>];
       for (const c of citations) {
-        if (typeof c.citationId === 'string') keys.push(c.citationId);
+        const key = typeof c.citationId === 'string' ? c.citationId : '';
+        if (key) keys.push(key);
+        if (key && within !== null) citedWithin.push({ key, within });
+        const outer = within;
+        within = key;
         inBlockOfItsOwn(() => walk(c.citationPrefix, false));
         inBlockOfItsOwn(() => walk(c.citationSuffix, false));
+        within = outer;
       }
       return;
     }
@@ -306,7 +321,7 @@ function readAst(doc: unknown): { keys: string[]; quotes: PandocQuote[]; images:
     else for (const v of Object.values(n)) walk(v, inQuote);
   };
   walk(doc, false);
-  return { keys, quotes, images, math, prose: printedProse(doc), refsContainers };
+  return { keys, citedWithin, quotes, images, math, prose: printedProse(doc), refsContainers };
 }
 
 // Pandoc older than 2.15 has no sandbox. Reading markdown into JSON reads no

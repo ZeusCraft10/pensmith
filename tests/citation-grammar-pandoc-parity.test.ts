@@ -26,6 +26,7 @@ import { spawnSync } from 'node:child_process';
 import fc from 'fast-check';
 import { findCitations, findQuotes, findRawCitations, findUnparseableCitations } from '../bin/lib/citation-grammar.js';
 import { compareReadings, readWithPandoc } from '../bin/lib/verify/pandoc-reading.js';
+import { citedWithinRows } from '../bin/lib/verify/check-text.js';
 import { parseBibForPass1, runPass1, type Pass1Options } from '../bin/lib/verify/pass1.js';
 import { PANDOC_READER } from '../bin/lib/pandoc.js';
 import { withOwnLabels } from '../bin/lib/section-labels.js';
@@ -351,42 +352,80 @@ test('pandoc parity: the grammar reads the same keys as Pandoc on a fixed corpus
 });
 
 // Brackets with a second `@` after a citation's key. Where Pandoc reads a
-// citation within the citation there, it reads more citations than the
-// grammar, which renders and lists only the first: each such bracket must be
-// one the grammar reports, and no bracket Pandoc reads as the grammar does.
+// citation within the citation there, a Pandoc export prints the inner one in
+// place of the outer, or neither, and the grammar renders and lists only the
+// first: each such bracket must be one the grammar reports, and no bracket
+// Pandoc reads as citations side by side.
 const SECOND_AT_IN_BRACKETS: readonly string[] = [
   '[@a, @b]', '[@a,@b]', '[@a and @b]', '[@a, see @b]', '[@a/@b]', '[@a&@b]', '[@a(@b)]', '[@a@b]', '[@a @b]', '[@a, -@b]', '[-@a, @b]',
   '[@a,\n@b]', '[@a, "@b"]', '[@a, ‘@b’]', '[@a, (@b)]', '[@a, {@b}]', '[@a, *@b*]', '[@a, _@b_]', '[@a, <@b>]', '[@a, <span>@b</span>]',
   '[@a, @{b}]', '[@a, &@b]', '[@a, x:@b]', '[@a, x-@b]', '[@a, x_@b]', '[@a, p. 3-@b]', '[@a, )@b]', '[@a, https://x.org/@b]', '[@a, \\\\@b]',
   '[see @b and @a]', '[see @b, and also @a, p. 3]', '[foo @b bar @a baz]', '[*@a*, @b]', '[@a, p. 3 @b]', '[@a, p. 3 and @b, p. 4]',
   '[@a; see @b and @c]', '[@a, @b@c]', '[@a, @a]', '[see @a, @a]',
-  // Read alike: one key to each part, or an `@` that opens no citation.
-  '[@a; @b]', '[@a, p. 3; @b]', '[@a,;@b]', '@a [p. 3, @b]', '@a [see @b]', '[@a, [@b]]', '[@a]{.x @b}', '(@b) [@a]',
+  // The citation's brackets hold other brackets: the second key stands after one, or inside it.
+  '[@a, p. 3 [emphasis added], and @b]', '[@a, see [the note] and @b]', '[see [x] @a, @b]', '[[x] @a and @b]', '[*see [x]* @a, @b]',
+  '[@a, [@b]]', '[see [x @b] and @a]', '[@a [x] [y @b]]', '[@a, [x @b] y]', '[@a, [[x] @b]]', '[@a, ^[a note on @b]]',
+  '[@a, [x](https://y.example) @b]', '[@a, [x]{.y}@b]', '[@a, p. 3 [sic]; @b, and @c]', '[-@a, [x] -@b]', '[note: [@a [x] @b] here]',
+  '[@a, p. 3 [emphasis added],\nand @b]', '[@a, "[x]" @b]', '[@a, [x][y] @b]',
+  // Read side by side: one key to each part, or an `@` that opens no citation.
+  '[@a; @b]', '[@a, p. 3; @b]', '[@a,;@b]', '@a [p. 3, @b]', '@a [see @b]', '[@a]{.x @b}', '(@b) [@a]',
   '[@a, x@b]', '[@a, 10@b]', '[@a, x.@b]', '[@a, 1.@b]', '[@a, e.g.@b]', '[@a, é@b]', '[@a, cf. foo@b.org]', '[foo@b @a]', '[@a, \\@b]', '[@a, see\\@b]',
   '[@a, `@b`]', '[@a, $@b$]', '[@a, <b@c.org>]', '[@a, <https://x.org/@b>]', '[@a, [x](http://y/@b)]', '[@a, <!-- @b -->]', '[@a, @]', '[@a, @ b]',
+  // The same with other brackets inside: an inner bracket with no key, a key
+  // to each part, a bracket that cites nothing in one of its parts or is a
+  // link's text, an escaped bracket, and a key right after an inner bracket,
+  // where Pandoc reads no citation in the outer one.
+  '[@a, p. 3 [emphasis added]]', '[see [x] and @a]', '[@a [x]; @b]', '[@a, [x]; [y] @b]', '[@a, [x] `@b`]', '[@a, [x] b@c.org]', '[@a, [x] \\@b]',
+  '[x [y] z; @a, @b]', '[@a [x]; see below]', '[@a, [x]](http://y) and @b', '@a [p. 3 [x] @b]', '[@a, \\[x] @b]', '[see [x]@a, [y]@b]',
+  '[@a, [sic]@b]', '[@a; [y]@b]', '[@a, [y]-@b]', '[[x]@a, @b]',
 ];
+
+// Brackets the grammar reads as citations side by side in which Pandoc reads
+// a citation within a citation, by rules the grammar does not follow (a
+// bracket that closes a citation's prefix, as in `[sic]@b]`). The verifier's
+// row from Pandoc's own reading is what blocks these.
+const WITHIN_ONLY_TO_PANDOC: readonly string[] = ['[@a, [sic]@b] here]', '[@a, [x]@b]]', '[[x]@a, \\[x] @b]'];
 
 test('pandoc parity: a bracket in which Pandoc reads a citation within a citation is one the grammar reports, and no other is', needsTool('pandoc'), async () => {
   let within = 0;
   for (const cluster of SECOND_AT_IN_BRACKETS) {
     const md = `Text ${cluster} more.\n`;
     const grammar = grammarKeys(md);
-    // The verifier's own reading of Pandoc, which holds the keys cited in a citation's prefix and suffix too.
+    // The verifier's own reading of Pandoc, which holds the keys cited in a
+    // citation's prefix and suffix too, and says which those are.
     const reading = await readWithPandoc(md);
     assert.equal(reading.status, 'read', cluster);
-    const pandoc = reading.status === 'read' ? reading.keys : [];
+    if (reading.status !== 'read') continue;
     const reported = findUnparseableCitations(md).some((u) => u.inner !== undefined);
-    assert.equal(reported, pandoc.length > grammar.length, `${cluster}\npandoc ${JSON.stringify(pandoc)}\ngrammar ${JSON.stringify(grammar)}`);
+    // Pandoc reads a citation within a citation, or more citations than the
+    // grammar renders (`[@a, _@b_]`, which it reads as two side by side).
+    const differs = reading.citedWithin.length > 0 || reading.keys.length > grammar.length;
+    assert.equal(reported, differs, `${cluster}\npandoc ${JSON.stringify(reading.keys)} within ${JSON.stringify(reading.citedWithin)}\ngrammar ${JSON.stringify(grammar)}`);
+    // And the verifier adds no row of Pandoc's for a bracket the grammar reported.
+    assert.deepEqual(citedWithinRows(md, reading), [], cluster);
     if (reported) within += 1;
   }
-  assert.equal(within, 39, 'the corpus holds both kinds');
+  assert.equal(within, 58, 'the corpus holds both kinds');
+});
+
+test("pandoc parity: a citation within a citation that only Pandoc reads is a blocking row of the verifier's", needsTool('pandoc'), async () => {
+  for (const cluster of WITHIN_ONLY_TO_PANDOC) {
+    const md = `Text ${cluster} more.\n`;
+    assert.deepEqual(findUnparseableCitations(md).filter((u) => u.inner !== undefined), [], cluster);
+    const rows = citedWithinRows(md, await readWithPandoc(md));
+    assert.equal(rows.length, 1, cluster);
+    assert.equal(rows[0]!.verdict, 'UNPARSEABLE', cluster);
+    assert.match(rows[0]!.citekey, /^@[ab] inside the citation of @[ab]$/, cluster);
+    assert.match(rows[0]!.reason, /\[@a; @b\]/, cluster);
+  }
 });
 
 // Sections joined into one paper. Pandoc keeps one definition of a footnote
-// or link label for a whole document, so compile writes each section's labels
-// in that section's own form before it joins them (withOwnLabels). Each text
-// here is a section; its twin holds the same labels with other notes and
-// addresses, as a second section that numbers its notes from [^1] does.
+// or link label for a whole document, so compile writes the labels two
+// sections share in each section's own form before it joins them
+// (withOwnLabels). Each text here is a section; its twin holds the same labels
+// with other notes and addresses, as a second section that numbers its notes
+// from [^1] does.
 const LABELLED_SECTIONS = [
   'A claim.[^1] Another.[^b]\n\n[^1]: First note [@k, p. 2].\n\n[^b]: First other note.\n',
   'A.[^q]\n\n> [^q]: First note in a quote.\n',

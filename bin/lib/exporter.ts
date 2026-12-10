@@ -47,7 +47,7 @@ import { lastLines, PANDOC_READER, PandocError, runPandoc, TEX_REFUSED_READ, TEX
 import { pensmithMarks } from './pensmith-marks.js';
 import { commandPattern, unlistedMathCommands } from './tex-math.js';
 import { mathPandocCannotRead, readWithPandoc, type PandocReading } from './verify/pandoc-reading.js';
-import { refsContainerProblem } from './verify/check-text.js';
+import { citedWithinUnreported, refsContainerProblem } from './verify/check-text.js';
 import { REFS_ID } from './refs-container.js';
 import { sha256 } from './verify/verification-record.js';
 
@@ -627,6 +627,25 @@ function refsContainerRefusal(md: string, reading?: PandocReading, own = 0): Exp
   );
 }
 
+// How to write two works in one pair of brackets.
+const SECOND_KEY_ADVICE = 'Put a semicolon between the works of one bracket, as in [@a; @b].';
+
+/**
+ * The refusal for a citation Pandoc reads inside another citation of the text
+ * it is given (`reading`: its reading of `md`), where the grammar's own
+ * reading found no second key in a citation's brackets, or null. Pandoc
+ * prints such a citation in place of the outer one, or not at all.
+ */
+function citedWithinRefusal(md: string, reading: PandocReading): ExportError | null {
+  const within = citedWithinUnreported(md, reading);
+  if (within.length === 0) return null;
+  return new ExportError(
+    'invalid-input',
+    `The paper holds a citation that Pandoc reads inside another citation, which the export neither renders nor lists. ${SECOND_KEY_ADVICE}`,
+    within.map(({ key, within: outer }) => `@${key} inside the citation of @${outer}`),
+  );
+}
+
 // Pandoc's warning for a second definition of a label, which replaces the
 // first for every use of it: `Duplicate note reference '1' at line 7 column 1`
 // and `Duplicate link reference '[src]' at line 9 column 1`. A link label may
@@ -668,7 +687,8 @@ async function pandocExport(
   // What Pandoc or TeX would read or run comes first: it says more of a text that holds both.
   const refusal = await pandocRefusal(manuscript, format, reading)
     ?? markRefusal(md, name, reading)
-    ?? refsContainerRefusal(manuscript, reading, ownRefs);
+    ?? refsContainerRefusal(manuscript, reading, ownRefs)
+    ?? citedWithinRefusal(manuscript, reading);
   if (refusal) throw refusal;
   await atomicWriteFile(join(stage, 'manuscript.md'), manuscript, STAGED);
 
@@ -1048,8 +1068,7 @@ export async function exportDraft(opts: ExportOptions): Promise<ExportResult> {
   if (keyInside.length > 0) {
     throw new ExportError(
       'invalid-input',
-      'The paper holds a citation with a second key inside its brackets, which the export neither renders nor lists. ' +
-        'Put a semicolon between the works of one bracket, as in [@a; @b].',
+      `The paper holds a citation with a second key inside its brackets, which the export neither renders nor lists. ${SECOND_KEY_ADVICE}`,
       keyInside,
     );
   }

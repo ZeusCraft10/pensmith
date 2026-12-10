@@ -560,6 +560,11 @@ export function pass1CitedKeys(draftMd: string): string[] {
   return citedKeys(findCitations(draftMd));
 }
 
+/** How to write a citation that holds a second key, `inner`, so that each work is cited on its own. */
+export const secondKeyAdvice = (inner: string): string =>
+  'put a semicolon between the works of one bracket, as in [@a; @b], or cite the second outside the brackets; ' +
+  `if @${inner} is not a citation, write it as \\@${inner}`;
+
 /**
  * Pass-1 verdicts for a draft: one per cited key, then one per citation that
  * is not a Pandoc citation (typed as text, or a key that does not parse).
@@ -663,8 +668,7 @@ export async function runPass1(
       reason: u.inner === undefined
         ? 'a bracketed citation with no key that parses (a citekey starts right after @) — fix the key'
         : `a second key, @${u.inner}, stands inside one citation of these brackets: Pandoc reads it as a citation within the citation, ` +
-          'which the export neither renders nor lists — put a semicolon between the works of one bracket, as in [@a; @b], or cite the ' +
-          `second outside the brackets; if @${u.inner} is not a citation, write it as \\@${u.inner}`,
+          `which the export neither renders nor lists — ${secondKeyAdvice(u.inner)}`,
     });
   }
   return results;

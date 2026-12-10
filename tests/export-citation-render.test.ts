@@ -194,7 +194,7 @@ for (const format of ['md', 'docx'] as const) {
 }
 
 test("export: the exporter itself refuses a manuscript with a second key inside a citation's brackets, in a prefix too", async () => {
-  for (const cluster of [INNER, '[see @alpha2019 and @zeta2020, p. 3]', '[@zeta2020; cf. @alpha2019 and @zeta2020]']) {
+  for (const cluster of [INNER, '[see @alpha2019 and @zeta2020, p. 3]', '[@zeta2020; cf. @alpha2019 and @zeta2020]', '[@alpha2019, p. 3 [emphasis added], and @zeta2020]', '[@alpha2019, see [the note] and @zeta2020]']) {
     const root = await compiledPaper({ bib: BIB, compiled: `# Tidal Barrages\n\nBarrages trap sediment ${cluster}.\n`, sections: [{ slug: 'intro', title: 'Introduction', draft: 'x\n' }] });
     await assert.rejects(
       exportDraft({ inputPath: join(root, '.paper', 'DRAFT.md'), format: 'md', paperRoot: root, pandocPresent: false, style: 'apa' }),
@@ -208,6 +208,89 @@ test("export: the exporter itself refuses a manuscript with a second key inside 
     );
     nothingExported(root, cluster);
   }
+});
+
+// The same when the citation's brackets hold other brackets. The grammar
+// read two citations side by side there (`@alpha2019 ... and @zeta2020`), so
+// both works were checked and the Markdown export printed both, while Pandoc
+// read the second inside the first and a docx printed the second alone: the
+// first work's citation and its page were gone from the claim, with every
+// step exiting 0.
+const NESTED = '[@alpha2019, p. 3 [emphasis added], and @zeta2020]';
+const NESTED_DRAFT = `# Introduction\n\nBarrages trap sediment ${NESTED}.\n`;
+const NESTED_ROW = /\[@alpha2019, p\. 3 \[emphasis added\], and @zeta2020\]\S* is UNPARSEABLE — a second key, @zeta2020,[^\n]*\[@a; @b\]/;
+// A bracket in which only Pandoc reads a citation within a citation: the
+// inner bracket closes the prefix of a citation of its own, `[sic]@alpha2019]`.
+const ONLY_PANDOC = '[@zeta2020, [sic]@alpha2019] upstream]';
+const ONLY_PANDOC_DRAFT = `# Introduction\n\nBarrages trap sediment ${ONLY_PANDOC}.\n`;
+
+for (const [label, env] of [['with Pandoc', {}], ['without Pandoc', { PATH: pathWithoutPandoc() }]] as const) {
+  test(`verify ${label}: a second key after a bracket inside a citation's brackets fails the section (exit 2), in one row`, label === 'with Pandoc' ? needsTool('pandoc') : {}, () => {
+    const { root, section } = writtenSection(BOTH_CITED, CHECKED_BIB);
+    writeFileSync(join(section, 'DRAFT.md'), NESTED_DRAFT);
+    const r = runCli(['verify', '1'], root, env);
+    assert.equal(r.status, 2, r.stdout + r.stderr);
+    const record = JSON.parse(readFileSync(join(section, 'VERIFICATION.json'), 'utf8')) as { status: string; citations: Array<{ citekey: string; verdict: string; reason: string }> };
+    assert.equal(record.status, 'failed');
+    const rows = record.citations.filter((c) => c.verdict === 'UNPARSEABLE');
+    assert.deepEqual(rows.map((c) => c.citekey), [NESTED], JSON.stringify(record.citations, null, 1));
+    assert.match(rows[0]!.reason, /@zeta2020/, 'the reason names the key inside');
+    assert.match(rows[0]!.reason, /\[@a; @b\]/, 'and how to cite two works in one bracket');
+  });
+}
+
+test("verify with Pandoc: a citation only Pandoc reads inside another fails the section (exit 2), by Pandoc's reading", needsTool('pandoc'), () => {
+  const { root, section } = writtenSection(BOTH_CITED, CHECKED_BIB);
+  writeFileSync(join(section, 'DRAFT.md'), ONLY_PANDOC_DRAFT);
+  const r = runCli(['verify', '1'], root);
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  const record = JSON.parse(readFileSync(join(section, 'VERIFICATION.json'), 'utf8')) as { status: string; citations: Array<{ citekey: string; verdict: string; reason: string }> };
+  assert.equal(record.status, 'failed');
+  const rows = record.citations.filter((c) => c.verdict === 'UNPARSEABLE');
+  assert.deepEqual(rows.map((c) => c.citekey), ['@alpha2019 inside the citation of @zeta2020'], JSON.stringify(record.citations, null, 1));
+  assert.match(rows[0]!.reason, /Pandoc reads the citation of @alpha2019 inside the citation of @zeta2020/);
+  assert.match(rows[0]!.reason, /\[@a; @b\]/);
+});
+
+test("compile: a verified section edited to hold a second key after a bracket inside a citation's brackets is refused by the re-check (exit 2)", needsTool('pandoc'), async () => {
+  const root = await paperCitingBoth(BOTH_CITED);
+  writeFileSync(join(root, '.paper', 'sections', '01-intro', 'DRAFT.md'), NESTED_DRAFT);
+  const r = runCli(['compile', '--yolo'], root);
+  const out = r.stdout + r.stderr;
+  assert.equal(r.status, 2, out);
+  assert.match(out, NESTED_ROW);
+  assert.match(out, /No DRAFT\.md written/);
+});
+
+for (const format of ['md', 'docx'] as const) {
+  test(`done --format ${format}: a compiled draft with a second key after a bracket inside a citation's brackets is refused for that, and nothing is exported`, needsTool('pandoc'), async () => {
+    const root = await paperCitingBoth(NESTED_DRAFT);
+    const out = refusedDone(root, format);
+    assert.match(out, NESTED_ROW);
+    nothingExported(root);
+  });
+}
+
+test('done --format docx: a compiled draft with a citation only Pandoc reads inside another is refused, and nothing is exported', needsTool('pandoc'), async () => {
+  const root = await paperCitingBoth(ONLY_PANDOC_DRAFT);
+  const out = refusedDone(root, 'docx');
+  assert.match(out, /@alpha2019 inside the citation of @zeta2020\S* is UNPARSEABLE/);
+  nothingExported(root);
+});
+
+test('export: the exporter itself refuses a manuscript in which Pandoc reads a citation inside another', needsTool('pandoc'), async () => {
+  const root = await compiledPaper({ bib: BIB, compiled: `# Tidal Barrages\n\nBarrages trap sediment ${ONLY_PANDOC}.\n`, sections: [{ slug: 'intro', title: 'Introduction', draft: 'x\n' }] });
+  await assert.rejects(
+    exportDraft({ inputPath: join(root, '.paper', 'DRAFT.md'), format: 'docx', paperRoot: root, style: 'apa' }),
+    (err: unknown) => {
+      assert.ok(err instanceof ExportError, String(err));
+      assert.equal(err.kind, 'invalid-input');
+      assert.deepEqual(err.details, ['@alpha2019 inside the citation of @zeta2020']);
+      assert.match(err.message, /\[@a; @b\]/);
+      return true;
+    },
+  );
+  nothingExported(root);
 });
 
 // Footnote and link labels belong to a section. Sections are written and
