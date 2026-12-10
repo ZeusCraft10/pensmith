@@ -88,8 +88,10 @@ test('every next step is named by its verb and arguments, never as a bare pensmi
     [{ verb: 'outline', why }, '`outline`'],
     [{ verb: 'plan', n: 2, slug: 'methods', why }, '`plan 2`'],
     [{ verb: 'plan', n: 2, slug: 'methods', why, revise: true }, '`plan 2 --revise`'],
-    // A placeholder plan: the router replaces it with --force, and so does `pensmith next`.
-    [{ verb: 'plan', n: 2, slug: 'methods', why, force: true }, '`plan 2 --force`'],
+    // A placeholder plan: the router decides plan with force, and the step is
+    // still named `plan 2` (see the placeholder test below).
+    [{ verb: 'plan', n: 2, slug: 'methods', why, force: true }, '`plan 2`'],
+    [{ verb: 'plan', n: 2, slug: 'methods', why, revise: true, force: true }, '`plan 2 --revise`'],
     [{ verb: 'write', n: 3, slug: 'results', why }, '`write 3`'],
     [{ verb: 'write', n: 3, slug: 'results', why, force: true }, '`write 3 --force`'],
     [{ verb: 'verify', n: 3, slug: 'results', why }, '`verify 3`'],
@@ -107,6 +109,43 @@ test('every next step is named by its verb and arguments, never as a bare pensmi
       assert.doesNotMatch(said, BARE_PENSMITH_COMMAND, said);
     }
   }
+});
+
+test('a placeholder plan is named as the `plan N` step, without --force', async () => {
+  // The router sends a placeholder PLAN.md (written under PENSMITH_NO_LLM) to
+  // plan with force once a model is configured. The context is read once, at
+  // session start, and may be acted on later. `plan N` replaces a placeholder
+  // too, and is refused once the section has a real plan; `plan N --force`
+  // would replace that plan.
+  const root = tmp('placeholder-plan');
+  const pdir = join(root, '.paper');
+  mkdirSync(join(pdir, 'sections', '01-intro'), { recursive: true });
+  writeFileSync(join(pdir, 'STATE.json'), JSON.stringify({ $schemaVersion: 2, paperId: 'hook-placeholder', createdAt: new Date().toISOString(), sections: [{ n: 1, slug: 'intro' }] }));
+  writeFileSync(join(pdir, 'RESEARCH.md'), '# Research\n');
+  writeFileSync(join(pdir, 'OUTLINE.md'), '| # | slug | title | depends_on | word target | assigned_sources |\n| --- | --- | --- | --- | --- | --- |\n| 1 | intro | intro | | 300 | a2020 |\n');
+  writeFileSync(join(pdir, 'CITATIONS.bib'), '@article{a2020, title={A}, author={Doe, Jane}, year={2020}, doi={10.1000/a}}\n');
+  writeFileSync(
+    join(pdir, 'sections', '01-intro', 'PLAN.md'),
+    '---\nsection: 1\nslug: intro\nstatus: planned\nassigned_sources: [a2020]\nplaceholder: true\n---\n[PENSMITH_NO_LLM placeholder — plan]\n',
+  );
+
+  // The fixture is the router's plan decision with force, when a model is configured.
+  const saved = process.env['PENSMITH_NO_LLM'];
+  delete process.env['PENSMITH_NO_LLM'];
+  let decision: RouterDecision;
+  try {
+    decision = await resolveNextAction(root);
+  } finally {
+    if (saved !== undefined) process.env['PENSMITH_NO_LLM'] = saved;
+  }
+  assert.equal(decision.verb, 'plan');
+  assert.equal('force' in decision && decision.force, true, JSON.stringify(decision));
+
+  const r = runHook({ processCwd: root, stdin: hookInput(root), env: { PENSMITH_NO_LLM: '0' } });
+  assert.equal(r.status, 0, `stderr: ${r.stderr}`);
+  const ctx = parseContext(r.stdout);
+  assert.ok(ctx.includes('plan section 1 (intro) (the `plan 1` step)'), ctx);
+  assert.doesNotMatch(ctx, /--force/, ctx);
 });
 
 test('the session cwd comes from the hook input, not the hook process cwd', async () => {

@@ -24,13 +24,26 @@ function safeSlug(slug: string): string {
 }
 
 /**
+ * The verb and arguments the skill's command takes, as the router spells its
+ * own decision, with two exceptions.
+ */
+function stepName(d: RouterDecision): string {
+  // `resume` runs the next step, so it is named as that.
+  if (d.verb === 'resume') return 'next';
+  // A placeholder plan's --force is not named. The context is read once, at
+  // session start, and may be acted on later: `plan N` replaces a placeholder
+  // too, and is refused once the section has a real plan, which
+  // `plan N --force` would replace.
+  if (d.verb === 'plan') return `plan ${d.n}${d.revise ? ' --revise' : ''}`;
+  return decisionStep(d);
+}
+
+/**
  * One sentence naming the next step and the verb that runs it. `stop` is
  * whether the paper's goal stops it after research (routeNext).
  */
 export function describeNextStep(d: RouterDecision, stop = false): string {
-  // The verb and arguments the skill's command takes, as the router spells
-  // its own decision. `resume` runs the next step, so it is named as that.
-  const step = `the \`${d.verb === 'resume' ? 'next' : decisionStep(d)}\` step`;
+  const step = `the \`${stepName(d)}\` step`;
   switch (d.verb) {
     case 'new':
       return `start the paper with intake (${step})`;
