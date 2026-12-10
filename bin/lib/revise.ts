@@ -25,7 +25,11 @@
 //      citations stay, for verify to flag again and revise to judge one by
 //      one. A misquotation is never swapped: the words are not in the cited
 //      work, and citing another work for them would leave them unchecked
-//      wherever that work has no text to read. `remove` is mechanical too (no
+//      wherever that work has no text to read. Nor is any sentence that
+//      quotes the flagged key, whatever Pass 3 said of the quotation: the
+//      words were quoted from that work, not from the replacement, and a
+//      fabricated work's quotation has no Pass-3 failure to stop it.
+//      `remove` is mechanical too (no
 //      model rewrite). For a misquotation (a Pass-3 NOT_FOUND row) it deletes
 //      the quotation, with the sentence or block quote that holds it, and
 //      leaves the work's other citations alone; a quotation that also cites a
@@ -196,6 +200,11 @@ interface FailingCitation {
    * other cited works Pass 3 found it in.
    */
   misquoted?: { start: string; foundIn: string[] };
+  /**
+   * The start of a quotation a swap would hand to the replacement work: one
+   * attributed to the key in the sentence a swap changes. Set from the draft.
+   */
+  quoted?: string;
 }
 
 /**
@@ -277,6 +286,31 @@ function forTheModel(reason: string): string {
 function claimContext(draftMd: string, failing: FailingCitation, cites: readonly Citation[]): string {
   const span = shownSentence(draftMd, failing, cites);
   return span ? draftMd.slice(span[0], span[1]).trim() : '(citation not found in DRAFT.md)';
+}
+
+/** The citations a swap renames: those of the flagged key in the sentence the model is shown. */
+function swapTargets(draftMd: string, failing: FailingCitation, cites: readonly Citation[]): Citation[] {
+  const span = shownSentence(draftMd, failing, cites);
+  return span ? citationsOf(draftMd, failing.citekey, cites).filter((c) => c.start >= span[0] && c.end <= span[1]) : [];
+}
+
+/** How much of a quotation a refusal shows: what a Pass-3 row shows of one. */
+const QUOTE_SHOWN = 40;
+
+/**
+ * The quotation a swap would move to another work, or undefined: one
+ * attributed to a citation the swap renames (a block quotation may stand
+ * after the sentence that cites it), or one in the sentence shown that is
+ * attributed to the key. Its Pass 3 verdict is not asked: a work that failed
+ * Pass 1 has no text to fail the quotation against, and words found in a
+ * retracted work are still not the replacement's.
+ */
+function quotationASwapWouldMove(draftMd: string, failing: FailingCitation, cites: readonly Citation[]): Quote | undefined {
+  const span = shownSentence(draftMd, failing, cites);
+  if (!span) return undefined;
+  const renamed = new Set(swapTargets(draftMd, failing, cites).map((c) => c.start));
+  return quotationsOf(draftMd, failing.citekey, undefined, cites)
+    .find((q) => renamed.has(q.citation!.start) || (q.start < span[1] && q.end > span[0]));
 }
 
 // ---------------------------------------------------------------------------
@@ -530,8 +564,8 @@ function validateProposal(raw: string, failing: FailingCitation, assignedSources
 
 /**
  * `json` as a proposal for `failing`: the strict schema, the membership guard
- * (no new citekey), no swap for a misquotation, and no swap to a work the
- * record fails (`failed`).
+ * (no new citekey), no swap for a misquotation or for a sentence that quotes
+ * the flagged key, and no swap to a work the record fails (`failed`).
  */
 function checkProposal(json: unknown, failing: FailingCitation, assignedSources: readonly string[], failed: ReadonlyMap<string, string>): CheckedProposal {
   const flagged = failing.citekey;
@@ -549,6 +583,11 @@ function checkProposal(json: unknown, failing: FailingCitation, assignedSources:
     // and pass unchecked where it cannot.
     if (failing.misquoted) {
       return { ok: false, reason: `the quotation "${failing.misquoted.start}…" is not in ${flagged}, so it can only be removed, not swapped to another work (a misquotation is never re-attributed)` };
+    }
+    // The words were quoted from the flagged work. Under another key they
+    // would read as that work's own, and go unchecked wherever it has no text.
+    if (failing.quoted !== undefined) {
+      return { ok: false, reason: `the sentence quotes ${flagged} ("${failing.quoted}…"), and a swap would attribute those words to another work, so the citation can only be removed with its quotation, not swapped (a quotation is never re-attributed)` };
     }
     if (!p.replacement_citekey) {
       return { ok: false, reason: 'swap action requires a non-null replacement_citekey' };
@@ -605,8 +644,7 @@ function patchFor(
     // Only the sentence the model judged the replacement against changes, with
     // each citation's prefix and locator kept. The key's other citations make
     // other claims, which nobody judged the replacement for.
-    const span = shownSentence(draftMd, failing, all);
-    const shown = span ? cites.filter((c) => c.start >= span[0] && c.end <= span[1]) : [];
+    const shown = swapTargets(draftMd, failing, all);
     const edits = shown.map((c) => ({ s: c.start, e: c.end, text: renameCitedKey(c.raw, flagged, proposal.replacement_citekey as string) }));
     const patched = applyEdits(draftMd, edits);
     return patched === draftMd
@@ -831,6 +869,8 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
   const approve = opts.approve ?? defaultApprove;
   const draftMd = readFileGuardedSync(draftPath, 'utf8');
   const draftCites = findCitations(draftMd);
+  const moved = quotationASwapWouldMove(draftMd, failing, draftCites);
+  if (moved) failing.quoted = oneLine(moved.text).slice(0, QUOTE_SHOWN).trimEnd();
 
   const failed = failedWorks(rows);
   const failedOthers = [...failed].filter(([key]) => key !== failing.citekey && assignedSources.includes(key));

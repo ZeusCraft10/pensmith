@@ -93,8 +93,11 @@ repairs ONE verifier-flagged citation rather than authoring a fresh PLAN.md:
    the model was shown, keeping prefix and locator; the key's other citations
    make other claims and stay, for verify to flag again and revise to judge
    one by one. A misquotation (quote `NOT_FOUND`) is never swapped, only
-   removed. `remove` mechanically deletes the bracketed citation clause (NO
-   LLM prose rewrite). The patched DRAFT.md is written via
+   removed, and neither is a sentence that quotes the flagged key, whatever
+   Pass 3 said of the quotation: the words were quoted from that work, and
+   under another key they would pass unchecked wherever it has no text to
+   read. `remove` mechanically deletes the bracketed citation clause (NO
+   LLM prose rewrite), with every quotation the key alone supports. The patched DRAFT.md is written via
    `bin/lib/atomic-write.ts` and `verified_against_draft_hash` is reset to
    `null` (D-05), so the next `pensmith verify <N>` re-runs from scratch.
 6. **`--research <query>`** is refused with exit 2 in this version: no
