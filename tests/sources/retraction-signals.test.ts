@@ -11,8 +11,9 @@
 //   - OpenAlex is asked when the record says nothing; a work it lists as
 //     retracted is RETRACTED, and no answer from it never blocks or accuses.
 //     It is asked about the work's own DOI and about each other version the
-//     record names (arXiv's journal DOI, DataCite's IsVersionOf), and a DOI it
-//     holds as not retracted does not end the asking.
+//     record names (arXiv's journal DOI, DataCite's IsVersionOf, Crossref's
+//     is-preprint-of), and a DOI it holds as not retracted does not end the
+//     asking.
 //   - An alias DOI is judged by the record the registry returns for it.
 //   - A retraction recorded in CITATIONS.bib blocks even offline.
 
@@ -371,6 +372,39 @@ test('Pass 1: a work DataCite links in another way is not asked about: a release
   const r = await pass1Verdict(entry('10.5555/tidal.concept'));
   assert.equal(r.verdict, 'OK', r.reason);
   assert.deepEqual(asked, ['10.5555/tidal.concept']);
+});
+
+// Crossref registers preprints too (bioRxiv, medRxiv, SSRN, Research Square),
+// and its record names the published article in `relation.is-preprint-of`.
+// OpenAlex may hold such a preprint as a work of its own, not retracted.
+const preprintOf = (...ids: Array<Record<string, string>>): Record<string, unknown> => ({ 'is-preprint-of': ids });
+const doiId = (id: string): Record<string, string> => ({ 'id-type': 'doi', id, 'asserted-by': 'subject' });
+
+test('Pass 1: a retracted article cited by the DOI of its preprint is RETRACTED: Crossref names the published version', async () => {
+  const asked: string[] = [];
+  openAlexHolds(asked, { '10.5555/tidal.preprint': { status: 200 }, '10.5555/tidal.article': { status: 200, retracted: true } });
+  crossrefHolds('10.5555/tidal.preprint', { ...WORK, DOI: '10.5555/tidal.preprint', relation: preprintOf(doiId('10.5555/Tidal.Article')) });
+  const r = await pass1Verdict(entry('10.5555/tidal.preprint'));
+  assert.equal(r.verdict, 'RETRACTED', r.reason);
+  assert.match(r.reason, /another version of the work, DOI 10\.5555\/tidal\.article, is listed as retracted \(per OpenAlex\)/);
+  assert.deepEqual(asked, ['10.5555/tidal.preprint', '10.5555/tidal.article']);
+});
+
+test('Pass 1: a work Crossref links in another way is not asked about: its own preprint, a work it reviews, an id that is no DOI', async () => {
+  const asked: string[] = [];
+  openAlexHolds(asked, { '10.5555/tidal.linked': { status: 200 } });
+  crossrefHolds('10.5555/tidal.linked', {
+    ...WORK,
+    DOI: '10.5555/tidal.linked',
+    relation: {
+      'has-preprint': [doiId('10.5555/tidal.itspreprint')],
+      'is-review-of': [doiId('10.5555/tidal.reviewed')],
+      ...preprintOf({ 'id-type': 'uri', id: 'https://example.org/10.5555/tidal.uri', 'asserted-by': 'subject' }, doiId('10.5555/TIDAL.linked')),
+    },
+  });
+  const r = await pass1Verdict(entry('10.5555/tidal.linked'));
+  assert.equal(r.verdict, 'OK', r.reason);
+  assert.deepEqual(asked, ['10.5555/tidal.linked']);
 });
 
 // arXiv's own record names a preprint's published version too. Pass 1 holds
