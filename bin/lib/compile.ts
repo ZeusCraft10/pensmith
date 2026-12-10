@@ -86,6 +86,7 @@ import {
 } from './verify/verification-record.js';
 import { bibFileSha256, manifestBibEntries, writeCompileManifest, type ManifestSection } from './compile-manifest.js';
 import { writeCompileRefusal, type RefusedSection } from './compile-refusal.js';
+import { withOwnLabels } from './section-labels.js';
 
 /** The boundary window handed to the (injectable) smoother seam. */
 export interface SmoothBoundaryInput {
@@ -506,7 +507,10 @@ export async function runCompile(opts: RunCompileOpts): Promise<CompileResult> {
     // ---- Step 2: concatenate in outline order --------------------------------
     // Keep per-section draft strings so per-boundary smoothing can replace only
     // the adjacent paragraphs without disturbing the rest of each section.
-    const drafts = loaded.map((s) => s.draft);
+    // Each section's footnote and link labels are written in its own form
+    // first: Pandoc keeps one definition of a label for the whole paper, so
+    // the `[^1]` of two sections would otherwise share one note.
+    const drafts = withOwnLabels(loaded.map((s) => ({ n: s.outline.n, text: s.draft })));
 
     // ---- Step 3: smooth each boundary between sections ----------------------
     const transitions: TransitionEntry[] = [];

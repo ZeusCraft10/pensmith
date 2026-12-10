@@ -627,6 +627,18 @@ function refsContainerRefusal(md: string, reading?: PandocReading, own = 0): Exp
   );
 }
 
+// Pandoc's warning for a second definition of a label, which replaces the
+// first for every use of it: `Duplicate note reference '1' at line 7 column 1`
+// and `Duplicate link reference '[src]' at line 9 column 1`. A link label may
+// run over a line.
+const DUPLICATE_LABEL = /Duplicate (note|link) reference '([^]*?)' at /g;
+
+/** The labels Pandoc's `warnings` say are defined twice, each once, as typed in the text: `[^1]`, `[src]`. */
+function labelsDefinedTwice(warnings: string): string[] {
+  const labels = [...warnings.matchAll(DUPLICATE_LABEL)].map((m) => (m[1] === 'note' ? `[^${m[2]!}]` : m[2]!.replace(/\s+/g, ' ')));
+  return [...new Set(labels)];
+}
+
 /** Turn unknown narrative `@word`s into plain text so Pandoc does not cite them. */
 function escapeUncited(md: string, ignored: readonly Citation[]): string {
   let out = md;
@@ -683,6 +695,16 @@ async function pandocExport(
   const missing = [...warnings.matchAll(/Citeproc: citation (\S+) not found/g)].map((m) => m[1]!);
   if (missing.length > 0) {
     throw new ExportError('unresolved-citation', 'Pandoc found citations with no bibliography entry.', missing);
+  }
+  const twice = labelsDefinedTwice(warnings);
+  if (twice.length > 0) {
+    throw new ExportError(
+      'invalid-input',
+      'The paper holds a footnote or link label that is defined more than once. Pandoc prints one of the definitions under every use ' +
+        'of the label, so a claim would be exported with another note or address. Give each note and each link a label of its own ' +
+        '(compile writes a label as <section>-<label>), verify the section and compile again.',
+      twice,
+    );
   }
 
   const outPath = join(stage, output);

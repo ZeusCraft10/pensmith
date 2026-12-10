@@ -209,3 +209,158 @@ test("export: the exporter itself refuses a manuscript with a second key inside 
     nothingExported(root, cluster);
   }
 });
+
+// Footnote and link labels belong to a section. Sections are written and
+// verified one at a time, so each numbers its notes from [^1]; Pandoc keeps
+// one definition of a label for the whole document. Joined as they stood,
+// two such sections exported the first section's claim under the second
+// section's note and source, and dropped the first note's work from the
+// reference list, with every step exiting 0.
+const SEDIMENT = 'Barrages trap sediment behind the wall.[^1] The bed rises for decades.\n\n[^1]: The sediment budget is worked out by Zeta [@zeta2020, p. 5].\n';
+const BEDS = 'Estuary beds upstream grow finer.[^1] The change is slow.\n\n[^1]: The grain sizes are tabulated by Alpha [@alpha2019, p. 12].\n';
+
+/** A paper of two sections with the drafts given, each verified by the real `pensmith verify` and then compiled by the real `pensmith compile`. */
+async function compiledFromTwo(first: string, second: string): Promise<string> {
+  const root = await compiledPaper({
+    title: 'Tidal Barrages',
+    bib: CHECKED_BIB,
+    sections: [
+      { slug: 'sediment', title: 'Sediment', draft: first, sources: ['zeta2020'] },
+      { slug: 'beds', title: 'Estuary Beds', draft: second, sources: ['alpha2019'] },
+    ],
+  });
+  for (const n of ['1', '2']) {
+    const v = runCli(['verify', n], root);
+    assert.equal(v.status, 0, `verify ${n}\n${v.stdout}${v.stderr}`);
+  }
+  const c = runCli(['compile', '--yolo'], root);
+  assert.equal(c.status, 0, c.stdout + c.stderr);
+  return root;
+}
+
+/** `done --yolo --raw --format <format>` in `root`, which must export; the exported manuscript's path. */
+function exported(root: string, format: 'md' | 'docx'): string {
+  const r = runCli(['done', '--yolo', '--raw', '--format', format], root);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  return join(root, '.paper', 'export', `DRAFT.${format}`);
+}
+
+/** How Pandoc reads the exported file at `path`, written as `to`. */
+function readBack(path: string, to: 'plain' | 'html'): string {
+  const r = spawnSync('pandoc', [path, '--to', to, '--wrap=none'], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  return r.stdout;
+}
+
+test('compile and done --format docx: two verified sections that both use [^1] export both notes, each under its own claim, and both works', needsTool('pandoc'), async () => {
+  const root = await compiledFromTwo(SEDIMENT, BEDS);
+  const text = readBack(exported(root, 'docx'), 'plain');
+  // Each claim carries its own section's note.
+  assert.match(text, /behind the wall\.\[1\]/, text);
+  assert.match(text, /grow finer\.\[2\]/, text);
+  assert.match(text, /\[1\] The sediment budget is worked out by Zeta \(Zeta, 2020, p\. 5\)\./, text);
+  assert.match(text, /\[2\] The grain sizes are tabulated by Alpha \(Alpha, 2019, p\. 12\)\./, text);
+  // And the reference list holds both works.
+  const references = text.slice(text.indexOf('References'));
+  assert.match(references, /Tidal Sediment Transport/, text);
+  assert.match(references, /Barrage Effects/, text);
+});
+
+test('compile and done --format md: each section\'s note keeps its own label, mark and definition alike', async () => {
+  const root = await compiledFromTwo(SEDIMENT, BEDS);
+  const md = readFileSync(exported(root, 'md'), 'utf8');
+  /** The text of the note whose mark follows `claim`. */
+  const noteAfter = (claim: string): string => {
+    const label = new RegExp(`${claim}\\[\\^([^\\]\\s]+)\\]`).exec(md)?.[1];
+    assert.ok(label, `no note mark after "${claim}":\n${md}`);
+    const definitions = md.split('\n').filter((line) => line.startsWith(`[^${label}]:`));
+    assert.equal(definitions.length, 1, `[^${label}] is defined ${definitions.length} times:\n${md}`);
+    return definitions[0]!;
+  };
+  assert.match(noteAfter('behind the wall\\.'), /The sediment budget is worked out by Zeta \(Zeta, 2020, p\. 5\)/);
+  assert.match(noteAfter('grow finer\\.'), /The grain sizes are tabulated by Alpha \(Alpha, 2019, p\. 12\)/);
+  assert.match(md, /Tidal Sediment Transport/);
+  assert.match(md, /Barrage Effects/);
+});
+
+test('compile and done --format docx: two sections that both name a link [src] export each link to its own address', needsTool('pandoc'), async () => {
+  const root = await compiledFromTwo(
+    'Barrages trap sediment [@zeta2020, p. 5]. The survey is public: see [the survey data][src] or [src].\n\n[src]: https://one.example/survey\n',
+    'Estuary beds grow finer [@alpha2019, p. 12]. The tables are public: see [the tide tables][src].\n\n[src]: https://two.example/tides\n',
+  );
+  const html = readBack(exported(root, 'docx'), 'html');
+  assert.match(html, /<a href="https:\/\/one\.example\/survey">the survey data<\/a> or <a href="https:\/\/one\.example\/survey">src<\/a>/, html);
+  assert.match(html, /<a href="https:\/\/two\.example\/tides">the tide tables<\/a>/, html);
+});
+
+test('compile and done: colliding notes that hold quotations export, and done does not read a quotation the sections never held', needsTool('pandoc'), async () => {
+  const root = await compiledFromTwo(
+    'Barrages trap sediment behind the wall.[^1]\n\n[^1]: Zeta calls the wall "a slow and patient trap" [@zeta2020, p. 5].\n',
+    'Estuary beds upstream grow finer.[^1]\n\n[^1]: Alpha calls the bed "a record of every tide" [@alpha2019, p. 12].\n',
+  );
+  const text = readBack(exported(root, 'docx'), 'plain');
+  assert.match(text, /\[1\] Zeta calls the wall “a slow and patient trap” \(Zeta, 2020, p\. 5\)\./, text);
+  assert.match(text, /\[2\] Alpha calls the bed “a record of every tide” \(Alpha, 2019, p\. 12\)\./, text);
+});
+
+// The backstop. compile reads a note's definition and a link's on one line.
+// A label defined twice in another form, or twice within one section, still
+// reaches Pandoc as one label with two definitions: Pandoc prints one of
+// them under every use and only warns. The export refuses on that warning.
+const TWICE = /defined more than once/;
+
+test('export: a manuscript in which Pandoc finds a note or a link label defined twice is refused, with each label', needsTool('pandoc'), async () => {
+  const compiled = [
+    '# Tidal Barrages',
+    '',
+    'Barrages trap sediment.[^1] See [the survey][src].',
+    '',
+    '[^1]: The budget is worked out by Zeta [@zeta2020, p. 5].',
+    '',
+    '[src]: https://one.example/survey',
+    '',
+    'Estuary beds grow finer.[^1] See [the tables][src].',
+    '',
+    '[^1]: The grain sizes are tabulated by Alpha [@alpha2019, p. 12].',
+    '',
+    '[src]: https://two.example/tides',
+    '',
+  ].join('\n');
+  for (const format of ['docx', 'latex'] as const) {
+    const root = await compiledPaper({ bib: BIB, compiled, sections: [{ slug: 'intro', title: 'Introduction', draft: 'x\n' }] });
+    await assert.rejects(
+      exportDraft({ inputPath: join(root, '.paper', 'DRAFT.md'), format, paperRoot: root, style: 'apa' }),
+      (err: unknown) => {
+        assert.ok(err instanceof ExportError, String(err));
+        assert.equal(err.kind, 'invalid-input', format);
+        assert.match(err.message, TWICE);
+        assert.deepEqual(err.details, ['[^1]', '[src]']);
+        return true;
+      },
+    );
+    nothingExported(root, format);
+  }
+});
+
+test('done --format docx: two sections whose [src] definitions compile does not read are refused (exit 2) with the label, and nothing is exported', needsTool('pandoc'), async () => {
+  // The address is on the line under the label, a form Pandoc reads as a definition.
+  const root = await compiledFromTwo(
+    'Barrages trap sediment [@zeta2020, p. 5]. See [the survey data][src].\n\n[src]:\n    https://one.example/survey\n',
+    'Estuary beds grow finer [@alpha2019, p. 12]. See [the tide tables][src].\n\n[src]:\n    https://two.example/tides\n',
+  );
+  const out = refusedDone(root, 'docx');
+  assert.match(out, TWICE);
+  assert.match(out, /\[src\]/);
+  nothingExported(root);
+});
+
+test('done --format docx: a section that defines one note label twice is refused (exit 2) with the label as compile wrote it', needsTool('pandoc'), async () => {
+  const root = await compiledFromTwo(
+    'Barrages trap sediment.[^1] The bed rises.[^1]\n\n[^1]: See Zeta [@zeta2020, p. 5].\n\n[^1]: See Zeta again [@zeta2020, p. 9].\n',
+    BEDS,
+  );
+  const out = refusedDone(root, 'docx');
+  assert.match(out, TWICE);
+  assert.match(out, /\[\^1-1\]/);
+  nothingExported(root);
+});

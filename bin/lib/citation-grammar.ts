@@ -369,7 +369,7 @@ const HTML_COMMENT_OPENS = /^ {0,3}<!--/;
 // with a quote mark), then an optional title in `"..."`, `'...'` or `(...)`,
 // and nothing else on the line. A line that has more, such as
 // `[Translation]: "..." [@key]`, is ordinary text, and `[^1]:` is a footnote.
-const LINK_DEFINITION = /^( {0,3}\[(?!\^)[^\]\n]+\]:[ \t]*)(?:<[^<>\n]*>|[^\s"'“‘(<]\S*)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?[ \t]*$/;
+export const LINK_DEFINITION = /^( {0,3}\[(?!\^)[^\]\n]+\]:[ \t]*)(?:<[^<>\n]*>|[^\s"'“‘(<]\S*)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?[ \t]*$/;
 
 // Inline constructs whose insides are not prose, matched where they start.
 const AUTOLINK_AT = /<(?:(?:https?|ftps?|mailto|file|doi):[^\s<>]*|[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+)>/uy;

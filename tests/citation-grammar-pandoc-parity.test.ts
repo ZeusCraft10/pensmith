@@ -28,6 +28,7 @@ import { findCitations, findQuotes, findRawCitations, findUnparseableCitations }
 import { compareReadings, readWithPandoc } from '../bin/lib/verify/pandoc-reading.js';
 import { parseBibForPass1, runPass1, type Pass1Options } from '../bin/lib/verify/pass1.js';
 import { PANDOC_READER } from '../bin/lib/pandoc.js';
+import { withOwnLabels } from '../bin/lib/section-labels.js';
 import { decodeEntities } from '../bin/lib/csl-html.js';
 import { namedEntities } from '../bin/lib/html-entities.js';
 import { needsTool } from './lib/export-fixture.js';
@@ -379,6 +380,92 @@ test('pandoc parity: a bracket in which Pandoc reads a citation within a citatio
     if (reported) within += 1;
   }
   assert.equal(within, 39, 'the corpus holds both kinds');
+});
+
+// Sections joined into one paper. Pandoc keeps one definition of a footnote
+// or link label for a whole document, so compile writes each section's labels
+// in that section's own form before it joins them (withOwnLabels). Each text
+// here is a section; its twin holds the same labels with other notes and
+// addresses, as a second section that numbers its notes from [^1] does.
+const LABELLED_SECTIONS = [
+  'A claim.[^1] Another.[^b]\n\n[^1]: First note [@k, p. 2].\n\n[^b]: First other note.\n',
+  'A.[^q]\n\n> [^q]: First note in a quote.\n',
+  'A.[^i] B.[^j]\n\n- [^i]: First note in an item.\n\n  [^j]: First note under it.\n',
+  '[^1]: First note, defined above its mark.\n\nA mark after.[^1] And again.[^1]\n',
+  'A.[^1]\n\n[^1]:\n    First note, its text on the next line.\n',
+  'A.[^1]\n\n[^1]: First note.\n\n    Its second paragraph.\n\nB.[^2]\n\n[^2]: First note, the second.\n',
+  'A[^1].\n\n[^1]: First note.\n[^2]: First note right under it.\n\nB[^2].\n',
+  '   [^1]: First note, indented.\n\nA.[^1]\n',
+  'Term\n:   A definition.[^1]\n\n    [^1]: First note in a definition.\n',
+  '| a | b |\n|---|---|\n| x[^1] | [src] |\n\n[^1]: First note of a table.\n\n[src]: https://one.example/table\n',
+  'Marks [^A] and [^a] differ by case.\n\n[^a]: First note.\n',
+  'Code `[^1]` and math $x[^1]$ stay.[^1]\n\n```\n[^1]: not a note\n```\n\n    [^1]: indented code\n\n[^1]: First note.\n',
+  'An escaped \\[^1] and a real one.[^1] A class [^a-z], and a mark with no note.[^9]\n\n[^1]: First note.\n',
+  'See [the data][src], ![a chart][src], [src][], [SRC] and ![src]. Also [My  Label] and [x][my label].\n\n[src]: https://one.example/data "First"\n[My Label]: <https://one.example/label>\n',
+  '[a][b][src] and x[^1][src]\n\n[src]: https://one.example\n[b]: https://one.example/b\n',
+  '[src](https://x.example) [src]{.mark} A note^[src] here, `[src]` in code, \\[src] escaped, [src]: text.\n\n[src]: https://one.example\n',
+  'Link [text] [src] with a space, and [text]\n[src] over a line.\n\n[src]: https://one.example\n',
+  'See [src] (paren), [src]\'s and [SRC][].\n\n[Src]: https://one.example \'First\'\n',
+  'See [one][src].\n\n [src]: https://one.example\n  "First, on the next line"\n',
+  'An image ![alt][img] and [![inner][img]][src].\n\n[img]: one.png\n[src]: https://one.example\n',
+  'See [*emph* label] and [x][*emph* label].\n\n[*emph* label]: https://one.example\n',
+  '- An item with [src].\n\n  [src]: https://one.example/item\n',
+  '[src]: https://one.example/top\n\nSee [src], defined above.\n',
+  'A link to a label defined nowhere: [the data][other] and [other].\n',
+];
+
+// Definitions compile leaves as typed: Pandoc reads each as a definition, in
+// a form withOwnLabels does not. Two sections that share such a label reach
+// Pandoc with it defined twice, which Pandoc warns of and the export refuses.
+const DEFINITIONS_LEFT_AS_TYPED = [
+  'See [src].\n\n[src]:\n    https://one.example/next-line\n',
+  'See [a\\]b].\n\n[a\\]b]: https://one.example/escaped\n',
+  'See [Foo Bar].\n\n[foo\nbar]: https://one.example/two-lines\n',
+  '> See [src].\n>\n> [src]: https://one.example/quoted\n',
+];
+
+/** The same section with other notes and addresses under the same labels. */
+const twinOf = (section: string): string => section.replace(/First/g, 'Second').replace(/one\./g, 'two.');
+
+/** Pandoc's blocks for `md` and what it warned of. A citation's number in the document is left out: it counts across sections. */
+function pandocBlocks(md: string): { blocks: string; warnings: string } {
+  const r = spawnSync('pandoc', [...PANDOC_READER, '-t', 'json'], { input: md, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  const blocks = JSON.stringify((JSON.parse(r.stdout) as { blocks: unknown[] }).blocks).replace(/"citationNoteNum":\d+/g, '"citationNoteNum":0');
+  return { blocks: blocks.slice(1, -1), warnings: r.stderr };
+}
+
+/** A section under its heading, as compile writes it. */
+const under = (title: string, section: string): string => `## ${title}\n\n${section}\n`;
+
+test('pandoc parity: joined with their own labels, two sections that share every label read as each reads alone', needsTool('pandoc'), () => {
+  for (const section of LABELLED_SECTIONS) {
+    const twin = twinOf(section);
+    const [first, second] = withOwnLabels([{ n: 1, text: section }, { n: 2, text: twin }]);
+    const joined = pandocBlocks(under('One', first!) + under('Two', second!));
+    assert.equal(joined.warnings, '', section);
+    const alone = [pandocBlocks(under('One', section)).blocks, pandocBlocks(under('Two', twin)).blocks].filter(Boolean).join(',');
+    assert.equal(joined.blocks, alone, `${section}\nwritten as\n${first}`);
+  }
+});
+
+test('pandoc parity: the corpus of labelled sections fails when the sections are joined as typed', needsTool('pandoc'), () => {
+  // Joined as typed, nearly every pair reads differently: the check above can tell.
+  const differing = LABELLED_SECTIONS.filter((section) => {
+    const twin = twinOf(section);
+    const joined = pandocBlocks(under('One', section) + under('Two', twin));
+    return joined.blocks !== [pandocBlocks(under('One', section)).blocks, pandocBlocks(under('Two', twin)).blocks].join(',');
+  });
+  assert.equal(differing.length, LABELLED_SECTIONS.length - 1, 'every section but the one that defines no label');
+});
+
+test('pandoc parity: a definition compile leaves as typed is one Pandoc warns of when two sections share its label', needsTool('pandoc'), () => {
+  for (const section of DEFINITIONS_LEFT_AS_TYPED) {
+    const twin = twinOf(section);
+    const [first, second] = withOwnLabels([{ n: 1, text: section }, { n: 2, text: twin }]);
+    assert.deepEqual([first, second], [section, twin], 'left as typed');
+    assert.match(pandocBlocks(under('One', first!) + under('Two', second!)).warnings, /Duplicate link reference/, section);
+  }
 });
 
 test('pandoc parity: where a code span runs on past a line break, the grammar reads every key Pandoc reads, and more', needsTool('pandoc'), () => {
