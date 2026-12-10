@@ -249,6 +249,29 @@ test('done refuses a config.toml linked out of .paper/ when its whole-paper Pass
   assert.ok(!existsSync(log), 'the model was asked');
 });
 
+// A paper with no claim for Pass 4 to judge never reaches that reader. The
+// next one was the citation style, read after the export confirmation: done
+// asked, kept the gate, and refused only when the answer came back. With
+// --yolo it ran the whole audit first.
+for (const flags of [[], ['--yolo']]) {
+  test(`done ${flags.join(' ')} refuses a linked config.toml before its audit and its export confirmation, when the citation style is the first reader`.replace('  ', ' '), async () => {
+    const root = await compiledPaper({ sections: [{ slug: 'intro', title: 'Introduction', draft: 'Sleep matters a lot.\n' }], bib: '' });
+    const log = join(tmp('log'), 'requests.jsonl');
+    const run = scriptedCli(SCOPES_MODEL, { PENSMITH_JOURNEY_LOG: log });
+    linkTo(join(root, '.paper', 'config.toml'), outsideFile('config.toml', `# ${SECRET}\ncitation_style = "mla"\n`));
+    const exported = (): string[] => filesUnder(root, { skipDirs: ['.paper'] });
+    const before = { paper: textUnder(join(root, '.paper')), exported: exported() };
+    const r = run(root, ['done', '--format', 'md', '--raw', ...flags]);
+    assertRefusedRead(r, 'config.toml');
+    assert.doesNotMatch(r.stdout, /"pending":/, 'done asked for the export confirmation');
+    assert.ok(!existsSync(join(root, '.paper', 'gates', 'export.json')), 'an export gate was kept');
+    assert.doesNotMatch(r.stdout + r.stderr, /plagiarism|GPTZero/i, 'the audit ran before the refusal');
+    assert.equal(textUnder(join(root, '.paper')), before.paper, 'done wrote into .paper/ before it refused');
+    assert.deepEqual(exported(), before.exported, 'something was exported');
+    assert.ok(!existsSync(log), 'the model was asked');
+  });
+}
+
 // .paper/config.toml holds the PII opt-in, the goal, the citation style and
 // the GPTZero consent. Its best-effort readers fall back to defaults for a
 // missing or broken file, but a link out of .paper/ is refused like any other

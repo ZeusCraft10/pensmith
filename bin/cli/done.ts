@@ -789,6 +789,13 @@ export const doneCommand = defineCommand({
     const pandocRefused = await pandocRefusal(draftMd, format, recheck.reading);
     if (pandocRefused) return reportExportFailure(pandocRefused, '');
 
+    // The citation style is read now, although only the export uses it. It
+    // is the one read of .paper/config.toml every run of done makes, and a
+    // config.toml that cannot be read (it links out of the paper) must refuse
+    // before the audit searches or scores anything and before the user is
+    // asked to confirm, not once they have answered.
+    const citation = resolveCitationStyle(paperRoot);
+
     // An export confirmation kept from an earlier run without a terminal: its
     // audit is reused (nothing is searched, scored or humanized again), and an
     // answer given through `pensmith gate answer` decides the export. One
@@ -967,8 +974,8 @@ export const doneCommand = defineCommand({
 
     // The export, into the exporter's own export folder.
 
-    // The user's chosen citation style, else the discipline preset.
-    const citation = resolveCitationStyle(paperRoot);
+    // The user's chosen citation style, else the discipline preset (read
+    // above, before the audit).
     if (citation.warning) process.stderr.write(`pensmith done: WARN — ${citation.warning}\n`);
 
     // The humanized text exports under FINAL's name, as it will be kept.
