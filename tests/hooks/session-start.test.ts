@@ -8,6 +8,8 @@
 //     to the user only and never reaches the model);
 //   - the next step must come from the router, the same decision the CLI
 //     makes, not from a second state file;
+//   - it must name that step by its verb and send Claude to the skill for the
+//     command: the plugin puts no `pensmith` command on the Bash tool's PATH;
 //   - the context must stay small however many sections the paper has.
 //
 // Each case runs the real hook entry as a subprocess with hook JSON on stdin.
@@ -18,7 +20,7 @@ import { mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync, existsSync 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { initState, initSection } from '../../bin/lib/state.js';
-import { resolveNextAction } from '../../bin/lib/router.js';
+import { resolveNextAction, type RouterDecision } from '../../bin/lib/router.js';
 import { describeNextStep } from '../../hooks/session-context.js';
 import { hookInput, runHook } from '../lib/hook.js';
 
@@ -36,6 +38,9 @@ async function paperWorkspace(sections: number): Promise<string> {
   for (let n = 1; n <= sections; n++) await initSection(root, n, `section-${n}`);
   return root;
 }
+
+// A command in backticks that only a `pensmith` on PATH could run.
+const BARE_COMMAND = /`pensmith(\s[^`]*)?`/;
 
 function parseContext(stdout: string): string {
   const lines = stdout.trim().split('\n');
@@ -71,8 +76,38 @@ test('inside a paper workspace the hook gives Claude the router\'s next step as 
   const ctx = parseContext(r.stdout);
   assert.ok(ctx.includes(describeNextStep(expected)), `context must state the router's next step.\ncontext: ${ctx}`);
   assert.match(ctx, /pensmith skill/, 'context must point Claude at the pensmith skill');
+  assert.doesNotMatch(ctx, BARE_COMMAND, `the context gives a bare pensmith command, which is not on PATH:\n${ctx}`);
   assert.ok(!/systemMessage/.test(r.stdout), 'the hook must not rely on a user-only systemMessage');
   assert.ok(!existsSync(join(root, '.paper', 'HANDOFF.json')), 'the hook must not write a handoff file');
+});
+
+test('every next step is named by its verb and arguments, never as a bare pensmith command', () => {
+  // The skill spells the command that runs a step (the bundled CLI, by its
+  // path); the hook only says which step, in the words the skill's table uses.
+  const why = 'test';
+  const steps: Array<[RouterDecision, string]> = [
+    [{ verb: 'new', why }, '`new`'],
+    [{ verb: 'research', why }, '`research`'],
+    [{ verb: 'outline', why }, '`outline`'],
+    [{ verb: 'plan', n: 2, slug: 'methods', why }, '`plan 2`'],
+    [{ verb: 'plan', n: 2, slug: 'methods', why, revise: true }, '`plan 2 --revise`'],
+    [{ verb: 'write', n: 3, slug: 'results', why }, '`write 3`'],
+    [{ verb: 'write', n: 3, slug: 'results', why, force: true }, '`write 3 --force`'],
+    [{ verb: 'verify', n: 3, slug: 'results', why }, '`verify 3`'],
+    [{ verb: 'compile', why }, '`compile`'],
+    [{ verb: 'done', why }, '`done`'],
+    [{ verb: 'status', reason: 'done', why }, '`status`'],
+    [{ verb: 'status', reason: 'attention', why }, '`status`'],
+    [{ verb: 'status', reason: 'attention', why, section: { n: 1, slug: 'intro' } }, '`status`'],
+    [{ verb: 'resume', why } as unknown as RouterDecision, '`next`'],
+  ];
+  for (const [decision, step] of steps) {
+    for (const stop of [false, true]) {
+      const said = describeNextStep(decision, stop);
+      assert.ok(said.includes(step), `${JSON.stringify(decision)} must name the step ${step}: ${said}`);
+      assert.doesNotMatch(said, BARE_COMMAND, said);
+    }
+  }
 });
 
 test('the session cwd comes from the hook input, not the hook process cwd', async () => {
@@ -128,7 +163,10 @@ test('a corrupt STATE.json still yields context, never a crash', async () => {
   }
   const r = runHook({ processCwd: root, stdin: hookInput(root) });
   assert.equal(r.status, 0, `stderr: ${r.stderr}`);
-  assert.match(parseContext(r.stdout), /pensmith status/);
+  const ctx = parseContext(r.stdout);
+  assert.match(ctx, /`status` step/);
+  assert.match(ctx, /pensmith skill/);
+  assert.doesNotMatch(ctx, BARE_COMMAND, ctx);
 });
 
 test('a paper set up for learning, whose research is done, is not steered into outlining by the hook', async () => {
@@ -141,6 +179,6 @@ test('a paper set up for learning, whose research is done, is not steered into o
   const r = runHook({ processCwd: root, stdin: hookInput(root) });
   assert.equal(r.status, 0, `stderr: ${r.stderr}`);
   const ctx = parseContext(r.stdout);
-  assert.doesNotMatch(ctx, /pensmith outline/, `the hook must not send a learning paper to outline:\n${ctx}`);
+  assert.doesNotMatch(ctx, /outline/, `the hook must not send a learning paper to outline:\n${ctx}`);
   assert.match(ctx, /stops after research/, ctx);
 });

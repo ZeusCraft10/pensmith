@@ -624,7 +624,10 @@ function assertHookContract(run: (cwd: string, source: string) => { status: numb
   assert.equal(loud.status, 0, `the hook failed inside a paper: ${loud.stderr}`);
   const frame = JSON.parse(loud.stdout) as { hookSpecificOutput: { hookEventName: string; additionalContext: string } };
   assert.equal(frame.hookSpecificOutput.hookEventName, 'SessionStart');
-  assert.match(frame.hookSpecificOutput.additionalContext, /pensmith skill/);
+  const context = frame.hookSpecificOutput.additionalContext;
+  assert.match(context, /pensmith skill/);
+  // The skill spells the command; a `pensmith ...` one is on no PATH the plugin sets.
+  assert.doesNotMatch(context, /`pensmith(\s[^`]*)?`/, context);
 }
 
 test('the installed hook is silent outside a paper and gives context inside one', () => {
