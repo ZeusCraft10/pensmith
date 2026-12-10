@@ -118,9 +118,11 @@ const isCodeFileName = (name: string): boolean => {
   return m !== null && CODE_ENDINGS.has(m[1]!.toLowerCase());
 };
 
-// The endings a web address carries far more often than a name does. Spelled
-// `NET`, all in capitals, the ending is the framework's (`Microsoft.NET`).
-const GENERIC_WEB_ENDINGS = new Set(['com', 'org', 'net', 'edu', 'gov']);
+// The generic endings, which a web address carries far more often than a name
+// does. Spelled `NET`, all in capitals, the ending is a framework's
+// (`Microsoft.NET`, `Infer.NET`): the frameworks are written that way and a
+// web address almost never is.
+const GENERIC_WEB_ENDINGS = new Set(['com', 'org', 'net', 'edu', 'gov', 'int', 'mil', 'info', 'biz']);
 const isGenericWebEnding = (ending: string): boolean =>
   ending !== 'NET' && GENERIC_WEB_ENDINGS.has(ending.toLowerCase());
 
@@ -133,7 +135,9 @@ const isGenericWebEnding = (ending: string): boolean =>
  * with a capital, its ending has one, and one capitalised name follows the
  * slash. A generic web ending is never such a name's, however it is spelled
  * (`Example.Com/Report`, `Example.COM/About`), and neither is a name with
- * more labels or a longer path (`GitHub.Io/Owner/Repo`). Any other name is
+ * more labels or a longer path (`GitHub.Io/Owner/Repo`). No other ending is
+ * told apart from a name's, so `Europa.Eu/Report` still reads as two names,
+ * and `Example.NET/About` as a framework's. Any other name is
  * a domain, whatever the case of its ending (`Example.COM/about`), unless
  * that ending is a file or framework ending too and the name has only two
  * labels. Such a name is a file name when it reads as one: its first label

@@ -57,6 +57,10 @@ for (const text of [
   'The result appeared in Phys.Rev/Lett (see Fig.Ab/Cd).',
   'Her title was Ph.Dr/MD.',
   'It renders with Three.JS/WebGL.',
+  // A framework whose name ends in .NET is written with those capitals; a
+  // web address almost never is.
+  'The models were fitted with Infer.NET/Stan and Accord.NET/Weka.',
+  'The numerics come from Math.NET/NumPy.',
 ]) {
   test(`a dotted name is not a web link: ${text}`, () => {
     assert.deepEqual(draftProblems({ draft: `${CITED} ${text}\n`, gaps: [] }, KEYS), []);
@@ -95,6 +99,12 @@ for (const [text, url] of [
   ['The page Example.GOV/Data says so.', 'Example.GOV/Data'],
   ['The guide at Example.Io/Docs/Guide says so.', 'Example.Io/Docs/Guide'],
   ['The guide at Docs.Example.Io/Guide says so.', 'Docs.Example.Io/Guide'],
+  // The other generic endings are a domain's too.
+  ['The figures are at Who.Int/Publications now.', 'Who.Int/Publications'],
+  ['The page Example.Mil/Report says so.', 'Example.Mil/Report'],
+  ['The page Example.Info/Report says so.', 'Example.Info/Report'],
+  ['The page Example.BIZ/Offer says so.', 'Example.BIZ/Offer'],
+  ['The page Example.Info/Report?year=2024 says so.', 'Example.Info/Report?year=2024'],
 ] as const) {
   test(`a domain with a path is still a web link: ${url}`, () => {
     assert.ok(problemsOf(text).includes(url), problemsOf(text));
