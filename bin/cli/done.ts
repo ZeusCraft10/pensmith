@@ -39,6 +39,7 @@ import {
   exportDraft,
   ExportError,
   formatUnavailable,
+  markRefusal,
   pandocRefusal,
   runHumanizer,
   type ExportFailureKind,
@@ -786,7 +787,7 @@ export const doneCommand = defineCommand({
     // fetch, math TeX would run as a command) is refused now too. The
     // exporter checks the text it is given again. The re-check's reading of
     // the draft is the one asked here.
-    const pandocRefused = await pandocRefusal(draftMd, format, recheck.reading);
+    const pandocRefused = await pandocRefusal(draftMd, format, recheck.reading) ?? markRefusal(draftMd, 'DRAFT.md', recheck.reading);
     if (pandocRefused) return reportExportFailure(pandocRefused, '');
 
     // An export confirmation kept from an earlier run without a terminal: its

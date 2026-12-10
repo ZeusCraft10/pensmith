@@ -253,7 +253,7 @@ To keep this honest at the tool level, Pensmith surfaces a transparency notice w
 
 ## Privacy & security
 
-- **Zero export trace.** No metadata stamp, footer or fingerprint is written into exported documents. Every exported file is scanned before it is written, and the export is refused if it names pensmith, carries the marker pensmith puts round source data in its prompts, or names a `.paper/` path, even in the text: the text is model-written, so it never counts as yours there (the drafter is sent back a draft that does). The disclaimer below is the only disclosure mechanism.
+- **Zero export trace.** No metadata stamp, footer or fingerprint is written into exported documents. Every exported file is scanned before it is written, and the export is refused if it names pensmith, carries the marker pensmith puts round source data in its prompts, or names a `.paper/` path, even in the text: the text is model-written, so it never counts as yours there (the drafter is sent back a draft that does). The paper's text is read for those three before any format is made, as written and as Pandoc prints it, because a PDF's page text is compressed and a scan of the finished file cannot read it; `done` refuses such a paper before its audit. The disclaimer below is the only disclosure mechanism.
 - **Text you give pensmith goes to the model provider.** Intake's opt-in `--pii-redact` redacts personal details in the saved intake answers, and reports what it redacted by kind and count, never by value; the session log redacts keys and personal details. See [PRIVACY.md](PRIVACY.md).
 - **Secrets are never logged**, only whether they are set.
 

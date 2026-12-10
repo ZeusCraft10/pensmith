@@ -1,10 +1,12 @@
 // bin/lib/exporter.ts — the trace-free export (`pensmith done`).
 //
 // Non-negotiable: no exported document carries a pensmith trace or a trace of
-// the machine it was made on, in any format. Each export is built in a fresh
-// staging folder inside .paper/, scrubbed, scanned by trace-scan.ts, and only
-// then moved into the export folder. Anything the scanner finds refuses the
-// export and nothing is written.
+// the machine it was made on, in any format. The text is first read for
+// pensmith's own marks (markRefusal), whatever format is asked for: a PDF's
+// page text is compressed, so a scan of the finished file cannot read it.
+// Each export is then built in a fresh staging folder inside .paper/,
+// scrubbed, scanned by trace-scan.ts, and only then moved into the export
+// folder. Anything either finds refuses the export and nothing is written.
 //
 // Formats:
 //   md     — always rendered here: one citeproc session over the whole paper
@@ -42,6 +44,7 @@ import { isPandocPresent, isPdfEnginePresent, programToRun, relativeEntryReason,
 import { exportReplacedDir, homeDirs, packageRoot, paperDir, paperFinalStagedFile, realPath } from './paths.js';
 import { describeFinding, EPOCH_W3CDTF, scanExportBuffer, type TraceFormat } from './trace-scan.js';
 import { lastLines, PANDOC_READER, PandocError, runPandoc, TEX_REFUSED_READ, TEX_SANDBOX_ENV, type PandocRunOptions } from './pandoc.js';
+import { pensmithMarks } from './pensmith-marks.js';
 import { commandPattern, unlistedMathCommands } from './tex-math.js';
 import { mathPandocCannotRead, readWithPandoc, type PandocReading } from './verify/pandoc-reading.js';
 import { sha256 } from './verify/verification-record.js';
@@ -584,6 +587,27 @@ export async function pandocRefusal(md: string, format: ExportFormat, prior?: Pa
   );
 }
 
+const TRACE_REFUSAL = 'The exported file would carry a trace of pensmith or of this computer, so it was not written.';
+
+/**
+ * The refusal for pensmith's own marks (its name, the marker round the data
+ * its prompts show, a path in its paper folder) in the text an export is made
+ * from, or null when it holds none. `name` names the text in the refusal.
+ *
+ * The finished files are scanned too, but a scan of a file reads only what
+ * the format leaves readable: TeX compresses a PDF's page text, so a mark in
+ * a paper's body was in no byte the scan saw. The text is the same for every
+ * format, so it is read here, before any is made: as written, and as Pandoc
+ * prints it (`reading`: Pandoc's reading of the text, when there is one),
+ * where a character reference or an escape spells a mark the text does not.
+ */
+export function markRefusal(md: string, name: string, reading?: PandocReading): ExportError | null {
+  const printed = reading?.status === 'read' ? reading.prose.text : '';
+  const marks = pensmithMarks(`${md}\n${printed}`);
+  if (marks.length === 0) return null;
+  return new ExportError('trace-found', TRACE_REFUSAL, marks.map((m) => `${name}: ${m.what}: ${m.match}`));
+}
+
 /** Turn unknown narrative `@word`s into plain text so Pandoc does not cite them. */
 function escapeUncited(md: string, ignored: readonly Citation[]): string {
   let out = md;
@@ -596,6 +620,8 @@ function escapeUncited(md: string, ignored: readonly Citation[]): string {
 async function pandocExport(
   stage: string,
   stem: string,
+  /** The manuscript's file name, for a refusal. */
+  name: string,
   md: string,
   cites: readonly Citation[],
   ignored: readonly Citation[],
@@ -605,7 +631,9 @@ async function pandocExport(
   let manuscript = escapeUncited(md, ignored).replace(/\s+$/, '');
   if (cites.length > 0) manuscript += `\n\n## ${referencesHeading(style)}\n\n::: {#refs}\n:::`;
   manuscript += '\n';
-  const refusal = await pandocRefusal(manuscript, format);
+  const reading = await readWithPandoc(manuscript);
+  // What Pandoc or TeX would read or run comes first: it says more of a text that holds both.
+  const refusal = await pandocRefusal(manuscript, format, reading) ?? markRefusal(md, name, reading);
   if (refusal) throw refusal;
   await atomicWriteFile(join(stage, 'manuscript.md'), manuscript, STAGED);
 
@@ -980,6 +1008,13 @@ export async function exportDraft(opts: ExportOptions): Promise<ExportResult> {
   const unavailable = formatUnavailable(format, pandoc, paper);
   if (unavailable) throw new ExportError('missing-tool', `${unavailable.reason} ${unavailable.remedy}`);
 
+  // pensmith's own marks refuse the text itself, whatever format is asked
+  // for. An export Pandoc makes reads them with Pandoc's reading of the text
+  // as well (pandocExport); the others are made from the text as written.
+  const byPandoc = format !== 'md' && !(format === 'latex' && !pandoc);
+  const marked = byPandoc ? null : markRefusal(md, basename(inputPath));
+  if (marked) throw marked;
+
   const stage = await makeTempDir(paper, STAGE_PREFIX);
   try {
     const files: string[] = [];
@@ -990,16 +1025,14 @@ export async function exportDraft(opts: ExportOptions): Promise<ExportResult> {
     }
 
     let outputFile: string;
-    let pandocUsed = false;
     if (format === 'md') {
       outputFile = join(stage, `${stem}.md`);
       await atomicWriteFile(outputFile, renderMarkdown(prepareOffline(md, cites, exported, style)), STAGED);
-    } else if (format === 'latex' && !pandoc) {
+    } else if (!byPandoc) {
       outputFile = join(stage, `${stem}.tex`);
       await atomicWriteFile(outputFile, renderLatex(prepareOffline(md, cites, exported, style)), STAGED);
     } else {
-      outputFile = await pandocExport(stage, stem, md, cites, ignored, style, format);
-      pandocUsed = true;
+      outputFile = await pandocExport(stage, stem, basename(inputPath), md, cites, ignored, style, format);
     }
     files.push(outputFile);
 
@@ -1015,11 +1048,7 @@ export async function exportDraft(opts: ExportOptions): Promise<ExportResult> {
       await Promise.all(files.map((f, i) => scanExportBuffer(bytes[i]!, basename(f), traceFormat(f), ctx)))
     ).flat();
     if (findings.length > 0) {
-      throw new ExportError(
-        'trace-found',
-        'The exported file would carry a trace of pensmith or of this computer, so it was not written.',
-        findings.map(describeFinding),
-      );
+      throw new ExportError('trace-found', TRACE_REFUSAL, findings.map(describeFinding));
     }
 
     // Replace the previous export, whole or not at all: no stale file from
@@ -1038,7 +1067,7 @@ export async function exportDraft(opts: ExportOptions): Promise<ExportResult> {
     return {
       outputPath: join(exportDir, basename(outputFile)),
       format,
-      pandocUsed,
+      pandocUsed: byPandoc,
       ...(exported.length > 0
         ? { bibPath: join(exportDir, 'CITATIONS.bib'), risPath: join(exportDir, 'CITATIONS.ris') }
         : {}),
