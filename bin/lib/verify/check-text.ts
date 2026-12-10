@@ -8,20 +8,24 @@
 // reader cannot convert, which Pandoc prints as typed, and a citation typed
 // as text, of any kind, that Pandoc prints where the grammar's own reading
 // of the draft found none), Pass 3 (each quotation word for word in its
-// open-access source), and a search for YAML metadata blocks, which Pandoc
-// would read as document metadata (metadata-block.ts). No model is involved.
+// open-access source), a search for YAML metadata blocks, which Pandoc
+// would read as document metadata (metadata-block.ts), and one for a div
+// Pandoc would fill with the reference list (refs-container.ts). No model is
+// involved.
 
 import { citedKeys, findCitations, findQuotes } from '../citation-grammar.js';
 import { runPass1, type Bib, type Pass1Result } from './pass1.js';
 import { runPass3, type Pass3Result } from './pass3.js';
 import { compareReadings, lineList, mathPandocCannotRead, readWithPandoc, type CrossCheck, type PandocReading } from './pandoc-reading.js';
 import { findMetadataBlocks } from '../metadata-block.js';
+import { findRefsContainers } from '../refs-container.js';
 import type { Acknowledgement } from './acknowledgements.js';
 
 export interface CheckedText {
   /**
    * Pass 1's rows, then a blocking row for each quotation only Pandoc reads,
-   * or for Pandoc's failure to read the text, and one for any metadata block.
+   * or for Pandoc's failure to read the text, one for any metadata block and
+   * one for any reference-list container.
    */
   pass1: Pass1Result[];
   pass3: Pass3Result[];
@@ -61,6 +65,40 @@ export function metadataBlockRows(text: string): Pass1Result[] {
   }];
 }
 
+// Why a reference-list container cannot stay in a text.
+const REFS_CONTAINER_WHY =
+  'Pandoc prints the reference list in every such div, so the list would be printed twice, and sets whatever is typed in the div ' +
+  'as a reference';
+
+/**
+ * What is wrong with `text` when it holds a reference-list container (a div
+ * with the id `refs`, or of the class `csl-bib-body`), or null: where it
+ * opens, by the grammar's reading (refs-container.ts), or that Pandoc reads
+ * one the grammar did not find (`reading`: Pandoc's reading of the text),
+ * and why it cannot stay. `allowed` is how many such divs the text may hold:
+ * the export's own, in the text it gives Pandoc.
+ */
+export function refsContainerProblem(text: string, reading?: PandocReading, allowed = 0): string | null {
+  const found = findRefsContainers(text);
+  const pandocCount = reading?.status === 'read' ? reading.refsContainers : 0;
+  if (found.length <= allowed && pandocCount <= allowed) return null;
+  const where = found.length > allowed
+    ? `${lineList(found.map((c) => c.line))} open${found.length === 1 ? 's' : ''}`
+    : 'Pandoc reads in the text';
+  return `${where} a container for the reference list (a div with the id refs, written ::: {#refs} or <div id="refs">, or of the class ` +
+    `csl-bib-body): ${REFS_CONTAINER_WHY}`;
+}
+
+/** One blocking row for the reference-list containers in a text (refsContainerProblem), or none. */
+export function refsContainerRows(text: string, reading?: PandocReading): Pass1Result[] {
+  const problem = refsContainerProblem(text, reading);
+  if (problem === null) return [];
+  return [{
+    citekey: 'reference-list container', verdict: 'UNPARSEABLE', titleJW: 0, authorJW: 0,
+    reason: `${problem} — delete the div and its text: the export adds the reference list itself, from CITATIONS.bib`,
+  }];
+}
+
 /**
  * The TeX of each formula in `reading` that Pandoc's math reader cannot
  * convert, which Pandoc prints as typed: every formula when the reader could
@@ -91,7 +129,7 @@ export async function checkCitationsAndQuotes(text: string, opts: CheckTextOptio
     unconvertedMath: await unconverted,
     ...(reading.status === 'read' ? { pandocProse: reading.prose } : {}),
   });
-  pass1.push(...cross.rows, ...metadataBlockRows(text));
+  pass1.push(...cross.rows, ...metadataBlockRows(text), ...refsContainerRows(text, reading));
   const pass3 = opts.pass3 === false
     ? []
     : await runPass3(text, opts.bib.entries, opts.bib.fields);

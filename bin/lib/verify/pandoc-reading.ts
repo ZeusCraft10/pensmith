@@ -38,6 +38,7 @@ import {
 } from '../citation-grammar.js';
 import { decodeEntities } from '../csl-html.js';
 import { ENTITY_NAME } from '../html-entities.js';
+import { REFS_CLASS, REFS_ID } from '../refs-container.js';
 import { checkedWordCount, MIN_SHORT_WORDS } from './quote-match.js';
 import { oneLine } from './verdict-rows.js';
 import type { Pass1Result } from './pass1.js';
@@ -70,6 +71,8 @@ export type PandocReading =
     math: PandocMath[];
     /** The text Pandoc prints as prose (printedProse), with what the grammar needs to read typed citations in it. */
     prose: PrintedProse;
+    /** How many divs it reads that citeproc fills, or a writer sets, as the reference list (refs-container.ts). */
+    refsContainers: number;
     /** The version of Pandoc's document format it wrote, to give a document back to it. */
     apiVersion: unknown;
   }
@@ -233,12 +236,17 @@ const BLOCKS = new Set([
   'Div', 'Table', 'Figure', 'MetaInlines', 'MetaBlocks', 'MetaString',
 ]);
 
-/** Every key Pandoc cites in `doc`, every quotation it reads, every image's address and every formula, each in order, and its prose. */
-function readAst(doc: unknown): { keys: string[]; quotes: PandocQuote[]; images: string[]; math: PandocMath[]; prose: PrintedProse } {
+/**
+ * Every key Pandoc cites in `doc`, every quotation it reads, every image's
+ * address and every formula, each in order, its prose, and how many of its
+ * divs are a reference-list container.
+ */
+function readAst(doc: unknown): { keys: string[]; quotes: PandocQuote[]; images: string[]; math: PandocMath[]; prose: PrintedProse; refsContainers: number } {
   const keys: string[] = [];
   const quotes: PandocQuote[] = [];
   const images: string[] = [];
   const math: PandocMath[] = [];
+  let refsContainers = 0;
   // The words printed so far in the block being read, and its inline
   // quotations, each with where its words end, to take the words after it.
   let block: { words: string[]; open: Array<{ q: PandocQuote; end: number }> } = { words: [], open: [] };
@@ -276,6 +284,10 @@ function readAst(doc: unknown): { keys: string[]; quotes: PandocQuote[]; images:
       math.push({ display: isNode(kind) && kind.t === 'DisplayMath', tex: String(tex) });
     }
     if (NOT_QUOTED_TEXT.has(t)) return;
+    if (t === 'Div') {
+      const [id, classes] = (n.c as unknown[])[0] as [unknown, unknown];
+      if (id === REFS_ID || (Array.isArray(classes) && classes.includes(REFS_CLASS))) refsContainers += 1;
+    }
     if (t === 'Quoted') {
       const inner = (n.c as unknown[])[1];
       const q: PandocQuote = { block: false, text: oneLine(printedText(inner)).trim(), nested: inQuote, before: block.words.slice(-CONTEXT_WORDS), after: [] };
@@ -294,7 +306,7 @@ function readAst(doc: unknown): { keys: string[]; quotes: PandocQuote[]; images:
     else for (const v of Object.values(n)) walk(v, inQuote);
   };
   walk(doc, false);
-  return { keys, quotes, images, math, prose: printedProse(doc) };
+  return { keys, quotes, images, math, prose: printedProse(doc), refsContainers };
 }
 
 // Pandoc older than 2.15 has no sandbox. Reading markdown into JSON reads no

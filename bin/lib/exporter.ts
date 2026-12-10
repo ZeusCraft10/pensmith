@@ -47,6 +47,8 @@ import { lastLines, PANDOC_READER, PandocError, runPandoc, TEX_REFUSED_READ, TEX
 import { pensmithMarks } from './pensmith-marks.js';
 import { commandPattern, unlistedMathCommands } from './tex-math.js';
 import { mathPandocCannotRead, readWithPandoc, type PandocReading } from './verify/pandoc-reading.js';
+import { refsContainerProblem } from './verify/check-text.js';
+import { REFS_ID } from './refs-container.js';
 import { sha256 } from './verify/verification-record.js';
 
 // PKG_ROOT — templates/citation-styles/ resolves against the install root.
@@ -608,6 +610,23 @@ export function markRefusal(md: string, name: string, reading?: PandocReading): 
   return new ExportError('trace-found', TRACE_REFUSAL, marks.map((m) => `${name}: ${m.what}: ${m.match}`));
 }
 
+/**
+ * The refusal for a reference-list container in the text an export is made
+ * from (refsContainerProblem), or null. The export adds the one such div the
+ * reference list belongs in; `own` is how many of those `md` holds (it is
+ * the text given to Pandoc), and `reading` Pandoc's reading of it.
+ */
+function refsContainerRefusal(md: string, reading?: PandocReading, own = 0): ExportError | null {
+  const problem = refsContainerProblem(md, reading, own);
+  if (problem === null) return null;
+  return new ExportError(
+    'invalid-input',
+    'The paper holds a container for the reference list, which pensmith does not export: only the reference list the export adds ' +
+      'itself, from CITATIONS.bib, may be printed as one. Delete the div and its text.',
+    [problem],
+  );
+}
+
 /** Turn unknown narrative `@word`s into plain text so Pandoc does not cite them. */
 function escapeUncited(md: string, ignored: readonly Citation[]): string {
   let out = md;
@@ -629,11 +648,15 @@ async function pandocExport(
   format: 'docx' | 'pdf' | 'latex',
 ): Promise<string> {
   let manuscript = escapeUncited(md, ignored).replace(/\s+$/, '');
-  if (cites.length > 0) manuscript += `\n\n## ${referencesHeading(style)}\n\n::: {#refs}\n:::`;
+  // The one div citeproc is to fill with the reference list.
+  const ownRefs = cites.length > 0 ? 1 : 0;
+  if (ownRefs > 0) manuscript += `\n\n## ${referencesHeading(style)}\n\n::: {#${REFS_ID}}\n:::`;
   manuscript += '\n';
   const reading = await readWithPandoc(manuscript);
   // What Pandoc or TeX would read or run comes first: it says more of a text that holds both.
-  const refusal = await pandocRefusal(manuscript, format, reading) ?? markRefusal(md, name, reading);
+  const refusal = await pandocRefusal(manuscript, format, reading)
+    ?? markRefusal(md, name, reading)
+    ?? refsContainerRefusal(manuscript, reading, ownRefs);
   if (refusal) throw refusal;
   await atomicWriteFile(join(stage, 'manuscript.md'), manuscript, STAGED);
 
@@ -1009,11 +1032,12 @@ export async function exportDraft(opts: ExportOptions): Promise<ExportResult> {
   if (unavailable) throw new ExportError('missing-tool', `${unavailable.reason} ${unavailable.remedy}`);
 
   // pensmith's own marks refuse the text itself, whatever format is asked
-  // for. An export Pandoc makes reads them with Pandoc's reading of the text
-  // as well (pandocExport); the others are made from the text as written.
+  // for, and so does a container for the reference list. An export Pandoc
+  // makes reads them with Pandoc's reading of the text as well
+  // (pandocExport); the others are made from the text as written.
   const byPandoc = format !== 'md' && !(format === 'latex' && !pandoc);
-  const marked = byPandoc ? null : markRefusal(md, basename(inputPath));
-  if (marked) throw marked;
+  const refused = byPandoc ? null : markRefusal(md, basename(inputPath)) ?? refsContainerRefusal(md);
+  if (refused) throw refused;
 
   const stage = await makeTempDir(paper, STAGE_PREFIX);
   try {
