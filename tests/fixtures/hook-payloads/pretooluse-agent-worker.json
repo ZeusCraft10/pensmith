@@ -1,0 +1,18 @@
+{
+  "session_id": "{{SESSION_ID}}",
+  "transcript_path": "{{HOME}}/.claude/projects/{{PROJECT_SLUG}}/{{SESSION_ID}}.jsonl",
+  "cwd": "{{PROJECT}}",
+  "prompt_id": "{{PROMPT_ID}}",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PreToolUse",
+  "tool_name": "Agent",
+  "tool_input": {
+    "description": "Draft section 01-intro",
+    "prompt": "Read the brief at {{PROJECT}}/.paper/work/sections/01-intro/984ee3ad0cf268dec7941d47a3c57d80/BRIEF.md and write your answer to {{PROJECT}}/.paper/work/sections/01-intro/984ee3ad0cf268dec7941d47a3c57d80/OUTPUT.json.",
+    "subagent_type": "pensmith:worker"
+  },
+  "tool_use_id": "{{TOOL_USE_ID}}"
+}
