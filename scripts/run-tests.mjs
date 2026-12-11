@@ -16,6 +16,10 @@
 //     that writes a paper's files where the cwd is would put a .paper folder
 //     in the repository. The run fails when one appears, naming the files that
 //     were running.
+//   - A test must behave the same in CI, in a plain shell and in Claude Code's
+//     Bash tool, where implementers run it. The variables that tell pensmith it
+//     is inside Claude Code (scripts/test-env.mjs) are removed from every test
+//     file's environment.
 //   - Counts and the exit status come from the test events, not from TAP.
 //     Each file runs in its own process with scripts/test-reporter.mjs, which
 //     writes that file's results as JSON; a test that prints TAP-looking text
@@ -27,6 +31,7 @@ import { spawn } from 'node:child_process';
 import { availableParallelism, tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { HOST_ENV_VARS } from './test-env.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..');
@@ -96,6 +101,10 @@ const isolated = {
   TEMP: 'tmp',
 };
 const env = { ...process.env };
+// Inside Claude Code pensmith calls no model, and this runner is mostly
+// started from Claude Code's Bash tool. No test file sees that session: a
+// test that means "inside Claude Code" sets the variables itself.
+for (const k of HOST_ENV_VARS) delete env[k];
 for (const [k, sub] of Object.entries(isolated)) {
   const dir = path.join(runRoot, sub);
   mkdirSync(dir, { recursive: true });

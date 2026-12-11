@@ -9,14 +9,18 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { HOST_ENV_VARS } from '../../bin/lib/host.js';
 
 const PENSMITH_TS = fileURLToPath(new URL('../../bin/pensmith.ts', import.meta.url));
 const TSX = import.meta.resolve('tsx');
 
 /**
- * Environment for a spawned CLI: a copy of this process's, with HOME, the XDG
- * directories and LOCALAPPDATA pointed at one fresh temp directory, then
- * `overrides` applied (undefined deletes the variable).
+ * Environment for a spawned CLI: a copy of this process's without the
+ * variables that say "inside Claude Code" (the CLI calls no model there, and
+ * a test must not get that from the shell it happens to be run from), with
+ * HOME, the XDG directories and LOCALAPPDATA pointed at one fresh temp
+ * directory, then `overrides` applied (undefined deletes the variable). A
+ * test of the CLI inside Claude Code names the variable in `overrides`.
  */
 export function isolatedCliEnv(
   overrides: Record<string, string | undefined>,
@@ -24,6 +28,7 @@ export function isolatedCliEnv(
 ): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined) env[k] = v;
+  for (const k of HOST_ENV_VARS) delete env[k];
   const home = mkdtempSync(join(tmpdir(), homePrefix));
   for (const k of ['HOME', 'XDG_DATA_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'LOCALAPPDATA']) env[k] = home;
   for (const [k, v] of Object.entries(overrides)) {

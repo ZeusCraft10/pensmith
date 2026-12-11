@@ -6,48 +6,11 @@
 // fixture test files, and reads what it reports. The fixture repository links
 // node_modules from this one, so tsx resolves as it does here.
 
-import { test, type TestContext } from 'node:test';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const REPO = fileURLToPath(new URL('..', import.meta.url));
-
-interface Run { status: number | null; out: string }
-
-/** A temp folder that is removed when test `t` ends, whether it passed or not. */
-function tempDir(t: TestContext, prefix: string): string {
-  const dir = mkdtempSync(path.join(tmpdir(), prefix));
-  // The node_modules link is removed, not followed.
-  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
-  return dir;
-}
-
-/** A throwaway repository holding the runner and `files` (name → source) under tests/. */
-function fixtureRepo(t: TestContext, files: Record<string, string>): string {
-  const repo = tempDir(t, 'pensmith-runner-repo-');
-  mkdirSync(path.join(repo, 'scripts'));
-  for (const f of readdirSync(path.join(REPO, 'scripts'))) {
-    if (f === 'run-tests.mjs' || f.startsWith('test-')) cpSync(path.join(REPO, 'scripts', f), path.join(repo, 'scripts', f));
-  }
-  symlinkSync(path.join(REPO, 'node_modules'), path.join(repo, 'node_modules'), 'junction');
-  mkdirSync(path.join(repo, 'tests'));
-  for (const [name, src] of Object.entries(files)) writeFileSync(path.join(repo, 'tests', name), src);
-  return repo;
-}
-
-function runRunner(repo: string, env: Record<string, string> = {}, args: string[] = []): Run {
-  const r = spawnSync(process.execPath, [path.join(repo, 'scripts', 'run-tests.mjs'), ...args], {
-    cwd: repo,
-    env: { ...process.env, ...env },
-    encoding: 'utf8',
-    timeout: 120_000,
-  });
-  return { status: r.status, out: `${r.stdout ?? ''}${r.stderr ?? ''}` };
-}
+import { fixtureRepo, runRunner, tempDir } from './lib/runner-repo.js';
 
 test('the runner points HOME, the XDG folders, LOCALAPPDATA, the Claude config and the temp folder at its own folder, and removes it', (t) => {
   const report = path.join(tempDir(t, 'pensmith-runner-report-'), 'env.json');
