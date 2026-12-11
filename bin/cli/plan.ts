@@ -18,7 +18,8 @@ import { atomicWriteFile, readFileOrNullSync } from '../lib/atomic-write.js';
 import { sectionPlan, projectRoot } from '../lib/paths.js';
 import { runRevise } from '../lib/revise.js';
 import { proposeSwap } from '../lib/revise-swap.js';
-import { keyMissing, MissingApiKeyError, refuseNoKey, requireKey } from '../lib/anthropic.js';
+import { InsideClaudeCodeError, keyMissing, MissingApiKeyError, refuseNoKey, requireKey } from '../lib/anthropic.js';
+import { insideClaudeCode, refuseInsideClaudeCode } from '../lib/host.js';
 import { loadPrompt, interpolate } from '../lib/prompt-loader.js';
 import { sectionNumberArg, sectionSlugArg } from '../lib/section-slug.js';
 import { isPlaceholderText } from '../lib/placeholder.js';
@@ -33,6 +34,9 @@ import { renderLibraryContext } from '../lib/source-context.js';
 import { lastCheckedOutline } from '../lib/outline-read.js';
 import { planProblems, renderPlan, sectionEntry, SectionPlanSchema, type SectionEntry } from '../lib/plan-store.js';
 import { completeChecked } from '../lib/structured-call.js';
+
+/** What Claude does in place of `plan <N> --revise`, in the words of the refusal given inside Claude Code. */
+const REPAIRS = 'proposes the repair of the flagged citation';
 
 /** The list `plan` reads the section from: the outline, as last checked. */
 type CheckedOutline = ReturnType<typeof lastCheckedOutline>;
@@ -117,9 +121,11 @@ export const planCommand = defineCommand({
     // A change kept for the user's approval is shown or applied with no model
     // call, so it needs no key; otherwise a missing key is said first. A kept
     // change that no longer applies needs a new proposal, which asks for the
-    // key then.
+    // key then. Inside Claude Code the proposal is the session's to make, so
+    // the same two points refuse, before the key is looked for.
     if (args.revise === true) {
       const keptChange = args.yolo !== true && readGate(root, 'revise', n) !== null;
+      if (!keptChange && insideClaudeCode()) return refuseInsideClaudeCode('pensmith plan', REPAIRS);
       const missing = keptChange ? null : await keyMissing();
       if (missing !== null) return refuseNoKey('plan', missing);
       let result: Awaited<ReturnType<typeof runRevise>>;
@@ -130,13 +136,16 @@ export const planCommand = defineCommand({
           slug,
           yolo: args.yolo === true,
           // The key is checked again before each proposal, so one removed
-          // between --yolo's attempts stops the next one.
+          // between --yolo's attempts stops the next one. Inside Claude Code
+          // no proposal is asked for, and the key is not looked for.
           proposeSwap: async (vars, paperRoot) => {
+            if (insideClaudeCode()) throw new InsideClaudeCodeError();
             await requireKey();
             return proposeSwap(vars, paperRoot);
           },
         });
       } catch (e) {
+        if (e instanceof InsideClaudeCodeError) return refuseInsideClaudeCode('pensmith plan', REPAIRS);
         if (e instanceof MissingApiKeyError) return refuseNoKey('plan', e);
         throw e;
       }
@@ -158,6 +167,8 @@ export const planCommand = defineCommand({
       return { ok: !result.retryExhausted && !refused, mode: 'revise', ...result };
     }
 
+    // Inside Claude Code the session plans, not this process.
+    if (insideClaudeCode()) return refuseInsideClaudeCode('pensmith plan', 'plans this section');
     // Without a key there is no planner to ask, and plan says so.
     const missing = await keyMissing();
     if (missing !== null) return refuseNoKey('plan', missing);

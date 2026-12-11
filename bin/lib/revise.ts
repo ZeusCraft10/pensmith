@@ -80,6 +80,8 @@ import { assignedSourcesFrom } from './plan-status.js';
 import type { SourceCandidate } from './schemas/source-candidate.js';
 import { closeGate, gateStillApplies, openGate, readGate, type GateRecord } from './gates.js';
 import { canAskInTerminal } from './prompts.js';
+import { InsideClaudeCodeError } from './generator.js';
+import { insideClaudeCode } from './host.js';
 import { sha256 } from './verify/verification-record.js';
 import { clearReviseOutcome, recordReviseOutcome } from './revise-outcome.js';
 
@@ -969,6 +971,9 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
       await closeGate(opts.paperRoot, 'revise', opts.n);
       return settle(checked.proposal, prepared, accepted);
     }
+    // An unanswered change that no longer applies is dropped for a new
+    // proposal. Inside Claude Code none is made here, so it is left as it is.
+    if (!kept.answer && insideClaudeCode()) throw new InsideClaudeCodeError();
     await closeGate(opts.paperRoot, 'revise', opts.n);
     if (kept.answer) {
       return {
@@ -977,6 +982,7 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
       };
     }
   } else if (kept) {
+    if (insideClaudeCode()) throw new InsideClaudeCodeError();
     await closeGate(opts.paperRoot, 'revise', opts.n);
   }
 

@@ -1,0 +1,377 @@
+// tests/tier1-refusal.test.ts — inside Claude Code pensmith calls no model.
+//
+// There the user's own session does the writing, so the pensmith process must
+// never reach a provider, with or without an API key in the environment. Each
+// case runs the real CLI with the variable Claude Code sets, a dummy key, and a
+// generator that records any call made to it (tests/lib/trap-generator.ts).
+// One paper is taken from an empty folder to a verified section by a terminal
+// run with a scripted model; at every stage the command that would need a
+// model is first run "inside Claude Code", where it must exit 2, say what to
+// do instead, print nothing on stdout and leave every file of .paper/ as it
+// was. The steps that need no model still run there: an outline table the
+// user wrote is taken in, and verify checks every citation, with its two
+// advisory judges marked "not judged" instead of failing. A proposal or a
+// repair kept for the user's answer is still there after a refused run.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { _setGeneratorForTest, complete } from '../bin/lib/anthropic.js';
+import { InsideClaudeCodeError } from '../bin/lib/generator.js';
+import { importBibliography, updateLibrary } from '../bin/lib/library.js';
+import { runResearchOrchestrator } from '../bin/lib/research-orchestrator.js';
+import type { SourceCandidate } from '../bin/lib/schemas/source-candidate.js';
+import { renderPass2Section, runPass2 } from '../bin/lib/verify/pass2.js';
+import { extractClaimsFromParagraph, renderPass4Section, runPass4 } from '../bin/lib/verify/pass4.js';
+import { scriptedCli, type CliStreams } from './lib/cli-env.js';
+import { fileHashes } from './lib/files.js';
+import { INTAKE_ANSWERS_JSON } from './lib/intake-answers.js';
+import { outlineTable } from './lib/outline-fixture.js';
+import { corpusEntries, FABRICATED_BIB } from './lib/verify-cli.js';
+
+const TRAP = fileURLToPath(new URL('./lib/trap-generator.ts', import.meta.url));
+const SCRIPTED = fileURLToPath(new URL('./lib/redo-generator.ts', import.meta.url));
+const JOURNEY = fileURLToPath(new URL('./lib/journey-generator.ts', import.meta.url));
+
+type Cli = (cwd: string, args: readonly string[]) => CliStreams;
+
+/** A paper's folder, the two CLIs that work on it, and where a model call made inside Claude Code would show. */
+interface Bench {
+  root: string;
+  paper: string;
+  /** The CLI as Claude Code's Bash tool runs it: `host` set, a key in the environment, the trap for a model. */
+  inside: Cli;
+  /** The CLI in a terminal, with the scripted model. */
+  terminal: Cli;
+  trapLog: string;
+}
+
+function bench(host: Record<string, string>, terminalModel = SCRIPTED): Bench {
+  const root = mkdtempSync(join(tmpdir(), 'pensmith-tier1-refusal-'));
+  const trapLog = join(mkdtempSync(join(tmpdir(), 'pensmith-tier1-trap-')), 'calls.jsonl');
+  writeFileSync(join(root, 'assignment.txt'), 'Write a 1,500-word review of array computing in scientific Python.\n');
+  return {
+    root,
+    paper: join(root, '.paper'),
+    // scriptedCli puts a dummy key in ANTHROPIC_API_KEY: a key changes nothing.
+    inside: scriptedCli(TRAP, { PENSMITH_TRAP_LOG: trapLog, ...host }),
+    terminal: scriptedCli(terminalModel),
+    trapLog,
+  };
+}
+
+/**
+ * Every file under .paper/ → its SHA-256, or null when there is no .paper/.
+ * `withLog: false` leaves SESSION.log out, for a run given --yolo: its cost
+ * estimate is made before any step runs, and SESSION.log notes the reads made
+ * for it.
+ */
+function snapshot(b: Bench, withLog = true): Map<string, string> | null {
+  if (!existsSync(b.paper)) return null;
+  const files = fileHashes(b.paper);
+  if (!withLog) files.delete('SESSION.log');
+  return files;
+}
+
+/** `args` inside Claude Code is refused: exit 2, what to do instead on stderr, nothing on stdout, no model call, .paper/ unchanged. */
+function refusedInside(b: Bench, args: string[]): void {
+  const what = `pensmith ${args.join(' ')}`.trim();
+  const withLog = !args.includes('--yolo');
+  const before = snapshot(b, withLog);
+  const r = b.inside(b.root, args);
+  const out = `${what}\n${r.stdout}${r.stderr}`;
+  assert.equal(existsSync(b.trapLog), false, `${what} called the model inside Claude Code:\n${out}`);
+  assert.equal(r.status, 2, out);
+  assert.match(r.stderr, /inside Claude Code pensmith does not call a model, with or without an API key/, out);
+  assert.match(r.stderr, /\/pensmith\b/, `stderr says what the user types:\n${out}`);
+  assert.match(r.stderr, /`next --json`/, `stderr says what Claude runs:\n${out}`);
+  assert.equal(r.stdout, '', out);
+  // The key is not read, so nothing is said of it.
+  assert.doesNotMatch(r.stderr, /ANTHROPIC_API_KEY|sk-ant|no LLM key/, out);
+  assert.deepEqual(snapshot(b, withLog), before, `${what} changed .paper/ although it was refused`);
+}
+
+/** `args` in a terminal, or inside Claude Code for a step that needs no model, exits `status`. */
+function runs(cli: Cli, b: Bench, args: string[], status = 0): CliStreams {
+  const r = cli(b.root, args);
+  assert.equal(r.status, status, `pensmith ${args.join(' ')}\n${r.stdout}${r.stderr}`);
+  assert.equal(existsSync(b.trapLog), false, `pensmith ${args.join(' ')} called the model inside Claude Code`);
+  return r;
+}
+
+const SECTION = join('sections', '01-arrays');
+
+test('inside Claude Code no generator is called and no paper file changes', async () => {
+  const b = bench({ CLAUDECODE: '1' });
+  const verification = (): string => readFileSync(join(b.paper, SECTION, 'VERIFICATION.md'), 'utf8');
+
+  // An empty folder with the assignment: intake would ask the clarifier.
+  refusedInside(b, ['new']);
+  // The loop a terminal runs is never run here, whatever its next step is.
+  refusedInside(b, ['next']);
+  refusedInside(b, []);
+  assert.equal(existsSync(b.paper), false, 'nothing was started');
+
+  // Intake with every answer given needs no model, and runs.
+  runs(b.inside, b, ['new', '--answers', INTAKE_ANSWERS_JSON]);
+  refusedInside(b, ['research']);
+  refusedInside(b, ['research', '--yolo']);
+  refusedInside(b, ['resume']);
+
+  // A library, as `add` builds it: the outline can now be proposed, by a model.
+  await updateLibrary(b.root, (lib, at) => importBibliography(lib, `${corpusEntries(['numpy-braced'])}\n${FABRICATED_BIB}`, at, 'refs.bib'));
+  refusedInside(b, ['outline']);
+  refusedInside(b, ['outline', '--force']);
+
+  // A table the user wrote is taken in with no model.
+  writeFileSync(join(b.paper, 'OUTLINE.md'), outlineTable([{ n: 1, slug: 'arrays', title: 'Array Computing', sources: ['numpy-braced', 'smith2024attention'] }], 'Array Computing in Python'));
+  const tookIn = runs(b.inside, b, ['outline']);
+  assert.match(tookIn.stdout, /took in the 1 section\(s\) of OUTLINE\.md/, tookIn.stdout + tookIn.stderr);
+
+  refusedInside(b, ['plan', '1']);
+  refusedInside(b, ['plan', '1', '--force']);
+  refusedInside(b, []);
+  runs(b.terminal, b, ['plan', '1', '--yolo']);
+
+  // A planned section stays planned: write changes its status only once it may draft.
+  refusedInside(b, ['write', '1']);
+  refusedInside(b, ['write']);
+  refusedInside(b, ['next']);
+  runs(b.terminal, b, ['write', '1']);
+
+  // The next step is verify, which needs no model: the terminal's loop is refused all the same.
+  refusedInside(b, ['next']);
+  refusedInside(b, []);
+  refusedInside(b, ['write', '1', '--force']);
+
+  // verify checks every citation with no model; its two judges say they did not run.
+  runs(b.inside, b, ['verify', '1']);
+  assert.match(verification(), /^Status: verified$/m, verification());
+  assert.match(verification(), /\| numpy-braced \|[^\n]*\*\*UNCLEAR\*\* \| not judged: no model is called inside Claude Code \|/, verification());
+  assert.doesNotMatch(verification(), /LLM error/, verification());
+  // In a terminal the same judges run.
+  runs(b.terminal, b, ['verify', '1']);
+  assert.match(verification(), /\| numpy-braced \|[^\n]*\*\*SUPPORTED\*\*/, verification());
+  assert.doesNotMatch(verification(), /not judged/, verification());
+
+  // The author cites a work no registry holds: verify still blocks it here.
+  const draft = join(b.paper, SECTION, 'DRAFT.md');
+  writeFileSync(draft, `${readFileSync(draft, 'utf8').trimEnd()} A later study agrees [@smith2024attention].\n`);
+  runs(b.inside, b, ['verify', '1'], 2);
+  assert.match(verification(), /^Status: failed$/m, verification());
+  assert.match(verification(), /smith2024attention: \*\*FABRICATED\*\*/, verification());
+  assert.match(verification(), /not judged: no model is called inside Claude Code/, verification());
+  assert.doesNotMatch(verification(), /LLM error/, verification());
+
+  // The repair is a model's proposal.
+  refusedInside(b, ['plan', '1', '--revise']);
+  refusedInside(b, ['plan', '1', '--revise', '--yolo']);
+  refusedInside(b, ['next']);
+
+  // A terminal with no one to ask keeps the proposed repair for the user's answer.
+  const kept = runs(b.terminal, b, ['plan', '1', '--revise'], 3);
+  assert.match(kept.stdout, /"pending":\s*"revise-approval"/, kept.stdout + kept.stderr);
+  // Showing the kept repair again asks no model, so it runs here too.
+  const shown = runs(b.inside, b, ['plan', '1', '--revise'], 3);
+  assert.match(shown.stdout, /"pending":\s*"revise-approval"/, shown.stdout + shown.stderr);
+  // --yolo would put a new proposal in its place: refused, and the kept one stays.
+  refusedInside(b, ['plan', '1', '--revise', '--yolo']);
+  // The draft changes under it, so it no longer applies and a new one would be a model's.
+  writeFileSync(draft, `${readFileSync(draft, 'utf8').trimEnd()} More follows.\n`);
+  refusedInside(b, ['plan', '1', '--revise']);
+  // In a terminal the repair is made again and applied.
+  runs(b.terminal, b, ['plan', '1', '--revise', '--yolo']);
+});
+
+test('an outline kept for approval is still there after a refused run', async () => {
+  const b = bench({ CLAUDECODE: '1' }, JOURNEY);
+  runs(b.inside, b, ['new', '--answers', INTAKE_ANSWERS_JSON]);
+  // The two works the scripted outline assigns, by title.
+  const bib = [
+    '@article{leuchtner2022visible, title={Visible Islands in Planar Point Sets}, author={Leuchtner, Sophie}, year={2022}, journal={Studia}, doi={10.1556/012.2022.01524}}',
+    '@incollection{fabila2012covering, title={Covering Islands in Plane Point Sets}, author={Fabila-Monroy, Ruy}, year={2012}, booktitle={Computational Geometry}, doi={10.1007/978-3-642-34191-5_21}}',
+  ].join('\n');
+  await updateLibrary(b.root, (lib, at) => importBibliography(lib, bib, at, 'refs.bib'));
+
+  // A terminal with no one to ask keeps the proposed outline for the user's answer.
+  const kept = runs(b.terminal, b, ['outline'], 3);
+  assert.match(kept.stdout, /"pending":\s*"outline-approval"/, kept.stdout + kept.stderr);
+  // Showing it again asks no model.
+  const shown = runs(b.inside, b, ['outline'], 3);
+  assert.match(shown.stdout, /"pending":\s*"outline-approval"/, shown.stdout + shown.stderr);
+  // --force and --yolo each ask for a new proposal in its place: refused, and the kept one stays.
+  refusedInside(b, ['outline', '--force']);
+  refusedInside(b, ['outline', '--yolo']);
+  const still = runs(b.inside, b, ['outline'], 3);
+  assert.equal(still.stdout, shown.stdout, 'the same proposal is shown');
+});
+
+test('CLAUDE_CODE_CHILD_SESSION alone means inside Claude Code too', async () => {
+  const b = bench({ CLAUDE_CODE_CHILD_SESSION: '1' });
+  refusedInside(b, ['new']);
+  refusedInside(b, []);
+  refusedInside(b, ['next']);
+
+  runs(b.inside, b, ['new', '--answers', INTAKE_ANSWERS_JSON]);
+  await updateLibrary(b.root, (lib, at) => importBibliography(lib, corpusEntries(['numpy-braced']), at, 'refs.bib'));
+  writeFileSync(join(b.paper, 'OUTLINE.md'), outlineTable([{ n: 1, slug: 'arrays', title: 'Array Computing', sources: ['numpy-braced'] }], 'Array Computing in Python'));
+  runs(b.inside, b, ['outline']);
+  runs(b.terminal, b, ['plan', '1', '--yolo']);
+  refusedInside(b, ['write', '1']);
+  runs(b.terminal, b, ['write', '1']);
+
+  runs(b.inside, b, ['verify', '1']);
+  const verification = readFileSync(join(b.paper, SECTION, 'VERIFICATION.md'), 'utf8');
+  assert.match(verification, /not judged: no model is called inside Claude Code/, verification);
+  assert.doesNotMatch(verification, /LLM error/, verification);
+});
+
+test('complete() throws the typed refusal inside Claude Code, before any generator, key or placeholder', async () => {
+  const names = ['CLAUDECODE', 'CLAUDE_CODE_CHILD_SESSION', 'ANTHROPIC_API_KEY', 'PENSMITH_NO_LLM'] as const;
+  const saved = Object.fromEntries(names.map((k) => [k, process.env[k]]));
+  let asked = 0;
+  _setGeneratorForTest({
+    async generate() {
+      asked += 1;
+      throw new Error('a model call was made');
+    },
+  });
+  const call = {
+    system: 'You draft a section.',
+    messages: [{ role: 'user' as const, content: 'Write section 1.' }],
+    role: 'write' as const,
+    // The call's cost cap and ledger are a paper's: not this repository's.
+    paperRoot: mkdtempSync(join(tmpdir(), 'pensmith-tier1-complete-')),
+  };
+  try {
+    for (const k of names) delete process.env[k];
+    // Outside Claude Code the same call reaches the generator.
+    await assert.rejects(complete(call), /a model call was made/);
+    assert.equal(asked, 1);
+
+    for (const host of ['CLAUDECODE', 'CLAUDE_CODE_CHILD_SESSION'] as const) {
+      for (const also of [{}, { ANTHROPIC_API_KEY: 'sk-ant-test-not-sent' }, { PENSMITH_NO_LLM: '1' }] as Array<Record<string, string>>) {
+        for (const k of names) delete process.env[k];
+        Object.assign(process.env, { [host]: '1' }, also);
+        const label = `${host}=1 ${JSON.stringify(also)}`;
+        await assert.rejects(
+          complete(call),
+          (e: unknown) => {
+            assert.ok(e instanceof InsideClaudeCodeError, `${label}: ${String(e)}`);
+            assert.equal(e.exitCode, 2, label);
+            assert.match(e.message, /inside Claude Code pensmith does not call a model/, label);
+            assert.match(e.message, /\/pensmith\b/, label);
+            assert.match(e.message, /`next --json`/, label);
+            return true;
+          },
+          label,
+        );
+      }
+    }
+    assert.equal(asked, 1, 'no generator was asked inside Claude Code');
+  } finally {
+    _setGeneratorForTest(null);
+    for (const k of names) {
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k];
+    }
+  }
+});
+
+test('inside Claude Code the two judges say "not judged" and ask no model', async () => {
+  const names = ['CLAUDECODE', 'CLAUDE_CODE_CHILD_SESSION', 'PENSMITH_NO_LLM', 'PENSMITH_OFFLINE'] as const;
+  const saved = Object.fromEntries(names.map((k) => [k, process.env[k]]));
+  const cwd = process.cwd();
+  let asked = 0;
+  _setGeneratorForTest({
+    async generate() {
+      asked += 1;
+      throw new Error('a model call was made');
+    },
+  });
+  const NOT_JUDGED = 'not judged: no model is called inside Claude Code';
+  // One cited claim for the support judge, and one sentence with a single claim marker ("is") for the orphan judge.
+  const ambiguous = 'Screen time before bed is common among adolescents today.';
+  assert.equal(extractClaimsFromParagraph(ambiguous)[0]?.claimConfidence, 'AMBIGUOUS');
+  const draft = `Screen time before bed shortens sleep in adolescents [@smith2024].\n\n${ambiguous}\n`;
+  const bib = new Map([['smith2024', { title: 'Sleep and screens', abstract: 'We measured sleep in 400 adolescents.' }]]);
+  try {
+    for (const k of names) delete process.env[k];
+    // The judges' cost rows belong to a paper: not to this repository.
+    process.chdir(mkdtempSync(join(tmpdir(), 'pensmith-tier1-judges-')));
+
+    // In a terminal both judges ask the model.
+    const asksSupport = await runPass2(draft, bib, { n: 1 });
+    assert.equal(asked, 1, 'the support judge asked');
+    assert.match(asksSupport[0]!.rationale, /^LLM error: /);
+    const asksOrphan = await runPass4(draft, { n: 1 });
+    assert.ok(asked > 1, 'the orphan judge asked');
+    assert.doesNotMatch(renderPass4Section(asksOrphan), /not judged/);
+    const askedInTerminal = asked;
+
+    for (const host of ['CLAUDECODE', 'CLAUDE_CODE_CHILD_SESSION'] as const) {
+      for (const k of names) delete process.env[k];
+      process.env[host] = '1';
+      const support = await runPass2(draft, bib, { n: 1 });
+      assert.deepEqual(
+        support.map((r) => [r.citekey, r.verdict, r.rationale, r.evidence]),
+        [['smith2024', 'UNCLEAR', NOT_JUDGED, '']],
+        host,
+      );
+      assert.match(renderPass2Section(support), /\| smith2024 \|[^\n]*\*\*UNCLEAR\*\* \| not judged: no model is called inside Claude Code \|/, host);
+
+      const orphan = await runPass4(draft, { n: 1 });
+      const unlabelled = orphan.flatMap((r) => r.claims).filter((c) => c.confidence === 'AMBIGUOUS');
+      assert.ok(unlabelled.length > 0, host);
+      for (const c of unlabelled) assert.deepEqual([c.label, c.rationale], ['UNCLEAR', NOT_JUDGED], host);
+      // What the deterministic count says is the same with and without the judge.
+      assert.deepEqual(orphan.map((r) => r.orphanCount), asksOrphan.map((r) => r.orphanCount), host);
+      assert.match(renderPass4Section(orphan), /not judged: no model is called inside Claude Code/, host);
+    }
+    assert.equal(asked, askedInTerminal, 'no model was asked inside Claude Code');
+  } finally {
+    _setGeneratorForTest(null);
+    process.chdir(cwd);
+    for (const k of names) {
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k];
+    }
+  }
+});
+
+test("the source evaluator's refusal inside Claude Code is not read as a bad answer", async () => {
+  const names = ['CLAUDECODE', 'CLAUDE_CODE_CHILD_SESSION', 'PENSMITH_NO_LLM', 'PENSMITH_OFFLINE'] as const;
+  const saved = Object.fromEntries(names.map((k) => [k, process.env[k]]));
+  let asked = 0;
+  _setGeneratorForTest({
+    async generate() {
+      asked += 1;
+      throw new Error('a model call was made');
+    },
+  });
+  const candidate = {
+    source: 'openalex', id: 'https://openalex.org/W1', title: 'Tidal Stream Energy Policy in Europe', authors: ['Doe, Jane'], year: 2020,
+    doi: '10.0000/tier1-1', retracted: false, last_verified: '2026-11-25T00:00:00.000Z', citekey: 'doe2020a', raw: {},
+  } as SourceCandidate;
+  const registry = { openalex: { search: async () => [{ ...candidate }] } };
+  const paperRoot = mkdtempSync(join(tmpdir(), 'pensmith-tier1-evaluator-'));
+  try {
+    for (const k of names) delete process.env[k];
+    process.env['CLAUDECODE'] = '1';
+    // A failed evaluation hands the candidates to the author with a warning; a refusal to call a model is not one.
+    await assert.rejects(
+      runResearchOrchestrator(['tidal energy'], { topic: 'tidal energy policy', discipline: 'other', paperRoot, __adapterRegistry: registry }),
+      (e: unknown) => e instanceof InsideClaudeCodeError,
+    );
+    assert.equal(asked, 0);
+  } finally {
+    _setGeneratorForTest(null);
+    for (const k of names) {
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k];
+    }
+  }
+});

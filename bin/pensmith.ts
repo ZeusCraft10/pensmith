@@ -70,6 +70,7 @@ import { migrateLegacyLayout } from './lib/migrations/layout.js';
 import { isDryRun } from './lib/atomic-write.js';
 import { renderLearningEndState, routeNext } from './cli/goal.js';
 import { EXIT_ERROR, EXIT_OK, EXIT_REFUSED } from './lib/exit-codes.js';
+import { insideClaudeCode, refuseInsideClaudeCode, TAKES_NEXT_STEP } from './lib/host.js';
 import { OFFLINE_SKIP_NOTE, isOfflineMode } from './lib/network-mode.js';
 import { resolveCostCap } from './lib/budget.js';
 import { reportFailure } from './lib/failure.js';
@@ -622,6 +623,16 @@ async function dispatchArgv(argv: string[]): Promise<void> {
   // global flags (C3-HIGH-2). Do NOT also call runCommand (citty would throw
   // 'No command specified' on bare, or reject the missing required positional).
   //
+  //
+  // A bare `pensmith` is the terminal's loop: it runs the next step, whatever
+  // that is. Inside Claude Code the session runs the loop, so it is refused
+  // whatever the next step would be. (A verb typed without its number runs
+  // only that verb, which refuses for itself if it would ask a model.)
+  if (verb === null && insideClaudeCode()) {
+    refuseInsideClaudeCode('pensmith', TAKES_NEXT_STEP);
+    return;
+  }
+
   // Goal-aware tier: map goal → the router's goal-AGNOSTIC stopAfterResearch.
   const paperRoot = projectRoot();
   const { stop, decision } = await routeNext(paperRoot);

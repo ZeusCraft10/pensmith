@@ -7,6 +7,9 @@
 // generators/anthropic.ts on the official SDK, generators/openai.ts for
 // OpenAI-compatible servers. Tests can put a fake one in their place.
 
+import { EXIT_REFUSED } from './exit-codes.js';
+import { insideClaudeCodeRefusal } from './host.js';
+
 /** The step a call is made for. Each has its own default effort and token limits. */
 export type LlmRole =
   | 'intake'
@@ -99,6 +102,17 @@ export class GenerationError extends Error {
     this.code = code;
     this.exitCode = exitCode;
     this.mayHaveBilled = options?.mayHaveBilled ?? false;
+  }
+}
+
+/**
+ * A model call asked for inside Claude Code, where pensmith makes none: the
+ * user's own session does the writing. Nothing was sent and no key was read.
+ */
+export class InsideClaudeCodeError extends GenerationError {
+  constructor() {
+    super('LLM_INSIDE_CLAUDE_CODE', insideClaudeCodeRefusal('does this step'), EXIT_REFUSED);
+    this.name = 'InsideClaudeCodeError';
   }
 }
 

@@ -16,6 +16,7 @@ import { readJsonRecord } from '../lib/json-record.js';
 import { join } from 'node:path';
 import { paperDir, projectRoot } from '../lib/paths.js';
 import { YOLO_HELP } from '../lib/gates.js';
+import { insideClaudeCode, refuseInsideClaudeCode, TAKES_NEXT_STEP } from '../lib/host.js';
 import { decisionArgs } from '../lib/router.js';
 import { HandoffSchema, type Handoff } from '../lib/schemas/handoff.js';
 import { dispatchVerb, nextStepLine } from '../pensmith.js';
@@ -37,6 +38,9 @@ export const resumeCommand = defineCommand({
     'show-prompts': { type: 'boolean', description: 'Echo every LLM prompt to stderr.', default: false },
   },
   async run({ args }) {
+    // `resume` runs the next step as `next` does, and is refused inside
+    // Claude Code as `next` is, before it reads or removes the handoff.
+    if (insideClaudeCode()) return refuseInsideClaudeCode('pensmith resume', TAKES_NEXT_STEP);
     const paperRoot = projectRoot();
 
     // SUMMARY only — reading HANDOFF does NOT route (H4). safeParse never throws.

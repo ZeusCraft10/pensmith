@@ -25,6 +25,7 @@ import { fileSha256 } from '../lib/verify/verification-record.js';
 import { canAskInTerminal } from '../lib/prompts.js';
 import { loadPrompt, interpolate } from '../lib/prompt-loader.js';
 import { keyMissing, refuseNoKey } from '../lib/anthropic.js';
+import { insideClaudeCode, refuseInsideClaudeCode } from '../lib/host.js';
 import { artifactText } from '../lib/placeholder.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
 import { escapeTemplateTokens } from '../lib/intake-parse.js';
@@ -133,6 +134,20 @@ function refuse(why: string[], hint: string): { ok: false; mode: 'refused'; prob
   return { ok: false, mode: 'refused', problems: why };
 }
 
+/** What Claude does in place of the proposal, in the words of the refusal given inside Claude Code. */
+const PROPOSES = 'proposes the outline';
+
+/**
+ * True when a run under `flags` would go on to ask the model for an outline:
+ * there is none to keep, take in or refuse, and the library can be read. It
+ * only reads; the run decides the same way, step by step, in the command.
+ */
+function wouldPropose(root: string, flags: OutlineFlags): boolean {
+  const existing = flags.force ? null : readOutline(root);
+  if (existing !== null && (existing.ok || existing.problem === 'edited' || existing.problem === 'invalid')) return false;
+  return rulesFor(readLibrarySync(root), readIntake(root), flags['no-counter']).problems.length === 0;
+}
+
 /** OUTLINE.md's table taken in as the list, keeping what the table cannot hold (thesis, purposes) from `prior`. */
 function outlineFromTable(md: string, prior: StoredOutline | null): Outline {
   const parsed = parseOutline(md);
@@ -216,6 +231,10 @@ export const outlineCommand = defineCommand({
         // The library and intake as they are after the user answered, not before the question waited.
         return decide(root, kept, approved, rulesFor(readLibrarySync(root), readIntake(root), noCounter), readOutline(root).ok);
       }
+      // Dropping an unanswered proposal makes way for a new one, which a
+      // model writes. Inside Claude Code that is refused with the kept one
+      // still in place.
+      if (!pending.answer && insideClaudeCode() && wouldPropose(root, flags)) return refuseInsideClaudeCode('pensmith outline', PROPOSES);
       // A proposal for an intake or outline that has changed since is not the user's to approve.
       await closeGate(root, 'outline');
       if (!applies) {
@@ -275,6 +294,8 @@ export const outlineCommand = defineCommand({
       return refuse(rules.problems, 'Nothing was asked or written. Run `pensmith research`, or repair .paper/LIBRARY.json.');
     }
 
+    // Inside Claude Code the session proposes the outline, not this process.
+    if (insideClaudeCode()) return refuseInsideClaudeCode('pensmith outline', PROPOSES);
     const noKey = await keyMissing();
     if (noKey) return refuseNoKey('outline', noKey);
 

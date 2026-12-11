@@ -20,12 +20,17 @@
 // (or when ANTHROPIC_API_KEY is absent) Pass 2 returns a conservative UNCLEAR
 // placeholder for every citation and issues NO network call. This is the CI path.
 //
+// Inside Claude Code no model is called (bin/lib/host.ts), so no claim is
+// judged there: every row is UNCLEAR and says "not judged", instead of
+// carrying the refusal as an "LLM error".
+//
 // Cost: every model call goes through complete(), which checks the paper's
 // cost cap before the request and records the cost after it. The API key is
 // resolved only there; it never reaches a log or the cost ledger.
 
 import { complete } from '../anthropic.js';
 import { PaperLinkError } from '../atomic-write.js';
+import { insideClaudeCode, NOT_JUDGED } from '../host.js';
 import { loadPrompt, interpolate } from '../prompt-loader.js';
 import { findCitations, paragraphBreaks, sentenceSpan } from '../citation-grammar.js';
 import { promptFenced, promptText } from '../untrusted-fence.js';
@@ -173,6 +178,11 @@ export async function runPass2(
   const noLlm = process.env['PENSMITH_NO_LLM'] === '1';
   const pairs = collectClaimPairs(draftMd);
   if (pairs.length === 0) return [];
+
+  // Checked first: inside Claude Code neither a model nor its placeholder answers.
+  if (insideClaudeCode()) {
+    return pairs.map((p) => ({ citekey: p.citekey, claimSentence: p.claimSentence, verdict: 'UNCLEAR', rationale: NOT_JUDGED, evidence: '' }));
+  }
 
   if (noLlm) {
     return pairs.map((p) => pass2Placeholder(p.claimSentence, p.citekey));

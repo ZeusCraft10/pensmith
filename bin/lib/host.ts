@@ -2,7 +2,10 @@
 //
 // Inside Claude Code the user's own session does the writing, so pensmith
 // calls no model there, with or without an API key. This file is the one place
-// that reads Claude Code's variables to tell.
+// that reads Claude Code's variables to tell, and it words the refusal a step
+// gives there in place of a model call.
+
+import { EXIT_REFUSED } from './exit-codes.js';
 
 /**
  * The variables Claude Code sets for the commands it runs, that pensmith
@@ -20,4 +23,37 @@ export const HOST_ENV_VARS = ['CLAUDECODE', 'CLAUDE_CODE_CHILD_SESSION', 'CLAUDE
  */
 export function insideClaudeCode(): boolean {
   return process.env['CLAUDECODE'] === '1' || process.env['CLAUDE_CODE_CHILD_SESSION'] === '1';
+}
+
+/**
+ * What a step says inside Claude Code in place of calling a model: why it
+ * stopped, what the user types, and the command Claude runs. `claudeDoes`
+ * names the step as Claude's ("drafts this section").
+ */
+export function insideClaudeCodeRefusal(claudeDoes: string): string {
+  return (
+    'inside Claude Code pensmith does not call a model, with or without an API key.\n' +
+    `Type /pensmith and Claude ${claudeDoes} in your own session.\n` +
+    '(For Claude: run `next --json` and follow the action it prints.)'
+  );
+}
+
+/**
+ * What verify's two advisory judges give for a row inside Claude Code, where
+ * neither asks a model: the row is left UNCLEAR, and says why.
+ */
+export const NOT_JUDGED = 'not judged: no model is called inside Claude Code';
+
+/** What Claude does in place of the terminal's loop (bare `pensmith`, `next`, `resume`), for the refusal. */
+export const TAKES_NEXT_STEP = 'takes the next step';
+
+/**
+ * Refuse `command` (as it is typed: "pensmith write") inside Claude Code:
+ * the refusal on stderr, and exit 2. A step calls this at the point it would
+ * ask the model, before it changes any file.
+ */
+export function refuseInsideClaudeCode(command: string, claudeDoes: string): { ok: false; mode: 'inside-claude-code' } {
+  process.stderr.write(`${command}: ${insideClaudeCodeRefusal(claudeDoes)}\n`);
+  process.exitCode = EXIT_REFUSED;
+  return { ok: false, mode: 'inside-claude-code' };
 }
