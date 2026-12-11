@@ -12,6 +12,8 @@
 // user wrote is taken in, and verify checks every citation, with its two
 // advisory judges marked "not judged" instead of failing. A proposal or a
 // repair kept for the user's answer is still there after a refused run.
+// The paper's EGRESS.log, which has a line for every request pensmith made,
+// shows the registries verify asked there and no request for a model.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -27,6 +29,7 @@ import type { SourceCandidate } from '../bin/lib/schemas/source-candidate.js';
 import { renderPass2Section, runPass2 } from '../bin/lib/verify/pass2.js';
 import { extractClaimsFromParagraph, renderPass4Section, runPass4 } from '../bin/lib/verify/pass4.js';
 import { scriptedCli, type CliStreams } from './lib/cli-env.js';
+import { egressLines, egressLogOf } from './lib/egress-log.js';
 import { fileHashes } from './lib/files.js';
 import { INTAKE_ANSWERS_JSON } from './lib/intake-answers.js';
 import { outlineTable } from './lib/outline-fixture.js';
@@ -102,6 +105,25 @@ function runs(cli: Cli, b: Bench, args: string[], status = 0): CliStreams {
   return r;
 }
 
+/** The lines of the paper's egress log, once it is checked that none is a request for a model. */
+function requestsWithNoModel(b: Bench): ReturnType<typeof egressLines> {
+  const lines = egressLines(egressLogOf(b.root));
+  for (const line of lines) {
+    assert.notEqual(line.purpose, 'model', `a model was asked: ${JSON.stringify(line)}`);
+    assert.notEqual(line.host, 'api.anthropic.com', `the Anthropic API was asked: ${JSON.stringify(line)}`);
+  }
+  return lines;
+}
+
+/** `verify 1` inside Claude Code exits `status`; the requests it made are logged, to registries and to no model. */
+function verifiesInside(b: Bench, status = 0): void {
+  const before = requestsWithNoModel(b).length;
+  runs(b.inside, b, ['verify', '1'], status);
+  const made = requestsWithNoModel(b).slice(before);
+  assert.ok(made.some((l) => l.purpose === 'registry' && l.outcome === 'replayed'), `verify asked the registries: ${JSON.stringify(made)}`);
+  for (const line of made) assert.equal(line.verb, 'verify', JSON.stringify(line));
+}
+
 const SECTION = join('sections', '01-arrays');
 
 test('inside Claude Code no generator is called and no paper file changes', async () => {
@@ -148,7 +170,7 @@ test('inside Claude Code no generator is called and no paper file changes', asyn
   refusedInside(b, ['write', '1', '--force']);
 
   // verify checks every citation with no model; its two judges say they did not run.
-  runs(b.inside, b, ['verify', '1']);
+  verifiesInside(b);
   assert.match(verification(), /^Status: verified$/m, verification());
   assert.match(verification(), /\| numpy-braced \|[^\n]*\*\*UNCLEAR\*\* \| not judged: no model is called inside Claude Code \|/, verification());
   assert.doesNotMatch(verification(), /LLM error/, verification());
@@ -160,7 +182,7 @@ test('inside Claude Code no generator is called and no paper file changes', asyn
   // The author cites a work no registry holds: verify still blocks it here.
   const draft = join(b.paper, SECTION, 'DRAFT.md');
   writeFileSync(draft, `${readFileSync(draft, 'utf8').trimEnd()} A later study agrees [@smith2024attention].\n`);
-  runs(b.inside, b, ['verify', '1'], 2);
+  verifiesInside(b, 2);
   assert.match(verification(), /^Status: failed$/m, verification());
   assert.match(verification(), /smith2024attention: \*\*FABRICATED\*\*/, verification());
   assert.match(verification(), /not judged: no model is called inside Claude Code/, verification());
@@ -184,6 +206,9 @@ test('inside Claude Code no generator is called and no paper file changes', asyn
   refusedInside(b, ['plan', '1', '--revise']);
   // In a terminal the repair is made again and applied.
   runs(b.terminal, b, ['plan', '1', '--revise', '--yolo']);
+
+  // From the empty folder to here, no request this paper's commands made was for a model.
+  assert.ok(requestsWithNoModel(b).length > 0);
 });
 
 test('an outline kept for approval is still there after a refused run', async () => {
@@ -223,7 +248,7 @@ test('CLAUDE_CODE_CHILD_SESSION alone means inside Claude Code too', async () =>
   refusedInside(b, ['write', '1']);
   runs(b.terminal, b, ['write', '1']);
 
-  runs(b.inside, b, ['verify', '1']);
+  verifiesInside(b);
   const verification = readFileSync(join(b.paper, SECTION, 'VERIFICATION.md'), 'utf8');
   assert.match(verification, /not judged: no model is called inside Claude Code/, verification);
   assert.doesNotMatch(verification, /LLM error/, verification);
