@@ -10,6 +10,7 @@ These files are what `../2026-12-10-phase-2-no-key-tier-1.md` was written from. 
 | `spike-agents-guard.md` | Live runs on Claude Code 2.1.341: plugin agents, tool limits, the write guard, permissions (A1–A8). |
 | `spike-gates-session.md` | Live runs: the question dialog, typed `--yolo`, session variables, SessionStart, PATH, evals (B1–B9). |
 | `reviews.md` | The two reviews of the plan's first draft, in full. |
+| `spike-t01-hook-facts.md` | Added on 2026-12-11 by plan task T01: its runs, what changed in the harness below, and what each run showed. |
 
 ## What is not here
 
