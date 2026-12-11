@@ -77,6 +77,8 @@ export async function probeFreshness(
       // via the http chokepoint's built-in retry wrapper.
       const res = await httpFetch(`https://doi.org/${normalized}`, {
         method: 'HEAD',
+        // doi.org is asked whether the DOI still resolves; nothing is read from where it leads.
+        purpose: 'registry',
         timeoutMs: 10_000,
       });
       if (res.status >= 400) {

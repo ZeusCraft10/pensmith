@@ -64,6 +64,7 @@ import {
 } from './lib/verbs.js';
 import { commandOptions, readFlags, type CommandOptions, type FlagProblem, type FlagsRead } from './lib/cli-flags.js';
 import { setMirrorPromptsToStderr } from './lib/session-log.js';
+import { setEgressVerb } from './lib/egress-log.js';
 import { projectEstimate } from './lib/estimator.js';
 import { decisionArgs, decisionCommand, type RouterDecision } from './lib/router.js';
 import { migrateLegacyLayout } from './lib/migrations/layout.js';
@@ -162,6 +163,8 @@ export async function dispatchVerb(
   opts: { args?: Record<string, unknown>; globalFlags?: GlobalFlags } = {},
 ): Promise<unknown> {
   const cmd = await loadVerbCommand(verb);
+  // The egress log names the step that runs, not the `next` or `gate` that chose it.
+  const outerVerb = setEgressVerb(verb);
 
   const gf = opts.globalFlags ?? {};
   const mergedArgs: Record<string, unknown> = {
@@ -193,6 +196,8 @@ export async function dispatchVerb(
     );
     process.exitCode = EXIT_ERROR;
     return undefined;
+  } finally {
+    setEgressVerb(outerVerb);
   }
 }
 
@@ -526,6 +531,9 @@ async function dispatchArgv(argv: string[]): Promise<void> {
     }
     argv = [...globalsOn(read.globals), ...dispatcherFlags(read)];
   }
+
+  // The command typed is the one the egress log names for every request it makes.
+  setEgressVerb(firstVerb(argv));
 
   // (a) --show-prompts → mirror prompts to stderr (BEFORE any LLM call).
   if (hasFlag(argv, 'show-prompts')) setMirrorPromptsToStderr(true);

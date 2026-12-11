@@ -254,7 +254,7 @@ export function anthropicGenerator(opts: AnthropicGeneratorOptions): Generator {
         apiKey: opts.apiKey,
         authToken: null,
         ...(opts.baseUrl ? { baseURL: opts.baseUrl } : {}),
-        fetch: chokepointFetch({ source: 'generic', timeoutMs, maxBodyBytes: MAX_STREAM_BYTES, untrusted: false }),
+        fetch: chokepointFetch({ source: 'generic', purpose: 'model', timeoutMs, maxBodyBytes: MAX_STREAM_BYTES, untrusted: false }),
         maxRetries: 2,
         timeout: SDK_TIMEOUT_MS,
         logLevel: 'warn',

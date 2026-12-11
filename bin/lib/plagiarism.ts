@@ -267,6 +267,7 @@ async function queryPhrase(phrase: string): Promise<Pick<PlagiarismResult, 'matc
   try {
     const resp = await httpFetch(ddgUrl(phrase), {
       source: 'generic',
+      purpose: 'search',
       noCache: true,
       headers: DDG_HEADERS,
     });
