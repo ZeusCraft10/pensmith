@@ -478,11 +478,19 @@ There is one implementation of "issue an action", one of "submit", and one apply
 
 ### D14. EGRESS.log
 
-- Written at the request chokepoint in `bin/lib/http.ts`. One JSON line per request: time, host, method, mode (`live`, `cassette`, `offline`), outcome (`sent`, `replayed`, `refused`), purpose (`model`, `registry`, `search`, `detector`), verb.
+- Written at the request chokepoint in `bin/lib/http.ts`. One JSON line per request: time, host, method, mode (`live`, `cassette`, `offline`), outcome (`sent`, `replayed`, `refused`), purpose (`model`, `registry`, `search`, `detector`, `document`), verb.
 - Never the path, query, headers or body. A query string can carry a key.
 - Location: `.paper/EGRESS.log` of the paper the command runs in. With no paper, nothing is written unless `PENSMITH_EGRESS_LOG` names a file.
 - The Tier-1 check is: zero lines with host `api.anthropic.com` and zero lines with purpose `model`. The second half covers an OpenAI-compatible endpoint on any host.
 - The hook bundles do not import `http.ts`. A test on the bundle metafile keeps it so.
+- As built in T04:
+  - `document` is a fifth purpose: a PDF or page that a registry record or the user names (Pass 3's open-access PDF, the page given to `add`). Its host is one no list can name, so it is not a `registry` line.
+  - A line is one attempt on the wire. Each retry and each redirect hop has its own, and an answer from the HTTP cache has none. The line is written before the request leaves, and a request whose line cannot be written is not sent, so no line means no request. A `refused` line that cannot be written is dropped, and the caller still gets the refusal.
+  - `PENSMITH_EGRESS_LOG` adds a file. The paper's own log still gets every line, so the variable cannot empty the log a paper is checked by.
+  - A dry run writes no line. It is offline, so it makes no request either.
+  - `verb` is the step that ran: `verify` when `next` ran verify. It is `null` outside the CLI.
+  - A caller that decides for itself not to ask never reaches the chokepoint and leaves no line: `verify --offline`, and `complete()` inside Claude Code.
+  - `research` and `add`, run in a folder that has no `.paper/` yet, make their requests before the folder exists. Those lines go only to the file `PENSMITH_EGRESS_LOG` names. `new` makes `.paper/` before its first request, so a paper started the usual way has no such gap.
 
 ### D15. What runs where, and what it costs
 
