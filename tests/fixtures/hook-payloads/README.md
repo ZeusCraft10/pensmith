@@ -28,7 +28,9 @@ Only the values below were replaced. Key order, key names and every other value 
 | `{{MODEL}}` | The exact model id, where a payload carries one. |
 
 - A path is a placeholder followed by a suffix with `/` separators, as Linux recorded it. A test that runs on Windows must turn the whole path into that system's form after it fills the placeholder.
-- The action ids, the 32-character folder names and the nonce inside the worker's `content` are the fake engine's. They open nothing.
+- **Fill a placeholder in the parsed values, not in the file's text.** Parse the file first, then replace the placeholder inside each string value. A Windows path holds backslashes, and put into the raw text it would break the JSON or be read as an escape. `{{PROJECT}}` and `{{PLUGIN_ROOT}}` also sit inside longer strings: a Bash `command`, the Agent call's `prompt`, and the worker's `content`.
+- The worker's `content` is itself JSON text, kept as one string. No hook parses it. A test that does must escape the path once more for that inner level.
+- The action ids and the nonce inside the worker's `content` are the fake engine's, and so are the 32-character folder names under `.paper/work/sections/`. The folder name `0123456789abcdef0123456789abcdef` in `pretooluse-write-main-answers.json` was given in that run's prompt, which asked the main session to write that path. None of them opens anything.
 - The text a model wrote (a draft, a tool call's `description`) is as recorded.
 
 ## Files
@@ -64,12 +66,20 @@ Only the values below were replaced. Key order, key names and every other value 
 | `userpromptexpansion-slash-other-skill.ui.json` | UserPromptExpansion | `pensmith:whoami` | main | default | C1 | Another skill of the same plugin, typed in the terminal UI. |
 | `pretooluse-write-worker-output.cc345.json` | PreToolUse | Write | `pensmith:worker` | default | R1-345 | The first row again, on 2.1.345. |
 | `pretooluse-read-worker-outside.cc345.json` | PreToolUse | Read | `pensmith:worker` | default | R1-345 | The third row again, on 2.1.345. |
+| `pretooluse-write-worker-output.ui.json` | PreToolUse | Write | `pensmith:worker` | default | F4 | The first row again, from the terminal UI. It has `scratchpad_dir`. |
+| `pretooluse-bash-next.ui.json` | PreToolUse | Bash | main | default | F4 | The `next --json` row again, from the terminal UI. It has `scratchpad_dir`. |
 
 ## What differs between the two versions
 
 On 2.1.345 a tool event has two more top-level keys than on 2.1.341: `model` and `context_window`. Nothing else differed in the one run that was repeated. A hook must ignore keys it does not know.
 
 The terminal UI adds `scratchpad_dir` to every event, and `model` to SessionStart for `startup` and `compact`. A headless run sends `model` only for `compact`.
+
+For a tool event that is the whole difference. The key sets of a worker's Write, a worker's Read, a Bash call and the Agent call were compared between a headless run (R1) and a terminal UI session (F4): the terminal UI has `scratchpad_dir` and nothing else differs.
+
+## Files no hook reads
+
+`pretooluse-agent-worker.json` is kept for reference. Pensmith's `hooks.json` has no row for the Agent tool, so no hook script is fed this file. It shows what the Agent call looks like when Claude follows the skill: `subagent_type` is `pensmith:worker`, `prompt` is the action's task text and nothing else, and there is no `model`.
 
 ## Adding a file
 
