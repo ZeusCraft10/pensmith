@@ -10,9 +10,9 @@ The full spec lives in `PRD.md` — that's the source of truth. When asked anyth
 
 **Current status (2026-12-10):** a full audit on 2026-11-25 found the v0.2.0 build not shippable, and a hybrid rebuild is under way (`docs/plans/`). Phase 1 (installable, honest core) is built on `akhil/intelligent-franklin-vvn8rx`. At `dff2149` strict plugin validation, the plugin smoke, `npm run check` and the export lane pass, and live probes against the real registries give the right verdicts. It is an alpha:
 - drafting still needs an API key until Phase 2 (no-key Tier 1);
-- the Phase 2 plan is a draft waiting for the owner: `docs/plans/2026-12-10-phase-2-no-key-tier-1.md`, with six questions at its end and its inputs in `docs/plans/phase-2-inputs/`. Nothing in it is built;
+- Phase 2 was confirmed by the owner on 2026-12-11 and is being built from `docs/plans/2026-12-10-phase-2-no-key-tier-1.md` (inputs in `docs/plans/phase-2-inputs/`). None of it is merged yet;
 - a second review left 146 unverified findings in `docs/audit/2026-12-10/`. Plan tasks H13 and H14 fixed the 19 integrity-critical ones. The other 127 are neither verified nor fixed, and that folder's README lists what the two tasks' own reviews left open;
-- three choices are waiting for the owner: how far the reader of citations typed as text should go, whether `done` needs Pandoc for every format, and how the skill spells the CLI command.
+- four choices are waiting for the owner: how far the reader of citations typed as text should go, whether `done` needs Pandoc for every format, how long a typed `--yolo` lasts, and the nightly run's sign-in token (the last two are questions 5 and 6 of the Phase 2 plan).
 
 ## The one mental model that drives everything
 
@@ -36,7 +36,7 @@ Every section gets its own `.paper/sections/<N>/` folder with its own PLAN.md, D
 ## Owner decisions (2026-11-25)
 
 - **Path:** hybrid rebuild in 7 phases (`docs/audit/2026-11-24/REPORT.md` §3). Keep the deterministic core; replace the integration layer.
-- **No MCP server in v0.x.** Claude reaches the engine through the bundled `pensmith` CLI. The decision had it as a bare command from the plugin's `bin/` folder. It is run by path since 2026-12-10 because claude.ai refuses a plugin with a `bin/` folder. Running it by path is a default taken during the rebuild, not an owner decision: the owner has still to confirm it. The alternative is to keep `bin/` for Claude Code only and stop validating with `--strict`.
+- **No MCP server in v0.x.** Claude reaches the engine through the bundled `pensmith` CLI. The decision had it as a bare command from the plugin's `bin/` folder. It is run by path since 2026-12-10 because claude.ai refuses a plugin with a `bin/` folder. The owner confirmed running it by path on 2026-12-11 (see below).
 - **Claim support:** auto-repair up to 2 rounds, then a per-claim acknowledgement bound to the claim's text hash blocks export. Compile is still allowed, and `--yolo` can't waive it. Hard blocks are unchanged: FABRICATED, MIS-CITED, quote NOT_FOUND, plus RETRACTED (acknowledgeable) and UNRESOLVED.
 - **Defaults the owner may revise:**
   - GPTZero runs only with a configured key, after one-time consent that defaults to no.
@@ -47,6 +47,13 @@ Every section gets its own `.paper/sections/<N>/` folder with its own PLAN.md, D
   - Tier 2: the Anthropic SDK plus an OpenAI-compatible adapter (Ollama).
   - Distribution: own marketplace, then npm, then the Anthropic directory.
   - `.planning/` is archived in Phase 7.
+
+## Owner decisions (2026-12-11, Phase 2)
+
+- **Scope:** build the whole Phase 2 plan, part 2a and then part 2b.
+- **Claim support inside Claude Code waits for Phase 3.** Pensmith makes no model call there, so the two advisory judges (claim support, orphan labels) do not run in Tier 1 during Phase 2. `status` and the README say "not judged". The hard blocks are unchanged.
+- **What the plugin's hook may allow without a prompt:** the worker agent's write of its one answer file inside `.paper/work/`, and the loop's own engine commands (`next --json`, `submit`, `gate answer`, `status`, and the step the engine just issued). Nothing else is pre-approved.
+- **The skill runs the CLI by path.** No PATH shim and no plugin `bin/` folder.
 
 ## Things that are deliberate user-facing choices (don't second-guess)
 
@@ -71,7 +78,7 @@ When asked development questions:
 
 - `bin/` is the engine and CLI (TypeScript). `bin/lib/paths.ts` is the only place that resolves the package root (`packageRoot()`) and home directories. `bin/lib/http.ts` is the only egress, and `bin/lib/network-mode.ts` decides live, offline or cassette.
 - `plugin/` is the only installed payload. Git tracks only its hand-written files: the manifest, `skills/pensmith/SKILL.md`, `hooks/hooks.json`, the `scripts/` shims and README. It has no `bin/` folder, and a release refuses to publish one. The manifest lists the hosts the code names in a request under `network.hosts`. `npm run bundle` writes `plugin/dist/` (minified esbuild bundles of the CLI and the SessionStart hook) and copies `templates/`, `references/` and `LICENSE` in. All of that is gitignored. `npm run check` and CI build it before the tests.
-- There is no MCP server. Claude reaches the engine through the bundled `pensmith` CLI, which the skill runs by path: `node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs" <verb>`. Claude Code puts the install path in for the variable in the skill's text and in its `allowed-tools` rule, and does not set the variable for the commands Claude runs. The rule approves that one command while the skill is active: in a live session (Claude Code 2.1.341) the approval ended with the turn that invoked the skill, and the same command asked for permission again after the user's next message. Nothing is put on PATH, and the `scripts/` shims are for a terminal only. (The owner has still to confirm running it by path; see the owner decisions above.)
+- There is no MCP server. Claude reaches the engine through the bundled `pensmith` CLI, which the skill runs by path: `node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs" <verb>`. Claude Code puts the install path in for the variable in the skill's text and in its `allowed-tools` rule, and does not set the variable for the commands Claude runs. The rule approves that one command while the skill is active: in a live session (Claude Code 2.1.341) the approval ended with the turn that invoked the skill, and the same command asked for permission again after the user's next message. Nothing is put on PATH, and the `scripts/` shims are for a terminal only.
 - The root `.claude-plugin/marketplace.json` installs `{"source":"github","repo":"ZeusCraft10/pensmith","ref":"release"}`. A `v*` tag runs `.github/workflows/release.yml`, which checks that tag, package.json and plugin.json versions are equal and that the tag's commit is on `main`, runs `npm run check`, the Export workflow's tests with Pandoc and TeX required (`scripts/export-lane.mjs`) and the plugin smoke, and then `scripts/release.mjs publish` commits the built `plugin/` as `release <tag>` on the `release` branch (fast-forward only). Until the first tag is pushed, install from a checkout: `npm ci && npm run bundle && claude --plugin-dir plugin`.
 - `npm run smoke:plugin` runs `claude plugin validate --strict` on `plugin/` and the marketplace, installs the exact release tree from a throwaway local marketplace (1 skill, 1 SessionStart hook, 0 MCP servers, nothing in `bin/`), and runs `--version` with the installed skill's command, through the installed `scripts/pensmith`, through a symlink and through `npm link`.
 

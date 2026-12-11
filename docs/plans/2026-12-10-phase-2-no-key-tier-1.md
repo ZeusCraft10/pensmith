@@ -2,7 +2,7 @@
 
 > **For agentic workers:** implement this plan task by task, in the order the "Tasks" section gives. Every task starts with the failing test it names, and that test drives the real CLI or the real hook script. One implementer per task, then a task review and a bounded fix loop. Do not start a task whose "depends on" is not merged.
 >
-> **Status (2026-12-10):** a draft for the owner to confirm. Nothing in it is implemented. The owner's answers to "Questions for the owner" are recorded in `CLAUDE.md` before the first task starts.
+> **Status (2026-12-11):** confirmed by the owner, who answered questions 1 to 4 (the answers are under "Questions for the owner" and in `CLAUDE.md`). Questions 5 and 6 are asked when T13 and T22 come up; until then the plan's default holds.
 
 **Goal.** Inside Claude Code, `/pensmith` takes a paper from intake to a verified section with the user's own Claude session doing all the writing. The pensmith process holds no API key there and never calls a model. Both tiers run from one step graph (`pensmith next --json`) and one set of prompt templates. Every piece of model text reaches the paper through `pensmith submit`; the other ways text enters a paper are the user's own and are listed in D8.
 
@@ -48,6 +48,8 @@
 ## Assumptions waiting for the owner
 
 Each row is what the plan does unless the owner says otherwise, and what a "no" costs. The six that matter most are put as questions at the end of this file.
+
+**Answered by the owner on 2026-12-11:** A1 yes, A2 yes, A3 yes (by path), A5 yes, A16 yes. So T19 is built and T20 is not. The other rows stand as the plan's defaults.
 
 | # | The plan assumes | Why | If the owner says no | Tasks |
 | :- | :- | :- | :- | :- |
@@ -330,7 +332,7 @@ One small script with no dependencies beyond Node's own modules, shipped unminif
 | PreToolUse | `Read` | `dist/guard.mjs` | **block** (A15) | T06 |
 | PreToolUse, PostToolUse | `AskUserQuestion` | `dist/capture.mjs` | continue | T12a |
 | UserPromptExpansion | — | `dist/capture.mjs` | continue | T13 |
-| PreToolUse | `Bash` | `dist/guard.mjs` | continue | T19, pending A2 |
+| PreToolUse | `Bash` | `dist/guard.mjs` | continue | T19 |
 
 Every command is `node "${CLAUDE_PLUGIN_ROOT}/dist/<file>.mjs"` with no other variable and no arguments: the script reads the event name from its input. (Directory rule: `S/map-plugin.md`.)
 
@@ -351,7 +353,7 @@ Every command is `node "${CLAUDE_PLUGIN_ROOT}/dist/<file>.mjs"` with no other va
 
 The second row matters: an agent turned by text in a source must not be able to write a git hook or a shell profile, even in a permissive mode.
 
-**What the Bash row pre-approves (T19, pending A2).** It answers `allow` only when the whole command is the engine command followed by one of these, with plain arguments and no shell operator, substitution, redirection, newline, `cd` or variable assignment:
+**What the Bash row pre-approves (T19; the owner said yes to A2).** It answers `allow` only when the whole command is the engine command followed by one of these, with plain arguments and no shell operator, substitution, redirection, newline, `cd` or variable assignment:
 
 - `next --json`, alone or with one targeted flag of D2;
 - `submit <an action id>`;
@@ -534,7 +536,7 @@ Added for Phase 2:
 
 Sizes: S is up to half a day, M about a day, L about two days, each including its review and fix loop. T14 is larger than L, at about three days. These are estimates.
 
-**Order:** T01 → T02 → T03 → T04 → T05a → T05b → T05c → T06 → T07a → T07b → T07c → T08 → T09 → T15 → T14 → T10 (end of Phase 2a) → T11 → T12a → T12b → T13 → T16 → T17 → T18 → T21 → T22 → T23. T19 and T20 wait for the owner; T19 can land any time after T07a.
+**Order:** T01 → T02 → T03 → T04 → T05a → T05b → T05c → T06 → T07a → T07b → T07c → T08 → T09 → T15 → T14 → T10 (end of Phase 2a) → T19 → T11 → T12a → T12b → T13 → T16 → T17 → T18 → T21 → T22 → T23. T19 comes right after T10 because its exit runs T10's real-session check. T20 is not built.
 
 ### P2-T01 — Spike: the remaining hook facts (S)
 
@@ -802,7 +804,7 @@ Sizes: S is up to half a day, M about a day, L about two days, each including it
 - **Steps:** make `next` and bare `pensmith` in a terminal loop over `resolve` and consume each action; delete what is left of the per-verb model code and `structured-call.ts`; rewrite the tier contract around the simulator and the runner; remove the temporary stop code and its test.
 - **Exit:** tests pass; `tests/one-path.test.ts` asserts the exception list is exactly the two judges.
 
-### P2-T19 — Pre-approve the loop's engine commands (S) — pending owner decision A2
+### P2-T19 — Pre-approve the loop's engine commands (S) — confirmed by the owner (A2)
 
 **Goal:** the loop does not ask for permission at every turn, and nothing else is approved for it.
 
@@ -813,7 +815,7 @@ Sizes: S is up to half a day, M about a day, L about two days, each including it
 - **Steps:** add a Bash branch to the guard's decision function that compares the command with the plugin root from the hook's own environment and with the shapes; add the matcher entry.
 - **Exit:** tests pass; `--case loop` passes without `--allowedTools`. If the owner says no, this task is not done and the README says the user will be asked.
 
-### P2-T20 — The PATH shim variant (M) — pending owner decision A3
+### P2-T20 — The PATH shim variant (M) — not built: the owner chose the by-path spelling (A3)
 
 **Goal:** if the owner chooses it, the skill runs a bare `pensmith`.
 
@@ -913,7 +915,7 @@ Also required: `npm run check`, `claude plugin validate --strict` and `node scri
 | :- | :- | :- | :- |
 | **2a** | T01–T04, T05a–c, T06, T07a–c, T08, T09, T15, T14, T10 | about 18 days | From a checkout, with no key, a user starts a paper in Claude Code and gets one section drafted and verified: intake, research, outline, plan, draft, verify, all through the action stream, `submit` and the guard. Redo and replan work. Approvals are marked `model_attested`. Not releasable: `--yolo` is not yet tied to what the user typed, and an approval can be relayed by the model. |
 | **2b** | T11, T12a, T12b, T13, T16, T17, T18, T21, T22, T23 | about 13 days | Hook-captured approvals, typed `--yolo`, retraction and consent questions, repair, waves, one runner, reference files, the nightly, the eval. Meets the exit criteria. |
-| Pending owner | T19 (S), T20 (M) | 1.5 days if both | No permission prompt per turn; the bare command. |
+| Confirmed by the owner | T19 (S), first task after 2a | half a day | No permission prompt per turn. T20 (the PATH shim) is not built. |
 
 About 31 implementer-days against the audit's 8–10. The revision put it at 28; the second review's late finding on sizes added three (T14 at three days, T18 as L, T23 as M, and the dry run as its own task). Where the difference from the audit comes from:
 
@@ -1045,6 +1047,8 @@ The text of the second review reached the revision cut off in the middle of its 
 ## Questions for the owner
 
 Most consequential first. Each has the plan's default, so the plan can proceed on a "yes to the recommendations".
+
+**Answers (owner, 2026-12-11):** question 1: a, the whole plan. Question 2: a, not judged until Phase 3. Question 3: a, yes to both. Question 4: a, by path. Questions 5 and 6 are open.
 
 **1. Size, and what the first milestone is.** Phase 2 comes to about 31 implementer-days against the audit's 8–10.
 
