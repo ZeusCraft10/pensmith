@@ -100,6 +100,39 @@ test('a verify run records each registry request and nothing about its content',
   assertNoContent(file, [contact, 'example.org', '10.1109', '10.99999', 'works', 'filter', 'doi:']);
 });
 
+test('in a terminal a judge\'s model request is in the log; inside Claude Code there is none', () => {
+  // The real CLI with a key and no stand-in for the model: verify's support
+  // judge asks a model in a terminal and is not run inside Claude Code.
+  const key = 'sk-ant-egress-test-key-not-logged';
+  const env = { ANTHROPIC_API_KEY: key, PENSMITH_NO_LLM: '0' };
+  const verified = (host: Record<string, string>): { out: string; file: string; lines: EgressLine[] } => {
+    const v = verifySection(citingDraft(['numpy-braced']), corpusEntries(['numpy-braced']), { ...env, ...host });
+    assert.equal(v.status, 0, v.out);
+    assert.deepEqual(citationVerdicts(v.record), { 'numpy-braced': 'OK' }, v.out);
+    const file = egressLogOf(v.root);
+    return { out: v.out, file, lines: egressLines(file) };
+  };
+
+  // The check a no-key run is held to: no line for a model, none to the Anthropic API.
+  const inside = verified({ CLAUDECODE: '1' });
+  assert.ok(inside.lines.some((l) => l.purpose === 'registry' && l.outcome === 'replayed'), inside.out);
+  assert.deepEqual(inside.lines.filter((l) => l.purpose === 'model' || l.host === 'api.anthropic.com'), [], inside.out);
+
+  // The same run in a terminal fails that check: the request is there, refused
+  // only because a test run has no recording of a provider.
+  const terminal = verified({});
+  const asked = terminal.lines.filter((l) => l.purpose === 'model');
+  assert.ok(asked.length > 0, `the judge's request is in the log:\n${egressText(terminal.file)}`);
+  for (const line of asked) {
+    assert.deepEqual(
+      { ...line, time: '' },
+      { time: '', host: 'api.anthropic.com', method: 'POST', mode: 'cassette', outcome: 'refused', purpose: 'model', verb: 'verify' },
+    );
+  }
+  assert.deepEqual(terminal.lines.filter((l) => l.host === 'api.anthropic.com' && l.purpose !== 'model'), []);
+  assertNoContent(terminal.file, [key, 'sk-ant', 'messages']);
+});
+
 test('a line names the step that ran, not the `next` that chose it', () => {
   const paper = writtenSection(citingDraft(['numpy-braced']), corpusEntries(['numpy-braced']));
   // With its state file the folder is a paper the loop can route.
