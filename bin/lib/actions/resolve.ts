@@ -24,7 +24,7 @@
 
 import { existsSync } from 'node:fs';
 import { sectionFolderName, sectionVerification } from '../paths.js';
-import { decisionFlags, resolveNextAction, type RouterDecision } from '../router.js';
+import { decisionFlags, resolveNextAction, type DoneCode, type RouterDecision } from '../router.js';
 import { attentionStop, whereAmI } from './attention.js';
 import type { Action, RunAction, StopAction, UserCan } from './types.js';
 
@@ -44,6 +44,12 @@ export interface ResolveActionOptions {
   stopAfterResearch?: boolean;
   request?: TargetedRequest;
 }
+
+/** What a stop says of a paper with nothing left to do, for each way the router finds one. */
+const DONE_MESSAGE: Record<DoneCode, string> = {
+  exported: 'The paper is finished: the compiled draft as it stands has been exported.',
+  stopped_after_research: 'Research is done, and this paper is set to stop after research: no outline or draft is written for it.',
+};
 
 /** The action for the next step, and what the trace records about it. */
 export interface Resolved {
@@ -104,7 +110,7 @@ function targeted(request: TargetedRequest): StopAction {
  * Beyond the decision it reads only what names a section's folder, and
  * whether that section has a verification report to point at.
  */
-export function actionFor(paperRoot: string, decision: RouterDecision, opts: ResolveActionOptions = {}): Resolved {
+export function actionFor(paperRoot: string, decision: RouterDecision): Resolved {
   // The section a plan, write or verify decision is for, as a sentence names it and as its folder is named.
   const of = 'n' in decision && 'slug' in decision ? { n: decision.n, slug: decision.slug } : null;
   const at = of ? `section ${of.n} (${of.slug})` : '';
@@ -121,14 +127,12 @@ export function actionFor(paperRoot: string, decision: RouterDecision, opts: Res
 
     case 'status': {
       if (decision.reason === 'done') {
-        const afterResearch = opts.stopAfterResearch === true;
+        // Which way it is done is the decision's to say: a paper that only finished research was not exported.
         return resolved({
           type: 'stop',
           reason: 'done',
-          code: afterResearch ? 'stopped_after_research' : 'exported',
-          message: afterResearch
-            ? 'Research is done, and this paper is set to stop after research: no outline or draft is written for it.'
-            : 'The paper is finished: the compiled draft as it stands has been exported.',
+          code: decision.code,
+          message: DONE_MESSAGE[decision.code],
           report: null,
           user_can: [whereAmI()],
         });
@@ -169,5 +173,5 @@ export function actionFor(paperRoot: string, decision: RouterDecision, opts: Res
 export async function resolveAction(paperRoot: string, opts: ResolveActionOptions = {}): Promise<Resolved> {
   if (opts.request) return { action: targeted(opts.request), section: null, decision: null };
   const decision = await resolveNextAction(paperRoot, { stopAfterResearch: opts.stopAfterResearch === true, quiet: true });
-  return actionFor(paperRoot, decision, opts);
+  return actionFor(paperRoot, decision);
 }

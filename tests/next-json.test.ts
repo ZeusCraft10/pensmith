@@ -22,7 +22,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpath
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ATTENTION_CODES, type AttentionCode, type RouterDecision } from '../bin/lib/router.js';
+import { ATTENTION_CODES, resolveNextAction, type AttentionCode, type RouterDecision } from '../bin/lib/router.js';
 import { actionFor, RUN_VERBS } from '../bin/lib/actions/resolve.js';
 import { EnvelopeSchema, type Action, type Envelope } from '../bin/lib/actions/types.js';
 import { computeDraftHash } from '../bin/lib/draft-hash.js';
@@ -242,6 +242,16 @@ test('a paper set to stop after research gives stop done once research has run',
   const root = started({ 'RESEARCH.md': '# Research\n', 'config.toml': '[project]\ngoal = "learning"\n' });
   const stop = asStop(issue(root).action);
   assert.deepEqual([stop.reason, stop.code], ['done', 'stopped_after_research']);
+});
+
+test('a stop after research is worded from the router\'s decision alone, never as an export', async () => {
+  const root = started({ 'RESEARCH.md': '# Research\n' });
+  // Whoever holds only the decision (a dry run, a hook) gets the same words as the caller that asked for the stop.
+  const decision = await resolveNextAction(root, { stopAfterResearch: true, quiet: true });
+  const stop = asStop(actionFor(root, decision).action);
+  assert.deepEqual([stop.reason, stop.code], ['done', 'stopped_after_research']);
+  assert.match(stop.message, /stop after research/);
+  assert.doesNotMatch(stop.message, /export/, 'nothing was exported');
 });
 
 // ---- the steps that need a model: not issued yet ----

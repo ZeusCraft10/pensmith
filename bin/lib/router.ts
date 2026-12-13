@@ -55,7 +55,9 @@
 // attention decision also carries a `code` (ATTENTION_CODES): `why` names
 // commands to type and may quote a file, a model or a registry, so a caller
 // that cannot show that (the action stream, bin/lib/actions/) words the case
-// itself from the code, the section and the flagged citations.
+// itself from the code, the section and the flagged citations. A status
+// 'done' decision carries one too (DoneCode): exported, or stopped after
+// research because the caller asked for that.
 //
 // NEVER-THROW INVARIANT (load-bearing): resolveNextAction is total over its
 // input and never throws or returns undefined. Every read is guarded, and an
@@ -136,6 +138,13 @@ export interface AttentionDecision {
   flagged?: readonly FlaggedCitation[];
 }
 
+/**
+ * Each way a paper has nothing left to do: its compile was exported, or the
+ * caller asked to stop once research had run. The decision carries which, so
+ * whoever words it does not have to be told again what the router was asked.
+ */
+export type DoneCode = 'exported' | 'stopped_after_research';
+
 /** A section's key in the manifest comparison: `n-slug`. */
 const sectionKey = (s: SectionRef): string => `${s.n}-${s.slug}`;
 
@@ -148,9 +157,9 @@ export type RouterDecision =
   | { verb: 'verify'; n: number; slug: string; why: string }
   | { verb: 'compile'; why: string }
   | { verb: 'done'; why: string }
-  //   reason:'done'      → the current compile is exported (nothing left to do)
+  //   reason:'done'      → nothing is left to do; `code` says which way (DoneCode)
   //   reason:'attention' → something only a person can sort out; `why` says what
-  | { verb: 'status'; reason: 'done'; why: string; section?: SectionRef }
+  | { verb: 'status'; reason: 'done'; code: DoneCode; why: string; section?: SectionRef }
   | AttentionDecision
   // resolveNextAction never emits this member; it exists for the `resume`
   // verb's own return typing (bin/cli/resume.ts).
@@ -276,7 +285,8 @@ export function researchDone(pDir: string): boolean | null {
 export interface ResolveOptions {
   /**
    * When true AND research has run, halt at the research stage and return
-   * `{ verb:'status', reason:'done' }` instead of advancing to outline.
+   * `{ verb:'status', reason:'done', code:'stopped_after_research' }` instead
+   * of advancing to outline.
    */
   stopAfterResearch?: boolean;
   /**
@@ -572,7 +582,7 @@ function compileDue(
   if (exported.draft_sha256 !== m.draft_sha256 || sha256(final) !== exported.final_sha256) {
     return { verb: 'done', why: 'the last export was of an earlier compile' };
   }
-  return { verb: 'status', reason: 'done', why: `the current compile was exported (${exported.format}, ${exported.exported_at})` };
+  return { verb: 'status', reason: 'done', code: 'exported', why: `the current compile was exported (${exported.format}, ${exported.exported_at})` };
 }
 
 /**
@@ -609,7 +619,7 @@ export async function resolveNextAction(
 
     // Once research is done, a caller that asked to stop there stops.
     if (opts.stopAfterResearch) {
-      return { verb: 'status', reason: 'done', why: 'research is done, and this paper stops after research' };
+      return { verb: 'status', reason: 'done', code: 'stopped_after_research', why: 'research is done, and this paper stops after research' };
     }
 
     // The outline is the one list of sections (outline-store.ts). With none
