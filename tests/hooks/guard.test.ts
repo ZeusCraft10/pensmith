@@ -15,9 +15,10 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { decide, resolveToolPath, type GuardCall } from '../../hooks/guard-rules.js';
 import { pensmithDataDir } from '../../bin/lib/paths.js';
 import { runToolHook, toolDecision, type HookRun, type ToolDecision } from '../lib/hook.js';
@@ -631,6 +632,29 @@ test('a path key the guard cannot read never hides one it can: a refusal still s
   // And one of the user's own files stays the user's business.
   assert.equal(ask(beside(r.mainWriteOutside, 'notebook_path', 0)).decision, 'none');
   assert.equal(ask(beside(r.mainWriteOutside, 'notebook_path', '')).decision, 'none');
+});
+
+test('both READMEs say which writes the guard approves without a permission prompt', () => {
+  // A hook that answers in place of the user's permission prompt is something
+  // a user must be able to read about. What the READMEs say is held to what
+  // the guard does: the worker agent's output file is named, and the intake
+  // answers file exactly as long as the guard approves that one too.
+  const root = project();
+  const r = recorded(root);
+  const approves = {
+    output: ask(r.workerWrite).decision === 'allow',
+    answers: ask(r.mainWriteAnswers).decision === 'allow',
+  };
+  assert.ok(approves.output, 'the worker agent\'s output file is approved');
+  for (const name of ['README.md', 'plugin/README.md']) {
+    const text = readFileSync(fileURLToPath(new URL(`../../${name}`, import.meta.url)), 'utf8');
+    const said = text.split(/(?<=\.)\s+/).filter((s) => /without a permission prompt/.test(s)).join(' ');
+    assert.notEqual(said, '', `${name} must say that the guard approves a write without a permission prompt`);
+    assert.match(said, /\.paper\/work\//, `${name}: where the approved files are`);
+    assert.match(said, /worker agent's (own )?output file/, `${name}: the worker agent's output file`);
+    assert.equal(/answers file/.test(said), approves.answers, `${name}: the intake answers file is named exactly when the guard approves it`);
+    assert.match(text, /rule of your own that asks about or denies Write still wins/, `${name}: the user's own rules come first`);
+  }
 });
 
 test('events and tools the guard is not for get no decision', () => {

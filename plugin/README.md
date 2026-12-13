@@ -5,7 +5,7 @@ Pensmith helps you write an academic paper one section at a time: intake, resear
 This plugin adds one skill (`/pensmith`) and the bundled pensmith CLI, which the skill runs by its path: the plugin puts no command on your `PATH`. It also adds two hooks and one agent:
 
 - A session-start hook that only speaks up inside a paper workspace (a folder with `.paper/`).
-- A guard that runs before Claude's Write, Edit, NotebookEdit and Read tools. It refuses a change to a file under `.paper/`, because a paper's files change only through pensmith's own commands, which check what they write. It does not stop a shell command, and it has no say over what you edit yourself.
+- A guard that runs before Claude's Write, Edit, NotebookEdit and Read tools. It refuses a change to a file under `.paper/`, because a paper's files change only through pensmith's own commands, which check what they write. It also approves two writes without a permission prompt, each only at the path pensmith uses for it under `.paper/work/`: the worker agent's own output file, and the intake answers file (`ANSWERS.json`). A permission rule of your own that asks about or denies Write still wins. It does not stop a shell command, and it has no say over what you edit yourself.
 - A worker agent that has only the Read and Write tools. The guard lets it read its brief and write its one output file, and nothing else. The skill does not start it yet: drafting still runs in the CLI.
 
 It is an alpha.

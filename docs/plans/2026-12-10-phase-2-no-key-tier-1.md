@@ -684,6 +684,9 @@ Sizes: S is up to half a day, M about a day, L about two days, each including it
   - **`tests/release.test.ts` builds its own payload** and lists every built file, so a task that adds a bundle adds it there too (T12a's `capture.mjs`).
   - **`plugin/README.md` says the skill does not start the worker agent yet** and that drafting still runs in the CLI. T10 removes both statements when the skill starts it.
   - **Both READMEs say what a missing `node` now costs:** the guard cannot start, and Claude Code then blocks Claude's file reads and edits in every project. T23 keeps that sentence, in its own words.
+  - **A refusal also goes by the path as it was written.** A write whose path names a `.paper` folder is refused even where `.paper`, or a folder inside it, is a link that leads out of the paper (`GuardCall.given`, the path made absolute with no link resolved). Both allow rows of D8, and the worker's two readable files, are still decided on the real path alone.
+  - **A path key that cannot be read does not hide one that can.** When `tool_input` holds a usable path and a second path key that is not a non-empty string, the usable path is judged. A deny stands. Anything else gets what an unreadable call gets: blocked when it may concern a paper or a worker agent, and no decision otherwise. It is never an allow.
+  - **Both READMEs name the two writes the guard approves without a permission prompt,** and say that a user's own rule on Write wins. One test in `tests/hooks/guard.test.ts` holds that sentence to what the guard does: it reads the phrases "without a permission prompt", "worker agent's own output file" and "answers file", and expects the last one exactly when the guard allows the main session's `ANSWERS.json`. So if that allow is ever withdrawn (A1's "no" cost), the branch in `decide`, two test rows and the clause in each README change together. T23 keeps the sentence, in its own words.
 
 ### P2-T07a — The action store and `submit` (L)
 
