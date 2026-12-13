@@ -25,7 +25,7 @@
 import { existsSync } from 'node:fs';
 import { sectionFolderName, sectionVerification } from '../paths.js';
 import { decisionFlags, resolveNextAction, type DoneCode, type RouterDecision } from '../router.js';
-import { attentionStop, whereAmI } from './attention.js';
+import { attentionStop, sectionWords, whereAmI } from './attention.js';
 import type { Action, RunAction, StopAction, UserCan } from './types.js';
 
 /** Every verb a `run` action can carry: the engine steps that need no model. */
@@ -113,7 +113,7 @@ function targeted(request: TargetedRequest): StopAction {
 export function actionFor(paperRoot: string, decision: RouterDecision): Resolved {
   // The section a plan, write or verify decision is for, as a sentence names it and as its folder is named.
   const of = 'n' in decision && 'slug' in decision ? { n: decision.n, slug: decision.slug } : null;
-  const at = of ? `section ${of.n} (${of.slug})` : '';
+  const at = of ? sectionWords(of.n, of.slug) : '';
   const folder = of ? sectionFolderName(of.n, of.slug, paperRoot) : null;
   const resolved = (action: Action, section: string | null = folder): Resolved => ({ action, section, decision });
 

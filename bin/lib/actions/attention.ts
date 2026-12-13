@@ -34,6 +34,16 @@ export function isPlainKey(key: string): boolean {
   return PLAIN_KEY.test(key);
 }
 
+// A section's slug is an engine identifier when the engine made it: a proposed
+// outline's is 64 characters at most (outline-store.ts). A hand-written
+// outline can hold one of any length, and a long one reads as a sentence.
+const SLUG_SHOWN_MAX = 64;
+
+/** Section `n` as a sentence names it: with its slug, or by number alone when the slug is longer than any the engine makes. */
+export function sectionWords(n: number, slug: string): string {
+  return slug.length <= SLUG_SHOWN_MAX ? `section ${n} (${slug})` : `section ${n}`;
+}
+
 /** How many keys a message names before it only counts the rest. */
 const KEYS_SHOWN = 5;
 
@@ -88,7 +98,9 @@ interface Words {
 
 function wordsFor(d: AttentionDecision): Words {
   const n = d.section?.n;
-  const section = d.section ? `Section ${d.section.n} (${d.section.slug})` : 'A section';
+  const named = d.section ? sectionWords(d.section.n, d.section.slug) : 'a section';
+  // As a sentence opens.
+  const section = named.charAt(0).toUpperCase() + named.slice(1);
   /** The ways forward that are about the decision's section. */
   const forSection = (...make: Array<(n: number) => UserCan>): UserCan[] => (n === undefined ? [] : make.map((m) => m(n)));
   const flagged = d.flagged ?? [];
@@ -165,15 +177,23 @@ function wordsFor(d: AttentionDecision): Words {
       };
     case 'revise_left_draft_unchanged': {
       const retracted = [...new Set(keyed.filter((f) => f.verdict === 'RETRACTED').map((f) => f.key))];
+      // Only a plain key can be passed back as an argument, so only those are
+      // said to be keepable from here; the others are kept from a terminal.
       const offered = retracted.filter(isPlainKey);
+      const elsewhere = retracted.length - offered.length;
+      const other = offered.length > 0 ? 'other ' : '';
+      const keep =
+        retracted.length === 0 ? '' :
+          ' A retracted work the paper has to cite, because it discusses the retraction, can be kept instead with your reason on record' +
+          `${offered.length > 0 ? `: ${cited(offered)}` : ''}.` +
+          (elsewhere === 0 ? '' :
+            ` ${elsewhere === 1 ? `One ${other}retracted citation has a key` : `${elsewhere} ${other}retracted citations have keys`} ` +
+            `that cannot be passed on from here, so keeping ${elsewhere === 1 ? 'it' : 'them'} is recorded in a terminal.`);
       return {
         reason: 'blocked',
         message:
           `${section} failed verification on ${cited(keyed.map((f) => f.key))}, and the last repair left the draft unchanged, ` +
-          'so the same repair is not proposed again. Change the flagged citations in the draft yourself and continue, or have the section drafted again.' +
-          (retracted.length > 0
-            ? ` A retracted work the paper has to cite, because it discusses the retraction, can be kept instead with your reason on record: ${cited(retracted)}.`
-            : ''),
+          `so the same repair is not proposed again. Change the flagged citations in the draft yourself and continue, or have the section drafted again.${keep}`,
         userCan: [...forSection(redo, ...offered.map((key) => (m: number) => keepRetracted(m, key))), continueOn()],
         report: true,
       };
