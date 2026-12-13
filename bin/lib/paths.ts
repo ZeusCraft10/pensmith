@@ -144,6 +144,15 @@ export function realPath(p: string): string {
   }
 }
 
+/** Whether `p` is a folder (or a link to one). */
+export function isFolder(p: string): boolean {
+  try {
+    return statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Returns the pensmith app data directory: `<localDataDir>/pensmith`.
  * This is the root for `locks/`, `http-cache/`, `library.json`,

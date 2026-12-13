@@ -19,12 +19,13 @@
 // if no API key is configured (and PENSMITH_NO_LLM=1 is not set), the verb
 // prints a banner to stderr + sets exitCode=1 + returns ok:false without calling
 // runRevise. The membership guard in runRevise (T-04-14 / T-11-09) is untouched.
-// The probe is the one every verb that asks the model makes (keyMissing).
+// The probe is the one every verb that asks the model makes (modelUnavailable),
+// so inside Claude Code the verb refuses as they do, and no key is looked for.
 
 import { defineCommand } from 'citty';
 import { runRevise } from '../lib/revise.js';
 import { proposeSwap } from '../lib/revise-swap.js';
-import { keyMissing, refuseNoKey } from '../lib/anthropic.js';
+import { modelUnavailable, refuseNoModel } from '../lib/anthropic.js';
 import { sectionNumberArg, sectionSlugArg } from '../lib/section-slug.js';
 import { projectRoot } from '../lib/paths.js';
 
@@ -69,8 +70,8 @@ export const reviseCommand = defineCommand({
     // GEN-06 fail-loud probe: a key must be configured BEFORE runRevise
     // (PENSMITH_NO_LLM=1 answers from the offline mock and needs none). The
     // key's value is never logged — T-11-12 / T-01-07.
-    const noKey = await keyMissing();
-    if (noKey) return refuseNoKey('revise', noKey);
+    const noModel = await modelUnavailable();
+    if (noModel) return refuseNoModel('revise', noModel, 'proposes the repair of the flagged citation');
 
     const result = await runRevise({
       paperRoot: root,

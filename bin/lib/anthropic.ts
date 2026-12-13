@@ -40,7 +40,7 @@ import { isNoLlmMode, noLlmPlaceholderText } from './placeholder.js';
 import { isOfflineMode, OfflineEgressError } from './network-mode.js';
 import { callCost, resolveCall, resolveProviderId, type ResolvedCall } from './llm-config.js';
 import { mirrorPrompt } from './session-log.js';
-import { insideClaudeCode } from './host.js';
+import { insideClaudeCode, refuseInsideClaudeCode } from './host.js';
 import {
   CHARS_PER_TOKEN,
   GenerationError,
@@ -142,29 +142,49 @@ async function generatorFor(call: ResolvedCall): Promise<Generator> {
 }
 
 // ============================================================
-//   The key check a step makes before it asks the model
+//   The check a step makes before it asks the model
 // ============================================================
 
-/** Throws MissingApiKeyError when no model key is configured (PENSMITH_NO_LLM needs none). */
-export async function requireKey(): Promise<void> {
+/** Why a step may not ask a model: Claude Code started this process, or no model key is configured. */
+export type NoModel = InsideClaudeCodeError | MissingApiKeyError;
+
+/**
+ * Throws when this process may not ask a model: InsideClaudeCodeError inside
+ * Claude Code, checked first, so the key is not looked for there; else
+ * MissingApiKeyError when no model key is configured (PENSMITH_NO_LLM needs
+ * none).
+ */
+export async function requireModel(): Promise<void> {
+  if (insideClaudeCode()) throw new InsideClaudeCodeError();
   if (isNoLlmMode()) return;
   await getProviderApiKey(await resolveProviderId());
 }
 
-/** Why no model key is configured, or null when one is (or none is needed); any other failure is thrown. */
-export async function keyMissing(): Promise<MissingApiKeyError | null> {
+/** Why this process may not ask a model (as requireModel), or null when it may; any other failure is thrown. */
+export async function modelUnavailable(): Promise<NoModel | null> {
   try {
-    await requireKey();
+    await requireModel();
     return null;
   } catch (e) {
-    if (e instanceof MissingApiKeyError) return e;
+    if (e instanceof InsideClaudeCodeError || e instanceof MissingApiKeyError) return e;
     throw e;
   }
 }
 
-/** Say that `verb`'s step has no model key (with the further line `also`), and stop with exit 1. */
-export function refuseNoKey(verb: string, err: MissingApiKeyError, also?: string): { ok: false; mode: 'no-key-configured' } {
-  process.stderr.write(noKeyMessage(verb, err, also));
+/**
+ * Refuse `verb`'s step, which may not ask a model because of `why`. Inside
+ * Claude Code: what to type, with `claudeDoes` naming the step as Claude's
+ * ("drafts this section"), and exit 2. With no model key: the terminal's
+ * no-key message (with the further line `also`), and exit 1.
+ */
+export function refuseNoModel(
+  verb: string,
+  why: NoModel,
+  claudeDoes: string,
+  also?: string,
+): { ok: false; mode: 'inside-claude-code' | 'no-key-configured' } {
+  if (why instanceof InsideClaudeCodeError) return refuseInsideClaudeCode(`pensmith ${verb}`, claudeDoes);
+  process.stderr.write(noKeyMessage(verb, why, also));
   process.exitCode = 1;
   return { ok: false, mode: 'no-key-configured' };
 }

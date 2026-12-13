@@ -18,8 +18,7 @@ import { atomicWriteFile, readFileOrNullSync } from '../lib/atomic-write.js';
 import { sectionPlan, projectRoot } from '../lib/paths.js';
 import { runRevise } from '../lib/revise.js';
 import { proposeSwap } from '../lib/revise-swap.js';
-import { InsideClaudeCodeError, keyMissing, MissingApiKeyError, refuseNoKey, requireKey } from '../lib/anthropic.js';
-import { insideClaudeCode, refuseInsideClaudeCode } from '../lib/host.js';
+import { InsideClaudeCodeError, MissingApiKeyError, modelUnavailable, refuseNoModel, requireModel } from '../lib/anthropic.js';
 import { loadPrompt, interpolate } from '../lib/prompt-loader.js';
 import { sectionNumberArg, sectionSlugArg } from '../lib/section-slug.js';
 import { isPlaceholderText } from '../lib/placeholder.js';
@@ -125,9 +124,8 @@ export const planCommand = defineCommand({
     // the same two points refuse, before the key is looked for.
     if (args.revise === true) {
       const keptChange = args.yolo !== true && readGate(root, 'revise', n) !== null;
-      if (!keptChange && insideClaudeCode()) return refuseInsideClaudeCode('pensmith plan', REPAIRS);
-      const missing = keptChange ? null : await keyMissing();
-      if (missing !== null) return refuseNoKey('plan', missing);
+      const noModel = keptChange ? null : await modelUnavailable();
+      if (noModel !== null) return refuseNoModel('plan', noModel, REPAIRS);
       let result: Awaited<ReturnType<typeof runRevise>>;
       try {
         result = await runRevise({
@@ -139,14 +137,12 @@ export const planCommand = defineCommand({
           // between --yolo's attempts stops the next one. Inside Claude Code
           // no proposal is asked for, and the key is not looked for.
           proposeSwap: async (vars, paperRoot) => {
-            if (insideClaudeCode()) throw new InsideClaudeCodeError();
-            await requireKey();
+            await requireModel();
             return proposeSwap(vars, paperRoot);
           },
         });
       } catch (e) {
-        if (e instanceof InsideClaudeCodeError) return refuseInsideClaudeCode('pensmith plan', REPAIRS);
-        if (e instanceof MissingApiKeyError) return refuseNoKey('plan', e);
+        if (e instanceof InsideClaudeCodeError || e instanceof MissingApiKeyError) return refuseNoModel('plan', e, REPAIRS);
         throw e;
       }
       if (result.pending) {
@@ -167,11 +163,10 @@ export const planCommand = defineCommand({
       return { ok: !result.retryExhausted && !refused, mode: 'revise', ...result };
     }
 
-    // Inside Claude Code the session plans, not this process.
-    if (insideClaudeCode()) return refuseInsideClaudeCode('pensmith plan', 'plans this section');
-    // Without a key there is no planner to ask, and plan says so.
-    const missing = await keyMissing();
-    if (missing !== null) return refuseNoKey('plan', missing);
+    // Inside Claude Code the session plans, not this process; in a terminal
+    // there is no planner to ask without a key. Either way plan says so.
+    const noModel = await modelUnavailable();
+    if (noModel !== null) return refuseNoModel('plan', noModel, 'plans this section');
 
     // A finished plan is the user's work, and so is a PLAN.md they broke while
     // editing it: replace either only when asked to. An outline stub, and a

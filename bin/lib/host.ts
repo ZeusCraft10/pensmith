@@ -8,21 +8,28 @@
 import { EXIT_REFUSED } from './exit-codes.js';
 
 /**
- * The variables Claude Code sets for the commands it runs, that pensmith
- * reads. The test harness removes exactly these (scripts/run-tests.mjs,
- * tests/lib/cli-env.ts), so that no test depends on the session it is run
- * from; nothing else removes them.
+ * The variables that each say Claude Code started this process: CLAUDECODE is
+ * the documented one, CLAUDE_CODE_CHILD_SESSION is set for tool and hook
+ * processes only.
  */
-export const HOST_ENV_VARS = ['CLAUDECODE', 'CLAUDE_CODE_CHILD_SESSION', 'CLAUDE_CODE_SESSION_ID'] as const;
+const STARTED_BY = ['CLAUDECODE', 'CLAUDE_CODE_CHILD_SESSION'] as const;
+
+/**
+ * The variables Claude Code sets for the commands it runs, that pensmith
+ * reads: the ones insideClaudeCode() goes by, and the session's id. The test
+ * harness removes exactly these (scripts/run-tests.mjs, tests/lib/cli-env.ts),
+ * so that no test depends on the session it is run from; nothing else removes
+ * them.
+ */
+export const HOST_ENV_VARS = [...STARTED_BY, 'CLAUDE_CODE_SESSION_ID'] as const;
 
 /**
  * True when Claude Code started this process: a command its Bash tool runs
- * (for a subagent too), a hook, or a terminal it opened. Either variable is
- * enough: CLAUDECODE is the documented one, CLAUDE_CODE_CHILD_SESSION is set
- * for tool and hook processes only.
+ * (for a subagent too), a hook, or a terminal it opened. Either variable of
+ * STARTED_BY is enough.
  */
 export function insideClaudeCode(): boolean {
-  return process.env['CLAUDECODE'] === '1' || process.env['CLAUDE_CODE_CHILD_SESSION'] === '1';
+  return STARTED_BY.some((k) => process.env[k] === '1');
 }
 
 /**
