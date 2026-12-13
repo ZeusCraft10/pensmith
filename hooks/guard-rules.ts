@@ -3,7 +3,8 @@
 //
 // The guard (hooks/guard.ts) runs before Claude's file tools. It answers one
 // of three things for a tool call: allow (no permission prompt), deny, or
-// nothing, which leaves the call to Claude Code's own permissions.
+// nothing, which leaves the call to Claude Code's own permissions. It allows
+// one write only, the first below.
 //
 //   - A worker agent (a caller whose agent type starts with `pensmith:`)
 //     writes exactly one kind of file, the output file of an action's work
@@ -11,10 +12,13 @@
 //     anywhere on disk, is denied: text inside a source may try to turn the
 //     agent, and it must not be able to write a git hook or a shell profile,
 //     or copy the user's other files into its answer.
-//   - The main session and every other agent may write one kind of file under
-//     a .paper folder: the intake answers file of a work folder. Any other
-//     write under .paper is denied, because a paper's files change only
-//     through pensmith's own commands, which check what they take in.
+//   - A write under a .paper folder by the main session or by any other agent
+//     is denied, because a paper's files change only through pensmith's own
+//     commands, which check what they take in. One file is the exception, the
+//     intake answers file of a work folder: it gets no answer, so the user's
+//     own permissions decide. It is not denied, because intake could not go
+//     on without it, and not allowed, because the hook approves one file in
+//     the user's place and this is not that file.
 //   - Nobody writes pensmith's session records, where its hooks note what the
 //     user typed and answered.
 //   - A write outside every .paper folder by the main session gets no answer.
@@ -70,7 +74,6 @@ export interface GuardVerdict {
 // work-folder token, and words a model wrote, into the main session.
 const REASON = {
   output: 'pensmith: this is the worker agent\'s own output file.',
-  answers: 'pensmith: this is the intake answers file of a work folder.',
   agentWrite:
     'A pensmith worker agent writes only its own output file, at the path its brief names. Nothing else may be written.',
   agentRead: 'A pensmith worker agent reads only its brief and its own output file.',
@@ -85,8 +88,8 @@ const deny = (reason: string): GuardVerdict => ({ decision: 'deny', reason });
 
 /** A work folder's name: 32 lower-case hex characters the engine drew at random. */
 const TOKEN = /^[0-9a-f]{32}$/;
-/** The files an agent answers in: attempt 1 and attempt 2, as JSON or as text. */
-const OUTPUT = /^OUTPUT(-2)?\.(json|txt)$/;
+/** The files an agent answers in: attempt 1 and attempt 2. Every role answers in one JSON file. */
+const OUTPUT = /^OUTPUT(-2)?\.json$/;
 
 /** A path's folder and file names. Both separators split, so a Windows path is read the same on every system. */
 const names = (p: string): string[] => p.split(/[\\/]+/).filter((s) => s !== '');
@@ -147,16 +150,16 @@ export function decide(call: GuardCall, place: GuardPlace): GuardVerdict {
     return file !== null && (file === 'BRIEF.md' || OUTPUT.test(file)) ? NONE : deny(REASON.agentRead);
   }
   if (isUnder(call.target, place.sessionsDir) || isUnder(call.entry, place.sessionsDir)) return deny(REASON.sessions);
-  // A link is never one of the two files that may be written, wherever it leads.
+  // A link is neither the worker's output file nor the answers file, wherever it leads.
   const file = call.link ? null : workFile(call.target, place);
   if (call.pensmithAgent) {
     return file !== null && OUTPUT.test(file) ? allow(REASON.output) : deny(REASON.agentWrite);
   }
   // Under a paper by where it lands, by where its name stands, or by how it
   // was written. `file` is read off the real path only, so the last of the
-  // three can refuse a write and cannot approve one.
+  // three can refuse a write and cannot spare one.
   if ([call.target, call.entry, call.given].every((p) => inPaper(p) === null)) return NONE;
-  return file === 'ANSWERS.json' ? allow(REASON.answers) : deny(REASON.paper);
+  return file === 'ANSWERS.json' ? NONE : deny(REASON.paper);
 }
 
 /** The strictest of several answers: a denial wins, then no answer, then an allow. */
