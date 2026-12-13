@@ -19,13 +19,20 @@
 // if no API key is configured (and PENSMITH_NO_LLM=1 is not set), the verb
 // prints a banner to stderr + sets exitCode=1 + returns ok:false without calling
 // runRevise. The membership guard in runRevise (T-04-14 / T-11-09) is untouched.
-// The probe is the one every verb that asks the model makes (modelUnavailable),
-// so inside Claude Code the verb refuses as they do, and no key is looked for.
+// The probe is the key check alone (keyMissing). It does not ask whether
+// Claude Code started the process, as a verb's step does (modelUnavailable):
+// with a key every run goes on to runRevise, so what asks no model runs there
+// too (nothing to revise, a kept change shown again or applied on the user's
+// answer). A new proposal is refused there by the shared proposeSwap, before
+// the model and before the PENSMITH_NO_LLM placeholder (InsideClaudeCodeError,
+// which the dispatcher reports as a refusal). With no key the command still
+// gives the terminal's no-key message there; what it should say instead is for
+// the task that makes it a verb. tests/revise-command.test.ts holds the rest.
 
 import { defineCommand } from 'citty';
 import { runRevise } from '../lib/revise.js';
 import { proposeSwap } from '../lib/revise-swap.js';
-import { modelUnavailable, refuseNoModel } from '../lib/anthropic.js';
+import { keyMissing, refuseNoKey } from '../lib/anthropic.js';
 import { sectionNumberArg, sectionSlugArg } from '../lib/section-slug.js';
 import { projectRoot } from '../lib/paths.js';
 
@@ -70,8 +77,8 @@ export const reviseCommand = defineCommand({
     // GEN-06 fail-loud probe: a key must be configured BEFORE runRevise
     // (PENSMITH_NO_LLM=1 answers from the offline mock and needs none). The
     // key's value is never logged — T-11-12 / T-01-07.
-    const noModel = await modelUnavailable();
-    if (noModel) return refuseNoModel('revise', noModel, 'proposes the repair of the flagged citation');
+    const noKey = await keyMissing();
+    if (noKey) return refuseNoKey('revise', noKey);
 
     const result = await runRevise({
       paperRoot: root,

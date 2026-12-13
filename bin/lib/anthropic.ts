@@ -148,6 +148,12 @@ async function generatorFor(call: ResolvedCall): Promise<Generator> {
 /** Why a step may not ask a model: Claude Code started this process, or no model key is configured. */
 export type NoModel = InsideClaudeCodeError | MissingApiKeyError;
 
+/** Throws MissingApiKeyError when no model key is configured (PENSMITH_NO_LLM needs none). */
+async function requireKey(): Promise<void> {
+  if (isNoLlmMode()) return;
+  await getProviderApiKey(await resolveProviderId());
+}
+
 /**
  * Throws when this process may not ask a model: InsideClaudeCodeError inside
  * Claude Code, checked first, so the key is not looked for there; else
@@ -156,8 +162,7 @@ export type NoModel = InsideClaudeCodeError | MissingApiKeyError;
  */
 export async function requireModel(): Promise<void> {
   if (insideClaudeCode()) throw new InsideClaudeCodeError();
-  if (isNoLlmMode()) return;
-  await getProviderApiKey(await resolveProviderId());
+  await requireKey();
 }
 
 /** Why this process may not ask a model (as requireModel), or null when it may; any other failure is thrown. */
@@ -169,6 +174,31 @@ export async function modelUnavailable(): Promise<NoModel | null> {
     if (e instanceof InsideClaudeCodeError || e instanceof MissingApiKeyError) return e;
     throw e;
   }
+}
+
+/**
+ * Why no model key is configured, or null when one is (or none is needed); any
+ * other failure is thrown. The key and nothing else: who started the process
+ * is not asked. For the standalone revise command (bin/cli/revise.ts), whose
+ * runs that ask no model go ahead inside Claude Code; a new proposal is
+ * refused there by runRevise and the shared proposeSwap. A verb's step asks
+ * modelUnavailable().
+ */
+export async function keyMissing(): Promise<MissingApiKeyError | null> {
+  try {
+    await requireKey();
+    return null;
+  } catch (e) {
+    if (e instanceof MissingApiKeyError) return e;
+    throw e;
+  }
+}
+
+/** Say that `verb`'s step has no model key (with the further line `also`), and stop with exit 1. */
+export function refuseNoKey(verb: string, err: MissingApiKeyError, also?: string): { ok: false; mode: 'no-key-configured' } {
+  process.stderr.write(noKeyMessage(verb, err, also));
+  process.exitCode = 1;
+  return { ok: false, mode: 'no-key-configured' };
 }
 
 /**
@@ -184,9 +214,7 @@ export function refuseNoModel(
   also?: string,
 ): { ok: false; mode: 'inside-claude-code' | 'no-key-configured' } {
   if (why instanceof InsideClaudeCodeError) return refuseInsideClaudeCode(`pensmith ${verb}`, claudeDoes);
-  process.stderr.write(noKeyMessage(verb, why, also));
-  process.exitCode = 1;
-  return { ok: false, mode: 'no-key-configured' };
+  return refuseNoKey(verb, why, also);
 }
 
 // ============================================================
