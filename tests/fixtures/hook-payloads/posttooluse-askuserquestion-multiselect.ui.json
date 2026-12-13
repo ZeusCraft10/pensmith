@@ -1,0 +1,69 @@
+{
+  "session_id": "{{SESSION_ID}}",
+  "transcript_path": "{{HOME}}/.claude/projects/{{PROJECT_SLUG}}/{{SESSION_ID}}.jsonl",
+  "cwd": "{{PROJECT}}",
+  "scratchpad_dir": "{{SCRATCHPAD}}",
+  "prompt_id": "{{PROMPT_ID}}",
+  "permission_mode": "acceptEdits",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "AskUserQuestion",
+  "tool_input": {
+    "questions": [
+      {
+        "question": "Which sections should be drafted again? [ref: outline-3f9c2ab41d07]",
+        "header": "Redo",
+        "options": [
+          {
+            "label": "Section 1",
+            "description": "Introduction."
+          },
+          {
+            "label": "Section 2",
+            "description": "Islands, holes and visible islands."
+          },
+          {
+            "label": "Section 3",
+            "description": "The Big-Line-Big-Clique conjecture."
+          }
+        ],
+        "multiSelect": true
+      }
+    ],
+    "answers": {
+      "Which sections should be drafted again? [ref: outline-3f9c2ab41d07]": "Section 1, Section 3"
+    },
+    "annotations": {}
+  },
+  "tool_response": {
+    "questions": [
+      {
+        "question": "Which sections should be drafted again? [ref: outline-3f9c2ab41d07]",
+        "header": "Redo",
+        "options": [
+          {
+            "label": "Section 1",
+            "description": "Introduction."
+          },
+          {
+            "label": "Section 2",
+            "description": "Islands, holes and visible islands."
+          },
+          {
+            "label": "Section 3",
+            "description": "The Big-Line-Big-Clique conjecture."
+          }
+        ],
+        "multiSelect": true
+      }
+    ],
+    "answers": {
+      "Which sections should be drafted again? [ref: outline-3f9c2ab41d07]": "Section 1, Section 3"
+    },
+    "annotations": {}
+  },
+  "tool_use_id": "{{TOOL_USE_ID}}",
+  "duration_ms": 1
+}
