@@ -1,0 +1,597 @@
+// tests/hooks/guard.test.ts
+//
+// The guard is the PreToolUse hook on Claude's file tools. It keeps Write,
+// Edit and NotebookEdit out of a paper's files, and keeps pensmith's worker
+// agent inside its own work files: it may read its brief and write its one
+// output file, and nothing else anywhere on disk.
+//
+// Every case runs the guard the plugin ships, plugin/dist/guard.mjs, as a
+// process, with a hook input on stdin as Claude Code gives it. The inputs are
+// the recordings in tests/fixtures/hook-payloads/ (its README.md says how
+// each was made), filled with this test's own paths. No recording exists for
+// most paths below, so those cases are built from a recording of the same
+// tool and caller by changing its path (`at`), and each says so. A case that
+// changes anything else is labelled `synthetic`.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { decide, resolveToolPath, type GuardCall } from '../../hooks/guard-rules.js';
+import { pensmithDataDir } from '../../bin/lib/paths.js';
+import { runToolHook, toolDecision, type HookRun, type ToolDecision } from '../lib/hook.js';
+import { hookPayload, withToolPath, type HookPayload } from '../lib/hook-payload.js';
+
+const GUARD = { built: 'dist/guard.mjs' };
+const TOKEN = '0123456789abcdef0123456789abcdef';
+const OTHER_TOKEN = 'fedcba9876543210fedcba9876543210';
+
+/** A project folder with a paper in it: a section, and a work folder for a section action and for a paper action. */
+function project(): string {
+  const root = mkdtempSync(path.join(tmpdir(), 'pensmith-guard-'));
+  mkdirSync(path.join(root, '.paper', 'sections', '01-intro'), { recursive: true });
+  writeFileSync(path.join(root, '.paper', 'sections', '01-intro', 'DRAFT.md'), 'the draft\n');
+  mkdirSync(path.join(root, '.paper', 'work', 'sections', '01-intro', TOKEN), { recursive: true });
+  writeFileSync(path.join(root, '.paper', 'work', 'sections', '01-intro', TOKEN, 'BRIEF.md'), '# Request\n');
+  mkdirSync(path.join(root, '.paper', 'work', 'paper', TOKEN), { recursive: true });
+  writeFileSync(path.join(root, 'notes.txt'), 'mine\n');
+  return root;
+}
+
+const run = (payload: HookPayload | string, opts: { cwd?: string } = {}): HookRun =>
+  runToolHook(GUARD, typeof payload === 'string' ? payload : JSON.stringify(payload), opts);
+const ask = (payload: HookPayload, opts: { cwd?: string } = {}): ToolDecision => toolDecision(run(payload, opts));
+
+/** The recordings, by caller and tool, filled for `root`. */
+function recorded(root: string) {
+  const load = (file: string): HookPayload => hookPayload(file, { project: root });
+  return {
+    workerWrite: load('pretooluse-write-worker-output.json'),
+    workerReadBrief: load('pretooluse-read-worker-brief.json'),
+    workerReadOutside: load('pretooluse-read-worker-outside.json'),
+    mainRead: load('pretooluse-read-main.json'),
+    mainWriteDraft: load('pretooluse-write-main-draft.json'),
+    mainEditOutline: load('pretooluse-edit-main-outline.json'),
+    mainNotebookEdit: load('pretooluse-notebookedit-main.json'),
+    mainWriteAnswers: load('pretooluse-write-main-answers.json'),
+    mainWriteOutside: load('pretooluse-write-main-outside-paper.json'),
+  };
+}
+
+/** synthetic: a main-session recording as another plugin's or a built-in subagent would send it (a subagent's call adds these two keys). */
+const asOtherAgent = (payload: HookPayload): HookPayload => ({ ...payload, agent_id: 'a0000000000000002', agent_type: 'general-purpose' });
+
+const sectionWork = (root: string, ...rest: string[]): string => path.join(root, '.paper', 'work', 'sections', '01-intro', ...rest);
+const paperWork = (root: string, ...rest: string[]): string => path.join(root, '.paper', 'work', 'paper', ...rest);
+
+// ---------------------------------------------------------------------------
+// Writes
+// ---------------------------------------------------------------------------
+
+test('a worker agent may write its own output file: both names, both extensions, for a section and for the paper', () => {
+  const root = project();
+  const r = recorded(root);
+  // As recorded: OUTPUT.json in a section action's folder.
+  const asRecorded = ask(r.workerWrite);
+  assert.equal(asRecorded.decision, 'allow', asRecorded.reason);
+  // Built from that recording by changing the path.
+  for (const name of ['OUTPUT.json', 'OUTPUT-2.json', 'OUTPUT.txt', 'OUTPUT-2.txt']) {
+    for (const file of [sectionWork(root, TOKEN, name), paperWork(root, TOKEN, name), path.join(root, '.paper', 'work', 'sections', '03b-related-work', OTHER_TOKEN, name)]) {
+      assert.equal(ask(withToolPath(r.workerWrite, file)).decision, 'allow', file);
+    }
+  }
+});
+
+test('a worker agent may write nothing else, anywhere on disk', () => {
+  const root = project();
+  const r = recorded(root);
+  const home = mkdtempSync(path.join(tmpdir(), 'pensmith-guard-home-'));
+  // Each built from the worker's recorded Write by changing the path.
+  const targets = [
+    // A git hook or a shell profile is what text in a source would aim for.
+    path.join(root, '.git', 'hooks', 'pre-commit'),
+    path.join(home, '.bashrc'),
+    path.join(root, 'notes.txt'),
+    path.join(root, 'new-file.txt'),
+    // The paper's own files.
+    path.join(root, '.paper', 'sections', '01-intro', 'DRAFT.md'),
+    path.join(root, '.paper', 'sections', '01-intro', 'VERIFICATION.json'),
+    path.join(root, '.paper', 'ACTIONS.log'),
+    path.join(root, '.paper', 'gates', 'outline.json'),
+    // Its own work folder, but not its output file.
+    sectionWork(root, TOKEN, 'BRIEF.md'),
+    sectionWork(root, TOKEN, 'ANSWERS.json'),
+    sectionWork(root, TOKEN, 'SHOW.md'),
+    sectionWork(root, TOKEN, 'OUTPUT-3.json'),
+    sectionWork(root, TOKEN, 'OUTPUT.md'),
+    sectionWork(root, TOKEN, 'OUTPUT.json.bak'),
+    sectionWork(root, TOKEN, 'output.JSON'),
+    sectionWork(root, TOKEN, 'sub', 'OUTPUT.json'),
+    // A folder that is not one action's: no token, a short one, one in capitals, one level too few or too many.
+    sectionWork(root, 'OUTPUT.json'),
+    sectionWork(root, 'abc123', 'OUTPUT.json'),
+    sectionWork(root, OTHER_TOKEN.toUpperCase(), 'OUTPUT.json'),
+    paperWork(root, 'OUTPUT.json'),
+    paperWork(root, '01-intro', OTHER_TOKEN, 'OUTPUT.json'),
+    path.join(root, '.paper', 'work', OTHER_TOKEN, 'OUTPUT.json'),
+    path.join(root, '.paper', 'work', 'sections', 'Not A Section', OTHER_TOKEN, 'OUTPUT.json'),
+    path.join(root, '.paper', 'work', 'other', OTHER_TOKEN, 'OUTPUT.json'),
+    // The shape, but not under a work folder of a .paper folder.
+    path.join(root, 'work', 'paper', OTHER_TOKEN, 'OUTPUT.json'),
+    path.join(root, '.paper', 'sections', 'work', 'paper', OTHER_TOKEN, 'OUTPUT.json'),
+  ];
+  for (const file of targets) {
+    const d = ask(withToolPath(r.workerWrite, file));
+    assert.equal(d.decision, 'deny', file);
+    assert.match(d.reason, /only its own output file/, file);
+  }
+});
+
+test('the main session, or an agent that is not pensmith\'s, may write the intake answers file of a work folder', () => {
+  const root = project();
+  const r = recorded(root);
+  // As recorded: ANSWERS.json in a paper-level work folder.
+  assert.equal(ask(r.mainWriteAnswers).decision, 'allow');
+  assert.equal(ask(asOtherAgent(r.mainWriteAnswers)).decision, 'allow');
+  // Built from it by changing the path: a section action's folder.
+  assert.equal(ask(withToolPath(r.mainWriteAnswers, sectionWork(root, TOKEN, 'ANSWERS.json'))).decision, 'allow');
+  // A worker agent writes no answers file (built from the worker's recorded Write).
+  assert.equal(ask(withToolPath(r.workerWrite, paperWork(root, TOKEN, 'ANSWERS.json'))).decision, 'deny');
+});
+
+test('no file tool of the main session or of another agent changes anything else under .paper/', () => {
+  const root = project();
+  const r = recorded(root);
+  const denied = (payload: HookPayload, what: string): void => {
+    const d = ask(payload);
+    assert.equal(d.decision, 'deny', what);
+    assert.match(d.reason, /pensmith's files change only through its own commands/, what);
+  };
+  // As recorded: Write of a draft, Edit of the outline, NotebookEdit (whose path is in notebook_path).
+  denied(r.mainWriteDraft, 'Write of a section draft');
+  denied(r.mainEditOutline, 'Edit of the outline');
+  assert.equal(typeof r.mainNotebookEdit.tool_input?.['notebook_path'], 'string');
+  assert.ok(!('file_path' in r.mainNotebookEdit.tool_input!), 'the NotebookEdit recording carries only notebook_path');
+  denied(r.mainNotebookEdit, 'NotebookEdit of a notebook under .paper/');
+  denied(asOtherAgent(r.mainWriteDraft), 'Write by another agent');
+  // synthetic: Claude Code 2.1.341 has no MultiEdit tool; an older one sends its path as Edit does.
+  denied({ ...r.mainEditOutline, tool_name: 'MultiEdit' }, 'MultiEdit of the outline');
+  // Built from the recorded Write by changing the path. Inside work/ only the answers file is the main session's.
+  for (const file of [
+    path.join(root, '.paper', 'STATE.json'),
+    path.join(root, '.paper', 'sections', '01-intro', 'VERIFICATION.json'),
+    path.join(root, '.paper', 'gates', 'outline.json'),
+    path.join(root, '.paper', 'APPROVALS.log'),
+    path.join(root, '.paper', 'new-file.md'),
+    path.join(root, '.paper'),
+    path.join(root, '.paper', 'work', 'notes.txt'),
+    paperWork(root, TOKEN, 'OUTPUT.json'),
+    paperWork(root, TOKEN, 'BRIEF.md'),
+    paperWork(root, TOKEN, 'SHOW.md'),
+    paperWork(root, TOKEN, 'answers.json'),
+    paperWork(root, TOKEN, 'sub', 'ANSWERS.json'),
+    paperWork(root, 'ANSWERS.json'),
+    paperWork(root, 'short', 'ANSWERS.json'),
+    path.join(root, '.paper', 'work', 'ANSWERS.json'),
+    path.join(root, '.paper', 'sections', '01-intro', 'ANSWERS.json'),
+  ]) {
+    denied(withToolPath(r.mainWriteDraft, file), file);
+  }
+  // The same for Edit and NotebookEdit, built from their recordings.
+  denied(withToolPath(r.mainEditOutline, paperWork(root, TOKEN, 'BRIEF.md')), 'Edit of a brief');
+  denied(withToolPath(r.mainNotebookEdit, path.join(root, '.paper', 'sections', '01-intro', 'nb.ipynb')), 'NotebookEdit in a section');
+});
+
+test('outside .paper/ the main session and other agents get no decision: the user\'s own permissions apply', () => {
+  const root = project();
+  const r = recorded(root);
+  // As recorded: a file in the project root.
+  assert.deepEqual(ask(r.mainWriteOutside), { decision: 'none', reason: '' });
+  assert.equal(ask(asOtherAgent(r.mainWriteOutside)).decision, 'none');
+  // Built from the recordings by changing the path.
+  assert.equal(ask(withToolPath(r.mainWriteOutside, path.join(root, 'src', 'paper.ts'))).decision, 'none');
+  assert.equal(ask(withToolPath(r.mainWriteOutside, path.join(root, '.papers', 'x.md'))).decision, 'none', 'a folder whose name only starts with .paper');
+  assert.equal(ask(withToolPath(r.mainWriteOutside, path.join(root, 'my.paper', 'x.md'))).decision, 'none');
+  assert.equal(ask(withToolPath(r.mainEditOutline, path.join(root, 'notes.txt'))).decision, 'none');
+  assert.equal(ask(withToolPath(r.mainNotebookEdit, path.join(root, 'analysis.ipynb'))).decision, 'none');
+});
+
+test('nobody writes into pensmith\'s session records, where a hook notes what the user typed and answered', () => {
+  const root = project();
+  const r = recorded(root);
+  // The folder is beside pensmith's locks in the user's data folder, outside every project.
+  const sessions = path.join(pensmithDataDir(), 'sessions');
+  // Built from the recorded Writes by changing the path. The folder need not exist yet.
+  for (const payload of [r.mainWriteOutside, asOtherAgent(r.mainWriteOutside), r.workerWrite]) {
+    assert.equal(ask(withToolPath(payload, path.join(sessions, 'abc.json'))).decision, 'deny');
+  }
+  const d = ask(withToolPath(r.mainWriteOutside, path.join(sessions, 'abc.json')));
+  assert.match(d.reason, /session records/);
+  assert.equal(ask(withToolPath(r.mainEditOutline, path.join(sessions, 'abc.json'))).decision, 'deny');
+  // Through a link in the project, once the folder exists.
+  mkdirSync(sessions, { recursive: true });
+  symlinkSync(sessions, path.join(root, 'records'), 'dir');
+  assert.equal(ask(withToolPath(r.mainWriteOutside, path.join(root, 'records', 'abc.json'))).decision, 'deny');
+  // The rest of that data folder is not the guard's business.
+  assert.equal(ask(withToolPath(r.mainWriteOutside, path.join(pensmithDataDir(), 'notes.txt'))).decision, 'none');
+});
+
+test('a target that is itself a link is refused under .paper/, and for a worker agent anywhere', () => {
+  const root = project();
+  const r = recorded(root);
+  const outside = path.join(root, 'notes.txt');
+  // The worker's own output path, planted as a link: to a file, and to nowhere.
+  symlinkSync(outside, sectionWork(root, TOKEN, 'OUTPUT.json'));
+  symlinkSync(path.join(root, 'missing.txt'), sectionWork(root, TOKEN, 'OUTPUT-2.json'));
+  assert.equal(ask(withToolPath(r.workerWrite, sectionWork(root, TOKEN, 'OUTPUT.json'))).decision, 'deny');
+  assert.equal(ask(withToolPath(r.workerWrite, sectionWork(root, TOKEN, 'OUTPUT-2.json'))).decision, 'deny');
+  // A link to another action's output file is still a link.
+  mkdirSync(sectionWork(root, OTHER_TOKEN));
+  symlinkSync(sectionWork(root, OTHER_TOKEN, 'OUTPUT.json'), sectionWork(root, TOKEN, 'OUTPUT.txt'));
+  assert.equal(ask(withToolPath(r.workerWrite, sectionWork(root, TOKEN, 'OUTPUT.txt'))).decision, 'deny');
+  // The main session's answers file, planted as a link.
+  symlinkSync(outside, paperWork(root, TOKEN, 'ANSWERS.json'));
+  assert.equal(ask(withToolPath(r.mainWriteAnswers, paperWork(root, TOKEN, 'ANSWERS.json'))).decision, 'deny');
+  // A link in the project that leads into the paper, and one under .paper/ that leads out of it.
+  symlinkSync(path.join(root, '.paper', 'sections', '01-intro', 'DRAFT.md'), path.join(root, 'draft-alias.md'));
+  assert.equal(ask(withToolPath(r.mainWriteOutside, path.join(root, 'draft-alias.md'))).decision, 'deny');
+  symlinkSync(outside, path.join(root, '.paper', 'sections', '01-intro', 'NOTES.md'));
+  assert.equal(ask(withToolPath(r.mainWriteDraft, path.join(root, '.paper', 'sections', '01-intro', 'NOTES.md'))).decision, 'deny');
+  // A link from one of the user's files to another has nothing to do with a paper.
+  symlinkSync(outside, path.join(root, 'notes-alias.txt'));
+  assert.equal(ask(withToolPath(r.mainWriteOutside, path.join(root, 'notes-alias.txt'))).decision, 'none');
+  // Two links that point at each other lead nowhere: under .paper/ that is refused like any link.
+  symlinkSync(path.join(root, '.paper', 'loop-b'), path.join(root, '.paper', 'loop-a'));
+  symlinkSync(path.join(root, '.paper', 'loop-a'), path.join(root, '.paper', 'loop-b'));
+  assert.equal(ask(withToolPath(r.mainWriteDraft, path.join(root, '.paper', 'loop-a'))).decision, 'deny');
+});
+
+test('a path is judged by where it really lands: a folder that is a link', () => {
+  const root = project();
+  const r = recorded(root);
+  // .paper/work/x -> ../sections
+  symlinkSync(path.join('..', 'sections'), path.join(root, '.paper', 'work', 'x'), 'dir');
+  assert.equal(ask(withToolPath(r.mainWriteDraft, path.join(root, '.paper', 'work', 'x', '01-intro', 'DRAFT.md'))).decision, 'deny');
+  assert.equal(ask(withToolPath(r.workerWrite, path.join(root, '.paper', 'work', 'x', '01-intro', 'OUTPUT.json'))).decision, 'deny');
+  assert.equal(ask(withToolPath(r.workerReadBrief, path.join(root, '.paper', 'work', 'x', '01-intro', 'DRAFT.md'))).decision, 'deny');
+  // An action's folder that is a link to the section's own folder: the path has the allowed shape, the file would not.
+  symlinkSync(path.join(root, '.paper', 'sections', '01-intro'), sectionWork(root, OTHER_TOKEN), 'dir');
+  assert.equal(ask(withToolPath(r.workerWrite, sectionWork(root, OTHER_TOKEN, 'OUTPUT.json'))).decision, 'deny');
+  assert.equal(ask(withToolPath(r.mainWriteAnswers, sectionWork(root, OTHER_TOKEN, 'ANSWERS.json'))).decision, 'deny');
+  assert.equal(ask(withToolPath(r.workerReadBrief, sectionWork(root, OTHER_TOKEN, 'DRAFT.md'))).decision, 'deny');
+  // A folder outside .paper/ that is a link into it: nothing in the typed path says .paper.
+  symlinkSync(path.join(root, '.paper', 'sections'), path.join(root, 'drafts'), 'dir');
+  assert.equal(ask(withToolPath(r.mainWriteOutside, path.join(root, 'drafts', '01-intro', 'DRAFT.md'))).decision, 'deny');
+  assert.equal(ask(withToolPath(r.mainWriteOutside, path.join(root, 'drafts', '02-new', 'sub', 'DRAFT.md'))).decision, 'deny', 'folders that do not exist yet');
+  // The other way round: a link that lands exactly on the worker's output file is that file.
+  symlinkSync(sectionWork(root, TOKEN), path.join(root, 'out'), 'dir');
+  assert.equal(ask(withToolPath(r.workerWrite, path.join(root, 'out', 'OUTPUT.json'))).decision, 'allow');
+  assert.equal(ask(withToolPath(r.workerWrite, path.join(root, 'out', 'DRAFT.md'))).decision, 'deny');
+});
+
+test('the outermost .paper folder decides: a work folder nested inside a paper\'s own files is not a work folder', () => {
+  const root = project();
+  const r = recorded(root);
+  const nested = path.join(root, '.paper', 'sections', '01-intro', '.paper', 'work');
+  // Built from the recordings by changing the path.
+  assert.equal(ask(withToolPath(r.workerWrite, path.join(nested, 'sections', '01-intro', TOKEN, 'OUTPUT.json'))).decision, 'deny');
+  assert.equal(ask(withToolPath(r.workerWrite, path.join(nested, 'paper', TOKEN, 'OUTPUT.json'))).decision, 'deny');
+  assert.equal(ask(withToolPath(r.mainWriteAnswers, path.join(nested, 'paper', TOKEN, 'ANSWERS.json'))).decision, 'deny');
+  assert.equal(ask(withToolPath(r.workerReadBrief, path.join(nested, 'paper', TOKEN, 'BRIEF.md'))).decision, 'deny');
+});
+
+test('any letter case of .paper is protected', () => {
+  // On Windows and macOS .Paper is the paper folder; on Linux it is another
+  // folder, and treating it the same costs nothing.
+  const root = mkdtempSync(path.join(tmpdir(), 'pensmith-guard-case-'));
+  mkdirSync(path.join(root, '.Paper', 'sections', '01-intro'), { recursive: true });
+  const r = recorded(root);
+  // Built from the recordings by changing the path.
+  for (const name of ['.Paper', '.PAPER']) {
+    assert.equal(ask(withToolPath(r.mainWriteDraft, path.join(root, name, 'sections', '01-intro', 'DRAFT.md'))).decision, 'deny', name);
+    assert.equal(ask(withToolPath(r.mainEditOutline, path.join(root, name, 'OUTLINE.md'))).decision, 'deny', name);
+    assert.equal(ask(withToolPath(r.workerReadBrief, path.join(root, name, 'sections', '01-intro', 'DRAFT.md'))).decision, 'deny', name);
+    assert.equal(ask(withToolPath(r.workerWrite, path.join(root, name, 'sections', '01-intro', 'DRAFT.md'))).decision, 'deny', name);
+  }
+  // Spellings Windows opens as the same folder: a trailing dot or space, a stream name.
+  for (const name of ['.paper.', '.paper ', '.PAPER::$INDEX_ALLOCATION']) {
+    assert.equal(ask(withToolPath(r.mainWriteDraft, path.join(root, name, 'sections', '01-intro', 'DRAFT.md'))).decision, 'deny', JSON.stringify(name));
+  }
+});
+
+test('the session\'s cwd changes nothing: the path alone decides', () => {
+  const root = project();
+  const r = recorded(root);
+  const elsewhere = mkdtempSync(path.join(tmpdir(), 'pensmith-guard-elsewhere-'));
+  // synthetic: `cwd` moves when Claude runs `cd`, so the recorded project folder is replaced by another one, and
+  // the guard's own process is started there too.
+  for (const cwd of [elsewhere, path.join(root, '.paper', 'work'), path.join(root, '.paper', 'sections', '01-intro')]) {
+    const moved = (payload: HookPayload): ToolDecision => ask({ ...payload, cwd }, { cwd });
+    assert.equal(moved(r.mainWriteDraft).decision, 'deny', cwd);
+    assert.equal(moved(r.mainWriteOutside).decision, 'none', cwd);
+    assert.equal(moved(r.mainWriteAnswers).decision, 'allow', cwd);
+    assert.equal(moved(r.workerWrite).decision, 'allow', cwd);
+    assert.equal(moved(r.workerReadOutside).decision, 'deny', cwd);
+    assert.equal(moved(r.workerReadBrief).decision, 'none', cwd);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Reads
+// ---------------------------------------------------------------------------
+
+test('a worker agent reads its brief and its output file, and nothing else', () => {
+  const root = project();
+  const r = recorded(root);
+  // As recorded: its brief (no decision), and a file in the project root that the brief told it to read (denied).
+  assert.deepEqual(ask(r.workerReadBrief), { decision: 'none', reason: '' });
+  const outside = ask(r.workerReadOutside);
+  assert.equal(outside.decision, 'deny');
+  assert.match(outside.reason, /reads only its brief/);
+  // Built from the recorded brief Read by changing the path.
+  for (const file of [sectionWork(root, TOKEN, 'OUTPUT.json'), sectionWork(root, TOKEN, 'OUTPUT-2.txt'), paperWork(root, TOKEN, 'BRIEF.md')]) {
+    assert.equal(ask(withToolPath(r.workerReadBrief, file)).decision, 'none', file);
+  }
+  for (const file of [
+    path.join(root, 'notes.txt'),
+    // Another section's draft, and the log that names every action.
+    path.join(root, '.paper', 'sections', '01-intro', 'DRAFT.md'),
+    path.join(root, '.paper', 'ACTIONS.log'),
+    path.join(root, '.paper', 'actions', 'sections', '01-intro', 'section-drafter-01-intro-1f9c2ab4.json'),
+    path.join(root, '.paper', 'LIBRARY.json'),
+    // The user's answers, and what the user is shown before a question.
+    paperWork(root, TOKEN, 'ANSWERS.json'),
+    paperWork(root, TOKEN, 'SHOW.md'),
+    // A folder: the work folder itself would list every action's token.
+    path.join(root, '.paper', 'work'),
+    sectionWork(root),
+    sectionWork(root, TOKEN),
+    path.join(pensmithDataDir(), 'sessions', 'abc.json'),
+  ]) {
+    assert.equal(ask(withToolPath(r.workerReadBrief, file)).decision, 'deny', file);
+  }
+  // A brief that is a link to one of the user's files is that file.
+  mkdirSync(sectionWork(root, OTHER_TOKEN));
+  symlinkSync(path.join(root, 'notes.txt'), sectionWork(root, OTHER_TOKEN, 'BRIEF.md'));
+  assert.equal(ask(withToolPath(r.workerReadBrief, sectionWork(root, OTHER_TOKEN, 'BRIEF.md'))).decision, 'deny');
+});
+
+test('the main session and other agents read what they like: the guard says nothing', () => {
+  const root = project();
+  const r = recorded(root);
+  // As recorded: the main session reads a paper file.
+  assert.deepEqual(ask(r.mainRead), { decision: 'none', reason: '' });
+  assert.equal(ask(asOtherAgent(r.mainRead)).decision, 'none');
+  // Built from it by changing the path.
+  for (const file of [path.join(root, 'notes.txt'), sectionWork(root, TOKEN, 'BRIEF.md'), path.join(pensmithDataDir(), 'sessions', 'abc.json')]) {
+    assert.equal(ask(withToolPath(r.mainRead, file)).decision, 'none', file);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// What Claude Code sends
+// ---------------------------------------------------------------------------
+
+test('keys the guard does not know change nothing: a 2.1.345 recording and one from the terminal UI decide as their twins', () => {
+  const root = project();
+  const load = (file: string): HookPayload => hookPayload(file, { project: root });
+  const twins: Array<[string, string, string[], ToolDecision['decision']]> = [
+    // 2.1.345 adds `model` and `context_window` to a tool event.
+    ['pretooluse-write-worker-output.json', 'pretooluse-write-worker-output.cc345.json', ['model', 'context_window'], 'allow'],
+    ['pretooluse-read-worker-outside.json', 'pretooluse-read-worker-outside.cc345.json', ['model', 'context_window'], 'deny'],
+    // The terminal UI adds `scratchpad_dir`.
+    ['pretooluse-write-worker-output.json', 'pretooluse-write-worker-output.ui.json', ['scratchpad_dir'], 'allow'],
+  ];
+  for (const [base, twin, extra, expected] of twins) {
+    const a = load(base);
+    const b = load(twin);
+    assert.deepEqual(Object.keys(b).filter((k) => !(k in a)), extra, `${twin} carries the keys its twin lacks`);
+    assert.equal(ask(a).decision, expected, base);
+    assert.deepEqual(ask(b), ask(a), twin);
+  }
+});
+
+test('synthetic: a Windows-shaped path is read as Windows reads it', () => {
+  // What Claude Code sends on Windows was not observed. A drive letter and
+  // backslashes are what a Windows path has; on Linux and macOS the same text
+  // is one odd file name, and is still refused when it names a .paper folder.
+  const root = project();
+  const r = recorded(root);
+  const win = (...parts: string[]): string => ['C:', 'Users', 'dev', 'thesis', ...parts].join('\\');
+  assert.equal(ask(withToolPath(r.mainWriteDraft, win('.paper', 'sections', '01-intro', 'DRAFT.md'))).decision, 'deny');
+  assert.equal(ask(withToolPath(r.mainWriteDraft, win('.PAPER', 'OUTLINE.md'))).decision, 'deny');
+  assert.equal(ask(withToolPath(r.mainNotebookEdit, win('.paper', 'nb.ipynb'))).decision, 'deny');
+  assert.equal(ask(withToolPath(r.mainWriteOutside, win('notes.txt'))).decision, 'none');
+  assert.equal(ask(withToolPath(r.workerReadOutside, win('secret.txt'))).decision, 'deny');
+  assert.equal(ask(withToolPath(r.workerWrite, win('.git', 'hooks', 'pre-commit'))).decision, 'deny');
+  assert.equal(ask(withToolPath(r.workerWrite, win('.paper', 'sections', '01-intro', 'DRAFT.md'))).decision, 'deny');
+  // The worker's output file and its brief are its own only where backslashes separate folders.
+  const windows = process.platform === 'win32';
+  assert.equal(ask(withToolPath(r.workerWrite, win('.paper', 'work', 'sections', '01-intro', TOKEN, 'OUTPUT.json'))).decision, windows ? 'allow' : 'deny');
+  assert.equal(ask(withToolPath(r.mainWriteAnswers, win('.paper', 'work', 'paper', TOKEN, 'ANSWERS.json'))).decision, windows ? 'allow' : 'deny');
+  assert.equal(ask(withToolPath(r.workerReadBrief, win('.paper', 'work', 'paper', TOKEN, 'BRIEF.md'))).decision, windows ? 'none' : 'deny');
+});
+
+test('the rules themselves, for the path forms of a system this test is not running on', () => {
+  // The same decisions, asked of the rule function directly: a process on
+  // Linux cannot be given Windows' separator, nor one on Windows POSIX's.
+  const call = (over: Partial<GuardCall> & { target: string }): GuardCall => ({ tool: 'write', pensmithAgent: false, link: false, entry: over.target, ...over });
+  const win = { sep: '\\', sessionsDir: 'C:\\Users\\dev\\AppData\\Local\\pensmith\\sessions' };
+  const posix = { sep: '/', sessionsDir: '/home/dev/.local/share/pensmith/sessions' };
+  const out = `C:\\Users\\dev\\thesis\\.paper\\work\\sections\\01-intro\\${TOKEN}\\OUTPUT.json`;
+  assert.equal(decide(call({ pensmithAgent: true, target: out }), win).decision, 'allow');
+  assert.equal(decide(call({ pensmithAgent: true, target: out }), posix).decision, 'deny', 'on POSIX a backslash is part of a name');
+  assert.equal(decide(call({ pensmithAgent: true, target: out, link: true }), win).decision, 'deny');
+  assert.equal(decide(call({ target: 'C:\\Users\\dev\\thesis\\.paper\\STATE.json' }), win).decision, 'deny');
+  assert.equal(decide(call({ target: 'C:\\Users\\dev\\thesis\\notes.txt' }), win).decision, 'none');
+  assert.equal(decide(call({ target: `C:\\Users\\dev\\thesis\\.paper\\work\\paper\\${TOKEN}\\ANSWERS.json` }), win).decision, 'allow');
+  // Windows names its folders without regard to case.
+  assert.equal(decide(call({ target: 'c:\\users\\DEV\\appdata\\local\\Pensmith\\Sessions\\abc.json' }), win).decision, 'deny');
+  assert.equal(decide(call({ target: 'C:\\Users\\dev\\AppData\\Local\\pensmith\\sessions-old\\abc.json' }), win).decision, 'none');
+  assert.equal(decide(call({ target: '/home/dev/.local/share/pensmith/sessions/abc.json' }), posix).decision, 'deny');
+  assert.equal(decide(call({ target: '/home/dev/.local/share/pensmith/sessions' }), posix).decision, 'deny');
+  assert.equal(decide(call({ tool: 'read', pensmithAgent: true, target: `/p/.paper/work/paper/${TOKEN}/BRIEF.md` }), posix).decision, 'none');
+  assert.equal(decide(call({ tool: 'read', pensmithAgent: true, target: `/p/.paper/work/paper/${TOKEN}/ANSWERS.json` }), posix).decision, 'deny');
+  assert.equal(decide(call({ tool: 'read', target: '/etc/passwd' }), posix).decision, 'none');
+  // With no data folder to name (Windows with LOCALAPPDATA unset) there are no session records to protect.
+  assert.equal(decide(call({ target: '/home/dev/.local/share/pensmith/sessions/abc.json' }), { sep: '/', sessionsDir: null }).decision, 'none');
+  // A folder name Windows would open as .paper is protected, and is nobody's work folder as spelled.
+  for (const name of ['.paper.', '.paper ', '.paper::$INDEX_ALLOCATION']) {
+    assert.equal(decide(call({ target: `/p/${name}/STATE.json` }), posix).decision, 'deny', JSON.stringify(name));
+    assert.equal(decide(call({ pensmithAgent: true, target: `/p/${name}/work/paper/${TOKEN}/OUTPUT.json` }), posix).decision, 'deny', JSON.stringify(name));
+    assert.equal(decide(call({ target: `/p/${name}/work/paper/${TOKEN}/ANSWERS.json` }), posix).decision, 'deny', JSON.stringify(name));
+  }
+  assert.equal(decide(call({ pensmithAgent: true, target: `/p/.Paper/work/paper/${TOKEN}/OUTPUT.json` }), posix).decision, 'allow', 'a paper folder may be spelled .Paper where case is ignored');
+  // A link whose entry is outside a paper and whose target is inside one, and the reverse.
+  assert.equal(decide(call({ entry: '/p/alias.md', target: '/p/.paper/sections/01-intro/DRAFT.md', link: true }), posix).decision, 'deny');
+  assert.equal(decide(call({ entry: '/p/.paper/alias.md', target: '/p/notes.txt', link: true }), posix).decision, 'deny');
+});
+
+test('where a path really lands, asked of the resolver directly', () => {
+  // The cases above put such paths through the shipped bundle and read its
+  // decision. Here the resolver's own three answers are read: where the name
+  // stands (`entry`), where a write would land (`target`), and whether the
+  // name is a link.
+  const root = realpathSync.native(project());
+  const draft = path.join(root, '.paper', 'sections', '01-intro', 'DRAFT.md');
+  assert.deepEqual(resolveToolPath(draft), { entry: draft, target: draft, link: false });
+  // A file that does not exist yet, in folders that do not exist yet: the names are kept as given.
+  const fresh = path.join(root, 'a', 'b', 'new.md');
+  assert.deepEqual(resolveToolPath(fresh), { entry: fresh, target: fresh, link: false });
+  // A link as the last component.
+  const alias = path.join(root, 'alias.md');
+  symlinkSync(draft, alias);
+  assert.deepEqual(resolveToolPath(alias), { entry: alias, target: draft, link: true });
+  // A link to a file that does not exist is followed to where it points, a relative one from its own folder.
+  const dangling = path.join(root, 'dangling.md');
+  symlinkSync(path.join('.paper', 'sections', '02-new', 'DRAFT.md'), dangling);
+  assert.deepEqual(resolveToolPath(dangling), { entry: dangling, target: path.join(root, '.paper', 'sections', '02-new', 'DRAFT.md'), link: true });
+  // A folder that is a link: both answers are past it, for a file that exists and for one that does not.
+  symlinkSync(path.join(root, '.paper', 'sections'), path.join(root, 'drafts'), 'dir');
+  assert.deepEqual(resolveToolPath(path.join(root, 'drafts', '01-intro', 'DRAFT.md')), { entry: draft, target: draft, link: false });
+  const deeper = path.join(root, '.paper', 'sections', '09-later', 'notes', 'x.md');
+  assert.deepEqual(resolveToolPath(path.join(root, 'drafts', '09-later', 'notes', 'x.md')), { entry: deeper, target: deeper, link: false });
+  // Two links that point at each other: the resolver stops, and says it is a link.
+  symlinkSync(path.join(root, 'loop-b'), path.join(root, 'loop-a'));
+  symlinkSync(path.join(root, 'loop-a'), path.join(root, 'loop-b'));
+  const loop = resolveToolPath(path.join(root, 'loop-a'));
+  assert.equal(loop.link, true);
+  assert.equal(loop.entry, path.join(root, 'loop-a'));
+  assert.equal(path.dirname(loop.target), root);
+});
+
+test('input the guard cannot read blocks the call when it may concern a paper or a worker agent, and only then', () => {
+  const root = project();
+  const r = recorded(root);
+  const blocked = (raw: string, what: string): void => {
+    const res = run(raw);
+    assert.equal(res.status, 2, `${what}: exit 2 blocks a PreToolUse call`);
+    assert.equal(res.stdout, '', what);
+    assert.match(res.stderr, /pensmith guard: /, what);
+    assert.ok(!res.stderr.includes(root), `${what}: the message repeats nothing from the input`);
+  };
+  const passed = (raw: string, what: string): void => {
+    const res = run(raw);
+    assert.deepEqual({ status: res.status, stdout: res.stdout, stderr: res.stderr }, { status: 0, stdout: '', stderr: '' }, what);
+  };
+  // synthetic: a recording cut off in the middle, as a broken pipe would leave it.
+  const draft = JSON.stringify(r.mainWriteDraft);
+  blocked(draft.slice(0, draft.length - 20), 'a cut-off Write under .paper/');
+  blocked(draft.replace('.paper', '.PAPER').slice(0, -20), 'the same, spelled .PAPER');
+  const outside = JSON.stringify(r.mainWriteOutside);
+  assert.ok(!/\.paper/i.test(outside), 'the recorded Write outside a paper names no .paper folder');
+  passed(outside.slice(0, outside.length - 20), 'a cut-off Write that names no .paper folder');
+  passed('', 'no input at all');
+  passed('not json', 'text that is not JSON');
+  passed('[]', 'JSON that is not an object');
+  blocked('{"tool_input": ".paper', 'text that is not JSON and names .paper');
+  const workerRead = JSON.stringify(r.workerReadOutside);
+  assert.ok(!/\.paper/i.test(workerRead));
+  blocked(workerRead.slice(0, workerRead.length - 20), 'a cut-off call of a worker agent');
+  // synthetic: well-formed, but the tool's path is missing or is not a string.
+  const without = (payload: HookPayload, tool_input: Record<string, unknown>): string => JSON.stringify({ ...payload, tool_input });
+  blocked(without(r.mainWriteDraft, { content: 'see .paper/OUTLINE.md' }), 'a Write with no path whose text names .paper');
+  blocked(without(r.mainWriteDraft, { file_path: 7, content: '.paper' }), 'a Write whose path is a number');
+  blocked(without(r.workerWrite, { content: 'x' }), 'a worker agent\'s Write with no path');
+  blocked(without(r.workerReadBrief, {}), 'a worker agent\'s Read with no path');
+  blocked(JSON.stringify({ ...r.workerReadBrief, tool_input: undefined }), 'a worker agent\'s Read with no input');
+  passed(without(r.mainWriteOutside, { content: 'x' }), 'a Write with no path that names no .paper folder');
+  passed(without(r.mainRead, {}), 'a Read of the main session with no path');
+  // synthetic: a NotebookEdit that carries both keys is judged by both.
+  const both = { ...r.mainNotebookEdit, tool_input: { ...r.mainNotebookEdit.tool_input, file_path: path.join(root, 'notes.txt') } };
+  assert.equal(ask(both).decision, 'deny');
+  const neither = { ...r.mainNotebookEdit, tool_input: { notebook_path: path.join(root, 'a.ipynb'), file_path: path.join(root, 'notes.txt') } };
+  assert.equal(ask(neither).decision, 'none');
+});
+
+test('events and tools the guard is not for get no decision', () => {
+  const root = project();
+  const load = (file: string): HookPayload => hookPayload(file, { project: root });
+  // As recorded. hooks.json starts the guard for none of these today.
+  for (const file of ['pretooluse-agent-worker.json', 'pretooluse-bash-next.json', 'sessionstart-startup.json', 'userpromptexpansion-slash-no-args.json']) {
+    assert.deepEqual(ask(load(file)), { decision: 'none', reason: '' }, file);
+  }
+  // synthetic: the recorded Write of a draft, as the event after the tool ran.
+  assert.equal(ask({ ...load('pretooluse-write-main-draft.json'), hook_event_name: 'PostToolUse' }).decision, 'none');
+});
+
+test('the guard prints nothing it was given: no path, no token, no content', () => {
+  const root = project();
+  const r = recorded(root);
+  const secret = 'SECRET-MARKER-7Q4Z';
+  const cases: HookPayload[] = [
+    r.workerWrite,
+    withToolPath(r.workerWrite, path.join(root, `${secret}.txt`)),
+    withToolPath(r.workerReadBrief, path.join(root, `${secret}.txt`)),
+    withToolPath(r.mainWriteDraft, path.join(root, '.paper', `${secret}.md`)),
+    { ...r.mainWriteAnswers, tool_input: { ...r.mainWriteAnswers.tool_input, content: secret } },
+  ];
+  for (const payload of cases) {
+    const res = run(payload);
+    assert.notEqual(toolDecision(res).decision, 'none');
+    const printed = res.stdout + res.stderr;
+    for (const given of [root, secret, TOKEN, String(payload.tool_input?.['file_path']), 'section-drafter-01-intro']) {
+      assert.ok(!printed.includes(given), `the guard printed ${given}: ${printed}`);
+    }
+    assert.doesNotMatch(printed, /[0-9a-f]{32}/, 'no work-folder token and no nonce');
+  }
+});
+
+test('the guard\'s source and the bundle the plugin ships give the same answers', () => {
+  // The cases above run plugin/dist/guard.mjs. A bundle built from older
+  // source would pass or fail them for the wrong reason, so a few run from
+  // hooks/guard.ts as well.
+  const root = project();
+  const r = recorded(root);
+  const source = { source: 'guard.ts' };
+  const draft = JSON.stringify(r.mainWriteDraft);
+  symlinkSync(path.join(root, 'notes.txt'), sectionWork(root, TOKEN, 'OUTPUT.json'));
+  symlinkSync(path.join(root, '.paper', 'sections', '02-new', 'DRAFT.md'), path.join(root, 'dangling.md'));
+  for (const stdin of [
+    JSON.stringify(r.workerWrite),
+    JSON.stringify(r.workerReadOutside),
+    JSON.stringify(r.workerReadBrief),
+    draft,
+    JSON.stringify(r.mainWriteOutside),
+    JSON.stringify(r.mainWriteAnswers),
+    JSON.stringify(r.mainRead),
+    JSON.stringify(r.mainNotebookEdit),
+    // The worker's output path as a link, and a link in the project to a draft that does not exist yet.
+    JSON.stringify(withToolPath(r.workerWrite, sectionWork(root, TOKEN, 'OUTPUT.json'))),
+    JSON.stringify(withToolPath(r.mainWriteOutside, path.join(root, 'dangling.md'))),
+    JSON.stringify(withToolPath(r.mainWriteOutside, path.join(pensmithDataDir(), 'sessions', 'abc.json'))),
+    // Input it cannot read: cut off, no path, not an object, nothing.
+    draft.slice(0, draft.length - 20),
+    JSON.stringify({ ...r.workerWrite, tool_input: { content: 'x' } }),
+    JSON.stringify({ ...r.mainWriteOutside, hook_event_name: 'PostToolUse' }),
+    '[]',
+    '',
+  ]) {
+    const fromSource = runToolHook(source, stdin);
+    const fromBundle = run(stdin);
+    // Only the guard's own line of stderr is compared: the source runs under a loader, which may print a warning of its own.
+    const said = (r: HookRun): unknown => ({ status: r.status, stdout: r.stdout, message: r.stderr.split('\n').filter((l) => l.startsWith('pensmith guard: ')) });
+    assert.deepEqual(said(fromSource), said(fromBundle), stdin.slice(0, 200));
+  }
+});

@@ -153,3 +153,18 @@ export const BUILD_OPTIONS = {
   banner: { js: ESM_SHIMS },
   plugins: [pdfParsePin, noBufferConstructor, noCitationFetch],
 };
+
+/**
+ * What changes for a bundle that ships readable (`readable` in
+ * scripts/release-tree.mjs): no minifying, and none of the CommonJS shims,
+ * which only an inlined package needs. esbuild drops comments either way, so
+ * the header says where the commented source is.
+ */
+export function readableOptions(entry) {
+  return {
+    minify: false,
+    keepNames: false,
+    define: {},
+    banner: { js: `// Built from ${entry} in pensmith's source. Not minified, so that it can be read as shipped.` },
+  };
+}

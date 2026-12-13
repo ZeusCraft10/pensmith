@@ -3,7 +3,7 @@
 // the runtime assets into plugin/.
 //
 // The plugin is installed by copying plugin/ as-is: Claude Code never runs
-// npm install for it, so the CLI and the hook are esbuild bundles with every
+// npm install for it, so the CLI and the hooks are esbuild bundles with every
 // dependency inlined, and the runtime assets the CLI reads (prompt templates,
 // CSL styles, presets, reference copy) are copied next to them. Everything
 // written here is generated and gitignored: `npm run check` and CI rebuild it
@@ -14,7 +14,7 @@ import { build } from 'esbuild';
 import { chmodSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BUILD_OPTIONS } from './bundle-options.mjs';
+import { BUILD_OPTIONS, readableOptions } from './bundle-options.mjs';
 import { ASSET_DIRS, ASSET_FILES, BUILT_FILES, BUNDLES, filesUnder } from './release-tree.mjs';
 import { NOTICES_FILE, thirdPartyNotices } from './third-party-notices.mjs';
 
@@ -26,7 +26,8 @@ async function generate() {
   const files = new Map();
   const built = [];
   for (const b of BUNDLES) {
-    const result = await build({ ...BUILD_OPTIONS, entryPoints: [b.entry], outfile: path.join(pluginDir, b.out) });
+    const options = b.readable ? { ...BUILD_OPTIONS, ...readableOptions(b.entry) } : BUILD_OPTIONS;
+    const result = await build({ ...options, entryPoints: [b.entry], outfile: path.join(pluginDir, b.out) });
     const [output] = result.outputFiles;
     if (output.text.includes('new Buffer(')) {
       throw new Error(`${b.out} calls new Buffer(), which prints DEP0005 for users; patch it in BUFFER_PATCHES in scripts/bundle-options.mjs`);
