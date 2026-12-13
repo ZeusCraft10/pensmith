@@ -22,7 +22,10 @@
 // A path is judged by where it really lands: links are resolved first. The
 // session's working folder is never consulted, because it moves when Claude
 // runs `cd`. The outermost folder named .paper decides, so a `work` folder
-// nested inside a paper's own files is not a work folder.
+// nested inside a paper's own files is not a work folder. A refusal also goes
+// by the path as it was written: a .paper folder that is a link, or a link
+// inside one, leads out of the paper, and the name still says .paper. An
+// approval never does: it rests on the real path alone.
 //
 // The guard covers Claude's file tools only. A shell command or another
 // program can still write these files; what protects the paper then is that
@@ -37,6 +40,8 @@ export interface GuardCall {
   tool: 'write' | 'read';
   /** The caller is one of pensmith's own agents. */
   pensmithAgent: boolean;
+  /** The path as given, made absolute, with no link resolved. */
+  given: string;
   /** The path as given, with every folder above its last component resolved. */
   entry: string;
   /** Where the path really lands, the last component resolved too. */
@@ -148,7 +153,10 @@ export function decide(call: GuardCall, place: GuardPlace): GuardVerdict {
   if (call.pensmithAgent) {
     return file !== null && OUTPUT.test(file) ? allow(REASON.output) : deny(REASON.agentWrite);
   }
-  if (inPaper(call.target) === null && inPaper(call.entry) === null) return NONE;
+  // Under a paper by where it lands, by where its name stands, or by how it
+  // was written. `file` is read off the real path only, so the last of the
+  // three can refuse a write and cannot approve one.
+  if ([call.target, call.entry, call.given].every((p) => inPaper(p) === null)) return NONE;
   return file === 'ANSWERS.json' ? allow(REASON.answers) : deny(REASON.paper);
 }
 
@@ -200,11 +208,11 @@ function linkTarget(p: string): string | null {
  * relative path is resolved as the tool itself would resolve it, from this
  * process's working folder.
  */
-export function resolveToolPath(given: string): Pick<GuardCall, 'entry' | 'target' | 'link'> {
+export function resolveToolPath(given: string): Pick<GuardCall, 'given' | 'entry' | 'target' | 'link'> {
   const abs = path.resolve(given);
   const parent = path.dirname(abs);
   const entry = parent === abs ? abs : path.join(realTarget(parent), path.basename(abs));
-  return { entry, target: realTarget(abs), link: linkTarget(entry) !== null };
+  return { given: abs, entry, target: realTarget(abs), link: linkTarget(entry) !== null };
 }
 
 /** The real path of the folder `dir`, for comparing with a resolved tool path; null stays null. */
@@ -218,7 +226,12 @@ export type GuardInput =
   | { kind: 'skip' }
   /** A call the guard decides, but whose path it could not find. */
   | { kind: 'unreadable'; pensmithAgent: boolean }
-  | { kind: 'call'; tool: 'write' | 'read'; pensmithAgent: boolean; paths: string[] };
+  /**
+   * A call the guard decides, with every path it could read. `partial` says
+   * another path key was there and could not be read: the paths are judged
+   * all the same, and the call is treated as an unreadable one besides.
+   */
+  | { kind: 'call'; tool: 'write' | 'read'; pensmithAgent: boolean; paths: string[]; partial: boolean };
 
 const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 
@@ -241,10 +254,10 @@ export function readGuardInput(input: unknown): GuardInput {
   const args = o['tool_input'];
   const given = args !== null && typeof args === 'object' ? (args as Record<string, unknown>) : {};
   // Write and Edit name their file in file_path, NotebookEdit in notebook_path.
-  // Whichever is there is judged, and both when both are.
-  const paths = [given['file_path'], given['notebook_path']].filter((p) => p !== undefined);
-  if (paths.length === 0 || !paths.every((p): p is string => typeof p === 'string' && p !== '')) {
-    return { kind: 'unreadable', pensmithAgent };
-  }
-  return { kind: 'call', tool, pensmithAgent, paths };
+  // Whichever is there is judged, and both when both are. A key that holds
+  // no path must not hide the other one: a path that can be read is judged.
+  const keys = [given['file_path'], given['notebook_path']].filter((p) => p !== undefined);
+  const paths = keys.filter((p): p is string => typeof p === 'string' && p !== '');
+  if (paths.length === 0) return { kind: 'unreadable', pensmithAgent };
+  return { kind: 'call', tool, pensmithAgent, paths, partial: paths.length < keys.length };
 }

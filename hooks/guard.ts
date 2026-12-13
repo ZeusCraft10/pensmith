@@ -78,9 +78,14 @@ async function main(): Promise<never> {
   }
   const call = readGuardInput(input);
   if (call.kind === 'skip') return finish(0);
-  if (call.kind === 'unreadable') return call.pensmithAgent || /\.paper/i.test(raw) ? block(UNREADABLE) : finish(0);
+  // A call that cannot be read is blocked when it may concern a paper or a worker agent, and left alone otherwise.
+  const unreadable = (): Promise<never> => (call.pensmithAgent || /\.paper/i.test(raw) ? block(UNREADABLE) : finish(0));
+  if (call.kind === 'unreadable') return unreadable();
   const place = { sep: path.sep, sessionsDir: resolveFolder(sessionsDir()) };
-  return answer(strictest(call.paths.map((p) => decide({ tool: call.tool, pensmithAgent: call.pensmithAgent, ...resolveToolPath(p) }, place))));
+  const verdict = strictest(call.paths.map((p) => decide({ tool: call.tool, pensmithAgent: call.pensmithAgent, ...resolveToolPath(p) }, place)));
+  // Beside a path key that could not be read, a refusal of the path that could still stands. Nothing is approved:
+  // the call gets what an unreadable one gets.
+  return call.partial && verdict.decision !== 'deny' ? unreadable() : answer(verdict);
 }
 
 try {

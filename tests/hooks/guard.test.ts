@@ -270,6 +270,52 @@ test('a path is judged by where it really lands: a folder that is a link', () =>
   assert.equal(ask(withToolPath(r.workerWrite, path.join(root, 'out', 'DRAFT.md'))).decision, 'deny');
 });
 
+test('a path spelled under .paper/ is refused even where a link there leads out of the paper', () => {
+  // pensmith itself refuses to use a paper through such a link, so no working
+  // paper file is reached this way. The promise is still about the name: no
+  // file tool changes a file under .paper/.
+  const denied = (payload: HookPayload, what: string): void => {
+    const d = ask(payload);
+    assert.equal(d.decision, 'deny', what);
+    assert.match(d.reason, /pensmith's files change only through its own commands/, what);
+  };
+  // A project whose .paper is a link to a folder elsewhere, laid out as a paper is.
+  const root = mkdtempSync(path.join(tmpdir(), 'pensmith-guard-linked-'));
+  const store = mkdtempSync(path.join(tmpdir(), 'pensmith-guard-store-'));
+  mkdirSync(path.join(store, 'sections', '01-intro'), { recursive: true });
+  mkdirSync(path.join(store, 'work', 'sections', '01-intro', TOKEN), { recursive: true });
+  mkdirSync(path.join(store, 'work', 'paper', TOKEN), { recursive: true });
+  symlinkSync(store, path.join(root, '.paper'), 'dir');
+  const r = recorded(root);
+  // As recorded: the paths say .paper, and here every one of them lands in the other folder.
+  denied(r.mainWriteDraft, 'Write of a draft through a linked .paper');
+  denied(r.mainEditOutline, 'Edit of the outline through a linked .paper');
+  denied(r.mainNotebookEdit, 'NotebookEdit through a linked .paper');
+  denied(asOtherAgent(r.mainWriteDraft), 'Write by another agent through a linked .paper');
+  // Built from the recorded Write by changing the path.
+  denied(withToolPath(r.mainWriteDraft, path.join(root, '.paper', 'STATE.json')), 'STATE.json through a linked .paper');
+  denied(withToolPath(r.mainWriteDraft, path.join(root, '.Paper', 'STATE.json')), 'a path spelled .Paper');
+  // The two files that may be written are judged by where they really land, and that is no paper's work folder.
+  denied(r.mainWriteAnswers, 'the answers file through a linked .paper');
+  assert.equal(ask(r.workerWrite).decision, 'deny', 'the worker\'s output file through a linked .paper');
+  assert.equal(ask(r.workerReadBrief).decision, 'deny', 'the worker\'s brief through a linked .paper');
+  // The other folder by its own name is one of the user's folders.
+  assert.equal(ask(withToolPath(r.mainWriteOutside, path.join(store, 'STATE.json'))).decision, 'none');
+
+  // A paper one of whose section folders is a link to a folder outside it.
+  const paper = project();
+  const outside = mkdtempSync(path.join(tmpdir(), 'pensmith-guard-outside-'));
+  symlinkSync(outside, path.join(paper, '.paper', 'sections', '03-y'), 'dir');
+  const p = recorded(paper);
+  denied(withToolPath(p.mainWriteDraft, path.join(paper, '.paper', 'sections', '03-y', 'DRAFT.md')), 'a draft in a linked section folder');
+  denied(withToolPath(p.mainEditOutline, path.join(paper, '.paper', 'sections', '03-y', 'notes', 'new.md')), 'a new file below a linked section folder');
+  assert.equal(ask(withToolPath(p.mainWriteOutside, path.join(outside, 'DRAFT.md'))).decision, 'none');
+  // A work folder that is a link out of the paper holds neither file that may be written.
+  symlinkSync(outside, sectionWork(paper, OTHER_TOKEN), 'dir');
+  denied(withToolPath(p.mainWriteAnswers, sectionWork(paper, OTHER_TOKEN, 'ANSWERS.json')), 'the answers file in a linked work folder');
+  assert.equal(ask(withToolPath(p.workerWrite, sectionWork(paper, OTHER_TOKEN, 'OUTPUT.json'))).decision, 'deny');
+});
+
 test('the outermost .paper folder decides: a work folder nested inside a paper\'s own files is not a work folder', () => {
   const root = project();
   const r = recorded(root);
@@ -416,7 +462,7 @@ test('synthetic: a Windows-shaped path is read as Windows reads it', () => {
 test('the rules themselves, for the path forms of a system this test is not running on', () => {
   // The same decisions, asked of the rule function directly: a process on
   // Linux cannot be given Windows' separator, nor one on Windows POSIX's.
-  const call = (over: Partial<GuardCall> & { target: string }): GuardCall => ({ tool: 'write', pensmithAgent: false, link: false, entry: over.target, ...over });
+  const call = (over: Partial<GuardCall> & { target: string }): GuardCall => ({ tool: 'write', pensmithAgent: false, link: false, given: over.target, entry: over.target, ...over });
   const win = { sep: '\\', sessionsDir: 'C:\\Users\\dev\\AppData\\Local\\pensmith\\sessions' };
   const posix = { sep: '/', sessionsDir: '/home/dev/.local/share/pensmith/sessions' };
   const out = `C:\\Users\\dev\\thesis\\.paper\\work\\sections\\01-intro\\${TOKEN}\\OUTPUT.json`;
@@ -446,6 +492,15 @@ test('the rules themselves, for the path forms of a system this test is not runn
   // A link whose entry is outside a paper and whose target is inside one, and the reverse.
   assert.equal(decide(call({ entry: '/p/alias.md', target: '/p/.paper/sections/01-intro/DRAFT.md', link: true }), posix).decision, 'deny');
   assert.equal(decide(call({ entry: '/p/.paper/alias.md', target: '/p/notes.txt', link: true }), posix).decision, 'deny');
+  // A path spelled under .paper whose folders are links that lead out of it: a refusal goes by the name as well.
+  assert.equal(decide(call({ given: '/p/.paper/STATE.json', target: '/store/STATE.json' }), posix).decision, 'deny');
+  assert.equal(decide(call({ given: 'C:\\Users\\dev\\thesis\\.paper\\sections\\03-y\\DRAFT.md', target: 'D:\\elsewhere\\DRAFT.md' }), win).decision, 'deny');
+  assert.equal(decide(call({ given: '/p/notes/STATE.json', target: '/store/STATE.json' }), posix).decision, 'none');
+  // An approval goes by where the file really lands, and never by the name.
+  assert.equal(decide(call({ given: `/p/.paper/work/paper/${TOKEN}/ANSWERS.json`, target: `/store/work/paper/${TOKEN}/ANSWERS.json` }), posix).decision, 'deny');
+  assert.equal(decide(call({ pensmithAgent: true, given: `/p/.paper/work/paper/${TOKEN}/OUTPUT.json`, target: `/store/work/paper/${TOKEN}/OUTPUT.json` }), posix).decision, 'deny');
+  assert.equal(decide(call({ tool: 'read', pensmithAgent: true, given: `/p/.paper/work/paper/${TOKEN}/BRIEF.md`, target: `/store/work/paper/${TOKEN}/BRIEF.md` }), posix).decision, 'deny');
+  assert.equal(decide(call({ pensmithAgent: true, given: '/p/out/OUTPUT.json', target: `/p/.paper/work/paper/${TOKEN}/OUTPUT.json` }), posix).decision, 'allow');
 });
 
 test('where a path really lands, asked of the resolver directly', () => {
@@ -453,30 +508,39 @@ test('where a path really lands, asked of the resolver directly', () => {
   // decision. Here the resolver's own three answers are read: where the name
   // stands (`entry`), where a write would land (`target`), and whether the
   // name is a link.
+  // The path as it was written (`given`) is kept beside them, no link resolved.
   const root = realpathSync.native(project());
   const draft = path.join(root, '.paper', 'sections', '01-intro', 'DRAFT.md');
-  assert.deepEqual(resolveToolPath(draft), { entry: draft, target: draft, link: false });
+  assert.deepEqual(resolveToolPath(draft), { given: draft, entry: draft, target: draft, link: false });
   // A file that does not exist yet, in folders that do not exist yet: the names are kept as given.
   const fresh = path.join(root, 'a', 'b', 'new.md');
-  assert.deepEqual(resolveToolPath(fresh), { entry: fresh, target: fresh, link: false });
+  assert.deepEqual(resolveToolPath(fresh), { given: fresh, entry: fresh, target: fresh, link: false });
   // A link as the last component.
   const alias = path.join(root, 'alias.md');
   symlinkSync(draft, alias);
-  assert.deepEqual(resolveToolPath(alias), { entry: alias, target: draft, link: true });
+  assert.deepEqual(resolveToolPath(alias), { given: alias, entry: alias, target: draft, link: true });
   // A link to a file that does not exist is followed to where it points, a relative one from its own folder.
   const dangling = path.join(root, 'dangling.md');
   symlinkSync(path.join('.paper', 'sections', '02-new', 'DRAFT.md'), dangling);
-  assert.deepEqual(resolveToolPath(dangling), { entry: dangling, target: path.join(root, '.paper', 'sections', '02-new', 'DRAFT.md'), link: true });
+  assert.deepEqual(resolveToolPath(dangling), { given: dangling, entry: dangling, target: path.join(root, '.paper', 'sections', '02-new', 'DRAFT.md'), link: true });
   // A folder that is a link: both answers are past it, for a file that exists and for one that does not.
   symlinkSync(path.join(root, '.paper', 'sections'), path.join(root, 'drafts'), 'dir');
-  assert.deepEqual(resolveToolPath(path.join(root, 'drafts', '01-intro', 'DRAFT.md')), { entry: draft, target: draft, link: false });
+  const through = path.join(root, 'drafts', '01-intro', 'DRAFT.md');
+  assert.deepEqual(resolveToolPath(through), { given: through, entry: draft, target: draft, link: false });
   const deeper = path.join(root, '.paper', 'sections', '09-later', 'notes', 'x.md');
-  assert.deepEqual(resolveToolPath(path.join(root, 'drafts', '09-later', 'notes', 'x.md')), { entry: deeper, target: deeper, link: false });
+  const throughDeeper = path.join(root, 'drafts', '09-later', 'notes', 'x.md');
+  assert.deepEqual(resolveToolPath(throughDeeper), { given: throughDeeper, entry: deeper, target: deeper, link: false });
+  // The other way round, a folder under .paper that is a link out of it: only the path as given still says .paper.
+  const outside = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'pensmith-guard-outside-')));
+  symlinkSync(outside, path.join(root, '.paper', 'sections', '03-y'), 'dir');
+  const out = path.join(root, '.paper', 'sections', '03-y', 'DRAFT.md');
+  assert.deepEqual(resolveToolPath(out), { given: out, entry: path.join(outside, 'DRAFT.md'), target: path.join(outside, 'DRAFT.md'), link: false });
   // Two links that point at each other: the resolver stops, and says it is a link.
   symlinkSync(path.join(root, 'loop-b'), path.join(root, 'loop-a'));
   symlinkSync(path.join(root, 'loop-a'), path.join(root, 'loop-b'));
   const loop = resolveToolPath(path.join(root, 'loop-a'));
   assert.equal(loop.link, true);
+  assert.equal(loop.given, path.join(root, 'loop-a'));
   assert.equal(loop.entry, path.join(root, 'loop-a'));
   assert.equal(path.dirname(loop.target), root);
 });
@@ -525,6 +589,50 @@ test('input the guard cannot read blocks the call when it may concern a paper or
   assert.equal(ask(neither).decision, 'none');
 });
 
+test('a path key the guard cannot read never hides one it can: a refusal still stands, and nothing is approved', () => {
+  const root = project();
+  const r = recorded(root);
+  // synthetic throughout: a recorded call with a second path key that is not a path.
+  const beside = (payload: HookPayload, key: string, value: unknown): HookPayload => ({ ...payload, tool_input: { ...payload.tool_input, [key]: value } });
+  const notPaths: unknown[] = ['', 0, null, [], {}, false];
+  // A session record: nothing in the input says .paper, so only the path that can be read tells.
+  const record = withToolPath(r.mainWriteOutside, path.join(pensmithDataDir(), 'sessions', 'abc.json'));
+  assert.ok(!/\.paper/i.test(JSON.stringify(record)));
+  assert.match(ask(record).reason, /session records/);
+  // A draft reached through a folder that is a link: the same.
+  symlinkSync(path.join(root, '.paper', 'sections'), path.join(root, 'drafts'), 'dir');
+  const linked = withToolPath(r.mainWriteOutside, path.join(root, 'drafts', '01-intro', 'DRAFT.md'));
+  assert.ok(!/\.paper/i.test(JSON.stringify(linked)));
+  assert.match(ask(linked).reason, /change only through its own commands/);
+  for (const value of notPaths) {
+    const what = `notebook_path: ${JSON.stringify(value)}`;
+    assert.deepEqual(ask(beside(record, 'notebook_path', value)), ask(record), what);
+    assert.deepEqual(ask(beside(linked, 'notebook_path', value)), ask(linked), what);
+    assert.deepEqual(ask(beside(r.mainWriteDraft, 'notebook_path', value)), ask(r.mainWriteDraft), what);
+    // The other way round: the notebook's path can be read, and file_path cannot.
+    assert.deepEqual(ask(beside(r.mainNotebookEdit, 'file_path', value)), ask(r.mainNotebookEdit), what);
+    // A worker agent's write of anything but its output file is refused as before.
+    const stray = withToolPath(r.workerWrite, path.join(root, 'notes.txt'));
+    assert.deepEqual(ask(beside(stray, 'notebook_path', value)), ask(stray), what);
+  }
+  // Neither file that may be written is approved beside a key that could not be read: the call is blocked.
+  for (const payload of [r.workerWrite, r.mainWriteAnswers, r.workerReadBrief]) {
+    const res = run(beside(payload, 'notebook_path', 0));
+    assert.equal(res.status, 2, 'exit 2 blocks the call');
+    assert.equal(res.stdout, '');
+    assert.match(res.stderr, /pensmith guard: /);
+    assert.ok(!res.stderr.includes(root), 'the message repeats nothing from the input');
+  }
+  // The answers file reached by a path that does not say .paper is left to the user's own permissions.
+  symlinkSync(paperWork(root, TOKEN), path.join(root, 'answers'), 'dir');
+  const alias = withToolPath(r.mainWriteOutside, path.join(root, 'answers', 'ANSWERS.json'));
+  assert.equal(ask(alias).decision, 'allow');
+  assert.equal(ask(beside(alias, 'notebook_path', 0)).decision, 'none');
+  // And one of the user's own files stays the user's business.
+  assert.equal(ask(beside(r.mainWriteOutside, 'notebook_path', 0)).decision, 'none');
+  assert.equal(ask(beside(r.mainWriteOutside, 'notebook_path', '')).decision, 'none');
+});
+
 test('events and tools the guard is not for get no decision', () => {
   const root = project();
   const load = (file: string): HookPayload => hookPayload(file, { project: root });
@@ -568,6 +676,7 @@ test('the guard\'s source and the bundle the plugin ships give the same answers'
   const draft = JSON.stringify(r.mainWriteDraft);
   symlinkSync(path.join(root, 'notes.txt'), sectionWork(root, TOKEN, 'OUTPUT.json'));
   symlinkSync(path.join(root, '.paper', 'sections', '02-new', 'DRAFT.md'), path.join(root, 'dangling.md'));
+  symlinkSync(mkdtempSync(path.join(tmpdir(), 'pensmith-guard-outside-')), path.join(root, '.paper', 'sections', '03-y'), 'dir');
   for (const stdin of [
     JSON.stringify(r.workerWrite),
     JSON.stringify(r.workerReadOutside),
@@ -581,6 +690,12 @@ test('the guard\'s source and the bundle the plugin ships give the same answers'
     JSON.stringify(withToolPath(r.workerWrite, sectionWork(root, TOKEN, 'OUTPUT.json'))),
     JSON.stringify(withToolPath(r.mainWriteOutside, path.join(root, 'dangling.md'))),
     JSON.stringify(withToolPath(r.mainWriteOutside, path.join(pensmithDataDir(), 'sessions', 'abc.json'))),
+    // A section folder that is a link out of the paper; and a second path key that is not a path, beside a
+    // path that is refused, one that would be approved, and one of the user's own.
+    JSON.stringify(withToolPath(r.mainWriteDraft, path.join(root, '.paper', 'sections', '03-y', 'DRAFT.md'))),
+    JSON.stringify({ ...r.mainWriteOutside, tool_input: { file_path: path.join(pensmithDataDir(), 'sessions', 'abc.json'), notebook_path: '' } }),
+    JSON.stringify({ ...r.mainWriteAnswers, tool_input: { ...r.mainWriteAnswers.tool_input, notebook_path: 0 } }),
+    JSON.stringify({ ...r.mainWriteOutside, tool_input: { ...r.mainWriteOutside.tool_input, notebook_path: 0 } }),
     // Input it cannot read: cut off, no path, not an object, nothing.
     draft.slice(0, draft.length - 20),
     JSON.stringify({ ...r.workerWrite, tool_input: { content: 'x' } }),
