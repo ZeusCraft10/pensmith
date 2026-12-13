@@ -344,24 +344,42 @@ test('the bundles are minified, keep their names and carry the bundled licence n
   assert.match(readFileSync(built('dist/pensmith.mjs'), 'utf8'), /Bundled license information:[\s\S]*Copyright/);
 });
 
+const bundleInputs = new Map<string, Promise<string[]>>();
+
+/**
+ * esbuild's own list of the files the bundle built from `entry` reads. Each
+ * bundle is built once for the cases that ask, with the release's options
+ * (scripts/bundle-options.mjs) except the ones that only shape the output:
+ * those leave the inputs as they are.
+ */
+function inputsOf(entry: string, out: string): Promise<string[]> {
+  let inputs = bundleInputs.get(entry);
+  if (inputs === undefined) {
+    inputs = (async () => {
+      type Metafile = { inputs: Record<string, unknown> };
+      const esbuild = (await import('esbuild')) as unknown as { build: (o: Record<string, unknown>) => Promise<{ metafile: Metafile }> };
+      const optionsModule = pathToFileURL(path.join(repoRoot, 'scripts', 'bundle-options.mjs')).href;
+      const { BUILD_OPTIONS } = (await import(optionsModule)) as { BUILD_OPTIONS: Record<string, unknown> };
+      const fast = { minify: false, keepNames: false, legalComments: 'none' };
+      const { metafile } = await esbuild.build({ ...BUILD_OPTIONS, ...fast, entryPoints: [entry], outfile: path.join(tmpdir(), out) });
+      return Object.keys(metafile.inputs);
+    })();
+    bundleInputs.set(entry, inputs);
+  }
+  return inputs;
+}
+
 test('THIRD-PARTY-NOTICES holds the licence of every package esbuild inlines into the bundles', async () => {
   // MIT and BSD ask that every copy carries the copyright and permission
   // notice, Apache-2.0 a copy of the licence and the attribution notices.
   // esbuild keeps only the comments a package marks as legal, so the notices
   // file is checked against esbuild's own list of what each bundle read.
   const notices = readFileSync(built('THIRD-PARTY-NOTICES'), 'utf8');
-  type Metafile = { inputs: Record<string, unknown> };
-  const esbuild = (await import('esbuild')) as { build: (o: Record<string, unknown>) => Promise<{ metafile: Metafile }> };
-  const optionsModule = pathToFileURL(path.join(repoRoot, 'scripts', 'bundle-options.mjs')).href;
-  const { BUILD_OPTIONS } = (await import(optionsModule)) as { BUILD_OPTIONS: Record<string, unknown> };
   const { BUNDLES: RELEASE_BUNDLES, BUILT_FILES } = await releaseTree();
   // package dir → every folder from one of its inlined files up to the package root.
   const folders = new Map<string, Set<string>>();
   for (const { entry, out } of RELEASE_BUNDLES) {
-    // Only the inputs are read, and the options that shape the output leave them as they are.
-    const fast = { minify: false, keepNames: false, legalComments: 'none' };
-    const { metafile } = await esbuild.build({ ...BUILD_OPTIONS, ...fast, entryPoints: [entry], outfile: path.join(tmpdir(), out) });
-    for (const input of Object.keys(metafile.inputs)) {
+    for (const input of await inputsOf(entry, out)) {
       // The package an input file belongs to: the directory after its last node_modules/.
       const m = /^(.*node_modules\/(?:@[^/]+\/)?[^/]+)\/(.*)$/.exec(input);
       if (!m) continue;
@@ -431,6 +449,30 @@ test("the bundle carries none of citation-js's network inputs: no Wikidata or DO
   }
   // The core's fetch packages are replaced by a stub that refuses.
   assert.ok(cli.includes('pensmith does not fetch through citation-js'), 'the fetch stub is in the bundle');
+});
+
+test('the hook bundles do not import http.ts', async () => {
+  // A hook runs at every session start, and later on every tool call: none of
+  // them may be able to make a request. esbuild's own list of what each bundle
+  // reads says so; the CLI's bundle, which does carry the chokepoint, shows
+  // the list would name it.
+  const { BUNDLES: RELEASE_BUNDLES } = await releaseTree();
+  const NETWORK = ['bin/lib/http.ts', 'bin/lib/egress-log.ts', 'bin/lib/http-mock.ts'];
+  const isCli = (b: { entry: string }): boolean => b.entry === 'bin/pensmith.ts';
+  const cli = RELEASE_BUNDLES.find(isCli);
+  assert.ok(cli, 'the CLI is one of the bundles');
+  const cliInputs = await inputsOf(cli.entry, cli.out);
+  for (const f of ['bin/lib/http.ts', 'bin/lib/egress-log.ts']) assert.ok(cliInputs.includes(f), `the CLI bundle reads ${f}`);
+  assert.ok(cliInputs.some((f) => /node_modules\/undici\//.test(f)), 'and undici');
+
+  const hooks = RELEASE_BUNDLES.filter((b) => !isCli(b));
+  assert.ok(hooks.length >= 1, 'there is a hook bundle to check');
+  for (const { entry, out } of hooks) {
+    const inputs = await inputsOf(entry, out);
+    assert.ok(inputs.includes(entry), `${out} is built from ${entry}`);
+    for (const f of NETWORK) assert.ok(!inputs.includes(f), `${out} (${entry}) imports ${f}`);
+    assert.deepEqual(inputs.filter((f) => /node_modules\/undici\//.test(f)), [], `${out} (${entry}) bundles undici`);
+  }
 });
 
 test('every package-root lookup in shipped source recognises the installed plugin root', () => {

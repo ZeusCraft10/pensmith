@@ -11,6 +11,7 @@ import { computeDraftHash } from '../../bin/lib/draft-hash.js';
 import { fixtureBibHashes, writeCompileManifestFixture, writeVerificationFixture } from './verification-fixture.js';
 import { parseBibForPass1 } from '../../bin/lib/verify/pass1.js';
 import { readAcknowledgements, recordAcknowledgement, workBinding } from '../../bin/lib/verify/acknowledgements.js';
+import { isolatedCliEnv } from './cli-env.js';
 import { INTAKE_ANSWERS_JSON } from './intake-answers.js';
 
 const PENSMITH_TS = fileURLToPath(new URL('../../bin/pensmith.ts', import.meta.url));
@@ -116,17 +117,24 @@ export interface CliRun {
  * Run the real CLI in `cwd` with its own HOME and data folders, no model, on
  * the recorded registry answers (tests/fixtures/cassettes): done checks every
  * citation it exports against the registries, so a fixture's works are
- * recorded there. Pass PENSMITH_OFFLINE: '1' to run offline.
+ * recorded there. Pass PENSMITH_OFFLINE: '1' to run offline, and CLAUDECODE:
+ * '1' to run it as inside Claude Code (isolatedCliEnv removes the variables
+ * that say so, whatever shell the test is run from).
  */
 export function runCli(args: string[], cwd: string, extraEnv: Record<string, string> = {}): CliRun {
-  const home = mkdtempSync(join(tmpdir(), 'pensmith-export-home-'));
-  const env: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env)) if (v !== undefined) env[k] = v;
-  for (const k of ['HOME', 'USERPROFILE', 'XDG_DATA_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'LOCALAPPDATA']) env[k] = home;
-  for (const k of ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GPTZERO_API_KEY']) delete env[k];
-  env['PENSMITH_NO_LLM'] = '1';
-  delete env['PENSMITH_OFFLINE'];
-  env['PENSMITH_TEST_CASSETTES'] = '1';
+  const env = isolatedCliEnv(
+    {
+      ANTHROPIC_API_KEY: undefined,
+      OPENAI_API_KEY: undefined,
+      GPTZERO_API_KEY: undefined,
+      PENSMITH_NO_LLM: '1',
+      PENSMITH_OFFLINE: undefined,
+      PENSMITH_TEST_CASSETTES: '1',
+    },
+    'pensmith-export-home-',
+  );
+  const home = env['HOME']!;
+  env['USERPROFILE'] = home;
   Object.assign(env, extraEnv);
   const r = spawnSync(process.execPath, ['--import', TSX_LOADER, PENSMITH_TS, ...args], {
     cwd,

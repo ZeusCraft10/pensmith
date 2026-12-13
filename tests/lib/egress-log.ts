@@ -21,3 +21,12 @@ export function egressLines(file: string): EgressLine[] {
   if (!text.endsWith('\n')) throw new Error(`${file} ends in the middle of a line`);
   return text.slice(0, -1).split('\n').map((line) => JSON.parse(line) as EgressLine);
 }
+
+/** `lines` without each one's `time`, which a test cannot know beforehand: what is left compares whole. */
+export function untimed(lines: readonly EgressLine[]): Array<Omit<EgressLine, 'time'>> {
+  return lines.map((line) => {
+    const rest: Partial<EgressLine> = { ...line };
+    delete rest.time;
+    return rest as Omit<EgressLine, 'time'>;
+  });
+}

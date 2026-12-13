@@ -20,24 +20,8 @@ import { join } from 'node:path';
 import { resolveNextAction, type RouterDecision } from '../bin/lib/router.js';
 import { computeDraftHash } from '../bin/lib/draft-hash.js';
 import { writeVerificationFixture, type VerificationSpec } from './lib/verification-fixture.js';
+import { withEnv } from './lib/env.js';
 import { runCli } from './lib/export-fixture.js';
-
-/** Run `fn` with `vars` set (undefined unsets), then restore them. */
-async function withEnv(vars: Record<string, string | undefined>, fn: () => Promise<void>): Promise<void> {
-  const saved = Object.fromEntries(Object.keys(vars).map((k) => [k, process.env[k]]));
-  for (const [k, v] of Object.entries(vars)) {
-    if (v === undefined) delete process.env[k];
-    else process.env[k] = v;
-  }
-  try {
-    await fn();
-  } finally {
-    for (const [k, v] of Object.entries(saved)) {
-      if (v === undefined) delete process.env[k];
-      else process.env[k] = v;
-    }
-  }
-}
 
 /** A researched, outlined one-section paper whose section 1 holds `draft`, with `record` as its verdicts (null: none). */
 function paper(draft: string, status: string, record: Omit<VerificationSpec, 'n' | 'slug' | 'draft'> | null): string {
