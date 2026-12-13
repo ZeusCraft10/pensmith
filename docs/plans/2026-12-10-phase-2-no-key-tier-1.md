@@ -137,7 +137,7 @@ Envelope:
 | `gate` | `id`, `ref`, `capture` (`hook` or `model_attested`), `ask` (`{question, header, options[{label, description}], multiSelect: false}`), `show[]` (engine-written files to show the user first), `yolo` (`may_approve` or `never`) | Asks the user exactly `ask`. | `gate answer <ref>` |
 | `ack` | as `gate`, plus `kind` (`retracted`), `subject` (`{section, key}`); `capture` is always `hook`, `yolo` always `never` | Asks the user exactly `ask`. The text the user types is the answer. | `gate answer <ref>` |
 | `converse` | `id`, `topic` (`intake`), `questions[{id, text, kind, options?, suggestion?}]`, `answers_file` (absolute) | Asks the user the questions in conversation and writes their words to `answers_file`. | `submit <id>` |
-| `stop` | `reason` (`done`, `blocked`, `needs_user`, `needs_terminal`, `failed`, `unsupported_host`), `code`, `message` (no command in it), `report` (a file with the details, or null), `user_can[{say, verb, args[], where}]` (`where` is `here` or `terminal`) | Tells the user. Does nothing else. Runs a `user_can` entry only when the user asks for it. | — |
+| `stop` | `reason` (`done`, `blocked`, `needs_user`, `needs_terminal`, `failed`, `unsupported_host`), `code`, `message` (no command in it), `report` (absolute path of a file with the details, or null), `user_can[{say, verb, args[], where}]` (`where` is `here` or `terminal`) | Tells the user. Does nothing else. Runs a `user_can` entry only when the user asks for it. | — |
 
 **Which step becomes which action.** The first row that matches wins. Rows 6–16 are the router's decisions (*Read*: `RouterDecision`, `bin/lib/router.ts:97-111`); every one of them is mapped.
 
@@ -611,6 +611,17 @@ Sizes: S is up to half a day, M about a day, L about two days, each including it
 - **Failing test:** `tests/next-json.test.ts`. On journey fixtures: a drafted section gives `run` with verb `verify`; a compiled paper gives `run done`; a finished paper gives `stop` `done`; a step that needs a model gives `stop` with code `role_not_migrated` (temporary; each migration task removes its case and T18 removes the code). For every attention code, a fixture taken from the router's own tests gives a `stop` whose message holds no command and whose `user_can` entries name engine verbs. Every object parses with the exported schema; stdout holds nothing else; no string in the object contains `pensmith ` or `node `; a second call prints the same object. In a folder with no `.paper/` it prints an action and creates nothing outside `.paper/`. The four targeted flags are parsed and give the temporary stop until their tasks land.
 - **Steps:** the action schemas; the mapping of D2 rows 11 and 13–16; the attention table as an exhaustive switch over the codes, so a new code does not compile without its words (the router's own `why` text names a bare command in 19 lines, so none of it can be reused in a stop message); `ACTIONS.log`; lower the bundle budget.
 - **Exit:** tests pass; `pensmith next` without `--json` in a terminal is unchanged.
+- **As built** (for T05b, T05c, T07, T10, T12b, T13, T16 and T19):
+  - `resolve.ts` exports `resolveAction(paperRoot, {stopAfterResearch, request})`, which only reads and returns `{action, section, decision}`, and `actionFor(paperRoot, decision)`, the mapping alone. `RUN_VERBS` lists the verbs a `run` action carries. Each step that needs a model is one `needsModel(…)` case in `actionFor` or `targeted`; a migration task replaces its case.
+  - The temporary stop is `reason: needs_terminal`, `code: role_not_migrated`, with one `user_can` entry naming the terminal verb (`where: terminal`).
+  - `stop` `done` has the code `exported` or `stopped_after_research`. `report` is an absolute path.
+  - An `ACTIONS.log` line for an issued action is `{time, event: "issued", tier, key_in_env, type, …, section}`: `verb` and `args` for `run`; `reason` and `code` for `stop`; `id` for the other types, with `role` and `attempt` for `agent`. `section` is the section's folder name, or null. A line is written before every print, a repeat included. Nothing is written when the folder has no `.paper/`. An action whose line cannot be written is not printed, and the exit is 1. T19 reads the last line whose `type` is `run`.
+  - `key_in_env` is true when the key variable of any provider in the global `runtime.json` is set.
+  - The envelope's `yolo` is the `--yolo` flag in a terminal, and false inside Claude Code until T13 reads the session record.
+  - The targeted flags are taken only with `--json`. `--ack <n> <key>` takes a key of the characters `A-Z a-z 0-9 _ : . + / -`, 80 at most. The same rule decides which citation keys a stop repeats and offers; any other key is counted, not shown. T12b widens the rule if a real key needs more.
+  - `revise_left_draft_unchanged` already offers `next --json --ack <n> <key>` for each RETRACTED key, which is the offer T16 asks for after a swap that failed or was rejected.
+  - `resolveNextAction` and `readSectionState` take `quiet`. `next --json` sets it, so no parse error or outline text reaches stderr.
+  - No state on disk reaches the router's backstop (`router_error`); its stop is tested through `actionFor`.
 
 ### P2-T05b — Gates in the stream, and how an approval was given (M)
 
