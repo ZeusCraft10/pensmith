@@ -276,6 +276,8 @@ test('a step that needs a model gives a stop with code role_not_migrated that na
     assert.deepEqual([stop.reason, stop.code], ['needs_terminal', 'role_not_migrated'], c.name);
     assert.ok(offers(stop, c.verb, c.args, 'terminal'), `${c.name}: ${JSON.stringify(stop.user_can)}`);
   }
+  // Asking does not start a paper: a .paper/ folder here would make this folder one for every later command.
+  assert.ok(!existsSync(join(cases[0]!.root, '.paper')), 'no .paper/ folder is made where there is no paper');
 });
 
 test('in a folder with no .paper/ it prints an action and creates nothing outside .paper/', () => {
@@ -283,7 +285,8 @@ test('in a folder with no .paper/ it prints an action and creates nothing outsid
   writeFileSync(join(root, 'notes.txt'), 'my own file\n');
   const envelope = issue(root, [], { CLAUDECODE: '1' });
   assert.equal(envelope.action.type, 'stop');
-  assert.deepEqual(readdirSync(root).filter((name) => name !== '.paper'), ['notes.txt']);
+  // Nothing at all: no .paper/ either, so no line of a trace, and the folder is still not a paper.
+  assert.deepEqual(readdirSync(root), ['notes.txt']);
 });
 
 // ---- the targeted requests ----
