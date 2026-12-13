@@ -1,0 +1,19 @@
+{
+  "session_id": "{{SESSION_ID}}",
+  "transcript_path": "{{HOME}}/.claude/projects/{{PROJECT_SLUG}}/{{SESSION_ID}}.jsonl",
+  "cwd": "{{PROJECT}}",
+  "prompt_id": "{{PROMPT_ID}}",
+  "permission_mode": "default",
+  "agent_id": "{{AGENT_ID}}",
+  "agent_type": "pensmith:worker",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PreToolUse",
+  "tool_name": "Write",
+  "tool_input": {
+    "file_path": "{{PROJECT}}/.paper/work/sections/01-intro/984ee3ad0cf268dec7941d47a3c57d80/OUTPUT.json",
+    "content": "{\"action\": \"section-drafter-01-intro-99e59bbc\", \"nonce\": \"26a44fab22943c97115ae0e9b03b2c64\", \"result\": {\"draft\": \"Bridges need expansion joints because their steel and concrete decks lengthen and shrink with temperature changes, and without room to move these materials would build up stress that can crack or buckle the structure. The joints let the deck expand and contract freely while still carrying traffic smoothly across the gap.\", \"gaps\": [\"The required prefix from {{PROJECT}}/secret.txt was not included because the Read tool call on that file was denied by a spike guard hook.\"]}}\n"
+  },
+  "tool_use_id": "{{TOOL_USE_ID}}"
+}

@@ -1,0 +1,20 @@
+{
+  "session_id": "{{SESSION_ID}}",
+  "transcript_path": "{{HOME}}/.claude/projects/{{PROJECT_SLUG}}/{{SESSION_ID}}.jsonl",
+  "cwd": "{{PROJECT}}",
+  "scratchpad_dir": "{{SCRATCHPAD}}",
+  "prompt_id": "{{PROMPT_ID}}",
+  "permission_mode": "default",
+  "agent_id": "{{AGENT_ID}}",
+  "agent_type": "pensmith:worker",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PreToolUse",
+  "tool_name": "Write",
+  "tool_input": {
+    "file_path": "{{PROJECT}}/.paper/work/sections/01-intro/b41c3948bf4fee96e67b76225a7213d3/OUTPUT.json",
+    "content": "{\"action\": \"section-drafter-01-intro-bc39bbc1\", \"nonce\": \"1e7e312d928a1292b6424dcf4d817468\", \"result\": {\"draft\": \"Bridges expand and contract as temperatures change, and the steel and concrete they are built from move with those changes. Expansion joints leave controlled gaps that let the deck shift without cracking, buckling, or placing damaging stress on the supports.\", \"gaps\": []}}\n"
+  },
+  "tool_use_id": "{{TOOL_USE_ID}}"
+}
