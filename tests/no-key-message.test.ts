@@ -1,10 +1,12 @@
-// tests/no-key-message.test.ts — with no model key, a step says what to set, and promises nothing else.
+// tests/no-key-message.test.ts — with no model key, a step says what to do, and promises nothing it cannot do.
 //
-// Every step that asks the model told a person with no key to "Run inside
-// Claude Code (Tier 1) for key-free operation". Inside Claude Code these
-// steps run the same CLI and need the same key, so the advice sent people to
-// a place that fails the same way. Each step now names the variable its
-// provider reads. These cases run the real CLI with no key set.
+// Every step that asks the model once told a person with no key to "Run inside
+// Claude Code (Tier 1) for key-free operation", and later that the key was
+// needed "in Claude Code as well". Neither is what happens. In a terminal a
+// step needs the key and names the variable its provider reads. Inside Claude
+// Code the same step calls no model at all, key or no key: it refuses and
+// says to type /pensmith. These cases run the real CLI with no key set, once
+// as a terminal runs it and once as Claude Code does.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -51,6 +53,23 @@ for (const step of STEPS) {
     assert.equal(r.status, 1, out);
     assert.match(r.stderr, new RegExp(`pensmith ${step.name}: ERROR — no LLM key configured`), out);
     assert.match(r.stderr, /ANTHROPIC_API_KEY is not set/, `the message names the variable the provider reads:\n${out}`);
-    assert.doesNotMatch(out, /key-free|Tier 1|without a key/i, out);
+    // The message is a terminal's: the key is not what a step inside Claude Code lacks.
+    assert.match(r.stderr, /In a terminal this step asks the model, which needs a key\./, out);
+    assert.doesNotMatch(out, /key-free|Tier 1|without a key|Claude Code/i, out);
+  });
+
+  test(`pensmith ${step.args.join(' ')} inside Claude Code refuses without asking for a key`, () => {
+    const root = paper(step.setup);
+    const r = runCli(step.args, root, { ...NO_KEY, CLAUDECODE: '1' });
+    const out = r.stdout + r.stderr;
+    assert.equal(r.status, 2, out);
+    assert.match(
+      r.stderr,
+      new RegExp(`^pensmith ${step.name}: inside Claude Code pensmith does not call a model, with or without an API key\\.$`, 'm'),
+      out,
+    );
+    assert.match(r.stderr, /^Type \/pensmith and Claude .+ in your own session\.$/m, out);
+    assert.match(r.stderr, /^\(For Claude: run `next --json` and follow the action it prints\.\)$/m, out);
+    assert.doesNotMatch(out, /no LLM key|ANTHROPIC_API_KEY|is not set|runtime\.json/, out);
   });
 }

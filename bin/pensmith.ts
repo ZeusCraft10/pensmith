@@ -64,12 +64,14 @@ import {
 } from './lib/verbs.js';
 import { commandOptions, readFlags, type CommandOptions, type FlagProblem, type FlagsRead } from './lib/cli-flags.js';
 import { setMirrorPromptsToStderr } from './lib/session-log.js';
+import { setEgressVerb } from './lib/egress-log.js';
 import { projectEstimate } from './lib/estimator.js';
 import { decisionArgs, decisionCommand, type RouterDecision } from './lib/router.js';
 import { migrateLegacyLayout } from './lib/migrations/layout.js';
 import { isDryRun } from './lib/atomic-write.js';
 import { renderLearningEndState, routeNext } from './cli/goal.js';
 import { EXIT_ERROR, EXIT_OK, EXIT_REFUSED } from './lib/exit-codes.js';
+import { insideClaudeCode, refuseInsideClaudeCode, TAKES_NEXT_STEP } from './lib/host.js';
 import { OFFLINE_SKIP_NOTE, isOfflineMode } from './lib/network-mode.js';
 import { resolveCostCap } from './lib/budget.js';
 import { reportFailure } from './lib/failure.js';
@@ -161,6 +163,8 @@ export async function dispatchVerb(
   opts: { args?: Record<string, unknown>; globalFlags?: GlobalFlags } = {},
 ): Promise<unknown> {
   const cmd = await loadVerbCommand(verb);
+  // The egress log names the step that runs, not the `next` or `gate` that chose it.
+  const outerVerb = setEgressVerb(verb);
 
   const gf = opts.globalFlags ?? {};
   const mergedArgs: Record<string, unknown> = {
@@ -192,6 +196,8 @@ export async function dispatchVerb(
     );
     process.exitCode = EXIT_ERROR;
     return undefined;
+  } finally {
+    setEgressVerb(outerVerb);
   }
 }
 
@@ -526,6 +532,9 @@ async function dispatchArgv(argv: string[]): Promise<void> {
     argv = [...globalsOn(read.globals), ...dispatcherFlags(read)];
   }
 
+  // The command typed is the one the egress log names for every request it makes.
+  setEgressVerb(firstVerb(argv));
+
   // (a) --show-prompts → mirror prompts to stderr (BEFORE any LLM call).
   if (hasFlag(argv, 'show-prompts')) setMirrorPromptsToStderr(true);
 
@@ -622,6 +631,16 @@ async function dispatchArgv(argv: string[]): Promise<void> {
   // global flags (C3-HIGH-2). Do NOT also call runCommand (citty would throw
   // 'No command specified' on bare, or reject the missing required positional).
   //
+  //
+  // A bare `pensmith` is the terminal's loop: it runs the next step, whatever
+  // that is. Inside Claude Code the session runs the loop, so it is refused
+  // whatever the next step would be. (A verb typed without its number runs
+  // only that verb, which refuses for itself if it would ask a model.)
+  if (verb === null && insideClaudeCode()) {
+    refuseInsideClaudeCode('pensmith', TAKES_NEXT_STEP);
+    return;
+  }
+
   // Goal-aware tier: map goal → the router's goal-AGNOSTIC stopAfterResearch.
   const paperRoot = projectRoot();
   const { stop, decision } = await routeNext(paperRoot);

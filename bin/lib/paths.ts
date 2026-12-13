@@ -872,6 +872,11 @@ export function paperFinalStagedFile(root: string = projectRoot()): string {
   return path.join(paperDir(root), 'FINAL.staged.md');
 }
 
+/** `<root>/.paper/EGRESS.log`: one line for each request the paper's commands made (bin/lib/egress-log.ts). */
+export function paperEgressLog(root: string = projectRoot()): string {
+  return path.join(paperDir(root), 'EGRESS.log');
+}
+
 /** `<root>/.paper/gates/`: decisions waiting for a person's answer (bin/lib/gates.ts). */
 export function paperGatesDir(root: string = projectRoot()): string {
   return path.join(paperDir(root), 'gates');

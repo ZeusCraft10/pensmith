@@ -64,6 +64,16 @@
 //   generic:  5   (untyped fallback)
 // Bucket acquire happens AFTER the cache short-circuit and INSIDE the
 // retry's `fn` so 429-retry re-pays the rate cost.
+//
+// =================================================================
+//   Egress log
+// =================================================================
+// Every request asked of this file leaves one line in the paper's EGRESS.log
+// (bin/lib/egress-log.ts): `sent` just before an attempt is handed to undici,
+// `replayed` when a test recording answers it, `refused` when it is not made
+// (offline, a link the SSRF guard blocks, a request with no recording, a POST
+// that may not be sent twice). A request whose line cannot be written is not
+// sent. An answer from the cache asks nobody and leaves no line.
 
 import { request, getGlobalDispatcher, EnvHttpProxyAgent, Pool, type Dispatcher } from 'undici';
 import { createHash } from 'node:crypto';
@@ -76,6 +86,7 @@ import { VERSION } from './version.generated.js';
 import { atomicWriteFile, readdirGuarded, readFileGuarded, readFileGuardedSync } from './atomic-write.js';
 import { retry, parseRetryAfter } from './retry.js';
 import { isOfflineMode, isCassetteMode, OfflineEgressError } from './network-mode.js';
+import { EgressLogError, recordEgress, type EgressPurpose } from './egress-log.js';
 
 // ============================================================
 //   Proxy-aware dispatcher
@@ -285,7 +296,7 @@ const NOT_SENT_CODES: ReadonlySet<string> = new Set([
 /** Whether `err` proves the request never reached the server, so sending it again cannot repeat its work. */
 function provablyNotSent(err: unknown): boolean {
   if (err instanceof HttpDeadlineError) return !err.mayHaveReachedServer;
-  if (err instanceof SsrfBlockedError || err instanceof OfflineEgressError) return true;
+  if (err instanceof SsrfBlockedError || err instanceof OfflineEgressError || err instanceof EgressLogError) return true;
   const code = (err as { code?: unknown } | null)?.code;
   return typeof code === 'string' && NOT_SENT_CODES.has(code);
 }
@@ -736,6 +747,11 @@ export interface FetchOptions {
   headers?: Record<string, string>;
   body?: string | Buffer;
   source?: HttpSource;
+  /**
+   * What the request is for, as the egress log records it. Left out, it is
+   * worked out from `source` and the method (see purposeOf).
+   */
+  purpose?: EgressPurpose;
   /** Override the auto-derived cache key (sha256-derived). */
   cacheKey?: string;
   /** Override the per-source TTL. */
@@ -1141,6 +1157,18 @@ function mustNotResend(err: unknown, method: string): boolean {
   return !IDEMPOTENT_METHODS.has(method) && !provablyNotSent(err);
 }
 
+/**
+ * What a request is for when its caller does not say. A named registry's
+ * requests are lookups, and an untyped GET or HEAD reads a document someone
+ * named. An untyped POST is taken for a model call: that is the label a check
+ * for "no model was called" counts, so a POST nobody labelled cannot pass one.
+ */
+function purposeOf(purpose: EgressPurpose | undefined, source: HttpSource, method: string): EgressPurpose {
+  if (purpose) return purpose;
+  if (source !== 'generic') return 'registry';
+  return IDEMPOTENT_METHODS.has(method) ? 'document' : 'model';
+}
+
 function isRetryable(err: unknown, method: string): boolean {
   const e = err as { status?: number; code?: string } | null;
   if (!e) return false;
@@ -1161,6 +1189,10 @@ function isRetryable(err: unknown, method: string): boolean {
  * to (pinnedLookup). A dispatcher someone else installed connects where
  * pensmith cannot see, so before one of those the check fails closed
  * (checkSsrf). A caller's `signal` aborts the request too.
+ *
+ * Each call is one attempt on the wire and one line in the egress log:
+ * `refused` for a target the guard blocks, `sent` otherwise, written before
+ * undici is handed the request. With no line there is no request.
  */
 async function openResponse(url: string, o: {
   method: Dispatcher.HttpMethod;
@@ -1168,17 +1200,24 @@ async function openResponse(url: string, o: {
   body?: string | Buffer;
   timeoutMs: number;
   untrusted: boolean;
+  purpose: EgressPurpose;
   signal?: AbortSignal;
 }): Promise<Dispatcher.ResponseData<unknown>> {
   const abort = new AbortController();
   const attempt: Attempt = { handedOver: false, tunnelsOpening: new Set(), connectionLookingUp: false };
+  const asked = { url, method: o.method, purpose: o.purpose };
   const send = async (): Promise<Dispatcher.ResponseData<unknown>> => {
     const signal = o.signal ? AbortSignal.any([o.signal, abort.signal]) : abort.signal;
     if (o.untrusted) {
-      if (installedDispatcher()) await checkSsrf(url);
-      else {
-        const target = refuseLocalTarget(url);
-        if (!target.literal) await refuseLocalAnswer(target.host);
+      try {
+        if (installedDispatcher()) await checkSsrf(url);
+        else {
+          const target = refuseLocalTarget(url);
+          if (!target.literal) await refuseLocalAnswer(target.host);
+        }
+      } catch (e) {
+        if (e instanceof SsrfBlockedError) await recordEgress(asked, 'refused');
+        throw e;
       }
     }
     // The lookup can answer after the deadline (or the caller) has failed the
@@ -1187,6 +1226,9 @@ async function openResponse(url: string, o: {
     // the connection (a TLS handshake naming the host, or a proxy CONNECT) and
     // only then abort, and a stalled connect would report the caller's cancel
     // as a deadline that may have reached the server.
+    signal.throwIfAborted();
+    await recordEgress(asked, 'sent');
+    // Writing the line took a moment, in which the request may have failed.
     signal.throwIfAborted();
     const reqInit: Parameters<typeof request>[1] = {
       method: o.method,
@@ -1239,21 +1281,25 @@ function isTextContent(contentType: string | undefined): boolean {
  */
 export async function fetch(url: string, opts: FetchOptions = {}): Promise<HttpResponse> {
   const method: 'GET' | 'POST' | 'HEAD' = opts.method ?? 'GET';
+  const source: HttpSource = opts.source ?? 'generic';
+  const asked = { url, method, purpose: purposeOf(opts.purpose, source, method) };
 
   // --- 0. Network mode ---
   // Offline refuses before the cache, DNS or a socket: nothing leaves the
   // machine, and nothing cached is served as if it had just been checked.
-  if (isOfflineMode()) throw new OfflineEgressError(url);
+  if (isOfflineMode()) {
+    await recordEgress(asked, 'refused');
+    throw new OfflineEgressError(url);
+  }
   const maxBodyBytes = opts.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
   // Test runs answer from committed cassettes and never touch the network.
-  if (isCassetteMode()) return replayFromCassette(method, url, maxBodyBytes);
+  if (isCassetteMode()) return replayFromCassette(asked, maxBodyBytes);
 
   const headers: Record<string, string> = {
     'user-agent': userAgent(url),
     accept: 'application/json',
     ...opts.headers,
   };
-  const source: HttpSource = opts.source ?? 'generic';
   const ttlMs = opts.cacheTtlMs ?? TTL_MS_BY_SOURCE[source];
   const key = opts.cacheKey ?? cacheKey(method, url, headers);
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -1290,6 +1336,7 @@ export async function fetch(url: string, opts: FetchOptions = {}): Promise<HttpR
       ...(opts.body !== undefined ? { body: opts.body } : {}),
       timeoutMs,
       untrusted,
+      purpose: asked.purpose,
     });
     // Read the raw bytes once, stopping at the size limit. `text`
     // is the UTF-8 decode for text consumers; `bodyBytes` preserves the exact
@@ -1431,6 +1478,8 @@ export interface ChokepointFetchOptions {
    * (a local model server is a valid one), so callers pass false.
    */
   untrusted: boolean;
+  /** What the requests are for, as the egress log records them. An SDK's are a model's unless said otherwise. */
+  purpose?: EgressPurpose;
 }
 
 function requestBody(body: RequestInit['body']): string | Buffer | undefined {
@@ -1502,11 +1551,18 @@ export function chokepointFetch(opts: ChokepointFetchOptions): (input: string | 
     }
     const url = input.toString();
     const method = (init.method ?? 'GET').toUpperCase();
-    if (isOfflineMode()) throw new OfflineEgressError(url);
-    if (unanswered && !IDEMPOTENT_METHODS.has(method)) throw new RequestNotResentError(url, unanswered.failure);
+    const asked = { url, method, purpose: opts.purpose ?? 'model' };
+    if (isOfflineMode()) {
+      await recordEgress(asked, 'refused');
+      throw new OfflineEgressError(url);
+    }
+    if (unanswered && !IDEMPOTENT_METHODS.has(method)) {
+      await recordEgress(asked, 'refused');
+      throw new RequestNotResentError(url, unanswered.failure);
+    }
 
     if (isCassetteMode()) {
-      const r = await replayFromCassette(method, url, opts.maxBodyBytes);
+      const r = await replayFromCassette(asked, opts.maxBodyBytes);
       return new Response(bodyless(method, r.status) ? null : r.bodyBytes, { status: r.status, headers: r.headers });
     }
 
@@ -1523,6 +1579,7 @@ export function chokepointFetch(opts: ChokepointFetchOptions): (input: string | 
         ...(body !== undefined ? { body } : {}),
         timeoutMs: opts.timeoutMs,
         untrusted: opts.untrusted,
+        purpose: asked.purpose,
         ...(init.signal ? { signal: init.signal } : {}),
       });
     } catch (e) {
@@ -1547,14 +1604,24 @@ export function chokepointFetch(opts: ChokepointFetchOptions): (input: string | 
  * only). The module is loaded lazily so a production run never reads
  * tests/fixtures. A request with no recording rejects with CassetteMissError,
  * which adapters treat like any transport failure (null / no results).
+ *
+ * The egress log gets `replayed` for a request a recording answers and
+ * `refused` for one with none.
  */
 async function replayFromCassette(
-  method: string,
-  url: string,
+  asked: { url: string; method: string; purpose: EgressPurpose },
   maxBodyBytes: number,
 ): Promise<HttpResponse & { bodyBytes: Buffer }> {
+  const { url, method } = asked;
   const { replayCassette } = await import('./http-mock.js');
-  const r = replayCassette(method, url);
+  let r: ReturnType<typeof replayCassette>;
+  try {
+    r = replayCassette(method, url);
+  } catch (e) {
+    await recordEgress(asked, 'refused');
+    throw e;
+  }
+  await recordEgress(asked, 'replayed');
   const none = bodyless(method, r.status);
   const body = none ? '' : r.body;
   const bodyBytes = none ? Buffer.alloc(0) : (r.bytes ?? Buffer.from(body, 'utf8'));

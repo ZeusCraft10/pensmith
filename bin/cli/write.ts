@@ -29,7 +29,8 @@ import type { SectionNode } from '../lib/schemas/wave-graph.js';
 import { styleMatchToVoiceHint } from '../lib/style-match.js';
 import { StyleProfileSchema, type StyleProfile } from '../lib/schemas/style.js';
 import { TutorialSubscriber } from '../lib/tutorial.js';
-import { isNoLlmMode, keyMissing, refuseNoKey } from '../lib/anthropic.js';
+import { InsideClaudeCodeError, isNoLlmMode, keyMissing, refuseNoKey } from '../lib/anthropic.js';
+import { insideClaudeCode, refuseInsideClaudeCode } from '../lib/host.js';
 import { completeChecked } from '../lib/structured-call.js';
 import { loadLibrary, type Library } from '../lib/library.js';
 import { sectionEntry } from '../lib/plan-store.js';
@@ -253,6 +254,11 @@ async function writeOneSection(
   };
   const system = renderDrafterPrompt(input, assigned);
 
+  // Inside Claude Code no draft is asked for, so the section's status is not
+  // touched either: the command refuses before it gets here, and this holds
+  // for any other caller.
+  if (insideClaudeCode()) throw new InsideClaudeCodeError();
+
   // A planned section is 'writing' during the call, so a draft that does not
   // finish leaves it to be written again. A drafted section being drafted
   // again (--force) keeps its status until the new draft is saved: its
@@ -345,6 +351,11 @@ export const writeCommand = defineCommand({
     const waveMode = args.n === undefined || args.n === null || args.n === '';
     const n = waveMode ? null : sectionNumberArg('write', args.n);
     if (!waveMode && n === null) return { ok: false, mode: 'invalid-input' };
+    // Inside Claude Code the session drafts, not this process: write refuses
+    // before it looks for a key or at any section.
+    if (insideClaudeCode()) {
+      return refuseInsideClaudeCode('pensmith write', n === null ? 'drafts the planned sections' : 'drafts this section');
+    }
     // Without a key there is no drafter to ask, and write says so before it
     // looks at any section (in a wave, before the first one starts).
     const noKey = await keyMissing();

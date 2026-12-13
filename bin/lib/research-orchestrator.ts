@@ -50,6 +50,7 @@ import { isOfflineMode, OFFLINE_SKIP_NOTE } from './network-mode.js';
 import { completeChecked } from './structured-call.js';
 import { PaperLinkError } from './atomic-write.js';
 import { isCostCapRefusal } from './budget.js';
+import { InsideClaudeCodeError } from './generator.js';
 import { plainAbstract } from './source-context.js';
 import { fencedJson, promptText } from './untrusted-fence.js';
 import { SearchUnavailableError } from './sources/work-record.js';
@@ -208,10 +209,10 @@ async function evaluateCandidates(
       noun: 'evaluation',
     });
   } catch (err) {
-    // The paper is at its cost cap, its cap cannot be read, or config.toml
-    // (where the cap is kept) is a link out of .paper/: each is a refusal of
-    // its own, not a bad answer.
-    if (isCostCapRefusal(err) || err instanceof PaperLinkError) throw err;
+    // The paper is at its cost cap, its cap cannot be read, config.toml
+    // (where the cap is kept) is a link out of .paper/, or no model is called
+    // inside Claude Code: each is a refusal of its own, not a bad answer.
+    if (isCostCapRefusal(err) || err instanceof PaperLinkError || err instanceof InsideClaudeCodeError) throw err;
     throw new SourceEvaluationError(candidates, err instanceof Error ? err.message : String(err));
   }
   if ('placeholder' in answer) {

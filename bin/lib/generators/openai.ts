@@ -103,6 +103,8 @@ export function openAiGenerator(opts: OpenAiGeneratorOptions): Generator {
           source: 'generic',
           noCache: true,
           untrusted: false,
+          // The endpoint can be on any host, so the egress log tells a model call by this.
+          purpose: 'model',
           timeoutMs,
           maxBodyBytes: MAX_RESPONSE_BYTES,
         });

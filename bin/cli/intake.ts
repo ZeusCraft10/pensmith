@@ -41,6 +41,7 @@ import { ask, canAskInTerminal, PromptAbortedError, PromptTimeoutError, type Ask
 import { atomicWriteFile, PaperLinkError, readdirGuardedSync, readFileGuardedSync, readFileOrNullSync, removePath } from '../lib/atomic-write.js';
 import { redactPii, diffPii } from '../lib/pii.js';
 import { complete, keyMissing, refuseNoKey } from '../lib/anthropic.js';
+import { insideClaudeCode, refuseInsideClaudeCode } from '../lib/host.js';
 import { SUPPORTED_STYLES } from '../lib/citations.js';
 import { EXIT_NEEDS_ANSWER, EXIT_REFUSED } from '../lib/exit-codes.js';
 import { currentFolderRoot, paperConfigFile, paperDir, paperIntakeFile, paperIntakePendingFile, paperProjectFile, paperStateFile, projectRoot } from '../lib/paths.js';
@@ -474,6 +475,9 @@ async function askClarifier(assignment: string): Promise<ClarifierAnswer | null>
   return checked.value;
 }
 
+/** What Claude does in place of the clarifier, in the words of the refusal given inside Claude Code. */
+const ASKS = 'asks you the intake questions';
+
 function refuse(message: string): { ok: false; mode: 'invalid-input' } {
   process.stderr.write(`pensmith new: ${message}\n`);
   process.exitCode = EXIT_REFUSED;
@@ -594,6 +598,50 @@ export const intakeCommand = defineCommand({
     const thesisArg = typeof args.thesis === 'string' ? normalizeThesis(args.thesis) : undefined;
     if (typeof args.styleSamples === 'string' && args.styleSamples.trim()) settings.style_samples = args.styleSamples.trim();
 
+    // The assignment's text is read once (the standard input cannot be read
+    // again), by whichever reader below comes to it first.
+    let broughtText: Promise<string> | undefined;
+    const readBrought = (file: string): Promise<string> => (broughtText ??= readAssignmentFile(file).then((t) => t.trim()));
+
+    // Inside Claude Code the clarifier is not asked: the session puts the
+    // questions itself. A run that would come to ask it is refused here,
+    // before the disclaimer and before anything is written. This only reads,
+    // and decides as the steps below do; a run it lets through that reaches
+    // the clarifier all the same is refused there.
+    const wouldAskClarifier = async (): Promise<boolean> => {
+      const hasPaper = existsSync(paperIntakeFile(root));
+      // A paper already here keeps its answers, or the run is refused: nothing is asked.
+      if (hasPaper && args.force !== true) return false;
+      // Starting over moves what was kept aside first (or is refused over a folder in its place).
+      const startsOver = hasPaper;
+      if (startsOver && intakeFiles(root).some(isFolder)) return false;
+      let brought = '';
+      const file = fromArg ?? findAssignmentFile(root);
+      if (file !== null) {
+        try {
+          brought = await readBrought(file);
+        } catch {
+          return false; // refused below, as unreadable
+        }
+      }
+      if (typeof given['assignment'] === 'string' && given['assignment'].trim()) {
+        brought = [brought, given['assignment'].trim()].filter(Boolean).join('\n\n');
+      }
+      const piiRedact = resolvePiiRedact(root, settings.pii_redaction);
+      const keptStored = startsOver ? null : readAssignment(root);
+      const keptRaw = keptStored === null ? null : piiRedact ? keptRawAssignment(root, keptStored) : keptStored;
+      const keptParts = keptRaw === null ? null : splitThesis(keptRaw);
+      const rawAssignment = withThesis(brought || keptParts?.base || '', thesisArg ?? keptParts?.thesis ?? '');
+      const unanswered = (kept: Pending | null): boolean => QUESTION_IDS.some((id) => answers[id] === undefined && kept?.answers[id] === undefined);
+      if (!rawAssignment) {
+        // With no terminal the run stops for the assignment; in one, it is typed and the questions follow.
+        return (_ask !== null || canAskInTerminal(process.stdout)) && unanswered(startsOver ? null : readPending(root, null));
+      }
+      const pending = startsOver ? null : readPending(root, piiRedact ? redactPii(rawAssignment) : rawAssignment);
+      return unanswered(pending) && !pending?.questions;
+    };
+    if (insideClaudeCode() && (await wouldAskClarifier())) return refuseInsideClaudeCode('pensmith new', ASKS);
+
     // PRD §3 disclaimer, before any question or model call.
     process.stdout.write(DISCLAIMER + '\n\n');
     // Where a new paper goes, said once by the run that keeps its first part
@@ -614,7 +662,7 @@ export const intakeCommand = defineCommand({
     const file = fromArg ?? findAssignmentFile(root);
     if (file !== null) {
       try {
-        brought = (await readAssignmentFile(file)).trim();
+        brought = await readBrought(file);
       } catch (e) {
         return refuse(`could not read the assignment from ${file}: ${(e as Error).message}`);
       }
@@ -759,6 +807,8 @@ export const intakeCommand = defineCommand({
       if (pending?.questions) {
         questions = pending.questions;
       } else {
+        // Refused before anything was written, above; this is for a run that got here all the same.
+        if (insideClaudeCode()) return refuseInsideClaudeCode('pensmith new', ASKS);
         // Without a key there is no model to ask, and intake says so.
         const noKey = await keyMissing();
         if (noKey) return refuseNoKey('new', noKey, `Or give every answer with --answers (${QUESTION_IDS.join(', ')}).`);

@@ -383,6 +383,7 @@ async function scoreWithGptzero(
         resp = await httpFetch(GPTZERO_URL, {
           method: 'POST',
           source: 'generic',
+          purpose: 'detector',
           // IN-02: GPTZERO_URL is a hardcoded constant — not user-supplied — so the
           // SSRF DNS pre-flight is unnecessary and adds latency + a false-block risk
           // if api.gptzero.me ever resolves through a CDN with a CGNAT address.

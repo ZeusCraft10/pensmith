@@ -40,6 +40,7 @@ import { mergeCandidates, updateLibrary } from '../lib/library.js';
 import { paperDir, paperIntakeFile, projectRoot } from '../lib/paths.js';
 import { SourceCandidateSchema, type SourceCandidate } from '../lib/schemas/source-candidate.js';
 import { complete, keyMissing, refuseNoKey } from '../lib/anthropic.js';
+import { insideClaudeCode, refuseInsideClaudeCode } from '../lib/host.js';
 import { ask, canAskInTerminal } from '../lib/prompts.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
 import { closeGate, gateStillApplies, openGate, readGate, stopForAnswer, type GateRecord } from '../lib/gates.js';
@@ -301,6 +302,13 @@ export const researchCommand = defineCommand({
         const keys = keptList.answer ? keptList.answer.options : await askCandidates(candidates, kept.data.evaluated);
         finalCandidates = candidatesNamed(candidates, keys);
       }
+    }
+    // A new search has a model propose its scope and screen what it finds.
+    // Inside Claude Code that is the session's work, so it is refused here,
+    // before a list kept for the author is dropped. (Offline asks no model,
+    // and says its own piece below.)
+    if (finalCandidates === null && !isOfflineMode() && insideClaudeCode()) {
+      return refuseInsideClaudeCode('pensmith research', 'finds and screens the sources');
     }
     if (keptList) await closeGate(root, 'research-candidates');
 

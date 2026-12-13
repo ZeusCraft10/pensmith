@@ -296,6 +296,10 @@ export default [
       // Runs a loopback server, a CONNECT proxy and a MockAgent, with DNS
       // stubbed, to prove the SSRF guard checks the address it connects to.
       'tests/ssrf-pinned.test.ts',
+      // Answers the Anthropic API with a MockAgent and other requests with a
+      // local node:http server that counts them, to prove each request the
+      // chokepoint makes or refuses leaves its line in EGRESS.log.
+      'tests/egress-log.test.ts',
     ],
     rules: {
       'no-restricted-imports': 'off',

@@ -109,7 +109,7 @@ async function ingest(source: string): Promise<Ingested> {
       // Redirects are followed, each hop through the SSRF guard. noCache: a
       // PDF must be read as the bytes served, never as cached text. A
       // response past the PDF size limit is refused while it downloads.
-      res = (await fetchFollowingRedirects(source, { source: 'generic', noCache: true, maxBodyBytes: MAX_PDF_BYTES })).response;
+      res = (await fetchFollowingRedirects(source, { source: 'generic', purpose: 'document', noCache: true, maxBodyBytes: MAX_PDF_BYTES })).response;
     } catch (e) {
       return { kind: 'work', hydration: { kind: 'none', reason: `the page could not be read (${(e as Error).message})` } };
     }

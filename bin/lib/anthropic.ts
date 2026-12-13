@@ -1,8 +1,13 @@
 // bin/lib/anthropic.ts — complete(), the one entry point for model calls.
 //
-// Every model call in pensmith goes through complete(). It applies the rules
-// every call follows, in this order, and hands the request itself to a
-// Generator (bin/lib/generator.ts):
+// Every model call in pensmith goes through complete(). Inside Claude Code it
+// makes none: there the user's own session does the writing, so complete()
+// throws InsideClaudeCodeError before anything else, whatever key, placeholder
+// mode or test generator is set (bin/lib/host.ts). A step refuses before it
+// gets here; this is the backstop for one that does not.
+//
+// Everywhere else it applies the rules every call follows, in this order, and
+// hands the request itself to a Generator (bin/lib/generator.ts):
 //   1. PENSMITH_NO_LLM=1 returns a flagged placeholder, before any key or
 //      network is touched (the test stub; verify, compile and done refuse it);
 //   2. offline (--offline, --dry-run) refuses, since a model call is egress;
@@ -35,9 +40,11 @@ import { isNoLlmMode, noLlmPlaceholderText } from './placeholder.js';
 import { isOfflineMode, OfflineEgressError } from './network-mode.js';
 import { callCost, resolveCall, resolveProviderId, type ResolvedCall } from './llm-config.js';
 import { mirrorPrompt } from './session-log.js';
+import { insideClaudeCode } from './host.js';
 import {
   CHARS_PER_TOKEN,
   GenerationError,
+  InsideClaudeCodeError,
   ProviderError,
   RefusalError,
   TruncatedError,
@@ -54,6 +61,7 @@ export { isNoLlmMode } from './placeholder.js';
 export { resolveProviderId } from './llm-config.js';
 export {
   GenerationError,
+  InsideClaudeCodeError,
   ProviderError,
   RefusalError,
   TruncatedError,
@@ -124,6 +132,8 @@ export function _setGeneratorForTest(gen: Generator | null): void {
 }
 
 async function generatorFor(call: ResolvedCall): Promise<Generator> {
+  // No generator is handed out inside Claude Code, and the key is not read.
+  if (insideClaudeCode()) throw new InsideClaudeCodeError();
   if (generatorOverride) return generatorOverride;
   // The key value goes only to the generator, which puts it in a request header.
   const apiKey = await getProviderApiKey(call.providerId);
@@ -222,6 +232,7 @@ function withOutputLimitHint(err: unknown, role: LlmRole, maxTokens: number): un
 /**
  * Make one model call, under the rules in the file header.
  *
+ * @throws InsideClaudeCodeError — Claude Code started this process: no call is made
  * @throws MissingApiKeyError — the provider's key variable is not set
  * @throws CostCapExceededError — the call could take the paper past its cost cap
  * @throws OfflineEgressError — offline, and the call would need the network
@@ -229,6 +240,7 @@ function withOutputLimitHint(err: unknown, role: LlmRole, maxTokens: number): un
  *   the call did not give a usable answer (its cost is still recorded)
  */
 export async function complete(opts: CompleteOptions): Promise<CompleteResult> {
+  if (insideClaudeCode()) throw new InsideClaudeCodeError();
   assertMessages(opts.messages);
 
   if (isNoLlmMode()) {

@@ -44,6 +44,14 @@ can see them. That list allows and blocks nothing. It cannot name the
 publisher and repository hosts of an open-access PDF, the host of a page you
 add by its URL, or a model endpoint you configure yourself.
 
+Each paper keeps a list of the requests pensmith made for it, in
+`.paper/EGRESS.log`. A line holds the time, the host, the method, whether the
+request was sent or refused, what it was for (a model, a registry, the web
+search, the detector, or a PDF or page that a record or you named) and the
+command that made it. Nothing else of a request is written: not the rest of
+its address, not a header, not what was sent or what came back. A request
+whose line cannot be written is not sent.
+
 When `PENSMITH_CONTACT_EMAIL` is set, it goes only to the registries whose
 polite-use policies ask for a contact address: `api.crossref.org`,
 `api.openalex.org`, `api.unpaywall.org` and `eutils.ncbi.nlm.nih.gov`, in the

@@ -76,6 +76,7 @@ async function fetchPdf(url: string): Promise<{ bytes: Buffer } | { reason: stri
     try {
       res = await httpFetch(current, {
         source: 'generic',
+        purpose: 'document',
         untrusted: true,
         noCache: true,
         // A PDF past the extraction limit is refused while it downloads.

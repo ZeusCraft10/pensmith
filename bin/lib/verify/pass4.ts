@@ -57,6 +57,7 @@
 
 import { complete } from '../anthropic.js';
 import { PaperLinkError } from '../atomic-write.js';
+import { insideClaudeCode, NOT_JUDGED } from '../host.js';
 import { loadPrompt, interpolate } from '../prompt-loader.js';
 import { findCitations } from '../citation-grammar.js';
 import { promptFenced } from '../untrusted-fence.js';
@@ -111,6 +112,8 @@ export interface Pass4ClaimResult {
   confidence: 'HIGH' | 'AMBIGUOUS';
   isOrphan: boolean;
   label: 'claim' | 'definition' | 'UNCLEAR';
+  /** Why an AMBIGUOUS sentence has no label of its own, when no model was asked for one. */
+  rationale?: string;
 }
 
 export interface Pass4Result {
@@ -341,6 +344,8 @@ function parseOrphanLabel(raw: string): OrphanLabel {
  * populates that record's `label` (and, when confirmed 'claim', its audit-only
  * per-claim `isOrphan`) — but NEVER changes orphanCount or reclassifies a HIGH
  * claim (R8 invariant). Advisory by construction — NEVER mutates hasFail/status.
+ * Inside Claude Code no model is asked: each AMBIGUOUS claim stays 'UNCLEAR'
+ * and carries the reason as its `rationale`.
  *
  * @throws PaperLinkError — config.toml, read for the cost cap, is a link out of .paper/
  */
@@ -370,6 +375,18 @@ export async function runPass4(
 
   const results = audits.map((a) => a.result);
   const hasAmbiguous = audits.some((a) => a.ambiguous.length > 0);
+
+  // Checked first: inside Claude Code no model labels an AMBIGUOUS sentence.
+  // Each keeps its UNCLEAR and says why; the counts above never depended on it.
+  if (insideClaudeCode()) {
+    for (const audit of audits) {
+      for (const { index } of audit.ambiguous) {
+        const record = audit.result.claims[index];
+        if (record) record.rationale = NOT_JUDGED;
+      }
+    }
+    return results;
+  }
 
   // --- Step 3 (advisory edge-case labeling — AMBIGUOUS sentences ONLY) ---
   if (noLlm || !hasAmbiguous) {
@@ -461,5 +478,10 @@ export function renderPass4Section(results: ReadonlyArray<Pass4Result>): string 
     lines.push(`| ${r.paragraphIndex} | ${r.totalSentences} | ${r.claimsDetected} | ${r.orphanCount} |`);
   }
   lines.push('');
+  // The heading promises labels a model gives; where none was asked, say so.
+  const unlabelled = results.flatMap((r) => r.claims).filter((c) => c.rationale !== undefined);
+  if (unlabelled.length > 0) {
+    lines.push(`_${unlabelled.length} edge-case sentence(s) ${unlabelled[0]!.rationale}._`, '');
+  }
   return lines.join('\n');
 }

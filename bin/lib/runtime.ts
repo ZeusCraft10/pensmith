@@ -105,17 +105,19 @@ export class MissingApiKeyError extends Error {
 }
 
 /**
- * What a step that asks the model prints when no key is set, before it exits 1.
+ * What a step that asks the model prints in a terminal when no key is set,
+ * before it exits 1.
  *
- * The plugin runs this same CLI, so a step needs the key inside Claude Code
- * too: the message names the variable the provider reads (from `err`, which
- * never holds a key's value) and offers no other way round. `also` is a
- * further line a step can add, such as another way to give what it needs.
+ * It names the variable the provider reads (from `err`, which never holds a
+ * key's value). It is a terminal's message only: inside Claude Code a step
+ * calls no model and refuses before it looks for a key (bin/lib/host.ts).
+ * `also` is a further line a step can add, such as another way to give what
+ * it needs.
  */
 export function noKeyMessage(verb: string, err: MissingApiKeyError, also?: string): string {
   return (
     `pensmith ${verb}: ERROR — no LLM key configured: ${err.message}.\n` +
-    `This step asks the model, which needs a key, in Claude Code as well. ` +
+    `In a terminal this step asks the model, which needs a key. ` +
     `Set it, or name another provider in runtime.json, then run the step again.\n` +
     (also !== undefined ? `${also}\n` : '')
   );

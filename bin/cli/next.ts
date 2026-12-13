@@ -16,6 +16,7 @@ import { dispatchVerb, nextStepLine } from '../pensmith.js';
 import { renderLearningEndState, routeNext } from './goal.js';
 import { projectRoot } from '../lib/paths.js';
 import { YOLO_HELP } from '../lib/gates.js';
+import { insideClaudeCode, refuseInsideClaudeCode, TAKES_NEXT_STEP } from '../lib/host.js';
 
 export const nextCommand = defineCommand({
   meta: {
@@ -31,6 +32,10 @@ export const nextCommand = defineCommand({
     'show-prompts': { type: 'boolean', description: 'Echo every LLM prompt to stderr.', default: false },
   },
   async run({ args }) {
+    // `next` runs whatever step comes next, as a terminal's loop does. Inside
+    // Claude Code the session runs the loop, so it is refused whatever that
+    // step would be.
+    if (insideClaudeCode()) return refuseInsideClaudeCode('pensmith next', TAKES_NEXT_STEP);
     const paperRoot = projectRoot();
     // Goal-aware tier: the goal's stop after research is applied in goal.ts,
     // not the router (H1).
