@@ -2,9 +2,11 @@
 //
 // The router (bin/lib/router.ts) decides the next step from the paper's files.
 // This file turns that decision into the action `pensmith next --json` prints
-// (types.ts). It only reads: issuing the action, which writes the trace, is
-// the caller's, so anything that wants to know the next action without handing
-// it out can ask here.
+// (types.ts). It changes nothing of the paper's content: issuing the action,
+// which writes the trace, is the caller's, so anything that wants to know the
+// next action without handing it out can ask here. (The one write it can
+// cause is the router's: a STATE.json of an older schema is read through
+// loadState, which stores it in the current one.)
 //
 //   router verify n            → run verify n
 //   router compile             → run compile
@@ -167,8 +169,8 @@ export function actionFor(paperRoot: string, decision: RouterDecision): Resolved
 
 /**
  * The action for the next step of the paper at `paperRoot`: the step
- * `opts.request` names, or else the one the router decides. Reads only, and
- * writes nothing to stderr.
+ * `opts.request` names, or else the one the router decides. Changes nothing
+ * of the paper's content, and writes nothing to stderr.
  */
 export async function resolveAction(paperRoot: string, opts: ResolveActionOptions = {}): Promise<Resolved> {
   if (opts.request) return { action: targeted(opts.request), section: null, decision: null };
