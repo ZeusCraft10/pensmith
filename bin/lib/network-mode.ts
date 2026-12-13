@@ -28,6 +28,28 @@ export function isOfflineMode(): boolean {
   return networkMode() === 'offline';
 }
 
+/** True once a dry run has turned PENSMITH_OFFLINE on itself. */
+let offlineSetForDryRun = false;
+
+/**
+ * Turn the network off for a dry run, so nothing it reads can make a request,
+ * remembering whether the person had turned it off already.
+ */
+export function offlineForDryRun(): void {
+  if (!isOfflineMode()) offlineSetForDryRun = true;
+  process.env['PENSMITH_OFFLINE'] = '1';
+}
+
+/**
+ * The network mode of the run being described: networkMode(), without the
+ * offline a dry run turned on itself. A dry run says what the real run's next
+ * step is, and the real run has whatever network the person left it.
+ */
+export function realRunNetworkMode(): NetworkMode {
+  if (isOfflineMode() && !offlineSetForDryRun) return 'offline';
+  return process.env['PENSMITH_TEST_CASSETTES'] === '1' ? 'cassette' : 'live';
+}
+
 /** True when requests are answered from committed test cassettes. */
 export function isCassetteMode(): boolean {
   return networkMode() === 'cassette';

@@ -20,8 +20,11 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSy
 import { tmpdir } from 'node:os';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { EnvelopeSchema, type Action } from '../bin/lib/actions/types.js';
 import { atomicAppendFile, atomicRename, atomicWriteFile, DryRunWriteError } from '../bin/lib/atomic-write.js';
 import { computeDraftHash } from '../bin/lib/draft-hash.js';
+import { HOST_ENV_VARS } from '../bin/lib/host.js';
+import { JOURNEY } from './lib/paper-stages.js';
 import { writeCompileManifestFixture, writeVerificationFixture } from './lib/verification-fixture.js';
 
 const PENSMITH_TS = fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url));
@@ -56,7 +59,8 @@ function runCli(
 ): Promise<RunResult> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined) env[k] = v;
-  for (const k of ['PENSMITH_TEST_CASSETTES', 'PENSMITH_OFFLINE', 'PENSMITH_NO_LLM', 'PENSMITH_DRY_RUN']) delete env[k];
+  // A terminal, whatever shell the tests are started from; a case inside Claude Code says so in `extraEnv`.
+  for (const k of [...HOST_ENV_VARS, 'PENSMITH_TEST_CASSETTES', 'PENSMITH_OFFLINE', 'PENSMITH_NO_LLM', 'PENSMITH_DRY_RUN']) delete env[k];
   for (const k of ['HTTP_PROXY', 'http_proxy', 'HTTPS_PROXY', 'https_proxy']) env[k] = proxyUrl;
   env['NO_PROXY'] = '';
   env['no_proxy'] = '';
@@ -311,6 +315,82 @@ test('dry run: atomic writes refuse outside a .dry-run folder', async () => {
   } finally {
     if (prev === undefined) delete process.env['PENSMITH_DRY_RUN'];
     else process.env['PENSMITH_DRY_RUN'] = prev;
+  }
+});
+
+// ---- the step a dry run names is the one the action stream hands out ----
+
+/** The command a step is typed as: its verb and arguments after the program's name, in backticks. */
+const typed = (step: { verb: string; args: readonly string[] }): string => `\`pensmith ${[step.verb, ...step.args].join(' ')}\``;
+
+/** The action `next --json` hands out in `root`, with `flags` and `env` as the run was started. */
+async function nextAction(root: string, flags: string[], env: Record<string, string>): Promise<Action> {
+  const home = mkdtempSync(join(tmpdir(), 'pensmith-dry-run-home-'));
+  const listener = await countingListener();
+  try {
+    const r = await runCli(['next', '--json', ...flags], root, home, listener.url, env);
+    assert.equal(r.status, 0, `next --json ${flags.join(' ')}: ${r.stdout}${r.stderr}`);
+    return EnvelopeSchema.parse(JSON.parse(r.stdout)).action;
+  } finally {
+    await listener.close();
+  }
+}
+
+/**
+ * Hold what a dry run printed to the action `next --json` handed out for the
+ * same paper. `tier` is 1 inside Claude Code, where nothing a model step needs
+ * can run and the words are the action's own, and 2 in a terminal.
+ */
+function assertNamesTheStep(said: string, action: Action, tier: 1 | 2, label: string): void {
+  switch (action.type) {
+    case 'run':
+      assert.ok(said.includes(`the next step is ${typed(action)}`), `${label}: names ${typed(action)}\n${said}`);
+      if (tier === 1) assert.ok(said.includes(action.why), `${label}: gives the action's reason\n${said}`);
+      return;
+    case 'stop': {
+      // A stop that sends a step to a terminal: in a terminal that step is the next one.
+      const elsewhere = action.reason === 'needs_terminal' ? action.user_can.find((c) => c.where === 'terminal') : undefined;
+      if (tier === 1) {
+        assert.ok(said.includes(action.message), `${label}: gives the stop's own message\n${said}`);
+        assert.match(said, elsewhere ? /nothing to run here/ : /nothing to run/, label);
+        assert.doesNotMatch(said, /the next step is/, `${label}: names no step as next\n${said}`);
+        if (elsewhere) assert.ok(said.includes(`In a terminal it is ${typed(elsewhere)}`), `${label}: says which step a terminal runs\n${said}`);
+        return;
+      }
+      if (elsewhere) {
+        assert.ok(said.includes(`the next step is ${typed(elsewhere)}`), `${label}: names ${typed(elsewhere)}\n${said}`);
+        return;
+      }
+      assert.match(said, action.reason === 'done' ? /nothing to run — the paper is finished/ : /nothing to run — the paper needs attention/, label);
+      return;
+    }
+    default:
+      // The stream hands out none of these yet. Whoever makes it hand one out says here how a dry run names it.
+      assert.fail(`${label}: no rule for how a dry run names a ${action.type} action`);
+  }
+}
+
+test('dry run: `next`, `resume` and a section verb typed without its number read the same resolver', async () => {
+  // A registry did not answer for section 1: the action stream hands out verify again.
+  const stage = JOURNEY.find((s) => s.name === 'a registry did not answer');
+  assert.ok(stage);
+  const root = await stage.build();
+  const action = await nextAction(root, [], {});
+  assert.deepEqual([action.type, typed(action as Extract<Action, { type: 'run' }>)], ['run', '`pensmith verify 1`']);
+  for (const args of [['next', '--dry-run'], ['resume', '--dry-run'], ['verify', '--dry-run']]) {
+    const dry = await assertDryRunChangesNothing(args, root, []);
+    assertNamesTheStep(dry.stdout, action, 2, args.join(' '));
+    assert.match(dry.stdout, /\.paper\/sections\/01-intro\/VERIFICATION\.md/, args.join(' '));
+  }
+  // The step that is next is not plan, so `plan` without a number is refused, as it is without --dry-run.
+  const home = mkdtempSync(join(tmpdir(), 'pensmith-dry-run-home-'));
+  const listener = await countingListener();
+  try {
+    const refused = await runCli(['plan', '--dry-run'], root, home, listener.url);
+    assert.equal(refused.status, 2, refused.stdout + refused.stderr);
+    assert.match(refused.stderr, /no section is ready to plan right now — the next step is `pensmith verify 1`/);
+  } finally {
+    await listener.close();
   }
 });
 

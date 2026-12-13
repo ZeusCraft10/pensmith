@@ -88,7 +88,7 @@ import { bibFileSha256, readCompileManifest } from './compile-manifest.js';
 import { readExportRecord } from './export-record.js';
 import { currentReviseOutcome } from './revise-outcome.js';
 import { readCompileRefusal, refusalFor, type CompileRefusal } from './compile-refusal.js';
-import { isOfflineMode, networkMode } from './network-mode.js';
+import { realRunNetworkMode } from './network-mode.js';
 import { isPlaceholderParsed, isPlaceholderText, noModelInRealRun } from './placeholder.js';
 import { isBlockingVerdict, REPAIRABLE_VERDICTS, TEXT_VERDICTS } from './verify/verdict-rows.js';
 import { fileSha256, readVerificationRecord, sha256, UNCHECKED_QUOTE, type VerificationRecord } from './verify/verification-record.js';
@@ -493,8 +493,11 @@ function routeRecorded(
     // and every verdict of a record made offline or from recordings once the
     // registries can be asked. An entry with no identifier, or one the only
     // registry for it does not hold, gets the same verdict until it changes.
+    // The network is the real run's: a dry run that turned it off for itself
+    // is asking what that run would do.
+    const network = realRunNetworkMode();
     const unresolved = record.citations.filter((c) => c.verdict === 'UNRESOLVED');
-    const sameNetwork = record.network_mode === 'live' || record.network_mode === networkMode();
+    const sameNetwork = record.network_mode === 'live' || record.network_mode === network;
     const settled = sameNetwork ? unresolved.filter((c) => c.retry !== true) : [];
     if (settled.length > 0) {
       return {
@@ -505,7 +508,7 @@ function routeRecorded(
           `(or \`pensmith add\` the source again), then run \`pensmith verify ${n}\``,
       };
     }
-    if (isOfflineMode()) {
+    if (network === 'offline') {
       return {
         verb: 'status', reason: 'attention', code: 'unresolved_offline', section: s, flagged: flaggedOf(blocking),
         why: `${where}: ${keys}: no registry could be asked with the network off; run verify ${n} with network access`,

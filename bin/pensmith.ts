@@ -72,7 +72,7 @@ import { isDryRun } from './lib/atomic-write.js';
 import { renderLearningEndState, routeNext } from './cli/goal.js';
 import { EXIT_ERROR, EXIT_OK, EXIT_REFUSED } from './lib/exit-codes.js';
 import { insideClaudeCode, refuseInsideClaudeCode, TAKES_NEXT_STEP } from './lib/host.js';
-import { OFFLINE_SKIP_NOTE, isOfflineMode } from './lib/network-mode.js';
+import { OFFLINE_SKIP_NOTE, isOfflineMode, offlineForDryRun } from './lib/network-mode.js';
 import { resolveCostCap } from './lib/budget.js';
 import { reportFailure } from './lib/failure.js';
 import { isNoLlmMode, noLlmForDryRun } from './lib/placeholder.js';
@@ -572,10 +572,13 @@ async function dispatchArgv(argv: string[]): Promise<void> {
   //     PENSMITH_DRY_RUN=1 in the environment counts as --dry-run, since the
   //     write chokepoint honours it either way.
   if (hasFlag(argv, 'dry-run')) process.env['PENSMITH_DRY_RUN'] = '1';
-  if (hasFlag(argv, 'offline') || isDryRun()) {
-    process.env['PENSMITH_OFFLINE'] = '1';
+  if (hasFlag(argv, 'offline')) process.env['PENSMITH_OFFLINE'] = '1';
+  // What a dry run turns off for itself is kept apart from what the person
+  // turned off: the step it describes is the real run's.
+  if (isDryRun()) {
+    offlineForDryRun();
+    noLlmForDryRun();
   }
-  if (isDryRun()) noLlmForDryRun();
 
   // A project an older pensmith laid out with STATE.json and config.toml in
   // the project root is moved into .paper/ before anything reads its settings
