@@ -13,6 +13,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { parse as parseYaml } from 'yaml';
+import { atLeast } from './lib/version-floor.js';
 
 interface Step { name?: string; run?: string; uses?: string; shell?: string }
 interface Workflow { jobs: Record<string, { strategy?: { matrix?: { os?: string[]; node?: string[] } }; steps: Step[] }> }
@@ -70,8 +71,7 @@ test('the pinned Claude Code is one whose validator checks a plugin for files in
   const pin = /npm install -g @anthropic-ai\/claude-code@(\d+)\.(\d+)\.(\d+)(\s|$)/.exec(runs)?.slice(1, 4).map(Number);
   assert.ok(pin, 'ci.yml must install an exact Claude Code version');
   const oldest = [2, 1, 336];
-  const differs = pin.findIndex((part, i) => part !== oldest[i]);
-  assert.ok(differs === -1 || pin[differs]! > oldest[differs]!, `ci.yml pins Claude Code ${pin.join('.')}; the bin/ check needs ${oldest.join('.')} or newer`);
+  assert.ok(atLeast(pin, oldest), `ci.yml pins Claude Code ${pin.join('.')}; the bin/ check needs ${oldest.join('.')} or newer`);
 });
 
 test('npm run check builds the bundle before it runs the tests', () => {

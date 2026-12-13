@@ -165,9 +165,11 @@ export function pensmithLockDir(): string {
 }
 
 /**
- * Returns `<pensmithDataDir>/sessions`, where pensmith's hooks keep one
- * record per Claude Code session. Only the hooks write there; the file-tool
- * guard denies every other write to it.
+ * Returns `<pensmithDataDir>/sessions`. Two things are kept there, both
+ * written by pensmith's own code: the hooks' records, one `<session id>.json`
+ * per Claude Code session, and what the global session log spills from a
+ * record too long for one line, as `<run id>/<n>.json` (bin/lib/session-log.ts).
+ * The file-tool guard denies every write to the folder by Claude's file tools.
  */
 export function pensmithSessionsDir(): string {
   return path.join(pensmithDataDir(), 'sessions');

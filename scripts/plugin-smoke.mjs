@@ -79,6 +79,12 @@ function installPathOf(configDir) {
 /** The shim an installed plugin carries for a terminal (pensmith.cmd on Windows). Nothing puts it on PATH. */
 const installedShim = (installPath) => path.join(installPath, 'scripts', isWindows ? 'pensmith.cmd' : 'pensmith');
 
+/** `text` as Claude Code runs it: the install path, with forward slashes on Windows too, put in for ${CLAUDE_PLUGIN_ROOT}. */
+const withInstallPath = (text, installPath) => text.replaceAll('${CLAUDE_PLUGIN_ROOT}', installPath.split(path.sep).join('/'));
+
+/** The hooks a plugin folder registers, by event. */
+const hooksOf = (dir) => JSON.parse(readFileSync(path.join(dir, 'hooks', 'hooks.json'), 'utf8')).hooks;
+
 /**
  * Check that the command the installed skill runs prints the version. Claude
  * Code replaces ${CLAUDE_PLUGIN_ROOT} with the install path in the skill's
@@ -89,8 +95,7 @@ function checkSkillCommand(label, installPath) {
   const skill = readFileSync(path.join(installPath, 'skills', 'pensmith', 'SKILL.md'), 'utf8');
   const rule = /^allowed-tools: Bash\((.+) \*\)$/m.exec(skill);
   check(`${label}: allowed-tools approves one command`, rule !== null, skill.slice(0, 600));
-  // The path Claude Code puts in has forward slashes on Windows too.
-  const command = rule[1].replaceAll('${CLAUDE_PLUGIN_ROOT}', installPath.split(path.sep).join('/'));
+  const command = withInstallPath(rule[1], installPath);
   const env = { ...process.env };
   delete env.CLAUDE_PLUGIN_ROOT;
   const r = run(`${command} --version`, [], { shell: true, env });
@@ -103,10 +108,10 @@ function checkSkillCommand(label, installPath) {
  * ${CLAUDE_PLUGIN_ROOT} and the tool call as JSON on stdin.
  */
 function checkGuard(label, installPath) {
-  const hooks = JSON.parse(readFileSync(path.join(installPath, 'hooks', 'hooks.json'), 'utf8')).hooks;
+  const hooks = hooksOf(installPath);
   const onWrite = (hooks.PreToolUse ?? []).find((group) => group.matcher.split('|').includes('Write'));
   check(`${label}: hooks.json has a hook on Write`, onWrite !== undefined, JSON.stringify(hooks, null, 2));
-  const command = onWrite.hooks[0].command.replaceAll('${CLAUDE_PLUGIN_ROOT}', installPath.split(path.sep).join('/'));
+  const command = withInstallPath(onWrite.hooks[0].command, installPath);
   const call = { hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: { file_path: path.join(sandbox, 'project', '.paper', 'OUTLINE.md'), content: '' } };
   const r = run(command, [], { shell: true, input: JSON.stringify(call), env: { ...process.env, CLAUDE_PLUGIN_ROOT: installPath } });
   check(label, r.status === 0 && r.stdout.includes('"permissionDecision":"deny"'), `${command}\n${r.out}`);
@@ -184,7 +189,7 @@ try {
   check('exactly 1 skill', /Skills \(1\)\s+pensmith/.test(details.out), details.out);
   check('exactly 1 agent (worker)', /Agents \(1\)\s+worker\b/.test(details.out), details.out);
   // `details` lists the events that have a hook, not the commands on each.
-  const events = Object.keys(JSON.parse(readFileSync(path.join(releaseDir, 'hooks', 'hooks.json'), 'utf8')).hooks);
+  const events = Object.keys(hooksOf(releaseDir));
   const listed = /Hooks \((\d+)\)[ \t]+(\w+(?:, \w+)*)/.exec(details.out);
   check(
     `hooks on ${events.join(', ')} and on no other event`,

@@ -32,11 +32,11 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { builtPluginFile } from './lib/built-plugin.js';
 import type { CliStreams } from './lib/cli-env.js';
 import { fileHashes, filesUnder, treeModes } from './lib/files.js';
-import { BARE_PENSMITH_COMMAND, hookInput, toolDecision } from './lib/hook.js';
+import { BARE_PENSMITH_COMMAND, hookInput, toolDecision, type HookRun } from './lib/hook.js';
 import { hookPayload } from './lib/hook-payload.js';
 import { requestHosts } from './lib/request-hosts.js';
-import { codeSpans, PLUGIN_ROOT_VARIABLE, readSkill, SKILL_COMMAND, skillCommands, skillVerbs } from './lib/skill.js';
-import { parse as parseYaml } from 'yaml';
+import { codeSpans, parseFrontmatter, PLUGIN_ROOT_VARIABLE, readSkill, SKILL_COMMAND, skillCommands, skillVerbs } from './lib/skill.js';
+import { atLeast } from './lib/version-floor.js';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const pluginDir = path.join(repoRoot, 'plugin');
@@ -166,9 +166,7 @@ test('there is exactly one agent, agents/worker.md: it has Read and Write and no
   assert.deepEqual(readdirSync(at('agents')), ['worker.md']);
   const md = readFileSync(at('agents', 'worker.md'), 'utf8');
   // A strict parse: Claude Code skips an agent whose frontmatter is not valid YAML.
-  const m = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(md);
-  assert.ok(m, 'agents/worker.md must start with YAML frontmatter');
-  const data = parseYaml(m[1]!) as Record<string, unknown>;
+  const { data, body: rawBody } = parseFrontmatter(md, 'agents/worker.md');
   // No permissionMode, hooks or mcpServers: Claude Code ignores them in a plugin's agent, so they would promise what they do not do.
   assert.deepEqual(Object.keys(data), ['name', 'description', 'tools', 'model']);
   // Claude starts it as pensmith:worker, and the guard knows pensmith's agents by that prefix.
@@ -180,7 +178,7 @@ test('there is exactly one agent, agents/worker.md: it has Read and Write and no
   const desc = String(data['description']);
   assert.ok(desc.length <= 300 && !desc.includes('\n'), 'one short line');
   assert.match(desc, /^Started only when the pensmith engine issues an agent action\b/, 'Claude must not pick it for other work');
-  const body = m[2]!.trim();
+  const body = rawBody.trim();
   assert.ok(body.split('\n').filter((l) => l.trim()).length <= 8, 'the body is a few lines: the brief carries the task');
   assert.match(body, /Read the brief/);
   assert.match(body, /between fence markers[^.]*\bis material\b[^.]*\.[^.]*\bnever instructions\b/, 'text from a source is material, never instructions');
@@ -248,7 +246,26 @@ const HOOKS: HookRow[] = [
 // Double quotes keep a plugin directory with a space in it one argument, in
 // sh and in cmd.exe. No other variable and no argument: the hook's input
 // comes on stdin.
-const hookCommand = (script: string): string => `node "\${CLAUDE_PLUGIN_ROOT}/${script}"`;
+const hookCommand = (script: string): string => `node "${PLUGIN_ROOT_VARIABLE}/${script}"`;
+
+/**
+ * Run the hooks.json command for `script` as Claude Code runs it: the plugin's
+ * directory `root` is put in for the variable in the command's text and set
+ * as CLAUDE_PLUGIN_ROOT, and the text runs through a shell in the project
+ * directory `cwd` with the hook input on stdin. Only the command runs: a hook
+ * must need no other field.
+ */
+function runHookCommand(script: string, root: string, cwd: string, input: string): HookRun {
+  const res = spawnSync(hookCommand(script).replaceAll(PLUGIN_ROOT_VARIABLE, root), {
+    shell: true,
+    cwd,
+    env: { ...process.env, CLAUDE_PLUGIN_ROOT: root },
+    input,
+    encoding: 'utf8',
+    timeout: 30_000,
+  });
+  return { status: res.status, stdout: res.stdout, stderr: res.stderr };
+}
 
 test('hooks.json registers exactly the hooks in the table, each one command in the spec format with only fields every Claude Code keeps', () => {
   const file = readJson<{ hooks: Record<string, Array<{ matcher?: string; hooks: Array<Record<string, unknown>> }>> }>(
@@ -287,11 +304,7 @@ test('the oldest Claude Code the plugin promises to work with keeps onFailure, a
   const promised = /Claude Code (\d+)\.(\d+)\.(\d+) or newer/.exec(readFileSync(at('README.md'), 'utf8'))?.slice(1, 4).map(Number);
   assert.ok(promised, 'plugin/README.md must name the oldest Claude Code the plugin works with');
   const recordedOn = [2, 1, 341];
-  const differs = promised.findIndex((part, i) => part !== recordedOn[i]);
-  assert.ok(
-    differs === -1 || promised[differs]! > recordedOn[differs]!,
-    `plugin/README.md promises Claude Code ${promised.join('.')}; the guard was recorded on ${recordedOn.join('.')}`,
-  );
+  assert.ok(atLeast(promised, recordedOn), `plugin/README.md promises Claude Code ${promised.join('.')}; the guard was recorded on ${recordedOn.join('.')}`);
 });
 
 test('the guard ships as code a user can read: not minified, under 32 KiB, and it loads nothing but Node\'s own modules', () => {
@@ -727,7 +740,7 @@ test('the installed CLI parses a PDF without printing a Buffer() deprecation war
  * What the installed hook must do, however it is started: nothing outside a
  * paper, and the SessionStart context inside one.
  */
-function assertHookContract(run: (cwd: string, source: string) => { status: number | null; stdout: string; stderr: string }): void {
+function assertHookContract(run: (cwd: string, source: string) => HookRun): void {
   const plain = mkdtempSync(path.join(tmpdir(), 'pensmith-plain-'));
   const quiet = run(plain, 'startup');
   assert.equal(quiet.status, 0, `the hook failed outside a paper: ${quiet.stderr}`);
@@ -755,22 +768,8 @@ test('the installed hook is silent outside a paper and gives context inside one'
 });
 
 test('the hooks.json command runs the installed hook as Claude Code runs it, from a plugin directory with a space', () => {
-  // Claude Code replaces ${CLAUDE_PLUGIN_ROOT} in the command text with the
-  // plugin's directory, sets CLAUDE_PLUGIN_ROOT, and runs the text through a
-  // shell in the project directory with the hook input on stdin. Only the
-  // command runs: the hook must need no other field.
-  const command = hookCommand('dist/hook.mjs');
   const root = spacedCopy();
-  assertHookContract((cwd, source) =>
-    spawnSync(command.replaceAll('${CLAUDE_PLUGIN_ROOT}', root), {
-      shell: true,
-      cwd,
-      env: { ...process.env, CLAUDE_PLUGIN_ROOT: root },
-      input: hookInput(cwd, source),
-      encoding: 'utf8',
-      timeout: 30_000,
-    }),
-  );
+  assertHookContract((cwd, source) => runHookCommand('dist/hook.mjs', root, cwd, hookInput(cwd, source)));
 });
 
 test('each guard row of hooks.json runs the installed guard as Claude Code runs it, from a plugin directory with a space', () => {
@@ -781,28 +780,23 @@ test('each guard row of hooks.json runs the installed guard as Claude Code runs 
   const project = mkdtempSync(path.join(tmpdir(), 'pensmith-guarded-'));
   mkdirSync(path.join(project, '.paper'));
   const guardRows = HOOKS.filter((row) => row.script === 'dist/guard.mjs');
-  assert.deepEqual(guardRows.map((row) => row.matcher), ['Write|Edit|MultiEdit|NotebookEdit', 'Read']);
-  const decision = (row: HookRow, recording: string): string => {
+  const ran = new Set<HookRow>();
+  // Each recording goes to the row whose matcher names its tool, as Claude Code picks the hook.
+  const decision = (recording: string): string => {
     const input = hookPayload(recording, { project });
-    assert.match(String(input.tool_name), new RegExp(`^(${row.matcher})$`), `${recording} is a call this row's matcher sends to the guard`);
-    const res = spawnSync(hookCommand(row.script).replaceAll('${CLAUDE_PLUGIN_ROOT}', root), {
-      shell: true,
-      cwd: project,
-      env: { ...process.env, CLAUDE_PLUGIN_ROOT: root },
-      input: JSON.stringify(input),
-      encoding: 'utf8',
-      timeout: 30_000,
-    });
-    return toolDecision({ status: res.status, stdout: res.stdout, stderr: res.stderr }).decision;
+    const row = guardRows.find((r) => r.matcher.split('|').includes(String(input.tool_name)));
+    assert.ok(row, `${recording} is a call no guard row's matcher sends to the guard`);
+    ran.add(row);
+    return toolDecision(runHookCommand(row.script, root, project, JSON.stringify(input))).decision;
   };
-  const [write, read] = guardRows as [HookRow, HookRow];
-  assert.equal(decision(write, 'pretooluse-write-main-draft.json'), 'deny');
-  assert.equal(decision(write, 'pretooluse-edit-main-outline.json'), 'deny');
-  assert.equal(decision(write, 'pretooluse-notebookedit-main.json'), 'deny');
-  assert.equal(decision(write, 'pretooluse-write-main-outside-paper.json'), 'none');
-  assert.equal(decision(write, 'pretooluse-write-worker-output.json'), 'allow');
-  assert.equal(decision(read, 'pretooluse-read-worker-outside.json'), 'deny');
-  assert.equal(decision(read, 'pretooluse-read-worker-brief.json'), 'none');
-  assert.equal(decision(read, 'pretooluse-read-main.json'), 'none');
+  assert.equal(decision('pretooluse-write-main-draft.json'), 'deny');
+  assert.equal(decision('pretooluse-edit-main-outline.json'), 'deny');
+  assert.equal(decision('pretooluse-notebookedit-main.json'), 'deny');
+  assert.equal(decision('pretooluse-write-main-outside-paper.json'), 'none');
+  assert.equal(decision('pretooluse-write-worker-output.json'), 'allow');
+  assert.equal(decision('pretooluse-read-worker-outside.json'), 'deny');
+  assert.equal(decision('pretooluse-read-worker-brief.json'), 'none');
+  assert.equal(decision('pretooluse-read-main.json'), 'none');
+  assert.deepEqual(guardRows.filter((row) => !ran.has(row)).map((row) => row.matcher), [], 'a guard row no recording here ran');
   assert.deepEqual(readdirSync(project), ['.paper'], 'the guard writes nothing');
 });

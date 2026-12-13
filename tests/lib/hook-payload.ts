@@ -35,8 +35,12 @@ export interface PayloadFill {
 /** A hook input as the hook script parses it. */
 export type HookPayload = Record<string, unknown> & { tool_input?: Record<string, unknown> };
 
-/** A string that is one path: a path placeholder, then a suffix with `/` separators and nothing a path lacks. */
-const WHOLE_PATH = /^\{\{(PROJECT|PLUGIN_ROOT|HOME|SCRATCHPAD)\}\}((?:\/[^\s"'{}/]+)*)$/;
+/**
+ * A string that may be one path: a placeholder, then a suffix with `/`
+ * separators and nothing a path lacks. It is one when the placeholder is a
+ * folder's (`roots` in hookPayload).
+ */
+const WHOLE_PATH = /^\{\{([A-Z_]+)\}\}((?:\/[^\s"'{}/]+)*)$/;
 
 /**
  * The recording `file` (a name in tests/fixtures/hook-payloads/), parsed, with
@@ -66,7 +70,8 @@ export function hookPayload(file: string, fill: PayloadFill): HookPayload {
     // The ids first: a path may hold one (the transcript's file is named after the session).
     const withIds = s.replace(/\{\{([A-Z_]+)\}\}/g, (all, name: string) => ids[name] ?? all);
     const whole = WHOLE_PATH.exec(withIds);
-    if (whole) return path.join(roots[whole[1]!]!, ...whole[2]!.split('/').filter(Boolean));
+    const root = whole === null ? undefined : roots[whole[1]!];
+    if (whole !== null && root !== undefined) return path.join(root, ...whole[2]!.split('/').filter(Boolean));
     const out = withIds.replace(/\{\{([A-Z_]+)\}\}/g, (all, name: string) => roots[name] ?? all);
     assert.doesNotMatch(out, /\{\{[A-Z_]+\}\}/, `${file}: a placeholder this helper does not know is left in ${JSON.stringify(s)}`);
     return out;

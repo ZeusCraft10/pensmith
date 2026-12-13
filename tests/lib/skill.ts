@@ -31,18 +31,20 @@ interface Skill {
 }
 
 /**
- * A strict parse, not the engine's error-tolerant frontmatter reader: invalid
- * YAML in the shipped skill must fail the test, because Claude Code rejects it.
+ * The frontmatter and the body of `md`, one of the plugin's hand-written
+ * Markdown files (`what` names it in a failure). A strict parse, not the
+ * engine's error-tolerant frontmatter reader: invalid YAML in a shipped skill
+ * or agent must fail the test, because Claude Code rejects or skips the file.
  */
-function parseSkill(md: string): Skill {
+export function parseFrontmatter(md: string, what = 'SKILL.md'): Skill {
   const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(md);
-  assert.ok(m, 'SKILL.md must start with YAML frontmatter');
+  assert.ok(m, `${what} must start with YAML frontmatter`);
   const data = (parseYaml(m[1]!) ?? {}) as Record<string, unknown>;
-  assert.ok(Object.keys(data).length > 0, 'SKILL.md frontmatter must not be empty');
+  assert.ok(Object.keys(data).length > 0, `${what} frontmatter must not be empty`);
   return { data, body: m[2]! };
 }
 
-export const readSkill = (): Skill => parseSkill(readFileSync(SKILL_PATH, 'utf8'));
+export const readSkill = (): Skill => parseFrontmatter(readFileSync(SKILL_PATH, 'utf8'));
 
 /**
  * The text of every code span and every line of a fenced code block in `md`.

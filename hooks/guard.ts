@@ -21,7 +21,7 @@
 
 import path from 'node:path';
 import { pensmithSessionsDir } from '../bin/lib/paths.js';
-import { decide, readGuardInput, resolveFolder, resolveToolPath, strictest, type GuardVerdict } from './guard-rules.js';
+import { decide, readGuardInput, resolveFolder, resolveToolPath, strictest, type GuardInput, type GuardVerdict } from './guard-rules.js';
 
 async function readStdin(): Promise<string> {
   if (process.stdin.isTTY) return '';
@@ -67,16 +67,21 @@ function sessionsDir(): string | null {
   }
 }
 
-async function main(): Promise<never> {
-  const raw = await readStdin();
+/** The hook input `raw`, read as far as the guard needs it. Text that is not JSON is one more call that cannot be read. */
+function readCall(raw: string): GuardInput {
   let input: unknown;
   try {
     input = JSON.parse(raw);
   } catch {
-    // Not JSON. Whether it concerns a paper can only be read off the text.
-    return /\.paper/i.test(raw) || /"agent_type"\s*:\s*"pensmith:/.test(raw) ? block(UNREADABLE) : finish(0);
+    // Whether a worker agent sent it can then only be read off the text.
+    return { kind: 'unreadable', pensmithAgent: /"agent_type"\s*:\s*"pensmith:/.test(raw) };
   }
-  const call = readGuardInput(input);
+  return readGuardInput(input);
+}
+
+async function main(): Promise<never> {
+  const raw = await readStdin();
+  const call = readCall(raw);
   if (call.kind === 'skip') return finish(0);
   // A call that cannot be read is blocked when it may concern a paper or a worker agent, and left alone otherwise.
   const unreadable = (): Promise<never> => (call.pensmithAgent || /\.paper/i.test(raw) ? block(UNREADABLE) : finish(0));

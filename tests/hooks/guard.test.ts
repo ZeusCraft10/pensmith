@@ -20,13 +20,16 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decide, resolveToolPath, type GuardCall } from '../../hooks/guard-rules.js';
-import { pensmithDataDir } from '../../bin/lib/paths.js';
+import { pensmithDataDir, pensmithSessionsDir } from '../../bin/lib/paths.js';
+import { builtPluginFile } from '../lib/built-plugin.js';
 import { runToolHook, toolDecision, type HookRun, type ToolDecision } from '../lib/hook.js';
 import { hookPayload, withToolPath, type HookPayload } from '../lib/hook-payload.js';
 
 const GUARD = { built: 'dist/guard.mjs' };
 const TOKEN = '0123456789abcdef0123456789abcdef';
 const OTHER_TOKEN = 'fedcba9876543210fedcba9876543210';
+/** A file in pensmith's session records folder, which is beside its locks in the user's data folder, outside every project. */
+const SESSION_RECORD = path.join(pensmithSessionsDir(), 'abc.json');
 
 /** A project folder with a paper in it: a section, and a work folder for a section action and for a paper action. */
 function project(): string {
@@ -44,19 +47,36 @@ const run = (payload: HookPayload | string, opts: { cwd?: string } = {}): HookRu
   runToolHook(GUARD, typeof payload === 'string' ? payload : JSON.stringify(payload), opts);
 const ask = (payload: HookPayload, opts: { cwd?: string } = {}): ToolDecision => toolDecision(run(payload, opts));
 
+/** The guard refuses `payload` because it would change a paper's file. */
+function denied(payload: HookPayload, what: string): void {
+  const d = ask(payload);
+  assert.equal(d.decision, 'deny', what);
+  assert.match(d.reason, /pensmith's files change only through its own commands/, what);
+}
+
+/** `res` is a blocked call: exit 2, and one line for Claude that repeats nothing from the input (`root` is in every input). */
+function assertBlocked(res: HookRun, root: string, what: string): void {
+  assert.equal(res.status, 2, `${what}: exit 2 blocks a PreToolUse call`);
+  assert.equal(res.stdout, '', what);
+  assert.match(res.stderr, /pensmith guard: /, what);
+  assert.ok(!res.stderr.includes(root), `${what}: the message repeats nothing from the input`);
+}
+
+/** The recording `file`, filled for the project folder `root`. */
+const load = (root: string, file: string): HookPayload => hookPayload(file, { project: root });
+
 /** The recordings, by caller and tool, filled for `root`. */
 function recorded(root: string) {
-  const load = (file: string): HookPayload => hookPayload(file, { project: root });
   return {
-    workerWrite: load('pretooluse-write-worker-output.json'),
-    workerReadBrief: load('pretooluse-read-worker-brief.json'),
-    workerReadOutside: load('pretooluse-read-worker-outside.json'),
-    mainRead: load('pretooluse-read-main.json'),
-    mainWriteDraft: load('pretooluse-write-main-draft.json'),
-    mainEditOutline: load('pretooluse-edit-main-outline.json'),
-    mainNotebookEdit: load('pretooluse-notebookedit-main.json'),
-    mainWriteAnswers: load('pretooluse-write-main-answers.json'),
-    mainWriteOutside: load('pretooluse-write-main-outside-paper.json'),
+    workerWrite: load(root, 'pretooluse-write-worker-output.json'),
+    workerReadBrief: load(root, 'pretooluse-read-worker-brief.json'),
+    workerReadOutside: load(root, 'pretooluse-read-worker-outside.json'),
+    mainRead: load(root, 'pretooluse-read-main.json'),
+    mainWriteDraft: load(root, 'pretooluse-write-main-draft.json'),
+    mainEditOutline: load(root, 'pretooluse-edit-main-outline.json'),
+    mainNotebookEdit: load(root, 'pretooluse-notebookedit-main.json'),
+    mainWriteAnswers: load(root, 'pretooluse-write-main-answers.json'),
+    mainWriteOutside: load(root, 'pretooluse-write-main-outside-paper.json'),
   };
 }
 
@@ -144,11 +164,6 @@ test('the main session, or an agent that is not pensmith\'s, may write the intak
 test('no file tool of the main session or of another agent changes anything else under .paper/', () => {
   const root = project();
   const r = recorded(root);
-  const denied = (payload: HookPayload, what: string): void => {
-    const d = ask(payload);
-    assert.equal(d.decision, 'deny', what);
-    assert.match(d.reason, /pensmith's files change only through its own commands/, what);
-  };
   // As recorded: Write of a draft, Edit of the outline, NotebookEdit (whose path is in notebook_path).
   denied(r.mainWriteDraft, 'Write of a section draft');
   denied(r.mainEditOutline, 'Edit of the outline');
@@ -201,16 +216,15 @@ test('outside .paper/ the main session and other agents get no decision: the use
 test('nobody writes into pensmith\'s session records, where a hook notes what the user typed and answered', () => {
   const root = project();
   const r = recorded(root);
-  // The folder is beside pensmith's locks in the user's data folder, outside every project.
-  const sessions = path.join(pensmithDataDir(), 'sessions');
   // Built from the recorded Writes by changing the path. The folder need not exist yet.
-  for (const payload of [r.mainWriteOutside, asOtherAgent(r.mainWriteOutside), r.workerWrite]) {
-    assert.equal(ask(withToolPath(payload, path.join(sessions, 'abc.json'))).decision, 'deny');
-  }
-  const d = ask(withToolPath(r.mainWriteOutside, path.join(sessions, 'abc.json')));
+  const d = ask(withToolPath(r.mainWriteOutside, SESSION_RECORD));
+  assert.equal(d.decision, 'deny');
   assert.match(d.reason, /session records/);
-  assert.equal(ask(withToolPath(r.mainEditOutline, path.join(sessions, 'abc.json'))).decision, 'deny');
+  for (const payload of [asOtherAgent(r.mainWriteOutside), r.workerWrite, r.mainEditOutline]) {
+    assert.equal(ask(withToolPath(payload, SESSION_RECORD)).decision, 'deny');
+  }
   // Through a link in the project, once the folder exists.
+  const sessions = pensmithSessionsDir();
   mkdirSync(sessions, { recursive: true });
   symlinkSync(sessions, path.join(root, 'records'), 'dir');
   assert.equal(ask(withToolPath(r.mainWriteOutside, path.join(root, 'records', 'abc.json'))).decision, 'deny');
@@ -275,11 +289,6 @@ test('a path spelled under .paper/ is refused even where a link there leads out 
   // pensmith itself refuses to use a paper through such a link, so no working
   // paper file is reached this way. The promise is still about the name: no
   // file tool changes a file under .paper/.
-  const denied = (payload: HookPayload, what: string): void => {
-    const d = ask(payload);
-    assert.equal(d.decision, 'deny', what);
-    assert.match(d.reason, /pensmith's files change only through its own commands/, what);
-  };
   // A project whose .paper is a link to a folder elsewhere, laid out as a paper is.
   const root = mkdtempSync(path.join(tmpdir(), 'pensmith-guard-linked-'));
   const store = mkdtempSync(path.join(tmpdir(), 'pensmith-guard-store-'));
@@ -394,7 +403,7 @@ test('a worker agent reads its brief and its output file, and nothing else', () 
     path.join(root, '.paper', 'work'),
     sectionWork(root),
     sectionWork(root, TOKEN),
-    path.join(pensmithDataDir(), 'sessions', 'abc.json'),
+    SESSION_RECORD,
   ]) {
     assert.equal(ask(withToolPath(r.workerReadBrief, file)).decision, 'deny', file);
   }
@@ -411,7 +420,7 @@ test('the main session and other agents read what they like: the guard says noth
   assert.deepEqual(ask(r.mainRead), { decision: 'none', reason: '' });
   assert.equal(ask(asOtherAgent(r.mainRead)).decision, 'none');
   // Built from it by changing the path.
-  for (const file of [path.join(root, 'notes.txt'), sectionWork(root, TOKEN, 'BRIEF.md'), path.join(pensmithDataDir(), 'sessions', 'abc.json')]) {
+  for (const file of [path.join(root, 'notes.txt'), sectionWork(root, TOKEN, 'BRIEF.md'), SESSION_RECORD]) {
     assert.equal(ask(withToolPath(r.mainRead, file)).decision, 'none', file);
   }
 });
@@ -422,7 +431,6 @@ test('the main session and other agents read what they like: the guard says noth
 
 test('keys the guard does not know change nothing: a 2.1.345 recording and one from the terminal UI decide as their twins', () => {
   const root = project();
-  const load = (file: string): HookPayload => hookPayload(file, { project: root });
   const twins: Array<[string, string, string[], ToolDecision['decision']]> = [
     // 2.1.345 adds `model` and `context_window` to a tool event.
     ['pretooluse-write-worker-output.json', 'pretooluse-write-worker-output.cc345.json', ['model', 'context_window'], 'allow'],
@@ -431,11 +439,12 @@ test('keys the guard does not know change nothing: a 2.1.345 recording and one f
     ['pretooluse-write-worker-output.json', 'pretooluse-write-worker-output.ui.json', ['scratchpad_dir'], 'allow'],
   ];
   for (const [base, twin, extra, expected] of twins) {
-    const a = load(base);
-    const b = load(twin);
+    const a = load(root, base);
+    const b = load(root, twin);
     assert.deepEqual(Object.keys(b).filter((k) => !(k in a)), extra, `${twin} carries the keys its twin lacks`);
-    assert.equal(ask(a).decision, expected, base);
-    assert.deepEqual(ask(b), ask(a), twin);
+    const asBase = ask(a);
+    assert.equal(asBase.decision, expected, base);
+    assert.deepEqual(ask(b), asBase, twin);
   }
 });
 
@@ -549,13 +558,7 @@ test('where a path really lands, asked of the resolver directly', () => {
 test('input the guard cannot read blocks the call when it may concern a paper or a worker agent, and only then', () => {
   const root = project();
   const r = recorded(root);
-  const blocked = (raw: string, what: string): void => {
-    const res = run(raw);
-    assert.equal(res.status, 2, `${what}: exit 2 blocks a PreToolUse call`);
-    assert.equal(res.stdout, '', what);
-    assert.match(res.stderr, /pensmith guard: /, what);
-    assert.ok(!res.stderr.includes(root), `${what}: the message repeats nothing from the input`);
-  };
+  const blocked = (raw: string, what: string): void => assertBlocked(run(raw), root, what);
   const passed = (raw: string, what: string): void => {
     const res = run(raw);
     assert.deepEqual({ status: res.status, stdout: res.stdout, stderr: res.stderr }, { status: 0, stdout: '', stderr: '' }, what);
@@ -597,32 +600,31 @@ test('a path key the guard cannot read never hides one it can: a refusal still s
   const beside = (payload: HookPayload, key: string, value: unknown): HookPayload => ({ ...payload, tool_input: { ...payload.tool_input, [key]: value } });
   const notPaths: unknown[] = ['', 0, null, [], {}, false];
   // A session record: nothing in the input says .paper, so only the path that can be read tells.
-  const record = withToolPath(r.mainWriteOutside, path.join(pensmithDataDir(), 'sessions', 'abc.json'));
+  const record = withToolPath(r.mainWriteOutside, SESSION_RECORD);
   assert.ok(!/\.paper/i.test(JSON.stringify(record)));
-  assert.match(ask(record).reason, /session records/);
   // A draft reached through a folder that is a link: the same.
   symlinkSync(path.join(root, '.paper', 'sections'), path.join(root, 'drafts'), 'dir');
   const linked = withToolPath(r.mainWriteOutside, path.join(root, 'drafts', '01-intro', 'DRAFT.md'));
   assert.ok(!/\.paper/i.test(JSON.stringify(linked)));
-  assert.match(ask(linked).reason, /change only through its own commands/);
+  // A worker agent's write of anything but its output file.
+  const stray = withToolPath(r.workerWrite, path.join(root, 'notes.txt'));
+  // What each gets with its one path alone, asked once.
+  const alone = { record: ask(record), linked: ask(linked), draft: ask(r.mainWriteDraft), notebook: ask(r.mainNotebookEdit), stray: ask(stray) };
+  assert.match(alone.record.reason, /session records/);
+  assert.match(alone.linked.reason, /change only through its own commands/);
   for (const value of notPaths) {
     const what = `notebook_path: ${JSON.stringify(value)}`;
-    assert.deepEqual(ask(beside(record, 'notebook_path', value)), ask(record), what);
-    assert.deepEqual(ask(beside(linked, 'notebook_path', value)), ask(linked), what);
-    assert.deepEqual(ask(beside(r.mainWriteDraft, 'notebook_path', value)), ask(r.mainWriteDraft), what);
+    assert.deepEqual(ask(beside(record, 'notebook_path', value)), alone.record, what);
+    assert.deepEqual(ask(beside(linked, 'notebook_path', value)), alone.linked, what);
+    assert.deepEqual(ask(beside(r.mainWriteDraft, 'notebook_path', value)), alone.draft, what);
     // The other way round: the notebook's path can be read, and file_path cannot.
-    assert.deepEqual(ask(beside(r.mainNotebookEdit, 'file_path', value)), ask(r.mainNotebookEdit), what);
-    // A worker agent's write of anything but its output file is refused as before.
-    const stray = withToolPath(r.workerWrite, path.join(root, 'notes.txt'));
-    assert.deepEqual(ask(beside(stray, 'notebook_path', value)), ask(stray), what);
+    assert.deepEqual(ask(beside(r.mainNotebookEdit, 'file_path', value)), alone.notebook, what);
+    // The worker agent's stray write is refused as before.
+    assert.deepEqual(ask(beside(stray, 'notebook_path', value)), alone.stray, what);
   }
   // Neither file that may be written is approved beside a key that could not be read: the call is blocked.
   for (const payload of [r.workerWrite, r.mainWriteAnswers, r.workerReadBrief]) {
-    const res = run(beside(payload, 'notebook_path', 0));
-    assert.equal(res.status, 2, 'exit 2 blocks the call');
-    assert.equal(res.stdout, '');
-    assert.match(res.stderr, /pensmith guard: /);
-    assert.ok(!res.stderr.includes(root), 'the message repeats nothing from the input');
+    assertBlocked(run(beside(payload, 'notebook_path', 0)), root, 'beside a path key that could not be read');
   }
   // The answers file reached by a path that does not say .paper is left to the user's own permissions.
   symlinkSync(paperWork(root, TOKEN), path.join(root, 'answers'), 'dir');
@@ -697,13 +699,12 @@ test('both READMEs say the approval goes by the shape of a path and by who is wr
 
 test('events and tools the guard is not for get no decision', () => {
   const root = project();
-  const load = (file: string): HookPayload => hookPayload(file, { project: root });
   // As recorded. hooks.json starts the guard for none of these today.
   for (const file of ['pretooluse-agent-worker.json', 'pretooluse-bash-next.json', 'sessionstart-startup.json', 'userpromptexpansion-slash-no-args.json']) {
-    assert.deepEqual(ask(load(file)), { decision: 'none', reason: '' }, file);
+    assert.deepEqual(ask(load(root, file)), { decision: 'none', reason: '' }, file);
   }
   // synthetic: the recorded Write of a draft, as the event after the tool ran.
-  assert.equal(ask({ ...load('pretooluse-write-main-draft.json'), hook_event_name: 'PostToolUse' }).decision, 'none');
+  assert.equal(ask({ ...load(root, 'pretooluse-write-main-draft.json'), hook_event_name: 'PostToolUse' }).decision, 'none');
 });
 
 test('the guard prints nothing it was given: no path, no token, no content', () => {
@@ -728,42 +729,46 @@ test('the guard prints nothing it was given: no path, no token, no content', () 
   }
 });
 
+test('plugin/dist/guard.mjs is what hooks/guard.ts builds today', async () => {
+  // Every case in this file runs the bundle. One built from older source
+  // would pass or fail them for the wrong reason, so the guard is built again
+  // here, in memory and with the bundler's own options, and the file must
+  // hold exactly that.
+  const script = (name: string): string => new URL(`../../scripts/${name}`, import.meta.url).href;
+  type Bundle = { entry: string; out: string };
+  const { BUNDLES } = (await import(script('release-tree.mjs'))) as { BUNDLES: Bundle[] };
+  const { bundleOptions } = (await import(script('bundle-options.mjs'))) as { bundleOptions: (b: Bundle) => Record<string, unknown> };
+  const esbuild = (await import('esbuild')) as { build: (o: Record<string, unknown>) => Promise<{ outputFiles: Array<{ text: string }> }> };
+  const bundle = BUNDLES.find((b) => b.out === GUARD.built);
+  assert.ok(bundle, `scripts/release-tree.mjs builds no ${GUARD.built}`);
+  const shipped = builtPluginFile(fileURLToPath(new URL('../../plugin', import.meta.url)), GUARD.built);
+  const fresh = await esbuild.build({ ...bundleOptions(bundle), outfile: shipped });
+  assert.ok(readFileSync(shipped, 'utf8') === fresh.outputFiles[0]!.text, `plugin/${GUARD.built} is stale: run \`npm run bundle\``);
+});
+
 test('the guard\'s source and the bundle the plugin ships give the same answers', () => {
-  // The cases above run plugin/dist/guard.mjs. A bundle built from older
-  // source would pass or fail them for the wrong reason, so a few run from
-  // hooks/guard.ts as well.
+  // The test above holds the bundle to the source it is built from. The
+  // wrapper, hooks/guard.ts, reads stdin and exits, so no test can import it:
+  // it is started from source here, with one input for each way it ends, and
+  // must answer as the bundle does. These runs are also all a coverage run
+  // sees of it.
   const root = project();
   const r = recorded(root);
   const source = { source: 'guard.ts' };
   const draft = JSON.stringify(r.mainWriteDraft);
-  symlinkSync(path.join(root, 'notes.txt'), sectionWork(root, TOKEN, 'OUTPUT.json'));
-  symlinkSync(path.join(root, '.paper', 'sections', '02-new', 'DRAFT.md'), path.join(root, 'dangling.md'));
-  symlinkSync(mkdtempSync(path.join(tmpdir(), 'pensmith-guard-outside-')), path.join(root, '.paper', 'sections', '03-y'), 'dir');
   for (const stdin of [
+    // A decision, no decision, and the two kinds of call the guard is not for.
     JSON.stringify(r.workerWrite),
-    JSON.stringify(r.workerReadOutside),
     JSON.stringify(r.workerReadBrief),
-    draft,
-    JSON.stringify(r.mainWriteOutside),
-    JSON.stringify(r.mainWriteAnswers),
     JSON.stringify(r.mainRead),
-    JSON.stringify(r.mainNotebookEdit),
-    // The worker's output path as a link, and a link in the project to a draft that does not exist yet.
-    JSON.stringify(withToolPath(r.workerWrite, sectionWork(root, TOKEN, 'OUTPUT.json'))),
-    JSON.stringify(withToolPath(r.mainWriteOutside, path.join(root, 'dangling.md'))),
-    JSON.stringify(withToolPath(r.mainWriteOutside, path.join(pensmithDataDir(), 'sessions', 'abc.json'))),
-    // A section folder that is a link out of the paper; and a second path key that is not a path, beside a
-    // path that is refused, one that would be approved, and one of the user's own.
-    JSON.stringify(withToolPath(r.mainWriteDraft, path.join(root, '.paper', 'sections', '03-y', 'DRAFT.md'))),
-    JSON.stringify({ ...r.mainWriteOutside, tool_input: { file_path: path.join(pensmithDataDir(), 'sessions', 'abc.json'), notebook_path: '' } }),
-    JSON.stringify({ ...r.mainWriteAnswers, tool_input: { ...r.mainWriteAnswers.tool_input, notebook_path: 0 } }),
-    JSON.stringify({ ...r.mainWriteOutside, tool_input: { ...r.mainWriteOutside.tool_input, notebook_path: 0 } }),
-    // Input it cannot read: cut off, no path, not an object, nothing.
-    draft.slice(0, draft.length - 20),
-    JSON.stringify({ ...r.workerWrite, tool_input: { content: 'x' } }),
     JSON.stringify({ ...r.mainWriteOutside, hook_event_name: 'PostToolUse' }),
+    // A second path key that is not a path: beside a path that is refused, and beside one that would be approved.
+    JSON.stringify({ ...r.mainWriteOutside, tool_input: { file_path: SESSION_RECORD, notebook_path: '' } }),
+    JSON.stringify({ ...r.mainWriteAnswers, tool_input: { ...r.mainWriteAnswers.tool_input, notebook_path: 0 } }),
+    // Input it cannot read: no path, cut off, not an object.
+    JSON.stringify({ ...r.workerWrite, tool_input: { content: 'x' } }),
+    draft.slice(0, draft.length - 20),
     '[]',
-    '',
   ]) {
     const fromSource = runToolHook(source, stdin);
     const fromBundle = run(stdin);

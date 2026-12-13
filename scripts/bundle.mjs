@@ -14,7 +14,7 @@ import { build } from 'esbuild';
 import { chmodSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BUILD_OPTIONS, readableOptions } from './bundle-options.mjs';
+import { bundleOptions } from './bundle-options.mjs';
 import { ASSET_DIRS, ASSET_FILES, BUILT_FILES, BUNDLES, filesUnder } from './release-tree.mjs';
 import { NOTICES_FILE, thirdPartyNotices } from './third-party-notices.mjs';
 
@@ -26,8 +26,7 @@ async function generate() {
   const files = new Map();
   const built = [];
   for (const b of BUNDLES) {
-    const options = b.readable ? { ...BUILD_OPTIONS, ...readableOptions(b.entry) } : BUILD_OPTIONS;
-    const result = await build({ ...options, entryPoints: [b.entry], outfile: path.join(pluginDir, b.out) });
+    const result = await build({ ...bundleOptions(b), outfile: path.join(pluginDir, b.out) });
     const [output] = result.outputFiles;
     if (output.text.includes('new Buffer(')) {
       throw new Error(`${b.out} calls new Buffer(), which prints DEP0005 for users; patch it in BUFFER_PATCHES in scripts/bundle-options.mjs`);

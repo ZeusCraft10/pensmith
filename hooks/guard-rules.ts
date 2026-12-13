@@ -33,6 +33,7 @@
 
 import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
 import path from 'node:path';
+import { parseSectionDirName } from '../bin/lib/paths.js';
 
 /** One file-tool call, with its path already resolved (resolveToolPath). */
 export interface GuardCall {
@@ -84,8 +85,6 @@ const deny = (reason: string): GuardVerdict => ({ decision: 'deny', reason });
 
 /** A work folder's name: 32 lower-case hex characters the engine drew at random. */
 const TOKEN = /^[0-9a-f]{32}$/;
-/** A section's folder name, as bin/lib/paths.ts parses it: `03-methods`, `03b-methods`. */
-const SECTION = /^\d{2}[a-z]?-[a-z0-9-]+$/;
 /** The files an agent answers in: attempt 1 and attempt 2, as JSON or as text. */
 const OUTPUT = /^OUTPUT(-2)?\.(json|txt)$/;
 
@@ -127,7 +126,7 @@ function workFile(p: string, place: GuardPlace): string | null {
   const b = where.below;
   if (b[0] !== 'work') return null;
   if (b.length === 4 && b[1] === 'paper' && TOKEN.test(b[2]!)) return b[3]!;
-  if (b.length === 5 && b[1] === 'sections' && SECTION.test(b[2]!) && TOKEN.test(b[3]!)) return b[4]!;
+  if (b.length === 5 && b[1] === 'sections' && parseSectionDirName(b[2]!) !== null && TOKEN.test(b[3]!)) return b[4]!;
   return null;
 }
 
@@ -224,7 +223,7 @@ export function resolveFolder(dir: string | null): string | null {
 export type GuardInput =
   /** Not a call the guard decides: another event, another tool, or a read by anyone but a worker agent. */
   | { kind: 'skip' }
-  /** A call the guard decides, but whose path it could not find. */
+  /** Input that is no hook input the guard can read, or a call the guard decides whose path it could not find. */
   | { kind: 'unreadable'; pensmithAgent: boolean }
   /**
    * A call the guard decides, with every path it could read. `partial` says

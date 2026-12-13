@@ -11,13 +11,18 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { builtPluginFile } from './built-plugin.js';
 
-const HOOK = fileURLToPath(new URL('../../hooks/session-start.ts', import.meta.url));
 const HOOKS_DIR = fileURLToPath(new URL('../../hooks/', import.meta.url));
 const PLUGIN_DIR = fileURLToPath(new URL('../../plugin', import.meta.url));
 // Absolute loader URL so the child can load tsx from any cwd.
 const TSX_LOADER = import.meta.resolve('tsx');
 
 export interface HookRun { status: number | null; stdout: string; stderr: string }
+
+/** Start `node` with `args` in `cwd`, the hook input on stdin. */
+function spawnNode(args: string[], cwd: string, stdin: string, env: NodeJS.ProcessEnv): HookRun {
+  const res = spawnSync(process.execPath, args, { cwd, input: stdin, encoding: 'utf8', env, timeout: 30_000 });
+  return { status: res.status, stdout: res.stdout, stderr: res.stderr };
+}
 
 /** A command in backticks that only a `pensmith` on PATH could run; the hook's context must hold none. */
 export const BARE_PENSMITH_COMMAND = /`pensmith(\s[^`]*)?`/;
@@ -31,14 +36,7 @@ export function runHook(opts: { processCwd: string; stdin: string; projectDir?: 
   delete env['CLAUDE_PROJECT_DIR'];
   if (opts.projectDir !== undefined) env['CLAUDE_PROJECT_DIR'] = opts.projectDir;
   Object.assign(env, opts.env);
-  const res = spawnSync(process.execPath, ['--import', TSX_LOADER, HOOK], {
-    cwd: opts.processCwd,
-    input: opts.stdin,
-    encoding: 'utf8',
-    env,
-    timeout: 30_000,
-  });
-  return { status: res.status, stdout: res.stdout, stderr: res.stderr };
+  return spawnNode(['--import', TSX_LOADER, join(HOOKS_DIR, 'session-start.ts')], opts.processCwd, opts.stdin, env);
 }
 
 /** The JSON Claude Code gives the hook for a session in `cwd`. */
@@ -60,18 +58,11 @@ export type HookScript = { built: string } | { source: string };
  * process starts in `cwd` (a folder that has nothing to do with the call,
  * unless the test gives one).
  */
-export function runToolHook(script: HookScript, stdin: string, opts: { cwd?: string; env?: Record<string, string> } = {}): HookRun {
+export function runToolHook(script: HookScript, stdin: string, opts: { cwd?: string } = {}): HookRun {
   const args = 'built' in script
     ? [builtPluginFile(PLUGIN_DIR, script.built)]
     : ['--import', TSX_LOADER, join(HOOKS_DIR, script.source)];
-  const res = spawnSync(process.execPath, args, {
-    cwd: opts.cwd ?? tmpdir(),
-    input: stdin,
-    encoding: 'utf8',
-    env: { ...process.env, ...opts.env },
-    timeout: 30_000,
-  });
-  return { status: res.status, stdout: res.stdout, stderr: res.stderr };
+  return spawnNode(args, opts.cwd ?? tmpdir(), stdin, process.env);
 }
 
 /** What a PreToolUse hook answered: `none` when it left the call to Claude Code's own permissions. */
