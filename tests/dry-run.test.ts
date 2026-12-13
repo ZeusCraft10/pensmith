@@ -313,3 +313,24 @@ test('dry run: atomic writes refuse outside a .dry-run folder', async () => {
     else process.env['PENSMITH_DRY_RUN'] = prev;
   }
 });
+
+// ---- what a step is said to read and call ----
+
+test('dry run: `plan` lists the plans of the sections it depends on among what it reads', async () => {
+  // Section 2 (methods) depends on section 1 (intro), whose brief the planner is given.
+  const r = await assertDryRunChangesNothing(['plan', '2', '--dry-run'], paperMidway(), []);
+  assert.match(r.stdout, /^ {2}Reads: {3}.*\.paper\/sections\/02-methods\/PLAN\.md, \.paper\/sections\/01-intro\/PLAN\.md \(a section it depends on\)$/m);
+  // A section that depends on none reads no other section's plan.
+  const alone = await assertDryRunChangesNothing(['plan', '1', '--force', '--dry-run'], paperMidway(), []);
+  assert.doesNotMatch(alone.stdout, /02-methods|depends on/);
+});
+
+test('dry run: `plan --revise` and `sketch` name the model calls they make, and no others', async () => {
+  // One proposal is asked for; only --yolo asks again when it cannot be used.
+  const revise = await assertDryRunChangesNothing(['plan', '1', '--revise', '--dry-run'], paperMidway(), [/would run `pensmith plan 1 --revise`/]);
+  assert.match(revise.stdout, /^ {2}Model: {3}1 call \(citation swap\); up to 3 with --yolo; none to settle a change already proposed$/m);
+  // sketch asks its questions itself; the one model call is the intake's, once the thesis is confirmed.
+  const sketch = await assertDryRunChangesNothing(['sketch', '--dry-run'], mkdtempSync(join(tmpdir(), 'pensmith-dry-run-sketch-')), [/would run `pensmith sketch`/]);
+  assert.match(sketch.stdout, /^ {2}Model: {3}none for the sketch; once you confirm, the 1 call `pensmith new` makes \(intake clarifier\), unless every answer is given$/m);
+  assert.doesNotMatch(sketch.stdout, /thesis sketch calls/);
+});

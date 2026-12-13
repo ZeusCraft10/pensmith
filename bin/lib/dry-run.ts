@@ -7,6 +7,7 @@
 // path that slips past the dispatcher still cannot change a file.
 
 import { join, relative, sep } from 'node:path';
+import { lastCheckedOutline } from './outline-read.js';
 import { paperDir, sectionAcknowledgements, sectionDraft, sectionPlan, sectionVerification, sectionVerificationRecord } from './paths.js';
 import { parseSectionNumber, resolveSectionSlug } from './section-slug.js';
 import type { Ux02Verb } from './verbs.js';
@@ -51,10 +52,19 @@ export function describeStep(target: DryRunTarget, paperRoot: string): DryRunSte
   const { verb, args } = target;
   const n = parseSectionNumber(args['n']);
   const slugArg = typeof args['slug'] === 'string' ? args['slug'] : undefined;
-  const slug = n === null ? null : resolveSectionSlug(paperRoot, n, slugArg);
+  // The outline is read only for a step that names a section.
+  const outline = n === null ? null : lastCheckedOutline(paperRoot);
+  const slug = n === null ? null : resolveSectionSlug(paperRoot, n, slugArg, outline);
   const sec = (file: keyof typeof SECTION_FILES): string =>
     n === null || slug === null ? `.paper/sections/<N>/${file}` : rel(SECTION_FILES[file](n, slug, paperRoot));
   const command = ['pensmith', verb, ...(n === null ? [] : [String(n)])].join(' ');
+  // The planner is given the plan of every section this one depends on.
+  const upstreamPlans = (): string[] => {
+    const dependsOn = outline?.sections.find((s) => s.n === n)?.depends_on ?? [];
+    return (outline?.sections ?? [])
+      .filter((s) => dependsOn.includes(s.slug))
+      .map((s) => `${rel(sectionPlan(s.n, s.slug, paperRoot))} (a section it depends on)`);
+  };
 
   switch (verb) {
     case 'new':
@@ -97,7 +107,8 @@ export function describeStep(target: DryRunTarget, paperRoot: string): DryRunSte
           summary: 'Repair a citation the verifier flagged in this section.',
           reads: [sec('VERIFICATION.md'), sec('DRAFT.md'), sec('PLAN.md'), paper('CITATIONS.bib')],
           writes: [sec('DRAFT.md'), sec('PLAN.md'), sec('VERIFICATION.md')],
-          model: 'up to 2 calls (citation swap)',
+          // One proposal is asked for. Only --yolo asks again when a proposal cannot be used, twice at most.
+          model: '1 call (citation swap); up to 3 with --yolo; none to settle a change already proposed',
           network: MODEL_PROVIDER,
           asks: 'approve the proposed change',
         };
@@ -105,7 +116,7 @@ export function describeStep(target: DryRunTarget, paperRoot: string): DryRunSte
       return {
         command,
         summary: 'Plan this section: its claims and the sources it may cite.',
-        reads: [paper('OUTLINE.json'), paper('INTAKE.json'), paper('LIBRARY.json'), sec('PLAN.md')],
+        reads: [paper('OUTLINE.json'), paper('INTAKE.json'), paper('LIBRARY.json'), sec('PLAN.md'), ...upstreamPlans()],
         writes: [sec('PLAN.md')],
         model: '1 call (section planner)',
         network: MODEL_PROVIDER,
@@ -182,7 +193,8 @@ export function describeStep(target: DryRunTarget, paperRoot: string): DryRunSte
         summary: 'Explore a thesis, then start a paper from it once you confirm.',
         reads: [],
         writes: ['the same files as `pensmith new`, after you confirm'],
-        model: 'thesis sketch calls',
+        // The sketch asks its questions itself. The one call is the intake's, in the `new` it starts once the thesis is confirmed.
+        model: 'none for the sketch; once you confirm, the 1 call `pensmith new` makes (intake clarifier), unless every answer is given',
         network: MODEL_PROVIDER,
         asks: 'proceed to intake with the thesis',
       };
