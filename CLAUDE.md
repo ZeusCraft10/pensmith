@@ -8,11 +8,16 @@ Pensmith is a Claude Code plugin (Tier 1) + portable Node CLI (Tier 2) that help
 
 The full spec lives in `PRD.md` — that's the source of truth. When asked anything specific, check the PRD first. Where the owner decisions below change the PRD, the decisions win until the PRD is edited to match. The audit behind them is `docs/audit/2026-11-24/REPORT.md`, and the PRD edits it implies are in §5 of that report.
 
-**Current status (2026-12-10):** a full audit on 2026-11-25 found the v0.2.0 build not shippable, and a hybrid rebuild is under way (`docs/plans/`). Phase 1 (installable, honest core) is built on `akhil/intelligent-franklin-vvn8rx`. At `dff2149` strict plugin validation, the plugin smoke, `npm run check` and the export lane pass, and live probes against the real registries give the right verdicts. It is an alpha:
-- drafting still needs an API key until Phase 2 (no-key Tier 1);
-- Phase 2 was confirmed by the owner on 2026-12-11 and is being built from `docs/plans/2026-12-10-phase-2-no-key-tier-1.md` (inputs in `docs/plans/phase-2-inputs/`). None of it is merged yet;
+**Current status (2026-12-13):** a full audit on 2026-11-25 found the v0.2.0 build not shippable, and a hybrid rebuild is under way (`docs/plans/`). Phase 1 (installable, honest core) is built on `akhil/intelligent-franklin-vvn8rx`. At `dff2149` strict plugin validation, the plugin smoke, `npm run check` and the export lane pass, and live probes against the real registries give the right verdicts. It is an alpha:
+- Phase 2 (no-key Tier 1) was confirmed by the owner on 2026-12-11 and is being built from `docs/plans/2026-12-10-phase-2-no-key-tier-1.md` (inputs in `docs/plans/phase-2-inputs/`). Three of its tasks are merged: the hook spike (T01), the refusal of every model call inside Claude Code (T03) and `EGRESS.log` (T04);
+- since T03 the plugin cannot draft inside Claude Code: every step that would call a model refuses there, and the action loop that replaces those steps (`next --json`, plan tasks T05a to T10) is not merged yet. In a terminal, drafting needs an API key as before. Nothing is tagged for release before Phase 2 is finished;
 - a second review left 146 unverified findings in `docs/audit/2026-12-10/`. Plan tasks H13 and H14 fixed the 19 integrity-critical ones. The other 127 are neither verified nor fixed, and that folder's README lists what the two tasks' own reviews left open;
-- four choices are waiting for the owner: how far the reader of citations typed as text should go, whether `done` needs Pandoc for every format, how long a typed `--yolo` lasts, and the nightly run's sign-in token (the last two are questions 5 and 6 of the Phase 2 plan).
+- seven choices are waiting for the owner:
+  - how far the reader of citations typed as text should go;
+  - whether `done` needs Pandoc for every format;
+  - how long a typed `--yolo` lasts, and the nightly run's sign-in token (questions 5 and 6 of the Phase 2 plan);
+  - what an editor's integrated terminal sets in the environment, and how the skill's reads of its own reference files are approved (questions 7 and 8, added by T01);
+  - whether a request whose `EGRESS.log` line cannot be written should be refused, as T04 built it, or sent with a warning.
 
 ## The one mental model that drives everything
 
