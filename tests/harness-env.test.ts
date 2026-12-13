@@ -9,8 +9,14 @@
 // removes them again for a test file run without the runner. A test that
 // means "inside Claude Code" sets them itself.
 //
-// The case runs a copy of the runner on one fixture test file, with every
-// host variable set in the parent, and reads what the fixture saw.
+// The first case runs a copy of the runner on one fixture test file, with
+// every host variable set in the parent, and reads what the fixture saw.
+//
+// runCli (tests/lib/export-fixture.ts) once built its own environment from a
+// copy of the process's, so a file that uses it, run without the runner from
+// Claude Code's Bash tool, started every CLI as inside Claude Code: its steps
+// refused with exit 2 where the test expected a terminal's answer. The second
+// case gives this process the variables and reads what runCli's CLI was given.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -18,6 +24,8 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { HOST_ENV_VARS } from '../bin/lib/host.js';
+import { withEnv } from './lib/env.js';
+import { runCli } from './lib/export-fixture.js';
 import { fixtureRepo, REPO, runRunner, tempDir } from './lib/runner-repo.js';
 
 /** A module of this repository, as the import specifier a file outside it uses. */
@@ -75,4 +83,36 @@ test('the runner and the CLI helper pass on none of the host variables', async (
   // keeps its own: the two must name the same variables.
   const { HOST_ENV_VARS: removedByRunner } = await import(new URL('../scripts/test-env.mjs', import.meta.url).href) as { HOST_ENV_VARS: string[] };
   assert.deepEqual([...removedByRunner].sort(), [...HOST_ENV_VARS].sort(), 'the runner removes exactly the variables bin/lib/host.ts names');
+});
+
+test('runCli starts the CLI with none of the host variables, unless the test names one', async (t) => {
+  const dir = tempDir(t, 'pensmith-harness-runcli-');
+  // A module the CLI's process loads before anything else: it writes down the names of the variables it was given.
+  const preload = path.join(dir, 'report-env.mjs');
+  writeFileSync(preload, "import { writeFileSync } from 'node:fs';\nwriteFileSync(process.env.REPORT_TO, JSON.stringify(Object.keys(process.env)));\n");
+  const nodeOptions = [process.env['NODE_OPTIONS'], `--import ${pathToFileURL(preload).href}`].filter(Boolean).join(' ');
+  let runs = 0;
+  /** The host variables that the CLI runCli starts was given, when runCli is passed `extraEnv`. */
+  const givenTo = (extraEnv: Record<string, string>): string[] => {
+    const report = path.join(dir, `given-${(runs += 1)}.json`);
+    const r = runCli(['--version'], dir, { NODE_OPTIONS: nodeOptions, REPORT_TO: report, ...extraEnv });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const names = JSON.parse(readFileSync(report, 'utf8')) as string[];
+    return HOST_ENV_VARS.filter((k) => names.includes(k));
+  };
+
+  // This process has them all, as a test file run without the runner from Claude Code's Bash tool does.
+  await withEnv(Object.fromEntries(HOST_ENV_VARS.map((k) => [k, '1'])), async () => {
+    assert.deepEqual(givenTo({}), [], 'runCli passed host variables on to the CLI it started');
+    assert.deepEqual(givenTo({ CLAUDECODE: '1' }), ['CLAUDECODE'], 'a test that means "inside Claude Code" names the variable itself');
+
+    // So the CLI answers as in a terminal: its loop looks for the next step, where inside Claude Code it refuses.
+    const folder = tempDir(t, 'pensmith-harness-runcli-paper-');
+    const terminal = runCli(['next'], folder);
+    assert.doesNotMatch(terminal.stderr, /inside Claude Code/, terminal.stdout + terminal.stderr);
+    assert.match(terminal.stderr, /^pensmith next: → pensmith new\b/m, terminal.stdout + terminal.stderr);
+    const inside = runCli(['next'], folder, { CLAUDECODE: '1' });
+    assert.equal(inside.status, 2, inside.stdout + inside.stderr);
+    assert.match(inside.stderr, /^pensmith next: inside Claude Code pensmith does not call a model/m, inside.stdout + inside.stderr);
+  });
 });
