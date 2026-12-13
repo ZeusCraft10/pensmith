@@ -15,7 +15,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -634,6 +634,16 @@ test('a path key the guard cannot read never hides one it can: a refusal still s
   assert.equal(ask(beside(r.mainWriteOutside, 'notebook_path', '')).decision, 'none');
 });
 
+const READMES = ['README.md', 'plugin/README.md'];
+
+/** A README's text, and the sentence in it that says which writes the guard approves. */
+function onApprovals(name: string): { text: string; said: string } {
+  const text = readFileSync(fileURLToPath(new URL(`../../${name}`, import.meta.url)), 'utf8');
+  const said = text.split(/(?<=\.)\s+/).filter((s) => /without a permission prompt/.test(s)).join(' ');
+  assert.notEqual(said, '', `${name} must say that the guard approves a write without a permission prompt`);
+  return { text, said };
+}
+
 test('both READMEs say which writes the guard approves without a permission prompt', () => {
   // A hook that answers in place of the user's permission prompt is something
   // a user must be able to read about. What the READMEs say is held to what
@@ -646,14 +656,42 @@ test('both READMEs say which writes the guard approves without a permission prom
     answers: ask(r.mainWriteAnswers).decision === 'allow',
   };
   assert.ok(approves.output, 'the worker agent\'s output file is approved');
-  for (const name of ['README.md', 'plugin/README.md']) {
-    const text = readFileSync(fileURLToPath(new URL(`../../${name}`, import.meta.url)), 'utf8');
-    const said = text.split(/(?<=\.)\s+/).filter((s) => /without a permission prompt/.test(s)).join(' ');
-    assert.notEqual(said, '', `${name} must say that the guard approves a write without a permission prompt`);
+  for (const name of READMES) {
+    const { text, said } = onApprovals(name);
     assert.match(said, /\.paper\/work\//, `${name}: where the approved files are`);
     assert.match(said, /worker agent's (own )?output file/, `${name}: the worker agent's output file`);
     assert.equal(/answers file/.test(said), approves.answers, `${name}: the intake answers file is named exactly when the guard approves it`);
     assert.match(text, /rule of your own that asks about or denies Write still wins/, `${name}: the user's own rules come first`);
+  }
+});
+
+test('both READMEs say the approval goes by the shape of a path and by who is writing, not by a folder pensmith made', () => {
+  // The guard reads a path and the caller. Nothing tells it that pensmith made
+  // a work folder, or that a paper is there at all, and a README must not let
+  // a user take the approval for narrower than it is. So the guard is asked
+  // about a folder that holds nothing, and the READMEs are held to its answers.
+  const bare = mkdtempSync(path.join(tmpdir(), 'pensmith-guard-bare-'));
+  // The recorded paths, filled for a folder with no paper and no work folder in it.
+  const r = recorded(bare);
+  const approves = {
+    output: ask(r.workerWrite).decision === 'allow',
+    answers: ask(r.mainWriteAnswers).decision === 'allow',
+    answersByAnotherAgent: ask(asOtherAgent(r.mainWriteAnswers)).decision === 'allow',
+  };
+  // Asking made nothing: the folder is as empty as before.
+  assert.deepEqual(readdirSync(bare), []);
+  for (const name of READMES) {
+    const { text, said } = onApprovals(name);
+    assert.equal(
+      /does not check that pensmith made the folder/.test(text),
+      approves.output || approves.answers,
+      `${name}: says that the guard does not check who made the folder, exactly when it approves a write in a folder nobody made`,
+    );
+    assert.equal(
+      /agent that is not pensmith's/.test(said),
+      approves.answersByAnotherAgent,
+      `${name}: says the answers file is also approved for an agent that is not pensmith's, exactly when it is`,
+    );
   }
 });
 
