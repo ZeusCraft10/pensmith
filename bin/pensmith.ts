@@ -443,6 +443,25 @@ async function runDryRun(argv: string[], verb: Ux02Verb | null): Promise<number>
   return EXIT_OK;
 }
 
+/**
+ * Why `next --json` cannot be answered as typed, or null when it can (or the
+ * command is another). It hands out the next step as one JSON action and
+ * records that it did. A dry run writes nothing, and --estimate runs no verb,
+ * so with either the dispatcher's own text would go out where the action is
+ * expected, the router's account of the paper with it. `--json` is read as
+ * citty reads it, in any spelling.
+ */
+async function actionStreamProblem(argv: string[]): Promise<string | null> {
+  if (firstVerb(argv) !== 'next' || wantsHelp(argv)) return null;
+  const typed = hasFlag(argv, 'estimate') ? '--estimate' : hasFlag(argv, 'dry-run') ? '--dry-run' : null;
+  if (typed === null && !isDryRun()) return null;
+  const args = parseArgs(argv.slice(commandWordIndex(argv) + 1), await verbArgsDef('next')) as Record<string, unknown>;
+  if (args['json'] !== true) return null;
+  if (typed === '--estimate') return '--json prints the next step as an action, and --estimate prints a cost projection in its place; give one of them';
+  const dryRun = typed ?? 'the PENSMITH_DRY_RUN setting';
+  return `--json hands out the next step and records that it did, and ${dryRun} lets nothing be written; ${typed ? 'give one of them' : 'turn it off'}`;
+}
+
 /** citty's error for a usage mistake: a required argument missing, a value it does not take. */
 function isUsageError(e: unknown): e is Error {
   return e instanceof Error && e.name === 'CLIError';
@@ -534,6 +553,15 @@ async function dispatchArgv(argv: string[]): Promise<void> {
 
   // The command typed is the one the egress log names for every request it makes.
   setEgressVerb(firstVerb(argv));
+
+  // `next --json` with a dry run or --estimate is refused here, before either
+  // takes the command over below.
+  const problem = await actionStreamProblem(argv);
+  if (problem !== null) {
+    process.stderr.write(`pensmith next: ${problem}.\n`);
+    process.exitCode = EXIT_REFUSED;
+    return;
+  }
 
   // (a) --show-prompts → mirror prompts to stderr (BEFORE any LLM call).
   if (hasFlag(argv, 'show-prompts')) setMirrorPromptsToStderr(true);

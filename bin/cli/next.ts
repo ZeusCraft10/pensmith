@@ -14,8 +14,16 @@
 // prints the next step as one JSON action (bin/lib/actions/), for whoever runs
 // the loop. It works inside Claude Code, where `next` itself is refused,
 // because there the session is the one that runs the loop. Its stdout is that
-// one object and nothing else, and its stderr is empty unless it prints no
-// action at all.
+// one object and nothing else. Its stderr is empty unless it prints no action
+// at all, with one exception that is the dispatcher's: in a project an older
+// pensmith laid out, the first command of any kind moves STATE.json and
+// config.toml into .paper/ and says so there (migrations/layout.ts).
+//
+// It changes nothing of the paper's content. What it can write is the paper's
+// own bookkeeping: a line in ACTIONS.log and SESSION.log, that one-time move,
+// and a STATE.json of an older schema stored in the current one (loadState).
+// It does not go with a dry run or --estimate, which hand out nothing: the
+// dispatcher refuses the pair before either runs.
 
 import { defineCommand } from 'citty';
 import { decisionArgs } from '../lib/router.js';
@@ -39,6 +47,23 @@ type NextArgs = Record<string, unknown> & { _?: unknown };
 /** The flags of TARGETED that were typed. */
 function typedTargets(args: NextArgs): string[] {
   return TARGETED.filter((name) => args[name] !== undefined && args[name] !== false);
+}
+
+/**
+ * A flag of TARGETED typed more than once, in any spelling (`--redo 1 --redo 2`,
+ * `--retry --no-retry`), or null. The parser keeps only the last, so the step
+ * that ran would not be the first one named.
+ */
+function repeatedTarget(rawArgs: readonly string[]): string | null {
+  const seen = new Set<string>();
+  for (const word of rawArgs) {
+    if (word === '--') break;
+    const name = /^--(?:no-)?([a-z]+)(?:=|$)/.exec(word)?.[1];
+    if (name === undefined || !(TARGETED as readonly string[]).includes(name)) continue;
+    if (seen.has(name)) return name;
+    seen.add(name);
+  }
+  return null;
 }
 
 /**
@@ -76,7 +101,9 @@ function refuseUsage(problem: string): { ok: false; mode: 'usage' } {
 }
 
 /** `next --json`: resolve the next step, write its line to the paper's trace, print it as one JSON object. */
-async function printNextAction(args: NextArgs): Promise<{ ok: boolean; mode: string }> {
+async function printNextAction(args: NextArgs, rawArgs: readonly string[]): Promise<{ ok: boolean; mode: string }> {
+  const twice = repeatedTarget(rawArgs);
+  if (twice !== null) return refuseUsage(`--${twice} is given more than once; give it once`);
   const request = targetedRequest(args);
   if (request !== null && 'problem' in request) return refuseUsage(request.problem);
 
@@ -134,8 +161,8 @@ export const nextCommand = defineCommand({
     ack: { type: 'string', description: 'With --json: ask to keep a retracted source, as --ack <n> <key>.', valueHint: 'n' },
     retry: { type: 'boolean', description: 'With --json: ask for a failed step again.', default: false },
   },
-  async run({ args }) {
-    if (args.json === true) return printNextAction(args);
+  async run({ args, rawArgs }) {
+    if (args.json === true) return printNextAction(args, rawArgs);
     const targets = typedTargets(args);
     if (targets.length > 0) return refuseUsage(`--${targets[0]} asks the action stream for a step, so it goes with --json`);
 

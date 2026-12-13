@@ -317,6 +317,11 @@ test('a targeted flag that cannot be read is bad usage: exit 2, no action, nothi
     ['next', '--json', '--redo', '1', '--replan', '2'],
     ['next', '--json', '--redo', '1', '--retry'],
     ['next', '--json', 'intro'],
+    // A flag typed twice names two steps; the one that ran would be the last, not the one the user meant.
+    ['next', '--json', '--redo', '1', '--redo', '2'],
+    ['next', '--json', '--replan=1', '--replan=2'],
+    ['next', '--json', '--ack', '1', '--ack', '2', 'a2020'],
+    ['next', '--json', '--retry', '--no-retry'],
     // The targeted requests belong to the action stream only.
     ['next', '--redo', '1'],
     ['next', '--retry'],
@@ -328,6 +333,40 @@ test('a targeted flag that cannot be read is bad usage: exit 2, no action, nothi
     assert.match(r.stderr, /^pensmith next: /, args.join(' '));
   }
   assert.deepEqual(actionsLog(root), [], 'a refused request issues nothing');
+});
+
+test('--json with a dry run or a cost preview is bad usage: exit 2, one line, no action and none of the router\'s words', async () => {
+  // The router's own account of this paper quotes a model and names a command.
+  const root = paper({ 1: { status: 'failed', record: { citations: [{ citekey: 'a2020', verdict: 'RETRACTED' }] } } });
+  await recordReviseOutcome(root, 1, 'intro', { citekey: 'a2020', outcome: 'refused', reason: 'the model answered: zebra-quagga, run `pensmith ack 1 a2020`' });
+  const before = paperFiles(root);
+  const forms: Array<{ args: string[]; env?: Env }> = [
+    { args: ['next', '--json', '--dry-run'] },
+    { args: ['--dry-run', 'next', '--json'] },
+    { args: ['next', '--json=true', '--dry-run=true'] },
+    { args: ['next', '--json'], env: { PENSMITH_DRY_RUN: '1' } },
+    { args: ['next', '--json', '--estimate'] },
+    { args: ['next', '--estimate', '--json', '--redo', '1'] },
+  ];
+  for (const { args, env } of forms) {
+    for (const host of [{}, { CLAUDECODE: '1' }]) {
+      const said = `${args.join(' ')} ${JSON.stringify({ ...env, ...host })}`;
+      const r = cli(root, args, { ...env, ...host });
+      assert.equal(r.status, 2, `${said}\n${r.stdout}${r.stderr}`);
+      assert.equal(r.stdout, '', said);
+      assert.match(r.stderr, /^pensmith next: [^\n]*\n$/, `${said}: one line`);
+      assert.doesNotMatch(r.stderr, /zebra-quagga|`/, said);
+    }
+  }
+  assert.deepEqual(actionsLog(root), [], 'nothing was handed out');
+  assert.deepEqual(paperFiles(root), before, 'and nothing was changed');
+
+  // Without --json both are the terminal's, as before; and --json alone still answers.
+  assert.match(cli(root, ['next', '--dry-run']).stdout, /^pensmith --dry-run: /);
+  assert.match(cli(root, ['next', '--estimate']).stdout, /^pensmith estimate /);
+  assert.equal(issue(root, [], { CLAUDECODE: '1' }).action.type, 'stop');
+  // Asking for the usage is never refused.
+  assert.equal(cli(root, ['next', '--json', '--dry-run', '--help']).status, 0);
 });
 
 // ---- every case the router asks for the user's attention ----
