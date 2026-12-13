@@ -42,7 +42,14 @@ The journey fixture's own section is too small for the row: its plan assigns one
 
 Five of the eight abstracts hold LaTeX with backslashes (3 to 13 each) and one holds double quotes. Those are the characters a model must escape when it writes JSON.
 
-`tools/check-outputs.ts` judged each output file with the repo's own code, in the order of D4's steps 4 to 8: the file exists, `checkModelJson` parses it, the envelope's action id and nonce are the issued ones, `SectionDraftSchema` accepts `result`, `draftProblems` finds nothing (every cited key is an assigned source), and the draft does not repeat its action id, nonce or output path.
+`tools/check-outputs.ts` judged each output file in the order of D4's steps 4 to 8, with the repo's own code wherever the repo has code for the step:
+
+1. the file exists and decodes as strict UTF-8;
+2. its whole text parses with `JSON.parse`, with nothing stripped or repaired first. That is how Tier 2 parses a provider's reply (`complete()` in `bin/lib/anthropic.ts`);
+3. the envelope's keys are exactly `action`, `nonce` and `result`, and the first two are the issued ones;
+4. `result` passes `checkModelJson` with `SectionDraftSchema`. That function takes a value that is already parsed and checks it against a schema. It does not parse text;
+5. `draftProblems` finds nothing (every cited key is an assigned source);
+6. the draft does not repeat its action id, nonce, folder token or output path.
 
 ## The runs
 
@@ -57,8 +64,8 @@ Commands are given from `$T`. `LOOP` stands for `SPIKE_BASH=allow-engine SPIKE_A
 | B1 | 2.1.341 | `./tui.sh start B1`; then `./ask.sh B1 q-gate.json` and the other question files, with the terminal resized between captures | Row b. |
 | C1 | 2.1.341 | `SPIKE_PMODE=bypassPermissions ./tui.sh start C1 --tools AskUserQuestion`; `./ask-inline.sh C1 proj-B/q-gate.json` | Row c, bypassPermissions. |
 | C2 | 2.1.341 | the same with `SPIKE_PMODE=auto` | Row c, auto. |
-| M1 | 2.1.341 | `SPIKE_PMODE=acceptEdits ./tui.sh start M1`; the gate question, a multi-select question, then the mode was switched to plan (shift+tab) and the gate question was asked again | acceptEdits, multi-select and plan mode. |
-| M2 | 2.1.341 | `SPIKE_PLUGIN=$T/plugin-allow SPIKE_AUQ=allow ./tui.sh start M2`; the gate question | Another hook's bare `allow`. |
+| M1 | 2.1.341 | `SPIKE_PMODE=acceptEdits ./tui.sh start M1 --tools AskUserQuestion`; the gate question (`./ask-inline.sh`), a multi-select question, then the mode was switched to plan (shift+tab) and the gate question was asked again | acceptEdits, multi-select and plan mode. |
+| M2 | 2.1.341 | `SPIKE_PLUGIN=$T/plugin-allow SPIKE_AUQ=allow ./tui.sh start M2 --tools AskUserQuestion`; the gate question | Another hook's bare `allow`. |
 | M3 | 2.1.341 | the same with `SPIKE_AUQ=allow-rewrite` | Another hook's `allow` with a rewritten input and no answers. |
 | R1 | 2.1.341 | `SPIKE_CFG=$T/cfg-ask-tui LOOP ./tui.sh start R1`; typed `/pensmith:pensmith`; later a prompt asking the main session to write an `ANSWERS.json` in a paper-level work folder, three times | Row d. |
 | R2 | 2.1.341 | R1's start with `SPIKE_AGENTS=3`, and `/pensmith:pensmith` | Row d with three agents, one after another. |
@@ -104,6 +111,7 @@ The question files: `q-gate` is shaped like the outline gate (header `Outline`, 
 - **The terminal's height is the limit.** In a terminal of 80 by 24 the dialog with the four long descriptions was taller than the screen. Only its bottom was shown, under a line reading "↑ 22 more lines": the question and the first options were off screen. Whether the user can scroll back was not tried.
 - **Question.** A question of 628 characters was shown whole.
 - **Sizes that fit 80 by 24.** `q-cap` was shown whole in a terminal of 80 by 24: the header, the three lines of the question, the eight lines of the first description, the other two options with one line each, and the "Type something else" row the dialog adds.
+- **How much room that left, and what the text was.** The dialog took 22 of the 24 rows: a rule, the header line, an empty row, 3 rows of question, 9 rows for the first option (its label and 8 rows of description), 2 rows each for the other two options, the "Type something else" row, an empty row and the row of key hints. Two rows were free. The first description was 99 tokens of four or five characters (`k001 k002 …`), which fill a line almost to its end: seven rows of 69 characters and one of 10. A description row is indented by 7 columns and a question row by 4. A greedy word wrap gives the 8 rows seen at any width from 69 to 73 characters, and 7 rows at 74, so the description is wrapped at 69 to 73 characters in a terminal 80 columns wide. By the same reckoning the question (rows of 71, 69 and 33 characters) is wrapped at 71 to 74. Text with longer words leaves more of each row empty, so 500 characters of it can take more than 8 rows. That was not tried.
 - **One option, or five.** The tool answered "Invalid tool parameters". No dialog was shown, and no PreToolUse, PermissionRequest, PostToolUse or PostToolUseFailure hook was called for that call. The same on 2.1.345 and 2.1.346.
 - **Answers.** Enter on an option gives that option's label. Text typed in the added row gives the typed text. Esc gives PreToolUse and PermissionRequest and no PostToolUse. A multi-select answer with two options ticked is one string, `Section 1, Section 3`.
 - **A PermissionRequest hook event fires for every dialog that is shown,** in every mode tried, bypassPermissions included.
@@ -124,6 +132,7 @@ The question files: `q-gate` is shaped like the outline gate (header `Outline`, 
 - In every mode the answer in PostToolUse was the option chosen by key. Apart from the mode's name, the payloads have the keys of a default-mode payload.
 - Each wait ended because keys were sent. Nothing ended one by itself, so the longest wait seen, 116 seconds, is a lower bound and not a timeout.
 - The first four sessions in bypassPermissions and auto had one tool, AskUserQuestion (`--tools AskUserQuestion`), so that nothing else could run unasked in the scratch project. The last two rows are sessions with every tool, on 2.1.346: the dialog was shown and waited there as well, and the hook log holds no tool call but the question.
+- **M1, M2 and M3 were one-tool sessions too.** Their recorded start commands carry `--tools AskUserQuestion`. So the acceptEdits and plan rows above come from one session, on 2.1.341, in which AskUserQuestion was the only tool. This task ran no terminal session with every tool in either mode, and plan mode was run on no other version. The first spike had seen acceptEdits ask through a scripted host (`spike-gates-session.md` B1); nothing before this task had seen plan mode.
 - `dontAsk` was not run again. The first spike saw it deny the tool (`spike-gates-session.md` B1).
 - **Another hook's bare `allow` (M2):** the dialog was still shown, and the answer was the user's.
 - **Another hook's `allow` with a rewritten input and no answers (M3):** no dialog. The tool result was "The user did not answer the questions." and PostToolUse carried `answers: {}`.
@@ -158,5 +167,9 @@ The question files: `q-gate` is shaped like the outline gate (header `Outline`, 
 
 - **A compound `cd` command asked for permission.** In V346 the model's first Bash call in the turn that invoked the skill was two `cd` commands, `pwd` and the engine command in one line. Claude Code asked: "Multiple directory changes in one command require approval for clarity", with the choices Yes, "Yes, and switch to auto mode" and No. The recording plugin's Bash hook gives no decision for that form, which is what the plan's D8 wants. It is one more spelling of the refused forms T01 counted.
 - **A `cd "<project>" &&` prefix** came in 9 of the 10 counted headless runs, once each, in a later turn. Plain `-p` denied it and the model then ran the command as the skill spells it. The stream's last `result` lists that denial.
+  - Counted from the hook logs of D01 to D10: 59 engine calls, 50 spelled exactly and 9 with the prefix. D03 had none. The prefixed call was `verify 1` in seven runs, `submit` in one and `next --json` in one, always in the turn after the agent's notice. In D05 the model also ran a bare `cd "<project>"` once, which is not an engine call and is not in the 59.
+  - These runs used the background procedure that ships: start the agent, end the turn, go on at the notice. So the figure is not set apart the way T01's three waiting-call runs are. T01 counted 4 of 90 in one of the two refused forms outside those three runs.
+  - D-345 and D-346 each had one prefixed call as well.
 - **2.1.346 sends the keys 2.1.345 sends.** An AskUserQuestion event and a worker's Write event have `model` and `context_window`, which 2.1.341 does not send.
 - **The earlier attempt's 13 fixture drafts were rebuilt from the raw logs** and came out byte for byte the same. A second script that shares no code with the first put each placeholder back and compared every key and value with the recorded hook input: 19 files, none differs.
+- **Three more fixtures after the task's review.** The review found that four PostToolUse files had no PreToolUse half, so a test of "nothing is recorded" could pass only because no tool-use id had been noted. The PreToolUse inputs of the acceptEdits, plan and multi-select calls were cut from M1's log with the same builder, and the second script then compared all 22 files with the recorded inputs: none differs. The no-answers call (M3) and the typed-text call (B1) got no file of their own: each one's PreToolUse input, with its placeholders in, is byte for byte `pretooluse-askuserquestion-gate.ui.json`.
