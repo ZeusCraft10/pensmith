@@ -1,4 +1,6 @@
-// tests/plugin-smoke.test.ts — the plugin smoke's check for files in bin/, run for real.
+// tests/plugin-smoke.test.ts — the plugin smoke's own checks, run for real:
+// the one for files in bin/, and the ones that read what Claude Code lists
+// for the installed plugin.
 //
 // claude.ai and Cowork do not install a plugin with files in its bin/ folder.
 // scripts/plugin-smoke.mjs checks the tree a release publishes for one in two
@@ -13,11 +15,18 @@
 // install it only runs `claude plugin validate`, so these cases run the real
 // script with a stand-in `claude` first on PATH: it validates anything, lists
 // nothing, and installs nothing, which stops the smoke at its next step.
+//
+// For the checks after the install, the stand-in can also "install" from the
+// smoke's first marketplace: it names the release tree the smoke wrote out as
+// the install path, and prints a given text for `claude plugin details`. The
+// smoke's own steps then run for real on that tree (the skill's command, the
+// shim, the guard). The stand-in refuses the second install, from a git
+// source, so the smoke stops there.
 
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,12 +36,35 @@ const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const SMOKE = path.join(repoRoot, 'scripts', 'plugin-smoke.mjs');
 const POSIX_ONLY = { skip: process.platform === 'win32' ? 'the stand-in claude is a POSIX shell script' : false };
 
+const version = (JSON.parse(readFileSync(path.join(repoRoot, 'package.json'), 'utf8')) as { version: string }).version;
+
+/**
+ * What `claude plugin details pensmith@pensmith` printed for this plugin,
+ * installed from the smoke's local marketplace by Claude Code 2.1.346, down
+ * to the end of its component list. The Hooks line counts the events that
+ * have a hook, not the commands on each.
+ */
+const DETAILS = [
+  `pensmith ${version}`,
+  '  Description: Plans, drafts and verifies academic papers section by section, checking every citation against live scholarly registries (alpha).',
+  '  Source: pensmith@pensmith',
+  '',
+  'Component inventory',
+  '  Skills (1)  pensmith',
+  '  Agents (1)  worker',
+  '  Hooks (2)  SessionStart, PreToolUse  (harness-only — no model context cost)',
+  '  MCP servers (0)',
+  '  LSP servers (0)',
+  '',
+].join('\n');
+
 /**
  * Run the smoke with the stand-in `claude`. `validating` is shell the
  * stand-in runs when it is asked to validate the release tree, with the
- * tree's directory in `$3`.
+ * tree's directory in `$3`. With `details`, the stand-in also installs from
+ * the smoke's local marketplace and prints that text for `plugin details`.
  */
-function runSmoke(t: TestContext, validating = ':'): { status: number | null; stdout: string; stderr: string } {
+function runSmoke(t: TestContext, validating = ':', details?: string): { status: number | null; stdout: string; stderr: string } {
   builtPluginFile(path.join(repoRoot, 'plugin'), 'dist/pensmith.mjs');
   const dir = mkdtempSync(path.join(tmpdir(), 'pensmith-smoke-test-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -41,10 +73,27 @@ function runSmoke(t: TestContext, validating = ':'): { status: number | null; st
   const tmp = path.join(dir, 'tmp');
   mkdirSync(bin);
   mkdirSync(tmp);
+  const detailsFile = path.join(dir, 'details.txt');
+  if (details !== undefined) writeFileSync(detailsFile, details);
+  // The smoke runs these three in its sandbox folder, where the release tree
+  // is marketplace/plugin, with its first install's config folder named
+  // local-config.
+  const installing = [
+    'case "$1 $2 $3" in',
+    '  "plugin marketplace add") exit 0 ;;',
+    '  "plugin install pensmith@pensmith")',
+    '    case "$CLAUDE_CONFIG_DIR" in */local-config) ;; *) echo "stand-in claude: only the local install is supported" >&2; exit 1 ;; esac',
+    '    mkdir -p "$CLAUDE_CONFIG_DIR/plugins"',
+    '    printf \'{"plugins":{"pensmith@pensmith":[{"installPath":"%s"}]}}\' "$PWD/marketplace/plugin" > "$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json"',
+    '    exit 0 ;;',
+    `  "plugin details pensmith@pensmith") cat "${detailsFile}"; exit 0 ;;`,
+    'esac',
+  ];
   writeFileSync(
     path.join(bin, 'claude'),
     [
       '#!/bin/sh',
+      ...(details === undefined ? [] : installing),
       '[ "$1 $2" = "plugin validate" ] || { echo "stand-in claude: only plugin validate is supported" >&2; exit 1; }',
       // The smoke writes the release tree out as its throwaway marketplace's plugin/.
       `case "$3" in */marketplace/plugin) ${validating} ;; esac`,
@@ -77,4 +126,41 @@ test('the smoke fails on a file in the release tree\'s bin/ that the validator d
   assert.match(r.stderr, /^FAIL no bin entries in the release tree\nBin\/tool$/m, r.stdout + r.stderr);
   assert.match(r.stdout, /^ok {3}the plugin directory would not refuse the release tree$/m, 'the smoke must get as far as the bin check');
   assert.doesNotMatch(r.stdout + r.stderr, /marketplace add/, 'the smoke must stop at the bin check');
+});
+
+test('the smoke accepts what Claude Code lists for this plugin: one skill, one agent, a hook on each event of hooks.json, no MCP server', POSIX_ONLY, (t) => {
+  const r = runSmoke(t, ':', DETAILS);
+  const said = r.stdout + r.stderr;
+  for (const passed of [
+    'exactly 1 skill',
+    'exactly 1 agent (worker)',
+    'hooks on SessionStart, PreToolUse and on no other event',
+    'no MCP servers',
+    // Run for real on the tree the stand-in named as installed.
+    'the installed skill\'s command prints the version',
+    'the installed guard denies a write under .paper/',
+  ]) {
+    assert.ok(r.stdout.split('\n').includes(`ok   ${passed}`), `the smoke did not pass "${passed}":\n${said}`);
+  }
+  // The stand-in refuses the install from a git source, so the smoke stops there.
+  assert.match(r.stderr, /^FAIL claude plugin install pensmith@pensmith with a git source/m, said);
+  assert.equal(r.status, 1);
+});
+
+test('the smoke fails when the installed plugin has no agent, or another one', POSIX_ONLY, (t) => {
+  for (const line of ['  Agents (0)', '  Agents (1)  drafter', '  Agents (2)  worker, drafter']) {
+    const r = runSmoke(t, ':', DETAILS.replace('  Agents (1)  worker', line));
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /^FAIL exactly 1 agent \(worker\)$/m, r.stdout + r.stderr);
+    assert.match(r.stdout, /^ok {3}exactly 1 skill$/m, 'the smoke must get as far as the agent check');
+  }
+});
+
+test('the smoke fails when Claude Code loaded a hook on fewer events than hooks.json names, or on another one', POSIX_ONLY, (t) => {
+  for (const line of ['  Hooks (1)  SessionStart', '  Hooks (2)  SessionStart, PostToolUse', '  Hooks (3)  SessionStart, PreToolUse, Stop', '  Hooks (0)']) {
+    const r = runSmoke(t, ':', DETAILS.replace(/^ {2}Hooks \(2\).*$/m, line));
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /^FAIL hooks on SessionStart, PreToolUse and on no other event$/m, r.stdout + r.stderr);
+    assert.match(r.stdout, /^ok {3}exactly 1 agent \(worker\)$/m, 'the smoke must get as far as the hook check');
+  }
 });

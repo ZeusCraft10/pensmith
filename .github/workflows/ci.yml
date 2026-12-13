@@ -61,9 +61,10 @@ jobs:
         run: npm install -g @anthropic-ai/claude-code@2.1.336
 
       # claude plugin validate (plugin and marketplace, --strict), an isolated
-      # marketplace add + install that must show 1 skill and 1 hook, the same
-      # tree installed through a git source with core.autocrlf=true, and
-      # `pensmith --version` installed and through a symlink.
+      # marketplace add + install that must show 1 skill, 1 agent and a hook on
+      # each event of hooks.json, the same tree installed through a git source
+      # with core.autocrlf=true, `pensmith --version` installed and through a
+      # symlink, and the installed guard denying a write under .paper/.
       - name: Plugin validate + isolated install smoke
         run: node scripts/plugin-smoke.mjs
 

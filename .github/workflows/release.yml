@@ -75,7 +75,8 @@ jobs:
         run: npm install -g @anthropic-ai/claude-code@2.1.336
 
       # Validates plugin/ and the marketplace, then installs the release-shaped
-      # tree from a throwaway local marketplace: 1 skill, 1 hook, no MCP.
+      # tree from a throwaway local marketplace: 1 skill, 1 agent, its hooks,
+      # no MCP.
       - name: Plugin validate + isolated install smoke
         run: node scripts/plugin-smoke.mjs
 
