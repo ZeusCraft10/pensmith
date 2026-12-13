@@ -15,12 +15,14 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decide, resolveToolPath, type GuardCall } from '../../hooks/guard-rules.js';
-import { pensmithDataDir, pensmithSessionsDir } from '../../bin/lib/paths.js';
+import { pensmithDataDir } from '../../bin/lib/paths.js';
+import { openSessionLog } from '../../bin/lib/session-log.js';
 import { builtPluginFile } from '../lib/built-plugin.js';
 import { runToolHook, toolDecision, type HookRun, type ToolDecision } from '../lib/hook.js';
 import { hookPayload, withToolPath, type HookPayload } from '../lib/hook-payload.js';
@@ -28,8 +30,14 @@ import { hookPayload, withToolPath, type HookPayload } from '../lib/hook-payload
 const GUARD = { built: 'dist/guard.mjs' };
 const TOKEN = '0123456789abcdef0123456789abcdef';
 const OTHER_TOKEN = 'fedcba9876543210fedcba9876543210';
-/** A file in pensmith's session records folder, which is beside its locks in the user's data folder, outside every project. */
-const SESSION_RECORD = path.join(pensmithSessionsDir(), 'abc.json');
+/**
+ * Pensmith's session records folder, which is beside its locks in the user's data folder, outside every project.
+ * Spelled out here and not asked of pensmithSessionsDir(): that is where the guard reads the folder from, and
+ * bin/lib/session-log.ts spills into it by a spelling of its own, so these tests hold the guard to the name.
+ */
+const SESSIONS = path.join(pensmithDataDir(), 'sessions');
+/** A file in that folder. */
+const SESSION_RECORD = path.join(SESSIONS, 'abc.json');
 
 /** A project folder with a paper in it: a section, and a work folder for a section action and for a paper action. */
 function project(): string {
@@ -224,12 +232,34 @@ test('nobody writes into pensmith\'s session records, where a hook notes what th
     assert.equal(ask(withToolPath(payload, SESSION_RECORD)).decision, 'deny');
   }
   // Through a link in the project, once the folder exists.
-  const sessions = pensmithSessionsDir();
-  mkdirSync(sessions, { recursive: true });
-  symlinkSync(sessions, path.join(root, 'records'), 'dir');
+  mkdirSync(SESSIONS, { recursive: true });
+  symlinkSync(SESSIONS, path.join(root, 'records'), 'dir');
   assert.equal(ask(withToolPath(r.mainWriteOutside, path.join(root, 'records', 'abc.json'))).decision, 'deny');
   // The rest of that data folder is not the guard's business.
   assert.equal(ask(withToolPath(r.mainWriteOutside, path.join(pensmithDataDir(), 'notes.txt'))).decision, 'none');
+});
+
+test('what the global session log spills is in the session records folder, so nobody writes over it either', async () => {
+  const root = project();
+  const r = recorded(root);
+  // A record too long for one line of the log is written whole to a file of its own (bin/lib/session-log.ts).
+  // The mark is letters only, so the log's redaction leaves it alone.
+  const mark = Array.from(randomBytes(16), (b) => String.fromCharCode(97 + (b % 26))).join('');
+  const log = openSessionLog({ scope: 'global', cwd: root, maxRecordBytes: 256 });
+  log.event({ mark, text: 'x'.repeat(1024) });
+  await log.close();
+  const lines = readFileSync(path.join(pensmithDataDir(), 'session.log'), 'utf8').split('\n').filter((line) => line.includes(mark));
+  assert.equal(lines.length, 1, 'the log has one line for the record');
+  const { spilled_to: spilledTo } = JSON.parse(lines[0]!) as { spilled_to?: unknown };
+  assert.equal(typeof spilledTo, 'string', 'the line says where the whole record went');
+  const spilled = path.join(pensmithDataDir(), ...String(spilledTo).split('/'));
+  assert.ok(readFileSync(spilled, 'utf8').includes(mark), 'the whole record is in that file');
+  assert.equal(path.dirname(path.dirname(spilled)), SESSIONS, 'in a folder of its run, in the session records folder');
+  // Built from the recorded Write and Edit by changing the path.
+  const d = ask(withToolPath(r.mainWriteOutside, spilled));
+  assert.equal(d.decision, 'deny', spilled);
+  assert.match(d.reason, /session records/);
+  assert.equal(ask(withToolPath(r.mainEditOutline, spilled)).decision, 'deny');
 });
 
 test('a target that is itself a link is refused under .paper/, and for a worker agent anywhere', () => {
