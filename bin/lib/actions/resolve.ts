@@ -45,6 +45,11 @@ export interface ResolveActionOptions {
   /** The caller's wish to stop once research has run; the router is told, and never why. */
   stopAfterResearch?: boolean;
   request?: TargetedRequest;
+  /**
+   * False lets the router say on stderr what it could not read. Only for a
+   * caller in a terminal: those lines can quote a file.
+   */
+  quiet?: boolean;
 }
 
 /** What a stop says of a paper with nothing left to do, for each way the router finds one. */
@@ -170,10 +175,11 @@ export function actionFor(paperRoot: string, decision: RouterDecision): Resolved
 /**
  * The action for the next step of the paper at `paperRoot`: the step
  * `opts.request` names, or else the one the router decides. Changes nothing
- * of the paper's content, and writes nothing to stderr.
+ * of the paper's content, and writes nothing to stderr unless `opts.quiet`
+ * is false.
  */
 export async function resolveAction(paperRoot: string, opts: ResolveActionOptions = {}): Promise<Resolved> {
   if (opts.request) return { action: targeted(opts.request), section: null, decision: null };
-  const decision = await resolveNextAction(paperRoot, { stopAfterResearch: opts.stopAfterResearch === true, quiet: true });
+  const decision = await resolveNextAction(paperRoot, { stopAfterResearch: opts.stopAfterResearch === true, quiet: opts.quiet !== false });
   return actionFor(paperRoot, decision);
 }

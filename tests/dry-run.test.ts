@@ -10,6 +10,14 @@
 // and the isolated global state, runs the real CLI with every proxy pointed at
 // a counting listener, and requires the snapshot to be byte-identical and the
 // listener to have seen no connection.
+//
+// Which step a dry run names is not its own to decide. `next --json` hands the
+// next step out as an action, and a dry run that worked the step out a second
+// way could name another: it used to, for a section whose registry did not
+// answer, because the dry run turns the network off for itself and the router
+// took that for the run's own setting. The cases at the end hold the two to
+// each other for a paper at every stage, in a terminal and inside Claude Code,
+// where the dry run speaks in the action's words and never in the router's.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -20,11 +28,13 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSy
 import { tmpdir } from 'node:os';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { Resolved } from '../bin/lib/actions/resolve.js';
 import { EnvelopeSchema, type Action } from '../bin/lib/actions/types.js';
 import { atomicAppendFile, atomicRename, atomicWriteFile, DryRunWriteError } from '../bin/lib/atomic-write.js';
 import { computeDraftHash } from '../bin/lib/draft-hash.js';
+import { describeNext } from '../bin/lib/dry-run.js';
 import { HOST_ENV_VARS } from '../bin/lib/host.js';
-import { JOURNEY } from './lib/paper-stages.js';
+import { JOURNEY, paper, PLANTED } from './lib/paper-stages.js';
 import { writeCompileManifestFixture, writeVerificationFixture } from './lib/verification-fixture.js';
 
 const PENSMITH_TS = fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url));
@@ -320,6 +330,8 @@ test('dry run: atomic writes refuse outside a .dry-run folder', async () => {
 
 // ---- the step a dry run names is the one the action stream hands out ----
 
+const INSIDE_CLAUDE_CODE = { CLAUDECODE: '1' };
+
 /** The command a step is typed as: its verb and arguments after the program's name, in backticks. */
 const typed = (step: { verb: string; args: readonly string[] }): string => `\`pensmith ${[step.verb, ...step.args].join(' ')}\``;
 
@@ -370,6 +382,26 @@ function assertNamesTheStep(said: string, action: Action, tier: 1 | 2, label: st
   }
 }
 
+test('dry run: for every journey fixture the dry run names the step `next --json` resolves', async () => {
+  const cases = JOURNEY.flatMap((stage) => ([[2, {}], [1, INSIDE_CLAUDE_CODE]] as const).map(([tier, host]) => ({ stage, tier, host })));
+  const check = async ({ stage, tier, host }: (typeof cases)[number]): Promise<void> => {
+    const flags = stage.flags ?? [];
+    const root = await stage.build();
+    const env = { ...stage.env, ...host };
+    const label = `${stage.name} (${tier === 1 ? 'inside Claude Code' : 'in a terminal'})`;
+    const action = await nextAction(root, flags, env);
+    const dry = await assertDryRunChangesNothing(['--dry-run', ...flags], root, [], env);
+    assertNamesTheStep(dry.stdout, action, tier, label);
+    if (tier === 1) {
+      // Inside Claude Code the session that reads this holds a shell: nothing a file, a model or a registry wrote is passed on.
+      assert.ok(!(dry.stdout + dry.stderr).includes(PLANTED), `${label}: repeats text planted in the paper's files\n${dry.stdout}${dry.stderr}`);
+      assert.doesNotMatch(dry.stdout, /the model provider/, `${label}: pensmith calls no model there\n${dry.stdout}`);
+    }
+  };
+  // Each case has a paper of its own, so a few run at a time.
+  for (let i = 0; i < cases.length; i += 4) await Promise.all(cases.slice(i, i + 4).map(check));
+});
+
 test('dry run: `next`, `resume` and a section verb typed without its number read the same resolver', async () => {
   // A registry did not answer for section 1: the action stream hands out verify again.
   const stage = JOURNEY.find((s) => s.name === 'a registry did not answer');
@@ -391,6 +423,82 @@ test('dry run: `next`, `resume` and a section verb typed without its number read
     assert.match(refused.stderr, /no section is ready to plan right now — the next step is `pensmith verify 1`/);
   } finally {
     await listener.close();
+  }
+});
+
+test('dry run: in a terminal the next step keeps the router\'s reason and the step\'s own account', async () => {
+  // What a terminal printed before the dry run read the action stream, line for line.
+  const drafted = await assertDryRunChangesNothing(['--dry-run'], paper({ 1: { status: 'written' } }), []);
+  assert.equal(
+    drafted.stdout,
+    [
+      'pensmith --dry-run: the next step is `pensmith verify 1`, because section 1 (intro) is drafted and not verified yet.',
+      '  Check every citation and quote in this section against its source.',
+      '  Reads:   .paper/sections/01-intro/DRAFT.md, .paper/CITATIONS.bib, .paper/sections/01-intro/PLAN.md, .paper/sections/01-intro/ACKNOWLEDGEMENTS.json',
+      '  Writes:  .paper/sections/01-intro/VERIFICATION.json, .paper/sections/01-intro/VERIFICATION.md, .paper/sections/01-intro/PLAN.md (status)',
+      '  Model:   claim-support and orphan-claim checks (advisory)',
+      '  Network: the model provider; Crossref and doi.org; open-access PDFs for quotes',
+      'Dry run: nothing was written and no network request was made.',
+      '',
+    ].join('\n'),
+  );
+  const planned = await assertDryRunChangesNothing(['--dry-run'], paper({ 1: { status: 'planned', draft: null, record: null } }), []);
+  assert.equal(
+    planned.stdout,
+    [
+      'pensmith --dry-run: the next step is `pensmith write 1`, because section 1 (intro) is planned and not drafted yet.',
+      '  Draft this section from its plan and the sources it assigns (a section already drafted needs --force).',
+      '  Reads:   .paper/sections/01-intro/PLAN.md, .paper/OUTLINE.json, .paper/LIBRARY.json',
+      '  Writes:  .paper/sections/01-intro/DRAFT.md, .paper/sections/01-intro/PLAN.md (status)',
+      '  Model:   1 call (section drafter)',
+      '  Network: the model provider',
+      'Dry run: nothing was written and no network request was made.',
+      '',
+    ].join('\n'),
+  );
+  const blocked = await assertDryRunChangesNothing(
+    ['--dry-run'],
+    paper({ 1: { status: 'failed', draft: 'Section 1 makes a claim with no citation.\n', record: { status: 'failed', citations: [], reason: 'the draft cites none of its assigned sources (a2020)' } } }),
+    [],
+  );
+  assert.match(blocked.stdout, /^pensmith --dry-run: nothing to run — the paper needs attention \(run `pensmith status`\): section 1 \(intro\) failed verification: .*`pensmith write 1 --force`.*\.\nDry run: nothing was written and no network request was made\.\n$/);
+});
+
+test('dry run: inside Claude Code a step says pensmith calls no model there, for a named command too', async () => {
+  const root = paper({ 1: { status: 'written' } });
+  const verify = await assertDryRunChangesNothing(['verify', '1', '--dry-run'], root, [/would run `pensmith verify 1`/], INSIDE_CLAUDE_CODE);
+  assert.match(verify.stdout, /^ {2}Model: {3}none inside Claude Code, where pensmith calls no model \(in a terminal: claim-support and orphan-claim checks \(advisory\)\)$/m);
+  assert.match(verify.stdout, /^ {2}Network: Crossref and doi\.org; open-access PDFs for quotes$/m);
+  const write = await assertDryRunChangesNothing(['write', '1', '--dry-run'], root, [/would run `pensmith write 1`/], INSIDE_CLAUDE_CODE);
+  assert.match(write.stdout, /^ {2}Model: {3}none inside Claude Code, where pensmith calls no model \(in a terminal: 1 call \(section drafter\)\)$/m);
+  assert.match(write.stdout, /^ {2}Network: none$/m);
+  // A step that calls no model anywhere says so the same way in both places.
+  const compile = await assertDryRunChangesNothing(['compile', '--dry-run'], root, [/^ {2}Model: {3}none$/m], INSIDE_CLAUDE_CODE);
+  assert.doesNotMatch(compile.stdout, /inside Claude Code/);
+});
+
+test('dry run: an action the stream does not hand out yet is named in the engine\'s own words, with no step to run', () => {
+  const ask = { question: `Approve the outline? ${PLANTED} [ref: outline-1a2b3c4d5e6f]`, header: 'Outline', options: [{ label: 'Approve', description: PLANTED }, { label: 'Revise', description: '' }], multiSelect: false as const };
+  const gate = { type: 'gate' as const, id: 'outline', ref: 'outline-1a2b3c4d5e6f', capture: 'hook' as const, ask, show: [], yolo: 'may_approve' as const };
+  const actions: Action[] = [
+    {
+      type: 'agent', id: 'section-drafter-01-intro-1f9c2ab4', role: 'section-drafter', agent: 'pensmith:worker', section: { n: 1, folder: '01-intro' },
+      brief: '/abs/project/.paper/work/sections/01-intro/t/BRIEF.md', output: '/abs/project/.paper/work/sections/01-intro/t/OUTPUT.json',
+      inputs: ['sections/01-intro/PLAN.md'], attempt: 1, max_attempts: 2, task: 'Read the brief and write the output.',
+    },
+    gate,
+    { ...gate, type: 'ack', id: 'ack-1', yolo: 'never', kind: 'retracted', subject: { section: 1, key: 'a2020' } },
+    { type: 'converse', id: 'intake-1', topic: 'intake', questions: [{ id: 'assignment', text: `What is the assignment? ${PLANTED}`, kind: 'text' }], answers_file: '/abs/project/.paper/work/paper/t/ANSWERS.json' },
+  ];
+  for (const action of actions) {
+    for (const tier of [1, 2] as const) {
+      const resolved: Resolved = { action, section: null, decision: { verb: 'outline', why: `there is no outline yet ${PLANTED}` } };
+      const next = describeNext(resolved, tier);
+      assert.equal(next.step, null, `${action.type}: the engine has no step of its own to run`);
+      assert.match(next.lead, /^pensmith --dry-run: nothing to run: the next step is /, action.type);
+      // Neither the question's text nor the router's reason for another step is passed on.
+      assert.ok(!next.lead.includes(PLANTED) && !next.lead.includes('/abs/project'), `${action.type}: ${next.lead}`);
+    }
   }
 });
 

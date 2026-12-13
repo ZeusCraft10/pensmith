@@ -1,16 +1,110 @@
 // bin/lib/dry-run.ts — what a step would do, for `--dry-run`.
 //
-// A dry run never runs the verb. The dispatcher works out which step would run
-// (the named command, or the router's next step), and this module says what that
+// A dry run never runs the verb. It says which step would run and what that
 // step reads, writes, and which model and network calls it makes. The write
 // chokepoint (atomic-write.ts) also refuses every write during a dry run, so a
 // path that slips past the dispatcher still cannot change a file.
+//
+// Which step is next is not decided here or in the dispatcher. It is the
+// action `pensmith next --json` would hand out (actions/resolve.ts), and
+// describeNext puts that action into a line: the dry run and the action
+// stream cannot name two different steps for one paper, because there is one
+// piece of code that names it.
+//
+// Where the line's words come from depends on who reads it. In a terminal the
+// reason is the router's, which names the commands a person there can type.
+// Inside Claude Code the reader is a session with a shell, so the words are
+// the action's own, which hold no command and nothing a file, a model or a
+// registry wrote, and a step that needs a model is not called the next step:
+// pensmith calls no model there, and the action stream says so with a stop.
+//
+// What a step reads and writes is not in the action, so describeStep keeps
+// that account by verb, for a named command and for the next step alike.
 
 import { join, relative, sep } from 'node:path';
+import type { Resolved } from './actions/resolve.js';
+import type { Action, Envelope } from './actions/types.js';
 import { lastCheckedOutline } from './outline-read.js';
 import { paperDir, sectionAcknowledgements, sectionDraft, sectionPlan, sectionVerification, sectionVerificationRecord } from './paths.js';
 import { parseSectionNumber, resolveSectionSlug } from './section-slug.js';
 import type { Ux02Verb } from './verbs.js';
+
+/** 1 inside Claude Code, where pensmith calls no model; 2 in a terminal. The action stream's own numbering. */
+export type Tier = Envelope['tier'];
+
+/** A step as the engine names one: a verb and its arguments, never a command line. */
+export interface EngineStep {
+  verb: string;
+  args: string[];
+}
+
+/** `step` as a person types it. */
+const typed = (step: EngineStep): string => `\`pensmith ${[step.verb, ...step.args].join(' ')}\``;
+
+/**
+ * The engine step `action` comes to, wherever it can run: the verb of a `run`,
+ * or the one a stop sends to a terminal because the action stream cannot hand
+ * it out. Null for an action that is no step of the engine's own (a question,
+ * a model's work, any other stop).
+ */
+export function stepOf(action: Action): EngineStep | null {
+  if (action.type === 'run') return { verb: action.verb, args: action.args };
+  if (action.type !== 'stop' || action.reason !== 'needs_terminal') return null;
+  const there = action.user_can.find((c) => c.where === 'terminal');
+  return there ? { verb: there.verb, args: there.args } : null;
+}
+
+/** The first line of a dry run for the next step, and the step whose account follows it (null: nothing runs). */
+export interface DryRunNext {
+  lead: string;
+  step: EngineStep | null;
+}
+
+const LEAD = 'pensmith --dry-run:';
+
+/**
+ * The next step of the paper, as a dry run says it: `resolved` is what
+ * `next --json` would hand out. Every type of action is worded here, so a
+ * type the stream starts to issue is already described.
+ */
+export function describeNext(resolved: Pick<Resolved, 'action' | 'decision'>, tier: Tier): DryRunNext {
+  const { action } = resolved;
+  const nothing = (what: string): DryRunNext => ({ lead: `${LEAD} nothing to run: the next step is ${what}`, step: null });
+  switch (action.type) {
+    case 'run':
+    case 'stop': {
+      const step = stepOf(action);
+      // The router's reason is for a terminal only, and there is none for a step asked for by name.
+      const why = tier === 2 ? resolved.decision?.why : undefined;
+      if (why !== undefined) {
+        if (step) return { lead: `${LEAD} the next step is ${typed(step)}, because ${why}.`, step };
+        const state = action.type === 'stop' && action.reason === 'done'
+          ? `the paper is finished (${why})`
+          : `the paper needs attention (run \`pensmith status\`)${why ? `: ${why}` : ''}`;
+        return { lead: `${LEAD} nothing to run — ${state}.`, step: null };
+      }
+      if (action.type === 'run') return { lead: `${LEAD} the next step is ${typed(action)}. ${action.why}`, step };
+      // A step sent to a terminal is not one that runs where this is read.
+      if (step) return { lead: `${LEAD} nothing to run here. ${action.message} In a terminal it is ${typed(step)}.`, step: null };
+      return { lead: `${LEAD} nothing to run. ${action.message}`, step: null };
+    }
+    // None of these is a step the engine runs: whoever runs the loop does the
+    // work or asks the question. Only what the engine itself named is
+    // repeated: not a question's text, and not a path.
+    case 'agent':
+      return nothing(`work for a model (${action.role}${action.section ? `, section ${action.section.n}` : ''}), which the engine hands to whoever runs the loop.`);
+    case 'gate':
+      return nothing(`a decision only you can make (${action.id}), which whoever runs the loop asks you for.`);
+    case 'ack':
+      return nothing(`your own reason for keeping a retracted source in section ${action.subject.section}, which whoever runs the loop asks you for.`);
+    case 'converse':
+      return nothing(`questions for you to answer in conversation (${action.topic}).`);
+    default: {
+      const unknown: never = action;
+      throw new Error(`a dry run has no words for the action ${JSON.stringify(unknown)}`);
+    }
+  }
+}
 
 export interface DryRunStep {
   /** The command that would run, e.g. "pensmith write 1". */
@@ -26,7 +120,8 @@ export interface DryRunStep {
 }
 
 export interface DryRunTarget {
-  verb: Ux02Verb;
+  /** The verb that would run. `next` and `resume` are never one: they run whatever step is next. */
+  verb: Exclude<Ux02Verb, 'next' | 'resume'>;
   /** Parsed arguments of the command (n, slug, revise, from, format, ...). */
   args: Record<string, unknown>;
 }
@@ -41,11 +136,29 @@ const SECTION_FILES = {
 } as const;
 
 const NO_MODEL = 'none';
-const NO_NETWORK = 'none';
 const MODEL_PROVIDER = 'the model provider';
 
-/** Describe `target` as it would run in `paperRoot`. Reads files only. */
-export function describeStep(target: DryRunTarget, paperRoot: string): DryRunStep {
+/** A step's account as a terminal run makes it; `network` lists who it reaches, the model provider among them. */
+type StepAccount = Omit<DryRunStep, 'network'> & { network: string[] };
+
+/**
+ * Describe `target` as it would run in `paperRoot`. Reads files only.
+ *
+ * Inside Claude Code (`tier` 1) pensmith calls no model, so the calls a
+ * terminal run would make are named as a terminal's, and the model provider
+ * is not among what the step reaches.
+ */
+export function describeStep(target: DryRunTarget, paperRoot: string, tier: Tier): DryRunStep {
+  const step = accountOf(target, paperRoot);
+  const reached = tier === 1 ? step.network.filter((who) => who !== MODEL_PROVIDER) : step.network;
+  return {
+    ...step,
+    model: tier === 1 && step.model !== NO_MODEL ? `none inside Claude Code, where pensmith calls no model (in a terminal: ${step.model})` : step.model,
+    network: reached.length > 0 ? reached.join('; ') : 'none',
+  };
+}
+
+function accountOf(target: DryRunTarget, paperRoot: string): StepAccount {
   // Paths are shown relative to the paper folder, with forward slashes on every OS.
   const rel = (p: string): string => (relative(paperRoot, p) || p).split(sep).join('/');
   const paper = (name: string): string => rel(join(paperDir(paperRoot), name));
@@ -77,7 +190,7 @@ export function describeStep(target: DryRunTarget, paperRoot: string): DryRunSte
           paper('config.toml'), paper('.gitignore'), 'the global list of papers',
         ],
         model: '1 call (intake clarifier), unless every answer is given',
-        network: MODEL_PROVIDER,
+        network: [MODEL_PROVIDER],
         asks: 'the intake questions (topic, discipline, length, citation style, audience, counterargument)',
       };
     case 'research':
@@ -87,7 +200,7 @@ export function describeStep(target: DryRunTarget, paperRoot: string): DryRunSte
         reads: [paper('INTAKE.json'), paper('PROJECT.md'), paper('LIBRARY.json'), paper('CITATIONS.bib')],
         writes: [paper('LIBRARY.json'), paper('CITATIONS.bib'), paper('CITATIONS.ris')],
         model: 'topic scoping and source screening calls',
-        network: `${MODEL_PROVIDER}; OpenAlex, Crossref, arXiv, PubMed and Semantic Scholar`,
+        network: [MODEL_PROVIDER, 'OpenAlex, Crossref, arXiv, PubMed and Semantic Scholar'],
         asks: 'approve the search scope and the candidate sources',
       };
     case 'outline':
@@ -97,7 +210,7 @@ export function describeStep(target: DryRunTarget, paperRoot: string): DryRunSte
         reads: [paper('INTAKE.json'), paper('PROJECT.md'), paper('LIBRARY.json'), paper('OUTLINE.md')],
         writes: [paper('OUTLINE.json'), paper('OUTLINE.md'), `${paper('STATE.json')} (sections)`, '.paper/sections/<NN>-<slug>/PLAN.md (stubs)'],
         model: '1 call (outline author)',
-        network: MODEL_PROVIDER,
+        network: [MODEL_PROVIDER],
         asks: 'approve the outline',
       };
     case 'plan':
@@ -109,7 +222,7 @@ export function describeStep(target: DryRunTarget, paperRoot: string): DryRunSte
           writes: [sec('DRAFT.md'), sec('PLAN.md'), sec('VERIFICATION.md')],
           // One proposal is asked for. Only --yolo asks again when a proposal cannot be used, twice at most.
           model: '1 call (citation swap); up to 3 with --yolo; none to settle a change already proposed',
-          network: MODEL_PROVIDER,
+          network: [MODEL_PROVIDER],
           asks: 'approve the proposed change',
         };
       }
@@ -119,7 +232,7 @@ export function describeStep(target: DryRunTarget, paperRoot: string): DryRunSte
         reads: [paper('OUTLINE.json'), paper('INTAKE.json'), paper('LIBRARY.json'), sec('PLAN.md'), ...upstreamPlans()],
         writes: [sec('PLAN.md')],
         model: '1 call (section planner)',
-        network: MODEL_PROVIDER,
+        network: [MODEL_PROVIDER],
       };
     case 'write':
       if (n === null) {
@@ -129,7 +242,7 @@ export function describeStep(target: DryRunTarget, paperRoot: string): DryRunSte
           reads: ['.paper/sections/*/PLAN.md', paper('OUTLINE.json'), paper('LIBRARY.json')],
           writes: ['.paper/sections/*/DRAFT.md', '.paper/sections/*/PLAN.md (status)'],
           model: '1 call per section (section drafter)',
-          network: MODEL_PROVIDER,
+          network: [MODEL_PROVIDER],
         };
       }
       return {
@@ -138,7 +251,7 @@ export function describeStep(target: DryRunTarget, paperRoot: string): DryRunSte
         reads: [sec('PLAN.md'), paper('OUTLINE.json'), paper('LIBRARY.json')],
         writes: [sec('DRAFT.md'), `${sec('PLAN.md')} (status)`],
         model: '1 call (section drafter)',
-        network: MODEL_PROVIDER,
+        network: [MODEL_PROVIDER],
       };
     case 'verify':
       return {
@@ -147,7 +260,7 @@ export function describeStep(target: DryRunTarget, paperRoot: string): DryRunSte
         reads: [sec('DRAFT.md'), paper('CITATIONS.bib'), sec('PLAN.md'), sec('ACKNOWLEDGEMENTS.json')],
         writes: [sec('VERIFICATION.json'), sec('VERIFICATION.md'), `${sec('PLAN.md')} (status)`],
         model: 'claim-support and orphan-claim checks (advisory)',
-        network: `${MODEL_PROVIDER}; Crossref and doi.org; open-access PDFs for quotes`,
+        network: [MODEL_PROVIDER, 'Crossref and doi.org', 'open-access PDFs for quotes'],
       };
     case 'compile':
       return {
@@ -156,7 +269,7 @@ export function describeStep(target: DryRunTarget, paperRoot: string): DryRunSte
         reads: [paper('OUTLINE.md'), '.paper/sections/*/{PLAN,DRAFT}.md', '.paper/sections/*/VERIFICATION.json', paper('CITATIONS.bib')],
         writes: [paper('DRAFT.md'), paper('COMPILE-REPORT.md'), paper('COMPILE-MANIFEST.json')],
         model: NO_MODEL,
-        network: 'registry re-checks for any section changed since it was verified',
+        network: ['registry re-checks for any section changed since it was verified'],
       };
     case 'done':
       return {
@@ -165,7 +278,10 @@ export function describeStep(target: DryRunTarget, paperRoot: string): DryRunSte
         reads: [paper('DRAFT.md'), paper('COMPILE-MANIFEST.json'), '.paper/sections/*/{DRAFT.md,VERIFICATION.json}', paper('CITATIONS.bib')],
         writes: [`${paper('export')}/ (the exported paper)`, paper('VERIFICATION.md'), paper('FINAL.md')],
         model: 'whole-paper orphan-claim check (advisory)',
-        network: `Crossref and the other registries (every citation is checked again); open-access PDFs for quotes; ${MODEL_PROVIDER}; DuckDuckGo phrase search; GPTZero only with a key and your consent`,
+        network: [
+          'Crossref and the other registries (every citation is checked again)', 'open-access PDFs for quotes', MODEL_PROVIDER,
+          'DuckDuckGo phrase search', 'GPTZero only with a key and your consent',
+        ],
         asks: 'confirm the export',
       };
     case 'add':
@@ -175,7 +291,7 @@ export function describeStep(target: DryRunTarget, paperRoot: string): DryRunSte
         reads: [typeof args['source'] === 'string' ? args['source'] : 'the source', paper('LIBRARY.json'), paper('CITATIONS.bib')],
         writes: [paper('LIBRARY.json'), paper('CITATIONS.bib'), paper('CITATIONS.ris'), `${paper('sources')}/ (a PDF's text)`, 'section PLAN.md files, if remapped'],
         model: NO_MODEL,
-        network: 'Crossref and arXiv (for a PDF with no identifier of its own, a Crossref search for its title line)',
+        network: ['Crossref and arXiv (for a PDF with no identifier of its own, a Crossref search for its title line)'],
         asks: 'remap sections to the new source',
       };
     case 'ack':
@@ -185,7 +301,7 @@ export function describeStep(target: DryRunTarget, paperRoot: string): DryRunSte
         reads: [paper('CITATIONS.bib'), sec('VERIFICATION.json'), sec('ACKNOWLEDGEMENTS.json')],
         writes: [sec('ACKNOWLEDGEMENTS.json')],
         model: NO_MODEL,
-        network: NO_NETWORK,
+        network: [],
       };
     case 'sketch':
       return {
@@ -195,7 +311,7 @@ export function describeStep(target: DryRunTarget, paperRoot: string): DryRunSte
         writes: ['the same files as `pensmith new`, after you confirm'],
         // The sketch asks its questions itself. The one call is the intake's, in the `new` it starts once the thesis is confirmed.
         model: 'none for the sketch; once you confirm, the 1 call `pensmith new` makes (intake clarifier), unless every answer is given',
-        network: MODEL_PROVIDER,
+        network: [MODEL_PROVIDER],
         asks: 'proceed to intake with the thesis',
       };
     case 'gate':
@@ -205,7 +321,7 @@ export function describeStep(target: DryRunTarget, paperRoot: string): DryRunSte
         reads: [paper('gates')],
         writes: [`${paper('gates')}/ (the answer), and what the step that asked writes`],
         model: 'none to take the answer; the step that asked may make its own calls (research scope: the searches and screening)',
-        network: 'what the step that asked uses',
+        network: ['what the step that asked uses'],
       };
     case 'open':
       return {
@@ -214,20 +330,18 @@ export function describeStep(target: DryRunTarget, paperRoot: string): DryRunSte
         reads: ['the global list of papers'],
         writes: ['the active-paper pointer'],
         model: NO_MODEL,
-        network: NO_NETWORK,
+        network: [],
       };
     case 'status':
     case 'list':
     case 'doctor':
-    case 'next':
-    case 'resume':
       return {
         command,
         summary: 'Report state only.',
         reads: [paper('STATE.json'), '.paper/'],
         writes: [],
         model: NO_MODEL,
-        network: verb === 'doctor' ? 'health probes' : NO_NETWORK,
+        network: verb === 'doctor' ? ['health probes'] : [],
       };
   }
 }

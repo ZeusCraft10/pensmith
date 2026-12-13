@@ -28,14 +28,14 @@
 import { defineCommand } from 'citty';
 import { decisionArgs } from '../lib/router.js';
 import { dispatchVerb, nextStepLine } from '../pensmith.js';
-import { readGoalFromConfig, renderLearningEndState, routeNext, stopAfterResearchFor } from './goal.js';
+import { renderLearningEndState, resolveNext, routeNext } from './goal.js';
 import { projectRoot } from '../lib/paths.js';
 import { YOLO_HELP } from '../lib/gates.js';
 import { insideClaudeCode, refuseInsideClaudeCode, TAKES_NEXT_STEP } from '../lib/host.js';
 import { EXIT_ERROR, EXIT_REFUSED } from '../lib/exit-codes.js';
 import { parseSectionNumber } from '../lib/section-slug.js';
 import { isPlainKey } from '../lib/actions/attention.js';
-import { resolveAction, type TargetedRequest } from '../lib/actions/resolve.js';
+import type { TargetedRequest } from '../lib/actions/resolve.js';
 import { ActionLogError, recordIssued } from '../lib/actions/trace.js';
 import { EnvelopeSchema, PROTOCOL, type Envelope } from '../lib/actions/types.js';
 
@@ -108,9 +108,8 @@ async function printNextAction(args: NextArgs, rawArgs: readonly string[]): Prom
   if (request !== null && 'problem' in request) return refuseUsage(request.problem);
 
   const paperRoot = projectRoot();
-  // The paper's stop after research is this tier's to apply, as it is for `next` itself.
-  const stopAfterResearch = stopAfterResearchFor(readGoalFromConfig(paperRoot));
-  const { action, section } = await resolveAction(paperRoot, { stopAfterResearch, ...(request ? { request } : {}) });
+  // The paper's stop after research is this tier's to apply, as it is for `next` itself (resolveNext).
+  const { action, section } = await resolveNext(paperRoot, request ? { request } : {});
   const tier = insideClaudeCode() ? 1 : 2;
   const envelope: Envelope = {
     protocol: PROTOCOL,

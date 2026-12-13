@@ -69,7 +69,7 @@ import { projectEstimate } from './lib/estimator.js';
 import { decisionArgs, decisionCommand, type RouterDecision } from './lib/router.js';
 import { migrateLegacyLayout } from './lib/migrations/layout.js';
 import { isDryRun } from './lib/atomic-write.js';
-import { renderLearningEndState, routeNext } from './cli/goal.js';
+import { renderLearningEndState, resolveNext, routeNext } from './cli/goal.js';
 import { EXIT_ERROR, EXIT_OK, EXIT_REFUSED } from './lib/exit-codes.js';
 import { insideClaudeCode, refuseInsideClaudeCode, TAKES_NEXT_STEP } from './lib/host.js';
 import { OFFLINE_SKIP_NOTE, isOfflineMode, offlineForDryRun } from './lib/network-mode.js';
@@ -410,36 +410,41 @@ export function nextStepLine(prefix: string, decision: RouterDecision): string {
 }
 
 /**
- * `--dry-run`: work out the step that would run — the named command with its
- * arguments, or the router's next step for bare `pensmith`, `next`, `resume`
- * and a section verb typed without its number — and print what it would read,
- * write and call. Never runs a verb. Returns the exit code.
+ * `--dry-run`: work out the step that would run and print what it would read,
+ * write and call. That step is the named command with its arguments, or, for
+ * bare `pensmith`, `next`, `resume` and a section verb typed without its
+ * number, the next step as the action stream resolves it: the one
+ * `next --json` would hand out. Never runs a verb. Returns the exit code.
  */
 async function runDryRun(argv: string[], verb: Ux02Verb | null): Promise<number> {
   // Loaded here, not at startup: only a dry run needs it.
-  const { describeStep, renderDryRun, DRY_RUN_TRAILER } = await import('./lib/dry-run.js');
+  const { describeNext, describeStep, renderDryRun, stepOf, DRY_RUN_TRAILER } = await import('./lib/dry-run.js');
   const paperRoot = projectRoot();
+  const tier = insideClaudeCode() ? 1 : 2;
   const bareSectionVerb = verb !== null && await isSectionVerbWithoutNumber(argv, verb);
-  const routed = verb === null || verb === 'next' || verb === 'resume' || bareSectionVerb;
 
-  if (!routed) {
+  if (verb !== null && verb !== 'next' && verb !== 'resume' && !bareSectionVerb) {
     const args = parseArgs(argv.slice(commandWordIndex(argv) + 1), await verbArgsDef(verb)) as Record<string, unknown>;
-    const step = describeStep({ verb, args }, paperRoot);
+    const step = describeStep({ verb, args }, paperRoot, tier);
     process.stdout.write(renderDryRun(`pensmith --dry-run: would run \`${step.command}\`.`, step));
     return EXIT_OK;
   }
 
-  const { decision } = await routeNext(paperRoot);
-  if (bareSectionVerb && decision.verb !== verb) return refuseSectionVerb(verb, decision);
-  if (decision.verb === 'status' || decision.verb === 'resume') {
-    const why = decision.verb === 'status' && decision.reason === 'done'
-      ? `the paper is finished (${decision.why})`
-      : `the paper needs attention (run \`pensmith status\`)${decision.why ? `: ${decision.why}` : ''}`;
-    process.stdout.write(`pensmith --dry-run: nothing to run — ${why}.\n${DRY_RUN_TRAILER}\n`);
+  // In a terminal the router says on stderr what it could not read, as it does for the run itself.
+  const resolved = await resolveNext(paperRoot, { quiet: tier === 1 });
+  // A section verb typed without its number describes that verb's step only.
+  if (bareSectionVerb && resolved.decision !== null && stepOf(resolved.action)?.verb !== verb) {
+    return refuseSectionVerb(verb, resolved.decision);
+  }
+  const next = describeNext(resolved, tier);
+  // The account of what a step reads and writes is kept for the verbs a person can type.
+  const stepVerb = next.step === null ? null : canonicalVerb(next.step.verb);
+  if (next.step === null || stepVerb === null || stepVerb === 'next' || stepVerb === 'resume') {
+    process.stdout.write(`${next.lead}\n${DRY_RUN_TRAILER}\n`);
     return EXIT_OK;
   }
-  const step = describeStep({ verb: decision.verb, args: decisionArgs(decision) }, paperRoot);
-  process.stdout.write(renderDryRun(`pensmith --dry-run: the next step is \`${decisionCommand(decision)}\`, because ${decision.why}.`, step));
+  const args = parseArgs(next.step.args, await verbArgsDef(stepVerb)) as Record<string, unknown>;
+  process.stdout.write(renderDryRun(next.lead, describeStep({ verb: stepVerb, args }, paperRoot, tier)));
   return EXIT_OK;
 }
 
