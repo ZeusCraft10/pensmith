@@ -98,8 +98,8 @@ test('every next step is named by its verb and arguments, never as a bare pensmi
     [{ verb: 'compile', why }, '`compile`'],
     [{ verb: 'done', why }, '`done`'],
     [{ verb: 'status', reason: 'done', why }, '`status`'],
-    [{ verb: 'status', reason: 'attention', why }, '`status`'],
-    [{ verb: 'status', reason: 'attention', why, section: { n: 1, slug: 'intro' } }, '`status`'],
+    [{ verb: 'status', reason: 'attention', code: 'state_unreadable', why }, '`status`'],
+    [{ verb: 'status', reason: 'attention', code: 'plan_unreadable', why, section: { n: 1, slug: 'intro' } }, '`status`'],
     [{ verb: 'resume', why } as unknown as RouterDecision, '`next`'],
   ];
   for (const [decision, step] of steps) {

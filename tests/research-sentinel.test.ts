@@ -111,5 +111,5 @@ test('router: a v1 library research wrote still counts as research after a later
 test('router: a LIBRARY.json that cannot be read is surfaced, not taken for research done', async () => {
   const root = await seed({ 'LIBRARY.json': '{"$schemaVersion":2,"entries":[' });
   const decision = await resolveNextAction(root);
-  assert.deepEqual(withoutWhy(decision), { verb: 'status', reason: 'attention' });
+  assert.deepEqual(withoutWhy(decision), { verb: 'status', reason: 'attention', code: 'library_unreadable' });
 });
