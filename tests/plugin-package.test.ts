@@ -35,7 +35,7 @@ import { fileHashes, filesUnder, treeModes } from './lib/files.js';
 import { BARE_PENSMITH_COMMAND, hookInput, toolDecision, type HookRun } from './lib/hook.js';
 import { hookPayload } from './lib/hook-payload.js';
 import { requestHosts } from './lib/request-hosts.js';
-import { codeSpans, parseFrontmatter, PLUGIN_ROOT_VARIABLE, readSkill, SKILL_COMMAND, skillCommands, skillVerbs } from './lib/skill.js';
+import { codeSpans, EXACT_FENCES, parseFrontmatter, PLUGIN_ROOT_VARIABLE, readSkill, SKILL_COMMAND, skillCommands, skillVerbs } from './lib/skill.js';
 import { atLeast } from './lib/version-floor.js';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
@@ -162,11 +162,10 @@ test('there is exactly one skill, at skills/pensmith/SKILL.md', () => {
   assert.ok(existsSync(at('skills', 'pensmith', 'SKILL.md')));
 });
 
-test('there is exactly one agent, agents/worker.md: it has Read and Write and no other tool, and runs on the session\'s model', () => {
-  assert.deepEqual(readdirSync(at('agents')), ['worker.md']);
-  const md = readFileSync(at('agents', 'worker.md'), 'utf8');
-  // A strict parse: Claude Code skips an agent whose frontmatter is not valid YAML.
-  const { data, body: rawBody } = parseFrontmatter(md, 'agents/worker.md');
+/** What agents/worker.md must be, checked on `md`: the shipped file's text, or a damaged copy of it. */
+function checkWorkerAgent(md: string): void {
+  // A strict parse: Claude Code skips an agent whose frontmatter is not valid YAML. The fences count only as worker.md writes them.
+  const { data, body: rawBody } = parseFrontmatter(md, 'agents/worker.md', EXACT_FENCES);
   // No permissionMode, hooks or mcpServers: Claude Code ignores them in a plugin's agent, so they would promise what they do not do.
   assert.deepEqual(Object.keys(data), ['name', 'description', 'tools', 'model']);
   // Claude starts it as pensmith:worker, and the guard knows pensmith's agents by that prefix.
@@ -185,6 +184,27 @@ test('there is exactly one agent, agents/worker.md: it has Read and Write and no
   assert.match(body, /Write exactly one file: the output file/);
   assert.match(body, /Repeat nothing from the brief/, 'its reply goes to the main session, so it carries nothing a source wrote');
   assert.doesNotMatch(md, /CLAUDE_PLUGIN_ROOT|\bBash\b|pensmith\.mjs/, 'the agent runs no command');
+}
+
+test('there is exactly one agent, agents/worker.md: it has Read and Write and no other tool, and runs on the session\'s model', () => {
+  assert.deepEqual(readdirSync(at('agents')), ['worker.md']);
+  checkWorkerAgent(readFileSync(at('agents', 'worker.md'), 'utf8'));
+});
+
+test('the agent check takes the frontmatter fences only as they are written: CRLF line ends, a closing `----` and a closing `--- ` each fail it', () => {
+  // The frontmatter is what limits the worker to Read and Write, so the check does not guess how Claude Code reads a fence written another way.
+  const md = readFileSync(at('agents', 'worker.md'), 'utf8');
+  const closing = '\n---\n';
+  assert.equal(md.split(closing).length, 2, 'the file has one closing fence, on a line of its own');
+  const damaged: Record<string, string> = {
+    'CRLF line ends': md.replaceAll('\n', '\r\n'),
+    'a closing fence of four dashes': md.replace(closing, '\n----\n'),
+    'a space after the closing fence': md.replace(closing, '\n--- \n'),
+  };
+  for (const [what, text] of Object.entries(damaged)) {
+    assert.notEqual(text, md, what);
+    assert.throws(() => checkWorkerAgent(text), { name: 'AssertionError', message: 'agents/worker.md must start with YAML frontmatter' }, what);
+  }
 });
 
 test('the skill description is short, user-facing and scoped to academic-paper work', () => {
