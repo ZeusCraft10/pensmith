@@ -277,6 +277,23 @@ test('hooks.json registers exactly the hooks in the table, each one command in t
   for (const row of HOOKS) assert.ok(BUNDLES.includes(row.script), `${row.script} must be one of the built bundles`);
 });
 
+test('the oldest Claude Code the plugin promises to work with keeps onFailure, and is one the guard\'s inputs were recorded on', () => {
+  // Below 2.1.295 Claude Code drops `onFailure`, and a guard that crashed
+  // would then let every call through. The hook inputs the guard is tested
+  // with (tests/fixtures/hook-payloads/) were recorded on 2.1.341, so the
+  // README may promise nothing older. tests/docs.test.ts and
+  // tests/release-workflow.test.ts keep the READMEs, CI and the release
+  // workflow on one version.
+  const promised = /Claude Code (\d+)\.(\d+)\.(\d+) or newer/.exec(readFileSync(at('README.md'), 'utf8'))?.slice(1, 4).map(Number);
+  assert.ok(promised, 'plugin/README.md must name the oldest Claude Code the plugin works with');
+  const recordedOn = [2, 1, 341];
+  const differs = promised.findIndex((part, i) => part !== recordedOn[i]);
+  assert.ok(
+    differs === -1 || promised[differs]! > recordedOn[differs]!,
+    `plugin/README.md promises Claude Code ${promised.join('.')}; the guard was recorded on ${recordedOn.join('.')}`,
+  );
+});
+
 test('the guard ships as code a user can read: not minified, under 32 KiB, and it loads nothing but Node\'s own modules', () => {
   // It runs before every file-tool call in every project where the plugin is
   // enabled, so it must start fast, and what it lets through must be open to

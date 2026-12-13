@@ -99,7 +99,7 @@ Edits made after verification are detected with a hash of the draft, so a stale 
 
 > **You need Node.js 22.12 or newer on your `PATH`, for the plugin too.** The plugin's hooks and its bundled CLI all run with `node`, and Claude Code's native installer does not install Node. In the shell you start Claude Code from, `node --version` must print `v22.12.0` or later. One of the hooks checks Claude's file tools before they run. If it cannot start because `node` is missing, Claude Code blocks Claude's file reads and edits in every project until `node` is on your `PATH` or the plugin is disabled.
 
-> **You need Claude Code 2.1.336 or newer**, the version the plugin is tested with. Older versions may refuse its manifest.
+> **You need Claude Code 2.1.341 or newer**, the version the plugin is tested with. Older versions may refuse its manifest or ignore parts of its hooks.
 
 **Claude Code plugin**
 

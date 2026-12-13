@@ -7,9 +7,9 @@
 // ways: it lists the tree's files itself, and it reads what
 // `claude plugin validate` printed. What the validator prints depends on the
 // installed CLI: Claude Code 2.1.331 lists a bin/ folder only in that letter
-// case and does not say claude.ai refuses it; from 2.1.336, which CI pins, it
-// says so for Bin/ and BIN/ as well. The smoke's own listing is the half that
-// does not depend on it.
+// case and does not say claude.ai refuses it; from 2.1.336 it says so for
+// Bin/ and BIN/ as well, and CI pins a newer one. The smoke's own listing is
+// the half that does not depend on it.
 //
 // The smoke needs the Claude Code CLI, which the tests do not have. Up to the
 // install it only runs `claude plugin validate`, so these cases run the real
