@@ -308,6 +308,16 @@ export function insideCapture(record: GateRecord): 'hook' | 'model_attested' | '
   return RELAYED_ANSWER_TAKEN[record.gate] ? 'model_attested' : 'terminal_only';
 }
 
+/**
+ * Whether a decision of `gate` is settled inside Claude Code while pensmith's
+ * hooks keep no record of the session: Claude's relayed answer is taken, and
+ * the step that applies it asks no model. The others go to a terminal. The
+ * user documents name both lists, and tests/docs.test.ts holds them to this.
+ */
+export function settledInsideClaudeCode(gate: GateName): boolean {
+  return RELAYED_ANSWER_TAKEN[gate] && !APPLIED_WITH_A_MODEL[gate];
+}
+
 /** Whether the step that applies an answer to `record` asks a model (and so cannot finish inside Claude Code). */
 export function appliedWithAModel(record: GateRecord): boolean {
   return APPLIED_WITH_A_MODEL[record.gate];
