@@ -978,3 +978,26 @@ test('a .gitignore that takes the records back in with a line below the engine\'
   assert.equal(ignored(join(p.paper, 'actions', 'sections', p.folder, `${action.id}.json`)), 1, 'the record is not ignored');
   assert.equal(ignored(action.brief), 0, 'the brief is');
 });
+
+test('an error from the engine’s own checks is not taken for a deep answer: submit fails and uses no attempt', async () => {
+  // Only an answer nested too deeply to walk is refused as one. A RangeError
+  // thrown by the engine itself (here, the role's own checks) is a fault of
+  // the engine: the worker is not told its JSON is too deep, and the attempt
+  // is not used up.
+  const p = await plannedPaper();
+  const action = await issue(p);
+  answer(action, GOOD);
+  const role = roleNamed('section-drafter') as { problems: (...args: unknown[]) => string[] };
+  const original = role.problems;
+  role.problems = () => {
+    throw new RangeError('a fault of the engine');
+  };
+  try {
+    await assert.rejects(submitAction(p.root, action.id), /a fault of the engine/);
+  } finally {
+    role.problems = original;
+  }
+  const rec = record(p, action) as { status: string; attempt: number; refused?: unknown[] };
+  assert.deepEqual([rec.status, rec.attempt], ['open', 1], 'no attempt was used');
+  assert.equal((rec.refused ?? []).length, 0, 'nothing was recorded as a refused answer');
+});

@@ -174,23 +174,26 @@ interface Judged {
   shown: string;
 }
 
-/** Steps 5 to 8 for the answer `text` to `record` of `role`, with the role's `context` as read from the paper now. */
-function judge(role: Role, paperRoot: string, record: ActionRecord, context: unknown, text: string): Judged {
-  try {
-    return judgeAnswer(role, paperRoot, record, context, text);
-  } catch (e) {
-    // JSON nested thousands of levels deep parses, and nothing can then walk
-    // it: not the schema, and not the code that shows it to the next attempt.
-    // It is an answer that is not the one asked for, like any other.
-    if (!(e instanceof RangeError)) throw e;
-    return {
-      problems: ['the output file holds JSON that is nested too deeply to be read: "result" must be the one object the instructions ask for'],
-      shown: '(The answer is not shown: it is nested too deeply to be read.)',
-    };
+/**
+ * Deeper than any answer a role asks for, and far shallower than what the
+ * schema or JSON.stringify can walk before the stack runs out.
+ */
+const MAX_ANSWER_DEPTH = 256;
+
+/** Whether `value` holds arrays or objects nested more than `limit` deep. Walked with a list, not by recursion, so any depth is safe. */
+function nestedDeeperThan(value: unknown, limit: number): boolean {
+  const stack: Array<[unknown, number]> = [[value, 0]];
+  while (stack.length > 0) {
+    const [v, depth] = stack.pop()!;
+    if (v === null || typeof v !== 'object') continue;
+    if (depth >= limit) return true;
+    for (const child of Object.values(v)) stack.push([child, depth + 1]);
   }
+  return false;
 }
 
-function judgeAnswer(role: Role, paperRoot: string, record: ActionRecord, context: unknown, text: string): Judged {
+/** Steps 5 to 8 for the answer `text` to `record` of `role`, with the role's `context` as read from the paper now. */
+function judge(role: Role, paperRoot: string, record: ActionRecord, context: unknown, text: string): Judged {
   const fail = (problems: string | readonly string[], shown: string = text, nonce: string | null = null): Judged => {
     const secrets = secretsOf(paperRoot, record, nonce);
     const clean = (s: string): string => scrubbed(s, secrets, record);
@@ -206,6 +209,17 @@ function judgeAnswer(role: Role, paperRoot: string, record: ActionRecord, contex
   }
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
     return fail('the output file holds JSON that is not an object: it must be the one object the brief describes');
+  }
+  // JSON nested thousands of levels deep parses, and nothing can then walk
+  // it: not the schema, and not the code that shows it to the next attempt.
+  // It is an answer that is not the one asked for, like any other. It is told
+  // apart before anything walks it, so a fault of the engine is never taken
+  // for one.
+  if (nestedDeeperThan(parsed, MAX_ANSWER_DEPTH)) {
+    return fail(
+      'the output file holds JSON that is nested too deeply to be read: "result" must be the one object the instructions ask for',
+      '(The answer is not shown: it is nested too deeply to be read.)',
+    );
   }
   const envelope = parsed as Record<string, unknown>;
   // The refused answer as the next attempt is shown it: worked out only for an answer that is refused.
