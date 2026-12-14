@@ -8,11 +8,13 @@
 // bibliography entry pointed at another work is refused, not exported.
 
 import { existsSync } from 'node:fs';
-import { PaperLinkError, readFileGuardedSync } from './atomic-write.js';
+import { join } from 'node:path';
+import { PaperLinkError, readFileGuardedSync, readFileOrNullSync } from './atomic-write.js';
 import { z } from 'zod';
 import { writeJsonRecord } from './json-record.js';
-import { compileManifestPath, SLUG_RE } from './paths.js';
-import { bibEntryHashes, HEX64, sha256 } from './verify/verification-record.js';
+import { readOutline } from './outline-read.js';
+import { compileManifestPath, paperDir, sectionDraft, sectionVerificationRecord, SLUG_RE } from './paths.js';
+import { bibEntryHashes, fileSha256, HEX64, sha256 } from './verify/verification-record.js';
 import type { Bib } from './verify/pass1.js';
 
 // done joins n and slug into the section's paths, so they must name a folder
@@ -74,4 +76,38 @@ export function readCompileManifest(paperRoot: string): { ok: true; manifest: Co
     if (err instanceof PaperLinkError) throw err;
     return { ok: false, why: '.paper/COMPILE-MANIFEST.json could not be read' };
   }
+}
+
+/**
+ * The hash of .paper/COMPILE-MANIFEST.json while the compiled .paper/DRAFT.md
+ * is what that compile wrote from the paper as it is now: the outline lists
+ * the sections it compiled, each of them has the DRAFT.md and
+ * VERIFICATION.json it read, and CITATIONS.bib is the one it read. Null
+ * otherwise. The router compares the same files to send a paper back to
+ * verify or compile, so a decision about the compiled draft (the export)
+ * bound to this hash is dropped exactly when the router has moved on from
+ * that compile. Never throws, except to refuse a link out of .paper/.
+ */
+export function currentCompileSha256(paperRoot: string): string | null {
+  const bytes = readFileOrNullSync(compileManifestPath(paperRoot));
+  if (bytes === null) return null;
+  let manifest: CompileManifest;
+  try {
+    const parsed = CompileManifestSchema.safeParse(JSON.parse(bytes.toString('utf8')));
+    if (!parsed.success) return null;
+    manifest = parsed.data;
+  } catch {
+    return null;
+  }
+  const pDir = paperDir(paperRoot);
+  if (fileSha256(join(pDir, 'DRAFT.md')) !== manifest.draft_sha256) return null;
+  const outline = readOutline(paperRoot);
+  const listed = (xs: ReadonlyArray<{ n: number; slug: string }>): string => xs.map((s) => `${s.n}-${s.slug}`).sort().join(',');
+  if (!outline.ok || listed(outline.outline.sections) !== listed(manifest.sections)) return null;
+  for (const s of manifest.sections) {
+    if (fileSha256(sectionDraft(s.n, s.slug, paperRoot)) !== s.draft_sha256) return null;
+    if (fileSha256(sectionVerificationRecord(s.n, s.slug, paperRoot)) !== s.verification_sha256) return null;
+  }
+  if (manifest.bib_sha256 !== undefined && bibFileSha256(readFileOrNullSync(join(pDir, 'CITATIONS.bib'), 'utf8')) !== manifest.bib_sha256) return null;
+  return sha256(bytes);
 }

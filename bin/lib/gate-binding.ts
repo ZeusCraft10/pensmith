@@ -13,6 +13,7 @@
 
 import { join } from 'node:path';
 import { PaperLinkError, readFileOrNullSync } from './atomic-write.js';
+import { currentCompileSha256 } from './compile-manifest.js';
 import { gateStillApplies, type GateRecord } from './gates.js';
 import { paperDir, paperFinalStagedFile, paperIntakeFile, paperOutlineFile, sectionDraft, sectionVerification, SLUG_RE } from './paths.js';
 import { fileSha256, sha256 } from './verify/verification-record.js';
@@ -43,8 +44,12 @@ export function reviseBinding(draftMd: string, verificationMd: string): { draft_
 
 /**
  * What an export confirmation is about: the compiled draft, the
- * bibliography, how it is exported, and the humanized text staged for it
- * (`stagedSha256`, the hash of its bytes; null when none is staged).
+ * bibliography, how it is exported, the humanized text staged for it
+ * (`stagedSha256`, the hash of its bytes; null when none is staged), and the
+ * compile it is of (`compileSha256`, currentCompileSha256). A confirmation
+ * is about one compile of the paper as it was: once a section is changed or
+ * verified again, or the paper compiled again, it is about nothing that is
+ * there to export, and done would refuse what it confirmed.
  */
 export function exportBinding(
   draft: Buffer,
@@ -52,8 +57,9 @@ export function exportBinding(
   format: string,
   raw: boolean,
   stagedSha256: string | null,
-): { draft_sha256: string; bib_sha256: string; format: string; raw: string; staged_sha256: string | null } {
-  return { draft_sha256: sha256(draft), bib_sha256: sha256(bibText), format, raw: String(raw), staged_sha256: stagedSha256 };
+  compileSha256: string | null,
+): { draft_sha256: string; bib_sha256: string; format: string; raw: string; staged_sha256: string | null; compile_sha256: string | null } {
+  return { draft_sha256: sha256(draft), bib_sha256: sha256(bibText), format, raw: String(raw), staged_sha256: stagedSha256, compile_sha256: compileSha256 };
 }
 
 /** The binding of `record` as the paper's files are now; null when a file it is about is not there to read. */
@@ -74,9 +80,11 @@ function bindingNow(paperRoot: string, record: GateRecord): Binding | null {
     case 'export': {
       const { format, raw } = record.args;
       const draft = readFileOrNullSync(join(paperDir(paperRoot), 'DRAFT.md'));
-      if (draft === null || typeof format !== 'string') return null;
+      // A compiled draft the paper has moved on from is not one to confirm: the router's step comes first.
+      const compiled = currentCompileSha256(paperRoot);
+      if (draft === null || typeof format !== 'string' || compiled === null) return null;
       const bibText = readFileOrNullSync(join(paperDir(paperRoot), 'CITATIONS.bib'), 'utf8') ?? '';
-      return exportBinding(draft, bibText, format, raw === true, fileSha256(paperFinalStagedFile(paperRoot)));
+      return exportBinding(draft, bibText, format, raw === true, fileSha256(paperFinalStagedFile(paperRoot)), compiled);
     }
   }
 }

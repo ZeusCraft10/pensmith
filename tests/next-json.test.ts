@@ -857,6 +857,41 @@ test('a waiting export is a question in a terminal; inside Claude Code, with not
   assert.equal(gateRecord(root, 'export').answer, undefined);
 });
 
+/** `action` as a run of `verb` with `args`, whatever its reason. */
+function assertRun(action: Action, verb: string, args: readonly string[]): void {
+  assert.equal(action.type, 'run', JSON.stringify(action));
+  const { why: _why, ...step } = action as Extract<Action, { type: 'run' }>;
+  assert.deepEqual(step, { type: 'run', verb, args: [...args] });
+}
+
+test('a kept export confirmation is about one compile: once a section changes after it, the step the paper is at comes first', async () => {
+  // A section's draft edited since compile: verify it, as the router says.
+  const edited = await exportWaiting('md');
+  const draft = join(sectionFolder(edited.root, 1), 'DRAFT.md');
+  writeFileSync(draft, `${readFileSync(draft, 'utf8')}One more sentence, added after compile.\n`);
+  // A section verified again since compile: compile again.
+  const reverified = await exportWaiting('md');
+  const record = join(sectionFolder(reverified.root, 1), 'VERIFICATION.json');
+  writeFileSync(record, `${JSON.stringify(JSON.parse(readFileSync(record, 'utf8')), null, 4)}\n`);
+  for (const env of [{}, { CLAUDECODE: '1' }]) {
+    assertRun(issue(edited.root, [], env).action, 'verify', ['1']);
+    assertRun(issue(reverified.root, [], env).action, 'compile', []);
+  }
+  for (const root of [edited.root, reverified.root]) assert.equal(gateRecord(root, 'export').issued, undefined, 'no question about it is handed out');
+});
+
+test('an export confirmed and then refused by done because a section changed is not handed out again', async () => {
+  const { root, record } = await exportWaiting('md');
+  const draft = join(sectionFolder(root, 1), 'DRAFT.md');
+  writeFileSync(draft, `${readFileSync(draft, 'utf8')}One more sentence, added after compile.\n`);
+  const answered = cli(root, ['gate', 'answer', record.ref, 'Export']);
+  assert.equal(answered.status, 2, answered.stdout + answered.stderr);
+  assert.match(answered.stdout, /BLOCKED/);
+  assert.equal(gateRecord(root, 'export').answer?.options[0], 'export', 'the answer is kept with its decision');
+  // Not `gate answer <ref>` again, which done would refuse every time: the step that makes the export possible.
+  for (const env of [{}, { CLAUDECODE: '1' }]) assertRun(issue(root, [], env).action, 'verify', ['1']);
+});
+
 test('a gate handed out while pensmith\'s hooks keep a record of the session is marked so, and the mark is never taken back', async () => {
   const { root } = await outlineWaiting();
   const data = mkdtempSync(join(tmpdir(), 'pensmith-data-'));

@@ -18,8 +18,10 @@
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { currentCompileSha256 } from '../../bin/lib/compile-manifest.js';
 import { computeDraftHash } from '../../bin/lib/draft-hash.js';
 import { writeExportRecord } from '../../bin/lib/export-record.js';
+import { exportBinding } from '../../bin/lib/gate-binding.js';
 import { openGate, type GateRecord } from '../../bin/lib/gates.js';
 import type { NetworkMode } from '../../bin/lib/network-mode.js';
 import { recordReviseOutcome } from '../../bin/lib/revise-outcome.js';
@@ -287,19 +289,16 @@ export async function repairWaiting(flagged = 'a2020', replacement = 'b2021'): P
 export async function exportWaiting(format = 'md', unsupported: readonly string[] = []): Promise<{ root: string; record: GateRecord }> {
   const root = await compiled(paper());
   const pdir = join(root, '.paper');
+  const compile = currentCompileSha256(root);
+  if (compile === null) throw new Error('the compile this paper was given does not match its sections');
   const record = await openGate(root, {
     gate: 'export',
     args: { format, raw: false },
     summary: `Export .paper/DRAFT.md as ${format}? No advisory issues were found.`,
     options: ['export', 'cancel'],
     default: ['cancel'],
-    binding: {
-      draft_sha256: fileSha256(join(pdir, 'DRAFT.md')),
-      bib_sha256: sha256(readFileSync(join(pdir, 'CITATIONS.bib'), 'utf8')),
-      format,
-      raw: 'false',
-      staged_sha256: null,
-    },
+    // As done binds it: to the compiled draft, the bibliography, the format and the compile it is of.
+    binding: exportBinding(readFileSync(join(pdir, 'DRAFT.md')), readFileSync(join(pdir, 'CITATIONS.bib'), 'utf8'), format, false, null, compile),
     payload: { pass4Results: [], plagiarismResults: [], honestyReport: 'GPTZero: not scored.', honestySkip: 'no-key', humanized: false },
     shown: {
       pending: 'export-confirmation',

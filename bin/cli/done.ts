@@ -48,6 +48,7 @@ import {
 import { paperDir, paperFinalFile, paperFinalStagedFile, sectionFolderName, projectRoot } from '../lib/paths.js';
 import { closeGate, gateStillApplies, openGate, readGate, stopForAnswer } from '../lib/gates.js';
 import { exportBinding } from '../lib/gate-binding.js';
+import { currentCompileSha256 } from '../lib/compile-manifest.js';
 import { capturedByOf, recordApproval } from '../lib/approvals.js';
 import { resolveCitationStyle } from '../lib/citation-style.js';
 import { isPandocPresent } from '../lib/ecosystem-presence.js';
@@ -817,7 +818,9 @@ export const doneCommand = defineCommand({
     // is the consent the kept audit asked for, so the audit runs again with it.
     const stagedPath = paperFinalStagedFile(paperRoot);
     // What a confirmation is about, with the hash of the humanized text staged for it.
-    const bindingTo = (stagedSha256: string | null): ReturnType<typeof exportBinding> => exportBinding(draftBytes, bibText, format, args.raw === true, stagedSha256);
+    // The compile is the one the blocking gate above checked the draft against.
+    const compile = currentCompileSha256(paperRoot);
+    const bindingTo = (stagedSha256: string | null): ReturnType<typeof exportBinding> => exportBinding(draftBytes, bibText, format, args.raw === true, stagedSha256, compile);
     const keptGate = readGate(paperRoot, 'export');
     let audit: ExportAudit | null = null;
     let answer: boolean | null = null;
