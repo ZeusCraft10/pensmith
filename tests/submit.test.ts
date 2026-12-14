@@ -81,34 +81,35 @@ function printed(r: CliStreams): Record<string, unknown> {
 const PLAN_MARK = 'The section argues that array programming is the common ground of scientific Python.';
 const FOLDER = '01-arrays';
 
-interface Paper { root: string; paper: string; section: string; plan: string }
+interface Paper { root: string; paper: string; slug: string; folder: string; section: string; plan: string }
 
 /**
  * A two-section paper whose first section is planned: the outline and the
  * library written by their stores, PLAN.md by the planner's own renderer.
- * `assigned` are the sources section 1's plan assigns.
+ * `assigned` are the sources section 1's plan assigns, and `slug` is its slug.
  */
-async function plannedPaper(assigned: readonly string[] = ['numpy-braced']): Promise<Paper> {
+async function plannedPaper(assigned: readonly string[] = ['numpy-braced'], slug: string = 'arrays'): Promise<Paper> {
   const root = mkdtempSync(join(tmpdir(), 'pensmith-submit-'));
   await writeOutline(root, numberOutline({
     title: 'Two Recorded Works',
     thesis: 'Each section draws on its own sources.',
     sections: [
-      { slug: 'arrays', title: 'Array Computing', purpose: 'Section 1.', depends_on: [], word_target: 300, assigned_sources: ['numpy-braced'], counterargument: false },
+      { slug, title: 'Array Computing', purpose: 'Section 1.', depends_on: [], word_target: 300, assigned_sources: ['numpy-braced'], counterargument: false },
       { slug: 'encyclopedia', title: 'The DNA Encyclopedia', purpose: 'Section 2.', depends_on: [], word_target: 300, assigned_sources: ['encode-doi'], counterargument: false },
     ],
   }));
   await updateLibrary(root, (lib, at) => importBibliography(lib, corpusEntries(['numpy-braced', 'encode-doi']), at, 'refs.bib'));
   const paper = join(root, '.paper');
-  const section = join(paper, 'sections', FOLDER);
+  const folder = `01-${slug}`;
+  const section = join(paper, 'sections', folder);
   const plan = join(section, 'PLAN.md');
-  writeFileSync(plan, renderPlan(sectionEntry(lastCheckedOutline(root), 1, 'arrays'), {
+  writeFileSync(plan, renderPlan(sectionEntry(lastCheckedOutline(root), 1, slug), {
     assigned_sources: [...assigned],
     claims: [{ claim: 'Array programming underlies scientific computing in Python.', sources: ['numpy-braced'] }],
     brief: PLAN_MARK,
     voice: 'plain and exact',
   }));
-  return { root, paper, section, plan };
+  return { root, paper, slug, folder, section, plan };
 }
 
 /** PLAN.md's status line. */
@@ -116,7 +117,7 @@ const statusOf = (p: Paper): unknown => parseFrontmatter(readFileSync(p.plan, 'u
 
 /** Issue the drafter for section 1 of `p`. */
 async function issue(p: Paper, opts: { force?: boolean } = {}): Promise<AgentAction> {
-  const issued = await issueAgentAction(p.root, { role: 'section-drafter', section: { n: 1, slug: 'arrays' }, ...opts });
+  const issued = await issueAgentAction(p.root, { role: 'section-drafter', section: { n: 1, slug: p.slug }, ...opts });
   assert.ok(issued.ok, `the drafter is issued: ${JSON.stringify(issued)}`);
   return issued.action;
 }
@@ -143,7 +144,7 @@ function answer(action: AgentAction, result: unknown, over: Record<string, unkno
 
 /** The engine's record of `action`, as it is on disk. */
 function record(p: Paper, action: AgentAction): Record<string, unknown> {
-  return JSON.parse(readFileSync(join(p.paper, 'actions', 'sections', FOLDER, `${action.id}.json`), 'utf8')) as Record<string, unknown>;
+  return JSON.parse(readFileSync(join(p.paper, 'actions', 'sections', p.folder, `${action.id}.json`), 'utf8')) as Record<string, unknown>;
 }
 
 const REPAIR = { accepted: false, next: 'repair' };
@@ -696,6 +697,24 @@ test('issuing the same action again while nothing changed gives the same action;
   assert.equal(record(p, first)['status'], 'superseded');
   assert.ok(!existsSync(dirname(first.output)), 'the superseded action leaves no work folder');
   assert.ok(howToAnswer(next).brief.includes('something else entirely'));
+});
+
+test('a section whose slug has a doubled, a leading or a trailing hyphen is issued, answered and accepted like any other', async () => {
+  // An outline takes any slug of lowercase letters, digits and hyphens, so a section's folder can be `01-a--b`.
+  for (const slug of ['a--b', 'intro-', '-lead']) {
+    const p = await plannedPaper(['numpy-braced'], slug);
+    const action = await issue(p);
+    assert.equal(action.id.replace(/-[0-9a-f]{8}$/, ''), `section-drafter-01-${slug}`, slug);
+    assert.deepEqual(action.section, { n: 1, folder: `01-${slug}` }, slug);
+    assert.equal(statusOf(p), 'writing', slug);
+    answer(action, GOOD);
+    const r = cli(p.root, ['submit', action.id]);
+    assert.equal(r.status, 0, `${slug}: ${r.stderr}`);
+    assert.deepEqual(printed(r), { accepted: true, gaps: 1 }, slug);
+    assert.equal(readFileSync(join(p.section, 'DRAFT.md'), 'utf8'), `${GOOD_DRAFT}\n`, slug);
+    assert.equal(statusOf(p), 'written', slug);
+    assert.equal(record(p, action)['status'], 'accepted', slug);
+  }
 });
 
 test('an issued action is what the action stream prints: the two paths, the task that names them, and the files it was made from', async () => {

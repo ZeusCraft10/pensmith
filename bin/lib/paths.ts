@@ -923,7 +923,10 @@ export function paperActionsLog(root: string = projectRoot()): string {
 // An action is for the paper as a whole or for one section. Its record and
 // its work folder sit under that section's own folder name, mirroring
 // `.paper/sections/`, so redoing one section touches nothing of another's.
-const ACTION_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*-[0-9a-f]{8}$/;
+// An id holds its section's folder name, and a slug may hold a hyphen
+// anywhere (parseSectionDirName): so may an id. It names one file all the
+// same, having nothing in it that leaves a folder.
+const ACTION_ID = /^[a-z0-9][a-z0-9-]*-[0-9a-f]{8}$/;
 const WORK_TOKEN = /^[0-9a-f]{32}$/;
 
 /** `base/paper`, or `base/sections/<folder>` for the section whose folder is named `sectionFolder`. */
