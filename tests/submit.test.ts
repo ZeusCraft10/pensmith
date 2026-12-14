@@ -21,11 +21,14 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { readBrief } from '../bin/lib/actions/brief.js';
-import { issueAgentAction } from '../bin/lib/actions/store.js';
+import { roleNamed } from '../bin/lib/actions/roles.js';
+import { closeAction, issueAgentAction, readActionRecord, requestOf, type Issued } from '../bin/lib/actions/store.js';
 import type { AgentAction } from '../bin/lib/actions/types.js';
 import { importBibliography, updateLibrary } from '../bin/lib/library.js';
+import { tryAcquire } from '../bin/lib/lock.js';
 import { numberOutline, writeOutline } from '../bin/lib/outline-store.js';
 import { lastCheckedOutline } from '../bin/lib/outline-read.js';
 import { renderPlan, sectionEntry } from '../bin/lib/plan-store.js';
@@ -741,6 +744,36 @@ test('an action that cannot be made leaves the paper as it was: the section is p
     assert.deepEqual(printed(cli(p.root, ['submit', action.id])), { accepted: true, gaps: 1 }, name);
     assert.equal(statusOf(p), 'written', name);
   }
+});
+
+test('an issue that waited while the answer to the open action was taken reads the paper again, and issues nothing for the drafted section', async () => {
+  const p = await plannedPaper();
+  const action = await issue(p);
+  const records = join(p.paper, 'actions', 'sections', p.folder);
+
+  // A submit in another process holds the action while it takes the answer.
+  const release = await tryAcquire(join(records, `${action.id}.json`));
+  let asked: Promise<Issued> | undefined;
+  try {
+    // Meanwhile a loop asks for the section's action: it reads the paper, finds the open action and waits for it.
+    asked = issueAgentAction(p.root, { role: 'section-drafter', section: { n: 1, slug: p.slug } });
+    await sleep(600);
+    // Under the lock, what submit does with an answer it accepts: the role applies it and the action is closed.
+    const role = roleNamed('section-drafter')!;
+    const open = readActionRecord(p.root, action.id)!;
+    const now = await role.prepare(p.root, requestOf(open));
+    assert.ok(now.ok);
+    await role.apply(p.root, requestOf(open), GOOD, now.prepared.context);
+    await closeAction(p.root, open, 'accepted', { output_sha256: '0'.repeat(64) });
+  } finally {
+    await release();
+  }
+  const issued = await asked!;
+
+  assert.deepEqual(issued.ok ? { ok: true, id: issued.action.id } : { ok: false, code: issued.code }, { ok: false, code: 'already_drafted' }, 'no new action for a section drafted meanwhile');
+  assert.deepEqual(readdirSync(records), [`${action.id}.json`], 'the one record');
+  assert.deepEqual([...fileHashes(p.paper).keys()].filter((f) => f.startsWith(`work${sep}`)), [], 'no brief was written');
+  assert.equal(statusOf(p), 'written');
 });
 
 test('an issued action is what the action stream prints: the two paths, the task that names them, and the files it was made from', async () => {

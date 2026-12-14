@@ -281,8 +281,7 @@ export async function issueAgentAction(paperRoot: string, request: IssueRequest)
     const open = scopeRecords(root, folder).filter((r) => r.status === 'open' && r.role === role.name);
 
     // An open action is handed out again while it is what would be issued now.
-    // One that is not is closed, and the paper is read again without it.
-    let closedOne = false;
+    // One that is not is closed.
     for (const { id } of open) {
       const fits = (r: ActionRecord): boolean =>
         prepared.ok && r.force === asked.force && sameBinding(r.binding, prepared.prepared.binding) && briefIntact(root, r);
@@ -291,12 +290,14 @@ export async function issueAgentAction(paperRoot: string, request: IssueRequest)
         if (now === null || now.status !== 'open') return null;
         if (fits(now)) return now;
         await supersede(root, now, role);
-        closedOne = true;
         return null;
       });
       if (kept !== null) return { ok: true, action: agentActionOf(root, kept), reissued: true };
     }
-    if (closedOne) prepared = await role.prepare(root, asked);
+    // An action that was open and is not handed out has been closed: by this
+    // call, or by another process while this one waited for it (a submit that
+    // took its answer). Either changed the paper, so it is read again.
+    if (open.length > 0) prepared = await role.prepare(root, asked);
     if (!prepared.ok) return prepared;
 
     // A paper begun before there were work folders learns to keep them out of git.
