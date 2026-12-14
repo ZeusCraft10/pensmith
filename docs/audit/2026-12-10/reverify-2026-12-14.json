@@ -825,7 +825,7 @@
    "verdict": "OWNER_DECISION",
    "severity_now": "critical",
    "severity_then": "important",
-   "duplicate_of": 65,
+   "duplicate_of": 2,
    "title": "MLA author-page citations typed as text ((Gonzalez and Lindqvist 112), (Smith 45)) pass every gate; an invented quotation under them gets no Pass 3 row and is exported",
    "where": "bin/lib/citation-grammar.ts:2131-2134 (every author pattern needs a year)",
    "evidence": "Reproduces. 75/out.txt: `(Gonzalez and Lindqvist 112)`, `\"the single most consequential design choice of the decade\" (Smith 45)`, `(Smith and Jones 45-46)`, `(\"Vision Survey\" 12)` -> write problems=0, verify exit=0 verified; control `(Smith 2021, 45)` -> RAW_CITATION. End to end with citation_style mla (75/e2e-out.txt): verify/compile --yolo/done --yolo --raw --format docx exit 0; plain text prints '(Walt et al.) ... (Gonzalez and Lindqvist 112). One review called the shortcut “the single most consequential design choice of the decade” (Smith 45).'; Works Cited lists only van der Walt; VERIFICATION.json has quotes: [] and status verified. MLA `(Smith 142)` is already part of 65.",
