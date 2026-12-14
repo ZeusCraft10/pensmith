@@ -541,6 +541,23 @@ test('the exported schema takes each action type of the stream and refuses a com
   for (const e of bad) assert.ok(!EnvelopeSchema.safeParse(e).success, JSON.stringify(e));
 });
 
+test('to the schema a verb is one bare word, whichever verb it is: the list of verbs handed out is the resolver\'s, not the schema\'s', () => {
+  const envelope = (action: unknown): unknown => ({ protocol: 1, tier: 1, paper: '/abs/project', yolo: false, action, parallel: [] });
+  const run = (verb: string): unknown => envelope({ type: 'run', verb, args: ['x'], why: 'It is next.' });
+  const stop = (verb: string): unknown =>
+    envelope({ type: 'stop', reason: 'blocked', code: 'x', message: 'It stopped.', report: null, user_can: [{ say: 'do it', verb, args: [], where: 'here' }] });
+  // `submit` is the verb the plan keeps out of the user verbs: an action that carries it needs no change to the schema.
+  const outsideTheUserVerbs = ['submit', 'humanize'];
+  for (const verb of outsideTheUserVerbs) assert.ok(!(UX02_VERBS as readonly string[]).includes(verb), verb);
+  for (const verb of ['verify', 'check-again', ...outsideTheUserVerbs]) {
+    for (const e of [run(verb), stop(verb)]) assert.ok(EnvelopeSchema.safeParse(e).success, JSON.stringify(e));
+  }
+  // Anything more than a word is refused: a verb with its argument, a flag, a second command.
+  for (const verb of ['', 'verify 1', 'Verify', 'verify1', '-verify', '--yolo', 'verify\n', 'verify;ls', 'pensmith verify']) {
+    for (const e of [run(verb), stop(verb)]) assert.ok(!EnvelopeSchema.safeParse(e).success, JSON.stringify(e));
+  }
+});
+
 test('`next` without --json is the terminal\'s: it still runs the step with the router\'s words, and is still refused inside Claude Code', async () => {
   const root = await compiled(paper());
   writeFileSync(join(root, '.paper', 'DRAFT.md'), '# Paper\n\nAn edit made after compile.\n');
