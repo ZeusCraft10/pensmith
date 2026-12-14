@@ -26,7 +26,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { readBrief } from '../bin/lib/actions/brief.js';
 import { ROLE_NAMES, roleNamed } from '../bin/lib/actions/roles.js';
-import { closeAction, issueAgentAction, readActionRecord, requestOf, type Issued } from '../bin/lib/actions/store.js';
+import { PaperLinkError } from '../bin/lib/atomic-write.js';
+import { closeAction, issueAgentAction, readActionRecord, requestOf, writeAttempt, type Issued } from '../bin/lib/actions/store.js';
 import { submitAction } from '../bin/lib/actions/submit.js';
 import type { AgentAction } from '../bin/lib/actions/types.js';
 import { importBibliography, updateLibrary } from '../bin/lib/library.js';
@@ -475,6 +476,23 @@ test('an answer that fails the schema gives attempt 2: a new brief with the firs
   const stale = cli(p.root, ['submit', action.id]);
   assert.equal(stale.status, 1, stale.stderr);
   assert.equal(printed(stale)['next'], 'stop');
+});
+
+test('a next attempt\'s brief is written only after the brief it replaces is read, so one linked out of .paper/ is refused as a read', async () => {
+  const p = await plannedPaper();
+  const action = await issue(p);
+  const outside = join(mkdtempSync(join(tmpdir(), 'pensmith-submit-outside-')), 'BRIEF.md');
+  writeFileSync(outside, 'NOT THE PAPER\'S\n');
+  rmSync(action.brief);
+  symlinkSync(outside, action.brief);
+  const rec = readActionRecord(p.root, action.id);
+  assert.ok(rec, 'the action has its record');
+  await assert.rejects(
+    writeAttempt(p.root, rec, 2, { system: 'sys', user: 'user' }),
+    (e: unknown) => e instanceof PaperLinkError && e.op === 'read' && e.message.startsWith(`refused to read ${action.brief}:`),
+  );
+  assert.equal(readFileSync(outside, 'utf8'), 'NOT THE PAPER\'S\n', 'the file outside is not written');
+  assert.ok(fs.lstatSync(action.brief).isSymbolicLink(), 'the link is left for the user to replace');
 });
 
 test('attempt 2 is accepted when it is right', async () => {

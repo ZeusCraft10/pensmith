@@ -198,8 +198,8 @@ export async function writeAttempt(
 ): Promise<AttemptFields> {
   const nonce = newNonce();
   const brief = renderBrief(prompt, { id: place.id, nonce, output: outputFile(paperRoot, { ...place, attempt }) });
-  // A new nonce makes every brief new, so the one it replaces is not read first.
-  await writeWorkFile(paperRoot, briefFile(paperRoot, place), brief, { skipIfSame: false });
+  // The brief it replaces is read first, as every work file is, so a link out of .paper/ there is refused as a read.
+  await writeWorkFile(paperRoot, briefFile(paperRoot, place), brief);
   return {
     attempt,
     nonce_sha256: sha256(nonce),
