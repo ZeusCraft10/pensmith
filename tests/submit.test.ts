@@ -20,7 +20,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, sep } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { readBrief } from '../bin/lib/actions/brief.js';
@@ -857,4 +857,20 @@ test('a paper whose .gitignore is older gets the work folders and the action rec
   assert.ok(text.startsWith(older), 'the lines it had are kept');
   assert.match(text, /^work\/$/m);
   assert.match(text, /^actions\/$/m);
+});
+
+test('a .gitignore that takes the records back in with a line below the engine\'s is left as it is: git then tracks the records and not the work folders', async () => {
+  const p = await plannedPaper();
+  const gitignore = join(p.paper, '.gitignore');
+  // The engine's lines are kept, so none is added again below `!actions/`, where it would undo it.
+  const own = 'INTAKE.raw.local\n*.local\nsources/\nwork/\nactions/\n!actions/\n';
+  writeFileSync(gitignore, own);
+  const action = await issue(p);
+  assert.equal(readFileSync(gitignore, 'utf8'), own);
+
+  assert.equal(spawnSync('git', ['init', '-q'], { cwd: p.root }).status, 0);
+  // check-ignore exits 0 for a path that is ignored and 1 for one that is not.
+  const ignored = (file: string): number | null => spawnSync('git', ['check-ignore', '-q', '--no-index', relative(p.root, file)], { cwd: p.root }).status;
+  assert.equal(ignored(join(p.paper, 'actions', 'sections', p.folder, `${action.id}.json`)), 1, 'the record is not ignored');
+  assert.equal(ignored(action.brief), 0, 'the brief is');
 });

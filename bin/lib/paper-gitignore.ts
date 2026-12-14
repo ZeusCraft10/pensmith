@@ -16,6 +16,10 @@
 // lines it lacks are appended and nothing else in it changes. A paper begun
 // before a line was needed gets it when the thing it covers is first made
 // (the work folders: bin/lib/actions/store.ts).
+// A line that was taken out is a line the file lacks, so it comes back, at
+// the end. Whoever wants the records in git all the same leaves `actions/`
+// in and puts `!actions/` below it: nothing is appended then, and git goes
+// by the later line.
 
 import { existsSync } from 'node:fs';
 import path from 'node:path';
