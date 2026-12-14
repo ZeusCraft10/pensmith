@@ -2,9 +2,10 @@
 //
 // The tests of what comes next (`next --json`, `--dry-run`) need a paper at a
 // known stage, from an empty folder to an exported draft, and at each place a
-// paper can be stopped on the way. These build one as the router's own tests
-// do (tests/router-table.test.ts): the files a real run would have left, with
-// each section's verdicts written through the production record builder.
+// paper can be stopped on the way. These build one, for the router's own
+// tests too (tests/router-table.test.ts): the files a real run would have
+// left, with each section's verdicts written through the production record
+// builder.
 //
 // JOURNEY lists the stages by name, each with the action `next --json` hands
 // out there. A test that holds two accounts of the next step to each other
@@ -27,6 +28,10 @@ import { writeCompileManifestFixture, writeVerificationFixture, type Verificatio
 
 export const SECTIONS = [{ n: 1, slug: 'intro' }, { n: 2, slug: 'body' }];
 
+/** The head of an OUTLINE.md table, and the one entry of every bibliography here. */
+export const OUTLINE_HEAD = '| # | slug | title | depends_on | word target | assigned_sources |\n| --- | --- | --- | --- | --- | --- |\n';
+export const A2020 = '@article{a2020, title={A}, author={Doe, Jane}, year={2020}, doi={10.1000/a}}\n';
+
 export interface SectionSpec {
   status: string;
   draft?: string | null;
@@ -48,12 +53,8 @@ export function paper(specs: Partial<Record<number, SectionSpec>> = {}): string 
   mkdirSync(pdir, { recursive: true });
   writeFileSync(join(pdir, 'STATE.json'), JSON.stringify({ $schemaVersion: 2, paperId: 'paper-stages', createdAt: new Date().toISOString(), sections: SECTIONS }));
   writeFileSync(join(pdir, 'RESEARCH.md'), '# Research\n');
-  writeFileSync(
-    join(pdir, 'OUTLINE.md'),
-    '| # | slug | title | depends_on | word target | assigned_sources |\n| --- | --- | --- | --- | --- | --- |\n' +
-      SECTIONS.map((s) => `| ${s.n} | ${s.slug} | ${s.slug} | | 300 | a2020 |`).join('\n') + '\n',
-  );
-  writeFileSync(join(pdir, 'CITATIONS.bib'), '@article{a2020, title={A}, author={Doe, Jane}, year={2020}, doi={10.1000/a}}\n');
+  writeFileSync(join(pdir, 'OUTLINE.md'), OUTLINE_HEAD + SECTIONS.map((s) => `| ${s.n} | ${s.slug} | ${s.slug} | | 300 | a2020 |`).join('\n') + '\n');
+  writeFileSync(join(pdir, 'CITATIONS.bib'), A2020);
   for (const { n, slug } of SECTIONS) {
     const spec: SectionSpec = specs[n] ?? { status: 'verified' };
     const sdir = sectionFolder(root, n);
@@ -136,9 +137,6 @@ export interface Stage {
   /** What the router says on a terminal's stderr about a file it could not read, when it says anything. */
   diagnostic?: RegExp;
 }
-
-const OUTLINE_HEAD = '| # | slug | title | depends_on | word target | assigned_sources |\n| --- | --- | --- | --- | --- | --- |\n';
-const A2020 = '@article{a2020, title={A}, author={Doe, Jane}, year={2020}, doi={10.1000/a}}\n';
 
 const noDraft = (status: string): string => paper({ 1: { status, draft: null, record: null } });
 const unresolved = (...citations: Array<{ citekey?: string; reason: string; retryable?: boolean }>): string =>

@@ -18,8 +18,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ATTENTION_CODES, resolveNextAction, type AttentionCode, type RouterDecision } from '../bin/lib/router.js';
@@ -30,7 +29,7 @@ import { recordReviseOutcome } from '../bin/lib/revise-outcome.js';
 import { UX02_VERBS } from '../bin/lib/verbs.js';
 import { isolatedCliEnv, type CliStreams } from './lib/cli-env.js';
 import { fileHashes } from './lib/files.js';
-import { ATTENTION_STAGES, compiled, exported, paper, PLACEHOLDER_DRAFT, PLACEHOLDER_RECORD, PLANTED, sectionFolder, started } from './lib/paper-stages.js';
+import { A2020, ATTENTION_STAGES, compiled, emptyFolder, exported, JOURNEY, OUTLINE_HEAD, paper, PLANTED, sectionFolder, started } from './lib/paper-stages.js';
 
 const PENSMITH_TS = fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url));
 const TSX_LOADER = import.meta.resolve('tsx');
@@ -180,32 +179,28 @@ test('a stop after research is worded from the router\'s decision alone, never a
 
 // ---- the steps that need a model: not issued yet ----
 
-test('a step that needs a model gives a stop with code role_not_migrated that names the step for a terminal', () => {
-  const noDraft = (status: string): string => paper({ 1: { status, draft: null, record: null } });
-  const cases: Array<{ name: string; root: string; env?: Env; verb: string; args: string[] }> = [
-    { name: 'no paper yet', root: mkdtempSync(join(tmpdir(), 'pensmith-next-json-')), verb: 'new', args: [] },
-    { name: 'no research yet', root: started(), verb: 'research', args: [] },
-    { name: 'no outline yet', root: started({ 'RESEARCH.md': '# Research\n' }), verb: 'outline', args: [] },
-    { name: 'a section not planned', root: noDraft('stub'), verb: 'plan', args: ['1'] },
-    { name: 'a section planned', root: noDraft('planned'), verb: 'write', args: ['1'] },
-    {
-      name: 'a fabricated citation to repair',
-      root: paper({ 1: { status: 'failed', record: { citations: [{ citekey: 'a2020', verdict: 'FABRICATED' }] } } }),
-      verb: 'plan', args: ['1', '--revise'],
-    },
-    { name: 'a placeholder draft to replace', root: paper({ 1: { status: 'failed', draft: PLACEHOLDER_DRAFT, record: PLACEHOLDER_RECORD } }), verb: 'write', args: ['1', '--force'] },
-  ];
-  for (const c of cases) {
-    const stop = asStop(issue(c.root, [], c.env).action);
-    assert.deepEqual([stop.reason, stop.code], ['needs_terminal', 'role_not_migrated'], c.name);
-    assert.ok(offers(stop, c.verb, c.args, 'terminal'), `${c.name}: ${JSON.stringify(stop.user_can)}`);
+test('a step that needs a model gives a stop with code role_not_migrated that names the step for a terminal', async () => {
+  // The stages of a paper's journey whose next step needs a model; each says which step a terminal runs.
+  let asked = 0;
+  for (const stage of JOURNEY) {
+    const step = 'stop' in stage.expects && stage.expects.stop === 'role_not_migrated' ? stage.expects.terminal : undefined;
+    if (step === undefined) continue;
+    const [verb, ...args] = step;
+    assert.ok(verb, stage.name);
+    const root = await stage.build();
+    const isPaper = existsSync(join(root, '.paper'));
+    const stop = asStop(issue(root, stage.flags, stage.env).action);
+    assert.deepEqual([stop.reason, stop.code], ['needs_terminal', 'role_not_migrated'], stage.name);
+    assert.ok(offers(stop, verb, args, 'terminal'), `${stage.name}: ${JSON.stringify(stop.user_can)}`);
+    // Asking does not start a paper: a .paper/ folder here would make this folder one for every later command.
+    if (!isPaper) assert.ok(!existsSync(join(root, '.paper')), `${stage.name}: no .paper/ folder is made where there is no paper`);
+    asked++;
   }
-  // Asking does not start a paper: a .paper/ folder here would make this folder one for every later command.
-  assert.ok(!existsSync(join(cases[0]!.root, '.paper')), 'no .paper/ folder is made where there is no paper');
+  assert.ok(asked > 0, 'the journey has a stage whose step needs a model');
 });
 
 test('in a folder with no .paper/ it prints an action and creates nothing outside .paper/', () => {
-  const root = mkdtempSync(join(tmpdir(), 'pensmith-next-json-'));
+  const root = emptyFolder();
   writeFileSync(join(root, 'notes.txt'), 'my own file\n');
   const envelope = issue(root, [], { CLAUDECODE: '1' });
   assert.equal(envelope.action.type, 'stop');
@@ -343,7 +338,8 @@ for (const code of ATTENTION_CODES) {
     const stage = ATTENTION_STAGES[code];
     const root = await stage.build();
     const flags = stage.flags ?? [];
-    const stop = asStop(issue(root, flags, { CLAUDECODE: '1', ...stage.env }).action);
+    const envelope = issue(root, flags, { CLAUDECODE: '1', ...stage.env });
+    const stop = asStop(envelope.action);
     assert.deepEqual([stop.reason, stop.code], [c.reason, code]);
     for (const [verb, args] of c.can) assert.ok(offers(stop, verb, args), `offers ${verb} ${args.join(' ')}: ${JSON.stringify(stop.user_can)}`);
     if (c.names) assert.match(stop.message, c.names);
@@ -352,8 +348,9 @@ for (const code of ATTENTION_CODES) {
     } else {
       assert.equal(stop.report, null);
     }
-    const said = cli(root, ['next', '--json', ...flags], { CLAUDECODE: '1', ...stage.env });
-    for (const text of c.hidden ?? []) assert.ok(!(said.stdout + said.stderr).includes(text), `${JSON.stringify(text)} is not repeated:\n${said.stdout}${said.stderr}`);
+    // issue() held stderr to nothing and stdout to this one object, so the envelope is all that was said.
+    const said = JSON.stringify(envelope);
+    for (const text of c.hidden ?? []) assert.ok(!said.includes(text), `${JSON.stringify(text)} is not repeated:\n${said}`);
     // The terminal keeps the router's own words for the same state.
     const status = cli(root, ['status', ...flags], stage.env);
     assert.match(status.stdout + status.stderr, c.terminal ?? /attention/);
@@ -410,8 +407,8 @@ test('a slug longer than any the engine makes is not repeated: the section is na
   const outlined = (section?: { plan: string; draft?: string }): string => {
     const root = started({
       'RESEARCH.md': '# Research\n',
-      'CITATIONS.bib': '@article{a2020, title={A}, author={Doe, Jane}, year={2020}, doi={10.1000/a}}\n',
-      'OUTLINE.md': '| # | slug | title | depends_on | word target | assigned_sources |\n| --- | --- | --- | --- | --- | --- |\n' + `| 1 | ${slug} | Intro | | 300 | a2020 |\n`,
+      'CITATIONS.bib': A2020,
+      'OUTLINE.md': `${OUTLINE_HEAD}| 1 | ${slug} | Intro | | 300 | a2020 |\n`,
     });
     if (section) {
       const sdir = join(root, '.paper', 'sections', `01-${slug}`);

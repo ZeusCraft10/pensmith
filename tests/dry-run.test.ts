@@ -37,7 +37,7 @@ import { atomicAppendFile, atomicRename, atomicWriteFile, DryRunWriteError } fro
 import { computeDraftHash } from '../bin/lib/draft-hash.js';
 import { describeNext } from '../bin/lib/dry-run.js';
 import { HOST_ENV_VARS } from '../bin/lib/host.js';
-import { JOURNEY, LONG_SLUG, olderLayoutStoppingAfterResearch, paper, PLANTED, type Expected } from './lib/paper-stages.js';
+import { draftedUnderLongSlug, JOURNEY, LONG_SLUG, olderLayoutStoppingAfterResearch, paper, PLANTED, type Expected } from './lib/paper-stages.js';
 import { writeCompileManifestFixture, writeVerificationFixture } from './lib/verification-fixture.js';
 
 const PENSMITH_TS = fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url));
@@ -465,9 +465,7 @@ test('dry run: for every journey fixture the dry run names the step `next --json
 });
 
 test('dry run: inside Claude Code a folder name longer than any the engine makes is not repeated in what a step reads and writes', async () => {
-  const stage = JOURNEY.find((s) => s.name === 'a section drafted, in a folder with a name longer than any the engine makes');
-  assert.ok(stage);
-  const root = await stage.build();
+  const root = draftedUnderLongSlug();
   // In a terminal the folder is named as it is on disk: the person there can open it.
   const inTerminal = await assertDryRunChangesNothing(['--dry-run'], root, [/the next step is `pensmith verify 1`/]);
   assert.ok(inTerminal.stdout.includes(`.paper/sections/01-${LONG_SLUG}/DRAFT.md`), inTerminal.stdout);
