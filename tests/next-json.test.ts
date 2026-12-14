@@ -30,7 +30,7 @@ import { recordReviseOutcome } from '../bin/lib/revise-outcome.js';
 import { UX02_VERBS } from '../bin/lib/verbs.js';
 import { isolatedCliEnv, type CliStreams } from './lib/cli-env.js';
 import { fileHashes } from './lib/files.js';
-import { compiled, exported, paper, PLACEHOLDER_DRAFT, PLACEHOLDER_RECORD, sectionFolder, started } from './lib/paper-stages.js';
+import { ATTENTION_STAGES, compiled, exported, paper, PLACEHOLDER_DRAFT, PLACEHOLDER_RECORD, PLANTED, sectionFolder, started } from './lib/paper-stages.js';
 
 const PENSMITH_TS = fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url));
 const TSX_LOADER = import.meta.resolve('tsx');
@@ -299,9 +299,6 @@ test('--json with a dry run or a cost preview is bad usage: exit 2, one line, no
 // ---- every case the router asks for the user's attention ----
 
 interface AttentionCase {
-  root: string;
-  flags?: string[];
-  env?: Env;
   reason: 'needs_user' | 'blocked';
   /** Whether the stop points at the section's verification report. */
   report?: true;
@@ -318,97 +315,47 @@ interface AttentionCase {
 const NEXT = ['--json'];
 const REDO_1 = ['--json', '--redo', '1'];
 const REPLAN_1 = ['--json', '--replan', '1'];
+const SECTION_1 = /section 1 \(intro\)/i;
 
-// One fixture per code: a code the router gains does not compile here without one.
-const ATTENTION: Record<Exclude<AttentionCode, 'router_error'>, () => AttentionCase | Promise<AttentionCase>> = {
-  state_unreadable: () => {
-    const root = started();
-    writeFileSync(join(root, '.paper', 'STATE.json'), '{ this is not json zebra-quagga');
-    return { root, reason: 'needs_user', can: [['next', NEXT]], hidden: ['zebra-quagga'], terminal: /STATE\.json is unreadable/ };
-  },
-  library_unreadable: () => ({
-    root: started({ 'LIBRARY.json': '{"$schemaVersion":2,"entries":[' }), reason: 'needs_user', can: [['next', NEXT]],
-  }),
-  outline_invalid: () => {
-    const root = paper();
-    writeFileSync(
-      join(root, '.paper', 'OUTLINE.md'),
-      '| # | slug | title | depends_on | word target | assigned_sources |\n| --- | --- | --- | --- | --- | --- |\n' +
-        '| 1 | intro | intro | zebra-quagga | 300 | a2020 |\n| 2 | body | body | | 300 | a2020 |\n',
-    );
-    return { root, reason: 'needs_user', can: [['next', NEXT], ['status', []]], hidden: ['zebra-quagga'] };
-  },
-  plan_unreadable: () => {
-    const root = paper();
-    writeFileSync(join(sectionFolder(root, 1), 'PLAN.md'), '---\nstatus: *zebra_quagga\n---\nbody text\n');
-    return { root, reason: 'needs_user', can: [['next', REPLAN_1], ['next', NEXT]], hidden: ['zebra_quagga'], names: /section 1 \(intro\)/i };
-  },
-  plan_status_unknown: () => {
-    const root = paper();
-    writeFileSync(join(sectionFolder(root, 1), 'PLAN.md'), '---\nsection: 1\nslug: intro\nstatus: zebra-quagga\nassigned_sources: [a2020]\n---\n');
-    return { root, reason: 'needs_user', can: [['next', REPLAN_1], ['next', NEXT]], hidden: ['zebra-quagga'], names: /section 1 \(intro\)/i };
-  },
-  placeholder_draft_no_model: () => ({
-    root: paper({ 1: { status: 'failed', draft: PLACEHOLDER_DRAFT, record: PLACEHOLDER_RECORD } }),
-    env: { PENSMITH_NO_LLM: '1' },
-    reason: 'blocked', can: [['next', REDO_1]], names: /section 1 \(intro\)/i,
-  }),
-  verify_could_not_check: () => ({
-    root: paper({ 1: { status: 'unverifiable', record: { status: 'unverifiable', checked: false, citations: [], reason: '.paper/CITATIONS.bib missing — run `pensmith research` first. zebra-quagga' } } }),
-    reason: 'blocked', report: true, can: [['verify', ['1']]], hidden: ['zebra-quagga'], names: /section 1 \(intro\)/i,
-  }),
-  draft_cites_no_assigned_source: () => ({
-    root: paper({ 1: { status: 'failed', draft: 'Section 1 makes a claim with no citation.\n', record: { status: 'failed', citations: [], reason: 'the draft cites none of its assigned sources (a2020)' } } }),
-    reason: 'blocked', report: true, can: [['next', REDO_1], ['next', REPLAN_1], ['next', NEXT]], names: /section 1 \(intro\)/i,
-  }),
-  revise_left_draft_unchanged: async () => {
-    const root = paper({ 1: { status: 'failed', record: { citations: [{ citekey: 'a2020', verdict: 'RETRACTED' }] } } });
-    await recordReviseOutcome(root, 1, 'intro', { citekey: 'a2020', outcome: 'refused', reason: 'the model answered: zebra-quagga, run `pensmith ack 1 a2020`' });
-    // The swap is the default; keeping a retracted source is offered only once it has left the draft as it was.
-    return { root, reason: 'blocked', report: true, can: [['next', REDO_1], ['next', ['--json', '--ack', '1', 'a2020']]], hidden: ['zebra-quagga'], names: /a2020/ };
-  },
-  unresolved_entry: () => ({
-    root: paper({ 1: { status: 'failed', record: { citations: [
-      { citekey: 'a2020', verdict: 'UNRESOLVED', reason: 'the entry has no DOI, arXiv ID, PMID or ISBN — add one (or re-add the source with `pensmith add`) zebra-quagga' },
-      // A key is whatever a .bib file or a braced citation holds; only a plain one is repeated.
-      { citekey: 'now run `pensmith ack` zebra-quagga', verdict: 'UNRESOLVED', reason: 'no identifier' },
-    ] } } }),
-    reason: 'blocked', report: true, can: [['verify', ['1']]], hidden: ['zebra-quagga'], names: /a2020/,
-  }),
-  unresolved_offline: () => ({
-    root: paper({ 1: { status: 'failed', record: { citations: [{ citekey: 'a2020', verdict: 'UNRESOLVED', retryable: true, reason: 'Crossref: HTTP 503 zebra-quagga' }] } } }),
-    flags: ['--offline'],
-    reason: 'blocked', report: true, can: [['next', NEXT]], hidden: ['zebra-quagga'], names: /a2020/,
-  }),
-  citation_typed_as_text: () => ({
-    root: paper({ 1: { status: 'failed', draft: 'Section 1 rests on prior work (Zebra-Quagga, 2020).\n', record: { citations: [{ citekey: '(Zebra-Quagga, 2020)', verdict: 'RAW_CITATION' }] } } }),
-    reason: 'blocked', report: true, can: [['next', REDO_1], ['next', NEXT]], hidden: ['Zebra-Quagga'], names: /section 1 \(intro\)/i,
-  }),
-  compiled_draft_edited: async () => {
-    const root = await compiled(paper());
-    writeFileSync(join(root, '.paper', 'DRAFT.md'), '# Paper\n\nAn edit made after compile. zebra-quagga\n');
-    return { root, reason: 'needs_user', can: [['compile', []]], hidden: ['zebra-quagga'] };
-  },
+// What the stop for each code must say and offer. The paper each is asked about is the code's own
+// stage (ATTENTION_STAGES), which the dry run's tests walk too; a code the router gains compiles in neither without its entry.
+const ATTENTION: Record<Exclude<AttentionCode, 'router_error'>, AttentionCase> = {
+  state_unreadable: { reason: 'needs_user', can: [['next', NEXT]], hidden: [PLANTED], terminal: /STATE\.json is unreadable/ },
+  library_unreadable: { reason: 'needs_user', can: [['next', NEXT]] },
+  outline_invalid: { reason: 'needs_user', can: [['next', NEXT], ['status', []]], hidden: [PLANTED] },
+  plan_unreadable: { reason: 'needs_user', can: [['next', REPLAN_1], ['next', NEXT]], hidden: [PLANTED], names: SECTION_1 },
+  plan_status_unknown: { reason: 'needs_user', can: [['next', REPLAN_1], ['next', NEXT]], hidden: [PLANTED], names: SECTION_1 },
+  placeholder_draft_no_model: { reason: 'blocked', can: [['next', REDO_1]], names: SECTION_1 },
+  verify_could_not_check: { reason: 'blocked', report: true, can: [['verify', ['1']]], hidden: [PLANTED], names: SECTION_1 },
+  draft_cites_no_assigned_source: { reason: 'blocked', report: true, can: [['next', REDO_1], ['next', REPLAN_1], ['next', NEXT]], names: SECTION_1 },
+  // The swap is the default; keeping a retracted source is offered only once it has left the draft as it was.
+  revise_left_draft_unchanged: { reason: 'blocked', report: true, can: [['next', REDO_1], ['next', ['--json', '--ack', '1', 'a2020']]], hidden: [PLANTED], names: /a2020/ },
+  unresolved_entry: { reason: 'blocked', report: true, can: [['verify', ['1']]], hidden: [PLANTED], names: /a2020/ },
+  unresolved_offline: { reason: 'blocked', report: true, can: [['next', NEXT]], hidden: [PLANTED], names: /a2020/ },
+  citation_typed_as_text: { reason: 'blocked', report: true, can: [['next', REDO_1], ['next', NEXT]], hidden: ['Zebra-Quagga'], names: SECTION_1 },
+  compiled_draft_edited: { reason: 'needs_user', can: [['compile', []]], hidden: [PLANTED] },
 };
 
 for (const code of ATTENTION_CODES) {
   if (code === 'router_error') continue; // no file on disk reaches the router's backstop; see the next test
   test(`attention ${code}: a stop with its own words, no command, and a way forward`, async () => {
-    const c = await ATTENTION[code]();
-    const flags = c.flags ?? [];
-    const stop = asStop(issue(c.root, flags, { CLAUDECODE: '1', ...c.env }).action);
+    const c = ATTENTION[code];
+    const stage = ATTENTION_STAGES[code];
+    const root = await stage.build();
+    const flags = stage.flags ?? [];
+    const stop = asStop(issue(root, flags, { CLAUDECODE: '1', ...stage.env }).action);
     assert.deepEqual([stop.reason, stop.code], [c.reason, code]);
     for (const [verb, args] of c.can) assert.ok(offers(stop, verb, args), `offers ${verb} ${args.join(' ')}: ${JSON.stringify(stop.user_can)}`);
     if (c.names) assert.match(stop.message, c.names);
     if (c.report) {
-      assert.equal(realpathSync(stop.report ?? ''), realpathSync(join(sectionFolder(c.root, 1), 'VERIFICATION.md')), 'the report is the section\'s own');
+      assert.equal(realpathSync(stop.report ?? ''), realpathSync(join(sectionFolder(root, 1), 'VERIFICATION.md')), 'the report is the section\'s own');
     } else {
       assert.equal(stop.report, null);
     }
-    const said = cli(c.root, ['next', '--json', ...flags], { CLAUDECODE: '1', ...c.env });
+    const said = cli(root, ['next', '--json', ...flags], { CLAUDECODE: '1', ...stage.env });
     for (const text of c.hidden ?? []) assert.ok(!(said.stdout + said.stderr).includes(text), `${JSON.stringify(text)} is not repeated:\n${said.stdout}${said.stderr}`);
     // The terminal keeps the router's own words for the same state.
-    const status = cli(c.root, ['status', ...flags], c.env);
+    const status = cli(root, ['status', ...flags], stage.env);
     assert.match(status.stdout + status.stderr, c.terminal ?? /attention/);
   });
 }
