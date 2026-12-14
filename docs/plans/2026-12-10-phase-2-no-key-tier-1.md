@@ -367,7 +367,7 @@ Every command is `node "${CLAUDE_PLUGIN_ROOT}/dist/<file>.mjs"` with no other va
 | write | a pensmith agent | exactly `.paper/work/(paper\|sections/<NN-slug>)/<32 hex>/OUTPUT.json` or `OUTPUT-2.json` there, and only when that folder already holds `BRIEF.md` as a regular file, not a link (P2-M1). The engine writes the brief before it hands out the action, so a folder without one is not a folder the engine made. No other name: an `OUTPUT.txt` is denied by the next row (T02(a)), and so is an output file with no brief beside it | allow (A1) |
 | write | a pensmith agent | anything else, anywhere on disk | deny |
 | write | the main session or another agent | exactly `.paper/work/…/<32 hex>/ANSWERS.json` | no decision; normal permissions apply (A1, question 9) |
-| write | the main session or another agent | anything else under a `.paper` folder, inside `work/` or not | deny: "pensmith's files change only through its own commands" |
+| write | the main session or another agent | anything else under a `.paper` folder, inside `work/` or not | deny: "pensmith's files change only through its own commands". The reason also says that a change pensmith asked for by hand is the user's to make, in their own editor, and that Claude passes the message on and does not make the change another way (P2-M1) |
 | write | anyone | pensmith's `sessions/` folder | deny |
 | write | anyone | a path under `.paper`, or by a pensmith agent, whose last component is a link | deny |
 | write | the main session or another agent | anywhere outside `.paper` | no decision; normal permissions apply |

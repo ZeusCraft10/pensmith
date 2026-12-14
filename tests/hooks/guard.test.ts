@@ -306,6 +306,34 @@ test('no file tool of the main session or of another agent changes anything else
   denied(withToolPath(r.mainNotebookEdit, path.join(root, '.paper', 'sections', '01-intro', 'nb.ipynb')), 'NotebookEdit in a section');
 });
 
+test('a refused change under .paper/ says whose change a hand edit is: the user\'s, in their own editor', () => {
+  // Some of pensmith's stops ask for a change to one of the paper's files by hand. Claude's own edit of that file
+  // is refused here, and a reason that only sent it back to the skill would send it round in a circle: the skill's
+  // command prints the same stop again. So the refusal says who makes such a change, and what Claude does instead.
+  const root = project();
+  const r = recorded(root);
+  // As recorded: Write, Edit and NotebookEdit by the main session, and the Write as another agent would send it.
+  const reasons = [r.mainWriteDraft, r.mainEditOutline, r.mainNotebookEdit, asOtherAgent(r.mainWriteDraft)].map((payload) => {
+    const d = ask(payload);
+    assert.equal(d.decision, 'deny');
+    return d.reason;
+  });
+  for (const reason of reasons) {
+    assert.match(reason, /pensmith's files change only through its own commands/);
+    assert.match(reason, /asked for a change by hand/);
+    assert.match(reason, /the user's to make, in their own editor/);
+    assert.match(reason, /pass pensmith's message on to the user/);
+    assert.match(reason, /do not make the change another way/);
+  }
+  // One fixed text, whatever the file and the tool: it repeats nothing from the call.
+  assert.equal(new Set(reasons).size, 1);
+  assert.ok(!reasons[0]!.includes(root));
+  // The worker agent has no user to pass anything on to, and is told only what it may write (built from its recorded Write).
+  const worker = ask(withToolPath(r.workerWrite, path.join(root, '.paper', 'sections', '01-intro', 'DRAFT.md')));
+  assert.equal(worker.decision, 'deny');
+  assert.doesNotMatch(worker.reason, /editor|by hand/);
+});
+
 test('outside .paper/ the main session and other agents get no decision: the user\'s own permissions apply', () => {
   const root = project();
   const r = recorded(root);

@@ -325,7 +325,14 @@ interface AttentionCase {
   names?: RegExp;
   /** How `status` says it in a terminal, when not as a paper that needs attention. */
   terminal?: RegExp;
+  /** The stop asks for a change to one of the paper's own files, which only the user can make. */
+  byHand?: true;
 }
+
+/** A message names one of the paper's files: by its path under .paper/, or as a section's plan or draft. */
+const NAMES_PAPER_FILE = /\.paper\/|\b(?:PLAN|DRAFT)\.md\b/;
+/** The words that say the user makes a change. */
+const USER_MAKES_IT = /\bby hand\b|\byourself\b/;
 
 const NEXT = ['--json'];
 const REDO_1 = ['--json', '--redo', '1'];
@@ -335,20 +342,20 @@ const SECTION_1 = /section 1 \(intro\)/i;
 // What the stop for each code must say and offer. The paper each is asked about is the code's own
 // stage (ATTENTION_STAGES), which the dry run's tests walk too; a code the router gains compiles in neither without its entry.
 const ATTENTION: Record<Exclude<AttentionCode, 'router_error'>, AttentionCase> = {
-  state_unreadable: { reason: 'needs_user', can: [['next', NEXT]], hidden: [PLANTED], terminal: /STATE\.json is unreadable/ },
-  library_unreadable: { reason: 'needs_user', can: [['next', NEXT]] },
-  outline_invalid: { reason: 'needs_user', can: [['next', NEXT], ['status', []]], hidden: [PLANTED] },
-  plan_unreadable: { reason: 'needs_user', can: [['next', REPLAN_1], ['next', NEXT]], hidden: [PLANTED], names: SECTION_1 },
-  plan_status_unknown: { reason: 'needs_user', can: [['next', REPLAN_1], ['next', NEXT]], hidden: [PLANTED], names: SECTION_1 },
+  state_unreadable: { reason: 'needs_user', can: [['next', NEXT]], hidden: [PLANTED], terminal: /STATE\.json is unreadable/, byHand: true },
+  library_unreadable: { reason: 'needs_user', can: [['next', NEXT]], byHand: true },
+  outline_invalid: { reason: 'needs_user', can: [['next', NEXT], ['status', []]], hidden: [PLANTED], byHand: true },
+  plan_unreadable: { reason: 'needs_user', can: [['next', REPLAN_1], ['next', NEXT]], hidden: [PLANTED], names: SECTION_1, byHand: true },
+  plan_status_unknown: { reason: 'needs_user', can: [['next', REPLAN_1], ['next', NEXT]], hidden: [PLANTED], names: SECTION_1, byHand: true },
   placeholder_draft_no_model: { reason: 'blocked', can: [['next', REDO_1]], names: SECTION_1 },
   verify_could_not_check: { reason: 'blocked', report: true, can: [['verify', ['1']]], hidden: [PLANTED], names: SECTION_1 },
-  draft_cites_no_assigned_source: { reason: 'blocked', report: true, can: [['next', REDO_1], ['next', REPLAN_1], ['next', NEXT]], names: SECTION_1 },
+  draft_cites_no_assigned_source: { reason: 'blocked', report: true, can: [['next', REDO_1], ['next', REPLAN_1], ['next', NEXT]], names: SECTION_1, byHand: true },
   // The swap is the default; keeping a retracted source is offered only once it has left the draft as it was.
-  revise_left_draft_unchanged: { reason: 'blocked', report: true, can: [['next', REDO_1], ['next', ['--json', '--ack', '1', 'a2020']]], hidden: [PLANTED], names: /a2020/ },
-  unresolved_entry: { reason: 'blocked', report: true, can: [['verify', ['1']]], hidden: [PLANTED], names: /a2020/ },
+  revise_left_draft_unchanged: { reason: 'blocked', report: true, can: [['next', REDO_1], ['next', ['--json', '--ack', '1', 'a2020']]], hidden: [PLANTED], names: /a2020/, byHand: true },
+  unresolved_entry: { reason: 'blocked', report: true, can: [['verify', ['1']]], hidden: [PLANTED], names: /a2020/, byHand: true },
   unresolved_offline: { reason: 'blocked', report: true, can: [['next', NEXT]], hidden: [PLANTED], names: /a2020/ },
-  citation_typed_as_text: { reason: 'blocked', report: true, can: [['next', REDO_1], ['next', NEXT]], hidden: ['Zebra-Quagga'], names: SECTION_1 },
-  compiled_draft_edited: { reason: 'needs_user', can: [['compile', []]], hidden: [PLANTED] },
+  citation_typed_as_text: { reason: 'blocked', report: true, can: [['next', REDO_1], ['next', NEXT]], hidden: ['Zebra-Quagga'], names: SECTION_1, byHand: true },
+  compiled_draft_edited: { reason: 'needs_user', can: [['compile', []]], hidden: [PLANTED], byHand: true },
 };
 
 for (const code of ATTENTION_CODES) {
@@ -362,6 +369,10 @@ for (const code of ATTENTION_CODES) {
     assert.deepEqual([stop.reason, stop.code], [c.reason, code]);
     for (const [verb, args] of c.can) assert.ok(offers(stop, verb, args), `offers ${verb} ${args.join(' ')}: ${JSON.stringify(stop.user_can)}`);
     if (c.names) assert.match(stop.message, c.names);
+    // Inside Claude Code no file tool may change a file of the paper, so a stop that asks for such a change names
+    // the file and says that the user makes it. A stop that asks for none names no file of the paper.
+    assert.equal(NAMES_PAPER_FILE.test(stop.message), c.byHand === true, `names a file of the paper exactly when it asks for a change to one: ${stop.message}`);
+    if (c.byHand) assert.match(stop.message, USER_MAKES_IT, 'says that the user makes the change');
     if (c.report) {
       assert.equal(realpathSync(stop.report ?? ''), realpathSync(join(sectionFolder(root, 1), 'VERIFICATION.md')), 'the report is the section\'s own');
     } else {
@@ -387,6 +398,18 @@ test('the router\'s backstop for an unexpected error becomes a stop that repeats
 
 test('every attention code has its words: the table covers the router\'s list', () => {
   assert.deepEqual([...ATTENTION_CODES].sort(), [...Object.keys(ATTENTION), 'router_error'].sort());
+});
+
+test('ten stops ask for a change to one of the paper\'s files, and the backstop asks for none', () => {
+  // The cases above hold each of the ten to naming its file and saying the user makes the change. This holds the
+  // count, so that a stop cannot leave the list unnoticed, and the one stop no stage reaches.
+  const byHand = Object.entries(ATTENTION).filter(([, c]) => c.byHand).map(([code]) => code);
+  assert.deepEqual(byHand.sort(), [
+    'citation_typed_as_text', 'compiled_draft_edited', 'draft_cites_no_assigned_source', 'library_unreadable', 'outline_invalid',
+    'plan_status_unknown', 'plan_unreadable', 'revise_left_draft_unchanged', 'state_unreadable', 'unresolved_entry',
+  ]);
+  const backstop = asStop(actionFor(paper(), { verb: 'status', reason: 'attention', code: 'router_error', why: 'unexpected' }).action);
+  assert.doesNotMatch(backstop.message, NAMES_PAPER_FILE);
 });
 
 test('a retracted citation whose key the stream cannot carry is not said to be keepable here', async () => {

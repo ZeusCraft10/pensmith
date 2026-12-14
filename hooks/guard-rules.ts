@@ -81,13 +81,19 @@ export interface GuardVerdict {
 
 // The reasons are read by Claude. They are fixed text: a path would carry a
 // work-folder token, and words a model wrote, into the main session.
+//
+// `paper` also says whose change a hand edit is. Some of pensmith's stops ask
+// for a change to a paper file by hand, and the skill's command would only
+// print the same stop again, so a reason that sent Claude back to the skill
+// and said no more would send it round in a circle, or on to a shell command.
 const REASON = {
   output: 'pensmith: this is the worker agent\'s own output file.',
   agentWrite:
     'A pensmith worker agent writes only its own output file, at the path its brief names. Nothing else may be written.',
   agentRead: 'A pensmith worker agent reads only its brief and its own output file.',
   paper:
-    'pensmith\'s files change only through its own commands. Do not edit files under .paper/ directly: use the pensmith skill, whose commands check what they write.',
+    'pensmith\'s files change only through its own commands. Do not edit files under .paper/ directly: use the pensmith skill, whose commands check what they write. ' +
+    'Where pensmith itself asked for a change by hand, that change is the user\'s to make, in their own editor: pass pensmith\'s message on to the user, and do not make the change another way.',
   sessions: 'pensmith\'s session records are written only by its own hooks.',
 } as const;
 
