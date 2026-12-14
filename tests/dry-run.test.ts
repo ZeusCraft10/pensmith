@@ -31,7 +31,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFi
 import { tmpdir } from 'node:os';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import type { Resolved } from '../bin/lib/actions/resolve.js';
+import { actionStep, type Resolved } from '../bin/lib/actions/resolve.js';
 import { EnvelopeSchema, type Action } from '../bin/lib/actions/types.js';
 import { atomicAppendFile, atomicRename, atomicWriteFile, DryRunWriteError } from '../bin/lib/atomic-write.js';
 import { computeDraftHash } from '../bin/lib/draft-hash.js';
@@ -757,6 +757,33 @@ test('dry run: an action the stream does not hand out yet is named in the engine
       assert.match(next.lead, /^pensmith --dry-run: nothing to run: the next step is /, action.type);
       // Neither the question's text nor the router's reason for another step is passed on.
       assert.ok(!next.lead.includes(PLANTED) && !next.lead.includes('/abs/project'), `${action.type}: ${next.lead}`);
+    }
+  }
+});
+
+test('`status` inside Claude Code and a dry run each keep their own words for an action the stream does not hand out yet', () => {
+  // `status` names the next step in a few words (actionStep), and a dry run
+  // in a sentence of its own (describeNext). A cleanup once gave status the
+  // dry run's words for a model's work, a retracted source's reason and a
+  // conversation; each keeps its own.
+  const ask = { question: `Approve the outline? ${PLANTED}`, header: 'Outline', options: [{ label: 'Approve', description: '' }, { label: 'Revise', description: '' }], multiSelect: false as const };
+  const gate = { type: 'gate' as const, id: 'outline', ref: 'outline-1a2b3c4d5e6f', capture: 'hook' as const, ask, show: [], yolo: 'may_approve' as const };
+  const agent = {
+    type: 'agent' as const, id: 'section-drafter-02-methods-1f9c2ab4', role: 'section-drafter', agent: 'pensmith:worker' as const, section: null,
+    brief: '/abs/project/.paper/work/sections/02-methods/t/BRIEF.md', output: '/abs/project/.paper/work/sections/02-methods/t/OUTPUT.json',
+    inputs: ['sections/02-methods/PLAN.md'], attempt: 1, max_attempts: 2, task: 'Read the brief and write the output.',
+  };
+  const cases: Array<{ action: Action; status: string; dryRun: string }> = [
+    { action: { ...agent, section: { n: 2, folder: '02-methods' } }, status: 'work for a model (section-drafter)', dryRun: 'work for a model (section-drafter, section 2), which the engine hands to whoever runs the loop.' },
+    { action: agent, status: 'work for a model (section-drafter)', dryRun: 'work for a model (section-drafter), which the engine hands to whoever runs the loop.' },
+    { action: { ...gate, type: 'ack', id: 'ack-1', yolo: 'never', kind: 'retracted', subject: { section: 3, key: 'a2020' } }, status: 'your reason for keeping a retracted source (section 3)', dryRun: 'your own reason for keeping a retracted source in section 3, which whoever runs the loop asks you for.' },
+    { action: { type: 'converse', id: 'intake-1', topic: 'intake', questions: [{ id: 'assignment', text: 'What is the assignment?', kind: 'text' }], answers_file: '/abs/project/.paper/work/paper/t/ANSWERS.json' }, status: 'questions for you (intake)', dryRun: 'questions for you to answer in conversation (intake).' },
+    { action: gate, status: 'a decision only you can make (outline)', dryRun: 'a decision only you can make (outline), which whoever runs the loop asks you for.' },
+  ];
+  for (const { action, status, dryRun } of cases) {
+    assert.equal(actionStep(action), status, `${action.type}: status's words`);
+    for (const tier of [1, 2] as const) {
+      assert.equal(describeNext({ action, decision: null }, tier).lead, `pensmith --dry-run: nothing to run: the next step is ${dryRun}`, `${action.type}, tier ${tier}: the dry run's words`);
     }
   }
 });

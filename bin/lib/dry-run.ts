@@ -90,7 +90,7 @@ export function describeNext(resolved: Pick<Resolved, 'action' | 'decision' | 'q
     // work or asks the question. Only what the engine itself named is
     // repeated: not a question's text, and not a path.
     case 'agent':
-      return nothing(`${actionStep(action)}, which the engine hands to whoever runs the loop.`);
+      return nothing(`work for a model (${action.role}${action.section ? `, section ${action.section.n}` : ''}), which the engine hands to whoever runs the loop.`);
     case 'gate': {
       // In a terminal the question is asked at the prompt of the step that owns it, so that step is the one to type.
       const asks = tier === 2 ? stepOfResolved(resolved) : null;
@@ -98,9 +98,9 @@ export function describeNext(resolved: Pick<Resolved, 'action' | 'decision' | 'q
       return nothing(`${actionStep(action)}, which whoever runs the loop asks you for.`);
     }
     case 'ack':
-      return nothing(`${actionStep(action)}, which whoever runs the loop asks you for.`);
+      return nothing(`your own reason for keeping a retracted source in section ${action.subject.section}, which whoever runs the loop asks you for.`);
     case 'converse':
-      return nothing(`${actionStep(action)}.`);
+      return nothing(`questions for you to answer in conversation (${action.topic}).`);
     default: {
       const unknown: never = action;
       throw new Error(`a dry run has no words for the action ${JSON.stringify(unknown)}`);

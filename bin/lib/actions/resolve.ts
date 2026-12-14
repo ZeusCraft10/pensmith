@@ -268,9 +268,9 @@ export function actionWords(action: Action): string {
 }
 
 /**
- * The next step in a few words, as `status` names it inside Claude Code and
- * a dry run names an action that is no step of the engine's own: no command,
- * no text of the paper's.
+ * The next step in a few words, as `status` names it inside Claude Code: no
+ * command, no text of the paper's. A dry run names a waiting decision in the
+ * same words, and says the other actions in its own (dry-run.ts).
  */
 export function actionStep(action: Action): string {
   switch (action.type) {
@@ -281,11 +281,11 @@ export function actionStep(action: Action): string {
     case 'gate':
       return `a decision only you can make (${action.id})`;
     case 'ack':
-      return `your own reason for keeping a retracted source in section ${action.subject.section}`;
+      return `your reason for keeping a retracted source (section ${action.subject.section})`;
     case 'agent':
-      return `work for a model (${action.role}${action.section ? `, section ${action.section.n}` : ''})`;
+      return `work for a model (${action.role})`;
     case 'converse':
-      return `questions for you to answer in conversation (${action.topic})`;
+      return `questions for you (${action.topic})`;
   }
 }
 
