@@ -628,9 +628,18 @@ function exportShown(issues: GateIssues): Record<string, unknown> {
   };
 }
 
-/** What done keeps with a pending export confirmation, so the answering run audits nothing again. */
+/**
+ * What done keeps with a pending export confirmation, so the answering run
+ * audits nothing again. A kept audit is used only when it fits: the
+ * confirmation counts each orphan-claim entry's `orphanCount`, and the report
+ * written after the export reads each of its `claims` for a `rationale`. done
+ * writes both in every entry, so an entry without them is not one it wrote.
+ */
 const ExportAuditSchema = z.object({
-  pass4Results: z.array(z.object({ orphanCount: z.number() }).passthrough()),
+  pass4Results: z.array(z.object({
+    orphanCount: z.number(),
+    claims: z.array(z.object({ rationale: z.string().optional() }).passthrough()),
+  }).passthrough()),
   plagiarismResults: z.array(z.object({
     phrase: z.string(),
     matches: z.array(z.string()),
@@ -645,7 +654,7 @@ const ExportAuditSchema = z.object({
   humanized: z.boolean(),
 }).strict();
 
-/** The audit as done builds it. The schema checks only each Pass 4 result's orphanCount and keeps the rest as it was. */
+/** The audit as done builds it. The schema checks what is read of each Pass 4 result (its orphanCount and its claims) and keeps the rest as it was. */
 interface ExportAudit extends Omit<z.infer<typeof ExportAuditSchema>, 'pass4Results' | 'plagiarismResults'> {
   pass4Results: Pass4Result[];
   plagiarismResults: PlagiarismResult[];
