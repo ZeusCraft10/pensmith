@@ -25,11 +25,12 @@ import { fileURLToPath } from 'node:url';
 import { MockAgent, getGlobalDispatcher, setGlobalDispatcher } from 'undici';
 import { complete } from '../bin/lib/anthropic.js';
 import { EgressLogError, type EgressLine } from '../bin/lib/egress-log.js';
-import { InsideClaudeCodeError } from '../bin/lib/generator.js';
+import { GenerationError, InsideClaudeCodeError } from '../bin/lib/generator.js';
 import { openAiGenerator } from '../bin/lib/generators/openai.js';
-import { chokepointFetch, fetch as httpFetch, RequestNotResentError, SsrfBlockedError } from '../bin/lib/http.js';
+import { causeChain, chokepointFetch, fetch as httpFetch, mayHaveReachedServer, RequestNotResentError, SsrfBlockedError } from '../bin/lib/http.js';
 import { CassetteMissError } from '../bin/lib/http-mock.js';
 import { OfflineEgressError } from '../bin/lib/network-mode.js';
+import { costRows } from './lib/cost-ledger.js';
 import { egressLines, egressLogOf, egressText, untimed } from './lib/egress-log.js';
 import { withEnv } from './lib/env.js';
 import { cli, compiledPaper } from './lib/export-fixture.js';
@@ -429,6 +430,69 @@ test('a request that cannot be logged is not sent; a refused one is still refuse
       });
       assert.equal(readFileSync(theirs, 'utf8'), 'mine\n');
       assert.equal(server.hits(), 0);
+    });
+  } finally {
+    await server.close();
+  }
+});
+
+test('a model POST whose line cannot be written is refused as unlogged every time, never as one that may have arrived', async () => {
+  // A POST that may have reached the server is not sent again, and the model
+  // call it belongs to is charged to the paper's cost ledger as one that may
+  // be billed. A POST held back because its line could not be written never
+  // left, so the SDK's retry of it must get the same refusal, not that one.
+  const server = await localServer((_n, _req, res) => json(res, 200, { ok: true }));
+  try {
+    await inFolder(true, async (root) => {
+      mkdirSync(egressLogOf(root));
+      // One fetch for one request, as an SDK is given it: its first try, then its retry.
+      const sdkFetch = chokepointFetch({ source: 'generic', timeoutMs: 5_000, maxBodyBytes: 1024, untrusted: false });
+      for (const attempt of ['the first try', 'the retry']) {
+        const err: unknown = await sdkFetch(`${server.url}/v1/messages`, { method: 'POST', body: '{"prompt":"draft section 3"}' }).then(() => null, (e: unknown) => e);
+        assert.ok(err instanceof EgressLogError, `${attempt}: got ${String(err)}`);
+        assert.ok(!(err instanceof RequestNotResentError), attempt);
+        assert.equal(mayHaveReachedServer(err), false, attempt);
+      }
+      assert.equal(server.hits(), 0, 'nothing reached the server');
+
+      // The real provider call on the same paper: the SDK retries through one such fetch.
+      const previous = getGlobalDispatcher();
+      const agent = new MockAgent();
+      agent.disableNetConnect();
+      setGlobalDispatcher(agent);
+      try {
+        const failed: unknown = await withEnv({ ANTHROPIC_API_KEY: 'sk-ant-egress-test-key-not-logged' }, () => complete({
+          system: 'You write one sentence.',
+          messages: [{ role: 'user', content: 'Write it.' }],
+          maxTokens: 64,
+        })).then(() => null, (e: unknown) => e);
+        assert.ok(failed instanceof GenerationError, `got ${String(failed)}`);
+        assert.equal(failed.mayHaveBilled, false, failed.message);
+        assert.equal(mayHaveReachedServer(failed), false, failed.message);
+        const causes = causeChain(failed);
+        assert.ok(causes.some((e) => e instanceof EgressLogError), failed.message);
+        assert.ok(!causes.some((e) => e instanceof RequestNotResentError), failed.message);
+        assert.doesNotMatch(failed.message, /may have reached|may still be billed/i);
+      } finally {
+        setGlobalDispatcher(previous);
+        await agent.close();
+      }
+      assert.deepEqual(costRows(root), [], 'COSTS.jsonl has no row: nothing was sent, so nothing can have been billed');
+    });
+  } finally {
+    await server.close();
+  }
+});
+
+test('a POST nobody labelled is logged as a model call, so it cannot pass a check for "no model was asked"', async () => {
+  const server = await localServer((_n, _req, res) => json(res, 200, { ok: true }));
+  try {
+    await inFolder(true, async (root) => {
+      // No `purpose`, and no registry named: only the method says what this may be.
+      const res = await httpFetch(`${server.url}/v1/anything`, { method: 'POST', body: '{"text":"the paper"}', source: 'generic', untrusted: false, noCache: true });
+      assert.equal(res.status, 200);
+      assert.equal(server.hits(), 1);
+      assert.deepEqual(untimed(egressLines(egressLogOf(root))), [{ host: server.host, method: 'POST', mode: 'live', outcome: 'sent', purpose: 'model', verb: null }]);
     });
   } finally {
     await server.close();
