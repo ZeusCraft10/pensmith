@@ -665,13 +665,6 @@ async function dispatchArgv(argv: string[]): Promise<void> {
     return;
   }
 
-  // Either a bare invocation OR a section-scoped verb invoked without its
-  // section number (UX-01). Resolve via resolveNextAction (NEVER throws,
-  // C4/C5-HIGH) and dispatch via the shared helper, forwarding the parsed
-  // global flags (C3-HIGH-2). Do NOT also call runCommand (citty would throw
-  // 'No command specified' on bare, or reject the missing required positional).
-  //
-  //
   // A bare `pensmith` is the terminal's loop: it runs the next step, whatever
   // that is. Inside Claude Code the session runs the loop, so it is refused
   // whatever the next step would be. (A verb typed without its number runs
@@ -680,6 +673,12 @@ async function dispatchArgv(argv: string[]): Promise<void> {
     refuseInsideClaudeCode('pensmith', TAKES_NEXT_STEP);
     return;
   }
+
+  // Either a bare invocation OR a section-scoped verb invoked without its
+  // section number (UX-01). Resolve via resolveNextAction (NEVER throws,
+  // C4/C5-HIGH) and dispatch via the shared helper, forwarding the parsed
+  // global flags (C3-HIGH-2). Do NOT also call runCommand (citty would throw
+  // 'No command specified' on bare, or reject the missing required positional).
 
   // Goal-aware tier: map goal → the router's goal-AGNOSTIC stopAfterResearch.
   const paperRoot = projectRoot();
