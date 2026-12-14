@@ -16,7 +16,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { initState, initSection } from '../../bin/lib/state.js';
@@ -220,4 +220,22 @@ test('a paper set up for learning, whose research is done, is not steered into o
   const ctx = parseContext(r.stdout);
   assert.doesNotMatch(ctx, /outline/, `the hook must not send a learning paper to outline:\n${ctx}`);
   assert.match(ctx, /stops after research/, ctx);
+});
+
+test('for a paper an older pensmith laid out, the hook reads the goal where it is and moves nothing', async () => {
+  // Up to v0.2 STATE.json and config.toml were kept in the project root. The first command the
+  // session runs moves both into .paper/ and then stops after research; the hook only looks, and
+  // must name that same step, not the outline a reader of .paper/config.toml alone would name.
+  const root = await paperWorkspace(0);
+  rmSync(join(root, '.paper', 'OUTLINE.md'));
+  writeFileSync(join(root, '.paper', 'RESEARCH.md'), '# Research\n');
+  renameSync(join(root, '.paper', 'STATE.json'), join(root, 'STATE.json'));
+  writeFileSync(join(root, 'config.toml'), '[project]\ngoal = "learning"\n');
+  const r = runHook({ processCwd: root, stdin: hookInput(root) });
+  assert.equal(r.status, 0, `stderr: ${r.stderr}`);
+  const ctx = parseContext(r.stdout);
+  assert.doesNotMatch(ctx, /outline/, ctx);
+  assert.match(ctx, /stops after research/, ctx);
+  assert.deepEqual(readdirSync(root).sort(), ['.paper', 'STATE.json', 'config.toml'], 'both files are still in the project root');
+  assert.ok(!existsSync(join(root, '.paper', 'STATE.json')) && !existsSync(join(root, '.paper', 'config.toml')), 'and no copy was made in .paper/');
 });

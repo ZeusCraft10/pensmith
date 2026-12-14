@@ -6,6 +6,7 @@
 // the hook make the same decision. Kept apart from goal.ts so the hook's bundle does not take
 // in the tutorial and library code the learning end-state needs.
 
+import { configTableAfterMove } from '../lib/migrations/layout.js';
 import { readProjectConfig } from '../lib/project-config.js';
 import { resolveNextAction, type RouterDecision } from '../lib/router.js';
 
@@ -17,9 +18,15 @@ export type Goal = 'draft' | 'learning' | 'both';
  * a missing/malformed config.toml or an unrecognized value defaults to 'draft'.
  * Never throws, except to refuse a config.toml linked out of .paper/
  * (PaperLinkError, from readProjectConfig).
+ *
+ * In a project an older pensmith laid out, config.toml is in the project root
+ * until the first real command moves it into .paper/. A caller that only
+ * looks (a dry run, the SessionStart hook) moves nothing and still names that
+ * command's step, so the goal is the one the move will bring: a paper set to
+ * stop after research is not sent on to an outline it never gets.
  */
 export function readGoalFromConfig(paperRoot: string): Goal {
-  const g = readProjectConfig(paperRoot)['goal'];
+  const g = (configTableAfterMove(paperRoot, 'project') ?? readProjectConfig(paperRoot))['goal'];
   return g === 'learning' || g === 'both' || g === 'draft' ? g : 'draft';
 }
 
