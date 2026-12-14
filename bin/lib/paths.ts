@@ -177,6 +177,17 @@ export function pensmithLockDir(): string {
 }
 
 /**
+ * Returns `<pensmithDataDir>/sessions`. Two things are kept there, both
+ * written by pensmith's own code: the hooks' records, one `<session id>.json`
+ * per Claude Code session, and what the global session log spills from a
+ * record too long for one line, as `<run id>/<n>.json` (bin/lib/session-log.ts).
+ * The file-tool guard denies every write to the folder by Claude's file tools.
+ */
+export function pensmithSessionsDir(): string {
+  return path.join(pensmithDataDir(), 'sessions');
+}
+
+/**
  * Returns `<pensmithDataDir>/http-cache` — HTTP response cache root
  * (Plan 05, undici cache for OpenAlex/Crossref).
  */

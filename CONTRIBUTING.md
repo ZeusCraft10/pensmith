@@ -23,7 +23,8 @@ Windows. Every step must pass:
 5. `node scripts/plugin-smoke.mjs`, with the Claude Code CLI installed:
    `claude plugin validate plugin --strict`, `claude plugin validate . --strict`,
    a marketplace add + install into a throwaway `CLAUDE_CONFIG_DIR` that must
-   list 1 skill, 1 hook and no MCP servers, a second install of the same tree
+   list 1 skill, 1 agent, a hook on each event of `hooks.json` and no MCP
+   servers, a second install of the same tree
    through a git source with `core.autocrlf=true` that must keep every file
    byte for byte, no file in the release tree's `bin/`, and `--version` run
    with the installed skill's command, through the installed
@@ -38,7 +39,9 @@ Run `npm run smoke:plugin` locally if you have `claude` on your `PATH`.
 build or `npm install` for it. So:
 
 - `plugin/dist/pensmith.mjs` and `plugin/dist/hook.mjs` are minified esbuild
-  bundles with every dependency inlined, `plugin/THIRD-PARTY-NOTICES` holds
+  bundles with every dependency inlined, `plugin/dist/guard.mjs` is built the
+  same way but not minified (it decides what Claude's file tools may write,
+  so it ships readable, and it inlines no package), `plugin/THIRD-PARTY-NOTICES` holds
   the licence and notices of each package inlined into them
   (`scripts/third-party-notices.mjs`), and `plugin/templates/`,
   `plugin/references/` and `plugin/LICENSE` are copies. `npm run bundle`
@@ -49,8 +52,8 @@ build or `npm install` for it. So:
   dependency that ships no licence file stops the bundle until its declared
   licence's text is in `scripts/licenses/`.
 - The rest is written by hand: `.claude-plugin/plugin.json`, the one skill
-  (`skills/pensmith/SKILL.md`), `hooks/hooks.json`, the `scripts/` shims, and
-  `README.md`. On the release branch `plugin/` is the whole repository, so its
+  (`skills/pensmith/SKILL.md`), the one agent (`agents/worker.md`),
+  `hooks/hooks.json`, the `scripts/` shims, and `README.md`. On the release branch `plugin/` is the whole repository, so its
   README is the one people (and the plugin directory) see there.
 - Keep `plugin/` free of `package.json` and lockfiles.
 - Keep `plugin/` free of a `bin/` folder. claude.ai and Cowork refuse a plugin

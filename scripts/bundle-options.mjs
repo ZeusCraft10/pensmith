@@ -1,6 +1,8 @@
 // scripts/bundle-options.mjs — the esbuild options the plugin bundles are
-// built with (scripts/bundle.mjs), shared with the test that checks the
-// bundles' third-party notices against the packages esbuild inlines.
+// built with (scripts/bundle.mjs), shared with the tests that build one again:
+// to check the bundles' third-party notices against the packages esbuild
+// inlines, and to check that the guard the plugin ships is what its source
+// builds today.
 
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -153,3 +155,23 @@ export const BUILD_OPTIONS = {
   banner: { js: ESM_SHIMS },
   plugins: [pdfParsePin, noBufferConstructor, noCitationFetch],
 };
+
+/**
+ * What changes for a bundle that ships readable (`readable` in
+ * scripts/release-tree.mjs): no minifying, and none of the CommonJS shims,
+ * which only an inlined package needs. esbuild drops comments either way, so
+ * the header says where the commented source is.
+ */
+function readableOptions(entry) {
+  return {
+    minify: false,
+    keepNames: false,
+    define: {},
+    banner: { js: `// Built from ${entry} in pensmith's source. Not minified, so that it can be read as shipped.` },
+  };
+}
+
+/** The options one entry `b` of BUNDLES (scripts/release-tree.mjs) is built with. The caller adds `outfile`. */
+export function bundleOptions(b) {
+  return { ...BUILD_OPTIONS, ...(b.readable ? readableOptions(b.entry) : {}), entryPoints: [b.entry] };
+}

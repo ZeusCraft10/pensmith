@@ -1,0 +1,65 @@
+{
+  "session_id": "{{SESSION_ID}}",
+  "transcript_path": "{{HOME}}/.claude/projects/{{PROJECT_SLUG}}/{{SESSION_ID}}.jsonl",
+  "cwd": "{{PROJECT}}",
+  "scratchpad_dir": "{{SCRATCHPAD}}",
+  "prompt_id": "{{PROMPT_ID}}",
+  "permission_mode": "auto",
+  "effort": {
+    "level": "medium"
+  },
+  "model": "{{MODEL}}",
+  "context_window": {
+    "context_window_size": 1000000
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "AskUserQuestion",
+  "tool_input": {
+    "questions": [
+      {
+        "question": "Approve this outline? [ref: outline-3f9c2ab41d07]",
+        "header": "Outline",
+        "options": [
+          {
+            "label": "Approve",
+            "description": "6 sections: 1. Introduction; 2. Islands, holes and visible islands; 3. The Big-Line-Big-Clique conjecture; 4. Horton sets and the counterexample; 5. Empty polygons with collinearities; 6. Open cases."
+          },
+          {
+            "label": "Revise",
+            "description": "Say what to change and a new outline is proposed."
+          }
+        ],
+        "multiSelect": false
+      }
+    ],
+    "answers": {
+      "Approve this outline? [ref: outline-3f9c2ab41d07]": "Revise"
+    },
+    "annotations": {}
+  },
+  "tool_response": {
+    "questions": [
+      {
+        "question": "Approve this outline? [ref: outline-3f9c2ab41d07]",
+        "header": "Outline",
+        "options": [
+          {
+            "label": "Approve",
+            "description": "6 sections: 1. Introduction; 2. Islands, holes and visible islands; 3. The Big-Line-Big-Clique conjecture; 4. Horton sets and the counterexample; 5. Empty polygons with collinearities; 6. Open cases."
+          },
+          {
+            "label": "Revise",
+            "description": "Say what to change and a new outline is proposed."
+          }
+        ],
+        "multiSelect": false
+      }
+    ],
+    "answers": {
+      "Approve this outline? [ref: outline-3f9c2ab41d07]": "Revise"
+    },
+    "annotations": {}
+  },
+  "tool_use_id": "{{TOOL_USE_ID}}",
+  "duration_ms": 1
+}

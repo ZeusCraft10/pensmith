@@ -1,17 +1,28 @@
-// tests/lib/hook.ts — run the plugin's SessionStart hook as Claude Code does.
+// tests/lib/hook.ts — run the plugin's hooks as Claude Code does.
 //
-// The real hook entry runs as a subprocess with hook JSON on stdin. Not a
-// test file (the runner collects only *.test.ts).
+// A hook entry runs as a subprocess with hook JSON on stdin: the SessionStart
+// hook from its source, the guard from the bundle the plugin ships or from
+// its source. Not a test file (the runner collects only *.test.ts).
 
+import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { builtPluginFile } from './built-plugin.js';
 
-const HOOK = fileURLToPath(new URL('../../hooks/session-start.ts', import.meta.url));
+const HOOKS_DIR = fileURLToPath(new URL('../../hooks/', import.meta.url));
+const PLUGIN_DIR = fileURLToPath(new URL('../../plugin', import.meta.url));
 // Absolute loader URL so the child can load tsx from any cwd.
 const TSX_LOADER = import.meta.resolve('tsx');
 
 export interface HookRun { status: number | null; stdout: string; stderr: string }
+
+/** Start `node` with `args` in `cwd`, the hook input on stdin. */
+function spawnNode(args: string[], cwd: string, stdin: string, env: NodeJS.ProcessEnv): HookRun {
+  const res = spawnSync(process.execPath, args, { cwd, input: stdin, encoding: 'utf8', env, timeout: 30_000 });
+  return { status: res.status, stdout: res.stdout, stderr: res.stderr };
+}
 
 /** A command in backticks that only a `pensmith` on PATH could run; the hook's context must hold none. */
 export const BARE_PENSMITH_COMMAND = /`pensmith(\s[^`]*)?`/;
@@ -25,14 +36,7 @@ export function runHook(opts: { processCwd: string; stdin: string; projectDir?: 
   delete env['CLAUDE_PROJECT_DIR'];
   if (opts.projectDir !== undefined) env['CLAUDE_PROJECT_DIR'] = opts.projectDir;
   Object.assign(env, opts.env);
-  const res = spawnSync(process.execPath, ['--import', TSX_LOADER, HOOK], {
-    cwd: opts.processCwd,
-    input: opts.stdin,
-    encoding: 'utf8',
-    env,
-    timeout: 30_000,
-  });
-  return { status: res.status, stdout: res.stdout, stderr: res.stderr };
+  return spawnNode(['--import', TSX_LOADER, join(HOOKS_DIR, 'session-start.ts')], opts.processCwd, opts.stdin, env);
 }
 
 /** The JSON Claude Code gives the hook for a session in `cwd`. */
@@ -44,4 +48,43 @@ export function hookInput(cwd: string, source = 'startup'): string {
     hook_event_name: 'SessionStart',
     source,
   });
+}
+
+/** Where a tool hook runs from: the bundle the plugin ships (`dist/guard.mjs`), or a source entry in hooks/ (`guard.ts`). */
+export type HookScript = { built: string } | { source: string };
+
+/**
+ * Run a tool hook with `stdin`, the hook input as Claude Code gives it. The
+ * process starts in `cwd` (a folder that has nothing to do with the call,
+ * unless the test gives one).
+ */
+export function runToolHook(script: HookScript, stdin: string, opts: { cwd?: string } = {}): HookRun {
+  const args = 'built' in script
+    ? [builtPluginFile(PLUGIN_DIR, script.built)]
+    : ['--import', TSX_LOADER, join(HOOKS_DIR, script.source)];
+  return spawnNode(args, opts.cwd ?? tmpdir(), stdin, process.env);
+}
+
+/** What a PreToolUse hook answered: `none` when it left the call to Claude Code's own permissions. */
+export interface ToolDecision { decision: 'allow' | 'deny' | 'none'; reason: string }
+
+/**
+ * Read a PreToolUse hook's answer. A decision is exit 0 with one JSON frame
+ * on stdout and nothing else anywhere: with `onFailure: "block"` any other
+ * exit code blocks the call whatever was printed.
+ */
+export function toolDecision(run: HookRun): ToolDecision {
+  assert.equal(run.status, 0, `a decision is given with exit 0; stderr: ${run.stderr}`);
+  assert.equal(run.stderr, '', 'a decision prints nothing on stderr');
+  if (run.stdout === '') return { decision: 'none', reason: '' };
+  const frame = JSON.parse(run.stdout) as { hookSpecificOutput?: Record<string, unknown> };
+  assert.deepEqual(Object.keys(frame), ['hookSpecificOutput'], run.stdout);
+  const out = frame.hookSpecificOutput!;
+  assert.deepEqual(Object.keys(out).sort(), ['hookEventName', 'permissionDecision', 'permissionDecisionReason'], run.stdout);
+  assert.equal(out['hookEventName'], 'PreToolUse');
+  const decision = out['permissionDecision'];
+  assert.ok(decision === 'allow' || decision === 'deny', `permissionDecision is ${String(decision)}`);
+  const reason = out['permissionDecisionReason'];
+  assert.ok(typeof reason === 'string' && reason.length > 0, 'a decision gives its reason');
+  return { decision, reason };
 }

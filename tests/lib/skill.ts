@@ -30,19 +30,31 @@ interface Skill {
   body: string;
 }
 
+/** The fences SKILL.md is read with: either line end, and the file may end at the closing `---`. */
+const FENCES = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/;
+
 /**
- * A strict parse, not the engine's error-tolerant frontmatter reader: invalid
- * YAML in the shipped skill must fail the test, because Claude Code rejects it.
+ * The fences as the plugin's agent file must write them: LF line ends, and a
+ * closing `---` alone on its line. CRLF, `----` and `--- ` do not match.
  */
-function parseSkill(md: string): Skill {
-  const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(md);
-  assert.ok(m, 'SKILL.md must start with YAML frontmatter');
+export const EXACT_FENCES = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/;
+
+/**
+ * The frontmatter and the body of `md`, one of the plugin's hand-written
+ * Markdown files (`what` names it in a failure, and `fences` is the pattern
+ * that splits it). A strict parse, not the engine's error-tolerant
+ * frontmatter reader: invalid YAML in a shipped skill or agent must fail the
+ * test, because Claude Code rejects or skips the file.
+ */
+export function parseFrontmatter(md: string, what = 'SKILL.md', fences: RegExp = FENCES): Skill {
+  const m = fences.exec(md);
+  assert.ok(m, `${what} must start with YAML frontmatter`);
   const data = (parseYaml(m[1]!) ?? {}) as Record<string, unknown>;
-  assert.ok(Object.keys(data).length > 0, 'SKILL.md frontmatter must not be empty');
+  assert.ok(Object.keys(data).length > 0, `${what} frontmatter must not be empty`);
   return { data, body: m[2]! };
 }
 
-export const readSkill = (): Skill => parseSkill(readFileSync(SKILL_PATH, 'utf8'));
+export const readSkill = (): Skill => parseFrontmatter(readFileSync(SKILL_PATH, 'utf8'));
 
 /**
  * The text of every code span and every line of a fenced code block in `md`.

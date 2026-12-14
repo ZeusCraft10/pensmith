@@ -1,0 +1,12 @@
+{
+  "session_id": "{{SESSION_ID}}",
+  "transcript_path": "{{HOME}}/.claude/projects/{{PROJECT_SLUG}}/{{SESSION_ID}}.jsonl",
+  "cwd": "{{PROJECT}}",
+  "scratchpad_dir": "{{SCRATCHPAD}}",
+  "hook_event_name": "SessionStart",
+  "source": "resume",
+  "seconds_since_last_response": 49,
+  "context_tokens": 42934,
+  "prompt_cache_likely_expired": false,
+  "estimated_cache_write_usd": 0.0086
+}
