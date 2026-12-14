@@ -17,7 +17,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -253,6 +253,59 @@ test('CLAUDE_CODE_CHILD_SESSION alone means inside Claude Code too', async () =>
   const verification = readFileSync(join(b.paper, SECTION, 'VERIFICATION.md'), 'utf8');
   assert.match(verification, /not judged: no model is called inside Claude Code/, verification);
   assert.doesNotMatch(verification, /LLM error/, verification);
+});
+
+// ---------------------------------------------------------------------------
+// `new` decides before it writes anything whether it would come to ask the
+// clarifier, with a look-ahead that only reads. The look-ahead repeats the
+// command's own branching, so each branch is held to what the command then
+// does. These cases go when intake moves to the action stream and the
+// look-ahead with it.
+// ---------------------------------------------------------------------------
+
+/** The decision a stopped `new` printed: the last JSON line of its stdout. */
+function pendingIntake(r: CliStreams): { pending?: string; questions: Array<{ id: string; question: string }>; answered: string[] } {
+  const line = r.stdout.split('\n').filter((l) => l.startsWith('{')).pop();
+  assert.ok(line, `no JSON line on stdout:\n${r.stdout}${r.stderr}`);
+  return JSON.parse(line) as ReturnType<typeof pendingIntake>;
+}
+
+test('inside Claude Code `new` shows the questions an earlier run kept again: no model is asked for them', () => {
+  const b = bench({ CLAUDECODE: '1' }, JOURNEY);
+  // A terminal with no one to ask: the clarifier writes the questions, and they are kept with the assignment.
+  const asked = pendingIntake(runs(b.terminal, b, ['new'], 3));
+  assert.equal(asked.pending, 'intake-questions');
+  assert.ok(asked.questions.length > 1, JSON.stringify(asked));
+  // Here the same questions come back, from the file: the trap generator is never asked.
+  const shown = runs(b.inside, b, ['new'], 3);
+  assert.deepEqual(pendingIntake(shown).questions, asked.questions);
+  // One answer given here is kept, and the rest are shown once more.
+  const one = pendingIntake(runs(b.inside, b, ['new', '--answers', JSON.stringify({ discipline: 'other' })], 3));
+  assert.deepEqual(one.answered, ['discipline']);
+  assert.deepEqual(one.questions, asked.questions.filter((q) => q.id !== 'discipline'));
+});
+
+test('inside Claude Code `new --force` on a paper already started is refused, and nothing is moved aside', () => {
+  const b = bench({ CLAUDECODE: '1' });
+  runs(b.inside, b, ['new', '--answers', INTAKE_ANSWERS_JSON]);
+  const intake = readFileSync(join(b.paper, 'INTAKE.json'), 'utf8');
+  // Starting over drops the kept answers, so the clarifier would be asked for new questions.
+  refusedInside(b, ['new', '--force']);
+  refusedInside(b, ['new', '--force', '--answers', JSON.stringify({ discipline: 'other' })]);
+  assert.equal(existsSync(join(b.paper, 'intake-replaced')), false, 'nothing was moved aside');
+  assert.equal(readFileSync(join(b.paper, 'INTAKE.json'), 'utf8'), intake, 'the paper keeps its answers');
+});
+
+test('inside Claude Code answers given with no assignment are kept for the run that brings one', () => {
+  const b = bench({ CLAUDECODE: '1' });
+  rmSync(join(b.root, 'assignment.txt'));
+  // With no assignment there is nothing to ask the clarifier about: the run stops for the assignment and keeps what it was given.
+  const first = pendingIntake(runs(b.inside, b, ['new', '--answers', JSON.stringify({ discipline: 'computer-science', length_words: 2000 })], 3));
+  assert.deepEqual([first.pending, first.questions.map((q) => q.id), first.answered], ['intake-questions', ['assignment'], ['discipline', 'length_words']]);
+  // A later run that brings nothing still has them, and adds its own.
+  const second = pendingIntake(runs(b.inside, b, ['new', '--answers', JSON.stringify({ audience: 'a graduate seminar' })], 3));
+  assert.deepEqual(second.answered, ['discipline', 'length_words', 'audience']);
+  assert.deepEqual(second.questions.map((q) => q.id), ['assignment']);
 });
 
 /**
