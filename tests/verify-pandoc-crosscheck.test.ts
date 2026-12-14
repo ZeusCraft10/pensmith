@@ -813,6 +813,24 @@ test("cross-check: through the real verify, a source's own marker in a quotation
   assert.equal(v.record.status, 'verified');
 });
 
+// The same, in marks typed as character references: Pandoc prints the
+// marks as text, so its prose holds the marker as plain text, and the
+// quotation rule must know those marks too.
+test("cross-check: through the real verify, a source's own marker in a quotation in marks typed as character references is no citation typed as text", needsTool('pandoc'), () => {
+  const q = 'However, a famous construction due to Horton [2] shows that this is false';
+  const forms = [
+    ['&ldquo;', '&rdquo;'], ['&#8220;', '&#8221;'], ['&#x201C;', '&#x201D;'], ['&quot;', '&quot;'],
+    ['&laquo; ', ' &raquo;'], ['&bdquo;', '&ldquo;'], ['&lsquo;', '&rsquo;'],
+  ];
+  const draft = forms.map(([open, close]) => `The authors write ${open}${q}${close} [@${KEY}].`).join('\n\n');
+  const v = verifySection(`# Introduction\n\n${draft}\n`, BIB);
+  assert.doesNotMatch(v.out, /Pandoc is not installed/);
+  assert.deepEqual(v.record.citations.map((c) => `${c.citekey}:${c.verdict}`), [`${KEY}:OK`], v.out);
+  assert.deepEqual(v.record.quotes.map((r) => r.verdict), forms.map(() => 'OK'), JSON.stringify(v.record.quotes, null, 1));
+  assert.equal(v.status, 0, v.out);
+  assert.equal(v.record.status, 'verified');
+});
+
 // The reason of a typed citation only Pandoc prints says to write its
 // bracket as `\(` or `\[` if it is no citation, so that must pass with
 // Pandoc as well, in a spelling the grammar itself does not read.
