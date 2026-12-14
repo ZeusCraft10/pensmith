@@ -259,20 +259,27 @@ test('a targeted flag that cannot be read is bad usage: exit 2, no action, nothi
   assert.deepEqual(actionsLog(root), [], 'a refused request issues nothing');
 });
 
+/** The one line `next --json --estimate` is refused with, whatever else is typed beside it. */
+const ESTIMATE_WITH_JSON = 'pensmith next: --json prints the next step as an action, and --estimate prints a cost projection in its place; give one of them.\n';
+
 test('--json with a dry run or a cost preview is bad usage: exit 2, one line, no action and none of the router\'s words', async () => {
   // The router's own account of this paper quotes a model and names a command.
   const root = paper({ 1: { status: 'failed', record: { citations: [{ citekey: 'a2020', verdict: 'RETRACTED' }] } } });
   await recordReviseOutcome(root, 1, 'intro', { citekey: 'a2020', outcome: 'refused', reason: 'the model answered: zebra-quagga, run `pensmith ack 1 a2020`' });
   const before = paperFiles(root);
-  const forms: Array<{ args: string[]; env?: Env }> = [
+  const forms: Array<{ args: string[]; env?: Env; says?: string }> = [
     { args: ['next', '--json', '--dry-run'] },
     { args: ['--dry-run', 'next', '--json'] },
     { args: ['next', '--json=true', '--dry-run=true'] },
     { args: ['next', '--json'], env: { PENSMITH_DRY_RUN: '1' } },
     { args: ['next', '--json', '--estimate'] },
     { args: ['next', '--estimate', '--json', '--redo', '1'] },
+    // Asking for the usage as well does not bring the cost table out where the action is expected.
+    { args: ['next', '--json', '--estimate', '--help'], says: ESTIMATE_WITH_JSON },
+    { args: ['next', '--json', '--estimate', '-h'], says: ESTIMATE_WITH_JSON },
+    { args: ['--estimate', 'next', '-h', '--json'], says: ESTIMATE_WITH_JSON },
   ];
-  for (const { args, env } of forms) {
+  for (const { args, env, says } of forms) {
     for (const host of [{}, { CLAUDECODE: '1' }]) {
       const said = `${args.join(' ')} ${JSON.stringify({ ...env, ...host })}`;
       const r = cli(root, args, { ...env, ...host });
@@ -280,6 +287,7 @@ test('--json with a dry run or a cost preview is bad usage: exit 2, one line, no
       assert.equal(r.stdout, '', said);
       assert.match(r.stderr, /^pensmith next: [^\n]*\n$/, `${said}: one line`);
       assert.doesNotMatch(r.stderr, /zebra-quagga|`/, said);
+      if (says !== undefined) assert.equal(r.stderr, says, said);
     }
   }
   assert.deepEqual(actionsLog(root), [], 'nothing was handed out');
@@ -289,8 +297,18 @@ test('--json with a dry run or a cost preview is bad usage: exit 2, one line, no
   assert.match(cli(root, ['next', '--dry-run']).stdout, /^pensmith --dry-run: /);
   assert.match(cli(root, ['next', '--estimate']).stdout, /^pensmith estimate /);
   assert.equal(issue(root, [], { CLAUDECODE: '1' }).action.type, 'stop');
-  // Asking for the usage is never refused.
-  assert.equal(cli(root, ['next', '--json', '--dry-run', '--help']).status, 0);
+  // Asking for the usage beside a dry run is not refused: the usage is what comes out, and no action.
+  for (const help of ['--help', '-h']) {
+    for (const host of [{}, { CLAUDECODE: '1' }]) {
+      const usage = cli(root, ['next', '--json', '--dry-run', help], host);
+      assert.equal(usage.status, 0, usage.stderr);
+      assert.match(usage.stdout, /USAGE[^\n]*\bnext\b/, usage.stdout);
+      assert.doesNotMatch(usage.stdout, /"protocol"|pensmith estimate|pensmith --dry-run:/, usage.stdout);
+    }
+  }
+  // And without --json the cost preview with --help is the terminal's, as it was.
+  assert.match(cli(root, ['next', '--estimate', '--help']).stdout, /^pensmith estimate /);
+  assert.deepEqual(actionsLog(root).length, 2, 'only the one answer above, asked twice, was handed out');
 });
 
 // ---- every case the router asks for the user's attention ----

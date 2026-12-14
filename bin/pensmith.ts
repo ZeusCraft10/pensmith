@@ -454,11 +454,15 @@ async function runDryRun(argv: string[], verb: Ux02Verb | null): Promise<number>
  * records that it did. A dry run writes nothing, and --estimate runs no verb,
  * so with either the dispatcher's own text would go out where the action is
  * expected, the router's account of the paper with it. `--json` is read as
- * citty reads it, in any spelling.
+ * citty reads it, in any spelling. Asking for the usage beside a dry run is
+ * answered with the usage, so that pair is let through; the cost projection
+ * is printed before the usage is, so beside --estimate asking for the usage
+ * changes nothing.
  */
 async function actionStreamProblem(argv: string[]): Promise<string | null> {
-  if (firstVerb(argv) !== 'next' || wantsHelp(argv)) return null;
+  if (firstVerb(argv) !== 'next') return null;
   const typed = hasFlag(argv, 'estimate') ? '--estimate' : hasFlag(argv, 'dry-run') ? '--dry-run' : null;
+  if (wantsHelp(argv) && typed !== '--estimate') return null;
   if (typed === null && !isDryRun()) return null;
   const args = parseArgs(argv.slice(commandWordIndex(argv) + 1), await verbArgsDef('next')) as Record<string, unknown>;
   if (args['json'] !== true) return null;
