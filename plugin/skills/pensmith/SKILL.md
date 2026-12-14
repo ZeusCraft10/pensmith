@@ -34,10 +34,11 @@ expected: keep the spelling and let them answer.
 
 ## Before you start
 
-- Drafting, planning and outlining currently run through the pensmith CLI's
-  own model calls, so they need `ANTHROPIC_API_KEY` set in the environment
-  Claude Code was started from. Without a key those steps stop with an error.
-  Tell the user this plainly instead of writing the sections yourself.
+- Inside Claude Code pensmith calls no model, with or without an API key, and
+  this alpha cannot hand the writing to this session yet. Research, proposing
+  an outline, and planning and drafting a section refuse here. They run with the
+  pensmith CLI in a terminal, where they need `ANTHROPIC_API_KEY`. Tell the
+  user this plainly instead of writing the sections yourself.
 - If anything fails unexpectedly, run
   `node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs" doctor --json`
   and read the `probes` object: each probe has a `severity` (PASS, WARN,
@@ -46,8 +47,11 @@ expected: keep the spelling and let them answer.
 ## The loop
 
 1. `node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs" status` shows where the paper is and what comes next.
-2. `node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs" next` runs that next step: intake, research, the outline, then
-   plan, write and verify for each section, then compile and done.
+2. `node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs" next --json` prints that next step as one JSON action. For a
+   `run` action, run the verb and arguments it names with the command above. For a
+   `stop` action, pass its message on to the user: it says what is in the way, or
+   that the step needs a terminal. Without `--json`,
+   `node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs" next` is the terminal's own loop, and it refuses here.
 3. Tell the user what the step did, then repeat. The status command also says
    why the next step is the one it names (for a section that failed
    verification, which citation and how to repair it).

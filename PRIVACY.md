@@ -46,11 +46,19 @@ add by its URL, or a model endpoint you configure yourself.
 
 Each paper keeps a list of the requests pensmith made for it, in
 `.paper/EGRESS.log`. A line holds the time, the host, the method, whether the
-request was sent or refused, what it was for (a model, a registry, the web
-search, the detector, or a PDF or page that a record or you named) and the
-command that made it. Nothing else of a request is written: not the rest of
+request was sent or refused, whether pensmith was running live or offline,
+what it was for (a model, a registry, the web search, the detector, or a PDF
+or page that a record or you named) and the command that made it. Nothing
+else of a request is written: not the rest of
 its address, not a header, not what was sent or what came back. A request
 whose line cannot be written is not sent.
+
+Each paper also keeps a list of the steps pensmith handed out for it, in
+`.paper/ACTIONS.log`. A line holds the time, whether the step was asked for
+inside Claude Code or in a terminal, the step (a command and its arguments, or
+the kind of stop) and the folder name of the section it is about. It also
+says whether a model provider's API key variable was set, and never the
+value of the key. No text of the paper and no message is written there.
 
 When `PENSMITH_CONTACT_EMAIL` is set, it goes only to the registries whose
 polite-use policies ask for a contact address: `api.crossref.org`,
