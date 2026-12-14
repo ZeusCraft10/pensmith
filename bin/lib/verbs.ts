@@ -65,10 +65,34 @@ function isVerb(word: string): word is Ux02Verb {
   return (UX02_VERBS as readonly string[]).includes(word);
 }
 
-/** The verb a typed word names, through an alias if needed; null when it names none. */
+/**
+ * The verb a typed word names, through an alias if needed; null when it names
+ * none. A plumbing command (below) is not a verb: it has no alias, the error
+ * for an unknown command neither lists nor suggests it, and a dry run keeps
+ * its account of a step for the verbs here.
+ */
 export function canonicalVerb(word: string): Ux02Verb | null {
   if (isVerb(word)) return word;
   return Object.hasOwn(VERB_ALIASES, word) ? (VERB_ALIASES[word] ?? null) : null;
+}
+
+/**
+ * Plumbing: commands the loop runs between the engine and a model, which no
+ * person types and no README lists. `submit` hands the engine the answer a
+ * worker wrote for an action (bin/cli/submit.ts). They are kept apart from
+ * the eighteen verbs so that the verb list stays what a person can ask for:
+ * the dispatcher registers both lists, and its usage shows only the verbs.
+ */
+export const PLUMBING_VERBS = ['submit'] as const;
+
+export type PlumbingVerb = (typeof PLUMBING_VERBS)[number];
+
+/** Every command word the dispatcher registers. */
+export type EngineVerb = Ux02Verb | PlumbingVerb;
+
+/** The plumbing command `word` names, spelled exactly; null when it names none. */
+export function plumbingVerb(word: string): PlumbingVerb | null {
+  return (PLUMBING_VERBS as readonly string[]).includes(word) ? (word as PlumbingVerb) : null;
 }
 
 /** The names close enough to `word` to be what the user meant, closest first. */
@@ -119,7 +143,7 @@ export function unknownOptionMessage(flag: string, options: readonly string[]): 
  * The error text for a flag `pensmith <verb>` does not take (no trailing
  * newline). `options` are its own options; `globals` the flags every command takes.
  */
-export function unknownVerbOptionMessage(verb: Ux02Verb, flag: string, options: readonly string[], globals: readonly string[]): string {
+export function unknownVerbOptionMessage(verb: EngineVerb, flag: string, options: readonly string[], globals: readonly string[]): string {
   const lines = [`pensmith ${verb}: unknown option '${flag}'.`];
   lines.push(...didYouMean(flag, [...options, ...globals]));
   if (options.length > 0) lines.push(`  \`pensmith ${verb}\` takes: ${options.join(', ')}.`);
@@ -133,7 +157,7 @@ export function unknownVerbOptionMessage(verb: Ux02Verb, flag: string, options: 
  * itself could take (no trailing newline): pensmith reads only the global
  * flags there.
  */
-export function optionBeforeVerbMessage(verb: Ux02Verb, flag: string, globals: readonly string[]): string {
+export function optionBeforeVerbMessage(verb: EngineVerb, flag: string, globals: readonly string[]): string {
   return [
     `pensmith: '${flag}' is not one of the flags every command takes, so it cannot come before \`${verb}\`.`,
     `  Put it after the command: \`pensmith ${verb} … ${flag}\`.`,

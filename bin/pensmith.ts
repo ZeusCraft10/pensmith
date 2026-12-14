@@ -54,15 +54,20 @@ import { defineCommand, parseArgs, renderUsage, runCommand, runMain, type ArgsDe
 import { makeStub } from './cli/stubs.js';
 import { VERSION } from './lib/version.generated.js';
 import {
+  PLUMBING_VERBS,
   UX02_VERBS,
   canonicalVerb,
   optionBeforeVerbMessage,
+  plumbingVerb,
   unknownOptionMessage,
   unknownVerbMessage,
   unknownVerbOptionMessage,
+  type EngineVerb,
+  type PlumbingVerb,
   type Ux02Verb,
 } from './lib/verbs.js';
 import { commandOptions, readFlags, type CommandOptions, type FlagProblem, type FlagsRead } from './lib/cli-flags.js';
+import type { DryRunStep } from './lib/dry-run.js';
 import { setMirrorPromptsToStderr } from './lib/session-log.js';
 import { setEgressVerb } from './lib/egress-log.js';
 import { projectEstimate } from './lib/estimator.js';
@@ -125,11 +130,30 @@ export const REAL_VERB_LOADERS: Partial<Record<Ux02Verb, () => Promise<AnyComman
 const loadVerbCommand = (verb: Ux02Verb): Promise<AnyCommandDef> =>
   (REAL_VERB_LOADERS[verb] ?? (() => Promise.resolve(makeStub(verb))))();
 
-/** The arguments `verb` declares, as citty parses them. */
-async function verbArgsDef(verb: Ux02Verb): Promise<ArgsDef> {
-  const cmd = await loadVerbCommand(verb);
+/** The arguments `cmd` declares, as citty parses them. */
+async function argsDefOf(cmd: AnyCommandDef): Promise<ArgsDef> {
   return (typeof cmd.args === 'function' ? await cmd.args() : await cmd.args) ?? {};
 }
+
+/** The arguments `verb` declares, as citty parses them. */
+async function verbArgsDef(verb: Ux02Verb): Promise<ArgsDef> {
+  return argsDefOf(await loadVerbCommand(verb));
+}
+
+/** A plumbing command, and what a dry run says it would do. */
+interface PlumbingCommand {
+  command: AnyCommandDef;
+  dryRun: Omit<DryRunStep, 'command'>;
+}
+
+/**
+ * The plumbing commands (bin/lib/verbs.ts): the ones the loop runs between the
+ * engine and a model. They are registered beside the verbs and reached only
+ * by their own names, through dispatchPlumbing.
+ */
+const PLUMBING_LOADERS: Record<PlumbingVerb, () => Promise<PlumbingCommand>> = {
+  submit: () => import('./cli/submit.js').then((m) => ({ command: m.submitCommand, dryRun: m.SUBMIT_DRY_RUN })),
+};
 
 /** Parsed global-flag bundle forwarded into a manually-dispatched verb. */
 export interface GlobalFlags {
@@ -209,6 +233,7 @@ export async function dispatchVerb(
 function buildSubCommands(): Record<string, () => Promise<AnyCommandDef>> {
   const out: Record<string, () => Promise<AnyCommandDef>> = {};
   for (const verb of UX02_VERBS) out[verb] = () => loadVerbCommand(verb);
+  for (const verb of PLUMBING_VERBS) out[verb] = () => PLUMBING_LOADERS[verb]().then((p) => p.command);
   return out;
 }
 
@@ -260,6 +285,35 @@ function dispatcherFlags(read: FlagsRead): string[] {
 function refuseFlags(problem: FlagProblem, unknown: (flag: string) => string): void {
   process.stderr.write(`${problem.kind === 'value' ? problem.message : unknown(problem.flag)}\n`);
   process.exitCode = EXIT_REFUSED;
+}
+
+/**
+ * The words around `verb`, the command word at `wordAt`, read by the rules
+ * every command is read by: the global flags that are on, before or after
+ * it, and the words that are left (the dispatcher's own flags from before it,
+ * `-v` spelled `--version`, then the command's own words). Null, after
+ * refusing them, when one is a flag the command does not take. `argsDef`
+ * gives the command's own arguments, and is asked for only when the words
+ * before the command word pass.
+ */
+async function readCommandWords(
+  verb: EngineVerb,
+  argv: string[],
+  wordAt: number,
+  argsDef: () => Promise<ArgsDef>,
+): Promise<{ globals: Map<string, boolean>; words: string[] } | null> {
+  const before = readFlags(argv.slice(0, wordAt), GLOBAL_FLAGS, NO_OPTIONS, DISPATCHER_FLAGS);
+  if (!('rest' in before)) {
+    refuseFlags(before, (flag) => optionBeforeVerbMessage(verb, flag, EVERY_COMMAND_OPTIONS));
+    return null;
+  }
+  const options = commandOptions(await argsDef());
+  const after = readFlags(argv.slice(wordAt + 1), GLOBAL_FLAGS, options, DISPATCHER_FLAGS_AFTER_VERB);
+  if (!('rest' in after)) {
+    refuseFlags(after, (flag) => unknownVerbOptionMessage(verb, flag, options.shown, EVERY_COMMAND_OPTIONS));
+    return null;
+  }
+  return { globals: new Map([...before.globals, ...after.globals]), words: [...dispatcherFlags(before), ...after.rest] };
 }
 
 export const command = defineCommand({
@@ -478,8 +532,11 @@ function isUsageError(e: unknown): e is Error {
  * the usage on stdout and exited 1, the code for a crash.
  */
 async function refuseUsage(argv: string[], e: Error): Promise<void> {
+  // The usage of the command typed (a plumbing command or a verb), or of pensmith when none was.
+  const plumbing = plumbingVerb(argv[commandWordIndex(argv)] ?? '');
   const verb = firstVerb(argv);
-  const usage = verb === null ? await renderUsage(command) : await renderUsage(await loadVerbCommand(verb), command);
+  const cmd = plumbing !== null ? (await PLUMBING_LOADERS[plumbing]()).command : verb !== null ? await loadVerbCommand(verb) : null;
+  const usage = cmd === null ? await renderUsage(command) : await renderUsage(cmd, command);
   process.stderr.write(`${usage}\n\n${e.message}\n`);
   process.exitCode = EXIT_REFUSED;
 }
@@ -508,6 +565,44 @@ export async function dispatch(argv: string[] = process.argv.slice(2)): Promise<
 }
 
 /**
+ * Run a plumbing command. Its words are read by the rules every command is
+ * read by (a flag it does not take is refused, the global flags may come
+ * before or after it), and then it is run as it stands. It is the loop's own
+ * step, taken wherever the loop runs, so nothing here asks which host this
+ * is, routes to a next step, projects a cost or moves an older paper's files.
+ * `--help` prints its usage, a dry run says what it would do and runs
+ * nothing, and `--estimate` is refused: there is no model call to price.
+ */
+async function dispatchPlumbing(verb: PlumbingVerb, argv: string[], wordAt: number): Promise<void> {
+  const { command: cmd, dryRun } = await PLUMBING_LOADERS[verb]();
+  const argsDef = await argsDefOf(cmd);
+  const read = await readCommandWords(verb, argv, wordAt, () => Promise.resolve(argsDef));
+  if (read === null) return;
+  const { globals, words } = read;
+  if (wantsHelp(words)) {
+    process.stdout.write(`${await renderUsage(cmd, command)}\n`);
+    return;
+  }
+  if (globals.get('estimate') === true) {
+    process.stderr.write(`pensmith ${verb}: --estimate projects what a step's model calls would cost, and ${verb} calls no model; leave it out.\n`);
+    process.exitCode = EXIT_REFUSED;
+    return;
+  }
+  if (globals.get('offline') === true) process.env['PENSMITH_OFFLINE'] = '1';
+  // A usage mistake, here or in the run, is refused by dispatch as any command's is.
+  if (globals.get('dry-run') === true || isDryRun()) {
+    // Parsed as the run would parse them, so a usage mistake reads the same.
+    const typed = (parseArgs(words, argsDef) as { _?: unknown })._;
+    const named = (Array.isArray(typed) ? typed : []).filter((w): w is string => typeof w === 'string' && /^[a-z0-9-]+$/.test(w));
+    const { renderDryRun } = await import('./lib/dry-run.js');
+    const step = { command: ['pensmith', verb, ...named].join(' '), ...dryRun };
+    process.stdout.write(renderDryRun(`pensmith --dry-run: would run \`${step.command}\`.`, step));
+    return;
+  }
+  await runCommand(cmd, { rawArgs: words });
+}
+
+/**
  * Applies global-flag setup, the yolo cap pre-flight, and the --estimate
  * preview BEFORE any verb runs, then dispatches exactly once (explicit verb →
  * citty's runCommand; bare → resolveNextAction + dispatchVerb).
@@ -525,26 +620,19 @@ async function dispatchArgv(argv: string[]): Promise<void> {
   const wordAt = commandWordIndex(argv);
   if (wordAt !== -1) {
     const word = argv[wordAt] ?? '';
+    // A plumbing command takes a path of its own: nothing below is for it.
+    const plumbing = plumbingVerb(word);
+    if (plumbing !== null) return dispatchPlumbing(plumbing, argv, wordAt);
     const verb = canonicalVerb(word);
     if (verb === null) {
       process.stderr.write(`${unknownVerbMessage(word)}\n`);
       process.exitCode = EXIT_REFUSED;
       return;
     }
-    const before = readFlags(argv.slice(0, wordAt), GLOBAL_FLAGS, NO_OPTIONS, DISPATCHER_FLAGS);
-    if (!('rest' in before)) {
-      refuseFlags(before, (flag) => optionBeforeVerbMessage(verb, flag, EVERY_COMMAND_OPTIONS));
-      return;
-    }
-    const options = commandOptions(await verbArgsDef(verb));
-    const after = readFlags(argv.slice(wordAt + 1), GLOBAL_FLAGS, options, DISPATCHER_FLAGS_AFTER_VERB);
-    if (!('rest' in after)) {
-      refuseFlags(after, (flag) => unknownVerbOptionMessage(verb, flag, options.shown, EVERY_COMMAND_OPTIONS));
-      return;
-    }
+    const read = await readCommandWords(verb, argv, wordAt, () => verbArgsDef(verb));
+    if (read === null) return;
     // An alias is rewritten to its verb so it takes exactly the verb's arguments.
-    const globals = new Map([...before.globals, ...after.globals]);
-    argv = [verb, ...globalsOn(globals), ...dispatcherFlags(before), ...after.rest];
+    argv = [verb, ...globalsOn(read.globals), ...read.words];
   } else {
     // With no command word, only the root flags mean anything. A typo such as
     // `--verison` used to be dropped and the next step run in its place.

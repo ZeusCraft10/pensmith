@@ -15,14 +15,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, existsSync } from 'node:fs';
-import { UX02_VERBS } from '../bin/lib/verbs.js';
+import { PLUMBING_VERBS, UX02_VERBS } from '../bin/lib/verbs.js';
 import { command } from '../bin/pensmith.js';
 
 // WR-03: derived from the single-source-of-truth list. Length-locked to 18
 // here (UX-02's 16 plus `ack` and `gate`) so a new verb is a deliberate change.
 const EXPECTED_VERBS: readonly string[] = UX02_VERBS;
 
-test('TIER-04: dispatcher registers exactly 18 verbs (UX-02 canonical 16 plus ack and gate, runtime introspection)', () => {
+// The dispatcher also registers the plumbing commands: the ones the session's
+// loop runs and no person types. They are no part of the 18.
+const REGISTERED: readonly string[] = [...UX02_VERBS, ...PLUMBING_VERBS];
+
+test('TIER-04: dispatcher registers exactly the 18 verbs (UX-02 canonical 16 plus ack and gate) and the plumbing commands (runtime introspection)', () => {
   // WR-06: introspect the actual citty CommandDef instead of regex-scanning
   // the source. command.subCommands is the Resolvable<SubCommandsDef> citty
   // will dispatch from — its keys are the verbs the user can actually invoke.
@@ -32,17 +36,19 @@ test('TIER-04: dispatcher registers exactly 18 verbs (UX-02 canonical 16 plus ac
     `command.subCommands must be a Record, got ${typeof subCommands}`,
   );
   const registeredVerbs = Object.keys(subCommands as Record<string, unknown>).sort();
-  const expectedSorted = [...EXPECTED_VERBS].sort();
+  const expectedSorted = [...REGISTERED].sort();
   assert.deepEqual(
     registeredVerbs,
     expectedSorted,
-    `dispatcher verbs must equal the canonical 18 — got ${JSON.stringify(registeredVerbs)}, expected ${JSON.stringify(expectedSorted)}`,
+    `dispatcher verbs must equal the canonical 18 plus the plumbing commands — got ${JSON.stringify(registeredVerbs)}, expected ${JSON.stringify(expectedSorted)}`,
   );
   assert.equal(
-    registeredVerbs.length,
+    EXPECTED_VERBS.length,
     18,
-    `dispatcher must register exactly 18 verbs (UX-02's 16 plus ack and gate), got ${registeredVerbs.length}`,
+    `the verbs a person types must stay exactly 18 (UX-02's 16 plus ack and gate), got ${EXPECTED_VERBS.length}`,
   );
+  assert.deepEqual([...PLUMBING_VERBS], ['submit'], 'a new plumbing command is a deliberate change');
+  for (const verb of PLUMBING_VERBS) assert.ok(!EXPECTED_VERBS.includes(verb), `${verb} is plumbing, not one of the 18`);
   // Each value must be a loader function — citty's subCommands entries are
   // Resolvable<CommandDef>, i.e. CommandDef | (() => CommandDef | Promise<CommandDef>).
   // bin/pensmith.ts uses the function form for every verb (lazy-load).
