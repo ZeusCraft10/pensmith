@@ -448,8 +448,11 @@ test('calls running at the same time each hold their estimate against the cap, s
       return 'refused';
     },
   ));
-  // Wait until every call has either reached the provider or been refused.
-  for (let i = 0; i < 500 && started + refusals.length < 5; i++) await new Promise((r) => setTimeout(r, 2));
+  // Wait until every call has either reached the provider or been refused. The checks take turns and each reads
+  // the ledger, so on a busy machine the last refusal can be more than a second away: the limit is there only so
+  // that a call that never settles fails the test, and it is long.
+  const giveUpAt = Date.now() + 30_000;
+  while (started + refusals.length < 5 && Date.now() < giveUpAt) await new Promise((r) => setTimeout(r, 2));
   assert.equal(started, 2, 'only the calls whose estimates fit under the cap together reach the provider');
   assert.equal(refusals.length, 3);
   for (const e of refusals) {
