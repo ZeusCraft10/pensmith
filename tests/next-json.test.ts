@@ -76,8 +76,8 @@ const COMMAND_TEXT = /`|\bpensmith\s|\bnode\s|(^|\s)--[a-z]|\b(?:next|new|resear
 /**
  * `next --json` in `root`: exit 0, nothing on stderr, exactly one line on
  * stdout that parses with the exported schema and holds no command string,
- * the same bytes when it is asked again, and no file of the paper changed but
- * its logs. Returns what it printed.
+ * the same bytes, exit status and empty stderr when it is asked again, and no
+ * file of the paper changed but its logs. Returns what it printed.
  */
 function issue(root: string, extra: readonly string[] = [], env: Env = {}): Envelope {
   const before = paperFiles(root);
@@ -93,6 +93,8 @@ function issue(root: string, extra: readonly string[] = [], env: Env = {}): Enve
   assert.equal(realpathSync(envelope.paper), realpathSync(root), 'the paper is this folder');
   for (const s of stringsIn(envelope)) assert.doesNotMatch(s, /pensmith |node /, `no string holds a command: ${JSON.stringify(s)}`);
   const second = cli(root, ['next', '--json', ...extra], env);
+  assert.equal(second.status, 0, `exit 0 when it is asked again\n${second.stderr}`);
+  assert.equal(second.stderr, '', 'nothing is printed beside the action when it is asked again');
   assert.equal(second.stdout, first.stdout, 'a second call prints the same object');
   assert.deepEqual(paperFiles(root), before, 'it applies nothing: no file of the paper changed but its logs');
   return envelope;
@@ -338,8 +340,7 @@ for (const code of ATTENTION_CODES) {
     const stage = ATTENTION_STAGES[code];
     const root = await stage.build();
     const flags = stage.flags ?? [];
-    const envelope = issue(root, flags, { CLAUDECODE: '1', ...stage.env });
-    const stop = asStop(envelope.action);
+    const stop = asStop(issue(root, flags, { CLAUDECODE: '1', ...stage.env }).action);
     assert.deepEqual([stop.reason, stop.code], [c.reason, code]);
     for (const [verb, args] of c.can) assert.ok(offers(stop, verb, args), `offers ${verb} ${args.join(' ')}: ${JSON.stringify(stop.user_can)}`);
     if (c.names) assert.match(stop.message, c.names);
@@ -348,9 +349,9 @@ for (const code of ATTENTION_CODES) {
     } else {
       assert.equal(stop.report, null);
     }
-    // issue() held stderr to nothing and stdout to this one object, so the envelope is all that was said.
-    const said = JSON.stringify(envelope);
-    for (const text of c.hidden ?? []) assert.ok(!said.includes(text), `${JSON.stringify(text)} is not repeated:\n${said}`);
+    // Asked once more, with the log of the earlier answers in place: neither stream repeats the paper's own text.
+    const said = cli(root, ['next', '--json', ...flags], { CLAUDECODE: '1', ...stage.env });
+    for (const text of c.hidden ?? []) assert.ok(!(said.stdout + said.stderr).includes(text), `${JSON.stringify(text)} is not repeated:\n${said.stdout}${said.stderr}`);
     // The terminal keeps the router's own words for the same state.
     const status = cli(root, ['status', ...flags], stage.env);
     assert.match(status.stdout + status.stderr, c.terminal ?? /attention/);
