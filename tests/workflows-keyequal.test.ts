@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, existsSync } from 'node:fs';
-import { UX02_VERBS } from '../bin/lib/verbs.js';
+import { PLUMBING_VERBS, UX02_VERBS } from '../bin/lib/verbs.js';
 import { command } from '../bin/pensmith.js';
 
 // WR-03 + WR-06 (cross-AI review): derived from the single source of truth
@@ -66,8 +66,12 @@ test('ARCH-01: workflow filenames are bijective with dispatcher verbs (runtime i
   // its keys are the verbs the user can actually invoke. Failure here means
   // a workflow file has no matching subCommand at runtime (or vice versa),
   // regardless of how the dispatcher source happens to be formatted.
+  // The dispatcher also registers the plumbing commands, which the session's
+  // loop runs and no person types: they have no workflow file.
   const subCommands = command.subCommands as Record<string, unknown>;
-  const dispatcherVerbs = Object.keys(subCommands).sort();
+  const registered = Object.keys(subCommands).sort();
+  assert.deepEqual(registered, [...UX02_VERBS, ...PLUMBING_VERBS].sort(), 'the dispatcher registers the user verbs and the plumbing commands, and nothing else');
+  const dispatcherVerbs = registered.filter((v) => !(PLUMBING_VERBS as readonly string[]).includes(v));
   const fileVerbs = readdirSync('workflows')
     .filter((f) => f.endsWith('.md'))
     .map((f) => f.replace(/\.md$/, ''))
