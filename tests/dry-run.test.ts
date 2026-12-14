@@ -30,7 +30,7 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { Resolved } from '../bin/lib/actions/resolve.js';
 import { EnvelopeSchema, type Action } from '../bin/lib/actions/types.js';
 import { atomicAppendFile, atomicRename, atomicWriteFile, DryRunWriteError } from '../bin/lib/atomic-write.js';
@@ -326,6 +326,44 @@ test('dry run: PENSMITH_DRY_RUN=1 in the environment is a dry run too', async ()
   // Otherwise the verb would run, call the model, and only then fail to save.
   const root = paperMidway();
   await assertDryRunChangesNothing(['write', '1'], root, [/would run `pensmith write 1`/], { PENSMITH_DRY_RUN: '1' });
+});
+
+test('dry run: it turns the network off in its own environment, so whatever it starts is offline too; a real run is left as the person set it', async () => {
+  // A dry run is offline because it sets PENSMITH_OFFLINE=1 for its own
+  // process (network-mode.ts), and a process started from it is handed the
+  // same environment. A module loaded with the CLI writes down, as the process
+  // ends, what the variable held.
+  const dir = mkdtempSync(join(tmpdir(), 'pensmith-dry-run-env-'));
+  const preload = join(dir, 'report-offline.mjs');
+  writeFileSync(preload, [
+    "import { writeFileSync } from 'node:fs';",
+    "import { isMainThread } from 'node:worker_threads';",
+    "if (isMainThread) process.on('exit', () => writeFileSync(process.env.REPORT_TO, JSON.stringify(process.env.PENSMITH_OFFLINE ?? null)));",
+    '',
+  ].join('\n'));
+  const nodeOptions = [process.env['NODE_OPTIONS'], `--import ${pathToFileURL(preload).href}`].filter(Boolean).join(' ');
+  const root = paperMidway();
+  const home = mkdtempSync(join(tmpdir(), 'pensmith-dry-run-home-'));
+  const listener = await countingListener();
+  let runs = 0;
+  /** What PENSMITH_OFFLINE held when `pensmith <args>` ended; null when it was not set. */
+  const offlineAtExit = async (args: string[], extraEnv: Record<string, string> = {}): Promise<string | null> => {
+    const report = join(dir, `seen-${(runs += 1)}.json`);
+    const r = await runCli(args, root, home, listener.url, { NODE_OPTIONS: nodeOptions, REPORT_TO: report, ...extraEnv });
+    assert.ok(existsSync(report), `pensmith ${args.join(' ')} ended without the report: stdout=${r.stdout} stderr=${r.stderr}`);
+    return JSON.parse(readFileSync(report, 'utf8')) as string | null;
+  };
+  try {
+    assert.equal(await offlineAtExit(['--dry-run']), '1', 'a dry run of the next step');
+    assert.equal(await offlineAtExit(['verify', '1', '--dry-run']), '1', 'a dry run of a named step');
+    assert.equal(await offlineAtExit(['write', '1'], { PENSMITH_DRY_RUN: '1' }), '1', 'a dry run asked for in the environment');
+    assert.equal(await offlineAtExit(['status', '--offline']), '1', '--offline, typed by the person');
+    // Only a dry run and --offline do it: a real run has the network the person left it.
+    assert.equal(await offlineAtExit(['status']), null, 'a real run');
+    assert.equal(listener.connections(), 0, 'none of these makes a request');
+  } finally {
+    await listener.close();
+  }
 });
 
 test('dry run: `new --from` in an empty folder creates no paper', async () => {
