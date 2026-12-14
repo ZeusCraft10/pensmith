@@ -173,6 +173,21 @@ interface Judged {
 
 /** Steps 5 to 8 for the answer `text` to `record`, with the role's `context` as read from the paper now. */
 function judge(paperRoot: string, record: ActionRecord, context: unknown, text: string): Judged {
+  try {
+    return judgeAnswer(paperRoot, record, context, text);
+  } catch (e) {
+    // JSON nested thousands of levels deep parses, and nothing can then walk
+    // it: not the schema, and not the code that shows it to the next attempt.
+    // It is an answer that is not the one asked for, like any other.
+    if (!(e instanceof RangeError)) throw e;
+    return {
+      problems: ['the output file holds JSON that is nested too deeply to be read: "result" must be the one object the instructions ask for'],
+      shown: '(The answer is not shown: it is nested too deeply to be read.)',
+    };
+  }
+}
+
+function judgeAnswer(paperRoot: string, record: ActionRecord, context: unknown, text: string): Judged {
   const role = roleNamed(record.role)!;
   const fail = (problem: string, shown: string = text, nonce: string | null = null): Judged => {
     const secrets = secretsOf(paperRoot, record, nonce);

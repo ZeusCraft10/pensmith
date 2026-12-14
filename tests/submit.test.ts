@@ -278,14 +278,18 @@ test('a missing answer file, a link, an empty file, an oversized one and bytes t
 });
 
 test('an answer with the wrong nonce, the wrong action id, or text that is not JSON is a failed attempt', async () => {
-  const wrong: Array<[string, (a: AgentAction, nonce: string, output: string) => void]> = [
+  // JSON that parses, and is nested deeper than anything can walk it.
+  const deep = '['.repeat(20_000) + ']'.repeat(20_000);
+  const wrong: Array<[string, (a: AgentAction, nonce: string, output: string) => void, RegExp?]> = [
     ['wrong nonce', (a, _n, output) => writeFileSync(output, JSON.stringify({ action: a.id, nonce: '0'.repeat(32), result: GOOD }))],
     ['wrong action id', (a, nonce, output) => writeFileSync(output, JSON.stringify({ action: a.id.replace(/.$/, (c) => (c === '0' ? '1' : '0')), nonce, result: GOOD }))],
     ['not JSON', (a, nonce, output) => writeFileSync(output, `Here is the draft:\n${JSON.stringify({ action: a.id, nonce, result: GOOD })}`)],
     ['fenced JSON', (a, nonce, output) => writeFileSync(output, '```json\n' + JSON.stringify({ action: a.id, nonce, result: GOOD }) + '\n```\n')],
     ['an array', (a, nonce, output) => writeFileSync(output, JSON.stringify([{ action: a.id, nonce, result: GOOD }]))],
+    ['a result nested too deeply', (a, nonce, output) => writeFileSync(output, `{"action": "${a.id}", "nonce": "${nonce}", "result": ${deep}}`), /nested too deeply/],
+    ['an error nested too deeply', (a, nonce, output) => writeFileSync(output, `{"action": "${a.id}", "nonce": "${nonce}", "error": ${deep}}`), /nested too deeply/],
   ];
-  for (const [name, write] of wrong) {
+  for (const [name, write, why] of wrong) {
     const p = await plannedPaper();
     const action = await issue(p);
     const { nonce, output } = howToAnswer(action);
@@ -293,10 +297,13 @@ test('an answer with the wrong nonce, the wrong action id, or text that is not J
     const r = cli(p.root, ['submit', action.id]);
     assert.equal(r.status, 0, `${name}: ${r.stderr}`);
     assert.deepEqual(printed(r), { ...REPAIR, problems: 1 }, name);
-    const rec = record(p, action);
-    assert.deepEqual([rec['status'], rec['attempt']], ['open', 2], name);
+    const rec = record(p, action) as { status: string; attempt: number; refused: Array<{ problems: string[] }> };
+    assert.deepEqual([rec.status, rec.attempt], ['open', 2], name);
+    if (why) assert.match(rec.refused[0]!.problems[0]!, why, name);
     assert.ok(!existsSync(join(p.section, 'DRAFT.md')), name);
     assert.equal(statusOf(p), 'writing', name);
+    // Its thousands of brackets are not carried into the brief of the next attempt.
+    if (why) assert.ok(!howToAnswer(action).brief.includes('['.repeat(50)), name);
   }
 });
 
