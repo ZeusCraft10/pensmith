@@ -31,12 +31,11 @@ import { actionRecordFile, actionWorkDir, paperActionsLog, pensmithDataDir } fro
 import { recordReviseOutcome } from '../bin/lib/revise-outcome.js';
 import { UX02_VERBS } from '../bin/lib/verbs.js';
 import { isolatedCliEnv, type CliStreams } from './lib/cli-env.js';
-import { fileHashes } from './lib/files.js';
+import { fileHashes, gitIgnored } from './lib/files.js';
 import {
   A2020, ATTENTION_STAGES, candidatesWaiting, compiled, emptyFolder, exported, exportWaiting, JOURNEY, OUTLINE_HEAD, outlineWaiting, paper, PLANTED,
-  repairWaiting, replacementWaiting, scopesWaiting, sectionFolder, SECTIONS, started,
+  repairWaiting, replacementWaiting, scopesWaiting, sectionFolder, started,
 } from './lib/paper-stages.js';
-import { writeCompileManifestFixture } from './lib/verification-fixture.js';
 
 const PENSMITH_TS = fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url));
 const TSX_LOADER = import.meta.resolve('tsx');
@@ -737,10 +736,7 @@ test('a paper whose .gitignore is older gets work/ ignored when a question is ha
   assert.equal(gate.show.length, 1, 'the question has text to show first');
   assert.ok(readFileSync(gitignore, 'utf8').startsWith(older), 'the lines it had are kept');
 
-  assert.equal(spawnSync('git', ['init', '-q'], { cwd: root }).status, 0);
-  // check-ignore exits 0 for a path that is ignored and 1 for one that is not.
-  const ignored = spawnSync('git', ['check-ignore', '-q', '--no-index', relative(root, gate.show[0]!)], { cwd: root }).status;
-  assert.equal(ignored, 0, 'the text shown is kept out of git, as a brief is');
+  assert.ok(gitIgnored(root, gate.show[0]!), 'the text shown is kept out of git, as a brief is');
 });
 
 test('a first description short in characters and long in lines is cut to 8 lines of 69', async () => {
@@ -902,10 +898,7 @@ test('a kept export confirmation is about one compile: once a section changes af
 /** A compiled paper whose text cites nothing, so that every check done makes passes with no registry to ask. */
 async function compiledCitingNothing(): Promise<string> {
   const plain = (n: number): string => `Section ${n} says something plain.\n`;
-  const root = paper({ 1: { status: 'verified', draft: plain(1) }, 2: { status: 'verified', draft: plain(2) } });
-  writeFileSync(join(root, '.paper', 'DRAFT.md'), `# Paper\n\n${plain(1)}\n${plain(2)}`);
-  await writeCompileManifestFixture(root, SECTIONS);
-  return root;
+  return compiled(paper({ 1: { status: 'verified', draft: plain(1) }, 2: { status: 'verified', draft: plain(2) } }), `# Paper\n\n${plain(1)}\n${plain(2)}`);
 }
 
 test('inside Claude Code the `run done` handed out keeps the export for a terminal, says so in the stop\'s words, and names no command to answer it', async () => {

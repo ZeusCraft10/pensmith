@@ -24,6 +24,7 @@ import { writeExportRecord } from '../../bin/lib/export-record.js';
 import { exportBinding } from '../../bin/lib/gate-binding.js';
 import { openGate, type GateRecord } from '../../bin/lib/gates.js';
 import type { NetworkMode } from '../../bin/lib/network-mode.js';
+import type { ProposedOutline } from '../../bin/lib/outline-store.js';
 import { recordReviseOutcome } from '../../bin/lib/revise-outcome.js';
 import type { AttentionCode } from '../../bin/lib/router.js';
 import { fileSha256, sha256 } from '../../bin/lib/verify/verification-record.js';
@@ -76,9 +77,13 @@ export function paper(specs: Partial<Record<number, SectionSpec>> = {}): string 
   return root;
 }
 
-/** Compile `root` as compile would record it: .paper/DRAFT.md from the section drafts, and the manifest. */
-export async function compiled(root: string): Promise<string> {
-  writeFileSync(join(root, '.paper', 'DRAFT.md'), '# Paper\n\nSection 1 rests on prior work [@a2020].\n\nSection 2 rests on prior work [@a2020].\n');
+/**
+ * Compile `root` as compile would record it: .paper/DRAFT.md from the section
+ * drafts (`draft`, by default what the default sections compile to), and the
+ * manifest.
+ */
+export async function compiled(root: string, draft = '# Paper\n\nSection 1 rests on prior work [@a2020].\n\nSection 2 rests on prior work [@a2020].\n'): Promise<string> {
+  writeFileSync(join(root, '.paper', 'DRAFT.md'), draft);
   await writeCompileManifestFixture(root, SECTIONS);
   return root;
 }
@@ -187,7 +192,7 @@ export function draftedUnderLongSlug(): string {
 // what a decision is about is checked against them.
 
 /** An outline as its author proposes one, with a section for each title. */
-export function proposedOutline(titles: readonly string[]): { title: string; thesis: string; sections: Array<Record<string, unknown>> } {
+export function proposedOutline(titles: readonly string[]): ProposedOutline {
   return {
     title: 'Islands and Holes',
     thesis: 'A large enough point set holds an empty polygon.',
@@ -199,7 +204,7 @@ export function proposedOutline(titles: readonly string[]): { title: string; the
 
 /** A researched paper whose proposed outline, with these section titles, waits for the user's approval. */
 export async function outlineWaiting(titles: readonly string[] = ['Introduction', 'Methods'], files: Record<string, string> = {}): Promise<{ root: string; record: GateRecord }> {
-  return proposalWaiting(started({ 'RESEARCH.md': '# Research\n', ...files }), titles, false);
+  return keepOutlineProposal(started({ 'RESEARCH.md': '# Research\n', ...files }), proposedOutline(titles), false);
 }
 
 /**
@@ -208,12 +213,13 @@ export async function outlineWaiting(titles: readonly string[] = ['Introduction'
  * waits for the user's approval. The router's next step is to plan section 1.
  */
 export async function replacementWaiting(titles: readonly string[] = ['Introduction', 'Methods']): Promise<{ root: string; record: GateRecord }> {
-  return proposalWaiting(noDraft('stub'), titles, true);
+  return keepOutlineProposal(noDraft('stub'), proposedOutline(titles), true);
 }
 
-/** Keep an outline proposal with these section titles in `root`, as outline does with no terminal to ask in, made with or without --force. */
-async function proposalWaiting(root: string, titles: readonly string[], force: boolean): Promise<{ root: string; record: GateRecord }> {
+/** Keep `proposal` in `root` for the user's approval, as outline does with no terminal to ask in, made with or without --force. */
+export async function keepOutlineProposal(root: string, proposal: ProposedOutline, force: boolean): Promise<{ root: string; record: GateRecord }> {
   const pdir = join(root, '.paper');
+  const titles = proposal.sections.map((s) => s.title);
   const record = await openGate(root, {
     gate: 'outline',
     args: { force, 'no-counter': false },
@@ -225,7 +231,7 @@ async function proposalWaiting(root: string, titles: readonly string[], force: b
       outline_json_sha256: fileSha256(join(pdir, 'OUTLINE.json')),
       outline_md_sha256: fileSha256(join(pdir, 'OUTLINE.md')),
     },
-    payload: { proposal: proposedOutline(titles) },
+    payload: { proposal },
     shown: { pending: 'outline-approval', extra: { outline: titles.map((t, i) => `${i + 1}. ${t}`).join('\n') } },
   });
   return { root, record };

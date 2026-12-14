@@ -755,13 +755,15 @@ export const doneCommand = defineCommand({
     // One read of the manuscript and of the bibliography: the gate, the
     // checks and the export all use these bytes.
     const draftMd = draftBytes.toString('utf8');
-    let bibText: string;
+    // null when the paper has no CITATIONS.bib, which is an empty library.
+    let bibRead: string | null;
     try {
-      bibText = readBibText(paperRoot) ?? '';
+      bibRead = readBibText(paperRoot);
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code ?? (err instanceof Error ? err.message : String(err));
       return refuseExport('export refused (the bibliography cannot be checked)', [`.paper/CITATIONS.bib could not be read (${code})`]);
     }
+    const bibText = bibRead ?? '';
     const blocking = await runExportBlockingGate(paperRoot, draftBytes, bibText);
     if (blocking.blocked) {
       return refuseExport('export refused (the compiled draft is not what a gated compile produced, a section is unverified, or text is placeholder)', blocking.reasons);
@@ -818,8 +820,8 @@ export const doneCommand = defineCommand({
     // is the consent the kept audit asked for, so the audit runs again with it.
     const stagedPath = paperFinalStagedFile(paperRoot);
     // What a confirmation is about, with the hash of the humanized text staged for it.
-    // The compile is the one the blocking gate above checked the draft against.
-    const compile = currentCompileSha256(paperRoot);
+    // The compile is the one the blocking gate above checked these bytes against.
+    const compile = currentCompileSha256(paperRoot, { draft: draftBytes, bibText: () => bibRead });
     const bindingTo = (stagedSha256: string | null): ReturnType<typeof exportBinding> => exportBinding(draftBytes, bibText, format, args.raw === true, stagedSha256, compile);
     const keptGate = readGate(paperRoot, 'export');
     let audit: ExportAudit | null = null;

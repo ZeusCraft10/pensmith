@@ -79,12 +79,16 @@ function bindingNow(paperRoot: string, record: GateRecord): Binding | null {
     }
     case 'export': {
       const { format, raw } = record.args;
+      if (typeof format !== 'string') return null;
       const draft = readFileOrNullSync(join(paperDir(paperRoot), 'DRAFT.md'));
+      if (draft === null) return null;
+      // CITATIONS.bib is read once, when it is first compared or bound.
+      let bib: string | null | undefined;
+      const bibText = (): string | null => (bib === undefined ? (bib = readFileOrNullSync(join(paperDir(paperRoot), 'CITATIONS.bib'), 'utf8')) : bib);
       // A compiled draft the paper has moved on from is not one to confirm: the router's step comes first.
-      const compiled = currentCompileSha256(paperRoot);
-      if (draft === null || typeof format !== 'string' || compiled === null) return null;
-      const bibText = readFileOrNullSync(join(paperDir(paperRoot), 'CITATIONS.bib'), 'utf8') ?? '';
-      return exportBinding(draft, bibText, format, raw === true, fileSha256(paperFinalStagedFile(paperRoot)), compiled);
+      const compiled = currentCompileSha256(paperRoot, { draft, bibText });
+      if (compiled === null) return null;
+      return exportBinding(draft, bibText() ?? '', format, raw === true, fileSha256(paperFinalStagedFile(paperRoot)), compiled);
     }
   }
 }

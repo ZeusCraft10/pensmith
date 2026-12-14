@@ -16,13 +16,15 @@ import { paperDir, workFolderFile } from './paths.js';
 /**
  * Write `text` to `file`, a file directly in a work folder of the paper at
  * `paperRoot`, once the paper's .gitignore keeps work folders out of git. A
- * file that already holds `text` is not written again. Throws for a path
- * that is not in a work folder: nothing else is written this way.
+ * file that already holds `text` is not written again, unless `skipIfSame`
+ * is false: a text that is new every time (a brief, with its fresh nonce)
+ * is written without reading what it replaces. Throws for a path that is not
+ * in a work folder: nothing else is written this way.
  */
-export async function writeWorkFile(paperRoot: string, file: string, text: string): Promise<void> {
+export async function writeWorkFile(paperRoot: string, file: string, text: string, { skipIfSame = true }: { skipIfSame?: boolean } = {}): Promise<void> {
   if (workFolderFile(path.relative(paperDir(paperRoot), file).split(path.sep)) === null) {
     throw new Error('only a file directly in a work folder of its own is written as one');
   }
   await ensurePaperGitignore(paperRoot);
-  if (readFileOrNullSync(file, 'utf8') !== text) await atomicWriteFile(file, text);
+  if (!skipIfSame || readFileOrNullSync(file, 'utf8') !== text) await atomicWriteFile(file, text);
 }

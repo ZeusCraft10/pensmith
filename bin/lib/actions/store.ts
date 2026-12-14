@@ -162,8 +162,8 @@ export function agentActionOf(paperRoot: string, record: ActionRecord): AgentAct
  * section's title, purpose or word target, the paper's title or thesis, the
  * voice, the template.
  */
-export function bindingOf(prepared: Pick<Prepared<unknown>, 'binding' | 'prompt'>): Record<string, string> {
-  return { ...prepared.binding, first_prompt: promptSha256(prepared.prompt) };
+export function bindingOf(prepared: Pick<Prepared<unknown>, 'binding' | 'prompt'>, promptHash = promptSha256(prepared.prompt)): Record<string, string> {
+  return { ...prepared.binding, first_prompt: promptHash };
 }
 
 /** The request the action was issued for, as its role is asked again. */
@@ -186,18 +186,25 @@ type AttemptFields = Pick<ActionRecord, 'attempt' | 'nonce_sha256' | 'brief_sha2
 
 /**
  * Write the brief of attempt `attempt` of the action at `place` for
- * `prompt`, under a new nonce, and return what the record says of that
- * attempt from then on (not yet written).
+ * `prompt` (whose promptSha256 is `promptHash`), under a new nonce, and
+ * return what the record says of that attempt from then on (not yet written).
  */
-export async function writeAttempt(paperRoot: string, place: ActionPlace, attempt: number, prompt: PromptParts): Promise<AttemptFields> {
+export async function writeAttempt(
+  paperRoot: string,
+  place: ActionPlace,
+  attempt: number,
+  prompt: PromptParts,
+  promptHash = promptSha256(prompt),
+): Promise<AttemptFields> {
   const nonce = newNonce();
   const brief = renderBrief(prompt, { id: place.id, nonce, output: outputFile(paperRoot, { ...place, attempt }) });
-  await writeWorkFile(paperRoot, briefFile(paperRoot, place), brief);
+  // A new nonce makes every brief new, so the one it replaces is not read first.
+  await writeWorkFile(paperRoot, briefFile(paperRoot, place), brief, { skipIfSame: false });
   return {
     attempt,
     nonce_sha256: sha256(nonce),
     brief_sha256: sha256(brief),
-    prompt_sha256: promptSha256(prompt),
+    prompt_sha256: promptHash,
     prompt: promptShape(prompt),
   };
 }
@@ -319,6 +326,8 @@ export async function issueAgentAction(paperRoot: string, request: IssueRequest)
         await role.undo(root, asked, restore);
         return after;
       }
+      // The first attempt asks the prompt the action is bound to: it is hashed once for both.
+      const firstPrompt = promptSha256(after.prepared.prompt);
       making = {
         $schemaVersion: 1,
         id: actionId(role.name, folder, randomHex(4)),
@@ -328,7 +337,7 @@ export async function issueAgentAction(paperRoot: string, request: IssueRequest)
         token: randomHex(16),
         status: 'open',
         max_attempts: role.maxAttempts,
-        binding: bindingOf(after.prepared),
+        binding: bindingOf(after.prepared, firstPrompt),
         inputs: after.prepared.inputs,
         force: asked.force,
         restore,
@@ -337,7 +346,7 @@ export async function issueAgentAction(paperRoot: string, request: IssueRequest)
         issued_at: new Date().toISOString(),
         closed_at: null,
       };
-      const record = await writeActionRecord(root, { ...making, ...(await writeAttempt(root, making, 1, after.prepared.prompt)) });
+      const record = await writeActionRecord(root, { ...making, ...(await writeAttempt(root, making, 1, after.prepared.prompt, firstPrompt)) });
       return { ok: true, action: agentActionOf(root, record), reissued: false };
     } catch (err) {
       await abandon(root, role, asked, restore, making);

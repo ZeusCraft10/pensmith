@@ -21,14 +21,12 @@ import { createHash } from 'node:crypto';
 import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative, sep } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { readBrief } from '../bin/lib/actions/brief.js';
 import { ROLE_NAMES, roleNamed } from '../bin/lib/actions/roles.js';
 import { closeAction, issueAgentAction, readActionRecord, requestOf, type Issued } from '../bin/lib/actions/store.js';
-import { outlineBinding } from '../bin/lib/gate-binding.js';
-import { openGate } from '../bin/lib/gates.js';
 import { submitAction } from '../bin/lib/actions/submit.js';
 import type { AgentAction } from '../bin/lib/actions/types.js';
 import { importBibliography, updateLibrary } from '../bin/lib/library.js';
@@ -38,9 +36,10 @@ import { lastCheckedOutline } from '../bin/lib/outline-read.js';
 import { renderPlan, sectionEntry } from '../bin/lib/plan-store.js';
 import { parseFrontmatter } from '../bin/lib/frontmatter.js';
 import { isolatedCliEnv, type CliStreams } from './lib/cli-env.js';
-import { fileHashes } from './lib/files.js';
+import { fileHashes, gitIgnored } from './lib/files.js';
 import { runToolHook, toolDecision } from './lib/hook.js';
 import { hookPayload, withToolPath } from './lib/hook-payload.js';
+import { keepOutlineProposal } from './lib/paper-stages.js';
 import { corpusEntries } from './lib/verify-cli.js';
 import { MAX_WORK_ATTEMPTS } from '../bin/lib/paths.js';
 
@@ -260,16 +259,7 @@ test('an approved outline that changes only the section\'s purpose supersedes th
   // A replacement outline kept for the user's approval, as `outline --force` keeps one: the same sections, and section 1 for a new purpose.
   const purpose = 'Section 1, now for the history of array programming.';
   const proposal = twoSections(p.slug, purpose);
-  const kept = await openGate(p.root, {
-    gate: 'outline',
-    args: { force: true, 'no-counter': false },
-    summary: 'Replace the paper\'s outline with this one of 2 section(s)?',
-    options: ['approve', 'reject'],
-    default: ['reject'],
-    binding: outlineBinding(p.root),
-    payload: { proposal },
-    shown: { pending: 'outline-approval', extra: { outline: '' } },
-  });
+  const { record: kept } = await keepOutlineProposal(p.root, proposal, true);
   const approved = cli(p.root, ['gate', 'answer', kept.ref, 'approve']);
   assert.equal(approved.status, 0, approved.stdout + approved.stderr);
   assert.equal(sectionEntry(lastCheckedOutline(p.root), 1, p.slug).purpose, purpose, 'the approval applied the new purpose');
@@ -1014,11 +1004,8 @@ test('a .gitignore that takes the records back in with a line below the engine\'
   const action = await issue(p);
   assert.equal(readFileSync(gitignore, 'utf8'), own);
 
-  assert.equal(spawnSync('git', ['init', '-q'], { cwd: p.root }).status, 0);
-  // check-ignore exits 0 for a path that is ignored and 1 for one that is not.
-  const ignored = (file: string): number | null => spawnSync('git', ['check-ignore', '-q', '--no-index', relative(p.root, file)], { cwd: p.root }).status;
-  assert.equal(ignored(join(p.paper, 'actions', 'sections', p.folder, `${action.id}.json`)), 1, 'the record is not ignored');
-  assert.equal(ignored(action.brief), 0, 'the brief is');
+  assert.equal(gitIgnored(p.root, join(p.paper, 'actions', 'sections', p.folder, `${action.id}.json`)), false, 'the record is not ignored');
+  assert.equal(gitIgnored(p.root, action.brief), true, 'the brief is');
 });
 
 test('an error from the engine’s own checks is not taken for a deep answer: submit fails and uses no attempt', async () => {
