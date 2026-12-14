@@ -879,8 +879,8 @@ test('a waiting export is a question in a terminal; inside Claude Code, with not
 /** `action` as a run of `verb` with `args`, whatever its reason. */
 function assertRun(action: Action, verb: string, args: readonly string[]): void {
   assert.equal(action.type, 'run', JSON.stringify(action));
-  const { why: _why, ...step } = action as Extract<Action, { type: 'run' }>;
-  assert.deepEqual(step, { type: 'run', verb, args: [...args] });
+  const run = action as Extract<Action, { type: 'run' }>;
+  assert.deepEqual([run.verb, run.args], [verb, [...args]], JSON.stringify(action));
 }
 
 test('a kept export confirmation is about one compile: once a section changes after it, the step the paper is at comes first', async () => {
