@@ -39,9 +39,14 @@ export function isPlainKey(key: string): boolean {
 // outline can hold one of any length, and a long one reads as a sentence.
 const SLUG_SHOWN_MAX = 64;
 
+/** Whether `slug` is one the engine could have made, and so may be repeated where only the engine's own words go. */
+export function isEngineSlug(slug: string): boolean {
+  return slug.length <= SLUG_SHOWN_MAX;
+}
+
 /** Section `n` as a sentence names it: with its slug, or by number alone when the slug is longer than any the engine makes. */
 export function sectionWords(n: number, slug: string): string {
-  return slug.length <= SLUG_SHOWN_MAX ? `section ${n} (${slug})` : `section ${n}`;
+  return isEngineSlug(slug) ? `section ${n} (${slug})` : `section ${n}`;
 }
 
 /** How many keys a message names before it only counts the rest. */

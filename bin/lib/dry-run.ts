@@ -7,21 +7,35 @@
 //
 // Which step is next is not decided here or in the dispatcher. It is the
 // action `pensmith next --json` would hand out (actions/resolve.ts), and
-// describeNext puts that action into a line: the dry run and the action
-// stream cannot name two different steps for one paper, because there is one
-// piece of code that names it.
+// describeNext puts that action into a line, so one piece of code names the
+// step for both. It names the same step only while it is asked about the same
+// paper and the same run, and a dry run differs from the run it describes in
+// what it turns off or leaves undone for itself. Each such difference is
+// kept out of the decision where it is made: the dry run's own offline and
+// no-model settings are not the run's (network-mode.ts, placeholder.ts), and
+// the settings of a paper an older pensmith laid out, which the run moves
+// into .paper/ and the dry run does not, are read where they are
+// (cli/goal-config.ts).
 //
 // Where the line's words come from depends on who reads it. In a terminal the
 // reason is the router's, which names the commands a person there can type.
-// Inside Claude Code the reader is a session with a shell, so the words are
-// the action's own, which hold no command and nothing a file, a model or a
-// registry wrote, and a step that needs a model is not called the next step:
-// pensmith calls no model there, and the action stream says so with a stop.
+// Inside Claude Code the reader is a session with a shell, so the reason is
+// the action's own (its `why` or its `message`), which holds no command and
+// nothing a file, a model or a registry wrote, and a step that needs a model
+// is not called the next step: pensmith calls no model there, and the action
+// stream says so with a stop. What this file adds to those words there is the
+// step as the engine names it (`pensmith <verb> <args>`, from the action's
+// verb and arguments) and the account below.
 //
 // What a step reads and writes is not in the action, so describeStep keeps
-// that account by verb, for a named command and for the next step alike.
+// that account by verb, for a named command and for the next step alike. It
+// names files by the section's folder. Inside Claude Code a folder name
+// longer than any the engine makes is not repeated, as the action stream does
+// not repeat it: a hand-written outline can hold a slug that reads as a
+// sentence, and the section is then named by its number.
 
 import { join, relative, sep } from 'node:path';
+import { isEngineSlug } from './actions/attention.js';
 import type { Resolved } from './actions/resolve.js';
 import type { Action, Envelope } from './actions/types.js';
 import { lastCheckedOutline } from './outline-read.js';
@@ -149,7 +163,7 @@ type StepAccount = Omit<DryRunStep, 'network'> & { network: string[] };
  * is not among what the step reaches.
  */
 export function describeStep(target: DryRunTarget, paperRoot: string, tier: Tier): DryRunStep {
-  const step = accountOf(target, paperRoot);
+  const step = accountOf(target, paperRoot, tier);
   const reached = tier === 1 ? step.network.filter((who) => who !== MODEL_PROVIDER) : step.network;
   return {
     ...step,
@@ -158,7 +172,7 @@ export function describeStep(target: DryRunTarget, paperRoot: string, tier: Tier
   };
 }
 
-function accountOf(target: DryRunTarget, paperRoot: string): StepAccount {
+function accountOf(target: DryRunTarget, paperRoot: string, tier: Tier): StepAccount {
   // Paths are shown relative to the paper folder, with forward slashes on every OS.
   const rel = (p: string): string => (relative(paperRoot, p) || p).split(sep).join('/');
   const paper = (name: string): string => rel(join(paperDir(paperRoot), name));
@@ -168,15 +182,18 @@ function accountOf(target: DryRunTarget, paperRoot: string): StepAccount {
   // The outline is read only for a step that names a section.
   const outline = n === null ? null : lastCheckedOutline(paperRoot);
   const slug = n === null ? null : resolveSectionSlug(paperRoot, n, slugArg, outline);
+  // A file of section `of`. Inside Claude Code the folder is named only when the engine could have named it.
+  const inSection = (of: { n: number; slug: string }, file: keyof typeof SECTION_FILES): string =>
+    tier === 1 && !isEngineSlug(of.slug) ? `.paper/sections/<section ${of.n}>/${file}` : rel(SECTION_FILES[file](of.n, of.slug, paperRoot));
   const sec = (file: keyof typeof SECTION_FILES): string =>
-    n === null || slug === null ? `.paper/sections/<N>/${file}` : rel(SECTION_FILES[file](n, slug, paperRoot));
+    n === null || slug === null ? `.paper/sections/<N>/${file}` : inSection({ n, slug }, file);
   const command = ['pensmith', verb, ...(n === null ? [] : [String(n)])].join(' ');
   // The planner is given the plan of every section this one depends on.
   const upstreamPlans = (): string[] => {
     const dependsOn = outline?.sections.find((s) => s.n === n)?.depends_on ?? [];
     return (outline?.sections ?? [])
       .filter((s) => dependsOn.includes(s.slug))
-      .map((s) => `${rel(sectionPlan(s.n, s.slug, paperRoot))} (a section it depends on)`);
+      .map((s) => `${inSection(s, 'PLAN.md')} (a section it depends on)`);
   };
 
   switch (verb) {
@@ -312,7 +329,8 @@ function accountOf(target: DryRunTarget, paperRoot: string): StepAccount {
         // The sketch asks its questions itself. The one call is the intake's, in the `new` it starts once the thesis is confirmed.
         model: 'none for the sketch; once you confirm, the 1 call `pensmith new` makes (intake clarifier), unless every answer is given',
         network: [MODEL_PROVIDER],
-        asks: 'proceed to intake with the thesis',
+        // A thesis given with --thesis is confirmed as it is; with none, the sketch asks its questions first.
+        asks: `${typeof args['thesis'] === 'string' && args['thesis'].trim() ? '' : '4 questions (what interests you, a view you disagree with, your audience, your claim), then '}whether to proceed to intake with the thesis`,
       };
     case 'gate':
       return {
