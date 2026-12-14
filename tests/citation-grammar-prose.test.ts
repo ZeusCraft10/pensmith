@@ -254,6 +254,29 @@ test('quotes: a reference to a quotation mark that Pandoc prints as typed, or th
   }
 });
 
+test('quotes: a single mark typed as a character reference holds no quotation open after it, as Pandoc opens none there', () => {
+  // Pandoc opens a quotation at a typed `‘` before a clipped word or a
+  // decade, and may hold one open whose closer stands inside emphasis; then
+  // a `'` after emphasis is read as opening a quotation. At a reference it
+  // opens none, so that `'` is an apostrophe, as with no mark before it.
+  const tail = "*Nature*'s editors said it helped all of the authors' work [@k].";
+  for (const md of [
+    `We met &lsquo;em at the fair, and ${tail}`,
+    `In the &#8216;90s the ${tail}`,
+    `In the 90s the ${tail}`,
+  ]) {
+    assert.deepEqual(quotes(md), [], md);
+  }
+  assert.deepEqual(
+    quotes(`He wrote &lsquo;the *first&rsquo; step* was hard, and ${tail}`).map(([text]) => text),
+    ['the *first'],
+    'the quotation that closes inside emphasis is read, and nothing after it',
+  );
+  // Typed, the mark may open a quotation Pandoc holds open, so the `'` after
+  // emphasis opens one the grammar checks.
+  assert.deepEqual(quotes(`We met ‘em at the fair, and ${tail}`).map(([text]) => text), ['s editors said it helped all of the authors']);
+});
+
 test('quotes: a block quote in a list item, at any marker, is a block quotation', () => {
   assert.deepEqual(quotes(`- > ${Q} [@k]\n`), [[Q, ['k']]]);
   assert.deepEqual(quotes(`1. > ${Q} [@k]\n`), [[Q, ['k']]]);

@@ -3378,8 +3378,11 @@ function quotesIn(
     if ((open === '"' || open === "'" || tex) && !afterCite(i)
       && (isWordChar(md[i - 1]) || (open === "'" && i >= maybeOpenUntil && endsWord(i)))) continue;
     const single = open === "'" || open === '‘';
+    // Pandoc opens no quotation at a mark typed as a reference, so it holds
+    // none open from there.
+    const pandocMayOpen = width === 1 || tex;
     if (single && CLIPPED_WORD.test(md.slice(i + width, i + width + 7))) {
-      holdToCloser(i);
+      if (pandocMayOpen) holdToCloser(i);
       continue;
     }
     const within = citeAt(i);
@@ -3405,7 +3408,7 @@ function quotesIn(
       if (!within) unclosed.set(open, { from: i, to: j });
       continue;
     }
-    if (single && !surelyCloses(i, close)) holdOpen(paragraphEnd(i));
+    if (single && pandocMayOpen && !surelyCloses(i, close)) holdOpen(paragraphEnd(i));
     const end = close + closeWidth;
     if (found?.has(`inline:${i}:${end}`)) { i = end - 1; continue; }
     const text = quoteText(md.slice(i + width, close));
