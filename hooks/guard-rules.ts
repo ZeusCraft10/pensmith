@@ -8,10 +8,13 @@
 //
 //   - A worker agent (a caller whose agent type starts with `pensmith:`)
 //     writes exactly one kind of file, the output file of an action's work
-//     folder, and reads only that folder's brief and output. Everything else,
-//     anywhere on disk, is denied: text inside a source may try to turn the
-//     agent, and it must not be able to write a git hook or a shell profile,
-//     or copy the user's other files into its answer.
+//     folder, and reads only that folder's brief and output. The write is
+//     allowed only where the folder already holds its brief: the engine
+//     writes that before it starts the worker, so a folder without one is
+//     not a folder the engine made, whatever its path looks like. Everything
+//     else, anywhere on disk, is denied: text inside a source may try to turn
+//     the agent, and it must not be able to write a git hook or a shell
+//     profile, or copy the user's other files into its answer.
 //   - A write under a .paper folder by the main session or by any other agent
 //     is denied, because a paper's files change only through pensmith's own
 //     commands, which check what they take in. One file is the exception, the
@@ -53,6 +56,12 @@ export interface GuardCall {
   target: string;
   /** The last component is a link. */
   link: boolean;
+  /**
+   * The folder the path really lands in holds a brief: a regular file named
+   * BRIEF.md, not a link. The caller looks (hooks/guard.ts); the rules read
+   * no file.
+   */
+  brief: boolean;
 }
 
 /** What the rules need to know about the machine. */
@@ -147,7 +156,8 @@ export function decide(call: GuardCall, place: GuardPlace): GuardVerdict {
   // A link is neither the worker's output file nor the answers file, wherever it leads.
   const file = call.link ? null : workFile(call.target, place);
   if (call.pensmithAgent) {
-    return file !== null && OUTPUT.test(file) ? allow(REASON.output) : deny(REASON.agentWrite);
+    // The shape of the path is not enough: without the engine's brief beside it, this is a folder anyone could name.
+    return file !== null && OUTPUT.test(file) && call.brief ? allow(REASON.output) : deny(REASON.agentWrite);
   }
   // Under a paper by where it lands, by where its name stands, or by how it
   // was written. `file` is read off the real path only, so the last of the

@@ -19,6 +19,7 @@
 //
 // Nothing printed here repeats the path or any other text from the call.
 
+import { lstatSync } from 'node:fs';
 import path from 'node:path';
 import { pensmithSessionsDir } from '../bin/lib/paths.js';
 import { decide, readGuardInput, resolveFolder, resolveToolPath, strictest, type GuardInput, type GuardVerdict } from './guard-rules.js';
@@ -67,6 +68,28 @@ function sessionsDir(): string | null {
   }
 }
 
+/**
+ * Whether the folder `file` lies in holds a brief: a regular file named
+ * BRIEF.md. A link of that name is not one, wherever it leads. The engine
+ * writes the brief into a work folder before it starts a worker, so this is
+ * how the guard tells a folder the engine made from a path that looks like one.
+ */
+function holdsBrief(file: string): boolean {
+  try {
+    return lstatSync(path.join(path.dirname(file), 'BRIEF.md')).isFile();
+  } catch {
+    // No such folder, no such file, or one that cannot be looked at: no brief.
+    return false;
+  }
+}
+
+/** One path of a call, resolved, with what the rules cannot find out for themselves. */
+function judged(given: string): ReturnType<typeof resolveToolPath> & { brief: boolean } {
+  const resolved = resolveToolPath(given);
+  // The brief is looked for where the path really lands: an approval rests on the real path alone.
+  return { ...resolved, brief: holdsBrief(resolved.target) };
+}
+
 /** The hook input `raw`, read as far as the guard needs it. Text that is not JSON is one more call that cannot be read. */
 function readCall(raw: string): GuardInput {
   let input: unknown;
@@ -87,7 +110,7 @@ async function main(): Promise<never> {
   const unreadable = (): Promise<never> => (call.pensmithAgent || /\.paper/i.test(raw) ? block(UNREADABLE) : finish(0));
   if (call.kind === 'unreadable') return unreadable();
   const place = { sep: path.sep, sessionsDir: resolveFolder(sessionsDir()) };
-  const verdict = strictest(call.paths.map((p) => decide({ tool: call.tool, pensmithAgent: call.pensmithAgent, ...resolveToolPath(p) }, place)));
+  const verdict = strictest(call.paths.map((p) => decide({ tool: call.tool, pensmithAgent: call.pensmithAgent, ...judged(p) }, place)));
   // Beside a path key that could not be read, a refusal of the path that could still stands. Nothing is approved:
   // the call gets what an unreadable one gets.
   return call.partial && verdict.decision !== 'deny' ? unreadable() : answer(verdict);
