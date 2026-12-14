@@ -221,6 +221,26 @@ test('cross-check: through the real verify, a faithful quotation whose marks typ
   assert.equal(v.record.status, 'verified');
 });
 
+test('cross-check: a quotation Pandoc prints between plain marks that the grammar missed is not covered at the place of one Pandoc reads in the same words', needsTool('pandoc'), async () => {
+  // The words before the plain one read differently in the draft (`™` is
+  // no word character there, and folds to `TM` in what Pandoc prints), so
+  // they do not locate it, and its words stand at two places. The quotation
+  // Pandoc reads takes the first, which the grammar covers; the plain one
+  // may not take it as well.
+  const md = `As they write, “${MADE}” [@${KEY}].\n\nThe Brand™ said &ldquo;${MADE}&rdquo; [@${KEY}].\n`;
+  const reading = await readWithPandoc(md);
+  assert.equal(reading.status, 'read', md);
+  if (reading.status !== 'read') return;
+  assert.deepEqual(reading.quotes.map((q) => q.plain === true), [false, true], JSON.stringify(reading.quotes));
+  const cites = findCitations(md);
+  const typed = findQuotes(md, cites).filter((q) => md[q.start] === '“');
+  assert.equal(typed.length, 1);
+  const rows = compareReadings(md, reading, { cites, quotes: typed }).rows;
+  assert.equal(rows.length, 1, JSON.stringify(rows));
+  assert.equal(rows[0]!.citekey, `“${MADE}”`);
+  assert.deepEqual(compareReadings(md, reading).rows, [], 'the grammar reads both');
+});
+
 test('cross-check: a quotation the grammar misses is not covered by another quotation elsewhere that holds its words', needsTool('pandoc'), async () => {
   // Its words in order, with gaps, in a faithful quotation elsewhere.
   const withFaithful = elidedDraft(`As they write, "${FAITHFUL}" [@${KEY}].\n\n`);

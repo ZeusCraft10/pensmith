@@ -55,7 +55,10 @@ export interface PandocQuote {
   block: boolean;
   /** Its words as Pandoc prints them, citations, code, math and notes left out. */
   text: string;
-  /** It stands inside another quotation Pandoc reads, whose words hold its own. */
+  /**
+   * It stands inside another quotation, whose words hold its own: one Pandoc
+   * reads, or, for a quoted span, one it prints between plain marks.
+   */
   nested: boolean;
   /** Up to CONTEXT_WORDS words Pandoc prints right before it and right after it in its block; none for a block quote. */
   before: string[];
@@ -63,9 +66,8 @@ export interface PandocQuote {
   /**
    * Its words stand between quotation marks Pandoc prints as they stand
    * (PrintedProse's `plainQuotations`). Pandoc does not know it for a
-   * quotation, so a quotation it reads may stand inside it: the places it
-   * takes in the draft are its own, and no quotation Pandoc reads is kept
-   * from them.
+   * quotation, so a quoted span it reads inside it is nested in it only as
+   * the printed text shows (printedProse's `inPlain`).
    */
   plain?: true;
 }
@@ -152,10 +154,14 @@ const INLINE_ELEMENTS = new Set(['Emph', 'Strong', 'Strikeout', 'Superscript', '
  * brackets or TeX's quotes, nor between marks the draft types as character
  * references, and prints the marks as text, so those are paired in the
  * printed text, block by block, by the rules a draft's are: each is given
- * as a quotation of its own (plainQuote), as well.
+ * as a quotation of its own (plainQuote), as well. Pandoc does not know a
+ * quoted span (`Quoted`) inside one of those for nested, so each such node
+ * is given too (`inPlain`).
  */
-function printedProse(doc: unknown): { prose: PrintedProse; plain: PandocQuote[] } {
+function printedProse(doc: unknown): { prose: PrintedProse; plain: PandocQuote[]; inPlain: Set<unknown> } {
   const prose: PrintedProse = { text: '', citationTexts: [], quotations: [], plainQuotations: [], elements: [], tables: [] };
+  // Where each quoted span's node starts and ends, its marks and any note in it included.
+  const quotedSpans = new Map<unknown, readonly [number, number]>();
   // The marker of the list item whose first block is still to come.
   let marker = '';
   let inTable = false;
@@ -221,7 +227,9 @@ function printedProse(doc: unknown): { prose: PrintedProse; plain: PandocQuote[]
       put(t === 'Link' || t === 'Image' ? c[1] : n.c);
       prose.elements.push([start, prose.text.length]);
     } else if (t === 'Quoted') {
+      const start = prose.text.length;
       quotation(() => { prose.text += '“'; put(c[1]); prose.text += '”'; });
+      quotedSpans.set(n, [start, prose.text.length]);
     } else if (t === 'LineBlock') {
       block(() => c.forEach((line, i) => { prose.text += i > 0 ? '\n' : ''; put(line); }));
     } else if (t === 'BlockQuote') {
@@ -251,7 +259,27 @@ function printedProse(doc: unknown): { prose: PrintedProse; plain: PandocQuote[]
   prose.plainQuotations = plain.flatMap((q) => q.parts).sort((a, b) => a[0] - b[0]);
   const edges = [...blockEdges].sort((a, b) => a - b);
   const words = printedWords(prose);
-  return { prose, plain: plain.map((q) => plainQuote(prose, words, q, edges)) };
+  const quotes = plain.map((q) => plainQuote(prose, words, q, edges));
+  // A plain quotation that is itself nested gives none: the quotation
+  // Pandoc reads around it holds both.
+  const outer = plain.filter((_, k) => !quotes[k]!.nested);
+  const inPlain = new Set<unknown>();
+  for (const [node, [start, end]] of quotedSpans) {
+    if (outer.some((q) => holdsQuoted(prose, q, start, end))) inPlain.add(node);
+  }
+  return { prose, plain: quotes, inPlain };
+}
+
+/**
+ * Whether the quotation Pandoc prints between plain marks `q` holds the
+ * quoted span Pandoc reads from `start` to `end`, so that its words are some
+ * of `q`'s: inside its marks, not in the text of a note in it, and not in a
+ * citation's own text that `q` does not stand in, whose words are not `q`'s.
+ */
+function holdsQuoted(prose: PrintedProse, q: PlainQuotation, start: number, end: number): boolean {
+  const inPart = (i: number): boolean => q.parts.some(([a, b]) => i >= a && i < b);
+  const textAt = (i: number): readonly [number, number] | undefined => prose.citationTexts.find(([a, b]) => i >= a && i < b);
+  return q.parts[0]![0] < start && end <= q.parts.at(-1)![1] && inPart(start) && inPart(end - 1) && textAt(start) === textAt(q.parts[0]![0]);
 }
 
 /**
@@ -328,6 +356,8 @@ function readAst(doc: unknown): Omit<Extract<PandocReading, { status: 'read' }>,
   // The key of the citation whose prefix or suffix is being read.
   let within: string | null = null;
   const quotes: PandocQuote[] = [];
+  // Each quoted span's node, with the quotation read from it.
+  const quotedNodes = new Map<unknown, PandocQuote>();
   const images: string[] = [];
   const math: PandocMath[] = [];
   let refsContainers = 0;
@@ -381,6 +411,7 @@ function readAst(doc: unknown): Omit<Extract<PandocReading, { status: 'read' }>,
       const inner = (n.c as unknown[])[1];
       const q: PandocQuote = { block: false, text: oneLine(printedText(inner)).trim(), nested: inQuote, before: block.words.slice(-CONTEXT_WORDS), after: [] };
       quotes.push(q);
+      quotedNodes.set(n, q);
       walk(inner, true);
       block.open.push({ q, end: block.words.length });
       return;
@@ -395,7 +426,11 @@ function readAst(doc: unknown): Omit<Extract<PandocReading, { status: 'read' }>,
     else for (const v of Object.values(n)) walk(v, inQuote);
   };
   walk(doc, false);
-  const { prose, plain } = printedProse(doc);
+  const { prose, plain, inPlain } = printedProse(doc);
+  for (const node of inPlain) {
+    const q = quotedNodes.get(node);
+    if (q) q.nested = true;
+  }
   return { keys, citedWithin, quotes: [...quotes, ...plain], images, math, prose, refsContainers };
 }
 
@@ -725,8 +760,8 @@ const lineAt = (md: string, i: number): number => md.slice(0, i).split('\n').len
  * inside a longer one. A place where the words around it are the words
  * Pandoc prints around the quotation is taken before any other; where there
  * is none (a word read differently there), any place is. A quotation inside
- * another is covered with it. A quotation Pandoc prints between plain marks
- * takes its places apart from those Pandoc reads (PandocQuote's `plain`).
+ * another is covered with it, the plain marks of one Pandoc prints as they
+ * stand included (PandocQuote's `plain`).
  */
 function uncoveredQuotes(
   md: string,
@@ -778,28 +813,25 @@ function uncoveredQuotes(
     return best;
   };
   const out: Array<{ q: PandocQuote; line: number | null }> = [];
-  for (const plain of [false, true]) {
-    const taken = new Set<number>();
-    const checked = quotes
-      .filter((q) => (q.plain === true) === plain)
-      .map((q) => ({ q, words: wordsOf(q.text) }))
-      .filter(({ q, words }) => !q.nested && words.length > 0 && checkedWordCount(q.text) >= MIN_SHORT_WORDS)
-      .sort((a, b) => b.words.length - a.words.length);
-    for (const { q, words } of checked) {
-      const free = placesOf(x, words).filter((p) => !p.some((i) => taken.has(i)));
-      const located = free.filter(contextOf(x, q.before, q.after));
-      const candidates = located.length > 0 ? located : free;
-      let best: { place: number[]; spare: number } | null = null;
-      for (const place of candidates) {
-        const spare = coverOf(place);
-        if (spare !== null && (best === null || spare < best.spare)) best = { place, spare };
-      }
-      // Not covered: it stands where its words and those around it are, or
-      // else at the first place its words are.
-      const place = best?.place ?? candidates[0] ?? null;
-      if (place && (best || located.length > 0)) for (const i of place) taken.add(i);
-      if (!best) out.push({ q, line: place ? lineAt(md, d[place[0]!]!.start) : null });
+  const taken = new Set<number>();
+  const checked = quotes
+    .map((q) => ({ q, words: wordsOf(q.text) }))
+    .filter(({ q, words }) => !q.nested && words.length > 0 && checkedWordCount(q.text) >= MIN_SHORT_WORDS)
+    .sort((a, b) => b.words.length - a.words.length);
+  for (const { q, words } of checked) {
+    const free = placesOf(x, words).filter((p) => !p.some((i) => taken.has(i)));
+    const located = free.filter(contextOf(x, q.before, q.after));
+    const candidates = located.length > 0 ? located : free;
+    let best: { place: number[]; spare: number } | null = null;
+    for (const place of candidates) {
+      const spare = coverOf(place);
+      if (spare !== null && (best === null || spare < best.spare)) best = { place, spare };
     }
+    // Not covered: it stands where its words and those around it are, or
+    // else at the first place its words are.
+    const place = best?.place ?? candidates[0] ?? null;
+    if (place && (best || located.length > 0)) for (const i of place) taken.add(i);
+    if (!best) out.push({ q, line: place ? lineAt(md, d[place[0]!]!.start) : null });
   }
   return out;
 }
