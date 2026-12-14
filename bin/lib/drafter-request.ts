@@ -15,12 +15,11 @@
 import path from 'node:path';
 import { renderDrafterPrompt, type DrafterInput } from './drafter-input.js';
 import { readJsonRecord } from './json-record.js';
-import type { Library } from './library.js';
+import { loadLibrary, type Library } from './library.js';
 import type { lastCheckedOutline } from './outline-read.js';
 import { paperDir } from './paths.js';
 import { isNoLlmMode, isPlaceholderParsed } from './placeholder.js';
 import { sectionEntry } from './plan-store.js';
-import { sectionVerb } from './router.js';
 import { StyleProfileSchema, type StyleProfile } from './schemas/style.js';
 import { sourceContext } from './source-context.js';
 import { styleMatchToVoiceHint } from './style-match.js';
@@ -100,6 +99,12 @@ export interface DrafterReads {
   library: () => Promise<Library>;
 }
 
+/** The DrafterReads of the paper at `paperRoot`, with `outline` as the section list. LIBRARY.json is loaded once, when first asked for. */
+export function drafterReads(paperRoot: string, outline: DrafterReads['outline']): DrafterReads {
+  let library: Promise<Library> | undefined;
+  return { outline, profile: loadStyleProfile(paperRoot), library: () => (library ??= loadLibrary(paperRoot)) };
+}
+
 /** Why a draft of a section is not asked for. */
 export type DrafterRefusalCode =
   | 'plan_unusable'
@@ -149,12 +154,10 @@ export async function drafterRequest(
   } catch (e) {
     return { refused: { code: 'plan_unusable', reason: `${unusablePlanReason(n, e)}.` } };
   }
-  // No PLAN.md reads as a stub, which is always refused.
-  const status = plan?.frontmatter.status ?? 'stub';
-  const refusal = draftRefusal(n, status, force);
-  if (refusal !== null || plan === null) {
-    return { refused: { code: sectionVerb(status) === 'plan' ? 'no_plan' : 'already_drafted', reason: `${refusal}.` } };
-  }
+  const refusal = draftRefusal(n, plan?.frontmatter.status ?? 'stub', force);
+  if (refusal !== null) return { refused: { ...refusal, reason: `${refusal.reason}.` } };
+  // No PLAN.md reads as a stub, which draftRefusal always refuses.
+  if (plan === null) throw new Error(`section ${n} has no PLAN.md`);
   // A PLAN.md written under PENSMITH_NO_LLM holds a placeholder, not a plan.
   // A model asked to draft from it would invent the section.
   if (!isNoLlmMode() && isPlaceholderParsed(plan.text, plan.frontmatter)) {

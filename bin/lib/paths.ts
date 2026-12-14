@@ -923,11 +923,28 @@ export function paperActionsLog(root: string = projectRoot()): string {
 // An action is for the paper as a whole or for one section. Its record and
 // its work folder sit under that section's own folder name, mirroring
 // `.paper/sections/`, so redoing one section touches nothing of another's.
-// An id holds its section's folder name, and a slug may hold a hyphen
-// anywhere (parseSectionDirName): so may an id. It names one file all the
-// same, having nothing in it that leaves a folder.
-const ACTION_ID = /^[a-z0-9][a-z0-9-]*-[0-9a-f]{8}$/;
 const WORK_TOKEN = /^[0-9a-f]{32}$/;
+
+// An id is `<role>-<scope>-<8 hex>`. A role is plain words, and the scope is
+// `paper` or a section's folder name, which opens with its two digits and
+// may hold a hyphen anywhere in its slug: so the role is the shortest run of
+// words the scope can follow. Nothing in an id leaves a folder.
+const ACTION_ID = /^([a-z0-9]+(?:-[a-z0-9]+)*?)-(paper|\d{2}[a-z]?-[a-z0-9-]+)-[0-9a-f]{8}$/;
+
+/** The id of a new action of `role` for the section folder `sectionFolder` (null: the paper), ending in `suffix` (8 hex). */
+export function actionId(role: string, sectionFolder: string | null, suffix: string): string {
+  return `${role}-${sectionFolder ?? 'paper'}-${suffix}`;
+}
+
+/** What an action id says: its role, and the section folder its record is under (null: the paper's own). Null when `id` is not one. */
+export function parseActionId(id: string): { role: string; sectionFolder: string | null } | null {
+  const m = ACTION_ID.exec(id);
+  if (m === null) return null;
+  const role = m[1]!;
+  const scope = m[2]!;
+  if (scope === 'paper') return { role, sectionFolder: null };
+  return parseSectionDirName(scope) === null ? null : { role, sectionFolder: scope };
+}
 
 /** `base/paper`, or `base/sections/<folder>` for the section whose folder is named `sectionFolder`. */
 function actionScopeDir(base: string, sectionFolder: string | null): string {
@@ -937,13 +954,21 @@ function actionScopeDir(base: string, sectionFolder: string | null): string {
 }
 
 /**
+ * `<root>/.paper/actions/paper/`, or `<root>/.paper/actions/sections/<folder>/`:
+ * the folder the engine's records of one scope's actions are in.
+ */
+export function actionRecordsDir(sectionFolder: string | null, root: string = projectRoot()): string {
+  return actionScopeDir(path.join(paperDir(root), 'actions'), sectionFolder);
+}
+
+/**
  * `<root>/.paper/actions/paper/<id>.json`, or
  * `<root>/.paper/actions/sections/<folder>/<id>.json`: the engine's record of
- * one issued action. `id` is `<role>-<scope>-<8 hex>`.
+ * one issued action. `id` is `<role>-<scope>-<8 hex>` (parseActionId).
  */
 export function actionRecordFile(id: string, sectionFolder: string | null, root: string = projectRoot()): string {
-  if (!ACTION_ID.test(id)) throw new Error(`${JSON.stringify(id)} is not an action id`);
-  return path.join(actionScopeDir(path.join(paperDir(root), 'actions'), sectionFolder), `${id}.json`);
+  if (parseActionId(id) === null) throw new Error(`${JSON.stringify(id)} is not an action id`);
+  return path.join(actionRecordsDir(sectionFolder, root), `${id}.json`);
 }
 
 /**

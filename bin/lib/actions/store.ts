@@ -29,17 +29,17 @@
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { z } from 'zod';
-import { atomicWriteFile, readdirOrNullSync, readFileOrNullSync, removePath } from '../atomic-write.js';
+import { atomicWriteFile, readdirOrNullSync, removePath } from '../atomic-write.js';
+import { deepEqual } from '../deep-equal.js';
 import { readJsonRecord, writeJsonRecord } from '../json-record.js';
 import { withLock } from '../lock.js';
 import { ensurePaperGitignore } from '../paper-gitignore.js';
-import { actionRecordFile, actionWorkDir, sectionFolderName } from '../paths.js';
-import { agentTask, promptSha256, promptShape, renderBrief, sha256, type PromptParts } from './brief.js';
+import { actionId, actionRecordFile, actionRecordsDir, actionWorkDir, parseActionId, sectionFolderName } from '../paths.js';
+import { fileSha256, HEX64, sha256 } from '../verify/verification-record.js';
+import { agentTask, promptSha256, promptShape, renderBrief, type PromptParts } from './brief.js';
 import { roleNamed, type Role, type RoleName, type RoleRequest, type SectionRef } from './roles.js';
-import { recordResult } from './trace.js';
+import { recordResult, type ActionResult } from './trace.js';
 import { AgentActionSchema, type AgentAction } from './types.js';
-
-const hex64 = z.string().regex(/^[0-9a-f]{64}$/);
 
 export const ActionRecordSchema = z.object({
   $schemaVersion: z.literal(1),
@@ -54,15 +54,15 @@ export const ActionRecordSchema = z.object({
   attempt: z.number().int().min(1),
   max_attempts: z.number().int().min(1),
   /** Of the nonce the current attempt's brief gives. */
-  nonce_sha256: hex64,
+  nonce_sha256: HEX64,
   /** Of BRIEF.md as the engine wrote it for the current attempt. */
-  brief_sha256: hex64,
+  brief_sha256: HEX64,
   /** Of the current attempt's prompt: the JSON array of its system and user text. */
-  prompt_sha256: hex64,
+  prompt_sha256: HEX64,
   /** How long those two texts are, which is how they are read back out of the brief. */
   prompt: z.object({ system_chars: z.number().int().min(0).nullable(), user_chars: z.number().int().min(0) }).strict(),
   /** Hashes of what the prompt was made from; an answer is used only while they all still match. */
-  binding: z.record(hex64),
+  binding: z.record(HEX64),
   /** The paper's files the prompt was made from, relative to the paper's folder. */
   inputs: z.array(z.string().min(1)),
   /** Whether the action does again what was already done. */
@@ -72,7 +72,7 @@ export const ActionRecordSchema = z.object({
   /** The problems of each refused answer. They may quote the answer, so they are shown to nobody but the next attempt. */
   refused: z.array(z.object({ attempt: z.number().int().min(1), problems: z.array(z.string()) }).strict()),
   /** Of the answer that was accepted. */
-  output_sha256: hex64.nullable(),
+  output_sha256: HEX64.nullable(),
   issued_at: z.string().min(1),
   closed_at: z.string().min(1).nullable(),
 }).strict();
@@ -103,39 +103,24 @@ export function briefFile(paperRoot: string, record: Pick<ActionRecord, 'token' 
   return path.join(workDir(paperRoot, record), 'BRIEF.md');
 }
 
-/** The file attempt `attempt` of the action is answered in. */
-export function outputFile(paperRoot: string, record: Pick<ActionRecord, 'token' | 'section' | 'attempt'>, attempt: number = record.attempt): string {
-  return path.join(workDir(paperRoot, record), attempt === 1 ? 'OUTPUT.json' : `OUTPUT-${attempt}.json`);
+/** The file the action's current attempt is answered in. */
+export function outputFile(paperRoot: string, record: Pick<ActionRecord, 'token' | 'section' | 'attempt'>): string {
+  return path.join(workDir(paperRoot, record), record.attempt === 1 ? 'OUTPUT.json' : `OUTPUT-${record.attempt}.json`);
 }
-
-/** The folder the records of one scope are in. */
-function recordsDir(paperRoot: string, sectionFolder: string | null): string {
-  // paths.ts lays the folder out and names a record's file; the folder is where any record of the scope is.
-  return path.dirname(actionRecordFile('scope-00000000', sectionFolder, paperRoot));
-}
-
-// A role is plain words and a section folder opens with its two digits, so an
-// id says which scope its record is under.
-const ID_PARTS = /^([a-z]+(?:-[a-z]+)*)-(paper|\d{2}[a-z]?-[a-z0-9-]+)-[0-9a-f]{8}$/;
 
 /** The record of the action with this id, or null when there is none that can be read. */
 export function readActionRecord(paperRoot: string, id: string): ActionRecord | null {
-  const scope = ID_PARTS.exec(id)?.[2];
-  if (scope === undefined) return null;
-  let file: string;
-  try {
-    file = actionRecordFile(id, scope === 'paper' ? null : scope, paperRoot);
-  } catch {
-    return null; // not an id, or not a section folder's name
-  }
-  const record = readJsonRecord(file, ActionRecordSchema);
+  // An id says which scope its record is under.
+  const parsed = parseActionId(id);
+  if (parsed === null) return null;
+  const record = readJsonRecord(actionRecordFile(id, parsed.sectionFolder, paperRoot), ActionRecordSchema);
   // A record is the action its file is named for, in the scope its folder is named for.
-  return record !== null && record.id === id && (folderOf(record) ?? 'paper') === scope ? record : null;
+  return record !== null && record.id === id && folderOf(record) === parsed.sectionFolder ? record : null;
 }
 
 /** Every record of one scope: a section's folder name, or null for the paper's own. */
 export function scopeRecords(paperRoot: string, sectionFolder: string | null): ActionRecord[] {
-  const dir = recordsDir(paperRoot, sectionFolder);
+  const dir = actionRecordsDir(sectionFolder, paperRoot);
   return (readdirOrNullSync(dir) ?? [])
     .filter((name) => name.endsWith('.json'))
     .map((name) => readActionRecord(paperRoot, name.slice(0, -'.json'.length)))
@@ -170,31 +155,30 @@ export function requestOf(record: ActionRecord): RoleRequest {
   return { section: record.section, force: record.force };
 }
 
-/** Whether two bindings name the same things with the same hashes. */
-export function sameBinding(a: Readonly<Record<string, string>>, b: Readonly<Record<string, string>>): boolean {
-  const keys = Object.keys(a);
-  return keys.length === Object.keys(b).length && keys.every((k) => a[k] === b[k]);
-}
-
 /** Whether the brief of the action's current attempt is still the file the engine wrote. */
 export function briefIntact(paperRoot: string, record: ActionRecord): boolean {
-  const bytes = readFileOrNullSync(briefFile(paperRoot, record));
-  return bytes !== null && sha256(bytes) === record.brief_sha256;
+  return fileSha256(briefFile(paperRoot, record)) === record.brief_sha256;
 }
 
 // ---- one attempt ----
 
+/** What names an action and its folders: all an attempt's brief is written from. */
+type ActionPlace = Pick<ActionRecord, 'id' | 'token' | 'section'>;
+
+/** The fields of a record that one attempt sets. */
+type AttemptFields = Pick<ActionRecord, 'attempt' | 'nonce_sha256' | 'brief_sha256' | 'prompt_sha256' | 'prompt'>;
+
 /**
- * Write the brief of attempt `attempt` of `record` for `prompt`, under a new
- * nonce, and return the record as it is from then on (not yet written).
+ * Write the brief of attempt `attempt` of the action at `place` for
+ * `prompt`, under a new nonce, and return what the record says of that
+ * attempt from then on (not yet written).
  */
-export async function writeAttempt(paperRoot: string, record: ActionRecord, attempt: number, prompt: PromptParts): Promise<ActionRecord> {
+export async function writeAttempt(paperRoot: string, place: ActionPlace, attempt: number, prompt: PromptParts): Promise<AttemptFields> {
   const nonce = newNonce();
-  const next: ActionRecord = { ...record, attempt };
-  const brief = renderBrief(prompt, { id: record.id, nonce, output: outputFile(paperRoot, next) });
-  await atomicWriteFile(briefFile(paperRoot, next), brief);
+  const brief = renderBrief(prompt, { id: place.id, nonce, output: outputFile(paperRoot, { ...place, attempt }) });
+  await atomicWriteFile(briefFile(paperRoot, place), brief);
   return {
-    ...next,
+    attempt,
     nonce_sha256: sha256(nonce),
     brief_sha256: sha256(brief),
     prompt_sha256: promptSha256(prompt),
@@ -205,7 +189,7 @@ export async function writeAttempt(paperRoot: string, record: ActionRecord, atte
 // ---- closing ----
 
 /** What a trace line says of `record`. */
-const traced = (record: ActionRecord): { id: string; role: string; attempt: number; section: string | null } =>
+export const traced = (record: ActionRecord): Pick<ActionResult, 'id' | 'role' | 'attempt' | 'section'> =>
   ({ id: record.id, role: record.role, attempt: record.attempt, section: folderOf(record) });
 
 /**
@@ -229,14 +213,22 @@ export function withActionLock<T>(paperRoot: string, record: Pick<ActionRecord, 
 }
 
 /**
- * Close an open action whose answer can no longer be used: the paper changed
- * under it. What its role changed at issue is put back. The caller holds the
- * action's lock.
+ * End an open action as `status`, and trace it. One that ends without an
+ * accepted answer (it has `failed`, or is `superseded` because the paper
+ * changed under it) first has what its role changed at issue put back. The
+ * caller holds the action's lock.
  */
-export async function supersede(paperRoot: string, record: ActionRecord, role: Role): Promise<void> {
-  await role.undo(paperRoot, requestOf(record), record.restore);
-  await closeAction(paperRoot, record, 'superseded');
-  await recordResult(paperRoot, { event: 'superseded', ...traced(record) });
+export async function endAction(
+  paperRoot: string,
+  record: ActionRecord,
+  role: Role,
+  status: Exclude<ActionRecord['status'], 'open'>,
+  fields: Partial<Pick<ActionRecord, 'refused' | 'output_sha256'>> = {},
+  trace: Partial<Pick<ActionResult, 'prompt_sha256' | 'problems' | 'next'>> = {},
+): Promise<void> {
+  if (status !== 'accepted') await role.undo(paperRoot, requestOf(record), record.restore);
+  await closeAction(paperRoot, record, status, fields);
+  await recordResult(paperRoot, { event: status, ...traced(record), ...trace });
 }
 
 // ---- issuing ----
@@ -276,20 +268,20 @@ export async function issueAgentAction(paperRoot: string, request: IssueRequest)
   const folder = section?.folder ?? null;
 
   // One issue at a time for a scope, so a loop asked twice at once gets one action.
-  return withLock(recordsDir(root, folder), async () => {
+  return withLock(actionRecordsDir(folder, root), async () => {
     let prepared = await role.prepare(root, asked);
     const open = scopeRecords(root, folder).filter((r) => r.status === 'open' && r.role === role.name);
 
     // An open action is handed out again while it is what would be issued now.
     // One that is not is closed.
+    const fits = (r: ActionRecord): boolean =>
+      prepared.ok && r.force === asked.force && deepEqual(r.binding, prepared.prepared.binding) && briefIntact(root, r);
     for (const { id } of open) {
-      const fits = (r: ActionRecord): boolean =>
-        prepared.ok && r.force === asked.force && sameBinding(r.binding, prepared.prepared.binding) && briefIntact(root, r);
       const kept = await withActionLock(root, { id, section }, async () => {
         const now = readActionRecord(root, id);
         if (now === null || now.status !== 'open') return null;
         if (fits(now)) return now;
-        await supersede(root, now, role);
+        await endAction(root, now, role, 'superseded');
         return null;
       });
       if (kept !== null) return { ok: true, action: agentActionOf(root, kept), reissued: true };
@@ -305,7 +297,7 @@ export async function issueAgentAction(paperRoot: string, request: IssueRequest)
     const restore = await role.begin(root, asked, prepared.prepared.context);
     // The paper is now changed for an action that is not made yet. If it
     // cannot be made after all, none of it stays (abandon).
-    let making: ActionRecord | null = null;
+    let making: Omit<ActionRecord, keyof AttemptFields> | null = null;
     try {
       // The binding is of the paper as the action leaves it, so it is read after the role's own change.
       const after = restore === null ? prepared : await role.prepare(root, asked);
@@ -313,21 +305,15 @@ export async function issueAgentAction(paperRoot: string, request: IssueRequest)
         await role.undo(root, asked, restore);
         return after;
       }
-      const scope = folder ?? 'paper';
       making = {
         $schemaVersion: 1,
-        id: `${role.name}-${scope}-${randomHex(4)}`,
+        id: actionId(role.name, folder, randomHex(4)),
         type: 'agent',
         role: role.name,
         section,
         token: randomHex(16),
         status: 'open',
-        attempt: 1,
         max_attempts: role.maxAttempts,
-        nonce_sha256: sha256(''),
-        brief_sha256: sha256(''),
-        prompt_sha256: sha256(''),
-        prompt: { system_chars: null, user_chars: 0 },
         binding: after.prepared.binding,
         inputs: after.prepared.inputs,
         force: asked.force,
@@ -337,7 +323,7 @@ export async function issueAgentAction(paperRoot: string, request: IssueRequest)
         issued_at: new Date().toISOString(),
         closed_at: null,
       };
-      const record = await writeActionRecord(root, await writeAttempt(root, making, 1, after.prepared.prompt));
+      const record = await writeActionRecord(root, { ...making, ...(await writeAttempt(root, making, 1, after.prepared.prompt)) });
       return { ok: true, action: agentActionOf(root, record), reissued: false };
     } catch (err) {
       await abandon(root, role, asked, restore, making);
@@ -354,7 +340,7 @@ export async function issueAgentAction(paperRoot: string, request: IssueRequest)
  * time the action is asked for. Each part is tried whatever became of the
  * others, and the failure that stopped the action is the one the caller sees.
  */
-async function abandon(paperRoot: string, role: Role, asked: RoleRequest, restore: string | null, record: ActionRecord | null): Promise<void> {
+async function abandon(paperRoot: string, role: Role, asked: RoleRequest, restore: string | null, record: ActionPlace | null): Promise<void> {
   const quietly = async (step: () => Promise<unknown>): Promise<void> => {
     try {
       await step();

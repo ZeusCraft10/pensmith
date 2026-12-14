@@ -29,8 +29,8 @@
 // long each text is, and the hash says whether what was read is what was
 // written.
 
-import { createHash } from 'node:crypto';
 import { promptFenced, stripFenceMarkers } from '../untrusted-fence.js';
+import { sha256 } from '../verify/verification-record.js';
 
 /** The two texts of one model call. `system` is null for a call that has none. */
 export interface PromptParts {
@@ -57,8 +57,6 @@ const SYSTEM_HEAD = '# System\n';
 const REQUEST_HEAD = '\n\n# Request\n';
 const ANSWER_HEAD = '\n\n# How to answer\n';
 const NO_SYSTEM = '(none)';
-
-export const sha256 = (data: string | Uint8Array): string => createHash('sha256').update(data).digest('hex');
 
 /** The hash a record keeps of a prompt: of the JSON array `[system, user]`. */
 export function promptSha256(prompt: PromptParts): string {
@@ -116,6 +114,15 @@ export function readBrief(brief: string, shape: PromptShape): { prompt: PromptPa
   return renderBrief(read.prompt, read.slot) === brief ? read : null;
 }
 
+/**
+ * The sentence a refused answer is sent back with, in either tier: by a
+ * runner as the turn after it (bin/lib/structured-call.ts), and in the brief
+ * of the attempt that follows it (repairPrompt).
+ */
+export function repairSentence(noun: string, problems: readonly string[]): string {
+  return `This ${noun} cannot be used:\n${problems.map((p) => `- ${p}`).join('\n')}\nReturn the corrected ${noun}.`;
+}
+
 /** How much of a refused answer the next attempt is shown. A draft is a few thousand words; anything far longer is not one. */
 const REFUSED_SHOWN_CHARS = 60_000;
 
@@ -130,8 +137,6 @@ export function repairPrompt(original: PromptParts, refused: string, problems: r
   const shown = refused.length > REFUSED_SHOWN_CHARS
     ? `${refused.slice(0, REFUSED_SHOWN_CHARS)}\n(The answer went on: only its first ${REFUSED_SHOWN_CHARS} characters are shown.)`
     : refused;
-  // A problem may quote the refused answer, so it can no more open or close a fence than the answer can.
-  const list = problems.map((p) => `- ${stripFenceMarkers(p)}`).join('\n');
   return {
     system: original.system,
     user: [
@@ -141,7 +146,8 @@ export function repairPrompt(original: PromptParts, refused: string, problems: r
       '',
       promptFenced(shown),
       '',
-      `This ${noun} cannot be used:\n${list}\nReturn the corrected ${noun}.`,
+      // A problem may quote the refused answer, so it can no more open or close a fence than the answer can.
+      repairSentence(noun, problems.map(stripFenceMarkers)),
     ].join('\n'),
   };
 }

@@ -17,14 +17,17 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { issueAgentAction } from '../bin/lib/actions/store.js';
 import { numberOutline, writeOutline } from '../bin/lib/outline-store.js';
 import { importBibliography, updateLibrary } from '../bin/lib/library.js';
+import { lastCheckedOutline } from '../bin/lib/outline-read.js';
+import { renderPlan, sectionEntry } from '../bin/lib/plan-store.js';
 import { scriptedCli } from './lib/cli-env.js';
 import type { CliOutput } from './lib/export-fixture.js';
 import { fileHashes } from './lib/files.js';
-import { corpusEntries, FABRICATED_BIB, VISIBLE_ISLANDS_BIB } from './lib/verify-cli.js';
+import { bibEntry, corpusEntries, FABRICATED_BIB, VISIBLE_ISLANDS_BIB } from './lib/verify-cli.js';
 
 test('section-isolation: slug regex ^[a-z0-9-]+$ is enforced by strict path helpers (T-3-12, ARCH-02)',
   async () => {
@@ -215,12 +218,6 @@ test('the scripted CLI does not inherit the shell\'s cost cap, contact email or 
 });
 
 test('the brief for section 2 holds none of section 1\'s or 3\'s text and only section 2\'s assigned sources', async () => {
-  const { issueAgentAction } = await import('../bin/lib/actions/store.js');
-  const { renderPlan, sectionEntry } = await import('../bin/lib/plan-store.js');
-  const { lastCheckedOutline } = await import('../bin/lib/outline-read.js');
-  const { bibEntry } = await import('./lib/verify-cli.js');
-  const { dirname } = await import('node:path');
-
   const root = mkdtempSync(join(tmpdir(), 'pensmith-brief-isolation-'));
   const paper = join(root, '.paper');
   // A marker string in everything a section owns: its title, its purpose, its

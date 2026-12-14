@@ -33,20 +33,22 @@
 
 import { lstatSync } from 'node:fs';
 import path from 'node:path';
-import { PaperLinkError, readFileGuardedSync, readFileOrNullSync, removePath } from '../atomic-write.js';
+import { PaperLinkError, readFileGuardedSync, removePath } from '../atomic-write.js';
+import { deepEqual } from '../deep-equal.js';
 import { paperDir, realPath } from '../paths.js';
 import { checkModelJson } from '../schemas/model-json.js';
-import { repairPrompt, sha256 } from './brief.js';
-import { roleNamed } from './roles.js';
+import { sha256 } from '../verify/verification-record.js';
+import { repairPrompt } from './brief.js';
+import { roleNamed, type Role } from './roles.js';
 import {
   briefFile,
-  closeAction,
+  briefIntact,
+  endAction,
   outputFile,
   readActionRecord,
   recordFile,
   requestOf,
-  sameBinding,
-  supersede,
+  traced,
   withActionLock,
   workDir,
   writeActionRecord,
@@ -109,7 +111,6 @@ export function readOutput(paperRoot: string, record: ActionRecord): OutputRead 
   // No link anywhere between the paper's folder and the file either.
   const paper = paperDir(paperRoot);
   if (realPath(output) !== path.join(realPath(paper), path.relative(paper, output))) return no('output_link', LINK);
-  if (stat.size === 0) return no('output_empty', 'the output file of this action is empty');
   const TOO_LARGE = 'the output file of this action is larger than 2 MiB, which no answer is';
   if (stat.size > MAX_OUTPUT_BYTES) return no('output_too_large', TOO_LARGE);
   let bytes: Buffer;
@@ -171,10 +172,10 @@ interface Judged {
   shown: string;
 }
 
-/** Steps 5 to 8 for the answer `text` to `record`, with the role's `context` as read from the paper now. */
-function judge(paperRoot: string, record: ActionRecord, context: unknown, text: string): Judged {
+/** Steps 5 to 8 for the answer `text` to `record` of `role`, with the role's `context` as read from the paper now. */
+function judge(role: Role, paperRoot: string, record: ActionRecord, context: unknown, text: string): Judged {
   try {
-    return judgeAnswer(paperRoot, record, context, text);
+    return judgeAnswer(role, paperRoot, record, context, text);
   } catch (e) {
     // JSON nested thousands of levels deep parses, and nothing can then walk
     // it: not the schema, and not the code that shows it to the next attempt.
@@ -187,11 +188,11 @@ function judge(paperRoot: string, record: ActionRecord, context: unknown, text: 
   }
 }
 
-function judgeAnswer(paperRoot: string, record: ActionRecord, context: unknown, text: string): Judged {
-  const role = roleNamed(record.role)!;
-  const fail = (problem: string, shown: string = text, nonce: string | null = null): Judged => {
+function judgeAnswer(role: Role, paperRoot: string, record: ActionRecord, context: unknown, text: string): Judged {
+  const fail = (problems: string | readonly string[], shown: string = text, nonce: string | null = null): Judged => {
     const secrets = secretsOf(paperRoot, record, nonce);
-    return { problems: [scrubbed(problem, secrets, record)], shown: scrubbed(shown, secrets, record) };
+    const clean = (s: string): string => scrubbed(s, secrets, record);
+    return { problems: (typeof problems === 'string' ? [problems] : problems).map(clean), shown: clean(shown) };
   };
 
   // 5. The envelope: parsed as it stands, nothing stripped or repaired first.
@@ -205,34 +206,34 @@ function judgeAnswer(paperRoot: string, record: ActionRecord, context: unknown, 
     return fail('the output file holds JSON that is not an object: it must be the one object the brief describes');
   }
   const envelope = parsed as Record<string, unknown>;
-  const shown = 'result' in envelope ? JSON.stringify(envelope['result'], null, 2) : text;
-  if (envelope['action'] !== record.id) return fail('its "action" is not the id of this action', shown);
+  // The refused answer as the next attempt is shown it: worked out only for an answer that is refused.
+  const shown = (): string => ('result' in envelope ? JSON.stringify(envelope['result'], null, 2) : text);
+  if (envelope['action'] !== record.id) return fail('its "action" is not the id of this action', shown());
   const nonce = envelope['nonce'];
   if (typeof nonce !== 'string' || sha256(nonce) !== record.nonce_sha256) {
-    return fail('its "nonce" is not the one the brief of this attempt gives', shown);
+    return fail('its "nonce" is not the one the brief of this attempt gives', shown());
   }
   if ('error' in envelope) {
     const said = String(typeof envelope['error'] === 'string' ? envelope['error'] : JSON.stringify(envelope['error'])).replace(/\s+/g, ' ').trim().slice(0, 200);
-    return fail(`the worker answered that it could not do the task: "${said}"`, shown, nonce);
+    return fail(`the worker answered that it could not do the task: "${said}"`, shown(), nonce);
   }
-  if (!('result' in envelope)) return fail('it has no "result"', shown, nonce);
+  if (!('result' in envelope)) return fail('it has no "result"', shown(), nonce);
   if (Object.keys(envelope).some((k) => !['action', 'nonce', 'result'].includes(k))) {
-    return fail('it holds a member other than "action", "nonce" and "result"', shown, nonce);
+    return fail('it holds a member other than "action", "nonce" and "result"', shown(), nonce);
   }
 
   // 6. The schema, on the parsed value.
-  const secrets = secretsOf(paperRoot, record, nonce);
-  const clean = (s: string): string => scrubbed(s, secrets, record);
   const checked = checkModelJson(role.schema, envelope['result']);
-  if (!checked.ok) return { problems: checked.problems.map(clean), shown: clean(shown) };
+  if (!checked.ok) return fail(checked.problems, shown(), nonce);
 
   // 7. The role's own checks, and 8. no echo.
   const problems = role.problems(checked.value, context);
+  const secrets = secretsOf(paperRoot, record, nonce);
   const strings = stringsIn(checked.value);
   if (secrets.some((s) => strings.some((str) => str.includes(s)))) {
     problems.push('it repeats the id of this action, its nonce or one of its file paths; the answer is the work that was asked for and nothing else');
   }
-  return problems.length > 0 ? { problems: problems.map(clean), shown: clean(shown) } : { value: checked.value, problems: [], shown: '' };
+  return problems.length > 0 ? fail(problems, shown(), nonce) : { value: checked.value, problems: [], shown: '' };
 }
 
 // ---- submit ----
@@ -259,18 +260,16 @@ export async function submitAction(paperRoot: string, id: string): Promise<Submi
       return refused('closed', `this action is closed (${how}), and takes no answer. ${ASK_AGAIN}`);
     }
     const request = requestOf(record);
-    const traced = { id: record.id, role: record.role, attempt: record.attempt, section: record.section?.folder ?? null };
 
     // 2. Still current.
     const prepared = await role.prepare(root, request);
-    if (!prepared.ok || !sameBinding(prepared.prepared.binding, record.binding)) {
-      await supersede(root, record, role);
+    if (!prepared.ok || !deepEqual(prepared.prepared.binding, record.binding)) {
+      await endAction(root, record, role, 'superseded');
       return refused('superseded', `this action is no longer current: what it was made from changed after it was issued, so its answer was not used. ${ASK_AGAIN}`);
     }
 
     // 3. The brief.
-    const brief = readFileOrNullSync(briefFile(root, record));
-    if (brief === null || sha256(brief) !== record.brief_sha256) {
+    if (!briefIntact(root, record)) {
       return refused('brief_changed', `the brief of this action was changed after it was issued, or is gone, so no answer to it is taken. ${ASK_AGAIN}`);
     }
 
@@ -279,29 +278,25 @@ export async function submitAction(paperRoot: string, id: string): Promise<Submi
     if (!output.ok) return refused(output.code, `${output.message}.`);
 
     // 5 to 8. The answer.
-    const judged = judge(root, record, prepared.prepared.context, output.text);
+    const judged = judge(role, root, record, prepared.prepared.context, output.text);
     if (judged.problems.length > 0) {
       const problems = judged.problems;
       const refusedSoFar = [...record.refused, { attempt: record.attempt, problems }];
       if (record.attempt < record.max_attempts) {
         // The next attempt asks the first question again, with this answer and what was wrong with it.
         const prompt = repairPrompt(prepared.prepared.prompt, judged.shown, problems, role.noun);
-        const next = await writeAttempt(root, record, record.attempt + 1, prompt);
-        await writeActionRecord(root, { ...next, refused: refusedSoFar });
+        await writeActionRecord(root, { ...record, ...(await writeAttempt(root, record, record.attempt + 1, prompt)), refused: refusedSoFar });
         await removePath(outputFile(root, record));
-        await recordResult(root, { event: 'refused', ...traced, problems: problems.length, next: 'repair' });
+        await recordResult(root, { event: 'refused', ...traced(record), problems: problems.length, next: 'repair' });
         return { kind: 'repair', problems };
       }
-      await role.undo(root, request, record.restore);
-      await closeAction(root, record, 'failed', { refused: refusedSoFar });
-      await recordResult(root, { event: 'failed', ...traced, problems: problems.length, next: 'stop' });
+      await endAction(root, record, role, 'failed', { refused: refusedSoFar }, { problems: problems.length, next: 'stop' });
       return { kind: 'failed', problems, report: recordFile(root, record) };
     }
 
     // 10. Apply, and 11. close.
     const counts = await role.apply(root, request, judged.value, prepared.prepared.context);
-    await closeAction(root, record, 'accepted', { output_sha256: sha256(output.bytes) });
-    await recordResult(root, { event: 'accepted', ...traced, prompt_sha256: record.prompt_sha256 });
+    await endAction(root, record, role, 'accepted', { output_sha256: sha256(output.bytes) }, { prompt_sha256: record.prompt_sha256 });
     return { kind: 'accepted', already: false, counts };
   });
 }

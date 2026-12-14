@@ -22,7 +22,7 @@ import { readGoalFromConfig } from './goal.js';
 import { sectionDraft, sectionPlan, paperDir, projectRoot } from '../lib/paths.js';
 import { updatePlanFrontmatter } from '../lib/plan-status.js';
 import { draftProblems, SectionDraftSchema, type SectionDraft } from '../lib/drafter-input.js';
-import { drafterRequest, loadStyleProfile, type DrafterReads } from '../lib/drafter-request.js';
+import { drafterReads, drafterRequest, type DrafterReads } from '../lib/drafter-request.js';
 import { runAllSections } from '../lib/write-orchestrator.js';
 import { lastCheckedOutline, readOutline } from '../lib/outline-read.js';
 import type { SectionNode } from '../lib/schemas/wave-graph.js';
@@ -30,7 +30,6 @@ import { TutorialSubscriber } from '../lib/tutorial.js';
 import { InsideClaudeCodeError, modelUnavailable, refuseNoModel } from '../lib/anthropic.js';
 import { insideClaudeCode } from '../lib/host.js';
 import { completeChecked } from '../lib/structured-call.js';
-import { loadLibrary, type Library } from '../lib/library.js';
 import { sectionNumberArg, sectionSlugArg } from '../lib/section-slug.js';
 import { artifactText } from '../lib/placeholder.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
@@ -53,10 +52,6 @@ function failureLine(e: unknown): string {
   if (e instanceof DraftRefusedError) return `REFUSED — ${e.message}`;
   return describeFailure(e)?.text ?? `ERROR — ${e instanceof Error ? e.message : String(e)}`;
 }
-
-// The voice a draft is written in is worked out with the rest of the request
-// (bin/lib/drafter-request.ts); it is exported from here as it always was.
-export { resolveVoiceHint } from '../lib/drafter-request.js';
 
 /**
  * Construct the educator-mode subscriber in the CLI tier (the SOLE goal-aware
@@ -81,15 +76,6 @@ function makeSubscriberNonFatal(paperRoot: string): TutorialSubscriber | undefin
     );
     return undefined;
   }
-}
-
-/** What every section of one `write` run reads alike, read once per run. */
-type WriteRun = DrafterReads;
-
-/** A WriteRun for the paper at `paperRoot`, with `outline` as the section list. */
-function writeRun(paperRoot: string, outline: WriteRun['outline']): WriteRun {
-  let library: Promise<Library> | undefined;
-  return { outline, profile: loadStyleProfile(paperRoot), library: () => (library ??= loadLibrary(paperRoot)) };
 }
 
 /** What a terminal run says of a section's sources before it asks for the draft. */
@@ -132,7 +118,7 @@ async function writeOneSection(
   n: number,
   slug: string,
   force: boolean,
-  run: WriteRun,
+  run: DrafterReads,
 ): Promise<{ path: string; assigned: string[] }> {
   const paperRoot = projectRoot();
   const planPath = sectionPlan(n, slug, paperRoot);
@@ -274,7 +260,7 @@ export const writeCommand = defineCommand({
       // so the `subscriber ? … : undefined` below makes the Foundation callback a
       // no-op — the zero-branch mechanism. Foundation never imports tutorial.ts.
       const subscriber = makeSubscriberNonFatal(paperRoot);
-      const run = writeRun(paperRoot, outline.outline);
+      const run = drafterReads(paperRoot, outline.outline);
       // Once one section is refused over the cost cap, the paper is at its
       // ceiling (or its cap cannot be read): sections not yet started are not
       // attempted. A refusal over only the estimates held by sections still
@@ -376,7 +362,7 @@ export const writeCommand = defineCommand({
 
     let written: { path: string; assigned: string[] };
     try {
-      written = await writeOneSection(n, slug, force, writeRun(paperRoot, outline));
+      written = await writeOneSection(n, slug, force, drafterReads(paperRoot, outline));
     } catch (e) {
       if (e instanceof DraftRefusedError) {
         process.stderr.write(`pensmith write: section ${n} (${slug}): ${failureLine(e)}\n`);

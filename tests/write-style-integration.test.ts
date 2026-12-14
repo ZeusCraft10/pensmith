@@ -4,8 +4,9 @@
 // priority PLAN.md `voice_hint` > style-match render (styleMatchToVoiceHint over
 // STYLE.json) > default. A non-empty PLAN.md voice_hint MUST WIN over a present
 // STYLE.json — the user's explicit per-section direction is never overridden by
-// the inferred style profile. write.ts's `resolveVoiceHint` implements this
-// precedence; this test pins its behavior.
+// the inferred style profile. drafter-request.ts's `resolveVoiceHint` (the
+// drafter's request, for `pensmith write` and the drafter's action alike)
+// implements this precedence; this test pins its behavior.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -21,7 +22,7 @@ function repoPath(rel: string): string {
 const PAPER_A = repoPath('tests/fixtures/style-samples/paperA');
 
 const SM_MOD = new URL('../bin/lib/style-match.js', import.meta.url);
-const WRITE_MOD = new URL('../bin/cli/write.js', import.meta.url);
+const WRITE_MOD = new URL('../bin/lib/drafter-request.js', import.meta.url);
 
 interface StyleProfile {
   fingerprint: string;

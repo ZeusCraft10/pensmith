@@ -24,12 +24,13 @@ import path from 'node:path';
 import type { z } from 'zod/v4';
 import { atomicWriteFile, readFileGuardedSync } from '../atomic-write.js';
 import { draftProblems, SectionDraftSchema, type SectionDraft } from '../drafter-input.js';
-import { drafterRequest, loadStyleProfile, styleProfileFile } from '../drafter-request.js';
-import { libraryFile, loadLibrary } from '../library.js';
+import { drafterReads, drafterRequest, styleProfileFile } from '../drafter-request.js';
+import { libraryFile } from '../library.js';
 import { lastCheckedOutline } from '../outline-read.js';
 import { paperDir, paperOutlineFile, sectionDraft, sectionGaps, sectionPlan } from '../paths.js';
 import { updatePlanFrontmatter } from '../plan-status.js';
-import { sha256, type PromptParts } from './brief.js';
+import { sha256 } from '../verify/verification-record.js';
+import type { PromptParts } from './brief.js';
 
 /** The section an action is for: its number, its slug, and its folder's name. */
 export interface SectionRef {
@@ -137,12 +138,11 @@ const sectionDrafter: Role<SectionDraft, DrafterContext> = {
 
   async prepare(paperRoot, request) {
     const { n, slug } = sectionOf(request);
-    const outline = lastCheckedOutline(paperRoot);
-    const profile = loadStyleProfile(paperRoot);
-    const drafted = await drafterRequest(paperRoot, n, slug, request.force, { outline, profile, library: () => loadLibrary(paperRoot) });
+    const reads = drafterReads(paperRoot, lastCheckedOutline(paperRoot));
+    const drafted = await drafterRequest(paperRoot, n, slug, request.force, reads);
     if ('refused' in drafted) return { ok: false, ...drafted.refused };
     const { plan, assigned, missing, input, system, user } = drafted;
-    const outlineFiles = [paperOutlineFile(paperRoot), path.join(paperDir(paperRoot), 'OUTLINE.md')].filter((f) => existsSync(f));
+    const outlineFile = [paperOutlineFile(paperRoot), path.join(paperDir(paperRoot), 'OUTLINE.md')].find((f) => existsSync(f));
     return {
       ok: true,
       prepared: {
@@ -157,9 +157,9 @@ const sectionDrafter: Role<SectionDraft, DrafterContext> = {
         },
         inputs: [
           sectionPlan(n, slug, paperRoot),
-          ...outlineFiles.slice(0, 1),
+          ...(outlineFile ? [outlineFile] : []),
           ...(assigned.length > 0 ? [libraryFile(paperRoot)] : []),
-          ...(profile ? [styleProfileFile(paperRoot)] : []),
+          ...(reads.profile ? [styleProfileFile(paperRoot)] : []),
         ].map((f) => relativeToPaper(paperRoot, f)),
         context: { sourceKeys: input.sources.map((s) => s.citekey), status: plan.frontmatter.status, title: input.section.title },
       },
