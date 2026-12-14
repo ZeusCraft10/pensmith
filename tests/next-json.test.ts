@@ -79,11 +79,29 @@ function paperFiles(root: string): Array<[string, string]> {
 /** Text that reads as a command: a backtick, the program's name before a word, a flag, a verb with its section or flag. */
 const COMMAND_TEXT = /`|\bpensmith\s|\bnode\s|(^|\s)--[a-z]|\b(?:next|new|research|outline|plan|write|verify|compile|done|ack|add|gate|status|resume) (?:\d|--)/;
 
-/** What handing a question out writes: the question in its gate's record, and the text shown before it. */
-const ISSUED_WITH_A_QUESTION = /^gates\/[a-z0-9-]+\.json$|^work\/(?:paper|sections\/[^/]+)\/[0-9a-f]{32}\/SHOW\.md$/;
+/** The text shown before a question, which handing the question out writes beside it. */
+const SHOWN_TEXT = /^work\/(?:paper|sections\/[^/]+)\/[0-9a-f]{32}\/SHOW\.md$/;
 
-/** `files` without the ones only the handing out of a question writes. */
-const besidesTheQuestion = (files: Array<[string, string]>): Array<[string, string]> => files.filter(([p]) => !ISSUED_WITH_A_QUESTION.test(p));
+/** A gate's record, where handing its question out writes what was asked and to whom. */
+const GATE_RECORD = /^gates\/[a-z0-9-]+\.json$/;
+
+/**
+ * The paper's files as `paperFiles` lists them, less what handing a question
+ * out writes: the text shown before it is left out, and each gate's record is
+ * read without the question issued and to whom. Anything else a record holds
+ * (an answer, what it keeps, what it is bound to) still counts.
+ */
+function besidesTheQuestion(root: string): Array<[string, unknown]> {
+  return paperFiles(root).flatMap(([p, hash]): Array<[string, unknown]> => {
+    const at = p.split(sep).join('/');
+    if (SHOWN_TEXT.test(at)) return [];
+    if (!GATE_RECORD.test(at)) return [[p, hash]];
+    const record = JSON.parse(readFileSync(join(root, '.paper', p), 'utf8')) as Record<string, unknown>;
+    delete record['issued'];
+    delete record['issued_to'];
+    return [[p, record]];
+  });
+}
 
 /**
  * `next --json` in `root`: exit 0, nothing on stderr, exactly one line on
@@ -95,6 +113,7 @@ const besidesTheQuestion = (files: Array<[string, string]>): Array<[string, stri
  */
 function issue(root: string, extra: readonly string[] = [], env: Env = {}): Envelope {
   const before = paperFiles(root);
+  const beforeTheQuestion = besidesTheQuestion(root);
   const first = cli(root, ['next', '--json', ...extra], env);
   assert.equal(first.status, 0, `exit 0 whatever the action is\n${first.stderr}`);
   assert.equal(first.stderr, '', 'nothing is printed beside the action');
@@ -113,7 +132,7 @@ function issue(root: string, extra: readonly string[] = [], env: Env = {}): Enve
   assert.equal(second.stderr, '', 'nothing is printed beside the action when it is asked again');
   assert.equal(second.stdout, first.stdout, 'a second call prints the same object');
   if (envelope.action.type === 'gate' || envelope.action.type === 'ack') {
-    assert.deepEqual(besidesTheQuestion(paperFiles(root)), besidesTheQuestion(before), 'it applies nothing: no file of the paper changed but its logs and the question it handed out');
+    assert.deepEqual(besidesTheQuestion(root), beforeTheQuestion, 'it applies nothing: no file of the paper changed but its logs and the question it handed out');
   } else {
     assert.deepEqual(paperFiles(root), before, 'it applies nothing: no file of the paper changed but its logs');
   }
