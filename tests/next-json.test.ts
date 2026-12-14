@@ -18,14 +18,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, relative, resolve, sep } from 'node:path';
+import { basename, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ATTENTION_CODES, resolveNextAction, type AttentionCode, type RouterDecision } from '../bin/lib/router.js';
 import { actionFor, RUN_VERBS } from '../bin/lib/actions/resolve.js';
 import { EnvelopeSchema, type Action, type Envelope } from '../bin/lib/actions/types.js';
 import { ackQuestion, gptzeroConsentQuestion, QUESTION_CAPS, SHOW_FIRST_LINE, wrappedLines } from '../bin/lib/actions/show.js';
+import { PaperLinkError } from '../bin/lib/atomic-write.js';
+import { gateAppliesNow } from '../bin/lib/gate-binding.js';
 import { GateRecordSchema, type GateRecord } from '../bin/lib/gates.js';
 import { actionRecordFile, actionWorkDir, paperActionsLog, pensmithDataDir } from '../bin/lib/paths.js';
 import { recordReviseOutcome } from '../bin/lib/revise-outcome.js';
@@ -893,6 +895,34 @@ test('a kept export confirmation is about one compile: once a section changes af
     assertRun(issue(reverified.root, [], env).action, 'compile', []);
   }
   for (const root of [edited.root, reverified.root]) assert.equal(gateRecord(root, 'export').issued, undefined, 'no question about it is handed out');
+});
+
+/** Replace `file` with a link to a file outside the paper, which pensmith must never read. */
+function linkOut(file: string): void {
+  const outside = join(mkdtempSync(join(tmpdir(), 'pensmith-next-outside-')), basename(file));
+  writeFileSync(outside, 'NOT THE PAPER\'S\n');
+  rmSync(file, { force: true });
+  symlinkSync(outside, file);
+}
+
+test('whether a kept export confirmation still applies is asked of COMPILE-MANIFEST.json first, so a link out of .paper/ there is refused even with DRAFT.md gone', async () => {
+  // Checking a kept export confirmation reads the compile's manifest before anything decides it is stale.
+  const { root } = await exportWaiting('md');
+  rmSync(join(root, '.paper', 'DRAFT.md'));
+  linkOut(join(root, '.paper', 'COMPILE-MANIFEST.json'));
+  for (const args of [['status'], ['next', '--json']]) {
+    const r = cli(root, args);
+    assert.equal(r.status, 2, `${args.join(' ')}: ${r.stdout}${r.stderr}`);
+    assert.match(r.stderr, /refused to read .*COMPILE-MANIFEST\.json: .*symbolic link that leads out of \.paper\//, `${args.join(' ')}: ${r.stderr}`);
+    assert.doesNotMatch(r.stdout + r.stderr, /NOT THE PAPER'S/);
+  }
+});
+
+test('a kept export confirmation whose format is not a string is still checked against the compile, and a link out of .paper/ on the way is refused', async () => {
+  // A record no step writes (its format is not a string): the compile it names is read all the same, CITATIONS.bib with it.
+  const { root, record } = await exportWaiting('md');
+  linkOut(join(root, '.paper', 'CITATIONS.bib'));
+  assert.throws(() => gateAppliesNow(root, { ...record, args: { ...record.args, format: 7 } }), PaperLinkError);
 });
 
 /** A compiled paper whose text cites nothing, so that every check done makes passes with no registry to ask. */
