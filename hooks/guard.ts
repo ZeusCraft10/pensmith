@@ -83,11 +83,15 @@ function holdsBrief(file: string): boolean {
   }
 }
 
-/** One path of a call, resolved, with what the rules cannot find out for themselves. */
-function judged(given: string): ReturnType<typeof resolveToolPath> & { brief: boolean } {
+/**
+ * One path of a call, resolved, with what the rules cannot find out for
+ * themselves. The brief is looked for only where the rules read it
+ * (`needsBrief`: a worker agent's write), and is false elsewhere.
+ */
+function judged(given: string, needsBrief: boolean): ReturnType<typeof resolveToolPath> & { brief: boolean } {
   const resolved = resolveToolPath(given);
   // The brief is looked for where the path really lands: an approval rests on the real path alone.
-  return { ...resolved, brief: holdsBrief(resolved.target) };
+  return { ...resolved, brief: needsBrief && holdsBrief(resolved.target) };
 }
 
 /** The hook input `raw`, read as far as the guard needs it. Text that is not JSON is one more call that cannot be read. */
@@ -110,7 +114,7 @@ async function main(): Promise<never> {
   const unreadable = (): Promise<never> => (call.pensmithAgent || /\.paper/i.test(raw) ? block(UNREADABLE) : finish(0));
   if (call.kind === 'unreadable') return unreadable();
   const place = { sep: path.sep, sessionsDir: resolveFolder(sessionsDir()) };
-  const verdict = strictest(call.paths.map((p) => decide({ tool: call.tool, pensmithAgent: call.pensmithAgent, ...judged(p) }, place)));
+  const verdict = strictest(call.paths.map((p) => decide({ tool: call.tool, pensmithAgent: call.pensmithAgent, ...judged(p, call.tool === 'write' && call.pensmithAgent) }, place)));
   // Beside a path key that could not be read, a refusal of the path that could still stands. Nothing is approved:
   // the call gets what an unreadable one gets.
   return call.partial && verdict.decision !== 'deny' ? unreadable() : answer(verdict);

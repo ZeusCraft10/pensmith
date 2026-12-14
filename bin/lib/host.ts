@@ -6,9 +6,8 @@
 // gives there in place of a model call.
 
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
 import { EXIT_REFUSED } from './exit-codes.js';
-import { pensmithSessionsDir } from './paths.js';
+import { pensmithSessionRecord } from './paths.js';
 
 /**
  * The variables that each say Claude Code started this process: CLAUDECODE is
@@ -53,7 +52,7 @@ export function claudeSessionId(): string | null {
  */
 export function hooksRunning(): boolean {
   const id = claudeSessionId();
-  return id !== null && existsSync(join(pensmithSessionsDir(), `${id}.json`));
+  return id !== null && existsSync(pensmithSessionRecord(id));
 }
 
 /**

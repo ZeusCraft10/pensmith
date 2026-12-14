@@ -43,11 +43,12 @@
 
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { join, relative, sep } from 'node:path';
+import { join } from 'node:path';
+import { deepEqual } from '../deep-equal.js';
 import { gateAppliesNow } from '../gate-binding.js';
-import { appliedWithAModel, gateStep, listGates, takesRelayedAnswer, yoloAnswer, type GateRecord, type IssuedQuestion, type IssuedTo } from '../gates.js';
-import { claudeSessionId, hooksRunning, insideClaudeCode } from '../host.js';
-import { actionWorkDir, paperDir, sectionFolderName, sectionVerification, workFolderFile } from '../paths.js';
+import { appliedWithAModel, gateStep, insideCapture, listGates, yoloAnswer, type GateRecord, type IssuedQuestion, type IssuedTo } from '../gates.js';
+import { claudeSessionId, insideClaudeCode } from '../host.js';
+import { paperDir, sectionFolderName, sectionVerification, workFolderNames } from '../paths.js';
 import { decisionFlags, resolveNextAction, type DoneCode, type RouterDecision } from '../router.js';
 import type { Ux02Verb } from '../verbs.js';
 import { attentionStop, sectionWords, whereAmI } from './attention.js';
@@ -92,8 +93,7 @@ const DONE_MESSAGE: Record<DoneCode, string> = {
 
 /**
  * A waiting decision handed out as a question: what handing it out writes
- * (the question into the gate's record, and the text shown before it), and
- * the command at whose prompt a terminal asks the same question.
+ * (the question into the gate's record, and the text shown before it).
  */
 export interface QuestionIssue {
   record: GateRecord;
@@ -102,8 +102,6 @@ export interface QuestionIssue {
   issuedTo: IssuedTo;
   /** The text to show before the question; null when the question holds everything. Written at `issued.show`. */
   showText: string | null;
-  /** The step that owns the decision, as it is typed in a terminal. */
-  terminal: { verb: Ux02Verb; args: string[] };
 }
 
 /** The action for the next step, and what the trace records about it. */
@@ -117,13 +115,41 @@ export interface Resolved {
   question?: QuestionIssue;
 }
 
+/** A step as the engine names one: a verb and its arguments, never a command line. */
+export interface EngineStep {
+  verb: string;
+  args: string[];
+}
+
+/**
+ * The engine step `action` comes to, wherever it can run: the verb of a `run`,
+ * or the one a stop sends to a terminal because the action stream cannot hand
+ * it out. Null for an action that is no step of the engine's own (a question,
+ * a model's work, any other stop).
+ */
+export function stepOf(action: Action): EngineStep | null {
+  if (action.type === 'run') return { verb: action.verb, args: action.args };
+  if (action.type !== 'stop' || action.reason !== 'needs_terminal') return null;
+  const there = action.user_can.find((c) => c.where === 'terminal');
+  return there ? { verb: there.verb, args: there.args } : null;
+}
+
+/**
+ * The engine step `resolved` comes to: its action's, or for a question the
+ * step that owns the decision, the command that asks it at its own prompt in
+ * a terminal. Null as for stepOf.
+ */
+export function stepOfResolved(resolved: Pick<Resolved, 'action' | 'question'>): EngineStep | null {
+  return stepOf(resolved.action) ?? (resolved.question ? gateStep(resolved.question.record) : null);
+}
+
 function run(verb: RunVerb, args: string[], why: string): RunAction {
   return { type: 'run', verb, args, why };
 }
 
 /** A step for a terminal, as a stop offers it. */
-function inTerminal(verb: Ux02Verb, args: string[]): UserCan {
-  return { say: 'run this step in a terminal', verb, args, where: 'terminal' };
+function inTerminal(verb: Ux02Verb, args: string[], say = 'run this step in a terminal'): UserCan {
+  return { say, verb, args, where: 'terminal' };
 }
 
 /** The stop for a step the action stream does not issue yet; `message` says which step and where it runs meanwhile. */
@@ -241,7 +267,11 @@ export function actionWords(action: Action): string {
   }
 }
 
-/** The next step in a few words, as `status` names it inside Claude Code: no command, no text of the paper's. */
+/**
+ * The next step in a few words, as `status` names it inside Claude Code and
+ * a dry run names an action that is no step of the engine's own: no command,
+ * no text of the paper's.
+ */
 export function actionStep(action: Action): string {
   switch (action.type) {
     case 'run':
@@ -251,11 +281,11 @@ export function actionStep(action: Action): string {
     case 'gate':
       return `a decision only you can make (${action.id})`;
     case 'ack':
-      return `your reason for keeping a retracted source (section ${action.subject.section})`;
+      return `your own reason for keeping a retracted source in section ${action.subject.section}`;
     case 'agent':
-      return `work for a model (${action.role})`;
+      return `work for a model (${action.role}${action.section ? `, section ${action.section.n}` : ''})`;
     case 'converse':
-      return `questions for you (${action.topic})`;
+      return `questions for you to answer in conversation (${action.topic})`;
   }
 }
 
@@ -273,15 +303,17 @@ function gateSection(paperRoot: string, record: GateRecord): string | null {
  * that asking again names the same file, or else a work folder of its own
  * with a new name, in the scope of the decision (the paper, or its section).
  */
-function shownFile(paperRoot: string, record: GateRecord, ask: IssuedQuestion, section: string | null): string {
+function shownFile(record: GateRecord, ask: Omit<IssuedQuestion, 'show'>, section: string | null): string {
   const before = record.issued;
-  if (before !== undefined && before.show.length === 1 && JSON.stringify([before.question, before.header, before.options]) === JSON.stringify([ask.question, ask.header, ask.options])) {
-    const below = before.show[0]!.split('/');
-    const scope = section === null ? ['paper'] : ['sections', section];
-    if (workFolderFile(below) === 'SHOW.md' && scope.every((name, i) => below[i + 1] === name)) return before.show[0]!;
+  if (before !== undefined && before.show.length === 1 && deepEqual([before.question, before.header, before.options], [ask.question, ask.header, ask.options])) {
+    const kept = before.show[0]!;
+    const below = kept.split('/');
+    const names = workFolderNames(below.at(-2) ?? '', section);
+    if (names !== null && deepEqual([...names, 'SHOW.md'], below)) return kept;
   }
-  const file = join(actionWorkDir(randomBytes(16).toString('hex'), section, paperRoot), 'SHOW.md');
-  return relative(paperDir(paperRoot), file).split(sep).join('/');
+  const names = workFolderNames(randomBytes(16).toString('hex'), section);
+  if (names === null) throw new Error(`${JSON.stringify(section)} is not a section folder name`);
+  return [...names, 'SHOW.md'].join('/');
 }
 
 /**
@@ -316,11 +348,11 @@ function gateActionFor(paperRoot: string, record: GateRecord, tier: 1 | 2, yolo:
   }
   const built = questionFor(record);
   if (built === null) return null;
-  const step = gateStep(record);
   // Inside Claude Code an answer is the user's only when the dialog's hook
-  // recorded it. Once a question was handed out under the hooks, that stays so.
-  const hooks = tier === 1 && (hooksRunning() || record.issued_to?.hooks === true);
-  if (tier === 1 && !hooks && !takesRelayedAnswer(record)) {
+  // recorded it, and Claude's word for it is taken only where it may be (gates.ts).
+  const inside = tier === 1 ? insideCapture(record) : null;
+  if (inside === 'terminal_only') {
+    const step = gateStep(record);
     return {
       action: {
         type: 'stop',
@@ -331,14 +363,14 @@ function gateActionFor(paperRoot: string, record: GateRecord, tier: 1 | 2, yolo:
           'so nothing here can show that an answer came from you, and none is taken here. ' +
           "Turn the plugin's hooks on and start a new session, or answer it in a terminal that Claude Code did not start.",
         report: null,
-        user_can: [{ say: 'answer it in a terminal', verb: step.verb, args: step.args, where: 'terminal' }],
+        user_can: [inTerminal(step.verb, step.args, 'answer it in a terminal')],
       },
       section,
       decision: null,
     };
   }
-  const ask = { question: built.ask.question, header: built.ask.header, options: built.ask.options };
-  const show = built.show === null ? [] : [shownFile(paperRoot, record, { ...ask, show: [] }, section)];
+  const { ask } = built;
+  const show = built.show === null ? [] : [shownFile(record, ask, section)];
   const action: GateAction = {
     type: 'gate',
     id: record.id,
@@ -346,7 +378,7 @@ function gateActionFor(paperRoot: string, record: GateRecord, tier: 1 | 2, yolo:
     ask: { ...ask, multiSelect: false },
     show: show.map((below) => join(paperDir(paperRoot), ...below.split('/'))),
     // In a terminal the answer is given to `gate answer` on its command line, at its prompt or not.
-    capture: tier === 2 ? 'command_line' : hooks ? 'hook' : 'model_attested',
+    capture: inside ?? 'command_line',
     yolo: yoloAnswer(record) !== null ? 'may_approve' : 'never',
   };
   return {
@@ -356,9 +388,8 @@ function gateActionFor(paperRoot: string, record: GateRecord, tier: 1 | 2, yolo:
     question: {
       record,
       issued: { ...ask, show },
-      issuedTo: { session_id: claudeSessionId(), hooks: hooksRunning() },
+      issuedTo: { session_id: claudeSessionId(), hooks: inside === 'hook' },
       showText: built.show,
-      terminal: step,
     },
   };
 }

@@ -63,9 +63,9 @@ function upstreamPlans(root: string, outline: CheckedOutline, entry: SectionEntr
  * Whether `plan` with `args` asks a model: planning a section always does,
  * and a citation repair does unless a change kept for the user's approval is
  * there to show or apply (one that no longer applies needs a new proposal,
- * which asks then). Inside Claude Code a step that asks one is refused. The
- * run asks this before it looks for a key, and `--dry-run` asks it too, so
- * the two cannot come to say different things.
+ * which asks then). Inside Claude Code a step that asks one is refused. A
+ * repair asks this before it looks for a key, and `--dry-run` asks it for
+ * both, so the two cannot come to say different things.
  */
 export function asksModel(args: Record<string, unknown>, root: string): boolean {
   if (args['revise'] !== true) return true;
@@ -178,7 +178,7 @@ export const planCommand = defineCommand({
 
     // Inside Claude Code the session plans, not this process; in a terminal
     // there is no planner to ask without a key. Either way plan says so.
-    const noModel = asksModel(args, root) ? await modelUnavailable() : null;
+    const noModel = await modelUnavailable();
     if (noModel !== null) return refuseNoModel('plan', noModel, 'plans this section');
 
     // A finished plan is the user's work, and so is a PLAN.md they broke while

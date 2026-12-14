@@ -58,8 +58,8 @@ export interface GuardCall {
   link: boolean;
   /**
    * The folder the path really lands in holds a brief: a regular file named
-   * BRIEF.md, not a link. The caller looks (hooks/guard.ts); the rules read
-   * no file.
+   * BRIEF.md, not a link. The caller looks (hooks/guard.ts), for a worker
+   * agent's write only, where the rules read it; the rules read no file.
    */
   brief: boolean;
 }

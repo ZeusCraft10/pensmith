@@ -29,7 +29,7 @@
 // the text to show, and whoever hands the question out writes them.
 
 import { z } from 'zod';
-import { gateLabels, type GateRecord } from '../gates.js';
+import { GATE_LABELS, gateLabels, type GateRecord, type IssuedQuestion } from '../gates.js';
 import { QUESTION_OPTIONS } from './types.js';
 
 /** The first line of every file written for the user to read before a question. */
@@ -55,7 +55,7 @@ export const QUESTION_CAPS = {
 
 /** A question as the dialog takes it, and the text to show the user first (null when the question holds everything). */
 export interface BuiltQuestion {
-  ask: { question: string; header: string; options: Array<{ label: string; description: string }> };
+  ask: Omit<IssuedQuestion, 'show'>;
   show: string | null;
 }
 
@@ -74,8 +74,9 @@ function oneLine(text: unknown): string {
  * A character outside the Basic Multilingual Plane (most emoji) is two code
  * units, and the cut never falls between them: half of one is no character,
  * and the question would not come back from the dialog as it was issued.
+ * APPROVALS.log cuts a long option with it too (approvals.ts).
  */
-function cut(text: string, cap: number): string {
+export function cut(text: string, cap: number): string {
   if (text.length <= cap) return text;
   const end = /[\uD800-\uDBFF]/.test(text.charAt(cap - 2)) ? cap - 2 : cap - 1;
   return `${text.slice(0, end).trimEnd()}…`;
@@ -225,8 +226,8 @@ function built(header: string, question: string, ref: string, options: Array<{ l
   const reference = ` [ref: ${ref}]`;
   return {
     ask: {
-      header: header.slice(0, QUESTION_CAPS.header),
       question: `${cut(question, QUESTION_CAPS.question - reference.length)}${reference}`,
+      header: header.slice(0, QUESTION_CAPS.header),
       options: options.map((o, i) => ({
         label: o.label,
         description: i === 0 ? cutToFirst(o.description) : cut(o.description, QUESTION_CAPS.otherDescription),
@@ -291,15 +292,15 @@ function outlineQuestion(record: GateRecord): BuiltQuestion | null {
   if (!kept.success) return null;
   const { proposal } = kept.data;
   const replaces = record.args['force'] === true;
-  const [approve, revise] = gateLabels(record);
+  const [approve, revise] = GATE_LABELS.outline;
   return built(
     'Outline',
     replaces ? 'Replace the paper\'s outline with this one?' : 'Approve this outline?',
     record.ref,
     [
       // The section titles, in order, one to a line.
-      { label: approve!, description: fitLines(proposal.sections.map((s) => fact(s.title)), (hidden) => `and ${hidden} more, listed ${IN_THE_TEXT_SHOWN}`) },
-      { label: revise!, description: replaces ? 'Keep the outline the paper has. Nothing is written.' : 'Write no outline from this proposal. Nothing is written.' },
+      { label: approve, description: fitLines(proposal.sections.map((s) => fact(s.title)), (hidden) => `and ${hidden} more, listed ${IN_THE_TEXT_SHOWN}`) },
+      { label: revise, description: replaces ? 'Keep the outline the paper has. Nothing is written.' : 'Write no outline from this proposal. Nothing is written.' },
     ],
     shownText([
       `Proposed outline: ${field(proposal.title)}`,
@@ -352,7 +353,7 @@ function candidatesQuestion(record: GateRecord): BuiltQuestion | null {
   if (!kept.success) return null;
   const { candidates } = kept.data;
   const recommended = record.default;
-  const [keepRecommended, keepAll, keepNone] = gateLabels(record);
+  const [keepRecommended, keepAll, keepNone] = GATE_LABELS['research-candidates'];
   const counts = recommended.length > 0
     ? `${candidates.length} found, ${recommended.length} recommended by the source evaluator.`
     : `${candidates.length} found. The source evaluator ${kept.data.evaluated === false && kept.data.kept_none === false ? 'gave no usable answer' : 'recommended none of them'}.`;
@@ -364,14 +365,14 @@ function candidatesQuestion(record: GateRecord): BuiltQuestion | null {
     record.ref,
     [
       {
-        label: keepRecommended!,
+        label: keepRecommended,
         // The two counts and the recommended ids.
         description: recommended.length > 0
           ? fitList([counts], 'Recommended: ', recommended.map(fact), (hidden) => `and ${hidden} more (${IN_THE_TEXT_SHOWN})`, [typing])
           : [counts, 'Keeping the recommended ones keeps none.', typing].join('\n'),
       },
-      { label: keepAll!, description: 'Keep every source that was found.' },
-      { label: keepNone!, description: 'Keep none of them. Nothing is added to the library.' },
+      { label: keepAll, description: 'Keep every source that was found.' },
+      { label: keepNone, description: 'Keep none of them. Nothing is added to the library.' },
     ],
     shownText([
       `Sources found for the scope: ${field(kept.data.scope)}`,
@@ -393,18 +394,18 @@ function repairQuestion(record: GateRecord): BuiltQuestion | null {
   const extra = record.shown?.extra ?? {};
   const flagged = oneLine(extra['flagged_citekey']);
   const replacement = oneLine(kept.data.proposal.replacement_citekey);
-  const [apply, reject] = gateLabels(record);
+  const [apply, reject] = GATE_LABELS.revise;
   return built(
     'Repair',
     `Apply this citation repair in section ${n}?`,
     record.ref,
     [
       {
-        label: apply!,
+        label: apply,
         // The old key and the new.
         description: [`Old key: ${fact(flagged) || '(not recorded)'}`, `New key: ${replacement ? fact(replacement) : 'none (the citation is removed)'}`].join('\n'),
       },
-      { label: reject!, description: 'Leave the draft as it is.' },
+      { label: reject, description: 'Leave the draft as it is.' },
     ],
     shownText([
       `A proposed repair of a citation in section ${n}.`,
@@ -438,14 +439,14 @@ function exportQuestion(record: GateRecord): BuiltQuestion | null {
     warnings === null ? 'Advisory warnings: not counted.' : `Advisory warnings: ${warnings}.`,
     ...(incomplete.length > 0 ? [`Checks that did not finish: ${incomplete.join(', ')}.`] : []),
   ];
-  const [doExport, notYet] = gateLabels(record);
+  const [doExport, notYet] = GATE_LABELS.export;
   return built(
     'Export',
     'Export the paper now?',
     record.ref,
     [
-      { label: doExport!, description: facts.join('\n') },
-      { label: notYet!, description: 'Export nothing now. The compiled draft stays as it is.' },
+      { label: doExport, description: facts.join('\n') },
+      { label: notYet, description: 'Export nothing now. The compiled draft stays as it is.' },
     ],
     shownText([
       'The export waiting for your confirmation.',

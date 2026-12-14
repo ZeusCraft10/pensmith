@@ -22,10 +22,9 @@
 import { z } from 'zod';
 import { atomicAppendFile, errnoOf, PaperLinkError, readFileOrNullSync } from './atomic-write.js';
 import { EXIT_ERROR } from './exit-codes.js';
-import { CAPTURED_BY, GATE_VERBS, gateId, type CapturedBy, type GateName, type GateRecord } from './gates.js';
+import { cut } from './actions/show.js';
+import { CAPTURED_BY, GATE_NAMES, gateId, type CapturedBy, type GateName, type GateRecord } from './gates.js';
 import { paperApprovalsLog } from './paths.js';
-
-const GATE_NAMES = Object.keys(GATE_VERBS) as [GateName, ...GateName[]];
 
 /** How many chosen options a line names; a longer choice (sources kept) is counted past them. */
 const OPTIONS_KEPT = 20;
@@ -66,9 +65,14 @@ export interface Approval {
   capturedBy: CapturedBy;
 }
 
-/** How a kept decision's recorded answer came. An answer kept by a build from before the origin was recorded was given to `gate answer`, at a prompt or not. */
+/**
+ * How the answer to a kept decision came: the origin recorded with its
+ * answer, or, for one not answered before this run, this run's prompt at a
+ * terminal. An answer kept by a build from before the origin was recorded
+ * was given to `gate answer`, at a prompt or not.
+ */
 export function capturedByOf(record: GateRecord): CapturedBy {
-  return record.answer?.captured_by ?? 'command_line';
+  return record.answer ? (record.answer.captured_by ?? 'command_line') : 'terminal';
 }
 
 /** Append the line for `approval`. Call it before the approval is applied: a line that cannot be written throws ApprovalLogError. */
@@ -78,7 +82,7 @@ export async function recordApproval(paperRoot: string, approval: Approval): Pro
     gate: approval.gate,
     id: gateId(approval.gate, approval.n),
     ref: approval.ref,
-    options: approval.options.slice(0, OPTIONS_KEPT).map((o) => (o.length > OPTION_CHARS ? `${o.slice(0, OPTION_CHARS - 1)}…` : o)),
+    options: approval.options.slice(0, OPTIONS_KEPT).map((o) => cut(o, OPTION_CHARS)),
     ...(approval.options.length > OPTIONS_KEPT ? { chosen: approval.options.length } : {}),
     captured_by: approval.capturedBy,
   };

@@ -187,6 +187,11 @@ export function pensmithSessionsDir(): string {
   return path.join(pensmithDataDir(), 'sessions');
 }
 
+/** `<pensmithDataDir>/sessions/<id>.json`: the hooks' record of the Claude Code session whose id is `id`. */
+export function pensmithSessionRecord(id: string): string {
+  return path.join(pensmithSessionsDir(), `${id}.json`);
+}
+
 /**
  * Returns `<pensmithDataDir>/http-cache` — HTTP response cache root
  * (Plan 05, undici cache for OpenAlex/Crossref).
@@ -949,9 +954,10 @@ export function isWorkToken(s: string): boolean {
  * or null when the token or the section's folder name is not one.
  * actionWorkDir() joins these names and workFolderFile() reads a path by
  * them, so the engine that makes the folder and the file-tool guard that
- * lets a worker write in it cannot come to differ about its shape.
+ * lets a worker write in it cannot come to differ about its shape. The
+ * action stream names the text it shows before a question by them too.
  */
-function workFolderNames(token: string, sectionFolder: string | null): string[] | null {
+export function workFolderNames(token: string, sectionFolder: string | null): string[] | null {
   const scope = isWorkToken(token) ? actionScopeNames(sectionFolder) : null;
   return scope === null ? null : ['work', ...scope, token];
 }

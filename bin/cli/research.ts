@@ -303,7 +303,7 @@ export const researchCommand = defineCommand({
         if (!keptList.answer && !canAskInTerminal(process.stdout)) return showCandidates(keptList, kept.data);
         const keys = keptList.answer ? keptList.answer.options : await askCandidates(candidates, kept.data.evaluated);
         finalCandidates = candidatesNamed(candidates, keys);
-        sourcesChosen = { ref: keptList.ref, capturedBy: keptList.answer ? capturedByOf(keptList) : 'terminal' };
+        sourcesChosen = { ref: keptList.ref, capturedBy: capturedByOf(keptList) };
       }
     }
     // A new search has a model propose its scope and screen what it finds.
@@ -366,7 +366,7 @@ export const researchCommand = defineCommand({
           limit = queryLimit(queries);
           if (limit === null) return refuseQueries(queries, true);
           chosenScope = keptScope.answer ? scopeNamed(kept.data.scopes, keptScope.answer.options[0]) : await askScope(kept.data.scopes);
-          scopeChosen = { ref: keptScope.ref, capturedBy: keptScope.answer ? capturedByOf(keptScope) : 'terminal', among: kept.data.scopes };
+          scopeChosen = { ref: keptScope.ref, capturedBy: capturedByOf(keptScope), among: kept.data.scopes };
         }
       }
       // As for the list: a kept scope that is chosen here stays until its line is written.

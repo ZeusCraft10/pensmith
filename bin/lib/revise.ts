@@ -974,7 +974,7 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
       base.replacement_citekey = checked.proposal.replacement_citekey;
       if (!kept.answer && !interactive) return { ...base, pending: kept, pendingChange: gateNote(prepared.shown, prepared.context), message: `${base.message} The proposed ${checked.proposal.action} for [@${failing.citekey}] waits for the user's approval.`.trim() };
       const accepted = kept.answer ? kept.answer.options[0] === 'approve' : await approve(prepared.shown, prepared.context);
-      const result = await settle(checked.proposal, prepared, accepted, { ref: kept.ref, capturedBy: kept.answer ? capturedByOf(kept) : 'terminal' });
+      const result = await settle(checked.proposal, prepared, accepted, { ref: kept.ref, capturedBy: capturedByOf(kept) });
       await closeGate(opts.paperRoot, 'revise', opts.n);
       return result;
     }

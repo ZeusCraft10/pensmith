@@ -78,7 +78,7 @@ import { reportFailure } from './lib/failure.js';
 import { isNoLlmMode, noLlmForDryRun } from './lib/placeholder.js';
 import { projectRoot } from './lib/paths.js';
 import { YOLO_HELP_ALL_COMMANDS } from './lib/gates.js';
-import { actionFor, actionWords, type Resolved } from './lib/actions/resolve.js';
+import { actionFor, actionWords, stepOfResolved, type Resolved } from './lib/actions/resolve.js';
 
 // CommandDef<any> is intentional here: each real verb declares its own
 // strongly-typed ArgsDef (e.g., doctor declares { json: BooleanArgDef }),
@@ -100,15 +100,15 @@ type AnyCommandDef = CommandDef<any>;
  * risk while keeping ONE dispatch path that forwards global flags.
  */
 /**
- * Whether a named step, run with its arguments, would ask a model: each verb
- * that can is asked with the function its own run refuses by inside Claude
- * Code, so a dry run there says what the run does. A verb not listed asks
- * none, or decides it step by step as it runs (outline, research, new: the
- * action stream takes those over one by one).
+ * Whether a named step, run with its arguments, would ask a model, so that
+ * a dry run inside Claude Code says what the run does there: write always
+ * does, and plan is asked with the function its own run refuses by. A verb
+ * not listed asks none, or decides it step by step as it runs (outline,
+ * research, new: the action stream takes those over one by one).
  */
 const ASKS_MODEL: Partial<Record<Ux02Verb, () => Promise<(args: Record<string, unknown>, root: string) => boolean>>> = {
   plan: () => import('./cli/plan.js').then((m) => m.asksModel),
-  write: () => import('./cli/write.js').then((m) => m.asksModel),
+  write: async () => () => true,
 };
 
 export const REAL_VERB_LOADERS: Partial<Record<Ux02Verb, () => Promise<AnyCommandDef>>> = {
@@ -398,12 +398,15 @@ async function isSectionVerbWithoutNumber(argv: string[], verb: Ux02Verb): Promi
 }
 
 /**
- * `plan`/`verify` typed without a section number, refused inside Claude Code
- * because another step is next: that step in the action stream's own words
- * (`resolved` is what `next --json` would hand out), with no command and
- * none of the router's text, which can quote a file or a model.
+ * `plan`/`verify` typed without a section number inside Claude Code: null
+ * when the step `next --json` would hand out (`resolved`) is that verb's (a
+ * question's step is the command that asks it at its prompt in a terminal).
+ * Otherwise it is refused, and the exit code returned: the step that is next,
+ * in the action stream's own words, with no command and none of the router's
+ * text, which can quote a file or a model.
  */
-function refuseSectionVerbInside(verb: Ux02Verb, resolved: Resolved): number {
+function refuseSectionVerbInside(verb: Ux02Verb, resolved: Resolved): number | null {
+  if (stepOfResolved(resolved)?.verb === verb) return null;
   process.stderr.write(`pensmith ${verb}: no section is ready to ${verb} right now. ${actionWords(resolved.action)}\n`);
   return EXIT_REFUSED;
 }
@@ -442,7 +445,7 @@ export function nextStepLine(prefix: string, decision: RouterDecision): string {
  */
 async function runDryRun(argv: string[], verb: Ux02Verb | null): Promise<number> {
   // Loaded here, not at startup: only a dry run needs it.
-  const { describeNext, describeStep, refusedHere, renderDryRun, stepOf, DRY_RUN_TRAILER } = await import('./lib/dry-run.js');
+  const { describeNext, describeStep, refusedHere, renderDryRun, DRY_RUN_TRAILER } = await import('./lib/dry-run.js');
   const paperRoot = projectRoot();
   const tier = insideClaudeCode() ? 1 : 2;
   const bareSectionVerb = verb !== null && await isSectionVerbWithoutNumber(argv, verb);
@@ -464,8 +467,8 @@ async function runDryRun(argv: string[], verb: Ux02Verb | null): Promise<number>
   let resolved = await resolveNext(paperRoot, { quiet: tier === 1 });
   // A section verb typed without its number describes that verb's step only.
   if (bareSectionVerb && tier === 1) {
-    // A question's step is the command that asks it at its prompt in a terminal.
-    if ((stepOf(resolved.action) ?? resolved.question?.terminal)?.verb !== verb) return refuseSectionVerbInside(verb, resolved);
+    const refused = refuseSectionVerbInside(verb, resolved);
+    if (refused !== null) return refused;
   } else if (bareSectionVerb) {
     // In a terminal it runs the router's step, as the run itself does: a
     // decision waiting for the user is asked at the prompt of the command
@@ -473,7 +476,7 @@ async function runDryRun(argv: string[], verb: Ux02Verb | null): Promise<number>
     // as that question; another waits for its own command.
     const decision = resolved.decision ?? (await routeNext(paperRoot));
     if (decision.verb !== verb) return refuseSectionVerb(verb, decision);
-    if (resolved.decision === null && resolved.question?.terminal.verb !== verb) resolved = actionFor(paperRoot, decision);
+    if (resolved.decision === null && stepOfResolved(resolved)?.verb !== verb) resolved = actionFor(paperRoot, decision);
   }
   const next = describeNext(resolved, tier);
   // The account of what a step reads and writes is kept for the verbs a person can type.
@@ -724,16 +727,18 @@ async function dispatchArgv(argv: string[]): Promise<void> {
 
   // Inside Claude Code (where only a section verb reaches here) the step is
   // the one the action stream would hand out, and a refusal says it in the
-  // stream's words.
+  // stream's words. The router's decision it rests on is the one to run, when
+  // no decision of the user's came first.
+  let inside: Resolved | null = null;
   if (verb !== null && insideClaudeCode()) {
-    const { stepOf } = await import('./lib/dry-run.js');
-    const resolved = await resolveNext(paperRoot, { quiet: true });
-    if ((stepOf(resolved.action) ?? resolved.question?.terminal)?.verb !== verb) {
-      process.exitCode = refuseSectionVerbInside(verb, resolved);
+    inside = await resolveNext(paperRoot, { quiet: true });
+    const refused = refuseSectionVerbInside(verb, inside);
+    if (refused !== null) {
+      process.exitCode = refused;
       return;
     }
   }
-  const decision = await routeNext(paperRoot);
+  const decision = inside?.decision ?? (await routeNext(paperRoot));
 
   // Audit #10: a section-scoped verb (plan/verify) typed WITHOUT its section
   // number must default to the next section that needs THAT verb — it must NEVER

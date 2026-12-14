@@ -26,9 +26,11 @@
 
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
-import { QUESTION_OPTIONS } from './actions/types.js';
+import { QUESTION_OPTIONS, QuestionSchema } from './actions/types.js';
 import { atomicWriteFile, readdirOrNullSync, readFileOrNullSync, removePath } from './atomic-write.js';
+import { deepEqual } from './deep-equal.js';
 import { EXIT_NEEDS_ANSWER } from './exit-codes.js';
+import { hooksRunning } from './host.js';
 import { readJsonRecord, writeJsonRecord } from './json-record.js';
 import { paperDir, paperGatesDir, workFolderFile } from './paths.js';
 import { andList } from './verify/verdict-rows.js';
@@ -70,7 +72,8 @@ export const YOLO_HELP = `Skip approval of ${andList(Object.values(YOLO_APPROVES
 export const YOLO_HELP_ALL_COMMANDS =
   `Skip approval of ${andList([...Object.values(YOLO_APPROVES), "sketch's thesis"])}; add does not ask about a remap. ${YOLO_NEVER}`;
 
-const GATE_NAMES = Object.keys(GATE_VERBS) as [GateName, ...GateName[]];
+/** Every gate's name, for a schema's enum: the gate record's and APPROVALS.log's. */
+export const GATE_NAMES = Object.keys(GATE_VERBS) as [GateName, ...GateName[]];
 
 /**
  * The labels each gate's question offers, in order. They are fixed here, so
@@ -118,15 +121,11 @@ const APPLIED_WITH_A_MODEL: Readonly<Record<GateName, boolean>> = {
 export const CAPTURED_BY = ['terminal', 'command_line', 'hook', 'yolo', 'model_attested'] as const;
 export type CapturedBy = (typeof CAPTURED_BY)[number];
 
-/** A question as it was handed out, word for word. */
-const IssuedSchema = z.object({
-  /** The question, ending in its ` [ref: <ref>]`. */
-  question: z.string().min(1),
-  header: z.string().min(1),
-  options: z.array(z.object({ label: z.string().min(1), description: z.string() }).strict()).min(QUESTION_OPTIONS.min).max(QUESTION_OPTIONS.max),
+/** A question as it was handed out, word for word (its question ends in its ` [ref: <ref>]`). */
+const IssuedSchema = QuestionSchema.extend({
   /** The files written for the user to read first, as paths below `.paper/`. */
   show: z.array(z.string().min(1)),
-}).strict();
+});
 export type IssuedQuestion = z.infer<typeof IssuedSchema>;
 
 /** Who a question was handed to. */
@@ -290,14 +289,22 @@ export async function recordIssuedQuestion(paperRoot: string, record: GateRecord
     if (readFileOrNullSync(file, 'utf8') !== shownText) await atomicWriteFile(file, shownText);
   }
   const issuedTo: IssuedTo = { session_id: to.session_id, hooks: to.hooks || record.issued_to?.hooks === true };
-  if (JSON.stringify([record.issued, record.issued_to]) === JSON.stringify([issued, issuedTo])) return record;
+  if (deepEqual([record.issued, record.issued_to], [issued, issuedTo])) return record;
   await removeShownFiles(paperRoot, (record.issued?.show ?? []).filter((f) => !issued.show.includes(f)));
   return writeJsonRecord(gateFile(paperRoot, record.id), GateRecordSchema, { ...record, issued, issued_to: issuedTo });
 }
 
-/** Whether Claude's word for the user's answer to `record` is taken when nothing can confirm it. */
-export function takesRelayedAnswer(record: GateRecord): boolean {
-  return RELAYED_ANSWER_TAKEN[record.gate];
+/**
+ * How an answer to `record` is taken inside Claude Code: from the dialog by
+ * pensmith's hook, when its hooks are running in the session or a question
+ * about it was handed out while they were (once so, always so); else as
+ * Claude relays it, where such an answer may be taken; else not there at all,
+ * only in a terminal. The action stream hands out the question, and
+ * `gate answer` takes or refuses an answer, by this one rule.
+ */
+export function insideCapture(record: GateRecord): 'hook' | 'model_attested' | 'terminal_only' {
+  if (record.issued_to?.hooks === true || hooksRunning()) return 'hook';
+  return RELAYED_ANSWER_TAKEN[record.gate] ? 'model_attested' : 'terminal_only';
 }
 
 /** Whether the step that applies an answer to `record` asks a model (and so cannot finish inside Claude Code). */
@@ -308,7 +315,7 @@ export function appliedWithAModel(record: GateRecord): boolean {
 /** The labels the question for `record` offers: its gate's, and for a choice of scope as many as there are scopes. */
 export function gateLabels(record: GateRecord): string[] {
   const labels: readonly string[] = GATE_LABELS[record.gate];
-  return record.gate === 'research-scope' ? labels.slice(0, Math.max(QUESTION_OPTIONS.min, Math.min(record.options.length, labels.length))) : [...labels];
+  return record.gate === 'research-scope' ? labels.slice(0, Math.max(QUESTION_OPTIONS.min, record.options.length)) : [...labels];
 }
 
 /** The options of `record` that choosing `label` in its question stands for, or null when it is not one of its labels. */
@@ -319,9 +326,9 @@ function optionsForLabel(record: GateRecord, label: string): string[] | null {
     case 'outline':
     case 'revise':
     case 'export':
-      // The first label says yes, the second no: the two options each of these gates keeps, in that order.
-      return record.options[at] === undefined ? null : [record.options[at]];
     case 'research-scope':
+      // The first label says yes, the second no: the two options each of the first three keeps, in that
+      // order. A scope's label stands for the scope of its number.
       return record.options[at] === undefined ? null : [record.options[at]];
     case 'research-candidates':
       return at === 0 ? [...record.default] : at === 1 ? [...record.options] : [];

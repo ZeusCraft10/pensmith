@@ -311,16 +311,6 @@ async function writeOneSection(
   return { path: targetPath, assigned };
 }
 
-/**
- * Whether `write` asks a model: it always does, whatever its arguments, for
- * one section or a wave. Inside Claude Code it is then refused before it
- * reads or writes a section. The run asks this before it looks for a key, and
- * `--dry-run` asks it too, so the two cannot come to say different things.
- */
-export function asksModel(): boolean {
-  return true;
-}
-
 export const writeCommand = defineCommand({
   meta: {
     name: 'write',
@@ -365,7 +355,7 @@ export const writeCommand = defineCommand({
     // looked for; in a terminal there is no drafter to ask without one. Either
     // way write says so before it looks at any section (in a wave, before the
     // first one starts).
-    const noModel = asksModel() ? await modelUnavailable() : null;
+    const noModel = await modelUnavailable();
     if (noModel) return refuseNoModel('write', noModel, n === null ? 'drafts the planned sections' : 'drafts this section');
 
     // ---- Wave mode: no positional <n> ----

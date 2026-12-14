@@ -816,7 +816,8 @@ export const doneCommand = defineCommand({
     // does `--score` for an audit that had no score for want of consent: it
     // is the consent the kept audit asked for, so the audit runs again with it.
     const stagedPath = paperFinalStagedFile(paperRoot);
-    const binding = exportBinding(draftBytes, bibText, format, args.raw === true);
+    // What a confirmation is about, with the hash of the humanized text staged for it.
+    const bindingTo = (stagedSha256: string | null): ReturnType<typeof exportBinding> => exportBinding(draftBytes, bibText, format, args.raw === true, stagedSha256);
     const keptGate = readGate(paperRoot, 'export');
     let audit: ExportAudit | null = null;
     let answer: boolean | null = null;
@@ -825,7 +826,7 @@ export const doneCommand = defineCommand({
       const staged = existsSync(stagedPath) ? sha256(readFileGuardedSync(stagedPath)) : null;
       if (!kept.success) {
         process.stderr.write('pensmith done: the export confirmation kept earlier cannot be read by this version of pensmith; the audit runs again.\n');
-      } else if (gateStillApplies(keptGate, { ...binding, staged_sha256: staged })) {
+      } else if (gateStillApplies(keptGate, bindingTo(staged))) {
         // With no reason kept, the audit may have had no score for want of consent.
         const skip = kept.data.honestySkip;
         if (args.score === true && !keptGate.answer && (skip === undefined || CONSENT_SKIPS.has(skip))) {
@@ -961,7 +962,7 @@ export const doneCommand = defineCommand({
             default: ['cancel'],
             // Bound to the staged bytes checked above, not to the file as it is
             // now: a text changed during the checks is audited again.
-            binding: { ...binding, staged_sha256: finalBytes === null ? null : sha256(finalBytes) },
+            binding: bindingTo(finalBytes === null ? null : sha256(finalBytes)),
             payload: audit,
             shown: { pending: EXPORT_PENDING, extra: exportShown(issues) },
           });
@@ -991,7 +992,7 @@ export const doneCommand = defineCommand({
       gate: 'export',
       ref: asked?.ref ?? null,
       options: ['export'],
-      capturedBy: asked?.answer ? capturedByOf(asked) : args.yolo === true ? 'yolo' : 'terminal',
+      capturedBy: asked ? capturedByOf(asked) : args.yolo === true ? 'yolo' : 'terminal',
     });
 
     // The export, into the exporter's own export folder.
@@ -1054,7 +1055,7 @@ export const doneCommand = defineCommand({
     await writeExportRecord(paperRoot, {
       $schemaVersion: 1,
       exported_at: new Date().toISOString(),
-      draft_sha256: binding.draft_sha256,
+      draft_sha256: sha256(draftBytes),
       final_sha256: sha256(Buffer.from(exported, 'utf8')),
       format,
       humanized: finalMd !== null,

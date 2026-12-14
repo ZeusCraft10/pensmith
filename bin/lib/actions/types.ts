@@ -71,13 +71,19 @@ export const AgentActionSchema = z.object({
  */
 export const QUESTION_OPTIONS = { min: 2, max: 3 } as const;
 
-/** The question a gate asks, as the consumer passes it on word for word. */
-const AskSchema = z.object({
+/**
+ * A question for the user: its text, a header, and its options. The one
+ * shape of a question, as it is built (show.ts), handed out (AskSchema
+ * below) and written into its gate's record (gates.ts).
+ */
+export const QuestionSchema = z.object({
   question: text,
   header: text,
   options: z.array(z.object({ label: text, description: z.string() }).strict()).min(QUESTION_OPTIONS.min).max(QUESTION_OPTIONS.max),
-  multiSelect: z.literal(false),
 }).strict();
+
+/** The question a gate asks, as the consumer passes it on word for word. */
+const AskSchema = QuestionSchema.extend({ multiSelect: z.literal(false) });
 
 const gateFields = {
   id: text,

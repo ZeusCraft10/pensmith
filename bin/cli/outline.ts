@@ -215,7 +215,7 @@ export const outlineCommand = defineCommand({
         if (!pending.answer && !canAskInTerminal(process.stdout)) return showPending(pending, keptMd);
         const approved = pending.answer ? pending.answer.options[0] === APPROVE : await confirmAtTerminal(keptMd, dropNote(root, kept));
         const noCounter = flags['no-counter'] || pending.args['no-counter'] === true;
-        const how = { kept: pending, ref: pending.ref, capturedBy: pending.answer ? capturedByOf(pending) : 'terminal' } as const;
+        const how = { ref: pending.ref, capturedBy: capturedByOf(pending) };
         // The library and intake as they are after the user answered, not before the question waited.
         return decide(root, kept, approved, rulesFor(readLibrarySync(root), readIntake(root), noCounter), readOutline(root).ok, how);
       }
@@ -323,11 +323,11 @@ export const outlineCommand = defineCommand({
     if (args.yolo === true) {
       const dropped = dropNote(root, outline);
       if (dropped) process.stderr.write(`pensmith outline: WARN — ${dropped}\n`);
-      return decide(root, outline, true, rules, hadOutline, { kept: null, ref: null, capturedBy: 'yolo' });
+      return decide(root, outline, true, rules, hadOutline, { ref: null, capturedBy: 'yolo' });
     }
     const md = renderOutlineMd(outline);
     if (!canAskInTerminal(process.stdout)) return awaitApproval(root, flags, answer.value, md, outline);
-    return decide(root, outline, await confirmAtTerminal(md, dropNote(root, outline)), rules, hadOutline, { kept: null, ref: null, capturedBy: 'terminal' });
+    return decide(root, outline, await confirmAtTerminal(md, dropNote(root, outline)), rules, hadOutline, { ref: null, capturedBy: 'terminal' });
   },
 });
 
@@ -335,10 +335,10 @@ export const outlineCommand = defineCommand({
  * Write the approved outline, checked again against the library and intake
  * as they are now; a rejected one writes nothing and exits 2. `replacing`
  * says whether a usable outline is already there (it is kept on a rejection).
- * `how` says how the answer was given, and which kept decision it answers:
- * that decision is closed whatever the answer, and an approval leaves its
- * line in APPROVALS.log before anything is written (the decision stays kept
- * when that line cannot be written).
+ * `how` says how the answer was given, and the ref of the kept decision it
+ * answers (null for none): that decision is closed whatever the answer, and
+ * an approval leaves its line in APPROVALS.log before anything is written
+ * (the decision stays kept when that line cannot be written).
  */
 async function decide(
   root: string,
@@ -346,11 +346,11 @@ async function decide(
   approved: boolean,
   rules: OutlineRules & { problems: string[] },
   replacing: boolean,
-  how: { kept: GateRecord | null; ref: string | null; capturedBy: CapturedBy },
+  how: { ref: string | null; capturedBy: CapturedBy },
 ): Promise<Record<string, unknown>> {
   const problems = [...rules.problems, ...outlineProblems(outline, rules)];
   if (approved && problems.length === 0) await recordApproval(root, { gate: 'outline', ref: how.ref, options: [APPROVE], capturedBy: how.capturedBy });
-  if (how.kept) await closeGate(root, 'outline');
+  if (how.ref !== null) await closeGate(root, 'outline');
   if (!approved) {
     process.stdout.write(replacing
       ? 'pensmith outline: outline rejected — the existing outline is kept. Run `pensmith outline --force` for a new proposal.\n'

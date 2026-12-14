@@ -39,9 +39,10 @@ import { PaperLinkError } from '../lib/atomic-write.js';
 import { insideClaudeCode } from '../lib/host.js';
 import { gateStep, listGates, type CapturedBy, type GateName, type GateRecord } from '../lib/gates.js';
 import { gateAppliesNow } from '../lib/gate-binding.js';
-import { readApprovals } from '../lib/approvals.js';
+import { capturedByOf, readApprovals } from '../lib/approvals.js';
 import { isEngineSlug } from '../lib/actions/attention.js';
 import { actionStep, actionWords } from '../lib/actions/resolve.js';
+import { typedStep } from '../lib/dry-run.js';
 
 /** How an answer was given, as status says it. */
 export const ORIGIN_WORDS: Readonly<Record<CapturedBy, string>> = {
@@ -81,13 +82,12 @@ function waitingLines(paperRoot: string, terminal: boolean): string[] {
   const gates = listGates(paperRoot);
   if (gates.length === 0) return [];
   return ['  decisions waiting:', ...gates.map((g) => {
-    const what = g.answer ? `answered (${ORIGIN_WORDS[g.answer.captured_by ?? 'command_line']}), and the step it decides is not finished` : waitingWords(g);
+    const what = g.answer ? `answered (${ORIGIN_WORDS[capturedByOf(g)]}), and the step it decides is not finished` : waitingWords(g);
     const stale = gateAppliesNow(paperRoot, g) ? '' : '; the files it is about have changed since, so the step that asked drops it';
-    const step = gateStep(g);
     // An answer already given is finished, not asked for again.
     const how = !terminal ? ''
       : g.answer ? ` — finish it with \`pensmith gate answer ${g.ref}\``
-      : ` — answer at the prompt of \`${['pensmith', step.verb, ...step.args].join(' ')}\`, or with \`pensmith gate answer ${g.ref} <option>\``;
+      : ` — answer at the prompt of ${typedStep(gateStep(g))}, or with \`pensmith gate answer ${g.ref} <option>\``;
     return `    ${g.id}: ${what}${stale}${how}`;
   })];
 }

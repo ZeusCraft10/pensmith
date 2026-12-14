@@ -41,9 +41,19 @@ export function reviseBinding(draftMd: string, verificationMd: string): { draft_
   return { draft_sha256: sha256(draftMd), verification_sha256: sha256(verificationMd) };
 }
 
-/** What an export confirmation is about, besides the humanized text staged for it: the compiled draft, the bibliography, and how it is exported. */
-export function exportBinding(draft: Buffer, bibText: string, format: string, raw: boolean): { draft_sha256: string; bib_sha256: string; format: string; raw: string } {
-  return { draft_sha256: sha256(draft), bib_sha256: sha256(bibText), format, raw: String(raw) };
+/**
+ * What an export confirmation is about: the compiled draft, the
+ * bibliography, how it is exported, and the humanized text staged for it
+ * (`stagedSha256`, the hash of its bytes; null when none is staged).
+ */
+export function exportBinding(
+  draft: Buffer,
+  bibText: string,
+  format: string,
+  raw: boolean,
+  stagedSha256: string | null,
+): { draft_sha256: string; bib_sha256: string; format: string; raw: string; staged_sha256: string | null } {
+  return { draft_sha256: sha256(draft), bib_sha256: sha256(bibText), format, raw: String(raw), staged_sha256: stagedSha256 };
 }
 
 /** The binding of `record` as the paper's files are now; null when a file it is about is not there to read. */
@@ -66,7 +76,7 @@ function bindingNow(paperRoot: string, record: GateRecord): Binding | null {
       const draft = readFileOrNullSync(join(paperDir(paperRoot), 'DRAFT.md'));
       if (draft === null || typeof format !== 'string') return null;
       const bibText = readFileOrNullSync(join(paperDir(paperRoot), 'CITATIONS.bib'), 'utf8') ?? '';
-      return { ...exportBinding(draft, bibText, format, raw === true), staged_sha256: fileSha256(paperFinalStagedFile(paperRoot)) };
+      return exportBinding(draft, bibText, format, raw === true, fileSha256(paperFinalStagedFile(paperRoot)));
     }
   }
 }

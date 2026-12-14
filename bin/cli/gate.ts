@@ -26,9 +26,9 @@
 // `gate answer <ref>` with no option finishes a decision already answered.
 
 import { defineCommand } from 'citty';
-import { answerGate, GATE_VERBS, listGates, parseAnswer, pendingDecision, readGateByRef, takesRelayedAnswer, yoloAnswer, type CapturedBy, type GateRecord } from '../lib/gates.js';
+import { answerGate, GATE_VERBS, insideCapture, listGates, parseAnswer, pendingDecision, readGateByRef, yoloAnswer, type CapturedBy, type GateRecord } from '../lib/gates.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
-import { hooksRunning, insideClaudeCode } from '../lib/host.js';
+import { insideClaudeCode } from '../lib/host.js';
 import { canAskInTerminal } from '../lib/prompts.js';
 import { dispatchVerb } from '../pensmith.js';
 import { projectRoot } from '../lib/paths.js';
@@ -51,17 +51,18 @@ function captureHere(record: GateRecord, typedYolo: boolean): CapturedBy | { ref
     return canAskInTerminal(process.stdout) ? 'terminal' : 'command_line';
   }
   // Inside Claude Code the session holds this command line, so what it says is Claude's word for the user's answer.
-  if (record.issued_to?.hooks === true || hooksRunning()) {
+  const inside = insideCapture(record);
+  if (inside === 'hook') {
     return { refused: 'this question is answered in the dialog, where the user chooses an option; an answer given on the command line is not taken. The decision is still waiting.' };
   }
-  if (!takesRelayedAnswer(record)) {
+  if (inside === 'terminal_only') {
     return {
       refused:
         `this decision (${record.id}) is one only the user can confirm, and nothing in this session can show that an answer came from them, so none is taken here. ` +
         'The user confirms it in a terminal that Claude Code did not start, where the step that asked shows the question at its prompt. The decision is still waiting.',
     };
   }
-  return 'model_attested';
+  return inside;
 }
 
 export const gateCommand = defineCommand({
@@ -106,11 +107,7 @@ export const gateCommand = defineCommand({
       if (gates.length === 0) process.stderr.write('pensmith gate: no decision is waiting.\n');
       return { ok: true, gates: gates.map((g) => g.ref) };
     }
-    if (action !== 'answer') {
-      process.stderr.write(`pensmith gate: unknown action '${action}' — use \`pensmith gate answer <ref> <option>\` or \`pensmith gate list\`.\n`);
-      process.exitCode = EXIT_REFUSED;
-      return { ok: false };
-    }
+    if (action !== 'answer') return refuse(`unknown action '${action}' — use \`pensmith gate answer <ref> <option>\` or \`pensmith gate list\`.`);
 
     const ref = typeof args.ref === 'string' ? args.ref : '';
     const typed = typeof args.option === 'string' ? args.option : '';
@@ -121,12 +118,13 @@ export const gateCommand = defineCommand({
           'Run `pensmith gate list` to see what is waiting, or run the step again.',
       );
     }
-    const finish = (): Promise<unknown> => {
-      process.stderr.write(`pensmith gate: finishing \`pensmith ${GATE_VERBS[record.gate]}\` with the answer recorded for ${record.ref}.\n`);
+    // Run the step the decision is for again, which applies the answer recorded for it; `note` says so first.
+    const finish = (note: string): Promise<unknown> => {
+      process.stderr.write(`pensmith gate: ${note}\n`);
       return dispatchVerb(GATE_VERBS[record.gate], { args: record.args });
     };
     // An answer already recorded, and nothing new given: finish the step it decides.
-    if (typed === '' && record.answer !== undefined) return finish();
+    if (typed === '' && record.answer !== undefined) return finish(`finishing \`pensmith ${GATE_VERBS[record.gate]}\` with the answer recorded for ${record.ref}.`);
 
     const capture = captureHere(record, args.yolo === true && typed === '');
     if (typeof capture !== 'string') return refuse(capture.refused);
@@ -143,8 +141,7 @@ export const gateCommand = defineCommand({
       options = answer.options;
     }
     await answerGate(root, record, options, capture);
-    process.stderr.write(`pensmith gate: recorded ${options.length > 0 ? options.join(', ') : 'none'} for ${record.ref}; finishing \`pensmith ${GATE_VERBS[record.gate]}\`.\n`);
-    return dispatchVerb(GATE_VERBS[record.gate], { args: record.args });
+    return finish(`recorded ${options.length > 0 ? options.join(', ') : 'none'} for ${record.ref}; finishing \`pensmith ${GATE_VERBS[record.gate]}\`.`);
   },
 });
 
