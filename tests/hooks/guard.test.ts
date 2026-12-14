@@ -21,7 +21,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decide, resolveToolPath, type GuardCall } from '../../hooks/guard-rules.js';
-import { pensmithDataDir } from '../../bin/lib/paths.js';
+import { actionWorkDir, pensmithDataDir } from '../../bin/lib/paths.js';
 import { openSessionLog } from '../../bin/lib/session-log.js';
 import { builtPluginFile } from '../lib/built-plugin.js';
 import { runToolHook, toolDecision, type HookRun, type ToolDecision } from '../lib/hook.js';
@@ -109,6 +109,27 @@ test('a worker agent may write its own output file: both names, for a section an
     for (const file of [sectionWork(root, TOKEN, name), paperWork(root, TOKEN, name), path.join(root, '.paper', 'work', 'sections', '03b-related-work', OTHER_TOKEN, name)]) {
       assert.equal(ask(withToolPath(r.workerWrite, file)).decision, 'allow', file);
     }
+  }
+});
+
+test('the folder the engine gives an action is one the guard knows: the worker writes its output there and reads its brief', () => {
+  // The engine builds an action's work folder and the guard reads a path's shape. If the two came to differ, in the
+  // token's length or in a folder's name, the worker's one write would be refused and no step that needs it would end.
+  const root = project();
+  const r = recorded(root);
+  const place = { sep: path.sep, sessionsDir: null };
+  for (const section of [null, '02-methods']) {
+    const dir = actionWorkDir(OTHER_TOKEN, section, root);
+    mkdirSync(dir, { recursive: true });
+    const brief = path.join(dir, 'BRIEF.md');
+    const output = path.join(dir, 'OUTPUT.json');
+    writeFileSync(brief, '# Request\n');
+    // The rule itself.
+    assert.equal(decide({ tool: 'write', pensmithAgent: true, ...resolveToolPath(output) }, place).decision, 'allow', output);
+    assert.equal(decide({ tool: 'read', pensmithAgent: true, ...resolveToolPath(brief) }, place).decision, 'none', brief);
+    // The guard the plugin ships, asked with the worker's recordings by changing the path.
+    assert.equal(ask(withToolPath(r.workerWrite, output)).decision, 'allow', output);
+    assert.deepEqual(ask(withToolPath(r.workerReadBrief, brief)), { decision: 'none', reason: '' }, brief);
   }
 });
 

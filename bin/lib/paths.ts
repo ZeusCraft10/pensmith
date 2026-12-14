@@ -914,11 +914,56 @@ export function paperActionsLog(root: string = projectRoot()): string {
 const ACTION_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*-[0-9a-f]{8}$/;
 const WORK_TOKEN = /^[0-9a-f]{32}$/;
 
+/**
+ * The names of an action's scope: `paper`, or `sections/<folder>` for the
+ * section whose folder is named `sectionFolder`. Null when that is not a
+ * section folder's name.
+ */
+function actionScopeNames(sectionFolder: string | null): string[] | null {
+  if (sectionFolder === null) return ['paper'];
+  return parseSectionDirName(sectionFolder) === null ? null : ['sections', sectionFolder];
+}
+
 /** `base/paper`, or `base/sections/<folder>` for the section whose folder is named `sectionFolder`. */
 function actionScopeDir(base: string, sectionFolder: string | null): string {
-  if (sectionFolder === null) return path.join(base, 'paper');
-  if (parseSectionDirName(sectionFolder) === null) throw new Error(`${JSON.stringify(sectionFolder)} is not a section folder name`);
-  return path.join(base, 'sections', sectionFolder);
+  const scope = actionScopeNames(sectionFolder);
+  if (scope === null) throw new Error(`${JSON.stringify(sectionFolder)} is not a section folder name`);
+  return path.join(base, ...scope);
+}
+
+/** Whether `s` is a work folder's token: 32 lowercase hex characters, which the engine draws at random. */
+export function isWorkToken(s: string): boolean {
+  return WORK_TOKEN.test(s);
+}
+
+/**
+ * Where an action's work folder is, said once: its names below `.paper/`,
+ * or null when the token or the section's folder name is not one.
+ * actionWorkDir() joins these names and workFolderFile() reads a path by
+ * them, so the engine that makes the folder and the file-tool guard that
+ * lets a worker write in it cannot come to differ about its shape.
+ */
+function workFolderNames(token: string, sectionFolder: string | null): string[] | null {
+  const scope = isWorkToken(token) ? actionScopeNames(sectionFolder) : null;
+  return scope === null ? null : ['work', ...scope, token];
+}
+
+/**
+ * The file's name, when `below` (a path's names under a `.paper` folder) is
+ * a file directly in an action's work folder; null for every other path. The
+ * folder is one exactly when workFolderNames() gives it: for the token that
+ * names it, and for the paper or for the section whose folder it stands in.
+ * Exact spelling only.
+ */
+export function workFolderFile(below: readonly string[]): string | null {
+  const folder = below.slice(0, -1);
+  const token = folder.at(-1);
+  if (token === undefined) return null;
+  for (const sectionFolder of [null, folder.at(-2) ?? null]) {
+    const names = workFolderNames(token, sectionFolder);
+    if (names !== null && names.length === folder.length && names.every((name, i) => name === folder[i])) return below.at(-1)!;
+  }
+  return null;
 }
 
 /**
@@ -938,8 +983,10 @@ export function actionRecordFile(id: string, sectionFolder: string | null, root:
  * characters, known only to that action, so it is never put in an error.
  */
 export function actionWorkDir(token: string, sectionFolder: string | null, root: string = projectRoot()): string {
-  if (!WORK_TOKEN.test(token)) throw new Error('not a work-folder token: 32 lowercase hex characters are expected');
-  return path.join(actionScopeDir(path.join(paperDir(root), 'work'), sectionFolder), token);
+  if (!isWorkToken(token)) throw new Error('not a work-folder token: 32 lowercase hex characters are expected');
+  const names = workFolderNames(token, sectionFolder);
+  if (names === null) throw new Error(`${JSON.stringify(sectionFolder)} is not a section folder name`);
+  return path.join(paperDir(root), ...names);
 }
 
 /** `<root>/.paper/gates/`: decisions waiting for a person's answer (bin/lib/gates.ts). */

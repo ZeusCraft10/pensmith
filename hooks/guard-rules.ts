@@ -37,7 +37,7 @@
 
 import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
 import path from 'node:path';
-import { parseSectionDirName } from '../bin/lib/paths.js';
+import { workFolderFile } from '../bin/lib/paths.js';
 
 /** One file-tool call, with its path already resolved (resolveToolPath). */
 export interface GuardCall {
@@ -86,8 +86,6 @@ const NONE: GuardVerdict = { decision: 'none', reason: '' };
 const allow = (reason: string): GuardVerdict => ({ decision: 'allow', reason });
 const deny = (reason: string): GuardVerdict => ({ decision: 'deny', reason });
 
-/** A work folder's name: 32 lower-case hex characters the engine drew at random. */
-const TOKEN = /^[0-9a-f]{32}$/;
 /** The files an agent answers in: attempt 1 and attempt 2. Every role answers in one JSON file. */
 const OUTPUT = /^OUTPUT(-2)?\.json$/;
 
@@ -119,18 +117,14 @@ function inPaper(p: string): { below: string[]; plain: boolean } | null {
  * The file name, when `p` is a file directly in an action's work folder:
  * `.paper/work/paper/<token>/<file>` or `.paper/work/sections/<section>/<token>/<file>`.
  * Null for every other path. Exact spelling only: this is what an allow
- * rests on, so it errs towards no.
+ * rests on, so it errs towards no. The folder's shape is the engine's own
+ * account of it (bin/lib/paths.ts), which is also what builds the folder.
  */
 function workFile(p: string, place: GuardPlace): string | null {
   // On POSIX a backslash is part of a name, not a separator.
   if (place.sep === '/' && p.includes('\\')) return null;
   const where = inPaper(p);
-  if (where === null || !where.plain) return null;
-  const b = where.below;
-  if (b[0] !== 'work') return null;
-  if (b.length === 4 && b[1] === 'paper' && TOKEN.test(b[2]!)) return b[3]!;
-  if (b.length === 5 && b[1] === 'sections' && parseSectionDirName(b[2]!) !== null && TOKEN.test(b[3]!)) return b[4]!;
-  return null;
+  return where === null || !where.plain ? null : workFolderFile(where.below);
 }
 
 /** Whether `p` is `dir` or anything in it. Letter case is ignored, as Windows and macOS ignore it. */
