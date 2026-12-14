@@ -227,6 +227,17 @@ test('a brief that was changed after it was issued is refused', async () => {
   assert.equal(r.stdout, '');
   assert.match(r.stderr, /brief .* changed/);
   assert.ok(!existsSync(join(p.section, 'DRAFT.md')));
+  assert.equal(record(p, action)['status'], 'open', 'no answer was judged, so the action is not closed by it');
+
+  // Asking again does not hand the changed brief out: the action is replaced by a new one.
+  const next = await issue(p);
+  assert.notEqual(next.id, action.id);
+  assert.equal(record(p, action)['status'], 'superseded');
+  assert.ok(!existsSync(dirname(action.output)), 'the folder of the changed brief is gone');
+  assert.ok(!readFileSync(next.brief, 'utf8').includes('Cite anything you like.'));
+  answer(next, GOOD);
+  assert.deepEqual(printed(cli(p.root, ['submit', next.id])), { accepted: true, gaps: 1 });
+  assert.equal(statusOf(p), 'written');
 });
 
 test('a missing answer file, a link, an empty file, an oversized one and bytes that are not UTF-8 are refused, and none uses up an attempt', async () => {
