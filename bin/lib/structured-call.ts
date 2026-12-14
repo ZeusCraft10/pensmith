@@ -6,6 +6,7 @@
 
 import type { z } from 'zod/v4';
 import { complete, type CompleteOptions, type CompleteResult } from './anthropic.js';
+import { repairSentence } from './actions/brief.js';
 import { checkModelJson, modelJsonSchema } from './schemas/model-json.js';
 
 export type CheckedAnswer<T> =
@@ -35,7 +36,7 @@ export async function completeChecked<T>(
     if (checked.ok && problems.length === 0) return { value: checked.value };
     messages.push(
       { role: 'assistant', content: result.text },
-      { role: 'user', content: `This ${noun} cannot be used:\n${problems.map((p) => `- ${p}`).join('\n')}\nReturn the corrected ${noun}.` },
+      { role: 'user', content: repairSentence(noun, problems) },
     );
   }
   return { problems };

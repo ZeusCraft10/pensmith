@@ -17,14 +17,17 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { issueAgentAction } from '../bin/lib/actions/store.js';
 import { numberOutline, writeOutline } from '../bin/lib/outline-store.js';
 import { importBibliography, updateLibrary } from '../bin/lib/library.js';
+import { lastCheckedOutline } from '../bin/lib/outline-read.js';
+import { renderPlan, sectionEntry } from '../bin/lib/plan-store.js';
 import { scriptedCli } from './lib/cli-env.js';
 import type { CliOutput } from './lib/export-fixture.js';
 import { fileHashes } from './lib/files.js';
-import { corpusEntries, FABRICATED_BIB, VISIBLE_ISLANDS_BIB } from './lib/verify-cli.js';
+import { bibEntry, corpusEntries, FABRICATED_BIB, VISIBLE_ISLANDS_BIB } from './lib/verify-cli.js';
 
 test('section-isolation: slug regex ^[a-z0-9-]+$ is enforced by strict path helpers (T-3-12, ARCH-02)',
   async () => {
@@ -212,4 +215,72 @@ test('the scripted CLI does not inherit the shell\'s cost cap, contact email or 
       else process.env[k] = v;
     }
   }
+});
+
+test('the brief for section 2 holds none of section 1\'s or 3\'s text and only section 2\'s assigned sources', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'pensmith-brief-isolation-'));
+  const paper = join(root, '.paper');
+  // A marker string in everything a section owns: its title, its purpose, its
+  // plan, its draft, and the title of each work in the library.
+  const three = [
+    { slug: 'first', keys: ['one2020'] },
+    { slug: 'second', keys: ['two2020', 'shared2020'] },
+    { slug: 'third', keys: ['three2020', 'shared2020'] },
+  ];
+  await writeOutline(root, numberOutline({
+    title: 'Three Sections',
+    thesis: 'Each section is drafted from its own sources.',
+    sections: three.map((s, i) => ({
+      slug: s.slug, title: `titlemarker${i + 1}`, purpose: `purposemarker${i + 1}`, depends_on: [], word_target: 300,
+      assigned_sources: s.keys, counterargument: false,
+    })),
+  }));
+  const works = ['one2020', 'two2020', 'three2020', 'shared2020', 'unassigned2020'];
+  const bib = works.map((k) => bibEntry({ citekey: k, title: `A study of sourcemarker${k}`, authors: [`Author${k}, A.`], year: 2020, journal: `Journal of venuemarker${k}` })).join('\n');
+  await updateLibrary(root, (lib, at) => importBibliography(lib, bib, at, 'refs.bib'));
+  for (const [i, s] of three.entries()) {
+    const dir = join(paper, 'sections', `0${i + 1}-${s.slug}`);
+    writeFileSync(join(dir, 'PLAN.md'), renderPlan(sectionEntry(lastCheckedOutline(root), i + 1, s.slug), {
+      assigned_sources: s.keys,
+      claims: [{ claim: `claimmarker${i + 1}`, sources: [s.keys[0]!] }],
+      brief: `planmarker${i + 1}: what this section sets out to show, and in what order.`,
+      voice: `voicemarker${i + 1}`,
+    }));
+    if (i !== 1) writeFileSync(join(dir, 'DRAFT.md'), `draftmarker${i + 1} [@${s.keys[0]}].\n`);
+  }
+
+  const others = (): Map<string, string> => new Map([...fileHashes(paper)].filter(([p]) => p.startsWith(join('sections', '01-first')) || p.startsWith(join('sections', '03-third'))));
+  const before = others();
+  const issued = await issueAgentAction(root, { role: 'section-drafter', section: { n: 2, slug: 'second' } });
+  assert.ok(issued.ok, JSON.stringify(issued));
+  const { action } = issued;
+  const brief = readFileSync(action.brief, 'utf8').toLowerCase();
+
+  // Section 2's own text and sources are in the brief.
+  for (const own of ['titlemarker2', 'purposemarker2', 'planmarker2', 'claimmarker2', 'voicemarker2', 'sourcemarkertwo2020', 'sourcemarkershared2020']) {
+    assert.ok(brief.includes(own), `the brief holds ${own}`);
+  }
+  // Nothing of sections 1 and 3, and no work section 2 is not assigned.
+  for (const n of [1, 3]) {
+    for (const kind of ['titlemarker', 'purposemarker', 'planmarker', 'claimmarker', 'voicemarker', 'draftmarker']) {
+      assert.ok(!brief.includes(`${kind}${n}`), `the brief holds ${kind}${n}, which is section ${n}'s`);
+    }
+  }
+  for (const key of ['one2020', 'three2020', 'unassigned2020']) {
+    assert.ok(!brief.includes(key), `the brief names ${key}, which section 2 is not assigned`);
+  }
+  assert.deepEqual([...brief.matchAll(/"citekey": "([^"]+)"/g)].map((m) => m[1]), ['two2020', 'shared2020'], 'the sources shown are section 2\'s, in the order its plan assigns them');
+
+  // The action says what it was made from, and all of it is section 2's or the paper's own.
+  assert.deepEqual(action.section, { n: 2, folder: '02-second' });
+  assert.ok(action.inputs.includes('.paper/sections/02-second/PLAN.md'), action.inputs.join(', '));
+  for (const f of action.inputs) {
+    assert.ok(!f.startsWith('.paper/sections/') || f.startsWith('.paper/sections/02-second/'), `${f} is another section's file`);
+  }
+  // Its record and its work folder sit under section 2's own name.
+  assert.equal(dirname(dirname(action.output)), join(paper, 'work', 'sections', '02-second'));
+  assert.ok(existsSync(join(paper, 'actions', 'sections', '02-second', `${action.id}.json`)), 'the record is under section 2');
+  assert.deepEqual(readdirSync(join(paper, 'actions', 'sections')), ['02-second']);
+  assert.deepEqual(readdirSync(join(paper, 'work', 'sections')), ['02-second']);
+  assert.deepEqual(others(), before, 'issuing section 2\'s drafter changed no file of sections 1 and 3');
 });

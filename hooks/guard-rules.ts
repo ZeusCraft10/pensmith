@@ -40,7 +40,7 @@
 
 import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
 import path from 'node:path';
-import { workFolderFile } from '../bin/lib/paths.js';
+import { WORK_BRIEF, isWorkOutputName, workFolderFile } from '../bin/lib/paths.js';
 
 /** One file-tool call, with its path already resolved (resolveToolPath). */
 export interface GuardCall {
@@ -101,9 +101,6 @@ const NONE: GuardVerdict = { decision: 'none', reason: '' };
 const allow = (reason: string): GuardVerdict => ({ decision: 'allow', reason });
 const deny = (reason: string): GuardVerdict => ({ decision: 'deny', reason });
 
-/** The files an agent answers in: attempt 1 and attempt 2. Every role answers in one JSON file. */
-const OUTPUT = /^OUTPUT(-2)?\.json$/;
-
 /** A path's folder and file names. Both separators split, so a Windows path is read the same on every system. */
 const names = (p: string): string[] => p.split(/[\\/]+/).filter((s) => s !== '');
 
@@ -156,14 +153,14 @@ export function decide(call: GuardCall, place: GuardPlace): GuardVerdict {
     // Only a worker agent's reads are confined.
     if (!call.pensmithAgent) return NONE;
     const file = workFile(call.target, place);
-    return file !== null && (file === 'BRIEF.md' || OUTPUT.test(file)) ? NONE : deny(REASON.agentRead);
+    return file !== null && (file === WORK_BRIEF || isWorkOutputName(file)) ? NONE : deny(REASON.agentRead);
   }
   if (isUnder(call.target, place.sessionsDir) || isUnder(call.entry, place.sessionsDir)) return deny(REASON.sessions);
   // A link is neither the worker's output file nor the answers file, wherever it leads.
   const file = call.link ? null : workFile(call.target, place);
   if (call.pensmithAgent) {
     // The shape of the path is not enough: without the engine's brief beside it, this is a folder anyone could name.
-    return file !== null && OUTPUT.test(file) && call.brief ? allow(REASON.output) : deny(REASON.agentWrite);
+    return file !== null && isWorkOutputName(file) && call.brief ? allow(REASON.output) : deny(REASON.agentWrite);
   }
   // Under a paper by where it lands, by where its name stands, or by how it
   // was written. `file` is read off the real path only, so the last of the

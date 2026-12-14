@@ -102,6 +102,12 @@ export interface RunAllSectionsOpts {
   force?: boolean;
 }
 
+/** Why a section is not drafted: `code` for code, `reason` in words (after "not drafted: "). */
+export interface DraftRefusal {
+  code: 'no_plan' | 'already_drafted';
+  reason: string;
+}
+
 /**
  * Why section `n`, whose PLAN.md has `status`, is not drafted, or null when it
  * is: when the router's next verb for it is write (planned, or a draft that
@@ -109,11 +115,14 @@ export interface RunAllSectionsOpts {
  * already drafted (written, verified, failed, ...) is the author's work: it
  * is drafted again only with --force.
  */
-export function draftRefusal(n: number, status: string, force: boolean): string | null {
+export function draftRefusal(n: number, status: string, force: boolean): DraftRefusal | null {
   const verb = sectionVerb(status);
-  if (verb === 'plan') return `it has no plan yet; run \`pensmith plan ${n}\` first`;
+  if (verb === 'plan') return { code: 'no_plan', reason: `it has no plan yet; run \`pensmith plan ${n}\` first` };
   if (verb === 'write' || force) return null;
-  return `it is already drafted (status ${status}); nothing was changed. Run \`pensmith write ${n} --force\` to draft it again (the current DRAFT.md is kept as DRAFT.md.bak)`;
+  return {
+    code: 'already_drafted',
+    reason: `it is already drafted (status ${status}); nothing was changed. Run \`pensmith write ${n} --force\` to draft it again (the current DRAFT.md is kept as DRAFT.md.bak)`,
+  };
 }
 
 /** A section's PLAN.md: its text, its checked frontmatter and its body. */
@@ -187,7 +196,7 @@ export async function runAllSections(
       const plan = (await loadSectionPlan(paperRoot, s.n, s.slug))?.frontmatter;
       if (!plan) continue;
       const refusal = draftRefusal(s.n, plan.status, opts.force === true);
-      if (refusal) skipped.push({ slug: s.slug, n: s.n, status: 'skipped', error: refusal });
+      if (refusal) skipped.push({ slug: s.slug, n: s.n, status: 'skipped', error: refusal.reason });
       else plans.set(s.slug, plan);
     } catch (e) {
       unusable.push({ slug: s.slug, n: s.n, status: 'failed', error: unusablePlanReason(s.n, e), unusablePlan: true, exitCode: EXIT_REFUSED });

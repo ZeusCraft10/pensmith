@@ -16,6 +16,17 @@
 // provider's API key variable was set, never what it held: inside Claude Code
 // a key changes nothing, and the trace is where that can be seen.
 //
+// The answer to an agent action has lines of its own, written when it is
+// handed in (bin/lib/actions/submit.ts): `accepted`, with the hash of the
+// prompt it answers; `refused`, with how many problems it had and whether a
+// further attempt follows; `failed`, once the attempts are used up; and
+// `superseded`, when the paper changed under the action. Each names the
+// action by id, role, attempt and section. None holds a nonce, the name of a
+// work folder, or a word of the answer.
+//
+//   {"time":"…","event":"accepted","tier":1,"type":"agent","id":"section-drafter-02-methods-1f9c2ab4",
+//    "role":"section-drafter","attempt":1,"section":"02-methods","prompt_sha256":"…"}
+//
 // A line is written before its action is printed, and every time one is
 // printed, also when the paper has not changed and the action is the same as
 // the last: the log is what was handed out, not what was new. An action whose
@@ -27,6 +38,7 @@
 
 import { atomicAppendFile, errnoOf, PaperLinkError } from '../atomic-write.js';
 import { loadProviderCapabilities } from '../capabilities.js';
+import { insideClaudeCode } from '../host.js';
 import { isFolder, paperActionsLog, paperDir } from '../paths.js';
 import type { Action, Envelope } from './types.js';
 
@@ -67,6 +79,43 @@ async function keyInEnv(): Promise<boolean> {
   }
 }
 
+/** Append one line to the paper's ACTIONS.log. */
+async function appendLine(paperRoot: string, line: Record<string, unknown>): Promise<void> {
+  try {
+    await atomicAppendFile(paperActionsLog(paperRoot), `${JSON.stringify(line)}\n`);
+  } catch (cause) {
+    // A link out of .paper/ is refused in its own words, as everywhere.
+    if (cause instanceof PaperLinkError) throw cause;
+    throw new ActionLogError(cause);
+  }
+}
+
+/** What became of the answer to an agent action. */
+export interface ActionResult {
+  event: 'accepted' | 'refused' | 'failed' | 'superseded';
+  id: string;
+  role: string;
+  attempt: number;
+  /** The folder name of the section the action is for; null for the paper's own. */
+  section: string | null;
+  /** The hash of the prompt an accepted answer was written for. */
+  prompt_sha256?: string;
+  /** How many problems a refused answer had. */
+  problems?: number;
+  /** After a refused answer: a further attempt, or none. */
+  next?: 'repair' | 'stop';
+}
+
+/**
+ * Write the line for `result` in the paper at `paperRoot`. Throws
+ * ActionLogError when it cannot be written (PaperLinkError when that is
+ * because of a link).
+ */
+export async function recordResult(paperRoot: string, result: ActionResult): Promise<void> {
+  const { event, ...rest } = result;
+  await appendLine(paperRoot, { time: new Date().toISOString(), event, tier: insideClaudeCode() ? 1 : 2, type: 'agent', ...rest });
+}
+
 /**
  * Write the line for `envelope`, about to be handed out for the paper at
  * `paperRoot`; `section` is the folder name of the section its action is
@@ -84,11 +133,5 @@ export async function recordIssued(paperRoot: string, envelope: Envelope, sectio
     ...described(envelope.action),
     section,
   };
-  try {
-    await atomicAppendFile(paperActionsLog(paperRoot), `${JSON.stringify(line)}\n`);
-  } catch (cause) {
-    // A link out of .paper/ is refused in its own words, as everywhere.
-    if (cause instanceof PaperLinkError) throw cause;
-    throw new ActionLogError(cause);
-  }
+  await appendLine(paperRoot, line);
 }

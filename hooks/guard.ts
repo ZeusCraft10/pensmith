@@ -21,7 +21,7 @@
 
 import { lstatSync } from 'node:fs';
 import path from 'node:path';
-import { pensmithSessionsDir } from '../bin/lib/paths.js';
+import { WORK_BRIEF, pensmithSessionsDir } from '../bin/lib/paths.js';
 import { decide, readGuardInput, resolveFolder, resolveToolPath, strictest, type GuardInput, type GuardVerdict } from './guard-rules.js';
 
 async function readStdin(): Promise<string> {
@@ -76,7 +76,7 @@ function sessionsDir(): string | null {
  */
 function holdsBrief(file: string): boolean {
   try {
-    return lstatSync(path.join(path.dirname(file), 'BRIEF.md')).isFile();
+    return lstatSync(path.join(path.dirname(file), WORK_BRIEF)).isFile();
   } catch {
     // No such folder, no such file, or one that cannot be looked at: no brief.
     return false;
