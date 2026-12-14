@@ -1,0 +1,265 @@
+// hooks/guard-rules.ts — what the guard decides, and how it finds where a
+// path really lands.
+//
+// The guard (hooks/guard.ts) runs before Claude's file tools. It answers one
+// of three things for a tool call: allow (no permission prompt), deny, or
+// nothing, which leaves the call to Claude Code's own permissions. It allows
+// one write only, the first below.
+//
+//   - A worker agent (a caller whose agent type starts with `pensmith:`)
+//     writes exactly one kind of file, the output file of an action's work
+//     folder, and reads only that folder's brief and output. Everything else,
+//     anywhere on disk, is denied: text inside a source may try to turn the
+//     agent, and it must not be able to write a git hook or a shell profile,
+//     or copy the user's other files into its answer.
+//   - A write under a .paper folder by the main session or by any other agent
+//     is denied, because a paper's files change only through pensmith's own
+//     commands, which check what they take in. One file is the exception, the
+//     intake answers file of a work folder: it gets no answer, so the user's
+//     own permissions decide. It is not denied, because intake could not go
+//     on without it, and not allowed, because the hook approves one file in
+//     the user's place and this is not that file.
+//   - Nobody writes pensmith's session records, where its hooks note what the
+//     user typed and answered.
+//   - A write outside every .paper folder by the main session gets no answer.
+//
+// A path is judged by where it really lands: links are resolved first. The
+// session's working folder is never consulted, because it moves when Claude
+// runs `cd`. The outermost folder named .paper decides, so a `work` folder
+// nested inside a paper's own files is not a work folder. A refusal also goes
+// by the path as it was written: a .paper folder that is a link, or a link
+// inside one, leads out of the paper, and the name still says .paper. An
+// approval never does: it rests on the real path alone.
+//
+// The guard covers Claude's file tools only. A shell command or another
+// program can still write these files; what protects the paper then is that
+// pensmith checks every text it takes in and computes every verdict itself.
+
+import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
+import path from 'node:path';
+import { parseSectionDirName } from '../bin/lib/paths.js';
+
+/** One file-tool call, with its path already resolved (resolveToolPath). */
+export interface GuardCall {
+  /** Write, Edit, MultiEdit and NotebookEdit are a `write`; Read is a `read`. */
+  tool: 'write' | 'read';
+  /** The caller is one of pensmith's own agents. */
+  pensmithAgent: boolean;
+  /** The path as given, made absolute, with no link resolved. */
+  given: string;
+  /** The path as given, with every folder above its last component resolved. */
+  entry: string;
+  /** Where the path really lands, the last component resolved too. */
+  target: string;
+  /** The last component is a link. */
+  link: boolean;
+}
+
+/** What the rules need to know about the machine. */
+export interface GuardPlace {
+  /** The separator the running system's paths use (`path.sep`). */
+  sep: string;
+  /** The real path of pensmith's session records folder; null when it has none. */
+  sessionsDir: string | null;
+}
+
+export interface GuardVerdict {
+  /** `none` leaves the call to Claude Code's own permissions. */
+  decision: 'allow' | 'deny' | 'none';
+  /** A fixed sentence. It never repeats the path or anything else from the call. */
+  reason: string;
+}
+
+// The reasons are read by Claude. They are fixed text: a path would carry a
+// work-folder token, and words a model wrote, into the main session.
+const REASON = {
+  output: 'pensmith: this is the worker agent\'s own output file.',
+  agentWrite:
+    'A pensmith worker agent writes only its own output file, at the path its brief names. Nothing else may be written.',
+  agentRead: 'A pensmith worker agent reads only its brief and its own output file.',
+  paper:
+    'pensmith\'s files change only through its own commands. Do not edit files under .paper/ directly: use the pensmith skill, whose commands check what they write.',
+  sessions: 'pensmith\'s session records are written only by its own hooks.',
+} as const;
+
+const NONE: GuardVerdict = { decision: 'none', reason: '' };
+const allow = (reason: string): GuardVerdict => ({ decision: 'allow', reason });
+const deny = (reason: string): GuardVerdict => ({ decision: 'deny', reason });
+
+/** A work folder's name: 32 lower-case hex characters the engine drew at random. */
+const TOKEN = /^[0-9a-f]{32}$/;
+/** The files an agent answers in: attempt 1 and attempt 2. Every role answers in one JSON file. */
+const OUTPUT = /^OUTPUT(-2)?\.json$/;
+
+/** A path's folder and file names. Both separators split, so a Windows path is read the same on every system. */
+const names = (p: string): string[] => p.split(/[\\/]+/).filter((s) => s !== '');
+
+/**
+ * Whether `name` could open a folder called .paper: in any letter case, and
+ * with what Windows drops from a name when it opens it (trailing dots and
+ * spaces, a stream suffix). Used to protect, so it errs towards yes.
+ */
+function opensPaperFolder(name: string): boolean {
+  return name.toLowerCase().replace(/:.*$/, '').replace(/[. ]+$/, '') === '.paper';
+}
+
+/**
+ * Where `p` stands in a paper: the names below the outermost .paper folder,
+ * or null when no folder on the path is one. `plain` says that folder is
+ * spelled .paper (in any letter case) and nothing more.
+ */
+function inPaper(p: string): { below: string[]; plain: boolean } | null {
+  const parts = names(p);
+  const at = parts.findIndex(opensPaperFolder);
+  if (at < 0) return null;
+  return { below: parts.slice(at + 1), plain: /^\.paper$/i.test(parts[at]!) };
+}
+
+/**
+ * The file name, when `p` is a file directly in an action's work folder:
+ * `.paper/work/paper/<token>/<file>` or `.paper/work/sections/<section>/<token>/<file>`.
+ * Null for every other path. Exact spelling only: this is what an allow
+ * rests on, so it errs towards no.
+ */
+function workFile(p: string, place: GuardPlace): string | null {
+  // On POSIX a backslash is part of a name, not a separator.
+  if (place.sep === '/' && p.includes('\\')) return null;
+  const where = inPaper(p);
+  if (where === null || !where.plain) return null;
+  const b = where.below;
+  if (b[0] !== 'work') return null;
+  if (b.length === 4 && b[1] === 'paper' && TOKEN.test(b[2]!)) return b[3]!;
+  if (b.length === 5 && b[1] === 'sections' && parseSectionDirName(b[2]!) !== null && TOKEN.test(b[3]!)) return b[4]!;
+  return null;
+}
+
+/** Whether `p` is `dir` or anything in it. Letter case is ignored, as Windows and macOS ignore it. */
+function isUnder(p: string, dir: string | null): boolean {
+  if (dir === null) return false;
+  const inner = names(p).map((s) => s.toLowerCase());
+  const outer = names(dir).map((s) => s.toLowerCase());
+  return outer.length > 0 && outer.length <= inner.length && outer.every((s, i) => s === inner[i]);
+}
+
+/** The guard's answer for one file-tool call. */
+export function decide(call: GuardCall, place: GuardPlace): GuardVerdict {
+  if (call.tool === 'read') {
+    // Only a worker agent's reads are confined.
+    if (!call.pensmithAgent) return NONE;
+    const file = workFile(call.target, place);
+    return file !== null && (file === 'BRIEF.md' || OUTPUT.test(file)) ? NONE : deny(REASON.agentRead);
+  }
+  if (isUnder(call.target, place.sessionsDir) || isUnder(call.entry, place.sessionsDir)) return deny(REASON.sessions);
+  // A link is neither the worker's output file nor the answers file, wherever it leads.
+  const file = call.link ? null : workFile(call.target, place);
+  if (call.pensmithAgent) {
+    return file !== null && OUTPUT.test(file) ? allow(REASON.output) : deny(REASON.agentWrite);
+  }
+  // Under a paper by where it lands, by where its name stands, or by how it
+  // was written. `file` is read off the real path only, so the last of the
+  // three can refuse a write and cannot spare one.
+  if ([call.target, call.entry, call.given].every((p) => inPaper(p) === null)) return NONE;
+  return file === 'ANSWERS.json' ? NONE : deny(REASON.paper);
+}
+
+/** The strictest of several answers: a denial wins, then no answer, then an allow. */
+export function strictest(verdicts: GuardVerdict[]): GuardVerdict {
+  return (
+    verdicts.find((v) => v.decision === 'deny') ??
+    verdicts.find((v) => v.decision === 'none') ??
+    verdicts[0] ??
+    NONE
+  );
+}
+
+// A chain of links longer than this is taken for a loop.
+const MAX_LINK_HOPS = 40;
+
+/**
+ * Where `p` really lands. The deepest part of it that exists is resolved
+ * through every link, and the names below that are kept as given: a file
+ * about to be created has no real path of its own yet. A link that leads to
+ * nothing is followed to where it points.
+ */
+function realTarget(p: string, hops = { left: MAX_LINK_HOPS }): string {
+  try {
+    return realpathSync.native(p);
+  } catch {
+    // Missing, a link to nothing, or a loop of links: resolved from the parent below.
+  }
+  const parent = path.dirname(p);
+  if (parent === p) return p;
+  const here = path.join(realTarget(parent, hops), path.basename(p));
+  const to = linkTarget(here);
+  if (to === null || hops.left-- <= 0) return here;
+  return realTarget(path.resolve(path.dirname(here), to), hops);
+}
+
+/** What the link at `p` points to; null when `p` is missing or is not a link. */
+function linkTarget(p: string): string | null {
+  try {
+    return lstatSync(p).isSymbolicLink() ? readlinkSync(p) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Resolve the path a file tool was given. Claude Code hands a hook an
+ * absolute path with `..` already folded but with no link resolved. A
+ * relative path is resolved as the tool itself would resolve it, from this
+ * process's working folder.
+ */
+export function resolveToolPath(given: string): Pick<GuardCall, 'given' | 'entry' | 'target' | 'link'> {
+  const abs = path.resolve(given);
+  const parent = path.dirname(abs);
+  const entry = parent === abs ? abs : path.join(realTarget(parent), path.basename(abs));
+  return { given: abs, entry, target: realTarget(abs), link: linkTarget(entry) !== null };
+}
+
+/** The real path of the folder `dir`, for comparing with a resolved tool path; null stays null. */
+export function resolveFolder(dir: string | null): string | null {
+  return dir === null ? null : realTarget(path.resolve(dir));
+}
+
+/** One hook input, read as far as the guard needs it. */
+export type GuardInput =
+  /** Not a call the guard decides: another event, another tool, or a read by anyone but a worker agent. */
+  | { kind: 'skip' }
+  /** Input that is no hook input the guard can read, or a call the guard decides whose path it could not find. */
+  | { kind: 'unreadable'; pensmithAgent: boolean }
+  /**
+   * A call the guard decides, with every path it could read. `partial` says
+   * another path key was there and could not be read: the paths are judged
+   * all the same, and the call is treated as an unreadable one besides.
+   */
+  | { kind: 'call'; tool: 'write' | 'read'; pensmithAgent: boolean; paths: string[]; partial: boolean };
+
+const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
+
+/**
+ * Read the JSON Claude Code gives a PreToolUse hook. Only the keys the guard
+ * needs are looked at; newer versions and the terminal UI add others.
+ */
+export function readGuardInput(input: unknown): GuardInput {
+  if (input === null || typeof input !== 'object' || Array.isArray(input)) return { kind: 'unreadable', pensmithAgent: false };
+  const o = input as Record<string, unknown>;
+  const agent = o['agent_type'];
+  const pensmithAgent = typeof agent === 'string' && agent.startsWith('pensmith:');
+  const event = o['hook_event_name'];
+  const toolName = o['tool_name'];
+  if (typeof event !== 'string') return { kind: 'unreadable', pensmithAgent };
+  if (event !== 'PreToolUse') return { kind: 'skip' };
+  if (typeof toolName !== 'string') return { kind: 'unreadable', pensmithAgent };
+  const tool = toolName === 'Read' ? 'read' : WRITE_TOOLS.has(toolName) ? 'write' : null;
+  if (tool === null || (tool === 'read' && !pensmithAgent)) return { kind: 'skip' };
+  const args = o['tool_input'];
+  const given = args !== null && typeof args === 'object' ? (args as Record<string, unknown>) : {};
+  // Write and Edit name their file in file_path, NotebookEdit in notebook_path.
+  // Whichever is there is judged, and both when both are. A key that holds
+  // no path must not hide the other one: a path that can be read is judged.
+  const keys = [given['file_path'], given['notebook_path']].filter((p) => p !== undefined);
+  const paths = keys.filter((p): p is string => typeof p === 'string' && p !== '');
+  if (paths.length === 0) return { kind: 'unreadable', pensmithAgent };
+  return { kind: 'call', tool, pensmithAgent, paths, partial: paths.length < keys.length };
+}

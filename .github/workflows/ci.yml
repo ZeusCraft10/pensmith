@@ -51,19 +51,23 @@ jobs:
         shell: bash
         run: npm run test:coverage < /dev/null
 
-      # The oldest version whose `claude plugin validate` reports files in a
-      # plugin's bin/ folder, which claude.ai refuses; the smoke reads that
-      # report (tests/ci-workflow.test.ts keeps the pin from going below it).
+      # The version the plugin's hook inputs were recorded on
+      # (tests/fixtures/hook-payloads/), so the oldest one the READMEs promise
+      # (tests/plugin-package.test.ts keeps the pin from going below it). It is
+      # also newer than 2.1.336, the first whose `claude plugin validate`
+      # reports files in a plugin's bin/ folder, which claude.ai refuses; the
+      # smoke reads that report (tests/ci-workflow.test.ts).
       # Exact, and verified with the plugin smoke; bump deliberately, with
       # release.yml and the oldest version README and plugin/README.md promise
       # (tests/docs.test.ts and tests/release-workflow.test.ts check they agree).
       - name: Install the Claude Code CLI
-        run: npm install -g @anthropic-ai/claude-code@2.1.336
+        run: npm install -g @anthropic-ai/claude-code@2.1.341
 
       # claude plugin validate (plugin and marketplace, --strict), an isolated
-      # marketplace add + install that must show 1 skill and 1 hook, the same
-      # tree installed through a git source with core.autocrlf=true, and
-      # `pensmith --version` installed and through a symlink.
+      # marketplace add + install that must show 1 skill, 1 agent and a hook on
+      # each event of hooks.json, the same tree installed through a git source
+      # with core.autocrlf=true, `pensmith --version` installed and through a
+      # symlink, and the installed guard denying a write under .paper/.
       - name: Plugin validate + isolated install smoke
         run: node scripts/plugin-smoke.mjs
 

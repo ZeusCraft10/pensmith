@@ -11,12 +11,14 @@
 //   3. in a throwaway CLAUDE_CONFIG_DIR/HOME: marketplace add a throwaway local
 //      marketplace whose one entry is "./plugin" (that tree), install
 //      pensmith@pensmith, and read `claude plugin details`: it must list
-//      exactly 1 skill, 1 hook and no MCP servers
+//      exactly 1 skill, 1 agent, a hook on each event hooks.json names and no
+//      MCP servers
 //   4. run `--version` three ways: with the command the installed skill runs
 //      (the bundled CLI by its path, the install path put in as Claude Code
 //      puts it), through the installed scripts/pensmith shim, and on POSIX
 //      through a symlink to the checkout's plugin/scripts/pensmith, the way a
-//      link in ~/.local/bin reaches it
+//      link in ~/.local/bin reaches it; and run the installed guard with the
+//      command hooks.json starts it by: it must deny a write under .paper/
 //   5. commit that tree as the `release` branch of a throwaway repository and
 //      install it again through a git source, the way the real entry is
 //      installed, with core.autocrlf=true (the Windows default): every file
@@ -77,6 +79,12 @@ function installPathOf(configDir) {
 /** The shim an installed plugin carries for a terminal (pensmith.cmd on Windows). Nothing puts it on PATH. */
 const installedShim = (installPath) => path.join(installPath, 'scripts', isWindows ? 'pensmith.cmd' : 'pensmith');
 
+/** `text` as Claude Code runs it: the install path, with forward slashes on Windows too, put in for ${CLAUDE_PLUGIN_ROOT}. */
+const withInstallPath = (text, installPath) => text.replaceAll('${CLAUDE_PLUGIN_ROOT}', installPath.split(path.sep).join('/'));
+
+/** The hooks a plugin folder registers, by event. */
+const hooksOf = (dir) => JSON.parse(readFileSync(path.join(dir, 'hooks', 'hooks.json'), 'utf8')).hooks;
+
 /**
  * Check that the command the installed skill runs prints the version. Claude
  * Code replaces ${CLAUDE_PLUGIN_ROOT} with the install path in the skill's
@@ -87,12 +95,26 @@ function checkSkillCommand(label, installPath) {
   const skill = readFileSync(path.join(installPath, 'skills', 'pensmith', 'SKILL.md'), 'utf8');
   const rule = /^allowed-tools: Bash\((.+) \*\)$/m.exec(skill);
   check(`${label}: allowed-tools approves one command`, rule !== null, skill.slice(0, 600));
-  // The path Claude Code puts in has forward slashes on Windows too.
-  const command = rule[1].replaceAll('${CLAUDE_PLUGIN_ROOT}', installPath.split(path.sep).join('/'));
+  const command = withInstallPath(rule[1], installPath);
   const env = { ...process.env };
   delete env.CLAUDE_PLUGIN_ROOT;
   const r = run(`${command} --version`, [], { shell: true, env });
   check(label, r.status === 0 && r.stdout.trim() === version, `${command} --version\n${r.out}`);
+}
+
+/**
+ * Check that the installed guard refuses a write under .paper/. Claude Code
+ * runs a hook's command through a shell, with the install path put in for
+ * ${CLAUDE_PLUGIN_ROOT} and the tool call as JSON on stdin.
+ */
+function checkGuard(label, installPath) {
+  const hooks = hooksOf(installPath);
+  const onWrite = (hooks.PreToolUse ?? []).find((group) => group.matcher.split('|').includes('Write'));
+  check(`${label}: hooks.json has a hook on Write`, onWrite !== undefined, JSON.stringify(hooks, null, 2));
+  const command = withInstallPath(onWrite.hooks[0].command, installPath);
+  const call = { hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: { file_path: path.join(sandbox, 'project', '.paper', 'OUTLINE.md'), content: '' } };
+  const r = run(command, [], { shell: true, input: JSON.stringify(call), env: { ...process.env, CLAUDE_PLUGIN_ROOT: installPath } });
+  check(label, r.status === 0 && r.stdout.includes('"permissionDecision":"deny"'), `${command}\n${r.out}`);
 }
 
 const unbuilt = (() => {
@@ -165,12 +187,21 @@ try {
   check('claude plugin details pensmith@pensmith', details.status === 0, details.out);
   check('installed version matches package.json', details.out.includes(`pensmith ${version}`), details.out);
   check('exactly 1 skill', /Skills \(1\)\s+pensmith/.test(details.out), details.out);
-  check('exactly 1 hook (SessionStart)', /Hooks \(1\)\s+SessionStart/.test(details.out), details.out);
+  check('exactly 1 agent (worker)', /Agents \(1\)\s+worker\b/.test(details.out), details.out);
+  // `details` lists the events that have a hook, not the commands on each.
+  const events = Object.keys(hooksOf(releaseDir));
+  const listed = /Hooks \((\d+)\)[ \t]+(\w+(?:, \w+)*)/.exec(details.out);
+  check(
+    `hooks on ${events.join(', ')} and on no other event`,
+    listed !== null && Number(listed[1]) === events.length && listed[2].split(', ').sort().join() === [...events].sort().join(),
+    details.out,
+  );
   check('no MCP servers', /MCP servers \(0\)/.test(details.out), details.out);
 
   const installed = installPathOf(env.CLAUDE_CONFIG_DIR);
   checkSkillCommand("the installed skill's command prints the version", installed);
   checkVersion('installed scripts/pensmith --version', installedShim(installed));
+  checkGuard('the installed guard denies a write under .paper/', installed);
 
   // 5. The same tree through a git source. Claude Code clones a git source
   // with the user's git config, as it does the real github entry, so set the
@@ -204,6 +235,7 @@ try {
   check('the git-installed plugin has every file byte for byte', changed.length === 0, `changed or missing: ${changed.join(', ')}`);
   checkSkillCommand("the git-installed skill's command prints the version", cloned);
   checkVersion('git-installed scripts/pensmith --version', installedShim(cloned));
+  checkGuard('the git-installed guard denies a write under .paper/', cloned);
 } finally {
   rmSync(sandbox, { recursive: true, force: true });
 }

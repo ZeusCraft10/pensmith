@@ -55,6 +55,7 @@ function setVersion(fx: Fixture, version: string): void {
 function bundle(fx: Fixture, marker: string): void {
   put(path.join(fx.src, 'plugin', 'dist', 'pensmith.mjs'), `#!/usr/bin/env node\n// ${marker}\n`);
   put(path.join(fx.src, 'plugin', 'dist', 'hook.mjs'), `// ${marker}\n`);
+  put(path.join(fx.src, 'plugin', 'dist', 'guard.mjs'), `// ${marker}\n`);
   put(path.join(fx.src, 'plugin', 'THIRD-PARTY-NOTICES'), `Notices for ${marker}.\n`);
   for (const asset of ['templates/prompt.md', 'LICENSE']) {
     const to = path.join(fx.src, 'plugin', ...asset.split('/'));
@@ -180,6 +181,7 @@ const PAYLOAD = [
   '.claude-plugin/plugin.json',
   'LICENSE',
   'THIRD-PARTY-NOTICES',
+  'dist/guard.mjs',
   'dist/hook.mjs',
   'dist/pensmith.mjs',
   'scripts/pensmith',

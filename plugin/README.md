@@ -2,7 +2,13 @@
 
 Pensmith helps you write an academic paper one section at a time: intake, research, an outline you approve, then plan, write and verify for each section, compile and export. Every citation is checked against live scholarly registries, and a section with a fabricated or mis-cited reference, or a quote that is not in its source, cannot be compiled or exported.
 
-This plugin adds one skill (`/pensmith`), one session-start hook that only speaks up inside a paper workspace (a folder with `.paper/`), and the bundled pensmith CLI, which the skill runs by its path: the plugin puts no command on your `PATH`. It is an alpha.
+This plugin adds one skill (`/pensmith`) and the bundled pensmith CLI, which the skill runs by its path: the plugin puts no command on your `PATH`. It also adds two hooks and one agent:
+
+- A session-start hook that only speaks up inside a paper workspace (a folder with `.paper/`).
+- A guard that runs before Claude's Write, Edit, NotebookEdit and Read tools. It refuses a change to a file under `.paper/`, because a paper's files change only through pensmith's own commands, which check what they write. It also approves one write without a permission prompt: the worker agent's own output file, and only at a path of the shape pensmith uses for it under `.paper/work/` (the name `OUTPUT.json` or `OUTPUT-2.json`, in a folder named with 32 lower-case hex characters; `.paper` may be in any letter case). One other file in such a folder it leaves to your own permission settings, neither refusing nor approving it: the intake answers file (`ANSWERS.json`), when Claude itself or an agent other than pensmith's worker writes it. The guard goes by the shape of the path and by who is writing, wherever on disk the path is: it does not check that pensmith made the folder or that a paper is there. A permission rule of your own that asks about or denies Write still wins. It does not stop a shell command, and it has no say over what you edit yourself.
+- A worker agent that has only the Read and Write tools. The guard lets it read its brief and its own output file and write that output file, and nothing else. The skill does not start it yet: drafting still runs in the CLI.
+
+It is an alpha.
 
 ## Install
 
@@ -13,7 +19,7 @@ In Claude Code:
 /plugin install pensmith@pensmith
 ```
 
-You need Claude Code 2.1.336 or newer, the version the plugin is tested with, and Node.js 22.12 or newer on your `PATH`, because the hook and the bundled CLI run with `node`. Drafting currently calls the Anthropic API from that CLI, so set `ANTHROPIC_API_KEY` in the environment you start Claude Code from. Then run `/pensmith` in the folder you want the paper in.
+You need Claude Code 2.1.341 or newer, the version the plugin is tested with, and Node.js 22.12 or newer on your `PATH`, because the hooks and the bundled CLI run with `node`. If the guard cannot start because `node` is missing, Claude Code blocks Claude's file reads and edits in every project until `node` is on your `PATH` or the plugin is disabled. Drafting currently calls the Anthropic API from that CLI, so set `ANTHROPIC_API_KEY` in the environment you start Claude Code from. Then run `/pensmith` in the folder you want the paper in.
 
 ## More
 
