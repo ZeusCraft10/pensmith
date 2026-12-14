@@ -99,6 +99,21 @@ const RELAYED_ANSWER_TAKEN: Readonly<Record<GateName, boolean>> = {
   export: false,
 };
 
+/**
+ * The gates whose answer is applied by a step that asks a model: a chosen
+ * scope is searched under, and what the search finds is screened by one.
+ * Inside Claude Code pensmith calls no model, so such a decision is neither
+ * asked nor finished there; it is sent to a terminal. The other gates apply
+ * what was kept for them.
+ */
+const APPLIED_WITH_A_MODEL: Readonly<Record<GateName, boolean>> = {
+  outline: false,
+  'research-scope': true,
+  'research-candidates': false,
+  revise: false,
+  export: false,
+};
+
 /** How an answer reached the engine. */
 export const CAPTURED_BY = ['terminal', 'command_line', 'hook', 'yolo', 'model_attested'] as const;
 export type CapturedBy = (typeof CAPTURED_BY)[number];
@@ -285,6 +300,11 @@ export function takesRelayedAnswer(record: GateRecord): boolean {
   return RELAYED_ANSWER_TAKEN[record.gate];
 }
 
+/** Whether the step that applies an answer to `record` asks a model (and so cannot finish inside Claude Code). */
+export function appliedWithAModel(record: GateRecord): boolean {
+  return APPLIED_WITH_A_MODEL[record.gate];
+}
+
 /** The labels the question for `record` offers: its gate's, and for a choice of scope as many as there are scopes. */
 export function gateLabels(record: GateRecord): string[] {
   const labels: readonly string[] = GATE_LABELS[record.gate];
@@ -330,14 +350,16 @@ export function yoloAnswer(record: GateRecord): string[] | null {
 /**
  * The step that owns `record`, as it is typed in a terminal: the command that
  * asks the question at its own prompt there, with the flags the decision was
- * kept under.
+ * kept under. An outline proposal kept under `--force` is asked by plain
+ * `outline`, which applies it under the flags it was proposed with: before an
+ * answer, `outline --force` drops it and asks a model for a new one.
  */
 export function gateStep(record: GateRecord): { verb: (typeof GATE_VERBS)[GateName]; args: string[] } {
   const { args } = record;
   const verb = GATE_VERBS[record.gate];
   switch (record.gate) {
     case 'outline':
-      return { verb, args: [...(args['force'] === true ? ['--force'] : []), ...(args['no-counter'] === true ? ['--no-counter'] : [])] };
+      return { verb, args: args['no-counter'] === true ? ['--no-counter'] : [] };
     case 'research-scope':
     case 'research-candidates':
       return { verb, args: typeof args['queries'] === 'string' && /^[1-9]\d*$/.test(args['queries']) ? ['--queries', args['queries']] : [] };

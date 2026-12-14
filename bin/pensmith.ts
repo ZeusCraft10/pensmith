@@ -78,7 +78,7 @@ import { reportFailure } from './lib/failure.js';
 import { isNoLlmMode, noLlmForDryRun } from './lib/placeholder.js';
 import { projectRoot } from './lib/paths.js';
 import { YOLO_HELP_ALL_COMMANDS } from './lib/gates.js';
-import { actionWords, type Resolved } from './lib/actions/resolve.js';
+import { actionFor, actionWords, type Resolved } from './lib/actions/resolve.js';
 
 // CommandDef<any> is intentional here: each real verb declares its own
 // strongly-typed ArgsDef (e.g., doctor declares { json: BooleanArgDef }),
@@ -461,13 +461,19 @@ async function runDryRun(argv: string[], verb: Ux02Verb | null): Promise<number>
   }
 
   // In a terminal the router says on stderr what it could not read, as it does for the run itself.
-  const resolved = await resolveNext(paperRoot, { quiet: tier === 1 });
+  let resolved = await resolveNext(paperRoot, { quiet: tier === 1 });
   // A section verb typed without its number describes that verb's step only.
-  // A question's step is the command that asks it at its prompt in a terminal.
-  if (bareSectionVerb && (stepOf(resolved.action) ?? resolved.question?.terminal)?.verb !== verb) {
-    if (tier === 1) return refuseSectionVerbInside(verb, resolved);
-    // A decision waiting for the user is the router's step in a terminal too: the command that asks it.
-    return refuseSectionVerb(verb, resolved.decision ?? (await routeNext(paperRoot)));
+  if (bareSectionVerb && tier === 1) {
+    // A question's step is the command that asks it at its prompt in a terminal.
+    if ((stepOf(resolved.action) ?? resolved.question?.terminal)?.verb !== verb) return refuseSectionVerbInside(verb, resolved);
+  } else if (bareSectionVerb) {
+    // In a terminal it runs the router's step, as the run itself does: a
+    // decision waiting for the user is asked at the prompt of the command
+    // that owns it, when that command runs. One this verb asks is described
+    // as that question; another waits for its own command.
+    const decision = resolved.decision ?? (await routeNext(paperRoot));
+    if (decision.verb !== verb) return refuseSectionVerb(verb, decision);
+    if (resolved.decision === null && resolved.question?.terminal.verb !== verb) resolved = actionFor(paperRoot, decision);
   }
   const next = describeNext(resolved, tier);
   // The account of what a step reads and writes is kept for the verbs a person can type.

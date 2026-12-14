@@ -230,7 +230,8 @@ function accountOf(target: DryRunTarget, paperRoot: string, tier: Tier): StepAcc
         summary: 'Propose a section outline from the intake and the library, checked before it is shown.',
         reads: [paper('INTAKE.json'), paper('PROJECT.md'), paper('LIBRARY.json'), paper('OUTLINE.md')],
         writes: [paper('OUTLINE.json'), paper('OUTLINE.md'), `${paper('STATE.json')} (sections)`, '.paper/sections/<NN>-<slug>/PLAN.md (stubs)'],
-        model: '1 call (outline author)',
+        // A proposal kept for approval is shown or applied as it is; before an answer, --force asks for a new one.
+        model: args['force'] === true ? '1 call (outline author)' : '1 call (outline author); none to show or apply a proposal already kept',
         network: [MODEL_PROVIDER],
         asks: 'approve the outline',
       };

@@ -197,11 +197,24 @@ export function proposedOutline(titles: readonly string[]): { title: string; the
 
 /** A researched paper whose proposed outline, with these section titles, waits for the user's approval. */
 export async function outlineWaiting(titles: readonly string[] = ['Introduction', 'Methods'], files: Record<string, string> = {}): Promise<{ root: string; record: GateRecord }> {
-  const root = started({ 'RESEARCH.md': '# Research\n', ...files });
+  return proposalWaiting(started({ 'RESEARCH.md': '# Research\n', ...files }), titles, false);
+}
+
+/**
+ * A paper with an outline and section 1 still to plan, whose proposed
+ * replacement outline (asked for with --force), with these section titles,
+ * waits for the user's approval. The router's next step is to plan section 1.
+ */
+export async function replacementWaiting(titles: readonly string[] = ['Introduction', 'Methods']): Promise<{ root: string; record: GateRecord }> {
+  return proposalWaiting(noDraft('stub'), titles, true);
+}
+
+/** Keep an outline proposal with these section titles in `root`, as outline does with no terminal to ask in, made with or without --force. */
+async function proposalWaiting(root: string, titles: readonly string[], force: boolean): Promise<{ root: string; record: GateRecord }> {
   const pdir = join(root, '.paper');
   const record = await openGate(root, {
     gate: 'outline',
-    args: { force: false, 'no-counter': false },
+    args: { force, 'no-counter': false },
     summary: `Approve this outline of ${titles.length} section(s) and write OUTLINE.md?`,
     options: ['approve', 'reject'],
     default: ['reject'],
@@ -438,6 +451,19 @@ export const JOURNEY: readonly Stage[] = [
   { name: 'exported', build: async () => exported(await compiled(paper())), expects: { stop: 'exported' } },
   // A decision a step left for the user is asked before anything else is done.
   { name: 'a proposed outline waiting for approval', build: async () => (await outlineWaiting()).root, expects: { gate: 'outline', terminal: ['outline'] } },
+  // Kept under --force, the proposal is still asked at the prompt of plain `outline`: with --force that command makes a new one.
+  {
+    name: 'a proposed replacement outline waiting for approval, with a section ready to plan',
+    build: async () => (await replacementWaiting()).root,
+    expects: { gate: 'outline', terminal: ['outline'] },
+  },
+  // Research goes on from a chosen scope by screening what it finds, which needs a model: inside Claude Code the choice is sent to a terminal.
+  {
+    name: 'search scopes waiting for a choice',
+    build: async () => (await scopesWaiting(['Tidal flows', 'Barrage policy'])).root,
+    expects: { gate: 'research-scope', terminal: ['research'] },
+    insideClaudeCode: { stop: 'role_not_migrated', terminal: ['research'] },
+  },
   { name: 'a citation repair waiting for approval', build: async () => (await repairWaiting()).root, expects: { gate: 'revise-1', terminal: ['plan', '1', '--revise'] } },
   // The export is confirmed by the user and by no one for them: where nothing can show that they did, it is sent to a terminal.
   {

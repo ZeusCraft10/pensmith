@@ -22,6 +22,10 @@
 //   a --yolo the user typed approves  → run gate answer <ref>
 //   otherwise                         → gate: the question, built in show.ts
 //
+// Inside Claude Code a decision that only a step asking a model can apply
+// (a choice of scope: research screens what it finds) comes first as the
+// stop that sends research to a terminal, answered or not.
+//
 // Inside Claude Code an answer that nothing can show was the user's is taken
 // only where a relayed one may be (gates.ts). The export is not such a
 // decision: with pensmith's hooks not running in the session, it gives a
@@ -41,7 +45,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { gateAppliesNow } from '../gate-binding.js';
-import { gateStep, listGates, takesRelayedAnswer, yoloAnswer, type GateRecord, type IssuedQuestion, type IssuedTo } from '../gates.js';
+import { appliedWithAModel, gateStep, listGates, takesRelayedAnswer, yoloAnswer, type GateRecord, type IssuedQuestion, type IssuedTo } from '../gates.js';
 import { claudeSessionId, hooksRunning, insideClaudeCode } from '../host.js';
 import { actionWorkDir, paperDir, sectionFolderName, sectionVerification, workFolderFile } from '../paths.js';
 import { decisionFlags, resolveNextAction, type DoneCode, type RouterDecision } from '../router.js';
@@ -288,6 +292,21 @@ function shownFile(paperRoot: string, record: GateRecord, ask: IssuedQuestion, s
  */
 function gateActionFor(paperRoot: string, record: GateRecord, tier: 1 | 2, yolo: boolean): Resolved | null {
   const section = gateSection(paperRoot, record);
+  // Inside Claude Code a decision whose answer only a step that asks a model
+  // can apply is not asked there, and an answer to it is not finished there:
+  // that step would refuse, and be handed out again. Both go to a terminal.
+  if (tier === 1 && appliedWithAModel(record)) {
+    const step = gateStep(record);
+    return {
+      action: notMigrated(
+        `A decision about research is waiting (${record.id}). Research goes on from it by screening the sources it finds, which needs a model, ` +
+          'and the action stream cannot hand out a step that needs one yet. Until it can, the decision is answered and research is run in a terminal with a model configured.',
+        [inTerminal(step.verb, step.args)],
+      ),
+      section,
+      decision: null,
+    };
+  }
   const finish = (why: string): Resolved => ({ action: run('gate', ['answer', record.ref], why), section, decision: null });
   if (record.answer !== undefined) {
     return finish(`Your answer to a decision (${record.id}) is recorded, and the step it decides has not been finished with it.`);

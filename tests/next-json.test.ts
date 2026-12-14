@@ -34,7 +34,7 @@ import { isolatedCliEnv, type CliStreams } from './lib/cli-env.js';
 import { fileHashes } from './lib/files.js';
 import {
   A2020, ATTENTION_STAGES, candidatesWaiting, compiled, emptyFolder, exported, exportWaiting, JOURNEY, OUTLINE_HEAD, outlineWaiting, paper, PLANTED,
-  repairWaiting, scopesWaiting, sectionFolder, started,
+  repairWaiting, replacementWaiting, scopesWaiting, sectionFolder, started,
 } from './lib/paper-stages.js';
 
 const PENSMITH_TS = fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url));
@@ -904,6 +904,43 @@ test('an answer that was recorded and not applied is finished by a step, not ask
     assert.deepEqual(step, { type: 'run', verb: 'gate', args: ['answer', record.ref] });
     assert.match(why, /answer/);
   }
+});
+
+test('inside Claude Code a choice of scope is sent to a terminal, answered or not: research goes on from it by screening, which needs a model', async () => {
+  const { root, record } = await scopesWaiting(['Tidal flows', 'Barrage policy']);
+  const unanswered = asStop(issue(root, [], { CLAUDECODE: '1' }).action);
+  assert.deepEqual([unanswered.reason, unanswered.code], ['needs_terminal', 'role_not_migrated']);
+  assert.ok(offers(unanswered, 'research', [], 'terminal'), JSON.stringify(unanswered.user_can));
+  assert.equal(gateRecord(root, 'research-scope').issued, undefined, 'no question is handed out for it');
+  for (const label of ['Tidal flows', 'Barrage policy']) assert.ok(!JSON.stringify(unanswered).includes(label), 'a scope\'s label is a model\'s text');
+
+  // Answered (by a build before this one, or in a terminal), it is not handed out as a step that refuses there.
+  const answered = { ...record, args: { queries: '2' }, answer: { options: ['Tidal flows'], answered_at: new Date().toISOString(), captured_by: 'model_attested' } };
+  writeFileSync(join(root, '.paper', 'gates', 'research-scope.json'), `${JSON.stringify(GateRecordSchema.parse(answered), null, 2)}\n`);
+  const stop = asStop(issue(root, [], { CLAUDECODE: '1' }).action);
+  assert.deepEqual([stop.reason, stop.code], ['needs_terminal', 'role_not_migrated']);
+  assert.ok(offers(stop, 'research', ['--queries', '2'], 'terminal'), JSON.stringify(stop.user_can));
+  // In a terminal the step that finishes it is handed out.
+  const { why, ...finish } = issue(root).action as Extract<Action, { type: 'run' }>;
+  assert.deepEqual(finish, { type: 'run', verb: 'gate', args: ['answer', record.ref] });
+  assert.match(why, /answer/);
+});
+
+test('a replacement outline kept under --force is asked at the prompt of plain `outline`, which shows the kept proposal and calls no model', async () => {
+  const { root, record } = await replacementWaiting();
+  // The command a terminal is told: by status and by the dry run.
+  const status = cli(root, ['status']);
+  assert.ok(status.stdout.includes('answer at the prompt of `pensmith outline`, or with'), status.stdout);
+  const dry = cli(root, ['--dry-run']);
+  assert.match(dry.stdout, /^pensmith --dry-run: the next step is `pensmith outline`, because a decision is waiting for your answer \(outline\)\.$/m, dry.stdout);
+  assert.match(dry.stdout, /^ {2}Model: {3}.*none to show or apply a proposal already kept/m, dry.stdout);
+  assert.doesNotMatch(status.stdout + dry.stdout, /--force/);
+  // That command, with no model it could ask (no key, no stand-in): it shows the kept proposal again, and keeps it.
+  const shown = cli(root, ['outline']);
+  assert.equal(shown.status, 3, `${shown.stdout}\n${shown.stderr}`);
+  const line = JSON.parse(shown.stdout.trim().split('\n').at(-1)!) as Record<string, unknown>;
+  assert.deepEqual([line['gate'], line['ref']], ['outline', record.ref]);
+  assert.deepEqual(gateRecord(root, 'outline').payload, record.payload, 'the proposal is the one kept');
 });
 
 // ---- the schema, and the terminal's `next` ----
