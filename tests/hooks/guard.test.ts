@@ -704,9 +704,10 @@ test('both READMEs say which writes the guard approves without a permission prom
   // answers file only if the guard approves that one too. Today it does not.
   const root = project();
   const r = recorded(root);
+  const answers = ask(r.mainWriteAnswers).decision;
   const approves = {
     output: ask(r.workerWrite).decision === 'allow',
-    answers: ask(r.mainWriteAnswers).decision === 'allow',
+    answers: answers === 'allow',
   };
   assert.ok(approves.output, 'the worker agent\'s output file is approved');
   assert.ok(!approves.answers, 'the intake answers file is not approved: the owner allowed one file');
@@ -715,6 +716,12 @@ test('both READMEs say which writes the guard approves without a permission prom
     assert.match(said, /\.paper\/work\//, `${name}: where the approved files are`);
     assert.match(said, /worker agent's (own )?output file/, `${name}: the worker agent's output file`);
     assert.equal(/answers file/.test(said), approves.answers, `${name}: the intake answers file is named exactly when the guard approves it`);
+    // A README that says the guard refuses changes under .paper/ also names the one file there it leaves alone.
+    assert.equal(
+      /leaves to your own permission settings, neither refusing nor approving it: the intake answers file/.test(text),
+      answers === 'none',
+      `${name}: says the intake answers file is left to the user's permissions exactly when the guard gives it no decision`,
+    );
     assert.match(text, /rule of your own that asks about or denies Write still wins/, `${name}: the user's own rules come first`);
   }
 });
@@ -819,7 +826,7 @@ test('the guard\'s source and the bundle the plugin ships give the same answers'
     JSON.stringify({ ...r.mainWriteOutside, hook_event_name: 'PostToolUse' }),
     // A second path key that is not a path: beside a path that is refused, and beside one that would be approved.
     JSON.stringify({ ...r.mainWriteOutside, tool_input: { file_path: SESSION_RECORD, notebook_path: '' } }),
-    JSON.stringify({ ...r.mainWriteAnswers, tool_input: { ...r.mainWriteAnswers.tool_input, notebook_path: 0 } }),
+    JSON.stringify({ ...r.workerWrite, tool_input: { ...r.workerWrite.tool_input, notebook_path: 0 } }),
     // Input it cannot read: no path, cut off, not an object.
     JSON.stringify({ ...r.workerWrite, tool_input: { content: 'x' } }),
     draft.slice(0, draft.length - 20),

@@ -18,7 +18,7 @@ The full spec lives in `PRD.md` — that's the source of truth. When asked anyth
   - whether `done` needs Pandoc for every format;
   - how long a typed `--yolo` lasts, and the nightly run's sign-in token (questions 5 and 6 of the Phase 2 plan);
   - what an editor's integrated terminal sets in the environment, and how the skill's reads of its own reference files are approved (questions 7 and 8, added by T01);
-  - whether the hook may also approve the main session's write of the intake answers file (question 9, added by T06). The guard gives that write no decision until the owner answers, so Claude Code's own permission prompt decides it;
+  - whether the hook may also approve the main session's write of the intake answers file (question 9, added by T06). The guard gives that write no decision until the owner answers, so Claude Code's own permissions decide it: a question in default mode and a refusal in plain `-p` are expected, and neither was observed. Nothing writes that file until T15 is built;
   - whether a request whose `EGRESS.log` line cannot be written should be refused, as T04 built it, or sent with a warning.
 
 ## The one mental model that drives everything
