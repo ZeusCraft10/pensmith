@@ -72,7 +72,7 @@ import { isDryRun } from './lib/atomic-write.js';
 import { renderLearningEndState, resolveNext, routeNext } from './cli/goal.js';
 import { EXIT_ERROR, EXIT_OK, EXIT_REFUSED } from './lib/exit-codes.js';
 import { insideClaudeCode, refuseInsideClaudeCode, TAKES_NEXT_STEP } from './lib/host.js';
-import { OFFLINE_SKIP_NOTE, isOfflineMode, offlineForDryRun } from './lib/network-mode.js';
+import { OFFLINE_SKIP_NOTE, isOfflineMode } from './lib/network-mode.js';
 import { resolveCostCap } from './lib/budget.js';
 import { reportFailure } from './lib/failure.js';
 import { isNoLlmMode, noLlmForDryRun } from './lib/placeholder.js';
@@ -578,12 +578,11 @@ async function dispatchArgv(argv: string[]): Promise<void> {
   //     write chokepoint honours it either way.
   if (hasFlag(argv, 'dry-run')) process.env['PENSMITH_DRY_RUN'] = '1';
   if (hasFlag(argv, 'offline')) process.env['PENSMITH_OFFLINE'] = '1';
-  // What a dry run turns off for itself is kept apart from what the person
-  // turned off: the step it describes is the real run's.
-  if (isDryRun()) {
-    offlineForDryRun();
-    noLlmForDryRun();
-  }
+  // A dry run calls no model either. What it turns off for itself is kept
+  // apart from what the person turned off: the step it describes is the real
+  // run's. (Its offline needs no call here: network-mode.ts reads it from
+  // PENSMITH_DRY_RUN.)
+  if (isDryRun()) noLlmForDryRun();
 
   // A project an older pensmith laid out with STATE.json and config.toml in
   // the project root is moved into .paper/ before anything reads its settings
@@ -679,7 +678,7 @@ async function dispatchArgv(argv: string[]): Promise<void> {
 
   // Goal-aware tier: map goal → the router's goal-AGNOSTIC stopAfterResearch.
   const paperRoot = projectRoot();
-  const { stop, decision } = await routeNext(paperRoot);
+  const decision = await routeNext(paperRoot);
 
   // Audit #10: a section-scoped verb (plan/verify) typed WITHOUT its section
   // number must default to the next section that needs THAT verb — it must NEVER
@@ -696,7 +695,7 @@ async function dispatchArgv(argv: string[]): Promise<void> {
 
   // Learning hard-stop: render the per-claim learning end-state to TUTORIAL.md
   // INSTEAD OF dispatching the status verb's generic "ready to export" message.
-  if (stop && decision.verb === 'status' && decision.reason === 'done') {
+  if (decision.verb === 'status' && decision.code === 'stopped_after_research') {
     await renderLearningEndState(paperRoot);
     return;
   }

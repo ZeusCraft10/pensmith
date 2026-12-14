@@ -39,8 +39,10 @@ export function stopAfterResearchFor(goal: Goal): boolean {
   return goal === 'learning';
 }
 
-/** The router's next step for the paper, with its goal's stop after research applied (`stop`). */
-export async function routeNext(paperRoot: string): Promise<{ stop: boolean; decision: RouterDecision }> {
-  const stop = stopAfterResearchFor(readGoalFromConfig(paperRoot));
-  return { stop, decision: await resolveNextAction(paperRoot, { stopAfterResearch: stop }) };
+/**
+ * The router's next step for the paper, with its goal's stop after research
+ * applied. A decision that is that stop says so itself (`stopped_after_research`).
+ */
+export async function routeNext(paperRoot: string): Promise<RouterDecision> {
+  return resolveNextAction(paperRoot, { stopAfterResearch: stopAfterResearchFor(readGoalFromConfig(paperRoot)) });
 }

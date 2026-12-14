@@ -6,8 +6,8 @@
 // DRAFT.md, CITATIONS.bib, FINAL.md and EXPORT.json. It IGNORES HANDOFF.json: a non-done
 // HANDOFF must not trap bare /pensmith in a resume loop, so the resolver
 // always returns a concrete next work verb (plan / write / verify / compile /
-// done) or a status terminus, never { verb:'resume' }. The resume verb owns
-// that member and dispatches into this function so it always advances.
+// done) or a status terminus. No decision is `resume`: the resume verb
+// dispatches into this function, so it always advances.
 //
 // The decision table, first match wins:
 //   - no STATE.json → new; no research run → research; no usable outline →
@@ -93,7 +93,6 @@ import { isPlaceholderParsed, isPlaceholderText, noModelInRealRun } from './plac
 import { isBlockingVerdict, REPAIRABLE_VERDICTS, TEXT_VERDICTS } from './verify/verdict-rows.js';
 import { fileSha256, readVerificationRecord, sha256, UNCHECKED_QUOTE, type VerificationRecord } from './verify/verification-record.js';
 import { VERSION } from './version.generated.js';
-import type { Handoff } from './schemas/handoff.js';
 
 type SectionRef = { n: number; slug: string };
 
@@ -159,11 +158,8 @@ export type RouterDecision =
   | { verb: 'done'; why: string }
   //   reason:'done'      → nothing is left to do; `code` says which way (DoneCode)
   //   reason:'attention' → something only a person can sort out; `why` says what
-  | { verb: 'status'; reason: 'done'; code: DoneCode; why: string; section?: SectionRef }
-  | AttentionDecision
-  // resolveNextAction never emits this member; it exists for the `resume`
-  // verb's own return typing (bin/cli/resume.ts).
-  | { verb: 'resume'; handoff: Handoff; why?: string };
+  | { verb: 'status'; reason: 'done'; code: DoneCode; why: string }
+  | AttentionDecision;
 
 /**
  * Normalized, never-throwing result of reading a per-section PLAN.md.
@@ -590,8 +586,8 @@ function compileDue(
 
 /**
  * Resolve the next work action for the active paper at `paperRoot`. Total and
- * never-throwing; never returns undefined or { verb:'resume' }. See the file
- * header for the decision table.
+ * never-throwing; never returns undefined. See the file header for the
+ * decision table.
  */
 export async function resolveNextAction(
   paperRoot: string,

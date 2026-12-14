@@ -50,6 +50,9 @@ import { fileURLToPath } from 'node:url';
 
 export const SLUG_RE = /^[a-z0-9-]+$/;
 
+/** The longest slug the engine makes: slugify cuts at it, and an outline's schema takes none longer. */
+export const SLUG_MAX = 64;
+
 /**
  * Throw if `slug` is not a bare lowercase kebab-case slug. This is the path-
  * traversal mitigation for any helper that joins a slug into a filesystem
@@ -698,7 +701,7 @@ export function slugify(s: string): string {
   const trimmed = kebab.replace(/^-+|-+$/g, '');
   // 4. truncate to 64 chars; re-trim trailing '-' in case truncation
   //    landed mid-run.
-  const truncated = trimmed.slice(0, 64).replace(/-+$/, '');
+  const truncated = trimmed.slice(0, SLUG_MAX).replace(/-+$/, '');
   // 5. defensive guards
   if (!truncated) {
     throw new Error(`slugify produced empty string for input: ${JSON.stringify(s)}`);

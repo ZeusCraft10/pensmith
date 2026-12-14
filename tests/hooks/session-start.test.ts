@@ -101,14 +101,11 @@ test('every next step is named by its verb and arguments, never as a bare pensmi
     [{ verb: 'status', reason: 'done', code: 'stopped_after_research', why }, '`status`'],
     [{ verb: 'status', reason: 'attention', code: 'state_unreadable', why }, '`status`'],
     [{ verb: 'status', reason: 'attention', code: 'plan_unreadable', why, section: { n: 1, slug: 'intro' } }, '`status`'],
-    [{ verb: 'resume', why } as unknown as RouterDecision, '`next`'],
   ];
   for (const [decision, step] of steps) {
-    for (const stop of [false, true]) {
-      const said = describeNextStep(decision, stop);
-      assert.ok(said.includes(step), `${JSON.stringify(decision)} must name the step ${step}: ${said}`);
-      assert.doesNotMatch(said, BARE_PENSMITH_COMMAND, said);
-    }
+    const said = describeNextStep(decision);
+    assert.ok(said.includes(step), `${JSON.stringify(decision)} must name the step ${step}: ${said}`);
+    assert.doesNotMatch(said, BARE_PENSMITH_COMMAND, said);
   }
 });
 

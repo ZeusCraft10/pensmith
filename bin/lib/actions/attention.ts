@@ -14,6 +14,7 @@
 // switch below is exhaustive over the router's codes: a case the router gains
 // does not compile until it has words.
 
+import { SLUG_MAX } from '../paths.js';
 import { andList, TEXT_VERDICTS } from '../verify/verdict-rows.js';
 import type { AttentionDecision } from '../router.js';
 import type { StopAction, StopReason, UserCan } from './types.js';
@@ -34,14 +35,14 @@ export function isPlainKey(key: string): boolean {
   return PLAIN_KEY.test(key);
 }
 
-// A section's slug is an engine identifier when the engine made it: a proposed
-// outline's is 64 characters at most (outline-store.ts). A hand-written
-// outline can hold one of any length, and a long one reads as a sentence.
-const SLUG_SHOWN_MAX = 64;
-
-/** Whether `slug` is one the engine could have made, and so may be repeated where only the engine's own words go. */
+/**
+ * Whether `slug` is one the engine could have made, and so may be repeated
+ * where only the engine's own words go. A proposed outline's slug is SLUG_MAX
+ * characters at most; a hand-written outline can hold one of any length, and
+ * a long one reads as a sentence.
+ */
 export function isEngineSlug(slug: string): boolean {
-  return slug.length <= SLUG_SHOWN_MAX;
+  return slug.length <= SLUG_MAX;
 }
 
 /** Section `n` as a sentence names it: with its slug, or by number alone when the slug is longer than any the engine makes. */
@@ -111,6 +112,7 @@ function wordsFor(d: AttentionDecision): Words {
   const flagged = d.flagged ?? [];
   // A citation typed as text has no key: its row carries the text itself.
   const keyed = flagged.filter((f) => !TEXT_VERDICTS.has(f.verdict));
+  const keys = keyed.map((f) => f.key);
 
   switch (d.code) {
     case 'state_unreadable':
@@ -197,7 +199,7 @@ function wordsFor(d: AttentionDecision): Words {
       return {
         reason: 'blocked',
         message:
-          `${section} failed verification on ${cited(keyed.map((f) => f.key))}, and the last repair left the draft unchanged, ` +
+          `${section} failed verification on ${cited(keys)}, and the last repair left the draft unchanged, ` +
           `so the same repair is not proposed again. Change the flagged citations in the draft yourself and continue, or have the section drafted again.${keep}`,
         userCan: [...forSection(redo, ...offered.map((key) => (m: number) => keepRetracted(m, key))), continueOn()],
         report: true,
@@ -207,7 +209,7 @@ function wordsFor(d: AttentionDecision): Words {
       return {
         reason: 'blocked',
         message:
-          `${section} cites ${cited(keyed.map((f) => f.key))}, which no registry could confirm, ` +
+          `${section} cites ${cited(keys)}, which no registry could confirm, ` +
           "and checking again would give the same answer until the bibliography entry changes. The section's verification report says what each entry lacks. " +
           'Correct the entry in the bibliography (.paper/CITATIONS.bib), or add the source again, then have the section checked again.',
         userCan: forSection(checkAgain),
@@ -217,7 +219,7 @@ function wordsFor(d: AttentionDecision): Words {
       return {
         reason: 'blocked',
         message:
-          `${section} cites ${cited(keyed.map((f) => f.key))}, which could not be checked: the network is turned off for this run, so no registry was asked. ` +
+          `${section} cites ${cited(keys)}, which could not be checked: the network is turned off for this run, so no registry was asked. ` +
           'Continue with the network on, and the section is checked again.',
         userCan: [continueOn()],
         report: true,
@@ -230,7 +232,7 @@ function wordsFor(d: AttentionDecision): Words {
         message:
           `${section} failed verification: ${one ? 'one citation' : `${typed} citations`} in its draft ${one ? 'is' : 'are'} typed as plain text, ` +
           `or in a bracket that cannot be read, so ${one ? 'it' : 'they'} cannot be checked.` +
-          (keyed.length > 0 ? ` No registry could confirm ${cited(keyed.map((f) => f.key))} either.` : '') +
+          (keyed.length > 0 ? ` No registry could confirm ${cited(keys)} either.` : '') +
           " The section's verification report shows where. Write each one as a [@key] citation of a work in the library and continue, or have the section drafted again.",
         userCan: [...forSection(redo), continueOn()],
         report: true,

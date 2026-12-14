@@ -27,6 +27,7 @@
 import { existsSync } from 'node:fs';
 import { sectionFolderName, sectionVerification } from '../paths.js';
 import { decisionFlags, resolveNextAction, type DoneCode, type RouterDecision } from '../router.js';
+import type { Ux02Verb } from '../verbs.js';
 import { attentionStop, sectionWords, whereAmI } from './attention.js';
 import type { Action, RunAction, StopAction, UserCan } from './types.js';
 
@@ -72,7 +73,7 @@ function run(verb: RunVerb, args: string[], why: string): RunAction {
 }
 
 /** A step for a terminal, as a stop offers it. */
-function inTerminal(verb: string, args: string[]): UserCan {
+function inTerminal(verb: Ux02Verb, args: string[]): UserCan {
   return { say: 'run this step in a terminal', verb, args, where: 'terminal' };
 }
 
@@ -82,7 +83,7 @@ function notMigrated(message: string, userCan: UserCan[]): StopAction {
 }
 
 /** The stop for `step`, which needs a model: named as a sentence opens ("Drafting section 2"). */
-function needsModel(step: string, verb: string, args: string[]): StopAction {
+function needsModel(step: string, verb: Ux02Verb, args: string[]): StopAction {
   return notMigrated(
     `${step} needs a model, and the action stream cannot hand out a step that needs one yet. ` +
       'Until it can, that step is run in a terminal with a model configured.',
@@ -165,10 +166,6 @@ export function actionFor(paperRoot: string, decision: RouterDecision): Resolved
     }
     case 'write':
       return resolved(needsModel(`Drafting ${at}${decision.force ? ' again' : ''}`, 'write', [String(decision.n), ...decisionFlags(decision)]));
-
-    // The router never decides this; it is the resume verb's own member of the type.
-    case 'resume':
-      return resolved(attentionStop({ verb: 'status', reason: 'attention', code: 'router_error', why: '' }, { report: null }));
   }
 }
 

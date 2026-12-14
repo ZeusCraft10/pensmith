@@ -55,12 +55,12 @@ export const resumeCommand = defineCommand({
     // Compute the next WORK verb via the HANDOFF-BLIND resolver — returns
     // plan/write/verify/compile/done (or a status terminus), NEVER 'resume'.
     // Goal-aware tier: the goal's stop after research applied (routeNext).
-    const { stop, decision } = await routeNext(paperRoot);
+    const decision = await routeNext(paperRoot);
 
     // Learning hard-stop: render the per-claim learning end-state to TUTORIAL.md
     // INSTEAD OF dispatching the status verb's generic "ready to export" message.
     // Still CONSUME the HANDOFF afterward so a stale pointer cannot re-trigger.
-    if (stop && decision.verb === 'status' && decision.reason === 'done') {
+    if (decision.verb === 'status' && decision.code === 'stopped_after_research') {
       await renderLearningEndState(paperRoot);
       try {
         rmSync(join(paperDir(paperRoot), 'HANDOFF.json'), { force: true });

@@ -88,7 +88,7 @@ export const statusCommand = defineCommand({
     // "next" line reflects the learning hard-stop. status is a READ-ONLY view —
     // it does NOT render TUTORIAL.md (rendering belongs to the action-taking
     // callers next/resume/bare; status only reports).
-    const { decision } = await routeNext(paperRoot);
+    const decision = await routeNext(paperRoot);
     const next =
       decision.verb === 'status'
         ? `status (${decision.reason})`

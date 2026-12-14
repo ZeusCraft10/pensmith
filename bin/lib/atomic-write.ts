@@ -392,6 +392,12 @@ export async function makeTempDir(parent: string, prefix: string): Promise<strin
   return fsp.mkdtemp(path.join(parent, prefix));
 }
 
+/** The system's error code of a failed write (`EISDIR`, `EACCES`), or null when `err` carries none. */
+export function errnoOf(err: unknown): string | null {
+  const code = (err as { code?: unknown } | null)?.code;
+  return typeof code === 'string' && /^E[A-Z0-9]+$/.test(code) ? code : null;
+}
+
 /**
  * Append `line` to `targetPath` using O_APPEND. POSIX guarantees writes
  * <= PIPE_BUF bytes (4096 on Linux) are atomic under concurrent O_APPEND.

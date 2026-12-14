@@ -25,11 +25,9 @@ function safeSlug(slug: string): string {
 
 /**
  * The verb and arguments the skill's command takes, as the router spells its
- * own decision, with two exceptions.
+ * own decision, with one exception.
  */
 function stepName(d: RouterDecision): string {
-  // `resume` runs the next step, so it is named as that.
-  if (d.verb === 'resume') return 'next';
   // A placeholder plan's --force is not named. The context is read once, at
   // session start, and may be acted on later: `plan N` replaces a placeholder
   // too, and is refused once the section has a real plan, which
@@ -38,11 +36,8 @@ function stepName(d: RouterDecision): string {
   return decisionStep(d);
 }
 
-/**
- * One sentence naming the next step and the verb that runs it. `stop` is
- * whether the paper's goal stops it after research (routeNext).
- */
-export function describeNextStep(d: RouterDecision, stop = false): string {
+/** One sentence naming the next step and the verb that runs it. */
+export function describeNextStep(d: RouterDecision): string {
   const step = `the \`${stepName(d)}\` step`;
   switch (d.verb) {
     case 'new':
@@ -66,19 +61,17 @@ export function describeNextStep(d: RouterDecision, stop = false): string {
     case 'status':
       if (d.reason === 'done') {
         // A learning paper is through once research is done; say so, not that it is complete.
-        return stop
+        return d.code === 'stopped_after_research'
           ? `nothing more: research is done, and this paper stops after research (${step} summarises it)`
           : `nothing: the paper is complete (${step} summarises it)`;
       }
       return d.section
         ? `look at section ${d.section.n} (${safeSlug(d.section.slug)}), which needs attention (${step})`
         : `look at the workspace, which needs attention (${step})`;
-    case 'resume':
-      return `continue where the last session stopped (${step})`;
   }
 }
 
-async function nextStepWithin(projectDir: string, ms: number): Promise<Awaited<ReturnType<typeof routeNext>> | null> {
+async function nextStepWithin(projectDir: string, ms: number): Promise<RouterDecision | null> {
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<null>((resolve) => {
     timer = setTimeout(() => resolve(null), ms);
@@ -101,7 +94,7 @@ export async function buildSessionContext(projectDir: string): Promise<string> {
   return [
     'This project contains a pensmith academic-paper workspace (.paper/).',
     next
-      ? `Pensmith's next step is to ${describeNextStep(next.decision, next.stop)}.`
+      ? `Pensmith's next step is to ${describeNextStep(next)}.`
       : 'The `status` step shows the next step.',
     'When the user wants to work on the paper, use the pensmith skill: it gives the command that runs each step (the plugin puts no pensmith command on PATH) and relays the approval questions.',
     'Change paper files through pensmith rather than editing .paper/ by hand, so citation verification stays valid.',

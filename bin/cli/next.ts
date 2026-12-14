@@ -45,7 +45,7 @@ const TARGETED = ['redo', 'replan', 'ack', 'retry'] as const;
 type NextArgs = Record<string, unknown> & { _?: unknown };
 
 /** The flags of TARGETED that were typed. */
-function typedTargets(args: NextArgs): string[] {
+function typedTargets(args: NextArgs): Array<(typeof TARGETED)[number]> {
   return TARGETED.filter((name) => args[name] !== undefined && args[name] !== false);
 }
 
@@ -90,7 +90,7 @@ function targetedRequest(args: NextArgs): TargetedRequest | null | { problem: st
     return { kind: 'ack', n, key };
   }
   if (n === null) return { problem: `--${flag} takes a section number, as in --${flag} 2` };
-  return { kind: flag === 'redo' ? 'redo' : 'replan', n };
+  return { kind: flag, n };
 }
 
 /** Bad usage: one line on stderr, exit 2, and nothing printed or written. */
@@ -172,12 +172,12 @@ export const nextCommand = defineCommand({
     const paperRoot = projectRoot();
     // Goal-aware tier: the goal's stop after research is applied in goal.ts,
     // not the router (H1).
-    const { stop, decision } = await routeNext(paperRoot);
+    const decision = await routeNext(paperRoot);
 
-    // Learning hard-stop: when the stop fired (status/done reached via the stop),
-    // render the per-claim learning end-state to TUTORIAL.md INSTEAD OF dispatching
-    // the status verb's generic "ready to export" message.
-    if (stop && decision.verb === 'status' && decision.reason === 'done') {
+    // Learning hard-stop: when the paper stopped after research, render the
+    // per-claim learning end-state to TUTORIAL.md INSTEAD OF dispatching the
+    // status verb's generic "ready to export" message.
+    if (decision.verb === 'status' && decision.code === 'stopped_after_research') {
       await renderLearningEndState(paperRoot);
       return { ok: true, mode: 'learning-end-state' };
     }

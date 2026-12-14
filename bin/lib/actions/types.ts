@@ -23,14 +23,15 @@
 // the engine and not an extension a consumer has to guess at.
 
 import { z } from 'zod';
+import { UX02_VERBS } from '../verbs.js';
 
 /** The version of the envelope and the actions in it. */
 export const PROTOCOL = 1;
 
 const text = z.string().min(1);
 
-/** An engine verb: one bare word, never a verb with its arguments. */
-const verb = z.string().regex(/^[a-z][a-z-]*$/);
+/** An engine verb: one of the engine's own (verbs.ts), never a verb with its arguments. */
+const verb = z.enum(UX02_VERBS);
 
 /** A count that starts at 1: a section number, an attempt. */
 const count = z.number().int().min(1);

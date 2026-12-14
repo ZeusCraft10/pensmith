@@ -30,7 +30,7 @@
 // handed the request to the network, not that a server answered it.
 
 import path from 'node:path';
-import { atomicAppendFile } from './atomic-write.js';
+import { atomicAppendFile, errnoOf } from './atomic-write.js';
 import { networkMode, type NetworkMode } from './network-mode.js';
 import { isFolder, paperDir, paperEgressLog } from './paths.js';
 
@@ -76,9 +76,7 @@ export class EgressLogError extends Error {
 
 /** Why a write failed, in a few words: the system's error code when it has one. */
 function reasonOf(err: unknown): string {
-  const code = (err as { code?: unknown } | null)?.code;
-  if (typeof code === 'string' && /^E[A-Z0-9]+$/.test(code)) return code;
-  return err instanceof Error ? err.message : String(err);
+  return errnoOf(err) ?? (err instanceof Error ? err.message : String(err));
 }
 
 let currentVerb: string | null = null;

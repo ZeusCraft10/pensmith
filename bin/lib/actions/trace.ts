@@ -22,7 +22,7 @@
 // line cannot be written is not handed out (ActionLogError). Without a
 // `.paper/` folder there is no log, and none is made for a line.
 
-import { atomicAppendFile, PaperLinkError } from '../atomic-write.js';
+import { atomicAppendFile, errnoOf, PaperLinkError } from '../atomic-write.js';
 import { loadProviderCapabilities } from '../capabilities.js';
 import { isFolder, paperActionsLog, paperDir } from '../paths.js';
 import type { Action, Envelope } from './types.js';
@@ -31,15 +31,9 @@ import type { Action, Envelope } from './types.js';
 export class ActionLogError extends Error {
   readonly code = 'PENSMITH_ACTIONS_LOG';
   constructor(cause: unknown) {
-    super(`its line could not be written to .paper/ACTIONS.log (${reasonOf(cause)})`, { cause });
+    super(`its line could not be written to .paper/ACTIONS.log (${errnoOf(cause) ?? 'the file cannot be written'})`, { cause });
     this.name = 'ActionLogError';
   }
-}
-
-/** Why a write failed, in a few words: the system's error code when it has one. */
-function reasonOf(err: unknown): string {
-  const code = (err as { code?: unknown } | null)?.code;
-  return typeof code === 'string' && /^E[A-Z0-9]+$/.test(code) ? code : 'the file cannot be written';
 }
 
 /** What a line says of the action itself. */
