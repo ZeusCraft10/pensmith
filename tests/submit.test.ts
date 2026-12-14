@@ -717,6 +717,32 @@ test('a section whose slug has a doubled, a leading or a trailing hyphen is issu
   }
 });
 
+test('an action that cannot be made leaves the paper as it was: the section is planned, and no brief and no record stay behind', async () => {
+  const blocked: Array<[string, string]> = [
+    // A file stands where the folder of the records belongs: the brief is written, and its record cannot be.
+    ['the record cannot be written', 'actions'],
+    // A file stands where the work folders belong: the brief itself cannot be written.
+    ['the brief cannot be written', 'work'],
+  ];
+  for (const [name, inTheWay] of blocked) {
+    const p = await plannedPaper();
+    writeFileSync(join(p.paper, inTheWay), 'not a folder\n');
+    // Asked twice, as a loop asks again: the second time leaves no more behind than the first.
+    for (const time of ['the first time', 'asked again']) {
+      await assert.rejects(issueAgentAction(p.root, { role: 'section-drafter', section: { n: 1, slug: p.slug } }), Error, `${name}, ${time}`);
+      assert.equal(statusOf(p), 'planned', `${name}, ${time}: the section is not left as being written`);
+      const left = [...fileHashes(p.paper).keys()].filter((f) => f.startsWith(`work${sep}`) || f.startsWith(`actions${sep}`));
+      assert.deepEqual(left, [], `${name}, ${time}: nothing of the action is left`);
+    }
+    // Once the folder can be made the section is drafted as usual.
+    rmSync(join(p.paper, inTheWay));
+    const action = await issue(p);
+    answer(action, GOOD);
+    assert.deepEqual(printed(cli(p.root, ['submit', action.id])), { accepted: true, gaps: 1 }, name);
+    assert.equal(statusOf(p), 'written', name);
+  }
+});
+
 test('an issued action is what the action stream prints: the two paths, the task that names them, and the files it was made from', async () => {
   const p = await plannedPaper();
   const action = await issue(p);

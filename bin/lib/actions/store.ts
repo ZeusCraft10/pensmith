@@ -259,7 +259,8 @@ export type Issued =
  * The agent action for `request` in the paper at `paperRoot`: the one already
  * open for it while that still fits the paper, or a new one, with its brief
  * and its record written. Runs the role's refusals first, and writes nothing
- * when one of them holds.
+ * when one of them holds. Throws when the brief or the record cannot be
+ * written, with the paper put back as it was.
  */
 export async function issueAgentAction(paperRoot: string, request: IssueRequest): Promise<Issued> {
   const root = path.resolve(paperRoot);
@@ -301,37 +302,67 @@ export async function issueAgentAction(paperRoot: string, request: IssueRequest)
     // A paper begun before there were work folders learns to keep them out of git.
     await ensurePaperGitignore(root);
     const restore = await role.begin(root, asked, prepared.prepared.context);
-    // The binding is of the paper as the action leaves it, so it is read after the role's own change.
-    const after = restore === null ? prepared : await role.prepare(root, asked);
-    if (!after.ok) {
-      await role.undo(root, asked, restore);
-      return after;
+    // The paper is now changed for an action that is not made yet. If it
+    // cannot be made after all, none of it stays (abandon).
+    let making: ActionRecord | null = null;
+    try {
+      // The binding is of the paper as the action leaves it, so it is read after the role's own change.
+      const after = restore === null ? prepared : await role.prepare(root, asked);
+      if (!after.ok) {
+        await role.undo(root, asked, restore);
+        return after;
+      }
+      const scope = folder ?? 'paper';
+      making = {
+        $schemaVersion: 1,
+        id: `${role.name}-${scope}-${randomHex(4)}`,
+        type: 'agent',
+        role: role.name,
+        section,
+        token: randomHex(16),
+        status: 'open',
+        attempt: 1,
+        max_attempts: role.maxAttempts,
+        nonce_sha256: sha256(''),
+        brief_sha256: sha256(''),
+        prompt_sha256: sha256(''),
+        prompt: { system_chars: null, user_chars: 0 },
+        binding: after.prepared.binding,
+        inputs: after.prepared.inputs,
+        force: asked.force,
+        restore,
+        refused: [],
+        output_sha256: null,
+        issued_at: new Date().toISOString(),
+        closed_at: null,
+      };
+      const record = await writeActionRecord(root, await writeAttempt(root, making, 1, after.prepared.prompt));
+      return { ok: true, action: agentActionOf(root, record), reissued: false };
+    } catch (err) {
+      await abandon(root, role, asked, restore, making);
+      throw err;
     }
-    const scope = folder ?? 'paper';
-    const blank: ActionRecord = {
-      $schemaVersion: 1,
-      id: `${role.name}-${scope}-${randomHex(4)}`,
-      type: 'agent',
-      role: role.name,
-      section,
-      token: randomHex(16),
-      status: 'open',
-      attempt: 1,
-      max_attempts: role.maxAttempts,
-      nonce_sha256: sha256(''),
-      brief_sha256: sha256(''),
-      prompt_sha256: sha256(''),
-      prompt: { system_chars: null, user_chars: 0 },
-      binding: after.prepared.binding,
-      inputs: after.prepared.inputs,
-      force: asked.force,
-      restore,
-      refused: [],
-      output_sha256: null,
-      issued_at: new Date().toISOString(),
-      closed_at: null,
-    };
-    const record = await writeActionRecord(root, await writeAttempt(root, blank, 1, after.prepared.prompt));
-    return { ok: true, action: agentActionOf(root, record), reissued: false };
   });
+}
+
+/**
+ * Take back an action that could not be made (its brief or its record could
+ * not be written): what its role changed in the paper, its work folder and
+ * its record. Without this a section stays `writing` with no action, and a
+ * brief with source text stays in a folder no record names, once for every
+ * time the action is asked for. Each part is tried whatever became of the
+ * others, and the failure that stopped the action is the one the caller sees.
+ */
+async function abandon(paperRoot: string, role: Role, asked: RoleRequest, restore: string | null, record: ActionRecord | null): Promise<void> {
+  const quietly = async (step: () => Promise<unknown>): Promise<void> => {
+    try {
+      await step();
+    } catch {
+      // the failure that stopped the action is reported, not this one
+    }
+  };
+  await quietly(() => role.undo(paperRoot, asked, restore));
+  if (record === null) return;
+  await quietly(() => removePath(workDir(paperRoot, record), { recursive: true }));
+  await quietly(() => removePath(recordFile(paperRoot, record), { recursive: false }));
 }
