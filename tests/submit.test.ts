@@ -27,11 +27,13 @@ import { fileURLToPath } from 'node:url';
 import { readBrief } from '../bin/lib/actions/brief.js';
 import { ROLE_NAMES, roleNamed } from '../bin/lib/actions/roles.js';
 import { closeAction, issueAgentAction, readActionRecord, requestOf, type Issued } from '../bin/lib/actions/store.js';
+import { outlineBinding } from '../bin/lib/gate-binding.js';
+import { openGate } from '../bin/lib/gates.js';
 import { submitAction } from '../bin/lib/actions/submit.js';
 import type { AgentAction } from '../bin/lib/actions/types.js';
 import { importBibliography, updateLibrary } from '../bin/lib/library.js';
 import { tryAcquire } from '../bin/lib/lock.js';
-import { numberOutline, writeOutline } from '../bin/lib/outline-store.js';
+import { numberOutline, writeOutline, type ProposedOutline } from '../bin/lib/outline-store.js';
 import { lastCheckedOutline } from '../bin/lib/outline-read.js';
 import { renderPlan, sectionEntry } from '../bin/lib/plan-store.js';
 import { parseFrontmatter } from '../bin/lib/frontmatter.js';
@@ -91,6 +93,18 @@ const FOLDER = '01-arrays';
 
 interface Paper { root: string; paper: string; slug: string; folder: string; section: string; plan: string }
 
+/** The outline of the paper below, as its author proposes one; section 1's slug is `slug`, and `purpose` its purpose. */
+function twoSections(slug: string, purpose = 'Section 1.'): ProposedOutline {
+  return {
+    title: 'Two Recorded Works',
+    thesis: 'Each section draws on its own sources.',
+    sections: [
+      { slug, title: 'Array Computing', purpose, depends_on: [], word_target: 300, assigned_sources: ['numpy-braced'], counterargument: false },
+      { slug: 'encyclopedia', title: 'The DNA Encyclopedia', purpose: 'Section 2.', depends_on: [], word_target: 300, assigned_sources: ['encode-doi'], counterargument: false },
+    ],
+  };
+}
+
 /**
  * A two-section paper whose first section is planned: the outline and the
  * library written by their stores, PLAN.md by the planner's own renderer.
@@ -98,14 +112,7 @@ interface Paper { root: string; paper: string; slug: string; folder: string; sec
  */
 async function plannedPaper(assigned: readonly string[] = ['numpy-braced'], slug: string = 'arrays'): Promise<Paper> {
   const root = mkdtempSync(join(tmpdir(), 'pensmith-submit-'));
-  await writeOutline(root, numberOutline({
-    title: 'Two Recorded Works',
-    thesis: 'Each section draws on its own sources.',
-    sections: [
-      { slug, title: 'Array Computing', purpose: 'Section 1.', depends_on: [], word_target: 300, assigned_sources: ['numpy-braced'], counterargument: false },
-      { slug: 'encyclopedia', title: 'The DNA Encyclopedia', purpose: 'Section 2.', depends_on: [], word_target: 300, assigned_sources: ['encode-doi'], counterargument: false },
-    ],
-  }));
+  await writeOutline(root, numberOutline(twoSections(slug)));
   await updateLibrary(root, (lib, at) => importBibliography(lib, corpusEntries(['numpy-braced', 'encode-doi']), at, 'refs.bib'));
   const paper = join(root, '.paper');
   const folder = `01-${slug}`;
@@ -244,6 +251,38 @@ test('an unrelated source added to the library, or a new status line in the plan
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(printed(r), { accepted: true, gaps: 1 });
   assert.equal(statusOf(p), 'written');
+});
+
+test('an approved outline that changes only the section\'s purpose supersedes the open drafter action: its prompt is not the one asked now', async () => {
+  const p = await plannedPaper();
+  const action = await issue(p);
+  answer(action, GOOD);
+  // A replacement outline kept for the user's approval, as `outline --force` keeps one: the same sections, and section 1 for a new purpose.
+  const purpose = 'Section 1, now for the history of array programming.';
+  const proposal = twoSections(p.slug, purpose);
+  const kept = await openGate(p.root, {
+    gate: 'outline',
+    args: { force: true, 'no-counter': false },
+    summary: 'Replace the paper\'s outline with this one of 2 section(s)?',
+    options: ['approve', 'reject'],
+    default: ['reject'],
+    binding: outlineBinding(p.root),
+    payload: { proposal },
+    shown: { pending: 'outline-approval', extra: { outline: '' } },
+  });
+  const approved = cli(p.root, ['gate', 'answer', kept.ref, 'approve']);
+  assert.equal(approved.status, 0, approved.stdout + approved.stderr);
+  assert.equal(sectionEntry(lastCheckedOutline(p.root), 1, p.slug).purpose, purpose, 'the approval applied the new purpose');
+
+  const r = cli(p.root, ['submit', action.id]);
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stderr, /no longer current/);
+  assert.equal(record(p, action)['status'], 'superseded');
+  assert.ok(!existsSync(join(p.section, 'DRAFT.md')), 'no draft was written');
+
+  const next = await issue(p);
+  assert.notEqual(next.id, action.id, 'a new action, not the old one handed out again');
+  assert.ok(readFileSync(next.brief, 'utf8').includes(purpose), 'its brief asks for the section as the outline now has it');
 });
 
 test('with none of its assigned sources in the library a drafter is not issued, and an issued one is refused', async () => {

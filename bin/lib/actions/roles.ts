@@ -53,7 +53,10 @@ export interface Prepared<C> {
   /**
    * Hashes of what the prompt was made from. An answer is used only while
    * every one of them still matches. What another section owns, and what the
-   * engine itself rewrites while the action is open, is in none of them.
+   * engine itself rewrites while the action is open, is in none of them. The
+   * store adds the hash of `prompt` itself (bindingOf in store.ts), so what is
+   * named here is what may change without changing the prompt and must still
+   * supersede the action.
    */
   binding: Record<string, string>;
   /** The paper's files the prompt was made from, relative to the paper's folder, with forward slashes. */

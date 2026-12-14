@@ -9,7 +9,8 @@
 //
 // The record is what an answer is later held to. It keeps the hash of the
 // brief, the hash of the prompt, the hashes of what the prompt was made from
-// (`binding`), the attempt, and the SHA-256 of the attempt's nonce. The nonce
+// and of the first attempt's prompt (`binding`), the attempt, and the SHA-256
+// of the attempt's nonce. The nonce
 // itself is written in the brief and nowhere else: not here, not in the action
 // that is printed, not in a log. The work folder's name is a token for the
 // same reason a nonce is one: nothing but this action is told it.
@@ -37,7 +38,7 @@ import { WORK_BRIEF, actionId, actionRecordFile, actionRecordsDir, actionWorkDir
 import { fileSha256, HEX64, sha256 } from '../verify/verification-record.js';
 import { writeWorkFile } from '../work-file.js';
 import { agentTask, promptSha256, promptShape, renderBrief, type PromptParts } from './brief.js';
-import { roleNamed, type Role, type RoleName, type RoleRequest, type SectionRef } from './roles.js';
+import { roleNamed, type Prepared, type Role, type RoleName, type RoleRequest, type SectionRef } from './roles.js';
 import { recordResult, type ActionResult } from './trace.js';
 import { AgentActionSchema, type AgentAction } from './types.js';
 
@@ -61,7 +62,10 @@ export const ActionRecordSchema = z.object({
   prompt_sha256: HEX64,
   /** How long those two texts are, which is how they are read back out of the brief. */
   prompt: z.object({ system_chars: z.number().int().min(0).nullable(), user_chars: z.number().int().min(0) }).strict(),
-  /** Hashes of what the prompt was made from; an answer is used only while they all still match. */
+  /**
+   * Hashes of what the prompt was made from, and of the first attempt's
+   * prompt itself (bindingOf); an answer is used only while they all still match.
+   */
   binding: z.record(HEX64),
   /** The paper's files the prompt was made from, relative to the paper's folder. */
   inputs: z.array(z.string().min(1)),
@@ -148,6 +152,18 @@ export function agentActionOf(paperRoot: string, record: ActionRecord): AgentAct
     max_attempts: record.max_attempts,
     task: agentTask(brief, output),
   });
+}
+
+/**
+ * What an action is bound to: the hashes its role names, and the hash of the
+ * prompt its first attempt asks, as the role renders it from the paper now
+ * (before any repair text). So any change to what the model would be asked
+ * supersedes the action, whether the role named its source or not: a
+ * section's title, purpose or word target, the paper's title or thesis, the
+ * voice, the template.
+ */
+export function bindingOf(prepared: Pick<Prepared<unknown>, 'binding' | 'prompt'>): Record<string, string> {
+  return { ...prepared.binding, first_prompt: promptSha256(prepared.prompt) };
 }
 
 /** The request the action was issued for, as its role is asked again. */
@@ -275,7 +291,7 @@ export async function issueAgentAction(paperRoot: string, request: IssueRequest)
     // An open action is handed out again while it is what would be issued now.
     // One that is not is closed.
     const fits = (r: ActionRecord): boolean =>
-      prepared.ok && r.force === asked.force && deepEqual(r.binding, prepared.prepared.binding) && briefIntact(root, r);
+      prepared.ok && r.force === asked.force && deepEqual(r.binding, bindingOf(prepared.prepared)) && briefIntact(root, r);
     for (const { id } of open) {
       const kept = await withActionLock(root, { id, section }, async () => {
         const now = readActionRecord(root, id);
@@ -312,7 +328,7 @@ export async function issueAgentAction(paperRoot: string, request: IssueRequest)
         token: randomHex(16),
         status: 'open',
         max_attempts: role.maxAttempts,
-        binding: after.prepared.binding,
+        binding: bindingOf(after.prepared),
         inputs: after.prepared.inputs,
         force: asked.force,
         restore,

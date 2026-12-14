@@ -7,7 +7,8 @@
 //   1. The action. Its record exists and is open. An accepted one answers
 //      "already" and changes nothing; a closed one takes no answer.
 //   2. Still current. The role reads the paper again: its refusals still
-//      pass, and what the prompt was made from still has the recorded hashes.
+//      pass, what the prompt was made from still has the recorded hashes, and
+//      the first attempt's prompt rendered now is the one it was issued with.
 //      Otherwise the action is superseded and its answer is dropped unread.
 //   3. The brief is the file the engine wrote.
 //   4. The file. The answer is at the recorded path, a real file reached
@@ -41,6 +42,7 @@ import { sha256 } from '../verify/verification-record.js';
 import { repairPrompt } from './brief.js';
 import { roleNamed, type Role } from './roles.js';
 import {
+  bindingOf,
   briefFile,
   briefIntact,
   endAction,
@@ -279,7 +281,7 @@ export async function submitAction(paperRoot: string, id: string): Promise<Submi
 
     // 2. Still current.
     const prepared = await role.prepare(root, request);
-    if (!prepared.ok || !deepEqual(prepared.prepared.binding, record.binding)) {
+    if (!prepared.ok || !deepEqual(bindingOf(prepared.prepared), record.binding)) {
       await endAction(root, record, role, 'superseded');
       return refused('superseded', `this action is no longer current: what it was made from changed after it was issued, so its answer was not used. ${ASK_AGAIN}`);
     }
