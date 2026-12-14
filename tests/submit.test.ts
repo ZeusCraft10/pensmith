@@ -504,6 +504,29 @@ test('a second submit of an accepted action exits 0 with "already" and changes n
   assert.equal(readFileSync(join(p.section, 'DRAFT.md.bak'), 'utf8'), 'The earlier draft.\n');
 });
 
+test('a forced draft whose saving was cut short is saved by the next submit, and the draft kept beside it is still the earlier one', async () => {
+  const p = await plannedPaper();
+  writeFileSync(join(p.section, 'DRAFT.md'), 'The earlier draft.\n');
+  writeFileSync(p.plan, readFileSync(p.plan, 'utf8').replace(/^status: planned$/m, 'status: verified'));
+  const action = await issue(p, { force: true });
+  answer(action, GOOD);
+  // The new draft is saved and then its gaps cannot be: a folder stands where GAPS.md belongs.
+  mkdirSync(join(p.section, 'GAPS.md'));
+  const cut = cli(p.root, ['submit', action.id]);
+  assert.notEqual(cut.status, 0, cut.stdout);
+  assert.equal(cut.stdout, '');
+  assert.equal(readFileSync(join(p.section, 'DRAFT.md'), 'utf8'), `${GOOD_DRAFT}\n`, 'the new draft was saved before the failure');
+  assert.equal(record(p, action)['status'], 'open', 'a save that did not finish does not close the action');
+  rmSync(join(p.section, 'GAPS.md'), { recursive: true });
+
+  const r = cli(p.root, ['submit', action.id]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(printed(r), { accepted: true, gaps: 1 });
+  assert.equal(readFileSync(join(p.section, 'DRAFT.md'), 'utf8'), `${GOOD_DRAFT}\n`);
+  assert.equal(readFileSync(join(p.section, 'DRAFT.md.bak'), 'utf8'), 'The earlier draft.\n', 'the second save did not put the new draft over the earlier one');
+  assert.equal(statusOf(p), 'written');
+});
+
 test('two submits started together for one action apply it once', async () => {
   const p = await plannedPaper();
   writeFileSync(join(p.section, 'DRAFT.md'), 'The earlier draft.\n');

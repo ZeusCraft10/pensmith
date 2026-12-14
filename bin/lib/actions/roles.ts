@@ -193,10 +193,14 @@ const sectionDrafter: Role<SectionDraft, DrafterContext> = {
   async apply(paperRoot, request, draft, context) {
     const section = sectionOf(request);
     const { n, slug } = section;
-    // A draft about to be replaced is kept beside the new one.
+    // A draft about to be replaced is kept beside the new one. A DRAFT.md that
+    // already holds the new text is not one: a run of this that was cut short
+    // saved it, and what that run kept is the earlier draft, which stays.
     const target = sectionDraft(n, slug, paperRoot);
-    if (existsSync(target)) await atomicWriteFile(`${target}.bak`, readFileGuardedSync(target));
-    await atomicWriteFile(target, `${draft.draft.trim()}\n`);
+    const text = `${draft.draft.trim()}\n`;
+    const earlier = existsSync(target) ? readFileGuardedSync(target) : null;
+    if (earlier !== null && !earlier.equals(Buffer.from(text))) await atomicWriteFile(`${target}.bak`, earlier);
+    await atomicWriteFile(target, text);
     await atomicWriteFile(sectionGaps(n, slug, paperRoot), renderGaps(section, context.title, draft.gaps));
     // 'written' sends the router on to verify. verify owns
     // verified_against_draft_hash, so a new draft leaves the old hash stale
