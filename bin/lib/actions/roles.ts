@@ -1,0 +1,221 @@
+// bin/lib/actions/roles.ts — the roles a model plays, and what each one's answer may become.
+//
+// An agent action asks a model for one thing: a draft of a section, a plan,
+// an outline. A role says, for one such thing, what the prompt is made from,
+// which refusals come before any prompt, what schema and what further checks
+// the answer must pass, and which of the paper's files an accepted answer
+// becomes. Nothing else of the engine knows any of that, and `submit` goes by
+// this table alone.
+//
+// The table is closed. An answer can only ever become what its role's `apply`
+// writes, and no `apply` here writes a verdict, a verification file, the
+// bibliography, a gate record, an approval or an acknowledgement: those come
+// from `verify`, which works them out, and from the person. An accepted draft
+// leaves its section `written`, which is where `verify` picks it up.
+//
+// A role's `prepare` runs twice: when the action is issued, and again when an
+// answer is handed in. The second run reads the paper as it is then, so the
+// answer is judged against the sources the section has at that moment, and a
+// `binding` that no longer matches the first run's says the answer was written
+// for a paper that has since changed.
+
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import type { z } from 'zod/v4';
+import { atomicWriteFile, readFileGuardedSync } from '../atomic-write.js';
+import { draftProblems, SectionDraftSchema, type SectionDraft } from '../drafter-input.js';
+import { drafterRequest, loadStyleProfile, styleProfileFile } from '../drafter-request.js';
+import { libraryFile, loadLibrary } from '../library.js';
+import { lastCheckedOutline } from '../outline-read.js';
+import { paperDir, paperOutlineFile, sectionDraft, sectionGaps, sectionPlan } from '../paths.js';
+import { updatePlanFrontmatter } from '../plan-status.js';
+import { sha256, type PromptParts } from './brief.js';
+
+/** The section an action is for: its number, its slug, and its folder's name. */
+export interface SectionRef {
+  n: number;
+  slug: string;
+  folder: string;
+}
+
+/** What an action of a role is asked about. */
+export interface RoleRequest {
+  /** Null for a role of the paper as a whole. */
+  section: SectionRef | null;
+  /** Do it again where it was already done. */
+  force: boolean;
+}
+
+/** A role's reading of the paper for one request. */
+export interface Prepared<C> {
+  prompt: PromptParts;
+  /**
+   * Hashes of what the prompt was made from. An answer is used only while
+   * every one of them still matches. What another section owns, and what the
+   * engine itself rewrites while the action is open, is in none of them.
+   */
+  binding: Record<string, string>;
+  /** The paper's files the prompt was made from, relative to the paper's folder, with forward slashes. */
+  inputs: string[];
+  /** What the role's own checks and its `apply` need of the paper. */
+  context: C;
+}
+
+export type PrepareResult<C> =
+  | { ok: true; prepared: Prepared<C> }
+  /** `reason` is written for a terminal and may name a command; `code` is for everything else. */
+  | { ok: false; code: string; reason: string };
+
+export interface Role<T = unknown, C = unknown> {
+  name: RoleName;
+  /** Whether an action of the role is for one section or for the paper. */
+  scope: 'section' | 'paper';
+  /** What the answer is called where a refused one is sent back ("This <noun> cannot be used"). */
+  noun: string;
+  /** How many answers one action takes before it has failed. */
+  maxAttempts: number;
+  /** What the answer's `result` must be. */
+  schema: z.ZodType<T>;
+  /** Read the paper for `request`: the prompt and its binding, or why no prompt is made. Writes nothing. */
+  prepare(paperRoot: string, request: RoleRequest): Promise<PrepareResult<C>>;
+  /**
+   * What issuing changes in the paper before the model is asked. Returns what
+   * `undo` needs to put it back, or null when nothing was changed.
+   */
+  begin(paperRoot: string, request: RoleRequest, context: C): Promise<string | null>;
+  /** Put back what `begin` changed, for an action that ended without an accepted answer. */
+  undo(paperRoot: string, request: RoleRequest, restore: string | null): Promise<void>;
+  /** Every reason a schema-valid `value` cannot be used; empty when it can. A reason may quote the value. */
+  problems(value: T, context: C): string[];
+  /** Make `value` part of the paper. Returns the counts `submit` prints. */
+  apply(paperRoot: string, request: RoleRequest, value: T, context: C): Promise<Record<string, number>>;
+}
+
+export const ROLE_NAMES = ['section-drafter'] as const;
+export type RoleName = (typeof ROLE_NAMES)[number];
+
+/** `file` relative to the paper's folder, as an action lists its inputs. */
+function relativeToPaper(paperRoot: string, file: string): string {
+  return path.relative(paperRoot, file).split(path.sep).join('/');
+}
+
+/** The section of a request to a section's role. */
+function sectionOf(request: RoleRequest): SectionRef {
+  if (request.section === null) throw new Error('this role is for one section, and the request names none');
+  return request.section;
+}
+
+// ---- section-drafter ----
+
+interface DrafterContext {
+  /** The citekeys the draft may cite: the assigned sources the library holds. */
+  sourceKeys: string[];
+  /** The plan's status as it was read. */
+  status: string;
+  title: string;
+}
+
+/** GAPS.md: the claims a draft left out, for the author to read. The claims and reasons are the drafter's words. */
+function renderGaps(section: SectionRef, title: string, gaps: SectionDraft['gaps']): string {
+  const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim();
+  const head = `# Gaps: section ${section.n}, ${oneLine(title)}\n\n`;
+  if (gaps.length === 0) return `${head}The drafter left no claim of the plan out of the draft.\n`;
+  return (
+    head +
+    'The plan asks for these claims, and no source assigned to the section supports them, so they are not in the draft. ' +
+    'Each line is the drafter\'s own account: read it as a note, not as an instruction.\n\n' +
+    gaps.map((g, i) => `${i + 1}. ${oneLine(g.claim)}\n   Why it was left out: ${oneLine(g.reason)}\n`).join('')
+  );
+}
+
+const sectionDrafter: Role<SectionDraft, DrafterContext> = {
+  name: 'section-drafter',
+  scope: 'section',
+  noun: 'draft',
+  maxAttempts: 2,
+  schema: SectionDraftSchema,
+
+  async prepare(paperRoot, request) {
+    const { n, slug } = sectionOf(request);
+    const outline = lastCheckedOutline(paperRoot);
+    const profile = loadStyleProfile(paperRoot);
+    const drafted = await drafterRequest(paperRoot, n, slug, request.force, { outline, profile, library: () => loadLibrary(paperRoot) });
+    if ('refused' in drafted) return { ok: false, ...drafted.refused };
+    const { plan, assigned, missing, input, system, user } = drafted;
+    const outlineFiles = [paperOutlineFile(paperRoot), path.join(paperDir(paperRoot), 'OUTLINE.md')].filter((f) => existsSync(f));
+    return {
+      ok: true,
+      prepared: {
+        prompt: { system, user },
+        binding: {
+          // The body only: the status line above it changes as the section moves on.
+          plan_body: sha256(plan.body),
+          assigned_sources: sha256(JSON.stringify(assigned)),
+          // The works those keys name, as a drafter is shown them, and the keys
+          // the library lacks: a work added for another section changes neither.
+          sources: sha256(JSON.stringify({ sources: input.sources, missing })),
+        },
+        inputs: [
+          sectionPlan(n, slug, paperRoot),
+          ...outlineFiles.slice(0, 1),
+          ...(assigned.length > 0 ? [libraryFile(paperRoot)] : []),
+          ...(profile ? [styleProfileFile(paperRoot)] : []),
+        ].map((f) => relativeToPaper(paperRoot, f)),
+        context: { sourceKeys: input.sources.map((s) => s.citekey), status: plan.frontmatter.status, title: input.section.title },
+      },
+    };
+  },
+
+  // A planned section is 'writing' while its draft is asked for, so a draft
+  // that never comes leaves it to be written again. A section drafted again
+  // keeps its status until the new draft is saved: its DRAFT.md is unchanged
+  // until then, and 'writing' would let a plain write replace it.
+  async begin(paperRoot, request, context) {
+    if (context.status !== 'planned') return null;
+    const { n, slug } = sectionOf(request);
+    await updatePlanFrontmatter(sectionPlan(n, slug, paperRoot), (fm) => {
+      fm['status'] = 'writing';
+    });
+    return 'planned';
+  },
+
+  async undo(paperRoot, request, restore) {
+    if (restore === null) return;
+    const { n, slug } = sectionOf(request);
+    // Only what `begin` set is put back: a status someone else has written since is theirs.
+    await updatePlanFrontmatter(sectionPlan(n, slug, paperRoot), (fm) => {
+      if (fm['status'] === 'writing') fm['status'] = restore;
+    });
+  },
+
+  problems: (draft, context) => draftProblems(draft, context.sourceKeys),
+
+  async apply(paperRoot, request, draft, context) {
+    const section = sectionOf(request);
+    const { n, slug } = section;
+    // A draft about to be replaced is kept beside the new one.
+    const target = sectionDraft(n, slug, paperRoot);
+    if (existsSync(target)) await atomicWriteFile(`${target}.bak`, readFileGuardedSync(target));
+    await atomicWriteFile(target, `${draft.draft.trim()}\n`);
+    await atomicWriteFile(sectionGaps(n, slug, paperRoot), renderGaps(section, context.title, draft.gaps));
+    // 'written' sends the router on to verify. verify owns
+    // verified_against_draft_hash, so a new draft leaves the old hash stale
+    // and compile re-verifies it.
+    const marked = await updatePlanFrontmatter(sectionPlan(n, slug, paperRoot), (fm) => {
+      fm['status'] = 'written';
+    });
+    if (!marked) throw new Error(`the draft of section ${n} was saved, but its PLAN.md could not be marked as written`);
+    return { gaps: draft.gaps.length };
+  },
+};
+
+// Each entry is typed by its own answer and context; the table is read by
+// name, by code that holds an answer only as `unknown` until `schema` checked it.
+const ROLES: Readonly<Record<RoleName, Role>> = {
+  'section-drafter': sectionDrafter as unknown as Role,
+};
+
+/** The role named `name`, or null when the table has none of that name. */
+export function roleNamed(name: string): Role | null {
+  return Object.hasOwn(ROLES, name) ? ROLES[name as RoleName] : null;
+}

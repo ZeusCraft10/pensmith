@@ -852,6 +852,18 @@ export function sectionDraft(
   return path.join(strictSectionDir(n, slug, root), 'DRAFT.md');
 }
 
+/**
+ * A section's GAPS.md: the claims its drafter left out of the draft because no
+ * assigned source supports them (bin/lib/actions/roles.ts).
+ */
+export function sectionGaps(
+  n: number,
+  slug: string,
+  root: string = projectRoot(),
+): string {
+  return path.join(strictSectionDir(n, slug, root), 'GAPS.md');
+}
+
 export function sectionVerification(
   n: number,
   slug: string,
