@@ -289,6 +289,9 @@ test('a target that is itself a link is refused under .paper/, and for a worker 
   // The main session's answers file, planted as a link.
   symlinkSync(outside, paperWork(root, TOKEN, 'ANSWERS.json'));
   assert.equal(ask(withToolPath(r.mainWriteAnswers, paperWork(root, TOKEN, 'ANSWERS.json'))).decision, 'deny');
+  // A link to another action's answers file is still a link, and is refused like any other paper file.
+  symlinkSync(sectionWork(root, OTHER_TOKEN, 'ANSWERS.json'), sectionWork(root, TOKEN, 'ANSWERS.json'));
+  denied(withToolPath(r.mainWriteAnswers, sectionWork(root, TOKEN, 'ANSWERS.json')), 'the answers file as a link to another action\'s answers file');
   // A link in the project that leads into the paper, and one under .paper/ that leads out of it.
   symlinkSync(path.join(root, '.paper', 'sections', '01-intro', 'DRAFT.md'), path.join(root, 'draft-alias.md'));
   assert.equal(ask(withToolPath(r.mainWriteOutside, path.join(root, 'draft-alias.md'))).decision, 'deny');
@@ -527,6 +530,7 @@ test('the rules themselves, for the path forms of a system this test is not runn
   assert.equal(decide(call({ target: 'C:\\Users\\dev\\thesis\\notes.txt' }), win).decision, 'none');
   assert.equal(decide(call({ target: `C:\\Users\\dev\\thesis\\.paper\\work\\paper\\${TOKEN}\\ANSWERS.json` }), win).decision, 'none');
   assert.equal(decide(call({ target: `/p/.paper/work/sections/01-intro/${TOKEN}/ANSWERS.json` }), posix).decision, 'none');
+  assert.equal(decide(call({ target: `/p/.paper/work/sections/01-intro/${TOKEN}/ANSWERS.json`, link: true }), posix).decision, 'deny', 'a link is not the answers file');
   // A text answer is nobody's file: refused for the agent, and for the main session like any other paper file.
   assert.equal(decide(call({ pensmithAgent: true, target: `/p/.paper/work/paper/${TOKEN}/OUTPUT.txt` }), posix).decision, 'deny');
   assert.equal(decide(call({ tool: 'read', pensmithAgent: true, target: `/p/.paper/work/paper/${TOKEN}/OUTPUT-2.txt` }), posix).decision, 'deny');
