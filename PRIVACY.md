@@ -56,7 +56,9 @@ whose line cannot be written is not sent.
 Each paper also keeps a list of the steps pensmith handed out for it, in
 `.paper/ACTIONS.log`. A line holds the time, whether the step was asked for
 inside Claude Code or in a terminal, the step (a command and its arguments, or
-the kind of stop) and the folder name of the section it is about. It also
+the kind of stop) and the folder name of the section it is about. A decision
+handed out to you as a question writes a line that names only which decision
+was asked (`{"type":"gate","id":"export"}`), never the question's words. It also
 says whether a model provider's API key variable was set, and never the
 value of the key. No text of the paper and no message is written there.
 

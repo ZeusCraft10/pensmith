@@ -1,9 +1,10 @@
 // bin/lib/actions/trace.ts — the paper's ACTIONS.log: one line for each action handed out.
 //
-// "The session ran the step the engine gave it" is checked against this file:
-// a test compares two runs of a paper by it, and the plugin's hook lets a
-// command through unprompted only when it is the last `run` action written
-// here. So a line says what the action was and nothing else:
+// "The session ran the step the engine gave it" is to be checked against this
+// file. Neither check exists yet: a test is to compare two runs of a paper by
+// it, and the plugin's hook is to let a command through unprompted only when
+// it is the last `run` action written here. So a line says what the action
+// was and nothing else:
 //
 //   {"time":"2026-12-13T09:30:00.000Z","event":"issued","tier":1,"key_in_env":false,
 //    "type":"run","verb":"verify","args":["2"],"section":"02-methods"}

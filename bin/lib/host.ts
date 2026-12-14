@@ -45,10 +45,12 @@ export function claudeSessionId(): string | null {
 }
 
 /**
- * Whether pensmith's hooks are running in this Claude Code session: they keep
- * a record named by the session's id, which only they write. With no record
- * (hooks turned off, a bare session, a plugin from before the hooks kept
- * one) nothing can vouch that an answer came from the user's own dialog.
+ * Whether pensmith's hooks are running in this Claude Code session: the
+ * session's start hook is to keep a record named by the session's id, which
+ * only it writes. No hook writes that record yet, so inside Claude Code this
+ * is false today. With no record (hooks turned off, a bare session, a plugin
+ * from before the hooks kept one) nothing can vouch that an answer came from
+ * the user's own dialog.
  */
 export function hooksRunning(): boolean {
   const id = claudeSessionId();
