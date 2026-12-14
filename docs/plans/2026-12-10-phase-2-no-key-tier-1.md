@@ -815,6 +815,13 @@ Sizes: S is up to half a day, M about a day, L about two days, each including it
   - The stop for a paper whose folder the guard will not let the worker write in is T07b's.
   - SKILL.md and the READMEs' other sentences are T10's and T23's.
 - **Exit:** tests pass; no assertion of an existing test is weakened.
+- **As built (2026-12-14).** What the tasks after it build on:
+  - **A work folder's shape is said once, in `bin/lib/paths.ts`** (item 8). `actionWorkDir()` joins the names and `workFolderFile()` reads a path by them; `isWorkToken()` is the token test. The guard asks `workFolderFile()`. A task that changes the layout or the token changes it there, and both sides follow.
+  - **The guard's rule is told whether the folder holds its brief** (item 9): `GuardCall.brief`, which `hooks/guard.ts` finds by looking for `BRIEF.md` as a regular file where the path really lands. The worker's output is approved only with it. T07b asks the rule with `brief: true` and writes the brief before it prints the action (its own note says so). A test that expects the approval puts a brief in its fixture; `tests/plugin-package.test.ts` has one such row.
+  - **Ten stops name their file and say that the user makes the change** (item 10). The second case needed that, so the wording of seven messages in `bin/lib/actions/attention.ts` changed: four named a file without the words, and the three about a section's draft named no file. A stop added later that asks for a change to a paper file is marked `byHand` in `tests/next-json.test.ts`, and the case for it requires both.
+  - **`next --json --estimate` is refused with or without `--help`** (item 2); only the dry run still prints the usage with `--json`.
+  - **The global session log's truncated line takes the spill folder's name from the folder itself** (item 5), so it reads `sessions/<run>/<n>.json` as before for as long as `pensmithSessionsDir()` ends in `sessions`.
+  - **Left open:** a `.paper` that is a file, not a folder, gets neither log and its stop reads as an unreadable state file. What Claude Code sends on Windows was not observed, so the Windows row of the guard's test (which now asks about a real folder there) has not been run on Windows.
 
 ### P2-T07a — The action store and `submit` (L)
 
