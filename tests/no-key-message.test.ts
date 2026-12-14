@@ -10,7 +10,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runCli } from './lib/export-fixture.js';
@@ -23,12 +23,28 @@ const NO_KEY = { PENSMITH_NO_LLM: '' };
 /** An assignment and nothing else; a paper whose intake is done; and one with section 1 in its outline. */
 type Setup = 'assignment' | 'started' | 'outlined';
 
-function paper(setup: Setup): string {
+/** A new folder that holds the assignment and nothing else. */
+function assignmentFolder(): string {
   const root = mkdtempSync(join(tmpdir(), 'pensmith-no-key-'));
   writeFileSync(join(root, 'assignment.txt'), 'Write a 2000-word essay on tidal energy policy.\n');
-  if (setup === 'assignment') return root;
-  const r = runCli(['new', '--answers', INTAKE_ANSWERS_JSON], root);
-  assert.equal(r.status, 0, r.stdout + r.stderr);
+  return root;
+}
+
+/** The paper whose intake is done, made by the one run of `pensmith new` this file needs for it. */
+let started: string | undefined;
+
+function paper(setup: Setup): string {
+  if (setup === 'assignment') return assignmentFolder();
+  if (started === undefined) {
+    const made = assignmentFolder();
+    const r = runCli(['new', '--answers', INTAKE_ANSWERS_JSON], made);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    started = made;
+  }
+  // Each case works on a copy of its own. Nothing in .paper/ names the folder
+  // it was made in, and every run of the CLI has a home of its own.
+  const root = mkdtempSync(join(tmpdir(), 'pensmith-no-key-'));
+  cpSync(started, root, { recursive: true });
   if (setup === 'outlined') {
     writeFileSync(join(root, '.paper', 'OUTLINE.md'), outlineTable([{ n: 1, slug: 'intro', title: 'Introduction' }]));
   }

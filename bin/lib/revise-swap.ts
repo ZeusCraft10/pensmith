@@ -22,7 +22,8 @@
 // No-leak property (T-11-12): the resolved API key VALUE is never logged here.
 // complete() owns the no-leak header path; we never bind the key to any variable.
 
-import { complete, isNoLlmMode } from './anthropic.js';
+import { complete, InsideClaudeCodeError, isNoLlmMode } from './anthropic.js';
+import { insideClaudeCode } from './host.js';
 import { loadPrompt, interpolate } from './prompt-loader.js';
 import { ReviseSwapSchema, type ReviseSwapVars } from './revise.js';
 import { modelJsonSchema } from './schemas/model-json.js';
@@ -52,6 +53,12 @@ const REVISE_SWAP_SYSTEM =
  * The call's cost is capped and recorded on `paperRoot` (the cwd when absent).
  */
 export async function proposeSwap(vars: ReviseSwapVars, paperRoot?: string): Promise<string> {
+  // Inside Claude Code no repair is proposed here: not by a model, which
+  // complete() refuses, and not by the placeholder below, which would be read
+  // as a model's work. `plan <N> --revise` refuses before it gets here; this
+  // is the stop for any other caller (bin/cli/revise.ts).
+  if (insideClaudeCode()) throw new InsideClaudeCodeError();
+
   // Offline short-circuit (PENSMITH_NO_LLM=1): return a deterministic valid
   // ReviseSwap JSON that recommends mechanical removal of the flagged citation.
   // This preserves the tier-contract parity test behavior: Tier-2 under

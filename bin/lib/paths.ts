@@ -50,6 +50,9 @@ import { fileURLToPath } from 'node:url';
 
 export const SLUG_RE = /^[a-z0-9-]+$/;
 
+/** The longest slug the engine makes: slugify cuts at it, and an outline's schema takes none longer. */
+export const SLUG_MAX = 64;
+
 /**
  * Throw if `slug` is not a bare lowercase kebab-case slug. This is the path-
  * traversal mitigation for any helper that joins a slug into a filesystem
@@ -141,6 +144,15 @@ export function realPath(p: string): string {
     return realpathSync.native(abs);
   } catch {
     return abs;
+  }
+}
+
+/** Whether `p` is a folder (or a link to one). */
+export function isFolder(p: string): boolean {
+  try {
+    return statSync(p).isDirectory();
+  } catch {
+    return false;
   }
 }
 
@@ -700,7 +712,7 @@ export function slugify(s: string): string {
   const trimmed = kebab.replace(/^-+|-+$/g, '');
   // 4. truncate to 64 chars; re-trim trailing '-' in case truncation
   //    landed mid-run.
-  const truncated = trimmed.slice(0, 64).replace(/-+$/, '');
+  const truncated = trimmed.slice(0, SLUG_MAX).replace(/-+$/, '');
   // 5. defensive guards
   if (!truncated) {
     throw new Error(`slugify produced empty string for input: ${JSON.stringify(s)}`);
@@ -886,6 +898,48 @@ export function paperFinalStagedFile(root: string = projectRoot()): string {
 /** `<root>/.paper/EGRESS.log`: one line for each request the paper's commands made (bin/lib/egress-log.ts). */
 export function paperEgressLog(root: string = projectRoot()): string {
   return path.join(paperDir(root), 'EGRESS.log');
+}
+
+/**
+ * `<root>/.paper/ACTIONS.log`: one line for each action the engine handed out
+ * and each result it took (bin/lib/actions/trace.ts).
+ */
+export function paperActionsLog(root: string = projectRoot()): string {
+  return path.join(paperDir(root), 'ACTIONS.log');
+}
+
+// An action is for the paper as a whole or for one section. Its record and
+// its work folder sit under that section's own folder name, mirroring
+// `.paper/sections/`, so redoing one section touches nothing of another's.
+const ACTION_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*-[0-9a-f]{8}$/;
+const WORK_TOKEN = /^[0-9a-f]{32}$/;
+
+/** `base/paper`, or `base/sections/<folder>` for the section whose folder is named `sectionFolder`. */
+function actionScopeDir(base: string, sectionFolder: string | null): string {
+  if (sectionFolder === null) return path.join(base, 'paper');
+  if (parseSectionDirName(sectionFolder) === null) throw new Error(`${JSON.stringify(sectionFolder)} is not a section folder name`);
+  return path.join(base, 'sections', sectionFolder);
+}
+
+/**
+ * `<root>/.paper/actions/paper/<id>.json`, or
+ * `<root>/.paper/actions/sections/<folder>/<id>.json`: the engine's record of
+ * one issued action. `id` is `<role>-<scope>-<8 hex>`.
+ */
+export function actionRecordFile(id: string, sectionFolder: string | null, root: string = projectRoot()): string {
+  if (!ACTION_ID.test(id)) throw new Error(`${JSON.stringify(id)} is not an action id`);
+  return path.join(actionScopeDir(path.join(paperDir(root), 'actions'), sectionFolder), `${id}.json`);
+}
+
+/**
+ * `<root>/.paper/work/paper/<token>/`, or
+ * `<root>/.paper/work/sections/<folder>/<token>/`: the folder one action's
+ * brief is written in and its answer comes back in. `token` is 32 hex
+ * characters, known only to that action, so it is never put in an error.
+ */
+export function actionWorkDir(token: string, sectionFolder: string | null, root: string = projectRoot()): string {
+  if (!WORK_TOKEN.test(token)) throw new Error('not a work-folder token: 32 lowercase hex characters are expected');
+  return path.join(actionScopeDir(path.join(paperDir(root), 'work'), sectionFolder), token);
 }
 
 /** `<root>/.paper/gates/`: decisions waiting for a person's answer (bin/lib/gates.ts). */

@@ -29,8 +29,8 @@ import type { SectionNode } from '../lib/schemas/wave-graph.js';
 import { styleMatchToVoiceHint } from '../lib/style-match.js';
 import { StyleProfileSchema, type StyleProfile } from '../lib/schemas/style.js';
 import { TutorialSubscriber } from '../lib/tutorial.js';
-import { InsideClaudeCodeError, isNoLlmMode, keyMissing, refuseNoKey } from '../lib/anthropic.js';
-import { insideClaudeCode, refuseInsideClaudeCode } from '../lib/host.js';
+import { InsideClaudeCodeError, isNoLlmMode, modelUnavailable, refuseNoModel } from '../lib/anthropic.js';
+import { insideClaudeCode } from '../lib/host.js';
 import { completeChecked } from '../lib/structured-call.js';
 import { loadLibrary, type Library } from '../lib/library.js';
 import { sectionEntry } from '../lib/plan-store.js';
@@ -351,15 +351,12 @@ export const writeCommand = defineCommand({
     const waveMode = args.n === undefined || args.n === null || args.n === '';
     const n = waveMode ? null : sectionNumberArg('write', args.n);
     if (!waveMode && n === null) return { ok: false, mode: 'invalid-input' };
-    // Inside Claude Code the session drafts, not this process: write refuses
-    // before it looks for a key or at any section.
-    if (insideClaudeCode()) {
-      return refuseInsideClaudeCode('pensmith write', n === null ? 'drafts the planned sections' : 'drafts this section');
-    }
-    // Without a key there is no drafter to ask, and write says so before it
-    // looks at any section (in a wave, before the first one starts).
-    const noKey = await keyMissing();
-    if (noKey) return refuseNoKey('write', noKey);
+    // Inside Claude Code the session drafts, not this process, and no key is
+    // looked for; in a terminal there is no drafter to ask without one. Either
+    // way write says so before it looks at any section (in a wave, before the
+    // first one starts).
+    const noModel = await modelUnavailable();
+    if (noModel) return refuseNoModel('write', noModel, n === null ? 'drafts the planned sections' : 'drafts this section');
 
     // ---- Wave mode: no positional <n> ----
     // When <n> is absent, schedule the sections that have something to draft

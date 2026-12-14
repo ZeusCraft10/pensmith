@@ -19,13 +19,13 @@ import path from 'node:path';
 import { z } from 'zod';
 import { findCitations, findRawCitations, findUnparseableCitations, isReferenceHeading } from './citation-grammar.js';
 import { parseOutline, type ParsedOutline, type ParsedOutlineSection } from './outline-parse.js';
-import { paperDir, paperOutlineFile, SLUG_RE } from './paths.js';
+import { paperDir, paperOutlineFile, SLUG_MAX, SLUG_RE } from './paths.js';
 import { isPlaceholderText } from './placeholder.js';
 import { kahnOrder } from './scheduler.js';
 
 const StoredSectionSchema = z.object({
   n: z.number().int().min(1).max(99),
-  slug: z.string().regex(SLUG_RE).max(64),
+  slug: z.string().regex(SLUG_RE).max(SLUG_MAX),
   title: z.string().min(1).max(200),
   purpose: z.string(),
   depends_on: z.array(z.string()),

@@ -7,24 +7,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadCapabilityFacts } from '../bin/lib/capabilities.js';
-
-function withEnv(overrides: Record<string, string | undefined>, fn: () => Promise<void>): Promise<void> {
-  const prior: Record<string, string | undefined> = {};
-  for (const k of Object.keys(overrides)) prior[k] = process.env[k];
-  for (const [k, v] of Object.entries(overrides)) {
-    if (v === undefined) {
-      delete process.env[k];
-    } else {
-      process.env[k] = v;
-    }
-  }
-  return fn().finally(() => {
-    for (const k of Object.keys(prior)) {
-      if (prior[k] === undefined) delete process.env[k];
-      else process.env[k] = prior[k];
-    }
-  });
-}
+import { withEnv } from './lib/env.js';
 
 test('D-12: capability shape is stable (contact_email_set, providers, placeholders)', async () => {
   const facts = await loadCapabilityFacts();

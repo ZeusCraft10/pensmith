@@ -30,6 +30,7 @@ import { renderPass2Section, runPass2 } from '../bin/lib/verify/pass2.js';
 import { extractClaimsFromParagraph, renderPass4Section, runPass4 } from '../bin/lib/verify/pass4.js';
 import { scriptedCli, type CliStreams } from './lib/cli-env.js';
 import { egressLines, egressLogOf } from './lib/egress-log.js';
+import { withEnv } from './lib/env.js';
 import { fileHashes } from './lib/files.js';
 import { INTAKE_ANSWERS_JSON } from './lib/intake-answers.js';
 import { outlineTable } from './lib/outline-fixture.js';
@@ -254,9 +255,12 @@ test('CLAUDE_CODE_CHILD_SESSION alone means inside Claude Code too', async () =>
   assert.doesNotMatch(verification, /LLM error/, verification);
 });
 
-test('complete() throws the typed refusal inside Claude Code, before any generator, key or placeholder', async () => {
-  const names = ['CLAUDECODE', 'CLAUDE_CODE_CHILD_SESSION', 'ANTHROPIC_API_KEY', 'PENSMITH_NO_LLM'] as const;
-  const saved = Object.fromEntries(names.map((k) => [k, process.env[k]]));
+/**
+ * Put a generator in complete()'s place that fails every call made to it;
+ * returns the count of those calls so far. The caller takes it out again
+ * (`_setGeneratorForTest(null)`) when its case is over.
+ */
+function countingGenerator(): () => number {
   let asked = 0;
   _setGeneratorForTest({
     async generate() {
@@ -264,6 +268,10 @@ test('complete() throws the typed refusal inside Claude Code, before any generat
       throw new Error('a model call was made');
     },
   });
+  return () => asked;
+}
+
+test('complete() throws the typed refusal inside Claude Code, before any generator, key or placeholder', async () => {
   const call = {
     system: 'You draft a section.',
     messages: [{ role: 'user' as const, content: 'Write section 1.' }],
@@ -271,132 +279,108 @@ test('complete() throws the typed refusal inside Claude Code, before any generat
     // The call's cost cap and ledger are a paper's: not this repository's.
     paperRoot: mkdtempSync(join(tmpdir(), 'pensmith-tier1-complete-')),
   };
+  const asked = countingGenerator();
   try {
-    for (const k of names) delete process.env[k];
-    // Outside Claude Code the same call reaches the generator.
-    await assert.rejects(complete(call), /a model call was made/);
-    assert.equal(asked, 1);
+    await withEnv({ CLAUDECODE: undefined, CLAUDE_CODE_CHILD_SESSION: undefined, ANTHROPIC_API_KEY: undefined, PENSMITH_NO_LLM: undefined }, async () => {
+      // Outside Claude Code the same call reaches the generator.
+      await assert.rejects(complete(call), /a model call was made/);
+      assert.equal(asked(), 1);
 
-    for (const host of ['CLAUDECODE', 'CLAUDE_CODE_CHILD_SESSION'] as const) {
-      for (const also of [{}, { ANTHROPIC_API_KEY: 'sk-ant-test-not-sent' }, { PENSMITH_NO_LLM: '1' }] as Array<Record<string, string>>) {
-        for (const k of names) delete process.env[k];
-        Object.assign(process.env, { [host]: '1' }, also);
-        const label = `${host}=1 ${JSON.stringify(also)}`;
-        await assert.rejects(
-          complete(call),
-          (e: unknown) => {
-            assert.ok(e instanceof InsideClaudeCodeError, `${label}: ${String(e)}`);
-            assert.equal(e.exitCode, 2, label);
-            assert.match(e.message, /inside Claude Code pensmith does not call a model/, label);
-            assert.match(e.message, /\/pensmith\b/, label);
-            assert.match(e.message, /`next --json`/, label);
-            return true;
-          },
-          label,
-        );
+      for (const host of ['CLAUDECODE', 'CLAUDE_CODE_CHILD_SESSION'] as const) {
+        for (const also of [{}, { ANTHROPIC_API_KEY: 'sk-ant-test-not-sent' }, { PENSMITH_NO_LLM: '1' }] as Array<Record<string, string>>) {
+          const label = `${host}=1 ${JSON.stringify(also)}`;
+          await withEnv({ [host]: '1', ...also }, () => assert.rejects(
+            complete(call),
+            (e: unknown) => {
+              assert.ok(e instanceof InsideClaudeCodeError, `${label}: ${String(e)}`);
+              assert.equal(e.exitCode, 2, label);
+              assert.match(e.message, /inside Claude Code pensmith does not call a model/, label);
+              assert.match(e.message, /\/pensmith\b/, label);
+              assert.match(e.message, /`next --json`/, label);
+              return true;
+            },
+            label,
+          ));
+        }
       }
-    }
-    assert.equal(asked, 1, 'no generator was asked inside Claude Code');
+      assert.equal(asked(), 1, 'no generator was asked inside Claude Code');
+    });
   } finally {
     _setGeneratorForTest(null);
-    for (const k of names) {
-      if (saved[k] === undefined) delete process.env[k];
-      else process.env[k] = saved[k];
-    }
   }
 });
 
+/** A terminal with no placeholder mode and the network on, whatever the test is run from; a case sets what it means on top. */
+const TERMINAL = { CLAUDECODE: undefined, CLAUDE_CODE_CHILD_SESSION: undefined, PENSMITH_NO_LLM: undefined, PENSMITH_OFFLINE: undefined };
+
 test('inside Claude Code the two judges say "not judged" and ask no model', async () => {
-  const names = ['CLAUDECODE', 'CLAUDE_CODE_CHILD_SESSION', 'PENSMITH_NO_LLM', 'PENSMITH_OFFLINE'] as const;
-  const saved = Object.fromEntries(names.map((k) => [k, process.env[k]]));
   const cwd = process.cwd();
-  let asked = 0;
-  _setGeneratorForTest({
-    async generate() {
-      asked += 1;
-      throw new Error('a model call was made');
-    },
-  });
   const NOT_JUDGED = 'not judged: no model is called inside Claude Code';
   // One cited claim for the support judge, and one sentence with a single claim marker ("is") for the orphan judge.
   const ambiguous = 'Screen time before bed is common among adolescents today.';
   assert.equal(extractClaimsFromParagraph(ambiguous)[0]?.claimConfidence, 'AMBIGUOUS');
   const draft = `Screen time before bed shortens sleep in adolescents [@smith2024].\n\n${ambiguous}\n`;
   const bib = new Map([['smith2024', { title: 'Sleep and screens', abstract: 'We measured sleep in 400 adolescents.' }]]);
+  const asked = countingGenerator();
   try {
-    for (const k of names) delete process.env[k];
-    // The judges' cost rows belong to a paper: not to this repository.
-    process.chdir(mkdtempSync(join(tmpdir(), 'pensmith-tier1-judges-')));
+    await withEnv(TERMINAL, async () => {
+      // The judges' cost rows belong to a paper: not to this repository.
+      process.chdir(mkdtempSync(join(tmpdir(), 'pensmith-tier1-judges-')));
 
-    // In a terminal both judges ask the model.
-    const asksSupport = await runPass2(draft, bib, { n: 1 });
-    assert.equal(asked, 1, 'the support judge asked');
-    assert.match(asksSupport[0]!.rationale, /^LLM error: /);
-    const asksOrphan = await runPass4(draft, { n: 1 });
-    assert.ok(asked > 1, 'the orphan judge asked');
-    assert.doesNotMatch(renderPass4Section(asksOrphan), /not judged/);
-    const askedInTerminal = asked;
+      // In a terminal both judges ask the model.
+      const asksSupport = await runPass2(draft, bib, { n: 1 });
+      assert.equal(asked(), 1, 'the support judge asked');
+      assert.match(asksSupport[0]!.rationale, /^LLM error: /);
+      const asksOrphan = await runPass4(draft, { n: 1 });
+      assert.ok(asked() > 1, 'the orphan judge asked');
+      assert.doesNotMatch(renderPass4Section(asksOrphan), /not judged/);
+      const askedInTerminal = asked();
 
-    for (const host of ['CLAUDECODE', 'CLAUDE_CODE_CHILD_SESSION'] as const) {
-      for (const k of names) delete process.env[k];
-      process.env[host] = '1';
-      const support = await runPass2(draft, bib, { n: 1 });
-      assert.deepEqual(
-        support.map((r) => [r.citekey, r.verdict, r.rationale, r.evidence]),
-        [['smith2024', 'UNCLEAR', NOT_JUDGED, '']],
-        host,
-      );
-      assert.match(renderPass2Section(support), /\| smith2024 \|[^\n]*\*\*UNCLEAR\*\* \| not judged: no model is called inside Claude Code \|/, host);
+      for (const host of ['CLAUDECODE', 'CLAUDE_CODE_CHILD_SESSION'] as const) {
+        await withEnv({ [host]: '1' }, async () => {
+          const support = await runPass2(draft, bib, { n: 1 });
+          assert.deepEqual(
+            support.map((r) => [r.citekey, r.verdict, r.rationale, r.evidence]),
+            [['smith2024', 'UNCLEAR', NOT_JUDGED, '']],
+            host,
+          );
+          assert.match(renderPass2Section(support), /\| smith2024 \|[^\n]*\*\*UNCLEAR\*\* \| not judged: no model is called inside Claude Code \|/, host);
 
-      const orphan = await runPass4(draft, { n: 1 });
-      const unlabelled = orphan.flatMap((r) => r.claims).filter((c) => c.confidence === 'AMBIGUOUS');
-      assert.ok(unlabelled.length > 0, host);
-      for (const c of unlabelled) assert.deepEqual([c.label, c.rationale], ['UNCLEAR', NOT_JUDGED], host);
-      // What the deterministic count says is the same with and without the judge.
-      assert.deepEqual(orphan.map((r) => r.orphanCount), asksOrphan.map((r) => r.orphanCount), host);
-      assert.match(renderPass4Section(orphan), /not judged: no model is called inside Claude Code/, host);
-    }
-    assert.equal(asked, askedInTerminal, 'no model was asked inside Claude Code');
+          const orphan = await runPass4(draft, { n: 1 });
+          const unlabelled = orphan.flatMap((r) => r.claims).filter((c) => c.confidence === 'AMBIGUOUS');
+          assert.ok(unlabelled.length > 0, host);
+          for (const c of unlabelled) assert.deepEqual([c.label, c.rationale], ['UNCLEAR', NOT_JUDGED], host);
+          // What the deterministic count says is the same with and without the judge.
+          assert.deepEqual(orphan.map((r) => r.orphanCount), asksOrphan.map((r) => r.orphanCount), host);
+          assert.match(renderPass4Section(orphan), /not judged: no model is called inside Claude Code/, host);
+        });
+      }
+      assert.equal(asked(), askedInTerminal, 'no model was asked inside Claude Code');
+    });
   } finally {
     _setGeneratorForTest(null);
     process.chdir(cwd);
-    for (const k of names) {
-      if (saved[k] === undefined) delete process.env[k];
-      else process.env[k] = saved[k];
-    }
   }
 });
 
 test("the source evaluator's refusal inside Claude Code is not read as a bad answer", async () => {
-  const names = ['CLAUDECODE', 'CLAUDE_CODE_CHILD_SESSION', 'PENSMITH_NO_LLM', 'PENSMITH_OFFLINE'] as const;
-  const saved = Object.fromEntries(names.map((k) => [k, process.env[k]]));
-  let asked = 0;
-  _setGeneratorForTest({
-    async generate() {
-      asked += 1;
-      throw new Error('a model call was made');
-    },
-  });
   const candidate = {
     source: 'openalex', id: 'https://openalex.org/W1', title: 'Tidal Stream Energy Policy in Europe', authors: ['Doe, Jane'], year: 2020,
     doi: '10.0000/tier1-1', retracted: false, last_verified: '2026-11-25T00:00:00.000Z', citekey: 'doe2020a', raw: {},
   } as SourceCandidate;
   const registry = { openalex: { search: async () => [{ ...candidate }] } };
   const paperRoot = mkdtempSync(join(tmpdir(), 'pensmith-tier1-evaluator-'));
+  const asked = countingGenerator();
   try {
-    for (const k of names) delete process.env[k];
-    process.env['CLAUDECODE'] = '1';
-    // A failed evaluation hands the candidates to the author with a warning; a refusal to call a model is not one.
-    await assert.rejects(
-      runResearchOrchestrator(['tidal energy'], { topic: 'tidal energy policy', discipline: 'other', paperRoot, __adapterRegistry: registry }),
-      (e: unknown) => e instanceof InsideClaudeCodeError,
-    );
-    assert.equal(asked, 0);
+    await withEnv({ ...TERMINAL, CLAUDECODE: '1' }, async () => {
+      // A failed evaluation hands the candidates to the author with a warning; a refusal to call a model is not one.
+      await assert.rejects(
+        runResearchOrchestrator(['tidal energy'], { topic: 'tidal energy policy', discipline: 'other', paperRoot, __adapterRegistry: registry }),
+        (e: unknown) => e instanceof InsideClaudeCodeError,
+      );
+      assert.equal(asked(), 0);
+    });
   } finally {
     _setGeneratorForTest(null);
-    for (const k of names) {
-      if (saved[k] === undefined) delete process.env[k];
-      else process.env[k] = saved[k];
-    }
   }
 });

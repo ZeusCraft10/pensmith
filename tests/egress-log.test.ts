@@ -11,6 +11,8 @@
 // The registry, source-text, search and detector cases run the real CLI on the
 // recorded answers. A model provider has no recording, so those two cases run
 // the real generators in this process against a MockAgent and a local server.
+// That no hook can make a request at all is checked on the bundles themselves
+// (tests/plugin-package.test.ts).
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -18,8 +20,8 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import path, { join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { MockAgent, getGlobalDispatcher, setGlobalDispatcher } from 'undici';
 import { complete } from '../bin/lib/anthropic.js';
 import { EgressLogError, type EgressLine } from '../bin/lib/egress-log.js';
@@ -28,7 +30,8 @@ import { openAiGenerator } from '../bin/lib/generators/openai.js';
 import { chokepointFetch, fetch as httpFetch, RequestNotResentError, SsrfBlockedError } from '../bin/lib/http.js';
 import { CassetteMissError } from '../bin/lib/http-mock.js';
 import { OfflineEgressError } from '../bin/lib/network-mode.js';
-import { egressLines, egressLogOf, egressText } from './lib/egress-log.js';
+import { egressLines, egressLogOf, egressText, untimed } from './lib/egress-log.js';
+import { withEnv } from './lib/env.js';
 import { cli, compiledPaper } from './lib/export-fixture.js';
 import { fileHashes } from './lib/files.js';
 import { messageStream } from './lib/messages-stream.js';
@@ -123,11 +126,8 @@ test('in a terminal a judge\'s model request is in the log; inside Claude Code t
   const terminal = verified({});
   const asked = terminal.lines.filter((l) => l.purpose === 'model');
   assert.ok(asked.length > 0, `the judge's request is in the log:\n${egressText(terminal.file)}`);
-  for (const line of asked) {
-    assert.deepEqual(
-      { ...line, time: '' },
-      { time: '', host: 'api.anthropic.com', method: 'POST', mode: 'cassette', outcome: 'refused', purpose: 'model', verb: 'verify' },
-    );
+  for (const line of untimed(asked)) {
+    assert.deepEqual(line, { host: 'api.anthropic.com', method: 'POST', mode: 'cassette', outcome: 'refused', purpose: 'model', verb: 'verify' });
   }
   assert.deepEqual(terminal.lines.filter((l) => l.host === 'api.anthropic.com' && l.purpose !== 'model'), []);
   assertNoContent(terminal.file, [key, 'sk-ant', 'messages']);
@@ -252,23 +252,6 @@ test('a run whose requests cannot be logged makes none of them: every citation i
 // In this process: the model providers, and the chokepoint against a local server
 // ---------------------------------------------------------------------------
 
-/** Run `fn` with `vars` set (undefined unsets), then put the old values back. */
-async function withEnv<T>(vars: Record<string, string | undefined>, fn: () => Promise<T>): Promise<T> {
-  const saved = Object.keys(vars).map((k) => [k, process.env[k]] as const);
-  for (const [k, v] of Object.entries(vars)) {
-    if (v === undefined) delete process.env[k];
-    else process.env[k] = v;
-  }
-  try {
-    return await fn();
-  } finally {
-    for (const [k, v] of saved) {
-      if (v === undefined) delete process.env[k];
-      else process.env[k] = v;
-    }
-  }
-}
-
 /**
  * Run `fn` in a new folder as the current one, on the live transport with no
  * proxy, with pensmith's own data in a folder of its own and no log named by
@@ -348,10 +331,7 @@ test('a provider request leaves a line with purpose model', async () => {
     const lines = egressLines(egressLogOf(root));
     assert.equal(lines.length, 1, egressText(egressLogOf(root)));
     assertLineShape(lines[0]!, JSON.stringify(lines[0]));
-    assert.deepEqual(
-      { ...lines[0], time: '' },
-      { time: '', host: 'api.anthropic.com', method: 'POST', mode: 'live', outcome: 'sent', purpose: 'model', verb: null },
-    );
+    assert.deepEqual(untimed(lines), [{ host: 'api.anthropic.com', method: 'POST', mode: 'live', outcome: 'sent', purpose: 'model', verb: null }]);
     assertNoContent(egressLogOf(root), [key, 'messages', 'sk-ant', 'sentence']);
   });
 
@@ -369,10 +349,9 @@ test('a provider request leaves a line with purpose model', async () => {
       });
       assert.equal(result.text, 'A sentence.');
       assert.equal(server.hits(), 1);
-      const lines = egressLines(egressLogOf(root));
       assert.deepEqual(
-        lines.map((l) => ({ ...l, time: '' })),
-        [{ time: '', host: server.host, method: 'POST', mode: 'live', outcome: 'sent', purpose: 'model', verb: null }],
+        untimed(egressLines(egressLogOf(root))),
+        [{ host: server.host, method: 'POST', mode: 'live', outcome: 'sent', purpose: 'model', verb: null }],
       );
       assertNoContent(egressLogOf(root), [openaiKey, 'chat', 'completions', 'sentence']);
     });
@@ -391,7 +370,7 @@ test('each attempt on the wire is a line; an answer from the cache is none; a bl
       assert.equal((await ask()).status, 200);
       assert.equal(server.hits(), 2, 'the busy answer was retried');
       const sent = { host: server.host, method: 'GET', mode: 'live', outcome: 'sent', purpose: 'registry', verb: null };
-      assert.deepEqual(egressLines(file).map((l) => ({ ...l, time: '' })), [{ time: '', ...sent }, { time: '', ...sent }]);
+      assert.deepEqual(untimed(egressLines(file)), [sent, sent]);
 
       const again = await ask();
       assert.equal(again.cached, true);
@@ -402,8 +381,8 @@ test('each attempt on the wire is a line; an answer from the cache is none; a bl
       await assert.rejects(httpFetch(`${server.url}/private?token=abc`, { source: 'generic' }), SsrfBlockedError);
       assert.equal(server.hits(), 2);
       assert.deepEqual(
-        egressLines(file).slice(2).map((l) => ({ ...l, time: '' })),
-        [{ time: '', host: server.host, method: 'GET', mode: 'live', outcome: 'refused', purpose: 'document', verb: null }],
+        untimed(egressLines(file).slice(2)),
+        [{ host: server.host, method: 'GET', mode: 'live', outcome: 'refused', purpose: 'document', verb: null }],
       );
       assertNoContent(file, ['record', 'private', 'token', 'abc']);
     });
@@ -462,8 +441,7 @@ test('a request that is not made is refused in the log: offline, a POST that may
   try {
     await inFolder(true, async (root) => {
       const file = egressLogOf(root);
-      const stripped = (): unknown[] => egressLines(file).map((l) => ({ ...l, time: '' }));
-      const post = { time: '', host: server.host, method: 'POST', purpose: 'model', verb: null };
+      const post = { host: server.host, method: 'POST', purpose: 'model', verb: null };
 
       // The fetch an SDK is given. Its POST leaves and gets no answer, so the SDK's retry of it is refused.
       const sdkFetch = chokepointFetch({ source: 'generic', timeoutMs: 5_000, maxBodyBytes: 1024, untrusted: false });
@@ -471,7 +449,7 @@ test('a request that is not made is refused in the log: offline, a POST that may
       await assert.rejects(ask());
       await assert.rejects(ask(), RequestNotResentError);
       assert.equal(server.hits(), 1, 'the POST was sent once');
-      assert.deepEqual(stripped(), [{ ...post, mode: 'live', outcome: 'sent' }, { ...post, mode: 'live', outcome: 'refused' }]);
+      assert.deepEqual(untimed(egressLines(file)), [{ ...post, mode: 'live', outcome: 'sent' }, { ...post, mode: 'live', outcome: 'refused' }]);
 
       await withEnv({ PENSMITH_OFFLINE: '1' }, async () => {
         await assert.rejects(ask(), OfflineEgressError);
@@ -479,9 +457,9 @@ test('a request that is not made is refused in the log: offline, a POST that may
         // A dry run is offline as well, and changes no file.
         await withEnv({ PENSMITH_DRY_RUN: '1' }, () => assert.rejects(httpFetch(`${server.url}/works?query=arrays`, { source: 'crossref' }), OfflineEgressError));
       });
-      assert.deepEqual(stripped().slice(2), [
+      assert.deepEqual(untimed(egressLines(file).slice(2)), [
         { ...post, mode: 'offline', outcome: 'refused' },
-        { time: '', host: server.host, method: 'GET', mode: 'offline', outcome: 'refused', purpose: 'registry', verb: null },
+        { host: server.host, method: 'GET', mode: 'offline', outcome: 'refused', purpose: 'registry', verb: null },
       ]);
 
       // On the test recordings a provider has none, so a model call is refused there too.
@@ -489,7 +467,7 @@ test('a request that is not made is refused in the log: offline, a POST that may
         chokepointFetch({ source: 'generic', timeoutMs: 5_000, maxBodyBytes: 1024, untrusted: false })('https://api.anthropic.com/v1/messages', { method: 'POST', body: '{}' }),
         CassetteMissError,
       ));
-      assert.deepEqual(stripped().slice(4), [{ ...post, host: 'api.anthropic.com', mode: 'cassette', outcome: 'refused' }]);
+      assert.deepEqual(untimed(egressLines(file).slice(4)), [{ ...post, host: 'api.anthropic.com', mode: 'cassette', outcome: 'refused' }]);
       assert.equal(server.hits(), 1);
       assertNoContent(file, ['messages', 'works', 'query', 'arrays', 'draft']);
     });
@@ -501,8 +479,7 @@ test('a request that is not made is refused in the log: offline, a POST that may
 test('with no paper nothing is written, unless PENSMITH_EGRESS_LOG names a file; a paper keeps its own log too', async () => {
   const server = await localServer((_n, _req, res) => json(res, 200, { ok: true }));
   const ask = (): ReturnType<typeof httpFetch> => httpFetch(`${server.url}/lookup`, { source: 'openalex', noCache: true });
-  const one = [{ time: '', host: server.host, method: 'GET', mode: 'live', outcome: 'sent', purpose: 'registry', verb: null }];
-  const stripped = (file: string): unknown[] => egressLines(file).map((l) => ({ ...l, time: '' }));
+  const one = [{ host: server.host, method: 'GET', mode: 'live', outcome: 'sent', purpose: 'registry', verb: null }];
   try {
     await inFolder(false, async (root) => {
       assert.equal((await ask()).status, 200);
@@ -513,7 +490,7 @@ test('with no paper nothing is written, unless PENSMITH_EGRESS_LOG names a file;
       await withEnv({ PENSMITH_EGRESS_LOG: join('logs', 'egress.jsonl') }, async () => {
         assert.equal((await ask()).status, 200);
       });
-      assert.deepEqual(stripped(named), one);
+      assert.deepEqual(untimed(egressLines(named)), one);
       assert.equal(existsSync(join(root, '.paper')), false);
     });
 
@@ -523,46 +500,10 @@ test('with no paper nothing is written, unless PENSMITH_EGRESS_LOG names a file;
         assert.equal((await ask()).status, 200);
       });
       // The variable adds a file. It never takes a line away from the paper's own log.
-      assert.deepEqual(stripped(named), one);
-      assert.deepEqual(stripped(egressLogOf(root)), one);
+      assert.deepEqual(untimed(egressLines(named)), one);
+      assert.deepEqual(untimed(egressLines(egressLogOf(root))), one);
     });
   } finally {
     await server.close();
-  }
-});
-
-// ---------------------------------------------------------------------------
-// The hooks
-// ---------------------------------------------------------------------------
-
-test('the hook bundles do not import http.ts', async () => {
-  // A hook runs at every session start, and later on every tool call: none of
-  // them may be able to make a request. esbuild's own list of what each bundle
-  // reads says so; the CLI's bundle, which does carry the chokepoint, shows
-  // the list would name it.
-  type Metafile = { inputs: Record<string, unknown> };
-  const esbuild = (await import('esbuild')) as unknown as { build: (o: Record<string, unknown>) => Promise<{ metafile: Metafile }> };
-  const { BUILD_OPTIONS } = (await import(pathToFileURL(path.join(repoRoot, 'scripts', 'bundle-options.mjs')).href)) as { BUILD_OPTIONS: Record<string, unknown> };
-  const { BUNDLES } = (await import(pathToFileURL(path.join(repoRoot, 'scripts', 'release-tree.mjs')).href)) as { BUNDLES: Array<{ entry: string; out: string }> };
-  const inputsOf = async (entry: string, out: string): Promise<string[]> => {
-    const fast = { minify: false, keepNames: false, legalComments: 'none' };
-    const { metafile } = await esbuild.build({ ...BUILD_OPTIONS, ...fast, entryPoints: [entry], outfile: path.join(tmpdir(), out) });
-    return Object.keys(metafile.inputs);
-  };
-  const NETWORK = ['bin/lib/http.ts', 'bin/lib/egress-log.ts', 'bin/lib/http-mock.ts'];
-  const isCli = (b: { entry: string }): boolean => b.entry === 'bin/pensmith.ts';
-  const cli = BUNDLES.find(isCli);
-  assert.ok(cli, 'the CLI is one of the bundles');
-  const cliInputs = await inputsOf(cli.entry, cli.out);
-  for (const f of ['bin/lib/http.ts', 'bin/lib/egress-log.ts']) assert.ok(cliInputs.includes(f), `the CLI bundle reads ${f}`);
-  assert.ok(cliInputs.some((f) => /node_modules\/undici\//.test(f)), 'and undici');
-
-  const hooks = BUNDLES.filter((b) => !isCli(b));
-  assert.ok(hooks.length >= 1, 'there is a hook bundle to check');
-  for (const { entry, out } of hooks) {
-    const inputs = await inputsOf(entry, out);
-    assert.ok(inputs.includes(entry), `${out} is built from ${entry}`);
-    for (const f of NETWORK) assert.ok(!inputs.includes(f), `${out} (${entry}) imports ${f}`);
-    assert.deepEqual(inputs.filter((f) => /node_modules\/undici\//.test(f)), [], `${out} (${entry}) bundles undici`);
   }
 });

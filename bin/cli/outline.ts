@@ -24,7 +24,7 @@ import { closeGate, gateStillApplies, openGate, readGate, stopForAnswer, type Ga
 import { fileSha256 } from '../lib/verify/verification-record.js';
 import { canAskInTerminal } from '../lib/prompts.js';
 import { loadPrompt, interpolate } from '../lib/prompt-loader.js';
-import { keyMissing, refuseNoKey } from '../lib/anthropic.js';
+import { modelUnavailable, refuseNoModel } from '../lib/anthropic.js';
 import { insideClaudeCode, refuseInsideClaudeCode } from '../lib/host.js';
 import { artifactText } from '../lib/placeholder.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
@@ -294,10 +294,10 @@ export const outlineCommand = defineCommand({
       return refuse(rules.problems, 'Nothing was asked or written. Run `pensmith research`, or repair .paper/LIBRARY.json.');
     }
 
-    // Inside Claude Code the session proposes the outline, not this process.
-    if (insideClaudeCode()) return refuseInsideClaudeCode('pensmith outline', PROPOSES);
-    const noKey = await keyMissing();
-    if (noKey) return refuseNoKey('outline', noKey);
+    // Inside Claude Code the session proposes the outline, not this process;
+    // in a terminal the proposal needs a key.
+    const noModel = await modelUnavailable();
+    if (noModel) return refuseNoModel('outline', noModel, PROPOSES);
 
     const length = intake?.intake?.length_words ?? 2000;
     const system = interpolate(loadPrompt('outline-author'), {

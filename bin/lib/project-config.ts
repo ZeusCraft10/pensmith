@@ -8,8 +8,9 @@
 // (readPaperConfigStrict). A config.toml that is a link out of .paper/ is
 // refused by every reader (PaperLinkError), never read as "nothing configured":
 // that would quietly turn off a setting such as PII redaction. A config.toml
-// in the project root is the user's own file and is never read (an older
-// pensmith's is moved by migrations/layout.ts).
+// in the project root is the user's own file and is never read here (an older
+// pensmith's is moved by migrations/layout.ts, which can also say what that
+// move will bring, for a caller that names the next step without moving it).
 
 import { existsSync } from 'node:fs';
 import { PaperLinkError, readFileGuardedSync } from './atomic-write.js';

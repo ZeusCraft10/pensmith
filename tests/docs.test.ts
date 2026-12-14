@@ -17,6 +17,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { renderVerbTable, extractTable } from '../scripts/verb-table.js';
 import { requestHosts } from './lib/request-hosts.js';
+import { insideClaudeCodeRefusal } from '../bin/lib/host.js';
 import {
   parseVerdictRows,
   renderPass1VerdictRow,
@@ -251,4 +252,42 @@ test('PRIVACY.md is a host-by-host table that covers model providers and arbitra
   assert.match(privacy, /local-only/i);
   assert.match(privacy, /No telemetry/i);
   assert.doesNotMatch(privacy, /, and\s+No telemetry/, 'lower-case "no telemetry" mid-sentence');
+});
+
+test('the user documents say what the plugin can do inside Claude Code today', () => {
+  // Inside Claude Code pensmith calls no model, with or without a key, and
+  // nothing hands a drafting step to the session yet. Until the skill runs
+  // that loop, no document may send a plugin user off to set a key for Claude
+  // Code, or say that drafting works there.
+  const refusal = insideClaudeCodeRefusal('takes the next step').split('\n')[0]!;
+  assert.match(refusal, /with or without an API key/, 'the words the CLI itself uses there');
+  const docs: Record<string, string> = {
+    'README.md': readme,
+    'plugin/README.md': read('plugin/README.md'),
+    'plugin/skills/pensmith/SKILL.md': read('plugin/skills/pensmith/SKILL.md'),
+  };
+  const stale: RegExp[] = [
+    /ANTHROPIC_API_KEY`?[^.]*(start(ed)? Claude Code|Claude Code was started)/i,
+    /in the plugin (as well as|and) on the command line/i,
+    /drafting still runs in the CLI/i,
+    /Drafting currently (calls|needs)/i,
+  ];
+  for (const [name, text] of Object.entries(docs)) {
+    assert.match(text, /with or without an API key/, `${name} must say that a key changes nothing inside Claude Code`);
+    assert.match(text, /terminal/i, `${name} must say where the steps that need a model run`);
+    for (const re of stale) assert.doesNotMatch(text, re, `${name} must not say ${re}`);
+  }
+  const manifest = JSON.parse(read('plugin/.claude-plugin/plugin.json')) as { description: string };
+  assert.doesNotMatch(manifest.description, /currently needs an Anthropic API key/i);
+  assert.match(manifest.description, /terminal/i, 'the manifest says where drafting runs in this alpha');
+});
+
+test('PRIVACY.md describes each log a paper keeps', () => {
+  for (const name of ['EGRESS.log', 'ACTIONS.log', 'SESSION.log']) {
+    assert.ok(privacy.includes(`.paper/${name}`), `PRIVACY.md must describe .paper/${name}`);
+  }
+  // The action log records that a provider key variable was set, never the key.
+  const about = privacy.slice(privacy.indexOf('.paper/ACTIONS.log'));
+  assert.match(about.slice(0, 700), /whether[^.]*key[^.]*was set/i, 'say that the presence of a key is recorded');
+  assert.match(about.slice(0, 700), /never[^.]*(value|key itself)/i, 'and that its value is not');
 });

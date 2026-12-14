@@ -27,7 +27,7 @@ import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { atomicAppendFile, atomicRename, atomicWriteFile, isDryRun, removePath } from './atomic-write.js';
 import { redactKeys, deepRedactPii } from './pii.js';
-import { paperDir, pensmithDataDir, projectRoot } from './paths.js';
+import { isFolder, paperDir, pensmithDataDir, projectRoot } from './paths.js';
 
 // ---------------------------------------------------------------------------
 // Public types (per D-49 / D-50 / D-51 / D-52).
@@ -110,7 +110,7 @@ export function mirrorPrompt(
 //
 // Note: paperDir() does NOT throw — it just joins root + '.paper'. The
 // PLAN snippet's try/catch on paperDir is therefore inert. We instead
-// fs.statSync the candidate path and fall back to global when it's not a
+// stat the candidate path (isFolder) and fall back to global when it's not a
 // directory. Documented in 01-09-SUMMARY.md as a Rule 3 deviation.
 // ---------------------------------------------------------------------------
 
@@ -131,13 +131,7 @@ function resolveRoot(scope: NonNullable<OpenSessionLogOptions['scope']>, cwd: st
   } else {
     // 'auto' — paper if .paper/ exists as a directory; else global
     const candidate = paperDir(cwd);
-    let isPaper = false;
-    try {
-      isPaper = fs.statSync(candidate).isDirectory();
-    } catch {
-      isPaper = false;
-    }
-    if (isPaper) {
+    if (isFolder(candidate)) {
       root = candidate;
     } else {
       root = pensmithDataDir();

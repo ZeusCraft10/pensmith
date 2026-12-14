@@ -29,11 +29,10 @@
 // own, and an answer served from the cache is none. `sent` says pensmith
 // handed the request to the network, not that a server answered it.
 
-import { statSync } from 'node:fs';
 import path from 'node:path';
-import { atomicAppendFile } from './atomic-write.js';
+import { atomicAppendFile, errnoOf } from './atomic-write.js';
 import { networkMode, type NetworkMode } from './network-mode.js';
-import { paperEgressLog } from './paths.js';
+import { isFolder, paperDir, paperEgressLog } from './paths.js';
 
 /**
  * What a request is for.
@@ -77,9 +76,7 @@ export class EgressLogError extends Error {
 
 /** Why a write failed, in a few words: the system's error code when it has one. */
 function reasonOf(err: unknown): string {
-  const code = (err as { code?: unknown } | null)?.code;
-  if (typeof code === 'string' && /^E[A-Z0-9]+$/.test(code)) return code;
-  return err instanceof Error ? err.message : String(err);
+  return errnoOf(err) ?? (err instanceof Error ? err.message : String(err));
 }
 
 let currentVerb: string | null = null;
@@ -103,19 +100,10 @@ function hostOf(url: string): string {
   }
 }
 
-function isFolder(p: string): boolean {
-  try {
-    return statSync(p).isDirectory();
-  } catch {
-    return false;
-  }
-}
-
 /** The files a line goes to now: the paper's own log, and the one the environment names. */
 function logFiles(): string[] {
   const files: string[] = [];
-  const paper = paperEgressLog();
-  if (isFolder(path.dirname(paper))) files.push(paper);
+  if (isFolder(paperDir())) files.push(paperEgressLog());
   const named = process.env['PENSMITH_EGRESS_LOG'];
   if (named) {
     const file = path.resolve(named);

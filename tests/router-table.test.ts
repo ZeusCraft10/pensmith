@@ -21,76 +21,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, renameSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveNextAction, type RouterDecision } from '../bin/lib/router.js';
-import { computeDraftHash } from '../bin/lib/draft-hash.js';
 import { sha256 } from '../bin/lib/verify/verification-record.js';
-import { writeExportRecord } from '../bin/lib/export-record.js';
-import { writeCompileManifestFixture, writeVerificationFixture, type VerificationSpec } from './lib/verification-fixture.js';
+import { writeCompileManifestFixture, writeVerificationFixture } from './lib/verification-fixture.js';
 import { isolatedCliEnv } from './lib/cli-env.js';
+import { compiled, exported, paper, PLACEHOLDER_DRAFT, PLACEHOLDER_RECORD, SECTIONS, verifiedWith } from './lib/paper-stages.js';
 
 const PENSMITH_TS = fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url));
 const TSX_LOADER = import.meta.resolve('tsx');
-
-const SECTIONS = [{ n: 1, slug: 'intro' }, { n: 2, slug: 'body' }];
-
-interface SectionSpec {
-  status: string;
-  draft?: string | null;
-  record?: Omit<VerificationSpec, 'n' | 'slug' | 'draft'> | null;
-}
-
-/** A researched, outlined paper whose sections are as `specs` say (default: verified with a clean record). */
-function paper(specs: Partial<Record<number, SectionSpec>> = {}): string {
-  const root = mkdtempSync(join(tmpdir(), 'pensmith-router-table-'));
-  const pdir = join(root, '.paper');
-  mkdirSync(pdir, { recursive: true });
-  writeFileSync(join(pdir, 'STATE.json'), JSON.stringify({ $schemaVersion: 2, paperId: 'router-table', createdAt: new Date().toISOString(), sections: SECTIONS }));
-  writeFileSync(join(pdir, 'RESEARCH.md'), '# Research\n');
-  writeFileSync(
-    join(pdir, 'OUTLINE.md'),
-    '| # | slug | title | depends_on | word target | assigned_sources |\n| --- | --- | --- | --- | --- | --- |\n' +
-      SECTIONS.map((s) => `| ${s.n} | ${s.slug} | ${s.slug} | | 300 | a2020 |`).join('\n') + '\n',
-  );
-  writeFileSync(join(pdir, 'CITATIONS.bib'), '@article{a2020, title={A}, author={Doe, Jane}, year={2020}, doi={10.1000/a}}\n');
-  for (const { n, slug } of SECTIONS) {
-    const spec: SectionSpec = specs[n] ?? { status: 'verified' };
-    const sdir = join(pdir, 'sections', `0${n}-${slug}`);
-    mkdirSync(sdir, { recursive: true });
-    const draft = spec.draft === undefined ? `Section ${n} rests on prior work [@a2020].\n` : spec.draft;
-    if (draft !== null) writeFileSync(join(sdir, 'DRAFT.md'), draft);
-    writeFileSync(
-      join(sdir, 'PLAN.md'),
-      `---\nsection: ${n}\nslug: ${slug}\nstatus: ${spec.status}\nassigned_sources: [a2020]\n` +
-        `verified_against_draft_hash: ${draft === null ? 'null' : computeDraftHash(Buffer.from(draft), ['a2020'])}\n---\n`,
-    );
-    if (spec.record !== null) {
-      writeVerificationFixture(sdir, { n, slug, draft: draft ?? '', assignedSources: ['a2020'], ...(spec.record ?? {}) });
-    }
-  }
-  return root;
-}
-
-/** Compile `root` as compile would record it: .paper/DRAFT.md from the section drafts, and the manifest. */
-async function compiled(root: string): Promise<string> {
-  writeFileSync(join(root, '.paper', 'DRAFT.md'), '# Paper\n\nSection 1 rests on prior work [@a2020].\n\nSection 2 rests on prior work [@a2020].\n');
-  await writeCompileManifestFixture(root, SECTIONS);
-  return root;
-}
-
-/** Record an export of the compiled draft as done does: FINAL.md and EXPORT.json. */
-async function exported(root: string): Promise<string> {
-  const { readFileSync } = await import('node:fs');
-  const draft = readFileSync(join(root, '.paper', 'DRAFT.md'));
-  writeFileSync(join(root, '.paper', 'FINAL.md'), draft);
-  await writeExportRecord(root, {
-    $schemaVersion: 1, exported_at: new Date().toISOString(), draft_sha256: sha256(draft), final_sha256: sha256(draft), format: 'md', humanized: false,
-  });
-  return root;
-}
 
 function pick(d: RouterDecision): Record<string, unknown> {
   const o = d as unknown as Record<string, unknown>;
@@ -165,13 +106,8 @@ test('a section acknowledged since it failed on a retraction goes to verify', as
   assert.match(why(d), /ACKNOWLEDGEMENTS\.json changed/);
 });
 
-/** A section draft as PENSMITH_NO_LLM leaves it: flagged placeholder text, which no one wrote. */
-const PLACEHOLDER_DRAFT = '---\nplaceholder: true\n---\n[PENSMITH_NO_LLM placeholder — Write section 1, "intro".]\n';
-
 test('a section that failed because its draft is placeholder text goes to write --force when a model is configured', async () => {
-  const root = paper({
-    1: { status: 'failed', draft: PLACEHOLDER_DRAFT, record: { status: 'failed', checked: false, citations: [], reason: 'DRAFT.md is placeholder text from PENSMITH_NO_LLM, not a draft' } },
-  });
+  const root = paper({ 1: { status: 'failed', draft: PLACEHOLDER_DRAFT, record: PLACEHOLDER_RECORD } });
   const d = await resolveNextAction(root);
   assert.deepEqual(pick(d), { verb: 'write', n: 1, slug: 'intro', force: true });
   assert.match(why(d), /placeholder/);
@@ -219,17 +155,13 @@ test('an UNRESOLVED entry the only registry for it does not hold needs attention
 });
 
 test('UNRESOLVED from a record made with the network off goes to verify once the registries can be asked', async () => {
-  const root = paper({ 1: { status: 'failed', record: { citations: [{ citekey: 'a2020', verdict: 'UNRESOLVED', reason: 'the entry has no DOI, arXiv ID, PMID or ISBN' }] } } });
-  const file = join(root, '.paper', 'sections', '01-intro', 'VERIFICATION.json');
-  const { readFileSync } = await import('node:fs');
-  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')) as object, network_mode: 'offline' }));
+  const root = verifiedWith('offline', paper({ 1: { status: 'failed', record: { citations: [{ citekey: 'a2020', verdict: 'UNRESOLVED', reason: 'the entry has no DOI, arXiv ID, PMID or ISBN' }] } } }));
   const d = await resolveNextAction(root);
   assert.deepEqual(pick(d), { verb: 'verify', n: 1, slug: 'intro' });
 });
 
 test('a verified section whose re-check compile refused goes to verify, not back to the same compile', async () => {
   const root = paper();
-  const { readFileSync } = await import('node:fs');
   const { writeCompileRefusal } = await import('../bin/lib/compile-refusal.js');
   const sdir = join(root, '.paper', 'sections', '02-body');
   const reason = 'section 2 (body), re-verified since it changed: MIS-CITED [@a2020] — the entry\'s title no longer matches the registry';
@@ -402,9 +334,7 @@ test('status and a dry run show the repair step for a failed section, with the r
 });
 
 test('a dry run names the routed command with its flags (write --force for placeholder text)', () => {
-  const root = paper({
-    1: { status: 'failed', draft: PLACEHOLDER_DRAFT, record: { status: 'failed', checked: false, citations: [], reason: 'DRAFT.md is placeholder text from PENSMITH_NO_LLM, not a draft' } },
-  });
+  const root = paper({ 1: { status: 'failed', draft: PLACEHOLDER_DRAFT, record: PLACEHOLDER_RECORD } });
   // A model is configured (a dry run calls none): under PENSMITH_NO_LLM write
   // would only save another placeholder, so the router stops there instead.
   const dry = cli(root, ['--dry-run'], { PENSMITH_NO_LLM: undefined, ANTHROPIC_API_KEY: 'sk-ant-dry-run-not-sent' });
@@ -413,9 +343,7 @@ test('a dry run names the routed command with its flags (write --force for place
 });
 
 test('a dry run under a PENSMITH_NO_LLM the user set describes the step the real run takes, not write --force', () => {
-  const root = paper({
-    1: { status: 'failed', draft: PLACEHOLDER_DRAFT, record: { status: 'failed', checked: false, citations: [], reason: 'DRAFT.md is placeholder text from PENSMITH_NO_LLM, not a draft' } },
-  });
+  const root = paper({ 1: { status: 'failed', draft: PLACEHOLDER_DRAFT, record: PLACEHOLDER_RECORD } });
   const real = cli(root, ['status']);
   assert.match(real.stdout, /attention/, real.stdout + real.stderr);
   const dry = cli(root, ['--dry-run']);

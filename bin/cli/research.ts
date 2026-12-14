@@ -39,7 +39,7 @@ import { loadPrompt, interpolate } from '../lib/prompt-loader.js';
 import { mergeCandidates, updateLibrary } from '../lib/library.js';
 import { paperDir, paperIntakeFile, projectRoot } from '../lib/paths.js';
 import { SourceCandidateSchema, type SourceCandidate } from '../lib/schemas/source-candidate.js';
-import { complete, keyMissing, refuseNoKey } from '../lib/anthropic.js';
+import { complete, modelUnavailable, refuseNoModel } from '../lib/anthropic.js';
 import { insideClaudeCode, refuseInsideClaudeCode } from '../lib/host.js';
 import { ask, canAskInTerminal } from '../lib/prompts.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
@@ -49,6 +49,9 @@ import { escapeTemplateTokens } from '../lib/intake-parse.js';
 import { readIntake } from '../lib/intake-record.js';
 import { RegistriesUnreachableError, runResearchOrchestrator, SourceEvaluationError } from '../lib/research-orchestrator.js';
 import { isOfflineMode, OFFLINE_SKIP_NOTE } from '../lib/network-mode.js';
+
+/** What Claude does in place of a new search, in the words of the refusal given inside Claude Code. */
+const SCREENS = 'finds and screens the sources';
 
 // ---------------------------------------------------------------------------
 // The topic disambiguator's answer, checked before it is used; research keeps
@@ -308,7 +311,7 @@ export const researchCommand = defineCommand({
     // before a list kept for the author is dropped. (Offline asks no model,
     // and says its own piece below.)
     if (finalCandidates === null && !isOfflineMode() && insideClaudeCode()) {
-      return refuseInsideClaudeCode('pensmith research', 'finds and screens the sources');
+      return refuseInsideClaudeCode('pensmith research', SCREENS);
     }
     if (keptList) await closeGate(root, 'research-candidates');
 
@@ -325,9 +328,10 @@ export const researchCommand = defineCommand({
 
       // A key must be configured before any model work. PENSMITH_NO_LLM=1
       // answers from the offline mock inside complete(), so it needs none.
-      // The key's value is never printed.
-      const noKey = await keyMissing();
-      if (noKey) return refuseNoKey('research', noKey);
+      // The key's value is never printed. (Inside Claude Code the run was
+      // refused above.)
+      const noModel = await modelUnavailable();
+      if (noModel) return refuseNoModel('research', noModel, SCREENS);
 
       // The topic, discipline and assignment intake kept.
       const intake = readIntake(root);

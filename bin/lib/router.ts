@@ -6,8 +6,8 @@
 // DRAFT.md, CITATIONS.bib, FINAL.md and EXPORT.json. It IGNORES HANDOFF.json: a non-done
 // HANDOFF must not trap bare /pensmith in a resume loop, so the resolver
 // always returns a concrete next work verb (plan / write / verify / compile /
-// done) or a status terminus, never { verb:'resume' }. The resume verb owns
-// that member and dispatches into this function so it always advances.
+// done) or a status terminus. No decision is `resume`: the resume verb
+// dispatches into this function, so it always advances.
 //
 // The decision table, first match wins:
 //   - no STATE.json → new; no research run → research; no usable outline →
@@ -51,7 +51,13 @@
 //     attention, so compile does not overwrite the edit unasked; then done
 //     until FINAL.md is the recorded export of that draft (EXPORT.json); then
 //     status 'done'.
-// Every decision carries `why`, the reason in plain words.
+// Every decision carries `why`, the reason in plain words for a terminal. An
+// attention decision also carries a `code` (ATTENTION_CODES): `why` names
+// commands to type and may quote a file, a model or a registry, so a caller
+// that cannot show that (the action stream, bin/lib/actions/) words the case
+// itself from the code, the section and the flagged citations. A status
+// 'done' decision carries one too (DoneCode): exported, or stopped after
+// research because the caller asked for that.
 //
 // NEVER-THROW INVARIANT (load-bearing): resolveNextAction is total over its
 // input and never throws or returns undefined. Every read is guarded, and an
@@ -82,14 +88,61 @@ import { bibFileSha256, readCompileManifest } from './compile-manifest.js';
 import { readExportRecord } from './export-record.js';
 import { currentReviseOutcome } from './revise-outcome.js';
 import { readCompileRefusal, refusalFor, type CompileRefusal } from './compile-refusal.js';
-import { isOfflineMode, networkMode } from './network-mode.js';
+import { realRunNetworkMode } from './network-mode.js';
 import { isPlaceholderParsed, isPlaceholderText, noModelInRealRun } from './placeholder.js';
 import { isBlockingVerdict, REPAIRABLE_VERDICTS, TEXT_VERDICTS } from './verify/verdict-rows.js';
 import { fileSha256, readVerificationRecord, sha256, UNCHECKED_QUOTE, type VerificationRecord } from './verify/verification-record.js';
 import { VERSION } from './version.generated.js';
-import type { Handoff } from './schemas/handoff.js';
 
 type SectionRef = { n: number; slug: string };
+
+/**
+ * Each case the router stops at for the user's attention. A new case needs a
+ * code here, and the action stream does not compile until it has words for it
+ * (bin/lib/actions/attention.ts).
+ */
+export const ATTENTION_CODES = [
+  'state_unreadable',
+  'library_unreadable',
+  'outline_invalid',
+  'plan_unreadable',
+  'plan_status_unknown',
+  'placeholder_draft_no_model',
+  'verify_could_not_check',
+  'draft_cites_no_assigned_source',
+  'revise_left_draft_unchanged',
+  'unresolved_entry',
+  'unresolved_offline',
+  'citation_typed_as_text',
+  'compiled_draft_edited',
+  'router_error',
+] as const;
+
+export type AttentionCode = (typeof ATTENTION_CODES)[number];
+
+/** A citation an attention decision is about, with the verdict it got. For a citation typed as text, `key` is that text. */
+export interface FlaggedCitation {
+  verdict: string;
+  key: string;
+}
+
+/** Something only a person can sort out: `why` says what in a terminal's words, `code` which case it is. */
+export interface AttentionDecision {
+  verb: 'status';
+  reason: 'attention';
+  code: AttentionCode;
+  why: string;
+  section?: SectionRef;
+  /** The citations the section is stopped on, when it is stopped on its verdicts. */
+  flagged?: readonly FlaggedCitation[];
+}
+
+/**
+ * Each way a paper has nothing left to do: its compile was exported, or the
+ * caller asked to stop once research had run. The decision carries which, so
+ * whoever words it does not have to be told again what the router was asked.
+ */
+export type DoneCode = 'exported' | 'stopped_after_research';
 
 /** A section's key in the manifest comparison: `n-slug`. */
 const sectionKey = (s: SectionRef): string => `${s.n}-${s.slug}`;
@@ -103,12 +156,10 @@ export type RouterDecision =
   | { verb: 'verify'; n: number; slug: string; why: string }
   | { verb: 'compile'; why: string }
   | { verb: 'done'; why: string }
-  //   reason:'done'      → the current compile is exported (nothing left to do)
+  //   reason:'done'      → nothing is left to do; `code` says which way (DoneCode)
   //   reason:'attention' → something only a person can sort out; `why` says what
-  | { verb: 'status'; reason: 'done' | 'attention'; why: string; section?: SectionRef }
-  // resolveNextAction never emits this member; it exists for the `resume`
-  // verb's own return typing (bin/cli/resume.ts).
-  | { verb: 'resume'; handoff: Handoff; why?: string };
+  | { verb: 'status'; reason: 'done'; code: DoneCode; why: string }
+  | AttentionDecision;
 
 /**
  * Normalized, never-throwing result of reading a per-section PLAN.md.
@@ -133,10 +184,10 @@ export interface SectionStateRead {
  * Never throws, except to refuse a link out of .paper/ (PaperLinkError):
  *   - absent file                                   → { status:'stub', corrupt:false, absent:true }
  *   - present but unreadable or malformed YAML      → { status:'stub', corrupt:true,  absent:false }
- *                                                     + one-line stderr diagnostic
+ *                                                     + one-line stderr diagnostic, unless `quiet`
  *   - well-formed                                   → { status:<fm.status ?? 'stub'>, corrupt:false, absent:false }
  */
-export function readSectionState(planPath: string): SectionStateRead {
+export function readSectionState(planPath: string, quiet = false): SectionStateRead {
   if (!existsSync(planPath)) {
     return { status: 'stub', corrupt: false, absent: true, assignedSources: [], placeholder: false };
   }
@@ -153,9 +204,11 @@ export function readSectionState(planPath: string): SectionStateRead {
     };
   } catch (e) {
     if (e instanceof PaperLinkError) throw e;
-    process.stderr.write(
-      `[pensmith] PLAN.md at ${planPath} is unreadable/corrupt: ${(e as Error).message}\n`,
-    );
+    if (!quiet) {
+      process.stderr.write(
+        `[pensmith] PLAN.md at ${planPath} is unreadable/corrupt: ${(e as Error).message}\n`,
+      );
+    }
     return { status: 'stub', corrupt: true, absent: false, assignedSources: [], placeholder: false };
   }
 }
@@ -228,9 +281,16 @@ export function researchDone(pDir: string): boolean | null {
 export interface ResolveOptions {
   /**
    * When true AND research has run, halt at the research stage and return
-   * `{ verb:'status', reason:'done' }` instead of advancing to outline.
+   * `{ verb:'status', reason:'done', code:'stopped_after_research' }` instead
+   * of advancing to outline.
    */
   stopAfterResearch?: boolean;
+  /**
+   * When true, nothing is written to stderr. The diagnostics quote parse
+   * errors and outline text, which a caller that prints only engine-written
+   * words must not pass on.
+   */
+  quiet?: boolean;
 }
 
 /** Each blocking verdict of `record` as `VERDICT [@key]` (or the text, for a citation typed as text). */
@@ -243,6 +303,11 @@ function blockingVerdicts(record: VerificationRecord): Array<{ verdict: string; 
     ...r,
     label: TEXT_VERDICTS.has(r.verdict) ? `${r.verdict} "${r.key}"` : `${r.verdict} [@${r.key}]`,
   }));
+}
+
+/** The verdict and key of each row, for an attention decision. */
+function flaggedOf(rows: ReadonlyArray<{ verdict: string; key: string }>): FlaggedCitation[] {
+  return rows.map(({ verdict, key }) => ({ verdict, key }));
 }
 
 /** `items` without repeats, joined for a sentence. */
@@ -355,13 +420,13 @@ function routeRecorded(
       const placeholder = isPlaceholderText(text);
       if (placeholder && noModelInRealRun()) {
         return {
-          verb: 'status', reason: 'attention', section: s,
+          verb: 'status', reason: 'attention', code: 'placeholder_draft_no_model', section: s,
           why: `${where} was not verified: ${reason}; with PENSMITH_NO_LLM set no model can draft it — configure a model, then run \`pensmith write ${n} --force\``,
         };
       }
       if (placeholder || text.trim() === '') return { verb: 'write', n, slug, force: true, why: `${where} was not verified: ${reason}` };
     }
-    return { verb: 'status', reason: 'attention', section: s, why: `${where} could not be verified: ${reason}` };
+    return { verb: 'status', reason: 'attention', code: 'verify_could_not_check', section: s, why: `${where} could not be verified: ${reason}` };
   }
 
   if (record.status === 'unverifiable') {
@@ -386,7 +451,7 @@ function routeRecorded(
     const reason = record.reason ?? `verify failed it (PLAN.md says ${planStatus})`;
     const sources = assignedSources.length > 0 ? ` (${assignedSources.map((k) => `[@${k}]`).join(', ')})` : '';
     return {
-      verb: 'status', reason: 'attention', section: s,
+      verb: 'status', reason: 'attention', code: 'draft_cites_no_assigned_source', section: s,
       why: `${where} failed verification: ${reason} — cite one of its assigned sources${sources} in DRAFT.md where it supports a claim, ` +
         `or change assigned_sources in its PLAN.md (\`pensmith plan ${n} --force\` plans it again), or redraft it with \`pensmith write ${n} --force\` ` +
         '(which replaces DRAFT.md, keeping the current one as DRAFT.md.bak); bare `pensmith` never replaces a draft on its own; ' +
@@ -406,7 +471,7 @@ function routeRecorded(
     const last = currentReviseOutcome(paperRoot, n, slug, draftSha, read.sha256);
     if (last) {
       return {
-        verb: 'status', reason: 'attention', section: s,
+        verb: 'status', reason: 'attention', code: 'revise_left_draft_unchanged', section: s, flagged: flaggedOf(blocking),
         why: `${failedOn} — the last \`pensmith plan ${n} --revise\` left DRAFT.md unchanged (${
           last.outcome === 'rejected' ? `the user rejected the change proposed for [@${last.citekey}]` : `it could not repair [@${last.citekey}]: ${last.reason}`}); ` +
           `edit that citation in DRAFT.md, redraft with \`pensmith write ${n} --force\`, or run \`pensmith plan ${n} --revise\` for another proposal, ` +
@@ -424,19 +489,26 @@ function routeRecorded(
     // and every verdict of a record made offline or from recordings once the
     // registries can be asked. An entry with no identifier, or one the only
     // registry for it does not hold, gets the same verdict until it changes.
+    // The network is the real run's: a dry run that turned it off for itself
+    // is asking what that run would do.
+    const network = realRunNetworkMode();
     const unresolved = record.citations.filter((c) => c.verdict === 'UNRESOLVED');
-    const sameNetwork = record.network_mode === 'live' || record.network_mode === networkMode();
+    const sameNetwork = record.network_mode === 'live' || record.network_mode === network;
     const settled = sameNetwork ? unresolved.filter((c) => c.retry !== true) : [];
     if (settled.length > 0) {
       return {
-        verb: 'status', reason: 'attention', section: s,
+        verb: 'status', reason: 'attention', code: 'unresolved_entry', section: s,
+        flagged: settled.map((c) => ({ verdict: c.verdict, key: c.citekey })),
         why: `${where} failed verification: ${settled.map((c) => `UNRESOLVED [@${c.citekey}] (${c.reason})`).join('; ')} — ` +
           `verify ${n} would only repeat ${settled.length > 1 ? 'these' : 'this'} until the entry changes; fix the CITATIONS.bib entry as the reason says ` +
           `(or \`pensmith add\` the source again), then run \`pensmith verify ${n}\``,
       };
     }
-    if (isOfflineMode()) {
-      return { verb: 'status', reason: 'attention', section: s, why: `${where}: ${keys}: no registry could be asked with the network off; run verify ${n} with network access` };
+    if (network === 'offline') {
+      return {
+        verb: 'status', reason: 'attention', code: 'unresolved_offline', section: s, flagged: flaggedOf(blocking),
+        why: `${where}: ${keys}: no registry could be asked with the network off; run verify ${n} with network access`,
+      };
     }
     return {
       verb: 'verify', n, slug,
@@ -444,7 +516,7 @@ function routeRecorded(
     };
   }
   return {
-    verb: 'status', reason: 'attention', section: s,
+    verb: 'status', reason: 'attention', code: 'citation_typed_as_text', section: s, flagged: flaggedOf(blocking),
     why: `${where} failed verification: ${listed(blocking.map((b) => b.label))} — rewrite each as a [@key] citation of a work in the library ` +
       `in DRAFT.md (\`pensmith add\` it first if the library lacks it), or redraft with \`pensmith write ${n} --force\`, then run \`pensmith verify ${n}\``,
   };
@@ -483,7 +555,7 @@ function compileDue(
   const m = read.manifest;
   if (sha256(draft) !== m.draft_sha256) {
     return {
-      verb: 'status', reason: 'attention',
+      verb: 'status', reason: 'attention', code: 'compiled_draft_edited',
       why: '.paper/DRAFT.md was edited after compile, and an edit to the compiled draft is never verified — make the change in its section and verify it; ' +
         '`pensmith compile` then writes DRAFT.md again from the sections, replacing the edit',
     };
@@ -509,18 +581,21 @@ function compileDue(
   if (exported.draft_sha256 !== m.draft_sha256 || sha256(final) !== exported.final_sha256) {
     return { verb: 'done', why: 'the last export was of an earlier compile' };
   }
-  return { verb: 'status', reason: 'done', why: `the current compile was exported (${exported.format}, ${exported.exported_at})` };
+  return { verb: 'status', reason: 'done', code: 'exported', why: `the current compile was exported (${exported.format}, ${exported.exported_at})` };
 }
 
 /**
  * Resolve the next work action for the active paper at `paperRoot`. Total and
- * never-throwing; never returns undefined or { verb:'resume' }. See the file
- * header for the decision table.
+ * never-throwing; never returns undefined. See the file header for the
+ * decision table.
  */
 export async function resolveNextAction(
   paperRoot: string,
   opts: ResolveOptions = {},
 ): Promise<RouterDecision> {
+  const diagnose = (line: string): void => {
+    if (!opts.quiet) process.stderr.write(line);
+  };
   try {
     // STATE.json says a paper was started: absent → new; present but corrupt,
     // schema-invalid or unreadable → attention, never re-thrown.
@@ -529,23 +604,21 @@ export async function resolveNextAction(
     } catch (e) {
       if (e instanceof PaperLinkError) throw e;
       if (e instanceof StateNotFoundError) return { verb: 'new', why: 'no paper has been started here' };
-      process.stderr.write(
-        `[pensmith] STATE.json at ${paperRoot} is unreadable/corrupt: ${(e as Error).message}\n`,
-      );
-      return { verb: 'status', reason: 'attention', why: `STATE.json is unreadable or corrupt: ${(e as Error).message}` };
+      diagnose(`[pensmith] STATE.json at ${paperRoot} is unreadable/corrupt: ${(e as Error).message}\n`);
+      return { verb: 'status', reason: 'attention', code: 'state_unreadable', why: `STATE.json is unreadable or corrupt: ${(e as Error).message}` };
     }
 
     const pDir = paperDir(paperRoot);
     const researched = researchDone(pDir);
     if (researched === null) {
-      process.stderr.write(`[pensmith] LIBRARY.json at ${pDir} cannot be read; research cannot be told to have run.\n`);
-      return { verb: 'status', reason: 'attention', why: '.paper/LIBRARY.json cannot be read, so whether research ran cannot be told' };
+      diagnose(`[pensmith] LIBRARY.json at ${pDir} cannot be read; research cannot be told to have run.\n`);
+      return { verb: 'status', reason: 'attention', code: 'library_unreadable', why: '.paper/LIBRARY.json cannot be read, so whether research ran cannot be told' };
     }
     if (!researched) return { verb: 'research', why: 'no research has run for this paper yet' };
 
     // Once research is done, a caller that asked to stop there stops.
     if (opts.stopAfterResearch) {
-      return { verb: 'status', reason: 'done', why: 'research is done, and this paper stops after research' };
+      return { verb: 'status', reason: 'done', code: 'stopped_after_research', why: 'research is done, and this paper stops after research' };
     }
 
     // The outline is the one list of sections (outline-store.ts). With none
@@ -553,8 +626,8 @@ export async function resolveNextAction(
     const outline = readOutline(paperRoot);
     if (!outline.ok) {
       if (outline.problem !== 'invalid') return { verb: 'outline', why: outline.detail };
-      process.stderr.write(`[pensmith] ${outline.detail}\n`);
-      return { verb: 'status', reason: 'attention', why: outline.detail };
+      diagnose(`[pensmith] ${outline.detail}\n`);
+      return { verb: 'status', reason: 'attention', code: 'outline_invalid', why: outline.detail };
     }
     const sections = outline.outline.sections;
     if (sections.length === 0) return { verb: 'outline', why: 'the outline has no sections' };
@@ -564,9 +637,9 @@ export async function resolveNextAction(
     const walk = recordedWalk(paperRoot, (w) => warnings.push(w));
     for (const { n, slug } of [...sections].sort((a, b) => a.n - b.n)) {
       const where = `section ${n} (${slug})`;
-      const r = readSectionState(sectionPlan(n, slug, paperRoot));
+      const r = readSectionState(sectionPlan(n, slug, paperRoot), opts.quiet === true);
       if (r.absent) return { verb: 'plan', n, slug, why: `${where} has no PLAN.md yet` };
-      if (r.corrupt) return { verb: 'status', reason: 'attention', section: { n, slug }, why: `${where}'s PLAN.md cannot be read` };
+      if (r.corrupt) return { verb: 'status', reason: 'attention', code: 'plan_unreadable', section: { n, slug }, why: `${where}'s PLAN.md cannot be read` };
       if (needsRealPlan(r)) {
         return { verb: 'plan', n, slug, force: true, why: `${where}'s PLAN.md is a placeholder written without a model (PENSMITH_NO_LLM), not a plan` };
       }
@@ -588,7 +661,10 @@ export async function resolveNextAction(
           continue;
         }
         default:
-          return { verb: 'status', reason: 'attention', section: { n, slug }, why: `${where}'s PLAN.md has status '${r.status}', which pensmith does not know` };
+          return {
+            verb: 'status', reason: 'attention', code: 'plan_status_unknown', section: { n, slug },
+            why: `${where}'s PLAN.md has status '${r.status}', which pensmith does not know`,
+          };
       }
     }
 
@@ -599,10 +675,8 @@ export async function resolveNextAction(
     // A read refused for a link out of .paper/ stops the verb, as it does everywhere.
     if (e instanceof PaperLinkError) throw e;
     // Backstop: anything that throws despite the per-read guards.
-    process.stderr.write(
-      `[pensmith] router resolveNextAction hit an unexpected error: ${(e as Error).message}\n`,
-    );
-    return { verb: 'status', reason: 'attention', why: `the router hit an unexpected error: ${(e as Error).message}` };
+    diagnose(`[pensmith] router resolveNextAction hit an unexpected error: ${(e as Error).message}\n`);
+    return { verb: 'status', reason: 'attention', code: 'router_error', why: `the router hit an unexpected error: ${(e as Error).message}` };
   }
 }
 

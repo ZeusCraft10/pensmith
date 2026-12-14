@@ -37,15 +37,41 @@ function isTable(v: unknown): v is Record<string, unknown> {
   return v !== null && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Date);
 }
 
-async function moveLegacyConfig(root: string): Promise<void> {
+/** What the move takes from a config.toml in the project root. */
+interface LegacyConfig {
+  /** The settings .paper/config.toml holds once the move has run. */
+  settings: Record<string, unknown>;
+  /** The file's own text, when it is moved as it is; null when only pensmith's tables are copied out of it. */
+  text: string | null;
+  /** The top-level keys of the file that are pensmith's. */
+  ours: string[];
+}
+
+/**
+ * What the move takes from the config.toml in the project root at `root`, or
+ * null when it takes nothing: there is no such file, a .paper/config.toml is
+ * already there, or the file holds nothing of pensmith's. Reads only.
+ *
+ * @throws when the file cannot be read or is not TOML
+ */
+function legacyConfig(root: string): LegacyConfig | null {
   const from = legacyConfigFile(root);
-  const to = paperConfigFile(root);
-  if (!existsSync(from) || existsSync(to)) return;
-  let text: string;
-  let doc: Record<string, unknown>;
+  if (!existsSync(from) || existsSync(paperConfigFile(root))) return null;
+  const text = readFileGuardedSync(from, 'utf8');
+  const doc = parseToml(text) as Record<string, unknown>;
+  const keys = Object.keys(doc);
+  const ours = keys.filter((k) => PENSMITH_CONFIG_KEYS.has(k));
+  if (ours.length === 0) return null;
+  if (ours.length === keys.length) return { settings: doc, text, ours };
+  const settings: Record<string, unknown> = {};
+  for (const k of ours) if (k === 'schema_version' || isTable(doc[k])) settings[k] = doc[k];
+  return { settings, text: null, ours };
+}
+
+async function moveLegacyConfig(root: string): Promise<void> {
+  let taken: LegacyConfig | null;
   try {
-    text = readFileGuardedSync(from, 'utf8');
-    doc = parseToml(text) as Record<string, unknown>;
+    taken = legacyConfig(root);
   } catch (e) {
     process.stderr.write(
       `pensmith: config.toml in the project root could not be read (${(e as Error).message}); ` +
@@ -53,20 +79,17 @@ async function moveLegacyConfig(root: string): Promise<void> {
     );
     return;
   }
-  const keys = Object.keys(doc);
-  const ours = keys.filter((k) => PENSMITH_CONFIG_KEYS.has(k));
-  if (ours.length === 0) return;
-  if (ours.length === keys.length) {
-    await atomicWriteFile(to, text);
-    await removePath(from);
+  if (taken === null) return;
+  const to = paperConfigFile(root);
+  if (taken.text !== null) {
+    await atomicWriteFile(to, taken.text);
+    await removePath(legacyConfigFile(root));
     process.stderr.write('pensmith: moved config.toml into .paper/.\n');
     return;
   }
-  const copy: Record<string, unknown> = {};
-  for (const k of ours) if (k === 'schema_version' || isTable(doc[k])) copy[k] = doc[k];
-  await atomicWriteFile(to, stringifyToml(copy) + '\n');
+  await atomicWriteFile(to, stringifyToml(taken.settings) + '\n');
   process.stderr.write(
-    `pensmith: copied the [${ours.join('], [')}] settings from config.toml into .paper/config.toml; ` +
+    `pensmith: copied the [${taken.ours.join('], [')}] settings from config.toml into .paper/config.toml; ` +
       'config.toml in the project root was not changed, and pensmith no longer reads it.\n',
   );
 }
@@ -80,6 +103,27 @@ export function hasLegacyLayout(root: string): boolean {
   const legacy = legacyStateFile(root);
   if (!existsSync(legacy) || existsSync(paperStateFile(root))) return false;
   return pensmithStateIdAt(legacy) !== null;
+}
+
+/**
+ * The `[table]` settings the move will put in .paper/config.toml for the
+ * project at `root`. Null when there is no move to make, or a
+ * .paper/config.toml is already there: the move leaves that file alone, and
+ * it is the one to read.
+ *
+ * Reads only. A caller that must not move the layout (a dry run, the
+ * SessionStart hook) asks this for a setting that decides what the next real
+ * command does, since that command moves the layout before it reads anything.
+ */
+export function configTableAfterMove(root: string, table: string): Record<string, unknown> | null {
+  if (!hasLegacyLayout(root) || existsSync(paperConfigFile(root))) return null;
+  try {
+    const value = legacyConfig(root)?.settings[table];
+    return isTable(value) ? value : {};
+  } catch {
+    // The move leaves a file it cannot read where it is, and nothing is configured.
+    return {};
+  }
 }
 
 /**

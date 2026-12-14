@@ -19,7 +19,15 @@
 // if no API key is configured (and PENSMITH_NO_LLM=1 is not set), the verb
 // prints a banner to stderr + sets exitCode=1 + returns ok:false without calling
 // runRevise. The membership guard in runRevise (T-04-14 / T-11-09) is untouched.
-// The probe is the one every verb that asks the model makes (keyMissing).
+// The probe is the key check alone (keyMissing). It does not ask whether
+// Claude Code started the process, as a verb's step does (modelUnavailable):
+// with a key every run goes on to runRevise, so what asks no model runs there
+// too (nothing to revise, a kept change shown again or applied on the user's
+// answer). A new proposal is refused there by the shared proposeSwap, before
+// the model and before the PENSMITH_NO_LLM placeholder (InsideClaudeCodeError,
+// which the dispatcher reports as a refusal). With no key the command still
+// gives the terminal's no-key message there; what it should say instead is for
+// the task that makes it a verb. tests/revise-command.test.ts holds the rest.
 
 import { defineCommand } from 'citty';
 import { runRevise } from '../lib/revise.js';

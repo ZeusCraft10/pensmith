@@ -36,13 +36,14 @@ import {
   sectionDraft,
   sectionFolderName,
   sectionPlan,
+  SLUG_MAX,
   SLUG_RE,
 } from './paths.js';
 import { initState, StateAlreadyExistsError, updateState } from './state.js';
 
 /** A section as the outline author proposes it (structured output). */
 export const OutlineSectionSchema = z.object({
-  slug: z.string().regex(SLUG_RE).max(64),
+  slug: z.string().regex(SLUG_RE).max(SLUG_MAX),
   title: z.string().min(1).max(200),
   purpose: z.string(),
   depends_on: z.array(z.string()),

@@ -34,17 +34,17 @@
 // ahead, with the stored answers as the paper's answers.
 
 import { defineCommand } from 'citty';
-import { existsSync, statSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { loadPrompt, interpolate } from '../lib/prompt-loader.js';
 import { ask, canAskInTerminal, PromptAbortedError, PromptTimeoutError, type AskOptions } from '../lib/prompts.js';
 import { atomicWriteFile, PaperLinkError, readdirGuardedSync, readFileGuardedSync, readFileOrNullSync, removePath } from '../lib/atomic-write.js';
 import { redactPii, diffPii } from '../lib/pii.js';
-import { complete, keyMissing, refuseNoKey } from '../lib/anthropic.js';
+import { complete, modelUnavailable, refuseNoModel } from '../lib/anthropic.js';
 import { insideClaudeCode, refuseInsideClaudeCode } from '../lib/host.js';
 import { SUPPORTED_STYLES } from '../lib/citations.js';
 import { EXIT_NEEDS_ANSWER, EXIT_REFUSED } from '../lib/exit-codes.js';
-import { currentFolderRoot, paperConfigFile, paperDir, paperIntakeFile, paperIntakePendingFile, paperProjectFile, paperStateFile, projectRoot } from '../lib/paths.js';
+import { currentFolderRoot, isFolder, paperConfigFile, paperDir, paperIntakeFile, paperIntakePendingFile, paperProjectFile, paperStateFile, projectRoot } from '../lib/paths.js';
 import { ensurePaperGitignore } from '../lib/paper-gitignore.js';
 import { readProjectConfig } from '../lib/project-config.js';
 import { setConfigValues } from '../lib/config-edit.js';
@@ -251,15 +251,6 @@ function intakeFiles(cwd: string): string[] {
   return [paperProjectFile(cwd), paperIntakeFile(cwd), path.join(paperDir(cwd), 'INTAKE.md'), rawAssignmentFile(cwd), paperIntakePendingFile(cwd)];
 }
 
-/** Whether `p` is a folder (or a link to one). */
-function isFolder(p: string): boolean {
-  try {
-    return statSync(p).isDirectory();
-  } catch {
-    return false;
-  }
-}
-
 /**
  * Start over: move the paper's intake files into .paper/intake-replaced/<time>/
  * (copied, then removed, so nothing is lost if a step fails). Each is copied
@@ -453,6 +444,21 @@ function keptRawAssignment(cwd: string, stored: string): string {
   return raw && redactPii(raw).trim() === stored ? raw : stored;
 }
 
+/** The assignment kept in PROJECT.md: as stored, its raw text, and that text split from its thesis. */
+interface KeptAssignment {
+  stored: string;
+  raw: string;
+  parts: ReturnType<typeof splitThesis>;
+}
+
+/** The kept assignment as it is now, or null when none is kept. */
+function readKeptAssignment(cwd: string, piiRedact: boolean): KeptAssignment | null {
+  const stored = readAssignment(cwd);
+  if (stored === null) return null;
+  const raw = piiRedact ? keptRawAssignment(cwd, stored) : stored;
+  return { stored, raw, parts: splitThesis(raw) };
+}
+
 /** The clarifier's answer for `assignment`, or null when no model ran. */
 async function askClarifier(assignment: string): Promise<ClarifierAnswer | null> {
   const prompt = loadPrompt('intake-clarifier');
@@ -603,35 +609,39 @@ export const intakeCommand = defineCommand({
     let broughtText: Promise<string> | undefined;
     const readBrought = (file: string): Promise<string> => (broughtText ??= readAssignmentFile(file).then((t) => t.trim()));
 
+    // What the run starts from. The look-ahead made inside Claude Code and
+    // steps 1 and 2 below both work it out with these, so they cannot differ.
+    const file = fromArg ?? findAssignmentFile(root);
+    const hasPaper = existsSync(paperIntakeFile(root));
+    // `--force` on a paper already here moves its intake aside and starts over.
+    const startsOver = hasPaper && args.force === true;
+    /** The assignment the run brings: the file's text, then the one given with --answers. */
+    const withGiven = (fromFile: string): string =>
+      typeof given['assignment'] === 'string' && given['assignment'].trim() ? [fromFile, given['assignment'].trim()].filter(Boolean).join('\n\n') : fromFile;
+    /** The assignment the run works on: the one brought, else the kept one, with the thesis given now, else the kept one. */
+    const rawOf = (brought: string, kept: KeptAssignment | null): string =>
+      withThesis(brought || kept?.parts.base || '', thesisArg ?? kept?.parts.thesis ?? '');
+
     // Inside Claude Code the clarifier is not asked: the session puts the
     // questions itself. A run that would come to ask it is refused here,
     // before the disclaimer and before anything is written. This only reads,
     // and decides as the steps below do; a run it lets through that reaches
     // the clarifier all the same is refused there.
     const wouldAskClarifier = async (): Promise<boolean> => {
-      const hasPaper = existsSync(paperIntakeFile(root));
       // A paper already here keeps its answers, or the run is refused: nothing is asked.
-      if (hasPaper && args.force !== true) return false;
+      if (hasPaper && !startsOver) return false;
       // Starting over moves what was kept aside first (or is refused over a folder in its place).
-      const startsOver = hasPaper;
       if (startsOver && intakeFiles(root).some(isFolder)) return false;
-      let brought = '';
-      const file = fromArg ?? findAssignmentFile(root);
+      let fromFile = '';
       if (file !== null) {
         try {
-          brought = await readBrought(file);
+          fromFile = await readBrought(file);
         } catch {
           return false; // refused below, as unreadable
         }
       }
-      if (typeof given['assignment'] === 'string' && given['assignment'].trim()) {
-        brought = [brought, given['assignment'].trim()].filter(Boolean).join('\n\n');
-      }
       const piiRedact = resolvePiiRedact(root, settings.pii_redaction);
-      const keptStored = startsOver ? null : readAssignment(root);
-      const keptRaw = keptStored === null ? null : piiRedact ? keptRawAssignment(root, keptStored) : keptStored;
-      const keptParts = keptRaw === null ? null : splitThesis(keptRaw);
-      const rawAssignment = withThesis(brought || keptParts?.base || '', thesisArg ?? keptParts?.thesis ?? '');
+      const rawAssignment = rawOf(withGiven(fromFile), startsOver ? null : readKeptAssignment(root, piiRedact));
       const unanswered = (kept: Pending | null): boolean => QUESTION_IDS.some((id) => answers[id] === undefined && kept?.answers[id] === undefined);
       if (!rawAssignment) {
         // With no terminal the run stops for the assignment; in one, it is typed and the questions follow.
@@ -659,7 +669,6 @@ export const intakeCommand = defineCommand({
     let brought = '';
     // A file found or named that holds no text (a scanned PDF): said as such.
     let unreadable: string | null = null;
-    const file = fromArg ?? findAssignmentFile(root);
     if (file !== null) {
       try {
         brought = await readBrought(file);
@@ -676,16 +685,13 @@ export const intakeCommand = defineCommand({
         process.stdout.write(`pensmith new: using the assignment in ${path.basename(file)}\n`);
       }
     }
-    if (typeof given['assignment'] === 'string' && given['assignment'].trim()) {
-      brought = [brought, given['assignment'].trim()].filter(Boolean).join('\n\n');
-    }
+    brought = withGiven(brought);
 
     // Resolved before the assignment is redacted and hashed, so an answering run finds what was kept for it.
     const piiRedact = resolvePiiRedact(root, settings.pii_redaction);
 
     // ── A paper already here: never replaced in passing. ──
-    const hasPaper = existsSync(paperIntakeFile(root));
-    if (hasPaper && args.force === true) {
+    if (startsOver) {
       // A folder can only be moved aside by a person: pensmith keeps files there.
       const folder = intakeFiles(root).find(isFolder);
       if (folder) {
@@ -705,15 +711,17 @@ export const intakeCommand = defineCommand({
     // The kept assignment (none once --force has moved it aside): a run that
     // brings no assignment text starts from it, and a kept thesis stays unless
     // this run gives another or clears it.
-    const keptStored = readAssignment(root);
-    const keptRaw = keptStored === null ? null : piiRedact ? keptRawAssignment(root, keptStored) : keptStored;
-    const keptParts = keptRaw === null ? null : splitThesis(keptRaw);
+    const keptAssignment = readKeptAssignment(root, piiRedact);
 
-    if (hasPaper && args.force !== true) {
+    if (hasPaper && !startsOver) {
       const stored = readIntake(root)?.intake ?? null;
       const changes: string[] = [];
       if (stored === null) changes.push('.paper/INTAKE.json cannot be read, so what this run would change cannot be told');
-      if (brought && brought !== (keptParts?.base ?? '') && !(piiRedact && keptStored !== null && redactPii(brought).trim() === splitThesis(keptStored).base)) {
+      if (
+        brought &&
+        brought !== (keptAssignment?.parts.base ?? '') &&
+        !(piiRedact && keptAssignment !== null && redactPii(brought).trim() === splitThesis(keptAssignment.stored).base)
+      ) {
         changes.push('the assignment (this run brings another)');
       }
       const storable = storableAnswers(answers, piiRedact);
@@ -735,17 +743,17 @@ export const intakeCommand = defineCommand({
       if (stored !== null) for (const id of QUESTION_IDS) if (answers[id] === undefined) answers[id] = stored[id];
     }
 
-    const rawAssignment = withThesis(brought || keptParts?.base || '', thesisArg ?? keptParts?.thesis ?? '');
+    const rawAssignment = rawOf(brought, keptAssignment);
     let assignment: string;
     const projectMd = paperProjectFile(root);
     if (rawAssignment) {
       announce();
       // The raw text goes only to INTAKE.raw.local; everything else sees the redacted text.
-      assignment = await keepAssignment(root, rawAssignment, piiRedact, brought !== '' || rawAssignment !== keptRaw);
+      assignment = await keepAssignment(root, rawAssignment, piiRedact, brought !== '' || rawAssignment !== keptAssignment?.raw);
     } else {
       // The kept text was only a thesis, and this run clears it, with the
       // raw text PII redaction kept of it.
-      if (keptStored !== null) {
+      if (keptAssignment !== null) {
         await removePath(projectMd);
         await removePath(rawAssignmentFile(root));
       }
@@ -807,11 +815,11 @@ export const intakeCommand = defineCommand({
       if (pending?.questions) {
         questions = pending.questions;
       } else {
-        // Refused before anything was written, above; this is for a run that got here all the same.
-        if (insideClaudeCode()) return refuseInsideClaudeCode('pensmith new', ASKS);
-        // Without a key there is no model to ask, and intake says so.
-        const noKey = await keyMissing();
-        if (noKey) return refuseNoKey('new', noKey, `Or give every answer with --answers (${QUESTION_IDS.join(', ')}).`);
+        // Inside Claude Code this was refused before anything was written,
+        // above; a run that got here all the same is refused now. In a
+        // terminal with no key there is no model to ask, and intake says so.
+        const noModel = await modelUnavailable();
+        if (noModel) return refuseNoModel('new', noModel, ASKS, `Or give every answer with --answers (${QUESTION_IDS.join(', ')}).`);
         // A reader is given the assignment without the thesis mark.
         const readable = withoutThesisMark(assignment);
         questions = buildQuestions(readable, await askClarifier(readable));

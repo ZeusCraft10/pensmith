@@ -63,17 +63,11 @@ interface ClaimPair {
 }
 
 /**
- * Conservative offline placeholder (UNCLEAR-bias). Mirrors the revise.ts
- * Tier-2-placeholder stance: deterministic, reproducible, never confident.
+ * The row for a claim no model judged: UNCLEAR, with why in `rationale` and no
+ * evidence (UNCLEAR-bias: deterministic, reproducible, never confident).
  */
-function pass2Placeholder(claimSentence: string, citekey: string): Pass2Result {
-  return {
-    citekey,
-    claimSentence,
-    verdict: 'UNCLEAR',
-    rationale: 'Tier-2 placeholder: no LLM transport wired.',
-    evidence: '',
-  };
+function unclear(pair: ClaimPair, rationale: string): Pass2Result {
+  return { citekey: pair.citekey, claimSentence: pair.claimSentence, verdict: 'UNCLEAR', rationale, evidence: '' };
 }
 
 /**
@@ -180,13 +174,10 @@ export async function runPass2(
   if (pairs.length === 0) return [];
 
   // Checked first: inside Claude Code neither a model nor its placeholder answers.
-  if (insideClaudeCode()) {
-    return pairs.map((p) => ({ citekey: p.citekey, claimSentence: p.claimSentence, verdict: 'UNCLEAR', rationale: NOT_JUDGED, evidence: '' }));
-  }
+  if (insideClaudeCode()) return pairs.map((p) => unclear(p, NOT_JUDGED));
 
-  if (noLlm) {
-    return pairs.map((p) => pass2Placeholder(p.claimSentence, p.citekey));
-  }
+  // The conservative offline placeholder (the revise.ts Tier-2-placeholder stance).
+  if (noLlm) return pairs.map((p) => unclear(p, 'Tier-2 placeholder: no LLM transport wired.'));
 
   // ---- Live claim-support branch (only reached with a real key + LLM enabled).
   // Never reached in CI: the noLlm short-circuit above is the test path.
@@ -227,13 +218,7 @@ export async function runPass2(
       // other failure (budget, transport, parse) surfaces as a conservative
       // UNCLEAR, never thrown out of runPass2 (advisory must not crash verify).
       if (err instanceof PaperLinkError) throw err;
-      results.push({
-        citekey: pair.citekey,
-        claimSentence: pair.claimSentence,
-        verdict: 'UNCLEAR',
-        rationale: clampText(`LLM error: ${String(err)}`, 200),
-        evidence: '',
-      });
+      results.push(unclear(pair, clampText(`LLM error: ${String(err)}`, 200)));
     }
   }
   return results;

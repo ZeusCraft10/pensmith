@@ -40,7 +40,7 @@ import { isNoLlmMode, noLlmPlaceholderText } from './placeholder.js';
 import { isOfflineMode, OfflineEgressError } from './network-mode.js';
 import { callCost, resolveCall, resolveProviderId, type ResolvedCall } from './llm-config.js';
 import { mirrorPrompt } from './session-log.js';
-import { insideClaudeCode } from './host.js';
+import { insideClaudeCode, refuseInsideClaudeCode } from './host.js';
 import {
   CHARS_PER_TOKEN,
   GenerationError,
@@ -142,16 +142,48 @@ async function generatorFor(call: ResolvedCall): Promise<Generator> {
 }
 
 // ============================================================
-//   The key check a step makes before it asks the model
+//   The check a step makes before it asks the model
 // ============================================================
 
+/** Why a step may not ask a model: Claude Code started this process, or no model key is configured. */
+export type NoModel = InsideClaudeCodeError | MissingApiKeyError;
+
 /** Throws MissingApiKeyError when no model key is configured (PENSMITH_NO_LLM needs none). */
-export async function requireKey(): Promise<void> {
+async function requireKey(): Promise<void> {
   if (isNoLlmMode()) return;
   await getProviderApiKey(await resolveProviderId());
 }
 
-/** Why no model key is configured, or null when one is (or none is needed); any other failure is thrown. */
+/**
+ * Throws when this process may not ask a model: InsideClaudeCodeError inside
+ * Claude Code, checked first, so the key is not looked for there; else
+ * MissingApiKeyError when no model key is configured (PENSMITH_NO_LLM needs
+ * none).
+ */
+export async function requireModel(): Promise<void> {
+  if (insideClaudeCode()) throw new InsideClaudeCodeError();
+  await requireKey();
+}
+
+/** Why this process may not ask a model (as requireModel), or null when it may; any other failure is thrown. */
+export async function modelUnavailable(): Promise<NoModel | null> {
+  try {
+    await requireModel();
+    return null;
+  } catch (e) {
+    if (e instanceof InsideClaudeCodeError || e instanceof MissingApiKeyError) return e;
+    throw e;
+  }
+}
+
+/**
+ * Why no model key is configured, or null when one is (or none is needed); any
+ * other failure is thrown. The key and nothing else: who started the process
+ * is not asked. For the standalone revise command (bin/cli/revise.ts), whose
+ * runs that ask no model go ahead inside Claude Code; a new proposal is
+ * refused there by runRevise and the shared proposeSwap. A verb's step asks
+ * modelUnavailable().
+ */
 export async function keyMissing(): Promise<MissingApiKeyError | null> {
   try {
     await requireKey();
@@ -167,6 +199,22 @@ export function refuseNoKey(verb: string, err: MissingApiKeyError, also?: string
   process.stderr.write(noKeyMessage(verb, err, also));
   process.exitCode = 1;
   return { ok: false, mode: 'no-key-configured' };
+}
+
+/**
+ * Refuse `verb`'s step, which may not ask a model because of `why`. Inside
+ * Claude Code: what to type, with `claudeDoes` naming the step as Claude's
+ * ("drafts this section"), and exit 2. With no model key: the terminal's
+ * no-key message (with the further line `also`), and exit 1.
+ */
+export function refuseNoModel(
+  verb: string,
+  why: NoModel,
+  claudeDoes: string,
+  also?: string,
+): { ok: false; mode: 'inside-claude-code' | 'no-key-configured' } {
+  if (why instanceof InsideClaudeCodeError) return refuseInsideClaudeCode(`pensmith ${verb}`, claudeDoes);
+  return refuseNoKey(verb, why, also);
 }
 
 // ============================================================

@@ -16,6 +16,8 @@
 //     true). The goal-aware callers feed its result to resolveNextAction's
 //     goal-AGNOSTIC stopAfterResearch param. routeNext(paperRoot) asks the
 //     router with it, for every caller that wants the next step.
+//     resolveNext(paperRoot) asks for the same step as an action, for
+//     `next --json` and for the dry run that describes what it would hand out.
 //   - renderLearningEndState(paperRoot): the H2 learning END-STATE — at the
 //     research hard-stop, build a research.done payload from LIBRARY.json +
 //     RESEARCH.md and render per-claim provenance into TUTORIAL.md via the
@@ -28,10 +30,21 @@ import path from 'node:path';
 import { paperDir } from '../lib/paths.js';
 import { readLibrarySync } from '../lib/library.js';
 import { TutorialSubscriber } from '../lib/tutorial.js';
+import { resolveAction, type ResolveActionOptions, type Resolved } from '../lib/actions/resolve.js';
+import { readGoalFromConfig, stopAfterResearchFor } from './goal-config.js';
 
 // The goal read and its mapping live in goal-config.ts, which the SessionStart
 // hook imports too without the tutorial and library code below.
 export { readGoalFromConfig, routeNext, stopAfterResearchFor, type Goal } from './goal-config.js';
+
+/**
+ * The next step of the paper as an action, with its goal's stop after
+ * research applied. `next --json` hands this out and a dry run describes it,
+ * so the two cannot come to different steps.
+ */
+export function resolveNext(paperRoot: string, opts: Omit<ResolveActionOptions, 'stopAfterResearch'> = {}): Promise<Resolved> {
+  return resolveAction(paperRoot, { ...opts, stopAfterResearch: stopAfterResearchFor(readGoalFromConfig(paperRoot)) });
+}
 
 /** One curated source in the research.done payload. */
 interface ResearchDoneSource {

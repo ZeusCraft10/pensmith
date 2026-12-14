@@ -65,5 +65,5 @@ test('audit #15: Tier-2 done writes FINAL.md so the router reaches the terminal 
 
   assert.ok(existsSync(join(root, '.paper', 'FINAL.md')), 'done must write FINAL.md when no humanizer ran');
   const decision = await resolveNextAction(root);
-  assert.deepEqual(withoutWhy(decision), { verb: 'status', reason: 'done' }, `router must reach terminal; got ${JSON.stringify(decision)}`);
+  assert.deepEqual(withoutWhy(decision), { verb: 'status', reason: 'done', code: 'exported' }, `router must reach terminal; got ${JSON.stringify(decision)}`);
 });
