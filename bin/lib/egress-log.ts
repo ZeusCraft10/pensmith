@@ -13,10 +13,13 @@
 // travel in those.
 //
 // Where: `.paper/EGRESS.log` of the paper the command runs in, when that
-// `.paper/` folder is there (a request never makes one). PENSMITH_EGRESS_LOG
-// names one more file, for a run with no paper or one that collects several
-// papers' lines. It adds a file and never takes a line from the paper's own
-// log, so nothing set on a command line empties the log a paper is checked by.
+// `.paper/` folder is there (a request never makes one). The paper is the
+// folder named `.paper` at the project root, whatever it holds: every verb
+// takes such a folder for the paper, so one that holds only another tool's
+// files gets the log too. PENSMITH_EGRESS_LOG names one more file, for a run
+// with no paper or one that collects several papers' lines. It adds a file and
+// never takes a line from the paper's own log, so nothing set on a command
+// line empties the log a paper is checked by.
 //
 // A line is written before its request leaves, and a request whose line cannot
 // be written is not sent (EgressLogError): the log is worth reading only if

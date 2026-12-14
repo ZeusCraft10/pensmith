@@ -859,6 +859,10 @@ test('each guard row of hooks.json runs the installed guard as Claude Code runs 
   assert.equal(decision('pretooluse-edit-main-outline.json'), 'deny');
   assert.equal(decision('pretooluse-notebookedit-main.json'), 'deny');
   assert.equal(decision('pretooluse-write-main-outside-paper.json'), 'none');
+  // The worker's output is approved only beside the brief the engine writes into the work folder first.
+  const workFolder = path.dirname(String(hookPayload('pretooluse-write-worker-output.json', { project }).tool_input?.['file_path']));
+  mkdirSync(workFolder, { recursive: true });
+  writeFileSync(path.join(workFolder, 'BRIEF.md'), '# Request\n');
   assert.equal(decision('pretooluse-write-worker-output.json'), 'allow');
   assert.equal(decision('pretooluse-read-worker-outside.json'), 'deny');
   assert.equal(decision('pretooluse-read-worker-brief.json'), 'none');

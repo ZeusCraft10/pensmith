@@ -207,3 +207,43 @@ test('an export confirmation pensmith cannot read is reported as such, not as on
   assert.doesNotMatch(again.out, /another draft, bibliography or format/, again.out);
   assert.match(again.out, /cannot be read/, again.out);
 });
+
+test('a kept export audit whose orphan-claim entry has no claims is not used: done audits again, and an answer given to it exports nothing', async () => {
+  // pensmith writes `claims` in every entry of the orphan-claim audit, so an
+  // entry without it is one it did not write. The report done writes after an
+  // export reads `claims`: with the answer "export" recorded for such an audit,
+  // done exported the paper's files and then stopped on a TypeError, with no
+  // FINAL.md and no record of the export.
+  type Record4 = { ref: string; answer?: unknown; payload: { pass4Results: Array<Record<string, unknown>> } };
+  const waiting = async (): Promise<{ root: string; gateFile: string; ref: string }> => {
+    const root = await compiledPaper();
+    const first = done(root, []);
+    assert.equal(first.status, 3, first.out);
+    const gateFile = join(root, '.paper', 'gates', 'export.json');
+    const record = JSON.parse(readFileSync(gateFile, 'utf8')) as Record4;
+    assert.ok(record.payload.pass4Results.length > 0, 'the audit has an entry for the paragraph');
+    assert.ok(record.payload.pass4Results.every((r) => Array.isArray(r['claims'])), 'this build writes claims in every entry');
+    for (const r of record.payload.pass4Results) delete r['claims'];
+    writeFileSync(gateFile, JSON.stringify(record, null, 2));
+    return { root, gateFile, ref: record.ref };
+  };
+  const auditedAgain = (r: { status: number | null; out: string }, at: { root: string; gateFile: string; ref: string }): void => {
+    assert.doesNotMatch(r.out, /TypeError|Cannot read properties|\n\s+at .*:\d+:\d+/, `no crash:\n${r.out}`);
+    assert.equal(r.status, 3, r.out);
+    assert.match(r.out, /cannot be read by this version of pensmith; the audit runs again/, r.out);
+    const fresh = JSON.parse(readFileSync(at.gateFile, 'utf8')) as Record4;
+    assert.notEqual(fresh.ref, at.ref, 'the confirmation now waiting is a new one');
+    assert.equal(fresh.answer, undefined, 'and nobody has answered it');
+    assert.ok(fresh.payload.pass4Results.length > 0 && fresh.payload.pass4Results.every((p) => Array.isArray(p['claims'])), 'its audit is one this build made');
+    assert.ok(!existsSync(join(at.root, '.paper', 'export')), 'nothing was exported');
+    assert.ok(!existsSync(join(at.root, '.paper', 'FINAL.md')), 'the paper is not marked final');
+  };
+
+  // Asked again with no answer: the audit is made again, not shown again.
+  const asked = await waiting();
+  auditedAgain(done(asked.root, []), asked);
+
+  // The user's answer arrives for it: it was given to an audit that is dropped, so the paper is not exported on it.
+  const answered = await waiting();
+  auditedAgain(gateAnswer(answered.root, answered.ref, 'export'), answered);
+});

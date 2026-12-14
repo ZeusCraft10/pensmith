@@ -8,10 +8,13 @@
 //
 //   - A worker agent (a caller whose agent type starts with `pensmith:`)
 //     writes exactly one kind of file, the output file of an action's work
-//     folder, and reads only that folder's brief and output. Everything else,
-//     anywhere on disk, is denied: text inside a source may try to turn the
-//     agent, and it must not be able to write a git hook or a shell profile,
-//     or copy the user's other files into its answer.
+//     folder, and reads only that folder's brief and output. The write is
+//     allowed only where the folder already holds its brief: the engine
+//     writes that before it starts the worker, so a folder without one is
+//     not a folder the engine made, whatever its path looks like. Everything
+//     else, anywhere on disk, is denied: text inside a source may try to turn
+//     the agent, and it must not be able to write a git hook or a shell
+//     profile, or copy the user's other files into its answer.
 //   - A write under a .paper folder by the main session or by any other agent
 //     is denied, because a paper's files change only through pensmith's own
 //     commands, which check what they take in. One file is the exception, the
@@ -37,7 +40,7 @@
 
 import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
 import path from 'node:path';
-import { parseSectionDirName } from '../bin/lib/paths.js';
+import { WORK_BRIEF, isWorkOutputName, workFolderFile } from '../bin/lib/paths.js';
 
 /** One file-tool call, with its path already resolved (resolveToolPath). */
 export interface GuardCall {
@@ -53,6 +56,12 @@ export interface GuardCall {
   target: string;
   /** The last component is a link. */
   link: boolean;
+  /**
+   * The folder the path really lands in holds a brief: a regular file named
+   * BRIEF.md, not a link. The caller looks (hooks/guard.ts), for a worker
+   * agent's write only, where the rules read it; the rules read no file.
+   */
+  brief: boolean;
 }
 
 /** What the rules need to know about the machine. */
@@ -72,24 +81,25 @@ export interface GuardVerdict {
 
 // The reasons are read by Claude. They are fixed text: a path would carry a
 // work-folder token, and words a model wrote, into the main session.
+//
+// `paper` also says whose change a hand edit is. Some of pensmith's stops ask
+// for a change to a paper file by hand, and the skill's command would only
+// print the same stop again, so a reason that sent Claude back to the skill
+// and said no more would send it round in a circle, or on to a shell command.
 const REASON = {
   output: 'pensmith: this is the worker agent\'s own output file.',
   agentWrite:
     'A pensmith worker agent writes only its own output file, at the path its brief names. Nothing else may be written.',
   agentRead: 'A pensmith worker agent reads only its brief and its own output file.',
   paper:
-    'pensmith\'s files change only through its own commands. Do not edit files under .paper/ directly: use the pensmith skill, whose commands check what they write.',
+    'pensmith\'s files change only through its own commands. Do not edit files under .paper/ directly: use the pensmith skill, whose commands check what they write. ' +
+    'Where pensmith itself asked for a change by hand, that change is the user\'s to make, in their own editor: pass pensmith\'s message on to the user, and do not make the change another way.',
   sessions: 'pensmith\'s session records are written only by its own hooks.',
 } as const;
 
 const NONE: GuardVerdict = { decision: 'none', reason: '' };
 const allow = (reason: string): GuardVerdict => ({ decision: 'allow', reason });
 const deny = (reason: string): GuardVerdict => ({ decision: 'deny', reason });
-
-/** A work folder's name: 32 lower-case hex characters the engine drew at random. */
-const TOKEN = /^[0-9a-f]{32}$/;
-/** The files an agent answers in: attempt 1 and attempt 2. Every role answers in one JSON file. */
-const OUTPUT = /^OUTPUT(-2)?\.json$/;
 
 /** A path's folder and file names. Both separators split, so a Windows path is read the same on every system. */
 const names = (p: string): string[] => p.split(/[\\/]+/).filter((s) => s !== '');
@@ -119,18 +129,14 @@ function inPaper(p: string): { below: string[]; plain: boolean } | null {
  * The file name, when `p` is a file directly in an action's work folder:
  * `.paper/work/paper/<token>/<file>` or `.paper/work/sections/<section>/<token>/<file>`.
  * Null for every other path. Exact spelling only: this is what an allow
- * rests on, so it errs towards no.
+ * rests on, so it errs towards no. The folder's shape is the engine's own
+ * account of it (bin/lib/paths.ts), which is also what builds the folder.
  */
 function workFile(p: string, place: GuardPlace): string | null {
   // On POSIX a backslash is part of a name, not a separator.
   if (place.sep === '/' && p.includes('\\')) return null;
   const where = inPaper(p);
-  if (where === null || !where.plain) return null;
-  const b = where.below;
-  if (b[0] !== 'work') return null;
-  if (b.length === 4 && b[1] === 'paper' && TOKEN.test(b[2]!)) return b[3]!;
-  if (b.length === 5 && b[1] === 'sections' && parseSectionDirName(b[2]!) !== null && TOKEN.test(b[3]!)) return b[4]!;
-  return null;
+  return where === null || !where.plain ? null : workFolderFile(where.below);
 }
 
 /** Whether `p` is `dir` or anything in it. Letter case is ignored, as Windows and macOS ignore it. */
@@ -147,13 +153,14 @@ export function decide(call: GuardCall, place: GuardPlace): GuardVerdict {
     // Only a worker agent's reads are confined.
     if (!call.pensmithAgent) return NONE;
     const file = workFile(call.target, place);
-    return file !== null && (file === 'BRIEF.md' || OUTPUT.test(file)) ? NONE : deny(REASON.agentRead);
+    return file !== null && (file === WORK_BRIEF || isWorkOutputName(file)) ? NONE : deny(REASON.agentRead);
   }
   if (isUnder(call.target, place.sessionsDir) || isUnder(call.entry, place.sessionsDir)) return deny(REASON.sessions);
   // A link is neither the worker's output file nor the answers file, wherever it leads.
   const file = call.link ? null : workFile(call.target, place);
   if (call.pensmithAgent) {
-    return file !== null && OUTPUT.test(file) ? allow(REASON.output) : deny(REASON.agentWrite);
+    // The shape of the path is not enough: without the engine's brief beside it, this is a folder anyone could name.
+    return file !== null && isWorkOutputName(file) && call.brief ? allow(REASON.output) : deny(REASON.agentWrite);
   }
   // Under a paper by where it lands, by where its name stands, or by how it
   // was written. `file` is read off the real path only, so the last of the

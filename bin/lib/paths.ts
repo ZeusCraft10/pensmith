@@ -177,14 +177,20 @@ export function pensmithLockDir(): string {
 }
 
 /**
- * Returns `<pensmithDataDir>/sessions`. Two things are kept there, both
- * written by pensmith's own code: the hooks' records, one `<session id>.json`
- * per Claude Code session, and what the global session log spills from a
- * record too long for one line, as `<run id>/<n>.json` (bin/lib/session-log.ts).
- * The file-tool guard denies every write to the folder by Claude's file tools.
+ * Returns `<pensmithDataDir>/sessions`. What the global session log spills
+ * from a record too long for one line is kept there, as `<run id>/<n>.json`
+ * (bin/lib/session-log.ts). The hooks' records, one `<session id>.json` per
+ * Claude Code session, are to be kept there too; no hook writes one yet. Both
+ * are written by pensmith's own code only: the file-tool guard denies every
+ * write to the folder by Claude's file tools.
  */
 export function pensmithSessionsDir(): string {
   return path.join(pensmithDataDir(), 'sessions');
+}
+
+/** `<pensmithDataDir>/sessions/<id>.json`: where the hooks are to keep their record of the Claude Code session whose id is `id` (none writes it yet). */
+export function pensmithSessionRecord(id: string): string {
+  return path.join(pensmithSessionsDir(), `${id}.json`);
 }
 
 /**
@@ -920,10 +926,28 @@ export function paperActionsLog(root: string = projectRoot()): string {
   return path.join(paperDir(root), 'ACTIONS.log');
 }
 
+/**
+ * `<root>/.paper/APPROVALS.log`: one line for each answer to an approval
+ * gate that was applied, and how it was given (bin/lib/approvals.ts).
+ */
+export function paperApprovalsLog(root: string = projectRoot()): string {
+  return path.join(paperDir(root), 'APPROVALS.log');
+}
+
 // An action is for the paper as a whole or for one section. Its record and
 // its work folder sit under that section's own folder name, mirroring
 // `.paper/sections/`, so redoing one section touches nothing of another's.
 const WORK_TOKEN = /^[0-9a-f]{32}$/;
+
+/**
+ * The names of an action's scope: `paper`, or `sections/<folder>` for the
+ * section whose folder is named `sectionFolder`. Null when that is not a
+ * section folder's name.
+ */
+function actionScopeNames(sectionFolder: string | null): string[] | null {
+  if (sectionFolder === null) return ['paper'];
+  return parseSectionDirName(sectionFolder) === null ? null : ['sections', sectionFolder];
+}
 
 // An id is `<role>-<scope>-<8 hex>`. A role is words of letters only, and
 // the scope is `paper` or a section's folder name, which opens with its two
@@ -952,9 +976,69 @@ export function parseActionId(id: string): { role: string; sectionFolder: string
 
 /** `base/paper`, or `base/sections/<folder>` for the section whose folder is named `sectionFolder`. */
 function actionScopeDir(base: string, sectionFolder: string | null): string {
-  if (sectionFolder === null) return path.join(base, 'paper');
-  if (parseSectionDirName(sectionFolder) === null) throw new Error(`${JSON.stringify(sectionFolder)} is not a section folder name`);
-  return path.join(base, 'sections', sectionFolder);
+  const scope = actionScopeNames(sectionFolder);
+  if (scope === null) throw new Error(`${JSON.stringify(sectionFolder)} is not a section folder name`);
+  return path.join(base, ...scope);
+}
+
+/** Whether `s` is a work folder's token: 32 lowercase hex characters, which the engine draws at random. */
+export function isWorkToken(s: string): boolean {
+  return WORK_TOKEN.test(s);
+}
+
+/**
+ * Where an action's work folder is, said once: its names below `.paper/`,
+ * or null when the token or the section's folder name is not one.
+ * actionWorkDir() joins these names and workFolderFile() reads a path by
+ * them, so the engine that makes the folder and the file-tool guard that
+ * lets a worker write in it cannot come to differ about its shape. The
+ * action stream names the text it shows before a question by them too.
+ */
+export function workFolderNames(token: string, sectionFolder: string | null): string[] | null {
+  const scope = isWorkToken(token) ? actionScopeNames(sectionFolder) : null;
+  return scope === null ? null : ['work', ...scope, token];
+}
+
+/**
+ * The brief in an action's work folder: the engine writes it, the worker
+ * reads it, and the file-tool guard looks for it before it lets the worker
+ * write beside it.
+ */
+export const WORK_BRIEF = 'BRIEF.md';
+
+/**
+ * The most answers one action takes. The file-tool guard lets a worker write
+ * the answer file of these attempts and of no later one.
+ */
+export const MAX_WORK_ATTEMPTS = 2;
+
+/** The file attempt `attempt` of an action is answered in: OUTPUT.json, then OUTPUT-2.json. */
+export function workOutputName(attempt: number): string {
+  if (!Number.isInteger(attempt) || attempt < 1 || attempt > MAX_WORK_ATTEMPTS) throw new Error(`no action has an attempt ${attempt}`);
+  return attempt === 1 ? 'OUTPUT.json' : `OUTPUT-${attempt}.json`;
+}
+
+/** Whether `name` is the answer file of an attempt an action can have. */
+export function isWorkOutputName(name: string): boolean {
+  return Array.from({ length: MAX_WORK_ATTEMPTS }, (_, i) => workOutputName(i + 1)).includes(name);
+}
+
+/**
+ * The file's name, when `below` (a path's names under a `.paper` folder) is
+ * a file directly in an action's work folder; null for every other path. The
+ * folder is one exactly when workFolderNames() gives it: for the token that
+ * names it, and for the paper or for the section whose folder it stands in.
+ * Exact spelling only.
+ */
+export function workFolderFile(below: readonly string[]): string | null {
+  const folder = below.slice(0, -1);
+  const token = folder.at(-1);
+  if (token === undefined) return null;
+  for (const sectionFolder of [null, folder.at(-2) ?? null]) {
+    const names = workFolderNames(token, sectionFolder);
+    if (names !== null && names.length === folder.length && names.every((name, i) => name === folder[i])) return below.at(-1)!;
+  }
+  return null;
 }
 
 /**
@@ -982,8 +1066,10 @@ export function actionRecordFile(id: string, sectionFolder: string | null, root:
  * characters, known only to that action, so it is never put in an error.
  */
 export function actionWorkDir(token: string, sectionFolder: string | null, root: string = projectRoot()): string {
-  if (!WORK_TOKEN.test(token)) throw new Error('not a work-folder token: 32 lowercase hex characters are expected');
-  return path.join(actionScopeDir(path.join(paperDir(root), 'work'), sectionFolder), token);
+  if (!isWorkToken(token)) throw new Error('not a work-folder token: 32 lowercase hex characters are expected');
+  const names = workFolderNames(token, sectionFolder);
+  if (names === null) throw new Error(`${JSON.stringify(sectionFolder)} is not a section folder name`);
+  return path.join(paperDir(root), ...names);
 }
 
 /** `<root>/.paper/gates/`: decisions waiting for a person's answer (bin/lib/gates.ts). */

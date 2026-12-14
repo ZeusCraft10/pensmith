@@ -70,9 +70,10 @@ test('intake\'s .paper/.gitignore keeps the added PDF texts (sources/) out of gi
 });
 
 test('a new paper\'s .gitignore keeps the work folders and the action records out of git', () => {
-  // work/ holds the briefs and the answers of the steps a model takes, each in
-  // a folder whose name only that step may know; actions/ holds the engine's
-  // record of each. Both are one working copy's and neither belongs in a commit.
+  // work/ holds the briefs and the answers of the steps a model takes, and the
+  // text shown before a question, each in a folder whose name only that step
+  // or question is told; actions/ holds the engine's record of each step. Both
+  // are one working copy's and neither belongs in a commit.
   const root = mkdtempSync(join(tmpdir(), 'pensmith-gitignore-work-'));
   runNew(root);
   const body = readFileSync(join(root, '.paper', '.gitignore'), 'utf8');

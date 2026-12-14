@@ -21,23 +21,28 @@ import { createHash } from 'node:crypto';
 import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative, sep } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { readBrief } from '../bin/lib/actions/brief.js';
-import { roleNamed } from '../bin/lib/actions/roles.js';
-import { closeAction, issueAgentAction, readActionRecord, requestOf, type Issued } from '../bin/lib/actions/store.js';
+import { ROLE_NAMES, roleNamed } from '../bin/lib/actions/roles.js';
+import { PaperLinkError } from '../bin/lib/atomic-write.js';
+import { closeAction, issueAgentAction, readActionRecord, requestOf, writeAttempt, type Issued } from '../bin/lib/actions/store.js';
 import { submitAction } from '../bin/lib/actions/submit.js';
 import type { AgentAction } from '../bin/lib/actions/types.js';
 import { importBibliography, updateLibrary } from '../bin/lib/library.js';
 import { tryAcquire } from '../bin/lib/lock.js';
-import { numberOutline, writeOutline } from '../bin/lib/outline-store.js';
+import { numberOutline, writeOutline, type ProposedOutline } from '../bin/lib/outline-store.js';
 import { lastCheckedOutline } from '../bin/lib/outline-read.js';
 import { renderPlan, sectionEntry } from '../bin/lib/plan-store.js';
 import { parseFrontmatter } from '../bin/lib/frontmatter.js';
 import { isolatedCliEnv, type CliStreams } from './lib/cli-env.js';
-import { fileHashes } from './lib/files.js';
+import { fileHashes, gitIgnored } from './lib/files.js';
+import { runToolHook, toolDecision } from './lib/hook.js';
+import { hookPayload, withToolPath } from './lib/hook-payload.js';
+import { keepOutlineProposal } from './lib/paper-stages.js';
 import { corpusEntries } from './lib/verify-cli.js';
+import { MAX_WORK_ATTEMPTS } from '../bin/lib/paths.js';
 
 const PENSMITH_TS = fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url));
 const TSX_LOADER = import.meta.resolve('tsx');
@@ -88,6 +93,18 @@ const FOLDER = '01-arrays';
 
 interface Paper { root: string; paper: string; slug: string; folder: string; section: string; plan: string }
 
+/** The outline of the paper below, as its author proposes one; section 1's slug is `slug`, and `purpose` its purpose. */
+function twoSections(slug: string, purpose = 'Section 1.'): ProposedOutline {
+  return {
+    title: 'Two Recorded Works',
+    thesis: 'Each section draws on its own sources.',
+    sections: [
+      { slug, title: 'Array Computing', purpose, depends_on: [], word_target: 300, assigned_sources: ['numpy-braced'], counterargument: false },
+      { slug: 'encyclopedia', title: 'The DNA Encyclopedia', purpose: 'Section 2.', depends_on: [], word_target: 300, assigned_sources: ['encode-doi'], counterargument: false },
+    ],
+  };
+}
+
 /**
  * A two-section paper whose first section is planned: the outline and the
  * library written by their stores, PLAN.md by the planner's own renderer.
@@ -95,14 +112,7 @@ interface Paper { root: string; paper: string; slug: string; folder: string; sec
  */
 async function plannedPaper(assigned: readonly string[] = ['numpy-braced'], slug: string = 'arrays'): Promise<Paper> {
   const root = mkdtempSync(join(tmpdir(), 'pensmith-submit-'));
-  await writeOutline(root, numberOutline({
-    title: 'Two Recorded Works',
-    thesis: 'Each section draws on its own sources.',
-    sections: [
-      { slug, title: 'Array Computing', purpose: 'Section 1.', depends_on: [], word_target: 300, assigned_sources: ['numpy-braced'], counterargument: false },
-      { slug: 'encyclopedia', title: 'The DNA Encyclopedia', purpose: 'Section 2.', depends_on: [], word_target: 300, assigned_sources: ['encode-doi'], counterargument: false },
-    ],
-  }));
+  await writeOutline(root, numberOutline(twoSections(slug)));
   await updateLibrary(root, (lib, at) => importBibliography(lib, corpusEntries(['numpy-braced', 'encode-doi']), at, 'refs.bib'));
   const paper = join(root, '.paper');
   const folder = `01-${slug}`;
@@ -241,6 +251,29 @@ test('an unrelated source added to the library, or a new status line in the plan
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(printed(r), { accepted: true, gaps: 1 });
   assert.equal(statusOf(p), 'written');
+});
+
+test('an approved outline that changes only the section\'s purpose supersedes the open drafter action: its prompt is not the one asked now', async () => {
+  const p = await plannedPaper();
+  const action = await issue(p);
+  answer(action, GOOD);
+  // A replacement outline kept for the user's approval, as `outline --force` keeps one: the same sections, and section 1 for a new purpose.
+  const purpose = 'Section 1, now for the history of array programming.';
+  const proposal = twoSections(p.slug, purpose);
+  const { record: kept } = await keepOutlineProposal(p.root, proposal, true);
+  const approved = cli(p.root, ['gate', 'answer', kept.ref, 'approve']);
+  assert.equal(approved.status, 0, approved.stdout + approved.stderr);
+  assert.equal(sectionEntry(lastCheckedOutline(p.root), 1, p.slug).purpose, purpose, 'the approval applied the new purpose');
+
+  const r = cli(p.root, ['submit', action.id]);
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stderr, /no longer current/);
+  assert.equal(record(p, action)['status'], 'superseded');
+  assert.ok(!existsSync(join(p.section, 'DRAFT.md')), 'no draft was written');
+
+  const next = await issue(p);
+  assert.notEqual(next.id, action.id, 'a new action, not the old one handed out again');
+  assert.ok(readFileSync(next.brief, 'utf8').includes(purpose), 'its brief asks for the section as the outline now has it');
 });
 
 test('with none of its assigned sources in the library a drafter is not issued, and an issued one is refused', async () => {
@@ -443,6 +476,23 @@ test('an answer that fails the schema gives attempt 2: a new brief with the firs
   const stale = cli(p.root, ['submit', action.id]);
   assert.equal(stale.status, 1, stale.stderr);
   assert.equal(printed(stale)['next'], 'stop');
+});
+
+test('a next attempt\'s brief is written only after the brief it replaces is read, so one linked out of .paper/ is refused as a read', async () => {
+  const p = await plannedPaper();
+  const action = await issue(p);
+  const outside = join(mkdtempSync(join(tmpdir(), 'pensmith-submit-outside-')), 'BRIEF.md');
+  writeFileSync(outside, 'NOT THE PAPER\'S\n');
+  rmSync(action.brief);
+  symlinkSync(outside, action.brief);
+  const rec = readActionRecord(p.root, action.id);
+  assert.ok(rec, 'the action has its record');
+  await assert.rejects(
+    writeAttempt(p.root, rec, 2, { system: 'sys', user: 'user' }),
+    (e: unknown) => e instanceof PaperLinkError && e.op === 'read' && e.message.startsWith(`refused to read ${action.brief}:`),
+  );
+  assert.equal(readFileSync(outside, 'utf8'), 'NOT THE PAPER\'S\n', 'the file outside is not written');
+  assert.ok(fs.lstatSync(action.brief).isSymbolicLink(), 'the link is left for the user to replace');
 });
 
 test('attempt 2 is accepted when it is right', async () => {
@@ -972,11 +1022,8 @@ test('a .gitignore that takes the records back in with a line below the engine\'
   const action = await issue(p);
   assert.equal(readFileSync(gitignore, 'utf8'), own);
 
-  assert.equal(spawnSync('git', ['init', '-q'], { cwd: p.root }).status, 0);
-  // check-ignore exits 0 for a path that is ignored and 1 for one that is not.
-  const ignored = (file: string): number | null => spawnSync('git', ['check-ignore', '-q', '--no-index', relative(p.root, file)], { cwd: p.root }).status;
-  assert.equal(ignored(join(p.paper, 'actions', 'sections', p.folder, `${action.id}.json`)), 1, 'the record is not ignored');
-  assert.equal(ignored(action.brief), 0, 'the brief is');
+  assert.equal(gitIgnored(p.root, join(p.paper, 'actions', 'sections', p.folder, `${action.id}.json`)), false, 'the record is not ignored');
+  assert.equal(gitIgnored(p.root, action.brief), true, 'the brief is');
 });
 
 test('an error from the engine’s own checks is not taken for a deep answer: submit fails and uses no attempt', async () => {
@@ -1000,4 +1047,34 @@ test('an error from the engine’s own checks is not taken for a deep answer: su
   const rec = record(p, action) as { status: string; attempt: number; refused?: unknown[] };
   assert.deepEqual([rec.status, rec.attempt], ['open', 1], 'no attempt was used');
   assert.equal((rec.refused ?? []).length, 0, 'nothing was recorded as a refused answer');
+});
+
+// ---- the engine and the file-tool guard ----
+
+test('the guard lets the worker write the answer file the engine names for every attempt, beside the brief the engine wrote, and read both', async () => {
+  // The engine names the work folder's files (bin/lib/actions/store.ts) and
+  // the plugin's guard decides the worker's calls on them (hooks/guard.ts):
+  // the two are run together here, the guard as the plugin ships it.
+  const p = await plannedPaper();
+  const action = await issue(p);
+  const guard = (fixture: string, target: string): string =>
+    toolDecision(runToolHook({ built: 'dist/guard.mjs' }, JSON.stringify(withToolPath(hookPayload(fixture, { project: p.root }), target)))).decision;
+  const attempts = roleNamed('section-drafter')!.maxAttempts;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    const { output } = howToAnswer(action);
+    assert.equal(guard('pretooluse-write-worker-output.json', output), 'allow', `attempt ${attempt}: the worker may write the file its brief names`);
+    assert.equal(guard('pretooluse-read-worker-brief.json', action.brief), 'none', `attempt ${attempt}: the worker may read its brief`);
+    assert.equal(guard('pretooluse-read-worker-brief.json', output), 'none', `attempt ${attempt}: the worker may read what it wrote`);
+    // An answer that fails the schema moves the action to its next attempt, or ends it.
+    answer(action, { draft: GOOD_DRAFT, gaps: 'none', verdict: 'OK' });
+    const outcome = await submitAction(p.root, action.id);
+    assert.equal(outcome.kind, attempt < attempts ? 'repair' : 'failed', `attempt ${attempt}`);
+  }
+});
+
+test('every role takes no more answers than the guard lets a worker write', () => {
+  for (const name of ROLE_NAMES) {
+    const role = roleNamed(name)!;
+    assert.ok(role.maxAttempts >= 1 && role.maxAttempts <= MAX_WORK_ATTEMPTS, `${name} takes ${role.maxAttempts} answers`);
+  }
 });

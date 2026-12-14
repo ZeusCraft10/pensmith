@@ -37,14 +37,15 @@ import path from 'node:path';
 import { z } from 'zod';
 import { loadPrompt, interpolate } from '../lib/prompt-loader.js';
 import { mergeCandidates, updateLibrary } from '../lib/library.js';
-import { paperDir, paperIntakeFile, projectRoot } from '../lib/paths.js';
+import { paperDir, projectRoot } from '../lib/paths.js';
 import { SourceCandidateSchema, type SourceCandidate } from '../lib/schemas/source-candidate.js';
 import { complete, modelUnavailable, refuseNoModel } from '../lib/anthropic.js';
 import { insideClaudeCode, refuseInsideClaudeCode } from '../lib/host.js';
 import { ask, canAskInTerminal } from '../lib/prompts.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
-import { closeGate, gateStillApplies, openGate, readGate, stopForAnswer, type GateRecord } from '../lib/gates.js';
-import { fileSha256 } from '../lib/verify/verification-record.js';
+import { closeGate, gateStillApplies, openGate, readGate, stopForAnswer, type CapturedBy, type GateRecord } from '../lib/gates.js';
+import { capturedByOf, recordApproval } from '../lib/approvals.js';
+import { researchBinding } from '../lib/gate-binding.js';
 import { escapeTemplateTokens } from '../lib/intake-parse.js';
 import { readIntake } from '../lib/intake-record.js';
 import { RegistriesUnreachableError, runResearchOrchestrator, SourceEvaluationError } from '../lib/research-orchestrator.js';
@@ -84,11 +85,6 @@ function noneChosenBecause(kept: { evaluated: boolean; kept_none?: boolean | und
   if (kept.evaluated) return null;
   if (kept.kept_none === undefined) return 'The source evaluator chose none of them';
   return kept.kept_none ? 'The source evaluator kept none of them' : 'The source evaluator gave no usable answer';
-}
-
-/** What a kept choice is about: the intake research was asked for. */
-function intakeFingerprint(root: string): string | null {
-  return fileSha256(paperIntakeFile(root)) ?? fileSha256(path.join(paperDir(root), 'INTAKE.md'));
 }
 
 /** The scope labelled `label`, or the first scope when none is. */
@@ -288,7 +284,8 @@ export const researchCommand = defineCommand({
     const bibPath = path.join(paperDir(), 'CITATIONS.bib');
     const risPath = path.join(paperDir(), 'CITATIONS.ris');
     const root = projectRoot();
-    const binding = { intake_sha256: intakeFingerprint(root) };
+    // What a kept choice is about: the intake research was asked for.
+    const binding = researchBinding(root);
 
     // A list of candidates kept for the author's choice: take their answer,
     // ask at a terminal, or show the same list again. Nothing is searched or
@@ -296,6 +293,8 @@ export const researchCommand = defineCommand({
     // --yolo starts afresh.
     let finalCandidates: SourceCandidate[] | null = null;
     let candidates: SourceCandidate[] = [];
+    // How the author's choice of sources was given, and the kept decision it answers; null when nobody chose.
+    let sourcesChosen: { ref: string | null; capturedBy: CapturedBy } | null = null;
     const keptList = readGate(root, 'research-candidates');
     if (keptList && !yolo) {
       const kept = KeptCandidatesSchema.safeParse(keptList.payload);
@@ -304,6 +303,7 @@ export const researchCommand = defineCommand({
         if (!keptList.answer && !canAskInTerminal(process.stdout)) return showCandidates(keptList, kept.data);
         const keys = keptList.answer ? keptList.answer.options : await askCandidates(candidates, kept.data.evaluated);
         finalCandidates = candidatesNamed(candidates, keys);
+        sourcesChosen = { ref: keptList.ref, capturedBy: capturedByOf(keptList) };
       }
     }
     // A new search has a model propose its scope and screen what it finds.
@@ -313,7 +313,10 @@ export const researchCommand = defineCommand({
     if (finalCandidates === null && !isOfflineMode() && insideClaudeCode()) {
       return refuseInsideClaudeCode('pensmith research', SCREENS);
     }
-    if (keptList) await closeGate(root, 'research-candidates');
+    // A kept list that is answered here stays until its approval line is
+    // written below, so a line that cannot be written leaves it to answer again.
+    const fromKeptList = finalCandidates !== null;
+    if (keptList && !fromKeptList) await closeGate(root, 'research-candidates');
 
     if (finalCandidates === null) {
       // Offline (--offline / --dry-run): searching is nothing but network
@@ -345,6 +348,8 @@ export const researchCommand = defineCommand({
       // ── The search scope: one kept for the author's choice, else the
       //    topic disambiguator's. ──
       let chosenScope: Scope | null = null;
+      // How the author's choice of scope was given, and among which scopes; null when there was one scope and nothing to choose.
+      let scopeChosen: { ref: string | null; capturedBy: CapturedBy; among: Scope[] } | null = null;
       const keptScope = readGate(root, 'research-scope');
       if (keptScope && !yolo) {
         const kept = ScopesSchema.safeParse(keptScope.payload);
@@ -361,9 +366,12 @@ export const researchCommand = defineCommand({
           limit = queryLimit(queries);
           if (limit === null) return refuseQueries(queries, true);
           chosenScope = keptScope.answer ? scopeNamed(kept.data.scopes, keptScope.answer.options[0]) : await askScope(kept.data.scopes);
+          scopeChosen = { ref: keptScope.ref, capturedBy: capturedByOf(keptScope), among: kept.data.scopes };
         }
       }
-      if (keptScope) await closeGate(root, 'research-scope');
+      // As for the list: a kept scope that is chosen here stays until its line is written.
+      const fromKeptScope = chosenScope !== null;
+      if (keptScope && !fromKeptScope) await closeGate(root, 'research-scope');
 
       if (chosenScope === null) {
         const scopes = await proposeScopes(topic, discipline, assignment);
@@ -376,8 +384,18 @@ export const researchCommand = defineCommand({
             return showScopes(await openScopeGate(root, scopes, binding, queries), scopes);
           }
           chosenScope = await askScope(scopes);
+          scopeChosen = { ref: null, capturedBy: 'terminal', among: scopes };
+        } else if (scopes.length > 1) {
+          scopeChosen = { ref: null, capturedBy: 'yolo', among: scopes };
         }
       }
+      // The choice goes on record, with how it was given, before it is searched under. A
+      // scope's label is a model's text, so the line names the scope by its place in the list.
+      if (scopeChosen) {
+        const option = `scope ${scopeChosen.among.indexOf(chosenScope) + 1}`;
+        await recordApproval(root, { gate: 'research-scope', ref: scopeChosen.ref, options: [option], capturedBy: scopeChosen.capturedBy });
+      }
+      if (fromKeptScope) await closeGate(root, 'research-scope');
 
       // ── Step 4: Live discovery — runResearchOrchestrator ──
       // When the source evaluator gives no usable answer, or keeps none,
@@ -450,8 +468,16 @@ export const researchCommand = defineCommand({
           return showCandidates(record, kept);
         }
         finalCandidates = candidatesNamed(candidates, await askCandidates(candidates, evaluated));
+        sourcesChosen = { ref: null, capturedBy: 'terminal' };
+      } else if (candidates.length > 0) {
+        sourcesChosen = { ref: null, capturedBy: 'yolo' };
       }
     }
+    // Sources kept go on record, with how the choice was given, before the library takes them. Keeping none is no approval.
+    if (sourcesChosen && finalCandidates.length > 0) {
+      await recordApproval(root, { gate: 'research-candidates', ref: sourcesChosen.ref, options: finalCandidates.map((c) => c.citekey), capturedBy: sourcesChosen.capturedBy });
+    }
+    if (fromKeptList) await closeGate(root, 'research-candidates');
 
     if (finalCandidates.length === 0) {
       process.stderr.write(

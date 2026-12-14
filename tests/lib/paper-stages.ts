@@ -18,12 +18,16 @@
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { currentCompileSha256 } from '../../bin/lib/compile-manifest.js';
 import { computeDraftHash } from '../../bin/lib/draft-hash.js';
 import { writeExportRecord } from '../../bin/lib/export-record.js';
+import { exportBinding } from '../../bin/lib/gate-binding.js';
+import { openGate, type GateRecord } from '../../bin/lib/gates.js';
 import type { NetworkMode } from '../../bin/lib/network-mode.js';
+import type { ProposedOutline } from '../../bin/lib/outline-store.js';
 import { recordReviseOutcome } from '../../bin/lib/revise-outcome.js';
 import type { AttentionCode } from '../../bin/lib/router.js';
-import { sha256 } from '../../bin/lib/verify/verification-record.js';
+import { fileSha256, sha256 } from '../../bin/lib/verify/verification-record.js';
 import { writeCompileManifestFixture, writeVerificationFixture, type VerificationSpec } from './verification-fixture.js';
 
 export const SECTIONS = [{ n: 1, slug: 'intro' }, { n: 2, slug: 'body' }];
@@ -73,9 +77,13 @@ export function paper(specs: Partial<Record<number, SectionSpec>> = {}): string 
   return root;
 }
 
-/** Compile `root` as compile would record it: .paper/DRAFT.md from the section drafts, and the manifest. */
-export async function compiled(root: string): Promise<string> {
-  writeFileSync(join(root, '.paper', 'DRAFT.md'), '# Paper\n\nSection 1 rests on prior work [@a2020].\n\nSection 2 rests on prior work [@a2020].\n');
+/**
+ * Compile `root` as compile would record it: .paper/DRAFT.md from the section
+ * drafts (`draft`, by default what the default sections compile to), and the
+ * manifest.
+ */
+export async function compiled(root: string, draft = '# Paper\n\nSection 1 rests on prior work [@a2020].\n\nSection 2 rests on prior work [@a2020].\n'): Promise<string> {
+  writeFileSync(join(root, '.paper', 'DRAFT.md'), draft);
   await writeCompileManifestFixture(root, SECTIONS);
   return root;
 }
@@ -119,10 +127,11 @@ export const PLANTED = 'zebra-quagga';
 
 /**
  * The action `next --json` hands out at a stage: a step the engine runs (its
- * verb and arguments), or a stop by its code, with the step it sends to a
- * terminal when it sends one.
+ * verb and arguments), a stop by its code, with the step it sends to a
+ * terminal when it sends one, or a question for the user by its gate, with
+ * the command at whose prompt a terminal asks it.
  */
-export type Expected = { run: string[] } | { stop: string; terminal?: string[] };
+export type Expected = { run: string[] } | { stop: string; terminal?: string[] } | { gate: string; terminal: string[] };
 
 export interface Stage {
   name: string;
@@ -134,6 +143,8 @@ export interface Stage {
   env?: Record<string, string>;
   /** What `next --json` hands out here. A fixture that drifts to another step fails on this, not in silence. */
   expects: Expected;
+  /** What it hands out inside Claude Code, where that is not the same: a question it cannot take the answer to there. */
+  insideClaudeCode?: Expected;
   /** What the router says on a terminal's stderr about a file it could not read, when it says anything. */
   diagnostic?: RegExp;
 }
@@ -170,6 +181,137 @@ export function draftedUnderLongSlug(): string {
   writeFileSync(join(sdir, 'PLAN.md'), `---\nsection: 1\nslug: ${LONG_SLUG}\nstatus: written\nassigned_sources: [a2020]\n---\n`);
   writeFileSync(join(sdir, 'DRAFT.md'), 'Prior work [@a2020].\n');
   return root;
+}
+
+// ---- decisions waiting for the user's answer ----
+//
+// A step that had no terminal to ask in keeps what it proposed in
+// .paper/gates/ (bin/lib/gates.ts). These leave the record such a run leaves,
+// written through the production builder, bound to the paper's files as they
+// are: the hashes are worked out here by hand, so the engine's own account of
+// what a decision is about is checked against them.
+
+/** An outline as its author proposes one, with a section for each title. */
+export function proposedOutline(titles: readonly string[]): ProposedOutline {
+  return {
+    title: 'Islands and Holes',
+    thesis: 'A large enough point set holds an empty polygon.',
+    sections: titles.map((title, i) => ({
+      slug: `part-${i + 1}`, title, purpose: `What part ${i + 1} is for.`, depends_on: [], word_target: 300, assigned_sources: [], counterargument: false,
+    })),
+  };
+}
+
+/** A researched paper whose proposed outline, with these section titles, waits for the user's approval. */
+export async function outlineWaiting(titles: readonly string[] = ['Introduction', 'Methods'], files: Record<string, string> = {}): Promise<{ root: string; record: GateRecord }> {
+  return keepOutlineProposal(started({ 'RESEARCH.md': '# Research\n', ...files }), proposedOutline(titles), false);
+}
+
+/**
+ * A paper with an outline and section 1 still to plan, whose proposed
+ * replacement outline (asked for with --force), with these section titles,
+ * waits for the user's approval. The router's next step is to plan section 1.
+ */
+export async function replacementWaiting(titles: readonly string[] = ['Introduction', 'Methods']): Promise<{ root: string; record: GateRecord }> {
+  return keepOutlineProposal(noDraft('stub'), proposedOutline(titles), true);
+}
+
+/** Keep `proposal` in `root` for the user's approval, as outline does with no terminal to ask in, made with or without --force. */
+export async function keepOutlineProposal(root: string, proposal: ProposedOutline, force: boolean): Promise<{ root: string; record: GateRecord }> {
+  const pdir = join(root, '.paper');
+  const titles = proposal.sections.map((s) => s.title);
+  const record = await openGate(root, {
+    gate: 'outline',
+    args: { force, 'no-counter': false },
+    summary: `Approve this outline of ${titles.length} section(s) and write OUTLINE.md?`,
+    options: ['approve', 'reject'],
+    default: ['reject'],
+    binding: {
+      intake_sha256: fileSha256(join(pdir, 'INTAKE.json')),
+      outline_json_sha256: fileSha256(join(pdir, 'OUTLINE.json')),
+      outline_md_sha256: fileSha256(join(pdir, 'OUTLINE.md')),
+    },
+    payload: { proposal },
+    shown: { pending: 'outline-approval', extra: { outline: titles.map((t, i) => `${i + 1}. ${t}`).join('\n') } },
+  });
+  return { root, record };
+}
+
+/** A started paper whose search scopes, with these labels, wait for the user's choice. */
+export async function scopesWaiting(labels: readonly string[]): Promise<{ root: string; record: GateRecord }> {
+  const root = started();
+  const scopes = labels.map((label, i) => ({ label, queries: [`query ${i + 1}`] }));
+  const record = await openGate(root, {
+    gate: 'research-scope',
+    args: {},
+    summary: 'Which search scope should research use?',
+    options: scopes.map((sc) => sc.label),
+    default: [scopes[0]!.label],
+    binding: { intake_sha256: null },
+    payload: { scopes },
+    shown: { pending: 'research-scope', extra: { scopes } },
+  });
+  return { root, record };
+}
+
+/** A started paper whose candidate sources, with these citation keys, wait for the user's choice; the evaluator kept `recommended` of them. */
+export async function candidatesWaiting(keys: readonly string[], title: string, recommended: readonly string[] = keys): Promise<{ root: string; record: GateRecord }> {
+  const root = started();
+  const candidates = keys.map((citekey, i) => ({ source: 'openalex', citekey, title: `${title} ${i + 1}`, authors: ['Doe, Jane'], year: 2020, doi: `10.1000/c${i + 1}` }));
+  const kept = { candidates, evaluated: true, scope: 'The first scope' };
+  const record = await openGate(root, {
+    gate: 'research-candidates',
+    args: {},
+    summary: `Which of the ${keys.length} candidate sources should the library keep?`,
+    options: [...keys],
+    multiple: true,
+    default: [...recommended],
+    binding: { intake_sha256: null },
+    payload: kept,
+    shown: { pending: 'research-candidates', extra: { scope: kept.scope, evaluated: true, candidates: candidates.map((c) => ({ key: c.citekey, source: c.source, title: c.title })) } },
+  });
+  return { root, record };
+}
+
+/** A paper whose section 1 has a fabricated citation, with a proposed swap of `flagged` for `replacement` waiting for the user's approval. */
+export async function repairWaiting(flagged = 'a2020', replacement = 'b2021'): Promise<{ root: string; record: GateRecord }> {
+  const root = paper({ 1: { status: 'failed', record: { citations: [{ citekey: 'a2020', verdict: 'FABRICATED', reason: 'no record found' }] } } });
+  const sdir = sectionFolder(root, 1);
+  const record = await openGate(root, {
+    gate: 'revise',
+    n: 1,
+    args: { n: 1, slug: 'intro', revise: true },
+    summary: `Apply this swap of [@${flagged}] in section 1?`,
+    options: ['approve', 'reject'],
+    default: ['reject'],
+    binding: { draft_sha256: fileSha256(join(sdir, 'DRAFT.md')), verification_sha256: fileSha256(join(sdir, 'VERIFICATION.md')) },
+    payload: { proposal: { action: 'swap', replacement_citekey: replacement, new_sentence: null, rationale: `It supports the claim. ${PLANTED}` } },
+    shown: { pending: 'revise-approval', extra: { section: 1, flagged_citekey: flagged, change: `- prior work [@${flagged}]\n+ prior work [@${replacement}]` } },
+  });
+  return { root, record };
+}
+
+/** A compiled paper whose export, in `format`, waits for the user's confirmation, with `unsupported` advisory warnings. */
+export async function exportWaiting(format = 'md', unsupported: readonly string[] = []): Promise<{ root: string; record: GateRecord }> {
+  const root = await compiled(paper());
+  const pdir = join(root, '.paper');
+  const compile = currentCompileSha256(root);
+  if (compile === null) throw new Error('the compile this paper was given does not match its sections');
+  const record = await openGate(root, {
+    gate: 'export',
+    args: { format, raw: false },
+    summary: `Export .paper/DRAFT.md as ${format}? No advisory issues were found.`,
+    options: ['export', 'cancel'],
+    default: ['cancel'],
+    // As done binds it: to the compiled draft, the bibliography, the format and the compile it is of.
+    binding: exportBinding(readFileSync(join(pdir, 'DRAFT.md')), readFileSync(join(pdir, 'CITATIONS.bib'), 'utf8'), format, false, null, compile),
+    payload: { pass4Results: [], plagiarismResults: [], honestyReport: 'GPTZero: not scored.', honestySkip: 'no-key', humanized: false },
+    shown: {
+      pending: 'export-confirmation',
+      extra: { needs_confirmation: true, issues: { unsupported: [...unsupported], claims_not_judged: 0, orphan_claims: 0, plagiarism_hits: [], plagiarism_not_checked: 0 } },
+    },
+  });
+  return { root, record };
 }
 
 /**
@@ -312,5 +454,28 @@ export const JOURNEY: readonly Stage[] = [
   { name: 'every section verified, nothing compiled', build: () => paper(), expects: { run: ['compile'] } },
   { name: 'compiled', build: () => compiled(paper()), expects: { run: ['done'] } },
   { name: 'exported', build: async () => exported(await compiled(paper())), expects: { stop: 'exported' } },
+  // A decision a step left for the user is asked before anything else is done.
+  { name: 'a proposed outline waiting for approval', build: async () => (await outlineWaiting()).root, expects: { gate: 'outline', terminal: ['outline'] } },
+  // Kept under --force, the proposal is still asked at the prompt of plain `outline`: with --force that command makes a new one.
+  {
+    name: 'a proposed replacement outline waiting for approval, with a section ready to plan',
+    build: async () => (await replacementWaiting()).root,
+    expects: { gate: 'outline', terminal: ['outline'] },
+  },
+  // Research goes on from a chosen scope by screening what it finds, which needs a model: inside Claude Code the choice is sent to a terminal.
+  {
+    name: 'search scopes waiting for a choice',
+    build: async () => (await scopesWaiting(['Tidal flows', 'Barrage policy'])).root,
+    expects: { gate: 'research-scope', terminal: ['research'] },
+    insideClaudeCode: { stop: 'role_not_migrated', terminal: ['research'] },
+  },
+  { name: 'a citation repair waiting for approval', build: async () => (await repairWaiting()).root, expects: { gate: 'revise-1', terminal: ['plan', '1', '--revise'] } },
+  // The export is confirmed by the user and by no one for them: where nothing can show that they did, it is sent to a terminal.
+  {
+    name: 'an export waiting for confirmation',
+    build: async () => (await exportWaiting()).root,
+    expects: { gate: 'export', terminal: ['done', '--format', 'md'] },
+    insideClaudeCode: { stop: 'gate_needs_terminal', terminal: ['done', '--format', 'md'] },
+  },
   ...Object.entries(ATTENTION_STAGES).map(([code, stage]) => ({ ...stage, expects: { stop: code } })),
 ];

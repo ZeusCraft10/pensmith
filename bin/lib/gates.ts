@@ -15,15 +15,32 @@
 // Running the verb again before it is answered shows the same decision
 // without redoing the work. A record whose files changed since is dropped and
 // the work done afresh. Nothing here ever suggests --yolo.
+//
+// Inside Claude Code a decision that takes no answer given there (the export,
+// with pensmith's hooks not running) is kept for a terminal instead: step 1
+// ends with the words the action stream's stop uses, no JSON line naming
+// `gate answer`, and exit 2.
+//
+// `pensmith next --json` hands a waiting decision out as a question
+// (actions/show.ts builds it). What was asked is then written into the record
+// word for word, with the session it was handed to, so that whoever checks
+// an answer can hold it to the question the user was shown. An answer is
+// recorded with how it was given (`captured_by`): at a terminal, on a command
+// line, by pensmith's hook from the dialog, by `--yolo`, or relayed by Claude
+// with nothing to confirm it.
 
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { z } from 'zod';
+import { QUESTION_OPTIONS, QuestionSchema } from './actions/types.js';
 import { readdirOrNullSync, removePath } from './atomic-write.js';
-import { EXIT_NEEDS_ANSWER } from './exit-codes.js';
+import { deepEqual } from './deep-equal.js';
+import { EXIT_NEEDS_ANSWER, EXIT_REFUSED } from './exit-codes.js';
+import { hooksRunning, insideClaudeCode } from './host.js';
 import { readJsonRecord, writeJsonRecord } from './json-record.js';
-import { paperGatesDir } from './paths.js';
+import { paperDir, paperGatesDir, workFolderFile } from './paths.js';
 import { andList } from './verify/verdict-rows.js';
 import { sha256 } from './verify/verification-record.js';
+import { writeWorkFile } from './work-file.js';
 
 /** The gates that wait this way, and the verb that owns each. */
 export const GATE_VERBS = {
@@ -61,7 +78,70 @@ export const YOLO_HELP = `Skip approval of ${andList(Object.values(YOLO_APPROVES
 export const YOLO_HELP_ALL_COMMANDS =
   `Skip approval of ${andList([...Object.values(YOLO_APPROVES), "sketch's thesis"])}; add does not ask about a remap. ${YOLO_NEVER}`;
 
-const GATE_NAMES = Object.keys(GATE_VERBS) as [GateName, ...GateName[]];
+/** Every gate's name, for a schema's enum: the gate record's and APPROVALS.log's. */
+export const GATE_NAMES = Object.keys(GATE_VERBS) as [GateName, ...GateName[]];
+
+/**
+ * The labels each gate's question offers, in order. They are fixed here, so
+ * that a label is never a model's text and never holds a comma (the dialog
+ * joins several answers with one). A scope question offers as many of its
+ * three as there are scopes.
+ */
+export const GATE_LABELS = {
+  outline: ['Approve', 'Revise'],
+  'research-scope': ['Scope 1', 'Scope 2', 'Scope 3'],
+  'research-candidates': ['Keep recommended', 'Keep all', 'Keep none'],
+  revise: ['Apply', 'Reject'],
+  export: ['Export', 'Not yet'],
+} as const satisfies Record<GateName, readonly [string, string, ...string[]]>;
+
+/**
+ * The gates whose answer Claude may relay when nothing can confirm it (a
+ * session pensmith's hooks keep no record of). The export is not one: what
+ * leaves the paper is confirmed by the user, or not at all.
+ */
+const RELAYED_ANSWER_TAKEN: Readonly<Record<GateName, boolean>> = {
+  outline: true,
+  'research-scope': true,
+  'research-candidates': true,
+  revise: true,
+  export: false,
+};
+
+/**
+ * The gates whose answer is applied by a step that asks a model: a chosen
+ * scope is searched under, and what the search finds is screened by one.
+ * Inside Claude Code pensmith calls no model, so such a decision is neither
+ * asked nor finished there; it is sent to a terminal. The other gates apply
+ * what was kept for them.
+ */
+const APPLIED_WITH_A_MODEL: Readonly<Record<GateName, boolean>> = {
+  outline: false,
+  'research-scope': true,
+  'research-candidates': false,
+  revise: false,
+  export: false,
+};
+
+/** How an answer reached the engine. */
+export const CAPTURED_BY = ['terminal', 'command_line', 'hook', 'yolo', 'model_attested'] as const;
+export type CapturedBy = (typeof CAPTURED_BY)[number];
+
+/** A question as it was handed out, word for word (its question ends in its ` [ref: <ref>]`). */
+const IssuedSchema = QuestionSchema.extend({
+  /** The files written for the user to read first, as paths below `.paper/`. */
+  show: z.array(z.string().min(1)),
+});
+export type IssuedQuestion = z.infer<typeof IssuedSchema>;
+
+/** Who a question was handed to. */
+const IssuedToSchema = z.object({
+  /** The Claude Code session that asked for it last; null in a terminal. */
+  session_id: z.string().min(1).nullable(),
+  /** Whether pensmith's hooks kept a record of a session it was handed to. Once true it stays true. */
+  hooks: z.boolean(),
+}).strict();
+export type IssuedTo = z.infer<typeof IssuedToSchema>;
 
 /** One gate's file name: its name, and for a per-section gate the section number. */
 const GATE_ID = /^[a-z-]+(?:-\d{1,2})?$/;
@@ -91,7 +171,14 @@ export const GateRecordSchema = z.object({
    * written has none; it is still read, listed and answered.
    */
   shown: z.object({ pending: z.string().min(1), extra: z.record(z.string(), z.unknown()) }).strict().optional(),
-  answer: z.object({ options: z.array(z.string()), answered_at: z.string().min(1) }).strict().optional(),
+  /** The question `next --json` handed out for this decision; none until it has. */
+  issued: IssuedSchema.optional(),
+  issued_to: IssuedToSchema.optional(),
+  /**
+   * The answer, and how it was given. A record answered by a build from
+   * before the origin was kept has none.
+   */
+  answer: z.object({ options: z.array(z.string()), answered_at: z.string().min(1), captured_by: z.enum(CAPTURED_BY).optional() }).strict().optional(),
 }).strict();
 
 export type GateRecord = z.infer<typeof GateRecordSchema>;
@@ -125,6 +212,8 @@ export async function openGate(paperRoot: string, spec: OpenGate): Promise<GateR
   const id = gateId(spec.gate, spec.n);
   const created_at = new Date().toISOString();
   const ref = `${id}-${sha256(JSON.stringify({ id, created_at, binding: spec.binding, payload: spec.payload })).slice(0, 12)}`;
+  // The decision this one replaces takes the text shown for it with it.
+  await removeShown(paperRoot, gateFile(paperRoot, id));
   return writeJsonRecord(gateFile(paperRoot, id), GateRecordSchema, {
     $schemaVersion: 1,
     gate: spec.gate,
@@ -169,9 +258,134 @@ export function listGates(paperRoot: string): GateRecord[] {
     .sort((a, b) => a.created_at.localeCompare(b.created_at));
 }
 
-/** Remove the decision kept for `gate` (section `n`), answered or not. */
+/** Remove the files at `shown` (paths below `.paper/`), each with the work folder it is in. */
+async function removeShownFiles(paperRoot: string, shown: readonly string[]): Promise<void> {
+  for (const file of shown) {
+    // Only a file in a work folder of its own is ever removed with its folder, whatever the record says.
+    const below = file.split('/');
+    if (workFolderFile(below) !== null) await removePath(dirname(join(paperDir(paperRoot), ...below)));
+  }
+}
+
+/** Remove the text written to show before the question of the decision kept in `file`, if any was. */
+async function removeShown(paperRoot: string, file: string): Promise<void> {
+  await removeShownFiles(paperRoot, readGateFile(file)?.issued?.show ?? []);
+}
+
+/** Remove the decision kept for `gate` (section `n`), answered or not, and the text written to show before its question. */
 export async function closeGate(paperRoot: string, gate: GateName, n?: number): Promise<void> {
-  await removePath(gateFile(paperRoot, gateId(gate, n)));
+  const file = gateFile(paperRoot, gateId(gate, n));
+  await removeShown(paperRoot, file);
+  await removePath(file);
+}
+
+/**
+ * Write down the question about to be handed out for `record`: the text to
+ * show before it (`shownText`, at `issued.show`), then the question word for
+ * word in the record, and to whom it goes. A file already as given is not
+ * written again, so asking again changes nothing; a text shown for an earlier
+ * question that this one does not name is removed.
+ */
+export async function recordIssuedQuestion(paperRoot: string, record: GateRecord, issued: IssuedQuestion, to: IssuedTo, shownText: string | null): Promise<GateRecord> {
+  const [shown] = issued.show;
+  if (shown !== undefined && shownText !== null) await writeWorkFile(paperRoot, join(paperDir(paperRoot), ...shown.split('/')), shownText);
+  const issuedTo: IssuedTo = { session_id: to.session_id, hooks: to.hooks || record.issued_to?.hooks === true };
+  if (deepEqual([record.issued, record.issued_to], [issued, issuedTo])) return record;
+  await removeShownFiles(paperRoot, (record.issued?.show ?? []).filter((f) => !issued.show.includes(f)));
+  return writeJsonRecord(gateFile(paperRoot, record.id), GateRecordSchema, { ...record, issued, issued_to: issuedTo });
+}
+
+/**
+ * How an answer to `record` is taken inside Claude Code: from the dialog by
+ * pensmith's hook, when its hooks are running in the session or a question
+ * about it was handed out while they were (once so, always so); else as
+ * Claude relays it, where such an answer may be taken; else not there at all,
+ * only in a terminal. The action stream hands out the question, and
+ * `gate answer` takes or refuses an answer, by this one rule.
+ */
+export function insideCapture(record: GateRecord): 'hook' | 'model_attested' | 'terminal_only' {
+  if (record.issued_to?.hooks === true || hooksRunning()) return 'hook';
+  return RELAYED_ANSWER_TAKEN[record.gate] ? 'model_attested' : 'terminal_only';
+}
+
+/**
+ * Whether a decision of `gate` is settled inside Claude Code while pensmith's
+ * hooks keep no record of the session: Claude's relayed answer is taken, and
+ * the step that applies it asks no model. The others go to a terminal. The
+ * user documents name both lists, and tests/docs.test.ts holds them to this.
+ */
+export function settledInsideClaudeCode(gate: GateName): boolean {
+  return RELAYED_ANSWER_TAKEN[gate] && !APPLIED_WITH_A_MODEL[gate];
+}
+
+/** Whether the step that applies an answer to `record` asks a model (and so cannot finish inside Claude Code). */
+export function appliedWithAModel(record: GateRecord): boolean {
+  return APPLIED_WITH_A_MODEL[record.gate];
+}
+
+/** The labels the question for `record` offers: its gate's, and for a choice of scope as many as there are scopes. */
+export function gateLabels(record: GateRecord): string[] {
+  const labels: readonly string[] = GATE_LABELS[record.gate];
+  return record.gate === 'research-scope' ? labels.slice(0, Math.max(QUESTION_OPTIONS.min, record.options.length)) : [...labels];
+}
+
+/** The options of `record` that choosing `label` in its question stands for, or null when it is not one of its labels. */
+function optionsForLabel(record: GateRecord, label: string): string[] | null {
+  const at = gateLabels(record).indexOf(label);
+  if (at === -1) return null;
+  switch (record.gate) {
+    case 'outline':
+    case 'revise':
+    case 'export':
+    case 'research-scope':
+      // The first label says yes, the second no: the two options each of the first three keeps, in that
+      // order. A scope's label stands for the scope of its number.
+      return record.options[at] === undefined ? null : [record.options[at]];
+    case 'research-candidates':
+      return at === 0 ? [...record.default] : at === 1 ? [...record.options] : [];
+  }
+}
+
+/**
+ * What a `--yolo` the user typed answers `record` with: it approves the
+ * outline, the repair and the export, takes the first scope and keeps the
+ * sources the evaluator recommends. Null when there is nothing for it to
+ * approve: the evaluator recommended no source, so the choice stays the
+ * user's.
+ */
+export function yoloAnswer(record: GateRecord): string[] | null {
+  switch (record.gate) {
+    case 'outline':
+    case 'revise':
+    case 'export':
+    case 'research-scope':
+      return record.options[0] === undefined ? null : [record.options[0]];
+    case 'research-candidates':
+      return record.default.length > 0 ? [...record.default] : null;
+  }
+}
+
+/**
+ * The step that owns `record`, as it is typed in a terminal: the command that
+ * asks the question at its own prompt there, with the flags the decision was
+ * kept under. An outline proposal kept under `--force` is asked by plain
+ * `outline`, which applies it under the flags it was proposed with: before an
+ * answer, `outline --force` drops it and asks a model for a new one.
+ */
+export function gateStep(record: GateRecord): { verb: (typeof GATE_VERBS)[GateName]; args: string[] } {
+  const { args } = record;
+  const verb = GATE_VERBS[record.gate];
+  switch (record.gate) {
+    case 'outline':
+      return { verb, args: args['no-counter'] === true ? ['--no-counter'] : [] };
+    case 'research-scope':
+    case 'research-candidates':
+      return { verb, args: typeof args['queries'] === 'string' && /^[1-9]\d*$/.test(args['queries']) ? ['--queries', args['queries']] : [] };
+    case 'revise':
+      return { verb, args: [String(args['n']), '--revise'] };
+    case 'export':
+      return { verb, args: [...(typeof args['format'] === 'string' && /^[a-z]+$/.test(args['format']) ? ['--format', args['format']] : []), ...(args['raw'] === true ? ['--raw'] : [])] };
+  }
 }
 
 /** Whether `record` is still about files whose hashes are `now`. */
@@ -180,8 +394,18 @@ export function gateStillApplies(record: GateRecord, now: GateRecord['binding'])
   return [...keys].every((k) => (record.binding[k] ?? null) === (now[k] ?? null));
 }
 
-/** The options `typed` names for `record`, or why it names none it takes. */
+/**
+ * The options `typed` names for `record`, or why it names none it takes. An
+ * answer is a label of the question (as the dialog gives one back), the
+ * gate's own option words, or for a choice of scope its number in the list.
+ */
 export function parseAnswer(record: GateRecord, typed: string): { options: string[] } | { error: string } {
+  const byLabel = optionsForLabel(record, typed.trim());
+  if (byLabel !== null) return { options: byLabel };
+  if (record.gate === 'research-scope' && /^[1-9]\d?$/.test(typed.trim())) {
+    const scope = record.options[Number(typed.trim()) - 1];
+    return scope === undefined ? { error: `there is no scope ${typed.trim()}` } : { options: [scope] };
+  }
   const words = typed.split(',').map((w) => w.trim()).filter((w) => w.length > 0);
   if (words.length === 0) return { error: 'no option given' };
   if (record.multiple) {
@@ -195,9 +419,12 @@ export function parseAnswer(record: GateRecord, typed: string): { options: strin
   return { options: [...new Set(words)] };
 }
 
-/** Record `options` as the person's answer to `record`. */
-export async function answerGate(paperRoot: string, record: GateRecord, options: string[]): Promise<GateRecord> {
-  return writeJsonRecord(gateFile(paperRoot, record.id), GateRecordSchema, { ...record, answer: { options, answered_at: new Date().toISOString() } });
+/** Record `options` as the answer to `record`, and how it was given. */
+export async function answerGate(paperRoot: string, record: GateRecord, options: string[], capturedBy: CapturedBy): Promise<GateRecord> {
+  return writeJsonRecord(gateFile(paperRoot, record.id), GateRecordSchema, {
+    ...record,
+    answer: { options, answered_at: new Date().toISOString(), captured_by: capturedBy },
+  });
 }
 
 /** How the person's answer comes back, for the pending JSON. */
@@ -230,8 +457,26 @@ export function pendingDecision(record: GateRecord, pending: string, extra: Reco
 }
 
 /**
+ * What is said inside Claude Code of the decision `record` keeps when no
+ * answer to it is taken there (insideCapture: `terminal_only`). The action
+ * stream's stop and a verb that keeps such a decision say it in these words,
+ * and neither names a command: there is none the session may run to answer.
+ */
+export function terminalOnlyWords(record: GateRecord): string {
+  return `A decision only you can confirm is waiting (${record.id}), and pensmith's hooks are not running in this session, ` +
+    'so nothing here can show that an answer came from you, and none is taken here. ' +
+    "Turn the plugin's hooks on and start a new session, or answer it in a terminal that Claude Code did not start.";
+}
+
+/**
  * Stop the verb for the person's answer: `note` (one line, saying why) on
  * stderr, the decision line (`pendingDecision`) on stdout, exit 3.
+ *
+ * Inside Claude Code a decision no answer given there is taken for (the
+ * export, with pensmith's hooks not running) is kept for a terminal instead:
+ * `note` and the stream's words for it on stderr, no decision line (its
+ * `how_to_answer` names `gate answer`, which would be refused there), and
+ * exit 2, a refusal the session reports as it is said, not a question it asks.
  */
 export function stopForAnswer(
   note: string,
@@ -239,6 +484,11 @@ export function stopForAnswer(
   pending: string,
   extra: Record<string, unknown> = {},
 ): { ok: false; mode: 'pending'; ref: string } {
+  if (insideClaudeCode() && insideCapture(record) === 'terminal_only') {
+    process.stderr.write(`${note}\n${terminalOnlyWords(record)}\n`);
+    process.exitCode = EXIT_REFUSED;
+    return { ok: false, mode: 'pending', ref: record.ref };
+  }
   process.stderr.write(`${note}\n`);
   process.stdout.write(`${JSON.stringify(pendingDecision(record, pending, extra))}\n`);
   process.exitCode = EXIT_NEEDS_ANSWER;

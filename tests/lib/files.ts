@@ -2,10 +2,12 @@
 //
 // The one recursive file walker the tests share. Callers differ only in which
 // files they keep and which directories they skip. The one reader of a
-// `git ls-tree` listing is here too.
+// `git ls-tree` listing is here too, and the one question to git of whether
+// it ignores a file.
 
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 
 export interface FilesUnderOptions {
@@ -41,4 +43,16 @@ export function treeModes(listing: string): Map<string, string> {
     const [meta, file] = line.split('\t');
     return [file!, meta!.split(' ')[0]!];
   }));
+}
+
+/** Whether git ignores `file` under `root`, which is made a repository first when it is not one. */
+export function gitIgnored(root: string, file: string): boolean {
+  if (!existsSync(path.join(root, '.git'))) {
+    const init = spawnSync('git', ['init', '-q'], { cwd: root, encoding: 'utf8' });
+    if (init.status !== 0) throw new Error(`git init failed in ${root}: ${init.stderr}`);
+  }
+  // check-ignore exits 0 for a path that is ignored and 1 for one that is not.
+  const r = spawnSync('git', ['check-ignore', '-q', '--no-index', path.relative(root, file)], { cwd: root, encoding: 'utf8' });
+  if (r.status !== 0 && r.status !== 1) throw new Error(`git check-ignore failed (${r.status}): ${r.stderr}`);
+  return r.status === 0;
 }

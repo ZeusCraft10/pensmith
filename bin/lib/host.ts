@@ -5,7 +5,9 @@
 // that reads Claude Code's variables to tell, and it words the refusal a step
 // gives there in place of a model call.
 
+import { existsSync } from 'node:fs';
 import { EXIT_REFUSED } from './exit-codes.js';
+import { pensmithSessionRecord } from './paths.js';
 
 /**
  * The variables that each say Claude Code started this process: CLAUDECODE is
@@ -30,6 +32,29 @@ export const HOST_ENV_VARS = [...STARTED_BY, 'CLAUDE_CODE_SESSION_ID'] as const;
  */
 export function insideClaudeCode(): boolean {
   return STARTED_BY.some((k) => process.env[k] === '1');
+}
+
+/**
+ * The id Claude Code gave the session that started this process, or null:
+ * outside Claude Code, when it gave none, or when what it gave is not a
+ * plain name (a file is named by it, so nothing else is taken).
+ */
+export function claudeSessionId(): string | null {
+  const id = process.env['CLAUDE_CODE_SESSION_ID'];
+  return insideClaudeCode() && id !== undefined && /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(id) ? id : null;
+}
+
+/**
+ * Whether pensmith's hooks are running in this Claude Code session: the
+ * session's start hook is to keep a record named by the session's id, which
+ * only it writes. No hook writes that record yet, so inside Claude Code this
+ * is false today. With no record (hooks turned off, a bare session, a plugin
+ * from before the hooks kept one) nothing can vouch that an answer came from
+ * the user's own dialog.
+ */
+export function hooksRunning(): boolean {
+  const id = claudeSessionId();
+  return id !== null && existsSync(pensmithSessionRecord(id));
 }
 
 /**

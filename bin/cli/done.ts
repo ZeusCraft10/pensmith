@@ -47,6 +47,9 @@ import {
 } from '../lib/exporter.js';
 import { paperDir, paperFinalFile, paperFinalStagedFile, sectionFolderName, projectRoot } from '../lib/paths.js';
 import { closeGate, gateStillApplies, openGate, readGate, stopForAnswer } from '../lib/gates.js';
+import { exportBinding } from '../lib/gate-binding.js';
+import { currentCompileSha256 } from '../lib/compile-manifest.js';
+import { capturedByOf, recordApproval } from '../lib/approvals.js';
 import { resolveCitationStyle } from '../lib/citation-style.js';
 import { isPandocPresent } from '../lib/ecosystem-presence.js';
 import { atomicWriteFile, PaperLinkError, readdirOrNullSync, readFileGuardedSync, readFileOrNullSync, removePath } from '../lib/atomic-write.js';
@@ -628,9 +631,18 @@ function exportShown(issues: GateIssues): Record<string, unknown> {
   };
 }
 
-/** What done keeps with a pending export confirmation, so the answering run audits nothing again. */
+/**
+ * What done keeps with a pending export confirmation, so the answering run
+ * audits nothing again. A kept audit is used only when it fits: the
+ * confirmation counts each orphan-claim entry's `orphanCount`, and the report
+ * written after the export reads each of its `claims` for a `rationale`. done
+ * writes both in every entry, so an entry without them is not one it wrote.
+ */
 const ExportAuditSchema = z.object({
-  pass4Results: z.array(z.object({ orphanCount: z.number() }).passthrough()),
+  pass4Results: z.array(z.object({
+    orphanCount: z.number(),
+    claims: z.array(z.object({ rationale: z.string().optional() }).passthrough()),
+  }).passthrough()),
   plagiarismResults: z.array(z.object({
     phrase: z.string(),
     matches: z.array(z.string()),
@@ -645,7 +657,7 @@ const ExportAuditSchema = z.object({
   humanized: z.boolean(),
 }).strict();
 
-/** The audit as done builds it. The schema checks only each Pass 4 result's orphanCount and keeps the rest as it was. */
+/** The audit as done builds it. The schema checks what is read of each Pass 4 result (its orphanCount and its claims) and keeps the rest as it was. */
 interface ExportAudit extends Omit<z.infer<typeof ExportAuditSchema>, 'pass4Results' | 'plagiarismResults'> {
   pass4Results: Pass4Result[];
   plagiarismResults: PlagiarismResult[];
@@ -805,7 +817,13 @@ export const doneCommand = defineCommand({
     // does `--score` for an audit that had no score for want of consent: it
     // is the consent the kept audit asked for, so the audit runs again with it.
     const stagedPath = paperFinalStagedFile(paperRoot);
-    const binding = { draft_sha256: sha256(draftBytes), bib_sha256: sha256(bibText), format, raw: String(args.raw === true) };
+    // What a confirmation is about, with the hash of the humanized text staged for it.
+    // The compile is the one the blocking gate above checked the draft against.
+    // It is worked out from the paper's files as they are now, not from the
+    // bytes read at the start: a draft or bibliography changed while the
+    // checks ran leaves no current compile, and the kept answer is not reused.
+    const compile = currentCompileSha256(paperRoot);
+    const bindingTo = (stagedSha256: string | null): ReturnType<typeof exportBinding> => exportBinding(draftBytes, bibText, format, args.raw === true, stagedSha256, compile);
     const keptGate = readGate(paperRoot, 'export');
     let audit: ExportAudit | null = null;
     let answer: boolean | null = null;
@@ -814,7 +832,7 @@ export const doneCommand = defineCommand({
       const staged = existsSync(stagedPath) ? sha256(readFileGuardedSync(stagedPath)) : null;
       if (!kept.success) {
         process.stderr.write('pensmith done: the export confirmation kept earlier cannot be read by this version of pensmith; the audit runs again.\n');
-      } else if (gateStillApplies(keptGate, { ...binding, staged_sha256: staged })) {
+      } else if (gateStillApplies(keptGate, bindingTo(staged))) {
         // With no reason kept, the audit may have had no score for want of consent.
         const skip = kept.data.honestySkip;
         if (args.score === true && !keptGate.answer && (skip === undefined || CONSENT_SKIPS.has(skip))) {
@@ -950,7 +968,7 @@ export const doneCommand = defineCommand({
             default: ['cancel'],
             // Bound to the staged bytes checked above, not to the file as it is
             // now: a text changed during the checks is audited again.
-            binding: { ...binding, staged_sha256: finalBytes === null ? null : sha256(finalBytes) },
+            binding: bindingTo(finalBytes === null ? null : sha256(finalBytes)),
             payload: audit,
             shown: { pending: EXPORT_PENDING, extra: exportShown(issues) },
           });
@@ -972,6 +990,16 @@ export const doneCommand = defineCommand({
       });
       if (gateResult.exported !== true) return cancel();
     }
+
+    // The approval goes on record, with how it was given, before anything leaves the paper.
+    // A confirmation kept earlier was the decision asked, whether `gate answer` or the prompt here answered it.
+    const asked = reused ? keptGate : null;
+    await recordApproval(paperRoot, {
+      gate: 'export',
+      ref: asked?.ref ?? null,
+      options: ['export'],
+      capturedBy: asked ? capturedByOf(asked) : args.yolo === true ? 'yolo' : 'terminal',
+    });
 
     // The export, into the exporter's own export folder.
 
@@ -1033,7 +1061,7 @@ export const doneCommand = defineCommand({
     await writeExportRecord(paperRoot, {
       $schemaVersion: 1,
       exported_at: new Date().toISOString(),
-      draft_sha256: binding.draft_sha256,
+      draft_sha256: sha256(draftBytes),
       final_sha256: sha256(Buffer.from(exported, 'utf8')),
       format,
       humanized: finalMd !== null,

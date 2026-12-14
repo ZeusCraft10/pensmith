@@ -152,7 +152,7 @@ On 2026-12-14 the 127 open findings were checked again on the dev head `eb5ccbd`
 | 136 | llm-network-cost | reproduces | minor | An answer that stalls or breaks after the 200 head with no usage writes no ledger row, while the message says its use is counted in COSTS.jsonl |  |
 | 144 | packaging-docs | reproduces | minor | THIRD-PARTY-NOTICES misses copyright notices that do not open a bundled file (ws code in undici, pdfkit code in pdf-lib) |  |
 | 145 | packaging-docs | reproduces | minor | The terminal shim dies, or runs another tree's CLI, when CDPATH is set and it is run by a relative path |  |
-| 2 | grammar | owner decision | critical | Typed author-year citations with any extra word in the bracket (Table 3, for a review, as cited in, slash years, corporate authors, possessives) are not RAW_CITATION | 18, 65 |
+| 2 | grammar | owner decision | critical | Typed author-year citations with any extra word in the bracket (Table 3, for a review, as cited in, slash years, corporate authors, possessives) are not RAW_CITATION | 18, 65, 75 |
 | 3 | grammar | owner decision | critical | Numeric markers other than a bare [n] ([2, p. 4], [3, Fig. 2], [see 1], (2), ^3^, <sup>4</sup>, ¹) are not RAW_CITATION | 72 |
 | 4 | grammar | owner decision | critical | A quotation attributed through a footnote, a following em-dash source line or a comma intro is read as unattributed: an invented quotation exports with its citation | 22, 25 |
 | 5 | grammar | owner decision | critical | Typed Chicago note citations in footnotes and inline notes (and other entry shapes outside a reference heading) are not RAW_CITATION | 16, 17, 66, 71 |

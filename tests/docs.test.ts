@@ -17,6 +17,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { renderVerbTable, extractTable } from '../scripts/verb-table.js';
 import { requestHosts } from './lib/request-hosts.js';
+import { GATE_NAMES, settledInsideClaudeCode, type GateName } from '../bin/lib/gates.js';
 import { insideClaudeCodeRefusal } from '../bin/lib/host.js';
 import {
   parseVerdictRows,
@@ -282,8 +283,68 @@ test('the user documents say what the plugin can do inside Claude Code today', (
   assert.match(manifest.description, /terminal/i, 'the manifest says where drafting runs in this alpha');
 });
 
+test('the documents say which decisions are settled inside Claude Code and which go to a terminal, as the code decides it', () => {
+  // How each decision is named in the documents. Keyed by the gate table, so a gate added there does not compile until it is named here.
+  const NAMED: Record<GateName, RegExp> = {
+    outline: /\boutline\b/i,
+    'research-scope': /\bscope\b/i,
+    'research-candidates': /\bsources\b/i,
+    revise: /\bcitation repair\b/i,
+    export: /\bexport/i,
+  };
+  const settled = GATE_NAMES.filter((g) => settledInsideClaudeCode(g));
+  const elsewhere = GATE_NAMES.filter((g) => !settledInsideClaudeCode(g));
+  assert.ok(settled.length > 0 && elsewhere.length > 0);
+  const sentences = (text: string): string[] => text.split(/(?<=\.)\s+/);
+  /** The one sentence of `text` that `marker` finds. */
+  const sentenceOf = (name: string, text: string, marker: RegExp): string => {
+    const found = sentences(text).filter((t) => marker.test(t));
+    assert.equal(found.length, 1, `${name}: one sentence matches ${marker}`);
+    return found[0]!;
+  };
+
+  // The approval gates of README.md: which answers `gate answer` takes as relayed by Claude, and which you give in a terminal.
+  const gates = readme.split('\n').find((l) => l.startsWith('- **Approval gates are on by default.**'));
+  assert.ok(gates, 'README.md has its bullet on approval gates');
+  const relayed = sentenceOf('README.md', gates, /relayed by Claude, not confirmed/);
+  const terminal = sentenceOf('README.md', gates, /not settled inside Claude Code/);
+  for (const g of settled) {
+    assert.match(relayed, NAMED[g], `README.md: an answer about ${g} is taken as relayed by Claude`);
+    assert.doesNotMatch(terminal, NAMED[g], `README.md: ${g} is not sent to a terminal`);
+  }
+  for (const g of elsewhere) {
+    assert.doesNotMatch(relayed, NAMED[g], `README.md: no answer about ${g} is said to be taken inside Claude Code`);
+    assert.match(terminal, NAMED[g], `README.md: ${g} is given in a terminal`);
+  }
+
+  // Where each document says what runs inside Claude Code, none of those is in it, and a sentence about the terminal names each.
+  const places: Array<[string, string, RegExp]> = [
+    ['README.md', readme.split('\n').find((l) => l.startsWith('- **The plugin cannot draft inside Claude Code yet.**')) ?? '', /steps that need no model/],
+    ['plugin/README.md', read('plugin/README.md'), /steps that need no model/],
+    ['plugin.json', (JSON.parse(read('plugin/.claude-plugin/plugin.json')) as { description: string }).description, /^Inside Claude Code this alpha/],
+  ];
+  for (const [name, text, here] of places) {
+    const runsHere = sentenceOf(name, text, here);
+    for (const g of elsewhere) {
+      assert.doesNotMatch(runsHere, NAMED[g], `${name}: ${g} is not among what runs inside Claude Code`);
+      assert.ok(sentences(text).some((t) => /terminal/.test(t) && NAMED[g].test(t)), `${name}: a sentence says ${g} is given in a terminal`);
+    }
+  }
+});
+
+test('the skill says what to do with each type of action next --json hands out today', () => {
+  const skill = read('plugin/skills/pensmith/SKILL.md');
+  const loop = skill.slice(skill.indexOf('## The loop'), skill.indexOf('## Exit codes'));
+  // A step the engine runs, a stop, and a decision only the user can make.
+  for (const type of ['run', 'stop', 'gate']) assert.match(loop, new RegExp(`For a\\s+\`${type}\`\\s+action`), `SKILL.md must say what to do with a ${type} action`);
+  const gate = loop.slice(loop.search(/For a\s+`gate`\s+action/));
+  assert.match(gate, /AskUserQuestion/, 'a gate is asked with the question dialog');
+  assert.match(gate, /exactly[^.]*`ask`/, 'with the question exactly as it was issued');
+  assert.match(gate, /gate\s+answer[^.]*`ref`/, 'and the answer goes back with the gate answer command and its ref');
+});
+
 test('PRIVACY.md describes each log a paper keeps', () => {
-  for (const name of ['EGRESS.log', 'ACTIONS.log', 'SESSION.log']) {
+  for (const name of ['EGRESS.log', 'ACTIONS.log', 'SESSION.log', 'APPROVALS.log']) {
     assert.ok(privacy.includes(`.paper/${name}`), `PRIVACY.md must describe .paper/${name}`);
   }
   // The action log records that a provider key variable was set, never the key.

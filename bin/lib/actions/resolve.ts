@@ -14,6 +14,23 @@
 //   router status, done        → stop done
 //   router status, attention   → stop needs_user or blocked, in the words of attention.ts
 //
+// Before the router is asked, a decision a step kept for the user
+// (bin/lib/gates.ts) comes first, the oldest one that is still about the
+// paper's files as they are:
+//
+//   answered, not yet applied         → run gate answer <ref>, which finishes the step
+//   a --yolo the user typed approves  → run gate answer <ref>
+//   otherwise                         → gate: the question, built in show.ts
+//
+// Inside Claude Code a decision that only a step asking a model can apply
+// (a choice of scope: research screens what it finds) comes first as the
+// stop that sends research to a terminal, answered or not.
+//
+// Inside Claude Code an answer that nothing can show was the user's is taken
+// only where a relayed one may be (gates.ts). The export is not such a
+// decision: with pensmith's hooks not running in the session, it gives a
+// stop that sends the confirmation to a terminal.
+//
 // The steps that need a model (new, research, outline, plan, write, and the
 // requests to redo, replan, keep a retracted source or retry) are not issued
 // by the action stream yet. Each gives a stop with the code
@@ -24,15 +41,25 @@
 // a file, a model or a registry. An action's words are written here from the
 // verb and the section.
 
+import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { sectionFolderName, sectionVerification } from '../paths.js';
+import { join } from 'node:path';
+import { deepEqual } from '../deep-equal.js';
+import { gateAppliesNow } from '../gate-binding.js';
+import { appliedWithAModel, gateStep, insideCapture, listGates, terminalOnlyWords, yoloAnswer, type GateRecord, type IssuedQuestion, type IssuedTo } from '../gates.js';
+import { claudeSessionId, insideClaudeCode } from '../host.js';
+import { paperDir, sectionFolderName, sectionVerification, workFolderNames } from '../paths.js';
 import { decisionFlags, resolveNextAction, type DoneCode, type RouterDecision } from '../router.js';
 import type { Ux02Verb } from '../verbs.js';
 import { attentionStop, sectionWords, whereAmI } from './attention.js';
-import type { Action, RunAction, StopAction, UserCan } from './types.js';
+import { questionFor } from './show.js';
+import type { Action, GateAction, RunAction, StopAction, UserCan } from './types.js';
 
-/** Every verb a `run` action can carry: the engine steps that need no model. */
-export const RUN_VERBS = ['verify', 'compile', 'done'] as const;
+/**
+ * Every verb a `run` action can carry: the engine steps that need no model,
+ * and `gate`, whose `answer` finishes a decision already answered.
+ */
+export const RUN_VERBS = ['verify', 'compile', 'done', 'gate'] as const;
 export type RunVerb = (typeof RUN_VERBS)[number];
 
 /** A step the user asked for by name, in place of the one the router would pick. */
@@ -51,6 +78,11 @@ export interface ResolveActionOptions {
    * caller in a terminal: those lines can quote a file.
    */
   quiet?: boolean;
+  /**
+   * Whether a `--yolo` the user typed is in force (the envelope's `yolo`). A
+   * waiting decision it may approve is then a step to run, not a question.
+   */
+  yolo?: boolean;
 }
 
 /** What a stop says of a paper with nothing left to do, for each way the router finds one. */
@@ -59,13 +91,56 @@ const DONE_MESSAGE: Record<DoneCode, string> = {
   stopped_after_research: 'Research is done, and this paper is set to stop after research: no outline or draft is written for it.',
 };
 
+/**
+ * A waiting decision handed out as a question: what handing it out writes
+ * (the question into the gate's record, and the text shown before it).
+ */
+export interface QuestionIssue {
+  record: GateRecord;
+  /** The question, word for word, with the text shown as paths below `.paper/`. */
+  issued: IssuedQuestion;
+  issuedTo: IssuedTo;
+  /** The text to show before the question; null when the question holds everything. Written at `issued.show`. */
+  showText: string | null;
+}
+
 /** The action for the next step, and what the trace records about it. */
 export interface Resolved {
   action: Action;
   /** The folder name of the section the action is about; null for a step of the paper as a whole. */
   section: string | null;
-  /** The router's decision behind the action; null when the user asked for a step by name. */
+  /** The router's decision behind the action; null when the user asked for a step by name, or a decision of theirs comes first. */
   decision: RouterDecision | null;
+  /** For a question: what handing it out writes. */
+  question?: QuestionIssue;
+}
+
+/** A step as the engine names one: a verb and its arguments, never a command line. */
+export interface EngineStep {
+  verb: string;
+  args: string[];
+}
+
+/**
+ * The engine step `action` comes to, wherever it can run: the verb of a `run`,
+ * or the one a stop sends to a terminal because the action stream cannot hand
+ * it out. Null for an action that is no step of the engine's own (a question,
+ * a model's work, any other stop).
+ */
+export function stepOf(action: Action): EngineStep | null {
+  if (action.type === 'run') return { verb: action.verb, args: action.args };
+  if (action.type !== 'stop' || action.reason !== 'needs_terminal') return null;
+  const there = action.user_can.find((c) => c.where === 'terminal');
+  return there ? { verb: there.verb, args: there.args } : null;
+}
+
+/**
+ * The engine step `resolved` comes to: its action's, or for a question the
+ * step that owns the decision, the command that asks it at its own prompt in
+ * a terminal. Null as for stepOf.
+ */
+export function stepOfResolved(resolved: Pick<Resolved, 'action' | 'question'>): EngineStep | null {
+  return stepOf(resolved.action) ?? (resolved.question ? gateStep(resolved.question.record) : null);
 }
 
 function run(verb: RunVerb, args: string[], why: string): RunAction {
@@ -73,8 +148,8 @@ function run(verb: RunVerb, args: string[], why: string): RunAction {
 }
 
 /** A step for a terminal, as a stop offers it. */
-function inTerminal(verb: Ux02Verb, args: string[]): UserCan {
-  return { say: 'run this step in a terminal', verb, args, where: 'terminal' };
+function inTerminal(verb: Ux02Verb, args: string[], say = 'run this step in a terminal'): UserCan {
+  return { say, verb, args, where: 'terminal' };
 }
 
 /** The stop for a step the action stream does not issue yet; `message` says which step and where it runs meanwhile. */
@@ -170,13 +245,173 @@ export function actionFor(paperRoot: string, decision: RouterDecision): Resolved
 }
 
 /**
+ * What the stream itself says of `action`, in a sentence: a run's reason, a
+ * stop's message, or what is asked of the user. Never a command, never the
+ * router's text, and nothing of a question but its gate's id. For a reader
+ * that holds a shell: a refusal, or `status`, inside Claude Code.
+ */
+export function actionWords(action: Action): string {
+  switch (action.type) {
+    case 'run':
+      return action.why;
+    case 'stop':
+      return action.message;
+    case 'gate':
+      return `A decision only you can make is waiting for your answer (${action.id}).`;
+    case 'ack':
+      return `Your own reason for keeping a retracted source in section ${action.subject.section} is asked for.`;
+    case 'agent':
+      return `Work for a model is waiting to be done (${action.role}${action.section ? `, section ${action.section.n}` : ''}).`;
+    case 'converse':
+      return `Questions for you to answer in conversation are waiting (${action.topic}).`;
+  }
+}
+
+/**
+ * The next step in a few words, as `status` names it inside Claude Code: no
+ * command, no text of the paper's. A dry run names a waiting decision in the
+ * same words, and says the other actions in its own (dry-run.ts).
+ */
+export function actionStep(action: Action): string {
+  switch (action.type) {
+    case 'run':
+      return [action.verb, ...action.args].join(' ');
+    case 'stop':
+      return `nothing to run (${action.reason.replaceAll('_', ' ')})`;
+    case 'gate':
+      return `a decision only you can make (${action.id})`;
+    case 'ack':
+      return `your reason for keeping a retracted source (section ${action.subject.section})`;
+    case 'agent':
+      return `work for a model (${action.role})`;
+    case 'converse':
+      return `questions for you (${action.topic})`;
+  }
+}
+
+// ---- a decision waiting for the user ----
+
+/** The folder name of the section `record` is about; null for a decision about the paper as a whole. */
+function gateSection(paperRoot: string, record: GateRecord): string | null {
+  const { n, slug } = record.args;
+  return record.gate === 'revise' && typeof n === 'number' && typeof slug === 'string' ? sectionFolderName(n, slug, paperRoot) : null;
+}
+
+/**
+ * Where the text shown before `record`'s question goes, below `.paper/`: the
+ * file it was written to when this same question was handed out before, so
+ * that asking again names the same file, or else a work folder of its own
+ * with a new name, in the scope of the decision (the paper, or its section).
+ */
+function shownFile(record: GateRecord, ask: Omit<IssuedQuestion, 'show'>, section: string | null): string {
+  const before = record.issued;
+  if (before !== undefined && before.show.length === 1 && deepEqual([before.question, before.header, before.options], [ask.question, ask.header, ask.options])) {
+    const kept = before.show[0]!;
+    const below = kept.split('/');
+    const names = workFolderNames(below.at(-2) ?? '', section);
+    if (names !== null && deepEqual([...names, 'SHOW.md'], below)) return kept;
+  }
+  const names = workFolderNames(randomBytes(16).toString('hex'), section);
+  if (names === null) throw new Error(`${JSON.stringify(section)} is not a section folder name`);
+  return [...names, 'SHOW.md'].join('/');
+}
+
+/**
+ * The action for the decision `record` keeps, which is still about the
+ * paper's files as they are; null when it is not one to ask about (what it
+ * keeps cannot be read as its gate's proposal: the step that owns it deals
+ * with that). `tier` is the action stream's.
+ */
+function gateActionFor(paperRoot: string, record: GateRecord, tier: 1 | 2, yolo: boolean): Resolved | null {
+  const section = gateSection(paperRoot, record);
+  // Inside Claude Code a decision whose answer only a step that asks a model
+  // can apply is not asked there, and an answer to it is not finished there:
+  // that step would refuse, and be handed out again. Both go to a terminal.
+  if (tier === 1 && appliedWithAModel(record)) {
+    const step = gateStep(record);
+    return {
+      action: notMigrated(
+        `A decision about research is waiting (${record.id}). Research goes on from it by screening the sources it finds, which needs a model, ` +
+          'and the action stream cannot hand out a step that needs one yet. Until it can, the decision is answered and research is run in a terminal with a model configured.',
+        [inTerminal(step.verb, step.args)],
+      ),
+      section,
+      decision: null,
+    };
+  }
+  const finish = (why: string): Resolved => ({ action: run('gate', ['answer', record.ref], why), section, decision: null });
+  if (record.answer !== undefined) {
+    return finish(`Your answer to a decision (${record.id}) is recorded, and the step it decides has not been finished with it.`);
+  }
+  if (yolo && yoloAnswer(record) !== null) {
+    return finish(`A --yolo you typed for this run settles this decision (${record.id}): what was kept for it is applied as it is.`);
+  }
+  const built = questionFor(record);
+  if (built === null) return null;
+  // Inside Claude Code an answer is the user's only when the dialog's hook
+  // recorded it, and Claude's word for it is taken only where it may be (gates.ts).
+  const inside = tier === 1 ? insideCapture(record) : null;
+  if (inside === 'terminal_only') {
+    const step = gateStep(record);
+    return {
+      action: {
+        type: 'stop',
+        reason: 'needs_terminal',
+        code: 'gate_needs_terminal',
+        message: terminalOnlyWords(record),
+        report: null,
+        user_can: [inTerminal(step.verb, step.args, 'answer it in a terminal')],
+      },
+      section,
+      decision: null,
+    };
+  }
+  const { ask } = built;
+  const show = built.show === null ? [] : [shownFile(record, ask, section)];
+  const action: GateAction = {
+    type: 'gate',
+    id: record.id,
+    ref: record.ref,
+    ask: { ...ask, multiSelect: false },
+    show: show.map((below) => join(paperDir(paperRoot), ...below.split('/'))),
+    // In a terminal the answer is given to `gate answer` on its command line, at its prompt or not.
+    capture: inside ?? 'command_line',
+    yolo: yoloAnswer(record) !== null ? 'may_approve' : 'never',
+  };
+  return {
+    action,
+    section,
+    decision: null,
+    question: {
+      record,
+      issued: { ...ask, show },
+      issuedTo: { session_id: claudeSessionId(), hooks: inside === 'hook' },
+      showText: built.show,
+    },
+  };
+}
+
+/** The action for the oldest decision kept for the user that is still about the paper as it is; null when there is none to give. */
+function waitingDecision(paperRoot: string, yolo: boolean): Resolved | null {
+  const tier = insideClaudeCode() ? 1 : 2;
+  for (const record of listGates(paperRoot)) {
+    if (!gateAppliesNow(paperRoot, record)) continue;
+    const resolved = gateActionFor(paperRoot, record, tier, yolo);
+    if (resolved !== null) return resolved;
+  }
+  return null;
+}
+
+/**
  * The action for the next step of the paper at `paperRoot`: the step
- * `opts.request` names, or else the one the router decides. Changes nothing
- * of the paper's content, and writes nothing to stderr unless `opts.quiet`
- * is false.
+ * `opts.request` names, a decision kept for the user, or else the one the
+ * router decides. Changes nothing of the paper's content, and writes nothing
+ * to stderr unless `opts.quiet` is false.
  */
 export async function resolveAction(paperRoot: string, opts: ResolveActionOptions = {}): Promise<Resolved> {
   if (opts.request) return { action: targeted(opts.request), section: null, decision: null };
+  const waiting = waitingDecision(paperRoot, opts.yolo === true);
+  if (waiting !== null) return waiting;
   const decision = await resolveNextAction(paperRoot, { stopAfterResearch: opts.stopAfterResearch === true, quiet: opts.quiet !== false });
   return actionFor(paperRoot, decision);
 }

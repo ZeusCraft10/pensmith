@@ -21,7 +21,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decide, resolveToolPath, type GuardCall } from '../../hooks/guard-rules.js';
-import { pensmithDataDir } from '../../bin/lib/paths.js';
+import { actionWorkDir, pensmithDataDir } from '../../bin/lib/paths.js';
 import { openSessionLog } from '../../bin/lib/session-log.js';
 import { builtPluginFile } from '../lib/built-plugin.js';
 import { runToolHook, toolDecision, type HookRun, type ToolDecision } from '../lib/hook.js';
@@ -32,21 +32,37 @@ const TOKEN = '0123456789abcdef0123456789abcdef';
 const OTHER_TOKEN = 'fedcba9876543210fedcba9876543210';
 /**
  * Pensmith's session records folder, which is beside its locks in the user's data folder, outside every project.
- * Spelled out here and not asked of pensmithSessionsDir(): that is where the guard reads the folder from, and
- * bin/lib/session-log.ts spills into it by a spelling of its own, so these tests hold the guard to the name.
+ * Spelled out here and not asked of pensmithSessionsDir(): that is where the guard and the global session log
+ * (bin/lib/session-log.ts) both read the folder from, so these tests hold the two of them to the name.
  */
 const SESSIONS = path.join(pensmithDataDir(), 'sessions');
 /** A file in that folder. */
 const SESSION_RECORD = path.join(SESSIONS, 'abc.json');
 
-/** A project folder with a paper in it: a section, and a work folder for a section action and for a paper action. */
+/** Put a brief in the folder `dir`, as the engine does before it starts a worker. The folder is made if it is not there. */
+function briefIn(dir: string): void {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, 'BRIEF.md'), '# Request\n');
+}
+
+/** The recordings of the worker's write of its output file: the one most cases start from, and its two twins. */
+const WORKER_WRITES = ['pretooluse-write-worker-output.json', 'pretooluse-write-worker-output.cc345.json', 'pretooluse-write-worker-output.ui.json'];
+
+/** The folder of the file a recorded call names. */
+const folderOf = (payload: HookPayload): string => path.dirname(String(payload.tool_input?.['file_path']));
+
+/**
+ * A project folder with a paper in it: a section, and a work folder for a section action and for a paper action,
+ * each with its brief. The work folders the worker's recorded writes name are there too, each with its brief: the
+ * engine had written it before the recorded worker was started.
+ */
 function project(): string {
   const root = mkdtempSync(path.join(tmpdir(), 'pensmith-guard-'));
   mkdirSync(path.join(root, '.paper', 'sections', '01-intro'), { recursive: true });
   writeFileSync(path.join(root, '.paper', 'sections', '01-intro', 'DRAFT.md'), 'the draft\n');
-  mkdirSync(path.join(root, '.paper', 'work', 'sections', '01-intro', TOKEN), { recursive: true });
-  writeFileSync(path.join(root, '.paper', 'work', 'sections', '01-intro', TOKEN, 'BRIEF.md'), '# Request\n');
-  mkdirSync(path.join(root, '.paper', 'work', 'paper', TOKEN), { recursive: true });
+  briefIn(path.join(root, '.paper', 'work', 'sections', '01-intro', TOKEN));
+  briefIn(path.join(root, '.paper', 'work', 'paper', TOKEN));
+  for (const file of WORKER_WRITES) briefIn(folderOf(hookPayload(file, { project: root })));
   writeFileSync(path.join(root, 'notes.txt'), 'mine\n');
   return root;
 }
@@ -104,11 +120,77 @@ test('a worker agent may write its own output file: both names, for a section an
   // As recorded: OUTPUT.json in a section action's folder.
   const asRecorded = ask(r.workerWrite);
   assert.equal(asRecorded.decision, 'allow', asRecorded.reason);
-  // Built from that recording by changing the path.
+  // Built from that recording by changing the path. Each folder holds its brief.
+  briefIn(path.join(root, '.paper', 'work', 'sections', '03b-related-work', OTHER_TOKEN));
   for (const name of ['OUTPUT.json', 'OUTPUT-2.json']) {
     for (const file of [sectionWork(root, TOKEN, name), paperWork(root, TOKEN, name), path.join(root, '.paper', 'work', 'sections', '03b-related-work', OTHER_TOKEN, name)]) {
       assert.equal(ask(withToolPath(r.workerWrite, file)).decision, 'allow', file);
     }
+  }
+});
+
+test('the worker\'s output file is approved only in a work folder that already holds a brief, which the engine writes first', () => {
+  // The path's shape alone would let a worker that was given a wrong path make a .paper/work/ tree in a folder that
+  // holds no paper. The engine writes BRIEF.md into a work folder before it starts the worker, so a folder without
+  // one is not a folder the engine made.
+  const root = project();
+  const r = recorded(root);
+  const refused = (file: string, what: string): void => {
+    const d = ask(withToolPath(r.workerWrite, file));
+    assert.equal(d.decision, 'deny', `${what}: ${file}`);
+    assert.match(d.reason, /only its own output file/, what);
+  };
+  // A token folder that is there and holds no brief, and one that nobody made.
+  mkdirSync(sectionWork(root, OTHER_TOKEN));
+  for (const name of ['OUTPUT.json', 'OUTPUT-2.json']) {
+    refused(sectionWork(root, OTHER_TOKEN, name), 'a work folder with no brief');
+    refused(paperWork(root, OTHER_TOKEN, name), 'a work folder that does not exist');
+  }
+  // A brief that is a link is not one the engine wrote: to a file, to the brief of another action, to nothing.
+  for (const to of [path.join(root, 'notes.txt'), sectionWork(root, TOKEN, 'BRIEF.md'), path.join(root, 'missing.md')]) {
+    const dir = sectionWork(root, randomBytes(16).toString('hex'));
+    mkdirSync(dir);
+    symlinkSync(to, path.join(dir, 'BRIEF.md'));
+    refused(path.join(dir, 'OUTPUT.json'), 'a brief that is a link');
+  }
+  // Nor is a folder of that name, or a brief under another name.
+  mkdirSync(path.join(paperWork(root, OTHER_TOKEN), 'BRIEF.md'), { recursive: true });
+  refused(paperWork(root, OTHER_TOKEN, 'OUTPUT.json'), 'a folder named BRIEF.md');
+  const misnamed = sectionWork(root, randomBytes(16).toString('hex'));
+  mkdirSync(misnamed);
+  writeFileSync(path.join(misnamed, 'BRIEF.txt'), '# Request\n');
+  refused(path.join(misnamed, 'OUTPUT.json'), 'a brief under another name');
+  // A brief that is a regular file: the write is approved, as before.
+  writeFileSync(sectionWork(root, OTHER_TOKEN, 'BRIEF.md'), '# Request\n');
+  for (const name of ['OUTPUT.json', 'OUTPUT-2.json']) {
+    assert.equal(ask(withToolPath(r.workerWrite, sectionWork(root, OTHER_TOKEN, name))).decision, 'allow', name);
+  }
+  // In a folder that holds no paper the shape approves nothing, under any spelling of .paper, and asking makes nothing.
+  const bare = mkdtempSync(path.join(tmpdir(), 'pensmith-guard-bare-'));
+  const b = recorded(bare);
+  assert.equal(ask(b.workerWrite).decision, 'deny', 'the recorded write, in a folder with no paper');
+  assert.equal(ask(withToolPath(b.workerWrite, path.join(bare, '.PAPER', 'work', 'paper', TOKEN, 'OUTPUT.json'))).decision, 'deny', 'under a folder spelled .PAPER');
+  assert.deepEqual(readdirSync(bare), []);
+});
+
+test('the folder the engine gives an action is one the guard knows: the worker writes its output there and reads its brief', () => {
+  // The engine builds an action's work folder and the guard reads a path's shape. If the two came to differ, in the
+  // token's length or in a folder's name, the worker's one write would be refused and no step that needs it would end.
+  const root = project();
+  const r = recorded(root);
+  const place = { sep: path.sep, sessionsDir: null };
+  for (const section of [null, '02-methods']) {
+    const dir = actionWorkDir(OTHER_TOKEN, section, root);
+    mkdirSync(dir, { recursive: true });
+    const brief = path.join(dir, 'BRIEF.md');
+    const output = path.join(dir, 'OUTPUT.json');
+    writeFileSync(brief, '# Request\n');
+    // The rule itself, told that the folder holds its brief.
+    assert.equal(decide({ tool: 'write', pensmithAgent: true, brief: true, ...resolveToolPath(output) }, place).decision, 'allow', output);
+    assert.equal(decide({ tool: 'read', pensmithAgent: true, brief: true, ...resolveToolPath(brief) }, place).decision, 'none', brief);
+    // The guard the plugin ships, asked with the worker's recordings by changing the path.
+    assert.equal(ask(withToolPath(r.workerWrite, output)).decision, 'allow', output);
+    assert.deepEqual(ask(withToolPath(r.workerReadBrief, brief)), { decision: 'none', reason: '' }, brief);
   }
 });
 
@@ -141,6 +223,10 @@ test('a worker agent may write nothing else, anywhere on disk', () => {
     sectionWork(root, TOKEN, 'OUTPUT.json.bak'),
     sectionWork(root, TOKEN, 'output.JSON'),
     sectionWork(root, TOKEN, 'sub', 'OUTPUT.json'),
+    // A work folder inside a work folder is not one, also when it repeats the names that led to the first.
+    paperWork(root, TOKEN, TOKEN, 'OUTPUT.json'),
+    sectionWork(root, TOKEN, '01-intro', TOKEN, 'OUTPUT.json'),
+    sectionWork(root, TOKEN, OTHER_TOKEN, 'OUTPUT.json'),
     // A folder that is not one action's: no token, a short one, one in capitals, one level too few or too many.
     sectionWork(root, 'OUTPUT.json'),
     sectionWork(root, 'abc123', 'OUTPUT.json'),
@@ -155,6 +241,8 @@ test('a worker agent may write nothing else, anywhere on disk', () => {
     path.join(root, '.paper', 'sections', 'work', 'paper', OTHER_TOKEN, 'OUTPUT.json'),
   ];
   for (const file of targets) {
+    // A brief beside each, so that no refusal here rests on a missing one: each is for the name or the place.
+    briefIn(path.dirname(file));
     const d = ask(withToolPath(r.workerWrite, file));
     assert.equal(d.decision, 'deny', file);
     assert.match(d.reason, /only its own output file/, file);
@@ -216,6 +304,34 @@ test('no file tool of the main session or of another agent changes anything else
   // The same for Edit and NotebookEdit, built from their recordings.
   denied(withToolPath(r.mainEditOutline, paperWork(root, TOKEN, 'BRIEF.md')), 'Edit of a brief');
   denied(withToolPath(r.mainNotebookEdit, path.join(root, '.paper', 'sections', '01-intro', 'nb.ipynb')), 'NotebookEdit in a section');
+});
+
+test('a refused change under .paper/ says whose change a hand edit is: the user\'s, in their own editor', () => {
+  // Some of pensmith's stops ask for a change to one of the paper's files by hand. Claude's own edit of that file
+  // is refused here, and a reason that only sent it back to the skill would send it round in a circle: the skill's
+  // command prints the same stop again. So the refusal says who makes such a change, and what Claude does instead.
+  const root = project();
+  const r = recorded(root);
+  // As recorded: Write, Edit and NotebookEdit by the main session, and the Write as another agent would send it.
+  const reasons = [r.mainWriteDraft, r.mainEditOutline, r.mainNotebookEdit, asOtherAgent(r.mainWriteDraft)].map((payload) => {
+    const d = ask(payload);
+    assert.equal(d.decision, 'deny');
+    return d.reason;
+  });
+  for (const reason of reasons) {
+    assert.match(reason, /pensmith's files change only through its own commands/);
+    assert.match(reason, /asked for a change by hand/);
+    assert.match(reason, /the user's to make, in their own editor/);
+    assert.match(reason, /pass pensmith's message on to the user/);
+    assert.match(reason, /do not make the change another way/);
+  }
+  // One fixed text, whatever the file and the tool: it repeats nothing from the call.
+  assert.equal(new Set(reasons).size, 1);
+  assert.ok(!reasons[0]!.includes(root));
+  // The worker agent has no user to pass anything on to, and is told only what it may write (built from its recorded Write).
+  const worker = ask(withToolPath(r.workerWrite, path.join(root, '.paper', 'sections', '01-intro', 'DRAFT.md')));
+  assert.equal(worker.decision, 'deny');
+  assert.doesNotMatch(worker.reason, /editor|by hand/);
 });
 
 test('outside .paper/ the main session and other agents get no decision: the user\'s own permissions apply', () => {
@@ -282,8 +398,8 @@ test('a target that is itself a link is refused under .paper/, and for a worker 
   symlinkSync(path.join(root, 'missing.txt'), sectionWork(root, TOKEN, 'OUTPUT-2.json'));
   assert.equal(ask(withToolPath(r.workerWrite, sectionWork(root, TOKEN, 'OUTPUT.json'))).decision, 'deny');
   assert.equal(ask(withToolPath(r.workerWrite, sectionWork(root, TOKEN, 'OUTPUT-2.json'))).decision, 'deny');
-  // A link to another action's output file is still a link.
-  mkdirSync(sectionWork(root, OTHER_TOKEN));
+  // A link to another action's output file is still a link, also when that action's folder holds its brief.
+  briefIn(sectionWork(root, OTHER_TOKEN));
   symlinkSync(sectionWork(root, OTHER_TOKEN, 'OUTPUT.json'), paperWork(root, TOKEN, 'OUTPUT.json'));
   assert.equal(ask(withToolPath(r.workerWrite, paperWork(root, TOKEN, 'OUTPUT.json'))).decision, 'deny');
   // The main session's answers file, planted as a link.
@@ -309,6 +425,8 @@ test('a target that is itself a link is refused under .paper/, and for a worker 
 test('a path is judged by where it really lands: a folder that is a link', () => {
   const root = project();
   const r = recorded(root);
+  // A brief where each of the worker's writes below really lands, so that none is refused for want of one.
+  briefIn(path.join(root, '.paper', 'sections', '01-intro'));
   // .paper/work/x -> ../sections
   symlinkSync(path.join('..', 'sections'), path.join(root, '.paper', 'work', 'x'), 'dir');
   assert.equal(ask(withToolPath(r.mainWriteDraft, path.join(root, '.paper', 'work', 'x', '01-intro', 'DRAFT.md'))).decision, 'deny');
@@ -341,6 +459,8 @@ test('a path spelled under .paper/ is refused even where a link there leads out 
   mkdirSync(path.join(store, 'work', 'paper', TOKEN), { recursive: true });
   symlinkSync(store, path.join(root, '.paper'), 'dir');
   const r = recorded(root);
+  // The other folder even holds a brief where the worker's recorded write lands: it is refused for where that is.
+  briefIn(folderOf(r.workerWrite));
   // As recorded: the paths say .paper, and here every one of them lands in the other folder.
   denied(r.mainWriteDraft, 'Write of a draft through a linked .paper');
   denied(r.mainEditOutline, 'Edit of the outline through a linked .paper');
@@ -364,7 +484,8 @@ test('a path spelled under .paper/ is refused even where a link there leads out 
   denied(withToolPath(p.mainWriteDraft, path.join(paper, '.paper', 'sections', '03-y', 'DRAFT.md')), 'a draft in a linked section folder');
   denied(withToolPath(p.mainEditOutline, path.join(paper, '.paper', 'sections', '03-y', 'notes', 'new.md')), 'a new file below a linked section folder');
   assert.equal(ask(withToolPath(p.mainWriteOutside, path.join(outside, 'DRAFT.md'))).decision, 'none');
-  // A work folder that is a link out of the paper holds neither file that is not refused.
+  // A work folder that is a link out of the paper holds neither file that is not refused, brief or no brief.
+  briefIn(outside);
   symlinkSync(outside, sectionWork(paper, OTHER_TOKEN), 'dir');
   denied(withToolPath(p.mainWriteAnswers, sectionWork(paper, OTHER_TOKEN, 'ANSWERS.json')), 'the answers file in a linked work folder');
   assert.equal(ask(withToolPath(p.workerWrite, sectionWork(paper, OTHER_TOKEN, 'OUTPUT.json'))).decision, 'deny');
@@ -374,6 +495,9 @@ test('the outermost .paper folder decides: a work folder nested inside a paper\'
   const root = project();
   const r = recorded(root);
   const nested = path.join(root, '.paper', 'sections', '01-intro', '.paper', 'work');
+  // Each nested folder holds a brief, so the refusals are for the place.
+  briefIn(path.join(nested, 'sections', '01-intro', TOKEN));
+  briefIn(path.join(nested, 'paper', TOKEN));
   // Built from the recordings by changing the path.
   assert.equal(ask(withToolPath(r.workerWrite, path.join(nested, 'sections', '01-intro', TOKEN, 'OUTPUT.json'))).decision, 'deny');
   assert.equal(ask(withToolPath(r.workerWrite, path.join(nested, 'paper', TOKEN, 'OUTPUT.json'))).decision, 'deny');
@@ -511,7 +635,13 @@ test('synthetic: a Windows-shaped path is read as Windows reads it', () => {
   assert.equal(ask(withToolPath(r.workerWrite, win('.paper', 'sections', '01-intro', 'DRAFT.md'))).decision, 'deny');
   // The worker's output file and its brief are its own only where backslashes separate folders.
   const windows = process.platform === 'win32';
-  assert.equal(ask(withToolPath(r.workerWrite, win('.paper', 'work', 'sections', '01-intro', TOKEN, 'OUTPUT.json'))).decision, windows ? 'allow' : 'deny');
+  // An approval also needs the brief, which only a folder that is there can hold. On Windows the output file asked
+  // about is this project's own, whose path is spelled the same way. Elsewhere the text is one odd file name in the
+  // folder the guard runs in, and that folder is given a brief so that the refusal is for the backslashes.
+  const beside = mkdtempSync(path.join(tmpdir(), 'pensmith-guard-beside-'));
+  briefIn(beside);
+  const ownOutput = windows ? sectionWork(root, TOKEN, 'OUTPUT.json') : win('.paper', 'work', 'sections', '01-intro', TOKEN, 'OUTPUT.json');
+  assert.equal(ask(withToolPath(r.workerWrite, ownOutput), { cwd: beside }).decision, windows ? 'allow' : 'deny');
   assert.equal(ask(withToolPath(r.mainWriteAnswers, win('.paper', 'work', 'paper', TOKEN, 'ANSWERS.json'))).decision, windows ? 'none' : 'deny');
   assert.equal(ask(withToolPath(r.workerReadBrief, win('.paper', 'work', 'paper', TOKEN, 'BRIEF.md'))).decision, windows ? 'none' : 'deny');
 });
@@ -519,13 +649,21 @@ test('synthetic: a Windows-shaped path is read as Windows reads it', () => {
 test('the rules themselves, for the path forms of a system this test is not running on', () => {
   // The same decisions, asked of the rule function directly: a process on
   // Linux cannot be given Windows' separator, nor one on Windows POSIX's.
-  const call = (over: Partial<GuardCall> & { target: string }): GuardCall => ({ tool: 'write', pensmithAgent: false, link: false, given: over.target, entry: over.target, ...over });
+  // `brief` says the folder holds its brief. It is true in every row but the ones that are about it.
+  const call = (over: Partial<GuardCall> & { target: string }): GuardCall => ({ tool: 'write', pensmithAgent: false, link: false, brief: true, given: over.target, entry: over.target, ...over });
   const win = { sep: '\\', sessionsDir: 'C:\\Users\\dev\\AppData\\Local\\pensmith\\sessions' };
   const posix = { sep: '/', sessionsDir: '/home/dev/.local/share/pensmith/sessions' };
   const out = `C:\\Users\\dev\\thesis\\.paper\\work\\sections\\01-intro\\${TOKEN}\\OUTPUT.json`;
   assert.equal(decide(call({ pensmithAgent: true, target: out }), win).decision, 'allow');
   assert.equal(decide(call({ pensmithAgent: true, target: out }), posix).decision, 'deny', 'on POSIX a backslash is part of a name');
   assert.equal(decide(call({ pensmithAgent: true, target: out, link: true }), win).decision, 'deny');
+  // Without the brief the shape approves nothing, on either system. Nothing else depends on it.
+  assert.equal(decide(call({ pensmithAgent: true, target: out, brief: false }), win).decision, 'deny');
+  assert.equal(decide(call({ pensmithAgent: true, target: `/p/.paper/work/paper/${TOKEN}/OUTPUT-2.json`, brief: false }), posix).decision, 'deny');
+  assert.equal(decide(call({ pensmithAgent: true, target: `/p/.paper/work/paper/${TOKEN}/OUTPUT-2.json` }), posix).decision, 'allow');
+  assert.equal(decide(call({ target: `/p/.paper/work/paper/${TOKEN}/ANSWERS.json`, brief: false }), posix).decision, 'none');
+  assert.equal(decide(call({ tool: 'read', pensmithAgent: true, target: `/p/.paper/work/paper/${TOKEN}/OUTPUT.json`, brief: false }), posix).decision, 'none');
+  assert.equal(decide(call({ target: '/p/notes.txt', brief: false }), posix).decision, 'none');
   assert.equal(decide(call({ target: 'C:\\Users\\dev\\thesis\\.paper\\STATE.json' }), win).decision, 'deny');
   assert.equal(decide(call({ target: 'C:\\Users\\dev\\thesis\\notes.txt' }), win).decision, 'none');
   assert.equal(decide(call({ target: `C:\\Users\\dev\\thesis\\.paper\\work\\paper\\${TOKEN}\\ANSWERS.json` }), win).decision, 'none');
@@ -730,11 +868,13 @@ test('both READMEs say which writes the guard approves without a permission prom
   }
 });
 
-test('both READMEs say the approval goes by the shape of a path and by who is writing, not by a folder pensmith made', () => {
-  // The guard reads a path and the caller. Nothing tells it that pensmith made
-  // a work folder, or that a paper is there at all, and a README must not let
-  // a user take the approval for narrower than it is. So the guard is asked
-  // about a folder that holds nothing, and the READMEs are held to its answers.
+test('both READMEs say what the approval rests on: the shape of a path, who is writing, and the brief in the folder', () => {
+  // The guard reads a path and the caller, and looks for the brief the engine
+  // writes into a work folder. Nothing else tells it that pensmith made the
+  // folder, or that a paper is there at all, and a README must not let a user
+  // take the approval for narrower or wider than it is. So the guard is asked
+  // about a folder that holds nothing, and again once a brief is there, and
+  // the READMEs are held to its answers.
   const bare = mkdtempSync(path.join(tmpdir(), 'pensmith-guard-bare-'));
   // The recorded paths, filled for a folder with no paper and no work folder in it.
   const r = recorded(bare);
@@ -745,8 +885,16 @@ test('both READMEs say the approval goes by the shape of a path and by who is wr
   };
   // Asking made nothing: the folder is as empty as before.
   assert.deepEqual(readdirSync(bare), []);
+  // The same write once its folder holds a brief, and nothing else of a paper is there.
+  briefIn(folderOf(r.workerWrite));
+  const approvedBesideBrief = ask(r.workerWrite).decision === 'allow';
   for (const name of READMES) {
     const { text, said } = onApprovals(name);
+    assert.equal(
+      /only when that folder already holds the brief/.test(said),
+      approvedBesideBrief && !approves.output,
+      `${name}: says the output file is approved only in a folder that holds a brief, exactly when that is what the guard does`,
+    );
     assert.equal(
       /does not check that pensmith made the folder/.test(text),
       approves.output || approves.answers,

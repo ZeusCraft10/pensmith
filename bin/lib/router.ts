@@ -84,7 +84,7 @@ import { parseFrontmatter } from './frontmatter.js';
 import { readOutline } from './outline-read.js';
 import { assignedSourcesFrom } from './plan-status.js';
 import { computeDraftHash } from './draft-hash.js';
-import { bibFileSha256, readCompileManifest } from './compile-manifest.js';
+import { compileDrift, readCompileManifest, type CompileDrift } from './compile-manifest.js';
 import { readExportRecord } from './export-record.js';
 import { currentReviseOutcome } from './revise-outcome.js';
 import { readCompileRefusal, refusalFor, type CompileRefusal } from './compile-refusal.js';
@@ -536,6 +536,20 @@ export function recordedSectionDecision(
   return routeRecorded(recordedWalk(paperRoot, () => {}), s, planStatus, assignedSources);
 }
 
+/** Why the paper goes back to compile, for each way it has moved on from the last one. */
+function driftWhy(drift: CompileDrift): string {
+  switch (drift.what) {
+    case 'sections':
+      return "the outline's sections are not the ones last compiled";
+    case 'draft':
+      return `section ${drift.section.n} (${drift.section.slug})'s DRAFT.md changed since compile`;
+    case 'verification':
+      return `section ${drift.section.n} (${drift.section.slug}) was verified again since compile`;
+    case 'bib':
+      return '.paper/CITATIONS.bib changed since compile';
+  }
+}
+
 /**
  * What follows once every section is through: compile while the compiled
  * .paper/DRAFT.md is not what the last compile wrote from the paper as it is
@@ -560,19 +574,13 @@ function compileDue(
         '`pensmith compile` then writes DRAFT.md again from the sections, replacing the edit',
     };
   }
-  const key = (xs: readonly SectionRef[]): string => xs.map(sectionKey).sort().join(',');
-  if (key(sections) !== key(m.sections)) return { verb: 'compile', why: "the outline's sections are not the ones last compiled" };
-  for (const s of m.sections) {
-    const where = `section ${s.n} (${s.slug})`;
-    const h = through.get(sectionKey(s));
-    if (h === undefined || h.draft !== s.draft_sha256) return { verb: 'compile', why: `${where}'s DRAFT.md changed since compile` };
-    if (h.verification !== s.verification_sha256) return { verb: 'compile', why: `${where} was verified again since compile` };
-  }
-  if (m.bib_sha256 !== undefined) {
-    if (bibFileSha256(readFileOrNullSync(join(pDir, 'CITATIONS.bib'), 'utf8')) !== m.bib_sha256) {
-      return { verb: 'compile', why: '.paper/CITATIONS.bib changed since compile' };
-    }
-  }
+  const drift = compileDrift(m, {
+    sections,
+    draftSha256: (s) => through.get(sectionKey(s))?.draft,
+    verificationSha256: (s) => through.get(sectionKey(s))?.verification,
+    bibText: () => readFileOrNullSync(join(pDir, 'CITATIONS.bib'), 'utf8'),
+  });
+  if (drift !== null) return { verb: 'compile', why: driftWhy(drift) };
 
   // Compiled from the paper as it is: exported yet?
   const exported = readExportRecord(paperRoot);

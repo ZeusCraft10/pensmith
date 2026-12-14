@@ -21,7 +21,9 @@
 //
 // It changes nothing of the paper's content. What it can write is the paper's
 // own bookkeeping: a line in ACTIONS.log and SESSION.log, that one-time move,
-// and a STATE.json of an older schema stored in the current one (loadState).
+// a STATE.json of an older schema stored in the current one (loadState), and
+// for a question it hands out, the question word for word in its gate's
+// record and the text to show before it in a work folder (gates.ts).
 // It does not go with a dry run or --estimate, which hand out nothing: the
 // dispatcher refuses the pair before either runs.
 
@@ -30,7 +32,8 @@ import { decisionArgs } from '../lib/router.js';
 import { dispatchVerb, nextStepLine } from '../pensmith.js';
 import { renderLearningEndState, resolveNext, routeNext } from './goal.js';
 import { projectRoot } from '../lib/paths.js';
-import { YOLO_HELP } from '../lib/gates.js';
+import { recordIssuedQuestion, YOLO_HELP } from '../lib/gates.js';
+import { errnoOf, PaperLinkError } from '../lib/atomic-write.js';
 import { insideClaudeCode, refuseInsideClaudeCode, TAKES_NEXT_STEP } from '../lib/host.js';
 import { EXIT_ERROR, EXIT_REFUSED } from '../lib/exit-codes.js';
 import { parseSectionNumber } from '../lib/section-slug.js';
@@ -108,18 +111,12 @@ async function printNextAction(args: NextArgs, rawArgs: readonly string[]): Prom
   if (request !== null && 'problem' in request) return refuseUsage(request.problem);
 
   const paperRoot = projectRoot();
-  // The paper's stop after research is this tier's to apply, as it is for `next` itself (resolveNext).
-  const { action, section } = await resolveNext(paperRoot, request ? { request } : {});
   const tier = insideClaudeCode() ? 1 : 2;
-  const envelope: Envelope = {
-    protocol: PROTOCOL,
-    tier,
-    paper: paperRoot,
-    // Inside Claude Code a flag on this command says nothing about what the user typed.
-    yolo: tier === 2 && args['yolo'] === true,
-    action,
-    parallel: [],
-  };
+  // Inside Claude Code a flag on this command says nothing about what the user typed.
+  const yolo = tier === 2 && args['yolo'] === true;
+  // The paper's stop after research is this tier's to apply, as it is for `next` itself (resolveNext).
+  const { action, section, question } = await resolveNext(paperRoot, { ...(request ? { request } : {}), yolo });
+  const envelope: Envelope = { protocol: PROTOCOL, tier, paper: paperRoot, yolo, action, parallel: [] };
 
   const notIssued = (why: string): { ok: false; mode: 'json' } => {
     process.stderr.write(`pensmith next: the next step was worked out but not handed out: ${why}.\n`);
@@ -128,6 +125,16 @@ async function printNextAction(args: NextArgs, rawArgs: readonly string[]): Prom
   };
   // Whatever is printed is an object the schema describes, or nothing is.
   if (!EnvelopeSchema.safeParse(envelope).success) return notIssued('it is not an action the stream can carry');
+  // A question is written down as it is asked before it is handed out, so
+  // that whoever checks the answer holds it to what the user was shown.
+  if (question) {
+    try {
+      await recordIssuedQuestion(paperRoot, question.record, question.issued, question.issuedTo, question.showText);
+    } catch (e) {
+      if (e instanceof PaperLinkError) throw e;
+      return notIssued(`the question could not be written down (${errnoOf(e) ?? 'an unexpected error'})`);
+    }
+  }
   try {
     await recordIssued(paperRoot, envelope, section);
   } catch (e) {

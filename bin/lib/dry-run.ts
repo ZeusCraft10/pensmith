@@ -36,8 +36,8 @@
 
 import { join, relative, sep } from 'node:path';
 import { isEngineSlug } from './actions/attention.js';
-import type { Resolved } from './actions/resolve.js';
-import type { Action, Envelope } from './actions/types.js';
+import { actionStep, stepOf, stepOfResolved, type EngineStep, type Resolved } from './actions/resolve.js';
+import type { Envelope } from './actions/types.js';
 import { lastCheckedOutline } from './outline-read.js';
 import { paperDir, sectionAcknowledgements, sectionDraft, sectionPlan, sectionVerification, sectionVerificationRecord } from './paths.js';
 import { parseSectionNumber, resolveSectionSlug } from './section-slug.js';
@@ -46,27 +46,11 @@ import type { Ux02Verb } from './verbs.js';
 /** 1 inside Claude Code, where pensmith calls no model; 2 in a terminal. The action stream's own numbering. */
 export type Tier = Envelope['tier'];
 
-/** A step as the engine names one: a verb and its arguments, never a command line. */
-export interface EngineStep {
-  verb: string;
-  args: string[];
-}
+// The engine's steps are named in the action stream's terms (actions/resolve.ts).
+export { stepOf, type EngineStep };
 
-/** `step` as a person types it. */
-const typed = (step: EngineStep): string => `\`pensmith ${[step.verb, ...step.args].join(' ')}\``;
-
-/**
- * The engine step `action` comes to, wherever it can run: the verb of a `run`,
- * or the one a stop sends to a terminal because the action stream cannot hand
- * it out. Null for an action that is no step of the engine's own (a question,
- * a model's work, any other stop).
- */
-export function stepOf(action: Action): EngineStep | null {
-  if (action.type === 'run') return { verb: action.verb, args: action.args };
-  if (action.type !== 'stop' || action.reason !== 'needs_terminal') return null;
-  const there = action.user_can.find((c) => c.where === 'terminal');
-  return there ? { verb: there.verb, args: there.args } : null;
-}
+/** `step` as a person types it, in backticks. */
+export const typedStep = (step: EngineStep): string => `\`pensmith ${[step.verb, ...step.args].join(' ')}\``;
 
 /** The first line of a dry run for the next step, and the step whose account follows it (null: nothing runs). */
 export interface DryRunNext {
@@ -81,7 +65,7 @@ const LEAD = 'pensmith --dry-run:';
  * `next --json` would hand out. Every type of action is worded here, so a
  * type the stream starts to issue is already described.
  */
-export function describeNext(resolved: Pick<Resolved, 'action' | 'decision'>, tier: Tier): DryRunNext {
+export function describeNext(resolved: Pick<Resolved, 'action' | 'decision' | 'question'>, tier: Tier): DryRunNext {
   const { action } = resolved;
   const nothing = (what: string): DryRunNext => ({ lead: `${LEAD} nothing to run: the next step is ${what}`, step: null });
   switch (action.type) {
@@ -91,15 +75,15 @@ export function describeNext(resolved: Pick<Resolved, 'action' | 'decision'>, ti
       // The router's reason is for a terminal only, and there is none for a step asked for by name.
       const why = tier === 2 ? resolved.decision?.why : undefined;
       if (why !== undefined) {
-        if (step) return { lead: `${LEAD} the next step is ${typed(step)}, because ${why}.`, step };
+        if (step) return { lead: `${LEAD} the next step is ${typedStep(step)}, because ${why}.`, step };
         const state = action.type === 'stop' && action.reason === 'done'
           ? `the paper is finished (${why})`
           : `the paper needs attention (run \`pensmith status\`)${why ? `: ${why}` : ''}`;
         return { lead: `${LEAD} nothing to run — ${state}.`, step: null };
       }
-      if (action.type === 'run') return { lead: `${LEAD} the next step is ${typed(action)}. ${action.why}`, step };
+      if (action.type === 'run') return { lead: `${LEAD} the next step is ${typedStep(action)}. ${action.why}`, step };
       // A step sent to a terminal is not one that runs where this is read.
-      if (step) return { lead: `${LEAD} nothing to run here. ${action.message} In a terminal it is ${typed(step)}.`, step: null };
+      if (step) return { lead: `${LEAD} nothing to run here. ${action.message} In a terminal it is ${typedStep(step)}.`, step: null };
       return { lead: `${LEAD} nothing to run. ${action.message}`, step: null };
     }
     // None of these is a step the engine runs: whoever runs the loop does the
@@ -107,8 +91,12 @@ export function describeNext(resolved: Pick<Resolved, 'action' | 'decision'>, ti
     // repeated: not a question's text, and not a path.
     case 'agent':
       return nothing(`work for a model (${action.role}${action.section ? `, section ${action.section.n}` : ''}), which the engine hands to whoever runs the loop.`);
-    case 'gate':
-      return nothing(`a decision only you can make (${action.id}), which whoever runs the loop asks you for.`);
+    case 'gate': {
+      // In a terminal the question is asked at the prompt of the step that owns it, so that step is the one to type.
+      const asks = tier === 2 ? stepOfResolved(resolved) : null;
+      if (asks) return { lead: `${LEAD} the next step is ${typedStep(asks)}, because a decision is waiting for your answer (${action.id}).`, step: asks };
+      return nothing(`${actionStep(action)}, which whoever runs the loop asks you for.`);
+    }
     case 'ack':
       return nothing(`your own reason for keeping a retracted source in section ${action.subject.section}, which whoever runs the loop asks you for.`);
     case 'converse':
@@ -226,7 +214,8 @@ function accountOf(target: DryRunTarget, paperRoot: string, tier: Tier): StepAcc
         summary: 'Propose a section outline from the intake and the library, checked before it is shown.',
         reads: [paper('INTAKE.json'), paper('PROJECT.md'), paper('LIBRARY.json'), paper('OUTLINE.md')],
         writes: [paper('OUTLINE.json'), paper('OUTLINE.md'), `${paper('STATE.json')} (sections)`, '.paper/sections/<NN>-<slug>/PLAN.md (stubs)'],
-        model: '1 call (outline author)',
+        // A proposal kept for approval is shown or applied as it is; before an answer, --force asks for a new one.
+        model: args['force'] === true ? '1 call (outline author)' : '1 call (outline author); none to show or apply a proposal already kept',
         network: [MODEL_PROVIDER],
         asks: 'approve the outline',
       };
@@ -362,6 +351,12 @@ function accountOf(target: DryRunTarget, paperRoot: string, tier: Tier): StepAcc
         network: verb === 'doctor' ? ['health probes'] : [],
       };
   }
+}
+
+/** What a dry run says of a named step that would ask a model, inside Claude Code: it is refused there, and reads and writes nothing. */
+export function refusedHere(command: string): string {
+  return `${LEAD} \`${command}\` would be refused here: inside Claude Code pensmith calls no model, and this step needs one, so it reads and writes nothing. ` +
+    'Type /pensmith and Claude does this step in your own session.\n';
 }
 
 /** The last line of every dry-run report. */

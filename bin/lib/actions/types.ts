@@ -65,13 +65,25 @@ export const AgentActionSchema = z.object({
   task: text,
 }).strict();
 
-/** The question a gate asks, as the consumer passes it on word for word. */
-const AskSchema = z.object({
+/**
+ * How many options a question has. The dialog refuses a question with one
+ * option, with nothing shown and no hook called, and no gate needs four.
+ */
+export const QUESTION_OPTIONS = { min: 2, max: 3 } as const;
+
+/**
+ * A question for the user: its text, a header, and its options. The one
+ * shape of a question, as it is built (show.ts), handed out (AskSchema
+ * below) and written into its gate's record (gates.ts).
+ */
+export const QuestionSchema = z.object({
   question: text,
   header: text,
-  options: z.array(z.object({ label: text, description: z.string() }).strict()).min(1),
-  multiSelect: z.literal(false),
+  options: z.array(z.object({ label: text, description: z.string() }).strict()).min(QUESTION_OPTIONS.min).max(QUESTION_OPTIONS.max),
 }).strict();
+
+/** The question a gate asks, as the consumer passes it on word for word. */
+const AskSchema = QuestionSchema.extend({ multiSelect: z.literal(false) });
 
 const gateFields = {
   id: text,
@@ -86,8 +98,12 @@ const gateFields = {
 export const GateActionSchema = z.object({
   type: z.literal('gate'),
   ...gateFields,
-  /** How the answer reaches the engine: recorded by a hook, or reported by the model. */
-  capture: z.enum(['hook', 'model_attested']),
+  /**
+   * How the answer reaches the engine: recorded by a hook from the dialog,
+   * reported by the model with nothing to confirm it, or given on the
+   * command line of a terminal's own loop.
+   */
+  capture: z.enum(['hook', 'model_attested', 'command_line']),
   /** Whether a `--yolo` the user typed may settle it. */
   yolo: z.enum(['may_approve', 'never']),
 }).strict();

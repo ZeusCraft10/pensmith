@@ -160,7 +160,7 @@ test('re-doing section 3 of 5 (verify, plan --revise, write --force, verify) cha
   writeFileSync(draft3, `${readFileSync(draft3, 'utf8').trimEnd()} A later study agrees [@smith2024attention].\n`);
 
   // The paper's own logs grow with every step; nothing else outside section 3 may change.
-  const LOGS = new Set(['COSTS.jsonl', 'SESSION.log', 'EGRESS.log', 'ACTIONS.log']);
+  const LOGS = new Set(['COSTS.jsonl', 'SESSION.log', 'EGRESS.log', 'ACTIONS.log', 'APPROVALS.log']);
   const outside = (): Map<string, string> =>
     new Map([...fileHashes(paper)].filter(([p]) => !p.startsWith(join('sections', '03-genomes')) && !LOGS.has(p)));
   const before = outside();

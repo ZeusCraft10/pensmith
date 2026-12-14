@@ -13,6 +13,11 @@
 // citation keys), and its own ways forward as verbs with argument arrays. The
 // switch below is exhaustive over the router's codes: a case the router gains
 // does not compile until it has words.
+//
+// A stop that asks for a change to one of the paper's own files names the
+// file and says that the user makes the change ("by hand", "yourself"). The
+// plugin's guard refuses that edit to Claude, so the reader has to be told
+// that it is theirs, in their own editor.
 
 import { SLUG_MAX } from '../paths.js';
 import { andList, TEXT_VERDICTS } from '../verify/verdict-rows.js';
@@ -120,7 +125,7 @@ function wordsFor(d: AttentionDecision): Words {
         reason: 'needs_user',
         message:
           "The paper's state file (.paper/STATE.json) cannot be read, so the next step cannot be worked out. " +
-          'Put the file back from a backup or from version control, then continue.',
+          'Put the file back yourself, from a backup or from version control, then continue.',
         userCan: [continueOn()],
       };
     case 'library_unreadable':
@@ -128,7 +133,7 @@ function wordsFor(d: AttentionDecision): Words {
         reason: 'needs_user',
         message:
           'The library file (.paper/LIBRARY.json) cannot be read, so it cannot be told whether research has run. ' +
-          'Put the file back from a backup or from version control, then continue.',
+          'Put the file back yourself, from a backup or from version control, then continue.',
         userCan: [continueOn()],
       };
     case 'outline_invalid':
@@ -177,7 +182,7 @@ function wordsFor(d: AttentionDecision): Words {
         reason: 'blocked',
         message:
           `${section} failed verification because its draft cites none of the sources assigned to it. ` +
-          'A draft is never replaced unasked, so this one is left as it is. Cite an assigned source in the draft where it supports a claim and continue, ' +
+          "A draft is never replaced unasked, so this one is left as it is. Cite an assigned source in the draft yourself (DRAFT.md in the section's folder), where it supports a claim, and continue, " +
           'or have the section planned again with other sources, or have it drafted again, which keeps the current draft as a backup copy.',
         userCan: [...forSection(redo, replan), continueOn()],
         report: true,
@@ -200,7 +205,7 @@ function wordsFor(d: AttentionDecision): Words {
         reason: 'blocked',
         message:
           `${section} failed verification on ${cited(keys)}, and the last repair left the draft unchanged, ` +
-          `so the same repair is not proposed again. Change the flagged citations in the draft yourself and continue, or have the section drafted again.${keep}`,
+          `so the same repair is not proposed again. Change the flagged citations in the draft yourself (DRAFT.md in the section's folder) and continue, or have the section drafted again.${keep}`,
         userCan: [...forSection(redo, ...offered.map((key) => (m: number) => keepRetracted(m, key))), continueOn()],
         report: true,
       };
@@ -211,7 +216,7 @@ function wordsFor(d: AttentionDecision): Words {
         message:
           `${section} cites ${cited(keys)}, which no registry could confirm, ` +
           "and checking again would give the same answer until the bibliography entry changes. The section's verification report says what each entry lacks. " +
-          'Correct the entry in the bibliography (.paper/CITATIONS.bib), or add the source again, then have the section checked again.',
+          'Correct the entry in the bibliography (.paper/CITATIONS.bib) by hand, or add the source again, then have the section checked again.',
         userCan: forSection(checkAgain),
         report: true,
       };
@@ -233,7 +238,7 @@ function wordsFor(d: AttentionDecision): Words {
           `${section} failed verification: ${one ? 'one citation' : `${typed} citations`} in its draft ${one ? 'is' : 'are'} typed as plain text, ` +
           `or in a bracket that cannot be read, so ${one ? 'it' : 'they'} cannot be checked.` +
           (keyed.length > 0 ? ` No registry could confirm ${cited(keys)} either.` : '') +
-          " The section's verification report shows where. Write each one as a [@key] citation of a work in the library and continue, or have the section drafted again.",
+          " The section's verification report shows where. Write each one yourself as a [@key] citation of a work in the library, in the draft (DRAFT.md in the section's folder), and continue, or have the section drafted again.",
         userCan: [...forSection(redo), continueOn()],
         report: true,
       };
@@ -243,7 +248,7 @@ function wordsFor(d: AttentionDecision): Words {
         reason: 'needs_user',
         message:
           'The compiled draft (.paper/DRAFT.md) was edited after it was compiled, and an edit made there is never verified. ' +
-          'Make the change in its section instead, where it is checked. Compiling again writes the compiled draft from the sections and replaces the edit, so it is not done unasked.',
+          "Make the change yourself in its section instead (DRAFT.md in that section's folder), where it is checked. Compiling again writes the compiled draft from the sections and replaces the edit, so it is not done unasked.",
         userCan: [compileAgain()],
       };
     case 'router_error':

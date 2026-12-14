@@ -166,11 +166,43 @@ function libraryKeys(root: string): Set<string> | null {
   }
 }
 
+/**
+ * Where an outline's problem is, in the engine's own words and never the
+ * row's: the file, and each row named by its section number or its line
+ * (none when the problem is the table as a whole).
+ */
+export interface OutlineProblemPlace {
+  file: 'OUTLINE.md' | '.paper/OUTLINE.json';
+  rows: string[];
+}
+
 export type OutlineRead =
   | { ok: true; source: 'json' | 'md'; outline: ParsedOutline & { stored: StoredOutline | null } }
-  | { ok: false; problem: 'missing' | 'placeholder' | 'invalid'; detail: string }
+  | { ok: false; problem: 'missing' | 'placeholder'; detail: string }
+  | { ok: false; problem: 'invalid'; detail: string; place: OutlineProblemPlace }
   /** OUTLINE.md was edited; `stored` is the list as last checked, still the paper's until the edit is taken in. */
   | { ok: false; problem: 'edited'; detail: string; stored: StoredOutline };
+
+/**
+ * The rows `problems` are about. Each problem is the engine's sentence, and
+ * it opens with the row it is about ("section 2 (methods): …"), so the
+ * number is read from there and nothing the row holds is taken.
+ */
+function problemRows(problems: readonly string[]): string[] {
+  const rows = problems.map((p) => {
+    const n = /^section (\d{1,9}) /.exec(p)?.[1];
+    if (n !== undefined) return `section ${n}`;
+    if (p.startsWith("the paper's title ")) return 'the title';
+    return p.startsWith('the sections ') ? 'the dependencies between sections' : 'the table';
+  });
+  return [...new Set(rows)];
+}
+
+/** The line of OUTLINE.md a parse error names, as the parser opens its message with it. */
+function parseErrorRows(message: string): string[] {
+  const line = /^outline-parse: couldn't parse line (\d{1,9}):/.exec(message)?.[1];
+  return line === undefined ? [] : [`line ${line}`];
+}
 
 /** A stored outline as the section list every reader walks. */
 function asParsed(o: StoredOutline): ParsedOutline & { stored: StoredOutline } {
@@ -194,12 +226,13 @@ function readMdOutline(root: string, md: string): OutlineRead {
   try {
     parsed = parseOutline(md);
   } catch (e) {
-    return { ok: false, problem: 'invalid', detail: `OUTLINE.md has no usable section table: ${(e as Error).message}` };
+    const message = (e as Error).message;
+    return { ok: false, problem: 'invalid', detail: `OUTLINE.md has no usable section table: ${message}`, place: { file: 'OUTLINE.md', rows: parseErrorRows(message) } };
   }
-  if (parsed.sections.length === 0) return { ok: false, problem: 'invalid', detail: 'OUTLINE.md has no sections in its table' };
+  if (parsed.sections.length === 0) return { ok: false, problem: 'invalid', detail: 'OUTLINE.md has no sections in its table', place: { file: 'OUTLINE.md', rows: [] } };
   const keys = libraryKeys(root);
   const problems = [...listProblems(parsed.paper_title, parsed.sections), ...(keys ? sourceProblems(parsed.sections, keys) : [])];
-  if (problems.length > 0) return { ok: false, problem: 'invalid', detail: `OUTLINE.md: ${problems.join('; ')}` };
+  if (problems.length > 0) return { ok: false, problem: 'invalid', detail: `OUTLINE.md: ${problems.join('; ')}`, place: { file: 'OUTLINE.md', rows: problemRows(problems) } };
   return { ok: true, source: 'md', outline: { ...parsed, stored: null } };
 }
 
@@ -220,7 +253,7 @@ export function readOutline(root: string): OutlineRead {
     stored = StoredOutlineSchema.parse(JSON.parse(readFileGuardedSync(jsonFile, 'utf8')));
   } catch (e) {
     if (e instanceof PaperLinkError) throw e;
-    return { ok: false, problem: 'invalid', detail: `.paper/OUTLINE.json cannot be read (${(e as Error).message.split('\n')[0]})` };
+    return { ok: false, problem: 'invalid', detail: `.paper/OUTLINE.json cannot be read (${(e as Error).message.split('\n')[0]})`, place: { file: '.paper/OUTLINE.json', rows: [] } };
   }
   // The list is checked as a table is, before anything uses it, even as the
   // list last checked while an OUTLINE.md edit waits: a slug used twice would
@@ -228,7 +261,7 @@ export function readOutline(root: string): OutlineRead {
   // library changes after the outline is made (`pensmith revise` removes
   // sources), and a read that refused then would stop every verb.
   const problems = listProblems(stored.title, stored.sections);
-  if (problems.length > 0) return { ok: false, problem: 'invalid', detail: `.paper/OUTLINE.json: ${problems.join('; ')}` };
+  if (problems.length > 0) return { ok: false, problem: 'invalid', detail: `.paper/OUTLINE.json: ${problems.join('; ')}`, place: { file: '.paper/OUTLINE.json', rows: problemRows(problems) } };
   if (md !== null && outlineMdHash(md) !== stored.outline_md_sha256) {
     return {
       ok: false,

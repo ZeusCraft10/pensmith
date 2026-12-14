@@ -124,7 +124,7 @@ test('inside Claude Code the standalone revise command still runs what asks no m
   assert.deepEqual(paperFiles(root), before, 'showing it changed the paper');
 
   // The user approves it. Applying their answer asks no model either.
-  await answerGate(root, gate, ['approve']);
+  await answerGate(root, gate, ['approve'], 'command_line');
   // The same paper, for `plan 1 --revise` to work on below.
   const twin = mkdtempSync(join(tmpdir(), 'pensmith-revise-command-twin-'));
   cpSync(root, twin, { recursive: true });

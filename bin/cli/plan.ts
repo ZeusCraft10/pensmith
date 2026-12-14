@@ -20,7 +20,7 @@ import { runRevise } from '../lib/revise.js';
 import { proposeSwap } from '../lib/revise-swap.js';
 import { InsideClaudeCodeError, MissingApiKeyError, modelUnavailable, refuseNoModel, requireModel } from '../lib/anthropic.js';
 import { loadPrompt, interpolate } from '../lib/prompt-loader.js';
-import { sectionNumberArg, sectionSlugArg } from '../lib/section-slug.js';
+import { parseSectionNumber, sectionNumberArg, sectionSlugArg } from '../lib/section-slug.js';
 import { isPlaceholderText } from '../lib/placeholder.js';
 import { readSectionState } from '../lib/router.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
@@ -57,6 +57,20 @@ function upstreamPlans(root: string, outline: CheckedOutline, entry: SectionEntr
     }
   }
   return escapeTemplateTokens(JSON.stringify(out, null, 2));
+}
+
+/**
+ * Whether `plan` with `args` asks a model: planning a section always does,
+ * and a citation repair does unless a change kept for the user's approval is
+ * there to show or apply (one that no longer applies needs a new proposal,
+ * which asks then). Inside Claude Code a step that asks one is refused. A
+ * repair asks this before it looks for a key, and `--dry-run` asks it for
+ * both, so the two cannot come to say different things.
+ */
+export function asksModel(args: Record<string, unknown>, root: string): boolean {
+  if (args['revise'] !== true) return true;
+  const n = parseSectionNumber(args['n']);
+  return args['yolo'] === true || n === null || readGate(root, 'revise', n) === null;
 }
 
 export const planCommand = defineCommand({
@@ -123,8 +137,7 @@ export const planCommand = defineCommand({
     // key then. Inside Claude Code the proposal is the session's to make, so
     // the same two points refuse, before the key is looked for.
     if (args.revise === true) {
-      const keptChange = args.yolo !== true && readGate(root, 'revise', n) !== null;
-      const noModel = keptChange ? null : await modelUnavailable();
+      const noModel = asksModel(args, root) ? await modelUnavailable() : null;
       if (noModel !== null) return refuseNoModel('plan', noModel, REPAIRS);
       let result: Awaited<ReturnType<typeof runRevise>>;
       try {

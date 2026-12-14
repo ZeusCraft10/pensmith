@@ -9,7 +9,8 @@
 //
 // The record is what an answer is later held to. It keeps the hash of the
 // brief, the hash of the prompt, the hashes of what the prompt was made from
-// (`binding`), the attempt, and the SHA-256 of the attempt's nonce. The nonce
+// and of the first attempt's prompt (`binding`), the attempt, and the SHA-256
+// of the attempt's nonce. The nonce
 // itself is written in the brief and nowhere else: not here, not in the action
 // that is printed, not in a log. The work folder's name is a token for the
 // same reason a nonce is one: nothing but this action is told it.
@@ -29,15 +30,15 @@
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { z } from 'zod';
-import { atomicWriteFile, readdirOrNullSync, removePath } from '../atomic-write.js';
+import { readdirOrNullSync, removePath } from '../atomic-write.js';
 import { deepEqual } from '../deep-equal.js';
 import { readJsonRecord, writeJsonRecord } from '../json-record.js';
 import { withLock } from '../lock.js';
-import { ensurePaperGitignore } from '../paper-gitignore.js';
-import { actionId, actionRecordFile, actionRecordsDir, actionWorkDir, parseActionId, sectionFolderName } from '../paths.js';
+import { WORK_BRIEF, actionId, actionRecordFile, actionRecordsDir, actionWorkDir, parseActionId, sectionFolderName, workOutputName } from '../paths.js';
 import { fileSha256, HEX64, sha256 } from '../verify/verification-record.js';
+import { writeWorkFile } from '../work-file.js';
 import { agentTask, promptSha256, promptShape, renderBrief, type PromptParts } from './brief.js';
-import { roleNamed, type Role, type RoleName, type RoleRequest, type SectionRef } from './roles.js';
+import { roleNamed, type Prepared, type Role, type RoleName, type RoleRequest, type SectionRef } from './roles.js';
 import { recordResult, type ActionResult } from './trace.js';
 import { AgentActionSchema, type AgentAction } from './types.js';
 
@@ -61,7 +62,10 @@ export const ActionRecordSchema = z.object({
   prompt_sha256: HEX64,
   /** How long those two texts are, which is how they are read back out of the brief. */
   prompt: z.object({ system_chars: z.number().int().min(0).nullable(), user_chars: z.number().int().min(0) }).strict(),
-  /** Hashes of what the prompt was made from; an answer is used only while they all still match. */
+  /**
+   * Hashes of what the prompt was made from, and of the first attempt's
+   * prompt itself (bindingOf); an answer is used only while they all still match.
+   */
   binding: z.record(HEX64),
   /** The paper's files the prompt was made from, relative to the paper's folder. */
   inputs: z.array(z.string().min(1)),
@@ -100,12 +104,12 @@ export function workDir(paperRoot: string, record: Pick<ActionRecord, 'token' | 
 
 /** The brief of the action's current attempt. Every attempt's is written to this one name. */
 export function briefFile(paperRoot: string, record: Pick<ActionRecord, 'token' | 'section'>): string {
-  return path.join(workDir(paperRoot, record), 'BRIEF.md');
+  return path.join(workDir(paperRoot, record), WORK_BRIEF);
 }
 
 /** The file the action's current attempt is answered in. */
 export function outputFile(paperRoot: string, record: Pick<ActionRecord, 'token' | 'section' | 'attempt'>): string {
-  return path.join(workDir(paperRoot, record), record.attempt === 1 ? 'OUTPUT.json' : `OUTPUT-${record.attempt}.json`);
+  return path.join(workDir(paperRoot, record), workOutputName(record.attempt));
 }
 
 /** The record of the action with this id, or null when there is none that can be read. */
@@ -150,6 +154,18 @@ export function agentActionOf(paperRoot: string, record: ActionRecord): AgentAct
   });
 }
 
+/**
+ * What an action is bound to: the hashes its role names, and the hash of the
+ * prompt its first attempt asks, as the role renders it from the paper now
+ * (before any repair text). So any change to what the model would be asked
+ * supersedes the action, whether the role named its source or not: a
+ * section's title, purpose or word target, the paper's title or thesis, the
+ * voice, the template.
+ */
+export function bindingOf(prepared: Pick<Prepared<unknown>, 'binding' | 'prompt'>, promptHash = promptSha256(prepared.prompt)): Record<string, string> {
+  return { ...prepared.binding, first_prompt: promptHash };
+}
+
 /** The request the action was issued for, as its role is asked again. */
 export function requestOf(record: ActionRecord): RoleRequest {
   return { section: record.section, force: record.force };
@@ -170,18 +186,25 @@ type AttemptFields = Pick<ActionRecord, 'attempt' | 'nonce_sha256' | 'brief_sha2
 
 /**
  * Write the brief of attempt `attempt` of the action at `place` for
- * `prompt`, under a new nonce, and return what the record says of that
- * attempt from then on (not yet written).
+ * `prompt` (whose promptSha256 is `promptHash`), under a new nonce, and
+ * return what the record says of that attempt from then on (not yet written).
  */
-export async function writeAttempt(paperRoot: string, place: ActionPlace, attempt: number, prompt: PromptParts): Promise<AttemptFields> {
+export async function writeAttempt(
+  paperRoot: string,
+  place: ActionPlace,
+  attempt: number,
+  prompt: PromptParts,
+  promptHash = promptSha256(prompt),
+): Promise<AttemptFields> {
   const nonce = newNonce();
   const brief = renderBrief(prompt, { id: place.id, nonce, output: outputFile(paperRoot, { ...place, attempt }) });
-  await atomicWriteFile(briefFile(paperRoot, place), brief);
+  // The brief it replaces is read first, as every work file is, so a link out of .paper/ there is refused as a read.
+  await writeWorkFile(paperRoot, briefFile(paperRoot, place), brief);
   return {
     attempt,
     nonce_sha256: sha256(nonce),
     brief_sha256: sha256(brief),
-    prompt_sha256: promptSha256(prompt),
+    prompt_sha256: promptHash,
     prompt: promptShape(prompt),
   };
 }
@@ -275,7 +298,7 @@ export async function issueAgentAction(paperRoot: string, request: IssueRequest)
     // An open action is handed out again while it is what would be issued now.
     // One that is not is closed.
     const fits = (r: ActionRecord): boolean =>
-      prepared.ok && r.force === asked.force && deepEqual(r.binding, prepared.prepared.binding) && briefIntact(root, r);
+      prepared.ok && r.force === asked.force && deepEqual(r.binding, bindingOf(prepared.prepared)) && briefIntact(root, r);
     for (const { id } of open) {
       const kept = await withActionLock(root, { id, section }, async () => {
         const now = readActionRecord(root, id);
@@ -292,8 +315,6 @@ export async function issueAgentAction(paperRoot: string, request: IssueRequest)
     if (open.length > 0) prepared = await role.prepare(root, asked);
     if (!prepared.ok) return prepared;
 
-    // A paper begun before there were work folders learns to keep them out of git.
-    await ensurePaperGitignore(root);
     const restore = await role.begin(root, asked, prepared.prepared.context);
     // The paper is now changed for an action that is not made yet. If it
     // cannot be made after all, none of it stays (abandon).
@@ -305,6 +326,8 @@ export async function issueAgentAction(paperRoot: string, request: IssueRequest)
         await role.undo(root, asked, restore);
         return after;
       }
+      // The first attempt asks the prompt the action is bound to: it is hashed once for both.
+      const firstPrompt = promptSha256(after.prepared.prompt);
       making = {
         $schemaVersion: 1,
         id: actionId(role.name, folder, randomHex(4)),
@@ -314,7 +337,7 @@ export async function issueAgentAction(paperRoot: string, request: IssueRequest)
         token: randomHex(16),
         status: 'open',
         max_attempts: role.maxAttempts,
-        binding: after.prepared.binding,
+        binding: bindingOf(after.prepared, firstPrompt),
         inputs: after.prepared.inputs,
         force: asked.force,
         restore,
@@ -323,7 +346,7 @@ export async function issueAgentAction(paperRoot: string, request: IssueRequest)
         issued_at: new Date().toISOString(),
         closed_at: null,
       };
-      const record = await writeActionRecord(root, { ...making, ...(await writeAttempt(root, making, 1, after.prepared.prompt)) });
+      const record = await writeActionRecord(root, { ...making, ...(await writeAttempt(root, making, 1, after.prepared.prompt, firstPrompt)) });
       return { ok: true, action: agentActionOf(root, record), reissued: false };
     } catch (err) {
       await abandon(root, role, asked, restore, making);
