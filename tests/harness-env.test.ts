@@ -17,6 +17,11 @@
 // Claude Code's Bash tool, started every CLI as inside Claude Code: its steps
 // refused with exit 2 where the test expected a terminal's answer. The second
 // case gives this process the variables and reads what runCli's CLI was given.
+//
+// A child that reports what it was given is asked about the host variables by
+// name, and answers with those of them that are set. It never lists its whole
+// environment: the names of a machine's variables are not a test's to write
+// down, into a file or into a failure message.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -42,7 +47,9 @@ const FIXTURE = [
   '  const inFile = HOST_ENV_VARS.filter((k) => process.env[k] !== undefined);',
   '  // The helper is given a process that has them, as a test file run without the runner does.',
   "  for (const k of HOST_ENV_VARS) process.env[k] = '1';",
-  "  const child = spawnSync(process.execPath, ['-e', 'process.stdout.write(JSON.stringify(Object.keys(process.env)))'], { env: isolatedCliEnv({}), encoding: 'utf8' });",
+  '  // The child is asked about the host variables by name, and prints those of them it was given.',
+  "  const asked = 'process.stdout.write(JSON.stringify(process.argv.slice(1).filter((k) => process.env[k] !== undefined)))';",
+  "  const child = spawnSync(process.execPath, ['-e', asked, ...HOST_ENV_VARS], { env: isolatedCliEnv({}), encoding: 'utf8' });",
   '  const names = JSON.parse(child.stdout);',
   '  const inChild = HOST_ENV_VARS.filter((k) => names.includes(k));',
   "  const setByTheTest = isolatedCliEnv({ CLAUDECODE: '1' })['CLAUDECODE'];",
@@ -87,15 +94,21 @@ test('the runner and the CLI helper pass on none of the host variables', async (
 
 test('runCli starts the CLI with none of the host variables, unless the test names one', async (t) => {
   const dir = tempDir(t, 'pensmith-harness-runcli-');
-  // A module the CLI's process loads before anything else: it writes down the names of the variables it was given.
+  // A module the CLI's process loads before anything else: of the names it is asked about (REPORT_NAMES), it writes
+  // down those it was given.
   const preload = path.join(dir, 'report-env.mjs');
-  writeFileSync(preload, "import { writeFileSync } from 'node:fs';\nwriteFileSync(process.env.REPORT_TO, JSON.stringify(Object.keys(process.env)));\n");
+  writeFileSync(preload, [
+    "import { writeFileSync } from 'node:fs';",
+    "const asked = JSON.parse(process.env.REPORT_NAMES ?? '[]');",
+    'writeFileSync(process.env.REPORT_TO, JSON.stringify(asked.filter((k) => process.env[k] !== undefined)));',
+    '',
+  ].join('\n'));
   const nodeOptions = [process.env['NODE_OPTIONS'], `--import ${pathToFileURL(preload).href}`].filter(Boolean).join(' ');
   let runs = 0;
   /** The host variables that the CLI runCli starts was given, when runCli is passed `extraEnv`. */
   const givenTo = (extraEnv: Record<string, string>): string[] => {
     const report = path.join(dir, `given-${(runs += 1)}.json`);
-    const r = runCli(['--version'], dir, { NODE_OPTIONS: nodeOptions, REPORT_TO: report, ...extraEnv });
+    const r = runCli(['--version'], dir, { NODE_OPTIONS: nodeOptions, REPORT_TO: report, REPORT_NAMES: JSON.stringify(HOST_ENV_VARS), ...extraEnv });
     assert.equal(r.status, 0, r.stdout + r.stderr);
     const names = JSON.parse(readFileSync(report, 'utf8')) as string[];
     return HOST_ENV_VARS.filter((k) => names.includes(k));
