@@ -133,8 +133,9 @@ const INLINE_ELEMENTS = new Set(['Emph', 'Strong', 'Strikeout', 'Superscript', '
  * and each table's and figure's span are kept, as the grammar reads a draft
  * with them; a note's text is no part of a quotation its mark stands in.
  * Pandoc reads no quotation between guillemets, low-high marks, corner
- * brackets or TeX's quotes and prints the marks as text, so those are paired
- * in the printed text, block by block, by the rules a draft's are.
+ * brackets or TeX's quotes, nor between marks the draft types as character
+ * references, and prints the marks as text, so those are paired in the
+ * printed text, block by block, by the rules a draft's are.
  */
 function printedProse(doc: unknown): PrintedProse {
   const prose: PrintedProse = { text: '', citationTexts: [], quotations: [], plainQuotations: [], elements: [], tables: [] };
@@ -229,7 +230,8 @@ function printedProse(doc: unknown): PrintedProse {
     else put(n.c);
   };
   put(doc);
-  prose.plainQuotations = quotationsInPlainMarks(prose.text, blockEdges, notes, prose.citationTexts);
+  prose.plainQuotations = quotationsInPlainMarks(prose.text, blockEdges, notes, prose.citationTexts, prose.quotations)
+    .flatMap((q) => q.parts).sort((a, b) => a[0] - b[0]);
   return prose;
 }
 

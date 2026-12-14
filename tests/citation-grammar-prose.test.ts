@@ -202,6 +202,58 @@ test('quotes: guillemets, low-high quotes, single guillemets and corner brackets
   }
 });
 
+test('quotes: quotation marks typed as character references are quotation marks, and the words between them are read decoded', () => {
+  // Pandoc prints each reference as the mark itself, so the export shows a
+  // quotation there whatever the draft typed.
+  for (const [open, close] of [
+    ['&ldquo;', '&rdquo;'],
+    ['&#8220;', '&#8221;'],
+    ['&#x201C;', '&#x201D;'],
+    ['&#X201c;', '&#x201d;'],
+    ['&quot;', '&quot;'],
+    ['&laquo; ', ' &raquo;'],
+    ['&bdquo;', '&ldquo;'],
+    ['&lsquo;', '&rsquo;'],
+    // A reference may stand for either mark of a pair whose other is typed.
+    ['“', '&rdquo;'],
+    ['&ldquo;', '”'],
+  ] as const) {
+    const md = `Its authors concluded that ${open}${Q}${close} [@islands, p. 2].`;
+    assert.deepEqual(quotes(md), [[Q, ['islands']]], md);
+    const [q] = findQuotes(md);
+    assert.equal(md.slice(q!.start, q!.end), `${open}${Q}${close}`.trim(), `${md}: the quotation's span is its marks as typed`);
+  }
+  // A reference inside the words is decoded as well, and an apostrophe typed
+  // as one before a letter closes nothing.
+  assert.deepEqual(
+    quotes('They wrote &ldquo;a famous construction due to Horton&rsquo;s method fails&rdquo; [@islands].'),
+    [['a famous construction due to Horton’s method fails', ['islands']]],
+  );
+  // Two quotations in one paragraph, with marks of differing widths.
+  assert.deepEqual(
+    quotes(`First &#x201C;${Q}&rdquo; [@a], then &ldquo;${Q} again&#8221; [@b].`),
+    [[Q, ['a']], [`${Q} again`, ['b']]],
+  );
+});
+
+test('quotes: a reference to a quotation mark that Pandoc prints as typed, or that is an apostrophe, opens no quotation', () => {
+  for (const md of [
+    // Escaped, Pandoc prints `&ldquo;` as typed.
+    `Its authors concluded that \\&ldquo;${Q}&rdquo; [@islands].`,
+    // In a code span.
+    `Its authors concluded that \`&ldquo;${Q}&rdquo;\` [@islands].`,
+    // `&amp;` is the ampersand, and the rest is text.
+    `Its authors concluded that &amp;ldquo;${Q}&amp;rdquo; [@islands].`,
+    // Apostrophes.
+    'They don&rsquo;t agree, and the authors&rsquo; data hold for every lattice point [@islands].',
+    'The authors&rsquo; claim and the editors&#8217; view hold for every lattice point [@islands].',
+    // A name HTML does not define is no mark.
+    `Its authors concluded that &lquote;${Q}&rquote; [@islands].`,
+  ]) {
+    assert.deepEqual(quotes(md), [], md);
+  }
+});
+
 test('quotes: a block quote in a list item, at any marker, is a block quotation', () => {
   assert.deepEqual(quotes(`- > ${Q} [@k]\n`), [[Q, ['k']]]);
   assert.deepEqual(quotes(`1. > ${Q} [@k]\n`), [[Q, ['k']]]);

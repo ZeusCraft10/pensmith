@@ -536,7 +536,7 @@ function escapedBrackets(md: string): (printed: string) => boolean {
 /**
  * Which numeric markers that Pandoc prints between quotation marks it reads
  * no quotation in (guillemets, low-high marks, corner brackets, TeX's
- * quotes) are a quotation's own. Nothing checks such a quotation but the
+ * quotes, marks typed as character references) are a quotation's own. Nothing checks such a quotation but the
  * grammar's reading of the draft, so a marker there passes only where the
  * grammar read it in a quotation, which is then checked against its source:
  * `inDraft` are the markers the grammar passed over in a quotation, and
