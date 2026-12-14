@@ -78,11 +78,12 @@ import { stripFenceMarkers } from './untrusted-fence.js';
 import { sectionDraft, sectionPlan, sectionVerification, sectionResearch, paperDir } from './paths.js';
 import { assignedSourcesFrom } from './plan-status.js';
 import type { SourceCandidate } from './schemas/source-candidate.js';
-import { closeGate, gateStillApplies, openGate, readGate, type GateRecord } from './gates.js';
+import { closeGate, gateStillApplies, openGate, readGate, type CapturedBy, type GateRecord } from './gates.js';
+import { capturedByOf, recordApproval } from './approvals.js';
+import { reviseBinding } from './gate-binding.js';
 import { canAskInTerminal } from './prompts.js';
 import { InsideClaudeCodeError } from './generator.js';
 import { insideClaudeCode } from './host.js';
-import { sha256 } from './verify/verification-record.js';
 import { clearReviseOutcome, recordReviseOutcome } from './revise-outcome.js';
 
 // --yolo retry cap: 2 retries → 3 total attempts, then RETRY_EXHAUSTED.
@@ -908,7 +909,7 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
   // The change waits for the person's approval: an injected approver (tests)
   // or a terminal asks now; otherwise it is kept for `pensmith gate answer`.
   const interactive = opts.approve !== undefined || canAskInTerminal(process.stdout);
-  const binding = { draft_sha256: sha256(draftMd), verification_sha256: sha256(verificationMd) };
+  const binding = reviseBinding(draftMd, verificationMd);
 
   /** The patch for `proposal`, and what the approval gate shows for it. */
   const prepare = (proposal: ReviseSwapProposal): Patch & { shown: ReviseSwapProposal; context: ReviseGateContext } | { refused: string } => {
@@ -934,11 +935,16 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
     };
   };
 
-  /** Apply `proposal` once approved; a rejection leaves DRAFT.md as it is. */
-  const settle = async (proposal: ReviseSwapProposal, patch: Patch, accepted: boolean): Promise<ReviseResult> => {
+  /**
+   * Apply `proposal` once approved; a rejection leaves DRAFT.md as it is. An
+   * approval leaves its line in APPROVALS.log first, with how it was given
+   * and the kept decision it answers (none for one asked at this run's prompt).
+   */
+  const settle = async (proposal: ReviseSwapProposal, patch: Patch, accepted: boolean, how: { ref: string | null; capturedBy: CapturedBy }): Promise<ReviseResult> => {
     if (!accepted) {
       return { ...base, accepted: false, rejected: true, message: `${base.message} Proposal rejected at the approval gate — DRAFT.md unchanged.`.trim() };
     }
+    await recordApproval(opts.paperRoot, { gate: 'revise', n: opts.n, ref: how.ref, options: ['approve'], capturedBy: how.capturedBy });
     await applyProposal(draftPath, planPath, patch.patched);
     const what = failing.misquoted ? 'the misquotation'
       : patch.removed.length === 1 ? 'the quotation it alone supported' : `${patch.removed.length} passages with quotations it alone supported`;
@@ -968,8 +974,9 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
       base.replacement_citekey = checked.proposal.replacement_citekey;
       if (!kept.answer && !interactive) return { ...base, pending: kept, pendingChange: gateNote(prepared.shown, prepared.context), message: `${base.message} The proposed ${checked.proposal.action} for [@${failing.citekey}] waits for the user's approval.`.trim() };
       const accepted = kept.answer ? kept.answer.options[0] === 'approve' : await approve(prepared.shown, prepared.context);
+      const result = await settle(checked.proposal, prepared, accepted, { ref: kept.ref, capturedBy: kept.answer ? capturedByOf(kept) : 'terminal' });
       await closeGate(opts.paperRoot, 'revise', opts.n);
-      return settle(checked.proposal, prepared, accepted);
+      return result;
     }
     // An unanswered change that no longer applies is dropped for a new
     // proposal. Inside Claude Code none is made here, so it is left as it is.
@@ -1005,8 +1012,8 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
     }
 
     // Approval gate (default-on, PRD §19). --yolo skips.
-    if (opts.yolo) return settle(proposal, prepared, true);
-    if (interactive) return settle(proposal, prepared, await approve(prepared.shown, prepared.context));
+    if (opts.yolo) return settle(proposal, prepared, true, { ref: null, capturedBy: 'yolo' });
+    if (interactive) return settle(proposal, prepared, await approve(prepared.shown, prepared.context), { ref: null, capturedBy: 'terminal' });
     const record = await openGate(opts.paperRoot, {
       gate: 'revise',
       n: opts.n,

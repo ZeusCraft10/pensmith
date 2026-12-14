@@ -193,7 +193,7 @@ test('done without a terminal: the export confirmation is kept for the FINAL.md 
   assert.notEqual(gate.binding['staged_sha256'], sha256(readFileSync(seen.staged)));
 
   // The user says "export": the answer is not applied to the text nobody checked or was shown.
-  await answerGate(root, gate, ['export']);
+  await answerGate(root, gate, ['export'], 'command_line');
   const second = await runDone(root, keepQuotation, () => {}, NO_TERMINAL);
   assert.match(second.out, /the export confirmation kept earlier was for another draft, bibliography or format; the audit runs again/);
   assert.equal(second.exitCode, 3, second.out);

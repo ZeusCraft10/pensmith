@@ -547,6 +547,15 @@ test('research without a terminal asks for the scope, then the candidates, each 
   assert.deepEqual(lib.entries.map((e) => e.id), [options[0]], 'exactly the chosen candidate is merged');
   assert.equal(typeof lib.researched_at, 'string');
   assert.deepEqual(gateFiles(root), []);
+  // Each choice leaves its approval line; a scope is named by its place in the list, not by its label (a model's text).
+  assert.deepEqual(approvalLines(root).map((l) => [l['gate'], l['id'], l['ref'], l['options'], l['captured_by']]), [
+    ['research-scope', 'research-scope', scope['ref'], ['scope 2'], 'command_line'],
+    ['research-candidates', 'research-candidates', cands['ref'], [options[0]], 'command_line'],
+  ]);
+  assert.doesNotMatch(readFileSync(join(root, '.paper', 'APPROVALS.log'), 'utf8'), /history|stability/);
+  writeFileSync(join(root, '.paper', 'STATE.json'), JSON.stringify({ $schemaVersion: 2, paperId: 'gates-research', createdAt: new Date().toISOString(), sections: [] }));
+  const status = cli(root, ['status']).stdout;
+  assert.match(status, /^ {4}search scope: given on a command line\n {4}sources: given on a command line$/m, status);
 });
 
 test('research: answering a kept candidate list needs no model key and no network', async () => {
@@ -858,4 +867,152 @@ test('done: an export confirmed for a draft that changed since is not exported',
   const r = cli(root, ['gate', 'answer', String(p['ref']), 'export']);
   assert.equal(r.status, 2, `${r.stdout}\n${r.stderr}`);
   assert.ok(!existsSync(join(root, '.paper', 'export')), 'the edited draft is refused by the export gate');
+});
+
+// ---------------------------------------------------------------------------
+// How an answer was given, and what the paper keeps of it
+// ---------------------------------------------------------------------------
+
+/** The CLI with a terminal on stdin and stdout (FAKE_TERMINAL), nothing typed, and nothing it could ask in a pipe. */
+function cliAtPrompt(root: string, args: string[]): { status: number | null; stdout: string; stderr: string } {
+  const r = spawnSync(process.execPath, ['--import', FAKE_TERMINAL, '--import', TSX_LOADER, PENSMITH_TS, ...args], {
+    cwd: root,
+    env: isolatedCliEnv({ PENSMITH_NO_LLM: '1', PENSMITH_OFFLINE: '1', ANTHROPIC_API_KEY: undefined, GPTZERO_API_KEY: undefined }),
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    timeout: 60_000,
+  });
+  return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
+}
+
+/** The lines of the paper's APPROVALS.log. */
+function approvalLines(root: string): Array<Record<string, unknown>> {
+  const file = join(root, '.paper', 'APPROVALS.log');
+  if (!existsSync(file)) return [];
+  return readFileSync(file, 'utf8').split('\n').filter((l) => l !== '').map((l) => JSON.parse(l) as Record<string, unknown>);
+}
+
+/** A paper with a proposed outline kept for the user's approval, and the decision's ref. */
+async function outlineKept(): Promise<{ root: string; ref: string }> {
+  const root = await outlinePaper();
+  _setGeneratorForTest(model([], () => OUTLINE));
+  assert.equal((await verb('outline', root, { yolo: false, force: false })).exit, 3, `${out}\n${err}`);
+  return { root, ref: String(pending()['ref']) };
+}
+
+test('gate answer outside Claude Code: at a terminal\'s prompt the answer is recorded as `terminal`, through a pipe as `command_line`, and status says each in its own words', async () => {
+  const atPrompt = await outlineKept();
+  const piped = await outlineKept();
+  const cases = [
+    { ...atPrompt, run: cliAtPrompt, capturedBy: 'terminal', words: 'outline: approved by you in a terminal' },
+    { ...piped, run: cli, capturedBy: 'command_line', words: 'outline: given on a command line' },
+  ];
+  for (const { root, ref, run, capturedBy, words } of cases) {
+    // The label the question offers is an answer, as the option word is.
+    const r = run(root, ['gate', 'answer', ref, 'Approve']);
+    assert.equal(r.status, 0, `${capturedBy}: ${r.stdout}\n${r.stderr}`);
+    assert.deepEqual(storedSlugs(root), ['introduction', 'evidence'], `${capturedBy}: the approved outline is written`);
+    const [line, ...more] = approvalLines(root);
+    assert.deepEqual(more, [], 'one approval, one line');
+    assert.deepEqual({ ...line, time: null }, { time: null, gate: 'outline', id: 'outline', ref, options: ['approve'], captured_by: capturedBy });
+    const status = cli(root, ['status']);
+    assert.ok(status.stdout.includes(`  approvals (the last of each):\n    ${words}\n`), `${capturedBy}:\n${status.stdout}`);
+  }
+});
+
+test('gate answer inside Claude Code with no session record: an outline approval is taken as relayed by Claude; an export confirmation is refused', async () => {
+  const { root, ref } = await outlineKept();
+  const r = cli(root, ['gate', 'answer', ref, 'Approve'], { CLAUDECODE: '1' });
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+  assert.deepEqual(storedSlugs(root), ['introduction', 'evidence']);
+  assert.deepEqual(approvalLines(root).map((l) => l['captured_by']), ['model_attested']);
+  const status = cli(root, ['status'], { CLAUDECODE: '1' });
+  assert.match(status.stdout, /^ {4}outline: relayed by Claude, not confirmed$/m, status.stdout);
+
+  const done = await compiledPaper();
+  const p = lastJson(cli(done, ['done', '--format', 'md']).stdout);
+  for (const answer of ['export', 'Export']) {
+    const refused = cli(done, ['gate', 'answer', String(p['ref']), answer], { CLAUDECODE: '1' });
+    assert.equal(refused.status, 2, `${refused.stdout}\n${refused.stderr}`);
+    assert.match(refused.stderr, /only the user can confirm/);
+    assert.doesNotMatch(refused.stderr, /`|\bpensmith [a-z]+\b(?!:)/, 'it names no command for Claude to run');
+  }
+  assert.ok(!existsSync(join(done, '.paper', 'export')), 'nothing is exported');
+  const kept = JSON.parse(readFileSync(join(done, '.paper', 'gates', 'export.json'), 'utf8')) as Record<string, unknown>;
+  assert.equal(kept['answer'], undefined, 'the confirmation is still waiting');
+  assert.deepEqual(approvalLines(done), []);
+  // A --yolo on that command line is not the user's either.
+  const yolo = cli(root, ['gate', 'answer', ref, '--yolo'], { CLAUDECODE: '1' });
+  assert.equal(yolo.status, 2, `${yolo.stdout}\n${yolo.stderr}`);
+});
+
+test('with --yolo in a terminal a waiting outline is approved by the step the stream hands out, and the approval line says `yolo`', async () => {
+  const { root, ref } = await outlineKept();
+  const next = cli(root, ['next', '--json', '--yolo']);
+  assert.equal(next.status, 0, next.stderr);
+  const action = (JSON.parse(next.stdout) as { action: { type: string; verb: string; args: string[] } }).action;
+  assert.deepEqual([action.type, action.verb, action.args], ['run', 'gate', ['answer', ref]]);
+  // Run as the action names it, with the --yolo the user typed for this run.
+  const r = cli(root, [action.verb, ...action.args, '--yolo']);
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+  assert.deepEqual(storedSlugs(root), ['introduction', 'evidence'], 'the kept proposal is applied, with no new one asked for');
+  assert.deepEqual(approvalLines(root).map((l) => [l['ref'], l['captured_by']]), [[ref, 'yolo']]);
+  assert.match(cli(root, ['status']).stdout, /^ {4}outline: approved by --yolo$/m);
+});
+
+test('an approval whose line cannot be written to APPROVALS.log is not applied, and the decision stays waiting', async () => {
+  const { root, ref } = await outlineKept();
+  mkdirSync(join(root, '.paper', 'APPROVALS.log'));
+  const r = cli(root, ['gate', 'answer', ref, 'approve']);
+  assert.equal(r.status, 1, `${r.stdout}\n${r.stderr}`);
+  assert.match(r.stderr, /the approval was not applied: its line could not be written to \.paper\/APPROVALS\.log/);
+  assert.doesNotMatch(r.stderr, /at .*\.ts:\d+/, 'no stack trace');
+  assert.ok(!existsSync(join(root, '.paper', 'OUTLINE.json')), 'no outline is written');
+  assert.ok(existsSync(join(root, '.paper', 'gates', 'outline.json')), 'the decision is kept, with its answer, to be applied again');
+});
+
+test('a citation repair and an export each leave their approval line, with how it was given', async () => {
+  const repair = revisePaper();
+  const p = lastJson(cli(repair, ['plan', '1', '--revise']).stdout);
+  assert.equal(cli(repair, ['gate', 'answer', String(p['ref']), 'Apply']).status, 0);
+  assert.deepEqual(approvalLines(repair).map((l) => [l['gate'], l['id'], l['ref'], l['options'], l['captured_by']]), [['revise', 'revise-1', p['ref'], ['approve'], 'command_line']]);
+
+  const done = await compiledPaper();
+  const e = lastJson(cli(done, ['done', '--format', 'md']).stdout);
+  assert.equal(cli(done, ['gate', 'answer', String(e['ref']), 'export']).status, 0);
+  assert.deepEqual(approvalLines(done).map((l) => [l['gate'], l['ref'], l['captured_by']]), [['export', e['ref'], 'command_line']]);
+  // A cancelled export is no approval.
+  const cancelled = await compiledPaper();
+  const c = lastJson(cli(cancelled, ['done', '--format', 'md']).stdout);
+  assert.equal(cli(cancelled, ['gate', 'answer', String(c['ref']), 'Not yet']).status, 2);
+  assert.deepEqual(approvalLines(cancelled), []);
+});
+
+test('status lists the decisions waiting, with how to answer each in a terminal and no command inside Claude Code, and the words of each origin', async () => {
+  const { root, ref } = await outlineKept();
+  const terminal = cli(root, ['status']);
+  assert.ok(
+    terminal.stdout.includes(`  decisions waiting:\n    outline: a proposed outline waits for your approval — answer at the prompt of \`pensmith outline\`, or with \`pensmith gate answer ${ref} <option>\`\n`),
+    terminal.stdout,
+  );
+  const inside = cli(root, ['status'], { CLAUDECODE: '1' });
+  assert.ok(inside.stdout.includes('  decisions waiting:\n    outline: a proposed outline waits for your approval\n'), inside.stdout);
+  assert.match(inside.stdout, /^ {2}next: a decision only you can make \(outline\)$/m);
+  assert.doesNotMatch(inside.stdout, /`|\bpensmith [a-z]+\b(?!:)/, 'no command inside Claude Code');
+
+  // Every origin, in the words status gives it: the last approval of each decision is the one shown.
+  const { recordApproval } = await import('../bin/lib/approvals.js');
+  const words = {
+    hook: 'approved by you in the dialog',
+    terminal: 'approved by you in a terminal',
+    command_line: 'given on a command line',
+    yolo: 'approved by --yolo',
+    model_attested: 'relayed by Claude, not confirmed',
+  } as const;
+  for (const [capturedBy, said] of Object.entries(words) as Array<[keyof typeof words, string]>) {
+    await recordApproval(root, { gate: 'export', ref: null, options: ['export'], capturedBy });
+    for (const env of [{}, { CLAUDECODE: '1' }]) {
+      assert.match(cli(root, ['status'], env).stdout, new RegExp(`^ {4}export: ${said.replace(/[-.]/g, '\\$&')}$`, 'm'), capturedBy);
+    }
+  }
 });

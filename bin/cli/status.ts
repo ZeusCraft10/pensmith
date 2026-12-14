@@ -15,17 +15,113 @@
 // for a link out of .paper/ stops status with exit 2, as it stops every verb.
 //
 // stdout-only (no console.*, so stdout carries only what the verb prints).
+//
+// It also lists the decisions waiting for the user (bin/lib/gates.ts), and
+// for the outline, research's two choices and the export, how the last
+// approval was given (bin/lib/approvals.ts).
+//
+// Inside Claude Code the reader is a session that holds a shell, as for the
+// action stream: the next step is the one `next --json` hands out, in the
+// stream's own words (actions/resolve.ts), and nothing is repeated that a
+// file, a model or a registry wrote, nor any command. Where the outline
+// cannot be used, status names the file and the row, not what the row holds.
 
 import { existsSync } from 'node:fs';
 import { defineCommand } from 'citty';
 import { loadState, StateNotFoundError } from '../lib/state.js';
-import { readOutline } from '../lib/outline-read.js';
+import { readOutline, type OutlineRead } from '../lib/outline-read.js';
 import type { State } from '../lib/schemas/state.js';
-import { decisionFlags, readSectionState } from '../lib/router.js';
+import { decisionFlags, readSectionState, sectionVerb, type SectionStateRead } from '../lib/router.js';
 import { paperIntakePendingFile, sectionPlan, projectRoot } from '../lib/paths.js';
-import { routeNext } from './goal.js';
+import { resolveNext, routeNext } from './goal.js';
 import { EXIT_ERROR, EXIT_REFUSED } from '../lib/exit-codes.js';
 import { PaperLinkError } from '../lib/atomic-write.js';
+import { insideClaudeCode } from '../lib/host.js';
+import { gateStep, listGates, type CapturedBy, type GateName, type GateRecord } from '../lib/gates.js';
+import { gateAppliesNow } from '../lib/gate-binding.js';
+import { readApprovals } from '../lib/approvals.js';
+import { isEngineSlug } from '../lib/actions/attention.js';
+import { actionStep, actionWords } from '../lib/actions/resolve.js';
+
+/** How an answer was given, as status says it. */
+export const ORIGIN_WORDS: Readonly<Record<CapturedBy, string>> = {
+  hook: 'approved by you in the dialog',
+  terminal: 'approved by you in a terminal',
+  command_line: 'given on a command line',
+  yolo: 'approved by --yolo',
+  model_attested: 'relayed by Claude, not confirmed',
+};
+
+/** The approvals status reports, in order, and what each is the approval of. */
+const APPROVALS_SHOWN: ReadonlyArray<[GateName, string]> = [
+  ['outline', 'outline'],
+  ['research-scope', 'search scope'],
+  ['research-candidates', 'sources'],
+  ['export', 'export'],
+];
+
+/** What a waiting decision is about, in the engine's words. */
+function waitingWords(g: GateRecord): string {
+  switch (g.gate) {
+    case 'outline':
+      return 'a proposed outline waits for your approval';
+    case 'research-scope':
+      return 'a choice of search scope waits for you';
+    case 'research-candidates':
+      return 'a choice of sources waits for you';
+    case 'revise':
+      return `a citation repair in section ${String(g.args['n'])} waits for your approval`;
+    case 'export':
+      return 'the export waits for your confirmation';
+  }
+}
+
+/** The lines for the decisions kept for the user; none when there are none. In a terminal each says how it is answered. */
+function waitingLines(paperRoot: string, terminal: boolean): string[] {
+  const gates = listGates(paperRoot);
+  if (gates.length === 0) return [];
+  return ['  decisions waiting:', ...gates.map((g) => {
+    const what = g.answer ? `answered (${ORIGIN_WORDS[g.answer.captured_by ?? 'command_line']}), and the step it decides is not finished` : waitingWords(g);
+    const stale = gateAppliesNow(paperRoot, g) ? '' : '; the files it is about have changed since, so the step that asked drops it';
+    const step = gateStep(g);
+    const how = terminal ? ` — answer at the prompt of \`${['pensmith', step.verb, ...step.args].join(' ')}\`, or with \`pensmith gate answer ${g.ref} <option>\`` : '';
+    return `    ${g.id}: ${what}${stale}${how}`;
+  })];
+}
+
+/** The lines for how the last approval of the outline, the scope, the sources and the export was given; none when there is none. */
+function approvalLines(paperRoot: string): string[] {
+  const lines = readApprovals(paperRoot);
+  const shown = APPROVALS_SHOWN.flatMap(([gate, what]) => {
+    const last = lines.filter((l) => l.gate === gate).at(-1);
+    return last ? [`    ${what}: ${ORIGIN_WORDS[last.captured_by]}`] : [];
+  });
+  return shown.length === 0 ? [] : ['  approvals (the last of each):', ...shown];
+}
+
+/** Section `n`'s line inside Claude Code: its slug only when the engine could have made it, and a status only when pensmith knows it. */
+function sectionLineInside(n: number, slug: string, r: SectionStateRead): string {
+  const cell = r.absent ? 'not planned' : r.corrupt ? 'its PLAN.md cannot be read — needs attention' : sectionVerb(r.status) === null ? 'a status this version does not know — needs attention' : r.status;
+  return `    §${n}${isEngineSlug(slug) ? ` ${slug}` : ''}: ${cell}`;
+}
+
+/** Why the outline cannot be used, inside Claude Code: the file and the rows, never what they hold. */
+function outlineProblemInside(outline: Exclude<OutlineRead, { ok: true }>): string {
+  switch (outline.problem) {
+    case 'missing':
+      return 'there is no outline yet';
+    case 'placeholder':
+      return 'OUTLINE.md holds placeholder text, not an outline';
+    case 'edited':
+      return 'OUTLINE.md was changed by hand after the outline was written, and the change has not been checked yet';
+    case 'invalid': {
+      const { file, rows } = outline.place;
+      return rows.length === 0
+        ? `the outline in ${file} cannot be used: the problem is in the table as a whole; correct it by hand`
+        : `the outline in ${file} cannot be used: the problem is in ${rows.join(', ')}; correct it by hand`;
+    }
+  }
+}
 
 export const statusCommand = defineCommand({
   meta: {
@@ -34,6 +130,7 @@ export const statusCommand = defineCommand({
   },
   async run() {
     const paperRoot = projectRoot();
+    const inside = insideClaudeCode();
 
     // Load STATE.json. C4-HIGH: never crash — classify the failure.
     let state: State;
@@ -44,17 +141,21 @@ export const statusCommand = defineCommand({
       if (e instanceof StateNotFoundError) {
         // An intake under way has no STATE.json yet; `pensmith new` goes on with it only in the paper's own folder.
         if (existsSync(paperIntakePendingFile(paperRoot))) {
-          process.stdout.write(`pensmith status: the paper in ${paperRoot} has its intake under way — run \`pensmith new\` in ${paperRoot} to answer its questions.\n`);
+          process.stdout.write(inside
+            ? `pensmith status: the paper in ${paperRoot} has its intake under way; type /pensmith there to answer its questions.\n`
+            : `pensmith status: the paper in ${paperRoot} has its intake under way — run \`pensmith new\` in ${paperRoot} to answer its questions.\n`);
           process.exitCode = EXIT_REFUSED;
           return { ok: false, reason: 'intake-pending' };
         }
-        process.stdout.write('pensmith status: no active paper — run `pensmith new` to start.\n');
+        process.stdout.write(inside ? 'pensmith status: no active paper here; type /pensmith to start one.\n' : 'pensmith status: no active paper — run `pensmith new` to start.\n');
         process.exitCode = EXIT_REFUSED;
         return { ok: false, reason: 'no-paper' };
       }
-      process.stdout.write(
-        `pensmith status: STATE.json is unreadable/corrupt — inspect or restore it. (${(e as Error).message})\n`,
-      );
+      // Inside Claude Code the parser's message is not repeated (it can quote
+      // the file); what is said is the stream's stop for the same state.
+      process.stdout.write(inside
+        ? `pensmith status: ${actionWords((await resolveNext(paperRoot, { quiet: true })).action)}\n`
+        : `pensmith status: STATE.json is unreadable/corrupt — inspect or restore it. (${(e as Error).message})\n`);
       process.exitCode = EXIT_ERROR;
       return { ok: false, reason: 'corrupt-state' };
     }
@@ -62,18 +163,24 @@ export const statusCommand = defineCommand({
     // The sections are the outline's (outline-store.ts), the one list.
     const outline = readOutline(paperRoot);
     const sections = outline.ok ? outline.outline.sections : [];
-    const lines: string[] = ['pensmith status:', `  paper: ${state.paperId}`, '  sections:'];
+    const paperId = inside && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(state.paperId) ? '(an id status does not repeat here)' : state.paperId;
+    const lines: string[] = ['pensmith status:', `  paper: ${paperId}`, '  sections:'];
 
     if (!outline.ok && outline.problem !== 'missing') {
-      lines.push(`    (${outline.detail})`);
+      lines.push(`    (${inside ? outlineProblemInside(outline) : outline.detail})`);
     } else if (sections.length === 0) {
       lines.push('    (none yet)');
     } else {
       for (const { n, slug } of [...sections].sort((a, b) => a.n - b.n)) {
         // C6-HIGH: the ONE guarded per-section read path — NEVER a raw
         // parseFrontmatter(readFileSync(planPath)). readSectionState never throws
-        // (beyond refusing a link out of .paper/).
-        const r = readSectionState(sectionPlan(n, slug, paperRoot));
+        // (beyond refusing a link out of .paper/). Inside Claude Code it says
+        // nothing on stderr: its line there quotes the file.
+        const r = readSectionState(sectionPlan(n, slug, paperRoot), inside);
+        if (inside) {
+          lines.push(sectionLineInside(n, slug, r));
+          continue;
+        }
         const cell = r.absent
           ? 'not planned'
           : r.corrupt
@@ -81,6 +188,15 @@ export const statusCommand = defineCommand({
             : r.status;
         lines.push(`    §${n} ${slug}: ${cell}`);
       }
+    }
+    lines.push(...waitingLines(paperRoot, !inside), ...approvalLines(paperRoot));
+
+    if (inside) {
+      // The step `next --json` hands out, in the stream's words.
+      const { action } = await resolveNext(paperRoot, { quiet: true });
+      lines.push(`  next: ${actionStep(action)}`, `  why: ${actionWords(action)}`);
+      process.stdout.write(lines.join('\n') + '\n');
+      return { ok: true, next: action.type === 'run' ? action.verb : action.type };
     }
 
     // resolveNextAction NEVER throws (C4/C5-HIGH); surface the next action.

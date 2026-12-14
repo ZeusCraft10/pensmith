@@ -8,16 +8,18 @@ import { GenerationError } from './generator.js';
 import { isCostCapRefusal } from './budget.js';
 import { PaperLinkError } from './atomic-write.js';
 import { RelativeProgramPathError } from './ecosystem-presence.js';
+import { ApprovalLogError } from './approvals.js';
 
 /**
  * `e` as a line and an exit code, when it is a model call refused over the
  * cost cap (or a cap that cannot be read) or one that gave no usable answer (cut off, declined, the provider
  * failing), a read or write refused because it would go through a symbolic
  * link out of `.paper/`, or a program refused because PATH offers it only
- * through a relative entry; null for anything else.
+ * through a relative entry, or an approval not applied because its line in
+ * APPROVALS.log could not be written; null for anything else.
  */
 export function describeFailure(e: unknown): { text: string; exitCode: number } | null {
-  if (!(e instanceof GenerationError || isCostCapRefusal(e) || e instanceof PaperLinkError || e instanceof RelativeProgramPathError)) return null;
+  if (!(e instanceof GenerationError || isCostCapRefusal(e) || e instanceof PaperLinkError || e instanceof RelativeProgramPathError || e instanceof ApprovalLogError)) return null;
   return { text: `${e.exitCode === EXIT_REFUSED ? 'REFUSED' : 'ERROR'} — ${e.message}`, exitCode: e.exitCode };
 }
 

@@ -65,11 +65,17 @@ export const AgentActionSchema = z.object({
   task: text,
 }).strict();
 
+/**
+ * How many options a question has. The dialog refuses a question with one
+ * option, with nothing shown and no hook called, and no gate needs four.
+ */
+export const QUESTION_OPTIONS = { min: 2, max: 3 } as const;
+
 /** The question a gate asks, as the consumer passes it on word for word. */
 const AskSchema = z.object({
   question: text,
   header: text,
-  options: z.array(z.object({ label: text, description: z.string() }).strict()).min(1),
+  options: z.array(z.object({ label: text, description: z.string() }).strict()).min(QUESTION_OPTIONS.min).max(QUESTION_OPTIONS.max),
   multiSelect: z.literal(false),
 }).strict();
 
@@ -86,8 +92,12 @@ const gateFields = {
 export const GateActionSchema = z.object({
   type: z.literal('gate'),
   ...gateFields,
-  /** How the answer reaches the engine: recorded by a hook, or reported by the model. */
-  capture: z.enum(['hook', 'model_attested']),
+  /**
+   * How the answer reaches the engine: recorded by a hook from the dialog,
+   * reported by the model with nothing to confirm it, or given on the
+   * command line of a terminal's own loop.
+   */
+  capture: z.enum(['hook', 'model_attested', 'command_line']),
   /** Whether a `--yolo` the user typed may settle it. */
   yolo: z.enum(['may_approve', 'never']),
 }).strict();

@@ -908,6 +908,14 @@ export function paperActionsLog(root: string = projectRoot()): string {
   return path.join(paperDir(root), 'ACTIONS.log');
 }
 
+/**
+ * `<root>/.paper/APPROVALS.log`: one line for each answer to an approval
+ * gate that was applied, and how it was given (bin/lib/approvals.ts).
+ */
+export function paperApprovalsLog(root: string = projectRoot()): string {
+  return path.join(paperDir(root), 'APPROVALS.log');
+}
+
 // An action is for the paper as a whole or for one section. Its record and
 // its work folder sit under that section's own folder name, mirroring
 // `.paper/sections/`, so redoing one section touches nothing of another's.

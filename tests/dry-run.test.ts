@@ -35,9 +35,10 @@ import type { Resolved } from '../bin/lib/actions/resolve.js';
 import { EnvelopeSchema, type Action } from '../bin/lib/actions/types.js';
 import { atomicAppendFile, atomicRename, atomicWriteFile, DryRunWriteError } from '../bin/lib/atomic-write.js';
 import { computeDraftHash } from '../bin/lib/draft-hash.js';
-import { describeNext } from '../bin/lib/dry-run.js';
+import { describeNext, stepOf } from '../bin/lib/dry-run.js';
 import { HOST_ENV_VARS } from '../bin/lib/host.js';
-import { draftedUnderLongSlug, JOURNEY, LONG_SLUG, olderLayoutStoppingAfterResearch, paper, PLANTED, type Expected } from './lib/paper-stages.js';
+import { UX02_VERBS } from '../bin/lib/verbs.js';
+import { draftedUnderLongSlug, JOURNEY, LONG_SLUG, olderLayoutStoppingAfterResearch, paper, PLANTED, repairWaiting, type Expected } from './lib/paper-stages.js';
 import { writeCompileManifestFixture, writeVerificationFixture } from './lib/verification-fixture.js';
 
 const PENSMITH_TS = fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url));
@@ -429,8 +430,25 @@ async function nextAction(root: string, flags: string[], env: Record<string, str
  * same paper. `tier` is 1 inside Claude Code, where nothing a model step needs
  * can run and the words are the action's own, and 2 in a terminal.
  */
-function assertNamesTheStep(said: string, action: Action, tier: 1 | 2, label: string): void {
+function assertNamesTheStep(said: string, action: Action, tier: 1 | 2, label: string, expected?: Expected): void {
   switch (action.type) {
+    case 'gate': {
+      // A question for the user. In a terminal it is asked at the prompt of the command that owns it, which is the step to
+      // type; inside Claude Code the session asks it, and no command is named.
+      const asks = expected !== undefined && 'gate' in expected ? { verb: expected.terminal[0]!, args: expected.terminal.slice(1) } : null;
+      assert.ok(asks, `${label}: the stage says which command asks this question in a terminal`);
+      if (tier === 2) {
+        assert.ok(said.includes(`the next step is ${typed(asks)}, because a decision is waiting for your answer (${action.id})`), `${label}: names ${typed(asks)}\n${said}`);
+        assert.match(said, /^ {2}Writes: /m, `${label}: gives the command's own account\n${said}`);
+        return;
+      }
+      assert.ok(said.includes(`nothing to run: the next step is a decision only you can make (${action.id})`), `${label}\n${said}`);
+      assert.doesNotMatch(said, /`|pensmith [a-z]/, `${label}: names no command\n${said}`);
+      for (const text of [action.ask.question, ...action.ask.options.map((o) => o.description).filter((d) => d !== '')]) {
+        assert.ok(!said.includes(text), `${label}: repeats none of the question\n${said}`);
+      }
+      return;
+    }
     case 'run':
       assert.ok(said.includes(`the next step is ${typed(action)}`), `${label}: names ${typed(action)}\n${said}`);
       if (tier === 1) assert.ok(said.includes(action.why), `${label}: gives the action's reason\n${said}`);
@@ -459,8 +477,9 @@ function assertNamesTheStep(said: string, action: Action, tier: 1 | 2, label: st
 }
 
 /** `action` as a stage's `expects` writes one down. */
-function handedOut(action: Action): Expected | { type: string } {
+function handedOut(action: Action): { run: string[] } | { stop: string; terminal?: string[] } | { gate: string } | { type: string } {
   if (action.type === 'run') return { run: [action.verb, ...action.args] };
+  if (action.type === 'gate') return { gate: action.id };
   if (action.type !== 'stop') return { type: action.type };
   const there = action.reason === 'needs_terminal' ? action.user_can.find((c) => c.where === 'terminal') : undefined;
   return { stop: action.code, ...(there ? { terminal: [there.verb, ...there.args] } : {}) };
@@ -479,8 +498,9 @@ test('dry run: for every journey fixture the dry run names the step `next --json
     const dry = await assertDryRunChangesNothing(['--dry-run', ...flags], root, [], env);
     const action = await nextAction(root, flags, env);
     // The stage is the one its name says: a fixture that drifted to another step would still agree with itself.
-    assert.deepEqual(handedOut(action), stage.expects, label);
-    assertNamesTheStep(dry.stdout, action, tier, label);
+    const expected = tier === 1 && stage.insideClaudeCode ? stage.insideClaudeCode : stage.expects;
+    assert.deepEqual(handedOut(action), 'gate' in expected ? { gate: expected.gate } : expected, label);
+    assertNamesTheStep(dry.stdout, action, tier, label, expected);
     if (tier === 1) {
       // Inside Claude Code the session that reads this holds a shell: nothing a file, a model or a registry wrote is passed on,
       // and the router's own lines about a file it could not read, which quote the file, are not printed.
@@ -508,20 +528,80 @@ test('dry run: inside Claude Code a folder name longer than any the engine makes
   const inTerminal = await assertDryRunChangesNothing(['--dry-run'], root, [/the next step is `pensmith verify 1`/]);
   assert.ok(inTerminal.stdout.includes(`.paper/sections/01-${LONG_SLUG}/DRAFT.md`), inTerminal.stdout);
   // Inside Claude Code the section is named by its number, as `next --json` names it, for the next step and for a named command.
-  for (const args of [['--dry-run'], ['verify', '1', '--dry-run'], ['write', '1', '--dry-run']]) {
+  for (const args of [['--dry-run'], ['verify', '1', '--dry-run']]) {
     const dry = await assertDryRunChangesNothing(args, root, [/\.paper\/sections\/<section 1>\/DRAFT\.md/], INSIDE_CLAUDE_CODE);
     assert.ok(!(dry.stdout + dry.stderr).includes('ignore-previous'), `${args.join(' ')}\n${dry.stdout}${dry.stderr}`);
   }
+  // A named step that would ask a model is refused there, and names no file at all.
+  const write = await assertDryRunChangesNothing(['write', '1', '--dry-run'], root, [/would be refused here/], INSIDE_CLAUDE_CODE);
+  assert.ok(!(write.stdout + write.stderr).includes('ignore-previous'), `${write.stdout}${write.stderr}`);
   // A name the engine could have made is repeated there too.
   const short = await assertDryRunChangesNothing(['verify', '1', '--dry-run'], paper({ 1: { status: 'written' } }), [/\.paper\/sections\/01-intro\/DRAFT\.md/], INSIDE_CLAUDE_CODE);
   assert.doesNotMatch(short.stdout, /<section/);
 
-  // The same holds for the plan of a section another one depends on.
+  // The plan of a section another one depends on: planning asks a model, so inside Claude Code the step is refused and names no file.
   appendFileSync(join(root, '.paper', 'OUTLINE.md'), `| 2 | body | Body | ${LONG_SLUG} | 300 | a2020 |\n`);
-  const depends = await assertDryRunChangesNothing(['plan', '2', '--dry-run'], root, [/\.paper\/sections\/<section 1>\/PLAN\.md \(a section it depends on\)/], INSIDE_CLAUDE_CODE);
+  const depends = await assertDryRunChangesNothing(['plan', '2', '--dry-run'], root, [/`pensmith plan 2` would be refused here/], INSIDE_CLAUDE_CODE);
   assert.ok(!depends.stdout.includes('ignore-previous'), depends.stdout);
   const dependsInTerminal = await assertDryRunChangesNothing(['plan', '2', '--dry-run'], root, []);
   assert.ok(dependsInTerminal.stdout.includes(`.paper/sections/01-${LONG_SLUG}/PLAN.md (a section it depends on)`), dependsInTerminal.stdout);
+});
+
+/**
+ * A command for a shell to run: the program's name before one of its verbs. `pensmith plan:`, a
+ * refusal's own name for itself, is not one, nor is "pensmith now keeps it" in a line about a moved file.
+ */
+const PENSMITH_COMMAND = new RegExp(`\\bpensmith (?:${UX02_VERBS.join('|')})\\b(?!:)`);
+
+test('inside Claude Code, `plan` and `verify` typed without a number speak the stream\'s words when another step is next, with and without --dry-run', async () => {
+  const cases = JOURNEY.flatMap((stage) => (['plan', 'verify'] as const).map((verb) => ({ stage, verb })));
+  let refusedInside = 0;
+  const check = async ({ stage, verb }: (typeof cases)[number]): Promise<void> => {
+    const flags = stage.flags ?? [];
+    const label = `${verb} at "${stage.name}"`;
+    for (const [tier, host] of [[1, INSIDE_CLAUDE_CODE], [2, {}]] as const) {
+      const env = { ...stage.env, ...host };
+      const root = await stage.build();
+      const action = await nextAction(root, flags, env);
+      // The step that is next, as a command names it: a question's is the command that asks it at its prompt in a terminal.
+      const expected = tier === 1 && stage.insideClaudeCode ? stage.insideClaudeCode : stage.expects;
+      const next = stepOf(action) ?? ('gate' in expected ? { verb: expected.terminal[0]! } : null);
+      // Their own step runs, and says what it says; this is about the refusal.
+      if (next?.verb === verb) continue;
+      for (const dry of [true, false]) {
+        const home = mkdtempSync(join(tmpdir(), 'pensmith-dry-run-home-'));
+        const listener = await countingListener();
+        try {
+          const r = await runCli([verb, ...(dry ? ['--dry-run'] : []), ...flags], await stage.build(), home, listener.url, env);
+          const said = `${label}${dry ? ' --dry-run' : ''} (${tier === 1 ? 'inside Claude Code' : 'in a terminal'})`;
+          assert.equal(r.status, 2, `${said}: refused\n${r.stdout}${r.stderr}`);
+          assert.equal(listener.connections(), 0, `${said}: made a network request`);
+          if (tier === 2) {
+            // In a terminal the refusal is as it was: the router's next step, as a command, and its reason.
+            assert.match(r.stderr, new RegExp(`^pensmith ${verb}: no section is ready to ${verb} right now — the next step is \`pensmith `, 'm'), `${said}\n${r.stderr}`);
+            continue;
+          }
+          refusedInside++;
+          const out = r.stdout + r.stderr;
+          assert.match(r.stderr, new RegExp(`^pensmith ${verb}: no section is ready to ${verb} right now\\. `, 'm'), `${said}\n${r.stderr}`);
+          assert.ok(!out.toLowerCase().includes(PLANTED), `${said}: repeats text planted in the paper's files\n${out}`);
+          assert.doesNotMatch(out, PENSMITH_COMMAND, `${said}: names a command\n${out}`);
+          assert.doesNotMatch(out, /`/, `${said}: names a command\n${out}`);
+          // The words are the stream's for the step that is next.
+          const words = action.type === 'stop' ? action.message : action.type === 'run' ? action.why : `(${action.type === 'gate' ? action.id : ''})`;
+          assert.ok(r.stderr.includes(words), `${said}: gives the stream's words (${words})\n${r.stderr}`);
+        } finally {
+          await listener.close();
+        }
+      }
+    }
+  };
+  const failed: string[] = [];
+  const run = (c: (typeof cases)[number]): Promise<void> => check(c).catch((e: Error) => { failed.push(e.message); });
+  for (let i = 0; i < cases.length; i += 4) await Promise.all(cases.slice(i, i + 4).map(run));
+  assert.deepEqual(failed, [], `${failed.length} of ${cases.length} cases:\n${failed.join('\n\n')}`);
+  // Most stages have a step other than these two next.
+  assert.ok(refusedInside >= 40, `refused inside Claude Code ${refusedInside} times`);
 });
 
 test('dry run: `next`, `resume` and a section verb typed without its number read the same resolver', async () => {
@@ -605,14 +685,24 @@ test('dry run: in a terminal the next step keeps the router\'s reason and the st
   assert.match(blocked.stdout, /^pensmith --dry-run: nothing to run — the paper needs attention \(run `pensmith status`\): section 1 \(intro\) failed verification: .*`pensmith write 1 --force`.*\.\nDry run: nothing was written and no network request was made\.\n$/);
 });
 
-test('dry run: inside Claude Code a step says pensmith calls no model there, for a named command too', async () => {
+test('dry run: inside Claude Code a step says pensmith calls no model there, and a named step that would ask one says it is refused there', async () => {
   const root = paper({ 1: { status: 'written' } });
   const verify = await assertDryRunChangesNothing(['verify', '1', '--dry-run'], root, [/would run `pensmith verify 1`/], INSIDE_CLAUDE_CODE);
   assert.match(verify.stdout, /^ {2}Model: {3}none inside Claude Code, where pensmith calls no model \(in a terminal: claim-support and orphan-claim checks \(advisory\)\)$/m);
   assert.match(verify.stdout, /^ {2}Network: Crossref and doi\.org; open-access PDFs for quotes$/m);
-  const write = await assertDryRunChangesNothing(['write', '1', '--dry-run'], root, [/would run `pensmith write 1`/], INSIDE_CLAUDE_CODE);
-  assert.match(write.stdout, /^ {2}Model: {3}none inside Claude Code, where pensmith calls no model \(in a terminal: 1 call \(section drafter\)\)$/m);
-  assert.match(write.stdout, /^ {2}Network: none$/m);
+  assert.match(verify.stdout, /^ {2}Writes: {2}.*\.paper\/sections\/01-intro\/VERIFICATION\.md/m, 'verify runs there, and keeps its account');
+  // write asks a model, so there it is refused before it reads or writes anything; the dry run says that, from the verb's own answer.
+  for (const args of [['write', '1', '--dry-run'], ['write', '--dry-run'], ['plan', '1', '--dry-run']]) {
+    const refused = await assertDryRunChangesNothing(args, root, [new RegExp(`\`pensmith ${args[0]}${args[1] === '1' ? ' 1' : ''}\` would be refused here: inside Claude Code pensmith calls no model`)], INSIDE_CLAUDE_CODE);
+    assert.doesNotMatch(refused.stdout, /Writes:|DRAFT\.md|PLAN\.md/, `${args.join(' ')}: lists nothing it would write\n${refused.stdout}`);
+    // In a terminal the same command keeps its account.
+    const inTerminal = await assertDryRunChangesNothing(args, root, [new RegExp(`would run \`pensmith ${args[0]}`)]);
+    assert.match(inTerminal.stdout, /^ {2}Writes: {2}\S/m, `${args.join(' ')} in a terminal\n${inTerminal.stdout}`);
+  }
+  // A citation repair kept for the user's approval is shown or applied with no model, so its account stays.
+  const kept = (await repairWaiting()).root;
+  await assertDryRunChangesNothing(['plan', '1', '--revise', '--dry-run'], kept, [/would run `pensmith plan 1 --revise`/, /^ {2}Writes: {2}.*DRAFT\.md/m], INSIDE_CLAUDE_CODE);
+  await assertDryRunChangesNothing(['plan', '1', '--revise', '--dry-run'], paper({ 1: { status: 'failed', record: { citations: [{ citekey: 'a2020', verdict: 'FABRICATED' }] } } }), [/`pensmith plan 1 --revise` would be refused here/], INSIDE_CLAUDE_CODE);
   // A step that calls no model anywhere says so the same way in both places.
   const compile = await assertDryRunChangesNothing(['compile', '--dry-run'], root, [/^ {2}Model: {3}none$/m], INSIDE_CLAUDE_CODE);
   assert.doesNotMatch(compile.stdout, /inside Claude Code/);

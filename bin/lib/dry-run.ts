@@ -81,7 +81,7 @@ const LEAD = 'pensmith --dry-run:';
  * `next --json` would hand out. Every type of action is worded here, so a
  * type the stream starts to issue is already described.
  */
-export function describeNext(resolved: Pick<Resolved, 'action' | 'decision'>, tier: Tier): DryRunNext {
+export function describeNext(resolved: Pick<Resolved, 'action' | 'decision' | 'question'>, tier: Tier): DryRunNext {
   const { action } = resolved;
   const nothing = (what: string): DryRunNext => ({ lead: `${LEAD} nothing to run: the next step is ${what}`, step: null });
   switch (action.type) {
@@ -107,8 +107,12 @@ export function describeNext(resolved: Pick<Resolved, 'action' | 'decision'>, ti
     // repeated: not a question's text, and not a path.
     case 'agent':
       return nothing(`work for a model (${action.role}${action.section ? `, section ${action.section.n}` : ''}), which the engine hands to whoever runs the loop.`);
-    case 'gate':
+    case 'gate': {
+      // In a terminal the question is asked at the prompt of the step that owns it, so that step is the one to type.
+      const asks = tier === 2 ? resolved.question?.terminal : undefined;
+      if (asks) return { lead: `${LEAD} the next step is ${typed(asks)}, because a decision is waiting for your answer (${action.id}).`, step: asks };
       return nothing(`a decision only you can make (${action.id}), which whoever runs the loop asks you for.`);
+    }
     case 'ack':
       return nothing(`your own reason for keeping a retracted source in section ${action.subject.section}, which whoever runs the loop asks you for.`);
     case 'converse':
@@ -362,6 +366,12 @@ function accountOf(target: DryRunTarget, paperRoot: string, tier: Tier): StepAcc
         network: verb === 'doctor' ? ['health probes'] : [],
       };
   }
+}
+
+/** What a dry run says of a named step that would ask a model, inside Claude Code: it is refused there, and reads and writes nothing. */
+export function refusedHere(command: string): string {
+  return `${LEAD} \`${command}\` would be refused here: inside Claude Code pensmith calls no model, and this step needs one, so it reads and writes nothing. ` +
+    'Type /pensmith and Claude does this step in your own session.\n';
 }
 
 /** The last line of every dry-run report. */

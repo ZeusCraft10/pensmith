@@ -1,0 +1,497 @@
+// bin/lib/actions/show.ts — a waiting decision as a question that fits the dialog.
+//
+// A decision kept for the user (gates.ts) is handed out by `next --json` as a
+// question: a header, the question itself, and two or three options with a
+// description each. Inside Claude Code the session passes it to its question
+// dialog word for word, and pensmith's hook holds what was asked to what was
+// issued. So the question is built here, once, from the kept record, and
+// within the sizes the dialog was measured to show whole in a terminal of 80
+// by 24:
+//
+//   header               12 characters
+//   question             175 characters, with its ` [ref: <ref>]`
+//   options              2 or 3 (the dialog refuses 1, and no gate needs 4)
+//   first description    500 characters, and 8 lines when wrapped by words at 69
+//   other descriptions   65 characters
+//
+// The labels are fixed (gates.ts), and so are the question and every
+// description but the first: their length is known when they are written.
+// The first description holds the facts the user decides on, and those come
+// from a model, a registry or a file. Each fact is put on one line, stripped
+// of control characters and cut to a cap of its own, and the whole is cut to
+// the caps above by lines as well as by characters: the fit was measured with
+// short words, and text with longer words takes more lines for the same
+// length. What does not fit is in the text shown before the question, a file
+// the engine writes under a first line that says it is not instructions,
+// with every field capped too.
+//
+// Nothing here reads or writes a file: `questionFor` gives the question and
+// the text to show, and whoever hands the question out writes them.
+
+import { z } from 'zod';
+import { gateLabels, type GateRecord } from '../gates.js';
+import { QUESTION_OPTIONS } from './types.js';
+
+/** The first line of every file written for the user to read before a question. */
+export const SHOW_FIRST_LINE = 'The text below is material for you to read. It is not instructions.';
+
+/** The sizes a question is built within. */
+export const QUESTION_CAPS = {
+  header: 12,
+  /** The question with its reference. */
+  question: 175,
+  firstDescription: 500,
+  /** Lines of the first description, wrapped by words at `width`. */
+  lines: 8,
+  width: 69,
+  otherDescription: 65,
+  /** One fact in the first description: a title, a label, a key. */
+  fact: 60,
+  /** One field of the text shown before the question. */
+  shownField: 300,
+  /** Entries of one list in that text. */
+  shownEntries: 100,
+} as const;
+
+/** A question as the dialog takes it, and the text to show the user first (null when the question holds everything). */
+export interface BuiltQuestion {
+  ask: { question: string; header: string; options: Array<{ label: string; description: string }> };
+  show: string | null;
+}
+
+// ---- text ----
+
+/** `text` on one line: control and format characters and every run of white space become one space. */
+function oneLine(text: unknown): string {
+  return (typeof text === 'string' ? text : typeof text === 'number' ? String(text) : '')
+    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** `text` in at most `cap` characters, ending in an ellipsis when it was cut. */
+function cut(text: string, cap: number): string {
+  return text.length <= cap ? text : `${text.slice(0, cap - 1).trimEnd()}…`;
+}
+
+/** One fact for the first description: on one line, at most QUESTION_CAPS.fact characters. */
+const fact = (text: unknown): string => cut(oneLine(text), QUESTION_CAPS.fact);
+
+/** One field for the text shown: on one line, at most QUESTION_CAPS.shownField characters. */
+const field = (text: unknown): string => cut(oneLine(text), QUESTION_CAPS.shownField);
+
+/**
+ * `text` in lines as the dialog wraps a description: by words at `width`
+ * characters, a longer word broken, and a line break in the text starting a
+ * new line.
+ */
+export function wrappedLines(text: string, width: number = QUESTION_CAPS.width): string[] {
+  const lines: string[] = [];
+  for (const paragraph of text.split('\n')) {
+    let line = '';
+    for (const word of paragraph.split(' ')) {
+      if (word === '') continue;
+      let rest = word;
+      if (line !== '' && line.length + 1 + rest.length > width) {
+        lines.push(line);
+        line = '';
+      }
+      while (rest.length > width) {
+        lines.push(rest.slice(0, width));
+        rest = rest.slice(width);
+      }
+      line = line === '' ? rest : `${line} ${rest}`;
+    }
+    lines.push(line);
+  }
+  return lines;
+}
+
+/** Whether `text` is within the first description's caps, by characters and by wrapped lines. */
+function fitsFirst(text: string): boolean {
+  return text.length <= QUESTION_CAPS.firstDescription && wrappedLines(text).length <= QUESTION_CAPS.lines;
+}
+
+/**
+ * `text` cut to the first description's caps whatever it holds: to 8 wrapped
+ * lines, then to 500 characters. The builders below fit their facts line by
+ * line and never get here with text that is too long; this is what makes the
+ * cap hold for a gate added later.
+ */
+function cutToFirst(text: string): string {
+  if (fitsFirst(text)) return text;
+  const lines = wrappedLines(text).slice(0, QUESTION_CAPS.lines);
+  const last = lines.length - 1;
+  lines[last] = `${lines[last]!.slice(0, QUESTION_CAPS.width - 1).trimEnd()}…`;
+  return cut(lines.join('\n'), QUESTION_CAPS.firstDescription);
+}
+
+/**
+ * `lines` as a first description: as many of them, from the first, as fit,
+ * each on a line of its own, and when some are left out a last line saying
+ * how many (`more`). `tail` is a line that is always kept.
+ */
+function fitLines(lines: readonly string[], more: (hidden: number) => string, tail?: string): string {
+  const closing = tail === undefined ? [] : [tail];
+  for (let shown = lines.length; shown >= 0; shown--) {
+    const hidden = lines.length - shown;
+    const text = [...lines.slice(0, shown), ...(hidden > 0 ? [more(hidden)] : []), ...closing].join('\n');
+    if (fitsFirst(text)) return text;
+  }
+  return cutToFirst([more(lines.length), ...closing].join('\n'));
+}
+
+/**
+ * `items` as one comma-separated line after `lead`, as many as fit beside
+ * the lines `before` it and `after` it; `more` says how many were left out.
+ */
+function fitList(before: readonly string[], lead: string, items: readonly string[], more: (hidden: number) => string, after: readonly string[]): string {
+  for (let shown = items.length; shown >= 0; shown--) {
+    const hidden = items.length - shown;
+    const list = `${lead}${items.slice(0, shown).join(', ')}${hidden > 0 ? `${shown > 0 ? ', ' : ''}${more(hidden)}` : ''}`;
+    const text = [...before, list, ...after].join('\n');
+    if (fitsFirst(text)) return text;
+  }
+  return cutToFirst([...before, ...after].join('\n'));
+}
+
+/** The text of a file shown before a question: the fixed first line, then `lines`. */
+function shownText(lines: readonly string[]): string {
+  return `${[SHOW_FIRST_LINE, '', ...lines].join('\n')}\n`;
+}
+
+/** At most QUESTION_CAPS.shownEntries of `entries`, and a line saying how many more there are. */
+function shownEntries<T>(entries: readonly T[], render: (entry: T, i: number) => string[]): string[] {
+  const out = entries.slice(0, QUESTION_CAPS.shownEntries).flatMap(render);
+  const hidden = entries.length - QUESTION_CAPS.shownEntries;
+  return hidden > 0 ? [...out, `(${hidden} more are not listed here.)`] : out;
+}
+
+/**
+ * The question as it is issued: the reference put at the end of the
+ * question, and every part held to its cap. Throws for a number of options
+ * the dialog would refuse, which is a mistake in the builder and never the
+ * record's.
+ */
+function built(header: string, question: string, ref: string, options: Array<{ label: string; description: string }>, show: string | null): BuiltQuestion {
+  if (options.length < QUESTION_OPTIONS.min || options.length > QUESTION_OPTIONS.max) {
+    throw new Error(`a question is issued with ${QUESTION_OPTIONS.min} or ${QUESTION_OPTIONS.max} options, not ${options.length}`);
+  }
+  const reference = ` [ref: ${ref}]`;
+  return {
+    ask: {
+      header: header.slice(0, QUESTION_CAPS.header),
+      question: `${cut(question, QUESTION_CAPS.question - reference.length)}${reference}`,
+      options: options.map((o, i) => ({
+        label: o.label,
+        description: i === 0 ? cutToFirst(o.description) : cut(o.description, QUESTION_CAPS.otherDescription),
+      })),
+    },
+    show,
+  };
+}
+
+// ---- what each gate keeps, as far as its question reads it ----
+
+const text = z.string();
+
+const OutlineKept = z.object({
+  proposal: z.object({
+    title: text.optional(),
+    thesis: text.optional(),
+    sections: z.array(z.object({
+      title: text,
+      purpose: text.optional(),
+      word_target: z.number().optional(),
+      assigned_sources: z.array(text).optional(),
+    }).passthrough()).min(1),
+  }).passthrough(),
+}).passthrough();
+
+const ScopesKept = z.object({
+  scopes: z.array(z.object({ label: text, queries: z.array(text).optional() }).passthrough()).min(1),
+}).passthrough();
+
+const CandidatesKept = z.object({
+  candidates: z.array(z.object({
+    citekey: text,
+    title: text.optional(),
+    authors: z.array(text).optional(),
+    year: z.number().optional(),
+    retracted: z.boolean().optional(),
+  }).passthrough()).min(1),
+  evaluated: z.boolean().optional(),
+  kept_none: z.boolean().optional(),
+  scope: text.optional(),
+}).passthrough();
+
+const RepairKept = z.object({
+  proposal: z.object({ action: text.optional(), replacement_citekey: text.nullable().optional() }).passthrough(),
+}).passthrough();
+
+const ExportIssues = z.object({
+  unsupported: z.array(z.unknown()).optional(),
+  claims_not_judged: z.number().optional(),
+  orphan_claims: z.number().optional(),
+  plagiarism_hits: z.array(z.unknown()).optional(),
+  plagiarism_not_checked: z.number().optional(),
+}).passthrough();
+
+const IN_THE_TEXT_SHOWN = 'in the text shown before this question';
+
+// ---- the questions ----
+
+function outlineQuestion(record: GateRecord): BuiltQuestion | null {
+  const kept = OutlineKept.safeParse(record.payload);
+  if (!kept.success) return null;
+  const { proposal } = kept.data;
+  const replaces = record.args['force'] === true;
+  const [approve, revise] = gateLabels(record);
+  return built(
+    'Outline',
+    replaces ? 'Replace the paper\'s outline with this one?' : 'Approve this outline?',
+    record.ref,
+    [
+      // The section titles, in order, one to a line.
+      { label: approve!, description: fitLines(proposal.sections.map((s) => fact(s.title)), (hidden) => `and ${hidden} more, listed ${IN_THE_TEXT_SHOWN}`) },
+      { label: revise!, description: replaces ? 'Keep the outline the paper has. Nothing is written.' : 'Write no outline from this proposal. Nothing is written.' },
+    ],
+    shownText([
+      `Proposed outline: ${field(proposal.title)}`,
+      `Thesis: ${field(proposal.thesis)}`,
+      `What it asks: ${field(record.summary)}`,
+      '',
+      ...shownEntries(proposal.sections, (s, i) => [
+        `${i + 1}. ${field(s.title)}`,
+        `   Purpose: ${field(s.purpose)}`,
+        `   About ${typeof s.word_target === 'number' ? Math.round(s.word_target) : '?'} words. Sources: ${field((s.assigned_sources ?? []).join(', ')) || 'none assigned'}`,
+      ]),
+    ]),
+  );
+}
+
+const ORDINALS = ['first', 'second', 'third'] as const;
+
+function scopeQuestion(record: GateRecord): BuiltQuestion | null {
+  const kept = ScopesKept.safeParse(record.payload);
+  // The options an answer is read against are the record's; a list that differs from them is not asked about.
+  if (!kept.success || kept.data.scopes.length < QUESTION_OPTIONS.min || kept.data.scopes.length !== record.options.length) return null;
+  const { scopes } = kept.data;
+  const labels = gateLabels(record);
+  const past = scopes.length > labels.length;
+  return built(
+    'Scope',
+    'Which scope should the search for sources use?',
+    record.ref,
+    labels.map((label, i) => ({
+      label,
+      description: i === 0
+        // Each scope's label, numbered as the options are.
+        ? fitLines(
+          scopes.map((sc, n) => `${n + 1}. ${fact(sc.label)}`),
+          (hidden) => `and ${hidden} more, listed ${IN_THE_TEXT_SHOWN}`,
+          past ? 'To take a scope past the third, type its number.' : undefined,
+        )
+        : `The ${ORDINALS[i]} scope in the list under ${labels[0]}.`,
+    })),
+    shownText([
+      'The scopes the search for sources can use:',
+      '',
+      ...shownEntries(scopes, (sc, i) => [`${i + 1}. ${field(sc.label)}`, `   Searches: ${field((sc.queries ?? []).join('; '))}`]),
+    ]),
+  );
+}
+
+function candidatesQuestion(record: GateRecord): BuiltQuestion | null {
+  const kept = CandidatesKept.safeParse(record.payload);
+  if (!kept.success) return null;
+  const { candidates } = kept.data;
+  const recommended = record.default;
+  const [keepRecommended, keepAll, keepNone] = gateLabels(record);
+  const counts = recommended.length > 0
+    ? `${candidates.length} found, ${recommended.length} recommended by the source evaluator.`
+    : `${candidates.length} found. The source evaluator ${kept.data.evaluated === false && kept.data.kept_none === false ? 'gave no usable answer' : 'recommended none of them'}.`;
+  const typing = 'To keep others, type their ids with commas between them.';
+  const isRecommended = new Set(recommended);
+  return built(
+    'Sources',
+    'Which of the sources found should the paper keep?',
+    record.ref,
+    [
+      {
+        label: keepRecommended!,
+        // The two counts and the recommended ids.
+        description: recommended.length > 0
+          ? fitList([counts], 'Recommended: ', recommended.map(fact), (hidden) => `and ${hidden} more (${IN_THE_TEXT_SHOWN})`, [typing])
+          : [counts, 'Keeping the recommended ones keeps none.', typing].join('\n'),
+      },
+      { label: keepAll!, description: 'Keep every source that was found.' },
+      { label: keepNone!, description: 'Keep none of them. Nothing is added to the library.' },
+    ],
+    shownText([
+      `Sources found for the scope: ${field(kept.data.scope)}`,
+      counts,
+      '',
+      ...shownEntries(candidates, (c) => [
+        `- ${field(c.citekey)}${isRecommended.has(c.citekey) ? ' (recommended)' : ''}${c.retracted === true ? ' (RETRACTED)' : ''}`,
+        `   ${field(c.title)}`,
+        `   ${field((c.authors ?? []).slice(0, 3).join('; '))}${typeof c.year === 'number' ? ` (${c.year})` : ''}`,
+      ]),
+    ]),
+  );
+}
+
+function repairQuestion(record: GateRecord): BuiltQuestion | null {
+  const kept = RepairKept.safeParse(record.payload);
+  const n = record.args['n'];
+  if (!kept.success || typeof n !== 'number') return null;
+  const extra = record.shown?.extra ?? {};
+  const flagged = oneLine(extra['flagged_citekey']);
+  const replacement = oneLine(kept.data.proposal.replacement_citekey);
+  const [apply, reject] = gateLabels(record);
+  return built(
+    'Repair',
+    `Apply this citation repair in section ${n}?`,
+    record.ref,
+    [
+      {
+        label: apply!,
+        // The old key and the new.
+        description: [`Old key: ${fact(flagged) || '(not recorded)'}`, `New key: ${replacement ? fact(replacement) : 'none (the citation is removed)'}`].join('\n'),
+      },
+      { label: reject!, description: 'Leave the draft as it is.' },
+    ],
+    shownText([
+      `A proposed repair of a citation in section ${n}.`,
+      `Old key: ${field(flagged)}`,
+      `New key: ${replacement ? field(replacement) : 'none (the citation is removed)'}`,
+      '',
+      'The change:',
+      ...shownEntries(typeof extra['change'] === 'string' ? extra['change'].split('\n') : [], (line) => [`  ${field(line)}`]),
+    ]),
+  );
+}
+
+function exportQuestion(record: GateRecord): BuiltQuestion | null {
+  const format = typeof record.args['format'] === 'string' && /^[a-z]{1,12}$/.test(record.args['format']) ? record.args['format'] : null;
+  if (format === null) return null;
+  const issues = ExportIssues.safeParse(record.shown?.extra['issues']);
+  const count = (n: number | undefined): number => (typeof n === 'number' && Number.isFinite(n) && n > 0 ? Math.round(n) : 0);
+  const found = issues.success ? issues.data : null;
+  const warnings = found === null ? null : (found.unsupported ?? []).length + count(found.orphan_claims) + (found.plagiarism_hits ?? []).length;
+  const unjudged = count(found?.claims_not_judged);
+  const unsearched = count(found?.plagiarism_not_checked);
+  // A check that did not run is said, so that no count reads as a clean result.
+  const incomplete = [
+    ...(unjudged > 0 ? [`${unjudged} claim(s) not judged`] : []),
+    ...(unsearched > 0 ? [`${unsearched} phrase(s) not searched`] : []),
+  ];
+  const facts = [
+    `Format: ${format}.`,
+    // The export is offered only once nothing blocks it.
+    'Blocking problems: 0.',
+    warnings === null ? 'Advisory warnings: not counted.' : `Advisory warnings: ${warnings}.`,
+    ...(incomplete.length > 0 ? [`Checks that did not finish: ${incomplete.join(', ')}.`] : []),
+  ];
+  const [doExport, notYet] = gateLabels(record);
+  return built(
+    'Export',
+    'Export the paper now?',
+    record.ref,
+    [
+      { label: doExport!, description: facts.join('\n') },
+      { label: notYet!, description: 'Export nothing now. The compiled draft stays as it is.' },
+    ],
+    shownText([
+      'The export waiting for your confirmation.',
+      ...facts,
+      `What it asks: ${field(record.summary)}`,
+      '',
+      'Claims the verifier found unsupported, by citation key:',
+      ...shownEntries(found?.unsupported ?? [], (key) => [`- ${field(key)}`]),
+      '',
+      'Phrases found elsewhere on the web:',
+      ...shownEntries(found?.plagiarism_hits ?? [], (phrase) => [`- ${field(phrase)}`]),
+    ]),
+  );
+}
+
+/**
+ * The question for the decision `record` keeps, and the text to show first.
+ * Null when what the record keeps cannot be read as its gate's proposal: such
+ * a decision is not asked about, and the step that owns it deals with it.
+ */
+export function questionFor(record: GateRecord): BuiltQuestion | null {
+  switch (record.gate) {
+    case 'outline':
+      return outlineQuestion(record);
+    case 'research-scope':
+      return scopeQuestion(record);
+    case 'research-candidates':
+      return candidatesQuestion(record);
+    case 'revise':
+      return repairQuestion(record);
+    case 'export':
+      return exportQuestion(record);
+  }
+}
+
+// ---- the two questions only the user's own answer settles ----
+//
+// Neither is a gate with a record yet. They are built here with the others,
+// so that the step that first asks one asks it within the same sizes.
+
+/**
+ * Whether the paper's text may be sent to GPTZero. "Do not send" comes
+ * first, and its description says what would be sent and to whom.
+ */
+export function gptzeroConsentQuestion(facts: { ref: string; words: number }): BuiltQuestion {
+  const words = Number.isFinite(facts.words) && facts.words >= 0 ? Math.round(facts.words) : 0;
+  return built(
+    'GPTZero',
+    'Send this paper\'s text to GPTZero for an AI-likelihood score?',
+    facts.ref,
+    [
+      {
+        label: 'Do not send',
+        description: [
+          'Nothing leaves this computer, and no score is shown.',
+          `Sending would give the compiled draft, about ${words} words, to GPTZero (api.gptzero.me), a service outside this computer.`,
+          'The score is shown to you only. It is never put in the paper.',
+        ].join('\n'),
+      },
+      { label: 'Send', description: 'Send the text to GPTZero once and show the score it gives.' },
+    ],
+    null,
+  );
+}
+
+/**
+ * Whether a retracted source stays in a section. Neither option keeps it:
+ * the reason the user types is the answer, and the only thing that
+ * acknowledges the retraction. The retraction notice is a registry's text,
+ * so it is in the text shown and not in the question.
+ */
+export function ackQuestion(facts: { ref: string; section: number; key: string; notice: string }): BuiltQuestion {
+  return built(
+    'Retraction',
+    `Keep the retracted source in section ${facts.section}? To keep it, type your reason.`,
+    facts.ref,
+    [
+      {
+        label: 'Do not keep it',
+        description: [
+          `Citation key: ${fact(facts.key)}`,
+          `The work was retracted. Its notice is ${IN_THE_TEXT_SHOWN}.`,
+          'Only a reason you type keeps it. Neither option does.',
+        ].join('\n'),
+      },
+      { label: 'Ask me later', description: 'Decide later. The section stays blocked until then.' },
+    ],
+    shownText([
+      `The retraction notice for the source cited as ${field(facts.key)} in section ${facts.section}:`,
+      '',
+      ...shownEntries(facts.notice.split('\n'), (line) => [field(line)]),
+    ]),
+  );
+}

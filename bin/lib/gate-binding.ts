@@ -1,0 +1,89 @@
+// bin/lib/gate-binding.ts — what each waiting decision is about, said once.
+//
+// A decision kept for the user (gates.ts) is bound to the files it was made
+// for: the hashes are written into its record, and an answer is applied only
+// while they still match. The step that owns a gate checks that when it
+// applies the answer. The action stream has to know it too, before it asks:
+// a question about an outline that has since changed is not the user's to
+// answer. So each gate's binding is worked out here, by the step that keeps
+// the decision and by whoever asks whether it still applies.
+//
+// Reading only. Nothing here throws, except to refuse a link out of .paper/
+// (PaperLinkError), as every read of the paper does.
+
+import { join } from 'node:path';
+import { PaperLinkError, readFileOrNullSync } from './atomic-write.js';
+import { gateStillApplies, type GateRecord } from './gates.js';
+import { paperDir, paperFinalStagedFile, paperIntakeFile, paperOutlineFile, sectionDraft, sectionVerification, SLUG_RE } from './paths.js';
+import { fileSha256, sha256 } from './verify/verification-record.js';
+
+type Binding = GateRecord['binding'];
+
+/**
+ * What an outline proposal is about: the intake it was written for, and the
+ * outline it would replace (none, or the one `--force` asked to redo).
+ */
+export function outlineBinding(root: string): { intake_sha256: string | null; outline_json_sha256: string | null; outline_md_sha256: string | null } {
+  return {
+    intake_sha256: fileSha256(paperIntakeFile(root)),
+    outline_json_sha256: fileSha256(paperOutlineFile(root)),
+    outline_md_sha256: fileSha256(join(paperDir(root), 'OUTLINE.md')),
+  };
+}
+
+/** What research's two choices are about: the intake research was asked for. */
+export function researchBinding(root: string): { intake_sha256: string | null } {
+  return { intake_sha256: fileSha256(paperIntakeFile(root)) ?? fileSha256(join(paperDir(root), 'INTAKE.md')) };
+}
+
+/** What a proposed citation repair is about: the section's draft and verification report as the proposal was made for them. */
+export function reviseBinding(draftMd: string, verificationMd: string): { draft_sha256: string; verification_sha256: string } {
+  return { draft_sha256: sha256(draftMd), verification_sha256: sha256(verificationMd) };
+}
+
+/** What an export confirmation is about, besides the humanized text staged for it: the compiled draft, the bibliography, and how it is exported. */
+export function exportBinding(draft: Buffer, bibText: string, format: string, raw: boolean): { draft_sha256: string; bib_sha256: string; format: string; raw: string } {
+  return { draft_sha256: sha256(draft), bib_sha256: sha256(bibText), format, raw: String(raw) };
+}
+
+/** The binding of `record` as the paper's files are now; null when a file it is about is not there to read. */
+function bindingNow(paperRoot: string, record: GateRecord): Binding | null {
+  switch (record.gate) {
+    case 'outline':
+      return outlineBinding(paperRoot);
+    case 'research-scope':
+    case 'research-candidates':
+      return researchBinding(paperRoot);
+    case 'revise': {
+      const { n, slug } = record.args;
+      if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || typeof slug !== 'string' || !SLUG_RE.test(slug)) return null;
+      const draft = readFileOrNullSync(sectionDraft(n, slug, paperRoot), 'utf8');
+      const verification = readFileOrNullSync(sectionVerification(n, slug, paperRoot), 'utf8');
+      return draft === null || verification === null ? null : reviseBinding(draft, verification);
+    }
+    case 'export': {
+      const { format, raw } = record.args;
+      const draft = readFileOrNullSync(join(paperDir(paperRoot), 'DRAFT.md'));
+      if (draft === null || typeof format !== 'string') return null;
+      const bibText = readFileOrNullSync(join(paperDir(paperRoot), 'CITATIONS.bib'), 'utf8') ?? '';
+      return { ...exportBinding(draft, bibText, format, raw === true), staged_sha256: fileSha256(paperFinalStagedFile(paperRoot)) };
+    }
+  }
+}
+
+/**
+ * Whether `record` is still about the paper's files as they are now. The
+ * step that owns the gate checks the same before it applies an answer, and
+ * drops a decision that fails it.
+ */
+export function gateAppliesNow(paperRoot: string, record: GateRecord): boolean {
+  let now: Binding | null;
+  try {
+    now = bindingNow(paperRoot, record);
+  } catch (e) {
+    if (e instanceof PaperLinkError) throw e;
+    // A record that names a section the paper cannot place is about nothing that is there now.
+    return false;
+  }
+  return now !== null && gateStillApplies(record, now);
+}

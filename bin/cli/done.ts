@@ -47,6 +47,8 @@ import {
 } from '../lib/exporter.js';
 import { paperDir, paperFinalFile, paperFinalStagedFile, sectionFolderName, projectRoot } from '../lib/paths.js';
 import { closeGate, gateStillApplies, openGate, readGate, stopForAnswer } from '../lib/gates.js';
+import { exportBinding } from '../lib/gate-binding.js';
+import { capturedByOf, recordApproval } from '../lib/approvals.js';
 import { resolveCitationStyle } from '../lib/citation-style.js';
 import { isPandocPresent } from '../lib/ecosystem-presence.js';
 import { atomicWriteFile, PaperLinkError, readdirOrNullSync, readFileGuardedSync, readFileOrNullSync, removePath } from '../lib/atomic-write.js';
@@ -814,7 +816,7 @@ export const doneCommand = defineCommand({
     // does `--score` for an audit that had no score for want of consent: it
     // is the consent the kept audit asked for, so the audit runs again with it.
     const stagedPath = paperFinalStagedFile(paperRoot);
-    const binding = { draft_sha256: sha256(draftBytes), bib_sha256: sha256(bibText), format, raw: String(args.raw === true) };
+    const binding = exportBinding(draftBytes, bibText, format, args.raw === true);
     const keptGate = readGate(paperRoot, 'export');
     let audit: ExportAudit | null = null;
     let answer: boolean | null = null;
@@ -981,6 +983,15 @@ export const doneCommand = defineCommand({
       });
       if (gateResult.exported !== true) return cancel();
     }
+
+    // The approval goes on record, with how it was given, before anything leaves the paper.
+    const keptAnswer = answer === true && keptGate !== null;
+    await recordApproval(paperRoot, {
+      gate: 'export',
+      ref: keptAnswer ? keptGate.ref : null,
+      options: ['export'],
+      capturedBy: keptAnswer ? capturedByOf(keptGate) : args.yolo === true ? 'yolo' : 'terminal',
+    });
 
     // The export, into the exporter's own export folder.
 
