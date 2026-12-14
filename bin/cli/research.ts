@@ -313,7 +313,10 @@ export const researchCommand = defineCommand({
     if (finalCandidates === null && !isOfflineMode() && insideClaudeCode()) {
       return refuseInsideClaudeCode('pensmith research', SCREENS);
     }
-    if (keptList) await closeGate(root, 'research-candidates');
+    // A kept list that is answered here stays until its approval line is
+    // written below, so a line that cannot be written leaves it to answer again.
+    const fromKeptList = finalCandidates !== null;
+    if (keptList && !fromKeptList) await closeGate(root, 'research-candidates');
 
     if (finalCandidates === null) {
       // Offline (--offline / --dry-run): searching is nothing but network
@@ -366,7 +369,9 @@ export const researchCommand = defineCommand({
           scopeChosen = { ref: keptScope.ref, capturedBy: keptScope.answer ? capturedByOf(keptScope) : 'terminal', among: kept.data.scopes };
         }
       }
-      if (keptScope) await closeGate(root, 'research-scope');
+      // As for the list: a kept scope that is chosen here stays until its line is written.
+      const fromKeptScope = chosenScope !== null;
+      if (keptScope && !fromKeptScope) await closeGate(root, 'research-scope');
 
       if (chosenScope === null) {
         const scopes = await proposeScopes(topic, discipline, assignment);
@@ -390,6 +395,7 @@ export const researchCommand = defineCommand({
         const option = `scope ${scopeChosen.among.indexOf(chosenScope) + 1}`;
         await recordApproval(root, { gate: 'research-scope', ref: scopeChosen.ref, options: [option], capturedBy: scopeChosen.capturedBy });
       }
+      if (fromKeptScope) await closeGate(root, 'research-scope');
 
       // ── Step 4: Live discovery — runResearchOrchestrator ──
       // When the source evaluator gives no usable answer, or keeps none,
@@ -471,6 +477,7 @@ export const researchCommand = defineCommand({
     if (sourcesChosen && finalCandidates.length > 0) {
       await recordApproval(root, { gate: 'research-candidates', ref: sourcesChosen.ref, options: finalCandidates.map((c) => c.citekey), capturedBy: sourcesChosen.capturedBy });
     }
+    if (fromKeptList) await closeGate(root, 'research-candidates');
 
     if (finalCandidates.length === 0) {
       process.stderr.write(

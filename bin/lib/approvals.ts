@@ -8,8 +8,10 @@
 //   {"time":"2026-12-14T09:30:00.000Z","gate":"outline","id":"outline",
 //    "ref":"outline-3f9c2ab41d07","options":["approve"],"captured_by":"terminal"}
 //
-// `ref` is null for an answer given at the step's own prompt, which keeps no
-// decision. `captured_by` is how the answer reached the engine (gates.ts).
+// `ref` names the kept decision the answer was given to, whether `gate answer`
+// or the step's own prompt took it; it is null when no decision was kept (a
+// question the step asked at its prompt as it made the proposal, or --yolo).
+// `captured_by` is how the answer reached the engine (gates.ts).
 // `status` reads the last line for the outline, research's two choices and the
 // export, and says who approved what the paper rests on.
 //
@@ -58,7 +60,7 @@ export interface Approval {
   gate: GateName;
   /** A per-section decision's section number. */
   n?: number;
-  /** The kept decision's reference; null for an answer given at the step's own prompt. */
+  /** The reference of the kept decision this answers, however it was answered; null when none was kept. */
   ref: string | null;
   options: readonly string[];
   capturedBy: CapturedBy;

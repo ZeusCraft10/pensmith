@@ -985,12 +985,13 @@ export const doneCommand = defineCommand({
     }
 
     // The approval goes on record, with how it was given, before anything leaves the paper.
-    const keptAnswer = answer === true && keptGate !== null;
+    // A confirmation kept earlier was the decision asked, whether `gate answer` or the prompt here answered it.
+    const asked = reused ? keptGate : null;
     await recordApproval(paperRoot, {
       gate: 'export',
-      ref: keptAnswer ? keptGate.ref : null,
+      ref: asked?.ref ?? null,
       options: ['export'],
-      capturedBy: keptAnswer ? capturedByOf(keptGate) : args.yolo === true ? 'yolo' : 'terminal',
+      capturedBy: asked?.answer ? capturedByOf(asked) : args.yolo === true ? 'yolo' : 'terminal',
     });
 
     // The export, into the exporter's own export folder.

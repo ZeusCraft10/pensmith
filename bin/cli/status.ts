@@ -84,7 +84,10 @@ function waitingLines(paperRoot: string, terminal: boolean): string[] {
     const what = g.answer ? `answered (${ORIGIN_WORDS[g.answer.captured_by ?? 'command_line']}), and the step it decides is not finished` : waitingWords(g);
     const stale = gateAppliesNow(paperRoot, g) ? '' : '; the files it is about have changed since, so the step that asked drops it';
     const step = gateStep(g);
-    const how = terminal ? ` — answer at the prompt of \`${['pensmith', step.verb, ...step.args].join(' ')}\`, or with \`pensmith gate answer ${g.ref} <option>\`` : '';
+    // An answer already given is finished, not asked for again.
+    const how = !terminal ? ''
+      : g.answer ? ` — finish it with \`pensmith gate answer ${g.ref}\``
+      : ` — answer at the prompt of \`${['pensmith', step.verb, ...step.args].join(' ')}\`, or with \`pensmith gate answer ${g.ref} <option>\``;
     return `    ${g.id}: ${what}${stale}${how}`;
   })];
 }
