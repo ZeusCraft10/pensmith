@@ -32,8 +32,8 @@ const TOKEN = '0123456789abcdef0123456789abcdef';
 const OTHER_TOKEN = 'fedcba9876543210fedcba9876543210';
 /**
  * Pensmith's session records folder, which is beside its locks in the user's data folder, outside every project.
- * Spelled out here and not asked of pensmithSessionsDir(): that is where the guard reads the folder from, and
- * bin/lib/session-log.ts spills into it by a spelling of its own, so these tests hold the guard to the name.
+ * Spelled out here and not asked of pensmithSessionsDir(): that is where the guard and the global session log
+ * (bin/lib/session-log.ts) both read the folder from, so these tests hold the two of them to the name.
  */
 const SESSIONS = path.join(pensmithDataDir(), 'sessions');
 /** A file in that folder. */

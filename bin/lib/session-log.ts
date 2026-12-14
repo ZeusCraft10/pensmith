@@ -27,7 +27,7 @@ import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { atomicAppendFile, atomicRename, atomicWriteFile, isDryRun, removePath } from './atomic-write.js';
 import { redactKeys, deepRedactPii } from './pii.js';
-import { isFolder, paperDir, pensmithDataDir, projectRoot } from './paths.js';
+import { isFolder, paperDir, pensmithDataDir, pensmithSessionsDir, projectRoot } from './paths.js';
 
 // ---------------------------------------------------------------------------
 // Public types (per D-49 / D-50 / D-51 / D-52).
@@ -140,7 +140,10 @@ function resolveRoot(scope: NonNullable<OpenSessionLogOptions['scope']>, cwd: st
   }
 
   const logFile = path.join(root, useGlobalName ? 'session.log' : 'SESSION.log');
-  const spillRoot = path.join(root, 'sessions');
+  // The global log's spill folder is the one the file-tool guard protects, so
+  // it is asked for by the same function and the two cannot drift apart. A
+  // paper's spill folder lies inside `.paper/`, which the guard covers whole.
+  const spillRoot = useGlobalName ? pensmithSessionsDir() : path.join(root, 'sessions');
   return { logFile, spillRoot };
 }
 
@@ -242,8 +245,9 @@ async function writeLineOrTruncate(
   const head = stringified.slice(0, HEAD_TAIL_BYTES);
   const tail = stringified.slice(-HEAD_TAIL_BYTES);
   // Path written into the line is RELATIVE to the log file's parent so
-  // it's grep-friendly and not host-specific.
-  const spillRel = `sessions/${run_id}/${seq}.json`;
+  // it's grep-friendly and not host-specific. The spill folder lies directly
+  // in that parent, and its name is read from the folder the file went to.
+  const spillRel = `${path.basename(spillRoot)}/${run_id}/${seq}.json`;
   const truncated: BaseRecord = {
     at,
     kind,
