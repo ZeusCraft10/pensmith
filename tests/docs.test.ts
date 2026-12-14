@@ -282,6 +282,17 @@ test('the user documents say what the plugin can do inside Claude Code today', (
   assert.match(manifest.description, /terminal/i, 'the manifest says where drafting runs in this alpha');
 });
 
+test('the skill says what to do with each type of action next --json hands out today', () => {
+  const skill = read('plugin/skills/pensmith/SKILL.md');
+  const loop = skill.slice(skill.indexOf('## The loop'), skill.indexOf('## Exit codes'));
+  // A step the engine runs, a stop, and a decision only the user can make.
+  for (const type of ['run', 'stop', 'gate']) assert.match(loop, new RegExp(`For a\\s+\`${type}\`\\s+action`), `SKILL.md must say what to do with a ${type} action`);
+  const gate = loop.slice(loop.search(/For a\s+`gate`\s+action/));
+  assert.match(gate, /AskUserQuestion/, 'a gate is asked with the question dialog');
+  assert.match(gate, /exactly[^.]*`ask`/, 'with the question exactly as it was issued');
+  assert.match(gate, /gate\s+answer[^.]*`ref`/, 'and the answer goes back with the gate answer command and its ref');
+});
+
 test('PRIVACY.md describes each log a paper keeps', () => {
   for (const name of ['EGRESS.log', 'ACTIONS.log', 'SESSION.log', 'APPROVALS.log']) {
     assert.ok(privacy.includes(`.paper/${name}`), `PRIVACY.md must describe .paper/${name}`);

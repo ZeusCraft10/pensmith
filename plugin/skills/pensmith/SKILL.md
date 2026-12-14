@@ -50,7 +50,11 @@ expected: keep the spelling and let them answer.
 2. `node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs" next --json` prints that next step as one JSON action. For a
    `run` action, run the verb and arguments it names with the command above. For a
    `stop` action, pass its message on to the user: it says what is in the way, or
-   that the step needs a terminal. Without `--json`,
+   that the step needs a terminal. For a `gate` action, a decision only the user
+   can make is waiting: show them what the files listed in `show` say, ask them
+   with AskUserQuestion using exactly the action's `ask`, then run the gate
+   answer command with the action's `ref` and the label they chose. Never choose
+   for them. Without `--json`,
    `node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs" next` is the terminal's own loop, and it refuses here.
 3. Tell the user what the step did, then repeat. The status command also says
    why the next step is the one it names (for a section that failed
