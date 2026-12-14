@@ -283,7 +283,7 @@ test('the user documents say what the plugin can do inside Claude Code today', (
 });
 
 test('PRIVACY.md describes each log a paper keeps', () => {
-  for (const name of ['EGRESS.log', 'ACTIONS.log', 'SESSION.log']) {
+  for (const name of ['EGRESS.log', 'ACTIONS.log', 'SESSION.log', 'APPROVALS.log']) {
     assert.ok(privacy.includes(`.paper/${name}`), `PRIVACY.md must describe .paper/${name}`);
   }
   // The action log records that a provider key variable was set, never the key.

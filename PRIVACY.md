@@ -60,6 +60,16 @@ the kind of stop) and the folder name of the section it is about. It also
 says whether a model provider's API key variable was set, and never the
 value of the key. No text of the paper and no message is written there.
 
+Each paper also keeps a list of the approvals it was given, in
+`.paper/APPROVALS.log`: an approved outline, a chosen search scope, the
+sources kept, an applied citation repair and a confirmed export. A line holds
+the time, which decision it was, the options chosen (the engine's own words
+for them, such as `approve`, `scope 2` or a source's citation key) and how the answer
+was given: in the question's dialog, at a terminal's prompt, on a command
+line, by a `--yolo` you typed, or relayed by Claude when nothing could confirm
+it. No text of the paper and no message is written there. An approval whose
+line cannot be written is not applied.
+
 When `PENSMITH_CONTACT_EMAIL` is set, it goes only to the registries whose
 polite-use policies ask for a contact address: `api.crossref.org`,
 `api.openalex.org`, `api.unpaywall.org` and `eutils.ncbi.nlm.nih.gov`, in the
