@@ -11,7 +11,7 @@
 //   header               12 characters
 //   question             175 characters, with its ` [ref: <ref>]`
 //   options              2 or 3 (the dialog refuses 1, and no gate needs 4)
-//   first description    500 characters, and 8 lines when wrapped by words at 69
+//   first description    500 characters, and 8 lines when wrapped by words at 69 columns
 //   other descriptions   65 characters
 //
 // The labels are fixed (gates.ts), and so are the question and every
@@ -41,7 +41,7 @@ export const QUESTION_CAPS = {
   /** The question with its reference. */
   question: 175,
   firstDescription: 500,
-  /** Lines of the first description, wrapped by words at `width`. */
+  /** Lines of the first description, wrapped by words at `width` columns. */
   lines: 8,
   width: 69,
   otherDescription: 65,
@@ -69,9 +69,53 @@ function oneLine(text: unknown): string {
     .trim();
 }
 
-/** `text` in at most `cap` characters, ending in an ellipsis when it was cut. */
+/**
+ * `text` in at most `cap` characters, ending in an ellipsis when it was cut.
+ * A character outside the Basic Multilingual Plane (most emoji) is two code
+ * units, and the cut never falls between them: half of one is no character,
+ * and the question would not come back from the dialog as it was issued.
+ */
 function cut(text: string, cap: number): string {
-  return text.length <= cap ? text : `${text.slice(0, cap - 1).trimEnd()}…`;
+  if (text.length <= cap) return text;
+  const end = /[\uD800-\uDBFF]/.test(text.charAt(cap - 2)) ? cap - 2 : cap - 1;
+  return `${text.slice(0, end).trimEnd()}…`;
+}
+
+/**
+ * The columns a terminal gives `ch`, one character: two for a wide East Asian
+ * character (CJK ideographs, kana, Hangul, full-width forms) or an emoji
+ * shown as one, none for a mark that combines with the one before it, else
+ * one. The dialog wraps by columns, so a line of wide characters takes twice
+ * the room of the same number of Latin letters.
+ */
+function columnsOf(ch: string): number {
+  if (/\p{Mn}|\p{Me}/u.test(ch)) return 0;
+  if (/\p{Emoji_Presentation}/u.test(ch)) return 2;
+  const cp = ch.codePointAt(0) ?? 0;
+  const wide =
+    (cp >= 0x1100 && cp <= 0x115f) || (cp >= 0x2e80 && cp <= 0xa4cf && cp !== 0x303f) || (cp >= 0xac00 && cp <= 0xd7a3) ||
+    (cp >= 0xf900 && cp <= 0xfaff) || (cp >= 0xfe30 && cp <= 0xfe4f) || (cp >= 0xff00 && cp <= 0xff60) || (cp >= 0xffe0 && cp <= 0xffe6) ||
+    (cp >= 0x20000 && cp <= 0x3fffd);
+  return wide ? 2 : 1;
+}
+
+/** The columns `text` takes on one line. */
+function columns(text: string): number {
+  let n = 0;
+  for (const ch of text) n += columnsOf(ch);
+  return n;
+}
+
+/** The longest start of `text` that takes at most `width` columns, never ending inside a character; at least its first character. */
+function prefixWithin(text: string, width: number): string {
+  let used = 0;
+  let end = 0;
+  for (const ch of text) {
+    used += columnsOf(ch);
+    if (used > width && end > 0) break;
+    end += ch.length;
+  }
+  return text.slice(0, end);
 }
 
 /** One fact for the first description: on one line, at most QUESTION_CAPS.fact characters. */
@@ -82,8 +126,8 @@ const field = (text: unknown): string => cut(oneLine(text), QUESTION_CAPS.shownF
 
 /**
  * `text` in lines as the dialog wraps a description: by words at `width`
- * characters, a longer word broken, and a line break in the text starting a
- * new line.
+ * columns (a wide character takes two), a longer word broken between
+ * characters, and a line break in the text starting a new line.
  */
 export function wrappedLines(text: string, width: number = QUESTION_CAPS.width): string[] {
   const lines: string[] = [];
@@ -92,13 +136,14 @@ export function wrappedLines(text: string, width: number = QUESTION_CAPS.width):
     for (const word of paragraph.split(' ')) {
       if (word === '') continue;
       let rest = word;
-      if (line !== '' && line.length + 1 + rest.length > width) {
+      if (line !== '' && columns(line) + 1 + columns(rest) > width) {
         lines.push(line);
         line = '';
       }
-      while (rest.length > width) {
-        lines.push(rest.slice(0, width));
-        rest = rest.slice(width);
+      while (columns(rest) > width) {
+        const piece = prefixWithin(rest, width);
+        lines.push(piece);
+        rest = rest.slice(piece.length);
       }
       line = line === '' ? rest : `${line} ${rest}`;
     }
@@ -122,7 +167,7 @@ function cutToFirst(text: string): string {
   if (fitsFirst(text)) return text;
   const lines = wrappedLines(text).slice(0, QUESTION_CAPS.lines);
   const last = lines.length - 1;
-  lines[last] = `${lines[last]!.slice(0, QUESTION_CAPS.width - 1).trimEnd()}…`;
+  lines[last] = `${prefixWithin(lines[last]!, QUESTION_CAPS.width - 1).trimEnd()}…`;
   return cut(lines.join('\n'), QUESTION_CAPS.firstDescription);
 }
 

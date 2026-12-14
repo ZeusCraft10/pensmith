@@ -617,27 +617,40 @@ function assertWithinCaps(ask: GateAction['ask'], label: string): void {
   for (const o of ask.options) assert.doesNotMatch(o.label, /,/, `${label}: no comma in a label`);
 }
 
-/** `text` in lines as a word wrap at 69 characters gives them: a longer word broken, a line break kept. Written apart from the engine's. */
+/** The columns a terminal gives one character: two for a CJK ideograph, a Hangul syllable, a full-width form or an emoji, else one. */
+const columnsOf = (ch: string): number => (/[\u3400-\u9fff\uac00-\ud7a3\uf900-\ufaff\uff01-\uff60\u{1f300}-\u{1faff}]/u.test(ch) ? 2 : 1);
+
+/**
+ * `text` in lines as a word wrap at 69 columns gives them: a longer word
+ * broken between characters, a line break kept, a wide character counted as
+ * two. Written apart from the engine's.
+ */
 function wrappedBy69(text: string): string[] {
+  const width = (chars: readonly string[]): number => chars.reduce((n, ch) => n + columnsOf(ch), 0);
   const lines: string[] = [];
   for (const paragraph of text.split('\n')) {
-    let line = '';
+    let line: string[] = [];
     for (const word of paragraph.split(' ').filter((w) => w !== '')) {
-      let rest = word;
-      if (line !== '' && line.length + 1 + rest.length > 69) {
-        lines.push(line);
-        line = '';
+      let rest = [...word];
+      if (line.length > 0 && width(line) + 1 + width(rest) > 69) {
+        lines.push(line.join(''));
+        line = [];
       }
-      while (rest.length > 69) {
-        lines.push(rest.slice(0, 69));
-        rest = rest.slice(69);
+      while (width(rest) > 69) {
+        let n = 0;
+        while (width(rest.slice(0, n + 1)) <= 69) n++;
+        lines.push(rest.slice(0, n).join(''));
+        rest = rest.slice(n);
       }
-      line = line === '' ? rest : `${line} ${rest}`;
+      line = line.length === 0 ? rest : [...line, ' ', ...rest];
     }
-    lines.push(line);
+    lines.push(line.join(''));
   }
   return lines;
 }
+
+/** Half of a character outside the Basic Multilingual Plane, without its other half. */
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
 test('a waiting outline gate is handed out as a question: two fixed labels, its reference at the end, the section titles in the first description', async () => {
   const titles = ['Introduction', 'Islands and holes', 'Open cases'];
@@ -714,6 +727,27 @@ test('a first description short in characters and long in lines is cut to 8 line
   // The engine counts lines the way this test does.
   assert.deepEqual(wrappedLines(twelve.join(' ')), wrappedBy69(twelve.join(' ')));
   assert.deepEqual(wrappedLines(`${'y'.repeat(150)} z\n\nend`), wrappedBy69(`${'y'.repeat(150)} z\n\nend`));
+});
+
+test('a first description of wide characters is cut by the columns it takes, and no character is cut in half', async () => {
+  // Eight titles of 60 ideographs: 487 characters on 8 lines, and each line takes 120 columns, two rows of the dialog.
+  const ideographs = Array.from({ length: 8 }, (_, i) => `${'漢字'.repeat(29)}第${i + 1}`);
+  assert.deepEqual([ideographs[0]!.length, ideographs.join('\n').length, wrappedBy69(ideographs.join('\n')).length], [60, 487, 16]);
+  // Titles of emoji, two UTF-16 units each: the cap of a fact falls inside one unless the cut keeps it whole.
+  const emoji = Array.from({ length: 3 }, () => '🌊'.repeat(40));
+  for (const titles of [ideographs, emoji]) {
+    const { root } = await outlineWaiting(titles);
+    const gate = asGate(issue(root, [], { CLAUDECODE: '1' }).action);
+    assertWithinCaps(gate.ask, `${titles.length} titles`);
+    for (const text of [gate.ask.question, ...gate.ask.options.map((o) => o.description), readFileSync(gate.show[0]!, 'utf8')]) {
+      assert.doesNotMatch(text, LONE_SURROGATE, `no character is cut in half: ${JSON.stringify(text.slice(0, 200))}`);
+    }
+    assert.ok(gate.ask.options[0]!.description.startsWith(titles[0]!.slice(0, 20)), 'the first title is there, as far as it fits');
+  }
+  // The engine counts columns the way this test does.
+  for (const text of [ideographs.join('\n'), `${'🌊'.repeat(50)} 漢字 end`, `Tides ${'潮'.repeat(40)} and ${'x'.repeat(80)}`]) {
+    assert.deepEqual(wrappedLines(text), wrappedBy69(text), text);
+  }
 });
 
 test('every question of the gate table, built from facts that are too long, is within the sizes the dialog shows whole', async () => {
