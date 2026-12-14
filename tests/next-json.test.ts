@@ -34,8 +34,9 @@ import { isolatedCliEnv, type CliStreams } from './lib/cli-env.js';
 import { fileHashes } from './lib/files.js';
 import {
   A2020, ATTENTION_STAGES, candidatesWaiting, compiled, emptyFolder, exported, exportWaiting, JOURNEY, OUTLINE_HEAD, outlineWaiting, paper, PLANTED,
-  repairWaiting, replacementWaiting, scopesWaiting, sectionFolder, started,
+  repairWaiting, replacementWaiting, scopesWaiting, sectionFolder, SECTIONS, started,
 } from './lib/paper-stages.js';
+import { writeCompileManifestFixture } from './lib/verification-fixture.js';
 
 const PENSMITH_TS = fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url));
 const TSX_LOADER = import.meta.resolve('tsx');
@@ -878,6 +879,34 @@ test('a kept export confirmation is about one compile: once a section changes af
     assertRun(issue(reverified.root, [], env).action, 'compile', []);
   }
   for (const root of [edited.root, reverified.root]) assert.equal(gateRecord(root, 'export').issued, undefined, 'no question about it is handed out');
+});
+
+/** A compiled paper whose text cites nothing, so that every check done makes passes with no registry to ask. */
+async function compiledCitingNothing(): Promise<string> {
+  const plain = (n: number): string => `Section ${n} says something plain.\n`;
+  const root = paper({ 1: { status: 'verified', draft: plain(1) }, 2: { status: 'verified', draft: plain(2) } });
+  writeFileSync(join(root, '.paper', 'DRAFT.md'), `# Paper\n\n${plain(1)}\n${plain(2)}`);
+  await writeCompileManifestFixture(root, SECTIONS);
+  return root;
+}
+
+test('inside Claude Code the `run done` handed out keeps the export for a terminal, says so in the stop\'s words, and names no command to answer it', async () => {
+  const root = await compiledCitingNothing();
+  const inside = { CLAUDECODE: '1' };
+  assertRun(issue(root, [], inside).action, 'done', []);
+  const done = cli(root, ['done'], inside);
+  const said = done.stdout + done.stderr;
+  // Exit 2, which the skill reports as it is said; exit 3 would have it ask in the dialog.
+  assert.equal(done.status, 2, said);
+  assert.doesNotMatch(said, /gate answer|how_to_answer|\bpensmith [a-z]+\b(?!:)/, 'nothing tells the session how to answer for the user, and no command is named');
+  assert.ok(!existsSync(join(root, '.paper', 'export')), 'nothing is exported');
+  const kept = gateRecord(root, 'export');
+  assert.equal(kept.answer, undefined);
+  assert.ok(kept.payload !== undefined, 'the audit is kept for the terminal');
+
+  const stop = asStop(issue(root, [], inside).action);
+  assert.deepEqual([stop.reason, stop.code], ['needs_terminal', 'gate_needs_terminal']);
+  assert.ok(said.trimEnd().endsWith(stop.message), `done ends with the stop's words:\n${said}`);
 });
 
 test('an export confirmed and then refused by done because a section changed is not handed out again', async () => {

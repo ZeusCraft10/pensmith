@@ -16,6 +16,11 @@
 // without redoing the work. A record whose files changed since is dropped and
 // the work done afresh. Nothing here ever suggests --yolo.
 //
+// Inside Claude Code a decision that takes no answer given there (the export,
+// with pensmith's hooks not running) is kept for a terminal instead: step 1
+// ends with the words the action stream's stop uses, no JSON line naming
+// `gate answer`, and exit 2.
+//
 // `pensmith next --json` hands a waiting decision out as a question
 // (actions/show.ts builds it). What was asked is then written into the record
 // word for word, with the session it was handed to, so that whoever checks
@@ -29,8 +34,8 @@ import { z } from 'zod';
 import { QUESTION_OPTIONS, QuestionSchema } from './actions/types.js';
 import { atomicWriteFile, readdirOrNullSync, readFileOrNullSync, removePath } from './atomic-write.js';
 import { deepEqual } from './deep-equal.js';
-import { EXIT_NEEDS_ANSWER } from './exit-codes.js';
-import { hooksRunning } from './host.js';
+import { EXIT_NEEDS_ANSWER, EXIT_REFUSED } from './exit-codes.js';
+import { hooksRunning, insideClaudeCode } from './host.js';
 import { readJsonRecord, writeJsonRecord } from './json-record.js';
 import { paperDir, paperGatesDir, workFolderFile } from './paths.js';
 import { andList } from './verify/verdict-rows.js';
@@ -446,8 +451,26 @@ export function pendingDecision(record: GateRecord, pending: string, extra: Reco
 }
 
 /**
+ * What is said inside Claude Code of the decision `record` keeps when no
+ * answer to it is taken there (insideCapture: `terminal_only`). The action
+ * stream's stop and a verb that keeps such a decision say it in these words,
+ * and neither names a command: there is none the session may run to answer.
+ */
+export function terminalOnlyWords(record: GateRecord): string {
+  return `A decision only you can confirm is waiting (${record.id}), and pensmith's hooks are not running in this session, ` +
+    'so nothing here can show that an answer came from you, and none is taken here. ' +
+    "Turn the plugin's hooks on and start a new session, or answer it in a terminal that Claude Code did not start.";
+}
+
+/**
  * Stop the verb for the person's answer: `note` (one line, saying why) on
  * stderr, the decision line (`pendingDecision`) on stdout, exit 3.
+ *
+ * Inside Claude Code a decision no answer given there is taken for (the
+ * export, with pensmith's hooks not running) is kept for a terminal instead:
+ * `note` and the stream's words for it on stderr, no decision line (its
+ * `how_to_answer` names `gate answer`, which would be refused there), and
+ * exit 2, a refusal the session reports as it is said, not a question it asks.
  */
 export function stopForAnswer(
   note: string,
@@ -455,6 +478,11 @@ export function stopForAnswer(
   pending: string,
   extra: Record<string, unknown> = {},
 ): { ok: false; mode: 'pending'; ref: string } {
+  if (insideClaudeCode() && insideCapture(record) === 'terminal_only') {
+    process.stderr.write(`${note}\n${terminalOnlyWords(record)}\n`);
+    process.exitCode = EXIT_REFUSED;
+    return { ok: false, mode: 'pending', ref: record.ref };
+  }
   process.stderr.write(`${note}\n`);
   process.stdout.write(`${JSON.stringify(pendingDecision(record, pending, extra))}\n`);
   process.exitCode = EXIT_NEEDS_ANSWER;

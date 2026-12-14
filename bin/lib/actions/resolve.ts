@@ -46,7 +46,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { deepEqual } from '../deep-equal.js';
 import { gateAppliesNow } from '../gate-binding.js';
-import { appliedWithAModel, gateStep, insideCapture, listGates, yoloAnswer, type GateRecord, type IssuedQuestion, type IssuedTo } from '../gates.js';
+import { appliedWithAModel, gateStep, insideCapture, listGates, terminalOnlyWords, yoloAnswer, type GateRecord, type IssuedQuestion, type IssuedTo } from '../gates.js';
 import { claudeSessionId, insideClaudeCode } from '../host.js';
 import { paperDir, sectionFolderName, sectionVerification, workFolderNames } from '../paths.js';
 import { decisionFlags, resolveNextAction, type DoneCode, type RouterDecision } from '../router.js';
@@ -358,10 +358,7 @@ function gateActionFor(paperRoot: string, record: GateRecord, tier: 1 | 2, yolo:
         type: 'stop',
         reason: 'needs_terminal',
         code: 'gate_needs_terminal',
-        message:
-          `A decision only you can confirm is waiting (${record.id}), and pensmith's hooks are not running in this session, ` +
-          'so nothing here can show that an answer came from you, and none is taken here. ' +
-          "Turn the plugin's hooks on and start a new session, or answer it in a terminal that Claude Code did not start.",
+        message: terminalOnlyWords(record),
         report: null,
         user_can: [inTerminal(step.verb, step.args, 'answer it in a terminal')],
       },
