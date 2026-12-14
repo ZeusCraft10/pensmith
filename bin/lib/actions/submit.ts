@@ -111,6 +111,8 @@ export function readOutput(paperRoot: string, record: ActionRecord): OutputRead 
   // No link anywhere between the paper's folder and the file either.
   const paper = paperDir(paperRoot);
   if (realPath(output) !== path.join(realPath(paper), path.relative(paper, output))) return no('output_link', LINK);
+  // Empty when looked at is refused without opening it: a worker may still be writing it.
+  if (stat.size === 0) return no('output_empty', 'the output file of this action is empty');
   const TOO_LARGE = 'the output file of this action is larger than 2 MiB, which no answer is';
   if (stat.size > MAX_OUTPUT_BYTES) return no('output_too_large', TOO_LARGE);
   let bytes: Buffer;

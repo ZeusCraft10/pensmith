@@ -925,11 +925,15 @@ export function paperActionsLog(root: string = projectRoot()): string {
 // `.paper/sections/`, so redoing one section touches nothing of another's.
 const WORK_TOKEN = /^[0-9a-f]{32}$/;
 
-// An id is `<role>-<scope>-<8 hex>`. A role is plain words, and the scope is
-// `paper` or a section's folder name, which opens with its two digits and
-// may hold a hyphen anywhere in its slug: so the role is the shortest run of
-// words the scope can follow. Nothing in an id leaves a folder.
-const ACTION_ID = /^([a-z0-9]+(?:-[a-z0-9]+)*?)-(paper|\d{2}[a-z]?-[a-z0-9-]+)-[0-9a-f]{8}$/;
+// An id is `<role>-<scope>-<8 hex>`. A role is words of letters only, and
+// the scope is `paper` or a section's folder name, which opens with its two
+// digits and may hold a hyphen anywhere in its slug. A role cannot run on
+// into a word with a digit, so at most one place where it ends can start a
+// folder name, and an id is judged in time that grows with its length. (A
+// role that took digits would let every hyphen start the scope, and a long
+// id from the command line would take time that grows with its square.)
+// Nothing in an id leaves a folder.
+const ACTION_ID = /^([a-z]+(?:-[a-z]+)*)-(paper|\d{2}[a-z]?-[a-z0-9-]+)-[0-9a-f]{8}$/;
 
 /** The id of a new action of `role` for the section folder `sectionFolder` (null: the paper), ending in `suffix` (8 hex). */
 export function actionId(role: string, sectionFolder: string | null, suffix: string): string {

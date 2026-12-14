@@ -18,7 +18,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -26,6 +27,7 @@ import { fileURLToPath } from 'node:url';
 import { readBrief } from '../bin/lib/actions/brief.js';
 import { roleNamed } from '../bin/lib/actions/roles.js';
 import { closeAction, issueAgentAction, readActionRecord, requestOf, type Issued } from '../bin/lib/actions/store.js';
+import { submitAction } from '../bin/lib/actions/submit.js';
 import type { AgentAction } from '../bin/lib/actions/types.js';
 import { importBibliography, updateLibrary } from '../bin/lib/library.js';
 import { tryAcquire } from '../bin/lib/lock.js';
@@ -166,6 +168,47 @@ test('submit of an id no action has is refused, and so is a word that is no id',
   assert.deepEqual(fileHashes(p.paper), before, 'nothing was written');
 });
 
+test('an id is read only in the shape the engine gives it: a role of plain words, and a long id is refused at once', async () => {
+  const p = await plannedPaper();
+  // `submit` takes its id from the command line. An id of 120 000 characters
+  // (under the 128 KiB one argument may hold on Linux) is refused as quickly
+  // as a short one: the time it takes does not grow with the square of its
+  // length, whether it opens with a digit or with the role of a real action.
+  for (const long of ['00-'.repeat(40_000) + 'x', 'section-drafter-' + '00-'.repeat(40_000) + 'x']) {
+    const started = performance.now();
+    const outcome = await submitAction(p.root, long);
+    const took = performance.now() - started;
+    assert.deepEqual(outcome, { kind: 'refused', code: 'unknown_action', message: 'no action has this id. Ask for the next action again.' });
+    assert.ok(took < 1000, `a long id is refused at once, not after ${Math.round(took)} ms`);
+  }
+
+  // A role is letters and hyphens. A record whose id gives it a digit is not read, even under its own name in its own folder.
+  const action = await issue(p);
+  const id = action.id.replace(/^section-drafter-/, 'section-drafter2-');
+  const file = join(p.paper, 'actions', 'sections', p.folder, `${id}.json`);
+  writeFileSync(file, JSON.stringify({ ...record(p, action), id }));
+  assert.equal(readActionRecord(p.root, id), null);
+  const r = cli(p.root, ['submit', id]);
+  assert.equal(r.status, 2, r.stderr);
+  assert.match(r.stderr, /^pensmith submit: no action has this id/);
+});
+
+test('a record in the paper\'s own folder that names its section folder "paper" is no action: submit refuses it and does not crash', async () => {
+  const p = await plannedPaper();
+  const action = await issue(p);
+  // Only a hand-edited file says this: the engine writes a section's records under that section's folder.
+  const id = 'section-drafter-paper-1f9c2ab4';
+  mkdirSync(join(p.paper, 'actions', 'paper'), { recursive: true });
+  writeFileSync(join(p.paper, 'actions', 'paper', `${id}.json`), JSON.stringify({ ...record(p, action), id, section: { n: 1, slug: 'x', folder: 'paper' } }));
+  assert.equal(readActionRecord(p.root, id), null);
+  const before = fileHashes(p.paper);
+  const r = cli(p.root, ['submit', id]);
+  assert.equal(r.status, 2, r.stderr);
+  assert.equal(r.stdout, '');
+  assert.match(r.stderr, /^pensmith submit: no action has this id/);
+  assert.deepEqual(fileHashes(p.paper), before, 'nothing was written');
+});
+
 test('an action is superseded once the body of its plan changes: its answer is not used', async () => {
   const p = await plannedPaper();
   const action = await issue(p);
@@ -275,6 +318,67 @@ test('a missing answer file, a link, an empty file, an oversized one and bytes t
   rmSync(output, { force: true });
   writeFileSync(output, envelope);
   assert.deepEqual(printed(cli(p.root, ['submit', action.id])), { accepted: true, gaps: 1 });
+});
+
+test('an answer file that is empty when submit looks at it is refused as empty without being read, even if the worker fills it a moment later', async () => {
+  const p = await plannedPaper();
+  const action = await issue(p);
+  const { nonce, output } = howToAnswer(action);
+  writeFileSync(output, '');
+  // The worker finishes writing its file just after submit has looked at it.
+  const node = fs as { lstatSync: (file: fs.PathLike, ...options: unknown[]) => fs.Stats | undefined };
+  const lstat = node.lstatSync;
+  let filled = false;
+  node.lstatSync = (file, ...options) => {
+    const stat = lstat(file, ...options);
+    if (!filled && file === output && stat?.size === 0) {
+      filled = true;
+      writeFileSync(output, JSON.stringify({ action: action.id, nonce, result: GOOD }));
+    }
+    return stat;
+  };
+  syncBuiltinESMExports();
+  let outcome;
+  try {
+    outcome = await submitAction(p.root, action.id);
+  } finally {
+    node.lstatSync = lstat;
+    syncBuiltinESMExports();
+  }
+  assert.ok(filled, 'submit looked at the empty file');
+  assert.deepEqual(outcome, { kind: 'refused', code: 'output_empty', message: 'the output file of this action is empty.' });
+  const rec = record(p, action);
+  assert.deepEqual([rec['status'], rec['attempt']], ['open', 1], 'no attempt was used');
+  assert.ok(!existsSync(join(p.section, 'DRAFT.md')));
+  // The next submit takes the finished file.
+  assert.deepEqual(printed(cli(p.root, ['submit', action.id])), { accepted: true, gaps: 1 });
+});
+
+// Root reads a file whatever its mode, and so does Windows.
+const readsAnyFile = ((): boolean => {
+  const probe = join(mkdtempSync(join(tmpdir(), 'pensmith-submit-mode-')), 'probe');
+  writeFileSync(probe, '');
+  chmodSync(probe, 0o000);
+  try {
+    readFileSync(probe);
+    return true;
+  } catch {
+    return false;
+  }
+})();
+
+test('an empty answer file that cannot be read is refused as empty', { skip: readsAnyFile && 'this user reads a file whatever its mode' }, async () => {
+  const p = await plannedPaper();
+  const action = await issue(p);
+  const { output } = howToAnswer(action);
+  writeFileSync(output, '');
+  chmodSync(output, 0o000);
+  const r = cli(p.root, ['submit', action.id]);
+  assert.equal(r.status, 2, r.stderr);
+  assert.equal(r.stdout, '');
+  assert.match(r.stderr, /^pensmith submit: the output file of this action is empty\./);
+  const rec = record(p, action);
+  assert.deepEqual([rec['status'], rec['attempt']], ['open', 1], 'no attempt was used');
 });
 
 test('an answer with the wrong nonce, the wrong action id, or text that is not JSON is a failed attempt', async () => {
