@@ -20,7 +20,10 @@
 // printed, also when the paper has not changed and the action is the same as
 // the last: the log is what was handed out, not what was new. An action whose
 // line cannot be written is not handed out (ActionLogError). Without a
-// `.paper/` folder there is no log, and none is made for a line.
+// `.paper/` folder there is no log, and none is made for a line. With one
+// there is: the paper is the folder named `.paper` at the project root,
+// whatever it holds. Every verb takes such a folder for the paper, so one
+// that holds only another tool's files gets the log too.
 
 import { atomicAppendFile, errnoOf, PaperLinkError } from '../atomic-write.js';
 import { loadProviderCapabilities } from '../capabilities.js';

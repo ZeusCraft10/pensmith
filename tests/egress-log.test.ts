@@ -571,3 +571,21 @@ test('with no paper nothing is written, unless PENSMITH_EGRESS_LOG names a file;
     await server.close();
   }
 });
+
+test('a folder named .paper at the project root gets the log, also one that holds only another tool\'s file', async () => {
+  // The rule is the folder's name and place, not what is in it: every verb takes such a folder for the paper, so
+  // a request made there is one of that paper's, and "no line means no request" has to hold for it as well.
+  const server = await localServer((_n, _req, res) => json(res, 200, { ok: true }));
+  try {
+    await inFolder(true, async (root) => {
+      const theirs = join(root, '.paper', 'their-file.txt');
+      writeFileSync(theirs, 'kept here by another tool\n');
+      assert.equal((await httpFetch(`${server.url}/lookup`, { source: 'openalex', noCache: true })).status, 200);
+      assert.deepEqual(untimed(egressLines(egressLogOf(root))), [{ host: server.host, method: 'GET', mode: 'live', outcome: 'sent', purpose: 'registry', verb: null }]);
+      assert.deepEqual([...fileHashes(join(root, '.paper')).keys()].sort(), ['EGRESS.log', 'their-file.txt'], 'the log is the one file added');
+      assert.equal(readFileSync(theirs, 'utf8'), 'kept here by another tool\n', 'the other tool\'s file is as it was');
+    });
+  } finally {
+    await server.close();
+  }
+});

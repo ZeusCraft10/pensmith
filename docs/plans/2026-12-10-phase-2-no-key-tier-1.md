@@ -509,7 +509,7 @@ There is one implementation of "issue an action", one of "submit", and one apply
 
 - Written at the request chokepoint in `bin/lib/http.ts`. One JSON line per request: time, host, method, mode (`live`, `cassette`, `offline`), outcome (`sent`, `replayed`, `refused`), purpose (`model`, `registry`, `search`, `detector`, `document`), verb.
 - Never the path, query, headers or body. A query string can carry a key.
-- Location: `.paper/EGRESS.log` of the paper the command runs in. With no paper, nothing is written unless `PENSMITH_EGRESS_LOG` names a file.
+- Location: `.paper/EGRESS.log` of the paper the command runs in. With no `.paper/` folder at the project root, nothing is written unless `PENSMITH_EGRESS_LOG` names a file. As built, the paper is any folder named `.paper` at the project root, also one that holds only another tool's files: every verb treats such a folder as the paper, so a request made there is logged there. `ACTIONS.log` goes by the same rule. A test holds it for each log.
 - The Tier-1 check is: zero lines with host `api.anthropic.com` and zero lines with purpose `model`. The second half covers an OpenAI-compatible endpoint on any host.
 - The hook bundles do not import `http.ts`. A test on the bundle metafile keeps it so.
 - As built in T04:

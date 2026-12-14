@@ -501,6 +501,20 @@ test('an action whose line cannot be written is not handed out', () => {
   assert.match(r.stderr, /^pensmith next: .*ACTIONS\.log/);
 });
 
+test('a folder named .paper at the project root gets the trace, also one that holds only another tool\'s file', () => {
+  // The rule is the folder's name and place, not what is in it: every verb takes such a folder for the paper, so
+  // an action handed out there is recorded there. (With no .paper/ at all nothing is written: the case above.)
+  const root = emptyFolder();
+  mkdirSync(join(root, '.paper'));
+  writeFileSync(join(root, '.paper', 'their-file.txt'), 'kept here by another tool\n');
+  const envelope = issue(root, [], { CLAUDECODE: '1' }); // two calls
+  const lines = actionsLog(root);
+  assert.equal(lines.length, 2, 'one line per action printed');
+  for (const line of lines) assert.deepEqual([line['event'], line['tier'], line['type']], ['issued', 1, envelope.action.type]);
+  assert.deepEqual(paperFiles(root).map(([p]) => p), ['their-file.txt'], 'nothing but a log was added');
+  assert.equal(readFileSync(join(root, '.paper', 'their-file.txt'), 'utf8'), 'kept here by another tool\n', 'the other tool\'s file is as it was');
+});
+
 test('an action\'s record and work folder sit under its own section\'s name, and no name leads out of them', () => {
   const root = resolve('some-project');
   const token = '0123456789abcdef0123456789abcdef';
