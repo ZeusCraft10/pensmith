@@ -18,25 +18,21 @@ import { defineCommand } from 'citty';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { atomicWriteFile, readFileGuardedSync } from '../lib/atomic-write.js';
-import { readJsonRecord } from '../lib/json-record.js';
 import { readGoalFromConfig } from './goal.js';
 import { sectionDraft, sectionPlan, paperDir, projectRoot } from '../lib/paths.js';
 import { updatePlanFrontmatter } from '../lib/plan-status.js';
-import { draftProblems, renderDrafterPrompt, SectionDraftSchema, type DrafterInput, type SectionDraft } from '../lib/drafter-input.js';
-import { draftRefusal, loadSectionPlan, runAllSections, unusablePlanReason, type SectionPlanFile } from '../lib/write-orchestrator.js';
+import { draftProblems, SectionDraftSchema, type SectionDraft } from '../lib/drafter-input.js';
+import { drafterRequest, loadStyleProfile, type DrafterReads } from '../lib/drafter-request.js';
+import { runAllSections } from '../lib/write-orchestrator.js';
 import { lastCheckedOutline, readOutline } from '../lib/outline-read.js';
 import type { SectionNode } from '../lib/schemas/wave-graph.js';
-import { styleMatchToVoiceHint } from '../lib/style-match.js';
-import { StyleProfileSchema, type StyleProfile } from '../lib/schemas/style.js';
 import { TutorialSubscriber } from '../lib/tutorial.js';
-import { InsideClaudeCodeError, isNoLlmMode, modelUnavailable, refuseNoModel } from '../lib/anthropic.js';
+import { InsideClaudeCodeError, modelUnavailable, refuseNoModel } from '../lib/anthropic.js';
 import { insideClaudeCode } from '../lib/host.js';
 import { completeChecked } from '../lib/structured-call.js';
 import { loadLibrary, type Library } from '../lib/library.js';
-import { sectionEntry } from '../lib/plan-store.js';
-import { sourceContext } from '../lib/source-context.js';
 import { sectionNumberArg, sectionSlugArg } from '../lib/section-slug.js';
-import { artifactText, isPlaceholderParsed } from '../lib/placeholder.js';
+import { artifactText } from '../lib/placeholder.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
 import { CostCapConfigError, CostCapExceededError, isCostCapRefusal } from '../lib/budget.js';
 import { describeFailure } from '../lib/failure.js';
@@ -58,63 +54,9 @@ function failureLine(e: unknown): string {
   return describeFailure(e)?.text ?? `ERROR — ${e instanceof Error ? e.message : String(e)}`;
 }
 
-// The voice when neither the plan nor a style profile gives one.
-const DEFAULT_VOICE_HINT = 'formal academic tone';
-
-// STYL-03 / Pitfall 7 — extract an EXPLICIT per-section voice direction from a
-// section PLAN.md. A user can pin the section's voice either in frontmatter
-// (`voice_hint: …`) or as a `Voice:` line inside the ## Brief body. Either form
-// is the user's explicit per-section direction and MUST win over the inferred
-// style-match render. Returns the trimmed direction, or '' when absent.
-function planVoiceDirection(planMd: string): string {
-  if (typeof planMd !== 'string' || planMd.length === 0) return '';
-  // (a) frontmatter `voice_hint:` (the artifact contract names this token).
-  const fmMatch = /(?:^|\n)voice_hint:\s*(.+)/.exec(planMd);
-  if (fmMatch && typeof fmMatch[1] === 'string') {
-    const v = fmMatch[1].replace(/^["']|["']$/g, '').trim();
-    if (v.length > 0) return v;
-  }
-  // (b) a body `Voice: …` line (the ## Brief convention the RED test pins).
-  const bodyMatch = /(?:^|\n)\s*Voice:\s*(.+)/.exec(planMd);
-  if (bodyMatch && typeof bodyMatch[1] === 'string') {
-    const v = bodyMatch[1].trim();
-    if (v.length > 0) return v;
-  }
-  return '';
-}
-
-/**
- * STYL-03 / Pitfall 7 — resolve the drafter's effective voice hint by STRICT
- * priority:
- *
- *   1. an EXPLICIT PLAN.md voice direction (frontmatter `voice_hint:` or a
- *      `Voice:` line in the body) ALWAYS wins — the user's per-section
- *      direction is never overridden by the inferred style profile (T-08-05-02);
- *   2. else, when a style profile is present, the style-match render
- *      (styleMatchToVoiceHint — PURE, no I/O);
- *   3. else, the non-empty DEFAULT_VOICE_HINT.
- *
- * PURE — no I/O. The caller (writeOneSection) reads the section PLAN.md +
- * STYLE.json from disk and passes the parsed values in. Exported so the
- * write-style-integration contract test can pin the precedence directly.
- */
-export function resolveVoiceHint(input: {
-  planMd: string;
-  styleProfile?: StyleProfile;
-}): string {
-  const planVoice = planVoiceDirection(input.planMd);
-  if (planVoice.length > 0) return planVoice; // (1) section override WINS.
-  if (input.styleProfile) return styleMatchToVoiceHint(input.styleProfile); // (2)
-  return DEFAULT_VOICE_HINT; // (3) never empty.
-}
-
-/**
- * The paper's STYLE.json, when there is one that parses. A malformed or
- * partial STYLE.json falls back to the default tone; it never stops `write`.
- */
-function loadStyleProfile(paperRoot: string): StyleProfile | undefined {
-  return readJsonRecord(path.join(paperDir(paperRoot), 'STYLE.json'), StyleProfileSchema) ?? undefined;
-}
+// The voice a draft is written in is worked out with the rest of the request
+// (bin/lib/drafter-request.ts); it is exported from here as it always was.
+export { resolveVoiceHint } from '../lib/drafter-request.js';
 
 /**
  * Construct the educator-mode subscriber in the CLI tier (the SOLE goal-aware
@@ -141,16 +83,8 @@ function makeSubscriberNonFatal(paperRoot: string): TutorialSubscriber | undefin
   }
 }
 
-/**
- * What every section of one `write` run reads alike, read once per run: the
- * outline (as lastCheckedOutline reads it), STYLE.json, and LIBRARY.json,
- * loaded only when a section has sources to show.
- */
-interface WriteRun {
-  outline: ReturnType<typeof lastCheckedOutline>;
-  profile: StyleProfile | undefined;
-  library: () => Promise<Library>;
-}
+/** What every section of one `write` run reads alike, read once per run. */
+type WriteRun = DrafterReads;
 
 /** A WriteRun for the paper at `paperRoot`, with `outline` as the section list. */
 function writeRun(paperRoot: string, outline: WriteRun['outline']): WriteRun {
@@ -158,32 +92,14 @@ function writeRun(paperRoot: string, outline: WriteRun['outline']): WriteRun {
   return { outline, profile: loadStyleProfile(paperRoot), library: () => (library ??= loadLibrary(paperRoot)) };
 }
 
-/** The works a section's plan assigns, from LIBRARY.json, with the keys it holds none for. */
-async function sectionSources(run: WriteRun, n: number, slug: string, assigned: string[]): Promise<DrafterInput['sources']> {
+/** What a terminal run says of a section's sources before it asks for the draft. */
+function reportSources(n: number, slug: string, assigned: readonly string[], missing: readonly string[]): void {
   if (assigned.length === 0) {
     // An introduction or conclusion may need none, but the author should
     // know the drafter had nothing to cite.
     process.stderr.write(
       `pensmith write: section ${n} (${slug}) has no assigned sources, so it is drafted to cite none; ` +
         'a claim that needs a source is listed as a gap, not written.\n',
-    );
-    return [];
-  }
-  let library;
-  try {
-    library = await run.library();
-  } catch (e) {
-    throw new DraftRefusedError(
-      `not drafted: .paper/LIBRARY.json cannot be read (${(e as Error).message.split('\n')[0]}), ` +
-        `so the sources its plan assigns cannot be shown to the drafter. Repair it, or run \`pensmith research\`.`,
-    );
-  }
-  const { sources, missing } = sourceContext(library, assigned);
-  if (sources.length === 0) {
-    throw new DraftRefusedError(
-      `not drafted: none of the sources its plan assigns (${assigned.join(', ')}) is in .paper/LIBRARY.json, ` +
-        `so it has nothing to cite. Add them (\`pensmith add\` or \`pensmith research\`), or plan the section again ` +
-        `(\`pensmith plan ${n} --force\`).`,
     );
   }
   if (missing.length > 0) {
@@ -193,7 +109,6 @@ async function sectionSources(run: WriteRun, n: number, slug: string, assigned: 
         `${missing.length === 1 ? 'it' : 'them'}.\n`,
     );
   }
-  return sources;
 }
 
 /** Print the claims the drafter left out because no source supports them. */
@@ -221,38 +136,11 @@ async function writeOneSection(
 ): Promise<{ path: string; assigned: string[] }> {
   const paperRoot = projectRoot();
   const planPath = sectionPlan(n, slug, paperRoot);
-  // The PLAN.md is checked as a wave write checks it: one that cannot be
-  // read, or whose frontmatter cannot be used, is planned again with --force.
-  let plan: SectionPlanFile | null;
-  try {
-    plan = await loadSectionPlan(paperRoot, n, slug);
-  } catch (e) {
-    throw new DraftRefusedError(`not drafted: ${unusablePlanReason(n, e)}.`);
-  }
-  // No PLAN.md reads as a stub, which is always refused.
-  const refusal = draftRefusal(n, plan?.frontmatter.status ?? 'stub', force);
-  if (refusal !== null || plan === null) throw new DraftRefusedError(`not drafted: ${refusal}.`);
-  // A PLAN.md written under PENSMITH_NO_LLM holds a placeholder, not a plan.
-  // A model asked to draft from it would invent the section.
-  if (!isNoLlmMode() && isPlaceholderParsed(plan.text, plan.frontmatter)) {
-    throw new DraftRefusedError(
-      `not drafted: its PLAN.md is a placeholder written without a model (PENSMITH_NO_LLM), not a plan. ` +
-        `Plan the section with \`pensmith plan ${n} --force\`.`,
-    );
-  }
-  const { text: planMd, body, frontmatter: { status, assigned_sources: assigned } } = plan;
-  const sources = await sectionSources(run, n, slug, assigned);
-
-  const { outline, profile } = run;
-  const { title, purpose, depends_on, word_target } = sectionEntry(outline, n, slug);
-  const input: DrafterInput = {
-    section: { number: n, slug, title, purpose, depends_on, word_target: word_target && word_target > 0 ? word_target : null },
-    paper: { title: outline?.paper_title ?? '', thesis: outline?.stored?.thesis ?? '' },
-    brief: body.trim() || `(The plan gives no brief: write the section "${title}" as the outline describes it.)`,
-    voice: resolveVoiceHint({ planMd, ...(profile ? { styleProfile: profile } : {}) }),
-    sources,
-  };
-  const system = renderDrafterPrompt(input, assigned);
+  // The refusals, the sources and the prompt are the drafter's, whoever asks for the draft.
+  const request = await drafterRequest(paperRoot, n, slug, force, run);
+  if ('refused' in request) throw new DraftRefusedError(`not drafted: ${request.refused.reason}`);
+  const { assigned, system, user, plan: { frontmatter: { status } } } = request;
+  reportSources(n, slug, assigned, request.missing);
 
   // Inside Claude Code no draft is asked for, so the section's status is not
   // touched either: the command refuses before it gets here, and this holds
@@ -270,10 +158,10 @@ async function writeOneSection(
     });
   }
 
-  const sourceKeys = sources.map((s) => s.citekey);
+  const sourceKeys = request.input.sources.map((s) => s.citekey);
   const answer = await completeChecked({
     system,
-    messages: [{ role: 'user', content: `Write section ${n}, "${title}".` }],
+    messages: [{ role: 'user', content: user }],
     role: 'write',
     scope: 'section',
     scopeId: `write-${n}`,
