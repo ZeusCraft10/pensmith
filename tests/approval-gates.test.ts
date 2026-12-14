@@ -872,6 +872,32 @@ test('done: an export confirmed for a draft that changed since is not exported',
   assert.ok(!existsSync(join(root, '.paper', 'export')), 'the edited draft is refused by the export gate');
 });
 
+const EDIT_ON_TOUCH = fileURLToPath(new URL('./lib/edit-on-touch.ts', import.meta.url));
+
+test('done: a draft edited after the checks and before the confirmation is matched to its compile does not reuse the kept answer', async () => {
+  const root = await compiledPaper();
+  const p = lastJson(cli(root, ['done', '--format', 'md']).stdout);
+  const draft = join(root, '.paper', 'DRAFT.md');
+  const edit = '# Intro\n\nEdited by the user while done runs.\n';
+  // done first looks at INTAKE.json for the citation style, after the blocking
+  // gate and the re-check and before it asks which compile the kept answer is about.
+  const r = spawnSync(process.execPath, ['--import', TSX_LOADER, '--import', EDIT_ON_TOUCH, PENSMITH_TS, 'gate', 'answer', String(p['ref']), 'export'], {
+    cwd: root,
+    env: isolatedCliEnv({
+      PENSMITH_NO_LLM: '1', PENSMITH_OFFLINE: '1', ANTHROPIC_API_KEY: undefined, GPTZERO_API_KEY: undefined,
+      PENSMITH_TEST_TOUCH: join(root, '.paper', 'INTAKE.json'), PENSMITH_TEST_EDIT_FILE: draft, PENSMITH_TEST_EDIT_TEXT: edit,
+    }),
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    timeout: 60_000,
+  });
+  const said = `${r.stdout}\n${r.stderr}`;
+  assert.equal(readFileSync(draft, 'utf8'), edit, `the edit landed during the run:\n${said}`);
+  assert.match(r.stderr, /the export confirmation kept earlier was for another draft, bibliography or format; the audit runs again/, said);
+  assert.equal(r.status, 3, said);
+  assert.ok(!existsSync(join(root, '.paper', 'export')), 'nothing is exported on the strength of the kept answer');
+});
+
 // ---------------------------------------------------------------------------
 // How an answer was given, and what the paper keeps of it
 // ---------------------------------------------------------------------------
