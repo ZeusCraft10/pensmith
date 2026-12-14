@@ -173,6 +173,54 @@ test('cross-check: a quotation Pandoc reads inside one it prints between plain m
   }
 });
 
+// Text escaped for HTML often types the mark beside a word through another
+// reference: a dash, a no-break or thin space. The draft's words there are
+// each its own characters, not the whole run of letters and references, so
+// the quotation the grammar reads holds them.
+const TOUCHING_REFERENCES = [
+  `Its authors concluded&mdash;&ldquo;${MADE}&rdquo; [@${KEY}, p. 2].`,
+  `Its authors concluded that &ldquo;${MADE}&rdquo;&nbsp;[@${KEY}, p. 2].`,
+  `They wrote &ldquo;${MADE}&rdquo;&mdash;and so on [@${KEY}].`,
+  `They wrote &ldquo;${MADE}&rdquo;&thinsp;[@${KEY}].`,
+  `Ils disent&nbsp;&laquo;${MADE}&raquo; [@${KEY}].`,
+  // Pandoc reads this one, closed by a reference, as a quotation of its own.
+  `They wrote "${MADE}&rdquo;&nbsp;[@${KEY}].`,
+];
+
+test('cross-check: a quotation whose marks typed as references touch a word through another reference is covered by the quotation the grammar reads', needsTool('pandoc'), async () => {
+  for (const md of TOUCHING_REFERENCES) {
+    const reading = await readWithPandoc(md);
+    assert.equal(reading.status, 'read', md);
+    assert.deepEqual(compareReadings(md, reading).rows, [], `${md}: the grammar reads it`);
+    const missed = compareReadings(md, reading, { cites: findCitations(md), quotes: [] });
+    assert.equal(missed.rows.length, 1, `${md}\n${JSON.stringify(missed.rows)}`);
+    assert.equal(missed.rows[0]!.verdict, 'UNPARSEABLE');
+    assert.equal(missed.rows[0]!.citekey, `“${MADE}”`, md);
+    assert.match(missed.rows[0]!.reason, /quotation on line 1 that the verifier did not read as one/, md);
+  }
+  // A reference to a character that folds to letters (`™` to `TM`) is part
+  // of its word, as Pandoc's printed word holds it, whatever touches it.
+  const branded = `They wrote &ldquo;every point set fails for the method of Brand&trade;&rdquo;&nbsp;[@${KEY}].`;
+  assert.deepEqual(compareReadings(branded, await readWithPandoc(branded)).rows, [], branded);
+});
+
+test('cross-check: through the real verify, a faithful quotation whose marks typed as references touch a word through another reference verifies', needsTool('pandoc'), () => {
+  // Page 1 of the work, word for word.
+  const said = 'In this paper, we study a relaxed version of this question by replacing holes with visible islands';
+  const draft = [
+    `Its authors concluded&mdash;&ldquo;${said}&rdquo; [@${KEY}, p. 2].`,
+    `Its authors concluded that &ldquo;${said}&rdquo;&nbsp;[@${KEY}, p. 2].`,
+    `Its authors wrote &ldquo;${said}&rdquo;&mdash;and so on [@${KEY}, p. 2].`,
+    '',
+  ].join('\n\n');
+  const v = verifySection(`# Introduction\n\n${draft}`, BIB);
+  assert.doesNotMatch(v.out, /Pandoc is not installed/);
+  assert.deepEqual(v.record.citations.map((c) => `${c.citekey}:${c.verdict}`), [`${KEY}:OK`], v.out);
+  assert.deepEqual(v.record.quotes.map((q) => q.verdict), ['OK', 'OK', 'OK'], JSON.stringify(v.record.quotes, null, 1));
+  assert.equal(v.status, 0, v.out);
+  assert.equal(v.record.status, 'verified');
+});
+
 test('cross-check: a quotation the grammar misses is not covered by another quotation elsewhere that holds its words', needsTool('pandoc'), async () => {
   // Its words in order, with gaps, in a faithful quotation elsewhere.
   const withFaithful = elidedDraft(`As they write, "${FAITHFUL}" [@${KEY}].\n\n`);

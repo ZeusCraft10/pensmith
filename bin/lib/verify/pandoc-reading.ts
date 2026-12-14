@@ -509,17 +509,64 @@ interface DraftWord {
   unprinted: boolean;
 }
 
+// A character reference that a run of a word's characters takes in.
+const RAW_REFERENCE = String.raw`&(?:#[xX][0-9a-fA-F]{1,6}|#\d{1,7}|${ENTITY_NAME});`;
 // A run of a word's characters, entities included, in the draft.
-const RAW_WORD = new RegExp(String.raw`(?:[\p{L}\p{N}\p{M}]|&(?:#[xX][0-9a-fA-F]{1,6}|#\d{1,7}|${ENTITY_NAME});)+`, 'gu');
+const RAW_WORD = new RegExp(String.raw`(?:[\p{L}\p{N}\p{M}]|${RAW_REFERENCE})+`, 'gu');
+// A reference in such a run, or one of its characters.
+const RAW_PIECE = new RegExp(String.raw`${RAW_REFERENCE}|[\s\S]`, 'uy');
+// A character that may be part of a word.
+const WORD_CHARACTER = /[\p{L}\p{N}\p{M}]/u;
 
-/** The words of `md` in order, entities decoded (which Pandoc prints as the characters). */
+/**
+ * Where a run of RAW_WORD in `md` from `start` to `end` breaks into parts
+ * whose words are read apart: around each reference to a character that
+ * holds no word's character, folded as wordsOf folds (`&mdash;`, `&ldquo;`,
+ * `&nbsp;`), which Pandoc prints between two words.
+ */
+function runParts(md: string, start: number, end: number): Array<[number, number]> {
+  const parts: Array<[number, number]> = [];
+  let from = start;
+  for (let i = start; i < end;) {
+    RAW_PIECE.lastIndex = i;
+    const piece = RAW_PIECE.exec(md)![0];
+    const folded = piece[0] === '&' ? decodeEntities(piece).normalize('NFKC') : piece;
+    if (folded !== '' && !WORD_CHARACTER.test(folded)) {
+      if (i > from) parts.push([from, i]);
+      from = i + piece.length;
+    }
+    i += piece.length;
+  }
+  if (end > from) parts.push([from, end]);
+  return parts;
+}
+
+/**
+ * The words of `md` in order, entities decoded (which Pandoc prints as the
+ * characters), each where its own characters stand: a mark typed as a
+ * reference may touch a word through another (`said&mdash;&ldquo;One`,
+ * `four&rdquo;&nbsp;[@k]`), and the word stands inside a quotation there,
+ * not where the run of letters and references starts or ends. A run whose
+ * parts read as other words than it does whole stands whole, as before.
+ */
 function draftWords(md: string, unprinted: ReadonlyArray<readonly [number, number]>): DraftWord[] {
   const out: DraftWord[] = [];
+  const put = (start: number, end: number, words: readonly string[]): void => {
+    const flag = inSorted(unprinted, start);
+    for (const word of words) out.push({ word, start, end, unprinted: flag });
+  };
   for (const m of md.matchAll(RAW_WORD)) {
     const start = m.index;
     const end = start + m[0].length;
-    const flag = inSorted(unprinted, start);
-    for (const word of wordsOf(decodeEntities(m[0]))) out.push({ word, start, end, unprinted: flag });
+    const whole = wordsOf(decodeEntities(m[0]));
+    if (!m[0].includes('&')) {
+      put(start, end, whole);
+      continue;
+    }
+    const parts = runParts(md, start, end);
+    const read = parts.map(([a, b]) => wordsOf(decodeEntities(md.slice(a, b))));
+    if (read.flat().join(' ') === whole.join(' ')) parts.forEach(([a, b], k) => put(a, b, read[k]!));
+    else put(start, end, whole);
   }
   return out;
 }
