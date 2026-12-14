@@ -52,11 +52,12 @@ test('an existing .paper/.gitignore keeps every line of its own and gains only t
 
   const res = runNew(root);
   assert.equal(res.status, 0, `stderr=${res.stderr}`);
-  // The user's file is kept as it was; the raw-PII pattern and the added PDF
-  // texts (sources/) it did not cover are appended once.
+  // The user's file is kept as it was; the raw-PII pattern, the added PDF
+  // texts (sources/) and the engine's working folders it did not cover are
+  // appended once.
   const after = readFileSync(gi, 'utf8');
   assert.ok(after.startsWith(custom), after);
-  assert.equal(after.slice(custom.length), '*.local\nsources/\n');
+  assert.equal(after.slice(custom.length), '*.local\nsources/\nwork/\nactions/\n');
   const again = runNew(root);
   assert.equal(again.status, 0, `stderr=${again.stderr}`);
   assert.equal(readFileSync(gi, 'utf8'), after, 'a second run adds nothing');
@@ -66,4 +67,15 @@ test('intake\'s .paper/.gitignore keeps the added PDF texts (sources/) out of gi
   const root = mkdtempSync(join(tmpdir(), 'pensmith-gitignore-src-'));
   runNew(root);
   assert.match(readFileSync(join(root, '.paper', '.gitignore'), 'utf8'), /^sources\/$/m);
+});
+
+test('a new paper\'s .gitignore keeps the work folders and the action records out of git', () => {
+  // work/ holds the briefs and the answers of the steps a model takes, each in
+  // a folder whose name only that step may know; actions/ holds the engine's
+  // record of each. Both are one working copy's and neither belongs in a commit.
+  const root = mkdtempSync(join(tmpdir(), 'pensmith-gitignore-work-'));
+  runNew(root);
+  const body = readFileSync(join(root, '.paper', '.gitignore'), 'utf8');
+  assert.match(body, /^work\/$/m);
+  assert.match(body, /^actions\/$/m);
 });
