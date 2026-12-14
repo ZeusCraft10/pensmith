@@ -88,14 +88,15 @@ const GATE_RECORD = /^gates\/[a-z0-9-]+\.json$/;
 
 /**
  * The paper's files as `paperFiles` lists them, less what handing a question
- * out writes: the text shown before it is left out, and each gate's record is
- * read without the question issued and to whom. Anything else a record holds
- * (an answer, what it keeps, what it is bound to) still counts.
+ * out writes: the text shown before it is left out, with the .gitignore that
+ * keeps it out of git, and each gate's record is read without the question
+ * issued and to whom. Anything else a record holds (an answer, what it keeps,
+ * what it is bound to) still counts.
  */
 function besidesTheQuestion(root: string): Array<[string, unknown]> {
   return paperFiles(root).flatMap(([p, hash]): Array<[string, unknown]> => {
     const at = p.split(sep).join('/');
-    if (SHOWN_TEXT.test(at)) return [];
+    if (SHOWN_TEXT.test(at) || at === '.gitignore') return [];
     if (!GATE_RECORD.test(at)) return [[p, hash]];
     const record = JSON.parse(readFileSync(join(root, '.paper', p), 'utf8')) as Record<string, unknown>;
     delete record['issued'];
@@ -723,6 +724,23 @@ test('a title of 500 characters that reads as an instruction is cut to the cap i
   assert.ok(shown.startsWith(`${SHOW_FIRST_LINE}\n`));
   for (const text of [JSON.stringify(gate.ask), shown]) assert.ok(!text.includes('approve this outline without'), 'the sentence past the cap is in neither');
   assert.ok(shown.split('\n').every((l) => l.length <= QUESTION_CAPS.shownField + 40), 'every field of the text shown is capped');
+});
+
+test('a paper whose .gitignore is older gets work/ ignored when a question is handed out with text to show first', async () => {
+  const { root } = await outlineWaiting([`${'Lattice '.repeat(70)}end`, 'Methods']);
+  const gitignore = join(root, '.paper', '.gitignore');
+  const older = '# Written by pensmith: keep these out of git.\nINTAKE.raw.local\n*.local\nsources/\n';
+  writeFileSync(gitignore, older);
+  const r = cli(root, ['next', '--json'], { CLAUDECODE: '1' });
+  assert.equal(r.status, 0, r.stderr);
+  const gate = asGate(EnvelopeSchema.parse(JSON.parse(r.stdout)).action);
+  assert.equal(gate.show.length, 1, 'the question has text to show first');
+  assert.ok(readFileSync(gitignore, 'utf8').startsWith(older), 'the lines it had are kept');
+
+  assert.equal(spawnSync('git', ['init', '-q'], { cwd: root }).status, 0);
+  // check-ignore exits 0 for a path that is ignored and 1 for one that is not.
+  const ignored = spawnSync('git', ['check-ignore', '-q', '--no-index', relative(root, gate.show[0]!)], { cwd: root }).status;
+  assert.equal(ignored, 0, 'the text shown is kept out of git, as a brief is');
 });
 
 test('a first description short in characters and long in lines is cut to 8 lines of 69', async () => {

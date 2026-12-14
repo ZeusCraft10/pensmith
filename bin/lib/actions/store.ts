@@ -29,13 +29,13 @@
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { z } from 'zod';
-import { atomicWriteFile, readdirOrNullSync, removePath } from '../atomic-write.js';
+import { readdirOrNullSync, removePath } from '../atomic-write.js';
 import { deepEqual } from '../deep-equal.js';
 import { readJsonRecord, writeJsonRecord } from '../json-record.js';
 import { withLock } from '../lock.js';
-import { ensurePaperGitignore } from '../paper-gitignore.js';
 import { WORK_BRIEF, actionId, actionRecordFile, actionRecordsDir, actionWorkDir, parseActionId, sectionFolderName, workOutputName } from '../paths.js';
 import { fileSha256, HEX64, sha256 } from '../verify/verification-record.js';
+import { writeWorkFile } from '../work-file.js';
 import { agentTask, promptSha256, promptShape, renderBrief, type PromptParts } from './brief.js';
 import { roleNamed, type Role, type RoleName, type RoleRequest, type SectionRef } from './roles.js';
 import { recordResult, type ActionResult } from './trace.js';
@@ -176,7 +176,7 @@ type AttemptFields = Pick<ActionRecord, 'attempt' | 'nonce_sha256' | 'brief_sha2
 export async function writeAttempt(paperRoot: string, place: ActionPlace, attempt: number, prompt: PromptParts): Promise<AttemptFields> {
   const nonce = newNonce();
   const brief = renderBrief(prompt, { id: place.id, nonce, output: outputFile(paperRoot, { ...place, attempt }) });
-  await atomicWriteFile(briefFile(paperRoot, place), brief);
+  await writeWorkFile(paperRoot, briefFile(paperRoot, place), brief);
   return {
     attempt,
     nonce_sha256: sha256(nonce),
@@ -292,8 +292,6 @@ export async function issueAgentAction(paperRoot: string, request: IssueRequest)
     if (open.length > 0) prepared = await role.prepare(root, asked);
     if (!prepared.ok) return prepared;
 
-    // A paper begun before there were work folders learns to keep them out of git.
-    await ensurePaperGitignore(root);
     const restore = await role.begin(root, asked, prepared.prepared.context);
     // The paper is now changed for an action that is not made yet. If it
     // cannot be made after all, none of it stays (abandon).

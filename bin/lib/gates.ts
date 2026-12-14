@@ -32,7 +32,7 @@
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { QUESTION_OPTIONS, QuestionSchema } from './actions/types.js';
-import { atomicWriteFile, readdirOrNullSync, readFileOrNullSync, removePath } from './atomic-write.js';
+import { readdirOrNullSync, removePath } from './atomic-write.js';
 import { deepEqual } from './deep-equal.js';
 import { EXIT_NEEDS_ANSWER, EXIT_REFUSED } from './exit-codes.js';
 import { hooksRunning, insideClaudeCode } from './host.js';
@@ -40,6 +40,7 @@ import { readJsonRecord, writeJsonRecord } from './json-record.js';
 import { paperDir, paperGatesDir, workFolderFile } from './paths.js';
 import { andList } from './verify/verdict-rows.js';
 import { sha256 } from './verify/verification-record.js';
+import { writeWorkFile } from './work-file.js';
 
 /** The gates that wait this way, and the verb that owns each. */
 export const GATE_VERBS = {
@@ -287,12 +288,7 @@ export async function closeGate(paperRoot: string, gate: GateName, n?: number): 
  */
 export async function recordIssuedQuestion(paperRoot: string, record: GateRecord, issued: IssuedQuestion, to: IssuedTo, shownText: string | null): Promise<GateRecord> {
   const [shown] = issued.show;
-  if (shown !== undefined && shownText !== null) {
-    const below = shown.split('/');
-    if (workFolderFile(below) === null) throw new Error('the text shown before a question is written only in a work folder of its own');
-    const file = join(paperDir(paperRoot), ...below);
-    if (readFileOrNullSync(file, 'utf8') !== shownText) await atomicWriteFile(file, shownText);
-  }
+  if (shown !== undefined && shownText !== null) await writeWorkFile(paperRoot, join(paperDir(paperRoot), ...shown.split('/')), shownText);
   const issuedTo: IssuedTo = { session_id: to.session_id, hooks: to.hooks || record.issued_to?.hooks === true };
   if (deepEqual([record.issued, record.issued_to], [issued, issuedTo])) return record;
   await removeShownFiles(paperRoot, (record.issued?.show ?? []).filter((f) => !issued.show.includes(f)));
