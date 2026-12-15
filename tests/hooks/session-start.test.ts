@@ -82,6 +82,22 @@ test('a .paper/ folder that holds no pensmith file is not called a pensmith work
   }
 });
 
+test('a paper in the home folder gives no context to a session opened in a project below it', () => {
+  const home = tmp('home');
+  mkdirSync(join(home, '.paper'));
+  writeFileSync(join(home, '.paper', 'INTAKE.pending.json'), '{}');
+  const app = join(home, 'code', 'myapp');
+  mkdirSync(app, { recursive: true });
+  const env = { HOME: home, USERPROFILE: home };
+  const below = runHook({ processCwd: app, stdin: hookInput(app), env });
+  assert.equal(below.status, 0, `stderr: ${below.stderr}`);
+  assert.equal(below.stdout, '', 'a project under home was announced as the home folder’s paper');
+  // A session opened in the home folder itself is in that paper.
+  const own = runHook({ processCwd: home, stdin: hookInput(home), env: { ...env, PENSMITH_NO_LLM: '1' } });
+  assert.equal(own.status, 0, `stderr: ${own.stderr}`);
+  assert.match(parseContext(own.stdout), /pensmith academic-paper workspace/);
+});
+
 test('inside a paper workspace the hook gives Claude the router\'s next step as additionalContext', async () => {
   const root = await paperWorkspace(2);
   const expected = await resolveNextAction(root);

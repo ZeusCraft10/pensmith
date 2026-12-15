@@ -73,7 +73,7 @@ import { setEgressVerb } from './lib/egress-log.js';
 import { projectEstimate } from './lib/estimator.js';
 import { decisionArgs, decisionCommand, type RouterDecision } from './lib/router.js';
 import { migrateLegacyLayout } from './lib/migrations/layout.js';
-import { isDryRun } from './lib/atomic-write.js';
+import { isDryRun, PaperLinkError } from './lib/atomic-write.js';
 import { renderLearningEndState, resolveNext, routeNext } from './cli/goal.js';
 import { EXIT_ERROR, EXIT_OK, EXIT_REFUSED } from './lib/exit-codes.js';
 import { insideClaudeCode, refuseInsideClaudeCode, TAKES_NEXT_STEP } from './lib/host.js';
@@ -81,7 +81,7 @@ import { OFFLINE_SKIP_NOTE, isOfflineMode, offlineForDryRun } from './lib/networ
 import { resolveCostCap } from './lib/budget.js';
 import { reportFailure } from './lib/failure.js';
 import { isNoLlmMode, noLlmForDryRun } from './lib/placeholder.js';
-import { projectRoot } from './lib/paths.js';
+import { paperPassedOver, passedOverWords, projectRoot } from './lib/paths.js';
 import { YOLO_HELP_ALL_COMMANDS } from './lib/gates.js';
 import { actionFor, actionWords, stepOfResolved, type Resolved } from './lib/actions/resolve.js';
 
@@ -567,6 +567,54 @@ async function actionStreamProblem(argv: string[]): Promise<string | null> {
   return `--json hands out the next step and records that it did, and ${dryRun} lets nothing be written; ${typed ? 'give one of them' : 'turn it off'}`;
 }
 
+/** Whether argv is `next --json`, with `--json` read as citty reads it, in any spelling. */
+async function asksForAction(argv: string[]): Promise<boolean> {
+  if (firstVerb(argv) !== 'next') return false;
+  const args = parseArgs(argv.slice(commandWordIndex(argv) + 1), await verbArgsDef('next')) as Record<string, unknown>;
+  return args['json'] === true;
+}
+
+/** The verbs that run below a paper the search passed over: those that start a paper, and those that only look. */
+const RUN_BELOW_PASSED_OVER: ReadonlySet<Ux02Verb> = new Set(['new', 'sketch', 'status', 'list', 'doctor', 'open']);
+
+/**
+ * Below a paper the search did not take (the home folder's own, seen from a
+ * folder in it, or one that belongs to another user), with no paper of its
+ * own on the way, a command would work on a second paper in the folder it
+ * runs in as if the one above were not there: `add` started one there and
+ * said it had added the source, and bare `pensmith` started an intake or
+ * compiled the home folder's paper. So every verb is refused there with exit
+ * 2, naming that paper and why it is not used, except those that start a
+ * paper or only look, `next --json` (which hands out this folder's own next
+ * step), the usage and the version. `new` and `sketch` go on after one line
+ * that names the paper they do not use: starting a paper is the only way to
+ * have one below a shared folder. Returns true when it refused.
+ */
+async function refuseBelowPassedOver(argv: string[]): Promise<boolean> {
+  if (wantsHelp(argv) || hasFlag(argv, 'version')) return false;
+  let passed;
+  try {
+    passed = paperPassedOver();
+  } catch (e) {
+    // A link in the folder's own .paper/: the command refuses it by name, as it always has.
+    if (e instanceof PaperLinkError) return false;
+    throw e;
+  }
+  if (passed === null) return false;
+  const verb = firstVerb(argv);
+  if (verb === 'new' || verb === 'sketch') {
+    process.stderr.write(`pensmith ${verb}: ${passedOverWords(passed)}, so this run is for a separate paper in ${projectRoot()}.\n`);
+    return false;
+  }
+  if ((verb !== null && RUN_BELOW_PASSED_OVER.has(verb)) || (await asksForAction(argv))) return false;
+  const remedy = insideClaudeCode()
+    ? `Open Claude Code in ${passed.dir} to work on it, or type /pensmith here to start a separate paper.`
+    : `Run pensmith in ${passed.dir} to work on it, or \`pensmith new\` here to start a separate paper.`;
+  process.stderr.write(`pensmith${verb === null ? '' : ` ${verb}`}: there is no paper in this folder, and ${passedOverWords(passed)}. ${remedy}\n`);
+  process.exitCode = EXIT_REFUSED;
+  return true;
+}
+
 /** citty's error for a usage mistake: a required argument missing, a value it does not take. */
 function isUsageError(e: unknown): e is Error {
   return e instanceof Error && e.name === 'CLIError';
@@ -701,6 +749,9 @@ async function dispatchArgv(argv: string[]): Promise<void> {
     process.exitCode = EXIT_REFUSED;
     return;
   }
+
+  // Below a paper the search passed over, before anything is read, written or described.
+  if (await refuseBelowPassedOver(argv)) return;
 
   // (a) --show-prompts → mirror prompts to stderr (BEFORE any LLM call).
   if (hasFlag(argv, 'show-prompts')) setMirrorPromptsToStderr(true);

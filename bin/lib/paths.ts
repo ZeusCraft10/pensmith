@@ -383,58 +383,137 @@ function folderKey(p: string): string {
 }
 
 /**
- * Whether `dir` is a paper's folder: its .paper/ is pensmith's
- * (isPensmithPaperFolder: pensmith's STATE.json in it or, in the layout
- * before v0.3, beside it, or a file only pensmith keeps there, such as the
- * INTAKE.pending.json of an intake under way, which has no STATE.json yet).
- * For a folder above the one the command runs in (`above`), a .paper that
- * is a symbolic link is not a paper: anyone who can write to a shared folder
- * (/tmp, a scratch disk) could leave one there, and a paper read through it
- * is refused, so taking it would stop pensmith in every folder below. The
- * current folder's own .paper is taken even as a link, so that the command
- * refuses it by name. `uid`, when given, is the user that the .paper/ of a
- * folder above must belong to.
+ * Whether `dir`, the folder the search starts in, is a paper's folder: its
+ * .paper/ is pensmith's (isPensmithPaperFolder: pensmith's STATE.json in it
+ * or, in the layout before v0.3, beside it, or a file only pensmith keeps
+ * there, such as the INTAKE.pending.json of an intake under way, which has no
+ * STATE.json yet). It is taken whoever owns it, and even as a link, so that
+ * the command refuses the link by name.
  */
-function holdsPaper(dir: string, above: boolean, uid: number | null): boolean {
-  const paper = path.join(dir, '.paper');
-  let st;
+function holdsPaper(dir: string): boolean {
+  return isFolder(path.join(dir, '.paper')) && isPensmithPaperFolder(path.join(dir, '.paper'));
+}
+
+/** Whether `file` is a regular file, told without following a link or opening it. */
+function isRegularFile(file: string): boolean {
   try {
-    st = above ? lstatSync(paper) : statSync(paper);
+    return lstatSync(file).isFile();
   } catch {
     return false;
   }
-  if (!st.isDirectory()) return false;
-  if (above && uid !== null && st.uid !== uid) return false;
-  return isPensmithPaperFolder(paper);
+}
+
+/**
+ * Whether `dotPaper`, the .paper/ of a folder the search does not take (the
+ * home folder seen from below it, the filesystem's top folder, or a folder
+ * whose .paper/ belongs to another user), is a pensmith paper's. Anyone may
+ * own such a folder, so it is told without following a link, without opening
+ * anything but a regular file (a pipe with no writer would block the read for
+ * good), and without throwing: what is planted there neither stops the search
+ * nor names a paper.
+ */
+function isPassedOverPaperFolder(dotPaper: string): boolean {
+  if (PAPER_FILES.some((f) => isRegularFile(path.join(dotPaper, f)))) return true;
+  return [path.join(dotPaper, 'STATE.json'), path.join(path.dirname(dotPaper), 'STATE.json')].some((f) => {
+    if (!isRegularFile(f)) return false;
+    try {
+      return pensmithStateIdAt(f) !== null;
+    } catch {
+      return false;
+    }
+  });
+}
+
+/**
+ * A pensmith paper above the current folder that the search did not take:
+ * the home folder's own (`home`), the filesystem's top folder's (`top`), or
+ * one whose .paper/ belongs to another user (`owner`).
+ */
+export interface PassedOver {
+  dir: string;
+  why: 'home' | 'top' | 'owner';
+}
+
+/** Why a paper was passed over, as a command says it. */
+const PASSED_OVER_WHY: Readonly<Record<PassedOver['why'], string>> = {
+  home: 'it is the home folder’s own',
+  top: 'it is the filesystem’s top folder’s own',
+  owner: 'it belongs to another user',
+};
+
+/** The paper `p` names and why it is not used, as one clause a command's message holds. */
+export function passedOverWords(p: PassedOver): string {
+  return `the paper in ${p.dir} is not used from folders below it (${PASSED_OVER_WHY[p.why]})`;
+}
+
+/** What the search for a paper found: its root, or null, and the nearest pensmith paper it passed over on the way. */
+export interface PaperSearch {
+  root: string | null;
+  passedOver: PassedOver | null;
 }
 
 /**
  * The paper a command run in `start` works on, found as git finds a
  * repository: the nearest folder at or above `start` (leaving out any
  * `.paper` folder on the way) whose `.paper/` is pensmith's: it holds
- * pensmith's STATE.json, or the files of an intake still under way.
- * Null when there is none. The search ends at the user's home folder or the
- * filesystem root, so a paper above home never claims a project in it. A
- * folder above `start` counts only when its .paper/ is a real folder (not a
- * symbolic link) that belongs to the user running pensmith (on systems with
- * user ids), so a .paper/ someone else left in a shared folder such as /tmp
- * is never picked up.
+ * pensmith's STATE.json, or the files of an intake still under way. The root
+ * is null when there is none.
+ *
+ * The search ends at the user's home folder or the filesystem's top folder,
+ * so a paper above home never claims a project in it, and a paper in either
+ * of those is taken only when `start` is that folder: it is the paper of the
+ * home folder, not of every project below it. A folder above `start` counts
+ * only when its .paper/ is a real folder (not a symbolic link) that belongs
+ * to the user running pensmith (on systems with user ids), so a .paper/
+ * someone else left in a shared folder such as /tmp is never picked up.
+ *
+ * `passedOver` is the nearest pensmith paper above `start` that was not
+ * taken, at home, at the top or for its owner, so that a command that finds
+ * no paper can say which one it did not use and why, rather than work on a
+ * second paper in the folder it runs in. A .paper above that is a link is
+ * passed over in silence: anyone who can write to a shared folder could
+ * leave one there, and naming it would put that paper in front of every
+ * command run below.
  */
+export function searchPaperRoot(
+  start: string = process.cwd(),
+  opts: { homes?: readonly string[]; uid?: number | null } = {},
+): PaperSearch {
+  const first = outsidePaperFolder(path.resolve(start));
+  if (holdsPaper(first)) return { root: first, passedOver: null };
+  const homes = new Set((opts.homes ?? homeDirs()).flatMap((h) => [folderKey(h), folderKey(realPath(h))]));
+  const uid = opts.uid !== undefined ? opts.uid : typeof process.getuid === 'function' ? process.getuid() : null;
+  const isEnd = (dir: string): boolean => homes.has(folderKey(dir)) || path.dirname(dir) === dir;
+  let passedOver: PassedOver | null = null;
+  for (let dir = first; !isEnd(dir); ) {
+    dir = path.dirname(dir);
+    const dotPaper = path.join(dir, '.paper');
+    let st;
+    try {
+      st = lstatSync(dotPaper);
+    } catch {
+      continue;
+    }
+    if (!st.isDirectory()) continue;
+    const owned = uid === null || st.uid === uid;
+    if (owned && !isEnd(dir) && isPensmithPaperFolder(dotPaper)) return { root: dir, passedOver };
+    if (passedOver === null && (!owned || isEnd(dir)) && isPassedOverPaperFolder(dotPaper)) {
+      passedOver = { dir, why: !owned ? 'owner' : homes.has(folderKey(dir)) ? 'home' : 'top' };
+    }
+  }
+  return { root: null, passedOver };
+}
+
+/** The paper a command run in `start` works on (searchPaperRoot), or null when there is none. */
 export function findPaperRoot(
   start: string = process.cwd(),
   opts: { homes?: readonly string[]; uid?: number | null } = {},
 ): string | null {
-  const first = outsidePaperFolder(path.resolve(start));
-  const homes = new Set((opts.homes ?? homeDirs()).flatMap((h) => [folderKey(h), folderKey(realPath(h))]));
-  const uid = opts.uid !== undefined ? opts.uid : typeof process.getuid === 'function' ? process.getuid() : null;
-  for (let dir = first; ; dir = path.dirname(dir)) {
-    if (holdsPaper(dir, dir !== first, uid)) return dir;
-    if (homes.has(folderKey(dir)) || path.dirname(dir) === dir) return null;
-  }
+  return searchPaperRoot(start, opts).root;
 }
 
-/** The root projectRoot() found, and the current and home folders it was found for. */
-let foundRoot: { key: string; root: string } | undefined;
+/** What projectRoot() found, and the current and home folders it was found for. */
+let foundRoot: { key: string; root: string; passedOver: PassedOver | null } | undefined;
 
 /**
  * The project root as an absolute, normalized path: `root` when given.
@@ -447,13 +526,30 @@ let foundRoot: { key: string; root: string } | undefined;
  */
 export function projectRoot(root?: string): string {
   if (root !== undefined) return path.resolve(root);
+  return currentSearch().root;
+}
+
+/** The search projectRoot() made for the current folder, made now if it has not been. */
+function currentSearch(): { root: string; passedOver: PassedOver | null } {
   const cwd = process.cwd();
   // The home folders findPaperRoot stops at change only with HOME or
   // USERPROFILE (the account's own is fixed for the process), so the key is
   // read from them without the user-database lookup homeDirs() makes.
   const key = [cwd, process.env['HOME'] ?? '', process.env['USERPROFILE'] ?? ''].join('\0');
-  if (foundRoot?.key !== key) foundRoot = { key, root: findPaperRoot(cwd) ?? outsidePaperFolder(cwd) };
-  return foundRoot.root;
+  if (foundRoot?.key !== key) {
+    const { root, passedOver } = searchPaperRoot(cwd);
+    foundRoot = { key, root: root ?? outsidePaperFolder(cwd), passedOver: root === null ? passedOver : null };
+  }
+  return foundRoot;
+}
+
+/**
+ * The pensmith paper above the current folder that projectRoot() passed over
+ * when it found no paper (searchPaperRoot), or null when it found one or
+ * passed over none. It is read from the same search, so the two agree.
+ */
+export function paperPassedOver(): PassedOver | null {
+  return currentSearch().passedOver;
 }
 
 /** Forget the root projectRoot() found, as a new command would. For tests that run several in one process. */

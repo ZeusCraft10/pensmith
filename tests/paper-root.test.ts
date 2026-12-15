@@ -11,6 +11,9 @@
 // typed on the command line still resolve against the current folder.
 // `pensmith new` is the exception: run from a subfolder of a paper it names
 // the paper and refuses, since it would otherwise change that paper's intake.
+// A paper in the home folder, and one above whose .paper/ belongs to another
+// user, are not the paper of the folders below them: a command run there
+// names that paper and says why it is not used.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -18,8 +21,10 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runCli, startedPaper } from './lib/export-fixture.js';
+import { fileHashes } from './lib/files.js';
 import { hookInput, runHook } from './lib/hook.js';
 import { INTAKE_ANSWERS, INTAKE_ANSWERS_JSON } from './lib/intake-answers.js';
+import { paper } from './lib/paper-stages.js';
 
 function tmp(prefix: string): string {
   return mkdtempSync(join(tmpdir(), `pensmith-root-${prefix}-`));
@@ -224,6 +229,124 @@ test('a .paper link left in a folder above blocks nothing below it: status finds
   const own = runCli(['status'], shared);
   assert.equal(own.status, 2, own.stdout + own.stderr);
   assert.match(own.stderr, /refused to read .*\.paper.*symbolic link/, own.stdout + own.stderr);
+});
+
+// ---- a paper the search passes over ----
+//
+// A paper in the home folder is the home folder's own, and a .paper/ above
+// that belongs to another user is never taken. Run below either, a command
+// names that paper and says why it is not used, rather than working on a
+// second paper it would start in the folder it runs in. `new` goes on, and
+// says which paper it does not use.
+
+const ESSAY = 'Write a 1500-word essay on why cats sleep so much.\n';
+
+/** A home folder whose own intake stopped for its questions, as a real `new` run there leaves it, and `essay2/` in it with an assignment of its own. */
+function homeWithIntakeUnderWay(): { home: string; essay: string; env: Record<string, string> } {
+  const home = tmp('home');
+  const env = { HOME: home, USERPROFILE: home };
+  writeFileSync(join(home, 'assignment.txt'), 'Write a 2000-word essay on attention mechanisms.\n');
+  const asked = runCli(['new'], home, env);
+  assert.equal(asked.status, 3, asked.stdout + asked.stderr);
+  assert.ok(existsSync(join(home, '.paper', 'INTAKE.pending.json')), 'the intake at home is under way');
+  const essay = join(home, 'essay2');
+  mkdirSync(essay);
+  writeFileSync(join(essay, 'assignment.txt'), ESSAY);
+  return { home, essay, env };
+}
+
+test('an intake under way in the home folder is not the paper of a folder below it', () => {
+  const { home, essay, env } = homeWithIntakeUnderWay();
+  const before = fileHashes(join(home, '.paper'));
+
+  const status = runCli(['status'], essay, env);
+  assert.equal(status.status, 2, status.stdout + status.stderr);
+  assert.match(status.stdout, /no active paper/, status.stdout);
+  assert.ok(status.stdout.includes(`the paper in ${realpathSync(home)} is not used from folders below it`), `status names the paper at home\n${status.stdout}`);
+  assert.doesNotMatch(status.stdout, /intake under way/, status.stdout);
+
+  const next = runCli(['next', '--json'], essay, env);
+  assert.equal(next.status, 0, next.stdout + next.stderr);
+  const envelope = JSON.parse(next.stdout) as { paper: string };
+  assert.notEqual(realpathSync(envelope.paper), realpathSync(home), `next --json took the home paper\n${next.stdout}`);
+
+  const made = runCli(['new', '--answers', INTAKE_ANSWERS_JSON], essay, env);
+  assert.equal(made.status, 0, made.stdout + made.stderr);
+  assert.ok(existsSync(join(essay, '.paper', 'STATE.json')), 'the paper starts in essay2');
+  assert.ok(made.stderr.includes(`the paper in ${realpathSync(home)} is not used`), `new says which paper it does not use\n${made.stderr}`);
+  assert.doesNotMatch(made.stderr, /refused|WARN/, made.stderr);
+
+  assert.deepEqual(fileHashes(join(home, '.paper')), before, 'nothing in the home paper changed');
+  const own = runCli(['status'], home, env);
+  assert.equal(own.status, 2, own.stdout + own.stderr);
+  assert.ok(own.stdout.includes(`the paper in ${realpathSync(home)} has its intake under way`), own.stdout);
+});
+
+test('a verified paper in the home folder is not compiled from a folder below it', () => {
+  // The paper of the journey's stage "every section verified": bare
+  // `pensmith` in it runs compile.
+  const home = paper({ 1: { status: 'verified' }, 2: { status: 'verified' } });
+  const env = { HOME: home, USERPROFILE: home };
+  const essay = join(home, 'essay2');
+  mkdirSync(essay);
+  const before = fileHashes(join(home, '.paper'));
+
+  const bare = runCli([], essay, env);
+  assert.equal(bare.status, 2, bare.stdout + bare.stderr);
+  assert.ok(bare.stderr.includes(`the paper in ${realpathSync(home)} is not used`), `the refusal names the paper at home\n${bare.stderr}`);
+  assert.deepEqual(fileHashes(join(home, '.paper')), before, 'nothing in the home paper changed');
+  assert.equal(existsSync(join(home, '.paper', 'DRAFT.md')), false, 'nothing was compiled');
+  assert.equal(existsSync(join(home, '.paper', 'COMPILE-REPORT.md')), false);
+  assert.equal(existsSync(join(essay, '.paper')), false, 'no paper was started in essay2');
+
+  const own = runCli(['status'], home, env);
+  assert.equal(own.status, 0, own.stdout + own.stderr);
+  assert.match(own.stdout, /paper: paper-stages/);
+});
+
+/** The CLI run as another user: every folder the test made belongs to someone else (tests/lib/fake-uid.mjs). */
+function asAnotherUser(): Record<string, string> {
+  const preload = new URL('./lib/fake-uid.mjs', import.meta.url).href;
+  return {
+    NODE_OPTIONS: [process.env['NODE_OPTIONS'], `--import ${preload}`].filter(Boolean).join(' '),
+    PENSMITH_TEST_FAKE_UID: String(process.getuid!() + 1),
+  };
+}
+
+test('a paper above that belongs to another user is named, and nothing but new starts a second paper below it', { skip: process.platform === 'win32' ? 'Windows has no user ids' : false }, () => {
+  const thesis = paper();
+  const notes = join(thesis, 'notes');
+  mkdirSync(notes);
+  writeFileSync(join(notes, 'assignment.txt'), ESSAY);
+  writeFileSync(join(notes, 'refs.bib'), '@article{smith2020sleep,\n  title = {Why Cats Sleep},\n  author = {Smith, Jane},\n  year = {2020},\n  journal = {Feline Studies}\n}\n');
+  const env = asAnotherUser();
+  const before = fileHashes(join(thesis, '.paper'));
+
+  const status = runCli(['status'], notes, env);
+  assert.equal(status.status, 2, status.stdout + status.stderr);
+  assert.match(status.stdout, /no active paper/, status.stdout);
+  assert.ok(status.stdout.includes(`the paper in ${realpathSync(thesis)} is not used from folders below it (it belongs to another user)`), `status names the paper above\n${status.stdout}`);
+
+  const add = runCli(['add', 'refs.bib', '--offline'], notes, env);
+  assert.equal(add.status, 2, add.stdout + add.stderr);
+  assert.ok(add.stderr.includes(`the paper in ${realpathSync(thesis)} is not used`), `add names the paper above\n${add.stderr}`);
+  assert.equal(existsSync(join(notes, '.paper')), false, 'add started no paper in notes');
+
+  const bare = runCli([], notes, env);
+  assert.equal(bare.status, 2, bare.stdout + bare.stderr);
+  assert.equal(existsSync(join(notes, '.paper')), false, 'bare pensmith started no paper in notes');
+  assert.deepEqual(fileHashes(join(thesis, '.paper')), before, 'nothing in the paper above changed');
+
+  const made = runCli(['new', '--answers', INTAKE_ANSWERS_JSON], notes, env);
+  assert.equal(made.status, 0, made.stdout + made.stderr);
+  assert.ok(existsSync(join(notes, '.paper', 'STATE.json')), 'new starts a paper in notes');
+  assert.ok(made.stderr.includes(`the paper in ${realpathSync(thesis)} is not used`), `new says which paper it does not use\n${made.stderr}`);
+  assert.doesNotMatch(made.stderr, /refused|WARN/, made.stderr);
+
+  // The current folder's own .paper/ is used whoever owns it.
+  const own = runCli(['status'], thesis, env);
+  assert.equal(own.status, 0, own.stdout + own.stderr);
+  assert.match(own.stdout, /paper: paper-stages/);
 });
 
 /** A paper as a first `new` leaves it when it stops at its model step (.gitignore, PROJECT.md, an empty SESSION.log), with `notes/` in it. */
