@@ -7,11 +7,14 @@
 // below its dependency's aborted the whole wave write, independent sections
 // included. `plan N --research` ran no search at all, said "--research
 // applied: 0 hit(s)", and wrote a RESEARCH.md the router then read as
-// research done.
+// research done. A --slug longer than an outline takes crashed plan and
+// verify with ENAMETOOLONG, `write --max-parallel abc` (or 0, -3, 2.5) ran
+// the default without a word and `1e2` ran a hundred sections at once, and
+// `wave: 99999999999` in one PLAN.md ran write out of memory.
 //
 // Now each is one line on stderr and exit 2, a bad wave override fails only
-// its own section (and those that depend on it), and `plan --research` is
-// refused, writing nothing.
+// its own section (and those that depend on it), a huge one is just a late
+// wave, and `plan --research` is refused, writing nothing.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -82,6 +85,31 @@ test('an invalid --slug is refused with exit 2, not a crash in the path helper',
     refused(runCli(args, root), /--slug/);
   }
   assert.equal(existsSync(join(root, '..', 'x')), false);
+
+  // A slug longer than an outline may hold names a folder no outline could
+  // register, and a long enough one crashed plan and verify in mkdir and
+  // lstat with a stack trace (ENAMETOOLONG); verify did so inside Claude Code
+  // too.
+  for (const length of [65, 300]) {
+    for (const verb of ['plan', 'write', 'verify']) {
+      const r = runCli([verb, '1', '--slug', 'a'.repeat(length)], root);
+      refused(r, /--slug is longer than 64 characters/);
+      assert.equal(r.stderr.trim().split('\n').length, 1, `${verb} with a ${length}-letter slug refuses in one line:\n${r.stderr}`);
+    }
+  }
+  refused(runCli(['verify', '1', '--slug', 'a'.repeat(300)], root, { CLAUDECODE: '1' }), /--slug is longer than 64 characters/);
+  assert.equal(existsSync(join(root, '.paper', 'sections')), false, 'no section folder is made for a slug that is too long');
+
+  // 64 letters is the longest slug the engine makes, and it is still taken.
+  const longest = 'a'.repeat(64);
+  const planned = runCli(['plan', '1', '--slug', longest], root);
+  assert.equal(planned.status, 0, planned.stdout + planned.stderr);
+  assert.ok(existsSync(join(root, '.paper', 'sections', `01-${longest}`, 'PLAN.md')), 'plan writes the 64-letter section folder');
+  for (const verb of ['write', 'verify']) {
+    const r = runCli([verb, '1', '--slug', longest], root);
+    assert.doesNotMatch(r.stderr, /--slug/, `${verb} takes a 64-letter slug:\n${r.stdout}${r.stderr}`);
+    assert.doesNotMatch(r.stderr, /\n\s+at .+:\d+:\d+/, `no stack trace:\n${r.stderr}`);
+  }
 });
 
 test('a section number above 99 is refused with exit 2, also with --slug and no outline', async () => {
