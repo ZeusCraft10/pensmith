@@ -54,6 +54,7 @@ import { defineCommand, parseArgs, renderUsage, runCommand, runMain, type ArgsDe
 import { makeStub } from './cli/stubs.js';
 import { VERSION } from './lib/version.generated.js';
 import {
+  LOOK_ONLY_VERBS,
   PLUMBING_VERBS,
   UX02_VERBS,
   canonicalVerb,
@@ -362,10 +363,11 @@ function wantsHelp(argv: string[]): boolean {
 
 /**
  * Verbs that incur NO model/network cost, which the --yolo cost-cap pre-flight
- * skips: inspecting status/library/health, opening a paper or recording an
- * acknowledgement should work even over an over-cap project.
+ * skips: inspecting status/library/health, opening a paper (the verbs that
+ * only look) or recording an acknowledgement should work even over an
+ * over-cap project.
  */
-const NO_COST_VERBS: ReadonlySet<string> = new Set(['status', 'list', 'doctor', 'open', 'ack']);
+const NO_COST_VERBS: ReadonlySet<Ux02Verb> = new Set<Ux02Verb>([...LOOK_ONLY_VERBS, 'ack']);
 
 /**
  * Whether the --yolo cost-cap pre-flight should run for this argv (audit #24).
@@ -544,6 +546,13 @@ async function runDryRun(argv: string[], verb: Ux02Verb | null): Promise<number>
   return EXIT_OK;
 }
 
+/** Whether argv is `next --json`, with `--json` read as citty reads it, in any spelling. */
+async function asksForAction(argv: string[]): Promise<boolean> {
+  if (firstVerb(argv) !== 'next') return false;
+  const args = parseArgs(argv.slice(commandWordIndex(argv) + 1), await verbArgsDef('next')) as Record<string, unknown>;
+  return args['json'] === true;
+}
+
 /**
  * Why `next --json` cannot be answered as typed, or null when it can (or the
  * command is another). It hands out the next step as one JSON action and
@@ -560,22 +569,11 @@ async function actionStreamProblem(argv: string[]): Promise<string | null> {
   const typed = hasFlag(argv, 'estimate') ? '--estimate' : hasFlag(argv, 'dry-run') ? '--dry-run' : null;
   if (wantsHelp(argv) && typed !== '--estimate') return null;
   if (typed === null && !isDryRun()) return null;
-  const args = parseArgs(argv.slice(commandWordIndex(argv) + 1), await verbArgsDef('next')) as Record<string, unknown>;
-  if (args['json'] !== true) return null;
+  if (!(await asksForAction(argv))) return null;
   if (typed === '--estimate') return '--json prints the next step as an action, and --estimate prints a cost projection in its place; give one of them';
   const dryRun = typed ?? 'the PENSMITH_DRY_RUN setting';
   return `--json hands out the next step and records that it did, and ${dryRun} lets nothing be written; ${typed ? 'give one of them' : 'turn it off'}`;
 }
-
-/** Whether argv is `next --json`, with `--json` read as citty reads it, in any spelling. */
-async function asksForAction(argv: string[]): Promise<boolean> {
-  if (firstVerb(argv) !== 'next') return false;
-  const args = parseArgs(argv.slice(commandWordIndex(argv) + 1), await verbArgsDef('next')) as Record<string, unknown>;
-  return args['json'] === true;
-}
-
-/** The verbs that run below a paper the search passed over: those that start a paper, and those that only look. */
-const RUN_BELOW_PASSED_OVER: ReadonlySet<Ux02Verb> = new Set(['new', 'sketch', 'status', 'list', 'doctor', 'open']);
 
 /**
  * Below a paper the search did not take (the home folder's own, seen from a
@@ -606,7 +604,7 @@ async function refuseBelowPassedOver(argv: string[]): Promise<boolean> {
     process.stderr.write(`pensmith ${verb}: ${passedOverWords(passed)}, so this run is for a separate paper in ${projectRoot()}.\n`);
     return false;
   }
-  if ((verb !== null && RUN_BELOW_PASSED_OVER.has(verb)) || (await asksForAction(argv))) return false;
+  if ((verb !== null && LOOK_ONLY_VERBS.has(verb)) || (await asksForAction(argv))) return false;
   const remedy = insideClaudeCode()
     ? `Open Claude Code in ${passed.dir} to work on it, or type /pensmith here to start a separate paper.`
     : `Run pensmith in ${passed.dir} to work on it, or \`pensmith new\` here to start a separate paper.`;

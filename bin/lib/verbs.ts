@@ -38,6 +38,13 @@ export const UX02_VERBS = [
 export type Ux02Verb = (typeof UX02_VERBS)[number];
 
 /**
+ * The verbs that only look: they read the paper, the library or the setup and
+ * change nothing. They make no model call, and they run below a paper the
+ * search for one passed over (bin/pensmith.ts).
+ */
+export const LOOK_ONLY_VERBS: ReadonlySet<Ux02Verb> = new Set<Ux02Verb>(['status', 'list', 'doctor', 'open']);
+
+/**
  * Words users type for a verb under another name. The dispatcher rewrites the
  * alias to its verb before parsing, so the alias takes exactly the verb's
  * arguments and the command table stays unchanged.

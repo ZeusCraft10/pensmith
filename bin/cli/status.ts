@@ -144,19 +144,19 @@ export const statusCommand = defineCommand({
     } catch (e) {
       if (e instanceof PaperLinkError) throw e;
       if (e instanceof StateNotFoundError) {
-        // An intake under way has no STATE.json yet; `pensmith new` goes on with it only in the paper's own folder.
-        if (existsSync(paperIntakePendingFile(paperRoot))) {
+        // A paper whose intake has not finished has no STATE.json yet; `pensmith
+        // new` goes on with it only in the paper's own folder. Its intake is
+        // under way, or a first `new` that stopped at its model step kept the
+        // assignment and no answers yet.
+        const started = existsSync(paperIntakePendingFile(paperRoot))
+          ? 'has its intake under way'
+          : existsSync(paperProjectFile(paperRoot)) && !existsSync(paperIntakeFile(paperRoot))
+            ? 'was started and has no answers yet'
+            : null;
+        if (started !== null) {
           process.stdout.write(inside
-            ? `pensmith status: the paper in ${paperRoot} has its intake under way; type /pensmith there to answer its questions.\n`
-            : `pensmith status: the paper in ${paperRoot} has its intake under way — run \`pensmith new\` in ${paperRoot} to answer its questions.\n`);
-          process.exitCode = EXIT_REFUSED;
-          return { ok: false, reason: 'intake-pending' };
-        }
-        // A first `new` that stopped at its model step kept the assignment and no answers yet.
-        if (existsSync(paperProjectFile(paperRoot)) && !existsSync(paperIntakeFile(paperRoot))) {
-          process.stdout.write(inside
-            ? `pensmith status: the paper in ${paperRoot} was started and has no answers yet; type /pensmith there to answer its questions.\n`
-            : `pensmith status: the paper in ${paperRoot} was started and has no answers yet — run \`pensmith new\` in ${paperRoot} to answer its questions.\n`);
+            ? `pensmith status: the paper in ${paperRoot} ${started}; type /pensmith there to answer its questions.\n`
+            : `pensmith status: the paper in ${paperRoot} ${started} — run \`pensmith new\` in ${paperRoot} to answer its questions.\n`);
           process.exitCode = EXIT_REFUSED;
           return { ok: false, reason: 'intake-pending' };
         }

@@ -340,17 +340,19 @@ export function isInPaperFolder(p: string): boolean {
  * stops at its model step (no key) leaves it and nothing else of the intake,
  * and that folder is a paper all the same.
  */
-export const PAPER_FILES: readonly string[] = ['INTAKE.json', 'INTAKE.pending.json', 'PROJECT.md', 'OUTLINE.json', 'LIBRARY.json'];
+const PAPER_FILES = ['INTAKE.json', 'INTAKE.pending.json', 'PROJECT.md', 'OUTLINE.json', 'LIBRARY.json'];
 
 /**
- * Whether pensmith's STATE.json is in `dotPaper`, a folder named .paper, or
- * (the layout before v0.3) beside it.
+ * Where pensmith's STATE.json may be for `dotPaper`, a folder named .paper:
+ * in it, or (the layout before v0.3) beside it.
  */
+function stateFiles(dotPaper: string): string[] {
+  return [path.join(dotPaper, 'STATE.json'), path.join(path.dirname(dotPaper), 'STATE.json')];
+}
+
+/** Whether pensmith's STATE.json is in one of `dotPaper`'s stateFiles. */
 function hasPensmithState(dotPaper: string): boolean {
-  return (
-    pensmithStateIdAt(path.join(dotPaper, 'STATE.json')) !== null ||
-    pensmithStateIdAt(path.join(path.dirname(dotPaper), 'STATE.json')) !== null
-  );
+  return stateFiles(dotPaper).some((f) => pensmithStateIdAt(f) !== null);
 }
 
 /**
@@ -414,7 +416,7 @@ function isRegularFile(file: string): boolean {
  */
 function isPassedOverPaperFolder(dotPaper: string): boolean {
   if (PAPER_FILES.some((f) => isRegularFile(path.join(dotPaper, f)))) return true;
-  return [path.join(dotPaper, 'STATE.json'), path.join(path.dirname(dotPaper), 'STATE.json')].some((f) => {
+  return stateFiles(dotPaper).some((f) => {
     if (!isRegularFile(f)) return false;
     try {
       return pensmithStateIdAt(f) !== null;
@@ -446,10 +448,16 @@ export function passedOverWords(p: PassedOver): string {
   return `the paper in ${p.dir} is not used from folders below it (${PASSED_OVER_WHY[p.why]})`;
 }
 
-/** What the search for a paper found: its root, or null, and the nearest pensmith paper it passed over on the way. */
-export interface PaperSearch {
-  root: string | null;
-  passedOver: PassedOver | null;
+/**
+ * What the search for a paper found: its root, or, when it found none, null
+ * and the nearest pensmith paper it passed over on the way.
+ */
+export type PaperSearch = { root: string; passedOver: null } | { root: null; passedOver: PassedOver | null };
+
+/** The home folders the search for a paper ends at, and the user a .paper/ above the start must belong to. */
+export interface PaperSearchOptions {
+  homes?: readonly string[];
+  uid?: number | null;
 }
 
 /**
@@ -467,18 +475,15 @@ export interface PaperSearch {
  * to the user running pensmith (on systems with user ids), so a .paper/
  * someone else left in a shared folder such as /tmp is never picked up.
  *
- * `passedOver` is the nearest pensmith paper above `start` that was not
- * taken, at home, at the top or for its owner, so that a command that finds
- * no paper can say which one it did not use and why, rather than work on a
- * second paper in the folder it runs in. A .paper above that is a link is
+ * When it finds no paper, `passedOver` is the nearest pensmith paper above
+ * `start` that was not taken, at home, at the top or for its owner, so that
+ * the command can say which one it did not use and why, rather than work on
+ * a second paper in the folder it runs in. A .paper above that is a link is
  * passed over in silence: anyone who can write to a shared folder could
  * leave one there, and naming it would put that paper in front of every
  * command run below.
  */
-export function searchPaperRoot(
-  start: string = process.cwd(),
-  opts: { homes?: readonly string[]; uid?: number | null } = {},
-): PaperSearch {
+export function searchPaperRoot(start: string = process.cwd(), opts: PaperSearchOptions = {}): PaperSearch {
   const first = outsidePaperFolder(path.resolve(start));
   if (holdsPaper(first)) return { root: first, passedOver: null };
   const homes = new Set((opts.homes ?? homeDirs()).flatMap((h) => [folderKey(h), folderKey(realPath(h))]));
@@ -495,20 +500,20 @@ export function searchPaperRoot(
       continue;
     }
     if (!st.isDirectory()) continue;
-    const owned = uid === null || st.uid === uid;
-    if (owned && !isEnd(dir) && isPensmithPaperFolder(dotPaper)) return { root: dir, passedOver };
-    if (passedOver === null && (!owned || isEnd(dir)) && isPassedOverPaperFolder(dotPaper)) {
-      passedOver = { dir, why: !owned ? 'owner' : homes.has(folderKey(dir)) ? 'home' : 'top' };
+    // Why this folder's paper is not taken, or null when it is.
+    const why: PassedOver['why'] | null =
+      uid !== null && st.uid !== uid ? 'owner' : homes.has(folderKey(dir)) ? 'home' : path.dirname(dir) === dir ? 'top' : null;
+    if (why === null) {
+      if (isPensmithPaperFolder(dotPaper)) return { root: dir, passedOver: null };
+    } else if (passedOver === null && isPassedOverPaperFolder(dotPaper)) {
+      passedOver = { dir, why };
     }
   }
   return { root: null, passedOver };
 }
 
 /** The paper a command run in `start` works on (searchPaperRoot), or null when there is none. */
-export function findPaperRoot(
-  start: string = process.cwd(),
-  opts: { homes?: readonly string[]; uid?: number | null } = {},
-): string | null {
+export function findPaperRoot(start?: string, opts?: PaperSearchOptions): string | null {
   return searchPaperRoot(start, opts).root;
 }
 
@@ -538,7 +543,7 @@ function currentSearch(): { root: string; passedOver: PassedOver | null } {
   const key = [cwd, process.env['HOME'] ?? '', process.env['USERPROFILE'] ?? ''].join('\0');
   if (foundRoot?.key !== key) {
     const { root, passedOver } = searchPaperRoot(cwd);
-    foundRoot = { key, root: root ?? outsidePaperFolder(cwd), passedOver: root === null ? passedOver : null };
+    foundRoot = { key, root: root ?? outsidePaperFolder(cwd), passedOver };
   }
   return foundRoot;
 }
