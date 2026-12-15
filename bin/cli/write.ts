@@ -30,13 +30,29 @@ import { TutorialSubscriber } from '../lib/tutorial.js';
 import { InsideClaudeCodeError, modelUnavailable, refuseNoModel } from '../lib/anthropic.js';
 import { insideClaudeCode } from '../lib/host.js';
 import { completeChecked } from '../lib/structured-call.js';
-import { sectionNumberArg, sectionSlugArg } from '../lib/section-slug.js';
+import { MAX_SECTION, sectionNumberArg, sectionSlugArg } from '../lib/section-slug.js';
 import { artifactText } from '../lib/placeholder.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
 import { CostCapConfigError, CostCapExceededError, isCostCapRefusal } from '../lib/budget.js';
 import { describeFailure } from '../lib/failure.js';
 
 const DEFAULT_MAX_PARALLEL = 5;
+
+/**
+ * `--max-parallel` as a number of sections to draft at once (the default
+ * when it is not given), or null after refusing: one line on stderr and exit
+ * code 2. Only a plain whole number from 1 to MAX_SECTION is taken, since no
+ * paper has more sections than that; anything else used to run the default
+ * without a word, and `1e2` ran a hundred at once.
+ */
+function maxParallelArg(raw: unknown): number | null {
+  if (raw === undefined) return DEFAULT_MAX_PARALLEL;
+  if (typeof raw === 'string' && /^[1-9]\d*$/.test(raw) && Number(raw) <= MAX_SECTION) return Number(raw);
+  const got = typeof raw === 'string' && raw !== '' ? `; got ${JSON.stringify(raw)}` : '';
+  process.stderr.write(`pensmith write: --max-parallel takes a whole number from 1 to ${MAX_SECTION}${got}\n`);
+  process.exitCode = EXIT_REFUSED;
+  return null;
+}
 
 /** A section that was not drafted: nothing to cite, or a draft that could not be used. Exit 2. */
 export class DraftRefusedError extends Error {
@@ -205,7 +221,7 @@ export const writeCommand = defineCommand({
     'max-parallel': {
       type: 'string',
       description:
-        'How many sections a wave write drafts at once (default 5; 1 drafts them one after another).',
+        'How many sections a wave write drafts at once, from 1 to 99 (default 5; 1 drafts them one after another).',
     },
     force: {
       type: 'boolean',
@@ -225,6 +241,8 @@ export const writeCommand = defineCommand({
     const waveMode = args.n === undefined || args.n === null || args.n === '';
     const n = waveMode ? null : sectionNumberArg('write', args.n);
     if (!waveMode && n === null) return { ok: false, mode: 'invalid-input' };
+    const maxParallel = maxParallelArg(args['max-parallel']);
+    if (maxParallel === null) return { ok: false, mode: 'invalid-input' };
     // Inside Claude Code the session drafts, not this process, and no key is
     // looked for; in a terminal there is no drafter to ask without one. Either
     // way write says so before it looks at any section (in a wave, before the
@@ -237,9 +255,6 @@ export const writeCommand = defineCommand({
     // into waves and write them wave by wave, each through writeOneSection.
     // Progress streams as JSON lines to stdout; warnings go to stderr.
     if (n === null) {
-      const rawMax = typeof args['max-parallel'] === 'string' ? Number(args['max-parallel']) : DEFAULT_MAX_PARALLEL;
-      const maxParallel = Number.isInteger(rawMax) && rawMax >= 1 ? rawMax : DEFAULT_MAX_PARALLEL;
-
       const paperRoot = projectRoot();
 
       // A missing, placeholder, hand-edited or section-less outline is

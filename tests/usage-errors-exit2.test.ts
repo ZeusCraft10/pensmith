@@ -136,3 +136,27 @@ test('a PLAN.md whose wave override is huge is drafted in that wave; write does 
   const completed = events.filter((e) => e.event === 'wave_complete').map((e) => e.wave);
   assert.deepEqual(completed, [1, 99999999999]);
 });
+
+test('write --max-parallel that is not a whole number from 1 to 99 is refused with exit 2, in a terminal and inside Claude Code', async () => {
+  const root = await paper(true);
+  for (const env of [{}, { CLAUDECODE: '1' }]) {
+    const spellings = [...['abc', '0', '-3', '2.5', '1e2', '100', ''].map((v) => ['--max-parallel', v]), ['--max-parallel=-3']];
+    for (const spelling of spellings) {
+      const label = `${JSON.stringify(spelling)} ${JSON.stringify(env)}`;
+      const r = runCli(['write', ...spelling], root, env);
+      refused(r, /--max-parallel takes a whole number from 1 to 99/);
+      assert.equal(r.stderr.trim().split('\n').length, 1, `${label} refuses in one line:\n${r.stderr}`);
+      assert.equal(r.stdout, '', `${label} starts no section:\n${r.stdout}`);
+    }
+  }
+  for (const slug of ['01-arrays', '02-mass']) {
+    assert.equal(existsSync(join(root, '.paper', 'sections', slug, 'DRAFT.md')), false, `${slug} is not drafted`);
+  }
+
+  for (const args of [['--max-parallel', '1'], ['--max-parallel=2'], ['--max-parallel', '99']]) {
+    const ok = await paper(true);
+    const r = runCli(['write', ...args], ok);
+    assert.equal(r.status, 0, `${args.join(' ')} runs:\n${r.stdout}${r.stderr}`);
+    assert.ok(existsSync(join(ok, '.paper', 'sections', '02-mass', 'DRAFT.md')), `${args.join(' ')} drafts the sections`);
+  }
+});

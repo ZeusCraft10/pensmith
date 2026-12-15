@@ -16,7 +16,7 @@ import { lastCheckedOutline } from './outline-read.js';
 import { SLUG_RE, projectRoot } from './paths.js';
 
 /** The highest section number: a section folder's number has two digits, as an outline's does. */
-const MAX_SECTION = 99;
+export const MAX_SECTION = 99;
 
 /** `raw` as a section number (a positive integer up to 99), or null. */
 export function parseSectionNumber(raw: unknown): number | null {
