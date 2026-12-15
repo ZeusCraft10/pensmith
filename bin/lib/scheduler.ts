@@ -150,14 +150,17 @@ export function buildWaveGraph(
     }
   }
 
-  // 5. Group into waves[] (waves[0] = wave-1 nodes). After overrides, a wave
-  //    index may be empty (e.g. an override skips wave 2); we keep dense rows
-  //    by collecting all distinct wave numbers in ascending order.
-  const maxWave = [...nodes.values()].reduce((m, nde) => Math.max(m, nde.computed_wave), 0);
-  const waves: SectionNode[][] = [];
-  for (let w = 1; w <= maxWave; w += 1) {
-    waves.push([...nodes.values()].filter((nde) => nde.computed_wave === w));
+  // 5. Group into waves[], one row per distinct wave number in ascending
+  //    order, so an override that skips wave numbers leaves no empty row.
+  //    Counting up to the highest number instead made one row per number,
+  //    and a `wave:` set by hand to 99999999999 ran out of memory.
+  const byWave = new Map<number, SectionNode[]>();
+  for (const nde of nodes.values()) {
+    const row = byWave.get(nde.computed_wave);
+    if (row) row.push(nde);
+    else byWave.set(nde.computed_wave, [nde]);
   }
+  const waves = [...byWave.keys()].sort((a, b) => a - b).map((w) => byWave.get(w)!);
 
   return { nodes, waves };
 }

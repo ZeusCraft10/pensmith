@@ -120,3 +120,19 @@ test('a PLAN.md whose wave override is below its dependency fails only its own s
   assert.equal(existsSync(join(root, '.paper', 'sections', '02-mass', 'DRAFT.md')), false);
   assert.match(r.stdout + r.stderr, /mass[\s\S]*wave/);
 });
+
+test('a PLAN.md whose wave override is huge is drafted in that wave; write does not run out of memory', async () => {
+  const root = await paper(true);
+  const mass = join(root, '.paper', 'sections', '02-mass', 'PLAN.md');
+  writeFileSync(mass, readFileSync(mass, 'utf8').replace('status: planned', 'status: planned\nwave: 99999999999'));
+  const r = runCli(['write'], root);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  for (const slug of ['01-arrays', '02-mass']) {
+    assert.ok(existsSync(join(root, '.paper', 'sections', slug, 'DRAFT.md')), `${slug} is drafted:\n${r.stdout}${r.stderr}`);
+  }
+  const events = r.stdout.trim().split('\n').map((line) => JSON.parse(line) as { event: string; wave: number; section?: string });
+  const started = events.filter((e) => e.event === 'section_start').map((e) => [e.section, e.wave]);
+  assert.deepEqual(started, [['arrays', 1], ['mass', 99999999999]]);
+  const completed = events.filter((e) => e.event === 'wave_complete').map((e) => e.wave);
+  assert.deepEqual(completed, [1, 99999999999]);
+});
