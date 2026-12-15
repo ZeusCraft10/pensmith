@@ -129,6 +129,39 @@ export const VISIBLE_ISLANDS_BIB = (key: string): string =>
   '  journal = {Studia Scientiarum Mathematicarum Hungarica},\n  year = {2022},\n  doi = {10.1556/012.2022.01524}\n}\n';
 
 /**
+ * Each pair of quotation marks, typed as character references: named,
+ * decimal and hexadecimal, double and single, guillemets set off with
+ * spaces, and German low-high marks.
+ */
+export const REFERENCE_MARK_FORMS: ReadonlyArray<readonly [string, string]> = [
+  ['&ldquo;', '&rdquo;'],
+  ['&#8220;', '&#8221;'],
+  ['&#x201C;', '&#x201D;'],
+  ['&quot;', '&quot;'],
+  ['&laquo; ', ' &raquo;'],
+  ['&bdquo;', '&ldquo;'],
+  ['&lsquo;', '&rsquo;'],
+];
+
+/**
+ * A section quoting, in each pair of REFERENCE_MARK_FORMS, a sentence of page
+ * 1 of the work of VISIBLE_ISLANDS_BIB (cited as `key`) that holds the work's
+ * own reference marker, verified by the real `pensmith verify`. It asserts
+ * that the marker is the quotation's, no citation typed as text, and that
+ * every quotation and the section verify.
+ */
+export function verifyMarkerInReferenceMarks(key: string): VerifiedSection {
+  const said = 'However, a famous construction due to Horton [2] shows that this is false';
+  const draft = REFERENCE_MARK_FORMS.map(([open, close]) => `The authors write ${open}${said}${close} [@${key}].`).join('\n\n');
+  const v = verifySection(`# Introduction\n\n${draft}\n`, VISIBLE_ISLANDS_BIB(key));
+  assert.deepEqual(v.record.citations.map((c) => `${c.citekey}:${c.verdict}`), [`${key}:OK`], v.out);
+  assert.deepEqual(v.record.quotes.map((q) => q.verdict), REFERENCE_MARK_FORMS.map(() => 'OK'), JSON.stringify(v.record.quotes, null, 1));
+  assert.equal(v.status, 0, v.out);
+  assert.equal(v.record.status, 'verified');
+  return v;
+}
+
+/**
  * The same work's title and authors as CSL-JSON, as citation-js reads them
  * from VISIBLE_ISLANDS_BIB: Pass 3 reads a PDF only as the work whose title
  * and byline head it.

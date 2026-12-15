@@ -11,7 +11,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { VISIBLE_ISLANDS_BIB, verifySection } from './lib/verify-cli.js';
+import { REFERENCE_MARK_FORMS, VISIBLE_ISLANDS_BIB, verifyMarkerInReferenceMarks, verifySection } from './lib/verify-cli.js';
 import { compiledPaper, nothingExported, refusedDone, runCli } from './lib/export-fixture.js';
 
 const KEY = 'islands';
@@ -21,28 +21,15 @@ const INVENTED = 'visible islands of every size exist in every large point set w
 // Page 1 of it, word for word.
 const FAITHFUL = 'In this paper, we study a relaxed version of this question by replacing holes with visible islands';
 
-// Each pair of marks, typed as character references: named, decimal and
-// hexadecimal, double and single, guillemets set off with spaces, and German
-// low-high marks.
-const FORMS: ReadonlyArray<readonly [string, string]> = [
-  ['&ldquo;', '&rdquo;'],
-  ['&#8220;', '&#8221;'],
-  ['&#x201C;', '&#x201D;'],
-  ['&quot;', '&quot;'],
-  ['&laquo; ', ' &raquo;'],
-  ['&bdquo;', '&ldquo;'],
-  ['&lsquo;', '&rsquo;'],
-];
-
 const quoting = ([open, close]: readonly [string, string], words: string): string =>
   `Its authors concluded that ${open}${words}${close} [@${KEY}, p. 2].`;
 
 test('verify checks a quotation in marks typed as character references against its source: an invented one is NOT_FOUND, a faithful one OK', () => {
-  const paragraphs = FORMS.flatMap((form) => [quoting(form, INVENTED), quoting(form, FAITHFUL)]);
+  const paragraphs = REFERENCE_MARK_FORMS.flatMap((form) => [quoting(form, INVENTED), quoting(form, FAITHFUL)]);
   const v = verifySection(`# Introduction\n\n${paragraphs.join('\n\n')}\n`, BIB);
   const rows = v.record.quotes;
   assert.equal(rows.length, paragraphs.length, `one quotation row per paragraph:\n${JSON.stringify(rows, null, 1)}\n${v.out}`);
-  FORMS.forEach(([open], k) => {
+  REFERENCE_MARK_FORMS.forEach(([open], k) => {
     const invented = rows[2 * k]!;
     const faithful = rows[2 * k + 1]!;
     assert.equal(invented.verdict, 'NOT_FOUND', `${open}: ${JSON.stringify(invented)}`);
@@ -66,19 +53,13 @@ test("verify takes a source's own marker in a quotation in marks typed as charac
   // Page 1 of the work, with its own reference marker. The quotation is
   // checked against the source, so the marker is the source's; Pandoc prints
   // the marks as text, and its prose is read the same way.
-  const said = 'However, a famous construction due to Horton [2] shows that this is false';
-  const draft = FORMS.map(([open, close]) => `The authors write ${open}${said}${close} [@${KEY}].`).join('\n\n');
-  const v = verifySection(`# Introduction\n\n${draft}\n`, BIB);
-  assert.deepEqual(v.record.citations.map((c) => `${c.citekey}:${c.verdict}`), [`${KEY}:OK`], v.out);
-  assert.deepEqual(v.record.quotes.map((q) => q.verdict), FORMS.map(() => 'OK'), JSON.stringify(v.record.quotes, null, 1));
-  assert.equal(v.status, 0, v.out);
-  assert.equal(v.record.status, 'verified');
+  verifyMarkerInReferenceMarks(KEY);
 });
 
 const paper = (): Promise<string> => compiledPaper({
   title: 'Visible Islands',
   bib: BIB,
-  sections: [{ slug: 'intro', title: 'Introduction', draft: `${quoting(FORMS[0]!, INVENTED)}\n`, sources: [KEY] }],
+  sections: [{ slug: 'intro', title: 'Introduction', draft: `${quoting(REFERENCE_MARK_FORMS[0]!, INVENTED)}\n`, sources: [KEY] }],
 });
 
 test('verify and compile refuse a section that quotes invented words in marks typed as character references', async () => {

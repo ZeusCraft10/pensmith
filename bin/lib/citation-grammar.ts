@@ -202,7 +202,7 @@ export function inSorted(rs: ReadonlyArray<readonly [number, number]>, i: number
 }
 
 /** `rs` sorted by start, overlapping and touching ranges joined. */
-export function mergeRanges(rs: readonly Range[]): Range[] {
+export function mergeRanges(rs: ReadonlyArray<readonly [number, number]>): Range[] {
   const sorted = [...rs].sort((a, b) => a[0] - b[0]);
   const out: Range[] = [];
   for (const [a, b] of sorted) {
@@ -2838,28 +2838,34 @@ function referenceAt(md: string, i: number): { char: string; width: number } | n
 
 /**
  * The quotation mark that may open a quotation at `i` in `md`, with how many
- * characters spell it and the name of its kind (the mark it is, however it
- * is typed); null where none may. In a draft (`references`) a mark may be
- * typed as a character reference; Pandoc's printed prose holds none. No mark
- * opens at the end of a line, or before a space unless its language sets it
- * off with one.
+ * characters spell it, the name of its kind (the mark it is, however it is
+ * typed) and whether it is typed as a character reference; null where none
+ * may. In a draft (`references`) a mark may be typed as a character
+ * reference; Pandoc's printed prose holds none. No mark opens at the end of
+ * a line, or before a space unless its language sets it off with one.
  */
-function markOpeningAt(md: string, i: number, references: boolean): { mark: QuoteMark; width: number; key: string } | null {
+function markOpeningAt(
+  md: string,
+  i: number,
+  references: boolean,
+): { mark: QuoteMark; width: number; key: string; reference: boolean } | null {
   let key = md[i]!;
   let width = 1;
   let mark: QuoteMark | undefined;
+  let reference = false;
   if (key === '`') {
     if (md[i + 1] !== '`' || md[i + 2] === '`' || md[i - 1] === '`') return null;
     [key, width, mark] = ['``', 2, TEX_QUOTE];
   } else {
     const typed = references ? referenceAt(md, i) : null;
     if (typed) ({ char: key, width } = typed);
-    mark = Object.hasOwn(QUOTE_MARKS, key) ? QUOTE_MARKS[key] : undefined;
+    reference = typed !== null;
+    mark = QUOTE_MARKS[key];
   }
   if (!mark) return null;
   const next = md[i + width];
   if (next === undefined || next === '\n' || (!mark.spaced && /\s/.test(next))) return null;
-  return { mark, width, key };
+  return { mark, width, key, reference };
 }
 
 /**
@@ -2892,8 +2898,10 @@ function markClosesAt(md: string, j: number, mark: QuoteMark, references: boolea
 // escapes or names it, as an apostrophe (`\'`, the escape the verifier's
 // reasons advise), so that one opens none.
 const PANDOC_PAIRED_MARKS = '"“\'‘';
-// A mark that may open a quotation Pandoc reads none in.
-const PLAIN_OPENING_MARK = new RegExp(`[${Object.keys(QUOTE_MARKS).filter((m) => m !== "'").join('')}]|\`\``);
+// A mark that may open a quotation Pandoc reads none in, of those it does not pair.
+const PLAIN_OPENING_MARK = new RegExp(`[${Object.keys(QUOTE_MARKS).filter((m) => !PANDOC_PAIRED_MARKS.includes(m)).join('')}]|\`\``);
+// A mark it pairs that may open one, out of the quotations it reads.
+const PAIRED_OPENING_MARK = new RegExp(`[${PANDOC_PAIRED_MARKS.replace("'", '')}]`, 'g');
 
 /** A quotation between marks Pandoc prints as they stand, in its printed prose (quotationsInPlainMarks). */
 export interface PlainQuotation {
@@ -2901,6 +2909,8 @@ export interface PlainQuotation {
   parts: Range[];
   /** Where its words start, past its opening mark, and end, at its closing mark. */
   words: Range;
+  /** The citation's own text (`citationTexts`) it stands in, if any. */
+  within: readonly [number, number] | undefined;
 }
 
 /**
@@ -2924,8 +2934,10 @@ export function quotationsInPlainMarks(
   citationTexts: ReadonlyArray<readonly [number, number]>,
   quotations: ReadonlyArray<readonly [number, number]>,
 ): PlainQuotation[] {
-  // Most prose holds none of those marks, and then no character need be read.
-  if (!PLAIN_OPENING_MARK.test(text)) return [];
+  const pandocQuoted = mergeRanges(quotations);
+  // Most prose holds none of those marks, or only in quotations Pandoc reads,
+  // and then no character need be read.
+  if (!PLAIN_OPENING_MARK.test(text) && [...text.matchAll(PAIRED_OPENING_MARK)].every((m) => inSorted(pandocQuoted, m.index))) return [];
   const out: PlainQuotation[] = [];
   const read = (from: number, to: number): void => {
     // Where a mark out of any citation's text found no closer, up to where
@@ -2942,7 +2954,7 @@ export function quotationsInPlainMarks(
       if (!opening) continue;
       const { width, key } = opening;
       // In a quotation Pandoc reads, a double or single mark is its own.
-      if (key === "'" || (PANDOC_PAIRED_MARKS.includes(key) && inRanges(quotations, i))) continue;
+      if (key === "'" || (PANDOC_PAIRED_MARKS.includes(key) && inSorted(pandocQuoted, i))) continue;
       const mark = opening.mark === TEX_QUOTE ? PRINTED_TEX_QUOTE : opening.mark;
       if (width === 2 && isWordChar(text[i - 1])) continue;
       const within = citationTexts.find(([a, b]) => i >= a && i < b);
@@ -2954,7 +2966,6 @@ export function quotationsInPlainMarks(
       const inside: Range[] = [];
       let start = i;
       let close = -1;
-      let closeWidth = 0;
       let j = i + width;
       for (; j < limit; j += 1) {
         const end = notes.get(j);
@@ -2966,18 +2977,17 @@ export function quotationsInPlainMarks(
           continue;
         }
         if (stops.has(j)) break;
-        const w = markClosesAt(text, j, mark, false);
-        if (w < 0 || (!within && inRanges(citationTexts, j))) continue;
+        // No mark here is typed as a reference, so its closer is as wide as it is.
+        if (markClosesAt(text, j, mark, false) < 0 || (!within && inRanges(citationTexts, j))) continue;
         close = j;
-        closeWidth = w;
         break;
       }
       if (close === -1) {
         if (!within) unclosed.set(key, { from: i, to: j });
         continue;
       }
-      const end = close + closeWidth;
-      out.push({ parts: [...parts, [start, end]], words: [i + width, close] });
+      const end = close + width;
+      out.push({ parts: [...parts, [start, end]], words: [i + width, close], within });
       for (const [a, b] of inside) read(a, b);
       i = end - 1;
     }
@@ -3373,14 +3383,14 @@ function quotesIn(
     // (`&ldquo;` and `&#x201D;`, or `“`), so each is read where it stands.
     const opening = markOpeningAt(md, i, true);
     if (!opening || notProse(i)) continue;
-    const { mark, width, key: open } = opening;
+    const { mark, width, key: open, reference } = opening;
     const tex = mark === TEX_QUOTE;
     if ((open === '"' || open === "'" || tex) && !afterCite(i)
       && (isWordChar(md[i - 1]) || (open === "'" && i >= maybeOpenUntil && endsWord(i)))) continue;
     const single = open === "'" || open === '‘';
     // Pandoc opens no quotation at a mark typed as a reference, so it holds
     // none open from there.
-    const pandocMayOpen = width === 1 || tex;
+    const pandocMayOpen = !reference;
     if (single && CLIPPED_WORD.test(md.slice(i + width, i + width + 7))) {
       if (pandocMayOpen) holdToCloser(i);
       continue;
