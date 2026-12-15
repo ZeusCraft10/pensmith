@@ -1,0 +1,510 @@
+// tests/write-action.test.ts — drafting a section is an agent action, in both tiers.
+//
+// A draft is asked for as an agent action (bin/lib/actions/): the engine
+// writes a brief and a record, a model writes its answer to a file, and
+// `submit` decides whether the answer becomes DRAFT.md. Inside Claude Code
+// the user's own session does the model's part, through `next --json`, the
+// worker agent and `submit`. In a terminal `pensmith write <n>` issues the
+// same action, sends its prompt to the provider, writes the answer and hands
+// it in through the same `submit`. A section can be drafted again on request
+// (`next --json --redo <n>`), and an action whose answers were all refused
+// stops the paper until the user asks to try again (`--retry`).
+//
+// Every test runs the real CLI in a temporary paper. In a terminal the model
+// is the scripted one in tests/lib/draft-generator.ts; inside Claude Code no
+// model is called, and the test writes the answer a worker would write.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { EnvelopeSchema, type Action, type AgentAction, type StopAction } from '../bin/lib/actions/types.js';
+import { parseFrontmatter } from '../bin/lib/frontmatter.js';
+import { importBibliography, updateLibrary } from '../bin/lib/library.js';
+import { lastCheckedOutline } from '../bin/lib/outline-read.js';
+import { numberOutline, writeOutline } from '../bin/lib/outline-store.js';
+import { renderPlan, sectionEntry } from '../bin/lib/plan-store.js';
+import { isolatedCliEnv, type CliStreams } from './lib/cli-env.js';
+import { fileHashes } from './lib/files.js';
+import { runToolHook, toolDecision } from './lib/hook.js';
+import { hookPayload, withToolPath } from './lib/hook-payload.js';
+import {
+  BENEATH_A_CAPITALISED_PAPER_FOLDER,
+  BENEATH_A_DOTTED_PAPER_FOLDER,
+  IN_A_FOLDER_NAMED_WITH_A_BACKSLASH,
+  INSIDE_ANOTHER_TOOLS_PAPER_FOLDER,
+  PAPER_LAYOUTS,
+  type PaperLayout,
+} from './lib/paper-layouts.js';
+import { corpusEntries } from './lib/verify-cli.js';
+
+const PENSMITH_TS = fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url));
+const TSX = import.meta.resolve('tsx');
+const GENERATOR = fileURLToPath(new URL('./lib/draft-generator.ts', import.meta.url));
+
+// ---- the CLI ----
+
+const BASE = isolatedCliEnv({
+  PENSMITH_NO_LLM: undefined,
+  PENSMITH_OFFLINE: undefined,
+  PENSMITH_DRY_RUN: undefined,
+  OPENAI_API_KEY: undefined,
+  GPTZERO_API_KEY: undefined,
+  PENSMITH_CONTACT_EMAIL: undefined,
+  PENSMITH_COST_CAP_USD: undefined,
+  PENSMITH_TEST_CASSETTES: '1',
+  // complete() asks for a key before any model call; the scripted model never sends it.
+  ANTHROPIC_API_KEY: 'sk-ant-scripted-not-sent',
+}, 'pensmith-write-action-home-');
+BASE['USERPROFILE'] = BASE['APPDATA'] = BASE['HOME']!;
+
+/** Inside Claude Code: pensmith calls no model, and the session does the model's part. */
+const INSIDE = { CLAUDECODE: '1' };
+
+/** The real CLI in `cwd`, in a terminal unless `env` says otherwise, with the scripted drafter. */
+function cli(cwd: string, args: readonly string[], env: Record<string, string> = {}): CliStreams {
+  const r = spawnSync(process.execPath, ['--import', TSX, '--import', GENERATOR, PENSMITH_TS, ...args], {
+    cwd, env: { ...BASE, ...env }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120_000,
+  });
+  return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
+}
+
+/** The action `next --json` hands out in `cwd`. */
+function next(cwd: string, flags: readonly string[] = [], env: Record<string, string> = INSIDE): Action {
+  const r = cli(cwd, ['next', '--json', ...flags], env);
+  assert.equal(r.status, 0, `next --json ${flags.join(' ')}\n${r.stdout}${r.stderr}`);
+  // Nothing on stderr, but the one line of the dispatcher's own: a paper an older pensmith laid out has its files moved into .paper/.
+  assert.equal(r.stderr.replace(/^pensmith: moved .+ into \.paper\/, where pensmith now keeps (it|them)\.\n/m, ''), '', 'next --json says nothing on stderr');
+  return EnvelopeSchema.parse(JSON.parse(r.stdout)).action;
+}
+
+function asAgent(action: Action): AgentAction {
+  assert.equal(action.type, 'agent', JSON.stringify(action));
+  return action as AgentAction;
+}
+
+function asStop(action: Action): StopAction {
+  assert.equal(action.type, 'stop', JSON.stringify(action));
+  return action as StopAction;
+}
+
+// ---- a paper ----
+
+interface SectionSpec {
+  slug: string;
+  title: string;
+  /** The sources the outline gives the section. */
+  keys: string[];
+  /** The sources its plan assigns; the outline's by default. Null: the section is not planned. */
+  assigned?: string[] | null;
+}
+
+const ONE = [{ slug: 'arrays', title: 'Array Computing', keys: ['numpy-braced'] }];
+const THREE: SectionSpec[] = [
+  { slug: 'arrays', title: 'Array Computing', keys: ['numpy-braced'] },
+  { slug: 'encyclopedia', title: 'The DNA Encyclopedia', keys: ['encode-doi'] },
+  { slug: 'genomes', title: 'Comparing Genomes', keys: ['salmonella'] },
+];
+
+/**
+ * A researched, outlined paper in `root`: the outline and the library written
+ * by their own stores, each planned section's PLAN.md by the planner's own
+ * renderer, and no section drafted.
+ */
+async function paperIn(root: string, sections: readonly SectionSpec[], library: readonly string[]): Promise<string> {
+  const paper = join(root, '.paper');
+  mkdirSync(paper, { recursive: true });
+  writeFileSync(join(paper, 'STATE.json'), JSON.stringify({
+    $schemaVersion: 2, paperId: 'write-action', createdAt: new Date().toISOString(),
+    sections: sections.map((s, i) => ({ n: i + 1, slug: s.slug })),
+  }));
+  writeFileSync(join(paper, 'RESEARCH.md'), '# Research\n');
+  await writeOutline(root, numberOutline({
+    title: 'Recorded Works',
+    thesis: 'Each section draws on its own sources.',
+    sections: sections.map((s, i) => ({
+      slug: s.slug, title: s.title, purpose: `Section ${i + 1}.`, depends_on: [], word_target: 300, assigned_sources: s.keys, counterargument: false,
+    })),
+  }));
+  await updateLibrary(root, (lib, at) => importBibliography(lib, corpusEntries(library), at, 'refs.bib'));
+  for (const [i, s] of sections.entries()) {
+    const assigned = s.assigned === undefined ? s.keys : s.assigned;
+    if (assigned === null) continue;
+    writeFileSync(planOf(root, i + 1, s.slug), renderPlan(sectionEntry(lastCheckedOutline(root), i + 1, s.slug), {
+      assigned_sources: assigned,
+      claims: [{ claim: 'What the cited work reports.', sources: assigned.slice(0, 1) }],
+      brief: `The section sets out what its sources report about ${s.title.toLowerCase()}.`,
+      voice: 'plain and exact',
+    }));
+  }
+  return root;
+}
+
+const newPaper = (sections: readonly SectionSpec[] = ONE, library: readonly string[] = ['numpy-braced']): Promise<string> =>
+  paperIn(mkdtempSync(join(tmpdir(), 'pensmith-write-action-')), sections, library);
+
+const folderOf = (n: number, slug: string): string => `${String(n).padStart(2, '0')}-${slug}`;
+const sectionDir = (root: string, n: number, slug: string): string => join(root, '.paper', 'sections', folderOf(n, slug));
+const planOf = (root: string, n: number, slug: string): string => join(sectionDir(root, n, slug), 'PLAN.md');
+const statusOf = (root: string, n: number, slug: string): unknown => parseFrontmatter(readFileSync(planOf(root, n, slug), 'utf8')).frontmatter['status'];
+
+/** The lines of the paper's ACTIONS.log. */
+function actionLines(root: string): Array<Record<string, unknown>> {
+  const file = join(root, '.paper', 'ACTIONS.log');
+  return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>) : [];
+}
+
+/** The engine's record of the action `id`, under section `folder`. */
+function recordOf(root: string, folder: string, id: string): Record<string, unknown> {
+  return JSON.parse(readFileSync(join(root, '.paper', 'actions', 'sections', folder, `${id}.json`), 'utf8')) as Record<string, unknown>;
+}
+
+// ---- the worker's part ----
+
+/** What a worker reads at the end of the brief: the nonce to give back, and the file to write. */
+function howToAnswer(action: AgentAction): { nonce: string; output: string } {
+  const brief = readFileSync(action.brief, 'utf8');
+  const how = brief.slice(brief.lastIndexOf('\n# How to answer\n'));
+  const nonce = /"nonce": "([0-9a-f]{32})"/.exec(how)?.[1];
+  const output = /^Write one file: (.+)$/m.exec(how)?.[1];
+  assert.ok(nonce && output, `the brief says how to answer:\n${how}`);
+  return { nonce, output };
+}
+
+/** Write the answer a worker would write for the current attempt of `action`. */
+function answer(action: AgentAction, result: unknown): void {
+  const { nonce, output } = howToAnswer(action);
+  assert.equal(output, action.output, 'the brief names the output the action names');
+  writeFileSync(output, JSON.stringify({ action: action.id, nonce, result }));
+}
+
+/** The one JSON line `submit` printed. */
+function submitted(r: CliStreams): Record<string, unknown> {
+  const lines = r.stdout.split('\n').filter((l) => l.length > 0);
+  assert.equal(lines.length, 1, `one line on stdout\n${r.stdout}${r.stderr}`);
+  return JSON.parse(lines[0]!) as Record<string, unknown>;
+}
+
+const NOT_A_DRAFT = { draft: 'Array programming underlies scientific Python [@numpy-braced].', gaps: 'none' };
+const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex');
+
+// ---- in a terminal: write <n> ----
+
+test('`write 1` in a terminal leaves one issued and one accepted line in ACTIONS.log, and the same DRAFT.md the scripted model gave', async () => {
+  const root = await newPaper();
+  const drafts = [{ draft: 'Array programming is the common ground of scientific Python [@{key}].\n\n', gaps: [{ claim: 'NumPy is the fastest library.', reason: 'No assigned source compares speeds.' }] }];
+  const r = cli(root, ['write', '1'], { PENSMITH_TEST_DRAFTS: JSON.stringify(drafts) });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /^pensmith write: wrote DRAFT\.md to .*01-arrays[\\/]DRAFT\.md$/m);
+  // The terminal still says which claims the drafter left out, on its own stderr.
+  assert.match(r.stderr, /1 claim the plan asks for has no supporting source[\s\S]*NumPy is the fastest library\. \(No assigned source compares speeds\.\)/);
+
+  assert.equal(readFileSync(join(sectionDir(root, 1, 'arrays'), 'DRAFT.md'), 'utf8'), 'Array programming is the common ground of scientific Python [@numpy-braced].\n');
+  assert.equal(statusOf(root, 1, 'arrays'), 'written');
+  const lines = actionLines(root);
+  assert.deepEqual(lines.map((l) => [l['event'], l['tier'], l['type'], l['role'], l['attempt'], l['section']]), [
+    ['issued', 2, 'agent', 'section-drafter', 1, '01-arrays'],
+    ['accepted', 2, 'agent', 'section-drafter', 1, '01-arrays'],
+  ]);
+  assert.equal(lines[0]!['id'], lines[1]!['id'], 'the line of the answer names the action that was issued');
+  // The work folder goes once its answer is taken.
+  assert.deepEqual(readdirSync(join(root, '.paper', 'work', 'sections', '01-arrays')), []);
+});
+
+test('the record\'s prompt_sha256 equals the hash of the system and user text the scripted generator received, and the brief prints those two texts under its two headings', async () => {
+  const root = await newPaper();
+  const calls = join(mkdtempSync(join(tmpdir(), 'pensmith-write-calls-')), 'calls.jsonl');
+  // The action the terminal's loop would hand out, issued before the run, so its brief can be read.
+  const action = asAgent(next(root, [], {}));
+  const brief = readFileSync(action.brief, 'utf8');
+
+  const r = cli(root, ['write', '1'], { PENSMITH_TEST_CALLS: calls });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const sent = readFileSync(calls, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as { system: string; messages: Array<{ role: string; content: string }> });
+  assert.equal(sent.length, 1, 'one call');
+  const [{ system, messages }] = sent as [typeof sent[number]];
+  assert.deepEqual(messages.map((m) => m.role), ['user'], 'one user turn and nothing else');
+  const user = messages[0]!.content;
+
+  // write ran the action that was open: the same id, its prompt hashed as the model was sent it.
+  const record = recordOf(root, '01-arrays', action.id);
+  assert.equal(record['status'], 'accepted');
+  assert.equal(record['prompt_sha256'], sha256(JSON.stringify([system, user])));
+  assert.equal(actionLines(root).at(-1)!['prompt_sha256'], record['prompt_sha256']);
+  // The brief the worker would have read holds the same two texts, under its two headings.
+  assert.ok(brief.startsWith(`# System\n${system}\n\n# Request\n${user}\n\n# How to answer\n`), brief.slice(0, 400));
+});
+
+test('in a terminal a refused draft is sent back once as a request of its own, and a second refusal saves nothing: exit 2 with the problems on stderr', async () => {
+  const root = await newPaper();
+  const calls = join(mkdtempSync(join(tmpdir(), 'pensmith-write-calls-')), 'calls.jsonl');
+  const bad = { draft: 'Array programming underlies scientific Python [@invented2024].', gaps: [] };
+  const r = cli(root, ['write', '1'], { PENSMITH_TEST_CALLS: calls, PENSMITH_TEST_DRAFTS: JSON.stringify([bad]) });
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  // A problem is matched by its opening words: the rest of its wording is the drafter checks' own.
+  assert.match(r.stderr, /not drafted, and nothing was saved: the draft still cannot be used after one repair:\n {2}- it cites /);
+  assert.ok(!existsSync(join(sectionDir(root, 1, 'arrays'), 'DRAFT.md')), 'no draft was saved');
+  assert.equal(statusOf(root, 1, 'arrays'), 'planned', 'the section is back where it was');
+
+  const sent = readFileSync(calls, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as { system: string; messages: Array<{ role: string; content: string }> });
+  assert.equal(sent.length, 2, 'sent back once');
+  // The second request is a fresh one: the first prompt, the refused answer as data, and the repair sentence.
+  assert.deepEqual(sent[1]!.messages.map((m) => m.role), ['user']);
+  assert.equal(sent[1]!.system, sent[0]!.system);
+  assert.ok(sent[1]!.messages[0]!.content.startsWith(sent[0]!.messages[0]!.content), 'the first request opens the second');
+  assert.match(sent[1]!.messages[0]!.content, /This draft cannot be used:\n- it cites [\s\S]*Return the corrected draft\.$/);
+  assert.deepEqual(actionLines(root).map((l) => [l['event'], l['attempt']]), [['issued', 1], ['refused', 1], ['issued', 2], ['failed', 2]]);
+});
+
+// ---- the action stream: the drafter ----
+
+test('a planned section gives the drafter action from `next --json`, and the same action again while it is open', async () => {
+  for (const env of [INSIDE, {}]) {
+    const root = await newPaper();
+    const first = asAgent(next(root, [], env));
+    assert.deepEqual(
+      [first.role, first.agent, first.section, first.attempt, first.max_attempts],
+      ['section-drafter', 'pensmith:worker', { n: 1, folder: '01-arrays' }, 1, 2],
+    );
+    // The brief is on disk, a regular file, before the action is printed: a worker started at once can read it.
+    assert.ok(lstatSync(first.brief).isFile());
+    assert.equal(dirname(first.output), dirname(first.brief));
+    assert.ok(!existsSync(first.output), 'no answer yet');
+    assert.ok(first.inputs.includes('.paper/sections/01-arrays/PLAN.md'), first.inputs.join(', '));
+    assert.equal(statusOf(root, 1, 'arrays'), 'writing', 'the section is being written');
+
+    const again = next(root, [], env);
+    assert.deepEqual(again, first, 'the same action: same id, same paths');
+    const issued = actionLines(root).filter((l) => l['event'] === 'issued');
+    assert.deepEqual(issued.map((l) => [l['type'], l['id'], l['section']]), [['agent', first.id, '01-arrays'], ['agent', first.id, '01-arrays']]);
+
+    // Once the answer is written, the next step is to hand it in.
+    answer(first, { draft: 'Array programming underlies scientific Python [@numpy-braced].', gaps: [] });
+    const handIn = next(root, [], env);
+    assert.deepEqual(handIn.type === 'run' ? [handIn.verb, handIn.args] : handIn, ['submit', [first.id]]);
+    const r = cli(root, ['submit', first.id], env);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.deepEqual(submitted(r), { accepted: true, gaps: 0 });
+    // And then the router's next step: the draft is verified.
+    const after = next(root, [], env);
+    assert.deepEqual(after.type === 'run' ? [after.verb, after.args] : after, ['verify', ['1']]);
+  }
+});
+
+test('`next --json --redo 3` on a verified section issues the drafter with force, and the accepted draft keeps the old one as .bak', async () => {
+  const root = await newPaper(THREE, ['numpy-braced', 'encode-doi', 'salmonella']);
+  for (const args of [['write', '3'], ['verify', '3']]) {
+    const r = cli(root, args);
+    assert.equal(r.status, 0, `${args.join(' ')}\n${r.stdout}${r.stderr}`);
+  }
+  assert.equal(statusOf(root, 3, 'genomes'), 'verified');
+  const draft = join(sectionDir(root, 3, 'genomes'), 'DRAFT.md');
+  const old = readFileSync(draft, 'utf8');
+
+  const action = asAgent(next(root, ['--redo', '3']));
+  assert.deepEqual([action.role, action.section, action.attempt], ['section-drafter', { n: 3, folder: '03-genomes' }, 1]);
+  assert.equal(recordOf(root, '03-genomes', action.id)['force'], true, 'issued with force');
+  // A section drafted again keeps its status until the new draft is saved.
+  assert.equal(statusOf(root, 3, 'genomes'), 'verified');
+  const line = actionLines(root).at(-1)!;
+  assert.deepEqual([line['type'], line['id'], line['section']], ['agent', action.id, '03-genomes'], 'the trace names the section\'s folder');
+  // Asked again, the same action comes back.
+  assert.deepEqual(next(root, ['--redo', '3']), action);
+
+  answer(action, { draft: 'Comparing genomes is the work of the cited study [@salmonella].', gaps: [] });
+  const r = cli(root, ['submit', action.id]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(submitted(r), { accepted: true, gaps: 0 });
+  assert.equal(readFileSync(draft, 'utf8'), 'Comparing genomes is the work of the cited study [@salmonella].\n');
+  assert.equal(readFileSync(`${draft}.bak`, 'utf8'), old, 'the earlier draft is kept beside it');
+  assert.equal(statusOf(root, 3, 'genomes'), 'written', 'and the new draft goes to verify');
+});
+
+test('`--redo` of a section with no usable plan is refused with a stop, and nothing is issued', async () => {
+  const root = await newPaper([...ONE, { slug: 'encyclopedia', title: 'The DNA Encyclopedia', keys: ['encode-doi'], assigned: null }], ['numpy-braced', 'encode-doi']);
+  const stop = asStop(next(root, ['--redo', '2']));
+  assert.equal(stop.reason, 'blocked');
+  assert.equal(stop.code, 'no_plan');
+  assert.doesNotMatch(stop.message, /pensmith|`/, 'names no command');
+  assert.ok(!existsSync(join(root, '.paper', 'work')), 'no work folder is made');
+  assert.ok(!existsSync(join(root, '.paper', 'actions')), 'no record is made');
+  assert.equal(actionLines(root).at(-1)!['section'], '02-encyclopedia');
+});
+
+test('`--redo` or `--retry` with a number the outline does not have gives a stop that names no terminal step, and nothing to retry is said so', async () => {
+  const root = await newPaper();
+  const missing = asStop(next(root, ['--redo', '9']));
+  assert.equal(missing.code, 'section_not_in_outline');
+  assert.ok(missing.user_can.every((c) => c.where === 'here'), JSON.stringify(missing.user_can));
+  assert.doesNotMatch(missing.message, /pensmith|`/);
+  assert.equal(actionLines(root).at(-1)!['section'], null, 'a section the outline lacks has no folder to name');
+
+  const nothing = asStop(next(root, ['--retry']));
+  assert.equal(nothing.code, 'nothing_to_retry');
+  assert.ok(nothing.user_can.every((c) => c.where === 'here'), JSON.stringify(nothing.user_can));
+  assert.ok(!existsSync(join(root, '.paper', 'work')), 'no work folder is made');
+});
+
+test('an action that used up its attempts gives `stop` `failed` until `--retry`', async () => {
+  const root = await newPaper();
+  const action = asAgent(next(root));
+  answer(action, NOT_A_DRAFT);
+  const first = cli(root, ['submit', action.id], INSIDE);
+  assert.equal(first.status, 0, first.stdout + first.stderr);
+  assert.deepEqual(submitted(first), { accepted: false, problems: 1, next: 'repair' });
+
+  const second = asAgent(next(root));
+  assert.deepEqual([second.id, second.attempt], [action.id, 2], 'attempt 2 of the same action');
+  answer(second, NOT_A_DRAFT);
+  const last = cli(root, ['submit', action.id], INSIDE);
+  assert.equal(last.status, 1, last.stdout + last.stderr);
+  const report = submitted(last)['report'];
+  assert.equal(typeof report, 'string');
+  assert.equal(statusOf(root, 1, 'arrays'), 'planned');
+
+  // The paper stops on the failed action, in both tiers, however often it is asked.
+  for (const env of [INSIDE, {}, INSIDE]) {
+    const stop = asStop(next(root, [], env));
+    assert.deepEqual([stop.reason, stop.code, stop.report], ['failed', 'action_failed', report]);
+    assert.match(stop.message, /section 1 \(arrays\)/);
+    assert.doesNotMatch(stop.message, /pensmith|`/, 'names no command');
+    assert.ok(stop.user_can.some((c) => c.verb === 'next' && c.where === 'here' && c.args.join(' ') === '--json --retry'), JSON.stringify(stop.user_can));
+    assert.deepEqual(Object.fromEntries(['type', 'code', 'section'].map((k) => [k, actionLines(root).at(-1)![k]])), { type: 'stop', code: 'action_failed', section: '01-arrays' });
+  }
+  assert.ok(!existsSync(join(root, '.paper', 'work', 'sections', '01-arrays')) || readdirSync(join(root, '.paper', 'work', 'sections', '01-arrays')).length === 0, 'nothing new was issued');
+
+  // Asked to try again: a new action, from attempt 1, handed out again while it is open.
+  const retried = asAgent(next(root, ['--retry']));
+  assert.notEqual(retried.id, action.id);
+  assert.deepEqual([retried.role, retried.section, retried.attempt], ['section-drafter', { n: 1, folder: '01-arrays' }, 1]);
+  assert.equal(actionLines(root).at(-1)!['section'], '01-arrays');
+  assert.deepEqual(next(root), retried);
+});
+
+test('one assigned key missing from the library: the terminal run warns as today and both tiers refuse a draft that cites it', async () => {
+  const sections = [{ slug: 'arrays', title: 'Array Computing', keys: ['numpy-braced', 'missing2099'] }];
+  const citesMissing = { draft: 'Array programming underlies scientific Python [@numpy-braced], as a later survey agrees [@missing2099].', gaps: [] };
+
+  // In a terminal.
+  const terminal = await newPaper(sections);
+  const r = cli(terminal, ['write', '1'], { PENSMITH_TEST_DRAFTS: JSON.stringify([citesMissing]) });
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stderr, /WARN — section 1 \(arrays\): missing2099 is assigned but not in \.paper\/LIBRARY\.json, so the drafter is not shown it/);
+  assert.match(r.stderr, /not drafted, and nothing was saved: the draft still cannot be used after one repair:\n {2}- it cites /);
+  assert.ok(!existsSync(join(sectionDir(terminal, 1, 'arrays'), 'DRAFT.md')));
+
+  // Inside Claude Code: the brief does not show the missing work, and an answer citing it is refused at both attempts.
+  const inside = await newPaper(sections);
+  const action = asAgent(next(inside));
+  assert.doesNotMatch(readFileSync(action.brief, 'utf8'), /"citekey": "missing2099"/);
+  answer(action, citesMissing);
+  assert.deepEqual(submitted(cli(inside, ['submit', action.id], INSIDE)), { accepted: false, problems: 1, next: 'repair' });
+  answer(asAgent(next(inside)), citesMissing);
+  const failed = cli(inside, ['submit', action.id], INSIDE);
+  assert.equal(failed.status, 1, failed.stdout + failed.stderr);
+  assert.ok(!existsSync(join(sectionDir(inside, 1, 'arrays'), 'DRAFT.md')));
+});
+
+// ---- status ----
+
+test('`status` names the open drafter action, its section and its attempt, in both tiers, and none once its answer is accepted', async () => {
+  const root = await newPaper();
+  const action = asAgent(next(root));
+  for (const env of [INSIDE, {}]) {
+    const r = cli(root, ['status'], env);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /^ {2}open work:\n {4}section-drafter for section 1 \(arrays\), attempt 1 of 2$/m, r.stdout);
+  }
+  answer(action, { draft: 'Array programming underlies scientific Python [@numpy-braced].', gaps: [] });
+  assert.equal(cli(root, ['submit', action.id], INSIDE).status, 0);
+  for (const env of [INSIDE, {}]) {
+    const r = cli(root, ['status'], env);
+    assert.doesNotMatch(r.stdout, /open work|section-drafter/, r.stdout);
+  }
+});
+
+// ---- where the worker may write ----
+
+/** A planned one-section paper made in `root`, as a layout's `fill`. */
+const plannedIn = (root: string): Promise<unknown> => paperIn(root, ONE, ['numpy-braced']);
+
+/** What the plugin's guard, as it ships, answers a worker's write of `file` in the project `root`. */
+function guardOnWrite(root: string, file: string): string {
+  return toolDecision(runToolHook({ built: 'dist/guard.mjs' }, JSON.stringify(withToolPath(hookPayload('pretooluse-write-worker-output.json', { project: root }), file)))).decision;
+}
+
+/** What it answers a worker's read of `file`. */
+function guardOnRead(root: string, file: string): string {
+  return toolDecision(runToolHook({ built: 'dist/guard.mjs' }, JSON.stringify(withToolPath(hookPayload('pretooluse-read-worker-brief.json', { project: root }), file)))).decision;
+}
+
+/**
+ * What the guard answers a write at the path a drafter action of section 1
+ * would answer in, with the brief beside it as the engine writes it. The
+ * folder is made for the question and taken away after.
+ */
+function guardOnWouldBeOutput(root: string): string {
+  const dir = join(root, '.paper', 'work', 'sections', '01-arrays', '0123456789abcdef0123456789abcdef');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'BRIEF.md'), '# System\n');
+  try {
+    return guardOnWrite(root, join(dir, 'OUTPUT.json'));
+  } finally {
+    rmSync(join(root, '.paper', 'work'), { recursive: true, force: true });
+  }
+}
+
+const REFUSED_FOLDERS: PaperLayout[] = [
+  INSIDE_ANOTHER_TOOLS_PAPER_FOLDER,
+  BENEATH_A_CAPITALISED_PAPER_FOLDER,
+  ...(PAPER_LAYOUTS.includes(BENEATH_A_DOTTED_PAPER_FOLDER) ? [BENEATH_A_DOTTED_PAPER_FOLDER] : []),
+  ...(PAPER_LAYOUTS.includes(IN_A_FOLDER_NAMED_WITH_A_BACKSLASH) ? [IN_A_FOLDER_NAMED_WITH_A_BACKSLASH] : []),
+];
+
+test('inside Claude Code a paper whose folder the guard will not let the worker write in gives a stop of its own: no agent action, no work folder, nothing changed', async () => {
+  for (const layout of REFUSED_FOLDERS) {
+    const { root, cwd } = await layout.build(plannedIn);
+    const before = fileHashes(join(root, '.paper'));
+    const stop = asStop(next(cwd));
+    assert.deepEqual([stop.reason, stop.code], ['needs_terminal', 'work_folder_refused'], layout.name);
+    assert.match(stop.message, /guard/, layout.name);
+    assert.match(stop.message, /move the paper/i, layout.name);
+    assert.match(stop.message, /terminal/, layout.name);
+    assert.doesNotMatch(stop.message, /pensmith [a-z]|`|[\\/]/, `${layout.name}: names no command and no path`);
+    assert.ok(stop.user_can.some((c) => c.where === 'terminal' && c.verb === 'write' && c.args.join(' ') === '1'), `${layout.name}: ${JSON.stringify(stop.user_can)}`);
+    assert.ok(!existsSync(join(root, '.paper', 'work')), `${layout.name}: no work folder`);
+    assert.ok(!existsSync(join(root, '.paper', 'actions')), `${layout.name}: no record`);
+    assert.equal(statusOf(root, 1, 'arrays'), 'planned', layout.name);
+    const changed = [...fileHashes(join(root, '.paper'))].filter(([p, h]) => before.get(p) !== h).map(([p]) => p);
+    assert.deepEqual(changed, ['ACTIONS.log', 'SESSION.log'], `${layout.name}: only the paper's own logs changed`);
+    // The engine says so because the guard as it ships would refuse the worker there.
+    assert.equal(guardOnWouldBeOutput(root), 'deny', layout.name);
+
+    // In a terminal no guard runs, and the drafter is issued as anywhere else.
+    assert.equal(next(cwd, [], {}).type, 'agent', `${layout.name}, in a terminal`);
+  }
+});
+
+test('for every layout the paper search supports, the output of an issued drafter action is one the guard lets the worker write', async () => {
+  let issued = 0;
+  let refused = 0;
+  for (const layout of PAPER_LAYOUTS) {
+    const { root, cwd } = await layout.build(plannedIn);
+    const action = next(cwd);
+    if (action.type === 'agent') {
+      issued++;
+      assert.equal(guardOnWrite(root, action.output), 'allow', `${layout.name}: the worker may write its answer`);
+      assert.equal(guardOnRead(root, action.brief), 'none', `${layout.name}: and read its brief`);
+      continue;
+    }
+    // Where the engine will not hand the work out, the guard would have refused it.
+    assert.equal(asStop(action).code, 'work_folder_refused', layout.name);
+    assert.equal(guardOnWouldBeOutput(root), 'deny', layout.name);
+    refused++;
+  }
+  assert.ok(issued >= 4 && refused >= 2, `issued in ${issued} layouts, refused in ${refused}`);
+});
