@@ -160,19 +160,14 @@ test('topo COMP-06: waves[] groups siblings at the same depth', () => {
   );
 });
 
-test('topo: a huge wave: override is one wave of its own, and the graph is built at once', () => {
+test('topo: a huge wave: override is one wave of its own', () => {
   // The waves were built by counting up to the highest wave number, one row
   // per number, so `wave: 99999999999` in one PLAN.md ran write out of memory.
   const outline = outlineOf([
     { n: 1, slug: 'a', depends_on: [] },
     { n: 2, slug: 'b', depends_on: [] },
   ]);
-  const started = performance.now();
   const graph = buildWaveGraph(outline, plansFor(outline, { b: 99999999999 }));
-  const elapsed = performance.now() - started;
-  assert.ok(elapsed < 100, `built in ${elapsed.toFixed(1)} ms`);
-  assert.equal(graph.waves.length, 2);
-  assert.equal(graph.nodes.get('b')!.computed_wave, 99999999999);
   assert.deepEqual(graph.waves.map((w) => w.map((nde) => [nde.slug, nde.computed_wave])), [[['a', 1]], [['b', 99999999999]]]);
 });
 

@@ -90,12 +90,12 @@ test('an invalid --slug is refused with exit 2, not a crash in the path helper',
   // register, and a long enough one crashed plan and verify in mkdir and
   // lstat with a stack trace (ENAMETOOLONG); verify did so inside Claude Code
   // too.
-  for (const length of [65, 300]) {
-    for (const verb of ['plan', 'write', 'verify']) {
-      const r = runCli([verb, '1', '--slug', 'a'.repeat(length)], root);
-      refused(r, /--slug is longer than 64 characters/);
-      assert.equal(r.stderr.trim().split('\n').length, 1, `${verb} with a ${length}-letter slug refuses in one line:\n${r.stderr}`);
-    }
+  // Each verb reaches the length check through the same helper, so 65
+  // letters, one past the longest slug the engine makes, is tried once.
+  for (const [verb, length] of [['plan', 65], ['plan', 300], ['write', 300], ['verify', 300]] as const) {
+    const r = runCli([verb, '1', '--slug', 'a'.repeat(length)], root);
+    refused(r, /--slug is longer than 64 characters/);
+    assert.equal(r.stderr.trim().split('\n').length, 1, `${verb} with a ${length}-letter slug refuses in one line:\n${r.stderr}`);
   }
   refused(runCli(['verify', '1', '--slug', 'a'.repeat(300)], root, { CLAUDECODE: '1' }), /--slug is longer than 64 characters/);
   assert.equal(existsSync(join(root, '.paper', 'sections')), false, 'no section folder is made for a slug that is too long');
@@ -167,15 +167,16 @@ test('a PLAN.md whose wave override is huge is drafted in that wave; write does 
 
 test('write --max-parallel that is not a whole number from 1 to 99 is refused with exit 2, in a terminal and inside Claude Code', async () => {
   const root = await paper(true);
-  for (const env of [{}, { CLAUDECODE: '1' }]) {
-    const spellings = [...['abc', '0', '-3', '2.5', '1e2', '100', ''].map((v) => ['--max-parallel', v]), ['--max-parallel=-3']];
-    for (const spelling of spellings) {
-      const label = `${JSON.stringify(spelling)} ${JSON.stringify(env)}`;
-      const r = runCli(['write', ...spelling], root, env);
-      refused(r, /--max-parallel takes a whole number from 1 to 99/);
-      assert.equal(r.stderr.trim().split('\n').length, 1, `${label} refuses in one line:\n${r.stderr}`);
-      assert.equal(r.stdout, '', `${label} starts no section:\n${r.stdout}`);
-    }
+  // The value is read before anything that depends on where write runs, so
+  // every spelling is tried in a terminal and one inside Claude Code.
+  const spellings = [...['abc', '0', '-3', '2.5', '1e2', '100', ''].map((v) => ['--max-parallel', v]), ['--max-parallel=-3']];
+  const runs = [...spellings.map((spelling) => ({ spelling, env: {} })), { spelling: ['--max-parallel', 'abc'], env: { CLAUDECODE: '1' } }];
+  for (const { spelling, env } of runs) {
+    const label = `${JSON.stringify(spelling)} ${JSON.stringify(env)}`;
+    const r = runCli(['write', ...spelling], root, env);
+    refused(r, /--max-parallel takes a whole number from 1 to 99/);
+    assert.equal(r.stderr.trim().split('\n').length, 1, `${label} refuses in one line:\n${r.stderr}`);
+    assert.equal(r.stdout, '', `${label} starts no section:\n${r.stdout}`);
   }
   for (const slug of ['01-arrays', '02-mass']) {
     assert.equal(existsSync(join(root, '.paper', 'sections', slug, 'DRAFT.md')), false, `${slug} is not drafted`);

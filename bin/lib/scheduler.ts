@@ -72,6 +72,8 @@ export class WaveOverrideError extends Error {
 /**
  * Build the in-memory wave graph (COMP-06 `computeWaves()`): Kahn topological
  * sort by `depends_on`, optional-override validation, and grouping into waves.
+ * `waves` holds one non-empty row per distinct computed_wave, in ascending
+ * order, so a row's number is its nodes' computed_wave, not its index + 1.
  *
  * @param outline  parsed OUTLINE.md (reader order, slug + depends_on per section)
  * @param plans    slug → PLAN.md frontmatter (source of `wave:` overrides).
@@ -155,12 +157,8 @@ export function buildWaveGraph(
   //    Counting up to the highest number instead made one row per number,
   //    and a `wave:` set by hand to 99999999999 ran out of memory.
   const byWave = new Map<number, SectionNode[]>();
-  for (const nde of nodes.values()) {
-    const row = byWave.get(nde.computed_wave);
-    if (row) row.push(nde);
-    else byWave.set(nde.computed_wave, [nde]);
-  }
-  const waves = [...byWave.keys()].sort((a, b) => a - b).map((w) => byWave.get(w)!);
+  for (const nde of nodes.values()) byWave.set(nde.computed_wave, [...(byWave.get(nde.computed_wave) ?? []), nde]);
+  const waves = [...byWave].sort(([a], [b]) => a - b).map(([, row]) => row);
 
   return { nodes, waves };
 }

@@ -30,7 +30,7 @@ import { TutorialSubscriber } from '../lib/tutorial.js';
 import { InsideClaudeCodeError, modelUnavailable, refuseNoModel } from '../lib/anthropic.js';
 import { insideClaudeCode } from '../lib/host.js';
 import { completeChecked } from '../lib/structured-call.js';
-import { MAX_SECTION, sectionNumberArg, sectionSlugArg } from '../lib/section-slug.js';
+import { MAX_SECTION, parseSectionNumber, sectionNumberArg, sectionSlugArg } from '../lib/section-slug.js';
 import { artifactText } from '../lib/placeholder.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
 import { CostCapConfigError, CostCapExceededError, isCostCapRefusal } from '../lib/budget.js';
@@ -47,7 +47,8 @@ const DEFAULT_MAX_PARALLEL = 5;
  */
 function maxParallelArg(raw: unknown): number | null {
   if (raw === undefined) return DEFAULT_MAX_PARALLEL;
-  if (typeof raw === 'string' && /^[1-9]\d*$/.test(raw) && Number(raw) <= MAX_SECTION) return Number(raw);
+  const n = typeof raw === 'string' && /^[1-9]\d*$/.test(raw) ? parseSectionNumber(raw) : null;
+  if (n !== null) return n;
   const got = typeof raw === 'string' && raw !== '' ? `; got ${JSON.stringify(raw)}` : '';
   process.stderr.write(`pensmith write: --max-parallel takes a whole number from 1 to ${MAX_SECTION}${got}\n`);
   process.exitCode = EXIT_REFUSED;
@@ -221,7 +222,7 @@ export const writeCommand = defineCommand({
     'max-parallel': {
       type: 'string',
       description:
-        'How many sections a wave write drafts at once, from 1 to 99 (default 5; 1 drafts them one after another).',
+        `How many sections a wave write drafts at once, from 1 to ${MAX_SECTION} (default ${DEFAULT_MAX_PARALLEL}; 1 drafts them one after another).`,
     },
     force: {
       type: 'boolean',

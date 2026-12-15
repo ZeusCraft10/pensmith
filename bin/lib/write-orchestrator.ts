@@ -59,7 +59,7 @@ export interface SectionResult {
 
 /** The settled outcome of a single wave. */
 export interface WaveResult {
-  /** 1-based wave index (matches SectionNode.computed_wave). */
+  /** The wave's number (SectionNode.computed_wave), or 0 for the sections that never started. */
   wave: number;
   sections: SectionResult[];
 }
@@ -230,7 +230,6 @@ export async function runAllSections(
   const results: WaveResult[] = notRun.length > 0 ? [{ wave: 0, sections: notRun }] : [];
 
   for (const waveNodes of graph.waves) {
-    if (waveNodes.length === 0) continue;
     const wave = waveNodes[0]!.computed_wave;
 
     // Partition this wave into runnable vs. blocked (transitive dep failed).
