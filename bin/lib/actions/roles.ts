@@ -22,6 +22,9 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import type { z } from 'zod/v4';
+import type { BudgetSpec } from '../budget.js';
+import type { LlmRole } from '../generator.js';
+import type { Ux02Verb } from '../verbs.js';
 import { atomicWriteFile, readFileGuardedSync } from '../atomic-write.js';
 import { draftProblems, SectionDraftSchema, type SectionDraft } from '../drafter-input.js';
 import { drafterReads, drafterRequest, styleProfileFile } from '../drafter-request.js';
@@ -30,6 +33,7 @@ import { lastCheckedOutline } from '../outline-read.js';
 import { paperDir, paperOutlineFile, sectionDraft, sectionGaps, sectionPlan } from '../paths.js';
 import { updatePlanFrontmatter } from '../plan-status.js';
 import { sha256 } from '../verify/verification-record.js';
+import { sectionWords } from './attention.js';
 import type { PromptParts } from './brief.js';
 
 /** The section an action is for: its number, its slug, and its folder's name. */
@@ -70,12 +74,29 @@ export type PrepareResult<C> =
   /** `reason` is written for a terminal and may name a command; `code` is for everything else. */
   | { ok: false; code: string; reason: string };
 
+/** How a runner in a terminal sends a role's prompt: the model setting it uses, and the labels of its row in the cost ledger. */
+export interface RoleCall {
+  role: LlmRole;
+  scope: BudgetSpec['scope'];
+  scopeId: string;
+}
+
 export interface Role<T = unknown, C = unknown> {
   name: RoleName;
   /** Whether an action of the role is for one section or for the paper. */
   scope: 'section' | 'paper';
   /** What the answer is called where a refused one is sent back ("This <noun> cannot be used"). */
   noun: string;
+  /** The work of an action of the role, as a sentence opens ("Drafting section 2 (methods)"). Names no command. */
+  doing(request: RoleRequest): string;
+  /**
+   * The command that does this work in a terminal, as a verb and its
+   * arguments: there the command issues the action, runs it and hands the
+   * answer in. A terminal's account of the next step names it.
+   */
+  terminal(request: RoleRequest): { verb: Ux02Verb; args: string[] };
+  /** How a runner in a terminal sends the prompt (run-agent.ts). */
+  call(request: RoleRequest): RoleCall;
   /** How many answers one action takes before it has failed. */
   maxAttempts: number;
   /** What the answer's `result` must be. */
@@ -136,6 +157,13 @@ const sectionDrafter: Role<SectionDraft, DrafterContext> = {
   name: 'section-drafter',
   scope: 'section',
   noun: 'draft',
+  doing: (request) => {
+    const { n, slug } = sectionOf(request);
+    return `Drafting ${sectionWords(n, slug)}${request.force ? ' again' : ''}`;
+  },
+  terminal: (request) => ({ verb: 'write', args: [String(sectionOf(request).n), ...(request.force ? ['--force'] : [])] }),
+  // The model setting and the ledger row `pensmith write` has always used.
+  call: (request) => ({ role: 'write', scope: 'section', scopeId: `write-${sectionOf(request).n}` }),
   maxAttempts: 2,
   schema: SectionDraftSchema,
 

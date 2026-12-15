@@ -40,7 +40,8 @@ import { insideClaudeCode } from '../lib/host.js';
 import { gateStep, listGates, type CapturedBy, type GateName, type GateRecord } from '../lib/gates.js';
 import { gateAppliesNow } from '../lib/gate-binding.js';
 import { capturedByOf, readApprovals } from '../lib/approvals.js';
-import { isEngineSlug } from '../lib/actions/attention.js';
+import { isEngineSlug, sectionWords } from '../lib/actions/attention.js';
+import { allActionRecords } from '../lib/actions/store.js';
 import { actionStep, actionWords } from '../lib/actions/resolve.js';
 import { typedStep } from '../lib/dry-run.js';
 
@@ -89,6 +90,20 @@ function waitingLines(paperRoot: string, terminal: boolean): string[] {
       : g.answer ? ` — finish it with \`pensmith gate answer ${g.ref}\``
       : ` — answer at the prompt of ${typedStep(gateStep(g))}, or with \`pensmith gate answer ${g.ref} <option>\``;
     return `    ${g.id}: ${what}${stale}${how}`;
+  })];
+}
+
+/**
+ * The lines for each agent action that is open: handed out and not answered
+ * yet. A user who stopped between the two is told what is open. Its role, its
+ * section and its attempt: nothing a model wrote, and no path.
+ */
+function openWorkLines(paperRoot: string): string[] {
+  const open = allActionRecords(paperRoot).filter((r) => r.status === 'open').sort((a, b) => a.issued_at.localeCompare(b.issued_at));
+  if (open.length === 0) return [];
+  return ['  open work:', ...open.map((r) => {
+    const where = r.section === null ? 'the paper' : sectionWords(r.section.n, r.section.slug);
+    return `    ${r.role} for ${where}, attempt ${r.attempt} of ${r.max_attempts}`;
   })];
 }
 
@@ -192,14 +207,14 @@ export const statusCommand = defineCommand({
         lines.push(`    §${n} ${slug}: ${cell}`);
       }
     }
-    lines.push(...waitingLines(paperRoot, !inside), ...approvalLines(paperRoot));
+    lines.push(...waitingLines(paperRoot, !inside), ...openWorkLines(paperRoot), ...approvalLines(paperRoot));
 
     if (inside) {
       // The step `next --json` hands out, in the stream's words.
       const { action } = await resolveNext(paperRoot, { quiet: true });
       lines.push(`  next: ${actionStep(action)}`, `  why: ${actionWords(action)}`);
       process.stdout.write(lines.join('\n') + '\n');
-      return { ok: true, next: action.type === 'run' ? action.verb : action.type };
+      return { ok: true, next: action.type === 'run' ? action.verb : action.type === 'pending_agent' ? 'agent' : action.type };
     }
 
     // resolveNextAction NEVER throws (C4/C5-HIGH); surface the next action.

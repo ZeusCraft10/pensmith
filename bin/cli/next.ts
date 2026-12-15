@@ -21,9 +21,11 @@
 //
 // It changes nothing of the paper's content. What it can write is the paper's
 // own bookkeeping: a line in ACTIONS.log and SESSION.log, that one-time move,
-// a STATE.json of an older schema stored in the current one (loadState), and
-// for a question it hands out, the question word for word in its gate's
-// record and the text to show before it in a work folder (gates.ts).
+// a STATE.json of an older schema stored in the current one (loadState), for
+// a question it hands out, the question word for word in its gate's record
+// and the text to show before it in a work folder (gates.ts), and for a
+// model's work it hands out, the action's brief and record and the section's
+// status while the work is open (actions/store.ts).
 // It does not go with a dry run or --estimate, which hand out nothing: the
 // dispatcher refuses the pair before either runs.
 
@@ -38,7 +40,7 @@ import { insideClaudeCode, refuseInsideClaudeCode, TAKES_NEXT_STEP } from '../li
 import { EXIT_ERROR, EXIT_REFUSED } from '../lib/exit-codes.js';
 import { parseSectionNumber } from '../lib/section-slug.js';
 import { isPlainKey } from '../lib/actions/attention.js';
-import type { TargetedRequest } from '../lib/actions/resolve.js';
+import { issueResolved, type TargetedRequest } from '../lib/actions/resolve.js';
 import { ActionLogError, recordIssued } from '../lib/actions/trace.js';
 import { EnvelopeSchema, PROTOCOL, type Envelope } from '../lib/actions/types.js';
 
@@ -115,7 +117,10 @@ async function printNextAction(args: NextArgs, rawArgs: readonly string[]): Prom
   // Inside Claude Code a flag on this command says nothing about what the user typed.
   const yolo = tier === 2 && args['yolo'] === true;
   // The paper's stop after research is this tier's to apply, as it is for `next` itself (resolveNext).
-  const { action, section, question } = await resolveNext(paperRoot, { ...(request ? { request } : {}), yolo });
+  const resolved = await resolveNext(paperRoot, { ...(request ? { request } : {}), yolo });
+  // A model's work is issued here, and only here: its brief is on disk before the action is printed.
+  const { action, section } = await issueResolved(paperRoot, resolved);
+  const { question } = resolved;
   const envelope: Envelope = { protocol: PROTOCOL, tier, paper: paperRoot, yolo, action, parallel: [] };
 
   const notIssued = (why: string): { ok: false; mode: 'json' } => {

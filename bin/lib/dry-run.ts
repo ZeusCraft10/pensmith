@@ -36,10 +36,11 @@
 
 import { join, relative, sep } from 'node:path';
 import { isEngineSlug } from './actions/attention.js';
+import { sectionWords } from './actions/attention.js';
 import { actionStep, stepOf, stepOfResolved, type EngineStep, type Resolved } from './actions/resolve.js';
 import type { Envelope } from './actions/types.js';
 import { lastCheckedOutline } from './outline-read.js';
-import { paperDir, sectionAcknowledgements, sectionDraft, sectionPlan, sectionVerification, sectionVerificationRecord } from './paths.js';
+import { paperDir, sectionAcknowledgements, sectionDraft, sectionGaps, sectionPlan, sectionVerification, sectionVerificationRecord } from './paths.js';
 import { parseSectionNumber, resolveSectionSlug } from './section-slug.js';
 import type { Ux02Verb } from './verbs.js';
 
@@ -85,6 +86,18 @@ export function describeNext(resolved: Pick<Resolved, 'action' | 'decision' | 'q
       // A step sent to a terminal is not one that runs where this is read.
       if (step) return { lead: `${LEAD} nothing to run here. ${action.message} In a terminal it is ${typedStep(step)}.`, step: null };
       return { lead: `${LEAD} nothing to run. ${action.message}`, step: null };
+    }
+    // A model's work. In a terminal the command that does it is the step, as
+    // it always was; inside Claude Code the session does it, and no command
+    // is named.
+    case 'pending_agent': {
+      const step = stepOf(action);
+      if (tier === 2 && step) {
+        const where = action.section === null ? 'the paper' : sectionWords(action.section.n, action.section.slug);
+        const why = resolved.decision?.why ?? `work for a model on ${where} was handed out and is not answered yet`;
+        return { lead: `${LEAD} the next step is ${typedStep(step)}, because ${why}.`, step };
+      }
+      return nothing(`work for a model (${action.role}${action.section ? `, section ${action.section.n}` : ''}), which the engine hands to whoever runs the loop.`);
     }
     // None of these is a step the engine runs: whoever runs the loop does the
     // work or asks the question. Only what the engine itself named is
@@ -132,6 +145,7 @@ export interface DryRunTarget {
 const SECTION_FILES = {
   'PLAN.md': sectionPlan,
   'DRAFT.md': sectionDraft,
+  'GAPS.md': sectionGaps,
   'VERIFICATION.md': sectionVerification,
   'VERIFICATION.json': sectionVerificationRecord,
   'ACKNOWLEDGEMENTS.json': sectionAcknowledgements,
@@ -246,7 +260,7 @@ function accountOf(target: DryRunTarget, paperRoot: string, tier: Tier): StepAcc
           command,
           summary: 'Draft every planned section, wave by wave in dependency order (with --force, drafted sections too).',
           reads: ['.paper/sections/*/PLAN.md', paper('OUTLINE.json'), paper('LIBRARY.json')],
-          writes: ['.paper/sections/*/DRAFT.md', '.paper/sections/*/PLAN.md (status)'],
+          writes: ['.paper/sections/*/DRAFT.md', '.paper/sections/*/GAPS.md', '.paper/sections/*/PLAN.md (status)'],
           model: '1 call per section (section drafter)',
           network: [MODEL_PROVIDER],
         };
@@ -255,7 +269,7 @@ function accountOf(target: DryRunTarget, paperRoot: string, tier: Tier): StepAcc
         command,
         summary: 'Draft this section from its plan and the sources it assigns (a section already drafted needs --force).',
         reads: [sec('PLAN.md'), paper('OUTLINE.json'), paper('LIBRARY.json')],
-        writes: [sec('DRAFT.md'), `${sec('PLAN.md')} (status)`],
+        writes: [sec('DRAFT.md'), sec('GAPS.md'), `${sec('PLAN.md')} (status)`],
         model: '1 call (section drafter)',
         network: [MODEL_PROVIDER],
       };

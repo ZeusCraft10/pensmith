@@ -83,7 +83,7 @@ import { reportFailure } from './lib/failure.js';
 import { isNoLlmMode, noLlmForDryRun } from './lib/placeholder.js';
 import { projectRoot } from './lib/paths.js';
 import { YOLO_HELP_ALL_COMMANDS } from './lib/gates.js';
-import { actionFor, actionWords, stepOfResolved, type Resolved } from './lib/actions/resolve.js';
+import { actionFor, actionWords, checkedWork, stepOfResolved, type Resolved } from './lib/actions/resolve.js';
 
 // CommandDef<any> is intentional here: each real verb declares its own
 // strongly-typed ArgsDef (e.g., doctor declares { json: BooleanArgDef }),
@@ -530,7 +530,7 @@ async function runDryRun(argv: string[], verb: Ux02Verb | null): Promise<number>
     // as that question; another waits for its own command.
     const decision = resolved.decision ?? (await routeNext(paperRoot));
     if (decision.verb !== verb) return refuseSectionVerb(verb, decision);
-    if (resolved.decision === null && stepOfResolved(resolved)?.verb !== verb) resolved = actionFor(paperRoot, decision);
+    if (resolved.decision === null && stepOfResolved(resolved)?.verb !== verb) resolved = await checkedWork(paperRoot, actionFor(paperRoot, decision));
   }
   const next = describeNext(resolved, tier);
   // The account of what a step reads and writes is kept for the verbs a person can type.

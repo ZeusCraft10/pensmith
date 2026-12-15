@@ -79,12 +79,19 @@ export function whereAmI(): UserCan {
   return { say: 'where am I', verb: 'status', args: [], where: 'here' };
 }
 
-function redo(n: number): UserCan {
+/** Ask for section `n` to be drafted again. */
+export function redo(n: number): UserCan {
   return { say: `redo section ${n}`, verb: 'next', args: ['--json', '--redo', String(n)], where: 'here' };
 }
 
-function replan(n: number): UserCan {
+/** Ask for section `n` to be planned again. */
+export function replan(n: number): UserCan {
   return { say: `plan section ${n} again`, verb: 'next', args: ['--json', '--replan', String(n)], where: 'here' };
+}
+
+/** Ask for work that failed to be tried again, from its first attempt. */
+export function retry(): UserCan {
+  return { say: 'try again', verb: 'next', args: ['--json', '--retry'], where: 'here' };
 }
 
 function keepRetracted(n: number, key: string): UserCan {

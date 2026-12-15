@@ -23,7 +23,7 @@ import { tmpdir } from 'node:os';
 import { basename, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ATTENTION_CODES, resolveNextAction, type AttentionCode, type RouterDecision } from '../bin/lib/router.js';
-import { actionFor, RUN_VERBS } from '../bin/lib/actions/resolve.js';
+import { actionFor, RUN_VERBS, type NextAction } from '../bin/lib/actions/resolve.js';
 import { EnvelopeSchema, type Action, type Envelope } from '../bin/lib/actions/types.js';
 import { ackQuestion, gptzeroConsentQuestion, QUESTION_CAPS, SHOW_FIRST_LINE, wrappedLines } from '../bin/lib/actions/show.js';
 import { PaperLinkError } from '../bin/lib/atomic-write.js';
@@ -145,7 +145,7 @@ function issue(root: string, extra: readonly string[] = [], env: Env = {}): Enve
 type StopAction = Extract<Action, { type: 'stop' }>;
 
 /** `action` as a stop whose message holds no command and whose ways forward are engine verbs with argument arrays. */
-function asStop(action: Action): StopAction {
+function asStop(action: NextAction): StopAction {
   assert.equal(action.type, 'stop', JSON.stringify(action));
   const stop = action as StopAction;
   assert.doesNotMatch(stop.message, COMMAND_TEXT, 'the message holds no command');
@@ -196,8 +196,9 @@ test('every section verified and nothing compiled gives run compile; a compiled 
 });
 
 test('every verb a run action carries is an engine verb the resolver lists', () => {
-  assert.deepEqual([...RUN_VERBS].sort(), ['compile', 'done', 'gate', 'verify']);
-  for (const v of RUN_VERBS) assert.ok((UX02_VERBS as readonly string[]).includes(v), v);
+  assert.deepEqual([...RUN_VERBS].sort(), ['compile', 'done', 'gate', 'submit', 'verify']);
+  // submit is the engine's own command for handing in a worker's answer, and not one of the commands a person is shown.
+  for (const v of RUN_VERBS) assert.ok((UX02_VERBS as readonly string[]).includes(v) || v === 'submit', v);
 });
 
 test('a finished paper gives stop done', async () => {
@@ -254,18 +255,21 @@ test('in a folder with no .paper/ it prints an action and creates nothing outsid
 
 // ---- the targeted requests ----
 
-test('the four targeted flags are parsed and give the temporary stop', () => {
+test('the four targeted flags are parsed: --replan and --ack give the temporary stop, and --redo and --retry do not', () => {
   const root = paper();
   const cases: Array<{ flags: string[]; verb: string; args: string[]; where: 'here' | 'terminal' }> = [
-    { flags: ['--redo', '2'], verb: 'write', args: ['2', '--force'], where: 'terminal' },
     { flags: ['--replan', '2'], verb: 'plan', args: ['2', '--force'], where: 'terminal' },
     { flags: ['--ack', '1', 'a2020'], verb: 'ack', args: ['1', 'a2020'], where: 'terminal' },
-    { flags: ['--retry'], verb: 'status', args: [], where: 'here' },
   ];
   for (const c of cases) {
     const stop = asStop(issue(root, c.flags, { CLAUDECODE: '1' }).action);
     assert.deepEqual([stop.reason, stop.code], ['needs_terminal', 'role_not_migrated'], c.flags.join(' '));
     assert.ok(offers(stop, c.verb, c.args, c.where), `${c.flags.join(' ')}: ${JSON.stringify(stop.user_can)}`);
+  }
+  // The stream answers these two itself (tests/write-action.test.ts says how).
+  for (const flags of [['--redo', '2'], ['--retry']]) {
+    const { action } = issue(root, flags, { CLAUDECODE: '1' });
+    assert.ok(!(action.type === 'stop' && action.code === 'role_not_migrated'), `${flags.join(' ')}: ${JSON.stringify(action)}`);
   }
 });
 

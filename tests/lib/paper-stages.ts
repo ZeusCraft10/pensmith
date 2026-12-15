@@ -23,6 +23,7 @@ import { computeDraftHash } from '../../bin/lib/draft-hash.js';
 import { writeExportRecord } from '../../bin/lib/export-record.js';
 import { exportBinding } from '../../bin/lib/gate-binding.js';
 import { openGate, type GateRecord } from '../../bin/lib/gates.js';
+import { importBibliography, updateLibrary } from '../../bin/lib/library.js';
 import type { NetworkMode } from '../../bin/lib/network-mode.js';
 import type { ProposedOutline } from '../../bin/lib/outline-store.js';
 import { recordReviseOutcome } from '../../bin/lib/revise-outcome.js';
@@ -128,10 +129,15 @@ export const PLANTED = 'zebra-quagga';
 /**
  * The action `next --json` hands out at a stage: a step the engine runs (its
  * verb and arguments), a stop by its code, with the step it sends to a
- * terminal when it sends one, or a question for the user by its gate, with
- * the command at whose prompt a terminal asks it.
+ * terminal when it sends one, a question for the user by its gate, with
+ * the command at whose prompt a terminal asks it, or a model's work by its
+ * role, with the command that does that work in a terminal.
  */
-export type Expected = { run: string[] } | { stop: string; terminal?: string[] } | { gate: string; terminal: string[] };
+export type Expected =
+  | { run: string[] }
+  | { stop: string; terminal?: string[] }
+  | { gate: string; terminal: string[] }
+  | { agent: string; terminal: string[] };
 
 export interface Stage {
   name: string;
@@ -150,6 +156,18 @@ export interface Stage {
 }
 
 const noDraft = (status: string): string => paper({ 1: { status, draft: null, record: null } });
+
+/**
+ * `root` with what a drafter of section 1 is asked from: its bibliography in
+ * LIBRARY.json, as research leaves it, and a plan with the section's title,
+ * as planning writes one.
+ */
+export async function readyToDraft(root: string): Promise<string> {
+  await updateLibrary(root, (lib, at) => importBibliography(lib, A2020, at, 'CITATIONS.bib'));
+  const plan = join(sectionFolder(root, 1), 'PLAN.md');
+  writeFileSync(plan, readFileSync(plan, 'utf8').replace('\nslug: ', '\ntitle: Introduction\nslug: '));
+  return root;
+}
 const unresolved = (...citations: Array<{ citekey?: string; reason: string; retryable?: boolean }>): string =>
   paper({ 1: { status: 'failed', record: { citations: citations.map((c) => ({ citekey: 'a2020', verdict: 'UNRESOLVED' as const, ...c })) } } });
 
@@ -426,7 +444,7 @@ export const JOURNEY: readonly Stage[] = [
   },
   { name: 'an older layout, set to stop after research', build: olderLayoutStoppingAfterResearch, expects: { stop: 'stopped_after_research' } },
   { name: 'a section not planned', build: () => noDraft('stub'), expects: inTerminal('plan', '1') },
-  { name: 'a section planned', build: () => noDraft('planned'), expects: inTerminal('write', '1') },
+  { name: 'a section planned', build: () => readyToDraft(noDraft('planned')), expects: { agent: 'section-drafter', terminal: ['write', '1'] } },
   { name: 'a section drafted', build: () => paper({ 1: { status: 'written' } }), expects: { run: ['verify', '1'] } },
   { name: 'a section drafted, in a folder with a name longer than any the engine makes', build: draftedUnderLongSlug, expects: { run: ['verify', '1'] } },
   {
@@ -436,8 +454,8 @@ export const JOURNEY: readonly Stage[] = [
   },
   {
     name: 'a placeholder draft to replace',
-    build: () => paper({ 1: { status: 'failed', draft: PLACEHOLDER_DRAFT, record: PLACEHOLDER_RECORD } }),
-    expects: inTerminal('write', '1', '--force'),
+    build: () => readyToDraft(paper({ 1: { status: 'failed', draft: PLACEHOLDER_DRAFT, record: PLACEHOLDER_RECORD } })),
+    expects: { agent: 'section-drafter', terminal: ['write', '1', '--force'] },
   },
   // A registry that did not answer is asked again: the next step is verify, with the network on.
   {
