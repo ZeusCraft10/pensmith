@@ -63,6 +63,25 @@ test('outside a paper workspace the hook prints nothing and creates nothing', ()
   assert.deepEqual(readdirSync(project).sort(), before, 'hook must not create files in an unrelated project');
 });
 
+test('a .paper/ folder that holds no pensmith file is not called a pensmith workspace', () => {
+  // Other tools keep a .paper/ folder too, and `pensmith status` there says
+  // there is no paper: the hook says nothing either.
+  const foreign: Array<[string, Record<string, string>]> = [
+    ['another tool’s settings', { 'settings.json': '{"tool":"other"}' }],
+    ['an empty settings file', { 'settings.json': '{}' }],
+    ['another tool’s database', { 'index.db': 'other tool data' }],
+    ['nothing at all', {}],
+  ];
+  for (const [what, files] of foreign) {
+    const project = tmp('foreign');
+    mkdirSync(join(project, '.paper'));
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(project, '.paper', name), text);
+    const r = runHook({ processCwd: project, stdin: hookInput(project) });
+    assert.equal(r.status, 0, `${what}: stderr ${r.stderr}`);
+    assert.equal(r.stdout, '', `a .paper/ holding ${what} was announced as a pensmith workspace`);
+  }
+});
+
 test('inside a paper workspace the hook gives Claude the router\'s next step as additionalContext', async () => {
   const root = await paperWorkspace(2);
   const expected = await resolveNextAction(root);

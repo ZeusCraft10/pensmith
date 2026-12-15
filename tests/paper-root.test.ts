@@ -18,6 +18,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runCli, startedPaper } from './lib/export-fixture.js';
+import { hookInput, runHook } from './lib/hook.js';
 import { INTAKE_ANSWERS, INTAKE_ANSWERS_JSON } from './lib/intake-answers.js';
 
 function tmp(prefix: string): string {
@@ -223,4 +224,52 @@ test('a .paper link left in a folder above blocks nothing below it: status finds
   const own = runCli(['status'], shared);
   assert.equal(own.status, 2, own.stdout + own.stderr);
   assert.match(own.stderr, /refused to read .*\.paper.*symbolic link/, own.stdout + own.stderr);
+});
+
+/** A paper as a first `new` leaves it when it stops at its model step (.gitignore, PROJECT.md, an empty SESSION.log), with `notes/` in it. */
+function startedWithNoAnswers(): string {
+  const p = tmp('no-answers');
+  mkdirSync(join(p, '.paper'));
+  writeFileSync(join(p, '.paper', '.gitignore'), '*.local\nsources/\n');
+  writeFileSync(join(p, '.paper', 'PROJECT.md'), '# Attention\n\n## Assignment\n\nWrite a 2000-word essay on attention mechanisms.\n');
+  writeFileSync(join(p, '.paper', 'SESSION.log'), '');
+  mkdirSync(join(p, 'notes'));
+  return p;
+}
+
+test('a paper whose first new stopped before its answers is found from a subfolder and from inside .paper/', () => {
+  const p = startedWithNoAnswers();
+  const notes = join(p, 'notes');
+
+  const status = runCli(['status'], notes);
+  assert.equal(status.status, 2, status.stdout + status.stderr);
+  assert.ok(status.stdout.includes(`the paper in ${realpathSync(p)} was started and has no answers yet`), status.stdout);
+  assert.ok(status.stdout.includes(`run \`pensmith new\` in ${realpathSync(p)}`), status.stdout);
+
+  const bare = runCli([], notes);
+  assert.equal(bare.status, 2, bare.stdout + bare.stderr);
+  assert.equal(existsSync(join(notes, '.paper')), false, 'bare pensmith started no paper in notes');
+
+  const hook = runHook({ processCwd: notes, stdin: hookInput(notes), env: { PENSMITH_NO_LLM: '1' } });
+  assert.equal(hook.status, 0, hook.stderr);
+  assert.match(hook.stdout, /pensmith academic-paper workspace/, 'a session opened in notes is told about the paper');
+
+  const inside = runCli(['new', '--answers', INTAKE_ANSWERS_JSON], join(p, '.paper'));
+  assert.equal(inside.status, 0, inside.stdout + inside.stderr);
+  assert.ok(existsSync(join(p, '.paper', 'STATE.json')), 'new run inside .paper/ works on the paper');
+  assert.equal(existsSync(join(p, '.paper', '.paper')), false, 'no .paper/.paper/ was made');
+});
+
+test('a first new that stopped at its model step leaves a paper a subfolder finds', () => {
+  // Where `new` stops without a key changes once intake runs through the
+  // action stream; the paper built by hand above keeps the rule tested then.
+  const p = tmp('stopped');
+  writeFileSync(join(p, 'assignment.txt'), 'Write a 2000-word essay on attention mechanisms.\n');
+  const first = runCli(['new'], p, { PENSMITH_NO_LLM: '' });
+  assert.equal(first.status, 1, first.stdout + first.stderr);
+  mkdirSync(join(p, 'notes'));
+  const status = runCli(['status'], join(p, 'notes'));
+  assert.equal(status.status, 2, status.stdout + status.stderr);
+  assert.ok(status.stdout.includes(`the paper in ${realpathSync(p)}`), `status names the paper\n${status.stdout}`);
+  assert.doesNotMatch(status.stdout, /no active paper/, status.stdout);
 });

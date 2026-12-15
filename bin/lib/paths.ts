@@ -334,8 +334,13 @@ export function isInPaperFolder(p: string): boolean {
   return path.resolve(p).split(path.sep).some(isPaperFolderName);
 }
 
-/** Files only pensmith keeps in a paper folder, there while an intake is under way too. */
-const PAPER_FILES = ['INTAKE.json', 'INTAKE.pending.json', 'OUTLINE.json', 'LIBRARY.json'];
+/**
+ * Files only pensmith keeps in a paper folder, there while an intake is under
+ * way too. PROJECT.md is the first one `pensmith new` keeps: a first run that
+ * stops at its model step (no key) leaves it and nothing else of the intake,
+ * and that folder is a paper all the same.
+ */
+export const PAPER_FILES: readonly string[] = ['INTAKE.json', 'INTAKE.pending.json', 'PROJECT.md', 'OUTLINE.json', 'LIBRARY.json'];
 
 /**
  * Whether pensmith's STATE.json is in `dotPaper`, a folder named .paper, or
