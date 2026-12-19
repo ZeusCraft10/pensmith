@@ -51,7 +51,7 @@ export interface CrossrefItem {
   ISBN?: string[];
 }
 
-/** Crossref's work types as CSL types; an unlisted type is a generic document. */
+/** Crossref's work types as CSL types; an unlisted type is a generic document (see cslTypeOf). */
 const CSL_TYPE: Readonly<Record<string, string>> = {
   'journal-article': 'article-journal',
   'book-chapter': 'chapter',
@@ -69,6 +69,18 @@ const CSL_TYPE: Readonly<Record<string, string>> = {
   'reference-entry': 'entry',
   standard: 'standard',
 };
+
+/**
+ * The CSL type of a Crossref work. Wiley (among others) files the chapters of a
+ * book as type `other`; with a container and an ISBN such a work is one of the
+ * book's chapters, whose ISBN is the book's, and not a document of its own.
+ * Only `other` is read so: a `proceedings` or `book-set` record, also unlisted,
+ * is a whole volume whose container is its series and whose ISBN is its own.
+ */
+function cslTypeOf(item: CrossrefItem, hasIsbn: boolean): string {
+  if (item.type === 'other' && hasIsbn && allStrings(item['container-title']).length > 0) return 'chapter';
+  return CSL_TYPE[item.type ?? ''] ?? 'document';
+}
 
 /**
  * The work's container and the book series it is in. A part of a book (by its
@@ -115,7 +127,7 @@ export function candidateFromCrossref(item: CrossrefItem): SourceCandidate | nul
   const year = parseYear(item);
   const isbn = (item.ISBN ?? []).map((i) => normalizeIsbn(i)).find((i): i is string => i !== null);
   const arxiv = arxivFromDoi(doi);
-  const cslType = CSL_TYPE[item.type ?? ''] ?? 'document';
+  const cslType = cslTypeOf(item, isbn !== undefined);
 
   return withCitekey({
     source: 'crossref',

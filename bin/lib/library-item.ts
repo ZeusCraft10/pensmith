@@ -33,6 +33,8 @@ interface IdFields {
   isbn?: string | null | undefined;
   /** The work's CSL type, which says whether an ISBN is its own. */
   type?: string | null | undefined;
+  /** The title of the container the work is in, which says the same for a work of no specific type. */
+  container?: string | null | undefined;
 }
 
 // CSL types of a part of a book: a chapter, a conference paper, an entry of a
@@ -57,11 +59,24 @@ export function isbnNamesContainer(type: unknown): boolean {
 }
 
 /**
- * `own`, then the `recorded` keys of other records of the work, each once.
- * A part of a book is not known by a recorded ISBN, which is the book's.
+ * Whether the ISBN of a work with these identifiers is its container's, not its
+ * own. A part of a book says so by its type (isbnNamesContainer). So does a
+ * work of no specific type (a CSL `document`, what an unknown registry type
+ * becomes) that sits in a container and has a DOI of its own: it is one of the
+ * container's parts, and every other part has the same ISBN. A work of a
+ * specific type keeps its ISBN: Crossref files a whole book in a series under
+ * the series as its container.
  */
-function withRecorded(own: readonly string[], recorded: readonly string[], type: unknown): string[] {
-  return [...new Set([...own, ...(isbnNamesContainer(type) ? recorded.filter((k) => !k.startsWith('isbn:')) : recorded)])];
+function isbnIsContainers(w: IdFields): boolean {
+  return isbnNamesContainer(w.type) || (w.type === 'document' && !!w.container && !!w.doi);
+}
+
+/**
+ * `own`, then the `recorded` keys of other records of the work, each once. A
+ * part of a book is not known by a recorded ISBN, which is the book's.
+ */
+function withRecorded(own: readonly string[], recorded: readonly string[], w: IdFields): string[] {
+  return [...new Set([...own, ...(isbnIsContainers(w) ? recorded.filter((k) => !k.startsWith('isbn:')) : recorded)])];
 }
 
 /** The identity keys of a work with these identifiers, most reliable first. */
@@ -78,7 +93,7 @@ export function identityKeys(ids: IdFields): string[] {
   add(pmid && `pmid:${pmid}`);
   const pmcid = ids.pmcid ? normalizePmcid(ids.pmcid) : null;
   add(pmcid && `pmcid:${pmcid}`);
-  if (!isbnNamesContainer(ids.type)) {
+  if (!isbnIsContainers(ids)) {
     for (const raw of isbnsIn(ids.isbn ?? '')) {
       const isbn = normalizeIsbn(raw);
       add(isbn && `isbn:${isbn13(isbn)}`);
@@ -89,8 +104,8 @@ export function identityKeys(ids: IdFields): string[] {
 
 /** The identity keys of a research candidate: its own, then those of records merged into it. */
 export function candidateIdentities(c: SourceCandidate): string[] {
-  const own = identityKeys({ doi: c.doi, arxiv: c.arxiv, pmid: c.pmid, pmcid: c.pmcid, isbn: c.isbn, type: c.csl_type });
-  return withRecorded(own, c.also_known_as ?? [], c.csl_type);
+  const ids = { doi: c.doi, arxiv: c.arxiv, pmid: c.pmid, pmcid: c.pmcid, isbn: c.isbn, type: c.csl_type, container: c.container_title };
+  return withRecorded(identityKeys(ids), c.also_known_as ?? [], ids);
 }
 
 /**
@@ -99,8 +114,8 @@ export function candidateIdentities(c: SourceCandidate): string[] {
  * for it.
  */
 export function itemIdentities(item: LibraryItem): string[] {
-  const own = identityKeys({ doi: item.DOI, arxiv: item.custom.arxiv, pmid: item.PMID, pmcid: item.PMCID, isbn: item.ISBN, type: item.type });
-  return withRecorded(own, item.custom.identities, item.type);
+  const ids = { doi: item.DOI, arxiv: item.custom.arxiv, pmid: item.PMID, pmcid: item.PMCID, isbn: item.ISBN, type: item.type, container: item['container-title'] };
+  return withRecorded(identityKeys(ids), item.custom.identities, ids);
 }
 
 /**
@@ -174,6 +189,12 @@ export function itemFromCandidate(
   return item;
 }
 
+/** The container title a parsed entry gives (citation-js gives the first of a list), or undefined. */
+function containerOf(v: unknown): string | undefined {
+  const first = Array.isArray(v) ? v[0] : v;
+  return typeof first === 'string' && first !== '' ? first : undefined;
+}
+
 // CSL keys citation-js adds to a parsed entry that are not bibliographic.
 const PARSE_ONLY_KEYS: ReadonlySet<string> = new Set(['_graph', 'id', 'citation-key', 'custom']);
 
@@ -225,6 +246,7 @@ export function itemFromBibEntry(
         pmcid: typeof item['PMCID'] === 'string' ? (item['PMCID'] as string) : undefined,
         isbn: typeof item['ISBN'] === 'string' ? (item['ISBN'] as string) : f['isbn'],
         type,
+        container: containerOf(item['container-title']),
       }),
       retracted,
       bibtex: text,

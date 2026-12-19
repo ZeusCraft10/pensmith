@@ -744,7 +744,7 @@ export function importCslJson(lib: Library, items: unknown[], at: string, file: 
       title: str('title') ?? '',
       custom: {
         ...(arxiv ? { arxiv } : {}),
-        identities: identityKeys({ doi: str('DOI'), arxiv, pmid: str('PMID'), pmcid: str('PMCID'), isbn: str('ISBN'), type: str('type') }),
+        identities: identityKeys({ doi: str('DOI'), arxiv, pmid: str('PMID'), pmcid: str('PMCID'), isbn: str('ISBN'), type: str('type'), container: str('container-title') }),
         provenance: [{ source: 'csl-json', file, at }],
         added_at: at,
       },

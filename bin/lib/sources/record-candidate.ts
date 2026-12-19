@@ -43,6 +43,16 @@ function cslNameFromWork(n: WorkName): CslName | null {
 }
 
 /**
+ * The CSL type of a work an agency typed `type`. One it left generic (`other`,
+ * `document` or nothing) that sits in a container and carries an ISBN is a
+ * chapter of that book, whose ISBN is the book's.
+ */
+function cslTypeOf(type: string | undefined, inBook: boolean): string {
+  const generic = !type || type === 'other' || type === 'document';
+  return generic && inBook ? 'chapter' : type || 'document';
+}
+
+/**
  * The candidate for a work `record` describes, as `source`: authors (or, for
  * an edited volume, its editors), title, year, type and container.
  */
@@ -60,6 +70,7 @@ function candidateOf(
   const year = record.years.find((y) => y >= 1800);
   const shown = filedUnder.map(displayName);
   const arxiv = arxivFromDoi(doi);
+  const isbn = extra.isbn ? normalizeIsbn(extra.isbn) : null;
   return withCitekey({
     source,
     id: doi,
@@ -69,8 +80,8 @@ function candidateOf(
     names: authors,
     ...(authors.length === 0 ? { editors } : {}),
     ...(year !== undefined ? { year } : {}),
-    ...definedFields({ arxiv, isbn: extra.isbn ? normalizeIsbn(extra.isbn) : null, abstract: extra.abstract }),
-    csl_type: extra.type || 'document',
+    ...definedFields({ arxiv, isbn, abstract: extra.abstract }),
+    csl_type: cslTypeOf(extra.type, record.venues[0] !== undefined && isbn !== null),
     ...definedFields({ container_title: record.venues[0], publisher: extra.publisher }),
     retracted: false,
     last_verified: new Date().toISOString(),
