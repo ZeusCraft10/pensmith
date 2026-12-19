@@ -421,15 +421,13 @@ for (const [owner, why, envOf] of [
     const below = join(root, 'np', 'sub');
     mkdirSync(below, { recursive: true });
     const before = fileHashes(join(root, '.paper'));
-    // The refusal is the dispatcher's, made before anything that depends on the host runs, and only the remedy it ends with is the host's own.
-    // So every request is run in a terminal, and in both tiers the two that reach the refusal from different call sites: the action stream's flags and `submit`, a plumbing command.
+    // Every request is run in both tiers: a branch that handled one flag or `submit --dry-run` ahead of the refusal, for one host only, would answer about a folder that is no paper.
+    // Only the remedy the refusal ends with is the host's own.
     const dir = realpathSync(root);
-    const retry = ['next', '--json', '--retry'];
-    const submit = ['submit', id];
-    const others = [['next', '--json', '--redo', '1'], ['next', '--json', '--replan', '1'], ['next', '--json', '--ack', '1', 'a2020'], ['submit', id, '--dry-run']];
-    for (const [tier, host, remedy, requests] of [
-      ['in a terminal', {}, `Run pensmith in ${dir} to work on it`, [retry, submit, ...others]],
-      ['inside Claude Code', INSIDE_CLAUDE_CODE, `Open Claude Code in ${dir} to work on it`, [retry, submit]],
+    const requests = [['next', '--json', '--retry'], ['next', '--json', '--redo', '1'], ['next', '--json', '--replan', '1'], ['next', '--json', '--ack', '1', 'a2020'], ['submit', id], ['submit', id, '--dry-run']];
+    for (const [tier, host, remedy] of [
+      ['in a terminal', {}, `Run pensmith in ${dir} to work on it`],
+      ['inside Claude Code', INSIDE_CLAUDE_CODE, `Open Claude Code in ${dir} to work on it`],
     ] as const) {
       for (const args of requests) {
         const label = `${tier}: pensmith ${args.join(' ')}`;

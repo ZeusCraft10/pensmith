@@ -247,10 +247,8 @@ test('the stop for a step the stream does not hand out says so of that step, not
     // Inside Claude Code, where research's decision about its scope is such a stop too.
     const expected = stage.insideClaudeCode ?? stage.expects;
     if (!('stop' in expected) || expected.stop !== 'role_not_migrated') continue;
-    // One call: `issue` (the test above) checks that a stop is printed alone and the same when asked again.
-    const printed = cli(await stage.build(), ['next', '--json', ...(stage.flags ?? [])], { ...stage.env, CLAUDECODE: '1' });
-    assert.equal(printed.status, 0, `${stage.name}\n${printed.stdout}${printed.stderr}`);
-    const stop = asStop(EnvelopeSchema.parse(JSON.parse(printed.stdout)).action);
+    // `issue` holds every stop to the shared checks inside Claude Code too: printed alone, the same when asked again, nothing written.
+    const stop = asStop(issue(await stage.build(), stage.flags, { ...stage.env, CLAUDECODE: '1' }).action);
     assert.equal(stop.code, 'role_not_migrated', stage.name);
     assert.match(stop.message, words, stage.name);
     assert.doesNotMatch(stop.message, /a step that needs one/, stage.name);
