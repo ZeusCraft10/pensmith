@@ -13,6 +13,7 @@ import { runPass3, type Pass3Result } from '../bin/lib/verify/pass3.js';
 import { _resetWarnedForTest } from '../bin/lib/http.js';
 import { listOaPdfs, showPass3, useMockRegistries, withPublicDns } from './lib/mock-registries.js';
 import { textPdf } from './lib/pdf-fixture.js';
+import { LIGATURE_SPLIT_LINES } from './lib/ligature-split-lines.js';
 import { VISIBLE_ISLANDS_CSL } from './lib/verify-cli.js';
 
 const mockAgent = useMockRegistries('pensmith-pass3-dashes-');
@@ -50,21 +51,7 @@ test('pass 3: a quotation that drops the minus sign of a number the PDF prints w
 
 test('pass 3: a quotation of a word the PDF splits after a ligature is OK', async () => {
   const results = await pass3Of(
-    [
-      'greater fl exibility in designs, defi nitions, ',
-      'outcomes, and analytical modes; when ',
-      'Corollary 4: The greater the ',
-      'fl exibility in designs, defi nitions, ',
-      'outcomes, and analytical modes in ',
-      'a scientifi c fi eld, the less likely the ',
-      'research fi ndings are to be true. ',
-      'Confl icts of interest and prejudice may ',
-      'increase bias, u. Confl icts of interest ',
-      'Commercially available \u201Cdata mining\u201D ',
-      'packages actually are proud of their ',
-      'ability to yield statistically signifi cant ',
-      'results through data dredging. In the ',
-    ],
+    LIGATURE_SPLIT_LINES,
     section(
       'The greater the flexibility in designs, definitions, outcomes, and analytical modes in a scientific field, the less likely the research findings are to be true',
       'ability to yield statistically significant results through data dredging',

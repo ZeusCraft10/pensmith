@@ -6,8 +6,13 @@
 // quoting and PDF text extraction make:
 //
 //   - case, punctuation, quote marks, accents, ligatures and soft hyphens;
-//   - which dash prints a number's minus sign (a hyphen, a minus sign, an en
-//     dash): the sign itself must be kept, so "was 0.42" is not "was –0.42";
+//   - which dash prints a number's minus sign (a hyphen, a minus sign, or any
+//     dash: an en dash, an em dash, a figure dash): the sign itself must be
+//     kept, so "was 0.42" is not "was –0.42". A dash right after a letter or a
+//     digit is a range's or a compound's ("12–15", "COVID-19", "3--20"), and so
+//     is a typographic dash right after a percent or degree sign, a closing
+//     bracket or a marker ("5%–10%", "(Table 1)—42 percent"): they sign
+//     nothing. A range may end in a negative number ("5–-20");
 //   - a word hyphenated across a line break ("trans-\nformer");
 //   - word spacing, a bounded number of times per quotation: pdf.js runs words
 //     together ("isto findholesin"), and a scan or a font's kerning splits
@@ -164,19 +169,28 @@ function clean(text: string, role: 'source' | 'quote', plainDigits = 0): string 
 // Chinese and Japanese are written without spaces, so each character is a word.
 const CJK = String.raw`\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}`;
 // What may print a minus sign: a hyphen, or a dash (U+2010 to U+2015, the
-// figure and en dashes among them). `clean` leaves these dashes as they are,
-// because a dash also sets a clause off (CLAUSE_MARK) and is read as that.
+// figure, en and em dashes among them). `clean` leaves these dashes as they
+// are, because a dash also sets a clause off (CLAUSE_MARK) and is read as that.
 const DASH = String.raw`\-\u2010-\u2015`;
-// A word (letters, with any combining marks), a number (with a sign when it
-// does not follow a letter, a digit or a dash, and with its decimal or
-// thousands separators), or a symbol whose loss changes a statement (50% /
-// 50, p < .05). A run of dashes typed before a number in running text is one
-// sign (Pandoc prints "--" as an en dash), so a quotation that drops it or
-// adds it is refused; "12-15", "COVID-19" and "3--20" hold none.
+// A dash that follows a letter or a digit, or a run of hyphens that does, is
+// the dash of a range or a compound ("12-15", "COVID-19", "3--20"), not a sign.
+const AFTER_WORD = String.raw`[\p{L}\p{N}]|[\p{L}\p{N}]-+`;
+// A percent, degree or closing bracket, or a marker token (spaces aside),
+// ends what stands before it: a typographic dash after it joins or sets off
+// ("5%–10%", "(Table 1)—42 percent"), it does not sign. A hyphen or a
+// minus sign there stays a sign, as it always was: "(mmol/L)−0.42".
+const AFTER_CLOSER = String.raw`[%‰°)\]]|\uE001\s*`;
+// A word (letters, with any combining marks), a number (with a sign when the
+// dashes before it are not a range's, and with its decimal or thousands
+// separators), or a symbol whose loss changes a statement (50% / 50, p < .05).
+// A run of dashes typed before a number in running text is one sign (Pandoc
+// prints "--" as an en dash), so a quotation that drops it or adds it is
+// refused; "12-15", "COVID-19" and "3--20" hold none. A range that ends in a
+// negative number ("5–-20", "−0.61–−0.23") keeps the sign after its dash.
 const TOKEN = new RegExp(
   String.raw`\uE000[\uE010-\uE01B]*\uE001|` +
   String.raw`[${CJK}]|(?:(?![${CJK}])\p{L})(?:(?![${CJK}])[\p{L}\p{M}])*` +
-  String.raw`|(?:(?<![\p{L}\p{N}${DASH}])(?:[${DASH}]+|\+))?\p{N}+(?:[.,]\p{N}+)*` +
+  String.raw`|(?:(?=[${DASH}+])(?<!${AFTER_WORD})(?:(?<!${AFTER_CLOSER})|(?=[-+]))(?:[${DASH}]+|\+))?\p{N}+(?:[.,]\p{N}+)*` +
   '|[%‰<>=≤≥≠≈±×÷$€£¥°&]',
   'gu',
 );

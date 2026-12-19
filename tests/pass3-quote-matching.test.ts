@@ -15,6 +15,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { matchQuote, prepareSource } from '../bin/lib/verify/quote-match.js';
 import { extractPdfText } from '../bin/lib/pdf-text.js';
+import { LIGATURE_SPLIT_LINES } from './lib/ligature-split-lines.js';
 
 // The verdict Pass 3 gives once it has the source's text (runPass3 calls matchQuote).
 const verdict = (quote: string, source: string): string => (matchQuote(quote, source).found ? 'OK' : 'NOT_FOUND');
@@ -364,6 +365,63 @@ test('a dash that is no sign stays no sign, in a range, a compound or a spaced d
   assert.equal(verdict('the dose ranged from 3--30 mg per day in all arms', 'The dose ranged from 3–20 mg per day in all arms.'), 'NOT_FOUND');
 });
 
+// A range's own dash does not stop the sign of the number after it: "5–-20"
+// and "−0.61–−0.23" end in a negative number, and so does a negative value
+// after an unspaced em dash. Only the dash that follows a letter or a digit
+// is the range's.
+test('a minus sign that follows a range dash or an em dash is a sign, and a quotation cannot drop it', () => {
+  const cases: Array<[source: string, dropped: string[], kept: string[]]> = [
+    [
+      'The difference was \u22120.61\u2013\u22120.23 units in the treated arm.',
+      ['the difference was \u22120.61\u20130.23 units in the treated arm', 'the difference was -0.61-0.23 units in the treated arm'],
+      ['the difference was \u22120.61\u2013\u22120.23 units in the treated arm', 'the difference was -0.61\u2013-0.23 units in the treated arm'],
+    ],
+    [
+      'Samples kept at 5\u2013-20 \u00B0C until analysis began.',
+      ['samples kept at 5\u201320 \u00B0C until analysis began', 'samples kept at 5-20 \u00B0C until analysis began'],
+      ['samples kept at 5\u2013-20 \u00B0C until analysis began', 'samples kept at 5\u2013\u221220 \u00B0C until analysis began'],
+    ],
+    [
+      'The effect was negative\u2014\u22120.42 units on average.',
+      ['the effect was negative\u20140.42 units on average', 'the effect was negative 0.42 units on average'],
+      ['the effect was negative\u2014\u22120.42 units on average', 'the effect was negative\u2014-0.42 units on average'],
+    ],
+  ];
+  for (const [source, dropped, kept] of cases) {
+    for (const q of dropped) assert.equal(matchQuote(q, source).found, false, `sign dropped: ${q}`);
+    for (const q of kept) assert.equal(matchQuote(q, source).found, true, `sign kept: ${q}`);
+  }
+});
+
+// A dash after a percent sign, a degree sign or a closing bracket joins what
+// stands before it to what stands after it, as a dash after a number does. A
+// source may print it spaced or break the line after it.
+test('a dash after a percent sign, a degree sign or a closing bracket is no sign', () => {
+  assert.equal(verdict('rates of 5%\u201310% were seen in the trial', 'Rates of 5% \u2013 10% were seen in the trial.'), 'OK');
+  assert.equal(verdict('rates of 5%\u201310% were seen in the trial', 'Rates of 5%\u2013\n10% were seen in the trial.'), 'OK');
+  assert.equal(verdict('rates of 5% \u2013 10% were seen in the trial', 'Rates of 5%\u201310% were seen in the trial.'), 'OK');
+  assert.equal(verdict('angles of 20\u00B0\u201330\u00B0 were used in the test', 'Angles of 20\u00B0 \u2013 30\u00B0 were used in the test.'), 'OK');
+  assert.equal(verdict('42 percent of patients responded to treatment', 'Most improved (Table 1)\u201442 percent of patients responded to treatment.'), 'OK');
+  assert.equal(verdict('42 percent of patients responded to treatment', 'Most improved [see Table 1]\u201442 percent of patients responded to treatment.'), 'OK');
+  // A reference or footnote marker ends what stands before it too.
+  assert.equal(verdict('42 percent of patients responded to treatment', 'Most improved [12]\u201442 percent of patients responded to treatment.'), 'OK');
+  assert.equal(verdict('42 percent of patients responded to treatment', 'Most improved.\u00B3\u201442 percent of patients responded to treatment.'), 'OK');
+  // A sign after the range's own dash still counts, and a sign after a space does too.
+  assert.equal(verdict('rates of 5%\u201310% were seen in the trial', 'Rates of 5%\u2013\u221210% were seen in the trial.'), 'NOT_FOUND');
+  assert.equal(verdict('rates of 5%\u201310% were seen in the trial', 'Rates of 5% \u221210% were seen in the trial.'), 'NOT_FOUND');
+});
+
+// Only a typographic dash is read as a range's or a clause's after a closing
+// bracket, a percent or a degree sign. A hyphen or a minus sign there was a
+// sign before, and a quotation may still not drop it.
+test('a hyphen or a minus sign after a closing bracket is still a sign', () => {
+  for (const d of ['-', '\u2212']) {
+    const source = `Change in glucose (mmol/L)${d}0.42 units was seen at week 26.`;
+    assert.equal(matchQuote('change in glucose (mmol/L) 0.42 units was seen at week 26', source).found, false, `U+${d.charCodeAt(0).toString(16)}: sign dropped after a bracket`);
+    assert.equal(matchQuote('change in glucose (mmol/L)\u22120.42 units was seen at week 26', source).found, true, `U+${d.charCodeAt(0).toString(16)}: sign kept after a bracket`);
+  }
+});
+
 // A dash is also the punctuation that sets a clause off, and a negation may be
 // left out of a quotation by an ellipsis only in such a clause. Reading a dash
 // as a minus must not stop it from being one.
@@ -379,25 +437,10 @@ test('an ellipsis may still leave out a negation in a clause set off by dashes',
 // A word a PDF splits after a ligature is read whole
 // ---------------------------------------------------------------------------
 
-// The lines are the text pdf.js extracts from the printable PDF of J. P. A.
-// Ioannidis, "Why Most Published Research Findings Are False", PLoS Medicine
-// 2(8): e124 (2005), which is open access under the Creative Commons
-// Attribution licence. Its font leaves a space after the fi and fl ligatures.
-const LIGATURE_SPLIT_SOURCE = [
-  'greater fl exibility in designs, defi nitions, ',
-  'outcomes, and analytical modes; when ',
-  'Corollary 4: The greater the ',
-  'fl exibility in designs, defi nitions, ',
-  'outcomes, and analytical modes in ',
-  'a scientifi c fi eld, the less likely the ',
-  'research fi ndings are to be true. ',
-  'Confl icts of interest and prejudice may ',
-  'increase bias, u. Confl icts of interest ',
-  'Commercially available “data mining” ',
-  'packages actually are proud of their ',
-  'ability to yield statistically signifi cant ',
-  'results through data dredging. In the ',
-].join('\n');
+// The lines are the text pdf.js extracts from the printable PDF of an open
+// access paper (tests/lib/ligature-split-lines.ts, which credits it). Its font
+// leaves a space after the fi and fl ligatures.
+const LIGATURE_SPLIT_SOURCE = LIGATURE_SPLIT_LINES.join('\n');
 
 test('a word split after a ligature is found whole, and the match says word spacing was set aside', () => {
   const corollary = 'The greater the flexibility in designs, definitions, outcomes, and analytical modes in a scientific field, the less likely the research findings are to be true';
