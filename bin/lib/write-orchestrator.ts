@@ -218,7 +218,7 @@ export async function runAllSections(
       plans.delete(e.slug);
       unusable.push({
         slug: e.slug, n, status: 'failed', unusablePlan: true, exitCode: EXIT_REFUSED,
-        error: `its PLAN.md's wave: override cannot be used (${e.message.replace(/^scheduler: /, '')}); remove the wave: line from its PLAN.md, or set it at or above that wave`,
+        error: `its PLAN.md's wave: override cannot be used (${e.message.replace(/^scheduler: /, '')}); ${e.fix}`,
       });
     }
   }

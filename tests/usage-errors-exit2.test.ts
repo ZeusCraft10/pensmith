@@ -165,6 +165,34 @@ test('a PLAN.md whose wave override is huge is drafted in that wave; write does 
   assert.deepEqual(completed, [1, 99999999999]);
 });
 
+test('a PLAN.md whose wave override is no whole wave number fails its own section, and the one that depends on it is not drafted beside it', async () => {
+  const withWave = async (slug: string, wave: string): Promise<{ root: string; r: ReturnType<typeof runCli> }> => {
+    const root = await paper(true);
+    const plan = join(root, '.paper', 'sections', slug, 'PLAN.md');
+    writeFileSync(plan, readFileSync(plan, 'utf8').replace('status: planned', `status: planned\nwave: ${wave}`));
+    return { root, r: runCli(['write', '--yolo'], root) };
+  };
+  const drafted = (root: string, slug: string): boolean => existsSync(join(root, '.paper', 'sections', slug, 'DRAFT.md'));
+
+  // Nothing depends on it: only that section fails, and the other is drafted.
+  const alone = await withWave('02-mass', '1000000000000000000000');
+  assert.equal(alone.r.status, 2, `a refusal for that section, not a crash:\n${alone.r.stdout}${alone.r.stderr}`);
+  assert.doesNotMatch(alone.r.stderr, /\n\s+at .+:\d+:\d+/, `no stack trace:\n${alone.r.stderr}`);
+  assert.ok(drafted(alone.root, '01-arrays'), `section 1 is drafted:\n${alone.r.stdout}${alone.r.stderr}`);
+  assert.equal(drafted(alone.root, '02-mass'), false);
+  assert.match(alone.r.stdout + alone.r.stderr, /mass[\s\S]*not a wave a section can be written in/);
+
+  // Another section depends on it: both are left undrafted, not drafted in one wave.
+  for (const wave of ['9007199254740992', '9007199254740991']) {
+    const first = await withWave('01-arrays', wave);
+    assert.equal(first.r.status, 2, `${wave}:\n${first.r.stdout}${first.r.stderr}`);
+    assert.equal(drafted(first.root, '01-arrays'), false, wave);
+    assert.equal(drafted(first.root, '02-mass'), false, `${wave}: mass is blocked, not drafted in arrays' wave:\n${first.r.stdout}`);
+    assert.doesNotMatch(first.r.stderr, /\n\s+at .+:\d+:\d+/, `no stack trace:\n${first.r.stderr}`);
+    assert.match(first.r.stdout + first.r.stderr, /arrays[\s\S]*wave/);
+  }
+});
+
 test('write --max-parallel that is not a whole number from 1 to 99 is refused with exit 2, in a terminal and inside Claude Code', async () => {
   const root = await paper(true);
   for (const env of [{}, { CLAUDECODE: '1' }]) {

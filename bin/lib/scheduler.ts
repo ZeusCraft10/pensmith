@@ -61,12 +61,37 @@ export function kahnOrder(
   return { order, residual: [...indegree.keys()] };
 }
 
-/** A section's `wave:` override that its dependencies make impossible; `slug` names the section. */
+/**
+ * A section's `wave:` override that its dependencies make impossible, or that
+ * is no wave number a section can be told from the next; `slug` names the
+ * section, and `fix` what to do about its PLAN.md.
+ */
 export class WaveOverrideError extends Error {
-  constructor(readonly slug: string, message: string) {
+  constructor(
+    readonly slug: string,
+    message: string,
+    readonly fix = 'remove the wave: line from its PLAN.md, or set it at or above that wave',
+  ) {
     super(message);
     this.name = 'WaveOverrideError';
   }
+}
+
+const SMALLER_WAVE = 'remove the wave: line from its PLAN.md, or set it to a smaller number';
+
+/**
+ * The section whose `wave:` override put `deps`' last wave where it is: the
+ * one among them that ends latest, or, where that one was only lifted past a
+ * dependency, the one that dependency traces back to.
+ */
+function overrideBehind(nodes: ReadonlyMap<string, SectionNode>, deps: readonly string[]): SectionNode {
+  let holder = deps.map((d) => nodes.get(d)!).reduce((a, b) => (b.computed_wave > a.computed_wave ? b : a));
+  while (holder.wave_override === undefined) {
+    const behind = holder.depends_on.filter((d) => nodes.has(d)).map((d) => nodes.get(d)!);
+    if (behind.length === 0) break;
+    holder = behind.reduce((a, b) => (b.computed_wave > a.computed_wave ? b : a));
+  }
+  return holder;
 }
 
 /**
@@ -137,7 +162,30 @@ export function buildWaveGraph(
       realDeps.length === 0
         ? 1
         : Math.max(...realDeps.map((d) => nodes.get(d)!.computed_wave)) + 1;
+    // Past 2 ** 53 a float cannot tell one whole number from the next, so a
+    // section would be placed in the very wave of the section it depends on.
+    // The override that is too big is refused, or, where a dependent has no
+    // wave left after it, the one that left it too little room.
+    if (!Number.isSafeInteger(depFloor)) {
+      const holder = overrideBehind(nodes, realDeps);
+      throw new WaveOverrideError(
+        holder.slug,
+        `scheduler: invalid wave override for section "${holder.slug}": ` +
+          `declared wave ${holder.wave_override} leaves no wave after it for the sections that depend on it ` +
+          `(the last wave is ${Number.MAX_SAFE_INTEGER})`,
+        SMALLER_WAVE,
+      );
+    }
     if (node.wave_override !== undefined) {
+      if (!Number.isSafeInteger(node.wave_override)) {
+        throw new WaveOverrideError(
+          node.slug,
+          `scheduler: invalid wave override for section "${node.slug}": ` +
+            `declared wave ${node.wave_override} is not a wave a section can be written in ` +
+            `(the last wave is ${Number.MAX_SAFE_INTEGER})`,
+          SMALLER_WAVE,
+        );
+      }
       if (node.wave_override < depFloor) {
         throw new WaveOverrideError(
           node.slug,
