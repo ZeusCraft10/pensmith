@@ -9,11 +9,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chownSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { atomicAppendFile, PaperLinkError } from '../bin/lib/atomic-write.js';
-import { _resetProjectRootForTest, findPaperRoot, projectRoot, searchPaperRoot } from '../bin/lib/paths.js';
+import { _resetProjectRootForTest, findPaperRoot, paperPassedOver, projectRoot, searchPaperRoot } from '../bin/lib/paths.js';
 import { hookInput, runHook } from './lib/hook.js';
 const STATE = JSON.stringify({ $schemaVersion: 2, paperId: 'p', createdAt: '2026-01-01T00:00:00.000Z' });
 
@@ -257,4 +257,25 @@ test('a .paper/ above the current folder that is a symbolic link is passed over;
   assert.equal(findPaperRoot(join(inner, 'mywork'), NO_HOMES), outer);
   // Run in the folder that holds the link, the paper is that folder's, and its first read refuses the link.
   assert.throws(() => findPaperRoot(root, NO_HOMES), PaperLinkError);
+});
+
+test('a paper passed over for its owner is still reported when the search finds the user’s own paper further up', {
+  skip: typeof process.getuid !== 'function' ? 'no user ids here' : process.getuid() !== 0 ? 'only root can give a .paper/ another owner' : false,
+}, async () => {
+  // Someone else's paper lower down is passed over, and the user's own paper
+  // above it is the root. The search returns both, so a caller can still say
+  // which paper it did not take on the way. A command keeps the root and, as
+  // it found one, names no paper passed over.
+  const { root, deep } = paperAt();
+  const lower = join(root, 'a');
+  mkdirSync(join(lower, '.paper'));
+  writeFileSync(join(lower, '.paper', 'PROJECT.md'), '# p\n');
+  const me = process.getuid!();
+  chownSync(join(lower, '.paper'), me + 1234, me + 1234);
+  assert.deepEqual(searchPaperRoot(deep, { homes: [], uid: me }), { root, passedOver: { dir: lower, why: 'owner' } });
+  assert.equal(findPaperRoot(deep, { homes: [], uid: me }), root);
+  await within(deep, () => {
+    sameFolder(projectRoot(), root);
+    assert.equal(paperPassedOver(), null, 'a command that found a paper names none passed over');
+  });
 });
