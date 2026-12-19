@@ -144,6 +144,45 @@ test('an ellipsis between longer parts may leave out a sentence, but not a whole
   assert.equal(verdict('the treatment did not reduce mortality in patients over 65 years of age ... The final analysis confirmed the earlier estimate', far), 'NOT_FOUND');
 });
 
+// The limit on what an ellipsis may leave out (150 characters of one sentence,
+// 1000 across sentences) is counted in the cleaned source, where a reference
+// marker stands with a space on each side, so a marker counts 2 characters more
+// than it is written, or 1 against an em dash that stood against it (the dash
+// sets a clause off and takes no space). That fails closed, and it is the
+// measure the limit has had: dropping the space on the marker's right counted
+// 1 character less per marker and let an ellipsis leave out up to 1 more.
+test('what an ellipsis may leave out counts each reference marker in it as two characters more than it is written', () => {
+  const quote = 'alpha beta gamma ... delta epsilon zeta';
+  const passageQuote = 'alpha beta gamma delta epsilon ... zeta eta theta iota kappa';
+  // `width` characters stand between "gamma" and "delta" as written.
+  const oneSentence = (width: number, markers: number): string => {
+    const source = `alpha beta gamma ${'w'.repeat(width - 2 - 5 * markers)}${' [12]'.repeat(markers)} delta epsilon zeta.`;
+    assert.equal(source.indexOf('delta') - source.indexOf('gamma') - 'gamma'.length, width);
+    return source;
+  };
+  // `width` characters stand between "epsilon" and "zeta"; a sentence ends in them.
+  const acrossSentences = (width: number, markers: number): string => {
+    const source = `alpha beta gamma delta epsilon ${'w'.repeat(width - 3 - 5 * markers)}.${' [12]'.repeat(markers)} zeta eta theta iota kappa.`;
+    assert.equal(source.indexOf('zeta') - source.indexOf('epsilon') - 'epsilon'.length, width);
+    return source;
+  };
+  // [markers in the gap, the widest gap as written that is still found]
+  for (const [markers, widest] of [[0, 150], [1, 148], [3, 144], [5, 140]] as const) {
+    assert.equal(matchQuote(quote, oneSentence(widest, markers)).found, true, `${markers} marker(s), ${widest} characters`);
+    const refused = matchQuote(quote, oneSentence(widest + 1, markers));
+    assert.equal(refused.found, false, `${markers} marker(s), ${widest + 1} characters`);
+    assert.match(refused.reason, /an ellipsis may leave out at most 150 characters/);
+  }
+  for (const [markers, widest] of [[0, 1000], [1, 998], [3, 994]] as const) {
+    assert.equal(matchQuote(passageQuote, acrossSentences(widest, markers)).found, true, `${markers} marker(s), ${widest} characters`);
+    assert.equal(matchQuote(passageQuote, acrossSentences(widest + 1, markers)).found, false, `${markers} marker(s), ${widest + 1} characters`);
+  }
+  // An em dash that stood against the marker's right takes no space there.
+  const dashed = (width: number): string => `alpha beta gamma ${'w'.repeat(width - 7)} [12]\u2014delta epsilon zeta.`;
+  assert.equal(matchQuote(quote, dashed(149)).found, true);
+  assert.equal(matchQuote(quote, dashed(150)).found, false);
+});
+
 test('a bracketed insertion or replacement, [sic] and a capital in brackets are accepted', () => {
   assert.equal(verdict('Across all twelve cohorts, the treatment [a beta blocker] did not reduce mortality in patients over 65', SOURCE), 'OK');
   assert.equal(verdict('[The trial] shortened the hospital stay by 2.4 days on average', SOURCE), 'OK');

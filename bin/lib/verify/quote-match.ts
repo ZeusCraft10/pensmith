@@ -154,14 +154,18 @@ const markKey = (token: string): string =>
 const unbreak = (text: string): string =>
   text.replace(PRIVATE_MARK_CHARS, ' ').replace(SOFT_HYPHEN, '').replace(INVISIBLE, '').replace(SPACED_MARK, '');
 
+/** Whether a UTF-16 unit is a dash that sets a clause off (an em dash or a horizontal bar). */
+const isSetOffDash = (unit: number): boolean => unit === 0x2014 || unit === 0x2015;
+
 /**
  * A text with its reference and superscript markers as marker tokens. A
- * reference marker is padded on its left only, as a superscript marker is not
- * padded at all, so that what stood right against its right side still does in
- * the cleaned text (the tokenizer reads a dash there, AFTER_CLOSER). For a
- * quotation, bit i of `plainDigits` reads its i-th superscript as the plain
- * digit pdf.js extracts instead ("m²" as "m2"), and a number on a line of its
- * own is left out, as it always was; in a source it is a marker.
+ * reference marker keeps no space on its right where an em dash stood right
+ * against it, so that the tokenizer can tell that dash from one after a space.
+ * Any other marker is padded on both sides, and the ellipsis limits (150 and
+ * 1000 characters) count the cleaned text, so that padding is part of their
+ * measure. For a quotation, bit i of `plainDigits` reads its i-th superscript as
+ * the plain digit pdf.js extracts instead ("m²" as "m2"), and a number on a line
+ * of its own is left out, as it always was; in a source it is a marker.
  */
 function clean(text: string, role: 'source' | 'quote', plainDigits = 0): string {
   let n = 0;
@@ -169,7 +173,8 @@ function clean(text: string, role: 'source' | 'quote', plainDigits = 0): string 
     .replace(SUPERSCRIPT_MARKER, (m) => ((plainDigits >> n++) & 1 ? m : markToken(m)))
     .normalize('NFKC')
     .replace(/−/g, '-')
-    .replace(REFERENCE_MARKER, (m) => ` ${markToken(m.slice(1, -1))}`)
+    .replace(REFERENCE_MARKER, (m, at: number, whole: string) =>
+      ` ${markToken(m.slice(1, -1))}${isSetOffDash(whole.charCodeAt(at + m.length)) ? '' : ' '}`)
     .replace(NUMBER_LINE, (m) => (role === 'source' ? markToken(m) : ''));
 }
 
@@ -189,7 +194,9 @@ const AFTER_WORD = String.raw`[\p{L}\p{N}]-*`;
 // dash with nothing between ("[12]—42 percent", "improved.³—42 percent"): an
 // en dash is how a minus sign is printed, so "women,³–0.42" is signed, and after
 // a space or a line break nothing is closed: "[12] –0.42" and a page number's
-// line and then "–0.42" are signed.
+// line and then "–0.42" are signed. `clean` pads a reference marker with a
+// space, except before an em dash that stood against it, so that this
+// lookbehind reads the original's adjacency and not the padding.
 const AFTER_CLOSER = String.raw`[%‰°)\]]|\uE001(?=[\u2014\u2015])`;
 // Where a sign can start: at a "+", at the first dash of a run, or at the dash
 // after the first typographic dash of a run (the first dash is refused after a
