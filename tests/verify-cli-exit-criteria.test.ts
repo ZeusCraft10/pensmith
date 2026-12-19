@@ -17,7 +17,9 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { citationVerdicts, citingDraft, verifySection, VISIBLE_ISLANDS_BIB, type VerifiedSection } from './lib/verify-cli.js';
+import {
+  citationVerdicts, citingDraft, FABRICATED_QUOTE, JSLIS_BIB, verifySection, VISIBLE_ISLANDS_BIB, type VerifiedSection,
+} from './lib/verify-cli.js';
 
 test('an arXiv DOI (10.48550, DataCite) and a Zenodo DOI are OK, checked against OpenAlex too', () => {
   const bib =
@@ -44,8 +46,6 @@ test('a registry that answers 429 and 503 gives UNRESOLVED, to retry, and no FAB
   assert.equal(v.record.citations.filter((x) => x.verdict === 'FABRICATED').length, 0);
 });
 
-const FABRICATED_QUOTE = 'Visible islands of every size exist in every sufficiently large point set with no four collinear members';
-
 /** A section quoting FABRICATED_QUOTE, cited as `cited`, verified. */
 function quoting(cited: string, bib: string): VerifiedSection {
   return verifySection(`# Introduction\n\nThe authors claim that "${FABRICATED_QUOTE}" ${cited}.\n`, bib);
@@ -69,12 +69,18 @@ test('a fabricated quotation cited with an uppercase key is NOT_FOUND', () => {
 test('a fabricated quotation cited in a multi-cite cluster is NOT_FOUND for the work whose text is open', () => {
   // The other work in the cluster (a JaLC article) has no open-access copy,
   // so its row says the text could not be read; the open one is checked.
-  const jalc = '@article{jslis,\n  title = {起業者の情報行動からみた公共図書館のビジネス支援サービス},\n  author = {滑川, 貴之},\n' +
-    '  journal = {日本図書館情報学会誌},\n  year = {2016},\n  doi = {10.20651/jslis.62.1_1}\n}\n';
-  const r = quoting('[see @jslis; @leuchtner2022, p. 2]', jalc + VISIBLE_ISLANDS_BIB('leuchtner2022'));
+  const r = quoting('[@jslis; @leuchtner2022, p. 2]', JSLIS_BIB + VISIBLE_ISLANDS_BIB('leuchtner2022'));
   const rows = r.record.quotes;
   assert.equal(r.status, 2, r.out);
   const byKey = Object.fromEntries(rows.map((q) => [q.citekey, q.verdict]));
   assert.equal(byKey['leuchtner2022'], 'NOT_FOUND', JSON.stringify(rows));
   assert.equal(byKey['jslis'], 'PDF_UNAVAILABLE', JSON.stringify(rows));
+});
+
+test('a fabricated quotation in a cluster whose other work is only a `see` reading is NOT_FOUND for the work cited without one', () => {
+  // The `see` work stands beside the quoted one (see tests/quote-attribution.test.ts),
+  // so it has no row, and the quotation still blocks.
+  const r = quoting('[see @jslis; @leuchtner2022, p. 2]', JSLIS_BIB + VISIBLE_ISLANDS_BIB('leuchtner2022'));
+  assert.equal(r.status, 2, r.out);
+  assert.deepEqual(r.record.quotes.map((q) => [q.citekey, q.verdict]), [['leuchtner2022', 'NOT_FOUND']], r.out);
 });

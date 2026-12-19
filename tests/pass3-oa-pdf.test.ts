@@ -172,7 +172,7 @@ test('verify: misquotations of a real open-access paper are NOT_FOUND in every c
     '',
     `[@${upper}, p. 2] says "${FABRICATED}".`,
     '',
-    `It is claimed that "${NEGATED}" [see @${KEY}; @${upper}, pp. 1-2].`,
+    `It is claimed that "${NEGATED}" [@${KEY}; @${upper}, pp. 1-2].`,
     '',
   ].join('\n'));
   writeFileSync(join(root, '.paper', 'CITATIONS.bib'), BIB + BIB.replace(`@article{${KEY},`, `@article{${upper},`));

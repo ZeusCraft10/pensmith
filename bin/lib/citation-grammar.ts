@@ -1979,7 +1979,29 @@ const CITED_YEARS = years(String.raw`(?:\s*[-–—]\s*(?:\d{4}|\d\d))?`);
 // A page after the year: `, p. 4`, `, ch. 2`, Harvard `: 45`, or a bare `, 45`.
 const PAGE_VALUE = String.raw`[\dIVXLCivxlc]+(?:\s*[-–—]\s*[\dIVXLCivxlc]+)?`;
 const PAGES = String.raw`(?:,\s*(?:pp?\.|paras?\.|chaps?\.|ch\.|sec\.|§)\s*${PAGE_VALUE}|:\s*\d+(?:\s*[-–—]\s*\d+)?|,\s*\d+(?:\s*[-–—]\s*\d+)?)?`;
-const LEAD = String.raw`(?:(?:see|e\.g\.|cf\.|i\.e\.|also),?\s+(?:also\s+)?)?`;
+// The words that open a cluster item's prefix in an author-year bracket
+// (`see`, `e.g.`, `cf.`, `also`), shared with the signals that mark a work a
+// bracket adds beside the one a quotation is taken from.
+const SIGNAL_WORDS = String.raw`see|e\.g\.|cf\.|also`;
+const LEAD = String.raw`(?:(?:${SIGNAL_WORDS}|i\.e\.),?\s+(?:also\s+)?)?`;
+// `i.e.` is not a signal: the work it introduces is the one meant, so it
+// stays checked. `but see`, `compare` and `contra` open no author-year
+// bracket, only a prefix in Pandoc's own syntax.
+const SIGNAL = String.raw`(?:${SIGNAL_WORDS}|but\s+see|compare|contra)`;
+const SIGNAL_PREFIX = new RegExp(String.raw`^${SIGNAL}(?:[,\s]+${SIGNAL})*[,\s]*$`, 'iu');
+
+/**
+ * Whether the text before a cited key is a signal alone (`see`, `see also`,
+ * `but see`, `cf.`, `compare`, `e.g.`, `also`, `contra`, `see, e.g.,`): the
+ * work stands beside the claim, as a supporting or a contrary reading, and is
+ * not the work a quotation in the same bracket is taken from. Any other
+ * prefix (`as quoted in`, `see generally`) is not one, so its work is still
+ * checked.
+ */
+export function isSignalPrefix(prefix: string | undefined): boolean {
+  return prefix !== undefined && SIGNAL_PREFIX.test(prefix);
+}
+
 const ONE_WORK = String.raw`${LEAD}${authors(SURNAME_ANY)},?\s+${CITED_YEARS}${PAGES}`;
 // A work named by author and year with no bracket at all, as in a cluster's
 // suffix (`[@key, Doe, 2019]`), where it reads as a second citation.
@@ -2771,6 +2793,21 @@ function secondKeyAround(md: string, pair: BracketPair, keys: ReturnType<typeof 
 // Direct quotations
 // ---------------------------------------------------------------------------
 
+/**
+ * A quotation this long that cites nothing is reported as unattributed (the
+ * quote extractor), and one this long between a credited work and a later
+ * quotation is read as another quotation, not a term set off in marks.
+ */
+export const MIN_WORDS = 10;
+
+// An ellipsis marking words left out: `...`, `…` or `[...]`.
+const WORD_BREAK = /\s+|\[?(?:\.{3,}|…)\]?/;
+
+/** The words in `s`: an ellipsis (`...`, `…`, `[...]`) or a lone dash is not one. */
+export function wordCount(s: string): number {
+  return s.split(WORD_BREAK).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
+}
+
 /** A direct quotation and the citation it is attributed to. */
 export interface Quote {
   kind: 'inline' | 'block';
@@ -2781,6 +2818,16 @@ export interface Quote {
   text: string;
   /** The citation the quotation is attributed to, or null when there is none. */
   citation: Citation | null;
+  /**
+   * Set when the sentence credits `citation` before the quotation, cites
+   * another work after it, and a sign between the credit and the quotation may
+   * have ended the credit: the citation after it. The sentence does not say
+   * which of the two the quotation is from, so neither is its source (see
+   * ambiguousCredit). Which works of each citation count as sources, a work a
+   * bracket adds with a signal not among them, is the extractor's rule
+   * (sourceKeys in quote-extractor.ts), not this reader's.
+   */
+  rival?: Citation;
 }
 
 /** A quotation mark: the marks that close it, and whether a space may stand inside it. */
@@ -3026,26 +3073,101 @@ function blockAttribution(
   return null;
 }
 
-/** The citation an inline quotation is attributed to. */
+// A parenthesis short enough to be a page note or an aside (`(p. 4)`,
+// `(emphasis added)`), one that holds no clause of its own. The reader skips
+// it after a quotation's closing mark and does not read it as a sign before
+// the opening one.
+const SHORT_PAREN = String.raw`\([^()\n]{0,40}\)`;
+// What may stand between a quotation's closing mark and the citation it takes.
+const AFTER_MARK = new RegExp(String.raw`^[\s,.;:*_~]*(?:${SHORT_PAREN}[\s,.;:]*)?`);
+const SHORT_PARENS = new RegExp(SHORT_PAREN, 'g');
+
+/** The citation an inline quotation is attributed to, and the one it is ambiguous with. */
 function inlineAttribution(
   md: string,
   start: number,
   end: number,
   cites: readonly Citation[],
   breaks: readonly number[],
-): Citation | null {
+  earlier: readonly Quote[],
+): { citation: Citation | null; rival?: Citation } {
   // Right after the closing mark: `"..." [@key, p. 4]`, `"...," [@key]`,
   // `"..." (p. 4) [@key]`, `*"..."* [@key]`.
-  const tail = /^[\s,.;:*_~]*(?:\([^()\n]{0,40}\)[\s,.;:]*)?/.exec(md.slice(end))?.[0] ?? '';
+  const tail = AFTER_MARK.exec(md.slice(end))?.[0] ?? '';
   const direct = cites.find((c) => c.start === end + tail.length);
-  if (direct) return direct;
+  if (direct) return { citation: direct };
   const inner = cites.filter((c) => c.start > start && c.end <= end);
-  if (inner.length > 0) return inner.at(-1)!;
+  if (inner.length > 0) return { citation: inner.at(-1)! };
   const [s, e] = sentenceSpan(md, start, end, cites, breaks);
-  const following = cites.find((c) => c.start >= end && c.start < e);
-  if (following) return following;
   const preceding = cites.filter((c) => c.start >= s && c.end <= start);
-  return preceding.at(-1) ?? null;
+  const following = cites.find((c) => c.start >= end && c.start < e);
+  // A work the sentence names before the quotation as its author (`@key`,
+  // `[-@key]`: the prose says who wrote the words) keeps it over a citation
+  // that only comes later in the sentence, while the clause that names it
+  // runs on into the quotation.
+  const credited = preceding.at(-1);
+  if (credited && (credited.narrative || credited.items.some((i) => i.suppressAuthor))) {
+    if (following && ambiguousCredit(md, credited, following, start, earlier)) return { citation: credited, rival: following };
+    return { citation: credited };
+  }
+  return { citation: following ?? credited ?? null };
+}
+
+// The words that join one clause to another, anywhere between a work a
+// sentence credits and a quotation. English only: the reader has no list for
+// another language, so a sentence in one has no sign of this kind.
+const CLAUSE_JOINER = /(?<![\p{L}\p{N}])(?:and|but|whereas|while)(?![\p{L}\p{N}])/iu;
+
+/**
+ * Whether the sentence leaves it open which of two works a quotation is from:
+ * it credits `credited` before the quotation (`@key` or `[-@key]`), cites
+ * `following` after it, and a sign stands between the credit and the opening
+ * mark where the clause that names the credited work may have ended. The
+ * signs are a `;`, a joining word (`and`, `but`, `whereas`, `while`), a comma
+ * or a colon that opens a new clause (one with words after it, not the one
+ * right before the mark, in a number or in a locator), a dash, and another
+ * quotation of MIN_WORDS words or more (`earlier`; a shorter span is a term
+ * the writer sets off). A short parenthesis and a character reference
+ * (`&nbsp;`, `&#8209;`) are not read. Text that only looks like one (`1&2;`,
+ * `&#12ab;`, `&_x;`) is not a reference, and its `;` is a sign like any other:
+ * Pandoc prints it as typed.
+ *
+ * Neither reading of such a sentence is safe: the credit running on into the
+ * quotation verifies a later work's words credited to the earlier one, and the
+ * credit ending verifies the earlier work's words credited to the later one
+ * (`@a [p. 1] grants the point but "..." in [@b]`, `As @a showed, B wrote
+ * "..." in [@b]`). So the quotation is attributed to neither: Pass 3 blocks
+ * it and tells the writer to cite its source right after the closing mark,
+ * which findQuotes reads first. A citation of the credited work alone after
+ * the quotation leaves nothing to tell apart, and every work the credited
+ * citation lists is named by it here, one it adds with a signal
+ * (`[-@a; see also @c]`) included, though the extractor checks a signalled
+ * work against no quotation of that bracket. This is a reading of the prose,
+ * not a parse of it: a sentence that moves to another subject with none of
+ * these signs is read as running on from the credited work. A quotation of the
+ * later work in it is then blocked against the credited one, and a quotation
+ * of the credited work verifies although the sentence credits it to the later
+ * one: a limit the README states.
+ */
+function ambiguousCredit(
+  md: string,
+  credited: Citation,
+  following: Citation,
+  start: number,
+  earlier: readonly Quote[],
+): boolean {
+  const named = new Set(credited.items.map((i) => i.key));
+  if (following.items.every((i) => named.has(i.key))) return false;
+  // Only a real reference is skipped, not anything shaped like one: the `;` of
+  // `cases 1&2;` is a `;`, and masking it let a quotation of one work pass
+  // under a sentence that credits another (tests/quote-attribution.test.ts).
+  const prose = md.slice(credited.end, start).replace(SHORT_PARENS, ' ').replace(CHARACTER_REFERENCE, ' ');
+  // A comma, a colon or emphasis marks right before the opening mark open nothing.
+  const between = prose.replace(/[\s,:*_~]+$/, '');
+  return /[;—]|[,:]\s/.test(between)
+    || /\s(?:–|--+)\s/.test(prose)
+    || CLAUSE_JOINER.test(between)
+    || earlier.some((q) => q.kind === 'inline' && q.start >= credited.end && q.end <= start && wordCount(q.text) >= MIN_WORDS);
 }
 
 /**
@@ -3054,12 +3176,18 @@ function inlineAttribution(
  * guillemets, low-high marks, corner brackets and TeX ``quotes''. A straight
  * mark opens after anything but a letter or a digit, so emphasis (`*"..."*`)
  * and a colon (`wrote:"..."`) open one. Each is attributed to the citation
- * right after it, a citation inside it, or else the nearest citation after
- * it, then before it, in the same sentence; a quotation in a citation's own
- * prefix or suffix, to that citation. A block quote takes the citation inside
- * it, a citation opening the next paragraph, or one in a paragraph that
- * introduces it with a colon. Apostrophes (`don't`, `authors'`, `'em`),
- * quote marks inside code, link titles, raw HTML and math are not quotations.
+ * right after it or a citation inside it; else, in the same sentence, to the
+ * work credited before it (the last citation before it, when written `@key` or
+ * `[-@key]`), else the nearest citation after it, then the nearest before it.
+ * Where a sign between the credited work and the quotation may have ended the
+ * credit and a citation follows (see ambiguousCredit), the quotation keeps the
+ * credited work in `citation` and the later one in `rival`, and is the source
+ * of neither. A quotation in a citation's own prefix or suffix is attributed
+ * to that citation. A block quote takes the citation inside it, a citation
+ * opening the next paragraph, or one in a paragraph that introduces it with a
+ * colon.
+ * Apostrophes (`don't`, `authors'`, `'em`), quote marks inside code, link
+ * titles, raw HTML and math are not quotations.
  */
 export function findQuotes(md: string, cites: readonly Citation[] = findCitations(md)): Quote[] {
   // A span the grammar reads as prose may be code to Pandoc, and a quote mark
@@ -3336,7 +3464,8 @@ function quotesIn(
     if (found?.has(`inline:${i}:${end}`)) { i = end - 1; continue; }
     const text = quoteText(md.slice(i + width, close));
     if (text.length > 0) {
-      out.push({ kind: 'inline', start: i, end, text, citation: within ?? inlineAttribution(md, i, end, cites, breaks) });
+      const attribution = within ? { citation: within } : inlineAttribution(md, i, end, cites, breaks, out);
+      out.push({ kind: 'inline', start: i, end, text, ...attribution });
     }
     i = end - 1;
   }
