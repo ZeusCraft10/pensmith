@@ -381,6 +381,48 @@ test('`--replan` with a number the outline does not have gives a stop that names
   assert.ok(!existsSync(join(root, '.paper', 'work')) && !existsSync(join(root, '.paper', 'actions')), 'nothing was issued');
 });
 
+test('`--replan` while the drafter is working: whichever answer is handed in second is refused as no longer current, its work is put back, and the section is never left `writing`', async () => {
+  const draft = { draft: 'Array programming underlies scientific Python [@numpy-braced].', gaps: [] };
+  const fresh = { ...SCRIPTED, voice: 'a new voice' };
+  /** A planned section, a drafter asked to write it, and a planner asked to plan it again. Both have written their answers. */
+  const twoAtOnce = async (): Promise<{ root: string; drafter: AgentAction; planner: AgentAction }> => {
+    const root = await newPaper();
+    const drafter = asAgent(next(root));
+    assert.equal(drafter.role, 'section-drafter');
+    assert.equal(statusOf(root, 1, 'arrays'), 'writing', 'the drafter marks the section it works on');
+    const planner = asAgent(next(root, ['--replan', '1']));
+    assert.equal(planner.role, 'section-planner');
+    answer(drafter, draft);
+    answer(planner, fresh);
+    return { root, drafter, planner };
+  };
+  const refused = (root: string, id: string): void => {
+    const r = cli(root, ['submit', id], INSIDE);
+    assert.equal(r.status, 2, r.stdout + r.stderr);
+    assert.match(r.stderr, /no longer current/);
+    assert.equal(r.stdout, '', 'nothing is printed as an answer');
+    assert.equal(recordOf(root, '01-arrays', id)['status'], 'superseded');
+  };
+
+  // The new plan is accepted first: the draft was written for the old one and is not used.
+  const planFirst = await twoAtOnce();
+  assert.deepEqual(printed(cli(planFirst.root, ['submit', planFirst.planner.id], INSIDE)), { accepted: true, claims: 1 });
+  assert.equal(readFileSync(planOf(planFirst.root, 1, 'arrays'), 'utf8'), rendered(planFirst.root, 1, 'arrays', fresh));
+  refused(planFirst.root, planFirst.drafter.id);
+  assert.equal(statusOf(planFirst.root, 1, 'arrays'), 'planned');
+  assert.ok(!existsSync(join(sectionDir(planFirst.root, 1, 'arrays'), 'DRAFT.md')), 'no draft was written');
+  assert.equal(readFileSync(planOf(planFirst.root, 1, 'arrays'), 'utf8'), rendered(planFirst.root, 1, 'arrays', fresh), 'and the new plan stands');
+
+  // The draft is accepted first: the plan was made before the section was drafted, and is not used.
+  const draftFirst = await twoAtOnce();
+  assert.deepEqual(printed(cli(draftFirst.root, ['submit', draftFirst.drafter.id], INSIDE)), { accepted: true, gaps: 0 });
+  assert.equal(statusOf(draftFirst.root, 1, 'arrays'), 'written');
+  const written = readFileSync(join(sectionDir(draftFirst.root, 1, 'arrays'), 'DRAFT.md'), 'utf8');
+  refused(draftFirst.root, draftFirst.planner.id);
+  assert.equal(statusOf(draftFirst.root, 1, 'arrays'), 'written');
+  assert.equal(readFileSync(join(sectionDir(draftFirst.root, 1, 'arrays'), 'DRAFT.md'), 'utf8'), written, 'the draft stands');
+});
+
 test('a section whose folder name is too long for a record\'s file name is planned and drafted like any other, in both tiers: the id is short, the records stay under the folder, and `submit` finds the work', async () => {
   // A hand-written outline holds whatever slug was typed; the engine makes none over 64 characters. Two sections
   // whose names run alike for most of their length are asked for, so that one's work is never taken for the other's.
