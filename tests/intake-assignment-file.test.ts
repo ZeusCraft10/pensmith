@@ -188,16 +188,22 @@ test('an assignment.txt found in the folder is read as text too', () => {
   assert.equal(existsSync(join(root, '.paper')), false);
 });
 
-test('the standard input is read as text too', () => {
-  const root = tmp('stdin');
-  const r = spawnSync(process.execPath, ['--import', TSX_LOADER, PENSMITH_TS, 'new', '--from', '-', '--answers', INTAKE_ANSWERS_JSON], {
-    cwd: root,
+/** `new` with `args` in `cwd` and `input` on its standard input (a closed one is not read the same way on every system). */
+function runWithStdin(args: string[], cwd: string, input: string | Buffer): CliRun {
+  const r = spawnSync(process.execPath, ['--import', TSX_LOADER, PENSMITH_TS, ...args], {
+    cwd,
     env: isolatedCliEnv({ ANTHROPIC_API_KEY: undefined, OPENAI_API_KEY: undefined, PENSMITH_NO_LLM: '1', PENSMITH_TEST_CASSETTES: '1' }),
-    input: Buffer.from('PK\x03\x04\0\0 a zip on the standard input'),
+    input,
     encoding: 'utf8',
     timeout: 120_000,
   });
-  assert.equal(r.status, 2, r.stdout + r.stderr);
+  return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '', home: '' };
+}
+
+test('the standard input is read as text too', () => {
+  const root = tmp('stdin');
+  const r = runWithStdin(['new', '--from', '-', '--answers', INTAKE_ANSWERS_JSON], root, Buffer.from('PK\x03\x04\0\0 a zip on the standard input'));
+  assert.equal(r.status, 2, printed(r));
   assert.match(r.stderr, /the standard input/, r.stderr);
   assert.match(r.stderr, /not a text file/, r.stderr);
   assert.equal(existsSync(join(root, '.paper')), false);
@@ -228,7 +234,7 @@ test('an assignment.txt holding only whitespace is called empty, not a scanned f
 
 test('an empty standard input is called empty, not a scanned file', () => {
   const root = tmp('empty-stdin');
-  const r = runCli(['new', '--from', '-'], root); // runCli gives the process no standard input
+  const r = runWithStdin(['new', '--from', '-'], root, '');
   const summary = pendingSummary(r);
   assert.match(summary, /the standard input is empty/, summary);
   assert.doesNotMatch(printed(r), /scanned|image-only/, printed(r));
