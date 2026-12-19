@@ -38,7 +38,7 @@ test('every layout the shared list holds is found from the folder a command runs
   // added there, so both are held to it.
   for (const layout of PAPER_LAYOUTS) {
     const { root, cwd } = await layout.build();
-    const found = findPaperRoot(cwd, NO_HOMES);
+    const found = findPaperRoot(cwd, layout.search?.(root) ?? NO_HOMES);
     assert.ok(found !== null, layout.name);
     assert.equal(realpathSync(found), realpathSync(root), layout.name);
   }

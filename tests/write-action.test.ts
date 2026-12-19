@@ -671,7 +671,7 @@ test('for every layout the paper search supports, the output of an issued drafte
   let refused = 0;
   for (const layout of PAPER_LAYOUTS) {
     const { root, cwd } = await layout.build(plannedIn);
-    const action = next(cwd);
+    const action = next(cwd, [], { ...INSIDE, ...layout.env?.(root) });
     if (action.type === 'agent') {
       issued++;
       assert.equal(workerGuardDecision(root, 'write', action.output), 'allow', `${layout.name}: the worker may write its answer`);
@@ -683,5 +683,5 @@ test('for every layout the paper search supports, the output of an issued drafte
     assert.equal(guardOnWouldBeOutput(root), 'deny', layout.name);
     refused++;
   }
-  assert.ok(issued >= 4 && refused >= 2, `issued in ${issued} layouts, refused in ${refused}`);
+  assert.ok(issued >= 6 && refused >= 2, `issued in ${issued} layouts, refused in ${refused}`);
 });

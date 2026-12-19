@@ -15,9 +15,10 @@
 //
 // Not a test file (the runner collects only *.test.ts).
 
-import { existsSync, mkdirSync, mkdtempSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, renameSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
+import type { PaperSearchOptions } from '../../bin/lib/paths.js';
 
 export const STATE = JSON.stringify({ $schemaVersion: 2, paperId: 'p', createdAt: '2026-01-01T00:00:00.000Z' });
 
@@ -34,14 +35,38 @@ export interface PaperLayout {
   name: string;
   /** Lays the layout out, with `fill` making the paper. `root` is the paper's project folder; `cwd` is where a command is run. */
   build(fill?: PaperFill): Promise<{ root: string; cwd: string }>;
+  /** What the search needs to see the layout as the CLI does (the home folder, the user), for the project folder `root`. By default nothing. */
+  search?(root: string): PaperSearchOptions;
+  /** Settings the CLI is run with in the layout, for the project folder `root`. By default none. */
+  env?(root: string): Record<string, string>;
+}
+
+/**
+ * Settings that run the CLI as another user, so that every folder a test made
+ * belongs to someone else: tests/lib/fake-uid.mjs, loaded as a preload. A test
+ * cannot give a folder away without being root.
+ */
+export function asAnotherUser(): Record<string, string> {
+  const preload = new URL('./fake-uid.mjs', import.meta.url).href;
+  return {
+    NODE_OPTIONS: [process.env['NODE_OPTIONS'], `--import ${preload}`].filter(Boolean).join(' '),
+    PENSMITH_TEST_FAKE_UID: String(process.getuid!() + 1),
+  };
 }
 
 const scratch = (): string => mkdtempSync(join(tmpdir(), 'pensmith-layout-'));
 
 /** A layout whose project folder is `at(scratch)`, run from `from(root)` (made after the paper, so it may be inside .paper/). */
-function layout(name: string, at: (base: string) => string, from: (root: string) => string, around?: (base: string, root: string) => void): PaperLayout {
+function layout(
+  name: string,
+  at: (base: string) => string,
+  from: (root: string) => string,
+  around?: (base: string, root: string) => void,
+  how: Pick<PaperLayout, 'search' | 'env'> = {},
+): PaperLayout {
   return {
     name,
+    ...how,
     async build(fill = statePaper) {
       const base = scratch();
       const root = at(base);
@@ -101,5 +126,19 @@ export const PAPER_LAYOUTS: readonly PaperLayout[] = [
     mkdirSync(join(base, 'shared'), { recursive: true });
     symlinkSync(elsewhere, join(base, 'shared', '.paper'), 'dir');
   }),
+  // The home folder's own paper is the paper of the home folder itself (and of nothing below it).
+  layout('run in the home folder, whose paper is its own', (base) => base, (root) => root, undefined, {
+    search: (root) => ({ homes: [root] }),
+    env: (root) => ({ HOME: root, USERPROFILE: root }),
+  }),
+  // The start folder's own .paper/ is used whoever owns it (only where the system has user ids: a test cannot chown without being root).
+  ...(typeof process.getuid === 'function'
+    ? [
+        layout('run in a folder whose .paper belongs to another user', (base) => base, (root) => root, undefined, {
+          search: (root) => ({ homes: [], uid: statSync(join(root, '.paper')).uid + 1 }),
+          env: () => asAnotherUser(),
+        }),
+      ]
+    : []),
   ...GUARD_REFUSED_LAYOUTS,
 ];

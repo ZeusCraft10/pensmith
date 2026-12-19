@@ -24,7 +24,7 @@ import { runCli, startedPaper } from './lib/export-fixture.js';
 import { fileHashes } from './lib/files.js';
 import { hookInput, runHook } from './lib/hook.js';
 import { INTAKE_ANSWERS, INTAKE_ANSWERS_JSON } from './lib/intake-answers.js';
-import { STATE } from './lib/paper-layouts.js';
+import { asAnotherUser, STATE } from './lib/paper-layouts.js';
 import { JOURNEY, paper } from './lib/paper-stages.js';
 
 function tmp(prefix: string): string {
@@ -303,15 +303,6 @@ test('a verified paper in the home folder is not compiled from a folder below it
   assert.equal(own.status, 0, own.stdout + own.stderr);
   assert.match(own.stdout, /paper: paper-stages/);
 });
-
-/** The CLI run as another user: every folder the test made belongs to someone else (tests/lib/fake-uid.mjs). */
-function asAnotherUser(): Record<string, string> {
-  const preload = new URL('./lib/fake-uid.mjs', import.meta.url).href;
-  return {
-    NODE_OPTIONS: [process.env['NODE_OPTIONS'], `--import ${preload}`].filter(Boolean).join(' '),
-    PENSMITH_TEST_FAKE_UID: String(process.getuid!() + 1),
-  };
-}
 
 test('a paper above that belongs to another user is named, and nothing but new starts a second paper below it', { skip: process.platform === 'win32' ? 'Windows has no user ids' : false }, () => {
   const thesis = paper();
