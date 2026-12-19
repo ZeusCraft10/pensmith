@@ -210,6 +210,34 @@ test('quotes: a work the sentence credits before the quotation (@key or [-@key])
   assert.deepEqual(quotes(`@a [p. 1] wrote much. Then "${Q}", as [@b] notes.`), [[Q, ['b']]]);
 });
 
+test('quotes: the credit holds only while the prose runs on from it into the quotation', () => {
+  // A comma right before the opening mark, a colon, a comma inside the
+  // locator and an apostrophe end no clause.
+  assert.deepEqual(quotes(`As @a put it, "${Q}", a point [@b] repeats.`), [[Q, ['a']]]);
+  assert.deepEqual(quotes(`@a wrote, "${Q}", as [@b] notes.`), [[Q, ['a']]]);
+  assert.deepEqual(quotes(`@a [p. 1] wrote: "${Q}", as [@b] notes.`), [[Q, ['a']]]);
+  assert.deepEqual(quotes(`@a [p. 1, 2] wrote that "${Q}", as [@b] notes.`), [[Q, ['a']]]);
+  assert.deepEqual(quotes(`@a [p. 1] gives the author's claim as "${Q}", noted in [@b].`), [[Q, ['a']]]);
+  assert.deepEqual(quotes(`@a [p. 1] wrote that "${Q}", and [@b] agrees.`), [[Q, ['a']]]);
+  // A clause that ends before the quotation moves the sentence on to the work
+  // it cites after: the quotation is checked against that work, as it was
+  // before the credit counted.
+  assert.deepEqual(quotes(`@a [p. 1] studies a variant, and "${Q}" is the claim made in [@b].`), [[Q, ['b']]]);
+  assert.deepEqual(quotes(`Leuchtner [-@a] studies a variant, whereas "${Q}" is how Wrochna puts it [@b, p. 1] in his note.`), [[Q, ['b']]]);
+  assert.deepEqual(quotes(`@a [p. 1] studies a variant and "${Q}" is the claim made in [@b].`), [[Q, ['b']]]);
+  assert.deepEqual(quotes(`@a [p. 1] studies a variant but "${Q}" is the claim made in [@b].`), [[Q, ['b']]]);
+  assert.deepEqual(quotes(`@a [p. 1] studies a variant while "${Q}" is how [@b] puts it.`), [[Q, ['b']]]);
+  assert.deepEqual(quotes(`@a [p. 1] studies a variant; "${Q}" is the claim made in [@b].`), [[Q, ['b']]]);
+  assert.deepEqual(quotes(`As @a showed, Wrochna later wrote "${Q}", in [@b].`), [[Q, ['b']]]);
+  // Another quotation in between ends it as well, so each quotation of a
+  // sentence goes where its own clause points.
+  assert.deepEqual(quotes(`@a wrote "${Q} one", and "${Q}", says [@b].`), [[`${Q} one`, ['a']], [Q, ['b']]]);
+  assert.deepEqual(quotes(`@a wrote “${Q} one”, “${Q}”, says [@b].`), [[`${Q} one`, ['a']], [Q, ['b']]]);
+  // With no citation after the quotation, the work credited before it is the
+  // only one the sentence names.
+  assert.deepEqual(quotes(`@a [p. 1] studies a variant, and "${Q}" is the claim made.`), [[Q, ['a']]]);
+});
+
 test('quotes: single quotes, curly or straight; apostrophes are not quotes', () => {
   assert.deepEqual(quotes(`UK style: ‘${Q}’ [@k].`), [[Q, ['k']]]);
   assert.deepEqual(quotes(`Straight: '${Q}' [@k].`), [[Q, ['k']]]);

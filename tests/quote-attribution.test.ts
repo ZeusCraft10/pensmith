@@ -98,3 +98,54 @@ test('a quotation cited to a work with a signal and one without is checked again
   assert.equal(invented.record.status, 'failed', invented.out);
   assert.deepEqual(rows(invented), [['wrochna2022', 'NOT_FOUND']], invented.out);
 });
+
+// The credit before a quotation holds only while the prose runs on from it into
+// the quotation. Where a clause ends between the two, the sentence has moved on
+// to another work and the quotation is checked as it was before the credit
+// existed: against the citation after it.
+
+test('Leuchtner\'s words after a new clause that credits Wrochna are checked against Wrochna, and blocked', () => {
+  const v = verify(`@islands [p. 1] studies a variant, and "${ISLANDS_SAYS}" is the claim made in [@wrochna2022].`);
+  assert.equal(v.status, 2, v.out);
+  assert.equal(v.record.status, 'failed', v.out);
+  assert.deepEqual(rows(v), [['wrochna2022', 'NOT_FOUND']], v.out);
+});
+
+test('the same, with the work credited as [-@key] and the clause opened by "whereas"', () => {
+  const v = verify(`Leuchtner [-@islands] studies a variant, whereas "${ISLANDS_SAYS}" is how Wrochna puts it [@wrochna2022, p. 1] in his note.`);
+  assert.equal(v.status, 2, v.out);
+  assert.equal(v.record.status, 'failed', v.out);
+  assert.deepEqual(rows(v), [['wrochna2022', 'NOT_FOUND']], v.out);
+});
+
+test('Wrochna\'s words are not checked against a work only named in an aside before them', () => {
+  const v = verify(`As @islands showed, Wrochna later wrote "${WROCHNA_SAYS}", in [@wrochna2022].`);
+  assert.equal(v.status, 0, v.out);
+  assert.equal(v.record.status, 'verified', v.out);
+  assert.deepEqual(rows(v), [['wrochna2022', 'OK']], v.out);
+});
+
+// A work with no open-access text cannot be read, so a quotation credited to
+// it is not checked, as when it is the only work cited. These two sentences
+// used to block only because a second work happened to be cited beside it.
+const JALC_BIB =
+  '@article{jslis,\n  title = {起業者の情報行動からみた公共図書館のビジネス支援サービス},\n  author = {滑川, 貴之},\n' +
+  '  journal = {日本図書館情報学会誌},\n  year = {2016},\n  doi = {10.20651/jslis.62.1_1}\n}\n';
+const INVENTED = 'Visible islands of every size exist in every sufficiently large point set with no four collinear members';
+const verifyWithUnreadable = (sentence: string): VerifiedSection => verifySection(`# Introduction\n\n${sentence}\n`, JALC_BIB + VISIBLE_ISLANDS_BIB('islands'));
+
+test('a quotation credited to a work with no readable text is unverifiable, never verified, whatever is cited after it', () => {
+  const v = verifyWithUnreadable(`@jslis [p. 1] wrote that "${INVENTED}", as [@islands] notes.`);
+  assert.notEqual(v.record.status, 'verified', v.out);
+  assert.equal(v.record.status, 'unverifiable', v.out);
+  assert.equal(v.status, 0, v.out);
+  assert.deepEqual(rows(v), [['jslis', 'PDF_UNAVAILABLE']], v.out);
+});
+
+test('a quotation in a bracket that adds an open work with "see also" to one with no readable text is unverifiable, never verified', () => {
+  const v = verifyWithUnreadable(`The authors claim that "${INVENTED}" [@jslis; see also @islands].`);
+  assert.notEqual(v.record.status, 'verified', v.out);
+  assert.equal(v.record.status, 'unverifiable', v.out);
+  assert.equal(v.status, 0, v.out);
+  assert.deepEqual(rows(v), [['jslis', 'PDF_UNAVAILABLE']], v.out);
+});
