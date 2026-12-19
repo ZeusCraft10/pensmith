@@ -348,6 +348,8 @@ const NEW_SENTENCE: Case[] = [
   wrochnas('1) @islands [p. 1] made this point\n2) &ldquo;{I}&rdquo; is what Wrochna wrote [@wrochna2022].'),
   wrochnas('- @islands [p. 1] made this point\n  - Wrochna wrote "{I}", as [@wrochna2022] has it.'),
   wrochnas('> - @islands [p. 1] made this point\n> - Wrochna wrote "{I}", as [@wrochna2022] has it.'),
+  // The markers of Pandoc's fancy lists: letters, roman numerals, a number in parentheses.
+  ...['(1)', 'a)', 'a.', 'A.', 'i.', 'iv.', '(a)', '#.'].map((m) => wrochnas(`${m} @islands [p. 1] made this point\n${m} Wrochna wrote "{I}", as [@wrochna2022] has it.`)),
   // The line break of a wrapped sentence, and emphasis at the start of a line, are no list item.
   leuchtners('- @islands [p. 1] wrote that\n  "{I}", a view later echoed [@wrochna2022].'),
   leuchtners('@islands [p. 1] wrote that\n"{I}", a view later echoed [@wrochna2022].'),
@@ -385,6 +387,27 @@ const SIGNS: Case[] = [
   leuchtners('@islands [p. 1] wrote about R&amp;D in the remark that "{I}", as [@wrochna2022] notes.'),
 ];
 
+// A stop with a lower-case letter after it may end a sentence (`van Leeuwen
+// wrote`) or not (`the U.S. government`), and the reader cannot tell. A
+// quotation that leans on a credit across one, with a work cited after it, is
+// the source of neither work, as it is across a `;`.
+const UNSURE_STOPS: Case[] = [
+  ambiguous('@islands [p. 1] made a point. wrochna wrote "{I}", as [@wrochna2022] has it.'),
+  ambiguous('@islands [p. 1] made a point! van Leeuwen wrote "{I}", as [@wrochna2022] has it.'),
+  ambiguous('@islands [p. 1] made a point? de Bruijn wrote "{I}", as [@wrochna2022] has it.'),
+  ambiguous('@islands [p. 1] made a point.&nbsp;wrochna wrote "{I}", as [@wrochna2022] has it.'),
+  ambiguous('@islands [p. 1] made a point.) wrochna wrote "{I}", as [@wrochna2022] has it.'),
+  ambiguous('@islands [p. 1] writes of the U.S. government that "{I}", as [@wrochna2022] notes.'),
+  // With no work cited after the quotation there is nothing to tell apart.
+  leuchtners('@islands [p. 1] made a point. wrochna wrote "{I}".'),
+  leuchtners('@islands [p. 1] writes of the U.S. government that "{I}".'),
+  // A stop that is no end of a sentence in any reading: an abbreviation the
+  // reader knows, or one in a short parenthesis, which no sign is read in.
+  leuchtners('@islands [p. 1] wrote about islands vs. holes that "{I}", a view later echoed [@wrochna2022].'),
+  leuchtners('@islands [p. 1] wrote that cf. the note "{I}", a view later echoed [@wrochna2022].'),
+  leuchtners('@islands [p. 1] wrote (see ibid. the same point) that "{I}", a view later echoed [@wrochna2022].'),
+];
+
 const LEGS = [['without Pandoc', { PATH: pathWithoutPandoc() }], ['with Pandoc', {}]] as const;
 
 for (const [label, env] of LEGS) {
@@ -394,5 +417,8 @@ for (const [label, env] of LEGS) {
   });
   test(`verify ${label}: a sign typed as a character reference ends a credit, and text that is no reference stays as typed`, tool, () => {
     verifyCases(SIGNS, env);
+  });
+  test(`verify ${label}: a stop before a lower-case letter may end the credit, and a quotation across one is the source of neither work`, tool, () => {
+    verifyCases(UNSURE_STOPS, env);
   });
 }

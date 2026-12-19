@@ -1885,8 +1885,11 @@ const FOOTNOTE_MARK = /\[\^[^\]\s]+\]/y;
  * mark, a space or an opening mark typed as a character reference is the
  * character it names, as it is to the quotation reader. A stop that is an
  * abbreviation or an initial is not told apart here (endsSentence does).
+ * A stop that a lower-case or uncased letter follows (`the U.S. government`,
+ * `van Leeuwen wrote`) is yielded too, as `unsure`: it ends no sentence, but
+ * the reader cannot tell that it does not.
  */
-function* sentenceStops(md: string, from: number, to: number): Generator<{ at: number; boundary: number }> {
+function* sentenceStops(md: string, from: number, to: number): Generator<{ at: number; boundary: number; unsure: boolean }> {
   const stop = /[.!?]/g;
   stop.lastIndex = from;
   for (let m = stop.exec(md); m !== null && m.index < to; m = stop.exec(md)) {
@@ -1908,15 +1911,21 @@ function* sentenceStops(md: string, from: number, to: number): Generator<{ at: n
       if (!/\s/.test(space.char)) break;
       next += space.width;
     }
-    if (next === boundary || next >= to || CONTINUES_SENTENCE.test(printedAt(md, next).char)) continue;
-    yield { at: m.index, boundary };
+    if (next === boundary || next >= to) continue;
+    const first = printedAt(md, next).char;
+    if (!CONTINUES_SENTENCE.test(first)) yield { at: m.index, boundary, unsure: false };
+    else if (/[\p{L}\p{M}]/u.test(first)) yield { at: m.index, boundary, unsure: true };
   }
 }
 
-// The start of a list item: a bullet or a number, in a block quote or not,
-// indented or not. Each item is a sentence of its own, with or without a stop
-// at the end of the one before.
-const ITEM_START = /^[ \t]*(?:>[ \t]*)*(?:[-*+]|\d{1,9}[.)])[ \t]+/gmu;
+// The start of a list item, in a block quote or not, indented or not: a
+// bullet, or a number, letter or roman numeral (Pandoc's fancy lists) with a
+// closing bracket or stop, or in brackets. Each item is a sentence of its own,
+// with or without a stop at the end of the one before. A line that starts with
+// an initial (`J. Smith`) reads as an item too: a wrong split blocks, a missed
+// one lets a credit run into the next item.
+const ITEM_NUMBER = String.raw`(?:\d{1,9}|[a-zA-Z]|[ivxIVX]{2,4}|#)`;
+const ITEM_START = new RegExp(String.raw`^[ \t]*(?:>[ \t]*)*(?:[-*+]|\(${ITEM_NUMBER}\)|${ITEM_NUMBER}[.)])[ \t]+`, 'gmu');
 
 /**
  * The sentence of `md` that holds [start, end), as [sentenceStart, sentenceEnd).
@@ -1939,8 +1948,8 @@ export function sentenceSpan(
 
   let s = paraStart;
   let e = paraEnd;
-  for (const { at, boundary } of sentenceStops(md, paraStart, paraEnd)) {
-    if (masked(at) || !endsSentence(md, Math.max(paraStart, at - WORD_LOOKBACK), at)) continue;
+  for (const { at, boundary, unsure } of sentenceStops(md, paraStart, paraEnd)) {
+    if (unsure || masked(at) || !endsSentence(md, Math.max(paraStart, at - WORD_LOOKBACK), at)) continue;
     if (boundary <= start) s = boundary;
     else if (at >= end) { e = boundary; break; }
   }
@@ -3316,7 +3325,7 @@ function inlineAttribution(
   // runs on into the quotation.
   const credited = preceding.at(-1);
   if (credited && (credited.narrative || credited.items.some((i) => i.suppressAuthor))) {
-    if (following && ambiguousCredit(md, credited, following, start, earlier)) return { citation: credited, rival: following };
+    if (following && ambiguousCredit(md, credited, following, start, earlier, cites)) return { citation: credited, rival: following };
     return { citation: credited };
   }
   return { citation: following ?? credited ?? null };
@@ -3334,9 +3343,10 @@ const CLAUSE_JOINER = /(?<![\p{L}\p{N}])(?:and|but|whereas|while)(?![\p{L}\p{N}]
  * mark where the clause that names the credited work may have ended. The
  * signs are a `;`, a joining word (`and`, `but`, `whereas`, `while`), a comma
  * or a colon that opens a new clause (one with words after it, not the one
- * right before the mark, in a number or in a locator), a dash, and another
+ * right before the mark, in a number or in a locator), a dash, another
  * quotation of MIN_WORDS words or more (`earlier`; a shorter span is a term
- * the writer sets off). A short parenthesis is not read. The prose is read as
+ * the writer sets off), and a stop a lower-case letter follows, which may end
+ * a sentence (unsureStopBetween). A short parenthesis is not read. The prose is read as
  * Pandoc prints it (printedBetween): a character reference is the character
  * it names, so `&semi;`, `&#59;`, `&mdash;` and `&ndash;` are signs, and
  * `&nbsp;` and `&#8209;` are none. Text that only looks like a reference
@@ -3366,6 +3376,7 @@ function ambiguousCredit(
   following: Citation,
   start: number,
   earlier: readonly Quote[],
+  cites: readonly Citation[],
 ): boolean {
   const named = new Set(credited.items.map((i) => i.key));
   if (following.items.every((i) => named.has(i.key))) return false;
@@ -3380,7 +3391,28 @@ function ambiguousCredit(
   return /[;—]|[,:]\s/.test(between)
     || /\s(?:–|--+)\s/.test(prose)
     || CLAUSE_JOINER.test(between)
-    || earlier.some((q) => q.kind === 'inline' && q.start >= credited.end && q.end <= start && wordCount(q.text) >= MIN_WORDS);
+    || earlier.some((q) => q.kind === 'inline' && q.start >= credited.end && q.end <= start && wordCount(q.text) >= MIN_WORDS)
+    || unsureStopBetween(md, credited.end, start, cites, earlier);
+}
+
+/**
+ * Whether a stop that may end a sentence stands between `from` and `to`: one
+ * that a lower-case letter follows (`made a point. van Leeuwen wrote`, `the
+ * U.S. government`), which the reader takes for no sentence end because an
+ * abbreviation it does not know (`Ph.D. students`) looks the same. Not one in
+ * a citation, in a quotation or in a short parenthesis, or after an
+ * abbreviation it knows.
+ */
+function unsureStopBetween(md: string, from: number, to: number, cites: readonly Citation[], earlier: readonly Quote[]): boolean {
+  const parens = [...md.slice(from, to).matchAll(SHORT_PARENS)].map((m) => [from + m.index, from + m.index + m[0].length] as const);
+  const covered = (i: number): boolean =>
+    cites.some((c) => i >= c.start && i < c.end)
+    || earlier.some((q) => i >= q.start && i < q.end)
+    || parens.some(([a, b]) => i >= a && i < b);
+  for (const { at, unsure } of sentenceStops(md, from, to)) {
+    if (unsure && !covered(at) && endsSentence(md, Math.max(from, at - WORD_LOOKBACK), at)) return true;
+  }
+  return false;
 }
 
 /**
