@@ -26,6 +26,8 @@ import { citationVerdicts, citingDraft, verifySection } from './lib/verify-cli.j
 import { groupCandidates, importBibliography, importCslJson, mergeCandidates } from '../bin/lib/library.js';
 import { candidateIdentities, itemIdentities } from '../bin/lib/library-item.js';
 import { candidateFromCrossref, type CrossrefItem } from '../bin/lib/sources/crossref.js';
+import { candidateFromRecord } from '../bin/lib/sources/record-candidate.js';
+import type { WorkRecord } from '../bin/lib/sources/work-record.js';
 import type { Library, LibraryItem } from '../bin/lib/schemas/library.js';
 import type { SourceCandidate } from '../bin/lib/schemas/source-candidate.js';
 
@@ -296,4 +298,58 @@ test('imported works of no specific type in a container, each with its own DOI, 
   const fromCsl = emptyLibrary();
   const c = importCslJson(fromCsl, [csl(1), csl(2)], AT, 'parts.json');
   assert.deepEqual(c.works.map((w) => [w.citekey, w.status]), [['part1', 'added'], ['part2', 'added']]);
+});
+
+// ---------------------------------------------------------------------------
+// A doi.org record (the agencies Crossref and DataCite do not cover) is read
+// by `candidateFromRecord` with the same type rule: only a record typed
+// "other" that sits in a container and carries an ISBN is a chapter of that
+// book. Any other type, "document" included, is kept as the agency typed it.
+// ---------------------------------------------------------------------------
+
+/** The record `pensmith add <doi>` reads from doi.org for a part of "The Volume", typed `type`. */
+function doiOrgRecord(type: string | undefined, n = 1): WorkRecord {
+  return {
+    registry: 'doi.org',
+    doi: `10.1000/part${n}`,
+    title: `Part ${n} of the Volume`,
+    authors: [{ family: 'Roe', given: 'Jane' }],
+    years: [2020],
+    venues: ['The Volume'],
+    journalArticle: false,
+    raw: {
+      ...(type !== undefined ? { type } : {}),
+      author: [{ family: 'Roe', given: 'Jane' }],
+      ISBN: ['978-0-262-03384-8'],
+      publisher: 'MIT Press',
+    },
+  };
+}
+
+const isbnKeys = (c: SourceCandidate): string[] => candidateIdentities(c).filter((k) => k.startsWith('isbn:'));
+
+test('a doi.org record typed "other", in a container and with an ISBN, is a chapter of that book and has no ISBN identity', () => {
+  const c = candidateFromRecord(doiOrgRecord('other'))!;
+  assert.equal(c.csl_type, 'chapter');
+  assert.equal(c.container_title, 'The Volume');
+  assert.equal(c.isbn, '9780262033848', 'the bibliography still prints the book\'s ISBN');
+  assert.deepEqual(isbnKeys(c), [], 'the book\'s ISBN is not an identity of its part');
+  // Its siblings are other works, found through their own DOIs.
+  assert.equal(groupCandidates([c, candidateFromRecord(doiOrgRecord('other', 2))!]).works.length, 2);
+});
+
+test('a doi.org record the agency typed as a whole book keeps its type and its ISBN identity', () => {
+  const c = candidateFromRecord(doiOrgRecord('book'))!;
+  assert.equal(c.csl_type, 'book');
+  assert.deepEqual(isbnKeys(c), ['isbn:9780262033848']);
+  assert.equal(candidateFromRecord(doiOrgRecord('chapter'))!.csl_type, 'chapter');
+});
+
+test('a doi.org record with no specific type is not retyped: a whole report in a series is not made a chapter', () => {
+  for (const type of [undefined, 'document']) {
+    const c = candidateFromRecord(doiOrgRecord(type))!;
+    assert.equal(c.csl_type, 'document', String(type));
+    // The identity guard, not the type, keeps such a part apart from its siblings.
+    assert.deepEqual(isbnKeys(c), [], String(type));
+  }
 });

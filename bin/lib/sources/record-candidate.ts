@@ -43,13 +43,14 @@ function cslNameFromWork(n: WorkName): CslName | null {
 }
 
 /**
- * The CSL type of a work an agency typed `type`. One it left generic (`other`,
- * `document` or nothing) that sits in a container and carries an ISBN is a
- * chapter of that book, whose ISBN is the book's.
+ * The CSL type of a work an agency typed `type`. One typed `other` that sits in
+ * a container and carries an ISBN is a chapter of that book, whose ISBN is the
+ * book's, as for a Crossref record. A work typed `document` or not typed at all
+ * stays as the agency left it: it may as well be a whole report in a series,
+ * whose container is the series and whose ISBN is its own.
  */
 function cslTypeOf(type: string | undefined, inBook: boolean): string {
-  const generic = !type || type === 'other' || type === 'document';
-  return generic && inBook ? 'chapter' : type || 'document';
+  return type === 'other' && inBook ? 'chapter' : type || 'document';
 }
 
 /**
