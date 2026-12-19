@@ -14,18 +14,25 @@
 // refused answer is sent back as a request of its own, the next attempt's
 // brief (its first prompt, the refused answer as data and its problems),
 // never as a further turn of a conversation.
+//
+// An action issued inside Claude Code can be answered there and not handed
+// in: the session stopped between the worker's answer and `submit`. A
+// terminal that runs the same action hands that answer in first, and asks
+// the model only for the repair it leads to, or when what is written is no
+// answer at all. The model's answer would otherwise be written over the
+// worker's, which no check would ever have judged, and paid for.
 
 import path from 'node:path';
 import { complete } from '../anthropic.js';
 import { readFileGuardedSync } from '../atomic-write.js';
 import { insideClaudeCode } from '../host.js';
-import { MAX_WORK_ATTEMPTS } from '../paths.js';
+import { MAX_WORK_ATTEMPTS, sectionFolderName } from '../paths.js';
 import { modelJsonSchema } from '../schemas/model-json.js';
 import { writeWorkFile } from '../work-file.js';
 import { promptSha256, readBrief } from './brief.js';
 import { roleNamed } from './roles.js';
-import { briefFile, issueAgentAction, outputFile, readActionRecord, requestOf, type IssueRequest } from './store.js';
-import { submitAction, type SubmitOutcome } from './submit.js';
+import { answerWritten, briefFile, hasOpenAction, issueAgentAction, outputFile, readActionRecord, requestOf, type IssueRequest } from './store.js';
+import { readOutput, submitAction, type SubmitOutcome } from './submit.js';
 import { recordIssued } from './trace.js';
 import { PROTOCOL, type AgentAction } from './types.js';
 
@@ -71,6 +78,33 @@ export async function runAgentAction(paperRoot: string, action: AgentAction): Pr
   return { outcome: await submitAction(root, record.id), result: answer.json };
 }
 
+/** The `result` of the answer envelope `text`, as it was written; undefined when it holds none. */
+function resultOf(text: string): unknown {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return parsed !== null && typeof parsed === 'object' && 'result' in parsed ? (parsed as { result: unknown }).result : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Hand in the answer already written to the current attempt of the open
+ * action `action` (by a worker, inside Claude Code), as any answer is handed
+ * in. Null when nothing is written, or what is written is no file submit
+ * could judge (too large, not UTF-8): that is no answer, and the model's is
+ * written in its place.
+ */
+async function handInWritten(paperRoot: string, action: AgentAction): Promise<AgentRun | null> {
+  if (!answerWritten(action.output)) return null;
+  const root = path.resolve(paperRoot);
+  const record = readActionRecord(root, action.id);
+  if (record === null) return null;
+  const read = readOutput(root, record);
+  if (!read.ok) return null;
+  return { outcome: await submitAction(root, action.id), result: resultOf(read.text) };
+}
+
 /** The work could not be asked for: the role's own refusal (no plan, no source in the library). */
 export interface NotIssued {
   ok: false;
@@ -83,8 +117,9 @@ export interface NotIssued {
  * Issue the work `request` asks for in the paper at `paperRoot` and run it
  * to an end, as a terminal does: each attempt is written to ACTIONS.log as
  * handed out, run, and handed in, and the attempt a refused answer leads to
- * is run in turn. An action already open for the same work is the one run.
- * Returns the last attempt's outcome, or the role's refusal.
+ * is run in turn. An action already open for the same work is the one run,
+ * and an answer already written to its attempt is handed in before any model
+ * is asked. Returns the last attempt's outcome, or the role's refusal.
  */
 export async function runToEnd(paperRoot: string, request: IssueRequest): Promise<NotIssued | ({ ok: true } & AgentRun)> {
   // Every answer is sent at most once per attempt an action has; a paper
@@ -92,6 +127,12 @@ export async function runToEnd(paperRoot: string, request: IssueRequest): Promis
   for (let round = 0; round < MAX_WORK_ATTEMPTS * 2; round++) {
     const issued = await issueAgentAction(paperRoot, request);
     if (!issued.ok) return issued;
+    // Handed out before, and answered: the answer is handed in, as `submit` would be run on it.
+    const written = await handInWritten(paperRoot, issued.action);
+    if (written !== null) {
+      if (written.outcome.kind === 'repair') continue;
+      return { ok: true, ...written };
+    }
     // Written as `next --json` writes it: what was handed out, and to whom.
     await recordIssued(
       paperRoot,
@@ -102,4 +143,17 @@ export async function runToEnd(paperRoot: string, request: IssueRequest): Promis
     if (run.outcome.kind !== 'repair') return { ok: true, ...run };
   }
   throw new Error('the work was refused and issued again more often than any action allows');
+}
+
+/**
+ * For work its role refuses (a terminal found the refusal before issuing
+ * anything): close an action still open for that same work, issued before
+ * the paper changed, so the section is not left `writing` with work no step
+ * can do. Issuing the work again does that, and meets the same refusal. An
+ * open action asked otherwise (a forced redo, where a plain write is refused
+ * as already drafted) is other work, and is left as it is.
+ */
+export async function closeRefusedWork(paperRoot: string, request: IssueRequest): Promise<void> {
+  const folder = request.section === null ? null : sectionFolderName(request.section.n, request.section.slug, paperRoot);
+  if (hasOpenAction(paperRoot, request.role, folder, request.force === true)) await issueAgentAction(paperRoot, request);
 }

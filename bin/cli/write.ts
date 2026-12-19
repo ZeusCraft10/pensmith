@@ -30,7 +30,7 @@ import { sectionDraft, sectionPlan, paperDir, projectRoot } from '../lib/paths.j
 import { updatePlanFrontmatter } from '../lib/plan-status.js';
 import { SectionDraftSchema, type SectionDraft } from '../lib/drafter-input.js';
 import { drafterReads, drafterRequest, type DrafterReads } from '../lib/drafter-request.js';
-import { runToEnd } from '../lib/actions/run-agent.js';
+import { closeRefusedWork, runToEnd } from '../lib/actions/run-agent.js';
 import { runAllSections } from '../lib/write-orchestrator.js';
 import { lastCheckedOutline, readOutline } from '../lib/outline-read.js';
 import type { SectionNode } from '../lib/schemas/wave-graph.js';
@@ -153,7 +153,10 @@ async function writeOneSection(
   // draft; read here first, so a terminal says what the drafter is shown
   // before the draft is asked for.
   const request = await drafterRequest(paperRoot, n, slug, force, run);
-  if ('refused' in request) throw new DraftRefusedError(`not drafted: ${request.refused.reason}`);
+  if ('refused' in request) {
+    await closeRefusedWork(paperRoot, { role: 'section-drafter', section: { n, slug }, force });
+    throw new DraftRefusedError(`not drafted: ${request.refused.reason}`);
+  }
   const { assigned } = request;
   reportSources(n, slug, assigned, request.missing);
 

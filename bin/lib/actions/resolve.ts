@@ -48,7 +48,9 @@
 // work the plugin's guard would not let it write gives a stop that sends the
 // step to a terminal. A refusal of the role's own (no plan, no source in the
 // library) is found before the work is given, since the role's prepare only
-// reads the paper, and is worded here from its code.
+// reads the paper, and is worded here from its code. When an action is still
+// open for work its role now refuses, `next --json` closes it as it prints
+// the refusal (issueResolved), so the section is not left `writing`.
 //
 // The other steps that need a model (new, research, outline, plan, and the
 // requests to replan or keep a retracted source) are not issued by the action
@@ -61,7 +63,7 @@
 // verb and the section.
 
 import { randomBytes } from 'node:crypto';
-import { existsSync, lstatSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { deepEqual } from '../deep-equal.js';
 import { gateAppliesNow } from '../gate-binding.js';
@@ -74,7 +76,7 @@ import type { Ux02Verb } from '../verbs.js';
 import { attentionStop, continueOn, redo, replan, retry, sectionWords, whereAmI } from './attention.js';
 import { roleNamed, type Role, type RoleName, type RoleRequest, type SectionRef } from './roles.js';
 import { questionFor } from './show.js';
-import { allActionRecords, guardRefusesWork, issueAgentAction, outputFile, recordFile, scopeRecords, type ActionRecord } from './store.js';
+import { allActionRecords, answerWritten, guardRefusesWork, hasOpenAction, issueAgentAction, outputFile, recordFile, scopeRecords, type ActionRecord } from './store.js';
 import type { Action, GateAction, RunAction, StopAction, UserCan } from './types.js';
 
 /**
@@ -157,6 +159,12 @@ export interface Resolved {
   decision: RouterDecision | null;
   /** For a question: what handing it out writes. */
   question?: QuestionIssue;
+  /**
+   * For the stop of a model's work that its role refuses (checkedWork): that
+   * work. An action still open for it was issued before the paper changed,
+   * and issuing the work (issueResolved) closes it.
+   */
+  refused?: PendingAgent;
 }
 
 /** A step as the engine names one: a verb and its arguments, never a command line. */
@@ -273,16 +281,6 @@ function lastRecord(paperRoot: string, role: RoleName, folder: string | null): A
   return scopeRecords(paperRoot, folder).filter((r) => r.role === role).sort(byIssue).at(-1) ?? null;
 }
 
-/** Whether the answer to the current attempt of `record` is written: a file with something in it at its output path. */
-function answerWritten(paperRoot: string, record: ActionRecord): boolean {
-  try {
-    const stat = lstatSync(outputFile(paperRoot, record));
-    return stat.isFile() && stat.size > 0;
-  } catch {
-    return false;
-  }
-}
-
 /** A role's record the resolver can hand on: one of a role this version has, for a section the outline still has as it was. */
 function current(paperRoot: string, record: ActionRecord): (ActionRecord & { role: RoleName }) | null {
   const role = roleNamed(record.role);
@@ -324,7 +322,7 @@ function openAction(paperRoot: string): Resolved | null {
   if (open === undefined) return null;
   const folder = open.section?.folder ?? null;
   const where = open.section === null ? 'the paper' : sectionWords(open.section.n, open.section.slug);
-  if (answerWritten(paperRoot, open)) {
+  if (answerWritten(outputFile(paperRoot, open))) {
     return { action: run('submit', [open.id], `An answer to the work for a model on ${where} is written, and is handed in next.`), section: folder, decision: null };
   }
   return { action: agentStep(paperRoot, open.role, open.section, open.force), section: folder, decision: null };
@@ -458,7 +456,8 @@ export function actionFor(paperRoot: string, decision: RouterDecision): Resolved
       // Until the user asks to try again, a draft whose last action failed is not asked for again.
       const last = lastRecord(paperRoot, 'section-drafter', folder);
       const failed = last?.status === 'failed' ? current(paperRoot, last) : null;
-      if (failed) return resolved(actionFailed(paperRoot, failed));
+      // The router's reason is for the draft it would ask for, which is not what the stop says.
+      if (failed) return { action: actionFailed(paperRoot, failed), section: folder, decision: null };
       return resolved(agentStep(paperRoot, 'section-drafter', { n: decision.n, slug: decision.slug, folder: folder! }, decision.force === true));
     }
   }
@@ -660,7 +659,7 @@ export async function checkedWork(paperRoot: string, resolved: Resolved): Promis
   const request = requestOfPending(action);
   const prepared = await role.prepare(paperRoot, request);
   // The router's reason is for the work it chose, which is not what is given now.
-  return prepared.ok ? resolved : { ...resolved, action: refusedWork(role, request, prepared.code), decision: null };
+  return prepared.ok ? resolved : { ...resolved, action: refusedWork(role, request, prepared.code), decision: null, refused: action };
 }
 
 // ---- issuing a model's work ----
@@ -708,16 +707,25 @@ export interface IssuedStep {
  * section's status changed for it), or the stop for a refusal of its role's.
  * Only `next --json` calls this: everything else that asks about the next
  * step must not hand it out.
+ *
+ * Work its role refuses while an action is still open for it (the paper
+ * changed under that action: its library lost the sources, its plan went) is
+ * issued too, so that the open action is closed as superseded and what its
+ * issue changed is put back. Without that the section would stay `writing`,
+ * listed as open work, behind a stop that no step can clear.
  */
-export async function issueResolved(paperRoot: string, resolved: Pick<Resolved, 'action' | 'section'>): Promise<IssuedStep> {
-  const { action, section } = resolved;
-  if (action.type !== 'pending_agent') return { action, section };
-  const role = pendingRole(action);
-  const request = requestOfPending(action);
+export async function issueResolved(paperRoot: string, resolved: Pick<Resolved, 'action' | 'section' | 'refused'>): Promise<IssuedStep> {
+  const { action, section, refused } = resolved;
+  let work: PendingAgent;
+  if (action.type === 'pending_agent') work = action;
+  else if (refused !== undefined && hasOpenAction(paperRoot, refused.role, refused.section?.folder ?? null, refused.force)) work = refused;
+  else return { action, section };
+  const role = pendingRole(work);
+  const request = requestOfPending(work);
   const issued = await issueAgentAction(paperRoot, {
-    role: action.role,
-    section: action.section === null ? null : { n: action.section.n, slug: action.section.slug },
-    force: action.force,
+    role: work.role,
+    section: work.section === null ? null : { n: work.section.n, slug: work.section.slug },
+    force: work.force,
   });
   return { action: issued.ok ? issued.action : refusedWork(role, request, issued.code), section };
 }

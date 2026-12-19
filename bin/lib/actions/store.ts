@@ -28,6 +28,7 @@
 // fits the paper it is handed out as it is, with the same paths.
 
 import { randomBytes } from 'node:crypto';
+import { lstatSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { decide, resolveFolder, resolveToolPath, type GuardPlace } from '../../../hooks/guard-rules.js';
@@ -127,6 +128,20 @@ export function outputFile(paperRoot: string, record: Pick<ActionRecord, 'token'
   return path.join(workDir(paperRoot, record), workOutputName(record.attempt));
 }
 
+/**
+ * Whether an answer is written at `output`, the output path of an action's
+ * current attempt: a file, reached through no link, with something in it.
+ * Whether it is an answer that can be used is submit's to say.
+ */
+export function answerWritten(output: string): boolean {
+  try {
+    const stat = lstatSync(output);
+    return stat.isFile() && stat.size > 0;
+  } catch {
+    return false;
+  }
+}
+
 /** The record of the action with this id, or null when there is none that can be read. */
 export function readActionRecord(paperRoot: string, id: string): ActionRecord | null {
   // An id says which scope its record is under.
@@ -144,6 +159,14 @@ export function scopeRecords(paperRoot: string, sectionFolder: string | null): A
     .filter((name) => name.endsWith('.json'))
     .map((name) => readActionRecord(paperRoot, name.slice(0, -'.json'.length)))
     .filter((r): r is ActionRecord => r !== null && folderOf(r) === sectionFolder);
+}
+
+/**
+ * Whether an action of `role`, asked with `force`, is open in one scope: a
+ * section's folder name, or null for the paper's own.
+ */
+export function hasOpenAction(paperRoot: string, role: string, sectionFolder: string | null, force: boolean): boolean {
+  return scopeRecords(paperRoot, sectionFolder).some((r) => r.status === 'open' && r.role === role && r.force === force);
 }
 
 /** Every record of the paper, of every scope: the paper's own, then each section's. */

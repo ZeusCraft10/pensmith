@@ -19,11 +19,14 @@ import { renderVerbTable, extractTable } from '../scripts/verb-table.js';
 import { requestHosts } from './lib/request-hosts.js';
 import { GATE_NAMES, settledInsideClaudeCode, type GateName } from '../bin/lib/gates.js';
 import { insideClaudeCodeRefusal } from '../bin/lib/host.js';
+import { RUN_VERBS } from '../bin/lib/actions/resolve.js';
+import { PLUMBING_VERBS } from '../bin/lib/verbs.js';
 import {
   parseVerdictRows,
   renderPass1VerdictRow,
   renderPass3VerdictRow,
 } from '../bin/lib/verify/verdict-rows.js';
+import { JOURNEY } from './lib/paper-stages.js';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const read = (rel: string): string => readFileSync(path.join(repoRoot, rel), 'utf8');
@@ -335,12 +338,32 @@ test('the documents say which decisions are settled inside Claude Code and which
 test('the skill says what to do with each type of action next --json hands out today', () => {
   const skill = read('plugin/skills/pensmith/SKILL.md');
   const loop = skill.slice(skill.indexOf('## The loop'), skill.indexOf('## Exit codes'));
-  // A step the engine runs, a stop, and a decision only the user can make.
-  for (const type of ['run', 'stop', 'gate']) assert.match(loop, new RegExp(`For a\\s+\`${type}\`\\s+action`), `SKILL.md must say what to do with a ${type} action`);
+  // Every type the stream hands out at some stage of a paper, in either tier: the stages are held to what `next --json` prints there.
+  const types = new Set(JOURNEY.flatMap((s) => [s.expects, s.insideClaudeCode]).flatMap((e) => (e === undefined ? [] : Object.keys(e).filter((k) => k !== 'terminal'))));
+  assert.ok(['run', 'stop', 'gate', 'agent'].every((t) => types.has(t)), `the journey covers the types handed out today: ${[...types].join(', ')}`);
+  for (const type of types) assert.match(loop, new RegExp(`For an?\\s+\`${type}\`\\s+action`), `SKILL.md must say what to do with a ${type} action`);
+  // A run of a plumbing command is not a step to run as any other: each one the stream can carry has its own rule.
+  const plumbing = RUN_VERBS.filter((v) => (PLUMBING_VERBS as readonly string[]).includes(v));
+  assert.ok(plumbing.length > 0);
+  for (const verb of plumbing) assert.match(loop, new RegExp(`\`run\`\\s+action\\s+whose\\s+verb\\s+is\\s+\`${verb}\``), `SKILL.md must say what to do with a run action whose verb is ${verb}`);
+
   const gate = loop.slice(loop.search(/For a\s+`gate`\s+action/));
   assert.match(gate, /AskUserQuestion/, 'a gate is asked with the question dialog');
   assert.match(gate, /exactly[^.]*`ask`/, 'with the question exactly as it was issued');
   assert.match(gate, /gate\s+answer[^.]*`ref`/, 'and the answer goes back with the gate answer command and its ref');
+
+  // Until the skill starts the worker, a model's work and the submit of its answer are not done here. Nothing of
+  // the work is read into this session, which holds Bash; no agent is started; the user is sent to a terminal,
+  // where the step that is kept open is drafted.
+  const from = loop.search(/For an\s+`agent`\s+action/);
+  const agent = loop.slice(from, loop.indexOf('\n3. ', from)).replace(/\s+/g, ' ');
+  assert.match(agent, /`run` action whose verb is `submit`/, 'one rule for both');
+  assert.match(agent, /do not read[^.]*`brief`[^.]*`output`[^.]*`\.paper\/work\/`[^.]*`\.paper\/actions\/`/i, 'none of the work is read');
+  assert.match(agent, /do not start a subagent/i);
+  assert.match(agent, /kept open/);
+  assert.match(agent, /pensmith write[^.]*terminal[^.]*API key/, 'drafting is sent to a terminal, with a key');
+  // And the skill no longer says drafting refuses here: the stream hands it out.
+  assert.doesNotMatch(skill, /planning and drafting a section refuse/i);
 });
 
 test('PRIVACY.md describes each log a paper keeps', () => {

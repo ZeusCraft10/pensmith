@@ -709,20 +709,44 @@ test('dry run: in a terminal the next step keeps the router\'s reason and the st
       '',
     ].join('\n'),
   );
-  const planned = await assertDryRunChangesNothing(['--dry-run'], await readyToDraft(paper({ 1: { status: 'planned', draft: null, record: null } })), []);
+  const plannedRoot = await readyToDraft(paper({ 1: { status: 'planned', draft: null, record: null } }));
+  const planned = await assertDryRunChangesNothing(['--dry-run'], plannedRoot, []);
+  const writes = '  Writes:  .paper/sections/01-intro/DRAFT.md, .paper/sections/01-intro/DRAFT.md.bak (when it replaces a draft), .paper/sections/01-intro/GAPS.md, ' +
+    '.paper/sections/01-intro/PLAN.md (status), the drafter\'s brief and its record (.paper/work/, .paper/actions/)';
   assert.equal(
     planned.stdout,
     [
       'pensmith --dry-run: the next step is `pensmith write 1`, because section 1 (intro) is planned and not drafted yet.',
       '  Draft this section from its plan and the sources it assigns (a section already drafted needs --force).',
-      '  Reads:   .paper/sections/01-intro/PLAN.md, .paper/OUTLINE.json, .paper/LIBRARY.json',
-      '  Writes:  .paper/sections/01-intro/DRAFT.md, .paper/sections/01-intro/GAPS.md, .paper/sections/01-intro/PLAN.md (status)',
+      // This paper's outline is the table: there is no OUTLINE.json.
+      '  Reads:   .paper/sections/01-intro/PLAN.md, .paper/OUTLINE.md, .paper/LIBRARY.json',
+      writes,
       '  Model:   1 call (section drafter)',
       '  Network: the model provider',
       'Dry run: nothing was written and no network request was made.',
       '',
     ].join('\n'),
   );
+  // With a style profile the drafter reads it too, and the account says so. Every file the action is made from is among what the account reads.
+  writeFileSync(join(plannedRoot, '.paper', 'STYLE.json'), JSON.stringify({
+    $schemaVersion: 1, samplesDir: 'samples', samplesAnalyzed: 1, medianSentenceLength: 18, p25SentenceLength: 12, p75SentenceLength: 24,
+    typeTokenRatio: 0.5, passiveVoiceRate: 0.1, subordinatingClauseRate: 0.2, avgParagraphLengthSentences: 4,
+    openingWordTopN: {}, closingWordTopN: {}, fingerprint: '0'.repeat(64), generatedAt: new Date().toISOString(),
+  }));
+  const styled = await assertDryRunChangesNothing(['--dry-run'], plannedRoot, []);
+  const reads = /^ {2}Reads: {3}(.*)$/m.exec(styled.stdout)?.[1]?.split(', ') ?? [];
+  assert.deepEqual(reads, ['.paper/sections/01-intro/PLAN.md', '.paper/OUTLINE.md', '.paper/LIBRARY.json', '.paper/STYLE.json'], styled.stdout);
+  assert.ok(styled.stdout.includes(`\n${writes}\n`), styled.stdout);
+  const listener = await countingListener();
+  try {
+    const issued = await runCli(['next', '--json'], plannedRoot, mkdtempSync(join(tmpdir(), 'pensmith-dry-run-home-')), listener.url);
+    assert.equal(issued.status, 0, issued.stdout + issued.stderr);
+    const action = EnvelopeSchema.parse(JSON.parse(issued.stdout)).action;
+    assert.equal(action.type, 'agent', issued.stdout);
+    if (action.type === 'agent') for (const input of action.inputs) assert.ok(reads.includes(input), `${input} is among what the account reads: ${reads.join(', ')}`);
+  } finally {
+    await listener.close();
+  }
   // A plan the drafter cannot use (this one has no title) is refused before the work is given, and the dry run says so, not the router's reason.
   const unusable = await assertDryRunChangesNothing(['--dry-run'], paper({ 1: { status: 'planned', draft: null, record: null } }), []);
   assert.equal(

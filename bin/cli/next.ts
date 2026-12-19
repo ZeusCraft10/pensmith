@@ -25,7 +25,8 @@
 // a question it hands out, the question word for word in its gate's record
 // and the text to show before it in a work folder (gates.ts), and for a
 // model's work it hands out, the action's brief and record and the section's
-// status while the work is open (actions/store.ts).
+// status while the work is open (actions/store.ts). An action still open for
+// work its role now refuses is closed, and that status put back.
 // It does not go with a dry run or --estimate, which hand out nothing: the
 // dispatcher refuses the pair before either runs.
 
