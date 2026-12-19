@@ -11,7 +11,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { REFERENCE_MARK_FORMS, VISIBLE_ISLANDS_BIB, verifyMarkerInReferenceMarks, verifySection } from './lib/verify-cli.js';
+import { REFERENCE_MARK_FORMS, VISIBLE_ISLANDS_BIB, verifyClippedWordMarks, verifyMarkerInReferenceMarks, verifySection } from './lib/verify-cli.js';
 import { compiledPaper, needsTool, nothingExported, pathWithoutPandoc, refusedDone, runCli } from './lib/export-fixture.js';
 
 const KEY = 'islands';
@@ -83,22 +83,11 @@ test('done refuses to export invented words in marks typed as character referenc
 
 // A single mark typed as a reference before a clipped word (`&lsquo;Tis`,
 // `&lsquo;em`) is no apostrophe: it is the opening mark the author typed, and
-// the export prints it as one. Pandoc reads no quotation there, so the
-// grammar is the only reader without it, and the words from the mark to its
-// closer are checked against the source.
-const CLIPPED_WORD_DRAFTS: ReadonlyArray<readonly [string, (words: string) => string]> = [
-  ['after a full stop', (words) => `&lsquo;Tis said in the U.S.'${words}' [@${KEY}, p. 2].`],
-  ['before emphasis', (words) => `He wrote &lsquo;em *first step*'${words}' work [@${KEY}, p. 2].`],
-  ['after emphasis', (words) => `We met &lsquo;em at the fair, and *Nature*'${words}' work [@${KEY}, p. 2].`],
-];
-
+// the export prints it as one. Pandoc reads no quotation there, so without it
+// the grammar is the only reader, and the words from the mark to its closer
+// are checked against the source.
 for (const [label, env] of [['without Pandoc', { PATH: pathWithoutPandoc() }], ['with Pandoc', {}]] as const) {
-  test(`verify ${label}: invented words after a mark typed as a reference before a clipped word are NOT_FOUND`, label === 'with Pandoc' ? needsTool('pandoc') : {}, () => {
-    for (const [where, draft] of CLIPPED_WORD_DRAFTS) {
-      const v = verifySection(`# Introduction\n\n${draft(INVENTED)}\n`, BIB, env);
-      assert.deepEqual(v.record.quotes.map((q) => q.verdict), ['NOT_FOUND'], `${where}: ${v.out}`);
-      assert.equal(v.status, 2, `${where}: ${v.out}`);
-      assert.equal(v.record.status, 'failed', where);
-    }
+  test(`verify ${label}: quotations that open with a mark typed as a reference before a clipped word are read, and checked against the source`, label === 'with Pandoc' ? needsTool('pandoc') : {}, () => {
+    verifyClippedWordMarks(KEY, env);
   });
 }

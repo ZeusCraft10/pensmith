@@ -18,7 +18,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { citingDraft, rawKeys, VISIBLE_ISLANDS_BIB, verifyMarkerInReferenceMarks, verifySection, type VerifiedSection } from './lib/verify-cli.js';
+import { citingDraft, rawKeys, VISIBLE_ISLANDS_BIB, verifyClippedWordMarks, verifyMarkerInReferenceMarks, verifySection, type VerifiedSection } from './lib/verify-cli.js';
 import { compiledPaper, fakePandocPath, needsTool, nothingExported, pathWithoutPandoc, refusedDone, runCli } from './lib/export-fixture.js';
 import {
   ESCAPED_DOI_IN_MISREAD_BLOCK, TYPED_AFTER_ENDED_MATH, TYPED_AFTER_RUN_ON_MATH, TYPED_AS_ONLY_PANDOC_READS, TYPED_IN_LAZY_NOTE, TYPED_IN_MISREAD_BLOCK,
@@ -824,6 +824,13 @@ test("cross-check: through the real verify, a source's own marker in a quotation
 test("cross-check: through the real verify, a source's own marker in a quotation in marks typed as character references is no citation typed as text", needsTool('pandoc'), () => {
   const v = verifyMarkerInReferenceMarks(KEY);
   assert.doesNotMatch(v.out, /Pandoc is not installed/);
+});
+
+// A `‘` typed as a reference before a clipped word opens a quotation the
+// grammar reads, as the quotations Pandoc prints between plain marks are
+// read, so the two agree and the words after it are checked.
+test('cross-check: through the real verify, a quotation that opens with a mark typed as a reference before a clipped word is read and checked', needsTool('pandoc'), () => {
+  verifyClippedWordMarks(KEY);
 });
 
 // The reason of a typed citation only Pandoc prints says to write its

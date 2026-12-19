@@ -162,6 +162,44 @@ export function verifyMarkerInReferenceMarks(key: string): VerifiedSection {
 }
 
 /**
+ * A section cited as `key` (VISIBLE_ISLANDS_BIB) whose quotations open with a
+ * `‘` typed as a reference before a clipped word (`&lsquo;Tis`, `&lsquo;em`,
+ * `&lsquo;n`), verified by the real `pensmith verify` with `env` (a PATH
+ * without Pandoc, or none). The grammar is the only reader there is without
+ * Pandoc, so it must read from the mark to its closer: invented words after
+ * the mark are NOT_FOUND, and so are real ones that follow a lead-in the work
+ * does not hold. A quotation of the work that begins with the clipped word
+ * verifies, and one that goes on past what the work says does not.
+ */
+export function verifyClippedWordMarks(key: string, env: Record<string, string> = {}): void {
+  // Not in "A Note on Visible Islands".
+  const invented = 'visible islands of every size exist in every large point set we tried';
+  const run = (draft: string): VerifiedSection => verifySection(`# Introduction\n\n${draft}\n`, VISIBLE_ISLANDS_BIB(key), env);
+  const cited = `[@${key}, p. 2]`;
+  for (const [where, draft] of [
+    ['after a full stop', `&lsquo;Tis said in the U.S.'${invented}' ${cited}.`],
+    ['before emphasis', `He wrote &lsquo;em *first step*'${invented}' work ${cited}.`],
+    ['after emphasis', `We met &lsquo;em at the fair, and *Nature*'${invented}' work ${cited}.`],
+  ] as const) {
+    const v = run(draft);
+    assert.deepEqual(v.record.quotes.map((q) => q.verdict), ['NOT_FOUND'], `${where}: ${v.out}`);
+    assert.equal(v.status, 2, `${where}: ${v.out}`);
+    assert.equal(v.record.status, 'failed', where);
+  }
+  // Page 1 of the work, from the word that is clipped when it follows a mark.
+  const said = 'n(k, ℓ) exists by the result of Abel';
+  for (const open of ['&lsquo;', '&#8216;', '&#x2018;']) {
+    const faithful = run(`The authors write ${open}${said}' ${cited}.`);
+    assert.deepEqual(faithful.record.quotes.map((q) => q.verdict), ['OK'], `${open}: ${JSON.stringify(faithful.record.quotes)} ${faithful.out}`);
+    assert.equal(faithful.status, 0, `${open}: ${faithful.out}`);
+    assert.equal(faithful.record.status, 'verified');
+    const longer = run(`The authors write ${open}${said} and nobody else' ${cited}.`);
+    assert.deepEqual(longer.record.quotes.map((q) => q.verdict), ['NOT_FOUND'], `${open}: ${longer.out}`);
+    assert.equal(longer.status, 2, `${open}: ${longer.out}`);
+  }
+}
+
+/**
  * The same work's title and authors as CSL-JSON, as citation-js reads them
  * from VISIBLE_ISLANDS_BIB: Pass 3 reads a PDF only as the work whose title
  * and byline head it.
