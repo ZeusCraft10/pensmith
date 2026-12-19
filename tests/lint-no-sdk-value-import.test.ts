@@ -4,7 +4,10 @@
 // and call `client.messages.create(...)` directly, so those calls bypassed the
 // bin/lib/http.ts chokepoint: no proxy handling, no deadline, no offline
 // refusal, no budget or cost ledger. The eslint no-restricted-imports rule
-// bans undici/http/https but not the LLM SDK, so this source-grep guard does.
+// bans undici/http/https but not the LLM SDK; the rule that does is
+// @typescript-eslint/no-restricted-imports in eslint.config.js (tested in
+// tests/one-path.test.ts), and this source-grep guard stays as a second check
+// that also names the `openai` package.
 //
 // Exactly one file may value-import the SDK: bin/lib/generators/anthropic.ts,
 // which builds its client with chokepointFetch (http.ts) as its fetch. Every

@@ -1,7 +1,7 @@
 // bin/lib/actions/roles.ts — the roles a model plays, and what each one's answer may become.
 //
-// An agent action asks a model for one thing: a draft of a section, a plan,
-// an outline. A role says, for one such thing, what the prompt is made from,
+// An agent action asks a model for one thing: a plan of a section, a draft of
+// a section, an outline. A role says, for one such thing, what the prompt is made from,
 // which refusals come before any prompt, what schema and what further checks
 // the answer must pass, and which of the paper's files an accepted answer
 // becomes. Nothing else of the engine knows any of that, and `submit` goes by
@@ -9,9 +9,12 @@
 //
 // The table is closed. An answer can only ever become what its role's `apply`
 // writes, and no `apply` here writes a verdict, a verification file, the
-// bibliography, a gate record, an approval or an acknowledgement: those come
-// from `verify`, which works them out, and from the person. An accepted draft
-// leaves its section `written`, which is where `verify` picks it up.
+// bibliography, an answer to a gate, an approval or an acknowledgement: those
+// come from `verify`, which works them out, and from the person. An accepted
+// plan is the section's PLAN.md, with a status the code writes; an accepted
+// draft leaves its section `written`, which is where `verify` picks it up. An
+// accepted outline proposal is not the outline: it is kept, unanswered, in the
+// outline's gate, and it becomes the outline only when the person approves it.
 //
 // A role's `prepare` runs twice: when the action is issued, and again when an
 // answer is handed in. The second run reads the paper as it is then, so the
@@ -27,12 +30,17 @@ import type { LlmRole } from '../generator.js';
 import type { Ux02Verb } from '../verbs.js';
 import { atomicWriteFile, readFileGuardedSync } from '../atomic-write.js';
 import { draftProblems, SectionDraftSchema, type SectionDraft } from '../drafter-input.js';
-import { drafterOutlineFile, drafterReads, drafterRequest, styleProfileFile, type DrafterRefusalCode } from '../drafter-request.js';
+import { drafterReads, drafterRequest, styleProfileFile, type DrafterRefusalCode } from '../drafter-request.js';
 import { libraryFile } from '../library.js';
-import { lastCheckedOutline } from '../outline-read.js';
-import { sectionDraft, sectionGaps, sectionPlan } from '../paths.js';
+import { keepOutline, type OutlineFlags } from '../outline-gate.js';
+import { lastCheckedOutline, outlineListFile } from '../outline-read.js';
+import { outlineRequest, type OutlineChecks, type OutlineRefusalCode } from '../outline-request.js';
+import { numberOutline, outlineProblems, ProposedOutlineSchema, type ProposedOutline } from '../outline-store.js';
+import { paperDir, paperOutlineFile, sectionDraft, sectionGaps, sectionPlan } from '../paths.js';
+import { planProblems, renderPlan, SectionPlanSchema, type SectionEntry, type SectionPlan } from '../plan-store.js';
 import { updatePlanFrontmatter } from '../plan-status.js';
-import { sha256 } from '../verify/verification-record.js';
+import { paperInputs, plannerInputs, plannerRequest, type PlannerRefusalCode } from '../planner-request.js';
+import { fileSha256, sha256 } from '../verify/verification-record.js';
 import { continueOn, redo, replan, sectionWords, whereAmI } from './attention.js';
 import type { PromptParts } from './brief.js';
 import type { StopAction, UserCan } from './types.js';
@@ -50,6 +58,8 @@ export interface RoleRequest {
   section: SectionRef | null;
   /** Do it again where it was already done. */
   force: boolean;
+  /** The outline author's: the counterargument section the intake asks for is waived for this paper. */
+  noCounter?: boolean;
 }
 
 /** A role's reading of the paper for one request. */
@@ -131,7 +141,7 @@ export interface Role<T = unknown, C = unknown> {
   apply(paperRoot: string, request: RoleRequest, value: T, context: C): Promise<Record<string, number>>;
 }
 
-export const ROLE_NAMES = ['section-drafter'] as const;
+export const ROLE_NAMES = ['section-planner', 'section-drafter', 'outline-author'] as const;
 export type RoleName = (typeof ROLE_NAMES)[number];
 
 /** `file` relative to the paper's folder, as an action lists its inputs. */
@@ -144,6 +154,84 @@ function sectionOf(request: RoleRequest): SectionRef {
   if (request.section === null) throw new Error('this role is for one section, and the request names none');
   return request.section;
 }
+
+// ---- section-planner ----
+
+interface PlannerContext {
+  /** The citekeys LIBRARY.json holds, which a plan may assign. */
+  libraryKeys: ReadonlySet<string>;
+  /** The section as the outline has it, which PLAN.md's frontmatter is written from. */
+  entry: SectionEntry;
+}
+
+/** What the action stream says of each refusal of a plan (planner-request.ts), for section `n`. */
+const PLANNER_REFUSALS: Record<PlannerRefusalCode, (n: number) => Refusal> = {
+  already_planned: (n) => ({
+    reason: 'blocked',
+    why: 'the section is already planned, and nothing was changed.',
+    userCan: [replan(n), continueOn()],
+  }),
+  plan_unreadable: (n) => ({
+    reason: 'blocked',
+    why: 'the section\'s plan cannot be read as a plan, and replacing a file you may have edited needs your asking for it.',
+    userCan: [replan(n), whereAmI()],
+  }),
+  library_unreadable: () => ({
+    reason: 'needs_user',
+    why: 'the paper\'s library of sources cannot be read, so the sources a plan assigns cannot be checked. The library needs repairing.',
+    userCan: [whereAmI()],
+  }),
+};
+
+const sectionPlanner: Role<SectionPlan, PlannerContext> = {
+  name: 'section-planner',
+  scope: 'section',
+  noun: 'plan',
+  doing: (request) => {
+    const { n, slug } = sectionOf(request);
+    return `Planning ${sectionWords(n, slug)}${request.force ? ' again' : ''}`;
+  },
+  terminal: (request) => ({ verb: 'plan', args: [String(sectionOf(request).n), ...(request.force ? ['--force'] : [])] }),
+  // The model setting and the ledger row `pensmith plan` has always used.
+  call: (request) => ({ role: 'plan', scope: 'section', scopeId: `plan-${sectionOf(request).n}` }),
+  maxAttempts: 2,
+  schema: SectionPlanSchema,
+
+  async prepare(paperRoot, request) {
+    const { n, slug } = sectionOf(request);
+    // Read as `next --json` reads everything: a PLAN.md it cannot read is the refusal's to say, not stderr's.
+    const asked = plannerRequest(paperRoot, n, slug, request.force, lastCheckedOutline(paperRoot), true);
+    if ('refused' in asked) return { ok: false, ...asked.refused };
+    const { entry, existing, upstream, libraryKeys, system, user } = asked;
+    return {
+      ok: true,
+      prepared: {
+        prompt: { system, user },
+        // Everything else the plan is made from is in the prompt, which the store binds an action to. The plan it
+        // replaces is not: an edit of it while the model works is the author's, and the answer is for another file.
+        binding: { plan_file: sha256(existing ?? '') },
+        inputs: plannerInputs(paperRoot, entry, upstream).map((f) => relativeToPaper(paperRoot, f)),
+        context: { libraryKeys: new Set(libraryKeys), entry },
+      },
+    };
+  },
+
+  refusal: (request, code) => (Object.hasOwn(PLANNER_REFUSALS, code) ? PLANNER_REFUSALS[code as PlannerRefusalCode](sectionOf(request).n) : null),
+
+  // The stub, or the plan to be replaced, stays as it is until a plan is accepted:
+  // a plan that never comes leaves the paper as it was, and nothing is put back.
+  begin: () => Promise.resolve(null),
+  undo: () => Promise.resolve(),
+
+  problems: (plan, context) => planProblems(plan, context.libraryKeys),
+
+  async apply(paperRoot, request, plan, context) {
+    const { n, slug } = sectionOf(request);
+    // The frontmatter is the code's (status `planned`), whatever the answer said.
+    await atomicWriteFile(sectionPlan(n, slug, paperRoot), renderPlan(context.entry, plan));
+    return { claims: plan.claims.length };
+  },
+};
 
 // ---- section-drafter ----
 
@@ -222,7 +310,7 @@ const sectionDrafter: Role<SectionDraft, DrafterContext> = {
     const drafted = await drafterRequest(paperRoot, n, slug, request.force, reads);
     if ('refused' in drafted) return { ok: false, ...drafted.refused };
     const { plan, assigned, missing, input, system, user } = drafted;
-    const outlineFile = drafterOutlineFile(paperRoot);
+    const outlineFile = outlineListFile(paperRoot);
     return {
       ok: true,
       prepared: {
@@ -295,10 +383,85 @@ const sectionDrafter: Role<SectionDraft, DrafterContext> = {
   },
 };
 
+// ---- outline-author ----
+
+interface OutlineContext {
+  /** The checks a proposal must pass: the library it is checked against and the counterargument rule. */
+  rules: OutlineChecks;
+  /** The flags the proposal was asked under, kept with it so that its answer is applied under them too. */
+  flags: OutlineFlags;
+}
+
+/** What the action stream says of each refusal of an outline (outline-request.ts). */
+const OUTLINE_REFUSALS: Record<OutlineRefusalCode, Refusal> = {
+  outline_exists: {
+    reason: 'blocked',
+    // An outline in order, or a table of sections in OUTLINE.md that is not approved yet: either is what a proposal would replace.
+    why: 'OUTLINE.md already holds the paper\'s outline or a table of sections, and nothing was changed.',
+    userCan: [continueOn(), whereAmI()],
+  },
+  library_unreadable: {
+    reason: 'needs_user',
+    why: 'the paper\'s library of sources cannot be read, so the sources an outline assigns cannot be checked. The library needs repairing.',
+    userCan: [whereAmI()],
+  },
+};
+
+/** The hash of a file for a binding: of nothing at all when there is none. */
+const hashed = (file: string): string => fileSha256(file) ?? sha256('');
+
+const outlineAuthor: Role<ProposedOutline, OutlineContext> = {
+  name: 'outline-author',
+  scope: 'paper',
+  noun: 'outline',
+  doing: (request) => (request.force ? 'Proposing a new outline' : 'Proposing an outline'),
+  terminal: (request) => ({ verb: 'outline', args: [...(request.force ? ['--force'] : []), ...(request.noCounter === true ? ['--no-counter'] : [])] }),
+  // The model setting and the ledger row `pensmith outline` has always used.
+  call: () => ({ role: 'outline', scope: 'task', scopeId: 'outline' }),
+  maxAttempts: 2,
+  schema: ProposedOutlineSchema,
+
+  async prepare(paperRoot, request) {
+    const noCounter = request.noCounter === true;
+    const asked = outlineRequest(paperRoot, request.force, noCounter);
+    if ('refused' in asked) return { ok: false, ...asked.refused };
+    return {
+      ok: true,
+      prepared: {
+        prompt: { system: asked.system, user: asked.user },
+        // The intake and the library are in the prompt, which the store binds an action to. The outline a forced
+        // proposal would replace is not, and an edit of it while the model works is the author's.
+        binding: {
+          outline_json: hashed(paperOutlineFile(paperRoot)),
+          outline_md: hashed(path.join(paperDir(paperRoot), 'OUTLINE.md')),
+        },
+        inputs: paperInputs(paperRoot).map((f) => relativeToPaper(paperRoot, f)),
+        context: { rules: asked.rules, flags: { force: request.force, 'no-counter': noCounter } },
+      },
+    };
+  },
+
+  refusal: (_request, code) => (Object.hasOwn(OUTLINE_REFUSALS, code) ? OUTLINE_REFUSALS[code as OutlineRefusalCode] : null),
+
+  // Nothing of the paper changes until the person approves what is proposed.
+  begin: () => Promise.resolve(null),
+  undo: () => Promise.resolve(),
+
+  problems: (proposal, context) => outlineProblems(numberOutline(proposal), context.rules),
+
+  // The proposal is kept for the person's answer and written as nothing else: no outline, no state, no approval.
+  async apply(paperRoot, _request, proposal, context) {
+    await keepOutline(paperRoot, context.flags, { proposal });
+    return { sections: proposal.sections.length };
+  },
+};
+
 // Each entry is typed by its own answer and context; the table is read by
 // name, by code that holds an answer only as `unknown` until `schema` checked it.
 const ROLES: Readonly<Record<RoleName, Role>> = {
+  'section-planner': sectionPlanner as unknown as Role,
   'section-drafter': sectionDrafter as unknown as Role,
+  'outline-author': outlineAuthor as unknown as Role,
 };
 
 /** The role named `name`, or null when the table has none of that name. */

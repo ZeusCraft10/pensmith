@@ -150,5 +150,5 @@ export async function runToEnd(paperRoot: string, request: IssueRequest): Promis
  */
 export async function closeRefusedWork(paperRoot: string, request: IssueRequest): Promise<void> {
   const folder = request.section === null ? null : sectionFolderName(request.section.n, request.section.slug, paperRoot);
-  if (hasOpenAction(paperRoot, request.role, folder, request.force === true)) await issueAgentAction(paperRoot, request);
+  if (hasOpenAction(paperRoot, request.role, folder, request.force === true, request.noCounter === true)) await issueAgentAction(paperRoot, request);
 }

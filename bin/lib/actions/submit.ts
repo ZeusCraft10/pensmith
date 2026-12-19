@@ -91,6 +91,9 @@ const refused = (code: SubmitRefusalCode, message: string): SubmitOutcome => ({ 
 /** The way on `submit` names after a refusal; it means nothing to a terminal's `write`, which strips it. */
 export const ASK_AGAIN = 'Ask for the next action again.';
 
+/** A refusal's message as a terminal's own verb says it: without the way on that `submit` names. */
+export const withoutAskAgain = (message: string): string => (message.endsWith(ASK_AGAIN) ? message.slice(0, -ASK_AGAIN.length).trimEnd() : message);
+
 // ---- step 4: the file ----
 
 type OutputRead = { ok: true; bytes: Buffer; text: string } | { ok: false; code: SubmitRefusalCode; message: string };
