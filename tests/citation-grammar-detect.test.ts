@@ -231,6 +231,9 @@ test('quotes: with no sign between the credited work and the quotation, the cred
   assert.deepEqual(readings(`@a [p. 1] gives the author's claim as "${Q}", noted in [@b].`), [[Q, ['a'], []]]);
   assert.deepEqual(readings(`@a [p. 1] (see the note) wrote that "${Q}", as [@b] notes.`), [[Q, ['a'], []]]);
   assert.deepEqual(readings(`@a [p. 1]&nbsp;wrote that "${Q}", as [@b] notes.`), [[Q, ['a'], []]]);
+  for (const reference of ['&amp;', '&rsquo;', '&#8209;', '&#x2011;', '&#X41;']) {
+    assert.deepEqual(readings(`@a [p. 1] wrote about Q${reference}A as "${Q}", as [@b] notes.`), [[Q, ['a'], []]], reference);
+  }
   assert.deepEqual(readings(`@a [p. 1] wrote that "${Q}", and [@b] agrees.`), [[Q, ['a'], []]]);
   assert.deepEqual(readings(`@a [p. 1] calls the points "visible islands" in the sense that "${Q}", as [@b] notes.`), [['visible islands', ['a'], []], [Q, ['a'], []]]);
   assert.deepEqual(readings(`@a wrote “${Q} one”, “${Q}”, says [@b].`), [[`${Q} one`, ['a'], []], [Q, ['a'], []]]);
@@ -263,6 +266,14 @@ test('quotes: a sign between the credited work and the quotation leaves it ambig
   for (const sentence of ambiguous) assert.deepEqual(readings(sentence).filter(([text]) => text === Q), [[Q, ['a'], ['b']]], sentence);
   // The credited work still attributes it, so a repair that removes the work removes the quotation.
   assert.deepEqual(quotes(`@a [p. 1] states the aim; "${Q}", a remark later built on in [@b].`), [[Q, ['a']]]);
+});
+
+test('quotes: the ";" of text that is only shaped like a character reference is a sign', () => {
+  // `1&2;`, `&#12ab;`, `&#x;`, `&_x;` and `&1;` are no references: Pandoc
+  // prints each as typed, so the `;` stands between the credit and the quotation.
+  for (const typed of ['cases 1&2;', '&#12ab;', '&#x;', '&_x;', '&1;', '&#xZZ;', '&;']) {
+    assert.deepEqual(readings(`@a [p. 1] wrote ${typed} "${Q}", as [@b] notes.`), [[Q, ['a'], ['b']]], typed);
+  }
 });
 
 test('quotes: only another quotation of ten words or more is a sign, and only with a citation after to tell it from', () => {

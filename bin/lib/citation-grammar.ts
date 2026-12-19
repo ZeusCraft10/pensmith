@@ -3127,8 +3127,10 @@ const CLAUSE_JOINER = /(?<![\p{L}\p{N}])(?:and|but|whereas|while)(?![\p{L}\p{N}]
  * or a colon that opens a new clause (one with words after it, not the one
  * right before the mark, in a number or in a locator), a dash, and another
  * quotation of MIN_WORDS words or more (`earlier`; a shorter span is a term
- * the writer sets off). A short parenthesis and a character reference are not
- * read.
+ * the writer sets off). A short parenthesis and a character reference
+ * (`&nbsp;`, `&#8209;`) are not read. Text that only looks like one (`1&2;`,
+ * `&#12ab;`, `&_x;`) is not a reference, and its `;` is a sign like any other:
+ * Pandoc prints it as typed.
  *
  * Neither reading of such a sentence is safe: the credit running on into the
  * quotation verifies a later work's words credited to the earlier one, and the
@@ -3156,6 +3158,9 @@ function ambiguousCredit(
 ): boolean {
   const named = new Set(credited.items.map((i) => i.key));
   if (following.items.every((i) => named.has(i.key))) return false;
+  // Only a real reference is skipped, not anything shaped like one: the `;` of
+  // `cases 1&2;` is a `;`, and masking it let a quotation of one work pass
+  // under a sentence that credits another (tests/quote-attribution.test.ts).
   const prose = md.slice(credited.end, start).replace(SHORT_PARENS, ' ').replace(CHARACTER_REFERENCE, ' ');
   // A comma, a colon or emphasis marks right before the opening mark open nothing.
   const between = prose.replace(/[\s,:*_~]+$/, '');
