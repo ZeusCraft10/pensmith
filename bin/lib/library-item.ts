@@ -142,21 +142,31 @@ export function itemIdentities(item: LibraryItem): string[] {
   return [...k.own, ...k.declared];
 }
 
-/** A name's family (or a corporate name) reduced to what two spellings of it share, or '' for none. */
-function familyOf(n: { family?: string | undefined; literal?: string | undefined }): string {
-  return (n.family ?? n.literal ?? '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+/** A family name reduced to what two spellings of it share: no case, marks, spaces or punctuation. */
+const foldFamily = (t: string): string => t.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+
+/**
+ * What a name's family (or a corporate name) is known by. A particle beside
+ * the family ("van der" with "Berg") gives two forms, with and without it:
+ * another record writes the particle in the family ("van der Berg") or leaves it
+ * out ("Berg"), and the name is the same author as either.
+ */
+function familiesOf(n: { family?: string | undefined; literal?: string | undefined; 'non-dropping-particle'?: string | undefined }): string[] {
+  if (n.family === undefined) return [foldFamily(n.literal ?? '')];
+  const particle = n['non-dropping-particle'];
+  return [foldFamily(n.family), ...(particle ? [foldFamily(`${particle}${n.family}`)] : [])];
 }
 
 /** The families of a candidate's authors (or, with none, its editors), each once. */
 export function candidateFamilies(c: SourceCandidate): string[] {
   const names = candidateNames(c);
-  return [...new Set((names.length > 0 ? names : c.editors ?? []).map(familyOf).filter((f) => f !== ''))];
+  return [...new Set((names.length > 0 ? names : c.editors ?? []).flatMap(familiesOf).filter((f) => f !== ''))];
 }
 
 /** The families of a library item's authors (or, with none, its editors), each once. */
 export function itemFamilies(item: LibraryItem): string[] {
   const names = item.author && item.author.length > 0 ? item.author : item.editor ?? [];
-  return [...new Set(names.map(familyOf).filter((f) => f !== ''))];
+  return [...new Set(names.flatMap(familiesOf).filter((f) => f !== ''))];
 }
 
 /**

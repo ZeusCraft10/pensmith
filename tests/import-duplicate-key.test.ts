@@ -106,3 +106,48 @@ test('blocks that use an @string macro are read with it, to tell the work they n
     /smith2015/,
   );
 });
+
+test('three blocks of one title are compared with each other, not only with the first', async () => {
+  // The first names no identifier, so each of the others agrees with it by title; the other two
+  // name a DOI each and share none, which makes them two works.
+  const block = (extra: string): string => `@article{kay2020, title={Deep learning}, author={Kay, A.}, year={2020}${extra}}`;
+  const lib = emptyLibrary();
+  await assert.rejects(
+    () => importBibliography(lib, `${block('')}\n${block(', doi={10.1000/a}')}\n${block(', doi={10.1000/b}')}\n`, AT, 'h.bib'),
+    (e: unknown) => e instanceof Error && /kay2020/.test(e.message) && /two works/.test(e.message),
+  );
+  assert.deepEqual(lib.entries, [], 'nothing is added');
+  // Blocks that each agree with every other are still one work.
+  const same = emptyLibrary();
+  await importBibliography(same, `${block('')}\n${block(', doi={10.1000/a}')}\n${block(', doi={10.1000/a}, note={last}')}\n`, AT, 'i.bib');
+  assert.deepEqual(same.entries.map((e) => [e.id, e.DOI]), [['kay2020', '10.1000/a']]);
+});
+
+test('identical blocks are one entry, whatever they name', async () => {
+  const bare = '@misc{poe2018, author={Poe, E.}, year={2018}, note={Scanned from the shelf}}';
+  const lib = emptyLibrary();
+  const r = await importBibliography(lib, `${bare}\n\n${bare}\n`, AT, 'j.bib');
+  assert.deepEqual(r.works.map((w) => [w.citekey, w.status]), [['poe2018', 'added']]);
+  assert.equal(lib.entries.length, 1);
+
+  // Two untitled blocks that differ cannot be told apart by title: refused, and said so in words.
+  await assert.rejects(
+    () => importBibliography(emptyLibrary(), `${bare}\n${bare.replace('Scanned', 'Typed')}\n`, AT, 'k.bib'),
+    (e: unknown) => e instanceof Error && /poe2018/.test(e.message) && !/""/.test(e.message) && /no title/.test(e.message),
+  );
+});
+
+test('the refusal prints no control or format character of the key, the file or the titles', async () => {
+  const key = 'k\u001b[31mey';
+  const entry = (title: string, doi: string): string => `@article{${key}, title={${title}}, author={Roe, J.}, year={2020}, doi={${doi}}}`;
+  await assert.rejects(
+    () => importBibliography(emptyLibrary(), `${entry('Safe\u202Etitle one', '10.1000/a')}\n${entry('Plain\u200Bsecond\u0007title', '10.1000/b')}\n`, AT, 'refs\u001b[2J.bib'),
+    (e: unknown) => {
+      assert.ok(e instanceof Error);
+      assert.doesNotMatch(e.message, /[\p{Cc}\p{Cf}]/u, JSON.stringify(e.message));
+      assert.match(e.message, /Safetitle one/);
+      assert.match(e.message, /Plainsecond title/);
+      return true;
+    },
+  );
+});

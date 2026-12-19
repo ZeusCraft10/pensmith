@@ -223,14 +223,20 @@ test('through the real CLI: an arXiv paper that names another work\'s DOI does n
   assert.equal(lib.entries.find((e) => e.DOI === '10.1038/nature14539')?.abstract, undefined);
 });
 
-test('control: an arXiv record whose typed DOI is the same work (same title, or a shared author) is still one work, abstract and all', () => {
+test('control: an arXiv record whose typed DOI is the same work is still one work, and with the same title its abstract is kept', () => {
   const crossref = deepLearning();
-  for (const preprint of [arxivWork('Deep learning', ['Yann LeCun']), arxivWork('Deep learning: a preprint', ['Yoshua Bengio', 'Someone Else'])]) {
+  // One work either way: the whole titles agree, or the records share an author. A shared author
+  // alone joins them but is not proof enough that the abstract is this work's.
+  const cases: Array<[SourceCandidate, string | undefined]> = [
+    [arxivWork('Deep learning', ['Yann LeCun']), SUMMARY],
+    [arxivWork('Deep learning: a preprint', ['Yoshua Bengio', 'Someone Else']), undefined],
+  ];
+  for (const [preprint, abstract] of cases) {
     assert.equal(groupCandidates([preprint, crossref]).works.length, 1, preprint.title);
     const lib = emptyLibrary();
     assert.deepEqual(mergeCandidates(lib, [preprint, crossref], AT).works.map((w) => w.status), ['added']);
     assert.equal(lib.entries.length, 1);
-    assert.equal(lib.entries[0]!.abstract, SUMMARY, 'the arXiv abstract is kept for the same work');
+    assert.equal(lib.entries[0]!.abstract, abstract, preprint.title);
     // Found again from either side.
     assert.deepEqual(mergeCandidates(lib, [crossref], AT).works.map((w) => w.status), ['existing']);
     assert.deepEqual(mergeCandidates(lib, [preprint], AT).works.map((w) => w.status), ['existing']);
@@ -304,4 +310,66 @@ test('a held work takes no abstract from a merged record that is not its own wor
     assert.equal(lib.entries.length, 1);
     assert.equal(lib.entries[0]!.abstract, undefined);
   }
+});
+
+// ---------------------------------------------------------------------------
+// A DOI typed on an arXiv record joins it to a work that shares one author with
+// it (a common surname is enough), so the join is weaker than a title that
+// agrees. The abstract and the open-access link are the preprint's own: they
+// go into the work only when the whole titles agree or both records own the DOI.
+// ---------------------------------------------------------------------------
+
+test('a record joined to a work only through a shared surname gives it no abstract and no open-access link', () => {
+  const crossref: SourceCandidate = {
+    source: 'crossref', id: '10.1000/xyz', doi: '10.1000/xyz', title: 'Deep learning', authors: ['Wang, Li'], names: [{ family: 'Wang', given: 'Li' }],
+    year: 2015, retracted: false, last_verified: AT, citekey: 'wang2015', raw: {},
+  };
+  const preprint: SourceCandidate = { ...arxivWork('An unrelated study of graphs', ['Hao Wang'], '10.1000/xyz'), oa_pdf_url: 'https://arxiv.org/pdf/2412.99999' };
+  for (const order of [[preprint, crossref], [crossref, preprint]]) {
+    for (const g of groupCandidates(order).works) {
+      assert.equal(g.abstract, g.source === 'arxiv' ? SUMMARY : undefined, `${g.source}'s abstract stays with ${g.source}`);
+      assert.equal(g.oa_pdf_url, g.source === 'arxiv' ? preprint.oa_pdf_url : undefined);
+    }
+    const lib = emptyLibrary();
+    mergeCandidates(lib, order, AT);
+    for (const item of lib.entries.filter((e) => e.DOI === '10.1000/xyz')) {
+      assert.equal(item.abstract, undefined, 'the DOI\'s entry takes no abstract from the preprint');
+      assert.equal(item.custom.oa_pdf_url, undefined, 'and no open-access link');
+    }
+  }
+  // With the DOI's work held, the preprint merged in later gives it nothing either.
+  const held = emptyLibrary();
+  mergeCandidates(held, [crossref], AT);
+  mergeCandidates(held, [preprint], AT);
+  for (const item of held.entries.filter((e) => e.DOI === '10.1000/xyz')) {
+    assert.equal(item.abstract, undefined);
+    assert.equal(item.custom.oa_pdf_url, undefined);
+  }
+});
+
+test('an author is the same author whether a record keeps the particle in the family or beside it', () => {
+  // A published article and its retitled preprint, tied by the DOI the submitter typed and by
+  // nothing but the author, whose "van der" one record writes in the family and the other beside it.
+  const published: SourceCandidate = {
+    source: 'crossref', id: '10.1000/berg', doi: '10.1000/berg', title: 'Tidal flow in the lower estuary', authors: ['van der Berg, Hans'],
+    names: [{ family: 'van der Berg', given: 'Hans' }], year: 2019, retracted: false, last_verified: AT, citekey: 'berg2019', raw: {},
+  };
+  const preprint: SourceCandidate = {
+    source: 'arxiv', id: 'http://arxiv.org/abs/2001.00001', arxiv: '2001.00001', title: 'Estuary tides, a first look', authors: ['Berg, Hans van der'],
+    names: [{ family: 'Berg', given: 'Hans', 'non-dropping-particle': 'van der' }], year: 2019, also_known_as: ['doi:10.1000/berg'],
+    retracted: false, last_verified: AT, citekey: 'berg2019a', raw: {},
+  };
+  for (const order of [[published, preprint], [preprint, published]]) {
+    assert.equal(groupCandidates(order).works.length, 1, 'one work, whichever answered first');
+    const lib = emptyLibrary();
+    mergeCandidates(lib, [order[0]!], AT);
+    assert.deepEqual(mergeCandidates(lib, [order[1]!], AT).works.map((w) => w.status), ['existing'], 'found again from the library');
+    assert.equal(lib.entries.length, 1);
+  }
+  // A record that gives only the bare family is still the same author as one that keeps the particle beside it.
+  const bare: SourceCandidate = { ...published, names: [{ family: 'Berg', given: 'Hans' }], authors: ['Berg, Hans'] };
+  assert.equal(groupCandidates([bare, preprint]).works.length, 1);
+  // A different author with a similar family is still another author.
+  const other: SourceCandidate = { ...preprint, names: [{ family: 'Bergman', given: 'Hans' }], authors: ['Bergman, Hans'] };
+  assert.equal(groupCandidates([published, other]).works.length, 2);
 });

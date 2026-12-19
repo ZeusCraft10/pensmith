@@ -11,7 +11,9 @@
 // removes a work, so a citekey a draft cites never comes to name another one.
 // An identifier both records own joins them; one only a record declares (the
 // DOI an arXiv submitter typed) joins them only when their titles or authors
-// agree, so a wrong DOI typed there does not merge the preprint into another work.
+// agree, so a wrong DOI typed there does not merge the preprint into another work;
+// and an abstract or open-access link moves from one record to another only when
+// both own an identifier or their whole titles agree (a shared surname is not enough).
 //
 // CITATIONS.bib is the file verify checks, and a person may edit it or an
 // older pensmith may have written it. Before each write, any entry that is not
@@ -300,6 +302,17 @@ function sameWork(a: Known, b: Known): boolean {
   return mine.some((k) => theirs.includes(k)) && declaredKeyAgrees(a, b);
 }
 
+/**
+ * Whether `b`'s abstract and open-access link may go into `a`'s work: the two
+ * are one work, and either both own a key, so both registries say the work is
+ * theirs, or their whole titles agree. A shared author joins records that
+ * share a declared key, but a common surname is not proof that `b`'s text is
+ * `a`'s.
+ */
+function sharesText(a: Known, b: Known): boolean {
+  return sameWork(a, b) && (a.own.some((k) => b.own.includes(k)) || sameWholeTitle(a.title, b.title));
+}
+
 interface Group {
   members: SourceCandidate[];
   /** What each member is known by, in the same order. */
@@ -343,8 +356,9 @@ function partitionByIdentity(candidates: SourceCandidate[]): { groups: Group[]; 
  * or open-access link another record of the work has, retracted if any record
  * says so, and the other records' identifiers and sources kept as
  * also_known_as and merged_from. Only the preferred record's own identifiers
- * are printed. Text comes only from a record that is the preferred one's work
- * (sameWork), never from one that only a declared key tied to it.
+ * are printed. Text comes only from a record that shares it with the preferred
+ * one (sharesText), never from one that only a declared key and a shared
+ * author tied to it.
  */
 function mergedCandidate(g: Group, rank: (s: string) => number): SourceCandidate {
   const ordered = [...g.members].sort((a, b) => rank(a.source) - rank(b.source));
@@ -352,7 +366,7 @@ function mergedCandidate(g: Group, rank: (s: string) => number): SourceCandidate
   const others = ordered.slice(1);
   if (others.length === 0) return base;
   const baseKnown = knownCandidate(base);
-  const sameAsBase = ordered.filter((m) => m === ordered[0] || sameWork(baseKnown, knownCandidate(m)));
+  const sameAsBase = ordered.filter((m) => m === ordered[0] || sharesText(baseKnown, knownCandidate(m)));
   const abstract = sameAsBase.find((m) => m.abstract)?.abstract;
   if (abstract && !base.abstract) base.abstract = abstract;
   const oa = sameAsBase.find((m) => m.oa_pdf_url)?.oa_pdf_url;
@@ -426,8 +440,8 @@ export function mergeCandidates(lib: Library, candidates: SourceCandidate[], at:
     known.custom.identities = [...new Set([...known.custom.identities, ...g.keys])];
     known.custom.provenance.push(...provenanceOf(c));
     // The merged record's text is the group's, so it goes in only where the
-    // merged record is the held work's too.
-    if (sameWork(knownCandidate(c), heldAs.get(known)!)) {
+    // merged record shares it with the held work too.
+    if (sharesText(knownCandidate(c), heldAs.get(known)!)) {
       if (!known.abstract && c.abstract) known.abstract = c.abstract;
       if (!known.custom.oa_pdf_url && c.oa_pdf_url) known.custom.oa_pdf_url = c.oa_pdf_url;
     }
@@ -566,12 +580,17 @@ export class MacroConflictError extends Error {
   }
 }
 
+/** A text that came from outside as one printable line: no control or format character, one space for each run of white space. */
+function plainLine(t: string): string {
+  return t.replace(/\p{Cf}/gu, '').replace(/[\p{Cc}\s]+/gu, ' ').trim();
+}
+
 /** An import refused because the file gives one key to two works. */
 export class DuplicateKeyError extends Error {
   constructor(file: string, key: string, first: string, second: string) {
-    const shown = (t: string): string => `"${t.replace(/[\p{Cc}\s]+/gu, ' ').trim()}"`;
+    const shown = (t: string): string => (plainLine(t) === '' ? '(no title)' : `"${plainLine(t)}"`);
     super(
-      `${file} uses the key ${key} for two works (${shown(first)} and ${shown(second)}); ` +
+      `${plainLine(file)} uses the key ${plainLine(key)} for two works (${shown(first)} and ${shown(second)}); ` +
         'a draft that cites it could not say which one it means. Give one of them another key and import again',
     );
     this.name = 'DuplicateKeyError';
@@ -662,12 +681,13 @@ function newMacroBlocks(lib: Library, incoming: readonly BibBlock[], file: strin
 }
 
 /**
- * Whether two blocks that share a key are one work. Identifiers decide when
- * both blocks have some: they must share one, and an article and a book of
- * one title that share none are two works. Without them, the whole titles must
- * agree.
+ * Whether two blocks that share a key are one work. Blocks with the same text
+ * are. Otherwise identifiers decide when both blocks have some: they must
+ * share one, and an article and a book of one title that share none are two
+ * works. Without them, the whole titles must agree.
  */
 function sameBlockWork(a: LibraryItem, b: LibraryItem): boolean {
+  if (a.custom.bibtex !== undefined && a.custom.bibtex === b.custom.bibtex) return true;
   const ids = itemIdentities(a);
   const other = itemIdentities(b);
   if (ids.length > 0 && other.length > 0) return ids.some((k) => other.includes(k));
@@ -687,9 +707,13 @@ async function itemOfRepeatedKey(key: string, blocks: readonly BibBlock[], macro
     const parsed = await parseBibForPass1(`${macros}\n${text}\n`);
     items.push(itemFromBibEntry(key, text, parsed.entries.get(key), parsed.fields.get(key), at, { source: 'bibtex', file, at }));
   }
-  const first = items[0]!;
-  const apart = items.find((item) => !sameBlockWork(first, item));
-  if (apart) throw new DuplicateKeyError(file, key, first.title, apart.title);
+  // Each block is compared with every earlier one: agreeing with the first is not
+  // agreeing with the others (a block with no identifier agrees with two that
+  // name different ones).
+  for (const [i, item] of items.entries()) {
+    const earlier = items.slice(0, i).find((e) => !sameBlockWork(e, item));
+    if (earlier) throw new DuplicateKeyError(file, key, earlier.title, item.title);
+  }
   return items[items.length - 1]!;
 }
 
