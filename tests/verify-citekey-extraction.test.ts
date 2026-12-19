@@ -103,6 +103,21 @@ test('extractQuotes: a work cited both with and without a signal is still checke
   assert.deepEqual(checkedKeys(`They wrote "${QUOTED}" [@a; see also @b; @b].`), ['a', 'b']);
 });
 
+test('extractQuotes: a quotation whose credit may have ended carries the works it is ambiguous with', () => {
+  const ambiguous = (md: string): Array<[string, string[] | undefined]> =>
+    extractQuotes(md).map((q) => [q.citekey, q.ambiguousWith ? [...q.ambiguousWith] : undefined]);
+  // One entry per credited work, each marked with the later citation's works, never with its own.
+  assert.deepEqual(ambiguous(`@a [p. 1] states the aim; "${QUOTED}", as [@b] notes.`), [['a', ['b']]]);
+  assert.deepEqual(ambiguous(`[-@a; @c] state the aim; "${QUOTED}", as [@b; @c] notes.`), [['a', ['b']], ['c', ['b']]]);
+  // A work the later bracket adds with a signal is not one of them.
+  assert.deepEqual(ambiguous(`@a [p. 1] states the aim; "${QUOTED}", as [@b; see also @d] notes.`), [['a', ['b']]]);
+  // Nothing to tell apart: no citation after the quotation, only the credited work, or no sign.
+  assert.deepEqual(ambiguous(`@a [p. 1] states the aim; "${QUOTED}" is the claim.`), [['a', undefined]]);
+  assert.deepEqual(ambiguous(`@a [p. 1] states the aim; "${QUOTED}", as [@a, p. 3] notes.`), [['a', undefined]]);
+  assert.deepEqual(ambiguous(`@a [p. 1] states the aim, "${QUOTED}", as [@b] notes.`), [['a', undefined]]);
+  assert.deepEqual(ambiguous(`@a [p. 1] states the aim; "${QUOTED}" [@b].`), [['b', undefined]]);
+});
+
 test('isSignalPrefix: only a prefix made wholly of signal words is one', () => {
   for (const p of ['see', 'see also', 'See also', 'see, also', 'cf.', 'compare', 'contra', 'but see', 'but see also', 'e.g.', 'see, e.g.,', 'also']) {
     assert.equal(isSignalPrefix(p), true, p);

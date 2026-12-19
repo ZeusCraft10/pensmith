@@ -210,43 +210,76 @@ test('quotes: a work the sentence credits before the quotation (@key or [-@key])
   assert.deepEqual(quotes(`@a [p. 1] wrote much. Then "${Q}", as [@b] notes.`), [[Q, ['b']]]);
 });
 
-test('quotes: the credit holds until a sign right before the quotation ends the clause', () => {
-  // A comma right before the opening mark, a colon, a comma in the locator, an
-  // apostrophe and a citation right after the closing mark end no clause.
-  assert.deepEqual(quotes(`As @a put it, "${Q}", a point [@b] repeats.`), [[Q, ['a']]]);
-  assert.deepEqual(quotes(`@a wrote, "${Q}", as [@b] notes.`), [[Q, ['a']]]);
-  assert.deepEqual(quotes(`@a [p. 1] wrote: "${Q}", as [@b] notes.`), [[Q, ['a']]]);
-  assert.deepEqual(quotes(`@a [p. 1, 2] wrote that "${Q}", as [@b] notes.`), [[Q, ['a']]]);
-  assert.deepEqual(quotes(`@a [p. 1] gives the author's claim as "${Q}", noted in [@b].`), [[Q, ['a']]]);
-  assert.deepEqual(quotes(`@a [p. 1] wrote that "${Q}", and [@b] agrees.`), [[Q, ['a']]]);
-  // A comma, a semicolon or a joining word further back ends nothing: the
-  // prose still runs from the work it credits into the quotation, and
-  // reading a break there would check the words against the later work and
-  // let a misattribution verify.
-  assert.deepEqual(quotes(`According to @a [p. 1], the authors conclude that "${Q}", a remark built on in [@b].`), [[Q, ['a']]]);
-  assert.deepEqual(quotes(`Leuchtner and colleagues [-@a, p. 1] revisit the question and close by announcing that "${Q}", a remark built on in [@b].`), [[Q, ['a']]]);
-  assert.deepEqual(quotes(`Leuchtner [-@a] and colleagues, in their opening, announce that "${Q}", as [@b] notes.`), [[Q, ['a']]]);
-  assert.deepEqual(quotes(`@a [p. 1] studies it; the authors conclude that "${Q}", as [@b] notes.`), [[Q, ['a']]]);
-  // The same holds when the later work is the quotation's own, which is a
-  // known limit that blocks safely: the writer cites that work right after it.
-  assert.deepEqual(quotes(`As @a showed, Wrochna later wrote "${Q}", in [@b].`), [[Q, ['a']]]);
-  assert.deepEqual(quotes(`As @a showed, Wrochna later wrote "${Q}" [@b].`), [[Q, ['b']]]);
-  // A clause that ends right before the quotation moves the sentence on to the
-  // work it cites after: the quotation is checked against that work, as it was
-  // before the credit counted.
-  assert.deepEqual(quotes(`@a [p. 1] studies a variant, and "${Q}" is the claim made in [@b].`), [[Q, ['b']]]);
-  assert.deepEqual(quotes(`Leuchtner [-@a] studies a variant, whereas "${Q}" is how Wrochna puts it [@b, p. 1] in his note.`), [[Q, ['b']]]);
-  assert.deepEqual(quotes(`@a [p. 1] studies a variant and "${Q}" is the claim made in [@b].`), [[Q, ['b']]]);
-  assert.deepEqual(quotes(`@a [p. 1] studies a variant but "${Q}" is the claim made in [@b].`), [[Q, ['b']]]);
-  assert.deepEqual(quotes(`@a [p. 1] studies a variant while "${Q}" is how [@b] puts it.`), [[Q, ['b']]]);
-  assert.deepEqual(quotes(`@a [p. 1] studies a variant; "${Q}" is the claim made in [@b].`), [[Q, ['b']]]);
-  // Another quotation in between ends it as well, so each quotation of a
-  // sentence goes where its own clause points.
-  assert.deepEqual(quotes(`@a wrote "${Q} one", and "${Q}", says [@b].`), [[`${Q} one`, ['a']], [Q, ['b']]]);
-  assert.deepEqual(quotes(`@a wrote “${Q} one”, “${Q}”, says [@b].`), [[`${Q} one`, ['a']], [Q, ['b']]]);
-  // With no citation after the quotation, the work credited before it is the
-  // only one the sentence names.
-  assert.deepEqual(quotes(`@a [p. 1] studies a variant, and "${Q}" is the claim made.`), [[Q, ['a']]]);
+/**
+ * Each quotation as [quoted text, keys of the citation it is attributed to,
+ * keys of the citation it is ambiguous with]. A quotation whose sentence
+ * credits one work before it and cites another after it, with a sign between
+ * where the credit may have ended, is attributed to the credited work and
+ * ambiguous with the later one: it is the source of neither.
+ */
+function readings(md: string): Array<[string, string[], string[]]> {
+  const keys = (c: { items: Array<{ key: string }> } | null | undefined): string[] => (c ? c.items.map((i) => i.key) : []);
+  return findQuotes(md).map((q) => [q.text, keys(q.citation), keys(q.rival)]);
+}
+
+test('quotes: with no sign between the credited work and the quotation, the credited work alone keeps it', () => {
+  // A comma right before the opening mark, a colon, a comma in the locator or
+  // in a number, an apostrophe, a short parenthesis, a character reference, a
+  // short quoted term and a citation right after the closing mark are no sign.
+  assert.deepEqual(readings(`As @a put it, "${Q}", a point [@b] repeats.`), [[Q, ['a'], []]]);
+  assert.deepEqual(readings(`@a wrote, "${Q}", as [@b] notes.`), [[Q, ['a'], []]]);
+  assert.deepEqual(readings(`@a [p. 1] wrote: "${Q}", as [@b] notes.`), [[Q, ['a'], []]]);
+  assert.deepEqual(readings(`@a [p. 1, 2] wrote that "${Q}", as [@b] notes.`), [[Q, ['a'], []]]);
+  assert.deepEqual(readings(`@a [p. 1] counts 1,000 islands in "${Q}", as [@b] notes.`), [[Q, ['a'], []]]);
+  assert.deepEqual(readings(`@a [p. 1] gives the author's claim as "${Q}", noted in [@b].`), [[Q, ['a'], []]]);
+  assert.deepEqual(readings(`@a [p. 1] (see the note) wrote that "${Q}", as [@b] notes.`), [[Q, ['a'], []]]);
+  assert.deepEqual(readings(`@a [p. 1]&nbsp;wrote that "${Q}", as [@b] notes.`), [[Q, ['a'], []]]);
+  assert.deepEqual(readings(`@a [p. 1] wrote that "${Q}", and [@b] agrees.`), [[Q, ['a'], []]]);
+  assert.deepEqual(readings(`@a [p. 1] calls the points "visible islands" in the sense that "${Q}", as [@b] notes.`), [['visible islands', ['a'], []], [Q, ['a'], []]]);
+  assert.deepEqual(readings(`@a wrote “${Q} one”, “${Q}”, says [@b].`), [[`${Q} one`, ['a'], []], [Q, ['a'], []]]);
+  // The citation right after the closing mark is read first, whatever stands before.
+  assert.deepEqual(readings(`As @a showed, Wrochna later wrote "${Q}" [@b].`), [[Q, ['b'], []]]);
+  assert.deepEqual(readings(`@a [p. 1] states the aim; "${Q}" [@b].`), [[Q, ['b'], []]]);
+});
+
+test('quotes: a sign between the credited work and the quotation leaves it ambiguous with the citation after it', () => {
+  // A `;`, a joining word anywhere between, a comma that opens a clause (the
+  // review's sentences, and the shapes that used to take the later citation).
+  const ambiguous = [
+    `@a [p. 1] grants the point but "${Q}", a remark later built on in [@b].`,
+    `@a [p. 1] studies a relaxed version and "${Q}", a remark later built on in [@b].`,
+    `@a [p. 1] concedes this while "${Q}", as [@b] later notes.`,
+    `@a [p. 1] states the aim; "${Q}", a remark later built on in [@b].`,
+    `@a [p. 1] studies a variant; Wrochna instead writes that "${Q}", in [@b].`,
+    `@a [p. 1] studies a variant, and "${Q}" is the claim made in [@b].`,
+    `@a [p. 1] studies a variant: Wrochna instead writes that "${Q}", in [@b].`,
+    `Leuchtner [-@a] studies a variant, whereas Wrochna holds that "${Q}", in [@b, p. 1].`,
+    `Leuchtner and colleagues [-@a, p. 1] revisit the question and close by announcing that "${Q}", a remark built on in [@b].`,
+    `@a [p. 1] studies it and the authors conclude that "${Q}", as [@b] notes.`,
+    `As @a showed, Wrochna later wrote "${Q}", in [@b].`,
+    `According to @a [p. 1], the authors conclude that "${Q}", a remark built on in [@b].`,
+    `Leuchtner [-@a] and colleagues, in their opening, announce that "${Q}", as [@b] notes.`,
+    `@a [p. 1] studies it \u2014 "${Q}" is how [@b] puts it.`,
+    `@a [p. 1] studies it -- "${Q}" is how [@b] puts it.`,
+    `@a [p. 1] calls them "islands" and writes that "${Q}", as [@b] notes.`,
+  ];
+  for (const sentence of ambiguous) assert.deepEqual(readings(sentence).filter(([text]) => text === Q), [[Q, ['a'], ['b']]], sentence);
+  // The credited work still attributes it, so a repair that removes the work removes the quotation.
+  assert.deepEqual(quotes(`@a [p. 1] states the aim; "${Q}", a remark later built on in [@b].`), [[Q, ['a']]]);
+});
+
+test('quotes: only another quotation of ten words or more is a sign, and only with a citation after to tell it from', () => {
+  const long = `${Q} one two three`;
+  assert.deepEqual(readings(`@a wrote "${long}", "${Q}", says [@b].`), [[long, ['a'], []], [Q, ['a'], ['b']]]);
+  assert.deepEqual(readings(`@a wrote "${long}" and "${Q}", says [@b].`), [[long, ['a'], []], [Q, ['a'], ['b']]]);
+  assert.deepEqual(readings(`@a wrote “${long}”, “${Q}”, says [@b].`), [[long, ['a'], []], [Q, ['a'], ['b']]]);
+  // With no citation after the quotation, or only the credited work's, there is no other work to tell it from.
+  assert.deepEqual(readings(`@a [p. 1] studies a variant, and "${Q}" is the claim made.`), [[Q, ['a'], []]]);
+  assert.deepEqual(readings(`@a [p. 1] states the aim; "${Q}", as [@a, p. 3] notes.`), [[Q, ['a'], []]]);
+  assert.deepEqual(readings(`@a [p. 1] states the aim; "${Q}", as [@a; @b] notes.`), [[Q, ['a'], ['a', 'b']]]);
+  // A bracket with no author before the quotation takes nothing from a later citation, as before.
+  assert.deepEqual(readings(`@a [p. 1] wrote on this [@c], and "${Q}" is noted in [@b].`), [[Q, ['b'], []]]);
+  assert.deepEqual(readings(`Prior work [@a] differs; "${Q}", as stated in [@b].`), [[Q, ['b'], []]]);
 });
 
 test('quotes: single quotes, curly or straight; apostrophes are not quotes', () => {

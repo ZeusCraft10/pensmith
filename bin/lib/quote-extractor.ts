@@ -6,6 +6,11 @@
 // findQuotes says which citation a quotation is attributed to, and in what
 // order a sentence's citations are tried.
 //
+// A quotation in a sentence that credits one work before it, cites another
+// after it, and has a sign between where the credit may have ended is
+// attributed to the credited work and marked with the later one's keys
+// (`ambiguousWith`): Pass 3 blocks it without a lookup.
+//
 // A quotation attributed to a cluster is checked against every work the
 // cluster cites, word for word (bin/lib/verify/quote-match.ts), whatever its
 // length, except a work the cluster adds with a signal (`see also @key`,
@@ -17,7 +22,7 @@
 // checked against anything: it is reported as unattributed, which leaves the
 // section unverifiable, and every verb that reads it warns.
 
-import { findCitations, findQuotes, isSignalPrefix, type Citation } from './citation-grammar.js';
+import { findCitations, findQuotes, isSignalPrefix, MIN_WORDS, wordCount, type Citation } from './citation-grammar.js';
 import { checkedWordCount, MIN_SHORT_WORDS } from './verify/quote-match.js';
 
 export interface ExtractedQuote {
@@ -29,17 +34,23 @@ export interface ExtractedQuote {
   kind: 'block' | 'inline';
   /** True for a long quotation with no citation. */
   unattributed: boolean;
+  /**
+   * The works the sentence cites after the quotation when it is not clear
+   * whether the quotation is theirs or `citekey`'s, the work credited before
+   * it (see ambiguousCredit in citation-grammar.ts). Such a quotation is
+   * checked against none of them.
+   */
+  ambiguousWith?: readonly string[];
 }
 
-/** A quotation this long that cites nothing is reported as unattributed. */
-export const MIN_WORDS = 10;
-
-// An ellipsis marking words left out: `...`, `…` or `[...]`.
-const WORD_BREAK = /\s+|\[?(?:\.{3,}|…)\]?/;
-
-/** The words in `s`: an ellipsis (`...`, `…`, `[...]`) or a lone dash is not one. */
-function wordCount(s: string): number {
-  return s.split(WORD_BREAK).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
+/**
+ * The works a citation names as a quotation's source, once each. A cluster of
+ * signalled works only (`[see @a; see also @b]`) names no source apart from
+ * them, so every work in it is one.
+ */
+function sourceKeys(citation: Citation): string[] {
+  const sources = citation.items.filter((i) => !isSignalPrefix(i.prefix));
+  return [...new Set((sources.length > 0 ? sources : citation.items).map((i) => i.key))];
 }
 
 /**
@@ -55,12 +66,11 @@ export function extractQuotes(draftMd: string, cites: readonly Citation[] = find
       continue;
     }
     if (checkedWordCount(q.text) < MIN_SHORT_WORDS) continue;
-    // A cluster of signalled works only (`[see @a; see also @b]`) names no
-    // source apart from them, so every work in it is checked.
-    const items = q.citation.items;
-    const sources = items.filter((i) => !isSignalPrefix(i.prefix));
-    const keys = [...new Set((sources.length > 0 ? sources : items).map((i) => i.key))];
-    for (const citekey of keys) out.push({ text: q.text, citekey, kind: q.kind, unattributed: false });
+    const keys = sourceKeys(q.citation);
+    const ambiguousWith = q.rival ? sourceKeys(q.rival).filter((k) => !keys.includes(k)) : [];
+    for (const citekey of keys) {
+      out.push({ text: q.text, citekey, kind: q.kind, unattributed: false, ...(ambiguousWith.length > 0 ? { ambiguousWith } : {}) });
+    }
   }
   return out;
 }

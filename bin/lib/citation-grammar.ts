@@ -2796,6 +2796,21 @@ function secondKeyAround(md: string, pair: BracketPair, keys: ReturnType<typeof 
 // ---------------------------------------------------------------------------
 
 /** A direct quotation and the citation it is attributed to. */
+/**
+ * A quotation this long that cites nothing is reported as unattributed (the
+ * quote extractor), and one this long between a credited work and a later
+ * quotation is read as another quotation, not a term set off in marks.
+ */
+export const MIN_WORDS = 10;
+
+// An ellipsis marking words left out: `...`, `…` or `[...]`.
+const WORD_BREAK = /\s+|\[?(?:\.{3,}|…)\]?/;
+
+/** The words in `s`: an ellipsis (`...`, `…`, `[...]`) or a lone dash is not one. */
+export function wordCount(s: string): number {
+  return s.split(WORD_BREAK).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
+}
+
 export interface Quote {
   kind: 'inline' | 'block';
   /** Span of the quotation, quote marks or `>` markers included. */
@@ -2805,6 +2820,14 @@ export interface Quote {
   text: string;
   /** The citation the quotation is attributed to, or null when there is none. */
   citation: Citation | null;
+  /**
+   * Set when the sentence credits `citation` before the quotation, cites
+   * another work after it, and a sign between the credit and the quotation may
+   * have ended the credit: the citation after it. The sentence does not say
+   * which of the two the quotation is from, so neither is its source (see
+   * ambiguousCredit).
+   */
+  rival?: Citation;
 }
 
 /** A quotation mark: the marks that close it, and whether a space may stand inside it. */
@@ -3050,62 +3073,84 @@ function blockAttribution(
   return null;
 }
 
-/** The citation an inline quotation is attributed to. */
+/** The citation an inline quotation is attributed to, and the one it is ambiguous with. */
 function inlineAttribution(
   md: string,
   start: number,
   end: number,
   cites: readonly Citation[],
   breaks: readonly number[],
-): Citation | null {
+  earlier: readonly Quote[],
+): { citation: Citation | null; rival?: Citation } {
   // Right after the closing mark: `"..." [@key, p. 4]`, `"...," [@key]`,
   // `"..." (p. 4) [@key]`, `*"..."* [@key]`.
   const tail = /^[\s,.;:*_~]*(?:\([^()\n]{0,40}\)[\s,.;:]*)?/.exec(md.slice(end))?.[0] ?? '';
   const direct = cites.find((c) => c.start === end + tail.length);
-  if (direct) return direct;
+  if (direct) return { citation: direct };
   const inner = cites.filter((c) => c.start > start && c.end <= end);
-  if (inner.length > 0) return inner.at(-1)!;
+  if (inner.length > 0) return { citation: inner.at(-1)! };
   const [s, e] = sentenceSpan(md, start, end, cites, breaks);
   const preceding = cites.filter((c) => c.start >= s && c.end <= start);
+  const following = cites.find((c) => c.start >= end && c.start < e);
   // A work the sentence names before the quotation as its author (`@key`,
   // `[-@key]`: the prose says who wrote the words) keeps it over a citation
   // that only comes later in the sentence, while the clause that names it
   // runs on into the quotation.
   const credited = preceding.at(-1);
-  if (
-    credited &&
-    (credited.narrative || credited.items.some((i) => i.suppressAuthor)) &&
-    !clauseEndsBetween(md.slice(credited.end, start))
-  ) return credited;
-  const following = cites.find((c) => c.start >= end && c.start < e);
-  return following ?? credited ?? null;
+  if (credited && (credited.narrative || credited.items.some((i) => i.suppressAuthor))) {
+    if (following && ambiguousCredit(md, credited, following, start, earlier)) return { citation: credited, rival: following };
+    return { citation: credited };
+  }
+  return { citation: following ?? credited ?? null };
 }
 
-// The words that join one clause to another. One as the last word before a
-// quotation (`@a studies X, and "..."`, `... whereas "..."`) ends the clause
-// that names a work. English only: the reader has no list for another
-// language, so a sentence in one keeps the credit across such a joint.
-const CLAUSE_JOINER = /(?<![\p{L}\p{N}])(?:and|but|whereas|while)$/iu;
-// A quote mark that is never an apostrophe: another quotation sits there.
-const OTHER_QUOTE_MARK = /["“”„‟«»‹›‘‚‛「」『』]|``|''/u;
+// The words that join one clause to another, anywhere between a work a
+// sentence credits and a quotation. English only: the reader has no list for
+// another language, so a sentence in one has no sign of this kind.
+const CLAUSE_JOINER = /(?<![\p{L}\p{N}])(?:and|but|whereas|while)(?![\p{L}\p{N}])/iu;
 
 /**
- * Whether a clause ends in `between`, the prose from a work credited before a
- * quotation to the quotation's opening mark. It ends where a `;` or a joining
- * word (`and`, `but`, `whereas`, `while`) stands right before the opening
- * mark, or where another quotation stands anywhere in it. A comma, a colon or
- * emphasis marks right before the opening mark (`@a wrote, "..."`), a short
- * parenthesis, an apostrophe, and a comma, a `;` or a joining word further
- * back do not end it. This is a reading of the prose, not a parse of it, and
- * it reads few signs on purpose: a sign read where none ends the clause sends
- * the quotation to the citation after it, so the words of that later work,
- * credited to the earlier one, would verify. Where it misses a break, the
- * quotation stays with the credited work and a correct quotation of the later
- * one is blocked, which its writer fixes by citing it right after the quote.
+ * Whether the sentence leaves it open which of two works a quotation is from:
+ * it credits `credited` before the quotation (`@key` or `[-@key]`), cites
+ * `following` after it, and a sign stands between the credit and the opening
+ * mark where the clause that names the credited work may have ended. The
+ * signs are a `;`, a joining word (`and`, `but`, `whereas`, `while`), a comma
+ * or a colon that opens a new clause (one with words after it, not the one
+ * right before the mark, in a number or in a locator), a dash, and another
+ * quotation of MIN_WORDS words or more (`earlier`; a shorter span is a term
+ * the writer sets off). A short parenthesis and a character reference are not
+ * read.
+ *
+ * Neither reading of such a sentence is safe: the credit running on into the
+ * quotation verifies a later work's words credited to the earlier one, and the
+ * credit ending verifies the earlier work's words credited to the later one
+ * (`@a [p. 1] grants the point but "..." in [@b]`, `As @a showed, B wrote
+ * "..." in [@b]`). So the quotation is attributed to neither: Pass 3 blocks
+ * it and tells the writer to cite its source right after the closing mark,
+ * which findQuotes reads first. A citation of the credited work alone after
+ * the quotation leaves nothing to tell apart. This is a reading of the prose,
+ * not a parse of it: a sentence that moves to another subject with none of
+ * these signs is read as running on from the credited work. A quotation of the
+ * later work in it is then blocked against the credited one, and a quotation
+ * of the credited work verifies although the sentence credits it to the later
+ * one: a limit the README states.
  */
-function clauseEndsBetween(between: string): boolean {
-  const words = between.replace(/\([^()\n]{0,40}\)/g, ' ').replace(/[\s,:*_~]+$/, '');
-  return words.endsWith(';') || OTHER_QUOTE_MARK.test(words) || CLAUSE_JOINER.test(words);
+function ambiguousCredit(
+  md: string,
+  credited: Citation,
+  following: Citation,
+  start: number,
+  earlier: readonly Quote[],
+): boolean {
+  const named = new Set(credited.items.map((i) => i.key));
+  if (following.items.every((i) => named.has(i.key))) return false;
+  const prose = md.slice(credited.end, start).replace(/\([^()\n]{0,40}\)/g, ' ').replace(/&#?\w+;/g, ' ');
+  // A comma, a colon or emphasis marks right before the opening mark open nothing.
+  const between = prose.replace(/[\s,:*_~]+$/, '');
+  return /[;—]|[,:]\s/.test(between)
+    || /\s(?:–|--+)\s/.test(prose)
+    || CLAUSE_JOINER.test(between)
+    || earlier.some((q) => q.kind === 'inline' && q.start >= credited.end && q.end <= start && wordCount(q.text) >= MIN_WORDS);
 }
 
 /**
@@ -3116,9 +3161,11 @@ function clauseEndsBetween(between: string): boolean {
  * and a colon (`wrote:"..."`) open one. Each is attributed to the citation
  * right after it or a citation inside it; else, in the same sentence, to the
  * work credited before it (the last citation before it, when written `@key` or
- * `[-@key]`, unless a sign ends its clause before the quotation: see
- * clauseEndsBetween), else the nearest citation after it, then the nearest
- * before it. A quotation in a citation's own prefix or suffix is attributed
+ * `[-@key]`), else the nearest citation after it, then the nearest before it.
+ * Where a sign between the credited work and the quotation may have ended the
+ * credit and a citation follows (see ambiguousCredit), the quotation keeps the
+ * credited work in `citation` and the later one in `rival`, and is the source
+ * of neither. A quotation in a citation's own prefix or suffix is attributed
  * to that citation. A block quote takes the citation inside it, a citation
  * opening the next paragraph, or one in a paragraph that introduces it with a
  * colon.
@@ -3400,7 +3447,8 @@ function quotesIn(
     if (found?.has(`inline:${i}:${end}`)) { i = end - 1; continue; }
     const text = quoteText(md.slice(i + width, close));
     if (text.length > 0) {
-      out.push({ kind: 'inline', start: i, end, text, citation: within ?? inlineAttribution(md, i, end, cites, breaks) });
+      const attribution = within ? { citation: within } : inlineAttribution(md, i, end, cites, breaks, out);
+      out.push({ kind: 'inline', start: i, end, text, ...attribution });
     }
     i = end - 1;
   }

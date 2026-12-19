@@ -21,7 +21,9 @@
 //   - OK               found word for word in the cited work's PDF
 //   - NOT_FOUND        not in the source text (blocks compile and export),
 //                      also when the PDF could not be confirmed as the work:
-//                      a made-up quotation must not pass as unverifiable
+//                      a made-up quotation must not pass as unverifiable; also
+//                      a quotation whose sentence leaves open which of two
+//                      works it is from (it is checked against neither)
 //   - PDF_UNAVAILABLE  no DOI or arXiv ID, no open-access PDF of the cited work
 //                      (none listed, none fetched, or none that prints its
 //                      title), or a quotation found only in a PDF that could
@@ -38,7 +40,7 @@ import { workIdentifiers } from './resolve.js';
 import { isOfflineMode, OFFLINE_SKIP_NOTE } from '../network-mode.js';
 import { arxivFromDoi } from '../doi.js';
 import { extractQuotes } from '../quote-extractor.js';
-import { NO_CITATION_KEY } from './verdict-rows.js';
+import { andList, NO_CITATION_KEY } from './verdict-rows.js';
 import { quoteId } from './verification-record.js';
 import { claimedWork, type CitedEntry } from './work-match.js';
 
@@ -105,6 +107,12 @@ export async function runPass3(
       push('UNATTRIBUTED', 'a direct quotation with no citation, so no source can be checked — if it quotes a source, ' +
         'cite it as [@key, p. N]; your own data (an interview, a participant) or an epigraph can stay, but check it yourself',
       NO_CITATION_KEY);
+      continue;
+    }
+    if (q.ambiguousWith) {
+      push('NOT_FOUND', `the sentence credits ${q.citekey} before this quotation and cites ${andList(q.ambiguousWith)} after it, with a ";", ` +
+        'a joining word, a comma, a dash or another quotation between, so pensmith cannot tell which of them it is from and checked it against ' +
+        'neither — cite its source right after the closing quote mark, as "…" [@key, p. N]');
       continue;
     }
     const entry = bibByCitekey.get(q.citekey);
