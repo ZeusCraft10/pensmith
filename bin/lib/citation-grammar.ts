@@ -1940,9 +1940,10 @@ const STOP_CANDIDATE = `[${[...STOP_CHARACTERS].join('')}&]`;
 
 // A backslash right before a line break is a line break, as a space is between
 // two sentences. So is a `<br>` with a space or a line break after it, which
-// Pandoc prints as that space (`point.<br> Next`); one with none after it
-// prints nothing (`point.Next` in a docx, in LaTeX and in plain text), and is
-// raw HTML like any other.
+// Pandoc prints as that space (`point.<br> Next`), and one that follows a
+// space or a line break (`point. <br>Next`), which prints nothing of its own.
+// One with no space on either side prints nothing (`point.Next` in a docx, in
+// LaTeX and in plain text), and is raw HTML like any other.
 const BACKSLASH_BREAK = /\\\r?\n/y;
 const HTML_BREAK = /<br[ \t]*\/?>/iy;
 
@@ -1987,8 +1988,12 @@ function afterClosers(md: string, i: number, to: number): number {
   return at;
 }
 
-/** Where the line break typed at `i` ends, or -1 where none is: see BACKSLASH_BREAK. */
-function lineBreakEnd(md: string, i: number): number {
+/**
+ * Where the line break typed at `i` ends, or -1 where none is (see
+ * BACKSLASH_BREAK). `spaced` is set where a space or a line break stands
+ * right before `i`.
+ */
+function lineBreakEnd(md: string, i: number, spaced: boolean): number {
   BACKSLASH_BREAK.lastIndex = i;
   const backslash = BACKSLASH_BREAK.exec(md);
   if (backslash !== null) return i + backslash[0].length;
@@ -1996,21 +2001,24 @@ function lineBreakEnd(md: string, i: number): number {
   const html = HTML_BREAK.exec(md);
   if (html === null) return -1;
   const end = i + html[0].length;
-  return end >= md.length || /\s/.test(printedAt(md, end).char) ? end : -1;
+  return spaced || end >= md.length || /\s/.test(printedAt(md, end).char) ? end : -1;
 }
 
 /** Where the spaces and line breaks (a backslash break, `<br>`) that start at `i` end. */
 function afterBlank(md: string, i: number, to: number): number {
   let at = i;
+  let spaced = false;
   while (at < to) {
-    const lineBreak = lineBreakEnd(md, at);
+    const lineBreak = lineBreakEnd(md, at, spaced);
     if (lineBreak !== -1) {
       at = lineBreak;
+      spaced = true;
       continue;
     }
     const space = printedAt(md, at);
     if (!/\s/.test(space.char)) break;
     at += space.width;
+    spaced = true;
   }
   return at;
 }
@@ -2032,7 +2040,7 @@ interface SentenceStop {
  * read as Pandoc prints it (printedAt): a stop, a closing mark, a space or an
  * opening mark typed as a character reference is the character it names, as it
  * is to the quotation reader, and a backslash line break or a `<br>` with a
- * space or a line break after it is a space. A stop is `unsure` when what
+ * space or a line break on either side is a space. A stop is `unsure` when what
  * follows it is no sure start of a sentence (sentenceStart), or is raw HTML
  * with no space between (`.<sup>1</sup>`, which may hide the space Pandoc
  * prints, and `.<br>Next`, which prints none); one that runs on is not yielded,

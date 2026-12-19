@@ -378,6 +378,11 @@ const NEW_SENTENCE: Case[] = [
   wrochnas('@islands [p. 1] made a point.<br />\nWrochna wrote "{I}", as [@wrochna2022] has it.'),
   wrochnas('@islands [p. 1] made a point.<br>\tWrochna wrote "{I}", as [@wrochna2022] has it.'),
   wrochnas('@islands [p. 1] made a point.<br>&nbsp;Wrochna wrote "{I}", as [@wrochna2022] has it.'),
+  // A `<br>` after a space or a line break prints nothing, and the space is there.
+  wrochnas('@islands [p. 1] made a point. <br>Wrochna wrote "{I}", as [@wrochna2022] has it.'),
+  wrochnas('@islands [p. 1] made a point.\n<br>&ldquo;{I}&rdquo; is what Wrochna wrote [@wrochna2022].'),
+  wrochnas('@islands [p. 1] made a point.<br> <br>Wrochna wrote "{I}", as [@wrochna2022] has it.'),
+  { draft: '@islands [p. 1] made a point. <br>Wrochna wrote "{W}", as [@wrochna2022] has it.', expect: 'wrochna2022:OK' },
   { draft: '@islands [p. 1] made a point.^[a short note] Wrochna wrote "{W}", as [@wrochna2022] has it.', expect: 'wrochna2022:OK' },
   { draft: '@islands [p. 1] made a point.\\\nWrochna wrote "{W}", as [@wrochna2022] has it.', expect: 'wrochna2022:OK' },
   { draft: '@islands [p. 1] made a point.<br> Wrochna wrote "{W}", as [@wrochna2022] has it.', expect: 'wrochna2022:OK' },
@@ -555,7 +560,7 @@ const INSIDE_A_QUOTATION: Case[] = [
   // A quotation that comes after the one in question holds a stop too.
   ...ELLIPSES_IN_WORDS.flatMap((stop) => ['{W}', '{I}'].map((first) =>
     ambiguous(`@islands [p. 1] grants the point but "${first}" and "a${stop} Then" as [@wrochna2022] notes.`))),
-  ambiguous('@islands [p. 1] grants the point but "{I}" and "a. Then" as [@wrochna2022] notes.'),
+  ambiguous('@islands [p. 1] grants the point but "{I}" and "so. Then" as [@wrochna2022] notes.'),
   // A quotation of Wrochna's words that stands apart from the credit: the stop
   // inside the earlier quotation is no sentence end, so nothing splits it from
   // the credit, and the quotation is as ambiguous as it is without that stop.
