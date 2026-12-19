@@ -56,11 +56,11 @@ import { VERSION } from './lib/version.generated.js';
 import {
   LOOK_ONLY_VERBS,
   PLUMBING_VERBS,
-  TARGETED_FLAGS,
   UX02_VERBS,
   canonicalVerb,
   optionBeforeVerbMessage,
   plumbingVerb,
+  typedTargetFlags,
   unknownOptionMessage,
   unknownVerbMessage,
   unknownVerbOptionMessage,
@@ -423,6 +423,11 @@ function firstVerb(argv: string[]): Ux02Verb | null {
   return i === -1 ? null : canonicalVerb(argv[i] ?? '');
 }
 
+/** The plumbing command the command word names (they have no alias, so it is spelled exactly), or null when it names none. */
+function typedPlumbing(argv: string[]): PlumbingVerb | null {
+  return plumbingVerb(argv[commandWordIndex(argv)] ?? '');
+}
+
 // Section-scoped verbs with a REQUIRED positional section number. When invoked
 // with no number, they default to the router-resolved next pending section (the
 // single-command UX, UX-01) rather than failing citty's required-positional gate.
@@ -547,18 +552,14 @@ async function runDryRun(argv: string[], verb: Ux02Verb | null): Promise<number>
   return EXIT_OK;
 }
 
-/** Whether argv is `next --json`, with `--json` read as citty reads it, in any spelling. */
-async function asksForAction(argv: string[]): Promise<boolean> {
-  if (firstVerb(argv) !== 'next') return false;
+/**
+ * The words of `next --json`, read as citty reads them (`--json` in any
+ * spelling); null for another command, or for `next` without --json.
+ */
+async function nextJsonArgs(argv: string[]): Promise<Record<string, unknown> | null> {
+  if (firstVerb(argv) !== 'next') return null;
   const args = parseArgs(argv.slice(commandWordIndex(argv) + 1), await verbArgsDef('next')) as Record<string, unknown>;
-  return args['json'] === true;
-}
-
-/** Whether argv is `next --json` with none of the flags that ask for a step by name (TARGETED_FLAGS). */
-async function asksForPlainAction(argv: string[]): Promise<boolean> {
-  if (firstVerb(argv) !== 'next') return false;
-  const args = parseArgs(argv.slice(commandWordIndex(argv) + 1), await verbArgsDef('next')) as Record<string, unknown>;
-  return args['json'] === true && TARGETED_FLAGS.every((flag) => args[flag] === undefined || args[flag] === false);
+  return args['json'] === true ? args : null;
 }
 
 /**
@@ -573,11 +574,10 @@ async function asksForPlainAction(argv: string[]): Promise<boolean> {
  * changes nothing.
  */
 async function actionStreamProblem(argv: string[]): Promise<string | null> {
-  if (firstVerb(argv) !== 'next') return null;
   const typed = hasFlag(argv, 'estimate') ? '--estimate' : hasFlag(argv, 'dry-run') ? '--dry-run' : null;
   if (wantsHelp(argv) && typed !== '--estimate') return null;
   if (typed === null && !isDryRun()) return null;
-  if (!(await asksForAction(argv))) return null;
+  if ((await nextJsonArgs(argv)) === null) return null;
   if (typed === '--estimate') return '--json prints the next step as an action, and --estimate prints a cost projection in its place; give one of them';
   const dryRun = typed ?? 'the PENSMITH_DRY_RUN setting';
   return `--json hands out the next step and records that it did, and ${dryRun} lets nothing be written; ${typed ? 'give one of them' : 'turn it off'}`;
@@ -616,9 +616,10 @@ async function refuseBelowPassedOver(argv: string[]): Promise<boolean> {
     process.stderr.write(`pensmith ${verb}: ${passedOverWords(passed)}, so this run is for a separate paper in ${projectRoot()}.\n`);
     return false;
   }
-  if ((verb !== null && LOOK_ONLY_VERBS.has(verb)) || (await asksForPlainAction(argv))) return false;
+  const nextArgs = await nextJsonArgs(argv);
+  if ((verb !== null && LOOK_ONLY_VERBS.has(verb)) || (nextArgs !== null && typedTargetFlags(nextArgs).length === 0)) return false;
   // The command as typed: a verb, or the plumbing command that has no alias.
-  const named = verb ?? plumbingVerb(argv[commandWordIndex(argv)] ?? '');
+  const named = verb ?? typedPlumbing(argv);
   const remedy = insideClaudeCode()
     ? `Open Claude Code in ${passed.dir} to work on it, or type /pensmith here to start a separate paper.`
     : `Run pensmith in ${passed.dir} to work on it, or \`pensmith new\` here to start a separate paper.`;
@@ -639,7 +640,7 @@ function isUsageError(e: unknown): e is Error {
  */
 async function refuseUsage(argv: string[], e: Error): Promise<void> {
   // The usage of the command typed (a plumbing command or a verb), or of pensmith when none was.
-  const plumbing = plumbingVerb(argv[commandWordIndex(argv)] ?? '');
+  const plumbing = typedPlumbing(argv);
   const verb = firstVerb(argv);
   const cmd = plumbing !== null ? (await PLUMBING_LOADERS[plumbing]()).command : verb !== null ? await loadVerbCommand(verb) : null;
   const usage = cmd === null ? await renderUsage(command) : await renderUsage(cmd, command);

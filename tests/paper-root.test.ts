@@ -20,6 +20,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { INSIDE_CLAUDE_CODE } from './lib/cli-env.js';
 import { runCli, startedPaper } from './lib/export-fixture.js';
 import { fileHashes } from './lib/files.js';
 import { hookInput, runHook } from './lib/hook.js';
@@ -397,8 +398,6 @@ test('a first new that stopped at its model step leaves a paper a subfolder find
 // and a run below it that answered them would answer about a folder that is
 // no paper.
 
-const INSIDE_CLAUDE_CODE = { CLAUDECODE: '1' };
-
 /** A paper with a planned section, and the id of the drafter action handed out for it from the paper's own folder, run with `envFor(root)`. */
 async function paperWithAnOpenAction(envFor: (root: string) => Record<string, string>): Promise<{ root: string; id: string }> {
   const planned = JOURNEY.find((s) => s.name === 'a section planned');
@@ -411,25 +410,34 @@ async function paperWithAnOpenAction(envFor: (root: string) => Record<string, st
   return { root, id: action.id };
 }
 
-for (const [owner, why] of [
-  ['the home folder', 'it is the home folder’s own'],
-  ['another user', 'it belongs to another user'],
+// The paper above is the home folder's own, or the CLI takes itself for someone else, which leaves the paper above not its user's.
+for (const [owner, why, envOf] of [
+  ['the home folder', 'it is the home folder’s own', (root: string) => ({ HOME: root, USERPROFILE: root })],
+  ['another user', 'it belongs to another user', () => asAnotherUser()],
 ] as const) {
   test(`a request for a named step and a submit are refused below a paper the search passed over (${owner}), in both tiers, as every other verb is`, { skip: owner === 'another user' && process.platform === 'win32' ? 'Windows has no user ids' : false }, async () => {
-    // The paper above is the home folder's own, or the CLI takes itself for someone else, which leaves the paper above not its user's.
-    const home = owner === 'the home folder';
-    const { root, id } = await paperWithAnOpenAction((r) => (home ? { HOME: r, USERPROFILE: r } : {}));
-    const env: Record<string, string> = home ? { HOME: root, USERPROFILE: root } : asAnotherUser();
+    const { root, id } = await paperWithAnOpenAction(envOf);
+    const env = envOf(root);
     const below = join(root, 'np', 'sub');
     mkdirSync(below, { recursive: true });
     const before = fileHashes(join(root, '.paper'));
-    for (const [tier, host] of [['in a terminal', {}], ['inside Claude Code', INSIDE_CLAUDE_CODE]] as const) {
-      for (const args of [['next', '--json', '--retry'], ['next', '--json', '--redo', '1'], ['next', '--json', '--replan', '1'], ['next', '--json', '--ack', '1', 'a2020'], ['submit', id], ['submit', id, '--dry-run']]) {
+    // The refusal is the dispatcher's, made before anything that depends on the host runs, and only the remedy it ends with is the host's own.
+    // So every request is run in a terminal, and in both tiers the two that reach the refusal from different call sites: the action stream's flags and `submit`, a plumbing command.
+    const dir = realpathSync(root);
+    const retry = ['next', '--json', '--retry'];
+    const submit = ['submit', id];
+    const others = [['next', '--json', '--redo', '1'], ['next', '--json', '--replan', '1'], ['next', '--json', '--ack', '1', 'a2020'], ['submit', id, '--dry-run']];
+    for (const [tier, host, remedy, requests] of [
+      ['in a terminal', {}, `Run pensmith in ${dir} to work on it`, [retry, submit, ...others]],
+      ['inside Claude Code', INSIDE_CLAUDE_CODE, `Open Claude Code in ${dir} to work on it`, [retry, submit]],
+    ] as const) {
+      for (const args of requests) {
         const label = `${tier}: pensmith ${args.join(' ')}`;
-        const r = runCli(args, below, { ...env, ...host, PENSMITH_NO_LLM: '' });
+        const r = runCli([...args], below, { ...env, ...host, PENSMITH_NO_LLM: '' });
         assert.equal(r.status, 2, `${label}\n${r.stdout}${r.stderr}`);
         assert.equal(r.stdout, '', `${label}: nothing on stdout\n${r.stdout}`);
-        assert.ok(r.stderr.includes(`the paper in ${realpathSync(root)} is not used from folders below it (${why})`), `${label}: the refusal names the paper above and why\n${r.stderr}`);
+        assert.ok(r.stderr.includes(`the paper in ${dir} is not used from folders below it (${why})`), `${label}: the refusal names the paper above and why\n${r.stderr}`);
+        assert.ok(r.stderr.includes(remedy), `${label}: the remedy is the host's own\n${r.stderr}`);
         assert.equal(existsSync(join(below, '.paper')), false, `${label}: no paper was started below`);
       }
     }

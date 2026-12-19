@@ -40,18 +40,13 @@ import { errnoOf, PaperLinkError } from '../lib/atomic-write.js';
 import { insideClaudeCode, refuseInsideClaudeCode, TAKES_NEXT_STEP } from '../lib/host.js';
 import { EXIT_ERROR, EXIT_REFUSED } from '../lib/exit-codes.js';
 import { parseSectionNumber } from '../lib/section-slug.js';
-import { TARGETED_FLAGS } from '../lib/verbs.js';
+import { TARGETED_FLAGS, typedTargetFlags } from '../lib/verbs.js';
 import { isPlainKey } from '../lib/actions/attention.js';
 import { issueResolved, type TargetedRequest } from '../lib/actions/resolve.js';
 import { ActionLogError, recordIssued } from '../lib/actions/trace.js';
 import { EnvelopeSchema, PROTOCOL, type Envelope } from '../lib/actions/types.js';
 
 type NextArgs = Record<string, unknown> & { _?: unknown };
-
-/** The flags of TARGETED_FLAGS that were typed. */
-function typedTargets(args: NextArgs): Array<(typeof TARGETED_FLAGS)[number]> {
-  return TARGETED_FLAGS.filter((name) => args[name] !== undefined && args[name] !== false);
-}
 
 /**
  * A flag of TARGETED_FLAGS typed more than once, in any spelling (`--redo 1 --redo 2`,
@@ -77,7 +72,7 @@ function repeatedTarget(rawArgs: readonly string[]): string | null {
  */
 function targetedRequest(args: NextArgs): TargetedRequest | null | { problem: string } {
   const extra = Array.isArray(args._) ? args._.map(String) : [];
-  const typed = typedTargets(args);
+  const typed = typedTargetFlags(args);
   if (typed.length > 1) return { problem: `${typed.map((t) => `--${t}`).join(' and ')} ask for different steps; give one` };
   const [flag] = typed;
   if (flag !== 'ack' && extra.length > 0) return { problem: `--json takes no argument besides its flags; got ${JSON.stringify(extra[0])}` };
@@ -173,7 +168,7 @@ export const nextCommand = defineCommand({
   },
   async run({ args, rawArgs }) {
     if (args.json === true) return printNextAction(args, rawArgs);
-    const targets = typedTargets(args);
+    const targets = typedTargetFlags(args);
     if (targets.length > 0) return refuseUsage(`--${targets[0]} asks the action stream for a step, so it goes with --json`);
 
     // `next` runs whatever step comes next, as a terminal's loop does. Inside

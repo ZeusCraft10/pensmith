@@ -51,6 +51,11 @@ export const LOOK_ONLY_VERBS: ReadonlySet<Ux02Verb> = new Set<Ux02Verb>(['status
  */
 export const TARGETED_FLAGS = ['redo', 'replan', 'ack', 'retry'] as const;
 
+/** The flags of TARGETED_FLAGS that were typed: given, and not switched off (`--no-retry`). */
+export function typedTargetFlags(args: Record<string, unknown>): Array<(typeof TARGETED_FLAGS)[number]> {
+  return TARGETED_FLAGS.filter((name) => args[name] !== undefined && args[name] !== false);
+}
+
 /**
  * Words users type for a verb under another name. The dispatcher rewrites the
  * alias to its verb before parsing, so the alias takes exactly the verb's

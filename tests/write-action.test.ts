@@ -29,7 +29,7 @@ import { lastCheckedOutline } from '../bin/lib/outline-read.js';
 import { numberOutline, writeOutline } from '../bin/lib/outline-store.js';
 import { actionRecordFile } from '../bin/lib/paths.js';
 import { renderPlan, sectionEntry } from '../bin/lib/plan-store.js';
-import { scriptedCli } from './lib/cli-env.js';
+import { INSIDE_CLAUDE_CODE, scriptedCli } from './lib/cli-env.js';
 import { actionLines, fileHashes } from './lib/files.js';
 import { workerGuardDecision } from './lib/hook.js';
 import { GUARD_REFUSED_LAYOUTS, PAPER_LAYOUTS } from './lib/paper-layouts.js';
@@ -40,14 +40,11 @@ const GENERATOR = fileURLToPath(new URL('./lib/draft-generator.ts', import.meta.
 
 // ---- the CLI ----
 
-/** Inside Claude Code: pensmith calls no model, and the session does the model's part. */
-const INSIDE = { CLAUDECODE: '1' };
-
 /** The real CLI in `cwd`, in a terminal unless `env` says otherwise, with the scripted drafter. */
 const cli = scriptedCli(GENERATOR, { PENSMITH_DRY_RUN: undefined });
 
 /** The action `next --json` hands out in `cwd`. */
-function next(cwd: string, flags: readonly string[] = [], env: Record<string, string> = INSIDE): Action {
+function next(cwd: string, flags: readonly string[] = [], env: Record<string, string> = INSIDE_CLAUDE_CODE): Action {
   const r = cli(cwd, ['next', '--json', ...flags], env);
   assert.equal(r.status, 0, `next --json ${flags.join(' ')}\n${r.stdout}${r.stderr}`);
   // Nothing on stderr, but the one line of the dispatcher's own: a paper an older pensmith laid out has its files moved into .paper/.
@@ -302,7 +299,7 @@ test('a worker\'s answer that is refused is sent to the model from the terminal 
 // ---- the action stream: the drafter ----
 
 test('a planned section gives the drafter action from `next --json`, and the same action again while it is open', async () => {
-  for (const env of [INSIDE, {}]) {
+  for (const env of [INSIDE_CLAUDE_CODE, {}]) {
     const root = await newPaper();
     const first = asAgent(next(root, [], env));
     assert.deepEqual(
@@ -375,7 +372,7 @@ test('an open drafter action whose work is refused once the paper changed is clo
   assert.equal(recordOf(root, '01-arrays', action.id)['status'], 'superseded');
   assert.ok(!existsSync(action.brief), 'its work folder went with it');
   assert.equal(statusOf(root, 1, 'arrays'), 'planned', 'the section is back where it was');
-  for (const env of [INSIDE, {}]) {
+  for (const env of [INSIDE_CLAUDE_CODE, {}]) {
     const r = cli(root, ['status'], env);
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.doesNotMatch(r.stdout, /open work|section-drafter|writing/, r.stdout);
@@ -509,7 +506,7 @@ test('`--retry` reads the outline for a failed record of a section, and refuses 
   const mine = barePaper();
   linkOutOfPaper(mine, 'OUTLINE.json');
   writeRecord(mine, { ...failed, id: 'section-drafter-01-intro-aaaaaaaa', role: 'section-drafter' });
-  const refused = cli(mine, ['next', '--json', '--retry'], INSIDE);
+  const refused = cli(mine, ['next', '--json', '--retry'], INSIDE_CLAUDE_CODE);
   assert.equal(refused.status, 2, refused.stdout + refused.stderr);
   assert.equal(refused.stdout, '');
   assert.match(refused.stderr, /symbolic link that leads out of \.paper\//);
@@ -527,7 +524,7 @@ test('`next --json` reads the outline for an open record of a section, and for o
   const mine = barePaper();
   linkOutOfPaper(mine, 'OUTLINE.json');
   writeRecord(mine, { ...open, id: 'section-drafter-01-intro-aaaaaaaa', role: 'section-drafter' });
-  const refused = cli(mine, ['next', '--json'], INSIDE);
+  const refused = cli(mine, ['next', '--json'], INSIDE_CLAUDE_CODE);
   assert.equal(refused.status, 2, refused.stdout + refused.stderr);
   assert.equal(refused.stdout, '');
   assert.match(refused.stderr, /symbolic link that leads out of \.paper\//);
@@ -543,21 +540,21 @@ test('an action that used up its attempts gives `stop` `failed` until `--retry`'
   const root = await newPaper();
   const action = asAgent(next(root));
   answer(action, NOT_A_DRAFT);
-  const first = cli(root, ['submit', action.id], INSIDE);
+  const first = cli(root, ['submit', action.id], INSIDE_CLAUDE_CODE);
   assert.equal(first.status, 0, first.stdout + first.stderr);
   assert.deepEqual(printed(first), { accepted: false, problems: 1, next: 'repair' });
 
   const second = asAgent(next(root));
   assert.deepEqual([second.id, second.attempt], [action.id, 2], 'attempt 2 of the same action');
   answer(second, NOT_A_DRAFT);
-  const last = cli(root, ['submit', action.id], INSIDE);
+  const last = cli(root, ['submit', action.id], INSIDE_CLAUDE_CODE);
   assert.equal(last.status, 1, last.stdout + last.stderr);
   const report = printed(last)['report'];
   assert.equal(typeof report, 'string');
   assert.equal(statusOf(root, 1, 'arrays'), 'planned');
 
   // The paper stops on the failed action, in both tiers, however often it is asked.
-  for (const env of [INSIDE, {}, INSIDE]) {
+  for (const env of [INSIDE_CLAUDE_CODE, {}, INSIDE_CLAUDE_CODE]) {
     const stop = asStop(next(root, [], env));
     assert.deepEqual([stop.reason, stop.code, stop.report], ['failed', 'action_failed', report]);
     assert.match(stop.message, /section 1 \(arrays\)/);
@@ -567,7 +564,7 @@ test('an action that used up its attempts gives `stop` `failed` until `--retry`'
   }
   assert.ok(!existsSync(join(root, '.paper', 'work', 'sections', '01-arrays')) || readdirSync(join(root, '.paper', 'work', 'sections', '01-arrays')).length === 0, 'nothing new was issued');
   // A dry run says the same in both tiers, in the stop's own words: the router's reason (a section planned and not drafted) is not why nothing runs.
-  for (const env of [{}, INSIDE]) {
+  for (const env of [{}, INSIDE_CLAUDE_CODE]) {
     const dry = cli(root, ['--dry-run'], env);
     assert.equal(dry.status, 0, dry.stdout + dry.stderr);
     assert.match(dry.stdout, /^pensmith --dry-run: nothing to run\. Drafting section 1 \(arrays\) failed: every answer the model gave was refused, and nothing was saved\. /, dry.stdout);
@@ -599,9 +596,9 @@ test('one assigned key missing from the library: the terminal run warns as today
   const action = asAgent(next(inside));
   assert.doesNotMatch(readFileSync(action.brief, 'utf8'), /"citekey": "missing2099"/);
   answer(action, citesMissing);
-  assert.deepEqual(printed(cli(inside, ['submit', action.id], INSIDE)), { accepted: false, problems: 1, next: 'repair' });
+  assert.deepEqual(printed(cli(inside, ['submit', action.id], INSIDE_CLAUDE_CODE)), { accepted: false, problems: 1, next: 'repair' });
   answer(asAgent(next(inside)), citesMissing);
-  const failed = cli(inside, ['submit', action.id], INSIDE);
+  const failed = cli(inside, ['submit', action.id], INSIDE_CLAUDE_CODE);
   assert.equal(failed.status, 1, failed.stdout + failed.stderr);
   assert.ok(!existsSync(join(sectionDir(inside, 1, 'arrays'), 'DRAFT.md')));
 });
@@ -611,14 +608,14 @@ test('one assigned key missing from the library: the terminal run warns as today
 test('`status` names the open drafter action, its section and its attempt, in both tiers, and none once its answer is accepted', async () => {
   const root = await newPaper();
   const action = asAgent(next(root));
-  for (const env of [INSIDE, {}]) {
+  for (const env of [INSIDE_CLAUDE_CODE, {}]) {
     const r = cli(root, ['status'], env);
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.match(r.stdout, /^ {2}open work:\n {4}section-drafter for section 1 \(arrays\), attempt 1 of 2$/m, r.stdout);
   }
   answer(action, { draft: 'Array programming underlies scientific Python [@numpy-braced].', gaps: [] });
-  assert.equal(cli(root, ['submit', action.id], INSIDE).status, 0);
-  for (const env of [INSIDE, {}]) {
+  assert.equal(cli(root, ['submit', action.id], INSIDE_CLAUDE_CODE).status, 0);
+  for (const env of [INSIDE_CLAUDE_CODE, {}]) {
     const r = cli(root, ['status'], env);
     assert.doesNotMatch(r.stdout, /open work|section-drafter/, r.stdout);
   }
@@ -635,7 +632,7 @@ test('`status` lists work issued in the same moment in the order it is found, no
   assert.deepEqual(readdirSync(join(root, '.paper', 'actions', 'sections')), ['02-body', '02-body-2'], 'found in this order');
   assert.deepEqual([body.id, bodyTwo.id].sort((a, b) => a.localeCompare(b)), [bodyTwo.id, body.id], 'and by id in the other');
 
-  for (const env of [INSIDE, {}]) {
+  for (const env of [INSIDE_CLAUDE_CODE, {}]) {
     const r = cli(root, ['status'], env);
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.match(
@@ -696,7 +693,7 @@ test('for every layout the paper search supports, the output of an issued drafte
   let refused = 0;
   for (const layout of PAPER_LAYOUTS) {
     const { root, cwd } = await layout.build(plannedIn);
-    const action = next(cwd, [], { ...INSIDE, ...layout.env?.(root) });
+    const action = next(cwd, [], { ...INSIDE_CLAUDE_CODE, ...layout.env?.(root) });
     if (action.type === 'agent') {
       issued++;
       assert.equal(workerGuardDecision(root, 'write', action.output), 'allow', `${layout.name}: the worker may write its answer`);

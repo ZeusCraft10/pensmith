@@ -244,21 +244,19 @@ test('the stop for a step the stream does not hand out says so of that step, not
   const words = /cannot hand out (this|that) step yet/;
   let stops = 0;
   for (const stage of JOURNEY) {
+    // Inside Claude Code, where research's decision about its scope is such a stop too.
     const expected = stage.insideClaudeCode ?? stage.expects;
     if (!('stop' in expected) || expected.stop !== 'role_not_migrated') continue;
-    const stop = asStop(issue(await stage.build(), stage.flags, { ...stage.env, CLAUDECODE: '1' }).action);
+    // One call: `issue` (the test above) checks that a stop is printed alone and the same when asked again.
+    const printed = cli(await stage.build(), ['next', '--json', ...(stage.flags ?? [])], { ...stage.env, CLAUDECODE: '1' });
+    assert.equal(printed.status, 0, `${stage.name}\n${printed.stdout}${printed.stderr}`);
+    const stop = asStop(EnvelopeSchema.parse(JSON.parse(printed.stdout)).action);
     assert.equal(stop.code, 'role_not_migrated', stage.name);
     assert.match(stop.message, words, stage.name);
     assert.doesNotMatch(stop.message, /a step that needs one/, stage.name);
     stops++;
   }
   assert.ok(stops > 0, 'the journey has stages whose step is not handed out');
-  // The decision about research's scope is such a stop too.
-  const { root } = await scopesWaiting(['Tidal flows', 'Barrage policy']);
-  const scope = asStop(issue(root, [], { CLAUDECODE: '1' }).action);
-  assert.equal(scope.code, 'role_not_migrated');
-  assert.match(scope.message, words);
-  assert.doesNotMatch(scope.message, /a step that needs one/);
 });
 
 test('in a folder with no .paper/ it prints an action and creates nothing outside .paper/', () => {

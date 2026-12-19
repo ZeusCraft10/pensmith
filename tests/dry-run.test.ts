@@ -39,6 +39,7 @@ import { routeNext } from '../bin/cli/goal-config.js';
 import { describeNext, stepOf } from '../bin/lib/dry-run.js';
 import { HOST_ENV_VARS } from '../bin/lib/host.js';
 import { UX02_VERBS } from '../bin/lib/verbs.js';
+import { INSIDE_CLAUDE_CODE } from './lib/cli-env.js';
 import { draftedUnderLongSlug, JOURNEY, LONG_SLUG, olderLayoutStoppingAfterResearch, paper, PLANTED, readyToDraft, repairWaiting, replacementWaiting, type Expected } from './lib/paper-stages.js';
 import { writeCompileManifestFixture, writeVerificationFixture } from './lib/verification-fixture.js';
 
@@ -407,8 +408,6 @@ test('dry run: atomic writes refuse outside a .dry-run folder', async () => {
 });
 
 // ---- the step a dry run names is the one the action stream hands out ----
-
-const INSIDE_CLAUDE_CODE = { CLAUDECODE: '1' };
 
 /** The command a step is typed as: its verb and arguments after the program's name, in backticks. */
 const typed = (step: { verb: string; args: readonly string[] }): string => `\`pensmith ${[step.verb, ...step.args].join(' ')}\``;
