@@ -17,6 +17,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cli } from './lib/export-fixture.js';
 import { parseBibForPass1 } from '../bin/lib/verify/pass1.js';
+import { groupCandidates, importBibliography, mergeCandidates } from '../bin/lib/library.js';
+import { candidateFromArxiv } from '../bin/lib/sources/arxiv.js';
+import { candidateFromCrossref, type CrossrefItem } from '../bin/lib/sources/crossref.js';
+import type { Library } from '../bin/lib/schemas/library.js';
+import type { SourceCandidate } from '../bin/lib/schemas/source-candidate.js';
 
 /** Run research with no model for the rest of test `t`: the source evaluator, a model call, then keeps every candidate. */
 function withoutModel(t: TestContext): void {
@@ -147,4 +152,156 @@ test('research leaves out a chapter whose only identifier is its book\'s ISBN, a
   });
   assert.equal(works.length, 0, 'neither chapter can be verified, and they are not one work');
   assert.match(writes.join(''), /2 candidate\(s\) had no DOI, arXiv ID, PubMed ID or ISBN of their own \(a chapter's ISBN is its book's\)/);
+});
+
+// ---------------------------------------------------------------------------
+// The DOI an arXiv submitter types is a claim, not an identifier of the
+// preprint. Another work's DOI typed there must not merge the preprint into
+// that work, copy its abstract in, or stop the real DOI being added.
+// ---------------------------------------------------------------------------
+
+const AT = '2026-12-19T00:00:00.000Z';
+const emptyLibrary = (): Library => ({ $schemaVersion: 2, entries: [], bibtex_preamble: [] });
+
+/** Crossref's recorded answer for "Deep learning" (LeCun, Bengio and Hinton; 10.1038/nature14539). */
+function deepLearning(): SourceCandidate {
+  const cassette = JSON.parse(readFileSync(new URL('./fixtures/cassettes/crossref/consortium-names.json', import.meta.url), 'utf8')) as Array<{ response: { message: CrossrefItem } }>;
+  const c = candidateFromCrossref(cassette[0]!.response.message);
+  assert.equal(c?.doi, '10.1038/nature14539');
+  return c!;
+}
+
+const SUMMARY = 'We prove that deep learning cannot generalise beyond its training set.';
+function arxivWork(title: string, authors: string[], doi = '10.1038/nature14539'): SourceCandidate {
+  const c = candidateFromArxiv({ id: 'http://arxiv.org/abs/2412.99999v1', title, published: '2024-12-20T10:00:00Z', updated: undefined, authors, doi, summary: SUMMARY });
+  assert.deepEqual(c?.also_known_as, [`doi:${doi}`], 'the submitter\'s DOI is only kept to find the work again');
+  return c!;
+}
+
+test('an arXiv record whose submitter typed another work\'s DOI stays its own work, and gives that work nothing', () => {
+  const crossref = deepLearning();
+  const preprint = arxivWork('Why deep networks cannot generalise', ['Ample Writer']);
+  for (const order of [[preprint, crossref], [crossref, preprint]]) {
+    assert.equal(groupCandidates(order).works.length, 2, 'two works, whichever answered first');
+    const lib = emptyLibrary();
+    const r = mergeCandidates(lib, order, AT);
+    assert.deepEqual(r.works.map((w) => w.status), ['added', 'added']);
+    const real = lib.entries.find((e) => e.DOI === '10.1038/nature14539')!;
+    assert.equal(real.abstract, undefined, 'the arXiv abstract is not copied into the DOI\'s entry');
+    assert.deepEqual(real.custom.provenance.map((p) => p.source), ['crossref']);
+  }
+});
+
+test('with the arXiv work held, the real DOI can still be added, and the other way round', () => {
+  const crossref = deepLearning();
+  const preprint = arxivWork('Why deep networks cannot generalise', ['Ample Writer']);
+  const first = emptyLibrary();
+  mergeCandidates(first, [preprint], AT);
+  const added = mergeCandidates(first, [crossref], AT);
+  assert.deepEqual(added.works.map((w) => w.status), ['added'], 'not "existing as" the preprint');
+  assert.equal(first.entries.length, 2);
+  assert.equal(first.entries.find((e) => e.DOI === '10.1038/nature14539')!.abstract, undefined);
+
+  const second = emptyLibrary();
+  mergeCandidates(second, [crossref], AT);
+  assert.deepEqual(mergeCandidates(second, [preprint], AT).works.map((w) => w.status), ['added']);
+  assert.equal(second.entries.length, 2);
+  assert.equal(second.entries.find((e) => e.DOI === '10.1038/nature14539')!.abstract, undefined);
+});
+
+test('through the real CLI: an arXiv paper that names another work\'s DOI does not stop that DOI being added', () => {
+  const root = project('declared doi');
+  const first = cli(root, ['add', '2412.99999']);
+  assert.equal(first.status, 0, first.out);
+  assert.match(first.out, /added \w+\./, first.out);
+  const second = cli(root, ['add', '10.1038/nature14539']);
+  assert.equal(second.status, 0, second.out);
+  assert.match(second.out, /added lecun2015\./, second.out);
+  assert.doesNotMatch(second.out, /already in the library/);
+  const lib = JSON.parse(readFileSync(join(root, '.paper', 'LIBRARY.json'), 'utf8')) as { entries: Array<{ id: string; DOI?: string; abstract?: string }> };
+  assert.equal(lib.entries.length, 2);
+  assert.equal(lib.entries.find((e) => e.DOI === '10.1038/nature14539')?.abstract, undefined);
+});
+
+test('control: an arXiv record whose typed DOI is the same work (same title, or a shared author) is still one work, abstract and all', () => {
+  const crossref = deepLearning();
+  for (const preprint of [arxivWork('Deep learning', ['Yann LeCun']), arxivWork('Deep learning: a preprint', ['Yoshua Bengio', 'Someone Else'])]) {
+    assert.equal(groupCandidates([preprint, crossref]).works.length, 1, preprint.title);
+    const lib = emptyLibrary();
+    assert.deepEqual(mergeCandidates(lib, [preprint, crossref], AT).works.map((w) => w.status), ['added']);
+    assert.equal(lib.entries.length, 1);
+    assert.equal(lib.entries[0]!.abstract, SUMMARY, 'the arXiv abstract is kept for the same work');
+    // Found again from either side.
+    assert.deepEqual(mergeCandidates(lib, [crossref], AT).works.map((w) => w.status), ['existing']);
+    assert.deepEqual(mergeCandidates(lib, [preprint], AT).works.map((w) => w.status), ['existing']);
+  }
+});
+
+test('control: two records that both own the DOI are one work, and the second one\'s abstract is kept whatever its title', () => {
+  const crossref = deepLearning();
+  const alex: SourceCandidate = {
+    source: 'openalex', id: 'https://openalex.org/W1', doi: '10.1038/nature14539', title: 'Deep learning: how a field changed', authors: ['LeCun, Yann'],
+    names: [{ family: 'LeCun', given: 'Yann' }], year: 2015, abstract: 'Deep learning allows models to learn representations.', oa_pdf_url: 'https://example.org/dl.pdf',
+    retracted: false, last_verified: AT, citekey: 'lecun2015a', raw: {},
+  };
+  assert.equal(groupCandidates([crossref, alex]).works.length, 1);
+  const lib = emptyLibrary();
+  mergeCandidates(lib, [crossref, alex], AT);
+  assert.equal(lib.entries[0]!.abstract, alex.abstract);
+  assert.equal(lib.entries[0]!.custom.oa_pdf_url, alex.oa_pdf_url);
+});
+
+test('a .bib entry for the DOI an arXiv submitter typed for another work is added, and for the same work is found', async () => {
+  const entry = '@article{lecun2015, title={Deep learning}, author={LeCun, Yann and Bengio, Yoshua and Hinton, Geoffrey}, journal={Nature}, year={2015}, doi={10.1038/nature14539}}\n';
+  const other = emptyLibrary();
+  mergeCandidates(other, [arxivWork('Why deep networks cannot generalise', ['Ample Writer'])], AT);
+  const added = await importBibliography(other, entry, AT, 'refs.bib');
+  assert.deepEqual(added.works.map((w) => [w.citekey, w.status]), [['lecun2015', 'added']], 'not "existing as" the preprint');
+  assert.equal(other.entries.length, 2);
+
+  const same = emptyLibrary();
+  mergeCandidates(same, [arxivWork('Deep learning', ['Yann LeCun'])], AT);
+  const found = await importBibliography(same, entry, AT, 'refs.bib');
+  assert.deepEqual(found.works.map((w) => w.status), ['existing']);
+  assert.equal(same.entries.length, 1);
+});
+
+test('a record tied to a work only through another record\'s title gives the work no abstract', () => {
+  // The OpenAlex record shares the DOI with Crossref's, which joins them; the
+  // preprint names that DOI and agrees with OpenAlex's title and authors, not
+  // with Crossref's, so it is in the group but is not the preferred record's work.
+  const crossref = deepLearning();
+  const alex: SourceCandidate = {
+    source: 'openalex', id: 'https://openalex.org/W1', doi: '10.1038/nature14539', title: 'A field changes: deep learning', authors: ['Roe, Jane'],
+    names: [{ family: 'Roe', given: 'Jane' }], year: 2015, retracted: false, last_verified: AT, citekey: 'roe2015', raw: {},
+  };
+  const preprint = arxivWork('A field changes: deep learning', ['Jane Roe']);
+  const { works } = groupCandidates([crossref, alex, preprint]);
+  assert.equal(works.length, 1, 'one group');
+  assert.equal(works[0]!.source, 'crossref');
+  assert.equal(works[0]!.abstract, undefined, 'the preprint\'s abstract is not the DOI\'s');
+  const lib = emptyLibrary();
+  mergeCandidates(lib, [crossref, alex, preprint], AT);
+  assert.equal(lib.entries.length, 1);
+  assert.equal(lib.entries[0]!.abstract, undefined);
+});
+
+test('a held work takes no abstract from a merged record that is not its own work, however the sources answer', () => {
+  // The held preprint and OpenAlex's record agree; Crossref's record, which
+  // shares the DOI with OpenAlex's, agrees with neither, and has an abstract.
+  const crossref: SourceCandidate = { ...deepLearning(), abstract: 'The abstract Crossref holds.' };
+  const alex: SourceCandidate = {
+    source: 'openalex', id: 'https://openalex.org/W1', doi: '10.1038/nature14539', title: 'A field changes: deep learning', authors: ['Roe, Jane'],
+    names: [{ family: 'Roe', given: 'Jane' }], year: 2015, retracted: false, last_verified: AT, citekey: 'roe2015', raw: {},
+  };
+  const preprint = arxivWork('A field changes: deep learning', ['Jane Roe']);
+  delete preprint.abstract;
+  for (const order of [[crossref, alex], [alex, crossref]]) {
+    const lib = emptyLibrary();
+    mergeCandidates(lib, [preprint], AT);
+    const r = mergeCandidates(lib, order, AT);
+    assert.deepEqual(r.works.map((w) => w.status), ['existing']);
+    assert.equal(lib.entries.length, 1);
+    assert.equal(lib.entries[0]!.abstract, undefined);
+  }
 });

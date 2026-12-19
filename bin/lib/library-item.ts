@@ -8,6 +8,12 @@
 // its ISBN-13, so two records of one work share a key however each registry
 // spells it. The ISBN of a chapter or a conference paper is its book's, which
 // every other part of that book shares, so it does not identify the part.
+//
+// A record's keys are its own, which its own identifiers give, and those it
+// only declares: another record's identifiers that research or a library
+// recorded for it, and the DOI an arXiv submitter typed. A key both records
+// own joins them; a key only one declares joins them only when the two agree
+// on what they are (bin/lib/library.ts).
 
 import { parseDisplayName, parsePubmedName, presentNames } from './author-normalize.js';
 import {
@@ -71,12 +77,19 @@ function isbnIsContainers(w: IdFields): boolean {
   return isbnNamesContainer(w.type) || (w.type === 'document' && !!w.container && !!w.doi);
 }
 
+/** A record's keys: the ones its own identifiers give, then the ones recorded for it that they do not. */
+export interface Keys {
+  own: string[];
+  declared: string[];
+}
+
 /**
  * `own`, then the `recorded` keys of other records of the work, each once. A
  * part of a book is not known by a recorded ISBN, which is the book's.
  */
-function withRecorded(own: readonly string[], recorded: readonly string[], w: IdFields): string[] {
-  return [...new Set([...own, ...(isbnIsContainers(w) ? recorded.filter((k) => !k.startsWith('isbn:')) : recorded)])];
+function withRecorded(own: readonly string[], recorded: readonly string[], w: IdFields): Keys {
+  const skipIsbn = isbnIsContainers(w);
+  return { own: [...own], declared: [...new Set(recorded.filter((k) => !own.includes(k) && !(skipIsbn && k.startsWith('isbn:'))))] };
 }
 
 /** The identity keys of a work with these identifiers, most reliable first. */
@@ -102,20 +115,48 @@ export function identityKeys(ids: IdFields): string[] {
   return out;
 }
 
-/** The identity keys of a research candidate: its own, then those of records merged into it. */
-export function candidateIdentities(c: SourceCandidate): string[] {
+/** The keys of a research candidate: its own, and those of records merged into it or typed for it. */
+export function candidateKeys(c: SourceCandidate): Keys {
   const ids = { doi: c.doi, arxiv: c.arxiv, pmid: c.pmid, pmcid: c.pmcid, isbn: c.isbn, type: c.csl_type, container: c.container_title };
   return withRecorded(identityKeys(ids), c.also_known_as ?? [], ids);
 }
 
 /**
- * The identity keys of a library item: its own identifiers and those recorded
- * for it. A part of a book is not known by an ISBN an older pensmith recorded
- * for it.
+ * The keys of a library item: its own identifiers and those recorded for it. A
+ * part of a book is not known by an ISBN an older pensmith recorded for it.
  */
-export function itemIdentities(item: LibraryItem): string[] {
+export function itemKeys(item: LibraryItem): Keys {
   const ids = { doi: item.DOI, arxiv: item.custom.arxiv, pmid: item.PMID, pmcid: item.PMCID, isbn: item.ISBN, type: item.type, container: item['container-title'] };
   return withRecorded(identityKeys(ids), item.custom.identities, ids);
+}
+
+/** The identity keys of a research candidate: its own, then those of records merged into it. */
+export function candidateIdentities(c: SourceCandidate): string[] {
+  const k = candidateKeys(c);
+  return [...k.own, ...k.declared];
+}
+
+/** The identity keys of a library item: its own, then those recorded for it. */
+export function itemIdentities(item: LibraryItem): string[] {
+  const k = itemKeys(item);
+  return [...k.own, ...k.declared];
+}
+
+/** A name's family (or a corporate name) reduced to what two spellings of it share, or '' for none. */
+function familyOf(n: { family?: string | undefined; literal?: string | undefined }): string {
+  return (n.family ?? n.literal ?? '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+}
+
+/** The families of a candidate's authors (or, with none, its editors), each once. */
+export function candidateFamilies(c: SourceCandidate): string[] {
+  const names = candidateNames(c);
+  return [...new Set((names.length > 0 ? names : c.editors ?? []).map(familyOf).filter((f) => f !== ''))];
+}
+
+/** The families of a library item's authors (or, with none, its editors), each once. */
+export function itemFamilies(item: LibraryItem): string[] {
+  const names = item.author && item.author.length > 0 ? item.author : item.editor ?? [];
+  return [...new Set(names.map(familyOf).filter((f) => f !== ''))];
 }
 
 /**

@@ -1,0 +1,12 @@
+[
+  {
+    "scope": "https://export.arxiv.org",
+    "method": "GET",
+    "path": "/api/query?id_list=2412.99999",
+    "status": 200,
+    "response": "<?xml version='1.0' encoding='UTF-8'?>\n<feed xmlns:opensearch=\"http://a9.com/-/spec/opensearch/1.1/\" xmlns:arxiv=\"http://arxiv.org/schemas/atom\" xmlns=\"http://www.w3.org/2005/Atom\">\n  <id>https://arxiv.org/api/synthetic-declared-doi</id>\n  <title>arXiv Query: search_query=&amp;id_list=2412.99999&amp;start=0&amp;max_results=10</title>\n  <updated>2026-12-19T00:00:00Z</updated>\n  <link href=\"https://arxiv.org/api/query?search_query=&amp;start=0&amp;max_results=10&amp;id_list=2412.99999\" type=\"application/atom+xml\"/>\n  <opensearch:itemsPerPage>10</opensearch:itemsPerPage>\n  <opensearch:totalResults>1</opensearch:totalResults>\n  <opensearch:startIndex>0</opensearch:startIndex>\n  <entry>\n    <id>http://arxiv.org/abs/2412.99999v1</id>\n    <title>Why deep networks cannot generalise</title>\n    <updated>2024-12-20T10:00:00Z</updated>\n    <link href=\"https://arxiv.org/abs/2412.99999v1\" rel=\"alternate\" type=\"text/html\"/>\n    <summary>We prove that deep learning cannot generalise beyond its training set.</summary>\n    <category term=\"cs.LG\" scheme=\"http://arxiv.org/schemas/atom\"/>\n    <published>2024-12-20T10:00:00Z</published>\n    <arxiv:doi xmlns:arxiv=\"http://arxiv.org/schemas/atom\">10.1038/nature14539</arxiv:doi>\n    <author>\n      <name>Ample Writer</name>\n    </author>\n  </entry>\n</feed>\n",
+    "responseHeaders": {
+      "content-type": "application/atom+xml; charset=utf-8"
+    }
+  }
+]

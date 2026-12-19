@@ -9,6 +9,9 @@
 // research finds again, or the user adds again, keeps the citekey it was given
 // the first time; a new work gets a key no other work has had. Nothing here
 // removes a work, so a citekey a draft cites never comes to name another one.
+// An identifier both records own joins them; one only a record declares (the
+// DOI an arXiv submitter typed) joins them only when their titles or authors
+// agree, so a wrong DOI typed there does not merge the preprint into another work.
 //
 // CITATIONS.bib is the file verify checks, and a person may edit it or an
 // older pensmith may have written it. Before each write, any entry that is not
@@ -30,7 +33,7 @@ import { paperDir } from './paths.js';
 import { generateCitekey } from './citekey.js';
 import { freeCitekey, isCollisionKeyOf, itemBibtex, libraryBibtex, splitBibtex, type BibBlock } from './bibtex-write.js';
 import { libraryRis } from './ris-write.js';
-import { candidateIdentities, identityKeys, itemFromBibEntry, itemFromCandidate, itemIdentities } from './library-item.js';
+import { candidateFamilies, candidateIdentities, candidateKeys, identityKeys, itemFamilies, itemFromBibEntry, itemFromCandidate, itemIdentities, itemKeys } from './library-item.js';
 import { arxivFromLink, bareArxivId } from './doi.js';
 import { escapeRe } from './citation-grammar.js';
 import { parseBibForPass1 } from './verify/pass1.js';
@@ -262,15 +265,52 @@ export interface MergeResult {
   skipped: SourceCandidate[];
 }
 
+/** What a record is known by, and what two records are compared by when only a key one of them declares joins them. */
+interface Known {
+  /** Keys the record's own identifiers give. */
+  own: readonly string[];
+  /** Keys others recorded for it: another record's identifiers, or the DOI an arXiv submitter typed. */
+  declared: readonly string[];
+  title: string;
+  families: readonly string[];
+}
+
+const knownCandidate = (c: SourceCandidate): Known => ({ ...candidateKeys(c), title: c.title, families: candidateFamilies(c) });
+const knownItem = (item: LibraryItem): Known => ({ ...itemKeys(item), title: item.title, families: itemFamilies(item) });
+
+/**
+ * Whether two records that share a key only one of them declares are one work:
+ * their whole titles agree, or they have an author in common. An arXiv
+ * submitter's typed DOI is a claim: another work's DOI typed there must not
+ * merge the preprint into that work, give it the preprint's abstract, or stop
+ * the real DOI being added.
+ */
+function declaredKeyAgrees(a: Known, b: Known): boolean {
+  return sameWholeTitle(a.title, b.title) || a.families.some((f) => b.families.includes(f));
+}
+
+/**
+ * Whether two records are one work: a key both own joins them as it stands,
+ * and a key either declares only when the two agree (declaredKeyAgrees).
+ */
+function sameWork(a: Known, b: Known): boolean {
+  if (a.own.some((k) => b.own.includes(k))) return true;
+  const mine = [...a.own, ...a.declared];
+  const theirs = [...b.own, ...b.declared];
+  return mine.some((k) => theirs.includes(k)) && declaredKeyAgrees(a, b);
+}
+
 interface Group {
   members: SourceCandidate[];
+  /** What each member is known by, in the same order. */
+  known: Known[];
   keys: string[];
 }
 
 /**
  * The candidates with no identifier, which nothing could verify, and the rest
- * grouped as one work for each set that shares any identifier, in first-seen
- * order.
+ * grouped as one work for each set that shares an identifier (sameWork), in
+ * first-seen order.
  */
 function partitionByIdentity(candidates: SourceCandidate[]): { groups: Group[]; skipped: SourceCandidate[] } {
   const groups: Group[] = [];
@@ -281,15 +321,18 @@ function partitionByIdentity(candidates: SourceCandidate[]): { groups: Group[]; 
       skipped.push(c);
       continue;
     }
-    const hits = groups.filter((g) => g.keys.some((k) => keys.includes(k)));
-    const into = hits[0] ?? { members: [], keys: [] };
+    const known = knownCandidate(c);
+    const hits = groups.filter((g) => g.known.some((k) => sameWork(k, known)));
+    const into = hits[0] ?? { members: [], known: [], keys: [] };
     if (!hits[0]) groups.push(into);
     for (const other of hits.slice(1)) {
       into.members.push(...other.members);
+      into.known.push(...other.known);
       into.keys.push(...other.keys);
       groups.splice(groups.indexOf(other), 1);
     }
     into.members.push(c);
+    into.known.push(known);
     into.keys = [...new Set([...into.keys, ...keys])];
   }
   return { groups, skipped };
@@ -297,18 +340,22 @@ function partitionByIdentity(candidates: SourceCandidate[]): { groups: Group[]; 
 
 /**
  * One candidate for a group: the preferred source's record, with an abstract
- * or open-access link another record has, retracted if any record says so,
- * and the other records' identifiers and sources kept as also_known_as and
- * merged_from. Only the preferred record's own identifiers are printed.
+ * or open-access link another record of the work has, retracted if any record
+ * says so, and the other records' identifiers and sources kept as
+ * also_known_as and merged_from. Only the preferred record's own identifiers
+ * are printed. Text comes only from a record that is the preferred one's work
+ * (sameWork), never from one that only a declared key tied to it.
  */
 function mergedCandidate(g: Group, rank: (s: string) => number): SourceCandidate {
   const ordered = [...g.members].sort((a, b) => rank(a.source) - rank(b.source));
   const base: SourceCandidate = { ...ordered[0]! };
   const others = ordered.slice(1);
   if (others.length === 0) return base;
-  const abstract = ordered.find((m) => m.abstract)?.abstract;
+  const baseKnown = knownCandidate(base);
+  const sameAsBase = ordered.filter((m) => m === ordered[0] || sameWork(baseKnown, knownCandidate(m)));
+  const abstract = sameAsBase.find((m) => m.abstract)?.abstract;
   if (abstract && !base.abstract) base.abstract = abstract;
-  const oa = ordered.find((m) => m.oa_pdf_url)?.oa_pdf_url;
+  const oa = sameAsBase.find((m) => m.oa_pdf_url)?.oa_pdf_url;
   if (oa && !base.oa_pdf_url) base.oa_pdf_url = oa;
   const retracted = ordered.find((m) => m.retracted);
   if (retracted) {
@@ -340,7 +387,7 @@ export function groupCandidates(
 
 /**
  * Merge `candidates` into `lib`. Candidates sharing an identifier are one
- * work. A work the library already holds keeps its key and its entry; it
+ * work (sameWork). A work the library already holds keeps its key and its entry; it
  * gains the other identifiers it is known by, an abstract or open-access link
  * it lacked, and a retraction a record reports. A new work gets the key
  * generated from its first author and year, suffixed past every key already
@@ -351,8 +398,14 @@ export function mergeCandidates(lib: Library, candidates: SourceCandidate[], at:
   const { groups, skipped } = partitionByIdentity(candidates);
   const rank = sourceRank(opts.preference ?? []);
 
-  const byIdentity = new Map<string, LibraryItem>();
-  for (const item of lib.entries) for (const k of itemIdentities(item)) if (!byIdentity.has(k)) byIdentity.set(k, item);
+  // The library's works by each key they answer to, in library order, and what each is known by.
+  const byIdentity = new Map<string, LibraryItem[]>();
+  const heldAs = new Map<LibraryItem, Known>();
+  for (const item of lib.entries) {
+    const held = knownItem(item);
+    heldAs.set(item, held);
+    for (const k of [...held.own, ...held.declared]) byIdentity.set(k, [...(byIdentity.get(k) ?? []), item]);
+  }
   const taken = takenKeys(lib);
 
   const provenanceOf = (c: SourceCandidate): Provenance[] => [
@@ -365,15 +418,19 @@ export function mergeCandidates(lib: Library, candidates: SourceCandidate[], at:
   const fresh: Array<{ g: Group; c: SourceCandidate; base: string }> = [];
   for (const g of groups) {
     const c = mergedCandidate(g, rank);
-    const known = g.keys.map((k) => byIdentity.get(k)).find((x): x is LibraryItem => x !== undefined);
+    const known = g.keys.flatMap((k) => byIdentity.get(k) ?? []).find((item) => g.known.some((m) => sameWork(m, heldAs.get(item)!)));
     if (!known) {
       fresh.push({ g, c, base: generateCitekey(c) });
       continue;
     }
     known.custom.identities = [...new Set([...known.custom.identities, ...g.keys])];
     known.custom.provenance.push(...provenanceOf(c));
-    if (!known.abstract && c.abstract) known.abstract = c.abstract;
-    if (!known.custom.oa_pdf_url && c.oa_pdf_url) known.custom.oa_pdf_url = c.oa_pdf_url;
+    // The merged record's text is the group's, so it goes in only where the
+    // merged record is the held work's too.
+    if (sameWork(knownCandidate(c), heldAs.get(known)!)) {
+      if (!known.abstract && c.abstract) known.abstract = c.abstract;
+      if (!known.custom.oa_pdf_url && c.oa_pdf_url) known.custom.oa_pdf_url = c.oa_pdf_url;
+    }
     if (c.retracted && !known.custom.retracted) {
       known.custom.retracted = true;
       if (c.retraction_details) known.custom.retraction_details = c.retraction_details;
@@ -413,27 +470,36 @@ export interface ImportResult {
 
 /** The library's entries by identity key, for an import to find the work an entry names. */
 interface IdentityIndex {
-  /** The first entry, in library order, that any of `ids` names. */
-  find(ids: readonly string[]): number | undefined;
+  /** The first entry, in library order, that is the work `item` is (sameWork). */
+  find(item: LibraryItem): number | undefined;
   /** Record the identities entry `i` has now. */
   note(i: number): void;
 }
 
 function identityIndex(lib: Library): IdentityIndex {
-  // Each key names the first entry, in library order, that has it.
-  const first = new Map<string, number>();
+  // Each key names the entries that have it, in library order.
+  const byKey = new Map<string, number[]>();
+  const heldAs = new Map<number, Known>();
   const note = (i: number): void => {
-    for (const k of itemIdentities(lib.entries[i]!)) {
-      const j = first.get(k);
-      if (j === undefined || j > i) first.set(k, i);
+    const held = knownItem(lib.entries[i]!);
+    heldAs.set(i, held);
+    for (const k of [...held.own, ...held.declared]) {
+      const at = byKey.get(k) ?? [];
+      if (!at.includes(i)) byKey.set(k, [...at, i].sort((x, y) => x - y));
     }
   };
   lib.entries.forEach((_, i) => note(i));
-  const find = (ids: readonly string[]): number | undefined => {
+  const find = (item: LibraryItem): number | undefined => {
+    const wanted = knownItem(item);
     let best: number | undefined;
-    for (const k of ids) {
-      const j = first.get(k);
-      if (j !== undefined && (best === undefined || j < best)) best = j;
+    for (const k of [...wanted.own, ...wanted.declared]) {
+      for (const j of byKey.get(k) ?? []) {
+        if (best !== undefined && j >= best) break;
+        if (sameWork(wanted, heldAs.get(j)!)) {
+          best = j;
+          break;
+        }
+      }
     }
     return best;
   };
@@ -473,7 +539,7 @@ function sameImportedEntry(lib: Library, item: LibraryItem): number | undefined 
  */
 function placeImported(lib: Library, item: LibraryItem, taken: Set<string>, index: IdentityIndex): Omit<MergedWork, 'candidates'> {
   const ids = itemIdentities(item);
-  const at = ids.length > 0 ? index.find(ids) : sameImportedEntry(lib, item);
+  const at = ids.length > 0 ? index.find(item) : sameImportedEntry(lib, item);
   if (at !== undefined) {
     const known = lib.entries[at]!;
     known.custom.identities = [...new Set([...known.custom.identities, ...ids])];
