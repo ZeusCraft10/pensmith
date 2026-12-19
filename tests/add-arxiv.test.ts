@@ -15,6 +15,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cli } from './lib/export-fixture.js';
+import { citationVerdicts, citingDraft, verifySection } from './lib/verify-cli.js';
 import { hydrateFromText } from '../bin/lib/source-hydrate.js';
 
 function project(): string {
@@ -67,3 +68,28 @@ test('an old-style ID in a URL path or with an archive arXiv never had is not re
   const r = await hydrateFromText([...PERELMAN, 'See https://example.org/math/0211159 and foo/0211159.', ABSTRACT].join('\n'));
   assert.doesNotMatch(r.kind === 'found' ? r.via : JSON.stringify(r), /arXiv ID printed in the PDF/);
 });
+
+// A submitter's affiliation typed after the authors ("..., Chair of Physics,
+// 8700 Leoben, Austria.") is listed by arXiv as more authors. add stored them,
+// and verify then called pensmith's own entry MIS-CITED for authors the paper
+// does not have. Recorded answers: arxiv/affiliations-as-authors.json.
+for (const [id, people] of [
+  ['2304.06533', ['Khan, Muhammad Zubair', 'Peil, Oleg E.', 'Sharma, Apoorva', 'Selyshchev, Oleksandr', 'Valencia, Sergio', 'Kronast, Florian', 'Zimmermann, Maik', 'Aslam, Muhammad Awais', 'Raith, Johann G.', 'Teichert, Christian', 'Zahn, Dietrich R. T.', 'Salvan, Georgeta', 'Matković, Aleksandar']],
+  ['2102.13455', ['Mazier, Arnaud', 'Bilger, Alexandre', 'Forte, Antonio E.', 'Peterlik, Igor', 'Hale, Jack S.', 'Bordas, Stéphane P. A.']],
+] as const) {
+  test(`add arXiv:${id} stores the paper's people only, and verify finds the entry OK`, () => {
+    const root = project();
+    const r = cli(root, ['add', `arXiv:${id}`, '--yolo']);
+    assert.equal(r.status, 0, r.out);
+    const lib = JSON.parse(readFileSync(join(root, '.paper', 'LIBRARY.json'), 'utf8')) as { entries: Array<{ id: string; author: Array<{ family: string; given?: string }> }> };
+    const [entry] = lib.entries;
+    assert.deepEqual(entry!.author.map((a) => `${a.family}, ${a.given}`), people, JSON.stringify(entry!.author));
+    const bib = readFileSync(join(root, '.paper', 'CITATIONS.bib'), 'utf8');
+    for (const piece of ['Chair of Physics', '8700', 'Austria', 'D-09107', 'Institute of Computational Engineering', '{.}']) {
+      assert.ok(!bib.includes(piece), `${piece} is not an author:\n${bib}`);
+    }
+    const v = verifySection(citingDraft([entry!.id]), bib);
+    assert.deepEqual(citationVerdicts(v.record), { [entry!.id]: 'OK' }, `${v.out}\n${JSON.stringify(v.record.citations)}`);
+    assert.doesNotMatch(v.out, /not an author|not authors/, v.out);
+  });
+}

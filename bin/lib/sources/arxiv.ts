@@ -121,10 +121,41 @@ function isErrorEntry(e: ArxivEntry): boolean {
   return ARXIV_ERROR.test(e.id);
 }
 
+// Affiliation text typed after the authors' names ("Chair of Physics, 8700
+// Leoben, Austria.") is split at its commas by arXiv's feed into more
+// <author> entries. A word no person's name holds:
+const NOT_IN_A_NAME = /(?:^|\s)(?:of|and|for|the|in|at)(?=\s|$)/;
+// A collaboration or consortium is an author whose name may hold them
+// ("LIGO Scientific Collaboration and Virgo Collaboration").
+const GROUP_AUTHOR = /\b(?:Collaboration|Consortium)\b/;
+// A full stop after a word of three letters or more ("Austria."), unlike an
+// initial ("T.") or a suffix ("Jr.", "Sr.").
+const ENDS_A_SENTENCE = /\p{L}{3,}\.$/u;
+
+/** Whether `name` is not a person's (or a group's) name: affiliation text or an address. */
+function isAffiliationPiece(name: string): boolean {
+  if (/^[\p{P}\p{S}\s]*$/u.test(name) || /\d/.test(name)) return true;
+  if (GROUP_AUTHOR.test(name)) return false;
+  return NOT_IN_A_NAME.test(name) || ENDS_A_SENTENCE.test(name);
+}
+
+/**
+ * The authors in the <author> names of a feed entry: the names up to the first
+ * that is not a person's. The pieces of an affiliation after the last author
+ * ("Chair of Physics", "8700", "Austria.") are cut with everything after
+ * them, so the entry is not given authors the paper does not have. A list
+ * that would be cut to nothing is kept as arXiv gave it.
+ */
+export function authorNames(names: readonly string[]): string[] {
+  const cut = names.findIndex(isAffiliationPiece);
+  return cut <= 0 ? [...names] : names.slice(0, cut);
+}
+
 /** The research candidate for an entry of arXiv's feed, or null when it has no title or authors. */
 export function candidateFromArxiv(entry: ArxivEntry): SourceCandidate | null {
   if (!entry.id || !entry.title) return null;
-  if (entry.authors.length === 0) return null;
+  const people = authorNames(entry.authors);
+  if (people.length === 0) return null;
 
   // Year extracted from ISO published date (YYYY-MM-DDTHH:MM:SSZ).
   let year: number | undefined;
@@ -137,7 +168,7 @@ export function candidateFromArxiv(entry: ArxivEntry): SourceCandidate | null {
   }
 
   // arXiv has display names only ("Ashish Vaswani"), split here.
-  const names = presentNames(entry.authors.map(parseDisplayName));
+  const names = presentNames(people.map(parseDisplayName));
   if (names.length === 0) return null;
   const authors = names.map(displayName);
   const arxiv = bareArxivId(arxivFromLink(entry.id));
@@ -238,7 +269,7 @@ export async function lookupArxiv(id: string): Promise<Lookup> {
     const record: WorkRecord = {
       registry: 'arXiv',
       title: entry.title,
-      authors: entry.authors.map((text) => ({ text })),
+      authors: authorNames(entry.authors).map((text) => ({ text })),
       years: [...new Set(years)],
       venues: [],
       journalArticle: false,
