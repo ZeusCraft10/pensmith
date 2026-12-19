@@ -1913,11 +1913,16 @@ function* sentenceStops(md: string, from: number, to: number): Generator<{ at: n
   }
 }
 
+// The start of a list item: a bullet or a number, in a block quote or not,
+// indented or not. Each item is a sentence of its own, with or without a stop
+// at the end of the one before.
+const ITEM_START = /^[ \t]*(?:>[ \t]*)*(?:[-*+]|\d{1,9}[.)])[ \t]+/gmu;
+
 /**
  * The sentence of `md` that holds [start, end), as [sentenceStart, sentenceEnd).
- * A sentence never crosses a blank line. A full stop inside a citation
- * (`p. 5`), after an abbreviation or initial, or inside [start, end) itself
- * does not end one.
+ * A sentence never crosses a blank line, and a list item starts one. A full
+ * stop inside a citation (`p. 5`), after an abbreviation or initial, or inside
+ * [start, end) itself does not end one.
  */
 export function sentenceSpan(
   md: string,
@@ -1938,6 +1943,12 @@ export function sentenceSpan(
     if (masked(at) || !endsSentence(md, Math.max(paraStart, at - WORD_LOOKBACK), at)) continue;
     if (boundary <= start) s = boundary;
     else if (at >= end) { e = boundary; break; }
+  }
+  ITEM_START.lastIndex = paraStart;
+  for (let m = ITEM_START.exec(md); m !== null && m.index < e; m = ITEM_START.exec(md)) {
+    if (m.index === paraStart || masked(m.index - 1)) continue;
+    if (m.index <= start) s = Math.max(s, m.index);
+    else if (m.index > end) { e = Math.min(e, m.index); break; }
   }
   return [s, e];
 }

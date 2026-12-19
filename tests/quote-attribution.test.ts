@@ -340,6 +340,18 @@ const NEW_SENTENCE: Case[] = [
   // A footnote's mark after the stop belongs to the sentence it ends.
   wrochnas('@islands [p. 1] made a point.[^n1] Wrochna wrote "{I}", as [@wrochna2022] has it.\n\n[^n1]: A note on the point.'),
   wrochnas('@islands [p. 1] made a point.[^n2] &ldquo;{I}&rdquo; is what Wrochna wrote [@wrochna2022].\n\n[^n2]: A note on the point.'),
+  // A list item starts a sentence, with a stop at the end of the one before or none.
+  wrochnas('- @islands [p. 1] made this point\n- Wrochna wrote "{I}", as [@wrochna2022] has it.'),
+  wrochnas('* @islands [p. 1] made this point\n* Wrochna wrote "{I}", as [@wrochna2022] has it.'),
+  wrochnas('+ @islands [p. 1] made this point.\n+ Wrochna wrote "{I}", as [@wrochna2022] has it.'),
+  wrochnas('1. @islands [p. 1] made this point\n2. Wrochna wrote "{I}", as [@wrochna2022] has it.'),
+  wrochnas('1) @islands [p. 1] made this point\n2) &ldquo;{I}&rdquo; is what Wrochna wrote [@wrochna2022].'),
+  wrochnas('- @islands [p. 1] made this point\n  - Wrochna wrote "{I}", as [@wrochna2022] has it.'),
+  wrochnas('> - @islands [p. 1] made this point\n> - Wrochna wrote "{I}", as [@wrochna2022] has it.'),
+  // The line break of a wrapped sentence, and emphasis at the start of a line, are no list item.
+  leuchtners('- @islands [p. 1] wrote that\n  "{I}", a view later echoed [@wrochna2022].'),
+  leuchtners('@islands [p. 1] wrote that\n"{I}", a view later echoed [@wrochna2022].'),
+  leuchtners('@islands [p. 1] wrote that\n*really* "{I}", a view later echoed [@wrochna2022].'),
   // The stop of a quotation's words ends nothing the writer's sentence says,
   // and an earlier sentence's quotation without a citation stays without one.
   { draft: 'Someone wrote "{W}" long ago. &ldquo;Short term&rdquo; is from [@wrochna2022].', expect: '(no citation):UNATTRIBUTED' },
