@@ -18,6 +18,7 @@
 // read as fabricated references. askSource below holds that rule, so an
 // adapter only says which answers are "found" and which are "no such work".
 
+import { decodeEntities } from '../csl-html.js';
 import { fetch as httpFetch, type FetchOptions, type HttpResponse } from '../http.js';
 
 /**
@@ -95,9 +96,49 @@ export type Lookup =
   | { kind: 'no_metadata'; registry: RegistryName; detail: string }
   | { kind: 'unavailable'; registry: RegistryName; detail: string };
 
+/** A title's letters and digits, for telling whether one title ends with another. */
+const titleKey = (s: string): string => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+
+/**
+ * A work's whole title from the main title and the subtitle a registry keeps
+ * in a field of its own: `title: subtitle`. The subtitle is left out when the
+ * title already ends with it. The entry `add` stores and the title Pass 1
+ * compares it with are both made here, so the two cannot disagree.
+ */
+export function titleWithSubtitle(title: string, subtitle: string | null | undefined): string {
+  const sub = subtitle?.trim();
+  if (!sub || titleKey(title).endsWith(titleKey(sub))) return title;
+  return `${title}: ${sub}`;
+}
+
 /** The work's whole title: the main title and, when the registry keeps one apart, its subtitle. */
 export function wholeTitle(r: Pick<WorkRecord, 'title' | 'subtitle'>): string {
-  return r.subtitle ? `${r.title}: ${r.subtitle}` : r.title;
+  return titleWithSubtitle(r.title, r.subtitle);
+}
+
+// A tag typed as character references (`&lt;i&gt;`, `&#60;/i&#62;`): the
+// reference to "<", a letter, "/", "!" or "?", and up to the reference to ">".
+const ESCAPED_TAG = /((?:&lt;|&#0*60;|&#x0*3c;)[A-Za-z/!?][^<>]*?(?:&gt;|&#0*62;|&#x0*3e;))/i;
+
+/**
+ * A text a registry sent (a title, a journal, a publisher) as the entry
+ * should hold it: its character references decoded (Crossref sends
+ * `Social Science &amp; Medicine`), whitespace runs made one space (a title
+ * can hold a line break and its indent), trimmed.
+ *
+ * A tag typed as character references (`&lt;i&gt;`) is left as it was sent.
+ * Some records hold markup typed twice over (`&lt;i&gt;E. coli&lt;/i&gt;`);
+ * decoded, the stored title would read `<i>E. coli</i>`, which is no longer
+ * the registry's own text, and Pass 1 would call the entry mis-cited. A `<`
+ * that is a comparison (`P &lt; 0.05`) is decoded.
+ */
+export function registryText(s: string): string {
+  return s
+    .split(ESCAPED_TAG)
+    .map((part, i) => (i % 2 === 1 ? part : decodeEntities(part)))
+    .join('')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 /**

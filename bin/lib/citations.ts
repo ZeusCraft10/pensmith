@@ -79,7 +79,7 @@ import '@citation-js/plugin-bibtex';
 import '@citation-js/plugin-ris';
 import '@citation-js/plugin-csl';
 import type { Citation, CiteItem } from './citation-grammar.js';
-import { escapeLatexText } from './csl-html.js';
+import { escapeLatexText, withoutTags } from './csl-html.js';
 
 // The core reads a string that looks like a URL by fetching it. pensmith
 // never hands it one, and its requests go through http.ts only.
@@ -398,6 +398,20 @@ export function formatBibtex(
 const RIS_ID = (i: number): string => `\uE010${i}\uE011`;
 const RIS_ID_LINE = /^ID {2}- \uE010(\d+)\uE011$/gm;
 
+// The CSL fields RIS writes as titles. RIS has no markup, so a title's tags
+// (`<i>Planck</i>`) would be printed as text in a reference manager.
+const RIS_TITLE_FIELDS = ['title', 'title-short', 'container-title', 'container-title-short', 'collection-title'] as const;
+
+/** `entry` as RIS is written from it: with `id` when given, and its titles without markup tags. */
+function risItem(entry: object, id: string | undefined): object {
+  const item: Record<string, unknown> = { ...entry };
+  for (const field of RIS_TITLE_FIELDS) {
+    if (typeof item[field] === 'string') item[field] = withoutTags(item[field]);
+  }
+  if (id !== undefined) item['id'] = id;
+  return item;
+}
+
 /**
  * RIS (RIS2001, the spec reference managers read) for CSL-JSON `entries`; ''
  * for none. Each record's ID is its entry's `id` in full: citation-js cuts an
@@ -411,7 +425,7 @@ export function formatRis(entries: readonly object[]): string {
   // The type is named, not guessed from the item's keys: an item with
   // `entities` would otherwise read as a Wikidata entity.
   const ris = new Cite(
-    entries.map((e, i) => (typeof ids[i] === 'string' && ids[i] !== '' ? { ...e, id: RIS_ID(i) } : { ...e })),
+    entries.map((e, i) => risItem(e, typeof ids[i] === 'string' && ids[i] !== '' ? RIS_ID(i) : undefined)),
     { forceType: '@csl/list+object' },
   ).format('ris', { spec: 'new', format: 'text' });
   return ris.replace(RIS_ID_LINE, (_line, i: string) => `ID  - ${String(ids[Number(i)])}`);
