@@ -7,7 +7,9 @@
 //      or the one kept) is added to it once, as its last paragraph, marked as
 //      the one intake added, and stands alone when there is no assignment;
 //      `--thesis ''` clears it. It is kept word for word in .paper/PROJECT.md
-//      before any model sees it.
+//      before any model sees it. The file found in the folder must be the
+//      project's own regular file: a link that leaves the folder, a folder
+//      and a pipe are refused (--from names a file on purpose).
 //   2. The intake clarifier suggests answers to six questions (topic,
 //      discipline, length, citation style, audience, counterargument) as
 //      structured JSON. It is asked only when an answer is still missing.
@@ -34,7 +36,7 @@
 // ahead, with the stored answers as the paper's answers.
 
 import { defineCommand } from 'citty';
-import { existsSync } from 'node:fs';
+import { existsSync, lstatSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { loadPrompt, interpolate } from '../lib/prompt-loader.js';
 import { ask, canAskInTerminal, PromptAbortedError, PromptTimeoutError, type AskOptions } from '../lib/prompts.js';
@@ -44,7 +46,7 @@ import { complete, modelUnavailable, refuseNoModel } from '../lib/anthropic.js';
 import { insideClaudeCode, refuseInsideClaudeCode } from '../lib/host.js';
 import { SUPPORTED_STYLES } from '../lib/citations.js';
 import { EXIT_NEEDS_ANSWER, EXIT_REFUSED } from '../lib/exit-codes.js';
-import { currentFolderRoot, isFolder, paperConfigFile, paperDir, paperIntakeFile, paperIntakePendingFile, paperProjectFile, paperStateFile, projectRoot } from '../lib/paths.js';
+import { currentFolderRoot, isFolder, paperConfigFile, paperDir, paperIntakeFile, paperIntakePendingFile, paperProjectFile, paperStateFile, projectRoot, realPath } from '../lib/paths.js';
 import { ensurePaperGitignore } from '../lib/paper-gitignore.js';
 import { readProjectConfig } from '../lib/project-config.js';
 import { setConfigValues } from '../lib/config-edit.js';
@@ -222,7 +224,47 @@ async function runStyleProducerNonFatal(
 
 const ASSIGNMENT_FILE = /^assignment\.(txt|md|markdown|pdf)$/i;
 
-/** An assignment.* file in `cwd`, text before PDF, or null. */
+/** A refusal of one of the run's inputs, which the caller turns into exit 2. */
+class IntakeInputError extends Error {}
+
+/**
+ * Refuse `file` (the assignment.* found in `cwd`) unless it can be read as
+ * the project's own file. A folder someone shared can link assignment.md to
+ * ~/.aws/credentials, and what intake reads goes to .paper/ and, inside
+ * Claude Code, to the model. A pipe nobody writes to would never finish being
+ * read. `--from` names a file on purpose and is not checked here. Reads
+ * nothing: it only asks what the file is.
+ */
+function assertAssignmentFileIsMeant(cwd: string, file: string): void {
+  const name = path.basename(file);
+  let kind: 'file' | 'folder' | 'other';
+  try {
+    if (lstatSync(file).isSymbolicLink()) {
+      const real = realPath(file);
+      const root = realPath(cwd);
+      if (real !== root && !real.startsWith(root + path.sep)) {
+        throw new IntakeInputError(
+          `${name} is a symbolic link that leads out of the project folder, so pensmith did not read it (a link could point at any of your files). ` +
+            'Pass the file you mean with --from, or replace the link with the real file.',
+        );
+      }
+    }
+    const st = statSync(file);
+    kind = st.isFile() ? 'file' : st.isDirectory() ? 'folder' : 'other';
+  } catch (e) {
+    if (e instanceof IntakeInputError) throw e;
+    const code = (e as NodeJS.ErrnoException).code;
+    throw new IntakeInputError(`${name} cannot be read${code ? ` (${code})` : ''}, so it was not used. Pass the file you mean with --from.`);
+  }
+  if (kind !== 'file') {
+    throw new IntakeInputError(
+      `${name} is not a regular file (it is a ${kind === 'folder' ? 'folder' : 'pipe, socket or device'}), so pensmith did not read it. ` +
+        'Put the assignment in a .txt, .md or .pdf file, or pass the file you mean with --from.',
+    );
+  }
+}
+
+/** An assignment.* file in `cwd`, text before PDF, or null. Throws IntakeInputError for one that cannot be used. */
 function findAssignmentFile(cwd: string): string | null {
   let names: string[];
   try {
@@ -231,7 +273,12 @@ function findAssignmentFile(cwd: string): string | null {
     return null;
   }
   names.sort((a, b) => Number(a.toLowerCase().endsWith('.pdf')) - Number(b.toLowerCase().endsWith('.pdf')) || a.localeCompare(b));
-  return names[0] ? path.join(cwd, names[0]) : null;
+  if (!names[0]) return null;
+  // The file that would be read, not the next one: skipping a planted link
+  // would quietly use another file than the one that sorts first.
+  const file = path.join(cwd, names[0]);
+  assertAssignmentFileIsMeant(cwd, file);
+  return file;
 }
 
 async function readAssignmentFile(file: string): Promise<string> {
@@ -268,8 +315,6 @@ async function moveIntakeAside(cwd: string): Promise<string | null> {
   for (const f of present) await removePath(f);
   return dir;
 }
-
-class IntakeInputError extends Error {}
 
 /** The --answers argument (a JSON object, or the path of a file holding one) as id → answer. */
 function parseAnswersArg(raw: unknown): Record<string, unknown> {
@@ -611,7 +656,13 @@ export const intakeCommand = defineCommand({
 
     // What the run starts from. The look-ahead made inside Claude Code and
     // steps 1 and 2 below both work it out with these, so they cannot differ.
-    const file = fromArg ?? findAssignmentFile(root);
+    let file: string | null;
+    try {
+      file = fromArg ?? findAssignmentFile(root);
+    } catch (e) {
+      if (e instanceof IntakeInputError) return refuse(e.message);
+      throw e;
+    }
     const hasPaper = existsSync(paperIntakeFile(root));
     // `--force` on a paper already here moves its intake aside and starts over.
     const startsOver = hasPaper && args.force === true;

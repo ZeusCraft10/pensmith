@@ -1,0 +1,150 @@
+// tests/intake-assignment-file.test.ts — `pensmith new` reads only the assignment meant.
+//
+// Without --from, intake takes an assignment.txt / .md / .pdf from the
+// project folder. That file can be a symbolic link in a folder someone else
+// shared, and the link was followed out of the project: assignment.md ->
+// ~/.aws/credentials put the secret in .paper/PROJECT.md,
+// INTAKE.pending.json and stdout, and inside Claude Code the model read it.
+// Now a link that leaves the project folder, and anything that is not a
+// regular file once resolved, is refused (exit 2) before anything is read or
+// written; `--from` names a file on purpose and is read as it is.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { readAssignment } from '../bin/lib/intake-record.js';
+import { isolatedCliEnv } from './lib/cli-env.js';
+import { runCli, type CliRun } from './lib/export-fixture.js';
+import { INTAKE_ANSWERS_JSON } from './lib/intake-answers.js';
+
+const PENSMITH_TS = fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url));
+const TSX_LOADER = import.meta.resolve('tsx');
+const SECRET = 'PROBE-SECRET-VALUE';
+
+function tmp(prefix: string): string {
+  return mkdtempSync(join(tmpdir(), `pensmith-assignment-file-${prefix}-`));
+}
+
+/** A folder outside any project holding a `credentials` file with a secret in it; the file's path. */
+function outsideCredentials(): string {
+  const file = join(tmp('outside'), 'credentials');
+  writeFileSync(file, `[default]\naws_secret_access_key = ${SECRET}\n`);
+  return file;
+}
+
+/** What a run printed. */
+const printed = (r: CliRun): string => r.stdout + r.stderr;
+
+/** The run was refused (exit 2) with one clean message, not a stack trace, and printed no secret. */
+function assertRefused(r: CliRun): void {
+  assert.equal(r.status, 2, printed(r));
+  assert.doesNotMatch(printed(r), /\n\s+at /, `a refusal, not a stack trace:\n${printed(r)}`);
+  assert.ok(!printed(r).includes(SECRET), `the linked file's text was printed:\n${printed(r)}`);
+}
+
+// ── 74: a link out of the project folder ──
+
+const LINK_NAMES = ['assignment.md', 'assignment.pdf'];
+const MODES: Array<[string, string[], Record<string, string>]> = [
+  ['plain new', ['new'], {}],
+  ['new --answers', ['new', '--answers', INTAKE_ANSWERS_JSON], {}],
+  ['new inside Claude Code', ['new'], { CLAUDECODE: '1' }],
+  ['new --answers inside Claude Code', ['new', '--answers', INTAKE_ANSWERS_JSON], { CLAUDECODE: '1' }],
+];
+
+for (const name of LINK_NAMES) {
+  for (const [mode, args, env] of MODES) {
+    test(`${name} linked out of the project is refused before it is read: ${mode}`, () => {
+      const root = tmp('link-out');
+      symlinkSync(outsideCredentials(), join(root, name));
+      const r = runCli(args, root, env);
+      assertRefused(r);
+      assert.match(r.stderr, new RegExp(`${name.replace('.', '\\.')} is a symbolic link that leads out of the project folder`), printed(r));
+      assert.match(r.stderr, /--from/, 'it says how to name the file on purpose');
+      assert.equal(existsSync(join(root, '.paper')), false, 'nothing is written under .paper/');
+    });
+  }
+}
+
+test('a link that stays inside the project folder is read', () => {
+  const root = tmp('link-in');
+  mkdirSync(join(root, 'course'));
+  writeFileSync(join(root, 'course', 'prompt.md'), 'Write about the islands of Konigsberg. INSIDE-LINK-TEXT\n');
+  symlinkSync(join('course', 'prompt.md'), join(root, 'assignment.md'));
+  const r = runCli(['new', '--answers', INTAKE_ANSWERS_JSON], root);
+  assert.equal(r.status, 0, printed(r));
+  assert.match(readAssignment(root) ?? '', /INSIDE-LINK-TEXT/);
+});
+
+test('an explicit --from naming a link out is read, because the user named it', () => {
+  const root = tmp('from-link');
+  symlinkSync(outsideCredentials(), join(root, 'assignment.md'));
+  const r = runCli(['new', '--from', 'assignment.md', '--answers', INTAKE_ANSWERS_JSON], root);
+  assert.equal(r.status, 0, printed(r));
+  assert.match(readAssignment(root) ?? '', new RegExp(SECRET));
+});
+
+test('--from another file is not stopped by a planted link beside it', () => {
+  const root = tmp('from-beside');
+  symlinkSync(outsideCredentials(), join(root, 'assignment.md'));
+  writeFileSync(join(root, 'real.txt'), 'Write about the real prompt. REAL-PROMPT-TEXT\n');
+  const r = runCli(['new', '--from', 'real.txt', '--answers', INTAKE_ANSWERS_JSON], root);
+  assert.equal(r.status, 0, printed(r));
+  assert.match(readAssignment(root) ?? '', /REAL-PROMPT-TEXT/);
+  assert.doesNotMatch(readAssignment(root) ?? '', new RegExp(SECRET));
+});
+
+test('a link that leads nowhere is refused cleanly', () => {
+  const root = tmp('dangling');
+  symlinkSync(join(tmp('gone'), 'missing.md'), join(root, 'assignment.md'));
+  const r = runCli(['new'], root);
+  assertRefused(r);
+  assert.match(r.stderr, /assignment\.md/, printed(r));
+  assert.match(r.stderr, /--from/, printed(r));
+  assert.equal(existsSync(join(root, '.paper')), false);
+});
+
+test('a folder named assignment.md is refused cleanly, naming --from', () => {
+  const root = tmp('folder');
+  mkdirSync(join(root, 'assignment.md'));
+  const r = runCli(['new'], root);
+  assertRefused(r);
+  assert.match(r.stderr, /assignment\.md is not a regular file \(it is a folder\)/, printed(r));
+  assert.match(r.stderr, /--from/, printed(r));
+  assert.equal(existsSync(join(root, '.paper')), false);
+});
+
+test('a named pipe called assignment.txt is refused, not waited on', { skip: process.platform === 'win32' }, () => {
+  const root = tmp('fifo');
+  const made = spawnSync('mkfifo', [join(root, 'assignment.txt')]);
+  assert.equal(made.status, 0, String(made.stderr));
+  // Opening a pipe nobody writes to blocks the process where it stands, and a
+  // blocked process ignores SIGTERM: runCli's timeout could not end it.
+  const r = spawnSync(process.execPath, ['--import', TSX_LOADER, PENSMITH_TS, 'new'], {
+    cwd: root,
+    env: isolatedCliEnv({ ANTHROPIC_API_KEY: undefined, OPENAI_API_KEY: undefined, PENSMITH_NO_LLM: '1', PENSMITH_TEST_CASSETTES: '1' }),
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    timeout: 20_000,
+    killSignal: 'SIGKILL',
+  });
+  assert.equal(r.signal, null, `the read of a pipe nobody writes to waited until it was killed:\n${r.stdout}${r.stderr}`);
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stderr, /assignment\.txt is not a regular file/, r.stderr);
+  assert.match(r.stderr, /--from/, r.stderr);
+  assert.equal(existsSync(join(root, '.paper')), false);
+});
+
+test('a link that leads out is refused even beside a plain assignment.txt, which would sort after it', () => {
+  const root = tmp('beside-plain');
+  symlinkSync(outsideCredentials(), join(root, 'assignment.md'));
+  writeFileSync(join(root, 'assignment.txt'), 'Write about the plain prompt.\n');
+  const r = runCli(['new'], root);
+  assertRefused(r);
+  assert.match(r.stderr, /assignment\.md is a symbolic link that leads out/, printed(r));
+  assert.equal(existsSync(join(root, '.paper')), false);
+});
