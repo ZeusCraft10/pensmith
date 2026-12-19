@@ -376,6 +376,8 @@ const NEW_SENTENCE: Case[] = [
   wrochnas('@islands [p. 1] made a point.<br> Wrochna wrote "{I}", as [@wrochna2022] has it.'),
   wrochnas('@islands [p. 1] made a point.<br/> &ldquo;{I}&rdquo; is what Wrochna wrote [@wrochna2022].'),
   wrochnas('@islands [p. 1] made a point.<br />\nWrochna wrote "{I}", as [@wrochna2022] has it.'),
+  wrochnas('@islands [p. 1] made a point.<br>\tWrochna wrote "{I}", as [@wrochna2022] has it.'),
+  wrochnas('@islands [p. 1] made a point.<br>&nbsp;Wrochna wrote "{I}", as [@wrochna2022] has it.'),
   { draft: '@islands [p. 1] made a point.^[a short note] Wrochna wrote "{W}", as [@wrochna2022] has it.', expect: 'wrochna2022:OK' },
   { draft: '@islands [p. 1] made a point.\\\nWrochna wrote "{W}", as [@wrochna2022] has it.', expect: 'wrochna2022:OK' },
   { draft: '@islands [p. 1] made a point.<br> Wrochna wrote "{W}", as [@wrochna2022] has it.', expect: 'wrochna2022:OK' },
@@ -473,6 +475,15 @@ const UNSURE_STOPS: Case[] = [
   // is a footnote's mark typed by hand), so it is a sign like the rest.
   ambiguous('@islands [p. 1] made a point.<sup>1</sup> Wrochna wrote "{I}", as [@wrochna2022] has it.'),
   ambiguous('@islands [p. 1] made a point.<sup>1</sup> Wrochna wrote "{W}", as [@wrochna2022] has it.'),
+  // Pandoc prints no space for a `<br>` that has none after it (`point.Wrochna`
+  // in a docx, in LaTeX and in plain text), so it is raw HTML like the rest,
+  // and the sentence may or may not end there.
+  ambiguous('@islands [p. 1] made a point.<br>Wrochna wrote "{I}", as [@wrochna2022] has it.'),
+  ambiguous('@islands [p. 1] made a point.<br>Wrochna wrote "{W}", as [@wrochna2022] has it.'),
+  ambiguous('@islands [p. 1] made a point.<br/>Wrochna wrote "{I}", as [@wrochna2022] has it.'),
+  ambiguous('@islands [p. 1] made a point.<br />Wrochna wrote "{W}", as [@wrochna2022] has it.'),
+  ambiguous('@islands [p. 1] made a point.<BR>&ldquo;{I}&rdquo; is what Wrochna wrote [@wrochna2022].'),
+  ambiguous('@islands [p. 1] made a point.<br><br>Wrochna wrote "{I}", as [@wrochna2022] has it.'),
   leuchtners('@islands [p. 1] made a point.<sup>1</sup> Wrochna wrote "{I}".'),
   ambiguous('@islands [p. 1] writes of the U.S. government that "{I}", as [@wrochna2022] notes.'),
   // What after a stop is no sure start of a sentence (a bracket, code, math, a

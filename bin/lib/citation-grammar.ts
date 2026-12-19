@@ -1938,9 +1938,13 @@ const STOP_CHARACTERS: ReadonlySet<string> = new Set(['.', '!', '?', '…']);
 // starts with `&`.
 const STOP_CANDIDATE = `[${[...STOP_CHARACTERS].join('')}&]`;
 
-// A backslash right before a line break, and `<br>`, are the line breaks Pandoc
-// prints between two sentences, as a space is.
-const HARD_BREAK = /\\\r?\n|<br[ \t]*\/?>/iy;
+// A backslash right before a line break is a line break, as a space is between
+// two sentences. So is a `<br>` with a space or a line break after it, which
+// Pandoc prints as that space (`point.<br> Next`); one with none after it
+// prints nothing (`point.Next` in a docx, in LaTeX and in plain text), and is
+// raw HTML like any other.
+const BACKSLASH_BREAK = /\\\r?\n/y;
+const HTML_BREAK = /<br[ \t]*\/?>/iy;
 
 // An inline note, `^[…]`, is longer than a footnote's mark and may hold
 // brackets, so it is passed over to its closing bracket where one is found
@@ -1983,14 +1987,25 @@ function afterClosers(md: string, i: number, to: number): number {
   return at;
 }
 
+/** Where the line break typed at `i` ends, or -1 where none is: see BACKSLASH_BREAK. */
+function lineBreakEnd(md: string, i: number): number {
+  BACKSLASH_BREAK.lastIndex = i;
+  const backslash = BACKSLASH_BREAK.exec(md);
+  if (backslash !== null) return i + backslash[0].length;
+  HTML_BREAK.lastIndex = i;
+  const html = HTML_BREAK.exec(md);
+  if (html === null) return -1;
+  const end = i + html[0].length;
+  return end >= md.length || /\s/.test(printedAt(md, end).char) ? end : -1;
+}
+
 /** Where the spaces and line breaks (a backslash break, `<br>`) that start at `i` end. */
 function afterBlank(md: string, i: number, to: number): number {
   let at = i;
   while (at < to) {
-    HARD_BREAK.lastIndex = at;
-    const hard = HARD_BREAK.exec(md);
-    if (hard !== null) {
-      at += hard[0].length;
+    const lineBreak = lineBreakEnd(md, at);
+    if (lineBreak !== -1) {
+      at = lineBreak;
       continue;
     }
     const space = printedAt(md, at);
@@ -2016,10 +2031,11 @@ interface SentenceStop {
  * delimiters after the stop, with a space after those. What stands there is
  * read as Pandoc prints it (printedAt): a stop, a closing mark, a space or an
  * opening mark typed as a character reference is the character it names, as it
- * is to the quotation reader, and a backslash line break or a `<br>` is a
- * space. A stop is `unsure` when what follows it is no sure start of a
- * sentence (sentenceStart), or is raw HTML with no space between (`.<sup>1</sup>`,
- * which may hide the space Pandoc prints); one that runs on is not yielded,
+ * is to the quotation reader, and a backslash line break or a `<br>` with a
+ * space or a line break after it is a space. A stop is `unsure` when what
+ * follows it is no sure start of a sentence (sentenceStart), or is raw HTML
+ * with no space between (`.<sup>1</sup>`, which may hide the space Pandoc
+ * prints, and `.<br>Next`, which prints none); one that runs on is not yielded,
  * and neither is a full stop after an abbreviation or an initial
  * (endsDraftSentence, which reads the word before it from `from` on).
  */
@@ -2033,7 +2049,8 @@ function* sentenceStops(md: string, from: number, to: number): Generator<Sentenc
     const next = afterBlank(md, boundary, to);
     let unsure = true;
     if (next === boundary) {
-      // No space: raw HTML right after the stop may hide the one Pandoc prints.
+      // No space: raw HTML right after the stop may hide the one Pandoc prints,
+      // and a `<br>` with none after it prints none.
       if (boundary >= to || md[boundary] !== '<') continue;
     } else {
       if (next >= to) continue;
