@@ -15,11 +15,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runCli } from './lib/export-fixture.js';
-import { importBibliography } from '../bin/lib/library.js';
-import type { Library } from '../bin/lib/schemas/library.js';
+import { emptyLibrary, importBibliography } from '../bin/lib/library.js';
 
 const AT = '2026-12-19T00:00:00.000Z';
-const emptyLibrary = (): Library => ({ $schemaVersion: 2, entries: [], bibtex_preamble: [] });
 
 const DEEP = '@article{smith2015, title={Deep learning}, author={LeCun, Yann and Bengio, Yoshua and Hinton, Geoffrey}, journal={Nature}, year={2015}, doi={10.1038/nature14539}}';
 const GO = '@article{smith2015, title={Mastering the game of Go with deep neural networks and tree search}, author={Silver, David and others}, journal={Nature}, year={2016}, doi={10.1038/nature16961}}';

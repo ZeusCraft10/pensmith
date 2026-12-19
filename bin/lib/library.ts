@@ -35,10 +35,10 @@ import { paperDir } from './paths.js';
 import { generateCitekey } from './citekey.js';
 import { freeCitekey, isCollisionKeyOf, itemBibtex, libraryBibtex, splitBibtex, type BibBlock } from './bibtex-write.js';
 import { libraryRis } from './ris-write.js';
-import { candidateFamilies, candidateIdentities, candidateKeys, identityKeys, itemFamilies, itemFromBibEntry, itemFromCandidate, itemIdentities, itemKeys } from './library-item.js';
+import { candidateFamilies, candidateKeys, identityKeys, itemFamilies, itemFromBibEntry, itemFromCandidate, itemIdentities, itemKeys, type Keys } from './library-item.js';
 import { arxivFromLink, bareArxivId } from './doi.js';
 import { escapeRe } from './citation-grammar.js';
-import { parseBibForPass1 } from './verify/pass1.js';
+import { parseBibForPass1, type Bib } from './verify/pass1.js';
 import { sameWholeTitle } from './verify/work-match.js';
 import { canonicalJson } from './verify/verification-record.js';
 import {
@@ -71,7 +71,8 @@ export function libraryFile(root: string): string {
   return join(paperDir(root), 'LIBRARY.json');
 }
 
-function emptyLibrary(): Library {
+/** A library with no works. */
+export function emptyLibrary(): Library {
   return { $schemaVersion: CURRENT_LIBRARY_VERSION, entries: [], bibtex_preamble: [] };
 }
 
@@ -122,15 +123,20 @@ const KEPT_BLOCKS: ReadonlySet<string> = new Set(['string', 'preamble', 'comment
 
 /**
  * A bibliography's text with LF line endings, its blocks (splitBibtex), and
- * its @string and @preamble blocks, which an entry may use. A checkout with
- * CRLF line endings (git's autocrlf) holds the same entries the library
- * wrote; compared byte for byte, every one would read as edited.
+ * its @string and @preamble blocks, which an entry may use, as blocks and
+ * joined as one text. A checkout with CRLF line endings (git's autocrlf)
+ * holds the same entries the library wrote; compared byte for byte, every
+ * one would read as edited.
  */
-function readBlocks(raw: string): { text: string; blocks: BibBlock[]; macroBlocks: BibBlock[] } {
+function readBlocks(raw: string): { text: string; blocks: BibBlock[]; macroBlocks: BibBlock[]; macroText: string } {
   const text = raw.replace(/\r\n?/g, '\n');
   const blocks = splitBibtex(text);
-  return { text, blocks, macroBlocks: blocks.filter((b) => b.type === 'string' || b.type === 'preamble') };
+  const macroBlocks = blocks.filter((b) => b.type === 'string' || b.type === 'preamble');
+  return { text, blocks, macroBlocks, macroText: macroBlocks.map((b) => b.text.trim()).join('\n') };
 }
+
+/** Parse one entry's `text` on its own, after the file's @string and @preamble blocks (`macroText`) it may use. */
+const parseAlone = (macroText: string, text: string): Promise<Bib> => parseBibForPass1(`${macroText}\n${text}\n`);
 
 /**
  * Read into `lib` every entry of `bibText` that is not what the library would
@@ -140,7 +146,7 @@ function readBlocks(raw: string): { text: string; blocks: BibBlock[]; macroBlock
  * the same work. Returns the keys read in.
  */
 async function readInBibliography(lib: Library, rawBibText: string, at: string): Promise<string[]> {
-  const { text: bibText, blocks, macroBlocks } = readBlocks(rawBibText);
+  const { text: bibText, blocks, macroText } = readBlocks(rawBibText);
   if (bibText.trim() === '') return [];
   // @comment blocks (JabRef keeps its metadata in one) and other text between
   // entries are kept beside the @string and @preamble blocks, written first.
@@ -160,9 +166,8 @@ async function readInBibliography(lib: Library, rawBibText: string, at: string):
   // entry is then read on its own, and one that still cannot be read is kept
   // as text alone (verify reports the file as unreadable).
   const bib = await parseBibForPass1(bibText).catch(() => null);
-  const preamble = macroBlocks.map((b) => b.text.trim()).join('\n');
   for (const [key, text] of changed) {
-    const parsed = bib ?? await parseBibForPass1(`${preamble}\n${text}\n`).catch(() => null);
+    const parsed = bib ?? await parseAlone(macroText, text).catch(() => null);
     const csl = parsed?.entries.get(key);
     const fields = parsed?.fields.get(key);
     const i = index.get(key);
@@ -267,18 +272,27 @@ export interface MergeResult {
   skipped: SourceCandidate[];
 }
 
-/** What a record is known by, and what two records are compared by when only a key one of them declares joins them. */
-interface Known {
-  /** Keys the record's own identifiers give. */
-  own: readonly string[];
-  /** Keys others recorded for it: another record's identifiers, or the DOI an arXiv submitter typed. */
-  declared: readonly string[];
+/**
+ * What a record is known by (its keys), and what two records are compared by
+ * when only a key one of them declares joins them.
+ */
+interface Known extends Keys {
   title: string;
-  families: readonly string[];
+  /**
+   * The families of its authors (or editors). Read only when a declared key
+   * joins two records whose titles differ, so a long author list is read
+   * for the few records that need it.
+   */
+  families: () => readonly string[];
 }
 
-const knownCandidate = (c: SourceCandidate): Known => ({ ...candidateKeys(c), title: c.title, families: candidateFamilies(c) });
-const knownItem = (item: LibraryItem): Known => ({ ...itemKeys(item), title: item.title, families: itemFamilies(item) });
+const lazy = (read: () => readonly string[]): (() => readonly string[]) => {
+  let value: readonly string[] | undefined;
+  return () => (value ??= read());
+};
+
+const knownCandidate = (c: SourceCandidate): Known => ({ ...candidateKeys(c), title: c.title, families: lazy(() => candidateFamilies(c)) });
+const knownItem = (item: LibraryItem): Known => ({ ...itemKeys(item), title: item.title, families: lazy(() => itemFamilies(item)) });
 
 /**
  * Whether two records that share a key only one of them declares are one work:
@@ -288,18 +302,20 @@ const knownItem = (item: LibraryItem): Known => ({ ...itemKeys(item), title: ite
  * the real DOI being added.
  */
 function declaredKeyAgrees(a: Known, b: Known): boolean {
-  return sameWholeTitle(a.title, b.title) || a.families.some((f) => b.families.includes(f));
+  if (sameWholeTitle(a.title, b.title)) return true;
+  const theirs = b.families();
+  return a.families().some((f) => theirs.includes(f));
 }
+
+/** Whether two records both own a key. */
+const ownShared = (a: Known, b: Known): boolean => a.own.some((k) => b.own.includes(k));
 
 /**
  * Whether two records are one work: a key both own joins them as it stands,
  * and a key either declares only when the two agree (declaredKeyAgrees).
  */
 function sameWork(a: Known, b: Known): boolean {
-  if (a.own.some((k) => b.own.includes(k))) return true;
-  const mine = [...a.own, ...a.declared];
-  const theirs = [...b.own, ...b.declared];
-  return mine.some((k) => theirs.includes(k)) && declaredKeyAgrees(a, b);
+  return ownShared(a, b) || (a.all.some((k) => b.all.includes(k)) && declaredKeyAgrees(a, b));
 }
 
 /**
@@ -310,15 +326,17 @@ function sameWork(a: Known, b: Known): boolean {
  * `a`'s.
  */
 function sharesText(a: Known, b: Known): boolean {
-  return sameWork(a, b) && (a.own.some((k) => b.own.includes(k)) || sameWholeTitle(a.title, b.title));
+  return ownShared(a, b) || (sameWork(a, b) && sameWholeTitle(a.title, b.title));
 }
 
 interface Group {
-  members: SourceCandidate[];
-  /** What each member is known by, in the same order. */
-  known: Known[];
+  /** The group's candidates, each with what it is known by. */
+  members: Array<{ c: SourceCandidate; known: Known }>;
+  /** Every key a member answers to, in first-seen order. */
   keys: string[];
 }
+
+const candidatesOf = (g: Group): SourceCandidate[] => g.members.map((m) => m.c);
 
 /**
  * The candidates with no identifier, which nothing could verify, and the rest
@@ -329,24 +347,23 @@ function partitionByIdentity(candidates: SourceCandidate[]): { groups: Group[]; 
   const groups: Group[] = [];
   const skipped: SourceCandidate[] = [];
   for (const c of candidates) {
-    const keys = candidateIdentities(c);
-    if (keys.length === 0) {
+    const known = knownCandidate(c);
+    if (known.all.length === 0) {
       skipped.push(c);
       continue;
     }
-    const known = knownCandidate(c);
-    const hits = groups.filter((g) => g.known.some((k) => sameWork(k, known)));
-    const into = hits[0] ?? { members: [], known: [], keys: [] };
+    // Only a group that has one of the candidate's keys can hold its work: the
+    // keys spare comparing the candidate with every member of every group.
+    const hits = groups.filter((g) => g.keys.some((k) => known.all.includes(k)) && g.members.some((m) => sameWork(m.known, known)));
+    const into = hits[0] ?? { members: [], keys: [] };
     if (!hits[0]) groups.push(into);
     for (const other of hits.slice(1)) {
       into.members.push(...other.members);
-      into.known.push(...other.known);
       into.keys.push(...other.keys);
       groups.splice(groups.indexOf(other), 1);
     }
-    into.members.push(c);
-    into.known.push(known);
-    into.keys = [...new Set([...into.keys, ...keys])];
+    into.members.push({ c, known });
+    into.keys = [...new Set([...into.keys, ...known.all])];
   }
   return { groups, skipped };
 }
@@ -361,12 +378,13 @@ function partitionByIdentity(candidates: SourceCandidate[]): { groups: Group[]; 
  * author tied to it.
  */
 function mergedCandidate(g: Group, rank: (s: string) => number): SourceCandidate {
-  const ordered = [...g.members].sort((a, b) => rank(a.source) - rank(b.source));
-  const base: SourceCandidate = { ...ordered[0]! };
+  const members = [...g.members].sort((a, b) => rank(a.c.source) - rank(b.c.source));
+  const preferred = members[0]!;
+  const base: SourceCandidate = { ...preferred.c };
+  if (members.length === 1) return base;
+  const ordered = members.map((m) => m.c);
   const others = ordered.slice(1);
-  if (others.length === 0) return base;
-  const baseKnown = knownCandidate(base);
-  const sameAsBase = ordered.filter((m) => m === ordered[0] || sharesText(baseKnown, knownCandidate(m)));
+  const sameAsBase = members.filter((m) => m === preferred || sharesText(preferred.known, m.known)).map((m) => m.c);
   const abstract = sameAsBase.find((m) => m.abstract)?.abstract;
   if (abstract && !base.abstract) base.abstract = abstract;
   const oa = sameAsBase.find((m) => m.oa_pdf_url)?.oa_pdf_url;
@@ -418,7 +436,7 @@ export function mergeCandidates(lib: Library, candidates: SourceCandidate[], at:
   for (const item of lib.entries) {
     const held = knownItem(item);
     heldAs.set(item, held);
-    for (const k of [...held.own, ...held.declared]) byIdentity.set(k, [...(byIdentity.get(k) ?? []), item]);
+    for (const k of held.all) byIdentity.set(k, [...(byIdentity.get(k) ?? []), item]);
   }
   const taken = takenKeys(lib);
 
@@ -432,24 +450,24 @@ export function mergeCandidates(lib: Library, candidates: SourceCandidate[], at:
   const fresh: Array<{ g: Group; c: SourceCandidate; base: string }> = [];
   for (const g of groups) {
     const c = mergedCandidate(g, rank);
-    const known = g.keys.flatMap((k) => byIdentity.get(k) ?? []).find((item) => g.known.some((m) => sameWork(m, heldAs.get(item)!)));
-    if (!known) {
+    const existing = g.keys.flatMap((k) => byIdentity.get(k) ?? []).find((item) => g.members.some((m) => sameWork(m.known, heldAs.get(item)!)));
+    if (!existing) {
       fresh.push({ g, c, base: generateCitekey(c) });
       continue;
     }
-    known.custom.identities = [...new Set([...known.custom.identities, ...g.keys])];
-    known.custom.provenance.push(...provenanceOf(c));
+    existing.custom.identities = [...new Set([...existing.custom.identities, ...g.keys])];
+    existing.custom.provenance.push(...provenanceOf(c));
     // The merged record's text is the group's, so it goes in only where the
     // merged record shares it with the held work too.
-    if (sharesText(knownCandidate(c), heldAs.get(known)!)) {
-      if (!known.abstract && c.abstract) known.abstract = c.abstract;
-      if (!known.custom.oa_pdf_url && c.oa_pdf_url) known.custom.oa_pdf_url = c.oa_pdf_url;
+    if (sharesText(knownCandidate(c), heldAs.get(existing)!)) {
+      if (!existing.abstract && c.abstract) existing.abstract = c.abstract;
+      if (!existing.custom.oa_pdf_url && c.oa_pdf_url) existing.custom.oa_pdf_url = c.oa_pdf_url;
     }
-    if (c.retracted && !known.custom.retracted) {
-      known.custom.retracted = true;
-      if (c.retraction_details) known.custom.retraction_details = c.retraction_details;
+    if (c.retracted && !existing.custom.retracted) {
+      existing.custom.retracted = true;
+      if (c.retraction_details) existing.custom.retraction_details = c.retraction_details;
     }
-    work.set(g, { citekey: known.id, status: 'existing', title: known.title, candidates: g.members });
+    work.set(g, { citekey: existing.id, status: 'existing', title: existing.title, candidates: candidatesOf(g) });
   }
 
   fresh.sort((a, b) => (a.base < b.base ? -1 : a.base > b.base ? 1 : a.g.keys[0]! < b.g.keys[0]! ? -1 : 1));
@@ -457,7 +475,7 @@ export function mergeCandidates(lib: Library, candidates: SourceCandidate[], at:
     const citekey = freeCitekey(base, taken);
     const item = itemFromCandidate(c, citekey, at, { provenance: provenanceOf(c) });
     lib.entries.push(item);
-    work.set(g, { citekey, status: 'added', title: item.title, candidates: g.members });
+    work.set(g, { citekey, status: 'added', title: item.title, candidates: candidatesOf(g) });
   }
 
   return { works: groups.map((g) => work.get(g)!), skipped };
@@ -491,31 +509,23 @@ interface IdentityIndex {
 }
 
 function identityIndex(lib: Library): IdentityIndex {
-  // Each key names the entries that have it, in library order.
+  // Each key names the entries that have it, and each entry is known by what it holds now.
   const byKey = new Map<string, number[]>();
-  const heldAs = new Map<number, Known>();
+  const heldAs: Known[] = [];
   const note = (i: number): void => {
     const held = knownItem(lib.entries[i]!);
-    heldAs.set(i, held);
-    for (const k of [...held.own, ...held.declared]) {
-      const at = byKey.get(k) ?? [];
-      if (!at.includes(i)) byKey.set(k, [...at, i].sort((x, y) => x - y));
+    heldAs[i] = held;
+    for (const k of held.all) {
+      const at = byKey.get(k);
+      if (at === undefined) byKey.set(k, [i]);
+      else if (!at.includes(i)) at.push(i);
     }
   };
   lib.entries.forEach((_, i) => note(i));
   const find = (item: LibraryItem): number | undefined => {
     const wanted = knownItem(item);
-    let best: number | undefined;
-    for (const k of [...wanted.own, ...wanted.declared]) {
-      for (const j of byKey.get(k) ?? []) {
-        if (best !== undefined && j >= best) break;
-        if (sameWork(wanted, heldAs.get(j)!)) {
-          best = j;
-          break;
-        }
-      }
-    }
-    return best;
+    const named = new Set(wanted.all.flatMap((k) => byKey.get(k) ?? []));
+    return [...named].sort((x, y) => x - y).find((j) => sameWork(wanted, heldAs[j]!));
   };
   return { find, note };
 }
@@ -588,7 +598,10 @@ function plainLine(t: string): string {
 /** An import refused because the file gives one key to two works. */
 export class DuplicateKeyError extends Error {
   constructor(file: string, key: string, first: string, second: string) {
-    const shown = (t: string): string => (plainLine(t) === '' ? '(no title)' : `"${plainLine(t)}"`);
+    const shown = (t: string): string => {
+      const line = plainLine(t);
+      return line === '' ? '(no title)' : `"${line}"`;
+    };
     super(
       `${plainLine(file)} uses the key ${plainLine(key)} for two works (${shown(first)} and ${shown(second)}); ` +
         'a draft that cites it could not say which one it means. Give one of them another key and import again',
@@ -694,18 +707,21 @@ function sameBlockWork(a: LibraryItem, b: LibraryItem): boolean {
   return sameWholeTitle(a.title, b.title);
 }
 
+/** The item an imported block `text` makes under `key`, with the CSL and fields `bib` (the parse that holds the block) gives it. */
+const importedItem = (key: string, text: string, bib: Bib, at: string, file: string): LibraryItem =>
+  itemFromBibEntry(key, text, bib.entries.get(key), bib.fields.get(key), at, { source: 'bibtex', file, at });
+
 /**
  * The item for key `key`, which `blocks` (two or more of one file) all use. Each
- * is read on its own, with the file's macros, so that its text and its CSL
- * come from the same block. Blocks that are one work give the last, as Pass 1
- * reads them; blocks that are not refuse the file.
+ * is read on its own, with the file's macros (`macroText`), so that its text and
+ * its CSL come from the same block. Blocks that are one work give the last, as
+ * Pass 1 reads them; blocks that are not refuse the file.
  */
-async function itemOfRepeatedKey(key: string, blocks: readonly BibBlock[], macros: string, at: string, file: string): Promise<LibraryItem> {
+async function itemOfRepeatedKey(key: string, blocks: readonly BibBlock[], macroText: string, at: string, file: string): Promise<LibraryItem> {
   const items: LibraryItem[] = [];
   for (const b of blocks) {
     const text = b.text.trim();
-    const parsed = await parseBibForPass1(`${macros}\n${text}\n`);
-    items.push(itemFromBibEntry(key, text, parsed.entries.get(key), parsed.fields.get(key), at, { source: 'bibtex', file, at }));
+    items.push(importedItem(key, text, await parseAlone(macroText, text), at, file));
   }
   // Each block is compared with every earlier one: agreeing with the first is not
   // agreeing with the others (a block with no identifier agrees with two that
@@ -727,19 +743,18 @@ async function itemOfRepeatedKey(key: string, blocks: readonly BibBlock[], macro
  * twice is that work, as its last block has it.
  */
 export async function importBibliography(lib: Library, rawText: string, at: string, file: string): Promise<ImportResult> {
-  const { text, blocks, macroBlocks } = readBlocks(rawText);
-  const macros = newMacroBlocks(lib, macroBlocks, file);
+  const { text, blocks, macroBlocks, macroText } = readBlocks(rawText);
+  const newMacros = newMacroBlocks(lib, macroBlocks, file);
   const bib = await parseBibForPass1(text);
   const byKey = new Map<string, BibBlock[]>();
   for (const b of blocks) if (b.key !== '') byKey.set(b.key, [...(byKey.get(b.key) ?? []), b]);
-  const macroText = macroBlocks.map((b) => b.text.trim()).join('\n');
   const items: LibraryItem[] = [];
   for (const [key, same] of byKey) {
     items.push(same.length === 1
-      ? itemFromBibEntry(key, same[0]!.text.trim(), bib.entries.get(key), bib.fields.get(key), at, { source: 'bibtex', file, at })
+      ? importedItem(key, same[0]!.text.trim(), bib, at, file)
       : await itemOfRepeatedKey(key, same, macroText, at, file));
   }
-  lib.bibtex_preamble.push(...macros);
+  lib.bibtex_preamble.push(...newMacros);
   const taken = takenKeys(lib);
   const index = identityIndex(lib);
   const result: ImportResult = { works: [], unidentified: [] };

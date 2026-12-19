@@ -22,17 +22,17 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cli } from './lib/export-fixture.js';
+import { crossrefWorks } from './lib/crossref-cassette.js';
 import { citationVerdicts, citingDraft, verifySection } from './lib/verify-cli.js';
-import { groupCandidates, importBibliography, importCslJson, mergeCandidates } from '../bin/lib/library.js';
+import { emptyLibrary, groupCandidates, importBibliography, importCslJson, mergeCandidates } from '../bin/lib/library.js';
 import { candidateIdentities, itemIdentities } from '../bin/lib/library-item.js';
-import { candidateFromCrossref, type CrossrefItem } from '../bin/lib/sources/crossref.js';
+import { candidateFromCrossref } from '../bin/lib/sources/crossref.js';
 import { candidateFromRecord } from '../bin/lib/sources/record-candidate.js';
 import type { WorkRecord } from '../bin/lib/sources/work-record.js';
 import type { Library, LibraryItem } from '../bin/lib/schemas/library.js';
 import type { SourceCandidate } from '../bin/lib/schemas/source-candidate.js';
 
 const AT = '2026-11-27T00:00:00.000Z';
-const emptyLibrary = (): Library => ({ $schemaVersion: 2, entries: [], bibtex_preamble: [] });
 
 /** Two chapters of MICCAI 2015 (LNCS 9351) as Crossref gives them: their own DOIs, the volume's ISBN. */
 const chapter = (doi: string, title: string, family: string, citekey: string): SourceCandidate => ({
@@ -199,14 +199,8 @@ const WILEY_BOOK = 'Stem Cells in Birth Defects Research and Developmental Toxic
 const WILEY_DOIS = ['10.1002/9781119283249.ch11', '10.1002/9781119283249.ch10', '10.1002/9781119283249.ch9'];
 const WILEY_ISBNS = ['isbn:9781119283218', 'isbn:9781119283249'];
 
-/** The work records a Crossref cassette holds, in order. */
-function recordedWorks(file: string): CrossrefItem[] {
-  const cassette = JSON.parse(readFileSync(new URL(`./fixtures/cassettes/crossref/${file}`, import.meta.url), 'utf8')) as Array<{ response: { message: CrossrefItem } }>;
-  return cassette.map((c) => c.response.message);
-}
-
-const candidatesOf = (file: string): SourceCandidate[] =>
-  recordedWorks(file).map((w) => candidateFromCrossref(w)).filter((c): c is SourceCandidate => c !== null);
+const candidatesOf = (cassette: string): SourceCandidate[] =>
+  crossrefWorks(cassette).map((w) => candidateFromCrossref(w)).filter((c): c is SourceCandidate => c !== null);
 
 test('chapters Crossref types "other" are added one by one, each a chapter of its book with no ISBN identity', () => {
   const root = mkdtempSync(join(tmpdir(), 'pensmith-wiley-add-'));
@@ -236,7 +230,7 @@ test('chapters Crossref types "other" are added one by one, each a chapter of it
 });
 
 test('the same three chapters found by research are three works', () => {
-  const found = candidatesOf('wiley-chapters-other-type.json');
+  const found = candidatesOf('wiley-chapters-other-type');
   assert.equal(found.length, 3);
   for (const c of found) {
     assert.equal(c.csl_type, 'chapter', c.doi);
@@ -268,7 +262,7 @@ test('a work of no specific type in a container, with its own DOI, is not known 
 
 test('a whole book a registry files in a series is still known by its ISBN', () => {
   // Crossref gives the volume record (type book) its series as its container title.
-  const volume = recordedWorks('book-chapters.json').find((w) => w.type === 'book');
+  const volume = crossrefWorks('book-chapters').find((w) => w.type === 'book');
   assert.ok(volume?.['container-title'], 'the recorded volume has a container title');
   const crossref = candidateFromCrossref(volume!)!;
   assert.equal(crossref.csl_type, 'book');

@@ -16,11 +16,11 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cli } from './lib/export-fixture.js';
+import { crossrefWorks } from './lib/crossref-cassette.js';
 import { parseBibForPass1 } from '../bin/lib/verify/pass1.js';
-import { groupCandidates, importBibliography, mergeCandidates } from '../bin/lib/library.js';
+import { emptyLibrary, groupCandidates, importBibliography, mergeCandidates } from '../bin/lib/library.js';
 import { candidateFromArxiv } from '../bin/lib/sources/arxiv.js';
-import { candidateFromCrossref, type CrossrefItem } from '../bin/lib/sources/crossref.js';
-import type { Library } from '../bin/lib/schemas/library.js';
+import { candidateFromCrossref } from '../bin/lib/sources/crossref.js';
 import type { SourceCandidate } from '../bin/lib/schemas/source-candidate.js';
 
 /** Run research with no model for the rest of test `t`: the source evaluator, a model call, then keeps every candidate. */
@@ -161,15 +161,19 @@ test('research leaves out a chapter whose only identifier is its book\'s ISBN, a
 // ---------------------------------------------------------------------------
 
 const AT = '2026-12-19T00:00:00.000Z';
-const emptyLibrary = (): Library => ({ $schemaVersion: 2, entries: [], bibtex_preamble: [] });
 
 /** Crossref's recorded answer for "Deep learning" (LeCun, Bengio and Hinton; 10.1038/nature14539). */
 function deepLearning(): SourceCandidate {
-  const cassette = JSON.parse(readFileSync(new URL('./fixtures/cassettes/crossref/consortium-names.json', import.meta.url), 'utf8')) as Array<{ response: { message: CrossrefItem } }>;
-  const c = candidateFromCrossref(cassette[0]!.response.message);
+  const c = candidateFromCrossref(crossrefWorks('consortium-names')[0]!);
   assert.equal(c?.doi, '10.1038/nature14539');
   return c!;
 }
+
+/** OpenAlex's record of the same DOI, under a title of its own and an author (Jane Roe) the Crossref record does not have. */
+const roeRecord = (): SourceCandidate => ({
+  source: 'openalex', id: 'https://openalex.org/W1', doi: '10.1038/nature14539', title: 'A field changes: deep learning', authors: ['Roe, Jane'],
+  names: [{ family: 'Roe', given: 'Jane' }], year: 2015, retracted: false, last_verified: AT, citekey: 'roe2015', raw: {},
+});
 
 const SUMMARY = 'We prove that deep learning cannot generalise beyond its training set.';
 function arxivWork(title: string, authors: string[], doi = '10.1038/nature14539'): SourceCandidate {
@@ -277,10 +281,7 @@ test('a record tied to a work only through another record\'s title gives the wor
   // preprint names that DOI and agrees with OpenAlex's title and authors, not
   // with Crossref's, so it is in the group but is not the preferred record's work.
   const crossref = deepLearning();
-  const alex: SourceCandidate = {
-    source: 'openalex', id: 'https://openalex.org/W1', doi: '10.1038/nature14539', title: 'A field changes: deep learning', authors: ['Roe, Jane'],
-    names: [{ family: 'Roe', given: 'Jane' }], year: 2015, retracted: false, last_verified: AT, citekey: 'roe2015', raw: {},
-  };
+  const alex = roeRecord();
   const preprint = arxivWork('A field changes: deep learning', ['Jane Roe']);
   const { works } = groupCandidates([crossref, alex, preprint]);
   assert.equal(works.length, 1, 'one group');
@@ -296,10 +297,7 @@ test('a held work takes no abstract from a merged record that is not its own wor
   // The held preprint and OpenAlex's record agree; Crossref's record, which
   // shares the DOI with OpenAlex's, agrees with neither, and has an abstract.
   const crossref: SourceCandidate = { ...deepLearning(), abstract: 'The abstract Crossref holds.' };
-  const alex: SourceCandidate = {
-    source: 'openalex', id: 'https://openalex.org/W1', doi: '10.1038/nature14539', title: 'A field changes: deep learning', authors: ['Roe, Jane'],
-    names: [{ family: 'Roe', given: 'Jane' }], year: 2015, retracted: false, last_verified: AT, citekey: 'roe2015', raw: {},
-  };
+  const alex = roeRecord();
   const preprint = arxivWork('A field changes: deep learning', ['Jane Roe']);
   delete preprint.abstract;
   for (const order of [[crossref, alex], [alex, crossref]]) {

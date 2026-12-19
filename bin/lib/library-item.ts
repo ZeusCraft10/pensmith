@@ -65,6 +65,19 @@ export function isbnNamesContainer(type: unknown): boolean {
 }
 
 /**
+ * Whether a work a registry typed `type` is a chapter although it does not say
+ * so: Wiley, among others, files the chapters of a book as type `other`, and
+ * with a container and an ISBN such a work is one of the book's chapters,
+ * whose ISBN is the book's, not a document of its own. Only `other` is read
+ * so: a work typed `proceedings`, `book-set` or `document`, or not typed at
+ * all, may as well be a whole volume or report in a series, whose container
+ * is the series and whose ISBN is its own.
+ */
+export function isOtherTypedChapter(type: string | undefined, hasContainer: boolean, hasIsbn: boolean): boolean {
+  return type === 'other' && hasContainer && hasIsbn;
+}
+
+/**
  * Whether the ISBN of a work with these identifiers is its container's, not its
  * own. A part of a book says so by its type (isbnNamesContainer). So does a
  * work of no specific type (a CSL `document`, what an unknown registry type
@@ -79,8 +92,10 @@ function isbnIsContainers(w: IdFields): boolean {
 
 /** A record's keys: the ones its own identifiers give, then the ones recorded for it that they do not. */
 export interface Keys {
-  own: string[];
-  declared: string[];
+  readonly own: readonly string[];
+  readonly declared: readonly string[];
+  /** `own`, then `declared`. */
+  readonly all: string[];
 }
 
 /**
@@ -89,7 +104,8 @@ export interface Keys {
  */
 function withRecorded(own: readonly string[], recorded: readonly string[], w: IdFields): Keys {
   const skipIsbn = isbnIsContainers(w);
-  return { own: [...own], declared: [...new Set(recorded.filter((k) => !own.includes(k) && !(skipIsbn && k.startsWith('isbn:'))))] };
+  const declared = [...new Set(recorded.filter((k) => !own.includes(k) && !(skipIsbn && k.startsWith('isbn:'))))];
+  return { own, declared, all: [...own, ...declared] };
 }
 
 /** The identity keys of a work with these identifiers, most reliable first. */
@@ -132,14 +148,12 @@ export function itemKeys(item: LibraryItem): Keys {
 
 /** The identity keys of a research candidate: its own, then those of records merged into it. */
 export function candidateIdentities(c: SourceCandidate): string[] {
-  const k = candidateKeys(c);
-  return [...k.own, ...k.declared];
+  return candidateKeys(c).all;
 }
 
 /** The identity keys of a library item: its own, then those recorded for it. */
 export function itemIdentities(item: LibraryItem): string[] {
-  const k = itemKeys(item);
-  return [...k.own, ...k.declared];
+  return itemKeys(item).all;
 }
 
 /** A family name reduced to what two spellings of it share: no case, marks, spaces or punctuation. */
@@ -151,22 +165,24 @@ const foldFamily = (t: string): string => t.normalize('NFKD').replace(/\p{M}/gu,
  * another record writes the particle in the family ("van der Berg") or leaves it
  * out ("Berg"), and the name is the same author as either.
  */
-function familiesOf(n: { family?: string | undefined; literal?: string | undefined; 'non-dropping-particle'?: string | undefined }): string[] {
+function familiesOf(n: CslName): string[] {
   if (n.family === undefined) return [foldFamily(n.literal ?? '')];
   const particle = n['non-dropping-particle'];
   return [foldFamily(n.family), ...(particle ? [foldFamily(`${particle}${n.family}`)] : [])];
 }
 
+/** The families of `names`, each once. */
+const familiesOfNames = (names: readonly CslName[]): string[] => [...new Set(names.flatMap(familiesOf).filter((f) => f !== ''))];
+
 /** The families of a candidate's authors (or, with none, its editors), each once. */
 export function candidateFamilies(c: SourceCandidate): string[] {
   const names = candidateNames(c);
-  return [...new Set((names.length > 0 ? names : c.editors ?? []).flatMap(familiesOf).filter((f) => f !== ''))];
+  return familiesOfNames(names.length > 0 ? names : c.editors ?? []);
 }
 
 /** The families of a library item's authors (or, with none, its editors), each once. */
 export function itemFamilies(item: LibraryItem): string[] {
-  const names = item.author && item.author.length > 0 ? item.author : item.editor ?? [];
-  return [...new Set(names.flatMap(familiesOf).filter((f) => f !== ''))];
+  return familiesOfNames(item.author && item.author.length > 0 ? item.author : item.editor ?? []);
 }
 
 /**
@@ -240,7 +256,13 @@ export function itemFromCandidate(
   return item;
 }
 
-/** The container title a parsed entry gives (citation-js gives the first of a list), or undefined. */
+/**
+ * The container title a parsed entry gives (citation-js gives the first of a
+ * list), or undefined. It is not trimmed: a title of white space is a container
+ * here, as it is for a library item's own `container-title` (itemKeys), so an
+ * entry and the item made from it are known by the same keys. (firstString
+ * reads it as none.)
+ */
 function containerOf(v: unknown): string | undefined {
   const first = Array.isArray(v) ? v[0] : v;
   return typeof first === 'string' && first !== '' ? first : undefined;

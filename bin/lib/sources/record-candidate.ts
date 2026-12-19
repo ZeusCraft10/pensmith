@@ -13,6 +13,7 @@
 import { withCitekey } from '../citekey.js';
 import { displayName, nameFromParts, presentNames } from '../author-normalize.js';
 import { arxivFromDoi, normalizeIsbn } from '../doi.js';
+import { isOtherTypedChapter } from '../library-item.js';
 import type { CslName, SourceCandidate } from '../schemas/source-candidate.js';
 import { candidateFromArxiv, type ArxivEntry } from './arxiv.js';
 import { candidateFromCrossref, type CrossrefItem } from './crossref.js';
@@ -40,17 +41,6 @@ function cslNameFromWork(n: WorkName): CslName | null {
   if (n.literal) return { literal: n.literal };
   if (n.family) return nameFromParts(n.family, n.given ?? '');
   return n.text ? nameFromParts(undefined, n.text) : null;
-}
-
-/**
- * The CSL type of a work an agency typed `type`. One typed `other` that sits in
- * a container and carries an ISBN is a chapter of that book, whose ISBN is the
- * book's, as for a Crossref record. A work typed `document` or not typed at all
- * stays as the agency left it: it may as well be a whole report in a series,
- * whose container is the series and whose ISBN is its own.
- */
-function cslTypeOf(type: string | undefined, inBook: boolean): string {
-  return type === 'other' && inBook ? 'chapter' : type || 'document';
 }
 
 /**
@@ -82,7 +72,7 @@ function candidateOf(
     ...(authors.length === 0 ? { editors } : {}),
     ...(year !== undefined ? { year } : {}),
     ...definedFields({ arxiv, isbn, abstract: extra.abstract }),
-    csl_type: cslTypeOf(extra.type, record.venues[0] !== undefined && isbn !== null),
+    csl_type: isOtherTypedChapter(extra.type, record.venues[0] !== undefined, isbn !== null) ? 'chapter' : extra.type || 'document',
     ...definedFields({ container_title: record.venues[0], publisher: extra.publisher }),
     retracted: false,
     last_verified: new Date().toISOString(),

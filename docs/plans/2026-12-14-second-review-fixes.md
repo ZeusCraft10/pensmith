@@ -1193,7 +1193,7 @@ In wave order. Each task is the area plan's text, with the edits listed under "A
 - None.
 - Depends on R-sources-1, which edits `crossref.ts` first.
 - R-sources-5 reads the names `lookupArxiv` gives, so land this task before it, or in the same lane.
-- R-sources-1 added `cslTypeOf` to `crossref.ts`: a Crossref type `other` with an ISBN and a container title is a `chapter`. Keep it when `candidateFromCrossref` is edited; `tests/chapter-isbn.test.ts` holds it.
+- R-sources-1 added `isOtherTypedChapter` to `library-item.ts`, which `candidateFromCrossref` calls when it types a work: a Crossref type `other` with an ISBN and a container title is a `chapter`. Keep that call when `candidateFromCrossref` is edited; `tests/chapter-isbn.test.ts` holds it.
 
 **Exit:** as the common rules.
 
@@ -3565,7 +3565,7 @@ Joined from the eight areas. Nobody reproduced these. Each one that reproduces b
 **Sources and library.**
 
 - `bin/lib/library.ts`, `importBibliography`: a `.bib` with `@article{Smith2015, …}` and `@article{smith2015, …}` for two works imports both and files the second as `smith2015a`; a probe on R-sources-1's HEAD printed `Smith2015` and `smith2015a`, and the base does the same. The key the file gave the second work is no longer in the library, which is the renaming that the refusal for an identical key avoids. Whether keys that differ only by case should be refused as an identical key is, depends on how the citation processors read them, which nobody checked; the owner decides.
-- `bin/lib/sources/crossref.ts` (`cslTypeOf`): a Crossref record typed `other` with an ISBN and a container title is made a chapter. A whole report filed under a series that Crossref types `other` would be one too, lose its own ISBN identity and print as `@inbook`. Seen only with a synthetic record; no real one is known. Wiley's chapters, which are the real case, are `other`.
+- `bin/lib/sources/crossref.ts` (`candidateFromCrossref`, through `isOtherTypedChapter` in `library-item.ts`): a Crossref record typed `other` with an ISBN and a container title is made a chapter. A whole report filed under a series that Crossref types `other` would be one too, lose its own ISBN identity and print as `@inbook`. Seen only with a synthetic record; no real one is known. Wiley's chapters, which are the real case, are `other`.
 - `bin/lib/library.ts:142-143`, `readInBibliography`: a key given twice in a hand-kept CITATIONS.bib keeps only the last entry, and the next write drops the first entry's text. The header (`:12-18`) says "no entry, field or retraction flag is lost". This is the same family as #42, on the read-in path.
 - `bin/lib/sources/zotero-mcp.ts:157`: `abstract: item.abstractNote` passes `null` through, as #57 does. It would be refused by the same schema.
 - `bin/lib/sources/semanticscholar.ts:95`: `const doi = ext.DOI` is not checked. If Semantic Scholar answers `"DOI": null`, the candidate would fail the schema in the same way. R-sources-3 step 3 covers it if it is real.
