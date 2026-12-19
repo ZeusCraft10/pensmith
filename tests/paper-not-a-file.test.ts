@@ -1,0 +1,185 @@
+// tests/paper-not-a-file.test.ts — a pipe where a paper file belongs hangs nothing.
+//
+// A paper folder someone shares (a zip, a tarball) can hold a named pipe where
+// pensmith keeps a file. Opening a pipe for writing blocks until something
+// reads it, and opening one for reading blocks until something writes, so a
+// pipe at SESSION.log, STATE.json or EGRESS.log hung every command, and one at
+// STATE.json ignored SIGTERM as well. Inside .paper/ a path that is not a
+// regular file is now refused the way a link is: exit 2 and one line. Outside
+// it (the user's own files, a standard input named /dev/stdin) nothing changes.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { closeSync, constants as fsConstants, mkdirSync, mkdtempSync, openSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import net from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  atomicAppendFile, PaperLinkError, PaperNotAFileError, readFileGuarded, readFileGuardedSync, readFileOrNullSync,
+} from '../bin/lib/atomic-write.js';
+import { readAssignment } from '../bin/lib/intake-record.js';
+import { runCli, type CliRun } from './lib/export-fixture.js';
+import { hookInput, runHook } from './lib/hook.js';
+import { INTAKE_ANSWERS_JSON } from './lib/intake-answers.js';
+import { paper } from './lib/paper-stages.js';
+import { citingDraft, VISIBLE_ISLANDS_BIB, writtenSection } from './lib/verify-cli.js';
+
+// A run that outlives this was stuck in a blocking open. mkfifo is part of the
+// base system on Linux and macOS; Windows has no such pipe in a folder.
+const LIMIT_MS = 15_000;
+const POSIX = { skip: process.platform === 'win32' ? 'a named pipe in a folder is a POSIX facility' : false };
+
+/** Replace `.paper/<name>` of the paper at `root` with a named pipe nobody reads or writes. */
+function pipeAt(root: string, name: string): string {
+  const file = join(root, '.paper', name);
+  rmSync(file, { force: true });
+  const r = spawnSync('mkfifo', [file]);
+  assert.equal(r.status, 0, `mkfifo: ${r.stderr}`);
+  return file;
+}
+
+/** The run ended by itself, not by the time limit. */
+function endedByItself(r: CliRun, what: string): void {
+  assert.equal(r.signal, null, `${what} outlived ${LIMIT_MS} ms and was killed; it printed:\n${r.stdout}${r.stderr}`);
+}
+
+function run(args: string[], root: string, env: Record<string, string> = {}): CliRun {
+  return runCli(args, root, env, { timeoutMs: LIMIT_MS });
+}
+
+/** A refusal in plain words: exit 2, the file named, and no stack trace. */
+function assertRefusedNotAFile(r: CliRun, name: string): void {
+  const out = r.stdout + r.stderr;
+  assert.equal(r.status, 2, out);
+  assert.ok(r.stderr.includes(name), `the refusal names ${name}:\n${out}`);
+  assert.match(r.stderr, /not a regular file/, out);
+  assert.doesNotMatch(r.stderr, /\n\s+at /, `a refusal, not a stack trace:\n${r.stderr}`);
+}
+
+test('a pipe at SESSION.log: status and next --json finish and print what they always print', POSIX, () => {
+  const root = paper();
+  const control = run(['status'], root);
+  assert.equal(control.status, 0, control.stdout + control.stderr);
+
+  pipeAt(root, 'SESSION.log');
+  const status = run(['status'], root);
+  endedByItself(status, 'status');
+  assert.equal(status.status, 0, status.stdout + status.stderr);
+  assert.equal(status.stdout, control.stdout);
+
+  const next = run(['next', '--json'], root);
+  endedByItself(next, 'next --json');
+  assert.equal(next.status, 0, next.stdout + next.stderr);
+  const action = JSON.parse(next.stdout) as { action: { type: string } };
+  assert.equal(action.action.type, 'run', next.stdout);
+});
+
+test('a pipe at SESSION.log: the SessionStart hook finishes and gives its context', POSIX, () => {
+  const root = paper();
+  pipeAt(root, 'SESSION.log');
+  const r = runHook({ processCwd: root, stdin: hookInput(root), projectDir: root, timeoutMs: LIMIT_MS });
+  assert.equal(r.status, 0, `the hook ended by itself with exit 0; it printed:\n${r.stdout}${r.stderr}`);
+  const frame = JSON.parse(r.stdout) as { hookSpecificOutput: { additionalContext: string } };
+  assert.match(frame.hookSpecificOutput.additionalContext, /pensmith academic-paper workspace/);
+});
+
+test('a pipe at STATE.json is refused by name with exit 2, and the run ends by itself', POSIX, () => {
+  const root = paper();
+  pipeAt(root, 'STATE.json');
+  const r = run(['status'], root);
+  endedByItself(r, 'status');
+  assertRefusedNotAFile(r, 'STATE.json');
+});
+
+test('a pipe at ACTIONS.log: next --json, which must record the step it hands out, refuses by name and ends', POSIX, () => {
+  const root = paper();
+  pipeAt(root, 'ACTIONS.log');
+  const r = run(['next', '--json'], root);
+  endedByItself(r, 'next --json');
+  assertRefusedNotAFile(r, 'ACTIONS.log');
+});
+
+test('a link inside .paper/ that leads to a pipe is refused the same way', POSIX, () => {
+  const root = paper();
+  const pipe = pipeAt(root, 'state.pipe');
+  rmSync(join(root, '.paper', 'STATE.json'));
+  symlinkSync(pipe, join(root, '.paper', 'STATE.json'));
+  const r = run(['status'], root);
+  endedByItself(r, 'status');
+  assertRefusedNotAFile(r, 'STATE.json');
+});
+
+test('a pipe at EGRESS.log: the request that cannot be logged is not sent, the refusal is one line, and the run ends', POSIX, () => {
+  const { root } = writtenSection(citingDraft(['islands']), VISIBLE_ISLANDS_BIB('islands'));
+  pipeAt(root, 'EGRESS.log');
+  const r = run(['verify', '1'], root);
+  endedByItself(r, 'verify');
+  const out = r.stdout + r.stderr;
+  assert.notEqual(r.status, 0, out);
+  const said = out.split('\n').filter((l) => l.includes('EGRESS.log'));
+  assert.equal(said.length, 1, `one line names EGRESS.log:\n${out}`);
+  assert.match(said[0]!, /was not sent: its line could not be written to \S*EGRESS\.log/, said[0]);
+  assert.doesNotMatch(out, /\n\s+at /, 'no stack trace');
+});
+
+test('a pipe is still read where the user names one outside .paper/: --from takes an assignment from a named pipe', POSIX, () => {
+  const root = mkdtempSync(join(tmpdir(), 'pensmith-not-a-file-from-'));
+  const fifo = join(root, 'assignment.fifo');
+  assert.equal(spawnSync('mkfifo', [fifo]).status, 0);
+  // The writer waits for the CLI to open the pipe for reading, in a process of its own.
+  const writer = spawn('sh', ['-c', 'printf "%s\\n" "$ASSIGNMENT" > "$FIFO"'], {
+    env: { ...process.env, FIFO: fifo, ASSIGNMENT: 'Write a 2000-word essay on the migration of lapwings.' },
+    stdio: 'ignore',
+  });
+  try {
+    const r = run(['new', '--from', fifo, '--answers', INTAKE_ANSWERS_JSON], root);
+    endedByItself(r, 'new --from a pipe');
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(readAssignment(root) ?? '', /migration of lapwings/);
+  } finally {
+    writer.kill('SIGKILL');
+  }
+});
+
+test('a pipe that something reads is refused when it is opened for an append, by what it is', POSIX, async () => {
+  const root = mkdtempSync(join(tmpdir(), 'pensmith-not-a-file-append-'));
+  mkdirSync(join(root, '.paper'));
+  const pipe = pipeAt(root, 'SESSION.log');
+  // With a reader the open succeeds at once, so only a check of the opened file can tell.
+  const reader = openSync(pipe, fsConstants.O_RDONLY | fsConstants.O_NONBLOCK);
+  try {
+    await assert.rejects(atomicAppendFile(pipe, 'a line\n'), (e: unknown) =>
+      e instanceof PaperNotAFileError && e instanceof PaperLinkError && e.message.includes(pipe) && /not a regular file/.test(e.message));
+  } finally {
+    closeSync(reader);
+  }
+});
+
+test('every guarded reader refuses a socket in .paper/ as not a regular file, and still reads files and says what a folder is', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'pensmith-not-a-file-readers-'));
+  const dotPaper = join(root, '.paper');
+  mkdirSync(join(dotPaper, 'inside'), { recursive: true });
+  writeFileSync(join(dotPaper, 'ok.md'), 'ok\n');
+  const socket = join(dotPaper, 's');
+  const server = net.createServer();
+  await new Promise<void>((resolve, reject) => server.once('error', reject).listen(socket, resolve));
+  try {
+    const refused = (e: unknown): boolean => e instanceof PaperNotAFileError && e.message.includes(socket) && /not a regular file/.test(e.message);
+    assert.throws(() => readFileGuardedSync(socket), refused);
+    assert.throws(() => readFileGuardedSync(socket, 'utf8'), refused);
+    await assert.rejects(readFileGuarded(socket), refused);
+    // A best-effort reader still refuses it, as it refuses a link out of .paper/.
+    assert.throws(() => readFileOrNullSync(socket, 'utf8'), refused);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+
+  assert.equal(readFileGuardedSync(join(dotPaper, 'ok.md'), 'utf8'), 'ok\n');
+  assert.equal(await readFileGuarded(join(dotPaper, 'ok.md'), 'utf8'), 'ok\n');
+  // A folder keeps the error it always gave, and a missing file its own.
+  assert.throws(() => readFileGuardedSync(join(dotPaper, 'inside')), { code: 'EISDIR' });
+  await assert.rejects(readFileGuarded(join(dotPaper, 'inside')), { code: 'EISDIR' });
+  assert.throws(() => readFileGuardedSync(join(dotPaper, 'nothing.md')), { code: 'ENOENT' });
+  assert.equal(readFileOrNullSync(join(dotPaper, 'nothing.md')), null);
+});
