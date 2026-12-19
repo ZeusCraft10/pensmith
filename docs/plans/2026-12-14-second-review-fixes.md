@@ -1193,6 +1193,7 @@ In wave order. Each task is the area plan's text, with the edits listed under "A
 - None.
 - Depends on R-sources-1, which edits `crossref.ts` first.
 - R-sources-5 reads the names `lookupArxiv` gives, so land this task before it, or in the same lane.
+- R-sources-1 added `cslTypeOf` to `crossref.ts`: a Crossref type `other` with an ISBN and a container title is a `chapter`. Keep it when `candidateFromCrossref` is edited; `tests/chapter-isbn.test.ts` holds it.
 
 **Exit:** as the common rules.
 
@@ -1520,6 +1521,10 @@ In wave order. Each task is the area plan's text, with the edits listed under "A
 - Keep this task's change there to one call after `groupCandidates`. Land it before T14, or tell T14 to carry the call into its apply step.
 - The `research --yolo` CLI test guards it either way.
 - Depends on R-sources-1 (`library.ts`) and R-sources-3 (Crossref text is whole and decoded, so the reconciled title is right).
+- R-sources-1 changed what `mergedCandidate` and the identity helpers mean, and step 1 and step 2 must keep it:
+  - a key an arXiv or PubMed record only *declares* (`also_known_as`, or `custom.identities` kept on an item) is not an identity by itself. `sameWork` in `library.ts` joins two records on a declared key only when their whole titles agree or they share an author family. Two records that both *own* the key (its field is printed) join as before;
+  - `mergedCandidate` copies `abstract` and `oa_pdf_url` only from members that are the base or `sameWork` with it. The in-group rule of step 1 changes the bibliographic fields, and must leave that gate in place;
+  - a DOI that step 2 moves to `also_known_as` is a declared key, so a later `add <doi>` of a *different* work cannot take the entry over through it. That is the intended result for the 54 and 64 cases; the test there should add the second DOI and see two works.
 
 **Exit:** as the common rules. The test at `tests/research-library-merge.test.ts:89` is unchanged.
 
@@ -2215,6 +2220,7 @@ Depends on R-verifier-3: same functions in the same file.
 - None.
 - Depends on R-sources-1 (`importBibliography`, `library-item.ts`) and R-sources-2 (`add.ts`).
 - R-sources-3 changes `formatRis` for markup tags. Do both edits in one function, in sequence.
+- R-sources-1 put a `DuplicateKeyError` branch in the import catch of `add.ts` (its message goes to stderr, exit 2, ends "Nothing added."). Put `LibraryShapeError` in the same catch, and give it the same shape. `itemFromBibEntry` also passes the container title to `identityKeys` now; keep that when the publisher fields are changed.
 
 **Exit:** as the common rules.
 
