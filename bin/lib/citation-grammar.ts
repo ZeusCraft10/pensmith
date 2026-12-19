@@ -556,7 +556,8 @@ const BULLET_RULE = /^(?:(?:\* *){3,}|(?:- *){3,}|(?:_ *){3,})$/;
 const DEFINITION_MARKER = /^[:~] /;
 // A definition's marker, or one alone on its line, which may open a definition too.
 const DEFINITION_OPENS = /^[:~](?: |$)/;
-const NOTE_LABEL = /^\[\^[^\]\s]+\]/;
+const NOTE_LABEL_PATTERN = String.raw`\[\^[^\]\s]+\]`;
+const NOTE_LABEL = new RegExp(`^${NOTE_LABEL_PATTERN}`);
 const NOTE_OPENS = new RegExp(`${NOTE_LABEL.source}:`);
 const LINE_OPENS = /^\|(?: |$)/;
 
@@ -1802,17 +1803,9 @@ const OPENS_SENTENCE_AT = new RegExp(OPENER, 'uy');
 // of blank lines (a PDF of empty pages) is read once.
 const BLANK_RUN = new RegExp(String.raw`${BLANK_LINE.source}\s*`, 'g');
 
-// How far back from a full stop endsSentence looks for the word before it:
+// How far back from a full stop sentenceEnds looks for the word before it:
 // further than any abbreviation or initial reaches.
 const WORD_LOOKBACK = 32;
-
-/**
- * Whether the `.`, `!` or `?` at `at` ends a sentence. A full stop after an
- * abbreviation or an initial does not; `from` bounds the word read before it.
- */
-function endsSentence(text: string, from: number, at: number): boolean {
-  return text[at] !== '.' || !isAbbreviation(text.slice(from, at));
-}
 
 /** Whether the words `before` end in an abbreviation or an initial, which a full stop after them does not end a sentence at. */
 function isAbbreviation(before: string): boolean {
@@ -1820,15 +1813,18 @@ function isAbbreviation(before: string): boolean {
   return word.length === 1 || ABBREVIATIONS.has(word.toLowerCase());
 }
 
-// How far back from a stop of a draft endsDraftSentence reads: a character
-// reference is up to a dozen characters for one that prints a single one.
+// How far back from a stop of a draft endsDraftSentence reads, in typed
+// characters: eight for each of the printed ones WORD_LOOKBACK reads, which is
+// what a character reference such as `&period;` takes.
 const DRAFT_WORD_LOOKBACK = WORD_LOOKBACK * 8;
 
 /**
- * endsSentence for a draft: the stop and the word before it are read as Pandoc
- * prints them (printedAt, printedBetween), so a stop or an initial typed as a
- * character reference (`et al&period;`, `U&period;S.`) is the abbreviation it
- * prints. `floor` is the offset the word cannot start before.
+ * Whether the stop at `at` in a draft ends a sentence, as sentenceEnds reads
+ * one in plain text: a full stop after an abbreviation or an initial does not.
+ * The stop and the word before it are read as Pandoc prints them (printedAt,
+ * printedBetween), so a stop or an initial typed as a character reference
+ * (`et al&period;`, `U&period;S.`) is the abbreviation it prints. `floor` is
+ * the offset the word cannot start before.
  */
 function endsDraftSentence(md: string, floor: number, at: number): boolean {
   return printedAt(md, at).char !== '.' || !isAbbreviation(printedBetween(md, Math.max(floor, at - DRAFT_WORD_LOOKBACK), at));
@@ -1843,7 +1839,8 @@ export function sentenceEnds(text: string): number[] {
   const out: number[] = [];
   for (const re of [SENTENCE_END, MARKED_SENTENCE_END]) {
     for (const m of text.matchAll(re)) {
-      if (endsSentence(text, Math.max(0, m.index - WORD_LOOKBACK), m.index)) out.push(m.index);
+      const abbreviated = text[m.index] === '.' && isAbbreviation(text.slice(Math.max(0, m.index - WORD_LOOKBACK), m.index));
+      if (!abbreviated) out.push(m.index);
     }
   }
   // A blank line before a capital is a new paragraph or a heading, which ends
@@ -1901,7 +1898,7 @@ function paragraphStart(breaks: readonly number[], at: number): number {
 //    credit across such a stop, with a work cited after it, is the source of
 //    neither work (unsureStopBetween).
 const RUNS_ON = /^[,;:.!?)\]}]$/;
-const OPENS_SENTENCE = /^[\p{Lu}\p{N}[@]$/u;
+const OPENS_SENTENCE = new RegExp(`^${OPENER}$`, 'u');
 const EMPHASIS_DELIMITERS = '*_~';
 
 /**
@@ -1909,7 +1906,7 @@ const EMPHASIS_DELIMITERS = '*_~';
  * reads one: not part of a code span, which they would open or close.
  */
 function opensTexQuotation(md: string, at: number): boolean {
-  return markOpeningAt(md, at, false)?.mark === TEX_QUOTE && !inRanges(structureOf(md).notProse, at);
+  return markOpeningAt(md, at, false)?.mark === TEX_QUOTE && !inSorted(structureOf(md).notProse, at);
 }
 
 /** What follows a stop and its space at `i`: see above. */
@@ -1930,13 +1927,16 @@ function sentenceStart(md: string, i: number, to: number): 'sure' | 'runs-on' | 
 }
 
 /** A footnote's mark, `[^label]`, which Pandoc prints after the stop it follows. */
-const FOOTNOTE_MARK = /\[\^[^\]\s]+\]/y;
+const FOOTNOTE_MARK = new RegExp(NOTE_LABEL_PATTERN, 'y');
 
 // What Pandoc prints as the stop of a sentence's words. Its smart punctuation
 // prints `...` as `…`, and a stop typed `...` ends at its last full stop, so
 // the character does too. The ideographic `。`, `！` and `？` are not read:
 // their text has no space after the stop to read a sentence's start from.
 const STOP_CHARACTERS: ReadonlySet<string> = new Set(['.', '!', '?', '…']);
+// Where a stop may be typed: as itself, or as a character reference, which
+// starts with `&`.
+const STOP_CANDIDATE = `[${[...STOP_CHARACTERS].join('')}&]`;
 
 // A backslash right before a line break, and `<br>`, are the line breaks Pandoc
 // prints between two sentences, as a space is.
@@ -1947,8 +1947,15 @@ const HARD_BREAK = /\\\r?\n|<br[ \t]*\/?>/iy;
 // within this many characters.
 const INLINE_NOTE_LIMIT = 2000;
 
-/** Where the inline note `^[…]` typed at `i` ends (after its closing bracket), or -1 where none starts there or its brackets do not close in reach. */
-function inlineNoteEnd(md: string, i: number, to: number): number {
+/**
+ * Where the note mark typed at `i` ends, or -1 where none starts there: a
+ * footnote's mark, or an inline note whose brackets do not close in reach
+ * (INLINE_NOTE_LIMIT) is none.
+ */
+function noteMarkEnd(md: string, i: number, to: number): number {
+  FOOTNOTE_MARK.lastIndex = i;
+  const footnote = FOOTNOTE_MARK.exec(md);
+  if (footnote !== null) return i + footnote[0].length;
   if (md[i] !== '^' || md[i + 1] !== '[') return -1;
   let depth = 0;
   for (let j = i + 1; j < to && j < i + INLINE_NOTE_LIMIT; j++) {
@@ -1958,6 +1965,48 @@ function inlineNoteEnd(md: string, i: number, to: number): number {
     else if (c === ']' && --depth === 0) return j + 1;
   }
   return -1;
+}
+
+/** Where the notes, closing marks and brackets that follow a stop ending at `i` end. */
+function afterClosers(md: string, i: number, to: number): number {
+  let at = i;
+  while (at < to) {
+    const note = noteMarkEnd(md, at, to);
+    if (note !== -1) {
+      at = note;
+      continue;
+    }
+    const closer = printedAt(md, at);
+    if (!SENTENCE_CLOSERS.has(closer.char)) break;
+    at += closer.width;
+  }
+  return at;
+}
+
+/** Where the spaces and line breaks (a backslash break, `<br>`) that start at `i` end. */
+function afterBlank(md: string, i: number, to: number): number {
+  let at = i;
+  while (at < to) {
+    HARD_BREAK.lastIndex = at;
+    const hard = HARD_BREAK.exec(md);
+    if (hard !== null) {
+      at += hard[0].length;
+      continue;
+    }
+    const space = printedAt(md, at);
+    if (!/\s/.test(space.char)) break;
+    at += space.width;
+  }
+  return at;
+}
+
+interface SentenceStop {
+  /** Offset of the stop. */
+  at: number;
+  /** Where the sentence would end: past the notes, closing marks and brackets after the stop. */
+  boundary: number;
+  /** Set where what follows the stop is no sure start of a sentence. */
+  unsure: boolean;
 }
 
 /**
@@ -1970,53 +2019,41 @@ function inlineNoteEnd(md: string, i: number, to: number): number {
  * is to the quotation reader, and a backslash line break or a `<br>` is a
  * space. A stop is `unsure` when what follows it is no sure start of a
  * sentence (sentenceStart), or is raw HTML with no space between (`.<sup>1</sup>`,
- * which may hide the space Pandoc prints); one that runs on is not yielded. A
- * stop that is an abbreviation or an initial is not told apart here
- * (endsDraftSentence does).
+ * which may hide the space Pandoc prints); one that runs on is not yielded,
+ * and neither is a full stop after an abbreviation or an initial
+ * (endsDraftSentence, which reads the word before it from `from` on).
  */
-function* sentenceStops(md: string, from: number, to: number): Generator<{ at: number; boundary: number; unsure: boolean }> {
-  const candidate = /[.!?…&]/g;
+function* sentenceStops(md: string, from: number, to: number): Generator<SentenceStop> {
+  const candidate = new RegExp(STOP_CANDIDATE, 'g');
   candidate.lastIndex = from;
   for (let m = candidate.exec(md); m !== null && m.index < to; m = candidate.exec(md)) {
     const stop = printedAt(md, m.index);
     if (!STOP_CHARACTERS.has(stop.char)) continue;
-    let boundary = m.index + stop.width;
-    while (boundary < to) {
-      FOOTNOTE_MARK.lastIndex = boundary;
-      const note = FOOTNOTE_MARK.exec(md);
-      if (note !== null) {
-        boundary += note[0].length;
-        continue;
-      }
-      const inline = inlineNoteEnd(md, boundary, to);
-      if (inline !== -1) {
-        boundary = inline;
-        continue;
-      }
-      const closer = printedAt(md, boundary);
-      if (!SENTENCE_CLOSERS.has(closer.char)) break;
-      boundary += closer.width;
-    }
-    let next = boundary;
-    while (next < to) {
-      HARD_BREAK.lastIndex = next;
-      const hard = HARD_BREAK.exec(md);
-      if (hard !== null) {
-        next += hard[0].length;
-        continue;
-      }
-      const space = printedAt(md, next);
-      if (!/\s/.test(space.char)) break;
-      next += space.width;
-    }
+    const boundary = afterClosers(md, m.index + stop.width, to);
+    const next = afterBlank(md, boundary, to);
+    let unsure = true;
     if (next === boundary) {
-      if (boundary < to && md[boundary] === '<') yield { at: m.index, boundary, unsure: true };
-      continue;
+      // No space: raw HTML right after the stop may hide the one Pandoc prints.
+      if (boundary >= to || md[boundary] !== '<') continue;
+    } else {
+      if (next >= to) continue;
+      const start = sentenceStart(md, next, to);
+      if (start === 'runs-on') continue;
+      unsure = start === 'unsure';
     }
-    if (next >= to) continue;
-    const start = sentenceStart(md, next, to);
-    if (start !== 'runs-on') yield { at: m.index, boundary, unsure: start === 'unsure' };
+    if (endsDraftSentence(md, from, m.index)) yield { at: m.index, boundary, unsure };
   }
+}
+
+// sentenceSpan asks for the stops of a paragraph once for each quotation in it.
+let lastStops: { md: string; from: number; to: number; stops: readonly SentenceStop[] } | null = null;
+
+/** sentenceStops of the paragraph [from, to) of `md`, read once for the quotations that ask in a row. */
+function paragraphStops(md: string, from: number, to: number): readonly SentenceStop[] {
+  if (lastStops?.md === md && lastStops.from === from && lastStops.to === to) return lastStops.stops;
+  const stops = [...sentenceStops(md, from, to)];
+  lastStops = { md, from, to, stops };
+  return stops;
 }
 
 // The marker of a list item, as Pandoc reads one (`-`, `*`, `+`; a number, a
@@ -2028,7 +2065,6 @@ const UPPER_ITEM = String.raw`(?:[A-Z]|[IVX]{2,4})`;
 const LIST_ITEM_MARKER = String.raw`(?:[-*+]|\(${LOWER_ITEM}\)|${LOWER_ITEM}[.)]|\(${UPPER_ITEM}\)|${UPPER_ITEM}\)|[IVX]{2,4}\.|[A-Z]\.(?=[ \t]{2}))`;
 // A line that starts one, in a block quote or not, indented or not.
 const ITEM_START = new RegExp(String.raw`^[ \t]*(?:>[ \t]*)*${LIST_ITEM_MARKER}[ \t]+`, 'gmu');
-const FIRST_LINE_ITEM = new RegExp(ITEM_START.source, 'muy');
 
 /**
  * The sentence of `md` that holds [start, end), as [sentenceStart, sentenceEnd).
@@ -2052,21 +2088,23 @@ export function sentenceSpan(
 
   let s = paraStart;
   let e = paraEnd;
-  for (const { at, boundary, unsure } of sentenceStops(md, paraStart, paraEnd)) {
-    if (unsure || masked(at) || !endsDraftSentence(md, paraStart, at)) continue;
+  for (const { at, boundary, unsure } of paragraphStops(md, paraStart, paraEnd)) {
+    if (unsure || masked(at)) continue;
     if (boundary <= start) s = boundary;
     else if (at >= end) { e = boundary; break; }
   }
   // Each item of a list is a sentence of its own, with a stop before it or
   // none. Pandoc reads a marker as an item only in a block whose first line is
-  // one (`text` and then `- more` is one paragraph).
-  FIRST_LINE_ITEM.lastIndex = paraStart;
-  if (FIRST_LINE_ITEM.test(md)) {
-    ITEM_START.lastIndex = paraStart;
-    for (let m = ITEM_START.exec(md); m !== null && m.index < e; m = ITEM_START.exec(md)) {
-      if (m.index === paraStart || masked(m.index - 1)) continue;
-      if (m.index <= start) s = Math.max(s, m.index);
-      else if (m.index > end) { e = Math.min(e, m.index); break; }
+  // one (`text` and then `- more` is one paragraph). The text is cut at the
+  // paragraph's end, so that no marker after it is searched for.
+  const paragraph = md.slice(0, paraEnd);
+  ITEM_START.lastIndex = paraStart;
+  let item = ITEM_START.exec(paragraph);
+  if (item?.index === paraStart) {
+    for (; item !== null && item.index < e; item = ITEM_START.exec(paragraph)) {
+      if (masked(item.index - 1)) continue;
+      if (item.index <= start) s = Math.max(s, item.index);
+      else if (item.index > end) { e = Math.min(e, item.index); break; }
     }
   }
   return [s, e];
@@ -3094,7 +3132,7 @@ const CLOSING_MARKS: ReadonlySet<string> = new Set(Object.values(QUOTE_MARKS).fl
 // What may stand between a stop and the space that follows it, after the
 // stop's own words: a closing mark, a closing bracket or an emphasis
 // delimiter (`point.”`, `point.)`, `*point.*`).
-const SENTENCE_CLOSERS: ReadonlySet<string> = new Set([...CLOSING_MARKS, ')', ']', '*', '_', '~']);
+const SENTENCE_CLOSERS: ReadonlySet<string> = new Set([...CLOSING_MARKS, ')', ']', ...EMPHASIS_DELIMITERS]);
 
 /**
  * The quotation mark that may open a quotation at `i` in `md`, with how many
@@ -3117,8 +3155,7 @@ function markOpeningAt(
     if (md[i + 1] !== '`' || md[i + 2] === '`' || md[i - 1] === '`') return null;
     [key, width, mark] = ['``', 2, TEX_QUOTE];
   } else {
-    const printed = references ? printedAt(md, i) : null;
-    if (printed) ({ char: key, width, reference } = printed);
+    if (references) ({ char: key, width, reference } = printedAt(md, i));
     mark = QUOTE_MARKS[key];
   }
   if (!mark) return null;
@@ -3515,13 +3552,13 @@ function ambiguousCredit(
  * quotation or in a short parenthesis, or after an abbreviation it knows.
  */
 function unsureStopBetween(md: string, from: number, to: number, cites: readonly Citation[], earlier: readonly Quote[]): boolean {
-  const parens = [...md.slice(from, to).matchAll(SHORT_PARENS)].map((m) => [from + m.index, from + m.index + m[0].length] as const);
+  const parens = [...md.slice(from, to).matchAll(SHORT_PARENS)].map((m): Range => [from + m.index, from + m.index + m[0].length]);
   const covered = (i: number): boolean =>
     cites.some((c) => i >= c.start && i < c.end)
     || earlier.some((q) => i >= q.start && i < q.end)
-    || parens.some(([a, b]) => i >= a && i < b);
+    || inRanges(parens, i);
   for (const { at, unsure } of sentenceStops(md, from, to)) {
-    if (unsure && !covered(at) && endsDraftSentence(md, from, at)) return true;
+    if (unsure && !covered(at)) return true;
   }
   return false;
 }
