@@ -243,8 +243,9 @@ test('quotes: with no sign between the credited work and the quotation, the cred
 });
 
 test('quotes: a sign between the credited work and the quotation leaves it ambiguous with the citation after it', () => {
-  // A `;`, a joining word anywhere between, a comma that opens a clause (the
-  // review's sentences, and the shapes that used to take the later citation).
+  // A `;`, a joining word anywhere between, a comma that opens a clause: the
+  // sentences whose subject changes before the quotation, and the shapes that
+  // used to take the later citation.
   const ambiguous = [
     `@a [p. 1] grants the point but "${Q}", a remark later built on in [@b].`,
     `@a [p. 1] studies a relaxed version and "${Q}", a remark later built on in [@b].`,
