@@ -18,7 +18,8 @@ import { runPass3, type Pass3Result } from '../bin/lib/verify/pass3.js';
 import { _resetWarnedForTest } from '../bin/lib/http.js';
 import { isBlockingVerdict } from '../bin/lib/verify/verdict-rows.js';
 import { pensmithHttpCacheDir } from '../bin/lib/paths.js';
-import { JSON_HEADERS, listOaPdfs, showPass3, useMockRegistries, withPublicDns } from './lib/mock-registries.js';
+import { JSON_HEADERS, listOaPdfs, showPass3, useMockRegistries } from './lib/mock-registries.js';
+import { ARXIV_ID, ARXIV_PDF, COPY_HEAD, arxivDoiPass3 } from './lib/arxiv-pass3.js';
 import { textPdf } from './lib/pdf-fixture.js';
 import { VISIBLE_ISLANDS_CSL } from './lib/verify-cli.js';
 
@@ -261,7 +262,6 @@ for (const [what, bytes] of Object.entries(DAMAGED)) {
 // lower-ranked copy an earlier quotation fell back to. Both copies are the
 // work's: its version of record and its preprint, which words one sentence
 // differently.
-const COPY_HEAD = ['A Note on Visible Islands', 'Sophie Leuchtner, Carlos M. Nicolas, Andrew Suk', 'Abstract'];
 const VOR = textPdf([...COPY_HEAD, 'In this paper, we study a relaxed version of this question by replacing holes with visible islands.']);
 const PREPRINT = textPdf([...COPY_HEAD, 'Here we study a weaker form of this question, replacing holes by visible islands.']);
 
@@ -318,39 +318,17 @@ test('pass 3: a PDF that was scanned images for one quotation is fetched again f
 // the DOI's (an HTML page, a 404), arXiv's PDF is still asked for as the
 // arXiv ID's: one failed answer must not leave a misquotation unchecked. A
 // PDF already read is not fetched again.
-const ARXIV_ID = '2109.00022';
-const ARXIV_DOI = `10.48550/arXiv.${ARXIV_ID}`;
-const ARXIV_PDF = `https://arxiv.org/pdf/${ARXIV_ID}`;
 const MISQUOTE = '# Results\n\nThey write that "In this paper, we study a stronger version of this question by replacing holes with visible islands" [@k, p. 1].\n';
 
-/** Run Pass 3 on `draft` citing arXiv's DOI of a work, with OpenAlex listing its arXiv PDF and `answer` serving that PDF. */
-async function arxivDoiPass3(
-  draft: string,
-  answer: (hits: number) => { statusCode: number; data: Buffer | string; headers: Record<string, string> },
-): Promise<{ results: Pass3Result[]; hits: number }> {
-  _resetWarnedForTest();
-  const agent = mockAgent();
-  listOaPdfs(agent, [ARXIV_PDF]);
-  let hits = 0;
-  agent.get('https://arxiv.org').intercept({ path: `/pdf/${ARXIV_ID}`, method: 'GET' }).reply(() => {
-    hits += 1;
-    const a = answer(hits);
-    return { statusCode: a.statusCode, data: a.data, responseOptions: { headers: a.headers } };
-  }).persist();
-  // arxiv.org is a host name, which the SSRF guard resolves.
-  const results = await withPublicDns(() => runPass3(draft, new Map([['k', { DOI: ARXIV_DOI, ...VISIBLE_ISLANDS_CSL }]])));
-  return { results, hits };
-}
-
 test('pass 3: arXiv\'s PDF that failed as the DOI\'s open-access link is asked for again as the arXiv ID\'s, so the misquotation is NOT_FOUND', async () => {
-  const { results, hits } = await arxivDoiPass3(MISQUOTE, (n) => (n === 1 ? login() : pdf()));
+  const { results, hits } = await arxivDoiPass3(mockAgent(), MISQUOTE, (n) => (n === 1 ? login() : pdf()));
   assert.deepEqual(results.map((r) => r.verdict), ['NOT_FOUND'], showPass3(results));
   assert.match(results[0]!.reason, /checked against the arXiv PDF https:\/\/arxiv\.org\/pdf\/2109\.00022$/);
   assert.equal(hits, 2, 'arXiv was asked again');
 });
 
 test('pass 3: when arXiv\'s PDF fails as the DOI\'s link and as the arXiv ID\'s, the reason names both', async () => {
-  const { results, hits } = await arxivDoiPass3(MISQUOTE, () => ({ statusCode: 404, data: '', headers: { 'content-type': 'text/html' } }));
+  const { results, hits } = await arxivDoiPass3(mockAgent(), MISQUOTE, () => ({ statusCode: 404, data: '', headers: { 'content-type': 'text/html' } }));
   assert.deepEqual(results.map((r) => r.verdict), ['PDF_UNAVAILABLE'], showPass3(results));
   assert.equal(hits, 2);
   assert.equal(results[0]!.reason,
@@ -359,7 +337,7 @@ test('pass 3: when arXiv\'s PDF fails as the DOI\'s link and as the arXiv ID\'s,
 });
 
 test('pass 3: arXiv\'s PDF read as the DOI\'s open-access link is not fetched again', async () => {
-  const { results, hits } = await arxivDoiPass3(DRAFT, pdf);
+  const { results, hits } = await arxivDoiPass3(mockAgent(), DRAFT, pdf);
   assert.deepEqual(results.map((r) => r.verdict), ['OK', 'NOT_FOUND'], showPass3(results));
   assert.match(results[0]!.reason, /checked against the OA PDF https:\/\/arxiv\.org\/pdf\/2109\.00022$/);
   assert.equal(hits, 1);

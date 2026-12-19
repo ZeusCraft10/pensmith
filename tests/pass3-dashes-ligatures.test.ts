@@ -9,32 +9,19 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { runPass3, type Pass3Result } from '../bin/lib/verify/pass3.js';
-import { _resetWarnedForTest } from '../bin/lib/http.js';
-import { listOaPdfs, showPass3, useMockRegistries, withPublicDns } from './lib/mock-registries.js';
+import type { Pass3Result } from '../bin/lib/verify/pass3.js';
+import { showPass3, useMockRegistries } from './lib/mock-registries.js';
+import { COPY_HEAD, arxivDoiPass3 } from './lib/arxiv-pass3.js';
 import { textPdf } from './lib/pdf-fixture.js';
 import { LIGATURE_SPLIT_LINES } from './lib/ligature-split-lines.js';
-import { VISIBLE_ISLANDS_CSL } from './lib/verify-cli.js';
 
 const mockAgent = useMockRegistries('pensmith-pass3-dashes-');
 
-const ARXIV_ID = '2109.00022';
-const ARXIV_DOI = `10.48550/arXiv.${ARXIV_ID}`;
-const ARXIV_PDF = `https://arxiv.org/pdf/${ARXIV_ID}`;
-// The title and byline of the cited work: Pass 3 reads a PDF only as the work whose opening it prints.
-const COPY_HEAD = ['A Note on Visible Islands', 'Sophie Leuchtner, Carlos M. Nicolas, Andrew Suk', 'Abstract'];
-
 /** Run Pass 3 on `draft`, citing the islands work, whose open-access PDF holds `lines` under its title and byline. */
 async function pass3Of(lines: readonly string[], draft: string): Promise<Pass3Result[]> {
-  _resetWarnedForTest();
-  const agent = mockAgent();
-  listOaPdfs(agent, [ARXIV_PDF]);
   const pdf = textPdf([...COPY_HEAD, ...lines]);
-  agent.get('https://arxiv.org').intercept({ path: `/pdf/${ARXIV_ID}`, method: 'GET' }).reply(
-    () => ({ statusCode: 200, data: pdf, responseOptions: { headers: { 'content-type': 'application/pdf' } } }),
-  ).persist();
-  // arxiv.org is a host name, which the SSRF guard resolves.
-  return withPublicDns(() => runPass3(draft, new Map([['k', { DOI: ARXIV_DOI, ...VISIBLE_ISLANDS_CSL }]])));
+  const served = await arxivDoiPass3(mockAgent(), draft, () => ({ statusCode: 200, data: pdf, headers: { 'content-type': 'application/pdf' } }));
+  return served.results;
 }
 
 const section = (...quotes: string[]): string =>

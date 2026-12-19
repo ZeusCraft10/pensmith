@@ -306,9 +306,20 @@ test('short quotations follow the same rules', () => {
 // to "-" under NFKC; they are listed so that a later change cannot lose them.
 const DASHES = ['\u2010', '\u2011', '\u2012', '\u2013', '\u2014', '\u2015', '\uFE63', '\uFF0D'];
 
+/** A dash's code point, for a failure message. */
+const hex = (d: string): string => `U+${d.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}`;
+
+/** For each source, the quotations that drop its minus sign (refused) and those that keep it (found). */
+function checkSigns(cases: Array<[source: string, dropped: string[], kept: string[]]>): void {
+  for (const [source, dropped, kept] of cases) {
+    for (const q of dropped) assert.equal(matchQuote(q, source).found, false, `sign dropped: ${q}`);
+    for (const q of kept) assert.equal(matchQuote(q, source).found, true, `sign kept: ${q}`);
+  }
+}
+
 test('a quotation that drops a minus sign is NOT_FOUND, whichever dash the source prints', () => {
   for (const d of DASHES) {
-    const name = `U+${d.charCodeAt(0).toString(16).toUpperCase()}`;
+    const name = hex(d);
     const source = `In the trial, mean change in HbA1c was ${d}0.42 percentage points at week 26. Samples were stored at ${d}80 °C until analysis.`;
     assert.equal(matchQuote('mean change in HbA1c was 0.42 percentage points at week 26', source).found, false, `${name}: sign dropped`);
     assert.equal(matchQuote('stored at 80 °C until analysis', source).found, false, `${name}: sign dropped before a unit`);
@@ -321,7 +332,7 @@ test('a quotation that adds a minus sign is NOT_FOUND, in whichever dash it writ
   const source = 'In the trial, mean change in HbA1c was 0.42 percentage points at week 26.';
   for (const d of DASHES) {
     const r = matchQuote(`mean change in HbA1c was ${d}0.42 percentage points at week 26`, source);
-    assert.equal(r.found, false, `U+${d.charCodeAt(0).toString(16).toUpperCase()}: sign added`);
+    assert.equal(r.found, false, `${hex(d)}: sign added`);
   }
 });
 
@@ -331,7 +342,7 @@ test('a minus sign written with another dash than the source prints is the same 
     for (const q of signs) {
       const source = `In the trial, mean change in HbA1c was ${s}0.42 percentage points at week 26.`;
       const r = matchQuote(`mean change in HbA1c was ${q}0.42 percentage points at week 26`, source);
-      assert.equal(r.found, true, `source U+${s.charCodeAt(0).toString(16)}, quotation U+${q.charCodeAt(0).toString(16)}: ${r.reason}`);
+      assert.equal(r.found, true, `source ${hex(s)}, quotation ${hex(q)}: ${r.reason}`);
     }
   }
 });
@@ -370,7 +381,7 @@ test('a dash that is no sign stays no sign, in a range, a compound or a spaced d
 // after an unspaced em dash. Only the dash that follows a letter or a digit
 // is the range's.
 test('a minus sign that follows a range dash or an em dash is a sign, and a quotation cannot drop it', () => {
-  const cases: Array<[source: string, dropped: string[], kept: string[]]> = [
+  checkSigns([
     [
       'The difference was \u22120.61\u2013\u22120.23 units in the treated arm.',
       ['the difference was \u22120.61\u20130.23 units in the treated arm', 'the difference was -0.61-0.23 units in the treated arm'],
@@ -386,11 +397,7 @@ test('a minus sign that follows a range dash or an em dash is a sign, and a quot
       ['the effect was negative\u20140.42 units on average', 'the effect was negative 0.42 units on average'],
       ['the effect was negative\u2014\u22120.42 units on average', 'the effect was negative\u2014-0.42 units on average'],
     ],
-  ];
-  for (const [source, dropped, kept] of cases) {
-    for (const q of dropped) assert.equal(matchQuote(q, source).found, false, `sign dropped: ${q}`);
-    for (const q of kept) assert.equal(matchQuote(q, source).found, true, `sign kept: ${q}`);
-  }
+  ]);
 });
 
 // A dash after a percent sign, a degree sign or a closing bracket joins what
@@ -403,9 +410,6 @@ test('a dash after a percent sign, a degree sign or a closing bracket is no sign
   assert.equal(verdict('angles of 20\u00B0\u201330\u00B0 were used in the test', 'Angles of 20\u00B0 \u2013 30\u00B0 were used in the test.'), 'OK');
   assert.equal(verdict('42 percent of patients responded to treatment', 'Most improved (Table 1)\u201442 percent of patients responded to treatment.'), 'OK');
   assert.equal(verdict('42 percent of patients responded to treatment', 'Most improved [see Table 1]\u201442 percent of patients responded to treatment.'), 'OK');
-  // A reference or footnote marker ends what stands before it too.
-  assert.equal(verdict('42 percent of patients responded to treatment', 'Most improved [12]\u201442 percent of patients responded to treatment.'), 'OK');
-  assert.equal(verdict('42 percent of patients responded to treatment', 'Most improved.\u00B3\u201442 percent of patients responded to treatment.'), 'OK');
   // A sign after the range's own dash still counts, and a sign after a space does too.
   assert.equal(verdict('rates of 5%\u201310% were seen in the trial', 'Rates of 5%\u2013\u221210% were seen in the trial.'), 'NOT_FOUND');
   assert.equal(verdict('rates of 5%\u201310% were seen in the trial', 'Rates of 5% \u221210% were seen in the trial.'), 'NOT_FOUND');
@@ -417,7 +421,7 @@ test('a dash after a percent sign, a degree sign or a closing bracket is no sign
 // that follows, and a dash after that space is the number's minus sign: an en
 // dash is how a table or a results paragraph prints it.
 test('a minus sign after a space, a line break or a page number that follows a marker is a sign', () => {
-  const cases: Array<[source: string, dropped: string[], kept: string[]]> = [
+  checkSigns([
     [
       'Smith et al. [12] \u20130.42 (95% CI \u20130.61 to \u20130.23) favours treatment.',
       ['Smith et al. [12] 0.42 (95% CI \u20130.61 to \u20130.23)'],
@@ -443,11 +447,7 @@ test('a minus sign after a space, a line break or a page number that follows a m
       ['the value of R\u00B2 0.42 units was steady at week 26'],
       ['the value of R\u00B2 \u20130.42 units was steady at week 26', 'the value of R\u00B2 -0.42 units was steady at week 26'],
     ],
-  ];
-  for (const [source, dropped, kept] of cases) {
-    for (const q of dropped) assert.equal(matchQuote(q, source).found, false, `sign dropped: ${q}`);
-    for (const q of kept) assert.equal(matchQuote(q, source).found, true, `sign kept: ${q}`);
-  }
+  ]);
 });
 
 // An en dash is how a minus sign is printed; only an em dash sets a clause off.
@@ -470,7 +470,7 @@ test('an en dash right against a marker is a minus sign, and an em dash is not',
 test('a quotation cannot add a minus sign after a space that follows a marker', () => {
   const source = 'The estimate [12] 0.42 units was the mean change at week 26.';
   for (const d of ['-', '\u2212', '\u2013', '\u2014']) {
-    assert.equal(matchQuote(`the estimate [12] ${d}0.42 units was the mean change at week 26`, source).found, false, `U+${d.charCodeAt(0).toString(16)}: sign added after a marker`);
+    assert.equal(matchQuote(`the estimate [12] ${d}0.42 units was the mean change at week 26`, source).found, false, `${hex(d)}: sign added after a marker`);
   }
   const superscript = 'The pooled estimate was lower in women,\u00B3 0.42 units at week 26.';
   assert.equal(matchQuote('the pooled estimate was lower in women,\u00B3 \u20130.42 units at week 26', superscript).found, false);
@@ -484,8 +484,8 @@ test('a quotation cannot add a minus sign after a space that follows a marker', 
 test('a hyphen or a minus sign after a closing bracket is still a sign', () => {
   for (const d of ['-', '\u2212']) {
     const source = `Change in glucose (mmol/L)${d}0.42 units was seen at week 26.`;
-    assert.equal(matchQuote('change in glucose (mmol/L) 0.42 units was seen at week 26', source).found, false, `U+${d.charCodeAt(0).toString(16)}: sign dropped after a bracket`);
-    assert.equal(matchQuote('change in glucose (mmol/L)\u22120.42 units was seen at week 26', source).found, true, `U+${d.charCodeAt(0).toString(16)}: sign kept after a bracket`);
+    assert.equal(matchQuote('change in glucose (mmol/L) 0.42 units was seen at week 26', source).found, false, `${hex(d)}: sign dropped after a bracket`);
+    assert.equal(matchQuote('change in glucose (mmol/L)\u22120.42 units was seen at week 26', source).found, true, `${hex(d)}: sign kept after a bracket`);
   }
 });
 
@@ -522,18 +522,16 @@ test('a ligature split accepts only the word the quotation writes, and a quotati
 });
 
 test('every refusal at a negation names the spacing it refused, in either direction', () => {
-  const a = matchQuote('this result is not able to explain the effect', 'We found that this result is notable to explain the effect.');
-  assert.equal(a.found, false);
-  assert.match(a.reason, /"notable"/);
-  assert.match(a.reason, /"not able"/);
-  const b = matchQuote('this result is notable to explain the effect', 'We found that this result is not able to explain the effect.');
-  assert.equal(b.found, false);
-  assert.match(b.reason, /"not able"/);
-  assert.match(b.reason, /"notable"/);
-  const c = matchQuote('this result is not able', 'this result is notable');
-  assert.equal(c.found, false);
-  assert.match(c.reason, /"notable"/);
-  assert.match(c.reason, /"not able"/);
+  for (const [quote, source] of [
+    ['this result is not able to explain the effect', 'We found that this result is notable to explain the effect.'],
+    ['this result is notable to explain the effect', 'We found that this result is not able to explain the effect.'],
+    ['this result is not able', 'this result is notable'],
+  ] as const) {
+    const r = matchQuote(quote, source);
+    assert.equal(r.found, false, quote);
+    assert.match(r.reason, /"notable"/);
+    assert.match(r.reason, /"not able"/);
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -621,5 +619,18 @@ test('a quotation whose first part is common is matched in well under a second o
     assert.equal(matchQuote(q, source).found, found, q);
     const ms = performance.now() - t0;
     assert.ok(ms < 500, `${ms.toFixed(0)} ms for: ${q}`);
+  }
+});
+
+// A run of dashes is read for a sign once, not from each position in it: a rule
+// line of a table, or a dash run in a PDF that is not trusted to be short, took
+// seconds when every position read on to the end of the run.
+test('a source with long runs of dashes is prepared in well under a second', () => {
+  for (const dash of ['\u2014', '-', '\u2013', '-\u2013']) {
+    const t0 = performance.now();
+    const src = prepareSource(`The estimate was ${dash.repeat(20000)} 0.42 units in the ${dash.repeat(20000)} trial.`);
+    const ms = performance.now() - t0;
+    assert.ok(ms < 1000, `${ms.toFixed(0)} ms for runs of ${JSON.stringify(dash)}`);
+    assert.equal(matchQuote('the estimate was 0.42 units in the trial', src).found, true, JSON.stringify(dash));
   }
 });
