@@ -738,8 +738,11 @@ export const intakeCommand = defineCommand({
     };
     if (insideClaudeCode() && (await wouldAskClarifier())) return refuseInsideClaudeCode('pensmith new', ASKS);
 
-    // The file is read, and must be text, before anything is printed or
-    // written: one refused here leaves no .paper/ behind.
+    // PRD §3 disclaimer, before any question or model call.
+    process.stdout.write(DISCLAIMER + '\n\n');
+
+    // The file is read, and must be text, before anything is written: one
+    // refused here leaves no .paper/ behind.
     let fromFile = '';
     if (file !== null) {
       try {
@@ -749,8 +752,6 @@ export const intakeCommand = defineCommand({
       }
     }
 
-    // PRD §3 disclaimer, before any question or model call.
-    process.stdout.write(DISCLAIMER + '\n\n');
     // Where a new paper goes, said once by the run that keeps its first part
     // (the assignment, or answers waiting for it), so one started in the
     // wrong folder is seen at once.
