@@ -68,7 +68,8 @@ interface LegacyConfig {
  */
 function rootEntry(file: string): 'absent' | 'file' | 'other' {
   try {
-    return lstatSync(file).isFile() ? 'file' : 'other';
+    const st = lstatSync(file, { throwIfNoEntry: false });
+    return st === undefined ? 'absent' : st.isFile() ? 'file' : 'other';
   } catch {
     return 'absent';
   }
@@ -76,19 +77,15 @@ function rootEntry(file: string): 'absent' | 'file' | 'other' {
 
 /**
  * What the move takes from the config.toml in the project root at `root`, or
- * null when it takes nothing: there is no such file, a .paper/config.toml is
- * already there, or the file holds nothing of pensmith's. `left-alone` when
- * the file is a link or not a regular file, which the move never reads.
- * Reads only.
+ * null when it takes nothing: there is no such file (or it is a link or not
+ * a regular file, which the move never reads), a .paper/config.toml is
+ * already there, or the file holds nothing of pensmith's. Reads only.
  *
  * @throws when the file cannot be read or is not TOML
  */
-function legacyConfig(root: string): LegacyConfig | 'left-alone' | null {
+function legacyConfig(root: string): LegacyConfig | null {
   const from = legacyConfigFile(root);
-  if (existsSync(paperConfigFile(root))) return null;
-  const entry = rootEntry(from);
-  if (entry === 'absent') return null;
-  if (entry === 'other') return 'left-alone';
+  if (existsSync(paperConfigFile(root)) || rootEntry(from) !== 'file') return null;
   const text = readFileGuardedSync(from, 'utf8');
   const doc = parseToml(text) as Record<string, unknown>;
   const keys = Object.keys(doc);
@@ -101,7 +98,14 @@ function legacyConfig(root: string): LegacyConfig | 'left-alone' | null {
 }
 
 async function moveLegacyConfig(root: string): Promise<void> {
-  let taken: LegacyConfig | 'left-alone' | null;
+  if (!existsSync(paperConfigFile(root)) && rootEntry(legacyConfigFile(root)) === 'other') {
+    process.stderr.write(
+      'pensmith: config.toml in the project root is a link (or not a regular file), so it was left as it is; ' +
+        'pensmith reads its settings from .paper/config.toml only.\n',
+    );
+    return;
+  }
+  let taken: LegacyConfig | null;
   try {
     taken = legacyConfig(root);
   } catch (e) {
@@ -110,13 +114,6 @@ async function moveLegacyConfig(root: string): Promise<void> {
     process.stderr.write(
       `pensmith: config.toml in the project root could not be read (${parseDetail(e)}); ` +
         'it was left as it is, and pensmith now reads its settings from .paper/config.toml only.\n',
-    );
-    return;
-  }
-  if (taken === 'left-alone') {
-    process.stderr.write(
-      'pensmith: config.toml in the project root is a link (or not a regular file), so it was left as it is; ' +
-        'pensmith reads its settings from .paper/config.toml only.\n',
     );
     return;
   }
@@ -145,7 +142,8 @@ const toldLeftAlone = new Set<string>();
  * paper" for a folder that holds research. A folder with no .paper/ is not a
  * paper, and a STATE.json link in it is the user's own business.
  */
-function noteStateLeftAlone(root: string, legacy: string): void {
+function noteStateLeftAlone(root: string): void {
+  const legacy = legacyStateFile(root);
   if (toldLeftAlone.has(legacy) || existsSync(paperStateFile(root)) || !existsSync(paperDir(root))) return;
   toldLeftAlone.add(legacy);
   process.stderr.write(
@@ -178,8 +176,7 @@ export function hasLegacyLayout(root: string): boolean {
 export function configTableAfterMove(root: string, table: string): Record<string, unknown> | null {
   if (!hasLegacyLayout(root) || existsSync(paperConfigFile(root))) return null;
   try {
-    const taken = legacyConfig(root);
-    const value = taken === null || taken === 'left-alone' ? undefined : taken.settings[table];
+    const value = legacyConfig(root)?.settings[table];
     return isTable(value) ? value : {};
   } catch {
     // The move leaves a file it cannot read where it is, and nothing is configured.
@@ -214,9 +211,10 @@ export async function migrateLegacyLayout(root: string): Promise<boolean> {
   if (isInPaperFolder(root)) return false;
   const legacy = legacyStateFile(root);
   const target = paperStateFile(root);
+  if (isDryRun()) return false;
   const entry = rootEntry(legacy);
-  if (entry === 'other' && !isDryRun()) noteStateLeftAlone(root, legacy);
-  if (entry !== 'file' || isDryRun()) return false;
+  if (entry === 'other') noteStateLeftAlone(root);
+  if (entry !== 'file') return false;
   if (existsSync(target)) {
     await removeLeftoverState(legacy, target);
     return false;

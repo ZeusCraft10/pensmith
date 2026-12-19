@@ -49,6 +49,10 @@ function run(args: string[], root: string, env: Record<string, string> = {}): Cl
   return runCli(args, root, env, { timeoutMs: LIMIT_MS });
 }
 
+/** The error is the refusal of a read or write (`op`) of `file`, which is not a regular file. */
+const refusedAs = (file: string, op: 'read' | 'write') => (e: unknown): boolean =>
+  e instanceof PaperNotAFileError && e.message.includes(file) && e.message.includes(`refused to ${op} `) && /not a regular file/.test(e.message);
+
 /** A refusal in plain words: exit 2, the file named, and no stack trace. */
 function assertRefusedNotAFile(r: CliRun, name: string): void {
   const out = r.stdout + r.stderr;
@@ -150,8 +154,7 @@ test('a pipe that something reads is refused when it is opened for an append, by
   // With a reader the open succeeds at once, so only a check of the opened file can tell.
   const reader = openSync(pipe, fsConstants.O_RDONLY | fsConstants.O_NONBLOCK);
   try {
-    await assert.rejects(atomicAppendFile(pipe, 'a line\n'), (e: unknown) =>
-      e instanceof PaperNotAFileError && e instanceof PaperLinkError && e.message.includes(pipe) && /not a regular file/.test(e.message));
+    await assert.rejects(atomicAppendFile(pipe, 'a line\n'), (e: unknown) => refusedAs(pipe, 'write')(e) && e instanceof PaperLinkError);
   } finally {
     closeSync(reader);
   }
@@ -181,7 +184,7 @@ test('every guarded reader refuses a socket in .paper/ as not a regular file', P
   const server = net.createServer();
   await new Promise<void>((resolve, reject) => server.once('error', reject).listen(socket, resolve));
   try {
-    const refused = (e: unknown): boolean => e instanceof PaperNotAFileError && e.message.includes(socket) && /not a regular file/.test(e.message);
+    const refused = refusedAs(socket, 'read');
     assert.throws(() => readFileGuardedSync(socket), refused);
     assert.throws(() => readFileGuardedSync(socket, 'utf8'), refused);
     await assert.rejects(readFileGuarded(socket), refused);
@@ -227,16 +230,14 @@ test('a file in .paper/ that is not a regular file is refused whatever the syste
   mkdirSync(join(root, '.paper'));
   const state = pipeAt(root, 'STATE.json');
   const log = pipeAt(root, 'SESSION.log');
-  const refused = (file: string, op: 'read' | 'write') => (e: unknown): boolean =>
-    e instanceof PaperNotAFileError && e.message.includes(file) && e.message.includes(`refused to ${op} `) && /not a regular file/.test(e.message);
   for (const code of ['EOPNOTSUPP', 'ENOTSUP', 'EWHATEVER']) {
     await whileOpeningFails([state, log], code, async () => {
-      assert.throws(() => readFileGuardedSync(state), refused(state, 'read'), code);
-      assert.throws(() => readFileGuardedSync(state, 'utf8'), refused(state, 'read'), code);
-      await assert.rejects(readFileGuarded(state), refused(state, 'read'), code);
+      assert.throws(() => readFileGuardedSync(state), refusedAs(state, 'read'), code);
+      assert.throws(() => readFileGuardedSync(state, 'utf8'), refusedAs(state, 'read'), code);
+      await assert.rejects(readFileGuarded(state), refusedAs(state, 'read'), code);
       // The best-effort reader must not turn it into "nothing there".
-      assert.throws(() => readFileOrNullSync(state, 'utf8'), refused(state, 'read'), code);
-      await assert.rejects(atomicAppendFile(log, 'a line\n'), refused(log, 'write'), code);
+      assert.throws(() => readFileOrNullSync(state, 'utf8'), refusedAs(state, 'read'), code);
+      await assert.rejects(atomicAppendFile(log, 'a line\n'), refusedAs(log, 'write'), code);
     });
   }
 });

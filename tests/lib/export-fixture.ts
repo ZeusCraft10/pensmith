@@ -119,8 +119,6 @@ export interface CliRun {
 export interface CliRunOptions {
   /** How long the run may last before it is killed. Default 120 s. */
   timeoutMs?: number;
-  /** Text for the run's standard input; without it the input is closed. */
-  input?: string | Buffer;
 }
 
 /**
@@ -150,8 +148,7 @@ export function runCli(args: string[], cwd: string, extraEnv: Record<string, str
     cwd,
     env,
     encoding: 'utf8',
-    stdio: [opts.input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
-    ...(opts.input === undefined ? {} : { input: opts.input }),
+    stdio: ['ignore', 'pipe', 'pipe'],
     timeout: opts.timeoutMs ?? 120_000,
     // A process stuck in a blocking open does not act on SIGTERM.
     killSignal: 'SIGKILL',

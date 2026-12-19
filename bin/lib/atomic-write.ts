@@ -78,14 +78,15 @@ export class DryRunWriteError extends Error {
 export class PaperLinkError extends Error {
   readonly code = 'PENSMITH_PAPER_LINK';
   readonly exitCode = EXIT_REFUSED;
-  constructor(readonly targetPath: string, readonly link: string, readonly op: 'write' | 'read' = 'write') {
+  constructor(readonly targetPath: string, readonly link: string, readonly op: 'write' | 'read' = 'write', message?: string) {
     super(
-      op === 'write'
-        ? `refused to write ${targetPath}: ${link} is a symbolic link, and pensmith never writes through a link ` +
+      message ??
+        (op === 'write'
+          ? `refused to write ${targetPath}: ${link} is a symbolic link, and pensmith never writes through a link ` +
             'in .paper/ (it could point at any file). Replace the link with the real file or folder.'
-        : `refused to read ${targetPath}: ${link} is a symbolic link that leads out of .paper/, and pensmith never ` +
+          : `refused to read ${targetPath}: ${link} is a symbolic link that leads out of .paper/, and pensmith never ` +
             'reads a paper file from outside its .paper/ folder (the link could point at any of your files, and what ' +
-            'pensmith reads can go to the model or into an export). Replace the link with the real file or folder.',
+            'pensmith reads can go to the model or into an export). Replace the link with the real file or folder.'),
     );
     this.name = 'PaperLinkError';
   }
@@ -101,10 +102,13 @@ export class PaperLinkError extends Error {
  */
 export class PaperNotAFileError extends PaperLinkError {
   constructor(targetPath: string, op: 'write' | 'read') {
-    super(targetPath, targetPath, op);
-    this.message =
+    super(
+      targetPath,
+      targetPath,
+      op,
       `refused to ${op} ${targetPath}: it is not a regular file (a named pipe, socket or device), and pensmith ` +
-      'never opens one in .paper/ (it could stop every command). Remove it.';
+        'never opens one in .paper/ (it could stop every command). Remove it.',
+    );
     this.name = 'PaperNotAFileError';
   }
 }
@@ -189,11 +193,11 @@ function assertReadInPaper(target: string): void {
 export function readFileGuardedSync(file: string | number): Buffer;
 export function readFileGuardedSync(file: string | number, encoding: BufferEncoding): string;
 export function readFileGuardedSync(file: string | number, encoding?: BufferEncoding): string | Buffer {
-  if (typeof file === 'string') assertReadInPaper(file);
-  if (typeof file !== 'string' || !isInPaperFolder(file)) return encoding ? readFileSync(file, encoding) : readFileSync(file);
+  if (typeof file !== 'string' || !isInPaperFolder(file)) return readFileSync(file, encoding);
+  assertReadInPaper(file);
   const fd = openInPaperSync(file);
   try {
-    return encoding ? readFileSync(fd, encoding) : readFileSync(fd);
+    return readFileSync(fd, encoding);
   } finally {
     closeSync(fd);
   }
@@ -203,11 +207,11 @@ export function readFileGuardedSync(file: string | number, encoding?: BufferEnco
 export async function readFileGuarded(file: string): Promise<Buffer>;
 export async function readFileGuarded(file: string, encoding: BufferEncoding): Promise<string>;
 export async function readFileGuarded(file: string, encoding?: BufferEncoding): Promise<string | Buffer> {
+  if (!isInPaperFolder(file)) return fsp.readFile(file, encoding);
   assertReadInPaper(file);
-  if (!isInPaperFolder(file)) return encoding ? fsp.readFile(file, encoding) : fsp.readFile(file);
   const fh = await openInPaper(file);
   try {
-    return encoding ? await fh.readFile(encoding) : await fh.readFile();
+    return await fh.readFile(encoding);
   } finally {
     await fh.close().catch(() => {
       /* best-effort close */
@@ -224,17 +228,18 @@ const isReadable = (st: { isFile(): boolean; isDirectory(): boolean }): boolean 
 /**
  * Whether an open of `file`, which is in .paper/, failed because the file is
  * not a regular file or a folder: a socket, a pipe with no reader opened for
- * writing, or a device that is not there. Linux answers all three with ENXIO.
- * Other systems answer a socket with another error (macOS and the BSDs say
- * EOPNOTSUPP), under a name Node may not carry, so a failure that is not ENXIO
- * is decided by the file itself. Nothing is read from it, only what it is.
+ * writing, or a device that is not there. Systems differ in what error they
+ * give for these (Linux says ENXIO, macOS and the BSDs say EOPNOTSUPP for a
+ * socket, under a name Node may not carry), so the failure is decided by the
+ * file itself. Nothing is read from it, only what it is.
  */
-function isNotAFile(err: unknown, file: string): boolean {
-  if ((err as NodeJS.ErrnoException | null)?.code === 'ENXIO') return true;
+function isNotAFile(file: string): boolean {
   try {
-    return !isReadable(statSync(file));
+    // A file that is not there is the common miss: asked without an error made.
+    const st = statSync(file, { throwIfNoEntry: false });
+    return st !== undefined && !isReadable(st);
   } catch {
-    return false; // Missing or out of reach: the open's own error says so.
+    return false; // Out of reach: the open's own error says so.
   }
 }
 
@@ -244,7 +249,7 @@ function openInPaperSync(file: string): number {
   try {
     fd = openSync(file, READ_IN_PAPER);
   } catch (err) {
-    if (isNotAFile(err, file)) throw new PaperNotAFileError(file, 'read');
+    if (isNotAFile(file)) throw new PaperNotAFileError(file, 'read');
     throw err;
   }
   try {
@@ -262,7 +267,7 @@ async function openInPaper(file: string): Promise<FileHandle> {
   try {
     fh = await fsp.open(file, READ_IN_PAPER);
   } catch (err) {
-    if (isNotAFile(err, file)) throw new PaperNotAFileError(file, 'read');
+    if (isNotAFile(file)) throw new PaperNotAFileError(file, 'read');
     throw err;
   }
   try {
@@ -538,7 +543,7 @@ export async function atomicAppendFile(
     fh = await fsp.open(targetPath, flags, mode);
   } catch (err) {
     if ((err as NodeJS.ErrnoException | null)?.code === 'ELOOP') throw new PaperLinkError(targetPath, targetPath);
-    if (inPaper && isNotAFile(err, targetPath)) throw new PaperNotAFileError(targetPath, 'write');
+    if (inPaper && isNotAFile(targetPath)) throw new PaperNotAFileError(targetPath, 'write');
     throw err;
   }
   try {
