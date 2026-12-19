@@ -12,7 +12,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { REFERENCE_MARK_FORMS, VISIBLE_ISLANDS_BIB, verifyClippedWordMarks, verifyMarkerInReferenceMarks, verifySection } from './lib/verify-cli.js';
-import { compiledPaper, needsTool, nothingExported, pathWithoutPandoc, refusedDone, runCli } from './lib/export-fixture.js';
+import { compiledPaper, nothingExported, pathWithoutPandoc, refusedDone, runCli } from './lib/export-fixture.js';
 
 const KEY = 'islands';
 const BIB = VISIBLE_ISLANDS_BIB(KEY);
@@ -85,9 +85,8 @@ test('done refuses to export invented words in marks typed as character referenc
 // `&lsquo;em`) is no apostrophe: it is the opening mark the author typed, and
 // the export prints it as one. Pandoc reads no quotation there, so without it
 // the grammar is the only reader, and the words from the mark to its closer
-// are checked against the source.
-for (const [label, env] of [['without Pandoc', { PATH: pathWithoutPandoc() }], ['with Pandoc', {}]] as const) {
-  test(`verify ${label}: quotations that open with a mark typed as a reference before a clipped word are read, and checked against the source`, label === 'with Pandoc' ? needsTool('pandoc') : {}, () => {
-    verifyClippedWordMarks(KEY, env);
-  });
-}
+// are checked against the source. With Pandoc the same check runs from the
+// cross-check test, which the export lane runs.
+test('verify without Pandoc: quotations that open with a mark typed as a reference before a clipped word are read, and checked against the source', () => {
+  verifyClippedWordMarks(KEY, { PATH: pathWithoutPandoc() });
+});
