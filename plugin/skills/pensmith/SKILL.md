@@ -36,8 +36,8 @@ expected: keep the spelling and let them answer.
 
 - Inside Claude Code pensmith calls no model, with or without an API key, and
   this alpha cannot hand the writing to this session yet. Research, proposing
-  an outline and planning a section refuse here, and so does the write command.
-  The next command does hand out the drafting of a section, as an `agent`
+  an outline, and the plan and write commands refuse here. The next command
+  does hand out the planning and the drafting of a section, as an `agent`
   action, but this alpha does not do that work here yet: the loop below says
   what to do with one. All of these steps run with the pensmith CLI in a
   terminal, where they need `ANTHROPIC_API_KEY`. Tell the user this plainly
@@ -59,14 +59,16 @@ expected: keep the spelling and let them answer.
    with AskUserQuestion using exactly the action's `ask`, then run the gate
    answer command with the action's `ref` and the label they chose. Never choose
    for them. For an `agent` action, or a `run` action whose verb is `submit`,
-   the work is a section's draft, which this alpha does not write here yet. Do
+   the work is a section's plan or draft, which this alpha does not write here yet. Do
    not read the action's `brief` or `output` file, or anything under
    `.paper/work/` or `.paper/actions/`, do not start a subagent, and do not run
-   the submit. Tell the user in one or two plain sentences that drafting a
-   section inside Claude Code is not finished yet and that the step is kept
-   open: pensmith write with the section's number, typed in their own terminal
-   with an API key set as the README says, drafts it and picks up that open
-   step. Then stop: asking for the next step again hands out the same work.
+   the submit. Tell the user in one or two plain sentences that planning or
+   drafting a section inside Claude Code is not finished yet and that the step
+   is kept open: pensmith plan (for a `section-planner` action) or pensmith
+   write (for a `section-drafter` one) with the section's number, typed in
+   their own terminal with an API key set as the README says, does it and
+   picks up that open step. Then stop: asking for the next step again hands
+   out the same work.
    Without `--json`,
    `node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs" next` is the terminal's own loop, and it refuses here.
 3. Tell the user what the step did, then repeat. The status command also says
