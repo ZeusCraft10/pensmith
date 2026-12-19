@@ -19,17 +19,20 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
-import { join, sep } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ESLint } from 'eslint';
 import ts from 'typescript';
+import { filesUnder } from './lib/files.js';
 
 const REPO = fileURLToPath(new URL('..', import.meta.url));
+const eslint = new ESLint({ cwd: REPO });
 
 interface Site { kind: 'door' | 'runner' | 'wrapper' | 'exception'; file: string; calls: string[]; in: string; why?: string; what?: string; until?: string }
-const { MODEL_CALL_NAMES, MODEL_CALL_SITES, MODEL_CALL_FILES } = await import(new URL('../scripts/model-call-sites.mjs', import.meta.url).href) as {
+const { MODEL_CALL_NAMES, MODEL_CALL_IMPORT_NAMES, MODEL_CALL_SITES, MODEL_CALL_FILES } = await import(new URL('../scripts/model-call-sites.mjs', import.meta.url).href) as {
   MODEL_CALL_NAMES: string[];
+  MODEL_CALL_IMPORT_NAMES: string[];
   MODEL_CALL_SITES: Site[];
   MODEL_CALL_FILES: string[];
 };
@@ -63,7 +66,7 @@ function modelCalls(file: string, text: string): string[] {
     else if (ts.isImportSpecifier(n) && n.propertyName !== undefined) {
       // A call of the import under its own name is seen as a call; under another name it would not be.
       const imported = n.propertyName.text;
-      if (imported === 'complete' || imported === 'completeChecked') call = `${imported} as ${n.name.text}`;
+      if (MODEL_CALL_IMPORT_NAMES.includes(imported)) call = `${imported} as ${n.name.text}`;
     } else if (ts.isExportSpecifier(n)) {
       const local = named(n.propertyName ?? n.name);
       if (local !== null) call = n.propertyName === undefined ? local : `${local} as ${n.name.text}`;
@@ -77,13 +80,7 @@ function modelCalls(file: string, text: string): string[] {
 
 /** The `.ts` files under `dir` that ship, by path from the repository root with `/`. */
 function shipped(dir: string): string[] {
-  const out: string[] = [];
-  for (const e of readdirSync(join(REPO, dir), { withFileTypes: true })) {
-    const rel = `${dir}/${e.name}`;
-    if (e.isDirectory()) out.push(...shipped(rel));
-    else if (rel.endsWith('.ts') && !rel.endsWith('.d.ts')) out.push(rel);
-  }
-  return out;
+  return filesUnder(join(REPO, dir), { keep: (name) => name.endsWith('.ts') && !name.endsWith('.d.ts') }).map((f) => relative(REPO, f).split(sep).join('/'));
 }
 
 /** The places the list allows: each of its sites, once for each time it names a call. */
@@ -162,7 +159,6 @@ test('the list names what each call site is and what moves it', () => {
 
 /** The messages the project's ESLint config gives `code` as the file `file` of the repository. */
 async function lint(file: string, code: string): Promise<string[]> {
-  const eslint = new ESLint({ cwd: REPO });
   const [result] = await eslint.lintText(code, { filePath: join(REPO, ...file.split('/')) });
   return (result?.messages ?? []).map((m) => `${m.ruleId}: ${m.message}`);
 }
@@ -244,10 +240,13 @@ test('the lint rule lets the listed files call a model, and still holds them to 
   assert.ok((await lint('bin/cli/plan.ts', homedir)).some((m) => /chokepoint \(D-41\)/.test(m)));
 });
 
-test('the lint rule holds in the files that have a block of their own in the config', async () => {
+test('every shipped file is refused a model call unless it is listed, and a lazy import of a provider in all, whatever block of its own the config gives it', async () => {
   const call = 'export const f = (g: { generate(r: unknown): unknown }) => g.generate({});\n';
-  for (const file of ['bin/lib/doi.ts', 'bin/lib/paths.ts', 'bin/lib/lock.ts', 'bin/lib/doctor/probes/a-probe.ts', 'bin/lib/doctor/probes/runtime-config-presence.ts']) {
-    assert.ok(refused(await lint(file, call)), `${file} may call a model`);
+  const lazy = "export const sdk = () => import('@anthropic-ai/sdk');\nexport const gen = () => import('./generators/openai.js');\n";
+  for (const file of [...shipped('bin'), ...shipped('hooks')]) {
+    const messages = await lint(file, call + lazy);
+    assert.equal(refused(messages), !MODEL_CALL_FILES.includes(file), `${file}: ${MODEL_CALL_FILES.includes(file) ? 'is listed and is refused a model call' : 'may call a model'}`);
+    assert.ok(messages.some((m) => SDK_IMPORT.test(m)) && messages.some((m) => GENERATOR_IMPORT.test(m)), `${file} may import a provider lazily`);
   }
 });
 

@@ -27,6 +27,9 @@
 /** The names a call or an import is looked for by. */
 export const MODEL_CALL_NAMES = ['complete', 'completeChecked', 'generate'];
 
+/** Those of them a module exports, and so an import or an export can rename: `generate` is a method of a generator. */
+export const MODEL_CALL_IMPORT_NAMES = ['complete', 'completeChecked'];
+
 /**
  * Each place a call is allowed. `file` is the path from the repository root, `calls` the
  * names it calls (a name once for each call), and `in` the function the call is in.
