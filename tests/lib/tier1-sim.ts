@@ -82,9 +82,9 @@ function nextAction(cli: (args: string[]) => CliStreams): Action {
  * answer where the guard lets it. Both calls go through the guard first.
  */
 function work(root: string, action: AgentAction, model: WorkerModel): void {
-  // The guard gives a worker's Read of its own brief no decision of its own (the user's permissions apply); a refusal is what stops it.
+  // The guard gives a worker's Read of its own brief no decision (the user's own permissions apply), and nothing pre-approves it.
   const read = workerGuardDecision(root, 'read', action.brief);
-  assert.notEqual(read, 'deny', `the plugin's guard does not let the worker read its brief ${action.brief}`);
+  assert.equal(read, 'none', `the plugin's guard answers the worker's read of its brief ${action.brief} with ${read}, not with no decision`);
   const { nonce, output } = howToAnswer(action);
   assert.equal(output, action.output, 'the brief asks for the file the action names');
   const record = readActionRecord(root, action.id);

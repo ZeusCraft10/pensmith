@@ -170,5 +170,7 @@ test('drafting section 1: the Tier-1 simulator and the Tier-2 runner give the sa
 
   // The orphan-label judge is left out of the comparison too, so each side's block is read for what it says.
   assert.match(advisoryBlock(tier1, 'Pass-4'), /not judged: no model is called inside Claude Code/, 'Tier 1 does not judge the orphan labels');
-  assert.doesNotMatch(advisoryBlock(tier2, 'Pass-4'), /not judged/, 'Tier 2 judges them');
+  const orphans = advisoryBlock(tier2, 'Pass-4');
+  assert.match(orphans, /^\| Paragraph \| Sentences \| Claims \| Orphans \|$/m, 'Tier 2 has the orphan table');
+  assert.doesNotMatch(orphans, /not judged/, 'and nothing in it is left unjudged');
 });
