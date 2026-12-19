@@ -368,7 +368,10 @@ function plainQuote(
   return {
     block: false,
     text: oneLine(text).trim(),
-    nested: q.parts.every(([a, b]) => prose.quotations.some(([x, y]) => x <= a && b <= y)),
+    // The words of a citation's prefix or suffix are no part of the
+    // quotation around the citation, so there only one that opens in the
+    // same text holds them.
+    nested: q.parts.every(([a, b]) => prose.quotations.some(([x, y]) => x <= a && b <= y && (q.within === undefined || q.within[0] <= x))),
     ...context(q.parts[0]![0], q.parts.at(-1)![1], q.within),
     plain: true,
   };

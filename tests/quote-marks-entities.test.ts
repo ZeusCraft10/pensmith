@@ -11,7 +11,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { REFERENCE_MARK_FORMS, VISIBLE_ISLANDS_BIB, verifyClippedWordMarks, verifyMarkerInReferenceMarks, verifySection } from './lib/verify-cli.js';
+import { REFERENCE_MARK_FORMS, VISIBLE_ISLANDS_BIB, verifyClippedWordMarks, verifyMarkerInReferenceMarks, verifyQuotationInCitationInQuotation, verifySection } from './lib/verify-cli.js';
 import { compiledPaper, nothingExported, pathWithoutPandoc, refusedDone, runCli } from './lib/export-fixture.js';
 
 const KEY = 'islands';
@@ -89,4 +89,12 @@ test('done refuses to export invented words in marks typed as character referenc
 // cross-check test, which the export lane runs.
 test('verify without Pandoc: quotations that open with a mark typed as a reference before a clipped word are read, and checked against the source', () => {
   verifyClippedWordMarks(KEY, { PATH: pathWithoutPandoc() });
+});
+
+// The checked text of a quotation leaves out the prefix and suffix of a
+// citation inside it, so a quotation in a suffix is read for itself, as one of
+// that citation, or no reader checks the words: without Pandoc the grammar is
+// the only one. The same check with Pandoc runs from the cross-check test.
+test('verify without Pandoc: a quotation in the suffix of a citation inside a quotation is read, and checked against the source', () => {
+  verifyQuotationInCitationInQuotation(KEY, { PATH: pathWithoutPandoc() });
 });

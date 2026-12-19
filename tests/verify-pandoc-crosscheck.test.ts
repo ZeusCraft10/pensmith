@@ -18,7 +18,9 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { citingDraft, rawKeys, VISIBLE_ISLANDS_BIB, verifyClippedWordMarks, verifyMarkerInReferenceMarks, verifySection, type VerifiedSection } from './lib/verify-cli.js';
+import {
+  citingDraft, rawKeys, VISIBLE_ISLANDS_BIB, verifyClippedWordMarks, verifyMarkerInReferenceMarks, verifyQuotationInCitationInQuotation, verifySection, type VerifiedSection,
+} from './lib/verify-cli.js';
 import { compiledPaper, fakePandocPath, needsTool, nothingExported, pathWithoutPandoc, refusedDone, runCli } from './lib/export-fixture.js';
 import {
   ESCAPED_DOI_IN_MISREAD_BLOCK, TYPED_AFTER_ENDED_MATH, TYPED_AFTER_RUN_ON_MATH, TYPED_AS_ONLY_PANDOC_READS, TYPED_IN_LAZY_NOTE, TYPED_IN_MISREAD_BLOCK,
@@ -831,6 +833,45 @@ test("cross-check: through the real verify, a source's own marker in a quotation
 // read, so the two agree and the words after it are checked.
 test('cross-check: through the real verify, a quotation that opens with a mark typed as a reference before a clipped word is read and checked', needsTool('pandoc'), () => {
   verifyClippedWordMarks(KEY);
+});
+
+// A quotation in the suffix of a citation inside a quotation: Pandoc prints a
+// straight `"` typed there as a plain `”` when the quotation around it is a
+// double one, and the words are no part of that quotation's checked text, so
+// the grammar reads them as a quotation of the citation.
+test('cross-check: through the real verify, a quotation in the suffix of a citation inside a quotation is read, checked, and blocks no faithful one', needsTool('pandoc'), () => {
+  verifyQuotationInCitationInQuotation(KEY);
+});
+
+// The checked text of a quotation leaves out the prefix and suffix of a
+// citation inside it, and Pandoc prints the words there apart from the
+// quotation: a straight `"` typed in a double quotation it reads becomes a
+// plain `”`, an opening one too, which no pair of marks it reads holds. A
+// grammar that missed the quotation in the suffix would leave those words
+// unread, so Pandoc's reading blocks it; the grammar's own reading is covered.
+test('cross-check: a quotation Pandoc prints in the suffix of a citation inside a quotation blocks where the grammar did not read it', needsTool('pandoc'), async () => {
+  const words = 'visible islands of every size exist in every large point set we tried';
+  const lead = 'n(k, ℓ) exists';
+  const tail = 'by the result of Abel';
+  for (const [where, md] of [
+    ['a straight mark in curly marks', `The authors write “${lead} [@${KEY}, p. 2, "${words}"] ${tail}” here.`],
+    ['a straight mark in straight marks', `The authors write "${lead} [@${KEY}, p. 2, "${words}"] ${tail}" here.`],
+    ['a straight mark in a block quote', `> The authors write “${lead} [@${KEY}, p. 2, "${words}"] ${tail}” here.`],
+    ['guillemets in curly marks', `The authors write “${lead} [@${KEY}, p. 2, «${words}»] ${tail}” here.`],
+    ['curly marks in curly marks', `The authors write “${lead} [@${KEY}, p. 2, “${words}”] ${tail}” here.`],
+    ['single marks in straight marks', `The authors write "${lead} [@${KEY}, p. 2, '${words}'] ${tail}" here.`],
+    ['straight marks in single curly marks', `The authors write ‘result of Abel [@${KEY}, p. 2, "${words}"] et al.’ here.`],
+  ] as const) {
+    const cites = findCitations(md);
+    const read = findQuotes(md, cites);
+    const withoutSuffix = read.filter((q) => !cites.some((c) => c.start <= q.start && q.end <= c.end));
+    assert.equal(read.length, withoutSuffix.length + 1, `${where}: the grammar reads the suffix's quotation: ${JSON.stringify(read.map((q) => q.text))}`);
+    const reading = await readWithPandoc(md);
+    const missed = compareReadings(md, reading, { cites, quotes: withoutSuffix }).rows.filter((r) => r.verdict === 'UNPARSEABLE');
+    assert.equal(missed.length, 1, `${where}: ${JSON.stringify(missed)}`);
+    assert.match(missed[0]!.citekey, /visible islands of every size/, where);
+    assert.deepEqual(compareReadings(md, reading, { cites, quotes: read }).rows, [], `${where}: the grammar's reading covers it`);
+  }
 });
 
 // The reason of a typed citation only Pandoc prints says to write its

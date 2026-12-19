@@ -409,6 +409,36 @@ test("quotes: a ' after a * or $ that Pandoc does not read as closing emphasis o
   }
 });
 
+test("quotes: a quotation in the prefix or suffix of a cluster inside a quotation is read too, and its words are not the outer quotation's", () => {
+  // The outer quotation's checked text leaves out each cluster's own words,
+  // so nothing else reads them: the quotation in a suffix is the cluster's.
+  for (const [open, close, markOpen, markClose] of [
+    ['“', '”', '"', '"'],
+    ['"', '"', '"', '"'],
+    ['"', '"', "'", "'"],
+    ['‘', '’', '"', '"'],
+    ['“', '”', '«', '»'],
+    ['«', '»', '"', '"'],
+    ['“', '”', '“', '”'],
+    ['&ldquo;', '&rdquo;', '"', '"'],
+    ['&lsquo;', "'", '"', '"'],
+  ] as const) {
+    const md = `The authors write ${open}Abel showed [@k, p. 2, ${markOpen}${Q}${markClose}] by the result${close} here.`;
+    assert.deepEqual(quotes(md), [['Abel showed by the result', ['k']], [Q, ['k']]], md);
+  }
+  // A prefix, and clusters whose own words quote nothing. The outer quotation goes to the last cluster in it.
+  assert.deepEqual(
+    quotes(`“See [-@a, "${Q}" in] and [@k] and [@b; @k, p. 4, 'x y z'] here”`),
+    [['See and and here', ['b', 'k']], [Q, ['a']], ['x y z', ['b', 'k']]],
+  );
+  // A mark in a suffix that no mark in it closes reads nothing, and a quotation after the outer one is its own.
+  assert.deepEqual(quotes(`“Abel showed [@k, p. 2, "unclosed] by the result” and "${Q}" [@k].`), [['Abel showed by the result', ['k']], [Q, ['k']]]);
+  // What a suffix's clipped word holds open is not held after the quotation it is in.
+  assert.deepEqual(quotes(`“Abel [@k, 'em words] more” and *Nature*'s editors said it helped all of the authors' work [@k].`), [['Abel more', ['k']]]);
+  // The quotation in a block quote's citation is read as it is outside one.
+  assert.deepEqual(quotes(`> Said “Abel showed [@k, p. 2, "${Q}"] by the result” here.\n`).map(([, k]) => k), [['k'], ['k']]);
+});
+
 test("quotes: a quotation inside a cluster's prefix or suffix is attributed to that cluster", () => {
   assert.deepEqual(quotes(`[@k, who write "${Q}"]`), [[Q, ['k']]]);
   assert.deepEqual(quotes(`See @k [p. 4, "${Q}"] here.`), [[Q, ['k']]]);
