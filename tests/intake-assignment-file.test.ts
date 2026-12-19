@@ -169,6 +169,30 @@ test('a link whose real path cannot be resolved is refused as one that cannot be
   assert.throws(() => assertAssignmentFileIsMeant(root, out), /assignment\.txt is a symbolic link that leads out of the project folder/);
 });
 
+// The check must look at the file lstat and stat looked at. A `..` after a
+// link goes, through the OS, to the link target's parent; collapsing it as
+// text first resolved a different file (root/a/assignment.md, inside the
+// project) from the one examined (root/assignment.md, a link out), and the
+// leads-out guard passed. findAssignmentFile normalizes with path.join,
+// so the CLI cannot reach this; the exported function can be called with a
+// file as typed.
+test('a `..` after a link in the file path does not hide a link that leads out', () => {
+  const root = tmp('dotdot-after-link');
+  mkdirSync(join(root, 'a'));
+  mkdirSync(join(root, 'b'));
+  symlinkSync(join(root, 'b'), join(root, 'a', 'lnk'));
+  // root/a/lnk/../assignment.md is root/assignment.md to the OS: a link out.
+  symlinkSync(outsideCredentials(), join(root, 'assignment.md'));
+  // The file a textual reading of the same path names: a regular file inside.
+  writeFileSync(join(root, 'a', 'assignment.md'), 'Write about the plain prompt.\n');
+  const typed = `${root}/a/lnk/../assignment.md`;
+  assert.throws(() => assertAssignmentFileIsMeant(root, typed), /assignment\.md is a symbolic link that leads out of the project folder/);
+  // The same file spelled without the link is refused for the same reason,
+  assert.throws(() => assertAssignmentFileIsMeant(root, join(root, 'assignment.md')), /leads out of the project folder/);
+  // and the plain file inside is still accepted.
+  assert.doesNotThrow(() => assertAssignmentFileIsMeant(root, join(root, 'a', 'assignment.md')));
+});
+
 test('a link that leads out is refused even beside a plain assignment.txt, which would sort after it', () => {
   const root = tmp('beside-plain');
   symlinkSync(outsideCredentials(), join(root, 'assignment.md'));

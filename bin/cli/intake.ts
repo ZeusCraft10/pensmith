@@ -39,7 +39,7 @@
 // ahead, with the stored answers as the paper's answers.
 
 import { defineCommand } from 'citty';
-import { existsSync, lstatSync, statSync, type Stats } from 'node:fs';
+import { existsSync, lstatSync, realpathSync, statSync, type Stats } from 'node:fs';
 import path from 'node:path';
 import { loadPrompt, interpolate } from '../lib/prompt-loader.js';
 import { ask, canAskInTerminal, PromptAbortedError, PromptTimeoutError, type AskOptions } from '../lib/prompts.js';
@@ -50,7 +50,7 @@ import { insideClaudeCode, refuseInsideClaudeCode } from '../lib/host.js';
 import { SUPPORTED_STYLES } from '../lib/citations.js';
 import { configuredStyle } from '../lib/citation-style.js';
 import { EXIT_NEEDS_ANSWER, EXIT_REFUSED } from '../lib/exit-codes.js';
-import { currentFolderRoot, isFolder, isWithin, paperConfigFile, paperDir, paperIntakeFile, paperIntakePendingFile, paperProjectFile, paperStateFile, projectRoot, realPath, realPathStrict } from '../lib/paths.js';
+import { currentFolderRoot, isFolder, isWithin, paperConfigFile, paperDir, paperIntakeFile, paperIntakePendingFile, paperProjectFile, paperStateFile, projectRoot, realPath } from '../lib/paths.js';
 import { ensurePaperGitignore } from '../lib/paper-gitignore.js';
 import { readProjectConfig } from '../lib/project-config.js';
 import { setConfigValues } from '../lib/config-edit.js';
@@ -239,9 +239,12 @@ class IntakeInputError extends Error {}
  * read. `--from` names a file on purpose and is not checked here. Reads
  * nothing: it only asks what the file is. A link whose real path cannot be
  * resolved (`resolve` throws) is refused as unreadable, not taken for one
- * that stays inside.
+ * that stays inside. The default resolver hands `file` to the OS as it is
+ * (not realPathStrict, which collapses `..` as text first): a `..` after a
+ * link then goes where lstat and stat went, so the real path checked is the
+ * file's own.
  */
-export function assertAssignmentFileIsMeant(cwd: string, file: string, resolve: (p: string) => string = realPathStrict): void {
+export function assertAssignmentFileIsMeant(cwd: string, file: string, resolve: (p: string) => string = realpathSync.native): void {
   const name = path.basename(file);
   let st: Stats;
   let real: string | null = null;
