@@ -13,6 +13,7 @@
 import { withCitekey } from '../citekey.js';
 import { displayName, nameFromParts, presentNames } from '../author-normalize.js';
 import { arxivFromDoi, normalizeIsbn } from '../doi.js';
+import { isOtherTypedChapter } from '../library-item.js';
 import type { CslName, SourceCandidate } from '../schemas/source-candidate.js';
 import { candidateFromArxiv, type ArxivEntry } from './arxiv.js';
 import { candidateFromCrossref, type CrossrefItem } from './crossref.js';
@@ -60,6 +61,7 @@ function candidateOf(
   const year = record.years.find((y) => y >= 1800);
   const shown = filedUnder.map(displayName);
   const arxiv = arxivFromDoi(doi);
+  const isbn = extra.isbn ? normalizeIsbn(extra.isbn) : null;
   return withCitekey({
     source,
     id: doi,
@@ -69,8 +71,8 @@ function candidateOf(
     names: authors,
     ...(authors.length === 0 ? { editors } : {}),
     ...(year !== undefined ? { year } : {}),
-    ...definedFields({ arxiv, isbn: extra.isbn ? normalizeIsbn(extra.isbn) : null, abstract: extra.abstract }),
-    csl_type: extra.type || 'document',
+    ...definedFields({ arxiv, isbn, abstract: extra.abstract }),
+    csl_type: isOtherTypedChapter(extra.type, record.venues[0] !== undefined, isbn !== null) ? 'chapter' : extra.type || 'document',
     ...definedFields({ container_title: record.venues[0], publisher: extra.publisher }),
     retracted: false,
     last_verified: new Date().toISOString(),

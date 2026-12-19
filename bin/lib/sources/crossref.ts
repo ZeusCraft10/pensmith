@@ -20,7 +20,7 @@
 import { withCitekey } from '../citekey.js';
 import { displayName, nameFromParts, presentNames } from '../author-normalize.js';
 import { arxivFromDoi, normalizeIsbn, otherDois } from '../doi.js';
-import { isPartOfBook } from '../library-item.js';
+import { isOtherTypedChapter, isPartOfBook } from '../library-item.js';
 import type { SourceCandidate } from '../schemas/source-candidate.js';
 import { allStrings, askRegistry, askSearch, contactParam, cslDateYear, definedFields, firstString, isGone, recordFromCsl, RETRACTION_STATUS_TTL_MS, type Lookup } from './work-record.js';
 
@@ -51,7 +51,7 @@ export interface CrossrefItem {
   ISBN?: string[];
 }
 
-/** Crossref's work types as CSL types; an unlisted type is a generic document. */
+/** Crossref's work types as CSL types; an unlisted type is a generic document (but see isOtherTypedChapter). */
 const CSL_TYPE: Readonly<Record<string, string>> = {
   'journal-article': 'article-journal',
   'book-chapter': 'chapter',
@@ -115,7 +115,9 @@ export function candidateFromCrossref(item: CrossrefItem): SourceCandidate | nul
   const year = parseYear(item);
   const isbn = (item.ISBN ?? []).map((i) => normalizeIsbn(i)).find((i): i is string => i !== null);
   const arxiv = arxivFromDoi(doi);
-  const cslType = CSL_TYPE[item.type ?? ''] ?? 'document';
+  const cslType = isOtherTypedChapter(item.type, allStrings(item['container-title']).length > 0, isbn !== undefined)
+    ? 'chapter'
+    : CSL_TYPE[item.type ?? ''] ?? 'document';
 
   return withCitekey({
     source: 'crossref',

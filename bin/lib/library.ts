@@ -9,6 +9,11 @@
 // research finds again, or the user adds again, keeps the citekey it was given
 // the first time; a new work gets a key no other work has had. Nothing here
 // removes a work, so a citekey a draft cites never comes to name another one.
+// An identifier both records own joins them; one only a record declares (the
+// DOI an arXiv submitter typed) joins them only when their titles or authors
+// agree, so a wrong DOI typed there does not merge the preprint into another work;
+// and an abstract or open-access link moves from one record to another only when
+// both own an identifier or their whole titles agree (a shared surname is not enough).
 //
 // CITATIONS.bib is the file verify checks, and a person may edit it or an
 // older pensmith may have written it. Before each write, any entry that is not
@@ -30,10 +35,11 @@ import { paperDir } from './paths.js';
 import { generateCitekey } from './citekey.js';
 import { freeCitekey, isCollisionKeyOf, itemBibtex, libraryBibtex, splitBibtex, type BibBlock } from './bibtex-write.js';
 import { libraryRis } from './ris-write.js';
-import { candidateIdentities, identityKeys, itemFromBibEntry, itemFromCandidate, itemIdentities } from './library-item.js';
+import { candidateFamilies, candidateKeys, identityKeys, itemFamilies, itemFromBibEntry, itemFromCandidate, itemIdentities, itemKeys, type Keys } from './library-item.js';
 import { arxivFromLink, bareArxivId } from './doi.js';
 import { escapeRe } from './citation-grammar.js';
-import { parseBibForPass1 } from './verify/pass1.js';
+import { parseBibForPass1, type Bib } from './verify/pass1.js';
+import { sameWholeTitle } from './verify/work-match.js';
 import { canonicalJson } from './verify/verification-record.js';
 import {
   CURRENT_LIBRARY_VERSION,
@@ -65,7 +71,8 @@ export function libraryFile(root: string): string {
   return join(paperDir(root), 'LIBRARY.json');
 }
 
-function emptyLibrary(): Library {
+/** A library with no works. */
+export function emptyLibrary(): Library {
   return { $schemaVersion: CURRENT_LIBRARY_VERSION, entries: [], bibtex_preamble: [] };
 }
 
@@ -116,15 +123,20 @@ const KEPT_BLOCKS: ReadonlySet<string> = new Set(['string', 'preamble', 'comment
 
 /**
  * A bibliography's text with LF line endings, its blocks (splitBibtex), and
- * its @string and @preamble blocks, which an entry may use. A checkout with
- * CRLF line endings (git's autocrlf) holds the same entries the library
- * wrote; compared byte for byte, every one would read as edited.
+ * its @string and @preamble blocks, which an entry may use, as blocks and
+ * joined as one text. A checkout with CRLF line endings (git's autocrlf)
+ * holds the same entries the library wrote; compared byte for byte, every
+ * one would read as edited.
  */
-function readBlocks(raw: string): { text: string; blocks: BibBlock[]; macroBlocks: BibBlock[] } {
+function readBlocks(raw: string): { text: string; blocks: BibBlock[]; macroBlocks: BibBlock[]; macroText: string } {
   const text = raw.replace(/\r\n?/g, '\n');
   const blocks = splitBibtex(text);
-  return { text, blocks, macroBlocks: blocks.filter((b) => b.type === 'string' || b.type === 'preamble') };
+  const macroBlocks = blocks.filter((b) => b.type === 'string' || b.type === 'preamble');
+  return { text, blocks, macroBlocks, macroText: macroBlocks.map((b) => b.text.trim()).join('\n') };
 }
+
+/** Parse one entry's `text` on its own, after the file's @string and @preamble blocks (`macroText`) it may use. */
+const parseAlone = (macroText: string, text: string): Promise<Bib> => parseBibForPass1(`${macroText}\n${text}\n`);
 
 /**
  * Read into `lib` every entry of `bibText` that is not what the library would
@@ -134,12 +146,14 @@ function readBlocks(raw: string): { text: string; blocks: BibBlock[]; macroBlock
  * the same work. Returns the keys read in.
  */
 async function readInBibliography(lib: Library, rawBibText: string, at: string): Promise<string[]> {
-  const { text: bibText, blocks, macroBlocks } = readBlocks(rawBibText);
+  const { text: bibText, blocks, macroText } = readBlocks(rawBibText);
   if (bibText.trim() === '') return [];
   // @comment blocks (JabRef keeps its metadata in one) and other text between
   // entries are kept beside the @string and @preamble blocks, written first.
   lib.bibtex_preamble = blocks.filter((b) => KEPT_BLOCKS.has(b.type)).map((b) => b.text.trim());
-  // A key given twice is read as Pass 1 reads it: the last entry counts.
+  // A key given twice is read as Pass 1 reads it: the last entry counts, for
+  // its text and its CSL alike. (An import refuses a file that gives one key
+  // to two works: importBibliography.)
   const entries = new Map(blocks.filter((b) => b.key !== '').map((b) => [b.key, b.text.trim()]));
   const index = new Map(lib.entries.map((e, i) => [e.id, i]));
   const changed = [...entries].filter(([key, text]) => {
@@ -152,9 +166,8 @@ async function readInBibliography(lib: Library, rawBibText: string, at: string):
   // entry is then read on its own, and one that still cannot be read is kept
   // as text alone (verify reports the file as unreadable).
   const bib = await parseBibForPass1(bibText).catch(() => null);
-  const preamble = macroBlocks.map((b) => b.text.trim()).join('\n');
   for (const [key, text] of changed) {
-    const parsed = bib ?? await parseBibForPass1(`${preamble}\n${text}\n`).catch(() => null);
+    const parsed = bib ?? await parseAlone(macroText, text).catch(() => null);
     const csl = parsed?.entries.get(key);
     const fields = parsed?.fields.get(key);
     const i = index.get(key);
@@ -259,26 +272,89 @@ export interface MergeResult {
   skipped: SourceCandidate[];
 }
 
-interface Group {
-  members: SourceCandidate[];
-  keys: string[];
+/**
+ * What a record is known by (its keys), and what two records are compared by
+ * when only a key one of them declares joins them.
+ */
+interface Known extends Keys {
+  title: string;
+  /**
+   * The families of its authors (or editors). Read only when a declared key
+   * joins two records whose titles differ, so a long author list is read
+   * for the few records that need it.
+   */
+  families: () => readonly string[];
+}
+
+const lazy = (read: () => readonly string[]): (() => readonly string[]) => {
+  let value: readonly string[] | undefined;
+  return () => (value ??= read());
+};
+
+const knownCandidate = (c: SourceCandidate): Known => ({ ...candidateKeys(c), title: c.title, families: lazy(() => candidateFamilies(c)) });
+const knownItem = (item: LibraryItem): Known => ({ ...itemKeys(item), title: item.title, families: lazy(() => itemFamilies(item)) });
+
+/**
+ * Whether two records that share a key only one of them declares are one work:
+ * their whole titles agree, or they have an author in common. An arXiv
+ * submitter's typed DOI is a claim: another work's DOI typed there must not
+ * merge the preprint into that work, give it the preprint's abstract, or stop
+ * the real DOI being added.
+ */
+function declaredKeyAgrees(a: Known, b: Known): boolean {
+  if (sameWholeTitle(a.title, b.title)) return true;
+  const theirs = b.families();
+  return a.families().some((f) => theirs.includes(f));
+}
+
+/** Whether two records both own a key. */
+const ownShared = (a: Known, b: Known): boolean => a.own.some((k) => b.own.includes(k));
+
+/**
+ * Whether two records are one work: a key both own joins them as it stands,
+ * and a key either declares only when the two agree (declaredKeyAgrees).
+ */
+function sameWork(a: Known, b: Known): boolean {
+  return ownShared(a, b) || (a.all.some((k) => b.all.includes(k)) && declaredKeyAgrees(a, b));
 }
 
 /**
+ * Whether `b`'s abstract and open-access link may go into `a`'s work: the two
+ * are one work, and either both own a key, so both registries say the work is
+ * theirs, or their whole titles agree. A shared author joins records that
+ * share a declared key, but a common surname is not proof that `b`'s text is
+ * `a`'s.
+ */
+function sharesText(a: Known, b: Known): boolean {
+  return ownShared(a, b) || (sameWork(a, b) && sameWholeTitle(a.title, b.title));
+}
+
+interface Group {
+  /** The group's candidates, each with what it is known by. */
+  members: Array<{ c: SourceCandidate; known: Known }>;
+  /** Every key a member answers to, in first-seen order. */
+  keys: string[];
+}
+
+const candidatesOf = (g: Group): SourceCandidate[] => g.members.map((m) => m.c);
+
+/**
  * The candidates with no identifier, which nothing could verify, and the rest
- * grouped as one work for each set that shares any identifier, in first-seen
- * order.
+ * grouped as one work for each set that shares an identifier (sameWork), in
+ * first-seen order.
  */
 function partitionByIdentity(candidates: SourceCandidate[]): { groups: Group[]; skipped: SourceCandidate[] } {
   const groups: Group[] = [];
   const skipped: SourceCandidate[] = [];
   for (const c of candidates) {
-    const keys = candidateIdentities(c);
-    if (keys.length === 0) {
+    const known = knownCandidate(c);
+    if (known.all.length === 0) {
       skipped.push(c);
       continue;
     }
-    const hits = groups.filter((g) => g.keys.some((k) => keys.includes(k)));
+    // Only a group that has one of the candidate's keys can hold its work: the
+    // keys spare comparing the candidate with every member of every group.
+    const hits = groups.filter((g) => g.keys.some((k) => known.all.includes(k)) && g.members.some((m) => sameWork(m.known, known)));
     const into = hits[0] ?? { members: [], keys: [] };
     if (!hits[0]) groups.push(into);
     for (const other of hits.slice(1)) {
@@ -286,26 +362,32 @@ function partitionByIdentity(candidates: SourceCandidate[]): { groups: Group[]; 
       into.keys.push(...other.keys);
       groups.splice(groups.indexOf(other), 1);
     }
-    into.members.push(c);
-    into.keys = [...new Set([...into.keys, ...keys])];
+    into.members.push({ c, known });
+    into.keys = [...new Set([...into.keys, ...known.all])];
   }
   return { groups, skipped };
 }
 
 /**
  * One candidate for a group: the preferred source's record, with an abstract
- * or open-access link another record has, retracted if any record says so,
- * and the other records' identifiers and sources kept as also_known_as and
- * merged_from. Only the preferred record's own identifiers are printed.
+ * or open-access link another record of the work has, retracted if any record
+ * says so, and the other records' identifiers and sources kept as
+ * also_known_as and merged_from. Only the preferred record's own identifiers
+ * are printed. Text comes only from a record that shares it with the preferred
+ * one (sharesText), never from one that only a declared key and a shared
+ * author tied to it.
  */
 function mergedCandidate(g: Group, rank: (s: string) => number): SourceCandidate {
-  const ordered = [...g.members].sort((a, b) => rank(a.source) - rank(b.source));
-  const base: SourceCandidate = { ...ordered[0]! };
+  const members = [...g.members].sort((a, b) => rank(a.c.source) - rank(b.c.source));
+  const preferred = members[0]!;
+  const base: SourceCandidate = { ...preferred.c };
+  if (members.length === 1) return base;
+  const ordered = members.map((m) => m.c);
   const others = ordered.slice(1);
-  if (others.length === 0) return base;
-  const abstract = ordered.find((m) => m.abstract)?.abstract;
+  const sameAsBase = members.filter((m) => m === preferred || sharesText(preferred.known, m.known)).map((m) => m.c);
+  const abstract = sameAsBase.find((m) => m.abstract)?.abstract;
   if (abstract && !base.abstract) base.abstract = abstract;
-  const oa = ordered.find((m) => m.oa_pdf_url)?.oa_pdf_url;
+  const oa = sameAsBase.find((m) => m.oa_pdf_url)?.oa_pdf_url;
   if (oa && !base.oa_pdf_url) base.oa_pdf_url = oa;
   const retracted = ordered.find((m) => m.retracted);
   if (retracted) {
@@ -337,7 +419,7 @@ export function groupCandidates(
 
 /**
  * Merge `candidates` into `lib`. Candidates sharing an identifier are one
- * work. A work the library already holds keeps its key and its entry; it
+ * work (sameWork). A work the library already holds keeps its key and its entry; it
  * gains the other identifiers it is known by, an abstract or open-access link
  * it lacked, and a retraction a record reports. A new work gets the key
  * generated from its first author and year, suffixed past every key already
@@ -348,8 +430,14 @@ export function mergeCandidates(lib: Library, candidates: SourceCandidate[], at:
   const { groups, skipped } = partitionByIdentity(candidates);
   const rank = sourceRank(opts.preference ?? []);
 
-  const byIdentity = new Map<string, LibraryItem>();
-  for (const item of lib.entries) for (const k of itemIdentities(item)) if (!byIdentity.has(k)) byIdentity.set(k, item);
+  // The library's works by each key they answer to, in library order, and what each is known by.
+  const byIdentity = new Map<string, LibraryItem[]>();
+  const heldAs = new Map<LibraryItem, Known>();
+  for (const item of lib.entries) {
+    const held = knownItem(item);
+    heldAs.set(item, held);
+    for (const k of held.all) byIdentity.set(k, [...(byIdentity.get(k) ?? []), item]);
+  }
   const taken = takenKeys(lib);
 
   const provenanceOf = (c: SourceCandidate): Provenance[] => [
@@ -362,20 +450,24 @@ export function mergeCandidates(lib: Library, candidates: SourceCandidate[], at:
   const fresh: Array<{ g: Group; c: SourceCandidate; base: string }> = [];
   for (const g of groups) {
     const c = mergedCandidate(g, rank);
-    const known = g.keys.map((k) => byIdentity.get(k)).find((x): x is LibraryItem => x !== undefined);
-    if (!known) {
+    const existing = g.keys.flatMap((k) => byIdentity.get(k) ?? []).find((item) => g.members.some((m) => sameWork(m.known, heldAs.get(item)!)));
+    if (!existing) {
       fresh.push({ g, c, base: generateCitekey(c) });
       continue;
     }
-    known.custom.identities = [...new Set([...known.custom.identities, ...g.keys])];
-    known.custom.provenance.push(...provenanceOf(c));
-    if (!known.abstract && c.abstract) known.abstract = c.abstract;
-    if (!known.custom.oa_pdf_url && c.oa_pdf_url) known.custom.oa_pdf_url = c.oa_pdf_url;
-    if (c.retracted && !known.custom.retracted) {
-      known.custom.retracted = true;
-      if (c.retraction_details) known.custom.retraction_details = c.retraction_details;
+    existing.custom.identities = [...new Set([...existing.custom.identities, ...g.keys])];
+    existing.custom.provenance.push(...provenanceOf(c));
+    // The merged record's text is the group's, so it goes in only where the
+    // merged record shares it with the held work too.
+    if (sharesText(knownCandidate(c), heldAs.get(existing)!)) {
+      if (!existing.abstract && c.abstract) existing.abstract = c.abstract;
+      if (!existing.custom.oa_pdf_url && c.oa_pdf_url) existing.custom.oa_pdf_url = c.oa_pdf_url;
     }
-    work.set(g, { citekey: known.id, status: 'existing', title: known.title, candidates: g.members });
+    if (c.retracted && !existing.custom.retracted) {
+      existing.custom.retracted = true;
+      if (c.retraction_details) existing.custom.retraction_details = c.retraction_details;
+    }
+    work.set(g, { citekey: existing.id, status: 'existing', title: existing.title, candidates: candidatesOf(g) });
   }
 
   fresh.sort((a, b) => (a.base < b.base ? -1 : a.base > b.base ? 1 : a.g.keys[0]! < b.g.keys[0]! ? -1 : 1));
@@ -383,7 +475,7 @@ export function mergeCandidates(lib: Library, candidates: SourceCandidate[], at:
     const citekey = freeCitekey(base, taken);
     const item = itemFromCandidate(c, citekey, at, { provenance: provenanceOf(c) });
     lib.entries.push(item);
-    work.set(g, { citekey, status: 'added', title: item.title, candidates: g.members });
+    work.set(g, { citekey, status: 'added', title: item.title, candidates: candidatesOf(g) });
   }
 
   return { works: groups.map((g) => work.get(g)!), skipped };
@@ -410,29 +502,30 @@ export interface ImportResult {
 
 /** The library's entries by identity key, for an import to find the work an entry names. */
 interface IdentityIndex {
-  /** The first entry, in library order, that any of `ids` names. */
-  find(ids: readonly string[]): number | undefined;
+  /** The first entry, in library order, that is the work `item` is (sameWork). */
+  find(item: LibraryItem): number | undefined;
   /** Record the identities entry `i` has now. */
   note(i: number): void;
 }
 
 function identityIndex(lib: Library): IdentityIndex {
-  // Each key names the first entry, in library order, that has it.
-  const first = new Map<string, number>();
+  // Each key names the entries that have it, and each entry is known by what it holds now.
+  const byKey = new Map<string, number[]>();
+  const heldAs: Known[] = [];
   const note = (i: number): void => {
-    for (const k of itemIdentities(lib.entries[i]!)) {
-      const j = first.get(k);
-      if (j === undefined || j > i) first.set(k, i);
+    const held = knownItem(lib.entries[i]!);
+    heldAs[i] = held;
+    for (const k of held.all) {
+      const at = byKey.get(k);
+      if (at === undefined) byKey.set(k, [i]);
+      else if (!at.includes(i)) at.push(i);
     }
   };
   lib.entries.forEach((_, i) => note(i));
-  const find = (ids: readonly string[]): number | undefined => {
-    let best: number | undefined;
-    for (const k of ids) {
-      const j = first.get(k);
-      if (j !== undefined && (best === undefined || j < best)) best = j;
-    }
-    return best;
+  const find = (item: LibraryItem): number | undefined => {
+    const wanted = knownItem(item);
+    const named = new Set(wanted.all.flatMap((k) => byKey.get(k) ?? []));
+    return [...named].sort((x, y) => x - y).find((j) => sameWork(wanted, heldAs[j]!));
   };
   return { find, note };
 }
@@ -470,7 +563,7 @@ function sameImportedEntry(lib: Library, item: LibraryItem): number | undefined 
  */
 function placeImported(lib: Library, item: LibraryItem, taken: Set<string>, index: IdentityIndex): Omit<MergedWork, 'candidates'> {
   const ids = itemIdentities(item);
-  const at = ids.length > 0 ? index.find(ids) : sameImportedEntry(lib, item);
+  const at = ids.length > 0 ? index.find(item) : sameImportedEntry(lib, item);
   if (at !== undefined) {
     const known = lib.entries[at]!;
     known.custom.identities = [...new Set([...known.custom.identities, ...ids])];
@@ -494,6 +587,26 @@ export class MacroConflictError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'MacroConflictError';
+  }
+}
+
+/** A text that came from outside as one printable line: no control or format character, one space for each run of white space. */
+function plainLine(t: string): string {
+  return t.replace(/\p{Cf}/gu, '').replace(/[\p{Cc}\s]+/gu, ' ').trim();
+}
+
+/** An import refused because the file gives one key to two works. */
+export class DuplicateKeyError extends Error {
+  constructor(file: string, key: string, first: string, second: string) {
+    const shown = (t: string): string => {
+      const line = plainLine(t);
+      return line === '' ? '(no title)' : `"${line}"`;
+    };
+    super(
+      `${plainLine(file)} uses the key ${plainLine(key)} for two works (${shown(first)} and ${shown(second)}); ` +
+        'a draft that cites it could not say which one it means. Give one of them another key and import again',
+    );
+    this.name = 'DuplicateKeyError';
   }
 }
 
@@ -581,23 +694,72 @@ function newMacroBlocks(lib: Library, incoming: readonly BibBlock[], file: strin
 }
 
 /**
+ * Whether two blocks that share a key are one work. Blocks with the same text
+ * are. Otherwise identifiers decide when both blocks have some: they must
+ * share one, and an article and a book of one title that share none are two
+ * works. Without them, the whole titles must agree.
+ */
+function sameBlockWork(a: LibraryItem, b: LibraryItem): boolean {
+  if (a.custom.bibtex !== undefined && a.custom.bibtex === b.custom.bibtex) return true;
+  const ids = itemIdentities(a);
+  const other = itemIdentities(b);
+  if (ids.length > 0 && other.length > 0) return ids.some((k) => other.includes(k));
+  return sameWholeTitle(a.title, b.title);
+}
+
+/** The item an imported block `text` makes under `key`, with the CSL and fields `bib` (the parse that holds the block) gives it. */
+const importedItem = (key: string, text: string, bib: Bib, at: string, file: string): LibraryItem =>
+  itemFromBibEntry(key, text, bib.entries.get(key), bib.fields.get(key), at, { source: 'bibtex', file, at });
+
+/**
+ * The item for key `key`, which `blocks` (two or more of one file) all use. Each
+ * is read on its own, with the file's macros (`macroText`), so that its text and
+ * its CSL come from the same block. Blocks that are one work give the last, as
+ * Pass 1 reads them; blocks that are not refuse the file.
+ */
+async function itemOfRepeatedKey(key: string, blocks: readonly BibBlock[], macroText: string, at: string, file: string): Promise<LibraryItem> {
+  const items: LibraryItem[] = [];
+  for (const b of blocks) {
+    const text = b.text.trim();
+    items.push(importedItem(key, text, await parseAlone(macroText, text), at, file));
+  }
+  // Each block is compared with every earlier one: agreeing with the first is not
+  // agreeing with the others (a block with no identifier agrees with two that
+  // name different ones).
+  for (const [i, item] of items.entries()) {
+    const earlier = items.slice(0, i).find((e) => !sameBlockWork(e, item));
+    if (earlier) throw new DuplicateKeyError(file, key, earlier.title, item.title);
+  }
+  return items[items.length - 1]!;
+}
+
+/**
  * Import the entries of BibTeX `text` (read from `file`) into `lib`, each
  * written back exactly as it is in the file (under a new key only when its
  * own is taken). @string blocks it defines are kept for the entries that use
  * them; one that would change an entry already in the library refuses the
- * whole import (MacroConflictError) before anything changes.
+ * whole import (MacroConflictError) before anything changes, and so does a key
+ * the file gives to two works (DuplicateKeyError). A key it gives to one work
+ * twice is that work, as its last block has it.
  */
 export async function importBibliography(lib: Library, rawText: string, at: string, file: string): Promise<ImportResult> {
-  const { text, blocks, macroBlocks } = readBlocks(rawText);
-  lib.bibtex_preamble.push(...newMacroBlocks(lib, macroBlocks, file));
+  const { text, blocks, macroBlocks, macroText } = readBlocks(rawText);
+  const newMacros = newMacroBlocks(lib, macroBlocks, file);
   const bib = await parseBibForPass1(text);
+  const byKey = new Map<string, BibBlock[]>();
+  for (const b of blocks) if (b.key !== '') byKey.set(b.key, [...(byKey.get(b.key) ?? []), b]);
+  const items: LibraryItem[] = [];
+  for (const [key, same] of byKey) {
+    items.push(same.length === 1
+      ? importedItem(key, same[0]!.text.trim(), bib, at, file)
+      : await itemOfRepeatedKey(key, same, macroText, at, file));
+  }
+  lib.bibtex_preamble.push(...newMacros);
   const taken = takenKeys(lib);
   const index = identityIndex(lib);
   const result: ImportResult = { works: [], unidentified: [] };
-  for (const b of blocks) {
-    if (b.key === '') continue;
-    const item = itemFromBibEntry(b.key, b.text.trim(), bib.entries.get(b.key), bib.fields.get(b.key), at, { source: 'bibtex', file, at });
-    if (itemIdentities(item).length === 0) result.unidentified.push(b.key);
+  for (const item of items) {
+    if (itemIdentities(item).length === 0) result.unidentified.push(item.id);
     result.works.push(placeImported(lib, item, taken, index));
   }
   return result;
@@ -687,7 +849,7 @@ export function importCslJson(lib: Library, items: unknown[], at: string, file: 
       title: str('title') ?? '',
       custom: {
         ...(arxiv ? { arxiv } : {}),
-        identities: identityKeys({ doi: str('DOI'), arxiv, pmid: str('PMID'), pmcid: str('PMCID'), isbn: str('ISBN'), type: str('type') }),
+        identities: identityKeys({ doi: str('DOI'), arxiv, pmid: str('PMID'), pmcid: str('PMCID'), isbn: str('ISBN'), type: str('type'), container: str('container-title') }),
         provenance: [{ source: 'csl-json', file, at }],
         added_at: at,
       },

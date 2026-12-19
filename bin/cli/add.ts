@@ -48,7 +48,7 @@ import { parseSectionNumber, sectionSlugOrWhy } from '../lib/section-slug.js';
 import { readOutline } from '../lib/outline-read.js';
 import { fetchFollowingRedirects, type HttpResponse } from '../lib/http.js';
 import { isOfflineMode } from '../lib/network-mode.js';
-import { importBibliography, importCslJson, MacroConflictError, mergeCandidates, updateLibrary, type ImportResult } from '../lib/library.js';
+import { DuplicateKeyError, importBibliography, importCslJson, MacroConflictError, mergeCandidates, updateLibrary, type ImportResult } from '../lib/library.js';
 import { hydrateArxiv, hydrateDoi, hydrateFromPage, hydrateFromText, type Hydration } from '../lib/source-hydrate.js';
 import { crossCheckRetractions } from '../lib/sources/retraction-cross-check.js';
 
@@ -264,6 +264,10 @@ export const addCommand = defineCommand({
           ing.kind === 'bibtex' ? importBibliography(lib, ing.text, at, ing.file) : importCslJson(lib, ing.items, at, ing.file));
       } catch (e) {
         if (e instanceof PaperLinkError) throw e;
+        if (e instanceof DuplicateKeyError) {
+          process.stderr.write(`pensmith add: ${e.message}. Nothing added.\n`);
+          return refuse();
+        }
         process.stdout.write(
           e instanceof MacroConflictError
             ? `pensmith add: ${e.message}. Nothing added.\n`

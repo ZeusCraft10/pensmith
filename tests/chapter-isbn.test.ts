@@ -22,13 +22,17 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cli } from './lib/export-fixture.js';
+import { crossrefWorks } from './lib/crossref-cassette.js';
 import { citationVerdicts, citingDraft, verifySection } from './lib/verify-cli.js';
-import { groupCandidates, importBibliography, mergeCandidates } from '../bin/lib/library.js';
+import { emptyLibrary, groupCandidates, importBibliography, importCslJson, mergeCandidates } from '../bin/lib/library.js';
+import { candidateIdentities, itemIdentities } from '../bin/lib/library-item.js';
+import { candidateFromCrossref } from '../bin/lib/sources/crossref.js';
+import { candidateFromRecord } from '../bin/lib/sources/record-candidate.js';
+import type { WorkRecord } from '../bin/lib/sources/work-record.js';
 import type { Library, LibraryItem } from '../bin/lib/schemas/library.js';
 import type { SourceCandidate } from '../bin/lib/schemas/source-candidate.js';
 
 const AT = '2026-11-27T00:00:00.000Z';
-const emptyLibrary = (): Library => ({ $schemaVersion: 2, entries: [], bibtex_preamble: [] });
 
 /** Two chapters of MICCAI 2015 (LNCS 9351) as Crossref gives them: their own DOIs, the volume's ISBN. */
 const chapter = (doi: string, title: string, family: string, citekey: string): SourceCandidate => ({
@@ -181,4 +185,165 @@ test('a chapter in a book series is filed under its volume, with the series as t
   // What add wrote, verify confirms.
   const v = verifySection(citingDraft([item.id]), bib);
   assert.deepEqual(citationVerdicts(v.record), { [item.id]: 'OK' }, JSON.stringify(v.record.citations));
+});
+
+// ---------------------------------------------------------------------------
+// A Crossref record typed "other" (Wiley files a book's chapters so) is a
+// chapter all the same: a work in a container that carries an ISBN is a part
+// of that book, whose ISBN every other part shares.
+// (tests/fixtures/cassettes/crossref/wiley-chapters-other-type.json holds the
+// recorded answers for chapters 9 to 11 of one Wiley book.)
+// ---------------------------------------------------------------------------
+
+const WILEY_BOOK = 'Stem Cells in Birth Defects Research and Developmental Toxicology';
+const WILEY_DOIS = ['10.1002/9781119283249.ch11', '10.1002/9781119283249.ch10', '10.1002/9781119283249.ch9'];
+const WILEY_ISBNS = ['isbn:9781119283218', 'isbn:9781119283249'];
+
+const candidatesOf = (cassette: string): SourceCandidate[] =>
+  crossrefWorks(cassette).map((w) => candidateFromCrossref(w)).filter((c): c is SourceCandidate => c !== null);
+
+test('chapters Crossref types "other" are added one by one, each a chapter of its book with no ISBN identity', () => {
+  const root = mkdtempSync(join(tmpdir(), 'pensmith-wiley-add-'));
+  mkdirSync(join(root, '.paper'));
+  for (const doi of WILEY_DOIS) {
+    const r = cli(root, ['add', doi]);
+    assert.equal(r.status, 0, r.out);
+    assert.match(r.out, /pensmith add: added \w+\./, r.out);
+    assert.doesNotMatch(r.out, /already in the library/, r.out);
+  }
+  const lib = JSON.parse(readFileSync(join(root, '.paper', 'LIBRARY.json'), 'utf8')) as Library;
+  assert.equal(lib.entries.length, 3);
+  assert.deepEqual(lib.entries.map((e) => e.DOI).sort(), [...WILEY_DOIS].sort());
+  for (const item of lib.entries) {
+    assert.equal(item.type, 'chapter', item.id);
+    assert.equal(item['container-title'], WILEY_BOOK, item.id);
+    for (const isbn of WILEY_ISBNS) assert.ok(!item.custom.identities.includes(isbn), `${item.id} is not known by ${isbn}: ${item.custom.identities.join(', ')}`);
+    assert.deepEqual(itemIdentities(item).filter((k) => k.startsWith('isbn:')), [], `${item.id} answers to no ISBN`);
+  }
+  const bib = readFileSync(join(root, '.paper', 'CITATIONS.bib'), 'utf8');
+  const entries = bib.split(/^(?=@)/m).filter((b) => b.startsWith('@'));
+  assert.equal(entries.length, 3, bib);
+  for (const e of entries) {
+    assert.match(e, /^@inbook\{/, e);
+    assert.match(e, /booktitle = \{Stem \{Cells\} in \{Birth\} \{Defects\}/, e);
+  }
+});
+
+test('the same three chapters found by research are three works', () => {
+  const found = candidatesOf('wiley-chapters-other-type');
+  assert.equal(found.length, 3);
+  for (const c of found) {
+    assert.equal(c.csl_type, 'chapter', c.doi);
+    assert.equal(c.container_title, WILEY_BOOK, c.doi);
+    assert.deepEqual(candidateIdentities(c).filter((k) => k.startsWith('isbn:')), [], `${c.doi} is not known by its book's ISBN`);
+  }
+  assert.deepEqual(groupCandidates(found).works.map((w) => w.doi), found.map((c) => c.doi));
+  const lib = emptyLibrary();
+  const r = mergeCandidates(lib, found, AT);
+  assert.deepEqual(r.works.map((w) => w.status), ['added', 'added', 'added']);
+  assert.equal(lib.entries.length, 3);
+});
+
+test('a work of no specific type in a container, with its own DOI, is not known by the ISBN it shares with its siblings', () => {
+  const part = (n: number): SourceCandidate => ({
+    source: 'doi.org', id: `10.1000/part${n}`, doi: `10.1000/part${n}`, title: `Part ${n} of the Volume`, authors: [`Roe, ${'ABC'[n]}.`], names: [{ family: 'Roe', given: `${'ABC'[n]}.` }],
+    year: 2020, isbn: '9780262033848', csl_type: 'document', container_title: 'The Volume', retracted: false, last_verified: AT, citekey: `roe2020${n}`, raw: null,
+  });
+  const parts = [part(0), part(1), part(2)];
+  assert.equal(groupCandidates(parts).works.length, 3);
+  const lib = emptyLibrary();
+  assert.deepEqual(mergeCandidates(lib, parts, AT).works.map((w) => w.status), ['added', 'added', 'added']);
+  for (const item of lib.entries) assert.deepEqual(itemIdentities(item).filter((k) => k.startsWith('isbn:')), [], item.id);
+  // The stored item is asked too: an ISBN-only record of the volume is not any of its parts.
+  const volume: SourceCandidate = { source: 'openalex', id: 'W1', title: 'The Volume', authors: ['Roe, A.'], year: 2020, isbn: '9780262033848', csl_type: 'book', retracted: false, last_verified: AT, citekey: 'roe2020', raw: null };
+  assert.deepEqual(mergeCandidates(lib, [volume], AT).works.map((w) => w.status), ['added']);
+  assert.equal(lib.entries.length, 4);
+});
+
+test('a whole book a registry files in a series is still known by its ISBN', () => {
+  // Crossref gives the volume record (type book) its series as its container title.
+  const volume = crossrefWorks('book-chapters').find((w) => w.type === 'book');
+  assert.ok(volume?.['container-title'], 'the recorded volume has a container title');
+  const crossref = candidateFromCrossref(volume!)!;
+  assert.equal(crossref.csl_type, 'book');
+  assert.ok(candidateIdentities(crossref).includes('isbn:9783319245737'), candidateIdentities(crossref).join(', '));
+  const lib = emptyLibrary();
+  mergeCandidates(lib, [crossref], AT);
+  const catalogue: SourceCandidate = {
+    source: 'openalex', id: 'W2', title: crossref.title, authors: ['Navab, Nassir'], year: 2015, isbn: '9783319245737', csl_type: 'book',
+    retracted: false, last_verified: AT, citekey: 'navab2015', raw: null,
+  };
+  const r = mergeCandidates(lib, [catalogue], AT);
+  assert.deepEqual(r.works.map((w) => w.status), ['existing'], 'the catalogue record is the volume');
+  assert.equal(lib.entries.length, 1);
+});
+
+test('imported works of no specific type in a container, each with its own DOI, are not one work through their shared ISBN', async () => {
+  const bib = (n: number): string =>
+    `@misc{part${n}, title = {Part ${n} of the Volume}, author = {Roe, Jane}, booktitle = {The Volume}, year = {2020}, doi = {10.1000/part${n}}, isbn = {978-0-262-03384-8}}\n`;
+  const fromBib = emptyLibrary();
+  const r = await importBibliography(fromBib, bib(1) + bib(2), AT, 'parts.bib');
+  assert.deepEqual(r.works.map((w) => [w.citekey, w.status]), [['part1', 'added'], ['part2', 'added']]);
+
+  const csl = (n: number): Record<string, unknown> => ({
+    id: `part${n}`, type: 'document', title: `Part ${n} of the Volume`, author: [{ family: 'Roe', given: 'Jane' }], issued: { 'date-parts': [[2020]] },
+    'container-title': 'The Volume', DOI: `10.1000/part${n}`, ISBN: '978-0-262-03384-8',
+  });
+  const fromCsl = emptyLibrary();
+  const c = importCslJson(fromCsl, [csl(1), csl(2)], AT, 'parts.json');
+  assert.deepEqual(c.works.map((w) => [w.citekey, w.status]), [['part1', 'added'], ['part2', 'added']]);
+});
+
+// ---------------------------------------------------------------------------
+// A doi.org record (the agencies Crossref and DataCite do not cover) is read
+// by `candidateFromRecord` with the same type rule: only a record typed
+// "other" that sits in a container and carries an ISBN is a chapter of that
+// book. Any other type, "document" included, is kept as the agency typed it.
+// ---------------------------------------------------------------------------
+
+/** The record `pensmith add <doi>` reads from doi.org for a part of "The Volume", typed `type`. */
+function doiOrgRecord(type: string | undefined, n = 1): WorkRecord {
+  return {
+    registry: 'doi.org',
+    doi: `10.1000/part${n}`,
+    title: `Part ${n} of the Volume`,
+    authors: [{ family: 'Roe', given: 'Jane' }],
+    years: [2020],
+    venues: ['The Volume'],
+    journalArticle: false,
+    raw: {
+      ...(type !== undefined ? { type } : {}),
+      author: [{ family: 'Roe', given: 'Jane' }],
+      ISBN: ['978-0-262-03384-8'],
+      publisher: 'MIT Press',
+    },
+  };
+}
+
+const isbnKeys = (c: SourceCandidate): string[] => candidateIdentities(c).filter((k) => k.startsWith('isbn:'));
+
+test('a doi.org record typed "other", in a container and with an ISBN, is a chapter of that book and has no ISBN identity', () => {
+  const c = candidateFromRecord(doiOrgRecord('other'))!;
+  assert.equal(c.csl_type, 'chapter');
+  assert.equal(c.container_title, 'The Volume');
+  assert.equal(c.isbn, '9780262033848', 'the bibliography still prints the book\'s ISBN');
+  assert.deepEqual(isbnKeys(c), [], 'the book\'s ISBN is not an identity of its part');
+  // Its siblings are other works, found through their own DOIs.
+  assert.equal(groupCandidates([c, candidateFromRecord(doiOrgRecord('other', 2))!]).works.length, 2);
+});
+
+test('a doi.org record the agency typed as a whole book keeps its type and its ISBN identity', () => {
+  const c = candidateFromRecord(doiOrgRecord('book'))!;
+  assert.equal(c.csl_type, 'book');
+  assert.deepEqual(isbnKeys(c), ['isbn:9780262033848']);
+  assert.equal(candidateFromRecord(doiOrgRecord('chapter'))!.csl_type, 'chapter');
+});
+
+test('a doi.org record with no specific type is not retyped: a whole report in a series is not made a chapter', () => {
+  for (const type of [undefined, 'document']) {
+    const c = candidateFromRecord(doiOrgRecord(type))!;
+    assert.equal(c.csl_type, 'document', String(type));
+    // The identity guard, not the type, keeps such a part apart from its siblings.
+    assert.deepEqual(isbnKeys(c), [], String(type));
+  }
 });
