@@ -1,4 +1,4 @@
-// tests/intake-assignment-file.test.ts — `pensmith new` reads only the assignment meant.
+// tests/intake-assignment-file.test.ts — `pensmith new` reads only the assignment meant, and only as text.
 //
 // Without --from, intake takes an assignment.txt / .md / .pdf from the
 // project folder. That file can be a symbolic link in a folder someone else
@@ -8,6 +8,11 @@
 // Now a link that leaves the project folder, and anything that is not a
 // regular file once resolved, is refused (exit 2) before anything is read or
 // written; `--from` names a file on purpose and is read as it is.
+//
+// Every assignment that is not a PDF is read as bytes and must be text: a
+// Word file's zip bytes were kept as the assignment and the six questions
+// asked as if it had one. And an empty text file is called empty, never "a
+// scanned or image-only file".
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -147,4 +152,84 @@ test('a link that leads out is refused even beside a plain assignment.txt, which
   assertRefused(r);
   assert.match(r.stderr, /assignment\.md is a symbolic link that leads out/, printed(r));
   assert.equal(existsSync(join(root, '.paper')), false);
+});
+
+// ── 85: the assignment is text ──
+
+/** Written as `name` in a new project folder: `new --from name` is refused, and nothing is written. */
+function assertNotText(name: string, bytes: Buffer): void {
+  const root = tmp('not-text');
+  writeFileSync(join(root, name), bytes);
+  const r = runCli(['new', '--from', name, '--answers', INTAKE_ANSWERS_JSON], root);
+  assertRefused(r);
+  assert.match(r.stderr, /not a text file/, printed(r));
+  assert.match(r.stderr, /\.txt, \.md or \.pdf/, 'it says what to save the assignment as');
+  assert.equal(existsSync(join(root, '.paper')), false, 'nothing is written under .paper/');
+}
+
+const NOT_TEXT: Array<[string, string, Buffer]> = [
+  ['a Word file (a zip)', 'assignment.docx', Buffer.concat([Buffer.from('PK\x03\x04'), Buffer.from([0x14, 0x00, 0x06, 0x00, 0x08, 0x00])])],
+  ['an old Word file (OLE)', 'assignment.doc', Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])],
+  ['a Rich Text file', 'assignment.rtf', Buffer.from('{\\rtf1\\ansi\\deff0 Write about the islands.}')],
+  ['text with a NUL byte', 'assignment.txt', Buffer.from('Write about\0the islands.')],
+  ['UTF-16 text', 'assignment.txt', Buffer.from([0xff, 0xfe, 0x00])],
+  ['bytes that are not UTF-8', 'assignment.txt', Buffer.from([0x57, 0xff, 0x72, 0xfe])],
+];
+for (const [what, name, bytes] of NOT_TEXT) {
+  test(`new --from ${what} is refused as not text, and nothing is written`, () => assertNotText(name, bytes));
+}
+
+test('an assignment.txt found in the folder is read as text too', () => {
+  const root = tmp('found-binary');
+  writeFileSync(join(root, 'assignment.txt'), Buffer.from([0x57, 0xff, 0x72, 0xfe]));
+  const r = runCli(['new', '--answers', INTAKE_ANSWERS_JSON], root);
+  assertRefused(r);
+  assert.match(r.stderr, /not a text file/, printed(r));
+  assert.equal(existsSync(join(root, '.paper')), false);
+});
+
+test('the standard input is read as text too', () => {
+  const root = tmp('stdin');
+  const r = spawnSync(process.execPath, ['--import', TSX_LOADER, PENSMITH_TS, 'new', '--from', '-', '--answers', INTAKE_ANSWERS_JSON], {
+    cwd: root,
+    env: isolatedCliEnv({ ANTHROPIC_API_KEY: undefined, OPENAI_API_KEY: undefined, PENSMITH_NO_LLM: '1', PENSMITH_TEST_CASSETTES: '1' }),
+    input: Buffer.from('PK\x03\x04\0\0 a zip on the standard input'),
+    encoding: 'utf8',
+    timeout: 120_000,
+  });
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stderr, /the standard input/, r.stderr);
+  assert.match(r.stderr, /not a text file/, r.stderr);
+  assert.equal(existsSync(join(root, '.paper')), false);
+});
+
+test('a text file with a byte order mark and non-ASCII text is still read', () => {
+  const root = tmp('utf8');
+  writeFileSync(join(root, 'assignment.txt'), Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('Écrire sur les îles — naïve café.\n', 'utf8')]));
+  const r = runCli(['new', '--answers', INTAKE_ANSWERS_JSON], root);
+  assert.equal(r.status, 0, printed(r));
+  assert.match(readAssignment(root) ?? '', /Écrire sur les îles — naïve café\./);
+});
+
+/** The `pending` line `new` printed (exit 3), parsed. */
+function pendingSummary(r: CliRun): string {
+  assert.equal(r.status, 3, printed(r));
+  return (JSON.parse(r.stdout.trim().split('\n').at(-1)!) as { summary: string }).summary;
+}
+
+test('an assignment.txt holding only whitespace is called empty, not a scanned file', () => {
+  const root = tmp('blank');
+  writeFileSync(join(root, 'assignment.txt'), '  \n\t\n');
+  const r = runCli(['new'], root);
+  const summary = pendingSummary(r);
+  assert.match(summary, /assignment\.txt is empty/, summary);
+  assert.doesNotMatch(printed(r), /scanned|image-only/, printed(r));
+});
+
+test('an empty standard input is called empty, not a scanned file', () => {
+  const root = tmp('empty-stdin');
+  const r = runCli(['new', '--from', '-'], root); // runCli gives the process no standard input
+  const summary = pendingSummary(r);
+  assert.match(summary, /the standard input is empty/, summary);
+  assert.doesNotMatch(printed(r), /scanned|image-only/, printed(r));
 });

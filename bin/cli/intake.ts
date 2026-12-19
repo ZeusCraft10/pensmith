@@ -8,8 +8,10 @@
 //      the one intake added, and stands alone when there is no assignment;
 //      `--thesis ''` clears it. It is kept word for word in .paper/PROJECT.md
 //      before any model sees it. The file found in the folder must be the
-//      project's own regular file: a link that leaves the folder, a folder
-//      and a pipe are refused (--from names a file on purpose).
+//      project's own regular file (a link that leaves the folder, a folder
+//      and a pipe are refused; --from names a file on purpose), and one that
+//      is not a PDF must be UTF-8 text, not a Word, Rich Text or other binary
+//      file.
 //   2. The intake clarifier suggests answers to six questions (topic,
 //      discipline, length, citation style, audience, counterargument) as
 //      structured JSON. It is asked only when an answer is still missing.
@@ -281,11 +283,41 @@ function findAssignmentFile(cwd: string): string | null {
   return file;
 }
 
+/**
+ * An assignment that is not a PDF, as text. A Word file's zip bytes, a Rich
+ * Text file, a file with NUL bytes (binary, or text in a two-byte encoding) and bytes that are not
+ * UTF-8 were kept as the assignment, and the questions asked as if it had one.
+ * Throws IntakeInputError.
+ */
+function assignmentText(bytes: Buffer): string {
+  const kind = bytes.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]))
+    ? 'a zip archive, which is what a Word, OpenDocument or Pages file is'
+    : bytes.subarray(0, 4).equals(Buffer.from([0xd0, 0xcf, 0x11, 0xe0]))
+      ? 'an old Word file'
+      : bytes.subarray(0, 5).toString('latin1') === '{\\rtf'
+        ? 'a Rich Text file'
+        : bytes.includes(0)
+          ? 'binary, or text in a two-byte encoding (it has NUL bytes)'
+          : null;
+  const problem = (why: string): IntakeInputError =>
+    new IntakeInputError(`it is not a text file (${why}). Save the assignment as a .txt, .md or .pdf file (text in UTF-8) and pass that with --from.`);
+  if (kind !== null) throw problem(`it is ${kind}`);
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    throw problem('it holds bytes that are not UTF-8');
+  }
+}
+
 async function readAssignmentFile(file: string): Promise<string> {
-  if (file === '-') return readFileGuardedSync(0, 'utf8');
-  const bytes = readFileGuardedSync(file);
+  const bytes = readFileGuardedSync(file === '-' ? 0 : file);
   // A scanned assignment is reported by intake itself, as an assignment.
-  return file.toLowerCase().endsWith('.pdf') ? extractPdfText(bytes, { warnImageOnly: false }) : bytes.toString('utf8');
+  return isPdfFile(file) ? extractPdfText(bytes, { warnImageOnly: false }) : assignmentText(bytes);
+}
+
+/** Whether `file` (the standard input is `-`) is read as a PDF. */
+function isPdfFile(file: string): boolean {
+  return file !== '-' && file.toLowerCase().endsWith('.pdf');
 }
 
 /** Where a started-over intake's files are kept: .paper/intake-replaced/<time>/. */
@@ -703,6 +735,17 @@ export const intakeCommand = defineCommand({
     };
     if (insideClaudeCode() && (await wouldAskClarifier())) return refuseInsideClaudeCode('pensmith new', ASKS);
 
+    // The file is read, and must be text, before anything is printed or
+    // written: one refused here leaves no .paper/ behind.
+    let fromFile = '';
+    if (file !== null) {
+      try {
+        fromFile = await readBrought(file);
+      } catch (e) {
+        return refuse(`could not read the assignment from ${file === '-' ? 'the standard input' : file}: ${(e as Error).message}`);
+      }
+    }
+
     // PRD §3 disclaimer, before any question or model call.
     process.stdout.write(DISCLAIMER + '\n\n');
     // Where a new paper goes, said once by the run that keeps its first part
@@ -717,19 +760,17 @@ export const intakeCommand = defineCommand({
     await ensurePaperGitignore(root);
 
     // ── 1. The assignment. ──
-    let brought = '';
-    // A file found or named that holds no text (a scanned PDF): said as such.
+    let brought = fromFile;
+    // A file found or named that holds no text (a scanned PDF, or nothing): said as such.
     let unreadable: string | null = null;
+    // Only a PDF is scanned; a text file or the standard input with no text is empty.
+    const scanned = file !== null && isPdfFile(file);
+    const noText = scanned ? 'has no readable text' : 'is empty';
     if (file !== null) {
-      try {
-        brought = await readBrought(file);
-      } catch (e) {
-        return refuse(`could not read the assignment from ${file}: ${(e as Error).message}`);
-      }
       if (brought === '') {
         unreadable = file === '-' ? 'the standard input' : path.basename(file);
         process.stderr.write(
-          `pensmith new: ${unreadable} has no readable text${file.toLowerCase().endsWith('.pdf') ? ' (it looks like a scanned or image-only PDF)' : ''}, ` +
+          `pensmith new: ${unreadable} ${noText}${scanned ? ' (it looks like a scanned or image-only PDF)' : ''}, ` +
             'so it was not used as the assignment.\n',
         );
       } else if (fromArg === undefined) {
@@ -825,7 +866,7 @@ export const intakeCommand = defineCommand({
           await writePending(root, { answers: keptAnswers, settings });
         }
         process.stderr.write(unreadable
-          ? `pensmith new: there is no assignment to start from: ${unreadable} has no readable text. Save the prompt as text ` +
+          ? `pensmith new: there is no assignment to start from: ${unreadable} ${noText}. Save the prompt as text ` +
               '(assignment.txt or .md), or answer "assignment" with --answers.\n'
           : 'pensmith new: there is no assignment to start from. Pass --from <file>, put an assignment.txt, .md or .pdf in this folder, ' +
               'or answer "assignment" with --answers.\n');
@@ -834,7 +875,7 @@ export const intakeCommand = defineCommand({
             pending: 'intake-questions',
             gate: 'intake',
             summary: unreadable
-              ? `${unreadable} has no readable text (a scanned or image-only file); the assignment prompt is needed as text to start the paper.`
+              ? `${unreadable} ${noText}${scanned ? ' (a scanned or image-only file)' : ''}; the assignment prompt is needed as text to start the paper.`
               : 'pensmith needs the assignment prompt to start the paper.',
             questions: [{ id: 'assignment', question: 'What is the assignment prompt? (paste it in full)', suggested: '' }],
             answered: QUESTION_IDS.filter((id) => keptAnswers[id] !== undefined),
