@@ -907,6 +907,8 @@ In wave order. Each task is the area plan's text, with the edits listed under "A
   - `bin/lib/router.ts` is in P2-T14's Files (research rows, a different part of the walk). Merge before T14, or rebase onto it.
   - T07b maps the router's `write` decision to the drafter action and `verify` to a `run` action. That needs no change, but T07b's "a planned section gives the drafter action" test must seed a section with no DRAFT.md.
   - `drafter-request.ts` and `estimator.ts` are in no unmerged task's Files.
+  - Built (the second fix lane): `drafterRequest` now refuses a `planned` or `writing` section that holds a draft, so a test of the core lane that issues the drafter for a planned section with a DRAFT.md in it must issue it with `force` or leave the file out. `tests/submit.test.ts` had four such seeds, now `{ force: true }`.
+  - Built: `Role.prepare` takes an optional third argument, `answering`, which `submit` sets. A role that refuses a section for what is already in its folder must not refuse the answer to an action it issued itself: the drafter's own save, cut short, leaves a `writing` section with a draft in it. The planner and outline roles of T08 and T09 may ignore the argument.
 - **Exit:**
   - The tests pass, and `tests/journey.test.ts`, `tests/router-never-redrafts.test.ts`, `tests/router-table.test.ts`, `tests/dry-run.test.ts` and `tests/next-json.test.ts` stay green.
   - No existing assertion is weakened.
