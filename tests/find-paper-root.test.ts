@@ -146,6 +146,25 @@ test('a named pipe in a .paper/ the search passes over does not hold it up', { s
   assert.deepEqual(JSON.parse(r.stdout), { root: null, passedOver: null });
 });
 
+test('the root STATE.json beside a .paper/ the search passes over is not opened', () => {
+  // The root STATE.json of the layout before v0.3 sits in the folder that
+  // holds .paper/, which its owner and anyone who can write there may swap
+  // for a pipe between the check and the read. A passed-over paper is told by
+  // the files inside its own .paper/, so that file is never read.
+  const shared = mkdtempSync(join(tmpdir(), 'pensmith-find-root-'));
+  mkdirSync(join(shared, '.paper'));
+  writeFileSync(join(shared, 'STATE.json'), STATE);
+  mkdirSync(join(shared, 'mywork'));
+  const owner = statSync(join(shared, '.paper')).uid;
+  assert.deepEqual(searchPaperRoot(join(shared, 'mywork'), { homes: [], uid: owner + 1 }), { root: null, passedOver: null });
+  // The .paper/STATE.json inside it still counts.
+  writeFileSync(join(shared, '.paper', 'STATE.json'), STATE);
+  assert.deepEqual(searchPaperRoot(join(shared, 'mywork'), { homes: [], uid: owner + 1 }), {
+    root: null,
+    passedOver: { dir: shared, why: 'owner' },
+  });
+});
+
 test('the SessionStart hook opened in a subfolder of a paper gives that paper’s context', () => {
   const { deep } = paperAt();
   const res = runHook({ processCwd: tmpdir(), stdin: hookInput(deep), env: { PENSMITH_NO_LLM: '1' } });
