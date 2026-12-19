@@ -37,7 +37,7 @@ import { readOutlineOrThrow } from './outline-read.js';
 import { frontmatterProblem, parseFrontmatter } from './frontmatter.js';
 import { sectionPlan } from './paths.js';
 import { PlanFrontmatterSchema, type PlanFrontmatter } from './schemas/plan-frontmatter.js';
-import { sectionHasAuthorDraft, sectionVerb } from './router.js';
+import { sectionDraftIsAuthors, sectionVerb } from './router.js';
 import { buildWaveGraph, runWave, WaveOverrideError } from './scheduler.js';
 import { EXIT_REFUSED } from './exit-codes.js';
 import type { SectionNode } from './schemas/wave-graph.js';
@@ -211,9 +211,11 @@ export async function runAllSections(
       continue;
     }
     if (!plan) continue;
-    // Read outside the try above: a DRAFT.md that is a link out of .paper/
-    // stops the verb, and is not a PLAN.md that cannot be used.
-    const refusal = draftRefusal(s.n, plan.status, opts.force === true, sectionHasAuthorDraft(paperRoot, s.n, s.slug, plan.status));
+    // Read outside the try above, and for every section whatever its status:
+    // a DRAFT.md that is a link out of .paper/ stops the verb before any
+    // section is handed to the drafter, and is not a PLAN.md that cannot be
+    // used.
+    const refusal = draftRefusal(s.n, plan.status, opts.force === true, sectionDraftIsAuthors(paperRoot, s.n, s.slug));
     if (refusal) skipped.push({ slug: s.slug, n: s.n, status: 'skipped', error: refusal.reason });
     else plans.set(s.slug, plan);
   }

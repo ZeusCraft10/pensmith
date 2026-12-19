@@ -172,6 +172,10 @@ export async function projectEstimate(args: {
         const recorded = status === 'failed' || status === 'unverifiable';
         // A planned section that already has a draft is verified, not drafted
         // over (`plan N --force` leaves the draft beside a planned status).
+        // The draft is read only where that decides: a link out of .paper/ in
+        // any other section's DRAFT.md would be refused here, and the catch
+        // below would return the empty projection, which passes the --yolo
+        // cost-cap pre-flight whatever the rest of the paper costs.
         const hasDraft = sectionHasAuthorDraft(args.paperRoot, n, slug, r.status);
         const steps = recorded
           ? stepsAfter(recordedSectionDecision(args.paperRoot, { n, slug }, status, r.assignedSources))

@@ -255,15 +255,30 @@ export function sectionVerb(status: string, hasDraft = false): 'plan' | 'write' 
 }
 
 /**
+ * Whether section `n` has a draft that someone may have written: a DRAFT.md
+ * that is not absent, blank or placeholder text. It is read whatever the
+ * section's status. The two writes read it this way (a wave write and the
+ * drafter's request), so a DRAFT.md that is a link out of `.paper/` stops the
+ * verb in any section, before a model is asked for anything: read only where
+ * the status needs it, a wave write drafted the sections around a drafted
+ * section's link, and `write N --force` sent its request before the refusal at
+ * the read of the old draft. Throws only to refuse a link out of `.paper/`.
+ */
+export function sectionDraftIsAuthors(paperRoot: string, n: number, slug: string): boolean {
+  return isAuthorDraft(readFileOrNullSync(sectionDraft(n, slug, paperRoot), 'utf8'));
+}
+
+/**
  * Whether section `n`, whose PLAN.md has `status`, has a draft that someone
- * may have written and that its status would have written over: a DRAFT.md
- * that is not absent, blank or placeholder text. DRAFT.md is read only where
- * it changes sectionVerb, so a section already drafted, or not yet planned, is
- * never read here. Throws only to refuse a link out of `.paper/`.
+ * may have written and that its status would have written over (see
+ * sectionDraftIsAuthors). DRAFT.md is read only where it changes sectionVerb,
+ * so a section already drafted, or not yet planned, is never read here. The
+ * router and the cost estimate ask this: they route and price from it, and
+ * must not be stopped, or emptied, by a link in a draft that decides nothing.
  */
 export function sectionHasAuthorDraft(paperRoot: string, n: number, slug: string, status: string): boolean {
   if (sectionVerb(status, true) === sectionVerb(status)) return false;
-  return isAuthorDraft(readFileOrNullSync(sectionDraft(n, slug, paperRoot), 'utf8'));
+  return sectionDraftIsAuthors(paperRoot, n, slug);
 }
 
 /**

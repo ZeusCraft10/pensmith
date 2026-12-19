@@ -20,7 +20,7 @@ import type { lastCheckedOutline } from './outline-read.js';
 import { paperDir } from './paths.js';
 import { isNoLlmMode, isPlaceholderParsed } from './placeholder.js';
 import { sectionEntry } from './plan-store.js';
-import { sectionHasAuthorDraft } from './router.js';
+import { sectionDraftIsAuthors } from './router.js';
 import { StyleProfileSchema, type StyleProfile } from './schemas/style.js';
 import { sourceContext } from './source-context.js';
 import { styleMatchToVoiceHint } from './style-match.js';
@@ -160,7 +160,9 @@ export async function drafterRequest(
     return { refused: { code: 'plan_unusable', reason: `${unusablePlanReason(n, e)}.` } };
   }
   const status = plan?.frontmatter.status ?? 'stub';
-  const hasDraft = sectionHasAuthorDraft(paperRoot, n, slug, status) && !(answering && status === 'writing');
+  // DRAFT.md is read whatever the status: a link out of .paper/ in it stops
+  // the request here, before a forced one is built and sent.
+  const hasDraft = sectionDraftIsAuthors(paperRoot, n, slug) && !(answering && status === 'writing');
   const refusal = draftRefusal(n, status, force, hasDraft);
   if (refusal !== null) return { refused: { ...refusal, reason: `${refusal.reason}.` } };
   // No PLAN.md reads as a stub, which draftRefusal always refuses.
