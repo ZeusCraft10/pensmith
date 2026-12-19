@@ -674,10 +674,12 @@ export async function dispatch(argv: string[] = process.argv.slice(2)): Promise<
  * Run a plumbing command. Its words are read by the rules every command is
  * read by (a flag it does not take is refused, the global flags may come
  * before or after it), and then it is run as it stands. It is the loop's own
- * step, taken wherever the loop runs, so nothing here asks which host this
- * is, routes to a next step, projects a cost or moves an older paper's files.
- * `--help` prints its usage, a dry run says what it would do and runs
- * nothing, and `--estimate` is refused: there is no model call to price.
+ * step, taken wherever the loop runs, so nothing here routes to a next step,
+ * projects a cost or moves an older paper's files. Below a paper the search
+ * passed over it is refused as every verb is (the remedy's words are for the
+ * host it runs in). `--help` prints its usage, a dry run says what it would
+ * do and runs nothing, and `--estimate` is refused: there is no model call to
+ * price.
  */
 async function dispatchPlumbing(verb: PlumbingVerb, argv: string[], wordAt: number): Promise<void> {
   const { command: cmd, dryRun } = await PLUMBING_LOADERS[verb]();

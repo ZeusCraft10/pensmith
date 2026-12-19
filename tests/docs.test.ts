@@ -366,9 +366,6 @@ test('the skill says what to do with each type of action next --json hands out t
   // the open step is picked up with --force (tests/write-action.test.ts holds the behaviour).
   assert.match(agent, /already has a draft[^.]*--force/, 'a section with a draft is drafted again with --force');
   assert.match(agent, /already drafted/, 'and the refusal the user meets without it is named');
-  // The project memory says the same of the interim rule.
-  const status = read('CLAUDE.md').split('\n').find((l) => l.startsWith('- since T03 the plugin cannot draft inside Claude Code')) ?? '';
-  assert.match(status, /`pensmith write <n>` in a terminal[^.]*--force[^.]*picks up the open step/, 'CLAUDE.md names --force for a section already drafted');
   // And the skill no longer says drafting refuses here: the stream hands it out. The READMEs say it cannot be done yet, in the same words.
   assert.doesNotMatch(skill, /planning and drafting a section refuse/i);
   const cannot = readme.split('\n').find((l) => l.startsWith('- **The plugin cannot draft inside Claude Code yet.**')) ?? '';

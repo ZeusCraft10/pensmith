@@ -2,7 +2,9 @@
 // a command is run from in each.
 //
 // findPaperRoot takes the nearest paper at or above the current folder
-// (bin/lib/paths.ts). tests/find-paper-root.test.ts holds the search to every
+// (bin/lib/paths.ts), except that a paper in the home folder is taken only
+// from the home folder itself, and one whose .paper/ belongs to another user
+// only when it is the start folder's own. tests/find-paper-root.test.ts holds the search to every
 // layout listed here, and the tests of the worker's work folder
 // (tests/write-action.test.ts) walk the same list: the plugin's guard decides
 // by the path alone, and in some of these layouts it will not let a worker
