@@ -10,9 +10,13 @@
 //     dash: an en dash, an em dash, a figure dash): the sign itself must be
 //     kept, so "was 0.42" is not "was –0.42". A dash right after a letter or a
 //     digit is a range's or a compound's ("12–15", "COVID-19", "3--20"), and so
-//     is a typographic dash right after a percent or degree sign, a closing
-//     bracket or a marker ("5%–10%", "(Table 1)—42 percent"): they sign
-//     nothing. A range may end in a negative number ("5–-20");
+//     is a typographic dash right after a percent or degree sign or a closing
+//     bracket ("5%–10%", "(Table 1)—42 percent"), and an em dash that stands
+//     right against a marker ("[12]—42 percent"): they sign nothing. After a
+//     space or a line break a dash is a sign, a marker's included ("[12]
+//     –0.42", a page number's line and then "–0.42"), and so is an en dash
+//     against a marker ("women,³–0.42"). A range may end in a negative number
+//     ("5–-20");
 //   - a word hyphenated across a line break ("trans-\nformer");
 //   - word spacing, a bounded number of times per quotation: pdf.js runs words
 //     together ("isto findholesin"), and a scan or a font's kerning splits
@@ -150,11 +154,16 @@ const markKey = (token: string): string =>
 const unbreak = (text: string): string =>
   text.replace(PRIVATE_MARK_CHARS, ' ').replace(SOFT_HYPHEN, '').replace(INVISIBLE, '').replace(SPACED_MARK, '');
 
+/** Whether a UTF-16 unit is a dash that sets a clause off (an em dash or a horizontal bar). */
+const isSetOffDash = (unit: number): boolean => unit === 0x2014 || unit === 0x2015;
+
 /**
- * A text with its reference and superscript markers as marker tokens. For a
- * quotation, bit i of `plainDigits` reads its i-th superscript as the plain
- * digit pdf.js extracts instead ("m²" as "m2"), and a number on a line of its
- * own is left out, as it always was; in a source it is a marker.
+ * A text with its reference and superscript markers as marker tokens. A
+ * reference marker keeps no space on its right where an em dash stood right
+ * against it, so that the tokenizer can tell that dash from one after a space.
+ * For a quotation, bit i of `plainDigits` reads its i-th superscript as the
+ * plain digit pdf.js extracts instead ("m²" as "m2"), and a number on a line of
+ * its own is left out, as it always was; in a source it is a marker.
  */
 function clean(text: string, role: 'source' | 'quote', plainDigits = 0): string {
   let n = 0;
@@ -162,7 +171,8 @@ function clean(text: string, role: 'source' | 'quote', plainDigits = 0): string 
     .replace(SUPERSCRIPT_MARKER, (m) => ((plainDigits >> n++) & 1 ? m : markToken(m)))
     .normalize('NFKC')
     .replace(/−/g, '-')
-    .replace(REFERENCE_MARKER, (m) => ` ${markToken(m.slice(1, -1))} `)
+    .replace(REFERENCE_MARKER, (m, at: number, whole: string) =>
+      ` ${markToken(m.slice(1, -1))}${isSetOffDash(whole.charCodeAt(at + m.length)) ? '' : ' '}`)
     .replace(NUMBER_LINE, (m) => (role === 'source' ? markToken(m) : ''));
 }
 
@@ -175,11 +185,17 @@ const DASH = String.raw`\-\u2010-\u2015`;
 // A dash that follows a letter or a digit, or a run of hyphens that does, is
 // the dash of a range or a compound ("12-15", "COVID-19", "3--20"), not a sign.
 const AFTER_WORD = String.raw`[\p{L}\p{N}]|[\p{L}\p{N}]-+`;
-// A percent, degree or closing bracket, or a marker token (spaces aside),
-// ends what stands before it: a typographic dash after it joins or sets off
-// ("5%–10%", "(Table 1)—42 percent"), it does not sign. A hyphen or a
-// minus sign there stays a sign, as it always was: "(mmol/L)−0.42".
-const AFTER_CLOSER = String.raw`[%‰°)\]]|\uE001\s*`;
+// A percent, degree or closing bracket ends what stands before it: a typographic
+// dash after it joins or sets off ("5%–10%", "(Table 1)—42 percent"), it does
+// not sign. A hyphen or a minus sign there stays a sign, as it always was:
+// "(mmol/L)−0.42". A marker token closes what stands before it only for an em
+// dash with nothing between ("[12]—42 percent", "improved.³—42 percent"): an
+// en dash is how a minus sign is printed, so "women,³–0.42" is signed, and after
+// a space or a line break nothing is closed: "[12] –0.42" and a page number's
+// line and then "–0.42" are signed. `clean` pads a reference marker with a
+// space, except before an em dash that stood against it, so that this
+// lookbehind reads the original's adjacency and not the padding.
+const AFTER_CLOSER = String.raw`[%‰°)\]]|\uE001(?=[\u2014\u2015])`;
 // A word (letters, with any combining marks), a number (with a sign when the
 // dashes before it are not a range's, and with its decimal or thousands
 // separators), or a symbol whose loss changes a statement (50% / 50, p < .05).

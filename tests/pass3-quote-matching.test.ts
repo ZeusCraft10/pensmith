@@ -411,6 +411,73 @@ test('a dash after a percent sign, a degree sign or a closing bracket is no sign
   assert.equal(verdict('rates of 5%\u201310% were seen in the trial', 'Rates of 5% \u221210% were seen in the trial.'), 'NOT_FOUND');
 });
 
+// A reference marker or a superscript ends what stands before it only for a
+// dash that stands right against it ("[12]—42 percent"). Text extraction puts a
+// space, or a page break and a page number, between a marker and the number
+// that follows, and a dash after that space is the number's minus sign: an en
+// dash is how a table or a results paragraph prints it.
+test('a minus sign after a space, a line break or a page number that follows a marker is a sign', () => {
+  const cases: Array<[source: string, dropped: string[], kept: string[]]> = [
+    [
+      'Smith et al. [12] \u20130.42 (95% CI \u20130.61 to \u20130.23) favours treatment.',
+      ['Smith et al. [12] 0.42 (95% CI \u20130.61 to \u20130.23)'],
+      ['Smith et al. [12] \u20130.42 (95% CI \u20130.61 to \u20130.23)', 'Smith et al. [12] -0.42 (95% CI -0.61 to \u22120.23)', 'Smith et al. [12] \u22120.42 (95% CI \u20130.61 to \u20130.23)', '\u20130.42 (95% CI \u20130.61 to \u20130.23) favours treatment'],
+    ],
+    [
+      'The pooled estimate was lower in women,\u00B3 \u20130.42 units at week 26.',
+      ['the pooled estimate was lower in women,\u00B3 0.42 units at week 26'],
+      ['the pooled estimate was lower in women,\u00B3 \u20130.42 units at week 26', 'the pooled estimate was lower in women,\u00B3 -0.42 units at week 26', 'the pooled estimate was lower in women,\u00B3 \u22120.42 units at week 26', '\u20130.42 units at week 26'],
+    ],
+    [
+      'The adjusted coefficient was\n12\n\u20130.42 units at week 26.',
+      ['the adjusted coefficient was 0.42 units at week 26'],
+      ['the adjusted coefficient was \u20130.42 units at week 26', 'the adjusted coefficient was -0.42 units at week 26', 'the adjusted coefficient was \u22120.42 units at week 26'],
+    ],
+    [
+      'The slope per m\u00B2 \u20130.42 units was steady at week 26.',
+      ['the slope per m\u00B2 0.42 units was steady at week 26'],
+      ['the slope per m\u00B2 \u20130.42 units was steady at week 26', 'the slope per m\u00B2 -0.42 units was steady at week 26'],
+    ],
+    [
+      'The value of R\u00B2 \u20130.42 units was steady at week 26.',
+      ['the value of R\u00B2 0.42 units was steady at week 26'],
+      ['the value of R\u00B2 \u20130.42 units was steady at week 26', 'the value of R\u00B2 -0.42 units was steady at week 26'],
+    ],
+  ];
+  for (const [source, dropped, kept] of cases) {
+    for (const q of dropped) assert.equal(matchQuote(q, source).found, false, `sign dropped: ${q}`);
+    for (const q of kept) assert.equal(matchQuote(q, source).found, true, `sign kept: ${q}`);
+  }
+});
+
+// An en dash is how a minus sign is printed; only an em dash sets a clause off.
+// So an en dash right against a marker is a sign too, as it is after a space.
+test('an en dash right against a marker is a minus sign, and an em dash is not', () => {
+  const reference = 'The estimate [12]\u20130.42 units was the mean change at week 26.';
+  assert.equal(matchQuote('the estimate [12] 0.42 units was the mean change at week 26', reference).found, false);
+  assert.equal(matchQuote('the estimate [12]\u20130.42 units was the mean change at week 26', reference).found, true);
+  assert.equal(matchQuote('the estimate [12]-0.42 units was the mean change at week 26', reference).found, true);
+  assert.equal(matchQuote('the estimate [12]\u20130.42 units was the mean change at week 26', 'The estimate [12] 0.42 units was the mean change at week 26.').found, false);
+  const superscript = 'The pooled estimate was lower in women,\u00B3\u20130.42 units at week 26.';
+  assert.equal(matchQuote('the pooled estimate was lower in women,\u00B3 0.42 units at week 26', superscript).found, false);
+  assert.equal(matchQuote('the pooled estimate was lower in women,\u00B3\u20130.42 units at week 26', superscript).found, true);
+  // An em dash there sets off what follows, so a quotation may leave it out.
+  assert.equal(verdict('42 percent of patients responded to treatment', 'Most improved [12]\u201442 percent of patients responded to treatment.'), 'OK');
+  assert.equal(verdict('42 percent of patients responded to treatment', 'Most improved.\u00B3\u201442 percent of patients responded to treatment.'), 'OK');
+  assert.equal(verdict('42 percent of patients responded to treatment', 'Most improved [12]\u201542 percent of patients responded to treatment.'), 'OK');
+});
+
+test('a quotation cannot add a minus sign after a space that follows a marker', () => {
+  const source = 'The estimate [12] 0.42 units was the mean change at week 26.';
+  for (const d of ['-', '\u2212', '\u2013', '\u2014']) {
+    assert.equal(matchQuote(`the estimate [12] ${d}0.42 units was the mean change at week 26`, source).found, false, `U+${d.charCodeAt(0).toString(16)}: sign added after a marker`);
+  }
+  const superscript = 'The pooled estimate was lower in women,\u00B3 0.42 units at week 26.';
+  assert.equal(matchQuote('the pooled estimate was lower in women,\u00B3 \u20130.42 units at week 26', superscript).found, false);
+  const pageBreak = 'The adjusted coefficient was\n12\n0.42 units at week 26.';
+  assert.equal(matchQuote('the adjusted coefficient was \u20130.42 units at week 26', pageBreak).found, false);
+});
+
 // Only a typographic dash is read as a range's or a clause's after a closing
 // bracket, a percent or a degree sign. A hyphen or a minus sign there was a
 // sign before, and a quotation may still not drop it.
