@@ -258,15 +258,12 @@ test('quotes: a single mark typed as a character reference holds no quotation op
   // Pandoc opens a quotation at a typed `‘` before a clipped word or a
   // decade, and may hold one open whose closer stands inside emphasis; then
   // a `'` after emphasis is read as opening a quotation. At a reference it
-  // opens none, so that `'` is an apostrophe, as with no mark before it.
+  // opens none, so that `'` is an apostrophe, as with no mark before it, and
+  // the one quotation read is the one from the mark to its closer.
   const tail = "*Nature*'s editors said it helped all of the authors' work [@k].";
-  for (const md of [
-    `We met &lsquo;em at the fair, and ${tail}`,
-    `In the &#8216;90s the ${tail}`,
-    `In the 90s the ${tail}`,
-  ]) {
-    assert.deepEqual(quotes(md), [], md);
-  }
+  const said = "em at the fair, and *Nature*'s editors said it helped all of the authors";
+  assert.deepEqual(quotes(`We met &lsquo;${said}' work [@k].`).map(([text]) => text), [said]);
+  assert.deepEqual(quotes(`In the 90s the ${tail}`), []);
   assert.deepEqual(
     quotes(`He wrote &lsquo;the *first&rsquo; step* was hard, and ${tail}`).map(([text]) => text),
     ['the *first'],
@@ -275,6 +272,32 @@ test('quotes: a single mark typed as a character reference holds no quotation op
   // Typed, the mark may open a quotation Pandoc holds open, so the `'` after
   // emphasis opens one the grammar checks.
   assert.deepEqual(quotes(`We met ‘em at the fair, and ${tail}`).map(([text]) => text), ['s editors said it helped all of the authors']);
+});
+
+test('quotes: an opening single mark typed as a reference is read before a clipped word, where a typed apostrophe is not', () => {
+  // `&lsquo;` is the opening mark the author chose (`&rsquo;` is the
+  // apostrophe), and the export prints it as one. The quotation from it to
+  // its closer is read, so that words made up after a clipped word cannot
+  // pass for prose; the same word after a typed `'` or a reference to the
+  // straight one is an apostrophe.
+  const words = 'n points in the plane contains either ℓ collinear points';
+  for (const open of ['&lsquo;', '&#8216;', '&#x2018;']) {
+    assert.deepEqual(quotes(`The authors write ${open}${words}' [@k].`), [[words, ['k']]], open);
+  }
+  for (const [md, text] of [
+    [`&lsquo;Tis said in the U.S.'${Q}' [@k].`, `Tis said in the U.S.'${Q}`],
+    [`He wrote &lsquo;em *first step*'${Q}' work [@k].`, `em *first step*'${Q}`],
+    [`In the &#8216;90s the authors' work [@k] says ${Q}.`, '90s the authors'],
+  ] as const) {
+    assert.deepEqual(quotes(md).map(([found]) => found).slice(0, 1), [text], md);
+  }
+  for (const md of [
+    `The authors write 'n points in the plane contains either' [@k].`,
+    `Read &rsquo;em and &rsquo;Tis as written, and the &rsquo;90s ${Q} [@k].`,
+    `Read &#39;em and &apos;Tis as written [@k].`,
+  ]) {
+    assert.deepEqual(quotes(md), [], md);
+  }
 });
 
 test('quotes: a block quote in a list item, at any marker, is a block quotation', () => {

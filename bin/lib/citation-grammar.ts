@@ -3391,7 +3391,11 @@ function quotesIn(
     // Pandoc opens no quotation at a mark typed as a reference, so it holds
     // none open from there.
     const pandocMayOpen = !reference;
-    if (single && CLIPPED_WORD.test(md.slice(i + width, i + width + 7))) {
+    // A `‘` typed as a reference is the opening mark the author chose, not a
+    // clipped word's apostrophe (that is `&rsquo;`): the export prints it as
+    // an opening mark, and the quotations read in Pandoc's printed prose take
+    // it as one before any word, so it is read like any other here.
+    if (single && !(reference && open === '‘') && CLIPPED_WORD.test(md.slice(i + width, i + width + 7))) {
       if (pandocMayOpen) holdToCloser(i);
       continue;
     }
