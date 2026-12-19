@@ -160,7 +160,7 @@ export async function drafterRequest(
     return { refused: { code: 'plan_unusable', reason: `${unusablePlanReason(n, e)}.` } };
   }
   const status = plan?.frontmatter.status ?? 'stub';
-  const hasDraft = sectionHasAuthorDraft(paperRoot, n, slug) && !(answering && status === 'writing');
+  const hasDraft = sectionHasAuthorDraft(paperRoot, n, slug, status) && !(answering && status === 'writing');
   const refusal = draftRefusal(n, status, force, hasDraft);
   if (refusal !== null) return { refused: { ...refusal, reason: `${refusal.reason}.` } };
   // No PLAN.md reads as a stub, which draftRefusal always refuses.

@@ -19,7 +19,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { pensmithDataDir, sectionPlan } from '../bin/lib/paths.js';
+import { pensmithDataDir, sectionDraft, sectionPlan } from '../bin/lib/paths.js';
+import { noLlmPlaceholderText } from '../bin/lib/placeholder.js';
 import { estimateCost } from '../bin/lib/pricing.js';
 import { isolatedCliEnv } from './lib/cli-env.js';
 import { writeVerificationFixture } from './lib/verification-fixture.js';
@@ -281,11 +282,11 @@ test('estimate: a planned or writing section that already has a draft is priced 
   // to planned. Bare `pensmith` verifies that draft, and `write` leaves it.
   const projectEstimate = await loadProject();
   const root = paperWith(['planned', 'writing', 'planned', 'planned', 'planned']);
-  const draft = (n: number, text: string): void => writeFileSync(join(dirname(sectionPlan(n, `s${n}`, root)), 'DRAFT.md'), text);
+  const draft = (n: number, text: string): void => writeFileSync(sectionDraft(n, `s${n}`, root), text);
   draft(1, 'My own words about the topic.\n');
   draft(2, 'My own words about the topic.\n');
   draft(4, '\n');
-  draft(5, '[PENSMITH_NO_LLM placeholder — Write section 5.]\n');
+  draft(5, noLlmPlaceholderText('Write section 5.') + '\n');
   const bare = await projectEstimate({ paperRoot: root, sessionCapUsd: 5 });
   assert.deepEqual(bare.rows.map((r) => r.step), ['verify §1', 'verify §2', 'write §3', 'verify §3', 'write §4', 'verify §4', 'write §5', 'verify §5', 'done']);
   const write = await projectEstimate({ paperRoot: root, sessionCapUsd: 5, verb: 'write' } as never);

@@ -69,16 +69,14 @@ const STEP_ROLE: Readonly<Record<Step, LlmRole>> = {
 
 const SECTION_PIPELINE: readonly Step[] = ['plan', 'write', 'verify'];
 
-/** What a planned section that already has a draft is left to: the draft is checked, not written over. */
-const CHECK_DRAFT: readonly Step[] = ['verify'];
-
 /**
  * The steps a section still needs: from the verb the router would run for its
  * PLAN.md status to the end of the pipeline. No PLAN.md counts as 'stub',
- * and a status pensmith does not know as the whole pipeline.
+ * and a status pensmith does not know as the whole pipeline. A planned section
+ * that already has a draft (`hasDraft`) is verified, not drafted over.
  */
-function remainingSteps(status: string | null): readonly Step[] {
-  const verb = sectionVerb(status ?? 'stub');
+function remainingSteps(status: string | null, hasDraft: boolean): readonly Step[] {
+  const verb = sectionVerb(status ?? 'stub', hasDraft);
   if (verb === 'verified') return [];
   return SECTION_PIPELINE.slice(verb === null ? 0 : SECTION_PIPELINE.indexOf(verb));
 }
@@ -174,14 +172,12 @@ export async function projectEstimate(args: {
         const recorded = status === 'failed' || status === 'unverifiable';
         // A planned section that already has a draft is verified, not drafted
         // over (`plan N --force` leaves the draft beside a planned status).
-        const hasDraft = sectionHasAuthorDraft(args.paperRoot, n, slug);
+        const hasDraft = sectionHasAuthorDraft(args.paperRoot, n, slug, r.status);
         const steps = recorded
           ? stepsAfter(recordedSectionDecision(args.paperRoot, { n, slug }, status, r.assignedSources))
           : needsRealPlan(r)
             ? SECTION_PIPELINE
-            : hasDraft && sectionVerb(r.status) === 'write'
-              ? CHECK_DRAFT
-              : remainingSteps(status);
+            : remainingSteps(status, hasDraft);
         // A wave write drafts what runAllSections does (draftRefusal), and
         // never a PLAN.md it cannot read or a placeholder one.
         const waveDrafts = draftRefusal(n, r.status, false, hasDraft) === null && !needsRealPlan(r);

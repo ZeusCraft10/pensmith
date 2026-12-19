@@ -120,11 +120,9 @@ export interface DraftRefusal {
  * only with --force.
  */
 export function draftRefusal(n: number, status: string, force: boolean, hasDraft: boolean): DraftRefusal | null {
-  const verb = sectionVerb(status);
-  if (verb === 'plan') return { code: 'no_plan', reason: `it has no plan yet; run \`pensmith plan ${n}\` first` };
-  if (force) return null;
-  if (verb === 'write') {
-    if (!hasDraft) return null;
+  if (sectionVerb(status) === 'plan') return { code: 'no_plan', reason: `it has no plan yet; run \`pensmith plan ${n}\` first` };
+  if (force || sectionVerb(status, hasDraft) === 'write') return null;
+  if (sectionVerb(status) === 'write') {
     return {
       code: 'already_drafted',
       reason: `it already has a draft, and its plan changed after the section was drafted (status ${status}); nothing was changed. ` +
@@ -215,7 +213,7 @@ export async function runAllSections(
     if (!plan) continue;
     // Read outside the try above: a DRAFT.md that is a link out of .paper/
     // stops the verb, and is not a PLAN.md that cannot be used.
-    const refusal = draftRefusal(s.n, plan.status, opts.force === true, sectionHasAuthorDraft(paperRoot, s.n, s.slug));
+    const refusal = draftRefusal(s.n, plan.status, opts.force === true, sectionHasAuthorDraft(paperRoot, s.n, s.slug, plan.status));
     if (refusal) skipped.push({ slug: s.slug, n: s.n, status: 'skipped', error: refusal.reason });
     else plans.set(s.slug, plan);
   }
