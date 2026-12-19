@@ -88,7 +88,8 @@ export type SubmitOutcome =
 
 const refused = (code: SubmitRefusalCode, message: string): SubmitOutcome => ({ kind: 'refused', code, message });
 
-const ASK_AGAIN = 'Ask for the next action again.';
+/** The way on `submit` names after a refusal; it means nothing to a terminal's `write`, which strips it. */
+export const ASK_AGAIN = 'Ask for the next action again.';
 
 // ---- step 4: the file ----
 

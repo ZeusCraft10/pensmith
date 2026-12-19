@@ -40,7 +40,7 @@
 
 import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
 import path from 'node:path';
-import { WORK_BRIEF, isWorkOutputName, workFolderFile } from '../bin/lib/paths.js';
+import { WORK_BRIEF, isWorkOutputName, pensmithSessionsDir, workFolderFile } from '../bin/lib/paths.js';
 
 /** One file-tool call, with its path already resolved (resolveToolPath). */
 export interface GuardCall {
@@ -227,6 +227,22 @@ export function resolveToolPath(given: string): Pick<GuardCall, 'given' | 'entry
 /** The real path of the folder `dir`, for comparing with a resolved tool path; null stays null. */
 export function resolveFolder(dir: string | null): string | null {
   return dir === null ? null : realTarget(path.resolve(dir));
+}
+
+/**
+ * What the rules need to know about this machine, as the guard is told it:
+ * the engine asks the guard's own rules whether a worker may write
+ * (bin/lib/actions/store.ts), so both build it here.
+ */
+export function guardPlace(): GuardPlace {
+  let sessions: string | null;
+  try {
+    sessions = pensmithSessionsDir();
+  } catch {
+    // Windows with LOCALAPPDATA unset: pensmith cannot find the folder either, so nothing is kept there.
+    sessions = null;
+  }
+  return { sep: path.sep, sessionsDir: resolveFolder(sessions) };
 }
 
 /** One hook input, read as far as the guard needs it. */

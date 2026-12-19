@@ -31,6 +31,7 @@ import { updatePlanFrontmatter } from '../lib/plan-status.js';
 import { SectionDraftSchema, type SectionDraft } from '../lib/drafter-input.js';
 import { drafterReads, drafterRequest, type DrafterReads } from '../lib/drafter-request.js';
 import { closeRefusedWork, runToEnd } from '../lib/actions/run-agent.js';
+import { ASK_AGAIN } from '../lib/actions/submit.js';
 import { runAllSections } from '../lib/write-orchestrator.js';
 import { lastCheckedOutline, readOutline } from '../lib/outline-read.js';
 import type { SectionNode } from '../lib/schemas/wave-graph.js';
@@ -184,9 +185,9 @@ async function writeOneSection(
       );
     case 'refused':
       // The paper changed under the action while the model wrote, or its brief did.
-      throw new DraftRefusedError(`not drafted, and nothing was saved: the answer could not be handed in (${outcome.message.replace(/\s*Ask for the next action again\.$/, '')})`);
-    case 'repair':
-      throw new Error('a draft that is to be repaired was not sent back');
+      throw new DraftRefusedError(
+        `not drafted, and nothing was saved: the answer could not be handed in (${outcome.message.endsWith(ASK_AGAIN) ? outcome.message.slice(0, -ASK_AGAIN.length).trimEnd() : outcome.message})`,
+      );
   }
 }
 

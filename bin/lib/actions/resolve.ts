@@ -72,11 +72,25 @@ import { claudeSessionId, insideClaudeCode } from '../host.js';
 import { lastCheckedOutline } from '../outline-read.js';
 import { paperDir, sectionFolderName, sectionVerification, workFolderNames } from '../paths.js';
 import { decisionFlags, resolveNextAction, type DoneCode, type RouterDecision } from '../router.js';
+import { resolveSectionSlug } from '../section-slug.js';
 import type { Ux02Verb } from '../verbs.js';
-import { attentionStop, continueOn, redo, replan, retry, sectionWords, whereAmI } from './attention.js';
-import { roleNamed, type Role, type RoleName, type RoleRequest, type SectionRef } from './roles.js';
+import { attentionStop, continueOn, retry, sectionWords, whereAmI, workWhere } from './attention.js';
+import { roleNamed, type Refusal, type Role, type RoleName, type RoleRequest, type SectionRef } from './roles.js';
 import { questionFor } from './show.js';
-import { allActionRecords, answerWritten, guardRefusesWork, hasOpenAction, issueAgentAction, outputFile, recordFile, scopeRecords, type ActionRecord } from './store.js';
+import {
+  allActionRecords,
+  answerWritten,
+  byIssue,
+  guardRefusesWork,
+  hasOpenAction,
+  issueAgentAction,
+  openActionRecords,
+  outputFile,
+  recordFile,
+  requestOf,
+  scopeRecords,
+  type ActionRecord,
+} from './store.js';
 import type { Action, GateAction, RunAction, StopAction, UserCan } from './types.js';
 
 /**
@@ -134,13 +148,9 @@ export interface QuestionIssue {
  * brief and a record and can change the section's status, so only
  * `next --json` does it (issueResolved). Never printed.
  */
-export interface PendingAgent {
+export interface PendingAgent extends RoleRequest {
   type: 'pending_agent';
   role: RoleName;
-  /** The section the work is for; null for the paper as a whole. */
-  section: SectionRef | null;
-  /** Whether it does again what was already done (a section drafted before). */
-  force: boolean;
 }
 
 /** The next step as this file answers it: an action to print, or a model's work to issue first. */
@@ -181,7 +191,7 @@ export interface EngineStep {
  * own (a question, an issued agent action, any other stop).
  */
 export function stepOf(action: NextAction): EngineStep | null {
-  if (action.type === 'pending_agent') return pendingRole(action).terminal(requestOfPending(action));
+  if (action.type === 'pending_agent') return roleOf(action.role).terminal(action);
   if (action.type === 'run') return { verb: action.verb, args: action.args };
   if (action.type !== 'stop' || action.reason !== 'needs_terminal') return null;
   const there = action.user_can.find((c) => c.where === 'terminal');
@@ -222,17 +232,18 @@ function needsModel(step: string, verb: Ux02Verb, args: string[]): StopAction {
 
 // ---- a model's work ----
 
-/** The role of `pending`, which the resolver named itself. */
-function pendingRole(pending: PendingAgent): Role {
-  const role = roleNamed(pending.role);
-  if (role === null) throw new Error(`no role is named ${JSON.stringify(pending.role)}`);
+/** The role named `name`, which the resolver named itself. */
+function roleOf(name: RoleName): Role {
+  const role = roleNamed(name);
+  if (role === null) throw new Error(`no role is named ${JSON.stringify(name)}`);
   return role;
 }
 
-const requestOfPending = (pending: PendingAgent): RoleRequest => ({ section: pending.section, force: pending.force });
-
 /** What the stream says of a model's work, issued or not: the role, and the section's number. */
-const modelWork = (role: string, n: number | undefined): string => `${role}${n === undefined ? '' : `, section ${n}`}`;
+export const modelWork = (role: string, n: number | undefined): string => `${role}${n === undefined ? '' : `, section ${n}`}`;
+
+/** The action for the next step as it is when nothing but the step itself decided it: no router decision behind it. */
+const withoutDecision = (action: NextAction, section: string | null = null): Resolved => ({ action, section, decision: null });
 
 /**
  * The stop for work whose worker the plugin's guard would not let write its
@@ -255,38 +266,40 @@ function workFolderRefused(role: Role, request: RoleRequest): StopAction {
   };
 }
 
+/** The work of `role` for `section` (null for the paper's own), to be issued. */
+const pendingAgent = (role: RoleName, section: SectionRef | null, force: boolean): PendingAgent => ({ type: 'pending_agent', role, section, force });
+
+/** The outline as the verbs that work on one section read it (`lastCheckedOutline`). */
+type Outline = ReturnType<typeof lastCheckedOutline>;
+
 /**
- * The work of `role` for `section` (null for the paper's own), to be issued.
- * Inside Claude Code, work the plugin's guard would not let the worker answer
- * gives its stop instead, so that a dry run and `status` say what
- * `next --json` hands out. Reads no file of the paper's.
+ * Section `n` of `outline` (the paper's as it is, unless one is given), with
+ * its folder; null when the outline has no such section, or there is no outline.
  */
-function agentStep(paperRoot: string, roleName: RoleName, section: SectionRef | null, force: boolean): NextAction {
-  const pending: PendingAgent = { type: 'pending_agent', role: roleName, section, force };
-  if (insideClaudeCode() && guardRefusesWork(paperRoot, section?.folder ?? null)) return workFolderRefused(pendingRole(pending), requestOfPending(pending));
-  return pending;
+function outlineSection(paperRoot: string, n: number, outline: Outline = lastCheckedOutline(paperRoot)): SectionRef | null {
+  const slug = resolveSectionSlug(paperRoot, n, undefined, outline);
+  return slug === null ? null : { n, slug, folder: sectionFolderName(n, slug, paperRoot) };
 }
-
-/** Section `n` of the outline, with its folder; null when the outline has no such section, or there is no outline. */
-function outlineSection(paperRoot: string, n: number): SectionRef | null {
-  const slug = lastCheckedOutline(paperRoot)?.sections.find((s) => s.n === n)?.slug;
-  return slug === undefined ? null : { n, slug, folder: sectionFolderName(n, slug, paperRoot) };
-}
-
-/** Oldest first, by when each was issued. */
-const byIssue = (a: ActionRecord, b: ActionRecord): number => a.issued_at.localeCompare(b.issued_at) || a.id.localeCompare(b.id);
 
 /** The record last issued for `role` in one scope (a section's folder, or null), or null. */
 function lastRecord(paperRoot: string, role: RoleName, folder: string | null): ActionRecord | null {
   return scopeRecords(paperRoot, folder).filter((r) => r.role === role).sort(byIssue).at(-1) ?? null;
 }
 
-/** A role's record the resolver can hand on: one of a role this version has, for a section the outline still has as it was. */
-function current(paperRoot: string, record: ActionRecord): (ActionRecord & { role: RoleName }) | null {
-  const role = roleNamed(record.role);
-  if (role === null) return null;
-  if (record.section !== null && outlineSection(paperRoot, record.section.n)?.folder !== record.section.folder) return null;
+/**
+ * A role's record the resolver can hand on: one of a role this version has,
+ * for a section `outline` (the paper's as it is, unless one is given) still has as it was.
+ */
+function current(paperRoot: string, record: ActionRecord, outline: Outline = lastCheckedOutline(paperRoot)): (ActionRecord & { role: RoleName }) | null {
+  if (roleNamed(record.role) === null) return null;
+  if (record.section !== null && outlineSection(paperRoot, record.section.n, outline)?.folder !== record.section.folder) return null;
   return record as ActionRecord & { role: RoleName };
+}
+
+/** The last drafter's record of one scope (a section's folder name) when its action failed, and is still one to hand on. */
+function failedDrafter(paperRoot: string, folder: string | null): (ActionRecord & { role: RoleName }) | null {
+  const last = lastRecord(paperRoot, 'section-drafter', folder);
+  return last?.status === 'failed' ? current(paperRoot, last) : null;
 }
 
 /**
@@ -295,13 +308,12 @@ function current(paperRoot: string, record: ActionRecord): (ActionRecord & { rol
  * again. `report` is the record, which holds the problems of each answer.
  */
 function actionFailed(paperRoot: string, record: ActionRecord & { role: RoleName }): StopAction {
-  const role = roleNamed(record.role)!;
   return {
     type: 'stop',
     reason: 'failed',
     code: 'action_failed',
     message:
-      `${role.doing({ section: record.section, force: record.force })} failed: every answer the model gave was refused, and nothing was saved. ` +
+      `${roleOf(record.role).doing(requestOf(record))} failed: every answer the model gave was refused, and nothing was saved. ` +
       'The report says what was wrong with each. Nothing goes on until you ask to try again.',
     report: recordFile(paperRoot, record),
     user_can: [retry(), whereAmI()],
@@ -314,18 +326,21 @@ function actionFailed(paperRoot: string, record: ActionRecord & { role: RoleName
  * action is open.
  */
 function openAction(paperRoot: string): Resolved | null {
-  const open = allActionRecords(paperRoot)
-    .filter((r) => r.status === 'open')
-    .sort(byIssue)
-    .map((r) => current(paperRoot, r))
-    .find((r): r is NonNullable<typeof r> => r !== null);
-  if (open === undefined) return null;
-  const folder = open.section?.folder ?? null;
-  const where = open.section === null ? 'the paper' : sectionWords(open.section.n, open.section.slug);
-  if (answerWritten(outputFile(paperRoot, open))) {
-    return { action: run('submit', [open.id], `An answer to the work for a model on ${where} is written, and is handed in next.`), section: folder, decision: null };
+  const records = openActionRecords(paperRoot);
+  if (records.length === 0) return null;
+  // The outline is read once for all of them, and the records are looked at only until one is current.
+  const outline = lastCheckedOutline(paperRoot);
+  let open: ReturnType<typeof current> = null;
+  for (const record of records) {
+    open = current(paperRoot, record, outline);
+    if (open !== null) break;
   }
-  return { action: agentStep(paperRoot, open.role, open.section, open.force), section: folder, decision: null };
+  if (open === null) return null;
+  const folder = open.section?.folder ?? null;
+  if (answerWritten(outputFile(paperRoot, open))) {
+    return withoutDecision(run('submit', [open.id], `An answer to the work for a model on ${workWhere(open.section)} is written, and is handed in next.`), folder);
+  }
+  return withoutDecision(pendingAgent(open.role, open.section, open.force), folder);
 }
 
 /** The stop for a section number the outline does not have. Names no step: there is no section for one. */
@@ -348,32 +363,32 @@ function notInOutline(paperRoot: string, n: number): StopAction {
  */
 async function retried(paperRoot: string, opts: ResolveActionOptions): Promise<Resolved> {
   const decision = await routerDecision(paperRoot, opts);
-  const routed = actionFor(paperRoot, decision);
-  if (routed.action.type === 'stop' && routed.action.code === 'action_failed' && 'n' in decision && 'slug' in decision) {
+  if (decision.verb === 'write') {
     const section = { n: decision.n, slug: decision.slug, folder: sectionFolderName(decision.n, decision.slug, paperRoot) };
-    return { action: agentStep(paperRoot, 'section-drafter', section, decision.verb === 'write' && decision.force === true), section: section.folder, decision };
+    if (failedDrafter(paperRoot, section.folder)) return { action: pendingAgent('section-drafter', section, decision.force === true), section: section.folder, decision };
   }
-  const failed = allActionRecords(paperRoot)
-    .filter((r) => r.status === 'failed')
-    .map((r) => current(paperRoot, r))
-    .filter((r): r is NonNullable<typeof r> => r !== null && lastRecord(paperRoot, r.role, r.section?.folder ?? null)?.id === r.id)
+  const records = allActionRecords(paperRoot);
+  const outline = lastCheckedOutline(paperRoot);
+  // The record issued last of each kind of work for each scope is the only one that can be tried again.
+  const lastOf = new Map<string, string>();
+  for (const r of [...records].sort(byIssue)) lastOf.set(`${r.role}\0${r.section?.folder ?? ''}`, r.id);
+  const failed = records
+    .filter((r) => r.status === 'failed' && lastOf.get(`${r.role}\0${r.section?.folder ?? ''}`) === r.id)
+    .map((r) => current(paperRoot, r, outline))
+    .filter((r): r is NonNullable<typeof r> => r !== null)
     .sort(byIssue)
     .at(-1);
   if (failed === undefined) {
-    return {
-      action: {
-        type: 'stop',
-        reason: 'blocked',
-        code: 'nothing_to_retry',
-        message: 'No work has failed, so there is nothing to try again.',
-        report: null,
-        user_can: [continueOn(), whereAmI()],
-      },
-      section: null,
-      decision: null,
-    };
+    return withoutDecision({
+      type: 'stop',
+      reason: 'blocked',
+      code: 'nothing_to_retry',
+      message: 'No work has failed, so there is nothing to try again.',
+      report: null,
+      user_can: [continueOn(), whereAmI()],
+    });
   }
-  return { action: agentStep(paperRoot, failed.role, failed.section, failed.force), section: failed.section?.folder ?? null, decision: null };
+  return withoutDecision(pendingAgent(failed.role, failed.section, failed.force), failed.section?.folder ?? null);
 }
 
 /** The action for a step the user asked for by name. */
@@ -381,21 +396,19 @@ async function targeted(paperRoot: string, request: TargetedRequest, opts: Resol
   switch (request.kind) {
     case 'redo': {
       const section = outlineSection(paperRoot, request.n);
-      if (section === null) return { action: notInOutline(paperRoot, request.n), section: null, decision: null };
-      return { action: agentStep(paperRoot, 'section-drafter', section, true), section: section.folder, decision: null };
+      if (section === null) return withoutDecision(notInOutline(paperRoot, request.n));
+      return withoutDecision(pendingAgent('section-drafter', section, true), section.folder);
     }
     case 'replan':
-      return { action: needsModel(`Planning section ${request.n} again`, 'plan', [String(request.n), '--force']), section: null, decision: null };
+      return withoutDecision(needsModel(`Planning section ${request.n} again`, 'plan', [String(request.n), '--force']));
     case 'ack':
-      return {
-        action: notMigrated(
+      return withoutDecision(
+        notMigrated(
           'Keeping a retracted source is recorded with your own reason, and the action stream cannot ask for one yet. ' +
             'Until it can, the source is acknowledged in a terminal.',
           [inTerminal('ack', [String(request.n), request.key])],
         ),
-        section: null,
-        decision: null,
-      };
+      );
     case 'retry':
       return retried(paperRoot, opts);
   }
@@ -454,11 +467,10 @@ export function actionFor(paperRoot: string, decision: RouterDecision): Resolved
     }
     case 'write': {
       // Until the user asks to try again, a draft whose last action failed is not asked for again.
-      const last = lastRecord(paperRoot, 'section-drafter', folder);
-      const failed = last?.status === 'failed' ? current(paperRoot, last) : null;
+      const failed = failedDrafter(paperRoot, folder);
       // The router's reason is for the draft it would ask for, which is not what the stop says.
-      if (failed) return { action: actionFailed(paperRoot, failed), section: folder, decision: null };
-      return resolved(agentStep(paperRoot, 'section-drafter', { n: decision.n, slug: decision.slug, folder: folder! }, decision.force === true));
+      if (failed) return withoutDecision(actionFailed(paperRoot, failed), folder);
+      return resolved(pendingAgent('section-drafter', { n: decision.n, slug: decision.slug, folder: folder! }, decision.force === true));
     }
   }
 }
@@ -471,6 +483,7 @@ export function actionFor(paperRoot: string, decision: RouterDecision): Resolved
  */
 export function actionWords(action: NextAction): string {
   switch (action.type) {
+    case 'agent':
     case 'pending_agent':
       return `Work for a model is waiting to be done (${modelWork(action.role, action.section?.n)}).`;
     case 'run':
@@ -481,8 +494,6 @@ export function actionWords(action: NextAction): string {
       return `A decision only you can make is waiting for your answer (${action.id}).`;
     case 'ack':
       return `Your own reason for keeping a retracted source in section ${action.subject.section} is asked for.`;
-    case 'agent':
-      return `Work for a model is waiting to be done (${modelWork(action.role, action.section?.n)}).`;
     case 'converse':
       return `Questions for you to answer in conversation are waiting (${action.topic}).`;
   }
@@ -646,23 +657,29 @@ export async function resolveAction(paperRoot: string, opts: ResolveActionOption
 }
 
 /**
- * `resolved`, with a model's work that its role would refuse to have asked
- * for (no plan, a plan that cannot be used, no source in the library) given
- * as the stop for that refusal, so that a dry run and `status` say what
- * `next --json` prints. The role's `prepare` only reads the paper; issuing
- * runs it again, under the scope's lock.
+ * `resolved`, with a model's work that cannot be handed to a worker given as
+ * the stop for that, so that a dry run and `status` say what `next --json`
+ * prints. Inside Claude Code that is work the plugin's guard would not let
+ * the worker answer in this paper's folder (no file of the paper's is read
+ * to find that out); anywhere, it is work its role would refuse to have
+ * asked for (no plan, a plan that cannot be used, no source in the library).
+ * The role's `prepare` only reads the paper; issuing runs it again, under
+ * the scope's lock.
  */
 export async function checkedWork(paperRoot: string, resolved: Resolved): Promise<Resolved> {
   const { action } = resolved;
   if (action.type !== 'pending_agent') return resolved;
-  const role = pendingRole(action);
-  const request = requestOfPending(action);
-  const prepared = await role.prepare(paperRoot, request);
+  const role = roleOf(action.role);
+  if (insideClaudeCode() && guardRefusesWork(paperRoot, action.section?.folder ?? null)) return { ...resolved, action: workFolderRefused(role, action) };
+  const prepared = await role.prepare(paperRoot, action);
   // The router's reason is for the work it chose, which is not what is given now.
-  return prepared.ok ? resolved : { ...resolved, action: refusedWork(role, request, prepared.code), decision: null, refused: action };
+  return prepared.ok ? resolved : { ...resolved, action: refusedWork(role, action, prepared.code), decision: null, refused: action };
 }
 
 // ---- issuing a model's work ----
+
+/** How a refusal that its role does not name is worded. */
+const NOT_READY: Refusal = { reason: 'blocked', why: 'the paper is not ready for it.', userCan: [whereAmI()] };
 
 /**
  * The stop for work the role refused to have asked for (`code`, from
@@ -670,35 +687,10 @@ export async function checkedWork(paperRoot: string, resolved: Resolved): Promis
  * refusal's own text, which names commands and files.
  */
 function refusedWork(role: Role, request: RoleRequest, code: string): StopAction {
-  const n = request.section?.n;
-  const doing = role.doing(request);
-  const stop = (reason: StopAction['reason'], why: string, userCan: UserCan[]): StopAction =>
-    ({ type: 'stop', reason, code, message: `${doing} is not asked for: ${why}`, report: null, user_can: userCan });
-  const again = n === undefined ? [whereAmI()] : [replan(n), whereAmI()];
-  switch (code) {
-    case 'work_folder_refused':
-      return workFolderRefused(role, request);
-    case 'no_plan':
-      return stop('blocked', 'the section has no plan yet, so there is nothing to draft from. It is planned first.', [continueOn(), whereAmI()]);
-    case 'already_drafted':
-      return stop('blocked', 'the section is already drafted, and nothing was changed.', [...(n === undefined ? [] : [redo(n)]), continueOn()]);
-    case 'plan_unusable':
-      return stop('blocked', 'the section\'s plan cannot be read as a plan, so the section is planned again first.', again);
-    case 'plan_placeholder':
-      return stop('blocked', 'the section\'s plan is a placeholder written without a model, not a plan, so the section is planned again first.', again);
-    case 'library_unreadable':
-      return stop('needs_user', 'the paper\'s library of sources cannot be read, so the sources the plan assigns cannot be shown to the model. The library needs repairing.', [whereAmI()]);
-    case 'no_source_in_library':
-      return stop('blocked', 'none of the sources the section\'s plan assigns is in the paper\'s library, so the draft would have nothing to cite. Add them to the library, or plan the section again.', again);
-    default:
-      return stop('blocked', 'the paper is not ready for it.', [whereAmI()]);
-  }
-}
-
-/** What `next --json` prints for `resolved`, and the section its trace line names. */
-export interface IssuedStep {
-  action: Action;
-  section: string | null;
+  if (code === 'work_folder_refused') return workFolderRefused(role, request);
+  // The role words its own refusals; one it does not name is only not ready.
+  const { reason, why, userCan } = role.refusal(request, code) ?? NOT_READY;
+  return { type: 'stop', reason, code, message: `${role.doing(request)} is not asked for: ${why}`, report: null, user_can: userCan };
 }
 
 /**
@@ -714,18 +706,16 @@ export interface IssuedStep {
  * issue changed is put back. Without that the section would stay `writing`,
  * listed as open work, behind a stop that no step can clear.
  */
-export async function issueResolved(paperRoot: string, resolved: Pick<Resolved, 'action' | 'section' | 'refused'>): Promise<IssuedStep> {
-  const { action, section, refused } = resolved;
+export async function issueResolved(paperRoot: string, resolved: Pick<Resolved, 'action' | 'refused'>): Promise<Action> {
+  const { action, refused } = resolved;
   let work: PendingAgent;
   if (action.type === 'pending_agent') work = action;
   else if (refused !== undefined && hasOpenAction(paperRoot, refused.role, refused.section?.folder ?? null, refused.force)) work = refused;
-  else return { action, section };
-  const role = pendingRole(work);
-  const request = requestOfPending(work);
+  else return action;
   const issued = await issueAgentAction(paperRoot, {
     role: work.role,
     section: work.section === null ? null : { n: work.section.n, slug: work.section.slug },
     force: work.force,
   });
-  return { action: issued.ok ? issued.action : refusedWork(role, request, issued.code), section };
+  return issued.ok ? issued.action : refusedWork(roleOf(work.role), work, issued.code);
 }

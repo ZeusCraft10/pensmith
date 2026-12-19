@@ -31,25 +31,24 @@ import { randomBytes } from 'node:crypto';
 import { lstatSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import { decide, resolveFolder, resolveToolPath, type GuardPlace } from '../../../hooks/guard-rules.js';
+import { decide, guardPlace, resolveToolPath } from '../../../hooks/guard-rules.js';
 import { readdirOrNullSync, removePath } from '../atomic-write.js';
 import { deepEqual } from '../deep-equal.js';
 import { insideClaudeCode } from '../host.js';
 import { readJsonRecord, writeJsonRecord } from '../json-record.js';
 import { withLock } from '../lock.js';
 import {
-  MAX_WORK_ATTEMPTS,
   WORK_BRIEF,
   actionId,
   actionRecordFile,
   actionRecordsDir,
+  actionSectionScopesDir,
   actionWorkDir,
-  paperDir,
   parseActionId,
   parseSectionDirName,
-  pensmithSessionsDir,
   sectionFolderName,
   workOutputName,
+  workOutputNames,
 } from '../paths.js';
 import { fileSha256, HEX64, sha256 } from '../verify/verification-record.js';
 import { writeWorkFile } from '../work-file.js';
@@ -171,9 +170,15 @@ export function hasOpenAction(paperRoot: string, role: string, sectionFolder: st
 
 /** Every record of the paper, of every scope: the paper's own, then each section's. */
 export function allActionRecords(paperRoot: string): ActionRecord[] {
-  const sections = (readdirOrNullSync(path.join(paperDir(paperRoot), 'actions', 'sections')) ?? []).filter((name) => parseSectionDirName(name) !== null);
+  const sections = (readdirOrNullSync(actionSectionScopesDir(paperRoot)) ?? []).filter((name) => parseSectionDirName(name) !== null);
   return [null, ...sections].flatMap((folder) => scopeRecords(paperRoot, folder));
 }
+
+/** Oldest first, by when each was issued; two issued at the same moment by their ids. */
+export const byIssue = (a: ActionRecord, b: ActionRecord): number => a.issued_at.localeCompare(b.issued_at) || a.id.localeCompare(b.id);
+
+/** The records of the actions that are open, in the order they were issued. */
+export const openActionRecords = (paperRoot: string): ActionRecord[] => allActionRecords(paperRoot).filter((r) => r.status === 'open').sort(byIssue);
 
 export function writeActionRecord(paperRoot: string, record: ActionRecord): Promise<ActionRecord> {
   return writeJsonRecord(recordFile(paperRoot, record), ActionRecordSchema, record);
@@ -300,18 +305,6 @@ export async function endAction(
 
 // ---- where the worker may write ----
 
-/** Where pensmith's hooks keep their session records, as the guard is told it; null when it cannot be named. */
-function guardPlace(): GuardPlace {
-  let sessions: string | null;
-  try {
-    sessions = pensmithSessionsDir();
-  } catch {
-    // Windows with LOCALAPPDATA unset: the guard is told of no such folder either.
-    sessions = null;
-  }
-  return { sep: path.sep, sessionsDir: resolveFolder(sessions) };
-}
-
 /** A work folder's name for asking about its shape: the guard reads the path alone, and any token gives the same answer. */
 const PROBE_TOKEN = '0'.repeat(32);
 
@@ -331,8 +324,7 @@ export function guardRefusesWork(paperRoot: string, sectionFolder: string | null
   const place = guardPlace();
   const asked = (tool: 'read' | 'write', file: string): boolean =>
     decide({ tool, pensmithAgent: true, ...resolveToolPath(path.join(dir, file)), brief: true }, place).decision !== (tool === 'write' ? 'allow' : 'none');
-  const outputs = Array.from({ length: MAX_WORK_ATTEMPTS }, (_, i) => workOutputName(i + 1));
-  return asked('read', WORK_BRIEF) || outputs.some((file) => asked('write', file) || asked('read', file));
+  return asked('read', WORK_BRIEF) || workOutputNames().some((file) => asked('write', file) || asked('read', file));
 }
 
 /** Why an action is not issued where the guard would refuse its worker, for a terminal's reader. */

@@ -31,10 +31,10 @@ import { modelJsonSchema } from '../schemas/model-json.js';
 import { writeWorkFile } from '../work-file.js';
 import { promptSha256, readBrief } from './brief.js';
 import { roleNamed } from './roles.js';
-import { answerWritten, briefFile, hasOpenAction, issueAgentAction, outputFile, readActionRecord, requestOf, type IssueRequest } from './store.js';
+import { briefFile, hasOpenAction, issueAgentAction, outputFile, readActionRecord, requestOf, type IssueRequest, type Issued } from './store.js';
 import { readOutput, submitAction, type SubmitOutcome } from './submit.js';
 import { recordIssued } from './trace.js';
-import { PROTOCOL, type AgentAction } from './types.js';
+import type { AgentAction } from './types.js';
 
 /** What came of running one attempt of an action. */
 export interface AgentRun {
@@ -92,11 +92,10 @@ function resultOf(text: string): unknown {
  * Hand in the answer already written to the current attempt of the open
  * action `action` (by a worker, inside Claude Code), as any answer is handed
  * in. Null when nothing is written, or what is written is no file submit
- * could judge (too large, not UTF-8): that is no answer, and the model's is
- * written in its place.
+ * could judge (missing, empty, a link, too large, not UTF-8): that is no
+ * answer, and the model's is written in its place.
  */
 async function handInWritten(paperRoot: string, action: AgentAction): Promise<AgentRun | null> {
-  if (!answerWritten(action.output)) return null;
   const root = path.resolve(paperRoot);
   const record = readActionRecord(root, action.id);
   if (record === null) return null;
@@ -105,12 +104,11 @@ async function handInWritten(paperRoot: string, action: AgentAction): Promise<Ag
   return { outcome: await submitAction(root, action.id), result: resultOf(read.text) };
 }
 
-/** The work could not be asked for: the role's own refusal (no plan, no source in the library). */
-export interface NotIssued {
-  ok: false;
-  code: string;
-  /** Written for a terminal, and may name a command. */
-  reason: string;
+/** A run to its end: the last attempt's outcome, which is never one that leads to a further attempt. */
+export interface EndedRun {
+  ok: true;
+  outcome: Exclude<SubmitOutcome, { kind: 'repair' }>;
+  result: unknown;
 }
 
 /**
@@ -119,28 +117,25 @@ export interface NotIssued {
  * handed out, run, and handed in, and the attempt a refused answer leads to
  * is run in turn. An action already open for the same work is the one run,
  * and an answer already written to its attempt is handed in before any model
- * is asked. Returns the last attempt's outcome, or the role's refusal.
+ * is asked. Returns the last attempt's outcome, or the role's refusal (no
+ * plan, no source in the library: `reason` is written for a terminal and may
+ * name a command).
  */
-export async function runToEnd(paperRoot: string, request: IssueRequest): Promise<NotIssued | ({ ok: true } & AgentRun)> {
+export async function runToEnd(paperRoot: string, request: IssueRequest): Promise<Extract<Issued, { ok: false }> | EndedRun> {
   // Every answer is sent at most once per attempt an action has; a paper
   // that keeps changing under the work cannot keep a paid loop going.
   for (let round = 0; round < MAX_WORK_ATTEMPTS * 2; round++) {
     const issued = await issueAgentAction(paperRoot, request);
     if (!issued.ok) return issued;
     // Handed out before, and answered: the answer is handed in, as `submit` would be run on it.
-    const written = await handInWritten(paperRoot, issued.action);
-    if (written !== null) {
-      if (written.outcome.kind === 'repair') continue;
-      return { ok: true, ...written };
+    let run = await handInWritten(paperRoot, issued.action);
+    if (run === null) {
+      // Written as `next --json` writes it: what was handed out, and to whom.
+      await recordIssued(paperRoot, { tier: insideClaudeCode() ? 1 : 2, action: issued.action }, issued.action.section?.folder ?? null);
+      run = await runAgentAction(paperRoot, issued.action);
     }
-    // Written as `next --json` writes it: what was handed out, and to whom.
-    await recordIssued(
-      paperRoot,
-      { protocol: PROTOCOL, tier: insideClaudeCode() ? 1 : 2, paper: path.resolve(paperRoot), yolo: false, action: issued.action, parallel: [] },
-      issued.action.section?.folder ?? null,
-    );
-    const run = await runAgentAction(paperRoot, issued.action);
-    if (run.outcome.kind !== 'repair') return { ok: true, ...run };
+    const { outcome, result } = run;
+    if (outcome.kind !== 'repair') return { ok: true, outcome, result };
   }
   throw new Error('the work was refused and issued again more often than any action allows');
 }

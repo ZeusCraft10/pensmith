@@ -120,8 +120,8 @@ async function printNextAction(args: NextArgs, rawArgs: readonly string[]): Prom
   // The paper's stop after research is this tier's to apply, as it is for `next` itself (resolveNext).
   const resolved = await resolveNext(paperRoot, { ...(request ? { request } : {}), yolo });
   // A model's work is issued here, and only here: its brief is on disk before the action is printed.
-  const { action, section } = await issueResolved(paperRoot, resolved);
-  const { question } = resolved;
+  const action = await issueResolved(paperRoot, resolved);
+  const { question, section } = resolved;
   const envelope: Envelope = { protocol: PROTOCOL, tier, paper: paperRoot, yolo, action, parallel: [] };
 
   const notIssued = (why: string): { ok: false; mode: 'json' } => {

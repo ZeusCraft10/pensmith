@@ -38,9 +38,8 @@
 
 import { existsSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
-import { isEngineSlug } from './actions/attention.js';
-import { sectionWords } from './actions/attention.js';
-import { actionStep, stepOf, stepOfResolved, type EngineStep, type Resolved } from './actions/resolve.js';
+import { isEngineSlug, workWhere } from './actions/attention.js';
+import { actionStep, modelWork, stepOf, stepOfResolved, type EngineStep, type Resolved } from './actions/resolve.js';
 import type { Envelope } from './actions/types.js';
 import { drafterOutlineFile, styleProfileFile } from './drafter-request.js';
 import { lastCheckedOutline } from './outline-read.js';
@@ -73,6 +72,8 @@ const LEAD = 'pensmith --dry-run:';
 export function describeNext(resolved: Pick<Resolved, 'action' | 'decision' | 'question'>, tier: Tier): DryRunNext {
   const { action } = resolved;
   const nothing = (what: string): DryRunNext => ({ lead: `${LEAD} nothing to run: the next step is ${what}`, step: null });
+  const loopHolds = (work: { role: string; section: { n: number } | null }): DryRunNext =>
+    nothing(`work for a model (${modelWork(work.role, work.section?.n)}), which the engine hands to whoever runs the loop.`);
   switch (action.type) {
     case 'run':
     case 'stop': {
@@ -97,17 +98,16 @@ export function describeNext(resolved: Pick<Resolved, 'action' | 'decision' | 'q
     case 'pending_agent': {
       const step = stepOf(action);
       if (tier === 2 && step) {
-        const where = action.section === null ? 'the paper' : sectionWords(action.section.n, action.section.slug);
-        const why = resolved.decision?.why ?? `work for a model on ${where} was handed out and is not answered yet`;
+        const why = resolved.decision?.why ?? `work for a model on ${workWhere(action.section)} was handed out and is not answered yet`;
         return { lead: `${LEAD} the next step is ${typedStep(step)}, because ${why}.`, step };
       }
-      return nothing(`work for a model (${action.role}${action.section ? `, section ${action.section.n}` : ''}), which the engine hands to whoever runs the loop.`);
+      return loopHolds(action);
     }
     // None of these is a step the engine runs: whoever runs the loop does the
     // work or asks the question. Only what the engine itself named is
     // repeated: not a question's text, and not a path.
     case 'agent':
-      return nothing(`work for a model (${action.role}${action.section ? `, section ${action.section.n}` : ''}), which the engine hands to whoever runs the loop.`);
+      return loopHolds(action);
     case 'gate': {
       // In a terminal the question is asked at the prompt of the step that owns it, so that step is the one to type.
       const asks = tier === 2 ? stepOfResolved(resolved) : null;

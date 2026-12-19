@@ -55,6 +55,11 @@ export function sectionWords(n: number, slug: string): string {
   return isEngineSlug(slug) ? `section ${n} (${slug})` : `section ${n}`;
 }
 
+/** Where work is, as a sentence names it: the section (sectionWords), or the paper as a whole for no section. */
+export function workWhere(section: { n: number; slug: string } | null): string {
+  return section === null ? 'the paper' : sectionWords(section.n, section.slug);
+}
+
 /** How many keys a message names before it only counts the rest. */
 const KEYS_SHOWN = 5;
 

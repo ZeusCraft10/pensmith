@@ -40,8 +40,8 @@ import { insideClaudeCode } from '../lib/host.js';
 import { gateStep, listGates, type CapturedBy, type GateName, type GateRecord } from '../lib/gates.js';
 import { gateAppliesNow } from '../lib/gate-binding.js';
 import { capturedByOf, readApprovals } from '../lib/approvals.js';
-import { isEngineSlug, sectionWords } from '../lib/actions/attention.js';
-import { allActionRecords } from '../lib/actions/store.js';
+import { isEngineSlug, workWhere } from '../lib/actions/attention.js';
+import { openActionRecords } from '../lib/actions/store.js';
 import { actionStep, actionWords } from '../lib/actions/resolve.js';
 import { typedStep } from '../lib/dry-run.js';
 
@@ -99,12 +99,9 @@ function waitingLines(paperRoot: string, terminal: boolean): string[] {
  * section and its attempt: nothing a model wrote, and no path.
  */
 function openWorkLines(paperRoot: string): string[] {
-  const open = allActionRecords(paperRoot).filter((r) => r.status === 'open').sort((a, b) => a.issued_at.localeCompare(b.issued_at));
+  const open = openActionRecords(paperRoot);
   if (open.length === 0) return [];
-  return ['  open work:', ...open.map((r) => {
-    const where = r.section === null ? 'the paper' : sectionWords(r.section.n, r.section.slug);
-    return `    ${r.role} for ${where}, attempt ${r.attempt} of ${r.max_attempts}`;
-  })];
+  return ['  open work:', ...open.map((r) => `    ${r.role} for ${workWhere(r.section)}, attempt ${r.attempt} of ${r.max_attempts}`)];
 }
 
 /** The lines for how the last approval of the outline, the scope, the sources and the export was given; none when there is none. */
