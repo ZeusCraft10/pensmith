@@ -29,6 +29,7 @@ import {
   legacyConfigFile,
   legacyStateFile,
   paperConfigFile,
+  paperDir,
   paperStateFile,
   pensmithStateId,
   pensmithStateIdAt,
@@ -57,6 +58,13 @@ interface LegacyConfig {
  * Whether `file` in the project root is a regular file. A link is not one,
  * whatever it points at: it is the user's, and may lead to any of their files.
  * A file that is not there, or cannot be looked at, is `absent`.
+ *
+ * The name is looked at and then read, so a file swapped for a link between
+ * the two would be followed. What this guards against is a link planted in a
+ * folder that is shared with the user (a clone, a zip), which is there before
+ * pensmith starts; a second process racing this one in the user's own folder
+ * is not a threat it takes on. The readers in .paper/ do check the descriptor
+ * they opened, because that folder is the one that travels.
  */
 function rootEntry(file: string): 'absent' | 'file' | 'other' {
   try {
@@ -127,6 +135,25 @@ async function moveLegacyConfig(root: string): Promise<void> {
   );
 }
 
+/** The root STATE.json files this run has already said it left alone. */
+const toldLeftAlone = new Set<string>();
+
+/**
+ * Say, once per run, that the STATE.json in the project root at `root` is a
+ * link (or not a regular file) and was left as it is. A paper's own folder is
+ * there and holds no state, so without this the user would see only "no active
+ * paper" for a folder that holds research. A folder with no .paper/ is not a
+ * paper, and a STATE.json link in it is the user's own business.
+ */
+function noteStateLeftAlone(root: string, legacy: string): void {
+  if (toldLeftAlone.has(legacy) || existsSync(paperStateFile(root)) || !existsSync(paperDir(root))) return;
+  toldLeftAlone.add(legacy);
+  process.stderr.write(
+    'pensmith: STATE.json in the project root is a link (or not a regular file), so it was left as it is; ' +
+      "pensmith keeps a paper's state in .paper/STATE.json only.\n",
+  );
+}
+
 /**
  * True when the project at `root` is still laid out the old way: a pensmith
  * STATE.json in the project root and none in .paper/.
@@ -187,7 +214,9 @@ export async function migrateLegacyLayout(root: string): Promise<boolean> {
   if (isInPaperFolder(root)) return false;
   const legacy = legacyStateFile(root);
   const target = paperStateFile(root);
-  if (rootEntry(legacy) !== 'file' || isDryRun()) return false;
+  const entry = rootEntry(legacy);
+  if (entry === 'other' && !isDryRun()) noteStateLeftAlone(root, legacy);
+  if (entry !== 'file' || isDryRun()) return false;
   if (existsSync(target)) {
     await removeLeftoverState(legacy, target);
     return false;

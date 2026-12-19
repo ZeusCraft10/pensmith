@@ -11,7 +11,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { closeSync, constants as fsConstants, mkdirSync, mkdtempSync, openSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import fs, { closeSync, constants as fsConstants, mkdirSync, mkdtempSync, openSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -156,12 +157,27 @@ test('a pipe that something reads is refused when it is opened for an append, by
   }
 });
 
-test('every guarded reader refuses a socket in .paper/ as not a regular file, and still reads files and says what a folder is', async () => {
+test('every guarded reader still reads a file in .paper/, says what a folder is and says what a missing file is', async () => {
   const root = mkdtempSync(join(tmpdir(), 'pensmith-not-a-file-readers-'));
   const dotPaper = join(root, '.paper');
   mkdirSync(join(dotPaper, 'inside'), { recursive: true });
   writeFileSync(join(dotPaper, 'ok.md'), 'ok\n');
-  const socket = join(dotPaper, 's');
+  assert.equal(readFileGuardedSync(join(dotPaper, 'ok.md'), 'utf8'), 'ok\n');
+  assert.equal(await readFileGuarded(join(dotPaper, 'ok.md'), 'utf8'), 'ok\n');
+  // A folder keeps the error it always gave, and a missing file its own.
+  assert.throws(() => readFileGuardedSync(join(dotPaper, 'inside')), { code: 'EISDIR' });
+  await assert.rejects(readFileGuarded(join(dotPaper, 'inside')), { code: 'EISDIR' });
+  assert.throws(() => readFileGuardedSync(join(dotPaper, 'nothing.md')), { code: 'ENOENT' });
+  assert.equal(readFileOrNullSync(join(dotPaper, 'nothing.md')), null);
+});
+
+test('every guarded reader refuses a socket in .paper/ as not a regular file', POSIX, async () => {
+  // A unix socket's path holds 103 bytes on macOS: a short folder name keeps
+  // the whole path under it, as the runner's own temp folder is already long.
+  const root = mkdtempSync(join(tmpdir(), 'pn-'));
+  const socket = join(root, '.paper', 's');
+  assert.ok(Buffer.byteLength(socket) < 104, `the socket's path is ${Buffer.byteLength(socket)} bytes, too long for a unix socket: ${socket}`);
+  mkdirSync(join(root, '.paper'));
   const server = net.createServer();
   await new Promise<void>((resolve, reject) => server.once('error', reject).listen(socket, resolve));
   try {
@@ -174,12 +190,69 @@ test('every guarded reader refuses a socket in .paper/ as not a regular file, an
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
+});
 
-  assert.equal(readFileGuardedSync(join(dotPaper, 'ok.md'), 'utf8'), 'ok\n');
-  assert.equal(await readFileGuarded(join(dotPaper, 'ok.md'), 'utf8'), 'ok\n');
-  // A folder keeps the error it always gave, and a missing file its own.
-  assert.throws(() => readFileGuardedSync(join(dotPaper, 'inside')), { code: 'EISDIR' });
-  await assert.rejects(readFileGuarded(join(dotPaper, 'inside')), { code: 'EISDIR' });
-  assert.throws(() => readFileGuardedSync(join(dotPaper, 'nothing.md')), { code: 'ENOENT' });
-  assert.equal(readFileOrNullSync(join(dotPaper, 'nothing.md')), null);
+/** Run `fn` while every open of one of `files` fails with `code`, as the system's own answer to a file it will not open. */
+async function whileOpeningFails(files: string[], code: string, fn: () => Promise<void>): Promise<void> {
+  const open = fs.openSync;
+  const openAsync = fs.promises.open;
+  const fail = (file: string): Error => Object.assign(new Error(`${code}: cannot open '${file}'`), { code, syscall: 'open', path: file });
+  Object.assign(fs, {
+    openSync: (f: fs.PathLike, ...rest: unknown[]) => {
+      if (files.includes(String(f))) throw fail(String(f));
+      return (open as (...a: unknown[]) => number)(f, ...rest);
+    },
+  });
+  Object.assign(fs.promises, {
+    open: async (f: fs.PathLike, ...rest: unknown[]) => {
+      if (files.includes(String(f))) throw fail(String(f));
+      return (openAsync as (...a: unknown[]) => Promise<unknown>)(f, ...rest);
+    },
+  });
+  syncBuiltinESMExports();
+  try {
+    await fn();
+  } finally {
+    Object.assign(fs, { openSync: open });
+    Object.assign(fs.promises, { open: openAsync });
+    syncBuiltinESMExports();
+  }
+}
+
+test('a file in .paper/ that is not a regular file is refused whatever the system calls the failure of its open, and never read as missing', POSIX, async () => {
+  // Linux answers the open of a socket with ENXIO. macOS and the BSDs answer
+  // with another error, under a name Node may not carry at all, and no run
+  // here can make the operating system say it. The reader asks the file.
+  const root = mkdtempSync(join(tmpdir(), 'pn-'));
+  mkdirSync(join(root, '.paper'));
+  const state = pipeAt(root, 'STATE.json');
+  const log = pipeAt(root, 'SESSION.log');
+  const refused = (file: string, op: 'read' | 'write') => (e: unknown): boolean =>
+    e instanceof PaperNotAFileError && e.message.includes(file) && e.message.includes(`refused to ${op} `) && /not a regular file/.test(e.message);
+  for (const code of ['EOPNOTSUPP', 'ENOTSUP', 'EWHATEVER']) {
+    await whileOpeningFails([state, log], code, async () => {
+      assert.throws(() => readFileGuardedSync(state), refused(state, 'read'), code);
+      assert.throws(() => readFileGuardedSync(state, 'utf8'), refused(state, 'read'), code);
+      await assert.rejects(readFileGuarded(state), refused(state, 'read'), code);
+      // The best-effort reader must not turn it into "nothing there".
+      assert.throws(() => readFileOrNullSync(state, 'utf8'), refused(state, 'read'), code);
+      await assert.rejects(atomicAppendFile(log, 'a line\n'), refused(log, 'write'), code);
+    });
+  }
+});
+
+test('an open of a file in .paper/ that fails for a reason of its own is still that error, and a file that cannot be opened is read as missing', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'pn-'));
+  const dotPaper = join(root, '.paper');
+  mkdirSync(dotPaper);
+  const state = join(dotPaper, 'STATE.json');
+  const log = join(dotPaper, 'SESSION.log');
+  writeFileSync(state, '{}\n');
+  writeFileSync(log, '');
+  await whileOpeningFails([state, log], 'EACCES', async () => {
+    assert.throws(() => readFileGuardedSync(state), { code: 'EACCES' });
+    await assert.rejects(readFileGuarded(state), { code: 'EACCES' });
+    assert.equal(readFileOrNullSync(state), null);
+    await assert.rejects(atomicAppendFile(log, 'a line\n'), { code: 'EACCES' });
+  });
 });

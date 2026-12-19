@@ -42,7 +42,7 @@
 
 import type { FileHandle } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
-import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync, type Dirent } from 'node:fs';
+import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync, statSync, type Dirent } from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import { EXIT_REFUSED } from './exit-codes.js';
@@ -218,19 +218,33 @@ export async function readFileGuarded(file: string, encoding?: BufferEncoding): 
 /** The flags that open `file` in .paper/ for reading without waiting for a writer. */
 const READ_IN_PAPER = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0);
 
-/** Whether an open that failed with `err` met a file that is not a regular file: a socket, or a device that is not there. */
-const isNotAFile = (err: unknown): boolean => (err as NodeJS.ErrnoException | null)?.code === 'ENXIO';
-
 /** What opened descriptor `st` describes can be read: a regular file, or a folder (whose read says EISDIR as it always did). */
 const isReadable = (st: { isFile(): boolean; isDirectory(): boolean }): boolean => st.isFile() || st.isDirectory();
 
-/** Open `file`, which is in .paper/, for reading, refusing it when it is not a regular file or a folder. Close the descriptor. */
+/**
+ * Whether an open of `file`, which is in .paper/, failed because the file is
+ * not a regular file or a folder: a socket, a pipe with no reader opened for
+ * writing, or a device that is not there. Linux answers all three with ENXIO.
+ * Other systems answer a socket with another error (macOS and the BSDs say
+ * EOPNOTSUPP), under a name Node may not carry, so a failure that is not ENXIO
+ * is decided by the file itself. Nothing is read from it, only what it is.
+ */
+function isNotAFile(err: unknown, file: string): boolean {
+  if ((err as NodeJS.ErrnoException | null)?.code === 'ENXIO') return true;
+  try {
+    return !isReadable(statSync(file));
+  } catch {
+    return false; // Missing or out of reach: the open's own error says so.
+  }
+}
+
+/** Open `file`, which is in .paper/, for reading, refusing it when it is not a regular file or a folder. The caller closes the descriptor returned. */
 function openInPaperSync(file: string): number {
   let fd: number;
   try {
     fd = openSync(file, READ_IN_PAPER);
   } catch (err) {
-    if (isNotAFile(err)) throw new PaperNotAFileError(file, 'read');
+    if (isNotAFile(err, file)) throw new PaperNotAFileError(file, 'read');
     throw err;
   }
   try {
@@ -242,13 +256,13 @@ function openInPaperSync(file: string): number {
   return fd;
 }
 
-/** openInPaperSync, asynchronously. Close the handle. */
+/** openInPaperSync, asynchronously. The caller closes the handle returned. */
 async function openInPaper(file: string): Promise<FileHandle> {
   let fh: FileHandle;
   try {
     fh = await fsp.open(file, READ_IN_PAPER);
   } catch (err) {
-    if (isNotAFile(err)) throw new PaperNotAFileError(file, 'read');
+    if (isNotAFile(err, file)) throw new PaperNotAFileError(file, 'read');
     throw err;
   }
   try {
@@ -524,7 +538,7 @@ export async function atomicAppendFile(
     fh = await fsp.open(targetPath, flags, mode);
   } catch (err) {
     if ((err as NodeJS.ErrnoException | null)?.code === 'ELOOP') throw new PaperLinkError(targetPath, targetPath);
-    if (inPaper && isNotAFile(err)) throw new PaperNotAFileError(targetPath, 'write');
+    if (inPaper && isNotAFile(err, targetPath)) throw new PaperNotAFileError(targetPath, 'write');
     throw err;
   }
   try {

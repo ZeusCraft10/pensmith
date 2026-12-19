@@ -296,3 +296,55 @@ test('a linked root STATE.json beside a paper\'s own is not removed as a leftove
   assert.equal(await migrateLegacyLayout(root), false);
   assert.ok(lstatSync(join(root, 'STATE.json')).isSymbolicLink(), 'the user\'s link is theirs to remove');
 });
+
+// A paper whose root STATE.json is a link has no state to move, and nothing in
+// .paper/ to read one from: without a word, "no active paper" would be all the
+// user sees of a folder that holds research.
+
+/** The lines of `r`'s output that name the root STATE.json as left alone. */
+const stateLinkNotes = (r: CliRun): string[] =>
+  (r.stdout + r.stderr).split('\n').filter((l) => /STATE\.json in the project root is a link/.test(l));
+
+test('a root STATE.json that is a link, beside a .paper/ with no state of its own, is named in one note and left as it is', () => {
+  const root = olderLayoutStoppingAfterResearch();
+  linkToFileHolding(join(root, 'STATE.json'), JSON.stringify(LEGACY_STATE));
+  const r = runCli(['status'], root);
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  const notes = stateLinkNotes(r);
+  assert.equal(notes.length, 1, `one note names the link:\n${r.stdout}${r.stderr}`);
+  assert.match(notes[0]!, /left as it is/);
+  assert.match(notes[0]!, /\.paper\/STATE\.json/, 'it says where the state is kept');
+  assert.ok(lstatSync(join(root, 'STATE.json')).isSymbolicLink(), 'the link is kept');
+  assert.ok(!existsSync(join(root, '.paper', 'STATE.json')));
+});
+
+test('the note about a linked root STATE.json is not said for a folder that holds no .paper/, nor for a paper that has its own state', () => {
+  // Someone's own STATE.json link (a Hugo site's, say) is none of pensmith's business.
+  const site = tmpRoot();
+  linkToFileHolding(join(site, 'STATE.json'), 'whatever');
+  const r = runCli(['status'], site);
+  assert.deepEqual(stateLinkNotes(r), [], r.stdout + r.stderr);
+
+  const root = olderLayoutStoppingAfterResearch();
+  writeFileSync(join(root, '.paper', 'STATE.json'), JSON.stringify(LEGACY_STATE, null, 2) + '\n');
+  linkToFileHolding(join(root, 'STATE.json'), JSON.stringify(LEGACY_STATE));
+  assert.deepEqual(stateLinkNotes(runCli(['status'], root)), []);
+});
+
+test('the note about a linked root STATE.json is said once however many times the layout is looked at in a run', async () => {
+  const root = olderLayoutStoppingAfterResearch();
+  linkToFileHolding(join(root, 'STATE.json'), JSON.stringify(LEGACY_STATE));
+  const said: string[] = [];
+  const write = process.stderr.write;
+  process.stderr.write = ((chunk: string | Uint8Array): boolean => {
+    said.push(String(chunk));
+    return true;
+  }) as typeof process.stderr.write;
+  try {
+    assert.equal(await migrateLegacyLayout(root), false);
+    assert.equal(await migrateLegacyLayout(root), false);
+  } finally {
+    process.stderr.write = write;
+  }
+  assert.equal(said.filter((l) => /STATE\.json in the project root is a link/.test(l)).length, 1, said.join(''));
+});
