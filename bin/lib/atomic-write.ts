@@ -228,12 +228,17 @@ const isReadable = (st: { isFile(): boolean; isDirectory(): boolean }): boolean 
 /**
  * Whether an open of `file`, which is in .paper/, failed because the file is
  * not a regular file or a folder: a socket, a pipe with no reader opened for
- * writing, or a device that is not there. Systems differ in what error they
- * give for these (Linux says ENXIO, macOS and the BSDs say EOPNOTSUPP for a
- * socket, under a name Node may not carry), so the failure is decided by the
- * file itself. Nothing is read from it, only what it is.
+ * writing, or a device that is not there. Linux answers all three with ENXIO,
+ * and that answer is trusted as it is: the path can be swapped for a regular
+ * file, or taken away, between the failed open and the stat below, and the
+ * open's answer must not then turn into a raw ENXIO (or, for the best-effort
+ * reader, into "nothing there"). Other systems answer a socket with another
+ * error (macOS and the BSDs say EOPNOTSUPP), under a name Node may not carry,
+ * so a failure that is not ENXIO is decided by the file itself. Nothing is read
+ * from it, only what it is.
  */
-function isNotAFile(file: string): boolean {
+function isNotAFile(err: unknown, file: string): boolean {
+  if ((err as NodeJS.ErrnoException | null)?.code === 'ENXIO') return true;
   try {
     // A file that is not there is the common miss: asked without an error made.
     const st = statSync(file, { throwIfNoEntry: false });
@@ -249,7 +254,7 @@ function openInPaperSync(file: string): number {
   try {
     fd = openSync(file, READ_IN_PAPER);
   } catch (err) {
-    if (isNotAFile(file)) throw new PaperNotAFileError(file, 'read');
+    if (isNotAFile(err, file)) throw new PaperNotAFileError(file, 'read');
     throw err;
   }
   try {
@@ -267,7 +272,7 @@ async function openInPaper(file: string): Promise<FileHandle> {
   try {
     fh = await fsp.open(file, READ_IN_PAPER);
   } catch (err) {
-    if (isNotAFile(file)) throw new PaperNotAFileError(file, 'read');
+    if (isNotAFile(err, file)) throw new PaperNotAFileError(file, 'read');
     throw err;
   }
   try {
@@ -543,7 +548,7 @@ export async function atomicAppendFile(
     fh = await fsp.open(targetPath, flags, mode);
   } catch (err) {
     if ((err as NodeJS.ErrnoException | null)?.code === 'ELOOP') throw new PaperLinkError(targetPath, targetPath);
-    if (inPaper && isNotAFile(targetPath)) throw new PaperNotAFileError(targetPath, 'write');
+    if (inPaper && isNotAFile(err, targetPath)) throw new PaperNotAFileError(targetPath, 'write');
     throw err;
   }
   try {

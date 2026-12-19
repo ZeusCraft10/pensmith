@@ -242,6 +242,35 @@ test('a file in .paper/ that is not a regular file is refused whatever the syste
   }
 });
 
+test('an ENXIO from the open of a file in .paper/ is the refusal as not a regular file, even when the path stats as a regular file or is gone by then', POSIX, async () => {
+  // ENXIO is what Linux answers to the open of a pipe nobody reads, a socket or
+  // a device that is not there. A pipe can be swapped for something else, or
+  // taken away, between that failed open and the next look at the path, and
+  // the open's answer then must not become a raw ENXIO (exit 1) or, through
+  // the best-effort reader, "nothing there": the answer of the open is trusted.
+  const root = mkdtempSync(join(tmpdir(), 'pn-'));
+  const dotPaper = join(root, '.paper');
+  mkdirSync(dotPaper);
+  const state = join(dotPaper, 'STATE.json');
+  const log = join(dotPaper, 'SESSION.log');
+  const gone = join(dotPaper, 'gone.json');
+  const goneLog = join(dotPaper, 'gone.log');
+  writeFileSync(state, '{}\n');
+  writeFileSync(log, '');
+  await whileOpeningFails([state, log, gone, goneLog], 'ENXIO', async () => {
+    for (const [file, what] of [[state, 'a regular file'], [gone, 'a file that is gone']] as const) {
+      const refused = refusedAs(file, 'read');
+      assert.throws(() => readFileGuardedSync(file), refused, what);
+      assert.throws(() => readFileGuardedSync(file, 'utf8'), refused, what);
+      await assert.rejects(readFileGuarded(file), refused, what);
+      // The best-effort reader must not turn it into "nothing there".
+      assert.throws(() => readFileOrNullSync(file, 'utf8'), refused, what);
+    }
+    await assert.rejects(atomicAppendFile(log, 'a line\n'), refusedAs(log, 'write'), 'an append to a regular file');
+    await assert.rejects(atomicAppendFile(goneLog, 'a line\n'), refusedAs(goneLog, 'write'), 'an append to a file that is gone');
+  });
+});
+
 test('an open of a file in .paper/ that fails for a reason of its own is still that error, and a file that cannot be opened is read as missing', async () => {
   const root = mkdtempSync(join(tmpdir(), 'pn-'));
   const dotPaper = join(root, '.paper');
