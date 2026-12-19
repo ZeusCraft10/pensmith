@@ -225,3 +225,69 @@ test('a dry run of new --force creates nothing: no intake-replaced folder, every
   assert.equal(existsSync(join(dir, '.paper', 'intake-replaced')), false, 'a dry run makes no folder');
   assert.deepEqual(readdirSync(join(dir, '.paper')).sort(), ['INTAKE.json', 'PROJECT.md']);
 });
+
+// A style the user set by hand in config.toml is the paper's own: the refusal
+// above tells them to set it there, and a later `new` that goes ahead (it
+// changes nothing, or only the thesis) used to write the intake's answer back
+// over it. Only a run that makes the intake (a new paper, or one started over)
+// writes the style; a run that keeps the paper's answers leaves it alone,
+// unless config.toml holds none.
+
+const configToml = (dir: string): string => readFileSync(join(dir, '.paper', 'config.toml'), 'utf8');
+
+/** A finished paper (style apa) whose config.toml was then set by hand to chicago-author-date. */
+function finishedWithHandSetStyle(): string {
+  const dir = finished();
+  const before = configToml(dir);
+  assert.match(before, /citation_style\s*=\s*"apa"/, before);
+  writeFileSync(join(dir, '.paper', 'config.toml'), before.replace(/citation_style\s*=\s*"apa"/, 'citation_style = "chicago-author-date"'));
+  assert.match(configToml(dir), /chicago-author-date/);
+  return dir;
+}
+
+test('a later new that goes ahead leaves a citation style set by hand in config.toml alone', () => {
+  const dir = finishedWithHandSetStyle();
+  const handSet = configToml(dir);
+  const plain = runCli(['new'], dir);
+  assert.equal(plain.status, 0, plain.stdout + plain.stderr);
+  assert.equal(configToml(dir), handSet, 'a plain new leaves config.toml as the user set it');
+  const thesis = runCli(['new', '--thesis', 'Islands are rare.'], dir);
+  assert.equal(thesis.status, 0, thesis.stdout + thesis.stderr);
+  assert.equal(configToml(dir), handSet, 'a thesis change leaves it too');
+  assert.equal(intakeJson(dir)['citation_style'], 'apa', 'the intake keeps its own answer');
+});
+
+test('a later new that gives the stored answers again leaves the hand-set style alone', () => {
+  // The paper is not new and not started over, so nothing here sets the style.
+  const dir = finishedWithHandSetStyle();
+  const handSet = configToml(dir);
+  for (const args of [['new', '--answers', JSON.stringify(A1)], ['new', '--citation-style', 'apa']]) {
+    const r = runCli(args, dir);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.equal(configToml(dir), handSet, args.join(' '));
+  }
+});
+
+test('a later new that sets only the goal writes the goal and leaves the hand-set style alone', () => {
+  const dir = finishedWithHandSetStyle();
+  const r = runCli(['new', '--goal', 'learning'], dir);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(configToml(dir), /goal\s*=\s*"learning"/);
+  assert.match(configToml(dir), /citation_style\s*=\s*"chicago-author-date"/);
+});
+
+test('a later new puts the intake\'s style into a config.toml that holds none', () => {
+  const dir = finished();
+  writeFileSync(join(dir, '.paper', 'config.toml'), configToml(dir).replace(/^\s*citation_style\s*=.*$/m, ''));
+  assert.doesNotMatch(configToml(dir), /citation_style/);
+  const r = runCli(['new'], dir);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(configToml(dir), /citation_style\s*=\s*"apa"/);
+});
+
+test('new --force writes the style the user answers over a hand-set one', () => {
+  const dir = finishedWithHandSetStyle();
+  const r = runCli(['new', '--force', '--answers', JSON.stringify({ assignment: 'HIST 210 other assignment on 1848.', ...A2 })], dir);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(configToml(dir), /citation_style\s*=\s*"mla"/);
+});

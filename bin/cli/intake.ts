@@ -23,7 +23,8 @@
 //   4. The checked answers are written to .paper/INTAKE.json (and readable in
 //      INTAKE.md); the citation style goes to [project] citation_style in
 //      .paper/config.toml, edited in place, together with --goal and
-//      --pii-redact when this intake was given them.
+//      --pii-redact when this intake was given them. A run that only keeps the
+//      paper's answers leaves a style set by hand there alone.
 // With PII redaction on, the assignment and the free-text answers are redacted
 // before they are stored in .paper/ or sent to a model; the raw text goes only
 // to .paper/INTAKE.raw.local, which .paper/.gitignore keeps out of git. What
@@ -698,6 +699,8 @@ export const intakeCommand = defineCommand({
     const hasPaper = existsSync(paperIntakeFile(root));
     // `--force` on a paper already here moves its intake aside and starts over.
     const startsOver = hasPaper && args.force === true;
+    // A paper already here that this run does not start over: its answers stand.
+    const keepsPaper = hasPaper && !startsOver;
     /** The assignment the run brings: the file's text, then the one given with --answers. */
     const withGiven = (fromFile: string): string =>
       typeof given['assignment'] === 'string' && given['assignment'].trim() ? [fromFile, given['assignment'].trim()].filter(Boolean).join('\n\n') : fromFile;
@@ -712,7 +715,7 @@ export const intakeCommand = defineCommand({
     // the clarifier all the same is refused there.
     const wouldAskClarifier = async (): Promise<boolean> => {
       // A paper already here keeps its answers, or the run is refused: nothing is asked.
-      if (hasPaper && !startsOver) return false;
+      if (keepsPaper) return false;
       // Starting over moves what was kept aside first (or is refused over a folder in its place).
       if (startsOver && intakeFiles(root).some(isFolder)) return false;
       let fromFile = '';
@@ -805,7 +808,7 @@ export const intakeCommand = defineCommand({
     // this run gives another or clears it.
     const keptAssignment = readKeptAssignment(root, piiRedact);
 
-    if (hasPaper && !startsOver) {
+    if (keepsPaper) {
       const stored = readIntake(root)?.intake ?? null;
       const changes: string[] = [];
       if (stored === null) changes.push('.paper/INTAKE.json cannot be read, so what this run would change cannot be told');
@@ -979,8 +982,13 @@ export const intakeCommand = defineCommand({
     }
 
     // Only the settings given to this intake (on this run or one that stopped
-    // for answers) are written, and the file is edited in place.
-    const project: Record<string, string | boolean> = { citation_style: intake.citation_style };
+    // for answers) are written, and the file is edited in place. The style is
+    // the intake's answer, so a run that only keeps the paper's answers does
+    // not write it back over one set by hand in config.toml (which the export
+    // reads first), unless config.toml holds none.
+    const project: Record<string, string | boolean> = {};
+    const keptStyle = readProjectConfig(root)['citation_style'];
+    if (!keepsPaper || typeof keptStyle !== 'string' || !keptStyle.trim()) project['citation_style'] = intake.citation_style;
     if (settings.goal !== undefined) project['goal'] = settings.goal;
     if (settings.pii_redaction !== undefined) project['pii_redaction'] = settings.pii_redaction;
     const configFile = paperConfigFile(root);
