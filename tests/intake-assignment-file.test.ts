@@ -21,6 +21,7 @@ import { existsSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from '
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { assertAssignmentFileIsMeant } from '../bin/cli/intake.js';
 import { readAssignment } from '../bin/lib/intake-record.js';
 import { isolatedCliEnv, type CliStreams } from './lib/cli-env.js';
 import { runCli } from './lib/export-fixture.js';
@@ -61,7 +62,7 @@ function assertRefused(r: CliStreams): void {
   assert.ok(!printed(r).includes(SECRET), `the linked file's text was printed:\n${printed(r)}`);
 }
 
-// ── 74: a link out of the project folder ──
+// ── a link out of the project folder ──
 
 const LINK_NAMES = ['assignment.md', 'assignment.pdf'];
 const MODES: Array<[string, string[], Record<string, string>]> = [
@@ -147,6 +148,27 @@ test('a named pipe called assignment.txt is refused, not waited on', { skip: pro
   assert.equal(existsSync(join(root, '.paper')), false);
 });
 
+// A link whose real path cannot be resolved must not pass as a link that
+// stays inside: where the resolver fails but stat succeeds (some Windows
+// volumes and network drives), the file would be read from wherever it
+// leads. No link on a POSIX disk does both, so the resolver is a parameter
+// here and the test gives it one that fails.
+test('a link whose real path cannot be resolved is refused as one that cannot be read, never read', () => {
+  const root = tmp('unresolvable');
+  mkdirSync(join(root, 'course'));
+  writeFileSync(join(root, 'course', 'prompt.md'), 'Write about the islands of Konigsberg.\n');
+  const link = join(root, 'assignment.md');
+  symlinkSync(join('course', 'prompt.md'), link);
+  const failing = (): string => { throw Object.assign(new Error('no such file or directory'), { code: 'EIO' }); };
+  assert.throws(() => assertAssignmentFileIsMeant(root, link, failing), /assignment\.md cannot be read \(EIO\), so it was not used\. Pass the file you mean with --from/);
+  // The same link resolves and stays inside with the real resolver.
+  assert.doesNotThrow(() => assertAssignmentFileIsMeant(root, link));
+  // A link that leads out is still refused for that.
+  const out = join(root, 'assignment.txt');
+  symlinkSync(outsideCredentials(), out);
+  assert.throws(() => assertAssignmentFileIsMeant(root, out), /assignment\.txt is a symbolic link that leads out of the project folder/);
+});
+
 test('a link that leads out is refused even beside a plain assignment.txt, which would sort after it', () => {
   const root = tmp('beside-plain');
   symlinkSync(outsideCredentials(), join(root, 'assignment.md'));
@@ -157,7 +179,7 @@ test('a link that leads out is refused even beside a plain assignment.txt, which
   assert.equal(existsSync(join(root, '.paper')), false);
 });
 
-// ── 85: the assignment is text ──
+// ── the assignment is text ──
 
 /** Written as `name` in a new project folder: `new --from name` is refused, and nothing is written. */
 function assertNotText(name: string, bytes: Buffer): void {

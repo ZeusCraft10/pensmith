@@ -39,7 +39,7 @@
 // ahead, with the stored answers as the paper's answers.
 
 import { defineCommand } from 'citty';
-import { existsSync, lstatSync, statSync, type Stats } from 'node:fs';
+import { existsSync, lstatSync, realpathSync, statSync, type Stats } from 'node:fs';
 import path from 'node:path';
 import { loadPrompt, interpolate } from '../lib/prompt-loader.js';
 import { ask, canAskInTerminal, PromptAbortedError, PromptTimeoutError, type AskOptions } from '../lib/prompts.js';
@@ -237,29 +237,30 @@ class IntakeInputError extends Error {}
  * ~/.aws/credentials, and what intake reads goes to .paper/ and, inside
  * Claude Code, to the model. A pipe nobody writes to would never finish being
  * read. `--from` names a file on purpose and is not checked here. Reads
- * nothing: it only asks what the file is.
+ * nothing: it only asks what the file is. A link whose real path cannot be
+ * resolved (`resolve` throws) is refused as unreadable, not taken for one
+ * that stays inside.
  */
-function assertAssignmentFileIsMeant(cwd: string, file: string): void {
+export function assertAssignmentFileIsMeant(cwd: string, file: string, resolve: (p: string) => string = realpathSync.native): void {
   const name = path.basename(file);
   let st: Stats;
-  let link: boolean;
+  let real: string | null = null;
   try {
     st = lstatSync(file);
-    link = st.isSymbolicLink();
-    if (link) st = statSync(file);
+    if (st.isSymbolicLink()) {
+      real = resolve(file);
+      st = statSync(file);
+    }
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
     throw new IntakeInputError(`${name} cannot be read${code ? ` (${code})` : ''}, so it was not used. Pass the file you mean with --from.`);
   }
-  if (link) {
-    const real = realPath(file);
-    const root = realPath(cwd);
-    if (real !== root && !real.startsWith(root + path.sep)) {
-      throw new IntakeInputError(
-        `${name} is a symbolic link that leads out of the project folder, so pensmith did not read it (a link could point at any of your files). ` +
-          'Pass the file you mean with --from, or replace the link with the real file.',
-      );
-    }
+  const root = realPath(cwd);
+  if (real !== null && real !== root && !real.startsWith(root + path.sep)) {
+    throw new IntakeInputError(
+      `${name} is a symbolic link that leads out of the project folder, so pensmith did not read it (a link could point at any of your files). ` +
+        'Pass the file you mean with --from, or replace the link with the real file.',
+    );
   }
   if (!st.isFile()) {
     throw new IntakeInputError(
