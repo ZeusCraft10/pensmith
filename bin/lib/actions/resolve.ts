@@ -11,6 +11,8 @@
 //   router verify n            → run verify n
 //   router compile             → run compile
 //   router done                → run done
+//   router outline, a table
+//     to take in               → run outline (or a stop, for a table that cannot be)
 //   router status, done        → stop done
 //   router status, attention   → stop needs_user or blocked, in the words of attention.ts
 //
@@ -41,6 +43,7 @@
 //   an open action with no answer yet          → that action again
 //   router plan n or write n, whose last
 //     action of that role failed               → stop failed, until --retry
+//   router outline, none to take in            → agent outline-author
 //   router plan n                              → agent section-planner
 //   router write n                             → agent section-drafter
 //   --replan n                                 → agent section-planner, forced
@@ -55,7 +58,13 @@
 // open for work its role now refuses, `next --json` closes it as it prints
 // the refusal (issueResolved), so the section is not left `writing`.
 //
-// The other steps that need a model (new, research, outline, the repair of a
+// Inside Claude Code the table in OUTLINE.md is no outline until the user has
+// approved it: a table with no OUTLINE.json beside it, or one edited after
+// OUTLINE.json was written, comes first as `run outline`, which keeps it for
+// the user's answer, whichever step the router would go on to. A table that
+// the outline's own checks refuse is a stop that says what is wrong.
+//
+// The other steps that need a model (new, research, the repair of a
 // flagged citation, and the request to keep a retracted source) are not issued
 // by the action stream yet. Each gives a stop with the code `role_not_migrated` that names
 // the step for a terminal, and each loses that case when the stream learns to
@@ -72,7 +81,8 @@ import { deepEqual } from '../deep-equal.js';
 import { gateAppliesNow } from '../gate-binding.js';
 import { appliedWithAModel, gateStep, insideCapture, listGates, terminalOnlyWords, yoloAnswer, type GateRecord, type IssuedQuestion, type IssuedTo } from '../gates.js';
 import { claudeSessionId, insideClaudeCode } from '../host.js';
-import { lastCheckedOutline } from '../outline-read.js';
+import { checkTable, type TableProblemKind } from '../outline-gate.js';
+import { lastCheckedOutline, readOutline } from '../outline-read.js';
 import { paperDir, sectionFolderName, sectionVerification, workFolderNames } from '../paths.js';
 import { decisionFlags, resolveNextAction, type DoneCode, type RouterDecision } from '../router.js';
 import { resolveSectionSlug } from '../section-slug.js';
@@ -97,11 +107,13 @@ import {
 import type { Action, GateAction, RunAction, StopAction, UserCan } from './types.js';
 
 /**
- * Every verb a `run` action can carry: the engine steps that need no model,
- * `gate`, whose `answer` finishes a decision already answered, and `submit`,
- * which hands in the answer a worker wrote to an agent action.
+ * Every verb a `run` action can carry: the engine steps that need no model
+ * (`outline` is one only where it takes in a table: it never asks a model
+ * inside Claude Code), `gate`, whose `answer` finishes a decision already
+ * answered, and `submit`, which hands in the answer a worker wrote to an
+ * agent action.
  */
-export const RUN_VERBS = ['verify', 'compile', 'done', 'gate', 'submit'] as const;
+export const RUN_VERBS = ['verify', 'compile', 'done', 'outline', 'gate', 'submit'] as const;
 export type RunVerb = (typeof RUN_VERBS)[number];
 
 /** A step the user asked for by name, in place of the one the router would pick. */
@@ -270,7 +282,8 @@ function workFolderRefused(role: Role, request: RoleRequest): StopAction {
 }
 
 /** The work of `role` for `section` (null for the paper's own), to be issued. */
-const pendingAgent = (role: RoleName, section: SectionRef | null, force: boolean): PendingAgent => ({ type: 'pending_agent', role, section, force });
+const pendingAgent = (role: RoleName, section: SectionRef | null, force: boolean, noCounter = false): PendingAgent =>
+  ({ type: 'pending_agent', role, section, force, ...(noCounter ? { noCounter } : {}) });
 
 /** The outline as the verbs that work on one section read it (`lastCheckedOutline`). */
 type Outline = ReturnType<typeof lastCheckedOutline>;
@@ -355,7 +368,7 @@ function openAction(paperRoot: string): Resolved | null {
   if (answerWritten(outputFile(paperRoot, open))) {
     return withoutDecision(run('submit', [open.id], `An answer to the work for a model on ${workWhere(open.section)} is written, and is handed in next.`), folder);
   }
-  return withoutDecision(pendingAgent(open.role, open.section, open.force), folder);
+  return withoutDecision(pendingAgent(open.role, open.section, open.force, open.no_counter === true), folder);
 }
 
 /** The stop for a section number the outline does not have. Names no step: there is no section for one. */
@@ -379,7 +392,9 @@ function notInOutline(paperRoot: string, n: number): StopAction {
 async function retried(paperRoot: string, opts: ResolveActionOptions): Promise<Resolved> {
   const decision = await routerDecision(paperRoot, opts);
   // The router's own step first, when its last action failed. A citation repair is not a model's work of the stream's.
-  if (decision.verb === 'write' || (decision.verb === 'plan' && decision.revise !== true)) {
+  if (decision.verb === 'outline') {
+    if (failedWork(paperRoot, 'outline-author', null)) return { action: pendingAgent('outline-author', null, false), section: null, decision };
+  } else if (decision.verb === 'write' || (decision.verb === 'plan' && decision.revise !== true)) {
     const role = decision.verb === 'write' ? 'section-drafter' : 'section-planner';
     const section = { n: decision.n, slug: decision.slug, folder: sectionFolderName(decision.n, decision.slug, paperRoot) };
     if (failedWork(paperRoot, role, section.folder)) return { action: pendingAgent(role, section, decision.force === true), section: section.folder, decision };
@@ -411,6 +426,11 @@ async function retried(paperRoot: string, opts: ResolveActionOptions): Promise<R
 
 /** The action for a step the user asked for by name. */
 async function targeted(paperRoot: string, request: TargetedRequest, opts: ResolveActionOptions): Promise<Resolved> {
+  // A section is asked for again only of an outline that has been approved.
+  if (request.kind === 'redo' || request.kind === 'replan') {
+    const table = unapprovedTable(paperRoot);
+    if (table !== null) return table;
+  }
   switch (request.kind) {
     case 'redo': {
       const section = outlineSection(paperRoot, request.n);
@@ -435,10 +455,77 @@ async function targeted(paperRoot: string, request: TargetedRequest, opts: Resol
   }
 }
 
+// ---- the table in OUTLINE.md ----
+
+/** What a stop says is wrong with a table, for each kind of problem the outline's checks find. */
+const TABLE_PROBLEMS: Record<TableProblemKind, string> = {
+  table: 'it cannot be read as a table of sections',
+  library: 'the paper\'s library of sources cannot be read, so the sources it assigns cannot be checked',
+  slug: 'a section\'s name in it is longer than an outline holds',
+  counter: 'the paper needs a counterargument and rebuttal section, and no section of it has a title that says it is one',
+  other: 'it does not pass the outline\'s checks (the dependencies between sections, the sources they assign, or the headings)',
+};
+
+/**
+ * The stop for a table the outline's checks refuse. Says what is wrong in
+ * the engine's words, one sentence for each kind of problem and none of the
+ * table's own text, and that the user changes the file; the step that shows
+ * every problem, with the table's own words, is the terminal's.
+ */
+function tableRefused(kinds: ReadonlySet<TableProblemKind>): StopAction {
+  const why = (Object.keys(TABLE_PROBLEMS) as TableProblemKind[]).filter((k) => kinds.has(k)).map((k) => TABLE_PROBLEMS[k]);
+  return {
+    type: 'stop',
+    reason: 'needs_user',
+    code: 'outline_table_unusable',
+    message:
+      `The table of sections in OUTLINE.md cannot be taken in as the paper's outline: ${why.join('; ')}. ` +
+      'Change the table in .paper/OUTLINE.md yourself, in your own editor (the plugin does not edit the paper\'s files), then continue.',
+    report: null,
+    user_can: [
+      continueOn(),
+      inTerminal('outline', kinds.has('counter') ? ['--no-counter'] : [], 'see everything wrong with it in a terminal'),
+      whereAmI(),
+    ],
+  };
+}
+
+/**
+ * The step for a table in OUTLINE.md that is to be taken in: `run outline`,
+ * which takes it in (in a terminal) or keeps it for the user's approval
+ * (inside Claude Code), or the stop for a table that cannot be. `decision` is
+ * the router's, when it is what asks for the step.
+ */
+function tableStep(paperRoot: string, decision: RouterDecision | null): Resolved {
+  const checked = checkTable(paperRoot, false);
+  if (checked !== null && !checked.ok) return withoutDecision(tableRefused(checked.kinds));
+  return {
+    action: run('outline', [], 'OUTLINE.md holds a table of sections that is not the paper\'s outline until it has been taken in; taking it in needs no model.'),
+    section: null,
+    decision,
+  };
+}
+
+/**
+ * Inside Claude Code, the step for a table of sections that no one has
+ * approved, which no step past the outline goes on from: one in OUTLINE.md
+ * with no OUTLINE.json beside it. Null in a terminal, which takes such a
+ * table in as it always has, and for any paper whose outline is in order.
+ */
+function unapprovedTable(paperRoot: string): Resolved | null {
+  if (!insideClaudeCode()) return null;
+  const read = readOutline(paperRoot);
+  return read.ok && read.source === 'md' ? tableStep(paperRoot, null) : null;
+}
+
+/** The router's steps that go on from the outline, which an outline not yet approved holds back. */
+const PAST_OUTLINE: ReadonlySet<RouterDecision['verb']> = new Set(['plan', 'write', 'verify', 'compile', 'done']);
+
 /**
  * The action for the router's `decision` about the paper at `paperRoot`.
- * Beyond the decision it reads only what names a section's folder, and
- * whether that section has a verification report to point at.
+ * Beyond the decision it reads only what names a section's folder, whether
+ * that section has a verification report to point at, and for a decision
+ * about the outline, the outline.
  */
 export function actionFor(paperRoot: string, decision: RouterDecision): Resolved {
   // The section a plan, write or verify decision is for, as a sentence names it and as its folder is named.
@@ -480,8 +567,15 @@ export function actionFor(paperRoot: string, decision: RouterDecision): Resolved
       return resolved(needsModel('Starting a paper', 'new', []));
     case 'research':
       return resolved(needsModel('Research', 'research', []));
-    case 'outline':
-      return resolved(needsModel('Writing the outline', 'outline', []));
+    case 'outline': {
+      // A hand edit of OUTLINE.md waits to be taken in; with none, the outline is proposed.
+      const read = readOutline(paperRoot);
+      if (!read.ok && read.problem === 'edited') return tableStep(paperRoot, decision);
+      // Until the user asks to try again, a proposal whose last action failed is not asked for again.
+      const failed = failedWork(paperRoot, 'outline-author', null);
+      if (failed) return withoutDecision(actionFailed(paperRoot, failed), null);
+      return resolved(pendingAgent('outline-author', null, false), null);
+    }
     case 'plan': {
       if (decision.revise) return resolved(needsModel(`Repairing the flagged citations of ${at}`, 'plan', [String(decision.n), ...decisionFlags(decision)]));
       // Until the user asks to try again, a plan whose last action failed is not asked for again.
@@ -678,7 +772,8 @@ export async function resolveAction(paperRoot: string, opts: ResolveActionOption
   if (waiting !== null) return waiting;
   const open = openAction(paperRoot);
   if (open !== null) return checkedWork(paperRoot, open);
-  return checkedWork(paperRoot, actionFor(paperRoot, await routerDecision(paperRoot, opts)));
+  const decision = await routerDecision(paperRoot, opts);
+  return checkedWork(paperRoot, (PAST_OUTLINE.has(decision.verb) ? unapprovedTable(paperRoot) : null) ?? actionFor(paperRoot, decision));
 }
 
 /**
@@ -741,6 +836,7 @@ export async function issueResolved(paperRoot: string, resolved: Pick<Resolved, 
     role: work.role,
     section: work.section === null ? null : { n: work.section.n, slug: work.section.slug },
     force: work.force,
+    noCounter: work.noCounter === true,
   });
   return issued.ok ? issued.action : refusedWork(roleOf(work.role), work, issued.code);
 }
