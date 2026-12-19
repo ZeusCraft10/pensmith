@@ -1193,7 +1193,7 @@ In wave order. Each task is the area plan's text, with the edits listed under "A
 **Steps:**
 1. **43:** `candidateFromCrossref` builds its title with the same join as `wholeTitle` (`title: subtitle`), through one exported `titleWithSubtitle(title, subtitle)` in `work-record.ts`. The store and Pass 1 then cannot differ.
 2. **46:**
-   - In `candidateFromCrossref`, pass every text field (`title`, `subtitle`, container titles, `publisher`, `event`) through `decodeEntities`.
+   - In `candidateFromCrossref`, pass every text field (`title`, `subtitle`, container titles, `publisher`, `event`) through `decodeEntities`. Built through `registryText` (`work-record.ts`) instead: it decodes, makes whitespace runs one space, and leaves a tag typed as references (`&lt;i&gt;`) as sent, because decoding it would give Pass 1 a stored title that differs from the registry's own text. `candidateFromCrossref` reads no `event` field, so there was none to decode.
    - In `formatRis`, strip `MARKUP_TAG` from title fields before citation-js writes them. RIS has no markup.
    - Apply both at the root, not at export: export reads CITATIONS.bib, which is written from the stored text.
 3. **57:** `...definedFields({ abstract: firstString(item.abstract) })`. Do the same for `doi` (`:95`, `ext.DOI`) and `year`: a `null` there fails the same schema.
@@ -1486,6 +1486,7 @@ In wave order. Each task is the area plan's text, with the edits listed under "A
 
 **Files:**
 - New `bin/lib/sources/reconcile.ts` with `reconcileWithRegistry(candidates)`. It calls `resolveId` (`bin/lib/verify/resolve.ts`) and then `candidateFromRecord` (`record-candidate.ts`).
+  - After R-sources-3 the Crossref candidate carries the work's whole title (`titleWithSubtitle`) and its text decoded (`registryText`, both in `work-record.ts`), so the reconciled record needs no second decode. A DataCite or doi.org candidate (`candidateOf` in `record-candidate.ts`) is not decoded: if the test here shows a character reference stored from one, pass its text through `registryText` too.
 - `bin/lib/research-orchestrator.ts`: one call after `groupCandidates` (`:442`), so the gate shows what will be stored.
 - `bin/lib/revise.ts`: `applyResearch` (`:725`). Reconcile there too, unless the test below shows its hits come from the orchestrator's reconciled works.
 - `bin/lib/library.ts`: `mergedCandidate`, for the in-group rule.
@@ -1749,7 +1750,7 @@ In wave order. Each task is the area plan's text, with the edits listed under "A
 
 **Files:**
 - `bin/lib/verify/work-match.ts`: `nameTokens`, `foldName`, `nameKey` and `venuesMatch`.
-- `bin/lib/sources/arxiv.ts`: `lookupArxiv` gives parsed names. This is the same function R-sources-3 edits, so take it after R-sources-3.
+- `bin/lib/sources/arxiv.ts`: `lookupArxiv` gives parsed names. This is the same function R-sources-3 edits, so take it after R-sources-3. R-sources-3 built `authorNames(names)` there and `lookupArxiv` maps `authorNames(entry.authors)`: parse that list (`parseDisplayName`, as `candidateFromArxiv` does), not `entry.authors`, or the affiliation pieces come back.
 - Tests:
   - `tests/work-match.test.ts` (names near `:180`, journals near `:534`);
   - `tests/pass1-matching.test.ts`;
