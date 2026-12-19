@@ -1524,7 +1524,7 @@ In wave order. Each task is the area plan's text, with the edits listed under "A
 - R-sources-1 changed what `mergedCandidate` and the identity helpers mean, and step 1 and step 2 must keep it:
   - a key an arXiv or PubMed record only *declares* (`also_known_as`, or `custom.identities` kept on an item) is not an identity by itself. `sameWork` in `library.ts` joins two records on a declared key only when their whole titles agree or they share an author family. Two records that both *own* the key (its field is printed) join as before;
   - `mergedCandidate` copies `abstract` and `oa_pdf_url` only from members that are the base or `sameWork` with it. The in-group rule of step 1 changes the bibliographic fields, and must leave that gate in place;
-  - a DOI that step 2 moves to `also_known_as` is a declared key, so a later `add <doi>` of a *different* work cannot take the entry over through it. That is the intended result for the 54 and 64 cases; the test there should add the second DOI and see two works.
+  - a DOI that step 2 moves to `also_known_as` is a declared key, so a work that merely prints that DOI cannot take the entry over through it. `add <doi>` refuses an unregistered DOI, so test it through `add refs.bib`: an entry that prints the demoted DOI with the same whole title (or a shared author) is found again as the held work, and an entry that prints it for a different work is added as its own.
 
 **Exit:** as the common rules. The test at `tests/research-library-merge.test.ts:89` is unchanged.
 
