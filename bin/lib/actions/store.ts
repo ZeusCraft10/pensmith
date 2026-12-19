@@ -87,6 +87,8 @@ export const ActionRecordSchema = z.object({
   inputs: z.array(z.string().min(1)),
   /** Whether the action does again what was already done. */
   force: z.boolean(),
+  /** The outline author's: whether the counterargument section the intake asks for was waived. Absent for any other action. */
+  no_counter: z.boolean().optional(),
   /** What the role put aside at issue, to put back if no answer is accepted. */
   restore: z.string().nullable(),
   /** The problems of each refused answer. They may quote the answer, so they are shown to nobody but the next attempt. */
@@ -239,7 +241,7 @@ export function bindingOf(prepared: Pick<Prepared<unknown>, 'binding' | 'prompt'
 
 /** The request the action was issued for, as its role is asked again. */
 export function requestOf(record: ActionRecord): RoleRequest {
-  return { section: record.section, force: record.force };
+  return { section: record.section, force: record.force, noCounter: record.no_counter === true };
 }
 
 /** Whether the brief of the action's current attempt is still the file the engine wrote. */
@@ -362,6 +364,8 @@ export interface IssueRequest {
   section: { n: number; slug: string } | null;
   /** Do again what was already done (a section drafted before). */
   force?: boolean;
+  /** The outline author's: waive the counterargument section the intake asks for. */
+  noCounter?: boolean;
 }
 
 export type Issued =
@@ -387,7 +391,7 @@ export async function issueAgentAction(paperRoot: string, request: IssueRequest)
   const section: SectionRef | null = request.section === null
     ? null
     : { n: request.section.n, slug: request.section.slug, folder: sectionFolderName(request.section.n, request.section.slug, root) };
-  const asked: RoleRequest = { section, force: request.force === true };
+  const asked: RoleRequest = { section, force: request.force === true, noCounter: request.noCounter === true };
   const folder = section?.folder ?? null;
 
   // Inside Claude Code the worker writes its answer through the file tools,
@@ -403,7 +407,7 @@ export async function issueAgentAction(paperRoot: string, request: IssueRequest)
     // An open action is handed out again while it is what would be issued now.
     // One that is not is closed.
     const fits = (r: ActionRecord): boolean =>
-      prepared.ok && r.force === asked.force && deepEqual(r.binding, bindingOf(prepared.prepared)) && briefIntact(root, r);
+      prepared.ok && r.force === asked.force && (r.no_counter === true) === (asked.noCounter === true) && deepEqual(r.binding, bindingOf(prepared.prepared)) && briefIntact(root, r);
     for (const { id } of open) {
       const kept = await withActionLock(root, { id, section }, async () => {
         const now = readActionRecord(root, id);
@@ -445,6 +449,7 @@ export async function issueAgentAction(paperRoot: string, request: IssueRequest)
         binding: bindingOf(after.prepared, firstPrompt),
         inputs: after.prepared.inputs,
         force: asked.force,
+        ...(asked.noCounter === true ? { no_counter: true } : {}),
         restore,
         refused: [],
         output_sha256: null,
