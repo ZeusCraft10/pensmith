@@ -9,9 +9,10 @@
 // model is first run "inside Claude Code", where it must exit 2, say what to
 // do instead, print nothing on stdout and leave every file of .paper/ as it
 // was. The steps that need no model still run there: an outline table the
-// user wrote is taken in, and verify checks every citation, with its two
-// advisory judges marked "not judged" instead of failing. A proposal or a
-// repair kept for the user's answer is still there after a refused run.
+// user wrote is put to them for their answer and taken in only once they
+// approve it, and verify checks every citation, with its two advisory
+// judges marked "not judged" instead of failing. A proposal or a repair kept
+// for the user's answer is still there after a refused run.
 // The paper's EGRESS.log, which has a line for every request pensmith made,
 // shows the registries verify asked there and no request for a model.
 
@@ -149,10 +150,14 @@ test('inside Claude Code no generator is called and no paper file changes', asyn
   refusedInside(b, ['outline']);
   refusedInside(b, ['outline', '--force']);
 
-  // A table the user wrote is taken in with no model.
+  // A table the user wrote is not an outline until they approve it: no model is asked, and the question is theirs.
   writeFileSync(join(b.paper, 'OUTLINE.md'), outlineTable([{ n: 1, slug: 'arrays', title: 'Array Computing', sources: ['numpy-braced', 'smith2024attention'] }], 'Array Computing in Python'));
-  const tookIn = runs(b.inside, b, ['outline']);
-  assert.match(tookIn.stdout, /took in the 1 section\(s\) of OUTLINE\.md/, tookIn.stdout + tookIn.stderr);
+  const asked = runs(b.inside, b, ['outline'], 3);
+  const ref = /"ref":\s*"(outline-[0-9a-f]+)"/.exec(asked.stdout)?.[1];
+  assert.ok(ref, asked.stdout + asked.stderr);
+  assert.equal(existsSync(join(b.paper, 'OUTLINE.json')), false, 'the table is not taken in before it is approved');
+  runs(b.inside, b, ['gate', 'answer', ref, 'Approve']);
+  assert.equal(existsSync(join(b.paper, 'OUTLINE.json')), true, 'the approved table is taken in');
 
   refusedInside(b, ['plan', '1']);
   refusedInside(b, ['plan', '1', '--force']);
@@ -228,9 +233,13 @@ test('an outline kept for approval is still there after a refused run', async ()
   // Showing it again asks no model.
   const shown = runs(b.inside, b, ['outline'], 3);
   assert.match(shown.stdout, /"pending":\s*"outline-approval"/, shown.stdout + shown.stderr);
-  // --force and --yolo each ask for a new proposal in its place: refused, and the kept one stays.
+  // --force asks for a new proposal in its place: refused, and the kept one stays.
   refusedInside(b, ['outline', '--force']);
-  refusedInside(b, ['outline', '--yolo']);
+  // --yolo typed inside Claude Code is not the user's word: the kept proposal is shown again, and nothing is approved.
+  const yolo = runs(b.inside, b, ['outline', '--yolo'], 3);
+  assert.equal(yolo.stdout, shown.stdout, 'the same proposal is shown');
+  assert.equal(existsSync(join(b.paper, 'APPROVALS.log')), false, 'nothing was approved');
+  assert.equal(existsSync(join(b.paper, 'OUTLINE.json')), false, 'no outline was written');
   const still = runs(b.inside, b, ['outline'], 3);
   assert.equal(still.stdout, shown.stdout, 'the same proposal is shown');
 });
@@ -244,7 +253,8 @@ test('CLAUDE_CODE_CHILD_SESSION alone means inside Claude Code too', async () =>
   runs(b.inside, b, ['new', '--answers', INTAKE_ANSWERS_JSON]);
   await updateLibrary(b.root, (lib, at) => importBibliography(lib, corpusEntries(['numpy-braced']), at, 'refs.bib'));
   writeFileSync(join(b.paper, 'OUTLINE.md'), outlineTable([{ n: 1, slug: 'arrays', title: 'Array Computing', sources: ['numpy-braced'] }], 'Array Computing in Python'));
-  runs(b.inside, b, ['outline']);
+  const asked = runs(b.inside, b, ['outline'], 3);
+  runs(b.inside, b, ['gate', 'answer', /"ref":\s*"(outline-[0-9a-f]+)"/.exec(asked.stdout)?.[1] ?? 'no-ref', 'Approve']);
   runs(b.terminal, b, ['plan', '1', '--yolo']);
   refusedInside(b, ['write', '1']);
   runs(b.terminal, b, ['write', '1']);

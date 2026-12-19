@@ -40,6 +40,7 @@ const GENERATOR = fileURLToPath(new URL('./lib/draft-generator.ts', import.meta.
 
 /** Inside Claude Code: pensmith calls no model, and the session does the model's part. */
 const INSIDE = { CLAUDECODE: '1' };
+const TERMINAL: Record<string, string> = {};
 
 /** The real CLI in `cwd`, in a terminal unless `env` says otherwise, with the scripted planner and drafter. */
 const cli = scriptedCli(GENERATOR, { PENSMITH_DRY_RUN: undefined });
@@ -423,7 +424,7 @@ test('`--replan` while the drafter is working: whichever answer is handed in sec
   assert.equal(readFileSync(join(sectionDir(draftFirst.root, 1, 'arrays'), 'DRAFT.md'), 'utf8'), written, 'the draft stands');
 });
 
-test('a section whose folder name is too long for a record\'s file name is planned and drafted like any other, in both tiers: the id is short, the records stay under the folder, and `submit` finds the work', async () => {
+test('a section whose folder name is too long for a record\'s file name is planned and drafted like any other in a terminal, and inside Claude Code its table is put to the user first: the id is short, the records stay under the folder, and `submit` finds the work', async () => {
   // A hand-written outline holds whatever slug was typed; the engine makes none over 64 characters. Two sections
   // whose names run alike for most of their length are asked for, so that one's work is never taken for the other's.
   const stem = `a-section-named-by-hand-${'and-given-a-very-long-name-'.repeat(8)}`;
@@ -441,39 +442,44 @@ test('a section whose folder name is too long for a record\'s file name is plann
   const dirOf = (root: string, n: 1 | 2): string => join(root, '.paper', 'sections', folders[n - 1]!);
   const shortId = (id: string): void => assert.ok(id.length < 100 && !id.includes('named-by-hand'), `a short id that does not hold the slug: ${id}`);
 
-  // Inside Claude Code: the stream hands out the planner, the worker's answer is handed in, and then the drafter's.
+  // Inside Claude Code a table with a slug that long is the user's own and cannot be taken in as the outline, so
+  // that is put to them and nothing is planned from it. A terminal takes the table as it stands, and the stream
+  // there hands out the planner, the worker's answer is handed in, and then the drafter's.
   const root = await longPaper();
-  const planner = asAgent(next(root));
+  assert.equal(asStop(next(root)).code, 'outline_table_unusable');
+  assert.ok(!existsSync(join(root, '.paper', 'sections', folders[0]!)), 'nothing was planned');
+  const planner = asAgent(next(root, [], TERMINAL));
   assert.deepEqual([planner.role, planner.section], ['section-planner', { n: 1, folder: folders[0] }]);
   shortId(planner.id);
-  assert.deepEqual(next(root), planner, 'asked again, the same action');
+  assert.deepEqual(next(root, [], TERMINAL), planner, 'asked again, the same action');
   assert.equal(recordOf(root, folders[0]!, planner.id)['id'], planner.id, 'its record is in the section\'s own folder of records');
   // The second section's planner, while the first is open.
-  const second = asAgent(next(root, ['--replan', '2']));
+  const second = asAgent(next(root, ['--replan', '2'], TERMINAL));
   assert.deepEqual([second.role, second.section], ['section-planner', { n: 2, folder: folders[1] }]);
   shortId(second.id);
   assert.notEqual(second.id, planner.id);
-  const open = cli(root, ['status'], INSIDE);
+  const open = cli(root, ['status']);
   assert.equal(open.status, 0, open.stdout + open.stderr);
   assert.match(open.stdout, /^ {2}open work:\n {4}section-planner for section 1, attempt 1 of 2\n {4}section-planner for section 2, attempt 1 of 2$/m, open.stdout);
 
   answer(planner, SCRIPTED);
-  const handIn = next(root);
+  const handIn = next(root, [], TERMINAL);
   assert.deepEqual(handIn.type === 'run' ? [handIn.verb, handIn.args] : handIn, ['submit', [planner.id]]);
-  assert.deepEqual(printed(cli(root, ['submit', planner.id], INSIDE)), { accepted: true, claims: 1 });
+  assert.deepEqual(printed(cli(root, ['submit', planner.id])), { accepted: true, claims: 1 });
   assert.equal(readFileSync(join(dirOf(root, 1), 'PLAN.md'), 'utf8'), rendered(root, 1, one, SCRIPTED));
   answer(second, SCRIPTED);
-  assert.deepEqual(printed(cli(root, ['submit', second.id], INSIDE)), { accepted: true, claims: 1 });
+  assert.deepEqual(printed(cli(root, ['submit', second.id])), { accepted: true, claims: 1 });
   assert.equal(readFileSync(join(dirOf(root, 2), 'PLAN.md'), 'utf8'), rendered(root, 2, two, SCRIPTED), 'each answer went to its own section');
 
-  const drafter = asAgent(next(root));
+  const drafter = asAgent(next(root, [], TERMINAL));
   assert.deepEqual([drafter.role, drafter.section], ['section-drafter', { n: 1, folder: folders[0] }]);
   shortId(drafter.id);
   assert.equal(recordOf(root, folders[0]!, drafter.id)['id'], drafter.id);
   answer(drafter, { draft: 'Array programming underlies scientific Python [@numpy-braced].', gaps: [] });
-  assert.deepEqual(printed(cli(root, ['submit', drafter.id], INSIDE)), { accepted: true, gaps: 0 });
+  assert.deepEqual(printed(cli(root, ['submit', drafter.id])), { accepted: true, gaps: 0 });
   assert.equal(readFileSync(join(dirOf(root, 1), 'DRAFT.md'), 'utf8'), 'Array programming underlies scientific Python [@numpy-braced].\n');
   assert.deepEqual(actionLines(root).map((l) => [l['event'], l['type'], l['role'] ?? null, l['section']]), [
+    ['issued', 'stop', null, null], // inside Claude Code, the table that cannot be taken in
     ['issued', 'agent', 'section-planner', folders[0]],
     ['issued', 'agent', 'section-planner', folders[0]], // asked again
     ['issued', 'agent', 'section-planner', folders[1]],

@@ -1,0 +1,463 @@
+// tests/outline-action.test.ts — proposing an outline is an agent action, and approving it is a gate.
+//
+// A proposal for the paper's outline is asked for as an agent action
+// (bin/lib/actions/), as a plan and a draft are: the engine writes a brief
+// and a record, a model writes its answer to a file, and `submit` decides
+// whether the answer is a proposal worth keeping. An accepted proposal is not
+// the outline. Taking it in opens the outline gate with the proposal in it,
+// and the outline is written when the user has approved it: by the question
+// `next --json` hands out inside Claude Code, or at the prompt of
+// `pensmith outline` in a terminal, or by a `--yolo` the user typed there.
+//
+// Inside Claude Code the table in OUTLINE.md, written by hand or edited, is
+// not the paper's outline either until it is approved: the stream gives
+// `run outline`, which opens the same gate on the table, and nothing is
+// planned until it is answered. In a terminal the table is taken in as it
+// always was, with no model and no question.
+//
+// Every test runs the real CLI in a temporary paper. In a terminal the model
+// is the scripted one in tests/lib/draft-generator.ts; inside Claude Code no
+// model is called, and the test writes the answer a worker would write.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { EnvelopeSchema, type Action, type AgentAction, type GateAction, type StopAction } from '../bin/lib/actions/types.js';
+import { outlineBinding } from '../bin/lib/gate-binding.js';
+import { readOutline } from '../bin/lib/outline-read.js';
+import { numberOutline, renderOutlineMd } from '../bin/lib/outline-store.js';
+import { readApprovals } from '../bin/lib/approvals.js';
+import { scriptedCli } from './lib/cli-env.js';
+import { actionLines, fileHashes } from './lib/files.js';
+import { OUTLINE_HEAD, started } from './lib/paper-stages.js';
+import { proposalFor } from './lib/outline-script.js';
+import { newPaper, researchedPaper, statusOf } from './lib/planned-paper.js';
+import { answer as writeAnswer } from './lib/worker-answer.js';
+
+const GENERATOR = fileURLToPath(new URL('./lib/draft-generator.ts', import.meta.url));
+
+/** Inside Claude Code: pensmith calls no model, and the session does the model's part. */
+const INSIDE = { CLAUDECODE: '1' };
+
+/** The real CLI in `cwd`, in a terminal unless `env` says otherwise, with the scripted outline author, planner and drafter. */
+const cli = scriptedCli(GENERATOR, { PENSMITH_DRY_RUN: undefined });
+
+/** The action `next --json` hands out in `cwd`. */
+function next(cwd: string, env: Record<string, string> = INSIDE): Action {
+  const r = cli(cwd, ['next', '--json'], env);
+  assert.equal(r.status, 0, `next --json\n${r.stdout}${r.stderr}`);
+  assert.equal(r.stderr, '', 'next --json says nothing on stderr');
+  return EnvelopeSchema.parse(JSON.parse(r.stdout)).action;
+}
+
+function asAgent(action: Action): AgentAction {
+  assert.equal(action.type, 'agent', JSON.stringify(action));
+  return action as AgentAction;
+}
+
+function asGate(action: Action): GateAction {
+  assert.equal(action.type, 'gate', JSON.stringify(action));
+  return action as GateAction;
+}
+
+function asStop(action: Action): StopAction {
+  assert.equal(action.type, 'stop', JSON.stringify(action));
+  return action as StopAction;
+}
+
+/** The kept outline decision, as the gate's record holds it (the fields these cases read). */
+interface KeptGate {
+  gate: string;
+  ref: string;
+  options: string[];
+  args: Record<string, unknown>;
+  binding: Record<string, unknown>;
+  payload: { proposal: { title: string; sections: Array<{ title: string }> } };
+  shown: { extra: { outline: string } };
+  answer?: unknown;
+}
+
+function gateOf(root: string): KeptGate {
+  return JSON.parse(readFileSync(join(root, '.paper', 'gates', 'outline.json'), 'utf8')) as KeptGate;
+}
+
+const gateExists = (root: string): boolean => existsSync(join(root, '.paper', 'gates', 'outline.json'));
+
+/** The outline author requests the scripted generator logged to `calls`; none when it was never asked. */
+function outlineCalls(calls: string): Array<{ system: string; messages: Array<{ role: string; content: string }> }> {
+  return existsSync(calls) ? readFileSync(calls, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as { system: string; messages: Array<{ role: string; content: string }> }) : [];
+}
+
+const callsFile = (): string => join(mkdtempSync(join(tmpdir(), 'pensmith-outline-calls-')), 'calls.jsonl');
+
+/** The proposal the scripted author gives a paper researched with the default two works. */
+const PROPOSAL = proposalFor(['numpy-braced', 'encode-doi']);
+
+/** The outline a proposal becomes once it is approved: what the engine renders and keeps. */
+const RENDERED = renderOutlineMd(numberOutline(PROPOSAL));
+
+/** The approvals the paper holds, as the log has them. */
+const approvals = (root: string): Array<Record<string, unknown>> => readApprovals(root) as unknown as Array<Record<string, unknown>>;
+
+/** The first agent action of a researched paper, answered with `result` and handed in. */
+function proposed(root: string, result: unknown = PROPOSAL): { action: AgentAction; submit: ReturnType<typeof cli> } {
+  const action = asAgent(next(root));
+  assert.equal(action.role, 'outline-author');
+  writeAnswer(action, result);
+  return { action, submit: cli(root, ['submit', action.id], INSIDE) };
+}
+
+// ---- inside Claude Code: the proposal ----
+
+test('a researched paper with no outline is handed out as the outline author\'s work for the paper as a whole, and nothing is written for it but its brief and its record', async () => {
+  const root = await researchedPaper();
+  const before = fileHashes(join(root, '.paper'));
+  const action = asAgent(next(root));
+  assert.equal(action.role, 'outline-author');
+  assert.equal(action.section, null);
+  assert.equal(action.max_attempts, 2);
+  assert.match(action.id, /^outline-author-paper-[0-9a-f]{8}$/);
+  const brief = readFileSync(action.brief, 'utf8');
+  assert.match(brief, /^# System\n/);
+  assert.ok(brief.includes('numpy-braced') && brief.includes('encode-doi'), 'the brief shows the works of the library');
+
+  const after = fileHashes(join(root, '.paper'));
+  const added = [...after.keys()].filter((f) => !before.has(f)).sort();
+  const changed = [...before.keys()].filter((f) => before.get(f) !== after.get(f));
+  assert.deepEqual(changed.filter((f) => f !== '.gitignore'), [], 'nothing of the paper changed');
+  assert.ok(added.every((f) => /^(work|actions)[\\/]paper[\\/]|^\.gitignore$|^ACTIONS\.log$|^EGRESS\.log$|^SESSION\.log$/.test(f)), added.join(', '));
+  assert.ok(!existsSync(join(root, '.paper', 'OUTLINE.md')) && !existsSync(join(root, '.paper', 'OUTLINE.json')));
+});
+
+test('an accepted outline proposal opens the outline gate and `next --json` prints it', async () => {
+  const root = await researchedPaper();
+  const { action, submit } = proposed(root);
+  assert.equal(submit.status, 0, submit.stdout + submit.stderr);
+  assert.deepEqual(JSON.parse(submit.stdout), { accepted: true, sections: 2 });
+
+  // The outline is not written; what is kept is the decision, with the proposal in it, bound to the paper as it is now.
+  assert.ok(!existsSync(join(root, '.paper', 'OUTLINE.md')) && !existsSync(join(root, '.paper', 'OUTLINE.json')), 'a proposal is not the outline');
+  assert.deepEqual(JSON.parse(readFileSync(join(root, '.paper', 'STATE.json'), 'utf8')).sections, [], 'the paper has no sections yet');
+  assert.deepEqual(approvals(root), [], 'no one has approved anything');
+  const kept = gateOf(root);
+  assert.equal(kept.gate, 'outline');
+  assert.deepEqual(kept.payload, { proposal: PROPOSAL });
+  assert.deepEqual(kept.args, { force: false, 'no-counter': false });
+  assert.deepEqual(kept.binding, outlineBinding(root), 'the decision is about the paper as it is now');
+  assert.deepEqual(kept.options, ['approve', 'reject']);
+  assert.equal(kept.answer, undefined);
+  assert.equal(kept.shown.extra.outline, RENDERED, 'what is shown is what an approval writes');
+
+  // The action's record is closed, and the stream's next step is the question.
+  const record = JSON.parse(readFileSync(join(root, '.paper', 'actions', 'paper', `${action.id}.json`), 'utf8')) as Record<string, unknown>;
+  assert.equal(record['status'], 'accepted');
+  const gate = asGate(next(root));
+  assert.deepEqual([gate.id, gate.ref, gate.capture, gate.yolo], ['outline', kept.ref, 'model_attested', 'may_approve']);
+  assert.deepEqual(gate.ask.options.map((o) => o.label), ['Approve', 'Revise']);
+  assert.equal(gate.ask.options[0]!.description, PROPOSAL.sections.map((s) => s.title).join('\n'));
+  const lines = actionLines(root).map((l) => [l['event'], l['type'], l['role'] ?? l['id']]);
+  assert.deepEqual(lines, [['issued', 'agent', 'outline-author'], ['accepted', 'agent', 'outline-author'], ['issued', 'gate', 'outline']]);
+});
+
+test('an answer applies the kept proposal: the outline is the one the user was shown, the approval is logged with the gate\'s ref, and the stream goes on to the first section', async () => {
+  const root = await researchedPaper();
+  proposed(root);
+  const gate = asGate(next(root));
+
+  const r = cli(root, ['gate', 'answer', gate.ref, 'Approve'], INSIDE);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(readFileSync(join(root, '.paper', 'OUTLINE.md'), 'utf8'), RENDERED);
+  const read = readOutline(root);
+  assert.ok(read.ok && read.source === 'json');
+  assert.deepEqual(read.ok && read.outline.sections.map((s) => s.slug), ['arrays', 'genomes']);
+  assert.equal(statusOf(root, 1, 'arrays'), 'stub', 'the sections have their stubs');
+  assert.ok(!gateExists(root), 'the decision is closed');
+  const lines = approvals(root);
+  assert.deepEqual(lines.map(({ gate: g, id, ref, options, captured_by }) => ({ g, id, ref, options, captured_by })), [
+    { g: 'outline', id: 'outline', ref: gate.ref, options: ['approve'], captured_by: 'model_attested' },
+  ]);
+
+  const planner = asAgent(next(root));
+  assert.equal(planner.role, 'section-planner');
+  assert.equal(planner.section?.n, 1);
+});
+
+test('"Revise" writes nothing: no outline, no approval, no section, and the stream asks the outline author again', async () => {
+  const root = await researchedPaper();
+  proposed(root);
+  const gate = asGate(next(root));
+
+  const r = cli(root, ['gate', 'answer', gate.ref, 'Revise'], INSIDE);
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.ok(!existsSync(join(root, '.paper', 'OUTLINE.md')) && !existsSync(join(root, '.paper', 'OUTLINE.json')));
+  assert.ok(!existsSync(join(root, '.paper', 'sections')) || readdirSync(join(root, '.paper', 'sections')).length === 0);
+  assert.deepEqual(approvals(root), []);
+  assert.ok(!gateExists(root), 'the rejected proposal is dropped');
+  assert.equal(asAgent(next(root)).role, 'outline-author');
+});
+
+test('a proposal that cannot be used is sent back once with its problems, and a second refusal writes no gate', async () => {
+  const root = await researchedPaper();
+  const ghost = { ...PROPOSAL, sections: PROPOSAL.sections.map((s, i) => (i === 1 ? { ...s, assigned_sources: ['ghost2020'] } : s)) };
+  const first = proposed(root, ghost);
+  assert.equal(first.submit.status, 0, first.submit.stdout + first.submit.stderr);
+  assert.deepEqual(JSON.parse(first.submit.stdout), { accepted: false, problems: 1, next: 'repair' });
+  assert.ok(!gateExists(root), 'nothing is kept for a proposal that was refused');
+  const again = asAgent(next(root));
+  assert.equal(again.id, first.action.id, 'the same action, for its second attempt');
+  writeAnswer(again, ghost);
+  const second = cli(root, ['submit', again.id], INSIDE);
+  assert.equal(second.status, 1, second.stdout + second.stderr);
+  assert.equal(JSON.parse(second.stdout).next, 'stop');
+  assert.ok(!gateExists(root));
+  const stop = asStop(next(root));
+  assert.equal(stop.code, 'action_failed');
+});
+
+test('submit of an outline proposal changes only the gate\'s record, the action\'s own record and work folder, and the trace: never the outline, the state, an approval, a section or the library', async () => {
+  const root = await researchedPaper();
+  const action = asAgent(next(root));
+  const before = fileHashes(join(root, '.paper'));
+  writeAnswer(action, PROPOSAL);
+  const r = cli(root, ['submit', action.id], INSIDE);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const after = fileHashes(join(root, '.paper'));
+  const touched = [...after.keys()].filter((f) => before.get(f) !== after.get(f)).map((f) => f.replace(/\\/g, '/')).sort();
+  assert.ok(touched.includes('gates/outline.json'), touched.join(', '));
+  const NEVER = /^OUTLINE|^APPROVALS|^STATE\.json|^LIBRARY|^CITATIONS|^sections\//;
+  assert.deepEqual(touched.filter((f) => NEVER.test(f)), [], 'nothing the proposal is not allowed to be');
+  assert.ok(touched.every((f) => /^(gates\/outline\.json|actions\/paper\/|work\/paper\/|ACTIONS\.log$|SESSION\.log$|EGRESS\.log$)/.test(f)), touched.join(', '));
+});
+
+// ---- in a terminal ----
+
+test('`outline` in a terminal asks for the proposal as an action, keeps it for the user when there is no terminal to ask in, and a second run shows the same decision with no new call', async () => {
+  const root = await researchedPaper();
+  const calls = callsFile();
+  const r = cli(root, ['outline'], { PENSMITH_TEST_OUTLINE_CALLS: calls });
+  assert.equal(r.status, 3, r.stdout + r.stderr);
+  const pending = JSON.parse(r.stdout.trim().split('\n').pop()!) as Record<string, unknown>;
+  assert.equal(pending['gate'], 'outline');
+  assert.equal(pending['outline'], RENDERED);
+  assert.equal(outlineCalls(calls).length, 1);
+  assert.deepEqual(actionLines(root).map((l) => [l['event'], l['tier'], l['role']]), [['issued', 2, 'outline-author'], ['accepted', 2, 'outline-author']]);
+  assert.ok(!existsSync(join(root, '.paper', 'OUTLINE.json')));
+
+  const again = cli(root, ['outline'], { PENSMITH_TEST_OUTLINE_CALLS: calls });
+  assert.equal(again.status, 3);
+  assert.equal(JSON.parse(again.stdout.trim().split('\n').pop()!).ref, pending['ref'], 'the same decision');
+  assert.equal(outlineCalls(calls).length, 1, 'no new call');
+});
+
+test('`--yolo` in a terminal approves the kept proposal with one outline call, not two', async () => {
+  const root = await researchedPaper();
+  const calls = callsFile();
+  const env = { PENSMITH_TEST_OUTLINE_CALLS: calls };
+  const kept = cli(root, ['outline'], env);
+  assert.equal(kept.status, 3, kept.stdout + kept.stderr);
+  const ref = gateOf(root).ref;
+
+  const yolo = cli(root, ['outline', '--yolo'], env);
+  assert.equal(yolo.status, 0, yolo.stdout + yolo.stderr);
+  assert.equal(outlineCalls(calls).length, 1, 'the proposal that was kept is the one approved: the model is not asked again');
+  assert.equal(readFileSync(join(root, '.paper', 'OUTLINE.md'), 'utf8'), RENDERED);
+  assert.ok(!gateExists(root));
+  assert.deepEqual(approvals(root).map((l) => [l['ref'], l['captured_by']]), [[ref, 'yolo']]);
+});
+
+test('`--yolo` on a terminal that kept nothing asks for one proposal and approves it: one call, one approval, one outline', async () => {
+  const root = await researchedPaper();
+  const calls = callsFile();
+  const r = cli(root, ['outline', '--yolo'], { PENSMITH_TEST_OUTLINE_CALLS: calls });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(outlineCalls(calls).length, 1);
+  assert.equal(readFileSync(join(root, '.paper', 'OUTLINE.md'), 'utf8'), RENDERED);
+  assert.deepEqual(approvals(root).map((l) => l['captured_by']), ['yolo']);
+  assert.ok(!gateExists(root), 'nothing is left waiting');
+  assert.deepEqual(actionLines(root).map((l) => [l['event'], l['role']]), [['issued', 'outline-author'], ['accepted', 'outline-author']]);
+});
+
+test('`--force` on a waiting gate asks for a new proposal, and only that: the one kept is replaced, not approved', async () => {
+  const root = await researchedPaper();
+  const calls = callsFile();
+  const second = { ...PROPOSAL, title: 'A Second Proposal' };
+  const env = { PENSMITH_TEST_OUTLINE_CALLS: calls, PENSMITH_TEST_OUTLINES: JSON.stringify([PROPOSAL, second]) };
+  assert.equal(cli(root, ['outline'], env).status, 3);
+  const first = gateOf(root).ref;
+  const r = cli(root, ['outline', '--force'], env);
+  assert.equal(r.status, 3, r.stdout + r.stderr);
+  assert.equal(outlineCalls(calls).length, 2);
+  assert.notEqual(gateOf(root).ref, first);
+  assert.equal(gateOf(root).payload.proposal.title, 'A Second Proposal');
+  assert.ok(!existsSync(join(root, '.paper', 'OUTLINE.json')), 'nothing was approved');
+  assert.deepEqual(approvals(root), []);
+});
+
+test('`--no-counter` is kept with the proposal and applied to the answer: a paper that requires a counterargument section needs none under it', async () => {
+  const root = await researchedPaper(['numpy-braced', 'encode-doi'], 'required');
+  // Without the waiver the scripted outline has no counterargument section, and is sent back and refused again.
+  const refused = cli(root, ['outline'], { PENSMITH_TEST_OUTLINES: JSON.stringify([PROPOSAL]) });
+  assert.equal(refused.status, 2, refused.stdout + refused.stderr);
+  assert.match(refused.stderr, /needs a counterargument and rebuttal section/);
+  assert.ok(!gateExists(root));
+
+  const waived = cli(root, ['outline', '--no-counter']);
+  assert.equal(waived.status, 3, waived.stdout + waived.stderr);
+  assert.equal(gateOf(root).args['no-counter'], true);
+  const answered = cli(root, ['gate', 'answer', gateOf(root).ref, 'approve']);
+  assert.equal(answered.status, 0, answered.stdout + answered.stderr);
+  assert.equal(readFileSync(join(root, '.paper', 'OUTLINE.md'), 'utf8'), RENDERED);
+});
+
+test('`--no-counter` survives the action: the outline author asked for under it is handed out, and its answer judged, under it', async () => {
+  const root = await researchedPaper(['numpy-braced', 'encode-doi'], 'required');
+  const calls = callsFile();
+  // The terminal's loop asks the model under the waiver; inside Claude Code the same record is answered by a worker and handed in.
+  const r = cli(root, ['outline', '--no-counter'], { PENSMITH_TEST_OUTLINE_CALLS: calls });
+  assert.equal(r.status, 3, r.stdout + r.stderr);
+  const [call] = outlineCalls(calls);
+  assert.match(call!.system, /optional/i, 'the prompt says the counterargument section is optional');
+  const record = JSON.parse(readFileSync(join(root, '.paper', 'actions', 'paper', readdirSync(join(root, '.paper', 'actions', 'paper'))[0]!), 'utf8')) as Record<string, unknown>;
+  assert.equal(record['no_counter'], true);
+});
+
+// ---- the table in OUTLINE.md ----
+
+/** A researched paper whose OUTLINE.md holds a two-section table (written by hand: there is no OUTLINE.json). */
+async function tablePaper(): Promise<{ root: string; md: string }> {
+  const root = await researchedPaper();
+  const md = `# My Paper\n\nMy thesis.\n\n${OUTLINE_HEAD}| 1 | arrays | Array Computing | | 300 | numpy-braced |\n| 2 | genomes | Comparing Genomes | arrays | 300 | encode-doi |\n`;
+  writeFileSync(join(root, '.paper', 'OUTLINE.md'), md);
+  return { root, md };
+}
+
+test('in a terminal a hand-written outline table is still adopted with no model and no gate', async () => {
+  const { root, md } = await tablePaper();
+  const calls = callsFile();
+  const r = cli(root, ['outline'], { PENSMITH_TEST_OUTLINE_CALLS: calls });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /took in the 2 section\(s\) of OUTLINE\.md/);
+  assert.equal(outlineCalls(calls).length, 0, 'no model was asked');
+  assert.ok(!gateExists(root), 'no decision was kept');
+  assert.deepEqual(approvals(root), []);
+  assert.equal(readFileSync(join(root, '.paper', 'OUTLINE.md'), 'utf8'), md, 'the user\'s own file is as they wrote it');
+  const read = readOutline(root);
+  assert.ok(read.ok && read.source === 'json');
+});
+
+test('inside Claude Code a hand-written table gives `run outline`, which opens the outline gate on that table; nothing is planned until it is answered', async () => {
+  const { root, md } = await tablePaper();
+  const step = next(root);
+  assert.deepEqual({ type: step.type, verb: (step as { verb?: string }).verb, args: (step as { args?: string[] }).args }, { type: 'run', verb: 'outline', args: [] });
+
+  const ran = cli(root, ['outline'], INSIDE);
+  assert.equal(ran.status, 3, ran.stdout + ran.stderr);
+  assert.ok(!existsSync(join(root, '.paper', 'OUTLINE.json')), 'the table is not taken in until it is approved');
+  assert.deepEqual(JSON.parse(readFileSync(join(root, '.paper', 'STATE.json'), 'utf8')).sections, []);
+  assert.ok(!existsSync(join(root, '.paper', 'sections')), 'no section is planned for');
+  const kept = gateOf(root);
+  assert.equal(kept.gate, 'outline');
+  assert.equal(kept.args.table, true);
+  assert.deepEqual(kept.binding, outlineBinding(root));
+  assert.deepEqual(kept.payload.proposal.sections.map((s) => s.title), ['Array Computing', 'Comparing Genomes']);
+
+  // The stream asks the question; it does not plan, whatever the table says.
+  const gate = asGate(next(root));
+  assert.equal(gate.id, 'outline');
+  assert.equal(gate.ask.options[0]!.description, 'Array Computing\nComparing Genomes');
+  assert.deepEqual(gate.ask.options.map((o) => o.label), ['Approve', 'Revise']);
+
+  const answered = cli(root, ['gate', 'answer', gate.ref, 'Approve'], INSIDE);
+  assert.equal(answered.status, 0, answered.stdout + answered.stderr);
+  assert.equal(readFileSync(join(root, '.paper', 'OUTLINE.md'), 'utf8'), md, 'the user\'s own file is byte for byte what it was');
+  const read = readOutline(root);
+  assert.ok(read.ok && read.source === 'json');
+  assert.deepEqual(approvals(root).map((l) => [l['id'], l['captured_by']]), [['outline', 'model_attested']]);
+  assert.equal(asAgent(next(root)).role, 'section-planner');
+});
+
+test('"Revise" on a table adopts nothing, and the table stays what it was: still not the paper\'s outline, so the stream asks again', async () => {
+  const { root, md } = await tablePaper();
+  assert.equal(cli(root, ['outline'], INSIDE).status, 3);
+  const gate = asGate(next(root));
+  const r = cli(root, ['gate', 'answer', gate.ref, 'Revise'], INSIDE);
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.ok(!existsSync(join(root, '.paper', 'OUTLINE.json')));
+  assert.equal(readFileSync(join(root, '.paper', 'OUTLINE.md'), 'utf8'), md);
+  assert.deepEqual(approvals(root), []);
+  const step = next(root);
+  assert.equal(step.type, 'run', 'the table is still waiting for its approval');
+  assert.equal((step as { verb?: string }).verb, 'outline');
+});
+
+test('an edited OUTLINE.md inside Claude Code gives `run outline` and opens the gate on the edited table; the list the paper had is kept until it is approved', async () => {
+  const root = await newPaper();
+  const jsonBefore = readFileSync(join(root, '.paper', 'OUTLINE.json'), 'utf8');
+  const edited = `${readFileSync(join(root, '.paper', 'OUTLINE.md'), 'utf8').trimEnd()}\n| 2 | genomes | Comparing Genomes | | 300 | numpy-braced |\n`;
+  writeFileSync(join(root, '.paper', 'OUTLINE.md'), edited);
+  const step = next(root);
+  assert.equal((step as { verb?: string }).verb, 'outline');
+  assert.equal(cli(root, ['outline'], INSIDE).status, 3);
+  assert.equal(readFileSync(join(root, '.paper', 'OUTLINE.json'), 'utf8'), jsonBefore, 'the list is as it was');
+  const gate = asGate(next(root));
+  assert.match(gate.ask.options[0]!.description, /Array Computing/);
+  assert.equal(cli(root, ['gate', 'answer', gate.ref, 'Approve'], INSIDE).status, 0);
+  assert.equal(readFileSync(join(root, '.paper', 'OUTLINE.md'), 'utf8'), edited);
+  const read = readOutline(root);
+  assert.ok(read.ok && read.source === 'json' && read.outline.sections.length === 2);
+});
+
+test('an edit of the table after the gate was opened leaves the old decision behind: a new one is opened for the table as it is', async () => {
+  const { root, md } = await tablePaper();
+  assert.equal(cli(root, ['outline'], INSIDE).status, 3);
+  const first = gateOf(root).ref;
+  writeFileSync(join(root, '.paper', 'OUTLINE.md'), md.replace('Comparing Genomes', 'Genomes Compared'));
+  const r = cli(root, ['outline'], INSIDE);
+  assert.equal(r.status, 3, r.stdout + r.stderr);
+  assert.notEqual(gateOf(root).ref, first);
+  assert.ok(gateOf(root).payload.proposal.sections.some((s) => s.title === 'Genomes Compared'));
+});
+
+test('a table the outline check refuses is a stop of its own, not a step to run again and again: it names what is wrong in the engine\'s words and nothing of the table', async () => {
+  const root = await researchedPaper(['numpy-braced', 'encode-doi'], 'required');
+  const secret = 'zebra-quagga';
+  writeFileSync(join(root, '.paper', 'OUTLINE.md'), `# ${secret}\n\n${OUTLINE_HEAD}| 1 | arrays | ${secret} | | 300 | numpy-braced |\n`);
+  const stop = asStop(next(root));
+  assert.equal(stop.code, 'outline_table_unusable');
+  assert.equal(stop.reason, 'needs_user');
+  assert.match(stop.message, /counterargument/);
+  assert.ok(!JSON.stringify(stop).includes(secret), 'the table\'s own words are not repeated');
+  const ran = cli(root, ['outline'], INSIDE);
+  assert.equal(ran.status, 2, ran.stdout + ran.stderr);
+  assert.ok(!gateExists(root), 'no decision is kept for a table that cannot be approved');
+});
+
+test('a table with a section name longer than any the engine makes is refused where the outline could not hold it, in a terminal as inside Claude Code', async () => {
+  const long = 'a'.repeat(80);
+  const root = started({ 'RESEARCH.md': '# Research\n', 'OUTLINE.md': `${OUTLINE_HEAD}| 1 | ${long} | Intro | | 300 | |\n` });
+  for (const env of [{}, INSIDE]) {
+    const r = cli(root, ['outline'], env);
+    assert.equal(r.status, 2, r.stdout + r.stderr);
+    assert.match(r.stderr, /longer than/);
+    assert.ok(!r.stderr.includes('at '), 'a refusal, not a stack trace');
+    assert.ok(!existsSync(join(root, '.paper', 'OUTLINE.json')));
+  }
+});
+
+// ---- what a typed --yolo does not do inside Claude Code ----
+
+test('a `--yolo` on the command line inside Claude Code does not approve the kept proposal: the decision still waits, and no approval is logged', async () => {
+  const root = await researchedPaper();
+  proposed(root);
+  const ref = gateOf(root).ref;
+  const r = cli(root, ['outline', '--yolo'], INSIDE);
+  assert.equal(r.status, 3, r.stdout + r.stderr);
+  assert.ok(gateExists(root), 'the decision is still kept');
+  assert.equal(gateOf(root).ref, ref);
+  assert.equal(gateOf(root).answer, undefined);
+  assert.deepEqual(approvals(root), []);
+  assert.ok(!existsSync(join(root, '.paper', 'OUTLINE.json')));
+});

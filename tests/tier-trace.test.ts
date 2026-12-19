@@ -34,8 +34,9 @@ import { parseFrontmatter } from '../bin/lib/frontmatter.js';
 import { renderPlan, sectionEntry } from '../bin/lib/plan-store.js';
 import { draftAnswer } from './lib/draft-script.js';
 import { actionLines } from './lib/files.js';
+import { outlineAnswer } from './lib/outline-script.js';
 import { PLAN_BRIEF, planAnswer } from './lib/plan-script.js';
-import { newPaper, ONE, planOf, sectionDir, statusOf } from './lib/planned-paper.js';
+import { newPaper, ONE, planOf, researchedPaper, sectionDir, statusOf } from './lib/planned-paper.js';
 import { playTier1 } from './lib/tier1-sim.js';
 
 const GENERATOR = fileURLToPath(new URL('./lib/draft-generator.ts', import.meta.url));
@@ -258,4 +259,87 @@ test('planning then drafting section 1 is the same in both tiers', async () => {
   assert.equal(readFileSync(join(sectionDir(tier1, 1, 'arrays'), 'DRAFT.md'), 'utf8'), DRAFT);
   assertSamePaper(tier1, tier2, LEFT_OUT, 'planning and drafting section 1');
   assert.ok(!existsSync(join(tier1, '.paper', 'COSTS.jsonl')), 'Tier 1 called no model');
+});
+
+test('proposing and approving the outline, then planning and drafting section 1, is the same in both tiers', async () => {
+  // A researched paper with no outline, and no section yet.
+  const start = await researchedPaper();
+  const tier1 = mkdtempSync(join(tmpdir(), 'pensmith-tier1-'));
+  const tier2 = mkdtempSync(join(tmpdir(), 'pensmith-tier2-'));
+  cpSync(start, tier1, { recursive: true });
+  cpSync(start, tier2, { recursive: true });
+
+  // Tier 2: a terminal asks for the outline and approves it with --yolo, then plans, drafts and verifies section 1.
+  const terminal = scriptedCli(GENERATOR, { PENSMITH_DRY_RUN: undefined });
+  const draftsEnv = { PENSMITH_TEST_DRAFTS: JSON.stringify(DRAFTS) };
+  for (const args of [['outline', '--yolo'], ['plan', '1'], ['write', '1'], ['verify', '1']]) {
+    const r = terminal(tier2, args, draftsEnv);
+    assert.equal(r.status, 0, `${args.join(' ')}\n${r.stdout}${r.stderr}`);
+  }
+
+  // Tier 1: the skill's loop; the user approves the outline when the question is asked.
+  let drafted = 0;
+  const played = playTier1(tier1, {
+    model: (prompt, action) => {
+      const req = requestOf(prompt);
+      return action.role === 'outline-author' ? outlineAnswer(req) : action.role === 'section-planner' ? planAnswer(req) : draftAnswer(req, drafted++, DRAFTS);
+    },
+    until: (root) => existsSync(planOf(root, 1, 'arrays')) && statusOf(root, 1, 'arrays') === 'verified',
+  });
+
+  // The stream asked for the outline, asked the user about it, and went on: nothing is planned before the answer.
+  assert.equal(played.end, 'until');
+  assert.deepEqual(played.steps.map((s) => (s.action.type === 'agent' ? `agent ${s.action.role}` : s.action.type === 'run' ? `run ${s.action.verb} ${s.action.args.join(' ')}` : s.action.type)), [
+    'agent outline-author',
+    'gate',
+    'agent section-planner',
+    'agent section-drafter',
+    'run verify 1',
+  ]);
+  const [author, gate] = played.steps;
+  assert.ok(author && author.action.type === 'agent' && 'submit' in author && author.guard === 'allow', 'the outline author wrote its answer through the guard');
+  assert.equal(author.action.section, null, 'the outline is the paper\'s own work, not a section\'s');
+  assert.deepEqual(JSON.parse(author.submit.stdout), { accepted: true, sections: 2 }, author.submit.stdout + author.submit.stderr);
+  assert.ok(gate && 'answered' in gate && gate.label === 'Approve' && gate.answered.status === 0, 'the question was answered and the answer applied');
+  assert.deepEqual(played.calls.map((c) => c.args.join(' ').replace(/ [a-z-]+-(paper|\d\d-[a-z-]+)-[0-9a-f]{8}$/, ' <id>').replace(/ outline-[0-9a-f]{12} /, ' <ref> ')), [
+    'next --json', 'submit <id>', 'next --json', 'gate answer <ref> Approve', 'next --json', 'submit <id>', 'next --json', 'submit <id>', 'next --json', 'verify 1',
+  ]);
+
+  // The same trace: each action issued and accepted once; what only Claude Code writes is named, once.
+  const trace1 = actionLines(tier1);
+  const trace2 = actionLines(tier2);
+  assert.ok(trace2.every((l) => l['tier'] === 2) && trace1.every((l) => l['tier'] === 1), 'each side ran in its own tier');
+  const both = trace1.filter(isAgent);
+  assert.deepEqual(both.map((l) => [l['event'], l['role'], l['attempt']]), [
+    ['issued', 'outline-author', 1], ['accepted', 'outline-author', 1],
+    ['issued', 'section-planner', 1], ['accepted', 'section-planner', 1],
+    ['issued', 'section-drafter', 1], ['accepted', 'section-drafter', 1],
+  ]);
+  assertSameTrace(both, trace2.filter(isAgent), 'outline, plan and draft');
+  assert.deepEqual(trace1.filter((l) => !isAgent(l)).map(({ event, type, verb, args, id, section }) => ({ event, type, verb, args, id, section })), [
+    { event: 'issued', type: 'gate', verb: undefined, args: undefined, id: 'outline', section: null },
+    { event: 'issued', type: 'run', verb: 'verify', args: ['1'], id: undefined, section: '01-arrays' },
+  ]);
+
+  // The same paper: the outline the user approved is the one the proposal rendered, in both.
+  const outline = readFileSync(join(tier1, '.paper', 'OUTLINE.md'), 'utf8');
+  assert.equal(outline, readFileSync(join(tier2, '.paper', 'OUTLINE.md'), 'utf8'));
+  assert.match(outline, /\| 1 \| arrays \| Array Computing \|/);
+  assert.equal(readFileSync(join(sectionDir(tier1, 1, 'arrays'), 'DRAFT.md'), 'utf8'), DRAFT);
+  // The approval is logged in both, by whoever gave it, and with the decision's own reference: these are what differ.
+  const approvals = (root: string): Array<Record<string, unknown>> => readFileSync(join(root, '.paper', 'APPROVALS.log'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>);
+  assert.deepEqual(approvals(tier1).map((l) => [l['gate'], l['options'], l['captured_by']]), [['outline', ['approve'], 'model_attested']]);
+  assert.deepEqual(approvals(tier2).map((l) => [l['gate'], l['options'], l['captured_by']]), [['outline', ['approve'], 'yolo']]);
+  assertSamePaper(tier1, tier2, {
+    ...LEFT_OUT,
+    fields: [
+      ...LEFT_OUT.fields,
+      { name: 'time', topLevel: true, in: 'APPROVALS.log', why: 'when the approval was given' },
+      { name: 'ref', topLevel: true, in: 'APPROVALS.log', why: 'the decision\'s own reference, a hash of when it was kept' },
+      { name: 'captured_by', topLevel: true, in: 'APPROVALS.log', why: 'who gave the answer: Claude relays the user\'s in Claude Code, and the user typed --yolo in the terminal' },
+    ],
+  }, 'outline, plan and draft');
+  assert.ok(!existsSync(join(tier1, '.paper', 'COSTS.jsonl')), 'Tier 1 called no model');
+  // One call for the outline, then one for the plan and one for the draft (verify's two advisory judges come after).
+  assert.deepEqual(costRows(tier2).slice(0, 3).map((row) => row['scopeId']), ['outline', 'plan-1', 'write-1'], 'Tier 2 asked a model once for each of the three');
 });

@@ -67,6 +67,29 @@ export async function paperIn(root: string, sections: readonly SectionSpec[], li
   return root;
 }
 
+/** What a paper's intake says of the counterargument section the outline must have. */
+export type CounterargumentRule = 'required' | 'optional';
+
+/**
+ * A researched paper with no outline: its state with no sections, its
+ * research, its intake and its library, which is all `pensmith outline`
+ * reads. The library holds `library`'s works, and the intake asks for a
+ * counterargument section only when `counterargument` says so.
+ */
+export async function researchedPaper(library: readonly string[] = ['numpy-braced', 'encode-doi'], counterargument: CounterargumentRule = 'optional'): Promise<string> {
+  const root = mkdtempSync(join(tmpdir(), 'pensmith-researched-paper-'));
+  const paper = join(root, '.paper');
+  mkdirSync(paper, { recursive: true });
+  writeFileSync(join(paper, 'STATE.json'), JSON.stringify({ $schemaVersion: 2, paperId: 'researched-paper', createdAt: new Date().toISOString(), sections: [] }));
+  writeFileSync(join(paper, 'RESEARCH.md'), '# Research\n');
+  writeFileSync(join(paper, 'INTAKE.json'), JSON.stringify({
+    $schemaVersion: 1, topic: 'array programming and genomes', discipline: 'other', length_words: 1500,
+    citation_style: 'apa', audience: 'a course', counterargument,
+  }));
+  await updateLibrary(root, (lib, at) => importBibliography(lib, corpusEntries(library), at, 'refs.bib'));
+  return root;
+}
+
 export const newPaper = (sections: readonly SectionSpec[] = ONE, library: readonly string[] = ['numpy-braced']): Promise<string> =>
   paperIn(mkdtempSync(join(tmpdir(), 'pensmith-planned-paper-')), sections, library);
 

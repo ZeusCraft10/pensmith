@@ -193,7 +193,7 @@ test('every section verified and nothing compiled gives run compile; a compiled 
 });
 
 test('every verb a run action carries is an engine verb the resolver lists', () => {
-  assert.deepEqual([...RUN_VERBS].sort(), ['compile', 'done', 'gate', 'submit', 'verify']);
+  assert.deepEqual([...RUN_VERBS].sort(), ['compile', 'done', 'gate', 'outline', 'submit', 'verify']);
   // submit is the engine's own command for handing in a worker's answer, and not one of the commands a person is shown.
   for (const v of RUN_VERBS) assert.ok((UX02_VERBS as readonly string[]).includes(v) || v === 'submit', v);
 });
@@ -525,11 +525,17 @@ test('a slug longer than any the engine makes is not repeated in a stop, and the
   assert.match(keep.message, /^Keeping a retracted source is recorded with your own reason/);
   silent(keep);
 
+  // Inside Claude Code a table with a slug this long is not an outline the paper can use: the stop says so and repeats none of it.
+  const refused = asStop(issue(outlined(), [], { CLAUDECODE: '1' }).action);
+  assert.deepEqual([refused.reason, refused.code], ['needs_user', 'outline_table_unusable']);
+  silent(refused);
+
   // A step a model's work is handed out for: the planner, then the drafter. The record of the work is a file
   // named for its id, so an id that held the whole folder name would not fit in a file name, and the engine
   // would stop with an error and nothing on stdout. (`issue` is not used: handing work out writes its folder.)
+  // It is asked of a terminal, where the table is taken as it stands; inside Claude Code it is first put to the user.
   const handedOut = (root: string, role: string): AgentAction => {
-    const r = cli(root, ['next', '--json'], { CLAUDECODE: '1' });
+    const r = cli(root, ['next', '--json']);
     assert.equal(r.status, 0, `exit 0 for a section with a long folder name\n${r.stderr}`);
     assert.equal(r.stderr, '', 'nothing is printed beside the action');
     assert.equal(r.stdout.split('\n').filter(Boolean).length, 1, 'one action');
@@ -539,8 +545,8 @@ test('a slug longer than any the engine makes is not repeated in a stop, and the
     assert.deepEqual([agent.role, agent.section?.n, agent.section?.folder], [role, 1, `01-${slug}`]);
     assert.ok(!agent.id.includes('zebra-quagga') && !agent.id.includes('ignore-previous'), 'the id that names the work does not repeat the slug');
     assert.ok(existsSync(agent.brief), 'its brief is written');
-    assert.equal(cli(root, ['next', '--json'], { CLAUDECODE: '1' }).stdout, r.stdout, 'asked again, the same action');
-    assert.equal(cli(root, ['status'], { CLAUDECODE: '1' }).status, 0, 'and the paper can be read');
+    assert.equal(cli(root, ['next', '--json']).stdout, r.stdout, 'asked again, the same action');
+    assert.equal(cli(root, ['status']).status, 0, 'and the paper can be read');
     return agent;
   };
   const planner = handedOut(outlined(), 'section-planner');
@@ -556,7 +562,7 @@ test('a slug longer than any the engine makes is not repeated in a stop, and the
   assert.match(drafter.id, /^section-drafter-01-/);
 
   // A step the engine runs.
-  const verify = issue(outlined({ plan: `---\nsection: 1\nslug: ${slug}\nstatus: written\nassigned_sources: [a2020]\n---\n`, draft: 'Prior work [@a2020].\n' }), [], { CLAUDECODE: '1' }).action;
+  const verify = issue(outlined({ plan: `---\nsection: 1\nslug: ${slug}\nstatus: written\nassigned_sources: [a2020]\n---\n`, draft: 'Prior work [@a2020].\n' })).action;
   assert.deepEqual([verify.type, (verify as { verb?: string }).verb], ['run', 'verify']);
   assert.match((verify as { why: string }).why, /draft of section 1 has/);
   silent(verify);
@@ -1065,8 +1071,11 @@ test('a gate whose files changed since it was kept is not asked: the step the pa
   const { root } = await outlineWaiting();
   // The intake the proposal was written for is not the one on disk any more.
   writeFileSync(join(root, '.paper', 'INTAKE.json'), '{"$schemaVersion":1,"topic":"another topic"}\n');
-  const stop = asStop(issue(root, [], { CLAUDECODE: '1' }).action);
-  assert.deepEqual([stop.code, offers(stop, 'outline', [], 'terminal')], ['role_not_migrated', true]);
+  // The outline is proposed again, by the user's own session: handing that work out writes its folder, so `issue` is not used.
+  const r = cli(root, ['next', '--json'], { CLAUDECODE: '1' });
+  assert.equal(r.status, 0, r.stderr);
+  const action = EnvelopeSchema.parse(JSON.parse(r.stdout)).action;
+  assert.deepEqual([action.type, (action as { role?: string }).role], ['agent', 'outline-author']);
   assert.equal(gateRecord(root, 'outline').issued, undefined, 'a question that is not asked is not recorded as issued');
 });
 
@@ -1108,7 +1117,7 @@ test('a replacement outline kept under --force is asked at the prompt of plain `
   assert.ok(status.stdout.includes('answer at the prompt of `pensmith outline`, or with'), status.stdout);
   const dry = cli(root, ['--dry-run']);
   assert.match(dry.stdout, /^pensmith --dry-run: the next step is `pensmith outline`, because a decision is waiting for your answer \(outline\)\.$/m, dry.stdout);
-  assert.match(dry.stdout, /^ {2}Model: {3}.*none to show or apply a proposal already kept/m, dry.stdout);
+  assert.match(dry.stdout, /^ {2}Model: {3}.*none to show, take in or apply an outline already there or a proposal already kept/m, dry.stdout);
   assert.doesNotMatch(status.stdout + dry.stdout, /--force/);
   // That command, with no model it could ask (no key, no stand-in): it shows the kept proposal again, and keeps it.
   const shown = cli(root, ['outline']);

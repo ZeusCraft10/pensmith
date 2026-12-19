@@ -10,9 +10,12 @@
 // first work the request shows. Without it, every draft cites that work in
 // one sentence. Each plan answer is taken in turn the same way from
 // PENSMITH_TEST_PLANS, and without it is the plan tests/lib/plan-script.ts
-// gives. Each drafter request's system text and turns are appended, one JSON
+// gives. Each outline answer is taken in turn the same way from
+// PENSMITH_TEST_OUTLINES, and without it is the outline
+// tests/lib/outline-script.ts gives. Each drafter request's system text and turns are appended, one JSON
 // line each, to the file PENSMITH_TEST_CALLS names, and each planner
-// request's to the file PENSMITH_TEST_PLAN_CALLS names, so a test can compare
+// request's to the file PENSMITH_TEST_PLAN_CALLS names, each outline request's
+// to the file PENSMITH_TEST_OUTLINE_CALLS names, so a test can compare
 // what the model was sent with what the engine recorded.
 //
 // It is a preload and exports nothing: importing it would put the scripted
@@ -22,6 +25,7 @@
 
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { draftAnswer } from './draft-script.js';
+import { outlineAnswer } from './outline-script.js';
 import { planAnswer } from './plan-script.js';
 import { installScriptedModel } from './scripted-model.js';
 
@@ -34,6 +38,13 @@ function loggedCalls(log: string): LoggedCall[] {
 }
 
 installScriptedModel((req, step) => {
+  if (step === 'outline') {
+    const log = process.env['PENSMITH_TEST_OUTLINE_CALLS'];
+    const before = log === undefined ? 0 : loggedCalls(log).length;
+    if (log !== undefined) appendFileSync(log, `${JSON.stringify({ system: req.system, messages: req.messages })}\n`);
+    const outlines = JSON.parse(process.env['PENSMITH_TEST_OUTLINES'] ?? 'null') as unknown[] | null;
+    return outlines === null ? outlineAnswer(req) : outlines[Math.min(before, outlines.length - 1)];
+  }
   if (step === 'plan') {
     const log = process.env['PENSMITH_TEST_PLAN_CALLS'];
     const before = log === undefined ? 0 : loggedCalls(log).length;
