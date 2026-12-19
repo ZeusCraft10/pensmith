@@ -9,21 +9,11 @@
 //
 // Not a test file (the runner collects only *.test.ts).
 
+import type { ProposedOutline } from '../../bin/lib/outline-store.js';
 import { worksShown, type RequestText } from './scripted-model.js';
 
-/** One section of a proposed outline, as the outline author's schema has it. */
-export interface ProposedSection {
-  slug: string;
-  title: string;
-  purpose: string;
-  depends_on: string[];
-  word_target: number;
-  assigned_sources: string[];
-  counterargument: boolean;
-}
-
 /** A proposed outline whose two sections are assigned `keys` (the first to the first, the second to the second). */
-export function proposalFor(keys: readonly string[]): { title: string; thesis: string; sections: ProposedSection[] } {
+export function proposalFor(keys: readonly string[]): ProposedOutline {
   const first = keys[0];
   const second = keys[1] ?? first;
   return {

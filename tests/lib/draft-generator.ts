@@ -23,38 +23,35 @@
 //
 // Not a test file (the runner collects only *.test.ts).
 
-import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { appendFileSync } from 'node:fs';
 import { draftAnswer } from './draft-script.js';
 import { outlineAnswer } from './outline-script.js';
 import { planAnswer } from './plan-script.js';
-import { installScriptedModel } from './scripted-model.js';
+import { installScriptedModel, loggedCalls, type RequestText } from './scripted-model.js';
 
-/** One request as the generator received it. */
-interface LoggedCall { system: string; messages: Array<{ role: string; content: string }> }
-
-/** The requests logged to `log`, oldest first. */
-function loggedCalls(log: string): LoggedCall[] {
-  return existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as LoggedCall) : [];
+/**
+ * The answer to one step's request. The request is appended to the file the
+ * environment variable `calls` names; `answers` names a JSON array of answers,
+ * and `answer` is given how many requests came before this one and that array
+ * (null when the variable is not set).
+ */
+function scripted(req: RequestText, { calls, answers }: { calls: string; answers: string }, answer: (before: number, list: unknown[] | null) => unknown): unknown {
+  const log = process.env[calls];
+  const before = log === undefined ? 0 : loggedCalls(log).length;
+  if (log !== undefined) appendFileSync(log, `${JSON.stringify({ system: req.system, messages: req.messages })}\n`);
+  return answer(before, JSON.parse(process.env[answers] ?? 'null') as unknown[] | null);
 }
+
+/** The `before`th answer of `list` (the last one again once it runs out), or `none()` when there is no list. */
+const nth = (list: unknown[] | null, before: number, none: () => unknown): unknown => (list === null ? none() : list[Math.min(before, list.length - 1)]);
 
 installScriptedModel((req, step) => {
   if (step === 'outline') {
-    const log = process.env['PENSMITH_TEST_OUTLINE_CALLS'];
-    const before = log === undefined ? 0 : loggedCalls(log).length;
-    if (log !== undefined) appendFileSync(log, `${JSON.stringify({ system: req.system, messages: req.messages })}\n`);
-    const outlines = JSON.parse(process.env['PENSMITH_TEST_OUTLINES'] ?? 'null') as unknown[] | null;
-    return outlines === null ? outlineAnswer(req) : outlines[Math.min(before, outlines.length - 1)];
+    return scripted(req, { calls: 'PENSMITH_TEST_OUTLINE_CALLS', answers: 'PENSMITH_TEST_OUTLINES' }, (before, list) => nth(list, before, () => outlineAnswer(req)));
   }
   if (step === 'plan') {
-    const log = process.env['PENSMITH_TEST_PLAN_CALLS'];
-    const before = log === undefined ? 0 : loggedCalls(log).length;
-    if (log !== undefined) appendFileSync(log, `${JSON.stringify({ system: req.system, messages: req.messages })}\n`);
-    const plans = JSON.parse(process.env['PENSMITH_TEST_PLANS'] ?? 'null') as unknown[] | null;
-    return plans === null ? planAnswer(req) : plans[Math.min(before, plans.length - 1)];
+    return scripted(req, { calls: 'PENSMITH_TEST_PLAN_CALLS', answers: 'PENSMITH_TEST_PLANS' }, (before, list) => nth(list, before, () => planAnswer(req)));
   }
   if (step !== 'write') return undefined;
-  const log = process.env['PENSMITH_TEST_CALLS'];
-  const before = log === undefined ? 0 : loggedCalls(log).length;
-  if (log !== undefined) appendFileSync(log, `${JSON.stringify({ system: req.system, messages: req.messages })}\n`);
-  return draftAnswer(req, before, JSON.parse(process.env['PENSMITH_TEST_DRAFTS'] ?? 'null') as unknown[] | null);
+  return scripted(req, { calls: 'PENSMITH_TEST_CALLS', answers: 'PENSMITH_TEST_DRAFTS' }, (before, list) => draftAnswer(req, before, list));
 });

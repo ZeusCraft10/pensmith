@@ -37,6 +37,7 @@ import { recordReviseOutcome } from '../bin/lib/revise-outcome.js';
 import { UX02_VERBS } from '../bin/lib/verbs.js';
 import { isolatedCliEnv, type CliStreams } from './lib/cli-env.js';
 import { actionLines, fileHashes, gitIgnored } from './lib/files.js';
+import { asGate } from './lib/next-action.js';
 import { corpusEntries } from './lib/verify-cli.js';
 import {
   A2020, ATTENTION_STAGES, candidatesWaiting, compiled, emptyFolder, exported, exportWaiting, JOURNEY, OUTLINE_HEAD, outlineWaiting, paper, PLANTED,
@@ -690,12 +691,6 @@ test('an id names a section folder as it is while the engine could have made it,
 // ---- a decision waiting for the user ----
 
 type GateAction = Extract<Action, { type: 'gate' }>;
-
-/** `action` as a question for the user. */
-function asGate(action: Action): GateAction {
-  assert.equal(action.type, 'gate', JSON.stringify(action));
-  return action as GateAction;
-}
 
 /** The record of the gate `id` as it is on disk now. */
 function gateRecord(root: string, id: string): GateRecord {

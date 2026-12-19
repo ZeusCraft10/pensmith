@@ -15,6 +15,7 @@ import { importBibliography, updateLibrary } from '../../bin/lib/library.js';
 import { lastCheckedOutline } from '../../bin/lib/outline-read.js';
 import { numberOutline, writeOutline } from '../../bin/lib/outline-store.js';
 import { renderPlan, sectionEntry } from '../../bin/lib/plan-store.js';
+import { started } from './paper-stages.js';
 import { corpusEntries } from './verify-cli.js';
 
 export interface SectionSpec {
@@ -77,15 +78,13 @@ export type CounterargumentRule = 'required' | 'optional';
  * counterargument section only when `counterargument` says so.
  */
 export async function researchedPaper(library: readonly string[] = ['numpy-braced', 'encode-doi'], counterargument: CounterargumentRule = 'optional'): Promise<string> {
-  const root = mkdtempSync(join(tmpdir(), 'pensmith-researched-paper-'));
-  const paper = join(root, '.paper');
-  mkdirSync(paper, { recursive: true });
-  writeFileSync(join(paper, 'STATE.json'), JSON.stringify({ $schemaVersion: 2, paperId: 'researched-paper', createdAt: new Date().toISOString(), sections: [] }));
-  writeFileSync(join(paper, 'RESEARCH.md'), '# Research\n');
-  writeFileSync(join(paper, 'INTAKE.json'), JSON.stringify({
-    $schemaVersion: 1, topic: 'array programming and genomes', discipline: 'other', length_words: 1500,
-    citation_style: 'apa', audience: 'a course', counterargument,
-  }));
+  const root = started({
+    'RESEARCH.md': '# Research\n',
+    'INTAKE.json': JSON.stringify({
+      $schemaVersion: 1, topic: 'array programming and genomes', discipline: 'other', length_words: 1500,
+      citation_style: 'apa', audience: 'a course', counterargument,
+    }),
+  });
   await updateLibrary(root, (lib, at) => importBibliography(lib, corpusEntries(library), at, 'refs.bib'));
   return root;
 }

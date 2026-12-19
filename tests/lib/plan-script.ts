@@ -15,14 +15,18 @@ export const PLAN_BRIEF =
   'The section sets out what the assigned source reports about its subject, in the order the source gives it, ' +
   'and says plainly what the source leaves open, citing only that source.';
 
-/** The plan for the planner request `req`: the first work it shows, one claim about it, and a brief. */
-export function planAnswer(req: RequestText): unknown {
-  const [key] = worksShown(req).keys();
-  const keys = key === undefined ? [] : [key];
+/** The plan that assigns `keys`: one claim about them (none when there are none), and a brief. */
+export function planFor(keys: readonly string[]): { assigned_sources: string[]; claims: Array<{ claim: string; sources: string[] }>; brief: string; voice: string } {
   return {
-    assigned_sources: keys,
-    claims: keys.length === 0 ? [] : [{ claim: 'What the cited work reports.', sources: keys }],
+    assigned_sources: [...keys],
+    claims: keys.length === 0 ? [] : [{ claim: 'What the cited work reports.', sources: [...keys] }],
     brief: PLAN_BRIEF,
     voice: 'plain and exact',
   };
+}
+
+/** The plan for the planner request `req`: the first work it shows, one claim about it, and a brief. */
+export function planAnswer(req: RequestText): unknown {
+  const [key] = worksShown(req).keys();
+  return planFor(key === undefined ? [] : [key]);
 }

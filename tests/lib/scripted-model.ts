@@ -87,6 +87,14 @@ export function modelCalls(log: string): ModelCall[] {
   return existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l) as ModelCall) : [];
 }
 
+/** One request as a scripted generator logged it to the file a test named (the request's own text, not the journey log's brief one). */
+export interface LoggedCall { system: string; messages: Array<{ role: string; content: string }> }
+
+/** The requests logged to `log`, oldest first; none when it was never written. */
+export function loggedCalls(log: string): LoggedCall[] {
+  return existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as LoggedCall) : [];
+}
+
 /** Answer every model call with `answer(req, step)`, logging each request. */
 export function installScriptedModel(answer: (req: GenerateRequest, step: Step) => unknown): void {
   _setGeneratorForTest({

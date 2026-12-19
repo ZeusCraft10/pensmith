@@ -35,7 +35,7 @@ import { renderPlan, sectionEntry } from '../bin/lib/plan-store.js';
 import { draftAnswer } from './lib/draft-script.js';
 import { actionLines } from './lib/files.js';
 import { outlineAnswer } from './lib/outline-script.js';
-import { PLAN_BRIEF, planAnswer } from './lib/plan-script.js';
+import { planAnswer, planFor } from './lib/plan-script.js';
 import { newPaper, ONE, planOf, researchedPaper, sectionDir, statusOf } from './lib/planned-paper.js';
 import { playTier1 } from './lib/tier1-sim.js';
 
@@ -244,12 +244,7 @@ test('planning then drafting section 1 is the same in both tiers', async () => {
   assert.deepEqual(trace1.filter((l) => !isAgent(l)).map(({ event, type, verb, args, section }) => ({ event, type, verb, args, section })), TIER_1_ONLY);
 
   // The same paper, and its plan is what the planner's own renderer makes of the scripted answer (verify has since set the status line).
-  const expected = parseFrontmatter(renderPlan(sectionEntry(lastCheckedOutline(start), 1, 'arrays'), {
-    assigned_sources: ['numpy-braced'],
-    claims: [{ claim: 'What the cited work reports.', sources: ['numpy-braced'] }],
-    brief: PLAN_BRIEF,
-    voice: 'plain and exact',
-  }));
+  const expected = parseFrontmatter(renderPlan(sectionEntry(lastCheckedOutline(start), 1, 'arrays'), planFor(['numpy-braced'])));
   for (const root of [tier1, tier2]) {
     const plan = parseFrontmatter(readFileSync(planOf(root, 1, 'arrays'), 'utf8'));
     assert.equal(plan.body, expected.body, 'the body of PLAN.md is the rendered plan');

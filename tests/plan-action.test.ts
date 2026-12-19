@@ -18,61 +18,34 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { EnvelopeSchema, type Action, type AgentAction, type StopAction } from '../bin/lib/actions/types.js';
+import type { AgentAction } from '../bin/lib/actions/types.js';
 import { importBibliography, updateLibrary } from '../bin/lib/library.js';
 import { lastCheckedOutline } from '../bin/lib/outline-read.js';
 import { renderPlan, sectionEntry } from '../bin/lib/plan-store.js';
 import { scriptedCli } from './lib/cli-env.js';
 import { actionLines } from './lib/files.js';
+import { answer, asAgent, asStop, callsFile, INSIDE, nextAction, recordOf } from './lib/next-action.js';
 import { OUTLINE_HEAD, started } from './lib/paper-stages.js';
 import { newPaper, ONE, planOf, sectionDir, statusOf, THREE } from './lib/planned-paper.js';
-import { PLAN_BRIEF } from './lib/plan-script.js';
+import { PLAN_BRIEF, planFor } from './lib/plan-script.js';
+import { loggedCalls } from './lib/scripted-model.js';
 import { corpusEntries } from './lib/verify-cli.js';
-import { answer as writeAnswer, howToAnswer, printed } from './lib/worker-answer.js';
+import { printed } from './lib/worker-answer.js';
 
 const GENERATOR = fileURLToPath(new URL('./lib/draft-generator.ts', import.meta.url));
 
 // ---- the CLI ----
 
-/** Inside Claude Code: pensmith calls no model, and the session does the model's part. */
-const INSIDE = { CLAUDECODE: '1' };
 const TERMINAL: Record<string, string> = {};
 
 /** The real CLI in `cwd`, in a terminal unless `env` says otherwise, with the scripted planner and drafter. */
 const cli = scriptedCli(GENERATOR, { PENSMITH_DRY_RUN: undefined });
 
 /** The action `next --json` hands out in `cwd`. */
-function next(cwd: string, flags: readonly string[] = [], env: Record<string, string> = INSIDE): Action {
-  const r = cli(cwd, ['next', '--json', ...flags], env);
-  assert.equal(r.status, 0, `next --json ${flags.join(' ')}\n${r.stdout}${r.stderr}`);
-  assert.equal(r.stderr, '', 'next --json says nothing on stderr');
-  return EnvelopeSchema.parse(JSON.parse(r.stdout)).action;
-}
-
-function asAgent(action: Action): AgentAction {
-  assert.equal(action.type, 'agent', JSON.stringify(action));
-  return action as AgentAction;
-}
-
-function asStop(action: Action): StopAction {
-  assert.equal(action.type, 'stop', JSON.stringify(action));
-  return action as StopAction;
-}
-
-/** The engine's record of the action `id`, under section `folder`. */
-function recordOf(root: string, folder: string, id: string): Record<string, unknown> {
-  return JSON.parse(readFileSync(join(root, '.paper', 'actions', 'sections', folder, `${id}.json`), 'utf8')) as Record<string, unknown>;
-}
-
-/** Write the answer a worker would write for the current attempt of `action`, once its brief is seen to name the output the action names. */
-function answer(action: AgentAction, result: unknown): void {
-  assert.equal(howToAnswer(action).output, action.output, 'the brief names the output the action names');
-  writeAnswer(action, result);
-}
+const next = nextAction(cli);
 
 const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex');
 
@@ -83,25 +56,13 @@ const unplanned = (sections: typeof THREE = ONE, library: readonly string[] = ['
   newPaper(sections.map((s) => ({ ...s, assigned: null })), library);
 
 /** The plan the scripted model gives section 1 of the paper above: the first work it is shown, one claim about it. */
-const SCRIPTED = {
-  assigned_sources: ['numpy-braced'],
-  claims: [{ claim: 'What the cited work reports.', sources: ['numpy-braced'] }],
-  brief: PLAN_BRIEF,
-  voice: 'plain and exact',
-};
+const SCRIPTED = planFor(['numpy-braced']);
 
 /** PLAN.md as the planner's renderer writes it for `plan`, in section `n` of `root`. */
 const rendered = (root: string, n: number, slug: string, plan: typeof SCRIPTED): string => renderPlan(sectionEntry(lastCheckedOutline(root), n, slug), plan);
 
 /** A plan that assigns a work the library does not hold. */
 const GHOST = { ...SCRIPTED, assigned_sources: ['ghost2020'], claims: [] };
-
-/** The planner requests the scripted generator logged to `calls`; none when it was never asked. */
-function plannerCalls(calls: string): Array<{ system: string; messages: Array<{ role: string; content: string }> }> {
-  return existsSync(calls) ? readFileSync(calls, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as { system: string; messages: Array<{ role: string; content: string }> }) : [];
-}
-
-const callsFile = (): string => join(mkdtempSync(join(tmpdir(), 'pensmith-plan-calls-')), 'calls.jsonl');
 
 // ---- in a terminal: plan <n> ----
 
@@ -126,7 +87,7 @@ test('`plan 1` in a terminal leaves one issued and one accepted line in ACTIONS.
 
 test('the record\'s prompt_sha256 equals the hash of the system and user text the scripted generator received, and the brief prints those two texts under its two headings', async () => {
   const root = await unplanned();
-  const calls = callsFile();
+  const calls = callsFile('plan');
   // The action the terminal's loop would hand out, issued before the run, so its brief can be read.
   const action = asAgent(next(root, [], {}));
   assert.equal(action.role, 'section-planner');
@@ -134,7 +95,7 @@ test('the record\'s prompt_sha256 equals the hash of the system and user text th
 
   const r = cli(root, ['plan', '1'], { PENSMITH_TEST_PLAN_CALLS: calls });
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  const sent = plannerCalls(calls);
+  const sent = loggedCalls(calls);
   assert.equal(sent.length, 1, 'one call');
   const [{ system, messages }] = sent as [typeof sent[number]];
   assert.deepEqual(messages.map((m) => m.role), ['user'], 'one user turn and nothing else');
@@ -155,14 +116,14 @@ test('the record\'s prompt_sha256 equals the hash of the system and user text th
 test('in a terminal a refused plan is sent back once as a request of its own, and a second refusal writes nothing: exit 2 with the problems on stderr and the stub as it was', async () => {
   const root = await unplanned();
   const stub = readFileSync(planOf(root, 1, 'arrays'), 'utf8');
-  const calls = callsFile();
+  const calls = callsFile('plan');
   const r = cli(root, ['plan', '1'], { PENSMITH_TEST_PLAN_CALLS: calls, PENSMITH_TEST_PLANS: JSON.stringify([GHOST]) });
   assert.equal(r.status, 2, r.stdout + r.stderr);
   assert.match(r.stderr, /^pensmith plan: the plan for section 1 \(arrays\) cannot be used; nothing was written:\n {2}- assigned_sources names ghost2020, which LIBRARY\.json does not hold\n$/m);
   assert.equal(readFileSync(planOf(root, 1, 'arrays'), 'utf8'), stub, 'the stub is byte for byte what it was');
   assert.equal(statusOf(root, 1, 'arrays'), 'stub');
 
-  const sent = plannerCalls(calls);
+  const sent = loggedCalls(calls);
   assert.equal(sent.length, 2, 'sent back once');
   // The second request is a fresh one: the first prompt, the refused answer as data, and the repair sentence.
   assert.deepEqual(sent[1]!.messages.map((m) => m.role), ['user']);
@@ -175,7 +136,7 @@ test('in a terminal a refused plan is sent back once as a request of its own, an
 
 test('`plan 1` in a terminal hands in the answer a worker already wrote for the open action, and asks the model nothing', async () => {
   const root = await unplanned();
-  const calls = callsFile();
+  const calls = callsFile('plan');
   // Issued inside Claude Code, answered by the worker, and not handed in there.
   const action = asAgent(next(root));
   const theirs = { ...SCRIPTED, voice: 'the voice the worker chose' };
@@ -183,7 +144,7 @@ test('`plan 1` in a terminal hands in the answer a worker already wrote for the 
 
   const r = cli(root, ['plan', '1'], { PENSMITH_TEST_PLAN_CALLS: calls });
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.deepEqual(plannerCalls(calls), [], 'the model was not asked');
+  assert.deepEqual(loggedCalls(calls), [], 'the model was not asked');
   assert.equal(readFileSync(planOf(root, 1, 'arrays'), 'utf8'), rendered(root, 1, 'arrays', theirs));
   // Handed out once, inside Claude Code, and its first attempt accepted from the terminal.
   assert.deepEqual(actionLines(root).map((l) => [l['event'], l['tier'], l['id'], l['attempt']]), [

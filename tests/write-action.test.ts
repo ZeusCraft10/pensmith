@@ -22,48 +22,25 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ActionRecordSchema } from '../bin/lib/actions/store.js';
-import { EnvelopeSchema, type Action, type AgentAction, type StopAction } from '../bin/lib/actions/types.js';
 import { actionRecordFile } from '../bin/lib/paths.js';
 import { scriptedCli } from './lib/cli-env.js';
 import { actionLines, fileHashes } from './lib/files.js';
 import { workerGuardDecision } from './lib/hook.js';
+import { answer, asAgent, asStop, callsFile, INSIDE, nextAction, recordOf } from './lib/next-action.js';
 import { GUARD_REFUSED_LAYOUTS, PAPER_LAYOUTS } from './lib/paper-layouts.js';
 import { newPaper, ONE, paperIn, planOf, sectionDir, statusOf, THREE } from './lib/planned-paper.js';
-import { answer as writeAnswer, howToAnswer, printed } from './lib/worker-answer.js';
+import { loggedCalls } from './lib/scripted-model.js';
+import { printed } from './lib/worker-answer.js';
 
 const GENERATOR = fileURLToPath(new URL('./lib/draft-generator.ts', import.meta.url));
 
 // ---- the CLI ----
 
-/** Inside Claude Code: pensmith calls no model, and the session does the model's part. */
-const INSIDE = { CLAUDECODE: '1' };
-
 /** The real CLI in `cwd`, in a terminal unless `env` says otherwise, with the scripted drafter. */
 const cli = scriptedCli(GENERATOR, { PENSMITH_DRY_RUN: undefined });
 
-/** The action `next --json` hands out in `cwd`. */
-function next(cwd: string, flags: readonly string[] = [], env: Record<string, string> = INSIDE): Action {
-  const r = cli(cwd, ['next', '--json', ...flags], env);
-  assert.equal(r.status, 0, `next --json ${flags.join(' ')}\n${r.stdout}${r.stderr}`);
-  // Nothing on stderr, but the one line of the dispatcher's own: a paper an older pensmith laid out has its files moved into .paper/.
-  assert.equal(r.stderr.replace(/^pensmith: moved .+ into \.paper\/, where pensmith now keeps (it|them)\.\n/m, ''), '', 'next --json says nothing on stderr');
-  return EnvelopeSchema.parse(JSON.parse(r.stdout)).action;
-}
-
-function asAgent(action: Action): AgentAction {
-  assert.equal(action.type, 'agent', JSON.stringify(action));
-  return action as AgentAction;
-}
-
-function asStop(action: Action): StopAction {
-  assert.equal(action.type, 'stop', JSON.stringify(action));
-  return action as StopAction;
-}
-
-/** The engine's record of the action `id`, under section `folder`. */
-function recordOf(root: string, folder: string, id: string): Record<string, unknown> {
-  return JSON.parse(readFileSync(join(root, '.paper', 'actions', 'sections', folder, `${id}.json`), 'utf8')) as Record<string, unknown>;
-}
+/** The action `next --json` hands out in `cwd`; a paper an older pensmith laid out may get the dispatcher's one line about moving its files. */
+const next = nextAction(cli, { movedLine: true });
 
 // ---- records written by hand ----
 
@@ -113,12 +90,6 @@ function writeRecord(root: string, over: { id: string; role: string; section: { 
 
 // ---- the worker's part ----
 
-/** Write the answer a worker would write for the current attempt of `action`, once its brief is seen to name the output the action names. */
-function answer(action: AgentAction, result: unknown): void {
-  assert.equal(howToAnswer(action).output, action.output, 'the brief names the output the action names');
-  writeAnswer(action, result);
-}
-
 const NOT_A_DRAFT = { draft: 'Array programming underlies scientific Python [@numpy-braced].', gaps: 'none' };
 const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex');
 
@@ -147,14 +118,14 @@ test('`write 1` in a terminal leaves one issued and one accepted line in ACTIONS
 
 test('the record\'s prompt_sha256 equals the hash of the system and user text the scripted generator received, and the brief prints those two texts under its two headings', async () => {
   const root = await newPaper();
-  const calls = join(mkdtempSync(join(tmpdir(), 'pensmith-write-calls-')), 'calls.jsonl');
+  const calls = callsFile('write');
   // The action the terminal's loop would hand out, issued before the run, so its brief can be read.
   const action = asAgent(next(root, [], {}));
   const brief = readFileSync(action.brief, 'utf8');
 
   const r = cli(root, ['write', '1'], { PENSMITH_TEST_CALLS: calls });
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  const sent = drafterCalls(calls);
+  const sent = loggedCalls(calls);
   assert.equal(sent.length, 1, 'one call');
   const [{ system, messages }] = sent as [typeof sent[number]];
   assert.deepEqual(messages.map((m) => m.role), ['user'], 'one user turn and nothing else');
@@ -171,7 +142,7 @@ test('the record\'s prompt_sha256 equals the hash of the system and user text th
 
 test('in a terminal a refused draft is sent back once as a request of its own, and a second refusal saves nothing: exit 2 with the problems on stderr', async () => {
   const root = await newPaper();
-  const calls = join(mkdtempSync(join(tmpdir(), 'pensmith-write-calls-')), 'calls.jsonl');
+  const calls = callsFile('write');
   const bad = { draft: 'Array programming underlies scientific Python [@invented2024].', gaps: [] };
   const r = cli(root, ['write', '1'], { PENSMITH_TEST_CALLS: calls, PENSMITH_TEST_DRAFTS: JSON.stringify([bad]) });
   assert.equal(r.status, 2, r.stdout + r.stderr);
@@ -180,7 +151,7 @@ test('in a terminal a refused draft is sent back once as a request of its own, a
   assert.ok(!existsSync(join(sectionDir(root, 1, 'arrays'), 'DRAFT.md')), 'no draft was saved');
   assert.equal(statusOf(root, 1, 'arrays'), 'planned', 'the section is back where it was');
 
-  const sent = drafterCalls(calls);
+  const sent = loggedCalls(calls);
   assert.equal(sent.length, 2, 'sent back once');
   // The second request is a fresh one: the first prompt, the refused answer as data, and the repair sentence.
   assert.deepEqual(sent[1]!.messages.map((m) => m.role), ['user']);
@@ -190,21 +161,16 @@ test('in a terminal a refused draft is sent back once as a request of its own, a
   assert.deepEqual(actionLines(root).map((l) => [l['event'], l['attempt']]), [['issued', 1], ['refused', 1], ['issued', 2], ['failed', 2]]);
 });
 
-/** The drafter requests the scripted generator logged to `calls`; none when it was never asked. */
-function drafterCalls(calls: string): Array<{ system: string; messages: Array<{ role: string; content: string }> }> {
-  return existsSync(calls) ? readFileSync(calls, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as { system: string; messages: Array<{ role: string; content: string }> }) : [];
-}
-
 test('`write 1` in a terminal hands in the answer a worker already wrote for the open action, and asks the model nothing', async () => {
   const root = await newPaper();
-  const calls = join(mkdtempSync(join(tmpdir(), 'pensmith-write-calls-')), 'calls.jsonl');
+  const calls = callsFile('write');
   // Issued inside Claude Code, answered by the worker, and not handed in there.
   const action = asAgent(next(root));
   answer(action, { draft: 'Array programming underlies scientific Python, as the worker wrote it [@numpy-braced].', gaps: [] });
 
   const r = cli(root, ['write', '1'], { PENSMITH_TEST_CALLS: calls });
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.deepEqual(drafterCalls(calls), [], 'the model was not asked');
+  assert.deepEqual(loggedCalls(calls), [], 'the model was not asked');
   assert.equal(readFileSync(join(sectionDir(root, 1, 'arrays'), 'DRAFT.md'), 'utf8'), 'Array programming underlies scientific Python, as the worker wrote it [@numpy-braced].\n');
   assert.equal(statusOf(root, 1, 'arrays'), 'written');
   // Handed out once, inside Claude Code, and its first attempt accepted from the terminal.
@@ -216,13 +182,13 @@ test('`write 1` in a terminal hands in the answer a worker already wrote for the
 
 test('a worker\'s answer that is refused is sent to the model from the terminal once, as the repair', async () => {
   const root = await newPaper();
-  const calls = join(mkdtempSync(join(tmpdir(), 'pensmith-write-calls-')), 'calls.jsonl');
+  const calls = callsFile('write');
   const action = asAgent(next(root));
   answer(action, NOT_A_DRAFT);
 
   const r = cli(root, ['write', '1'], { PENSMITH_TEST_CALLS: calls });
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  const sent = drafterCalls(calls);
+  const sent = loggedCalls(calls);
   assert.equal(sent.length, 1, 'one call, for the repair');
   assert.match(sent[0]!.messages[0]!.content, /This draft cannot be used:\n- [\s\S]*Return the corrected draft\.$/);
   assert.equal(statusOf(root, 1, 'arrays'), 'written');
