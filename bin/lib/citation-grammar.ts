@@ -2056,6 +2056,47 @@ function paragraphStops(md: string, from: number, to: number): readonly Sentence
   return stops;
 }
 
+/** Where the inline quotations of a list begin and end, to tell whether a stop lies inside one's words. */
+interface QuotationIndex {
+  /** The start of each, ascending. */
+  starts: readonly number[];
+  ends: readonly number[];
+  /** The furthest end among the quotations from the first up to each one. */
+  reach: readonly number[];
+}
+
+// sentenceSpan asks once for each quotation of a draft; the index of a list is
+// built once, for as long as the list lives (a list is not changed after it is
+// first asked about).
+const quotationIndexes = new WeakMap<readonly Quote[], QuotationIndex>();
+
+function quotationIndexOf(quotes: readonly Quote[]): QuotationIndex {
+  let index = quotationIndexes.get(quotes);
+  if (index === undefined) {
+    const inline = quotes.filter((q) => q.kind === 'inline').sort((a, b) => a.start - b.start);
+    let furthest = -1;
+    index = {
+      starts: inline.map((q) => q.start),
+      ends: inline.map((q) => q.end),
+      reach: inline.map((q) => (furthest = Math.max(furthest, q.end))),
+    };
+    quotationIndexes.set(quotes, index);
+  }
+  return index;
+}
+
+/**
+ * Whether a stop at `at`, whose closing marks and brackets end at `boundary`,
+ * is inside the words of a quotation of `index`: one that starts at or before
+ * it and ends after the marks. A stop that reaches a quotation's end closes it.
+ */
+function inQuotationWords(index: QuotationIndex, at: number, boundary: number): boolean {
+  for (let k = upperBound(index.starts, at) - 1; k >= 0 && index.reach[k]! > boundary; k -= 1) {
+    if (index.ends[k]! > boundary) return true;
+  }
+  return false;
+}
+
 // The marker of a list item, as Pandoc reads one (`-`, `*`, `+`; a number, a
 // lower-case letter or a roman numeral with `.` or `)` or in brackets; the
 // same in capitals but for a single capital with `.`, which is an initial
@@ -2071,7 +2112,10 @@ const ITEM_START = new RegExp(String.raw`^[ \t]*(?:>[ \t]*)*${LIST_ITEM_MARKER}[
  * A sentence never crosses a blank line, and an item of a list starts one. A
  * full stop inside a citation (`p. 5`), after an abbreviation or initial, or
  * inside [start, end) itself does not end one, and one a sure start of a
- * sentence does not follow (sentenceStart) ends none.
+ * sentence does not follow (sentenceStart) ends none. Nor does one inside the
+ * words of any of the inline `quotes`, which ends a sentence of the quoted
+ * text, not the writer's (`"short. Then more"`, `"short … Then more"`), unless
+ * it closes the quotation (`"a point." "..."`: the sentence ends there).
  */
 export function sentenceSpan(
   md: string,
@@ -2079,19 +2123,24 @@ export function sentenceSpan(
   end: number,
   cites: readonly Citation[] = findCitations(md),
   breaks: readonly number[] = paragraphBreaks(md),
+  quotes: readonly Quote[] = [],
 ): [number, number] {
   const paraStart = paragraphStart(breaks, start);
   const afterBreak = md.slice(end).search(BLANK_LINE);
   const paraEnd = afterBreak === -1 ? md.length : end + afterBreak;
   const masked = (i: number): boolean =>
     (i >= start && i < end) || cites.some((c) => i >= c.start && i < c.end);
+  const index = quotes.length > 0 ? quotationIndexOf(quotes) : null;
 
   let s = paraStart;
   let e = paraEnd;
   for (const { at, boundary, unsure } of paragraphStops(md, paraStart, paraEnd)) {
     if (unsure || masked(at)) continue;
-    if (boundary <= start) s = boundary;
-    else if (at >= end) { e = boundary; break; }
+    const before = boundary <= start;
+    if (!before && at < end) continue;
+    if (index !== null && inQuotationWords(index, at, boundary)) continue;
+    if (before) s = boundary;
+    else { e = boundary; break; }
   }
   // Each item of a list is a sentence of its own, with a stop before it or
   // none. Pandoc reads a marker as an item only in a block whose first line is
@@ -3448,14 +3497,18 @@ const SHORT_PAREN = String.raw`\([^()\n]{0,40}\)`;
 const AFTER_MARK = new RegExp(String.raw`^[\s,.;:*_~]*(?:${SHORT_PAREN}[\s,.;:]*)?`);
 const SHORT_PARENS = new RegExp(SHORT_PAREN, 'g');
 
-/** The citation an inline quotation is attributed to, and the one it is ambiguous with. */
+/**
+ * The citation an inline quotation is attributed to, and the one it is
+ * ambiguous with. `quotes` are the quotations of the draft, the one asked
+ * about among them.
+ */
 function inlineAttribution(
   md: string,
   start: number,
   end: number,
   cites: readonly Citation[],
   breaks: readonly number[],
-  earlier: readonly Quote[],
+  quotes: readonly Quote[],
 ): { citation: Citation | null; rival?: Citation } {
   // Right after the closing mark: `"..." [@key, p. 4]`, `"...," [@key]`,
   // `"..." (p. 4) [@key]`, `*"..."* [@key]`.
@@ -3464,7 +3517,7 @@ function inlineAttribution(
   if (direct) return { citation: direct };
   const inner = cites.filter((c) => c.start > start && c.end <= end);
   if (inner.length > 0) return { citation: inner.at(-1)! };
-  const [s, e] = sentenceSpan(md, start, end, cites, breaks);
+  const [s, e] = sentenceSpan(md, start, end, cites, breaks, quotes);
   const preceding = cites.filter((c) => c.start >= s && c.end <= start);
   const following = cites.find((c) => c.start >= end && c.start < e);
   // A work the sentence names before the quotation as its author (`@key`,
@@ -3473,7 +3526,7 @@ function inlineAttribution(
   // runs on into the quotation.
   const credited = preceding.at(-1);
   if (credited && (credited.narrative || credited.items.some((i) => i.suppressAuthor))) {
-    if (following && ambiguousCredit(md, credited, following, start, earlier, cites)) return { citation: credited, rival: following };
+    if (following && ambiguousCredit(md, credited, following, start, quotes, cites)) return { citation: credited, rival: following };
     return { citation: credited };
   }
   return { citation: following ?? credited ?? null };
@@ -3492,10 +3545,10 @@ const CLAUSE_JOINER = /(?<![\p{L}\p{N}])(?:and|but|whereas|while)(?![\p{L}\p{N}]
  * signs are a `;`, a joining word (`and`, `but`, `whereas`, `while`), a comma
  * or a colon that opens a new clause (one with words after it, not the one
  * right before the mark, in a number or in a locator), a dash, another
- * quotation of MIN_WORDS words or more (`earlier`; a shorter span is a term
- * the writer sets off), and a stop a lower-case letter follows, which may end
- * a sentence (unsureStopBetween). A short parenthesis is not read. The prose is read as
- * Pandoc prints it (printedBetween): a character reference is the character
+ * quotation of MIN_WORDS words or more between them (one of `quotes`; a
+ * shorter span is a term the writer sets off), and a stop a lower-case letter
+ * follows, which may end a sentence (unsureStopBetween). A short parenthesis
+ * is not read. The prose is read as Pandoc prints it (printedBetween): a character reference is the character
  * it names, so `&semi;`, `&#59;`, `&mdash;` and `&ndash;` are signs, and
  * `&nbsp;` and `&#8209;` are none. Text that only looks like a reference
  * (`1&2;`, `AT&T;`, `&#12ab;`) or is escaped (`\&nbsp;`) is printed as typed,
@@ -3523,7 +3576,7 @@ function ambiguousCredit(
   credited: Citation,
   following: Citation,
   start: number,
-  earlier: readonly Quote[],
+  quotes: readonly Quote[],
   cites: readonly Citation[],
 ): boolean {
   const named = new Set(credited.items.map((i) => i.key));
@@ -3539,8 +3592,8 @@ function ambiguousCredit(
   return /[;—]|[,:]\s/.test(between)
     || /\s(?:–|--+)\s/.test(prose)
     || CLAUSE_JOINER.test(between)
-    || earlier.some((q) => q.kind === 'inline' && q.start >= credited.end && q.end <= start && wordCount(q.text) >= MIN_WORDS)
-    || unsureStopBetween(md, credited.end, start, cites, earlier);
+    || quotes.some((q) => q.kind === 'inline' && q.start >= credited.end && q.end <= start && wordCount(q.text) >= MIN_WORDS)
+    || unsureStopBetween(md, credited.end, start, cites, quotes);
 }
 
 /**
@@ -3551,11 +3604,11 @@ function ambiguousCredit(
  * know (`Ph.D. students`) looks the same. Not one in a citation, in a
  * quotation or in a short parenthesis, or after an abbreviation it knows.
  */
-function unsureStopBetween(md: string, from: number, to: number, cites: readonly Citation[], earlier: readonly Quote[]): boolean {
+function unsureStopBetween(md: string, from: number, to: number, cites: readonly Citation[], quotes: readonly Quote[]): boolean {
   const parens = [...md.slice(from, to).matchAll(SHORT_PARENS)].map((m): Range => [from + m.index, from + m.index + m[0].length]);
   const covered = (i: number): boolean =>
     cites.some((c) => i >= c.start && i < c.end)
-    || earlier.some((q) => i >= q.start && i < q.end)
+    || quotes.some((q) => i >= q.start && i < q.end)
     || inRanges(parens, i);
   for (const { at, unsure } of sentenceStops(md, from, to)) {
     if (unsure && !covered(at)) return true;
@@ -3573,11 +3626,13 @@ function unsureStopBetween(md: string, from: number, to: number, cites: readonly
  * attributed to the citation right after it or a citation inside it; else, in
  * the same sentence, to the work credited before it (the last citation before
  * it, when written `@key` or `[-@key]`), else the nearest citation after it,
- * then the nearest before it. Where a sign between the credited work and the
- * quotation may have ended the credit and a citation follows (see
- * ambiguousCredit), the quotation keeps the credited work in `citation` and
- * the later one in `rival`, and is the source of neither. A quotation in a
- * citation's own prefix or suffix is attributed to that citation. A block
+ * then the nearest before it. A stop inside the words of another quotation
+ * (`"short … Then more"`) ends no sentence, whichever quotation comes first.
+ * Where a sign between the credited work and the quotation may have ended the
+ * credit and a citation follows (see ambiguousCredit), the quotation keeps the
+ * credited work in `citation` and the later one in `rival`, and is the source
+ * of neither. A quotation in a citation's own prefix or suffix is attributed
+ * to that citation. A block
  * quote takes the citation inside it, a citation opening the next paragraph,
  * or one in a paragraph that introduces it with a colon. Apostrophes
  * (`don't`, `authors'`, `'em`, `don&rsquo;t`), quote marks inside code, link
@@ -3597,13 +3652,11 @@ export function findQuotes(md: string, cites: readonly Citation[] = findCitation
     .filter(([a, b]) => (a === 0 || CLEAN_BEFORE.test(md[a - 1]!)) && !/\n|\$\$/.test(md.slice(a, b)))
     .map(([, b]) => b));
   const breaks = paragraphBreaks(md);
-  const id = (q: Quote): string => `${q.kind}:${q.start}:${q.end}`;
   const first = quotesIn(md, cites, notProse, mathEnds, tables, breaks);
-  const found = new Set(first.map(id));
   const seen = new Set<string>();
   const out: Quote[] = [];
-  for (const q of [...first, ...quotesIn(md, cites, pandocNotProse, mathEnds, tables, breaks, found)]) {
-    if (!seen.has(id(q))) { seen.add(id(q)); out.push(q); }
+  for (const q of [...first, ...quotesIn(md, cites, pandocNotProse, mathEnds, tables, breaks, first)]) {
+    if (!seen.has(quoteId(q))) { seen.add(quoteId(q)); out.push(q); }
   }
   return out.sort((a, b) => a.start - b.start);
 }
@@ -3740,11 +3793,16 @@ function emphasisOf(md: string, skip: readonly Range[], tables: readonly Range[]
   return out;
 }
 
+const quoteId = (q: Quote): string => `${q.kind}:${q.start}:${q.end}`;
+
 /**
  * The quotations of `md`, reading nothing in `skip` as prose; `mathEnds` are
  * the offsets just past each span of math that ends a word, `tables` the
- * spans that may be tables, and `breaks` the paragraph breaks. A quotation
- * whose `kind:start:end` is in `found` is passed over, not given again.
+ * spans that may be tables, and `breaks` the paragraph breaks. A quotation in
+ * `known`, one an earlier reading found, is passed over, not given again.
+ * Each is attributed once all are found, as the stops inside the words of
+ * one, before or after another, end no sentence of the writer's
+ * (sentenceSpan).
  */
 function quotesIn(
   md: string,
@@ -3753,14 +3811,17 @@ function quotesIn(
   mathEnds: ReadonlySet<number>,
   tables: readonly Range[],
   breaks: readonly number[],
-  found?: ReadonlySet<string>,
+  known: readonly Quote[] = [],
 ): Quote[] {
   const notProse = (i: number): boolean => inSorted(skip, i);
+  const found = new Set(known.map(quoteId));
   const out: Quote[] = [];
+  // The quotations outside any citation, whose sentence tells their work.
+  const unattributed: Quote[] = [];
 
   const blocks = blockQuoteSpans(md, notProse);
   for (const b of blocks) {
-    if (found?.has(`block:${b.start}:${b.end}`)) continue;
+    if (found.has(`block:${b.start}:${b.end}`)) continue;
     out.push({ kind: 'block', start: b.start, end: b.end, text: quoteText(b.inner), citation: blockAttribution(md, b.start, b.end, cites, breaks) });
   }
   const inBlock = (i: number): boolean => blocks.some((b) => i >= b.start && i < b.end);
@@ -3871,11 +3932,12 @@ function quotesIn(
     }
     if (single && pandocMayOpen && !surelyCloses(i, close)) holdOpen(paragraphEnd(i));
     const end = close + closeWidth;
-    if (!found?.has(`inline:${i}:${end}`)) {
+    if (!found.has(`inline:${i}:${end}`)) {
       const text = quoteText(md.slice(i + width, close));
       if (text.length > 0) {
-        const attribution = within ? { citation: within } : inlineAttribution(md, i, end, cites, breaks, out);
-        out.push({ kind: 'inline', start: i, end, text, ...attribution });
+        const quote: Quote = { kind: 'inline', start: i, end, text, citation: within ?? null };
+        out.push(quote);
+        if (!within) unattributed.push(quote);
       }
     }
     // The quotation's checked text leaves out each citation's own prefix and
@@ -3893,5 +3955,7 @@ function quotesIn(
     return end - 1;
   };
   for (let i = 0; i < md.length; i += 1) i = readAt(i);
+  const all = [...known, ...out];
+  for (const quote of unattributed) Object.assign(quote, inlineAttribution(md, quote.start, quote.end, cites, breaks, all));
   return out.sort((a, b) => a.start - b.start);
 }

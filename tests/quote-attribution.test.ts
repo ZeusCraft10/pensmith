@@ -264,23 +264,31 @@ test('a quotation in a bracket that adds an open work with "see also" to one wit
 interface Case {
   /** One paragraph, and a footnote's text where it uses one: `{I}` is Leuchtner's page 1 sentence, `{W}` Wrochna's. */
   draft: string;
-  /** The row its one quotation gets, as `citekey:verdict`. */
-  expect: string;
-  /** What its reason says, where the case is about the reason. */
+  /**
+   * The row its quotation gets, as `citekey:verdict`; where it holds more than
+   * one that is checked, the row of each in order, and the last is the one the
+   * case is about.
+   */
+  expect: string | readonly string[];
+  /** What the reason of the last row says, where the case is about the reason. */
   reason?: RegExp;
 }
 
 const fill = (s: string): string => s.replaceAll('{I}', ISLANDS_SAYS).replaceAll('{W}', WROCHNA_SAYS);
 
-/** Verifies every case in one section, and checks the row each one gets. */
+/** Verifies every case in one section, and checks the rows each one gets. */
 function verifyCases(cases: readonly Case[], env: Record<string, string>): void {
   const v = verifySection(`# Introduction\n\n${cases.map((c) => fill(c.draft)).join('\n\n')}\n`, BIB, env);
   const got = v.record.quotes.map((q) => `${q.citekey}:${q.verdict}`);
-  assert.equal(got.length, cases.length, `one row per case, got ${JSON.stringify(got)}\n${v.out}`);
+  const wanted = cases.map((c) => [c.expect].flat());
+  assert.equal(got.length, wanted.flat().length, `the rows each case names, got ${JSON.stringify(got)}\n${v.out}`);
+  let at = 0;
   const failures = cases.flatMap((c, k) => {
-    const row = v.record.quotes[k]!;
-    const reason = c.reason && !c.reason.test(row.reason) ? ` (reason: ${row.reason})` : '';
-    return got[k] === c.expect && reason === '' ? [] : [`${c.draft}\n  expected ${c.expect}, got ${got[k]}${reason}`];
+    const rows = got.slice(at, at + wanted[k]!.length);
+    at += wanted[k]!.length;
+    const last = v.record.quotes[at - 1]!;
+    const reason = c.reason && !c.reason.test(last.reason) ? ` (reason: ${last.reason})` : '';
+    return rows.join(' | ') === wanted[k]!.join(' | ') && reason === '' ? [] : [`${c.draft}\n  expected ${wanted[k]!.join(' | ')}, got ${rows.join(' | ')}${reason}`];
   });
   assert.deepEqual(failures, [], `${failures.length} of ${cases.length} cases${v.out ? `\n${v.out}` : ''}`);
 }
@@ -502,6 +510,65 @@ const UNSURE_STOPS: Case[] = [
   leuchtners('@islands [p. 1] wrote (see ibid. the same point) that "{I}", a view later echoed [@wrochna2022].'),
 ];
 
+// A stop inside the words of another quotation is no end of the writer's
+// sentence: it ends a sentence of the quoted text. An ellipsis there (`… Then`,
+// `… [T]hen`), a full stop and a capital are the common shapes. Where such a
+// stop was read as the end of the sentence, the credit before the quotation
+// fell out of reach and the quotation was checked against the work cited after
+// it, so a later work's words verified under a sentence that credits the
+// earlier work. Only a stop that closes the quotation ends the sentence
+// (`"a point." "..."`).
+/** How a stop is spelled inside a quotation's words, with the space before it where it is usual. */
+const STOPS_IN_WORDS = [' \u2026', ' ...', ' &hellip;', ' &#8230;', '.', '!', '?', '&period;'] as const;
+const ELLIPSES_IN_WORDS = STOPS_IN_WORDS.slice(0, 4);
+const TEN_WORDS = 'one two three four five six seven eight nine ten';
+
+const INSIDE_A_QUOTATION: Case[] = [
+  ...STOPS_IN_WORDS.flatMap((stop) => ['{W}', '{I}'].flatMap((last) => [
+    // The words of an earlier quotation are not in the work, so it blocks; the last is the one in question.
+    ambiguousAfter(`@islands [p. 1] wrote "short${stop} Then more words here" and that "${last}", as [@wrochna2022] notes.`),
+    ambiguousAfter(`@islands [p. 1] wrote "short${stop} [T]hen more words here" and that "${last}", as [@wrochna2022] notes.`),
+    ambiguousAfter(`@islands [p. 1] wrote "${TEN_WORDS}${stop} Then more words here" and that "${last}", as [@wrochna2022] notes.`),
+  ])),
+  // An earlier quotation of two words is a term and gets no row; its ellipsis
+  // opens the quotation, or stands in the middle of it. Its words are a sign
+  // when they hold a joining word (`And then`), and none when they do not: the
+  // credit then runs on into the quotation, and only Leuchtner's words verify.
+  ...ELLIPSES_IN_WORDS.flatMap((stop) => ['{W}', '{I}'].map((last) =>
+    ambiguous(`@islands [p. 1] said "${stop.trim()} And then" in that "${last}", as [@wrochna2022] notes.`))),
+  ...ELLIPSES_IN_WORDS.flatMap((stop) => [
+    leuchtners(`@islands [p. 1] said "a${stop} Then" in that "{I}", as [@wrochna2022] notes.`),
+    leuchtners(`@islands [p. 1] said "${stop.trim()} Then" in that "{I}", as [@wrochna2022] notes.`),
+    { draft: `@islands [p. 1] said "a${stop} Then" in that "{W}", as [@wrochna2022] notes.`, expect: 'islands:NOT_FOUND', reason: /arxiv\.org\/pdf\/2109\.00022/ } satisfies Case,
+  ]),
+  // A quotation that comes after the one in question holds a stop too.
+  ...ELLIPSES_IN_WORDS.flatMap((stop) => ['{W}', '{I}'].map((first) =>
+    ambiguous(`@islands [p. 1] grants the point but "${first}" and "a${stop} Then" as [@wrochna2022] notes.`))),
+  ambiguous('@islands [p. 1] grants the point but "{I}" and "a. Then" as [@wrochna2022] notes.'),
+  // A quotation of Wrochna's words that stands apart from the credit: the stop
+  // inside the earlier quotation is no sentence end, so nothing splits it from
+  // the credit, and the quotation is as ambiguous as it is without that stop.
+  ambiguousAfter('@islands [p. 1] wrote "short \u2026 [T]hen more words here" and that "{W}", as [@wrochna2022] notes.'),
+  // Where the stop closes the quotation, the sentence ends, and the next
+  // quotation is the next work's.
+  ...ELLIPSES_IN_WORDS.flatMap((stop) => [
+    { draft: `@islands [p. 1] calls it "a point${stop}" "{I}" is what Wrochna wrote [@wrochna2022].`, expect: 'wrochna2022:NOT_FOUND' },
+    { draft: `@islands [p. 1] calls it "a point${stop}" "{W}" is what Wrochna wrote [@wrochna2022].`, expect: 'wrochna2022:OK' },
+    { draft: `@islands [p. 1] wrote "short${stop} Then more words here." "{I}" is what Wrochna wrote [@wrochna2022].`, expect: ['islands:NOT_FOUND', 'wrochna2022:NOT_FOUND'] },
+    { draft: `@islands [p. 1] wrote "short${stop} Then more words here." "{W}" is what Wrochna wrote [@wrochna2022].`, expect: ['islands:NOT_FOUND', 'wrochna2022:OK'] },
+  ] satisfies Case[]),
+  // An ellipsis outside any quotation ends the sentence, as a full stop does.
+  ...ELLIPSES_IN_WORDS.flatMap((stop) => [
+    wrochnas(`@islands [p. 1] said${stop} And then "{I}", as [@wrochna2022] notes.`),
+    { draft: `@islands [p. 1] said${stop} And then "{W}", as [@wrochna2022] notes.`, expect: 'wrochna2022:OK' } satisfies Case,
+  ]),
+];
+
+/** A case whose quotation, after one that is not in the work, is checked against neither work. */
+function ambiguousAfter(draft: string): Case {
+  return { draft, expect: ['islands:NOT_FOUND', 'islands:NOT_FOUND'], reason: AMBIGUOUS_REASON };
+}
+
 const LEGS = [['without Pandoc', { PATH: pathWithoutPandoc() }], ['with Pandoc', {}]] as const;
 
 for (const [label, env] of LEGS) {
@@ -514,5 +581,8 @@ for (const [label, env] of LEGS) {
   });
   test(`verify ${label}: a stop before a lower-case letter may end the credit, and a quotation across one is the source of neither work`, tool, () => {
     verifyCases(UNSURE_STOPS, env);
+  });
+  test(`verify ${label}: a stop inside another quotation's words ends no sentence, and one that closes the quotation does`, tool, () => {
+    verifyCases(INSIDE_A_QUOTATION, env);
   });
 }
