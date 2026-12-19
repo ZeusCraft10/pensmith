@@ -524,7 +524,8 @@ function tableRefused(kinds: ReadonlySet<TableProblemKind>): StopAction {
  * The step for a table in OUTLINE.md that is to be taken in: `run outline`,
  * which takes it in (in a terminal) or keeps it for the user's approval
  * (inside Claude Code), or the stop for a table that cannot be. `decision` is
- * the router's, when it is what asks for the step.
+ * the router's, when it is what asks for the step; `read` is the outline as
+ * the caller read it, which holds the table.
  */
 function tableStep(paperRoot: string, decision: RouterDecision | null, read: OutlineRead): Resolved {
   const checked = checkTable(paperRoot, false, read);
