@@ -35,6 +35,7 @@ import {
   paperDir,
   sectionDir,
   isInsideSyncFolder,
+  isWithin,
   slugify,
 } from '../bin/lib/paths.js';
 
@@ -211,4 +212,34 @@ test('slugify rejects path-traversal patterns', () => {
       );
     }
   }
+});
+
+// ---- isWithin: containment by the platform's own path rules ----
+
+test('isWithin: a path under the root, or the root itself, is within it; a sibling that shares its name\'s start is not', () => {
+  assert.equal(isWithin('/a/b', '/a/b/c/d.md'), true);
+  assert.equal(isWithin('/a/b', '/a/b'), true);
+  assert.equal(isWithin('/a/b', '/a/bc/d.md'), false);
+  assert.equal(isWithin('/a/b', '/a/d.md'), false);
+  assert.equal(isWithin('/a/b', '/d.md'), false);
+});
+
+test('isWithin: a name that starts with two dots is a name, and a path that climbs out is not within', () => {
+  assert.equal(isWithin('/a/b', '/a/b/..hidden/d.md'), true);
+  assert.equal(isWithin('/a/b', '/a/b/../d.md'), false);
+});
+
+test('isWithin: a filesystem root holds every path on it, with its separator already at its end', () => {
+  // `root + sep` is `//` there, which no real path starts with.
+  assert.equal(isWithin('/', '/project/assignment.md'), true);
+  assert.equal(isWithin('/', '/'), true);
+  assert.equal(isWithin('D:\\', 'D:\\project\\assignment.md', path.win32), true);
+  assert.equal(isWithin('D:\\', 'D:\\', path.win32), true);
+});
+
+test('isWithin: on Windows a path on another drive is not within, and case does not matter', () => {
+  assert.equal(isWithin('D:\\project', 'E:\\project\\assignment.md', path.win32), false);
+  assert.equal(isWithin('D:\\', 'E:\\project\\assignment.md', path.win32), false);
+  assert.equal(isWithin('D:\\Project', 'd:\\project\\Assignment.md', path.win32), true);
+  assert.equal(isWithin('D:\\project', 'D:\\project2\\assignment.md', path.win32), false);
 });

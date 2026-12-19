@@ -147,6 +147,17 @@ export function realPath(p: string): string {
   }
 }
 
+/**
+ * Whether `p` is `root` or lies beneath it, both absolute and already real,
+ * by the path rules of `api` (the platform's own; a test names the other
+ * one). It asks what `p` is relative to `root`, so a root that ends in its
+ * separator (`/`, `D:\\`) holds every path on it, and `..hidden` is a name.
+ */
+export function isWithin(root: string, p: string, api: Pick<typeof path, 'relative' | 'isAbsolute' | 'sep'> = path): boolean {
+  const rel = api.relative(root, p);
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${api.sep}`) && !api.isAbsolute(rel));
+}
+
 /** Whether `p` is a folder (or a link to one). */
 export function isFolder(p: string): boolean {
   try {

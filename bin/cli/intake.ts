@@ -50,7 +50,7 @@ import { insideClaudeCode, refuseInsideClaudeCode } from '../lib/host.js';
 import { SUPPORTED_STYLES } from '../lib/citations.js';
 import { configuredStyle } from '../lib/citation-style.js';
 import { EXIT_NEEDS_ANSWER, EXIT_REFUSED } from '../lib/exit-codes.js';
-import { currentFolderRoot, isFolder, paperConfigFile, paperDir, paperIntakeFile, paperIntakePendingFile, paperProjectFile, paperStateFile, projectRoot, realPath } from '../lib/paths.js';
+import { currentFolderRoot, isFolder, isWithin, paperConfigFile, paperDir, paperIntakeFile, paperIntakePendingFile, paperProjectFile, paperStateFile, projectRoot, realPath } from '../lib/paths.js';
 import { ensurePaperGitignore } from '../lib/paper-gitignore.js';
 import { readProjectConfig } from '../lib/project-config.js';
 import { setConfigValues } from '../lib/config-edit.js';
@@ -255,8 +255,7 @@ export function assertAssignmentFileIsMeant(cwd: string, file: string, resolve: 
     const code = (e as NodeJS.ErrnoException).code;
     throw new IntakeInputError(`${name} cannot be read${code ? ` (${code})` : ''}, so it was not used. Pass the file you mean with --from.`);
   }
-  const root = realPath(cwd);
-  if (real !== null && real !== root && !real.startsWith(root + path.sep)) {
+  if (real !== null && !isWithin(realPath(cwd), real)) {
     throw new IntakeInputError(
       `${name} is a symbolic link that leads out of the project folder, so pensmith did not read it (a link could point at any of your files). ` +
         'Pass the file you mean with --from, or replace the link with the real file.',
