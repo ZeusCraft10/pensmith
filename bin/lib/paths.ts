@@ -25,8 +25,8 @@
 //   one of these sync roots.
 
 import { createHash } from 'node:crypto';
-import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { PaperLinkError, readFileGuardedSync, readFileOrNullSync } from './atomic-write.js';
+import { existsSync, lstatSync, realpathSync, statSync } from 'node:fs';
+import { PaperLinkError, readFileGuardedSync, readFileOrNullSync, readRegularFileOrNullSync } from './atomic-write.js';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -406,36 +406,18 @@ function isRegularFile(file: string): boolean {
 }
 
 /**
- * The text of the regular file at `file`, or null for anything else. The file
- * is opened without following a link or waiting for a writer, and its kind is
- * read from what was opened, so a file swapped for a pipe or a link after it
- * was looked at cannot hold up the read.
- */
-function readRegularFileText(file: string): string | null {
-  let fd: number | null = null;
-  try {
-    fd = openSync(file, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0));
-    return fstatSync(fd).isFile() ? readFileSync(fd, 'utf8') : null;
-  } catch {
-    return null;
-  } finally {
-    if (fd !== null) closeSync(fd);
-  }
-}
-
-/**
  * Whether `dotPaper`, the .paper/ of a folder the search does not take (the
  * home folder seen from below it, the filesystem's top folder, or a folder
  * whose .paper/ belongs to another user), is a pensmith paper's. Anyone may
  * own such a folder, so it is told by the files inside that .paper/ alone,
- * without following a link, without waiting on a pipe (readRegularFileText),
+ * without following a link, without waiting on a pipe (readRegularFileOrNullSync),
  * and without throwing: what is planted there neither stops the search nor
  * names a paper. The root STATE.json of the layout before v0.3 sits in the
  * folder that holds .paper/, outside what its owner keeps, and is not read.
  */
 function isPassedOverPaperFolder(dotPaper: string): boolean {
   if (PAPER_FILES.some((f) => isRegularFile(path.join(dotPaper, f)))) return true;
-  const state = readRegularFileText(path.join(dotPaper, 'STATE.json'));
+  const state = readRegularFileOrNullSync(path.join(dotPaper, 'STATE.json'));
   return state !== null && pensmithStateId(state) !== null;
 }
 
