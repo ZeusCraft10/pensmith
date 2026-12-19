@@ -559,6 +559,12 @@ In wave order. Each task is the area plan's text, with the edits listed under "A
   - No existing assertion is weakened. In particular, the guillemet, low-high and TeX-quote cases in `TYPED_CORPUS` and test line 690 of the cross-check file stay as they are.
   - `known-bad-quotes.test.ts` (10 of 10 `NOT_FOUND`), `known-bad-citations.test.ts`, `export-blocking-gate.test.ts` and `compile-refuse.test.ts` stay green, so verify, compile and done still block every hard block.
 
+- **As built** (the review of the wave's first build; the rest is as written above):
+  - **A `‘` typed as a reference is read before a clipped word.** `&lsquo;Tis`, `&lsquo;em` and `&#8216;90s` were skipped as apostrophes, and with no Pandoc on the path nothing else read the words after the mark, so a made-up quotation after `&lsquo;Tis said in the U.S.'` verified. The mark is the opening one the author chose (`&rsquo;` is the apostrophe), the export prints it as one, and the reader of Pandoc's printed prose (`quotationsInPlainMarks`) pairs a `‘` before any word. So `quotesIn` now reads from the reference to its closer, as that reader does, and both readers agree. A typed `‘`, a typed `'` and a straight `'` typed as a reference (`&apos;`, `&#39;`) keep their clipped-word rule: the printed-prose reader never pairs a straight `'`.
+  - **One expected value became stricter.** In `tests/citation-grammar-prose.test.ts`, the case `We met &lsquo;em at the fair, and *Nature*'s editors said it helped all of the authors' work [@k].` read no quotation and now reads one, from the reference to the closing `'`. Nothing else read those words without Pandoc, and with it they blocked already as `UNPARSEABLE`. The cost is that prose which uses `&lsquo;` for an apostrophe and has a later closing `'` is checked as a quotation until the author types `&rsquo;`. The `&#8216;90s` case moved to the new test beside it, which asserts the quotation read.
+  - **The faithful twin is a unit test.** The recorded PDF's text runs words together around a math letter (`at leastnpoints`, as extracted), so no faithful quotation that begins with a clipped word can be checked through the real CLI on it. The new unit test holds the reading (`n points in the plane contains either ℓ collinear points`, as one quotation attributed to the key), and the whole-CLI tests assert that three invented sentences are `NOT_FOUND` with and without Pandoc.
+  - **Crossing marks may report both quotations.** Where a plain quotation and a Pandoc quotation cross each other (`They wrote &laquo;one "two three four five&raquo; six seven eight" [@k].`), `uncoveredQuotes` gives the longer the words they share first, even when the grammar covers neither's place, and the shorter, whose words are then taken, also reports `UNPARSEABLE` although the grammar read it. No verdict changes, since the section is blocked at the base for such a draft too; only the report gains a row, and the author's fix is the same. It is left as it is.
+
 ### R-drafting-5 — Usage mistakes are refusals with exit 2 (S) — wave 1
 
 **Wave 1.** Waits for: none; lands before P2-T07b, or rebases after it (write.ts). Shares with Phase 2: `bin/cli/write.ts` (P2-T07b, T17). Land before T07b; if T07b has started, rebase after it.
@@ -597,6 +603,9 @@ In wave order. Each task is the area plan's text, with the edits listed under "A
   - The tests pass, and `tests/wave-override.test.ts` (every override case) and `tests/scheduler-stateless.test.ts` stay green.
   - No existing assertion is weakened.
   - The gate tests stay green.
+
+- **As built** (the review of the wave's first build):
+  - **A wave override must be a safe integer.** `PlanFrontmatterSchema` takes any whole number, and past 2 ** 53 a float cannot tell one from the next: with `wave: 9007199254740992` or `1e21` on a section, a section that depends on it was placed in the same wave and drafted beside it. `buildWaveGraph` now refuses, as it refuses an override below the floor, with a `WaveOverrideError` (exit 2 for that section, its dependents blocked): an override that is not a safe integer, and an override that leaves a dependent no wave after it, named for the section that holds the override even when the dependent that has no room is further down the chain. `wave: 2 ** 53 - 1` on a section with nothing depending on it is still one wave of its own; with a chain of three behind it the highest override that fits is `2 ** 53 - 3`. `WaveOverrideError` carries its own advice (`fix`), since "set it at or above that wave" is wrong for these.
 
 ### R-drafting-4 — `new` reads only the assignment meant, as text, and keeps a hand-set citation style (M) — wave 1
 
@@ -651,6 +660,11 @@ In wave order. Each task is the area plan's text, with the edits listed under "A
   - The tests pass, and the R33 link tests in `tests/paper-read-links.test.ts` and every test in `tests/intake-*.test.ts` stay green.
   - No existing assertion is weakened.
   - Verify, compile and export are untouched, and their gate tests stay green.
+
+- **As built** (the review of the wave's first build):
+  - **The link is resolved where it is statted.** `assertAssignmentFileIsMeant` resolved a link with `realPath()`, which returns the link's own place when resolution fails, and that place is inside the project. Where `realpath` fails and `stat` does not (some Windows volumes and network drives) a link that leads out would have been read. The link is now resolved with a resolver that throws, inside the `try` of the `lstat` and `stat`, and a failure is "cannot be read (CODE)". The project root alone keeps the resolver that falls back. The function is exported with the resolver as its last parameter, and the test passes one that fails: no link on a POSIX disk makes `realpath` fail where `stat` succeeds, and a link loop never reaches `stat`.
+  - **Containment is asked of the relative path.** `real.startsWith(root + path.sep)` is `//` for a project at `/` and `D:\\` at a drive root, so every in-project link there was refused as leading out. `isWithin(root, p)` in `bin/lib/paths.ts` asks what `p` is relative to `root` (equal, or no `..` segment and not absolute), so `..hidden` is a name and another drive is outside. It is tested as a pure function, with `path.win32` for the Windows spellings, because a test cannot make `/` the project.
+  - **Test comments carry no review numbers.** The two section comments of `tests/intake-assignment-file.test.ts` named the findings they came from; they are descriptive now, and the wave's other new test files hold none.
 
 ### R-router-1 — Planted files at the paper's edge: no leak, no hang (M) — wave 1
 
