@@ -28,9 +28,9 @@ import type { LlmRole } from '../generator.js';
 import type { Ux02Verb } from '../verbs.js';
 import { atomicWriteFile, readFileGuardedSync } from '../atomic-write.js';
 import { draftProblems, SectionDraftSchema, type SectionDraft } from '../drafter-input.js';
-import { drafterOutlineFile, drafterReads, drafterRequest, styleProfileFile, type DrafterRefusalCode } from '../drafter-request.js';
+import { drafterReads, drafterRequest, styleProfileFile, type DrafterRefusalCode } from '../drafter-request.js';
 import { libraryFile } from '../library.js';
-import { lastCheckedOutline } from '../outline-read.js';
+import { lastCheckedOutline, outlineListFile } from '../outline-read.js';
 import { sectionDraft, sectionGaps, sectionPlan } from '../paths.js';
 import { planProblems, renderPlan, SectionPlanSchema, type SectionEntry, type SectionPlan } from '../plan-store.js';
 import { updatePlanFrontmatter } from '../plan-status.js';
@@ -303,7 +303,7 @@ const sectionDrafter: Role<SectionDraft, DrafterContext> = {
     const drafted = await drafterRequest(paperRoot, n, slug, request.force, reads);
     if ('refused' in drafted) return { ok: false, ...drafted.refused };
     const { plan, assigned, missing, input, system, user } = drafted;
-    const outlineFile = drafterOutlineFile(paperRoot);
+    const outlineFile = outlineListFile(paperRoot);
     return {
       ok: true,
       prepared: {

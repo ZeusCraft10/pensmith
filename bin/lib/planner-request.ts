@@ -16,12 +16,11 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { readFileOrNullSync } from './atomic-write.js';
-import { drafterOutlineFile } from './drafter-request.js';
 import { frontmatterProblem, parseFrontmatter } from './frontmatter.js';
 import { escapeTemplateTokens } from './intake-parse.js';
 import { readIntake } from './intake-record.js';
 import { libraryFile, readLibrarySync } from './library.js';
-import type { lastCheckedOutline } from './outline-read.js';
+import { outlineListFile, type lastCheckedOutline } from './outline-read.js';
 import { paperDir, sectionPlan } from './paths.js';
 import { isPlaceholderText } from './placeholder.js';
 import { sectionEntry, type SectionEntry } from './plan-store.js';
@@ -65,7 +64,7 @@ export function plannerIntakeFile(paperRoot: string): string | undefined {
 export function plannerInputs(paperRoot: string, entry: SectionEntry, upstream: readonly string[]): string[] {
   const own = sectionPlan(entry.n, entry.slug, paperRoot);
   return [
-    drafterOutlineFile(paperRoot),
+    outlineListFile(paperRoot),
     plannerIntakeFile(paperRoot),
     existsSync(libraryFile(paperRoot)) ? libraryFile(paperRoot) : undefined,
     existsSync(own) ? own : undefined,

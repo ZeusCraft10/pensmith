@@ -12,13 +12,12 @@
 // (bin/lib/actions/roles.ts). The same function runs again when an answer is
 // handed in, so a draft is judged against the sources as they are then.
 
-import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { renderDrafterPrompt, type DrafterInput } from './drafter-input.js';
 import { readJsonRecord } from './json-record.js';
 import { loadLibrary, type Library } from './library.js';
 import type { lastCheckedOutline } from './outline-read.js';
-import { paperDir, paperOutlineFile } from './paths.js';
+import { paperDir } from './paths.js';
 import { isNoLlmMode, isPlaceholderParsed } from './placeholder.js';
 import { sectionEntry } from './plan-store.js';
 import { StyleProfileSchema, type StyleProfile } from './schemas/style.js';
@@ -79,15 +78,6 @@ export function resolveVoiceHint(input: {
 /** `<root>/.paper/STYLE.json`: the paper's style profile (bin/lib/schemas/style.ts). */
 export function styleProfileFile(paperRoot: string): string {
   return path.join(paperDir(paperRoot), 'STYLE.json');
-}
-
-/**
- * The outline file a draft's section entry is read from, as its action lists
- * it among its inputs: OUTLINE.json, or the OUTLINE.md table where there is
- * no OUTLINE.json. Undefined when there is neither.
- */
-export function drafterOutlineFile(paperRoot: string): string | undefined {
-  return [paperOutlineFile(paperRoot), path.join(paperDir(paperRoot), 'OUTLINE.md')].find((f) => existsSync(f));
 }
 
 /**

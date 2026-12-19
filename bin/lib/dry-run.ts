@@ -41,8 +41,8 @@ import { join, relative, sep } from 'node:path';
 import { isEngineSlug, workWhere } from './actions/attention.js';
 import { actionStep, modelWork, stepOf, stepOfResolved, type EngineStep, type Resolved } from './actions/resolve.js';
 import type { Envelope } from './actions/types.js';
-import { drafterOutlineFile, styleProfileFile } from './drafter-request.js';
-import { lastCheckedOutline } from './outline-read.js';
+import { styleProfileFile } from './drafter-request.js';
+import { lastCheckedOutline, outlineListFile } from './outline-read.js';
 import { plannerIntakeFile } from './planner-request.js';
 import { paperDir, paperOutlineFile, sectionAcknowledgements, sectionDraft, sectionGaps, sectionPlan, sectionVerification, sectionVerificationRecord } from './paths.js';
 import { parseSectionNumber, resolveSectionSlug } from './section-slug.js';
@@ -260,7 +260,7 @@ function accountOf(target: DryRunTarget, paperRoot: string, tier: Tier): StepAcc
         command,
         summary: 'Plan this section: its claims and the sources it may cite.',
         reads: [
-          rel(drafterOutlineFile(paperRoot) ?? paperOutlineFile(paperRoot)),
+          rel(outlineListFile(paperRoot) ?? paperOutlineFile(paperRoot)),
           ...(intake === undefined ? [] : [rel(intake)]),
           paper('LIBRARY.json'), sec('PLAN.md'), ...upstreamPlans(),
         ],
@@ -272,7 +272,7 @@ function accountOf(target: DryRunTarget, paperRoot: string, tier: Tier): StepAcc
       // What the drafter's action is made from (its `inputs`), and what issuing, running and handing it in write.
       // The paper's logs, and the one line .gitignore gains the first time, are left out, as every account leaves out
       // the bookkeeping any command does.
-      const outlineRead = rel(drafterOutlineFile(paperRoot) ?? paperOutlineFile(paperRoot));
+      const outlineRead = rel(outlineListFile(paperRoot) ?? paperOutlineFile(paperRoot));
       const styleRead = existsSync(styleProfileFile(paperRoot)) ? [rel(styleProfileFile(paperRoot))] : [];
       const actionFiles = 'the drafter\'s brief and its record (.paper/work/, .paper/actions/)';
       if (n === null) {
