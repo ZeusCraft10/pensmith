@@ -11,8 +11,16 @@
 // call is gone, so each step that moves a call onto the path takes its entry
 // out here in the same change.
 //
-// A call is `complete(…)` or `completeChecked(…)`, a `.generate(…)`, or the
-// import of one of the first two (an alias then cannot hide it).
+// A place is each time the code reaches for one of the names below: a call of
+// `complete(…)`, `completeChecked(…)` or `generate(…)`; a member of one of those
+// names read off an object, `g.generate(…)`, `g['generate']` or `const run =
+// g.generate`; a name taken out of an object, `const { generate } = g`; and an
+// import or an export of `complete` or `completeChecked` under another name (an
+// alias then cannot hide it). A function that reaches for one twice is two
+// places, so a site names a call once for each time it is made.
+//
+// Who may import a provider is a rule of its own in eslint.config.js: the
+// Anthropic SDK by its generator alone, a generator by the provider door alone.
 //
 // This is a plain module because eslint.config.js loads it as it is.
 
@@ -21,7 +29,7 @@ export const MODEL_CALL_NAMES = ['complete', 'completeChecked', 'generate'];
 
 /**
  * Each place a call is allowed. `file` is the path from the repository root, `calls` the
- * names it calls, and `in` the function the call is in.
+ * names it calls (a name once for each call), and `in` the function the call is in.
  *
  *   door       the provider door itself: it hands a request to the generator.
  *   runner     the one path.

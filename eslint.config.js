@@ -137,15 +137,50 @@ const FS_READ_PROPERTIES = FS_READ_NAMES.map((property) => ({ property, message:
 // so production code does not call complete(), completeChecked() or a generator's
 // generate() on its own. The call sites that have not moved onto the path are
 // listed in scripts/model-call-sites.mjs, and the block below the production one
-// leaves those files out of this rule alone. Importing complete or completeChecked
-// is refused too, so an alias cannot hide a call.
+// leaves those files out of this rule alone. The rule reaches a call by its name
+// however it is spelled: called, read off an object without being called
+// (`g.generate`, `g['generate']`), taken out of one (`const { generate } = g`),
+// imported or exported under another name. Importing a provider is restricted
+// too (PROVIDER_IMPORTS below), which is what holds when a spelling is missed.
 const MODEL_CALL_MESSAGE =
   'A model call goes through runAgentAction (bin/lib/actions/run-agent.ts). ' +
   'A call site that has not moved onto it yet is listed in scripts/model-call-sites.mjs.';
+const MODEL_CALL_NAME = '/^(complete|completeChecked|generate)$/';
 const MODEL_CALL_SYNTAX = [
-  { selector: "CallExpression[callee.type='Identifier'][callee.name=/^(complete|completeChecked)$/]", message: MODEL_CALL_MESSAGE },
-  { selector: "CallExpression[callee.type='MemberExpression'][callee.property.name=/^(complete|completeChecked|generate)$/]", message: MODEL_CALL_MESSAGE },
+  { selector: `CallExpression[callee.type='Identifier'][callee.name=${MODEL_CALL_NAME}]`, message: MODEL_CALL_MESSAGE },
+  { selector: `MemberExpression[computed=false][property.name=${MODEL_CALL_NAME}]`, message: MODEL_CALL_MESSAGE },
+  { selector: `MemberExpression[computed=true][property.type='Literal'][property.value=${MODEL_CALL_NAME}]`, message: MODEL_CALL_MESSAGE },
+  { selector: `MemberExpression[computed=true][property.type='TemplateLiteral'][property.expressions.length=0][property.quasis.0.value.cooked=${MODEL_CALL_NAME}]`, message: MODEL_CALL_MESSAGE },
+  { selector: `ObjectPattern > Property[key.name=${MODEL_CALL_NAME}]`, message: MODEL_CALL_MESSAGE },
+  { selector: `ObjectPattern > Property[key.type='Literal'][key.value=${MODEL_CALL_NAME}]`, message: MODEL_CALL_MESSAGE },
   { selector: "ImportSpecifier[imported.name=/^(complete|completeChecked)$/]", message: MODEL_CALL_MESSAGE },
+  { selector: `ExportSpecifier[local.name=${MODEL_CALL_NAME}]`, message: MODEL_CALL_MESSAGE },
+];
+
+// Who may import a provider. The Anthropic SDK is imported by its generator
+// alone (bin/lib/generators/anthropic.ts), and a generator by the provider door
+// alone (bin/lib/anthropic.ts), so a second route to a provider needs an import
+// that is refused here, whatever name it then calls. llm-config.ts reads one
+// constant from the OpenAI generator, the default address of an
+// OpenAI-compatible server. A type-only import cannot call anything.
+// It is a rule of its own, so that no block's restatement of no-restricted-imports drops it.
+const SDK_IMPORT_PATTERN = {
+  group: ['@anthropic-ai/sdk', '@anthropic-ai/sdk/**'],
+  allowTypeImports: true,
+  message: 'Only bin/lib/generators/anthropic.ts imports the Anthropic SDK: it builds the client on the http.ts chokepoint. Every model call reaches it through runAgentAction.',
+};
+const GENERATOR_IMPORT_PATTERN = {
+  group: ['**/generators/*'],
+  allowTypeImports: true,
+  message: "Only bin/lib/anthropic.ts imports a provider's generator (complete() hands it the request). Every model call goes through runAgentAction.",
+};
+const PROVIDER_IMPORTS = (...patterns) => ['error', { patterns }];
+// The import rule sees static imports only; a lazy import of either is refused
+// here, wherever it is (nobody imports a provider lazily today). No slash in a
+// regex: esquery cannot read one.
+const PROVIDER_IMPORT_SYNTAX = [
+  { selector: 'ImportExpression[source.value=/^@anthropic-ai/]', message: SDK_IMPORT_PATTERN.message },
+  { selector: 'ImportExpression[source.value=/generators/]', message: GENERATOR_IMPORT_PATTERN.message },
 ];
 
 export default [
@@ -191,8 +226,9 @@ export default [
         paths: [...HTTP_PATHS, ...PDF_PARSE_PATHS, CITATION_JS_PATH],
         patterns: [HTTP_MOCK_PATTERN, CITATION_JS_PATTERN],
       }],
-      'no-restricted-syntax': ['error', ...CHOKEPOINT_SYNTAX, ...FS_READ_SYNTAX, ...MODEL_CALL_SYNTAX],
+      'no-restricted-syntax': ['error', ...CHOKEPOINT_SYNTAX, ...FS_READ_SYNTAX, ...MODEL_CALL_SYNTAX, ...PROVIDER_IMPORT_SYNTAX],
       'no-restricted-properties': ['error', ...FS_READ_PROPERTIES],
+      '@typescript-eslint/no-restricted-imports': PROVIDER_IMPORTS(SDK_IMPORT_PATTERN, GENERATOR_IMPORT_PATTERN),
     },
   },
 
@@ -201,7 +237,17 @@ export default [
   // chokepoint of the block above and loses only the model-call selectors.
   {
     files: MODEL_CALL_FILES,
-    rules: { 'no-restricted-syntax': ['error', ...CHOKEPOINT_SYNTAX, ...FS_READ_SYNTAX] },
+    rules: { 'no-restricted-syntax': ['error', ...CHOKEPOINT_SYNTAX, ...FS_READ_SYNTAX, ...PROVIDER_IMPORT_SYNTAX] },
+  },
+
+  // === One path for a model's text: the files that may import a provider ===
+  { files: ['bin/lib/generators/anthropic.ts'], rules: { '@typescript-eslint/no-restricted-imports': PROVIDER_IMPORTS(GENERATOR_IMPORT_PATTERN) } },
+  { files: ['bin/lib/anthropic.ts'], rules: { '@typescript-eslint/no-restricted-imports': PROVIDER_IMPORTS(SDK_IMPORT_PATTERN) } },
+  {
+    files: ['bin/lib/llm-config.ts'],
+    rules: {
+      '@typescript-eslint/no-restricted-imports': PROVIDER_IMPORTS(SDK_IMPORT_PATTERN, { ...GENERATOR_IMPORT_PATTERN, importNamePattern: '^(?!OPENAI_DEFAULT_BASE_URL$)' }),
+    },
   },
 
   // === HTTP chokepoint EXEMPTION for bin/lib/http.ts (lands Phase 1) ===
@@ -245,7 +291,7 @@ export default [
   // them, still applies.
   {
     files: ['bin/lib/doi.ts'],
-    rules: { 'no-restricted-syntax': ['error', ...CHOKEPOINT_SYNTAX.filter((s) => s !== DOI_REGEX_SYNTAX), ...FS_READ_SYNTAX, ...MODEL_CALL_SYNTAX] },
+    rules: { 'no-restricted-syntax': ['error', ...CHOKEPOINT_SYNTAX.filter((s) => s !== DOI_REGEX_SYNTAX), ...FS_READ_SYNTAX, ...MODEL_CALL_SYNTAX, ...PROVIDER_IMPORT_SYNTAX] },
   },
 
   // === atomic-write chokepoint EXEMPTION for bin/lib/atomic-write.ts (lands Phase 1, Wave 2) ===
@@ -260,7 +306,7 @@ export default [
   // It still reads files only through atomic-write.ts.
   {
     files: ['bin/lib/paths.ts'],
-    rules: { 'no-restricted-syntax': ['error', ...FS_READ_SYNTAX, ...MODEL_CALL_SYNTAX] },
+    rules: { 'no-restricted-syntax': ['error', ...FS_READ_SYNTAX, ...MODEL_CALL_SYNTAX, ...PROVIDER_IMPORT_SYNTAX] },
   },
 
   // === lock.ts may open (create) its lock stub ===
@@ -268,7 +314,7 @@ export default [
   // to create it; it reads nothing. Every other read form stays banned.
   {
     files: ['bin/lib/lock.ts'],
-    rules: { 'no-restricted-syntax': ['error', ...CHOKEPOINT_SYNTAX, ...FS_READ_SYNTAX.filter((s) => s !== FS_CALLS.open), ...MODEL_CALL_SYNTAX] },
+    rules: { 'no-restricted-syntax': ['error', ...CHOKEPOINT_SYNTAX, ...FS_READ_SYNTAX.filter((s) => s !== FS_CALLS.open), ...MODEL_CALL_SYNTAX, ...PROVIDER_IMPORT_SYNTAX] },
   },
 
   // === HTTP/path chokepoint EXEMPTIONS for HTTP test files (Wave 5) ===
@@ -434,6 +480,7 @@ export default [
       'no-restricted-syntax': ['error',
         ...FS_READ_SYNTAX,
         ...MODEL_CALL_SYNTAX,
+        ...PROVIDER_IMPORT_SYNTAX,
         {
           selector: "MemberExpression[object.object.name='process'][object.property.name='env'][computed=true]",
           message: 'D-12 (doctor-probe scope): computed process.env[…] reads are forbidden in doctor probes other than runtime-config-presence.ts. Only the runtime-config-presence probe is permitted to bind process.env[provider.apiKeyEnv] (with immediate length-test discard, T-02-05-01 sentinel-tested).',
@@ -454,6 +501,7 @@ export default [
       'no-restricted-syntax': ['error',
         ...FS_READ_SYNTAX,
         ...MODEL_CALL_SYNTAX,
+        ...PROVIDER_IMPORT_SYNTAX,
         {
           selector: "CallExpression[callee.object.name='JSON'][callee.property.name='stringify'] Identifier[name=/^(v|value|secret|token|apiKey|providerKey)$/]",
           message: 'D-12: runtime-config-presence.ts must NEVER JSON.stringify a resolved-key identifier. Serialise only the {name, apiKeyEnv, present} shape.',

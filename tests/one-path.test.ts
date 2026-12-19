@@ -10,14 +10,17 @@
 // provider door, the one path, the wrapper that goes with the last of its
 // callers, and the call sites that have not moved onto the path (each names the
 // task that moves it). This test reads the shipped code (bin/ and hooks/) and
-// holds the list to it both ways. The lint rule in eslint.config.js refuses a
-// new call as it is typed, in any file the list does not name; its own tests
-// are below, against the project's own config.
+// holds the list to it both ways, counting each call. The lint rule in
+// eslint.config.js refuses a new call as it is typed, in any file the list does
+// not name, and refuses an import of the Anthropic SDK or of a generator
+// outside the files that build them: the net that holds when a call is spelled
+// some way the rule does not know. Its own tests are below, against the
+// project's own config.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
-import { join, relative, sep } from 'node:path';
+import { join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ESLint } from 'eslint';
 import ts from 'typescript';
@@ -35,31 +38,41 @@ const { MODEL_CALL_NAMES, MODEL_CALL_SITES, MODEL_CALL_FILES } = await import(ne
 const place = (file: string, call: string, fn: string | null): string => `${file}: ${call} in ${fn ?? 'the top of the file'}`;
 
 /**
- * The model calls in `text`, as places: a call of `complete` or `completeChecked`,
- * a `.generate(…)` or a `.complete(…)` on anything, and the import of one of the
- * first two under another local name. Comments and strings hold none.
+ * The model calls in `text`, as places, one for each time the code reaches for
+ * one: a call of `complete`, `completeChecked` or `generate`; a member of
+ * those names read off anything, `x.generate` and `x['generate']`, whether or
+ * not it is called on the spot; a name taken out of an object,
+ * `const { generate } = g`; and an import or an export of `complete` or
+ * `completeChecked` under another name. Comments, strings and a key in an
+ * object literal hold none. A function that asks twice is two places.
  */
 function modelCalls(file: string, text: string): string[] {
   const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
   const names = new Set(MODEL_CALL_NAMES);
-  const found = new Set<string>();
+  const found: string[] = [];
+  const named = (node: ts.Node | undefined): string | null => (node !== undefined && (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && names.has(node.text) ? node.text : null);
   const visit = (n: ts.Node, fn: string | null): void => {
     let here = fn;
     if ((ts.isFunctionDeclaration(n) || ts.isMethodDeclaration(n)) && n.name && ts.isIdentifier(n.name)) here = n.name.text;
     else if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer && (ts.isArrowFunction(n.initializer) || ts.isFunctionExpression(n.initializer))) here = n.name.text;
-    if (ts.isCallExpression(n)) {
-      const callee = n.expression;
-      if (ts.isIdentifier(callee) && names.has(callee.text)) found.add(place(file, callee.text, here));
-      else if (ts.isPropertyAccessExpression(callee) && names.has(callee.name.text)) found.add(place(file, callee.name.text, here));
-    } else if (ts.isImportSpecifier(n) && n.propertyName !== undefined) {
+    let call: string | null = null;
+    if (ts.isCallExpression(n)) call = ts.isIdentifier(n.expression) ? named(n.expression) : null;
+    else if (ts.isPropertyAccessExpression(n)) call = named(n.name);
+    else if (ts.isElementAccessExpression(n)) call = named(n.argumentExpression);
+    else if (ts.isBindingElement(n) && ts.isObjectBindingPattern(n.parent)) call = named(n.propertyName ?? n.name);
+    else if (ts.isImportSpecifier(n) && n.propertyName !== undefined) {
       // A call of the import under its own name is seen as a call; under another name it would not be.
       const imported = n.propertyName.text;
-      if (imported === 'complete' || imported === 'completeChecked') found.add(place(file, `${imported} as ${n.name.text}`, here));
+      if (imported === 'complete' || imported === 'completeChecked') call = `${imported} as ${n.name.text}`;
+    } else if (ts.isExportSpecifier(n)) {
+      const local = named(n.propertyName ?? n.name);
+      if (local !== null) call = n.propertyName === undefined ? local : `${local} as ${n.name.text}`;
     }
+    if (call !== null) found.push(place(file, call, here));
     ts.forEachChild(n, (c) => visit(c, here));
   };
   visit(sf, null);
-  return [...found];
+  return found;
 }
 
 /** The `.ts` files under `dir` that ship, by path from the repository root with `/`. */
@@ -73,9 +86,21 @@ function shipped(dir: string): string[] {
   return out;
 }
 
-/** The places the list allows: each of its sites, for each name it calls. */
+/** The places the list allows: each of its sites, once for each time it names a call. */
 function listed(): string[] {
   return MODEL_CALL_SITES.flatMap((s) => s.calls.map((c) => place(s.file, c, s.in)));
+}
+
+/** What `found` holds beyond `allowed` and what `allowed` holds beyond `found`, each place as often as it exceeds. */
+function unmatched(found: readonly string[], allowed: readonly string[]): { unlisted: string[]; stale: string[] } {
+  const rest = [...allowed];
+  const unlisted: string[] = [];
+  for (const p of found) {
+    const at = rest.indexOf(p);
+    if (at === -1) unlisted.push(p);
+    else rest.splice(at, 1);
+  }
+  return { unlisted, stale: rest };
 }
 
 test('the detector finds a call, a member call and an import under another name, and nothing in a comment or a string', () => {
@@ -89,12 +114,38 @@ test('the detector finds a call, a member call and an import under another name,
   assert.deepEqual(probe("// complete({}) is the door\nconst s = 'completeChecked({})';\nconst d = { complete: 1 };"), []);
 });
 
+test('the detector finds a member read by name or by string, a name taken out of an object and an export under another name', () => {
+  const probe = (code: string): string[] => modelCalls('probe.ts', code);
+  assert.deepEqual(probe("function f(g: { generate(r: unknown): unknown }) { return g['generate']({}); }"), ['probe.ts: generate in f']);
+  assert.deepEqual(probe("async function f() { const m = await import('./anthropic.js'); const ask = m['complete']; return ask({}); }"), ['probe.ts: complete in f']);
+  assert.deepEqual(probe("export { complete as ask2 } from './anthropic.js';"), ['probe.ts: complete as ask2 in the top of the file']);
+  assert.deepEqual(probe("export { complete } from './anthropic.js';"), ['probe.ts: complete in the top of the file']);
+  assert.deepEqual(probe("function f() { const run = anthropicGenerator({}).generate; return run({}); }"), ['probe.ts: generate in f'], 'read, not called');
+  assert.deepEqual(probe('function f(g: { generate: unknown }) { const { generate } = g; return 1; }'), ['probe.ts: generate in f']);
+  assert.deepEqual(probe("function f(g: object) { const { generate: ask } = g as never; const { 'complete': c } = g as never; return [ask, c]; }"), ['probe.ts: generate in f', 'probe.ts: complete in f']);
+  assert.deepEqual(probe('function f({ generate }: { generate: unknown }) { return generate; }'), ['probe.ts: generate in f'], 'a parameter taken apart');
+  assert.deepEqual(probe("const s = { generate: 1 }; const t = { 'complete': 2 }; function f(g: { generate: number }) { return g.name; }"), [], 'a key in an object literal is not a read');
+  // Each time the code reaches for one is a place of its own.
+  assert.deepEqual(probe('async function f() { await complete({}); await complete({}); }'), ['probe.ts: complete in f', 'probe.ts: complete in f']);
+  assert.deepEqual(probe('function f(g: { generate(r: unknown): unknown }) { return g.generate({}); }'), ['probe.ts: generate in f'], 'a member that is called is one place, not two');
+});
+
+test('a second call in a listed function is not covered by the entry for the first', () => {
+  const file = 'bin/cli/plan.ts';
+  const entries = listed().filter((p) => p.startsWith(`${file}:`));
+  assert.deepEqual(entries, [place(file, 'completeChecked', 'run')], 'the list has the planner once');
+  const calls = (n: number): string[] => modelCalls(file, `async function run() { ${'await completeChecked({}); '.repeat(n)}}`);
+  assert.deepEqual(unmatched(calls(1), entries), { unlisted: [], stale: [] });
+  assert.deepEqual(unmatched(calls(2), entries), { unlisted: entries, stale: [] }, 'the second call is outside the list');
+  assert.deepEqual(unmatched(calls(0), entries), { unlisted: [], stale: entries });
+  // The list names a call once for each time it is made.
+  assert.deepEqual(unmatched(calls(2), [...entries, ...entries]), { unlisted: [], stale: [] });
+});
+
 test('complete, completeChecked and generate are called only from runAgentAction, the provider door and the listed call sites', () => {
   const found = [...shipped('bin'), ...shipped('hooks')].flatMap((f) => modelCalls(f, readFileSync(join(REPO, f), 'utf8')));
-  const allowed = listed();
-  const unlisted = found.filter((p) => !allowed.includes(p));
+  const { unlisted, stale } = unmatched(found, listed());
   assert.deepEqual(unlisted, [], 'a model call outside the one path: move it onto an agent action, or list it in scripts/model-call-sites.mjs with the task that moves it');
-  const stale = allowed.filter((p) => !found.includes(p));
   assert.deepEqual(stale, [], 'a listed call that the code no longer makes: take its entry out of scripts/model-call-sites.mjs');
 });
 
@@ -133,6 +184,57 @@ test('the lint rule refuses a new call, a member call and an import of a model c
   assert.ok(refused(await lint('hooks/a-new-hook.ts', 'export const f = (g: { generate(r: unknown): unknown }) => g.generate({});\n')));
 });
 
+test('the lint rule refuses the other ways to reach a model call: a member by string, an export under another name, a read that is not a call, a name taken out of an object', async () => {
+  const where = 'bin/lib/a-new-step.ts';
+  for (const code of [
+    "export const f = (g: { generate(r: unknown): unknown }) => g['generate']({});\n",
+    "export const f = async () => { const m = await import('./anthropic.js'); const ask = m['complete']; return ask({} as never); };\n",
+    "export { complete as ask2 } from './anthropic.js';\n",
+    "import { anthropicGenerator } from './generators/anthropic.js';\nexport const f = () => { const run = anthropicGenerator({} as never).generate; return run({} as never); };\n",
+    'export const f = (g: { generate(r: unknown): unknown }) => { const { generate } = g; return generate({}); };\n',
+    'export const f = ({ complete }: { complete(r: unknown): unknown }) => complete({});\n',
+    'export const f = (g: { generate: unknown }) => g.generate;\n',
+    'export const f = (g: { generate: unknown }) => g?.generate;\n',
+    'export const f = (g: Record<string, unknown>) => g[`generate`];\n',
+  ]) assert.ok(refused(await lint(where, code)), `not refused:\n${code}`);
+  // What is not a read of a model call is not refused: a key of an object literal, a template with a hole, another name.
+  for (const code of [
+    'export const f = { generate: 1, complete: 2 };\n',
+    "export const f = (g: Record<string, unknown>, k: string) => g[k] ?? g['name'] ?? g[`${k}`];\n",
+  ]) assert.ok(!refused(await lint(where, code)), `refused:\n${code}`);
+});
+
+const SDK_IMPORT = /only bin\/lib\/generators\/anthropic\.ts imports the Anthropic SDK/i;
+const GENERATOR_IMPORT = /only bin\/lib\/anthropic\.ts imports a provider's generator/i;
+
+test('only the Anthropic generator imports the SDK, and only the provider door imports a generator', async () => {
+  const sdk = "import Anthropic from '@anthropic-ai/sdk';\nexport const client = () => new Anthropic();\n";
+  const sdkSub = "import { Stream } from '@anthropic-ai/sdk/streaming';\nexport const s = Stream;\n";
+  const sdkLazy = "export const load = () => import('@anthropic-ai/sdk');\n";
+  const typeOnly = "import type Anthropic from '@anthropic-ai/sdk';\nexport type Client = Anthropic;\n";
+  for (const where of ['bin/lib/a-new-step.ts', 'hooks/a-new-hook.ts', 'bin/cli/plan.ts', 'bin/lib/anthropic.ts', 'bin/lib/http.ts', 'bin/lib/pdf-text.ts', 'bin/lib/citations.ts']) {
+    for (const code of [sdk, sdkSub, sdkLazy]) assert.ok((await lint(where, code)).some((m) => SDK_IMPORT.test(m)), `${where} imports the SDK and is not refused:\n${code}`);
+    assert.ok(!(await lint(where, typeOnly)).some((m) => SDK_IMPORT.test(m)), `${where}: a type-only import is not a way to call it`);
+  }
+  assert.ok(!(await lint('bin/lib/generators/anthropic.ts', sdk)).some((m) => SDK_IMPORT.test(m)), 'the generator that builds the client may import the SDK');
+
+  const generator = "import { anthropicGenerator } from './generators/anthropic.js';\nexport const g = anthropicGenerator;\n";
+  const sibling = "import { openAiGenerator } from '../lib/generators/openai.js';\nexport const g = openAiGenerator;\n";
+  const lazy = "export const load = () => import('./generators/openai.js');\n";
+  const types = "import type { Generator } from './generators/anthropic.js';\nexport type G = Generator;\n";
+  for (const where of ['bin/lib/a-new-step.ts', 'hooks/a-new-hook.ts', 'bin/cli/plan.ts', 'bin/lib/generators/anthropic.ts', 'bin/lib/generator.ts']) {
+    for (const code of [generator, sibling, lazy]) assert.ok((await lint(where, code)).some((m) => GENERATOR_IMPORT.test(m)), `${where} imports a generator and is not refused:\n${code}`);
+    assert.ok(!(await lint(where, types)).some((m) => GENERATOR_IMPORT.test(m)), `${where}: a type-only import is not a way to call one`);
+  }
+  assert.ok(!(await lint('bin/lib/anthropic.ts', generator)).some((m) => GENERATOR_IMPORT.test(m)), 'the provider door builds the generators');
+  // llm-config.ts reads the default address of an OpenAI-compatible server from its generator, and nothing else.
+  const constant = "import { OPENAI_DEFAULT_BASE_URL } from './generators/openai.js';\nexport const base = OPENAI_DEFAULT_BASE_URL;\n";
+  assert.ok(!(await lint('bin/lib/llm-config.ts', constant)).some((m) => GENERATOR_IMPORT.test(m)));
+  for (const code of [generator, "import * as g from './generators/openai.js';\nexport const x = g;\n", "import { openAiGenerator } from './generators/openai.js';\nexport const x = openAiGenerator;\n"]) {
+    assert.ok((await lint('bin/lib/llm-config.ts', code)).some((m) => GENERATOR_IMPORT.test(m)), `llm-config.ts imports more than the constant:\n${code}`);
+  }
+});
+
 test('the lint rule lets the listed files call a model, and still holds them to the other chokepoints', async () => {
   const call = "import { complete } from '../anthropic.js';\nexport const f = () => complete({} as never);\n";
   for (const file of MODEL_CALL_FILES) assert.ok(!refused(await lint(file, call)), `${file} is listed and is refused`);
@@ -152,5 +254,4 @@ test('the lint rule holds in the files that have a block of their own in the con
 test('the files the lint rule leaves alone are the files of the list', () => {
   const onDisk = new Set([...shipped('bin'), ...shipped('hooks')]);
   for (const f of MODEL_CALL_FILES) assert.ok(onDisk.has(f), `${f.split('/').join(sep)} is in the list and is not a file`);
-  assert.equal(relative(REPO, join(REPO, 'scripts', 'model-call-sites.mjs')).split(sep).join('/'), 'scripts/model-call-sites.mjs');
 });
