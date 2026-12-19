@@ -1,20 +1,21 @@
 // bin/lib/quote-extractor.ts — the direct quotations Pass 3 checks.
 //
 // The quotations and their citations come from the citation grammar
-// (findQuotes): straight, curly and single quote marks and block quotes,
-// attributed to the citation after them, inside them, or before them in the
-// same sentence, in any Pandoc form (`[@key, p. 12]`, `[@a; @b]`, `@key`).
+// (findQuotes): straight, curly and single quote marks and block quotes, in
+// any Pandoc form (`[@key, p. 12]`, `[@a; @b]`, `@key`). The doc comment of
+// findQuotes says which citation a quotation is attributed to, and in what
+// order a sentence's citations are tried.
 //
 // A quotation attributed to a cluster is checked against every work the
 // cluster cites, word for word (bin/lib/verify/quote-match.ts), whatever its
 // length, except a work the cluster adds with a signal (`see also @key`,
 // `cf. @key`) beside others that carry none: that work is a reading beside
-// the quoted one, not its source. One or two quoted words are usually a term, not a quotation, and
-// are left alone; the words of a spaced bracket ("[the authors]") are the
-// author's, not quoted, and an ellipsis is not a word. A quotation of
-// MIN_WORDS or more with no citation at all cannot be checked against
-// anything: it is reported as unattributed, which leaves the section
-// unverifiable, and every verb that reads it warns.
+// the quoted one, not its source. One or two quoted words are usually a
+// term, not a quotation, and are left alone; the words of a spaced bracket
+// ("[the authors]") are the author's, not quoted, and an ellipsis is not a
+// word. A quotation of MIN_WORDS or more with no citation at all cannot be
+// checked against anything: it is reported as unattributed, which leaves the
+// section unverifiable, and every verb that reads it warns.
 
 import { findCitations, findQuotes, isSignalPrefix, type Citation } from './citation-grammar.js';
 import { checkedWordCount, MIN_SHORT_WORDS } from './verify/quote-match.js';
