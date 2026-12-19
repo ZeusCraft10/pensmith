@@ -8,11 +8,12 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { chownSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { atomicAppendFile, PaperLinkError } from '../bin/lib/atomic-write.js';
-import { _resetProjectRootForTest, findPaperRoot, projectRoot } from '../bin/lib/paths.js';
+import { _resetProjectRootForTest, findPaperRoot, paperPassedOver, projectRoot, searchPaperRoot } from '../bin/lib/paths.js';
 import { hookInput, runHook } from './lib/hook.js';
 const STATE = JSON.stringify({ $schemaVersion: 2, paperId: 'p', createdAt: '2026-01-01T00:00:00.000Z' });
 
@@ -67,6 +68,101 @@ test('the search does not go above a home folder', () => {
   mkdirSync(join(home, 'project'), { recursive: true });
   assert.equal(findPaperRoot(join(home, 'project'), { homes: [home] }), null);
   assert.equal(findPaperRoot(join(home, 'project'), NO_HOMES), root);
+});
+
+test('a paper in a home folder is that folder’s own: the search takes it only from the home folder itself', () => {
+  // Anything a user ever ran in the home folder left a .paper/ there, and the
+  // search took it for the paper of every folder below home: an intake
+  // stopped for its questions claimed every project, and with a verified
+  // paper at home a bare `pensmith` in a project compiled the home paper.
+  const home = mkdtempSync(join(tmpdir(), 'pensmith-find-root-home-'));
+  mkdirSync(join(home, '.paper'));
+  writeFileSync(join(home, '.paper', 'INTAKE.pending.json'), '{}');
+  mkdirSync(join(home, 'project', 'notes'), { recursive: true });
+  for (const below of [join(home, 'project'), join(home, 'project', 'notes')]) {
+    assert.equal(findPaperRoot(below, { homes: [home] }), null, below);
+  }
+  assert.equal(findPaperRoot(home, { homes: [home] }), home, 'run in the home folder itself, its paper is the paper');
+  assert.equal(findPaperRoot(join(home, '.paper'), { homes: [home] }), home, 'and so it is from inside its .paper/');
+  // The search says which paper it passed over, so that a command can name it.
+  for (const below of [join(home, 'project'), join(home, 'project', 'notes')]) {
+    assert.deepEqual(searchPaperRoot(below, { homes: [home] }), { root: null, passedOver: { dir: home, why: 'home' } }, below);
+  }
+  assert.deepEqual(searchPaperRoot(home, { homes: [home] }), { root: home, passedOver: null });
+  // A .paper/ at home that is not pensmith's is not a paper passed over.
+  rmSync(join(home, '.paper', 'INTAKE.pending.json'));
+  writeFileSync(join(home, '.paper', 'settings.json'), '{}');
+  assert.deepEqual(searchPaperRoot(join(home, 'project'), { homes: [home] }), { root: null, passedOver: null });
+});
+
+test('the search reports a paper above that it passed over for its owner, and says nothing of a link', () => {
+  const { root, deep } = paperAt();
+  const owner = statSync(join(root, '.paper')).uid;
+  assert.deepEqual(searchPaperRoot(deep, { homes: [], uid: owner + 1 }), { root: null, passedOver: { dir: root, why: 'owner' } });
+  assert.deepEqual(searchPaperRoot(deep, { homes: [], uid: owner }), { root, passedOver: null });
+  // Another tool's .paper/ that someone else owns is neither a paper nor passed over.
+  const other = mkdtempSync(join(tmpdir(), 'pensmith-find-root-'));
+  mkdirSync(join(other, '.paper'));
+  writeFileSync(join(other, '.paper', 'settings.json'), '{"tool":"other"}');
+  mkdirSync(join(other, 'sub'));
+  assert.deepEqual(searchPaperRoot(join(other, 'sub'), { homes: [], uid: owner + 1 }), { root: null, passedOver: null });
+  // A .paper link anyone can leave in a shared folder is passed over without a word.
+  const shared = mkdtempSync(join(tmpdir(), 'pensmith-find-root-'));
+  const elsewhere = mkdtempSync(join(tmpdir(), 'pensmith-find-root-elsewhere-'));
+  writeFileSync(join(elsewhere, 'STATE.json'), STATE);
+  symlinkSync(elsewhere, join(shared, '.paper'), 'dir');
+  mkdirSync(join(shared, 'mywork'));
+  for (const uid of [owner, owner + 1]) {
+    assert.deepEqual(searchPaperRoot(join(shared, 'mywork'), { homes: [], uid }), { root: null, passedOver: null }, `uid ${uid}`);
+  }
+  // Someone else's .paper/ is read without following a link in it: a planted
+  // STATE.json link neither stops the search, as it would stop a read of
+  // the paper, nor makes the folder a paper passed over.
+  const planted = mkdtempSync(join(tmpdir(), 'pensmith-find-root-'));
+  mkdirSync(join(planted, '.paper'));
+  symlinkSync(join(elsewhere, 'STATE.json'), join(planted, '.paper', 'STATE.json'));
+  symlinkSync(join(elsewhere, 'STATE.json'), join(planted, '.paper', 'INTAKE.json'));
+  mkdirSync(join(planted, 'mywork'));
+  assert.deepEqual(searchPaperRoot(join(planted, 'mywork'), { homes: [], uid: owner + 1 }), { root: null, passedOver: null });
+});
+
+test('a named pipe in a .paper/ the search passes over does not hold it up', { skip: process.platform === 'win32' ? 'no named pipes' : false }, () => {
+  // Someone else's .paper/ in a shared folder is read to tell whether it is a
+  // paper; a pipe there with no writer would block that read for good.
+  const shared = mkdtempSync(join(tmpdir(), 'pensmith-find-root-'));
+  mkdirSync(join(shared, '.paper'));
+  for (const name of ['STATE.json', 'LIBRARY.json']) {
+    const made = spawnSync('mkfifo', [join(shared, '.paper', name)]);
+    assert.equal(made.status, 0, String(made.stderr));
+  }
+  mkdirSync(join(shared, 'mywork'));
+  const owner = statSync(join(shared, '.paper')).uid;
+  // In a child process, so that a blocked read fails the test and does not hang the run.
+  const probe = `import { searchPaperRoot } from ${JSON.stringify(new URL('../bin/lib/paths.ts', import.meta.url).href)};\n` +
+    `process.stdout.write(JSON.stringify(searchPaperRoot(${JSON.stringify(join(shared, 'mywork'))}, { homes: [], uid: ${owner + 1} })));\n`;
+  const r = spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'), '--input-type=module', '-e', probe], { encoding: 'utf8', timeout: 20_000 });
+  assert.equal(r.signal, null, 'the search ended by itself');
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(JSON.parse(r.stdout), { root: null, passedOver: null });
+});
+
+test('the root STATE.json beside a .paper/ the search passes over is not opened', () => {
+  // The root STATE.json of the layout before v0.3 sits in the folder that
+  // holds .paper/, which its owner and anyone who can write there may swap
+  // for a pipe between the check and the read. A passed-over paper is told by
+  // the files inside its own .paper/, so that file is never read.
+  const shared = mkdtempSync(join(tmpdir(), 'pensmith-find-root-'));
+  mkdirSync(join(shared, '.paper'));
+  writeFileSync(join(shared, 'STATE.json'), STATE);
+  mkdirSync(join(shared, 'mywork'));
+  const owner = statSync(join(shared, '.paper')).uid;
+  assert.deepEqual(searchPaperRoot(join(shared, 'mywork'), { homes: [], uid: owner + 1 }), { root: null, passedOver: null });
+  // The .paper/STATE.json inside it still counts.
+  writeFileSync(join(shared, '.paper', 'STATE.json'), STATE);
+  assert.deepEqual(searchPaperRoot(join(shared, 'mywork'), { homes: [], uid: owner + 1 }), {
+    root: null,
+    passedOver: { dir: shared, why: 'owner' },
+  });
 });
 
 test('the SessionStart hook opened in a subfolder of a paper gives that paper’s context', () => {
@@ -180,4 +276,25 @@ test('a .paper/ above the current folder that is a symbolic link is passed over;
   assert.equal(findPaperRoot(join(inner, 'mywork'), NO_HOMES), outer);
   // Run in the folder that holds the link, the paper is that folder's, and its first read refuses the link.
   assert.throws(() => findPaperRoot(root, NO_HOMES), PaperLinkError);
+});
+
+test('a paper passed over for its owner is still reported when the search finds the user’s own paper further up', {
+  skip: typeof process.getuid !== 'function' ? 'no user ids here' : process.getuid() !== 0 ? 'only root can give a .paper/ another owner' : false,
+}, async () => {
+  // Someone else's paper lower down is passed over, and the user's own paper
+  // above it is the root. The search returns both, so a caller can still say
+  // which paper it did not take on the way. A command keeps the root and, as
+  // it found one, names no paper passed over.
+  const { root, deep } = paperAt();
+  const lower = join(root, 'a');
+  mkdirSync(join(lower, '.paper'));
+  writeFileSync(join(lower, '.paper', 'PROJECT.md'), '# p\n');
+  const me = process.getuid!();
+  chownSync(join(lower, '.paper'), me + 1234, me + 1234);
+  assert.deepEqual(searchPaperRoot(deep, { homes: [], uid: me }), { root, passedOver: { dir: lower, why: 'owner' } });
+  assert.equal(findPaperRoot(deep, { homes: [], uid: me }), root);
+  await within(deep, () => {
+    sameFolder(projectRoot(), root);
+    assert.equal(paperPassedOver(), null, 'a command that found a paper names none passed over');
+  });
 });

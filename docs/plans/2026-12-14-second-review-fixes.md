@@ -1253,6 +1253,10 @@ In wave order. Each task is the area plan's text, with the edits listed under "A
 
 **Wave 3.** Waits for: R-router-2; gates lane merged. Shares with Phase 2: `bin/pensmith.ts` (P2-T05b, P2-M1, T13, T18). Start after the gates lane and R-router-2. Gated on the gates lane.
 
+**Carried from R-router-2's final review:**
+- A named pipe at `STATE.json` in the start folder's own `.paper/` (or at the root `STATE.json` beside a `.paper/` the user owns) still holds up the search, the CLI and the SessionStart hook. It was so before R-router-2. The search reads a passed-over paper's `STATE.json` with `readRegularFileOrNullSync` (`bin/lib/atomic-write.ts`: no link, no waiting, a size cap), but `hasPensmithState` still uses the guarded blocking read for a paper it takes, which refuses a link with `PaperLinkError`. Give that read the same non-blocking kind check without changing what a link does.
+- `PAPER_FILES` is private to `bin/lib/paths.ts`. P2-T15's intake needs it for `startsNew`: export it there.
+
 **Findings:**
 - **110 (important).** A flag typed with an en or em dash, or any surplus word, is passed through, and the real step runs.
   - `readFlags` (`bin/lib/cli-flags.ts:105`) pushes any word that does not start with `-` into `rest` unchecked, and nothing counts positionals against what the verb declares.

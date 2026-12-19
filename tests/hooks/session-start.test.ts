@@ -63,6 +63,41 @@ test('outside a paper workspace the hook prints nothing and creates nothing', ()
   assert.deepEqual(readdirSync(project).sort(), before, 'hook must not create files in an unrelated project');
 });
 
+test('a .paper/ folder that holds no pensmith file is not called a pensmith workspace', () => {
+  // Other tools keep a .paper/ folder too, and `pensmith status` there says
+  // there is no paper: the hook says nothing either.
+  const foreign: Array<[string, Record<string, string>]> = [
+    ['another tool’s settings', { 'settings.json': '{"tool":"other"}' }],
+    ['an empty settings file', { 'settings.json': '{}' }],
+    ['another tool’s database', { 'index.db': 'other tool data' }],
+    ['nothing at all', {}],
+  ];
+  for (const [what, files] of foreign) {
+    const project = tmp('foreign');
+    mkdirSync(join(project, '.paper'));
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(project, '.paper', name), text);
+    const r = runHook({ processCwd: project, stdin: hookInput(project) });
+    assert.equal(r.status, 0, `${what}: stderr ${r.stderr}`);
+    assert.equal(r.stdout, '', `a .paper/ holding ${what} was announced as a pensmith workspace`);
+  }
+});
+
+test('a paper in the home folder gives no context to a session opened in a project below it', () => {
+  const home = tmp('home');
+  mkdirSync(join(home, '.paper'));
+  writeFileSync(join(home, '.paper', 'INTAKE.pending.json'), '{}');
+  const app = join(home, 'code', 'myapp');
+  mkdirSync(app, { recursive: true });
+  const env = { HOME: home, USERPROFILE: home };
+  const below = runHook({ processCwd: app, stdin: hookInput(app), env });
+  assert.equal(below.status, 0, `stderr: ${below.stderr}`);
+  assert.equal(below.stdout, '', 'a project under home was announced as the home folder’s paper');
+  // A session opened in the home folder itself is in that paper.
+  const own = runHook({ processCwd: home, stdin: hookInput(home), env: { ...env, PENSMITH_NO_LLM: '1' } });
+  assert.equal(own.status, 0, `stderr: ${own.stderr}`);
+  assert.match(parseContext(own.stdout), /pensmith academic-paper workspace/);
+});
+
 test('inside a paper workspace the hook gives Claude the router\'s next step as additionalContext', async () => {
   const root = await paperWorkspace(2);
   const expected = await resolveNextAction(root);

@@ -804,7 +804,8 @@ test('the installed CLI parses a PDF without printing a Buffer() deprecation war
 
 /**
  * What the installed hook must do, however it is started: nothing outside a
- * paper, and the SessionStart context inside one.
+ * paper (an empty .paper/ folder is not one), and the SessionStart context
+ * inside one.
  */
 function assertHookContract(run: (cwd: string, source: string) => HookRun): void {
   const plain = mkdtempSync(path.join(tmpdir(), 'pensmith-plain-'));
@@ -813,8 +814,16 @@ function assertHookContract(run: (cwd: string, source: string) => HookRun): void
   assert.equal(quiet.stdout, '');
   assert.deepEqual(readdirSync(plain), []);
 
+  const empty = mkdtempSync(path.join(tmpdir(), 'pensmith-empty-'));
+  mkdirSync(path.join(empty, '.paper'));
+  const none = run(empty, 'startup');
+  assert.equal(none.status, 0, `the hook failed beside an empty .paper/: ${none.stderr}`);
+  assert.equal(none.stdout, '', 'an empty .paper/ folder was announced as a pensmith workspace');
+
+  // A paper as the first run of `new` starts it: the assignment kept in PROJECT.md.
   const paper = mkdtempSync(path.join(tmpdir(), 'pensmith-paper-'));
   mkdirSync(path.join(paper, '.paper'));
+  writeFileSync(path.join(paper, '.paper', 'PROJECT.md'), '# Attention\n\n## Assignment\n\nWrite a 2000-word essay on attention mechanisms.\n');
   writeFileSync(path.join(paper, 'notes.txt'), 'x');
   const loud = run(paper, 'compact');
   assert.equal(loud.status, 0, `the hook failed inside a paper: ${loud.stderr}`);

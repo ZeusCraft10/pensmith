@@ -35,7 +35,7 @@
 
 import type { FileHandle } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
-import { constants as fsConstants, lstatSync, readdirSync, readFileSync, realpathSync, type Dirent } from 'node:fs';
+import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync, type Dirent } from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import { EXIT_REFUSED } from './exit-codes.js';
@@ -208,6 +208,30 @@ export function readFileOrNullSync(file: string, encoding?: BufferEncoding): str
   } catch (err) {
     if (err instanceof PaperLinkError) throw err;
     return null;
+  }
+}
+
+/** The most `readRegularFileOrNullSync` reads of a file: a file pensmith keeps in a paper folder is far smaller. */
+export const MAX_PLAIN_READ_BYTES = 256 * 1024;
+
+/**
+ * The text of the regular file at `file`, or null for anything else: a link,
+ * a pipe, a folder, a file larger than MAX_PLAIN_READ_BYTES, one that cannot
+ * be read. For a file somebody else may own, where nothing may stop the
+ * reader: it is opened without following a link or waiting for a writer, and
+ * its kind and size are read from what was opened, so a file swapped for a
+ * pipe after it was looked at cannot hold it up. It never throws.
+ */
+export function readRegularFileOrNullSync(file: string): string | null {
+  let fd: number | null = null;
+  try {
+    fd = openSync(file, fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0) | (fsConstants.O_NOFOLLOW ?? 0));
+    const stat = fstatSync(fd);
+    return stat.isFile() && stat.size <= MAX_PLAIN_READ_BYTES ? readFileSync(fd, 'utf8') : null;
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) closeSync(fd);
   }
 }
 

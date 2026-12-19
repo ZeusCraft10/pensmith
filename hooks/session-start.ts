@@ -11,9 +11,8 @@
 // Diagnostics go to stderr. The hook always exits 0 so it can never block a
 // session from starting.
 
-import { statSync } from 'node:fs';
 import path from 'node:path';
-import { findPaperRoot, paperDir } from '../bin/lib/paths.js';
+import { findPaperRoot } from '../bin/lib/paths.js';
 
 const STDIN_TIMEOUT_MS = 1000;
 
@@ -54,20 +53,13 @@ function projectDirFrom(raw: string): string {
   return process.cwd();
 }
 
-function isDirectory(p: string): boolean {
-  try {
-    return statSync(p).isDirectory();
-  } catch {
-    return false;
-  }
-}
-
 async function main(): Promise<void> {
   const projectDir = projectDirFrom(await readStdin());
   // The gate: the paper the session is in, found as the CLI finds it (a
-  // session opened in a subfolder of a paper is in that paper), or a .paper/
-  // right here whose intake has not finished. Anything else is not a paper.
-  const root = findPaperRoot(projectDir) ?? (isDirectory(paperDir(projectDir)) ? projectDir : null);
+  // session opened in a subfolder of a paper is in that paper). A .paper/
+  // that holds no file of pensmith's is another tool's, or empty, and the
+  // CLI there says there is no paper; the hook says nothing.
+  const root = findPaperRoot(projectDir);
   if (root === null) return;
 
   // Load the router only for paper projects, and resolve paths the way the

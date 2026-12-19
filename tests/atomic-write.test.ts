@@ -23,7 +23,9 @@ import assert from 'node:assert/strict';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import * as os from 'node:os';
-import { atomicWriteFile, atomicAppendFile } from '../bin/lib/atomic-write.js';
+import { spawnSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+import { atomicWriteFile, atomicAppendFile, MAX_PLAIN_READ_BYTES, readRegularFileOrNullSync } from '../bin/lib/atomic-write.js';
 
 async function withTmp(fn: (dir: string) => Promise<void>): Promise<void> {
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'pensmith-aw-'));
@@ -215,4 +217,31 @@ test('atomicAppendFile with fsync=false still writes content (smoke)', async () 
     const got = await fsp.readFile(log, 'utf8');
     assert.equal(got, 'hello\n');
   });
+});
+
+test('readRegularFileOrNullSync reads a plain file and nothing else, and never waits on a pipe', { skip: process.platform === 'win32' ? 'no named pipes' : false }, async () => {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'pensmith-plain-read-'));
+  try {
+    const plain = path.join(dir, 'plain.json');
+    writeFileSync(plain, '{"a":1}');
+    assert.equal(readRegularFileOrNullSync(plain), '{"a":1}');
+    assert.equal(readRegularFileOrNullSync(path.join(dir, 'missing')), null);
+    assert.equal(readRegularFileOrNullSync(dir), null, 'a folder');
+    await fsp.symlink(plain, path.join(dir, 'link.json'));
+    assert.equal(readRegularFileOrNullSync(path.join(dir, 'link.json')), null, 'a link is not followed');
+    const big = path.join(dir, 'big.json');
+    writeFileSync(big, Buffer.alloc(MAX_PLAIN_READ_BYTES + 1, 0x20));
+    assert.equal(readRegularFileOrNullSync(big), null, 'a file past the cap');
+    const pipe = path.join(dir, 'pipe.json');
+    assert.equal(spawnSync('mkfifo', [pipe]).status, 0);
+    // In a child process, so that a read that waits for a writer fails the test and does not hang the run.
+    const probe = `import { readRegularFileOrNullSync } from ${JSON.stringify(new URL('../bin/lib/atomic-write.ts', import.meta.url).href)};\n` +
+      `process.stdout.write(JSON.stringify(readRegularFileOrNullSync(${JSON.stringify(pipe)})));\n`;
+    const r = spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'), '--input-type=module', '-e', probe], { encoding: 'utf8', timeout: 20_000 });
+    assert.equal(r.signal, null, 'the read ended by itself');
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, 'null', 'a pipe');
+  } finally {
+    await fsp.rm(dir, { recursive: true, force: true });
+  }
 });
