@@ -250,6 +250,28 @@ test('every shipped file is refused a model call unless it is listed, and a lazy
   }
 });
 
+test('bin/lib/atomic-write.ts, whose block of the config turns other rules off, is refused a model call and both lazy imports of a provider, under the ids of the one-path bans', async () => {
+  const where = 'bin/lib/atomic-write.ts';
+  assert.ok(!MODEL_CALL_FILES.includes(where), 'atomic-write.ts is not a file that may call a model');
+  const call = await lint(where, 'export const f = (g: { generate(r: unknown): unknown }) => g.generate({});\n');
+  assert.ok(call.some((m) => m.startsWith('pensmith/no-model-call: ') && MODEL_CALL.test(m)), `atomic-write.ts may call a model:\n${call.join('\n')}`);
+  const sdk = await lint(where, "export const load = () => import('@anthropic-ai/sdk');\n");
+  assert.ok(sdk.some((m) => m.startsWith('pensmith/no-provider-import: ') && SDK_IMPORT.test(m)), `atomic-write.ts may import the SDK lazily:\n${sdk.join('\n')}`);
+  const generator = await lint(where, "export const load = () => import('./generators/openai.js');\n");
+  assert.ok(generator.some((m) => m.startsWith('pensmith/no-provider-import: ') && GENERATOR_IMPORT.test(m)), `atomic-write.ts may import a generator lazily:\n${generator.join('\n')}`);
+});
+
+test('a comment that disables no-restricted-syntax does not take the bans on a model call and on a lazy import of a provider with it', async () => {
+  // Other chokepoints ride on no-restricted-syntax, and a file that must be let off one of them disables it by that name: the one-path bans have ids of their own, so that does not reach them.
+  const where = 'bin/lib/a-new-step.ts';
+  const call = await lint(where, '// eslint-disable-next-line no-restricted-syntax\nexport const f = (g: { generate(r: unknown): unknown }) => g.generate({});\n');
+  assert.ok(refused(call), `a model call is let through by a no-restricted-syntax disable:\n${call.join('\n')}`);
+  const wholeFile = await lint(where, "/* eslint-disable no-restricted-syntax */\nexport const f = (g: { generate(r: unknown): unknown }) => g.generate({});\nexport const load = () => import('@anthropic-ai/sdk');\n");
+  assert.ok(refused(wholeFile) && wholeFile.some((m) => SDK_IMPORT.test(m)), `a file-wide no-restricted-syntax disable lets a model call or a provider import through:\n${wholeFile.join('\n')}`);
+  // The ban is switched off under its own id, which is how a call site that is listed would be let off.
+  assert.ok(!refused(await lint(where, '/* eslint-disable pensmith/no-model-call */\nexport const f = (g: { generate(r: unknown): unknown }) => g.generate({});\n')));
+});
+
 test('the files the lint rule leaves alone are the files of the list', () => {
   const onDisk = new Set([...shipped('bin'), ...shipped('hooks')]);
   for (const f of MODEL_CALL_FILES) assert.ok(onDisk.has(f), `${f.split('/').join(sep)} is in the list and is not a file`);
