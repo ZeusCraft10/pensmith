@@ -67,8 +67,10 @@ expected: keep the spelling and let them answer.
    is kept open: pensmith plan (for a `section-planner` action) or pensmith
    write (for a `section-drafter` one) with the section's number, typed in
    their own terminal with an API key set as the README says, does it and
-   picks up that open step. Then stop: asking for the next step again hands
-   out the same work.
+   picks up that open step. If the terminal says the section already has a
+   plan (or a draft), they add `--force` to the same command: the step was
+   asked for again on purpose. Then stop: asking for the next step again
+   hands out the same work.
    Without `--json`,
    `node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs" next` is the terminal's own loop, and it refuses here.
 3. Tell the user what the step did, then repeat. The status command also says
