@@ -47,3 +47,29 @@ test('pass 3: a quotation that drops the minus sign of a number the PDF prints w
   assert.deepEqual(results.map((r) => r.verdict), ['NOT_FOUND', 'OK', 'OK'], showPass3(results));
   assert.match(results[0]!.reason, /checked against the OA PDF https:\/\/arxiv\.org\/pdf\/2109\.00022$/);
 });
+
+test('pass 3: a quotation of a word the PDF splits after a ligature is OK', async () => {
+  const results = await pass3Of(
+    [
+      'greater fl exibility in designs, defi nitions, ',
+      'outcomes, and analytical modes; when ',
+      'Corollary 4: The greater the ',
+      'fl exibility in designs, defi nitions, ',
+      'outcomes, and analytical modes in ',
+      'a scientifi c fi eld, the less likely the ',
+      'research fi ndings are to be true. ',
+      'Confl icts of interest and prejudice may ',
+      'increase bias, u. Confl icts of interest ',
+      'Commercially available \u201Cdata mining\u201D ',
+      'packages actually are proud of their ',
+      'ability to yield statistically signifi cant ',
+      'results through data dredging. In the ',
+    ],
+    section(
+      'The greater the flexibility in designs, definitions, outcomes, and analytical modes in a scientific field, the less likely the research findings are to be true',
+      'ability to yield statistically significant results through data dredging',
+      'ability to yield statistically insignificant results through data dredging',
+    ),
+  );
+  assert.deepEqual(results.map((r) => r.verdict), ['OK', 'OK', 'NOT_FOUND'], showPass3(results));
+});

@@ -532,6 +532,19 @@ function mayChangeWord(left: string, right: string, sourceSpaces: boolean): bool
 }
 
 /**
+ * Whether the source's `left` and `right`, which it spaces where the quotation
+ * writes the one word `whole`, are that word with a gap after a ligature: a
+ * PDF whose font has no glyph for it leaves "signifi cant", "defi nitions",
+ * "fl exibility". A part of such a word can be a word itself ("cant"), so
+ * this is asked before the negation check; it holds only for the quotation's
+ * own word, which is no negation, so "not able" for "notable" stays refused.
+ * A bare "ff" is left out: "off", "staff" and "cliff" end in it.
+ */
+function ligatureSplit(left: Token, right: Token, whole: Token, sourceSpaces: boolean): boolean {
+  return sourceSpaces && /f[il]$/.test(left.key) && left.key + right.key === whole.key && !NEGATIONS.has(whole.key);
+}
+
+/**
  * The first and last source tokens of `piece` placed at key offset `h`, and
  * how many word spacing differences that takes, or null when it does not fit
  * there: it must start and end on whole source words, and its word spacing
@@ -562,8 +575,8 @@ function placeAt(
     if (slips > piece.slips) return false;
     const [left, right] = sourceSpaces ? halvesAt(s, x) : halvesAt(piece, x - h);
     const whole = sourceSpaces ? tokenHolding(piece, x - h) : tokenHolding(s, x);
-    if ([left, right, whole].some((t) => NEGATIONS.has(t.key))) return false;
-    if (!mayChangeWord(left.key, right.key, sourceSpaces)) return true;
+    if (ligatureSplit(left, right, whole, sourceSpaces)) return true;
+    if (![left, right, whole].some((t) => NEGATIONS.has(t.key)) && !mayChangeWord(left.key, right.key, sourceSpaces)) return true;
     onChange?.(sourceSpaces
       ? { source: shown(src.text, left, right), quote: shown(piece.text, whole, whole) }
       : { source: shown(src.text, whole, whole), quote: shown(piece.text, left, right) });

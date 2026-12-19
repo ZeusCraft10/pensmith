@@ -359,6 +359,57 @@ test('an ellipsis may still leave out a negation in a clause set off by dashes',
 });
 
 // ---------------------------------------------------------------------------
+// A word a PDF splits after a ligature is read whole
+// ---------------------------------------------------------------------------
+
+// The lines are the text pdf.js extracts from the printable PDF of J. P. A.
+// Ioannidis, "Why Most Published Research Findings Are False", PLoS Medicine
+// 2(8): e124 (2005), which is open access under the Creative Commons
+// Attribution licence. Its font leaves a space after the fi and fl ligatures.
+const LIGATURE_SPLIT_SOURCE = [
+  'greater fl exibility in designs, defi nitions, ',
+  'outcomes, and analytical modes; when ',
+  'Corollary 4: The greater the ',
+  'fl exibility in designs, defi nitions, ',
+  'outcomes, and analytical modes in ',
+  'a scientifi c fi eld, the less likely the ',
+  'research fi ndings are to be true. ',
+  'Confl icts of interest and prejudice may ',
+  'increase bias, u. Confl icts of interest ',
+  'Commercially available “data mining” ',
+  'packages actually are proud of their ',
+  'ability to yield statistically signifi cant ',
+  'results through data dredging. In the ',
+].join('\n');
+
+test('a word split after a ligature is found whole, and the match says word spacing was set aside', () => {
+  const corollary = 'The greater the flexibility in designs, definitions, outcomes, and analytical modes in a scientific field, the less likely the research findings are to be true';
+  assert.deepEqual(matchQuote(corollary, LIGATURE_SPLIT_SOURCE), { found: true, reason: 'found word for word, word spacing aside' });
+  assert.equal(matchQuote('ability to yield statistically significant results through data dredging', LIGATURE_SPLIT_SOURCE).found, true);
+  assert.equal(matchQuote('Conflicts of interest and prejudice may increase bias', LIGATURE_SPLIT_SOURCE).found, true);
+});
+
+test('a ligature split accepts only the word the quotation writes, and a quotation that changes a word is still NOT_FOUND', () => {
+  assert.equal(matchQuote('ability to yield statistically insignificant results through data dredging', LIGATURE_SPLIT_SOURCE).found, false);
+  assert.equal(matchQuote('The greater the flexibility in designs, definitions, outcomes, and analytical modes in a scientific field, the less likely the research findings are not to be true', LIGATURE_SPLIT_SOURCE).found, false);
+});
+
+test('every refusal at a negation names the spacing it refused, in either direction', () => {
+  const a = matchQuote('this result is not able to explain the effect', 'We found that this result is notable to explain the effect.');
+  assert.equal(a.found, false);
+  assert.match(a.reason, /"notable"/);
+  assert.match(a.reason, /"not able"/);
+  const b = matchQuote('this result is notable to explain the effect', 'We found that this result is not able to explain the effect.');
+  assert.equal(b.found, false);
+  assert.match(b.reason, /"not able"/);
+  assert.match(b.reason, /"notable"/);
+  const c = matchQuote('this result is not able', 'this result is notable');
+  assert.equal(c.found, false);
+  assert.match(c.reason, /"notable"/);
+  assert.match(c.reason, /"not able"/);
+});
+
+// ---------------------------------------------------------------------------
 // The text of a real PDF
 // ---------------------------------------------------------------------------
 
