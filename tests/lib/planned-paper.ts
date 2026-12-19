@@ -15,7 +15,7 @@ import { importBibliography, updateLibrary } from '../../bin/lib/library.js';
 import { lastCheckedOutline } from '../../bin/lib/outline-read.js';
 import { numberOutline, writeOutline } from '../../bin/lib/outline-store.js';
 import { renderPlan, sectionEntry } from '../../bin/lib/plan-store.js';
-import { started } from './paper-stages.js';
+import { emptyFolder, started } from './paper-stages.js';
 import { corpusEntries } from './verify-cli.js';
 
 export interface SectionSpec {
@@ -72,22 +72,30 @@ export async function paperIn(root: string, sections: readonly SectionSpec[], li
 export type CounterargumentRule = 'required' | 'optional';
 
 /**
- * A researched paper with no outline: its state with no sections, its
- * research, its intake and its library, which is all `pensmith outline`
+ * A researched paper with no outline in `root`: its state with no sections,
+ * its research, its intake and its library, which is all `pensmith outline`
  * reads. The library holds `library`'s works, and the intake asks for a
  * counterargument section only when `counterargument` says so.
  */
-export async function researchedPaper(library: readonly string[] = ['numpy-braced', 'encode-doi'], counterargument: CounterargumentRule = 'optional'): Promise<string> {
-  const root = started({
+export async function researchedPaperIn(
+  root: string,
+  library: readonly string[] = ['numpy-braced', 'encode-doi'],
+  counterargument: CounterargumentRule = 'optional',
+): Promise<string> {
+  started({
     'RESEARCH.md': '# Research\n',
     'INTAKE.json': JSON.stringify({
       $schemaVersion: 1, topic: 'array programming and genomes', discipline: 'other', length_words: 1500,
       citation_style: 'apa', audience: 'a course', counterargument,
     }),
-  });
+  }, root);
   await updateLibrary(root, (lib, at) => importBibliography(lib, corpusEntries(library), at, 'refs.bib'));
   return root;
 }
+
+/** A researched paper with no outline in a new folder (`researchedPaperIn`). */
+export const researchedPaper = (library?: readonly string[], counterargument?: CounterargumentRule): Promise<string> =>
+  researchedPaperIn(emptyFolder(), library, counterargument);
 
 export const newPaper = (sections: readonly SectionSpec[] = ONE, library: readonly string[] = ['numpy-braced']): Promise<string> =>
   paperIn(mkdtempSync(join(tmpdir(), 'pensmith-planned-paper-')), sections, library);

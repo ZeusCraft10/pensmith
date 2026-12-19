@@ -25,12 +25,11 @@ import { ActionRecordSchema } from '../bin/lib/actions/store.js';
 import { actionRecordFile } from '../bin/lib/paths.js';
 import { INSIDE_CLAUDE_CODE, scriptedCli } from './lib/cli-env.js';
 import { actionLines, fileHashes } from './lib/files.js';
-import { workerGuardDecision } from './lib/hook.js';
 import { answer, asAgent, asStop, callsFile, nextAction, recordOf } from './lib/next-action.js';
-import { GUARD_REFUSED_LAYOUTS, PAPER_LAYOUTS } from './lib/paper-layouts.js';
 import { newPaper, ONE, paperIn, planOf, sectionDir, statusOf, THREE } from './lib/planned-paper.js';
 import { loggedCalls } from './lib/scripted-model.js';
 import { printed } from './lib/worker-answer.js';
+import { assertIssuedWhereGuardAllows, assertStoppedWhereGuardRefuses, type RoleWalk } from './lib/worker-layouts.js';
 
 const GENERATOR = fileURLToPath(new URL('./lib/draft-generator.ts', import.meta.url));
 
@@ -551,62 +550,19 @@ test('`status` lists work issued in the same moment in the order it is found, no
 /** A planned one-section paper made in `root`, as a layout's `fill`. */
 const plannedIn = (root: string): Promise<unknown> => paperIn(root, ONE, ['numpy-braced']);
 
-/**
- * What the guard answers a write at the path a drafter action of section 1
- * would answer in, with the brief beside it as the engine writes it. The
- * folder is made for the question and taken away after.
- */
-function guardOnWouldBeOutput(root: string): string {
-  const dir = join(root, '.paper', 'work', 'sections', '01-arrays', '0123456789abcdef0123456789abcdef');
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, 'BRIEF.md'), '# System\n');
-  try {
-    return workerGuardDecision(root, 'write', join(dir, 'OUTPUT.json'));
-  } finally {
-    rmSync(join(root, '.paper', 'work'), { recursive: true, force: true });
-  }
-}
+/** The drafter's work on the one section of the paper above, which no refusal leaves other than planned. */
+const DRAFTER: RoleWalk = {
+  role: 'section-drafter',
+  fill: plannedIn,
+  work: ['sections', '01-arrays'],
+  terminal: { verb: 'write', args: ['1'] },
+  unchanged: (root) => assert.equal(statusOf(root, 1, 'arrays'), 'planned'),
+};
 
 test('inside Claude Code a paper whose folder the guard will not let the worker write in gives a stop of its own: no agent action, no work folder, nothing changed', async () => {
-  for (const layout of GUARD_REFUSED_LAYOUTS) {
-    const { root, cwd } = await layout.build(plannedIn);
-    const before = fileHashes(join(root, '.paper'));
-    const stop = asStop(next(cwd));
-    assert.deepEqual([stop.reason, stop.code], ['needs_terminal', 'work_folder_refused'], layout.name);
-    assert.match(stop.message, /guard/, layout.name);
-    assert.match(stop.message, /move the paper/i, layout.name);
-    assert.match(stop.message, /terminal/, layout.name);
-    assert.doesNotMatch(stop.message, /pensmith [a-z]|`|[\\/]/, `${layout.name}: names no command and no path`);
-    assert.ok(stop.user_can.some((c) => c.where === 'terminal' && c.verb === 'write' && c.args.join(' ') === '1'), `${layout.name}: ${JSON.stringify(stop.user_can)}`);
-    assert.ok(!existsSync(join(root, '.paper', 'work')), `${layout.name}: no work folder`);
-    assert.ok(!existsSync(join(root, '.paper', 'actions')), `${layout.name}: no record`);
-    assert.equal(statusOf(root, 1, 'arrays'), 'planned', layout.name);
-    const changed = [...fileHashes(join(root, '.paper'))].filter(([p, h]) => before.get(p) !== h).map(([p]) => p);
-    assert.deepEqual(changed, ['ACTIONS.log', 'SESSION.log'], `${layout.name}: only the paper's own logs changed`);
-    // The engine says so because the guard as it ships would refuse the worker there.
-    assert.equal(guardOnWouldBeOutput(root), 'deny', layout.name);
-
-    // In a terminal no guard runs, and the drafter is issued as anywhere else.
-    assert.equal(next(cwd, [], {}).type, 'agent', `${layout.name}, in a terminal`);
-  }
+  await assertStoppedWhereGuardRefuses(DRAFTER, next);
 });
 
 test('for every layout the paper search supports, the output of an issued drafter action is one the guard lets the worker write', async () => {
-  let issued = 0;
-  let refused = 0;
-  for (const layout of PAPER_LAYOUTS) {
-    const { root, cwd } = await layout.build(plannedIn);
-    const action = next(cwd, [], { ...INSIDE_CLAUDE_CODE, ...layout.env?.(root) });
-    if (action.type === 'agent') {
-      issued++;
-      assert.equal(workerGuardDecision(root, 'write', action.output), 'allow', `${layout.name}: the worker may write its answer`);
-      assert.equal(workerGuardDecision(root, 'read', action.brief), 'none', `${layout.name}: and read its brief`);
-      continue;
-    }
-    // Where the engine will not hand the work out, the guard would have refused it.
-    assert.equal(asStop(action).code, 'work_folder_refused', layout.name);
-    assert.equal(guardOnWouldBeOutput(root), 'deny', layout.name);
-    refused++;
-  }
-  assert.ok(issued >= 6 && refused >= 2, `issued in ${issued} layouts, refused in ${refused}`);
+  await assertIssuedWhereGuardAllows(DRAFTER, next);
 });

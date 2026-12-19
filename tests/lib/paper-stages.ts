@@ -122,9 +122,8 @@ export async function exported(root: string): Promise<string> {
   return root;
 }
 
-/** A folder with a started paper and nothing else (`files` are written into .paper/). */
-export function started(files: Record<string, string> = {}): string {
-  const root = emptyFolder();
+/** A folder with a started paper and nothing else (`files` are written into .paper/), made in `root` when it is given. */
+export function started(files: Record<string, string> = {}, root: string = emptyFolder()): string {
   mkdirSync(join(root, '.paper'), { recursive: true });
   writeFileSync(join(root, '.paper', 'STATE.json'), JSON.stringify({ $schemaVersion: 2, paperId: 'paper-stages', createdAt: new Date().toISOString(), sections: [] }));
   for (const [name, text] of Object.entries(files)) writeFileSync(join(root, '.paper', name), text);

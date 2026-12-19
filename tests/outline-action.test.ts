@@ -36,9 +36,10 @@ import { asAgent, asGate, asStop, callsFile, nextAction } from './lib/next-actio
 import { OUTLINE_HEAD, started } from './lib/paper-stages.js';
 import { proposalFor } from './lib/outline-script.js';
 import { PLAN_BRIEF } from './lib/plan-script.js';
-import { newPaper, ONE, researchedPaper, statusOf } from './lib/planned-paper.js';
+import { newPaper, ONE, researchedPaper, researchedPaperIn, statusOf } from './lib/planned-paper.js';
 import { loggedCalls } from './lib/scripted-model.js';
 import { answer as writeAnswer } from './lib/worker-answer.js';
+import { assertIssuedWhereGuardAllows, assertStoppedWhereGuardRefuses, type RoleWalk } from './lib/worker-layouts.js';
 
 const GENERATOR = fileURLToPath(new URL('./lib/draft-generator.ts', import.meta.url));
 
@@ -683,4 +684,29 @@ test('a table that waits for approval is called one, by `status` and by the refu
   assert.match(stale.stderr, /answer was for a table that has changed/);
   assert.doesNotMatch(stale.stderr, /for a new proposal/);
   assert.ok(!existsSync(join(root, '.paper', 'OUTLINE.json')));
+});
+
+// ---- where the worker may write ----
+
+/** The same, in a paper laid out the way an older pensmith did too: the dispatcher says it moved the paper's files. */
+const nextInAnyLayout = nextAction(cli, { movedLine: true });
+
+/** The outline author's work on the paper as a whole, whose work folder is the paper's own, not a section's: no refusal writes an outline. */
+const OUTLINE_AUTHOR: RoleWalk = {
+  role: 'outline-author',
+  fill: (root) => researchedPaperIn(root),
+  work: ['paper'],
+  terminal: { verb: 'outline', args: [] },
+  unchanged: (root) => {
+    assert.ok(!existsSync(join(root, '.paper', 'OUTLINE.md')) && !existsSync(join(root, '.paper', 'OUTLINE.json')), 'no outline');
+    assert.ok(!gateExists(root), 'no decision kept');
+  },
+};
+
+test('inside Claude Code a paper whose folder the guard will not let the worker write in gives the outline author a stop of its own, in the drafter\'s words: no agent action, no work folder, nothing changed', async () => {
+  await assertStoppedWhereGuardRefuses(OUTLINE_AUTHOR, nextInAnyLayout);
+});
+
+test('for every layout the paper search supports, the output of an issued outline author action is one the guard lets the worker write', async () => {
+  await assertIssuedWhereGuardAllows(OUTLINE_AUTHOR, nextInAnyLayout);
 });

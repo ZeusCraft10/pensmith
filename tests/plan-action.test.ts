@@ -29,11 +29,12 @@ import { INSIDE_CLAUDE_CODE, scriptedCli } from './lib/cli-env.js';
 import { actionLines } from './lib/files.js';
 import { answer, asAgent, asStop, callsFile, nextAction, recordOf } from './lib/next-action.js';
 import { OUTLINE_HEAD, started } from './lib/paper-stages.js';
-import { newPaper, ONE, planOf, sectionDir, statusOf, THREE } from './lib/planned-paper.js';
+import { newPaper, ONE, paperIn, planOf, sectionDir, statusOf, THREE } from './lib/planned-paper.js';
 import { PLAN_BRIEF, planFor } from './lib/plan-script.js';
 import { loggedCalls } from './lib/scripted-model.js';
 import { corpusEntries } from './lib/verify-cli.js';
 import { printed } from './lib/worker-answer.js';
+import { assertIssuedWhereGuardAllows, assertStoppedWhereGuardRefuses, type RoleWalk } from './lib/worker-layouts.js';
 
 const GENERATOR = fileURLToPath(new URL('./lib/draft-generator.ts', import.meta.url));
 
@@ -525,4 +526,26 @@ test('issuing the planner changes only the section\'s work and action folders, t
   assert.equal(readFileSync(planOf(root, 1, 'arrays'), 'utf8'), plan);
   assert.deepEqual(THREE.map((_, i) => readdirSync(dir(i + 1)).sort()), before, 'no file of any section was added or removed');
   assert.match(action.brief, /\.paper[\\/]work[\\/]sections[\\/]01-arrays[\\/][0-9a-f]{32}[\\/]BRIEF\.md$/);
+});
+
+// ---- where the worker may write ----
+
+/** The same, in a paper laid out the way an older pensmith did too: the dispatcher says it moved the paper's files. */
+const nextInAnyLayout = nextAction(cli, { movedLine: true });
+
+/** The planner's work on the one section of a paper whose outline has not been planned: PLAN.md is the stub the outline wrote, and no refusal changes it. */
+const PLANNER: RoleWalk = {
+  role: 'section-planner',
+  fill: (root) => paperIn(root, ONE.map((s) => ({ ...s, assigned: null })), ['numpy-braced']),
+  work: ['sections', '01-arrays'],
+  terminal: { verb: 'plan', args: ['1'] },
+  unchanged: (root) => assert.equal(statusOf(root, 1, 'arrays'), 'stub'),
+};
+
+test('inside Claude Code a paper whose folder the guard will not let the worker write in gives the planner a stop of its own, in the drafter\'s words: no agent action, no work folder, nothing changed', async () => {
+  await assertStoppedWhereGuardRefuses(PLANNER, nextInAnyLayout);
+});
+
+test('for every layout the paper search supports, the output of an issued planner action is one the guard lets the worker write', async () => {
+  await assertIssuedWhereGuardAllows(PLANNER, nextInAnyLayout);
 });

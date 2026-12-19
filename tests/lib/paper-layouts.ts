@@ -5,11 +5,13 @@
 // (bin/lib/paths.ts), except that a paper in the home folder is taken only
 // from the home folder itself, and one whose .paper/ belongs to another user
 // only when it is the start folder's own. tests/find-paper-root.test.ts holds the search to every
-// layout listed here, and the tests of the worker's work folder
-// (tests/write-action.test.ts) walk the same list: the plugin's guard decides
-// by the path alone, and in some of these layouts it will not let a worker
-// write where the engine would put the work. A layout the search learns, or
-// stops supporting, is added here or taken out, and both tests follow.
+// layout listed here, and the tests of the worker's work folder walk the same
+// list for each role's work (tests/lib/worker-layouts.ts, called from
+// tests/write-action.test.ts, tests/plan-action.test.ts and
+// tests/outline-action.test.ts): the plugin's guard decides by the path alone,
+// and in some of these layouts it will not let a worker write where the
+// engine would put the work. A layout the search learns, or stops supporting,
+// is added here or taken out, and every one of those tests follows.
 //
 // Each layout lays the folders out around a paper. What makes the paper is
 // the caller's (`fill`, given the project folder); by default it is
