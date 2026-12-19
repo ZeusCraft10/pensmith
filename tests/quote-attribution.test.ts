@@ -324,9 +324,6 @@ const NEW_SENTENCE: Case[] = [
   // A line break is as good as a space between two sentences.
   wrochnas('@islands [p. 1] made a point.\n&ldquo;{I}&rdquo; is what Wrochna wrote [@wrochna2022].'),
   wrochnas('@islands [p. 1] made a point.\n\u201c{I}\u201d is what Wrochna wrote [@wrochna2022].'),
-  // So is a sentence that opens in emphasis or a bracket.
-  wrochnas('@islands [p. 1] made a point. *Nature* wrote "{I}", as [@wrochna2022] has it.'),
-  wrochnas('@islands [p. 1] made a point. **Nature** wrote "{I}", as [@wrochna2022] has it.'),
   // A closing mark typed as a reference, before the stop's space or after the
   // stop, ends the sentence as the typed one does.
   wrochnas('@islands [p. 1] calls it &ldquo;a point.&rdquo; "{I}" is what Wrochna wrote [@wrochna2022].'),
@@ -363,7 +360,6 @@ const NEW_SENTENCE: Case[] = [
   { draft: '@islands [p. 1] calls it a point. &ldquo;{W}&rdquo; is what Wrochna wrote [@wrochna2022].', expect: 'wrochna2022:OK' },
   { draft: '@islands [p. 1] calls it a point. \u00ab{W}\u00bb is what Wrochna wrote [@wrochna2022].', expect: 'wrochna2022:OK' },
   { draft: '@islands [p. 1] calls it a point. *"{W}"* is what Wrochna wrote [@wrochna2022].', expect: 'wrochna2022:OK' },
-  { draft: '@islands [p. 1] made a point. *Nature* wrote "{W}", as [@wrochna2022] has it.', expect: 'wrochna2022:OK' },
   { draft: '@islands [p. 1] made a point.[^n3] Wrochna wrote "{W}", as [@wrochna2022] has it.\n\n[^n3]: A note on the point.', expect: 'wrochna2022:OK' },
   { draft: '- @islands [p. 1] made this point\n- Wrochna wrote "{W}", as [@wrochna2022] has it.', expect: 'wrochna2022:OK' },
   { draft: '1. @islands [p. 1] made this point\n   - Wrochna wrote "{W}", as [@wrochna2022] has it.', expect: 'wrochna2022:OK' },
@@ -423,6 +419,16 @@ const UNSURE_STOPS: Case[] = [
   ambiguous('@islands [p. 1] of Acme Inc. `the sponsor` closes by announcing that "{W}", a remark later built on in [@wrochna2022].'),
   ambiguous('@islands [p. 1] of Acme Inc. *the sponsor* closes by announcing that "{W}", a remark later built on in [@wrochna2022].'),
   ambiguous('@islands [p. 1] made a point. wrochna wrote "{W}", as [@wrochna2022] has it.'),
+  // After emphasis only a quotation mark is a sure start: `Inc. *Sponsor*` and
+  // `Thm. *2*` look the same as `point. *Nature*`, and a split would drop the
+  // credit, so the stop is a sign whichever work's words follow.
+  ambiguous('@islands [p. 1] made a point. *Nature* wrote "{I}", as [@wrochna2022] has it.'),
+  ambiguous('@islands [p. 1] made a point. **Nature** wrote "{I}", as [@wrochna2022] has it.'),
+  ambiguous('@islands [p. 1] made a point. *Nature* wrote "{W}", as [@wrochna2022] has it.'),
+  ambiguous('@islands [p. 1] of Acme Inc. *Sponsor* closes by announcing that "{W}", a remark later built on in [@wrochna2022].'),
+  ambiguous('@islands [p. 1] of Acme Inc. *[the sponsor]* closes by announcing that "{W}", a remark later built on in [@wrochna2022].'),
+  ambiguous('@islands [p. 1] in Thm. *2* states that "{W}", a remark later built on in [@wrochna2022].'),
+  ambiguous('@islands [p. 1] in Thm. _2_ states that "{W}", a remark later built on in [@wrochna2022].'),
   // With no work cited after the quotation there is nothing to tell apart.
   leuchtners('@islands [p. 1] made a point. wrochna wrote "{I}".'),
   leuchtners('@islands [p. 1] writes of the U.S. government that "{I}".'),

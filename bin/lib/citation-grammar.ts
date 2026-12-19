@@ -1867,9 +1867,10 @@ function paragraphStart(breaks: readonly number[], at: number): number {
 
 // What a stop and a space are followed by tells whether a sentence starts:
 //  - sure: a capital, a digit, `[` or `@`, a quotation mark of any kind (typed
-//    or as a character reference), TeX's ``` `` ```, each also after emphasis
-//    delimiters (`*"..."*`, `*Nature*`). The sentence ends there, and a
-//    quotation after it is the next work's.
+//    or as a character reference), TeX's ``` `` ```. After emphasis
+//    delimiters only a quotation mark is sure (`*"..."*`): `Inc. *Sponsor*`
+//    and `Thm. *2*` look the same as `point. *Nature*`. The sentence ends
+//    there, and a quotation after it is the next work's.
 //  - runs on: punctuation that continues the sentence.
 //  - unsure: a lower-case or uncased letter (`the U.S. government`, `van
 //    Leeuwen wrote`), a bracket, code, math, any other character. The sentence
@@ -1888,12 +1889,15 @@ const EMPHASIS_DELIMITERS = '*_~';
 function sentenceStart(md: string, i: number, to: number): 'sure' | 'runs-on' | 'unsure' {
   let at = i;
   let printed = printedAt(md, at);
+  let emphasised = false;
   while (EMPHASIS_DELIMITERS.includes(printed.char) && at + printed.width < to) {
     at += printed.width;
     printed = printedAt(md, at);
+    emphasised = true;
   }
   const char = printed.char;
-  if (OPENS_SENTENCE.test(char) || OPENING_MARKS.has(char) || (char === '`' && md[at + 1] === '`')) return 'sure';
+  if (OPENING_MARKS.has(char) || (char === '`' && md[at + 1] === '`')) return 'sure';
+  if (!emphasised && OPENS_SENTENCE.test(char)) return 'sure';
   if (RUNS_ON.test(char)) return 'runs-on';
   return 'unsure';
 }
