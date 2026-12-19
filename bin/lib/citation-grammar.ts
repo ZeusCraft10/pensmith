@@ -1867,7 +1867,8 @@ function paragraphStart(breaks: readonly number[], at: number): number {
 
 // What a stop and a space are followed by tells whether a sentence starts:
 //  - sure: a capital, a digit, `[` or `@`, a quotation mark of any kind (typed
-//    or as a character reference), TeX's ``` `` ```. After emphasis
+//    or as a character reference), TeX's ``` `` ``` where they open a
+//    quotation and not a code span. After emphasis
 //    delimiters only a quotation mark is sure (`*"..."*`): `Inc. *Sponsor*`
 //    and `Thm. *2*` look the same as `point. *Nature*`. The sentence ends
 //    there, and a quotation after it is the next work's.
@@ -1885,6 +1886,14 @@ const RUNS_ON = /^[,;:.!?)\]}]$/;
 const OPENS_SENTENCE = /^[\p{Lu}\p{N}[@]$/u;
 const EMPHASIS_DELIMITERS = '*_~';
 
+/**
+ * Whether two backticks at `at` open a TeX quotation as the quotation reader
+ * reads one: not part of a code span, which they would open or close.
+ */
+function opensTexQuotation(md: string, at: number): boolean {
+  return markOpeningAt(md, at, false)?.mark === TEX_QUOTE && !inRanges(structureOf(md).notProse, at);
+}
+
 /** What follows a stop and its space at `i`: see above. */
 function sentenceStart(md: string, i: number, to: number): 'sure' | 'runs-on' | 'unsure' {
   let at = i;
@@ -1896,7 +1905,7 @@ function sentenceStart(md: string, i: number, to: number): 'sure' | 'runs-on' | 
     emphasised = true;
   }
   const char = printed.char;
-  if (OPENING_MARKS.has(char) || (char === '`' && md[at + 1] === '`')) return 'sure';
+  if (OPENING_MARKS.has(char) || opensTexQuotation(md, at)) return 'sure';
   if (!emphasised && OPENS_SENTENCE.test(char)) return 'sure';
   if (RUNS_ON.test(char)) return 'runs-on';
   return 'unsure';
