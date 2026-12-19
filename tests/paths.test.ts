@@ -24,6 +24,8 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {
   localDataDir,
@@ -36,6 +38,8 @@ import {
   sectionDir,
   isInsideSyncFolder,
   isWithin,
+  realPath,
+  realPathStrict,
   slugify,
 } from '../bin/lib/paths.js';
 
@@ -242,4 +246,18 @@ test('isWithin: on Windows a path on another drive is not within, and case does 
   assert.equal(isWithin('D:\\', 'E:\\project\\assignment.md', path.win32), false);
   assert.equal(isWithin('D:\\Project', 'd:\\project\\Assignment.md', path.win32), true);
   assert.equal(isWithin('D:\\project', 'D:\\project2\\assignment.md', path.win32), false);
+});
+
+// ---- realPath and realPathStrict: where a path cannot be resolved ----
+
+test('realPathStrict resolves a link as realPath does, and throws where realPath gives the path back unresolved', () => {
+  const root = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), 'pensmith-realpath-')));
+  mkdirSync(path.join(root, 'course'));
+  const link = path.join(root, 'link');
+  symlinkSync('course', link);
+  assert.equal(realPathStrict(link), path.join(root, 'course'));
+  assert.equal(realPath(link), realPathStrict(link));
+  const missing = path.join(root, 'nothing', 'here.md');
+  assert.throws(() => realPathStrict(missing), { code: 'ENOENT' });
+  assert.equal(realPath(missing), missing);
 });

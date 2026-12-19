@@ -70,7 +70,7 @@ export class WaveOverrideError extends Error {
   constructor(
     readonly slug: string,
     message: string,
-    readonly fix = 'remove the wave: line from its PLAN.md, or set it at or above that wave',
+    readonly fix: string,
   ) {
     super(message);
     this.name = 'WaveOverrideError';
@@ -78,18 +78,26 @@ export class WaveOverrideError extends Error {
 }
 
 const SMALLER_WAVE = 'remove the wave: line from its PLAN.md, or set it to a smaller number';
+const AT_OR_ABOVE_WAVE = 'remove the wave: line from its PLAN.md, or set it at or above that wave';
+
+/** The error for `slug`'s `wave:` override: its message says `why` the declared wave `wave` cannot be used. */
+const invalidOverride = (slug: string, wave: number | undefined, why: string, fix: string): WaveOverrideError =>
+  new WaveOverrideError(slug, `scheduler: invalid wave override for section "${slug}": declared wave ${wave} ${why}`, fix);
+
+/** The one of `nodes` that ends in the latest wave (the first of those that tie). */
+const latest = (nodes: readonly SectionNode[]): SectionNode => nodes.reduce((a, b) => (b.computed_wave > a.computed_wave ? b : a));
 
 /**
- * The section whose `wave:` override put `deps`' last wave where it is: the
- * one among them that ends latest, or, where that one was only lifted past a
- * dependency, the one that dependency traces back to.
+ * The section whose `wave:` override put the last wave of `from` where it is:
+ * the one among them that ends latest, or, where that one was only lifted past
+ * a dependency, the one that dependency traces back to.
  */
-function overrideBehind(nodes: ReadonlyMap<string, SectionNode>, deps: readonly string[]): SectionNode {
-  let holder = deps.map((d) => nodes.get(d)!).reduce((a, b) => (b.computed_wave > a.computed_wave ? b : a));
+function overrideBehind(nodes: ReadonlyMap<string, SectionNode>, from: readonly SectionNode[]): SectionNode {
+  let holder = latest(from);
   while (holder.wave_override === undefined) {
     const behind = holder.depends_on.filter((d) => nodes.has(d)).map((d) => nodes.get(d)!);
     if (behind.length === 0) break;
-    holder = behind.reduce((a, b) => (b.computed_wave > a.computed_wave ? b : a));
+    holder = latest(behind);
   }
   return holder;
 }
@@ -157,41 +165,36 @@ export function buildWaveGraph(
   //    an earlier wave. An override below the (post-override) floor is illegal.
   for (const slug of topoOrder) {
     const node = nodes.get(slug)!;
-    const realDeps = node.depends_on.filter((d) => nodes.has(d));
-    const depFloor =
-      realDeps.length === 0
-        ? 1
-        : Math.max(...realDeps.map((d) => nodes.get(d)!.computed_wave)) + 1;
+    const depNodes = node.depends_on.filter((d) => nodes.has(d)).map((d) => nodes.get(d)!);
+    const depFloor = depNodes.length === 0 ? 1 : latest(depNodes).computed_wave + 1;
     // Past 2 ** 53 a float cannot tell one whole number from the next, so a
     // section would be placed in the very wave of the section it depends on.
     // The override that is too big is refused, or, where a dependent has no
     // wave left after it, the one that left it too little room.
     if (!Number.isSafeInteger(depFloor)) {
-      const holder = overrideBehind(nodes, realDeps);
-      throw new WaveOverrideError(
+      const holder = overrideBehind(nodes, depNodes);
+      throw invalidOverride(
         holder.slug,
-        `scheduler: invalid wave override for section "${holder.slug}": ` +
-          `declared wave ${holder.wave_override} leaves no wave after it for the sections that depend on it ` +
-          `(the last wave is ${Number.MAX_SAFE_INTEGER})`,
+        holder.wave_override,
+        `leaves no wave after it for the sections that depend on it (the last wave is ${Number.MAX_SAFE_INTEGER})`,
         SMALLER_WAVE,
       );
     }
     if (node.wave_override !== undefined) {
       if (!Number.isSafeInteger(node.wave_override)) {
-        throw new WaveOverrideError(
+        throw invalidOverride(
           node.slug,
-          `scheduler: invalid wave override for section "${node.slug}": ` +
-            `declared wave ${node.wave_override} is not a wave a section can be written in ` +
-            `(the last wave is ${Number.MAX_SAFE_INTEGER})`,
+          node.wave_override,
+          `is not a wave a section can be written in (the last wave is ${Number.MAX_SAFE_INTEGER})`,
           SMALLER_WAVE,
         );
       }
       if (node.wave_override < depFloor) {
-        throw new WaveOverrideError(
+        throw invalidOverride(
           node.slug,
-          `scheduler: invalid wave override for section "${node.slug}": ` +
-            `declared wave ${node.wave_override} is below the minimum legal wave ${depFloor} ` +
-            `(a section is written in a wave after every section it depends on)`,
+          node.wave_override,
+          `is below the minimum legal wave ${depFloor} (a section is written in a wave after every section it depends on)`,
+          AT_OR_ABOVE_WAVE,
         );
       }
       node.computed_wave = node.wave_override;

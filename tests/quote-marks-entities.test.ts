@@ -11,15 +11,11 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { REFERENCE_MARK_FORMS, VISIBLE_ISLANDS_BIB, verifyClippedWordMarks, verifyMarkerInReferenceMarks, verifyQuotationInCitationInQuotation, verifySection } from './lib/verify-cli.js';
+import { FAITHFUL_SENTENCE as FAITHFUL, INVENTED_SENTENCE as INVENTED, REFERENCE_MARK_FORMS, VISIBLE_ISLANDS_BIB, verifyClippedWordMarks, verifyMarkerInReferenceMarks, verifyQuotationInCitationInQuotation, verifySection } from './lib/verify-cli.js';
 import { compiledPaper, nothingExported, pathWithoutPandoc, refusedDone, runCli } from './lib/export-fixture.js';
 
 const KEY = 'islands';
 const BIB = VISIBLE_ISLANDS_BIB(KEY);
-// Not in "A Note on Visible Islands".
-const INVENTED = 'visible islands of every size exist in every large point set we tried';
-// Page 1 of it, word for word.
-const FAITHFUL = 'In this paper, we study a relaxed version of this question by replacing holes with visible islands';
 
 const quoting = ([open, close]: readonly [string, string], words: string): string =>
   `Its authors concluded that ${open}${words}${close} [@${KEY}, p. 2].`;

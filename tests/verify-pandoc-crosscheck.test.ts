@@ -19,7 +19,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } fro
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  citingDraft, rawKeys, VISIBLE_ISLANDS_BIB, verifyClippedWordMarks, verifyMarkerInReferenceMarks, verifyQuotationInCitationInQuotation, verifySection, type VerifiedSection,
+  citingDraft, INVENTED_SENTENCE, QUOTATION_IN_QUOTATION, quotationInQuotationDraft, rawKeys, VISIBLE_ISLANDS_BIB, verifyClippedWordMarks, verifyMarkerInReferenceMarks, verifyQuotationInCitationInQuotation, verifySection, type VerifiedSection,
 } from './lib/verify-cli.js';
 import { compiledPaper, fakePandocPath, needsTool, nothingExported, pathWithoutPandoc, refusedDone, runCli } from './lib/export-fixture.js';
 import {
@@ -850,17 +850,13 @@ test('cross-check: through the real verify, a quotation in the suffix of a citat
 // grammar that missed the quotation in the suffix would leave those words
 // unread, so Pandoc's reading blocks it; the grammar's own reading is covered.
 test('cross-check: a quotation Pandoc prints in the suffix of a citation inside a quotation blocks where the grammar did not read it', needsTool('pandoc'), async () => {
-  const words = 'visible islands of every size exist in every large point set we tried';
-  const lead = 'n(k, ℓ) exists';
-  const tail = 'by the result of Abel';
+  const draft = (row: (typeof QUOTATION_IN_QUOTATION)[number]): string => quotationInQuotationDraft(row, KEY, INVENTED_SENTENCE);
+  const straightInCurly = QUOTATION_IN_QUOTATION[0]!;
+  const [, , lead, tail] = straightInCurly;
   for (const [where, md] of [
-    ['a straight mark in curly marks', `The authors write “${lead} [@${KEY}, p. 2, "${words}"] ${tail}” here.`],
-    ['a straight mark in straight marks', `The authors write "${lead} [@${KEY}, p. 2, "${words}"] ${tail}" here.`],
-    ['a straight mark in a block quote', `> The authors write “${lead} [@${KEY}, p. 2, "${words}"] ${tail}” here.`],
-    ['guillemets in curly marks', `The authors write “${lead} [@${KEY}, p. 2, «${words}»] ${tail}” here.`],
-    ['curly marks in curly marks', `The authors write “${lead} [@${KEY}, p. 2, “${words}”] ${tail}” here.`],
-    ['single marks in straight marks', `The authors write "${lead} [@${KEY}, p. 2, '${words}'] ${tail}" here.`],
-    ['straight marks in single curly marks', `The authors write ‘result of Abel [@${KEY}, p. 2, "${words}"] et al.’ here.`],
+    ...QUOTATION_IN_QUOTATION.map((row) => [row[0], draft(row)] as const),
+    ['curly marks around straight ones in a block quote', `> ${draft(straightInCurly)}`],
+    ['curly marks around curly ones', draft(['curly marks around curly ones', '“', lead, tail, '”', '“', '”'])],
   ] as const) {
     const cites = findCitations(md);
     const read = findQuotes(md, cites);

@@ -2821,6 +2821,7 @@ const PRINTED_TEX_QUOTE: QuoteMark = { closers: '’’', spaced: false, twoChar
 // suffix that stands in a double quotation it reads: it can open no second
 // one in it, so it prints the closing mark, at an opening and at a closing.
 const PRINTED_NESTED_DOUBLE: QuoteMark = { closers: '”', spaced: false };
+const NESTED_DOUBLE_OPENING = { mark: PRINTED_NESTED_DOUBLE, width: 1, key: '”' };
 
 // A character reference typed at a given offset, as decodeEntities reads one.
 const REFERENCE_AT = new RegExp(CHARACTER_REFERENCE.source, 'y');
@@ -2908,21 +2909,18 @@ const PLAIN_OPENING_MARK = new RegExp(`[${Object.keys(QUOTE_MARKS).filter((m) =>
 const PAIRED_OPENING_MARK = new RegExp(`[${PANDOC_PAIRED_MARKS.replace("'", '')}]`, 'g');
 
 /**
- * The opening mark at `i` of a quotation Pandoc prints in a citation's own
- * text `within` that stands in a quotation it reads (`inPandocQuotation`):
- * a `”` after a space or a bracket, before a word. Null where none opens.
+ * Whether one of `quotations`, those Pandoc reads, holds the words from `a` to
+ * `b` as its own. The words in a citation's own text (`own`: its prefix and
+ * suffix) are no part of the quotation around the citation, so there only a
+ * quotation that opens in the same text holds them.
  */
-function nestedDoubleOpeningAt(
-  text: string,
-  i: number,
-  within: readonly [number, number] | undefined,
-  inPandocQuotation: (own: readonly [number, number]) => boolean,
-): { mark: QuoteMark; width: number; key: string; reference: boolean } | null {
-  if (text[i] !== '”' || !within || !inPandocQuotation(within)) return null;
-  if (i > within[0] && !/[\s(\[,;:]/.test(text[i - 1]!)) return null;
-  const next = text[i + 1];
-  if (next === undefined || /[\s”]/.test(next)) return null;
-  return { mark: PRINTED_NESTED_DOUBLE, width: 1, key: '”', reference: false };
+export function quotationHolds(
+  quotations: ReadonlyArray<readonly [number, number]>,
+  a: number,
+  b: number,
+  own?: readonly [number, number],
+): boolean {
+  return quotations.some(([x, y]) => x <= a && b <= y && (own === undefined || own[0] <= x));
 }
 
 /** A quotation between marks Pandoc prints as they stand, in its printed prose (quotationsInPlainMarks). */
@@ -2961,21 +2959,31 @@ export function quotationsInPlainMarks(
   quotations: ReadonlyArray<readonly [number, number]>,
 ): PlainQuotation[] {
   const pandocQuoted = mergeRanges(quotations);
-  const citationTextAt = (i: number): readonly [number, number] | undefined => citationTexts.find(([a, b]) => i >= a && i < b);
+  const citationHull = mergeRanges(citationTexts);
+  // The citation's own text that holds `i`, if one does. Most of the prose is
+  // in none, and then there is nothing to search for.
+  const citationTextAt = (i: number): readonly [number, number] | undefined =>
+    inSorted(citationHull, i) ? citationTexts.find(([a, b]) => i >= a && i < b) : undefined;
   // Whether a quotation Pandoc reads holds the mark at `i` as its own.
-  // Words in a citation's own text are no part of the quotation around the
-  // citation, so there only one that opens in the same text holds them.
   const heldByPandoc = (i: number): boolean => {
     const own = citationTextAt(i);
-    return own === undefined ? inSorted(pandocQuoted, i) : quotations.some(([x, y]) => own[0] <= x && x <= i && i < y);
+    return own === undefined ? inSorted(pandocQuoted, i) : quotationHolds(quotations, i, i + 1, own);
   };
   // Whether a citation's own text stands in a quotation Pandoc reads.
   const inPandocQuotation = ([a, b]: readonly [number, number]): boolean => quotations.some(([x, y]) => x < a && b <= y);
+  // Whether the `”` at `i`, in the citation's own text `within`, opens a
+  // quotation Pandoc prints there: it is what it prints for a straight `"`
+  // typed in a quotation it reads, after a space or a bracket, before a word.
+  const opensNestedDouble = (i: number, within: readonly [number, number] | undefined): boolean => {
+    if (!within || (i > within[0] && !/[\s(\[,;:]/.test(text[i - 1]!))) return false;
+    const next = text[i + 1];
+    return next !== undefined && !/[\s”]/.test(next) && inPandocQuotation(within);
+  };
   // Most prose holds none of those marks, or only in quotations Pandoc reads,
   // and then no character need be read.
   if (!PLAIN_OPENING_MARK.test(text)
     && [...text.matchAll(PAIRED_OPENING_MARK)].every((m) => heldByPandoc(m.index))
-    && !citationTexts.some(([a, b]) => inPandocQuotation([a, b]) && text.slice(a, b).includes('”'))) return [];
+    && !citationTexts.some(([a, b]) => text.slice(a, b).includes('”') && inPandocQuotation([a, b]))) return [];
   const out: PlainQuotation[] = [];
   const read = (from: number, to: number): void => {
     // Where a mark out of any citation's text found no closer, up to where
@@ -2991,7 +2999,7 @@ export function quotationsInPlainMarks(
       const plain = markOpeningAt(text, i, false);
       if (!plain && text[i] !== '”') continue;
       const within = citationTextAt(i);
-      const opening = plain ?? nestedDoubleOpeningAt(text, i, within, inPandocQuotation);
+      const opening = plain ?? (opensNestedDouble(i, within) ? NESTED_DOUBLE_OPENING : null);
       if (!opening) continue;
       const { width, key } = opening;
       // In a quotation Pandoc reads, a double or single mark is its own.

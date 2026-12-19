@@ -144,6 +144,14 @@ export const REFERENCE_MARK_FORMS: ReadonlyArray<readonly [string, string]> = [
 ];
 
 /**
+ * `draft` as the body of a section ("# Introduction") whose citations are of
+ * `key` (VISIBLE_ISLANDS_BIB), verified by the real `pensmith verify` with `env`.
+ */
+function verifyIslandsDraft(draft: string, key: string, env: Record<string, string> = {}): VerifiedSection {
+  return verifySection(`# Introduction\n\n${draft}\n`, VISIBLE_ISLANDS_BIB(key), env);
+}
+
+/**
  * A section quoting, in each pair of REFERENCE_MARK_FORMS, a sentence of page
  * 1 of the work of VISIBLE_ISLANDS_BIB (cited as `key`) that holds the work's
  * own reference marker, verified by the real `pensmith verify`. It asserts
@@ -153,7 +161,7 @@ export const REFERENCE_MARK_FORMS: ReadonlyArray<readonly [string, string]> = [
 export function verifyMarkerInReferenceMarks(key: string): VerifiedSection {
   const said = 'However, a famous construction due to Horton [2] shows that this is false';
   const draft = REFERENCE_MARK_FORMS.map(([open, close]) => `The authors write ${open}${said}${close} [@${key}].`).join('\n\n');
-  const v = verifySection(`# Introduction\n\n${draft}\n`, VISIBLE_ISLANDS_BIB(key));
+  const v = verifyIslandsDraft(draft, key);
   assert.deepEqual(v.record.citations.map((c) => `${c.citekey}:${c.verdict}`), [`${key}:OK`], v.out);
   assert.deepEqual(v.record.quotes.map((q) => q.verdict), REFERENCE_MARK_FORMS.map(() => 'OK'), JSON.stringify(v.record.quotes, null, 1));
   assert.equal(v.status, 0, v.out);
@@ -162,9 +170,32 @@ export function verifyMarkerInReferenceMarks(key: string): VerifiedSection {
 }
 
 // A sentence of page 1 of the work of VISIBLE_ISLANDS_BIB, word for word.
-const FAITHFUL_SENTENCE = 'In this paper, we study a relaxed version of this question by replacing holes with visible islands';
+export const FAITHFUL_SENTENCE = 'In this paper, we study a relaxed version of this question by replacing holes with visible islands';
 // Not in that work.
-const INVENTED_SENTENCE = 'visible islands of every size exist in every large point set we tried';
+export const INVENTED_SENTENCE = 'visible islands of every size exist in every large point set we tried';
+
+/**
+ * `paragraphs` as one section of the work of VISIBLE_ISLANDS_BIB (cited as
+ * `key`), verified in one run by the real `pensmith verify` with `env`: no
+ * quotation runs past its paragraph, so each is read as if it stood alone,
+ * and a run is a process of its own. The quotations' verdicts, in order, must
+ * be `verdicts`, and the section passes only if each is OK. `label` names the
+ * cases in a failure.
+ */
+function verifyParagraphs(
+  key: string,
+  env: Record<string, string>,
+  label: string,
+  paragraphs: readonly string[],
+  verdicts: readonly string[],
+): VerifiedSection {
+  const v = verifyIslandsDraft(paragraphs.join('\n\n'), key, env);
+  assert.deepEqual(v.record.quotes.map((q) => q.verdict), verdicts, `${label}: ${JSON.stringify(v.record.quotes)} ${v.out}`);
+  const passes = verdicts.every((verdict) => verdict === 'OK');
+  assert.equal(v.status, passes ? 0 : 2, `${label}: ${v.out}`);
+  assert.equal(v.record.status, passes ? 'verified' : 'failed', label);
+  return v;
+}
 
 /**
  * A section cited as `key` (VISIBLE_ISLANDS_BIB) whose quotations open with a
@@ -177,42 +208,26 @@ const INVENTED_SENTENCE = 'visible islands of every size exist in every large po
  * verifies, and one that goes on past what the work says does not.
  */
 export function verifyClippedWordMarks(key: string, env: Record<string, string> = {}): void {
-  const invented = INVENTED_SENTENCE;
-  const run = (draft: string): VerifiedSection => verifySection(`# Introduction\n\n${draft}\n`, VISIBLE_ISLANDS_BIB(key), env);
   const cited = `[@${key}, p. 2]`;
-  for (const [where, draft] of [
-    ['after a full stop', `&lsquo;Tis said in the U.S.'${invented}' ${cited}.`],
-    ['before emphasis', `He wrote &lsquo;em *first step*'${invented}' work ${cited}.`],
-    ['after emphasis', `We met &lsquo;em at the fair, and *Nature*'${invented}' work ${cited}.`],
-  ] as const) {
-    const v = run(draft);
-    assert.deepEqual(v.record.quotes.map((q) => q.verdict), ['NOT_FOUND'], `${where}: ${v.out}`);
-    assert.equal(v.status, 2, `${where}: ${v.out}`);
-    assert.equal(v.record.status, 'failed', where);
-  }
+  const check = (label: string, paragraphs: readonly string[], verdicts: readonly string[]): VerifiedSection =>
+    verifyParagraphs(key, env, label, paragraphs, verdicts);
+  // After a full stop, before emphasis and after emphasis.
+  check('invented words after a clipped word', [
+    `&lsquo;Tis said in the U.S.'${INVENTED_SENTENCE}' ${cited}.`,
+    `He wrote &lsquo;em *first step*'${INVENTED_SENTENCE}' work ${cited}.`,
+    `We met &lsquo;em at the fair, and *Nature*'${INVENTED_SENTENCE}' work ${cited}.`,
+  ], ['NOT_FOUND', 'NOT_FOUND', 'NOT_FOUND']);
   // Page 1 of the work, from the word that is clipped when it follows a mark.
   const said = 'n(k, ℓ) exists by the result of Abel';
-  for (const open of ['&lsquo;', '&#8216;', '&#x2018;']) {
-    const faithful = run(`The authors write ${open}${said}' ${cited}.`);
-    assert.deepEqual(faithful.record.quotes.map((q) => q.verdict), ['OK'], `${open}: ${JSON.stringify(faithful.record.quotes)} ${faithful.out}`);
-    assert.equal(faithful.status, 0, `${open}: ${faithful.out}`);
-    assert.equal(faithful.record.status, 'verified');
-    const longer = run(`The authors write ${open}${said} and nobody else' ${cited}.`);
-    assert.deepEqual(longer.record.quotes.map((q) => q.verdict), ['NOT_FOUND'], `${open}: ${longer.out}`);
-    assert.equal(longer.status, 2, `${open}: ${longer.out}`);
-    // The quotation holds a citation whose suffix quotes words of its own:
-    // the quotation's checked text leaves them out, so they are read, and
-    // checked, as a quotation of that citation.
-    const inside = (words: string): VerifiedSection => run(`The authors write ${open}n(k, ℓ) exists [@${key}, p. 2, "${words}"] by the result of Abel' here.`);
-    const made = inside(invented);
-    assert.deepEqual(made.record.quotes.map((q) => q.verdict), ['OK', 'NOT_FOUND'], `${open}: ${JSON.stringify(made.record.quotes)} ${made.out}`);
-    assert.equal(made.status, 2, `${open}: ${made.out}`);
-    assert.equal(made.record.status, 'failed', open);
-    const real = inside(FAITHFUL_SENTENCE);
-    assert.deepEqual(real.record.quotes.map((q) => q.verdict), ['OK', 'OK'], `${open}: ${JSON.stringify(real.record.quotes)} ${real.out}`);
-    assert.equal(real.status, 0, `${open}: ${real.out}`);
-    assert.equal(real.record.status, 'verified');
-  }
+  const opens = ['&lsquo;', '&#8216;', '&#x2018;'];
+  check('a quotation of the work', opens.map((open) => `The authors write ${open}${said}' ${cited}.`), opens.map(() => 'OK'));
+  check('a quotation that goes on past the work', opens.map((open) => `The authors write ${open}${said} and nobody else' ${cited}.`), opens.map(() => 'NOT_FOUND'));
+  // The quotation holds a citation whose suffix quotes words of its own: the
+  // quotation's checked text leaves them out, so they are read, and checked,
+  // as a quotation of that citation.
+  const inside = (words: string): string[] => opens.map((open) => `The authors write ${open}n(k, ℓ) exists [@${key}, p. 2, "${words}"] by the result of Abel' here.`);
+  check('made-up words in a suffix', inside(INVENTED_SENTENCE), opens.flatMap(() => ['OK', 'NOT_FOUND']));
+  check('words of the work in a suffix', inside(FAITHFUL_SENTENCE), opens.flatMap(() => ['OK', 'OK']));
 }
 
 /**
@@ -222,13 +237,22 @@ export function verifyClippedWordMarks(key: string, env: Record<string, string> 
  * double quotation it reads as a `”`, an opening one too, and reads a
  * quotation in the suffix of its own otherwise.
  */
-const QUOTATION_IN_QUOTATION: ReadonlyArray<readonly [where: string, open: string, lead: string, tail: string, close: string, innerOpen: string, innerClose: string]> = [
+export const QUOTATION_IN_QUOTATION: ReadonlyArray<readonly [where: string, open: string, lead: string, tail: string, close: string, innerOpen: string, innerClose: string]> = [
   ['curly marks around straight ones', '“', 'n(k, ℓ) exists', 'by the result of Abel', '”', '"', '"'],
   ['straight marks around straight ones', '"', 'n(k, ℓ) exists', 'by the result of Abel', '"', '"', '"'],
   ['straight marks around single ones', '"', 'n(k, ℓ) exists', 'by the result of Abel', '"', "'", "'"],
   ['curly marks around guillemets', '“', 'n(k, ℓ) exists', 'by the result of Abel', '”', '«', '»'],
   ['single curly marks around straight ones', '‘', 'result of Abel', 'et al.', '’', '"', '"'],
 ];
+
+/** The paragraph of `row` of QUOTATION_IN_QUOTATION that cites `key` and quotes `words` in its suffix. */
+export function quotationInQuotationDraft(
+  [, open, lead, tail, close, innerOpen, innerClose]: (typeof QUOTATION_IN_QUOTATION)[number],
+  key: string,
+  words: string,
+): string {
+  return `The authors write ${open}${lead} [@${key}, p. 2, ${innerOpen}${words}${innerClose}] ${tail}${close} here.`;
+}
 
 /**
  * A quotation in the suffix of a citation inside a quotation, in each of
@@ -240,21 +264,14 @@ const QUOTATION_IN_QUOTATION: ReadonlyArray<readonly [where: string, open: strin
  * verifies with no quotation Pandoc prints left unread.
  */
 export function verifyQuotationInCitationInQuotation(key: string, env: Record<string, string> = {}): void {
-  const run = (draft: string): VerifiedSection => verifySection(`# Introduction\n\n${draft}\n`, VISIBLE_ISLANDS_BIB(key), env);
-  for (const [where, open, lead, tail, close, innerOpen, innerClose] of QUOTATION_IN_QUOTATION) {
-    const inside = (words: string): VerifiedSection =>
-      run(`The authors write ${open}${lead} [@${key}, p. 2, ${innerOpen}${words}${innerClose}] ${tail}${close} here.`);
-    const made = inside(INVENTED_SENTENCE);
-    assert.deepEqual(made.record.quotes.map((q) => q.verdict), ['OK', 'NOT_FOUND'], `${where}: ${JSON.stringify(made.record.quotes)} ${made.out}`);
-    assert.ok(INVENTED_SENTENCE.startsWith(made.record.quotes[1]!.quote), `${where}: the suffix is the second quotation: ${made.record.quotes[1]!.quote}`);
-    assert.equal(made.status, 2, `${where}: ${made.out}`);
-    assert.equal(made.record.status, 'failed', where);
-    const real = inside(FAITHFUL_SENTENCE);
-    assert.deepEqual(real.record.quotes.map((q) => q.verdict), ['OK', 'OK'], `${where}: ${JSON.stringify(real.record.quotes)} ${real.out}`);
-    assert.deepEqual(real.record.citations.map((c) => `${c.citekey}:${c.verdict}`), [`${key}:OK`], `${where}: ${real.out}`);
-    assert.equal(real.status, 0, `${where}: ${real.out}`);
-    assert.equal(real.record.status, 'verified', where);
-  }
+  const drafts = (words: string): string[] => QUOTATION_IN_QUOTATION.map((row) => quotationInQuotationDraft(row, key, words));
+  const made = verifyParagraphs(key, env, 'made-up words in a suffix', drafts(INVENTED_SENTENCE), QUOTATION_IN_QUOTATION.flatMap(() => ['OK', 'NOT_FOUND']));
+  QUOTATION_IN_QUOTATION.forEach(([where], k) => {
+    const suffix = made.record.quotes[2 * k + 1]!.quote;
+    assert.ok(INVENTED_SENTENCE.startsWith(suffix), `${where}: the suffix is the second quotation: ${suffix}`);
+  });
+  const real = verifyParagraphs(key, env, 'words of the work in a suffix', drafts(FAITHFUL_SENTENCE), QUOTATION_IN_QUOTATION.flatMap(() => ['OK', 'OK']));
+  assert.deepEqual(real.record.citations.map((c) => `${c.citekey}:${c.verdict}`), [`${key}:OK`], real.out);
 }
 
 /**

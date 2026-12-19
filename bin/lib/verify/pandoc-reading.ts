@@ -36,7 +36,7 @@
 import { tmpdir } from 'node:os';
 import { lastLines, PANDOC_READER, PandocError, runPandoc } from '../pandoc.js';
 import {
-  citedKeys, findCitations, findQuotes, inSorted, mergeRanges, nonProseRanges, OBJECT_MARK, quotationsInPlainMarks, upperBound,
+  citedKeys, findCitations, findQuotes, inSorted, mergeRanges, nonProseRanges, OBJECT_MARK, quotationHolds, quotationsInPlainMarks, upperBound,
   type Citation, type PlainQuotation, type PrintedProse, type Quote,
 } from '../citation-grammar.js';
 import { decodeEntities } from '../csl-html.js';
@@ -368,10 +368,7 @@ function plainQuote(
   return {
     block: false,
     text: oneLine(text).trim(),
-    // The words of a citation's prefix or suffix are no part of the
-    // quotation around the citation, so there only one that opens in the
-    // same text holds them.
-    nested: q.parts.every(([a, b]) => prose.quotations.some(([x, y]) => x <= a && b <= y && (q.within === undefined || q.within[0] <= x))),
+    nested: q.parts.every(([a, b]) => quotationHolds(prose.quotations, a, b, q.within)),
     ...context(q.parts[0]![0], q.parts.at(-1)![1], q.within),
     plain: true,
   };
