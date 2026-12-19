@@ -129,6 +129,21 @@ export const VISIBLE_ISLANDS_BIB = (key: string): string =>
   '  journal = {Studia Scientiarum Mathematicarum Hungarica},\n  year = {2022},\n  doi = {10.1556/012.2022.01524}\n}\n';
 
 /**
+ * A quotation that reads as a finding of "A Note on Visible Islands" and is not
+ * in it: Pass 3 gives it NOT_FOUND against that paper's text.
+ */
+export const FABRICATED_QUOTE = 'Visible islands of every size exist in every sufficiently large point set with no four collinear members';
+
+/**
+ * A JaLC article (`jslis`, DOI 10.20651/jslis.62.1_1) as a bibliography writes
+ * it. Its text has no open-access copy, so a quotation cited to it has no
+ * source to be read against: PDF_UNAVAILABLE.
+ */
+export const JSLIS_BIB =
+  '@article{jslis,\n  title = {起業者の情報行動からみた公共図書館のビジネス支援サービス},\n  author = {滑川, 貴之},\n' +
+  '  journal = {日本図書館情報学会誌},\n  year = {2016},\n  doi = {10.20651/jslis.62.1_1}\n}\n';
+
+/**
  * The same work's title and authors as CSL-JSON, as citation-js reads them
  * from VISIBLE_ISLANDS_BIB: Pass 3 reads a PDF only as the work whose title
  * and byline head it.

@@ -1,5 +1,7 @@
 // tests/quote-attribution.test.ts — which work a quotation is checked against,
-// through the real `pensmith verify` on recorded works.
+// through the real `pensmith verify` on recorded works. A sentence blocked as
+// ambiguous is decided by Pass 3 with no lookup, so those are read in process
+// (runPass3); the test of a long quotation runs one end to end.
 //
 // A quotation is checked against the work its sentence credits. Two readings
 // of a sentence that cites two works used to let a quotation of the wrong work
@@ -18,7 +20,9 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { verifySection, VISIBLE_ISLANDS_BIB, type VerifiedSection } from './lib/verify-cli.js';
+import { extractQuotes } from '../bin/lib/quote-extractor.js';
+import { runPass3 } from '../bin/lib/verify/pass3.js';
+import { FABRICATED_QUOTE, JSLIS_BIB, verifySection, VISIBLE_ISLANDS_BIB, type VerifiedSection } from './lib/verify-cli.js';
 
 const WROCHNA_BIB =
   '@misc{wrochna2022,\n  title = {A note on hardness of promise hypergraph colouring},\n  author = {Wrochna, Marcin},\n' +
@@ -114,43 +118,45 @@ test('a quotation cited to a work with a signal and one without is checked again
 const AMBIGUOUS_REASON = /cannot tell which of them it is from/;
 const CITE_AFTER_THE_MARK = /right after the closing quote mark/;
 
-/** `sentence`, which must exit 2 on a row of `key` that names the ambiguity, not the sources. */
-function assertAmbiguous(sentence: string, key = 'islands'): void {
-  const v = verify(sentence);
-  assert.equal(v.status, 2, sentence + '\n' + v.out);
-  assert.equal(v.record.status, 'failed', sentence + '\n' + v.out);
-  assert.deepEqual(rows(v), [[key, 'NOT_FOUND']], sentence + '\n' + v.out);
-  const reason = v.record.quotes[0]!.reason;
-  assert.match(reason, AMBIGUOUS_REASON, sentence);
-  assert.match(reason, CITE_AFTER_THE_MARK, sentence);
+/**
+ * `sentence`, which Pass 3 must block with a row of `key` that names the
+ * ambiguity, not the sources. The ambiguous branch looks nothing up, so it
+ * needs no bibliography; the end-to-end case is the test of a long quotation
+ * below, which runs through `pensmith verify` and its exit status.
+ */
+async function assertAmbiguous(sentence: string, key = 'islands'): Promise<void> {
+  const results = await runPass3(`# Introduction\n\n${sentence}\n`, new Map());
+  assert.deepEqual(results.map((r) => [r.citekey, r.verdict]), [[key, 'NOT_FOUND']], sentence);
+  assert.match(results[0]!.reason, AMBIGUOUS_REASON, sentence);
+  assert.match(results[0]!.reason, CITE_AFTER_THE_MARK, sentence);
 }
 
-test('Wrochna\'s words credited to Leuchtner are blocked where a joining word, a ";" or a quotation stands before them', () => {
-  assertAmbiguous(`@islands [p. 1] grants the point but "${WROCHNA_SAYS}", a remark later built on in [@wrochna2022].`);
-  assertAmbiguous(`@islands [p. 1] studies a relaxed version and "${WROCHNA_SAYS}", a remark later built on in [@wrochna2022].`);
-  assertAmbiguous(`@islands [p. 1] concedes this while "${WROCHNA_SAYS}", as [@wrochna2022] later notes.`);
-  assertAmbiguous(`@islands [p. 1] states the aim; "${WROCHNA_SAYS}", a remark later built on in [@wrochna2022].`);
-  assertAmbiguous(`@islands [p. 1] calls them "islands" and writes that "${WROCHNA_SAYS}", as [@wrochna2022] notes.`);
+test('Wrochna\'s words credited to Leuchtner are blocked where a joining word, a ";" or a quotation stands before them', async () => {
+  await assertAmbiguous(`@islands [p. 1] grants the point but "${WROCHNA_SAYS}", a remark later built on in [@wrochna2022].`);
+  await assertAmbiguous(`@islands [p. 1] studies a relaxed version and "${WROCHNA_SAYS}", a remark later built on in [@wrochna2022].`);
+  await assertAmbiguous(`@islands [p. 1] concedes this while "${WROCHNA_SAYS}", as [@wrochna2022] later notes.`);
+  await assertAmbiguous(`@islands [p. 1] states the aim; "${WROCHNA_SAYS}", a remark later built on in [@wrochna2022].`);
+  await assertAmbiguous(`@islands [p. 1] calls them "islands" and writes that "${WROCHNA_SAYS}", as [@wrochna2022] notes.`);
 });
 
-test('Leuchtner\'s words are blocked where a sentence names him first and then a new subject before them', () => {
-  assertAmbiguous(`As @islands showed, Wrochna later wrote "${ISLANDS_SAYS}", in [@wrochna2022].`);
-  assertAmbiguous(`@islands [p. 1] studies a variant, and Wrochna claims that "${ISLANDS_SAYS}" in his note [@wrochna2022].`);
-  assertAmbiguous(`Leuchtner [-@islands] studies a variant, whereas Wrochna holds that "${ISLANDS_SAYS}", in [@wrochna2022, p. 1].`);
-  assertAmbiguous(`@islands [p. 1] studies a variant; Wrochna instead writes that "${ISLANDS_SAYS}", in [@wrochna2022].`);
-  assertAmbiguous(`@islands [p. 1] studies a variant: Wrochna instead writes that "${ISLANDS_SAYS}", in [@wrochna2022].`);
+test('Leuchtner\'s words are blocked where a sentence names him first and then a new subject before them', async () => {
+  await assertAmbiguous(`As @islands showed, Wrochna later wrote "${ISLANDS_SAYS}", in [@wrochna2022].`);
+  await assertAmbiguous(`@islands [p. 1] studies a variant, and Wrochna claims that "${ISLANDS_SAYS}" in his note [@wrochna2022].`);
+  await assertAmbiguous(`Leuchtner [-@islands] studies a variant, whereas Wrochna holds that "${ISLANDS_SAYS}", in [@wrochna2022, p. 1].`);
+  await assertAmbiguous(`@islands [p. 1] studies a variant; Wrochna instead writes that "${ISLANDS_SAYS}", in [@wrochna2022].`);
+  await assertAmbiguous(`@islands [p. 1] studies a variant: Wrochna instead writes that "${ISLANDS_SAYS}", in [@wrochna2022].`);
   // The same sentences with the words credited to Leuchtner's later clause.
-  assertAmbiguous(`@islands [p. 1] studies a variant, and "${ISLANDS_SAYS}" is the claim made in [@wrochna2022].`);
-  assertAmbiguous(`Leuchtner [-@islands] studies a variant, whereas "${ISLANDS_SAYS}" is how Wrochna puts it [@wrochna2022, p. 1] in his note.`);
+  await assertAmbiguous(`@islands [p. 1] studies a variant, and "${ISLANDS_SAYS}" is the claim made in [@wrochna2022].`);
+  await assertAmbiguous(`Leuchtner [-@islands] studies a variant, whereas "${ISLANDS_SAYS}" is how Wrochna puts it [@wrochna2022, p. 1] in his note.`);
 });
 
-test('a comma that opens a clause, or a dash, between the credit and the quotation leaves the sentence ambiguous', () => {
-  assertAmbiguous(`According to @islands [p. 1], the authors conclude that "${WROCHNA_SAYS}", a remark later built on in [@wrochna2022].`);
-  assertAmbiguous(`According to @islands [p. 1], the authors conclude that "${ISLANDS_SAYS}", a remark later built on in [@wrochna2022].`);
-  assertAmbiguous(`As @islands showed, Wrochna later wrote "${WROCHNA_SAYS}", in [@wrochna2022].`);
-  assertAmbiguous(`Leuchtner and colleagues [-@islands, p. 1] revisit the question and close by announcing that "${WROCHNA_SAYS}", a remark later built on in [@wrochna2022].`);
-  assertAmbiguous(`Leuchtner and colleagues [-@islands, p. 1], in their opening, announce that "${WROCHNA_SAYS}", a remark later built on in [@wrochna2022].`);
-  assertAmbiguous(`@islands [p. 1] studies a variant, as does Wrochna \u2014 "${ISLANDS_SAYS}", in [@wrochna2022].`);
+test('a comma that opens a clause, or a dash, between the credit and the quotation leaves the sentence ambiguous', async () => {
+  await assertAmbiguous(`According to @islands [p. 1], the authors conclude that "${WROCHNA_SAYS}", a remark later built on in [@wrochna2022].`);
+  await assertAmbiguous(`According to @islands [p. 1], the authors conclude that "${ISLANDS_SAYS}", a remark later built on in [@wrochna2022].`);
+  await assertAmbiguous(`As @islands showed, Wrochna later wrote "${WROCHNA_SAYS}", in [@wrochna2022].`);
+  await assertAmbiguous(`Leuchtner and colleagues [-@islands, p. 1] revisit the question and close by announcing that "${WROCHNA_SAYS}", a remark later built on in [@wrochna2022].`);
+  await assertAmbiguous(`Leuchtner and colleagues [-@islands, p. 1], in their opening, announce that "${WROCHNA_SAYS}", a remark later built on in [@wrochna2022].`);
+  await assertAmbiguous(`@islands [p. 1] studies a variant, as does Wrochna \u2014 "${ISLANDS_SAYS}", in [@wrochna2022].`);
 });
 
 test('a long quotation between the credit and another quotation leaves the sentence ambiguous', () => {
@@ -165,16 +171,20 @@ test('a long quotation between the credit and another quotation leaves the sente
 // The remedy the reason names: the citation right after the closing mark is
 // read first, so a quotation cited there is checked against that work alone.
 test('the same sentences verify once the quotation\'s source is cited right after the closing mark', () => {
-  const wrochna = [
+  const [first, ...others] = [
     `@islands [p. 1] states the aim; "${WROCHNA_SAYS}" [@wrochna2022].`,
     `@islands [p. 1] studies a relaxed version and "${WROCHNA_SAYS}" [@wrochna2022, p. 1].`,
     `As @islands showed, Wrochna later wrote "${WROCHNA_SAYS}" [@wrochna2022].`,
   ];
-  for (const sentence of wrochna) {
-    const v = verify(sentence);
-    assert.equal(v.status, 0, sentence + '\n' + v.out);
-    assert.equal(v.record.status, 'verified', sentence + '\n' + v.out);
-    assert.deepEqual(rows(v), [['wrochna2022', 'OK']], sentence + '\n' + v.out);
+  const v = verify(first!);
+  assert.equal(v.status, 0, first + '\n' + v.out);
+  assert.equal(v.record.status, 'verified', first + '\n' + v.out);
+  assert.deepEqual(rows(v), [['wrochna2022', 'OK']], first + '\n' + v.out);
+  // The others differ only in the words before the quotation, which decide
+  // nothing once a citation follows the closing mark: they are checked against
+  // the work cited there, and against no other.
+  for (const sentence of others) {
+    assert.deepEqual(extractQuotes(sentence).map((q) => [q.citekey, q.ambiguousWith]), [['wrochna2022', undefined]], sentence);
   }
   const islands = verify(`According to @islands [p. 1], the authors conclude that "${ISLANDS_SAYS}" [@islands, p. 1], a remark built on in [@wrochna2022].`);
   assert.equal(islands.status, 0, islands.out);
@@ -184,12 +194,9 @@ test('the same sentences verify once the quotation\'s source is cited right afte
 // What does not leave a sentence ambiguous: no sign between the two, or a sign
 // that is not one.
 test('with no sign between the credit and the quotation, the credited work keeps it', () => {
-  const v = verify(`Leuchtner and colleagues [-@islands, p. 1] open with the observation that "${ISLANDS_SAYS}", a view later echoed [@wrochna2022].`);
-  assert.equal(v.status, 0, v.out);
-  assert.deepEqual(rows(v), [['islands', 'OK']], v.out);
-
-  // A comma right before the opening mark, or a one-word or short quoted term
-  // earlier in the clause, is not a sign.
+  // A sentence with no sign at all is the third test above. A comma right
+  // before the opening mark, or a one-word or short quoted term earlier in the
+  // clause, is not a sign.
   for (const sentence of [
     `@islands [p. 1] wrote, "${ISLANDS_SAYS}", as [@wrochna2022] notes.`,
     `@islands [p. 1] calls the points "visible islands" in the sense that "${ISLANDS_SAYS}", a view later echoed [@wrochna2022].`,
@@ -219,14 +226,10 @@ test('with no citation after the quotation, or only the credited work, a sign le
 // A work with no open-access text cannot be read, so a quotation credited to
 // it is not checked, as when it is the only work cited. These two sentences
 // used to block only because a second work happened to be cited beside it.
-const JALC_BIB =
-  '@article{jslis,\n  title = {起業者の情報行動からみた公共図書館のビジネス支援サービス},\n  author = {滑川, 貴之},\n' +
-  '  journal = {日本図書館情報学会誌},\n  year = {2016},\n  doi = {10.20651/jslis.62.1_1}\n}\n';
-const INVENTED = 'Visible islands of every size exist in every sufficiently large point set with no four collinear members';
-const verifyWithUnreadable = (sentence: string): VerifiedSection => verifySection(`# Introduction\n\n${sentence}\n`, JALC_BIB + VISIBLE_ISLANDS_BIB('islands'));
+const verifyWithUnreadable = (sentence: string): VerifiedSection => verifySection(`# Introduction\n\n${sentence}\n`, JSLIS_BIB + VISIBLE_ISLANDS_BIB('islands'));
 
 test('a quotation credited to a work with no readable text is unverifiable, never verified, whatever is cited after it', () => {
-  const v = verifyWithUnreadable(`@jslis [p. 1] wrote that "${INVENTED}", as [@islands] notes.`);
+  const v = verifyWithUnreadable(`@jslis [p. 1] wrote that "${FABRICATED_QUOTE}", as [@islands] notes.`);
   assert.notEqual(v.record.status, 'verified', v.out);
   assert.equal(v.record.status, 'unverifiable', v.out);
   assert.equal(v.status, 0, v.out);
@@ -234,7 +237,7 @@ test('a quotation credited to a work with no readable text is unverifiable, neve
 });
 
 test('a quotation in a bracket that adds an open work with "see also" to one with no readable text is unverifiable, never verified', () => {
-  const v = verifyWithUnreadable(`The authors claim that "${INVENTED}" [@jslis; see also @islands].`);
+  const v = verifyWithUnreadable(`The authors claim that "${FABRICATED_QUOTE}" [@jslis; see also @islands].`);
   assert.notEqual(v.record.status, 'verified', v.out);
   assert.equal(v.record.status, 'unverifiable', v.out);
   assert.equal(v.status, 0, v.out);
