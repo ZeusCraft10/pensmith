@@ -17,15 +17,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ActionRecordSchema } from '../bin/lib/actions/store.js';
 import { EnvelopeSchema, type Action, type AgentAction, type StopAction } from '../bin/lib/actions/types.js';
 import { parseFrontmatter } from '../bin/lib/frontmatter.js';
 import { importBibliography, updateLibrary } from '../bin/lib/library.js';
 import { lastCheckedOutline } from '../bin/lib/outline-read.js';
 import { numberOutline, writeOutline } from '../bin/lib/outline-store.js';
+import { actionRecordFile } from '../bin/lib/paths.js';
 import { renderPlan, sectionEntry } from '../bin/lib/plan-store.js';
 import { scriptedCli } from './lib/cli-env.js';
 import { actionLines, fileHashes } from './lib/files.js';
@@ -126,6 +128,52 @@ const statusOf = (root: string, n: number, slug: string): unknown => parseFrontm
 /** The engine's record of the action `id`, under section `folder`. */
 function recordOf(root: string, folder: string, id: string): Record<string, unknown> {
   return JSON.parse(readFileSync(join(root, '.paper', 'actions', 'sections', folder, `${id}.json`), 'utf8')) as Record<string, unknown>;
+}
+
+// ---- records written by hand ----
+
+/** A paper at its start: its STATE.json and nothing else, so nothing has read an outline yet. */
+function barePaper(): string {
+  const root = mkdtempSync(join(tmpdir(), 'pensmith-write-action-'));
+  mkdirSync(join(root, '.paper'), { recursive: true });
+  writeFileSync(join(root, '.paper', 'STATE.json'), JSON.stringify({
+    $schemaVersion: 2, paperId: 'write-action', createdAt: new Date().toISOString(), sections: [{ n: 1, slug: 'intro' }],
+  }));
+  return root;
+}
+
+/** The paper's `name` (OUTLINE.json or OUTLINE.md) made a link to a file outside its .paper/ folder. */
+function linkOutOfPaper(root: string, name: string): void {
+  const theirs = join(mkdtempSync(join(tmpdir(), 'pensmith-write-action-theirs-')), name);
+  writeFileSync(theirs, name.endsWith('.json') ? '{}\n' : '# Outline\n');
+  symlinkSync(theirs, join(root, '.paper', name));
+}
+
+/** What a record says that no test here looks at: placeholders in the shapes the schema asks for. */
+const SOMEONES_RECORD = {
+  $schemaVersion: 1,
+  type: 'agent',
+  token: '0'.repeat(32),
+  attempt: 1,
+  max_attempts: 2,
+  nonce_sha256: '1'.repeat(64),
+  brief_sha256: '2'.repeat(64),
+  prompt_sha256: '3'.repeat(64),
+  prompt: { system_chars: null, user_chars: 0 },
+  binding: {},
+  inputs: [],
+  force: false,
+  restore: null,
+  refused: [],
+  output_sha256: null,
+};
+
+/** Write the record of an action as the engine keeps it, with what `over` says of it, checked against the schema. */
+function writeRecord(root: string, over: { id: string; role: string; section: { n: number; slug: string; folder: string } | null; status: 'open' | 'failed'; issued_at: string; attempt?: number }): void {
+  const record = ActionRecordSchema.parse({ ...SOMEONES_RECORD, closed_at: over.status === 'open' ? null : over.issued_at, ...over });
+  const file = actionRecordFile(record.id, record.section?.folder ?? null, root);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify(record));
 }
 
 // ---- the worker's part ----
@@ -416,6 +464,54 @@ test('`--redo` or `--retry` with a number the outline does not have gives a stop
   assert.equal(nothing.code, 'nothing_to_retry');
   assert.ok(nothing.user_can.every((c) => c.where === 'here'), JSON.stringify(nothing.user_can));
   assert.ok(!existsSync(join(root, '.paper', 'work')), 'no work folder is made');
+});
+
+test('`--retry` before the paper has an outline says there is nothing to retry, though its outline is a link that leads out of .paper/', () => {
+  // Nothing has failed, so nothing reads the outline: the link is not followed, and not refused either.
+  for (const name of ['OUTLINE.json', 'OUTLINE.md']) {
+    const root = barePaper();
+    linkOutOfPaper(root, name);
+    const nothing = asStop(next(root, ['--retry']));
+    assert.equal(nothing.code, 'nothing_to_retry', name);
+    assert.deepEqual(Object.fromEntries(['type', 'code'].map((k) => [k, actionLines(root).at(-1)![k]])), { type: 'stop', code: 'nothing_to_retry' }, name);
+  }
+});
+
+test('`--retry` reads the outline for a failed record of a section, and refuses a link out of .paper/; for a role this version does not have it reads nothing', () => {
+  const failed = { status: 'failed', issued_at: '2026-12-19T01:00:00.000Z', section: { n: 1, slug: 'intro', folder: '01-intro' } } as const;
+
+  // The work of a section is looked at against the outline, so a link in its place is refused, not followed.
+  const mine = barePaper();
+  linkOutOfPaper(mine, 'OUTLINE.json');
+  writeRecord(mine, { ...failed, id: 'section-drafter-01-intro-aaaaaaaa', role: 'section-drafter' });
+  const refused = cli(mine, ['next', '--json', '--retry'], INSIDE);
+  assert.equal(refused.status, 2, refused.stdout + refused.stderr);
+  assert.equal(refused.stdout, '');
+  assert.match(refused.stderr, /symbolic link that leads out of \.paper\//);
+
+  // A record of a role a later or an earlier pensmith had is not work this one can hand on, whatever the outline is.
+  const theirs = barePaper();
+  linkOutOfPaper(theirs, 'OUTLINE.json');
+  writeRecord(theirs, { ...failed, id: 'section-editor-01-intro-aaaaaaaa', role: 'section-editor' });
+  assert.equal(asStop(next(theirs, ['--retry'])).code, 'nothing_to_retry');
+});
+
+test('`next --json` reads the outline for an open record of a section, and for one of a role this version does not have it reads nothing', () => {
+  const open = { status: 'open', issued_at: '2026-12-19T01:00:00.000Z', section: { n: 1, slug: 'intro', folder: '01-intro' } } as const;
+
+  const mine = barePaper();
+  linkOutOfPaper(mine, 'OUTLINE.json');
+  writeRecord(mine, { ...open, id: 'section-drafter-01-intro-aaaaaaaa', role: 'section-drafter' });
+  const refused = cli(mine, ['next', '--json'], INSIDE);
+  assert.equal(refused.status, 2, refused.stdout + refused.stderr);
+  assert.equal(refused.stdout, '');
+  assert.match(refused.stderr, /symbolic link that leads out of \.paper\//);
+
+  // Work of a role it does not have is not handed out, and is not a reason to read the outline.
+  const theirs = barePaper();
+  linkOutOfPaper(theirs, 'OUTLINE.json');
+  writeRecord(theirs, { ...open, id: 'section-editor-01-intro-aaaaaaaa', role: 'section-editor' });
+  assert.notEqual(next(theirs).type, 'agent');
 });
 
 test('an action that used up its attempts gives `stop` `failed` until `--retry`', async () => {

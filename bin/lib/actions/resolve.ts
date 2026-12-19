@@ -273,6 +273,16 @@ const pendingAgent = (role: RoleName, section: SectionRef | null, force: boolean
 type Outline = ReturnType<typeof lastCheckedOutline>;
 
 /**
+ * The paper's outline, read the first time it is asked for and not before.
+ * A run with no record of a section to look at never reads one, so a paper
+ * that has no outline yet is not refused for a link in its place.
+ */
+function outlineOnce(paperRoot: string): () => Outline {
+  let read: { outline: Outline } | null = null;
+  return () => (read ??= { outline: lastCheckedOutline(paperRoot) }).outline;
+}
+
+/**
  * Section `n` of `outline` (the paper's as it is, unless one is given), with
  * its folder; null when the outline has no such section, or there is no outline.
  */
@@ -288,11 +298,13 @@ function lastRecord(paperRoot: string, role: RoleName, folder: string | null): A
 
 /**
  * A role's record the resolver can hand on: one of a role this version has,
- * for a section `outline` (the paper's as it is, unless one is given) still has as it was.
+ * for a section the outline (the paper's as it is, unless `outline` gives
+ * one) still has as it was. The outline is asked for only by a record of a
+ * role this version has that is for a section.
  */
-function current(paperRoot: string, record: ActionRecord, outline: Outline = lastCheckedOutline(paperRoot)): (ActionRecord & { role: RoleName }) | null {
+function current(paperRoot: string, record: ActionRecord, outline: () => Outline = outlineOnce(paperRoot)): (ActionRecord & { role: RoleName }) | null {
   if (roleNamed(record.role) === null) return null;
-  if (record.section !== null && outlineSection(paperRoot, record.section.n, outline)?.folder !== record.section.folder) return null;
+  if (record.section !== null && outlineSection(paperRoot, record.section.n, outline())?.folder !== record.section.folder) return null;
   return record as ActionRecord & { role: RoleName };
 }
 
@@ -329,7 +341,7 @@ function openAction(paperRoot: string): Resolved | null {
   const records = openActionRecords(paperRoot);
   if (records.length === 0) return null;
   // The outline is read once for all of them, and the records are looked at only until one is current.
-  const outline = lastCheckedOutline(paperRoot);
+  const outline = outlineOnce(paperRoot);
   let open: ReturnType<typeof current> = null;
   for (const record of records) {
     open = current(paperRoot, record, outline);
@@ -368,14 +380,15 @@ async function retried(paperRoot: string, opts: ResolveActionOptions): Promise<R
     if (failedDrafter(paperRoot, section.folder)) return { action: pendingAgent('section-drafter', section, decision.force === true), section: section.folder, decision };
   }
   const records = allActionRecords(paperRoot);
-  const outline = lastCheckedOutline(paperRoot);
+  // The outline is read once, and only for a failed record of a section.
+  const outline = outlineOnce(paperRoot);
   // The record issued last of each kind of work for each scope is the only one that can be tried again.
   const lastOf = new Map<string, string>();
   for (const r of [...records].sort(byIssue)) lastOf.set(`${r.role}\0${r.section?.folder ?? ''}`, r.id);
   const failed = records
-    .filter((r) => r.status === 'failed' && lastOf.get(`${r.role}\0${r.section?.folder ?? ''}`) === r.id)
+    .filter((r) => r.status === 'failed')
     .map((r) => current(paperRoot, r, outline))
-    .filter((r): r is NonNullable<typeof r> => r !== null)
+    .filter((r): r is NonNullable<typeof r> => r !== null && lastOf.get(`${r.role}\0${r.section?.folder ?? ''}`) === r.id)
     .sort(byIssue)
     .at(-1);
   if (failed === undefined) {
