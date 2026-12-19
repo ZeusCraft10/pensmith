@@ -49,15 +49,15 @@ const LEFT_OUT: LeftOut = {
     'COSTS.jsonl': 'the ledger of what a model was asked: a terminal asks one, Claude Code\'s pensmith asks none (asserted below)',
   },
   fields: [
-    { name: 'time', in: 'EGRESS.log', why: 'when a request was made' },
-    { name: 'verified_at', in: 'sections/', why: 'when the section was verified' },
-    { name: 'issued_at', in: 'actions/', why: 'when the action was issued' },
-    { name: 'closed_at', in: 'actions/', why: 'when the action was closed' },
-    { name: 'id', in: 'actions/', why: 'the action\'s own random id' },
-    { name: 'token', in: 'actions/', why: 'the random name of the action\'s work folder' },
-    { name: 'nonce_sha256', in: 'actions/', why: 'the hash of a random nonce' },
-    { name: 'brief_sha256', in: 'actions/', why: 'the hash of a brief that holds the action\'s id, its nonce and its output path' },
-    { name: 'output_sha256', in: 'actions/', why: 'the hash of an answer that holds the action\'s id and its nonce' },
+    { name: 'time', topLevel: true, in: 'EGRESS.log', why: 'when a request was made' },
+    { name: 'verified_at', topLevel: true, in: 'sections/', why: 'when the section was verified' },
+    { name: 'issued_at', topLevel: true, in: 'actions/', why: 'when the action was issued' },
+    { name: 'closed_at', topLevel: true, in: 'actions/', why: 'when the action was closed' },
+    { name: 'id', topLevel: true, in: 'actions/', why: 'the action\'s own random id' },
+    { name: 'token', topLevel: true, in: 'actions/', why: 'the random name of the action\'s work folder' },
+    { name: 'nonce_sha256', topLevel: true, in: 'actions/', why: 'the hash of a random nonce' },
+    { name: 'brief_sha256', topLevel: true, in: 'actions/', why: 'the hash of a brief that holds the action\'s id, its nonce and its output path' },
+    { name: 'output_sha256', topLevel: true, in: 'actions/', why: 'the hash of an answer that holds the action\'s id and its nonce' },
   ],
   sections: [
     { name: 'Pass-2', in: 'sections/', why: 'claim support: a terminal asks a model, Claude Code\'s pensmith says "not judged" (asserted below)' },
@@ -77,10 +77,15 @@ const TIER_1_ONLY = [{ event: 'issued', type: 'run', verb: 'verify', args: ['1']
 const isAgent = (line: TraceLine): boolean => line['type'] === 'agent';
 const lines = (root: string): TraceLine[] => actionLines(root);
 
+/** One advisory block of section 1's verification (`Pass-2`, `Pass-4`), heading included. */
+function advisoryBlock(root: string, pass: string): string {
+  const record = JSON.parse(readFileSync(join(sectionDir(root, 1, 'arrays'), 'VERIFICATION.json'), 'utf8')) as { advisory_markdown: string };
+  return record.advisory_markdown.split(/(?=^## )/m).find((part) => part.startsWith(`## ${pass}`)) ?? '';
+}
+
 /** The claim-support rows of a section's verification: citekey, verdict and rationale. */
 function claimSupport(root: string): Array<{ key: string; verdict: string; rationale: string }> {
-  const record = JSON.parse(readFileSync(join(sectionDir(root, 1, 'arrays'), 'VERIFICATION.json'), 'utf8')) as { advisory_markdown: string };
-  const block = record.advisory_markdown.split(/(?=^## )/m).find((part) => part.startsWith('## Pass-2')) ?? '';
+  const block = advisoryBlock(root, 'Pass-2');
   return [...block.matchAll(/^\| (\S+) \| .* \| \*\*([A-Z_]+)\*\* \| (.*) \|$/gm)].map((m) => ({ key: m[1]!, verdict: m[2]!, rationale: m[3]! }));
 }
 
@@ -118,6 +123,14 @@ test('drafting section 1: the Tier-1 simulator and the Tier-2 runner give the sa
   assert.ok(run && 'cli' in run && run.cli.status === 0, 'verify ran');
   assert.equal(asked, 1, 'the model was asked once');
 
+  // What the skill ran, and from which CLI: the stream and `submit` from the bundle the plugin ships, a step that reads registry answers from source.
+  assert.deepEqual(played.calls, [
+    { entry: 'bundle', args: ['next', '--json'] },
+    { entry: 'bundle', args: ['submit', agent.action.id] },
+    { entry: 'bundle', args: ['next', '--json'] },
+    { entry: 'source', args: ['verify', '1'] },
+  ]);
+
   // Each side ran in its own tier: the line says which, and Claude Code's had no key.
   assert.ok(lines(tier2).length > 0 && lines(tier2).every((l) => l['tier'] === 2), 'a terminal\'s lines are Tier 2: none of Claude Code\'s variables reached it');
   assert.ok(lines(tier1).length > 0 && lines(tier1).every((l) => l['tier'] === 1), 'Claude Code\'s lines are Tier 1');
@@ -154,4 +167,8 @@ test('drafting section 1: the Tier-1 simulator and the Tier-2 runner give the sa
   const judged = claimSupport(tier2);
   assert.deepEqual(judged.map((r) => r.key), notJudged.map((r) => r.key), 'both judge the same citations');
   assert.ok(judged.length >= 1 && judged.every((r) => r.verdict === 'SUPPORTED'), 'Tier 2 holds the verdicts the scripted judge gave');
+
+  // The orphan-label judge is left out of the comparison too, so each side's block is read for what it says.
+  assert.match(advisoryBlock(tier1, 'Pass-4'), /not judged: no model is called inside Claude Code/, 'Tier 1 does not judge the orphan labels');
+  assert.doesNotMatch(advisoryBlock(tier2, 'Pass-4'), /not judged/, 'Tier 2 judges them');
 });

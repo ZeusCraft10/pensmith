@@ -42,7 +42,7 @@ export async function paperIn(root: string, sections: readonly SectionSpec[], li
   const paper = join(root, '.paper');
   mkdirSync(paper, { recursive: true });
   writeFileSync(join(paper, 'STATE.json'), JSON.stringify({
-    $schemaVersion: 2, paperId: 'write-action', createdAt: new Date().toISOString(),
+    $schemaVersion: 2, paperId: 'planned-paper', createdAt: new Date().toISOString(),
     sections: sections.map((s, i) => ({ n: i + 1, slug: s.slug })),
   }));
   writeFileSync(join(paper, 'RESEARCH.md'), '# Research\n');
@@ -68,7 +68,7 @@ export async function paperIn(root: string, sections: readonly SectionSpec[], li
 }
 
 export const newPaper = (sections: readonly SectionSpec[] = ONE, library: readonly string[] = ['numpy-braced']): Promise<string> =>
-  paperIn(mkdtempSync(join(tmpdir(), 'pensmith-write-action-')), sections, library);
+  paperIn(mkdtempSync(join(tmpdir(), 'pensmith-planned-paper-')), sections, library);
 
 export const folderOf = (n: number, slug: string): string => `${String(n).padStart(2, '0')}-${slug}`;
 export const sectionDir = (root: string, n: number, slug: string): string => join(root, '.paper', 'sections', folderOf(n, slug));
