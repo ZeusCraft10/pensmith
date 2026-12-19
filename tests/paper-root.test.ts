@@ -424,7 +424,7 @@ for (const [owner, why] of [
     mkdirSync(below, { recursive: true });
     const before = fileHashes(join(root, '.paper'));
     for (const [tier, host] of [['in a terminal', {}], ['inside Claude Code', INSIDE_CLAUDE_CODE]] as const) {
-      for (const args of [['next', '--json', '--retry'], ['next', '--json', '--redo', '1'], ['submit', id], ['submit', id, '--dry-run']]) {
+      for (const args of [['next', '--json', '--retry'], ['next', '--json', '--redo', '1'], ['next', '--json', '--replan', '1'], ['next', '--json', '--ack', '1', 'a2020'], ['submit', id], ['submit', id, '--dry-run']]) {
         const label = `${tier}: pensmith ${args.join(' ')}`;
         const r = runCli(args, below, { ...env, ...host, PENSMITH_NO_LLM: '' });
         assert.equal(r.status, 2, `${label}\n${r.stdout}${r.stderr}`);
