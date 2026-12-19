@@ -23,17 +23,12 @@ import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ActionRecordSchema } from '../bin/lib/actions/store.js';
 import { EnvelopeSchema, type Action, type AgentAction, type StopAction } from '../bin/lib/actions/types.js';
-import { parseFrontmatter } from '../bin/lib/frontmatter.js';
-import { importBibliography, updateLibrary } from '../bin/lib/library.js';
-import { lastCheckedOutline } from '../bin/lib/outline-read.js';
-import { numberOutline, writeOutline } from '../bin/lib/outline-store.js';
 import { actionRecordFile } from '../bin/lib/paths.js';
-import { renderPlan, sectionEntry } from '../bin/lib/plan-store.js';
 import { scriptedCli } from './lib/cli-env.js';
 import { actionLines, fileHashes } from './lib/files.js';
 import { workerGuardDecision } from './lib/hook.js';
 import { GUARD_REFUSED_LAYOUTS, PAPER_LAYOUTS } from './lib/paper-layouts.js';
-import { corpusEntries } from './lib/verify-cli.js';
+import { newPaper, ONE, paperIn, planOf, sectionDir, statusOf, THREE } from './lib/planned-paper.js';
 import { answer as writeAnswer, howToAnswer, printed } from './lib/worker-answer.js';
 
 const GENERATOR = fileURLToPath(new URL('./lib/draft-generator.ts', import.meta.url));
@@ -64,66 +59,6 @@ function asStop(action: Action): StopAction {
   assert.equal(action.type, 'stop', JSON.stringify(action));
   return action as StopAction;
 }
-
-// ---- a paper ----
-
-interface SectionSpec {
-  slug: string;
-  title: string;
-  /** The sources the outline gives the section. */
-  keys: string[];
-  /** The sources its plan assigns; the outline's by default. Null: the section is not planned. */
-  assigned?: string[] | null;
-}
-
-const ONE = [{ slug: 'arrays', title: 'Array Computing', keys: ['numpy-braced'] }];
-const THREE: SectionSpec[] = [
-  { slug: 'arrays', title: 'Array Computing', keys: ['numpy-braced'] },
-  { slug: 'encyclopedia', title: 'The DNA Encyclopedia', keys: ['encode-doi'] },
-  { slug: 'genomes', title: 'Comparing Genomes', keys: ['salmonella'] },
-];
-
-/**
- * A researched, outlined paper in `root`: the outline and the library written
- * by their own stores, each planned section's PLAN.md by the planner's own
- * renderer, and no section drafted.
- */
-async function paperIn(root: string, sections: readonly SectionSpec[], library: readonly string[]): Promise<string> {
-  const paper = join(root, '.paper');
-  mkdirSync(paper, { recursive: true });
-  writeFileSync(join(paper, 'STATE.json'), JSON.stringify({
-    $schemaVersion: 2, paperId: 'write-action', createdAt: new Date().toISOString(),
-    sections: sections.map((s, i) => ({ n: i + 1, slug: s.slug })),
-  }));
-  writeFileSync(join(paper, 'RESEARCH.md'), '# Research\n');
-  await writeOutline(root, numberOutline({
-    title: 'Recorded Works',
-    thesis: 'Each section draws on its own sources.',
-    sections: sections.map((s, i) => ({
-      slug: s.slug, title: s.title, purpose: `Section ${i + 1}.`, depends_on: [], word_target: 300, assigned_sources: s.keys, counterargument: false,
-    })),
-  }));
-  await updateLibrary(root, (lib, at) => importBibliography(lib, corpusEntries(library), at, 'refs.bib'));
-  for (const [i, s] of sections.entries()) {
-    const assigned = s.assigned === undefined ? s.keys : s.assigned;
-    if (assigned === null) continue;
-    writeFileSync(planOf(root, i + 1, s.slug), renderPlan(sectionEntry(lastCheckedOutline(root), i + 1, s.slug), {
-      assigned_sources: assigned,
-      claims: [{ claim: 'What the cited work reports.', sources: assigned.slice(0, 1) }],
-      brief: `The section sets out what its sources report about ${s.title.toLowerCase()}.`,
-      voice: 'plain and exact',
-    }));
-  }
-  return root;
-}
-
-const newPaper = (sections: readonly SectionSpec[] = ONE, library: readonly string[] = ['numpy-braced']): Promise<string> =>
-  paperIn(mkdtempSync(join(tmpdir(), 'pensmith-write-action-')), sections, library);
-
-const folderOf = (n: number, slug: string): string => `${String(n).padStart(2, '0')}-${slug}`;
-const sectionDir = (root: string, n: number, slug: string): string => join(root, '.paper', 'sections', folderOf(n, slug));
-const planOf = (root: string, n: number, slug: string): string => join(sectionDir(root, n, slug), 'PLAN.md');
-const statusOf = (root: string, n: number, slug: string): unknown => parseFrontmatter(readFileSync(planOf(root, n, slug), 'utf8')).frontmatter['status'];
 
 /** The engine's record of the action `id`, under section `folder`. */
 function recordOf(root: string, folder: string, id: string): Record<string, unknown> {
