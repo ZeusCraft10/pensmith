@@ -227,17 +227,25 @@ function accountOf(target: DryRunTarget, paperRoot: string, tier: Tier): StepAcc
         network: [MODEL_PROVIDER, 'OpenAlex, Crossref, arXiv, PubMed and Semantic Scholar'],
         asks: 'approve the search scope and the candidate sources',
       };
-    case 'outline':
+    case 'outline': {
+      // An outline in order, or a table written by hand, is taken in or shown with no model; a proposal, kept for
+      // approval, is what a run writes first, and --yolo (or an answer) applies it as it stands.
+      const kept = 'the outline author\'s brief and its record (.paper/work/, .paper/actions/)';
       return {
         command,
-        summary: 'Propose a section outline from the intake and the library, checked before it is shown.',
+        summary: 'Propose a section outline from the intake and the library, checked before it is shown, and keep it for approval.',
         reads: [paper('INTAKE.json'), paper('PROJECT.md'), paper('LIBRARY.json'), paper('OUTLINE.md')],
-        writes: [paper('OUTLINE.json'), paper('OUTLINE.md'), `${paper('STATE.json')} (sections)`, '.paper/sections/<NN>-<slug>/PLAN.md (stubs)'],
+        writes: [
+          kept, '.paper/gates/outline.json (the proposal, kept until it is answered)', paper('APPROVALS.log'),
+          `${paper('OUTLINE.json')} and ${paper('OUTLINE.md')} (once approved)`, `${paper('STATE.json')} (sections; once approved)`,
+          '.paper/sections/<NN>-<slug>/PLAN.md (stubs; once approved)',
+        ],
         // A proposal kept for approval is shown or applied as it is; before an answer, --force asks for a new one.
-        model: args['force'] === true ? '1 call (outline author)' : '1 call (outline author); none to show or apply a proposal already kept',
+        model: args['force'] === true ? '1 call (outline author)' : '1 call (outline author); none to show, take in or apply an outline already there or a proposal already kept',
         network: [MODEL_PROVIDER],
         asks: 'approve the outline',
       };
+    }
     case 'plan':
       if (args['revise'] === true || typeof args['research'] === 'string') {
         return {
