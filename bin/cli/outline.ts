@@ -36,13 +36,12 @@ import { atomicWriteFile, readFileGuardedSync, removePath } from '../lib/atomic-
 import { paperDir, paperOutlineFile, projectRoot } from '../lib/paths.js';
 import { closeGate, readGate, stopForAnswer, type CapturedBy, type GateRecord } from '../lib/gates.js';
 import { capturedByOf, recordApproval } from '../lib/approvals.js';
-import { gateAppliesNow } from '../lib/gate-binding.js';
 import { canAskInTerminal } from '../lib/prompts.js';
 import { modelUnavailable, refuseNoModel } from '../lib/anthropic.js';
 import { insideClaudeCode, refuseInsideClaudeCode, typedByUser } from '../lib/host.js';
 import { markPlaceholder, isNoLlmMode, noLlmPlaceholderText } from '../lib/placeholder.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
-import { APPROVE, checkTable, dropNote, isTableDecision, keepOutline, keptOutline, OUTLINE_PENDING, type KeptOutline, type OutlineFlags, type TableCheck } from '../lib/outline-gate.js';
+import { APPROVE, checkTable, dropNote, isTableDecision, keepOutline, keptOutline, OUTLINE_PENDING, outlineGateApplies, type KeptOutline, type OutlineFlags, type TableCheck } from '../lib/outline-gate.js';
 import { hasOutline, outlineRequest, outlineRulesAt, type OutlineChecks } from '../lib/outline-request.js';
 import { readOutline } from '../lib/outline-read.js';
 import { outlineProblems, writeOutline, type Outline } from '../lib/outline-store.js';
@@ -115,7 +114,7 @@ export function asksModel(args: Record<string, unknown>, root: string): boolean 
   const { flags } = flagsOf(args);
   const kept = readGate(root, 'outline');
   if (kept !== null) {
-    const applies = keptOutline(root, kept) !== null && gateAppliesNow(root, kept);
+    const applies = keptOutline(root, kept) !== null && outlineGateApplies(root, kept);
     // An answered decision is applied or, once what it was about has changed,
     // refused, and one that is not answered is shown as it is until --force
     // asks for a new one in its place: neither asks the model.
@@ -177,7 +176,7 @@ export const outlineCommand = defineCommand({
     const pending = readGate(root, 'outline');
     if (pending) {
       const kept = keptOutline(root, pending);
-      const applies = kept !== null && gateAppliesNow(root, pending);
+      const applies = kept !== null && outlineGateApplies(root, pending);
       if (applies && (pending.answer !== undefined || !flags.force)) return settle(root, pending, kept, flags, yolo);
       // Dropping an unanswered decision makes way for a new one, which a
       // model writes. Inside Claude Code that is refused with the kept one

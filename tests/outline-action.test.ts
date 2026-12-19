@@ -609,6 +609,63 @@ test('an answer that no longer applies is refused with no model asked, and the d
   assert.doesNotMatch(ran.stderr, /calls no model/);
 });
 
+/** The kept outline decision with its `gate` field changed to `gate`: the record of a hand edit, which the schema does not tie to the file's name. */
+function regate(root: string, gate: string): void {
+  const file = join(root, '.paper', 'gates', 'outline.json');
+  writeFileSync(file, JSON.stringify({ ...(JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>), gate }, null, 2));
+}
+
+for (const gate of ['research-scope', 'research-candidates', 'revise', 'export']) {
+  test(`a proposal kept in outline.json is judged by the intake and outline it was made for, whatever its \`gate\` field says (${gate}): a table written since drops it, and it is never applied over the table`, async () => {
+    const root = await researchedPaper();
+    const calls = callsFile('outline');
+    const env = { PENSMITH_TEST_OUTLINE_CALLS: calls };
+    assert.equal(cli(root, ['outline'], env).status, 3);
+    regate(root, gate);
+    // The user writes their own table after the proposal was kept: the proposal is about an outline that is no longer there to approve.
+    writeFileSync(join(root, '.paper', 'OUTLINE.md'), TABLE_MD);
+
+    const r = cli(root, ['outline', '--yolo'], env);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stderr, /proposed for an earlier intake or outline, so it was dropped/);
+    assert.match(r.stdout, /took in the 2 section\(s\) of OUTLINE\.md/);
+    assert.equal(readFileSync(join(root, '.paper', 'OUTLINE.md'), 'utf8'), TABLE_MD, 'the user\'s own table is as they wrote it, not the stale proposal\'s rendering');
+    assert.deepEqual(approvals(root), [], 'the stale proposal was approved by no one');
+    assert.equal(loggedCalls(calls).length, 1, 'no second proposal was asked for');
+    assert.ok(!gateExists(root));
+  });
+}
+
+for (const gate of ['revise', 'export']) {
+  test(`the outline step reads its own decision file by the outline's binding (${gate}): with the intake and outline as they were, \`--yolo\` approves the proposal that was shown and no second one is asked for`, async () => {
+    const root = await researchedPaper();
+    const calls = callsFile('outline');
+    const env = { PENSMITH_TEST_OUTLINE_CALLS: calls };
+    assert.equal(cli(root, ['outline'], env).status, 3);
+    const ref = gateOf(root).ref;
+    regate(root, gate);
+
+    const r = cli(root, ['outline', '--yolo'], env);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.doesNotMatch(r.stderr, /so it was dropped/);
+    assert.equal(loggedCalls(calls).length, 1, 'the proposal that was kept is the one approved');
+    assert.equal(readFileSync(join(root, '.paper', 'OUTLINE.md'), 'utf8'), RENDERED);
+    assert.deepEqual(approvals(root).map((l) => [l['ref'], l['captured_by']]), [[ref, 'yolo']]);
+  });
+}
+
+test('a table written after a proposal was kept makes a plain `outline` in a terminal take the table in, not show the stale proposal again, whatever the record\'s `gate` field says', async () => {
+  const root = await researchedPaper();
+  assert.equal(cli(root, ['outline']).status, 3);
+  regate(root, 'research-scope');
+  writeFileSync(join(root, '.paper', 'OUTLINE.md'), TABLE_MD);
+  const r = cli(root, ['outline']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /took in the 2 section\(s\) of OUTLINE\.md/);
+  assert.equal(readFileSync(join(root, '.paper', 'OUTLINE.md'), 'utf8'), TABLE_MD);
+  assert.ok(!gateExists(root));
+});
+
 // ---- what is said of a table that waits ----
 
 test('a table that waits for approval is called one, by `status` and by the refusal of an answer that no longer applies', async () => {

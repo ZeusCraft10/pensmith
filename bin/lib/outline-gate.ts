@@ -15,7 +15,7 @@
 
 import { readFileGuardedSync } from './atomic-write.js';
 import { outlineBinding } from './gate-binding.js';
-import { openGate, type GateRecord } from './gates.js';
+import { gateStillApplies, openGate, type GateRecord } from './gates.js';
 import { outlineRulesAt, type OutlineChecks } from './outline-request.js';
 import { parseOutline } from './outline-parse.js';
 import { readOutline, StoredOutlineSchema, type OutlineRead, type StoredOutline } from './outline-read.js';
@@ -185,6 +185,18 @@ export function keptOutline(root: string, record: GateRecord): KeptOutline | nul
   }
   const parsed = ProposedOutlineSchema.safeParse((record.payload as { proposal?: unknown } | null)?.proposal);
   return parsed.success ? { ...proposalKept(parsed.data), table: false } : null;
+}
+
+/**
+ * Whether the decision kept in outline.json (`record`) is still about the
+ * intake and the outline it was made for. The file is what makes it the
+ * outline's decision, so it is judged by the outline's own binding whatever
+ * its `gate` field says: a record whose field was edited is not thereby
+ * judged by the files of another gate, which would let a proposal go on
+ * applying over a table written since.
+ */
+export function outlineGateApplies(root: string, record: GateRecord): boolean {
+  return gateStillApplies(record, outlineBinding(root));
 }
 
 /**
