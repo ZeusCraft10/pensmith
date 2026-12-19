@@ -1865,29 +1865,52 @@ function paragraphStart(breaks: readonly number[], at: number): number {
   return i > 0 ? breaks[i - 1]! : 0;
 }
 
-// What does not start a sentence after a stop and a space: a lower-case or
-// uncased letter (`e.g. the`, `the U.S. government`: the sentence runs on) or
-// punctuation that closes or continues one. Anything else does: a capital, a
-// digit, a quotation mark, a bracket, emphasis, code, math. A sentence the
-// reader wrongly takes to run on lets a work credited before the stop keep
-// a quotation of the sentence after it, so what is unsure ends one.
-const CONTINUES_SENTENCE = /^[\p{Ll}\p{Lo}\p{Lm}\p{M},;:.!?)\]}]$/u;
+// What a stop and a space are followed by tells whether a sentence starts:
+//  - sure: a capital, a digit, `[` or `@`, a quotation mark of any kind (typed
+//    or as a character reference), TeX's ``` `` ```, each also after emphasis
+//    delimiters (`*"..."*`, `*Nature*`). The sentence ends there, and a
+//    quotation after it is the next work's.
+//  - runs on: punctuation that continues the sentence.
+//  - unsure: a lower-case or uncased letter (`the U.S. government`, `van
+//    Leeuwen wrote`), a bracket, code, math, any other character. The sentence
+//    is not split there, and neither reading is safe. A split puts a credit
+//    before the stop out of reach of a quotation after it, so a later work's
+//    words verify although the prose credits the earlier work; a missed split
+//    lets the credit run on, so the earlier work's words verify although the
+//    sentence credits them to the later one. A quotation that leans on a
+//    credit across such a stop, with a work cited after it, is the source of
+//    neither work (unsureStopBetween).
+const RUNS_ON = /^[,;:.!?)\]}]$/;
+const OPENS_SENTENCE = /^[\p{Lu}\p{N}[@]$/u;
+const EMPHASIS_DELIMITERS = '*_~';
+
+/** What follows a stop and its space at `i`: see above. */
+function sentenceStart(md: string, i: number, to: number): 'sure' | 'runs-on' | 'unsure' {
+  let at = i;
+  let printed = printedAt(md, at);
+  while (EMPHASIS_DELIMITERS.includes(printed.char) && at + printed.width < to) {
+    at += printed.width;
+    printed = printedAt(md, at);
+  }
+  const char = printed.char;
+  if (OPENS_SENTENCE.test(char) || OPENING_MARKS.has(char) || (char === '`' && md[at + 1] === '`')) return 'sure';
+  if (RUNS_ON.test(char)) return 'runs-on';
+  return 'unsure';
+}
 
 /** A footnote's mark, `[^label]`, which Pandoc prints after the stop it follows. */
 const FOOTNOTE_MARK = /\[\^[^\]\s]+\]/y;
 
 /**
- * The stops of the draft `md`, between `from` and `to`, that end a sentence:
- * the offset of each `.`, `!` or `?`, and where the sentence ends, past the
- * closing marks, brackets, footnote marks and emphasis delimiters after the
- * stop. Space and a start that is not a lower-case letter follow it. What
- * stands after the stop is read as Pandoc prints it (printedAt): a closing
- * mark, a space or an opening mark typed as a character reference is the
- * character it names, as it is to the quotation reader. A stop that is an
+ * The stops of the draft `md`, between `from` and `to`, that may end a sentence:
+ * the offset of each `.`, `!` or `?`, and where the sentence would end, past
+ * the closing marks, brackets, footnote marks and emphasis delimiters after
+ * the stop, with a space after those. What stands there is read as Pandoc
+ * prints it (printedAt): a closing mark, a space or an opening mark typed as a
+ * character reference is the character it names, as it is to the quotation
+ * reader. A stop is `unsure` when what follows it is no sure start of a
+ * sentence (sentenceStart); one that runs on is not yielded. A stop that is an
  * abbreviation or an initial is not told apart here (endsSentence does).
- * A stop that a lower-case or uncased letter follows (`the U.S. government`,
- * `van Leeuwen wrote`) is yielded too, as `unsure`: it ends no sentence, but
- * the reader cannot tell that it does not.
  */
 function* sentenceStops(md: string, from: number, to: number): Generator<{ at: number; boundary: number; unsure: boolean }> {
   const stop = /[.!?]/g;
@@ -1912,26 +1935,28 @@ function* sentenceStops(md: string, from: number, to: number): Generator<{ at: n
       next += space.width;
     }
     if (next === boundary || next >= to) continue;
-    const first = printedAt(md, next).char;
-    if (!CONTINUES_SENTENCE.test(first)) yield { at: m.index, boundary, unsure: false };
-    else if (/[\p{L}\p{M}]/u.test(first)) yield { at: m.index, boundary, unsure: true };
+    const start = sentenceStart(md, next, to);
+    if (start !== 'runs-on') yield { at: m.index, boundary, unsure: start === 'unsure' };
   }
 }
 
-// The start of a list item, in a block quote or not, indented or not: a
-// bullet, or a number, letter or roman numeral (Pandoc's fancy lists) with a
-// closing bracket or stop, or in brackets. Each item is a sentence of its own,
-// with or without a stop at the end of the one before. A line that starts with
-// an initial (`J. Smith`) reads as an item too: a wrong split blocks, a missed
-// one lets a credit run into the next item.
-const ITEM_NUMBER = String.raw`(?:\d{1,9}|[a-zA-Z]|[ivxIVX]{2,4}|#)`;
-const ITEM_START = new RegExp(String.raw`^[ \t]*(?:>[ \t]*)*(?:[-*+]|\(${ITEM_NUMBER}\)|${ITEM_NUMBER}[.)])[ \t]+`, 'gmu');
+// The marker of a list item, as Pandoc reads one (`-`, `*`, `+`; a number, a
+// lower-case letter or a roman numeral with `.` or `)` or in brackets; the
+// same in capitals but for a single capital with `.`, which is an initial
+// unless two spaces follow: `A. Smith`).
+const LOWER_ITEM = String.raw`(?:\d{1,9}|[a-z]|[ivx]{2,4}|#)`;
+const UPPER_ITEM = String.raw`(?:[A-Z]|[IVX]{2,4})`;
+const LIST_ITEM_MARKER = String.raw`(?:[-*+]|\(${LOWER_ITEM}\)|${LOWER_ITEM}[.)]|\(${UPPER_ITEM}\)|${UPPER_ITEM}\)|[IVX]{2,4}\.|[A-Z]\.(?=[ \t]{2}))`;
+// A line that starts one, in a block quote or not, indented or not.
+const ITEM_START = new RegExp(String.raw`^[ \t]*(?:>[ \t]*)*${LIST_ITEM_MARKER}[ \t]+`, 'gmu');
+const FIRST_LINE_ITEM = new RegExp(ITEM_START.source, 'muy');
 
 /**
  * The sentence of `md` that holds [start, end), as [sentenceStart, sentenceEnd).
- * A sentence never crosses a blank line, and a list item starts one. A full
- * stop inside a citation (`p. 5`), after an abbreviation or initial, or inside
- * [start, end) itself does not end one.
+ * A sentence never crosses a blank line, and an item of a list starts one. A
+ * full stop inside a citation (`p. 5`), after an abbreviation or initial, or
+ * inside [start, end) itself does not end one, and one a sure start of a
+ * sentence does not follow (sentenceStart) ends none.
  */
 export function sentenceSpan(
   md: string,
@@ -1953,11 +1978,17 @@ export function sentenceSpan(
     if (boundary <= start) s = boundary;
     else if (at >= end) { e = boundary; break; }
   }
-  ITEM_START.lastIndex = paraStart;
-  for (let m = ITEM_START.exec(md); m !== null && m.index < e; m = ITEM_START.exec(md)) {
-    if (m.index === paraStart || masked(m.index - 1)) continue;
-    if (m.index <= start) s = Math.max(s, m.index);
-    else if (m.index > end) { e = Math.min(e, m.index); break; }
+  // Each item of a list is a sentence of its own, with a stop before it or
+  // none. Pandoc reads a marker as an item only in a block whose first line is
+  // one (`text` and then `- more` is one paragraph).
+  FIRST_LINE_ITEM.lastIndex = paraStart;
+  if (FIRST_LINE_ITEM.test(md)) {
+    ITEM_START.lastIndex = paraStart;
+    for (let m = ITEM_START.exec(md); m !== null && m.index < e; m = ITEM_START.exec(md)) {
+      if (m.index === paraStart || masked(m.index - 1)) continue;
+      if (m.index <= start) s = Math.max(s, m.index);
+      else if (m.index > end) { e = Math.min(e, m.index); break; }
+    }
   }
   return [s, e];
 }
@@ -2979,6 +3010,7 @@ function printedBetween(md: string, from: number, to: number): string {
 }
 
 // Every character that closes a quotation some mark opens.
+const OPENING_MARKS: ReadonlySet<string> = new Set(Object.keys(QUOTE_MARKS));
 const CLOSING_MARKS: ReadonlySet<string> = new Set(Object.values(QUOTE_MARKS).flatMap((mark) => [...mark.closers]));
 // What may stand between a stop and the space that follows it, after the
 // stop's own words: a closing mark, a closing bracket or an emphasis
@@ -3397,11 +3429,11 @@ function ambiguousCredit(
 
 /**
  * Whether a stop that may end a sentence stands between `from` and `to`: one
- * that a lower-case letter follows (`made a point. van Leeuwen wrote`, `the
- * U.S. government`), which the reader takes for no sentence end because an
- * abbreviation it does not know (`Ph.D. students`) looks the same. Not one in
- * a citation, in a quotation or in a short parenthesis, or after an
- * abbreviation it knows.
+ * that no sure start of a sentence follows (sentenceStart: `made a point. van
+ * Leeuwen wrote`, `of Acme Inc. (the sponsor)`, `the U.S. government`), which
+ * the reader takes for no sentence end because an abbreviation it does not
+ * know (`Ph.D. students`) looks the same. Not one in a citation, in a
+ * quotation or in a short parenthesis, or after an abbreviation it knows.
  */
 function unsureStopBetween(md: string, from: number, to: number, cites: readonly Citation[], earlier: readonly Quote[]): boolean {
   const parens = [...md.slice(from, to).matchAll(SHORT_PARENS)].map((m) => [from + m.index, from + m.index + m[0].length] as const);
