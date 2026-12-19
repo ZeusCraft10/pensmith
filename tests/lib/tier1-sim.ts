@@ -42,7 +42,7 @@ export type WorkerModel = (prompt: PromptParts, action: AgentAction) => unknown;
 /** One step the simulator took, with what came of it. */
 export type Tier1Step =
   | { action: RunAction; cli: CliStreams }
-  | { action: AgentAction; submit: CliStreams }
+  | { action: AgentAction; guard: 'allow'; submit: CliStreams }
   | { action: StopAction };
 
 /** A command the simulator ran, and which form of the CLI ran it. */
@@ -114,7 +114,7 @@ export function playTier1(root: string, { model, until, maxSteps = 12 }: Tier1Op
         break;
       case 'agent':
         work(root, action, model);
-        steps.push({ action, submit: run('bundle', ['submit', action.id]) });
+        steps.push({ action, guard: 'allow', submit: run('bundle', ['submit', action.id]) });
         break;
       case 'stop':
         steps.push({ action });

@@ -26,14 +26,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { scriptedCli } from './lib/cli-env.js';
-import { assertSamePaper, assertSameTrace, traceOf, type LeftOut, type TraceLine } from './lib/assert-tier-equivalent.js';
+import { assertSamePaper, assertSameTrace, type LeftOut, type TraceLine } from './lib/assert-tier-equivalent.js';
 import { costRows } from './lib/cost-ledger.js';
 import { draftAnswer } from './lib/draft-script.js';
-import { egressLines, egressLogOf } from './lib/egress-log.js';
 import { actionLines } from './lib/files.js';
 import { newPaper, sectionDir, statusOf } from './lib/planned-paper.js';
 import { playTier1 } from './lib/tier1-sim.js';
-import { printed } from './lib/worker-answer.js';
 
 const GENERATOR = fileURLToPath(new URL('./lib/draft-generator.ts', import.meta.url));
 
@@ -52,15 +50,15 @@ const LEFT_OUT: LeftOut = {
     'COSTS.jsonl': 'the ledger of what a model was asked: a terminal asks one, Claude Code\'s pensmith asks none (asserted below)',
   },
   fields: [
-    { name: 'time', in: 'EGRESS.log', why: 'when a request was made' },
-    { name: 'verified_at', in: 'sections/', why: 'when the section was verified' },
-    { name: 'issued_at', in: 'actions/', why: 'when the action was issued' },
-    { name: 'closed_at', in: 'actions/', why: 'when the action was closed' },
-    { name: 'id', in: 'actions/', why: 'the action\'s own random id' },
-    { name: 'token', in: 'actions/', why: 'the random name of the action\'s work folder' },
-    { name: 'nonce_sha256', in: 'actions/', why: 'the hash of a random nonce' },
-    { name: 'brief_sha256', in: 'actions/', why: 'the hash of a brief that holds the action\'s id, its nonce and its output path' },
-    { name: 'output_sha256', in: 'actions/', why: 'the hash of an answer that holds the action\'s id and its nonce' },
+    { name: 'time', topLevel: true, in: 'EGRESS.log', why: 'when a request was made' },
+    { name: 'verified_at', topLevel: true, in: 'sections/', why: 'when the section was verified' },
+    { name: 'issued_at', topLevel: true, in: 'actions/', why: 'when the action was issued' },
+    { name: 'closed_at', topLevel: true, in: 'actions/', why: 'when the action was closed' },
+    { name: 'id', topLevel: true, in: 'actions/', why: 'the action\'s own random id' },
+    { name: 'token', topLevel: true, in: 'actions/', why: 'the random name of the action\'s work folder' },
+    { name: 'nonce_sha256', topLevel: true, in: 'actions/', why: 'the hash of a random nonce' },
+    { name: 'brief_sha256', topLevel: true, in: 'actions/', why: 'the hash of a brief that holds the action\'s id, its nonce and its output path' },
+    { name: 'output_sha256', topLevel: true, in: 'actions/', why: 'the hash of an answer that holds the action\'s id and its nonce' },
   ],
   sections: [
     { name: 'Pass-2', in: 'sections/', why: 'claim support: a terminal asks a model, Claude Code\'s pensmith says "not judged" (asserted below)' },
@@ -121,7 +119,8 @@ test('drafting section 1: the Tier-1 simulator and the Tier-2 runner give the sa
   ]);
   const [agent, run] = played.steps;
   assert.ok(agent && agent.action.type === 'agent' && 'submit' in agent, 'the first step is the drafter');
-  assert.deepEqual(printed(agent.submit), { accepted: true, gaps: 0 });
+  assert.equal(agent.guard, 'allow', 'the plugin\'s guard let the worker write its answer before it was submitted');
+  assert.deepEqual(JSON.parse(agent.submit.stdout), { accepted: true, gaps: 0 }, agent.submit.stdout + agent.submit.stderr);
   assert.ok(run && 'cli' in run && run.cli.status === 0, 'verify ran');
   assert.equal(asked, 1, 'the model was asked once');
 
@@ -147,7 +146,7 @@ test('drafting section 1: the Tier-1 simulator and the Tier-2 runner give the sa
   assertSameTrace(both, trace2.filter(isAgent), 'the drafter');
   // What each side wrote beyond that is named, once.
   assert.deepEqual(trace2.filter((l) => !isAgent(l)), [], 'a terminal\'s verbs write no line for a step they run themselves');
-  assert.deepEqual(traceOf(trace1.filter((l) => !isAgent(l))), TIER_1_ONLY);
+  assert.deepEqual(trace1.filter((l) => !isAgent(l)).map(({ event, type, verb, args, section }) => ({ event, type, verb, args, section })), TIER_1_ONLY);
 
   // The same paper.
   assert.equal(readFileSync(join(sectionDir(tier1, 1, 'arrays'), 'DRAFT.md'), 'utf8'), DRAFT);
@@ -157,9 +156,9 @@ test('drafting section 1: the Tier-1 simulator and the Tier-2 runner give the sa
   // Where they differ by design: a terminal asks a model and keeps its costs, and Claude Code's pensmith asks none.
   assert.ok(!existsSync(join(tier1, '.paper', 'COSTS.jsonl')), 'Tier 1 has no cost ledger: it called no model');
   assert.ok(costRows(tier2).length >= 1, 'Tier 2 has a ledger of its model calls');
-  const egress = egressLines(egressLogOf(tier1));
+  const egress = readFileSync(join(tier1, '.paper', 'EGRESS.log'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>);
   assert.ok(egress.length > 0, 'verify made requests, so the check below has lines to look at');
-  assert.deepEqual(egress.filter((l) => l.purpose === 'model' || l.host === 'api.anthropic.com'), [], 'Tier 1 sent no request to a model');
+  assert.deepEqual(egress.filter((l) => l['purpose'] === 'model' || l['host'] === 'api.anthropic.com'), [], 'Tier 1 sent no request to a model');
 
   // Claim support is not judged in Tier 1 and is judged in Tier 2, and neither is a section with no row.
   const notJudged = claimSupport(tier1);

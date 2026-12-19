@@ -97,15 +97,16 @@ export function assertSameTrace(tier1: readonly TraceLine[], tier2: readonly Tra
 
 /** Something two papers may differ in, with where and why. */
 export interface LeftOutName {
-  /**
-   * The name of a field of the file's own top-level object (of each line of a
-   * log), or the start of a markdown section's `## ` heading. A field of that
-   * name nested deeper down is compared: a name such as `id` must not also
-   * hide a meaningful `id` a later record nests.
-   */
+  /** A JSON field's name, or the start of a markdown section's `## ` heading. */
   name: string;
   /** The path under .paper/ it is left out in, or the start of it (a folder); everywhere when absent. */
   in?: string;
+  /**
+   * A field is left out of the file's own top-level object (of each line of a
+   * log) only, so a field of that name nested deeper down is compared. Without
+   * it a name such as `id` would also hide a meaningful `id` a later record nests.
+   */
+  topLevel?: boolean;
   why: string;
 }
 
@@ -113,7 +114,7 @@ export interface LeftOutName {
 export interface LeftOut {
   /** Files, by path under .paper/, not compared at all (a trace has its own comparison). */
   files: Record<string, string>;
-  /** Fields of a JSON file or of a log's lines, dropped from its top level. */
+  /** Fields of a JSON file or of a log's lines, dropped wherever they occur there (or at the top only, when the entry says so). */
   fields: LeftOutName[];
   /** Markdown sections, dropped from the .md files there and from the string fields of the .json files there. */
   sections: LeftOutName[];
@@ -142,18 +143,19 @@ function withoutSections(text: string, names: readonly LeftOutName[], dropped: D
 function reduced(value: unknown, rel: string, left: LeftOut, dropped: Dropped): unknown {
   const fields = applying(left.fields, rel);
   const sections = applying(left.sections, rel);
-  const walk = (v: unknown): unknown => {
+  const walk = (v: unknown, depth: number): unknown => {
     if (typeof v === 'string') return withoutSections(v, sections, dropped);
-    if (Array.isArray(v)) return v.map(walk);
-    if (v !== null && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]));
+    if (Array.isArray(v)) return v.map((x) => walk(x, depth + 1));
+    if (v !== null && typeof v === 'object') {
+      return Object.fromEntries(Object.entries(v).flatMap(([k, x]): Array<[string, unknown]> => {
+        const named = fields.find((f) => f.name === k && (f.topLevel !== true || depth === 0));
+        if (named !== undefined) dropped.fields.add(named);
+        return named === undefined ? [[k, walk(x, depth + 1)]] : [];
+      }));
+    }
     return v;
   };
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return walk(value);
-  return Object.fromEntries(Object.entries(value).flatMap(([k, x]): Array<[string, unknown]> => {
-    const named = fields.find((f) => f.name === k);
-    if (named !== undefined) dropped.fields.add(named);
-    return named === undefined ? [[k, walk(x)]] : [];
-  }));
+  return walk(value, 0);
 }
 
 /** A file's content as compared: parsed JSON or JSON lines reduced, markdown without the named sections, else its text. */

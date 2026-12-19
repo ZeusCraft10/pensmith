@@ -163,17 +163,36 @@ test('assertSamePaper: a field left out of one folder is still compared in anoth
   assert.throws(() => assertSamePaper(a, paperWith(files({ 'sections/01-a/META.json': JSON.stringify({ token: 'y' }) })), LEFT), /META\.json differs/);
 });
 
-test('assertSamePaper: a field is left out of the top level only and is still compared where it is nested', () => {
+test('assertSamePaper: a field left out as a top-level one is still compared where it is nested', () => {
   const record = (nested: string): string => JSON.stringify({ id: 'a-1f9c2ab4', role: 'section-drafter', token: 'aa', binding: { id: nested } });
-  const left: LeftOut = { ...LEFT, fields: [...LEFT.fields, { name: 'id', in: 'actions/', why: 'the action\'s own random id' }] };
+  const top = { name: 'id', in: 'actions/', topLevel: true, why: 'the action\'s own random id' };
+  const left: LeftOut = { ...LEFT, fields: [...LEFT.fields, top] };
   const path = 'actions/sections/01-a/section-drafter-01-a-1f9c2ab4.json';
   const a = paperWith(files({ [path]: record('outline') }));
   // The record's own id differs between the papers and is left out; the id inside `binding` is a name both must agree on.
   assert.doesNotThrow(() => assertSamePaper(a, paperWith(files({ [path]: record('outline').replace('a-1f9c2ab4', 'b-00000000') })), left));
   assert.throws(() => assertSamePaper(a, paperWith(files({ [path]: record('methods') })), left), /section-drafter-01-a\.json differs/);
-  // A name left out that only occurs nested is a name for something that did not differ.
+  // Without the flag the nested one is dropped too, which is what the flag is for.
+  assert.doesNotThrow(() => assertSamePaper(a, paperWith(files({ [path]: record('methods') })), { ...LEFT, fields: [...LEFT.fields, { ...top, topLevel: false }] }));
+  // A name left out as a top-level field that only occurs nested is a name for something that did not differ.
   const nestedOnly = JSON.stringify({ role: 'section-drafter', token: 'aa', binding: { id: 'x' } });
   assert.throws(() => assertSamePaper(paperWith(files({ [path]: nestedOnly })), paperWith(files({ [path]: nestedOnly })), left), /the field id is left out of actions\/ and no file there holds it/);
+});
+
+test('assertSamePaper: a field left out without the top-level flag is left out wherever it occurs, in a nested object and in the elements of a top-level array', () => {
+  const path = 'actions/sections/01-a/section-drafter-01-a-1f9c2ab4.json';
+  const left: LeftOut = { ...LEFT, fields: [...LEFT.fields, { name: 'id', in: 'actions/', why: 'an id' }] };
+  const record = (own: string, nested: string): string => JSON.stringify({ id: own, role: 'section-drafter', token: 'aa', binding: { id: nested } });
+  // Nested or not, the name hides what it names.
+  assert.doesNotThrow(() => assertSamePaper(paperWith(files({ [path]: record('a', 'x') })), paperWith(files({ [path]: record('b', 'y') })), left));
+  // A name that occurs only nested is found there.
+  const nestedOnly = (id: string): string => JSON.stringify({ role: 'section-drafter', token: 'aa', binding: { id } });
+  assert.doesNotThrow(() => assertSamePaper(paperWith(files({ [path]: nestedOnly('x') })), paperWith(files({ [path]: nestedOnly('y') })), left));
+  // So is one in the elements of a file that is an array.
+  const array = (id: string): string => JSON.stringify([{ id, role: 'section-drafter', token: 'aa' }]);
+  assert.doesNotThrow(() => assertSamePaper(paperWith(files({ [path]: array('a') })), paperWith(files({ [path]: array('b') })), left));
+  // What is not named is still compared in all of them.
+  assert.throws(() => assertSamePaper(paperWith(files({ [path]: array('a') })), paperWith(files({ [path]: JSON.stringify([{ id: 'a', role: 'section-planner', token: 'aa' }]) })), left), /section-drafter-01-a\.json differs/);
 });
 
 test('assertSamePaper: two files alike but for their ids cannot be paired', () => {
