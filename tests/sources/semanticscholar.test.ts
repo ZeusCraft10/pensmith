@@ -50,3 +50,33 @@ test(`missing PENSMITH_S2_API_KEY emits WARN-once and falls back to keyless mode
     if (original !== undefined) process.env['PENSMITH_S2_API_KEY'] = original;
   }
 });
+
+// Semantic Scholar answers null for what it does not hold: the abstract of
+// work it has no abstract for, a year, a DOI. A null is a value the candidate
+// schema refuses, so research dropped the whole work with a WARN. The first
+// record is Semantic Scholar's real answer (semanticscholar/null-abstract.json),
+// the second a synthetic one with a null year and DOI too
+// (semanticscholar/synthetic-null-year-and-doi.json).
+test(`${ADAPTER}.fetchById() makes a candidate of a work whose abstract is null, with no abstract`, async () => {
+  const { fetchById } = await import(`../../bin/lib/sources/${ADAPTER}.js`);
+  const { SourceCandidateSchema } = await import('../../bin/lib/schemas/source-candidate.js');
+  const c = await fetchById('DOI:10.1504/ijict.2025.10071310');
+  assert.ok(c, 'the recorded record must become a candidate');
+  const parsed = SourceCandidateSchema.safeParse(c);
+  assert.ok(parsed.success, JSON.stringify(parsed.error?.issues));
+  assert.equal(c.doi, '10.1504/ijict.2025.10071310');
+  assert.equal('abstract' in c, false, 'a work with no abstract has no abstract key');
+});
+
+test(`${ADAPTER}.fetchById() makes a candidate of a work whose year and DOI are null`, async () => {
+  const { fetchById } = await import(`../../bin/lib/sources/${ADAPTER}.js`);
+  const { SourceCandidateSchema } = await import('../../bin/lib/schemas/source-candidate.js');
+  const c = await fetchById('0000000000000000000000000000000000000001');
+  assert.ok(c, 'the synthetic record must become a candidate');
+  const parsed = SourceCandidateSchema.safeParse(c);
+  assert.ok(parsed.success, JSON.stringify(parsed.error?.issues));
+  assert.equal('doi' in c, false);
+  assert.equal(c.year, undefined);
+  assert.equal('abstract' in c, false);
+  assert.equal(c.arxiv, '2412.99998', 'its other identifiers are kept');
+});

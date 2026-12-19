@@ -1,0 +1,28 @@
+[
+  {
+    "scope": "https://api.semanticscholar.org",
+    "method": "GET",
+    "path": "/graph/v1/paper/0000000000000000000000000000000000000001?fields=title,authors,year,externalIds,abstract",
+    "status": 200,
+    "response": {
+      "paperId": "0000000000000000000000000000000000000001",
+      "externalIds": {
+        "DOI": null,
+        "ArXiv": "2412.99998",
+        "CorpusId": 1
+      },
+      "title": "Tidal heating in icy moons",
+      "year": null,
+      "authors": [
+        {
+          "authorId": "1",
+          "name": "Jane Roe"
+        }
+      ],
+      "abstract": null
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  }
+]
