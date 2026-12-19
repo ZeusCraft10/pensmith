@@ -21,10 +21,11 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { hasOpenAction, issueAgentAction } from '../bin/lib/actions/store.js';
 import { EnvelopeSchema, type Action, type AgentAction, type GateAction, type StopAction } from '../bin/lib/actions/types.js';
 import { outlineBinding } from '../bin/lib/gate-binding.js';
 import { readOutline } from '../bin/lib/outline-read.js';
@@ -34,7 +35,8 @@ import { scriptedCli } from './lib/cli-env.js';
 import { actionLines, fileHashes } from './lib/files.js';
 import { OUTLINE_HEAD, started } from './lib/paper-stages.js';
 import { proposalFor } from './lib/outline-script.js';
-import { newPaper, researchedPaper, statusOf } from './lib/planned-paper.js';
+import { PLAN_BRIEF } from './lib/plan-script.js';
+import { newPaper, ONE, researchedPaper, statusOf } from './lib/planned-paper.js';
 import { answer as writeAnswer } from './lib/worker-answer.js';
 
 const GENERATOR = fileURLToPath(new URL('./lib/draft-generator.ts', import.meta.url));
@@ -45,10 +47,10 @@ const INSIDE = { CLAUDECODE: '1' };
 /** The real CLI in `cwd`, in a terminal unless `env` says otherwise, with the scripted outline author, planner and drafter. */
 const cli = scriptedCli(GENERATOR, { PENSMITH_DRY_RUN: undefined });
 
-/** The action `next --json` hands out in `cwd`. */
-function next(cwd: string, env: Record<string, string> = INSIDE): Action {
-  const r = cli(cwd, ['next', '--json'], env);
-  assert.equal(r.status, 0, `next --json\n${r.stdout}${r.stderr}`);
+/** The action `next --json` (with `flags`) hands out in `cwd`. */
+function next(cwd: string, env: Record<string, string> = INSIDE, flags: readonly string[] = []): Action {
+  const r = cli(cwd, ['next', '--json', ...flags], env);
+  assert.equal(r.status, 0, `next --json ${flags.join(' ')}\n${r.stdout}${r.stderr}`);
   assert.equal(r.stderr, '', 'next --json says nothing on stderr');
   return EnvelopeSchema.parse(JSON.parse(r.stdout)).action;
 }
@@ -464,6 +466,15 @@ test('a table the outline check refuses is a stop of its own, not a step to run 
   assert.equal(stop.reason, 'needs_user');
   assert.match(stop.message, /counterargument/);
   assert.ok(!JSON.stringify(stop).includes(secret), 'the table\'s own words are not repeated');
+  assert.doesNotMatch(stop.message, /plugin does not edit/, 'a terminal user is not told what the plugin does');
+  // What the terminal offers to "see everything wrong with it" is the verb that shows it and changes nothing; the waiver is another offer, in its own words.
+  const seeAll = stop.user_can.find((c) => c.where === 'terminal' && /everything wrong/.test(c.say));
+  assert.deepEqual([seeAll?.verb, seeAll?.args], ['outline', []]);
+  const waiver = stop.user_can.filter((c) => c.args.includes('--no-counter'));
+  assert.equal(waiver.length, 1, JSON.stringify(stop.user_can));
+  assert.equal(waiver[0]!.where, 'terminal');
+  assert.match(waiver[0]!.say, /waive/i);
+  assert.match(waiver[0]!.say, /counterargument/i);
   const ran = cli(root, ['outline'], INSIDE);
   assert.equal(ran.status, 2, ran.stdout + ran.stderr);
   assert.ok(!gateExists(root), 'no decision is kept for a table that cannot be approved');
@@ -493,5 +504,152 @@ test('a `--yolo` on the command line inside Claude Code does not approve the kep
   assert.equal(gateOf(root).ref, ref);
   assert.equal(gateOf(root).answer, undefined);
   assert.deepEqual(approvals(root), []);
+  assert.ok(!existsSync(join(root, '.paper', 'OUTLINE.json')));
+});
+
+// ---- work for a section, while the table it would be made from is not approved ----
+
+/** What a `run` action is, as the loop reads it. */
+const runOf = (a: Action): { type: string; verb: string | undefined; args: string[] | undefined } => ({ type: a.type, verb: (a as { verb?: string }).verb, args: (a as { args?: string[] }).args });
+
+/** A planner's answer that assigns a work the library does not hold, so both attempts at it are refused. */
+const GHOST_PLAN = { assigned_sources: ['ghost2020'], claims: [], brief: PLAN_BRIEF, voice: 'plain and exact' };
+
+test('a planner action left open in a terminal is not handed out inside Claude Code while the table it plans from is not approved: the table is put to the user first', async () => {
+  const { root } = await tablePaper();
+  const open = asAgent(next(root, {}));
+  assert.equal(open.role, 'section-planner', 'a terminal plans from the table it takes in');
+
+  assert.deepEqual(runOf(next(root)), { type: 'run', verb: 'outline', args: [] });
+  assert.ok(!existsSync(join(root, '.paper', 'OUTLINE.json')));
+  const ran = cli(root, ['outline'], INSIDE);
+  assert.equal(ran.status, 3, ran.stdout + ran.stderr);
+  const gate = asGate(next(root));
+  assert.equal(gate.id, 'outline');
+  assert.equal(cli(root, ['gate', 'answer', gate.ref, 'Approve'], INSIDE).status, 0);
+  assert.equal(asAgent(next(root)).role, 'section-planner', 'once the table is the outline, planning goes on');
+});
+
+test('an answer to a section\'s planner that is written while the table is not approved is not handed in inside Claude Code either', async () => {
+  const { root } = await tablePaper();
+  const open = asAgent(next(root, {}));
+  writeAnswer(open, GHOST_PLAN);
+  assert.deepEqual(runOf(next(root, {})), { type: 'run', verb: 'submit', args: [open.id] }, 'a terminal hands it in');
+  assert.deepEqual(runOf(next(root)), { type: 'run', verb: 'outline', args: [] }, 'inside Claude Code the plan is not handed in: the table comes first');
+});
+
+test('`--retry` of a section\'s failed planner does not hand it out again inside Claude Code while the table it plans from is not approved', async () => {
+  const root = await newPaper([{ ...ONE[0]!, assigned: null }]);
+  const first = asAgent(next(root));
+  writeAnswer(first, GHOST_PLAN);
+  assert.equal(cli(root, ['submit', first.id], INSIDE).status, 0);
+  writeAnswer(asAgent(next(root)), GHOST_PLAN);
+  assert.equal(cli(root, ['submit', first.id], INSIDE).status, 1, 'the planner failed');
+  // The approved list goes, and the table the user is left with is not an outline until they say so.
+  rmSync(join(root, '.paper', 'OUTLINE.json'));
+  assert.deepEqual(runOf(next(root, INSIDE, ['--retry'])), { type: 'run', verb: 'outline', args: [] });
+});
+
+// ---- `--no-counter` ----
+
+/** A researched paper whose intake requires a counterargument section and whose table has none. */
+async function tableWithoutCounter(): Promise<string> {
+  const root = await researchedPaper(['numpy-braced', 'encode-doi'], 'required');
+  writeFileSync(join(root, '.paper', 'OUTLINE.md'), `# My Paper\n\nMy thesis.\n\n${OUTLINE_HEAD}| 1 | arrays | Array Computing | | 300 | numpy-braced |\n| 2 | genomes | Comparing Genomes | arrays | 300 | encode-doi |\n`);
+  return root;
+}
+
+test('`--no-counter` typed inside Claude Code is not the user\'s word, as `--yolo` is not: the table is refused as the stream refuses it, and says why', async () => {
+  const root = await tableWithoutCounter();
+  assert.equal(asStop(next(root)).code, 'outline_table_unusable');
+  const r = cli(root, ['outline', '--no-counter'], INSIDE);
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stderr, /counterargument/);
+  assert.match(r.stderr, /--no-counter.*terminal/s, 'it says the flag is taken in a terminal only');
+  assert.ok(!gateExists(root), 'no decision is kept for the user to approve without being told what was waived');
+  assert.ok(!existsSync(join(root, '.paper', 'OUTLINE.json')));
+
+  // In a terminal the flag is the user's own, and the table is taken in as it is.
+  const taken = cli(root, ['outline', '--no-counter']);
+  assert.equal(taken.status, 0, taken.stdout + taken.stderr);
+  assert.ok(readOutline(root).ok);
+});
+
+test('a proposal kept in a terminal under `--no-counter` is applied under it when the answer is given inside Claude Code', async () => {
+  const root = await researchedPaper(['numpy-braced', 'encode-doi'], 'required');
+  assert.equal(cli(root, ['outline', '--no-counter']).status, 3);
+  assert.equal(gateOf(root).args['no-counter'], true);
+  const gate = asGate(next(root));
+  const answered = cli(root, ['gate', 'answer', gate.ref, 'Approve'], INSIDE);
+  assert.equal(answered.status, 0, answered.stdout + answered.stderr);
+  assert.equal(readFileSync(join(root, '.paper', 'OUTLINE.md'), 'utf8'), RENDERED);
+});
+
+test('`--retry` of an outline author that failed under `--no-counter` and `--force` asks again under both, and an open action is told from another by its waiver', async () => {
+  const root = await researchedPaper(['numpy-braced', 'encode-doi'], 'required');
+  const ghost = { ...PROPOSAL, sections: PROPOSAL.sections.map((s, i) => (i === 1 ? { ...s, assigned_sources: ['ghost2020'] } : s)) };
+  const failed = cli(root, ['outline', '--no-counter', '--force'], { PENSMITH_TEST_OUTLINES: JSON.stringify([ghost, ghost]) });
+  assert.equal(failed.status, 2, failed.stdout + failed.stderr);
+
+  const retried = asAgent(next(root, INSIDE, ['--retry']));
+  assert.equal(retried.role, 'outline-author');
+  assert.equal(retried.attempt, 1);
+  const record = JSON.parse(readFileSync(join(root, '.paper', 'actions', 'paper', `${retried.id}.json`), 'utf8')) as Record<string, unknown>;
+  assert.deepEqual([record['status'], record['no_counter'], record['force']], ['open', true, true]);
+  assert.match(readFileSync(retried.brief, 'utf8'), /optional/i, 'the brief it was given says the counterargument section is optional');
+
+  // The store tells that open action from one asked for without the waiver.
+  assert.equal(hasOpenAction(root, 'outline-author', null, true, true), true);
+  assert.equal(hasOpenAction(root, 'outline-author', null, true, false), false);
+});
+
+test('an open action is told from another by the waiver it was asked under', async () => {
+  const root = await researchedPaper(['numpy-braced', 'encode-doi'], 'required');
+  const issued = await issueAgentAction(root, { role: 'outline-author', section: null, force: false, noCounter: true });
+  assert.ok(issued.ok, JSON.stringify(issued));
+  assert.equal(hasOpenAction(root, 'outline-author', null, false, true), true);
+  assert.equal(hasOpenAction(root, 'outline-author', null, false, false), false);
+});
+
+// ---- the verb and its dry run say one thing ----
+
+test('an answer that no longer applies is refused with no model asked, and the dry run says it would run the verb, not that it is refused for needing a model', async () => {
+  const root = await researchedPaper();
+  proposed(root);
+  const file = join(root, '.paper', 'gates', 'outline.json');
+  const record = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+  record['answer'] = { options: ['approve'], answered_at: new Date().toISOString() };
+  writeFileSync(file, JSON.stringify(record, null, 2));
+  // The intake changes, so the answer is for a proposal made before it.
+  const intake = join(root, '.paper', 'INTAKE.json');
+  writeFileSync(intake, readFileSync(intake, 'utf8').replace('array programming and genomes', 'array programming, and genomes'));
+
+  const dry = cli(root, ['outline', '--dry-run'], INSIDE);
+  assert.equal(dry.status, 0, dry.stdout + dry.stderr);
+  assert.doesNotMatch(dry.stdout, /would be refused here/, dry.stdout);
+  assert.match(dry.stdout, /would run `pensmith outline`/);
+
+  const ran = cli(root, ['outline'], INSIDE);
+  assert.equal(ran.status, 2, ran.stdout + ran.stderr);
+  assert.match(ran.stderr, /proposed for an earlier intake or outline/);
+  assert.doesNotMatch(ran.stderr, /calls no model/);
+});
+
+// ---- what is said of a table that waits ----
+
+test('a table that waits for approval is called one, by `status` and by the refusal of an answer that no longer applies', async () => {
+  const { root, md } = await tablePaper();
+  assert.equal(cli(root, ['outline'], INSIDE).status, 3);
+  const status = cli(root, ['status'], INSIDE);
+  assert.match(status.stdout, /a table of sections in OUTLINE\.md waits for your approval/);
+  assert.doesNotMatch(status.stdout, /a proposed outline waits/);
+
+  // An answer is given, and then the table is edited: it is for a table that has changed.
+  const ref = gateOf(root).ref;
+  writeFileSync(join(root, '.paper', 'OUTLINE.md'), md.replace('Comparing Genomes', 'Genomes Compared'));
+  const stale = cli(root, ['gate', 'answer', ref, 'Approve'], INSIDE);
+  assert.equal(stale.status, 2, stale.stdout + stale.stderr);
+  assert.match(stale.stderr, /answer was for a table that has changed/);
+  assert.doesNotMatch(stale.stderr, /for a new proposal/);
   assert.ok(!existsSync(join(root, '.paper', 'OUTLINE.json')));
 });

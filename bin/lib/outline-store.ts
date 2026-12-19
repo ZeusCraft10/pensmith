@@ -75,11 +75,14 @@ export interface OutlineRules {
   counterargumentRequired: boolean;
 }
 
+/** What `outlineProblems` says when the paper needs a counterargument section and the outline has none: kept whole, so a caller can tell this problem from the rest. */
+export const COUNTERARGUMENT_PROBLEM = 'the paper needs a counterargument and rebuttal section, and no section is marked as one';
+
 /** Every reason `outline` cannot be the paper's section list; empty when it can. */
 export function outlineProblems(outline: { title: string; sections: readonly CheckedSection[] }, rules: OutlineRules): string[] {
   const problems = listProblems(outline.title, outline.sections);
   if (rules.counterargumentRequired && !outline.sections.some((s) => s.counterargument === true)) {
-    problems.push('the paper needs a counterargument and rebuttal section, and no section is marked as one');
+    problems.push(COUNTERARGUMENT_PROBLEM);
   }
   if (rules.libraryKeys) problems.push(...sourceProblems(outline.sections, rules.libraryKeys));
   return problems;

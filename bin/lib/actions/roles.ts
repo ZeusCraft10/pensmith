@@ -396,7 +396,8 @@ interface OutlineContext {
 const OUTLINE_REFUSALS: Record<OutlineRefusalCode, Refusal> = {
   outline_exists: {
     reason: 'blocked',
-    why: 'the paper already has an outline, and nothing was changed.',
+    // An outline in order, or a table of sections in OUTLINE.md that is not approved yet: either is what a proposal would replace.
+    why: 'OUTLINE.md already holds the paper\'s outline or a table of sections, and nothing was changed.',
     userCan: [continueOn(), whereAmI()],
   },
   library_unreadable: {

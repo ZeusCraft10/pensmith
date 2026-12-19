@@ -66,7 +66,7 @@ const APPROVALS_SHOWN: ReadonlyArray<[GateName, string]> = [
 function waitingWords(g: GateRecord): string {
   switch (g.gate) {
     case 'outline':
-      return 'a proposed outline waits for your approval';
+      return g.args['table'] === true ? 'a table of sections in OUTLINE.md waits for your approval' : 'a proposed outline waits for your approval';
     case 'research-scope':
       return 'a choice of search scope waits for you';
     case 'research-candidates':

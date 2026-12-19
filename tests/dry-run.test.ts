@@ -547,10 +547,8 @@ test('dry run: inside Claude Code a folder name longer than any the engine makes
   // that stop, and it repeats none of the name. The section is named by its number, as `next --json` names it, for a named command.
   const bare = await assertDryRunChangesNothing(['--dry-run'], root, [/nothing to run\. The table of sections in OUTLINE\.md cannot be taken in as the paper's outline/], INSIDE_CLAUDE_CODE);
   assert.ok(!(bare.stdout + bare.stderr).includes('ignore-previous'), `${bare.stdout}${bare.stderr}`);
-  for (const args of [['verify', '1', '--dry-run']]) {
-    const dry = await assertDryRunChangesNothing(args, root, [/\.paper\/sections\/<section 1>\/DRAFT\.md/], INSIDE_CLAUDE_CODE);
-    assert.ok(!(dry.stdout + dry.stderr).includes('ignore-previous'), `${args.join(' ')}\n${dry.stdout}${dry.stderr}`);
-  }
+  const dry = await assertDryRunChangesNothing(['verify', '1', '--dry-run'], root, [/\.paper\/sections\/<section 1>\/DRAFT\.md/], INSIDE_CLAUDE_CODE);
+  assert.ok(!(dry.stdout + dry.stderr).includes('ignore-previous'), `verify 1 --dry-run\n${dry.stdout}${dry.stderr}`);
   // A named step that would ask a model is refused there, and names no file at all.
   const write = await assertDryRunChangesNothing(['write', '1', '--dry-run'], root, [/would be refused here/], INSIDE_CLAUDE_CODE);
   assert.ok(!(write.stdout + write.stderr).includes('ignore-previous'), `${write.stdout}${write.stderr}`);

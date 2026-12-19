@@ -186,11 +186,12 @@ export function scopeRecords(paperRoot: string, sectionFolder: string | null): A
 }
 
 /**
- * Whether an action of `role`, asked with `force`, is open in one scope: a
- * section's folder name, or null for the paper's own.
+ * Whether an action of `role`, asked with `force` and, for the outline
+ * author, under the waiver `noCounter`, is open in one scope: a section's
+ * folder name, or null for the paper's own.
  */
-export function hasOpenAction(paperRoot: string, role: string, sectionFolder: string | null, force: boolean): boolean {
-  return scopeRecords(paperRoot, sectionFolder).some((r) => r.status === 'open' && r.role === role && r.force === force);
+export function hasOpenAction(paperRoot: string, role: string, sectionFolder: string | null, force: boolean, noCounter = false): boolean {
+  return scopeRecords(paperRoot, sectionFolder).some((r) => r.status === 'open' && r.role === role && r.force === force && (r.no_counter === true) === noCounter);
 }
 
 /** Every record of the paper, of every scope: the paper's own, then each section's. */

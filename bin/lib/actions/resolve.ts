@@ -61,8 +61,12 @@
 // Inside Claude Code the table in OUTLINE.md is no outline until the user has
 // approved it: a table with no OUTLINE.json beside it, or one edited after
 // OUTLINE.json was written, comes first as `run outline`, which keeps it for
-// the user's answer, whichever step the router would go on to. A table that
-// the outline's own checks refuse is a stop that says what is wrong.
+// the user's answer, whichever step the router would go on to. So does work
+// for a section that an earlier run left open, or that --retry asks for
+// again: a plan or a draft is not handed out, nor the answer to one handed
+// in, while the table it would come from is not the user's approved outline.
+// A table that the outline's own checks refuse is a stop that says what is
+// wrong.
 //
 // The other steps that need a model (new, research, the repair of a
 // flagged citation, and the request to keep a retracted source) are not issued
@@ -366,9 +370,20 @@ function openAction(paperRoot: string): Resolved | null {
   if (open === null) return null;
   const folder = open.section?.folder ?? null;
   if (answerWritten(outputFile(paperRoot, open))) {
-    return withoutDecision(run('submit', [open.id], `An answer to the work for a model on ${workWhere(open.section)} is written, and is handed in next.`), folder);
+    return afterTable(paperRoot, withoutDecision(run('submit', [open.id], `An answer to the work for a model on ${workWhere(open.section)} is written, and is handed in next.`), folder));
   }
-  return withoutDecision(pendingAgent(open.role, open.section, open.force, open.no_counter === true), folder);
+  return afterTable(paperRoot, withoutDecision(pendingAgent(open.role, open.section, open.force, open.no_counter === true), folder));
+}
+
+/**
+ * `work`, or for work on a section (a plan or a draft, or the hand-in of its
+ * answer) the step for the table it would be made from, when the user has not
+ * approved that table (unapprovedTable). Work on the paper as a whole is not
+ * held back: an outline author's own action is what the table, once there,
+ * supersedes.
+ */
+function afterTable(paperRoot: string, work: Resolved): Resolved {
+  return work.section === null ? work : unapprovedTable(paperRoot) ?? work;
 }
 
 /** The stop for a section number the outline does not have. Names no step: there is no section for one. */
@@ -393,11 +408,13 @@ async function retried(paperRoot: string, opts: ResolveActionOptions): Promise<R
   const decision = await routerDecision(paperRoot, opts);
   // The router's own step first, when its last action failed. A citation repair is not a model's work of the stream's.
   if (decision.verb === 'outline') {
-    if (failedWork(paperRoot, 'outline-author', null)) return { action: pendingAgent('outline-author', null, false), section: null, decision };
+    // Asked for as it was: under the same --force and --no-counter, or a record made for one flag would be taken for another's.
+    const last = failedWork(paperRoot, 'outline-author', null);
+    if (last) return { action: pendingAgent('outline-author', null, last.force, last.no_counter === true), section: null, decision };
   } else if (decision.verb === 'write' || (decision.verb === 'plan' && decision.revise !== true)) {
     const role = decision.verb === 'write' ? 'section-drafter' : 'section-planner';
     const section = { n: decision.n, slug: decision.slug, folder: sectionFolderName(decision.n, decision.slug, paperRoot) };
-    if (failedWork(paperRoot, role, section.folder)) return { action: pendingAgent(role, section, decision.force === true), section: section.folder, decision };
+    if (failedWork(paperRoot, role, section.folder)) return afterTable(paperRoot, { action: pendingAgent(role, section, decision.force === true), section: section.folder, decision });
   }
   const records = allActionRecords(paperRoot);
   // The outline is read once, and only for a failed record of a section.
@@ -421,7 +438,7 @@ async function retried(paperRoot: string, opts: ResolveActionOptions): Promise<R
       user_can: [continueOn(), whereAmI()],
     });
   }
-  return withoutDecision(pendingAgent(failed.role, failed.section, failed.force), failed.section?.folder ?? null);
+  return afterTable(paperRoot, withoutDecision(pendingAgent(failed.role, failed.section, failed.force, failed.no_counter === true), failed.section?.folder ?? null));
 }
 
 /** The action for a step the user asked for by name. */
@@ -470,7 +487,9 @@ const TABLE_PROBLEMS: Record<TableProblemKind, string> = {
  * The stop for a table the outline's checks refuse. Says what is wrong in
  * the engine's words, one sentence for each kind of problem and none of the
  * table's own text, and that the user changes the file; the step that shows
- * every problem, with the table's own words, is the terminal's.
+ * every problem, with the table's own words, is the terminal's. For a table
+ * that lacks a counterargument section the intake asks for, the terminal
+ * also offers the waiver, as an offer of its own that says what it waives.
  */
 function tableRefused(kinds: ReadonlySet<TableProblemKind>): StopAction {
   const why = (Object.keys(TABLE_PROBLEMS) as TableProblemKind[]).filter((k) => kinds.has(k)).map((k) => TABLE_PROBLEMS[k]);
@@ -480,11 +499,16 @@ function tableRefused(kinds: ReadonlySet<TableProblemKind>): StopAction {
     code: 'outline_table_unusable',
     message:
       `The table of sections in OUTLINE.md cannot be taken in as the paper's outline: ${why.join('; ')}. ` +
-      'Change the table in .paper/OUTLINE.md yourself, in your own editor (the plugin does not edit the paper\'s files), then continue.',
+      'Change the table in .paper/OUTLINE.md in your own editor, then continue.',
     report: null,
     user_can: [
       continueOn(),
-      inTerminal('outline', kinds.has('counter') ? ['--no-counter'] : [], 'see everything wrong with it in a terminal'),
+      // The plain verb refuses the table with every problem it has, and changes nothing.
+      inTerminal('outline', [], 'see everything wrong with it, in a terminal'),
+      // A waiver is the user's to give, in their own words and in a terminal: it takes the table in as it is.
+      ...(kinds.has('counter')
+        ? [inTerminal('outline', ['--no-counter'], 'waive the counterargument section your intake asks for, and take the table in as it is, in a terminal')]
+        : []),
       whereAmI(),
     ],
   };
@@ -830,7 +854,7 @@ export async function issueResolved(paperRoot: string, resolved: Pick<Resolved, 
   const { action, refused } = resolved;
   let work: PendingAgent;
   if (action.type === 'pending_agent') work = action;
-  else if (refused !== undefined && hasOpenAction(paperRoot, refused.role, refused.section?.folder ?? null, refused.force)) work = refused;
+  else if (refused !== undefined && hasOpenAction(paperRoot, refused.role, refused.section?.folder ?? null, refused.force, refused.noCounter === true)) work = refused;
   else return action;
   const issued = await issueAgentAction(paperRoot, {
     role: work.role,

@@ -21,7 +21,7 @@ import { readLibrarySync } from './library.js';
 import { outlineRules, type OutlineChecks } from './outline-request.js';
 import { parseOutline } from './outline-parse.js';
 import { readOutline, StoredOutlineSchema, type StoredOutline } from './outline-read.js';
-import { droppedWork, numberOutline, outlineProblems, ProposedOutlineSchema, renderOutlineMd, type Outline } from './outline-store.js';
+import { COUNTERARGUMENT_PROBLEM, droppedWork, numberOutline, outlineProblems, ProposedOutlineSchema, renderOutlineMd, type Outline } from './outline-store.js';
 import { paperDir, SLUG_MAX } from './paths.js';
 import path from 'node:path';
 
@@ -116,7 +116,7 @@ export function outlineUseProblems(outline: Outline, rules: OutlineChecks): Tabl
   const problems: TableProblem[] = rules.problems.map((text) => ({ kind: 'library', text }));
   if (outline.sections.length === 0) problems.push({ kind: 'table', text: 'the table has no sections' });
   for (const text of outlineProblems(outline, rules)) {
-    problems.push({ kind: text.startsWith('the paper needs a counterargument') ? 'counter' : 'other', text });
+    problems.push({ kind: text === COUNTERARGUMENT_PROBLEM ? 'counter' : 'other', text });
   }
   const long = outline.sections.filter((s) => s.slug.length > SLUG_MAX);
   for (const s of long) problems.push({ kind: 'slug', text: `section ${s.n}: its name is longer than the ${SLUG_MAX} characters an outline holds` });
