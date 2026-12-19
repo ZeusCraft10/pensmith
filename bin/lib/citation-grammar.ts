@@ -3042,10 +3042,14 @@ function inlineAttribution(
   const inner = cites.filter((c) => c.start > start && c.end <= end);
   if (inner.length > 0) return inner.at(-1)!;
   const [s, e] = sentenceSpan(md, start, end, cites, breaks);
-  const following = cites.find((c) => c.start >= end && c.start < e);
-  if (following) return following;
   const preceding = cites.filter((c) => c.start >= s && c.end <= start);
-  return preceding.at(-1) ?? null;
+  // A work the sentence names before the quotation as its author (`@key`,
+  // `[-@key]`: the prose says who wrote the words) keeps it over a citation
+  // that only comes later in the sentence.
+  const credited = preceding.at(-1);
+  if (credited && (credited.narrative || credited.items.some((i) => i.suppressAuthor))) return credited;
+  const following = cites.find((c) => c.start >= end && c.start < e);
+  return following ?? credited ?? null;
 }
 
 /**
@@ -3054,12 +3058,14 @@ function inlineAttribution(
  * guillemets, low-high marks, corner brackets and TeX ``quotes''. A straight
  * mark opens after anything but a letter or a digit, so emphasis (`*"..."*`)
  * and a colon (`wrote:"..."`) open one. Each is attributed to the citation
- * right after it, a citation inside it, or else the nearest citation after
- * it, then before it, in the same sentence; a quotation in a citation's own
- * prefix or suffix, to that citation. A block quote takes the citation inside
- * it, a citation opening the next paragraph, or one in a paragraph that
- * introduces it with a colon. Apostrophes (`don't`, `authors'`, `'em`),
- * quote marks inside code, link titles, raw HTML and math are not quotations.
+ * right after it or a citation inside it; else, in the same sentence, to the
+ * work credited before it (`@key` or `[-@key]`, the last citation before it),
+ * else the nearest citation after it, then the nearest before it. A quotation
+ * in a citation's own prefix or suffix is attributed to that citation. A
+ * block quote takes the citation inside it, a citation opening the next
+ * paragraph, or one in a paragraph that introduces it with a colon.
+ * Apostrophes (`don't`, `authors'`, `'em`), quote marks inside code, link
+ * titles, raw HTML and math are not quotations.
  */
 export function findQuotes(md: string, cites: readonly Citation[] = findCitations(md)): Quote[] {
   // A span the grammar reads as prose may be code to Pandoc, and a quote mark

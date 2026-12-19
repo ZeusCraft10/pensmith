@@ -195,6 +195,21 @@ test('quotes: a citation before the quote in the same sentence attributes it', (
   assert.deepEqual(quotes(`Earlier work exists [@old]. Then someone wrote "${Q}".`), [[Q, []]]);
 });
 
+test('quotes: a work the sentence credits before the quotation (@key or [-@key]) keeps it over a citation later in the sentence', () => {
+  assert.deepEqual(quotes(`@a [p. 1] wrote that "${Q}", which [@b] later disputed.`), [[Q, ['a']]]);
+  assert.deepEqual(quotes(`[-@a, p. 1] wrote that "${Q}", as [@b] notes.`), [[Q, ['a']]]);
+  assert.deepEqual(quotes(`Leuchtner and colleagues [-@a, p. 1] close by announcing that "${Q}", a remark built on in [@b].`), [[Q, ['a']]]);
+  // The last citation before the quotation is the one that credits it: a
+  // plain parenthetical citation between the two takes nothing from a later one.
+  assert.deepEqual(quotes(`@a [p. 1] wrote on this [@c], and "${Q}" is noted in [@b].`), [[Q, ['b']]]);
+  // A plain bracket before the quotation, or one right after it, is as before.
+  assert.deepEqual(quotes(`Prior work [@a] differs, "${Q}", as stated in [@b].`), [[Q, ['b']]]);
+  assert.deepEqual(quotes(`Building on [@a], they wrote "${Q}" [@b].`), [[Q, ['b']]]);
+  assert.deepEqual(quotes(`Later work [@a] cites it. @b wrote "${Q}".`), [[Q, ['b']]]);
+  // Only this sentence's citations count.
+  assert.deepEqual(quotes(`@a [p. 1] wrote much. Then "${Q}", as [@b] notes.`), [[Q, ['b']]]);
+});
+
 test('quotes: single quotes, curly or straight; apostrophes are not quotes', () => {
   assert.deepEqual(quotes(`UK style: ‘${Q}’ [@k].`), [[Q, ['k']]]);
   assert.deepEqual(quotes(`Straight: '${Q}' [@k].`), [[Q, ['k']]]);
