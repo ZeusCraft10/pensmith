@@ -441,6 +441,31 @@ test('`next --json --redo 3` on a verified section issues the drafter with force
   assert.equal(statusOf(root, 3, 'genomes'), 'written', 'and the new draft goes to verify');
 });
 
+test('the open action of a redo is picked up by `write <n> --force` in a terminal, and a plain `write <n>` is refused as already drafted and leaves it open', async () => {
+  // The skill sends the user from an agent action to a terminal. For a section that already has a draft,
+  // which is every redo, the command to type there is the forced one; the refusal of the plain one says so.
+  const root = await newPaper();
+  for (const args of [['write', '1'], ['verify', '1']]) {
+    const r = cli(root, args);
+    assert.equal(r.status, 0, `${args.join(' ')}\n${r.stdout}${r.stderr}`);
+  }
+  assert.equal(statusOf(root, 1, 'arrays'), 'verified');
+  const action = asAgent(next(root, ['--redo', '1']));
+  const linesBefore = actionLines(root).length;
+
+  const plain = cli(root, ['write', '1']);
+  assert.equal(plain.status, 2, plain.stdout + plain.stderr);
+  assert.match(plain.stderr, /already drafted[^\n]*write 1 --force/, 'the refusal names the forced command');
+  assert.equal(actionLines(root).length, linesBefore, 'a refusal leaves no line in the trace');
+  assert.deepEqual(next(root, ['--redo', '1']), action, 'the action is still open, and the same');
+
+  const handedOut = actionLines(root).length;
+  const forced = cli(root, ['write', '1', '--force']);
+  assert.equal(forced.status, 0, forced.stdout + forced.stderr);
+  assert.deepEqual(actionLines(root).slice(handedOut).map((l) => [l['event'], l['id']]), [['issued', action.id], ['accepted', action.id]], 'it picked up the open action, and had it accepted');
+  assert.equal(statusOf(root, 1, 'arrays'), 'written');
+});
+
 test('`--redo` of a section with no usable plan is refused with a stop, and nothing is issued', async () => {
   const root = await newPaper([...ONE, { slug: 'encyclopedia', title: 'The DNA Encyclopedia', keys: ['encode-doi'], assigned: null }], ['numpy-braced', 'encode-doi']);
   const stop = asStop(next(root, ['--redo', '2']));

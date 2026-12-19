@@ -362,8 +362,18 @@ test('the skill says what to do with each type of action next --json hands out t
   assert.match(agent, /do not start a subagent/i);
   assert.match(agent, /kept open/);
   assert.match(agent, /pensmith write[^.]*terminal[^.]*API key/, 'drafting is sent to a terminal, with a key');
-  // And the skill no longer says drafting refuses here: the stream hands it out.
+  // A section that already has a draft (a redo, a placeholder to replace) is refused by a plain write there:
+  // the open step is picked up with --force (tests/write-action.test.ts holds the behaviour).
+  assert.match(agent, /already has a draft[^.]*--force/, 'a section with a draft is drafted again with --force');
+  assert.match(agent, /already drafted/, 'and the refusal the user meets without it is named');
+  // The project memory says the same of the interim rule.
+  const status = read('CLAUDE.md').split('\n').find((l) => l.startsWith('- since T03 the plugin cannot draft inside Claude Code')) ?? '';
+  assert.match(status, /`pensmith write <n>` in a terminal[^.]*--force[^.]*picks up the open step/, 'CLAUDE.md names --force for a section already drafted');
+  // And the skill no longer says drafting refuses here: the stream hands it out. The READMEs say it cannot be done yet, in the same words.
   assert.doesNotMatch(skill, /planning and drafting a section refuse/i);
+  const cannot = readme.split('\n').find((l) => l.startsWith('- **The plugin cannot draft inside Claude Code yet.**')) ?? '';
+  assert.doesNotMatch(cannot, /planning and drafting a section refuse/i);
+  assert.match(cannot, /planning and drafting a section cannot be done there yet/);
 });
 
 test('PRIVACY.md describes each log a paper keeps', () => {

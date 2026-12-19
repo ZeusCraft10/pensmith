@@ -66,7 +66,10 @@ expected: keep the spelling and let them answer.
    section inside Claude Code is not finished yet and that the step is kept
    open: pensmith write with the section's number, typed in their own terminal
    with an API key set as the README says, drafts it and picks up that open
-   step. Then stop: asking for the next step again hands out the same work.
+   step. A section that already has a draft (a redo the user asked for, or a
+   placeholder draft to replace) needs --force on that command, and the
+   terminal says so when it refuses the section as already drafted. Then stop:
+   asking for the next step again hands out the same work.
    Without `--json`,
    `node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs" next` is the terminal's own loop, and it refuses here.
 3. Tell the user what the step did, then repeat. The status command also says
