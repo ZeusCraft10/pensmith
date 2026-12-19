@@ -45,12 +45,13 @@ export interface CliStreams { status: number | null; stdout: string; stderr: str
  * The real CLI (bin/pensmith.ts under tsx) with the scripted model that
  * `generator` installs (a preload module, tests/lib/scripted-model.ts), on the
  * recorded registry answers. Every run shares one isolated home; `overrides`
- * are applied to its environment as in isolatedCliEnv.
+ * are applied to its environment as in isolatedCliEnv, and a run's own `env`
+ * is added to that one's (inside Claude Code: `{ CLAUDECODE: '1' }`).
  */
 export function scriptedCli(
   generator: string,
   overrides: Record<string, string | undefined> = {},
-): (cwd: string, args: readonly string[]) => CliStreams {
+): (cwd: string, args: readonly string[], env?: Record<string, string>) => CliStreams {
   const env = isolatedCliEnv({
     PENSMITH_NO_LLM: undefined,
     PENSMITH_OFFLINE: undefined,
@@ -64,10 +65,10 @@ export function scriptedCli(
     ...overrides,
   }, 'pensmith-scripted-home-');
   env['USERPROFILE'] = env['APPDATA'] = env['HOME']!;
-  return (cwd, args) => {
+  return (cwd, args, own = {}) => {
     const r = spawnSync(process.execPath, ['--import', TSX, '--import', generator, PENSMITH_TS, ...args], {
       cwd,
-      env,
+      env: { ...env, ...own },
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: 120_000,

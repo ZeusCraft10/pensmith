@@ -16,7 +16,6 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -28,50 +27,22 @@ import { importBibliography, updateLibrary } from '../bin/lib/library.js';
 import { lastCheckedOutline } from '../bin/lib/outline-read.js';
 import { numberOutline, writeOutline } from '../bin/lib/outline-store.js';
 import { renderPlan, sectionEntry } from '../bin/lib/plan-store.js';
-import { isolatedCliEnv, type CliStreams } from './lib/cli-env.js';
-import { fileHashes } from './lib/files.js';
-import { runToolHook, toolDecision } from './lib/hook.js';
-import { hookPayload, withToolPath } from './lib/hook-payload.js';
-import {
-  BENEATH_A_CAPITALISED_PAPER_FOLDER,
-  BENEATH_A_DOTTED_PAPER_FOLDER,
-  IN_A_FOLDER_NAMED_WITH_A_BACKSLASH,
-  INSIDE_ANOTHER_TOOLS_PAPER_FOLDER,
-  PAPER_LAYOUTS,
-  type PaperLayout,
-} from './lib/paper-layouts.js';
+import { scriptedCli } from './lib/cli-env.js';
+import { actionLines, fileHashes } from './lib/files.js';
+import { workerGuardDecision } from './lib/hook.js';
+import { GUARD_REFUSED_LAYOUTS, PAPER_LAYOUTS } from './lib/paper-layouts.js';
 import { corpusEntries } from './lib/verify-cli.js';
+import { answer as writeAnswer, howToAnswer, printed } from './lib/worker-answer.js';
 
-const PENSMITH_TS = fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url));
-const TSX = import.meta.resolve('tsx');
 const GENERATOR = fileURLToPath(new URL('./lib/draft-generator.ts', import.meta.url));
 
 // ---- the CLI ----
-
-const BASE = isolatedCliEnv({
-  PENSMITH_NO_LLM: undefined,
-  PENSMITH_OFFLINE: undefined,
-  PENSMITH_DRY_RUN: undefined,
-  OPENAI_API_KEY: undefined,
-  GPTZERO_API_KEY: undefined,
-  PENSMITH_CONTACT_EMAIL: undefined,
-  PENSMITH_COST_CAP_USD: undefined,
-  PENSMITH_TEST_CASSETTES: '1',
-  // complete() asks for a key before any model call; the scripted model never sends it.
-  ANTHROPIC_API_KEY: 'sk-ant-scripted-not-sent',
-}, 'pensmith-write-action-home-');
-BASE['USERPROFILE'] = BASE['APPDATA'] = BASE['HOME']!;
 
 /** Inside Claude Code: pensmith calls no model, and the session does the model's part. */
 const INSIDE = { CLAUDECODE: '1' };
 
 /** The real CLI in `cwd`, in a terminal unless `env` says otherwise, with the scripted drafter. */
-function cli(cwd: string, args: readonly string[], env: Record<string, string> = {}): CliStreams {
-  const r = spawnSync(process.execPath, ['--import', TSX, '--import', GENERATOR, PENSMITH_TS, ...args], {
-    cwd, env: { ...BASE, ...env }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120_000,
-  });
-  return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
-}
+const cli = scriptedCli(GENERATOR, { PENSMITH_DRY_RUN: undefined });
 
 /** The action `next --json` hands out in `cwd`. */
 function next(cwd: string, flags: readonly string[] = [], env: Record<string, string> = INSIDE): Action {
@@ -152,12 +123,6 @@ const sectionDir = (root: string, n: number, slug: string): string => join(root,
 const planOf = (root: string, n: number, slug: string): string => join(sectionDir(root, n, slug), 'PLAN.md');
 const statusOf = (root: string, n: number, slug: string): unknown => parseFrontmatter(readFileSync(planOf(root, n, slug), 'utf8')).frontmatter['status'];
 
-/** The lines of the paper's ACTIONS.log. */
-function actionLines(root: string): Array<Record<string, unknown>> {
-  const file = join(root, '.paper', 'ACTIONS.log');
-  return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>) : [];
-}
-
 /** The engine's record of the action `id`, under section `folder`. */
 function recordOf(root: string, folder: string, id: string): Record<string, unknown> {
   return JSON.parse(readFileSync(join(root, '.paper', 'actions', 'sections', folder, `${id}.json`), 'utf8')) as Record<string, unknown>;
@@ -165,28 +130,10 @@ function recordOf(root: string, folder: string, id: string): Record<string, unkn
 
 // ---- the worker's part ----
 
-/** What a worker reads at the end of the brief: the nonce to give back, and the file to write. */
-function howToAnswer(action: AgentAction): { nonce: string; output: string } {
-  const brief = readFileSync(action.brief, 'utf8');
-  const how = brief.slice(brief.lastIndexOf('\n# How to answer\n'));
-  const nonce = /"nonce": "([0-9a-f]{32})"/.exec(how)?.[1];
-  const output = /^Write one file: (.+)$/m.exec(how)?.[1];
-  assert.ok(nonce && output, `the brief says how to answer:\n${how}`);
-  return { nonce, output };
-}
-
-/** Write the answer a worker would write for the current attempt of `action`. */
+/** Write the answer a worker would write for the current attempt of `action`, once its brief is seen to name the output the action names. */
 function answer(action: AgentAction, result: unknown): void {
-  const { nonce, output } = howToAnswer(action);
-  assert.equal(output, action.output, 'the brief names the output the action names');
-  writeFileSync(output, JSON.stringify({ action: action.id, nonce, result }));
-}
-
-/** The one JSON line `submit` printed. */
-function submitted(r: CliStreams): Record<string, unknown> {
-  const lines = r.stdout.split('\n').filter((l) => l.length > 0);
-  assert.equal(lines.length, 1, `one line on stdout\n${r.stdout}${r.stderr}`);
-  return JSON.parse(lines[0]!) as Record<string, unknown>;
+  assert.equal(howToAnswer(action).output, action.output, 'the brief names the output the action names');
+  writeAnswer(action, result);
 }
 
 const NOT_A_DRAFT = { draft: 'Array programming underlies scientific Python [@numpy-braced].', gaps: 'none' };
@@ -224,7 +171,7 @@ test('the record\'s prompt_sha256 equals the hash of the system and user text th
 
   const r = cli(root, ['write', '1'], { PENSMITH_TEST_CALLS: calls });
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  const sent = readFileSync(calls, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as { system: string; messages: Array<{ role: string; content: string }> });
+  const sent = drafterCalls(calls);
   assert.equal(sent.length, 1, 'one call');
   const [{ system, messages }] = sent as [typeof sent[number]];
   assert.deepEqual(messages.map((m) => m.role), ['user'], 'one user turn and nothing else');
@@ -250,7 +197,7 @@ test('in a terminal a refused draft is sent back once as a request of its own, a
   assert.ok(!existsSync(join(sectionDir(root, 1, 'arrays'), 'DRAFT.md')), 'no draft was saved');
   assert.equal(statusOf(root, 1, 'arrays'), 'planned', 'the section is back where it was');
 
-  const sent = readFileSync(calls, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as { system: string; messages: Array<{ role: string; content: string }> });
+  const sent = drafterCalls(calls);
   assert.equal(sent.length, 2, 'sent back once');
   // The second request is a fresh one: the first prompt, the refused answer as data, and the repair sentence.
   assert.deepEqual(sent[1]!.messages.map((m) => m.role), ['user']);
@@ -332,7 +279,7 @@ test('a planned section gives the drafter action from `next --json`, and the sam
     assert.deepEqual(handIn.type === 'run' ? [handIn.verb, handIn.args] : handIn, ['submit', [first.id]]);
     const r = cli(root, ['submit', first.id], env);
     assert.equal(r.status, 0, r.stdout + r.stderr);
-    assert.deepEqual(submitted(r), { accepted: true, gaps: 0 });
+    assert.deepEqual(printed(r), { accepted: true, gaps: 0 });
     // And then the router's next step: the draft is verified.
     const after = next(root, [], env);
     assert.deepEqual(after.type === 'run' ? [after.verb, after.args] : after, ['verify', ['1']]);
@@ -440,7 +387,7 @@ test('`next --json --redo 3` on a verified section issues the drafter with force
   answer(action, { draft: 'Comparing genomes is the work of the cited study [@salmonella].', gaps: [] });
   const r = cli(root, ['submit', action.id]);
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.deepEqual(submitted(r), { accepted: true, gaps: 0 });
+  assert.deepEqual(printed(r), { accepted: true, gaps: 0 });
   assert.equal(readFileSync(draft, 'utf8'), 'Comparing genomes is the work of the cited study [@salmonella].\n');
   assert.equal(readFileSync(`${draft}.bak`, 'utf8'), old, 'the earlier draft is kept beside it');
   assert.equal(statusOf(root, 3, 'genomes'), 'written', 'and the new draft goes to verify');
@@ -477,14 +424,14 @@ test('an action that used up its attempts gives `stop` `failed` until `--retry`'
   answer(action, NOT_A_DRAFT);
   const first = cli(root, ['submit', action.id], INSIDE);
   assert.equal(first.status, 0, first.stdout + first.stderr);
-  assert.deepEqual(submitted(first), { accepted: false, problems: 1, next: 'repair' });
+  assert.deepEqual(printed(first), { accepted: false, problems: 1, next: 'repair' });
 
   const second = asAgent(next(root));
   assert.deepEqual([second.id, second.attempt], [action.id, 2], 'attempt 2 of the same action');
   answer(second, NOT_A_DRAFT);
   const last = cli(root, ['submit', action.id], INSIDE);
   assert.equal(last.status, 1, last.stdout + last.stderr);
-  const report = submitted(last)['report'];
+  const report = printed(last)['report'];
   assert.equal(typeof report, 'string');
   assert.equal(statusOf(root, 1, 'arrays'), 'planned');
 
@@ -531,7 +478,7 @@ test('one assigned key missing from the library: the terminal run warns as today
   const action = asAgent(next(inside));
   assert.doesNotMatch(readFileSync(action.brief, 'utf8'), /"citekey": "missing2099"/);
   answer(action, citesMissing);
-  assert.deepEqual(submitted(cli(inside, ['submit', action.id], INSIDE)), { accepted: false, problems: 1, next: 'repair' });
+  assert.deepEqual(printed(cli(inside, ['submit', action.id], INSIDE)), { accepted: false, problems: 1, next: 'repair' });
   answer(asAgent(next(inside)), citesMissing);
   const failed = cli(inside, ['submit', action.id], INSIDE);
   assert.equal(failed.status, 1, failed.stdout + failed.stderr);
@@ -561,16 +508,6 @@ test('`status` names the open drafter action, its section and its attempt, in bo
 /** A planned one-section paper made in `root`, as a layout's `fill`. */
 const plannedIn = (root: string): Promise<unknown> => paperIn(root, ONE, ['numpy-braced']);
 
-/** What the plugin's guard, as it ships, answers a worker's write of `file` in the project `root`. */
-function guardOnWrite(root: string, file: string): string {
-  return toolDecision(runToolHook({ built: 'dist/guard.mjs' }, JSON.stringify(withToolPath(hookPayload('pretooluse-write-worker-output.json', { project: root }), file)))).decision;
-}
-
-/** What it answers a worker's read of `file`. */
-function guardOnRead(root: string, file: string): string {
-  return toolDecision(runToolHook({ built: 'dist/guard.mjs' }, JSON.stringify(withToolPath(hookPayload('pretooluse-read-worker-brief.json', { project: root }), file)))).decision;
-}
-
 /**
  * What the guard answers a write at the path a drafter action of section 1
  * would answer in, with the brief beside it as the engine writes it. The
@@ -581,21 +518,14 @@ function guardOnWouldBeOutput(root: string): string {
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'BRIEF.md'), '# System\n');
   try {
-    return guardOnWrite(root, join(dir, 'OUTPUT.json'));
+    return workerGuardDecision(root, 'write', join(dir, 'OUTPUT.json'));
   } finally {
     rmSync(join(root, '.paper', 'work'), { recursive: true, force: true });
   }
 }
 
-const REFUSED_FOLDERS: PaperLayout[] = [
-  INSIDE_ANOTHER_TOOLS_PAPER_FOLDER,
-  BENEATH_A_CAPITALISED_PAPER_FOLDER,
-  ...(PAPER_LAYOUTS.includes(BENEATH_A_DOTTED_PAPER_FOLDER) ? [BENEATH_A_DOTTED_PAPER_FOLDER] : []),
-  ...(PAPER_LAYOUTS.includes(IN_A_FOLDER_NAMED_WITH_A_BACKSLASH) ? [IN_A_FOLDER_NAMED_WITH_A_BACKSLASH] : []),
-];
-
 test('inside Claude Code a paper whose folder the guard will not let the worker write in gives a stop of its own: no agent action, no work folder, nothing changed', async () => {
-  for (const layout of REFUSED_FOLDERS) {
+  for (const layout of GUARD_REFUSED_LAYOUTS) {
     const { root, cwd } = await layout.build(plannedIn);
     const before = fileHashes(join(root, '.paper'));
     const stop = asStop(next(cwd));
@@ -626,8 +556,8 @@ test('for every layout the paper search supports, the output of an issued drafte
     const action = next(cwd);
     if (action.type === 'agent') {
       issued++;
-      assert.equal(guardOnWrite(root, action.output), 'allow', `${layout.name}: the worker may write its answer`);
-      assert.equal(guardOnRead(root, action.brief), 'none', `${layout.name}: and read its brief`);
+      assert.equal(workerGuardDecision(root, 'write', action.output), 'allow', `${layout.name}: the worker may write its answer`);
+      assert.equal(workerGuardDecision(root, 'read', action.brief), 'none', `${layout.name}: and read its brief`);
       continue;
     }
     // Where the engine will not hand the work out, the guard would have refused it.

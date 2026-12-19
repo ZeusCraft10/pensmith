@@ -19,7 +19,7 @@ import { existsSync, mkdirSync, mkdtempSync, renameSync, symlinkSync, writeFileS
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 
-const STATE = JSON.stringify({ $schemaVersion: 2, paperId: 'p', createdAt: '2026-01-01T00:00:00.000Z' });
+export const STATE = JSON.stringify({ $schemaVersion: 2, paperId: 'p', createdAt: '2026-01-01T00:00:00.000Z' });
 
 /** Makes a paper in the project folder it is given. */
 export type PaperFill = (root: string) => unknown;
@@ -56,7 +56,7 @@ function layout(name: string, at: (base: string) => string, from: (root: string)
 }
 
 /** A paper kept inside a folder named .paper that is another tool's, not a paper of pensmith's. */
-export const INSIDE_ANOTHER_TOOLS_PAPER_FOLDER = layout(
+const INSIDE_ANOTHER_TOOLS_PAPER_FOLDER = layout(
   'a project inside another tool\'s .paper folder',
   (base) => join(base, '.paper', 'proj'),
   (root) => root,
@@ -64,13 +64,24 @@ export const INSIDE_ANOTHER_TOOLS_PAPER_FOLDER = layout(
 );
 
 /** A paper kept beneath a folder whose name is .paper in another letter case. */
-export const BENEATH_A_CAPITALISED_PAPER_FOLDER = layout('a project beneath a folder named .Paper', (base) => join(base, '.Paper', 'proj'), (root) => root);
+const BENEATH_A_CAPITALISED_PAPER_FOLDER = layout('a project beneath a folder named .Paper', (base) => join(base, '.Paper', 'proj'), (root) => root);
 
 /** A paper kept beneath a folder named .paper with a dot after it. Not on Windows, which drops the dot. */
-export const BENEATH_A_DOTTED_PAPER_FOLDER = layout('a project beneath a folder named .paper.', (base) => join(base, '.paper.', 'proj'), (root) => root);
+const BENEATH_A_DOTTED_PAPER_FOLDER = layout('a project beneath a folder named .paper.', (base) => join(base, '.paper.', 'proj'), (root) => root);
 
 /** A paper kept in a folder whose name holds a backslash. Only where a backslash can be in a name. */
-export const IN_A_FOLDER_NAMED_WITH_A_BACKSLASH = layout('a project in a folder whose name holds a backslash', (base) => join(base, 'back\\slash', 'proj'), (root) => root);
+const IN_A_FOLDER_NAMED_WITH_A_BACKSLASH = layout('a project in a folder whose name holds a backslash', (base) => join(base, 'back\\slash', 'proj'), (root) => root);
+
+/**
+ * The layouts in which the plugin's guard will not let a worker write where
+ * the engine would put its work (it goes by the path alone), on the system the
+ * tests run on.
+ */
+export const GUARD_REFUSED_LAYOUTS: readonly PaperLayout[] = [
+  INSIDE_ANOTHER_TOOLS_PAPER_FOLDER,
+  BENEATH_A_CAPITALISED_PAPER_FOLDER,
+  ...(sep === '/' ? [BENEATH_A_DOTTED_PAPER_FOLDER, IN_A_FOLDER_NAMED_WITH_A_BACKSLASH] : []),
+];
 
 /** Every layout findPaperRoot supports on the system the tests run on. */
 export const PAPER_LAYOUTS: readonly PaperLayout[] = [
@@ -90,7 +101,5 @@ export const PAPER_LAYOUTS: readonly PaperLayout[] = [
     mkdirSync(join(base, 'shared'), { recursive: true });
     symlinkSync(elsewhere, join(base, 'shared', '.paper'), 'dir');
   }),
-  INSIDE_ANOTHER_TOOLS_PAPER_FOLDER,
-  BENEATH_A_CAPITALISED_PAPER_FOLDER,
-  ...(sep === '/' ? [BENEATH_A_DOTTED_PAPER_FOLDER, IN_A_FOLDER_NAMED_WITH_A_BACKSLASH] : []),
+  ...GUARD_REFUSED_LAYOUTS,
 ];

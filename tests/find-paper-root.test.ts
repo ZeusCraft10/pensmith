@@ -14,13 +14,16 @@ import { join } from 'node:path';
 import { atomicAppendFile, PaperLinkError } from '../bin/lib/atomic-write.js';
 import { _resetProjectRootForTest, findPaperRoot, projectRoot } from '../bin/lib/paths.js';
 import { hookInput, runHook } from './lib/hook.js';
-import { PAPER_LAYOUTS } from './lib/paper-layouts.js';
-const STATE = JSON.stringify({ $schemaVersion: 2, paperId: 'p', createdAt: '2026-01-01T00:00:00.000Z' });
+import { PAPER_LAYOUTS, STATE, statePaper } from './lib/paper-layouts.js';
 
 function paperAt(stateIn: '.paper' | 'root' = '.paper'): { root: string; deep: string } {
   const root = mkdtempSync(join(tmpdir(), 'pensmith-find-root-'));
-  mkdirSync(join(root, '.paper'));
-  writeFileSync(stateIn === '.paper' ? join(root, '.paper', 'STATE.json') : join(root, 'STATE.json'), STATE);
+  if (stateIn === '.paper') {
+    statePaper(root);
+  } else {
+    mkdirSync(join(root, '.paper'));
+    writeFileSync(join(root, 'STATE.json'), STATE);
+  }
   const deep = join(root, 'a', 'b', 'c');
   mkdirSync(deep, { recursive: true });
   return { root, deep };

@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { builtPluginFile } from './built-plugin.js';
+import { hookPayload, withToolPath } from './hook-payload.js';
 
 const HOOKS_DIR = fileURLToPath(new URL('../../hooks/', import.meta.url));
 const PLUGIN_DIR = fileURLToPath(new URL('../../plugin', import.meta.url));
@@ -87,4 +88,15 @@ export function toolDecision(run: HookRun): ToolDecision {
   const reason = out['permissionDecisionReason'];
   assert.ok(typeof reason === 'string' && reason.length > 0, 'a decision gives its reason');
   return { decision, reason };
+}
+
+/** The recorded inputs of a worker agent's two calls: a write of its answer, and a read of its brief (tests/fixtures/hook-payloads/). */
+const WORKER_CALLS = { write: 'pretooluse-write-worker-output.json', read: 'pretooluse-read-worker-brief.json' } as const;
+
+/**
+ * What the plugin's guard, as it ships (`dist/guard.mjs`), answers the worker
+ * agent's `tool` call on `file`, made in the project folder `project`.
+ */
+export function workerGuardDecision(project: string, tool: keyof typeof WORKER_CALLS, file: string): ToolDecision['decision'] {
+  return toolDecision(runToolHook({ built: 'dist/guard.mjs' }, JSON.stringify(withToolPath(hookPayload(WORKER_CALLS[tool], { project }), file)))).decision;
 }
