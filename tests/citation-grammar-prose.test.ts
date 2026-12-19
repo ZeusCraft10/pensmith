@@ -426,9 +426,9 @@ test("quotes: a quotation in the prefix or suffix of a cluster inside a quotatio
     const md = `The authors write ${open}Abel showed [@k, p. 2, ${markOpen}${Q}${markClose}] by the result${close} here.`;
     assert.deepEqual(quotes(md), [['Abel showed by the result', ['k']], [Q, ['k']]], md);
   }
-  // A prefix, and clusters whose own words quote nothing. The outer quotation goes to the last cluster in it.
+  // A quotation in a prefix and one in a suffix, and a cluster whose own words quote nothing. The outer quotation goes to the last cluster in it.
   assert.deepEqual(
-    quotes(`“See [-@a, "${Q}" in] and [@k] and [@b; @k, p. 4, 'x y z'] here”`),
+    quotes(`“See [see "${Q}" in @a, p. 2] and [@k] and [@b; @k, p. 4, 'x y z'] here”`),
     [['See and and here', ['b', 'k']], [Q, ['a']], ['x y z', ['b', 'k']]],
   );
   // A mark in a suffix that no mark in it closes reads nothing, and a quotation after the outer one is its own.

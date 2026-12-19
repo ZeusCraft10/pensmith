@@ -98,3 +98,32 @@ test('verify without Pandoc: quotations that open with a mark typed as a referen
 test('verify without Pandoc: a quotation in the suffix of a citation inside a quotation is read, and checked against the source', () => {
   verifyQuotationInCitationInQuotation(KEY, { PATH: pathWithoutPandoc() });
 });
+
+// The paper's records say verified, as verify wrote them before it read the
+// suffix: the checks of compile and done read the text they use.
+const nestedPaper = (): Promise<string> => compiledPaper({
+  title: 'Visible Islands',
+  bib: BIB,
+  sections: [{
+    slug: 'intro',
+    title: 'Introduction',
+    draft: `The authors write “n(k, ℓ) exists [@${KEY}, p. 2, "${INVENTED}"] by the result of Abel” here.\n`,
+    sources: [KEY],
+  }],
+});
+
+test('verify and compile refuse invented words in the suffix of a citation inside a quotation', async () => {
+  const root = await nestedPaper();
+  const verified = runCli(['verify', '1'], root);
+  assert.equal(verified.status, 2, verified.stdout + verified.stderr);
+  const compiled = runCli(['compile'], root);
+  assert.equal(compiled.status, 2, compiled.stdout + compiled.stderr);
+  assert.match(compiled.stdout + compiled.stderr, /NOT_FOUND/);
+});
+
+test('done refuses to export invented words in the suffix of a citation inside a quotation, though the section was recorded as verified', async () => {
+  const root = await nestedPaper();
+  const out = refusedDone(root, 'docx');
+  assert.match(out, /NOT_FOUND/, out);
+  nothingExported(root);
+});
