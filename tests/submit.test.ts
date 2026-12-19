@@ -682,6 +682,43 @@ test('a forced draft whose saving was cut short is saved by the next submit, and
   assert.equal(statusOf(p), 'written');
 });
 
+test('a first draft whose saving was cut short is saved by the next submit', async () => {
+  const p = await plannedPaper();
+  const action = await issue(p);
+  assert.equal(statusOf(p), 'writing', 'a section being drafted is writing');
+  answer(action, GOOD);
+  // The new draft is saved and then its gaps cannot be: a folder stands where GAPS.md belongs.
+  mkdirSync(join(p.section, 'GAPS.md'));
+  const cut = cli(p.root, ['submit', action.id]);
+  assert.notEqual(cut.status, 0, cut.stdout);
+  assert.equal(readFileSync(join(p.section, 'DRAFT.md'), 'utf8'), `${GOOD_DRAFT}\n`, 'the new draft was saved before the failure');
+  assert.equal(statusOf(p), 'writing');
+  rmSync(join(p.section, 'GAPS.md'), { recursive: true });
+
+  const r = cli(p.root, ['submit', action.id]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(printed(r), { accepted: true, gaps: 1 });
+  assert.equal(statusOf(p), 'written');
+  assert.ok(existsSync(join(p.section, 'GAPS.md')));
+  assert.ok(!existsSync(join(p.section, 'DRAFT.md.bak')), 'the draft was not kept beside itself');
+});
+
+test('an answer is not applied over a draft the author put in the section while its action was open', async () => {
+  const p = await plannedPaper();
+  const action = await issue(p);
+  answer(action, GOOD);
+  // The author wrote the section by hand, and verified it, in the meantime.
+  writeFileSync(join(p.section, 'DRAFT.md'), 'The author\'s own words.\n');
+  writeFileSync(p.plan, readFileSync(p.plan, 'utf8').replace(/^status: writing$/m, 'status: verified'));
+
+  const r = cli(p.root, ['submit', action.id]);
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stderr, /no longer current/);
+  assert.equal(record(p, action)['status'], 'superseded');
+  assert.equal(readFileSync(join(p.section, 'DRAFT.md'), 'utf8'), 'The author\'s own words.\n');
+  assert.ok(!existsSync(join(p.section, 'DRAFT.md.bak')));
+});
+
 test('two submits started together for one action apply it once', async () => {
   const p = await plannedPaper();
   // A planned section that has a draft is drafted again only when asked for.
