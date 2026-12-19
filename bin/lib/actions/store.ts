@@ -42,6 +42,7 @@ import {
   actionId,
   actionRecordFile,
   actionRecordsDir,
+  actionScopeKey,
   actionSectionScopesDir,
   actionWorkDir,
   parseActionId,
@@ -141,14 +142,36 @@ export function answerWritten(output: string): boolean {
   }
 }
 
+/**
+ * The record of the action `id` in one scope's folder (a section's folder
+ * name, or null for the paper's own), or null when there is none that can be
+ * read there. A record is the action its file is named for, in the scope its
+ * folder is named for.
+ */
+function recordIn(paperRoot: string, id: string, sectionFolder: string | null): ActionRecord | null {
+  const parsed = parseActionId(id);
+  if (parsed === null || parsed.scope !== (sectionFolder === null ? null : actionScopeKey(sectionFolder))) return null;
+  const record = readJsonRecord(actionRecordFile(id, sectionFolder, paperRoot), ActionRecordSchema);
+  return record !== null && record.id === id && folderOf(record) === sectionFolder ? record : null;
+}
+
 /** The record of the action with this id, or null when there is none that can be read. */
 export function readActionRecord(paperRoot: string, id: string): ActionRecord | null {
-  // An id says which scope its record is under.
+  // An id says which scope its record is under: the paper's own, or the section whose folder it names (a long folder name by actionScopeKey).
   const parsed = parseActionId(id);
   if (parsed === null) return null;
-  const record = readJsonRecord(actionRecordFile(id, parsed.sectionFolder, paperRoot), ActionRecordSchema);
-  // A record is the action its file is named for, in the scope its folder is named for.
-  return record !== null && record.id === id && folderOf(record) === parsed.sectionFolder ? record : null;
+  if (parsed.scope === null) return recordIn(paperRoot, id, null);
+  for (const folder of sectionScopeFolders(paperRoot)) {
+    if (actionScopeKey(folder) !== parsed.scope) continue;
+    const record = recordIn(paperRoot, id, folder);
+    if (record !== null) return record;
+  }
+  return null;
+}
+
+/** The folders of the sections that have records, by their own names. */
+function sectionScopeFolders(paperRoot: string): string[] {
+  return (readdirOrNullSync(actionSectionScopesDir(paperRoot)) ?? []).filter((name) => parseSectionDirName(name) !== null);
 }
 
 /** Every record of one scope: a section's folder name, or null for the paper's own. */
@@ -156,8 +179,8 @@ export function scopeRecords(paperRoot: string, sectionFolder: string | null): A
   const dir = actionRecordsDir(sectionFolder, paperRoot);
   return (readdirOrNullSync(dir) ?? [])
     .filter((name) => name.endsWith('.json'))
-    .map((name) => readActionRecord(paperRoot, name.slice(0, -'.json'.length)))
-    .filter((r): r is ActionRecord => r !== null && folderOf(r) === sectionFolder);
+    .map((name) => recordIn(paperRoot, name.slice(0, -'.json'.length), sectionFolder))
+    .filter((r): r is ActionRecord => r !== null);
 }
 
 /**
@@ -170,8 +193,7 @@ export function hasOpenAction(paperRoot: string, role: string, sectionFolder: st
 
 /** Every record of the paper, of every scope: the paper's own, then each section's. */
 export function allActionRecords(paperRoot: string): ActionRecord[] {
-  const sections = (readdirOrNullSync(actionSectionScopesDir(paperRoot)) ?? []).filter((name) => parseSectionDirName(name) !== null);
-  return [null, ...sections].flatMap((folder) => scopeRecords(paperRoot, folder));
+  return [null, ...sectionScopeFolders(paperRoot)].flatMap((folder) => scopeRecords(paperRoot, folder));
 }
 
 /** Oldest first, by when each was issued; two issued at the same moment by their ids. */

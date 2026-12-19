@@ -23,12 +23,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EnvelopeSchema, type Action, type AgentAction, type StopAction } from '../bin/lib/actions/types.js';
+import { importBibliography, updateLibrary } from '../bin/lib/library.js';
 import { lastCheckedOutline } from '../bin/lib/outline-read.js';
 import { renderPlan, sectionEntry } from '../bin/lib/plan-store.js';
 import { scriptedCli } from './lib/cli-env.js';
 import { actionLines } from './lib/files.js';
+import { OUTLINE_HEAD, started } from './lib/paper-stages.js';
 import { newPaper, ONE, planOf, sectionDir, statusOf, THREE } from './lib/planned-paper.js';
 import { PLAN_BRIEF } from './lib/plan-script.js';
+import { corpusEntries } from './lib/verify-cli.js';
 import { answer as writeAnswer, howToAnswer, printed } from './lib/worker-answer.js';
 
 const GENERATOR = fileURLToPath(new URL('./lib/draft-generator.ts', import.meta.url));
@@ -376,6 +379,76 @@ test('`--replan` with a number the outline does not have gives a stop that names
   assert.doesNotMatch(missing.message, /pensmith|`/);
   assert.equal(actionLines(root).at(-1)!['section'], null, 'a section the outline lacks has no folder to name');
   assert.ok(!existsSync(join(root, '.paper', 'work')) && !existsSync(join(root, '.paper', 'actions')), 'nothing was issued');
+});
+
+test('a section whose folder name is too long for a record\'s file name is planned and drafted like any other, in both tiers: the id is short, the records stay under the folder, and `submit` finds the work', async () => {
+  // A hand-written outline holds whatever slug was typed; the engine makes none over 64 characters. Two sections
+  // whose names run alike for most of their length are asked for, so that one's work is never taken for the other's.
+  const stem = `a-section-named-by-hand-${'and-given-a-very-long-name-'.repeat(8)}`;
+  const [one, two] = [`${stem}one`, `${stem}two`];
+  const folders = [`01-${one}`, `02-${two}`];
+  assert.ok(folders.every((f) => f.length > 220 && f.length < 255), `folder names that fit, with ids that would not: ${folders.map((f) => f.length).join(', ')}`);
+  const longPaper = async (): Promise<string> => {
+    const root = started({
+      'RESEARCH.md': '# Research\n',
+      'OUTLINE.md': `${OUTLINE_HEAD}| 1 | ${one} | Array Computing | | 300 | numpy-braced |\n| 2 | ${two} | More Arrays | | 300 | numpy-braced |\n`,
+    });
+    await updateLibrary(root, (lib, at) => importBibliography(lib, corpusEntries(['numpy-braced']), at, 'refs.bib'));
+    return root;
+  };
+  const dirOf = (root: string, n: 1 | 2): string => join(root, '.paper', 'sections', folders[n - 1]!);
+  const shortId = (id: string): void => assert.ok(id.length < 100 && !id.includes('named-by-hand'), `a short id that does not hold the slug: ${id}`);
+
+  // Inside Claude Code: the stream hands out the planner, the worker's answer is handed in, and then the drafter's.
+  const root = await longPaper();
+  const planner = asAgent(next(root));
+  assert.deepEqual([planner.role, planner.section], ['section-planner', { n: 1, folder: folders[0] }]);
+  shortId(planner.id);
+  assert.deepEqual(next(root), planner, 'asked again, the same action');
+  assert.equal(recordOf(root, folders[0]!, planner.id)['id'], planner.id, 'its record is in the section\'s own folder of records');
+  // The second section's planner, while the first is open.
+  const second = asAgent(next(root, ['--replan', '2']));
+  assert.deepEqual([second.role, second.section], ['section-planner', { n: 2, folder: folders[1] }]);
+  shortId(second.id);
+  assert.notEqual(second.id, planner.id);
+  const open = cli(root, ['status'], INSIDE);
+  assert.equal(open.status, 0, open.stdout + open.stderr);
+  assert.match(open.stdout, /^ {2}open work:\n {4}section-planner for section 1, attempt 1 of 2\n {4}section-planner for section 2, attempt 1 of 2$/m, open.stdout);
+
+  answer(planner, SCRIPTED);
+  const handIn = next(root);
+  assert.deepEqual(handIn.type === 'run' ? [handIn.verb, handIn.args] : handIn, ['submit', [planner.id]]);
+  assert.deepEqual(printed(cli(root, ['submit', planner.id], INSIDE)), { accepted: true, claims: 1 });
+  assert.equal(readFileSync(join(dirOf(root, 1), 'PLAN.md'), 'utf8'), rendered(root, 1, one, SCRIPTED));
+  answer(second, SCRIPTED);
+  assert.deepEqual(printed(cli(root, ['submit', second.id], INSIDE)), { accepted: true, claims: 1 });
+  assert.equal(readFileSync(join(dirOf(root, 2), 'PLAN.md'), 'utf8'), rendered(root, 2, two, SCRIPTED), 'each answer went to its own section');
+
+  const drafter = asAgent(next(root));
+  assert.deepEqual([drafter.role, drafter.section], ['section-drafter', { n: 1, folder: folders[0] }]);
+  shortId(drafter.id);
+  assert.equal(recordOf(root, folders[0]!, drafter.id)['id'], drafter.id);
+  answer(drafter, { draft: 'Array programming underlies scientific Python [@numpy-braced].', gaps: [] });
+  assert.deepEqual(printed(cli(root, ['submit', drafter.id], INSIDE)), { accepted: true, gaps: 0 });
+  assert.equal(readFileSync(join(dirOf(root, 1), 'DRAFT.md'), 'utf8'), 'Array programming underlies scientific Python [@numpy-braced].\n');
+  assert.deepEqual(actionLines(root).map((l) => [l['event'], l['type'], l['role'] ?? null, l['section']]), [
+    ['issued', 'agent', 'section-planner', folders[0]],
+    ['issued', 'agent', 'section-planner', folders[0]], // asked again
+    ['issued', 'agent', 'section-planner', folders[1]],
+    ['issued', 'run', null, folders[0]], // hand it in
+    ['accepted', 'agent', 'section-planner', folders[0]],
+    ['accepted', 'agent', 'section-planner', folders[1]],
+    ['issued', 'agent', 'section-drafter', folders[0]],
+    ['accepted', 'agent', 'section-drafter', folders[0]],
+  ]);
+
+  // In a terminal: `plan 1` goes through the same issue and submit.
+  const terminal = await longPaper();
+  const r = cli(terminal, ['plan', '1']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /^pensmith plan: wrote PLAN\.md to /m);
+  assert.equal(readFileSync(join(dirOf(terminal, 1), 'PLAN.md'), 'utf8'), rendered(terminal, 1, one, SCRIPTED));
+  assert.deepEqual(actionLines(terminal).map((l) => [l['event'], l['tier'], l['section']]), [['issued', 2, folders[0]], ['accepted', 2, folders[0]]]);
 });
 
 // ---- a planner action that failed ----
