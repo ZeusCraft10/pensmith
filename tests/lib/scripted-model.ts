@@ -28,8 +28,11 @@ function propsOf(req: GenerateRequest): string[] {
   return p ? Object.keys(p).sort() : [];
 }
 
+/** What of a request its text is made from: the system prompt and the turns. */
+export type RequestText = Pick<GenerateRequest, 'system' | 'messages'>;
+
 /** The request's text: its system prompt (unless `system` is false), then every turn. */
-export function requestText(req: GenerateRequest, { system = true } = {}): string {
+export function requestText(req: RequestText, { system = true } = {}): string {
   const turns = req.messages.map((m) => m.content).join('\n');
   return system ? `${req.system}\n${turns}` : turns;
 }
@@ -52,7 +55,7 @@ export function stepOf(req: GenerateRequest): Step {
 }
 
 /** The works the request shows as fenced JSON (the library, a section's sources): citekey → title. */
-export function worksShown(req: GenerateRequest): Map<string, string> {
+export function worksShown(req: RequestText): Map<string, string> {
   const out = new Map<string, string>();
   for (const block of fencedBlocks(requestText(req))) {
     let parsed: unknown;

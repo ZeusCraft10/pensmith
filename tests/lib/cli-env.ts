@@ -42,17 +42,41 @@ export function isolatedCliEnv(
 export interface CliStreams { status: number | null; stdout: string; stderr: string }
 
 /**
- * The real CLI (bin/pensmith.ts under tsx) with the scripted model that
- * `generator` installs (a preload module, tests/lib/scripted-model.ts), on the
- * recorded registry answers. Every run shares one isolated home; `overrides`
- * are applied to its environment as in isolatedCliEnv, and a run's own `env`
- * is added to that one's (inside Claude Code: `{ CLAUDECODE: '1' }`).
+ * The real CLI (bin/pensmith.ts under tsx) started in `cwd` with `preload`
+ * modules loaded into its process (`node --import`), on an environment made
+ * by isolatedCliEnv from `overrides`: every run shares one isolated home, and
+ * a run's own `env` is added to that one's (inside Claude Code:
+ * `{ CLAUDECODE: '1' }`).
+ */
+export function spawnedCli(
+  preload: readonly string[],
+  overrides: Record<string, string | undefined>,
+  homePrefix: string,
+): (cwd: string, args: readonly string[], env?: Record<string, string>) => CliStreams {
+  const env = isolatedCliEnv(overrides, homePrefix);
+  env['USERPROFILE'] = env['APPDATA'] = env['HOME']!;
+  return (cwd, args, own = {}) => {
+    const r = spawnSync(process.execPath, [...preload.flatMap((m) => ['--import', m]), PENSMITH_TS, ...args], {
+      cwd,
+      env: { ...env, ...own },
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 120_000,
+    });
+    return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
+  };
+}
+
+/**
+ * The real CLI with the scripted model that `generator` installs (a preload
+ * module, tests/lib/scripted-model.ts), on the recorded registry answers.
+ * `overrides` are applied to its environment as in isolatedCliEnv.
  */
 export function scriptedCli(
   generator: string,
   overrides: Record<string, string | undefined> = {},
 ): (cwd: string, args: readonly string[], env?: Record<string, string>) => CliStreams {
-  const env = isolatedCliEnv({
+  return spawnedCli([TSX, generator], {
     PENSMITH_NO_LLM: undefined,
     PENSMITH_OFFLINE: undefined,
     OPENAI_API_KEY: undefined,
@@ -64,15 +88,27 @@ export function scriptedCli(
     ANTHROPIC_API_KEY: 'sk-ant-scripted-not-sent',
     ...overrides,
   }, 'pensmith-scripted-home-');
-  env['USERPROFILE'] = env['APPDATA'] = env['HOME']!;
-  return (cwd, args, own = {}) => {
-    const r = spawnSync(process.execPath, ['--import', TSX, '--import', generator, PENSMITH_TS, ...args], {
-      cwd,
-      env: { ...env, ...own },
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-      timeout: 120_000,
-    });
-    return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
-  };
+}
+
+/**
+ * The real CLI as the skill runs it inside Claude Code: `CLAUDECODE=1`, no
+ * model provider's key, no scripted model, on the recorded registry answers.
+ * Whatever it would need a model for, it refuses.
+ */
+export function claudeCodeCli(
+  overrides: Record<string, string | undefined> = {},
+): (cwd: string, args: readonly string[]) => CliStreams {
+  return spawnedCli([TSX], {
+    CLAUDECODE: '1',
+    PENSMITH_NO_LLM: undefined,
+    PENSMITH_OFFLINE: undefined,
+    PENSMITH_DRY_RUN: undefined,
+    ANTHROPIC_API_KEY: undefined,
+    OPENAI_API_KEY: undefined,
+    GPTZERO_API_KEY: undefined,
+    PENSMITH_CONTACT_EMAIL: undefined,
+    PENSMITH_COST_CAP_USD: undefined,
+    PENSMITH_TEST_CASSETTES: '1',
+    ...overrides,
+  }, 'pensmith-claude-code-home-');
 }

@@ -17,10 +17,8 @@
 // Not a test file (the runner collects only *.test.ts).
 
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
-import { installScriptedModel, worksShown } from './scripted-model.js';
-
-/** What the drafter is answered with when the test names nothing else. */
-const DEFAULT_DRAFT = { draft: 'This section rests on one work [@{key}].', gaps: [] };
+import { draftAnswer } from './draft-script.js';
+import { installScriptedModel } from './scripted-model.js';
 
 /** One drafter request as the generator received it. */
 interface DrafterCall { system: string; messages: Array<{ role: string; content: string }> }
@@ -35,8 +33,5 @@ installScriptedModel((req, step) => {
   const log = process.env['PENSMITH_TEST_CALLS'];
   const before = log === undefined ? 0 : drafterCalls(log).length;
   if (log !== undefined) appendFileSync(log, `${JSON.stringify({ system: req.system, messages: req.messages })}\n`);
-  const answers = JSON.parse(process.env['PENSMITH_TEST_DRAFTS'] ?? 'null') as unknown[] | null ?? [DEFAULT_DRAFT];
-  const answer = answers[Math.min(before, answers.length - 1)];
-  const [key] = worksShown(req).keys();
-  return JSON.parse(JSON.stringify(answer).replaceAll('{key}', key ?? 'no-work-shown')) as unknown;
+  return draftAnswer(req, before, JSON.parse(process.env['PENSMITH_TEST_DRAFTS'] ?? 'null') as unknown[] | null);
 });
