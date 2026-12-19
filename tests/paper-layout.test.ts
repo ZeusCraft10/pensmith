@@ -8,7 +8,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { initState, loadState, StateNotFoundError, updateState } from '../bin/lib/state.js';
@@ -19,6 +19,8 @@ import { resolveNextAction } from '../bin/lib/router.js';
 import { migrateLegacyLayout } from '../bin/lib/migrations/layout.js';
 import { tryAcquire } from '../bin/lib/lock.js';
 import { paperStateFile } from '../bin/lib/paths.js';
+import { runCli, type CliRun } from './lib/export-fixture.js';
+import { olderLayoutStoppingAfterResearch } from './lib/paper-stages.js';
 
 function tmpRoot(): string {
   return mkdtempSync(join(tmpdir(), 'pensmith-layout-'));
@@ -204,4 +206,93 @@ test('the layout migration reads the root STATE.json only under the state lock, 
   await waitsForLock(twoPapers);
   assert.equal(readFileSync(join(twoPapers, 'STATE.json'), 'utf8'), other);
   assert.equal(readFileSync(join(twoPapers, '.paper', 'STATE.json'), 'utf8'), ours);
+});
+
+// A root config.toml or STATE.json that is a link is the user's own file in
+// the user's own folder, and it can point at any file they have. The move that
+// brings an old layout into .paper/ never reads through it, and never prints
+// what it could not read: stderr is the Claude transcript in Tier 1.
+
+/** Replace `file` with a link to a new file holding `text`, which sits in a folder of its own. */
+function linkToFileHolding(file: string, text: string): string {
+  const target = join(tmpRoot(), 'target');
+  writeFileSync(target, text);
+  rmSync(file, { force: true });
+  symlinkSync(target, file);
+  return target;
+}
+
+/** `status` in an old-layout paper whose root config.toml links to a file holding `text`. */
+function statusWithLinkedConfig(text: string): { root: string; r: CliRun } {
+  const root = olderLayoutStoppingAfterResearch();
+  linkToFileHolding(join(root, 'config.toml'), text);
+  return { root, r: runCli(['status'], root) };
+}
+
+function assertConfigLinkLeftAlone(root: string, r: CliRun, markers: string[]): void {
+  const out = r.stdout + r.stderr;
+  assert.equal(r.status, 0, out);
+  for (const m of markers) assert.ok(!out.includes(m), `${m} was printed:\n${out}`);
+  assert.match(r.stderr, /config\.toml in the project root is a link/, out);
+  assert.match(r.stderr, /left as it is/, out);
+  assert.ok(lstatSync(join(root, 'config.toml')).isSymbolicLink(), 'the link is kept');
+  assert.ok(!existsSync(join(root, '.paper', 'config.toml')), 'nothing was copied out of the link');
+  assert.ok(existsSync(join(root, '.paper', 'STATE.json')), 'the state still moves');
+}
+
+test('a root config.toml linked to a file that is not TOML prints none of that file and is left as it is', () => {
+  const { root, r } = statusWithLinkedConfig('machine example.com login alice password SECRET-MARKER-109\n');
+  assertConfigLinkLeftAlone(root, r, ['SECRET-MARKER-109']);
+});
+
+test('a root config.toml linked to TOML that is not pensmith\'s is left as it is, with the same note', () => {
+  const { root, r } = statusWithLinkedConfig('[default]\naws_secret_access_key = "SECRET-MARKER-AWS"\n');
+  assertConfigLinkLeftAlone(root, r, ['SECRET-MARKER-AWS']);
+});
+
+test('a root config.toml linked to pensmith\'s own tables is not copied and not unlinked', () => {
+  const { root, r } = statusWithLinkedConfig('[project]\ngoal = "learning"  # PRIVATE-MARKER-123\n');
+  assertConfigLinkLeftAlone(root, r, ['PRIVATE-MARKER-123']);
+});
+
+test('a root config.toml that is not TOML gives its line and column and none of the file\'s text', () => {
+  const root = olderLayoutStoppingAfterResearch();
+  // Line 1 is valid, so the parser's own message quotes it as context for line 2.
+  writeFileSync(join(root, 'config.toml'), 'note = "SECRET-MARKER-CF"\n[[[broken\n');
+  const r = runCli(['status'], root);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stderr, /config\.toml in the project root could not be read \(line 2, column \d+: /, r.stderr);
+  assert.ok(!(r.stdout + r.stderr).includes('SECRET-MARKER-CF'), `the file's text was printed:\n${r.stderr}`);
+  assert.doesNotMatch(r.stderr, /^\s*\d+:\s/m, 'no code frame');
+  assert.ok(existsSync(join(root, 'config.toml')), 'the file is left where it is');
+  assert.ok(!existsSync(join(root, '.paper', 'config.toml')));
+});
+
+test('a root config.toml linked to a file the move would have used is not read by the preview that names the next step', () => {
+  // The dry run and the SessionStart hook ask for the settings the move will
+  // bring, without moving anything; they read nothing through the link either.
+  const root = olderLayoutStoppingAfterResearch();
+  linkToFileHolding(join(root, 'config.toml'), '[project]\ngoal = "both"\n');
+  assert.equal(readGoalFromConfig(root), 'draft', 'nothing is configured by a file the move leaves alone');
+});
+
+test('a root STATE.json that is a link is not the paper\'s state: nothing is copied from it and the link is kept', () => {
+  const root = olderLayoutStoppingAfterResearch();
+  const target = linkToFileHolding(join(root, 'STATE.json'), JSON.stringify(LEGACY_STATE));
+  const r = runCli(['status'], root);
+  assert.ok(!(r.stdout + r.stderr).includes('moved STATE.json'), r.stdout + r.stderr);
+  assert.ok(!existsSync(join(root, '.paper', 'STATE.json')), 'the linked state was copied into .paper/');
+  assert.ok(lstatSync(join(root, 'STATE.json')).isSymbolicLink(), 'the link is kept');
+  assert.equal(readFileSync(target, 'utf8'), JSON.stringify(LEGACY_STATE), 'what it points at is untouched');
+  assert.ok(existsSync(join(root, 'config.toml')), 'the move is keyed on the state, so the config.toml stays too');
+  assert.ok(!existsSync(join(root, '.paper', 'config.toml')));
+});
+
+test('a linked root STATE.json beside a paper\'s own is not removed as a leftover of an interrupted move', async () => {
+  const root = tmpRoot();
+  mkdirSync(join(root, '.paper'));
+  writeFileSync(join(root, '.paper', 'STATE.json'), JSON.stringify(LEGACY_STATE, null, 2) + '\n');
+  linkToFileHolding(join(root, 'STATE.json'), JSON.stringify(LEGACY_STATE));
+  assert.equal(await migrateLegacyLayout(root), false);
+  assert.ok(lstatSync(join(root, 'STATE.json')).isSymbolicLink(), 'the user\'s link is theirs to remove');
 });
