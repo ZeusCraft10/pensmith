@@ -1932,22 +1932,50 @@ function sentenceStart(md: string, i: number, to: number): 'sure' | 'runs-on' | 
 /** A footnote's mark, `[^label]`, which Pandoc prints after the stop it follows. */
 const FOOTNOTE_MARK = /\[\^[^\]\s]+\]/y;
 
-// What Pandoc prints as the stop of a sentence's words.
-const STOP_CHARACTERS: ReadonlySet<string> = new Set(['.', '!', '?']);
+// What Pandoc prints as the stop of a sentence's words. Its smart punctuation
+// prints `...` as `…`, and a stop typed `...` ends at its last full stop, so
+// the character does too. The ideographic `。`, `！` and `？` are not read:
+// their text has no space after the stop to read a sentence's start from.
+const STOP_CHARACTERS: ReadonlySet<string> = new Set(['.', '!', '?', '…']);
+
+// A backslash right before a line break, and `<br>`, are the line breaks Pandoc
+// prints between two sentences, as a space is.
+const HARD_BREAK = /\\\r?\n|<br[ \t]*\/?>/iy;
+
+// An inline note, `^[…]`, is longer than a footnote's mark and may hold
+// brackets, so it is passed over to its closing bracket where one is found
+// within this many characters.
+const INLINE_NOTE_LIMIT = 2000;
+
+/** Where the inline note `^[…]` typed at `i` ends (after its closing bracket), or -1 where none starts there or its brackets do not close in reach. */
+function inlineNoteEnd(md: string, i: number, to: number): number {
+  if (md[i] !== '^' || md[i + 1] !== '[') return -1;
+  let depth = 0;
+  for (let j = i + 1; j < to && j < i + INLINE_NOTE_LIMIT; j++) {
+    const c = md[j];
+    if (c === '\\') j++;
+    else if (c === '[') depth++;
+    else if (c === ']' && --depth === 0) return j + 1;
+  }
+  return -1;
+}
 
 /**
  * The stops of the draft `md`, between `from` and `to`, that may end a sentence:
- * the offset of each `.`, `!` or `?`, and where the sentence would end, past
- * the closing marks, brackets, footnote marks and emphasis delimiters after
- * the stop, with a space after those. What stands there is read as Pandoc
- * prints it (printedAt): a stop, a closing mark, a space or an opening mark
- * typed as a character reference is the character it names, as it is to the
- * quotation reader. A stop is `unsure` when what follows it is no sure start of
- * a sentence (sentenceStart); one that runs on is not yielded. A stop that is
- * an abbreviation or an initial is not told apart here (endsDraftSentence does).
+ * the offset of each `.`, `!`, `?` or `…`, and where the sentence would end,
+ * past the closing marks, brackets, footnote marks, inline notes and emphasis
+ * delimiters after the stop, with a space after those. What stands there is
+ * read as Pandoc prints it (printedAt): a stop, a closing mark, a space or an
+ * opening mark typed as a character reference is the character it names, as it
+ * is to the quotation reader, and a backslash line break or a `<br>` is a
+ * space. A stop is `unsure` when what follows it is no sure start of a
+ * sentence (sentenceStart), or is raw HTML with no space between (`.<sup>1</sup>`,
+ * which may hide the space Pandoc prints); one that runs on is not yielded. A
+ * stop that is an abbreviation or an initial is not told apart here
+ * (endsDraftSentence does).
  */
 function* sentenceStops(md: string, from: number, to: number): Generator<{ at: number; boundary: number; unsure: boolean }> {
-  const candidate = /[.!?&]/g;
+  const candidate = /[.!?…&]/g;
   candidate.lastIndex = from;
   for (let m = candidate.exec(md); m !== null && m.index < to; m = candidate.exec(md)) {
     const stop = printedAt(md, m.index);
@@ -1960,17 +1988,32 @@ function* sentenceStops(md: string, from: number, to: number): Generator<{ at: n
         boundary += note[0].length;
         continue;
       }
+      const inline = inlineNoteEnd(md, boundary, to);
+      if (inline !== -1) {
+        boundary = inline;
+        continue;
+      }
       const closer = printedAt(md, boundary);
       if (!SENTENCE_CLOSERS.has(closer.char)) break;
       boundary += closer.width;
     }
     let next = boundary;
     while (next < to) {
+      HARD_BREAK.lastIndex = next;
+      const hard = HARD_BREAK.exec(md);
+      if (hard !== null) {
+        next += hard[0].length;
+        continue;
+      }
       const space = printedAt(md, next);
       if (!/\s/.test(space.char)) break;
       next += space.width;
     }
-    if (next === boundary || next >= to) continue;
+    if (next === boundary) {
+      if (boundary < to && md[boundary] === '<') yield { at: m.index, boundary, unsure: true };
+      continue;
+    }
+    if (next >= to) continue;
     const start = sentenceStart(md, next, to);
     if (start !== 'runs-on') yield { at: m.index, boundary, unsure: start === 'unsure' };
   }

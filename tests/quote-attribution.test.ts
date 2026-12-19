@@ -354,6 +354,25 @@ const NEW_SENTENCE: Case[] = [
   leuchtners('@islands [p. 1] wrote that Leuchtner et al&#46; "{I}" is a view later echoed [@wrochna2022].'),
   { draft: '@islands [p. 1] wrote that Leuchtner et al&period; "{W}" is a view later echoed [@wrochna2022].', expect: 'islands:NOT_FOUND' },
   leuchtners('@islands [p. 1] wrote that e&period;g&period; &ldquo;{I}&rdquo; is a view later echoed [@wrochna2022].'),
+  // The other ends Pandoc prints: the ellipsis, whether typed `...`, `…` or as a reference.
+  ...['...', '\u2026', '&hellip;', '&#8230;'].map((stop) => wrochnas(`@islands [p. 1] made a point${stop} "{I}" is what Wrochna wrote [@wrochna2022].`)),
+  { draft: '@islands [p. 1] made a point&hellip; &ldquo;{W}&rdquo; is what Wrochna wrote [@wrochna2022].', expect: 'wrochna2022:OK' },
+  // An inline note, a backslash line break and a `<br>` after the stop are the
+  // note's mark and the space Pandoc prints there.
+  wrochnas('@islands [p. 1] made a point.^[a short note] Wrochna wrote "{I}", as [@wrochna2022] has it.'),
+  wrochnas('@islands [p. 1] made a point.^[a short note] &ldquo;{I}&rdquo; is what Wrochna wrote [@wrochna2022].'),
+  wrochnas('@islands [p. 1] made a point.^[a note with [brackets] in it] Wrochna wrote "{I}", as [@wrochna2022] has it.'),
+  wrochnas('@islands [p. 1] made a point.^[a note with a stop. And more.] Wrochna wrote "{I}", as [@wrochna2022] has it.'),
+  wrochnas('@islands [p. 1] made a point.\\\nWrochna wrote "{I}", as [@wrochna2022] has it.'),
+  wrochnas('@islands [p. 1] made a point.\\\n&ldquo;{I}&rdquo; is what Wrochna wrote [@wrochna2022].'),
+  wrochnas('@islands [p. 1] made a point.<br> Wrochna wrote "{I}", as [@wrochna2022] has it.'),
+  wrochnas('@islands [p. 1] made a point.<br/> &ldquo;{I}&rdquo; is what Wrochna wrote [@wrochna2022].'),
+  wrochnas('@islands [p. 1] made a point.<br />\nWrochna wrote "{I}", as [@wrochna2022] has it.'),
+  { draft: '@islands [p. 1] made a point.^[a short note] Wrochna wrote "{W}", as [@wrochna2022] has it.', expect: 'wrochna2022:OK' },
+  { draft: '@islands [p. 1] made a point.\\\nWrochna wrote "{W}", as [@wrochna2022] has it.', expect: 'wrochna2022:OK' },
+  { draft: '@islands [p. 1] made a point.<br> Wrochna wrote "{W}", as [@wrochna2022] has it.', expect: 'wrochna2022:OK' },
+  // Where no stop ends the sentence, a note or a break after a comma changes nothing.
+  leuchtners('@islands [p. 1] made the point,^[a short note] that "{I}", a view later echoed [@wrochna2022].'),
   // A footnote's mark after the stop belongs to the sentence it ends.
   wrochnas('@islands [p. 1] made a point.[^n1] Wrochna wrote "{I}", as [@wrochna2022] has it.\n\n[^n1]: A note on the point.'),
   wrochnas('@islands [p. 1] made a point.[^n2] &ldquo;{I}&rdquo; is what Wrochna wrote [@wrochna2022].\n\n[^n2]: A note on the point.'),
@@ -435,12 +454,18 @@ const UNSURE_STOPS: Case[] = [
   ambiguous('@islands [p. 1] made a point&#46; wrochna wrote "{I}", as [@wrochna2022] has it.'),
   ambiguous('@islands [p. 1] made a point&excl; van Leeuwen wrote "{I}", as [@wrochna2022] has it.'),
   ambiguous('@islands [p. 1] made a point&quest; de Bruijn wrote "{I}", as [@wrochna2022] has it.'),
+  ambiguous('@islands [p. 1] made a point&hellip; wrochna wrote "{I}", as [@wrochna2022] has it.'),
   ambiguous('@islands [p. 1] made a point&period; wrochna wrote "{W}", as [@wrochna2022] has it.'),
   // An abbreviation's stop typed as a reference is read as the stop it prints:
   // an initial inside `U.S.` is no word of its own, and `Inc.` is none of the listed ones.
   ambiguous('@islands [p. 1] writes of the U&period;S. government that "{I}", as [@wrochna2022] notes.'),
   ambiguous('@islands [p. 1] writes of the U.S&period; government that "{I}", as [@wrochna2022] notes.'),
   ambiguous('@islands [p. 1] of Acme Inc&period; (the sponsor) closes by announcing that "{W}", a remark later built on in [@wrochna2022].'),
+  // Raw HTML right after a stop may hide the end of a sentence (`<sup>1</sup>`
+  // is a footnote's mark typed by hand), so it is a sign like the rest.
+  ambiguous('@islands [p. 1] made a point.<sup>1</sup> Wrochna wrote "{I}", as [@wrochna2022] has it.'),
+  ambiguous('@islands [p. 1] made a point.<sup>1</sup> Wrochna wrote "{W}", as [@wrochna2022] has it.'),
+  leuchtners('@islands [p. 1] made a point.<sup>1</sup> Wrochna wrote "{I}".'),
   ambiguous('@islands [p. 1] writes of the U.S. government that "{I}", as [@wrochna2022] notes.'),
   // What after a stop is no sure start of a sentence (a bracket, code, math, a
   // lower-case word after emphasis) is a sign too, and with words of the other
