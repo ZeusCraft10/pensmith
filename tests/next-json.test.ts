@@ -237,6 +237,30 @@ test('a step that needs a model gives a stop with code role_not_migrated that na
   assert.ok(asked > 0, 'the journey has a stage whose step needs a model');
 });
 
+test('the stop for a step the stream does not hand out says so of that step, not of every step that needs a model', async () => {
+  // A planned section's drafting needs a model, and the stream hands it out as an agent action
+  // (tests/write-action.test.ts), so a stop must not say the stream hands out no step that needs one.
+  assert.ok(JOURNEY.some((s) => 'agent' in s.expects), 'the stream hands out a step that needs a model');
+  const words = /cannot hand out (this|that) step yet/;
+  let stops = 0;
+  for (const stage of JOURNEY) {
+    const expected = stage.insideClaudeCode ?? stage.expects;
+    if (!('stop' in expected) || expected.stop !== 'role_not_migrated') continue;
+    const stop = asStop(issue(await stage.build(), stage.flags, { ...stage.env, CLAUDECODE: '1' }).action);
+    assert.equal(stop.code, 'role_not_migrated', stage.name);
+    assert.match(stop.message, words, stage.name);
+    assert.doesNotMatch(stop.message, /a step that needs one/, stage.name);
+    stops++;
+  }
+  assert.ok(stops > 0, 'the journey has stages whose step is not handed out');
+  // The decision about research's scope is such a stop too.
+  const { root } = await scopesWaiting(['Tidal flows', 'Barrage policy']);
+  const scope = asStop(issue(root, [], { CLAUDECODE: '1' }).action);
+  assert.equal(scope.code, 'role_not_migrated');
+  assert.match(scope.message, words);
+  assert.doesNotMatch(scope.message, /a step that needs one/);
+});
+
 test('in a folder with no .paper/ it prints an action and creates nothing outside .paper/', () => {
   const root = emptyFolder();
   writeFileSync(join(root, 'notes.txt'), 'my own file\n');

@@ -224,8 +224,8 @@ function notMigrated(message: string, userCan: UserCan[]): StopAction {
 /** The stop for `step`, which needs a model: named as a sentence opens ("Drafting section 2"). */
 function needsModel(step: string, verb: Ux02Verb, args: string[]): StopAction {
   return notMigrated(
-    `${step} needs a model, and the action stream cannot hand out a step that needs one yet. ` +
-      'Until it can, that step is run in a terminal with a model configured.',
+    `${step} needs a model, and the action stream cannot hand out this step yet. ` +
+      'Until it can, this step is run in a terminal with a model configured.',
     [inTerminal(verb, args)],
   );
 }
@@ -578,7 +578,7 @@ function gateActionFor(paperRoot: string, record: GateRecord, tier: 1 | 2, yolo:
     return {
       action: notMigrated(
         `A decision about research is waiting (${record.id}). Research goes on from it by screening the sources it finds, which needs a model, ` +
-          'and the action stream cannot hand out a step that needs one yet. Until it can, the decision is answered and research is run in a terminal with a model configured.',
+          'and the action stream cannot hand out that step yet. Until it can, the decision is answered and research is run in a terminal with a model configured.',
         [inTerminal(step.verb, step.args)],
       ),
       section,
