@@ -1115,6 +1115,14 @@ In wave order. Each task is the area plan's text, with the edits listed under "A
 - `README.md` is rewritten by T23. Edit only the Pass 3 row, and tell T23's implementer to carry the sentence forward.
 - Other areas: finding 51 (R-sources-8, the slip cap in `placeAt`) changes this file, and finding 7 (R-grammar-2) meets it at the TOKEN line. In this plan R-sources-8 merges after this task (wave 4), and R-grammar-2 later (wave 13).
 
+**Built (the second fix lane), where it differs from the steps above:**
+- Step 1: the dashes are read as a sign in the TOKEN pattern and its key (`DASH`, `SIGN_RUN`), not folded in `clean()`. `clean()`'s output is what `CLAUSE_MARK` and the ellipsis rules read, and a fold there turns "The vaccine—which was not tested in children—proved safe" into a source whose negation is no longer set off: `tests/pass3-quote-matching.test.ts` holds the control. `clean()` still folds only U+2212, as before.
+- Step 1: a run of dashes before a number, not after a letter, digit or dash, is one sign ("--0.42" and "---0.42" too, which Pandoc prints as an en or em dash). With the single-dash rule of the plan, a quotation that added "--" to an unsigned number was found. "3--20" holds no sign, because the run follows a digit.
+- Step 3: `ligatureSplit(left, right, whole, sourceSpaces)` is asked first in the `slip` closure of `placeAt`. The negation check and the `mayChangeWord` check now share one branch, which calls `onChange` before it returns false (step 4).
+- Not done: the known-bad corpus count stays 10. The recorded islands paper prints no number signed with a typographic dash to quote (its dashes are page ranges and "n−1"), so the Pass 3 test in `tests/pass3-dashes-ligatures.test.ts` holds the sign drop instead.
+- For R-sources-8: edit the `slip` closure where it stands. A ligature split inside run-together text ("signifi cantresults") is still refused, because `left.key + right.key === whole.key` fails there; that rule is the plan's, and is left for R-sources-8 to widen or not.
+- For R-grammar-2: the matcher reads "--" and en dash alike before a digit, so its `quoteText` change and the "3--20" matcher tests here do not meet.
+
 **Exit:**
 - the new tests fail before the change and pass after it;
 - `npm run check` and `claude plugin validate --strict` pass;
