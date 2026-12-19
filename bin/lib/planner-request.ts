@@ -14,14 +14,13 @@
 // handed in, so a plan is judged against the library as it is then.
 
 import { existsSync } from 'node:fs';
-import path from 'node:path';
 import { readFileOrNullSync } from './atomic-write.js';
 import { frontmatterProblem, parseFrontmatter } from './frontmatter.js';
 import { escapeTemplateTokens } from './intake-parse.js';
-import { readIntake } from './intake-record.js';
+import { intakeFile, readIntake } from './intake-record.js';
 import { libraryFile, readLibrarySync } from './library.js';
 import { outlineListFile, type lastCheckedOutline } from './outline-read.js';
-import { paperDir, sectionPlan } from './paths.js';
+import { sectionPlan } from './paths.js';
 import { isPlaceholderText } from './placeholder.js';
 import { sectionEntry, type SectionEntry } from './plan-store.js';
 import { interpolate, loadPrompt } from './prompt-loader.js';
@@ -55,21 +54,19 @@ export interface PlannerRequest {
   user: string;
 }
 
-/** The paper's own INTAKE.json, or the INTAKE.md an older paper has, whichever the planner's topic and discipline come from; undefined when there is neither. */
-export function plannerIntakeFile(paperRoot: string): string | undefined {
-  return ['INTAKE.json', 'INTAKE.md'].map((name) => path.join(paperDir(paperRoot), name)).find((f) => existsSync(f));
-}
-
-/** The files a plan of `entry` is made from that exist, as an action lists its inputs: outline, intake, library, the plan it replaces, and upstream plans. */
-export function plannerInputs(paperRoot: string, entry: SectionEntry, upstream: readonly string[]): string[] {
-  const own = sectionPlan(entry.n, entry.slug, paperRoot);
+/** The files an action on the paper is made from that exist, as an action lists its inputs: the outline, the intake, and the library. */
+export function paperInputs(paperRoot: string): string[] {
   return [
     outlineListFile(paperRoot),
-    plannerIntakeFile(paperRoot),
+    intakeFile(paperRoot),
     existsSync(libraryFile(paperRoot)) ? libraryFile(paperRoot) : undefined,
-    existsSync(own) ? own : undefined,
-    ...upstream,
   ].filter((f): f is string => f !== undefined);
+}
+
+/** The files a plan of `entry` is made from that exist, as an action lists its inputs: the paper's, the plan it replaces, and upstream plans. */
+export function plannerInputs(paperRoot: string, entry: SectionEntry, upstream: readonly string[]): string[] {
+  const own = sectionPlan(entry.n, entry.slug, paperRoot);
+  return [...paperInputs(paperRoot), ...(existsSync(own) ? [own] : []), ...upstream];
 }
 
 /**

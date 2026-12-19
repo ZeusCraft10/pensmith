@@ -85,9 +85,9 @@ import { deepEqual } from '../deep-equal.js';
 import { gateAppliesNow } from '../gate-binding.js';
 import { appliedWithAModel, gateStep, insideCapture, listGates, terminalOnlyWords, yoloAnswer, type GateRecord, type IssuedQuestion, type IssuedTo } from '../gates.js';
 import { claudeSessionId, insideClaudeCode } from '../host.js';
-import { checkTable, type TableProblemKind } from '../outline-gate.js';
-import { lastCheckedOutline, readOutline } from '../outline-read.js';
-import { paperDir, sectionFolderName, sectionVerification, workFolderNames } from '../paths.js';
+import { checkTable, tableKind, type TableProblemKind } from '../outline-gate.js';
+import { lastCheckedOutline, readOutline, type OutlineRead } from '../outline-read.js';
+import { paperDir, paperOutlineFile, sectionFolderName, sectionVerification, workFolderNames } from '../paths.js';
 import { decisionFlags, resolveNextAction, type DoneCode, type RouterDecision } from '../router.js';
 import { resolveSectionSlug } from '../section-slug.js';
 import type { Ux02Verb } from '../verbs.js';
@@ -289,6 +289,12 @@ function workFolderRefused(role: Role, request: RoleRequest): StopAction {
 const pendingAgent = (role: RoleName, section: SectionRef | null, force: boolean, noCounter = false): PendingAgent =>
   ({ type: 'pending_agent', role, section, force, ...(noCounter ? { noCounter } : {}) });
 
+/** The work `record` was issued for, as it is asked again: the same request, with every option it was made under. */
+function pendingFrom(record: ActionRecord & { role: RoleName }): PendingAgent {
+  const { section, force, noCounter } = requestOf(record);
+  return pendingAgent(record.role, section, force, noCounter === true);
+}
+
 /** The outline as the verbs that work on one section read it (`lastCheckedOutline`). */
 type Outline = ReturnType<typeof lastCheckedOutline>;
 
@@ -372,7 +378,7 @@ function openAction(paperRoot: string): Resolved | null {
   if (answerWritten(outputFile(paperRoot, open))) {
     return afterTable(paperRoot, withoutDecision(run('submit', [open.id], `An answer to the work for a model on ${workWhere(open.section)} is written, and is handed in next.`), folder));
   }
-  return afterTable(paperRoot, withoutDecision(pendingAgent(open.role, open.section, open.force, open.no_counter === true), folder));
+  return afterTable(paperRoot, withoutDecision(pendingFrom(open), folder));
 }
 
 /**
@@ -410,7 +416,7 @@ async function retried(paperRoot: string, opts: ResolveActionOptions): Promise<R
   if (decision.verb === 'outline') {
     // Asked for as it was: under the same --force and --no-counter, or a record made for one flag would be taken for another's.
     const last = failedWork(paperRoot, 'outline-author', null);
-    if (last) return { action: pendingAgent('outline-author', null, last.force, last.no_counter === true), section: null, decision };
+    if (last) return { action: pendingFrom(last), section: null, decision };
   } else if (decision.verb === 'write' || (decision.verb === 'plan' && decision.revise !== true)) {
     const role = decision.verb === 'write' ? 'section-drafter' : 'section-planner';
     const section = { n: decision.n, slug: decision.slug, folder: sectionFolderName(decision.n, decision.slug, paperRoot) };
@@ -438,7 +444,7 @@ async function retried(paperRoot: string, opts: ResolveActionOptions): Promise<R
       user_can: [continueOn(), whereAmI()],
     });
   }
-  return afterTable(paperRoot, withoutDecision(pendingAgent(failed.role, failed.section, failed.force, failed.no_counter === true), failed.section?.folder ?? null));
+  return afterTable(paperRoot, withoutDecision(pendingFrom(failed), failed.section?.folder ?? null));
 }
 
 /** The action for a step the user asked for by name. */
@@ -520,8 +526,8 @@ function tableRefused(kinds: ReadonlySet<TableProblemKind>): StopAction {
  * (inside Claude Code), or the stop for a table that cannot be. `decision` is
  * the router's, when it is what asks for the step.
  */
-function tableStep(paperRoot: string, decision: RouterDecision | null): Resolved {
-  const checked = checkTable(paperRoot, false);
+function tableStep(paperRoot: string, decision: RouterDecision | null, read: OutlineRead): Resolved {
+  const checked = checkTable(paperRoot, false, read);
   if (checked !== null && !checked.ok) return withoutDecision(tableRefused(checked.kinds));
   return {
     action: run('outline', [], 'OUTLINE.md holds a table of sections that is not the paper\'s outline until it has been taken in; taking it in needs no model.'),
@@ -537,9 +543,11 @@ function tableStep(paperRoot: string, decision: RouterDecision | null): Resolved
  * table in as it always has, and for any paper whose outline is in order.
  */
 function unapprovedTable(paperRoot: string): Resolved | null {
-  if (!insideClaudeCode()) return null;
+  // OUTLINE.md is read as the list only where there is no OUTLINE.json, so with one there is no table to hold back. Every step that
+  // comes here has read the outline already, and been refused a link out of .paper/ in it.
+  if (!insideClaudeCode() || existsSync(paperOutlineFile(paperRoot))) return null;
   const read = readOutline(paperRoot);
-  return read.ok && read.source === 'md' ? tableStep(paperRoot, null) : null;
+  return tableKind(read) === 'new' ? tableStep(paperRoot, null, read) : null;
 }
 
 /** The router's steps that go on from the outline, which an outline not yet approved holds back. */
@@ -594,28 +602,29 @@ export function actionFor(paperRoot: string, decision: RouterDecision): Resolved
     case 'outline': {
       // A hand edit of OUTLINE.md waits to be taken in; with none, the outline is proposed.
       const read = readOutline(paperRoot);
-      if (!read.ok && read.problem === 'edited') return tableStep(paperRoot, decision);
-      // Until the user asks to try again, a proposal whose last action failed is not asked for again.
-      const failed = failedWork(paperRoot, 'outline-author', null);
-      if (failed) return withoutDecision(actionFailed(paperRoot, failed), null);
-      return resolved(pendingAgent('outline-author', null, false), null);
+      if (tableKind(read) === 'edited') return tableStep(paperRoot, decision, read);
+      return workOrFailure(paperRoot, decision, 'outline-author', null, false);
     }
-    case 'plan': {
+    case 'plan':
       if (decision.revise) return resolved(needsModel(`Repairing the flagged citations of ${at}`, 'plan', [String(decision.n), ...decisionFlags(decision)]));
-      // Until the user asks to try again, a plan whose last action failed is not asked for again.
-      const failed = failedWork(paperRoot, 'section-planner', folder);
-      // The router's reason is for the plan it would ask for, which is not what the stop says.
-      if (failed) return withoutDecision(actionFailed(paperRoot, failed), folder);
-      return resolved(pendingAgent('section-planner', { n: decision.n, slug: decision.slug, folder: folder! }, decision.force === true));
-    }
-    case 'write': {
-      // Until the user asks to try again, a draft whose last action failed is not asked for again.
-      const failed = failedWork(paperRoot, 'section-drafter', folder);
-      // The router's reason is for the draft it would ask for, which is not what the stop says.
-      if (failed) return withoutDecision(actionFailed(paperRoot, failed), folder);
-      return resolved(pendingAgent('section-drafter', { n: decision.n, slug: decision.slug, folder: folder! }, decision.force === true));
-    }
+      return workOrFailure(paperRoot, decision, 'section-planner', { n: decision.n, slug: decision.slug, folder: folder! }, decision.force === true);
+    case 'write':
+      return workOrFailure(paperRoot, decision, 'section-drafter', { n: decision.n, slug: decision.slug, folder: folder! }, decision.force === true);
   }
+}
+
+/**
+ * The work of `role` for `section` (null for the paper's own) that the
+ * router's `decision` asks for, or, when the last action of that role in that
+ * scope failed, the stop that says so: it is not asked for again until the
+ * user asks to try again. The router's reason is for the work it would ask
+ * for, which is not what the stop says, so the stop carries none.
+ */
+function workOrFailure(paperRoot: string, decision: RouterDecision, role: RoleName, section: SectionRef | null, force: boolean): Resolved {
+  const folder = section?.folder ?? null;
+  const failed = failedWork(paperRoot, role, folder);
+  if (failed) return withoutDecision(actionFailed(paperRoot, failed), folder);
+  return { action: pendingAgent(role, section, force), section: folder, decision };
 }
 
 /**

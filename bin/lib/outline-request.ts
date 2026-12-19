@@ -42,6 +42,11 @@ export function outlineRules(library: Library | null, intake: IntakeRead | null,
   };
 }
 
+/** The checks an outline of the paper at `root` must pass, from its library and intake as they are now. */
+export function outlineRulesAt(root: string, noCounter: boolean): OutlineChecks {
+  return outlineRules(readLibrarySync(root), readIntake(root), noCounter);
+}
+
 /** Everything an outline is asked with. */
 export interface OutlineRequest {
   rules: OutlineChecks;

@@ -42,8 +42,8 @@ import { isEngineSlug, workWhere } from './actions/attention.js';
 import { actionStep, modelWork, stepOf, stepOfResolved, type EngineStep, type Resolved } from './actions/resolve.js';
 import type { Envelope } from './actions/types.js';
 import { styleProfileFile } from './drafter-request.js';
+import { intakeFile } from './intake-record.js';
 import { lastCheckedOutline, outlineListFile } from './outline-read.js';
-import { plannerIntakeFile } from './planner-request.js';
 import { paperDir, paperOutlineFile, sectionAcknowledgements, sectionDraft, sectionGaps, sectionPlan, sectionVerification, sectionVerificationRecord } from './paths.js';
 import { parseSectionNumber, resolveSectionSlug } from './section-slug.js';
 import type { Ux02Verb } from './verbs.js';
@@ -159,6 +159,9 @@ const SECTION_FILES = {
 const NO_MODEL = 'none';
 const MODEL_PROVIDER = 'the model provider';
 
+/** Where a role's brief and its record are written, as the dry run names them for the role `who` ("the planner"). */
+const briefAndRecord = (who: string): string => `${who}'s brief and its record (.paper/work/, .paper/actions/)`;
+
 /** A step's account as a terminal run makes it; `network` lists who it reaches, the model provider among them. */
 type StepAccount = Omit<DryRunStep, 'network'> & { network: string[] };
 
@@ -230,7 +233,7 @@ function accountOf(target: DryRunTarget, paperRoot: string, tier: Tier): StepAcc
     case 'outline': {
       // An outline in order, or a table written by hand, is taken in or shown with no model; a proposal, kept for
       // approval, is what a run writes first, and --yolo (or an answer) applies it as it stands.
-      const kept = 'the outline author\'s brief and its record (.paper/work/, .paper/actions/)';
+      const kept = briefAndRecord('the outline author');
       return {
         command,
         summary: 'Propose a section outline from the intake and the library, checked before it is shown, and keep it for approval.',
@@ -263,7 +266,7 @@ function accountOf(target: DryRunTarget, paperRoot: string, tier: Tier): StepAcc
       // The paper's logs, and the one line .gitignore gains the first time, are left out, as for every account.
       // The intake is named when the paper has one, as the action names it; an INTAKE.json that cannot be read
       // falls back to INTAKE.md, which neither names.
-      const intake = plannerIntakeFile(paperRoot);
+      const intake = intakeFile(paperRoot);
       return {
         command,
         summary: 'Plan this section: its claims and the sources it may cite.',
@@ -272,7 +275,7 @@ function accountOf(target: DryRunTarget, paperRoot: string, tier: Tier): StepAcc
           ...(intake === undefined ? [] : [rel(intake)]),
           paper('LIBRARY.json'), sec('PLAN.md'), ...upstreamPlans(),
         ],
-        writes: [sec('PLAN.md'), 'the planner\'s brief and its record (.paper/work/, .paper/actions/)'],
+        writes: [sec('PLAN.md'), briefAndRecord('the planner')],
         model: '1 call (section planner)',
         network: [MODEL_PROVIDER],
       };
@@ -282,7 +285,7 @@ function accountOf(target: DryRunTarget, paperRoot: string, tier: Tier): StepAcc
       // the bookkeeping any command does.
       const outlineRead = rel(outlineListFile(paperRoot) ?? paperOutlineFile(paperRoot));
       const styleRead = existsSync(styleProfileFile(paperRoot)) ? [rel(styleProfileFile(paperRoot))] : [];
-      const actionFiles = 'the drafter\'s brief and its record (.paper/work/, .paper/actions/)';
+      const actionFiles = briefAndRecord('the drafter');
       if (n === null) {
         return {
           command,

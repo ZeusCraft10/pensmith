@@ -185,13 +185,18 @@ export function scopeRecords(paperRoot: string, sectionFolder: string | null): A
     .filter((r): r is ActionRecord => r !== null);
 }
 
+/** Whether `record` was issued for work asked with `request`'s `force` and, for the outline author, its waiver. */
+function sameRequest(record: ActionRecord, request: Pick<RoleRequest, 'force' | 'noCounter'>): boolean {
+  return record.force === request.force && (record.no_counter === true) === (request.noCounter === true);
+}
+
 /**
  * Whether an action of `role`, asked with `force` and, for the outline
  * author, under the waiver `noCounter`, is open in one scope: a section's
  * folder name, or null for the paper's own.
  */
 export function hasOpenAction(paperRoot: string, role: string, sectionFolder: string | null, force: boolean, noCounter = false): boolean {
-  return scopeRecords(paperRoot, sectionFolder).some((r) => r.status === 'open' && r.role === role && r.force === force && (r.no_counter === true) === noCounter);
+  return scopeRecords(paperRoot, sectionFolder).some((r) => r.status === 'open' && r.role === role && sameRequest(r, { force, noCounter }));
 }
 
 /** Every record of the paper, of every scope: the paper's own, then each section's. */
@@ -408,7 +413,7 @@ export async function issueAgentAction(paperRoot: string, request: IssueRequest)
     // An open action is handed out again while it is what would be issued now.
     // One that is not is closed.
     const fits = (r: ActionRecord): boolean =>
-      prepared.ok && r.force === asked.force && (r.no_counter === true) === (asked.noCounter === true) && deepEqual(r.binding, bindingOf(prepared.prepared)) && briefIntact(root, r);
+      prepared.ok && sameRequest(r, asked) && deepEqual(r.binding, bindingOf(prepared.prepared)) && briefIntact(root, r);
     for (const { id } of open) {
       const kept = await withActionLock(root, { id, section }, async () => {
         const now = readActionRecord(root, id);

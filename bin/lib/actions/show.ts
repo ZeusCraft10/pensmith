@@ -30,6 +30,7 @@
 
 import { z } from 'zod';
 import { GATE_LABELS, gateLabels, type GateRecord, type IssuedQuestion } from '../gates.js';
+import { isTableDecision } from '../outline-gate.js';
 import { QUESTION_OPTIONS } from './types.js';
 
 /** The first line of every file written for the user to read before a question. */
@@ -293,7 +294,7 @@ function outlineQuestion(record: GateRecord): BuiltQuestion | null {
   const { proposal } = kept.data;
   const replaces = record.args['force'] === true;
   // A table the user wrote or edited in OUTLINE.md is theirs, not a proposal: approving takes it in as it stands.
-  const table = record.args['table'] === true;
+  const table = isTableDecision(record);
   const [approve, revise] = GATE_LABELS.outline;
   return built(
     'Outline',

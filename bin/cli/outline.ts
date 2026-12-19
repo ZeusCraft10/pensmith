@@ -34,18 +34,16 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { atomicWriteFile, readFileGuardedSync, removePath } from '../lib/atomic-write.js';
 import { paperDir, paperOutlineFile, projectRoot } from '../lib/paths.js';
-import { closeGate, gateStillApplies, readGate, stopForAnswer, type CapturedBy, type GateRecord } from '../lib/gates.js';
+import { closeGate, readGate, stopForAnswer, type CapturedBy, type GateRecord } from '../lib/gates.js';
 import { capturedByOf, recordApproval } from '../lib/approvals.js';
-import { outlineBinding } from '../lib/gate-binding.js';
+import { gateAppliesNow } from '../lib/gate-binding.js';
 import { canAskInTerminal } from '../lib/prompts.js';
 import { modelUnavailable, refuseNoModel } from '../lib/anthropic.js';
-import { insideClaudeCode, refuseInsideClaudeCode } from '../lib/host.js';
+import { insideClaudeCode, refuseInsideClaudeCode, typedByUser } from '../lib/host.js';
 import { markPlaceholder, isNoLlmMode, noLlmPlaceholderText } from '../lib/placeholder.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
-import { readIntake } from '../lib/intake-record.js';
-import { readLibrarySync } from '../lib/library.js';
-import { APPROVE, checkTable, dropNote, keepOutline, keptOutline, OUTLINE_PENDING, type KeptOutline, type OutlineFlags } from '../lib/outline-gate.js';
-import { hasOutline, outlineRequest, outlineRules, type OutlineChecks } from '../lib/outline-request.js';
+import { APPROVE, checkTable, dropNote, isTableDecision, keepOutline, keptOutline, OUTLINE_PENDING, type KeptOutline, type OutlineFlags, type TableCheck } from '../lib/outline-gate.js';
+import { hasOutline, outlineRequest, outlineRulesAt, type OutlineChecks } from '../lib/outline-request.js';
 import { readOutline } from '../lib/outline-read.js';
 import { outlineProblems, writeOutline, type Outline } from '../lib/outline-store.js';
 import { closeRefusedWork, runToEnd } from '../lib/actions/run-agent.js';
@@ -78,18 +76,19 @@ function refuse(why: string[], hint: string): { ok: false; mode: 'refused'; prob
 const PROPOSES = 'proposes the outline';
 
 /**
- * A `--no-counter` typed on the command line, which waives a requirement of
- * the paper's intake. It is the user's only in a terminal: inside Claude Code
- * the session holds the command line, as it does for `--yolo`, and what it
- * types is not their word. A waiver kept with a decision (below) is theirs.
+ * The flags a run was typed with, as a proposal keeps them, and whether a
+ * `--no-counter` was typed where it is not taken. That flag waives a
+ * requirement of the paper's intake, and is the user's only in a terminal:
+ * inside Claude Code the session holds the command line, as it does for
+ * `--yolo`, and what it types is not their word. A waiver kept with a
+ * decision (below) is theirs.
  */
-function waiverTyped(args: Record<string, unknown>): boolean {
-  return args['counter'] === false && !insideClaudeCode();
-}
-
-/** The flags a run was typed with, as a proposal keeps them. */
-function flagsOf(args: Record<string, unknown>): OutlineFlags {
-  return { force: args['force'] === true, 'no-counter': waiverTyped(args) };
+function flagsOf(args: Record<string, unknown>): { flags: OutlineFlags; waiverIgnored: boolean } {
+  const waived = args['counter'] === false;
+  return {
+    flags: { force: args['force'] === true, 'no-counter': typedByUser(waived) },
+    waiverIgnored: waived && insideClaudeCode(),
+  };
 }
 
 /**
@@ -99,7 +98,7 @@ function flagsOf(args: Record<string, unknown>): OutlineFlags {
  */
 function wouldPropose(root: string, flags: OutlineFlags): boolean {
   if (!flags.force && hasOutline(root)) return false;
-  return outlineRules(readLibrarySync(root), readIntake(root), flags['no-counter']).problems.length === 0;
+  return outlineRulesAt(root, flags['no-counter']).problems.length === 0;
 }
 
 /**
@@ -108,18 +107,19 @@ function wouldPropose(root: string, flags: OutlineFlags): boolean {
  * unanswered one that `--force` does not ask to replace, or an answered one,
  * which is applied or, once what it was about has changed, refused), nor where
  * a table, an outline in order or one that cannot be read is there to take
- * in, keep or refuse. Inside Claude Code a step that asks one
- * is refused; `--dry-run` asks this of the verb, so the dry run and the run
- * cannot come to say different things.
+ * in, keep or refuse. Inside Claude Code a step that asks one is refused;
+ * `--dry-run` asks this of the verb, and the run decides the same way, for
+ * what it can still ask once a kept decision is dropped, with `wouldPropose`.
  */
 export function asksModel(args: Record<string, unknown>, root: string): boolean {
-  const flags = flagsOf(args);
+  const { flags } = flagsOf(args);
   const kept = readGate(root, 'outline');
   if (kept !== null) {
-    const applies = keptOutline(root, kept) !== null && gateStillApplies(kept, outlineBinding(root));
-    if (applies && (kept.answer !== undefined || !flags.force)) return false;
-    // An answer given for what has since changed is refused, not asked for again.
-    if (!applies && kept.answer !== undefined) return false;
+    const applies = keptOutline(root, kept) !== null && gateAppliesNow(root, kept);
+    // An answered decision is applied or, once what it was about has changed,
+    // refused, and one that is not answered is shown as it is until --force
+    // asks for a new one in its place: neither asks the model.
+    if (kept.answer !== undefined || (applies && !flags.force)) return false;
   }
   return wouldPropose(root, flags);
 }
@@ -161,11 +161,11 @@ export const outlineCommand = defineCommand({
     const outlinePath = path.join(paperDir(root), 'OUTLINE.md');
     // A proposal kept for approval is applied with the waiver it was made
     // under, read from the gate record (pending.args) below.
-    const flags = flagsOf(args);
+    const { flags, waiverIgnored } = flagsOf(args);
     // A --yolo on the command line is the user's own only in a terminal. Inside
     // Claude Code the session holds the command line, and what it types is not
     // the user's word: the decision stays kept for their answer.
-    const yolo = args.yolo === true && !insideClaudeCode();
+    const yolo = typedByUser(args.yolo === true);
 
     // A decision kept for the user's approval, still about the intake and the
     // outline it was made for: apply their answer, approve it (--yolo), ask at
@@ -177,16 +177,16 @@ export const outlineCommand = defineCommand({
     const pending = readGate(root, 'outline');
     if (pending) {
       const kept = keptOutline(root, pending);
-      const applies = kept !== null && gateStillApplies(pending, outlineBinding(root));
+      const applies = kept !== null && gateAppliesNow(root, pending);
       if (applies && (pending.answer !== undefined || !flags.force)) return settle(root, pending, kept, flags, yolo);
       // Dropping an unanswered decision makes way for a new one, which a
       // model writes. Inside Claude Code that is refused with the kept one
       // still in place.
-      if (!pending.answer && insideClaudeCode() && asksModel(args, root)) return refuseInsideClaudeCode('pensmith outline', PROPOSES);
+      if (!pending.answer && insideClaudeCode() && wouldPropose(root, flags)) return refuseInsideClaudeCode('pensmith outline', PROPOSES);
       // A decision for an intake or outline that has changed since is not the user's to approve.
       await closeGate(root, 'outline');
       if (!applies) {
-        const table = pending.args['table'] === true;
+        const table = isTableDecision(pending);
         process.stderr.write(`pensmith outline: the ${table ? 'table' : 'outline'} kept for approval was ${table ? 'for' : 'proposed for'} an earlier intake or outline, so it was dropped.\n`);
         // An answer to it is not a request for a new (paid) proposal.
         if (pending.answer) {
@@ -209,7 +209,9 @@ export const outlineCommand = defineCommand({
     }
 
     if (existing !== null) {
-      if ((existing.ok && existing.source === 'md') || (!existing.ok && existing.problem === 'edited')) return takeInTable(root, flags, outlinePath, args['counter'] === false && insideClaudeCode());
+      // A table to take in, or none (null).
+      const table = checkTable(root, flags['no-counter'], existing);
+      if (table !== null) return takeInTable(root, flags, outlinePath, waiverIgnored, table);
       if (!existing.ok && existing.problem === 'invalid') {
         return refuse([existing.detail], 'Fix it, or run `pensmith outline --force` for a new outline.');
       }
@@ -218,14 +220,14 @@ export const outlineCommand = defineCommand({
 
     // The outline's sources are checked against LIBRARY.json; without it no
     // outline could pass, so nothing is asked (or billed).
-    const rules = outlineRules(readLibrarySync(root), readIntake(root), flags['no-counter']);
+    const rules = outlineRulesAt(root, flags['no-counter']);
     if (rules.problems.length > 0) {
       return refuse(rules.problems, 'Nothing was asked or written. Run `pensmith research`, or repair .paper/LIBRARY.json.');
     }
 
     // Inside Claude Code the session proposes the outline, not this process;
     // in a terminal the proposal needs a key.
-    const noModel = asksModel(args, root) ? await modelUnavailable() : null;
+    const noModel = await modelUnavailable();
     if (noModel) return refuseNoModel('outline', noModel, PROPOSES);
 
     // The prompt, and the refusals, are the outline author's, whoever asks for
@@ -270,12 +272,10 @@ export const outlineCommand = defineCommand({
 /**
  * Take in the table of OUTLINE.md as the paper's outline: written, in a
  * terminal, at once; inside Claude Code kept for the user's approval, which
- * writes nothing until it is given. A table the outline's checks refuse is
- * refused, nothing kept.
+ * writes nothing until it is given. A table the outline's checks refuse
+ * (`checked` says so) is refused, nothing kept.
  */
-async function takeInTable(root: string, flags: OutlineFlags, outlinePath: string, waiverIgnored: boolean): Promise<Record<string, unknown>> {
-  const checked = checkTable(root, flags['no-counter']);
-  if (checked === null) throw new Error('the outline has a table to take in, and none is found');
+async function takeInTable(root: string, flags: OutlineFlags, outlinePath: string, waiverIgnored: boolean, checked: TableCheck): Promise<Record<string, unknown>> {
   if (!checked.ok) {
     const fix = 'Fix .paper/OUTLINE.md, or run `pensmith outline --force` for a new outline.';
     // The flag was typed where it is not taken; the user who means it says so in a terminal.
@@ -286,7 +286,7 @@ async function takeInTable(root: string, flags: OutlineFlags, outlinePath: strin
   const { outline, md } = checked.table;
   if (insideClaudeCode()) {
     // A table is no outline there until the user has said so.
-    const record = await keepOutline(root, { flags, outline, md, proposal: outline, table: true });
+    const record = await keepOutline(root, flags, { table: checked.table });
     return showPending(record, md);
   }
   const count = await save(root, outline, md);
@@ -318,7 +318,7 @@ async function settle(root: string, pending: GateRecord, kept: KeptOutline, flag
   }
   const noCounter = flags['no-counter'] || pending.args['no-counter'] === true;
   // The library and intake as they are after the user answered, not before the question waited.
-  const rules = outlineRules(readLibrarySync(root), readIntake(root), noCounter);
+  const rules = outlineRulesAt(root, noCounter);
   return decide(root, kept, approved, rules, readOutline(root).ok, { ref: pending.ref, capturedBy });
 }
 
@@ -340,11 +340,11 @@ async function decide(
   how: { ref: string; capturedBy: CapturedBy },
 ): Promise<Record<string, unknown>> {
   const problems = [...rules.problems, ...outlineProblems(kept.outline, rules)];
-  if (kept.outline.sections.length === 0) problems.push(kept.keepMd !== undefined ? 'the table has no sections' : 'the outline has no sections');
+  if (kept.outline.sections.length === 0) problems.push(kept.table ? 'the table has no sections' : 'the outline has no sections');
   if (approved && problems.length === 0) await recordApproval(root, { gate: 'outline', ref: how.ref, options: [APPROVE], capturedBy: how.capturedBy });
   await closeGate(root, 'outline');
   if (!approved) {
-    process.stdout.write(kept.keepMd !== undefined
+    process.stdout.write(kept.table
       ? 'pensmith outline: table not taken in — OUTLINE.md is not the paper\'s outline. Change the table and run `pensmith outline` again.\n'
       : replacing
         ? 'pensmith outline: outline rejected — the existing outline is kept. Run `pensmith outline --force` for a new proposal.\n'
@@ -353,8 +353,8 @@ async function decide(
     return { ok: false, mode: 'rejected' };
   }
   if (problems.length > 0) return refuse(problems, 'Nothing was written. Run `pensmith outline` again.');
-  const count = await save(root, kept.outline, kept.keepMd);
-  if (kept.keepMd !== undefined) process.stdout.write(`pensmith outline: took in the ${count} section(s) of OUTLINE.md as the paper's outline.\n`);
+  const count = await save(root, kept.outline, kept.table ? kept.md : undefined);
+  if (kept.table) process.stdout.write(`pensmith outline: took in the ${count} section(s) of OUTLINE.md as the paper's outline.\n`);
   else process.stdout.write(`pensmith outline: wrote OUTLINE.md and OUTLINE.json to ${paperDir(root)} (${count} section(s)).\n`);
   return { ok: true, path: path.join(paperDir(root), 'OUTLINE.md'), mode: 'real', sections: count };
 }

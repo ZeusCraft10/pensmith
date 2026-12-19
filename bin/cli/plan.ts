@@ -34,7 +34,7 @@ import { lastCheckedOutline } from '../lib/outline-read.js';
 import { renderPlan } from '../lib/plan-store.js';
 import { plannerRequest, type PlannerRefusalCode } from '../lib/planner-request.js';
 import { closeRefusedWork, runToEnd } from '../lib/actions/run-agent.js';
-import { ASK_AGAIN } from '../lib/actions/submit.js';
+import { withoutAskAgain } from '../lib/actions/submit.js';
 
 /** What Claude does in place of `plan <N> --revise`, in the words of the refusal given inside Claude Code. */
 const REPAIRS = 'proposes the repair of the flagged citation';
@@ -210,7 +210,7 @@ export const planCommand = defineCommand({
       }
       case 'refused': {
         // The paper changed under the action while the model wrote, or its brief did.
-        const why = outcome.message.endsWith(ASK_AGAIN) ? outcome.message.slice(0, -ASK_AGAIN.length).trimEnd() : outcome.message;
+        const why = withoutAskAgain(outcome.message);
         process.stderr.write(`pensmith plan: the plan for section ${n} (${slug}) was not saved: the answer could not be handed in (${why}); nothing was written.\n`);
         process.exitCode = EXIT_REFUSED;
         return { ok: false, mode: 'refused' };

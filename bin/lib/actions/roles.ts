@@ -35,11 +35,11 @@ import { libraryFile } from '../library.js';
 import { keepOutline, type OutlineFlags } from '../outline-gate.js';
 import { lastCheckedOutline, outlineListFile } from '../outline-read.js';
 import { outlineRequest, type OutlineChecks, type OutlineRefusalCode } from '../outline-request.js';
-import { numberOutline, outlineProblems, ProposedOutlineSchema, renderOutlineMd, type ProposedOutline } from '../outline-store.js';
+import { numberOutline, outlineProblems, ProposedOutlineSchema, type ProposedOutline } from '../outline-store.js';
 import { paperDir, paperOutlineFile, sectionDraft, sectionGaps, sectionPlan } from '../paths.js';
 import { planProblems, renderPlan, SectionPlanSchema, type SectionEntry, type SectionPlan } from '../plan-store.js';
 import { updatePlanFrontmatter } from '../plan-status.js';
-import { plannerInputs, plannerIntakeFile, plannerRequest, type PlannerRefusalCode } from '../planner-request.js';
+import { paperInputs, plannerInputs, plannerRequest, type PlannerRefusalCode } from '../planner-request.js';
 import { fileSha256, sha256 } from '../verify/verification-record.js';
 import { continueOn, redo, replan, sectionWords, whereAmI } from './attention.js';
 import type { PromptParts } from './brief.js';
@@ -425,7 +425,6 @@ const outlineAuthor: Role<ProposedOutline, OutlineContext> = {
     const noCounter = request.noCounter === true;
     const asked = outlineRequest(paperRoot, request.force, noCounter);
     if ('refused' in asked) return { ok: false, ...asked.refused };
-    const intake = plannerIntakeFile(paperRoot);
     return {
       ok: true,
       prepared: {
@@ -436,9 +435,7 @@ const outlineAuthor: Role<ProposedOutline, OutlineContext> = {
           outline_json: hashed(paperOutlineFile(paperRoot)),
           outline_md: hashed(path.join(paperDir(paperRoot), 'OUTLINE.md')),
         },
-        inputs: [outlineListFile(paperRoot), intake, existsSync(libraryFile(paperRoot)) ? libraryFile(paperRoot) : undefined]
-          .filter((f): f is string => f !== undefined)
-          .map((f) => relativeToPaper(paperRoot, f)),
+        inputs: paperInputs(paperRoot).map((f) => relativeToPaper(paperRoot, f)),
         context: { rules: asked.rules, flags: { force: request.force, 'no-counter': noCounter } },
       },
     };
@@ -454,9 +451,8 @@ const outlineAuthor: Role<ProposedOutline, OutlineContext> = {
 
   // The proposal is kept for the person's answer and written as nothing else: no outline, no state, no approval.
   async apply(paperRoot, _request, proposal, context) {
-    const outline = numberOutline(proposal);
-    await keepOutline(paperRoot, { flags: context.flags, outline, md: renderOutlineMd(outline), proposal, table: false });
-    return { sections: outline.sections.length };
+    await keepOutline(paperRoot, context.flags, { proposal });
+    return { sections: proposal.sections.length };
   },
 };
 
