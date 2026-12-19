@@ -40,23 +40,21 @@ import { errnoOf, PaperLinkError } from '../lib/atomic-write.js';
 import { insideClaudeCode, refuseInsideClaudeCode, TAKES_NEXT_STEP } from '../lib/host.js';
 import { EXIT_ERROR, EXIT_REFUSED } from '../lib/exit-codes.js';
 import { parseSectionNumber } from '../lib/section-slug.js';
+import { TARGETED_FLAGS } from '../lib/verbs.js';
 import { isPlainKey } from '../lib/actions/attention.js';
 import { issueResolved, type TargetedRequest } from '../lib/actions/resolve.js';
 import { ActionLogError, recordIssued } from '../lib/actions/trace.js';
 import { EnvelopeSchema, PROTOCOL, type Envelope } from '../lib/actions/types.js';
 
-/** The flags that ask `next --json` for a step by name. */
-const TARGETED = ['redo', 'replan', 'ack', 'retry'] as const;
-
 type NextArgs = Record<string, unknown> & { _?: unknown };
 
-/** The flags of TARGETED that were typed. */
-function typedTargets(args: NextArgs): Array<(typeof TARGETED)[number]> {
-  return TARGETED.filter((name) => args[name] !== undefined && args[name] !== false);
+/** The flags of TARGETED_FLAGS that were typed. */
+function typedTargets(args: NextArgs): Array<(typeof TARGETED_FLAGS)[number]> {
+  return TARGETED_FLAGS.filter((name) => args[name] !== undefined && args[name] !== false);
 }
 
 /**
- * A flag of TARGETED typed more than once, in any spelling (`--redo 1 --redo 2`,
+ * A flag of TARGETED_FLAGS typed more than once, in any spelling (`--redo 1 --redo 2`,
  * `--retry --no-retry`), or null. The parser keeps only the last, so the step
  * that ran would not be the first one named.
  */
@@ -65,7 +63,7 @@ function repeatedTarget(rawArgs: readonly string[]): string | null {
   for (const word of rawArgs) {
     if (word === '--') break;
     const name = /^--(?:no-)?([a-z]+)(?:=|$)/.exec(word)?.[1];
-    if (name === undefined || !(TARGETED as readonly string[]).includes(name)) continue;
+    if (name === undefined || !(TARGETED_FLAGS as readonly string[]).includes(name)) continue;
     if (seen.has(name)) return name;
     seen.add(name);
   }

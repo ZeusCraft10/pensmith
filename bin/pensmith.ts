@@ -56,6 +56,7 @@ import { VERSION } from './lib/version.generated.js';
 import {
   LOOK_ONLY_VERBS,
   PLUMBING_VERBS,
+  TARGETED_FLAGS,
   UX02_VERBS,
   canonicalVerb,
   optionBeforeVerbMessage,
@@ -553,6 +554,13 @@ async function asksForAction(argv: string[]): Promise<boolean> {
   return args['json'] === true;
 }
 
+/** Whether argv is `next --json` with none of the flags that ask for a step by name (TARGETED_FLAGS). */
+async function asksForPlainAction(argv: string[]): Promise<boolean> {
+  if (firstVerb(argv) !== 'next') return false;
+  const args = parseArgs(argv.slice(commandWordIndex(argv) + 1), await verbArgsDef('next')) as Record<string, unknown>;
+  return args['json'] === true && TARGETED_FLAGS.every((flag) => args[flag] === undefined || args[flag] === false);
+}
+
 /**
  * Why `next --json` cannot be answered as typed, or null when it can (or the
  * command is another). It hands out the next step as one JSON action and
@@ -583,10 +591,14 @@ async function actionStreamProblem(argv: string[]): Promise<string | null> {
  * said it had added the source, and bare `pensmith` started an intake or
  * compiled the home folder's paper. So every verb is refused there with exit
  * 2, naming that paper and why it is not used, except those that start a
- * paper or only look, `next --json` (which hands out this folder's own next
- * step), the usage and the version. `new` and `sketch` go on after one line
- * that names the paper they do not use: starting a paper is the only way to
- * have one below a shared folder. Returns true when it refused.
+ * paper or only look, a plain `next --json` (which hands out this folder's own
+ * next step), the usage and the version. `next --json` with a flag that asks
+ * for a step by name, and `submit`, which hands in the answer to an action of
+ * the paper above, are about a paper and are refused like any other verb: run
+ * here they would answer about a folder that is no paper. `new` and `sketch`
+ * go on after one line that names the paper they do not use: starting a paper
+ * is the only way to have one below a shared folder. Returns true when it
+ * refused.
  */
 async function refuseBelowPassedOver(argv: string[]): Promise<boolean> {
   if (wantsHelp(argv) || hasFlag(argv, 'version')) return false;
@@ -604,11 +616,13 @@ async function refuseBelowPassedOver(argv: string[]): Promise<boolean> {
     process.stderr.write(`pensmith ${verb}: ${passedOverWords(passed)}, so this run is for a separate paper in ${projectRoot()}.\n`);
     return false;
   }
-  if ((verb !== null && LOOK_ONLY_VERBS.has(verb)) || (await asksForAction(argv))) return false;
+  if ((verb !== null && LOOK_ONLY_VERBS.has(verb)) || (await asksForPlainAction(argv))) return false;
+  // The command as typed: a verb, or the plumbing command that has no alias.
+  const named = verb ?? plumbingVerb(argv[commandWordIndex(argv)] ?? '');
   const remedy = insideClaudeCode()
     ? `Open Claude Code in ${passed.dir} to work on it, or type /pensmith here to start a separate paper.`
     : `Run pensmith in ${passed.dir} to work on it, or \`pensmith new\` here to start a separate paper.`;
-  process.stderr.write(`pensmith${verb === null ? '' : ` ${verb}`}: there is no paper in this folder, and ${passedOverWords(passed)}. ${remedy}\n`);
+  process.stderr.write(`pensmith${named === null ? '' : ` ${named}`}: there is no paper in this folder, and ${passedOverWords(passed)}. ${remedy}\n`);
   process.exitCode = EXIT_REFUSED;
   return true;
 }
@@ -670,6 +684,8 @@ async function dispatchPlumbing(verb: PlumbingVerb, argv: string[], wordAt: numb
   const argsDef = await argsDefOf(cmd);
   const read = await readCommandWords(verb, argv, wordAt, () => Promise.resolve(argsDef));
   if (read === null) return;
+  // Below a paper the search passed over, as for every verb: before anything is read, written or described.
+  if (await refuseBelowPassedOver(argv)) return;
   const { globals, words } = read;
   if (wantsHelp(words)) {
     process.stdout.write(`${await renderUsage(cmd, command)}\n`);

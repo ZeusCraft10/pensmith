@@ -45,6 +45,13 @@ export type Ux02Verb = (typeof UX02_VERBS)[number];
 export const LOOK_ONLY_VERBS: ReadonlySet<Ux02Verb> = new Set<Ux02Verb>(['status', 'list', 'doctor', 'open']);
 
 /**
+ * The flags of `next --json` that ask for a step by name, in place of the one
+ * the paper is at. Each is about the paper it is run in, so the dispatcher
+ * treats them as it treats a verb (bin/pensmith.ts).
+ */
+export const TARGETED_FLAGS = ['redo', 'replan', 'ack', 'retry'] as const;
+
+/**
  * Words users type for a verb under another name. The dispatcher rewrites the
  * alias to its verb before parsing, so the alias takes exactly the verb's
  * arguments and the command table stays unchanged.
