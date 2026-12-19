@@ -9,6 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
+import { paperActionsLog } from '../../bin/lib/paths.js';
 
 export interface FilesUnderOptions {
   /** Keep a file when this returns true for its name. Default: every file. */
@@ -55,4 +56,10 @@ export function gitIgnored(root: string, file: string): boolean {
   const r = spawnSync('git', ['check-ignore', '-q', '--no-index', path.relative(root, file)], { cwd: root, encoding: 'utf8' });
   if (r.status !== 0 && r.status !== 1) throw new Error(`git check-ignore failed (${r.status}): ${r.stderr}`);
   return r.status === 0;
+}
+
+/** The lines of the paper's ACTIONS.log at `root`, parsed; none when there is no log. */
+export function actionLines(root: string): Array<Record<string, unknown>> {
+  const file = paperActionsLog(root);
+  return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>) : [];
 }

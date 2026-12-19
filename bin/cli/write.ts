@@ -5,11 +5,18 @@
 // entry for it, its PLAN.md body without the frontmatter, its voice, and the
 // works LIBRARY.json holds for the sources its PLAN.md assigns, as fenced
 // data. It answers with JSON: the draft, and the claims no source supports
-// ("gaps"), which stay out of the draft and are printed for the author. A
-// draft that cites any other key, writes a citation as text or is empty is
-// sent back once with the problems, then refused (exit 2, nothing saved).
-// A section whose plan assigns sources the library holds none of is not
-// drafted, since there would be nothing to cite.
+// ("gaps"), which stay out of the draft, go to GAPS.md and are printed for
+// the author. A draft that cites any other key, writes a citation as text or
+// is empty is sent back once with the problems, then refused (exit 2,
+// nothing saved). A section whose plan assigns sources the library holds
+// none of is not drafted, since there would be nothing to cite.
+//
+// The draft is asked for as an agent action (bin/lib/actions/), as it is
+// inside Claude Code: the action is issued (its brief and its record, and
+// the section set to `writing`), this process sends the brief's prompt to
+// the provider and writes the answer where a worker would, and `submit`
+// decides whether it becomes DRAFT.md (actions/run-agent.ts). So both tiers
+// hold a draft to the same checks, and ACTIONS.log has the same lines.
 //
 // `pensmith write` with no <n> drafts the sections wave by wave in dependency
 // order (bin/lib/write-orchestrator.ts), each through the same writer.
@@ -21,17 +28,18 @@ import { atomicWriteFile, readFileGuardedSync } from '../lib/atomic-write.js';
 import { readGoalFromConfig } from './goal.js';
 import { sectionDraft, sectionPlan, paperDir, projectRoot } from '../lib/paths.js';
 import { updatePlanFrontmatter } from '../lib/plan-status.js';
-import { draftProblems, SectionDraftSchema, type SectionDraft } from '../lib/drafter-input.js';
+import { SectionDraftSchema, type SectionDraft } from '../lib/drafter-input.js';
 import { drafterReads, drafterRequest, type DrafterReads } from '../lib/drafter-request.js';
+import { closeRefusedWork, runToEnd } from '../lib/actions/run-agent.js';
+import { ASK_AGAIN } from '../lib/actions/submit.js';
 import { runAllSections } from '../lib/write-orchestrator.js';
 import { lastCheckedOutline, readOutline } from '../lib/outline-read.js';
 import type { SectionNode } from '../lib/schemas/wave-graph.js';
 import { TutorialSubscriber } from '../lib/tutorial.js';
 import { InsideClaudeCodeError, modelUnavailable, refuseNoModel } from '../lib/anthropic.js';
 import { insideClaudeCode } from '../lib/host.js';
-import { completeChecked } from '../lib/structured-call.js';
 import { sectionNumberArg, sectionSlugArg } from '../lib/section-slug.js';
-import { artifactText } from '../lib/placeholder.js';
+import { artifactText, isNoLlmMode, noLlmPlaceholderText } from '../lib/placeholder.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
 import { CostCapConfigError, CostCapExceededError, isCostCapRefusal } from '../lib/budget.js';
 import { describeFailure } from '../lib/failure.js';
@@ -108,11 +116,32 @@ function reportGaps(n: number, slug: string, gaps: SectionDraft['gaps']): void {
 }
 
 /**
- * Draft one section: build the drafter's input from the outline, PLAN.md and
- * LIBRARY.json, render the prompt from it, ask for a draft that cites only
- * the section's sources, and save it as DRAFT.md. Both `pensmith write <n>`
- * and each node of a wave write run through here. Returns DRAFT.md's path
- * and the sources the plan assigns.
+ * Under PENSMITH_NO_LLM no model runs, so no work is handed to one: the
+ * section gets the placeholder a model call would have given, marked as one,
+ * as it always has. The router sends a placeholder draft back to be drafted
+ * once a model is configured.
+ */
+async function writePlaceholderDraft(paperRoot: string, n: number, slug: string, user: string): Promise<string> {
+  const planPath = sectionPlan(n, slug, paperRoot);
+  const targetPath = sectionDraft(n, slug, paperRoot);
+  if (existsSync(targetPath)) await atomicWriteFile(`${targetPath}.bak`, readFileGuardedSync(targetPath));
+  await atomicWriteFile(targetPath, artifactText({ text: noLlmPlaceholderText(user), placeholder: true }));
+  if (!(await updatePlanFrontmatter(planPath, (fm) => { fm.status = 'written'; }))) {
+    process.stderr.write(
+      `pensmith write: WARN — could not set status:'written' on ${planPath} ` +
+      `(PLAN.md absent/unwritable); the router may not advance this section to verify.\n`,
+    );
+  }
+  return targetPath;
+}
+
+/**
+ * Draft one section: say what its sources are, issue the drafter's action
+ * for it, send the prompt to the provider, and hand the answer in, which
+ * saves it as DRAFT.md (the earlier one kept as DRAFT.md.bak) and GAPS.md
+ * and sets the section `written`. Both `pensmith write <n>` and each node of
+ * a wave write run through here. Returns DRAFT.md's path and the sources the
+ * plan assigns.
  */
 async function writeOneSection(
   n: number,
@@ -121,68 +150,45 @@ async function writeOneSection(
   run: DrafterReads,
 ): Promise<{ path: string; assigned: string[] }> {
   const paperRoot = projectRoot();
-  const planPath = sectionPlan(n, slug, paperRoot);
-  // The refusals, the sources and the prompt are the drafter's, whoever asks for the draft.
+  // The refusals and the sources are the drafter's, whoever asks for the
+  // draft; read here first, so a terminal says what the drafter is shown
+  // before the draft is asked for.
   const request = await drafterRequest(paperRoot, n, slug, force, run);
-  if ('refused' in request) throw new DraftRefusedError(`not drafted: ${request.refused.reason}`);
-  const { assigned, system, user, plan: { frontmatter: { status } } } = request;
+  if ('refused' in request) {
+    await closeRefusedWork(paperRoot, { role: 'section-drafter', section: { n, slug }, force });
+    throw new DraftRefusedError(`not drafted: ${request.refused.reason}`);
+  }
+  const { assigned } = request;
   reportSources(n, slug, assigned, request.missing);
 
-  // Inside Claude Code no draft is asked for, so the section's status is not
-  // touched either: the command refuses before it gets here, and this holds
-  // for any other caller.
+  // Inside Claude Code no draft is asked for, so no action is issued and the
+  // section's status is not touched either: the command refuses before it
+  // gets here, and this holds for any other caller.
   if (insideClaudeCode()) throw new InsideClaudeCodeError();
+  if (isNoLlmMode()) return { path: await writePlaceholderDraft(paperRoot, n, slug, request.user), assigned };
 
-  // A planned section is 'writing' during the call, so a draft that does not
-  // finish leaves it to be written again. A drafted section being drafted
-  // again (--force) keeps its status until the new draft is saved: its
-  // DRAFT.md is unchanged until then, and 'writing' would let a plain
-  // `pensmith write` replace it.
-  if (status === 'planned') {
-    await updatePlanFrontmatter(planPath, (fm) => {
-      fm.status = 'writing';
-    });
+  const drafted = await runToEnd(paperRoot, { role: 'section-drafter', section: { n, slug }, force });
+  if (!drafted.ok) throw new DraftRefusedError(`not drafted: ${drafted.reason}`);
+  const { outcome } = drafted;
+  switch (outcome.kind) {
+    case 'accepted': {
+      // The answer submit took; its gaps are said here, as they always were.
+      const answer = SectionDraftSchema.safeParse(drafted.result);
+      if (!outcome.already && answer.success) reportGaps(n, slug, answer.data.gaps);
+      return { path: sectionDraft(n, slug, paperRoot), assigned };
+    }
+    case 'failed':
+      // The problems may quote the answer: they are this terminal's to show its own user, and go nowhere else.
+      throw new DraftRefusedError(
+        'not drafted, and nothing was saved: the draft still cannot be used after one repair:\n' +
+          outcome.problems.map((p) => `  - ${p}`).join('\n'),
+      );
+    case 'refused':
+      // The paper changed under the action while the model wrote, or its brief did.
+      throw new DraftRefusedError(
+        `not drafted, and nothing was saved: the answer could not be handed in (${outcome.message.endsWith(ASK_AGAIN) ? outcome.message.slice(0, -ASK_AGAIN.length).trimEnd() : outcome.message})`,
+      );
   }
-
-  const sourceKeys = request.input.sources.map((s) => s.citekey);
-  const answer = await completeChecked({
-    system,
-    messages: [{ role: 'user', content: user }],
-    role: 'write',
-    scope: 'section',
-    scopeId: `write-${n}`,
-    schema: SectionDraftSchema,
-    problemsOf: (d) => draftProblems(d, sourceKeys),
-    noun: 'draft',
-  });
-  if ('problems' in answer) {
-    throw new DraftRefusedError(
-      'not drafted, and nothing was saved: the draft still cannot be used after one repair:\n' +
-        answer.problems.map((p) => `  - ${p}`).join('\n'),
-    );
-  }
-
-  // A draft about to be replaced (only --force, or a re-plan, gets here with
-  // one) is kept beside the new one.
-  const targetPath = sectionDraft(n, slug, paperRoot);
-  if (existsSync(targetPath)) await atomicWriteFile(`${targetPath}.bak`, readFileGuardedSync(targetPath));
-  if ('placeholder' in answer) {
-    await atomicWriteFile(targetPath, artifactText(answer.placeholder));
-  } else {
-    await atomicWriteFile(targetPath, `${answer.value.draft.trim()}\n`);
-    reportGaps(n, slug, answer.value.gaps);
-  }
-
-  // 'written' sends the router on to verify. verify owns
-  // verified_against_draft_hash, so a new draft leaves the old hash stale and
-  // compile re-verifies it.
-  if (!(await updatePlanFrontmatter(planPath, (fm) => { fm.status = 'written'; }))) {
-    process.stderr.write(
-      `pensmith write: WARN — could not set status:'written' on ${planPath} ` +
-      `(PLAN.md absent/unwritable); the router may not advance this section to verify.\n`,
-    );
-  }
-  return { path: targetPath, assigned };
 }
 
 export const writeCommand = defineCommand({

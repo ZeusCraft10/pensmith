@@ -28,7 +28,7 @@ import { resolveNextAction, type RouterDecision } from '../bin/lib/router.js';
 import { sha256 } from '../bin/lib/verify/verification-record.js';
 import { writeCompileManifestFixture, writeVerificationFixture } from './lib/verification-fixture.js';
 import { isolatedCliEnv } from './lib/cli-env.js';
-import { compiled, exported, paper, PLACEHOLDER_DRAFT, PLACEHOLDER_RECORD, SECTIONS, verifiedWith } from './lib/paper-stages.js';
+import { compiled, exported, paper, PLACEHOLDER_DRAFT, PLACEHOLDER_RECORD, readyToDraft, SECTIONS, verifiedWith } from './lib/paper-stages.js';
 
 const PENSMITH_TS = fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url));
 const TSX_LOADER = import.meta.resolve('tsx');
@@ -333,8 +333,9 @@ test('status and a dry run show the repair step for a failed section, with the r
   assert.match(dry.stdout, /pensmith plan 1 --revise/);
 });
 
-test('a dry run names the routed command with its flags (write --force for placeholder text)', () => {
-  const root = paper({ 1: { status: 'failed', draft: PLACEHOLDER_DRAFT, record: PLACEHOLDER_RECORD } });
+test('a dry run names the routed command with its flags (write --force for placeholder text)', async () => {
+  // A plan and a library the drafter can draft from: a dry run names its step only when the drafter would take the work.
+  const root = await readyToDraft(paper({ 1: { status: 'failed', draft: PLACEHOLDER_DRAFT, record: PLACEHOLDER_RECORD } }));
   // A model is configured (a dry run calls none): under PENSMITH_NO_LLM write
   // would only save another placeholder, so the router stops there instead.
   const dry = cli(root, ['--dry-run'], { PENSMITH_NO_LLM: undefined, ANTHROPIC_API_KEY: 'sk-ant-dry-run-not-sent' });
@@ -352,10 +353,11 @@ test('a dry run under a PENSMITH_NO_LLM the user set describes the step the real
   assert.match(dry.stdout, /needs attention[\s\S]*PENSMITH_NO_LLM set no model can draft it/, dry.stdout);
 });
 
-test('a dry run predicts plan --force for a placeholder PLAN.md when a model is configured, and write when the user set PENSMITH_NO_LLM', () => {
-  const root = paper({ 1: { status: 'planned', draft: null, record: null } });
+test('a dry run predicts plan --force for a placeholder PLAN.md when a model is configured, and write when the user set PENSMITH_NO_LLM', async () => {
+  // Under PENSMITH_NO_LLM the drafter takes a placeholder plan as a plan, so it needs the frontmatter a plan has and the library its source is in.
+  const root = await readyToDraft(paper({ 1: { status: 'planned', draft: null, record: null } }));
   writeFileSync(join(root, '.paper', 'sections', '01-intro', 'PLAN.md'),
-    '---\nsection: 1\nslug: intro\nstatus: planned\nassigned_sources: [a2020]\nplaceholder: true\n---\n[PENSMITH_NO_LLM placeholder — plan]\n');
+    '---\nsection: 1\ntitle: Introduction\nslug: intro\nstatus: planned\nassigned_sources: [a2020]\nplaceholder: true\n---\n[PENSMITH_NO_LLM placeholder — plan]\n');
   const withModel = cli(root, ['--dry-run'], { PENSMITH_NO_LLM: undefined, ANTHROPIC_API_KEY: 'sk-ant-dry-run-not-sent' });
   assert.equal(withModel.status, 0, withModel.stderr);
   assert.match(withModel.stdout, /the next step is `pensmith plan 1 --force`/, withModel.stdout);

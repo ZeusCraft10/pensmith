@@ -30,16 +30,20 @@
 // What a step reads and writes is not in the action, so describeStep keeps
 // that account by verb, for a named command and for the next step alike. It
 // names files by the section's folder. Inside Claude Code a folder name
-// longer than any the engine makes is not repeated, as the action stream does
-// not repeat it: a hand-written outline can hold a slug that reads as a
-// sentence, and the section is then named by its number.
+// longer than any the engine makes is not repeated here: a hand-written
+// outline can hold a slug that reads as a sentence, and the section is then
+// named by its number. The action stream's own words do not repeat one either,
+// but an agent action does carry it, in its id, its section, its paths and its
+// task, where the folder's name is what names the work.
 
+import { existsSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
-import { isEngineSlug } from './actions/attention.js';
-import { actionStep, stepOf, stepOfResolved, type EngineStep, type Resolved } from './actions/resolve.js';
+import { isEngineSlug, workWhere } from './actions/attention.js';
+import { actionStep, modelWork, stepOf, stepOfResolved, type EngineStep, type Resolved } from './actions/resolve.js';
 import type { Envelope } from './actions/types.js';
+import { drafterOutlineFile, styleProfileFile } from './drafter-request.js';
 import { lastCheckedOutline } from './outline-read.js';
-import { paperDir, sectionAcknowledgements, sectionDraft, sectionPlan, sectionVerification, sectionVerificationRecord } from './paths.js';
+import { paperDir, paperOutlineFile, sectionAcknowledgements, sectionDraft, sectionGaps, sectionPlan, sectionVerification, sectionVerificationRecord } from './paths.js';
 import { parseSectionNumber, resolveSectionSlug } from './section-slug.js';
 import type { Ux02Verb } from './verbs.js';
 
@@ -68,6 +72,8 @@ const LEAD = 'pensmith --dry-run:';
 export function describeNext(resolved: Pick<Resolved, 'action' | 'decision' | 'question'>, tier: Tier): DryRunNext {
   const { action } = resolved;
   const nothing = (what: string): DryRunNext => ({ lead: `${LEAD} nothing to run: the next step is ${what}`, step: null });
+  const loopHolds = (work: { role: string; section: { n: number } | null }): DryRunNext =>
+    nothing(`work for a model (${modelWork(work.role, work.section?.n)}), which the engine hands to whoever runs the loop.`);
   switch (action.type) {
     case 'run':
     case 'stop': {
@@ -86,11 +92,22 @@ export function describeNext(resolved: Pick<Resolved, 'action' | 'decision' | 'q
       if (step) return { lead: `${LEAD} nothing to run here. ${action.message} In a terminal it is ${typedStep(step)}.`, step: null };
       return { lead: `${LEAD} nothing to run. ${action.message}`, step: null };
     }
+    // A model's work. In a terminal the command that does it is the step, as
+    // it always was; inside Claude Code the session does it, and no command
+    // is named.
+    case 'pending_agent': {
+      const step = stepOf(action);
+      if (tier === 2 && step) {
+        const why = resolved.decision?.why ?? `work for a model on ${workWhere(action.section)} was handed out and is not answered yet`;
+        return { lead: `${LEAD} the next step is ${typedStep(step)}, because ${why}.`, step };
+      }
+      return loopHolds(action);
+    }
     // None of these is a step the engine runs: whoever runs the loop does the
     // work or asks the question. Only what the engine itself named is
     // repeated: not a question's text, and not a path.
     case 'agent':
-      return nothing(`work for a model (${action.role}${action.section ? `, section ${action.section.n}` : ''}), which the engine hands to whoever runs the loop.`);
+      return loopHolds(action);
     case 'gate': {
       // In a terminal the question is asked at the prompt of the step that owns it, so that step is the one to type.
       const asks = tier === 2 ? stepOfResolved(resolved) : null;
@@ -132,6 +149,7 @@ export interface DryRunTarget {
 const SECTION_FILES = {
   'PLAN.md': sectionPlan,
   'DRAFT.md': sectionDraft,
+  'GAPS.md': sectionGaps,
   'VERIFICATION.md': sectionVerification,
   'VERIFICATION.json': sectionVerificationRecord,
   'ACKNOWLEDGEMENTS.json': sectionAcknowledgements,
@@ -240,13 +258,22 @@ function accountOf(target: DryRunTarget, paperRoot: string, tier: Tier): StepAcc
         model: '1 call (section planner)',
         network: [MODEL_PROVIDER],
       };
-    case 'write':
+    case 'write': {
+      // What the drafter's action is made from (its `inputs`), and what issuing, running and handing it in write.
+      // The paper's logs, and the one line .gitignore gains the first time, are left out, as every account leaves out
+      // the bookkeeping any command does.
+      const outlineRead = rel(drafterOutlineFile(paperRoot) ?? paperOutlineFile(paperRoot));
+      const styleRead = existsSync(styleProfileFile(paperRoot)) ? [rel(styleProfileFile(paperRoot))] : [];
+      const actionFiles = 'the drafter\'s brief and its record (.paper/work/, .paper/actions/)';
       if (n === null) {
         return {
           command,
           summary: 'Draft every planned section, wave by wave in dependency order (with --force, drafted sections too).',
-          reads: ['.paper/sections/*/PLAN.md', paper('OUTLINE.json'), paper('LIBRARY.json')],
-          writes: ['.paper/sections/*/DRAFT.md', '.paper/sections/*/PLAN.md (status)'],
+          reads: ['.paper/sections/*/PLAN.md', outlineRead, paper('LIBRARY.json'), ...styleRead],
+          writes: [
+            '.paper/sections/*/DRAFT.md', '.paper/sections/*/DRAFT.md.bak (when it replaces a draft)', '.paper/sections/*/GAPS.md',
+            '.paper/sections/*/PLAN.md (status)', actionFiles,
+          ],
           model: '1 call per section (section drafter)',
           network: [MODEL_PROVIDER],
         };
@@ -254,11 +281,12 @@ function accountOf(target: DryRunTarget, paperRoot: string, tier: Tier): StepAcc
       return {
         command,
         summary: 'Draft this section from its plan and the sources it assigns (a section already drafted needs --force).',
-        reads: [sec('PLAN.md'), paper('OUTLINE.json'), paper('LIBRARY.json')],
-        writes: [sec('DRAFT.md'), `${sec('PLAN.md')} (status)`],
+        reads: [sec('PLAN.md'), outlineRead, paper('LIBRARY.json'), ...styleRead],
+        writes: [sec('DRAFT.md'), `${sec('DRAFT.md')}.bak (when it replaces a draft)`, sec('GAPS.md'), `${sec('PLAN.md')} (status)`, actionFiles],
         model: '1 call (section drafter)',
         network: [MODEL_PROVIDER],
       };
+    }
     case 'verify':
       return {
         command,

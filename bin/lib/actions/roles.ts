@@ -22,15 +22,20 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import type { z } from 'zod/v4';
+import type { BudgetSpec } from '../budget.js';
+import type { LlmRole } from '../generator.js';
+import type { Ux02Verb } from '../verbs.js';
 import { atomicWriteFile, readFileGuardedSync } from '../atomic-write.js';
 import { draftProblems, SectionDraftSchema, type SectionDraft } from '../drafter-input.js';
-import { drafterReads, drafterRequest, styleProfileFile } from '../drafter-request.js';
+import { drafterOutlineFile, drafterReads, drafterRequest, styleProfileFile, type DrafterRefusalCode } from '../drafter-request.js';
 import { libraryFile } from '../library.js';
 import { lastCheckedOutline } from '../outline-read.js';
-import { paperDir, paperOutlineFile, sectionDraft, sectionGaps, sectionPlan } from '../paths.js';
+import { sectionDraft, sectionGaps, sectionPlan } from '../paths.js';
 import { updatePlanFrontmatter } from '../plan-status.js';
 import { sha256 } from '../verify/verification-record.js';
+import { continueOn, redo, replan, sectionWords, whereAmI } from './attention.js';
 import type { PromptParts } from './brief.js';
+import type { StopAction, UserCan } from './types.js';
 
 /** The section an action is for: its number, its slug, and its folder's name. */
 export interface SectionRef {
@@ -70,18 +75,49 @@ export type PrepareResult<C> =
   /** `reason` is written for a terminal and may name a command; `code` is for everything else. */
   | { ok: false; code: string; reason: string };
 
+/**
+ * How the action stream words a refusal of a role's `prepare`: the stop's
+ * reason, what is wrong ("<the work> is not asked for: <why>"), and the ways
+ * on. In the stream's words, with no command and none of the refusal's own
+ * text, which names commands and files.
+ */
+export interface Refusal {
+  reason: StopAction['reason'];
+  why: string;
+  userCan: UserCan[];
+}
+
+/** How a runner in a terminal sends a role's prompt: the model setting it uses, and the labels of its row in the cost ledger. */
+export interface RoleCall {
+  role: LlmRole;
+  scope: BudgetSpec['scope'];
+  scopeId: string;
+}
+
 export interface Role<T = unknown, C = unknown> {
   name: RoleName;
   /** Whether an action of the role is for one section or for the paper. */
   scope: 'section' | 'paper';
   /** What the answer is called where a refused one is sent back ("This <noun> cannot be used"). */
   noun: string;
+  /** The work of an action of the role, as a sentence opens ("Drafting section 2 (methods)"). Names no command. */
+  doing(request: RoleRequest): string;
+  /**
+   * The command that does this work in a terminal, as a verb and its
+   * arguments: there the command issues the action, runs it and hands the
+   * answer in. A terminal's account of the next step names it.
+   */
+  terminal(request: RoleRequest): { verb: Ux02Verb; args: string[] };
+  /** How a runner in a terminal sends the prompt (run-agent.ts). */
+  call(request: RoleRequest): RoleCall;
   /** How many answers one action takes before it has failed. */
   maxAttempts: number;
   /** What the answer's `result` must be. */
   schema: z.ZodType<T>;
   /** Read the paper for `request`: the prompt and its binding, or why no prompt is made. Writes nothing. */
   prepare(paperRoot: string, request: RoleRequest): Promise<PrepareResult<C>>;
+  /** The words of the refusal `prepare` gave with this `code`; null for a code the role does not name. */
+  refusal(request: RoleRequest, code: string): Refusal | null;
   /**
    * What issuing changes in the paper before the model is asked. Returns what
    * `undo` needs to put it back, or null when nothing was changed.
@@ -132,10 +168,51 @@ function renderGaps(section: SectionRef, title: string, gaps: SectionDraft['gaps
   );
 }
 
+/** What the action stream says of each refusal of a draft (drafter-request.ts), for section `n`. */
+const DRAFTER_REFUSALS: Record<DrafterRefusalCode, (n: number) => Refusal> = {
+  no_plan: () => ({
+    reason: 'blocked',
+    why: 'the section has no plan yet, so there is nothing to draft from. It is planned first.',
+    userCan: [continueOn(), whereAmI()],
+  }),
+  already_drafted: (n) => ({
+    reason: 'blocked',
+    why: 'the section is already drafted, and nothing was changed.',
+    userCan: [redo(n), continueOn()],
+  }),
+  plan_unusable: (n) => ({
+    reason: 'blocked',
+    why: 'the section\'s plan cannot be read as a plan, so the section is planned again first.',
+    userCan: [replan(n), whereAmI()],
+  }),
+  plan_placeholder: (n) => ({
+    reason: 'blocked',
+    why: 'the section\'s plan is a placeholder written without a model, not a plan, so the section is planned again first.',
+    userCan: [replan(n), whereAmI()],
+  }),
+  library_unreadable: () => ({
+    reason: 'needs_user',
+    why: 'the paper\'s library of sources cannot be read, so the sources the plan assigns cannot be shown to the model. The library needs repairing.',
+    userCan: [whereAmI()],
+  }),
+  no_source_in_library: (n) => ({
+    reason: 'blocked',
+    why: 'none of the sources the section\'s plan assigns is in the paper\'s library, so the draft would have nothing to cite. Add them to the library, or plan the section again.',
+    userCan: [replan(n), whereAmI()],
+  }),
+};
+
 const sectionDrafter: Role<SectionDraft, DrafterContext> = {
   name: 'section-drafter',
   scope: 'section',
   noun: 'draft',
+  doing: (request) => {
+    const { n, slug } = sectionOf(request);
+    return `Drafting ${sectionWords(n, slug)}${request.force ? ' again' : ''}`;
+  },
+  terminal: (request) => ({ verb: 'write', args: [String(sectionOf(request).n), ...(request.force ? ['--force'] : [])] }),
+  // The model setting and the ledger row `pensmith write` has always used.
+  call: (request) => ({ role: 'write', scope: 'section', scopeId: `write-${sectionOf(request).n}` }),
   maxAttempts: 2,
   schema: SectionDraftSchema,
 
@@ -145,7 +222,7 @@ const sectionDrafter: Role<SectionDraft, DrafterContext> = {
     const drafted = await drafterRequest(paperRoot, n, slug, request.force, reads);
     if ('refused' in drafted) return { ok: false, ...drafted.refused };
     const { plan, assigned, missing, input, system, user } = drafted;
-    const outlineFile = [paperOutlineFile(paperRoot), path.join(paperDir(paperRoot), 'OUTLINE.md')].find((f) => existsSync(f));
+    const outlineFile = drafterOutlineFile(paperRoot);
     return {
       ok: true,
       prepared: {
@@ -168,6 +245,8 @@ const sectionDrafter: Role<SectionDraft, DrafterContext> = {
       },
     };
   },
+
+  refusal: (request, code) => (Object.hasOwn(DRAFTER_REFUSALS, code) ? DRAFTER_REFUSALS[code as DrafterRefusalCode](sectionOf(request).n) : null),
 
   // A planned section is 'writing' while its draft is asked for, so a draft
   // that never comes leaves it to be written again. A section drafted again

@@ -31,11 +31,32 @@
 // decision: with pensmith's hooks not running in the session, it gives a
 // stop that sends the confirmation to a terminal.
 //
-// The steps that need a model (new, research, outline, plan, write, and the
-// requests to redo, replan, keep a retracted source or retry) are not issued
-// by the action stream yet. Each gives a stop with the code
-// `role_not_migrated` that names the step for a terminal, and each loses that
-// case when the stream learns to issue it.
+// A step that is a model's work comes to an agent action (roles.ts). It is
+// not issued here: issuing writes a brief and a record and can change the
+// section's status, so this file says which work it is (a PendingAgent), and
+// `next --json` issues it (issueResolved). A dry run and `status` name the
+// work from the same answer. The order, after a decision kept for the user:
+//
+//   an open action whose answer is written     → run submit <id>
+//   an open action with no answer yet          → that action again
+//   router write n, whose last action failed   → stop failed, until --retry
+//   router write n                             → agent section-drafter
+//   --redo n                                   → agent section-drafter, forced
+//   --retry                                    → the failed action's work, from attempt 1
+//
+// Inside Claude Code the worker writes its answer through the file tools, and
+// work the plugin's guard would not let it write gives a stop that sends the
+// step to a terminal. A refusal of the role's own (no plan, no source in the
+// library) is found before the work is given, since the role's prepare only
+// reads the paper, and is worded here from its code. When an action is still
+// open for work its role now refuses, `next --json` closes it as it prints
+// the refusal (issueResolved), so the section is not left `writing`.
+//
+// The other steps that need a model (new, research, outline, plan, and the
+// requests to replan or keep a retracted source) are not issued by the action
+// stream yet. Each gives a stop with the code `role_not_migrated` that names
+// the step for a terminal, and each loses that case when the stream learns to
+// issue it.
 //
 // No text of the router's `why` is passed on: it names commands and can quote
 // a file, a model or a registry. An action's words are written here from the
@@ -48,18 +69,36 @@ import { deepEqual } from '../deep-equal.js';
 import { gateAppliesNow } from '../gate-binding.js';
 import { appliedWithAModel, gateStep, insideCapture, listGates, terminalOnlyWords, yoloAnswer, type GateRecord, type IssuedQuestion, type IssuedTo } from '../gates.js';
 import { claudeSessionId, insideClaudeCode } from '../host.js';
+import { lastCheckedOutline } from '../outline-read.js';
 import { paperDir, sectionFolderName, sectionVerification, workFolderNames } from '../paths.js';
 import { decisionFlags, resolveNextAction, type DoneCode, type RouterDecision } from '../router.js';
+import { resolveSectionSlug } from '../section-slug.js';
 import type { Ux02Verb } from '../verbs.js';
-import { attentionStop, sectionWords, whereAmI } from './attention.js';
+import { attentionStop, continueOn, retry, sectionWords, whereAmI, workWhere } from './attention.js';
+import { roleNamed, type Refusal, type Role, type RoleName, type RoleRequest, type SectionRef } from './roles.js';
 import { questionFor } from './show.js';
+import {
+  allActionRecords,
+  answerWritten,
+  byIssue,
+  guardRefusesWork,
+  hasOpenAction,
+  issueAgentAction,
+  openActionRecords,
+  outputFile,
+  recordFile,
+  requestOf,
+  scopeRecords,
+  type ActionRecord,
+} from './store.js';
 import type { Action, GateAction, RunAction, StopAction, UserCan } from './types.js';
 
 /**
  * Every verb a `run` action can carry: the engine steps that need no model,
- * and `gate`, whose `answer` finishes a decision already answered.
+ * `gate`, whose `answer` finishes a decision already answered, and `submit`,
+ * which hands in the answer a worker wrote to an agent action.
  */
-export const RUN_VERBS = ['verify', 'compile', 'done', 'gate'] as const;
+export const RUN_VERBS = ['verify', 'compile', 'done', 'gate', 'submit'] as const;
 export type RunVerb = (typeof RUN_VERBS)[number];
 
 /** A step the user asked for by name, in place of the one the router would pick. */
@@ -104,15 +143,38 @@ export interface QuestionIssue {
   showText: string | null;
 }
 
+/**
+ * A model's work the next step comes to, not issued yet: issuing writes a
+ * brief and a record and can change the section's status, so only
+ * `next --json` does it (issueResolved). Never printed.
+ */
+export interface PendingAgent extends RoleRequest {
+  type: 'pending_agent';
+  role: RoleName;
+}
+
+/** The next step as this file answers it: an action to print, or a model's work to issue first. */
+export type NextAction = Action | PendingAgent;
+
 /** The action for the next step, and what the trace records about it. */
 export interface Resolved {
-  action: Action;
+  action: NextAction;
   /** The folder name of the section the action is about; null for a step of the paper as a whole. */
   section: string | null;
-  /** The router's decision behind the action; null when the user asked for a step by name, or a decision of theirs comes first. */
+  /**
+   * The router's decision behind the action; null when the user asked for a
+   * step by name, a decision of theirs comes first, or the role refused the
+   * work the router decided on (the stop then says why, not the router).
+   */
   decision: RouterDecision | null;
   /** For a question: what handing it out writes. */
   question?: QuestionIssue;
+  /**
+   * For the stop of a model's work that its role refuses (checkedWork): that
+   * work. An action still open for it was issued before the paper changed,
+   * and issuing the work (issueResolved) closes it.
+   */
+  refused?: PendingAgent;
 }
 
 /** A step as the engine names one: a verb and its arguments, never a command line. */
@@ -123,11 +185,13 @@ export interface EngineStep {
 
 /**
  * The engine step `action` comes to, wherever it can run: the verb of a `run`,
- * or the one a stop sends to a terminal because the action stream cannot hand
- * it out. Null for an action that is no step of the engine's own (a question,
- * a model's work, any other stop).
+ * the one a stop sends to a terminal because the action stream cannot hand
+ * it out, or for a model's work not issued yet the command that does it in a
+ * terminal (`write <n>`). Null for an action that is no step of the engine's
+ * own (a question, an issued agent action, any other stop).
  */
-export function stepOf(action: Action): EngineStep | null {
+export function stepOf(action: NextAction): EngineStep | null {
+  if (action.type === 'pending_agent') return roleOf(action.role).terminal(action);
   if (action.type === 'run') return { verb: action.verb, args: action.args };
   if (action.type !== 'stop' || action.reason !== 'needs_terminal') return null;
   const there = action.user_can.find((c) => c.where === 'terminal');
@@ -166,25 +230,200 @@ function needsModel(step: string, verb: Ux02Verb, args: string[]): StopAction {
   );
 }
 
-/** The stop for a step the user asked for by name. */
-function targeted(request: TargetedRequest): StopAction {
+// ---- a model's work ----
+
+/** The role named `name`, which the resolver named itself. */
+function roleOf(name: RoleName): Role {
+  const role = roleNamed(name);
+  if (role === null) throw new Error(`no role is named ${JSON.stringify(name)}`);
+  return role;
+}
+
+/** What the stream says of a model's work, issued or not: the role, and the section's number. */
+export const modelWork = (role: string, n: number | undefined): string => `${role}${n === undefined ? '' : `, section ${n}`}`;
+
+/** The action for the next step as it is when nothing but the step itself decided it: no router decision behind it. */
+const withoutDecision = (action: NextAction, section: string | null = null): Resolved => ({ action, section, decision: null });
+
+/**
+ * The stop for work whose worker the plugin's guard would not let write its
+ * answer in this paper's folder. Only inside Claude Code: in a terminal no
+ * guard runs.
+ */
+function workFolderRefused(role: Role, request: RoleRequest): StopAction {
+  const step = role.terminal(request);
+  return {
+    type: 'stop',
+    reason: 'needs_terminal',
+    code: 'work_folder_refused',
+    message:
+      `${role.doing(request)} is work for a model, and here it is handed to pensmith's worker agent. ` +
+      'The plugin\'s guard does not let the worker write in this paper\'s folder: the paper is kept beneath another folder named .paper, ' +
+      'beneath one spelled like it, or in a folder whose name holds a backslash. ' +
+      'The ways on are to move the paper to a folder of its own, or to do this step in a terminal.',
+    report: null,
+    user_can: [inTerminal(step.verb, step.args, 'do this step in a terminal'), whereAmI()],
+  };
+}
+
+/** The work of `role` for `section` (null for the paper's own), to be issued. */
+const pendingAgent = (role: RoleName, section: SectionRef | null, force: boolean): PendingAgent => ({ type: 'pending_agent', role, section, force });
+
+/** The outline as the verbs that work on one section read it (`lastCheckedOutline`). */
+type Outline = ReturnType<typeof lastCheckedOutline>;
+
+/**
+ * The paper's outline, read the first time it is asked for and not before.
+ * A run with no record of a section to look at never reads one, so a paper
+ * that has no outline yet is not refused for a link in its place.
+ */
+function outlineOnce(paperRoot: string): () => Outline {
+  let read: { outline: Outline } | null = null;
+  return () => (read ??= { outline: lastCheckedOutline(paperRoot) }).outline;
+}
+
+/**
+ * Section `n` of `outline` (the paper's as it is, unless one is given), with
+ * its folder; null when the outline has no such section, or there is no outline.
+ */
+function outlineSection(paperRoot: string, n: number, outline: Outline = lastCheckedOutline(paperRoot)): SectionRef | null {
+  const slug = resolveSectionSlug(paperRoot, n, undefined, outline);
+  return slug === null ? null : { n, slug, folder: sectionFolderName(n, slug, paperRoot) };
+}
+
+/** The record last issued for `role` in one scope (a section's folder, or null), or null. */
+function lastRecord(paperRoot: string, role: RoleName, folder: string | null): ActionRecord | null {
+  return scopeRecords(paperRoot, folder).filter((r) => r.role === role).sort(byIssue).at(-1) ?? null;
+}
+
+/**
+ * A role's record the resolver can hand on: one of a role this version has,
+ * for a section the outline (the paper's as it is, unless `outline` gives
+ * one) still has as it was. The outline is asked for only by a record of a
+ * role this version has that is for a section.
+ */
+function current(paperRoot: string, record: ActionRecord, outline: () => Outline = outlineOnce(paperRoot)): (ActionRecord & { role: RoleName }) | null {
+  if (roleNamed(record.role) === null) return null;
+  if (record.section !== null && outlineSection(paperRoot, record.section.n, outline())?.folder !== record.section.folder) return null;
+  return record as ActionRecord & { role: RoleName };
+}
+
+/** The last drafter's record of one scope (a section's folder name) when its action failed, and is still one to hand on. */
+function failedDrafter(paperRoot: string, folder: string | null): (ActionRecord & { role: RoleName }) | null {
+  const last = lastRecord(paperRoot, 'section-drafter', folder);
+  return last?.status === 'failed' ? current(paperRoot, last) : null;
+}
+
+/**
+ * The stop for work whose last action failed: every answer to it was
+ * refused, and nothing was saved. Nothing goes on until the user asks to try
+ * again. `report` is the record, which holds the problems of each answer.
+ */
+function actionFailed(paperRoot: string, record: ActionRecord & { role: RoleName }): StopAction {
+  return {
+    type: 'stop',
+    reason: 'failed',
+    code: 'action_failed',
+    message:
+      `${roleOf(record.role).doing(requestOf(record))} failed: every answer the model gave was refused, and nothing was saved. ` +
+      'The report says what was wrong with each. Nothing goes on until you ask to try again.',
+    report: recordFile(paperRoot, record),
+    user_can: [retry(), whereAmI()],
+  };
+}
+
+/**
+ * The open agent action that comes first, as the next step: the answer to
+ * hand in when it is written, or else the same work again. Null when no
+ * action is open.
+ */
+function openAction(paperRoot: string): Resolved | null {
+  const records = openActionRecords(paperRoot);
+  if (records.length === 0) return null;
+  // The outline is read once for all of them, and the records are looked at only until one is current.
+  const outline = outlineOnce(paperRoot);
+  let open: ReturnType<typeof current> = null;
+  for (const record of records) {
+    open = current(paperRoot, record, outline);
+    if (open !== null) break;
+  }
+  if (open === null) return null;
+  const folder = open.section?.folder ?? null;
+  if (answerWritten(outputFile(paperRoot, open))) {
+    return withoutDecision(run('submit', [open.id], `An answer to the work for a model on ${workWhere(open.section)} is written, and is handed in next.`), folder);
+  }
+  return withoutDecision(pendingAgent(open.role, open.section, open.force), folder);
+}
+
+/** The stop for a section number the outline does not have. Names no step: there is no section for one. */
+function notInOutline(paperRoot: string, n: number): StopAction {
+  const have = (lastCheckedOutline(paperRoot)?.sections ?? []).map((s) => s.n).sort((a, b) => a - b);
+  return {
+    type: 'stop',
+    reason: 'blocked',
+    code: 'section_not_in_outline',
+    message: `Section ${n} is not in the outline, so there is nothing to do for it. ${have.length === 0 ? 'The outline has no sections.' : `The outline's sections are ${have.join(', ')}.`}`,
+    report: null,
+    user_can: [whereAmI()],
+  };
+}
+
+/**
+ * The work `--retry` asks for again: the router's own step when its last
+ * action failed, or else the failed action issued last that is still the
+ * last of its kind for its section. Issued afresh, from attempt 1.
+ */
+async function retried(paperRoot: string, opts: ResolveActionOptions): Promise<Resolved> {
+  const decision = await routerDecision(paperRoot, opts);
+  if (decision.verb === 'write') {
+    const section = { n: decision.n, slug: decision.slug, folder: sectionFolderName(decision.n, decision.slug, paperRoot) };
+    if (failedDrafter(paperRoot, section.folder)) return { action: pendingAgent('section-drafter', section, decision.force === true), section: section.folder, decision };
+  }
+  const records = allActionRecords(paperRoot);
+  // The outline is read once, and only for a failed record of a section.
+  const outline = outlineOnce(paperRoot);
+  // The record issued last of each kind of work for each scope is the only one that can be tried again.
+  const lastOf = new Map<string, string>();
+  for (const r of [...records].sort(byIssue)) lastOf.set(`${r.role}\0${r.section?.folder ?? ''}`, r.id);
+  const failed = records
+    .filter((r) => r.status === 'failed')
+    .map((r) => current(paperRoot, r, outline))
+    .filter((r): r is NonNullable<typeof r> => r !== null && lastOf.get(`${r.role}\0${r.section?.folder ?? ''}`) === r.id)
+    .sort(byIssue)
+    .at(-1);
+  if (failed === undefined) {
+    return withoutDecision({
+      type: 'stop',
+      reason: 'blocked',
+      code: 'nothing_to_retry',
+      message: 'No work has failed, so there is nothing to try again.',
+      report: null,
+      user_can: [continueOn(), whereAmI()],
+    });
+  }
+  return withoutDecision(pendingAgent(failed.role, failed.section, failed.force), failed.section?.folder ?? null);
+}
+
+/** The action for a step the user asked for by name. */
+async function targeted(paperRoot: string, request: TargetedRequest, opts: ResolveActionOptions): Promise<Resolved> {
   switch (request.kind) {
-    case 'redo':
-      return needsModel(`Drafting section ${request.n} again`, 'write', [String(request.n), '--force']);
+    case 'redo': {
+      const section = outlineSection(paperRoot, request.n);
+      if (section === null) return withoutDecision(notInOutline(paperRoot, request.n));
+      return withoutDecision(pendingAgent('section-drafter', section, true), section.folder);
+    }
     case 'replan':
-      return needsModel(`Planning section ${request.n} again`, 'plan', [String(request.n), '--force']);
+      return withoutDecision(needsModel(`Planning section ${request.n} again`, 'plan', [String(request.n), '--force']));
     case 'ack':
-      return notMigrated(
-        'Keeping a retracted source is recorded with your own reason, and the action stream cannot ask for one yet. ' +
-          'Until it can, the source is acknowledged in a terminal.',
-        [inTerminal('ack', [String(request.n), request.key])],
+      return withoutDecision(
+        notMigrated(
+          'Keeping a retracted source is recorded with your own reason, and the action stream cannot ask for one yet. ' +
+            'Until it can, the source is acknowledged in a terminal.',
+          [inTerminal('ack', [String(request.n), request.key])],
+        ),
       );
     case 'retry':
-      return notMigrated(
-        'Trying a failed step again is not something the action stream does yet: it hands out no step that can fail. ' +
-          'Until it does, a step that failed is run again in a terminal.',
-        [whereAmI()],
-      );
+      return retried(paperRoot, opts);
   }
 }
 
@@ -198,7 +437,7 @@ export function actionFor(paperRoot: string, decision: RouterDecision): Resolved
   const of = 'n' in decision && 'slug' in decision ? { n: decision.n, slug: decision.slug } : null;
   const at = of ? sectionWords(of.n, of.slug) : '';
   const folder = of ? sectionFolderName(of.n, of.slug, paperRoot) : null;
-  const resolved = (action: Action, section: string | null = folder): Resolved => ({ action, section, decision });
+  const resolved = (action: NextAction, section: string | null = folder): Resolved => ({ action, section, decision });
 
   switch (decision.verb) {
     case 'verify':
@@ -239,8 +478,13 @@ export function actionFor(paperRoot: string, decision: RouterDecision): Resolved
       const step = decision.revise ? `Repairing the flagged citations of ${at}` : `Planning ${at}${decision.force ? ' again' : ''}`;
       return resolved(needsModel(step, 'plan', [String(decision.n), ...decisionFlags(decision)]));
     }
-    case 'write':
-      return resolved(needsModel(`Drafting ${at}${decision.force ? ' again' : ''}`, 'write', [String(decision.n), ...decisionFlags(decision)]));
+    case 'write': {
+      // Until the user asks to try again, a draft whose last action failed is not asked for again.
+      const failed = failedDrafter(paperRoot, folder);
+      // The router's reason is for the draft it would ask for, which is not what the stop says.
+      if (failed) return withoutDecision(actionFailed(paperRoot, failed), folder);
+      return resolved(pendingAgent('section-drafter', { n: decision.n, slug: decision.slug, folder: folder! }, decision.force === true));
+    }
   }
 }
 
@@ -250,8 +494,11 @@ export function actionFor(paperRoot: string, decision: RouterDecision): Resolved
  * router's text, and nothing of a question but its gate's id. For a reader
  * that holds a shell: a refusal, or `status`, inside Claude Code.
  */
-export function actionWords(action: Action): string {
+export function actionWords(action: NextAction): string {
   switch (action.type) {
+    case 'agent':
+    case 'pending_agent':
+      return `Work for a model is waiting to be done (${modelWork(action.role, action.section?.n)}).`;
     case 'run':
       return action.why;
     case 'stop':
@@ -260,8 +507,6 @@ export function actionWords(action: Action): string {
       return `A decision only you can make is waiting for your answer (${action.id}).`;
     case 'ack':
       return `Your own reason for keeping a retracted source in section ${action.subject.section} is asked for.`;
-    case 'agent':
-      return `Work for a model is waiting to be done (${action.role}${action.section ? `, section ${action.section.n}` : ''}).`;
     case 'converse':
       return `Questions for you to answer in conversation are waiting (${action.topic}).`;
   }
@@ -272,7 +517,7 @@ export function actionWords(action: Action): string {
  * command, no text of the paper's. A dry run names a waiting decision in the
  * same words, and says the other actions in its own (dry-run.ts).
  */
-export function actionStep(action: Action): string {
+export function actionStep(action: NextAction): string {
   switch (action.type) {
     case 'run':
       return [action.verb, ...action.args].join(' ');
@@ -283,6 +528,7 @@ export function actionStep(action: Action): string {
     case 'ack':
       return `your reason for keeping a retracted source (section ${action.subject.section})`;
     case 'agent':
+    case 'pending_agent':
       return `work for a model (${action.role})`;
     case 'converse':
       return `questions for you (${action.topic})`;
@@ -402,16 +648,87 @@ function waitingDecision(paperRoot: string, yolo: boolean): Resolved | null {
   return null;
 }
 
+/** The router's decision, as this file asks for it. */
+function routerDecision(paperRoot: string, opts: ResolveActionOptions): Promise<RouterDecision> {
+  return resolveNextAction(paperRoot, { stopAfterResearch: opts.stopAfterResearch === true, quiet: opts.quiet !== false });
+}
+
 /**
  * The action for the next step of the paper at `paperRoot`: the step
- * `opts.request` names, a decision kept for the user, or else the one the
- * router decides. Changes nothing of the paper's content, and writes nothing
- * to stderr unless `opts.quiet` is false.
+ * `opts.request` names, a decision kept for the user, an open agent action,
+ * or else the one the router decides. Changes nothing of the paper's content,
+ * and writes nothing to stderr unless `opts.quiet` is false. A model's work
+ * comes back not issued (PendingAgent); issueResolved issues it.
  */
 export async function resolveAction(paperRoot: string, opts: ResolveActionOptions = {}): Promise<Resolved> {
-  if (opts.request) return { action: targeted(opts.request), section: null, decision: null };
+  if (opts.request) return checkedWork(paperRoot, await targeted(paperRoot, opts.request, opts));
   const waiting = waitingDecision(paperRoot, opts.yolo === true);
   if (waiting !== null) return waiting;
-  const decision = await resolveNextAction(paperRoot, { stopAfterResearch: opts.stopAfterResearch === true, quiet: opts.quiet !== false });
-  return actionFor(paperRoot, decision);
+  const open = openAction(paperRoot);
+  if (open !== null) return checkedWork(paperRoot, open);
+  return checkedWork(paperRoot, actionFor(paperRoot, await routerDecision(paperRoot, opts)));
+}
+
+/**
+ * `resolved`, with a model's work that cannot be handed to a worker given as
+ * the stop for that, so that a dry run and `status` say what `next --json`
+ * prints. Inside Claude Code that is work the plugin's guard would not let
+ * the worker answer in this paper's folder (no file of the paper's is read
+ * to find that out); anywhere, it is work its role would refuse to have
+ * asked for (no plan, a plan that cannot be used, no source in the library).
+ * The role's `prepare` only reads the paper; issuing runs it again, under
+ * the scope's lock.
+ */
+export async function checkedWork(paperRoot: string, resolved: Resolved): Promise<Resolved> {
+  const { action } = resolved;
+  if (action.type !== 'pending_agent') return resolved;
+  const role = roleOf(action.role);
+  if (insideClaudeCode() && guardRefusesWork(paperRoot, action.section?.folder ?? null)) return { ...resolved, action: workFolderRefused(role, action) };
+  const prepared = await role.prepare(paperRoot, action);
+  // The router's reason is for the work it chose, which is not what is given now.
+  return prepared.ok ? resolved : { ...resolved, action: refusedWork(role, action, prepared.code), decision: null, refused: action };
+}
+
+// ---- issuing a model's work ----
+
+/** How a refusal that its role does not name is worded. */
+const NOT_READY: Refusal = { reason: 'blocked', why: 'the paper is not ready for it.', userCan: [whereAmI()] };
+
+/**
+ * The stop for work the role refused to have asked for (`code`, from
+ * issueAgentAction). In the stream's words: no command, and none of the
+ * refusal's own text, which names commands and files.
+ */
+function refusedWork(role: Role, request: RoleRequest, code: string): StopAction {
+  if (code === 'work_folder_refused') return workFolderRefused(role, request);
+  // The role words its own refusals; one it does not name is only not ready.
+  const { reason, why, userCan } = role.refusal(request, code) ?? NOT_READY;
+  return { type: 'stop', reason, code, message: `${role.doing(request)} is not asked for: ${why}`, report: null, user_can: userCan };
+}
+
+/**
+ * The action to print for `resolved`: its own, or for a model's work the
+ * agent action issued for it (its brief and its record written, and the
+ * section's status changed for it), or the stop for a refusal of its role's.
+ * Only `next --json` calls this: everything else that asks about the next
+ * step must not hand it out.
+ *
+ * Work its role refuses while an action is still open for it (the paper
+ * changed under that action: its library lost the sources, its plan went) is
+ * issued too, so that the open action is closed as superseded and what its
+ * issue changed is put back. Without that the section would stay `writing`,
+ * listed as open work, behind a stop that no step can clear.
+ */
+export async function issueResolved(paperRoot: string, resolved: Pick<Resolved, 'action' | 'refused'>): Promise<Action> {
+  const { action, refused } = resolved;
+  let work: PendingAgent;
+  if (action.type === 'pending_agent') work = action;
+  else if (refused !== undefined && hasOpenAction(paperRoot, refused.role, refused.section?.folder ?? null, refused.force)) work = refused;
+  else return action;
+  const issued = await issueAgentAction(paperRoot, {
+    role: work.role,
+    section: work.section === null ? null : { n: work.section.n, slug: work.section.slug },
+    force: work.force,
+  });
+  return issued.ok ? issued.action : refusedWork(roleOf(work.role), work, issued.code);
 }

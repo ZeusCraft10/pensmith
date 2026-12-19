@@ -39,7 +39,7 @@ import { routeNext } from '../bin/cli/goal-config.js';
 import { describeNext, stepOf } from '../bin/lib/dry-run.js';
 import { HOST_ENV_VARS } from '../bin/lib/host.js';
 import { UX02_VERBS } from '../bin/lib/verbs.js';
-import { draftedUnderLongSlug, JOURNEY, LONG_SLUG, olderLayoutStoppingAfterResearch, paper, PLANTED, repairWaiting, replacementWaiting, type Expected } from './lib/paper-stages.js';
+import { draftedUnderLongSlug, JOURNEY, LONG_SLUG, olderLayoutStoppingAfterResearch, paper, PLANTED, readyToDraft, repairWaiting, replacementWaiting, type Expected } from './lib/paper-stages.js';
 import { writeCompileManifestFixture, writeVerificationFixture } from './lib/verification-fixture.js';
 
 const PENSMITH_TS = fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url));
@@ -471,6 +471,20 @@ function assertNamesTheStep(said: string, action: Action, tier: 1 | 2, label: st
       assert.match(said, action.reason === 'done' ? /nothing to run — the paper is finished/ : /nothing to run — the paper needs attention/, `${label}\n${said}`);
       return;
     }
+    case 'agent': {
+      // A model's work. In a terminal the command that does it is the step to type, with its own account; inside
+      // Claude Code the session does it, and no command is named.
+      const does = expected !== undefined && 'agent' in expected ? { verb: expected.terminal[0]!, args: expected.terminal.slice(1) } : null;
+      assert.ok(does, `${label}: the stage says which command does this work in a terminal`);
+      if (tier === 2) {
+        assert.ok(said.includes(`the next step is ${typed(does)}, because `), `${label}: names ${typed(does)}\n${said}`);
+        assert.match(said, /^ {2}Writes: /m, `${label}: gives the command's own account\n${said}`);
+        return;
+      }
+      assert.ok(said.includes(`nothing to run: the next step is work for a model (${action.role}${action.section ? `, section ${action.section.n}` : ''})`), `${label}\n${said}`);
+      assert.doesNotMatch(said, /`|pensmith [a-z]/, `${label}: names no command\n${said}`);
+      return;
+    }
     default:
       // The stream hands out none of these yet. Whoever makes it hand one out says here how a dry run names it.
       assert.fail(`${label}: no rule for how a dry run names a ${action.type} action`);
@@ -478,9 +492,10 @@ function assertNamesTheStep(said: string, action: Action, tier: 1 | 2, label: st
 }
 
 /** `action` as a stage's `expects` writes one down. */
-function handedOut(action: Action): { run: string[] } | { stop: string; terminal?: string[] } | { gate: string } | { type: string } {
+function handedOut(action: Action): { run: string[] } | { stop: string; terminal?: string[] } | { gate: string } | { agent: string } | { type: string } {
   if (action.type === 'run') return { run: [action.verb, ...action.args] };
   if (action.type === 'gate') return { gate: action.id };
+  if (action.type === 'agent') return { agent: action.role };
   if (action.type !== 'stop') return { type: action.type };
   const there = action.reason === 'needs_terminal' ? action.user_can.find((c) => c.where === 'terminal') : undefined;
   return { stop: action.code, ...(there ? { terminal: [there.verb, ...there.args] } : {}) };
@@ -500,7 +515,7 @@ test('dry run: for every journey fixture the dry run names the step `next --json
     const action = await nextAction(root, flags, env);
     // The stage is the one its name says: a fixture that drifted to another step would still agree with itself.
     const expected = tier === 1 && stage.insideClaudeCode ? stage.insideClaudeCode : stage.expects;
-    assert.deepEqual(handedOut(action), 'gate' in expected ? { gate: expected.gate } : expected, label);
+    assert.deepEqual(handedOut(action), 'gate' in expected ? { gate: expected.gate } : 'agent' in expected ? { agent: expected.agent } : expected, label);
     assertNamesTheStep(dry.stdout, action, tier, label, expected);
     if (tier === 1) {
       // Inside Claude Code the session that reads this holds a shell: nothing a file, a model or a registry wrote is passed on,
@@ -568,7 +583,7 @@ test('inside Claude Code, `plan` and `verify` typed without a number speak the s
       // prompt in a terminal. In a terminal these two verbs run the router's step, as a bare `pensmith` does, and a
       // question waiting is asked at the prompt of its own command when that command runs.
       const expected = tier === 1 && stage.insideClaudeCode ? stage.insideClaudeCode : stage.expects;
-      const next = tier === 2 && action.type === 'gate' ? { verb: (await routeNext(root)).verb } : stepOf(action) ?? ('gate' in expected ? { verb: expected.terminal[0]! } : null);
+      const next = tier === 2 && action.type === 'gate' ? { verb: (await routeNext(root)).verb } : stepOf(action) ?? ('gate' in expected || 'agent' in expected ? { verb: expected.terminal[0]! } : null);
       // Their own step runs, and says what it says; this is about the refusal.
       if (next?.verb === verb) continue;
       for (const dry of [true, false]) {
@@ -591,7 +606,10 @@ test('inside Claude Code, `plan` and `verify` typed without a number speak the s
           assert.doesNotMatch(out, PENSMITH_COMMAND, `${said}: names a command\n${out}`);
           assert.doesNotMatch(out, /`/, `${said}: names a command\n${out}`);
           // The words are the stream's for the step that is next.
-          const words = action.type === 'stop' ? action.message : action.type === 'run' ? action.why : `(${action.type === 'gate' ? action.id : ''})`;
+          const words = action.type === 'stop' ? action.message
+            : action.type === 'run' ? action.why
+            : action.type === 'agent' ? `(${action.role}${action.section ? `, section ${action.section.n}` : ''})`
+            : `(${action.type === 'gate' ? action.id : ''})`;
           assert.ok(r.stderr.includes(words), `${said}: gives the stream's words (${words})\n${r.stderr}`);
         } finally {
           await listener.close();
@@ -691,19 +709,50 @@ test('dry run: in a terminal the next step keeps the router\'s reason and the st
       '',
     ].join('\n'),
   );
-  const planned = await assertDryRunChangesNothing(['--dry-run'], paper({ 1: { status: 'planned', draft: null, record: null } }), []);
+  const plannedRoot = await readyToDraft(paper({ 1: { status: 'planned', draft: null, record: null } }));
+  const planned = await assertDryRunChangesNothing(['--dry-run'], plannedRoot, []);
+  const writes = '  Writes:  .paper/sections/01-intro/DRAFT.md, .paper/sections/01-intro/DRAFT.md.bak (when it replaces a draft), .paper/sections/01-intro/GAPS.md, ' +
+    '.paper/sections/01-intro/PLAN.md (status), the drafter\'s brief and its record (.paper/work/, .paper/actions/)';
   assert.equal(
     planned.stdout,
     [
       'pensmith --dry-run: the next step is `pensmith write 1`, because section 1 (intro) is planned and not drafted yet.',
       '  Draft this section from its plan and the sources it assigns (a section already drafted needs --force).',
-      '  Reads:   .paper/sections/01-intro/PLAN.md, .paper/OUTLINE.json, .paper/LIBRARY.json',
-      '  Writes:  .paper/sections/01-intro/DRAFT.md, .paper/sections/01-intro/PLAN.md (status)',
+      // This paper's outline is the table: there is no OUTLINE.json.
+      '  Reads:   .paper/sections/01-intro/PLAN.md, .paper/OUTLINE.md, .paper/LIBRARY.json',
+      writes,
       '  Model:   1 call (section drafter)',
       '  Network: the model provider',
       'Dry run: nothing was written and no network request was made.',
       '',
     ].join('\n'),
+  );
+  // With a style profile the drafter reads it too, and the account says so. Every file the action is made from is among what the account reads.
+  writeFileSync(join(plannedRoot, '.paper', 'STYLE.json'), JSON.stringify({
+    $schemaVersion: 1, samplesDir: 'samples', samplesAnalyzed: 1, medianSentenceLength: 18, p25SentenceLength: 12, p75SentenceLength: 24,
+    typeTokenRatio: 0.5, passiveVoiceRate: 0.1, subordinatingClauseRate: 0.2, avgParagraphLengthSentences: 4,
+    openingWordTopN: {}, closingWordTopN: {}, fingerprint: '0'.repeat(64), generatedAt: new Date().toISOString(),
+  }));
+  const styled = await assertDryRunChangesNothing(['--dry-run'], plannedRoot, []);
+  const reads = /^ {2}Reads: {3}(.*)$/m.exec(styled.stdout)?.[1]?.split(', ') ?? [];
+  assert.deepEqual(reads, ['.paper/sections/01-intro/PLAN.md', '.paper/OUTLINE.md', '.paper/LIBRARY.json', '.paper/STYLE.json'], styled.stdout);
+  assert.ok(styled.stdout.includes(`\n${writes}\n`), styled.stdout);
+  const listener = await countingListener();
+  try {
+    const issued = await runCli(['next', '--json'], plannedRoot, mkdtempSync(join(tmpdir(), 'pensmith-dry-run-home-')), listener.url);
+    assert.equal(issued.status, 0, issued.stdout + issued.stderr);
+    const action = EnvelopeSchema.parse(JSON.parse(issued.stdout)).action;
+    assert.equal(action.type, 'agent', issued.stdout);
+    if (action.type === 'agent') for (const input of action.inputs) assert.ok(reads.includes(input), `${input} is among what the account reads: ${reads.join(', ')}`);
+  } finally {
+    await listener.close();
+  }
+  // A plan the drafter cannot use (this one has no title) is refused before the work is given, and the dry run says so, not the router's reason.
+  const unusable = await assertDryRunChangesNothing(['--dry-run'], paper({ 1: { status: 'planned', draft: null, record: null } }), []);
+  assert.equal(
+    unusable.stdout,
+    'pensmith --dry-run: nothing to run. Drafting section 1 (intro) is not asked for: the section\'s plan cannot be read as a plan, so the section is planned again first.\n' +
+      'Dry run: nothing was written and no network request was made.\n',
   );
   const blocked = await assertDryRunChangesNothing(
     ['--dry-run'],

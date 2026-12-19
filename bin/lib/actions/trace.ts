@@ -118,13 +118,13 @@ export async function recordResult(paperRoot: string, result: ActionResult): Pro
 }
 
 /**
- * Write the line for `envelope`, about to be handed out for the paper at
- * `paperRoot`; `section` is the folder name of the section its action is
- * about. Call it before printing. Throws ActionLogError when the paper has a
- * `.paper/` folder and the line cannot be written there (PaperLinkError when
- * that is because of a link).
+ * Write the line for `envelope`'s action (and the tier it is handed out to),
+ * about to be handed out for the paper at `paperRoot`; `section` is the
+ * folder name of the section the action is about. Call it before printing.
+ * Throws ActionLogError when the paper has a `.paper/` folder and the line
+ * cannot be written there (PaperLinkError when that is because of a link).
  */
-export async function recordIssued(paperRoot: string, envelope: Envelope, section: string | null): Promise<void> {
+export async function recordIssued(paperRoot: string, envelope: Pick<Envelope, 'tier' | 'action'>, section: string | null): Promise<void> {
   if (!isFolder(paperDir(paperRoot))) return;
   const line = {
     time: new Date().toISOString(),

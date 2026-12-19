@@ -21,8 +21,8 @@
 
 import { lstatSync } from 'node:fs';
 import path from 'node:path';
-import { WORK_BRIEF, pensmithSessionsDir } from '../bin/lib/paths.js';
-import { decide, readGuardInput, resolveFolder, resolveToolPath, strictest, type GuardInput, type GuardVerdict } from './guard-rules.js';
+import { WORK_BRIEF } from '../bin/lib/paths.js';
+import { decide, guardPlace, readGuardInput, resolveToolPath, strictest, type GuardInput, type GuardVerdict } from './guard-rules.js';
 
 async function readStdin(): Promise<string> {
   if (process.stdin.isTTY) return '';
@@ -57,16 +57,6 @@ function answer(verdict: GuardVerdict): Promise<never> {
 }
 
 const UNREADABLE = 'this tool call could not be read, so it is blocked. pensmith\'s files change only through its own commands.';
-
-/** Where pensmith's hooks keep their session records; null when the user's data folder cannot be named. */
-function sessionsDir(): string | null {
-  try {
-    return pensmithSessionsDir();
-  } catch {
-    // Windows with LOCALAPPDATA unset: pensmith cannot find the folder either, so nothing is kept there.
-    return null;
-  }
-}
 
 /**
  * Whether the folder `file` lies in holds a brief: a regular file named
@@ -113,7 +103,7 @@ async function main(): Promise<never> {
   // A call that cannot be read is blocked when it may concern a paper or a worker agent, and left alone otherwise.
   const unreadable = (): Promise<never> => (call.pensmithAgent || /\.paper/i.test(raw) ? block(UNREADABLE) : finish(0));
   if (call.kind === 'unreadable') return unreadable();
-  const place = { sep: path.sep, sessionsDir: resolveFolder(sessionsDir()) };
+  const place = guardPlace();
   const verdict = strictest(call.paths.map((p) => decide({ tool: call.tool, pensmithAgent: call.pensmithAgent, ...judged(p, call.tool === 'write' && call.pensmithAgent) }, place)));
   // Beside a path key that could not be read, a refusal of the path that could still stands. Nothing is approved:
   // the call gets what an unreadable one gets.

@@ -38,10 +38,10 @@ import { renderPlan, sectionEntry } from '../bin/lib/plan-store.js';
 import { parseFrontmatter } from '../bin/lib/frontmatter.js';
 import { isolatedCliEnv, type CliStreams } from './lib/cli-env.js';
 import { fileHashes, gitIgnored } from './lib/files.js';
-import { runToolHook, toolDecision } from './lib/hook.js';
-import { hookPayload, withToolPath } from './lib/hook-payload.js';
+import { workerGuardDecision } from './lib/hook.js';
 import { keepOutlineProposal } from './lib/paper-stages.js';
 import { corpusEntries } from './lib/verify-cli.js';
+import { answer, howToAnswer, printed } from './lib/worker-answer.js';
 import { MAX_WORK_ATTEMPTS } from '../bin/lib/paths.js';
 
 const PENSMITH_TS = fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url));
@@ -77,13 +77,6 @@ function cliAsync(root: string, args: readonly string[]): Promise<CliStreams> {
     child.on('error', reject);
     child.on('close', (status) => resolve({ status, stdout, stderr }));
   });
-}
-
-/** The one JSON line `submit` printed. */
-function printed(r: CliStreams): Record<string, unknown> {
-  const lines = r.stdout.split('\n').filter((l) => l.length > 0);
-  assert.equal(lines.length, 1, `one line on stdout\nstdout=${r.stdout}\nstderr=${r.stderr}`);
-  return JSON.parse(lines[0]!) as Record<string, unknown>;
 }
 
 // ---- a paper with one planned section ----
@@ -137,25 +130,8 @@ async function issue(p: Paper, opts: { force?: boolean } = {}): Promise<AgentAct
   return issued.action;
 }
 
-/** What a worker reads at the end of the brief: the nonce to give back and the file to write. */
-function howToAnswer(action: AgentAction): { nonce: string; output: string; brief: string } {
-  const brief = readFileSync(action.brief, 'utf8');
-  const how = brief.slice(brief.lastIndexOf('\n# How to answer\n'));
-  const nonce = /"nonce": "([0-9a-f]{32})"/.exec(how)?.[1];
-  const output = /^Write one file: (.+)$/m.exec(how)?.[1];
-  assert.ok(nonce && output, `the brief says how to answer:\n${how}`);
-  return { nonce, output, brief };
-}
-
 const GOOD_DRAFT = 'Array programming underlies scientific computing in Python [@numpy-braced].';
 const GOOD = { draft: GOOD_DRAFT, gaps: [{ claim: 'NumPy is the fastest array library.', reason: 'No assigned source compares speeds.' }] };
-
-/** Write the answer a worker would write for the current attempt of `action`. */
-function answer(action: AgentAction, result: unknown, over: Record<string, unknown> = {}): string {
-  const { nonce, output } = howToAnswer(action);
-  writeFileSync(output, JSON.stringify({ action: action.id, nonce, result, ...over }));
-  return output;
-}
 
 /** The engine's record of `action`, as it is on disk. */
 function record(p: Paper, action: AgentAction): Record<string, unknown> {
@@ -1057,14 +1033,12 @@ test('the guard lets the worker write the answer file the engine names for every
   // the two are run together here, the guard as the plugin ships it.
   const p = await plannedPaper();
   const action = await issue(p);
-  const guard = (fixture: string, target: string): string =>
-    toolDecision(runToolHook({ built: 'dist/guard.mjs' }, JSON.stringify(withToolPath(hookPayload(fixture, { project: p.root }), target)))).decision;
   const attempts = roleNamed('section-drafter')!.maxAttempts;
   for (let attempt = 1; attempt <= attempts; attempt++) {
     const { output } = howToAnswer(action);
-    assert.equal(guard('pretooluse-write-worker-output.json', output), 'allow', `attempt ${attempt}: the worker may write the file its brief names`);
-    assert.equal(guard('pretooluse-read-worker-brief.json', action.brief), 'none', `attempt ${attempt}: the worker may read its brief`);
-    assert.equal(guard('pretooluse-read-worker-brief.json', output), 'none', `attempt ${attempt}: the worker may read what it wrote`);
+    assert.equal(workerGuardDecision(p.root, 'write', output), 'allow', `attempt ${attempt}: the worker may write the file its brief names`);
+    assert.equal(workerGuardDecision(p.root, 'read', action.brief), 'none', `attempt ${attempt}: the worker may read its brief`);
+    assert.equal(workerGuardDecision(p.root, 'read', output), 'none', `attempt ${attempt}: the worker may read what it wrote`);
     // An answer that fails the schema moves the action to its next attempt, or ends it.
     answer(action, { draft: GOOD_DRAFT, gaps: 'none', verdict: 'OK' });
     const outcome = await submitAction(p.root, action.id);

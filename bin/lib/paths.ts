@@ -1039,6 +1039,8 @@ export function paperApprovalsLog(root: string = projectRoot()): string {
 // its work folder sit under that section's own folder name, mirroring
 // `.paper/sections/`, so redoing one section touches nothing of another's.
 const WORK_TOKEN = /^[0-9a-f]{32}$/;
+/** The folder of a section's records and work, below the folder of the paper-wide ones (`paper`). */
+const SECTION_SCOPE = 'sections';
 
 /**
  * The names of an action's scope: `paper`, or `sections/<folder>` for the
@@ -1047,7 +1049,7 @@ const WORK_TOKEN = /^[0-9a-f]{32}$/;
  */
 function actionScopeNames(sectionFolder: string | null): string[] | null {
   if (sectionFolder === null) return ['paper'];
-  return parseSectionDirName(sectionFolder) === null ? null : ['sections', sectionFolder];
+  return parseSectionDirName(sectionFolder) === null ? null : [SECTION_SCOPE, sectionFolder];
 }
 
 // An id is `<role>-<scope>-<8 hex>`. A role is words of letters only, and
@@ -1119,9 +1121,14 @@ export function workOutputName(attempt: number): string {
   return attempt === 1 ? 'OUTPUT.json' : `OUTPUT-${attempt}.json`;
 }
 
+/** The answer file of every attempt an action can have, in the order of the attempts. */
+export function workOutputNames(): string[] {
+  return Array.from({ length: MAX_WORK_ATTEMPTS }, (_, i) => workOutputName(i + 1));
+}
+
 /** Whether `name` is the answer file of an attempt an action can have. */
 export function isWorkOutputName(name: string): boolean {
-  return Array.from({ length: MAX_WORK_ATTEMPTS }, (_, i) => workOutputName(i + 1)).includes(name);
+  return workOutputNames().includes(name);
 }
 
 /**
@@ -1142,12 +1149,25 @@ export function workFolderFile(below: readonly string[]): string | null {
   return null;
 }
 
+/** `<root>/.paper/actions/`: where the engine keeps its records of the actions it issued. */
+function actionsDir(root: string): string {
+  return path.join(paperDir(root), 'actions');
+}
+
+/**
+ * `<root>/.paper/actions/sections/`: the folder that holds a folder of
+ * records for each section that has any (each named by actionRecordsDir).
+ */
+export function actionSectionScopesDir(root: string = projectRoot()): string {
+  return path.join(actionsDir(root), SECTION_SCOPE);
+}
+
 /**
  * `<root>/.paper/actions/paper/`, or `<root>/.paper/actions/sections/<folder>/`:
  * the folder the engine's records of one scope's actions are in.
  */
 export function actionRecordsDir(sectionFolder: string | null, root: string = projectRoot()): string {
-  return actionScopeDir(path.join(paperDir(root), 'actions'), sectionFolder);
+  return actionScopeDir(actionsDir(root), sectionFolder);
 }
 
 /**

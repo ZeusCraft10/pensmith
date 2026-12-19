@@ -28,13 +28,28 @@
 // fits the paper it is handed out as it is, with the same paths.
 
 import { randomBytes } from 'node:crypto';
+import { lstatSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
+import { decide, guardPlace, resolveToolPath } from '../../../hooks/guard-rules.js';
 import { readdirOrNullSync, removePath } from '../atomic-write.js';
 import { deepEqual } from '../deep-equal.js';
+import { insideClaudeCode } from '../host.js';
 import { readJsonRecord, writeJsonRecord } from '../json-record.js';
 import { withLock } from '../lock.js';
-import { WORK_BRIEF, actionId, actionRecordFile, actionRecordsDir, actionWorkDir, parseActionId, sectionFolderName, workOutputName } from '../paths.js';
+import {
+  WORK_BRIEF,
+  actionId,
+  actionRecordFile,
+  actionRecordsDir,
+  actionSectionScopesDir,
+  actionWorkDir,
+  parseActionId,
+  parseSectionDirName,
+  sectionFolderName,
+  workOutputName,
+  workOutputNames,
+} from '../paths.js';
 import { fileSha256, HEX64, sha256 } from '../verify/verification-record.js';
 import { writeWorkFile } from '../work-file.js';
 import { agentTask, promptSha256, promptShape, renderBrief, type PromptParts } from './brief.js';
@@ -112,6 +127,20 @@ export function outputFile(paperRoot: string, record: Pick<ActionRecord, 'token'
   return path.join(workDir(paperRoot, record), workOutputName(record.attempt));
 }
 
+/**
+ * Whether an answer is written at `output`, the output path of an action's
+ * current attempt: a file, reached through no link, with something in it.
+ * Whether it is an answer that can be used is submit's to say.
+ */
+export function answerWritten(output: string): boolean {
+  try {
+    const stat = lstatSync(output);
+    return stat.isFile() && stat.size > 0;
+  } catch {
+    return false;
+  }
+}
+
 /** The record of the action with this id, or null when there is none that can be read. */
 export function readActionRecord(paperRoot: string, id: string): ActionRecord | null {
   // An id says which scope its record is under.
@@ -130,6 +159,26 @@ export function scopeRecords(paperRoot: string, sectionFolder: string | null): A
     .map((name) => readActionRecord(paperRoot, name.slice(0, -'.json'.length)))
     .filter((r): r is ActionRecord => r !== null && folderOf(r) === sectionFolder);
 }
+
+/**
+ * Whether an action of `role`, asked with `force`, is open in one scope: a
+ * section's folder name, or null for the paper's own.
+ */
+export function hasOpenAction(paperRoot: string, role: string, sectionFolder: string | null, force: boolean): boolean {
+  return scopeRecords(paperRoot, sectionFolder).some((r) => r.status === 'open' && r.role === role && r.force === force);
+}
+
+/** Every record of the paper, of every scope: the paper's own, then each section's. */
+export function allActionRecords(paperRoot: string): ActionRecord[] {
+  const sections = (readdirOrNullSync(actionSectionScopesDir(paperRoot)) ?? []).filter((name) => parseSectionDirName(name) !== null);
+  return [null, ...sections].flatMap((folder) => scopeRecords(paperRoot, folder));
+}
+
+/** Oldest first, by when each was issued; two issued at the same moment by their ids. */
+export const byIssue = (a: ActionRecord, b: ActionRecord): number => a.issued_at.localeCompare(b.issued_at) || a.id.localeCompare(b.id);
+
+/** The records of the actions that are open, in the order they were issued. */
+export const openActionRecords = (paperRoot: string): ActionRecord[] => allActionRecords(paperRoot).filter((r) => r.status === 'open').sort(byIssue);
 
 export function writeActionRecord(paperRoot: string, record: ActionRecord): Promise<ActionRecord> {
   return writeJsonRecord(recordFile(paperRoot, record), ActionRecordSchema, record);
@@ -254,6 +303,35 @@ export async function endAction(
   await recordResult(paperRoot, { event: status, ...traced(record), ...trace });
 }
 
+// ---- where the worker may write ----
+
+/** A work folder's name for asking about its shape: the guard reads the path alone, and any token gives the same answer. */
+const PROBE_TOKEN = '0'.repeat(32);
+
+/**
+ * Whether the plugin's guard would refuse a worker the work folder of an
+ * action of this scope (a section's folder name, or null for the paper's
+ * own) in the paper at `paperRoot`: its read of the brief, or its write of
+ * the answer beside the brief the engine writes. The guard goes by the path
+ * alone, and refuses a paper kept beneath another folder named .paper,
+ * beneath one spelled like it (.Paper, .paper.), or in a folder whose name
+ * holds a backslash where that is no separator. It is asked by its own rule
+ * (hooks/guard-rules.ts), so the engine and the guard cannot disagree. Reads
+ * no file of the paper's.
+ */
+export function guardRefusesWork(paperRoot: string, sectionFolder: string | null): boolean {
+  const dir = actionWorkDir(PROBE_TOKEN, sectionFolder, path.resolve(paperRoot));
+  const place = guardPlace();
+  const asked = (tool: 'read' | 'write', file: string): boolean =>
+    decide({ tool, pensmithAgent: true, ...resolveToolPath(path.join(dir, file)), brief: true }, place).decision !== (tool === 'write' ? 'allow' : 'none');
+  return asked('read', WORK_BRIEF) || workOutputNames().some((file) => asked('write', file) || asked('read', file));
+}
+
+/** Why an action is not issued where the guard would refuse its worker, for a terminal's reader. */
+const WORK_FOLDER_REFUSED =
+  'the plugin\'s guard does not let the worker write in this paper\'s folder, so this work cannot be handed to it here: ' +
+  'move the paper to a folder of its own, or do this step in a terminal';
+
 // ---- issuing ----
 
 export interface IssueRequest {
@@ -289,6 +367,11 @@ export async function issueAgentAction(paperRoot: string, request: IssueRequest)
     : { n: request.section.n, slug: request.section.slug, folder: sectionFolderName(request.section.n, request.section.slug, root) };
   const asked: RoleRequest = { section, force: request.force === true };
   const folder = section?.folder ?? null;
+
+  // Inside Claude Code the worker writes its answer through the file tools,
+  // which the plugin's guard decides on. Work it would refuse is not handed
+  // out, nor an open action for it handed out again.
+  if (insideClaudeCode() && guardRefusesWork(root, folder)) return { ok: false, code: 'work_folder_refused', reason: WORK_FOLDER_REFUSED };
 
   // One issue at a time for a scope, so a loop asked twice at once gets one action.
   return withLock(actionRecordsDir(folder, root), async () => {

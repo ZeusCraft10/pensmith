@@ -23,7 +23,7 @@ import { tmpdir } from 'node:os';
 import { basename, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ATTENTION_CODES, resolveNextAction, type AttentionCode, type RouterDecision } from '../bin/lib/router.js';
-import { actionFor, RUN_VERBS } from '../bin/lib/actions/resolve.js';
+import { actionFor, RUN_VERBS, type NextAction } from '../bin/lib/actions/resolve.js';
 import { EnvelopeSchema, type Action, type Envelope } from '../bin/lib/actions/types.js';
 import { ackQuestion, gptzeroConsentQuestion, QUESTION_CAPS, SHOW_FIRST_LINE, wrappedLines } from '../bin/lib/actions/show.js';
 import { PaperLinkError } from '../bin/lib/atomic-write.js';
@@ -33,7 +33,7 @@ import { actionRecordFile, actionWorkDir, paperActionsLog, pensmithDataDir } fro
 import { recordReviseOutcome } from '../bin/lib/revise-outcome.js';
 import { UX02_VERBS } from '../bin/lib/verbs.js';
 import { isolatedCliEnv, type CliStreams } from './lib/cli-env.js';
-import { fileHashes, gitIgnored } from './lib/files.js';
+import { actionLines, fileHashes, gitIgnored } from './lib/files.js';
 import {
   A2020, ATTENTION_STAGES, candidatesWaiting, compiled, emptyFolder, exported, exportWaiting, JOURNEY, OUTLINE_HEAD, outlineWaiting, paper, PLANTED,
   repairWaiting, replacementWaiting, scopesWaiting, sectionFolder, started,
@@ -145,7 +145,7 @@ function issue(root: string, extra: readonly string[] = [], env: Env = {}): Enve
 type StopAction = Extract<Action, { type: 'stop' }>;
 
 /** `action` as a stop whose message holds no command and whose ways forward are engine verbs with argument arrays. */
-function asStop(action: Action): StopAction {
+function asStop(action: NextAction): StopAction {
   assert.equal(action.type, 'stop', JSON.stringify(action));
   const stop = action as StopAction;
   assert.doesNotMatch(stop.message, COMMAND_TEXT, 'the message holds no command');
@@ -160,13 +160,6 @@ function asStop(action: Action): StopAction {
 /** Whether `stop` offers `verb` with exactly `args`, and where. */
 function offers(stop: StopAction, verb: string, args: readonly string[], where: 'here' | 'terminal' = 'here'): boolean {
   return stop.user_can.some((c) => c.verb === verb && c.where === where && JSON.stringify(c.args) === JSON.stringify(args));
-}
-
-/** The lines of the paper's ACTIONS.log, parsed. */
-function actionsLog(root: string): Array<Record<string, unknown>> {
-  const file = paperActionsLog(root);
-  if (!existsSync(file)) return [];
-  return readFileSync(file, 'utf8').split('\n').filter((l) => l !== '').map((l) => JSON.parse(l) as Record<string, unknown>);
 }
 
 // ---- the steps that need no model ----
@@ -196,8 +189,9 @@ test('every section verified and nothing compiled gives run compile; a compiled 
 });
 
 test('every verb a run action carries is an engine verb the resolver lists', () => {
-  assert.deepEqual([...RUN_VERBS].sort(), ['compile', 'done', 'gate', 'verify']);
-  for (const v of RUN_VERBS) assert.ok((UX02_VERBS as readonly string[]).includes(v), v);
+  assert.deepEqual([...RUN_VERBS].sort(), ['compile', 'done', 'gate', 'submit', 'verify']);
+  // submit is the engine's own command for handing in a worker's answer, and not one of the commands a person is shown.
+  for (const v of RUN_VERBS) assert.ok((UX02_VERBS as readonly string[]).includes(v) || v === 'submit', v);
 });
 
 test('a finished paper gives stop done', async () => {
@@ -254,18 +248,21 @@ test('in a folder with no .paper/ it prints an action and creates nothing outsid
 
 // ---- the targeted requests ----
 
-test('the four targeted flags are parsed and give the temporary stop', () => {
+test('the four targeted flags are parsed: --replan and --ack give the temporary stop, and --redo and --retry do not', () => {
   const root = paper();
   const cases: Array<{ flags: string[]; verb: string; args: string[]; where: 'here' | 'terminal' }> = [
-    { flags: ['--redo', '2'], verb: 'write', args: ['2', '--force'], where: 'terminal' },
     { flags: ['--replan', '2'], verb: 'plan', args: ['2', '--force'], where: 'terminal' },
     { flags: ['--ack', '1', 'a2020'], verb: 'ack', args: ['1', 'a2020'], where: 'terminal' },
-    { flags: ['--retry'], verb: 'status', args: [], where: 'here' },
   ];
   for (const c of cases) {
     const stop = asStop(issue(root, c.flags, { CLAUDECODE: '1' }).action);
     assert.deepEqual([stop.reason, stop.code], ['needs_terminal', 'role_not_migrated'], c.flags.join(' '));
     assert.ok(offers(stop, c.verb, c.args, c.where), `${c.flags.join(' ')}: ${JSON.stringify(stop.user_can)}`);
+  }
+  // The stream answers these two itself (tests/write-action.test.ts says how).
+  for (const flags of [['--redo', '2'], ['--retry']]) {
+    const { action } = issue(root, flags, { CLAUDECODE: '1' });
+    assert.ok(!(action.type === 'stop' && action.code === 'role_not_migrated'), `${flags.join(' ')}: ${JSON.stringify(action)}`);
   }
 });
 
@@ -298,7 +295,7 @@ test('a targeted flag that cannot be read is bad usage: exit 2, no action, nothi
     assert.equal(r.stdout, '', args.join(' '));
     assert.match(r.stderr, /^pensmith next: /, args.join(' '));
   }
-  assert.deepEqual(actionsLog(root), [], 'a refused request issues nothing');
+  assert.deepEqual(actionLines(root), [], 'a refused request issues nothing');
 });
 
 /** The one line `next --json --estimate` is refused with, whatever else is typed beside it. */
@@ -332,7 +329,7 @@ test('--json with a dry run or a cost preview is bad usage: exit 2, one line, no
       if (says !== undefined) assert.equal(r.stderr, says, said);
     }
   }
-  assert.deepEqual(actionsLog(root), [], 'nothing was handed out');
+  assert.deepEqual(actionLines(root), [], 'nothing was handed out');
   assert.deepEqual(paperFiles(root), before, 'and nothing was changed');
 
   // Without --json both are the terminal's, as before; and --json alone still answers.
@@ -350,7 +347,7 @@ test('--json with a dry run or a cost preview is bad usage: exit 2, one line, no
   }
   // And without --json the cost preview with --help is the terminal's, as it was.
   assert.match(cli(root, ['next', '--estimate', '--help']).stdout, /^pensmith estimate /);
-  assert.deepEqual(actionsLog(root).length, 2, 'only the one answer above, asked twice, was handed out');
+  assert.deepEqual(actionLines(root).length, 2, 'only the one answer above, asked twice, was handed out');
 });
 
 // ---- every case the router asks for the user's attention ----
@@ -538,7 +535,7 @@ test('a slug longer than any the engine makes is not repeated: the section is na
 test('each action handed out leaves one line in ACTIONS.log: what it was, never where or the words', () => {
   const root = paper({ 1: { status: 'written' } });
   issue(root); // two calls
-  const lines = actionsLog(root);
+  const lines = actionLines(root);
   assert.equal(lines.length, 2, 'one line per action printed');
   for (const line of lines) {
     assert.match(String(line['time']), /^\d{4}-\d\d-\d\dT[\d:.]+Z$/);
@@ -548,7 +545,7 @@ test('each action handed out leaves one line in ACTIONS.log: what it was, never 
   const blocked = paper({ 1: { status: 'failed', record: { citations: [{ citekey: 'a2020', verdict: 'UNRESOLVED', reason: 'no identifier' }] } } });
   const printed = cli(blocked, ['next', '--json'], { CLAUDECODE: '1' });
   assert.equal(printed.status, 0, printed.stderr);
-  const [line] = actionsLog(blocked);
+  const [line] = actionLines(blocked);
   assert.deepEqual({ ...line, time: null }, { time: null, event: 'issued', tier: 1, key_in_env: false, type: 'stop', reason: 'blocked', code: 'unresolved_entry', section: '01-intro' });
   const raw = readFileSync(paperActionsLog(blocked), 'utf8');
   assert.ok(!raw.includes(blocked) && !raw.includes(realpathSync(blocked)), 'no absolute path');
@@ -561,7 +558,7 @@ test('a key in the environment changes nothing but the trace, which records only
   const withKey = cli(root, ['next', '--json'], { CLAUDECODE: '1', ANTHROPIC_API_KEY: key });
   assert.equal(withKey.status, 0, withKey.stderr);
   assert.equal(withKey.stdout, without.stdout, 'the same action with and without a key');
-  assert.deepEqual(actionsLog(root).map((l) => l['key_in_env']), [false, true]);
+  assert.deepEqual(actionLines(root).map((l) => l['key_in_env']), [false, true]);
   assert.ok(!readFileSync(paperActionsLog(root), 'utf8').includes(key) && !(withKey.stdout + withKey.stderr).includes(key), 'the key itself is nowhere');
 });
 
@@ -581,7 +578,7 @@ test('a folder named .paper at the project root gets the trace, also one that ho
   mkdirSync(join(root, '.paper'));
   writeFileSync(join(root, '.paper', 'their-file.txt'), 'kept here by another tool\n');
   const envelope = issue(root, [], { CLAUDECODE: '1' }); // two calls
-  const lines = actionsLog(root);
+  const lines = actionLines(root);
   assert.equal(lines.length, 2, 'one line per action printed');
   for (const line of lines) assert.deepEqual([line['event'], line['tier'], line['type']], ['issued', 1, envelope.action.type]);
   assert.deepEqual(paperFiles(root).map(([p]) => p), ['their-file.txt'], 'nothing but a log was added');
@@ -705,7 +702,7 @@ test('a waiting outline gate is handed out as a question: two fixed labels, its 
     for (const title of titles) assert.ok(shown.includes(title), `${title} is in the text shown`);
 
     // The trace names the gate, and none of its words or its file.
-    const line = actionsLog(root).at(-1)!;
+    const line = actionLines(root).at(-1)!;
     assert.deepEqual({ ...line, time: null }, { time: null, event: 'issued', tier: envelope.tier, key_in_env: false, type: 'gate', id: 'outline', section: null });
   }
 });
@@ -1110,5 +1107,5 @@ test('`next` without --json is the terminal\'s: it still runs the step with the 
   const inClaudeCode = cli(root, ['next'], { CLAUDECODE: '1' });
   assert.equal(inClaudeCode.status, 2);
   assert.match(inClaudeCode.stderr, /inside Claude Code pensmith does not call a model/);
-  assert.deepEqual(actionsLog(root), [], 'only the action stream writes the trace');
+  assert.deepEqual(actionLines(root), [], 'only the action stream writes the trace');
 });
