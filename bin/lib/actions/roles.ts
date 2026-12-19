@@ -34,12 +34,12 @@ import { drafterReads, drafterRequest, styleProfileFile, type DrafterRefusalCode
 import { libraryFile } from '../library.js';
 import { keepOutline, type OutlineFlags } from '../outline-gate.js';
 import { lastCheckedOutline, outlineListFile } from '../outline-read.js';
-import { outlineRequest, type OutlineChecks, type OutlineRefusalCode } from '../outline-request.js';
+import { outlineInputs, outlineRequest, type OutlineChecks, type OutlineRefusalCode } from '../outline-request.js';
 import { numberOutline, outlineProblems, ProposedOutlineSchema, type ProposedOutline } from '../outline-store.js';
 import { paperDir, paperOutlineFile, sectionDraft, sectionGaps, sectionPlan } from '../paths.js';
 import { planProblems, renderPlan, SectionPlanSchema, type SectionEntry, type SectionPlan } from '../plan-store.js';
 import { updatePlanFrontmatter } from '../plan-status.js';
-import { paperInputs, plannerInputs, plannerRequest, type PlannerRefusalCode } from '../planner-request.js';
+import { plannerInputs, plannerRequest, type PlannerRefusalCode } from '../planner-request.js';
 import { fileSha256, sha256 } from '../verify/verification-record.js';
 import { continueOn, redo, replan, sectionWords, whereAmI } from './attention.js';
 import type { PromptParts } from './brief.js';
@@ -435,7 +435,7 @@ const outlineAuthor: Role<ProposedOutline, OutlineContext> = {
           outline_json: hashed(paperOutlineFile(paperRoot)),
           outline_md: hashed(path.join(paperDir(paperRoot), 'OUTLINE.md')),
         },
-        inputs: paperInputs(paperRoot).map((f) => relativeToPaper(paperRoot, f)),
+        inputs: outlineInputs(paperRoot).map((f) => relativeToPaper(paperRoot, f)),
         context: { rules: asked.rules, flags: { force: request.force, 'no-counter': noCounter } },
       },
     };

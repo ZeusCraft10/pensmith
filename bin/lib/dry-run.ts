@@ -43,7 +43,10 @@ import { actionStep, modelWork, stepOf, stepOfResolved, type EngineStep, type Re
 import type { Envelope } from './actions/types.js';
 import { styleProfileFile } from './drafter-request.js';
 import { intakeFile } from './intake-record.js';
-import { lastCheckedOutline, outlineListFile } from './outline-read.js';
+import { tableKind } from './outline-gate.js';
+import { lastCheckedOutline, outlineListFile, readOutline } from './outline-read.js';
+import { outlineInputs } from './outline-request.js';
+import { paperInputs } from './planner-request.js';
 import { paperDir, paperOutlineFile, sectionAcknowledgements, sectionDraft, sectionGaps, sectionPlan, sectionVerification, sectionVerificationRecord } from './paths.js';
 import { parseSectionNumber, resolveSectionSlug } from './section-slug.js';
 import type { Ux02Verb } from './verbs.js';
@@ -231,17 +234,49 @@ function accountOf(target: DryRunTarget, paperRoot: string, tier: Tier): StepAcc
         asks: 'approve the search scope and the candidate sources',
       };
     case 'outline': {
-      // An outline in order, or a table written by hand, is taken in or shown with no model; a proposal, kept for
-      // approval, is what a run writes first, and --yolo (or an answer) applies it as it stands.
-      const kept = briefAndRecord('the outline author');
+      // What the outline author's action is made from (its `inputs`), and what the paper's own steps write once an
+      // outline is approved. The paper's logs are left out, as for every account.
+      const approved = [
+        `${paper('OUTLINE.json')} and ${paper('OUTLINE.md')} (once approved)`, `${paper('STATE.json')} (sections; once approved)`,
+        '.paper/sections/<NN>-<slug>/PLAN.md (stubs; once approved)',
+      ];
+      // A table the user wrote, or edited since the outline was written, is not proposed: it is checked as a
+      // proposal is and taken in, with no model. In a terminal that is done at once; inside Claude Code the
+      // decision is kept, and nothing is the outline until the user has answered it. --force asks for a
+      // proposal in the table's place.
+      if (args['force'] !== true && tableKind(readOutline(paperRoot)) !== null) {
+        // The table, the outline it replaces when it was edited, the intake and the library it is checked against.
+        const reads = [...new Set([paper('OUTLINE.md'), ...paperInputs(paperRoot).map(rel)])];
+        if (tier === 1) {
+          return {
+            command,
+            summary: 'Keep the table of sections in OUTLINE.md for your approval, checked as a proposal is (a table that fails the checks is refused and nothing is kept). It is not the paper\'s outline until you approve it, and nothing is planned from it before.',
+            reads,
+            writes: [
+              `${paper('gates/outline.json')} (the table, kept until it is answered)`, `${paper('APPROVALS.log')} (once approved)`,
+              `${paper('OUTLINE.json')} (once approved)`, `${paper('STATE.json')} (sections; once approved)`, '.paper/sections/<NN>-<slug>/PLAN.md (stubs; once approved)',
+            ],
+            model: NO_MODEL,
+            network: [],
+            asks: 'approve taking in the table as the outline',
+          };
+        }
+        return {
+          command,
+          summary: 'Take in the table of sections in OUTLINE.md as the paper\'s outline, checked as a proposal is (a table that fails the checks is refused and nothing is written). No model is asked and no approval.',
+          reads,
+          writes: [paper('OUTLINE.json'), `${paper('STATE.json')} (sections)`, '.paper/sections/<NN>-<slug>/PLAN.md (stubs, for sections with no plan)'],
+          model: NO_MODEL,
+          network: [],
+        };
+      }
+      // A proposal, kept for approval, is what a run writes first, and --yolo (or an answer) applies it as it stands.
       return {
         command,
         summary: 'Propose a section outline from the intake and the library, checked before it is shown, and keep it for approval.',
-        reads: [paper('INTAKE.json'), paper('PROJECT.md'), paper('LIBRARY.json'), paper('OUTLINE.md')],
+        reads: outlineInputs(paperRoot).map(rel),
         writes: [
-          kept, '.paper/gates/outline.json (the proposal, kept until it is answered)', paper('APPROVALS.log'),
-          `${paper('OUTLINE.json')} and ${paper('OUTLINE.md')} (once approved)`, `${paper('STATE.json')} (sections; once approved)`,
-          '.paper/sections/<NN>-<slug>/PLAN.md (stubs; once approved)',
+          briefAndRecord('the outline author'), '.paper/gates/outline.json (the proposal, kept until it is answered)', paper('APPROVALS.log'), ...approved,
         ],
         // A proposal kept for approval is shown or applied as it is; before an answer, --force asks for a new one.
         model: args['force'] === true ? '1 call (outline author)' : '1 call (outline author); none to show, take in or apply an outline already there or a proposal already kept',

@@ -38,9 +38,11 @@ import { computeDraftHash } from '../bin/lib/draft-hash.js';
 import { routeNext } from '../bin/cli/goal-config.js';
 import { describeNext, stepOf } from '../bin/lib/dry-run.js';
 import { HOST_ENV_VARS } from '../bin/lib/host.js';
+import { renderProjectMd } from '../bin/lib/intake-record.js';
 import { UX02_VERBS } from '../bin/lib/verbs.js';
 import { INSIDE_CLAUDE_CODE } from './lib/cli-env.js';
 import { draftedUnderLongSlug, JOURNEY, LONG_SLUG, olderLayoutStoppingAfterResearch, OUTLINE_HEAD, outlineWaiting, paper, PLANTED, readyToDraft, repairWaiting, replacementWaiting, started, type Expected } from './lib/paper-stages.js';
+import { newPaper, researchedPaper } from './lib/planned-paper.js';
 import { writeCompileManifestFixture, writeVerificationFixture } from './lib/verification-fixture.js';
 
 const PENSMITH_TS = fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url));
@@ -785,6 +787,123 @@ test('dry run: the planner\'s account reads every file its action is made from, 
   writeFileSync(join(root, '.paper', 'INTAKE.md'), '# Intake\n\nTidal energy policy, 2000 words, APA.\n');
   const withIntake = await assertDryRunChangesNothing(['plan', '1', '--dry-run'], root, [/^ {2}Model: {3}1 call \(section planner\)$/m]);
   assert.ok((/^ {2}Reads: {3}(.*)$/m.exec(withIntake.stdout)?.[1]?.split(', ') ?? []).includes('.paper/INTAKE.md'), withIntake.stdout);
+});
+
+// ---- the outline's account: a proposal, and a table the user wrote ----
+
+/** The text of the line `label` ("Reads", "Writes", "Model", "Network", "Asks") of a dry-run report; null when it has none. */
+const said = (stdout: string, label: string): string | null => new RegExp(`^ {2}${label}: +(.*)$`, 'm').exec(stdout)?.[1] ?? null;
+
+/** What a report lists on its `Reads` line. */
+const readsOf = (stdout: string): string[] => said(stdout, 'Reads')?.split(', ') ?? [];
+
+/** The line under the lead of a report: what the step does. */
+const summaryOf = (stdout: string): string => stdout.split('\n')[1]?.trim() ?? '';
+
+/** Files a run changed or added in `root` since `before`, relative to the paper folder, without the paper's own logs. */
+function changedSince(root: string, before: Map<string, string>): string[] {
+  const after = snapshot(root);
+  return [...after].filter(([p, h]) => before.get(p) !== h).map(([p]) => p.split(sep).join('/')).filter((p) => !/\.log$/.test(p)).sort();
+}
+
+const TABLE = `${OUTLINE_HEAD}| 1 | intro | Intro | | 300 | |\n`;
+const ASSIGNMENT = `Write about ${PLANTED} hybrids.`;
+
+/** A researched paper (an intake and a library, no outline) whose OUTLINE.md is a table the user wrote. */
+async function tableWritten(): Promise<string> {
+  const root = await researchedPaper();
+  writeFileSync(join(root, '.paper', 'OUTLINE.md'), TABLE);
+  return root;
+}
+
+test('dry run: the outline author\'s account reads the files its action is made from, the assignment among them, and names no other', async () => {
+  const root = await researchedPaper();
+  // The assignment is the request an outline is asked for: it is kept in PROJECT.md, and the brief carries it.
+  writeFileSync(join(root, '.paper', 'PROJECT.md'), renderProjectMd('Paper', ASSIGNMENT));
+  const dry = await assertDryRunChangesNothing(['outline', '--dry-run'], root, [/would run `pensmith outline`/, /^ {2}Model: {3}1 call \(outline author\)/m]);
+  assert.match(summaryOf(dry.stdout), /^Propose a section outline/, dry.stdout);
+  const reads = readsOf(dry.stdout);
+  // The action handed out after the dry run, which changed nothing.
+  const action = await nextAction(root, [], {});
+  assert.equal(action.type, 'agent', JSON.stringify(action));
+  if (action.type !== 'agent') return;
+  assert.equal(action.role, 'outline-author');
+  assert.ok(readFileSync(action.brief, 'utf8').includes(ASSIGNMENT), 'the brief is made from the assignment kept in PROJECT.md');
+  assert.deepEqual(reads, action.inputs, dry.stdout);
+  assert.ok(reads.includes('.paper/PROJECT.md'), reads.join(', '));
+  // Each of them is a file the paper has: this one has no outline, so none is named.
+  for (const f of reads) assert.ok(existsSync(join(root, f)), `${f} is a file of the paper`);
+  assert.ok(!reads.some((f) => f.includes('OUTLINE')), reads.join(', '));
+  // Without an assignment kept there is no PROJECT.md to name.
+  const bare = await researchedPaper();
+  const noAssignment = await assertDryRunChangesNothing(['outline', '--dry-run'], bare, []);
+  assert.deepEqual(readsOf(noAssignment.stdout), ['.paper/INTAKE.json', '.paper/LIBRARY.json'], noAssignment.stdout);
+  // Asking for a new outline over one the paper has reads the one it replaces, as the action does.
+  const outlined = await newPaper();
+  const forced = await assertDryRunChangesNothing(['outline', '--force', '--dry-run'], outlined, [/^ {2}Writes: {2}the outline author's brief and its record/m]);
+  assert.deepEqual(readsOf(forced.stdout), ['.paper/OUTLINE.json', '.paper/LIBRARY.json'], forced.stdout);
+  // A table that is there is replaced by a proposal when one is asked for, so the step is the proposal's and not the table's.
+  const asked = await assertDryRunChangesNothing(['outline', '--force', '--dry-run'], await tableWritten(), []);
+  assert.match(summaryOf(asked.stdout), /^Propose a section outline/, asked.stdout);
+  assert.deepEqual(readsOf(asked.stdout), ['.paper/OUTLINE.md', '.paper/INTAKE.json', '.paper/LIBRARY.json'], asked.stdout);
+});
+
+test('dry run: a table of sections the user wrote is taken in, not proposed: no model, no brief and no record, in a terminal and inside Claude Code', async () => {
+  // In a terminal the table is taken in at once, with no model, no decision and no approval line.
+  const dry = await assertDryRunChangesNothing(['outline', '--dry-run'], await tableWritten(), [/would run `pensmith outline`/]);
+  assert.match(summaryOf(dry.stdout), /^Take in the table of sections in OUTLINE\.md as the paper's outline/, dry.stdout);
+  assert.doesNotMatch(dry.stdout, /Propose|brief|record|gates|APPROVALS|\.paper\/work|\.paper\/actions/, dry.stdout);
+  assert.deepEqual(readsOf(dry.stdout), ['.paper/OUTLINE.md', '.paper/INTAKE.json', '.paper/LIBRARY.json'], dry.stdout);
+  assert.equal(said(dry.stdout, 'Model'), 'none', dry.stdout);
+  assert.equal(said(dry.stdout, 'Network'), 'none', dry.stdout);
+  assert.equal(said(dry.stdout, 'Asks'), null, dry.stdout);
+  const writes = said(dry.stdout, 'Writes') ?? '';
+  for (const f of ['.paper/OUTLINE.json', '.paper/STATE.json', '.paper/sections/<NN>-<slug>/PLAN.md']) assert.ok(writes.includes(f), `${f}\n${dry.stdout}`);
+  // The real run writes those and no more.
+  const real = await tableWritten();
+  const before = snapshot(real);
+  const listener = await countingListener();
+  try {
+    const r = await runCli(['outline'], real, mkdtempSync(join(tmpdir(), 'pensmith-dry-run-home-')), listener.url);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.equal(listener.connections(), 0, 'a table is taken in with no request');
+  } finally {
+    await listener.close();
+  }
+  assert.deepEqual(changedSince(real, before), ['.paper/OUTLINE.json', '.paper/STATE.json', '.paper/sections/01-intro/PLAN.md']);
+
+  // Inside Claude Code it is kept for the user's approval: nothing is the outline until they have answered.
+  for (const args of [['outline', '--dry-run'], ['--dry-run'], ['next', '--dry-run']]) {
+    const inside = await assertDryRunChangesNothing(args, await tableWritten(), [/the next step is `pensmith outline`|would run `pensmith outline`/], INSIDE_CLAUDE_CODE);
+    const label = `${args.join(' ')} inside Claude Code\n${inside.stdout}`;
+    assert.match(summaryOf(inside.stdout), /^Keep the table of sections in OUTLINE\.md for your approval/, label);
+    assert.doesNotMatch(inside.stdout, /Propose|brief|record|\.paper\/work|\.paper\/actions|in a terminal/, label);
+    assert.deepEqual(readsOf(inside.stdout), ['.paper/OUTLINE.md', '.paper/INTAKE.json', '.paper/LIBRARY.json'], label);
+    const there = said(inside.stdout, 'Writes') ?? '';
+    assert.ok(there.startsWith('.paper/gates/outline.json'), label);
+    for (const f of ['.paper/APPROVALS.log', '.paper/OUTLINE.json', '.paper/STATE.json', '.paper/sections/<NN>-<slug>/PLAN.md']) assert.ok(there.includes(f), `${f}\n${label}`);
+    assert.equal(said(inside.stdout, 'Model'), 'none', label);
+    assert.equal(said(inside.stdout, 'Network'), 'none', label);
+    assert.match(said(inside.stdout, 'Asks') ?? '', /approve/, label);
+  }
+  // The real run there keeps the table in the decision's file and changes nothing else.
+  const kept = await tableWritten();
+  const keptBefore = snapshot(kept);
+  const listener2 = await countingListener();
+  try {
+    const r = await runCli(['outline'], kept, mkdtempSync(join(tmpdir(), 'pensmith-dry-run-home-')), listener2.url, INSIDE_CLAUDE_CODE);
+    assert.equal(r.status, 3, r.stdout + r.stderr);
+  } finally {
+    await listener2.close();
+  }
+  assert.deepEqual(changedSince(kept, keptBefore), ['.paper/gates/outline.json']);
+
+  // A table edited after the outline was written is read with the outline it replaces.
+  const edited = await newPaper();
+  writeFileSync(join(edited, '.paper', 'OUTLINE.md'), `${readFileSync(join(edited, '.paper', 'OUTLINE.md'), 'utf8')}| 2 | extra | Extra | | 100 | |\n`);
+  const editedDry = await assertDryRunChangesNothing(['outline', '--dry-run'], edited, [/would run `pensmith outline`/]);
+  assert.match(summaryOf(editedDry.stdout), /^Take in the table of sections in OUTLINE\.md/, editedDry.stdout);
+  assert.deepEqual(readsOf(editedDry.stdout), ['.paper/OUTLINE.md', '.paper/OUTLINE.json', '.paper/LIBRARY.json'], editedDry.stdout);
 });
 
 test('dry run: inside Claude Code a step says pensmith calls no model there, and a named step that would ask one says it is refused there', async () => {

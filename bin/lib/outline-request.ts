@@ -13,11 +13,14 @@
 // an answer is handed in, so a proposal is judged against the library as it
 // is then.
 
+import { existsSync } from 'node:fs';
 import { escapeTemplateTokens } from './intake-parse.js';
 import { readIntake, type IntakeRead } from './intake-record.js';
 import { readLibrarySync, type Library } from './library.js';
 import { readOutline } from './outline-read.js';
 import type { OutlineRules } from './outline-store.js';
+import { paperProjectFile } from './paths.js';
+import { paperInputs } from './planner-request.js';
 import { interpolate, loadPrompt } from './prompt-loader.js';
 import { renderLibraryContext } from './source-context.js';
 
@@ -54,6 +57,17 @@ export interface OutlineRequest {
   system: string;
   /** Its one user turn. */
   user: string;
+}
+
+/**
+ * The files an outline is asked for from that exist, as the action lists its
+ * inputs: the paper's own (the outline a forced proposal replaces, the
+ * intake, the library) and PROJECT.md, whose assignment is the request itself
+ * (`user`, below).
+ */
+export function outlineInputs(paperRoot: string): string[] {
+  const assignment = paperProjectFile(paperRoot);
+  return [...paperInputs(paperRoot), ...(existsSync(assignment) ? [assignment] : [])];
 }
 
 /**
