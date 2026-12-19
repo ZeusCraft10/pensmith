@@ -1811,9 +1811,27 @@ const WORD_LOOKBACK = 32;
  * abbreviation or an initial does not; `from` bounds the word read before it.
  */
 function endsSentence(text: string, from: number, at: number): boolean {
-  if (text[at] !== '.') return true;
-  const word = /([\p{L}.]+)$/u.exec(text.slice(from, at))?.[1] ?? '';
-  return word.length !== 1 && !ABBREVIATIONS.has(word.toLowerCase());
+  return text[at] !== '.' || !isAbbreviation(text.slice(from, at));
+}
+
+/** Whether the words `before` end in an abbreviation or an initial, which a full stop after them does not end a sentence at. */
+function isAbbreviation(before: string): boolean {
+  const word = /([\p{L}.]+)$/u.exec(before)?.[1] ?? '';
+  return word.length === 1 || ABBREVIATIONS.has(word.toLowerCase());
+}
+
+// How far back from a stop of a draft endsDraftSentence reads: a character
+// reference is up to a dozen characters for one that prints a single one.
+const DRAFT_WORD_LOOKBACK = WORD_LOOKBACK * 8;
+
+/**
+ * endsSentence for a draft: the stop and the word before it are read as Pandoc
+ * prints them (printedAt, printedBetween), so a stop or an initial typed as a
+ * character reference (`et al&period;`, `U&period;S.`) is the abbreviation it
+ * prints. `floor` is the offset the word cannot start before.
+ */
+function endsDraftSentence(md: string, floor: number, at: number): boolean {
+  return printedAt(md, at).char !== '.' || !isAbbreviation(printedBetween(md, Math.max(floor, at - DRAFT_WORD_LOOKBACK), at));
 }
 
 /**
@@ -1914,22 +1932,27 @@ function sentenceStart(md: string, i: number, to: number): 'sure' | 'runs-on' | 
 /** A footnote's mark, `[^label]`, which Pandoc prints after the stop it follows. */
 const FOOTNOTE_MARK = /\[\^[^\]\s]+\]/y;
 
+// What Pandoc prints as the stop of a sentence's words.
+const STOP_CHARACTERS: ReadonlySet<string> = new Set(['.', '!', '?']);
+
 /**
  * The stops of the draft `md`, between `from` and `to`, that may end a sentence:
  * the offset of each `.`, `!` or `?`, and where the sentence would end, past
  * the closing marks, brackets, footnote marks and emphasis delimiters after
  * the stop, with a space after those. What stands there is read as Pandoc
- * prints it (printedAt): a closing mark, a space or an opening mark typed as a
- * character reference is the character it names, as it is to the quotation
- * reader. A stop is `unsure` when what follows it is no sure start of a
- * sentence (sentenceStart); one that runs on is not yielded. A stop that is an
- * abbreviation or an initial is not told apart here (endsSentence does).
+ * prints it (printedAt): a stop, a closing mark, a space or an opening mark
+ * typed as a character reference is the character it names, as it is to the
+ * quotation reader. A stop is `unsure` when what follows it is no sure start of
+ * a sentence (sentenceStart); one that runs on is not yielded. A stop that is
+ * an abbreviation or an initial is not told apart here (endsDraftSentence does).
  */
 function* sentenceStops(md: string, from: number, to: number): Generator<{ at: number; boundary: number; unsure: boolean }> {
-  const stop = /[.!?]/g;
-  stop.lastIndex = from;
-  for (let m = stop.exec(md); m !== null && m.index < to; m = stop.exec(md)) {
-    let boundary = m.index + 1;
+  const candidate = /[.!?&]/g;
+  candidate.lastIndex = from;
+  for (let m = candidate.exec(md); m !== null && m.index < to; m = candidate.exec(md)) {
+    const stop = printedAt(md, m.index);
+    if (!STOP_CHARACTERS.has(stop.char)) continue;
+    let boundary = m.index + stop.width;
     while (boundary < to) {
       FOOTNOTE_MARK.lastIndex = boundary;
       const note = FOOTNOTE_MARK.exec(md);
@@ -1987,7 +2010,7 @@ export function sentenceSpan(
   let s = paraStart;
   let e = paraEnd;
   for (const { at, boundary, unsure } of sentenceStops(md, paraStart, paraEnd)) {
-    if (unsure || masked(at) || !endsSentence(md, Math.max(paraStart, at - WORD_LOOKBACK), at)) continue;
+    if (unsure || masked(at) || !endsDraftSentence(md, paraStart, at)) continue;
     if (boundary <= start) s = boundary;
     else if (at >= end) { e = boundary; break; }
   }
@@ -3455,7 +3478,7 @@ function unsureStopBetween(md: string, from: number, to: number, cites: readonly
     || earlier.some((q) => i >= q.start && i < q.end)
     || parens.some(([a, b]) => i >= a && i < b);
   for (const { at, unsure } of sentenceStops(md, from, to)) {
-    if (unsure && !covered(at) && endsSentence(md, Math.max(from, at - WORD_LOOKBACK), at)) return true;
+    if (unsure && !covered(at) && endsDraftSentence(md, from, at)) return true;
   }
   return false;
 }
