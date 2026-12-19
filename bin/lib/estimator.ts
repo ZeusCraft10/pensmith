@@ -20,7 +20,7 @@ import path from 'node:path';
 import { loadState } from './state.js';
 import { readOutline } from './outline-read.js';
 import { paperDir, sectionPlan } from './paths.js';
-import { needsRealPlan, readSectionState, recordedSectionDecision, researchDone, sectionVerb, type RouterDecision } from './router.js';
+import { needsRealPlan, readSectionState, recordedSectionDecision, researchDone, sectionHasAuthorDraft, sectionVerb, type RouterDecision } from './router.js';
 import { draftRefusal } from './write-orchestrator.js';
 import { callCost, resolveCall } from './llm-config.js';
 import type { LlmRole } from './generator.js';
@@ -68,6 +68,9 @@ const STEP_ROLE: Readonly<Record<Step, LlmRole>> = {
 };
 
 const SECTION_PIPELINE: readonly Step[] = ['plan', 'write', 'verify'];
+
+/** What a planned section that already has a draft is left to: the draft is checked, not written over. */
+const CHECK_DRAFT: readonly Step[] = ['verify'];
 
 /**
  * The steps a section still needs: from the verb the router would run for its
@@ -169,14 +172,19 @@ export async function projectEstimate(args: {
         // send it (plan --revise, write --force, verify, or the person).
         // A placeholder PLAN.md is planned again first (plan --force).
         const recorded = status === 'failed' || status === 'unverifiable';
+        // A planned section that already has a draft is verified, not drafted
+        // over (`plan N --force` leaves the draft beside a planned status).
+        const hasDraft = sectionHasAuthorDraft(args.paperRoot, n, slug);
         const steps = recorded
           ? stepsAfter(recordedSectionDecision(args.paperRoot, { n, slug }, status, r.assignedSources))
           : needsRealPlan(r)
             ? SECTION_PIPELINE
-            : remainingSteps(status);
+            : hasDraft && sectionVerb(r.status) === 'write'
+              ? CHECK_DRAFT
+              : remainingSteps(status);
         // A wave write drafts what runAllSections does (draftRefusal), and
         // never a PLAN.md it cannot read or a placeholder one.
-        const waveDrafts = draftRefusal(n, r.status, false) === null && !needsRealPlan(r);
+        const waveDrafts = draftRefusal(n, r.status, false, hasDraft) === null && !needsRealPlan(r);
         return { n, steps, waveDrafts };
       });
     const steps = plannedSteps(args.verb ?? null, args.n ?? null, sections, {

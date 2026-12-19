@@ -645,8 +645,9 @@ test('an accepted draft is written as DRAFT.md with the earlier one kept, its ga
 
 test('a second submit of an accepted action exits 0 with "already" and changes nothing', async () => {
   const p = await plannedPaper();
+  // A planned section that has a draft is drafted again only when asked for.
   writeFileSync(join(p.section, 'DRAFT.md'), 'The earlier draft.\n');
-  const action = await issue(p);
+  const action = await issue(p, { force: true });
   answer(action, GOOD);
   assert.deepEqual(printed(cli(p.root, ['submit', action.id])), { accepted: true, gaps: 1 });
   const before = fileHashes(p.paper);
@@ -683,8 +684,9 @@ test('a forced draft whose saving was cut short is saved by the next submit, and
 
 test('two submits started together for one action apply it once', async () => {
   const p = await plannedPaper();
+  // A planned section that has a draft is drafted again only when asked for.
   writeFileSync(join(p.section, 'DRAFT.md'), 'The earlier draft.\n');
-  const action = await issue(p);
+  const action = await issue(p, { force: true });
   answer(action, GOOD);
 
   const both = await Promise.all([cliAsync(p.root, ['submit', action.id]), cliAsync(p.root, ['submit', action.id])]);
@@ -769,7 +771,7 @@ test('submit changes only the draft, its backup, the gaps, the plan, its own rec
   const a = await plannedPaper();
   plant(a);
   writeFileSync(join(a.section, 'DRAFT.md'), 'The earlier draft.\n');
-  const greedy = await issue(a);
+  const greedy = await issue(a, { force: true });
   answer(greedy, { ...GOOD, verdict: 'verified', status: 'verified' });
   submitNoting(a, greedy, 0);
   answer(greedy, GOOD, { verification: { status: 'verified' }, approve: 'outline' });
@@ -787,7 +789,7 @@ test('submit changes only the draft, its backup, the gaps, the plan, its own rec
   const c = await plannedPaper();
   plant(c);
   writeFileSync(join(c.section, 'DRAFT.md'), 'The earlier draft.\n');
-  const straight = await issue(c);
+  const straight = await issue(c, { force: true });
   answer(straight, GOOD);
   submitNoting(c, straight, 0);
   // Superseded.

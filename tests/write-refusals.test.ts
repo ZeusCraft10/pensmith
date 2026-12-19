@@ -148,6 +148,50 @@ test('a forced re-draft that is refused leaves a verified section verified, so a
   assert.equal(readFileSync(draftFile(root), 'utf8'), kept);
 });
 
+// `plan N --force` leaves a drafted section's DRAFT.md in place and sets its
+// status to planned, and the router's own advice for a draft that cites none
+// of its sources is to run it. A write that read the status alone then
+// replaced the draft (kept once, as DRAFT.md.bak), which the next forced
+// write overwrote.
+for (const status of ['planned', 'writing']) {
+  test(`write <n> refuses a ${status} section that already has a draft: its plan changed after the section was drafted`, async () => {
+    const kept = 'The author\'s own draft, written before the plan was made again [@hayes2020].\n';
+    const root = await paper(status, kept);
+    const calls: Call[] = [];
+    _setGeneratorForTest(drafter(calls, [CITED]));
+
+    const refused = await runWrite(root, { n: 1 });
+    assert.equal(refused['exitCode'], 2, io.stderr);
+    assert.match(io.stderr, /section 1 \(evidence\).*not drafted: it already has a draft, and its plan changed after the section was drafted/);
+    assert.match(io.stderr, /`pensmith write 1 --force`/);
+    assert.equal(calls.length, 0, 'nothing was asked of the model');
+    assert.equal(readFileSync(draftFile(root), 'utf8'), kept, 'DRAFT.md is unchanged');
+    assert.ok(!existsSync(`${draftFile(root)}.bak`), 'nothing was moved aside');
+    assert.equal(statusOf(root), status, 'the plan is left as it was');
+
+    // The write the refusal names drafts the section again, and keeps the draft.
+    const advice = io.stderr;
+    io.stderr = '';
+    process.exitCode = 0;
+    await followAdvice(root, advice);
+    assert.equal(readFileSync(`${draftFile(root)}.bak`, 'utf8'), kept, 'the draft that was there is kept');
+  });
+
+  // What is there to lose decides: no file, an empty one, or text no one wrote is drafted over.
+  for (const [what, draft] of [['no DRAFT.md', null], ['an empty DRAFT.md', ''], ['a blank DRAFT.md', '\n  \n'], ['a placeholder DRAFT.md', PLACEHOLDER]] as const) {
+    test(`write <n> drafts a ${status} section with ${what} without --force`, async () => {
+      const root = await paper(status, draft);
+      const calls: Call[] = [];
+      _setGeneratorForTest(drafter(calls, [CITED]));
+      const res = await runWrite(root, { n: 1 });
+      assert.equal(res['exitCode'], 0, io.stderr);
+      assert.equal(calls.length, 1);
+      assert.match(readFileSync(draftFile(root), 'utf8'), /\[@hayes2020\]/);
+      assert.equal(statusOf(root), 'written');
+    });
+  }
+}
+
 for (const [what, text] of [
   ['a lost colon', '---\nsection: 1\nslug: evidence\ntitle: What the Evidence Shows\nstatus planned\nassigned_sources: [hayes2020]\n---\n## Brief\n\nMy own notes.\n'],
   ['a deleted closing ---', '---\nsection: 1\nslug: evidence\nstatus: planned\n## Brief\n\nMy own notes.\n'],

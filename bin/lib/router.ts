@@ -15,7 +15,9 @@
 //   - each section in order: no PLAN.md or a stub → plan; planned / writing →
 //     write, but plan N --force when its PLAN.md is a placeholder written
 //     under PENSMITH_NO_LLM and a model is configured, since write refuses to
-//     draft from one; written / verifying → verify; failed, unverifiable or verified →
+//     draft from one, and verify when DRAFT.md holds a draft someone may have
+//     written (plan N --force leaves one beside a planned status), which only
+//     write N --force replaces; written / verifying → verify; failed, unverifiable or verified →
 //     what its recorded verdicts (VERIFICATION.json) call for:
 //       * no record, or one about another draft, assigned sources,
 //         acknowledgements or verifier version → verify (a failed or
@@ -89,7 +91,7 @@ import { readExportRecord } from './export-record.js';
 import { currentReviseOutcome } from './revise-outcome.js';
 import { readCompileRefusal, refusalFor, type CompileRefusal } from './compile-refusal.js';
 import { realRunNetworkMode } from './network-mode.js';
-import { isPlaceholderParsed, isPlaceholderText, noModelInRealRun } from './placeholder.js';
+import { isAuthorDraft, isPlaceholderParsed, isPlaceholderText, noModelInRealRun } from './placeholder.js';
 import { isBlockingVerdict, REPAIRABLE_VERDICTS, TEXT_VERDICTS } from './verify/verdict-rows.js';
 import { fileSha256, readVerificationRecord, sha256, UNCHECKED_QUOTE, type VerificationRecord } from './verify/verification-record.js';
 import { VERSION } from './version.generated.js';
@@ -246,6 +248,15 @@ export function sectionVerb(status: string): 'plan' | 'write' | 'verify' | 'veri
     default:
       return null;
   }
+}
+
+/**
+ * Whether section `n` already has a draft that someone may have written: a
+ * DRAFT.md that is not absent, blank or placeholder text. Throws only to
+ * refuse a link out of `.paper/`.
+ */
+export function sectionHasAuthorDraft(paperRoot: string, n: number, slug: string): boolean {
+  return isAuthorDraft(readFileOrNullSync(sectionDraft(n, slug, paperRoot), 'utf8'));
 }
 
 /**
@@ -655,9 +666,19 @@ export async function resolveNextAction(
         case 'stub':
           return { verb: 'plan', n, slug, why: `${where} is not planned yet` };
         case 'planned':
-          return { verb: 'write', n, slug, why: `${where} is planned and not drafted yet` };
         case 'writing':
-          return { verb: 'write', n, slug, why: `${where}'s draft did not finish` };
+          // `plan N --force` sets a drafted section back to planned and leaves
+          // its DRAFT.md. Writing from the status alone would replace the
+          // draft that command was run beside, so the draft is checked, and
+          // drafted again only by the author's `write N --force`.
+          if (sectionHasAuthorDraft(paperRoot, n, slug)) {
+            return {
+              verb: 'verify', n, slug,
+              why: `${where} has a draft that was written before its current plan; verify checks it against the plan, ` +
+                `and \`pensmith write ${n} --force\` drafts it again from the plan (keeping DRAFT.md.bak)`,
+            };
+          }
+          return { verb: 'write', n, slug, why: r.status === 'planned' ? `${where} is planned and not drafted yet` : `${where}'s draft did not finish` };
         case 'written':
         case 'verifying':
           return { verb: 'verify', n, slug, why: `${where} is drafted and not verified yet` };

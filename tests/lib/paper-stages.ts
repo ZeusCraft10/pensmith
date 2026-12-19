@@ -428,6 +428,8 @@ export const JOURNEY: readonly Stage[] = [
   { name: 'a section not planned', build: () => noDraft('stub'), expects: inTerminal('plan', '1') },
   { name: 'a section planned', build: () => noDraft('planned'), expects: inTerminal('write', '1') },
   { name: 'a section drafted', build: () => paper({ 1: { status: 'written' } }), expects: { run: ['verify', '1'] } },
+  // `plan 1 --force` leaves the draft beside a planned status: that draft is checked, and drafted again only when the author asks.
+  { name: 'a section planned again over its draft', build: () => paper({ 1: { status: 'planned', record: null } }), expects: { run: ['verify', '1'] } },
   { name: 'a section drafted, in a folder with a name longer than any the engine makes', build: draftedUnderLongSlug, expects: { run: ['verify', '1'] } },
   {
     name: 'a fabricated citation to repair',

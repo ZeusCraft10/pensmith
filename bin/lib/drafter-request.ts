@@ -20,6 +20,7 @@ import type { lastCheckedOutline } from './outline-read.js';
 import { paperDir } from './paths.js';
 import { isNoLlmMode, isPlaceholderParsed } from './placeholder.js';
 import { sectionEntry } from './plan-store.js';
+import { sectionHasAuthorDraft } from './router.js';
 import { StyleProfileSchema, type StyleProfile } from './schemas/style.js';
 import { sourceContext } from './source-context.js';
 import { styleMatchToVoiceHint } from './style-match.js';
@@ -154,7 +155,7 @@ export async function drafterRequest(
   } catch (e) {
     return { refused: { code: 'plan_unusable', reason: `${unusablePlanReason(n, e)}.` } };
   }
-  const refusal = draftRefusal(n, plan?.frontmatter.status ?? 'stub', force);
+  const refusal = draftRefusal(n, plan?.frontmatter.status ?? 'stub', force, sectionHasAuthorDraft(paperRoot, n, slug));
   if (refusal !== null) return { refused: { ...refusal, reason: `${refusal.reason}.` } };
   // No PLAN.md reads as a stub, which draftRefusal always refuses.
   if (plan === null) throw new Error(`section ${n} has no PLAN.md`);

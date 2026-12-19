@@ -276,6 +276,22 @@ test('estimate: a wave write prices only the sections it will draft, not stubs o
   assert.deepEqual(write.rows.map((r) => r.step), ['write §2', 'write §3']);
 });
 
+test('estimate: a planned or writing section that already has a draft is priced as verify, which is where the router sends it, and a wave write does not draft it', async () => {
+  // `plan N --force` leaves a drafted section's DRAFT.md and sets its status
+  // to planned. Bare `pensmith` verifies that draft, and `write` leaves it.
+  const projectEstimate = await loadProject();
+  const root = paperWith(['planned', 'writing', 'planned', 'planned', 'planned']);
+  const draft = (n: number, text: string): void => writeFileSync(join(dirname(sectionPlan(n, `s${n}`, root)), 'DRAFT.md'), text);
+  draft(1, 'My own words about the topic.\n');
+  draft(2, 'My own words about the topic.\n');
+  draft(4, '\n');
+  draft(5, '[PENSMITH_NO_LLM placeholder — Write section 5.]\n');
+  const bare = await projectEstimate({ paperRoot: root, sessionCapUsd: 5 });
+  assert.deepEqual(bare.rows.map((r) => r.step), ['verify §1', 'verify §2', 'write §3', 'verify §3', 'write §4', 'verify §4', 'write §5', 'verify §5', 'done']);
+  const write = await projectEstimate({ paperRoot: root, sessionCapUsd: 5, verb: 'write' } as never);
+  assert.deepEqual(write.rows.map((r) => r.step), ['write §3', 'write §4', 'write §5']);
+});
+
 test('estimate: steps are priced with the model runtime.json configures', async () => {
   const projectEstimate = await loadProject();
   const root = paperWith(['planned']);
