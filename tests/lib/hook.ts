@@ -19,9 +19,10 @@ const TSX_LOADER = import.meta.resolve('tsx');
 
 export interface HookRun { status: number | null; stdout: string; stderr: string }
 
-/** Start `node` with `args` in `cwd`, the hook input on stdin. */
-function spawnNode(args: string[], cwd: string, stdin: string, env: NodeJS.ProcessEnv): HookRun {
-  const res = spawnSync(process.execPath, args, { cwd, input: stdin, encoding: 'utf8', env, timeout: 30_000 });
+/** Start `node` with `args` in `cwd`, the hook input on stdin. A run that outlives `timeoutMs` is killed and has no status. */
+function spawnNode(args: string[], cwd: string, stdin: string, env: NodeJS.ProcessEnv, timeoutMs = 30_000): HookRun {
+  // SIGKILL: a process stuck in a blocking open does not act on SIGTERM.
+  const res = spawnSync(process.execPath, args, { cwd, input: stdin, encoding: 'utf8', env, timeout: timeoutMs, killSignal: 'SIGKILL' });
   return { status: res.status, stdout: res.stdout, stderr: res.stderr };
 }
 
@@ -30,14 +31,15 @@ export const BARE_PENSMITH_COMMAND = /`pensmith(\s[^`]*)?`/;
 
 /**
  * Run the hook in `processCwd` with `stdin`. CLAUDE_PROJECT_DIR is set only
- * from `projectDir`; `env` adds further variables.
+ * from `projectDir`; `env` adds further variables. A hook that runs longer
+ * than `timeoutMs` (default 30 s) is killed, and its status is null.
  */
-export function runHook(opts: { processCwd: string; stdin: string; projectDir?: string; env?: Record<string, string> }): HookRun {
+export function runHook(opts: { processCwd: string; stdin: string; projectDir?: string; env?: Record<string, string>; timeoutMs?: number }): HookRun {
   const env: NodeJS.ProcessEnv = { ...process.env };
   delete env['CLAUDE_PROJECT_DIR'];
   if (opts.projectDir !== undefined) env['CLAUDE_PROJECT_DIR'] = opts.projectDir;
   Object.assign(env, opts.env);
-  return spawnNode(['--import', TSX_LOADER, join(HOOKS_DIR, 'session-start.ts')], opts.processCwd, opts.stdin, env);
+  return spawnNode(['--import', TSX_LOADER, join(HOOKS_DIR, 'session-start.ts')], opts.processCwd, opts.stdin, env, opts.timeoutMs);
 }
 
 /** The JSON Claude Code gives the hook for a session in `cwd`. */

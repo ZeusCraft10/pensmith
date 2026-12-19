@@ -32,10 +32,17 @@
 // readFileOrNullSync and readdirOrNullSync are their best-effort forms: null
 // for what cannot be read, while a link out of .paper/ is still refused, so a
 // caller's fallback never turns the refusal into a missing file.
+//
+// Inside .paper/ a file is opened without waiting (O_NONBLOCK) and what was
+// opened is asked what it is before a byte moves: a named pipe, a socket or a
+// device there is refused (PaperNotAFileError), because opening a pipe waits
+// for the other end and would stop the command for good. Asking the opened
+// descriptor, not the name, leaves no moment in which the file can be swapped
+// for a pipe between the check and the open.
 
 import type { FileHandle } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
-import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync, type Dirent } from 'node:fs';
+import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync, statSync, type Dirent } from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import { EXIT_REFUSED } from './exit-codes.js';
@@ -71,16 +78,38 @@ export class DryRunWriteError extends Error {
 export class PaperLinkError extends Error {
   readonly code = 'PENSMITH_PAPER_LINK';
   readonly exitCode = EXIT_REFUSED;
-  constructor(readonly targetPath: string, readonly link: string, readonly op: 'write' | 'read' = 'write') {
+  constructor(readonly targetPath: string, readonly link: string, readonly op: 'write' | 'read' = 'write', message?: string) {
     super(
-      op === 'write'
-        ? `refused to write ${targetPath}: ${link} is a symbolic link, and pensmith never writes through a link ` +
+      message ??
+        (op === 'write'
+          ? `refused to write ${targetPath}: ${link} is a symbolic link, and pensmith never writes through a link ` +
             'in .paper/ (it could point at any file). Replace the link with the real file or folder.'
-        : `refused to read ${targetPath}: ${link} is a symbolic link that leads out of .paper/, and pensmith never ` +
+          : `refused to read ${targetPath}: ${link} is a symbolic link that leads out of .paper/, and pensmith never ` +
             'reads a paper file from outside its .paper/ folder (the link could point at any of your files, and what ' +
-            'pensmith reads can go to the model or into an export). Replace the link with the real file or folder.',
+            'pensmith reads can go to the model or into an export). Replace the link with the real file or folder.'),
     );
     this.name = 'PaperLinkError';
+  }
+}
+
+/**
+ * Thrown for a read or write of a file in `.paper/` that is not a regular
+ * file: a named pipe, a socket or a device. Opening a pipe blocks until
+ * something is on its other end, so a pipe left in a shared paper folder in
+ * place of SESSION.log or STATE.json would stop every command. It is a
+ * PaperLinkError so that everything that refuses a link refuses this the same
+ * way, with exit 2 and one line.
+ */
+export class PaperNotAFileError extends PaperLinkError {
+  constructor(targetPath: string, op: 'write' | 'read') {
+    super(
+      targetPath,
+      targetPath,
+      op,
+      `refused to ${op} ${targetPath}: it is not a regular file (a named pipe, socket or device), and pensmith ` +
+        'never opens one in .paper/ (it could stop every command). Remove it.',
+    );
+    this.name = 'PaperNotAFileError';
   }
 }
 
@@ -164,16 +193,97 @@ function assertReadInPaper(target: string): void {
 export function readFileGuardedSync(file: string | number): Buffer;
 export function readFileGuardedSync(file: string | number, encoding: BufferEncoding): string;
 export function readFileGuardedSync(file: string | number, encoding?: BufferEncoding): string | Buffer {
-  if (typeof file === 'string') assertReadInPaper(file);
-  return encoding ? readFileSync(file, encoding) : readFileSync(file);
+  if (typeof file !== 'string' || !isInPaperFolder(file)) return readFileSync(file, encoding);
+  assertReadInPaper(file);
+  const fd = openInPaperSync(file);
+  try {
+    return readFileSync(fd, encoding);
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /** readFileGuardedSync, asynchronously. */
 export async function readFileGuarded(file: string): Promise<Buffer>;
 export async function readFileGuarded(file: string, encoding: BufferEncoding): Promise<string>;
 export async function readFileGuarded(file: string, encoding?: BufferEncoding): Promise<string | Buffer> {
+  if (!isInPaperFolder(file)) return fsp.readFile(file, encoding);
   assertReadInPaper(file);
-  return encoding ? fsp.readFile(file, encoding) : fsp.readFile(file);
+  const fh = await openInPaper(file);
+  try {
+    return await fh.readFile(encoding);
+  } finally {
+    await fh.close().catch(() => {
+      /* best-effort close */
+    });
+  }
+}
+
+/** The flags that open `file` in .paper/ for reading without waiting for a writer. */
+const READ_IN_PAPER = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0);
+
+/** What opened descriptor `st` describes can be read: a regular file, or a folder (whose read says EISDIR as it always did). */
+const isReadable = (st: { isFile(): boolean; isDirectory(): boolean }): boolean => st.isFile() || st.isDirectory();
+
+/**
+ * Whether an open of `file`, which is in .paper/, failed because the file is
+ * not a regular file or a folder: a socket, a pipe with no reader opened for
+ * writing, or a device that is not there. Linux answers all three with ENXIO,
+ * and that answer is trusted as it is: the path can be swapped for a regular
+ * file, or taken away, between the failed open and the stat below, and the
+ * open's answer must not then turn into a raw ENXIO (or, for the best-effort
+ * reader, into "nothing there"). Other systems answer a socket with another
+ * error (macOS and the BSDs say EOPNOTSUPP), under a name Node may not carry,
+ * so a failure that is not ENXIO is decided by the file itself. Nothing is read
+ * from it, only what it is.
+ */
+function isNotAFile(err: unknown, file: string): boolean {
+  if ((err as NodeJS.ErrnoException | null)?.code === 'ENXIO') return true;
+  try {
+    // A file that is not there is the common miss: asked without an error made.
+    const st = statSync(file, { throwIfNoEntry: false });
+    return st !== undefined && !isReadable(st);
+  } catch {
+    return false; // Out of reach: the open's own error says so.
+  }
+}
+
+/** Open `file`, which is in .paper/, for reading, refusing it when it is not a regular file or a folder. The caller closes the descriptor returned. */
+function openInPaperSync(file: string): number {
+  let fd: number;
+  try {
+    fd = openSync(file, READ_IN_PAPER);
+  } catch (err) {
+    if (isNotAFile(err, file)) throw new PaperNotAFileError(file, 'read');
+    throw err;
+  }
+  try {
+    if (!isReadable(fstatSync(fd))) throw new PaperNotAFileError(file, 'read');
+  } catch (err) {
+    closeSync(fd);
+    throw err;
+  }
+  return fd;
+}
+
+/** openInPaperSync, asynchronously. The caller closes the handle returned. */
+async function openInPaper(file: string): Promise<FileHandle> {
+  let fh: FileHandle;
+  try {
+    fh = await fsp.open(file, READ_IN_PAPER);
+  } catch (err) {
+    if (isNotAFile(err, file)) throw new PaperNotAFileError(file, 'read');
+    throw err;
+  }
+  try {
+    if (!isReadable(await fh.stat())) throw new PaperNotAFileError(file, 'read');
+  } catch (err) {
+    await fh.close().catch(() => {
+      /* best-effort close */
+    });
+    throw err;
+  }
+  return fh;
 }
 
 /**
@@ -452,17 +562,22 @@ export async function atomicAppendFile(
 
   // O_WRONLY | O_CREAT | O_APPEND; in `.paper/` also O_NOFOLLOW where the
   // platform has it, so a link put in place after the check above is still
-  // not followed.
-  const noFollow = isInPaperFolder(targetPath) ? (fsConstants.O_NOFOLLOW ?? 0) : 0;
-  const flags = fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_APPEND | noFollow;
+  // not followed, and O_NONBLOCK, so that a pipe with no reader fails to open
+  // (ENXIO) instead of waiting for one.
+  const inPaper = isInPaperFolder(targetPath);
+  const guard = inPaper ? (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0) : 0;
+  const flags = fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_APPEND | guard;
   let fh: FileHandle;
   try {
     fh = await fsp.open(targetPath, flags, mode);
   } catch (err) {
     if ((err as NodeJS.ErrnoException | null)?.code === 'ELOOP') throw new PaperLinkError(targetPath, targetPath);
+    if (inPaper && isNotAFile(err, targetPath)) throw new PaperNotAFileError(targetPath, 'write');
     throw err;
   }
   try {
+    // A pipe that something reads opens at once: only what was opened says it is one.
+    if (inPaper && !(await fh.stat()).isFile()) throw new PaperNotAFileError(targetPath, 'write');
     await fh.writeFile(line, { encoding });
     if (doFsync) {
       await fh.sync();
