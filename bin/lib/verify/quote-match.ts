@@ -159,13 +159,19 @@ function clean(text: string, role: 'source' | 'quote', plainDigits = 0): string 
 
 // Chinese and Japanese are written without spaces, so each character is a word.
 const CJK = String.raw`\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}`;
+// What may print a minus sign: a hyphen, or a dash (U+2010 to U+2015, the
+// figure and en dashes among them). `clean` leaves these dashes as they are,
+// because a dash also sets a clause off (CLAUSE_MARK) and is read as that.
+const DASH = String.raw`\-\u2010-\u2015`;
 // A word (letters, with any combining marks), a number (with a sign when it
-// does not follow a letter or digit, and with its decimal or thousands
-// separators), or a symbol whose loss changes a statement (50% / 50, p < .05).
+// does not follow a letter, a digit or another dash, and with its decimal or
+// thousands separators), or a symbol whose loss changes a statement (50% /
+// 50, p < .05). A dash typed before a number in running text is a sign, so a
+// quotation that drops it is refused; "12-15", "COVID-19" and "3--20" hold none.
 const TOKEN = new RegExp(
   String.raw`\uE000[\uE010-\uE01B]*\uE001|` +
   String.raw`[${CJK}]|(?:(?![${CJK}])\p{L})(?:(?![${CJK}])[\p{L}\p{M}])*` +
-  String.raw`|(?:(?<![\p{L}\p{N}])[-+])?\p{N}+(?:[.,]\p{N}+)*` +
+  String.raw`|(?:(?<![\p{L}\p{N}${DASH}])[${DASH}+])?\p{N}+(?:[.,]\p{N}+)*` +
   '|[%‰<>=≤≥≠≈±×÷$€£¥°&]',
   'gu',
 );
@@ -205,7 +211,7 @@ function tokenize(text: string): { tokens: Token[]; marks: Mark[] } {
     const prev = tokens[tokens.length - 1];
     const soft = word && prev !== undefined && prev.word &&
       LINE_BREAK_HYPHEN.test(text.slice(prev.end, m.index).replace(PRIVATE_MARK_CHARS, ''));
-    tokens.push({ key: word ? fold(raw) : raw, word, start: m.index, end: m.index + raw.length, soft });
+    tokens.push({ key: word ? fold(raw) : raw.replace(/^[\u2010-\u2015]/, '-'), word, start: m.index, end: m.index + raw.length, soft });
   }
   return { tokens, marks };
 }

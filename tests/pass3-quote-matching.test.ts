@@ -295,6 +295,70 @@ test('short quotations follow the same rules', () => {
 });
 
 // ---------------------------------------------------------------------------
+// A minus sign is the same whatever dash prints it
+// ---------------------------------------------------------------------------
+
+// Typography prints a minus as a hyphen, a minus sign, an en dash, a figure
+// dash and more. A quotation that drops the sign changes the number, so it
+// is refused whichever dash the source prints, and one that keeps it is found
+// whichever dash it writes. The small hyphen-minus and the fullwidth one fold
+// to "-" under NFKC; they are listed so that a later change cannot lose them.
+const DASHES = ['\u2010', '\u2011', '\u2012', '\u2013', '\u2014', '\u2015', '\uFE63', '\uFF0D'];
+
+test('a quotation that drops a minus sign is NOT_FOUND, whichever dash the source prints', () => {
+  for (const d of DASHES) {
+    const name = `U+${d.charCodeAt(0).toString(16).toUpperCase()}`;
+    const source = `In the trial, mean change in HbA1c was ${d}0.42 percentage points at week 26. Samples were stored at ${d}80 °C until analysis.`;
+    assert.equal(matchQuote('mean change in HbA1c was 0.42 percentage points at week 26', source).found, false, `${name}: sign dropped`);
+    assert.equal(matchQuote('stored at 80 °C until analysis', source).found, false, `${name}: sign dropped before a unit`);
+    assert.equal(matchQuote(`mean change in HbA1c was ${d}0.42 percentage points at week 26`, source).found, true, `${name}: sign kept`);
+    assert.equal(matchQuote(`stored at ${d}80 °C until analysis`, source).found, true, `${name}: sign kept before a unit`);
+  }
+});
+
+test('a quotation that adds a minus sign is NOT_FOUND, in whichever dash it writes it', () => {
+  const source = 'In the trial, mean change in HbA1c was 0.42 percentage points at week 26.';
+  for (const d of DASHES) {
+    const r = matchQuote(`mean change in HbA1c was ${d}0.42 percentage points at week 26`, source);
+    assert.equal(r.found, false, `U+${d.charCodeAt(0).toString(16).toUpperCase()}: sign added`);
+  }
+});
+
+test('a minus sign written with another dash than the source prints is the same sign', () => {
+  const signs = ['-', '\u2212', '\u2013', '\u2012'];
+  for (const s of signs) {
+    for (const q of signs) {
+      const source = `In the trial, mean change in HbA1c was ${s}0.42 percentage points at week 26.`;
+      const r = matchQuote(`mean change in HbA1c was ${q}0.42 percentage points at week 26`, source);
+      assert.equal(r.found, true, `source U+${s.charCodeAt(0).toString(16)}, quotation U+${q.charCodeAt(0).toString(16)}: ${r.reason}`);
+    }
+  }
+});
+
+test('a dash that is no sign stays no sign, in a range, a compound or a spaced dash', () => {
+  assert.equal(verdict('see the results on pages 12-15 of the report', 'See the results on pages 12–15 of the report.'), 'OK');
+  assert.equal(verdict('the results on pages 12–15 of the report show', 'The results on pages 12-15 of the report show.'), 'OK');
+  assert.equal(verdict('older COVID-19 patients did worse in the trial', 'Older COVID\u201019 patients did worse in the trial.'), 'OK');
+  assert.equal(verdict('a 3-5 day course of treatment was given', 'A 3 – 5 day course of treatment was given.'), 'OK');
+  // A doubled hyphen is a dash, not a sign: "3--20" holds no negative number.
+  assert.equal(verdict('the dose ranged from 3--20 mg per day in all arms', 'The dose ranged from 3–20 mg per day in all arms.'), 'OK');
+  assert.equal(verdict('the dose ranged from 3–20 mg per day in all arms', 'The dose ranged from 3--20 mg per day in all arms.'), 'OK');
+  // The digits of a range still have to be the source's.
+  assert.equal(verdict('the dose ranged from 3--30 mg per day in all arms', 'The dose ranged from 3–20 mg per day in all arms.'), 'NOT_FOUND');
+});
+
+// A dash is also the punctuation that sets a clause off, and a negation may be
+// left out of a quotation by an ellipsis only in such a clause. Reading a dash
+// as a minus must not stop it from being one.
+test('an ellipsis may still leave out a negation in a clause set off by dashes', () => {
+  const source = 'The vaccine—which was not tested in children—proved safe for adults.';
+  assert.equal(verdict('The vaccine ... proved safe for adults', source), 'OK');
+  assert.equal(verdict('The vaccine ... proved safe for adults', source.replace(/—/g, '–')), 'OK');
+  // Without the dashes the "not" is in the quoted clause, and leaving it out reverses the source.
+  assert.equal(verdict('The vaccine was ... safe for adults', 'The vaccine was not found to be safe for adults.'), 'NOT_FOUND');
+});
+
+// ---------------------------------------------------------------------------
 // The text of a real PDF
 // ---------------------------------------------------------------------------
 
