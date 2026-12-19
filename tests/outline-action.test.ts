@@ -348,6 +348,40 @@ test('in a terminal a hand-written outline table is still adopted with no model 
   assert.ok(read.ok && read.source === 'json');
 });
 
+test('an outline author\'s action left open inside Claude Code is picked up by `outline` in a terminal: the same action is run, no second one is asked for, and the stream goes on to the planner', async () => {
+  const root = await researchedPaper();
+  const open = asAgent(next(root));
+  assert.equal(open.role, 'outline-author');
+  const calls = callsFile();
+  const r = cli(root, ['outline', '--yolo'], { PENSMITH_TEST_OUTLINE_CALLS: calls });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(outlineCalls(calls).length, 1, 'the model was asked once, for the work that was open');
+  assert.equal(readFileSync(join(root, '.paper', 'OUTLINE.md'), 'utf8'), RENDERED);
+  const lines = actionLines(root);
+  assert.deepEqual([...new Set(lines.map((l) => l['id']).filter((id) => typeof id === 'string'))], [open.id], 'one action, from its issue to its end');
+  assert.equal(lines.at(-1)?.['event'], 'accepted');
+  const status = cli(root, ['status'], INSIDE);
+  assert.doesNotMatch(status.stdout, /open work/, 'nothing is left open');
+  assert.equal(asAgent(next(root)).role, 'section-planner');
+});
+
+test('a table written while the outline author\'s action is open is taken in by `outline` in a terminal, and the open action is not handed out again', async () => {
+  const root = await researchedPaper();
+  const open = asAgent(next(root, INSIDE));
+  assert.equal(open.role, 'outline-author');
+  const md = `# My Paper\n\nMy thesis.\n\n${OUTLINE_HEAD}| 1 | arrays | Array Computing | | 300 | numpy-braced |\n| 2 | genomes | Comparing Genomes | arrays | 300 | encode-doi |\n`;
+  writeFileSync(join(root, '.paper', 'OUTLINE.md'), md);
+  const taken = cli(root, ['outline']);
+  assert.equal(taken.status, 0, taken.stdout + taken.stderr);
+  assert.match(taken.stdout, /took in the 2 section\(s\) of OUTLINE\.md/);
+  assert.equal(readFileSync(join(root, '.paper', 'OUTLINE.md'), 'utf8'), md);
+  for (const env of [{}, INSIDE]) {
+    const after = next(root, env);
+    assert.ok(after.type !== 'agent' || after.role !== 'outline-author', `the stale work is not handed out again (${env === INSIDE ? 'inside Claude Code' : 'in a terminal'}): ${JSON.stringify(after)}`);
+  }
+  assert.doesNotMatch(cli(root, ['status'], INSIDE).stdout, /outline-author/, 'and it is not listed as open work');
+});
+
 test('inside Claude Code a hand-written table gives `run outline`, which opens the outline gate on that table; nothing is planned until it is answered', async () => {
   const { root, md } = await tablePaper();
   const step = next(root);
