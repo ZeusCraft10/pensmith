@@ -210,17 +210,29 @@ test('quotes: a work the sentence credits before the quotation (@key or [-@key])
   assert.deepEqual(quotes(`@a [p. 1] wrote much. Then "${Q}", as [@b] notes.`), [[Q, ['b']]]);
 });
 
-test('quotes: the credit holds only while the prose runs on from it into the quotation', () => {
-  // A comma right before the opening mark, a colon, a comma inside the
-  // locator and an apostrophe end no clause.
+test('quotes: the credit holds until a sign right before the quotation ends the clause', () => {
+  // A comma right before the opening mark, a colon, a comma in the locator, an
+  // apostrophe and a citation right after the closing mark end no clause.
   assert.deepEqual(quotes(`As @a put it, "${Q}", a point [@b] repeats.`), [[Q, ['a']]]);
   assert.deepEqual(quotes(`@a wrote, "${Q}", as [@b] notes.`), [[Q, ['a']]]);
   assert.deepEqual(quotes(`@a [p. 1] wrote: "${Q}", as [@b] notes.`), [[Q, ['a']]]);
   assert.deepEqual(quotes(`@a [p. 1, 2] wrote that "${Q}", as [@b] notes.`), [[Q, ['a']]]);
   assert.deepEqual(quotes(`@a [p. 1] gives the author's claim as "${Q}", noted in [@b].`), [[Q, ['a']]]);
   assert.deepEqual(quotes(`@a [p. 1] wrote that "${Q}", and [@b] agrees.`), [[Q, ['a']]]);
-  // A clause that ends before the quotation moves the sentence on to the work
-  // it cites after: the quotation is checked against that work, as it was
+  // A comma, a semicolon or a joining word further back ends nothing: the
+  // prose still runs from the work it credits into the quotation, and
+  // reading a break there would check the words against the later work and
+  // let a misattribution verify.
+  assert.deepEqual(quotes(`According to @a [p. 1], the authors conclude that "${Q}", a remark built on in [@b].`), [[Q, ['a']]]);
+  assert.deepEqual(quotes(`Leuchtner and colleagues [-@a, p. 1] revisit the question and close by announcing that "${Q}", a remark built on in [@b].`), [[Q, ['a']]]);
+  assert.deepEqual(quotes(`Leuchtner [-@a] and colleagues, in their opening, announce that "${Q}", as [@b] notes.`), [[Q, ['a']]]);
+  assert.deepEqual(quotes(`@a [p. 1] studies it; the authors conclude that "${Q}", as [@b] notes.`), [[Q, ['a']]]);
+  // The same holds when the later work is the quotation's own, which is a
+  // known limit that blocks safely: the writer cites that work right after it.
+  assert.deepEqual(quotes(`As @a showed, Wrochna later wrote "${Q}", in [@b].`), [[Q, ['a']]]);
+  assert.deepEqual(quotes(`As @a showed, Wrochna later wrote "${Q}" [@b].`), [[Q, ['b']]]);
+  // A clause that ends right before the quotation moves the sentence on to the
+  // work it cites after: the quotation is checked against that work, as it was
   // before the credit counted.
   assert.deepEqual(quotes(`@a [p. 1] studies a variant, and "${Q}" is the claim made in [@b].`), [[Q, ['b']]]);
   assert.deepEqual(quotes(`Leuchtner [-@a] studies a variant, whereas "${Q}" is how Wrochna puts it [@b, p. 1] in his note.`), [[Q, ['b']]]);
@@ -228,7 +240,6 @@ test('quotes: the credit holds only while the prose runs on from it into the quo
   assert.deepEqual(quotes(`@a [p. 1] studies a variant but "${Q}" is the claim made in [@b].`), [[Q, ['b']]]);
   assert.deepEqual(quotes(`@a [p. 1] studies a variant while "${Q}" is how [@b] puts it.`), [[Q, ['b']]]);
   assert.deepEqual(quotes(`@a [p. 1] studies a variant; "${Q}" is the claim made in [@b].`), [[Q, ['b']]]);
-  assert.deepEqual(quotes(`As @a showed, Wrochna later wrote "${Q}", in [@b].`), [[Q, ['b']]]);
   // Another quotation in between ends it as well, so each quotation of a
   // sentence goes where its own clause points.
   assert.deepEqual(quotes(`@a wrote "${Q} one", and "${Q}", says [@b].`), [[`${Q} one`, ['a']], [Q, ['b']]]);

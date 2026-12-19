@@ -3081,28 +3081,31 @@ function inlineAttribution(
   return following ?? credited ?? null;
 }
 
-// The words that join one clause to another, which end the clause that names
-// a work before a quotation (`@a studies X, and "..."`, `... whereas "..."`).
-// English only: the reader has no list for another language, so a sentence in
-// one keeps the credit across such a joint.
-const CLAUSE_JOINER = /(?<![\p{L}\p{N}])(?:and|but|or|nor|yet|whereas|while|whilst|although|though)(?![\p{L}\p{N}])/iu;
+// The words that join one clause to another. One as the last word before a
+// quotation (`@a studies X, and "..."`, `... whereas "..."`) ends the clause
+// that names a work. English only: the reader has no list for another
+// language, so a sentence in one keeps the credit across such a joint.
+const CLAUSE_JOINER = /(?<![\p{L}\p{N}])(?:and|but|whereas|while)$/iu;
 // A quote mark that is never an apostrophe: another quotation sits there.
 const OTHER_QUOTE_MARK = /["“”„‟«»‹›‘‚‛「」『』]|``|''/u;
 
 /**
  * Whether a clause ends in `between`, the prose from a work credited before a
- * quotation to the quotation's opening mark: a semicolon, a joining word
- * (`and`, `but`, `whereas`, `while` ...), another quotation, or a comma with
- * more words after it (`As @a showed, B wrote "..."`). A comma, a colon or
- * emphasis marks right before the opening mark (`@a wrote, "..."`) do not end
- * it, nor do a short parenthesis (`(p. 4)`) or an apostrophe. This is a
- * reading of the prose, not a parse of it: where it reads a break that is
- * none, the quotation goes where it went before a credit counted, to the
- * citation after it.
+ * quotation to the quotation's opening mark. It ends where a `;` or a joining
+ * word (`and`, `but`, `whereas`, `while`) stands right before the opening
+ * mark, or where another quotation stands anywhere in it. A comma, a colon or
+ * emphasis marks right before the opening mark (`@a wrote, "..."`), a short
+ * parenthesis, an apostrophe, and a comma, a `;` or a joining word further
+ * back do not end it. This is a reading of the prose, not a parse of it, and
+ * it reads few signs on purpose: a sign read where none ends the clause sends
+ * the quotation to the citation after it, so the words of that later work,
+ * credited to the earlier one, would verify. Where it misses a break, the
+ * quotation stays with the credited work and a correct quotation of the later
+ * one is blocked, which its writer fixes by citing it right after the quote.
  */
 function clauseEndsBetween(between: string): boolean {
   const words = between.replace(/\([^()\n]{0,40}\)/g, ' ').replace(/[\s,:*_~]+$/, '');
-  return words.includes(';') || words.includes(',') || OTHER_QUOTE_MARK.test(words) || CLAUSE_JOINER.test(words);
+  return words.endsWith(';') || OTHER_QUOTE_MARK.test(words) || CLAUSE_JOINER.test(words);
 }
 
 /**
@@ -3113,11 +3116,12 @@ function clauseEndsBetween(between: string): boolean {
  * and a colon (`wrote:"..."`) open one. Each is attributed to the citation
  * right after it or a citation inside it; else, in the same sentence, to the
  * work credited before it (the last citation before it, when written `@key` or
- * `[-@key]` and its clause runs on into the quotation: see clauseEndsBetween),
- * else the nearest citation after it, then the nearest before it. A quotation
- * in a citation's own prefix or suffix is attributed to that citation. A
- * block quote takes the citation inside it, a citation opening the next
- * paragraph, or one in a paragraph that introduces it with a colon.
+ * `[-@key]`, unless a sign ends its clause before the quotation: see
+ * clauseEndsBetween), else the nearest citation after it, then the nearest
+ * before it. A quotation in a citation's own prefix or suffix is attributed
+ * to that citation. A block quote takes the citation inside it, a citation
+ * opening the next paragraph, or one in a paragraph that introduces it with a
+ * colon.
  * Apostrophes (`don't`, `authors'`, `'em`), quote marks inside code, link
  * titles, raw HTML and math are not quotations.
  */

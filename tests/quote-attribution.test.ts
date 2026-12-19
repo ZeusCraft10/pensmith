@@ -99,10 +99,10 @@ test('a quotation cited to a work with a signal and one without is checked again
   assert.deepEqual(rows(invented), [['wrochna2022', 'NOT_FOUND']], invented.out);
 });
 
-// The credit before a quotation holds only while the prose runs on from it into
-// the quotation. Where a clause ends between the two, the sentence has moved on
-// to another work and the quotation is checked as it was before the credit
-// existed: against the citation after it.
+// The credit before a quotation ends where the clause visibly does: a `;` or a
+// joining word right before the opening mark, or another quotation. There the
+// sentence has moved on to another work, and the quotation is checked as it
+// was before the credit existed: against the citation after it.
 
 test('Leuchtner\'s words after a new clause that credits Wrochna are checked against Wrochna, and blocked', () => {
   const v = verify(`@islands [p. 1] studies a variant, and "${ISLANDS_SAYS}" is the claim made in [@wrochna2022].`);
@@ -118,11 +118,37 @@ test('the same, with the work credited as [-@key] and the clause opened by "wher
   assert.deepEqual(rows(v), [['wrochna2022', 'NOT_FOUND']], v.out);
 });
 
-test('Wrochna\'s words are not checked against a work only named in an aside before them', () => {
-  const v = verify(`As @islands showed, Wrochna later wrote "${WROCHNA_SAYS}", in [@wrochna2022].`);
-  assert.equal(v.status, 0, v.out);
-  assert.equal(v.record.status, 'verified', v.out);
-  assert.deepEqual(rows(v), [['wrochna2022', 'OK']], v.out);
+// A comma, or a joining word that is not the last before the quotation, ends
+// nothing: the prose still runs from the work it credits into the quotation.
+// Reading such a sentence as a break would check Wrochna's words credited to
+// Leuchtner against Wrochna, and verify them.
+test('Wrochna\'s words credited to Leuchtner through a clause with a comma or a joining word are checked against Leuchtner, and blocked', () => {
+  const sentences = [
+    `According to @islands [p. 1], the authors conclude that "${WROCHNA_SAYS}", a remark later built on in [@wrochna2022].`,
+    `Leuchtner and colleagues [-@islands, p. 1] revisit the question and close by announcing that "${WROCHNA_SAYS}", a remark later built on in [@wrochna2022].`,
+    `Leuchtner and colleagues [-@islands, p. 1], in their opening, announce that "${WROCHNA_SAYS}", a remark later built on in [@wrochna2022].`,
+  ];
+  for (const sentence of sentences) {
+    const v = verify(sentence);
+    assert.equal(v.status, 2, sentence + '\n' + v.out);
+    assert.equal(v.record.status, 'failed', sentence + '\n' + v.out);
+    assert.deepEqual(rows(v), [['islands', 'NOT_FOUND']], sentence + '\n' + v.out);
+  }
+});
+
+// A known limit, and the safe side of it: a work named in an aside before the
+// quotation takes it when no sign right before the opening mark ends the
+// clause, so Wrochna's words are blocked against Leuchtner. The writer cites
+// Wrochna right after the quotation, which is checked first.
+test('a work named in an aside before a quotation still takes it, and a citation right after the quotation takes it back', () => {
+  const aside = verify(`As @islands showed, Wrochna later wrote "${WROCHNA_SAYS}", in [@wrochna2022].`);
+  assert.equal(aside.status, 2, aside.out);
+  assert.deepEqual(rows(aside), [['islands', 'NOT_FOUND']], aside.out);
+
+  const fixed = verify(`As @islands showed, Wrochna later wrote "${WROCHNA_SAYS}" [@wrochna2022].`);
+  assert.equal(fixed.status, 0, fixed.out);
+  assert.equal(fixed.record.status, 'verified', fixed.out);
+  assert.deepEqual(rows(fixed), [['wrochna2022', 'OK']], fixed.out);
 });
 
 // A work with no open-access text cannot be read, so a quotation credited to
