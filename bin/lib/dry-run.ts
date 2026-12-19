@@ -253,12 +253,15 @@ function accountOf(target: DryRunTarget, paperRoot: string, tier: Tier): StepAcc
       }
       // What the planner's action is made from (its `inputs`), and what issuing, running and handing it in write.
       // The paper's logs, and the one line .gitignore gains the first time, are left out, as for every account.
+      // The intake is named when the paper has one, as the action names it; an INTAKE.json that cannot be read
+      // falls back to INTAKE.md, which neither names.
+      const intake = plannerIntakeFile(paperRoot);
       return {
         command,
         summary: 'Plan this section: its claims and the sources it may cite.',
         reads: [
           rel(drafterOutlineFile(paperRoot) ?? paperOutlineFile(paperRoot)),
-          plannerIntakeFile(paperRoot) ? rel(plannerIntakeFile(paperRoot)!) : paper('INTAKE.json'),
+          ...(intake === undefined ? [] : [rel(intake)]),
           paper('LIBRARY.json'), sec('PLAN.md'), ...upstreamPlans(),
         ],
         writes: [sec('PLAN.md'), 'the planner\'s brief and its record (.paper/work/, .paper/actions/)'],

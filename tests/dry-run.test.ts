@@ -776,7 +776,14 @@ test('dry run: the planner\'s account reads every file its action is made from, 
   if (action.type === 'agent') {
     assert.ok(action.inputs.length >= 2, action.inputs.join(', '));
     for (const input of action.inputs) assert.ok(reads.includes(input), `${input} is among what the account reads: ${reads.join(', ')}`);
+    assert.ok(!action.inputs.some((f) => f.includes('INTAKE')), 'this paper has no intake file');
   }
+  // A paper with no intake file reads none: the account does not name one the action is not made from.
+  assert.deepEqual(reads.filter((f) => f.includes('INTAKE')), [], reads.join(', '));
+  // One that has an older paper's INTAKE.md reads it, and the account says so.
+  writeFileSync(join(root, '.paper', 'INTAKE.md'), '# Intake\n\nTidal energy policy, 2000 words, APA.\n');
+  const withIntake = await assertDryRunChangesNothing(['plan', '1', '--dry-run'], root, [/^ {2}Model: {3}1 call \(section planner\)$/m]);
+  assert.ok((/^ {2}Reads: {3}(.*)$/m.exec(withIntake.stdout)?.[1]?.split(', ') ?? []).includes('.paper/INTAKE.md'), withIntake.stdout);
 });
 
 test('dry run: inside Claude Code a step says pensmith calls no model there, and a named step that would ask one says it is refused there', async () => {
