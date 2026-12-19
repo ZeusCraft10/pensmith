@@ -65,10 +65,10 @@ expected: keep the spelling and let them answer.
    the submit. Tell the user in one or two plain sentences that proposing the
    outline, or planning or drafting a section, inside Claude Code is not
    finished yet and that the step is kept open: pensmith outline (for an
-   `outline-author` action), pensmith plan (for a `section-planner` action) or pensmith
-   write (for a `section-drafter` one) with the section's number, typed in
-   their own terminal with an API key set as the README says, does it and
-   picks up that open step. A section that already has a plan or a draft (a
+   `outline-author` action), or pensmith plan or pensmith write with the
+   section's number (for a `section-planner` or a `section-drafter` one),
+   typed in their own terminal with an API key set as the README says, does
+   it and picks up that open step. A section that already has a plan or a draft (a
    redo the user asked for, or a placeholder draft to replace) needs `--force`
    on that command, and the terminal says so when it refuses the section as
    already planned or drafted. Then stop: asking for the next step again
