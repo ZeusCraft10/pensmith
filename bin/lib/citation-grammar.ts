@@ -1979,7 +1979,31 @@ const CITED_YEARS = years(String.raw`(?:\s*[-–—]\s*(?:\d{4}|\d\d))?`);
 // A page after the year: `, p. 4`, `, ch. 2`, Harvard `: 45`, or a bare `, 45`.
 const PAGE_VALUE = String.raw`[\dIVXLCivxlc]+(?:\s*[-–—]\s*[\dIVXLCivxlc]+)?`;
 const PAGES = String.raw`(?:,\s*(?:pp?\.|paras?\.|chaps?\.|ch\.|sec\.|§)\s*${PAGE_VALUE}|:\s*\d+(?:\s*[-–—]\s*\d+)?|,\s*\d+(?:\s*[-–—]\s*\d+)?)?`;
-const LEAD = String.raw`(?:(?:see|e\.g\.|cf\.|i\.e\.|also),?\s+(?:also\s+)?)?`;
+// The words that open a cluster item's prefix in an author-year bracket
+// (`see`, `e.g.`, `cf.`, `also`), shared with the signals that mark a work a
+// bracket adds beside the one a quotation is taken from.
+const SIGNAL_WORDS = String.raw`see|e\.g\.|cf\.|also`;
+const LEAD = String.raw`(?:(?:${SIGNAL_WORDS}|i\.e\.),?\s+(?:also\s+)?)?`;
+// `i.e.` is not a signal: the work it introduces is the one meant, so it
+// stays checked. `but see`, `compare` and `contra` open no author-year
+// bracket, only a prefix in Pandoc's own syntax.
+const SIGNAL_PREFIX = new RegExp(
+  String.raw`^(?:${SIGNAL_WORDS}|but\s+see|compare|contra)(?:[,\s]+(?:${SIGNAL_WORDS}|but\s+see|compare|contra))*[,\s]*$`,
+  'iu',
+);
+
+/**
+ * Whether the text before a cited key is a signal alone (`see`, `see also`,
+ * `but see`, `cf.`, `compare`, `e.g.`, `also`, `contra`, `see, e.g.,`): the
+ * work stands beside the claim, as a supporting or a contrary reading, and is
+ * not the work a quotation in the same bracket is taken from. Any other
+ * prefix (`as quoted in`, `see generally`) is not one, so its work is still
+ * checked.
+ */
+export function isSignalPrefix(prefix: string | undefined): boolean {
+  return prefix !== undefined && SIGNAL_PREFIX.test(prefix);
+}
+
 const ONE_WORK = String.raw`${LEAD}${authors(SURNAME_ANY)},?\s+${CITED_YEARS}${PAGES}`;
 // A work named by author and year with no bracket at all, as in a cluster's
 // suffix (`[@key, Doe, 2019]`), where it reads as a second citation.

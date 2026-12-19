@@ -1,11 +1,16 @@
 // tests/quote-attribution.test.ts — which work a quotation is checked against,
 // through the real `pensmith verify` on recorded works.
 //
-// A quotation is checked against the work its sentence credits. A work
-// credited before the quotation (`@key`, `[-@key]`) used to lose it to a
-// citation later in the same sentence, so Wrochna's words credited to
-// Leuchtner were checked against Wrochna and verified, and Leuchtner's own
-// words were checked against Wrochna and blocked.
+// A quotation is checked against the work its sentence credits. Two readings
+// of a sentence that cites two works used to let a quotation of the wrong work
+// pass and to block a correct one:
+//
+//   - a work credited before the quotation (`@key`, `[-@key]`) lost it to a
+//     citation later in the same sentence, so Wrochna's words credited to
+//     Leuchtner were checked against Wrochna and verified, and Leuchtner's own
+//     words were checked against Wrochna and blocked;
+//   - a bracket that adds a `see also` work had the quotation checked against
+//     that work too.
 //
 // The recordings are arXiv's PDFs of "A Note on Visible Islands"
 // (arXiv:2109.00022) and "A note on hardness of promise hypergraph colouring"
@@ -62,4 +67,34 @@ test('a plain parenthetical citation before the quotation does not take it from 
   const v = verify(`Prior work [@wrochna2022] differs from the note's aim, "${ISLANDS_SAYS}", as stated in [@islands].`);
   assert.equal(v.status, 0, v.out);
   assert.deepEqual(rows(v), [['islands', 'OK']], v.out);
+});
+
+test('a see-also work in the quotation\'s own bracket is not checked against the quotation', () => {
+  const v = verify(`The authors state that "${ISLANDS_SAYS}" [@islands, p. 1; see also @wrochna2022].`);
+  assert.equal(v.status, 0, v.out);
+  assert.equal(v.record.status, 'verified', v.out);
+  assert.deepEqual(rows(v), [['islands', 'OK']], v.out);
+});
+
+test('a work cited in the same bracket with no prefix is still checked, and blocks a quotation it does not hold', () => {
+  const v = verify(`The authors state that "${ISLANDS_SAYS}" [@islands, p. 1; @wrochna2022].`);
+  assert.equal(v.status, 2, v.out);
+  assert.deepEqual(rows(v).sort(), [['islands', 'OK'], ['wrochna2022', 'NOT_FOUND']], v.out);
+});
+
+test('a bracket whose every work has a prefix checks them all', () => {
+  const v = verify(`The authors state that "${ISLANDS_SAYS}" [see @wrochna2022].`);
+  assert.equal(v.status, 2, v.out);
+  assert.deepEqual(rows(v), [['wrochna2022', 'NOT_FOUND']], v.out);
+});
+
+test('a quotation cited to a work with a signal and one without is checked against the one without', () => {
+  const real = verify(`The authors state that "${WROCHNA_SAYS}" [see @islands; @wrochna2022].`);
+  assert.equal(real.status, 0, real.out);
+  assert.deepEqual(rows(real), [['wrochna2022', 'OK']], real.out);
+
+  const invented = verify(`The authors state that "${ISLANDS_SAYS}" [see @islands; @wrochna2022].`);
+  assert.equal(invented.status, 2, invented.out);
+  assert.equal(invented.record.status, 'failed', invented.out);
+  assert.deepEqual(rows(invented), [['wrochna2022', 'NOT_FOUND']], invented.out);
 });

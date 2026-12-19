@@ -7,14 +7,16 @@
 //
 // A quotation attributed to a cluster is checked against every work the
 // cluster cites, word for word (bin/lib/verify/quote-match.ts), whatever its
-// length. One or two quoted words are usually a term, not a quotation, and
+// length, except a work the cluster adds with a signal (`see also @key`,
+// `cf. @key`) beside others that carry none: that work is a reading beside
+// the quoted one, not its source. One or two quoted words are usually a term, not a quotation, and
 // are left alone; the words of a spaced bracket ("[the authors]") are the
 // author's, not quoted, and an ellipsis is not a word. A quotation of
 // MIN_WORDS or more with no citation at all cannot be checked against
 // anything: it is reported as unattributed, which leaves the section
 // unverifiable, and every verb that reads it warns.
 
-import { findCitations, findQuotes, type Citation } from './citation-grammar.js';
+import { findCitations, findQuotes, isSignalPrefix, type Citation } from './citation-grammar.js';
 import { checkedWordCount, MIN_SHORT_WORDS } from './verify/quote-match.js';
 
 export interface ExtractedQuote {
@@ -52,7 +54,11 @@ export function extractQuotes(draftMd: string, cites: readonly Citation[] = find
       continue;
     }
     if (checkedWordCount(q.text) < MIN_SHORT_WORDS) continue;
-    const keys = [...new Set(q.citation.items.map((i) => i.key))];
+    // A cluster of signalled works only (`[see @a; see also @b]`) names no
+    // source apart from them, so every work in it is checked.
+    const items = q.citation.items;
+    const sources = items.filter((i) => !isSignalPrefix(i.prefix));
+    const keys = [...new Set((sources.length > 0 ? sources : items).map((i) => i.key))];
     for (const citekey of keys) out.push({ text: q.text, citekey, kind: q.kind, unattributed: false });
   }
   return out;

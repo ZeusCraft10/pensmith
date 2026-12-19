@@ -17,6 +17,8 @@ import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pass1CitedKeys, runPass1 } from '../bin/lib/verify/pass1.js';
+import { findQuotes, isSignalPrefix } from '../bin/lib/citation-grammar.js';
+import { extractQuotes } from '../bin/lib/quote-extractor.js';
 
 test('pass1CitedKeys: catches uppercase, locator, and multi-cite forms', () => {
   const md = [
@@ -66,4 +68,51 @@ test('runPass1 (audit #2): an uppercase citekey absent from the bib is FABRICATE
   const byKey = new Map(results.map((r) => [r.citekey, r]));
   assert.equal(byKey.get('Vaswani2017')?.verdict, 'FABRICATED', 'uppercase key not in bib must be FABRICATED');
   assert.equal(byKey.get('madeupghost2099')?.verdict, 'FABRICATED', 'locator-form key not in bib must be FABRICATED');
+});
+
+const QUOTED = 'attention mechanisms alone suffice for sequence transduction';
+
+/** The keys each quotation of `md` is checked against, as the extractor reads them. */
+const checkedKeys = (md: string): string[] => extractQuotes(md).map((q) => q.citekey);
+
+test('extractQuotes: a work a bracket adds with a signal is not checked against the quotation', () => {
+  for (const signal of ['see', 'see also', 'see, e.g.,', 'but see', 'cf.', 'compare', 'e.g.', 'also', 'contra', 'See also']) {
+    assert.deepEqual(checkedKeys(`They wrote "${QUOTED}" [@a, p. 1; ${signal} @b].`), ['a'], signal);
+    assert.deepEqual(checkedKeys(`They wrote "${QUOTED}" [${signal} @b; @a, p. 1].`), ['a'], signal);
+  }
+  // Each work with a signal is left out, and each without one is checked.
+  assert.deepEqual(checkedKeys(`They wrote "${QUOTED}" [@a; see @b; @c; cf. @d].`), ['a', 'c']);
+});
+
+test('extractQuotes: a bracket with no signal, or with one on every work, is checked whole', () => {
+  assert.deepEqual(checkedKeys(`They wrote "${QUOTED}" [@a, p. 1; @b].`), ['a', 'b']);
+  assert.deepEqual(checkedKeys(`They wrote "${QUOTED}" [see @b].`), ['b']);
+  assert.deepEqual(checkedKeys(`They wrote "${QUOTED}" [see @a; see also @b].`), ['a', 'b']);
+  // A narrative citation has no bracket to add a work to.
+  assert.deepEqual(checkedKeys(`They wrote "${QUOTED}" @a [p. 1].`), ['a']);
+});
+
+test('extractQuotes: a prefix that is not a signal word does not exempt its work', () => {
+  for (const prefix of ['as quoted in', 'i.e.', 'see generally', 'quoted in see', 'seen in']) {
+    assert.deepEqual(checkedKeys(`They wrote "${QUOTED}" [@a, p. 1; ${prefix} @b].`), ['a', 'b'], prefix);
+  }
+});
+
+test('extractQuotes: a work cited both with and without a signal is still checked', () => {
+  assert.deepEqual(checkedKeys(`They wrote "${QUOTED}" [@a; see also @a].`), ['a']);
+  assert.deepEqual(checkedKeys(`They wrote "${QUOTED}" [@a; see also @b; @b].`), ['a', 'b']);
+});
+
+test('isSignalPrefix: only a prefix made wholly of signal words is one', () => {
+  for (const p of ['see', 'see also', 'See also', 'see, also', 'cf.', 'compare', 'contra', 'but see', 'but see also', 'e.g.', 'see, e.g.,', 'also']) {
+    assert.equal(isSignalPrefix(p), true, p);
+  }
+  for (const p of [undefined, '', 'i.e.', 'as quoted in', 'see generally', 'but', 'seen', 'in', 'quoted in see']) {
+    assert.equal(isSignalPrefix(p), false, String(p));
+  }
+});
+
+test('findQuotes keeps the whole bracket as the attribution; the signal prefixes stay on its items', () => {
+  const [q] = findQuotes(`They wrote "${QUOTED}" [@a, p. 1; see also @b].`);
+  assert.deepEqual(q?.citation?.items.map((i) => [i.key, i.prefix]), [['a', undefined], ['b', 'see also']]);
 });

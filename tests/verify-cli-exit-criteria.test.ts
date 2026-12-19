@@ -71,10 +71,20 @@ test('a fabricated quotation cited in a multi-cite cluster is NOT_FOUND for the 
   // so its row says the text could not be read; the open one is checked.
   const jalc = '@article{jslis,\n  title = {起業者の情報行動からみた公共図書館のビジネス支援サービス},\n  author = {滑川, 貴之},\n' +
     '  journal = {日本図書館情報学会誌},\n  year = {2016},\n  doi = {10.20651/jslis.62.1_1}\n}\n';
-  const r = quoting('[see @jslis; @leuchtner2022, p. 2]', jalc + VISIBLE_ISLANDS_BIB('leuchtner2022'));
+  const r = quoting('[@jslis; @leuchtner2022, p. 2]', jalc + VISIBLE_ISLANDS_BIB('leuchtner2022'));
   const rows = r.record.quotes;
   assert.equal(r.status, 2, r.out);
   const byKey = Object.fromEntries(rows.map((q) => [q.citekey, q.verdict]));
   assert.equal(byKey['leuchtner2022'], 'NOT_FOUND', JSON.stringify(rows));
   assert.equal(byKey['jslis'], 'PDF_UNAVAILABLE', JSON.stringify(rows));
+});
+
+test('a fabricated quotation in a cluster whose other work is only a `see` reading is NOT_FOUND for the work cited without one', () => {
+  // The `see` work stands beside the quoted one (see tests/quote-attribution.test.ts),
+  // so it has no row, and the quotation still blocks.
+  const jalc = '@article{jslis,\n  title = {起業者の情報行動からみた公共図書館のビジネス支援サービス},\n  author = {滑川, 貴之},\n' +
+    '  journal = {日本図書館情報学会誌},\n  year = {2016},\n  doi = {10.20651/jslis.62.1_1}\n}\n';
+  const r = quoting('[see @jslis; @leuchtner2022, p. 2]', jalc + VISIBLE_ISLANDS_BIB('leuchtner2022'));
+  assert.equal(r.status, 2, r.out);
+  assert.deepEqual(r.record.quotes.map((q) => [q.citekey, q.verdict]), [['leuchtner2022', 'NOT_FOUND']], r.out);
 });
