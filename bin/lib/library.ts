@@ -34,6 +34,7 @@ import { candidateIdentities, identityKeys, itemFromBibEntry, itemFromCandidate,
 import { arxivFromLink, bareArxivId } from './doi.js';
 import { escapeRe } from './citation-grammar.js';
 import { parseBibForPass1 } from './verify/pass1.js';
+import { sameWholeTitle } from './verify/work-match.js';
 import { canonicalJson } from './verify/verification-record.js';
 import {
   CURRENT_LIBRARY_VERSION,
@@ -139,7 +140,9 @@ async function readInBibliography(lib: Library, rawBibText: string, at: string):
   // @comment blocks (JabRef keeps its metadata in one) and other text between
   // entries are kept beside the @string and @preamble blocks, written first.
   lib.bibtex_preamble = blocks.filter((b) => KEPT_BLOCKS.has(b.type)).map((b) => b.text.trim());
-  // A key given twice is read as Pass 1 reads it: the last entry counts.
+  // A key given twice is read as Pass 1 reads it: the last entry counts, for
+  // its text and its CSL alike. (An import refuses a file that gives one key
+  // to two works: importBibliography.)
   const entries = new Map(blocks.filter((b) => b.key !== '').map((b) => [b.key, b.text.trim()]));
   const index = new Map(lib.entries.map((e, i) => [e.id, i]));
   const changed = [...entries].filter(([key, text]) => {
@@ -497,6 +500,18 @@ export class MacroConflictError extends Error {
   }
 }
 
+/** An import refused because the file gives one key to two works. */
+export class DuplicateKeyError extends Error {
+  constructor(file: string, key: string, first: string, second: string) {
+    const shown = (t: string): string => `"${t.replace(/[\p{Cc}\s]+/gu, ' ').trim()}"`;
+    super(
+      `${file} uses the key ${key} for two works (${shown(first)} and ${shown(second)}); ` +
+        'a draft that cites it could not say which one it means. Give one of them another key and import again',
+    );
+    this.name = 'DuplicateKeyError';
+  }
+}
+
 /** An @string macro: its name as BibTeX compares it (lowercased), its value to compare, and the value as shown. */
 interface Macro {
   name: string;
@@ -581,23 +596,65 @@ function newMacroBlocks(lib: Library, incoming: readonly BibBlock[], file: strin
 }
 
 /**
+ * Whether two blocks that share a key are one work. Identifiers decide when
+ * both blocks have some: they must share one, and an article and a book of
+ * one title that share none are two works. Without them, the whole titles must
+ * agree.
+ */
+function sameBlockWork(a: LibraryItem, b: LibraryItem): boolean {
+  const ids = itemIdentities(a);
+  const other = itemIdentities(b);
+  if (ids.length > 0 && other.length > 0) return ids.some((k) => other.includes(k));
+  return sameWholeTitle(a.title, b.title);
+}
+
+/**
+ * The item for key `key`, which `blocks` (two or more of one file) all use. Each
+ * is read on its own, with the file's macros, so that its text and its CSL
+ * come from the same block. Blocks that are one work give the last, as Pass 1
+ * reads them; blocks that are not refuse the file.
+ */
+async function itemOfRepeatedKey(key: string, blocks: readonly BibBlock[], macros: string, at: string, file: string): Promise<LibraryItem> {
+  const items: LibraryItem[] = [];
+  for (const b of blocks) {
+    const text = b.text.trim();
+    const parsed = await parseBibForPass1(`${macros}\n${text}\n`);
+    items.push(itemFromBibEntry(key, text, parsed.entries.get(key), parsed.fields.get(key), at, { source: 'bibtex', file, at }));
+  }
+  const first = items[0]!;
+  const apart = items.find((item) => !sameBlockWork(first, item));
+  if (apart) throw new DuplicateKeyError(file, key, first.title, apart.title);
+  return items[items.length - 1]!;
+}
+
+/**
  * Import the entries of BibTeX `text` (read from `file`) into `lib`, each
  * written back exactly as it is in the file (under a new key only when its
  * own is taken). @string blocks it defines are kept for the entries that use
  * them; one that would change an entry already in the library refuses the
- * whole import (MacroConflictError) before anything changes.
+ * whole import (MacroConflictError) before anything changes, and so does a key
+ * the file gives to two works (DuplicateKeyError). A key it gives to one work
+ * twice is that work, as its last block has it.
  */
 export async function importBibliography(lib: Library, rawText: string, at: string, file: string): Promise<ImportResult> {
   const { text, blocks, macroBlocks } = readBlocks(rawText);
-  lib.bibtex_preamble.push(...newMacroBlocks(lib, macroBlocks, file));
+  const macros = newMacroBlocks(lib, macroBlocks, file);
   const bib = await parseBibForPass1(text);
+  const byKey = new Map<string, BibBlock[]>();
+  for (const b of blocks) if (b.key !== '') byKey.set(b.key, [...(byKey.get(b.key) ?? []), b]);
+  const macroText = macroBlocks.map((b) => b.text.trim()).join('\n');
+  const items: LibraryItem[] = [];
+  for (const [key, same] of byKey) {
+    items.push(same.length === 1
+      ? itemFromBibEntry(key, same[0]!.text.trim(), bib.entries.get(key), bib.fields.get(key), at, { source: 'bibtex', file, at })
+      : await itemOfRepeatedKey(key, same, macroText, at, file));
+  }
+  lib.bibtex_preamble.push(...macros);
   const taken = takenKeys(lib);
   const index = identityIndex(lib);
   const result: ImportResult = { works: [], unidentified: [] };
-  for (const b of blocks) {
-    if (b.key === '') continue;
-    const item = itemFromBibEntry(b.key, b.text.trim(), bib.entries.get(b.key), bib.fields.get(b.key), at, { source: 'bibtex', file, at });
-    if (itemIdentities(item).length === 0) result.unidentified.push(b.key);
+  for (const item of items) {
+    if (itemIdentities(item).length === 0) result.unidentified.push(item.id);
     result.works.push(placeImported(lib, item, taken, index));
   }
   return result;
