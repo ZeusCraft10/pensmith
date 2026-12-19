@@ -39,7 +39,7 @@
 // ahead, with the stored answers as the paper's answers.
 
 import { defineCommand } from 'citty';
-import { existsSync, lstatSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, statSync, type Stats } from 'node:fs';
 import path from 'node:path';
 import { loadPrompt, interpolate } from '../lib/prompt-loader.js';
 import { ask, canAskInTerminal, PromptAbortedError, PromptTimeoutError, type AskOptions } from '../lib/prompts.js';
@@ -48,6 +48,7 @@ import { redactPii, diffPii } from '../lib/pii.js';
 import { complete, modelUnavailable, refuseNoModel } from '../lib/anthropic.js';
 import { insideClaudeCode, refuseInsideClaudeCode } from '../lib/host.js';
 import { SUPPORTED_STYLES } from '../lib/citations.js';
+import { configuredStyle } from '../lib/citation-style.js';
 import { EXIT_NEEDS_ANSWER, EXIT_REFUSED } from '../lib/exit-codes.js';
 import { currentFolderRoot, isFolder, paperConfigFile, paperDir, paperIntakeFile, paperIntakePendingFile, paperProjectFile, paperStateFile, projectRoot, realPath } from '../lib/paths.js';
 import { ensurePaperGitignore } from '../lib/paper-gitignore.js';
@@ -240,28 +241,29 @@ class IntakeInputError extends Error {}
  */
 function assertAssignmentFileIsMeant(cwd: string, file: string): void {
   const name = path.basename(file);
-  let kind: 'file' | 'folder' | 'other';
+  let st: Stats;
+  let link: boolean;
   try {
-    if (lstatSync(file).isSymbolicLink()) {
-      const real = realPath(file);
-      const root = realPath(cwd);
-      if (real !== root && !real.startsWith(root + path.sep)) {
-        throw new IntakeInputError(
-          `${name} is a symbolic link that leads out of the project folder, so pensmith did not read it (a link could point at any of your files). ` +
-            'Pass the file you mean with --from, or replace the link with the real file.',
-        );
-      }
-    }
-    const st = statSync(file);
-    kind = st.isFile() ? 'file' : st.isDirectory() ? 'folder' : 'other';
+    st = lstatSync(file);
+    link = st.isSymbolicLink();
+    if (link) st = statSync(file);
   } catch (e) {
-    if (e instanceof IntakeInputError) throw e;
     const code = (e as NodeJS.ErrnoException).code;
     throw new IntakeInputError(`${name} cannot be read${code ? ` (${code})` : ''}, so it was not used. Pass the file you mean with --from.`);
   }
-  if (kind !== 'file') {
+  if (link) {
+    const real = realPath(file);
+    const root = realPath(cwd);
+    if (real !== root && !real.startsWith(root + path.sep)) {
+      throw new IntakeInputError(
+        `${name} is a symbolic link that leads out of the project folder, so pensmith did not read it (a link could point at any of your files). ` +
+          'Pass the file you mean with --from, or replace the link with the real file.',
+      );
+    }
+  }
+  if (!st.isFile()) {
     throw new IntakeInputError(
-      `${name} is not a regular file (it is a ${kind === 'folder' ? 'folder' : 'pipe, socket or device'}), so pensmith did not read it. ` +
+      `${name} is not a regular file (it is a ${st.isDirectory() ? 'folder' : 'pipe, socket or device'}), so pensmith did not read it. ` +
         'Put the assignment in a .txt, .md or .pdf file, or pass the file you mean with --from.',
     );
   }
@@ -275,7 +277,7 @@ function findAssignmentFile(cwd: string): string | null {
   } catch {
     return null;
   }
-  names.sort((a, b) => Number(a.toLowerCase().endsWith('.pdf')) - Number(b.toLowerCase().endsWith('.pdf')) || a.localeCompare(b));
+  names.sort((a, b) => Number(isPdfFile(a)) - Number(isPdfFile(b)) || a.localeCompare(b));
   if (!names[0]) return null;
   // The file that would be read, not the next one: skipping a planted link
   // would quietly use another file than the one that sorts first.
@@ -284,6 +286,13 @@ function findAssignmentFile(cwd: string): string | null {
   return file;
 }
 
+/** The first bytes of a file that is not text, and what to call it. */
+const BINARY_HEADS: ReadonlyArray<readonly [Buffer, string]> = [
+  [Buffer.from([0x50, 0x4b, 0x03, 0x04]), 'a zip archive, which is what a Word, OpenDocument or Pages file is'],
+  [Buffer.from([0xd0, 0xcf, 0x11, 0xe0]), 'an old Word file'],
+  [Buffer.from('{\\rtf'), 'a Rich Text file'],
+];
+
 /**
  * An assignment that is not a PDF, as text. A Word file's zip bytes, a Rich
  * Text file, a file with NUL bytes (binary, or text in a two-byte encoding) and bytes that are not
@@ -291,15 +300,9 @@ function findAssignmentFile(cwd: string): string | null {
  * Throws IntakeInputError.
  */
 function assignmentText(bytes: Buffer): string {
-  const kind = bytes.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]))
-    ? 'a zip archive, which is what a Word, OpenDocument or Pages file is'
-    : bytes.subarray(0, 4).equals(Buffer.from([0xd0, 0xcf, 0x11, 0xe0]))
-      ? 'an old Word file'
-      : bytes.subarray(0, 5).toString('latin1') === '{\\rtf'
-        ? 'a Rich Text file'
-        : bytes.includes(0)
-          ? 'binary, or text in a two-byte encoding (it has NUL bytes)'
-          : null;
+  const kind =
+    BINARY_HEADS.find(([head]) => bytes.subarray(0, head.length).equals(head))?.[1] ??
+    (bytes.includes(0) ? 'binary, or text in a two-byte encoding (it has NUL bytes)' : null);
   const problem = (why: string): IntakeInputError =>
     new IntakeInputError(`it is not a text file (${why}). Save the assignment as a .txt, .md or .pdf file (text in UTF-8) and pass that with --from.`);
   if (kind !== null) throw problem(`it is ${kind}`);
@@ -316,9 +319,9 @@ async function readAssignmentFile(file: string): Promise<string> {
   return isPdfFile(file) ? extractPdfText(bytes, { warnImageOnly: false }) : assignmentText(bytes);
 }
 
-/** Whether `file` (the standard input is `-`) is read as a PDF. */
+/** Whether `file` is read as a PDF. */
 function isPdfFile(file: string): boolean {
-  return file !== '-' && file.toLowerCase().endsWith('.pdf');
+  return file.toLowerCase().endsWith('.pdf');
 }
 
 /** Where a started-over intake's files are kept: .paper/intake-replaced/<time>/. */
@@ -743,10 +746,10 @@ export const intakeCommand = defineCommand({
 
     // The file is read, and must be text, before anything is written: one
     // refused here leaves no .paper/ behind.
-    let fromFile = '';
+    let brought = '';
     if (file !== null) {
       try {
-        fromFile = await readBrought(file);
+        brought = await readBrought(file);
       } catch (e) {
         return refuse(`could not read the assignment from ${file === '-' ? 'the standard input' : file}: ${(e as Error).message}`);
       }
@@ -764,17 +767,15 @@ export const intakeCommand = defineCommand({
     await ensurePaperGitignore(root);
 
     // ── 1. The assignment. ──
-    let brought = fromFile;
     // A file found or named that holds no text (a scanned PDF, or nothing): said as such.
     let unreadable: string | null = null;
     // Only a PDF is scanned; a text file or the standard input with no text is empty.
     const scanned = file !== null && isPdfFile(file);
-    const noText = scanned ? 'has no readable text' : 'is empty';
     if (file !== null) {
       if (brought === '') {
-        unreadable = file === '-' ? 'the standard input' : path.basename(file);
+        unreadable = `${file === '-' ? 'the standard input' : path.basename(file)} ${scanned ? 'has no readable text' : 'is empty'}`;
         process.stderr.write(
-          `pensmith new: ${unreadable} ${noText}${scanned ? ' (it looks like a scanned or image-only PDF)' : ''}, ` +
+          `pensmith new: ${unreadable}${scanned ? ' (it looks like a scanned or image-only PDF)' : ''}, ` +
             'so it was not used as the assignment.\n',
         );
       } else if (fromArg === undefined) {
@@ -870,7 +871,7 @@ export const intakeCommand = defineCommand({
           await writePending(root, { answers: keptAnswers, settings });
         }
         process.stderr.write(unreadable
-          ? `pensmith new: there is no assignment to start from: ${unreadable} ${noText}. Save the prompt as text ` +
+          ? `pensmith new: there is no assignment to start from: ${unreadable}. Save the prompt as text ` +
               '(assignment.txt or .md), or answer "assignment" with --answers.\n'
           : 'pensmith new: there is no assignment to start from. Pass --from <file>, put an assignment.txt, .md or .pdf in this folder, ' +
               'or answer "assignment" with --answers.\n');
@@ -879,7 +880,7 @@ export const intakeCommand = defineCommand({
             pending: 'intake-questions',
             gate: 'intake',
             summary: unreadable
-              ? `${unreadable} ${noText}${scanned ? ' (a scanned or image-only file)' : ''}; the assignment prompt is needed as text to start the paper.`
+              ? `${unreadable}${scanned ? ' (a scanned or image-only file)' : ''}; the assignment prompt is needed as text to start the paper.`
               : 'pensmith needs the assignment prompt to start the paper.',
             questions: [{ id: 'assignment', question: 'What is the assignment prompt? (paste it in full)', suggested: '' }],
             answered: QUESTION_IDS.filter((id) => keptAnswers[id] !== undefined),
@@ -988,8 +989,7 @@ export const intakeCommand = defineCommand({
     // not write it back over one set by hand in config.toml (which the export
     // reads first), unless config.toml holds none.
     const project: Record<string, string | boolean> = {};
-    const keptStyle = readProjectConfig(root)['citation_style'];
-    if (!keepsPaper || typeof keptStyle !== 'string' || !keptStyle.trim()) project['citation_style'] = intake.citation_style;
+    if (!keepsPaper || configuredStyle(root) === null) project['citation_style'] = intake.citation_style;
     if (settings.goal !== undefined) project['goal'] = settings.goal;
     if (settings.pii_redaction !== undefined) project['pii_redaction'] = settings.pii_redaction;
     const configFile = paperConfigFile(root);

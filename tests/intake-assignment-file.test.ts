@@ -16,14 +16,14 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readAssignment } from '../bin/lib/intake-record.js';
-import { isolatedCliEnv } from './lib/cli-env.js';
-import { runCli, type CliRun } from './lib/export-fixture.js';
+import { isolatedCliEnv, type CliStreams } from './lib/cli-env.js';
+import { runCli } from './lib/export-fixture.js';
 import { INTAKE_ANSWERS_JSON } from './lib/intake-answers.js';
 
 const PENSMITH_TS = fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url));
@@ -41,11 +41,21 @@ function outsideCredentials(): string {
   return file;
 }
 
+/** The real CLI in `cwd` as a child with no model, for a run `runCli` cannot make: `opts` hold the standard input or the timeout and the signal that ends it. */
+function spawnCli(args: string[], cwd: string, opts: { input?: string | Buffer; stdio?: ['ignore', 'pipe', 'pipe']; timeout: number; killSignal?: NodeJS.Signals }): SpawnSyncReturns<string> {
+  return spawnSync(process.execPath, ['--import', TSX_LOADER, PENSMITH_TS, ...args], {
+    cwd,
+    env: isolatedCliEnv({ ANTHROPIC_API_KEY: undefined, OPENAI_API_KEY: undefined, PENSMITH_NO_LLM: '1', PENSMITH_TEST_CASSETTES: '1' }),
+    encoding: 'utf8',
+    ...opts,
+  });
+}
+
 /** What a run printed. */
-const printed = (r: CliRun): string => r.stdout + r.stderr;
+const printed = (r: CliStreams): string => r.stdout + r.stderr;
 
 /** The run was refused (exit 2) with one clean message, not a stack trace, and printed no secret. */
-function assertRefused(r: CliRun): void {
+function assertRefused(r: CliStreams): void {
   assert.equal(r.status, 2, printed(r));
   assert.doesNotMatch(printed(r), /\n\s+at /, `a refusal, not a stack trace:\n${printed(r)}`);
   assert.ok(!printed(r).includes(SECRET), `the linked file's text was printed:\n${printed(r)}`);
@@ -129,14 +139,7 @@ test('a named pipe called assignment.txt is refused, not waited on', { skip: pro
   assert.equal(made.status, 0, String(made.stderr));
   // Opening a pipe nobody writes to blocks the process where it stands, and a
   // blocked process ignores SIGTERM: runCli's timeout could not end it.
-  const r = spawnSync(process.execPath, ['--import', TSX_LOADER, PENSMITH_TS, 'new'], {
-    cwd: root,
-    env: isolatedCliEnv({ ANTHROPIC_API_KEY: undefined, OPENAI_API_KEY: undefined, PENSMITH_NO_LLM: '1', PENSMITH_TEST_CASSETTES: '1' }),
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-    timeout: 20_000,
-    killSignal: 'SIGKILL',
-  });
+  const r = spawnCli(['new'], root, { stdio: ['ignore', 'pipe', 'pipe'], timeout: 20_000, killSignal: 'SIGKILL' });
   assert.equal(r.signal, null, `the read of a pipe nobody writes to waited until it was killed:\n${r.stdout}${r.stderr}`);
   assert.equal(r.status, 2, r.stdout + r.stderr);
   assert.match(r.stderr, /assignment\.txt is not a regular file/, r.stderr);
@@ -189,15 +192,9 @@ test('an assignment.txt found in the folder is read as text too', () => {
 });
 
 /** `new` with `args` in `cwd` and `input` on its standard input (a closed one is not read the same way on every system). */
-function runWithStdin(args: string[], cwd: string, input: string | Buffer): CliRun {
-  const r = spawnSync(process.execPath, ['--import', TSX_LOADER, PENSMITH_TS, ...args], {
-    cwd,
-    env: isolatedCliEnv({ ANTHROPIC_API_KEY: undefined, OPENAI_API_KEY: undefined, PENSMITH_NO_LLM: '1', PENSMITH_TEST_CASSETTES: '1' }),
-    input,
-    encoding: 'utf8',
-    timeout: 120_000,
-  });
-  return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '', home: '' };
+function runWithStdin(args: string[], cwd: string, input: string | Buffer): CliStreams {
+  const r = spawnCli(args, cwd, { input, timeout: 120_000 });
+  return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
 }
 
 test('the standard input is read as text too', () => {
@@ -218,7 +215,7 @@ test('a text file with a byte order mark and non-ASCII text is still read', () =
 });
 
 /** The `pending` line `new` printed (exit 3), parsed. */
-function pendingSummary(r: CliRun): string {
+function pendingSummary(r: CliStreams): string {
   assert.equal(r.status, 3, printed(r));
   return (JSON.parse(r.stdout.trim().split('\n').at(-1)!) as { summary: string }).summary;
 }
