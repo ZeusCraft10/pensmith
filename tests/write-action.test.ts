@@ -599,6 +599,28 @@ test('`status` names the open drafter action, its section and its attempt, in bo
   }
 });
 
+test('`status` lists work issued in the same moment in the order it is found, not by id', () => {
+  const root = barePaper();
+  const issued_at = '2026-12-19T01:00:00.000Z';
+  // Section folders are found in their own order; the ids, which `next --json` breaks a tie by, sort the other way.
+  const body = { id: 'section-drafter-02-body-aaaaaaaa', role: 'section-drafter', section: { n: 3, slug: 'body', folder: '02-body' }, status: 'open', issued_at, attempt: 1 } as const;
+  const bodyTwo = { id: 'section-drafter-02-body-2-bbbbbbbb', role: 'section-drafter', section: { n: 2, slug: 'body-2', folder: '02-body-2' }, status: 'open', issued_at, attempt: 2 } as const;
+  writeRecord(root, bodyTwo);
+  writeRecord(root, body);
+  assert.deepEqual(readdirSync(join(root, '.paper', 'actions', 'sections')), ['02-body', '02-body-2'], 'found in this order');
+  assert.deepEqual([body.id, bodyTwo.id].sort((a, b) => a.localeCompare(b)), [bodyTwo.id, body.id], 'and by id in the other');
+
+  for (const env of [INSIDE, {}]) {
+    const r = cli(root, ['status'], env);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(
+      r.stdout,
+      /^ {2}open work:\n {4}section-drafter for section 3 \(body\), attempt 1 of 2\n {4}section-drafter for section 2 \(body-2\), attempt 2 of 2$/m,
+      r.stdout,
+    );
+  }
+});
+
 // ---- where the worker may write ----
 
 /** A planned one-section paper made in `root`, as a layout's `fill`. */

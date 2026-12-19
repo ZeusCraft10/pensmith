@@ -41,7 +41,7 @@ import { gateStep, listGates, type CapturedBy, type GateName, type GateRecord } 
 import { gateAppliesNow } from '../lib/gate-binding.js';
 import { capturedByOf, readApprovals } from '../lib/approvals.js';
 import { isEngineSlug, workWhere } from '../lib/actions/attention.js';
-import { openActionRecords } from '../lib/actions/store.js';
+import { allActionRecords } from '../lib/actions/store.js';
 import { actionStep, actionWords } from '../lib/actions/resolve.js';
 import { typedStep } from '../lib/dry-run.js';
 
@@ -99,7 +99,8 @@ function waitingLines(paperRoot: string, terminal: boolean): string[] {
  * section and its attempt: nothing a model wrote, and no path.
  */
 function openWorkLines(paperRoot: string): string[] {
-  const open = openActionRecords(paperRoot);
+  // Work issued in the same moment stays in the order it was found: the paper's own, then each section's.
+  const open = allActionRecords(paperRoot).filter((r) => r.status === 'open').sort((a, b) => a.issued_at.localeCompare(b.issued_at));
   if (open.length === 0) return [];
   return ['  open work:', ...open.map((r) => `    ${r.role} for ${workWhere(r.section)}, attempt ${r.attempt} of ${r.max_attempts}`)];
 }
