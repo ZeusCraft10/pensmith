@@ -688,14 +688,11 @@ test('a table that waits for approval is called one, by `status` and by the refu
 
 // ---- where the worker may write ----
 
-/** The same, in a paper laid out the way an older pensmith did too: the dispatcher says it moved the paper's files. */
-const nextInAnyLayout = nextAction(cli, { movedLine: true });
-
 /** The outline author's work on the paper as a whole, whose work folder is the paper's own, not a section's: no refusal writes an outline. */
 const OUTLINE_AUTHOR: RoleWalk = {
   role: 'outline-author',
   fill: (root) => researchedPaperIn(root),
-  work: ['paper'],
+  section: null,
   terminal: { verb: 'outline', args: [] },
   unchanged: (root) => {
     assert.ok(!existsSync(join(root, '.paper', 'OUTLINE.md')) && !existsSync(join(root, '.paper', 'OUTLINE.json')), 'no outline');
@@ -704,9 +701,9 @@ const OUTLINE_AUTHOR: RoleWalk = {
 };
 
 test('inside Claude Code a paper whose folder the guard will not let the worker write in gives the outline author a stop of its own, in the drafter\'s words: no agent action, no work folder, nothing changed', async () => {
-  await assertStoppedWhereGuardRefuses(OUTLINE_AUTHOR, nextInAnyLayout);
+  await assertStoppedWhereGuardRefuses(OUTLINE_AUTHOR, cli);
 });
 
 test('for every layout the paper search supports, the output of an issued outline author action is one the guard lets the worker write', async () => {
-  await assertIssuedWhereGuardAllows(OUTLINE_AUTHOR, nextInAnyLayout);
+  await assertIssuedWhereGuardAllows(OUTLINE_AUTHOR, cli);
 });

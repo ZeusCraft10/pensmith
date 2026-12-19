@@ -17,9 +17,10 @@ import { existsSync } from 'node:fs';
 import { readFileOrNullSync } from './atomic-write.js';
 import { frontmatterProblem, parseFrontmatter } from './frontmatter.js';
 import { escapeTemplateTokens } from './intake-parse.js';
-import { intakeFile, readIntake } from './intake-record.js';
-import { libraryFile, readLibrarySync } from './library.js';
-import { outlineListFile, type lastCheckedOutline } from './outline-read.js';
+import { readIntake } from './intake-record.js';
+import { readLibrarySync } from './library.js';
+import type { lastCheckedOutline } from './outline-read.js';
+import { paperInputs } from './paper-inputs.js';
 import { sectionPlan } from './paths.js';
 import { isPlaceholderText } from './placeholder.js';
 import { sectionEntry, type SectionEntry } from './plan-store.js';
@@ -52,15 +53,6 @@ export interface PlannerRequest {
   system: string;
   /** Its one user turn. */
   user: string;
-}
-
-/** The files an action on the paper is made from that exist, as an action lists its inputs: the outline, the intake, and the library. */
-export function paperInputs(paperRoot: string): string[] {
-  return [
-    outlineListFile(paperRoot),
-    intakeFile(paperRoot),
-    existsSync(libraryFile(paperRoot)) ? libraryFile(paperRoot) : undefined,
-  ].filter((f): f is string => f !== undefined);
 }
 
 /** The files a plan of `entry` is made from that exist, as an action lists its inputs: the paper's, the plan it replaces, and upstream plans. */

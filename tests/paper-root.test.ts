@@ -411,8 +411,8 @@ const OPEN_WORK = [
   { who: 'the outline author', stage: 'researched, no outline yet', role: 'outline-author' },
 ] as const;
 
-/** A paper at `stage`, and the id of the action handed out for it from the paper's own folder, run with `envFor(root)`. */
-async function paperWithAnOpenAction(stage: string, role: string, envFor: (root: string) => Record<string, string>): Promise<{ root: string; id: string }> {
+/** A paper at `work`'s stage, and the id of the action handed out for it from the paper's own folder, run with `envFor(root)`. */
+async function paperWithAnOpenAction({ stage, role }: (typeof OPEN_WORK)[number], envFor: (root: string) => Record<string, string>): Promise<{ root: string; id: string }> {
   const at = JOURNEY.find((s) => s.name === stage);
   assert.ok(at, `the journey has the stage ${stage}`);
   const root = await at.build();
@@ -429,9 +429,9 @@ for (const [owner, why, envOf] of [
   ['the home folder', 'it is the home folder’s own', (root: string) => ({ HOME: root, USERPROFILE: root })],
   ['another user', 'it belongs to another user', () => asAnotherUser()],
 ] as const) {
-  test(`a request for a named step and a submit are refused below a paper the search passed over (${owner}), whichever work it has open, in both tiers, as every other verb is`, { skip: owner === 'another user' && process.platform === 'win32' ? 'Windows has no user ids' : false }, async () => {
-    for (const { who, stage, role } of OPEN_WORK) {
-      const { root, id } = await paperWithAnOpenAction(stage, role, envOf);
+  for (const work of OPEN_WORK) {
+    test(`a request for a named step and a submit are refused below a paper the search passed over (${owner}) that has ${work.who}'s work open, in both tiers, as every other verb is`, { skip: owner === 'another user' && process.platform === 'win32' ? 'Windows has no user ids' : false }, async () => {
+      const { root, id } = await paperWithAnOpenAction(work, envOf);
       const env = envOf(root);
       const below = join(root, 'np', 'sub');
       mkdirSync(below, { recursive: true });
@@ -445,7 +445,7 @@ for (const [owner, why, envOf] of [
         ['inside Claude Code', INSIDE_CLAUDE_CODE, `Open Claude Code in ${dir} to work on it`],
       ] as const) {
         for (const args of requests) {
-          const label = `${who}'s work, ${tier}: pensmith ${args.join(' ')}`;
+          const label = `${tier}: pensmith ${args.join(' ')}`;
           const r = runCli([...args], below, { ...env, ...host, PENSMITH_NO_LLM: '' });
           assert.equal(r.status, 2, `${label}\n${r.stdout}${r.stderr}`);
           assert.equal(r.stdout, '', `${label}: nothing on stdout\n${r.stdout}`);
@@ -454,11 +454,11 @@ for (const [owner, why, envOf] of [
           assert.equal(existsSync(join(below, '.paper')), false, `${label}: no paper was started below`);
         }
       }
-      assert.deepEqual(fileHashes(join(root, '.paper')), before, `${who}'s work: nothing in the paper above changed`);
+      assert.deepEqual(fileHashes(join(root, '.paper')), before, 'nothing in the paper above changed');
       // The plain request goes on as before: it hands out this folder's own next step.
       const plain = runCli(['next', '--json'], below, { ...env, ...INSIDE_CLAUDE_CODE, PENSMITH_NO_LLM: '' });
       assert.equal(plain.status, 0, plain.stdout + plain.stderr);
-      assert.notEqual(realpathSync((JSON.parse(plain.stdout) as { paper: string }).paper), realpathSync(root), `${who}'s work: next --json took the paper above\n${plain.stdout}`);
-    }
-  });
+      assert.notEqual(realpathSync((JSON.parse(plain.stdout) as { paper: string }).paper), realpathSync(root), `next --json took the paper above\n${plain.stdout}`);
+    });
+  }
 }

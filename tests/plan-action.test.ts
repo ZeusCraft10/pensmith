@@ -530,22 +530,19 @@ test('issuing the planner changes only the section\'s work and action folders, t
 
 // ---- where the worker may write ----
 
-/** The same, in a paper laid out the way an older pensmith did too: the dispatcher says it moved the paper's files. */
-const nextInAnyLayout = nextAction(cli, { movedLine: true });
-
 /** The planner's work on the one section of a paper whose outline has not been planned: PLAN.md is the stub the outline wrote, and no refusal changes it. */
 const PLANNER: RoleWalk = {
   role: 'section-planner',
   fill: (root) => paperIn(root, ONE.map((s) => ({ ...s, assigned: null })), ['numpy-braced']),
-  work: ['sections', '01-arrays'],
+  section: '01-arrays',
   terminal: { verb: 'plan', args: ['1'] },
   unchanged: (root) => assert.equal(statusOf(root, 1, 'arrays'), 'stub'),
 };
 
 test('inside Claude Code a paper whose folder the guard will not let the worker write in gives the planner a stop of its own, in the drafter\'s words: no agent action, no work folder, nothing changed', async () => {
-  await assertStoppedWhereGuardRefuses(PLANNER, nextInAnyLayout);
+  await assertStoppedWhereGuardRefuses(PLANNER, cli);
 });
 
 test('for every layout the paper search supports, the output of an issued planner action is one the guard lets the worker write', async () => {
-  await assertIssuedWhereGuardAllows(PLANNER, nextInAnyLayout);
+  await assertIssuedWhereGuardAllows(PLANNER, cli);
 });

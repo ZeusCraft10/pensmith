@@ -18,10 +18,11 @@
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { INSIDE_CLAUDE_CODE } from './cli-env.js';
-import { fileHashes } from './files.js';
+import { actionWorkDir, paperDir, WORK_BRIEF, workOutputName } from '../../bin/lib/paths.js';
+import { INSIDE_CLAUDE_CODE, type Cli } from './cli-env.js';
+import { changedFiles, fileHashes } from './files.js';
 import { workerGuardDecision } from './hook.js';
-import { asAgent, asStop, type nextAction } from './next-action.js';
+import { asAgent, asStop, nextAction } from './next-action.js';
 import { GUARD_REFUSED_LAYOUTS, PAPER_LAYOUTS, type PaperFill } from './paper-layouts.js';
 
 /** What a role's walk needs to know of the role. */
@@ -30,30 +31,31 @@ export interface RoleWalk {
   role: string;
   /** Lays the paper out in the project folder it is given, with this role's work the next step. */
   fill: PaperFill;
-  /** The folders under `.paper/work/` the role's work is kept in: `['sections', '01-arrays']`, or `['paper']` for the paper's own. */
-  work: readonly string[];
+  /** The folder name of the section the role's work is on (`01-arrays`), or null for the work on the paper's own, which the outline author does. */
+  section: string | null;
   /** The step a terminal does this work with, as the stop's `user_can` lists it. */
   terminal: { verb: string; args: readonly string[] };
   /** Asserts that what the role's own work would have changed in the paper at `root` is as it was before the work was refused. */
   unchanged?: (root: string) => void;
 }
 
-/** `next --json` as a test file asks for it (tests/lib/next-action.ts); the layout laid out the old way gets the dispatcher's one line, so the file's own `next` must allow it. */
-type Next = ReturnType<typeof nextAction>;
+/** The token of the work folder asked about: the shape of one the engine draws (32 hex characters), which no action has. */
+const WOULD_BE_TOKEN = '0123456789abcdef0123456789abcdef';
 
 /**
- * What the guard answers a write at the path an action of `work` would give
- * its output, with the brief beside it as the engine writes it. The folder is
- * made for the question and taken away after.
+ * What the guard answers a write at the path an action on `section` (or on
+ * the paper's own, for null) would give its output, with the brief beside it
+ * as the engine writes it. The folder is made, by the names the engine and
+ * the guard share (bin/lib/paths.ts), for the question and taken away after.
  */
-export function guardOnWouldBeOutput(root: string, work: readonly string[]): string {
-  const dir = join(root, '.paper', 'work', ...work, '0123456789abcdef0123456789abcdef');
+function guardOnWouldBeOutput(root: string, section: string | null): string {
+  const dir = actionWorkDir(WOULD_BE_TOKEN, section, root);
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, 'BRIEF.md'), '# System\n');
+  writeFileSync(join(dir, WORK_BRIEF), '# System\n');
   try {
-    return workerGuardDecision(root, 'write', join(dir, 'OUTPUT.json'));
+    return workerGuardDecision(root, 'write', join(dir, workOutputName(1)));
   } finally {
-    rmSync(join(root, '.paper', 'work'), { recursive: true, force: true });
+    rmSync(join(paperDir(root), 'work'), { recursive: true, force: true });
   }
 }
 
@@ -63,7 +65,9 @@ export function guardOnWouldBeOutput(root: string, work: readonly string[]): str
  * no work folder and no record, and nothing of the paper changed but its logs.
  * In a terminal the same work is issued as anywhere else.
  */
-export async function assertStoppedWhereGuardRefuses(walk: RoleWalk, next: Next): Promise<void> {
+export async function assertStoppedWhereGuardRefuses(walk: RoleWalk, cli: Cli): Promise<void> {
+  // A paper laid out the way an older pensmith did gets the dispatcher's one line, which says it moved the paper's files.
+  const next = nextAction(cli, { movedLine: true });
   assert.ok(GUARD_REFUSED_LAYOUTS.length >= 2, 'there are layouts the guard refuses');
   for (const layout of GUARD_REFUSED_LAYOUTS) {
     const label = `${walk.role}, ${layout.name}`;
@@ -82,10 +86,9 @@ export async function assertStoppedWhereGuardRefuses(walk: RoleWalk, next: Next)
     assert.ok(!existsSync(join(root, '.paper', 'work')), `${label}: no work folder`);
     assert.ok(!existsSync(join(root, '.paper', 'actions')), `${label}: no record`);
     walk.unchanged?.(root);
-    const changed = [...fileHashes(join(root, '.paper'))].filter(([p, h]) => before.get(p) !== h).map(([p]) => p);
-    assert.deepEqual(changed, ['ACTIONS.log', 'SESSION.log'], `${label}: only the paper's own logs changed`);
+    assert.deepEqual(changedFiles(before, fileHashes(join(root, '.paper'))), ['ACTIONS.log', 'SESSION.log'], `${label}: only the paper's own logs changed`);
     // The engine says so because the guard as it ships would refuse the worker there.
-    assert.equal(guardOnWouldBeOutput(root, walk.work), 'deny', label);
+    assert.equal(guardOnWouldBeOutput(root, walk.section), 'deny', label);
 
     // In a terminal no guard runs, and the work is issued as anywhere else.
     assert.equal(asAgent(next(cwd, [], {})).role, walk.role, `${label}, in a terminal`);
@@ -98,7 +101,8 @@ export async function assertStoppedWhereGuardRefuses(walk: RoleWalk, next: Next)
  * lets the worker read); where the engine does not hand it out, the guard
  * would have refused it.
  */
-export async function assertIssuedWhereGuardAllows(walk: RoleWalk, next: Next): Promise<void> {
+export async function assertIssuedWhereGuardAllows(walk: RoleWalk, cli: Cli): Promise<void> {
+  const next = nextAction(cli, { movedLine: true });
   let issued = 0;
   let refused = 0;
   for (const layout of PAPER_LAYOUTS) {
@@ -114,7 +118,7 @@ export async function assertIssuedWhereGuardAllows(walk: RoleWalk, next: Next): 
     }
     // Where the engine will not hand the work out, the guard would have refused it.
     assert.equal(asStop(action).code, 'work_folder_refused', label);
-    assert.equal(guardOnWouldBeOutput(root, walk.work), 'deny', label);
+    assert.equal(guardOnWouldBeOutput(root, walk.section), 'deny', label);
     refused++;
   }
   assert.ok(issued >= 6 && refused >= 2, `${walk.role}: issued in ${issued} layouts, refused in ${refused}`);

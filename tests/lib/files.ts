@@ -38,6 +38,11 @@ export function fileHashes(dir: string): Map<string, string> {
   return new Map(filesUnder(dir).map((f) => [path.relative(dir, f), createHash('sha256').update(readFileSync(f)).digest('hex')]));
 }
 
+/** The paths in `after` (a `fileHashes` map) that are new or whose bytes differ from `before`'s, with forward slashes, sorted. */
+export function changedFiles(before: ReadonlyMap<string, string>, after: ReadonlyMap<string, string>): string[] {
+  return [...after].filter(([p, h]) => before.get(p) !== h).map(([p]) => p.split(path.sep).join('/')).sort();
+}
+
 /** The output of `git ls-tree -r`, as each file's path mapped to its mode (`100755`). */
 export function treeModes(listing: string): Map<string, string> {
   return new Map(listing.split('\n').map((line) => {

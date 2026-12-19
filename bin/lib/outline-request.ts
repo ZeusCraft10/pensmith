@@ -19,8 +19,8 @@ import { readIntake, type IntakeRead } from './intake-record.js';
 import { readLibrarySync, type Library } from './library.js';
 import { readOutline } from './outline-read.js';
 import type { OutlineRules } from './outline-store.js';
+import { paperInputs } from './paper-inputs.js';
 import { paperProjectFile } from './paths.js';
-import { paperInputs } from './planner-request.js';
 import { interpolate, loadPrompt } from './prompt-loader.js';
 import { renderLibraryContext } from './source-context.js';
 

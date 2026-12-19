@@ -365,7 +365,7 @@ test('the skill says what to do with each type of action next --json hands out t
   // A section that already has a plan or a draft (a redo, a placeholder to replace) is refused by a plain plan or
   // write there: the open step is picked up with --force (tests/plan-action.test.ts and tests/write-action.test.ts hold the behaviour).
   assert.match(agent, /already has a plan or a draft[^.]*--force/, 'a section with a plan or a draft is done again with --force');
-  assert.match(agent, /already planned or drafted/, 'and the refusal the user meets without it is named'); 
+  assert.match(agent, /already planned or drafted/, 'and the refusal the user meets without it is named');
   // And the skill no longer says drafting refuses here: the stream hands it out. The READMEs say it cannot be done yet, in the same words.
   assert.doesNotMatch(skill, /planning and drafting a section refuse/i);
   const cannot = readme.split('\n').find((l) => l.startsWith('- **The plugin cannot draft inside Claude Code yet.**')) ?? '';

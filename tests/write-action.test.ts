@@ -24,7 +24,7 @@ import { fileURLToPath } from 'node:url';
 import { ActionRecordSchema } from '../bin/lib/actions/store.js';
 import { actionRecordFile } from '../bin/lib/paths.js';
 import { INSIDE_CLAUDE_CODE, scriptedCli } from './lib/cli-env.js';
-import { actionLines, fileHashes } from './lib/files.js';
+import { actionLines, changedFiles, fileHashes } from './lib/files.js';
 import { answer, asAgent, asStop, callsFile, nextAction, recordOf } from './lib/next-action.js';
 import { newPaper, ONE, paperIn, planOf, sectionDir, statusOf, THREE } from './lib/planned-paper.js';
 import { loggedCalls } from './lib/scripted-model.js';
@@ -237,8 +237,7 @@ test('a planned section gives the drafter action from `next --json`, and the sam
 test('issuing the drafter changes only that section\'s plan status, its work and action folders, the paper\'s logs, and .gitignore once', async () => {
   const root = await newPaper(THREE, ['numpy-braced', 'encode-doi', 'salmonella']);
   const paper = join(root, '.paper');
-  const changedSince = (before: Map<string, string>): string[] =>
-    [...fileHashes(paper)].filter(([p, h]) => before.get(p) !== h).map(([p]) => p.split(sep).join('/')).sort();
+  const changedSince = (before: Map<string, string>): string[] => changedFiles(before, fileHashes(paper));
   const plan = planOf(root, 1, 'arrays');
   const planBefore = readFileSync(plan, 'utf8');
   const gitignoreBefore = existsSync(join(paper, '.gitignore')) ? readFileSync(join(paper, '.gitignore'), 'utf8') : '';
@@ -554,15 +553,15 @@ const plannedIn = (root: string): Promise<unknown> => paperIn(root, ONE, ['numpy
 const DRAFTER: RoleWalk = {
   role: 'section-drafter',
   fill: plannedIn,
-  work: ['sections', '01-arrays'],
+  section: '01-arrays',
   terminal: { verb: 'write', args: ['1'] },
   unchanged: (root) => assert.equal(statusOf(root, 1, 'arrays'), 'planned'),
 };
 
 test('inside Claude Code a paper whose folder the guard will not let the worker write in gives a stop of its own: no agent action, no work folder, nothing changed', async () => {
-  await assertStoppedWhereGuardRefuses(DRAFTER, next);
+  await assertStoppedWhereGuardRefuses(DRAFTER, cli);
 });
 
 test('for every layout the paper search supports, the output of an issued drafter action is one the guard lets the worker write', async () => {
-  await assertIssuedWhereGuardAllows(DRAFTER, next);
+  await assertIssuedWhereGuardAllows(DRAFTER, cli);
 });
