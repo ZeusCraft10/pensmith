@@ -28,9 +28,14 @@ import { fileURLToPath } from 'node:url';
 import { scriptedCli } from './lib/cli-env.js';
 import { assertSamePaper, assertSameTrace, type LeftOut, type TraceLine } from './lib/assert-tier-equivalent.js';
 import { costRows } from './lib/cost-ledger.js';
+import type { PromptParts } from '../bin/lib/actions/brief.js';
+import { lastCheckedOutline } from '../bin/lib/outline-read.js';
+import { parseFrontmatter } from '../bin/lib/frontmatter.js';
+import { renderPlan, sectionEntry } from '../bin/lib/plan-store.js';
 import { draftAnswer } from './lib/draft-script.js';
 import { actionLines } from './lib/files.js';
-import { newPaper, sectionDir, statusOf } from './lib/planned-paper.js';
+import { PLAN_BRIEF, planAnswer } from './lib/plan-script.js';
+import { newPaper, ONE, planOf, sectionDir, statusOf } from './lib/planned-paper.js';
 import { playTier1 } from './lib/tier1-sim.js';
 
 const GENERATOR = fileURLToPath(new URL('./lib/draft-generator.ts', import.meta.url));
@@ -76,6 +81,10 @@ const LEFT_OUT: LeftOut = {
 const TIER_1_ONLY = [{ event: 'issued', type: 'run', verb: 'verify', args: ['1'], section: '01-arrays' }];
 
 const isAgent = (line: TraceLine): boolean => line['type'] === 'agent';
+
+/** The two texts of a brief, as the request a scripted model is asked. */
+const requestOf = (prompt: PromptParts): { system: string; messages: Array<{ role: 'user'; content: string }> } =>
+  ({ system: prompt.system ?? '', messages: [{ role: 'user', content: prompt.user }] });
 
 /** One advisory block of section 1's verification (`Pass-2`, `Pass-4`), heading included. */
 function advisoryBlock(root: string, pass: string): string {
@@ -176,4 +185,77 @@ test('drafting section 1: the Tier-1 simulator and the Tier-2 runner give the sa
   const orphans = advisoryBlock(tier2, 'Pass-4');
   assert.match(orphans, /^\| Paragraph \| Sentences \| Claims \| Orphans \|$/m, 'Tier 2 has the orphan table');
   assert.doesNotMatch(orphans, /not judged/, 'and nothing in it is left unjudged');
+});
+
+test('planning then drafting section 1 is the same in both tiers', async () => {
+  // Section 1 is in the outline and not planned: its PLAN.md is the stub the outline wrote.
+  const start = await newPaper([{ ...ONE[0]!, assigned: null }]);
+  assert.equal(statusOf(start, 1, 'arrays'), 'stub');
+  const tier1 = mkdtempSync(join(tmpdir(), 'pensmith-tier1-'));
+  const tier2 = mkdtempSync(join(tmpdir(), 'pensmith-tier2-'));
+  cpSync(start, tier1, { recursive: true });
+  cpSync(start, tier2, { recursive: true });
+
+  // Tier 2: a terminal plans, drafts and verifies the section, one verb after the other.
+  const terminal = scriptedCli(GENERATOR, { PENSMITH_DRY_RUN: undefined });
+  const draftsEnv = { PENSMITH_TEST_DRAFTS: JSON.stringify(DRAFTS) };
+  for (const verb of ['plan', 'write', 'verify']) {
+    const r = terminal(tier2, [verb, '1'], draftsEnv);
+    assert.equal(r.status, 0, `${verb} 1\n${r.stdout}${r.stderr}`);
+  }
+
+  // Tier 1: the skill's loop, the scripted model answering each brief with what it gives a terminal's request.
+  let drafted = 0;
+  const played = playTier1(tier1, {
+    model: (prompt, action) => (action.role === 'section-planner' ? planAnswer(requestOf(prompt)) : draftAnswer(requestOf(prompt), drafted++, DRAFTS)),
+    until: (root) => statusOf(root, 1, 'arrays') === 'verified',
+  });
+
+  // The stream handed out the planner, then the drafter, then verify, and nothing else.
+  assert.equal(played.end, 'until');
+  assert.deepEqual(played.steps.map((s) => (s.action.type === 'agent' ? `agent ${s.action.role}` : s.action.type === 'run' ? `run ${s.action.verb} ${s.action.args.join(' ')}` : s.action.type)), [
+    'agent section-planner',
+    'agent section-drafter',
+    'run verify 1',
+  ]);
+  const [planner, drafter] = played.steps;
+  assert.ok(planner && planner.action.type === 'agent' && 'submit' in planner && drafter && drafter.action.type === 'agent' && 'submit' in drafter, 'the first two steps are agents');
+  for (const [name, step] of [['planner', planner], ['drafter', drafter]] as const) {
+    assert.equal(step.guard, 'allow', `the plugin's guard let the ${name} write its answer before it was submitted`);
+  }
+  assert.equal(planner.action.section?.folder, '01-arrays');
+  assert.equal(planner.action.max_attempts, 2);
+  assert.match(planner.submit.stdout, /^\{"accepted":true,/, planner.submit.stdout + planner.submit.stderr);
+  assert.deepEqual(JSON.parse(drafter.submit.stdout), { accepted: true, gaps: 0 }, drafter.submit.stdout + drafter.submit.stderr);
+  assert.deepEqual(played.calls.map((c) => c.args.join(' ').replace(/ [a-z-]+-\d\d-[a-z-]+-[0-9a-f]{8}$/, ' <id>')), [
+    'next --json', 'submit <id>', 'next --json', 'submit <id>', 'next --json', 'verify 1',
+  ]);
+
+  // The same trace: each action issued and accepted once, the planner's first.
+  const trace1 = actionLines(tier1);
+  const trace2 = actionLines(tier2);
+  assert.ok(trace2.every((l) => l['tier'] === 2) && trace1.every((l) => l['tier'] === 1), 'each side ran in its own tier');
+  const both = trace1.filter(isAgent);
+  assert.deepEqual(both.map((l) => [l['event'], l['role'], l['attempt']]), [
+    ['issued', 'section-planner', 1], ['accepted', 'section-planner', 1], ['issued', 'section-drafter', 1], ['accepted', 'section-drafter', 1],
+  ]);
+  assertSameTrace(both, trace2.filter(isAgent), 'planning and drafting');
+  assert.deepEqual(trace1.filter((l) => !isAgent(l)).map(({ event, type, verb, args, section }) => ({ event, type, verb, args, section })), TIER_1_ONLY);
+
+  // The same paper, and its plan is what the planner's own renderer makes of the scripted answer (verify has since set the status line).
+  const expected = parseFrontmatter(renderPlan(sectionEntry(lastCheckedOutline(start), 1, 'arrays'), {
+    assigned_sources: ['numpy-braced'],
+    claims: [{ claim: 'What the cited work reports.', sources: ['numpy-braced'] }],
+    brief: PLAN_BRIEF,
+    voice: 'plain and exact',
+  }));
+  for (const root of [tier1, tier2]) {
+    const plan = parseFrontmatter(readFileSync(planOf(root, 1, 'arrays'), 'utf8'));
+    assert.equal(plan.body, expected.body, 'the body of PLAN.md is the rendered plan');
+    assert.deepEqual(plan.frontmatter['assigned_sources'], ['numpy-braced']);
+    assert.equal(plan.frontmatter['title'], 'Array Computing');
+  }
+  assert.equal(readFileSync(join(sectionDir(tier1, 1, 'arrays'), 'DRAFT.md'), 'utf8'), DRAFT);
+  assertSamePaper(tier1, tier2, LEFT_OUT, 'planning and drafting section 1');
+  assert.ok(!existsSync(join(tier1, '.paper', 'COSTS.jsonl')), 'Tier 1 called no model');
 });

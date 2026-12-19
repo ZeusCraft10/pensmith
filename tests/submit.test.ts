@@ -30,17 +30,18 @@ import { PaperLinkError } from '../bin/lib/atomic-write.js';
 import { closeAction, issueAgentAction, readActionRecord, requestOf, writeAttempt, type Issued } from '../bin/lib/actions/store.js';
 import { submitAction } from '../bin/lib/actions/submit.js';
 import type { AgentAction } from '../bin/lib/actions/types.js';
-import { importBibliography, updateLibrary } from '../bin/lib/library.js';
+import { importBibliography, loadLibrary, updateLibrary } from '../bin/lib/library.js';
 import { tryAcquire } from '../bin/lib/lock.js';
 import { numberOutline, writeOutline, type ProposedOutline } from '../bin/lib/outline-store.js';
 import { lastCheckedOutline } from '../bin/lib/outline-read.js';
-import { renderPlan, sectionEntry } from '../bin/lib/plan-store.js';
+import { planProblems, renderPlan, sectionEntry } from '../bin/lib/plan-store.js';
 import { parseFrontmatter } from '../bin/lib/frontmatter.js';
 import { isolatedCliEnv, type CliStreams } from './lib/cli-env.js';
 import { fileHashes, gitIgnored } from './lib/files.js';
 import { workerGuardDecision } from './lib/hook.js';
 import { keepOutlineProposal } from './lib/paper-stages.js';
 import { corpusEntries } from './lib/verify-cli.js';
+import { PLAN_BRIEF } from './lib/plan-script.js';
 import { answer, howToAnswer, printed } from './lib/worker-answer.js';
 import { MAX_WORK_ATTEMPTS } from '../bin/lib/paths.js';
 
@@ -104,20 +105,28 @@ function twoSections(slug: string, purpose = 'Section 1.'): ProposedOutline {
  * `assigned` are the sources section 1's plan assigns, and `slug` is its slug.
  */
 async function plannedPaper(assigned: readonly string[] = ['numpy-braced'], slug: string = 'arrays'): Promise<Paper> {
+  const p = await unplannedPaper(slug);
+  writeFileSync(p.plan, renderPlan(sectionEntry(lastCheckedOutline(p.root), 1, slug), {
+    assigned_sources: [...assigned],
+    claims: [{ claim: 'Array programming underlies scientific computing in Python.', sources: ['numpy-braced'] }],
+    brief: PLAN_MARK,
+    voice: 'plain and exact',
+  }));
+  return p;
+}
+
+/**
+ * The same paper before its first section is planned: the outline and the
+ * library written by their stores, and the stub PLAN.md the outline leaves.
+ */
+async function unplannedPaper(slug: string = 'arrays'): Promise<Paper> {
   const root = mkdtempSync(join(tmpdir(), 'pensmith-submit-'));
   await writeOutline(root, numberOutline(twoSections(slug)));
   await updateLibrary(root, (lib, at) => importBibliography(lib, corpusEntries(['numpy-braced', 'encode-doi']), at, 'refs.bib'));
   const paper = join(root, '.paper');
   const folder = `01-${slug}`;
   const section = join(paper, 'sections', folder);
-  const plan = join(section, 'PLAN.md');
-  writeFileSync(plan, renderPlan(sectionEntry(lastCheckedOutline(root), 1, slug), {
-    assigned_sources: [...assigned],
-    claims: [{ claim: 'Array programming underlies scientific computing in Python.', sources: ['numpy-braced'] }],
-    brief: PLAN_MARK,
-    voice: 'plain and exact',
-  }));
-  return { root, paper, slug, folder, section, plan };
+  return { root, paper, slug, folder, section, plan: join(section, 'PLAN.md') };
 }
 
 /** PLAN.md's status line. */
@@ -787,6 +796,241 @@ test('submit changes only the draft, its backup, the gaps, the plan, its own rec
     assert.ok(changed.has(f), `${f} is among the files submit changed: ${[...changed].join(', ')}`);
   }
   assert.equal(readFileSync(join(c.section, 'VERIFICATION.json'), 'utf8'), '{"status":"failed"}\n');
+});
+
+// ---- the planner ----
+//
+// The same door for the plan of a section: the answer is the plan's content,
+// and what it becomes is the PLAN.md the planner's own renderer writes.
+
+/** Issue the planner for section 1 of `p`. */
+async function issuePlanner(p: Paper, opts: { force?: boolean } = {}): Promise<AgentAction> {
+  const issued = await issueAgentAction(p.root, { role: 'section-planner', section: { n: 1, slug: p.slug }, ...opts });
+  assert.ok(issued.ok, `the planner is issued: ${JSON.stringify(issued)}`);
+  return issued.action;
+}
+
+const GOOD_PLAN = {
+  assigned_sources: ['numpy-braced'],
+  claims: [{ claim: 'Array programming underlies scientific computing in Python.', sources: ['numpy-braced'] }],
+  brief: PLAN_BRIEF,
+  voice: 'plain and exact',
+};
+
+/** PLAN.md as `plan`'s own renderer writes it for `plan`, in section 1 of `p`. */
+const renderedPlan = (p: Paper, plan: typeof GOOD_PLAN): string => renderPlan(sectionEntry(lastCheckedOutline(p.root), 1, p.slug), plan);
+
+test('the planner is issued for a section that has no plan, with the stub left as it is, and its action is what the stream prints', async () => {
+  const p = await unplannedPaper();
+  const stub = readFileSync(p.plan, 'utf8');
+  assert.equal(statusOf(p), 'stub');
+  const action = await issuePlanner(p);
+  assert.match(action.id, /^section-planner-01-arrays-[0-9a-f]{8}$/);
+  assert.deepEqual(
+    { type: action.type, role: action.role, agent: action.agent, section: action.section, attempt: action.attempt, max_attempts: action.max_attempts },
+    { type: 'agent', role: 'section-planner', agent: 'pensmith:worker', section: { n: 1, folder: FOLDER }, attempt: 1, max_attempts: 2 },
+  );
+  // Asking for a plan changes nothing a person reads: the stub stays until a plan is accepted.
+  assert.equal(readFileSync(p.plan, 'utf8'), stub);
+  assert.ok(action.inputs.includes('.paper/OUTLINE.json') && action.inputs.includes('.paper/LIBRARY.json') && action.inputs.includes('.paper/sections/01-arrays/PLAN.md'), action.inputs.join(', '));
+  for (const f of action.inputs) assert.ok(existsSync(join(p.root, f)), `${f} is a file of the paper`);
+
+  const { brief } = howToAnswer(action);
+  const rec = record(p, action) as { prompt: { system_chars: number | null; user_chars: number } };
+  const read = readBrief(brief, rec.prompt);
+  assert.ok(read, 'the brief reads back');
+  assert.equal(read.prompt.user, 'Plan section 1, "Array Computing".');
+  assert.ok(read.prompt.system?.includes('"slug":"arrays"') && read.prompt.system.includes('numpy-braced'), 'the section and its candidate sources are in the prompt');
+  assert.ok(read.prompt.system?.includes('encode-doi'), 'every work of the library is a candidate, as `plan` has always shown them');
+  // Issued again while nothing changed: the same action.
+  assert.deepEqual(await issuePlanner(p), action);
+});
+
+test('the planner is refused for a section that has a finished plan, a plan that cannot be read, or a library that cannot be read, until it is forced where that helps', async () => {
+  // A finished plan is the author's: planning it again needs --force.
+  const planned = await plannedPaper();
+  const refused = await issueAgentAction(planned.root, { role: 'section-planner', section: { n: 1, slug: planned.slug } });
+  assert.ok(!refused.ok);
+  assert.equal(refused.code, 'already_planned');
+  assert.match(refused.reason, /^section 1 \(arrays\) already has a plan \(status planned\); nothing was changed\. Run `pensmith plan 1 --force` to plan it again/);
+  assert.ok(!existsSync(join(planned.paper, 'work')) && !existsSync(join(planned.paper, 'actions')), 'no work folder and no record');
+  const again = await issuePlanner(planned, { force: true });
+  assert.equal(again.role, 'section-planner');
+  assert.equal(statusOf(planned), 'planned', 'asking for a plan again leaves the old one in place');
+
+  // A PLAN.md the author broke is replaced only when asked for.
+  const broken = await unplannedPaper();
+  writeFileSync(broken.plan, '---\nstatus: *oops\n---\nbody text\n');
+  const unreadable = await issueAgentAction(broken.root, { role: 'section-planner', section: { n: 1, slug: broken.slug } });
+  assert.ok(!unreadable.ok);
+  assert.equal(unreadable.code, 'plan_unreadable');
+  assert.match(unreadable.reason, /^section 1 \(arrays\) has a PLAN\.md whose frontmatter cannot be read \(.+\); nothing was changed\. Fix it, or run `pensmith plan 1 --force`/);
+  assert.equal((await issuePlanner(broken, { force: true })).role, 'section-planner');
+
+  // Without a readable library no plan's sources could be checked: nothing is asked.
+  const noLibrary = await unplannedPaper();
+  writeFileSync(join(noLibrary.paper, 'LIBRARY.json'), '{ not json');
+  const lost = await issueAgentAction(noLibrary.root, { role: 'section-planner', section: { n: 1, slug: noLibrary.slug } });
+  assert.ok(!lost.ok);
+  assert.equal(lost.code, 'library_unreadable');
+  assert.match(lost.reason, /^\.paper\/LIBRARY\.json cannot be read, so a plan's sources cannot be checked; nothing was asked or written\. Run `pensmith research`, or repair \.paper\/LIBRARY\.json\.$/);
+  assert.equal((await issueAgentAction(noLibrary.root, { role: 'section-planner', section: { n: 1, slug: noLibrary.slug }, force: true })).ok, false, 'forcing does not help a library that cannot be read');
+});
+
+test('an accepted plan becomes the PLAN.md the planner\'s renderer writes, with its claims counted, the stub replaced and the work folder removed', async () => {
+  const p = await unplannedPaper();
+  const action = await issuePlanner(p);
+  const { nonce } = howToAnswer(action);
+  const token = dirname(action.output).split(sep).pop()!;
+  answer(action, GOOD_PLAN);
+
+  // Inside Claude Code, with no key: this is where the command is for.
+  const r = cli(p.root, ['submit', action.id], { CLAUDECODE: '1' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stderr, '');
+  assert.deepEqual(printed(r), { accepted: true, claims: 1 });
+  assert.equal(readFileSync(p.plan, 'utf8'), renderedPlan(p, GOOD_PLAN));
+  assert.equal(statusOf(p), 'planned', 'the status is the code\'s, not the answer\'s');
+  assert.ok(!existsSync(dirname(action.output)), 'the work folder is removed');
+  const rec = record(p, action);
+  assert.equal(rec['status'], 'accepted');
+  assert.match(String(rec['output_sha256']), /^[0-9a-f]{64}$/);
+
+  const log = readFileSync(join(p.paper, 'ACTIONS.log'), 'utf8');
+  const line = log.trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>).find((l) => l['event'] === 'accepted');
+  assert.ok(line, log);
+  assert.deepEqual([line['type'], line['id'], line['role'], line['attempt'], line['section'], line['prompt_sha256']], ['agent', action.id, 'section-planner', 1, FOLDER, rec['prompt_sha256']]);
+  for (const secret of [nonce, token, p.root, PLAN_BRIEF]) assert.ok(!log.includes(secret), `ACTIONS.log does not hold ${secret}`);
+
+  // A plan accepted over a finished one (forced) replaces it.
+  const forced = await issuePlanner(p, { force: true });
+  answer(forced, { ...GOOD_PLAN, voice: 'a different voice' });
+  assert.equal(cli(p.root, ['submit', forced.id]).status, 0);
+  assert.match(readFileSync(p.plan, 'utf8'), /Voice: a different voice/);
+});
+
+test('a plan assigning a source the library does not hold is refused with the planner\'s own message, and a second refusal leaves the stub as it was', async () => {
+  const p = await unplannedPaper();
+  const stub = readFileSync(p.plan, 'utf8');
+  const keys = new Set((await loadLibrary(p.root)).entries.map((e) => e.id));
+  const ghost = { ...GOOD_PLAN, assigned_sources: ['numpy-braced', 'ghost2020'] };
+  const expected = planProblems(ghost, keys);
+  assert.deepEqual(expected, ['assigned_sources names ghost2020, which LIBRARY.json does not hold']);
+
+  const action = await issuePlanner(p);
+  const first = howToAnswer(action);
+  answer(action, ghost);
+  const r = cli(p.root, ['submit', action.id]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(printed(r), { accepted: false, problems: 1, next: 'repair' });
+  assert.equal(readFileSync(p.plan, 'utf8'), stub, 'nothing was written');
+  const second = howToAnswer(action);
+  assert.notEqual(second.nonce, first.nonce);
+  assert.ok(second.brief.includes(`This plan cannot be used:\n- ${expected[0]}\nReturn the corrected plan.`), second.brief.slice(-900));
+  assert.ok(second.brief.includes('ghost2020'), 'the refused answer is shown as data');
+
+  answer(action, ghost);
+  const failed = cli(p.root, ['submit', action.id]);
+  assert.equal(failed.status, 1, failed.stderr);
+  const rec = record(p, action) as { status: string; refused: Array<{ attempt: number; problems: string[] }> };
+  assert.equal(rec.status, 'failed');
+  assert.deepEqual(rec.refused.map((x) => x.problems), [expected, expected]);
+  assert.equal(readFileSync(p.plan, 'utf8'), stub, 'the stub is byte for byte what it was');
+  assert.ok(!existsSync(dirname(action.output)), 'the work folder is gone');
+
+  // The other checks of a plan are the same function's: a claim outside the assigned sources, a brief that is too short.
+  const other = await unplannedPaper();
+  const second2 = await issuePlanner(other);
+  answer(second2, { ...GOOD_PLAN, claims: [{ claim: 'A claim about a work the plan does not assign.', sources: ['encode-doi'] }], brief: 'Too short.' });
+  assert.deepEqual(printed(cli(other.root, ['submit', second2.id])), { accepted: false, problems: 2, next: 'repair' });
+});
+
+test('a plan answer is held to the plan schema: a member it does not name, a status of its own, or no brief is refused, and the paper is as it was', async () => {
+  const p = await unplannedPaper();
+  const stub = readFileSync(p.plan, 'utf8');
+  const action = await issuePlanner(p);
+  // The answer asks for more than a plan (a status, a verdict): the schema names exactly four members.
+  answer(action, { ...GOOD_PLAN, status: 'verified', verification: { status: 'verified' } });
+  const refused = cli(p.root, ['submit', action.id]);
+  assert.equal(refused.status, 0, refused.stderr);
+  assert.equal(printed(refused)['accepted'], false);
+  assert.equal(readFileSync(p.plan, 'utf8'), stub);
+  answer(action, { assigned_sources: ['numpy-braced'], claims: [], voice: 'plain' });
+  assert.equal(cli(p.root, ['submit', action.id]).status, 1);
+  assert.equal(readFileSync(p.plan, 'utf8'), stub);
+});
+
+test('a plan answered after PLAN.md or the library changed is not used, and the open action is superseded', async () => {
+  // The author edits the plan while the model works on the same section.
+  const edited = await plannedPaper();
+  const action = await issuePlanner(edited, { force: true });
+  answer(action, GOOD_PLAN);
+  const mine = readFileSync(edited.plan, 'utf8').replace(PLAN_MARK, 'My own brief, written while the plan was being made.');
+  writeFileSync(edited.plan, mine);
+  const r = cli(edited.root, ['submit', action.id]);
+  assert.equal(r.status, 2, r.stderr);
+  assert.match(r.stderr, /no longer current/);
+  assert.equal(record(edited, action)['status'], 'superseded');
+  assert.equal(readFileSync(edited.plan, 'utf8'), mine, 'the author\'s edit stands');
+
+  // A work taken out of the library changes what the planner is shown, so the answer is for another paper.
+  const grown = await unplannedPaper();
+  const asked = await issuePlanner(grown);
+  answer(asked, GOOD_PLAN);
+  await updateLibrary(grown.root, (lib) => { lib.entries = lib.entries.filter((e) => e.id !== 'encode-doi'); });
+  const late = cli(grown.root, ['submit', asked.id]);
+  assert.equal(late.status, 2, late.stderr);
+  assert.equal(record(grown, asked)['status'], 'superseded');
+  assert.equal(statusOf(grown), 'stub');
+  // Issued again, it is a new action with the library as it is now.
+  const next = await issuePlanner(grown);
+  assert.notEqual(next.id, asked.id);
+});
+
+test('submit of a plan changes only PLAN.md, the action\'s own record and work folder, and the trace: never a verdict, the bibliography, a gate, an acknowledgement or another section', async () => {
+  const p = await unplannedPaper();
+  const other = join(p.paper, 'sections', '02-encyclopedia');
+  const planted: Record<string, string> = {
+    [join(p.section, 'VERIFICATION.json')]: '{"status":"failed"}\n',
+    [join(p.section, 'DRAFT.md')]: 'An earlier draft.\n',
+    [join(p.paper, 'CITATIONS.bib')]: '@article{numpy-braced, title = {x}}\n',
+    [join(p.paper, 'APPROVALS.log')]: '{"gate":"outline"}\n',
+    [join(other, 'NOTES.md')]: 'Another section\'s file.\n',
+  };
+  mkdirSync(join(p.paper, 'gates'), { recursive: true });
+  planted[join(p.paper, 'gates', 'outline.json')] = '{"gate":"outline"}\n';
+  for (const [file, text] of Object.entries(planted)) writeFileSync(file, text);
+  const otherPlan = readFileSync(join(other, 'PLAN.md'), 'utf8');
+
+  const action = await issuePlanner(p);
+  answer(action, GOOD_PLAN);
+  // What issuing wrote (the work folder, the record, the paper's .gitignore) is not what submit is asked about.
+  const before = fileHashes(p.paper);
+  assert.equal(cli(p.root, ['submit', action.id]).status, 0);
+  const after = fileHashes(p.paper);
+  const changed = [...new Set([...before.keys(), ...after.keys()])].filter((f) => before.get(f) !== after.get(f));
+  const sectionFile = (name: string): string => join('sections', FOLDER, name);
+  for (const f of changed) {
+    const allowed = f === sectionFile('PLAN.md') || f === 'ACTIONS.log' || f.startsWith(join('actions', 'sections', FOLDER) + sep) || f.startsWith(join('work', 'sections', FOLDER) + sep);
+    assert.ok(allowed, `submit of a plan changed ${f}, which is not one of its files`);
+  }
+  assert.ok(changed.includes(sectionFile('PLAN.md')) && changed.includes('ACTIONS.log'), changed.join(', '));
+  for (const [file, text] of Object.entries(planted)) assert.equal(readFileSync(file, 'utf8'), text, `${file} is as it was`);
+  assert.equal(readFileSync(join(other, 'PLAN.md'), 'utf8'), otherPlan);
+});
+
+test('the guard lets the worker write the planner\'s answer file for every attempt and read its brief, as for any role', async () => {
+  const p = await unplannedPaper();
+  const action = await issuePlanner(p);
+  const attempts = roleNamed('section-planner')!.maxAttempts;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    const { output } = howToAnswer(action);
+    assert.equal(workerGuardDecision(p.root, 'write', output), 'allow', `attempt ${attempt}: the worker may write the file its brief names`);
+    assert.equal(workerGuardDecision(p.root, 'read', action.brief), 'none', `attempt ${attempt}: the worker may read its brief`);
+    answer(action, { assigned_sources: ['ghost2020'], claims: [], brief: PLAN_BRIEF, voice: 'plain' });
+    const outcome = await submitAction(p.root, action.id);
+    assert.equal(outcome.kind, attempt < attempts ? 'repair' : 'failed', `attempt ${attempt}`);
+  }
 });
 
 // ---- the command itself ----

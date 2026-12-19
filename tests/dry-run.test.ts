@@ -655,16 +655,16 @@ test('dry run: `next`, `resume` and a section verb typed without its number read
     await listener.close();
   }
 
-  // Where plan is the next step, `plan` without a number describes it. The action stream cannot hand
-  // that step out yet and sends it to a terminal, which is where this is typed.
+  // Where plan is the next step, `plan` without a number describes it. The stream hands the planner out as
+  // an agent action, and the terminal that types this runs the same work with `pensmith plan 1`.
   const unplanned = JOURNEY.find((s) => s.name === 'a section not planned');
   assert.ok(unplanned);
   const toPlan = await unplanned.build();
   const planning = await nextAction(toPlan, [], {});
-  assert.deepEqual(handedOut(planning), { stop: 'role_not_migrated', terminal: ['plan', '1'] });
+  assert.deepEqual(handedOut(planning), { agent: 'section-planner' });
   for (const args of [['--dry-run'], ['plan', '--dry-run']]) {
     const dry = await assertDryRunChangesNothing(args, toPlan, [/\.paper\/sections\/01-intro\/PLAN\.md/]);
-    assertNamesTheStep(dry.stdout, planning, 2, args.join(' '));
+    assertNamesTheStep(dry.stdout, planning, 2, args.join(' '), unplanned.expects);
   }
 });
 
@@ -760,6 +760,23 @@ test('dry run: in a terminal the next step keeps the router\'s reason and the st
     [],
   );
   assert.match(blocked.stdout, /^pensmith --dry-run: nothing to run — the paper needs attention \(run `pensmith status`\): section 1 \(intro\) failed verification: .*`pensmith write 1 --force`.*\.\nDry run: nothing was written and no network request was made\.\n$/);
+});
+
+test('dry run: the planner\'s account reads every file its action is made from, and says it writes the brief and the record', async () => {
+  const unplanned = JOURNEY.find((s) => s.name === 'a section not planned');
+  assert.ok(unplanned);
+  const root = await unplanned.build();
+  const dry = await assertDryRunChangesNothing(['plan', '1', '--dry-run'], root, [/^ {2}Model: {3}1 call \(section planner\)$/m]);
+  const reads = /^ {2}Reads: {3}(.*)$/m.exec(dry.stdout)?.[1]?.split(', ') ?? [];
+  const writes = /^ {2}Writes: {2}(.*)$/m.exec(dry.stdout)?.[1] ?? '';
+  assert.equal(writes, '.paper/sections/01-intro/PLAN.md, the planner\'s brief and its record (.paper/work/, .paper/actions/)', dry.stdout);
+  // The same paper's action, handed out after the dry run, which changed nothing.
+  const action = await nextAction(root, [], {});
+  assert.equal(action.type, 'agent', JSON.stringify(action));
+  if (action.type === 'agent') {
+    assert.ok(action.inputs.length >= 2, action.inputs.join(', '));
+    for (const input of action.inputs) assert.ok(reads.includes(input), `${input} is among what the account reads: ${reads.join(', ')}`);
+  }
 });
 
 test('dry run: inside Claude Code a step says pensmith calls no model there, and a named step that would ask one says it is refused there', async () => {

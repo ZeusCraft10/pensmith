@@ -1,7 +1,7 @@
 // bin/lib/actions/roles.ts — the roles a model plays, and what each one's answer may become.
 //
-// An agent action asks a model for one thing: a draft of a section, a plan,
-// an outline. A role says, for one such thing, what the prompt is made from,
+// An agent action asks a model for one thing: a plan of a section, a draft of
+// a section, an outline. A role says, for one such thing, what the prompt is made from,
 // which refusals come before any prompt, what schema and what further checks
 // the answer must pass, and which of the paper's files an accepted answer
 // becomes. Nothing else of the engine knows any of that, and `submit` goes by
@@ -10,7 +10,8 @@
 // The table is closed. An answer can only ever become what its role's `apply`
 // writes, and no `apply` here writes a verdict, a verification file, the
 // bibliography, a gate record, an approval or an acknowledgement: those come
-// from `verify`, which works them out, and from the person. An accepted draft
+// from `verify`, which works them out, and from the person. An accepted plan
+// is the section's PLAN.md, with a status the code writes; an accepted draft
 // leaves its section `written`, which is where `verify` picks it up.
 //
 // A role's `prepare` runs twice: when the action is issued, and again when an
@@ -31,7 +32,9 @@ import { drafterOutlineFile, drafterReads, drafterRequest, styleProfileFile, typ
 import { libraryFile } from '../library.js';
 import { lastCheckedOutline } from '../outline-read.js';
 import { sectionDraft, sectionGaps, sectionPlan } from '../paths.js';
+import { planProblems, renderPlan, SectionPlanSchema, type SectionEntry, type SectionPlan } from '../plan-store.js';
 import { updatePlanFrontmatter } from '../plan-status.js';
+import { plannerInputs, plannerRequest, type PlannerRefusalCode } from '../planner-request.js';
 import { sha256 } from '../verify/verification-record.js';
 import { continueOn, redo, replan, sectionWords, whereAmI } from './attention.js';
 import type { PromptParts } from './brief.js';
@@ -131,7 +134,7 @@ export interface Role<T = unknown, C = unknown> {
   apply(paperRoot: string, request: RoleRequest, value: T, context: C): Promise<Record<string, number>>;
 }
 
-export const ROLE_NAMES = ['section-drafter'] as const;
+export const ROLE_NAMES = ['section-planner', 'section-drafter'] as const;
 export type RoleName = (typeof ROLE_NAMES)[number];
 
 /** `file` relative to the paper's folder, as an action lists its inputs. */
@@ -144,6 +147,84 @@ function sectionOf(request: RoleRequest): SectionRef {
   if (request.section === null) throw new Error('this role is for one section, and the request names none');
   return request.section;
 }
+
+// ---- section-planner ----
+
+interface PlannerContext {
+  /** The citekeys LIBRARY.json holds, which a plan may assign. */
+  libraryKeys: ReadonlySet<string>;
+  /** The section as the outline has it, which PLAN.md's frontmatter is written from. */
+  entry: SectionEntry;
+}
+
+/** What the action stream says of each refusal of a plan (planner-request.ts), for section `n`. */
+const PLANNER_REFUSALS: Record<PlannerRefusalCode, (n: number) => Refusal> = {
+  already_planned: (n) => ({
+    reason: 'blocked',
+    why: 'the section is already planned, and nothing was changed.',
+    userCan: [replan(n), continueOn()],
+  }),
+  plan_unreadable: (n) => ({
+    reason: 'blocked',
+    why: 'the section\'s plan cannot be read as a plan, and replacing a file you may have edited needs your asking for it.',
+    userCan: [replan(n), whereAmI()],
+  }),
+  library_unreadable: () => ({
+    reason: 'needs_user',
+    why: 'the paper\'s library of sources cannot be read, so the sources a plan assigns cannot be checked. The library needs repairing.',
+    userCan: [whereAmI()],
+  }),
+};
+
+const sectionPlanner: Role<SectionPlan, PlannerContext> = {
+  name: 'section-planner',
+  scope: 'section',
+  noun: 'plan',
+  doing: (request) => {
+    const { n, slug } = sectionOf(request);
+    return `Planning ${sectionWords(n, slug)}${request.force ? ' again' : ''}`;
+  },
+  terminal: (request) => ({ verb: 'plan', args: [String(sectionOf(request).n), ...(request.force ? ['--force'] : [])] }),
+  // The model setting and the ledger row `pensmith plan` has always used.
+  call: (request) => ({ role: 'plan', scope: 'section', scopeId: `plan-${sectionOf(request).n}` }),
+  maxAttempts: 2,
+  schema: SectionPlanSchema,
+
+  async prepare(paperRoot, request) {
+    const { n, slug } = sectionOf(request);
+    // Read as `next --json` reads everything: a PLAN.md it cannot read is the refusal's to say, not stderr's.
+    const asked = plannerRequest(paperRoot, n, slug, request.force, lastCheckedOutline(paperRoot), true);
+    if ('refused' in asked) return { ok: false, ...asked.refused };
+    const { entry, existing, upstream, libraryKeys, system, user } = asked;
+    return {
+      ok: true,
+      prepared: {
+        prompt: { system, user },
+        // Everything else the plan is made from is in the prompt, which the store binds an action to. The plan it
+        // replaces is not: an edit of it while the model works is the author's, and the answer is for another file.
+        binding: { plan_file: sha256(existing ?? '') },
+        inputs: plannerInputs(paperRoot, entry, upstream).map((f) => relativeToPaper(paperRoot, f)),
+        context: { libraryKeys: new Set(libraryKeys), entry },
+      },
+    };
+  },
+
+  refusal: (request, code) => (Object.hasOwn(PLANNER_REFUSALS, code) ? PLANNER_REFUSALS[code as PlannerRefusalCode](sectionOf(request).n) : null),
+
+  // The stub, or the plan to be replaced, stays as it is until a plan is accepted:
+  // a plan that never comes leaves the paper as it was, and nothing is put back.
+  begin: () => Promise.resolve(null),
+  undo: () => Promise.resolve(),
+
+  problems: (plan, context) => planProblems(plan, context.libraryKeys),
+
+  async apply(paperRoot, request, plan, context) {
+    const { n, slug } = sectionOf(request);
+    // The frontmatter is the code's (status `planned`), whatever the answer said.
+    await atomicWriteFile(sectionPlan(n, slug, paperRoot), renderPlan(context.entry, plan));
+    return { claims: plan.claims.length };
+  },
+};
 
 // ---- section-drafter ----
 
@@ -298,6 +379,7 @@ const sectionDrafter: Role<SectionDraft, DrafterContext> = {
 // Each entry is typed by its own answer and context; the table is read by
 // name, by code that holds an answer only as `unknown` until `schema` checked it.
 const ROLES: Readonly<Record<RoleName, Role>> = {
+  'section-planner': sectionPlanner as unknown as Role,
   'section-drafter': sectionDrafter as unknown as Role,
 };
 

@@ -322,9 +322,8 @@ test('an open drafter action whose work is refused once the paper changed is clo
   rmSync(planOf(gone, 1, 'arrays'));
   assert.equal(asStop(next(gone)).code, 'no_plan');
   assert.equal(recordOf(gone, '01-arrays', open.id)['status'], 'superseded');
-  const plan = asStop(next(gone));
-  assert.equal(plan.code, 'role_not_migrated');
-  assert.ok(plan.user_can.some((c) => c.where === 'terminal' && c.verb === 'plan' && c.args.join(' ') === '1'), JSON.stringify(plan.user_can));
+  const plan = asAgent(next(gone));
+  assert.deepEqual([plan.role, plan.section], ['section-planner', { n: 1, folder: '01-arrays' }]);
 
   // In a terminal `write 1` meets the same refusal, and closes the action the same way.
   const terminal = await newPaper();

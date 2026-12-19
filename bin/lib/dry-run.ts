@@ -43,6 +43,7 @@ import { actionStep, modelWork, stepOf, stepOfResolved, type EngineStep, type Re
 import type { Envelope } from './actions/types.js';
 import { drafterOutlineFile, styleProfileFile } from './drafter-request.js';
 import { lastCheckedOutline } from './outline-read.js';
+import { plannerIntakeFile } from './planner-request.js';
 import { paperDir, paperOutlineFile, sectionAcknowledgements, sectionDraft, sectionGaps, sectionPlan, sectionVerification, sectionVerificationRecord } from './paths.js';
 import { parseSectionNumber, resolveSectionSlug } from './section-slug.js';
 import type { Ux02Verb } from './verbs.js';
@@ -250,11 +251,17 @@ function accountOf(target: DryRunTarget, paperRoot: string, tier: Tier): StepAcc
           asks: 'approve the proposed change',
         };
       }
+      // What the planner's action is made from (its `inputs`), and what issuing, running and handing it in write.
+      // The paper's logs, and the one line .gitignore gains the first time, are left out, as for every account.
       return {
         command,
         summary: 'Plan this section: its claims and the sources it may cite.',
-        reads: [paper('OUTLINE.json'), paper('INTAKE.json'), paper('LIBRARY.json'), sec('PLAN.md'), ...upstreamPlans()],
-        writes: [sec('PLAN.md')],
+        reads: [
+          rel(drafterOutlineFile(paperRoot) ?? paperOutlineFile(paperRoot)),
+          plannerIntakeFile(paperRoot) ? rel(plannerIntakeFile(paperRoot)!) : paper('INTAKE.json'),
+          paper('LIBRARY.json'), sec('PLAN.md'), ...upstreamPlans(),
+        ],
+        writes: [sec('PLAN.md'), 'the planner\'s brief and its record (.paper/work/, .paper/actions/)'],
         model: '1 call (section planner)',
         network: [MODEL_PROVIDER],
       };

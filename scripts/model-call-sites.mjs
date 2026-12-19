@@ -43,8 +43,7 @@ export const MODEL_CALL_IMPORT_NAMES = ['complete', 'completeChecked'];
 export const MODEL_CALL_SITES = [
   { kind: 'door', file: 'bin/lib/anthropic.ts', calls: ['generate'], in: 'complete', why: 'complete() sends the request to the provider\'s generator' },
   { kind: 'runner', file: 'bin/lib/actions/run-agent.ts', calls: ['complete'], in: 'runAgentAction', why: 'a terminal runs an agent action' },
-  { kind: 'wrapper', file: 'bin/lib/structured-call.ts', calls: ['complete'], in: 'completeChecked', why: 'the repair round of the planner, the outline and the source evaluator', until: 'T18' },
-  { kind: 'exception', file: 'bin/cli/plan.ts', calls: ['completeChecked'], in: 'run', what: 'the section planner', until: 'T08' },
+  { kind: 'wrapper', file: 'bin/lib/structured-call.ts', calls: ['complete'], in: 'completeChecked', why: 'the repair round of the outline and the source evaluator', until: 'T18' },
   { kind: 'exception', file: 'bin/cli/outline.ts', calls: ['completeChecked'], in: 'run', what: 'the outline author', until: 'T09' },
   { kind: 'exception', file: 'bin/lib/research-orchestrator.ts', calls: ['completeChecked'], in: 'evaluateCandidates', what: 'the source evaluator', until: 'T14' },
   { kind: 'exception', file: 'bin/cli/research.ts', calls: ['complete'], in: 'proposeScopes', what: 'the topic disambiguator', until: 'T14' },

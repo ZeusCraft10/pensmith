@@ -128,10 +128,11 @@ test('the detector finds a member read by name or by string, a name taken out of
 });
 
 test('a second call in a listed function is not covered by the entry for the first', () => {
-  const file = 'bin/cli/plan.ts';
+  // The claim-support judge stays on the list until Phase 3, longer than any other exception.
+  const file = 'bin/lib/verify/pass2.ts';
   const entries = listed().filter((p) => p.startsWith(`${file}:`));
-  assert.deepEqual(entries, [place(file, 'completeChecked', 'run')], 'the list has the planner once');
-  const calls = (n: number): string[] => modelCalls(file, `async function run() { ${'await completeChecked({}); '.repeat(n)}}`);
+  assert.deepEqual(entries, [place(file, 'complete', 'runPass2')], 'the list has the claim-support judge once');
+  const calls = (n: number): string[] => modelCalls(file, `async function runPass2() { ${'await complete({}); '.repeat(n)}}`);
   assert.deepEqual(unmatched(calls(1), entries), { unlisted: [], stale: [] });
   assert.deepEqual(unmatched(calls(2), entries), { unlisted: entries, stale: [] }, 'the second call is outside the list');
   assert.deepEqual(unmatched(calls(0), entries), { unlisted: [], stale: entries });

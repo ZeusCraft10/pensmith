@@ -39,8 +39,11 @@
 //
 //   an open action whose answer is written     → run submit <id>
 //   an open action with no answer yet          → that action again
-//   router write n, whose last action failed   → stop failed, until --retry
+//   router plan n or write n, whose last
+//     action of that role failed               → stop failed, until --retry
+//   router plan n                              → agent section-planner
 //   router write n                             → agent section-drafter
+//   --replan n                                 → agent section-planner, forced
 //   --redo n                                   → agent section-drafter, forced
 //   --retry                                    → the failed action's work, from attempt 1
 //
@@ -52,9 +55,9 @@
 // open for work its role now refuses, `next --json` closes it as it prints
 // the refusal (issueResolved), so the section is not left `writing`.
 //
-// The other steps that need a model (new, research, outline, plan, and the
-// requests to replan or keep a retracted source) are not issued by the action
-// stream yet. Each gives a stop with the code `role_not_migrated` that names
+// The other steps that need a model (new, research, outline, the repair of a
+// flagged citation, and the request to keep a retracted source) are not issued
+// by the action stream yet. Each gives a stop with the code `role_not_migrated` that names
 // the step for a terminal, and each loses that case when the stream learns to
 // issue it.
 //
@@ -308,9 +311,9 @@ function current(paperRoot: string, record: ActionRecord, outline: () => Outline
   return record as ActionRecord & { role: RoleName };
 }
 
-/** The last drafter's record of one scope (a section's folder name) when its action failed, and is still one to hand on. */
-function failedDrafter(paperRoot: string, folder: string | null): (ActionRecord & { role: RoleName }) | null {
-  const last = lastRecord(paperRoot, 'section-drafter', folder);
+/** The last record of `role` in one scope (a section's folder name) when its action failed, and is still one to hand on. */
+function failedWork(paperRoot: string, role: RoleName, folder: string | null): (ActionRecord & { role: RoleName }) | null {
+  const last = lastRecord(paperRoot, role, folder);
   return last?.status === 'failed' ? current(paperRoot, last) : null;
 }
 
@@ -375,9 +378,11 @@ function notInOutline(paperRoot: string, n: number): StopAction {
  */
 async function retried(paperRoot: string, opts: ResolveActionOptions): Promise<Resolved> {
   const decision = await routerDecision(paperRoot, opts);
-  if (decision.verb === 'write') {
+  // The router's own step first, when its last action failed. A citation repair is not a model's work of the stream's.
+  if (decision.verb === 'write' || (decision.verb === 'plan' && decision.revise !== true)) {
+    const role = decision.verb === 'write' ? 'section-drafter' : 'section-planner';
     const section = { n: decision.n, slug: decision.slug, folder: sectionFolderName(decision.n, decision.slug, paperRoot) };
-    if (failedDrafter(paperRoot, section.folder)) return { action: pendingAgent('section-drafter', section, decision.force === true), section: section.folder, decision };
+    if (failedWork(paperRoot, role, section.folder)) return { action: pendingAgent(role, section, decision.force === true), section: section.folder, decision };
   }
   const records = allActionRecords(paperRoot);
   // The outline is read once, and only for a failed record of a section.
@@ -412,8 +417,11 @@ async function targeted(paperRoot: string, request: TargetedRequest, opts: Resol
       if (section === null) return withoutDecision(notInOutline(paperRoot, request.n));
       return withoutDecision(pendingAgent('section-drafter', section, true), section.folder);
     }
-    case 'replan':
-      return withoutDecision(needsModel(`Planning section ${request.n} again`, 'plan', [String(request.n), '--force']));
+    case 'replan': {
+      const section = outlineSection(paperRoot, request.n);
+      if (section === null) return withoutDecision(notInOutline(paperRoot, request.n));
+      return withoutDecision(pendingAgent('section-planner', section, true), section.folder);
+    }
     case 'ack':
       return withoutDecision(
         notMigrated(
@@ -475,12 +483,16 @@ export function actionFor(paperRoot: string, decision: RouterDecision): Resolved
     case 'outline':
       return resolved(needsModel('Writing the outline', 'outline', []));
     case 'plan': {
-      const step = decision.revise ? `Repairing the flagged citations of ${at}` : `Planning ${at}${decision.force ? ' again' : ''}`;
-      return resolved(needsModel(step, 'plan', [String(decision.n), ...decisionFlags(decision)]));
+      if (decision.revise) return resolved(needsModel(`Repairing the flagged citations of ${at}`, 'plan', [String(decision.n), ...decisionFlags(decision)]));
+      // Until the user asks to try again, a plan whose last action failed is not asked for again.
+      const failed = failedWork(paperRoot, 'section-planner', folder);
+      // The router's reason is for the plan it would ask for, which is not what the stop says.
+      if (failed) return withoutDecision(actionFailed(paperRoot, failed), folder);
+      return resolved(pendingAgent('section-planner', { n: decision.n, slug: decision.slug, folder: folder! }, decision.force === true));
     }
     case 'write': {
       // Until the user asks to try again, a draft whose last action failed is not asked for again.
-      const failed = failedDrafter(paperRoot, folder);
+      const failed = failedWork(paperRoot, 'section-drafter', folder);
       // The router's reason is for the draft it would ask for, which is not what the stop says.
       if (failed) return withoutDecision(actionFailed(paperRoot, failed), folder);
       return resolved(pendingAgent('section-drafter', { n: decision.n, slug: decision.slug, folder: folder! }, decision.force === true));

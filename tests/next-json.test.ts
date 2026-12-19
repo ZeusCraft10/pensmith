@@ -248,10 +248,9 @@ test('in a folder with no .paper/ it prints an action and creates nothing outsid
 
 // ---- the targeted requests ----
 
-test('the four targeted flags are parsed: --replan and --ack give the temporary stop, and --redo and --retry do not', () => {
+test('the four targeted flags are parsed: --ack gives the temporary stop, and --replan, --redo and --retry do not', () => {
   const root = paper();
   const cases: Array<{ flags: string[]; verb: string; args: string[]; where: 'here' | 'terminal' }> = [
-    { flags: ['--replan', '2'], verb: 'plan', args: ['2', '--force'], where: 'terminal' },
     { flags: ['--ack', '1', 'a2020'], verb: 'ack', args: ['1', 'a2020'], where: 'terminal' },
   ];
   for (const c of cases) {
@@ -259,11 +258,16 @@ test('the four targeted flags are parsed: --replan and --ack give the temporary 
     assert.deepEqual([stop.reason, stop.code], ['needs_terminal', 'role_not_migrated'], c.flags.join(' '));
     assert.ok(offers(stop, c.verb, c.args, c.where), `${c.flags.join(' ')}: ${JSON.stringify(stop.user_can)}`);
   }
-  // The stream answers these two itself (tests/write-action.test.ts says how).
+  // The stream answers these itself (tests/write-action.test.ts says how).
   for (const flags of [['--redo', '2'], ['--retry']]) {
     const { action } = issue(root, flags, { CLAUDECODE: '1' });
     assert.ok(!(action.type === 'stop' && action.code === 'role_not_migrated'), `${flags.join(' ')}: ${JSON.stringify(action)}`);
   }
+  // And so does --replan, which hands out the planner (tests/plan-action.test.ts): that writes a work folder and a record, which `issue` does not allow.
+  const replan = cli(root, ['next', '--json', '--replan', '2'], { CLAUDECODE: '1' });
+  assert.equal(replan.status, 0, replan.stdout + replan.stderr);
+  const planner = EnvelopeSchema.parse(JSON.parse(replan.stdout)).action;
+  assert.deepEqual([planner.type, planner.type === 'agent' ? planner.role : null], ['agent', 'section-planner']);
 });
 
 test('a targeted flag that cannot be read is bad usage: exit 2, no action, nothing written', () => {
@@ -511,11 +515,11 @@ test('a slug longer than any the engine makes is not repeated: the section is na
     for (const s of stringsIn(action)) assert.ok(!s.includes('zebra-quagga') && !s.includes('ignore-previous'), s);
   };
 
-  // A step that needs a model.
-  const plan = asStop(issue(outlined(), [], { CLAUDECODE: '1' }).action);
-  assert.equal(plan.code, 'role_not_migrated');
-  assert.match(plan.message, /^Planning section 1 needs a model/);
-  silent(plan);
+  // A step the stream cannot hand out yet.
+  const keep = asStop(issue(outlined(), ['--ack', '1', 'a2020'], { CLAUDECODE: '1' }).action);
+  assert.equal(keep.code, 'role_not_migrated');
+  assert.match(keep.message, /^Keeping a retracted source is recorded with your own reason/);
+  silent(keep);
 
   // A step the engine runs.
   const verify = issue(outlined({ plan: `---\nsection: 1\nslug: ${slug}\nstatus: written\nassigned_sources: [a2020]\n---\n`, draft: 'Prior work [@a2020].\n' }), [], { CLAUDECODE: '1' }).action;

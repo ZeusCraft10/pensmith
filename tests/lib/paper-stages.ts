@@ -443,7 +443,7 @@ export const JOURNEY: readonly Stage[] = [
     expects: { stop: 'stopped_after_research' },
   },
   { name: 'an older layout, set to stop after research', build: olderLayoutStoppingAfterResearch, expects: { stop: 'stopped_after_research' } },
-  { name: 'a section not planned', build: () => noDraft('stub'), expects: inTerminal('plan', '1') },
+  { name: 'a section not planned', build: () => noDraft('stub'), expects: { agent: 'section-planner', terminal: ['plan', '1'] } },
   { name: 'a section planned', build: () => readyToDraft(noDraft('planned')), expects: { agent: 'section-drafter', terminal: ['write', '1'] } },
   { name: 'a section drafted', build: () => paper({ 1: { status: 'written' } }), expects: { run: ['verify', '1'] } },
   { name: 'a section drafted, in a folder with a name longer than any the engine makes', build: draftedUnderLongSlug, expects: { run: ['verify', '1'] } },
