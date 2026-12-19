@@ -70,7 +70,7 @@ export async function paperIn(root: string, sections: readonly SectionSpec[], li
 export const newPaper = (sections: readonly SectionSpec[] = ONE, library: readonly string[] = ['numpy-braced']): Promise<string> =>
   paperIn(mkdtempSync(join(tmpdir(), 'pensmith-planned-paper-')), sections, library);
 
-export const folderOf = (n: number, slug: string): string => `${String(n).padStart(2, '0')}-${slug}`;
+const folderOf = (n: number, slug: string): string => `${String(n).padStart(2, '0')}-${slug}`;
 export const sectionDir = (root: string, n: number, slug: string): string => join(root, '.paper', 'sections', folderOf(n, slug));
 export const planOf = (root: string, n: number, slug: string): string => join(sectionDir(root, n, slug), 'PLAN.md');
 export const statusOf = (root: string, n: number, slug: string): unknown => parseFrontmatter(readFileSync(planOf(root, n, slug), 'utf8')).frontmatter['status'];

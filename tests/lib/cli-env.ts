@@ -66,56 +66,43 @@ function cliOn(env: Record<string, string>, script: string, preload: readonly st
   };
 }
 
-/**
- * The real CLI (bin/pensmith.ts under tsx) started in `cwd` with `preload`
- * modules loaded into its process (`node --import`), on an environment made
- * by isolatedCliEnv from `overrides`: every run shares one isolated home, and
- * a run's own `env` is added to that one's (inside Claude Code:
- * `{ CLAUDECODE: '1' }`).
- */
-export function spawnedCli(
-  preload: readonly string[],
-  overrides: Record<string, string | undefined>,
-  homePrefix: string,
-): Cli {
-  return cliOn(spawnedEnv(overrides, homePrefix), PENSMITH_TS, preload);
-}
-
-/**
- * The real CLI with the scripted model that `generator` installs (a preload
- * module, tests/lib/scripted-model.ts), on the recorded registry answers.
- * `overrides` are applied to its environment as in isolatedCliEnv.
- */
-export function scriptedCli(
-  generator: string,
-  overrides: Record<string, string | undefined> = {},
-): Cli {
-  return spawnedCli([TSX, generator], {
-    PENSMITH_NO_LLM: undefined,
-    PENSMITH_OFFLINE: undefined,
-    OPENAI_API_KEY: undefined,
-    GPTZERO_API_KEY: undefined,
-    PENSMITH_CONTACT_EMAIL: undefined,
-    PENSMITH_COST_CAP_USD: undefined,
-    PENSMITH_TEST_CASSETTES: '1',
-    // complete() asks for a key before any model call; the scripted model never sends it.
-    ANTHROPIC_API_KEY: 'sk-ant-scripted-not-sent',
-    ...overrides,
-  }, 'pensmith-scripted-home-');
-}
-
-/** What Claude Code's environment is for a spawned CLI: `CLAUDECODE=1`, no model provider's key, no scripted model, the recorded registry answers. */
-const CLAUDE_CODE_ENV: Record<string, string | undefined> = {
-  CLAUDECODE: '1',
+/** What a CLI that replays recorded registry answers does not inherit from the shell that started it (its switches, provider keys, contact address and cost cap), and the cassettes switched on. */
+const RECORDED_ANSWERS: Record<string, string | undefined> = {
   PENSMITH_NO_LLM: undefined,
   PENSMITH_OFFLINE: undefined,
-  PENSMITH_DRY_RUN: undefined,
-  ANTHROPIC_API_KEY: undefined,
   OPENAI_API_KEY: undefined,
   GPTZERO_API_KEY: undefined,
   PENSMITH_CONTACT_EMAIL: undefined,
   PENSMITH_COST_CAP_USD: undefined,
   PENSMITH_TEST_CASSETTES: '1',
+};
+
+/**
+ * The real CLI (bin/pensmith.ts under tsx) with the scripted model that
+ * `generator` installs (a preload module, tests/lib/scripted-model.ts), on the
+ * recorded registry answers. Its environment is made by isolatedCliEnv from
+ * `overrides`: every run shares one isolated home, and a run's own `env` is
+ * added to that one's (inside Claude Code: `{ CLAUDECODE: '1' }`).
+ */
+export function scriptedCli(
+  generator: string,
+  overrides: Record<string, string | undefined> = {},
+): Cli {
+  const env = spawnedEnv({
+    ...RECORDED_ANSWERS,
+    // complete() asks for a key before any model call; the scripted model never sends it.
+    ANTHROPIC_API_KEY: 'sk-ant-scripted-not-sent',
+    ...overrides,
+  }, 'pensmith-scripted-home-');
+  return cliOn(env, PENSMITH_TS, [TSX, generator]);
+}
+
+/** What Claude Code's environment is for a spawned CLI: `CLAUDECODE=1`, no model provider's key, no scripted model, the recorded registry answers. */
+const CLAUDE_CODE_ENV: Record<string, string | undefined> = {
+  ...RECORDED_ANSWERS,
+  CLAUDECODE: '1',
+  PENSMITH_DRY_RUN: undefined,
+  ANTHROPIC_API_KEY: undefined,
 };
 
 /**

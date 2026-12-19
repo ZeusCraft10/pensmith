@@ -163,18 +163,15 @@ test('assertSamePaper: a field left out of one folder is still compared in anoth
   assert.throws(() => assertSamePaper(a, paperWith(files({ 'sections/01-a/META.json': JSON.stringify({ token: 'y' }) })), LEFT), /META\.json differs/);
 });
 
-test('assertSamePaper: a field left out as a top-level one is still compared where it is nested', () => {
+test('assertSamePaper: a field is left out of the top level only and is still compared where it is nested', () => {
   const record = (nested: string): string => JSON.stringify({ id: 'a-1f9c2ab4', role: 'section-drafter', token: 'aa', binding: { id: nested } });
-  const top = { name: 'id', in: 'actions/', topLevel: true, why: 'the action\'s own random id' };
-  const left: LeftOut = { ...LEFT, fields: [...LEFT.fields, top] };
+  const left: LeftOut = { ...LEFT, fields: [...LEFT.fields, { name: 'id', in: 'actions/', why: 'the action\'s own random id' }] };
   const path = 'actions/sections/01-a/section-drafter-01-a-1f9c2ab4.json';
   const a = paperWith(files({ [path]: record('outline') }));
   // The record's own id differs between the papers and is left out; the id inside `binding` is a name both must agree on.
   assert.doesNotThrow(() => assertSamePaper(a, paperWith(files({ [path]: record('outline').replace('a-1f9c2ab4', 'b-00000000') })), left));
   assert.throws(() => assertSamePaper(a, paperWith(files({ [path]: record('methods') })), left), /section-drafter-01-a\.json differs/);
-  // Without the flag the nested one is dropped too, which is what the flag is for.
-  assert.doesNotThrow(() => assertSamePaper(a, paperWith(files({ [path]: record('methods') })), { ...LEFT, fields: [...LEFT.fields, { ...top, topLevel: false }] }));
-  // A name left out as a top-level field that only occurs nested is a name for something that did not differ.
+  // A name left out that only occurs nested is a name for something that did not differ.
   const nestedOnly = JSON.stringify({ role: 'section-drafter', token: 'aa', binding: { id: 'x' } });
   assert.throws(() => assertSamePaper(paperWith(files({ [path]: nestedOnly })), paperWith(files({ [path]: nestedOnly })), left), /the field id is left out of actions\/ and no file there holds it/);
 });

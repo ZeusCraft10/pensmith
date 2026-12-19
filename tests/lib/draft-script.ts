@@ -10,7 +10,7 @@
 import { worksShown, type RequestText } from './scripted-model.js';
 
 /** What the drafter is answered with when the test names nothing else. */
-export const DEFAULT_DRAFT = { draft: 'This section rests on one work [@{key}].', gaps: [] };
+const DEFAULT_DRAFT = { draft: 'This section rests on one work [@{key}].', gaps: [] };
 
 /**
  * The answer to the drafter request `req`, the `nth` of the run (from 0).

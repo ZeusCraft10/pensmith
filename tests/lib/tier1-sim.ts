@@ -29,24 +29,20 @@
 // Not a test file (the runner collects only *.test.ts).
 
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
-import { promptSha256, readBrief } from '../../bin/lib/actions/brief.js';
+import { promptSha256, readBrief, type PromptParts } from '../../bin/lib/actions/brief.js';
 import { readActionRecord } from '../../bin/lib/actions/store.js';
 import { EnvelopeSchema, type Action, type AgentAction, type RunAction, type StopAction } from '../../bin/lib/actions/types.js';
 import { claudeCodeClis, type CliStreams } from './cli-env.js';
 import { workerGuardDecision } from './hook.js';
-import { howToAnswer } from './worker-answer.js';
+import { answer, howToAnswer } from './worker-answer.js';
 
-/** What the worker is asked: the two texts of the brief, as a terminal sends them to its provider. */
-export interface WorkerPrompt { system: string | null; user: string }
-
-/** The model's part: the `result` the worker writes for `action`, given the prompt its brief holds. */
-export type WorkerModel = (prompt: WorkerPrompt, action: AgentAction) => unknown;
+/** The model's part: the `result` the worker writes for `action`, given the prompt its brief holds (the two texts a terminal sends its provider). */
+export type WorkerModel = (prompt: PromptParts, action: AgentAction) => unknown;
 
 /** One step the simulator took, with what came of it. */
 export type Tier1Step =
   | { action: RunAction; cli: CliStreams }
-  | { action: AgentAction; guard: 'allow'; submit: CliStreams }
+  | { action: AgentAction; submit: CliStreams }
   | { action: StopAction };
 
 /** A command the simulator ran, and which form of the CLI ran it. */
@@ -85,16 +81,16 @@ function work(root: string, action: AgentAction, model: WorkerModel): void {
   // The guard gives a worker's Read of its own brief no decision (the user's own permissions apply), and nothing pre-approves it.
   const read = workerGuardDecision(root, 'read', action.brief);
   assert.equal(read, 'none', `the plugin's guard answers the worker's read of its brief ${action.brief} with ${read}, not with no decision`);
-  const { nonce, output } = howToAnswer(action);
+  const { output, brief: text } = howToAnswer(action);
   assert.equal(output, action.output, 'the brief asks for the file the action names');
   const record = readActionRecord(root, action.id);
   assert.ok(record, `the action ${action.id} has a record`);
-  const brief = readBrief(readFileSync(action.brief, 'utf8'), record.prompt);
+  const brief = readBrief(text, record.prompt);
   assert.ok(brief, 'the brief is one the engine wrote');
   assert.equal(promptSha256(brief.prompt), record.prompt_sha256, 'the prompt in the brief is the one the engine recorded');
   const decision = workerGuardDecision(root, 'write', action.output);
   assert.equal(decision, 'allow', `the plugin's guard does not let the worker write ${action.output}: ${decision}`);
-  writeFileSync(action.output, JSON.stringify({ action: action.id, nonce, result: model(brief.prompt, action) }));
+  answer(action, model(brief.prompt, action));
 }
 
 /**
@@ -118,7 +114,7 @@ export function playTier1(root: string, { model, until, maxSteps = 12 }: Tier1Op
         break;
       case 'agent':
         work(root, action, model);
-        steps.push({ action, guard: 'allow', submit: run('bundle', ['submit', action.id]) });
+        steps.push({ action, submit: run('bundle', ['submit', action.id]) });
         break;
       case 'stop':
         steps.push({ action });

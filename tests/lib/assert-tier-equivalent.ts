@@ -73,6 +73,8 @@ export function assertEquivalent(
 /** A line of ACTIONS.log as parsed. */
 export type TraceLine = Record<string, unknown>;
 
+const KEPT = ['event', 'type', 'role', 'verb', 'args', 'section', 'attempt', 'prompt_sha256', 'problems', 'next', 'reason', 'code', 'option'];
+
 /**
  * The part of a line two tiers must agree on: what was handed out or
  * answered, to what, and how often. A line's time, its tier, whether a key was
@@ -80,7 +82,6 @@ export type TraceLine = Record<string, unknown>;
  * its name, the same in both tiers, so it is kept.
  */
 export function traceOf(lines: readonly TraceLine[]): TraceLine[] {
-  const KEPT = ['event', 'type', 'role', 'verb', 'args', 'section', 'attempt', 'prompt_sha256', 'problems', 'next', 'reason', 'code', 'option'];
   return lines.map((line) => {
     const kept: TraceLine = {};
     for (const k of KEPT) if (k in line) kept[k] = line[k];
@@ -96,16 +97,15 @@ export function assertSameTrace(tier1: readonly TraceLine[], tier2: readonly Tra
 
 /** Something two papers may differ in, with where and why. */
 export interface LeftOutName {
-  /** A JSON field's name, or the start of a markdown section's `## ` heading. */
+  /**
+   * The name of a field of the file's own top-level object (of each line of a
+   * log), or the start of a markdown section's `## ` heading. A field of that
+   * name nested deeper down is compared: a name such as `id` must not also
+   * hide a meaningful `id` a later record nests.
+   */
   name: string;
   /** The path under .paper/ it is left out in, or the start of it (a folder); everywhere when absent. */
   in?: string;
-  /**
-   * A field is left out of the file's own top-level object (of each line of a
-   * log) only, so a field of that name nested deeper down is compared. Without
-   * it a name such as `id` would also hide a meaningful `id` a later record nests.
-   */
-  topLevel?: boolean;
   why: string;
 }
 
@@ -113,7 +113,7 @@ export interface LeftOutName {
 export interface LeftOut {
   /** Files, by path under .paper/, not compared at all (a trace has its own comparison). */
   files: Record<string, string>;
-  /** Fields of a JSON file or of a log's lines, dropped wherever they occur there (or at the top only, when the entry says so). */
+  /** Fields of a JSON file or of a log's lines, dropped from its top level. */
   fields: LeftOutName[];
   /** Markdown sections, dropped from the .md files there and from the string fields of the .json files there. */
   sections: LeftOutName[];
@@ -142,19 +142,18 @@ function withoutSections(text: string, names: readonly LeftOutName[], dropped: D
 function reduced(value: unknown, rel: string, left: LeftOut, dropped: Dropped): unknown {
   const fields = applying(left.fields, rel);
   const sections = applying(left.sections, rel);
-  const walk = (v: unknown, depth: number): unknown => {
+  const walk = (v: unknown): unknown => {
     if (typeof v === 'string') return withoutSections(v, sections, dropped);
-    if (Array.isArray(v)) return v.map((x) => walk(x, depth + 1));
-    if (v !== null && typeof v === 'object') {
-      return Object.fromEntries(Object.entries(v).flatMap(([k, x]): Array<[string, unknown]> => {
-        const named = fields.find((f) => f.name === k && (f.topLevel !== true || depth === 0));
-        if (named !== undefined) dropped.fields.add(named);
-        return named === undefined ? [[k, walk(x, depth + 1)]] : [];
-      }));
-    }
+    if (Array.isArray(v)) return v.map(walk);
+    if (v !== null && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]));
     return v;
   };
-  return walk(value, 0);
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return walk(value);
+  return Object.fromEntries(Object.entries(value).flatMap(([k, x]): Array<[string, unknown]> => {
+    const named = fields.find((f) => f.name === k);
+    if (named !== undefined) dropped.fields.add(named);
+    return named === undefined ? [[k, walk(x)]] : [];
+  }));
 }
 
 /** A file's content as compared: parsed JSON or JSON lines reduced, markdown without the named sections, else its text. */
@@ -187,6 +186,7 @@ function paperFiles(root: string): Map<string, string> {
 export function assertSamePaper(tier1: string, tier2: string, left: LeftOut, label = 'paper'): void {
   const a = paperFiles(tier1);
   const b = paperFiles(tier2);
+  const hadId = [...a.values(), ...b.values()].some((f) => hexIdSuffix.test(f));
   for (const name of Object.keys(left.files)) {
     assert.ok(a.has(name) || b.has(name), `[${label}] ${name} is left out and neither paper has it: ${left.files[name]}`);
     a.delete(name);
@@ -197,7 +197,7 @@ export function assertSamePaper(tier1: string, tier2: string, left: LeftOut, lab
   for (const [rel, file] of a) {
     assert.deepEqual(comparedForm(file, rel, left, dropped), comparedForm(b.get(rel)!, rel, left, dropped), `[${label}] ${rel} differs`);
   }
-  assert.ok([tier1, tier2].some((root) => filesUnder(path.join(root, '.paper')).some((f) => hexIdSuffix.test(f))), `[${label}] file names are paired without their ids and no file has one: ${left.ids}`);
+  assert.ok(hadId, `[${label}] file names are paired without their ids and no file has one: ${left.ids}`);
   for (const f of left.fields) assert.ok(dropped.fields.has(f), `[${label}] the field ${f.name} is left out${f.in === undefined ? '' : ` of ${f.in}`} and no file there holds it: ${f.why}`);
   for (const sec of left.sections) assert.ok(dropped.sections.has(sec), `[${label}] the section "${sec.name}" is left out${sec.in === undefined ? '' : ` of ${sec.in}`} and no file there holds it: ${sec.why}`);
 }
