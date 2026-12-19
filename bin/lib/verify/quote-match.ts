@@ -6,6 +6,8 @@
 // quoting and PDF text extraction make:
 //
 //   - case, punctuation, quote marks, accents, ligatures and soft hyphens;
+//   - which dash prints a number's minus sign (a hyphen, a minus sign, an en
+//     dash): the sign itself must be kept, so "was 0.42" is not "was –0.42";
 //   - a word hyphenated across a line break ("trans-\nformer");
 //   - word spacing, a bounded number of times per quotation: pdf.js runs words
 //     together ("isto findholesin"), and a scan or a font's kerning splits
@@ -16,7 +18,9 @@
 //     or, where only the source spaces them, two parts that may both be words
 //     ("may be" / "maybe"). With no dictionary, any other run-together or
 //     split word is taken for PDF noise: "the rapist" matches a source that
-//     prints "therapist", and "with in" one that prints "within";
+//     prints "therapist", and "with in" one that prints "within". A word a
+//     font splits after a ligature ("signifi cant", "defi nitions") is the
+//     quotation's own word, though its parts may be words ("cant");
 //   - a numeric reference marker ("[12]"), a superscript footnote marker, or a
 //     footnote number pdf.js put on a line of its own, which the quotation may
 //     leave out. A bracketed number or a superscript the quotation keeps must
@@ -164,17 +168,20 @@ const CJK = String.raw`\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}`;
 // because a dash also sets a clause off (CLAUSE_MARK) and is read as that.
 const DASH = String.raw`\-\u2010-\u2015`;
 // A word (letters, with any combining marks), a number (with a sign when it
-// does not follow a letter, a digit or another dash, and with its decimal or
+// does not follow a letter, a digit or a dash, and with its decimal or
 // thousands separators), or a symbol whose loss changes a statement (50% /
-// 50, p < .05). A dash typed before a number in running text is a sign, so a
-// quotation that drops it is refused; "12-15", "COVID-19" and "3--20" hold none.
+// 50, p < .05). A run of dashes typed before a number in running text is one
+// sign (Pandoc prints "--" as an en dash), so a quotation that drops it or
+// adds it is refused; "12-15", "COVID-19" and "3--20" hold none.
 const TOKEN = new RegExp(
   String.raw`\uE000[\uE010-\uE01B]*\uE001|` +
   String.raw`[${CJK}]|(?:(?![${CJK}])\p{L})(?:(?![${CJK}])[\p{L}\p{M}])*` +
-  String.raw`|(?:(?<![\p{L}\p{N}${DASH}])[${DASH}+])?\p{N}+(?:[.,]\p{N}+)*` +
+  String.raw`|(?:(?<![\p{L}\p{N}${DASH}])(?:[${DASH}]+|\+))?\p{N}+(?:[.,]\p{N}+)*` +
   '|[%‰<>=≤≥≠≈±×÷$€£¥°&]',
   'gu',
 );
+// A signed number's key spells its sign as one hyphen, whichever dashes print it.
+const SIGN_RUN = new RegExp(`^[${DASH}]+`, 'u');
 // What lies between two halves of a word hyphenated at a line break.
 const LINE_BREAK_HYPHEN = /^[-‐][ \t]*\r?\n\s*$/;
 
@@ -211,7 +218,7 @@ function tokenize(text: string): { tokens: Token[]; marks: Mark[] } {
     const prev = tokens[tokens.length - 1];
     const soft = word && prev !== undefined && prev.word &&
       LINE_BREAK_HYPHEN.test(text.slice(prev.end, m.index).replace(PRIVATE_MARK_CHARS, ''));
-    tokens.push({ key: word ? fold(raw) : raw.replace(/^[\u2010-\u2015]/, '-'), word, start: m.index, end: m.index + raw.length, soft });
+    tokens.push({ key: word ? fold(raw) : raw.replace(SIGN_RUN, '-'), word, start: m.index, end: m.index + raw.length, soft });
   }
   return { tokens, marks };
 }
@@ -550,7 +557,8 @@ function ligatureSplit(left: Token, right: Token, whole: Token, sourceSpaces: bo
  * there: it must start and end on whole source words, and its word spacing
  * may differ from the source's in at most `piece.slips` places, none of them
  * at a negation or where it could change a word (mayChangeWord), which
- * `onChange` is told of.
+ * `onChange` is told of. A word the source splits after a ligature is no such
+ * change (ligatureSplit).
  */
 function placeAt(
   src: QuoteSource,

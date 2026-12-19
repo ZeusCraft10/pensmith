@@ -335,6 +335,23 @@ test('a minus sign written with another dash than the source prints is the same 
   }
 });
 
+// Pandoc prints a typed "--" as an en dash and "---" as an em dash, so a run of
+// dashes before a number is one sign, as one dash is.
+test('a run of dashes before a number is a sign, and a quotation can neither add it nor drop it', () => {
+  const unsigned = 'In the trial, mean change in HbA1c was 0.42 percentage points at week 26. Samples were stored at 80 °C until analysis.';
+  for (const run of ['--', '---']) {
+    assert.equal(matchQuote(`mean change in HbA1c was ${run}0.42 percentage points at week 26`, unsigned).found, false, `${run}: sign added`);
+    assert.equal(matchQuote(`stored at ${run}80 °C until analysis`, unsigned).found, false, `${run}: sign added before a unit`);
+  }
+  for (const printed of ['-', '\u2212', '\u2013', '\u2014', '--', '---']) {
+    const signed = `In the trial, mean change in HbA1c was ${printed}0.42 percentage points at week 26.`;
+    assert.equal(matchQuote('mean change in HbA1c was 0.42 percentage points at week 26', signed).found, false, `${JSON.stringify(printed)}: sign dropped`);
+    for (const typed of ['--', '---', '\u2013']) {
+      assert.equal(matchQuote(`mean change in HbA1c was ${typed}0.42 percentage points at week 26`, signed).found, true, `source ${JSON.stringify(printed)}, quotation ${JSON.stringify(typed)}`);
+    }
+  }
+});
+
 test('a dash that is no sign stays no sign, in a range, a compound or a spaced dash', () => {
   assert.equal(verdict('see the results on pages 12-15 of the report', 'See the results on pages 12–15 of the report.'), 'OK');
   assert.equal(verdict('the results on pages 12–15 of the report show', 'The results on pages 12-15 of the report show.'), 'OK');
