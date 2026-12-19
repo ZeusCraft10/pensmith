@@ -62,6 +62,7 @@ jobs:
           tests/citation-grammar-pandoc-parity.test.ts
           tests/export-code-and-links.test.ts
           tests/verify-pandoc-crosscheck.test.ts
+          tests/quote-attribution.test.ts
           tests/metadata-block.test.ts
           tests/export-sandbox.test.ts
           tests/tex-math-names.test.ts

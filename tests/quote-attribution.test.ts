@@ -19,6 +19,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FABRICATED_QUOTE, JSLIS_BIB, verifySection, VISIBLE_ISLANDS_BIB, type VerifiedSection } from './lib/verify-cli.js';
+import { needsTool, pathWithoutPandoc } from './lib/export-fixture.js';
 
 const WROCHNA_BIB =
   '@misc{wrochna2022,\n  title = {A note on hardness of promise hypergraph colouring},\n  author = {Wrochna, Marcin},\n' +
@@ -244,3 +245,142 @@ test('a quotation in a bracket that adds an open work with "see also" to one wit
   assert.equal(v.status, 0, v.out);
   assert.deepEqual(rows(v), [['jslis', 'PDF_UNAVAILABLE']], v.out);
 });
+
+// The marks that open and close a quotation, and the signs that may end a
+// credit, are the same whether they are typed as themselves or as a character
+// reference: Pandoc prints the reference as the character it names. A
+// sentence reader that knew only the typed characters took a quotation that
+// opens a new sentence with `&ldquo;`, `«` or `*"` for part of the sentence
+// before it, so Leuchtner's words were checked as the work that sentence
+// credits (verified under Wrochna's name), and a `&mdash;`, `&semi;` or
+// `&#59;` was no sign, so a quotation after one was credited to the work
+// before it.
+//
+// Each case is one paragraph of one draft (and the text of a footnote it
+// uses), whose quotation rows come back in order, so a leg is one run of the
+// real CLI; the paragraphs are apart, and a sentence never crosses a blank
+// line.
+
+interface Case {
+  /** One paragraph, and a footnote's text where it uses one: `{I}` is Leuchtner's page 1 sentence, `{W}` Wrochna's. */
+  draft: string;
+  /** The row its one quotation gets, as `citekey:verdict`. */
+  expect: string;
+  /** What its reason says, where the case is about the reason. */
+  reason?: RegExp;
+}
+
+const fill = (s: string): string => s.replaceAll('{I}', ISLANDS_SAYS).replaceAll('{W}', WROCHNA_SAYS);
+
+/** Verifies every case in one section, and checks the row each one gets. */
+function verifyCases(cases: readonly Case[], env: Record<string, string>): void {
+  const v = verifySection(`# Introduction\n\n${cases.map((c) => fill(c.draft)).join('\n\n')}\n`, BIB, env);
+  const got = v.record.quotes.map((q) => `${q.citekey}:${q.verdict}`);
+  assert.equal(got.length, cases.length, `one row per case, got ${JSON.stringify(got)}\n${v.out}`);
+  const failures = cases.flatMap((c, k) => {
+    const row = v.record.quotes[k]!;
+    const reason = c.reason && !c.reason.test(row.reason) ? ` (reason: ${row.reason})` : '';
+    return got[k] === c.expect && reason === '' ? [] : [`${c.draft}\n  expected ${c.expect}, got ${got[k]}${reason}`];
+  });
+  assert.deepEqual(failures, [], `${failures.length} of ${cases.length} cases${v.out ? `\n${v.out}` : ''}`);
+}
+
+/** Wrochna's turn: a quotation of Leuchtner's, after a sentence that credits him, is checked as Wrochna's and blocked. */
+const wrochnas = (draft: string): Case => ({ draft, expect: 'wrochna2022:NOT_FOUND' });
+/** Leuchtner's credit runs on into the quotation, and his own words verify. */
+const leuchtners = (draft: string): Case => ({ draft, expect: 'islands:OK' });
+/** A sign ended the credit: the quotation is checked against neither. */
+const ambiguous = (draft: string): Case => ({ draft, expect: 'islands:NOT_FOUND', reason: AMBIGUOUS_REASON });
+
+/** Each pair of marks twice: typed as a character reference, then as itself. */
+const MARKS: ReadonlyArray<readonly [reference: readonly [string, string], typed: readonly [string, string]]> = [
+  [['&ldquo;', '&rdquo;'], ['\u201c', '\u201d']],
+  [['&#8220;', '&#8221;'], ['\u201c', '\u201d']],
+  [['&#x201C;', '&#x201D;'], ['\u201c', '\u201d']],
+  [['&quot;', '&quot;'], ['"', '"']],
+  [['&laquo;', '&raquo;'], ['\u00ab', '\u00bb']],
+  [['&raquo;', '&laquo;'], ['\u00bb', '\u00ab']],
+  [['&bdquo;', '&ldquo;'], ['\u201e', '\u201c']],
+  [['&lsquo;', '&rsquo;'], ['\u2018', '\u2019']],
+  [['&lsaquo;', '&rsaquo;'], ['\u2039', '\u203a']],
+  [['&sbquo;', '&lsquo;'], ['\u201a', '\u2018']],
+];
+/** Marks that have no reference form in common use, typed as themselves. */
+const TYPED_MARKS: ReadonlyArray<readonly [string, string]> = [
+  ['*"', '"*'], ['\u300c', '\u300d'], ['\u300e', '\u300f'], ['``', "''"],
+];
+
+const afterStop = (stop: string, [open, close]: readonly [string, string]): string =>
+  `@islands [p. 1] made a point${stop} ${open}{I}${close} is what Wrochna wrote [@wrochna2022].`;
+
+const NEW_SENTENCE: Case[] = [
+  // A quotation that opens a sentence is that sentence's, whatever opens it:
+  // each is checked against the work its own sentence cites, so Leuchtner's
+  // words under Wrochna's name are blocked.
+  ...MARKS.flatMap(([reference, typed], k) => [afterStop(k % 2 === 0 ? '.' : '!', reference), afterStop(k % 2 === 0 ? '.' : '!', typed)].map(wrochnas)),
+  ...TYPED_MARKS.map((marks) => wrochnas(afterStop('.', marks))),
+  wrochnas(afterStop('?', ['&ldquo;', '&rdquo;'])),
+  wrochnas(afterStop('?', ['\u201c', '\u201d'])),
+  // A line break is as good as a space between two sentences.
+  wrochnas('@islands [p. 1] made a point.\n&ldquo;{I}&rdquo; is what Wrochna wrote [@wrochna2022].'),
+  wrochnas('@islands [p. 1] made a point.\n\u201c{I}\u201d is what Wrochna wrote [@wrochna2022].'),
+  // So is a sentence that opens in emphasis or a bracket.
+  wrochnas('@islands [p. 1] made a point. *Nature* wrote "{I}", as [@wrochna2022] has it.'),
+  wrochnas('@islands [p. 1] made a point. **Nature** wrote "{I}", as [@wrochna2022] has it.'),
+  wrochnas('@islands [p. 1] made a point. (Wrochna\'s words "{I}" are cited in [@wrochna2022].)'),
+  // A closing mark typed as a reference, before the stop's space or after the
+  // stop, ends the sentence as the typed one does.
+  wrochnas('@islands [p. 1] calls it &ldquo;a point.&rdquo; "{I}" is what Wrochna wrote [@wrochna2022].'),
+  wrochnas('@islands [p. 1] calls it \u201ca point.\u201d "{I}" is what Wrochna wrote [@wrochna2022].'),
+  wrochnas('@islands [p. 1] calls it &lsquo;a point.&rsquo; "{I}" is what Wrochna wrote [@wrochna2022].'),
+  wrochnas('@islands [p. 1] calls it &laquo;a point.&raquo; "{I}" is what Wrochna wrote [@wrochna2022].'),
+  wrochnas('@islands [p. 1] calls it \u00aba point.\u00bb "{I}" is what Wrochna wrote [@wrochna2022].'),
+  wrochnas('@islands [p. 1] calls it *"a point."* "{I}" is what Wrochna wrote [@wrochna2022].'),
+  wrochnas('@islands [p. 1] made a point.&nbsp;&ldquo;{I}&rdquo; is what Wrochna wrote [@wrochna2022].'),
+  // A footnote's mark after the stop belongs to the sentence it ends.
+  wrochnas('@islands [p. 1] made a point.[^n1] Wrochna wrote "{I}", as [@wrochna2022] has it.\n\n[^n1]: A note on the point.'),
+  wrochnas('@islands [p. 1] made a point.[^n2] &ldquo;{I}&rdquo; is what Wrochna wrote [@wrochna2022].\n\n[^n2]: A note on the point.'),
+  // The stop of a quotation's words ends nothing the writer's sentence says,
+  // and an earlier sentence's quotation without a citation stays without one.
+  { draft: 'Someone wrote "{W}" long ago. &ldquo;Short term&rdquo; is from [@wrochna2022].', expect: '(no citation):UNATTRIBUTED' },
+  { draft: 'Someone wrote "{W}" long ago. \u201cShort term\u201d is from [@wrochna2022].', expect: '(no citation):UNATTRIBUTED' },
+  // Where no sentence has ended, the credit runs on, in either spelling.
+  leuchtners('@islands [p. 1] made the point that &ldquo;{I}&rdquo;, a view later echoed [@wrochna2022].'),
+  leuchtners('@islands [p. 1] made the point that \u201c{I}\u201d, a view later echoed [@wrochna2022].'),
+  leuchtners('@islands [p. 1] wrote that Leuchtner et al. &ldquo;{I}&rdquo; is a view later echoed [@wrochna2022].'),
+  leuchtners('@islands [p. 1] wrote that Leuchtner et al. \u201c{I}\u201d is a view later echoed [@wrochna2022].'),
+  leuchtners('@islands [p. 1] wrote that &laquo;{I}&raquo; is a view later echoed [@wrochna2022].'),
+];
+
+const SIGNS: Case[] = [
+  // A sign typed as a character reference is the sign: Pandoc prints it so.
+  ...['&mdash;', '&#8212;', '&#x2014;', '&semi;', '&#59;', '&#x3B;'].map((sign) => ambiguous(`@islands [p. 1] grants the point${sign} "{I}" is the remark built on in [@wrochna2022].`)),
+  ambiguous('@islands [p. 1] grants the point &ndash; "{I}" is the remark built on in [@wrochna2022].'),
+  ambiguous('@islands [p. 1] grants the point&mdash;"{I}" is the remark built on in [@wrochna2022].'),
+  ambiguous('@islands [p. 1] grants the point&semi; "{I}" is the remark built on in [@wrochna2022].'),
+  ambiguous('@islands [p. 1] grants the point&comma; Wrochna wrote that "{I}", in [@wrochna2022].'),
+  ambiguous('@islands [p. 1] grants the point&colon; Wrochna wrote that "{I}", in [@wrochna2022].'),
+  // The same signs typed as themselves.
+  ...[';', '\u2014'].map((sign) => ambiguous(`@islands [p. 1] grants the point${sign} "{I}" is the remark built on in [@wrochna2022].`)),
+  ambiguous('@islands [p. 1] grants the point \u2013 "{I}" is the remark built on in [@wrochna2022].'),
+  // Text that is no reference is printed as typed, and its `;` is a sign.
+  ambiguous('@islands [p. 1] grants the point at AT&T; "{I}" is the remark built on in [@wrochna2022].'),
+  ambiguous('@islands [p. 1] grants the point\\&nbsp; "{I}" is the remark built on in [@wrochna2022].'),
+  ambiguous('@islands [p. 1] grants the point&amp;nbsp; "{I}" is the remark built on in [@wrochna2022].'),
+  // A reference that names no sign is none: a space, a hyphen or an ampersand.
+  leuchtners('@islands [p. 1]&nbsp;wrote that "{I}", as [@wrochna2022] notes.'),
+  leuchtners('@islands [p. 1] wrote the non&#8209;trivial remark that "{I}", as [@wrochna2022] notes.'),
+  leuchtners('@islands [p. 1] wrote about R&amp;D in the remark that "{I}", as [@wrochna2022] notes.'),
+];
+
+const LEGS = [['without Pandoc', { PATH: pathWithoutPandoc() }], ['with Pandoc', {}]] as const;
+
+for (const [label, env] of LEGS) {
+  const tool = label === 'with Pandoc' ? needsTool('pandoc') : {};
+  test(`verify ${label}: a quotation is checked against the work its own sentence credits, wherever a sentence ends before it`, tool, () => {
+    verifyCases(NEW_SENTENCE, env);
+  });
+  test(`verify ${label}: a sign typed as a character reference ends a credit, and text that is no reference stays as typed`, tool, () => {
+    verifyCases(SIGNS, env);
+  });
+}

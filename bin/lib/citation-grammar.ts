@@ -1865,6 +1865,54 @@ function paragraphStart(breaks: readonly number[], at: number): number {
   return i > 0 ? breaks[i - 1]! : 0;
 }
 
+// What does not start a sentence after a stop and a space: a lower-case or
+// uncased letter (`e.g. the`, `the U.S. government`: the sentence runs on) or
+// punctuation that closes or continues one. Anything else does: a capital, a
+// digit, a quotation mark, a bracket, emphasis, code, math. A sentence the
+// reader wrongly takes to run on lets a work credited before the stop keep
+// a quotation of the sentence after it, so what is unsure ends one.
+const CONTINUES_SENTENCE = /^[\p{Ll}\p{Lo}\p{Lm}\p{M},;:.!?)\]}]$/u;
+
+/** A footnote's mark, `[^label]`, which Pandoc prints after the stop it follows. */
+const FOOTNOTE_MARK = /\[\^[^\]\s]+\]/y;
+
+/**
+ * The stops of the draft `md`, between `from` and `to`, that end a sentence:
+ * the offset of each `.`, `!` or `?`, and where the sentence ends, past the
+ * closing marks, brackets, footnote marks and emphasis delimiters after the
+ * stop. Space and a start that is not a lower-case letter follow it. What
+ * stands after the stop is read as Pandoc prints it (printedAt): a closing
+ * mark, a space or an opening mark typed as a character reference is the
+ * character it names, as it is to the quotation reader. A stop that is an
+ * abbreviation or an initial is not told apart here (endsSentence does).
+ */
+function* sentenceStops(md: string, from: number, to: number): Generator<{ at: number; boundary: number }> {
+  const stop = /[.!?]/g;
+  stop.lastIndex = from;
+  for (let m = stop.exec(md); m !== null && m.index < to; m = stop.exec(md)) {
+    let boundary = m.index + 1;
+    while (boundary < to) {
+      FOOTNOTE_MARK.lastIndex = boundary;
+      const note = FOOTNOTE_MARK.exec(md);
+      if (note !== null) {
+        boundary += note[0].length;
+        continue;
+      }
+      const closer = printedAt(md, boundary);
+      if (!SENTENCE_CLOSERS.has(closer.char)) break;
+      boundary += closer.width;
+    }
+    let next = boundary;
+    while (next < to) {
+      const space = printedAt(md, next);
+      if (!/\s/.test(space.char)) break;
+      next += space.width;
+    }
+    if (next === boundary || next >= to || CONTINUES_SENTENCE.test(printedAt(md, next).char)) continue;
+    yield { at: m.index, boundary };
+  }
+}
+
 /**
  * The sentence of `md` that holds [start, end), as [sentenceStart, sentenceEnd).
  * A sentence never crosses a blank line. A full stop inside a citation
@@ -1886,11 +1934,8 @@ export function sentenceSpan(
 
   let s = paraStart;
   let e = paraEnd;
-  const para = md.slice(paraStart, paraEnd);
-  for (const m of para.matchAll(SENTENCE_END)) {
-    const at = paraStart + m.index;
+  for (const { at, boundary } of sentenceStops(md, paraStart, paraEnd)) {
     if (masked(at) || !endsSentence(md, Math.max(paraStart, at - WORD_LOOKBACK), at)) continue;
-    const boundary = at + m[0].length;
     if (boundary <= start) s = boundary;
     else if (at >= end) { e = boundary; break; }
   }
@@ -2889,6 +2934,38 @@ function referenceAt(md: string, i: number): { char: string; width: number } | n
 }
 
 /**
+ * The character at `i` in `md` as Pandoc prints it, and how many characters
+ * spell it: the character typed there, or the one a character reference typed
+ * there names (referenceAt). A reference that is escaped or names no character
+ * is printed as typed, so its `&` is the character. Every reader of a mark or
+ * a sign looks through this one function, so a mark or a sign is the same
+ * whichever way it is typed: the quotation reader (markOpeningAt,
+ * markClosesAt), the sentence reader (sentenceStops) and the credit reader
+ * (printedBetween).
+ */
+function printedAt(md: string, i: number): { char: string; width: number; reference: boolean } {
+  const ref = referenceAt(md, i);
+  return ref ? { ...ref, reference: true } : { char: md[i] ?? '', width: 1, reference: false };
+}
+
+/**
+ * `md` from `from` to `to` as Pandoc prints it: each character reference that
+ * names a character is that character (`&semi;` is a `;`, `&mdash;` a dash,
+ * `&nbsp;` a space), and text that only looks like one (`AT&T;`, `1&2;`) or is
+ * escaped (`\&nbsp;`) stays as typed.
+ */
+function printedBetween(md: string, from: number, to: number): string {
+  return md.slice(from, to).replace(CHARACTER_REFERENCE, (m, _name: string, at: number) => referenceAt(md, from + at)?.char ?? m);
+}
+
+// Every character that closes a quotation some mark opens.
+const CLOSING_MARKS: ReadonlySet<string> = new Set(Object.values(QUOTE_MARKS).flatMap((mark) => [...mark.closers]));
+// What may stand between a stop and the space that follows it, after the
+// stop's own words: a closing mark, a closing bracket or an emphasis
+// delimiter (`point.”`, `point.)`, `*point.*`).
+const SENTENCE_CLOSERS: ReadonlySet<string> = new Set([...CLOSING_MARKS, ')', ']', '*', '_', '~']);
+
+/**
  * The quotation mark that may open a quotation at `i` in `md`, with how many
  * characters spell it, the name of its kind (the mark it is, however it is
  * typed) and whether it is typed as a character reference; null where none
@@ -2909,9 +2986,8 @@ function markOpeningAt(
     if (md[i + 1] !== '`' || md[i + 2] === '`' || md[i - 1] === '`') return null;
     [key, width, mark] = ['``', 2, TEX_QUOTE];
   } else {
-    const typed = references ? referenceAt(md, i) : null;
-    if (typed) ({ char: key, width } = typed);
-    reference = typed !== null;
+    const printed = references ? printedAt(md, i) : null;
+    if (printed) ({ char: key, width, reference } = printed);
     mark = QUOTE_MARKS[key];
   }
   if (!mark) return null;
@@ -2934,8 +3010,7 @@ function markClosesAt(md: string, j: number, mark: QuoteMark, references: boolea
     if (!md.startsWith(mark.closers, j)) return -1;
     width = mark.closers.length;
   } else {
-    const typed = references ? referenceAt(md, j) : null;
-    if (typed) ({ char, width } = typed);
+    if (references) ({ char, width } = printedAt(md, j));
     if (char.length !== 1 || !mark.closers.includes(char)) return -1;
   }
   const closesBeforeWord = char === '"' || char === '”';
@@ -3250,10 +3325,12 @@ const CLAUSE_JOINER = /(?<![\p{L}\p{N}])(?:and|but|whereas|while)(?![\p{L}\p{N}]
  * or a colon that opens a new clause (one with words after it, not the one
  * right before the mark, in a number or in a locator), a dash, and another
  * quotation of MIN_WORDS words or more (`earlier`; a shorter span is a term
- * the writer sets off). A short parenthesis and a character reference
- * (`&nbsp;`, `&#8209;`) are not read. Text that only looks like one (`1&2;`,
- * `&#12ab;`, `&_x;`) is not a reference, and its `;` is a sign like any other:
- * Pandoc prints it as typed.
+ * the writer sets off). A short parenthesis is not read. The prose is read as
+ * Pandoc prints it (printedBetween): a character reference is the character
+ * it names, so `&semi;`, `&#59;`, `&mdash;` and `&ndash;` are signs, and
+ * `&nbsp;` and `&#8209;` are none. Text that only looks like a reference
+ * (`1&2;`, `AT&T;`, `&#12ab;`) or is escaped (`\&nbsp;`) is printed as typed,
+ * and its `;` is a sign like any other.
  *
  * Neither reading of such a sentence is safe: the credit running on into the
  * quotation verifies a later work's words credited to the earlier one, and the
@@ -3281,10 +3358,12 @@ function ambiguousCredit(
 ): boolean {
   const named = new Set(credited.items.map((i) => i.key));
   if (following.items.every((i) => named.has(i.key))) return false;
-  // Only a real reference is skipped, not anything shaped like one: the `;` of
-  // `cases 1&2;` is a `;`, and masking it let a quotation of one work pass
-  // under a sentence that credits another (tests/quote-attribution.test.ts).
-  const prose = md.slice(credited.end, start).replace(SHORT_PARENS, ' ').replace(CHARACTER_REFERENCE, ' ');
+  // The prose as Pandoc prints it: a real reference is the character it names
+  // (a `;` typed `&semi;` is a sign, `&nbsp;` is a space), and text only
+  // shaped like one, or escaped, is as typed: the `;` of `cases 1&2;` is a
+  // sign, and masking it let a quotation of one work pass under a sentence
+  // that credits another.
+  const prose = printedBetween(md, credited.end, start).replace(SHORT_PARENS, ' ');
   // A comma, a colon or emphasis marks right before the opening mark open nothing.
   const between = prose.replace(/[\s,:*_~]+$/, '');
   return /[;—]|[,:]\s/.test(between)
