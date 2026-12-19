@@ -241,8 +241,8 @@ function assertConfigLinkLeftAlone(root: string, r: CliRun, markers: string[]): 
 }
 
 test('a root config.toml linked to a file that is not TOML prints none of that file and is left as it is', () => {
-  const { root, r } = statusWithLinkedConfig('machine example.com login alice password SECRET-MARKER-109\n');
-  assertConfigLinkLeftAlone(root, r, ['SECRET-MARKER-109']);
+  const { root, r } = statusWithLinkedConfig('machine example.com login alice password SECRET-MARKER-NETRC\n');
+  assertConfigLinkLeftAlone(root, r, ['SECRET-MARKER-NETRC']);
 });
 
 test('a root config.toml linked to TOML that is not pensmith\'s is left as it is, with the same note', () => {
@@ -251,8 +251,8 @@ test('a root config.toml linked to TOML that is not pensmith\'s is left as it is
 });
 
 test('a root config.toml linked to pensmith\'s own tables is not copied and not unlinked', () => {
-  const { root, r } = statusWithLinkedConfig('[project]\ngoal = "learning"  # PRIVATE-MARKER-123\n');
-  assertConfigLinkLeftAlone(root, r, ['PRIVATE-MARKER-123']);
+  const { root, r } = statusWithLinkedConfig('[project]\ngoal = "learning"  # PRIVATE-MARKER-PENSMITH\n');
+  assertConfigLinkLeftAlone(root, r, ['PRIVATE-MARKER-PENSMITH']);
 });
 
 test('a root config.toml that is not TOML gives its line and column and none of the file\'s text', () => {
