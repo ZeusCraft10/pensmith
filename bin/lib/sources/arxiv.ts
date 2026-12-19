@@ -125,18 +125,17 @@ function isErrorEntry(e: ArxivEntry): boolean {
 // Leoben, Austria.") is split at its commas by arXiv's feed into more
 // <author> entries. A word no person's name holds:
 const NOT_IN_A_NAME = /(?:^|\s)(?:of|and|for|the|in|at)(?=\s|$)/;
-// A collaboration or consortium is an author whose name may hold them
-// ("LIGO Scientific Collaboration and Virgo Collaboration").
-const GROUP_AUTHOR = /\b(?:Collaboration|Consortium)\b/;
+// A collaboration or consortium is an author whatever its name holds: a digit
+// ("T2K Collaboration"), "and", "for the" ("ATLAS and CMS Collaborations").
+const GROUP_AUTHOR = /\bcollaborations?\b|\bconsorti(?:um|a)\b/i;
 // A full stop after a word of three letters or more ("Austria."), unlike an
 // initial ("T.") or a suffix ("Jr.", "Sr.").
 const ENDS_A_SENTENCE = /\p{L}{3,}\.$/u;
 
 /** Whether `name` is not a person's (or a group's) name: affiliation text or an address. */
 function isAffiliationPiece(name: string): boolean {
-  if (/^[\p{P}\p{S}\s]*$/u.test(name) || /\d/.test(name)) return true;
   if (GROUP_AUTHOR.test(name)) return false;
-  return NOT_IN_A_NAME.test(name) || ENDS_A_SENTENCE.test(name);
+  return /^[\p{P}\p{S}\s]*$/u.test(name) || /\d/.test(name) || NOT_IN_A_NAME.test(name) || ENDS_A_SENTENCE.test(name);
 }
 
 /**

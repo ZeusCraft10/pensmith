@@ -89,6 +89,10 @@ test(`${ADAPTER}.authorNames() stops at the first name that is not a person, and
   // A collaboration's name holds "and" and "the" and is still its author, first or later.
   assert.deepEqual(authorNames(['LIGO Scientific Collaboration and Virgo Collaboration']), ['LIGO Scientific Collaboration and Virgo Collaboration']);
   assert.deepEqual(authorNames(['Jane Smith', 'The ATLAS Collaboration', 'Chair of Physics']), ['Jane Smith', 'The ATLAS Collaboration']);
+  // A group's name is an author whatever it holds: a digit, a lowercase "for the", a plural.
+  for (const group of ['T2K Collaboration', 'NA62 Collaboration', 'for the CMS collaboration', 'ATLAS and CMS Collaborations', 'The Planck Consortium']) {
+    assert.deepEqual(authorNames(['Jane Smith', group, 'K. Abe', 'Chair of Physics', 'Berlin']), ['Jane Smith', group, 'K. Abe'], group);
+  }
   // A list that would be cut to nothing is left as arXiv gave it.
   assert.deepEqual(authorNames(['Institute of Physics', 'Berlin']), ['Institute of Physics', 'Berlin']);
 });
