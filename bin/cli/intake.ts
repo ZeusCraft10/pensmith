@@ -79,7 +79,7 @@ import {
   type Question,
   type QuestionId,
 } from '../lib/intake-record.js';
-import { answersKey, GOALS, keepQuestions, readKeptSettings, readPending, writePending, type Answers, type RunSettings } from '../lib/intake-pending.js';
+import { answersKey, keepQuestions, readKeptSettings, readPending, writePending, type Answers, type RunSettings } from '../lib/intake-pending.js';
 import {
   assertAssignmentFileIsMeant,
   clarifierRequest,
@@ -135,6 +135,8 @@ export async function askInTerminal(q: Question, invalid?: string, opts: AskOpti
     throw e;
   }
 }
+
+const GOALS = ['draft', 'learning', 'both'] as const;
 
 /** The options a run that stops for answers keeps for the answering run (RunSettings, and the thesis in PROJECT.md). */
 const KEPT_OPTIONS = '--goal, --pii-redact, --thesis, --style-samples';
@@ -427,7 +429,7 @@ export const intakeCommand = defineCommand({
     }
     // An option given now wins; else the one an earlier run of this intake kept.
     const settings: RunSettings = readKeptSettings(root);
-    if (goalArg !== undefined) settings.goal = goalArg;
+    if (goalArg !== undefined) settings['goal'] = goalArg;
     if (piiArg !== undefined) settings.pii_redaction = piiArg;
     // A thesis given now ('' clears it), else the one kept in PROJECT.md.
     const thesisArg = thesisOf(args as Record<string, unknown>);

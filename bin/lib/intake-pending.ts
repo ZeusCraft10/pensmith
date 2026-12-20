@@ -11,19 +11,36 @@ import { buildQuestions, checkAnswer, QUESTION_IDS, readAssignment, splitThesis,
 import { paperIntakePendingFile } from './paths.js';
 import { sha256 } from './verify/verification-record.js';
 
-export const GOALS = ['draft', 'learning', 'both'] as const;
-
 export type Answers = Partial<Record<QuestionId, string | number>>;
 
 /**
  * The options of a run besides its answers. They shape what is kept (the
  * assignment, its redaction) and what intake saves when it completes, so an
  * answering run that leaves them out must not lose them.
+ *
+ * Any other string entry is a setting the verb gives config.toml's [project]
+ * table as it is (see `projectEntries`); the verb that took it checked it,
+ * and what reads it back checks it again.
  */
 export interface RunSettings {
-  goal?: string;
   pii_redaction?: boolean;
   style_samples?: string;
+  [project: string]: string | boolean | undefined;
+}
+
+/** Settings the intake treats itself, so they are not [project] entries kept as they came. */
+const OWN_SETTINGS: ReadonlySet<string> = new Set(['pii_redaction', 'style_samples', 'citation_style']);
+const SETTING_KEY = /^[a-z][a-z0-9_]{0,31}$/;
+const SETTING_VALUE = /^[a-z][a-z0-9_-]{0,31}$/;
+
+/** The [project] entries among the settings: plain words under plain names, none that intake sets itself. */
+export function projectEntries(settings: RunSettings): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(settings)) {
+    if (OWN_SETTINGS.has(k) || !SETTING_KEY.test(k)) continue;
+    if (typeof v === 'string' && SETTING_VALUE.test(v)) out[k] = v;
+  }
+  return out;
 }
 
 /** The pending file as JSON, or null (none, or a file pensmith cannot use). */
@@ -43,8 +60,7 @@ export function readKeptSettings(cwd: string): RunSettings {
   const v = readPendingJson(cwd)?.['settings'];
   if (v === null || typeof v !== 'object') return {};
   const s = v as Record<string, unknown>;
-  const out: RunSettings = {};
-  if (typeof s['goal'] === 'string' && (GOALS as readonly string[]).includes(s['goal'])) out.goal = s['goal'];
+  const out: RunSettings = projectEntries(s as RunSettings);
   if (typeof s['pii_redaction'] === 'boolean') out.pii_redaction = s['pii_redaction'];
   if (typeof s['style_samples'] === 'string' && s['style_samples'].trim()) out.style_samples = s['style_samples'].trim();
   return out;

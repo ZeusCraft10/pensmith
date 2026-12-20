@@ -13,7 +13,7 @@ import { configuredStyle } from './citation-style.js';
 import { setConfigValues } from './config-edit.js';
 import { registerPaperInGlobalLibrary } from './global-library.js';
 import { resolvePaperMeta, storableAnswers } from './intake-request.js';
-import type { Answers, RunSettings } from './intake-pending.js';
+import { projectEntries, type Answers, type RunSettings } from './intake-pending.js';
 import { intakeFromAnswers, renderIntakeMd, type Intake, type QuestionId } from './intake-record.js';
 import { paperConfigFile, paperDir, paperIntakeFile, paperIntakePendingFile } from './paths.js';
 import { initState, loadState, StateAlreadyExistsError } from './state.js';
@@ -127,7 +127,7 @@ export async function saveIntake(root: string, input: SaveInput, io: Io): Promis
   // reads first), unless config.toml holds none.
   const project: Record<string, string | boolean> = {};
   if (!keepsPaper || configuredStyle(root) === null) project['citation_style'] = intake.citation_style;
-  if (settings.goal !== undefined) project['goal'] = settings.goal;
+  Object.assign(project, projectEntries(settings));
   if (settings.pii_redaction !== undefined) project['pii_redaction'] = settings.pii_redaction;
   const configFile = paperConfigFile(root);
   const notWritten = await setConfigValues(configFile, 'project', project);

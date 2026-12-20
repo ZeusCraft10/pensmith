@@ -315,6 +315,26 @@ test('`new` with no model, after the stream handed out the clarifier, keeps the 
   assert.ok(ask.questions.every((q) => q.id === 'topic' || q.suggestion === undefined), 'no suggestion but the assignment\'s own topic');
 });
 
+test('the options a terminal `new` kept while it waited for answers reach config.toml when the conversation saves the intake, and a kept setting that is not a plain word does not', () => {
+  const { root } = withOpenClarifier();
+  const terminal = cli(root, ['new', '--goal', 'learning', '--pii-redact'], { PENSMITH_NO_LLM: '1' });
+  assert.equal(terminal.status, 3, terminal.stdout + terminal.stderr);
+  const file = join(root, '.paper', 'INTAKE.pending.json');
+  const kept = JSON.parse(readFileSync(file, 'utf8')) as { settings: Record<string, unknown> };
+  assert.deepEqual(kept.settings, { goal: 'learning', pii_redaction: true }, 'the options are kept as one flat object');
+  // A pending file is in the user's folder: edit in an entry that intake sets itself and one that is not a word.
+  writeFileSync(file, JSON.stringify({ ...kept, settings: { ...kept.settings, citation_style: 'apa', 'x y': 'z', cost_cap: 'a = b\n[budget]' } }, null, 2));
+  const ask = asConverse(next(root));
+  answerWith(ask, ANSWERS);
+  const accepted = submit(root, ask.id);
+  assert.equal(accepted.status, 0, accepted.stdout + accepted.stderr);
+  const config = readFileSync(join(root, '.paper', 'config.toml'), 'utf8');
+  assert.match(config, /^goal = "learning"$/m);
+  assert.match(config, /^pii_redaction = true$/m);
+  assert.doesNotMatch(config, /x y|cost_cap|\[budget\]/);
+  assert.match(config, new RegExp(`^citation_style = "${INTAKE_ANSWERS.citation_style}"$`, 'm'), 'the style is the answer, not the kept entry');
+});
+
 // ---- the stop where the guard would refuse the answers file ----
 
 test('in a paper kept beneath another folder named .paper the answers file is not asked for: the guard would refuse the write', () => {
