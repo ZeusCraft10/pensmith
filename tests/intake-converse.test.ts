@@ -18,12 +18,14 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { asksModel } from '../bin/cli/intake.js';
+import { PaperLinkError } from '../bin/lib/atomic-write.js';
 import { buildQuestions, DEFAULT_QUESTIONS, QUESTION_IDS, readAssignment } from '../bin/lib/intake-record.js';
-import { answersKey, writePending } from '../bin/lib/intake-pending.js';
+import { answersKey, writePending, type RunSettings } from '../bin/lib/intake-pending.js';
 import { redactPii } from '../bin/lib/pii.js';
 import { sha256 } from '../bin/lib/verify/verification-record.js';
 import type { Action, ConverseAction } from '../bin/lib/actions/types.js';
@@ -469,17 +471,105 @@ test('each converse action handed out and each answer taken in is a line of ACTI
 });
 
 // ---- the look-ahead a dry run makes ----
+//
+// `new --dry-run` inside Claude Code says the step is refused there when the run would ask the clarifier. The
+// look-ahead (`asksModel`) and the run read their arguments through one function, so the look-ahead answers from
+// what the run sees: the options given now over the ones a terminal run kept, and the files in the order the run
+// reads them. Each case below but the goal's is one where a look-ahead that read less answered differently from the
+// run. The goal is left out on purpose: no question depends on it, and a dry run says nothing of a goal the run refuses.
 
-test('the look-ahead of a dry run reads the arguments as the run does: --pii-redact says which kept questions are the assignment\'s, and a goal that is refused asks no one', async () => {
+const PERSONAL = 'Write about tidal energy. Mail the draft to jane.doe@example.com.';
+
+/** A folder whose assignment holds personal information and whose kept questions are for the redacted text, as a run given --pii-redact keeps them; `settings` are the options that run kept. */
+async function withQuestionsKeptForRedacted(settings: RunSettings): Promise<{ root: string; from: string }> {
   const root = emptyFolder();
-  const raw = 'Write about tidal energy. Mail the draft to jane.doe@example.com.';
-  const redacted = redactPii(raw);
-  assert.notEqual(redacted, raw, 'the assignment holds personal information, so it is stored redacted');
+  const redacted = redactPii(PERSONAL);
+  assert.notEqual(redacted, PERSONAL, 'the assignment holds personal information, so it is stored redacted');
   const from = join(root, 'assignment.txt');
-  writeFileSync(from, `${raw}\n`);
-  // The questions are kept for the redacted assignment, as a run given --pii-redact keeps them.
-  await writePending(root, { assignment_sha256: sha256(redacted), answers_key: answersKey(redacted), questions: buildQuestions(redacted, null), answers: {}, settings: {} });
-  assert.equal(await asksModel({ from }, root), true, 'without redaction no questions are kept for this assignment, so the clarifier would be asked');
-  assert.equal(await asksModel({ from, 'pii-redact': true }, root), false, 'with it they are, as the run finds them');
-  assert.equal(await asksModel({ from, goal: 'zzz' }, root), false, 'a run that refuses its goal asks no one');
+  writeFileSync(from, `${PERSONAL}\n`);
+  await writePending(root, { assignment_sha256: sha256(redacted), answers_key: answersKey(redacted), questions: buildQuestions(redacted, null), answers: {}, settings });
+  return { root, from };
+}
+
+test('a --pii-redact given to the look-ahead says which kept questions are the assignment\'s, as it does for the run', async () => {
+  // Questions kept for the redacted text, and no option kept: the run given --pii-redact finds them; one that is not does not.
+  const kept = await withQuestionsKeptForRedacted({});
+  assert.equal(await asksModel({ from: kept.from }, kept.root), true, 'without redaction no questions are kept for this assignment, so the clarifier would be asked');
+  assert.equal(await asksModel({ from: kept.from, 'pii-redact': true }, kept.root), false, 'with it they are kept, as the run finds them');
+});
+
+test('a --no-pii-redact given to the look-ahead overrides the option a terminal run kept, as it does for the run', async () => {
+  const kept = await withQuestionsKeptForRedacted({ pii_redaction: true });
+  assert.equal(await asksModel({ from: kept.from }, kept.root), false, 'the kept option applies: the questions kept for the redacted text are found');
+  assert.equal(await asksModel({ from: kept.from, 'pii-redact': false }, kept.root), true, 'an option given now wins: the raw text has no kept questions, so the clarifier would be asked');
+});
+
+test('inside Claude Code `new --dry-run` is refused exactly when `new` is, for each way --pii-redact reads the kept questions', async () => {
+  // Built the way a user's own run builds it: a terminal `new --pii-redact` that stops for the answers, with no model to suggest them.
+  const stopped = (): string => {
+    const root = emptyFolder();
+    writeFileSync(join(root, 'assignment.txt'), `${PERSONAL}\n`);
+    const kept = cli(root, ['new', '--pii-redact'], { PENSMITH_NO_LLM: '1' });
+    assert.equal(kept.status, 3, kept.stdout + kept.stderr);
+    return root;
+  };
+  for (const flags of [[], ['--pii-redact'], ['--no-pii-redact']]) {
+    // The dry run writes nothing, so the run that follows it in the same folder starts from the same files.
+    const root = stopped();
+    const dry = cli(root, ['new', ...flags, '--dry-run'], INSIDE_CLAUDE_CODE);
+    const run = cli(root, ['new', ...flags], INSIDE_CLAUDE_CODE);
+    assert.equal(dry.status, 0, dry.stdout + dry.stderr);
+    const dryRefused = /would be refused here: inside Claude Code pensmith calls no model/.test(dry.stdout);
+    const runRefused = run.status === 2 && /does not call a model/.test(run.stderr);
+    assert.equal(dryRefused, runRefused, `new ${flags.join(' ')}: the dry run says ${dryRefused ? 'refused' : 'would run'}, the run ${runRefused ? 'is refused' : `ends ${run.status}`}\n${dry.stdout}\n${run.stdout}${run.stderr}`);
+  }
+});
+
+test('the goal is no part of the look-ahead: a --goal the run refuses reads the same in a dry run inside Claude Code as no goal, as it does in a terminal', async () => {
+  const root = emptyFolder();
+  const from = join(root, 'assignment.txt');
+  writeFileSync(from, 'Write about tidal energy.\n');
+  const without = await asksModel({ from }, root);
+  assert.equal(without, true, 'no questions are kept, so the clarifier would be asked');
+  for (const goal of ['learning', 'zzz']) assert.equal(await asksModel({ from, goal }, root), without, `--goal ${goal} changes nothing about whether the clarifier is asked`);
+  // The dry run prints what it prints without the goal: it does not take a goal the run refuses for a reason to say anything else.
+  const plain = cli(root, ['new', '--dry-run'], INSIDE_CLAUDE_CODE);
+  const refusedGoal = cli(root, ['new', '--goal', 'zzz', '--dry-run'], INSIDE_CLAUDE_CODE);
+  assert.equal(plain.status, 0, plain.stdout + plain.stderr);
+  assert.deepEqual([refusedGoal.status, refusedGoal.stdout, refusedGoal.stderr], [plain.status, plain.stdout, plain.stderr]);
+  // The run itself refuses the goal, in a terminal and inside Claude Code, and writes nothing.
+  for (const env of [{}, INSIDE_CLAUDE_CODE]) {
+    const run = cli(root, ['new', '--goal', 'zzz'], env);
+    assert.equal(run.status, 2, run.stdout + run.stderr);
+    assert.match(run.stderr, /unknown goal 'zzz'/);
+  }
+  assert.deepEqual(readdirSync(root), ['assignment.txt']);
+});
+
+/** A folder with `assignment.txt` a link out of it, and, with `pending`, `.paper/INTAKE.pending.json` a link out of .paper/. */
+function withLinks(pending: boolean): string {
+  const root = emptyFolder();
+  const elsewhere = mkdtempSync(join(tmpdir(), 'pensmith-lookahead-elsewhere-'));
+  writeFileSync(join(elsewhere, 'assignment.txt'), 'Write about tidal energy.\n');
+  writeFileSync(join(elsewhere, 'pending.json'), '{}');
+  symlinkSync(join(elsewhere, 'assignment.txt'), join(root, 'assignment.txt'));
+  if (pending) {
+    mkdirSync(join(root, '.paper'));
+    symlinkSync(join(elsewhere, 'pending.json'), join(root, '.paper', 'INTAKE.pending.json'));
+  }
+  return root;
+}
+
+test('the look-ahead reads the kept options before it looks for the assignment, as the run does: a kept file that is a link out of .paper/ is refused first', async () => {
+  // Both are unusable. The run refuses the link in .paper/ first, so the look-ahead does, not the assignment's own refusal.
+  const both = withLinks(true);
+  await assert.rejects(asksModel({}, both), PaperLinkError);
+  const run = cli(both, ['new'], INSIDE_CLAUDE_CODE);
+  const dry = cli(both, ['new', '--dry-run'], INSIDE_CLAUDE_CODE);
+  assert.equal(run.status, 2, run.stdout + run.stderr);
+  assert.equal(dry.status, run.status, `the dry run ends as the run does\n${dry.stdout}${dry.stderr}`);
+  assert.equal(dry.stderr, run.stderr, 'with the same refusal');
+  assert.match(run.stderr, /INTAKE\.pending\.json/);
+  // An assignment that is a link and nothing else wrong in .paper/ asks no one: the run refuses that file itself.
+  assert.equal(await asksModel({}, withLinks(false)), false);
 });

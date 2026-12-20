@@ -362,11 +362,17 @@ function argumentsOf(
 /**
  * Whether `new` with `args`, run in `root`, would ask a model (the clarifier),
  * so that a dry run inside Claude Code says it is refused there. Reads files
- * and nothing else: a standard input named with `--from -` is not read. A run
- * whose arguments are refused asks none.
+ * and nothing else: a standard input named with `--from -` is not read. It
+ * reads the run's arguments as the run does (`argumentsOf`): the options given
+ * now over the ones kept, the kept options before the assignment file, so a
+ * kept file the run refuses to read (a link leading out of .paper/) is refused
+ * here too, and first. An argument the run refuses (an `--answers` that cannot
+ * be used, a missing `--from`, an assignment file that cannot be used) asks none.
  */
 export async function asksModel(args: Record<string, unknown>, root: string): Promise<boolean> {
-  const read = argumentsOf(args, root);
+  // The goal is left out. No question depends on it, and the dry run does not say a run is refused for its goal, in a
+  // terminal or here: a goal the run refuses reads the same as no goal, as it did before the arguments were read once.
+  const read = argumentsOf({ ...args, goal: undefined }, root);
   if (!read.ok) return false;
   return wouldAskClarifier({
     ...read.look,
