@@ -213,6 +213,42 @@ test('Pass 1: the reason for a title that differs from a pretty-printed one show
   assert.match(r.reason, /gives \("CO 2 laser polishing of microfluidic channels/);
 });
 
+// Royal Society of Chemistry's "Retracted Article: Novel Rh-substituted
+// hexaaluminate catalysts for N\n <sub>2</sub>\n O decomposition", recorded
+// live: the work is retracted, and its title has the label and a
+// pretty-printed subscript in it. Crossref lists the retraction itself, so
+// Pass 1 asks OpenAlex nothing about it, and there is no recording of OpenAlex.
+const RETRACTED_SUBSCRIPT = {
+  key: 'amrousse2016',
+  fields: { author: 'Amrousse, R. and Tsutsumi, A.', year: '2016', doi: '10.1039/c5cy01380a' },
+  rest: 'Novel Rh-substituted hexaaluminate catalysts for',
+};
+
+test('Pass 1: a retracted work whose title has the label and a spaced-out subscript is RETRACTED, not MIS-CITED', async () => {
+  const { key, fields, rest } = RETRACTED_SUBSCRIPT;
+  for (const title of [
+    `${rest} N2O decomposition`, `${rest} N$_2$O decomposition`, `${rest} N 2 O decomposition`,
+    `${rest} N <sub>2</sub> O decomposition`, `Retracted Article: ${rest} N2O decomposition`,
+  ]) {
+    const r = await verdict(entry('article', key, { ...fields, title }));
+    assert.equal(r.verdict, 'RETRACTED', `${title}: ${r.reason}`);
+  }
+  for (const title of [`${rest} N3O decomposition`, `${rest} N$_3$O decomposition`, `${rest} NO decomposition`]) {
+    const r = await verdict(entry('article', key, { ...fields, title }));
+    assert.equal(r.verdict, 'MIS-CITED', `${title}: ${r.reason}`);
+  }
+});
+
+test('Pass 1: the title a library stores for that retracted work, on one line, is RETRACTED, not MIS-CITED', async () => {
+  const { fields } = RETRACTED_SUBSCRIPT;
+  const stored = await fetchById(fields.doi);
+  assert.ok(stored, `${fields.doi}: no recorded Crossref answer`);
+  const { bibPath } = await throughLibrary([stored]);
+  const kept = /^@\w+\{([^,]+),/m.exec(readFileSync(bibPath, 'utf8'))![1]!;
+  const [row] = await runPass1(`# S\n\nA claim [@${kept}].\n`, bibPath);
+  assert.equal(row?.verdict, 'RETRACTED', `${stored.title}: ${row?.reason}`);
+});
+
 test('Pass 1: a Crossref title with <i> markup matches the same title without it', async () => {
   const r = await verdict(entry('article', 'mcclelland1998', IAI));
   assert.equal(r.verdict, 'OK', r.reason);
