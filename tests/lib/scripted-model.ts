@@ -28,8 +28,11 @@ function propsOf(req: GenerateRequest): string[] {
   return p ? Object.keys(p).sort() : [];
 }
 
+/** What of a request its text is made from: the system prompt and the turns. */
+export type RequestText = Pick<GenerateRequest, 'system' | 'messages'>;
+
 /** The request's text: its system prompt (unless `system` is false), then every turn. */
-export function requestText(req: GenerateRequest, { system = true } = {}): string {
+export function requestText(req: RequestText, { system = true } = {}): string {
   const turns = req.messages.map((m) => m.content).join('\n');
   return system ? `${req.system}\n${turns}` : turns;
 }
@@ -52,7 +55,7 @@ export function stepOf(req: GenerateRequest): Step {
 }
 
 /** The works the request shows as fenced JSON (the library, a section's sources): citekey → title. */
-export function worksShown(req: GenerateRequest): Map<string, string> {
+export function worksShown(req: RequestText): Map<string, string> {
   const out = new Map<string, string>();
   for (const block of fencedBlocks(requestText(req))) {
     let parsed: unknown;
@@ -82,6 +85,14 @@ export interface ModelCall { step: Step; shown: string[]; user: string }
 /** The model calls logged to `log` so far, oldest first; none when nothing was logged. */
 export function modelCalls(log: string): ModelCall[] {
   return existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l) as ModelCall) : [];
+}
+
+/** One request as a scripted generator logged it to the file a test named (the request's own text, not the journey log's brief one). */
+export interface LoggedCall { system: string; messages: Array<{ role: string; content: string }> }
+
+/** The requests logged to `log`, oldest first; none when it was never written. */
+export function loggedCalls(log: string): LoggedCall[] {
+  return existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as LoggedCall) : [];
 }
 
 /** Answer every model call with `answer(req, step)`, logging each request. */

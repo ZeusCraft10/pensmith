@@ -30,6 +30,7 @@
 
 import { z } from 'zod';
 import { GATE_LABELS, gateLabels, type GateRecord, type IssuedQuestion } from '../gates.js';
+import { isTableDecision } from '../outline-gate.js';
 import { QUESTION_OPTIONS } from './types.js';
 
 /** The first line of every file written for the user to read before a question. */
@@ -292,18 +293,20 @@ function outlineQuestion(record: GateRecord): BuiltQuestion | null {
   if (!kept.success) return null;
   const { proposal } = kept.data;
   const replaces = record.args['force'] === true;
+  // A table the user wrote or edited in OUTLINE.md is theirs, not a proposal: approving takes it in as it stands.
+  const table = isTableDecision(record);
   const [approve, revise] = GATE_LABELS.outline;
   return built(
     'Outline',
-    replaces ? 'Replace the paper\'s outline with this one?' : 'Approve this outline?',
+    table ? 'Take in the outline table in OUTLINE.md?' : replaces ? 'Replace the paper\'s outline with this one?' : 'Approve this outline?',
     record.ref,
     [
       // The section titles, in order, one to a line.
       { label: approve, description: fitLines(proposal.sections.map((s) => fact(s.title)), (hidden) => `and ${hidden} more, listed ${IN_THE_TEXT_SHOWN}`) },
-      { label: revise, description: replaces ? 'Keep the outline the paper has. Nothing is written.' : 'Write no outline from this proposal. Nothing is written.' },
+      { label: revise, description: table ? 'Take in nothing from this table. OUTLINE.md stays as it is and nothing is planned from it.' : replaces ? 'Keep the outline the paper has. Nothing is written.' : 'Write no outline from this proposal. Nothing is written.' },
     ],
     shownText([
-      `Proposed outline: ${field(proposal.title)}`,
+      `${table ? 'Outline table in OUTLINE.md' : 'Proposed outline'}: ${field(proposal.title)}`,
       `Thesis: ${field(proposal.thesis)}`,
       `What it asks: ${field(record.summary)}`,
       '',

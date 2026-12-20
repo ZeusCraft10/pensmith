@@ -35,6 +35,15 @@ export function insideClaudeCode(): boolean {
 }
 
 /**
+ * Whether a flag typed on the command line is the user's word: only in a
+ * terminal. Inside Claude Code the session holds the command line, and what it
+ * types is not theirs. `flag` is whether it was typed.
+ */
+export function typedByUser(flag: boolean): boolean {
+  return flag && !insideClaudeCode();
+}
+
+/**
  * The id Claude Code gave the session that started this process, or null:
  * outside Claude Code, when it gave none, or when what it gave is not a
  * plain name (a file is named by it, so nothing else is taken).

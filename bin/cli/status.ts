@@ -41,6 +41,7 @@ import { PaperLinkError } from '../lib/atomic-write.js';
 import { insideClaudeCode } from '../lib/host.js';
 import { gateStep, listGates, type CapturedBy, type GateName, type GateRecord } from '../lib/gates.js';
 import { gateAppliesNow } from '../lib/gate-binding.js';
+import { isTableDecision } from '../lib/outline-gate.js';
 import { capturedByOf, readApprovals } from '../lib/approvals.js';
 import { isEngineSlug, workWhere } from '../lib/actions/attention.js';
 import { allActionRecords } from '../lib/actions/store.js';
@@ -68,7 +69,7 @@ const APPROVALS_SHOWN: ReadonlyArray<[GateName, string]> = [
 function waitingWords(g: GateRecord): string {
   switch (g.gate) {
     case 'outline':
-      return 'a proposed outline waits for your approval';
+      return isTableDecision(g) ? 'a table of sections in OUTLINE.md waits for your approval' : 'a proposed outline waits for your approval';
     case 'research-scope':
       return 'a choice of search scope waits for you';
     case 'research-candidates':

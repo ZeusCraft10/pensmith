@@ -42,6 +42,7 @@ import {
   actionId,
   actionRecordFile,
   actionRecordsDir,
+  actionScopeKey,
   actionSectionScopesDir,
   actionWorkDir,
   parseActionId,
@@ -86,6 +87,8 @@ export const ActionRecordSchema = z.object({
   inputs: z.array(z.string().min(1)),
   /** Whether the action does again what was already done. */
   force: z.boolean(),
+  /** The outline author's: whether the counterargument section the intake asks for was waived. Absent for any other action. */
+  no_counter: z.boolean().optional(),
   /** What the role put aside at issue, to put back if no answer is accepted. */
   restore: z.string().nullable(),
   /** The problems of each refused answer. They may quote the answer, so they are shown to nobody but the next attempt. */
@@ -141,14 +144,36 @@ export function answerWritten(output: string): boolean {
   }
 }
 
+/**
+ * The record of the action `id` in one scope's folder (a section's folder
+ * name, or null for the paper's own), or null when there is none that can be
+ * read there. A record is the action its file is named for, in the scope its
+ * folder is named for.
+ */
+function recordIn(paperRoot: string, id: string, sectionFolder: string | null): ActionRecord | null {
+  const parsed = parseActionId(id);
+  if (parsed === null || parsed.scope !== (sectionFolder === null ? null : actionScopeKey(sectionFolder))) return null;
+  const record = readJsonRecord(actionRecordFile(id, sectionFolder, paperRoot), ActionRecordSchema);
+  return record !== null && record.id === id && folderOf(record) === sectionFolder ? record : null;
+}
+
 /** The record of the action with this id, or null when there is none that can be read. */
 export function readActionRecord(paperRoot: string, id: string): ActionRecord | null {
-  // An id says which scope its record is under.
+  // An id says which scope its record is under: the paper's own, or the section whose folder it names (a long folder name by actionScopeKey).
   const parsed = parseActionId(id);
   if (parsed === null) return null;
-  const record = readJsonRecord(actionRecordFile(id, parsed.sectionFolder, paperRoot), ActionRecordSchema);
-  // A record is the action its file is named for, in the scope its folder is named for.
-  return record !== null && record.id === id && folderOf(record) === parsed.sectionFolder ? record : null;
+  if (parsed.scope === null) return recordIn(paperRoot, id, null);
+  for (const folder of sectionScopeFolders(paperRoot)) {
+    if (actionScopeKey(folder) !== parsed.scope) continue;
+    const record = recordIn(paperRoot, id, folder);
+    if (record !== null) return record;
+  }
+  return null;
+}
+
+/** The folders of the sections that have records, by their own names. */
+function sectionScopeFolders(paperRoot: string): string[] {
+  return (readdirOrNullSync(actionSectionScopesDir(paperRoot)) ?? []).filter((name) => parseSectionDirName(name) !== null);
 }
 
 /** Every record of one scope: a section's folder name, or null for the paper's own. */
@@ -156,22 +181,27 @@ export function scopeRecords(paperRoot: string, sectionFolder: string | null): A
   const dir = actionRecordsDir(sectionFolder, paperRoot);
   return (readdirOrNullSync(dir) ?? [])
     .filter((name) => name.endsWith('.json'))
-    .map((name) => readActionRecord(paperRoot, name.slice(0, -'.json'.length)))
-    .filter((r): r is ActionRecord => r !== null && folderOf(r) === sectionFolder);
+    .map((name) => recordIn(paperRoot, name.slice(0, -'.json'.length), sectionFolder))
+    .filter((r): r is ActionRecord => r !== null);
+}
+
+/** Whether `record` was issued for work asked with `request`'s `force` and, for the outline author, its waiver. */
+function sameRequest(record: ActionRecord, request: Pick<RoleRequest, 'force' | 'noCounter'>): boolean {
+  return record.force === request.force && (record.no_counter === true) === (request.noCounter === true);
 }
 
 /**
- * Whether an action of `role`, asked with `force`, is open in one scope: a
- * section's folder name, or null for the paper's own.
+ * Whether an action of `role`, asked with `force` and, for the outline
+ * author, under the waiver `noCounter`, is open in one scope: a section's
+ * folder name, or null for the paper's own.
  */
-export function hasOpenAction(paperRoot: string, role: string, sectionFolder: string | null, force: boolean): boolean {
-  return scopeRecords(paperRoot, sectionFolder).some((r) => r.status === 'open' && r.role === role && r.force === force);
+export function hasOpenAction(paperRoot: string, role: string, sectionFolder: string | null, force: boolean, noCounter = false): boolean {
+  return scopeRecords(paperRoot, sectionFolder).some((r) => r.status === 'open' && r.role === role && sameRequest(r, { force, noCounter }));
 }
 
 /** Every record of the paper, of every scope: the paper's own, then each section's. */
 export function allActionRecords(paperRoot: string): ActionRecord[] {
-  const sections = (readdirOrNullSync(actionSectionScopesDir(paperRoot)) ?? []).filter((name) => parseSectionDirName(name) !== null);
-  return [null, ...sections].flatMap((folder) => scopeRecords(paperRoot, folder));
+  return [null, ...sectionScopeFolders(paperRoot)].flatMap((folder) => scopeRecords(paperRoot, folder));
 }
 
 /** Oldest first, by when each was issued; two issued at the same moment by their ids. */
@@ -217,7 +247,7 @@ export function bindingOf(prepared: Pick<Prepared<unknown>, 'binding' | 'prompt'
 
 /** The request the action was issued for, as its role is asked again. */
 export function requestOf(record: ActionRecord): RoleRequest {
-  return { section: record.section, force: record.force };
+  return { section: record.section, force: record.force, noCounter: record.no_counter === true };
 }
 
 /** Whether the brief of the action's current attempt is still the file the engine wrote. */
@@ -340,6 +370,8 @@ export interface IssueRequest {
   section: { n: number; slug: string } | null;
   /** Do again what was already done (a section drafted before). */
   force?: boolean;
+  /** The outline author's: waive the counterargument section the intake asks for. */
+  noCounter?: boolean;
 }
 
 export type Issued =
@@ -365,7 +397,7 @@ export async function issueAgentAction(paperRoot: string, request: IssueRequest)
   const section: SectionRef | null = request.section === null
     ? null
     : { n: request.section.n, slug: request.section.slug, folder: sectionFolderName(request.section.n, request.section.slug, root) };
-  const asked: RoleRequest = { section, force: request.force === true };
+  const asked: RoleRequest = { section, force: request.force === true, noCounter: request.noCounter === true };
   const folder = section?.folder ?? null;
 
   // Inside Claude Code the worker writes its answer through the file tools,
@@ -381,7 +413,7 @@ export async function issueAgentAction(paperRoot: string, request: IssueRequest)
     // An open action is handed out again while it is what would be issued now.
     // One that is not is closed.
     const fits = (r: ActionRecord): boolean =>
-      prepared.ok && r.force === asked.force && deepEqual(r.binding, bindingOf(prepared.prepared)) && briefIntact(root, r);
+      prepared.ok && sameRequest(r, asked) && deepEqual(r.binding, bindingOf(prepared.prepared)) && briefIntact(root, r);
     for (const { id } of open) {
       const kept = await withActionLock(root, { id, section }, async () => {
         const now = readActionRecord(root, id);
@@ -423,6 +455,7 @@ export async function issueAgentAction(paperRoot: string, request: IssueRequest)
         binding: bindingOf(after.prepared, firstPrompt),
         inputs: after.prepared.inputs,
         force: asked.force,
+        ...(asked.noCounter === true ? { no_counter: true } : {}),
         restore,
         refused: [],
         output_sha256: null,

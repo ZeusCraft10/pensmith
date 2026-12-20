@@ -109,11 +109,12 @@ type AnyCommandDef = CommandDef<any>;
 /**
  * Whether a named step, run with its arguments, would ask a model, so that
  * a dry run inside Claude Code says what the run does there: write always
- * does, and plan is asked with the function its own run refuses by. A verb
- * not listed asks none, or decides it step by step as it runs (outline,
- * research, new: the action stream takes those over one by one).
+ * does, and plan and outline are asked with the function their own run
+ * refuses by. A verb not listed asks none, or decides it step by step as it
+ * runs (research, new: the action stream takes those over one by one).
  */
 const ASKS_MODEL: Partial<Record<Ux02Verb, () => Promise<(args: Record<string, unknown>, root: string) => boolean>>> = {
+  outline: () => import('./cli/outline.js').then((m) => m.asksModel),
   plan: () => import('./cli/plan.js').then((m) => m.asksModel),
   write: async () => () => true,
 };

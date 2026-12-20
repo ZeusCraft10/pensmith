@@ -255,6 +255,14 @@ export interface IntakeRead {
   intake: Intake | null;
 }
 
+/** The paper's own INTAKE.json, or the INTAKE.md an older paper has, whichever is there; undefined when there is neither. */
+export function intakeFile(root: string): string | undefined {
+  const json = paperIntakeFile(root);
+  if (existsSync(json)) return json;
+  const md = path.join(paperDir(root), 'INTAKE.md');
+  return existsSync(md) ? md : undefined;
+}
+
 /**
  * The paper's intake: INTAKE.json when it is there and valid, else (for a
  * paper intake wrote before INTAKE.json existed) what INTAKE.md says, else null.

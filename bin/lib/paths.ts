@@ -1081,19 +1081,47 @@ function actionScopeNames(sectionFolder: string | null): string[] | null {
 // Nothing in an id leaves a folder.
 const ACTION_ID = /^([a-z]+(?:-[a-z]+)*)-(paper|\d{2}[a-z]?-[a-z0-9-]+)-[0-9a-f]{8}$/;
 
-/** The id of a new action of `role` for the section folder `sectionFolder` (null: the paper), ending in `suffix` (8 hex). */
-export function actionId(role: string, sectionFolder: string | null, suffix: string): string {
-  return `${role}-${sectionFolder ?? 'paper'}-${suffix}`;
+/**
+ * The longest section folder name an id carries as it is: the engine's own
+ * are no longer (two digits, a letter, a hyphen and a slug of SLUG_MAX).
+ */
+const ACTION_SCOPE_MAX = 4 + SLUG_MAX;
+
+/**
+ * What an action's id names a section folder by. A record is a file named for
+ * its id, and a file name holds 255 bytes, less the 17 that atomicWriteFile's
+ * temporary file adds, so a folder an author gave a long slug (the outline
+ * takes any) cannot be written into every id. Such a name is replaced by
+ * its number and a digest of the whole name, which the id then holds in its
+ * place; every other folder name is returned as it is, so the ids and paths
+ * of an ordinary paper do not change. Only the id is shortened: the folders of
+ * the records and of the work keep the section's own name, which a folder
+ * name's own length already allows. Not a section folder's name: `sectionFolder`
+ * is returned as it was.
+ */
+export function actionScopeKey(sectionFolder: string): string {
+  const parsed = parseSectionDirName(sectionFolder);
+  if (parsed === null || sectionFolder.length <= ACTION_SCOPE_MAX) return sectionFolder;
+  return `${pad2(parsed.n)}${parsed.letterSuffix ?? ''}-${createHash('sha256').update(sectionFolder).digest('hex').slice(0, 24)}`;
 }
 
-/** What an action id says: its role, and the section folder its record is under (null: the paper's own). Null when `id` is not one. */
-export function parseActionId(id: string): { role: string; sectionFolder: string | null } | null {
+/** The id of a new action of `role` for the section folder `sectionFolder` (null: the paper), ending in `suffix` (8 hex). */
+export function actionId(role: string, sectionFolder: string | null, suffix: string): string {
+  return `${role}-${sectionFolder === null ? 'paper' : actionScopeKey(sectionFolder)}-${suffix}`;
+}
+
+/**
+ * What an action id says: its role, and its scope: null for the paper's own,
+ * otherwise what the id names a section folder by (actionScopeKey of the
+ * folder its record is under). Null when `id` is not one.
+ */
+export function parseActionId(id: string): { role: string; scope: string | null } | null {
   const m = ACTION_ID.exec(id);
   if (m === null) return null;
   const role = m[1]!;
   const scope = m[2]!;
-  if (scope === 'paper') return { role, sectionFolder: null };
-  return parseSectionDirName(scope) === null ? null : { role, sectionFolder: scope };
+  if (scope === 'paper') return { role, scope: null };
+  return parseSectionDirName(scope) === null ? null : { role, scope };
 }
 
 /** `base/paper`, or `base/sections/<folder>` for the section whose folder is named `sectionFolder`. */

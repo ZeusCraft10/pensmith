@@ -24,7 +24,9 @@
 // no-restricted-imports rule plus a per-file override on bin/lib/http.ts
 // is sufficient to encode D-06.
 
+import { builtinRules } from 'eslint/use-at-your-own-risk';
 import tseslint from 'typescript-eslint';
+import { MODEL_CALL_FILES, MODEL_CALL_IMPORT_NAMES, MODEL_CALL_NAMES } from './scripts/model-call-sites.mjs';
 
 // bin/lib/http-mock.ts reads tests/fixtures. Production code must never import
 // it; bin/lib/http.ts loads it lazily, and only under PENSMITH_TEST_CASSETTES=1.
@@ -132,6 +134,68 @@ const FS_CALLS = Object.fromEntries(FS_CALL_NAMES.map((name) => [name, {
 const FS_READ_SYNTAX = [FS_READ_IMPORT, ...Object.values(FS_CALLS)];
 const FS_READ_PROPERTIES = FS_READ_NAMES.map((property) => ({ property, message: FS_READ_MESSAGE }));
 
+// A model's text reaches a paper by one path, runAgentAction (bin/lib/actions/run-agent.ts),
+// so production code does not call complete(), completeChecked() or a generator's
+// generate() on its own. The call sites that have not moved onto the path are
+// listed in scripts/model-call-sites.mjs, and the block below the production one
+// leaves those files out of this rule alone. The rule reaches a call by its name
+// however it is spelled: called, read off an object without being called
+// (`g.generate`, `g['generate']`), taken out of one (`const { generate } = g`),
+// imported or exported under another name. Importing a provider is restricted
+// too (PROVIDER_IMPORTS below), which is what holds when a spelling is missed.
+// The names come from that list, so a name added there is refused here. No
+// slash in a regex: esquery cannot read one.
+const MODEL_CALL_MESSAGE =
+  'A model call goes through runAgentAction (bin/lib/actions/run-agent.ts). ' +
+  'A call site that has not moved onto it yet is listed in scripts/model-call-sites.mjs.';
+const namesPattern = (names) => `/^(${names.join('|')})$/`;
+const MODEL_CALL_NAME = namesPattern(MODEL_CALL_NAMES);
+const MODEL_CALL_SYNTAX = [
+  `CallExpression[callee.type='Identifier'][callee.name=${MODEL_CALL_NAME}]`,
+  `MemberExpression[computed=false][property.name=${MODEL_CALL_NAME}]`,
+  `MemberExpression[computed=true][property.type='Literal'][property.value=${MODEL_CALL_NAME}]`,
+  `MemberExpression[computed=true][property.type='TemplateLiteral'][property.expressions.length=0][property.quasis.0.value.cooked=${MODEL_CALL_NAME}]`,
+  `ObjectPattern > Property[key.name=${MODEL_CALL_NAME}]`,
+  `ObjectPattern > Property[key.type='Literal'][key.value=${MODEL_CALL_NAME}]`,
+  `ImportSpecifier[imported.name=${namesPattern(MODEL_CALL_IMPORT_NAMES)}]`,
+  `ExportSpecifier[local.name=${MODEL_CALL_NAME}]`,
+].map((selector) => ({ selector, message: MODEL_CALL_MESSAGE }));
+
+// Who may import a provider. The Anthropic SDK is imported by its generator
+// alone (bin/lib/generators/anthropic.ts), and a generator by the provider door
+// alone (bin/lib/anthropic.ts), so a second route to a provider needs an import
+// that is refused here, whatever name it then calls. llm-config.ts reads one
+// constant from the OpenAI generator, the default address of an
+// OpenAI-compatible server. A type-only import cannot call anything.
+// It is a rule of its own, so that no block's restatement of no-restricted-imports drops it.
+const SDK_IMPORT_PATTERN = {
+  group: ['@anthropic-ai/sdk', '@anthropic-ai/sdk/**'],
+  allowTypeImports: true,
+  message: 'Only bin/lib/generators/anthropic.ts imports the Anthropic SDK: it builds the client on the http.ts chokepoint. Every model call reaches it through runAgentAction.',
+};
+const GENERATOR_IMPORT_PATTERN = {
+  group: ['**/generators/*'],
+  allowTypeImports: true,
+  message: "Only bin/lib/anthropic.ts imports a provider's generator (complete() hands it the request). Every model call goes through runAgentAction.",
+};
+const PROVIDER_IMPORTS = (...patterns) => ['error', { patterns }];
+// The import rule sees static imports only; a lazy import of either is refused
+// here, wherever it is (nobody imports a provider lazily today).
+const PROVIDER_IMPORT_SYNTAX = [
+  { selector: 'ImportExpression[source.value=/^@anthropic-ai/]', message: SDK_IMPORT_PATTERN.message },
+  { selector: 'ImportExpression[source.value=/generators/]', message: GENERATOR_IMPORT_PATTERN.message },
+];
+
+// A block that sets no-restricted-syntax replaces the whole list the block
+// before it set, so a ban kept there is dropped by every block that restates the
+// list (the home-folder, DOI and read exemptions below do). These two bans are
+// therefore ESLint's own no-restricted-syntax under ids of their own, which no
+// block's restatement reaches: the whole of a file's exemption from one is
+// naming its id (MODEL_CALL_FILES). tests/one-path.test.ts lints every shipped
+// file for both.
+const restrictedSyntax = builtinRules.get('no-restricted-syntax');
+const ONE_PATH_PLUGIN = { rules: { 'no-model-call': restrictedSyntax, 'no-provider-import': restrictedSyntax } };
+
 export default [
   ...tseslint.configs.recommended,
 
@@ -170,6 +234,7 @@ export default [
   // FS_READ_PROPERTIES).
   {
     files: ['bin/**/*.ts', 'mcp/**/*.ts', 'hooks/**/*.ts'],
+    plugins: { pensmith: ONE_PATH_PLUGIN },
     rules: {
       'no-restricted-imports': ['error', {
         paths: [...HTTP_PATHS, ...PDF_PARSE_PATHS, CITATION_JS_PATH],
@@ -177,6 +242,24 @@ export default [
       }],
       'no-restricted-syntax': ['error', ...CHOKEPOINT_SYNTAX, ...FS_READ_SYNTAX],
       'no-restricted-properties': ['error', ...FS_READ_PROPERTIES],
+      '@typescript-eslint/no-restricted-imports': PROVIDER_IMPORTS(SDK_IMPORT_PATTERN, GENERATOR_IMPORT_PATTERN),
+      'pensmith/no-model-call': ['error', ...MODEL_CALL_SYNTAX],
+      'pensmith/no-provider-import': ['error', ...PROVIDER_IMPORT_SYNTAX],
+    },
+  },
+
+  // === One path for a model's text: the files that may still call a model ===
+  // The list is scripts/model-call-sites.mjs. A file here keeps every other
+  // chokepoint of the block above and loses only the model-call rule.
+  { files: MODEL_CALL_FILES, rules: { 'pensmith/no-model-call': 'off' } },
+
+  // === One path for a model's text: the files that may import a provider ===
+  { files: ['bin/lib/generators/anthropic.ts'], rules: { '@typescript-eslint/no-restricted-imports': PROVIDER_IMPORTS(GENERATOR_IMPORT_PATTERN) } },
+  { files: ['bin/lib/anthropic.ts'], rules: { '@typescript-eslint/no-restricted-imports': PROVIDER_IMPORTS(SDK_IMPORT_PATTERN) } },
+  {
+    files: ['bin/lib/llm-config.ts'],
+    rules: {
+      '@typescript-eslint/no-restricted-imports': PROVIDER_IMPORTS(SDK_IMPORT_PATTERN, { ...GENERATOR_IMPORT_PATTERN, importNamePattern: '^(?!OPENAI_DEFAULT_BASE_URL$)' }),
     },
   },
 

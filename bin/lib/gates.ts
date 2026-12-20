@@ -368,9 +368,10 @@ export function yoloAnswer(record: GateRecord): string[] | null {
 /**
  * The step that owns `record`, as it is typed in a terminal: the command that
  * asks the question at its own prompt there, with the flags the decision was
- * kept under. An outline proposal kept under `--force` is asked by plain
- * `outline`, which applies it under the flags it was proposed with: before an
- * answer, `outline --force` drops it and asks a model for a new one.
+ * kept under. An outline proposal, or a table the user wrote that waits for
+ * approval, is asked by plain `outline`, which applies it under the flags it
+ * was proposed with: before an answer, `outline --yolo` approves what was
+ * kept, and `outline --force` drops a proposal and asks a model for a new one.
  */
 export function gateStep(record: GateRecord): { verb: (typeof GATE_VERBS)[GateName]; args: string[] } {
   const { args } = record;

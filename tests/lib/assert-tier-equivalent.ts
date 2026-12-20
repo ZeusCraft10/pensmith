@@ -7,6 +7,9 @@
 // This file owns ONLY the comparison + tolerance math + error-message shape.
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { filesUnder } from './files.js';
 
 export interface TierEquivalenceInput {
   mcpText: string;
@@ -56,4 +59,147 @@ export function assertEquivalent(
     ratio <= tolerance,
     `[${label}] prose-length tolerance exceeded — mcpLen=${mLen} cliLen=${cLen} ratio=${ratio.toFixed(3)} tolerance=${tolerance}`,
   );
+}
+
+// ---- the same journey in both tiers (D11) ----
+//
+// Tier 1 (the skill's loop inside Claude Code, tests/lib/tier1-sim.ts) and
+// Tier 2 (a terminal) are run on copies of one paper, and must leave the same
+// trace in ACTIONS.log and the same files in .paper/. What may differ is named
+// by the caller, with the reason: a difference no one named is a failure, and
+// so is a name for something that did not differ, so the list cannot grow
+// quietly or outlive its reason.
+
+/** A line of ACTIONS.log as parsed. */
+export type TraceLine = Record<string, unknown>;
+
+const KEPT = ['event', 'type', 'role', 'verb', 'args', 'section', 'attempt', 'prompt_sha256', 'problems', 'next', 'reason', 'code', 'option'];
+
+/**
+ * The part of a line two tiers must agree on: what was handed out or
+ * answered, to what, and how often. A line's time, its tier, whether a key was
+ * in the environment and an action's own id differ by nature. A gate's id is
+ * its name, the same in both tiers, so it is kept.
+ */
+export function traceOf(lines: readonly TraceLine[]): TraceLine[] {
+  return lines.map((line) => {
+    const kept: TraceLine = {};
+    for (const k of KEPT) if (k in line) kept[k] = line[k];
+    if (line['type'] === 'gate' || line['type'] === 'ack' || line['type'] === 'converse') kept['id'] = line['id'];
+    return kept;
+  });
+}
+
+/** Assert that `tier1` and `tier2` (lines of two ACTIONS.log files) are the same trace, line for line and in order. */
+export function assertSameTrace(tier1: readonly TraceLine[], tier2: readonly TraceLine[], label = 'trace'): void {
+  assert.deepEqual(traceOf(tier1), traceOf(tier2), `[${label}] the two tiers did not hand out and accept the same things`);
+}
+
+/** Something two papers may differ in, with where and why. */
+export interface LeftOutName {
+  /** A JSON field's name, or the start of a markdown section's `## ` heading. */
+  name: string;
+  /** The path under .paper/ it is left out in, or the start of it (a folder); everywhere when absent. */
+  in?: string;
+  /**
+   * A field is left out of the file's own top-level object (of each line of a
+   * log) only, so a field of that name nested deeper down is compared. Without
+   * it a name such as `id` would also hide a meaningful `id` a later record nests.
+   */
+  topLevel?: boolean;
+  why: string;
+}
+
+/** What two papers may differ in, each entry with the reason it may. */
+export interface LeftOut {
+  /** Files, by path under .paper/, not compared at all (a trace has its own comparison). */
+  files: Record<string, string>;
+  /** Fields of a JSON file or of a log's lines, dropped wherever they occur there (or at the top only, when the entry says so). */
+  fields: LeftOutName[];
+  /** Markdown sections, dropped from the .md files there and from the string fields of the .json files there. */
+  sections: LeftOutName[];
+  /** Why eight hex digits at the end of a .json file's name, which a random id puts there, are not compared: such files are paired by what comes before. */
+  ids: string;
+}
+
+const hexIdSuffix = /-[0-9a-f]{8}(\.json)$/;
+
+/** What was left out while comparing. */
+interface Dropped { fields: Set<LeftOutName>; sections: Set<LeftOutName> }
+
+/** The entries of `names` that apply to the file `rel`. */
+const applying = (names: readonly LeftOutName[], rel: string): LeftOutName[] => names.filter((n) => n.in === undefined || rel.startsWith(n.in));
+
+/** `text` without its `## ` sections that `names` call for. */
+function withoutSections(text: string, names: readonly LeftOutName[], dropped: Dropped): string {
+  return text.split(/(?=^## )/m).filter((part) => {
+    const name = names.find((n) => part.startsWith(`## ${n.name}`));
+    if (name !== undefined) dropped.sections.add(name);
+    return name === undefined;
+  }).join('');
+}
+
+/** `value` without the fields, and its strings without the sections, that the entries of `left` for its file call for. */
+function reduced(value: unknown, rel: string, left: LeftOut, dropped: Dropped): unknown {
+  const fields = applying(left.fields, rel);
+  const sections = applying(left.sections, rel);
+  const walk = (v: unknown, depth: number): unknown => {
+    if (typeof v === 'string') return withoutSections(v, sections, dropped);
+    if (Array.isArray(v)) return v.map((x) => walk(x, depth + 1));
+    if (v !== null && typeof v === 'object') {
+      return Object.fromEntries(Object.entries(v).flatMap(([k, x]): Array<[string, unknown]> => {
+        const named = fields.find((f) => f.name === k && (f.topLevel !== true || depth === 0));
+        if (named !== undefined) dropped.fields.add(named);
+        return named === undefined ? [[k, walk(x, depth + 1)]] : [];
+      }));
+    }
+    return v;
+  };
+  return walk(value, 0);
+}
+
+/** A file's content as compared: parsed JSON or JSON lines reduced, markdown without the named sections, else its text. */
+function comparedForm(file: string, rel: string, left: LeftOut, dropped: Dropped): unknown {
+  const text = readFileSync(file, 'utf8');
+  if (file.endsWith('.json')) return reduced(JSON.parse(text), rel, left, dropped);
+  if (file.endsWith('.log') || file.endsWith('.jsonl')) return text.split('\n').filter(Boolean).map((l) => reduced(JSON.parse(l), rel, left, dropped));
+  if (file.endsWith('.md')) return withoutSections(text, applying(left.sections, rel), dropped);
+  return text;
+}
+
+/** The files of the folder `.paper/` of the paper at `root`, by their path under it (an id's eight hex digits taken off). */
+function paperFiles(root: string): Map<string, string> {
+  const dir = path.join(root, '.paper');
+  const out = new Map<string, string>();
+  for (const f of filesUnder(dir)) {
+    const name = path.relative(dir, f).split(path.sep).join('/').replace(hexIdSuffix, '$1');
+    assert.ok(!out.has(name), `${name}: two files of ${root} are named alike once their ids are taken off, so they cannot be paired`);
+    out.set(name, f);
+  }
+  return out;
+}
+
+/**
+ * Assert that the folders `.paper/` of `tier1` and `tier2` hold the same
+ * files with the same content, but for what `left` names. Each name in
+ * `left` must be of something that was left out: a file one of the two has, a
+ * field or a section that was found and dropped.
+ */
+export function assertSamePaper(tier1: string, tier2: string, left: LeftOut, label = 'paper'): void {
+  const a = paperFiles(tier1);
+  const b = paperFiles(tier2);
+  const hadId = [...a.values(), ...b.values()].some((f) => hexIdSuffix.test(f));
+  for (const name of Object.keys(left.files)) {
+    assert.ok(a.has(name) || b.has(name), `[${label}] ${name} is left out and neither paper has it: ${left.files[name]}`);
+    a.delete(name);
+    b.delete(name);
+  }
+  assert.deepEqual([...a.keys()].sort(), [...b.keys()].sort(), `[${label}] the two papers do not hold the same files`);
+  const dropped: Dropped = { fields: new Set(), sections: new Set() };
+  for (const [rel, file] of a) {
+    assert.deepEqual(comparedForm(file, rel, left, dropped), comparedForm(b.get(rel)!, rel, left, dropped), `[${label}] ${rel} differs`);
+  }
+  assert.ok(hadId, `[${label}] file names are paired without their ids and no file has one: ${left.ids}`);
+  for (const f of left.fields) assert.ok(dropped.fields.has(f), `[${label}] the field ${f.name} is left out${f.in === undefined ? '' : ` of ${f.in}`} and no file there holds it: ${f.why}`);
+  for (const sec of left.sections) assert.ok(dropped.sections.has(sec), `[${label}] the section "${sec.name}" is left out${sec.in === undefined ? '' : ` of ${sec.in}`} and no file there holds it: ${sec.why}`);
 }

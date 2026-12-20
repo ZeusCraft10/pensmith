@@ -237,6 +237,15 @@ function readMdOutline(root: string, md: string): OutlineRead {
 }
 
 /**
+ * The outline file the paper's section list is read from, as an action lists
+ * it among its inputs: OUTLINE.json, or the OUTLINE.md table where there is
+ * no OUTLINE.json. Undefined when there is neither.
+ */
+export function outlineListFile(root: string): string | undefined {
+  return [paperOutlineFile(root), path.join(paperDir(root), 'OUTLINE.md')].find((f) => existsSync(f));
+}
+
+/**
  * The paper's section list. Never throws (except to refuse a link out of
  * .paper/): a missing, placeholder, hand-edited or unusable outline is
  * reported, with the reason, instead.
