@@ -352,6 +352,13 @@ test('the skill says what to do with each type of action next --json hands out t
   assert.match(gate, /exactly[^.]*`ask`/, 'with the question exactly as it was issued');
   assert.match(gate, /gate\s+answer[^.]*`ref`/, 'and the answer goes back with the gate answer command and its ref');
 
+  // Questions for the user: asked in conversation, never answered for them, and the file they are written to may cost the user a permission question.
+  const converse = loop.slice(loop.search(/For a\s+`converse`\s+action/)).replace(/\s+/g, ' ');
+  assert.match(converse, /Never answer for them/, 'the questions are the user\'s to answer');
+  assert.match(converse, /`suggestion` is an offer[^.]*only if the user says yes/, 'a suggestion is taken only when the user says yes to it');
+  assert.match(converse, /`answers_file`[^.]*Write tool[^.]*`submit`/, 'the answers are written to the action\'s file, and then submitted');
+  assert.match(converse, /may ask the user's permission before it saves that file: it holds only their own answers/, 'Claude Code may ask before the answers file is saved, and the file holds only the user\'s own answers');
+
   // Until the skill starts the worker, a model's work and the submit of its answer are not done here. Nothing of
   // the work is read into this session, which holds Bash; no agent is started; the user is sent to a terminal,
   // where the step that is kept open is drafted.

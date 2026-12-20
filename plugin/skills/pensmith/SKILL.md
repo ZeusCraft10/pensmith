@@ -59,15 +59,28 @@ expected: keep the spelling and let them answer.
    can make is waiting: show them what the files listed in `show` say, ask them
    with AskUserQuestion using exactly the action's `ask`, then run the gate
    answer command with the action's `ref` and the label they chose. Never choose
-   for them. For an `agent` action, or a `run` action whose verb is `submit`,
-   the work is the paper's outline, research's search scopes or its screening of the sources found, or a section's plan or draft, which this alpha does not write here yet. Do
+   for them. For a `converse` action, questions only the user can answer are
+   waiting (intake's: the assignment, then the answers about the paper). Ask
+   them in conversation in the `questions`' own words, with a question's
+   `options` where it has them. A `suggestion` is an offer: show it as one,
+   and put it in the answers only if the user says yes to it. Never answer for
+   them. Then write one JSON object that maps each question's `id` to the
+   user's own answer, as text, for every question of the action, to the file
+   the action's `answers_file` names, with the Write tool, and run the command
+   above with `submit` and the action's `id`. Claude Code may ask the user's permission
+   before it saves that file: it holds only their own answers. If the submit
+   refuses, it names the questions to ask again: ask those, write the whole
+   object again and submit again, and change nothing the user said. For an
+   `agent` action, or a `run` action whose verb is `submit`,
+   the work is the paper's outline, research's search scopes or its screening of the sources found, intake's suggestions for the user's answers, or a section's plan or draft, which this alpha does not write here yet. Do
    not read the action's `brief` or `output` file, or anything under
    `.paper/work/` or `.paper/actions/`, do not start a subagent, and do not run
    the submit. Tell the user in one or two plain sentences that proposing the
    outline or the search scopes, screening the sources research found, or
-   planning or drafting a section, inside Claude Code is not finished yet and
+   planning or drafting a section, or making suggestions for the answers of a new paper, inside Claude Code is not finished yet and
    that the step is kept open: pensmith research (for a `topic-disambiguator`
-   or a `source-evaluator` action), pensmith outline (for an
+   or a `source-evaluator` action), pensmith new (for an `intake-clarifier`
+   action), pensmith outline (for an
    `outline-author` action), or pensmith plan or pensmith write with the
    section's number (for a `section-planner` or a `section-drafter` one),
    typed in their own terminal with an API key set as the README says, does
