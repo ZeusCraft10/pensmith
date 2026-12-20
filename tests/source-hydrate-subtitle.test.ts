@@ -49,3 +49,33 @@ test('a page whose title is another work\'s is refused with the work\'s whole ti
   const own = `<html><head><meta name="citation_doi" content="${DOI}"><meta name="citation_title" content="${WHOLE.replace('&', '&amp;')}"></head></html>`;
   assert.equal((await hydrateFromPage(own)).kind, 'found');
 });
+
+// The title search compares a hit's whole title with the PDF's, as the printed
+// DOI does: a PDF that prints no DOI is still that work when Crossref's hit
+// for its title is the work, subtitle sent with a character reference.
+test('a PDF with no DOI is the Crossref hit whose whole title it prints, when the subtitle is sent with a character reference', async () => {
+  const message = {
+    DOI,
+    title: ['Teasing and the school'],
+    subtitle: ['Bullying &amp; Health'],
+    author: [{ family: 'Roe', given: 'Jane' }, { family: 'Doe', given: 'John' }],
+    issued: { 'date-parts': [[2020]] },
+  };
+  agent().get('https://api.crossref.org')
+    .intercept({ path: (p) => p.startsWith('/works?query='), method: 'GET' })
+    .reply(200, JSON.stringify({ status: 'ok', message: { items: [message] } }), { headers: JSON_HEADERS })
+    .persist();
+  const h = await hydrateFromText([WHOLE, 'Jane Roe and John Doe'].join('\n'));
+  assert.equal(h.kind, 'found', h.kind === 'none' ? h.reason : '');
+  assert.equal(h.kind === 'found' ? h.candidate.title : '', WHOLE);
+  assert.match(h.kind === 'found' ? h.via : '', /a Crossref title search/);
+});
+
+// The gate is the whole title as Pass 1 holds it: a page that prints the doubled
+// title the join used to make is not the work's page.
+test('a page titled with the subtitle twice is not the work\'s page', async () => {
+  crossrefHolds();
+  const doubled = `${WHOLE.replace('&', '&amp;')}: Bullying &amp;amp; Health`;
+  const html = `<html><head><meta name="citation_doi" content="${DOI}"><meta name="citation_title" content="${doubled}"></head></html>`;
+  assert.equal((await hydrateFromPage(html)).kind, 'none');
+});

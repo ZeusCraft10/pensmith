@@ -139,3 +139,21 @@ test(`${ADAPTER}.fetchById() and lookupArxiv() keep every author of a record who
   const texts = found.kind === 'found' ? found.record.authors.map((a: { text?: string }) => a.text) : [];
   assert.deepEqual(texts, ['Anneke Ruiter', "Joost in 't Veld", 'Lotte Brandsma']);
 });
+
+// candidateFromArxiv is exported and takes any ArxivEntry, so it cuts the list
+// itself: an entry whose authors still hold the pieces of an affiliation (one
+// that did not come through the feed's parser) gives the people only.
+test(`${ADAPTER}.candidateFromArxiv() cuts the affiliation pieces from the authors of an entry it is given`, async () => {
+  const { candidateFromArxiv } = await import(`../../bin/lib/sources/${ADAPTER}.js`);
+  const entry = {
+    id: 'http://arxiv.org/abs/2412.88888v1',
+    title: 'A synthetic paper',
+    published: '2024-12-20T10:00:00Z',
+    updated: undefined,
+    authors: ['Jane Smith', 'Chair of Physics', '8700', 'Austria.'],
+    doi: undefined,
+    summary: undefined,
+  };
+  const c = candidateFromArxiv(entry);
+  assert.deepEqual(c?.authors, ['Smith, Jane'], c?.authors.join(' | '));
+});
