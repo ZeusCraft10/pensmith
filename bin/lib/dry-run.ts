@@ -123,8 +123,12 @@ export function describeNext(resolved: Pick<Resolved, 'action' | 'decision' | 'q
     }
     case 'ack':
       return nothing(`your own reason for keeping a retracted source in section ${action.subject.section}, which whoever runs the loop asks you for.`);
-    case 'converse':
-      return nothing(`questions for you to answer in conversation (${action.topic}).`);
+    case 'converse': {
+      // In a terminal the questions are asked at the prompt of the step that owns them, so that step is the one to type.
+      const asks = tier === 2 ? stepOf(action) : null;
+      if (asks) return { lead: `${LEAD} the next step is ${typedStep(asks)}, because ${resolved.decision?.why ?? `questions for you are waiting (${action.topic})`}.`, step: asks };
+      return nothing(`questions for you to answer in conversation (${action.topic}), which whoever runs the loop asks you.`);
+    }
     default: {
       const unknown: never = action;
       throw new Error(`a dry run has no words for the action ${JSON.stringify(unknown)}`);
@@ -217,10 +221,17 @@ function accountOf(target: DryRunTarget, paperRoot: string, tier: Tier): StepAcc
       return {
         command,
         summary: 'Start a paper: keep the assignment, ask the intake questions, save the answers.',
-        reads: [typeof args['from'] === 'string' ? args['from'] : 'the assignment (assignment.* in this folder, or asked for)'],
+        reads: [typeof args['from'] === 'string' ? args['from'] : 'the assignment (assignment.* in this folder, or asked for)', paper('INTAKE.pending.json')],
         writes: [
           paper('PROJECT.md'), paper('INTAKE.json'), paper('INTAKE.md'), paper('STATE.json'),
           paper('config.toml'), paper('.gitignore'), 'the global list of papers',
+          // What a run that stops for answers keeps, what a redaction of personal information sets aside, the style profile
+          // of a run given writing samples (and the global record of them), and what a start over moves.
+          `${paper('INTAKE.pending.json')} (the questions and the answers given so far, until the intake is saved)`,
+          `${paper('INTAKE.raw.local')} (with --pii-redact: the assignment as it was, kept out of git)`,
+          `${paper('STYLE.json')} (with --style-samples) and the global record of the writing samples`,
+          `${paper('intake-replaced')}/ (with --force: the intake it replaces)`,
+          briefAndRecord('the intake clarifier'),
         ],
         model: '1 call (intake clarifier), unless every answer is given',
         network: [MODEL_PROVIDER],
