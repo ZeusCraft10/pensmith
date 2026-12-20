@@ -18,9 +18,9 @@ export type Answers = Partial<Record<QuestionId, string | number>>;
  * assignment, its redaction) and what intake saves when it completes, so an
  * answering run that leaves them out must not lose them.
  *
- * Any other string entry is a setting the verb gives config.toml's [project]
- * table as it is (see `projectEntries`); the verb that took it checked it,
- * and what reads it back checks it again.
+ * Any other string entry is a setting the CLI took (see `ProjectSettingRules`).
+ * The file is in the user's folder, so it is kept only if it is a plain word
+ * under a plain name, and it reaches config.toml only through the rules.
  */
 export interface RunSettings {
   pii_redaction?: boolean;
@@ -28,17 +28,35 @@ export interface RunSettings {
   [project: string]: string | boolean | undefined;
 }
 
-/** Settings the intake treats itself, so they are not [project] entries kept as they came. */
+/**
+ * The settings of config.toml's [project] table that the CLI tier owns, each
+ * with the values it takes. The library names none of them: the verb that
+ * took a setting, and `submit`, hand the rules in, and intake writes only what
+ * they allow. A caller that hands in none writes none.
+ */
+export type ProjectSettingRules = Readonly<Record<string, readonly string[]>>;
+
+/** Settings the intake treats itself, so they are not entries kept as they came. */
 const OWN_SETTINGS: ReadonlySet<string> = new Set(['pii_redaction', 'style_samples', 'citation_style']);
 const SETTING_KEY = /^[a-z][a-z0-9_]{0,31}$/;
 const SETTING_VALUE = /^[a-z][a-z0-9_-]{0,31}$/;
 
-/** The [project] entries among the settings: plain words under plain names, none that intake sets itself. */
-export function projectEntries(settings: RunSettings): Record<string, string> {
+/** The entries among the settings that can be kept for the CLI's rules: plain words under plain names, none that intake sets itself. */
+function plainEntries(settings: RunSettings): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(settings)) {
     if (OWN_SETTINGS.has(k) || !SETTING_KEY.test(k)) continue;
     if (typeof v === 'string' && SETTING_VALUE.test(v)) out[k] = v;
+  }
+  return out;
+}
+
+/** The [project] entries `settings` gives that `rules` allow: a setting they name, with a value they list. */
+export function projectEntries(settings: RunSettings, rules: ProjectSettingRules): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [name, values] of Object.entries(rules)) {
+    const v = settings[name];
+    if (typeof v === 'string' && values.includes(v)) out[name] = v;
   }
   return out;
 }
@@ -60,7 +78,7 @@ export function readKeptSettings(cwd: string): RunSettings {
   const v = readPendingJson(cwd)?.['settings'];
   if (v === null || typeof v !== 'object') return {};
   const s = v as Record<string, unknown>;
-  const out: RunSettings = projectEntries(s as RunSettings);
+  const out: RunSettings = plainEntries(s as RunSettings);
   if (typeof s['pii_redaction'] === 'boolean') out.pii_redaction = s['pii_redaction'];
   if (typeof s['style_samples'] === 'string' && s['style_samples'].trim()) out.style_samples = s['style_samples'].trim();
   return out;

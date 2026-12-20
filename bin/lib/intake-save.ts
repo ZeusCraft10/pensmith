@@ -13,7 +13,7 @@ import { configuredStyle } from './citation-style.js';
 import { setConfigValues } from './config-edit.js';
 import { registerPaperInGlobalLibrary } from './global-library.js';
 import { resolvePaperMeta, storableAnswers } from './intake-request.js';
-import { projectEntries, type Answers, type RunSettings } from './intake-pending.js';
+import { projectEntries, type Answers, type ProjectSettingRules, type RunSettings } from './intake-pending.js';
 import { intakeFromAnswers, renderIntakeMd, type Intake, type QuestionId } from './intake-record.js';
 import { paperConfigFile, paperDir, paperIntakeFile, paperIntakePendingFile } from './paths.js';
 import { initState, loadState, StateAlreadyExistsError } from './state.js';
@@ -96,6 +96,8 @@ export interface SaveInput {
   answers: Answers;
   /** The options an earlier run kept, and the ones this run was given. */
   settings: RunSettings;
+  /** The [project] settings of `settings` that are written, as the CLI tier names them; an entry they do not allow is dropped. */
+  projectRules: ProjectSettingRules;
   piiRedact: boolean;
   /** A paper already here that this run does not start over: its citation style is only written where config.toml holds none. */
   keepsPaper: boolean;
@@ -107,7 +109,7 @@ export interface SaveInput {
  * the global list, and the style profile when it was asked for.
  */
 export async function saveIntake(root: string, input: SaveInput, io: Io): Promise<{ intake: Intake; intakeMd: string }> {
-  const { answers, settings, piiRedact, keepsPaper } = input;
+  const { answers, settings, projectRules, piiRedact, keepsPaper } = input;
   const intake = intakeFromAnswers(storableAnswers(answers, piiRedact) as Record<QuestionId, string | number>);
   await atomicWriteFile(paperIntakeFile(root), JSON.stringify(intake, null, 2) + '\n');
   const intakeMd = path.join(paperDir(root), 'INTAKE.md');
@@ -127,7 +129,7 @@ export async function saveIntake(root: string, input: SaveInput, io: Io): Promis
   // reads first), unless config.toml holds none.
   const project: Record<string, string | boolean> = {};
   if (!keepsPaper || configuredStyle(root) === null) project['citation_style'] = intake.citation_style;
-  Object.assign(project, projectEntries(settings));
+  Object.assign(project, projectEntries(settings, projectRules));
   if (settings.pii_redaction !== undefined) project['pii_redaction'] = settings.pii_redaction;
   const configFile = paperConfigFile(root);
   const notWritten = await setConfigValues(configFile, 'project', project);

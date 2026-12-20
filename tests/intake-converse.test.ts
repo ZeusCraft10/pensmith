@@ -409,6 +409,37 @@ test('the options a terminal `new` kept while it waited for answers reach config
   assert.match(config, new RegExp(`^citation_style = "${INTAKE_ANSWERS.citation_style}"$`, 'm'), 'the style is the answer, not the kept entry');
 });
 
+test('only the [project] settings the CLI owns reach config.toml, with a value it allows, whichever way the intake is saved', () => {
+  /** A paper whose terminal `new` kept its questions, with `settings` written into the pending file as a person could by hand, and the intake then saved the way `way` says. */
+  function savedWith(settings: Record<string, unknown>, way: 'the conversation' | 'a terminal'): string {
+    const { root } = withOpenClarifier();
+    const kept = cli(root, ['new'], { PENSMITH_NO_LLM: '1' });
+    assert.equal(kept.status, 3, kept.stdout + kept.stderr);
+    const file = join(root, '.paper', 'INTAKE.pending.json');
+    writeFileSync(file, JSON.stringify({ ...(JSON.parse(readFileSync(file, 'utf8')) as object), settings }, null, 2));
+    if (way === 'the conversation') {
+      const ask = asConverse(next(root));
+      answerWith(ask, ANSWERS);
+      const accepted = submit(root, ask.id);
+      assert.equal(accepted.status, 0, accepted.stdout + accepted.stderr);
+    } else {
+      const saved = cli(root, ['new', '--answers', JSON.stringify(ANSWERS)], {});
+      assert.equal(saved.status, 0, saved.stdout + saved.stderr);
+    }
+    return readFileSync(join(root, '.paper', 'config.toml'), 'utf8');
+  }
+
+  for (const way of ['the conversation', 'a terminal'] as const) {
+    // `title` and `class` name the paper in its list and in PROJECT.md, and the rest are words nothing here asked for.
+    const config = savedWith({ goal: 'zzz', title: 'evil', class: 'k', foo: 'bar', yolo: 'true' }, way);
+    assert.doesNotMatch(config, /^(goal|title|class|foo|yolo) =/m, `${way}: a setting the CLI does not own, or a value it does not allow, is not written:\n${config}`);
+    assert.match(config, new RegExp(`^citation_style = "${INTAKE_ANSWERS.citation_style}"$`, 'm'), `${way}: what intake writes itself is written`);
+  }
+  const allowed = savedWith({ goal: 'both', foo: 'bar' }, 'a terminal');
+  assert.match(allowed, /^goal = "both"$/m, 'a goal the CLI allows is written');
+  assert.doesNotMatch(allowed, /^foo =/m);
+});
+
 // ---- the stop where the guard would refuse the answers file ----
 
 test('in a paper kept beneath another folder named .paper the answers file is not asked for: the guard would refuse the write', () => {

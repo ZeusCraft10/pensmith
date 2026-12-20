@@ -35,6 +35,7 @@
 import path from 'node:path';
 import { removePath } from '../atomic-write.js';
 import { deepEqual } from '../deep-equal.js';
+import type { ProjectSettingRules } from '../intake-pending.js';
 import { checkModelJson } from '../schemas/model-json.js';
 import { sha256 } from '../verify/verification-record.js';
 import { ASK_AGAIN, OUTPUT_WORDS, readAnswerFile, withoutAskAgain, type OutputRead, type SubmitRefusalCode } from './answer-file.js';
@@ -209,10 +210,10 @@ function judge(role: Role, paperRoot: string, record: ActionRecord, context: unk
  * Two calls for one action run one after the other, and only the first can
  * apply.
  */
-export async function submitAction(paperRoot: string, id: string): Promise<SubmitOutcome> {
+export async function submitAction(paperRoot: string, id: string, projectRules: ProjectSettingRules = {}): Promise<SubmitOutcome> {
   const root = path.resolve(paperRoot);
   // The answers to a question put to the user are not a model's answer, and take no record: the paper says what is asked.
-  if (isConverseId(id)) return submitConverse(root, id);
+  if (isConverseId(id)) return submitConverse(root, id, projectRules);
   const UNKNOWN = refused('unknown_action', `no action has this id. ${ASK_AGAIN}`);
   const found = readActionRecord(root, id);
   if (found === null) return UNKNOWN;

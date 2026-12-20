@@ -99,6 +99,7 @@ import {
 import { saveIntake, terminalIo } from '../lib/intake-save.js';
 import { clarifierNeeded } from '../lib/intake-stage.js';
 import { sha256 } from '../lib/verify/verification-record.js';
+import { GOALS, PROJECT_SETTING_RULES } from './goal-config.js';
 
 // The seams and checks the tests reach by this verb's own module.
 export { __setInterpolateForTest, assertAssignmentFileIsMeant };
@@ -136,7 +137,6 @@ export async function askInTerminal(q: Question, invalid?: string, opts: AskOpti
   }
 }
 
-const GOALS = ['draft', 'learning', 'both'] as const;
 
 /** The options a run that stops for answers keeps for the answering run (RunSettings, and the thesis in PROJECT.md). */
 const KEPT_OPTIONS = '--goal, --pii-redact, --thesis, --style-samples';
@@ -701,7 +701,7 @@ export const intakeCommand = defineCommand({
     }
 
     // ── 4. Save. ──
-    const { intake } = await saveIntake(root, { answers, settings, piiRedact, keepsPaper }, terminalIo);
+    const { intake } = await saveIntake(root, { answers, settings, projectRules: PROJECT_SETTING_RULES, piiRedact, keepsPaper }, terminalIo);
     // The stream may have handed out the clarifier before this terminal was given every answer. With the intake saved that work
     // is refused, so its open action is closed here and `next --json` goes on to research, not to a stop about work nobody wants.
     await closeRefusedWork(root, CLARIFIER);

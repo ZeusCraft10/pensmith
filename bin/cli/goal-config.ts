@@ -6,12 +6,22 @@
 // the hook make the same decision. Kept apart from goal.ts so the hook's bundle does not take
 // in the tutorial and library code the learning end-state needs.
 
+import type { ProjectSettingRules } from '../lib/intake-pending.js';
 import { configTableAfterMove } from '../lib/migrations/layout.js';
 import { readProjectConfig } from '../lib/project-config.js';
 import { resolveNextAction, type RouterDecision } from '../lib/router.js';
 
-/** The paper's goal: a draft, learning the topic, or both. */
-export type Goal = 'draft' | 'learning' | 'both';
+/** The goals a paper can be set to: a draft, learning the topic, or both. */
+export const GOALS = ['draft', 'learning', 'both'] as const;
+export type Goal = (typeof GOALS)[number];
+
+/**
+ * The settings of config.toml's [project] table that this tier owns, besides
+ * the ones intake treats itself, each with the values it takes. Intake
+ * (a library that stays goal-unaware) writes a kept setting only if these
+ * name it and list its value.
+ */
+export const PROJECT_SETTING_RULES: ProjectSettingRules = { goal: GOALS };
 
 /**
  * Read the educator-mode `goal` from .paper/config.toml `[project] goal`. Best-effort:

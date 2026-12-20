@@ -34,7 +34,7 @@ import {
   type Question,
   type QuestionId,
 } from '../intake-record.js';
-import { readKeptSettings, readPending, type Answers } from '../intake-pending.js';
+import { readKeptSettings, readPending, type Answers, type ProjectSettingRules } from '../intake-pending.js';
 import { keepStartingAssignment, resolvePaperMeta, resolvePiiRedact } from '../intake-request.js';
 import { saveIntake, type Io } from '../intake-save.js';
 import { intakeStage, type IntakeStage } from '../intake-stage.js';
@@ -188,9 +188,10 @@ const quietIo: Io = { out: () => undefined, err: (text) => void process.stderr.w
  * action the paper is at now takes answers: one that was handed out for
  * questions since answered or changed is superseded. Nothing is taken unless
  * every question of the action is answered and each answer is one `new`
- * would take.
+ * would take. `projectRules` are the [project] settings the CLI tier owns,
+ * which are written to config.toml if an earlier run kept them.
  */
-export async function submitConverse(root: string, id: string): Promise<ConverseOutcome> {
+export async function submitConverse(root: string, id: string, projectRules: ProjectSettingRules): Promise<ConverseOutcome> {
   return withLock(paperIntakePendingFile(root), async () => {
     const now = currentConverse(root);
     if (now === null || now.action.id !== id) {
@@ -235,7 +236,7 @@ export async function submitConverse(root: string, id: string): Promise<Converse
     }
     if (problems.length > 0) return refused('answers_refused', `the answers were not taken: ${problems.join('; ')}. ${TRY_AGAIN}`);
 
-    const counts = await apply(root, stage, assignment, checked);
+    const counts = await apply(root, stage, assignment, checked, projectRules);
     // The answers are the paper's now, and the user's words do not stay in the work folder.
     await removePath(path.dirname(action.answers_file), { recursive: true });
     await recordAnswered(root, { id: action.id, topic: action.topic });
@@ -244,7 +245,7 @@ export async function submitConverse(root: string, id: string): Promise<Converse
 }
 
 /** Make the answers part of the paper, as `new` does; the counts `submit` prints. */
-async function apply(root: string, stage: Asked, assignment: string, checked: Answers): Promise<Record<string, number>> {
+async function apply(root: string, stage: Asked, assignment: string, checked: Answers, projectRules: ProjectSettingRules): Promise<Record<string, number>> {
   if (stage.kind === 'assignment') {
     await keepStartingAssignment(root, assignment, resolvePaperMeta(root).name);
     const kept = readPending(root, null)?.answers ?? {};
@@ -253,6 +254,6 @@ async function apply(root: string, stage: Asked, assignment: string, checked: An
   // The answers kept for this assignment by an earlier run stand, and the ones just given are added.
   const answers: Answers = { ...readPending(root, stage.assignment)?.answers, ...checked };
   const settings = readKeptSettings(root);
-  await saveIntake(root, { answers, settings, piiRedact: resolvePiiRedact(root, settings.pii_redaction), keepsPaper: false }, quietIo);
+  await saveIntake(root, { answers, settings, projectRules, piiRedact: resolvePiiRedact(root, settings.pii_redaction), keepsPaper: false }, quietIo);
   return { answered: Object.keys(checked).length, open: 0 };
 }
