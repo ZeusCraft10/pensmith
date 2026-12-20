@@ -130,7 +130,7 @@ export function checkAnswer(id: QuestionId, raw: unknown): { ok: true; value: st
   }
 }
 
-const DEFAULT_QUESTIONS: Record<QuestionId, string> = {
+export const DEFAULT_QUESTIONS: Record<QuestionId, string> = {
   topic: 'In a short phrase, what is the paper about?',
   discipline: `Which discipline is it for? (${DISCIPLINES.join(', ')})`,
   length_words: 'How long should it be? (words, or pages)',
