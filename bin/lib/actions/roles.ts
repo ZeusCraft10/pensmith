@@ -283,7 +283,7 @@ const DRAFTER_REFUSALS: Record<DrafterRefusalCode, (n: number) => Refusal> = {
   }),
   already_drafted: (n) => ({
     reason: 'blocked',
-    why: 'the section is already drafted, and nothing was changed.',
+    why: 'the section is already drafted. Its draft is kept, and a request for a draft that was still open is closed.',
     userCan: [redo(n), continueOn()],
   }),
   plan_unusable: (n) => ({

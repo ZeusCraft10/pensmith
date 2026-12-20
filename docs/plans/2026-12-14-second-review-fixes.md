@@ -63,7 +63,7 @@ Added for this plan:
 
 ## Order and lanes
 
-**A third lane.** These tasks run in a lane of their own, beside the two Phase 2 lanes: the gates lane (P2-M1 and P2-T05b) and the core lane's T07b, T07c, T08 and T09, which are merged into the dev branch; the core lane takes T14, T15 and T10 next, with T11 and T19 in a second lane. The per-task "waits for" and "land before" lines below were written before those merges and stay as the history of the order. This lane branches from the dev branch and merges into it task by task, as the Phase 2 lanes do.
+**A third lane.** These tasks run in a lane of their own, beside the two Phase 2 lanes: the gates lane (P2-M1 and P2-T05b) and the core lane's T07b, T07c, T08 and T09, which are merged into the dev branch; the core lane's T14 and T15 are merged too and T10 is next, with T11 and T19 in a second lane. The per-task "waits for" and "land before" lines below were written before those merges and stay as the history of the order. This lane branches from the dev branch and merges into it task by task, as the Phase 2 lanes do.
 
 **How the waves are built.**
 - **Critical first.** The five tasks through which an invented quotation or citation, or a retracted work, reaches an export are in waves 1 to 5: R-grammar-1 (#0), R-verifier-2 (#1), R-verifier-1 (#29), R-drafting-1 (#78) and R-llm-1 (#126). Finding 126 is rated important, but it is ordered with the critical ones, because a retraction that lands after research is exported as if it had not happened.

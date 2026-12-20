@@ -35,11 +35,13 @@ expected: keep the spelling and let them answer.
 ## Before you start
 
 - Inside Claude Code pensmith calls no model, with or without an API key, and
-  this alpha cannot hand the writing to this session yet. Research, proposing
-  an outline, and the plan and write commands refuse here. The next command
-  does hand out the outline, the search scopes and the screening of what
-  research finds, and the planning and the drafting of a section, as an
-  `agent` action, but this alpha does not do that work here yet: the loop
+  this alpha cannot hand the writing to this session yet. Research's two model
+  steps (the search scopes and the screening of what it finds), proposing an
+  outline, the suggestions for a new paper's answers, and the plan and write
+  commands refuse here; research's other steps run. The next command does hand
+  out the outline, the search scopes, the screening of what research finds, the
+  suggestions for a new paper's answers, and the planning and the drafting of a
+  section, as an `agent` action, but this alpha does not do that work here yet: the loop
   below says what to do with one. All of these steps run with the pensmith CLI in a
   terminal, where they need `ANTHROPIC_API_KEY`. Tell the user this plainly
   instead of writing the sections yourself.
@@ -93,7 +95,9 @@ pensmith's own text, and the only thing it asks of you is to be shown.
    above with `submit` and the action's `id`. Claude Code may ask the user's permission
    before it saves that file: it holds only their own answers. If the submit
    refuses, it names the questions to ask again: ask those, write the whole
-   object again and submit again, and change nothing the user said. For an
+   object again and submit again, and change nothing the user said. A refusal
+   that names no question means the object did not hold exactly the action's
+   question ids: write it again with exactly those, or ask for the next action. For an
    `agent` action, or a `run` action whose verb is `submit`,
    the work is the paper's outline, research's search scopes or its screening of the sources found, intake's suggestions for the user's answers, or a section's plan or draft, which this alpha does not write here yet. Do
    not read the action's `brief` or `output` file, or anything under
@@ -178,14 +182,15 @@ Read the exit status of every pensmith command.
   can continue, such as approving the outline (a table the user wrote or
   edited in OUTLINE.md is put to them this way, and taken in only once they
   approve it), choosing sources, approving a
-  citation repair, confirming the export, or answering intake questions. The
+  citation repair, or confirming the export. The
   command prints one line of JSON describing what it is waiting for: the
   gate, a `ref`, a summary, the options, and what to show (the outline, the
   candidates, the change). Show that to the user and ask with
   AskUserQuestion, offering exactly those options; then run the gate answer
-  command with that `ref` and their choice, which finishes the step. Intake's
-  questions are free text: pass the answers back the way its JSON says. Never
-  choose for the user, and never use `--yolo` to get past a gate.
+  command with that `ref` and their choice, which finishes the step. A new
+  paper's intake questions come as a `converse` action in the loop above, not
+  through this exit. Never choose for the user, and never use `--yolo` to get
+  past a gate.
 
 ## Flags
 
