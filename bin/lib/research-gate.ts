@@ -10,7 +10,8 @@
 
 import { researchBinding } from './gate-binding.js';
 import { closeGate, gateStillApplies, openGate, readGate, writeGateArgs, type GateName, type GateRecord } from './gates.js';
-import { dropFound, fallbackScopes, researchStep, writeEvaluation, writeScopes, type CandidatesFile, type EvaluationFile, type ResearchStep, type Scope } from './research-store.js';
+import { readIntake } from './intake-record.js';
+import { dropFound, fallbackScopes, modelRoleOf, researchStep, ScopeSchema, writeEvaluation, writeScopes, type CandidatesFile, type EvaluationFile, type ResearchStep, type Scope } from './research-store.js';
 import { SourceCandidateSchema } from './schemas/source-candidate.js';
 import { z } from 'zod';
 
@@ -19,9 +20,7 @@ export const SCOPE_PENDING = 'research-scope';
 export const SOURCES_PENDING = 'research-candidates';
 
 /** What the scope decision keeps while it waits for the user. */
-export const ScopesKeptSchema = z.object({
-  scopes: z.array(z.object({ label: z.string().min(1), queries: z.array(z.string().min(1)).min(1) })).min(1),
-});
+export const ScopesKeptSchema = z.object({ scopes: z.array(ScopeSchema).min(1) });
 
 /** The candidates the sources decision keeps while it waits for the user. */
 export const KeptCandidatesSchema = z.object({
@@ -78,7 +77,7 @@ export function researchStage(root: string): ResearchStep['step'] {
 }
 
 /** Whether `stage` asks a model: it proposes the search scopes, or judges what was found. */
-export const asksAModel = (stage: ResearchStep['step']): boolean => stage === 'scopes' || stage === 'evaluate';
+export const asksAModel = (stage: ResearchStep['step']): boolean => modelRoleOf(stage) !== null;
 
 /** Keep the choice among `scopes` for the user. `queries` is the `--queries` it is asked under, if one was given. */
 export function openScopeGate(root: string, scopes: Scope[], queries?: string): Promise<GateRecord> {
@@ -109,9 +108,9 @@ export async function keepScopes(root: string, scopes: Scope[], opts: { fallback
   else await openScopeGate(root, scopes);
 }
 
-/** Keep the topic as the one scope, for when the disambiguator gave none that could be used. */
-export function keepFallbackScope(root: string, topic: string): Promise<void> {
-  return keepScopes(root, fallbackScopes(topic), { fallback: true });
+/** Keep the topic of the intake as the one scope, for when the disambiguator gave none that could be used. */
+export function keepFallbackScope(root: string): Promise<void> {
+  return keepScopes(root, fallbackScopes(readIntake(root)?.topic ?? ''), { fallback: true });
 }
 
 /**

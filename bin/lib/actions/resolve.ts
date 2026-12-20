@@ -24,10 +24,6 @@
 //   a --yolo the user typed approves  → run gate answer <ref>
 //   otherwise                         → gate: the question, built in show.ts
 //
-// Inside Claude Code a decision that only a step asking a model can apply
-// comes first as a stop that sends it to a terminal, answered or not (none is
-// at present: see APPLIED_WITH_A_MODEL in gates.ts).
-//
 // Inside Claude Code an answer that nothing can show was the user's is taken
 // only where a relayed one may be (gates.ts). The export is not such a
 // decision: with pensmith's hooks not running in the session, it gives a
@@ -83,12 +79,12 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { deepEqual } from '../deep-equal.js';
 import { gateAppliesNow } from '../gate-binding.js';
-import { appliedWithAModel, gateStep, insideCapture, listGates, terminalOnlyWords, yoloAnswer, type GateRecord, type IssuedQuestion, type IssuedTo } from '../gates.js';
+import { gateStep, insideCapture, listGates, terminalOnlyWords, yoloAnswer, type GateRecord, type IssuedQuestion, type IssuedTo } from '../gates.js';
 import { claudeSessionId, insideClaudeCode } from '../host.js';
 import { checkTable, tableKind, type TableProblemKind } from '../outline-gate.js';
 import { lastCheckedOutline, readOutline, type OutlineRead } from '../outline-read.js';
 import { paperDir, paperOutlineFile, sectionFolderName, sectionVerification, workFolderNames } from '../paths.js';
-import { researchStep } from '../research-store.js';
+import { MODEL_ROLES, modelRoleOf, researchStep } from '../research-store.js';
 import { decisionFlags, resolveNextAction, type DoneCode, type RouterDecision } from '../router.js';
 import { resolveSectionSlug } from '../section-slug.js';
 import type { Ux02Verb } from '../verbs.js';
@@ -421,8 +417,7 @@ async function retried(paperRoot: string, opts: ResolveActionOptions): Promise<R
     if (last) return { action: pendingFrom(last), section: null, decision };
   } else if (decision.verb === 'research') {
     // Research's two model steps, whichever of them it is at.
-    const at = researchStep(paperRoot).step;
-    const role = at === 'scopes' ? 'topic-disambiguator' : at === 'evaluate' ? 'source-evaluator' : null;
+    const role = modelRoleOf(researchStep(paperRoot).step);
     const last = role === null ? null : failedWork(paperRoot, role, null);
     if (last) return { action: pendingFrom(last), section: null, decision };
   } else if (decision.verb === 'write' || (decision.verb === 'plan' && decision.revise !== true)) {
@@ -634,9 +629,8 @@ function researchStepAction(paperRoot: string, decision: RouterDecision): Resolv
   const at = researchStep(paperRoot);
   switch (at.step) {
     case 'scopes':
-      return workOrFailure(paperRoot, decision, 'topic-disambiguator', null, false);
     case 'evaluate':
-      return workOrFailure(paperRoot, decision, 'source-evaluator', null, false);
+      return workOrFailure(paperRoot, decision, MODEL_ROLES[at.step], null, false);
     case 'search':
       return { action: run('research', [], 'The search scope is chosen, and the registries are not searched for it yet.'), section: null, decision };
     case 'choose-scope':
@@ -745,21 +739,6 @@ function shownFile(record: GateRecord, ask: Omit<IssuedQuestion, 'show'>, sectio
  */
 function gateActionFor(paperRoot: string, record: GateRecord, tier: 1 | 2, yolo: boolean): Resolved | null {
   const section = gateSection(paperRoot, record);
-  // Inside Claude Code a decision whose answer only a step that asks a model
-  // can apply is not asked there, and an answer to it is not finished there:
-  // that step would refuse, and be handed out again. Both go to a terminal.
-  if (tier === 1 && appliedWithAModel(record)) {
-    const step = gateStep(record);
-    return {
-      action: notMigrated(
-        `A decision about research is waiting (${record.id}). Research goes on from it by screening the sources it finds, which needs a model, ` +
-          'and the action stream cannot hand out that step yet. Until it can, the decision is answered and research is run in a terminal with a model configured.',
-        [inTerminal(step.verb, step.args)],
-      ),
-      section,
-      decision: null,
-    };
-  }
   const finish = (why: string): Resolved => ({ action: run('gate', ['answer', record.ref], why), section, decision: null });
   if (record.answer !== undefined) {
     return finish(`Your answer to a decision (${record.id}) is recorded, and the step it decides has not been finished with it.`);

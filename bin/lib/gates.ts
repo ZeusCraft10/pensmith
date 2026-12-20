@@ -108,21 +108,6 @@ const RELAYED_ANSWER_TAKEN: Readonly<Record<GateName, boolean>> = {
   export: false,
 };
 
-/**
- * The gates whose answer is applied by a step that asks a model. Inside
- * Claude Code pensmith calls no model, so such a decision would be neither
- * asked nor finished there; it would be sent to a terminal. None is at
- * present: a chosen scope is searched under by a step that asks no model, and
- * what the search finds is judged by an action a worker answers.
- */
-const APPLIED_WITH_A_MODEL: Readonly<Record<GateName, boolean>> = {
-  outline: false,
-  'research-scope': false,
-  'research-candidates': false,
-  revise: false,
-  export: false,
-};
-
 /** How an answer reached the engine. */
 export const CAPTURED_BY = ['terminal', 'command_line', 'hook', 'yolo', 'model_attested'] as const;
 export type CapturedBy = (typeof CAPTURED_BY)[number];
@@ -310,17 +295,12 @@ export function insideCapture(record: GateRecord): 'hook' | 'model_attested' | '
 
 /**
  * Whether a decision of `gate` is settled inside Claude Code while pensmith's
- * hooks keep no record of the session: Claude's relayed answer is taken, and
- * the step that applies it asks no model. The others go to a terminal. The
- * user documents name both lists, and tests/docs.test.ts holds them to this.
+ * hooks keep no record of the session: Claude's relayed answer is taken. The
+ * others go to a terminal. The user documents name both lists, and
+ * tests/docs.test.ts holds them to this.
  */
 export function settledInsideClaudeCode(gate: GateName): boolean {
-  return RELAYED_ANSWER_TAKEN[gate] && !APPLIED_WITH_A_MODEL[gate];
-}
-
-/** Whether the step that applies an answer to `record` asks a model (and so cannot finish inside Claude Code). */
-export function appliedWithAModel(record: GateRecord): boolean {
-  return APPLIED_WITH_A_MODEL[record.gate];
+  return RELAYED_ANSWER_TAKEN[gate];
 }
 
 /** The labels the question for `record` offers: its gate's, and for a choice of scope as many as there are scopes. */

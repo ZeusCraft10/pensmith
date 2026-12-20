@@ -2,7 +2,9 @@
 //
 // The schemas are written with zod's v4 API: a model is asked to follow the
 // JSON Schema made of them (bin/lib/schemas/model-json.ts), and the same
-// schema checks what comes back.
+// schema checks what comes back. That is why a scope's shape is written here
+// again and not taken from ScopeSchema (research-store.ts, zod 3): the two
+// describe the same {label, queries}.
 
 import { z } from 'zod/v4';
 
@@ -22,12 +24,9 @@ export type ScopesAnswer = z.infer<typeof ScopesAnswerSchema>;
  */
 export function scopeProblems(answer: ScopesAnswer): string[] {
   const seen = new Set<string>();
-  const problems: string[] = [];
-  for (const { label } of answer.scopes) {
-    if (seen.has(label) && !problems.some((p) => p.includes(JSON.stringify(label)))) problems.push(`more than one scope is labelled ${JSON.stringify(label)}; give each scope a label of its own`);
-    seen.add(label);
-  }
-  return problems;
+  const repeated = new Set<string>();
+  for (const { label } of answer.scopes) (seen.has(label) ? repeated : seen).add(label);
+  return [...repeated].map((label) => `more than one scope is labelled ${JSON.stringify(label)}; give each scope a label of its own`);
 }
 
 /** What the source evaluator returns: one verdict per candidate, by the id it was shown. */

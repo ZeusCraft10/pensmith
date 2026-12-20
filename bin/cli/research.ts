@@ -58,12 +58,12 @@ import { capturedByOf, recordApproval } from '../lib/approvals.js';
 import { readIntake } from '../lib/intake-record.js';
 import { isNoLlmMode } from '../lib/placeholder.js';
 import { RegistriesUnreachableError, runResearchOrchestrator } from '../lib/research-orchestrator.js';
-import { identified } from '../lib/research-request.js';
+import { identified, researchContext } from '../lib/research-request.js';
 import {
   askedUnder, asksAModel, candidatesShown, keepEvaluation, keepFallbackScope, keptCandidates, KeptCandidatesSchema, noneChosenBecause,
   openScopeGate, openSourcesGate, researchStage, SCOPE_PENDING, ScopesKeptSchema, SOURCES_PENDING, waitingDecision, type KeptCandidates,
 } from '../lib/research-gate.js';
-import { dropResearchFiles, readCandidates, researchStep, writeCandidates, writeScopes, type ResearchStep, type Scope } from '../lib/research-store.js';
+import { dropResearchFiles, readEvaluation, researchStep, writeCandidates, writeScopes, type ResearchStep, type Scope } from '../lib/research-store.js';
 import { isOfflineMode, OFFLINE_SKIP_NOTE } from '../lib/network-mode.js';
 import { closeRefusedWork, runToEnd } from '../lib/actions/run-agent.js';
 import { readGoalFromConfig, renderLearningEndState, stopAfterResearchFor } from './goal.js';
@@ -150,14 +150,20 @@ function queryLimit(raw: unknown): number | null {
   return /^[1-9]\d*$/.test(text) ? Number(text) : null;
 }
 
+/** Refuse with `message` on stderr: exit 2, and `mode` in the result says why. */
+function refuse(message: string, mode: string): Result {
+  process.stderr.write(message);
+  process.exitCode = EXIT_REFUSED;
+  return { ok: false, mode };
+}
+
 /** Refuse a --queries value that names no number of queries (exit 2). */
 function refuseQueries(raw: unknown, kept: boolean): Result {
-  process.stderr.write(
+  return refuse(
     `pensmith research: --queries takes a whole number of queries, 1 or more (got ${JSON.stringify(raw)}` +
       `${kept ? ', kept with the scope choice' : ''}). Nothing was searched.\n`,
+    'usage',
   );
-  process.exitCode = EXIT_REFUSED;
-  return { ok: false, mode: 'usage' };
 }
 
 /** The decision kept for `gate` while it still applies (research-gate.ts); one that does not is dropped. */
@@ -202,8 +208,7 @@ export const researchCommand = defineCommand({
     const root = projectRoot();
     // This run's --queries; a scope choice kept without a terminal brings its own.
     let queries: unknown = args.queries;
-    let limit = queryLimit(queries);
-    if (limit === null) return refuseQueries(queries, false);
+    if (queryLimit(queries) === null) return refuseQueries(queries, false);
 
     // Both prompts load first: one that drifted from its pinned hash stops the run here.
     loadPrompt('topic-disambiguator');
@@ -226,16 +231,17 @@ export const researchCommand = defineCommand({
     };
 
     /**
-     * Why a step that asks a model cannot be taken: inside Claude Code
-     * pensmith calls none, and in a terminal a key must be configured first
-     * (PENSMITH_NO_LLM answers from the offline mock inside complete(), so it
-     * needs none). The key's value is never printed. Null when it can.
+     * The refusal a terminal gives when no key is configured (PENSMITH_NO_LLM
+     * answers from the offline mock inside complete(), so it needs none). The
+     * key's value is never printed. Null when one is.
      */
-    const noModelHere = async (): Promise<Result | null> => {
-      if (inside) return refuseInsideClaudeCode('pensmith research', SCREENS);
+    const needKey = async (): Promise<Result | null> => {
       const noModel = await modelUnavailable();
       return noModel ? refuseNoModel('research', noModel, SCREENS) : null;
     };
+
+    /** Why a step that asks a model cannot be taken: inside Claude Code pensmith calls none, and a terminal needs its key. Null when it can. */
+    const noModelHere = async (): Promise<Result | null> => (inside ? refuseInsideClaudeCode('pensmith research', SCREENS) : needKey());
 
     /** Stamp the --queries this run searches under on the decisions kept, so that the answer to one searches under it. */
     const stampQueries = async (): Promise<void> => {
@@ -298,13 +304,12 @@ export const researchCommand = defineCommand({
       } else if (yolo) {
         if (!kept.evaluated) {
           // Nothing is recommended, so there is nothing for --yolo to keep. The decision stays for the user.
-          process.stderr.write(
+          return refuse(
             `pensmith research: --yolo keeps the candidates the source evaluator keeps, and ${kept.kept_none === true ? 'it kept none' : 'it gave no usable answer'}, so nothing was added ` +
-            `to LIBRARY.json and research is not marked done. Run \`pensmith research\` without --yolo to choose ` +
-            `from the ${kept.candidates.length} candidates yourself.\n`,
+              `to LIBRARY.json and research is not marked done. Run \`pensmith research\` without --yolo to choose ` +
+              `from the ${kept.candidates.length} candidates yourself.\n`,
+            'evaluation-failed',
           );
-          process.exitCode = EXIT_REFUSED;
-          return { ok: false, mode: 'evaluation-failed' };
         }
         keys = record.default;
         capturedBy = 'yolo';
@@ -325,8 +330,7 @@ export const researchCommand = defineCommand({
       }
       // The choice is searched under the --queries it was asked under, unless this run names its own.
       queries ??= record.args['queries'];
-      limit = queryLimit(queries);
-      if (limit === null) return refuseQueries(queries, true);
+      if (queryLimit(queries) === null) return refuseQueries(queries, true);
       let at: number;
       let capturedBy: CapturedBy;
       if (record.answer) {
@@ -364,7 +368,7 @@ export const researchCommand = defineCommand({
           `pensmith research: WARN — no model ran (PENSMITH_NO_LLM), so no search scopes were proposed; ` +
           `searching the topic as one query.\n`,
         );
-        await keepFallbackScope(root, intake?.topic ?? '');
+        await keepFallbackScope(root);
         return MOVED;
       }
       const request = { role: 'topic-disambiguator', section: null, force: false } as const;
@@ -376,17 +380,13 @@ export const researchCommand = defineCommand({
         // else (the paper at its cost cap, a link, no model inside Claude Code, a call that failed, an answer
         // that came to nothing) is a refusal of its own, and stops here as it always did.
         if (!(e instanceof GenerationError && e.code === 'LLM_BAD_JSON')) throw e;
-        await keepFallbackScope(root, intake?.topic ?? '');
+        await keepFallbackScope(root);
         // The action the call left open is closed: with the scopes kept, issuing the work again meets the refusal that does it.
         await closeRefusedWork(root, request);
         process.stderr.write('pensmith research: WARN — topic-disambiguator response is not valid JSON; falling back to single-scope with topic as query.\n');
         return MOVED;
       }
-      if (!ran.ok) {
-        process.stderr.write(`pensmith research: the search scopes cannot be proposed: ${ran.reason}\n`);
-        process.exitCode = EXIT_REFUSED;
-        return { ok: false, mode: 'refused' };
-      }
+      if (!ran.ok) return refuse(`pensmith research: the search scopes cannot be proposed: ${ran.reason}\n`, 'refused');
       switch (ran.outcome.kind) {
         case 'accepted':
           return MOVED;
@@ -399,9 +399,7 @@ export const researchCommand = defineCommand({
           return MOVED;
         case 'refused':
           // The paper changed under the action while the model wrote, or its brief did.
-          process.stderr.write(`pensmith research: ${ran.outcome.message} Nothing was searched.\n`);
-          process.exitCode = EXIT_REFUSED;
-          return { ok: false, mode: 'refused' };
+          return refuse(`pensmith research: ${ran.outcome.message} Nothing was searched.\n`, 'refused');
       }
     };
 
@@ -409,33 +407,31 @@ export const researchCommand = defineCommand({
     const search = async (at: Extract<ResearchStep, { step: 'search' }>): Promise<Result | typeof MOVED> => {
       if (isOfflineMode()) return offline();
       queries ??= at.scopes.queries;
-      limit = queryLimit(queries);
+      const limit = queryLimit(queries);
       if (limit === null) return refuseQueries(queries, true);
       // A terminal goes on to a model after the search, so the key is looked for before the registries are asked.
       if (!inside) {
-        const noModel = await modelUnavailable();
-        if (noModel) return refuseNoModel('research', noModel, SCREENS);
+        const noKey = await needKey();
+        if (noKey) return noKey;
       }
-      const { topic, discipline, assignment } = readIntake(root) ?? { topic: '', discipline: 'other', assignment: '' };
       const searched = at.scope.queries.slice(0, limit);
       let found: SourceCandidate[];
       try {
-        found = await runResearchOrchestrator(searched, { topic, discipline, assignment });
+        found = await runResearchOrchestrator(searched, { discipline: researchContext(root).discipline });
       } catch (e) {
         if (!(e instanceof RegistriesUnreachableError)) throw e;
         // No answer is not "found none": nothing is kept, and research is
         // left to run again, so the paper never goes on with an empty library.
-        process.stderr.write(
+        return refuse(
           `pensmith research: ${e.message}. Nothing was found or added, LIBRARY.json is unchanged and research is not marked done. ` +
-          `Check the network connection (and any proxy), then run \`pensmith research\` again.\n`,
+            `Check the network connection (and any proxy), then run \`pensmith research\` again.\n`,
+          'registries-unreachable',
         );
-        process.exitCode = EXIT_REFUSED;
-        return { ok: false, mode: 'registries-unreachable' };
       }
       // Nothing found is a result: research is done, with no source to judge.
       if (found.length === 0) return finish(0, [], null);
       await writeCandidates(root, { scope: at.scope.label, searched, candidates: identified(found) });
-      return MOVED;
+      return inside ? stepped(`found ${found.length} candidate sources for the scope; they are judged next.`) : MOVED;
     };
 
     // ── The evaluation of what was found. ──
@@ -462,15 +458,10 @@ export const researchCommand = defineCommand({
         process.stderr.write(`pensmith research: WARN — the source evaluator gave no usable answer (${e instanceof Error ? e.message : String(e)}); no candidate is kept unless you choose it.\n`);
         return MOVED;
       }
-      if (!ran.ok) {
-        process.stderr.write(`pensmith research: the candidates cannot be judged: ${ran.reason}\n`);
-        process.exitCode = EXIT_REFUSED;
-        return { ok: false, mode: 'refused' };
-      }
+      if (!ran.ok) return refuse(`pensmith research: the candidates cannot be judged: ${ran.reason}\n`, 'refused');
       switch (ran.outcome.kind) {
         case 'accepted': {
-          const next = researchStep(root);
-          if (next.step === 'choose-sources' && next.evaluation.outcome === 'kept_none') {
+          if (readEvaluation(root, { file: at.found, sha256: at.sha256 })?.outcome === 'kept_none') {
             process.stderr.write(`pensmith research: WARN — the source evaluator kept none of the ${ids.length} candidates; no candidate is kept unless you choose it.\n`);
           }
           return MOVED;
@@ -480,9 +471,7 @@ export const researchCommand = defineCommand({
           process.stderr.write(`pensmith research: WARN — the source evaluator gave no usable answer (${ran.outcome.problems.join('; ')}); no candidate is kept unless you choose it.\n`);
           return MOVED;
         case 'refused':
-          process.stderr.write(`pensmith research: ${ran.outcome.message} Nothing was kept.\n`);
-          process.exitCode = EXIT_REFUSED;
-          return { ok: false, mode: 'refused' };
+          return refuse(`pensmith research: ${ran.outcome.message} Nothing was kept.\n`, 'refused');
       }
     };
 
@@ -498,8 +487,8 @@ export const researchCommand = defineCommand({
         if (isOfflineMode()) return offline();
         // The scope chosen is searched under, and the run goes on to a model, so a terminal needs its key before it takes the choice.
         if (!inside) {
-          const noModel = await modelUnavailable();
-          if (noModel) return refuseNoModel('research', noModel, SCREENS);
+          const noKey = await needKey();
+          if (noKey) return noKey;
         }
         const settled = await settleScope(scope.record, scope.kept.scopes);
         if (settled !== MOVED) return settled;
@@ -521,7 +510,6 @@ export const researchCommand = defineCommand({
           break;
         case 'search':
           did = await search(at);
-          if (did === MOVED && inside) return stepped(`found ${readCandidates(root)?.file.candidates.length ?? 0} candidate sources for the scope; they are judged next.`);
           break;
         case 'evaluate':
           did = await evaluate(at);

@@ -14,6 +14,9 @@ import type { RequestText } from './scripted-model.js';
 /** The query of the recorded answer (tests/fixtures/cassettes/crossref/synthetic-research-rerun.json). */
 export const RECORDED_QUERY = 'citekey stability first run';
 
+/** An intake whose topic is the recorded query: the paper research runs on. */
+export const RESEARCH_INTAKE = `# Intake\n\nTopic: ${RECORDED_QUERY}\nDiscipline: other\n`;
+
 /** Two scopes: the first with the query that has a recorded answer, the second with one no registry has. */
 export const DEFAULT_SCOPES = [
   { label: 'recorded works', queries: [RECORDED_QUERY] },

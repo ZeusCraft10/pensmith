@@ -11,7 +11,8 @@
 import { escapeTemplateTokens } from './intake-parse.js';
 import { intakeFile, readIntake } from './intake-record.js';
 import { interpolate, loadPrompt } from './prompt-loader.js';
-import { paperProjectFile } from './paths.js';
+import { paperProjectFile, researchCandidatesFile } from './paths.js';
+import type { CandidatesFile } from './research-store.js';
 import { plainAbstract } from './source-context.js';
 import type { SourceCandidate } from './schemas/source-candidate.js';
 import { fencedJson, promptText } from './untrusted-fence.js';
@@ -23,10 +24,14 @@ export const DISAMBIGUATOR_SYSTEM =
   'research topic and propose search scopes. Return a JSON object in the ' +
   'exact format specified in the prompt. No prose outside the JSON object.';
 
+/** What the paper's intake says that research's two prompts are made from; blank where there is no intake. */
+export function researchContext(paperRoot: string): { topic: string; discipline: string; assignment: string } {
+  return readIntake(paperRoot) ?? { topic: '', discipline: 'other', assignment: '' };
+}
+
 /** What the topic disambiguator is asked: the template, filled from the intake, as its one user turn. */
-export function disambiguatorRequest(paperRoot: string): { system: string; user: string; topic: string } {
-  const intake = readIntake(paperRoot);
-  const { topic, discipline, assignment } = intake ?? { topic: '', discipline: 'other', assignment: '' };
+export function disambiguatorRequest(paperRoot: string): { system: string; user: string } {
+  const { topic, discipline, assignment } = researchContext(paperRoot);
   // The intake's text is escaped before interpolation, so {{...}} in it
   // cannot expand as a template token.
   const user = interpolate(loadPrompt('topic-disambiguator'), {
@@ -34,7 +39,7 @@ export function disambiguatorRequest(paperRoot: string): { system: string; user:
     discipline: escapeTemplateTokens(discipline),
     assignment: escapeTemplateTokens(assignment || '(no assignment text — run pensmith intake first)'),
   });
-  return { system: DISAMBIGUATOR_SYSTEM, user, topic };
+  return { system: DISAMBIGUATOR_SYSTEM, user };
 }
 
 /** The files the disambiguator's prompt is made from that exist, as an action lists its inputs. */
@@ -43,16 +48,19 @@ export function disambiguatorInputs(paperRoot: string): string[] {
   return [intakeFile(paperRoot), existsSync(assignment) ? assignment : undefined].filter((f): f is string => f !== undefined);
 }
 
+/** The files the evaluator's prompt is made from that exist: the candidates, and the intake. */
+export function evaluatorInputs(paperRoot: string): string[] {
+  const intake = intakeFile(paperRoot);
+  return [researchCandidatesFile(paperRoot), ...(intake === undefined ? [] : [intake])];
+}
+
 /** How much of each abstract the evaluator is shown. */
 const EVALUATOR_ABSTRACT_CHARS = 500;
 /** How many authors of each candidate the evaluator is shown. */
 const EVALUATOR_AUTHORS = 6;
 
 /** A candidate found, under the id the evaluator answers by (c1, c2, ...). Two works can share a provisional citekey; an id cannot. */
-export interface IdentifiedCandidate {
-  id: string;
-  candidate: SourceCandidate;
-}
+export type IdentifiedCandidate = CandidatesFile['candidates'][number];
 
 /** `candidates` under the ids c1, c2, ... in the order found. */
 export function identified(candidates: readonly SourceCandidate[]): IdentifiedCandidate[] {

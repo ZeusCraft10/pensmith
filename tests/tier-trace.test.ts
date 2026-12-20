@@ -30,6 +30,7 @@ import { assertSamePaper, assertSameTrace, type LeftOut, type TraceLine } from '
 import { costRows } from './lib/cost-ledger.js';
 import { egressLines, egressLogOf, untimed } from './lib/egress-log.js';
 import type { PromptParts } from '../bin/lib/actions/brief.js';
+import { readApprovals } from '../bin/lib/approvals.js';
 import { lastCheckedOutline } from '../bin/lib/outline-read.js';
 import { parseFrontmatter } from '../bin/lib/frontmatter.js';
 import { renderPlan, sectionEntry } from '../bin/lib/plan-store.js';
@@ -37,10 +38,13 @@ import { draftAnswer } from './lib/draft-script.js';
 import { actionLines } from './lib/files.js';
 import { outlineAnswer } from './lib/outline-script.js';
 import { planAnswer, planFor } from './lib/plan-script.js';
-import { evaluationAnswer, RECORDED_QUERY, scopesAnswer } from './lib/research-script.js';
+import { evaluationAnswer, RESEARCH_INTAKE, scopesAnswer } from './lib/research-script.js';
 import { started } from './lib/paper-stages.js';
 import { newPaper, ONE, planOf, researchedPaper, sectionDir, statusOf } from './lib/planned-paper.js';
 import { playTier1 } from './lib/tier1-sim.js';
+
+/** The approvals the paper holds: the gate, the options the answer named, and how it was captured. */
+const approvals = (root: string): Array<[string, string[], string]> => readApprovals(root).map((l) => [l.gate, l.options, l.captured_by]);
 
 const GENERATOR = fileURLToPath(new URL('./lib/draft-generator.ts', import.meta.url));
 const RESEARCH_GENERATOR = fileURLToPath(new URL('./lib/research-steps-generator.ts', import.meta.url));
@@ -326,9 +330,8 @@ test('proposing and approving the outline, then planning and drafting section 1,
   assert.match(outline, /\| 1 \| arrays \| Array Computing \|/);
   assert.equal(readFileSync(join(sectionDir(tier1, 1, 'arrays'), 'DRAFT.md'), 'utf8'), DRAFT);
   // The approval is logged in both, by whoever gave it, and with the decision's own reference: these are what differ.
-  const approvals = (root: string): Array<Record<string, unknown>> => readFileSync(join(root, '.paper', 'APPROVALS.log'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>);
-  assert.deepEqual(approvals(tier1).map((l) => [l['gate'], l['options'], l['captured_by']]), [['outline', ['approve'], 'model_attested']]);
-  assert.deepEqual(approvals(tier2).map((l) => [l['gate'], l['options'], l['captured_by']]), [['outline', ['approve'], 'yolo']]);
+  assert.deepEqual(approvals(tier1), [['outline', ['approve'], 'model_attested']]);
+  assert.deepEqual(approvals(tier2), [['outline', ['approve'], 'yolo']]);
   assertSamePaper(tier1, tier2, {
     ...LEFT_OUT,
     fields: [
@@ -345,7 +348,7 @@ test('proposing and approving the outline, then planning and drafting section 1,
 
 /** A started paper with an intake whose topic has a recorded answer, and the goal in its config; research is the next step. */
 const unresearched = (goal: 'draft' | 'learning'): string =>
-  started({ 'INTAKE.md': `# Intake\n\nTopic: ${RECORDED_QUERY}\nDiscipline: other\n`, 'config.toml': `[project]\ngoal = "${goal}"\n` });
+  started({ 'INTAKE.md': RESEARCH_INTAKE, 'config.toml': `[project]\ngoal = "${goal}"\n` });
 
 /** What research may differ in between the tiers, beyond what every journey does. */
 const RESEARCH_LEFT_OUT: LeftOut = {
@@ -414,9 +417,8 @@ for (const goal of ['draft', 'learning'] as const) {
     ]);
 
     // The same paper: the library the two kept, the tutorial of a paper whose goal is learning, and the approvals, by whoever gave them.
-    const approvals = (root: string): Array<Record<string, unknown>> => readFileSync(join(root, '.paper', 'APPROVALS.log'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>);
-    assert.deepEqual(approvals(tier1).map((l) => [l['gate'], l['options'], l['captured_by']]), [['research-scope', ['scope 1'], 'model_attested'], ['research-candidates', ['wu2017', 'roe2019'], 'model_attested']]);
-    assert.deepEqual(approvals(tier2).map((l) => [l['gate'], l['options'], l['captured_by']]), [['research-scope', ['scope 1'], 'yolo'], ['research-candidates', ['wu2017', 'roe2019'], 'yolo']]);
+    assert.deepEqual(approvals(tier1), [['research-scope', ['scope 1'], 'model_attested'], ['research-candidates', ['wu2017', 'roe2019'], 'model_attested']]);
+    assert.deepEqual(approvals(tier2), [['research-scope', ['scope 1'], 'yolo'], ['research-candidates', ['wu2017', 'roe2019'], 'yolo']]);
     assert.equal(existsSync(join(tier1, '.paper', 'TUTORIAL.md')), goal === 'learning');
     assertSamePaper(tier1, tier2, RESEARCH_LEFT_OUT, `researching a paper whose goal is ${goal}`);
     const requests = (root: string): string[] => untimed(egressLines(egressLogOf(root))).map((l) => JSON.stringify(l)).sort();

@@ -31,19 +31,18 @@ import type { Ux02Verb } from '../verbs.js';
 import { atomicWriteFile, readFileGuardedSync } from '../atomic-write.js';
 import { draftProblems, SectionDraftSchema, type SectionDraft } from '../drafter-input.js';
 import { drafterReads, drafterRequest, styleProfileFile, type DrafterRefusalCode } from '../drafter-request.js';
-import { intakeFile as keptIntakeFile, readIntake } from '../intake-record.js';
 import { libraryFile } from '../library.js';
 import { keepOutline, type OutlineFlags } from '../outline-gate.js';
 import { lastCheckedOutline, outlineListFile } from '../outline-read.js';
 import { outlineInputs, outlineRequest, type OutlineChecks, type OutlineRefusalCode } from '../outline-request.js';
 import { numberOutline, outlineProblems, ProposedOutlineSchema, type ProposedOutline } from '../outline-store.js';
-import { paperDir, paperOutlineFile, researchCandidatesFile, researchEvaluationFile, researchScopesFile, sectionDraft, sectionGaps, sectionPlan } from '../paths.js';
+import { paperDir, paperOutlineFile, researchEvaluationFile, researchScopesFile, sectionDraft, sectionGaps, sectionPlan } from '../paths.js';
 import { planProblems, renderPlan, SectionPlanSchema, type SectionEntry, type SectionPlan } from '../plan-store.js';
 import { updatePlanFrontmatter } from '../plan-status.js';
 import { plannerInputs, plannerRequest, type PlannerRefusalCode } from '../planner-request.js';
 import { EvaluationSchema, evaluationProblems, ScopesAnswerSchema, scopeProblems, type Evaluation, type ScopesAnswer } from '../research-answers.js';
 import { keepEvaluation, keepFallbackScope, keepScopes } from '../research-gate.js';
-import { disambiguatorInputs, disambiguatorRequest, evaluatorRequest } from '../research-request.js';
+import { disambiguatorInputs, disambiguatorRequest, evaluatorInputs, evaluatorRequest, researchContext } from '../research-request.js';
 import { readCandidates, readEvaluation, readScopes, type CandidatesFile } from '../research-store.js';
 import { fileSha256, sha256 } from '../verify/verification-record.js';
 import { continueOn, redo, replan, sectionWords, whereAmI } from './attention.js';
@@ -470,11 +469,6 @@ const outlineAuthor: Role<ProposedOutline, OutlineContext> = {
 
 // ---- topic-disambiguator ----
 
-interface ScopesContext {
-  /** The topic, which stands as the one query when no answer can be used. */
-  topic: string;
-}
-
 /** Why the search scopes are not asked for. */
 type ScopesRefusalCode = 'scopes_exist';
 
@@ -487,7 +481,7 @@ const SCOPES_REFUSALS: Record<ScopesRefusalCode, Refusal> = {
   },
 };
 
-const topicDisambiguator: Role<ScopesAnswer, ScopesContext> = {
+const topicDisambiguator: Role<ScopesAnswer, null> = {
   name: 'topic-disambiguator',
   scope: 'paper',
   noun: 'list of search scopes',
@@ -509,7 +503,7 @@ const topicDisambiguator: Role<ScopesAnswer, ScopesContext> = {
         // The intake is in the prompt, which the store binds an action to. Scopes kept for an older one are not.
         binding: { scopes_file: hashed(researchScopesFile(paperRoot)) },
         inputs: disambiguatorInputs(paperRoot).map((f) => relativeToPaper(paperRoot, f)),
-        context: { topic: asked.topic },
+        context: null,
       },
     });
   },
@@ -531,7 +525,7 @@ const topicDisambiguator: Role<ScopesAnswer, ScopesContext> = {
 
   // No scope the model gave could be used: the topic is the one query, as it
   // has always been for an answer that cannot be read.
-  exhausted: (paperRoot, _request, context) => keepFallbackScope(paperRoot, context.topic),
+  exhausted: (paperRoot) => keepFallbackScope(paperRoot),
 };
 
 // ---- source-evaluator ----
@@ -574,8 +568,8 @@ const sourceEvaluator: Role<Evaluation, EvaluatorContext> = {
     const kept = readCandidates(paperRoot);
     if (kept === null) return Promise.resolve({ ok: false, code: 'no_candidates', reason: 'no candidate sources are kept to judge.' });
     if (readEvaluation(paperRoot, kept) !== null) return Promise.resolve({ ok: false, code: 'already_evaluated', reason: 'the candidate sources are already judged.' });
-    const intake = readIntake(paperRoot);
-    const asked = evaluatorRequest(kept.file.candidates, { topic: intake?.topic ?? '', scope: kept.file.scope, discipline: intake?.discipline ?? 'other' });
+    const { topic, discipline } = researchContext(paperRoot);
+    const asked = evaluatorRequest(kept.file.candidates, { topic, scope: kept.file.scope, discipline });
     return Promise.resolve({
       ok: true,
       prepared: {
@@ -583,7 +577,7 @@ const sourceEvaluator: Role<Evaluation, EvaluatorContext> = {
         // The candidates are in the prompt, which the store binds an action to; the file is named too, so that
         // another search that finds the same works in another order is another list.
         binding: { candidates: kept.sha256, evaluation: hashed(researchEvaluationFile(paperRoot)) },
-        inputs: [relativeToPaper(paperRoot, researchCandidatesFile(paperRoot)), ...[keptIntakeFile(paperRoot)].filter((f): f is string => f !== undefined).map((f) => relativeToPaper(paperRoot, f))],
+        inputs: evaluatorInputs(paperRoot).map((f) => relativeToPaper(paperRoot, f)),
         context: { found: kept.file, sha256: kept.sha256 },
       },
     });

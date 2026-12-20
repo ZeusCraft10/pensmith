@@ -28,15 +28,13 @@ import { egressLines, egressLogOf } from './lib/egress-log.js';
 import { actionLines } from './lib/files.js';
 import { answer, asAgent, asGate, asStop, callsFile, nextAction } from './lib/next-action.js';
 import { started } from './lib/paper-stages.js';
-import { RECORDED_QUERY } from './lib/research-script.js';
+import { RECORDED_QUERY, RESEARCH_INTAKE, scopesAnswer } from './lib/research-script.js';
 import { modelCalls } from './lib/scripted-model.js';
 
 const GENERATOR = fileURLToPath(new URL('./lib/research-steps-generator.ts', import.meta.url));
 
-const INTAKE = `# Intake\n\nTopic: ${RECORDED_QUERY}\nDiscipline: other\n`;
-
 /** A started paper with an intake and no research (`files` are written into .paper/). */
-const paper = (files: Record<string, string> = {}): string => started({ 'INTAKE.md': INTAKE, ...files });
+const paper = (files: Record<string, string> = {}): string => started({ 'INTAKE.md': RESEARCH_INTAKE, ...files });
 
 /** A CLI with the scripted model, and the file it logs every request it was asked for to. */
 function bench(env: Record<string, string | undefined> = {}): { run: Cli; next: ReturnType<typeof nextAction>; log: string; calls: () => number } {
@@ -66,8 +64,7 @@ function libraryOf(root: string): { keys: string[]; researched_at: unknown } {
 }
 
 /** The approvals the paper holds: the gate, the options the answer named, and how it was captured. */
-const approvals = (root: string): Array<[string, string[], string]> =>
-  (readApprovals(root) as unknown as Array<{ gate: string; options: string[]; captured_by: string }>).map((a) => [a.gate, a.options, a.captured_by]);
+const approvals = (root: string): Array<[string, string[], string]> => readApprovals(root).map((a) => [a.gate, a.options, a.captured_by]);
 
 /** The decision a terminal run stopped for (exit 3): its JSON line on stdout. */
 function decision(r: CliStreams, gate: string): { ref: string; options: string[]; default: unknown } {
@@ -88,7 +85,7 @@ function runStep(run: Cli, root: string, action: Action, status = 0): CliStreams
   return r;
 }
 
-const TWO_SCOPES = { scopes: [{ label: 'recorded works', queries: [RECORDED_QUERY] }, { label: 'another reading', queries: ['another reading nobody recorded'] }] };
+const TWO_SCOPES = scopesAnswer();
 
 /** A paper whose scopes were proposed by a worker and the first chosen, inside Claude Code: the search is next. */
 function scoped(b: ReturnType<typeof bench>, root: string, proposal: unknown = TWO_SCOPES, choice = 'Scope 1'): void {
@@ -436,7 +433,7 @@ test('the files research keeps belong to the intake they were made for: a change
   scoped(b, root);
   assert.equal(readJson(root, 'research', 'SCOPES.json')['chosen'], 1);
   // The intake changes while the scope waits for its search: the scope was chosen for another paper.
-  writeFileSync(join(root, '.paper', 'INTAKE.md'), `${INTAKE}Audience: a changed audience\n`);
+  writeFileSync(join(root, '.paper', 'INTAKE.md'), `${RESEARCH_INTAKE}Audience: a changed audience\n`);
   const again = asAgent(b.next(root));
   assert.equal(again.role, 'topic-disambiguator');
 });
@@ -497,7 +494,7 @@ test('a topic disambiguator action that failed stops nothing once the intake it 
   const search = b.next(root);
   assert.deepEqual([search.type, (search as { verb?: string }).verb], ['run', 'research']);
   // The intake changes, so the scopes are proposed again: that is work to hand out, not a stop on the earlier failure.
-  writeFileSync(join(root, '.paper', 'INTAKE.md'), `${INTAKE}Audience: a changed audience\n`);
+  writeFileSync(join(root, '.paper', 'INTAKE.md'), `${RESEARCH_INTAKE}Audience: a changed audience\n`);
   assert.equal(asAgent(b.next(root)).role, 'topic-disambiguator');
 });
 

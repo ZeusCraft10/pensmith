@@ -17,12 +17,12 @@
 // (`researchStep`), and nothing else.
 
 import { z } from 'zod';
-import { removePath } from './atomic-write.js';
+import { readFileOrNullSync, removePath } from './atomic-write.js';
 import { researchBinding } from './gate-binding.js';
 import { readJsonRecord, writeJsonRecord } from './json-record.js';
 import { researchCandidatesFile, researchEvaluationFile, researchScopesFile } from './paths.js';
-import { SourceCandidateSchema, type SourceCandidate } from './schemas/source-candidate.js';
-import { fileSha256 } from './verify/verification-record.js';
+import { SourceCandidateSchema } from './schemas/source-candidate.js';
+import { sha256 } from './verify/verification-record.js';
 
 // ---- the scopes ----
 
@@ -80,14 +80,26 @@ export type CandidatesFile = z.infer<typeof CandidatesFileSchema>;
 
 /** What was found, and the hash of the file it is in, when it is for the intake as it is now and holds some. */
 export function readCandidates(root: string): { file: CandidatesFile; sha256: string } | null {
-  const path = researchCandidatesFile(root);
-  const file = readJsonRecord(path, CandidatesFileSchema);
-  const sha256 = fileSha256(path);
-  return file !== null && sha256 !== null && file.intake_sha256 === researchBinding(root).intake_sha256 && file.candidates.length > 0 ? { file, sha256 } : null;
+  // One read: the hash is of the bytes the record was parsed from.
+  const bytes = readFileOrNullSync(researchCandidatesFile(root));
+  if (bytes === null) return null;
+  let file: CandidatesFile;
+  try {
+    file = CandidatesFileSchema.parse(JSON.parse(bytes.toString('utf8')));
+  } catch {
+    return null;
+  }
+  return file.intake_sha256 === researchBinding(root).intake_sha256 && file.candidates.length > 0 ? { file, sha256: sha256(bytes) } : null;
 }
 
-export async function writeCandidates(root: string, found: { scope: string; searched: string[]; candidates: Array<{ id: string; candidate: SourceCandidate }> }): Promise<void> {
-  await writeJsonRecord(researchCandidatesFile(root), CandidatesFileSchema, { $schemaVersion: 1, intake_sha256: researchBinding(root).intake_sha256, ...found });
+/**
+ * Keep what the searches found. A candidate's `raw`, the registry's own
+ * record, is left out: nothing reads it once the search is over (a retraction
+ * it shows is already in `retracted`), and it is many times the rest.
+ */
+export async function writeCandidates(root: string, found: Omit<CandidatesFile, '$schemaVersion' | 'intake_sha256'>): Promise<void> {
+  const candidates = found.candidates.map(({ id, candidate }) => ({ id, candidate: { ...candidate, raw: undefined } }));
+  await writeJsonRecord(researchCandidatesFile(root), CandidatesFileSchema, { $schemaVersion: 1, intake_sha256: researchBinding(root).intake_sha256, ...found, candidates });
 }
 
 // ---- the evaluation ----
@@ -140,14 +152,15 @@ export async function writeEvaluation(root: string, file: Omit<EvaluationFile, '
   await writeJsonRecord(researchEvaluationFile(root), EvaluationFileSchema, { $schemaVersion: 1, ...file });
 }
 
-/** Take away what research kept for its steps: the next research starts from the topic. */
-export async function dropResearchFiles(root: string): Promise<void> {
-  for (const file of [researchEvaluationFile(root), researchCandidatesFile(root), researchScopesFile(root)]) await removePath(file);
-}
-
 /** Take away what was found, and what was made of it: the scopes stay. */
 export async function dropFound(root: string): Promise<void> {
   for (const file of [researchEvaluationFile(root), researchCandidatesFile(root)]) await removePath(file);
+}
+
+/** Take away what research kept for its steps: the next research starts from the topic. */
+export async function dropResearchFiles(root: string): Promise<void> {
+  await dropFound(root);
+  await removePath(researchScopesFile(root));
 }
 
 // ---- the step research is at ----
@@ -167,6 +180,14 @@ export type ResearchStep =
 
 /** The steps research goes through, in order. */
 export const RESEARCH_STAGES = ['scopes', 'choose-scope', 'search', 'evaluate', 'choose-sources'] as const satisfies ReadonlyArray<ResearchStep['step']>;
+
+/** The role whose work (an agent action) each step that asks a model is; the other steps ask none. */
+export const MODEL_ROLES = { scopes: 'topic-disambiguator', evaluate: 'source-evaluator' } as const;
+
+/** The role a model does `step` in, or null when `step` asks none. */
+export function modelRoleOf(step: ResearchStep['step']): (typeof MODEL_ROLES)[keyof typeof MODEL_ROLES] | null {
+  return Object.hasOwn(MODEL_ROLES, step) ? MODEL_ROLES[step as keyof typeof MODEL_ROLES] : null;
+}
 
 /**
  * The step research is at. It reads files only, and does not look at the

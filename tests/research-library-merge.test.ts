@@ -117,7 +117,6 @@ test('a retraction only one source\'s record shows survives the merge of a work\
   withoutModel(t);
   const base = { title: 'A Retracted Study', authors: ['Roe, Jane'], year: 2019, doi: '10.0000/merged-retraction', retracted: false, last_verified: '2026-11-25T00:00:00.000Z', citekey: 'roe2019' };
   const works = await runResearchOrchestrator(['merged retraction'], {
-    topic: 'merged retraction',
     discipline: 'other',
     __adapterRegistry: {
       openalex: { search: async () => [{ ...base, source: 'openalex' as const, id: 'https://openalex.org/W1', raw: { is_retracted: false } }] },
@@ -146,7 +145,6 @@ test('research leaves out a chapter whose only identifier is its book\'s ISBN, a
     retracted: false, last_verified: '2026-11-25T00:00:00.000Z', citekey, raw: {},
   });
   const works = await runResearchOrchestrator(['chapters'], {
-    topic: 'chapters',
     discipline: 'other',
     __adapterRegistry: { 'zotero-mcp': { search: async () => [chapter('One Chapter', 'roe2015'), chapter('Another Chapter', 'roe2015a')] } },
   });

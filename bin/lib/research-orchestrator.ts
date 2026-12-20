@@ -153,24 +153,15 @@ export async function runResearchOrchestrator(
  */
 export async function runResearchOrchestrator(
   queries: string[],
-  opts: Omit<ResearchOrchestratorOptions, 'assignment' | 'topic' | 'discipline'> & {
-    topic: string;
-    discipline: string;
-    assignment?: string;
-  },
+  opts: Pick<ResearchOrchestratorOptions, 'discipline' | '__adapterRegistry'>,
 ): Promise<SourceCandidate[]>;
 
 export async function runResearchOrchestrator(
   queriesOrOpts: string[] | ResearchOrchestratorOptions,
-  optsArg?: Omit<ResearchOrchestratorOptions, 'assignment' | 'topic' | 'discipline'> & {
-    topic: string;
-    discipline: string;
-    assignment?: string;
-  },
+  optsArg?: Pick<ResearchOrchestratorOptions, 'discipline' | '__adapterRegistry'>,
 ): Promise<SourceCandidate[]> {
   // Normalize overloads.
   let queries: string[];
-  let topic: string;
   let discipline: string;
   let adapterRegistry: AdapterRegistry;
   let forceCandidates: SourceCandidate[] | undefined;
@@ -178,20 +169,18 @@ export async function runResearchOrchestrator(
   if (Array.isArray(queriesOrOpts)) {
     // Called from research.ts with (queries[], opts).
     queries = queriesOrOpts;
-    topic = optsArg!.topic;
     discipline = optsArg!.discipline;
     adapterRegistry = optsArg?.__adapterRegistry ?? (sources as AdapterRegistry);
     forceCandidates = undefined;
   } else {
     // Called from tests with a single opts object.
     const singleOpts = queriesOrOpts;
-    topic = singleOpts.topic;
     discipline = singleOpts.discipline;
     adapterRegistry = singleOpts.__adapterRegistry ?? (sources as AdapterRegistry);
     forceCandidates = singleOpts.__forceCandidates;
     // When called from tests without explicit queries, derive a default query
     // from the topic string (the topic-disambiguator step belongs to research.ts).
-    queries = [topic];
+    queries = [singleOpts.topic];
   }
 
   // Offline: no adapter may be queried. Say so instead of reporting "0 found".

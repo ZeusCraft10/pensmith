@@ -47,10 +47,10 @@ import { tableKind } from './outline-gate.js';
 import { lastCheckedOutline, outlineListFile, readOutline } from './outline-read.js';
 import { outlineInputs } from './outline-request.js';
 import { paperInputs } from './paper-inputs.js';
-import { paperDir, paperOutlineFile, sectionAcknowledgements, sectionDraft, sectionGaps, sectionPlan, sectionVerification, sectionVerificationRecord } from './paths.js';
+import { paperDir, paperOutlineFile, researchCandidatesFile, researchEvaluationFile, researchScopesFile, sectionAcknowledgements, sectionDraft, sectionGaps, sectionPlan, sectionVerification, sectionVerificationRecord } from './paths.js';
 import { researchStage } from './research-gate.js';
 import { disambiguatorInputs } from './research-request.js';
-import { RESEARCH_STAGES } from './research-store.js';
+import { RESEARCH_STAGES, type ResearchStep } from './research-store.js';
 import { parseSectionNumber, resolveSectionSlug } from './section-slug.js';
 import type { Ux02Verb } from './verbs.js';
 
@@ -168,9 +168,6 @@ const MODEL_PROVIDER = 'the model provider';
 /** Where a role's brief and its record are written, as the dry run names them for the role `who` ("the planner"). */
 const briefAndRecord = (who: string): string => `${who}'s brief and its record (.paper/work/, .paper/actions/)`;
 
-/** Where research stands, as an index into its five steps: the one place the command, its dry run and its model check all take it from. */
-const researchStageIndex = (paperRoot: string): number => RESEARCH_STAGES.indexOf(researchStage(paperRoot));
-
 /** A step's account as a terminal run makes it; `network` lists who it reaches, the model provider among them. */
 type StepAccount = Omit<DryRunStep, 'network'> & { network: string[] };
 
@@ -232,22 +229,26 @@ function accountOf(target: DryRunTarget, paperRoot: string, tier: Tier): StepAcc
     case 'research': {
       // Research is five steps, each of which leaves what the next one reads: a terminal does the ones that are left,
       // and inside Claude Code the one that needs no model is done (the others are refused before this account is made).
-      const files = (['SCOPES.json', 'CANDIDATES.json', 'EVALUATION.json'] as const).map((f) => `research/${f}`).filter((f) => existsSync(join(paperDir(paperRoot), f)));
+      const scopesFile = rel(researchScopesFile(paperRoot));
+      const candidatesFile = rel(researchCandidatesFile(paperRoot));
+      const evaluationFile = rel(researchEvaluationFile(paperRoot));
+      const files = [scopesFile, candidatesFile, evaluationFile].filter((f) => existsSync(join(paperRoot, f)));
       const finished = [paper('APPROVALS.log'), paper('LIBRARY.json'), paper('CITATIONS.bib'), paper('CITATIONS.ris'), `${paper('TUTORIAL.md')} (a paper that stops after research)`];
-      const stages: ReadonlyArray<{ writes: string[]; model?: string; registries?: boolean }> = [
-        { writes: [briefAndRecord('the topic disambiguator'), paper('research/SCOPES.json'), `${paper('gates/research-scope.json')} (several scopes, kept until one is chosen)`], model: '1 call (topic disambiguator)' },
-        { writes: [`${paper('research/SCOPES.json')} (the scope chosen)`, paper('APPROVALS.log')] },
-        { writes: [paper('research/CANDIDATES.json'), ...finished.map((f) => `${f} (when no source is found)`)], registries: true },
-        { writes: [briefAndRecord('the source evaluator'), paper('research/EVALUATION.json'), `${paper('gates/research-candidates.json')} (kept until the sources are chosen)`], model: '1 call (source evaluator)' },
-        { writes: finished },
-      ];
-      const at = researchStageIndex(paperRoot);
-      const todo = tier === 1 ? stages.slice(at, at + 1) : stages.slice(at);
+      // Each step's account, by the step: what it writes, and what it asks of a model and of the registries.
+      const stages: Record<ResearchStep['step'], { writes: string[]; model?: string; registries?: boolean }> = {
+        scopes: { writes: [briefAndRecord('the topic disambiguator'), scopesFile, `${paper('gates/research-scope.json')} (several scopes, kept until one is chosen)`], model: '1 call (topic disambiguator)' },
+        'choose-scope': { writes: [`${scopesFile} (the scope chosen)`, paper('APPROVALS.log')] },
+        search: { writes: [candidatesFile, ...finished.map((f) => `${f} (when no source is found)`)], registries: true },
+        evaluate: { writes: [briefAndRecord('the source evaluator'), evaluationFile, `${paper('gates/research-candidates.json')} (kept until the sources are chosen)`], model: '1 call (source evaluator)' },
+        'choose-sources': { writes: finished },
+      };
+      const at = RESEARCH_STAGES.indexOf(researchStage(paperRoot));
+      const todo = RESEARCH_STAGES.slice(at, tier === 1 ? at + 1 : undefined).map((step) => stages[step]);
       const models = todo.flatMap((st) => (st.model === undefined ? [] : [st.model]));
       return {
         command,
         summary: 'Find sources for the topic and screen them into the library.',
-        reads: [...new Set([...disambiguatorInputs(paperRoot).map(rel), ...files.map(paper), paper('LIBRARY.json'), paper('CITATIONS.bib')])],
+        reads: [...new Set([...disambiguatorInputs(paperRoot).map(rel), ...files, paper('LIBRARY.json'), paper('CITATIONS.bib')])],
         writes: [...new Set(todo.flatMap((st) => st.writes))],
         model: models.length > 0 ? models.join(' and ') : NO_MODEL,
         network: [...(models.length > 0 ? [MODEL_PROVIDER] : []), ...(todo.some((st) => st.registries) ? ['OpenAlex, Crossref, arXiv, PubMed and Semantic Scholar'] : [])],
