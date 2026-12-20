@@ -93,3 +93,42 @@ for (const [id, people] of [
     assert.doesNotMatch(v.out, /not an author|not authors/, v.out);
   });
 }
+
+// A surname that holds the word "in" (Dutch "in 't Veld", "in het Panhuis") is a
+// person's, not the start of an affiliation. add cut the author list at it, so
+// the stored entry named only the authors before the surname, and a correct
+// bibliography entry that named them all was called MIS-CITED against arXiv's
+// own list. A synthetic feed with invented authors
+// (arxiv/synthetic-particle-surname.json).
+const PARTICLE_PAPER = {
+  id: '2201.04117',
+  title: 'Tide gauges of the Wadden Sea, read again',
+};
+
+test('add arXiv:<id> stores every author of a paper whose list holds a surname with "in", and verify finds the entry OK', () => {
+  const root = project();
+  const r = cli(root, ['add', `arXiv:${PARTICLE_PAPER.id}`, '--yolo']);
+  assert.equal(r.status, 0, r.out);
+  const lib = JSON.parse(readFileSync(join(root, '.paper', 'LIBRARY.json'), 'utf8')) as { entries: Array<{ id: string; author: Array<{ family: string; given?: string }> }> };
+  const [entry] = lib.entries;
+  // The author after the surname with "in" is stored; and so is the one with it.
+  assert.equal(entry!.author.length, 3, JSON.stringify(entry!.author));
+  assert.match(JSON.stringify(entry!.author[1]), /Veld/, JSON.stringify(entry!.author));
+  assert.equal(entry!.author[2]!.family, 'Brandsma', JSON.stringify(entry!.author));
+  const bib = readFileSync(join(root, '.paper', 'CITATIONS.bib'), 'utf8');
+  const v = verifySection(citingDraft([entry!.id]), bib);
+  assert.deepEqual(citationVerdicts(v.record), { [entry!.id]: 'OK' }, `${v.out}\n${JSON.stringify(v.record.citations)}`);
+  assert.doesNotMatch(v.out, /not an author|not authors/, v.out);
+});
+
+for (const [how, authors] of [
+  ['as BibTeX writes a name with a particle', "Ruiter, Anneke and in 't Veld, Joost and Brandsma, Lotte"],
+  ['in the order the paper prints them', "Anneke Ruiter and Joost in 't Veld and Lotte Brandsma"],
+] as const) {
+  test(`a bibliography entry that names every author of that paper, ${how}, verifies OK`, () => {
+    const bib = `@misc{ruiter2022,\n  title = {${PARTICLE_PAPER.title}},\n  author = {${authors}},\n  year = {2022},\n  eprint = {${PARTICLE_PAPER.id}},\n  archivePrefix = {arXiv}\n}\n`;
+    const v = verifySection(citingDraft(['ruiter2022']), bib);
+    assert.deepEqual(citationVerdicts(v.record), { ruiter2022: 'OK' }, `${v.out}\n${JSON.stringify(v.record.citations)}`);
+    assert.doesNotMatch(v.out, /not an author|not authors/, v.out);
+  });
+}

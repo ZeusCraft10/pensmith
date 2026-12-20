@@ -121,32 +121,44 @@ function isErrorEntry(e: ArxivEntry): boolean {
   return ARXIV_ERROR.test(e.id);
 }
 
-// Affiliation text typed after the authors' names ("Chair of Physics, 8700
-// Leoben, Austria.") is split at its commas by arXiv's feed into more
-// <author> entries. A word no person's name holds:
-const NOT_IN_A_NAME = /(?:^|\s)(?:of|and|for|the|in|at)(?=\s|$)/;
+// Affiliation text typed after the authors ("Chair of Physics, 8700 Leoben,
+// Austria.") is split at its commas by arXiv's feed into more <author> entries.
+// The list is cut at the first name that is certainly part of such text. A word
+// that only suggests it ("in", "for", "the", "and", "at") is not enough: a real
+// name holds them (the Dutch surname "Joost in 't Veld", a "for the Fermi-LAT
+// Team" credit), and every author after the cut is lost to the store and to
+// Pass 1, which then calls a correct entry mis-cited for naming them. A name
+// kept in doubt costs at worst an address piece listed as an author.
+const OF = /(?:^|\s)of(?=\s|$)/;
 // A collaboration or consortium is an author whatever its name holds: a digit
-// ("T2K Collaboration"), "and", "for the" ("ATLAS and CMS Collaborations").
+// ("T2K Collaboration"), "of", "and", "for the" ("ATLAS and CMS Collaborations").
 const GROUP_AUTHOR = /\bcollaborations?\b|\bconsorti(?:um|a)\b/i;
+// "on behalf of the Euclid Team" credits a group; it is no address.
+const CREDIT = /^on behalf of\b/i;
 // A full stop after a word of three letters or more ("Austria."), unlike an
 // initial ("T.") or a suffix ("Jr.", "Sr.").
 const ENDS_A_SENTENCE = /\p{L}{3,}\.$/u;
+// A footnote number after a name: glued ("Lee1"), in parentheses ("Lee (1,2)")
+// or as TeX ("Lee$^{1,2}$"). It is not a postal code or a house number.
+const FOOTNOTE_MARK = /\s*\(\d{1,2}(?:\s*,\s*\d{1,2})*\)$|\s*\$\^\{?\d{1,2}(?:\s*,\s*\d{1,2})*\}?\$$|(?<=\p{L})\d{1,2}(?:,\d{1,2})*$/u;
 
-/** Whether `name` is not a person's (or a group's) name: affiliation text or an address. */
-function isAffiliationPiece(name: string): boolean {
-  if (GROUP_AUTHOR.test(name)) return false;
-  return /^[\p{P}\p{S}\s]*$/u.test(name) || /\d/.test(name) || NOT_IN_A_NAME.test(name) || ENDS_A_SENTENCE.test(name);
+/** Whether `name` is certainly address text, not a person's (or a group's) name. */
+function isAddressPiece(name: string): boolean {
+  if (GROUP_AUTHOR.test(name) || CREDIT.test(name)) return false;
+  if (/^[\p{P}\p{S}\s]*$/u.test(name) || ENDS_A_SENTENCE.test(name) || OF.test(name)) return true;
+  const bare = name.replace(FOOTNOTE_MARK, '');
+  return /\d/.test(bare) || !/\p{L}/u.test(bare);
 }
 
 /**
  * The authors in the <author> names of a feed entry: the names up to the first
- * that is not a person's. The pieces of an affiliation after the last author
- * ("Chair of Physics", "8700", "Austria.") are cut with everything after
+ * that is certainly address text. The pieces of an affiliation after the last
+ * author ("Chair of Physics", "8700", "Austria.") are cut with everything after
  * them, so the entry is not given authors the paper does not have. A list
  * that would be cut to nothing is kept as arXiv gave it.
  */
 export function authorNames(names: readonly string[]): string[] {
-  const cut = names.findIndex(isAffiliationPiece);
+  const cut = names.findIndex(isAddressPiece);
   return cut <= 0 ? [...names] : names.slice(0, cut);
 }
 

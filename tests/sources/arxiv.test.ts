@@ -96,3 +96,46 @@ test(`${ADAPTER}.authorNames() stops at the first name that is not a person, and
   // A list that would be cut to nothing is left as arXiv gave it.
   assert.deepEqual(authorNames(['Institute of Physics', 'Berlin']), ['Institute of Physics', 'Berlin']);
 });
+
+// A list is cut only where a name is certainly part of an address. A word a
+// real author's name can hold (the "in" of "Joost in 't Veld", a "for the"
+// credit, "and" between two people, a footnote number on a name) never cuts it:
+// the authors after such a name would be dropped from the store, and Pass 1
+// would call a correct entry mis-cited for naming them.
+test(`${ADAPTER}.authorNames() keeps every author after a name that only looks like part of an address`, async () => {
+  const { authorNames } = await import(`../../bin/lib/sources/${ADAPTER}.js`);
+  const kept = (list: string[]) => assert.deepEqual(authorNames(list), list, list.join(' | '));
+  // Dutch surnames with "in": 't (with either apostrophe), het, de, den, der.
+  for (const surname of ["in 't Veld", 'in ’t Zand', 'in het Panhuis', 'in de Braekt', 'in den Bosch', 'in der Maur']) {
+    kept(['Anneke Ruiter', `Joost ${surname}`, 'Lotte Brandsma']);
+  }
+  // A credit for a collaboration or a team, in the middle of the list.
+  kept(['Jane Smith', 'for the Fermi-LAT Team', 'Bob Jones']);
+  kept(['Jane Smith', 'on behalf of the Euclid Team', 'Bob Jones']);
+  // Two people typed as one name.
+  kept(['Jane Smith', 'A. Jones and B. White', 'Bob Jones']);
+  // A footnote number after a name: glued, in parentheses, or as TeX.
+  kept(['Jane Smith', 'John Lee1', 'Bob Jones2']);
+  kept(['Jane Smith', 'John Lee (1)', 'Bob Jones (1,2)']);
+  kept(['Jane Smith', 'John Lee$^1$', 'Bob Jones$^{1,2}$']);
+  // The address after them is still cut, with nothing of the people lost.
+  assert.deepEqual(authorNames(['Jane Smith', "Joost in 't Veld", 'A. Jones and B. White', 'John Lee1', 'Chair of Physics', '8700']), ['Jane Smith', "Joost in 't Veld", 'A. Jones and B. White', 'John Lee1']);
+  assert.deepEqual(authorNames(['Jane Smith', 'for the Fermi-LAT Team', 'Bob Jones', 'Sweden.', 'Lund']), ['Jane Smith', 'for the Fermi-LAT Team', 'Bob Jones']);
+  // A street, with its number, is an address.
+  assert.deepEqual(authorNames(['Jane Smith', 'Albert-Einstein-Str. 15', 'Berlin']), ['Jane Smith']);
+  assert.deepEqual(authorNames(['Jane Smith', 'Leoben 8700', 'Austria.']), ['Jane Smith']);
+});
+
+// The same, on a whole record: a synthetic feed with invented authors, one of
+// whom has a surname with "in" (arxiv/synthetic-particle-surname.json).
+test(`${ADAPTER}.fetchById() and lookupArxiv() keep every author of a record whose list holds a surname with "in"`, async () => {
+  const { fetchById, lookupArxiv } = await import(`../../bin/lib/sources/${ADAPTER}.js`);
+  const c = await fetchById('2201.04117');
+  assert.ok(c, 'the recorded record is a candidate');
+  assert.equal(c.authors.length, 3, c.authors.join(' | '));
+  assert.ok(c.authors[2]!.startsWith('Brandsma'), c.authors.join(' | '));
+  const found = await lookupArxiv('2201.04117');
+  assert.equal(found.kind, 'found');
+  const texts = found.kind === 'found' ? found.record.authors.map((a: { text?: string }) => a.text) : [];
+  assert.deepEqual(texts, ['Anneke Ruiter', "Joost in 't Veld", 'Lotte Brandsma']);
+});
