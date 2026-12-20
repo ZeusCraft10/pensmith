@@ -166,8 +166,11 @@ export async function drafterRequest(
   // (sectionDraftIsAuthors). The `answering` clause covers what it cannot see:
   // an answer being handed in whose file is not an answer yet (missing, empty
   // or a link), beside a draft in a `writing` section. Submit then refuses the
-  // file, and leaves the action open, instead of ending it as superseded
-  // (the test of submit with no answer written beside a draft holds it).
+  // file, and leaves the action open, instead of ending it as superseded (the
+  // test of submit with no answer written beside a draft holds it). In that
+  // state the draft is the author's, and `write` and `next --json` close the
+  // action instead; a written answer then replaces that draft, keeping it as
+  // DRAFT.md.bak. Whether submit should end the action there too is open.
   const hasDraft = sectionDraftIsAuthors(paperRoot, n, slug, force) && !(answering && status === 'writing');
   const refusal = draftRefusal(n, status, force, hasDraft);
   if (refusal !== null) return { refused: { ...refusal, reason: `${refusal.reason}.` } };

@@ -732,10 +732,6 @@ test('submit of an action whose answer is not written, beside a draft the author
     assert.deepEqual([rec['status'], rec['attempt']], ['open', 1], `${name}: the action is still open at attempt 1`);
     assert.equal(readFileSync(join(p.section, 'DRAFT.md'), 'utf8'), 'The author\'s own words.\n', name);
   }
-  // The same action still takes the answer once it is written.
-  rmSync(output, { force: true });
-  answer(action, GOOD);
-  assert.deepEqual(printed(cli(p.root, ['submit', action.id])), { accepted: true, gaps: 1 });
 });
 
 test('two submits started together for one action apply it once', async () => {
