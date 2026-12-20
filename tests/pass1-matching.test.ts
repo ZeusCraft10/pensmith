@@ -20,7 +20,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { runPass1 } from '../bin/lib/verify/pass1.js';
+import { runPass1, type Pass1Result } from '../bin/lib/verify/pass1.js';
 import { matchWork } from '../bin/lib/verify/work-match.js';
 import { nameFromDisplay, type WorkRecord } from '../bin/lib/sources/work-record.js';
 import type { SourceCandidate } from '../bin/lib/schemas/source-candidate.js';
@@ -209,6 +209,19 @@ test('Pass 1: a roman numeral an entry adds after a long word is another title, 
   assert.equal(r.verdict, 'OK', r.reason);
 });
 
+/**
+ * The Pass-1 row for the work of `doi`, cited from the bibliography the library
+ * writes for its recorded Crossref answer: the title as the library keeps it.
+ */
+async function verdictThroughLibrary(doi: string): Promise<{ title: string; row: Pass1Result | undefined }> {
+  const stored = await fetchById(doi);
+  assert.ok(stored, `${doi}: no recorded Crossref answer`);
+  const { bibPath } = await throughLibrary([stored]);
+  const kept = /^@\w+\{([^,]+),/m.exec(readFileSync(bibPath, 'utf8'))![1]!;
+  const [row] = await runPass1(`# S\n\nA claim [@${kept}].\n`, bibPath);
+  return { title: stored.title, row };
+}
+
 test('Pass 1: the title a library stores or OpenAlex prints for the same work, with the subscript on one line, is OK', async () => {
   // The library keeps a registry's title on one line ("CO <sub>2</sub> laser
   // polishing"), and OpenAlex prints "CO 2 laser polishing". Each is the same
@@ -216,12 +229,8 @@ test('Pass 1: the title a library stores or OpenAlex prints for the same work, w
   // spaces they stand for, and each was OK before the indentation was read as
   // the formula it is.
   for (const w of SPACED_SUBSCRIPTS) {
-    const stored = await fetchById(w.fields.doi);
-    assert.ok(stored, `${w.fields.doi}: no recorded Crossref answer`);
-    const { bibPath } = await throughLibrary([stored]);
-    const kept = /^@\w+\{([^,]+),/m.exec(readFileSync(bibPath, 'utf8'))![1]!;
-    const [row] = await runPass1(`# S\n\nA claim [@${kept}].\n`, bibPath);
-    assert.equal(row?.verdict, 'OK', `${stored.title}: ${row?.reason}`);
+    const { title, row } = await verdictThroughLibrary(w.fields.doi);
+    assert.equal(row?.verdict, 'OK', `${title}: ${row?.reason}`);
     const printed = await verdict(entry('article', w.key, { ...w.fields, title: w.openalex }));
     assert.equal(printed.verdict, 'OK', `${w.openalex}: ${printed.reason}`);
   }
@@ -261,13 +270,8 @@ test('Pass 1: a retracted work whose title has the label and a spaced-out subscr
 });
 
 test('Pass 1: the title a library stores for that retracted work, on one line, is RETRACTED, not MIS-CITED', async () => {
-  const { fields } = RETRACTED_SUBSCRIPT;
-  const stored = await fetchById(fields.doi);
-  assert.ok(stored, `${fields.doi}: no recorded Crossref answer`);
-  const { bibPath } = await throughLibrary([stored]);
-  const kept = /^@\w+\{([^,]+),/m.exec(readFileSync(bibPath, 'utf8'))![1]!;
-  const [row] = await runPass1(`# S\n\nA claim [@${kept}].\n`, bibPath);
-  assert.equal(row?.verdict, 'RETRACTED', `${stored.title}: ${row?.reason}`);
+  const { title, row } = await verdictThroughLibrary(RETRACTED_SUBSCRIPT.fields.doi);
+  assert.equal(row?.verdict, 'RETRACTED', `${title}: ${row?.reason}`);
 });
 
 test('Pass 1: a Crossref title with <i> markup matches the same title without it', async () => {

@@ -24,6 +24,11 @@ function record(over: Partial<WorkRecord>): WorkRecord {
 const titleOk = (claimed: string, title: string, subtitle?: string): boolean =>
   matchTitle(claimed, subtitle ? { title, subtitle } : { title }).ok;
 
+// Crossref's pretty-printed titles of an IOP and an IEEE work: the XML's
+// indentation stands between the words and the subscripts.
+const IOP_TITLE = 'CO\n                    <sub>2</sub>\n                    laser polishing of microfluidic channels';
+const IEEE_TITLE = 'Partial discharge in C\n  <sub>4</sub>\n  F\n  <sub>7</sub>\n  N-mixture and technical air';
+
 test('titles: markup, entities, case and punctuation do not make a title different', () => {
   assert.ok(titleOk('Measurement of the Higgs boson mass in pp collisions at √s = 7 and 8 TeV',
     'Measurement of the Higgs Boson Mass in\n <mml:math xmlns:mml="http://www.w3.org/1998/Math/MathML"><mml:mi>p</mml:mi><mml:mi>p</mml:mi></mml:math>\n Collisions at <mml:math><mml:msqrt><mml:mi>s</mml:mi></mml:msqrt><mml:mo>=</mml:mo><mml:mn>7</mml:mn></mml:math> and 8 TeV'));
@@ -102,20 +107,18 @@ test('titles: a long run of whitespace beside a tag is read once, not once per c
 test('titles: a registry that spaces a subscript out still names the same title', () => {
   assert.ok(titleOk('CO2 laser polishing', 'CO\n   <sub>2</sub>\n   laser polishing'));
   assert.ok(titleOk('the 13C NMR spectra', 'the\n  <sup>13</sup>\n  C NMR spectra'));
-  const iop = 'CO\n                    <sub>2</sub>\n                    laser polishing of microfluidic channels';
-  assert.ok(titleOk('CO2 laser polishing of microfluidic channels', iop));
-  assert.ok(titleOk('CO₂ laser polishing of microfluidic channels', iop), 'Unicode subscript');
-  assert.ok(titleOk('CO$_2$ laser polishing of microfluidic channels', iop), 'TeX');
-  assert.ok(!titleOk('CO3 laser polishing of microfluidic channels', iop), 'another number is another title');
-  assert.ok(!titleOk('CO laser polishing of microfluidic channels', iop), 'a dropped subscript is another title');
+  assert.ok(titleOk('CO2 laser polishing of microfluidic channels', IOP_TITLE));
+  assert.ok(titleOk('CO₂ laser polishing of microfluidic channels', IOP_TITLE), 'Unicode subscript');
+  assert.ok(titleOk('CO$_2$ laser polishing of microfluidic channels', IOP_TITLE), 'TeX');
+  assert.ok(!titleOk('CO3 laser polishing of microfluidic channels', IOP_TITLE), 'another number is another title');
+  assert.ok(!titleOk('CO laser polishing of microfluidic channels', IOP_TITLE), 'a dropped subscript is another title');
   const isotope = 'Assignment of the\n  <sup>13</sup>\n  C NMR spectra';
   assert.ok(titleOk('Assignment of the 13C NMR spectra', isotope));
   assert.ok(!titleOk('Assignment of the 12C NMR spectra', isotope));
-  const ieee = 'Partial discharge in C\n  <sub>4</sub>\n  F\n  <sub>7</sub>\n  N-mixture and technical air';
-  assert.ok(titleOk('Partial discharge in C4F7N-mixture and technical air', ieee));
-  assert.ok(titleOk('Partial discharge in C$_4$F$_7$N-mixture and technical air', ieee));
-  assert.ok(!titleOk('Partial discharge in C4F8N-mixture and technical air', ieee));
-  assert.ok(!titleOk('Partial discharge in C3F7N-mixture and technical air', ieee));
+  assert.ok(titleOk('Partial discharge in C4F7N-mixture and technical air', IEEE_TITLE));
+  assert.ok(titleOk('Partial discharge in C$_4$F$_7$N-mixture and technical air', IEEE_TITLE));
+  assert.ok(!titleOk('Partial discharge in C4F8N-mixture and technical air', IEEE_TITLE));
+  assert.ok(!titleOk('Partial discharge in C3F7N-mixture and technical air', IEEE_TITLE));
 });
 
 test('titles: a title the library keeps on one line, or OpenAlex prints with spaces, is the registry\'s pretty-printed title', () => {
@@ -123,29 +126,27 @@ test('titles: a title the library keeps on one line, or OpenAlex prints with spa
   // laser" for the title Crossref sends as "CO\n <sub>2</sub>\n laser". Both
   // were the same title before the indentation was read as the formula it is,
   // and still are, beside the formula's own spelling.
-  const iop = 'CO\n                    <sub>2</sub>\n                    laser polishing of microfluidic channels';
-  assert.ok(titleOk('CO <sub>2</sub> laser polishing of microfluidic channels', iop), 'as the library stores it');
-  assert.ok(titleOk('CO 2 laser polishing of microfluidic channels', iop), 'as OpenAlex prints it');
-  assert.ok(titleOk('CO2 laser polishing of microfluidic channels', iop));
-  assert.ok(!titleOk('CO 3 laser polishing of microfluidic channels', iop));
-  assert.ok(!titleOk('CO <sub>3</sub> laser polishing of microfluidic channels', iop));
-  assert.ok(!titleOk('CO laser polishing of microfluidic channels', iop));
-  const ieee = 'Partial discharge in C\n  <sub>4</sub>\n  F\n  <sub>7</sub>\n  N-mixture and technical air';
-  assert.ok(titleOk('Partial discharge in C <sub>4</sub> F <sub>7</sub> N-mixture and technical air', ieee), 'as the library stores it');
-  assert.ok(titleOk('Partial discharge in C 4 F 7 N-mixture and technical air', ieee), 'as OpenAlex prints it');
-  assert.ok(titleOk('Partial discharge in C4F7N-mixture and technical air', ieee));
-  assert.ok(!titleOk('Partial discharge in C 4 F 8 N-mixture and technical air', ieee));
-  assert.ok(!titleOk('Partial discharge in C4F8N-mixture and technical air', ieee));
+  assert.ok(titleOk('CO <sub>2</sub> laser polishing of microfluidic channels', IOP_TITLE), 'as the library stores it');
+  assert.ok(titleOk('CO 2 laser polishing of microfluidic channels', IOP_TITLE), 'as OpenAlex prints it');
+  assert.ok(titleOk('CO2 laser polishing of microfluidic channels', IOP_TITLE));
+  assert.ok(!titleOk('CO 3 laser polishing of microfluidic channels', IOP_TITLE));
+  assert.ok(!titleOk('CO <sub>3</sub> laser polishing of microfluidic channels', IOP_TITLE));
+  assert.ok(!titleOk('CO laser polishing of microfluidic channels', IOP_TITLE));
+  assert.ok(titleOk('Partial discharge in C <sub>4</sub> F <sub>7</sub> N-mixture and technical air', IEEE_TITLE), 'as the library stores it');
+  assert.ok(titleOk('Partial discharge in C 4 F 7 N-mixture and technical air', IEEE_TITLE), 'as OpenAlex prints it');
+  assert.ok(titleOk('Partial discharge in C4F7N-mixture and technical air', IEEE_TITLE));
+  assert.ok(!titleOk('Partial discharge in C 4 F 8 N-mixture and technical air', IEEE_TITLE));
+  assert.ok(!titleOk('Partial discharge in C4F8N-mixture and technical air', IEEE_TITLE));
   // The same words in the other direction, and for the PDF check and the library's own matching.
-  assert.ok(titleOk(iop, 'CO 2 laser polishing of microfluidic channels'), 'the pretty-printed title as the entry');
-  assert.ok(sameWholeTitle('CO 2 laser polishing of microfluidic channels', iop));
-  assert.ok(sameWholeTitle(iop, 'CO2 laser polishing of microfluidic channels'));
-  assert.ok(sameWholeTitle(ieee, 'Partial discharge in C 4 F 7 N-mixture and technical air'));
-  assert.ok(!sameWholeTitle('CO 3 laser polishing of microfluidic channels', iop));
-  assert.ok(!sameWholeTitle(ieee, 'Partial discharge in C4F8N-mixture and technical air'));
+  assert.ok(titleOk(IOP_TITLE, 'CO 2 laser polishing of microfluidic channels'), 'the pretty-printed title as the entry');
+  assert.ok(sameWholeTitle('CO 2 laser polishing of microfluidic channels', IOP_TITLE));
+  assert.ok(sameWholeTitle(IOP_TITLE, 'CO2 laser polishing of microfluidic channels'));
+  assert.ok(sameWholeTitle(IEEE_TITLE, 'Partial discharge in C 4 F 7 N-mixture and technical air'));
+  assert.ok(!sameWholeTitle('CO 3 laser polishing of microfluidic channels', IOP_TITLE));
+  assert.ok(!sameWholeTitle(IEEE_TITLE, 'Partial discharge in C4F8N-mixture and technical air'));
   // matchWork names the record's title on one line, as it was read before.
   const authors = names({ family: 'Roe', given: 'Jane' });
-  const m = matchWork({ title: 'CO3 laser polishing of microfluidic channels', authors }, record({ title: iop, authors }));
+  const m = matchWork({ title: 'CO3 laser polishing of microfluidic channels', authors }, record({ title: IOP_TITLE, authors }));
   assert.ok(!m.ok);
   assert.match(m.problems.join('; '), /gives \("CO 2 laser polishing of microfluidic channels"\)/);
 });
