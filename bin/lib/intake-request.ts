@@ -21,22 +21,6 @@ import { readAssignment, renderProjectMd, splitThesis } from './intake-record.js
 import { readKeptSettings, type Answers } from './intake-pending.js';
 import { isWithin, paperDir, paperProjectFile, realPath } from './paths.js';
 
-// Every model-bound interpolate goes through this seam, so a test can see the
-// exact text that leaves for the model (tests/intake-pii-egress.test.ts). An
-// ES module's exports cannot be replaced from outside, so the seam is here.
-let _interpolate: (template: string, vars: Record<string, string>) => string = interpolate;
-
-/** Test-only seam: override the model-bound interpolate to capture egress. */
-export function __setInterpolateForTest(
-  fn: (template: string, vars: Record<string, string>) => string,
-): () => void {
-  const prev = _interpolate;
-  _interpolate = fn;
-  return () => {
-    _interpolate = prev;
-  };
-}
-
 /** A refusal of one of the run's inputs, which the caller turns into exit 2. */
 export class IntakeInputError extends Error {}
 
@@ -249,5 +233,5 @@ export async function keepStartingAssignment(root: string, raw: string, title: s
  */
 export function clarifierRequest(assignment: string): { system: string; user: string } {
   const prompt = loadPrompt('intake-clarifier');
-  return { system: _interpolate(prompt, { assignment }), user: assignment };
+  return { system: interpolate(prompt, { assignment }), user: assignment };
 }

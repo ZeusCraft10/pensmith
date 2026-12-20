@@ -64,9 +64,8 @@ const EPOCH = new Date(0);
 // ---------------------------------------------------------------------------
 
 /**
- * Injectable TaskRunner seam (GEN-05). Mirrors the __setInterpolateForTest
- * pattern in bin/cli/intake.ts and the setZoteroClientForTest pattern in
- * bin/lib/sources/zotero-mcp.ts.
+ * Injectable TaskRunner seam (GEN-05). Mirrors the setZoteroClientForTest
+ * pattern in bin/lib/sources/zotero-mcp.ts.
  *
  * In Tier 1 production, the Claude Code Task transport is the runner.
  * In Tier 2 (or when no transport is available), this stays null and
@@ -79,7 +78,7 @@ let _taskRunner: TaskRunner | null = null;
 /**
  * Test-only seam: override the module-level TaskRunner. Pass null to clear
  * (restores Tier-2 / no-transport behaviour). Double-underscore prefix marks
- * this as test-only (mirrors __setInterpolateForTest in intake.ts).
+ * this as test-only.
  */
 export function __setTaskRunnerForTest(fn: TaskRunner | null): void {
   _taskRunner = fn;

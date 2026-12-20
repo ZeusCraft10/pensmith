@@ -82,7 +82,6 @@ import {
 import { answersKey, keepQuestions, readKeptSettings, readPending, writePending, type Answers, type RunSettings } from '../lib/intake-pending.js';
 import {
   assertAssignmentFileIsMeant,
-  clarifierRequest,
   findAssignmentFile,
   IntakeInputError,
   isPdfFile,
@@ -94,7 +93,6 @@ import {
   resolvePiiRedact,
   storableAnswers,
   type KeptAssignment,
-  __setInterpolateForTest,
 } from '../lib/intake-request.js';
 import { saveIntake, terminalIo } from '../lib/intake-save.js';
 import { clarifierNeeded } from '../lib/intake-stage.js';
@@ -102,7 +100,7 @@ import { sha256 } from '../lib/verify/verification-record.js';
 import { GOALS, PROJECT_SETTING_RULES } from './goal-config.js';
 
 // The seams and checks the tests reach by this verb's own module.
-export { __setInterpolateForTest, assertAssignmentFileIsMeant };
+export { assertAssignmentFileIsMeant };
 
 /** Ask one question; null when the user cancels. */
 type Asker = (q: Question, invalid?: string) => Promise<string | null>;
@@ -644,10 +642,6 @@ export const intakeCommand = defineCommand({
         if (noModel) return refuseNoModel('new', noModel, ASKS, `Or give every answer with --answers (${QUESTION_IDS.join(', ')}).`);
         // A reader is given the assignment without the thesis mark.
         const readable = withoutThesisMark(assignment);
-        // The prompt is the role's, whoever sends it, and it is made before PENSMITH_NO_LLM is looked at, as the
-        // outline's is: what would leave for a model is the stored text, redacted when that is on, and a run that
-        // sends nothing shows it all the same (tests/intake-pii-egress.test.ts reads it where it is made).
-        clarifierRequest(readable);
         const asked = await askClarifier(root);
         if (asked !== null) return asked;
         questions = readPending(root, assignment)?.questions ?? buildQuestions(readable, null);
