@@ -233,3 +233,44 @@ test('a long look-alike word with a line break in it is shown short and on one l
   assert.equal(after.stderr.trimEnd().split('\n').length, 1, `one line:\n${after.stderr}`);
   assertNothingWritten(dir, [], after);
 });
+
+// The word a refusal quotes is cut to 60 characters as it always was: its first
+// 57 and three dots, the cut falling where it falls (a space is not trimmed), and
+// a word of 60 or fewer shown whole.
+test('a typed word of more than 60 characters is quoted as its first 57 and three dots, in the place of the command and after it', () => {
+  const dir = emptyDir();
+  const words: [string, string][] = [
+    ['y'.repeat(60), 'y'.repeat(60)],
+    ['y'.repeat(61), `${'y'.repeat(57)}...`],
+    ['y'.repeat(100), `${'y'.repeat(57)}...`],
+    [`${'q'.repeat(56)} ${'z'.repeat(30)}`, `${'q'.repeat(56)} ...`],
+  ];
+  for (const [word, shown] of words) {
+    const place = runCli([word], dir, { PENSMITH_NO_LLM: '1' });
+    assert.equal(place.status, 2, place.stderr);
+    assert.ok(place.stderr.includes(`unknown command '${shown}'.`), `the word as the unknown command:\n${place.stderr}`);
+    const after = runCli(['status', word], dir, { PENSMITH_NO_LLM: '1' });
+    assert.equal(after.status, 2, after.stderr);
+    assert.ok(after.stderr.includes(`'${shown}' is not a word status takes`), `the word as the surplus word:\n${after.stderr}`);
+    assertNothingWritten(dir, [], after);
+  }
+});
+
+// A character outside the Basic Multilingual Plane (an emoji) is two code units. A cut that
+// falls between them leaves half of one, which a terminal shows as a replacement character.
+test('a typed word is not cut between the two halves of an emoji: the refusal holds no broken character', () => {
+  const dir = emptyDir();
+  const smile = '\u{1F600}';
+  const words: [string, string][] = [
+    [`${'a'.repeat(56)}${smile}${'b'.repeat(40)}`, `${'a'.repeat(56)}...`],
+    [`${'a'.repeat(55)}${smile}${'b'.repeat(40)}`, `${'a'.repeat(55)}${smile}...`],
+  ];
+  for (const [word, shown] of words) {
+    for (const args of [[word], ['status', word]]) {
+      const r = runCli(args, dir, { PENSMITH_NO_LLM: '1' });
+      assert.equal(r.status, 2, r.stderr);
+      assert.ok(!r.stderr.includes('\uFFFD'), `a broken character in the refusal:\n${r.stderr}`);
+      assert.ok(r.stderr.includes(`'${shown}'`), `the word is cut where a whole character ends:\n${r.stderr}`);
+    }
+  }
+});

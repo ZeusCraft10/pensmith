@@ -13,7 +13,6 @@
 // with the workflows/*.md filenames.
 
 import { lookalikeFlag } from './cli-flags.js';
-import { cut } from './cut.js';
 import { levenshtein } from './fuzzy.js';
 
 export const UX02_VERBS = [
@@ -134,7 +133,12 @@ function didYouMean(flag: string, names: readonly string[]): string[] {
 
 /** A typed word as an error shows it: on one line, and no longer than a line is. */
 function shownWord(word: string): string {
-  return cut(JSON.stringify(word).slice(1, -1), 60);
+  const one = JSON.stringify(word).slice(1, -1);
+  if (one.length <= 60) return one;
+  // The first 57 characters and three dots. A character outside the Basic Multilingual Plane (an
+  // emoji) is two code units, and a cut between them would show half of one as a broken character.
+  const end = /[\uD800-\uDBFF]/.test(one.charAt(56)) ? 56 : 57;
+  return `${one.slice(0, end)}...`;
 }
 
 /**

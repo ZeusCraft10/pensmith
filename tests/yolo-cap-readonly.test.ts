@@ -21,7 +21,8 @@ test('audit #24: --estimate --yolo skips the cap pre-flight (preview, no executi
   assert.equal(shouldRunYoloCapPreflight(['research', '--yolo', '--estimate']), false);
 });
 
-test('audit #24: --help meta with --yolo skips the cap pre-flight', () => {
+test('audit #24: --version/--help meta with --yolo skip the cap pre-flight', () => {
+  assert.equal(shouldRunYoloCapPreflight(['--version', '--yolo']), false);
   assert.equal(shouldRunYoloCapPreflight(['--help', '--yolo']), false);
 });
 

@@ -431,18 +431,18 @@ const NO_COST_VERBS: ReadonlySet<Ux02Verb> = new Set<Ux02Verb>([...LOOK_ONLY_VER
 /**
  * Whether the --yolo cost-cap pre-flight should run for this argv (audit #24).
  * It runs ONLY for cost-incurring execution: --yolo present, NOT a no-cost
- * preview (--estimate) or citty meta (--help), and NOT an explicit
+ * preview (--estimate) or citty meta (--version/--help), and NOT an explicit
  * no-cost verb. A bare invocation (no verb) runs the pipeline, so it counts.
- * (A `--version` still in `argv` is no reason to skip it: the version was
- * printed, and nothing run, as soon as the words were read, so one here is a
- * word, or a flag that was turned off.)
+ * `versionAsked` is whether `--version` was typed as the flag; the dispatcher
+ * says so itself, since by then a `--version` still in `argv` is a word (the
+ * value of an option, or after `--`), or a flag that was turned off.
  */
-export function shouldRunYoloCapPreflight(argv: string[]): boolean {
+export function shouldRunYoloCapPreflight(argv: string[], versionAsked: boolean = hasFlag(argv, 'version')): boolean {
   if (!hasFlag(argv, 'yolo')) return false;
   if (hasFlag(argv, 'estimate') || hasFlag(argv, 'dry-run') || isDryRun()) return false;
   // Stub mode and offline make no paid call, so there is nothing to cap.
   if (isNoLlmMode() || isOfflineMode()) return false;
-  if (wantsHelp(argv)) return false;
+  if (wantsHelp(argv) || versionAsked) return false;
   const v = firstVerb(argv);
   if (v !== null && NO_COST_VERBS.has(v)) return false;
   return true;
@@ -913,9 +913,9 @@ async function dispatchArgv(argv: string[]): Promise<void> {
   //     Audit #24: a no-cost verb (NO_COST_VERBS) and the --estimate
   //     preview incur NO model/network cost, so the cap must NOT hard-refuse them
   //     — `pensmith status --yolo` or `pensmith --estimate --yolo` should still
-  //     work over an over-cap project. --help is citty meta and bypasses too.
-  //     Bare/cost verbs still get the refusal.
-  if (shouldRunYoloCapPreflight(argv)) {
+  //     work over an over-cap project. --version/--help are citty meta and bypass
+  //     too. Bare/cost verbs still get the refusal.
+  if (shouldRunYoloCapPreflight(argv, false)) {
     const est = await estimateFor(argv);
     if (est.exceedsHalfCap) {
       process.stderr.write(
