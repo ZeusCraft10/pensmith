@@ -45,7 +45,7 @@ import { randomBytes } from 'node:crypto';
 import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync, statSync, type Dirent } from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
-import { EXIT_REFUSED } from './exit-codes.js';
+import { EXIT_ERROR, EXIT_REFUSED } from './exit-codes.js';
 import { isInPaperFolder, isPaperFolderName } from './paths.js';
 
 export interface AtomicWriteOptions {
@@ -64,6 +64,8 @@ export function isDryRun(): boolean {
 /** Thrown for a write attempted during a dry run. */
 export class DryRunWriteError extends Error {
   readonly code = 'PENSMITH_DRY_RUN';
+  // An error and not a refusal of what was typed: no step runs in a dry run, so one that tried to write is the engine's.
+  readonly exitCode = EXIT_ERROR;
   constructor(readonly targetPath: string) {
     super(`dry run: refused to write ${targetPath} (a dry run changes nothing)`);
     this.name = 'DryRunWriteError';
