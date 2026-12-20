@@ -43,9 +43,8 @@
 // sibling papers that differ by one word through, and blocked real ones whose
 // registry title carried <i> tags or whose surname had a particle.
 
-import { CHARACTER_REFERENCE } from '../csl-html.js';
+import { CHARACTER_REFERENCE, decodeEntities as readReference } from '../csl-html.js';
 import { levenshtein } from '../fuzzy.js';
-import { namedEntity } from '../html-entities.js';
 import { nfkcNormalize } from '../normalize.js';
 import { cslDateYear, cslNames, firstString, wholeTitle, type WorkName, type WorkRecord } from '../sources/work-record.js';
 import { oneLine } from './verdict-rows.js';
@@ -108,13 +107,13 @@ const NAMED_ENTITIES: Readonly<Record<string, string>> = {
   minus: '-', hellip: '...', lsquo: "'", rsquo: "'", ldquo: '"', rdquo: '"', thinsp: ' ',
 };
 
+// The library's decoder reads the rest: a numeric reference and any other
+// name. It returns a reference that names no character (`&#0;`, `&bogus;`) as
+// typed, which a decoded one never is, and this reads that as a space.
 function decodeEntities(s: string): string {
-  return s.replace(CHARACTER_REFERENCE, (_m, g: string) => {
-    if (g.startsWith('#')) {
-      const cp = g[1] === 'x' || g[1] === 'X' ? parseInt(g.slice(2), 16) : parseInt(g.slice(1), 10);
-      return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : ' ';
-    }
-    return NAMED_ENTITIES[g.toLowerCase()] ?? namedEntity(g) ?? ' ';
+  return s.replace(CHARACTER_REFERENCE, (m, g: string) => {
+    const read = NAMED_ENTITIES[g.toLowerCase()] ?? readReference(m);
+    return read === m ? ' ' : read;
   });
 }
 

@@ -11,13 +11,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { runPass1 } from '../bin/lib/verify/pass1.js';
 import { fetchById } from '../bin/lib/sources/crossref.js';
 import { namedEntities } from '../bin/lib/html-entities.js';
 import { decodeEntities } from '../bin/lib/csl-html.js';
 import { nfkcNormalize } from '../bin/lib/normalize.js';
 import { stripMarkup } from '../bin/lib/verify/work-match.js';
-import { bibFile } from './lib/bib-fixture.js';
+import { pass1Verdict } from './lib/bib-fixture.js';
 import { throughLibrary } from './lib/library-views.js';
 
 const doiOf = (slug: string): string => `10.0000/pensmith-ref-${slug}`;
@@ -34,9 +33,7 @@ async function storedEntry(slug: string): Promise<string> {
 async function verdictOf(bib: string, against?: string) {
   const text = against ? bib.replace(/(doi\s*=\s*\{)[^}]*\}/i, `$1${doiOf(against)}}`) : bib;
   assert.ok(!against || text !== bib, 'the entry holds no DOI to change');
-  const key = /^@\w+\{([^,]+),/m.exec(text)![1]!;
-  const [row] = await runPass1(`# S\n\nA claim [@${key}].\n`, bibFile(text));
-  return row;
+  return pass1Verdict(text);
 }
 
 const LETTERS = [
@@ -55,7 +52,7 @@ test('an entry the library stores from a Crossref title with a named letter refe
     const bib = await storedEntry(own);
     assert.doesNotMatch(bib, /&[A-Za-z][A-Za-z0-9]*;/, `${own}: the entry holds the decoded title`);
     const row = await verdictOf(bib);
-    if (row?.verdict !== 'OK') wrong.push(`${own}: ${row?.verdict} ${row?.reason}`);
+    if (row.verdict !== 'OK') wrong.push(`${own}: ${row.verdict} ${row.reason}`);
   }
   assert.deepEqual(wrong, []);
 });
@@ -63,8 +60,8 @@ test('an entry the library stores from a Crossref title with a named letter refe
 test('the same entry is MIS-CITED against a record whose title has another letter', async () => {
   for (const { own, other } of LETTERS) {
     const row = await verdictOf(await storedEntry(own), other);
-    assert.equal(row?.verdict, 'MIS-CITED', `${own} against ${other}: ${row?.reason}`);
-    assert.match(row!.reason, /title is not the one Crossref gives/);
+    assert.equal(row.verdict, 'MIS-CITED', `${own} against ${other}: ${row.reason}`);
+    assert.match(row.reason, /title is not the one Crossref gives/);
   }
 });
 
@@ -72,7 +69,7 @@ test('references that were already read stay read: numeric, ampersand, quotation
   const bib = await storedEntry('plain');
   assert.match(bib, /Women’s health .* culture at 20°/, bib);
   const row = await verdictOf(bib);
-  assert.equal(row?.verdict, 'OK', row?.reason);
+  assert.equal(row.verdict, 'OK', row.reason);
 });
 
 // What Pass 1 makes of a name must agree with the library's decoding in every

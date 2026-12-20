@@ -33,6 +33,10 @@ function crossrefHolds(): void {
     .persist();
 }
 
+/** A page whose citation metadata names `doi` and titles the page `title`. */
+const pageTitled = (doi: string, title: string): string =>
+  `<html><head><meta name="citation_doi" content="${doi}"><meta name="citation_title" content="${title}"></head></html>`;
+
 test('a PDF printed under a work\'s whole title is that work, when Crossref sends the subtitle with a character reference', async () => {
   crossrefHolds();
   const h = await hydrateFromText([WHOLE, 'Jane Roe and John Doe', `doi:${DOI}`].join('\n'));
@@ -85,13 +89,11 @@ test('a page titled with the subtitle twice is not the work\'s page', async () =
 // work's page. A title that adds another subtitle, or is another work's, is not.
 test('a page titled with the work\'s main title only is the work\'s page, and one with another subtitle is not', async () => {
   crossrefHolds();
-  const titled = (title: string): string =>
-    `<html><head><meta name="citation_doi" content="${DOI}"><meta name="citation_title" content="${title}"></head></html>`;
-  const main = await hydrateFromPage(titled('Teasing and the school'));
+  const main = await hydrateFromPage(pageTitled(DOI, 'Teasing and the school'));
   assert.equal(main.kind, 'found', main.kind === 'none' ? main.reason : '');
   assert.equal(main.kind === 'found' ? main.candidate.title : '', WHOLE);
-  assert.equal((await hydrateFromPage(titled('Teasing and the school: Another subtitle'))).kind, 'none');
-  assert.equal((await hydrateFromPage(titled('Teasing'))).kind, 'none');
+  assert.equal((await hydrateFromPage(pageTitled(DOI, 'Teasing and the school: Another subtitle'))).kind, 'none');
+  assert.equal((await hydrateFromPage(pageTitled(DOI, 'Teasing'))).kind, 'none');
 });
 
 // A work only doi.org can describe (neither Crossref nor DataCite holds its
@@ -119,12 +121,10 @@ test('a page titled with the main title of a work only doi.org describes is its 
     .intercept({ path: (p) => p.startsWith('/10.'), method: 'GET' })
     .reply(200, JSON.stringify(item), { headers: { 'content-type': 'application/vnd.citationstyles.csl+json' } })
     .persist();
-  const titled = (title: string): string =>
-    `<html><head><meta name="citation_doi" content="${doi}"><meta name="citation_title" content="${title}"></head></html>`;
   for (const title of ['Teasing and the school', 'Teasing and the school: Bullying and Health']) {
-    const h = await hydrateFromPage(titled(title));
+    const h = await hydrateFromPage(pageTitled(doi, title));
     assert.equal(h.kind, 'found', h.kind === 'none' ? h.reason : '');
     assert.equal(h.kind === 'found' ? h.candidate.title : '', 'Teasing and the school: Bullying and Health');
   }
-  assert.equal((await hydrateFromPage(titled('Teasing and the school: Another subtitle'))).kind, 'none');
+  assert.equal((await hydrateFromPage(pageTitled(doi, 'Teasing and the school: Another subtitle'))).kind, 'none');
 });
