@@ -266,8 +266,8 @@ test('in a folder with no .paper/ it prints an action and creates nothing outsid
   const root = emptyFolder();
   writeFileSync(join(root, 'notes.txt'), 'my own file\n');
   const envelope = issue(root, [], { CLAUDECODE: '1' });
-  assert.equal(envelope.action.type, 'stop');
-  // Nothing at all: no .paper/ either, so no line of a trace, and the folder is still not a paper.
+  // The first question of intake, the assignment. Asking for it starts nothing: no `.paper/` folder, so no line of a trace, and the folder is still not a paper.
+  assert.equal(envelope.action.type, 'converse');
   assert.deepEqual(readdirSync(root), ['notes.txt']);
 });
 

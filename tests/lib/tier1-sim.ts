@@ -26,18 +26,27 @@
 //     `gate answer <ref> <label>` from the same bundle, with the label `answer`
 //     gives for it ("Approve" unless a test says otherwise);
 //
+//   - questions for the user (`converse`) are answered as the session relays
+//     the user's words: the recorded call of the main session's write of an
+//     answers file, filled with the action's `answers_file`, goes to the
+//     plugin's guard (it gives no decision, so the user's own permissions
+//     decide), the file is written unless the answer is `deny`, and `submit
+//     <id>` from the same bundle takes it in;
+//
 // A step the simulator cannot yet play is an error naming it, so a task that
 // brings that step into the stream extends the simulator in the same change:
-// an `ack` (the capture hook), a `converse`.
+// an `ack` (the capture hook).
 //
 // Not a test file (the runner collects only *.test.ts).
 
 import assert from 'node:assert/strict';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { promptSha256, readBrief, type PromptParts } from '../../bin/lib/actions/brief.js';
 import { readActionRecord } from '../../bin/lib/actions/store.js';
-import { EnvelopeSchema, type Action, type AgentAction, type GateAction, type RunAction, type StopAction } from '../../bin/lib/actions/types.js';
+import { EnvelopeSchema, type Action, type AgentAction, type ConverseAction, type GateAction, type RunAction, type StopAction } from '../../bin/lib/actions/types.js';
 import { claudeCodeClis, type CliStreams } from './cli-env.js';
-import { workerGuardDecision } from './hook.js';
+import { mainWriteDecision, workerGuardDecision, type ToolDecision } from './hook.js';
 import { answer, howToAnswer } from './worker-answer.js';
 
 /** The model's part: the `result` the worker writes for `action`, given the prompt its brief holds (the two texts a terminal sends its provider). */
@@ -48,6 +57,7 @@ export type Tier1Step =
   | { action: RunAction; cli: CliStreams }
   | { action: AgentAction; guard: 'allow'; submit: CliStreams }
   | { action: GateAction; answered: CliStreams; label: string }
+  | { action: ConverseAction; guard: ToolDecision['decision']; written: boolean; submitted: CliStreams | null }
   | { action: StopAction };
 
 /** A command the simulator ran, and which form of the CLI ran it. */
@@ -57,14 +67,16 @@ export interface Tier1Run {
   steps: Tier1Step[];
   /** Every command run, in order: what the skill would have run, and from which CLI. */
   calls: Tier1Call[];
-  /** `until` held, or the stream gave a `stop`. */
-  end: 'until' | 'stop';
+  /** `until` held, the stream gave a `stop`, or the guard denied the write of an answers file (the user could not save their answers). */
+  end: 'until' | 'stop' | 'denied';
 }
 
 export interface Tier1Options {
   model: WorkerModel;
   /** The label the user picks for a question; the first option's by default (the approving one). */
   answer?: (action: GateAction) => string;
+  /** What the user says to the questions of a `converse` action, as the answers file holds it: question id to answer. */
+  say?: (action: ConverseAction) => Record<string, string | number>;
   /** Checked before each step: when it holds of the paper's folder, the run ends there. */
   until?: (root: string) => boolean;
   /** More than this many steps is a loop that does not end, and an error. */
@@ -104,7 +116,7 @@ function work(root: string, action: AgentAction, model: WorkerModel): void {
  * Follow the stream of the paper in `root` as the skill does, until `until`
  * holds, a `stop` comes, or `maxSteps` steps were taken (an error).
  */
-export function playTier1(root: string, { model, answer: pick, until, maxSteps = 12 }: Tier1Options): Tier1Run {
+export function playTier1(root: string, { model, answer: pick, say, until, maxSteps = 12 }: Tier1Options): Tier1Run {
   const clis = claudeCodeClis();
   const steps: Tier1Step[] = [];
   const calls: Tier1Call[] = [];
@@ -126,6 +138,20 @@ export function playTier1(root: string, { model, answer: pick, until, maxSteps =
       case 'gate': {
         const label = pick?.(action) ?? action.ask.options[0]!.label;
         steps.push({ action, label, answered: run('bundle', ['gate', 'answer', action.ref, label]) });
+        break;
+      }
+      case 'converse': {
+        assert.ok(say, `the stream asks the user questions (${action.questions.map((q) => q.id).join(', ')}) and the run has no \`say\` to answer them`);
+        // The session writes the user's own words to the file the action names; the guard gives that write no decision, so it is the user's own permissions that allow or refuse it.
+        const guard = mainWriteDecision(root, action.answers_file);
+        assert.ok(guard === 'none' || guard === 'deny', `the plugin's guard answers the main session's write of ${action.answers_file} with ${guard}: it gives no decision or refuses, and approves nothing`);
+        if (guard === 'deny') {
+          steps.push({ action, guard, written: false, submitted: null });
+          return { steps, calls, end: 'denied' };
+        }
+        mkdirSync(dirname(action.answers_file), { recursive: true });
+        writeFileSync(action.answers_file, JSON.stringify(say(action)));
+        steps.push({ action, guard, written: true, submitted: run('bundle', ['submit', action.id]) });
         break;
       }
       case 'stop':

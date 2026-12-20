@@ -266,10 +266,15 @@ test('an intake under way in the home folder is not the paper of a folder below 
   assert.ok(status.stdout.includes(`the paper in ${realpathSync(home)} is not used from folders below it`), `status names the paper at home\n${status.stdout}`);
   assert.doesNotMatch(status.stdout, /intake under way/, status.stdout);
 
-  const next = runCli(['next', '--json'], essay, env);
+  // `next --json` starts the intake of the folder it runs in, from the assignment there, so it asks in a folder of its own: in essay2 the paper would then be under way and `new` would have no other paper to name.
+  const other = join(home, 'essay3');
+  mkdirSync(other);
+  writeFileSync(join(other, 'assignment.txt'), ESSAY);
+  const next = runCli(['next', '--json'], other, env);
   assert.equal(next.status, 0, next.stdout + next.stderr);
   const envelope = JSON.parse(next.stdout) as { paper: string };
   assert.notEqual(realpathSync(envelope.paper), realpathSync(home), `next --json took the home paper\n${next.stdout}`);
+  assert.equal(realpathSync(envelope.paper), realpathSync(other), `next --json is about the folder it runs in\n${next.stdout}`);
 
   const made = runCli(['new', '--answers', INTAKE_ANSWERS_JSON], essay, env);
   assert.equal(made.status, 0, made.stdout + made.stderr);
@@ -461,4 +466,31 @@ for (const [owner, why, envOf] of [
       assert.notEqual(realpathSync((JSON.parse(plain.stdout) as { paper: string }).paper), realpathSync(root), `next --json took the paper above\n${plain.stdout}`);
     });
   }
+}
+
+// The one `submit` that is about the folder it is run in: the answers to the questions that start a paper there. The folder below
+// a paper the search passed over is no paper yet, so its first question is the paper's own, and the answers to it are taken in.
+for (const [owner, why, envOf] of [
+  ['the home folder', 'it is the home folder’s own', (root: string) => ({ HOME: root, USERPROFILE: root })],
+  ['another user', 'it belongs to another user', () => asAnotherUser()],
+] as const) {
+  test(`the answers to the questions that start a paper are taken in below a paper the search passed over (${owner}), and start a paper of their own there`, { skip: owner === 'another user' && process.platform === 'win32' ? 'Windows has no user ids' : false }, async () => {
+    const above = await JOURNEY.find((s) => s.name === 'a section drafted')!.build();
+    const env = { ...envOf(above), ...INSIDE_CLAUDE_CODE };
+    const below = join(above, 'np', 'sub');
+    mkdirSync(below, { recursive: true });
+    const before = fileHashes(join(above, '.paper'));
+    const asked = runCli(['next', '--json'], below, env);
+    assert.equal(asked.status, 0, asked.stdout + asked.stderr);
+    const action = (JSON.parse(asked.stdout) as { action: { type: string; id: string; answers_file: string } }).action;
+    assert.equal(action.type, 'converse', asked.stdout);
+    assert.ok(realpathSync(action.answers_file.replace(/\.paper.*$/, '')) === realpathSync(below), `the answers go to this folder's own work folder: ${action.answers_file}`);
+    mkdirSync(join(action.answers_file, '..'), { recursive: true });
+    writeFileSync(action.answers_file, JSON.stringify({ assignment: 'Write about tidal energy.' }));
+    const taken = runCli(['submit', action.id], below, env);
+    assert.equal(taken.status, 0, `${why}\n${taken.stdout}${taken.stderr}`);
+    assert.deepEqual(JSON.parse(taken.stdout), { accepted: true, answered: 1, open: 6 }, 'the assignment is taken, and the six questions the paper is asked next are still open');
+    assert.ok(existsSync(join(below, '.paper', 'PROJECT.md')), 'the assignment is kept in a paper of this folder');
+    assert.deepEqual(fileHashes(join(above, '.paper')), before, 'nothing in the paper above changed');
+  });
 }

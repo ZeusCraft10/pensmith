@@ -152,14 +152,17 @@ export const PLANTED = 'zebra-quagga';
  * The action `next --json` hands out at a stage: a step the engine runs (its
  * verb and arguments), a stop by its code, with the step it sends to a
  * terminal when it sends one, a question for the user by its gate, with
- * the command at whose prompt a terminal asks it, or a model's work by its
- * role, with the command that does that work in a terminal.
+ * the command at whose prompt a terminal asks it, a model's work by its
+ * role, with the command that does that work in a terminal, or questions put
+ * to the user in conversation by their topic, with the command whose prompt
+ * a terminal asks them at.
  */
 export type Expected =
   | { run: string[] }
   | { stop: string; terminal?: string[] }
   | { gate: string; terminal: string[] }
-  | { agent: string; terminal: string[] };
+  | { agent: string; terminal: string[] }
+  | { converse: string; terminal: string[] };
 
 export interface Stage {
   name: string;
@@ -458,7 +461,7 @@ const inTerminal = (...step: string[]): Expected => ({ stop: 'role_not_migrated'
 
 /** A paper at each stage of its journey, in order, and then at each place the router stops one for the user's attention. */
 export const JOURNEY: readonly Stage[] = [
-  { name: 'no paper yet', build: emptyFolder, expects: inTerminal('new') },
+  { name: 'no paper yet', build: emptyFolder, expects: { converse: 'intake', terminal: ['new'] } },
   { name: 'started, no research yet', build: () => started(), expects: { agent: 'topic-disambiguator', terminal: ['research'] } },
   { name: 'researched, no outline yet', build: () => started({ 'RESEARCH.md': '# Research\n' }), expects: { agent: 'outline-author', terminal: ['outline'] } },
   {
