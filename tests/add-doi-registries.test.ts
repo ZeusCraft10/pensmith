@@ -130,8 +130,13 @@ test('Crossref\'s character references are stored as the text they stand for, in
   assert.equal(astro.status, 0, astro.out);
   assert.equal(storedOf(astro.root)[0]!['container-title'], 'Astronomy & Astrophysics');
   for (const { root } of [journal, report, astro]) {
+    // No ampersand reference anywhere in either file. The "<" and ">" ones are looked for in the lines that
+    // name the work: the Planck abstract is JATS markup that Crossref sends escaped, and is stored as sent.
+    for (const [name, text] of [['CITATIONS.bib', bibOf(root)], ['CITATIONS.ris', risOf(root)]] as const) {
+      assert.doesNotMatch(text, /&amp;|&Amp;/, `${name} holds a character reference:\n${text}`);
+    }
     for (const [name, text] of [['CITATIONS.bib', bibOf(root)], ['CITATIONS.ris', risNames(risOf(root))]] as const) {
-      assert.doesNotMatch(text, /&amp;|&Amp;|&lt;|&gt;/, `${name} holds a character reference:\n${text}`);
+      assert.doesNotMatch(text, /&lt;|&gt;/, `${name} holds a character reference:\n${text}`);
     }
   }
   assert.match(risOf(journal.root), /^T2 {2}- Social Science & Medicine$/m);
@@ -176,6 +181,19 @@ test('a Crossref title with a comparison and quotes typed as character reference
   assert.equal(r.status, 0, r.out);
   const [entry] = storedOf(r.root);
   assert.equal(entry!.title, 'Effects below P < 0.05 & the "significance" of small trials');
+  const v = verifySection(citingDraft([entry!.id]), bibOf(r.root));
+  assert.deepEqual(citationVerdicts(v.record), { [entry!.id]: 'OK' }, JSON.stringify(v.record.citations));
+});
+
+// The publisher is text as well: Crossref sends "Taylor &amp; Francis".
+test('a Crossref publisher typed with a character reference is stored as text, written escaped in BibTeX, and plain in RIS', () => {
+  const r = add('10.0000/pensmith-escaped-publisher');
+  assert.equal(r.status, 0, r.out);
+  const [entry] = storedOf(r.root);
+  assert.equal(entry!.publisher, 'Taylor & Francis');
+  assert.match(bibOf(r.root), /publisher = \{Taylor \\& Francis\}/, bibOf(r.root));
+  assert.match(risOf(r.root), /^PB {2}- Taylor & Francis$/m, risOf(r.root));
+  assert.doesNotMatch(bibOf(r.root) + risOf(r.root), /&amp;|&Amp;/);
   const v = verifySection(citingDraft([entry!.id]), bibOf(r.root));
   assert.deepEqual(citationVerdicts(v.record), { [entry!.id]: 'OK' }, JSON.stringify(v.record.citations));
 });

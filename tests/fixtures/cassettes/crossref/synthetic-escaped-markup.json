@@ -94,5 +94,52 @@
     "responseHeaders": {
       "content-type": "application/json"
     }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.0000/pensmith-escaped-publisher",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "DOI": "10.0000/pensmith-escaped-publisher",
+        "type": "book",
+        "title": [
+          "Trial Methods in Practice"
+        ],
+        "short-title": [],
+        "author": [
+          {
+            "given": "Jane",
+            "family": "Roe",
+            "sequence": "first",
+            "affiliation": []
+          },
+          {
+            "given": "Omar",
+            "family": "Haddad",
+            "sequence": "additional",
+            "affiliation": []
+          }
+        ],
+        "container-title": [],
+        "short-container-title": [],
+        "publisher": "Taylor &amp; Francis",
+        "issued": {
+          "date-parts": [
+            [
+              2019,
+              5
+            ]
+          ]
+        }
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
   }
 ]
