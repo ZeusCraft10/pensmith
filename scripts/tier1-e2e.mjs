@@ -201,19 +201,32 @@ export function toolCalls(messages) {
 /** What each tool call's input names as a place or a command, for the checks on what the main session touched. */
 const touched = (input) => [input.file_path, input.path, input.pattern, input.command, input.notebook_path].filter((v) => typeof v === 'string');
 
-/** The agent actions a stream's `next --json` calls printed, by id. */
-function issuedAgentActions(calls) {
+/** The actions a stream's `next --json` calls printed, by id. */
+function issuedActions(calls) {
   const actions = new Map();
   for (const call of calls) {
     if (call.name !== 'Bash' || call.result === null) continue;
     try {
       const { action } = JSON.parse(call.result);
-      if (action?.type === 'agent') actions.set(action.id, action);
+      if (typeof action?.id === 'string') actions.set(action.id, action);
     } catch {
       // not the stream's JSON: another command's output
     }
   }
   return actions;
+}
+
+/** The agent actions a stream's `next --json` calls printed, by id. */
+const issuedAgentActions = (calls) => new Map([...issuedActions(calls)].filter(([, action]) => action.type === 'agent'));
+
+/**
+ * The files a `gate` or `ack` action lists in `show`: the skill tells Claude
+ * to read them for the user, and some of them (the sources research kept, a
+ * citation's change) are kept in a work folder, so a main-session Read of
+ * exactly one of them is not a read of the work.
+ */
+function shownFiles(calls) {
+  return new Set([...issuedActions(calls).values()].filter((a) => a.type === 'gate' || a.type === 'ack').flatMap((a) => (Array.isArray(a.show) ? a.show : [])));
 }
 
 /**
@@ -277,8 +290,9 @@ export function checkLoop({ messages, actions, egress }) {
     if (!tasks.has(call.input.prompt)) failures.push(`an Agent call's prompt is not the \`task\` of an action the stream issued (it must be that text and nothing else): ${JSON.stringify(String(call.input.prompt).slice(0, 80))}`);
   }
 
-  // The main session never reads the work.
-  for (const call of calls.filter((c) => c.main && !AGENT_TOOLS.includes(c.name))) {
+  // The main session never reads the work, except the files a gate or an ack asked it to show.
+  const shown = shownFiles(calls);
+  for (const call of calls.filter((c) => c.main && !AGENT_TOOLS.includes(c.name) && !(c.name === 'Read' && shown.has(c.input.file_path)))) {
     const hit = touched(call.input).find((v) => WORK_PATHS.some((p) => v.includes(p)));
     if (hit !== undefined) failures.push(`the main session used ${call.name} on the work folders: ${JSON.stringify(hit.slice(0, 120))}`);
   }

@@ -131,6 +131,22 @@ test('it fails an Agent call that passes a model, starts another agent or hands 
   assert.deepEqual(verdict(copy()).failures, []);
 });
 
+test('a main-session Read of a file a gate lists in `show` is not a read of the work, and a Read of any other file there still fails', () => {
+  const shownFile = `${recording.root}/.paper/work/${'a'.repeat(32)}/SOURCES.md`;
+  const gate = { protocol: 1, action: { type: 'gate', id: 'sources', ref: 'sources', ask: {}, show: [shownFile], capture: 'model_attested', yolo: false } };
+  const withGate = (reads: string) => {
+    const r = copy();
+    const id = 'toolu_gate';
+    r.messages.splice(-1, 0,
+      { type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', id, name: 'Bash', input: { command: 'node "/x/dist/pensmith.mjs" next --json' } }] } },
+      { type: 'user', parent_tool_use_id: null, message: { content: [{ type: 'tool_result', tool_use_id: id, content: JSON.stringify(gate) }] } },
+      { type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', id: 'toolu_read', name: 'Read', input: { file_path: reads } }] } });
+    return verdict(r).failures.join('\n');
+  };
+  assert.doesNotMatch(withGate(shownFile), /work folders/);
+  assert.match(withGate(`${recording.root}/.paper/work/${'a'.repeat(32)}/BRIEF.md`), /the main session used Read on the work folders/);
+});
+
 test('a refused command that was run again is a warning, and so are a refused reference file and a refused write of the worker\'s answer', () => {
   const r = copy();
   const engine = calls(r.messages).find((c) => c.name === 'Bash')!;
