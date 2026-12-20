@@ -69,6 +69,135 @@ test('titles: a sub- or superscript tag joins under any namespace prefix', () =>
   assert.equal(stripMarkup('CO<ns1:subscript>2</ns1:subscript>'), 'CO 2 ');
 });
 
+test('titles: a line break around a sub- or superscript tag is the XML\'s indentation, not the publisher\'s spacing', () => {
+  // IEEE and IOP hand Crossref titles pretty-printed: "CO", a line break and
+  // indentation, <sub>2</sub>, another line break, "laser polishing". The
+  // breaks and the indentation were kept, so the record read "CO 2 laser" and
+  // "C 4 F 7 N-Mixture", with numbers the entry does not have.
+  assert.equal(stripMarkup('CO\n                    <sub>2</sub>\n                    laser polishing'), 'CO2laser polishing');
+  assert.equal(stripMarkup('the\n  <sup>13</sup>\n  C NMR spectra'), 'the13C NMR spectra');
+  assert.equal(stripMarkup('C\n    <sub>4</sub>\n    F\n    <sub>7</sub>\n    N-Mixture'), 'C4F7N-Mixture');
+  assert.equal(stripMarkup('CO\r\n  <ns1:sub>2</ns1:sub>\r\n  laser'), 'CO2laser', 'under any namespace prefix, with Windows line breaks');
+  assert.equal(stripMarkup('H\n <inf>2</inf>\n O'), 'H2O');
+  // A space the publisher typed is kept, and so is one before a tag that is no script.
+  assert.equal(stripMarkup('CO <sub>2</sub> laser'), 'CO 2 laser');
+  assert.equal(stripMarkup('CO<sub>2</sub> laser'), 'CO2 laser');
+  assert.equal(stripMarkup('effect of\n  <i>E. coli</i>\n  on growth'), 'effect of\n   E. coli \n  on growth', 'another tag keeps its surroundings and parts words');
+  // Text that merely ends in a line break is left alone.
+  assert.equal(stripMarkup('Part one\n  Part <sub>2</sub>'), 'Part one\n  Part 2');
+});
+
+test('titles: a long run of whitespace beside a tag is read once, not once per character', () => {
+  // A registry's title is read as it comes, so a run of 300,000 spaces next to
+  // a tag must not cost a pass over the run for each of its characters.
+  const run = ' '.repeat(300_000);
+  const started = Date.now();
+  stripMarkup(`CO${run}<b>2</b>${run}x`);
+  stripMarkup(`CO${run}<sub>2</sub>${run}x`);
+  assert.equal(stripMarkup(`CO${run}\n${run}<sub>2</sub>${run}\n${run}x`), 'CO2x');
+  assert.ok(Date.now() - started < 2000, `took ${Date.now() - started} ms`);
+});
+
+test('titles: a registry that spaces a subscript out still names the same title', () => {
+  assert.ok(titleOk('CO2 laser polishing', 'CO\n   <sub>2</sub>\n   laser polishing'));
+  assert.ok(titleOk('the 13C NMR spectra', 'the\n  <sup>13</sup>\n  C NMR spectra'));
+  const iop = 'CO\n                    <sub>2</sub>\n                    laser polishing of microfluidic channels';
+  assert.ok(titleOk('CO2 laser polishing of microfluidic channels', iop));
+  assert.ok(titleOk('CO₂ laser polishing of microfluidic channels', iop), 'Unicode subscript');
+  assert.ok(titleOk('CO$_2$ laser polishing of microfluidic channels', iop), 'TeX');
+  assert.ok(!titleOk('CO3 laser polishing of microfluidic channels', iop), 'another number is another title');
+  assert.ok(!titleOk('CO laser polishing of microfluidic channels', iop), 'a dropped subscript is another title');
+  const isotope = 'Assignment of the\n  <sup>13</sup>\n  C NMR spectra';
+  assert.ok(titleOk('Assignment of the 13C NMR spectra', isotope));
+  assert.ok(!titleOk('Assignment of the 12C NMR spectra', isotope));
+  const ieee = 'Partial discharge in C\n  <sub>4</sub>\n  F\n  <sub>7</sub>\n  N-mixture and technical air';
+  assert.ok(titleOk('Partial discharge in C4F7N-mixture and technical air', ieee));
+  assert.ok(titleOk('Partial discharge in C$_4$F$_7$N-mixture and technical air', ieee));
+  assert.ok(!titleOk('Partial discharge in C4F8N-mixture and technical air', ieee));
+  assert.ok(!titleOk('Partial discharge in C3F7N-mixture and technical air', ieee));
+});
+
+test('titles: a title the library keeps on one line, or OpenAlex prints with spaces, is the registry\'s pretty-printed title', () => {
+  // The library stores "CO <sub>2</sub> laser" and OpenAlex prints "CO 2
+  // laser" for the title Crossref sends as "CO\n <sub>2</sub>\n laser". Both
+  // were the same title before the indentation was read as the formula it is,
+  // and still are, beside the formula's own spelling.
+  const iop = 'CO\n                    <sub>2</sub>\n                    laser polishing of microfluidic channels';
+  assert.ok(titleOk('CO <sub>2</sub> laser polishing of microfluidic channels', iop), 'as the library stores it');
+  assert.ok(titleOk('CO 2 laser polishing of microfluidic channels', iop), 'as OpenAlex prints it');
+  assert.ok(titleOk('CO2 laser polishing of microfluidic channels', iop));
+  assert.ok(!titleOk('CO 3 laser polishing of microfluidic channels', iop));
+  assert.ok(!titleOk('CO <sub>3</sub> laser polishing of microfluidic channels', iop));
+  assert.ok(!titleOk('CO laser polishing of microfluidic channels', iop));
+  const ieee = 'Partial discharge in C\n  <sub>4</sub>\n  F\n  <sub>7</sub>\n  N-mixture and technical air';
+  assert.ok(titleOk('Partial discharge in C <sub>4</sub> F <sub>7</sub> N-mixture and technical air', ieee), 'as the library stores it');
+  assert.ok(titleOk('Partial discharge in C 4 F 7 N-mixture and technical air', ieee), 'as OpenAlex prints it');
+  assert.ok(titleOk('Partial discharge in C4F7N-mixture and technical air', ieee));
+  assert.ok(!titleOk('Partial discharge in C 4 F 8 N-mixture and technical air', ieee));
+  assert.ok(!titleOk('Partial discharge in C4F8N-mixture and technical air', ieee));
+  // The same words in the other direction, and for the PDF check and the library's own matching.
+  assert.ok(titleOk(iop, 'CO 2 laser polishing of microfluidic channels'), 'the pretty-printed title as the entry');
+  assert.ok(sameWholeTitle('CO 2 laser polishing of microfluidic channels', iop));
+  assert.ok(sameWholeTitle(iop, 'CO2 laser polishing of microfluidic channels'));
+  assert.ok(sameWholeTitle(ieee, 'Partial discharge in C 4 F 7 N-mixture and technical air'));
+  assert.ok(!sameWholeTitle('CO 3 laser polishing of microfluidic channels', iop));
+  assert.ok(!sameWholeTitle(ieee, 'Partial discharge in C4F8N-mixture and technical air'));
+  // matchWork names the record's title on one line, as it was read before.
+  const authors = names({ family: 'Roe', given: 'Jane' });
+  const m = matchWork({ title: 'CO3 laser polishing of microfluidic channels', authors }, record({ title: iop, authors }));
+  assert.ok(!m.ok);
+  assert.match(m.problems.join('; '), /gives \("CO 2 laser polishing of microfluidic channels"\)/);
+});
+
+test('titles: a number set apart from its word ("CO 2") is that word\'s number, in either direction', () => {
+  // Elsevier's Crossref title for this work is plain text, "reduction of CO 2".
+  // The tokens "co" and "2" paired with the entry's "co2", but the 2 was
+  // counted as a number of the record's own, and the title was MIS-CITED.
+  assert.ok(titleOk('reduction of CO2', 'reduction of CO 2'));
+  assert.ok(titleOk('reduction of CO 2', 'reduction of CO2'));
+  assert.ok(!titleOk('reduction of CO3', 'reduction of CO 2'));
+  assert.ok(!titleOk('reduction of CO 2', 'reduction of CO3'));
+  assert.ok(titleOk('Photocatalytic reduction of CO2', 'Photocatalytic reduction of CO 2'));
+  assert.ok(titleOk('Photocatalytic reduction of CO 2', 'Photocatalytic reduction of CO2'));
+  assert.ok(titleOk('Photocatalytic reduction of CO$_2$', 'Photocatalytic reduction of CO 2'));
+  assert.ok(titleOk('Photocatalytic reduction of CO₂', 'Photocatalytic reduction of CO 2'));
+  assert.ok(sameWholeTitle('Photocatalytic reduction of CO2', 'Photocatalytic reduction of CO 2'), 'add <pdf> reads the record the same way');
+  assert.ok(sameWholeTitle('Photocatalytic reduction of CO 2', 'Photocatalytic reduction of CO2'));
+  assert.ok(!titleOk('Photocatalytic reduction of CO3', 'Photocatalytic reduction of CO 2'));
+  assert.ok(!titleOk('Photocatalytic reduction of CO 3', 'Photocatalytic reduction of CO2'));
+  assert.ok(!titleOk('Photocatalytic reduction of CO', 'Photocatalytic reduction of CO 2'), 'a dropped number is another title');
+  assert.ok(!titleOk('Photocatalytic reduction of CO 2', 'Photocatalytic reduction of CO'));
+  assert.ok(!sameWholeTitle('Photocatalytic reduction of CO3', 'Photocatalytic reduction of CO 2'));
+  assert.ok(!sameWholeTitle('Photocatalytic reduction of CO', 'Photocatalytic reduction of CO 2'));
+});
+
+test('titles: a number still tells titles apart when it stands apart from its word', () => {
+  // The same numbers on both sides, wherever each is printed, and a number
+  // that differs is another title, whether or not it is set against a word.
+  assert.ok(titleOk('Type 2 diabetes', 'Type II diabetes'));
+  assert.ok(titleOk('Mechanisms of fatigue, Part 2', 'Mechanisms of fatigue, Part II'));
+  assert.ok(!titleOk('Type 2 diabetes', 'Type 1 diabetes'));
+  assert.ok(!titleOk('Type 2 diabetes', 'Type III diabetes'));
+  assert.ok(!titleOk('Type 2 diabetes', 'Type diabetes'));
+  // A number after a stopword, or with none before it, is its own number, and
+  // either side may leave out the stopword between a word and its number.
+  assert.ok(titleOk('A 2020 vision', 'The 2020 vision'));
+  assert.ok(titleOk('Lessons from 2020', 'Lessons 2020'));
+  assert.ok(titleOk('Lessons 2020', 'Lessons in 2020'));
+  assert.ok(titleOk('Studies of 3 cohorts', 'Studies 3 cohorts'));
+  assert.ok(!titleOk('Lessons from 2020', 'Lessons from 2021'));
+  assert.ok(!titleOk('Lessons from 2020', 'Lessons 2021'));
+  assert.ok(!titleOk('Lessons 2020', 'Lessons from 2021'));
+  assert.ok(!titleOk('A 2020 vision', 'The 2021 vision'));
+  // Two numbers read as one: not a title the entry may spell that way.
+  assert.ok(!titleOk('Chapter 1 2 findings', 'Chapter 12 findings'));
+  // A number that differs still caps the score at one half, which says the
+  // words alone agree.
+  const longer = 'Mechanisms of muscle fatigue in long term studies of rats, Part';
+  assert.ok(matchTitle(`${longer} 2`, { title: `${longer} 3` }).score <= 0.5);
+  assert.ok(matchTitle('Photocatalytic reduction of CO3 in water', { title: 'Photocatalytic reduction of CO 2 in water' }).score <= 0.5);
+});
+
 test('titles: any tag-shaped text is markup, so a label behind an unusual tag is still read', () => {
   // A tag's name may hold a colon anywhere: "_" may start a namespaced name
   // (<ns:_t>), and a malformed one (<x:1>) is still not text the title prints.
