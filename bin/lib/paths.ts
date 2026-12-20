@@ -332,9 +332,16 @@ export function pensmithStateId(text: string): string | null {
   }
 }
 
-/** The identity of the STATE.json pensmith wrote at `file`; null for any other file, or none. */
+/**
+ * The identity of the STATE.json pensmith wrote at `file`; null for any other
+ * file, or none. In a .paper/ folder it is read as every paper file is (a link
+ * out of it or a pipe in it is refused by name). The root STATE.json of the
+ * layout before v0.3 is not in one: it is beside .paper/, in a folder whose
+ * owner may be anyone, and is read without following a link or waiting on a
+ * pipe, which a plain open does (readRegularFileOrNullSync).
+ */
 export function pensmithStateIdAt(file: string): string | null {
-  const text = readFileOrNullSync(file, 'utf8');
+  const text = isInPaperFolder(file) ? readFileOrNullSync(file, 'utf8') : readRegularFileOrNullSync(file);
   return text === null ? null : pensmithStateId(text);
 }
 

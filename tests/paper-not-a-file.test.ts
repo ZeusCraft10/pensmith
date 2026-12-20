@@ -11,7 +11,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import fs, { closeSync, constants as fsConstants, mkdirSync, mkdtempSync, openSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import fs, { closeSync, constants as fsConstants, existsSync, mkdirSync, mkdtempSync, openSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
@@ -22,9 +22,11 @@ import {
 import { readAssignment } from '../bin/lib/intake-record.js';
 import { runCli, type CliRun } from './lib/export-fixture.js';
 import { hookInput, runHook } from './lib/hook.js';
+import { INSIDE_CLAUDE_CODE } from './lib/cli-env.js';
 import { INTAKE_ANSWERS_JSON } from './lib/intake-answers.js';
 import { makePipe, POSIX } from './lib/named-pipe.js';
-import { paper } from './lib/paper-stages.js';
+import { outlineWaiting, paper } from './lib/paper-stages.js';
+import { newPaper, sectionDir } from './lib/planned-paper.js';
 import { citingDraft, VISIBLE_ISLANDS_BIB, writtenSection } from './lib/verify-cli.js';
 
 // A run that outlives this was stuck in a blocking open. mkfifo is part of the
@@ -94,6 +96,95 @@ test('a pipe at STATE.json is refused by name with exit 2, and the run ends by i
   const r = run(['status'], root);
   endedByItself(r, 'status');
   assertRefusedNotAFile(r, 'STATE.json');
+});
+
+test('a pipe at the root STATE.json of the older layout: status and the SessionStart hook end by themselves', POSIX, () => {
+  // The older layout kept STATE.json beside .paper/, outside what is guarded, and
+  // a paper with no STATE.json in .paper/ is looked for there. It was read with
+  // a plain open, which waits for a writer of a pipe and never returns.
+  const root = mkdtempSync(join(tmpdir(), 'pensmith-not-a-file-root-state-'));
+  mkdirSync(join(root, '.paper'));
+  writeFileSync(join(root, '.paper', 'LIBRARY.json'), '{"$schemaVersion":1,"entries":[]}\n');
+  makePipe(join(root, 'STATE.json'));
+
+  const status = run(['status'], root);
+  endedByItself(status, 'status');
+  assert.doesNotMatch(status.stderr, /\n\s+at /, `no stack trace:\n${status.stderr}`);
+
+  const hook = runHook({ processCwd: root, stdin: hookInput(root), projectDir: root, timeoutMs: LIMIT_MS });
+  assert.equal(hook.status, 0, `the hook ended by itself with exit 0; it printed:\n${hook.stdout}${hook.stderr}`);
+});
+
+test('a pipe at the root STATE.json does not stop the paper that has its own STATE.json in .paper/', POSIX, () => {
+  const root = paper();
+  makePipe(join(root, 'STATE.json'));
+  const r = run(['status'], root);
+  endedByItself(r, 'status');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+});
+
+test('a pipe at LIBRARY.json: the drafter is not issued, and the refusal names the pipe (a damaged library is another stop)', POSIX, async () => {
+  const root = await newPaper();
+  const library = join(root, '.paper', 'LIBRARY.json');
+  rmSync(library);
+  makePipe(library);
+  const r = run(['next', '--json'], root, INSIDE_CLAUDE_CODE);
+  endedByItself(r, 'next --json');
+  assertRefusedNotAFile(r, 'LIBRARY.json');
+  assert.equal(r.stdout, '', 'no action is handed out');
+  assert.ok(!existsSync(join(root, '.paper', 'work')) && !existsSync(join(root, '.paper', 'actions')), 'nothing was issued');
+});
+
+test('a LIBRARY.json that is damaged, not a pipe, is still the stop that asks for a repair', async () => {
+  const root = await newPaper();
+  writeFileSync(join(root, '.paper', 'LIBRARY.json'), '{ not json');
+  const r = run(['next', '--json'], root, INSIDE_CLAUDE_CODE);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const stop = (JSON.parse(r.stdout) as { action: { type: string; code: string } }).action;
+  assert.deepEqual([stop.type, stop.code], ['stop', 'library_unreadable']);
+});
+
+/** The action `next --json` hands out inside Claude Code for the planned paper at `root`. */
+function issued(root: string): { id: string; brief: string; output: string; folder: string } {
+  const r = run(['next', '--json'], root, INSIDE_CLAUDE_CODE);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const a = (JSON.parse(r.stdout) as { action: { type: string; id: string; brief: string; output: string; section: { folder: string } } }).action;
+  assert.equal(a.type, 'agent', r.stdout);
+  return { id: a.id, brief: a.brief, output: a.output, folder: a.section.folder };
+}
+
+// What the action store, the work folder and the draft hold is read by `submit`
+// and by the next step; a pipe in any of them must end in a refusal, not a wait.
+for (const [what, plant] of [
+  ['the action record', (root: string, a: ReturnType<typeof issued>) => join(root, '.paper', 'actions', 'sections', a.folder, `${a.id}.json`)],
+  ['the brief', (_root: string, a: ReturnType<typeof issued>) => a.brief],
+  ['the section DRAFT.md', (root: string) => join(sectionDir(root, 1, 'arrays'), 'DRAFT.md')],
+] as const) {
+  test(`a pipe at ${what} of an issued action: submit is refused by name and ends by itself`, POSIX, async () => {
+    const root = await newPaper();
+    const a = issued(root);
+    const file = plant(root, a);
+    rmSync(file, { force: true });
+    makePipe(file);
+    const r = run(['submit', a.id], root, INSIDE_CLAUDE_CODE);
+    endedByItself(r, 'submit');
+    assert.equal(r.status, 2, r.stdout + r.stderr);
+    assert.ok(r.stderr.includes(file), `the refusal names ${file}:\n${r.stderr}`);
+    assert.match(r.stderr, /not a regular file/, r.stderr);
+    assert.doesNotMatch(r.stderr, /\n\s+at /, 'a refusal, not a stack trace');
+  });
+}
+
+test('a pipe where the decision waiting for the user is kept: gate answer and next --json are refused by name and end by themselves', POSIX, async () => {
+  const { root, record } = await outlineWaiting();
+  const file = join(root, '.paper', 'gates', 'outline.json');
+  rmSync(file);
+  makePipe(file);
+  for (const args of [['gate', 'answer', record.ref, 'Approve'], ['next', '--json']]) {
+    const r = run(args, root, INSIDE_CLAUDE_CODE);
+    endedByItself(r, args.join(' '));
+    assertRefusedNotAFile(r, 'outline.json');
+  }
 });
 
 test('a pipe at ACTIONS.log: next --json, which must record the step it hands out, refuses by name and ends', POSIX, () => {

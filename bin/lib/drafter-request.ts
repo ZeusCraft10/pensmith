@@ -13,6 +13,7 @@
 // handed in, so a draft is judged against the sources as they are then.
 
 import path from 'node:path';
+import { PaperLinkError } from './atomic-write.js';
 import { renderDrafterPrompt, type DrafterInput } from './drafter-input.js';
 import { readJsonRecord } from './json-record.js';
 import { loadLibrary, type Library } from './library.js';
@@ -194,6 +195,8 @@ export async function drafterRequest(
     try {
       library = await reads.library();
     } catch (e) {
+      // A link or a pipe where the library belongs is refused by name; only a library that cannot be read as one is repaired.
+      if (e instanceof PaperLinkError) throw e;
       return {
         refused: {
           code: 'library_unreadable',
