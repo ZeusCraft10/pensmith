@@ -1519,7 +1519,10 @@ In wave order. Each task is the area plan's text, with the edits listed under "A
   - `next --json` below a passed-over paper naming that paper: it is in `bin/lib/actions/resolve.ts`, ground of the core lane (T10, T15, T18);
   - `PROJECT.md` alone making an outer `.paper/` a paper, and the choice of which paper a folder holds: a decision for the owner, not a fix. Cost if left: a pensmith paper kept inside another tool's `.paper/` is hidden until that tool's folder has none of `PROJECT.md`, `INTAKE.json`, `INTAKE.pending.json`, `OUTLINE.json` or `LIBRARY.json`;
   - the `wave:` override policy and whether one pipe stops the whole paper: decisions, not defects;
+  - a `DRAFT.md` that cannot be read for want of permission (the other half of that carried item): `readFileOrNullSync` returns null for EACCES, and `tests/paper-not-a-file.test.ts` pins that. A test of it cannot fail as root, which is how this lane runs, so it was not built. It still counts as no draft;
   - the dry run's own argument checks: handed to R-router-4, whose text is edited below to take them, since it owns `bin/lib/dry-run.ts` and `tests/dry-run.test.ts`.
+- A root `STATE.json` is now read with `readRegularFileOrNullSync`, which takes a file of at most 256 KiB: a larger one of the layout before v0.3 is no longer seen as a paper's state, as a link there is not.
+- `--version` before a word that is no command (`pensmith --version junk`) is still the unknown-command refusal: the command word is the first word that is not a flag, and it is refused before its flags are read.
 
 ### R-drafting-1 — A DOI or other identifier typed as a link blocks on every host (M) — wave 4
 
@@ -2616,7 +2619,7 @@ Depends on R-verifier-3: same functions in the same file.
 - Keep the edit to the six entries named here, and land it before or after R-sources-2. The two touch different `case` arms.
 - T12b moves GPTZero consent onto the action stream. When it lands, it rewords the consent line from step 3.
 
-**Exit:** as the common rules. The existing dry-run lines for `write`, `compile`, `add` and `new` are unchanged.
+**Exit:** as the common rules. The existing dry-run lines for `write`, `compile`, `add` and `new` are unchanged for arguments the real command takes; a dry run of an argument it refuses (the carried finding above) now says so.
 
 ### R-grammar-3 — Statistics, prose lists and headings read as a typed reference list (M) — wave 9
 
