@@ -12,13 +12,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isolatedCliEnv } from './lib/cli-env.js';
+import { isolatedCliEnv, scriptedCli } from './lib/cli-env.js';
 
 const CLI = fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url));
+const FAILING_MODEL = fileURLToPath(new URL('./lib/failing-generator.ts', import.meta.url));
 
 /** A .paper/ with an outline and a planned PLAN.md for each section. */
 function seedPaper(sections: Array<{ n: number; slug: string; deps: string[] }>): string {
@@ -102,6 +103,28 @@ test('a wave write prints every wave_complete line before any "not drafted" line
       [1, 2, 3],
       out,
     );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// An engine error is not a refusal: a section whose model cannot be reached
+// fails the wave write with exit 1, where a section refused for what the user
+// gave (a source that is not in the library) ends it with exit 2.
+test('a wave write whose first section fails with an engine error exits 1, says so in the section\'s line, and does not draft what depends on it', () => {
+  const dir = seedPaper([
+    { n: 1, slug: 'intro', deps: [] },
+    { n: 2, slug: 'method', deps: ['intro'] },
+  ]);
+  try {
+    const r = scriptedCli(FAILING_MODEL, { PENSMITH_DRY_RUN: undefined })(dir, ['write', '--max-parallel', '1']);
+    const out = r.stdout + r.stderr;
+    assert.equal(r.status, 1, out);
+    assert.match(r.stderr, /^pensmith write: section 1 \(intro\): ERROR — the Anthropic request failed/m, out);
+    assert.match(r.stderr, /^pensmith write: section 2 \(method\): not drafted, because a section it depends on was not\.$/m, out);
+    assert.doesNotMatch(r.stderr, /REFUSED/, 'an engine error is not a refusal');
+    assert.equal(r.stdout.split('\n').filter((l) => l.startsWith('{"event":"wave_complete"')).length, 2, out);
+    assert.ok(!existsSync(path.join(dir, '.paper', 'sections', '01-intro', 'DRAFT.md')), 'nothing was drafted');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
