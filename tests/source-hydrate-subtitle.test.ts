@@ -79,3 +79,17 @@ test('a page titled with the subtitle twice is not the work\'s page', async () =
   const html = `<html><head><meta name="citation_doi" content="${DOI}"><meta name="citation_title" content="${doubled}"></head></html>`;
   assert.equal((await hydrateFromPage(html)).kind, 'none');
 });
+
+// The page may print the work's main title alone: the record's title is the
+// whole one, and a page title that is the main title or the whole title is the
+// work's page. A title that adds another subtitle, or is another work's, is not.
+test('a page titled with the work\'s main title only is the work\'s page, and one with another subtitle is not', async () => {
+  crossrefHolds();
+  const titled = (title: string): string =>
+    `<html><head><meta name="citation_doi" content="${DOI}"><meta name="citation_title" content="${title}"></head></html>`;
+  const main = await hydrateFromPage(titled('Teasing and the school'));
+  assert.equal(main.kind, 'found', main.kind === 'none' ? main.reason : '');
+  assert.equal(main.kind === 'found' ? main.candidate.title : '', WHOLE);
+  assert.equal((await hydrateFromPage(titled('Teasing and the school: Another subtitle'))).kind, 'none');
+  assert.equal((await hydrateFromPage(titled('Teasing'))).kind, 'none');
+});
