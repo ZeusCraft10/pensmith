@@ -528,6 +528,39 @@ test('a hyphen or a minus sign after a closing bracket is still a sign', () => {
   }
 });
 
+// The README says where a sign is read: right against a number that starts
+// with a digit. Before ".42", or set apart from its number by a space, a dash
+// is not read as a sign, so a quotation may keep it or leave it out.
+test('a sign before a number with no leading digit, or set apart from its number by a space, is not read as a sign', () => {
+  for (const [source, dropped, kept] of [
+    ['the correlation was r = \u2212.42 in the whole sample', 'the correlation was r = .42 in the whole sample', 'the correlation was r = -.42 in the whole sample'],
+    ['the mean change was \u2013 0.42 units after tuning', 'the mean change was 0.42 units after tuning', 'the mean change was - 0.42 units after tuning'],
+  ] as const) {
+    assert.equal(matchQuote(dropped, source).found, true, `${source}: sign left out`);
+    assert.equal(matchQuote(kept, source).found, true, `${source}: sign kept`);
+  }
+  // Set right against a digit it is a sign: the quotation can neither drop it nor add it.
+  assert.equal(matchQuote('the mean change was 0.42 units after tuning', 'the mean change was \u22120.42 units after tuning').found, false);
+  assert.equal(matchQuote('the mean change was \u22120.42 units after tuning', 'the mean change was 0.42 units after tuning').found, false);
+});
+
+// After a percent, per-mille or degree sign or a closing bracket a typographic
+// dash other than the minus sign is a range's, which the quotation may write
+// with a space. It is not the same dash as a hyphen there, nor as a minus sign.
+test('a range after a percent, per-mille or degree sign or a closing bracket is quoted with the source\'s dash', () => {
+  for (const [source, spaced] of [
+    ['a rise of 5%\u201310% in the final outcome here', 'a rise of 5% 10% in the final outcome here'],
+    ['a rise of 2\u2030\u20133\u2030 in the final outcome here', 'a rise of 2\u2030 3\u2030 in the final outcome here'],
+    ['a range of 20\u00B0\u201330\u00B0 in the final outcome here', 'a range of 20\u00B0 30\u00B0 in the final outcome here'],
+    ['a range of (a)\u2013(b) in the final outcome here', 'a range of (a) (b) in the final outcome here'],
+  ] as const) {
+    assert.equal(matchQuote(spaced, source).found, true, `${source}: written with a space`);
+  }
+  assert.equal(matchQuote('a rise of 5%-10% in the final outcome here', 'a rise of 5%\u201310% in the final outcome here').found, false, 'a hyphen for the en dash');
+  assert.equal(matchQuote('a rise of 5%\u201310% in the final outcome here', 'a rise of 5%-10% in the final outcome here').found, false, 'an en dash for the hyphen');
+  assert.equal(matchQuote('a rise of 5% 10% in the final outcome here', 'a rise of 5%\u221210% in the final outcome here').found, false, 'a minus sign there is a sign');
+});
+
 // A dash is also the punctuation that sets a clause off, and a negation may be
 // left out of a quotation by an ellipsis only in such a clause. Reading a dash
 // as a minus must not stop it from being one.
@@ -553,6 +586,19 @@ test('a word split after a ligature is found whole, and the match says word spac
   assert.deepEqual(matchQuote(corollary, LIGATURE_SPLIT_SOURCE), { found: true, reason: 'found word for word, word spacing aside' });
   assert.equal(matchQuote('ability to yield statistically significant results through data dredging', LIGATURE_SPLIT_SOURCE).found, true);
   assert.equal(matchQuote('Conflicts of interest and prejudice may increase bias', LIGATURE_SPLIT_SOURCE).found, true);
+});
+
+test('only a split after an fi, fl, ffi or ffl ligature is read whole: a bare ff, and a split inside run-together text, are not', () => {
+  for (const [split, whole] of [
+    ['signifi cant', 'significant'],
+    ['fl ow', 'flow'],
+    ['o ffi ce', 'office'],
+    ['ba ffl ed', 'baffled'],
+  ] as const) {
+    assert.equal(matchQuote(`the ${whole} result was seen in the final outcome`, `the ${split} result was seen in the final outcome`).found, true, split);
+  }
+  assert.equal(matchQuote('this had a large effect on the final outcome', 'this had a large eff ect on the final outcome').found, false, 'a bare ff');
+  assert.equal(matchQuote('we found significant results in the final outcome here', 'we found signifi cantresults in the final outcome here').found, false, 'inside run-together text');
 });
 
 test('a ligature split accepts only the word the quotation writes, and a quotation that changes a word is still NOT_FOUND', () => {
