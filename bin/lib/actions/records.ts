@@ -163,3 +163,20 @@ export function sameRequest(record: ActionRecord, request: Pick<RoleRequest, 'fo
 export function hasOpenAction(paperRoot: string, role: string, sectionFolder: string | null, force: boolean, noCounter = false): boolean {
   return scopeRecords(paperRoot, sectionFolder).some((r) => r.status === 'open' && r.role === role && sameRequest(r, { force, noCounter }));
 }
+
+/**
+ * Whether an action of `role`, asked as hasOpenAction asks it, is open in one
+ * scope and has its current attempt's answer written: work whose answer is
+ * waiting to be handed in, by `submit` or by the terminal's own step. A
+ * record whose work folder cannot be named has no answer.
+ */
+export function hasAnsweredAction(paperRoot: string, role: string, sectionFolder: string | null, force: boolean, noCounter = false): boolean {
+  const written = (record: ActionRecord): boolean => {
+    try {
+      return answerWritten(outputFile(paperRoot, record));
+    } catch {
+      return false;
+    }
+  };
+  return scopeRecords(paperRoot, sectionFolder).some((r) => r.status === 'open' && r.role === role && sameRequest(r, { force, noCounter }) && written(r));
+}

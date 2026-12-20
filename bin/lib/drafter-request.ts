@@ -162,7 +162,7 @@ export async function drafterRequest(
   const status = plan?.frontmatter.status ?? 'stub';
   // DRAFT.md is read whatever the status: a link out of .paper/ in it stops
   // the request here, before a forced one is built and sent.
-  const hasDraft = sectionDraftIsAuthors(paperRoot, n, slug) && !(answering && status === 'writing');
+  const hasDraft = sectionDraftIsAuthors(paperRoot, n, slug, force) && !(answering && status === 'writing');
   const refusal = draftRefusal(n, status, force, hasDraft);
   if (refusal !== null) return { refused: { ...refusal, reason: `${refusal.reason}.` } };
   // No PLAN.md reads as a stub, which draftRefusal always refuses.

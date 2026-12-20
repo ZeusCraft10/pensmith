@@ -17,7 +17,9 @@
 //     under PENSMITH_NO_LLM and a model is configured, since write refuses to
 //     draft from one, and verify when DRAFT.md holds a draft someone may have
 //     written (plan N --force leaves one beside a planned status), which only
-//     write N --force replaces; written / verifying → verify; failed, unverifiable or verified →
+//     write N --force replaces (a draft that is the answer of the drafter's own
+//     open action, whose saving was cut short, is not one: write takes that
+//     answer); written / verifying → verify; failed, unverifiable or verified →
 //     what its recorded verdicts (VERIFICATION.json) call for:
 //       * no record, or one about another draft, assigned sources,
 //         acknowledgements or verifier version → verify (a failed or
@@ -73,12 +75,14 @@
 import { existsSync } from 'node:fs';
 import { PaperLinkError, readFileGuardedSync, readFileOrNullSync } from './atomic-write.js';
 import { join } from 'node:path';
+import { hasAnsweredAction } from './actions/records.js';
 import { loadState, StateNotFoundError } from './state.js';
 import {
   paperDir,
   paperFinalFile,
   sectionAcknowledgements,
   sectionDraft,
+  sectionFolderName,
   sectionPlan,
   sectionVerificationRecord,
 } from './paths.js';
@@ -255,17 +259,31 @@ export function sectionVerb(status: string, hasDraft = false): 'plan' | 'write' 
 }
 
 /**
- * Whether section `n` has a draft that someone may have written: a DRAFT.md
- * that is not absent, blank or placeholder text. It is read whatever the
- * section's status. The two writes read it this way (a wave write and the
- * drafter's request), so a DRAFT.md that is a link out of `.paper/` stops the
- * verb in any section, before a model is asked for anything: read only where
- * the status needs it, a wave write drafted the sections around a drafted
- * section's link, and `write N --force` sent its request before the refusal at
- * the read of the old draft. Throws only to refuse a link out of `.paper/`.
+ * Whether the drafter's action for section `n`, asked with `force`, is open
+ * and has its answer written: the answer is waiting to be handed in, and a
+ * DRAFT.md in the section is that answer's own, saved before the saving of the
+ * rest (GAPS.md, the status) was cut short. `pensmith submit` takes the
+ * answer, and so does the terminal's `write` that asks for the same work.
  */
-export function sectionDraftIsAuthors(paperRoot: string, n: number, slug: string): boolean {
-  return isAuthorDraft(readFileOrNullSync(sectionDraft(n, slug, paperRoot), 'utf8'));
+function draftAnswerWaiting(paperRoot: string, n: number, slug: string, force: boolean): boolean {
+  return hasAnsweredAction(paperRoot, 'section-drafter', sectionFolderName(n, slug, paperRoot), force);
+}
+
+/**
+ * Whether section `n` has a draft that someone may have written, and that a
+ * draft asked for with `force` would replace: a DRAFT.md that is not absent,
+ * blank or placeholder text, and is not the answer of an action the section's
+ * drafter has open for that same work (draftAnswerWaiting): that draft is
+ * taken, not kept. It is read whatever the section's status. The two writes
+ * read it this way (a wave write and the drafter's request), so a DRAFT.md
+ * that is a link out of `.paper/` stops the verb in any section, before a
+ * model is asked for anything: read only where the status needs it, a wave
+ * write drafted the sections around a drafted section's link, and `write N
+ * --force` sent its request before the refusal at the read of the old draft.
+ * Throws only to refuse a link out of `.paper/`.
+ */
+export function sectionDraftIsAuthors(paperRoot: string, n: number, slug: string, force = false): boolean {
+  return isAuthorDraft(readFileOrNullSync(sectionDraft(n, slug, paperRoot), 'utf8')) && !draftAnswerWaiting(paperRoot, n, slug, force);
 }
 
 /**

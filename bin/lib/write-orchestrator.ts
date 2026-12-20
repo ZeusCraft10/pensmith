@@ -215,7 +215,7 @@ export async function runAllSections(
     // a DRAFT.md that is a link out of .paper/ stops the verb before any
     // section is handed to the drafter, and is not a PLAN.md that cannot be
     // used.
-    const refusal = draftRefusal(s.n, plan.status, opts.force === true, sectionDraftIsAuthors(paperRoot, s.n, s.slug));
+    const refusal = draftRefusal(s.n, plan.status, opts.force === true, sectionDraftIsAuthors(paperRoot, s.n, s.slug, opts.force === true));
     if (refusal) skipped.push({ slug: s.slug, n: s.n, status: 'skipped', error: refusal.reason });
     else plans.set(s.slug, plan);
   }
