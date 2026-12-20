@@ -20,7 +20,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PaperLinkError, PaperNotAFileError } from '../bin/lib/atomic-write.js';
-import { pensmithDataDir, sectionDraft, sectionPlan } from '../bin/lib/paths.js';
+import { actionRecordFile, pensmithDataDir, sectionDraft, sectionFolderName, sectionPlan } from '../bin/lib/paths.js';
 import { noLlmPlaceholderText } from '../bin/lib/placeholder.js';
 import { estimateCost } from '../bin/lib/pricing.js';
 import { isolatedCliEnv } from './lib/cli-env.js';
@@ -373,6 +373,22 @@ for (const kind of ['pipe', 'link'] as const) {
     });
   }
 }
+
+test('estimate: a pipe at an action record beside a planned section\'s draft is refused, not priced as nothing', POSIX, async () => {
+  // Whether the draft in the folder is the author's depends on the records of
+  // the section's actions, which are read once there is a draft to decide on.
+  const projectEstimate = await loadProject();
+  const root = paperWith(['planned', 'planned']);
+  writeFileSync(sectionDraft(1, 's1', root), 'My own words about the topic.\n');
+  const folder = sectionFolderName(1, 's1', root);
+  const record = actionRecordFile(`section-drafter-${folder}-0123abcd`, folder, root);
+  mkdirSync(dirname(record), { recursive: true });
+  refuseReadOf(record, 'pipe');
+  const ask = (verb: string | null): Promise<EstimateResult> => projectEstimate({ paperRoot: root, sessionCapUsd: 0.1, verb } as never);
+  for (const verb of [null, 'write']) {
+    await assert.rejects(ask(verb), (e: unknown) => e instanceof PaperNotAFileError && /not a regular file/.test(e.message), String(verb));
+  }
+});
 
 test('estimate: a pipe at a DRAFT.md that decides nothing is not read, and changes nothing', POSIX, async () => {
   const projectEstimate = await loadProject();
