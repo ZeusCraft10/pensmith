@@ -194,7 +194,7 @@ test('every section verified and nothing compiled gives run compile; a compiled 
 });
 
 test('every verb a run action carries is an engine verb the resolver lists', () => {
-  assert.deepEqual([...RUN_VERBS].sort(), ['compile', 'done', 'gate', 'outline', 'submit', 'verify']);
+  assert.deepEqual([...RUN_VERBS].sort(), ['compile', 'done', 'gate', 'outline', 'research', 'submit', 'verify']);
   // submit is the engine's own command for handing in a worker's answer, and not one of the commands a person is shown.
   for (const v of RUN_VERBS) assert.ok((UX02_VERBS as readonly string[]).includes(v) || v === 'submit', v);
 });
@@ -1105,24 +1105,22 @@ test('an answer that was recorded and not applied is finished by a step, not ask
   }
 });
 
-test('inside Claude Code a choice of scope is sent to a terminal, answered or not: research goes on from it by screening, which needs a model', async () => {
+test('inside Claude Code a choice of scope is asked as a question, and an answer given is finished by a step, as the outline is', async () => {
   const { root, record } = await scopesWaiting(['Tidal flows', 'Barrage policy']);
-  const unanswered = asStop(issue(root, [], { CLAUDECODE: '1' }).action);
-  assert.deepEqual([unanswered.reason, unanswered.code], ['needs_terminal', 'role_not_migrated']);
-  assert.ok(offers(unanswered, 'research', [], 'terminal'), JSON.stringify(unanswered.user_can));
-  assert.equal(gateRecord(root, 'research-scope').issued, undefined, 'no question is handed out for it');
-  for (const label of ['Tidal flows', 'Barrage policy']) assert.ok(!JSON.stringify(unanswered).includes(label), 'a scope\'s label is a model\'s text');
+  // The search that follows a chosen scope needs no model, so nothing sends the choice to a terminal.
+  const gate = asGate(issue(root, [], { CLAUDECODE: '1' }).action);
+  assert.deepEqual([gate.id, gate.ref, gate.capture], ['research-scope', record.ref, 'model_attested']);
+  assert.deepEqual(gate.ask.options.map((o) => o.label), ['Scope 1', 'Scope 2']);
+  assert.ok(gate.ask.options[0]!.description.includes('Tidal flows'), 'the scopes are in the question');
 
-  // Answered (by a build before this one, or in a terminal), it is not handed out as a step that refuses there.
+  // Answered, in a terminal or by Claude, it is finished by the engine's own step in either tier.
   const answered = { ...record, args: { queries: '2' }, answer: { options: ['Tidal flows'], answered_at: new Date().toISOString(), captured_by: 'model_attested' } };
   writeFileSync(join(root, '.paper', 'gates', 'research-scope.json'), `${JSON.stringify(GateRecordSchema.parse(answered), null, 2)}\n`);
-  const stop = asStop(issue(root, [], { CLAUDECODE: '1' }).action);
-  assert.deepEqual([stop.reason, stop.code], ['needs_terminal', 'role_not_migrated']);
-  assert.ok(offers(stop, 'research', ['--queries', '2'], 'terminal'), JSON.stringify(stop.user_can));
-  // In a terminal the step that finishes it is handed out.
-  const { why, ...finish } = issue(root).action as Extract<Action, { type: 'run' }>;
-  assert.deepEqual(finish, { type: 'run', verb: 'gate', args: ['answer', record.ref] });
-  assert.match(why, /answer/);
+  for (const env of [{}, { CLAUDECODE: '1' }]) {
+    const { why, ...step } = issue(root, [], env).action as Extract<Action, { type: 'run' }>;
+    assert.deepEqual(step, { type: 'run', verb: 'gate', args: ['answer', record.ref] });
+    assert.match(why, /answer/);
+  }
 });
 
 test('a replacement outline kept under --force is asked at the prompt of plain `outline`, which shows the kept proposal and calls no model', async () => {

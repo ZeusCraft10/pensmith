@@ -37,8 +37,9 @@ expected: keep the spelling and let them answer.
 - Inside Claude Code pensmith calls no model, with or without an API key, and
   this alpha cannot hand the writing to this session yet. Research, proposing
   an outline, and the plan and write commands refuse here. The next command
-  does hand out the outline, and the planning and the drafting of a section, as
-  an `agent` action, but this alpha does not do that work here yet: the loop
+  does hand out the outline, the search scopes and the screening of what
+  research finds, and the planning and the drafting of a section, as an
+  `agent` action, but this alpha does not do that work here yet: the loop
   below says what to do with one. All of these steps run with the pensmith CLI in a
   terminal, where they need `ANTHROPIC_API_KEY`. Tell the user this plainly
   instead of writing the sections yourself.
@@ -59,12 +60,14 @@ expected: keep the spelling and let them answer.
    with AskUserQuestion using exactly the action's `ask`, then run the gate
    answer command with the action's `ref` and the label they chose. Never choose
    for them. For an `agent` action, or a `run` action whose verb is `submit`,
-   the work is the paper's outline, or a section's plan or draft, which this alpha does not write here yet. Do
+   the work is the paper's outline, research's search scopes or its screening of the sources found, or a section's plan or draft, which this alpha does not write here yet. Do
    not read the action's `brief` or `output` file, or anything under
    `.paper/work/` or `.paper/actions/`, do not start a subagent, and do not run
    the submit. Tell the user in one or two plain sentences that proposing the
-   outline, or planning or drafting a section, inside Claude Code is not
-   finished yet and that the step is kept open: pensmith outline (for an
+   outline or the search scopes, screening the sources research found, or
+   planning or drafting a section, inside Claude Code is not finished yet and
+   that the step is kept open: pensmith research (for a `topic-disambiguator`
+   or a `source-evaluator` action), pensmith outline (for an
    `outline-author` action), or pensmith plan or pensmith write with the
    section's number (for a `section-planner` or a `section-drafter` one),
    typed in their own terminal with an API key set as the README says, does

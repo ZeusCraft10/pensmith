@@ -25,8 +25,8 @@
 //   otherwise                         → gate: the question, built in show.ts
 //
 // Inside Claude Code a decision that only a step asking a model can apply
-// (a choice of scope: research screens what it finds) comes first as the
-// stop that sends research to a terminal, answered or not.
+// comes first as a stop that sends it to a terminal, answered or not (none is
+// at present: see APPLIED_WITH_A_MODEL in gates.ts).
 //
 // Inside Claude Code an answer that nothing can show was the user's is taken
 // only where a relayed one may be (gates.ts). The export is not such a
