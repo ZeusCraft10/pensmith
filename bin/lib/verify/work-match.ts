@@ -129,6 +129,9 @@ const BREAK_BEFORE_SCRIPT = new RegExp(String.raw`(?<!\s)\s+(?=<${SCRIPT_NAME}(?
 const BREAK_AFTER_SCRIPT = new RegExp(String.raw`(?<=<\/${SCRIPT_NAME}(?:\s[^<>]*)?>)\s+`, 'gi');
 const withoutIndentation = (white: string): string => (/[\r\n]/.test(white) ? '' : white);
 
+const ANY_TAG = /<\/?([A-Za-z][\w:.-]*)(?:\s[^<>]*)?\/?>/g;
+const tagText = (_m: string, name: string): string => (SCRIPT_TAG.test(name) ? '' : ' ');
+
 /**
  * `s` without HTML, JATS or MathML tags, comments and entities. Crossref titles
  * carry `<i>Escherichia coli</i>`, `CO<sub>2</sub>` and whole `<mml:math>`
@@ -143,7 +146,7 @@ export function stripMarkup(s: string): string {
     s.replace(/<!--[\s\S]*?-->/g, ' ')
       .replace(BREAK_BEFORE_SCRIPT, withoutIndentation)
       .replace(BREAK_AFTER_SCRIPT, withoutIndentation)
-      .replace(/<\/?([A-Za-z][\w:.-]*)(?:\s[^<>]*)?\/?>/g, (_m, name: string) => (SCRIPT_TAG.test(name) ? '' : ' ')),
+      .replace(ANY_TAG, tagText),
   );
 }
 
@@ -186,10 +189,36 @@ function readings(title: string): string[] {
  */
 export const RETRACTION_LABEL = /^\s*(?:retracted|withdrawn)(?:\s+article)?\s*[:：]\s*/i;
 
-/** `title` without a leading retraction label, so the label is not read as a title mismatch. */
+// A label cut from the title as it was printed: any markup or comment may stand
+// around its words, but not an entity, which only stripMarkup decodes.
+const MARKUP_OR_SPACE = String.raw`(?:\s|<!--(?:(?!-->)[\s\S])*-->|<\/?[A-Za-z][\w:.-]*(?:\s[^<>]*)?\/?>)`;
+const PRINTED_LABEL = new RegExp(
+  String.raw`^${MARKUP_OR_SPACE}*(?:retracted|withdrawn)(?:${MARKUP_OR_SPACE}+article)?${MARKUP_OR_SPACE}*[:：]\s*`,
+  'i',
+);
+
+/**
+ * `title` without a leading retraction label, so the label is not read as a
+ * title mismatch. The rest of the title stays as it was printed, line breaks
+ * and sub- and superscript tags in it, because the comparison reads such a
+ * title two ways (with the registry's indentation dropped, and on one line)
+ * and a title that had been through stripMarkup has only the first.
+ */
 export function withoutRetractionLabel(title: string): string {
-  const p = stripMarkup(title);
-  return RETRACTION_LABEL.test(p) ? p.replace(RETRACTION_LABEL, '') : title;
+  if (!RETRACTION_LABEL.test(stripMarkup(title))) return title;
+  const printed = title.replace(PRINTED_LABEL, '');
+  if (printed !== title) {
+    // A title that reads differently when read a second time (markup typed
+    // as character references, "&amp;amp;") was read twice over, once here
+    // and once by the comparison, and an entry matched it that way; it still
+    // is, by the path below.
+    const once = stripMarkup(printed);
+    if (stripMarkup(once) === once) return printed;
+  }
+  // A label that only reads as one once the entities are decoded, or a title
+  // typed twice over: the tags go and the line breaks stay, so a break beside
+  // a script tag is not told from the publisher's spacing.
+  return decodeEntities(title.replace(/<!--[\s\S]*?-->/g, ' ').replace(ANY_TAG, tagText)).replace(RETRACTION_LABEL, '');
 }
 
 const GREEK: Readonly<Record<string, string>> = {

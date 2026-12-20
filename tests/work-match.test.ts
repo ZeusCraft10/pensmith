@@ -9,7 +9,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  claimedWork, matchTitle, matchWork, sameWholeTitle, stripMarkup, venuesMatch, withoutRetractionLabel, WORDS_THAT_DO_NOT_VOTE,
+  claimedWork, matchTitle, matchWork, RETRACTION_LABEL, sameWholeTitle, stripMarkup, venuesMatch, withoutRetractionLabel,
+  WORDS_THAT_DO_NOT_VOTE,
   type ClaimedWork,
 } from '../bin/lib/verify/work-match.js';
 import { parseBibForPass1 } from '../bin/lib/verify/pass1.js';
@@ -196,6 +197,96 @@ test('titles: a number still tells titles apart when it stands apart from its wo
   const longer = 'Mechanisms of muscle fatigue in long term studies of rats, Part';
   assert.ok(matchTitle(`${longer} 2`, { title: `${longer} 3` }).score <= 0.5);
   assert.ok(matchTitle('Photocatalytic reduction of CO3 in water', { title: 'Photocatalytic reduction of CO 2 in water' }).score <= 0.5);
+});
+
+test('titles: a retraction label comes off a pretty-printed title with its line breaks and scripts left in', () => {
+  // Pass 1 sets the label aside on both sides, then compares. The registry's
+  // title must reach the comparison as it was printed, so that both of its
+  // readings (with the indentation dropped, and on one line) are still there.
+  const rsc = 'Retracted Article: Novel catalysts for N\n      <sub>2</sub>\n      O decomposition';
+  assert.equal(withoutRetractionLabel(rsc), 'Novel catalysts for N\n      <sub>2</sub>\n      O decomposition');
+  assert.equal(withoutRetractionLabel('<i>RETRACTED:</i> A\n  <sub>2</sub>\n  study'), '</i> A\n  <sub>2</sub>\n  study');
+  assert.equal(withoutRetractionLabel('<b>WITHDRAWN</b>: Foo'), 'Foo');
+  assert.equal(withoutRetractionLabel('<!-- x --> Retracted  Article :\tFoo'), 'Foo');
+  const iop = 'RETRACTED: CO\n    <sub>2</sub>\n    laser polishing';
+  const ieee = 'WITHDRAWN: C\n    <sub>4</sub>\n    F\n    <sub>7</sub>\n    N-Mixture';
+  for (const [entry, printed] of [
+    ['CO2 laser polishing', iop], ['CO 2 laser polishing', iop], ['CO <sub>2</sub> laser polishing', iop],
+    ['CO$_2$ laser polishing', iop], ['RETRACTED: CO2 laser polishing', iop],
+    ['C4F7N-Mixture', ieee], ['C 4 F 7 N-Mixture', ieee], ['C <sub>4</sub> F <sub>7</sub> N-Mixture', ieee],
+    ['C$_4$F$_7$N-Mixture', ieee],
+    ['Novel catalysts for N2O decomposition', rsc], ['Novel catalysts for N 2 O decomposition', rsc],
+  ] as const) {
+    assert.ok(sameWholeTitle(entry, printed), `${entry} / ${printed}`);
+    assert.ok(sameWholeTitle(printed, entry), `${printed} / ${entry}`);
+    // What Pass 1 does with the two.
+    const authors = [{ family: 'Roe', given: 'Jane' }];
+    assert.ok(matchWork({ title: withoutRetractionLabel(entry), authors }, record({ title: withoutRetractionLabel(printed), authors })).ok, `${entry} / ${printed}`);
+  }
+  for (const [entry, printed] of [
+    ['CO3 laser polishing', iop], ['CO 3 laser polishing', iop], ['C4F8N-Mixture', ieee],
+    ['Novel catalysts for N3O decomposition', rsc],
+  ] as const) {
+    assert.ok(!sameWholeTitle(entry, printed), `${entry} / ${printed}`);
+    assert.ok(!sameWholeTitle(printed, entry), `${printed} / ${entry}`);
+  }
+});
+
+test('titles: a labelled record whose markup or ampersand is typed twice over still matches the plain and the marked-up title', () => {
+  // Crossref sends some titles with their markup typed as character references
+  // (`&lt;i&gt;…`) or an ampersand typed twice (`&amp;amp;`). The title was
+  // read twice over when the label was set aside (once there, once in the
+  // comparison), so a plain or marked-up entry matched a labelled record that
+  // holds it, and it still does.
+  const record = (t: string): string => `RETRACTED: ${t}`;
+  // What Pass 1 does with the titles: the label is set aside on both sides, then they are compared.
+  const pass1 = (entry: string, printed: string): boolean =>
+    matchTitle(withoutRetractionLabel(entry), { title: withoutRetractionLabel(printed) }).ok;
+  const escaped = '&lt;i&gt;Escherichia coli&lt;/i&gt; growth in soil';
+  for (const entry of ['Escherichia coli growth in soil', '<i>Escherichia coli</i> growth in soil']) {
+    assert.ok(pass1(entry, record(escaped)), entry);
+    assert.ok(sameWholeTitle(entry, record(escaped)), entry);
+  }
+  for (const entry of ['A & B in soil', 'A &amp; B in soil']) {
+    assert.ok(pass1(entry, record('A &amp;amp; B in soil')), entry);
+    assert.ok(sameWholeTitle(entry, record('A &amp;amp; B in soil')), entry);
+  }
+  // A title with a single layer of markup or entities keeps its markup for the comparison.
+  assert.equal(withoutRetractionLabel(record('A &amp; B <sub>2</sub> in soil')), 'A &amp; B <sub>2</sub> in soil');
+  assert.equal(withoutRetractionLabel(record('A &amp; B in soil')), 'A &amp; B in soil');
+  // Another number still differs.
+  assert.ok(!sameWholeTitle('Escherichia coli growth in soil 2', record(escaped)));
+});
+
+test('titles: cutting a label from a title is linear in its length, whatever stands where the label would be', () => {
+  const t0 = Date.now();
+  for (const title of [
+    `RETRACTED${' '.repeat(300_000)}no colon`, `${' '.repeat(300_000)}Foo`, `${'<!--a-->'.repeat(30_000)}x`,
+    `${'<!--a--> '.repeat(30_000)}RETRACTED article`, `${'<i>'.repeat(30_000)}RETRACTED`, `<!--${' '.repeat(300_000)}`,
+  ]) {
+    assert.equal(withoutRetractionLabel(title), title);
+  }
+  // Labels that only the entity makes: the cut from the printed title fails after
+  // reading everything before the label.
+  for (const title of [
+    `${'<!--a-->'.repeat(30_000)}RETRACTED&#58; x`, `${'<!--a--> '.repeat(30_000)}Retracted Article&#58; x`,
+    `${' '.repeat(300_000)}RETRACTED&#58; x`, `RETRACTED${' '.repeat(300_000)}&#58; x`,
+    `RETRACTED article${'<i>'.repeat(30_000)}&#58;x`,
+  ]) {
+    assert.ok(!RETRACTION_LABEL.test(stripMarkup(withoutRetractionLabel(title))), title.slice(0, 40));
+  }
+  assert.ok(Date.now() - t0 < 4000, `took ${Date.now() - t0} ms`);
+});
+
+test('titles: a retraction label the markup hides from the title as printed still comes off', () => {
+  // "&#58;" is a colon only once entities are decoded, so the label cannot be
+  // cut from the title as printed; the title is read without its tags, as it
+  // was before the label was cut from the printed title.
+  const printed = 'RETRACTED&#58; CO\n    <sub>2</sub>\n    laser polishing';
+  assert.ok(sameWholeTitle('CO 2 laser polishing', printed));
+  assert.ok(sameWholeTitle('CO <sub>2</sub> laser polishing', printed));
+  assert.ok(!sameWholeTitle('CO3 laser polishing', printed));
+  assert.ok(!RETRACTION_LABEL.test(stripMarkup(withoutRetractionLabel(printed))));
 });
 
 test('titles: any tag-shaped text is markup, so a label behind an unusual tag is still read', () => {
