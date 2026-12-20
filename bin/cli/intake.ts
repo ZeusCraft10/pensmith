@@ -235,7 +235,8 @@ function refuse(message: string): { ok: false; mode: 'invalid-input' } {
   return { ok: false, mode: 'invalid-input' };
 }
 
-const DISCLAIMER = [
+/** The PRD's disclaimer, as `new` prints it before any question and as the skill shows it where `new` is not run. */
+export const DISCLAIMER = [
   'pensmith is a structured research-and-drafting assistant for academic writing.',
   'It helps you turn an assignment prompt into a sourced outline or, optionally, a full draft,',
   'using only verifiable peer-reviewed and configurable academic sources. It includes a citation',

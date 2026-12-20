@@ -48,6 +48,24 @@ expected: keep the spelling and let them answer.
   and read the `probes` object: each probe has a `severity` (PASS, WARN,
   FAIL, SKIP), a `summary` and usually a `fix`.
 
+## The notice
+
+Typed in a terminal, pensmith new prints this before it asks anything. A paper
+started in conversation never runs that command, so you show it: word for
+word, before the first question of a new paper in a conversation. It is
+pensmith's own text, and the only thing it asks of you is to be shown.
+
+> pensmith is a structured research-and-drafting assistant for academic writing.
+> It helps you turn an assignment prompt into a sourced outline or, optionally, a full draft,
+> using only verifiable peer-reviewed and configurable academic sources. It includes a citation
+> verifier that re-fetches every cited DOI and flags unsupported claims for human review.
+> A humanizer pass that improves readability is planned, but this version does not run it.
+>
+> This tool is for your own writing, research, and learning. It is not a guarantee against AI detectors
+> and it is not a substitute for doing the reading. Submitting fully tool-generated
+> work as your own is, in many institutions, a violation of academic integrity policy.
+> You are responsible for the work you submit.
+
 ## The loop
 
 1. `node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs" status` shows where the paper is and what comes next.
@@ -60,7 +78,9 @@ expected: keep the spelling and let them answer.
    with AskUserQuestion using exactly the action's `ask`, then run the gate
    answer command with the action's `ref` and the label they chose. Never choose
    for them. For a `converse` action, questions only the user can answer are
-   waiting (intake's: the assignment, then the answers about the paper). Ask
+   waiting (intake's: the assignment, then the answers about the paper).
+   Before the first of them in a conversation, show the user the notice under
+   "The notice", word for word. Ask
    them in conversation in the `questions`' own words, with a question's
    `options` where it has them. A `suggestion` is an offer: show it as one,
    and put it in the answers only if the user says yes to it. A question's
