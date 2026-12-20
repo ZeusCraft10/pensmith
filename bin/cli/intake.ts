@@ -63,17 +63,18 @@ import { EXIT_NEEDS_ANSWER, EXIT_REFUSED } from '../lib/exit-codes.js';
 import { currentFolderRoot, isFolder, paperDir, paperIntakeFile, paperIntakePendingFile, paperProjectFile, paperStateFile, projectRoot } from '../lib/paths.js';
 import { ensurePaperGitignore } from '../lib/paper-gitignore.js';
 import { closeRefusedWork, runToEnd } from '../lib/actions/run-agent.js';
-import { withoutAskAgain } from '../lib/actions/submit.js';
+import { withoutAskAgain } from '../lib/actions/answer-file.js';
 import {
+  ASSIGNMENT_QUESTION_TEXT,
   buildQuestions,
   checkAnswer,
   normalizeThesis,
-  presetCounterargument,
   QUESTION_IDS,
   readAssignment,
   readIntake,
   renderProjectMd,
   splitThesis,
+  withCounterargumentDefault,
   withoutThesisMark,
   withThesis,
   type Question,
@@ -81,7 +82,6 @@ import {
 } from '../lib/intake-record.js';
 import { answersKey, keepQuestions, readKeptSettings, readPending, writePending, type Answers, type RunSettings } from '../lib/intake-pending.js';
 import {
-  assertAssignmentFileIsMeant,
   findAssignmentFile,
   IntakeInputError,
   isPdfFile,
@@ -98,9 +98,6 @@ import { saveIntake, terminalIo } from '../lib/intake-save.js';
 import { clarifierNeeded } from '../lib/intake-stage.js';
 import { sha256 } from '../lib/verify/verification-record.js';
 import { GOALS, PROJECT_SETTING_RULES } from './goal-config.js';
-
-// The seams and checks the tests reach by this verb's own module.
-export { assertAssignmentFileIsMeant };
 
 /** Ask one question; null when the user cancels. */
 type Asker = (q: Question, invalid?: string) => Promise<string | null>;
@@ -310,40 +307,70 @@ function thesisOf(args: Record<string, unknown>): string | undefined {
   return typeof args['thesis'] === 'string' ? normalizeThesis(args['thesis']) : undefined;
 }
 
-/** The assignment file a run reads: `--from`, else the one in the folder. Throws IntakeInputError for one that cannot be used. */
-function fileOf(args: Record<string, unknown>, root: string): { file: string | null; fromArg: string | undefined } {
-  const fromArg = typeof args['from'] === 'string' && args['from'].trim() ? args['from'].trim() : undefined;
-  return { file: fromArg ?? findAssignmentFile(root), fromArg };
+/** The `--from` argument as given (a path, or `-` for the standard input), or undefined. */
+function fromArgOf(args: Record<string, unknown>): string | undefined {
+  return typeof args['from'] === 'string' && args['from'].trim() ? args['from'].trim() : undefined;
+}
+
+/** What a paper already here means for a run: `--force` starts it over; without it its answers stand. */
+function paperStateOf(root: string, args: Record<string, unknown>): { startsOver: boolean; keepsPaper: boolean } {
+  const hasPaper = existsSync(paperIntakeFile(root));
+  const startsOver = hasPaper && args['force'] === true;
+  return { startsOver, keepsPaper: hasPaper && !startsOver };
+}
+
+/**
+ * A run's arguments, read and checked: what the run starts from, with the
+ * options an earlier run kept and the ones this run gives. `run` and the
+ * look-ahead below (`asksModel`) both read them here, so the look-ahead sees
+ * what the run sees. The refusal's `message` when an argument cannot be used,
+ * in the order the run refuses them.
+ */
+function argumentsOf(
+  args: Record<string, unknown>,
+  root: string,
+): { ok: true; look: Omit<LookAhead, 'fromText'>; fromArg: string | undefined } | { ok: false; message: string } {
+  const typed = readGiven(args);
+  if (!typed.ok) return typed;
+  const { given, answers } = typed;
+  const goalArg = typeof args['goal'] === 'string' && args['goal'].trim() ? args['goal'].trim().toLowerCase() : undefined;
+  if (goalArg !== undefined && !(GOALS as readonly string[]).includes(goalArg)) {
+    return { ok: false, message: `unknown goal '${String(args['goal'])}'. Use one of: ${GOALS.join(', ')}.` };
+  }
+  const piiArg =
+    typeof args['pii-redact'] === 'boolean' ? args['pii-redact'] : typeof args['redactPii'] === 'boolean' ? args['redactPii'] : undefined;
+  const fromArg = fromArgOf(args);
+  if (fromArg !== undefined && fromArg !== '-' && !existsSync(fromArg)) return { ok: false, message: `no such assignment file: ${fromArg}` };
+  // An option given now wins; else the one an earlier run of this intake kept.
+  const settings: RunSettings = readKeptSettings(root);
+  if (goalArg !== undefined) settings['goal'] = goalArg;
+  if (piiArg !== undefined) settings.pii_redaction = piiArg;
+  if (typeof args['styleSamples'] === 'string' && args['styleSamples'].trim()) settings.style_samples = args['styleSamples'].trim();
+  // A thesis given now ('' clears it), else the one kept in PROJECT.md.
+  const thesisArg = thesisOf(args);
+  // The assignment file a run reads: `--from`, else the one in the folder.
+  let file: string | null;
+  try {
+    file = fromArg ?? findAssignmentFile(root);
+  } catch (e) {
+    if (e instanceof IntakeInputError) return { ok: false, message: e.message };
+    throw e;
+  }
+  return { ok: true, look: { root, given, answers, file, ...paperStateOf(root, args), settings, thesisArg }, fromArg };
 }
 
 /**
  * Whether `new` with `args`, run in `root`, would ask a model (the clarifier),
  * so that a dry run inside Claude Code says it is refused there. Reads files
- * and nothing else: a standard input named with `--from -` is not read.
+ * and nothing else: a standard input named with `--from -` is not read. A run
+ * whose arguments are refused asks none.
  */
 export async function asksModel(args: Record<string, unknown>, root: string): Promise<boolean> {
-  const g = readGiven(args);
-  if (!g.ok) return false;
-  let at;
-  try {
-    at = fileOf(args, root);
-  } catch (e) {
-    if (e instanceof IntakeInputError) return false;
-    throw e;
-  }
-  if (at.fromArg !== undefined && at.fromArg !== '-' && !existsSync(at.fromArg)) return false;
-  const hasPaper = existsSync(paperIntakeFile(root));
-  const startsOver = hasPaper && args['force'] === true;
+  const read = argumentsOf(args, root);
+  if (!read.ok) return false;
   return wouldAskClarifier({
-    root,
-    given: g.given,
-    answers: g.answers,
-    file: at.file,
+    ...read.look,
     fromText: (file) => (file === '-' ? Promise.resolve(null) : readAssignmentFile(file).then((t) => t.trim())),
-    startsOver,
-    keepsPaper: hasPaper && !startsOver,
-    settings: readKeptSettings(root),
-    thesisArg: thesisOf(args),
   });
 }
 
@@ -409,57 +436,22 @@ export const intakeCommand = defineCommand({
     }
 
     // ── Check the arguments before anything is written. ──
-    const typed = readGiven(args as Record<string, unknown>);
-    if (!typed.ok) return refuse(typed.message);
-    const { given, answers } = typed;
-    const goalArg = typeof args.goal === 'string' && args.goal.trim() ? args.goal.trim().toLowerCase() : undefined;
-    if (goalArg !== undefined && !(GOALS as readonly string[]).includes(goalArg)) {
-      return refuse(`unknown goal '${args.goal}'. Use one of: ${GOALS.join(', ')}.`);
-    }
-    const piiArg =
-      typeof args['pii-redact'] === 'boolean'
-        ? (args['pii-redact'] as boolean)
-        : typeof (args as Record<string, unknown>)['redactPii'] === 'boolean'
-          ? ((args as Record<string, unknown>)['redactPii'] as boolean)
-          : undefined;
-    const fromArg = typeof args.from === 'string' && args.from.trim() ? args.from.trim() : undefined;
-    if (fromArg !== undefined && fromArg !== '-' && !existsSync(fromArg)) {
-      return refuse(`no such assignment file: ${fromArg}`);
-    }
-    // An option given now wins; else the one an earlier run of this intake kept.
-    const settings: RunSettings = readKeptSettings(root);
-    if (goalArg !== undefined) settings['goal'] = goalArg;
-    if (piiArg !== undefined) settings.pii_redaction = piiArg;
-    // A thesis given now ('' clears it), else the one kept in PROJECT.md.
-    const thesisArg = thesisOf(args as Record<string, unknown>);
-    if (typeof args.styleSamples === 'string' && args.styleSamples.trim()) settings.style_samples = args.styleSamples.trim();
+    const read = argumentsOf(args as Record<string, unknown>, root);
+    if (!read.ok) return refuse(read.message);
+    const { look, fromArg } = read;
+    const { given, answers, file, startsOver, keepsPaper, settings, thesisArg } = look;
 
     // The assignment's text is read once (the standard input cannot be read
     // again), by whichever reader below comes to it first.
     let broughtText: Promise<string> | undefined;
     const readBrought = (file: string): Promise<string> => (broughtText ??= readAssignmentFile(file).then((t) => t.trim()));
 
-    // What the run starts from. The look-ahead made inside Claude Code and
-    // steps 1 and 2 below both work it out with these, so they cannot differ.
-    let file: string | null;
-    try {
-      file = fromArg ?? findAssignmentFile(root);
-    } catch (e) {
-      if (e instanceof IntakeInputError) return refuse(e.message);
-      throw e;
-    }
-    const hasPaper = existsSync(paperIntakeFile(root));
-    // `--force` on a paper already here moves its intake aside and starts over.
-    const startsOver = hasPaper && args.force === true;
-    // A paper already here that this run does not start over: its answers stand.
-    const keepsPaper = hasPaper && !startsOver;
-
     // Inside Claude Code the clarifier is not asked: the session puts the
     // questions itself, through the action stream. A run that would come to
     // ask it is refused here, before the disclaimer and before anything is
     // written.
     if (insideClaudeCode()) {
-      const asks = await wouldAskClarifier({ root, given, answers, file, fromText: readBrought, startsOver, keepsPaper, settings, thesisArg });
+      const asks = await wouldAskClarifier({ ...look, fromText: readBrought });
       if (asks) return refuseInsideClaudeCode('pensmith new', ASKS);
     }
 
@@ -605,7 +597,7 @@ export const intakeCommand = defineCommand({
             summary: unreadable
               ? `${unreadable}${scanned ? ' (a scanned or image-only file)' : ''}; the assignment prompt is needed as text to start the paper.`
               : 'pensmith needs the assignment prompt to start the paper.',
-            questions: [{ id: 'assignment', question: 'What is the assignment prompt? (paste it in full)', suggested: '' }],
+            questions: [{ id: 'assignment', question: ASSIGNMENT_QUESTION_TEXT, suggested: '' }],
             answered: QUESTION_IDS.filter((id) => keptAnswers[id] !== undefined),
             how_to_answer:
               "Run `pensmith new --from <file>`, or `pensmith new --answers '{\"assignment\": \"...\"}'`. " +
@@ -647,10 +639,7 @@ export const intakeCommand = defineCommand({
         questions = readPending(root, assignment)?.questions ?? buildQuestions(readable, null);
       }
       // The counterargument default is the discipline's, once the discipline is known.
-      const discipline = answers['discipline'];
-      questions = questions.map((q) =>
-        q.id === 'counterargument' && !q.suggested && typeof discipline === 'string' ? { ...q, suggested: presetCounterargument(discipline) } : q,
-      );
+      questions = withCounterargumentDefault(questions, answers['discipline']);
 
       // ── 3. The answers: asked on a terminal, else reported and left pending. ──
       const waiting = questions.filter((q) => missing.includes(q.id as QuestionId));
@@ -696,7 +685,7 @@ export const intakeCommand = defineCommand({
     }
 
     // ── 4. Save. ──
-    const { intake } = await saveIntake(root, { answers, settings, projectRules: PROJECT_SETTING_RULES, piiRedact, keepsPaper }, terminalIo);
+    const intake = await saveIntake(root, { answers, settings, projectRules: PROJECT_SETTING_RULES, piiRedact, keepsPaper }, terminalIo);
     // The stream may have handed out the clarifier before this terminal was given every answer. With the intake saved that work
     // is refused, so its open action is closed here and `next --json` goes on to research, not to a stop about work nobody wants.
     await closeRefusedWork(root, CLARIFIER);
@@ -716,26 +705,24 @@ const CLARIFIER = { role: 'intake-clarifier', section: null, force: false } as c
  * then the ones pensmith words itself), or the refusal to return.
  */
 async function askClarifier(root: string): Promise<{ ok: false; mode: 'invalid-input' } | null> {
-  // Under PENSMITH_NO_LLM no model runs, and the questions are asked without suggestions.
-  if (isNoLlmMode()) {
+  // The questions are asked as pensmith words them, with no suggestions. An action the stream left open for the
+  // clarifier is closed: with the questions kept, issuing the work again meets the refusal that does it.
+  const withoutSuggestions = async (): Promise<null> => {
     await keepQuestions(root, null);
-    // An action the stream left open for the clarifier is closed, as when the clarifier's reply is no JSON (below).
     await closeRefusedWork(root, CLARIFIER);
     return null;
-  }
-  const request = CLARIFIER;
+  };
+  // Under PENSMITH_NO_LLM no model runs.
+  if (isNoLlmMode()) return withoutSuggestions();
   let ran: Awaited<ReturnType<typeof runToEnd>>;
   try {
-    ran = await runToEnd(root, request);
+    ran = await runToEnd(root, CLARIFIER);
   } catch (e) {
     // A reply that is no JSON gives no suggestions. Anything else (the paper at its cost cap, a link, a call that
     // failed) is a refusal of its own, and stops here as it always did.
     if (!(e instanceof GenerationError && e.code === 'LLM_BAD_JSON')) throw e;
     process.stderr.write("pensmith new: WARN — the clarifier's reply was not JSON; asking without its suggestions.\n");
-    await keepQuestions(root, null);
-    // The action the call left open is closed: with the questions kept, issuing the work again meets the refusal that does it.
-    await closeRefusedWork(root, request);
-    return null;
+    return withoutSuggestions();
   }
   if (!ran.ok) return refuse(`the clarifier cannot be asked: ${ran.reason}`);
   switch (ran.outcome.kind) {

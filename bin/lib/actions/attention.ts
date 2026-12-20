@@ -19,6 +19,7 @@
 // plugin's guard refuses that edit to Claude, so the reader has to be told
 // that it is theirs, in their own editor.
 
+import type { Ux02Verb } from '../verbs.js';
 import { SLUG_MAX } from '../paths.js';
 import { andList, TEXT_VERDICTS } from '../verify/verdict-rows.js';
 import type { AttentionDecision } from '../router.js';
@@ -77,6 +78,11 @@ function cited(keys: readonly string[]): string {
 /** Ask for the next action again: after the user changed something, the router reads the paper as it is then. */
 export function continueOn(): UserCan {
   return { say: 'continue', verb: 'next', args: ['--json'], where: 'here' };
+}
+
+/** A step for a terminal, as a stop offers it. */
+export function inTerminal(verb: Ux02Verb, args: string[], say = 'run this step in a terminal'): UserCan {
+  return { say, verb, args, where: 'terminal' };
 }
 
 /** The paper's status, in the engine's terminal words. */

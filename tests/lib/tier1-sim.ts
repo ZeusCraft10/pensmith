@@ -40,14 +40,12 @@
 // Not a test file (the runner collects only *.test.ts).
 
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
 import { promptSha256, readBrief, type PromptParts } from '../../bin/lib/actions/brief.js';
 import { readActionRecord } from '../../bin/lib/actions/store.js';
 import { EnvelopeSchema, type Action, type AgentAction, type ConverseAction, type GateAction, type RunAction, type StopAction } from '../../bin/lib/actions/types.js';
 import { claudeCodeClis, type CliStreams } from './cli-env.js';
 import { mainWriteDecision, workerGuardDecision, type ToolDecision } from './hook.js';
-import { answer, howToAnswer } from './worker-answer.js';
+import { answer, answerConverse, howToAnswer } from './worker-answer.js';
 
 /** The model's part: the `result` the worker writes for `action`, given the prompt its brief holds (the two texts a terminal sends its provider). */
 export type WorkerModel = (prompt: PromptParts, action: AgentAction) => unknown;
@@ -149,8 +147,7 @@ export function playTier1(root: string, { model, answer: pick, say, until, maxSt
           steps.push({ action, guard, written: false, submitted: null });
           return { steps, calls, end: 'denied' };
         }
-        mkdirSync(dirname(action.answers_file), { recursive: true });
-        writeFileSync(action.answers_file, JSON.stringify(say(action)));
+        answerConverse(action, say(action));
         steps.push({ action, guard, written: true, submitted: run('bundle', ['submit', action.id]) });
         break;
       }

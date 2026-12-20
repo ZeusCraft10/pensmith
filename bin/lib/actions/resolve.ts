@@ -95,7 +95,7 @@ import { MODEL_ROLES, modelRoleOf, researchStep } from '../research-store.js';
 import { decisionFlags, resolveNextAction, type DoneCode, type RouterDecision } from '../router.js';
 import { resolveSectionSlug } from '../section-slug.js';
 import type { Ux02Verb } from '../verbs.js';
-import { attentionStop, continueOn, retry, sectionWords, whereAmI, workWhere } from './attention.js';
+import { attentionStop, continueOn, inTerminal, retry, sectionWords, whereAmI, workWhere } from './attention.js';
 import { converseFor, guardRefusesAnswers } from './converse.js';
 import { roleNamed, type Refusal, type Role, type RoleName, type RoleRequest, type SectionRef } from './roles.js';
 import { questionFor } from './show.js';
@@ -239,11 +239,6 @@ function run(verb: RunVerb, args: string[], why: string): RunAction {
   return { type: 'run', verb, args, why };
 }
 
-/** A step for a terminal, as a stop offers it. */
-function inTerminal(verb: Ux02Verb, args: string[], say = 'run this step in a terminal'): UserCan {
-  return { say, verb, args, where: 'terminal' };
-}
-
 /** The stop for a step the action stream does not issue yet; `message` says which step and where it runs meanwhile. */
 function notMigrated(message: string, userCan: UserCan[]): StopAction {
   return { type: 'stop', reason: 'needs_terminal', code: 'role_not_migrated', message, report: null, user_can: userCan };
@@ -274,24 +269,40 @@ export const modelWork = (role: string, n: number | undefined): string => `${rol
 const withoutDecision = (action: NextAction, section: string | null = null): Resolved => ({ action, section, decision: null });
 
 /**
+ * The stop for a step whose file the plugin's guard would not let be written
+ * in this paper's folder: `lead` says what the step is, `refused` what the
+ * guard does not let be written, `doIt` what to do in a terminal instead (as
+ * the message says it), and `terminal` is the way on that does it. The paper
+ * is in one of the layouts the guard refuses, which this one sentence names
+ * for every such stop.
+ */
+function guardRefusedStop(lead: string, refused: string, doIt: string, terminal: UserCan): StopAction {
+  return {
+    type: 'stop',
+    reason: 'needs_terminal',
+    code: 'work_folder_refused',
+    message:
+      `${lead} The plugin's guard does not let ${refused}: the paper is kept beneath another folder named .paper, ` +
+      'beneath one spelled like it, or in a folder whose name holds a backslash. ' +
+      `The ways on are to move the paper to a folder of its own, or to ${doIt}.`,
+    report: null,
+    user_can: [terminal, whereAmI()],
+  };
+}
+
+/**
  * The stop for work whose worker the plugin's guard would not let write its
  * answer in this paper's folder. Only inside Claude Code: in a terminal no
  * guard runs.
  */
 function workFolderRefused(role: Role, request: RoleRequest): StopAction {
   const step = role.terminal(request);
-  return {
-    type: 'stop',
-    reason: 'needs_terminal',
-    code: 'work_folder_refused',
-    message:
-      `${role.doing(request)} is work for a model, and here it is handed to pensmith's worker agent. ` +
-      'The plugin\'s guard does not let the worker write in this paper\'s folder: the paper is kept beneath another folder named .paper, ' +
-      'beneath one spelled like it, or in a folder whose name holds a backslash. ' +
-      'The ways on are to move the paper to a folder of its own, or to do this step in a terminal.',
-    report: null,
-    user_can: [inTerminal(step.verb, step.args, 'do this step in a terminal'), whereAmI()],
-  };
+  return guardRefusedStop(
+    `${role.doing(request)} is work for a model, and here it is handed to pensmith's worker agent.`,
+    "the worker write in this paper's folder",
+    'do this step in a terminal',
+    inTerminal(step.verb, step.args, 'do this step in a terminal'),
+  );
 }
 
 /** The work of `role` for `section` (null for the paper's own), to be issued. */
@@ -650,18 +661,12 @@ function intakeStepAction(paperRoot: string, decision: RouterDecision): Resolved
  * terminal no guard runs.
  */
 function converseFolderRefused(): StopAction {
-  return {
-    type: 'stop',
-    reason: 'needs_terminal',
-    code: 'work_folder_refused',
-    message:
-      'Starting a paper is a conversation with you, and here your answers are written to a file in the paper\'s folder. ' +
-      'The plugin\'s guard does not let the session write there: the paper is kept beneath another folder named .paper, ' +
-      'beneath one spelled like it, or in a folder whose name holds a backslash. ' +
-      'The ways on are to move the paper to a folder of its own, or to start it in a terminal.',
-    report: null,
-    user_can: [inTerminal('new', [], 'start the paper in a terminal'), whereAmI()],
-  };
+  return guardRefusedStop(
+    "Starting a paper is a conversation with you, and here your answers are written to a file in the paper's folder.",
+    'the session write there',
+    'start it in a terminal',
+    inTerminal('new', [], 'start the paper in a terminal'),
+  );
 }
 
 /**

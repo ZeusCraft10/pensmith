@@ -21,7 +21,11 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DEFAULT_QUESTIONS, QUESTION_IDS, readAssignment } from '../bin/lib/intake-record.js';
+import { asksModel } from '../bin/cli/intake.js';
+import { buildQuestions, DEFAULT_QUESTIONS, QUESTION_IDS, readAssignment } from '../bin/lib/intake-record.js';
+import { answersKey, writePending } from '../bin/lib/intake-pending.js';
+import { redactPii } from '../bin/lib/pii.js';
+import { sha256 } from '../bin/lib/verify/verification-record.js';
 import type { Action, ConverseAction } from '../bin/lib/actions/types.js';
 import { INSIDE_CLAUDE_CODE, scriptedCli } from './lib/cli-env.js';
 import { mainWriteDecision, workerGuardDecision } from './lib/hook.js';
@@ -30,7 +34,7 @@ import { INTAKE_ANSWERS } from './lib/intake-answers.js';
 import { clarifierAnswer, SUGGESTED } from './lib/intake-script.js';
 import { asAgent, asConverse, asStop, nextAction } from './lib/next-action.js';
 import { emptyFolder } from './lib/paper-stages.js';
-import { answer as writeAnswer, printed } from './lib/worker-answer.js';
+import { answer as writeAnswer, answerConverse, printed } from './lib/worker-answer.js';
 
 const GENERATOR = fileURLToPath(new URL('./lib/draft-generator.ts', import.meta.url));
 
@@ -42,12 +46,6 @@ const nextInTerminal = (root: string): Action => nextAction(cli)(root, [], {});
 /** An assignment with what a user's own text holds: blank lines, a heading, CRLF, quotes and non-Latin letters. */
 const ASSIGNMENT = 'Discuss "attention" in neural networks \u2014 na\u00efve and scaled dot-product.\r\n\r\n## Requirements\r\n\r\n- 2000 words\r\n- Cite 5 sources \u65e5\u672c\u8a9e';
 
-/** Write the user's answers where a `converse` action says they go: the session's own write, which makes the folder. */
-function answerWith(action: ConverseAction, answers: Record<string, unknown>): void {
-  mkdirSync(dirname(action.answers_file), { recursive: true });
-  writeFileSync(action.answers_file, JSON.stringify(answers));
-}
-
 /** `submit <id>` inside Claude Code. */
 const submit = (root: string, id: string): ReturnType<typeof cli> => cli(root, ['submit', id], INSIDE_CLAUDE_CODE);
 
@@ -55,7 +53,7 @@ const submit = (root: string, id: string): ReturnType<typeof cli> => cli(root, [
 function withAssignment(assignment: string = ASSIGNMENT): { root: string; submitted: ReturnType<typeof cli> } {
   const root = emptyFolder();
   const first = asConverse(next(root));
-  answerWith(first, { assignment });
+  answerConverse(first, { assignment });
   return { root, submitted: submit(root, first.id) };
 }
 
@@ -108,7 +106,7 @@ test('the plugin\'s guard gives the main session\'s write of the answers file no
 test('the stored assignment is the answers file\'s text byte for byte, and the clarifier is handed out next', () => {
   const root = emptyFolder();
   const first = asConverse(next(root));
-  answerWith(first, { assignment: ASSIGNMENT });
+  answerConverse(first, { assignment: ASSIGNMENT });
   const written = (JSON.parse(readFileSync(first.answers_file, 'utf8')) as { assignment: string }).assignment;
   const submitted = submit(root, first.id);
   assert.equal(submitted.status, 0, submitted.stdout + submitted.stderr);
@@ -161,7 +159,7 @@ test('after the clarifier is answered the six questions are one converse action,
 test('a suggestion is never stored as an answer: an answers file that leaves out a question with a suggestion is refused and nothing is saved', () => {
   const { root, ask } = withSuggestions();
   const withoutTopic = omit(ANSWERS, 'topic');
-  answerWith(ask, withoutTopic);
+  answerConverse(ask, withoutTopic);
   const refused = submit(root, ask.id);
   assert.equal(refused.status, 2, refused.stdout + refused.stderr);
   assert.equal(refused.stdout, '');
@@ -174,7 +172,7 @@ test('a suggestion is never stored as an answer: an answers file that leaves out
 test('a missing answer keeps the action open and names the question, and the next step is the same action with the same file', () => {
   const { root, ask } = withSuggestions();
   const some = omit(ANSWERS, 'discipline', 'counterargument');
-  answerWith(ask, some);
+  answerConverse(ask, some);
   const refused = submit(root, ask.id);
   assert.equal(refused.status, 2, refused.stdout + refused.stderr);
   assert.equal(refused.stdout, '');
@@ -184,7 +182,7 @@ test('a missing answer keeps the action open and names the question, and the nex
   const again = asConverse(next(root));
   assert.deepEqual(again, ask, 'the action is as it was handed out');
   // The file is as the session wrote it; writing it again whole is what takes the answers in.
-  answerWith(again, ANSWERS);
+  answerConverse(again, ANSWERS);
   const accepted = submit(root, again.id);
   assert.equal(accepted.status, 0, accepted.stdout + accepted.stderr);
   assert.deepEqual(printed(accepted), { accepted: true, answered: 6, open: 0 });
@@ -193,7 +191,7 @@ test('a missing answer keeps the action open and names the question, and the nex
 
 test('an answers file with a key that is not a question of the action is refused, and only its count is said', () => {
   const { root, ask } = withSuggestions();
-  answerWith(ask, { ...ANSWERS, 'secret-key-name': 'x', other: 'y' });
+  answerConverse(ask, { ...ANSWERS, 'secret-key-name': 'x', other: 'y' });
   const refused = submit(root, ask.id);
   assert.equal(refused.status, 2, refused.stdout + refused.stderr);
   assert.match(refused.stderr, /2 /);
@@ -203,7 +201,7 @@ test('an answers file with a key that is not a question of the action is refused
 
 test('an answer that cannot be used is refused as `new --answers` refuses it, and the user\'s own text is not repeated', () => {
   const { root, ask } = withSuggestions();
-  answerWith(ask, { ...ANSWERS, citation_style: 'zzz-private-style', length_words: 'lots' });
+  answerConverse(ask, { ...ANSWERS, citation_style: 'zzz-private-style', length_words: 'lots' });
   const refused = submit(root, ask.id);
   assert.equal(refused.status, 2, refused.stdout + refused.stderr);
   assert.match(refused.stderr, /length_words/);
@@ -220,7 +218,7 @@ test('an answer that cannot be used is refused as `new --answers` refuses it, an
 
 test('every answer taken in saves the intake exactly as `new --answers` does', () => {
   const { root, ask } = withSuggestions();
-  answerWith(ask, ANSWERS);
+  answerConverse(ask, ANSWERS);
   const accepted = submit(root, ask.id);
   assert.equal(accepted.status, 0, accepted.stdout + accepted.stderr);
 
@@ -399,7 +397,7 @@ test('the options a terminal `new` kept while it waited for answers reach config
   // A pending file is in the user's folder: edit in an entry that intake sets itself and one that is not a word.
   writeFileSync(file, JSON.stringify({ ...kept, settings: { ...kept.settings, citation_style: 'apa', 'x y': 'z', cost_cap: 'a = b\n[budget]' } }, null, 2));
   const ask = asConverse(next(root));
-  answerWith(ask, ANSWERS);
+  answerConverse(ask, ANSWERS);
   const accepted = submit(root, ask.id);
   assert.equal(accepted.status, 0, accepted.stdout + accepted.stderr);
   const config = readFileSync(join(root, '.paper', 'config.toml'), 'utf8');
@@ -419,7 +417,7 @@ test('only the [project] settings the CLI owns reach config.toml, with a value i
     writeFileSync(file, JSON.stringify({ ...(JSON.parse(readFileSync(file, 'utf8')) as object), settings }, null, 2));
     if (way === 'the conversation') {
       const ask = asConverse(next(root));
-      answerWith(ask, ANSWERS);
+      answerConverse(ask, ANSWERS);
       const accepted = submit(root, ask.id);
       assert.equal(accepted.status, 0, accepted.stdout + accepted.stderr);
     } else {
@@ -457,7 +455,7 @@ test('in a paper kept beneath another folder named .paper the answers file is no
 
 test('each converse action handed out and each answer taken in is a line of ACTIONS.log, with the user\'s words in none', () => {
   const { root, ask } = withSuggestions();
-  answerWith(ask, ANSWERS);
+  answerConverse(ask, ANSWERS);
   assert.equal(submit(root, ask.id).status, 0);
   assert.deepEqual(logged(root), [
     { event: 'accepted', type: 'converse', topic: 'intake' },
@@ -468,4 +466,20 @@ test('each converse action handed out and each answer taken in is a line of ACTI
   ]);
   const log = readFileSync(join(root, '.paper', 'ACTIONS.log'), 'utf8');
   assert.ok(!log.includes('naïve') && !log.includes(INTAKE_ANSWERS.topic) && !log.includes(SUGGESTED.topic), 'no word of the user\'s or the model\'s is in the log');
+});
+
+// ---- the look-ahead a dry run makes ----
+
+test('the look-ahead of a dry run reads the arguments as the run does: --pii-redact says which kept questions are the assignment\'s, and a goal that is refused asks no one', async () => {
+  const root = emptyFolder();
+  const raw = 'Write about tidal energy. Mail the draft to jane.doe@example.com.';
+  const redacted = redactPii(raw);
+  assert.notEqual(redacted, raw, 'the assignment holds personal information, so it is stored redacted');
+  const from = join(root, 'assignment.txt');
+  writeFileSync(from, `${raw}\n`);
+  // The questions are kept for the redacted assignment, as a run given --pii-redact keeps them.
+  await writePending(root, { assignment_sha256: sha256(redacted), answers_key: answersKey(redacted), questions: buildQuestions(redacted, null), answers: {}, settings: {} });
+  assert.equal(await asksModel({ from }, root), true, 'without redaction no questions are kept for this assignment, so the clarifier would be asked');
+  assert.equal(await asksModel({ from, 'pii-redact': true }, root), false, 'with it they are, as the run finds them');
+  assert.equal(await asksModel({ from, goal: 'zzz' }, root), false, 'a run that refuses its goal asks no one');
 });

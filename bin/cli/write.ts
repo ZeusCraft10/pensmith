@@ -31,7 +31,7 @@ import { updatePlanFrontmatter } from '../lib/plan-status.js';
 import { SectionDraftSchema, type SectionDraft } from '../lib/drafter-input.js';
 import { drafterReads, drafterRequest, type DrafterReads } from '../lib/drafter-request.js';
 import { closeRefusedWork, runToEnd } from '../lib/actions/run-agent.js';
-import { withoutAskAgain } from '../lib/actions/submit.js';
+import { withoutAskAgain } from '../lib/actions/answer-file.js';
 import { runAllSections } from '../lib/write-orchestrator.js';
 import { lastCheckedOutline, readOutline } from '../lib/outline-read.js';
 import type { SectionNode } from '../lib/schemas/wave-graph.js';

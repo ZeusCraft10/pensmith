@@ -108,7 +108,7 @@ export interface SaveInput {
  * the paper's state, the settings given to this intake, the paper's place in
  * the global list, and the style profile when it was asked for.
  */
-export async function saveIntake(root: string, input: SaveInput, io: Io): Promise<{ intake: Intake; intakeMd: string }> {
+export async function saveIntake(root: string, input: SaveInput, io: Io): Promise<Intake> {
   const { answers, settings, projectRules, piiRedact, keepsPaper } = input;
   const intake = intakeFromAnswers(storableAnswers(answers, piiRedact) as Record<QuestionId, string | number>);
   await atomicWriteFile(paperIntakeFile(root), JSON.stringify(intake, null, 2) + '\n');
@@ -145,5 +145,5 @@ export async function saveIntake(root: string, input: SaveInput, io: Io): Promis
   const paperId = await resolvePaperId(root);
   await registerPaperNonFatal(root, paperId, meta, io);
   if (settings.style_samples) await runStyleProducerNonFatal(root, settings.style_samples, paperId, meta.name, io);
-  return { intake, intakeMd };
+  return intake;
 }

@@ -20,6 +20,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { ConverseAction } from '../bin/lib/actions/types.js';
 import { INSIDE_CLAUDE_CODE } from './lib/cli-env.js';
 import { runCli, startedPaper } from './lib/export-fixture.js';
 import { fileHashes } from './lib/files.js';
@@ -27,6 +28,7 @@ import { hookInput, runHook } from './lib/hook.js';
 import { INTAKE_ANSWERS, INTAKE_ANSWERS_JSON } from './lib/intake-answers.js';
 import { asAnotherUser, STATE } from './lib/paper-layouts.js';
 import { JOURNEY, paper } from './lib/paper-stages.js';
+import { answerConverse } from './lib/worker-answer.js';
 
 function tmp(prefix: string): string {
   return mkdtempSync(join(tmpdir(), `pensmith-root-${prefix}-`));
@@ -489,11 +491,10 @@ for (const [owner, why, envOf] of [
     const before = fileHashes(join(above, '.paper'));
     const asked = runCli(['next', '--json'], below, env);
     assert.equal(asked.status, 0, asked.stdout + asked.stderr);
-    const action = (JSON.parse(asked.stdout) as { action: { type: string; id: string; answers_file: string } }).action;
+    const action = (JSON.parse(asked.stdout) as { action: ConverseAction }).action;
     assert.equal(action.type, 'converse', asked.stdout);
     assert.ok(realpathSync(action.answers_file.replace(/\.paper.*$/, '')) === realpathSync(below), `the answers go to this folder's own work folder: ${action.answers_file}`);
-    mkdirSync(join(action.answers_file, '..'), { recursive: true });
-    writeFileSync(action.answers_file, JSON.stringify({ assignment: 'Write about tidal energy.' }));
+    answerConverse(action, { assignment: 'Write about tidal energy.' });
     const taken = runCli(['submit', action.id], below, env);
     assert.equal(taken.status, 0, `${why}\n${taken.stdout}${taken.stderr}`);
     assert.deepEqual(JSON.parse(taken.stdout), { accepted: true, answered: 1, open: 6 }, 'the assignment is taken, and the six questions the paper is asked next are still open');

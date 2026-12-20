@@ -103,8 +103,15 @@ export function counterargumentFromAnswer(answer: string): Counterargument | nul
   return null;
 }
 
-/** One answer, checked: the stored value, or why it cannot be used. */
-export function checkAnswer(id: QuestionId, raw: unknown): { ok: true; value: string | number } | { ok: false; why: string } {
+/**
+ * One answer, checked: the stored value, or why it cannot be used. `why` is
+ * for a terminal's user and may quote their answer back; `plain`, where `why`
+ * quotes it, is the same reason without their words, for a caller whose
+ * output a session reads (the conversation, bin/lib/actions/converse.ts).
+ */
+export type AnswerCheck = { ok: true; value: string | number } | { ok: false; why: string; plain?: string };
+
+export function checkAnswer(id: QuestionId, raw: unknown): AnswerCheck {
   const answer = typeof raw === 'number' ? String(raw) : typeof raw === 'string' ? raw.trim() : '';
   if (answer === '') return { ok: false, why: 'it is empty' };
   switch (id) {
@@ -121,7 +128,13 @@ export function checkAnswer(id: QuestionId, raw: unknown): { ok: true; value: st
     }
     case 'citation_style': {
       const style = normalizeStyleName(answer);
-      return style ? { ok: true, value: style } : { ok: false, why: `pensmith has no '${answer}' style; supported: ${SUPPORTED_STYLES.join(', ')}` };
+      return style
+        ? { ok: true, value: style }
+        : {
+            ok: false,
+            why: `pensmith has no '${answer}' style; supported: ${SUPPORTED_STYLES.join(', ')}`,
+            plain: `pensmith has no style of that name; supported: ${SUPPORTED_STYLES.join(', ')}`,
+          };
     }
     case 'counterargument': {
       const c = counterargumentFromAnswer(answer);
@@ -129,6 +142,14 @@ export function checkAnswer(id: QuestionId, raw: unknown): { ok: true; value: st
     }
   }
 }
+
+/** The answers a question is limited to when it is a choice, else undefined: the engine's own list, never one read from a file. */
+export function questionOptions(id: QuestionId): readonly string[] | undefined {
+  return id === 'discipline' ? DISCIPLINES : id === 'citation_style' ? SUPPORTED_STYLES : id === 'counterargument' ? COUNTERARGUMENT : undefined;
+}
+
+/** The words that ask for the assignment itself, in the conversation and in the terminal's pending file alike. */
+export const ASSIGNMENT_QUESTION_TEXT = 'What is the assignment prompt? (paste it in full)';
 
 export const DEFAULT_QUESTIONS: Record<QuestionId, string> = {
   topic: 'In a short phrase, what is the paper about?',
@@ -153,8 +174,7 @@ export function buildQuestions(assignment: string, clarifier: ClarifierAnswer | 
     if (id === 'topic' && !suggested) suggested = fallbackTopic;
     // A suggestion pensmith could not use is not offered.
     if (suggested && !checkAnswer(id, suggested).ok) suggested = '';
-    const options =
-      id === 'discipline' ? DISCIPLINES : id === 'citation_style' ? SUPPORTED_STYLES : id === 'counterargument' ? COUNTERARGUMENT : undefined;
+    const options = questionOptions(id);
     return { id, question: q?.question.trim() || DEFAULT_QUESTIONS[id], suggested, ...(options ? { options } : {}) };
   });
 }
@@ -162,6 +182,15 @@ export function buildQuestions(assignment: string, clarifier: ClarifierAnswer | 
 /** The counterargument default of a discipline's preset. */
 export function presetCounterargument(discipline: string): Counterargument {
   return disciplinePreset(discipline)?.['counterargDefault'] === 'required' ? 'required' : 'optional';
+}
+
+/**
+ * `questions` with the counterargument default of a discipline that is known:
+ * the question that has no suggestion is given the discipline's preset. The
+ * terminal and the conversation both offer their defaults through this.
+ */
+export function withCounterargumentDefault(questions: Question[], discipline: unknown): Question[] {
+  return questions.map((q) => (q.id === 'counterargument' && !q.suggested && typeof discipline === 'string' ? { ...q, suggested: presetCounterargument(discipline) } : q));
 }
 
 /** The stored intake built from a full set of checked answers. */

@@ -38,6 +38,7 @@ import { insideClaudeCode } from '../host.js';
 import { readJsonRecord, writeJsonRecord } from '../json-record.js';
 import { withLock } from '../lock.js';
 import {
+  PROBE_TOKEN,
   WORK_BRIEF,
   actionId,
   actionRecordFile,
@@ -334,9 +335,6 @@ export async function endAction(
 }
 
 // ---- where the worker may write ----
-
-/** A work folder's name for asking about its shape: the guard reads the path alone, and any token gives the same answer. */
-const PROBE_TOKEN = '0'.repeat(32);
 
 /**
  * Whether the plugin's guard would refuse a worker the work folder of an

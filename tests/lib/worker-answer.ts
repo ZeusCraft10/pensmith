@@ -6,8 +6,9 @@
 // Not a test file (the runner collects only *.test.ts).
 
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
-import type { AgentAction } from '../../bin/lib/actions/types.js';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import type { AgentAction, ConverseAction } from '../../bin/lib/actions/types.js';
 import type { CliStreams } from './cli-env.js';
 
 /** What a worker reads at the end of the brief: the nonce to give back and the file to write. */
@@ -25,6 +26,12 @@ export function answer(action: AgentAction, result: unknown, over: Record<string
   const { nonce, output } = howToAnswer(action);
   writeFileSync(output, JSON.stringify({ action: action.id, nonce, result, ...over }));
   return output;
+}
+
+/** Write the user's answers where a `converse` action says they go: the session's own write, which makes the folder. */
+export function answerConverse(action: Pick<ConverseAction, 'answers_file'>, answers: unknown): void {
+  mkdirSync(dirname(action.answers_file), { recursive: true });
+  writeFileSync(action.answers_file, JSON.stringify(answers));
 }
 
 /** The one JSON line `submit` printed. */

@@ -23,14 +23,13 @@
 
 import path from 'node:path';
 import { decide, guardPlace, resolveToolPath } from '../../../hooks/guard-rules.js';
-import { SUPPORTED_STYLES } from '../citations.js';
 import { removePath } from '../atomic-write.js';
 import {
+  ASSIGNMENT_QUESTION_TEXT,
   checkAnswer,
-  COUNTERARGUMENT,
   DEFAULT_QUESTIONS,
-  DISCIPLINES,
   QUESTION_IDS,
+  questionOptions,
   type Question,
   type QuestionId,
 } from '../intake-record.js';
@@ -40,7 +39,7 @@ import { saveIntake, type Io } from '../intake-save.js';
 import { intakeStage, type IntakeStage } from '../intake-stage.js';
 import { withLock } from '../lock.js';
 import { ensurePaperGitignore } from '../paper-gitignore.js';
-import { actionId, actionWorkDir, parseActionId, paperIntakePendingFile } from '../paths.js';
+import { actionId, actionWorkDir, parseActionId, paperIntakePendingFile, PROBE_TOKEN, WORK_ANSWERS } from '../paths.js';
 import { sha256 } from '../verify/verification-record.js';
 import { ANSWERS_WORDS, ASK_AGAIN, readAnswerFile, type SubmitRefusalCode } from './answer-file.js';
 import { recordAnswered } from './trace.js';
@@ -48,12 +47,6 @@ import type { ConverseAction } from './types.js';
 
 /** The role part of a `converse` action's id. */
 export const CONVERSE_ROLE = 'intake-converse';
-
-/** The file the user's answers are written to, in the action's work folder. */
-const ANSWERS_FILE = 'ANSWERS.json';
-
-/** The paper's own work folder as the guard asks about it; any token gives the same answer. */
-const PROBE_TOKEN = '0'.repeat(32);
 
 /** Whether `id` is the id of a `converse` action (a paper's own, never a section's). */
 export function isConverseId(id: string): boolean {
@@ -67,7 +60,7 @@ type Asked = Exclude<IntakeStage, { kind: 'clarify' }>;
 type ConverseQuestion = ConverseAction['questions'][number];
 
 /** The one question that asks for the assignment, in the words `new` has always used for it. */
-const ASSIGNMENT_QUESTION: ConverseQuestion = { id: 'assignment', text: 'What is the assignment prompt? (paste it in full)', kind: 'text' };
+const ASSIGNMENT_QUESTION: ConverseQuestion = { id: 'assignment', text: ASSIGNMENT_QUESTION_TEXT, kind: 'text' };
 
 /** The longest suggestion for a topic or an audience that is offered. */
 const SUGGESTION_MAX = 200;
@@ -81,20 +74,6 @@ function plainLine(text: string, max: number): string | null {
   return text !== '' && text.length <= max && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(text) ? text : null;
 }
 
-/** The answers a choice is limited to. */
-function optionsOf(id: QuestionId): readonly string[] | null {
-  switch (id) {
-    case 'discipline':
-      return DISCIPLINES;
-    case 'citation_style':
-      return SUPPORTED_STYLES;
-    case 'counterargument':
-      return COUNTERARGUMENT;
-    default:
-      return null;
-  }
-}
-
 /**
  * The suggestion the clarifier made for question `id`, as the action offers
  * it, or null when none can be. The clarifier read the assignment, which is
@@ -104,8 +83,7 @@ function optionsOf(id: QuestionId): readonly string[] | null {
  * the free text of a topic or an audience only as one plain line. It is an
  * offer and never an answer.
  */
-function suggestionFor(id: QuestionId, suggested: unknown): string | null {
-  if (typeof suggested !== 'string') return null;
+function suggestionFor(id: QuestionId, suggested: string): string | null {
   const answer = checkAnswer(id, suggested);
   if (!answer.ok) return null;
   return id === 'topic' || id === 'audience' ? plainLine(suggested.trim(), SUGGESTION_MAX) : String(answer.value);
@@ -118,14 +96,15 @@ function suggestionFor(id: QuestionId, suggested: unknown): string | null {
  */
 function asked(q: Question): ConverseQuestion {
   const id = q.id as QuestionId;
-  const options = optionsOf(id);
+  // The engine's own list, not `q.options`: those are read from a file in the user's folder.
+  const options = questionOptions(id);
   const suggestion = suggestionFor(id, q.suggested);
-  return { id, text: DEFAULT_QUESTIONS[id], kind: options === null ? 'text' : 'choice', ...(options === null ? {} : { options: [...options] }), ...(suggestion === null ? {} : { suggestion }) };
+  return { id, text: DEFAULT_QUESTIONS[id], kind: options === undefined ? 'text' : 'choice', ...(options === undefined ? {} : { options: [...options] }), ...(suggestion === null ? {} : { suggestion }) };
 }
 
 /** The file the answers to the action whose work folder is named by `token` are written to. */
 function answersFile(root: string, token: string): string {
-  return path.join(actionWorkDir(token, null, root), ANSWERS_FILE);
+  return path.join(actionWorkDir(token, null, root), WORK_ANSWERS);
 }
 
 /**
@@ -154,10 +133,10 @@ function currentConverse(root: string): { action: ConverseAction; stage: Asked }
 
 /**
  * Whether the plugin's guard would refuse the session the answers file in
- * this paper's folder: the paper is kept beneath another folder named .paper,
- * beneath one spelled like it, or in a folder whose name holds a backslash.
- * The guard is asked by its own rule (hooks/guard-rules.ts), so the engine and
- * the guard cannot disagree. Reads no file of the paper's.
+ * this paper's folder, as guardRefusesWork asks it of a worker (store.ts): in
+ * a paper kept in one of the unusual layouts it names. The guard is asked by
+ * its own rule (hooks/guard-rules.ts), so the engine and the guard cannot
+ * disagree. Reads no file of the paper's.
  */
 export function guardRefusesAnswers(root: string): boolean {
   const file = answersFile(path.resolve(root), PROBE_TOKEN);
@@ -174,11 +153,6 @@ const refused = (code: SubmitRefusalCode, message: string): ConverseOutcome => (
 
 /** What a refusal of the answers says last: the action is as it was, and takes the file again. */
 const TRY_AGAIN = 'Nothing was saved, and the action is still open: write the answers file again with every question answered, and hand it in again.';
-
-/** `why`, from `checkAnswer`, with the user's own text taken out of it: a style that is not one is not quoted back. */
-function withoutEcho(why: string): string {
-  return why.replace(/^pensmith has no '[\s\S]*' style;/, 'pensmith has no style of that name;');
-}
 
 /** Nothing of intake's own is printed by `submit`. Where intake would warn, it says so on stderr, as it does in a terminal. */
 const quietIo: Io = { out: () => undefined, err: (text) => void process.stderr.write(text) };
@@ -232,7 +206,7 @@ export async function submitConverse(root: string, id: string, projectRules: Pro
       }
       const c = checkAnswer(q as QuestionId, given[q]);
       if (c.ok) checked[q as QuestionId] = c.value;
-      else problems.push(`the ${q} answer cannot be used: ${withoutEcho(c.why)}`);
+      else problems.push(`the ${q} answer cannot be used: ${c.plain ?? c.why}`);
     }
     if (problems.length > 0) return refused('answers_refused', `the answers were not taken: ${problems.join('; ')}. ${TRY_AGAIN}`);
 

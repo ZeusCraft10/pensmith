@@ -40,7 +40,7 @@ import { keepOutline, type OutlineFlags } from '../outline-gate.js';
 import { lastCheckedOutline, outlineListFile } from '../outline-read.js';
 import { outlineInputs, outlineRequest, type OutlineChecks, type OutlineRefusalCode } from '../outline-request.js';
 import { numberOutline, outlineProblems, ProposedOutlineSchema, type ProposedOutline } from '../outline-store.js';
-import { paperDir, paperOutlineFile, researchEvaluationFile, researchScopesFile, sectionDraft, sectionGaps, sectionPlan } from '../paths.js';
+import { paperDir, paperOutlineFile, paperProjectFile, researchEvaluationFile, researchScopesFile, sectionDraft, sectionGaps, sectionPlan } from '../paths.js';
 import { planProblems, renderPlan, SectionPlanSchema, type SectionEntry, type SectionPlan } from '../plan-store.js';
 import { updatePlanFrontmatter } from '../plan-status.js';
 import { plannerInputs, plannerRequest, type PlannerRefusalCode } from '../planner-request.js';
@@ -49,7 +49,7 @@ import { keepEvaluation, keepFallbackScope, keepScopes } from '../research-gate.
 import { disambiguatorInputs, disambiguatorRequest, evaluatorInputs, evaluatorRequest, researchContext } from '../research-request.js';
 import { readCandidates, readEvaluation, readScopes, type CandidatesFile } from '../research-store.js';
 import { fileSha256, sha256 } from '../verify/verification-record.js';
-import { continueOn, redo, replan, sectionWords, whereAmI } from './attention.js';
+import { continueOn, inTerminal, redo, replan, sectionWords, whereAmI } from './attention.js';
 import type { PromptParts } from './brief.js';
 import type { StopAction, UserCan } from './types.js';
 
@@ -619,7 +619,7 @@ interface ClarifierContext {
 }
 
 /** The ways on of a refusal that only a terminal can mend: saving an intake whose answers are all given. */
-const SAVE_IN_TERMINAL: UserCan = { say: 'finish the intake in a terminal', verb: 'new', args: [], where: 'terminal' };
+const SAVE_IN_TERMINAL: UserCan = inTerminal('new', [], 'finish the intake in a terminal');
 
 /** What the action stream says of each refusal of the clarifier. */
 const CLARIFIER_REFUSALS: Record<ClarifierRefusalCode, Refusal> = {
@@ -673,8 +673,8 @@ const intakeClarifier: Role<ClarifierAnswer, ClarifierContext> = {
       prepared: {
         prompt: { system: asked.system, user: asked.user },
         binding: { assignment: sha256(source.assignment) },
-        inputs: [source.from ?? '.paper/PROJECT.md'],
-        context: { keep: source.keep },
+        inputs: [relativeToPaper(paperRoot, source.file?.path ?? paperProjectFile(paperRoot))],
+        context: { keep: source.file?.text ?? null },
       },
     };
   },

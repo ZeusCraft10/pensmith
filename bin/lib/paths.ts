@@ -1177,6 +1177,13 @@ export function workFolderNames(token: string, sectionFolder: string | null): st
 export const WORK_BRIEF = 'BRIEF.md';
 
 /**
+ * The file the user's answers to a `converse` action are written to, in the
+ * action's work folder: the engine names it, the session writes it, and the
+ * file-tool guard lets the main session write that file and no other there.
+ */
+export const WORK_ANSWERS = 'ANSWERS.json';
+
+/**
  * The most answers one action takes. The file-tool guard lets a worker write
  * the answer file of these attempts and of no later one.
  */
@@ -1259,6 +1266,13 @@ export function actionWorkDir(token: string, sectionFolder: string | null, root:
   if (names === null) throw new Error(`${JSON.stringify(sectionFolder)} is not a section folder name`);
   return path.join(paperDir(root), ...names);
 }
+
+/**
+ * A work folder's token for asking the guard about the folder's shape: the
+ * guard reads the path alone, so any token gives the same answer. Both probes
+ * (store.ts for a worker, converse.ts for the session) use this one.
+ */
+export const PROBE_TOKEN = '0'.repeat(32);
 
 /** `<root>/.paper/gates/`: decisions waiting for a person's answer (bin/lib/gates.ts). */
 export function paperGatesDir(root: string = projectRoot()): string {

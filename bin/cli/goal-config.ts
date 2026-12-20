@@ -37,7 +37,7 @@ export const PROJECT_SETTING_RULES: ProjectSettingRules = { goal: GOALS };
  */
 export function readGoalFromConfig(paperRoot: string): Goal {
   const g = (configTableAfterMove(paperRoot, 'project') ?? readProjectConfig(paperRoot))['goal'];
-  return g === 'learning' || g === 'both' || g === 'draft' ? g : 'draft';
+  return (GOALS as readonly unknown[]).includes(g) ? (g as Goal) : 'draft';
 }
 
 /**
