@@ -630,8 +630,9 @@ test('an accepted draft is written as DRAFT.md with the earlier one kept, its ga
 
 test('a second submit of an accepted action exits 0 with "already" and changes nothing', async () => {
   const p = await plannedPaper();
+  // A planned section that has a draft is drafted again only when asked for.
   writeFileSync(join(p.section, 'DRAFT.md'), 'The earlier draft.\n');
-  const action = await issue(p);
+  const action = await issue(p, { force: true });
   answer(action, GOOD);
   assert.deepEqual(printed(cli(p.root, ['submit', action.id])), { accepted: true, gaps: 1 });
   const before = fileHashes(p.paper);
@@ -666,10 +667,78 @@ test('a forced draft whose saving was cut short is saved by the next submit, and
   assert.equal(statusOf(p), 'written');
 });
 
+test('a first draft whose saving was cut short is saved by the next submit', async () => {
+  const p = await plannedPaper();
+  const action = await issue(p);
+  assert.equal(statusOf(p), 'writing', 'a section being drafted is writing');
+  answer(action, GOOD);
+  // The new draft is saved and then its gaps cannot be: a folder stands where GAPS.md belongs.
+  mkdirSync(join(p.section, 'GAPS.md'));
+  const cut = cli(p.root, ['submit', action.id]);
+  assert.notEqual(cut.status, 0, cut.stdout);
+  assert.equal(readFileSync(join(p.section, 'DRAFT.md'), 'utf8'), `${GOOD_DRAFT}\n`, 'the new draft was saved before the failure');
+  assert.equal(statusOf(p), 'writing');
+  rmSync(join(p.section, 'GAPS.md'), { recursive: true });
+
+  const r = cli(p.root, ['submit', action.id]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(printed(r), { accepted: true, gaps: 1 });
+  assert.equal(statusOf(p), 'written');
+  assert.ok(existsSync(join(p.section, 'GAPS.md')));
+  assert.ok(!existsSync(join(p.section, 'DRAFT.md.bak')), 'the draft was not kept beside itself');
+});
+
+test('an answer is not applied over a draft the author put in the section while its action was open', async () => {
+  const p = await plannedPaper();
+  const action = await issue(p);
+  answer(action, GOOD);
+  // The author wrote the section by hand, and verified it, in the meantime.
+  writeFileSync(join(p.section, 'DRAFT.md'), 'The author\'s own words.\n');
+  writeFileSync(p.plan, readFileSync(p.plan, 'utf8').replace(/^status: writing$/m, 'status: verified'));
+
+  const r = cli(p.root, ['submit', action.id]);
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stderr, /no longer current/);
+  assert.equal(record(p, action)['status'], 'superseded');
+  assert.equal(readFileSync(join(p.section, 'DRAFT.md'), 'utf8'), 'The author\'s own words.\n');
+  assert.ok(!existsSync(join(p.section, 'DRAFT.md.bak')));
+});
+
+test('submit of an action whose answer is not written, beside a draft the author put in the section, says so and leaves the action open', async () => {
+  const p = await plannedPaper();
+  const action = await issue(p);
+  const { nonce, output } = howToAnswer(action);
+  const outside = join(mkdtempSync(join(tmpdir(), 'pensmith-submit-outside-')), 'OUTPUT.json');
+  writeFileSync(outside, JSON.stringify({ action: action.id, nonce, result: GOOD }));
+  // The section is `writing` and the author has put a draft in it. With no
+  // answer written the draft is the author's: it does not make the action
+  // stale, so the missing answer is what submit says, as with no draft.
+  writeFileSync(join(p.section, 'DRAFT.md'), 'The author\'s own words.\n');
+  assert.equal(statusOf(p), 'writing');
+
+  const cases: Array<[string, () => void, RegExp]> = [
+    ['missing', () => {}, /not written yet|is not there/],
+    ['a link', () => symlinkSync(outside, output), /link/],
+    ['empty', () => writeFileSync(output, ''), /empty/],
+  ];
+  for (const [name, make, why] of cases) {
+    rmSync(output, { force: true });
+    make();
+    const r = cli(p.root, ['submit', action.id]);
+    assert.equal(r.status, 2, `${name}: ${r.stdout}${r.stderr}`);
+    assert.doesNotMatch(r.stderr, /no longer current/, name);
+    assert.match(r.stderr, why, name);
+    const rec = record(p, action);
+    assert.deepEqual([rec['status'], rec['attempt']], ['open', 1], `${name}: the action is still open at attempt 1`);
+    assert.equal(readFileSync(join(p.section, 'DRAFT.md'), 'utf8'), 'The author\'s own words.\n', name);
+  }
+});
+
 test('two submits started together for one action apply it once', async () => {
   const p = await plannedPaper();
+  // A planned section that has a draft is drafted again only when asked for.
   writeFileSync(join(p.section, 'DRAFT.md'), 'The earlier draft.\n');
-  const action = await issue(p);
+  const action = await issue(p, { force: true });
   answer(action, GOOD);
 
   const both = await Promise.all([cliAsync(p.root, ['submit', action.id]), cliAsync(p.root, ['submit', action.id])]);
@@ -754,7 +823,7 @@ test('submit changes only the draft, its backup, the gaps, the plan, its own rec
   const a = await plannedPaper();
   plant(a);
   writeFileSync(join(a.section, 'DRAFT.md'), 'The earlier draft.\n');
-  const greedy = await issue(a);
+  const greedy = await issue(a, { force: true });
   answer(greedy, { ...GOOD, verdict: 'verified', status: 'verified' });
   submitNoting(a, greedy, 0);
   answer(greedy, GOOD, { verification: { status: 'verified' }, approve: 'outline' });
@@ -772,7 +841,7 @@ test('submit changes only the draft, its backup, the gaps, the plan, its own rec
   const c = await plannedPaper();
   plant(c);
   writeFileSync(join(c.section, 'DRAFT.md'), 'The earlier draft.\n');
-  const straight = await issue(c);
+  const straight = await issue(c, { force: true });
   answer(straight, GOOD);
   submitNoting(c, straight, 0);
   // Superseded.

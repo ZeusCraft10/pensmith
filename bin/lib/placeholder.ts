@@ -61,6 +61,15 @@ export function isPlaceholderText(text: string): boolean {
   }
 }
 
+/**
+ * True when `text` (a section's DRAFT.md, or null when there is none) is
+ * words someone may have written: not absent, not blank, not placeholder
+ * text. Such a draft is replaced only when the author asks for it.
+ */
+export function isAuthorDraft(text: string | null): boolean {
+  return text !== null && text.trim() !== '' && !isPlaceholderText(text);
+}
+
 /** isPlaceholderText for `text` whose frontmatter the caller has already parsed. */
 export function isPlaceholderParsed(text: string, frontmatter: { placeholder?: unknown }): boolean {
   return text.includes(NO_LLM_PLACEHOLDER_PREFIX) || frontmatter.placeholder === true;

@@ -15,7 +15,11 @@
 //   - each section in order: no PLAN.md or a stub → plan; planned / writing →
 //     write, but plan N --force when its PLAN.md is a placeholder written
 //     under PENSMITH_NO_LLM and a model is configured, since write refuses to
-//     draft from one; written / verifying → verify; failed, unverifiable or verified →
+//     draft from one, and verify when DRAFT.md holds a draft someone may have
+//     written (plan N --force leaves one beside a planned status), which only
+//     write N --force replaces (a draft that is the answer of the drafter's own
+//     open action, whose saving was cut short, is not one: write takes that
+//     answer); written / verifying → verify; failed, unverifiable or verified →
 //     what its recorded verdicts (VERIFICATION.json) call for:
 //       * no record, or one about another draft, assigned sources,
 //         acknowledgements or verifier version → verify (a failed or
@@ -71,12 +75,14 @@
 import { existsSync } from 'node:fs';
 import { PaperLinkError, readFileGuardedSync, readFileOrNullSync } from './atomic-write.js';
 import { join } from 'node:path';
+import { hasAnsweredAction } from './actions/records.js';
 import { loadState, StateNotFoundError } from './state.js';
 import {
   paperDir,
   paperFinalFile,
   sectionAcknowledgements,
   sectionDraft,
+  sectionFolderName,
   sectionPlan,
   sectionVerificationRecord,
 } from './paths.js';
@@ -89,7 +95,7 @@ import { readExportRecord } from './export-record.js';
 import { currentReviseOutcome } from './revise-outcome.js';
 import { readCompileRefusal, refusalFor, type CompileRefusal } from './compile-refusal.js';
 import { realRunNetworkMode } from './network-mode.js';
-import { isPlaceholderParsed, isPlaceholderText, noModelInRealRun } from './placeholder.js';
+import { isAuthorDraft, isPlaceholderParsed, isPlaceholderText, noModelInRealRun } from './placeholder.js';
 import { isBlockingVerdict, REPAIRABLE_VERDICTS, TEXT_VERDICTS } from './verify/verdict-rows.js';
 import { fileSha256, readVerificationRecord, sha256, UNCHECKED_QUOTE, type VerificationRecord } from './verify/verification-record.js';
 import { VERSION } from './version.generated.js';
@@ -227,9 +233,13 @@ export function needsRealPlan(r: SectionStateRead): boolean {
  * 'verified' when it is through, or null for a status pensmith does not know.
  * The estimator prices the rest of a section from it. 'failed' and
  * 'unverifiable' map to 'verify' here; the router decides them from the
- * recorded verdicts instead (routeRecorded).
+ * recorded verdicts instead (routeRecorded). `hasDraft` (see
+ * sectionHasAuthorDraft) is the one thing beside the status: `plan N --force`
+ * leaves a drafted section's DRAFT.md beside a planned status, and writing
+ * from the status alone would replace it, so a planned or half-drafted
+ * section with a draft someone may have written is verified instead.
  */
-export function sectionVerb(status: string): 'plan' | 'write' | 'verify' | 'verified' | null {
+export function sectionVerb(status: string, hasDraft = false): 'plan' | 'write' | 'verify' | 'verified' | null {
   switch (status) {
     case 'verified':
       return 'verified';
@@ -237,7 +247,7 @@ export function sectionVerb(status: string): 'plan' | 'write' | 'verify' | 'veri
       return 'plan';
     case 'planned':
     case 'writing': // a draft that did not finish
-      return 'write';
+      return hasDraft ? 'verify' : 'write';
     case 'written':
     case 'verifying':
     case 'failed':
@@ -246,6 +256,40 @@ export function sectionVerb(status: string): 'plan' | 'write' | 'verify' | 'veri
     default:
       return null;
   }
+}
+
+/**
+ * Whether section `n` has a draft that someone may have written, and that an
+ * unforced draft would keep: a DRAFT.md that is not absent, blank or
+ * placeholder text, and is not the answer of an unforced action the section's
+ * drafter has open and answered (saved before the saving of the rest, GAPS.md
+ * and the status, was cut short: `pensmith submit` and the terminal's `write`
+ * take that answer, they do not keep it). Only unforced work asks, since
+ * draftRefusal ignores the draft under `force`, and a forced action is not an
+ * unforced request's work. It is read whatever the section's status. The two
+ * writes read it this way (a wave write and the drafter's request), so a
+ * DRAFT.md that is a link out of `.paper/` stops the verb in any section,
+ * before a model is asked for anything: read only where the status needs it, a
+ * wave write drafted the sections around a drafted section's link, and `write
+ * N --force` sent its request before the refusal at the read of the old draft.
+ * Throws only to refuse a link out of `.paper/`.
+ */
+export function sectionDraftIsAuthors(paperRoot: string, n: number, slug: string): boolean {
+  return isAuthorDraft(readFileOrNullSync(sectionDraft(n, slug, paperRoot), 'utf8'))
+    && !hasAnsweredAction(paperRoot, 'section-drafter', sectionFolderName(n, slug, paperRoot), false);
+}
+
+/**
+ * Whether section `n`, whose PLAN.md has `status`, has a draft that someone
+ * may have written and that its status would have written over (see
+ * sectionDraftIsAuthors). DRAFT.md is read only where it changes sectionVerb,
+ * so a section already drafted, or not yet planned, is never read here. The
+ * router and the cost estimate ask this: they route and price from it, and
+ * must not be stopped, or emptied, by a link in a draft that decides nothing.
+ */
+export function sectionHasAuthorDraft(paperRoot: string, n: number, slug: string, status: string): boolean {
+  if (sectionVerb(status, true) === sectionVerb(status)) return false;
+  return sectionDraftIsAuthors(paperRoot, n, slug);
 }
 
 /**
@@ -424,7 +468,7 @@ function routeRecorded(
           why: `${where} was not verified: ${reason}; with PENSMITH_NO_LLM set no model can draft it — configure a model, then run \`pensmith write ${n} --force\``,
         };
       }
-      if (placeholder || text.trim() === '') return { verb: 'write', n, slug, force: true, why: `${where} was not verified: ${reason}` };
+      if (!isAuthorDraft(text)) return { verb: 'write', n, slug, force: true, why: `${where} was not verified: ${reason}` };
     }
     return { verb: 'status', reason: 'attention', code: 'verify_could_not_check', section: s, why: `${where} could not be verified: ${reason}` };
   }
@@ -650,6 +694,17 @@ export async function resolveNextAction(
       if (r.corrupt) return { verb: 'status', reason: 'attention', code: 'plan_unreadable', section: { n, slug }, why: `${where}'s PLAN.md cannot be read` };
       if (needsRealPlan(r)) {
         return { verb: 'plan', n, slug, force: true, why: `${where}'s PLAN.md is a placeholder written without a model (PENSMITH_NO_LLM), not a plan` };
+      }
+      // `plan N --force` sets a drafted section back to planned and leaves its
+      // DRAFT.md. Writing from the status alone would replace the draft that
+      // command was run beside, so the draft is checked, and drafted again
+      // only by the author's `write N --force`.
+      if (sectionHasAuthorDraft(paperRoot, n, slug, r.status)) {
+        return {
+          verb: 'verify', n, slug,
+          why: `${where} has a draft that was written before its current plan; verify checks it against the plan, ` +
+            `and \`pensmith write ${n} --force\` drafts it again from the plan (keeping DRAFT.md.bak)`,
+        };
       }
       switch (r.status) {
         case 'stub':

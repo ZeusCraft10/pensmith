@@ -473,6 +473,8 @@ export const JOURNEY: readonly Stage[] = [
   { name: 'a section not planned', build: () => noDraft('stub'), expects: { agent: 'section-planner', terminal: ['plan', '1'] } },
   { name: 'a section planned', build: () => readyToDraft(noDraft('planned')), expects: { agent: 'section-drafter', terminal: ['write', '1'] } },
   { name: 'a section drafted', build: () => paper({ 1: { status: 'written' } }), expects: { run: ['verify', '1'] } },
+  // `plan 1 --force` leaves the draft beside a planned status: that draft is checked, and drafted again only when the author asks.
+  { name: 'a section planned again over its draft', build: () => paper({ 1: { status: 'planned', record: null } }), expects: { run: ['verify', '1'] } },
   // A table with a slug that long is the user's own and cannot be taken in: in a terminal the paper goes on from it; inside Claude Code the table is first put to the user, and this one cannot be.
   {
     name: 'a section drafted, in a folder with a name longer than any the engine makes',

@@ -132,8 +132,11 @@ export interface Role<T = unknown, C = unknown> {
   maxAttempts: number;
   /** What the answer's `result` must be. */
   schema: z.ZodType<T>;
-  /** Read the paper for `request`: the prompt and its binding, or why no prompt is made. Writes nothing. */
-  prepare(paperRoot: string, request: RoleRequest): Promise<PrepareResult<C>>;
+  /**
+   * Read the paper for `request`: the prompt and its binding, or why no prompt is made. Writes nothing.
+   * `answering` is set when an answer to the action is being handed in, and not when it is issued.
+   */
+  prepare(paperRoot: string, request: RoleRequest, answering?: boolean): Promise<PrepareResult<C>>;
   /** The words of the refusal `prepare` gave with this `code`; null for a code the role does not name. */
   refusal(request: RoleRequest, code: string): Refusal | null;
   /**
@@ -319,10 +322,10 @@ const sectionDrafter: Role<SectionDraft, DrafterContext> = {
   maxAttempts: 2,
   schema: SectionDraftSchema,
 
-  async prepare(paperRoot, request) {
+  async prepare(paperRoot, request, answering = false) {
     const { n, slug } = sectionOf(request);
     const reads = drafterReads(paperRoot, lastCheckedOutline(paperRoot));
-    const drafted = await drafterRequest(paperRoot, n, slug, request.force, reads);
+    const drafted = await drafterRequest(paperRoot, n, slug, request.force, reads, answering);
     if ('refused' in drafted) return { ok: false, ...drafted.refused };
     const { plan, assigned, missing, input, system, user } = drafted;
     const outlineFile = outlineListFile(paperRoot);

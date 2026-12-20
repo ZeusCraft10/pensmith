@@ -12,15 +12,16 @@
 // It is a forecast: no model call, no network request, no COSTS.jsonl row.
 // The refusal itself lives in the dispatcher; this module only computes
 // `exceedsHalfCap`. Any failure to read the paper (no STATE.json, a corrupt
-// one, an unreadable runtime.json) gives the empty projection, never a throw,
-// so the pre-flight can never crash a command.
+// one, an unreadable runtime.json) gives the empty projection, so the
+// pre-flight does not crash a command; only a refused read (PaperLinkError) is thrown.
 
 import { existsSync } from 'node:fs';
 import path from 'node:path';
+import { PaperLinkError } from './atomic-write.js';
 import { loadState } from './state.js';
 import { readOutline } from './outline-read.js';
 import { paperDir, sectionPlan } from './paths.js';
-import { needsRealPlan, readSectionState, recordedSectionDecision, researchDone, sectionVerb, type RouterDecision } from './router.js';
+import { needsRealPlan, readSectionState, recordedSectionDecision, researchDone, sectionHasAuthorDraft, sectionVerb, type RouterDecision } from './router.js';
 import { draftRefusal } from './write-orchestrator.js';
 import { callCost, resolveCall } from './llm-config.js';
 import type { LlmRole } from './generator.js';
@@ -72,10 +73,11 @@ const SECTION_PIPELINE: readonly Step[] = ['plan', 'write', 'verify'];
 /**
  * The steps a section still needs: from the verb the router would run for its
  * PLAN.md status to the end of the pipeline. No PLAN.md counts as 'stub',
- * and a status pensmith does not know as the whole pipeline.
+ * and a status pensmith does not know as the whole pipeline. A planned section
+ * that already has a draft (`hasDraft`) is verified, not drafted over.
  */
-function remainingSteps(status: string | null): readonly Step[] {
-  const verb = sectionVerb(status ?? 'stub');
+function remainingSteps(status: string | null, hasDraft: boolean): readonly Step[] {
+  const verb = sectionVerb(status ?? 'stub', hasDraft);
   if (verb === 'verified') return [];
   return SECTION_PIPELINE.slice(verb === null ? 0 : SECTION_PIPELINE.indexOf(verb));
 }
@@ -145,7 +147,9 @@ function plannedSteps(
  *
  * Returns { rows, totalUsd, exceedsHalfCap }, where totalUsd is the sum of the
  * rows and exceedsHalfCap is totalUsd > (sessionCapUsd ?? $5) * 0.5. Never
- * throws, never bills.
+ * bills. Throws only to refuse a read of a file in .paper/ that is a link out
+ * of it or not a regular file (PaperLinkError); a paper that cannot be read
+ * otherwise gives the empty projection.
  */
 export async function projectEstimate(args: {
   paperRoot: string;
@@ -169,14 +173,22 @@ export async function projectEstimate(args: {
         // send it (plan --revise, write --force, verify, or the person).
         // A placeholder PLAN.md is planned again first (plan --force).
         const recorded = status === 'failed' || status === 'unverifiable';
+        // A planned section that already has a draft is verified, not drafted
+        // over (`plan N --force` leaves the draft beside a planned status).
+        // The draft is read only where that decides, as the router reads it,
+        // so a link out of .paper/ in the DRAFT.md of a section that is not
+        // drafted or not planned yet, which nothing here uses, does not stop
+        // the estimate. Where it is read, a pipe or a link is refused, as
+        // `write` refuses it.
+        const hasDraft = sectionHasAuthorDraft(args.paperRoot, n, slug, r.status);
         const steps = recorded
           ? stepsAfter(recordedSectionDecision(args.paperRoot, { n, slug }, status, r.assignedSources))
           : needsRealPlan(r)
             ? SECTION_PIPELINE
-            : remainingSteps(status);
+            : remainingSteps(status, hasDraft);
         // A wave write drafts what runAllSections does (draftRefusal), and
         // never a PLAN.md it cannot read or a placeholder one.
-        const waveDrafts = draftRefusal(n, r.status, false) === null && !needsRealPlan(r);
+        const waveDrafts = draftRefusal(n, r.status, false, hasDraft) === null && !needsRealPlan(r);
         return { n, steps, waveDrafts };
       });
     const steps = plannedSteps(args.verb ?? null, args.n ?? null, sections, {
@@ -194,7 +206,9 @@ export async function projectEstimate(args: {
     const totalUsd = rows.reduce((acc, r) => acc + r.usd, 0);
     const cap = args.sessionCapUsd ?? DEFAULT_COST_CAP_USD;
     return { rows, totalUsd, exceedsHalfCap: totalUsd > cap * 0.5 };
-  } catch {
+  } catch (e) {
+    // A refused read must not read as an empty projection, which the --yolo pre-flight takes for nothing to spend.
+    if (e instanceof PaperLinkError) throw e;
     return empty;
   }
 }
