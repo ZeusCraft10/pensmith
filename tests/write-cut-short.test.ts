@@ -123,6 +123,13 @@ test('`status`, `--dry-run` and `next --json` lead to the work that takes the an
 
 const AUTHORS = 'My own words: arrays are the common ground of scientific Python [@numpy-braced].\n';
 
+/** What a draft that stays the author's leaves: the author's words in DRAFT.md, none kept beside them, and no model asked. */
+function assertAuthorsDraftKept(root: string, calls: string): void {
+  assert.equal(readFileSync(join(section(root), 'DRAFT.md'), 'utf8'), AUTHORS);
+  assert.ok(!existsSync(join(section(root), 'DRAFT.md.bak')));
+  assert.equal(existsSync(calls) ? loggedCalls(calls).length : 0, 0, 'no model was asked');
+}
+
 /** A planned one-section paper whose section is `writing`, with the author's own draft in it and no action open. */
 async function authorsDraft(): Promise<string> {
   const root = await newPaper();
@@ -137,9 +144,7 @@ test('a `writing` section with a draft the author wrote and no action open is ve
   const calls = callsFile('authors');
   const r = cli(root, [], { PENSMITH_TEST_CALLS: calls });
   assert.match(r.stderr, /→ pensmith verify 1 /, r.stdout + r.stderr);
-  assert.equal(readFileSync(join(section(root), 'DRAFT.md'), 'utf8'), AUTHORS);
-  assert.ok(!existsSync(join(section(root), 'DRAFT.md.bak')));
-  assert.equal(existsSync(calls) ? loggedCalls(calls).length : 0, 0, 'no model was asked');
+  assertAuthorsDraftKept(root, calls);
   assert.deepEqual(events(root), [], 'no action was issued');
 });
 
@@ -151,10 +156,8 @@ test('`write 1` without --force still refuses a `writing` section whose draft th
   assert.match(one.stderr, /REFUSED — not drafted: it already has a draft/);
   const wave = cli(root, ['write'], { PENSMITH_TEST_CALLS: calls });
   assert.match(wave.stdout + wave.stderr, /not drafted, because it already has a draft/);
-  assert.equal(readFileSync(join(section(root), 'DRAFT.md'), 'utf8'), AUTHORS);
-  assert.ok(!existsSync(join(section(root), 'DRAFT.md.bak')));
+  assertAuthorsDraftKept(root, calls);
   assert.equal(statusOf(root, 1, 'arrays'), 'writing');
-  assert.equal(existsSync(calls) ? loggedCalls(calls).length : 0, 0, 'no model was asked');
   assert.deepEqual(events(root), [], 'no action was issued');
 });
 
@@ -173,9 +176,7 @@ test('a draft the author wrote beside an open drafter action with no answer writ
   const calls = callsFile('authors-open');
   const r = cli(root, [], { PENSMITH_TEST_CALLS: calls });
   assert.match(r.stderr, /→ pensmith verify 1 /, r.stdout + r.stderr);
-  assert.equal(readFileSync(join(section(root), 'DRAFT.md'), 'utf8'), AUTHORS);
-  assert.ok(!existsSync(join(section(root), 'DRAFT.md.bak')));
-  assert.equal(existsSync(calls) ? loggedCalls(calls).length : 0, 0, 'no model was asked');
+  assertAuthorsDraftKept(root, calls);
 });
 
 test('`write 1` refuses a draft the author wrote beside an open drafter action with no answer written, asks no model, and closes the action', async () => {
@@ -184,9 +185,7 @@ test('`write 1` refuses a draft the author wrote beside an open drafter action w
   const r = cli(root, ['write', '1'], { PENSMITH_TEST_CALLS: calls });
   assert.equal(r.status, 2, r.stdout + r.stderr);
   assert.match(r.stderr, /REFUSED — not drafted: it already has a draft/);
-  assert.equal(readFileSync(join(section(root), 'DRAFT.md'), 'utf8'), AUTHORS);
-  assert.ok(!existsSync(join(section(root), 'DRAFT.md.bak')));
-  assert.equal(existsSync(calls) ? loggedCalls(calls).length : 0, 0, 'no model was asked');
+  assertAuthorsDraftKept(root, calls);
   assert.equal(recordOf(root, FOLDER, id)['status'], 'superseded', 'the action is closed, so no step is left waiting for an answer');
 });
 

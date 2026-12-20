@@ -150,6 +150,11 @@ export function scopeRecords(paperRoot: string, sectionFolder: string | null): A
     .filter((r): r is ActionRecord => r !== null);
 }
 
+/** The open records of one scope that are `role`'s: a section's folder name, or null for the paper's own. */
+export function openRecordsOf(paperRoot: string, role: string, sectionFolder: string | null): ActionRecord[] {
+  return scopeRecords(paperRoot, sectionFolder).filter((r) => r.status === 'open' && r.role === role);
+}
+
 /** Whether `record` was issued for work asked with `request`'s `force` and, for the outline author, its waiver. */
 export function sameRequest(record: ActionRecord, request: Pick<RoleRequest, 'force' | 'noCounter'>): boolean {
   return record.force === request.force && (record.no_counter === true) === (request.noCounter === true);
@@ -161,22 +166,23 @@ export function sameRequest(record: ActionRecord, request: Pick<RoleRequest, 'fo
  * folder name, or null for the paper's own.
  */
 export function hasOpenAction(paperRoot: string, role: string, sectionFolder: string | null, force: boolean, noCounter = false): boolean {
-  return scopeRecords(paperRoot, sectionFolder).some((r) => r.status === 'open' && r.role === role && sameRequest(r, { force, noCounter }));
+  return openRecordsOf(paperRoot, role, sectionFolder).some((r) => sameRequest(r, { force, noCounter }));
+}
+
+/** Whether `record`'s current attempt has its answer written. A record whose work folder cannot be named has none. */
+function hasWrittenAnswer(paperRoot: string, record: ActionRecord): boolean {
+  try {
+    return answerWritten(outputFile(paperRoot, record));
+  } catch {
+    return false;
+  }
 }
 
 /**
  * Whether an action of `role`, asked as hasOpenAction asks it, is open in one
  * scope and has its current attempt's answer written: work whose answer is
- * waiting to be handed in, by `submit` or by the terminal's own step. A
- * record whose work folder cannot be named has no answer.
+ * waiting to be handed in, by `submit` or by the terminal's own step.
  */
 export function hasAnsweredAction(paperRoot: string, role: string, sectionFolder: string | null, force: boolean, noCounter = false): boolean {
-  const written = (record: ActionRecord): boolean => {
-    try {
-      return answerWritten(outputFile(paperRoot, record));
-    } catch {
-      return false;
-    }
-  };
-  return scopeRecords(paperRoot, sectionFolder).some((r) => r.status === 'open' && r.role === role && sameRequest(r, { force, noCounter }) && written(r));
+  return openRecordsOf(paperRoot, role, sectionFolder).some((r) => sameRequest(r, { force, noCounter }) && hasWrittenAnswer(paperRoot, r));
 }

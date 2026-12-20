@@ -259,31 +259,24 @@ export function sectionVerb(status: string, hasDraft = false): 'plan' | 'write' 
 }
 
 /**
- * Whether the drafter's action for section `n`, asked with `force`, is open
- * and has its answer written: the answer is waiting to be handed in, and a
- * DRAFT.md in the section is that answer's own, saved before the saving of the
- * rest (GAPS.md, the status) was cut short. `pensmith submit` takes the
- * answer, and so does the terminal's `write` that asks for the same work.
- */
-function draftAnswerWaiting(paperRoot: string, n: number, slug: string, force: boolean): boolean {
-  return hasAnsweredAction(paperRoot, 'section-drafter', sectionFolderName(n, slug, paperRoot), force);
-}
-
-/**
- * Whether section `n` has a draft that someone may have written, and that a
- * draft asked for with `force` would replace: a DRAFT.md that is not absent,
- * blank or placeholder text, and is not the answer of an action the section's
- * drafter has open for that same work (draftAnswerWaiting): that draft is
- * taken, not kept. It is read whatever the section's status. The two writes
- * read it this way (a wave write and the drafter's request), so a DRAFT.md
- * that is a link out of `.paper/` stops the verb in any section, before a
- * model is asked for anything: read only where the status needs it, a wave
- * write drafted the sections around a drafted section's link, and `write N
- * --force` sent its request before the refusal at the read of the old draft.
+ * Whether section `n` has a draft that someone may have written, and that an
+ * unforced draft would keep: a DRAFT.md that is not absent, blank or
+ * placeholder text, and is not the answer of an unforced action the section's
+ * drafter has open and answered (saved before the saving of the rest, GAPS.md
+ * and the status, was cut short: `pensmith submit` and the terminal's `write`
+ * take that answer, they do not keep it). Only unforced work asks, since
+ * draftRefusal ignores the draft under `force`, and a forced action is not an
+ * unforced request's work. It is read whatever the section's status. The two
+ * writes read it this way (a wave write and the drafter's request), so a
+ * DRAFT.md that is a link out of `.paper/` stops the verb in any section,
+ * before a model is asked for anything: read only where the status needs it, a
+ * wave write drafted the sections around a drafted section's link, and `write
+ * N --force` sent its request before the refusal at the read of the old draft.
  * Throws only to refuse a link out of `.paper/`.
  */
-export function sectionDraftIsAuthors(paperRoot: string, n: number, slug: string, force = false): boolean {
-  return isAuthorDraft(readFileOrNullSync(sectionDraft(n, slug, paperRoot), 'utf8')) && !draftAnswerWaiting(paperRoot, n, slug, force);
+export function sectionDraftIsAuthors(paperRoot: string, n: number, slug: string): boolean {
+  return isAuthorDraft(readFileOrNullSync(sectionDraft(n, slug, paperRoot), 'utf8'))
+    && !hasAnsweredAction(paperRoot, 'section-drafter', sectionFolderName(n, slug, paperRoot), false);
 }
 
 /**

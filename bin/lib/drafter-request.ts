@@ -140,8 +140,9 @@ export interface DrafterRequest {
  * none is made. `force` lets a section that is already drafted be drafted
  * again. `answering` says the request is read again for an answer to an
  * action already issued: the section is then `writing` for that action, and
- * a draft in its folder may be the action's own, saved before its save was
- * cut short, not one to keep. Reads files only.
+ * a draft in its folder is not one to keep while the answer is checked, so
+ * that submit refuses an answer file that is missing, empty or a link, and
+ * leaves the action open, instead of ending it as stale. Reads files only.
  */
 export async function drafterRequest(
   paperRoot: string,
@@ -162,16 +163,11 @@ export async function drafterRequest(
   const status = plan?.frontmatter.status ?? 'stub';
   // DRAFT.md is read whatever the status: a link out of .paper/ in it stops
   // the request here, before a forced one is built and sent. The reader
-  // already leaves out the draft of an open action whose answer is written
-  // (sectionDraftIsAuthors). The `answering` clause covers what it cannot see:
-  // an answer being handed in whose file is not an answer yet (missing, empty
-  // or a link), beside a draft in a `writing` section. Submit then refuses the
-  // file, and leaves the action open, instead of ending it as superseded (the
-  // test of submit with no answer written beside a draft holds it). In that
-  // state the draft is the author's, and `write` and `next --json` close the
-  // action instead; a written answer then replaces that draft, keeping it as
-  // DRAFT.md.bak. Whether submit should end the action there too is open.
-  const hasDraft = sectionDraftIsAuthors(paperRoot, n, slug, force) && !(answering && status === 'writing');
+  // (sectionDraftIsAuthors) already leaves out the draft of an open action
+  // whose answer is written. While an answer is being handed in to a writing
+  // section the draft is also left out, so submit refuses a missing, empty or
+  // linked answer file and leaves the action open, instead of ending it as stale.
+  const hasDraft = sectionDraftIsAuthors(paperRoot, n, slug) && !(answering && status === 'writing');
   const refusal = draftRefusal(n, status, force, hasDraft);
   if (refusal !== null) return { refused: { ...refusal, reason: `${refusal.reason}.` } };
   // No PLAN.md reads as a stub, which draftRefusal always refuses.

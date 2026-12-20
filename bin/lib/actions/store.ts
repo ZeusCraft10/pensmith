@@ -43,10 +43,9 @@ import { roleNamed, type Prepared, type Role, type RoleName, type RoleRequest, t
 import { recordResult, type ActionResult } from './trace.js';
 import {
   ActionRecordSchema,
-  answerWritten,
   briefFile,
   folderOf,
-  hasOpenAction,
+  openRecordsOf,
   outputFile,
   readActionRecord,
   recordFile,
@@ -59,7 +58,7 @@ import {
 import { AgentActionSchema, type AgentAction } from './types.js';
 
 // What a record is and how it is read lives in records.ts; it is part of this module's interface too.
-export { ActionRecordSchema, answerWritten, briefFile, hasOpenAction, outputFile, readActionRecord, recordFile, scopeRecords, workDir, type ActionRecord };
+export * from './records.js';
 
 const randomHex = (bytes: number): string => randomBytes(bytes).toString('hex');
 
@@ -275,7 +274,7 @@ export async function issueAgentAction(paperRoot: string, request: IssueRequest)
   // One issue at a time for a scope, so a loop asked twice at once gets one action.
   return withLock(actionRecordsDir(folder, root), async () => {
     let prepared = await role.prepare(root, asked);
-    const open = scopeRecords(root, folder).filter((r) => r.status === 'open' && r.role === role.name);
+    const open = openRecordsOf(root, role.name, folder);
 
     // An open action is handed out again while it is what would be issued now.
     // One that is not is closed.
