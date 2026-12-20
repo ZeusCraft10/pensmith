@@ -39,6 +39,8 @@ import { routeNext } from '../bin/cli/goal-config.js';
 import { describeNext, stepOf } from '../bin/lib/dry-run.js';
 import { HOST_ENV_VARS } from '../bin/lib/host.js';
 import { renderProjectMd } from '../bin/lib/intake-record.js';
+import { identified } from '../bin/lib/research-request.js';
+import { writeCandidates, writeScopes } from '../bin/lib/research-store.js';
 import { UX02_VERBS } from '../bin/lib/verbs.js';
 import { INSIDE_CLAUDE_CODE } from './lib/cli-env.js';
 import { changedFiles } from './lib/files.js';
@@ -814,6 +816,45 @@ test('dry run: the planner\'s account reads every file its action is made from, 
   writeFileSync(join(root, '.paper', 'INTAKE.md'), '# Intake\n\nTidal energy policy, 2000 words, APA.\n');
   const withIntake = await assertDryRunChangesNothing(['plan', '1', '--dry-run'], root, [/^ {2}Model: {3}1 call \(section planner\)$/m]);
   assert.ok(readsOf(withIntake.stdout).includes('.paper/INTAKE.md'), withIntake.stdout);
+});
+
+test('dry run: research names the steps it has left, reads what its actions are made from, and lists nothing inside Claude Code where it would be refused', async () => {
+  // An intake and a library, and research not done.
+  const root = await researchedPaper();
+  rmSync(join(root, '.paper', 'RESEARCH.md'));
+  const dry = await assertDryRunChangesNothing(['research', '--dry-run'], root, [/would run `pensmith research`/, /^ {2}Model: {3}1 call \(topic disambiguator\) and 1 call \(source evaluator\)$/m]);
+  const writes = reportLine(dry.stdout, 'Writes') ?? '';
+  for (const w of ['the topic disambiguator\'s brief', '.paper/research/SCOPES.json', '.paper/research/CANDIDATES.json', 'the source evaluator\'s brief', '.paper/research/EVALUATION.json', '.paper/gates/research-candidates.json', '.paper/APPROVALS.log', '.paper/LIBRARY.json', '.paper/TUTORIAL.md']) {
+    assert.ok(writes.includes(w), `${w} is among what a terminal's run writes: ${writes}`);
+  }
+  assert.match(reportLine(dry.stdout, 'Network') ?? '', /model provider.*OpenAlex, Crossref/, dry.stdout);
+  // The same paper's action, handed out after the dry run, which changed nothing: everything it is made from is read.
+  const elsewhere = await researchedPaper();
+  rmSync(join(elsewhere, '.paper', 'RESEARCH.md'));
+  const scopes = await nextAction(elsewhere, [], {});
+  assert.ok(scopes.type === 'agent' && scopes.role === 'topic-disambiguator', JSON.stringify(scopes));
+  for (const input of scopes.type === 'agent' ? scopes.inputs : []) assert.ok(readsOf(dry.stdout).includes(input), `${input} is among what the account reads: ${readsOf(dry.stdout).join(', ')}`);
+  // Inside Claude Code the scopes are a model's work: refused before anything is read or written, so none is listed.
+  const refused = await assertDryRunChangesNothing(['research', '--dry-run'], root, [/`pensmith research` would be refused here: inside Claude Code pensmith calls no model/], INSIDE_CLAUDE_CODE);
+  assert.doesNotMatch(refused.stdout, /Writes:|SCOPES\.json|LIBRARY\.json/, refused.stdout);
+
+  // With the scope chosen, what is left is the search, which needs no model and runs in both places.
+  await writeScopes(root, { scopes: [{ label: 'tidal energy', queries: ['tidal energy'] }], chosen: 1 });
+  const search = await assertDryRunChangesNothing(['research', '--dry-run'], root, [/would run `pensmith research`/], INSIDE_CLAUDE_CODE);
+  assert.equal(reportLine(search.stdout, 'Model'), 'none', search.stdout);
+  assert.equal(reportLine(search.stdout, 'Network'), 'OpenAlex, Crossref, arXiv, PubMed and Semantic Scholar', search.stdout);
+  assert.ok((reportLine(search.stdout, 'Writes') ?? '').includes('.paper/research/CANDIDATES.json'), search.stdout);
+  assert.ok(readsOf(search.stdout).includes('.paper/research/SCOPES.json'), search.stdout);
+
+  // With the candidates found, the evaluator's work is next, and its action reads the file it is made from.
+  await writeCandidates(root, { scope: 'tidal energy', searched: ['tidal energy'], candidates: identified([{ source: 'openalex', id: 'https://openalex.org/W1', title: 'Tidal Stream Energy', authors: ['Doe, Jane'], year: 2020, doi: '10.0000/dry-1', retracted: false, last_verified: '2026-11-25T00:00:00.000Z', citekey: 'doe2020a', raw: {} }]) });
+  const evaluate = await assertDryRunChangesNothing(['research', '--dry-run'], root, [/would run `pensmith research`/, /^ {2}Model: {3}1 call \(source evaluator\)$/m]);
+  assert.ok(readsOf(evaluate.stdout).includes('.paper/research/CANDIDATES.json'), evaluate.stdout);
+  assert.ok(!(reportLine(evaluate.stdout, 'Writes') ?? '').includes('SCOPES.json'), 'the scopes are done');
+  await assertDryRunChangesNothing(['research', '--dry-run'], root, [/`pensmith research` would be refused here/], INSIDE_CLAUDE_CODE);
+  const judged = await nextAction(root, [], INSIDE_CLAUDE_CODE);
+  assert.ok(judged.type === 'agent' && judged.role === 'source-evaluator', JSON.stringify(judged));
+  for (const input of judged.type === 'agent' ? judged.inputs : []) assert.ok(readsOf(evaluate.stdout).includes(input), `${input} is among what the account reads: ${readsOf(evaluate.stdout).join(', ')}`);
 });
 
 // ---- the outline's account: a proposal, and a table the user wrote ----
