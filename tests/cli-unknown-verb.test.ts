@@ -15,6 +15,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { INTAKE_ANSWERS_JSON } from './lib/intake-answers.js';
 import { fileURLToPath } from 'node:url';
+import { VERSION } from '../bin/lib/version.generated.js';
+import { runCli as runIsolated } from './lib/export-fixture.js';
+import { fileHashes } from './lib/files.js';
+import { paper } from './lib/paper-stages.js';
 
 const PENSMITH_TS = fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url));
 const TSX_LOADER = import.meta.resolve('tsx');
@@ -145,5 +149,67 @@ test('option: `-v` prints the version and runs nothing', () => {
   const r = runCli(['-v'], dir, { PENSMITH_NO_LLM: '1' });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /^\d+\.\d+\.\d+/, `-v must print the version: ${r.stdout}`);
+  assertNothingWritten(dir, [], r);
+});
+
+// ---- --version means one thing wherever it is typed ----
+//
+// `compile --version` compiled, `status --version` printed the status, and
+// `write 1 --yolo --version` skipped the cost-cap check on its way to the
+// verb; a dry run with it ended in a stack trace. Typed anywhere, the flag
+// prints the version and runs nothing.
+
+test('--version typed beside a command or a flag prints the version and runs nothing', () => {
+  const root = paper();
+  const before = fileHashes(join(root, '.paper'));
+  for (const args of [
+    ['compile', '--version'],
+    ['status', '--version'],
+    ['compile', '--dry-run', '--version'],
+    ['write', '1', '--dry-run', '--version'],
+    ['write', '1', '--yolo', '--version'],
+    ['--version', '--offline'],
+    ['--offline', '--version'],
+    ['--version', 'compile'],
+    ['submit', 'section-drafter-01-intro-0123abcd', '--version'],
+    ['add', 'refs.bib', '--offline', '--version'],
+  ]) {
+    const r = runIsolated(args, root);
+    const label = `pensmith ${args.join(' ')}`;
+    assert.equal(r.status, 0, `${label}\n${r.stdout}${r.stderr}`);
+    assert.equal(r.stdout, `${VERSION}\n`, label);
+    assert.equal(r.stderr, '', label);
+    assert.deepEqual(fileHashes(join(root, '.paper')), before, `${label} wrote to the paper`);
+  }
+});
+
+test('--version is the version when it comes first, and a lone -v and --version print the same', () => {
+  const dir = emptyDir();
+  const long = runCli(['--version'], dir, { PENSMITH_NO_LLM: '1' });
+  const short = runCli(['-v'], dir, { PENSMITH_NO_LLM: '1' });
+  assert.equal(long.status, 0, long.stderr);
+  assert.equal(long.stdout, `${VERSION}\n`);
+  assert.deepEqual([short.status, short.stdout, short.stderr], [long.status, long.stdout, long.stderr]);
+});
+
+test('--help asked beside --version is answered with the usage', () => {
+  const dir = emptyDir();
+  const r = runCli(['compile', '--version', '--help'], dir, { PENSMITH_NO_LLM: '1' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /USAGE/);
+});
+
+test('--version after -- is a word, not the flag: add reads it as the source it was given', () => {
+  const root = paper();
+  const r = runIsolated(['add', '--', '--version'], root);
+  assert.notEqual(r.stdout, `${VERSION}\n`, 'the version was printed for a word after --');
+});
+
+test('a look-alike dash in the place of the command is refused with the flag it looks like', () => {
+  const dir = emptyDir();
+  const r = runCli(['\u2014dry-run'], dir, { PENSMITH_NO_LLM: '1' });
+  assert.equal(r.status, 2, r.stderr);
+  assert.match(r.stderr, /unknown command '\u2014dry-run'/);
+  assert.match(r.stderr, /`--dry-run`/, 'it says which flag the word looks like');
   assertNothingWritten(dir, [], r);
 });

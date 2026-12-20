@@ -12,6 +12,7 @@
 // there was no terminal to ask in (bin/cli/gate.ts). Keep the list in step
 // with the workflows/*.md filenames.
 
+import { lookalikeFlag } from './cli-flags.js';
 import { levenshtein } from './fuzzy.js';
 
 export const UX02_VERBS = [
@@ -130,12 +131,43 @@ function didYouMean(flag: string, names: readonly string[]): string[] {
   return close.length > 0 ? [`  Did you mean ${close.map((o) => `\`${o}\``).join(' or ')}?`] : [];
 }
 
+/** A typed word as an error shows it: on one line, and no longer than a line is. */
+function shownWord(word: string): string {
+  const one = JSON.stringify(word).slice(1, -1);
+  return one.length > 60 ? `${one.slice(0, 57)}...` : one;
+}
+
+/**
+ * The text for a word that starts with a dash that only looks like `--` (an
+ * en or em dash, a minus sign), with the flag it looks like when it names one
+ * (no trailing newline). `subject` is what refuses it: `pensmith`, or
+ * `pensmith <verb>`.
+ */
+export function dashWordMessage(subject: string, word: string, flag: string | null): string {
+  const meant = flag === null ? '' : ` Did you mean \`${flag}\`?`;
+  return `${subject}: '${shownWord(word)}' starts with a dash that is not the hyphen of a flag, so it is a word, not a flag.${meant} ` +
+    'Type a flag with two hyphens from the keyboard, or put `--` before a word that has to start with a dash.';
+}
+
+/**
+ * The text for a word `pensmith <verb>` does not take (no trailing newline):
+ * `takes` lists the arguments it does take, in the order it takes them (empty
+ * for none). It is the one line of a refusal, so a wrapper script can show it.
+ */
+export function surplusWordMessage(verb: EngineVerb, word: string, takes: readonly string[]): string {
+  const own = takes.length === 0 ? 'it takes no word besides its flags' : `it takes ${takes.join(' ')} besides its flags`;
+  return `pensmith ${verb}: '${shownWord(word)}' is not a word ${verb} takes; ${own}. Run \`pensmith ${verb} --help\` for its usage.`;
+}
+
 /** The error text for a first word that is not a verb (no trailing newline). */
 export function unknownVerbMessage(word: string): string {
   const lines = [`pensmith: unknown command '${word}'.`];
   const hint = Object.hasOwn(NOT_A_VERB_HINTS, word) ? NOT_A_VERB_HINTS[word] : undefined;
+  const flag = lookalikeFlag(word);
   if (hint) {
     lines.push(`  ${hint}.`);
+  } else if (flag !== null) {
+    lines.push(`  '${word}' starts with a dash that is not the hyphen of a flag. Did you mean \`${flag}\`? A flag starts with two hyphens from the keyboard.`);
   } else {
     const close = closeNames(word, [...UX02_VERBS, ...Object.keys(VERB_ALIASES)]);
     if (close.length > 0) lines.push(`  Did you mean ${close.map((v) => `\`pensmith ${v}\``).join(' or ')}?`);

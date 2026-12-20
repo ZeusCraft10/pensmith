@@ -10,13 +10,16 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { REAL_VERB_LOADERS } from '../bin/pensmith.js';
 import { scriptedCli } from './lib/cli-env.js';
 import { runCli, startedPaper } from './lib/export-fixture.js';
+import { egressLines, egressLogOf } from './lib/egress-log.js';
 import { fileHashes } from './lib/files.js';
+import { paper } from './lib/paper-stages.js';
 
 const JOURNEY_MODEL = fileURLToPath(new URL('./lib/journey-generator.ts', import.meta.url));
 
@@ -173,4 +176,158 @@ test('no command declares an option whose name starts with "no", which the parse
       assert.doesNotMatch(name, /^no(-|[A-Z])/, `pensmith ${verb} declares ${name}`);
     }
   }
+});
+
+// ---- a flag typed with a look-alike dash, and a word a command does not take ----
+//
+// A flag typed with an en or em dash, a minus sign or a full-width hyphen
+// (a word processor's, or a phone's) is no flag: it is a word. It used to be
+// passed on with every other word a command had no use for, and the step ran
+// as if the flag had not been typed, so `compile —dry-run` compiled and
+// `research –offline` went to the registries.
+
+const DASH_LOOKALIKES: Array<{ typed: string; says: string; named: string }> = [
+  { typed: '\u2014dry-run', says: '--dry-run', named: 'an em dash' },
+  { typed: '\u2013dry-run', says: '--dry-run', named: 'an en dash' },
+  { typed: '\u2212\u2212dry-run', says: '--dry-run', named: 'two minus signs' },
+  { typed: '\uFF0D\uFF0Ddry-run', says: '--dry-run', named: 'two full-width hyphens' },
+  { typed: '\u2010\u2010dry-run', says: '--dry-run', named: 'two hyphens (U+2010)' },
+  { typed: '\u2015dry-run=true', says: '--dry-run=true', named: 'a horizontal bar and a value' },
+];
+
+test('a flag typed with a dash that only looks like `--` is refused and names the flag it looks like: nothing is compiled', () => {
+  const root = paper();
+  // The step the typo would otherwise have run: it writes the compiled draft.
+  const copy = join(mkdtempSync(join(tmpdir(), 'pensmith-global-flags-copy-')), 'paper');
+  cpSync(root, copy, { recursive: true });
+  const control = runCli(['compile'], copy, { PENSMITH_OFFLINE: '1' });
+  assert.equal(control.status, 0, control.stdout + control.stderr);
+  assert.ok(existsSync(join(copy, '.paper', 'DRAFT.md')), 'compile, typed without the flag, writes the compiled draft');
+
+  const before = fileHashes(join(root, '.paper'));
+  for (const { typed, says, named } of DASH_LOOKALIKES) {
+    const r = runCli(['compile', typed], root, { PENSMITH_OFFLINE: '1' });
+    const label = `compile ${typed} (${named})`;
+    assert.equal(r.status, 2, `${label}\n${r.stdout}${r.stderr}`);
+    assert.equal(r.stdout, '', label);
+    assert.ok(r.stderr.includes(typed), `${label}: names the word typed\n${r.stderr}`);
+    assert.ok(r.stderr.includes(`\`${says}\``), `${label}: says which flag it looks like (${says})\n${r.stderr}`);
+    assert.deepEqual(fileHashes(join(root, '.paper')), before, `${label} wrote to the paper`);
+    assert.ok(!existsSync(join(root, '.paper', 'DRAFT.md')), `${label}: compiled nothing`);
+  }
+});
+
+test('a look-alike dash before the command is refused too, with the flag it looks like', () => {
+  const root = paper();
+  const before = fileHashes(join(root, '.paper'));
+  for (const args of [['\u2014dry-run', 'compile'], ['\u2013offline', 'research']]) {
+    const r = runCli(args, root, { PENSMITH_OFFLINE: '1' });
+    const label = `pensmith ${args.join(' ')}`;
+    assert.equal(r.status, 2, `${label}\n${r.stdout}${r.stderr}`);
+    assert.equal(r.stdout, '', label);
+    assert.ok(r.stderr.includes(`\`--${args[0]!.slice(1)}\``), `${label}: says which flag it looks like\n${r.stderr}`);
+    assert.deepEqual(fileHashes(join(root, '.paper')), before, `${label} wrote to the paper`);
+  }
+});
+
+test('research with a look-alike for --offline is refused before any registry is asked', () => {
+  const root = startedPaper('pensmith-global-flags-');
+  // The control: the same research with the plain flag asks no registry either,
+  // and without it the run does ask, and the log says so.
+  const asked = runCli(['research'], root);
+  assert.ok(egressLines(egressLogOf(root)).length > 0, `research asks the registries, and logs each request\n${asked.stdout}${asked.stderr}`);
+  const fresh = startedPaper('pensmith-global-flags-');
+  for (const typed of ['\u2013offline', '\u2212\u2212offline', '\uFF0D\uFF0Doffline']) {
+    const r = runCli(['research', typed], fresh);
+    assert.equal(r.status, 2, `research ${typed}\n${r.stdout}${r.stderr}`);
+    assert.ok(r.stderr.includes('`--offline`'), `research ${typed}: ${r.stderr}`);
+    assert.deepEqual(egressLines(egressLogOf(fresh)), [], `research ${typed} asked a registry`);
+  }
+});
+
+test('a word after -- is a word, whatever dash it starts with, and a flag value is read as it was always read', () => {
+  const root = startedPaper('pensmith-global-flags-');
+  // `--` ends the flags: this is the one positional of `add`, which then says it cannot find the file.
+  const literal = runCli(['add', '--', '\u2013notes.bib'], root);
+  assert.doesNotMatch(literal.stderr, /look-alike|is not a flag|does not take/i, literal.stderr);
+  // The value of an option is whatever was typed after it.
+  const valued = runCli(['ack', '1', 'smith2020', '--reason', '\u2014 the author cites it knowingly'], root);
+  assert.doesNotMatch(valued.stderr, /look-alike|is not a flag|does not take/i, valued.stderr);
+});
+
+/** The refusal of a word a command does not take: one line on stderr, nothing on stdout. */
+function assertSurplus(r: { status: number | null; stdout: string; stderr: string }, verb: string, word: string, label: string): void {
+  assert.equal(r.status, 2, `${label}\n${r.stdout}${r.stderr}`);
+  assert.equal(r.stdout, '', label);
+  assert.match(r.stderr, new RegExp(`^pensmith ${verb}: '${word}' is not a word ${verb} takes`), `${label}\n${r.stderr}`);
+  assert.equal(r.stderr.trimEnd().split('\n').length, 1, `${label}: one line\n${r.stderr}`);
+}
+
+test('a command that takes no word refuses one: status junk runs nothing and prints nothing', () => {
+  const root = paper();
+  const before = fileHashes(join(root, '.paper'));
+  for (const verb of ['status', 'list', 'doctor', 'resume', 'compile', 'done', 'research', 'outline', 'sketch', 'new']) {
+    const r = runCli([verb, 'junk'], root);
+    assertSurplus(r, verb, 'junk', `pensmith ${verb} junk`);
+    assert.deepEqual(fileHashes(join(root, '.paper')), before, `${verb} junk wrote to the paper`);
+  }
+  // An alias is the verb it names.
+  assertSurplus(runCli(['export', 'junk'], root), 'done', 'junk', 'pensmith export junk');
+  assertSurplus(runCli(['intake', 'junk'], root), 'new', 'junk', 'pensmith intake junk');
+});
+
+test('a word too many for a section verb is refused, and the section is not verified', () => {
+  const root = paper();
+  const copy = join(mkdtempSync(join(tmpdir(), 'pensmith-global-flags-copy-')), 'paper');
+  cpSync(root, copy, { recursive: true });
+  // The control: without the extra word, verify rewrites the record.
+  const control = runCli(['verify', '1', '--offline'], copy);
+  assert.notDeepEqual(fileHashes(join(copy, '.paper')), fileHashes(join(root, '.paper')), `verify 1 --offline writes its record\n${control.stdout}${control.stderr}`);
+
+  const before = fileHashes(join(root, '.paper'));
+  for (const args of [['verify', '1', 'junk', '--offline'], ['verify', '1', '2'], ['plan', '1', 'junk'], ['write', '1', '2', '--dry-run'], ['write', 'x', 'y']]) {
+    const r = runCli(args, root);
+    const label = `pensmith ${args.join(' ')}`;
+    assert.equal(r.status, 2, `${label}\n${r.stdout}${r.stderr}`);
+    assert.match(r.stderr, /^pensmith (verify|plan|write): '[a-z0-9]+' is not a word \1 takes/, `${label}\n${r.stderr}`);
+    assert.deepEqual(fileHashes(join(root, '.paper')), before, `${label} wrote to the paper`);
+  }
+});
+
+test('add takes one source: a second word is refused and nothing is added', () => {
+  const root = startedPaper('pensmith-global-flags-');
+  const bib = (key: string): string => `@article{${key},\n  title = {Visible islands in planar point sets},\n  author = {Leuchtner, Nicolas},\n  year = {2022},\n  journal = {Periodica Mathematica Hungarica}\n}\n`;
+  writeFileSync(join(root, 'a.bib'), bib('first2022'));
+  writeFileSync(join(root, 'b.bib'), bib('second2022'));
+  const before = fileHashes(join(root, '.paper'));
+  const r = runCli(['add', 'a.bib', 'b.bib'], root);
+  assertSurplus(r, 'add', 'b.bib', 'pensmith add a.bib b.bib');
+  assert.deepEqual(fileHashes(join(root, '.paper')), before, 'add a.bib b.bib added the first');
+  // The control: the first alone is added.
+  const one = runCli(['add', 'a.bib'], root);
+  assert.equal(one.status, 0, one.stdout + one.stderr);
+  assert.notDeepEqual(fileHashes(join(root, '.paper')), before, 'add a.bib adds the work');
+});
+
+test('the words the commands take are still taken: two for ack, three for gate, one after --, and the key of next --json --ack', () => {
+  const root = paper();
+  const surplus = /is not a word \w+ takes/;
+  // These are refused, or fail, for reasons of their own (no such citation, no such decision): none of them for a surplus word.
+  for (const args of [
+    ['ack', '1', 'smith2020', '--reason', 'x'],
+    ['gate', 'answer', 'no-such-decision', 'approve'],
+    ['gate', 'list'],
+    ['add', '--', '-odd.bib'],
+    ['next', '--json', '--ack', '1', 'a2020'],
+    ['write', '1', '--dry-run'],
+    ['write', '--dry-run'],
+    ['plan', '--dry-run'],
+  ]) {
+    const r = runCli(args, root);
+    assert.doesNotMatch(r.stderr, surplus, `pensmith ${args.join(' ')}\n${r.stdout}${r.stderr}`);
+  }
+  // `next` takes no word besides the key that --ack asks for.
+  assertSurplus(runCli(['next', 'junk'], root), 'next', 'junk', 'pensmith next junk');
+  assertSurplus(runCli(['next', '--json', 'junk'], root), 'next', 'junk', 'pensmith next --json junk');
+  assertSurplus(runCli(['next', '--json', '--redo', '1', 'junk'], root), 'next', 'junk', 'pensmith next --json --redo 1 junk');
 });

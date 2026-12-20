@@ -12,7 +12,12 @@
 // readFlags walks the words the way citty's parser does. It takes the global
 // flags out in whatever form they were typed, so the caller can put them back
 // in one form, and it refuses (rather than guesses) a flag the command does
-// not take and a switch given a value other than true or false.
+// not take and a switch given a value other than true or false. It also sorts
+// the other words out: the ones a command takes as its arguments (positionals)
+// are told from a flag's value, so the caller can count them, and a word that
+// starts with a dash that only looks like `--` (an en or em dash, a minus
+// sign: a word processor's or a phone's spelling of a flag) is refused rather
+// than passed on, which dropped the flag and ran the step without it.
 
 import type { ArgsDef } from 'citty';
 
@@ -68,10 +73,42 @@ function switchValue(value: string | undefined): boolean | null {
 export interface FlagsRead {
   globals: Map<string, boolean>;
   rest: string[];
+  /**
+   * The words that are neither a flag nor an option's value, and every word
+   * after `--` (which is not one of them), in order: the command's arguments.
+   */
+  positionals: string[];
+  /**
+   * What was typed of the command's own options and of the dispatcher's flags
+   * (`help`, `version`), by name in kebab-case: a switch as on or off, an
+   * option that takes a value as that value ('' when none came).
+   */
+  typed: Map<string, boolean | string>;
 }
 
-/** Why the words were refused: a flag the command does not take, or a switch with a value it cannot mean. */
-export type FlagProblem = { kind: 'unknown'; flag: string } | { kind: 'value'; message: string };
+/**
+ * Why the words were refused: a flag the command does not take, a switch with
+ * a value it cannot mean, or a word that starts with a dash that only looks
+ * like `--` (`flag` is the ASCII spelling it looks like).
+ */
+export type FlagProblem =
+  | { kind: 'unknown'; flag: string }
+  | { kind: 'value'; message: string }
+  | { kind: 'dash'; word: string; flag: string | null };
+
+/** The first character of a word typed with the dash of a word processor: hyphens, dashes, the horizontal bar, the minus sign, the small and full-width hyphens. */
+const DASH_LOOKALIKE = /^[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]/;
+
+/**
+ * The flag a word typed with a dash that only looks like `--` was meant to be,
+ * spelled with ASCII hyphens (`—dry-run` is `--dry-run`); null for a word that
+ * does not start with such a dash, and for a word of dashes alone.
+ */
+export function lookalikeFlag(word: string): string | null {
+  if (!DASH_LOOKALIKE.test(word)) return null;
+  const name = word.replace(/^[-\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]+/, '');
+  return name === '' ? null : `--${name}`;
+}
 
 /**
  * Read `words` (what follows the command, or what precedes it) as citty will.
@@ -90,6 +127,8 @@ export function readFlags(
 ): FlagsRead | FlagProblem {
   const found = new Map<string, boolean>();
   const rest: string[] = [];
+  const positionals: string[] = [];
+  const typed = new Map<string, boolean | string>();
   const globalNamed = (name: string): string | undefined => globals.find((g) => g === kebab(name));
   const badValue = (flag: string, value: string): FlagProblem => ({
     kind: 'value',
@@ -100,10 +139,15 @@ export function readFlags(
     const word = words[i] ?? '';
     if (word === '--') {
       rest.push(...words.slice(i));
+      positionals.push(...words.slice(i + 1));
       break;
     }
     if (!word.startsWith('-') || word === '-') {
+      // Not a flag, so not read as one: a dash that only looks like `--` is a
+      // typo for a flag, and a word that is meant to start so goes after `--`.
+      if (DASH_LOOKALIKE.test(word)) return { kind: 'dash', word, flag: lookalikeFlag(word) };
       rest.push(word);
+      positionals.push(word);
       continue;
     }
     if (!word.startsWith('--')) {
@@ -111,6 +155,7 @@ export function readFlags(
       // dispatcher reads each only on its own, never grouped (`-hv`).
       if (word.length !== 2 || !extra.has(word.slice(1))) return { kind: 'unknown', flag: word };
       rest.push(word);
+      typed.set(word.slice(1), true);
       continue;
     }
     const eq = word.indexOf('=');
@@ -123,8 +168,10 @@ export function readFlags(
       if (value !== undefined) return { kind: 'value', message: `pensmith: --${name} takes no value.` };
       const global = globalNamed(base);
       if (global !== undefined) found.set(global, false);
-      else if (options.switches.has(base)) rest.push(word);
-      else return { kind: 'unknown', flag: word };
+      else if (options.switches.has(base)) {
+        rest.push(word);
+        typed.set(kebab(base), false);
+      } else return { kind: 'unknown', flag: word };
       continue;
     }
 
@@ -138,6 +185,7 @@ export function readFlags(
     if (options.switches.has(name) || extra.has(name)) {
       if (value !== undefined && switchValue(value) === null) return badValue(`--${name}`, value);
       rest.push(word);
+      typed.set(kebab(name), switchValue(value) === true);
       continue;
     }
     if (options.valued.has(name)) {
@@ -146,11 +194,14 @@ export function readFlags(
       const next = words[i + 1];
       if (value === undefined && next !== undefined && next !== '--') {
         rest.push(next);
+        typed.set(kebab(name), next);
         i++;
+      } else {
+        typed.set(kebab(name), value ?? '');
       }
       continue;
     }
     return { kind: 'unknown', flag: value === undefined ? word : `--${name}` };
   }
-  return { globals: found, rest };
+  return { globals: found, rest, positionals, typed };
 }
