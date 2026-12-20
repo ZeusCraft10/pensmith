@@ -1189,19 +1189,23 @@ In wave order. Each task is the area plan's text, with the edits listed under "A
   - Do the same for 2102.13455, where no `.` author appears.
   - `verifySection` citing either work gives OK with no "is not an author" note.
   - Control: a record ending "…, Jane Smith Jr." keeps "Smith Jr.". The ATLAS group record from `id_list=1104.0326` (if R-verifier-6 recorded it) keeps "The ATLAS Collaboration".
+  - Control: a synthetic record whose author list holds a surname with "in" (`arxiv/synthetic-particle-surname.json`, invented authors) keeps every author in `fetchById`, `lookupArxiv` and `add`, and a hand-typed entry that names them all verifies OK.
 
 **Steps:**
-1. **43:** `candidateFromCrossref` builds its title with the same join as `wholeTitle` (`title: subtitle`), through one exported `titleWithSubtitle(title, subtitle)` in `work-record.ts`. The store and Pass 1 then cannot differ.
+1. **43:** `candidateFromCrossref` builds its title with the same join as `wholeTitle` (`title: subtitle`), through one exported `titleWithSubtitle(title, subtitle)` in `work-record.ts`. The store and Pass 1 then cannot differ. The subtitle is left out when it holds no word, or when the title already ends with its words, compared as whole words ("Bullying" is not the end of "Cyberbullying"). "Vitamin D" with the subtitle "D" is left as one title: nothing tells it from a repeated subtitle.
 2. **46:**
-   - In `candidateFromCrossref`, pass every text field (`title`, `subtitle`, container titles, `publisher`, `event`) through `decodeEntities`. Built through `registryText` (`work-record.ts`) instead: it decodes, makes whitespace runs one space, and leaves a tag typed as references (`&lt;i&gt;`) as sent, because decoding it would give Pass 1 a stored title that differs from the registry's own text. `candidateFromCrossref` reads no `event` field, so there was none to decode.
+   - In `candidateFromCrossref`, pass every text field (`title`, `subtitle`, container titles, `publisher`, `event`) through `decodeEntities`. Built through `registryText` (`work-record.ts`) instead: it decodes, makes whitespace runs one space, and leaves a tag typed as references (`&lt;i&gt;`) as sent, because decoding it would give Pass 1 a stored title that differs from the registry's own text. `candidateFromCrossref` reads no `event` field, so there was none to decode. After decoding it drops control characters other than spacing and the direction-override and isolate characters (U+202A to U+202E, U+2066 to U+2069), because a decoded `&#27;` is as live as a typed escape byte, and it tests for a blank field only then: a title of `&nbsp;` is no title, and a container title or publisher of `&nbsp;` is left out.
    - In `formatRis`, strip `MARKUP_TAG` from title fields before citation-js writes them. RIS has no markup.
    - Apply both at the root, not at export: export reads CITATIONS.bib, which is written from the stored text.
 3. **57:** `...definedFields({ abstract: firstString(item.abstract) })`. Do the same for `doi` (`:95`, `ext.DOI`) and `year`: a `null` there fails the same schema.
-4. **63:** `authorNames(names)` stops at the first name that is not a person:
+   - The existing assertion in `tests/source-names-and-ids.test.ts` (the recorded GAiN record) that `abstract` is `null`, "kept as Semantic Scholar sent it", pinned finding 57 itself. It now asserts `abstract` is `undefined` and that `SourceCandidateSchema` accepts the candidate: stricter, not weaker.
+4. **63:** `authorNames(names)` stops at the first name that is certainly address text:
    - punctuation only;
-   - holds a digit;
-   - holds one of the words `of`, `and`, `for`, `the`, `in`, `at` as a word;
+   - holds a number: a postal code or house number (`8700`, `D-09107`, `Albert-Einstein-Str. 15`), not a footnote number after a name (`Lee1`, `Lee (1,2)`, `Lee$^{1,2}$`);
+   - holds the word `of` (`Chair of Physics`), unless it is a credit that starts "on behalf of";
    - ends in `.` after a word of three or more letters that is not a suffix (`Jr.`, `Sr.`).
+
+   The words `and`, `for`, `the`, `in` and `at` do not cut. The first version of this step cut on them, and a real name or credit holds them: the Dutch surname "Joost in 't Veld", the credit "for the Fermi-LAT Team". Every author after such a name was dropped from the store and from Pass 1, which then called a correct entry MIS-CITED for naming them. A name kept in doubt costs at worst an address piece listed as an author, which is what Pass 1 held before this task; a name wrongly cut costs the authors after it. Both recorded feeds begin their affiliation with a certain piece ("Chair of Physics", ".").
 
    Do not cut on `CORPORATE`: collaborations such as "The ATLAS Collaboration" are real authors. The verdict's hint, dropping letterless names, misses "D-09107", which has a letter. Use the same helper in `candidateFromArxiv` and `lookupArxiv`, so the store and Pass 1 read the same list. Entries stored before the fix keep their wrong authors, because re-adding finds them as known (see Not planned).
 
