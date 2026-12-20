@@ -18,6 +18,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { atomicWriteFile, PaperLinkError } from '../bin/lib/atomic-write.js';
 import { describeFailure } from '../bin/lib/failure.js';
+import { sectionDraftIsAuthors } from '../bin/lib/router.js';
 import { INSIDE_CLAUDE_CODE, scriptedCli, type CliStreams } from './lib/cli-env.js';
 import { runCli, type CliRun } from './lib/export-fixture.js';
 import { makePipe, POSIX } from './lib/named-pipe.js';
@@ -161,8 +162,22 @@ test('a folder at a section DRAFT.md: next --json is refused by name, and nothin
   mkdirSync(join(sectionDir(root, 1, 'arrays'), 'DRAFT.md'));
   const r = run(['next', '--json'], root, INSIDE_CLAUDE_CODE);
   assertRefusedAt(r, 'DRAFT.md');
-  assert.match(r.stderr, /folder/, r.stderr);
+  assert.match(r.stderr, /it is a folder, not a file, so no draft can be kept there\. Move or remove it\./, r.stderr);
   assert.ok(!existsSync(join(root, '.paper', 'work')) && !existsSync(join(root, '.paper', 'actions')), 'nothing was issued');
+});
+
+test('a folder at a section DRAFT.md: the router\'s read refuses it as a link is refused, and says what the folder blocks', async () => {
+  const root = await newPaper();
+  const draft = join(sectionDir(root, 1, 'arrays'), 'DRAFT.md');
+  mkdirSync(draft);
+  assert.throws(() => sectionDraftIsAuthors(root, 1, 'arrays'), (e: unknown) => {
+    assert.ok(e instanceof PaperLinkError, String(e));
+    assert.equal(e.name, 'PaperLinkError');
+    assert.equal(e.exitCode, 2);
+    assert.equal(e.message, `refused to read ${draft}: it is a folder, not a file, so no draft can be kept there. Move or remove it.`);
+    assert.equal(describeFailure(e)?.exitCode, 2);
+    return true;
+  });
 });
 
 for (const args of [['write', '1'], ['write', '1', '--force'], ['write']]) {
@@ -170,7 +185,7 @@ for (const args of [['write', '1'], ['write', '1', '--force'], ['write']]) {
     const root = await newPaper();
     mkdirSync(join(sectionDir(root, 1, 'arrays'), 'DRAFT.md'));
     const r = assertRefusedBeforeAModel(root, args, 'DRAFT.md');
-    assert.match(r.stderr, /folder/, r.stderr);
+    assert.match(r.stderr, /it is a folder, not a file, so no draft can be kept there\./, r.stderr);
     assert.ok(!existsSync(join(root, '.paper', 'work')) && !existsSync(join(root, '.paper', 'actions')), 'nothing was issued');
   });
 }
