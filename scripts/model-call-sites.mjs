@@ -37,15 +37,13 @@ export const MODEL_CALL_IMPORT_NAMES = ['complete', 'completeChecked'];
  *   door       the provider door itself: it hands a request to the generator.
  *   runner     the one path.
  *   wrapper    completeChecked, whose repair round attempt 2 of an action replaces;
- *              it goes with the last call site that uses it.
+ *              no step calls it now, and it goes with the file it is in.
  *   exception  a call site that has not moved onto the path yet. `until` is what moves it.
  */
 export const MODEL_CALL_SITES = [
   { kind: 'door', file: 'bin/lib/anthropic.ts', calls: ['generate'], in: 'complete', why: 'complete() sends the request to the provider\'s generator' },
   { kind: 'runner', file: 'bin/lib/actions/run-agent.ts', calls: ['complete'], in: 'runAgentAction', why: 'a terminal runs an agent action' },
-  { kind: 'wrapper', file: 'bin/lib/structured-call.ts', calls: ['complete'], in: 'completeChecked', why: 'the repair round of the source evaluator', until: 'T18' },
-  { kind: 'exception', file: 'bin/lib/research-orchestrator.ts', calls: ['completeChecked'], in: 'evaluateCandidates', what: 'the source evaluator', until: 'T14' },
-  { kind: 'exception', file: 'bin/cli/research.ts', calls: ['complete'], in: 'proposeScopes', what: 'the topic disambiguator', until: 'T14' },
+  { kind: 'wrapper', file: 'bin/lib/structured-call.ts', calls: ['complete'], in: 'completeChecked', why: 'its repair round, which no step uses now that attempt 2 of an action replaces it; the file goes with the per-verb model code', until: 'T18' },
   { kind: 'exception', file: 'bin/cli/intake.ts', calls: ['complete'], in: 'askClarifier', what: 'the intake clarifier', until: 'T15' },
   { kind: 'exception', file: 'bin/lib/revise-swap.ts', calls: ['complete'], in: 'proposeSwap', what: 'the swap for a flagged citation', until: 'T16' },
   { kind: 'exception', file: 'bin/lib/verify/pass2.ts', calls: ['complete'], in: 'runPass2', what: 'the claim-support judge', until: 'Phase 3' },
