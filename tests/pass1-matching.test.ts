@@ -19,12 +19,14 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { runPass1 } from '../bin/lib/verify/pass1.js';
 import { matchWork } from '../bin/lib/verify/work-match.js';
 import { nameFromDisplay, type WorkRecord } from '../bin/lib/sources/work-record.js';
 import type { SourceCandidate } from '../bin/lib/schemas/source-candidate.js';
 import { pass1Verdict as verdict } from './lib/bib-fixture.js';
 import { throughLibrary } from './lib/library-views.js';
+import { fetchById } from '../bin/lib/sources/crossref.js';
 
 function entry(type: string, key: string, fields: Record<string, string>): string {
   return `@${type}{${key},\n${Object.entries(fields).map(([k, v]) => `  ${k} = {${v}}`).join(',\n')}\n}\n`;
@@ -101,6 +103,114 @@ test('Pass 1: a Crossref title with <sub> markup matches the title written as CO
   }
   const other = await verdict(entry('article', 'loiudice2016', { ...LOIUDICE, title: 'Tailoring Copper Nanocrystals towards C3 Products in Electrochemical CO2 Reduction' }));
   assert.equal(other.verdict, 'MIS-CITED', other.reason);
+});
+
+// Four works whose Crossref titles space a subscript out. IEEE's and IOP's
+// are pretty-printed XML ("CO\n <sub>2</sub>\n laser polishing", recorded
+// live with the indentation), and Elsevier's has no markup at all, "reduction
+// of CO 2". The entries write the same words as CO2 or CO$_2$.
+const SPACED_SUBSCRIPTS = [
+  {
+    key: 'ullah2026',
+    fields: { author: 'Ullah, Rahmat and Reid, Alistair and Haddad, Manu', year: '2026', doi: '10.1109/tdei.2026.3741475' },
+    plain: 'Enhancing Partial Discharge Diagnostics in C4F7N-Mixture, CO2 and Technical Air: A Simultaneous Measurement Approach',
+    tex: 'Enhancing Partial Discharge Diagnostics in C$_4$F$_7$N-Mixture, CO$_2$ and Technical Air: A Simultaneous Measurement Approach',
+    // OpenAlex's title for the work.
+    openalex: 'Enhancing Partial Discharge Diagnostics in C 4 F 7 N-Mixture, CO2 and Technical Air: A Simultaneous Measurement Approach',
+    // The same title with the number of one subscript changed, in both spellings.
+    others: [
+      'Enhancing Partial Discharge Diagnostics in C4F8N-Mixture, CO2 and Technical Air: A Simultaneous Measurement Approach',
+      'Enhancing Partial Discharge Diagnostics in C$_4$F$_8$N-Mixture, CO$_2$ and Technical Air: A Simultaneous Measurement Approach',
+      'Enhancing Partial Discharge Diagnostics in C4F7N-Mixture, CO3 and Technical Air: A Simultaneous Measurement Approach',
+      'Enhancing Partial Discharge Diagnostics in C$_4$F$_7$N-Mixture, CO$_3$ and Technical Air: A Simultaneous Measurement Approach',
+      'Enhancing Partial Discharge Diagnostics in C4F7-Mixture, CO2 and Technical Air: A Simultaneous Measurement Approach',
+    ],
+  },
+  {
+    key: 'serhatlioglu2016',
+    fields: {
+      author: 'Serhatlioglu, Murat and Orta{\\c{c}}, B{\\"u}lend and Elbuken, Caglar and Biyikli, Necmi and Solmaz, Mehmet E.',
+      year: '2016', doi: '10.1088/0960-1317/26/11/115011',
+    },
+    plain: 'CO2 laser polishing of microfluidic channels fabricated by femtosecond laser assisted carving',
+    tex: '{CO}$_2$ laser polishing of microfluidic channels fabricated by femtosecond laser assisted carving',
+    openalex: 'CO 2 laser polishing of microfluidic channels fabricated by femtosecond laser assisted carving',
+    others: [
+      'CO3 laser polishing of microfluidic channels fabricated by femtosecond laser assisted carving',
+      '{CO}$_3$ laser polishing of microfluidic channels fabricated by femtosecond laser assisted carving',
+      'CO laser polishing of microfluidic channels fabricated by femtosecond laser assisted carving',
+    ],
+  },
+  {
+    key: 'ribeiro2009',
+    fields: { author: 'Ribeiro, Rui M. and Lobo, Ricardo F. M.', year: '2009', doi: '10.1088/0143-0807/30/4/023' },
+    plain: 'Optimization performance of a CO2 pulsed tuneable laser',
+    tex: 'Optimization performance of a {CO}$_2$ pulsed tuneable laser',
+    openalex: 'Optimization performance of a CO 2 pulsed tuneable laser',
+    others: [
+      'Optimization performance of a CO3 pulsed tuneable laser',
+      'Optimization performance of a {CO}$_3$ pulsed tuneable laser',
+      'Optimization performance of a CO pulsed tuneable laser',
+    ],
+  },
+  {
+    key: 'cheng2016',
+    fields: { author: 'Cheng, Xun and Chen, Rong and Zhu, Xun and Liao, Qiang and He, Xuefeng', year: '2016', doi: '10.1016/j.ijhydene.2015.12.066' },
+    plain: 'Optofluidic membrane microreactor for photocatalytic reduction of CO2',
+    tex: 'Optofluidic membrane microreactor for photocatalytic reduction of {CO}$_2$',
+    openalex: 'Optofluidic membrane microreactor for photocatalytic reduction of CO 2',
+    others: [
+      'Optofluidic membrane microreactor for photocatalytic reduction of CO3',
+      'Optofluidic membrane microreactor for photocatalytic reduction of {CO}$_3$',
+      'Optofluidic membrane microreactor for photocatalytic reduction of CO',
+    ],
+  },
+];
+
+test('Pass 1: a Crossref title that spaces a subscript out (pretty-printed XML, or "CO 2") matches CO2 and CO$_2$', async () => {
+  for (const w of SPACED_SUBSCRIPTS) {
+    for (const title of [w.plain, w.tex]) {
+      const r = await verdict(entry('article', w.key, { ...w.fields, title }));
+      assert.equal(r.verdict, 'OK', `${title}: ${r.reason}`);
+      // OpenAlex answered too: a missing recording would pass as an OK read from the record alone.
+      assert.equal(r.retractionRecordOnly, undefined, `${w.key}: the retraction lookup was not answered`);
+    }
+  }
+});
+
+test('Pass 1: a spaced-out subscript does not let another number through', async () => {
+  for (const w of SPACED_SUBSCRIPTS) {
+    for (const title of w.others) {
+      const r = await verdict(entry('article', w.key, { ...w.fields, title }));
+      assert.equal(r.verdict, 'MIS-CITED', `${title}: ${r.reason}`);
+      assert.match(r.reason, /title is not the one Crossref gives/);
+    }
+  }
+});
+
+test('Pass 1: the title a library stores or OpenAlex prints for the same work, with the subscript on one line, is OK', async () => {
+  // The library keeps a registry's title on one line ("CO <sub>2</sub> laser
+  // polishing"), and OpenAlex prints "CO 2 laser polishing". Each is the same
+  // title as Crossref's pretty-printed one, read with the line breaks as the
+  // spaces they stand for, and each was OK before the indentation was read as
+  // the formula it is.
+  for (const w of SPACED_SUBSCRIPTS) {
+    const stored = await fetchById(w.fields.doi);
+    assert.ok(stored, `${w.fields.doi}: no recorded Crossref answer`);
+    const { bibPath } = await throughLibrary([stored]);
+    const kept = /^@\w+\{([^,]+),/m.exec(readFileSync(bibPath, 'utf8'))![1]!;
+    const [row] = await runPass1(`# S\n\nA claim [@${kept}].\n`, bibPath);
+    assert.equal(row?.verdict, 'OK', `${stored.title}: ${row?.reason}`);
+    const printed = await verdict(entry('article', w.key, { ...w.fields, title: w.openalex }));
+    assert.equal(printed.verdict, 'OK', `${w.openalex}: ${printed.reason}`);
+  }
+});
+
+test('Pass 1: the reason for a title that differs from a pretty-printed one shows the title on one line', async () => {
+  const [w] = SPACED_SUBSCRIPTS.filter((x) => x.key === 'serhatlioglu2016');
+  const r = await verdict(entry('article', w!.key, { ...w!.fields, title: w!.others[0]! }));
+  assert.equal(r.verdict, 'MIS-CITED', r.reason);
+  assert.match(r.reason, /gives \("CO 2 laser polishing of microfluidic channels/);
 });
 
 test('Pass 1: a Crossref title with <i> markup matches the same title without it', async () => {
