@@ -23,7 +23,7 @@ import { PaperLinkError, PaperNotAFileError } from '../bin/lib/atomic-write.js';
 import { actionRecordFile, pensmithDataDir, sectionDraft, sectionFolderName, sectionPlan } from '../bin/lib/paths.js';
 import { noLlmPlaceholderText } from '../bin/lib/placeholder.js';
 import { estimateCost } from '../bin/lib/pricing.js';
-import { isolatedCliEnv, scriptedCli } from './lib/cli-env.js';
+import { isolatedCliEnv } from './lib/cli-env.js';
 import { runCli, type CliRun } from './lib/export-fixture.js';
 import { actionLines } from './lib/files.js';
 import { makePipe, POSIX } from './lib/named-pipe.js';
@@ -400,7 +400,10 @@ test('estimate: a pipe at an action record beside a planned section\'s draft is 
 // a bare `pensmith --yolo` draft section 1 over a cap that the same paper
 // without the pipe is refused at.
 const CLI_LIMIT_MS = 30_000;
+const TSX = import.meta.resolve('tsx');
+const PENSMITH_TS = fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url));
 const DRAFT_GENERATOR = fileURLToPath(new URL('./lib/draft-generator.ts', import.meta.url));
+const HANG_IN_OPEN = fileURLToPath(new URL('./lib/hang-in-open.ts', import.meta.url));
 
 /** A paper of three planned sections with no drafts (the sections `THREE` names). */
 const threePlanned = (): Promise<string> => newPaper(THREE, THREE.flatMap((s) => s.keys));
@@ -408,19 +411,60 @@ const threePlanned = (): Promise<string> => newPaper(THREE, THREE.flatMap((s) =>
 /** What section 2 of `threePlanned` keeps as its DRAFT.md. */
 const draftOfSecond = (root: string): string => sectionDraft(2, THREE[1]!.slug, root);
 
-/** The real CLI with a scripted drafter and a cost cap of $1, half of which three planned sections cost more than; a run names its log of model calls in PENSMITH_TEST_CALLS. */
-const yoloCli = scriptedCli(DRAFT_GENERATOR, { PENSMITH_DRY_RUN: undefined, PENSMITH_COST_CAP_USD: '1' });
+/**
+ * `pensmith --yolo` in `root`, the real CLI with a scripted drafter (or the
+ * `preload` that is given) and a cost cap of $1, half of which three planned
+ * sections cost more than. Each run has an isolated home of its own, and its
+ * model calls are logged in the file `calls`. A run that outlives `limitMs` is
+ * killed with SIGKILL, and `signal` says so: a process stuck in a blocking open,
+ * on a pipe where a file belongs, does not act on SIGTERM, and spawnSync waits
+ * for such a process for ever.
+ */
+function runYolo(root: string, calls: string, opts: { preload?: string; limitMs?: number; env?: Record<string, string | undefined> } = {}): CliRun {
+  const env = isolatedCliEnv({
+    PENSMITH_NO_LLM: undefined,
+    PENSMITH_OFFLINE: undefined,
+    PENSMITH_DRY_RUN: undefined,
+    PENSMITH_COST_CAP_USD: '1',
+    PENSMITH_TEST_CASSETTES: '1',
+    PENSMITH_TEST_CALLS: calls,
+    // complete() asks for a key before any model call; the scripted model never sends it.
+    ANTHROPIC_API_KEY: 'sk-ant-scripted-not-sent',
+    ...opts.env,
+  });
+  const r = spawnSync(process.execPath, ['--import', TSX, '--import', opts.preload ?? DRAFT_GENERATOR, PENSMITH_TS, '--yolo'], {
+    cwd: root, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: opts.limitMs ?? CLI_LIMIT_MS, killSignal: 'SIGKILL',
+  });
+  return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '', home: env['HOME']!, signal: r.signal };
+}
 
 /** The refusal in plain words: exit 2, the file named, and no stack trace. */
 function assertRefusedRead(r: Pick<CliRun, 'status' | 'stdout' | 'stderr' | 'signal'>, kind: Refused): void {
   const out = `${r.stdout}${r.stderr}`;
-  assert.equal(r.signal, null, `the run did not end by itself and was killed with ${r.signal}:\n${out}`);
+  assert.equal(r.signal, null, `the run outlived ${CLI_LIMIT_MS} ms and was killed:\n${out}`);
   assert.equal(r.status, 2, out);
   assert.ok(r.stderr.includes('DRAFT.md'), `the refusal names the file:\n${out}`);
   assert.match(r.stderr, kind === 'pipe' ? /not a regular file/ : /symbolic link/, out);
   assert.doesNotMatch(r.stderr, /\n\s+at /, `a refusal, not a stack trace:\n${r.stderr}`);
   assert.doesNotMatch(r.stdout, /TOTAL/, 'no projection is printed');
 }
+
+// The refusal tests below end a run that hangs on a pipe with SIGKILL at the
+// limit, and say so by `signal`. SIGTERM would not end it, and spawnSync would
+// wait for ever, so this is what a regression of the refusal looks like as a
+// failed test and not as a suite that never ends.
+test('a --yolo run stuck in a blocking open is killed at its limit, in a home of its own', POSIX, () => {
+  const calls = callsFile('estimate-hang');
+  const root = freshRoot();
+  const stuck = join(root, 'stuck');
+  makePipe(stuck);
+  const runs = [0, 1].map(() => runYolo(root, calls, { preload: HANG_IN_OPEN, limitMs: 3_000, env: { PENSMITH_TEST_HANG_PIPE: stuck } }));
+  for (const r of runs) {
+    assert.equal(r.signal, 'SIGKILL', `the run was ended by ${r.signal}, not killed:\n${r.stdout}${r.stderr}`);
+    assert.equal(r.status, null);
+  }
+  assert.notEqual(runs[0]!.home, runs[1]!.home, 'each run has a home of its own');
+});
 
 // What the refusals below are measured against: the same paper, without the file.
 test('`--estimate` and `write --estimate` price three planned sections', async () => {
@@ -435,7 +479,7 @@ test('`--estimate` and `write --estimate` price three planned sections', async (
 
 test('a bare `pensmith --yolo` over the cap on three planned sections is refused by the cap before any model is asked', async () => {
   const calls = callsFile('estimate-cap');
-  const r = yoloCli(await threePlanned(), ['--yolo'], { PENSMITH_TEST_CALLS: calls });
+  const r = runYolo(await threePlanned(), calls);
   assert.equal(r.status, 2, r.stdout + r.stderr);
   assert.match(r.stderr, /--yolo estimate exceeds 50% of the session cap/, 'the cap refuses the run');
   assert.equal(loggedCalls(calls).length, 0);
@@ -454,7 +498,7 @@ for (const kind of ['pipe', 'link'] as const) {
     const calls = callsFile('estimate-refused-read');
     const root = await threePlanned();
     refuseReadOf(draftOfSecond(root), kind);
-    const r = yoloCli(root, ['--yolo'], { PENSMITH_TEST_CALLS: calls });
+    const r = runYolo(root, calls);
     assertRefusedRead(r, kind);
     assert.doesNotMatch(r.stdout + r.stderr, /wrote DRAFT\.md|→ pensmith write/, 'no step was run');
     assert.equal(loggedCalls(calls).length, 0, 'the model was not asked');

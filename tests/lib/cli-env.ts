@@ -45,11 +45,8 @@ export const INSIDE_CLAUDE_CODE: Readonly<Record<string, string>> = { CLAUDECODE
 /** A spawned CLI's exit status and output. */
 export interface CliStreams { status: number | null; stdout: string; stderr: string }
 
-/** A run of a `Cli`: its streams, and the signal that ended it (set when the time limit killed it). */
-export interface CliResult extends CliStreams { signal: NodeJS.Signals | null }
-
 /** A way to run a CLI in `cwd`; a run's own `env` is added to the environment. */
-export type Cli = (cwd: string, args: readonly string[], env?: Record<string, string>) => CliResult;
+export type Cli = (cwd: string, args: readonly string[], env?: Record<string, string>) => CliStreams;
 
 /** The environment of a spawned CLI: isolatedCliEnv's, with the Windows spellings of the home folder set to the same one. */
 function spawnedEnv(overrides: Record<string, string | undefined>, homePrefix: string): Record<string, string> {
@@ -67,10 +64,8 @@ function cliOn(env: Record<string, string>, script: string, preload: readonly st
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: 120_000,
-      // A process stuck in a blocking open (a pipe where a file belongs) does not act on SIGTERM.
-      killSignal: 'SIGKILL',
     });
-    return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '', signal: r.signal };
+    return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
   };
 }
 
