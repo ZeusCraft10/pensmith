@@ -32,6 +32,10 @@ import { atomicWriteFile, readFileGuardedSync } from '../atomic-write.js';
 import { draftProblems, SectionDraftSchema, type SectionDraft } from '../drafter-input.js';
 import { drafterReads, drafterRequest, styleProfileFile, type DrafterRefusalCode } from '../drafter-request.js';
 import { libraryFile } from '../library.js';
+import { ClarifierSchema, withoutThesisMark, type ClarifierAnswer } from '../intake-record.js';
+import { keepQuestions } from '../intake-pending.js';
+import { clarifierRequest, keepStartingAssignment, resolvePaperMeta } from '../intake-request.js';
+import { clarifierSource, type ClarifierRefusalCode } from '../intake-stage.js';
 import { keepOutline, type OutlineFlags } from '../outline-gate.js';
 import { lastCheckedOutline, outlineListFile } from '../outline-read.js';
 import { outlineInputs, outlineRequest, type OutlineChecks, type OutlineRefusalCode } from '../outline-request.js';
@@ -152,7 +156,7 @@ export interface Role<T = unknown, C = unknown> {
   exhausted?(paperRoot: string, request: RoleRequest, context: C): Promise<void>;
 }
 
-export const ROLE_NAMES = ['section-planner', 'section-drafter', 'outline-author', 'topic-disambiguator', 'source-evaluator'] as const;
+export const ROLE_NAMES = ['section-planner', 'section-drafter', 'outline-author', 'topic-disambiguator', 'source-evaluator', 'intake-clarifier'] as const;
 export type RoleName = (typeof ROLE_NAMES)[number];
 
 /** `file` relative to the paper's folder, as an action lists its inputs. */
@@ -606,6 +610,100 @@ const sourceEvaluator: Role<Evaluation, EvaluatorContext> = {
   },
 };
 
+
+// ---- intake-clarifier ----
+
+interface ClarifierContext {
+  /** The raw text of the assignment file the action keeps when it is issued; null when PROJECT.md already holds the assignment. */
+  keep: string | null;
+}
+
+/** The ways on of a refusal that only a terminal can mend: saving an intake whose answers are all given. */
+const SAVE_IN_TERMINAL: UserCan = { say: 'finish the intake in a terminal', verb: 'new', args: [], where: 'terminal' };
+
+/** What the action stream says of each refusal of the clarifier. */
+const CLARIFIER_REFUSALS: Record<ClarifierRefusalCode, Refusal> = {
+  intake_saved: {
+    reason: 'needs_terminal',
+    why: 'the intake is saved and the paper is not started, which a terminal finishes.',
+    userCan: [SAVE_IN_TERMINAL, whereAmI()],
+  },
+  nothing_to_ask: {
+    reason: 'needs_terminal',
+    why: 'every answer to the intake questions is kept and the intake is not saved, which a terminal finishes.',
+    userCan: [SAVE_IN_TERMINAL, whereAmI()],
+  },
+  questions_kept: {
+    reason: 'blocked',
+    why: 'the intake questions are already kept for this assignment, and nothing was changed.',
+    userCan: [continueOn(), whereAmI()],
+  },
+  no_assignment: {
+    reason: 'blocked',
+    why: 'there is no assignment to ask about yet, and nothing was changed.',
+    userCan: [continueOn(), whereAmI()],
+  },
+  assignment_unreadable: {
+    reason: 'blocked',
+    why:
+      'the assignment file in this folder cannot be used: it must be your own plain-text (UTF-8) or PDF file with text in it, not a link out of the folder, ' +
+      'a folder or a Word file. Replace it or remove it, and the assignment is asked for in conversation instead.',
+    userCan: [continueOn(), whereAmI()],
+  },
+};
+
+const intakeClarifier: Role<ClarifierAnswer, ClarifierContext> = {
+  name: 'intake-clarifier',
+  scope: 'paper',
+  noun: 'list of suggestions',
+  doing: () => 'Suggesting answers to the intake questions',
+  terminal: () => ({ verb: 'new', args: [] }),
+  // The model setting and the ledger row `pensmith new` has always used.
+  call: () => ({ role: 'intake', scope: 'task', scopeId: 'intake' }),
+  maxAttempts: 2,
+  schema: ClarifierSchema,
+
+  async prepare(paperRoot) {
+    const source = await clarifierSource(paperRoot);
+    if (!source.ok) return { ok: false, code: source.code, reason: source.reason };
+    // The assignment is the stored one, redacted when PII redaction is on: all a model is ever shown of it.
+    const asked = clarifierRequest(withoutThesisMark(source.assignment));
+    return {
+      ok: true,
+      prepared: {
+        prompt: { system: asked.system, user: asked.user },
+        binding: { assignment: sha256(source.assignment) },
+        inputs: [source.from ?? '.paper/PROJECT.md'],
+        context: { keep: source.keep },
+      },
+    };
+  },
+
+  refusal: (_request, code) => (Object.hasOwn(CLARIFIER_REFUSALS, code) ? CLARIFIER_REFUSALS[code as ClarifierRefusalCode] : null),
+
+  // An assignment file the folder holds is kept as PROJECT.md before any model sees it, as intake has always kept it.
+  // That is the user's own text kept where it belongs, and no action's undoing takes it away again.
+  async begin(paperRoot, _request, context) {
+    if (context.keep !== null) await keepStartingAssignment(paperRoot, context.keep, resolvePaperMeta(paperRoot).name);
+    return null;
+  },
+  undo: () => Promise.resolve(),
+
+  // Whatever the schema lets through is a list of suggestions: each is checked as an answer would be when the user is asked.
+  problems: () => [],
+
+  // The questions are kept as worded, with the suggestions that can be used. Nothing is answered.
+  async apply(paperRoot, _request, answer) {
+    const questions = await keepQuestions(paperRoot, answer);
+    return { questions: questions.length, suggestions: questions.filter((q) => q.suggested !== '').length };
+  },
+
+  // No suggestion that could be used: the questions are asked as pensmith words them.
+  exhausted: async (paperRoot) => {
+    await keepQuestions(paperRoot, null);
+  },
+};
+
 // Each entry is typed by its own answer and context; the table is read by
 // name, by code that holds an answer only as `unknown` until `schema` checked it.
 const ROLES: Readonly<Record<RoleName, Role>> = {
@@ -614,6 +712,7 @@ const ROLES: Readonly<Record<RoleName, Role>> = {
   'outline-author': outlineAuthor as unknown as Role,
   'topic-disambiguator': topicDisambiguator as unknown as Role,
   'source-evaluator': sourceEvaluator as unknown as Role,
+  'intake-clarifier': intakeClarifier as unknown as Role,
 };
 
 /** The role named `name`, or null when the table has none of that name. */
