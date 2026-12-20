@@ -161,7 +161,13 @@ export async function drafterRequest(
   }
   const status = plan?.frontmatter.status ?? 'stub';
   // DRAFT.md is read whatever the status: a link out of .paper/ in it stops
-  // the request here, before a forced one is built and sent.
+  // the request here, before a forced one is built and sent. The reader
+  // already leaves out the draft of an open action whose answer is written
+  // (sectionDraftIsAuthors). The `answering` clause covers what it cannot see:
+  // an answer being handed in whose file is not an answer yet (missing, empty
+  // or a link), beside a draft in a `writing` section. Submit then refuses the
+  // file, and leaves the action open, instead of ending it as superseded
+  // (the test of submit with no answer written beside a draft holds it).
   const hasDraft = sectionDraftIsAuthors(paperRoot, n, slug, force) && !(answering && status === 'writing');
   const refusal = draftRefusal(n, status, force, hasDraft);
   if (refusal !== null) return { refused: { ...refusal, reason: `${refusal.reason}.` } };

@@ -704,6 +704,40 @@ test('an answer is not applied over a draft the author put in the section while 
   assert.ok(!existsSync(join(p.section, 'DRAFT.md.bak')));
 });
 
+test('submit of an action whose answer is not written, beside a draft the author put in the section, says so and leaves the action open', async () => {
+  const p = await plannedPaper();
+  const action = await issue(p);
+  const { nonce, output } = howToAnswer(action);
+  const outside = join(mkdtempSync(join(tmpdir(), 'pensmith-submit-outside-')), 'OUTPUT.json');
+  writeFileSync(outside, JSON.stringify({ action: action.id, nonce, result: GOOD }));
+  // The section is `writing` and the author has put a draft in it. With no
+  // answer written the draft is the author's: it does not make the action
+  // stale, so the missing answer is what submit says, as with no draft.
+  writeFileSync(join(p.section, 'DRAFT.md'), 'The author\'s own words.\n');
+  assert.equal(statusOf(p), 'writing');
+
+  const cases: Array<[string, () => void, RegExp]> = [
+    ['missing', () => {}, /not written yet|is not there/],
+    ['a link', () => symlinkSync(outside, output), /link/],
+    ['empty', () => writeFileSync(output, ''), /empty/],
+  ];
+  for (const [name, make, why] of cases) {
+    rmSync(output, { force: true });
+    make();
+    const r = cli(p.root, ['submit', action.id]);
+    assert.equal(r.status, 2, `${name}: ${r.stdout}${r.stderr}`);
+    assert.doesNotMatch(r.stderr, /no longer current/, name);
+    assert.match(r.stderr, why, name);
+    const rec = record(p, action);
+    assert.deepEqual([rec['status'], rec['attempt']], ['open', 1], `${name}: the action is still open at attempt 1`);
+    assert.equal(readFileSync(join(p.section, 'DRAFT.md'), 'utf8'), 'The author\'s own words.\n', name);
+  }
+  // The same action still takes the answer once it is written.
+  rmSync(output, { force: true });
+  answer(action, GOOD);
+  assert.deepEqual(printed(cli(p.root, ['submit', action.id])), { accepted: true, gaps: 1 });
+});
+
 test('two submits started together for one action apply it once', async () => {
   const p = await plannedPaper();
   // A planned section that has a draft is drafted again only when asked for.
