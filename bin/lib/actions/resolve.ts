@@ -650,12 +650,15 @@ function researchStepAction(paperRoot: string, decision: RouterDecision): Resolv
  * The work of `role` for `section` (null for the paper's own) that the
  * router's `decision` asks for, or, when the last action of that role in that
  * scope failed, the stop that says so: it is not asked for again until the
- * user asks to try again. The router's reason is for the work it would ask
- * for, which is not what the stop says, so the stop carries none.
+ * user asks to try again (a role that goes on without its answer has no such
+ * stop). The router's reason is for the work it would ask for, which is not
+ * what the stop says, so the stop carries none.
  */
 function workOrFailure(paperRoot: string, decision: RouterDecision, role: RoleName, section: SectionRef | null, force: boolean): Resolved {
   const folder = section?.folder ?? null;
-  const failed = failedWork(paperRoot, role, folder);
+  // A role that goes on without its answer (it keeps something in its place) has no failure to stop on: what it
+  // kept answered it, and the work is asked again only once its step comes round again, for a new intake or list.
+  const failed = roleNamed(role)?.exhausted === undefined ? failedWork(paperRoot, role, folder) : null;
   if (failed) return withoutDecision(actionFailed(paperRoot, failed), folder);
   return { action: pendingAgent(role, section, force), section: folder, decision };
 }

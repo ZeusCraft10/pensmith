@@ -451,7 +451,7 @@ test("the source evaluator's refusal inside Claude Code is not read as a bad ans
       await (researchCommand.run as (c: { args: Record<string, unknown> }) => Promise<unknown>)({ args: {} });
       assert.equal(process.exitCode, 2);
       assert.equal(asked(), 0);
-      assert.equal(readEvaluation(paperRoot, readCandidates(paperRoot)!.sha256), null, 'nothing is judged');
+      assert.equal(readEvaluation(paperRoot, readCandidates(paperRoot)!), null, 'nothing is judged');
       assert.equal(readGate(paperRoot, 'research-candidates'), null, 'no decision is put to the author');
       assert.deepEqual(fileHashes(join(paperRoot, '.paper')), before, 'the refusal changed nothing');
     });

@@ -39,6 +39,7 @@ import { routeNext } from '../bin/cli/goal-config.js';
 import { describeNext, stepOf } from '../bin/lib/dry-run.js';
 import { HOST_ENV_VARS } from '../bin/lib/host.js';
 import { renderProjectMd } from '../bin/lib/intake-record.js';
+import { openScopeGate } from '../bin/lib/research-gate.js';
 import { identified } from '../bin/lib/research-request.js';
 import { writeCandidates, writeScopes } from '../bin/lib/research-store.js';
 import { UX02_VERBS } from '../bin/lib/verbs.js';
@@ -855,6 +856,26 @@ test('dry run: research names the steps it has left, reads what its actions are 
   const judged = await nextAction(root, [], INSIDE_CLAUDE_CODE);
   assert.ok(judged.type === 'agent' && judged.role === 'source-evaluator', JSON.stringify(judged));
   for (const input of judged.type === 'agent' ? judged.inputs : []) assert.ok(readsOf(evaluate.stdout).includes(input), `${input} is among what the account reads: ${readsOf(evaluate.stdout).join(', ')}`);
+});
+
+test('dry run: research goes by a decision kept for the user only while it still applies to the intake, as the command does', async () => {
+  const root = await researchedPaper();
+  rmSync(join(root, '.paper', 'RESEARCH.md'));
+  await openScopeGate(root, [{ label: 'tidal energy', queries: ['tidal energy'] }, { label: 'tidal power', queries: ['tidal power'] }]);
+  // The decision is the user's to answer: no model is asked, inside Claude Code or out of it.
+  const waiting = await assertDryRunChangesNothing(['research', '--dry-run'], root, [/would run `pensmith research`/], INSIDE_CLAUDE_CODE);
+  assert.equal(reportLine(waiting.stdout, 'Model'), 'none', waiting.stdout);
+
+  // The intake changes: the decision was about another paper. The command drops it and asks the topic disambiguator
+  // again, so inside Claude Code it is refused and in a terminal it asks a model, and the account says the same.
+  const intake = join(root, '.paper', 'INTAKE.json');
+  writeFileSync(intake, JSON.stringify({ ...(JSON.parse(readFileSync(intake, 'utf8')) as object), audience: 'a changed audience' }));
+  await assertDryRunChangesNothing(['research', '--dry-run'], root, [/`pensmith research` would be refused here: inside Claude Code pensmith calls no model/], INSIDE_CLAUDE_CODE);
+  await assertDryRunChangesNothing(['research', '--dry-run'], root, [/^ {2}Model: {3}1 call \(topic disambiguator\) and 1 call \(source evaluator\)$/m]);
+  const run = await realRun(['research'], root, INSIDE_CLAUDE_CODE);
+  assert.equal(run.r.status, 2, run.r.stdout + run.r.stderr);
+  assert.match(run.r.stderr, /inside Claude Code pensmith does not call a model/, run.r.stderr);
+  assert.equal(existsSync(join(root, '.paper', 'gates', 'research-scope.json')), false, 'the command dropped the decision of the intake that was');
 });
 
 // ---- the outline's account: a proposal, and a table the user wrote ----

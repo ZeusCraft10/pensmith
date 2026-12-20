@@ -49,20 +49,19 @@ import type { SourceCandidate } from '../lib/schemas/source-candidate.js';
 import { modelUnavailable, refuseNoModel } from '../lib/anthropic.js';
 import { PaperLinkError } from '../lib/atomic-write.js';
 import { isCostCapRefusal } from '../lib/budget.js';
-import { InsideClaudeCodeError } from '../lib/generator.js';
+import { GenerationError, InsideClaudeCodeError } from '../lib/generator.js';
 import { insideClaudeCode, refuseInsideClaudeCode, typedByUser } from '../lib/host.js';
 import { ask, canAskInTerminal } from '../lib/prompts.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
-import { closeGate, gateStillApplies, readGate, stopForAnswer, type CapturedBy, type GateName, type GateRecord } from '../lib/gates.js';
+import { closeGate, readGate, stopForAnswer, type CapturedBy, type GateName, type GateRecord } from '../lib/gates.js';
 import { capturedByOf, recordApproval } from '../lib/approvals.js';
-import { researchBinding } from '../lib/gate-binding.js';
 import { readIntake } from '../lib/intake-record.js';
 import { isNoLlmMode } from '../lib/placeholder.js';
 import { RegistriesUnreachableError, runResearchOrchestrator } from '../lib/research-orchestrator.js';
 import { identified } from '../lib/research-request.js';
 import {
-  askedUnder, candidatesShown, keepEvaluation, keepFallbackScope, keptCandidates, KeptCandidatesSchema, noneChosenBecause,
-  openScopeGate, openSourcesGate, SCOPE_PENDING, ScopesKeptSchema, SOURCES_PENDING, type KeptCandidates,
+  askedUnder, asksAModel, candidatesShown, keepEvaluation, keepFallbackScope, keptCandidates, KeptCandidatesSchema, noneChosenBecause,
+  openScopeGate, openSourcesGate, researchStage, SCOPE_PENDING, ScopesKeptSchema, SOURCES_PENDING, waitingDecision, type KeptCandidates,
 } from '../lib/research-gate.js';
 import { dropResearchFiles, readCandidates, researchStep, writeCandidates, writeScopes, type ResearchStep, type Scope } from '../lib/research-store.js';
 import { isOfflineMode, OFFLINE_SKIP_NOTE } from '../lib/network-mode.js';
@@ -161,15 +160,11 @@ function refuseQueries(raw: unknown, kept: boolean): Result {
   return { ok: false, mode: 'usage' };
 }
 
-/** The decision kept for `gate` when it is still about the intake as it is and what it keeps can be read; one that is not is dropped. */
+/** The decision kept for `gate` while it still applies (research-gate.ts); one that does not is dropped. */
 async function keptDecision<S extends z.ZodTypeAny>(root: string, gate: GateName, schema: S): Promise<{ record: GateRecord; kept: z.infer<S> } | null> {
-  const record = readGate(root, gate);
-  if (record === null) return null;
-  const kept = schema.safeParse(record.payload);
-  if (kept.success && gateStillApplies(record, researchBinding(root))) return { record, kept: kept.data as z.infer<S> };
-  // A decision for an intake that has changed since, or that cannot be read, is not the user's to answer.
-  await closeGate(root, gate);
-  return null;
+  const kept = waitingDecision(root, gate, schema);
+  if (kept === null && readGate(root, gate) !== null) await closeGate(root, gate);
+  return kept;
 }
 
 /**
@@ -179,12 +174,7 @@ async function keptDecision<S extends z.ZodTypeAny>(root: string, gate: GateName
  * asks this of the verb.
  */
 export function asksModel(_args: Record<string, unknown>, root: string): boolean {
-  for (const [gate, schema] of [['research-candidates', KeptCandidatesSchema], ['research-scope', ScopesKeptSchema]] as const) {
-    const record = readGate(root, gate);
-    if (record !== null && schema.safeParse(record.payload).success && gateStillApplies(record, researchBinding(root))) return false;
-  }
-  const at = researchStep(root).step;
-  return at === 'scopes' || at === 'evaluate';
+  return asksAModel(researchStage(root));
 }
 
 export const researchCommand = defineCommand({
@@ -361,8 +351,6 @@ export const researchCommand = defineCommand({
     // ── The step that proposes the scopes. ──
     const proposeScopes = async (): Promise<Result | typeof MOVED> => {
       if (isOfflineMode()) return offline();
-      const refused = await noModelHere();
-      if (refused) return refused;
       const intake = readIntake(root);
       if (!intake) {
         process.stderr.write(
@@ -379,7 +367,21 @@ export const researchCommand = defineCommand({
         await keepFallbackScope(root, intake?.topic ?? '');
         return MOVED;
       }
-      const ran = await runToEnd(root, { role: 'topic-disambiguator', section: null, force: false });
+      const request = { role: 'topic-disambiguator', section: null, force: false } as const;
+      let ran: Awaited<ReturnType<typeof runToEnd>>;
+      try {
+        ran = await runToEnd(root, request);
+      } catch (e) {
+        // A reply that is no JSON is no scope list: the topic stands as the one scope, as it always did. Anything
+        // else (the paper at its cost cap, a link, no model inside Claude Code, a call that failed, an answer
+        // that came to nothing) is a refusal of its own, and stops here as it always did.
+        if (!(e instanceof GenerationError && e.code === 'LLM_BAD_JSON')) throw e;
+        await keepFallbackScope(root, intake?.topic ?? '');
+        // The action the call left open is closed: with the scopes kept, issuing the work again meets the refusal that does it.
+        await closeRefusedWork(root, request);
+        process.stderr.write('pensmith research: WARN — topic-disambiguator response is not valid JSON; falling back to single-scope with topic as query.\n');
+        return MOVED;
+      }
       if (!ran.ok) {
         process.stderr.write(`pensmith research: the search scopes cannot be proposed: ${ran.reason}\n`);
         process.exitCode = EXIT_REFUSED;
@@ -439,8 +441,6 @@ export const researchCommand = defineCommand({
     // ── The evaluation of what was found. ──
     const evaluate = async (at: Extract<ResearchStep, { step: 'evaluate' }>): Promise<Result | typeof MOVED> => {
       if (isOfflineMode()) return offline();
-      const refused = await noModelHere();
-      if (refused) return refused;
       const ids = at.found.candidates.map((c) => c.id);
       if (isNoLlmMode()) {
         process.stderr.write(`pensmith research: WARN — no source evaluator ran (PENSMITH_NO_LLM); all ${ids.length} candidates go on unjudged.\n`);
@@ -507,8 +507,12 @@ export const researchCommand = defineCommand({
         continue;
       }
 
-      // 3. The step the files say is next.
+      // 3. The step the files say is next. One that asks a model is taken only where one can be asked.
       const at = researchStep(root);
+      if (asksAModel(at.step) && !isOfflineMode()) {
+        const refused = await noModelHere();
+        if (refused) return refused;
+      }
       let did: Result | typeof MOVED;
       switch (at.step) {
         case 'scopes':
@@ -526,10 +530,13 @@ export const researchCommand = defineCommand({
         case 'choose-scope':
           // The decision these files wait on is not kept: it is kept again, for the user to answer.
           await openScopeGate(root, at.scopes.scopes, typeof queries === 'string' ? queries : at.scopes.queries);
+          // Inside Claude Code the stream asks it next, as a question; this step has nothing of the scopes to print.
+          if (inside) return stepped('the choice of search scope is kept again; it is asked next.');
           did = MOVED;
           break;
         case 'choose-sources':
           await openSourcesGate(root, keptCandidates(at.found, at.evaluation), typeof queries === 'string' ? queries : undefined);
+          if (inside) return stepped('the choice of sources is kept again; it is asked next.');
           did = MOVED;
           break;
       }

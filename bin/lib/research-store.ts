@@ -109,10 +109,31 @@ const EvaluationFileSchema = z.object({
 }).strict();
 export type EvaluationFile = z.infer<typeof EvaluationFileSchema>;
 
-/** The evaluation of the candidates whose file hashes to `candidatesSha256`, or null. */
-export function readEvaluation(root: string, candidatesSha256: string): EvaluationFile | null {
+/**
+ * Whether `evaluation` says what the candidates in `found` can bear out: it
+ * names each id it keeps once, and every one is among the candidates. A
+ * judgement that kept some (or, unjudged, passed them all on) keeps at least
+ * one; one that kept none, or could not be had, keeps none and offers every
+ * candidate. The decision opened from it takes its options from the ids, and
+ * has none to offer from an empty list.
+ */
+function bearsOut(evaluation: EvaluationFile, found: CandidatesFile): boolean {
+  const ids = new Set(found.candidates.map((c) => c.id));
+  const kept = new Set(evaluation.kept);
+  if (kept.size !== evaluation.kept.length || evaluation.kept.some((id) => !ids.has(id))) return false;
+  return (evaluation.outcome === 'kept' || evaluation.outcome === 'unjudged') === (evaluation.kept.length > 0);
+}
+
+/**
+ * The evaluation of the candidates `found` holds (the file read, and the hash
+ * of it), or null: none is kept, it judged other candidates, or it says what
+ * these do not bear out. A file only the engine writes can still be changed
+ * or damaged by hand; one that fails is as good as none, and the candidates
+ * are judged again.
+ */
+export function readEvaluation(root: string, found: { file: CandidatesFile; sha256: string }): EvaluationFile | null {
   const file = readJsonRecord(researchEvaluationFile(root), EvaluationFileSchema);
-  return file !== null && file.candidates_sha256 === candidatesSha256 ? file : null;
+  return file !== null && file.candidates_sha256 === found.sha256 && bearsOut(file, found.file) ? file : null;
 }
 
 export async function writeEvaluation(root: string, file: Omit<EvaluationFile, '$schemaVersion'>): Promise<void> {
@@ -144,6 +165,9 @@ export type ResearchStep =
   /** What was found is judged, and the choice of what to keep is the user's. */
   | { step: 'choose-sources'; found: CandidatesFile; evaluation: EvaluationFile };
 
+/** The steps research goes through, in order. */
+export const RESEARCH_STAGES = ['scopes', 'choose-scope', 'search', 'evaluate', 'choose-sources'] as const satisfies ReadonlyArray<ResearchStep['step']>;
+
 /**
  * The step research is at. It reads files only, and does not look at the
  * decisions kept for the user: a decision the files still hold is the user's
@@ -156,6 +180,6 @@ export function researchStep(root: string): ResearchStep {
   if (scope === null) return { step: 'choose-scope', scopes };
   const found = readCandidates(root);
   if (found === null || found.file.scope !== scope.label) return { step: 'search', scopes, scope };
-  const evaluation = readEvaluation(root, found.sha256);
+  const evaluation = readEvaluation(root, found);
   return evaluation === null ? { step: 'evaluate', found: found.file, sha256: found.sha256 } : { step: 'choose-sources', found: found.file, evaluation };
 }

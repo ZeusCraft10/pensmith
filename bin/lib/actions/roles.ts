@@ -573,7 +573,7 @@ const sourceEvaluator: Role<Evaluation, EvaluatorContext> = {
   prepare(paperRoot) {
     const kept = readCandidates(paperRoot);
     if (kept === null) return Promise.resolve({ ok: false, code: 'no_candidates', reason: 'no candidate sources are kept to judge.' });
-    if (readEvaluation(paperRoot, kept.sha256) !== null) return Promise.resolve({ ok: false, code: 'already_evaluated', reason: 'the candidate sources are already judged.' });
+    if (readEvaluation(paperRoot, kept) !== null) return Promise.resolve({ ok: false, code: 'already_evaluated', reason: 'the candidate sources are already judged.' });
     const intake = readIntake(paperRoot);
     const asked = evaluatorRequest(kept.file.candidates, { topic: intake?.topic ?? '', scope: kept.file.scope, discipline: intake?.discipline ?? 'other' });
     return Promise.resolve({

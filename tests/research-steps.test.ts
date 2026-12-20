@@ -16,12 +16,13 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readApprovals } from '../bin/lib/approvals.js';
 import type { Action } from '../bin/lib/actions/types.js';
 import { writeScopes } from '../bin/lib/research-store.js';
+import { fileSha256 } from '../bin/lib/verify/verification-record.js';
 import { INSIDE_CLAUDE_CODE, scriptedCli, type Cli, type CliStreams } from './lib/cli-env.js';
 import { egressLines, egressLogOf } from './lib/egress-log.js';
 import { actionLines } from './lib/files.js';
@@ -50,6 +51,13 @@ const exists = (root: string, ...file: string[]): boolean => existsSync(join(roo
 
 /** The files the steps of research keep (SCOPES.json, CANDIDATES.json, EVALUATION.json). */
 const keptByTheSteps = (root: string): string[] => (exists(root, 'research') ? readdirSync(join(root, '.paper', 'research')) : []);
+
+/** The agent actions still open for the paper as a whole, by their record's file. */
+function openActions(root: string): string[] {
+  const dir = join(root, '.paper', 'actions', 'paper');
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir).filter((f) => f.endsWith('.json') && (JSON.parse(readFileSync(join(dir, f), 'utf8')) as { status: string }).status === 'open');
+}
 
 /** The library as research leaves it: the citekeys it holds, and when research ran. */
 function libraryOf(root: string): { keys: string[]; researched_at: unknown } {
@@ -408,10 +416,14 @@ test('research that finds no source is done at once, and a paper whose goal is l
   const action = asAgent(b.next(root));
   answer(action, { scopes: [{ label: 'nothing recorded', queries: ['a topic no recorded registry answers'] }] });
   b.run(root, ['submit', action.id], INSIDE_CLAUDE_CODE);
-  runStep(b.run, root, b.next(root));
+  const searching = runStep(b.run, root, b.next(root));
   assert.deepEqual(libraryOf(root).keys, []);
   assert.equal(typeof libraryOf(root).researched_at, 'string');
   assert.deepEqual(keptByTheSteps(root), []);
+  // No source was kept, so nothing is written for the tutorial, and the step does not say it wrote one.
+  assert.equal(exists(root, 'TUTORIAL.md'), false);
+  assert.doesNotMatch(searching.stdout, /wrote per-claim source provenance/);
+  assert.match(searching.stdout, /no source was kept/);
   const stop = asStop(b.next(root));
   assert.equal(stop.code, 'stopped_after_research');
 });
@@ -438,4 +450,126 @@ test('a scope chosen is searched under the queries the kept SCOPES.json holds, a
   runStep(b.run, root, search);
   assert.equal((readJson(root, 'research', 'CANDIDATES.json') as { scope: string }).scope, 'by hand');
   assert.equal(actionLines(root).filter((l) => l['kind'] === 'issued' && l['role'] === 'topic-disambiguator').length, 0, 'the scopes were not asked for again');
+});
+
+// ---- a scope answer that is no JSON ----
+
+test('in a terminal, a scope answer that is not JSON falls back to the topic as the one scope, says so, and research goes on', () => {
+  const b = bench({ RESEARCH_STEPS_SCOPES: 'prose' });
+  const root = paper();
+  // No one to ask: the topic is searched as the one scope, the evaluator judges what it found, and the sources are kept for the user.
+  const first = b.run(root, ['research']);
+  decision(first, 'research-candidates');
+  assert.match(first.stderr, /falling back to single-scope with topic as query/);
+  assert.equal(b.calls(), 2, 'the scopes were asked for once, and the evaluator once');
+  assert.deepEqual(readJson(root, 'research', 'SCOPES.json')['scopes'], [{ label: 'auto', queries: [RECORDED_QUERY] }]);
+  const found = readJson(root, 'research', 'CANDIDATES.json') as { scope: string; searched: string[] };
+  assert.deepEqual([found.scope, found.searched], ['auto', [RECORDED_QUERY]], 'the topic was searched');
+  assert.deepEqual(openActions(root), [], 'the action the unusable call left is closed');
+
+  // --yolo, typed here, keeps what the evaluator kept, and research is done.
+  const yolo = b.run(root, ['research', '--yolo']);
+  assert.equal(yolo.status, 0, yolo.stdout + yolo.stderr);
+  assert.deepEqual(libraryOf(root).keys.sort(), ['roe2019', 'wu2017']);
+  assert.equal(b.calls(), 2, 'no further model call');
+});
+
+// ---- an answer that was made good, or never reached the model, is not a stop ----
+
+/** Two answers to the scopes that cannot be used (a label given twice): the action fails, and the topic stands as the one scope. */
+function failedScopes(b: ReturnType<typeof bench>, root: string): void {
+  const twice = { scopes: [{ label: 'same', queries: ['a'] }, { label: 'same', queries: ['b'] }] };
+  for (const attempt of [1, 2]) {
+    const proposing = asAgent(b.next(root));
+    assert.deepEqual([proposing.role, proposing.attempt], ['topic-disambiguator', attempt]);
+    answer(proposing, twice);
+    const r = b.run(root, ['submit', proposing.id], INSIDE_CLAUDE_CODE);
+    assert.equal(r.status, attempt === 1 ? 0 : 1, r.stdout + r.stderr);
+  }
+}
+
+test('a topic disambiguator action that failed stops nothing once the intake it failed for has changed', () => {
+  const b = bench();
+  const root = paper();
+  failedScopes(b, root);
+  // The failure was made good: the topic stands as the one scope, and the stream goes on to the search.
+  assert.equal(readJson(root, 'research', 'SCOPES.json')['fallback'], true);
+  const search = b.next(root);
+  assert.deepEqual([search.type, (search as { verb?: string }).verb], ['run', 'research']);
+  // The intake changes, so the scopes are proposed again: that is work to hand out, not a stop on the earlier failure.
+  writeFileSync(join(root, '.paper', 'INTAKE.md'), `${INTAKE}Audience: a changed audience\n`);
+  assert.equal(asAgent(b.next(root)).role, 'topic-disambiguator');
+});
+
+test('a source evaluator action that failed stops nothing once new candidates are kept', () => {
+  const b = bench();
+  const root = paper();
+  searched(b, root);
+  for (const attempt of [1, 2]) {
+    const judging = asAgent(b.next(root));
+    assert.equal(judging.attempt, attempt);
+    answer(judging, { verdicts: [{ id: 'c1', keep: 'yes please', reason: 'in scope' }] });
+    b.run(root, ['submit', judging.id], INSIDE_CLAUDE_CODE);
+  }
+  assert.equal(asGate(b.next(root)).id, 'research-candidates', 'the failure was made good: the candidates go to the user');
+  // The registries are searched again: what was found, and what was made of it, is replaced.
+  for (const file of [['gates', 'research-candidates.json'], ['research', 'EVALUATION.json'], ['research', 'CANDIDATES.json']]) rmSync(join(root, '.paper', ...file));
+  runStep(b.run, root, b.next(root));
+  assert.equal(asAgent(b.next(root)).role, 'source-evaluator', 'the new candidates are judged');
+});
+
+// ---- an evaluation the candidates do not bear out ----
+
+test('an EVALUATION.json that says what its candidates do not bear out is not taken for a judgement, and the candidates are judged again', () => {
+  const b = bench();
+  const damaged = [
+    ['kept, and none kept', { outcome: 'kept', kept: [] }],
+    ['an id the candidates do not hold', { outcome: 'kept', kept: ['c9'] }],
+    ['an id kept twice', { outcome: 'kept', kept: ['c1', 'c1'] }],
+    ['kept none, and an id kept', { outcome: 'kept_none', kept: ['c1'] }],
+    ['unusable, and an id kept', { outcome: 'unusable', kept: ['c1'] }],
+    ['unjudged, and none kept', { outcome: 'unjudged', kept: [] }],
+  ] as const;
+  const root = paper();
+  searched(b, root);
+  const evaluation = join(root, '.paper', 'research', 'EVALUATION.json');
+  const sha = fileSha256(join(root, '.paper', 'research', 'CANDIDATES.json'));
+  for (const [what, body] of damaged) {
+    writeFileSync(evaluation, JSON.stringify({ $schemaVersion: 1, candidates_sha256: sha, ...body }));
+    // The decision it would open is not kept either, as when its record was lost.
+    assert.equal(asAgent(b.next(root)).role, 'source-evaluator', what);
+  }
+  // One that holds together is taken, and only the decision is kept again.
+  const whole = paper();
+  searched(b, whole);
+  writeFileSync(join(whole, '.paper', 'research', 'EVALUATION.json'), JSON.stringify({ $schemaVersion: 1, candidates_sha256: fileSha256(join(whole, '.paper', 'research', 'CANDIDATES.json')), outcome: 'kept', kept: ['c1'] }));
+  const again = b.next(whole);
+  assert.deepEqual([again.type, (again as { verb?: string }).verb], ['run', 'research']);
+});
+
+// ---- a decision whose record was lost ----
+
+test('inside Claude Code a lost scope decision is kept again by the step the stream hands out, which prints nothing of the scopes and exits 0', () => {
+  const b = bench();
+  const root = paper();
+  const proposing = asAgent(b.next(root));
+  answer(proposing, TWO_SCOPES);
+  b.run(root, ['submit', proposing.id], INSIDE_CLAUDE_CODE);
+  rmSync(join(root, '.paper', 'gates', 'research-scope.json'));
+  const kept = runStep(b.run, root, b.next(root));
+  assert.doesNotMatch(kept.stdout, /another reading|how_to_answer|"gate"/, 'the scopes are the stream\'s question to ask, not this step\'s to print');
+  assert.equal(asGate(b.next(root)).id, 'research-scope', 'the decision is asked next');
+});
+
+test('inside Claude Code a lost sources decision is kept again by the step the stream hands out, which prints nothing of the candidates and exits 0', () => {
+  const b = bench();
+  const root = paper();
+  searched(b, root);
+  const judging = asAgent(b.next(root));
+  answer(judging, { verdicts: [{ id: 'c1', keep: true, reason: 'in scope' }, { id: 'c2', keep: true, reason: 'in scope' }] });
+  b.run(root, ['submit', judging.id], INSIDE_CLAUDE_CODE);
+  rmSync(join(root, '.paper', 'gates', 'research-candidates.json'));
+  const kept = runStep(b.run, root, b.next(root));
+  assert.doesNotMatch(kept.stdout, /how_to_answer|"gate"|\bwu2017\b/, 'the candidates are the stream\'s question to ask, not this step\'s to print');
+  assert.equal(asGate(b.next(root)).id, 'research-candidates', 'the decision is asked next');
 });

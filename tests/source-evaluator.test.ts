@@ -180,7 +180,7 @@ test('an evaluator answer that still cannot be used keeps nothing on its own', a
   const kept = offered(root);
   assert.equal(kept.titles.length, 3);
   assert.deepEqual([kept.evaluated, kept.keptNone, kept.chosen], [false, false, []]);
-  assert.equal(readEvaluation(root, readCandidates(root)!.sha256)?.outcome, 'unusable');
+  assert.equal(readEvaluation(root, readCandidates(root)!)?.outcome, 'unusable');
 
   // An answer that is not JSON at all, or a call that fails, is no answer: it reaches the
   // caller, which keeps nothing (the tests below run both through the verb).

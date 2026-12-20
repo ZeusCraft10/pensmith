@@ -4,7 +4,8 @@
 //
 // The topic disambiguator proposes the scopes RESEARCH_STEPS_SCOPES holds (a
 // JSON array of `{label, queries}`); without it the two scopes of
-// tests/lib/research-script.ts. The source evaluator answers by
+// tests/lib/research-script.ts; and with the word `prose`, text that is no
+// JSON. The source evaluator answers by
 // RESEARCH_STEPS_KEEP: `all` (the default), `none`, `first` (c1 only), `prose`
 // (text that is no JSON) or `unknown` (a verdict for an id it was not shown).
 //
@@ -17,7 +18,10 @@ import { evaluationAnswer, scopesAnswer } from './research-script.js';
 import { installScriptedModel } from './scripted-model.js';
 
 installScriptedModel((req, step) => {
-  if (step === 'research') return scopesAnswer(JSON.parse(process.env['RESEARCH_STEPS_SCOPES'] ?? 'null') ?? undefined);
+  if (step === 'research') {
+    if (process.env['RESEARCH_STEPS_SCOPES'] === 'prose') return 'Here are three readings of the topic, each with a query to search.';
+    return scopesAnswer(JSON.parse(process.env['RESEARCH_STEPS_SCOPES'] ?? 'null') ?? undefined);
+  }
   if (step === 'evaluate') {
     const mode = process.env['RESEARCH_STEPS_KEEP'] ?? 'all';
     if (mode === 'prose') return 'Sure! I would keep all of them.';

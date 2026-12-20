@@ -9,8 +9,8 @@
 // no library entry.
 
 import { researchBinding } from './gate-binding.js';
-import { closeGate, openGate, writeGateArgs, type GateRecord } from './gates.js';
-import { dropFound, fallbackScopes, writeEvaluation, writeScopes, type CandidatesFile, type EvaluationFile, type Scope } from './research-store.js';
+import { closeGate, gateStillApplies, openGate, readGate, writeGateArgs, type GateName, type GateRecord } from './gates.js';
+import { dropFound, fallbackScopes, researchStep, writeEvaluation, writeScopes, type CandidatesFile, type EvaluationFile, type ResearchStep, type Scope } from './research-store.js';
 import { SourceCandidateSchema } from './schemas/source-candidate.js';
 import { z } from 'zod';
 
@@ -51,6 +51,34 @@ export function candidatesShown(kept: KeptCandidates): Record<string, unknown> {
   }));
   return { scope: kept.scope, evaluated: kept.evaluated, candidates };
 }
+
+/**
+ * The decision kept for `gate` while it is about the intake as it is and holds
+ * what its schema says: the one the user is to answer. Reads only. A decision
+ * that is not (it was made for an intake that has changed, or cannot be read)
+ * is not the user's to answer.
+ */
+export function waitingDecision<S extends z.ZodTypeAny>(root: string, gate: GateName, schema: S): { record: GateRecord; kept: z.infer<S> } | null {
+  const record = readGate(root, gate);
+  if (record === null) return null;
+  const kept = schema.safeParse(record.payload);
+  return kept.success && gateStillApplies(record, researchBinding(root)) ? { record, kept: kept.data as z.infer<S> } : null;
+}
+
+/**
+ * The step research is at: a decision kept for the user that still applies
+ * comes first (the command takes it before the files), else the step the
+ * files say is next. The command, its dry run and the question of whether it
+ * would ask a model all take it from here.
+ */
+export function researchStage(root: string): ResearchStep['step'] {
+  if (waitingDecision(root, 'research-candidates', KeptCandidatesSchema) !== null) return 'choose-sources';
+  if (waitingDecision(root, 'research-scope', ScopesKeptSchema) !== null) return 'choose-scope';
+  return researchStep(root).step;
+}
+
+/** Whether `stage` asks a model: it proposes the search scopes, or judges what was found. */
+export const asksAModel = (stage: ResearchStep['step']): boolean => stage === 'scopes' || stage === 'evaluate';
 
 /** Keep the choice among `scopes` for the user. `queries` is the `--queries` it is asked under, if one was given. */
 export function openScopeGate(root: string, scopes: Scope[], queries?: string): Promise<GateRecord> {
