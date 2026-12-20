@@ -300,11 +300,11 @@ test('estimate: a planned or writing section that already has a draft is priced 
 });
 
 test('estimate: a DRAFT.md that links out of .paper/ in a section the draft decides nothing for is priced as an ordinary draft would be, not as the empty projection', async () => {
-  // projectEstimate never throws: a read it refuses, a link out of .paper/,
-  // returned the empty projection, and the --yolo cost-cap pre-flight reads
-  // an empty projection as nothing to spend. A link in a verified section's
-  // DRAFT.md, which the estimate has no use for, switched the pre-flight off
-  // for the whole paper.
+  // A read the estimate refuses, a link out of .paper/, returned the empty
+  // projection, and the --yolo cost-cap pre-flight reads an empty projection
+  // as nothing to spend. A link in a verified section's DRAFT.md, which the
+  // estimate has no use for, switched the pre-flight off for the whole paper:
+  // the draft is not read where it decides nothing.
   const projectEstimate = await loadProject();
   for (const status of ['stub', 'written', 'verifying', 'verified']) {
     const plain = paperWith([status, 'planned']);
@@ -364,10 +364,12 @@ for (const kind of ['pipe', 'link'] as const) {
         const control = paperWith(statuses);
         const paper = paperWith(statuses);
         refuseReadOf(sectionDraft(where, `s${where}`, paper), kind);
-        for (const verb of [null, 'next', 'write']) {
-          const ask = (paperRoot: string): Promise<EstimateResult> => projectEstimate({ paperRoot, sessionCapUsd: 0.1, verb } as never);
-          assert.equal((await ask(control)).exceedsHalfCap, true, `section ${where}, ${verb}: without it the paper costs more than half the cap`);
-          await assert.rejects(ask(paper), refusalOf(kind), `section ${where}, ${verb}`);
+        // A bare `pensmith` starts at section 1, a whole-paper `write` drafts every section and `write 1` drafts section 1 alone;
+        // the estimate reads the draft of every planned or writing section, so each refuses a pipe or a link in any of them.
+        for (const [verb, n] of [[null, null], ['next', null], ['write', null], ['write', 1]] as const) {
+          const ask = (paperRoot: string): Promise<EstimateResult> => projectEstimate({ paperRoot, sessionCapUsd: 0.1, verb, n } as never);
+          assert.equal((await ask(control)).exceedsHalfCap, true, `section ${where}, ${verb} ${n}: without it the paper costs more than half the cap`);
+          await assert.rejects(ask(paper), refusalOf(kind), `section ${where}, ${verb} ${n}`);
         }
       }
     });
