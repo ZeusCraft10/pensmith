@@ -244,6 +244,25 @@ test('an engine command that was refused is a failure unless an engine command r
   assert.match(w.warnings.join('\n'), /Read "\/somewhere\/else\.md" was refused and nothing recovered it/);
 });
 
+test('an engine command that ran and exited non-zero after a refusal is a recovery, and a second refused one is not', () => {
+  const command = String(calls(copy().messages).find((c) => c.name === 'Bash')!.input['command']);
+  const denial = (id: string, line: string) => ({ tool_name: 'Bash', tool_use_id: id, tool_input: { command: line } });
+
+  // `verify` exits 2 on a source that could not be checked and `outline` exits 3 when it keeps a table: the tool result says so with `is_error`, and the permission system let the call through.
+  const exitedNonZero = copy();
+  exitedNonZero.messages.splice(-1, 0, ...bashCall('toolu_refused', `cd /tmp && ${command} verify 1`, 'denied', true), ...bashCall('toolu_verify', `${command} verify 1`, 'Exit code 2\n{"verdict":"UNRESOLVED"}', true));
+  Object.assign(exitedNonZero.messages.at(-1)!, { permission_denials: [denial('toolu_refused', `cd /tmp && ${command} verify 1`)] });
+  const v = verdict(exitedNonZero);
+  assert.deepEqual(v.failures, [], 'a command the permission system let through is the loop going on, whatever it exited with');
+  assert.match(v.warnings.join('\n'), /was refused and a later engine command ran/);
+
+  // A later engine command that was refused too is no recovery: only the refusals the result lists are told apart from a command that ran.
+  const refusedTwice = copy();
+  refusedTwice.messages.splice(-1, 0, ...bashCall('toolu_refused', `cd /tmp && ${command} verify 1`, 'denied', true), ...bashCall('toolu_refused_again', `cd /tmp && ${command} next --json`, 'denied', true));
+  Object.assign(refusedTwice.messages.at(-1)!, { permission_denials: [denial('toolu_refused', `cd /tmp && ${command} verify 1`), denial('toolu_refused_again', `cd /tmp && ${command} next --json`)] });
+  assert.match(verdict(refusedTwice).failures.join('\n'), /an engine command was refused and the session never ran one afterwards/);
+});
+
 // ---- the work folders, on any system's paths ----
 
 const WINDOWS_ROOT = 'C:\\Users\\student\\paper';

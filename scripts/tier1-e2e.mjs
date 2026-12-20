@@ -354,7 +354,10 @@ export function checkLoop({ messages, actions, egress }) {
   // What the permission system refused.
   const denials = results.flatMap((r) => r.permission_denials ?? []);
   // An engine command that was refused is recovered only by an engine command that ran afterwards: any other Bash call that ran is not the step.
-  const ranEngine = (c) => c.main && c.name === 'Bash' && ENGINE_ANYWHERE.test(String(c.input.command ?? '')) && c.result !== null && !c.isError;
+  // A refused call also comes back with `is_error`, so what tells a command that ran from one that was refused is the list of refusals, and not the flag:
+  // `verify` exits 2 and `outline` exits 3 as normal steps, and the loop has gone on when they ran.
+  const refusedIds = new Set(denials.map((d) => d.tool_use_id));
+  const ranEngine = (c) => c.main && c.name === 'Bash' && ENGINE_ANYWHERE.test(String(c.input.command ?? '')) && c.result !== null && !refusedIds.has(c.id);
   const refusedEngine = (d) => d.tool_name === 'Bash' && ENGINE_ANYWHERE.test(String(d.tool_input?.command ?? ''));
   // Any other refusal is recovered when the same tool ran again afterwards and was let through.
   const recovered = (d) => {
