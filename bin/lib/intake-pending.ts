@@ -82,6 +82,24 @@ export function answersKey(assignment: string): string | null {
   return base ? sha256(base) : null;
 }
 
+/** The question `v` is when it is one of the six as pensmith keeps it. The file is in the user's folder, so each entry is checked again. */
+function keptQuestion(v: unknown): Question | null {
+  if (v === null || typeof v !== 'object') return null;
+  const q = v as Record<string, unknown>;
+  const id = QUESTION_IDS.find((x) => x === q['id']);
+  if (id === undefined || typeof q['question'] !== 'string' || typeof q['suggested'] !== 'string') return null;
+  const options = Array.isArray(q['options']) && q['options'].every((o) => typeof o === 'string') ? { options: q['options'] as string[] } : {};
+  return { id, question: q['question'], suggested: q['suggested'], ...options };
+}
+
+/** The six questions among the entries `v` holds, one for each, in order; null when one of them is missing or unusable. An entry that is no question is left out. */
+function keptQuestions(v: unknown): Question[] | null {
+  if (!Array.isArray(v)) return null;
+  const found = v.map(keptQuestion).filter((q): q is Question => q !== null);
+  const six = QUESTION_IDS.map((id) => found.find((q) => q.id === id));
+  return six.every((q): q is Question => q !== undefined) ? six : null;
+}
+
 /**
  * What an earlier run kept for `assignment` (null: no assignment yet), or null
  * (none, another assignment, or a file pensmith cannot use). The questions are
@@ -92,11 +110,7 @@ export function answersKey(assignment: string): string | null {
 export function readPending(cwd: string, assignment: string | null): Pending | null {
   const v = readPendingJson(cwd);
   if (v === null) return null;
-  let questions: Question[] | null = null;
-  if (assignment !== null && v['assignment_sha256'] === sha256(assignment) && Array.isArray(v['questions'])) {
-    const kept = v['questions'] as Question[];
-    if (QUESTION_IDS.every((id) => kept.some((q) => q?.id === id))) questions = kept;
-  }
+  const questions = assignment !== null && v['assignment_sha256'] === sha256(assignment) ? keptQuestions(v['questions']) : null;
   const answersCount =
     'answers_key' in v
       ? v['answers_key'] === null || (assignment !== null && v['answers_key'] === answersKey(assignment))

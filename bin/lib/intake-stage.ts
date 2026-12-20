@@ -47,7 +47,7 @@ export type IntakeStage =
 function unanswered(pending: Pending & { questions: Question[] }): Question[] {
   const discipline = pending.answers['discipline'];
   return pending.questions
-    .filter((q) => !(QUESTION_IDS as readonly string[]).includes(q.id) || pending.answers[q.id as QuestionId] === undefined)
+    .filter((q) => pending.answers[q.id as QuestionId] === undefined)
     .map((q) => (q.id === 'counterargument' && !q.suggested && typeof discipline === 'string' ? { ...q, suggested: presetCounterargument(discipline) } : q));
 }
 

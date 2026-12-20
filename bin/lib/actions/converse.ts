@@ -69,8 +69,17 @@ type ConverseQuestion = ConverseAction['questions'][number];
 /** The one question that asks for the assignment, in the words `new` has always used for it. */
 const ASSIGNMENT_QUESTION: ConverseQuestion = { id: 'assignment', text: 'What is the assignment prompt? (paste it in full)', kind: 'text' };
 
-/** The longest wording of a model's that is shown as a question. */
-const WORDING_MAX = 200;
+/** The longest suggestion for a topic or an audience that is offered. */
+const SUGGESTION_MAX = 200;
+
+/**
+ * `text` as it is when it is one plain line of at most `max` characters, else
+ * null. No control, format or line-separating character is plain: those are
+ * how a line comes to look like several, or to hold what nobody sees.
+ */
+function plainLine(text: string, max: number): string | null {
+  return text !== '' && text.length <= max && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(text) ? text : null;
+}
 
 /** The answers a choice is limited to. */
 function optionsOf(id: QuestionId): readonly string[] | null {
@@ -87,19 +96,31 @@ function optionsOf(id: QuestionId): readonly string[] | null {
 }
 
 /**
- * `q` as the action asks it. The clarifier's wording is a model's text that
- * the session reads, so it is used only as one plain line; anything else is
- * asked in pensmith's own words. A suggestion is offered only when it is an
- * answer that would be taken, and is never an answer itself.
+ * The suggestion the clarifier made for question `id`, as the action offers
+ * it, or null when none can be. The clarifier read the assignment, which is
+ * someone else's text, and its reply is a model's, so nothing of it is the
+ * engine's own words: a choice or a number is offered as the value pensmith
+ * read from the suggestion (what follows it is not part of the answer), and
+ * the free text of a topic or an audience only as one plain line. It is an
+ * offer and never an answer.
+ */
+function suggestionFor(id: QuestionId, suggested: unknown): string | null {
+  if (typeof suggested !== 'string') return null;
+  const answer = checkAnswer(id, suggested);
+  if (!answer.ok) return null;
+  return id === 'topic' || id === 'audience' ? plainLine(suggested.trim(), SUGGESTION_MAX) : String(answer.value);
+}
+
+/**
+ * `q` as the action asks it: in pensmith's own words, whatever the clarifier
+ * worded the question as (a question's text is what the session reads as the
+ * engine's), with the suggestion the clarifier made for it.
  */
 function asked(q: Question): ConverseQuestion {
   const id = q.id as QuestionId;
-  const worded = typeof q.question === 'string' ? q.question.trim() : '';
-  const text = worded !== '' && worded.length <= WORDING_MAX && !/[\u0000-\u001f\u007f]/.test(worded) ? worded : DEFAULT_QUESTIONS[id];
   const options = optionsOf(id);
-  const suggested = typeof q.suggested === 'string' ? q.suggested.trim() : '';
-  const suggestion = suggested !== '' && checkAnswer(id, suggested).ok ? suggested : null;
-  return { id, text, kind: options === null ? 'text' : 'choice', ...(options === null ? {} : { options: [...options] }), ...(suggestion === null ? {} : { suggestion }) };
+  const suggestion = suggestionFor(id, q.suggested);
+  return { id, text: DEFAULT_QUESTIONS[id], kind: options === null ? 'text' : 'choice', ...(options === null ? {} : { options: [...options] }), ...(suggestion === null ? {} : { suggestion }) };
 }
 
 /** The file the answers to the action whose work folder is named by `token` are written to. */
