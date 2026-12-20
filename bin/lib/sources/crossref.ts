@@ -71,6 +71,13 @@ const CSL_TYPE: Readonly<Record<string, string>> = {
 };
 
 /**
+ * The texts of a field Crossref sends as a string or a list, as the entry holds
+ * them (`registryText`), without the ones that are blank once decoded: a
+ * container title of "&nbsp;" is no container title.
+ */
+const texts = (field: unknown): string[] => allStrings(field).map(registryText).filter((t) => t !== '');
+
+/**
  * The work's container and the book series it is in. A part of a book (by its
  * CSL type `cslType`) with several container titles is in its volume, the
  * last, and the series is the first: for one in a book series, Crossref lists
@@ -78,8 +85,7 @@ const CSL_TYPE: Readonly<Record<string, string>> = {
  * "Medical Image Computing and Computer-Assisted Intervention – MICCAI 2015"]).
  * Any other work's container is its first title.
  */
-function containers(item: CrossrefItem, cslType: string): { container_title?: string; collection_title?: string } {
-  const titles = allStrings(item['container-title']).map(registryText);
+function containers(titles: readonly string[], cslType: string): { container_title?: string; collection_title?: string } {
   if (isPartOfBook(cslType) && titles.length > 1) {
     return { container_title: titles[titles.length - 1]!, collection_title: titles[0]! };
   }
@@ -99,14 +105,13 @@ function parseYear(item: CrossrefItem): number | undefined {
 export function candidateFromCrossref(item: CrossrefItem): SourceCandidate | null {
   const doi = typeof item.DOI === 'string' ? item.DOI : undefined;
   if (!doi) return null;
-  const main = Array.isArray(item.title)
+  const main = registryText(Array.isArray(item.title)
     ? (item.title[0] ?? '').toString()
-    : String(item.title ?? '');
+    : String(item.title ?? ''));
   if (!main) return null;
   // Crossref keeps a subtitle in a field of its own; a work is cited by its
   // whole title, which is what Pass 1 compares the entry with.
-  const subtitle = firstString(item.subtitle);
-  const title = titleWithSubtitle(registryText(main), subtitle === undefined ? undefined : registryText(subtitle));
+  const title = titleWithSubtitle(main, texts(item.subtitle)[0]);
 
   // Crossref gives family and given names; an organization author has only a
   // name, kept whole so a consortium paper is not dropped.
@@ -117,10 +122,11 @@ export function candidateFromCrossref(item: CrossrefItem): SourceCandidate | nul
   const authors = (names.length > 0 ? names : editors).map(displayName);
 
   const year = parseYear(item);
-  const publisher = firstString(item.publisher);
+  const publisher = texts(item.publisher)[0];
+  const containerTitles = texts(item['container-title']);
   const isbn = (item.ISBN ?? []).map((i) => normalizeIsbn(i)).find((i): i is string => i !== null);
   const arxiv = arxivFromDoi(doi);
-  const cslType = isOtherTypedChapter(item.type, allStrings(item['container-title']).length > 0, isbn !== undefined)
+  const cslType = isOtherTypedChapter(item.type, containerTitles.length > 0, isbn !== undefined)
     ? 'chapter'
     : CSL_TYPE[item.type ?? ''] ?? 'document';
 
@@ -137,12 +143,12 @@ export function candidateFromCrossref(item: CrossrefItem): SourceCandidate | nul
     ...(arxiv ? { arxiv } : {}),
     ...(isbn ? { isbn } : {}),
     csl_type: cslType,
-    ...containers(item, cslType),
+    ...containers(containerTitles, cslType),
     ...definedFields({
       volume: firstString(item.volume),
       issue: firstString(item.issue),
       page: firstString(item.page),
-      publisher: publisher === undefined ? undefined : registryText(publisher),
+      publisher,
     }),
     retracted: false,
     last_verified: new Date().toISOString(),

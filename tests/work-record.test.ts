@@ -8,6 +8,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { registryText, titleWithSubtitle, wholeTitle } from '../bin/lib/sources/work-record.js';
+import { matchTitle } from '../bin/lib/verify/work-match.js';
 
 test('titleWithSubtitle: the title and its subtitle, joined as one whole title', () => {
   assert.equal(titleWithSubtitle('XGBoost', 'A Scalable Tree Boosting System'), 'XGBoost: A Scalable Tree Boosting System');
@@ -50,4 +51,40 @@ test('registryText: a "<" that opens a tag stays a reference, a "<" that compare
   assert.equal(registryText('&lt;math&gt;&lt;mi&gt;x&lt;/mi&gt;&lt;/math&gt;'), '&lt;math&gt;&lt;mi&gt;x&lt;/mi&gt;&lt;/math&gt;');
   assert.equal(registryText('Effects at P &lt; 0.05'), 'Effects at P < 0.05');
   assert.equal(registryText('x&lt;0.5 and y &gt; 2'), 'x<0.5 and y > 2');
+});
+
+// A numeric reference is inert text until it is decoded, and a decoded one can
+// be a terminal's escape sequence or a character that reorders what is shown.
+// A stored title is printed by `add` and written to the library and the bib.
+test('registryText: a control or bidi-override character, typed or as a reference, is dropped', () => {
+  assert.equal(registryText('&#27;[31mX &#8238;Y &#7;'), '[31mX Y');
+  assert.equal(registryText('a\u001b[2Jb\u0007c\u0085d\u007fe\u009bf'), 'a[2Jbcdef');
+  for (const cp of [0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069]) {
+    assert.equal(registryText(`a${String.fromCodePoint(cp)}b`), 'ab', cp.toString(16));
+    assert.equal(registryText(`a&#x${cp.toString(16)};b`), 'ab', cp.toString(16));
+  }
+  // Spacing controls are spacing; the joiners and direction marks that real text holds stay.
+  assert.equal(registryText('a\tb\nc\rd'), 'a b c d');
+  assert.equal(registryText('a\u200db\u200cc\u200ed\u200f'), 'a\u200db\u200cc\u200ed\u200f');
+});
+
+test('titleWithSubtitle: a subtitle is skipped only when the title already ends with its words', () => {
+  // The same letters at the end of a longer word are not the same words.
+  assert.equal(titleWithSubtitle('Cyberbullying', 'Bullying'), 'Cyberbullying: Bullying');
+  assert.equal(titleWithSubtitle('Smalltalk in Practice', 'Practice'), 'Smalltalk in Practice');
+  assert.equal(titleWithSubtitle('Smalltalk', 'Talk'), 'Smalltalk: Talk');
+  // Several words, all of them.
+  assert.equal(titleWithSubtitle('The Art of Programming', 'of Programming'), 'The Art of Programming');
+  assert.equal(titleWithSubtitle('The Art of Programming', 'Art of Programmings'), 'The Art of Programming: Art of Programmings');
+  // A subtitle with no word in it (punctuation, a symbol) is not a subtitle.
+  assert.equal(titleWithSubtitle('Why', '?'), 'Why');
+  assert.equal(titleWithSubtitle('Why', '...'), 'Why');
+});
+
+test('titleWithSubtitle: an entry with another subtitle is not matched with a title the join shortened', () => {
+  // The record's whole title is "Cyberbullying: Bullying". Cut to "Cyberbullying",
+  // it paired with the main title of an entry whose subtitle is a different one.
+  const record = { title: 'Cyberbullying', subtitle: 'Bullying' };
+  assert.equal(matchTitle('Cyberbullying: Prevention', record).ok, false);
+  assert.equal(matchTitle('Cyberbullying: Bullying', record).ok, true);
 });
