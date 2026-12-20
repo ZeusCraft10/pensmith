@@ -10,7 +10,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import fs, { closeSync, constants as fsConstants, mkdirSync, mkdtempSync, openSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import net from 'node:net';
@@ -23,20 +23,19 @@ import { readAssignment } from '../bin/lib/intake-record.js';
 import { runCli, type CliRun } from './lib/export-fixture.js';
 import { hookInput, runHook } from './lib/hook.js';
 import { INTAKE_ANSWERS_JSON } from './lib/intake-answers.js';
+import { makePipe, POSIX } from './lib/named-pipe.js';
 import { paper } from './lib/paper-stages.js';
 import { citingDraft, VISIBLE_ISLANDS_BIB, writtenSection } from './lib/verify-cli.js';
 
 // A run that outlives this was stuck in a blocking open. mkfifo is part of the
 // base system on Linux and macOS; Windows has no such pipe in a folder.
 const LIMIT_MS = 15_000;
-const POSIX = { skip: process.platform === 'win32' ? 'a named pipe in a folder is a POSIX facility' : false };
 
 /** Replace `.paper/<name>` of the paper at `root` with a named pipe nobody reads or writes. */
 function pipeAt(root: string, name: string): string {
   const file = join(root, '.paper', name);
   rmSync(file, { force: true });
-  const r = spawnSync('mkfifo', [file]);
-  assert.equal(r.status, 0, `mkfifo: ${r.stderr}`);
+  makePipe(file);
   return file;
 }
 
@@ -131,7 +130,7 @@ test('a pipe at EGRESS.log: the request that cannot be logged is not sent, the r
 test('a pipe is still read where the user names one outside .paper/: --from takes an assignment from a named pipe', POSIX, () => {
   const root = mkdtempSync(join(tmpdir(), 'pensmith-not-a-file-from-'));
   const fifo = join(root, 'assignment.fifo');
-  assert.equal(spawnSync('mkfifo', [fifo]).status, 0);
+  makePipe(fifo);
   // The writer waits for the CLI to open the pipe for reading, in a process of its own.
   const writer = spawn('sh', ['-c', 'printf "%s\\n" "$ASSIGNMENT" > "$FIFO"'], {
     env: { ...process.env, FIFO: fifo, ASSIGNMENT: 'Write a 2000-word essay on the migration of lapwings.' },

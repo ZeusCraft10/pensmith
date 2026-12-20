@@ -13,12 +13,7 @@
 // The refusal itself lives in the dispatcher; this module only computes
 // `exceedsHalfCap`. Any failure to read the paper (no STATE.json, a corrupt
 // one, an unreadable runtime.json) gives the empty projection, so the
-// pre-flight can never crash a command. A read the paper's files refuse (a
-// link out of .paper/, a pipe where a file belongs: PaperLinkError) is thrown
-// instead: an empty projection reads as nothing to spend, and the --yolo
-// pre-flight would let a paid run through over the cap the same paper is
-// refused at without the link. The dispatcher reports it as every step's
-// refusal is, with exit 2 and one line.
+// pre-flight does not crash a command; only a refused read (PaperLinkError) is thrown.
 
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -212,6 +207,7 @@ export async function projectEstimate(args: {
     const cap = args.sessionCapUsd ?? DEFAULT_COST_CAP_USD;
     return { rows, totalUsd, exceedsHalfCap: totalUsd > cap * 0.5 };
   } catch (e) {
+    // A refused read must not read as an empty projection, which the --yolo pre-flight takes for nothing to spend.
     if (e instanceof PaperLinkError) throw e;
     return empty;
   }
