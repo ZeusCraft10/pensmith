@@ -188,6 +188,27 @@ test('Pass 1: a spaced-out subscript does not let another number through', async
   }
 });
 
+test('Pass 1: a roman numeral an entry adds after a long word is another title, not that word set apart', async () => {
+  // "tuneable" + "V" reads as "tuneablev", one letter off "tuneable", which the
+  // alignment forgives as a slip in a word this long; the V is a number the
+  // record does not have.
+  const ribeiro = SPACED_SUBSCRIPTS.find((x) => x.key === 'ribeiro2009')!;
+  const ullah = SPACED_SUBSCRIPTS.find((x) => x.key === 'ullah2026')!;
+  for (const [w, title] of [
+    [ribeiro, 'Optimization performance of a CO2 pulsed tuneable V laser'],
+    [ribeiro, 'Optimization performance of a {CO}$_2$ pulsed tuneable V laser'],
+    [ullah, 'Enhancing Partial I Discharge Diagnostics in C4F7N-Mixture, CO2 and Technical Air: A Simultaneous Measurement Approach'],
+    [ullah, 'Enhancing Partial Discharge Diagnostics in C4F7N-Mixture, CO2 and Technical Air: A Simultaneous Measurement X Approach'],
+  ] as const) {
+    const r = await verdict(entry('article', w.key, { ...w.fields, title }));
+    assert.equal(r.verdict, 'MIS-CITED', `${title}: ${r.reason}`);
+    assert.match(r.reason, /title is not the one Crossref gives/);
+  }
+  // The same words without the numeral are the record's title.
+  const r = await verdict(entry('article', ribeiro.key, { ...ribeiro.fields, title: 'Optimization performance of a CO2 pulsed tuneable laser' }));
+  assert.equal(r.verdict, 'OK', r.reason);
+});
+
 test('Pass 1: the title a library stores or OpenAlex prints for the same work, with the subscript on one line, is OK', async () => {
   // The library keeps a registry's title on one line ("CO <sub>2</sub> laser
   // polishing"), and OpenAlex prints "CO 2 laser polishing". Each is the same

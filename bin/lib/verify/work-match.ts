@@ -411,15 +411,18 @@ function titleNumbers(t: string[]): string {
   return t.map(wordKey).filter((k) => /^\d+$/.test(k)).sort().join(' ');
 }
 
-/** What a title's numbers amount to: how many it states of each, and how many of those follow a word. */
-type NumberTally = Map<string, { stated: number; afterWord: number }>;
+/**
+ * What a title's numbers amount to: how many it states of each value, and the
+ * key of each word-and-number it prints apart ("co" and "2" as "co2").
+ */
+type NumberTally = Map<string, { stated: number; joins: string[] }>;
 
 /**
- * The numbers of a title by value, and how many of each stand right after a
- * word that ends in a letter and is not a stopword: "CO 2", "Part II". A
- * registry may print such a number inside the word ("CO2", "PartII"), and an
- * entry may too. A number after a stopword or at the start ("from 2020",
- * "2020 vision") is not part of any word's spelling.
+ * The numbers of a title by value, and the joined key of each one that stands
+ * right after a word that ends in a letter and is not a stopword: "CO 2",
+ * "Part II". A registry may print such a number inside the word ("CO2",
+ * "PartII"), and an entry may too. A number after a stopword or at the start
+ * ("from 2020", "2020 vision") is not part of any word's spelling.
  */
 function numberTally(t: string[]): NumberTally {
   const tally: NumberTally = new Map();
@@ -427,26 +430,27 @@ function numberTally(t: string[]): NumberTally {
     const value = wordKey(word);
     if (!/^\d+$/.test(value)) return;
     const before = t[i - 1];
-    const counts = tally.get(value) ?? { stated: 0, afterWord: 0 };
+    const counts = tally.get(value) ?? { stated: 0, joins: [] };
     counts.stated++;
-    if (before !== undefined && /\p{L}$/u.test(before) && !TITLE_STOPWORDS.has(before)) counts.afterWord++;
+    if (before !== undefined && /\p{L}$/u.test(before) && !TITLE_STOPWORDS.has(before)) counts.joins.push(wordKey(before + word));
     tally.set(value, counts);
   });
   return tally;
 }
 
 /**
- * How many numbers `x` states that `y` does not, and how many of those do not
- * follow a word, so that `y` cannot have printed them inside one.
+ * How many numbers `x` states that `y` does not, and how many of those `y`
+ * cannot have printed inside a word: the other title has no word whose key is
+ * that of the number and the word before it.
  */
-function numbersOnlyIn(x: NumberTally, y: NumberTally): { count: number; loose: number } {
+function numbersOnlyIn(x: NumberTally, y: NumberTally, yKeys: ReadonlySet<string>): { count: number; loose: number } {
   let count = 0;
   let loose = 0;
-  for (const [value, { stated, afterWord }] of x) {
+  for (const [value, { stated, joins }] of x) {
     const over = stated - (y.get(value)?.stated ?? 0);
     if (over <= 0) continue;
     count += over;
-    loose += Math.max(0, over - afterWord);
+    loose += Math.max(0, over - joins.filter((key) => yKeys.has(key)).length);
   }
   return { count, loose };
 }
@@ -455,15 +459,18 @@ function numbersOnlyIn(x: NumberTally, y: NumberTally): { count: number; loose: 
  * Whether two titles whose words all match differ in their numbers only
  * because one prints a number apart from its word ("CO 2") and the other
  * inside it ("CO2"). Tokens that differ ("CO2", "CO3") never reach this, as
- * the alignment already counts them unmatched; it holds only for a number the
- * other title has no counterpart for at all, and only one side may have such
- * numbers: "CO 2" against "CO 3" is another title.
+ * the alignment already counts them unmatched. The alignment also pairs a word
+ * and a numeral that follows it with the bare word when the word is long
+ * enough to forgive a slip ("annexin" and "v" with "annexin"), so the number is
+ * set apart only when the other title holds the very word it would make, key
+ * for key ("annexinv"). Only one side may have such numbers: "CO 2" against
+ * "CO 3" is another title.
  */
 function numbersSetInWords(a: string[], b: string[]): boolean {
   const ta = numberTally(a);
   const tb = numberTally(b);
-  const onlyA = numbersOnlyIn(ta, tb);
-  const onlyB = numbersOnlyIn(tb, ta);
+  const onlyA = numbersOnlyIn(ta, tb, new Set(b.map(wordKey)));
+  const onlyB = numbersOnlyIn(tb, ta, new Set(a.map(wordKey)));
   if (onlyA.count > 0 && onlyB.count > 0) return false;
   return onlyA.loose === 0 && onlyB.loose === 0;
 }

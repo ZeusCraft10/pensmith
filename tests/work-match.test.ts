@@ -172,6 +172,44 @@ test('titles: a number set apart from its word ("CO 2") is that word\'s number, 
   assert.ok(!sameWholeTitle('Photocatalytic reduction of CO', 'Photocatalytic reduction of CO 2'));
 });
 
+test('titles: a roman numeral added to or left out of a long word is another title, not that word set apart', () => {
+  // The alignment pairs "annexin" + "v" with "annexin" (one letter added to a
+  // word of seven letters or more is a slip it forgives), but the V is a
+  // number the other title does not hold, so these are different works.
+  const pairs = [
+    ['Annexin V binding in apoptotic cells', 'Annexin binding in apoptotic cells'],
+    ['Complex I deficiency in mitochondria', 'Complex deficiency in mitochondria'],
+    ['Elizabeth I and her court', 'Elizabeth and her court'],
+    ['Lectures on physics, Chapter I', 'Lectures on physics, Chapter'],
+    ['Generation X at work', 'Generation at work'],
+    ['Collagen I and collagen V', 'Collagen and collagen'],
+    ['The reign of Richard I', 'The reign of Richards'],
+    ['Windows 7 security', 'Windows security'],
+  ] as const;
+  for (const [withNumber, without] of pairs) {
+    assert.ok(!titleOk(withNumber, without), `${withNumber} / ${without}`);
+    assert.ok(!titleOk(without, withNumber), `${without} / ${withNumber}`);
+    assert.ok(!sameWholeTitle(withNumber, without), `${withNumber} / ${without}`);
+    assert.ok(!sameWholeTitle(without, withNumber), `${without} / ${withNumber}`);
+    // A score under one half says the words agree and the number does not.
+    assert.ok(matchTitle(withNumber, { title: without }).score <= 0.5, `${withNumber} / ${without}`);
+  }
+  // The same numeral printed inside the word is the word set apart.
+  for (const [apart, inside] of [
+    ['Annexin V binding in apoptotic cells', 'AnnexinV binding in apoptotic cells'],
+    ['Complex I deficiency in mitochondria', 'ComplexI deficiency in mitochondria'],
+    ['Generation X at work', 'GenerationX at work'],
+  ] as const) {
+    assert.ok(titleOk(apart, inside), `${apart} / ${inside}`);
+    assert.ok(titleOk(inside, apart), `${inside} / ${apart}`);
+    assert.ok(sameWholeTitle(apart, inside), `${apart} / ${inside}`);
+    assert.ok(sameWholeTitle(inside, apart), `${inside} / ${apart}`);
+  }
+  // Another numeral is another title, inside the word or apart from it.
+  assert.ok(!titleOk('Annexin V binding in apoptotic cells', 'AnnexinX binding in apoptotic cells'));
+  assert.ok(!titleOk('Annexin X binding in apoptotic cells', 'AnnexinV binding in apoptotic cells'));
+});
+
 test('titles: a number still tells titles apart when it stands apart from its word', () => {
   // The same numbers on both sides, wherever each is printed, and a number
   // that differs is another title, whether or not it is set against a word.
