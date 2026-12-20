@@ -868,6 +868,13 @@ async function dispatchArgv(argv: string[]): Promise<void> {
     }
     const words = dispatcherFlags(read);
     if (printedVersion(read.typed, words)) return;
+    // Only words after `--` can be left (any other would be the command word), and bare pensmith takes none.
+    const [stray] = read.positionals;
+    if (stray !== undefined && !wantsHelp(words)) {
+      process.stderr.write(`${surplusWordMessage(null, stray, [])}\n`);
+      process.exitCode = EXIT_REFUSED;
+      return;
+    }
     argv = [...globalsOn(read.globals), ...words];
   }
 

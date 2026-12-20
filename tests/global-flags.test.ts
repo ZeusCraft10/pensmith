@@ -331,3 +331,14 @@ test('the words the commands take are still taken: two for ack, three for gate, 
   assertSurplus(runCli(['next', '--json', 'junk'], root), 'next', 'junk', 'pensmith next --json junk');
   assertSurplus(runCli(['next', '--json', '--redo', '1', 'junk'], root), 'next', 'junk', 'pensmith next --json --redo 1 junk');
 });
+
+test('bare pensmith takes no word either: a word left after -- is refused, and the next step is not run', () => {
+  const root = paper();
+  const before = fileHashes(join(root, '.paper'));
+  const r = runCli(['--', '-x'], root);
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.equal(r.stdout, '');
+  assert.match(r.stderr, /^pensmith: '-x' is not a word pensmith takes/, r.stderr);
+  assert.equal(r.stderr.trimEnd().split('\n').length, 1, r.stderr);
+  assert.deepEqual(fileHashes(join(root, '.paper')), before, 'the next step (a compile) was not run');
+});
