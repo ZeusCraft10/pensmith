@@ -73,7 +73,7 @@
 // reuses it, so nothing does a raw unguarded parse of a PLAN.md.
 
 import { existsSync } from 'node:fs';
-import { PaperLinkError, readFileGuardedSync, readFileOrNullSync } from './atomic-write.js';
+import { PaperIsAFolderError, PaperLinkError, readFileGuardedSync, readFileOrNullSync } from './atomic-write.js';
 import { join } from 'node:path';
 import { hasAnsweredAction } from './actions/records.js';
 import { loadState, StateNotFoundError } from './state.js';
@@ -280,9 +280,7 @@ export function sectionVerb(status: string, hasDraft = false): 'plan' | 'write' 
 export function sectionDraftIsAuthors(paperRoot: string, n: number, slug: string): boolean {
   const file = sectionDraft(n, slug, paperRoot);
   const text = readFileOrNullSync(file, 'utf8');
-  if (text === null && isFolder(file)) {
-    throw new PaperLinkError(file, file, 'read', `refused to read ${file}: it is a folder, not a file, so no draft can be kept there. Move or remove it.`);
-  }
+  if (text === null && isFolder(file)) throw new PaperIsAFolderError(file);
   return isAuthorDraft(text) && !hasAnsweredAction(paperRoot, 'section-drafter', sectionFolderName(n, slug, paperRoot), false);
 }
 

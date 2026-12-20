@@ -44,22 +44,28 @@ export interface CommandOptions {
   valued: ReadonlySet<string>;
   /** Each option as `--help` shows it, for the error that lists them. */
   shown: readonly string[];
+  /** The command's positional arguments, as the usage shows them: `<source>` when it is needed, `[n]` when it is not. */
+  takes: readonly string[];
 }
 
-/** The options `def` declares (positional arguments are not options). */
+/** The options `def` declares, and apart from them the positional arguments it takes. */
 export function commandOptions(def: ArgsDef): CommandOptions {
   const switches = new Set<string>();
   const valued = new Set<string>();
   const shown: string[] = [];
+  const takes: string[] = [];
   for (const [name, arg] of Object.entries(def)) {
-    if (arg.type === 'positional') continue;
+    if (arg.type === 'positional') {
+      takes.push(arg.required === false ? `[${name}]` : `<${name}>`);
+      continue;
+    }
     const aliases = 'alias' in arg && arg.alias !== undefined ? [arg.alias].flat() : [];
     const names = [name, ...aliases].flatMap(spellings);
     for (const n of names) (arg.type === 'boolean' ? switches : valued).add(n);
     // A switch that is on unless turned off is typed as --no-<name>.
     shown.push(arg.type === 'boolean' && arg.default === true ? `--no-${kebab(name)}` : `--${kebab(name)}`);
   }
-  return { switches, valued, shown };
+  return { switches, valued, shown, takes };
 }
 
 /** What a typed switch value means: on, off, or null for a value that is neither. */
@@ -89,15 +95,21 @@ export interface FlagsRead {
 /**
  * Why the words were refused: a flag the command does not take, a switch with
  * a value it cannot mean, or a word that starts with a dash that only looks
- * like `--` (`flag` is the ASCII spelling it looks like).
+ * like `--` (lookalikeFlag gives the flag it looks like).
  */
 export type FlagProblem =
   | { kind: 'unknown'; flag: string }
   | { kind: 'value'; message: string }
-  | { kind: 'dash'; word: string; flag: string | null };
+  | { kind: 'dash'; word: string };
 
-/** The first character of a word typed with the dash of a word processor: hyphens, dashes, the horizontal bar, the minus sign, the small and full-width hyphens. */
-const DASH_LOOKALIKE = /^[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]/;
+/** The dashes of a word processor or a phone: hyphens, dashes, the horizontal bar, the minus sign, the small and full-width hyphens. */
+const DASHES = '\\u2010-\\u2015\\u2212\\uFE58\\uFE63\\uFF0D';
+
+/** A word that starts with one of them. */
+const DASH_LOOKALIKE = new RegExp(`^[${DASHES}]`);
+
+/** The hyphens and look-alikes a flag's name is cut from. */
+const LEADING_DASHES = new RegExp(`^[-${DASHES}]+`);
 
 /**
  * The flag a word typed with a dash that only looks like `--` was meant to be,
@@ -106,7 +118,7 @@ const DASH_LOOKALIKE = /^[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]/;
  */
 export function lookalikeFlag(word: string): string | null {
   if (!DASH_LOOKALIKE.test(word)) return null;
-  const name = word.replace(/^[-\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]+/, '');
+  const name = word.replace(LEADING_DASHES, '');
   return name === '' ? null : `--${name}`;
 }
 
@@ -145,7 +157,7 @@ export function readFlags(
     if (!word.startsWith('-') || word === '-') {
       // Not a flag, so not read as one: a dash that only looks like `--` is a
       // typo for a flag, and a word that is meant to start so goes after `--`.
-      if (DASH_LOOKALIKE.test(word)) return { kind: 'dash', word, flag: lookalikeFlag(word) };
+      if (DASH_LOOKALIKE.test(word)) return { kind: 'dash', word };
       rest.push(word);
       positionals.push(word);
       continue;

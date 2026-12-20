@@ -281,7 +281,7 @@ const ROOT_OPTIONS: readonly string[] = [
 const EVERY_COMMAND_OPTIONS: readonly string[] = [...GLOBAL_FLAGS.map((k) => `--${k}`), '--help', '--version'];
 
 /** No options of a command's own: what may come before the command word. */
-const NO_OPTIONS: CommandOptions = { switches: new Set(), valued: new Set(), shown: [] };
+const NO_OPTIONS: CommandOptions = { switches: new Set(), valued: new Set(), shown: [], takes: [] };
 
 /** The flags the dispatcher handles itself, before the command word (or with none). */
 const DISPATCHER_FLAGS: ReadonlySet<string> = new Set(['help', 'h', 'version', 'v']);
@@ -299,28 +299,27 @@ function dispatcherFlags(read: FlagsRead): string[] {
   return read.rest.map((tok) => (tok === '-v' ? '--version' : tok));
 }
 
-/** Write the refusal for words readFlags would not take, from `subject` (`pensmith` or `pensmith <verb>`); exit 2. */
-function refuseFlags(problem: FlagProblem, unknown: (flag: string) => string, subject = 'pensmith'): void {
-  const text = problem.kind === 'value'
-    ? problem.message
-    : problem.kind === 'dash' ? dashWordMessage(subject, problem.word, problem.flag) : unknown(problem.flag);
+/** Write `text` (no trailing newline) as the refusal of what was typed; exit 2. */
+function refuse(text: string): void {
   process.stderr.write(`${text}\n`);
   process.exitCode = EXIT_REFUSED;
 }
 
-/** Whether the dispatcher's `--version` (or `-v`, which only comes before a command) was typed as a flag. */
-function typedVersion(typed: ReadonlyMap<string, boolean | string>): boolean {
-  return typed.get('version') === true || typed.get('v') === true;
+/** Write the refusal for words readFlags would not take, from `subject` (`pensmith` or `pensmith <verb>`); exit 2. */
+function refuseFlags(problem: FlagProblem, unknown: (flag: string) => string, subject = 'pensmith'): void {
+  refuse(problem.kind === 'value' ? problem.message : problem.kind === 'dash' ? dashWordMessage(subject, problem.word) : unknown(problem.flag));
 }
 
 /**
- * Print the version and run nothing, when `--version` was typed as a flag and
- * the usage was not asked for (it wins, as it always has). It is read from
- * what the flags were read as, so a `--version` that is a word after `--` or
- * the value of an option is not one. Returns whether it printed.
+ * Print the version and run nothing, when `--version` (or `-v`, which only
+ * comes before a command) was typed as a flag and the usage was not asked for
+ * (it wins, as it always has). It is read from what the flags were read as, so
+ * a `--version` that is a word after `--` or the value of an option is not
+ * one. Returns whether it printed.
  */
-function printedVersion(typed: ReadonlyMap<string, boolean | string>, words: readonly string[]): boolean {
-  if (!typedVersion(typed) || wantsHelp([...words])) return false;
+function printedVersion(typed: ReadonlyMap<string, boolean | string>, words: string[]): boolean {
+  if (typed.get('version') !== true && typed.get('v') !== true) return false;
+  if (wantsHelp(words)) return false;
   process.stdout.write(`${VERSION}\n`);
   return true;
 }
@@ -336,20 +335,13 @@ interface CommandWords {
   positionals: string[];
 }
 
-/** The arguments `argsDef` takes, as the usage shows them: `<source>` when it is needed, `[n]` when it is not. */
-function takenArguments(argsDef: ArgsDef): string[] {
-  return Object.entries(argsDef)
-    .filter(([, arg]) => arg.type === 'positional')
-    .map(([name, arg]) => (arg.required === false ? `[${name}]` : `<${name}>`));
-}
-
 /**
  * The first word typed that the command has no argument for, or null. `next`
  * takes one more when `--ack` was typed: the citation key that goes with its
  * section number (the number is the flag's own value).
  */
-function surplusWord(verb: EngineVerb, positionals: readonly string[], argsDef: ArgsDef, typed: ReadonlyMap<string, boolean | string>): string | null {
-  const allowed = takenArguments(argsDef).length + (verb === 'next' && typed.has('ack') ? 1 : 0);
+function surplusWord(verb: EngineVerb, positionals: readonly string[], takes: readonly string[], typed: ReadonlyMap<string, boolean | string>): string | null {
+  const allowed = takes.length + (verb === 'next' && typed.has('ack') ? 1 : 0);
   return positionals[allowed] ?? null;
 }
 
@@ -359,10 +351,12 @@ function surplusWord(verb: EngineVerb, positionals: readonly string[], argsDef: 
  * it, and the words that are left (the dispatcher's own flags from before it,
  * `-v` spelled `--version`, then the command's own words). Null, after
  * refusing them, when one is a flag the command does not take, a word that
- * starts with a dash that only looks like `--`, or (unless the version or the
- * usage was asked for, which print and run nothing) a word the command has no
- * argument for. `argsDef` gives the command's own arguments, and is asked for
- * only when the words before the command word pass.
+ * starts with a dash that only looks like `--`, or (unless the usage was
+ * asked for, which prints and runs nothing) a word the command has no
+ * argument for; and null, after printing it, when the version was asked for
+ * (it prints and runs nothing wherever it is typed). `argsDef` gives the
+ * command's own arguments, and is asked for only when the words before the
+ * command word pass.
  */
 async function readCommandWords(
   verb: EngineVerb,
@@ -375,8 +369,7 @@ async function readCommandWords(
     refuseFlags(before, (flag) => optionBeforeVerbMessage(verb, flag, EVERY_COMMAND_OPTIONS));
     return null;
   }
-  const def = await argsDef();
-  const options = commandOptions(def);
+  const options = commandOptions(await argsDef());
   const after = readFlags(argv.slice(wordAt + 1), GLOBAL_FLAGS, options, DISPATCHER_FLAGS_AFTER_VERB);
   if (!('rest' in after)) {
     refuseFlags(after, (flag) => unknownVerbOptionMessage(verb, flag, options.shown, EVERY_COMMAND_OPTIONS), `pensmith ${verb}`);
@@ -384,12 +377,12 @@ async function readCommandWords(
   }
   const typed = new Map([...before.typed, ...after.typed]);
   const words = [...dispatcherFlags(before), ...after.rest];
-  // The version and the usage print and run nothing, so a word the command would not take does not stop them.
-  if (!typedVersion(typed) && !wantsHelp(words)) {
-    const surplus = surplusWord(verb, after.positionals, def, typed);
+  if (printedVersion(typed, words)) return null;
+  // The usage prints and runs nothing, so a word the command would not take does not stop it.
+  if (!wantsHelp(words)) {
+    const surplus = surplusWord(verb, after.positionals, options.takes, typed);
     if (surplus !== null) {
-      process.stderr.write(`${surplusWordMessage(verb, surplus, takenArguments(def))}\n`);
-      process.exitCode = EXIT_REFUSED;
+      refuse(surplusWordMessage(verb, surplus, options.takes));
       return null;
     }
   }
@@ -438,18 +431,18 @@ const NO_COST_VERBS: ReadonlySet<Ux02Verb> = new Set<Ux02Verb>([...LOOK_ONLY_VER
 /**
  * Whether the --yolo cost-cap pre-flight should run for this argv (audit #24).
  * It runs ONLY for cost-incurring execution: --yolo present, NOT a no-cost
- * preview (--estimate) or citty meta (--version/--help), and NOT an explicit
+ * preview (--estimate) or citty meta (--help), and NOT an explicit
  * no-cost verb. A bare invocation (no verb) runs the pipeline, so it counts.
- * `versionAsked` is whether `--version` was typed as the flag; the dispatcher
- * says so itself, since by then a `--version` still in `argv` is a word (the
- * value of an option, or after `--`), or a flag that was turned off.
+ * (A `--version` still in `argv` is no reason to skip it: the version was
+ * printed, and nothing run, as soon as the words were read, so one here is a
+ * word, or a flag that was turned off.)
  */
-export function shouldRunYoloCapPreflight(argv: string[], versionAsked: boolean = hasFlag(argv, 'version')): boolean {
+export function shouldRunYoloCapPreflight(argv: string[]): boolean {
   if (!hasFlag(argv, 'yolo')) return false;
   if (hasFlag(argv, 'estimate') || hasFlag(argv, 'dry-run') || isDryRun()) return false;
   // Stub mode and offline make no paid call, so there is nothing to cap.
   if (isNoLlmMode() || isOfflineMode()) return false;
-  if (wantsHelp(argv) || versionAsked) return false;
+  if (wantsHelp(argv)) return false;
   const v = firstVerb(argv);
   if (v !== null && NO_COST_VERBS.has(v)) return false;
   return true;
@@ -505,26 +498,13 @@ function typedPlumbing(argv: string[]): PlumbingVerb | null {
 const SECTION_SCOPED_VERBS: readonly Ux02Verb[] = ['plan', 'verify'];
 
 /**
- * True if `verb` is section-scoped AND no positional follows it in argv. Any
- * positional counts, not only a number: `plan abc` reaches the verb, which
+ * True if `verb` is section-scoped AND no argument was typed for it.
+ * `positionals` are the words read as the command's arguments (readFlags): any
+ * of them counts, not only a number, so `plan abc` reaches the verb, which
  * refuses it, rather than running for the router's next section.
  */
-async function isSectionVerbWithoutNumber(argv: string[], verb: Ux02Verb): Promise<boolean> {
-  if (!SECTION_SCOPED_VERBS.includes(verb)) return false;
-  // The options that take a value (`--slug intro`), in every spelling the
-  // flag check let through; the word after one is its value, not a positional.
-  const { valued } = commandOptions(await verbArgsDef(verb));
-  const verbIdx = argv.indexOf(verb);
-  for (let i = verbIdx + 1; i < argv.length; i++) {
-    const tok = argv[i];
-    if (tok === undefined) continue;
-    if (tok.startsWith('--') && !tok.includes('=') && valued.has(tok.slice(2))) {
-      i++; // its value
-      continue;
-    }
-    if (!tok.startsWith('-')) return false;
-  }
-  return true;
+function isSectionVerbWithoutNumber(verb: Ux02Verb, positionals: readonly string[]): boolean {
+  return SECTION_SCOPED_VERBS.includes(verb) && positionals.length === 0;
 }
 
 /**
@@ -540,6 +520,15 @@ const NEEDS_A_NUMBER: Partial<Record<Ux02Verb, readonly string[]>> = {
   write: ['slug'],
 };
 
+/** The sections of the outline last read, for a suggestion; none when it cannot be read (the verb that is asked for will say why). */
+async function outlineSections() {
+  try {
+    return (await import('./lib/outline-read.js')).lastCheckedOutline(projectRoot())?.sections ?? [];
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Refuse (exit 2, one line) `plan`, `verify` or `write` typed with an option
  * that goes with a section's number and no number, before anything runs or is
@@ -553,22 +542,11 @@ async function refuseDroppedOptions(verb: Ux02Verb, read: CommandWords): Promise
     return typed === true || typeof typed === 'string';
   });
   if (dropped === undefined || read.positionals.length > 0 || wantsHelp(read.words)) return false;
-  let text = `--${dropped} is for the section a number names, and no number was typed, so it would be dropped: \`pensmith ${verb} <n> --${dropped}\`.`;
-  if (dropped === 'slug') {
-    const typed = read.typed.get('slug');
-    const sections = await (async () => {
-      try {
-        return (await import('./lib/outline-read.js')).lastCheckedOutline(projectRoot())?.sections ?? [];
-      } catch {
-        // The outline cannot be read: the verb that is asked for will say why, and the number is only a suggestion.
-        return [];
-      }
-    })();
-    const named = typeof typed === 'string' ? sections.find((section) => section.slug === typed) : undefined;
-    text = `--slug checks the section that a number names, so it goes with one: \`pensmith ${verb} ${named?.n ?? '<n>'} --slug ${named?.slug ?? '<slug>'}\`.`;
-  }
-  process.stderr.write(`pensmith ${verb}: ${text}\n`);
-  process.exitCode = EXIT_REFUSED;
+  const slug = read.typed.get('slug');
+  const named = dropped === 'slug' && typeof slug === 'string' ? (await outlineSections()).find((section) => section.slug === slug) : undefined;
+  refuse(`pensmith ${verb}: ` + (dropped === 'slug'
+    ? `--slug checks the section that a number names, so it goes with one: \`pensmith ${verb} ${named?.n ?? '<n>'} --slug ${named?.slug ?? '<slug>'}\`.`
+    : `--${dropped} is for the section a number names, and no number was typed, so it would be dropped: \`pensmith ${verb} <n> --${dropped}\`.`));
   return true;
 }
 
@@ -618,12 +596,12 @@ export function nextStepLine(prefix: string, decision: RouterDecision): string {
  * number, the next step as the action stream resolves it: the one
  * `next --json` would hand out. Never runs a verb. Returns the exit code.
  */
-async function runDryRun(argv: string[], verb: Ux02Verb | null): Promise<number> {
+async function runDryRun(argv: string[], verb: Ux02Verb | null, positionals: readonly string[]): Promise<number> {
   // Loaded here, not at startup: only a dry run needs it.
   const { describeNext, describeStep, refusedHere, renderDryRun, DRY_RUN_TRAILER } = await import('./lib/dry-run.js');
   const paperRoot = projectRoot();
   const tier = insideClaudeCode() ? 1 : 2;
-  const bareSectionVerb = verb !== null && await isSectionVerbWithoutNumber(argv, verb);
+  const bareSectionVerb = verb !== null && isSectionVerbWithoutNumber(verb, positionals);
 
   if (verb !== null && verb !== 'next' && verb !== 'resume' && !bareSectionVerb) {
     const args = parseArgs(argv.slice(commandWordIndex(argv) + 1), await verbArgsDef(verb)) as Record<string, unknown>;
@@ -801,7 +779,6 @@ async function dispatchPlumbing(verb: PlumbingVerb, argv: string[], wordAt: numb
   const argsDef = await argsDefOf(cmd);
   const read = await readCommandWords(verb, argv, wordAt, () => Promise.resolve(argsDef));
   if (read === null) return;
-  if (printedVersion(read.typed, read.words)) return;
   // Below a paper the search passed over, as for every verb: before anything is read, written or described.
   if (await refuseBelowPassedOver(argv)) return;
   const { globals, words } = read;
@@ -844,6 +821,8 @@ async function dispatchArgv(argv: string[]): Promise<void> {
   // command does not take, or a switch given a value that is neither true nor
   // false, is refused instead of being dropped or guessed at.
   const wordAt = commandWordIndex(argv);
+  // The words typed as the command's arguments (none for a bare `pensmith`, which refuses any).
+  let positionals: readonly string[] = [];
   if (wordAt !== -1) {
     const word = argv[wordAt] ?? '';
     // A plumbing command takes a path of its own: nothing below is for it.
@@ -857,9 +836,8 @@ async function dispatchArgv(argv: string[]): Promise<void> {
     }
     const read = await readCommandWords(verb, argv, wordAt, () => verbArgsDef(verb));
     if (read === null) return;
-    // The version is printed wherever it is typed, and nothing else runs.
-    if (printedVersion(read.typed, read.words)) return;
     if (await refuseDroppedOptions(verb, read)) return;
+    positionals = read.positionals;
     // An alias is rewritten to its verb so it takes exactly the verb's arguments.
     argv = [verb, ...globalsOn(read.globals), ...read.words];
   } else {
@@ -875,8 +853,7 @@ async function dispatchArgv(argv: string[]): Promise<void> {
     // Only words after `--` can be left (any other would be the command word), and bare pensmith takes none.
     const [stray] = read.positionals;
     if (stray !== undefined && !wantsHelp(words)) {
-      process.stderr.write(`${surplusWordMessage(null, stray, [])}\n`);
-      process.exitCode = EXIT_REFUSED;
+      refuse(surplusWordMessage(null, stray, []));
       return;
     }
     argv = [...globalsOn(read.globals), ...words];
@@ -936,9 +913,9 @@ async function dispatchArgv(argv: string[]): Promise<void> {
   //     Audit #24: a no-cost verb (NO_COST_VERBS) and the --estimate
   //     preview incur NO model/network cost, so the cap must NOT hard-refuse them
   //     — `pensmith status --yolo` or `pensmith --estimate --yolo` should still
-  //     work over an over-cap project. --version/--help are citty meta and bypass
-  //     too. Bare/cost verbs still get the refusal.
-  if (shouldRunYoloCapPreflight(argv, false)) {
+  //     work over an over-cap project. --help is citty meta and bypasses too.
+  //     Bare/cost verbs still get the refusal.
+  if (shouldRunYoloCapPreflight(argv)) {
     const est = await estimateFor(argv);
     if (est.exceedsHalfCap) {
       process.stderr.write(
@@ -973,11 +950,11 @@ async function dispatchArgv(argv: string[]): Promise<void> {
 
   // --dry-run: say what would run and stop before any verb runs.
   if (isDryRun()) {
-    process.exitCode = await runDryRun(argv, verb);
+    process.exitCode = await runDryRun(argv, verb, positionals);
     return;
   }
 
-  if (verb && !(await isSectionVerbWithoutNumber(argv, verb))) {
+  if (verb && !isSectionVerbWithoutNumber(verb, positionals)) {
     // Explicit verb (with its required positional, if any) → citty parses
     // --yolo into the subcommand args itself; no manual forwarding needed. NO
     // root run() to fall through into (H2). A usage error propagates to

@@ -13,6 +13,7 @@
 // with the workflows/*.md filenames.
 
 import { lookalikeFlag } from './cli-flags.js';
+import { cut } from './cut.js';
 import { levenshtein } from './fuzzy.js';
 
 export const UX02_VERBS = [
@@ -133,8 +134,17 @@ function didYouMean(flag: string, names: readonly string[]): string[] {
 
 /** A typed word as an error shows it: on one line, and no longer than a line is. */
 function shownWord(word: string): string {
-  const one = JSON.stringify(word).slice(1, -1);
-  return one.length > 60 ? `${one.slice(0, 57)}...` : one;
+  return cut(JSON.stringify(word).slice(1, -1), 60);
+}
+
+/**
+ * The sentence that says a word starts with a dash that is not the hyphen of a
+ * flag, and the flag it looks like when it names one. `why` follows the first
+ * clause, before the full stop.
+ */
+function lookalikeHint(word: string, flag: string | null, why = ''): string {
+  const meant = flag === null ? '' : ` Did you mean \`${shownWord(flag)}\`?`;
+  return `'${shownWord(word)}' starts with a dash that is not the hyphen of a flag${why}.${meant}`;
 }
 
 /**
@@ -143,9 +153,8 @@ function shownWord(word: string): string {
  * (no trailing newline). `subject` is what refuses it: `pensmith`, or
  * `pensmith <verb>`.
  */
-export function dashWordMessage(subject: string, word: string, flag: string | null): string {
-  const meant = flag === null ? '' : ` Did you mean \`${shownWord(flag)}\`?`;
-  return `${subject}: '${shownWord(word)}' starts with a dash that is not the hyphen of a flag, so it is a word, not a flag.${meant} ` +
+export function dashWordMessage(subject: string, word: string): string {
+  return `${subject}: ${lookalikeHint(word, lookalikeFlag(word), ', so it is a word, not a flag')} ` +
     'Type a flag with two hyphens from the keyboard, or put `--` before a word that has to start with a dash.';
 }
 
@@ -157,8 +166,8 @@ export function dashWordMessage(subject: string, word: string, flag: string | nu
  */
 export function surplusWordMessage(verb: EngineVerb | null, word: string, takes: readonly string[]): string {
   const own = takes.length === 0 ? 'it takes no word besides its flags' : `it takes ${takes.join(' ')} besides its flags`;
-  const name = verb ?? 'pensmith';
-  return `pensmith${verb === null ? '' : ` ${verb}`}: '${shownWord(word)}' is not a word ${name} takes; ${own}. Run \`pensmith${verb === null ? '' : ` ${verb}`} --help\` for its usage.`;
+  const subject = verb === null ? 'pensmith' : `pensmith ${verb}`;
+  return `${subject}: '${shownWord(word)}' is not a word ${verb ?? 'pensmith'} takes; ${own}. Run \`${subject} --help\` for its usage.`;
 }
 
 /** The error text for a first word that is not a verb (no trailing newline). */
@@ -170,7 +179,7 @@ export function unknownVerbMessage(word: string): string {
   if (hint) {
     lines.push(`  ${hint}.`);
   } else if (flag !== null) {
-    lines.push(`  '${shown}' starts with a dash that is not the hyphen of a flag. Did you mean \`${shownWord(flag)}\`? A flag starts with two hyphens from the keyboard.`);
+    lines.push(`  ${lookalikeHint(word, flag)} A flag starts with two hyphens from the keyboard.`);
   } else {
     const close = closeNames(word, [...UX02_VERBS, ...Object.keys(VERB_ALIASES)]);
     if (close.length > 0) lines.push(`  Did you mean ${close.map((v) => `\`pensmith ${v}\``).join(' or ')}?`);

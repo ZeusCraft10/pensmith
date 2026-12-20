@@ -137,6 +137,25 @@ export class PaperNotAFolderError extends PaperLinkError {
 }
 
 /**
+ * Thrown for a read of a file in `.paper/` that is a folder: DRAFT.md made
+ * into one. The readers that say "nothing there" for what cannot be read would
+ * have the file made again, and nothing can be kept where a folder stands. It
+ * is a PaperLinkError so that everything that refuses a link refuses this the
+ * same way, with exit 2 and one line.
+ */
+export class PaperIsAFolderError extends PaperLinkError {
+  constructor(targetPath: string) {
+    super(
+      targetPath,
+      targetPath,
+      'read',
+      `refused to read ${targetPath}: it is a folder, not a file, so nothing can be kept there as a file. Move or remove it.`,
+    );
+    this.name = 'PaperIsAFolderError';
+  }
+}
+
+/**
  * Refuse a write to `targetPath` when a symbolic link stands between the
  * paper folder and it: `.paper` itself, any folder under it on the way, and,
  * with `checkTarget`, the file itself. A paper folder can be shared (a
@@ -160,7 +179,8 @@ async function assertNoLinkInPaper(targetPath: string, checkTarget = true): Prom
     } catch (err) {
       const code = (err as NodeJS.ErrnoException | null)?.code;
       if (code === 'ENOENT') return;
-      // The entry just above `at` was looked at last time round and is no link, so it is what is not a folder.
+      // An entry from `.paper` down that is no folder is refused below before the one under it is looked at,
+      // so only `.paper` itself gets here: the entry above it, which nothing looked at, is what is not a folder.
       if (code === 'ENOTDIR') throw new PaperNotAFolderError(targetPath, parts.slice(0, i - 1).join(path.sep) || path.sep);
       throw err;
     }

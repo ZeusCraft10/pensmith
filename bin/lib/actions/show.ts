@@ -29,6 +29,7 @@
 // the text to show, and whoever hands the question out writes them.
 
 import { z } from 'zod';
+import { cut } from '../cut.js';
 import { GATE_LABELS, gateLabels, type GateRecord, type IssuedQuestion } from '../gates.js';
 import { isTableDecision } from '../outline-gate.js';
 import { QUESTION_OPTIONS } from './types.js';
@@ -68,19 +69,6 @@ function oneLine(text: unknown): string {
     .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-}
-
-/**
- * `text` in at most `cap` characters, ending in an ellipsis when it was cut.
- * A character outside the Basic Multilingual Plane (most emoji) is two code
- * units, and the cut never falls between them: half of one is no character,
- * and the question would not come back from the dialog as it was issued.
- * APPROVALS.log cuts a long option with it too (approvals.ts).
- */
-export function cut(text: string, cap: number): string {
-  if (text.length <= cap) return text;
-  const end = /[\uD800-\uDBFF]/.test(text.charAt(cap - 2)) ? cap - 2 : cap - 1;
-  return `${text.slice(0, end).trimEnd()}…`;
 }
 
 /**

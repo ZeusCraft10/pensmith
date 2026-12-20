@@ -18,7 +18,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { atomicWriteFile, PaperLinkError } from '../bin/lib/atomic-write.js';
 import { describeFailure } from '../bin/lib/failure.js';
-import { INSIDE_CLAUDE_CODE, scriptedCli } from './lib/cli-env.js';
+import { INSIDE_CLAUDE_CODE, scriptedCli, type CliStreams } from './lib/cli-env.js';
 import { runCli, type CliRun } from './lib/export-fixture.js';
 import { makePipe, POSIX } from './lib/named-pipe.js';
 import { OUTLINE_HEAD } from './lib/paper-stages.js';
@@ -38,6 +38,27 @@ function assertRefusedAt(r: CliRun, entry: string): void {
   assert.ok(r.stderr.includes(entry), `the refusal names ${entry}:\n${r.stderr}`);
   assert.equal(r.stderr.trimEnd().split('\n').length, 1, `one line:\n${r.stderr}`);
   assert.doesNotMatch(r.stderr, /\n\s+at |ENOTDIR|EISDIR/, `a refusal, not a stack trace:\n${r.stderr}`);
+}
+
+/** The refusal of a write below an entry that is not a folder: of the kind a link is refused as, exit 2, and naming `entry`. */
+const rejectsAsNotAFolder = (entry: string) => (e: unknown): boolean => {
+  assert.ok(e instanceof PaperLinkError, `a refusal of the same kind as a link: ${String(e)}`);
+  assert.equal(e.exitCode, 2);
+  assert.ok(e.message.includes(entry), `names the entry that is not a folder: ${e.message}`);
+  assert.doesNotMatch(e.message, /symbolic link/, 'it is not a link');
+  assert.equal(describeFailure(e)?.exitCode, 2);
+  return true;
+};
+
+/** `pensmith <args>` in a terminal, with a model that records every ask: refused by name (exit 2, no stack trace), and the model never asked. */
+function assertRefusedBeforeAModel(root: string, args: string[], entry: string): CliStreams {
+  const asked = join(mkdtempSync(join(tmpdir(), 'pensmith-wrong-kind-trap-')), 'asked.log');
+  const r = scriptedCli(TRAP, { PENSMITH_TRAP_LOG: asked, PENSMITH_DRY_RUN: undefined })(root, args);
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.ok(r.stderr.includes(entry), r.stderr);
+  assert.doesNotMatch(r.stderr, /\n\s+at |ENOTDIR|EISDIR/, 'a refusal, not a stack trace');
+  assert.equal(existsSync(asked), false, 'the model was never asked');
+  return r;
 }
 
 // ---- a file where a folder belongs ----
@@ -64,14 +85,7 @@ test('every write under .paper/ says which entry on its way is not a folder', as
   for (const name of ['work', 'actions', 'gates']) writeFileSync(join(root, '.paper', name), 'a file\n');
   for (const [name, below] of [['work', 'sections/01-x/abc/BRIEF.md'], ['actions', 'sections/01-x/id.json'], ['gates', 'outline.json']] as const) {
     const target = join(root, '.paper', name, ...below.split('/'));
-    await assert.rejects(atomicWriteFile(target, 'x'), (e: unknown) => {
-      assert.ok(e instanceof PaperLinkError, `a refusal of the same kind as a link: ${String(e)}`);
-      assert.equal(e.exitCode, 2);
-      assert.ok(e.message.includes(join(root, '.paper', name)), `names the entry that is not a folder: ${e.message}`);
-      assert.doesNotMatch(e.message, /symbolic link/, 'it is not a link');
-      assert.equal(describeFailure(e)?.exitCode, 2);
-      return true;
-    }, name);
+    await assert.rejects(atomicWriteFile(target, 'x'), rejectsAsNotAFolder(join(root, '.paper', name)), name);
   }
   // A path that is not there yet is still just a path to make.
   rmSync(join(root, '.paper', 'work'));
@@ -108,13 +122,8 @@ async function onASystemThatSaysNotThere<T>(run: () => Promise<T>): Promise<T> {
 test('pensmith write 1 in a terminal with a plain file at .paper/work is refused by name before a model is asked', async () => {
   const root = await newPaper();
   writeFileSync(join(root, '.paper', 'work'), 'not a folder\n');
-  const asked = join(mkdtempSync(join(tmpdir(), 'pensmith-wrong-kind-trap-')), 'asked.log');
-  const r = scriptedCli(TRAP, { PENSMITH_TRAP_LOG: asked, PENSMITH_DRY_RUN: undefined })(root, ['write', '1']);
-  assert.equal(r.status, 2, r.stdout + r.stderr);
-  assert.ok(r.stderr.includes(join('.paper', 'work')), r.stderr);
+  const r = assertRefusedBeforeAModel(root, ['write', '1'], join('.paper', 'work'));
   assert.match(r.stderr, /not a folder/, r.stderr);
-  assert.doesNotMatch(r.stderr, /\n\s+at |ENOTDIR/, 'a refusal, not a stack trace');
-  assert.equal(existsSync(asked), false, 'the model was never asked');
   assert.ok(!existsSync(join(sectionDir(root, 1, 'arrays'), 'DRAFT.md')), 'nothing was drafted');
 });
 
@@ -140,13 +149,7 @@ test('a system that answers "not there" below a file is refused by name too, for
     [join('.paper', 'gates'), join('.paper', 'gates', 'outline.json')],
     [join('.paper', 'work', 'sections'), join('.paper', 'work', 'sections', '01-x', 'abc', 'BRIEF.md')],
   ] as const) {
-    await onASystemThatSaysNotThere(() => assert.rejects(atomicWriteFile(join(root, target), 'x'), (e: unknown) => {
-      assert.ok(e instanceof PaperLinkError, `a refusal of the same kind as a link: ${String(e)}`);
-      assert.equal(e.exitCode, 2);
-      assert.ok(e.message.includes(join(root, notFolder)), `names the entry that is not a folder: ${e.message}`);
-      assert.doesNotMatch(e.message, /symbolic link/, 'it is not a link');
-      return true;
-    }, target));
+    await onASystemThatSaysNotThere(() => assert.rejects(atomicWriteFile(join(root, target), 'x'), rejectsAsNotAFolder(join(root, notFolder)), target));
     assert.ok(!existsSync(join(root, target)), `${target}: nothing was written`);
   }
 });
@@ -166,13 +169,8 @@ for (const args of [['write', '1'], ['write', '1', '--force'], ['write']]) {
   test(`pensmith ${args.join(' ')} with a folder at the section's DRAFT.md is refused before a model is asked`, async () => {
     const root = await newPaper();
     mkdirSync(join(sectionDir(root, 1, 'arrays'), 'DRAFT.md'));
-    const asked = join(mkdtempSync(join(tmpdir(), 'pensmith-wrong-kind-trap-')), 'asked.log');
-    const r = scriptedCli(TRAP, { PENSMITH_TRAP_LOG: asked, PENSMITH_DRY_RUN: undefined })(root, args);
-    assert.equal(r.status, 2, r.stdout + r.stderr);
-    assert.ok(r.stderr.includes('DRAFT.md'), r.stderr);
+    const r = assertRefusedBeforeAModel(root, args, 'DRAFT.md');
     assert.match(r.stderr, /folder/, r.stderr);
-    assert.doesNotMatch(r.stderr, /\n\s+at /, 'a refusal, not a stack trace');
-    assert.equal(existsSync(asked), false, 'the model was never asked');
     assert.ok(!existsSync(join(root, '.paper', 'work')) && !existsSync(join(root, '.paper', 'actions')), 'nothing was issued');
   });
 }

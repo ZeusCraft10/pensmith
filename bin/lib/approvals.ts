@@ -22,7 +22,7 @@
 import { z } from 'zod';
 import { atomicAppendFile, errnoOf, PaperLinkError, readFileOrNullSync } from './atomic-write.js';
 import { EXIT_ERROR } from './exit-codes.js';
-import { cut } from './actions/show.js';
+import { cut } from './cut.js';
 import { CAPTURED_BY, GATE_NAMES, gateId, type CapturedBy, type GateName, type GateRecord } from './gates.js';
 import { paperApprovalsLog } from './paths.js';
 

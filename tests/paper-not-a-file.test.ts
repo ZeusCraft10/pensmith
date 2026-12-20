@@ -123,6 +123,19 @@ test('a pipe at the root STATE.json does not stop the paper that has its own STA
   assert.equal(r.status, 0, r.stdout + r.stderr);
 });
 
+test('a pipe at the root STATE.json of a paper kept below another .paper folder is no state, as anywhere else: the paper is found', POSIX, () => {
+  // The path of that root file has a .paper part either way, so it is not by the path
+  // that the file is told from one in the paper's own folder.
+  const outer = mkdtempSync(join(tmpdir(), 'pensmith-not-a-file-nested-'));
+  const root = join(outer, '.paper', 'essay');
+  mkdirSync(join(root, '.paper'), { recursive: true });
+  writeFileSync(join(root, '.paper', 'LIBRARY.json'), '{"$schemaVersion":1,"entries":[]}\n');
+  makePipe(join(root, 'STATE.json'));
+  const r = run(['status'], root);
+  endedByItself(r, 'status');
+  assert.doesNotMatch(r.stderr, /not a regular file|\n\s+at /, `no refusal for the root file, no stack trace:\n${r.stderr}`);
+});
+
 test('a pipe at LIBRARY.json: the drafter is not issued, and the refusal names the pipe (a damaged library is another stop)', POSIX, async () => {
   const root = await newPaper();
   const library = join(root, '.paper', 'LIBRARY.json');
