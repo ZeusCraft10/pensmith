@@ -27,7 +27,7 @@ import { egressLines, egressLogOf } from './lib/egress-log.js';
 import { actionLines } from './lib/files.js';
 import { answer, asAgent, asGate, asStop, callsFile, nextAction } from './lib/next-action.js';
 import { started } from './lib/paper-stages.js';
-import { RECORDED_QUERY } from './lib/research-steps-generator.js';
+import { RECORDED_QUERY } from './lib/research-script.js';
 import { modelCalls } from './lib/scripted-model.js';
 
 const GENERATOR = fileURLToPath(new URL('./lib/research-steps-generator.ts', import.meta.url));
