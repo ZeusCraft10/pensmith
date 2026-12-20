@@ -40,11 +40,16 @@ export interface ClarifierRefusal {
   reason: string;
 }
 
+/** What the clarifier is asked about: the assignment PROJECT.md keeps, or the file in the folder, which is kept when the action is issued. */
+export type ClarifierReads = { assignment: string } | { file: string };
+
 /** The step intake comes to. */
 export type IntakeStage =
   | { kind: 'assignment' }
-  /** The clarifier's step: `refusal` is why it cannot be asked, or null when it can. */
-  | { kind: 'clarify'; refusal: ClarifierRefusal | null }
+  /** The clarifier's step, which cannot be taken: `refusal` is why. */
+  | { kind: 'clarify'; refusal: ClarifierRefusal; reads?: undefined }
+  /** The clarifier's step, which can be taken: `reads` is what it is asked about. */
+  | { kind: 'clarify'; refusal: null; reads: ClarifierReads }
   | {
       kind: 'questions';
       /** The assignment as stored; what the questions are kept for. */
@@ -55,6 +60,9 @@ export type IntakeStage =
 
 /** The clarifier's step, which it refuses for `code`. */
 const refused = (code: ClarifierRefusalCode, reason: string): IntakeStage => ({ kind: 'clarify', refusal: { code, reason } });
+
+/** The clarifier's step, taken on `reads`. */
+const asks = (reads: ClarifierReads): IntakeStage => ({ kind: 'clarify', refusal: null, reads });
 
 /** The questions that have no answer yet, with the counterargument default of a discipline that is known. */
 function unanswered(questions: Question[], answers: Answers): Question[] {
@@ -71,7 +79,8 @@ export function intakeStage(root: string): IntakeStage {
   const assignment = readAssignment(root);
   if (assignment === null) {
     try {
-      return findAssignmentFile(root) === null ? { kind: 'assignment' } : { kind: 'clarify', refusal: null };
+      const file = findAssignmentFile(root);
+      return file === null ? { kind: 'assignment' } : asks({ file });
     } catch (e) {
       if (e instanceof IntakeInputError) return refused('assignment_unreadable', e.message);
       throw e;
@@ -79,9 +88,9 @@ export function intakeStage(root: string): IntakeStage {
   }
   const pending = readPending(root, assignment);
   if (QUESTION_IDS.every((id) => pending?.answers[id] !== undefined)) return refused('nothing_to_ask', 'every answer to the intake questions is already kept.');
-  if (!pending?.questions) return { kind: 'clarify', refusal: null };
-  const waiting = unanswered(pending.questions, pending.answers);
-  return waiting.length === 0 ? refused('questions_kept', 'the intake questions are already kept for this assignment.') : { kind: 'questions', assignment, waiting };
+  if (!pending?.questions) return asks({ assignment });
+  // Kept questions are the six, one for each, and an answer is missing, so one of them is still waiting.
+  return { kind: 'questions', assignment, waiting: unanswered(pending.questions, pending.answers) };
 }
 
 /** What the clarifier is asked about, or why it is not asked. */
@@ -107,16 +116,8 @@ export async function clarifierSource(root: string): Promise<ClarifierSource> {
   if (stage.kind === 'assignment') return no('no_assignment', 'there is no assignment to ask about yet.');
   if (stage.kind === 'questions') return no('questions_kept', 'the intake questions are already kept for this assignment.');
   if (stage.refusal !== null) return no(stage.refusal.code, stage.refusal.reason);
-  const kept = readAssignment(root);
-  if (kept !== null) return { ok: true, assignment: kept, file: null };
-  let file: string | null;
-  try {
-    file = findAssignmentFile(root);
-  } catch (e) {
-    if (e instanceof IntakeInputError) return no('assignment_unreadable', e.message);
-    throw e;
-  }
-  if (file === null) return no('no_assignment', 'there is no assignment to ask about yet.');
+  if ('assignment' in stage.reads) return { ok: true, assignment: stage.reads.assignment, file: null };
+  const file = stage.reads.file;
   let text: string;
   try {
     text = (await readAssignmentFile(file)).trim();
