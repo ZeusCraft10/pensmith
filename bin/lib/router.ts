@@ -78,6 +78,7 @@ import { join } from 'node:path';
 import { hasAnsweredAction } from './actions/records.js';
 import { loadState, StateNotFoundError } from './state.js';
 import {
+  isFolder,
   paperDir,
   paperFinalFile,
   sectionAcknowledgements,
@@ -272,11 +273,17 @@ export function sectionVerb(status: string, hasDraft = false): 'plan' | 'write' 
  * before a model is asked for anything: read only where the status needs it, a
  * wave write drafted the sections around a drafted section's link, and `write
  * N --force` sent its request before the refusal at the read of the old draft.
- * Throws only to refuse a link out of `.paper/`.
+ * Throws only to refuse a link out of `.paper/`, or a folder where DRAFT.md
+ * belongs: the reader that says "nothing there" for a folder would have the
+ * section drafted, and its draft could not be saved.
  */
 export function sectionDraftIsAuthors(paperRoot: string, n: number, slug: string): boolean {
-  return isAuthorDraft(readFileOrNullSync(sectionDraft(n, slug, paperRoot), 'utf8'))
-    && !hasAnsweredAction(paperRoot, 'section-drafter', sectionFolderName(n, slug, paperRoot), false);
+  const file = sectionDraft(n, slug, paperRoot);
+  const text = readFileOrNullSync(file, 'utf8');
+  if (text === null && isFolder(file)) {
+    throw new PaperLinkError(file, file, 'read', `refused to read ${file}: it is a folder, not a file, so no draft can be kept there. Move or remove it.`);
+  }
+  return isAuthorDraft(text) && !hasAnsweredAction(paperRoot, 'section-drafter', sectionFolderName(n, slug, paperRoot), false);
 }
 
 /**

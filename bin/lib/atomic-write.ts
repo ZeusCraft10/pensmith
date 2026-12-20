@@ -116,6 +116,27 @@ export class PaperNotAFileError extends PaperLinkError {
 }
 
 /**
+ * Thrown for a write under `.paper/` whose way leads through a file, a named
+ * pipe or a device where pensmith keeps a folder (`.paper/work` that is a
+ * file). Nothing can be kept below it, and lstat answers the path below it
+ * with ENOTDIR, which reached the person as a stack trace. It is a
+ * PaperLinkError so that everything that refuses a link refuses this the same
+ * way, with exit 2 and one line.
+ */
+export class PaperNotAFolderError extends PaperLinkError {
+  constructor(targetPath: string, notFolder: string) {
+    super(
+      targetPath,
+      notFolder,
+      'write',
+      `refused to write ${targetPath}: ${notFolder} is not a folder (it is a file, a named pipe or a device), ` +
+        'so nothing can be kept in it. Move or remove it.',
+    );
+    this.name = 'PaperNotAFolderError';
+  }
+}
+
+/**
  * Refuse a write to `targetPath` when a symbolic link stands between the
  * paper folder and it: `.paper` itself, any folder under it on the way, and,
  * with `checkTarget`, the file itself. A paper folder can be shared (a
@@ -137,7 +158,10 @@ async function assertNoLinkInPaper(targetPath: string, checkTarget = true): Prom
     try {
       isLink = (await fsp.lstat(at)).isSymbolicLink();
     } catch (err) {
-      if ((err as NodeJS.ErrnoException | null)?.code === 'ENOENT') return;
+      const code = (err as NodeJS.ErrnoException | null)?.code;
+      if (code === 'ENOENT') return;
+      // The entry just above `at` was looked at last time round and is no link, so it is what is not a folder.
+      if (code === 'ENOTDIR') throw new PaperNotAFolderError(targetPath, parts.slice(0, i - 1).join(path.sep) || path.sep);
       throw err;
     }
     if (isLink) throw new PaperLinkError(targetPath, at);
