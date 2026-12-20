@@ -13,7 +13,7 @@
 //       the second observable path).
 //
 // RED-by-skip stance: every behavioral test SKIPS until intakeBootstrapWired()
-// returns true (a source-grep of bin/cli/intake.ts confirms `initState(` is
+// returns true (a source-grep of bin/lib/intake-save.ts confirms `initState(` is
 // present). existsSync alone is insufficient — intake.ts already exists; only the
 // initState() wiring (Plan 03 / Wave 1) activates these tests.
 //
@@ -48,10 +48,11 @@ function repoPath(rel: string): string {
   return fileURLToPath(new URL('../' + rel, import.meta.url));
 }
 
-const intakeSrcPath = repoPath('bin/cli/intake.ts');
+// The save that writes STATE.json is the module intake's verb and the converse step both finish through.
+const intakeSrcPath = repoPath('bin/lib/intake-save.ts');
 
 // ---- Skip-guard predicate -------------------------------------------------------
-// intakeBootstrapWired() returns true ONLY when bin/cli/intake.ts contains the
+// intakeBootstrapWired() returns true ONLY when bin/lib/intake-save.ts contains the
 // token `initState(` — the exact wiring that GEN-04 (Plan 03) adds.
 // existsSync alone is NOT sufficient because intake.ts already exists before Plan 03.
 

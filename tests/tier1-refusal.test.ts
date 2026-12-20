@@ -271,8 +271,9 @@ test('CLAUDE_CODE_CHILD_SESSION alone means inside Claude Code too', async () =>
 // `new` decides before it writes anything whether it would come to ask the
 // clarifier, with a look-ahead that only reads. The look-ahead repeats the
 // command's own branching, so each branch is held to what the command then
-// does. These cases go when intake moves to the action stream and the
-// look-ahead with it.
+// does. Inside Claude Code the action stream asks the questions as `converse`
+// actions (tests/intake-converse.test.ts), but the verb typed there is still
+// refused before it writes when it would ask a model, so these cases stay.
 // ---------------------------------------------------------------------------
 
 /** The decision a stopped `new` printed: the last JSON line of its stdout. */

@@ -15,7 +15,7 @@
 // We SPY on `interpolate` via the ESM module namespace and record every return
 // value it produces during an intake run, then scan those captured payloads.
 //
-// RED-by-skip via SOURCE-GREP: READY = intake.ts references `redactPii` (the
+// RED-by-skip via SOURCE-GREP: READY = intake-request.ts (which builds the clarifier's request) references `redactPii` (the
 // redaction must be wired) AND feeds interpolate a REDACTED variable (we detect
 // the 09-03 wiring by requiring BOTH `redactPii` and `interpolate(` in source,
 // with redactPii appearing before the interpolate call). Until 09-03 wires
@@ -34,7 +34,7 @@ function repoPath(rel: string): string {
 }
 
 function intakeSource(): string {
-  return fs.readFileSync(repoPath('bin/cli/intake.ts'), 'utf8');
+  return fs.readFileSync(repoPath('bin/lib/intake-request.ts'), 'utf8');
 }
 
 // READY: redaction wired AND it precedes the interpolate egress call. This is

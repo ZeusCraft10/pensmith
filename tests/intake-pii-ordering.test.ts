@@ -1,8 +1,8 @@
 // tests/intake-pii-ordering.test.ts — Phase 9 Wave 0 RED-by-skip PII-ORDERING
 // gate (threat T-09-PII-EGRESS, the NECESSARY-but-not-sufficient half).
 //
-// This gate proves the SOURCE ORDERING mitigation: in bin/cli/intake.ts the PII
-// diff/redaction step precedes the prompt-load that builds the model-bound
+// This gate proves the SOURCE ORDERING mitigation: in bin/lib/intake-request.ts (the
+// module that builds the clarifier's request) the PII diff/redaction step precedes the prompt-load that builds the model-bound
 // payload — so redaction cannot be wired AFTER the egress by accident. It is
 // NECESSARY but NOT SUFFICIENT: ordering alone does not prove the REDACTED text
 // is what flows to the model (a verbatim implementer could redact early then
@@ -10,13 +10,13 @@
 // that gap by-content.
 //
 // RED-by-skip via SOURCE-GREP (mirrors intake-style-producer's intakeStyleWired
-// precedent): READY = intake.ts references BOTH `diffPii` AND the
+// precedent): READY = intake-request.ts references BOTH `diffPii` AND the
 // `loadPrompt('intake-clarifier')` call, with diffPii appearing FIRST. Until
 // 09-03 wires PII redaction into intake, every test SKIPS so the suite stays
 // GREEN.
 //
 // Contracts (so 09-03 satisfies them):
-//   (a) STRUCTURAL ORDERING — diffPiiIdx < loadPromptIdx in intake.ts source.
+//   (a) STRUCTURAL ORDERING — diffPiiIdx < loadPromptIdx in intake-request.ts source.
 //   (b) INTAKE.raw.local write — with PII opt-in ON, INTAKE.md is redacted AND
 //       .paper/INTAKE.raw.local holds the raw (unredacted) answers.
 //   (c) opt-out — with PII opt-in OFF, PROJECT.md keeps the assignment as written and NO
@@ -37,7 +37,7 @@ function repoPath(rel: string): string {
 // SOURCE-GREP ordering predicate. The model-bound payload in intake is built by
 // loadPrompt('intake-clarifier') → interpolate; redaction must precede it.
 function intakeSource(): string {
-  return fs.readFileSync(repoPath('bin/cli/intake.ts'), 'utf8');
+  return fs.readFileSync(repoPath('bin/lib/intake-request.ts'), 'utf8');
 }
 function piiOrderingWired(): boolean {
   const src = intakeSource();

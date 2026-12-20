@@ -44,7 +44,6 @@ export const MODEL_CALL_SITES = [
   { kind: 'door', file: 'bin/lib/anthropic.ts', calls: ['generate'], in: 'complete', why: 'complete() sends the request to the provider\'s generator' },
   { kind: 'runner', file: 'bin/lib/actions/run-agent.ts', calls: ['complete'], in: 'runAgentAction', why: 'a terminal runs an agent action' },
   { kind: 'wrapper', file: 'bin/lib/structured-call.ts', calls: ['complete'], in: 'completeChecked', why: 'its repair round, which no step uses now that attempt 2 of an action replaces it; the file goes with the per-verb model code', until: 'T18' },
-  { kind: 'exception', file: 'bin/cli/intake.ts', calls: ['complete'], in: 'askClarifier', what: 'the intake clarifier', until: 'T15' },
   { kind: 'exception', file: 'bin/lib/revise-swap.ts', calls: ['complete'], in: 'proposeSwap', what: 'the swap for a flagged citation', until: 'T16' },
   { kind: 'exception', file: 'bin/lib/verify/pass2.ts', calls: ['complete'], in: 'runPass2', what: 'the claim-support judge', until: 'Phase 3' },
   { kind: 'exception', file: 'bin/lib/verify/pass4.ts', calls: ['complete'], in: 'runPass4', what: 'the orphan-label judge', until: 'Phase 3' },
