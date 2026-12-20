@@ -439,6 +439,10 @@ test('the skill says what to do with each type of action next --json hands out, 
   assert.match(converse, /before the question that asks for the assignment and before you write anything the user typed after `\/pensmith` as its answer, tell them once/);
   assert.ok(converse.indexOf('word for word. Then, before the question') > 0 && told < converse.indexOf('Ask them in conversation'), 'after the notice, and before the first question is asked');
   assert.ok(told < converse.indexOf('If the user typed words after `/pensmith`, you may write them'), 'and before the words typed after the command are written down');
+  // A session cannot know whether the user wants redaction without a reply, so the notice and the storing of words typed after the command are two turns, or one turn with the user's answer between.
+  const onlyAfter = converse.search(/When the assignment came as words typed after `\/pensmith`, give the notice and then end the turn or ask whether to go on as it is; write those words only after the user says to go on/);
+  assert.ok(onlyAfter >= 0, 'words typed after the command are written only after the user has been told and has said to go on');
+  assert.ok(onlyAfter > converse.indexOf('If the user typed words after `/pensmith`, you may write them'), 'the condition stands with the rule that allows writing them');
 
   // The worker: started with the action's task and nothing else, in the background, and its answer handed in; nothing of the work is read.
   const agent = skillBetween('### For an `agent` action', '### For a `gate` action');
