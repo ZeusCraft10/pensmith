@@ -111,6 +111,14 @@ export interface CliRun {
   stdout: string;
   stderr: string;
   home: string;
+  /** The signal that ended the run, which is SIGKILL when it outlived its time limit; null when it ended by itself. */
+  signal: NodeJS.Signals | null;
+}
+
+/** What a run of the CLI may be given beyond its arguments. */
+export interface CliRunOptions {
+  /** How long the run may last before it is killed. Default 120 s. */
+  timeoutMs?: number;
 }
 
 /**
@@ -121,7 +129,7 @@ export interface CliRun {
  * '1' to run it as inside Claude Code (isolatedCliEnv removes the variables
  * that say so, whatever shell the test is run from).
  */
-export function runCli(args: string[], cwd: string, extraEnv: Record<string, string> = {}): CliRun {
+export function runCli(args: string[], cwd: string, extraEnv: Record<string, string> = {}, opts: CliRunOptions = {}): CliRun {
   const env = isolatedCliEnv(
     {
       ANTHROPIC_API_KEY: undefined,
@@ -141,9 +149,11 @@ export function runCli(args: string[], cwd: string, extraEnv: Record<string, str
     env,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
-    timeout: 120_000,
+    timeout: opts.timeoutMs ?? 120_000,
+    // A process stuck in a blocking open does not act on SIGTERM.
+    killSignal: 'SIGKILL',
   });
-  return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '', home };
+  return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '', home, signal: r.signal };
 }
 
 /**

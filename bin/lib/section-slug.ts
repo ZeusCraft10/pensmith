@@ -11,12 +11,13 @@
 // new `.paper/sections/0N-placeholder/` folder, so the user's real section was
 // never touched and the run looked like it had worked.
 
+import { isEngineSlug } from './actions/attention.js';
 import { EXIT_REFUSED } from './exit-codes.js';
 import { lastCheckedOutline } from './outline-read.js';
-import { SLUG_RE, projectRoot } from './paths.js';
+import { SLUG_MAX, SLUG_RE, projectRoot } from './paths.js';
 
 /** The highest section number: a section folder's number has two digits, as an outline's does. */
-const MAX_SECTION = 99;
+export const MAX_SECTION = 99;
 
 /** `raw` as a section number (a positive integer up to 99), or null. */
 export function parseSectionNumber(raw: unknown): number | null {
@@ -54,6 +55,12 @@ export function sectionSlugOrWhy(
   // refused here, before any path is built from it.
   if (explicit !== null && !SLUG_RE.test(explicit)) {
     return { slug: null, why: `--slug ${JSON.stringify(explicit)} is not a section slug: use lowercase letters, digits and hyphens` };
+  }
+  // The engine makes no longer slug, so a longer one names a folder no
+  // proposed outline could register; long enough, it is a name the file
+  // system refuses, and that refusal would come as a crash.
+  if (explicit !== null && !isEngineSlug(explicit)) {
+    return { slug: null, why: `--slug is longer than ${SLUG_MAX} characters (it has ${explicit.length}): use a shorter section slug` };
   }
   const list = outline === undefined ? lastCheckedOutline(paperRoot ?? projectRoot()) : outline;
   if (list === null) {

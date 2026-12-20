@@ -13,7 +13,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Semaphore } from '../bin/lib/budget.js';
-import { buildWaveGraph, runWave } from '../bin/lib/scheduler.js';
+import { buildWaveGraph, runWave, WaveOverrideError } from '../bin/lib/scheduler.js';
 import type { ParsedOutline } from '../bin/lib/outline-parse.js';
 import type { PlanFrontmatter } from '../bin/lib/schemas/plan-frontmatter.js';
 
@@ -158,6 +158,70 @@ test('topo COMP-06: waves[] groups siblings at the same depth', () => {
     graph.waves[1]!.map((nde) => nde.slug).sort(),
     ['b', 'c'],
   );
+});
+
+test('topo: a huge wave: override is one wave of its own', () => {
+  // The waves were built by counting up to the highest wave number, one row
+  // per number, so `wave: 99999999999` in one PLAN.md ran write out of memory.
+  const outline = outlineOf([
+    { n: 1, slug: 'a', depends_on: [] },
+    { n: 2, slug: 'b', depends_on: [] },
+  ]);
+  const graph = buildWaveGraph(outline, plansFor(outline, { b: 99999999999 }));
+  assert.deepEqual(graph.waves.map((w) => w.map((nde) => [nde.slug, nde.computed_wave])), [[['a', 1]], [['b', 99999999999]]]);
+});
+
+// A wave number past what a float can tell from the next one would put a
+// section in the same wave as the one it depends on: 2 ** 53 + 1 is 2 ** 53.
+test('topo: a wave: override that is not a safe whole number is refused, whether or not a section depends on it', () => {
+  for (const wave of [2 ** 53, 1e21, Number.MAX_VALUE]) {
+    for (const dependent of [true, false]) {
+      const outline = outlineOf([
+        { n: 1, slug: 'a', depends_on: [] },
+        ...(dependent ? [{ n: 2, slug: 'b', depends_on: ['a'] }] : []),
+      ]);
+      assert.throws(
+        () => buildWaveGraph(outline, plansFor(outline, { a: wave })),
+        (e: unknown) => e instanceof WaveOverrideError && e.slug === 'a' && /wave/.test(e.message),
+        `wave: ${wave}${dependent ? ' with a dependent' : ''}`,
+      );
+    }
+  }
+});
+
+test('topo: a wave: override that leaves no wave after it for a dependent is refused, and one that does is not', () => {
+  const outline = outlineOf([
+    { n: 1, slug: 'a', depends_on: [] },
+    { n: 2, slug: 'b', depends_on: ['a'] },
+    { n: 3, slug: 'c', depends_on: ['b'] },
+  ]);
+  // The last safe number leaves nothing after it for b.
+  assert.throws(
+    () => buildWaveGraph(outline, plansFor(outline, { a: Number.MAX_SAFE_INTEGER })),
+    (e: unknown) => e instanceof WaveOverrideError && e.slug === 'a',
+  );
+  // Two before it leaves b one wave and c none: the override that made room too small is the one refused.
+  assert.throws(
+    () => buildWaveGraph(outline, plansFor(outline, { a: Number.MAX_SAFE_INTEGER - 1 })),
+    (e: unknown) => e instanceof WaveOverrideError && e.slug === 'a',
+  );
+  const fits = buildWaveGraph(outline, plansFor(outline, { a: Number.MAX_SAFE_INTEGER - 2 }));
+  assert.deepEqual(fits.waves.map((w) => w.map((nde) => [nde.slug, nde.computed_wave])), [
+    [['a', Number.MAX_SAFE_INTEGER - 2]], [['b', Number.MAX_SAFE_INTEGER - 1]], [['c', Number.MAX_SAFE_INTEGER]],
+  ]);
+  // The last safe number is a wave of its own where nothing depends on the section.
+  const alone = outlineOf([{ n: 1, slug: 'a', depends_on: [] }, { n: 2, slug: 'b', depends_on: [] }]);
+  const last = buildWaveGraph(alone, plansFor(alone, { b: Number.MAX_SAFE_INTEGER }));
+  assert.deepEqual(last.waves.map((w) => w.map((nde) => [nde.slug, nde.computed_wave])), [[['a', 1]], [['b', Number.MAX_SAFE_INTEGER]]]);
+});
+
+test('topo: an override that skips a wave leaves no empty wave behind', () => {
+  const outline = outlineOf([
+    { n: 1, slug: 'a', depends_on: [] },
+    { n: 2, slug: 'b', depends_on: ['a'] },
+  ]);
+  const graph = buildWaveGraph(outline, plansFor(outline, { b: 4 }));
+  assert.deepEqual(graph.waves.map((w) => w.map((nde) => [nde.slug, nde.computed_wave])), [[['a', 1]], [['b', 4]]]);
 });
 
 test('topo COMP-06: a dependency cycle is detected and surfaced', () => {

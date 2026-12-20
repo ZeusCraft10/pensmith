@@ -18,14 +18,16 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { citingDraft, rawKeys, VISIBLE_ISLANDS_BIB, verifySection, type VerifiedSection } from './lib/verify-cli.js';
+import {
+  citingDraft, INVENTED_SENTENCE, QUOTATION_IN_QUOTATION, quotationInQuotationDraft, rawKeys, VISIBLE_ISLANDS_BIB, verifyClippedWordMarks, verifyMarkerInReferenceMarks, verifyQuotationInCitationInQuotation, verifySection, type VerifiedSection,
+} from './lib/verify-cli.js';
 import { compiledPaper, fakePandocPath, needsTool, nothingExported, pathWithoutPandoc, refusedDone, runCli } from './lib/export-fixture.js';
 import {
   ESCAPED_DOI_IN_MISREAD_BLOCK, TYPED_AFTER_ENDED_MATH, TYPED_AFTER_RUN_ON_MATH, TYPED_AS_ONLY_PANDOC_READS, TYPED_IN_LAZY_NOTE, TYPED_IN_MISREAD_BLOCK,
   typedRows, type TypedCitations, type TypedInMisreadBlock,
 } from './lib/math-lines.js';
 import { compareReadings, lineList, readWithPandoc, type PandocMath, type PandocQuote, type PandocReading } from '../bin/lib/verify/pandoc-reading.js';
-import { findQuotes, findRawCitations, OBJECT_MARK, rawCitationsInProse, type PrintedProse } from '../bin/lib/citation-grammar.js';
+import { findCitations, findQuotes, findRawCitations, OBJECT_MARK, rawCitationsInProse, type PrintedProse } from '../bin/lib/citation-grammar.js';
 import { parseBibForPass1, runPass1, type Pass1Options, type Pass1Result } from '../bin/lib/verify/pass1.js';
 
 const KEY = 'islands';
@@ -134,6 +136,117 @@ const FAITHFUL = 'The first author would like to thank her sponsors for their ge
 const ELIDED = 'The first author would thank her sponsors for support during the Summer Program';
 const elidedDraft = (before: string): string =>
   `# Introduction\n\n${before}Acknowledgement\n:   > ${ELIDED} [@${KEY}]\n`;
+
+// Pandoc reads no quotation between marks typed as character references, nor
+// between guillemets: it prints the marks as text. A quotation there that the
+// grammar missed is still one the export shows, so it blocks.
+test('cross-check: a quotation Pandoc prints between plain marks blocks where the grammar missed it, and not where the grammar reads it', needsTool('pandoc'), async () => {
+  const drafts = [
+    `Its authors concluded that &ldquo;${MADE}&rdquo; [@${KEY}, p. 2].`,
+    `Its authors concluded that &quot;${MADE}&quot; [@${KEY}, p. 2].`,
+    `Ils concluent que « ${MADE} » [@${KEY}, p. 2].`,
+  ];
+  const readings = await Promise.all(drafts.map((md) => readWithPandoc(md)));
+  drafts.forEach((md, k) => {
+    const reading = readings[k]!;
+    assert.equal(reading.status, 'read', md);
+    const cites = findCitations(md);
+    const missed = compareReadings(md, reading, { cites, quotes: [] });
+    assert.equal(missed.rows.length, 1, `${md}\n${JSON.stringify(missed.rows)}`);
+    assert.equal(missed.rows[0]!.verdict, 'UNPARSEABLE');
+    assert.equal(missed.rows[0]!.citekey, `“${MADE}”`, md);
+    assert.match(missed.rows[0]!.reason, /quotation on line 1 that the verifier did not read as one/, md);
+    assert.deepEqual(compareReadings(md, reading).rows, [], `${md}: the grammar reads it`);
+  });
+});
+
+test('cross-check: a quotation Pandoc reads inside one it prints between plain marks is covered with it by the quotation the grammar reads', needsTool('pandoc'), async () => {
+  // Pandoc reads the inner quotation and not the outer one, so it does not
+  // know the inner one is nested: the outer one's places must not keep it
+  // from the grammar's quotation that holds both.
+  const drafts = [
+    `Its authors concluded that &ldquo;as they put it, 'every point set holds a visible island' in the end&rdquo; [@${KEY}, p. 2].`,
+    `Ils concluent que « comme ils l'écrivent, “every point set holds a visible island” à la fin » [@${KEY}, p. 2].`,
+  ];
+  const readings = await Promise.all(drafts.map((md) => readWithPandoc(md)));
+  drafts.forEach((md, k) => {
+    const reading = readings[k]!;
+    assert.equal(reading.status, 'read', md);
+    if (reading.status !== 'read') return;
+    assert.ok(reading.quotes.some((q) => !q.plain && q.text === 'every point set holds a visible island'), JSON.stringify(reading.quotes));
+    assert.ok(reading.quotes.some((q) => q.plain), JSON.stringify(reading.quotes));
+    assert.deepEqual(compareReadings(md, reading).rows, [], md);
+  });
+});
+
+// Text escaped for HTML often types the mark beside a word through another
+// reference: a dash, a no-break or thin space. The draft's words there are
+// each its own characters, not the whole run of letters and references, so
+// the quotation the grammar reads holds them.
+const TOUCHING_REFERENCES = [
+  `Its authors concluded&mdash;&ldquo;${MADE}&rdquo; [@${KEY}, p. 2].`,
+  `Its authors concluded that &ldquo;${MADE}&rdquo;&nbsp;[@${KEY}, p. 2].`,
+  `They wrote &ldquo;${MADE}&rdquo;&mdash;and so on [@${KEY}].`,
+  `They wrote &ldquo;${MADE}&rdquo;&thinsp;[@${KEY}].`,
+  `Ils disent&nbsp;&laquo;${MADE}&raquo; [@${KEY}].`,
+  // Pandoc reads this one, closed by a reference, as a quotation of its own.
+  `They wrote "${MADE}&rdquo;&nbsp;[@${KEY}].`,
+];
+
+test('cross-check: a quotation whose marks typed as references touch a word through another reference is covered by the quotation the grammar reads', needsTool('pandoc'), async () => {
+  // A reference to a character that folds to letters (`™` to `TM`) is part
+  // of its word, as Pandoc's printed word holds it, whatever touches it.
+  const branded = `They wrote &ldquo;every point set fails for the method of Brand&trade;&rdquo;&nbsp;[@${KEY}].`;
+  const readings = await Promise.all([...TOUCHING_REFERENCES, branded].map((md) => readWithPandoc(md)));
+  TOUCHING_REFERENCES.forEach((md, k) => {
+    const reading = readings[k]!;
+    assert.equal(reading.status, 'read', md);
+    assert.deepEqual(compareReadings(md, reading).rows, [], `${md}: the grammar reads it`);
+    const missed = compareReadings(md, reading, { cites: findCitations(md), quotes: [] });
+    assert.equal(missed.rows.length, 1, `${md}\n${JSON.stringify(missed.rows)}`);
+    assert.equal(missed.rows[0]!.verdict, 'UNPARSEABLE');
+    assert.equal(missed.rows[0]!.citekey, `“${MADE}”`, md);
+    assert.match(missed.rows[0]!.reason, /quotation on line 1 that the verifier did not read as one/, md);
+  });
+  assert.deepEqual(compareReadings(branded, readings.at(-1)!).rows, [], branded);
+});
+
+test('cross-check: through the real verify, a faithful quotation whose marks typed as references touch a word through another reference verifies', needsTool('pandoc'), () => {
+  // Page 1 of the work, word for word.
+  const said = 'In this paper, we study a relaxed version of this question by replacing holes with visible islands';
+  const draft = [
+    `Its authors concluded&mdash;&ldquo;${said}&rdquo; [@${KEY}, p. 2].`,
+    `Its authors concluded that &ldquo;${said}&rdquo;&nbsp;[@${KEY}, p. 2].`,
+    `Its authors wrote &ldquo;${said}&rdquo;&mdash;and so on [@${KEY}, p. 2].`,
+    '',
+  ].join('\n\n');
+  const v = verifySection(`# Introduction\n\n${draft}`, BIB);
+  assert.doesNotMatch(v.out, /Pandoc is not installed/);
+  assert.deepEqual(v.record.citations.map((c) => `${c.citekey}:${c.verdict}`), [`${KEY}:OK`], v.out);
+  assert.deepEqual(v.record.quotes.map((q) => q.verdict), ['OK', 'OK', 'OK'], JSON.stringify(v.record.quotes, null, 1));
+  assert.equal(v.status, 0, v.out);
+  assert.equal(v.record.status, 'verified');
+});
+
+test('cross-check: a quotation Pandoc prints between plain marks that the grammar missed is not covered at the place of one Pandoc reads in the same words', needsTool('pandoc'), async () => {
+  // The words before the plain one read differently in the draft (`™` is
+  // no word character there, and folds to `TM` in what Pandoc prints), so
+  // they do not locate it, and its words stand at two places. The quotation
+  // Pandoc reads takes the first, which the grammar covers; the plain one
+  // may not take it as well.
+  const md = `As they write, “${MADE}” [@${KEY}].\n\nThe Brand™ said &ldquo;${MADE}&rdquo; [@${KEY}].\n`;
+  const reading = await readWithPandoc(md);
+  assert.equal(reading.status, 'read', md);
+  if (reading.status !== 'read') return;
+  assert.deepEqual(reading.quotes.map((q) => q.plain === true), [false, true], JSON.stringify(reading.quotes));
+  const cites = findCitations(md);
+  const typed = findQuotes(md, cites).filter((q) => md[q.start] === '“');
+  assert.equal(typed.length, 1);
+  const rows = compareReadings(md, reading, { cites, quotes: typed }).rows;
+  assert.equal(rows.length, 1, JSON.stringify(rows));
+  assert.equal(rows[0]!.citekey, `“${MADE}”`);
+  assert.deepEqual(compareReadings(md, reading).rows, [], 'the grammar reads both');
+});
 
 test('cross-check: a quotation the grammar misses is not covered by another quotation elsewhere that holds its words', needsTool('pandoc'), async () => {
   // Its words in order, with gaps, in a faithful quotation elsewhere.
@@ -705,6 +818,56 @@ test("cross-check: through the real verify, a source's own marker in a quotation
   assert.equal(v.record.quotes.length, 8, JSON.stringify(v.record.quotes));
   assert.equal(v.status, 0, v.out);
   assert.equal(v.record.status, 'verified');
+});
+
+// The same, in marks typed as character references: Pandoc prints the
+// marks as text, so its prose holds the marker as plain text, and the
+// quotation rule must know those marks too.
+test("cross-check: through the real verify, a source's own marker in a quotation in marks typed as character references is no citation typed as text", needsTool('pandoc'), () => {
+  const v = verifyMarkerInReferenceMarks(KEY);
+  assert.doesNotMatch(v.out, /Pandoc is not installed/);
+});
+
+// A `‘` typed as a reference before a clipped word opens a quotation the
+// grammar reads, as the quotations Pandoc prints between plain marks are
+// read, so the two agree and the words after it are checked.
+test('cross-check: through the real verify, a quotation that opens with a mark typed as a reference before a clipped word is read and checked', needsTool('pandoc'), () => {
+  verifyClippedWordMarks(KEY);
+});
+
+// A quotation in the suffix of a citation inside a quotation: Pandoc prints a
+// straight `"` typed there as a plain `”` when the quotation around it is a
+// double one, and the words are no part of that quotation's checked text, so
+// the grammar reads them as a quotation of the citation.
+test('cross-check: through the real verify, a quotation in the suffix of a citation inside a quotation is read, checked, and blocks no faithful one', needsTool('pandoc'), () => {
+  verifyQuotationInCitationInQuotation(KEY);
+});
+
+// The checked text of a quotation leaves out the prefix and suffix of a
+// citation inside it, and Pandoc prints the words there apart from the
+// quotation: a straight `"` typed in a double quotation it reads becomes a
+// plain `”`, an opening one too, which no pair of marks it reads holds. A
+// grammar that missed the quotation in the suffix would leave those words
+// unread, so Pandoc's reading blocks it; the grammar's own reading is covered.
+test('cross-check: a quotation Pandoc prints in the suffix of a citation inside a quotation blocks where the grammar did not read it', needsTool('pandoc'), async () => {
+  const draft = (row: (typeof QUOTATION_IN_QUOTATION)[number]): string => quotationInQuotationDraft(row, KEY, INVENTED_SENTENCE);
+  const straightInCurly = QUOTATION_IN_QUOTATION[0]!;
+  const [, , lead, tail] = straightInCurly;
+  for (const [where, md] of [
+    ...QUOTATION_IN_QUOTATION.map((row) => [row[0], draft(row)] as const),
+    ['curly marks around straight ones in a block quote', `> ${draft(straightInCurly)}`],
+    ['curly marks around curly ones', draft(['curly marks around curly ones', '“', lead, tail, '”', '“', '”'])],
+  ] as const) {
+    const cites = findCitations(md);
+    const read = findQuotes(md, cites);
+    const withoutSuffix = read.filter((q) => !cites.some((c) => c.start <= q.start && q.end <= c.end));
+    assert.equal(read.length, withoutSuffix.length + 1, `${where}: the grammar reads the suffix's quotation: ${JSON.stringify(read.map((q) => q.text))}`);
+    const reading = await readWithPandoc(md);
+    const missed = compareReadings(md, reading, { cites, quotes: withoutSuffix }).rows.filter((r) => r.verdict === 'UNPARSEABLE');
+    assert.equal(missed.length, 1, `${where}: ${JSON.stringify(missed)}`);
+    assert.match(missed[0]!.citekey, /visible islands of every size/, where);
+    assert.deepEqual(compareReadings(md, reading, { cites, quotes: read }).rows, [], `${where}: the grammar's reading covers it`);
+  }
 });
 
 // The reason of a typed citation only Pandoc prints says to write its
