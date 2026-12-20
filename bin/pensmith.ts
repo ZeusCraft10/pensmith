@@ -403,7 +403,7 @@ function typedSectionNumber(argv: string[]): number | null {
   return tok !== undefined && /^\d+$/.test(tok) ? Number(tok) : null;
 }
 
-/** The --estimate / --yolo projection of what this argv would run. */
+/** The --estimate / --yolo projection of what this argv would run. Rejects with PaperLinkError for a file of the paper that cannot be read. */
 function estimateFor(argv: string[]): ReturnType<typeof projectEstimate> {
   return projectEstimate({
     paperRoot: projectRoot(),
@@ -802,9 +802,11 @@ async function dispatchArgv(argv: string[]): Promise<void> {
 
   // (c) H1 / C2-H1 YOLO CAP PRE-FLIGHT — runs WHENEVER --yolo is present for a
   //     COST-INCURRING execution (write/plan/verify/research/compile/done/revise,
-  //     next/resume, and bare invocation). projectEstimate is guarded against ALL
-  //     load errors, so a paper-less dir / corrupt STATE.json sees an empty
-  //     estimate.
+  //     next/resume, and bare invocation). projectEstimate is guarded against
+  //     every load error but a refused read, so a paper-less dir / corrupt
+  //     STATE.json sees an empty estimate. A link out of .paper/ or a pipe in
+  //     the paper is thrown, and dispatch() refuses it with exit 2 as it does
+  //     for every step: an empty estimate would pass the cap.
   //
   //     Audit #24: a no-cost verb (NO_COST_VERBS) and the --estimate
   //     preview incur NO model/network cost, so the cap must NOT hard-refuse them

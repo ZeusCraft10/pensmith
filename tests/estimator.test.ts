@@ -19,10 +19,16 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { PaperLinkError, PaperNotAFileError } from '../bin/lib/atomic-write.js';
 import { pensmithDataDir, sectionDraft, sectionPlan } from '../bin/lib/paths.js';
 import { noLlmPlaceholderText } from '../bin/lib/placeholder.js';
 import { estimateCost } from '../bin/lib/pricing.js';
 import { isolatedCliEnv } from './lib/cli-env.js';
+import { runCli } from './lib/export-fixture.js';
+import { actionLines } from './lib/files.js';
+import { callsFile } from './lib/next-action.js';
+import { newPaper, sectionDir, THREE } from './lib/planned-paper.js';
+import { loggedCalls } from './lib/scripted-model.js';
 import { writeVerificationFixture } from './lib/verification-fixture.js';
 import { outlineTable } from './lib/outline-fixture.js';
 
@@ -317,6 +323,147 @@ test('estimate: a DRAFT.md that links out of .paper/ in a section the draft deci
     assert.equal((await projectEstimate({ paperRoot: linked, sessionCapUsd: 0.1 })).exceedsHalfCap, true, `${status}: the --yolo pre-flight still sees what the paper costs`);
   }
 });
+
+// A DRAFT.md the guarded reader refuses is not read as no draft where it decides
+// the section's step. A planned or writing section's draft is read, as `write`
+// reads it, and a pipe or a link out of .paper/ there was caught by the
+// estimate and returned as the empty projection: `--estimate` printed $0, and
+// the --yolo cost-cap pre-flight, which reads an empty projection as nothing
+// to spend, let a paid run through that the same paper's cost refuses.
+const POSIX = { skip: process.platform === 'win32' ? 'a named pipe in a folder is a POSIX facility' : false };
+
+type Refused = 'pipe' | 'link';
+
+/** Put at `file` what the reader refuses there: a named pipe nobody reads or writes, or a link to a file outside .paper/. */
+function refuseReadOf(file: string, kind: Refused): void {
+  if (kind === 'pipe') {
+    const r = spawnSync('mkfifo', [file]);
+    assert.equal(r.status, 0, `mkfifo: ${r.stderr}`);
+    return;
+  }
+  const outside = join(freshRoot(), 'private-notes.md');
+  writeFileSync(outside, 'Private notes the estimate must not read.\n');
+  symlinkSync(outside, file);
+}
+
+/** The refusal of a read of a DRAFT.md that is `kind`. */
+const refusalOf = (kind: Refused) => (e: unknown): boolean => {
+  assert.ok(e instanceof PaperLinkError, `a refusal of the read, not ${String(e)}`);
+  assert.equal(e instanceof PaperNotAFileError, kind === 'pipe');
+  assert.match(e.message, /DRAFT\.md/);
+  return true;
+};
+
+for (const kind of ['pipe', 'link'] as const) {
+  for (const status of ['planned', 'writing']) {
+    test(`estimate: a ${kind} at a ${status} section's DRAFT.md is refused, in the first section and in a later one`, kind === 'pipe' ? POSIX : {}, async () => {
+      const projectEstimate = await loadProject();
+      for (const where of [1, 2]) {
+        const statuses = ['planned', 'planned', 'planned'];
+        statuses[where - 1] = status;
+        const control = paperWith(statuses);
+        const paper = paperWith(statuses);
+        refuseReadOf(sectionDraft(where, `s${where}`, paper), kind);
+        for (const verb of [null, 'next', 'write']) {
+          const ask = (paperRoot: string): Promise<EstimateResult> => projectEstimate({ paperRoot, sessionCapUsd: 0.1, verb } as never);
+          assert.equal((await ask(control)).exceedsHalfCap, true, `section ${where}, ${verb}: without it the paper costs more than half the cap`);
+          await assert.rejects(ask(paper), refusalOf(kind), `section ${where}, ${verb}`);
+        }
+      }
+    });
+  }
+}
+
+test('estimate: a pipe at a DRAFT.md that decides nothing is not read, and changes nothing', POSIX, async () => {
+  const projectEstimate = await loadProject();
+  for (const status of ['written', 'verifying', 'verified']) {
+    const plain = paperWith([status, 'planned']);
+    writeFileSync(sectionDraft(1, 's1', plain), 'My own words about the topic.\n');
+    const piped = paperWith([status, 'planned']);
+    refuseReadOf(sectionDraft(1, 's1', piped), 'pipe');
+    for (const verb of [null, 'write']) {
+      const ask = (paperRoot: string): Promise<EstimateResult> => projectEstimate({ paperRoot, sessionCapUsd: 0.1, verb } as never);
+      assert.deepEqual(await ask(piped), await ask(plain), `${status}, ${verb}`);
+    }
+  }
+});
+
+// The same refusal through the CLI: `--estimate` and the --yolo pre-flight end
+// by themselves with exit 2 and the file named, where the empty projection let
+// a bare `pensmith --yolo` draft section 1 over a cap that the same paper
+// without the pipe is refused at.
+const CLI_LIMIT_MS = 30_000;
+const TSX = import.meta.resolve('tsx');
+const PENSMITH_TS = fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url));
+const DRAFT_GENERATOR = fileURLToPath(new URL('./lib/draft-generator.ts', import.meta.url));
+const SECTION_KEYS = ['numpy-braced', 'encode-doi', 'salmonella'];
+
+/** A paper of three planned sections with no drafts (the sections `THREE` names). */
+const threePlanned = (): Promise<string> => newPaper(THREE, SECTION_KEYS);
+
+/** What section 2 of `threePlanned` keeps as its DRAFT.md. */
+const draftOfSecond = (root: string): string => join(sectionDir(root, 2, THREE[1]!.slug), 'DRAFT.md');
+
+/** The refusal in plain words: exit 2, the file named, and no stack trace. */
+function assertRefusedRead(r: { status: number | null; stdout: string; stderr: string; signal: NodeJS.Signals | null }, kind: Refused): void {
+  const out = `${r.stdout}${r.stderr}`;
+  assert.equal(r.signal, null, `the run outlived ${CLI_LIMIT_MS} ms and was killed:\n${out}`);
+  assert.equal(r.status, 2, out);
+  assert.ok(r.stderr.includes('DRAFT.md'), `the refusal names the file:\n${out}`);
+  assert.match(r.stderr, kind === 'pipe' ? /not a regular file/ : /symbolic link/, out);
+  assert.doesNotMatch(r.stderr, /\n\s+at /, `a refusal, not a stack trace:\n${r.stderr}`);
+  assert.doesNotMatch(r.stdout, /TOTAL/, 'no projection is printed');
+}
+
+for (const kind of ['pipe', 'link'] as const) {
+  test(`\`--estimate\` and \`write --estimate\` refuse a ${kind} at a planned section's DRAFT.md with exit 2, naming it`, kind === 'pipe' ? POSIX : {}, async () => {
+    const root = await threePlanned();
+    for (const args of [['--estimate'], ['write', '--estimate']]) {
+      const control = runCli(args, root, {}, { timeoutMs: CLI_LIMIT_MS });
+      assert.equal(control.status, 0, control.stdout + control.stderr);
+      assert.match(control.stdout, /TOTAL: \$\d+\.\d{4}/, control.stdout);
+      assert.doesNotMatch(control.stdout, /TOTAL: \$0\.0000/, 'without it the paper is priced');
+    }
+    refuseReadOf(draftOfSecond(root), kind);
+    for (const args of [['--estimate'], ['write', '--estimate']]) {
+      assertRefusedRead(runCli(args, root, {}, { timeoutMs: CLI_LIMIT_MS }), kind);
+    }
+  });
+
+  test(`a bare \`pensmith --yolo\` over the cap refuses a ${kind} at a later planned section's DRAFT.md before any model is asked`, kind === 'pipe' ? POSIX : {}, async () => {
+    const calls = callsFile('estimate-refused-read');
+    const run = (root: string): ReturnType<typeof runCli> => {
+      const env = isolatedCliEnv({
+        PENSMITH_NO_LLM: undefined,
+        PENSMITH_OFFLINE: undefined,
+        PENSMITH_DRY_RUN: undefined,
+        PENSMITH_COST_CAP_USD: '1',
+        PENSMITH_TEST_CASSETTES: '1',
+        PENSMITH_TEST_CALLS: calls,
+        // complete() asks for a key before any model call; the scripted model never sends it.
+        ANTHROPIC_API_KEY: 'sk-ant-scripted-not-sent',
+      });
+      const r = spawnSync(process.execPath, ['--import', TSX, '--import', DRAFT_GENERATOR, PENSMITH_TS, '--yolo'], {
+        cwd: root, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: CLI_LIMIT_MS, killSignal: 'SIGKILL',
+      });
+      return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '', home: env['HOME']!, signal: r.signal };
+    };
+
+    const control = run(await threePlanned());
+    assert.equal(control.status, 2, control.stdout + control.stderr);
+    assert.match(control.stderr, /--yolo estimate exceeds 50% of the session cap/, 'without it the cap refuses the run');
+    assert.equal(loggedCalls(calls).length, 0);
+
+    const root = await threePlanned();
+    refuseReadOf(draftOfSecond(root), kind);
+    const r = run(root);
+    assertRefusedRead(r, kind);
+    assert.doesNotMatch(r.stdout + r.stderr, /wrote DRAFT\.md|→ pensmith write/, 'no step was run');
+    assert.equal(loggedCalls(calls).length, 0, 'the model was not asked');
+    assert.deepEqual(actionLines(root), [], 'no action was issued');
+    assert.ok(!existsSync(join(root, '.paper', 'COSTS.jsonl')), 'nothing was billed');
+  });
+}
 
 test('estimate: steps are priced with the model runtime.json configures', async () => {
   const projectEstimate = await loadProject();

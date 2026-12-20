@@ -12,11 +12,17 @@
 // It is a forecast: no model call, no network request, no COSTS.jsonl row.
 // The refusal itself lives in the dispatcher; this module only computes
 // `exceedsHalfCap`. Any failure to read the paper (no STATE.json, a corrupt
-// one, an unreadable runtime.json) gives the empty projection, never a throw,
-// so the pre-flight can never crash a command.
+// one, an unreadable runtime.json) gives the empty projection, so the
+// pre-flight can never crash a command. A read the paper's files refuse (a
+// link out of .paper/, a pipe where a file belongs: PaperLinkError) is thrown
+// instead: an empty projection reads as nothing to spend, and the --yolo
+// pre-flight would let a paid run through over the cap the same paper is
+// refused at without the link. The dispatcher reports it as every step's
+// refusal is, with exit 2 and one line.
 
 import { existsSync } from 'node:fs';
 import path from 'node:path';
+import { PaperLinkError } from './atomic-write.js';
 import { loadState } from './state.js';
 import { readOutline } from './outline-read.js';
 import { paperDir, sectionPlan } from './paths.js';
@@ -146,7 +152,9 @@ function plannedSteps(
  *
  * Returns { rows, totalUsd, exceedsHalfCap }, where totalUsd is the sum of the
  * rows and exceedsHalfCap is totalUsd > (sessionCapUsd ?? $5) * 0.5. Never
- * throws, never bills.
+ * bills. Throws only to refuse a read of a file in .paper/ that is a link out
+ * of it or not a regular file (PaperLinkError); a paper that cannot be read
+ * otherwise gives the empty projection.
  */
 export async function projectEstimate(args: {
   paperRoot: string;
@@ -172,10 +180,11 @@ export async function projectEstimate(args: {
         const recorded = status === 'failed' || status === 'unverifiable';
         // A planned section that already has a draft is verified, not drafted
         // over (`plan N --force` leaves the draft beside a planned status).
-        // The draft is read only where that decides: a link out of .paper/ in
-        // any other section's DRAFT.md would be refused here, and the catch
-        // below would return the empty projection, which passes the --yolo
-        // cost-cap pre-flight whatever the rest of the paper costs.
+        // The draft is read only where that decides, as the router reads it,
+        // so a link out of .paper/ in the DRAFT.md of a section that is not
+        // drafted or not planned yet, which nothing here uses, does not stop
+        // the estimate. Where it is read, a pipe or a link is refused, as
+        // `write` refuses it.
         const hasDraft = sectionHasAuthorDraft(args.paperRoot, n, slug, r.status);
         const steps = recorded
           ? stepsAfter(recordedSectionDecision(args.paperRoot, { n, slug }, status, r.assignedSources))
@@ -202,7 +211,8 @@ export async function projectEstimate(args: {
     const totalUsd = rows.reduce((acc, r) => acc + r.usd, 0);
     const cap = args.sessionCapUsd ?? DEFAULT_COST_CAP_USD;
     return { rows, totalUsd, exceedsHalfCap: totalUsd > cap * 0.5 };
-  } catch {
+  } catch (e) {
+    if (e instanceof PaperLinkError) throw e;
     return empty;
   }
 }
