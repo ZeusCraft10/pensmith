@@ -2074,6 +2074,47 @@ function paragraphStops(md: string, from: number, to: number): readonly Sentence
   return stops;
 }
 
+/** Where the inline quotations of a list begin and end, to tell whether a stop lies inside one's words. */
+interface QuotationIndex {
+  /** The start of each, ascending. */
+  starts: readonly number[];
+  ends: readonly number[];
+  /** The furthest end among the quotations from the first up to each one. */
+  reach: readonly number[];
+}
+
+// sentenceSpan asks once for each quotation of a draft; the index of a list is
+// built once, for as long as the list lives (a list is not changed after it is
+// first asked about).
+const quotationIndexes = new WeakMap<readonly Quote[], QuotationIndex>();
+
+function quotationIndexOf(quotes: readonly Quote[]): QuotationIndex {
+  let index = quotationIndexes.get(quotes);
+  if (index === undefined) {
+    const inline = quotes.filter((q) => q.kind === 'inline').sort((a, b) => a.start - b.start);
+    let furthest = -1;
+    index = {
+      starts: inline.map((q) => q.start),
+      ends: inline.map((q) => q.end),
+      reach: inline.map((q) => (furthest = Math.max(furthest, q.end))),
+    };
+    quotationIndexes.set(quotes, index);
+  }
+  return index;
+}
+
+/**
+ * Whether a stop at `at`, whose closing marks and brackets end at `boundary`,
+ * is inside the words of a quotation of `index`: one that starts at or before
+ * it and ends after the marks. A stop that reaches a quotation's end closes it.
+ */
+function inQuotationWords(index: QuotationIndex, at: number, boundary: number): boolean {
+  for (let k = upperBound(index.starts, at) - 1; k >= 0 && index.reach[k]! > boundary; k -= 1) {
+    if (index.ends[k]! > boundary) return true;
+  }
+  return false;
+}
+
 // The marker of a list item, as Pandoc reads one (`-`, `*`, `+`; a number, a
 // lower-case letter or a roman numeral with `.` or `)` or in brackets; the
 // same in capitals but for a single capital with `.`, which is an initial
@@ -2107,15 +2148,12 @@ export function sentenceSpan(
   const paraEnd = afterBreak === -1 ? md.length : end + afterBreak;
   const masked = (i: number): boolean =>
     (i >= start && i < end) || cites.some((c) => i >= c.start && i < c.end);
-  // A stop is inside the words of a quotation that starts at or before it and
-  // ends after its closing marks and brackets; one that reaches the end closes it.
-  const inQuotationWords = (at: number, boundary: number): boolean =>
-    quotes.some((q) => q.kind === 'inline' && q.start <= at && q.end > boundary);
+  const index = quotes.length > 0 ? quotationIndexOf(quotes) : null;
 
   let s = paraStart;
   let e = paraEnd;
   for (const { at, boundary, unsure } of paragraphStops(md, paraStart, paraEnd)) {
-    if (unsure || masked(at) || inQuotationWords(at, boundary)) continue;
+    if (unsure || masked(at) || (index !== null && inQuotationWords(index, at, boundary))) continue;
     if (boundary <= start) s = boundary;
     else if (at >= end) { e = boundary; break; }
   }

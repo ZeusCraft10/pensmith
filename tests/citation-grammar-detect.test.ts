@@ -15,6 +15,7 @@ import {
   findRawCitations,
   findUnparseableCitations,
   sentenceSpan,
+  type Quote,
 } from '../bin/lib/citation-grammar.js';
 import { extractQuotes } from '../bin/lib/quote-extractor.js';
 
@@ -330,6 +331,32 @@ test('sentenceSpan: a stop inside the words of the quotations it is given ends n
   // Given them, only the full stop before the credit does.
   const [s, e] = sentenceSpan(md, start, end, cites, undefined, findQuotes(md, cites));
   assert.equal(md.slice(s, e).trim(), '@a [p. 1] wrote "short \u2026 Then more words here" and that "x y z" as [@b] notes.');
+});
+
+test('sentenceSpan: telling whether a stop is inside a quotation does not read every quotation for every stop', () => {
+  // findQuotes asks sentenceSpan once for each quotation of a draft, with the
+  // one list of the draft's quotations. The check for a stop must cost a
+  // search of that list, not a scan of it, or a long paragraph of quotations
+  // costs the product of its stops and every quotation of the draft.
+  const md = Array.from({ length: 150 }, (_, i) => `@a [p. 1] wrote "short \u2026 Then more words here" and that "word${i} extra" as [@b] notes.`).join(' ');
+  const cites = findCitations(md);
+  const found = findQuotes(md, cites);
+  assert.equal(found.length, 300);
+  let reads = 0;
+  const counted = found.map((q): Quote => {
+    const copy = { ...q };
+    for (const key of ['kind', 'start', 'end'] as const) {
+      const value = q[key];
+      Object.defineProperty(copy, key, { get: () => { reads += 1; return value; }, enumerable: true });
+    }
+    return copy;
+  });
+  // The answer is the same as with the plain quotations.
+  for (const q of found) {
+    assert.deepEqual(sentenceSpan(md, q.start, q.end, cites, undefined, counted), sentenceSpan(md, q.start, q.end, cites, undefined, found));
+  }
+  // Counted over the whole run: a few reads of each quotation, not one for each stop of its paragraph.
+  assert.ok(reads <= 20 * found.length, `${reads} reads of ${found.length} quotations`);
 });
 
 test('quotes: single quotes, curly or straight; apostrophes are not quotes', () => {
