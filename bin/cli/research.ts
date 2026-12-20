@@ -35,7 +35,7 @@
 import { defineCommand } from 'citty';
 import path from 'node:path';
 import { z } from 'zod';
-import { loadPrompt, interpolate } from '../lib/prompt-loader.js';
+import { loadPrompt } from '../lib/prompt-loader.js';
 import { mergeCandidates, updateLibrary } from '../lib/library.js';
 import { paperDir, projectRoot } from '../lib/paths.js';
 import { SourceCandidateSchema, type SourceCandidate } from '../lib/schemas/source-candidate.js';
@@ -46,8 +46,8 @@ import { EXIT_REFUSED } from '../lib/exit-codes.js';
 import { closeGate, gateStillApplies, openGate, readGate, stopForAnswer, type CapturedBy, type GateRecord } from '../lib/gates.js';
 import { capturedByOf, recordApproval } from '../lib/approvals.js';
 import { researchBinding } from '../lib/gate-binding.js';
-import { escapeTemplateTokens } from '../lib/intake-parse.js';
 import { readIntake } from '../lib/intake-record.js';
+import { disambiguatorRequest } from '../lib/research-request.js';
 import { RegistriesUnreachableError, runResearchOrchestrator, SourceEvaluationError } from '../lib/research-orchestrator.js';
 import { isOfflineMode, OFFLINE_SKIP_NOTE } from '../lib/network-mode.js';
 
@@ -98,20 +98,11 @@ function candidatesNamed(candidates: SourceCandidate[], keys: readonly string[])
 }
 
 /** The topic-disambiguator's scopes, or the topic as the one query when its answer cannot be used. */
-async function proposeScopes(topic: string, discipline: string, assignment: string): Promise<Scope[]> {
-  // The intake's text is escaped before interpolation, so {{...}} in it
-  // cannot expand as a template token.
-  const interpolatedPrompt = interpolate(loadPrompt('topic-disambiguator'), {
-    topic: escapeTemplateTokens(topic || '(unknown topic — run pensmith intake first)'),
-    discipline: escapeTemplateTokens(discipline),
-    assignment: escapeTemplateTokens(assignment || '(no assignment text — run pensmith intake first)'),
-  });
+async function proposeScopes(root: string, topic: string): Promise<Scope[]> {
+  const asked = disambiguatorRequest(root);
   const llmResult = await complete({
-    system:
-      'You are an academic research assistant. Your task is to disambiguate a ' +
-      'research topic and propose search scopes. Return a JSON object in the ' +
-      'exact format specified in the prompt. No prose outside the JSON object.',
-    messages: [{ role: 'user', content: interpolatedPrompt }],
+    system: asked.system,
+    messages: [{ role: 'user', content: asked.user }],
     role: 'research',
     scope: 'task',
     scopeId: 'research',
@@ -374,7 +365,7 @@ export const researchCommand = defineCommand({
       if (keptScope && !fromKeptScope) await closeGate(root, 'research-scope');
 
       if (chosenScope === null) {
-        const scopes = await proposeScopes(topic, discipline, assignment);
+        const scopes = await proposeScopes(root, topic);
         chosenScope = scopes[0]!;
         // ── Step 3: scope approval gate (default-ON): --yolo takes the first
         //    scope; a terminal asks; otherwise the scopes are kept for the

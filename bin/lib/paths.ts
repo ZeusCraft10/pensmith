@@ -615,6 +615,26 @@ export function paperOutlineFile(root: string = projectRoot()): string {
   return path.join(paperDir(root), 'OUTLINE.json');
 }
 
+/** `<root>/.paper/research/`: what research keeps between its steps (bin/lib/research-store.ts). */
+export function researchStepsDir(root: string = projectRoot()): string {
+  return path.join(paperDir(root), 'research');
+}
+
+/** `<root>/.paper/research/SCOPES.json`: the search scopes proposed, and the one chosen. */
+export function researchScopesFile(root: string = projectRoot()): string {
+  return path.join(researchStepsDir(root), 'SCOPES.json');
+}
+
+/** `<root>/.paper/research/CANDIDATES.json`: what the chosen scope's searches found, each under an id of its own. */
+export function researchCandidatesFile(root: string = projectRoot()): string {
+  return path.join(researchStepsDir(root), 'CANDIDATES.json');
+}
+
+/** `<root>/.paper/research/EVALUATION.json`: which candidates the source evaluator kept. Only the engine writes it. */
+export function researchEvaluationFile(root: string = projectRoot()): string {
+  return path.join(researchStepsDir(root), 'EVALUATION.json');
+}
+
 /** `<root>/.paper/INTAKE.json`: the answers intake collected (bin/lib/intake-record.ts). */
 export function paperIntakeFile(root: string = projectRoot()): string {
   return path.join(paperDir(root), 'INTAKE.json');

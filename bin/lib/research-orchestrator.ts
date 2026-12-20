@@ -45,14 +45,12 @@ import { assignUniqueCitekeys } from './bibtex-write.js';
 import { groupCandidates } from './library.js';
 import { crossCheckRetractions } from './sources/retraction-cross-check.js';
 import { disciplinePreset } from './citations.js';
-import { loadPrompt, interpolate } from './prompt-loader.js';
+import { evaluatorRequest, identified } from './research-request.js';
 import { isOfflineMode, OFFLINE_SKIP_NOTE } from './network-mode.js';
 import { completeChecked } from './structured-call.js';
 import { PaperLinkError } from './atomic-write.js';
 import { isCostCapRefusal } from './budget.js';
 import { InsideClaudeCodeError } from './generator.js';
-import { plainAbstract } from './source-context.js';
-import { fencedJson, promptText } from './untrusted-fence.js';
 import { SearchUnavailableError } from './sources/work-record.js';
 import { failureList } from './verify/resolve.js';
 
@@ -159,11 +157,6 @@ export function sourcePreferenceFor(discipline: string): string[] {
 // Source-evaluator LLM step
 // ---------------------------------------------------------------------------
 
-/** How much of each abstract the evaluator is shown. */
-const EVALUATOR_ABSTRACT_CHARS = 500;
-/** How many authors of each candidate the evaluator is shown. */
-const EVALUATOR_AUTHORS = 6;
-
 /**
  * Ask the source evaluator which candidates to keep. Each candidate goes in,
  * fenced, under an id of its own (c1, c2, ...): two works can share a
@@ -177,29 +170,13 @@ async function evaluateCandidates(
 ): Promise<SourceCandidate[]> {
   if (candidates.length === 0) return [];
   const ids = candidates.map((_, i) => `c${i + 1}`);
-  const shown = candidates.map((c, i) => ({
-    id: ids[i]!,
-    title: c.title,
-    authors: c.authors.slice(0, EVALUATOR_AUTHORS),
-    ...(c.year !== undefined ? { year: c.year } : {}),
-    ...(c.container_title ? { venue: c.container_title } : {}),
-    ...(c.doi ? { doi: c.doi } : {}),
-    source: c.source,
-    ...(c.abstract ? { abstract: plainAbstract(c.abstract, EVALUATOR_ABSTRACT_CHARS) } : {}),
-    ...(c.retracted ? { retracted: true } : {}),
-  }));
-  const system = interpolate(loadPrompt('source-evaluator'), {
-    candidateSources: fencedJson(shown),
-    topic: promptText(opts.topic),
-    scope: promptText(opts.scope),
-    discipline: promptText(opts.discipline),
-  });
+  const asked = evaluatorRequest(identified(candidates), opts);
 
   let answer;
   try {
     answer = await completeChecked({
-      system,
-      messages: [{ role: 'user', content: `Judge the ${candidates.length} candidate sources.` }],
+      system: asked.system,
+      messages: [{ role: 'user', content: asked.user }],
       role: 'evaluate',
       scope: 'task',
       scopeId: 'research-evaluator',
