@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { outlineForStateFixture } from './lib/outline-fixture.js';
+import { INSIDE_CLAUDE_CODE } from './lib/cli-env.js';
 import { runCli as isolatedCli } from './lib/export-fixture.js';
 import { fileHashes } from './lib/files.js';
 import { paper } from './lib/paper-stages.js';
@@ -208,5 +209,30 @@ test('what a section verb without a number still takes: --yolo, --dry-run, --max
     const r = isolatedCli(args, planned);
     assert.equal(r.status, 0, `pensmith ${args.join(' ')}\n${r.stdout}${r.stderr}`);
     assert.match(r.stdout, /would run `pensmith write`/, args.join(' '));
+  }
+});
+
+// A word that starts with a dash is an argument all the same: a lone `-`, or a
+// word after `--`, is what the verb is given as its number (and refuses as
+// one). It is not "no number", which the router fills in with the next
+// section while the options typed with it are dropped.
+test('a lone - or a dash word after -- is the section verb\'s argument: refused as a number, with nothing run or written, in a terminal and inside Claude Code', () => {
+  for (const [make, argsList] of [
+    [unplanned, [['plan', '-'], ['plan', '--force', '--', '-2'], ['plan', '--slug', 'body', '--', '-2']]],
+    [unverified, [['verify', '-'], ['verify', '--', '-1'], ['write', '--', '-2']]],
+  ] as const) {
+    const root = make();
+    const before = fileHashes(join(root, '.paper'));
+    for (const host of [{}, INSIDE_CLAUDE_CODE]) {
+      for (const args of argsList) {
+        const r = isolatedCli([...args], root, host);
+        const label = `pensmith ${args.join(' ')} (${'CLAUDECODE' in host ? 'inside Claude Code' : 'terminal'})`;
+        assert.equal(r.status, 2, `${label}\n${r.stdout}${r.stderr}`);
+        assert.equal(r.stdout, '', label);
+        assert.match(r.stderr, new RegExp(`^pensmith ${args[0]}: <n> must be a positive integer`), label);
+        assert.equal(r.stderr.trimEnd().split('\n').length, 1, `${label}: one line`);
+      }
+    }
+    assert.deepEqual(fileHashes(join(root, '.paper')), before, 'a refused step changed the paper');
   }
 });
