@@ -80,6 +80,20 @@ test('a submit the engine refuses twice running for one action ends the loop: th
   assert.ok(!existsSync(join(sectionDir(root, 1, 'arrays'), 'DRAFT.md')), 'a refused answer writes no draft');
 });
 
+test('a `run submit` the engine refuses twice running ends the loop too: an answer file that is there but is not text is not handed in a third time', async () => {
+  const root = await newPaper();
+  // The worker saves a file, so the stream stops handing out the agent and hands out `run submit <id>`; the file is not valid UTF-8, which `submit` refuses without judging it (and without using up an attempt).
+  const played = playTier1(root, { model: (_prompt, action) => (writeFileSync(action.output, Buffer.from([0xff, 0xfe, 0xfd])), NO_ANSWER), maxSteps: 8 });
+  assert.equal(played.end, 'stuck');
+  const verbs = played.steps.map((s) => (s.action.type === 'run' ? `run ${s.action.verb}` : s.action.type));
+  assert.deepEqual(verbs, ['agent', 'run submit', 'run submit'], 'the agent once, and then the engine\'s own `run submit` twice: no third time');
+  for (const s of played.steps) {
+    const streams = 'submit' in s ? s.submit : 'cli' in s ? s.cli : null;
+    assert.equal(streams?.status, 2, `an answer file that is not text is refused and judged by no one: ${streams?.stdout}${streams?.stderr}`);
+  }
+  assert.ok(!existsSync(join(sectionDir(root, 1, 'arrays'), 'DRAFT.md')), 'and no draft is written');
+});
+
 test('one refusal is tried again: the drafter is started once more and its answer taken', async () => {
   const root = await newPaper();
   let asked = 0;

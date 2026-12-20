@@ -24,10 +24,12 @@
 //   - every Agent call starts `pensmith:worker`, passes no `model`, and has the
 //     issued `task` text as its prompt and nothing else;
 //   - the main session never read or searched `.paper/work/` or
-//     `.paper/actions/`, where the brief, the answer and the record are.
+//     `.paper/actions/`, where the brief, the answer and the record are, except
+//     a file a gate or an ack listed in `show` for it to read to the user.
 //
 // What is only a warning: a command that was refused and then run again in
-// the allowed spelling (a `cd` in front, a chained command), a refused Read of
+// the allowed spelling (a `cd` in front, a chained command), a paper with no
+// EGRESS.log (no request was made, so there is no model line to find), a refused Read of
 // a reference file, a refused write of the worker's answer (a permission rule
 // on the machine may be the cause).
 //
@@ -273,7 +275,8 @@ export function checkLoop({ messages, actions, egress }) {
 
   // What the engine sent anywhere.
   if (egress === null) {
-    failures.push('there is no EGRESS.log: `run verify` asks the registries, so a run that got that far has one');
+    // `run verify` usually asks the registries, but a source the paper already has a verdict for is not asked again, so no log is not a failed run: there is only no model line to look for.
+    warnings.push('there is no EGRESS.log: the engine made no request, so there was no model line to look for');
   } else {
     const model = egress.filter((l) => l.purpose === 'model' || MODEL_HOSTS.includes(l.host));
     if (model.length > 0) failures.push(`EGRESS.log has ${model.length} line(s) of a request to a model (${[...new Set(model.map((l) => l.host))].join(', ')}): pensmith called a model inside Claude Code`);
@@ -323,7 +326,7 @@ export function checkLoop({ messages, actions, egress }) {
     denials: denials.length,
     turns: last?.num_turns ?? null,
     costUsd: last?.total_cost_usd ?? null,
-    modelAlias: messages.find((m) => m.type === 'system' && m.subtype === 'init')?.model ?? null,
+    sessionModel: messages.find((m) => m.type === 'system' && m.subtype === 'init')?.model ?? null,
   };
   return { failures, warnings, facts };
 }

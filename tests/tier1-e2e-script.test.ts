@@ -79,7 +79,10 @@ test('it fails a recording with no accepted submit, and one with no verify after
   const none = verdict({ ...copy(), actions: [] });
   assert.match(none.failures.join('\n'), /no drafter issued/);
   assert.match(verdict({ ...copy(), actions: null }).failures.join('\n'), /no ACTIONS\.log/);
-  assert.match(verdict({ ...copy(), egress: null }).failures.join('\n'), /no EGRESS\.log/);
+  // No request, no log: that leaves nothing to check for a model line, and is told as a warning.
+  const quiet = verdict({ ...copy(), egress: null });
+  assert.deepEqual(quiet.failures, []);
+  assert.match(quiet.warnings.join('\n'), /no EGRESS\.log/);
 });
 
 test('it fails a session that did not finish, or one that ran the engine with a key in its environment', () => {
