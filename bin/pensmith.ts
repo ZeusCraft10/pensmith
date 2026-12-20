@@ -440,13 +440,16 @@ const NO_COST_VERBS: ReadonlySet<Ux02Verb> = new Set<Ux02Verb>([...LOOK_ONLY_VER
  * It runs ONLY for cost-incurring execution: --yolo present, NOT a no-cost
  * preview (--estimate) or citty meta (--version/--help), and NOT an explicit
  * no-cost verb. A bare invocation (no verb) runs the pipeline, so it counts.
+ * `versionAsked` is whether `--version` was typed as the flag; the dispatcher
+ * says so itself, since by then a `--version` still in `argv` is a word (the
+ * value of an option, or after `--`), or a flag that was turned off.
  */
-export function shouldRunYoloCapPreflight(argv: string[]): boolean {
+export function shouldRunYoloCapPreflight(argv: string[], versionAsked: boolean = hasFlag(argv, 'version')): boolean {
   if (!hasFlag(argv, 'yolo')) return false;
   if (hasFlag(argv, 'estimate') || hasFlag(argv, 'dry-run') || isDryRun()) return false;
   // Stub mode and offline make no paid call, so there is nothing to cap.
   if (isNoLlmMode() || isOfflineMode()) return false;
-  if (wantsHelp(argv) || hasFlag(argv, 'version')) return false;
+  if (wantsHelp(argv) || versionAsked) return false;
   const v = firstVerb(argv);
   if (v !== null && NO_COST_VERBS.has(v)) return false;
   return true;
@@ -702,7 +705,8 @@ async function actionStreamProblem(argv: string[]): Promise<string | null> {
  * compiled the home folder's paper. So every verb is refused there with exit
  * 2, naming that paper and why it is not used, except those that start a
  * paper or only look, a plain `next --json` (which hands out this folder's own
- * next step), the usage and the version. `next --json` with a flag that asks
+ * next step) and the usage. (The version is printed before this is asked, so
+ * a `--version` still in `argv` is no flag: a word, or one turned off.) `next --json` with a flag that asks
  * for a step by name, and `submit`, which hands in the answer to an action of
  * the paper above, are about a paper and are refused like any other verb: run
  * here they would answer about a folder that is no paper. `new` and `sketch`
@@ -711,7 +715,7 @@ async function actionStreamProblem(argv: string[]): Promise<string | null> {
  * refused.
  */
 async function refuseBelowPassedOver(argv: string[]): Promise<boolean> {
-  if (wantsHelp(argv) || hasFlag(argv, 'version')) return false;
+  if (wantsHelp(argv)) return false;
   let passed;
   try {
     passed = paperPassedOver();
@@ -934,7 +938,7 @@ async function dispatchArgv(argv: string[]): Promise<void> {
   //     — `pensmith status --yolo` or `pensmith --estimate --yolo` should still
   //     work over an over-cap project. --version/--help are citty meta and bypass
   //     too. Bare/cost verbs still get the refusal.
-  if (shouldRunYoloCapPreflight(argv)) {
+  if (shouldRunYoloCapPreflight(argv, false)) {
     const est = await estimateFor(argv);
     if (est.exceedsHalfCap) {
       process.stderr.write(
