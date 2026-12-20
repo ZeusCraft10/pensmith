@@ -144,7 +144,7 @@ function shownWord(word: string): string {
  * `pensmith <verb>`.
  */
 export function dashWordMessage(subject: string, word: string, flag: string | null): string {
-  const meant = flag === null ? '' : ` Did you mean \`${flag}\`?`;
+  const meant = flag === null ? '' : ` Did you mean \`${shownWord(flag)}\`?`;
   return `${subject}: '${shownWord(word)}' starts with a dash that is not the hyphen of a flag, so it is a word, not a flag.${meant} ` +
     'Type a flag with two hyphens from the keyboard, or put `--` before a word that has to start with a dash.';
 }
@@ -163,13 +163,14 @@ export function surplusWordMessage(verb: EngineVerb | null, word: string, takes:
 
 /** The error text for a first word that is not a verb (no trailing newline). */
 export function unknownVerbMessage(word: string): string {
-  const lines = [`pensmith: unknown command '${word}'.`];
+  const shown = shownWord(word);
+  const lines = [`pensmith: unknown command '${shown}'.`];
   const hint = Object.hasOwn(NOT_A_VERB_HINTS, word) ? NOT_A_VERB_HINTS[word] : undefined;
   const flag = lookalikeFlag(word);
   if (hint) {
     lines.push(`  ${hint}.`);
   } else if (flag !== null) {
-    lines.push(`  '${word}' starts with a dash that is not the hyphen of a flag. Did you mean \`${flag}\`? A flag starts with two hyphens from the keyboard.`);
+    lines.push(`  '${shown}' starts with a dash that is not the hyphen of a flag. Did you mean \`${shownWord(flag)}\`? A flag starts with two hyphens from the keyboard.`);
   } else {
     const close = closeNames(word, [...UX02_VERBS, ...Object.keys(VERB_ALIASES)]);
     if (close.length > 0) lines.push(`  Did you mean ${close.map((v) => `\`pensmith ${v}\``).join(' or ')}?`);

@@ -213,3 +213,23 @@ test('a look-alike dash in the place of the command is refused with the flag it 
   assert.match(r.stderr, /`--dry-run`/, 'it says which flag the word looks like');
   assertNothingWritten(dir, [], r);
 });
+
+// What a word typed by mistake can hold is not for the error to repeat whole:
+// a pasted paragraph would fill the terminal, and a line break in it would
+// break the line a wrapper script shows.
+test('a long look-alike word with a line break in it is shown short and on one line, in the place of the command and after it', () => {
+  const word = `\u2014${'x'.repeat(80)}\nsecond line`;
+  const dir = emptyDir();
+  const place = runCli([word], dir, { PENSMITH_NO_LLM: '1' });
+  assert.equal(place.status, 2, place.stderr);
+  assert.doesNotMatch(place.stderr, /second line|x{61}/, `the word is cut short and on one line:\n${place.stderr}`);
+  const short = runCli(['\u2014xxxx'], dir, { PENSMITH_NO_LLM: '1' });
+  assert.equal(place.stderr.split('\n').length, short.stderr.split('\n').length, 'the same lines as for a short word');
+  assertNothingWritten(dir, [], place);
+
+  const after = runCli(['compile', word], dir, { PENSMITH_NO_LLM: '1' });
+  assert.equal(after.status, 2, after.stderr);
+  assert.doesNotMatch(after.stderr, /second line|x{61}/, `the word and the flag it looks like are cut short:\n${after.stderr}`);
+  assert.equal(after.stderr.trimEnd().split('\n').length, 1, `one line:\n${after.stderr}`);
+  assertNothingWritten(dir, [], after);
+});
