@@ -443,19 +443,32 @@ function numberTally(t: string[]): NumberTally {
   return tally;
 }
 
+/** How many words of `t` have each comparison key. */
+function keyCounts(t: string[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const key of t.map(wordKey)) counts.set(key, (counts.get(key) ?? 0) + 1);
+  return counts;
+}
+
 /**
  * How many numbers `x` states that `y` does not, and how many of those `y`
- * cannot have printed inside a word: the other title has no word whose key is
- * that of the number and the word before it.
+ * cannot have printed inside a word. A number set apart is covered by a word
+ * of `y` whose key is that of the number and the word before it, and each such
+ * word covers one: a word `x` has too is its own counterpart, not another's.
  */
-function numbersOnlyIn(x: NumberTally, y: NumberTally, yKeys: ReadonlySet<string>): { count: number; loose: number } {
+function numbersOnlyIn(x: NumberTally, y: NumberTally, xWords: Map<string, number>, yWords: Map<string, number>): { count: number; loose: number } {
   let count = 0;
   let loose = 0;
   for (const [value, { stated, joins }] of x) {
     const over = stated - (y.get(value)?.stated ?? 0);
     if (over <= 0) continue;
     count += over;
-    loose += Math.max(0, over - joins.filter((key) => yKeys.has(key)).length);
+    let covered = 0;
+    for (const key of new Set(joins)) {
+      const spare = (yWords.get(key) ?? 0) - (xWords.get(key) ?? 0);
+      covered += Math.min(joins.filter((j) => j === key).length, Math.max(0, spare));
+    }
+    loose += Math.max(0, over - covered);
   }
   return { count, loose };
 }
@@ -466,16 +479,18 @@ function numbersOnlyIn(x: NumberTally, y: NumberTally, yKeys: ReadonlySet<string
  * inside it ("CO2"). Tokens that differ ("CO2", "CO3") never reach this, as
  * the alignment already counts them unmatched. The alignment also pairs a word
  * and a numeral that follows it with the bare word when the word is long
- * enough to forgive a slip ("annexin" and "v" with "annexin"), so the number is
- * set apart only when the other title holds the very word it would make, key
- * for key ("annexinv"). Only one side may have such numbers: "CO 2" against
- * "CO 3" is another title.
+ * enough to forgive a slip ("annexin" and "v" with "annexin"), so a number is
+ * set apart only when the other title holds a word that is the very word it
+ * would make, key for key ("annexinv"), for each such number it states. Only
+ * one side may have such numbers: "CO 2" against "CO 3" is another title.
  */
 function numbersSetInWords(a: string[], b: string[]): boolean {
   const ta = numberTally(a);
   const tb = numberTally(b);
-  const onlyA = numbersOnlyIn(ta, tb, new Set(b.map(wordKey)));
-  const onlyB = numbersOnlyIn(tb, ta, new Set(a.map(wordKey)));
+  const wa = keyCounts(a);
+  const wb = keyCounts(b);
+  const onlyA = numbersOnlyIn(ta, tb, wa, wb);
+  const onlyB = numbersOnlyIn(tb, ta, wb, wa);
   if (onlyA.count > 0 && onlyB.count > 0) return false;
   return onlyA.loose === 0 && onlyB.loose === 0;
 }

@@ -185,6 +185,9 @@ test('titles: a roman numeral added to or left out of a long word is another tit
     ['Collagen I and collagen V', 'Collagen and collagen'],
     ['The reign of Richard I', 'The reign of Richards'],
     ['Windows 7 security', 'Windows security'],
+    // The other title holds the joined word once, and the numeral is set apart twice or the word stands there on its own.
+    ['Annexin V and annexin V signalling', 'AnnexinV and annexin signalling'],
+    ['Annexin V in AnnexinV studies', 'Annexin in AnnexinV studies'],
   ] as const;
   for (const [withNumber, without] of pairs) {
     assert.ok(!titleOk(withNumber, without), `${withNumber} / ${without}`);
@@ -199,6 +202,10 @@ test('titles: a roman numeral added to or left out of a long word is another tit
     ['Annexin V binding in apoptotic cells', 'AnnexinV binding in apoptotic cells'],
     ['Complex I deficiency in mitochondria', 'ComplexI deficiency in mitochondria'],
     ['Generation X at work', 'GenerationX at work'],
+    ['Annexin V and AnnexinV signalling', 'AnnexinV and AnnexinV signalling'],
+    ['Annexin V and annexin V signalling', 'AnnexinV and annexinV signalling'],
+    ['CO 2 and CO 2 yield', 'CO2 and CO 2 yield'],
+    ['CO 2 and CO 2 yield', 'CO2 and CO2 yield'],
   ] as const) {
     assert.ok(titleOk(apart, inside), `${apart} / ${inside}`);
     assert.ok(titleOk(inside, apart), `${inside} / ${apart}`);
