@@ -35,7 +35,7 @@ import { fileHashes, filesUnder, treeModes } from './lib/files.js';
 import { BARE_PENSMITH_COMMAND, hookInput, toolDecision, type HookRun } from './lib/hook.js';
 import { hookPayload } from './lib/hook-payload.js';
 import { requestHosts } from './lib/request-hosts.js';
-import { codeSpans, EXACT_FENCES, parseFrontmatter, PLUGIN_ROOT_VARIABLE, readSkill, SKILL_COMMAND, skillCommands, skillVerbs } from './lib/skill.js';
+import { codeSpans, EXACT_FENCES, parseFrontmatter, PLUGIN_ROOT_VARIABLE, readSkill, SHORTHAND, SKILL_COMMAND, skillCommands, skillVerbs } from './lib/skill.js';
 import { atLeast } from './lib/version-floor.js';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
@@ -149,7 +149,8 @@ test('the payload carries its own README, because a release puts plugin/ at the 
   assert.match(readme, /\/plugin marketplace add ZeusCraft10\/pensmith/);
   assert.match(readme, /\/plugin install pensmith@pensmith/);
   assert.match(readme, /Node\.js 22\.12/);
-  assert.match(readme, /ANTHROPIC_API_KEY/, 'say that drafting needs an API key in this alpha');
+  assert.match(readme, /needs `ANTHROPIC_API_KEY` \(or the provider[^)]*\), and that key is never used inside Claude Code/, 'say that the key is for a terminal only and never used inside Claude Code');
+  assert.match(readme, /with or without an API key/, 'say that Claude Code needs no key');
   assert.match(readme, /alpha/i);
   assert.match(readme, /https:\/\/github\.com\/ZeusCraft10\/pensmith\/blob\/main\/PRIVACY\.md/);
   assert.ok(!/undetectable|evade detection|bypass detect|avoid detection/i.test(readme));
@@ -228,13 +229,14 @@ test('the skill description is short, user-facing and scoped to academic-paper w
 
 test('the skill body drives the CLI, its exit codes and the pending-decision protocol honestly', () => {
   const { body } = readSkill();
-  const shown = skillCommands(body);
-  assert.ok(shown.includes('status'), 'the loop reads the paper\'s state with the status verb');
-  assert.ok(shown.includes('next'), 'the loop runs the next step with the next verb');
+  const verbs = skillVerbs(body);
+  for (const verb of ['status', 'next', 'submit', 'gate']) assert.ok(verbs.has(verb), `the loop runs the ${verb} verb`);
   assert.match(body, /--json/);
   assert.match(body, /exit (code )?3/i);
   assert.match(body, /AskUserQuestion/);
-  assert.match(body, /ANTHROPIC_API_KEY/, 'the body must state that Phase-1 generation needs an API key');
+  // Inside Claude Code the plugin needs no key: the session writes, and no document the skill carries asks for one.
+  assert.match(body, /needs no API key/, 'the body says that no key is needed');
+  assert.doesNotMatch(body, /ANTHROPIC_API_KEY/, 'the body asks for no key');
   assert.match(body, /--yolo/);
   assert.ok(!/undetectable|evade detection|bypass detect|avoid detection/i.test(body),
     'the skill must not frame anything as detection evasion');
@@ -362,20 +364,26 @@ test('the skill runs the CLI by its path in one spelling, and allowed-tools appr
   assert.match(prose, /after the user's next message[^.]*\bmay ask\b/, 'the skill must say the same command may ask again later');
 
   const spans = codeSpans(body);
-  // Nothing puts a `pensmith` command on the Bash tool's PATH: the plugin has no bin/.
-  assert.deepEqual(spans.filter((s) => /^pensmith(\s|$)/.test(s)), [], 'the skill shows a bare pensmith command, which is not on PATH');
+  // Nothing puts a `pensmith` command on the Bash tool's PATH: the plugin has no bin/. The skill writes the command out once
+  // and then abbreviates it as `pensmith <verb>`, and says in the same breath that the abbreviation is that command.
+  assert.match(prose, /`pensmith <verb>` means that command/, 'the skill says what its abbreviation stands for');
+  assert.match(prose, /Never type a bare pensmith command/, 'and that no bare command exists');
+  assert.ok(body.indexOf('## Engine command') < body.indexOf(SKILL_COMMAND), 'the command is written out in the section that is named for it');
+  assert.match(body.slice(0, body.indexOf('## Engine command')), /<capability_check>[\s\S]*"Engine command" below/, 'where the checks before it use the abbreviation, they say where it is spelled out');
+  assert.ok(spans.some((s) => s === `${SHORTHAND} <verb>`));
   assert.doesNotMatch(body, /\bon (the |your )?(Bash tool's )?`?PATH`? while/i, 'the skill must not say a pensmith command is on PATH');
   // Every command that runs node is the one command, and the variable and the
   // bundle are named nowhere else, so no second spelling can go unapproved.
   assert.deepEqual(spans.filter((s) => /^node\b/.test(s) && s !== SKILL_COMMAND && !s.startsWith(`${SKILL_COMMAND} `)), []);
   const count = (part: string): number => body.split(part).length - 1;
+  assert.equal(count(SKILL_COMMAND), 1, 'the command is written out once in the body (and once in allowed-tools)');
   assert.equal(count(PLUGIN_ROOT_VARIABLE), count(SKILL_COMMAND), 'the plugin root is named outside the command');
   assert.equal(count('pensmith.mjs'), count(SKILL_COMMAND), 'the bundle is named outside the command');
   // Only the ${...} form is replaced, and the Bash tool's environment has no such variable.
   assert.doesNotMatch(body, /\$CLAUDE_PLUGIN_ROOT\b/);
 
   const shown = skillCommands(body);
-  assert.ok(shown.length >= 10, `the skill shows its commands in full, found ${shown.length}`);
+  assert.ok(shown.length >= 10, `the skill shows its commands, found ${shown.length}`);
 });
 
 test('no file sits in a top-level bin/, in the checkout or in the tree a release publishes', async () => {
@@ -710,7 +718,8 @@ test('the skill\'s commands run the installed CLI once the install path is subst
   // exits 2 for a verb it does not know. A verb's code loads only when the
   // verb runs, so each one is run, four at a time.
   const verbs = [...skillVerbs()];
-  assert.ok(verbs.length >= 10, `expected the pipeline's verbs, found: ${verbs.join(', ')}`);
+  assert.ok(verbs.length >= 8, `expected the loop's verbs, found: ${verbs.join(', ')}`);
+  assert.ok(verbs.includes('submit'), 'the loop hands in an agent\'s answer with submit, a verb the usage does not list');
   for (let i = 0; i < verbs.length; i += 4) {
     await Promise.all(verbs.slice(i, i + 4).map(async (verb) => {
       const help = await run(`${verb} --help`);

@@ -2,28 +2,24 @@
 //
 // The plugin keeps no file in a top-level bin/ (claude.ai refuses a plugin
 // that has one), so no `pensmith` command is on the Bash tool's PATH. The
-// skill runs the bundled CLI by path instead. Claude Code replaces
-// ${CLAUDE_PLUGIN_ROOT} with the plugin's install path in the skill's text and
-// in the Bash rules of its `allowed-tools`, and does not put the variable in
-// the Bash tool's environment, so a command works only when it is written out
-// in the one spelling the rule approves. Not a test file (the runner collects
+// skill runs the bundled CLI by path instead, in one spelling
+// (scripts/skill-command.mjs), which it writes out once and then abbreviates
+// as `pensmith <verb>`: the skill's own words say that the abbreviation is that
+// command and never a bare `pensmith`. Not a test file (the runner collects
 // only *.test.ts).
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
+import { SKILL_COMMAND } from '../../scripts/skill-command.mjs';
 
 const SKILL_PATH = fileURLToPath(new URL('../../plugin/skills/pensmith/SKILL.md', import.meta.url));
 
-/** The variable Claude Code replaces with the plugin's install path. */
-export const PLUGIN_ROOT_VARIABLE = '${CLAUDE_PLUGIN_ROOT}';
-
-/**
- * The one spelling the skill runs the CLI by. The double quotes keep an
- * install path with a space in it one argument.
- */
-export const SKILL_COMMAND = `node "${PLUGIN_ROOT_VARIABLE}/dist/pensmith.mjs"`;
+// The one spelling the skill runs the CLI by, and the variable Claude Code
+// replaces with the plugin's install path: one constant for the skill's tests
+// and the plugin smoke.
+export { PLUGIN_ROOT_VARIABLE, SKILL_COMMAND } from '../../scripts/skill-command.mjs';
 
 interface Skill {
   data: Record<string, unknown>;
@@ -78,16 +74,52 @@ export function codeSpans(md: string): string[] {
   return spans;
 }
 
+/** How the skill writes the command in the text that follows its one full spelling: `pensmith <verb>` stands for the command and then the verb. */
+export const SHORTHAND = 'pensmith';
+
 /**
- * What follows the skill's command in each code span of `body` that runs it:
- * the verb and its arguments. `body` is the shipped skill's unless given.
+ * What follows the engine command in each code span of `body` that runs it,
+ * in either spelling (the command's full path, or `pensmith` as the skill
+ * abbreviates it): the verb and its arguments. `body` is the shipped skill's
+ * unless given.
  */
 export function skillCommands(body: string = readSkill().body): string[] {
+  const after = (span: string, command: string): string | null =>
+    span === command ? '' : span.startsWith(`${command} `) ? span.slice(command.length).trim() : null;
   return codeSpans(body)
-    .filter((s) => s === SKILL_COMMAND || s.startsWith(`${SKILL_COMMAND} `))
-    .map((s) => s.slice(SKILL_COMMAND.length).trim());
+    .map((s) => after(s, SKILL_COMMAND) ?? after(s, SHORTHAND))
+    .filter((s): s is string => s !== null);
 }
 
-/** The verbs of the commands the skill shows: the first word after the command. */
+/**
+ * The verbs of the commands the skill shows: the first word after the
+ * command. A placeholder (`pensmith <verb> <args>`) or a flag names none.
+ */
 export const skillVerbs = (body?: string): Set<string> =>
-  new Set(skillCommands(body).map((a) => a.split(/\s+/)[0]!).filter(Boolean));
+  new Set(skillCommands(body).map((a) => a.split(/\s+/)[0]!).filter((w) => /^[a-z]/.test(w)));
+
+/**
+ * The table of what the skill runs after each type of action: the rows of the
+ * table headed `Action | What you do | Then you run`, as the type of action to
+ * the engine command's arguments (the last cell's code span without
+ * `pensmith`), or null where the cell says `nothing`.
+ */
+export function followUpTable(body: string = readSkill().body): Record<string, string | null> {
+  const lines = body.split(/\r?\n/);
+  const at = lines.findIndex((l) => /^\|\s*Action\s*\|\s*What you do\s*\|\s*Then you run\s*\|\s*$/.test(l));
+  assert.ok(at >= 0, 'SKILL.md has the table of what to run after each action (Action | What you do | Then you run)');
+  const rows: Record<string, string | null> = {};
+  for (const line of lines.slice(at + 2)) {
+    if (!line.startsWith('|')) break;
+    const cells = line.split('|').slice(1, -1).map((c) => c.trim());
+    assert.equal(cells.length, 3, `a row of the follow-up table has three cells: ${line}`);
+    const type = /^`(\w+)`$/.exec(cells[0]!)?.[1];
+    assert.ok(type, `the first cell of a follow-up row names a type of action in a code span: ${line}`);
+    assert.ok(!(type in rows), `the follow-up table gives ${type} twice`);
+    const last = cells[2]!;
+    const command = /^`pensmith ([^`]+)`$/.exec(last)?.[1];
+    assert.ok(command !== undefined || /^nothing$/i.test(last), `the last cell of the ${type} row is a pensmith command in a code span, or "nothing": ${last}`);
+    rows[type] = command ?? null;
+  }
+  return rows;
+}

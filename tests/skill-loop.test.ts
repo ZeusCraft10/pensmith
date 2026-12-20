@@ -1,0 +1,143 @@
+// tests/skill-loop.test.ts — the skill's loop, held to the engine it runs.
+//
+// The skill (plugin/skills/pensmith/SKILL.md) follows `pensmith next --json`:
+// it does what each action says and then runs one command, which SKILL.md
+// gives in a table. The simulator that plays the skill in tests
+// (tests/lib/tier1-sim.ts) builds the same commands from its own copy of that
+// table, so a row of the text that drifts from the simulator fails here, and
+// every journey test that plays the skill is a test of what the text says.
+//
+// What the skill does when the loop does not move on is played here too:
+// an action whose command is refused twice running is told to the user and not
+// tried a third time, and a question the stream asks again right after it was
+// answered ends the turn. The wording of the skill (that the command is spelled
+// once, that each type has its section, that no key is asked for) is checked in
+// tests/docs.test.ts.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { ActionSchema, type GateAction } from '../bin/lib/actions/types.js';
+import { claudeCodeClis } from './lib/cli-env.js';
+import { draftAnswer } from './lib/draft-script.js';
+import { OUTLINE_HEAD } from './lib/paper-stages.js';
+import { newPaper, researchedPaper, sectionDir, statusOf } from './lib/planned-paper.js';
+import { followUpTable, readSkill, skillVerbs } from './lib/skill.js';
+import { FOLLOW_UP, followUp, NO_ANSWER, playTier1 } from './lib/tier1-sim.js';
+
+const noModel = (): never => {
+  throw new Error('no model step is expected here');
+};
+
+test('the command SKILL.md gives after each type of action is the simulator\'s, and every type of action has a row', () => {
+  const table = followUpTable();
+  assert.deepEqual(table, { ...FOLLOW_UP }, 'the table of SKILL.md and the simulator\'s differ');
+  const types = ActionSchema.options.map((o) => o.shape.type.value);
+  assert.ok(types.length >= 6, `the stream's types of action: ${types.join(', ')}`);
+  assert.deepEqual(Object.keys(table).sort(), [...types].sort(), 'a row for each type of action the stream hands out, and for no other');
+});
+
+test('the answer to a question goes back with the user\'s choice only where the session\'s word is all there is to go on', () => {
+  const gate = (capture: GateAction['capture']): GateAction => ({
+    type: 'gate', id: 'outline', ref: 'gate-1', ask: { question: 'Approve it?', header: 'Outline', options: [{ label: 'Approve', description: '' }, { label: 'Revise', description: '' }], multiSelect: false },
+    show: [], capture, yolo: 'never',
+  });
+  assert.deepEqual(followUp(gate('model_attested'), 'Revise'), ['gate', 'answer', 'gate-1', 'Revise']);
+  assert.deepEqual(followUp(gate('hook'), 'Revise'), ['gate', 'answer', 'gate-1'], 'a question the dialog answers is finished with no option');
+  assert.deepEqual(followUp({ type: 'run', verb: 'verify', args: ['1'], why: 'x' }), ['verify', '1']);
+  assert.deepEqual(followUp({ type: 'run', verb: 'compile', args: [], why: 'x' }), ['compile']);
+  assert.equal(followUp({ type: 'stop', reason: 'done', code: 'done', message: 'x', report: null, user_can: [] }), null);
+});
+
+test('every verb SKILL.md names has a usage the bundled CLI prints, `submit` among them', () => {
+  const verbs = [...skillVerbs(readSkill().body)];
+  for (const verb of ['next', 'status', 'submit', 'gate']) assert.ok(verbs.includes(verb), `SKILL.md names ${verb}: ${verbs.join(', ')}`);
+  const cwd = mkdtempSync(join(tmpdir(), 'pensmith-skill-help-'));
+  const { bundle } = claudeCodeClis();
+  for (const verb of verbs) {
+    const help = bundle(cwd, [verb, '--help']);
+    assert.equal(help.status, 0, `${verb} --help: ${help.stdout}${help.stderr}`);
+    assert.match(help.stdout + help.stderr, new RegExp(`pensmith ${verb}\\b`), `${verb} --help is that verb's usage`);
+  }
+  assert.deepEqual(readdirSync(cwd), [], 'asking for help writes nothing');
+});
+
+test('a submit the engine refuses twice running for one action ends the loop: the agent is not started a third time', async () => {
+  const root = await newPaper();
+  const played = playTier1(root, { model: () => NO_ANSWER, maxSteps: 8 });
+  assert.equal(played.end, 'stuck');
+  const agents = played.steps.filter((s) => s.action.type === 'agent');
+  assert.equal(agents.length, 2, 'the drafter was started twice and not a third time');
+  assert.equal(new Set(agents.map((s) => s.action.type === 'agent' && s.action.id)).size, 1, 'both were the one action, handed out again after the first refusal');
+  for (const s of agents) {
+    assert.ok('submit' in s);
+    assert.equal(s.submit.status, 2, `submit refuses a worker that left no answer file: ${s.submit.stdout}${s.submit.stderr}`);
+    assert.match(s.submit.stderr.trim(), /\S/, 'and says in one sentence what it found, which the skill passes on');
+  }
+  assert.equal(played.calls.filter((c) => c.args[0] === 'submit').length, 2);
+  assert.ok(!existsSync(join(sectionDir(root, 1, 'arrays'), 'DRAFT.md')), 'a refused answer writes no draft');
+});
+
+test('one refusal is tried again: the drafter is started once more and its answer taken', async () => {
+  const root = await newPaper();
+  let asked = 0;
+  const played = playTier1(root, {
+    model: (prompt) => (asked++ === 0 ? NO_ANSWER : draftAnswer({ system: prompt.system ?? '', messages: [{ role: 'user', content: prompt.user }] }, 0)),
+    until: (r) => statusOf(r, 1, 'arrays') === 'verified',
+  });
+  assert.equal(played.end, 'until');
+  const [first, second] = played.steps;
+  assert.ok(first && 'submit' in first && first.submit.status === 2, 'the first submit was refused');
+  assert.ok(second && 'submit' in second && second.submit.status === 0, 'the second was taken');
+  assert.equal(first.action.type === 'agent' && second.action.type === 'agent' && first.action.id === second.action.id, true, 'for the same action');
+});
+
+const TABLE_MD = `# My Paper\n\nMy thesis.\n\n${OUTLINE_HEAD}| 1 | arrays | Array Computing | | 300 | numpy-braced |\n| 2 | genomes | Comparing Genomes | arrays | 300 | encode-doi |\n`;
+
+test('"Revise" on a table the user wrote ends the turn: the question is not asked again at once, and a new turn asks it again', async () => {
+  const root = await researchedPaper();
+  writeFileSync(join(root, '.paper', 'OUTLINE.md'), TABLE_MD);
+  const outlineJson = join(root, '.paper', 'OUTLINE.json');
+
+  // The user declines: the engine adopts nothing and hands the table out for a decision again.
+  const declined = playTier1(root, { model: noModel, answer: () => 'Revise' });
+  assert.equal(declined.end, 'repeated');
+  assert.deepEqual(declined.steps.map((s) => (s.action.type === 'run' ? `run ${s.action.verb}` : s.action.type)), ['run outline', 'gate', 'run outline']);
+  const [, asked] = declined.steps;
+  assert.ok(asked && 'answered' in asked);
+  assert.equal(asked.answered.status, 2, `"Revise" on a table is refused: ${asked.answered.stdout}${asked.answered.stderr}`);
+  assert.ok(!existsSync(outlineJson), 'the table is not taken in');
+  assert.equal(readFileSync(join(root, '.paper', 'OUTLINE.md'), 'utf8'), TABLE_MD, 'and the user\'s file is as it was');
+
+  // The user's next message starts the loop again: the decision is still open, so it is put to them again, and this time they approve.
+  const approved = playTier1(root, { model: noModel, until: () => existsSync(outlineJson) });
+  assert.equal(approved.end, 'until');
+  assert.deepEqual(approved.steps.map((s) => (s.action.type === 'run' ? `run ${s.action.verb}` : s.action.type)), ['gate']);
+  assert.equal(readFileSync(join(root, '.paper', 'OUTLINE.md'), 'utf8'), TABLE_MD, 'approving takes the user\'s own table in as it is');
+});
+
+test('the options pensmith new takes as flags are given by the user in a terminal, with no key, and the paper they start is the one /pensmith goes on with', () => {
+  // The skill never runs `new` and cannot write config.toml (the guard refuses a write under .paper/), so a user who wants
+  // redaction, a goal, a thesis or style samples starts the paper in a terminal and then types /pensmith.
+  const root = mkdtempSync(join(tmpdir(), 'pensmith-new-options-'));
+  writeFileSync(join(root, 'assignment.txt'), 'Write a 1500-word essay on the visible lattice points. Questions to jane.doe@example.edu.\n');
+  const terminal = claudeCodeClis({ CLAUDECODE: undefined, ANTHROPIC_API_KEY: undefined, OPENAI_API_KEY: undefined });
+  const answers = JSON.stringify({
+    topic: 'visible lattice points', discipline: 'mathematics', length_words: 1500, citation_style: 'apa', audience: 'a course', counterargument: 'no',
+  });
+  const started = terminal.source(root, ['new', '--pii-redact', '--goal', 'learning', '--answers', answers]);
+  assert.equal(started.status, 0, `${started.stdout}${started.stderr}`);
+  const config = readFileSync(join(root, '.paper', 'config.toml'), 'utf8');
+  assert.match(config, /^pii_redaction\s*=\s*true$/m, config);
+  assert.match(config, /^goal\s*=\s*"learning"$/m, config);
+  assert.ok(existsSync(join(root, '.paper', 'INTAKE.raw.local')), 'the unredacted assignment is kept apart, where git does not take it');
+
+  // Inside Claude Code the stream goes on from that paper: its intake is done, so the next step is research.
+  const inside = claudeCodeClis();
+  const step = inside.bundle(root, ['next', '--json']);
+  assert.equal(step.status, 0, `${step.stdout}${step.stderr}`);
+  const action = (JSON.parse(step.stdout) as { action: { type: string; role?: string } }).action;
+  assert.deepEqual({ type: action.type, role: action.role }, { type: 'agent', role: 'topic-disambiguator' });
+});
