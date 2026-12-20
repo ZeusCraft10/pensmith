@@ -1500,6 +1500,27 @@ In wave order. Each task is the area plan's text, with the edits listed under "A
 
 **Exit:** as the common rules. The refusal and unknown-option tests in `tests/global-flags.test.ts` and `tests/cli-unknown-verb.test.ts` pass unchanged.
 
+**Built (the second fix lane), where it differs from the steps above:**
+- Step 1: `readFlags` also returns `typed`: what was typed of the command's own options and of `--help` and `--version`, by name, a switch as on or off and a valued option as its value. Step 2 reads `--version` from it (so `add -- --version` and `plan 1 --slug --version` stay words) and step 3 reads the options from it. A word that starts with a look-alike dash is refused only where it would be a positional: an option's value and the words after `--` are left alone, and the refusal says `--` is the way to pass such a word. `unknownVerbMessage` carries the same hint for a look-alike in the command's place (`—dry-run compile`).
+- Step 1: the surplus refusal is one line, `pensmith <verb>: '<word>' is not a word <verb> takes; ...`, with nothing on stdout, and is made in `readCommandWords` (which `dispatchPlumbing` calls too, so `submit <id> junk` is refused). It is not made when `--help` or `--version` was typed, which print and run nothing. Bare `pensmith` takes no word either: a word left after `--` (`pensmith -- -x`) is refused in the same words.
+- Step 2: besides the migration condition, the dead `--version` branches of `dispatchArgv`'s dispatch step (the lone `--version` through `runMain`, and `runCommand` for `--version` beside anything) are removed; `refuseBelowPassedOver` and `shouldRunYoloCapPreflight` keep their `version` clause.
+- Step 2: `DryRunWriteError` is mapped in `describeFailure` with its own `exitCode`, 1 (an error of the engine, not a refusal of what was typed).
+- Step 3 as written. The number is looked up with `lastCheckedOutline(projectRoot())`, and an outline that cannot be read gives the refusal with `<n>`.
+- Carried, taken:
+  - the root `STATE.json` pipe: `pensmithStateIdAt` reads a file outside a `.paper/` folder with `readRegularFileOrNullSync`; `.paper/STATE.json` keeps the guarded reader, so a pipe or a link there is still refused by name. A root `STATE.json` that is a link is no longer followed to find a paper (the layout move already left it alone). Tests: `status` and the SessionStart hook end by themselves, and a paper with its own `.paper/STATE.json` is not stopped by a pipe beside it;
+  - `ENOTDIR`: the walk in `assertNoLinkInPaper` now throws `PaperNotAFolderError` (a `PaperLinkError`, exit 2, one line) naming the entry that is not a folder, for a file or a pipe at `.paper/work` and `.paper/actions`, and by the same code for `.paper/gates` (a unit test of `atomicWriteFile` covers all three; no CLI test makes a gate to write below a file);
+  - `LIBRARY.json` at the drafter's request: a `PaperLinkError` is let through (a pipe or a link: exit 2, no action issued); a library that cannot be read as one is still the `library_unreadable` stop;
+  - a folder at a section's `DRAFT.md`: refused in `sectionDraftIsAuthors` (a `PaperLinkError`, exit 2, one line), the one read the router and the drafter's request share, so `next --json`, `write 1`, `write 1 --force` and a wave `write` end before a model is asked. `readFileOrNullSync` is unchanged (`tests/paper-not-a-file.test.ts` pins EISDIR and null for EACCES). The router reads `DRAFT.md` only for a planned or writing section, as it does for a link, and the drafter's request for any status. `verify` and `compile` of a section whose `DRAFT.md` is a folder still end with an `EISDIR` stack and exit 1, and `status` says "next: write §1 --force": they fail closed, and are left (a general answer would map `EISDIR` of a path in `.paper/` to the refusal in `describeFailure`, or make the guarded readers refuse a folder, which `tests/paper-not-a-file.test.ts` pins as `EISDIR` today);
+  - the tests for a pipe at the action record, the brief, the section's `DRAFT.md` and a decision of `gates/` (`submit` and `gate answer`) are test-only: they pass at the base, since the guarded readers already refuse a pipe there;
+  - the README: one clause each in the intake row and the `.paper/` row.
+- Carried, left:
+  - the clause for `write --max-parallel` (1 to 99): the README has no prose row for `write`, its table row is generated from `bin/cli/write.ts`'s description, and `write --help` already says it;
+  - `PAPER_FILES` export: P2-T15 exports it, as its own note says;
+  - `next --json` below a passed-over paper naming that paper: it is in `bin/lib/actions/resolve.ts`, ground of the core lane (T10, T15, T18);
+  - `PROJECT.md` alone making an outer `.paper/` a paper, and the choice of which paper a folder holds: a decision for the owner, not a fix. Cost if left: a pensmith paper kept inside another tool's `.paper/` is hidden until that tool's folder has none of `PROJECT.md`, `INTAKE.json`, `INTAKE.pending.json`, `OUTLINE.json` or `LIBRARY.json`;
+  - the `wave:` override policy and whether one pipe stops the whole paper: decisions, not defects;
+  - the dry run's own argument checks: handed to R-router-4, whose text is edited below to take them, since it owns `bin/lib/dry-run.ts` and `tests/dry-run.test.ts`.
+
 ### R-drafting-1 — A DOI or other identifier typed as a link blocks on every host (M) — wave 4
 
 **Wave 4.** Waits for: none to start; merges after P2-M1 (README.md). Shares with Phase 2: `README.md`. Merge after P2-M1. Critical first.
@@ -2557,9 +2578,10 @@ Depends on R-verifier-3: same functions in the same file.
   - `done --dry-run --yolo` says "Asks: confirm the export" (`:302`). `--yolo` skips that gate.
   - The `status` and `doctor` dry runs say "Writes: nothing" (`:353-363`), and the real runs write `.paper/SESSION.log`. The header of `bin/cli/doctor.ts:6` says "read-only — no .paper/ writes".
   - The `add` part of this finding is planned as R-sources-2 (finding 59), and is not repeated here.
+- **Carried from R-router-3 (the dry run reads none of a verb's own arguments).** `write --max-parallel 0 --dry-run` exits 0 and describes the run, though `write --max-parallel 0` is refused; `write abc --dry-run`, `plan abc --dry-run` and `write 1 --slug 'x!!' --dry-run` exit 0 for the same reason. `runDryRun` (`bin/pensmith.ts`) and `describeStep` never enter a verb's `run`, where `sectionNumberArg`, `maxParallelArg` and the slug check live. R-router-3 refuses only the options a number-less section verb would drop, before the dry run. Describe the refusal as step 2 does for `plan --research`: run the verb's own argument checks on the words typed (the checks are small functions of `bin/lib/section-slug.ts` and `bin/cli/write.ts`; export `maxParallelArg` or move it beside `sectionNumberArg`), and when one refuses, say so in the account with the check's one line: no reads, no writes, no model and no network. A test per example above: `<command> --dry-run` says the step is refused and gives the line the real command prints, and the real command exits 2.
 
 **Files:**
-- `bin/lib/dry-run.ts`: the `verify`, `plan`, `done`, `status`, `list` and `doctor` entries, and an exported map from host to the name the account prints.
+- `bin/lib/dry-run.ts`: the `verify`, `plan`, `done`, `status`, `list` and `doctor` entries, and an exported map from host to the name the account prints. For the carried finding, a refusal entry (as for `plan --research`) in `describeStep`, and `runDryRun` in `bin/pensmith.ts` calls the argument checks before it describes.
 - `bin/cli/doctor.ts`: the header comment.
 - `tests/dry-run.test.ts`.
 
