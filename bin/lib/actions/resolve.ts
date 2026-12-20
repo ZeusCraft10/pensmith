@@ -39,6 +39,10 @@
 //   an open action with no answer yet          → that action again
 //   router plan n or write n, whose last
 //     action of that role failed               → stop failed, until --retry
+//   router new, nothing kept, no file          → converse (the assignment)
+//   router new, the assignment kept or in a
+//     file, and the clarifier would run        → agent intake-clarifier
+//   router new, questions kept, some open      → converse (the questions)
 //   router outline, none to take in            → agent outline-author
 //   router plan n                              → agent section-planner
 //   router write n                             → agent section-drafter
@@ -64,11 +68,13 @@
 // A table that the outline's own checks refuse is a stop that says what is
 // wrong.
 //
-// The other steps that need a model (new, research, the repair of a
-// flagged citation, and the request to keep a retracted source) are not issued
-// by the action stream yet. Each gives a stop with the code `role_not_migrated` that names
-// the step for a terminal, and each loses that case when the stream learns to
-// issue it.
+// Starting a paper is the one step that begins with no paper, and the stream
+// hands it out as questions for the user (`converse`) and the clarifier's work
+// (`agent`), told apart by what intake has kept (converse.ts). The other
+// steps that need a model (the repair of a flagged citation, and the request
+// to keep a retracted source) are not issued by the action stream yet. Each
+// gives a stop with the code `role_not_migrated` that names the step for a
+// terminal, and each loses that case when the stream learns to issue it.
 //
 // No text of the router's `why` is passed on: it names commands and can quote
 // a file, a model or a registry. An action's words are written here from the
@@ -82,6 +88,7 @@ import { gateAppliesNow } from '../gate-binding.js';
 import { gateStep, insideCapture, listGates, terminalOnlyWords, yoloAnswer, type GateRecord, type IssuedQuestion, type IssuedTo } from '../gates.js';
 import { claudeSessionId, insideClaudeCode } from '../host.js';
 import { checkTable, tableKind, type TableProblemKind } from '../outline-gate.js';
+import { intakeStage } from '../intake-stage.js';
 import { lastCheckedOutline, readOutline, type OutlineRead } from '../outline-read.js';
 import { paperDir, paperOutlineFile, sectionFolderName, sectionVerification, workFolderNames } from '../paths.js';
 import { MODEL_ROLES, modelRoleOf, researchStep } from '../research-store.js';
@@ -89,6 +96,7 @@ import { decisionFlags, resolveNextAction, type DoneCode, type RouterDecision } 
 import { resolveSectionSlug } from '../section-slug.js';
 import type { Ux02Verb } from '../verbs.js';
 import { attentionStop, continueOn, retry, sectionWords, whereAmI, workWhere } from './attention.js';
+import { converseFor, guardRefusesAnswers } from './converse.js';
 import { roleNamed, type Refusal, type Role, type RoleName, type RoleRequest, type SectionRef } from './roles.js';
 import { questionFor } from './show.js';
 import {
@@ -203,13 +211,16 @@ export interface EngineStep {
 /**
  * The engine step `action` comes to, wherever it can run: the verb of a `run`,
  * the one a stop sends to a terminal because the action stream cannot hand
- * it out, or for a model's work not issued yet the command that does it in a
- * terminal (`write <n>`). Null for an action that is no step of the engine's
+ * it out, for a model's work not issued yet the command that does it in a
+ * terminal (`write <n>`), or for the questions of an intake the command that
+ * asks them there (`new`). Null for an action that is no step of the engine's
  * own (a question, an issued agent action, any other stop).
  */
 export function stepOf(action: NextAction): EngineStep | null {
   if (action.type === 'pending_agent') return roleOf(action.role).terminal(action);
   if (action.type === 'run') return { verb: action.verb, args: action.args };
+  // The questions of a paper's intake are put by `new` at its own prompt in a terminal.
+  if (action.type === 'converse') return { verb: 'new', args: [] };
   if (action.type !== 'stop' || action.reason !== 'needs_terminal') return null;
   const there = action.user_can.find((c) => c.where === 'terminal');
   return there ? { verb: there.verb, args: there.args } : null;
@@ -600,7 +611,7 @@ export function actionFor(paperRoot: string, decision: RouterDecision): Resolved
 
     // The steps that need a model.
     case 'new':
-      return resolved(needsModel('Starting a paper', 'new', []));
+      return intakeStepAction(paperRoot, decision);
     case 'research':
       return researchStepAction(paperRoot, decision);
     case 'outline': {
@@ -615,6 +626,42 @@ export function actionFor(paperRoot: string, decision: RouterDecision): Resolved
     case 'write':
       return workOrFailure(paperRoot, decision, 'section-drafter', { n: decision.n, slug: decision.slug, folder: folder! }, decision.force === true);
   }
+}
+
+/**
+ * The action for starting a paper, which is as many steps as intake has kept
+ * files for (intake-stage.ts): the assignment is asked of the user, the
+ * clarifier words the six questions as a model's work, and the questions are
+ * asked of the user. Nothing is written to say which: it is read from what
+ * intake has kept, so an empty folder is asked about without a `.paper/`
+ * folder being made. What the user is asked is answered in a file the
+ * session writes (converse.ts), where the plugin's guard lets it.
+ */
+function intakeStepAction(paperRoot: string, decision: RouterDecision): Resolved {
+  const stage = intakeStage(paperRoot);
+  if (stage.kind === 'clarify') return workOrFailure(paperRoot, decision, 'intake-clarifier', null, false);
+  if (insideClaudeCode() && guardRefusesAnswers(paperRoot)) return { action: converseFolderRefused(), section: null, decision };
+  return { action: converseFor(paperRoot, stage), section: null, decision };
+}
+
+/**
+ * The stop for questions whose answers the plugin's guard would not let the
+ * session write in this paper's folder. Only inside Claude Code: in a
+ * terminal no guard runs.
+ */
+function converseFolderRefused(): StopAction {
+  return {
+    type: 'stop',
+    reason: 'needs_terminal',
+    code: 'work_folder_refused',
+    message:
+      'Starting a paper is a conversation with you, and here your answers are written to a file in the paper\'s folder. ' +
+      'The plugin\'s guard does not let the session write there: the paper is kept beneath another folder named .paper, ' +
+      'beneath one spelled like it, or in a folder whose name holds a backslash. ' +
+      'The ways on are to move the paper to a folder of its own, or to start it in a terminal.',
+    report: null,
+    user_can: [inTerminal('new', [], 'start the paper in a terminal'), whereAmI()],
+  };
 }
 
 /**
