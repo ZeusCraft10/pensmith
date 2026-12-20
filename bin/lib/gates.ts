@@ -109,15 +109,15 @@ const RELAYED_ANSWER_TAKEN: Readonly<Record<GateName, boolean>> = {
 };
 
 /**
- * The gates whose answer is applied by a step that asks a model: a chosen
- * scope is searched under, and what the search finds is screened by one.
- * Inside Claude Code pensmith calls no model, so such a decision is neither
- * asked nor finished there; it is sent to a terminal. The other gates apply
- * what was kept for them.
+ * The gates whose answer is applied by a step that asks a model. Inside
+ * Claude Code pensmith calls no model, so such a decision would be neither
+ * asked nor finished there; it would be sent to a terminal. None is at
+ * present: a chosen scope is searched under by a step that asks no model, and
+ * what the search finds is judged by an action a worker answers.
  */
 const APPLIED_WITH_A_MODEL: Readonly<Record<GateName, boolean>> = {
   outline: false,
-  'research-scope': true,
+  'research-scope': false,
   'research-candidates': false,
   revise: false,
   export: false,
@@ -426,6 +426,11 @@ export async function answerGate(paperRoot: string, record: GateRecord, options:
     ...record,
     answer: { options, answered_at: new Date().toISOString(), captured_by: capturedBy },
   });
+}
+
+/** Keep `record` as it is with other `args`: its ref, and what it keeps, do not change. */
+export function writeGateArgs(paperRoot: string, record: GateRecord, args: GateRecord['args']): Promise<GateRecord> {
+  return writeJsonRecord(gateFile(paperRoot, record.id), GateRecordSchema, { ...record, args });
 }
 
 /** How the person's answer comes back, for the pending JSON. */

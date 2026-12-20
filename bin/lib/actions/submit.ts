@@ -313,6 +313,8 @@ export async function submitAction(paperRoot: string, id: string): Promise<Submi
         return { kind: 'repair', problems };
       }
       await endAction(root, record, role, 'failed', { refused: refusedSoFar }, { problems: problems.length, next: 'stop' });
+      // Work that goes on without its answer keeps what it goes on from.
+      await role.exhausted?.(root, request, prepared.prepared.context);
       return { kind: 'failed', problems, report: recordFile(root, record) };
     }
 

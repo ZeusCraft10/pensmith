@@ -88,6 +88,7 @@ import { claudeSessionId, insideClaudeCode } from '../host.js';
 import { checkTable, tableKind, type TableProblemKind } from '../outline-gate.js';
 import { lastCheckedOutline, readOutline, type OutlineRead } from '../outline-read.js';
 import { paperDir, paperOutlineFile, sectionFolderName, sectionVerification, workFolderNames } from '../paths.js';
+import { researchStep } from '../research-store.js';
 import { decisionFlags, resolveNextAction, type DoneCode, type RouterDecision } from '../router.js';
 import { resolveSectionSlug } from '../section-slug.js';
 import type { Ux02Verb } from '../verbs.js';
@@ -113,11 +114,12 @@ import type { Action, GateAction, RunAction, StopAction, UserCan } from './types
 /**
  * Every verb a `run` action can carry: the engine steps that need no model
  * (`outline` is one only where it takes in a table: it never asks a model
- * inside Claude Code), `gate`, whose `answer` finishes a decision already
- * answered, and `submit`, which hands in the answer a worker wrote to an
- * agent action.
+ * inside Claude Code), `research` (only the search of the registries, and the
+ * choice of sources it applies: the two steps of it that ask no model),
+ * `gate`, whose `answer` finishes a decision already answered, and `submit`,
+ * which hands in the answer a worker wrote to an agent action.
  */
-export const RUN_VERBS = ['verify', 'compile', 'done', 'outline', 'gate', 'submit'] as const;
+export const RUN_VERBS = ['verify', 'compile', 'done', 'outline', 'research', 'gate', 'submit'] as const;
 export type RunVerb = (typeof RUN_VERBS)[number];
 
 /** A step the user asked for by name, in place of the one the router would pick. */
@@ -417,6 +419,12 @@ async function retried(paperRoot: string, opts: ResolveActionOptions): Promise<R
     // Asked for as it was: under the same --force and --no-counter, or a record made for one flag would be taken for another's.
     const last = failedWork(paperRoot, 'outline-author', null);
     if (last) return { action: pendingFrom(last), section: null, decision };
+  } else if (decision.verb === 'research') {
+    // Research's two model steps, whichever of them it is at.
+    const at = researchStep(paperRoot).step;
+    const role = at === 'scopes' ? 'topic-disambiguator' : at === 'evaluate' ? 'source-evaluator' : null;
+    const last = role === null ? null : failedWork(paperRoot, role, null);
+    if (last) return { action: pendingFrom(last), section: null, decision };
   } else if (decision.verb === 'write' || (decision.verb === 'plan' && decision.revise !== true)) {
     const role = decision.verb === 'write' ? 'section-drafter' : 'section-planner';
     const section = { n: decision.n, slug: decision.slug, folder: sectionFolderName(decision.n, decision.slug, paperRoot) };
@@ -599,7 +607,7 @@ export function actionFor(paperRoot: string, decision: RouterDecision): Resolved
     case 'new':
       return resolved(needsModel('Starting a paper', 'new', []));
     case 'research':
-      return resolved(needsModel('Research', 'research', []));
+      return researchStepAction(paperRoot, decision);
     case 'outline': {
       // A hand edit of OUTLINE.md waits to be taken in; with none, the outline is proposed.
       const read = readOutline(paperRoot);
@@ -611,6 +619,30 @@ export function actionFor(paperRoot: string, decision: RouterDecision): Resolved
       return workOrFailure(paperRoot, decision, 'section-planner', { n: decision.n, slug: decision.slug, folder: folder! }, decision.force === true);
     case 'write':
       return workOrFailure(paperRoot, decision, 'section-drafter', { n: decision.n, slug: decision.slug, folder: folder! }, decision.force === true);
+  }
+}
+
+/**
+ * The action for research, which is three steps with a file kept between
+ * each (research-store.ts): the topic disambiguator proposes the scopes, the
+ * registries are searched under the one chosen, and the source evaluator
+ * judges what was found. The two that ask a model are the model's work; the
+ * search, and the decision the user is waiting on if its record was lost, are
+ * `run research`, which asks no model.
+ */
+function researchStepAction(paperRoot: string, decision: RouterDecision): Resolved {
+  const at = researchStep(paperRoot);
+  switch (at.step) {
+    case 'scopes':
+      return workOrFailure(paperRoot, decision, 'topic-disambiguator', null, false);
+    case 'evaluate':
+      return workOrFailure(paperRoot, decision, 'source-evaluator', null, false);
+    case 'search':
+      return { action: run('research', [], 'The search scope is chosen, and the registries are not searched for it yet.'), section: null, decision };
+    case 'choose-scope':
+    case 'choose-sources':
+      // The decision these files wait on is not kept (it was answered, or its record was lost): research keeps it again.
+      return { action: run('research', [], 'A choice research waits on is not kept, and is kept again from what research has found.'), section: null, decision };
   }
 }
 
