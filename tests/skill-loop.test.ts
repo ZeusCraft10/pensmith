@@ -94,6 +94,26 @@ test('a `run submit` the engine refuses twice running ends the loop too: an answ
   assert.ok(!existsSync(join(sectionDir(root, 1, 'arrays'), 'DRAFT.md')), 'and no draft is written');
 });
 
+test('an answer refused with no attempt left exits 1 with a line of JSON, and the next action is the stop the skill goes on to: it is not the unexpected error of an exit 1', async () => {
+  const root = await newPaper();
+  // A draft the engine cannot take (an empty one), twice: the second refusal is the last attempt.
+  const played = playTier1(root, { model: () => ({ draft: '', gaps: [] }), maxSteps: 8 });
+  assert.equal(played.end, 'stop', 'the skill asks for the next action after the final refusal, and that is a stop');
+  const agents = played.steps.filter((s) => s.action.type === 'agent');
+  assert.equal(agents.length, 2, 'the drafter was started for the first attempt and the second');
+  const [first, last] = agents.map((s) => ('submit' in s ? s.submit : null));
+  assert.equal(first?.status, 0, `the first refusal issues a second attempt and is no failure: ${first?.stdout}${first?.stderr}`);
+  assert.equal((JSON.parse(first!.stdout.trim()) as { next: string }).next, 'repair');
+  assert.equal(last?.status, 1, `the last refusal exits 1: ${last?.stdout}${last?.stderr}`);
+  const line = JSON.parse(last!.stdout.trim()) as { accepted: boolean; next: string; report: string };
+  assert.equal(line.accepted, false);
+  assert.equal(line.next, 'stop', 'and says on stdout that the stream goes on to a stop, which is what tells it from an unexpected error (that one prints nothing on stdout)');
+  assert.match(line.report, /\S/, 'with the path of the record the skill tells the user');
+  const stop = played.steps.at(-1)!.action;
+  assert.equal(stop.type, 'stop', 'the next action is the stop');
+  assert.ok(stop.type === 'stop' && stop.user_can.length > 0, 'and it carries what the user can ask for, which the skill offers');
+});
+
 test('one refusal is tried again: the drafter is started once more and its answer taken', async () => {
   const root = await newPaper();
   let asked = 0;

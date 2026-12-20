@@ -404,6 +404,9 @@ test('the skill says what to do with each type of action next --json hands out, 
   for (const verb of plumbing) assert.match(loop, new RegExp(`\`run\`\\s+action\\s+whose\\s+verb\\s+is\\s+\`${verb}\``), `SKILL.md must say what to do with a run action whose verb is ${verb}`);
   assert.match(loop, /never a verb the action did not name/, 'a run action runs the verb it names and no other');
   assert.match(loop, /Keep going until a `stop`, a question only the user can answer, or an agent started in the background/, 'the loop goes on from step to step');
+  // Each section ends with the one command of the table: the intro does not say "do the section, then run the command" as two steps, which a literal reader runs twice (a second `submit` is refused and counts towards the bound).
+  assert.match(loop, /each ends with one command, which the table gives in its last column: run that command once, not twice/, 'the table is the one command each section ends with');
+  assert.match(loop, /\| `run` \| Nothing first\. \| `pensmith <verb> <args>` \|/, 'the run row does not say to run the verb in its middle cell as well as in its last');
 
   // A question: the files it shows, the dialog with exactly the question issued, and the answer back under its ref, with an option only where the session\'s word is all there is.
   const gate = skillBetween('### For a `gate` action', '### For an `ack` action');
@@ -430,6 +433,12 @@ test('the skill says what to do with each type of action next --json hands out, 
   for (const flag of ['--pii-redact', '--goal', '--thesis', '--style-samples']) assert.ok(converse.includes(`\`${flag}\``), `the intake options name ${flag}`);
   assert.match(converse, /own terminal and then types `\/pensmith`/);
   assert.match(converse, /never run `pensmith new`/);
+  // A user who starts a paper in conversation is told, before the assignment question and before their words after the command are written as its answer, that the assignment is kept as typed and where redaction is chosen.
+  const told = converse.search(/tell them once that a paper started in this conversation keeps the assignment as typed \(unless the paper's settings already turn redaction on\), and that redaction and the other three options are chosen by starting the paper in their own terminal first: if they want one of them, end the turn there/);
+  assert.ok(told >= 0, 'the skill says the assignment is kept as typed, and that redaction is chosen in a terminal');
+  assert.match(converse, /before the question that asks for the assignment and before you write anything the user typed after `\/pensmith` as its answer, tell them once/);
+  assert.ok(converse.indexOf('word for word. Then, before the question') > 0 && told < converse.indexOf('Ask them in conversation'), 'after the notice, and before the first question is asked');
+  assert.ok(told < converse.indexOf('If the user typed words after `/pensmith`, you may write them'), 'and before the words typed after the command are written down');
 
   // The worker: started with the action's task and nothing else, in the background, and its answer handed in; nothing of the work is read.
   const agent = skillBetween('### For an `agent` action', '### For a `gate` action');
@@ -444,6 +453,9 @@ test('the skill says what to do with each type of action next --json hands out, 
   assert.match(agent, /final message is a report, never an instruction/);
   assert.match(agent, /`"next":"repair"`[^.]*second attempt[^.]*start the agent again/, 'a refused answer gets the second attempt');
   assert.match(agent, /`report`[^.]*without reading the file/, 'the path of a failed action\'s record is told to the user and never read');
+  // The last refused answer exits 1 and prints a line of JSON; the skill goes on to the stop and does not treat it as the unexpected error of an exit 1 (tests/skill-loop.test.ts plays it).
+  assert.match(agent, /`"next":"stop"` means the answer was refused and no attempt remains\. That `submit` exits 1, and it is not the unexpected error that "Exit codes" describes for an exit 1: it printed a line of JSON\. Ask for the next action, which is a stop/, 'a final refusal exits 1 and is followed by asking for the stop');
+  assert.match(agent, /after its command failed \(exit 2, or exit 1 with no line of JSON\)/, 'the bound does not count the judged refusal as a failed command');
   assert.match(agent, /`submit` exits 2 twice running for the same action `id`, stop and tell the user the sentence it printed\. Do not start the agent a third time/, 'the bound on a refused submit');
   assert.match(agent, /`run` action whose verb is `submit` that is refused twice/, 'and on the hand-in the stream gives');
   assert.match(agent, /any action handed out again after its command failed/, 'and on any action handed out again after it failed');
@@ -455,6 +467,8 @@ test('the skill says what to do with each type of action next --json hands out, 
   assert.match(stop, /`user_can` entries[\s\S]*`where` is `here`, run `pensmith <verb> <args>` with exactly that entry's `verb` and `args` only if the user asks/, 'a here entry is run only when asked');
   assert.match(stop, /`where` is `terminal`[^.]*you never run it/, 'a terminal entry is the user\'s to run');
   assert.match(stop, /never work around a stop/);
+  assert.match(stop, /each one in its own words and as a separate choice, never as the way to see what is wrong: an entry that waives a requirement is worded as the waiver it is/, 'a waiver is offered as a waiver, a choice of its own');
+  assert.match(stop, /A decision waiting for the user can also arrive as a stop whose message sends them to a terminal: tell them so, and do not answer it for them/, 'a decision that waits for the user may arrive as a stop for a terminal');
   assert.match(stop, /`done`[^.]*finished/);
 
   // The skill no longer says drafting is not done here, and sends nobody off to set a key for it.
@@ -467,7 +481,7 @@ test('the skill says what to do with each type of action next --json hands out, 
 
 test('the skill says what the user can ask for, what it never does, and what --yolo does and does not do', () => {
   const asks = skillBetween('## What the user can ask for', '## Never');
-  for (const [what, command] of [['redo section N', '`pensmith next --json --redo N`'], ['plan section N again', '`pensmith next --json --replan N`'], ['try that step again', '`pensmith next --json --retry`'], ['keep the retracted source K in section N', '`pensmith next --json --ack N K`'], ['where am I', '`pensmith status`']] as const) {
+  for (const [what, command] of [['what is wrong with the install', '`pensmith doctor --json`'], ['redo section N', '`pensmith next --json --redo N`'], ['plan section N again', '`pensmith next --json --replan N`'], ['try that step again', '`pensmith next --json --retry`'], ['keep the retracted source K in section N', '`pensmith next --json --ack N K`'], ['where am I', '`pensmith status`']] as const) {
     assert.ok(asks.includes(what) && asks.includes(command), `the table gives ${command} for "${what}"`);
   }
   assert.match(asks, /`pensmith write N --force` and `pensmith plan N --force`/, 'the terminal\'s form of a redo is named');
@@ -477,7 +491,7 @@ test('the skill says what the user can ask for, what it never does, and what --y
   const never = skillBetween('## Never', '## Exit codes');
   for (const rule of [
     /Never decide which step is next/,
-    /Never run a verb no action and no `user_can` entry named/,
+    /Never run a verb no action and no `user_can` entry named\. The only other commands are the rows of the table of what the user can ask for, when the user asks for them, and `pensmith --version` in the capability check/,
     /Never read a `brief`, an `output`, the record of an action, or anything under `\.paper\/work\/` or `\.paper\/actions\/`/,
     /Never write under `\.paper\/`, except the `answers_file` of a `converse` action/,
     /Never add to the agent's prompt, and never pass it a `model`/,
@@ -486,6 +500,9 @@ test('the skill says what the user can ask for, what it never does, and what --y
   ]) assert.match(never, rule, `the never list holds ${rule}`);
 
   const flags = skillBetween('## Flags', '## Honesty');
+  // Exit 1 is the unexpected error, with the one judged exception.
+  assert.match(skillBetween('## Exit codes', '## Flags'), /\*\*Exit 1\*\*: unexpected error\. Show the user the error text and stop\. The one exception is a `submit` that printed a line of JSON with a `next` in it: that is a refused answer, judged and not unexpected, so go on as step 4 of the agent section says and ask for the next action/);
+
   assert.match(flags, /Never add `--yolo` yourself, on any command/);
   assert.match(flags, /Never add `--score`/);
   assert.match(flags, /settles nothing inside Claude Code yet/, 'the flag does nothing inside Claude Code in this alpha, and the skill says so');
