@@ -52,8 +52,10 @@ test('a wave write prints every wave_complete line before any "not drafted" line
     { n: 3, slug: 'results', deps: ['method'] },
     { n: 4, slug: 'background', deps: [] },
   ]);
-  // A directory where intro's DRAFT.md goes makes its write fail.
-  mkdirSync(path.join(dir, '.paper', 'sections', '01-intro', 'DRAFT.md'));
+  // A source that is not in the library, assigned by intro's plan, fails its write (a refusal, exit 2) and no other section's.
+  // (A directory where its DRAFT.md goes used to be the failure: that is refused up front now, before any section is drafted.)
+  const plan = path.join(dir, '.paper', 'sections', '01-intro', 'PLAN.md');
+  writeFileSync(plan, readFileSync(plan, 'utf8').replace('assigned_sources: []', 'assigned_sources: [ghost2020]'));
   const merged = path.join(dir, 'merged.out');
   const fd = openSync(merged, 'w');
   let status: number | null;
@@ -78,7 +80,7 @@ test('a wave write prints every wave_complete line before any "not drafted" line
   try {
     const lines = readFileSync(merged, 'utf8').split('\n').filter((l) => l.length > 0);
     const out = lines.join('\n');
-    assert.equal(status, 1, out);
+    assert.equal(status, 2, out);
     const waveComplete = lines.flatMap((l, i) => (l.startsWith('{"event":"wave_complete"') ? [i] : []));
     const notDrafted = lines.flatMap((l, i) =>
       (/not drafted, because a section it depends on was not\.$/.test(l) ? [i] : []));
