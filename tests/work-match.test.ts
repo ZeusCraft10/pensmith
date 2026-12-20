@@ -316,6 +316,32 @@ test('titles: cutting a label from a title is linear in its length, whatever sta
   assert.ok(Date.now() - t0 < 4000, `took ${Date.now() - t0} ms`);
 });
 
+test('titles: a run of self-closing tags before a label only an entity makes is read once, not once per way to read each tag', () => {
+  // A tag may end in a slash that its attributes could also hold ("<br />",
+  // "<a b/>"). When the label cut fails after such a run, every way to read
+  // each tag was retried, and the time doubled with each tag: 26 tags took
+  // seconds, and about 40 would hang `verify` on a title a registry sent. A
+  // small run first, so that a regression fails by the clock rather than by
+  // never finishing.
+  const tags = ['<br />', '<br/>', '<a b/>', '<br\t/>'];
+  const hidden = (title: string): boolean => !RETRACTION_LABEL.test(stripMarkup(withoutRetractionLabel(title)));
+  for (const tag of tags) {
+    for (const title of [`${tag.repeat(26)}RETRACTED&#58; x`, `${tag.repeat(26)}Retracted Article&#58; x`, `RETRACTED${tag.repeat(26)}&#58; x`]) {
+      const start = Date.now();
+      assert.ok(hidden(title), title.slice(0, 40));
+      assert.ok(Date.now() - start < 1000, `${title.slice(0, 40)}: 26 tags took ${Date.now() - start} ms`);
+    }
+  }
+  const t0 = Date.now();
+  for (const tag of tags) {
+    for (const title of [`${tag.repeat(30_000)}RETRACTED&#58; x`, `${tag.repeat(30_000)}Retracted Article&#58; x`, `RETRACTED${tag.repeat(30_000)}&#58; x`]) {
+      assert.ok(hidden(title), title.slice(0, 40));
+      assert.ok(sameWholeTitle('x', title), title.slice(0, 40));
+    }
+  }
+  assert.ok(Date.now() - t0 < 4000, `took ${Date.now() - t0} ms`);
+});
+
 test('titles: a retraction label the markup hides from the title as printed still comes off', () => {
   // "&#58;" is a colon only once entities are decoded, so the label cannot be
   // cut from the title as printed; the title is read without its tags, as it

@@ -129,7 +129,7 @@ const BREAK_BEFORE_SCRIPT = new RegExp(String.raw`(?<!\s)\s+(?=<${SCRIPT_NAME}(?
 const BREAK_AFTER_SCRIPT = new RegExp(String.raw`(?<=<\/${SCRIPT_NAME}(?:\s[^<>]*)?>)\s+`, 'gi');
 const withoutIndentation = (white: string): string => (/[\r\n]/.test(white) ? '' : white);
 
-const ANY_TAG = /<\/?([A-Za-z][\w:.-]*)(?:\s[^<>]*)?\/?>/g;
+const ANY_TAG = /<\/?([A-Za-z][\w:.-]*)(?:\s[^<>]*|\/)?>/g;
 const tagText = (_m: string, name: string): string => (SCRIPT_TAG.test(name) ? '' : ' ');
 
 /**
@@ -190,8 +190,11 @@ function readings(title: string): string[] {
 export const RETRACTION_LABEL = /^\s*(?:retracted|withdrawn)(?:\s+article)?\s*[:：]\s*/i;
 
 // A label cut from the title as it was printed: any markup or comment may stand
-// around its words, but not an entity, which only stripMarkup decodes.
-const MARKUP_OR_SPACE = String.raw`(?:\s|<!--(?:(?!-->)[\s\S])*-->|<\/?[A-Za-z][\w:.-]*(?:\s[^<>]*)?\/?>)`;
+// around its words, but not an entity, which only stripMarkup decodes. A tag's
+// closing slash is read one way only ("<br />" is a space and a slash that its
+// attributes hold, "<br/>" a slash on its own), so a run of tags that is
+// followed by a failure is not retried once per way to read each of them.
+const MARKUP_OR_SPACE = String.raw`(?:\s|<!--(?:(?!-->)[\s\S])*-->|<\/?[A-Za-z][\w:.-]*(?:\s[^<>]*|\/)?>)`;
 const PRINTED_LABEL = new RegExp(
   String.raw`^${MARKUP_OR_SPACE}*(?:retracted|withdrawn)(?:${MARKUP_OR_SPACE}+article)?${MARKUP_OR_SPACE}*[:：]\s*`,
   'i',
@@ -202,7 +205,9 @@ const PRINTED_LABEL = new RegExp(
  * title mismatch. The rest of the title stays as it was printed, line breaks
  * and sub- and superscript tags in it, because the comparison reads such a
  * title two ways (with the registry's indentation dropped, and on one line)
- * and a title that had been through stripMarkup has only the first.
+ * and a title that had been through stripMarkup has only the first. It is
+ * markup for the caller to strip: a closing tag that belonged to the label
+ * ("<i>RETRACTED:</i> A study") stays in front of what is left.
  */
 export function withoutRetractionLabel(title: string): string {
   if (!RETRACTION_LABEL.test(stripMarkup(title))) return title;
