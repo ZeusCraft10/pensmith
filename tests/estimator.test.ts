@@ -15,11 +15,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { pensmithDataDir, sectionPlan } from '../bin/lib/paths.js';
+import { pensmithDataDir, sectionDraft, sectionPlan } from '../bin/lib/paths.js';
+import { noLlmPlaceholderText } from '../bin/lib/placeholder.js';
 import { estimateCost } from '../bin/lib/pricing.js';
 import { isolatedCliEnv } from './lib/cli-env.js';
 import { writeVerificationFixture } from './lib/verification-fixture.js';
@@ -274,6 +275,47 @@ test('estimate: a wave write prices only the sections it will draft, not stubs o
   assert.equal(existsSync(sectionPlan(6, 's6', root)), false, 'section 6 has no PLAN.md');
   const write = await withModelConfigured(() => projectEstimate({ paperRoot: root, sessionCapUsd: 5, verb: 'write' } as never));
   assert.deepEqual(write.rows.map((r) => r.step), ['write §2', 'write §3']);
+});
+
+test('estimate: a planned or writing section that already has a draft is priced as verify, which is where the router sends it, and a wave write does not draft it', async () => {
+  // `plan N --force` leaves a drafted section's DRAFT.md and sets its status
+  // to planned. Bare `pensmith` verifies that draft, and `write` leaves it.
+  const projectEstimate = await loadProject();
+  const root = paperWith(['planned', 'writing', 'planned', 'planned', 'planned']);
+  const draft = (n: number, text: string): void => writeFileSync(sectionDraft(n, `s${n}`, root), text);
+  draft(1, 'My own words about the topic.\n');
+  draft(2, 'My own words about the topic.\n');
+  draft(4, '\n');
+  draft(5, noLlmPlaceholderText('Write section 5.') + '\n');
+  const bare = await projectEstimate({ paperRoot: root, sessionCapUsd: 5 });
+  assert.deepEqual(bare.rows.map((r) => r.step), ['verify §1', 'verify §2', 'write §3', 'verify §3', 'write §4', 'verify §4', 'write §5', 'verify §5', 'done']);
+  const write = await projectEstimate({ paperRoot: root, sessionCapUsd: 5, verb: 'write' } as never);
+  assert.deepEqual(write.rows.map((r) => r.step), ['write §3', 'write §4', 'write §5']);
+});
+
+test('estimate: a DRAFT.md that links out of .paper/ in a section the draft decides nothing for is priced as an ordinary draft would be, not as the empty projection', async () => {
+  // projectEstimate never throws: a read it refuses, a link out of .paper/,
+  // returned the empty projection, and the --yolo cost-cap pre-flight reads
+  // an empty projection as nothing to spend. A link in a verified section's
+  // DRAFT.md, which the estimate has no use for, switched the pre-flight off
+  // for the whole paper.
+  const projectEstimate = await loadProject();
+  for (const status of ['stub', 'written', 'verifying', 'verified']) {
+    const plain = paperWith([status, 'planned']);
+    writeFileSync(sectionDraft(1, 's1', plain), 'My own words about the topic.\n');
+    const linked = paperWith([status, 'planned']);
+    const outside = join(freshRoot(), 'private-notes.md');
+    writeFileSync(outside, 'Private notes the estimate must not read.\n');
+    symlinkSync(outside, sectionDraft(1, 's1', linked));
+
+    for (const verb of [null, 'write', 'next']) {
+      const ask = (paperRoot: string): Promise<EstimateResult> => projectEstimate({ paperRoot, sessionCapUsd: 0.1, verb } as never);
+      const expected = await ask(plain);
+      assert.ok(expected.rows.length > 0, `${status}, ${verb}: a plain draft is priced`);
+      assert.deepEqual(await ask(linked), expected, `${status}, ${verb}: a link in a draft that decides nothing changes nothing`);
+    }
+    assert.equal((await projectEstimate({ paperRoot: linked, sessionCapUsd: 0.1 })).exceedsHalfCap, true, `${status}: the --yolo pre-flight still sees what the paper costs`);
+  }
 });
 
 test('estimate: steps are priced with the model runtime.json configures', async () => {

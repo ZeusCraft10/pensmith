@@ -272,8 +272,9 @@ test('exit codes: open exits 2 when the paper folder no longer exists', () => {
 });
 
 test('exit codes: the --yolo cost-cap refusal exits 2', () => {
+  // Forty planned sections with nothing drafted yet: a planned section that holds a draft is not drafted over.
   const root = seedPaper(
-    Array.from({ length: 40 }, (_, i) => ({ n: i + 1, slug: `s${i + 1}`, draft: 'x\n', verification: CLEAN, status: 'planned' })),
+    Array.from({ length: 40 }, (_, i) => ({ n: i + 1, slug: `s${i + 1}`, draft: '', verification: CLEAN, status: 'planned' })),
   );
   // The pre-flight guards paid calls, so stub mode and offline (which make
   // none) skip it: this run is live, and refused before anything is sent.

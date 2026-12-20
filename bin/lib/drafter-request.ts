@@ -20,6 +20,7 @@ import type { lastCheckedOutline } from './outline-read.js';
 import { paperDir } from './paths.js';
 import { isNoLlmMode, isPlaceholderParsed } from './placeholder.js';
 import { sectionEntry } from './plan-store.js';
+import { sectionDraftIsAuthors } from './router.js';
 import { StyleProfileSchema, type StyleProfile } from './schemas/style.js';
 import { sourceContext } from './source-context.js';
 import { styleMatchToVoiceHint } from './style-match.js';
@@ -137,7 +138,10 @@ export interface DrafterRequest {
 /**
  * The request for a draft of section `n` of the paper at `paperRoot`, or why
  * none is made. `force` lets a section that is already drafted be drafted
- * again. Reads files only.
+ * again. `answering` says the request is read again for an answer to an
+ * action already issued: the section is then `writing` for that action, and
+ * a draft in its folder may be the action's own, saved before its save was
+ * cut short, not one to keep. Reads files only.
  */
 export async function drafterRequest(
   paperRoot: string,
@@ -145,6 +149,7 @@ export async function drafterRequest(
   slug: string,
   force: boolean,
   reads: DrafterReads,
+  answering = false,
 ): Promise<DrafterRequest | { refused: DrafterRefusal }> {
   // The PLAN.md is checked as a wave write checks it: one that cannot be
   // read, or whose frontmatter cannot be used, is planned again with --force.
@@ -154,7 +159,11 @@ export async function drafterRequest(
   } catch (e) {
     return { refused: { code: 'plan_unusable', reason: `${unusablePlanReason(n, e)}.` } };
   }
-  const refusal = draftRefusal(n, plan?.frontmatter.status ?? 'stub', force);
+  const status = plan?.frontmatter.status ?? 'stub';
+  // DRAFT.md is read whatever the status: a link out of .paper/ in it stops
+  // the request here, before a forced one is built and sent.
+  const hasDraft = sectionDraftIsAuthors(paperRoot, n, slug) && !(answering && status === 'writing');
+  const refusal = draftRefusal(n, status, force, hasDraft);
   if (refusal !== null) return { refused: { ...refusal, reason: `${refusal.reason}.` } };
   // No PLAN.md reads as a stub, which draftRefusal always refuses.
   if (plan === null) throw new Error(`section ${n} has no PLAN.md`);

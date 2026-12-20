@@ -14,8 +14,10 @@
 //     `opts.writeSection`, which performs the existing per-section atomic writes.
 //     No wave-state / progress file is ever written here.
 //   - Only sections with something to draft are scheduled: status 'planned'
-//     or 'writing', or with --force any section that has a plan. A stub, and
-//     a section already drafted, are reported as skipped and never touched.
+//     or 'writing' and no draft yet, or with --force any section that has a
+//     plan. A stub, a section already drafted, and a planned one whose
+//     DRAFT.md someone may have written (`plan N --force` leaves it there)
+//     are reported as skipped and never touched.
 //   - Each wave drains FULLY before the next begins (D-02 — no cross-wave
 //     pipelining). A fresh Semaphore is constructed per wave.
 //   - Within-wave failure does NOT cancel siblings (D-03) — runWave uses
@@ -35,7 +37,7 @@ import { readOutlineOrThrow } from './outline-read.js';
 import { frontmatterProblem, parseFrontmatter } from './frontmatter.js';
 import { sectionPlan } from './paths.js';
 import { PlanFrontmatterSchema, type PlanFrontmatter } from './schemas/plan-frontmatter.js';
-import { sectionVerb } from './router.js';
+import { sectionDraftIsAuthors, sectionVerb } from './router.js';
 import { buildWaveGraph, runWave, WaveOverrideError } from './scheduler.js';
 import { EXIT_REFUSED } from './exit-codes.js';
 import type { SectionNode } from './schemas/wave-graph.js';
@@ -111,14 +113,23 @@ export interface DraftRefusal {
 /**
  * Why section `n`, whose PLAN.md has `status`, is not drafted, or null when it
  * is: when the router's next verb for it is write (planned, or a draft that
- * did not finish). A stub has no plan to draft from, --force or not. A section
- * already drafted (written, verified, failed, ...) is the author's work: it
- * is drafted again only with --force.
+ * did not finish) and nothing is there to lose. A stub has no plan to draft
+ * from, --force or not. A section already drafted (written, verified, failed,
+ * ...) is the author's work, and so is a planned one whose DRAFT.md holds a
+ * draft (`hasDraft`: `plan N --force` leaves it there): it is drafted again
+ * only with --force.
  */
-export function draftRefusal(n: number, status: string, force: boolean): DraftRefusal | null {
-  const verb = sectionVerb(status);
-  if (verb === 'plan') return { code: 'no_plan', reason: `it has no plan yet; run \`pensmith plan ${n}\` first` };
-  if (verb === 'write' || force) return null;
+export function draftRefusal(n: number, status: string, force: boolean, hasDraft: boolean): DraftRefusal | null {
+  if (sectionVerb(status) === 'plan') return { code: 'no_plan', reason: `it has no plan yet; run \`pensmith plan ${n}\` first` };
+  if (force || sectionVerb(status, hasDraft) === 'write') return null;
+  if (sectionVerb(status) === 'write') {
+    return {
+      code: 'already_drafted',
+      reason: `it already has a draft, and its plan changed after the section was drafted (status ${status}); nothing was changed. ` +
+        `Run \`pensmith write ${n} --force\` to draft it again from the plan (the current DRAFT.md is kept as DRAFT.md.bak), ` +
+        `or \`pensmith verify ${n}\` to check the draft as it is`,
+    };
+  }
   return {
     code: 'already_drafted',
     reason: `it is already drafted (status ${status}); nothing was changed. Run \`pensmith write ${n} --force\` to draft it again (the current DRAFT.md is kept as DRAFT.md.bak)`,
@@ -192,15 +203,21 @@ export async function runAllSections(
   const skipped: SectionResult[] = [];
   for (const s of outline.sections) {
     if (allow && !allow.has(s.slug)) continue;
+    let plan: PlanFrontmatter | undefined;
     try {
-      const plan = (await loadSectionPlan(paperRoot, s.n, s.slug))?.frontmatter;
-      if (!plan) continue;
-      const refusal = draftRefusal(s.n, plan.status, opts.force === true);
-      if (refusal) skipped.push({ slug: s.slug, n: s.n, status: 'skipped', error: refusal.reason });
-      else plans.set(s.slug, plan);
+      plan = (await loadSectionPlan(paperRoot, s.n, s.slug))?.frontmatter;
     } catch (e) {
       unusable.push({ slug: s.slug, n: s.n, status: 'failed', error: unusablePlanReason(s.n, e), unusablePlan: true, exitCode: EXIT_REFUSED });
+      continue;
     }
+    if (!plan) continue;
+    // Read outside the try above, and for every section whatever its status:
+    // a DRAFT.md that is a link out of .paper/ stops the verb before any
+    // section is handed to the drafter, and is not a PLAN.md that cannot be
+    // used.
+    const refusal = draftRefusal(s.n, plan.status, opts.force === true, sectionDraftIsAuthors(paperRoot, s.n, s.slug));
+    if (refusal) skipped.push({ slug: s.slug, n: s.n, status: 'skipped', error: refusal.reason });
+    else plans.set(s.slug, plan);
   }
 
   // 3. Build the wave graph (Kahn topo-sort + override validation + cycles).

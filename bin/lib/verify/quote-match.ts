@@ -6,6 +6,17 @@
 // quoting and PDF text extraction make:
 //
 //   - case, punctuation, quote marks, accents, ligatures and soft hyphens;
+//   - which dash prints a number's minus sign (a hyphen, a minus sign, or any
+//     dash: an en dash, an em dash, a figure dash): the sign itself must be
+//     kept, so "was 0.42" is not "was –0.42". A dash right after a letter or a
+//     digit is a range's or a compound's ("12–15", "COVID-19", "3--20"), and so
+//     is a typographic dash right after a percent or degree sign or a closing
+//     bracket ("5%–10%", "(Table 1)—42 percent"), and an em dash that stands
+//     right against a marker ("[12]—42 percent"): they sign nothing. After a
+//     space or a line break a dash is a sign, a marker's included ("[12]
+//     –0.42", a page number's line and then "–0.42"), and so is an en dash
+//     against a marker ("women,³–0.42"). A range may end in a negative number
+//     ("5–-20");
 //   - a word hyphenated across a line break ("trans-\nformer");
 //   - word spacing, a bounded number of times per quotation: pdf.js runs words
 //     together ("isto findholesin"), and a scan or a font's kerning splits
@@ -16,7 +27,9 @@
 //     or, where only the source spaces them, two parts that may both be words
 //     ("may be" / "maybe"). With no dictionary, any other run-together or
 //     split word is taken for PDF noise: "the rapist" matches a source that
-//     prints "therapist", and "with in" one that prints "within";
+//     prints "therapist", and "with in" one that prints "within". A word a
+//     font splits after a ligature ("signifi cant", "defi nitions") is the
+//     quotation's own word, though its parts may be words ("cant");
 //   - a numeric reference marker ("[12]"), a superscript footnote marker, or a
 //     footnote number pdf.js put on a line of its own, which the quotation may
 //     leave out. A bracketed number or a superscript the quotation keeps must
@@ -141,11 +154,18 @@ const markKey = (token: string): string =>
 const unbreak = (text: string): string =>
   text.replace(PRIVATE_MARK_CHARS, ' ').replace(SOFT_HYPHEN, '').replace(INVISIBLE, '').replace(SPACED_MARK, '');
 
+/** Whether a UTF-16 unit is a dash that sets a clause off (an em dash or a horizontal bar). */
+const isSetOffDash = (unit: number): boolean => unit === 0x2014 || unit === 0x2015;
+
 /**
- * A text with its reference and superscript markers as marker tokens. For a
- * quotation, bit i of `plainDigits` reads its i-th superscript as the plain
- * digit pdf.js extracts instead ("m²" as "m2"), and a number on a line of its
- * own is left out, as it always was; in a source it is a marker.
+ * A text with its reference and superscript markers as marker tokens. A
+ * reference marker keeps no space on its right where an em dash stood right
+ * against it, so that the tokenizer can tell that dash from one after a space.
+ * Any other marker is padded on both sides, and the ellipsis limits (150 and
+ * 1000 characters) count the cleaned text, so that padding is part of their
+ * measure. For a quotation, bit i of `plainDigits` reads its i-th superscript as
+ * the plain digit pdf.js extracts instead ("m²" as "m2"), and a number on a line
+ * of its own is left out, as it always was; in a source it is a marker.
  */
 function clean(text: string, role: 'source' | 'quote', plainDigits = 0): string {
   let n = 0;
@@ -153,22 +173,53 @@ function clean(text: string, role: 'source' | 'quote', plainDigits = 0): string 
     .replace(SUPERSCRIPT_MARKER, (m) => ((plainDigits >> n++) & 1 ? m : markToken(m)))
     .normalize('NFKC')
     .replace(/−/g, '-')
-    .replace(REFERENCE_MARKER, (m) => ` ${markToken(m.slice(1, -1))} `)
+    .replace(REFERENCE_MARKER, (m, at: number, whole: string) =>
+      ` ${markToken(m.slice(1, -1))}${isSetOffDash(whole.charCodeAt(at + m.length)) ? '' : ' '}`)
     .replace(NUMBER_LINE, (m) => (role === 'source' ? markToken(m) : ''));
 }
 
 // Chinese and Japanese are written without spaces, so each character is a word.
 const CJK = String.raw`\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}`;
-// A word (letters, with any combining marks), a number (with a sign when it
-// does not follow a letter or digit, and with its decimal or thousands
+// What may print a minus sign: a hyphen, or a dash (U+2010 to U+2015, the
+// figure, en and em dashes among them). `clean` leaves these dashes as they
+// are, because a dash also sets a clause off (CLAUSE_MARK) and is read as that.
+const DASH = String.raw`\-\u2010-\u2015`;
+// A dash that follows a letter or a digit, or a run of hyphens that does, is
+// the dash of a range or a compound ("12-15", "COVID-19", "3--20"), not a sign.
+const AFTER_WORD = String.raw`[\p{L}\p{N}]-*`;
+// A percent, degree or closing bracket ends what stands before it: a typographic
+// dash after it joins or sets off ("5%–10%", "(Table 1)—42 percent"), it does
+// not sign. A hyphen or a minus sign there stays a sign, as it always was:
+// "(mmol/L)−0.42". A marker token closes what stands before it only for an em
+// dash with nothing between ("[12]—42 percent", "improved.³—42 percent"): an
+// en dash is how a minus sign is printed, so "women,³–0.42" is signed, and after
+// a space or a line break nothing is closed: "[12] –0.42" and a page number's
+// line and then "–0.42" are signed. `clean` pads a reference marker with a
+// space, except before an em dash that stood against it, so that this
+// lookbehind reads the original's adjacency and not the padding.
+const AFTER_CLOSER = String.raw`[%‰°)\]]|\uE001(?=[\u2014\u2015])`;
+// Where a sign can start: at a "+", at the first dash of a run, or at the dash
+// after the first typographic dash of a run (the first dash is refused after a
+// word, and so is each hyphen that follows it: "5–-20" signs "-20", "5--20"
+// nothing). The lookbehinds below allow no other dash, so no other position is
+// tried; otherwise a long run is read to its end from every position in it.
+const SIGN_START = String.raw`(?:(?<![${DASH}])|(?<=(?<![${DASH}])-*[\u2010-\u2015])|(?=\+))`;
+// A word (letters, with any combining marks), a number (with a sign when the
+// dashes before it are not a range's, and with its decimal or thousands
 // separators), or a symbol whose loss changes a statement (50% / 50, p < .05).
+// A run of dashes typed before a number in running text is one sign (Pandoc
+// prints "--" as an en dash), so a quotation that drops it or adds it is
+// refused; "12-15", "COVID-19" and "3--20" hold none. A range that ends in a
+// negative number ("5–-20", "−0.61–−0.23") keeps the sign after its dash.
 const TOKEN = new RegExp(
   String.raw`\uE000[\uE010-\uE01B]*\uE001|` +
   String.raw`[${CJK}]|(?:(?![${CJK}])\p{L})(?:(?![${CJK}])[\p{L}\p{M}])*` +
-  String.raw`|(?:(?<![\p{L}\p{N}])[-+])?\p{N}+(?:[.,]\p{N}+)*` +
+  String.raw`|(?:(?=[${DASH}+])${SIGN_START}(?<!${AFTER_WORD})(?:(?<!${AFTER_CLOSER})|(?=[-+]))(?:[${DASH}]+|\+))?\p{N}+(?:[.,]\p{N}+)*` +
   '|[%‰<>=≤≥≠≈±×÷$€£¥°&]',
   'gu',
 );
+// A signed number's key spells its sign as one hyphen, whichever dashes print it.
+const SIGN_RUN = new RegExp(`^[${DASH}]+`, 'u');
 // What lies between two halves of a word hyphenated at a line break.
 const LINE_BREAK_HYPHEN = /^[-‐][ \t]*\r?\n\s*$/;
 
@@ -205,7 +256,7 @@ function tokenize(text: string): { tokens: Token[]; marks: Mark[] } {
     const prev = tokens[tokens.length - 1];
     const soft = word && prev !== undefined && prev.word &&
       LINE_BREAK_HYPHEN.test(text.slice(prev.end, m.index).replace(PRIVATE_MARK_CHARS, ''));
-    tokens.push({ key: word ? fold(raw) : raw, word, start: m.index, end: m.index + raw.length, soft });
+    tokens.push({ key: word ? fold(raw) : raw.replace(SIGN_RUN, '-'), word, start: m.index, end: m.index + raw.length, soft });
   }
   return { tokens, marks };
 }
@@ -526,12 +577,26 @@ function mayChangeWord(left: string, right: string, sourceSpaces: boolean): bool
 }
 
 /**
+ * Whether the source's `left` and `right`, which it spaces where the quotation
+ * writes the one word `whole`, are that word with a gap after a ligature: a
+ * PDF whose font has no glyph for it leaves "signifi cant", "defi nitions",
+ * "fl exibility". A part of such a word can be a word itself ("cant", a
+ * negation), so this is asked before the negation check. No negation has "fi"
+ * or "fl" in it, so "not able" for "notable" stays refused. A bare "ff" is left
+ * out: "off", "staff" and "cliff" end in it.
+ */
+function ligatureSplit(left: Token, right: Token, whole: Token): boolean {
+  return /f[il]$/.test(left.key) && left.key + right.key === whole.key;
+}
+
+/**
  * The first and last source tokens of `piece` placed at key offset `h`, and
  * how many word spacing differences that takes, or null when it does not fit
  * there: it must start and end on whole source words, and its word spacing
  * may differ from the source's in at most `piece.slips` places, none of them
  * at a negation or where it could change a word (mayChangeWord), which
- * `onChange` is told of.
+ * `onChange` is told of. A word the source splits after a ligature is no such
+ * change (ligatureSplit).
  */
 function placeAt(
   src: QuoteSource,
@@ -556,8 +621,8 @@ function placeAt(
     if (slips > piece.slips) return false;
     const [left, right] = sourceSpaces ? halvesAt(s, x) : halvesAt(piece, x - h);
     const whole = sourceSpaces ? tokenHolding(piece, x - h) : tokenHolding(s, x);
-    if ([left, right, whole].some((t) => NEGATIONS.has(t.key))) return false;
-    if (!mayChangeWord(left.key, right.key, sourceSpaces)) return true;
+    if (sourceSpaces && ligatureSplit(left, right, whole)) return true;
+    if (![left, right, whole].some((t) => NEGATIONS.has(t.key)) && !mayChangeWord(left.key, right.key, sourceSpaces)) return true;
     onChange?.(sourceSpaces
       ? { source: shown(src.text, left, right), quote: shown(piece.text, whole, whole) }
       : { source: shown(src.text, whole, whole), quote: shown(piece.text, left, right) });

@@ -284,7 +284,7 @@ export async function submitAction(paperRoot: string, id: string): Promise<Submi
     const request = requestOf(record);
 
     // 2. Still current.
-    const prepared = await role.prepare(root, request);
+    const prepared = await role.prepare(root, request, true);
     if (!prepared.ok || !deepEqual(bindingOf(prepared.prepared), record.binding)) {
       await endAction(root, record, role, 'superseded');
       return refused('superseded', `this action is no longer current: what it was made from changed after it was issued, so its answer was not used. ${ASK_AGAIN}`);

@@ -17,6 +17,7 @@ import { parseFrontmatter } from '../bin/lib/frontmatter.js';
 import { writeOutline, type Outline } from '../bin/lib/outline-store.js';
 import { renderPlan } from '../bin/lib/plan-store.js';
 import { initState } from '../bin/lib/state.js';
+import { runAllSections } from '../bin/lib/write-orchestrator.js';
 import { runWrite, useWriteHarness } from './lib/write-harness.js';
 
 const SECTIONS = [
@@ -57,7 +58,10 @@ async function paper(): Promise<string> {
       { assigned_sources: [], claims: [], brief: BRIEF, voice: 'plain' },
     ).replace('status: planned', `status: ${s.status}`);
     writeFileSync(planFile(root, s.n), plan);
-    if (s.status !== 'planned') writeFileSync(draftFile(root, s.n), `${HAND_EDITED.trim()} (section ${s.n})\n`);
+    // A planned section has no draft yet, and a 'writing' one is a first draft
+    // that did not finish: neither has a file. One that does is a draft the
+    // author may have written (see the last test).
+    if (s.status !== 'planned' && s.status !== 'writing') writeFileSync(draftFile(root, s.n), `${HAND_EDITED.trim()} (section ${s.n})\n`);
   }
   return root;
 }
@@ -144,4 +148,40 @@ test('write <n> refuses a drafted section without --force, and a stub always, be
   assert.equal(forced['exitCode'], 0, io.stderr);
   assert.equal(readFileSync(`${draftFile(root, 1)}.bak`, 'utf8'), text);
   assert.equal(calls.length, 1);
+});
+
+// `plan N --force` sets a drafted section's status to planned and leaves its
+// DRAFT.md. The wave write drafted it over, from the status alone.
+for (const [kept, drafted] of [[2, 5], [5, 2]] as const) {
+  const status = SECTIONS[kept - 1]!.status;
+  test(`a wave write drafts only the other of two sections to draft when the ${status} one has a draft`, async () => {
+    const root = await paper();
+    const text = `MY OWN WORDS, written before the plan was made again (section ${kept}).\n`;
+    writeFileSync(draftFile(root, kept), text);
+    const calls: Call[] = [];
+    _setGeneratorForTest(drafter(calls));
+    const res = await runWrite(root, { 'max-parallel': '1' });
+    assert.equal(res['exitCode'], 0, `${JSON.stringify(res)}\n${io.stderr}`);
+
+    assert.deepEqual(calls.map((c) => c.user), [`Write section ${drafted}, "Section ${drafted}".`]);
+    assert.equal(readFileSync(draftFile(root, kept), 'utf8'), text, 'the draft that was there is untouched');
+    assert.ok(!existsSync(`${draftFile(root, kept)}.bak`));
+    assert.equal(statusOf(root, kept), status, 'its plan is left as it was');
+    assert.equal(statusOf(root, drafted), 'written');
+    assert.match(io.stderr, new RegExp(`section ${kept} \\(${SECTIONS[kept - 1]!.slug}\\): not drafted, because it already has a draft, and its plan changed after the section was drafted.*pensmith write ${kept} --force`));
+  });
+}
+
+test('the section a wave write keeps for its draft is reported under wave 0 as skipped, with the reason', async () => {
+  const root = await paper();
+  writeFileSync(draftFile(root, 2), 'MY OWN WORDS.\n');
+  const written: number[] = [];
+  const results = await runAllSections(root, {
+    maxParallel: 1,
+    writeSection: async (node) => { written.push(node.n); },
+  });
+  assert.deepEqual(written, [5], 'only the section with nothing to lose is drafted');
+  const skipped = results.find((w) => w.wave === 0)?.sections.find((s) => s.n === 2);
+  assert.equal(skipped?.status, 'skipped');
+  assert.match(skipped?.error ?? '', /its plan changed after the section was drafted.*`pensmith write 2 --force`/);
 });

@@ -22,6 +22,8 @@ import { computeDraftHash } from '../bin/lib/draft-hash.js';
 import { writeVerificationFixture, type VerificationSpec } from './lib/verification-fixture.js';
 import { withEnv } from './lib/env.js';
 import { runCli } from './lib/export-fixture.js';
+import { paper as stagedPaper, PLACEHOLDER_DRAFT } from './lib/paper-stages.js';
+import { withoutWhy } from './lib/router-decision.js';
 
 /** A researched, outlined one-section paper whose section 1 holds `draft`, with `record` as its verdicts (null: none). */
 function paper(draft: string, status: string, record: Omit<VerificationSpec, 'n' | 'slug' | 'draft'> | null): string {
@@ -97,3 +99,75 @@ test('bare pensmith, run again and again on a hand-written uncited draft, never 
     assert.match(r.stdout + r.stderr, /attention/, `lap ${lap}: bare pensmith stops and says the section needs attention`);
   }
 });
+
+test('bare pensmith, run again and again on a hand-written uncited draft whose plan was just made again, verifies it once and then stops at attention', () => {
+  // The state the router's own advice leaves: `plan 1 --force` after the
+  // draft failed as uncited. The draft is the user's, and nothing may take it.
+  const root = paper(USER_DRAFT, 'planned', null);
+  const draftPath = join(root, '.paper', 'sections', '01-intro', 'DRAFT.md');
+  const planPath = join(root, '.paper', 'sections', '01-intro', 'PLAN.md');
+  const laps = [0, 1, 2].map(() => runCli([], root));
+  assert.match(laps[0]!.stderr, /→ pensmith verify 1 — .*has a draft that was written before its current plan/, `lap 0 verifies it\n${laps[0]!.stdout}${laps[0]!.stderr}`);
+  assert.match(readFileSync(planPath, 'utf8'), /^status: failed$/m, 'verify recorded its verdict, so the section is no longer planned');
+  assert.match(readFileSync(join(root, '.paper', 'sections', '01-intro', 'VERIFICATION.md'), 'utf8'), /cites none of its assigned sources/);
+  for (const [lap, r] of laps.slice(1).entries()) {
+    assert.match(r.stdout + r.stderr, /attention/, `lap ${lap + 1}: bare pensmith stops and says the section needs attention`);
+  }
+  for (const [lap, r] of laps.entries()) {
+    assert.equal(readFileSync(draftPath, 'utf8'), USER_DRAFT, `lap ${lap}: the user's draft is still DRAFT.md\n${r.stdout}${r.stderr}`);
+    assert.equal(existsSync(`${draftPath}.bak`), false, `lap ${lap}: nothing moved it aside`);
+  }
+});
+
+// `plan N --force` writes status `planned` and leaves DRAFT.md where it is,
+// and the router's own advice for a draft that cites none of its sources is
+// to run it. Routed on the status alone, the next bare `pensmith` then wrote
+// the section again, over the draft the user had just been told was safe.
+
+const HAND_WRITTEN = 'MY OWN WORDS: the effect is well established [@a2020] and replicated many times.\n';
+
+/** Section 2 as `plan 2 --force` leaves it: a planned status, a draft of the user's, no verdicts about it. */
+function plannedOverDraft(status: string, draft: string | null = HAND_WRITTEN): string {
+  return stagedPaper({ 2: { status, draft, record: null } });
+}
+
+for (const status of ['planned', 'writing']) {
+  test(`a ${status} section that already has a draft goes to verify, and says that write --force is how to draft it again`, async () => {
+    const root = plannedOverDraft(status);
+    const d = await resolveNextAction(root);
+    assert.deepEqual(withoutWhy(d), { verb: 'verify', n: 2, slug: 'body' });
+    const why = (d as { why: string }).why;
+    assert.match(why, /section 2 \(body\)/);
+    assert.match(why, /pensmith write 2 --force/);
+  });
+
+  test(`bare pensmith on a ${status} section with a draft leaves DRAFT.md as it is and writes no backup`, () => {
+    // The one-section paper above has a PLAN.md that write can draft from, so
+    // a write that is wrongly chosen replaces the draft rather than refusing.
+    const root = paper(HAND_WRITTEN, status, null);
+    const draftPath = join(root, '.paper', 'sections', '01-intro', 'DRAFT.md');
+    const r = runCli([], root);
+    assert.equal(readFileSync(draftPath, 'utf8'), HAND_WRITTEN, `${r.stdout}${r.stderr}`);
+    assert.equal(existsSync(`${draftPath}.bak`), false, 'nothing moved it aside');
+    assert.match(r.stdout + r.stderr, /verify/, 'the step it ran was verify');
+  });
+
+  test(`next --json on a ${status} section with a draft hands out run verify 2`, () => {
+    const root = plannedOverDraft(status);
+    const r = runCli(['next', '--json'], root, { CLAUDECODE: '1' });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const { action } = JSON.parse(r.stdout) as { action: { type: string; verb?: string; args?: string[] } };
+    assert.deepEqual([action.type, action.verb, action.args], ['run', 'verify', ['2']]);
+  });
+
+  // The cases the draft rule must not touch: nothing is there to lose, or
+  // what is there is text no one wrote.
+  for (const [what, draft] of [['no DRAFT.md', null], ['an empty DRAFT.md', ''], ['a blank DRAFT.md', '\n  \n'], ['a placeholder DRAFT.md', PLACEHOLDER_DRAFT]] as const) {
+    test(`a ${status} section with ${what} still goes to write`, async () => {
+      const d = await resolveNextAction(plannedOverDraft(status, draft));
+      assert.equal(d.verb, 'write', JSON.stringify(d));
+      assert.equal((d as { n?: number }).n, 2);
+      assert.equal((d as { force?: boolean }).force, undefined, 'a plain write: nothing is replaced');
+    });
+  }
+}
