@@ -41,8 +41,10 @@ export interface E2eScript {
   checkRecording(dir: string): { failures: string[]; warnings: string[]; facts: Record<string, unknown> };
   claudeArgs(options: { pluginDir: string; model: string; budget: number; settingSources?: boolean }): string[];
   engineCommandFor(pluginDir: string): string;
+  joinsCommands(command: string): boolean;
   looksLikeLostSignIn(streamText: string, stderr?: string): boolean;
   providerKeysSet(env: Record<string, string | undefined>): string[];
+  runLoop(options: { env?: Record<string, string | undefined>; claudeBin?: string; fixture?: () => Promise<string>; pluginDir?: string }): Promise<{ exitCode: number; report: string }>;
   refusal(caseName: string | undefined, env: Record<string, string | undefined>): string | null;
   reportOf(checked: { failures: string[]; warnings: string[]; facts: Record<string, unknown> }, notes?: string[]): string;
   withoutHostVariables(env: Record<string, string | undefined>): Record<string, string | undefined>;

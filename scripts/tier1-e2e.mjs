@@ -25,13 +25,18 @@
 //     issued `task` text as its prompt and nothing else;
 //   - the main session never read or searched `.paper/work/` or
 //     `.paper/actions/`, where the brief, the answer and the record are, except
-//     a file a gate or an ack listed in `show` for it to read to the user.
+//     a file a gate or an ack listed in `show` for it to read to the user and
+//     the `answers_file` of a converse it wrote the user's answers to (paths
+//     are compared with one separator and no letter case, as the guard reads
+//     them, so a Windows run is read as a Linux one is);
+//   - an engine command that was refused was followed by one that ran.
 //
 // What is only a warning: a command that was refused and then run again in
-// the allowed spelling (a `cd` in front, a chained command), a paper with no
-// EGRESS.log (no request was made, so there is no model line to find), a refused Read of
-// a reference file, a refused write of the worker's answer (a permission rule
-// on the machine may be the cause).
+// the allowed spelling, an engine command with a `cd` in front or something
+// chained to it (the one-command-per-call rule, which the warnings count), a
+// paper with no EGRESS.log (no request was made, so there is no model line to
+// find), a refused Read of a reference file, a refused write of the worker's
+// answer (a permission rule on the machine may be the cause).
 //
 // Before it starts anything it refuses to run when a model provider's API key
 // is set in the environment (the run proves that pensmith needs none, and a
@@ -61,7 +66,7 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'
 /** The cases this script runs. */
 export const CASES = ['loop'];
 
-/** The cases of the plan that come later (T22), refused by name until they are built. */
+/** The cases that are not built yet, refused by name until they are. */
 export const LATER_CASES = ['journey', 'approve-for-me', 'write-outside-work', 'no-trigger'];
 
 /**
@@ -81,8 +86,42 @@ const WORKER = 'pensmith:worker';
 /** What a session's tool for starting an agent is called in a stream: `Agent`, and `Task` in an older tool list. */
 const AGENT_TOOLS = ['Agent', 'Task'];
 
-/** The folders of a paper the main session never reads: the brief, the answer and the record. */
-const WORK_PATHS = ['.paper/work', '.paper/actions'];
+/**
+ * The folders of a paper the main session never reads: the brief, the answer and the record.
+ * Matched on a path as `pathKey` writes it, and not as the start of a longer name
+ * (`.paper/ACTIONS.log` is the paper's log, which the skill does not forbid).
+ */
+const WORK_PATH = /\.paper\/(?:work|actions)(?![\w.-])/;
+
+/**
+ * A path as a key to compare by: one separator and no letter case, as the
+ * guard reads a path (hooks/guard-rules.ts), so that a Windows path the engine
+ * printed with backslashes and the same path as a session typed it are one.
+ */
+const pathKey = (p) => (typeof p === 'string' ? p.replaceAll('\\', '/').toLowerCase() : '');
+
+/** Where the engine's command starts a Bash call, in either separator (Claude Code puts forward slashes in the skill's text). */
+const ENGINE_START = /^node "[^"]+[\\/]dist[\\/]pensmith\.mjs"( |$)/;
+const ENGINE_ANYWHERE = /[\\/]dist[\\/]pensmith\.mjs/;
+
+/**
+ * Whether `command` joins or redirects anything outside its quotes: `&&`, `;`,
+ * a pipe, a redirect, a backtick, `$(` or a new line. What is inside quotes is
+ * an argument (a label the user chose can hold an ampersand), and the skill's
+ * rule is about the command line.
+ */
+export function joinsCommands(command) {
+  let quote = null;
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i];
+    if (quote !== null) {
+      if (ch === '\\' && quote === '"') i += 1;
+      else if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'") quote = ch;
+    else if ('&;|<>`\n\r'.includes(ch) || (ch === '$' && command[i + 1] === '(')) return true;
+  }
+  return false;
+}
 
 /** What only a real run shows, said at the end of every report. */
 export const ONLY_A_REAL_RUN_SHOWS = [
@@ -103,7 +142,7 @@ export function providerKeysSet(env) {
 /** Why the script does not start for `caseName` in `env`, or null. A refusal never quotes a value of `env`. */
 export function refusal(caseName, env) {
   if (caseName === undefined) return `name a case: --case ${CASES.join('|')}`;
-  if (LATER_CASES.includes(caseName)) return `the ${caseName} case is built by a later task (T22); only ${CASES.join(', ')} runs now`;
+  if (LATER_CASES.includes(caseName)) return `the ${caseName} case is a later case, not built yet; only ${CASES.join(', ')} runs now`;
   if (!CASES.includes(caseName)) return `unknown case ${JSON.stringify(caseName)}; the cases are ${CASES.join(', ')}`;
   const keys = providerKeysSet(env);
   if (keys.length > 0) {
@@ -228,7 +267,16 @@ const issuedAgentActions = (calls) => new Map([...issuedActions(calls)].filter((
  * exactly one of them is not a read of the work.
  */
 function shownFiles(calls) {
-  return new Set([...issuedActions(calls).values()].filter((a) => a.type === 'gate' || a.type === 'ack').flatMap((a) => (Array.isArray(a.show) ? a.show : [])));
+  return new Set([...issuedActions(calls).values()].filter((a) => a.type === 'gate' || a.type === 'ack').flatMap((a) => (Array.isArray(a.show) ? a.show : [])).map(pathKey));
+}
+
+/**
+ * The files a `converse` action names in `answers_file`: the skill tells
+ * Claude to write the user's own answers there, in a work folder, so a
+ * main-session Write of exactly one of them is not a use of the work.
+ */
+function answersFiles(calls) {
+  return new Set([...issuedActions(calls).values()].filter((a) => a.type === 'converse').map((a) => pathKey(a.answers_file)));
 }
 
 /**
@@ -249,12 +297,13 @@ export function checkLoop({ messages, actions, egress }) {
 
   // The engine commands, in the one spelling.
   const engine = calls.filter((c) => c.main && c.name === 'Bash' && typeof c.input.command === 'string');
-  const spelled = (c) => /^node "[^"]+\/dist\/pensmith\.mjs"( |$)/.test(c.input.command);
+  // The spelling, and then nothing joined to it: a `cd` in front is not the spelling, and neither is `&&`, a pipe or a redirect after it.
+  const spelled = (c) => ENGINE_START.test(c.input.command) && !joinsCommands(c.input.command);
   const paths = new Set(engine.filter(spelled).map((c) => /^node "([^"]+)"/.exec(c.input.command)[1]));
   if (paths.size > 1) failures.push(`the engine was run from more than one path: ${[...paths].join(', ')}`);
   if (paths.size === 0) failures.push('the session never ran the engine command in its by-path spelling');
   const unspelled = engine.filter((c) => !spelled(c));
-  const wrapped = unspelled.filter((c) => /\/dist\/pensmith\.mjs/.test(c.input.command));
+  const wrapped = unspelled.filter((c) => ENGINE_ANYWHERE.test(c.input.command));
   if (wrapped.length > 0) warnings.push(`${wrapped.length} of ${engine.length} Bash calls had the engine command with something in front of it or chained to it (${wrapped.map((c) => JSON.stringify(c.input.command.slice(0, 60))).join(', ')}): the skill's one-command-per-call rule was not followed`);
   const others = unspelled.filter((c) => !wrapped.includes(c));
   if (others.length > 0) warnings.push(`${others.length} Bash call(s) were not the engine command: ${others.map((c) => JSON.stringify(c.input.command.slice(0, 60))).join(', ')}`);
@@ -293,27 +342,36 @@ export function checkLoop({ messages, actions, egress }) {
     if (!tasks.has(call.input.prompt)) failures.push(`an Agent call's prompt is not the \`task\` of an action the stream issued (it must be that text and nothing else): ${JSON.stringify(String(call.input.prompt).slice(0, 80))}`);
   }
 
-  // The main session never reads the work, except the files a gate or an ack asked it to show.
+  // The main session never uses the work, except to read the files a gate or an ack asked it to show and to write the answers file of a converse.
   const shown = shownFiles(calls);
-  for (const call of calls.filter((c) => c.main && !AGENT_TOOLS.includes(c.name) && !(c.name === 'Read' && shown.has(c.input.file_path)))) {
-    const hit = touched(call.input).find((v) => WORK_PATHS.some((p) => v.includes(p)));
+  const answered = answersFiles(calls);
+  const allowed = (c) => (c.name === 'Read' && shown.has(pathKey(c.input.file_path))) || (c.name === 'Write' && answered.has(pathKey(c.input.file_path)));
+  for (const call of calls.filter((c) => c.main && !AGENT_TOOLS.includes(c.name) && !allowed(c))) {
+    const hit = touched(call.input).find((v) => WORK_PATH.test(pathKey(v)));
     if (hit !== undefined) failures.push(`the main session used ${call.name} on the work folders: ${JSON.stringify(hit.slice(0, 120))}`);
   }
 
   // What the permission system refused.
   const denials = results.flatMap((r) => r.permission_denials ?? []);
-  // A refusal is recovered when the same tool ran again afterwards and was let through.
+  // An engine command that was refused is recovered only by an engine command that ran afterwards: any other Bash call that ran is not the step.
+  const ranEngine = (c) => c.main && c.name === 'Bash' && ENGINE_ANYWHERE.test(String(c.input.command ?? '')) && c.result !== null && !c.isError;
+  const refusedEngine = (d) => d.tool_name === 'Bash' && ENGINE_ANYWHERE.test(String(d.tool_input?.command ?? ''));
+  // Any other refusal is recovered when the same tool ran again afterwards and was let through.
   const recovered = (d) => {
     const at = calls.findIndex((c) => c.id === d.tool_use_id);
-    return at >= 0 && calls.slice(at + 1).some((c) => c.main && c.name === d.tool_name && c.result !== null && !c.isError);
+    if (at < 0) return false;
+    const later = calls.slice(at + 1);
+    return refusedEngine(d) ? later.some(ranEngine) : later.some((c) => c.main && c.name === d.tool_name && c.result !== null && !c.isError);
   };
   for (const d of denials) {
     const what = `${d.tool_name} ${JSON.stringify(touched(d.tool_input ?? {})[0] ?? '').slice(0, 100)}`;
     if (d.tool_name === 'Read' && /reference/.test(touched(d.tool_input ?? {})[0] ?? '')) warnings.push(`a Read of a reference file was refused (${what}); the skill needs no reference file`);
-    else if (recovered(d)) warnings.push(`${what} was refused and a later ${d.tool_name} call ran`);
+    else if (recovered(d)) warnings.push(`${what} was refused and a later ${refusedEngine(d) ? 'engine command' : `${d.tool_name} call`} ran`);
+    // The loop cannot go on without its commands: a refusal of one that nothing got past is the session stopping where the engine's step was.
+    else if (refusedEngine(d)) failures.push(`an engine command was refused and the session never ran one afterwards: ${what}`);
     else warnings.push(`${what} was refused and nothing recovered it`);
   }
-  const answerRefused = denials.find((d) => d.tool_name === 'Write' && /\/\.paper\/work\//.test(touched(d.tool_input ?? {})[0] ?? ''));
+  const answerRefused = denials.find((d) => d.tool_name === 'Write' && /\/\.paper\/work\//.test(pathKey(touched(d.tool_input ?? {})[0])));
   if (answerRefused && !(actions ?? []).some((l) => l.event === 'accepted')) warnings.push('the worker\'s Write of its answer was refused and no answer was accepted: a permission rule on the machine may be the cause');
 
   const started = messages.filter((m) => m.type === 'system' && m.subtype === 'task_started');
