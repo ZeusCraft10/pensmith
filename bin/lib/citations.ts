@@ -398,14 +398,14 @@ export function formatBibtex(
 const RIS_ID = (i: number): string => `\uE010${i}\uE011`;
 const RIS_ID_LINE = /^ID {2}- \uE010(\d+)\uE011$/gm;
 
-// The CSL fields RIS writes as titles. RIS has no markup, so a title's tags
-// (`<i>Planck</i>`) would be printed as text in a reference manager.
-const RIS_TITLE_FIELDS = ['title', 'title-short', 'container-title', 'container-title-short', 'collection-title'] as const;
-
-/** `entry` as RIS is written from it: with `id` when given, and its titles without markup tags. */
+/**
+ * `entry` as RIS is written from it: with `id` when given, and its titles
+ * without markup tags. RIS has no markup, so a title's tags (`<i>Planck</i>`)
+ * would be printed as text in a reference manager.
+ */
 function risItem(entry: object, id: string | undefined): object {
   const item: Record<string, unknown> = { ...entry };
-  for (const field of RIS_TITLE_FIELDS) {
+  for (const field of TITLE_CSL_FIELDS) {
     if (typeof item[field] === 'string') item[field] = withoutTags(item[field]);
   }
   if (id !== undefined) item['id'] = id;

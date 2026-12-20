@@ -14,9 +14,15 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { cli } from './lib/export-fixture.js';
+import { cli, storedEntries } from './lib/export-fixture.js';
 import { citationVerdicts, citingDraft, verifySection } from './lib/verify-cli.js';
 import { hydrateFromText } from '../bin/lib/source-hydrate.js';
+
+/** An entry of `.paper/LIBRARY.json` as these tests read it. */
+interface StoredWork {
+  id: string;
+  author: Array<{ family: string; given?: string }>;
+}
 
 function project(): string {
   const root = mkdtempSync(join(tmpdir(), 'pensmith-add-arxiv-'));
@@ -81,8 +87,7 @@ for (const [id, people] of [
     const root = project();
     const r = cli(root, ['add', `arXiv:${id}`, '--yolo']);
     assert.equal(r.status, 0, r.out);
-    const lib = JSON.parse(readFileSync(join(root, '.paper', 'LIBRARY.json'), 'utf8')) as { entries: Array<{ id: string; author: Array<{ family: string; given?: string }> }> };
-    const [entry] = lib.entries;
+    const [entry] = storedEntries<StoredWork>(root);
     assert.deepEqual(entry!.author.map((a) => `${a.family}, ${a.given}`), people, JSON.stringify(entry!.author));
     const bib = readFileSync(join(root, '.paper', 'CITATIONS.bib'), 'utf8');
     for (const piece of ['Chair of Physics', '8700', 'Austria', 'D-09107', 'Institute of Computational Engineering', '{.}']) {
@@ -109,8 +114,7 @@ test('add arXiv:<id> stores every author of a paper whose list holds a surname w
   const root = project();
   const r = cli(root, ['add', `arXiv:${PARTICLE_PAPER.id}`, '--yolo']);
   assert.equal(r.status, 0, r.out);
-  const lib = JSON.parse(readFileSync(join(root, '.paper', 'LIBRARY.json'), 'utf8')) as { entries: Array<{ id: string; author: Array<{ family: string; given?: string }> }> };
-  const [entry] = lib.entries;
+  const [entry] = storedEntries<StoredWork>(root);
   // The author after the surname with "in" is stored; and so is the one with it.
   assert.equal(entry!.author.length, 3, JSON.stringify(entry!.author));
   assert.match(JSON.stringify(entry!.author[1]), /Veld/, JSON.stringify(entry!.author));

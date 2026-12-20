@@ -18,7 +18,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, mkdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { cli, type CliOutput } from './lib/export-fixture.js';
+import { cli, storedEntries, type CliOutput } from './lib/export-fixture.js';
 import { citationVerdicts, citingDraft, verifySection } from './lib/verify-cli.js';
 
 /** `pensmith add <doi>` in a fresh paper folder; the run and the folder. */
@@ -99,8 +99,6 @@ interface StoredEntry {
   'container-title'?: string;
   publisher?: string;
 }
-const storedOf = (root: string): StoredEntry[] =>
-  (JSON.parse(readFileSync(join(root, '.paper', 'LIBRARY.json'), 'utf8')) as { entries: StoredEntry[] }).entries;
 const risOf = (root: string): string => readFileSync(join(root, '.paper', 'CITATIONS.ris'), 'utf8');
 /** The RIS lines that hold a title, a journal or a publisher (an abstract's lines are not these). */
 const risNames = (ris: string): string => ris.split('\n').filter((l) => /^(?:TI|T1|T2|T3|JO|JF|JA|PB) {2}- /.test(l)).join('\n');
@@ -110,7 +108,7 @@ const bibTitle = (bib: string): string => (/^\s*title = (.*),$/m.exec(bib)?.[1] 
 test('a Crossref work whose subtitle is a field of its own is added under its whole title, and verifies', () => {
   const r = add('10.1145/2939672.2939785');
   assert.equal(r.status, 0, r.out);
-  const [entry] = storedOf(r.root);
+  const [entry] = storedEntries<StoredEntry>(r.root);
   assert.equal(entry!.title, 'XGBoost: A Scalable Tree Boosting System');
   assert.equal(bibTitle(bibOf(r.root)), 'XGBoost: A Scalable Tree Boosting System', bibOf(r.root));
   assert.match(risOf(r.root), /^TI {2}- XGBoost: A Scalable Tree Boosting System$/m);
@@ -122,13 +120,13 @@ test('a Crossref work whose subtitle is a field of its own is added under its wh
 test('Crossref\'s character references are stored as the text they stand for, in titles and in journal names', () => {
   const journal = add('10.1016/j.socscimed.2005.03.019');
   assert.equal(journal.status, 0, journal.out);
-  assert.equal(storedOf(journal.root)[0]!['container-title'], 'Social Science & Medicine');
+  assert.equal(storedEntries<StoredEntry>(journal.root)[0]!['container-title'], 'Social Science & Medicine');
   const report = add('10.3386/w7484');
   assert.equal(report.status, 0, report.out);
-  assert.equal(storedOf(report.root)[0]!.title, 'Endogenous R&D Spillovers and Industrial Research Productivity');
+  assert.equal(storedEntries<StoredEntry>(report.root)[0]!.title, 'Endogenous R&D Spillovers and Industrial Research Productivity');
   const astro = add('10.1051/0004-6361/201833910');
   assert.equal(astro.status, 0, astro.out);
-  assert.equal(storedOf(astro.root)[0]!['container-title'], 'Astronomy & Astrophysics');
+  assert.equal(storedEntries<StoredEntry>(astro.root)[0]!['container-title'], 'Astronomy & Astrophysics');
   for (const { root } of [journal, report, astro]) {
     // No ampersand reference anywhere in either file. The "<" and ">" ones are looked for in the lines that
     // name the work: the Planck abstract is JATS markup that Crossref sends escaped, and is stored as sent.
@@ -148,7 +146,7 @@ test('Crossref\'s character references are stored as the text they stand for, in
 test('a Crossref title with markup and a subtitle is stored whole, and its RIS record holds no markup', () => {
   const r = add('10.1051/0004-6361/201833910');
   assert.equal(r.status, 0, r.out);
-  const [entry] = storedOf(r.root);
+  const [entry] = storedEntries<StoredEntry>(r.root);
   // The record's title is "<i>Planck</i>" and, after its own line break, "2018 results"; its subtitle is "VI. Cosmological parameters".
   assert.equal(entry!.title, '<i>Planck</i> 2018 results: VI. Cosmological parameters');
   // BibTeX and the reference list keep the italics.
@@ -170,7 +168,7 @@ test('a Crossref title with markup and a subtitle is stored whole, and its RIS r
 test('a Crossref title whose markup is typed as character references is stored as sent, and verifies', () => {
   const r = add('10.0000/pensmith-escaped-markup');
   assert.equal(r.status, 0, r.out);
-  const [entry] = storedOf(r.root);
+  const [entry] = storedEntries<StoredEntry>(r.root);
   assert.equal(entry!.title, '&lt;i&gt;Escherichia coli&lt;/i&gt; growth in soil');
   const v = verifySection(citingDraft([entry!.id]), bibOf(r.root));
   assert.deepEqual(citationVerdicts(v.record), { [entry!.id]: 'OK' }, JSON.stringify(v.record.citations));
@@ -179,7 +177,7 @@ test('a Crossref title whose markup is typed as character references is stored a
 test('a Crossref title with a comparison and quotes typed as character references is stored as text, and verifies', () => {
   const r = add('10.0000/pensmith-escaped-comparison');
   assert.equal(r.status, 0, r.out);
-  const [entry] = storedOf(r.root);
+  const [entry] = storedEntries<StoredEntry>(r.root);
   assert.equal(entry!.title, 'Effects below P < 0.05 & the "significance" of small trials');
   const v = verifySection(citingDraft([entry!.id]), bibOf(r.root));
   assert.deepEqual(citationVerdicts(v.record), { [entry!.id]: 'OK' }, JSON.stringify(v.record.citations));
@@ -189,7 +187,7 @@ test('a Crossref title with a comparison and quotes typed as character reference
 test('a Crossref publisher typed with a character reference is stored as text, written escaped in BibTeX, and plain in RIS', () => {
   const r = add('10.0000/pensmith-escaped-publisher');
   assert.equal(r.status, 0, r.out);
-  const [entry] = storedOf(r.root);
+  const [entry] = storedEntries<StoredEntry>(r.root);
   assert.equal(entry!.publisher, 'Taylor & Francis');
   assert.match(bibOf(r.root), /publisher = \{Taylor \\& Francis\}/, bibOf(r.root));
   assert.match(risOf(r.root), /^PB {2}- Taylor & Francis$/m, risOf(r.root));

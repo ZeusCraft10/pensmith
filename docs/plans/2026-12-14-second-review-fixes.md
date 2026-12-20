@@ -1157,7 +1157,7 @@ In wave order. Each task is the area plan's text, with the edits listed under "A
 - `bin/lib/csl-html.ts`: reuse `decodeEntities`.
 - `bin/lib/citations.ts`: `formatRis` (`:408`), strip markup tags for RIS.
 - `bin/lib/sources/semanticscholar.ts`: `toCandidate`.
-- `bin/lib/sources/arxiv.ts`: a new `authorNames`, used by `candidateFromArxiv` and `lookupArxiv`.
+- `bin/lib/sources/arxiv.ts`: a new `authorNames`, used once by `parseEntry`, so every `ArxivEntry.authors` is already cut.
 - Tests:
   - `tests/sources/crossref.test.ts`, or `tests/add-doi-registries.test.ts` for the CLI cases;
   - `tests/sources/semanticscholar.test.ts`;
@@ -1754,7 +1754,7 @@ In wave order. Each task is the area plan's text, with the edits listed under "A
 
 **Files:**
 - `bin/lib/verify/work-match.ts`: `nameTokens`, `foldName`, `nameKey` and `venuesMatch`.
-- `bin/lib/sources/arxiv.ts`: `lookupArxiv` gives parsed names. This is the same function R-sources-3 edits, so take it after R-sources-3. R-sources-3 built `authorNames(names)` there and `lookupArxiv` maps `authorNames(entry.authors)`: parse that list (`parseDisplayName`, as `candidateFromArxiv` does), not `entry.authors`, or the affiliation pieces come back.
+- `bin/lib/sources/arxiv.ts`: `lookupArxiv` gives parsed names. This is the same function R-sources-3 edits, so take it after R-sources-3. R-sources-3 built `authorNames(names)` and `parseEntry` applies it, so `entry.authors` is already the cut list: `lookupArxiv` maps it as it is. Parse that list (`parseDisplayName`, as `candidateFromArxiv` does) and leave `parseEntry` cutting it, or the affiliation pieces come back.
 - Tests:
   - `tests/work-match.test.ts` (names near `:180`, journals near `:534`);
   - `tests/pass1-matching.test.ts`;

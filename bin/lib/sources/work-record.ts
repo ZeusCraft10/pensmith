@@ -108,11 +108,9 @@ const titleWords = (s: string): string[] => s.toLowerCase().match(/[\p{L}\p{N}]+
  */
 export function titleWithSubtitle(title: string, subtitle: string | null | undefined): string {
   const sub = subtitle?.trim();
-  if (!sub) return title;
-  const words = titleWords(sub);
-  const own = titleWords(title);
-  const ending = own.slice(own.length - words.length);
-  if (words.length === 0 || (ending.length === words.length && ending.every((w, i) => w === words[i]))) return title;
+  const words = titleWords(sub ?? '').join(' ');
+  // A title's words hold no space, so a suffix that starts after a space is a whole-word one.
+  if (!sub || !words || ` ${titleWords(title).join(' ')}`.endsWith(` ${words}`)) return title;
   return `${title}: ${sub}`;
 }
 

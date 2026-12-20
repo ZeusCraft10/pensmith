@@ -38,6 +38,7 @@ export interface ArxivEntry {
   title: string;
   published: string | undefined;
   updated: string | undefined;
+  /** The paper's authors: the feed's <author> names up to the first that is address text (authorNames). */
   authors: string[];
   doi: string | undefined;
   summary: string | undefined;
@@ -87,12 +88,15 @@ function parseEntry(entryXml: string): ArxivEntry | null {
 
   // <author><name>…</name></author>: extract all <name> tags inside <author>.
   const authorBlocks = extractAll(entryXml, 'author');
-  const authors = authorBlocks
-    .map((block) => {
-      const name = extractOne(block, 'name');
-      return name ? decodeXmlEntities(name) : '';
-    })
-    .filter(Boolean);
+  // Cut once here (authorNames), so the store, Pass 1 and a candidate read the same people.
+  const authors = authorNames(
+    authorBlocks
+      .map((block) => {
+        const name = extractOne(block, 'name');
+        return name ? decodeXmlEntities(name) : '';
+      })
+      .filter(Boolean),
+  );
 
   // arxiv:doi is a namespaced tag — the colon escapes fine in a regex literal.
   const doiRaw = extractOne(entryXml, 'arxiv:doi');
@@ -145,7 +149,7 @@ const FOOTNOTE_MARK = /\s*\(\d{1,2}(?:\s*,\s*\d{1,2})*\)$|\s*\$\^\{?\d{1,2}(?:\s
 /** Whether `name` is certainly address text, not a person's (or a group's) name. */
 function isAddressPiece(name: string): boolean {
   if (GROUP_AUTHOR.test(name) || CREDIT.test(name)) return false;
-  if (/^[\p{P}\p{S}\s]*$/u.test(name) || ENDS_A_SENTENCE.test(name) || OF.test(name)) return true;
+  if (ENDS_A_SENTENCE.test(name) || OF.test(name)) return true;
   const bare = name.replace(FOOTNOTE_MARK, '');
   return /\d/.test(bare) || !/\p{L}/u.test(bare);
 }
@@ -165,8 +169,7 @@ export function authorNames(names: readonly string[]): string[] {
 /** The research candidate for an entry of arXiv's feed, or null when it has no title or authors. */
 export function candidateFromArxiv(entry: ArxivEntry): SourceCandidate | null {
   if (!entry.id || !entry.title) return null;
-  const people = authorNames(entry.authors);
-  if (people.length === 0) return null;
+  if (entry.authors.length === 0) return null;
 
   // Year extracted from ISO published date (YYYY-MM-DDTHH:MM:SSZ).
   let year: number | undefined;
@@ -179,7 +182,7 @@ export function candidateFromArxiv(entry: ArxivEntry): SourceCandidate | null {
   }
 
   // arXiv has display names only ("Ashish Vaswani"), split here.
-  const names = presentNames(people.map(parseDisplayName));
+  const names = presentNames(entry.authors.map(parseDisplayName));
   if (names.length === 0) return null;
   const authors = names.map(displayName);
   const arxiv = bareArxivId(arxivFromLink(entry.id));
@@ -280,7 +283,7 @@ export async function lookupArxiv(id: string): Promise<Lookup> {
     const record: WorkRecord = {
       registry: 'arXiv',
       title: entry.title,
-      authors: authorNames(entry.authors).map((text) => ({ text })),
+      authors: entry.authors.map((text) => ({ text })),
       years: [...new Set(years)],
       venues: [],
       journalArticle: false,
