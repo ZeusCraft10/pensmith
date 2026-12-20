@@ -43,7 +43,9 @@
 // sibling papers that differ by one word through, and blocked real ones whose
 // registry title carried <i> tags or whose surname had a particle.
 
+import { CHARACTER_REFERENCE } from '../csl-html.js';
 import { levenshtein } from '../fuzzy.js';
+import { namedEntity } from '../html-entities.js';
 import { nfkcNormalize } from '../normalize.js';
 import { cslDateYear, cslNames, firstString, wholeTitle, type WorkName, type WorkRecord } from '../sources/work-record.js';
 import { oneLine } from './verdict-rows.js';
@@ -96,18 +98,23 @@ export interface WorkMatch {
 //   Text normalization
 // ---------------------------------------------------------------------------
 
+// The names a title reads its own way: every dash is a hyphen, every quote a
+// plain one, and a non-breaking or thin space an ordinary space. Any other
+// name is read as the library reads it when it stores a registry's text (every
+// name HTML5 defines, and the same pattern of a reference), so the entry it
+// writes and the record Pass 1 compares it with give the same letters and digits.
 const NAMED_ENTITIES: Readonly<Record<string, string>> = {
   amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', ndash: '-', mdash: '-',
   minus: '-', hellip: '...', lsquo: "'", rsquo: "'", ldquo: '"', rdquo: '"', thinsp: ' ',
 };
 
 function decodeEntities(s: string): string {
-  return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (_m, g: string) => {
+  return s.replace(CHARACTER_REFERENCE, (_m, g: string) => {
     if (g.startsWith('#')) {
       const cp = g[1] === 'x' || g[1] === 'X' ? parseInt(g.slice(2), 16) : parseInt(g.slice(1), 10);
       return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : ' ';
     }
-    return NAMED_ENTITIES[g.toLowerCase()] ?? ' ';
+    return NAMED_ENTITIES[g.toLowerCase()] ?? namedEntity(g) ?? ' ';
   });
 }
 
