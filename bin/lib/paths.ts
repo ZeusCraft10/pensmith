@@ -134,17 +134,36 @@ export function homeDirs(env: NodeJS.ProcessEnv = process.env): string[] {
 }
 
 /**
+ * `p` made absolute and resolved through symlinks. It throws where `p` cannot
+ * be resolved, which a caller that trusts the answer must not mistake for a
+ * path that stays where it is (realPath gives that).
+ */
+export function realPathStrict(p: string): string {
+  return realpathSync.native(path.resolve(p));
+}
+
+/**
  * `p` made absolute and, where it exists, resolved through symlinks, so two
  * spellings of one file or folder compare equal. A path that does not exist
  * comes back absolute only.
  */
 export function realPath(p: string): string {
-  const abs = path.resolve(p);
   try {
-    return realpathSync.native(abs);
+    return realPathStrict(p);
   } catch {
-    return abs;
+    return path.resolve(p);
   }
+}
+
+/**
+ * Whether `p` is `root` or lies beneath it, both absolute and already real,
+ * by the path rules of `api` (the platform's own; a test names the other
+ * one). It asks what `p` is relative to `root`, so a root that ends in its
+ * separator (`/`, `D:\\`) holds every path on it, and `..hidden` is a name.
+ */
+export function isWithin(root: string, p: string, api: Pick<typeof path, 'relative' | 'isAbsolute' | 'sep'> = path): boolean {
+  const rel = api.relative(root, p);
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${api.sep}`) && !api.isAbsolute(rel));
 }
 
 /** Whether `p` is a folder (or a link to one). */
@@ -1039,6 +1058,8 @@ export function paperApprovalsLog(root: string = projectRoot()): string {
 // its work folder sit under that section's own folder name, mirroring
 // `.paper/sections/`, so redoing one section touches nothing of another's.
 const WORK_TOKEN = /^[0-9a-f]{32}$/;
+/** The folder of a section's records and work, below the folder of the paper-wide ones (`paper`). */
+const SECTION_SCOPE = 'sections';
 
 /**
  * The names of an action's scope: `paper`, or `sections/<folder>` for the
@@ -1047,7 +1068,7 @@ const WORK_TOKEN = /^[0-9a-f]{32}$/;
  */
 function actionScopeNames(sectionFolder: string | null): string[] | null {
   if (sectionFolder === null) return ['paper'];
-  return parseSectionDirName(sectionFolder) === null ? null : ['sections', sectionFolder];
+  return parseSectionDirName(sectionFolder) === null ? null : [SECTION_SCOPE, sectionFolder];
 }
 
 // An id is `<role>-<scope>-<8 hex>`. A role is words of letters only, and
@@ -1060,19 +1081,47 @@ function actionScopeNames(sectionFolder: string | null): string[] | null {
 // Nothing in an id leaves a folder.
 const ACTION_ID = /^([a-z]+(?:-[a-z]+)*)-(paper|\d{2}[a-z]?-[a-z0-9-]+)-[0-9a-f]{8}$/;
 
-/** The id of a new action of `role` for the section folder `sectionFolder` (null: the paper), ending in `suffix` (8 hex). */
-export function actionId(role: string, sectionFolder: string | null, suffix: string): string {
-  return `${role}-${sectionFolder ?? 'paper'}-${suffix}`;
+/**
+ * The longest section folder name an id carries as it is: the engine's own
+ * are no longer (two digits, a letter, a hyphen and a slug of SLUG_MAX).
+ */
+const ACTION_SCOPE_MAX = 4 + SLUG_MAX;
+
+/**
+ * What an action's id names a section folder by. A record is a file named for
+ * its id, and a file name holds 255 bytes, less the 17 that atomicWriteFile's
+ * temporary file adds, so a folder an author gave a long slug (the outline
+ * takes any) cannot be written into every id. Such a name is replaced by
+ * its number and a digest of the whole name, which the id then holds in its
+ * place; every other folder name is returned as it is, so the ids and paths
+ * of an ordinary paper do not change. Only the id is shortened: the folders of
+ * the records and of the work keep the section's own name, which a folder
+ * name's own length already allows. Not a section folder's name: `sectionFolder`
+ * is returned as it was.
+ */
+export function actionScopeKey(sectionFolder: string): string {
+  const parsed = parseSectionDirName(sectionFolder);
+  if (parsed === null || sectionFolder.length <= ACTION_SCOPE_MAX) return sectionFolder;
+  return `${pad2(parsed.n)}${parsed.letterSuffix ?? ''}-${createHash('sha256').update(sectionFolder).digest('hex').slice(0, 24)}`;
 }
 
-/** What an action id says: its role, and the section folder its record is under (null: the paper's own). Null when `id` is not one. */
-export function parseActionId(id: string): { role: string; sectionFolder: string | null } | null {
+/** The id of a new action of `role` for the section folder `sectionFolder` (null: the paper), ending in `suffix` (8 hex). */
+export function actionId(role: string, sectionFolder: string | null, suffix: string): string {
+  return `${role}-${sectionFolder === null ? 'paper' : actionScopeKey(sectionFolder)}-${suffix}`;
+}
+
+/**
+ * What an action id says: its role, and its scope: null for the paper's own,
+ * otherwise what the id names a section folder by (actionScopeKey of the
+ * folder its record is under). Null when `id` is not one.
+ */
+export function parseActionId(id: string): { role: string; scope: string | null } | null {
   const m = ACTION_ID.exec(id);
   if (m === null) return null;
   const role = m[1]!;
   const scope = m[2]!;
-  if (scope === 'paper') return { role, sectionFolder: null };
-  return parseSectionDirName(scope) === null ? null : { role, sectionFolder: scope };
+  if (scope === 'paper') return { role, scope: null };
+  return parseSectionDirName(scope) === null ? null : { role, scope };
 }
 
 /** `base/paper`, or `base/sections/<folder>` for the section whose folder is named `sectionFolder`. */
@@ -1119,9 +1168,14 @@ export function workOutputName(attempt: number): string {
   return attempt === 1 ? 'OUTPUT.json' : `OUTPUT-${attempt}.json`;
 }
 
+/** The answer file of every attempt an action can have, in the order of the attempts. */
+export function workOutputNames(): string[] {
+  return Array.from({ length: MAX_WORK_ATTEMPTS }, (_, i) => workOutputName(i + 1));
+}
+
 /** Whether `name` is the answer file of an attempt an action can have. */
 export function isWorkOutputName(name: string): boolean {
-  return Array.from({ length: MAX_WORK_ATTEMPTS }, (_, i) => workOutputName(i + 1)).includes(name);
+  return workOutputNames().includes(name);
 }
 
 /**
@@ -1142,12 +1196,25 @@ export function workFolderFile(below: readonly string[]): string | null {
   return null;
 }
 
+/** `<root>/.paper/actions/`: where the engine keeps its records of the actions it issued. */
+function actionsDir(root: string): string {
+  return path.join(paperDir(root), 'actions');
+}
+
+/**
+ * `<root>/.paper/actions/sections/`: the folder that holds a folder of
+ * records for each section that has any (each named by actionRecordsDir).
+ */
+export function actionSectionScopesDir(root: string = projectRoot()): string {
+  return path.join(actionsDir(root), SECTION_SCOPE);
+}
+
 /**
  * `<root>/.paper/actions/paper/`, or `<root>/.paper/actions/sections/<folder>/`:
  * the folder the engine's records of one scope's actions are in.
  */
 export function actionRecordsDir(sectionFolder: string | null, root: string = projectRoot()): string {
-  return actionScopeDir(path.join(paperDir(root), 'actions'), sectionFolder);
+  return actionScopeDir(actionsDir(root), sectionFolder);
 }
 
 /**

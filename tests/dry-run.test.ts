@@ -38,8 +38,12 @@ import { computeDraftHash } from '../bin/lib/draft-hash.js';
 import { routeNext } from '../bin/cli/goal-config.js';
 import { describeNext, stepOf } from '../bin/lib/dry-run.js';
 import { HOST_ENV_VARS } from '../bin/lib/host.js';
+import { renderProjectMd } from '../bin/lib/intake-record.js';
 import { UX02_VERBS } from '../bin/lib/verbs.js';
-import { draftedUnderLongSlug, JOURNEY, LONG_SLUG, olderLayoutStoppingAfterResearch, paper, PLANTED, repairWaiting, replacementWaiting, type Expected } from './lib/paper-stages.js';
+import { INSIDE_CLAUDE_CODE } from './lib/cli-env.js';
+import { changedFiles } from './lib/files.js';
+import { draftedUnderLongSlug, JOURNEY, LONG_SLUG, olderLayoutStoppingAfterResearch, OUTLINE_HEAD, outlineWaiting, paper, PLANTED, readyToDraft, repairWaiting, replacementWaiting, started, type Expected } from './lib/paper-stages.js';
+import { newPaper, researchedPaper } from './lib/planned-paper.js';
 import { writeCompileManifestFixture, writeVerificationFixture } from './lib/verification-fixture.js';
 
 const PENSMITH_TS = fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url));
@@ -111,6 +115,15 @@ function snapshot(dir: string): Map<string, string> {
   walk(dir);
   return out;
 }
+
+/** The text of the line `label` ("Reads", "Writes", "Model", "Network", "Asks") of a dry-run report; null when it has none. */
+const reportLine = (stdout: string, label: string): string | null => new RegExp(`^ {2}${label}: +(.*)$`, 'm').exec(stdout)?.[1] ?? null;
+
+/** What a report lists on its `Reads` line. */
+const readsOf = (stdout: string): string[] => reportLine(stdout, 'Reads')?.split(', ') ?? [];
+
+/** A table of one section, as a user writes it into OUTLINE.md. */
+const TABLE = `${OUTLINE_HEAD}| 1 | intro | Intro | | 300 | |\n`;
 
 const PLAN_VERIFIED_DRAFT = 'Tidal barrages change estuary sediment over decades [@real2020].\n';
 
@@ -199,6 +212,23 @@ async function assertRealRunWrites(args: string[], root: string): Promise<void> 
       before,
       `pensmith ${args.join(' ')} (no --dry-run) wrote nothing, so its dry-run case is vacuous: stdout=${r.stdout} stderr=${r.stderr}`,
     );
+  } finally {
+    await listener.close();
+  }
+}
+
+/**
+ * `args` run for real in `root` (no --dry-run), as a terminal or, with
+ * `extraEnv`, inside Claude Code: what it printed, the files it changed or
+ * added in `root` (relative to it, without the paper's own logs), and how
+ * many connections it made to the listener standing in for every host.
+ */
+async function realRun(args: string[], root: string, extraEnv: Record<string, string> = {}): Promise<{ r: RunResult; changed: string[]; requests: number }> {
+  const before = snapshot(root);
+  const listener = await countingListener();
+  try {
+    const r = await runCli(args, root, mkdtempSync(join(tmpdir(), 'pensmith-dry-run-home-')), listener.url, extraEnv);
+    return { r, changed: changedFiles(before, snapshot(root)).filter((p) => !/\.log$/.test(p)), requests: listener.connections() };
   } finally {
     await listener.close();
   }
@@ -319,7 +349,7 @@ test('dry run: the settings of a paper an older pensmith laid out are read where
     assert.deepEqual(readdirSync(root).sort(), before, `${c.name}: the dry run moved nothing`);
     // The run itself, which does move the layout, hands out the step the dry run named.
     const action = await nextAction(root, [], {});
-    assertNamesTheStep(dry.stdout, action, 2, c.name);
+    assertNamesTheStep(dry.stdout, action, 2, c.name, c.says === OUTLINE ? { agent: 'outline-author', terminal: ['outline'] } : undefined);
     assert.ok(existsSync(join(root, '.paper', 'STATE.json')) && !existsSync(join(root, 'STATE.json')), `${c.name}: the run moved it`);
   }
 });
@@ -408,8 +438,6 @@ test('dry run: atomic writes refuse outside a .dry-run folder', async () => {
 
 // ---- the step a dry run names is the one the action stream hands out ----
 
-const INSIDE_CLAUDE_CODE = { CLAUDECODE: '1' };
-
 /** The command a step is typed as: its verb and arguments after the program's name, in backticks. */
 const typed = (step: { verb: string; args: readonly string[] }): string => `\`pensmith ${[step.verb, ...step.args].join(' ')}\``;
 
@@ -471,6 +499,20 @@ function assertNamesTheStep(said: string, action: Action, tier: 1 | 2, label: st
       assert.match(said, action.reason === 'done' ? /nothing to run — the paper is finished/ : /nothing to run — the paper needs attention/, `${label}\n${said}`);
       return;
     }
+    case 'agent': {
+      // A model's work. In a terminal the command that does it is the step to type, with its own account; inside
+      // Claude Code the session does it, and no command is named.
+      const does = expected !== undefined && 'agent' in expected ? { verb: expected.terminal[0]!, args: expected.terminal.slice(1) } : null;
+      assert.ok(does, `${label}: the stage says which command does this work in a terminal`);
+      if (tier === 2) {
+        assert.ok(said.includes(`the next step is ${typed(does)}, because `), `${label}: names ${typed(does)}\n${said}`);
+        assert.match(said, /^ {2}Writes: /m, `${label}: gives the command's own account\n${said}`);
+        return;
+      }
+      assert.ok(said.includes(`nothing to run: the next step is work for a model (${action.role}${action.section ? `, section ${action.section.n}` : ''})`), `${label}\n${said}`);
+      assert.doesNotMatch(said, /`|pensmith [a-z]/, `${label}: names no command\n${said}`);
+      return;
+    }
     default:
       // The stream hands out none of these yet. Whoever makes it hand one out says here how a dry run names it.
       assert.fail(`${label}: no rule for how a dry run names a ${action.type} action`);
@@ -478,9 +520,10 @@ function assertNamesTheStep(said: string, action: Action, tier: 1 | 2, label: st
 }
 
 /** `action` as a stage's `expects` writes one down. */
-function handedOut(action: Action): { run: string[] } | { stop: string; terminal?: string[] } | { gate: string } | { type: string } {
+function handedOut(action: Action): { run: string[] } | { stop: string; terminal?: string[] } | { gate: string } | { agent: string } | { type: string } {
   if (action.type === 'run') return { run: [action.verb, ...action.args] };
   if (action.type === 'gate') return { gate: action.id };
+  if (action.type === 'agent') return { agent: action.role };
   if (action.type !== 'stop') return { type: action.type };
   const there = action.reason === 'needs_terminal' ? action.user_can.find((c) => c.where === 'terminal') : undefined;
   return { stop: action.code, ...(there ? { terminal: [there.verb, ...there.args] } : {}) };
@@ -500,7 +543,7 @@ test('dry run: for every journey fixture the dry run names the step `next --json
     const action = await nextAction(root, flags, env);
     // The stage is the one its name says: a fixture that drifted to another step would still agree with itself.
     const expected = tier === 1 && stage.insideClaudeCode ? stage.insideClaudeCode : stage.expects;
-    assert.deepEqual(handedOut(action), 'gate' in expected ? { gate: expected.gate } : expected, label);
+    assert.deepEqual(handedOut(action), 'gate' in expected ? { gate: expected.gate } : 'agent' in expected ? { agent: expected.agent } : expected, label);
     assertNamesTheStep(dry.stdout, action, tier, label, expected);
     if (tier === 1) {
       // Inside Claude Code the session that reads this holds a shell: nothing a file, a model or a registry wrote is passed on,
@@ -528,11 +571,12 @@ test('dry run: inside Claude Code a folder name longer than any the engine makes
   // In a terminal the folder is named as it is on disk: the person there can open it.
   const inTerminal = await assertDryRunChangesNothing(['--dry-run'], root, [/the next step is `pensmith verify 1`/]);
   assert.ok(inTerminal.stdout.includes(`.paper/sections/01-${LONG_SLUG}/DRAFT.md`), inTerminal.stdout);
-  // Inside Claude Code the section is named by its number, as `next --json` names it, for the next step and for a named command.
-  for (const args of [['--dry-run'], ['verify', '1', '--dry-run']]) {
-    const dry = await assertDryRunChangesNothing(args, root, [/\.paper\/sections\/<section 1>\/DRAFT\.md/], INSIDE_CLAUDE_CODE);
-    assert.ok(!(dry.stdout + dry.stderr).includes('ignore-previous'), `${args.join(' ')}\n${dry.stdout}${dry.stderr}`);
-  }
+  // Inside Claude Code the table that names it is the user's own and cannot be taken in as the outline: the next step is
+  // that stop, and it repeats none of the name. The section is named by its number, as `next --json` names it, for a named command.
+  const bare = await assertDryRunChangesNothing(['--dry-run'], root, [/nothing to run\. The table of sections in OUTLINE\.md cannot be taken in as the paper's outline/], INSIDE_CLAUDE_CODE);
+  assert.ok(!(bare.stdout + bare.stderr).includes('ignore-previous'), `${bare.stdout}${bare.stderr}`);
+  const dry = await assertDryRunChangesNothing(['verify', '1', '--dry-run'], root, [/\.paper\/sections\/<section 1>\/DRAFT\.md/], INSIDE_CLAUDE_CODE);
+  assert.ok(!(dry.stdout + dry.stderr).includes('ignore-previous'), `verify 1 --dry-run\n${dry.stdout}${dry.stderr}`);
   // A named step that would ask a model is refused there, and names no file at all.
   const write = await assertDryRunChangesNothing(['write', '1', '--dry-run'], root, [/would be refused here/], INSIDE_CLAUDE_CODE);
   assert.ok(!(write.stdout + write.stderr).includes('ignore-previous'), `${write.stdout}${write.stderr}`);
@@ -568,7 +612,7 @@ test('inside Claude Code, `plan` and `verify` typed without a number speak the s
       // prompt in a terminal. In a terminal these two verbs run the router's step, as a bare `pensmith` does, and a
       // question waiting is asked at the prompt of its own command when that command runs.
       const expected = tier === 1 && stage.insideClaudeCode ? stage.insideClaudeCode : stage.expects;
-      const next = tier === 2 && action.type === 'gate' ? { verb: (await routeNext(root)).verb } : stepOf(action) ?? ('gate' in expected ? { verb: expected.terminal[0]! } : null);
+      const next = tier === 2 && action.type === 'gate' ? { verb: (await routeNext(root)).verb } : stepOf(action) ?? ('gate' in expected || 'agent' in expected ? { verb: expected.terminal[0]! } : null);
       // Their own step runs, and says what it says; this is about the refusal.
       if (next?.verb === verb) continue;
       for (const dry of [true, false]) {
@@ -591,7 +635,10 @@ test('inside Claude Code, `plan` and `verify` typed without a number speak the s
           assert.doesNotMatch(out, PENSMITH_COMMAND, `${said}: names a command\n${out}`);
           assert.doesNotMatch(out, /`/, `${said}: names a command\n${out}`);
           // The words are the stream's for the step that is next.
-          const words = action.type === 'stop' ? action.message : action.type === 'run' ? action.why : `(${action.type === 'gate' ? action.id : ''})`;
+          const words = action.type === 'stop' ? action.message
+            : action.type === 'run' ? action.why
+            : action.type === 'agent' ? `(${action.role}${action.section ? `, section ${action.section.n}` : ''})`
+            : `(${action.type === 'gate' ? action.id : ''})`;
           assert.ok(r.stderr.includes(words), `${said}: gives the stream's words (${words})\n${r.stderr}`);
         } finally {
           await listener.close();
@@ -637,16 +684,16 @@ test('dry run: `next`, `resume` and a section verb typed without its number read
     await listener.close();
   }
 
-  // Where plan is the next step, `plan` without a number describes it. The action stream cannot hand
-  // that step out yet and sends it to a terminal, which is where this is typed.
+  // Where plan is the next step, `plan` without a number describes it. The stream hands the planner out as
+  // an agent action, and the terminal that types this runs the same work with `pensmith plan 1`.
   const unplanned = JOURNEY.find((s) => s.name === 'a section not planned');
   assert.ok(unplanned);
   const toPlan = await unplanned.build();
   const planning = await nextAction(toPlan, [], {});
-  assert.deepEqual(handedOut(planning), { stop: 'role_not_migrated', terminal: ['plan', '1'] });
+  assert.deepEqual(handedOut(planning), { agent: 'section-planner' });
   for (const args of [['--dry-run'], ['plan', '--dry-run']]) {
     const dry = await assertDryRunChangesNothing(args, toPlan, [/\.paper\/sections\/01-intro\/PLAN\.md/]);
-    assertNamesTheStep(dry.stdout, planning, 2, args.join(' '));
+    assertNamesTheStep(dry.stdout, planning, 2, args.join(' '), unplanned.expects);
   }
 });
 
@@ -691,19 +738,51 @@ test('dry run: in a terminal the next step keeps the router\'s reason and the st
       '',
     ].join('\n'),
   );
-  const planned = await assertDryRunChangesNothing(['--dry-run'], paper({ 1: { status: 'planned', draft: null, record: null } }), []);
+  const plannedRoot = await readyToDraft(paper({ 1: { status: 'planned', draft: null, record: null } }));
+  rmSync(join(plannedRoot, '.paper', 'OUTLINE.json'));
+  const planned = await assertDryRunChangesNothing(['--dry-run'], plannedRoot, []);
+  const writes = '  Writes:  .paper/sections/01-intro/DRAFT.md, .paper/sections/01-intro/DRAFT.md.bak (when it replaces a draft), .paper/sections/01-intro/GAPS.md, ' +
+    '.paper/sections/01-intro/PLAN.md (status), the drafter\'s brief and its record (.paper/work/, .paper/actions/)';
   assert.equal(
     planned.stdout,
     [
       'pensmith --dry-run: the next step is `pensmith write 1`, because section 1 (intro) is planned and not drafted yet.',
       '  Draft this section from its plan and the sources it assigns (a section already drafted needs --force).',
-      '  Reads:   .paper/sections/01-intro/PLAN.md, .paper/OUTLINE.json, .paper/LIBRARY.json',
-      '  Writes:  .paper/sections/01-intro/DRAFT.md, .paper/sections/01-intro/PLAN.md (status)',
+      // This paper's outline is the table: there is no OUTLINE.json.
+      '  Reads:   .paper/sections/01-intro/PLAN.md, .paper/OUTLINE.md, .paper/LIBRARY.json',
+      writes,
       '  Model:   1 call (section drafter)',
       '  Network: the model provider',
       'Dry run: nothing was written and no network request was made.',
       '',
     ].join('\n'),
+  );
+  // With a style profile the drafter reads it too, and the account says so. Every file the action is made from is among what the account reads.
+  writeFileSync(join(plannedRoot, '.paper', 'STYLE.json'), JSON.stringify({
+    $schemaVersion: 1, samplesDir: 'samples', samplesAnalyzed: 1, medianSentenceLength: 18, p25SentenceLength: 12, p75SentenceLength: 24,
+    typeTokenRatio: 0.5, passiveVoiceRate: 0.1, subordinatingClauseRate: 0.2, avgParagraphLengthSentences: 4,
+    openingWordTopN: {}, closingWordTopN: {}, fingerprint: '0'.repeat(64), generatedAt: new Date().toISOString(),
+  }));
+  const styled = await assertDryRunChangesNothing(['--dry-run'], plannedRoot, []);
+  const reads = readsOf(styled.stdout);
+  assert.deepEqual(reads, ['.paper/sections/01-intro/PLAN.md', '.paper/OUTLINE.md', '.paper/LIBRARY.json', '.paper/STYLE.json'], styled.stdout);
+  assert.ok(styled.stdout.includes(`\n${writes}\n`), styled.stdout);
+  const listener = await countingListener();
+  try {
+    const issued = await runCli(['next', '--json'], plannedRoot, mkdtempSync(join(tmpdir(), 'pensmith-dry-run-home-')), listener.url);
+    assert.equal(issued.status, 0, issued.stdout + issued.stderr);
+    const action = EnvelopeSchema.parse(JSON.parse(issued.stdout)).action;
+    assert.equal(action.type, 'agent', issued.stdout);
+    if (action.type === 'agent') for (const input of action.inputs) assert.ok(reads.includes(input), `${input} is among what the account reads: ${reads.join(', ')}`);
+  } finally {
+    await listener.close();
+  }
+  // A plan the drafter cannot use (this one has no title) is refused before the work is given, and the dry run says so, not the router's reason.
+  const unusable = await assertDryRunChangesNothing(['--dry-run'], paper({ 1: { status: 'planned', draft: null, record: null } }), []);
+  assert.equal(
+    unusable.stdout,
+    'pensmith --dry-run: nothing to run. Drafting section 1 (intro) is not asked for: the section\'s plan cannot be read as a plan, so the section is planned again first.\n' +
+      'Dry run: nothing was written and no network request was made.\n',
   );
   const blocked = await assertDryRunChangesNothing(
     ['--dry-run'],
@@ -711,6 +790,121 @@ test('dry run: in a terminal the next step keeps the router\'s reason and the st
     [],
   );
   assert.match(blocked.stdout, /^pensmith --dry-run: nothing to run — the paper needs attention \(run `pensmith status`\): section 1 \(intro\) failed verification: .*`pensmith write 1 --force`.*\.\nDry run: nothing was written and no network request was made\.\n$/);
+});
+
+test('dry run: the planner\'s account reads every file its action is made from, and says it writes the brief and the record', async () => {
+  const unplanned = JOURNEY.find((s) => s.name === 'a section not planned');
+  assert.ok(unplanned);
+  const root = await unplanned.build();
+  const dry = await assertDryRunChangesNothing(['plan', '1', '--dry-run'], root, [/^ {2}Model: {3}1 call \(section planner\)$/m]);
+  const reads = readsOf(dry.stdout);
+  const writes = /^ {2}Writes: {2}(.*)$/m.exec(dry.stdout)?.[1] ?? '';
+  assert.equal(writes, '.paper/sections/01-intro/PLAN.md, the planner\'s brief and its record (.paper/work/, .paper/actions/)', dry.stdout);
+  // The same paper's action, handed out after the dry run, which changed nothing.
+  const action = await nextAction(root, [], {});
+  assert.equal(action.type, 'agent', JSON.stringify(action));
+  if (action.type === 'agent') {
+    assert.ok(action.inputs.length >= 2, action.inputs.join(', '));
+    for (const input of action.inputs) assert.ok(reads.includes(input), `${input} is among what the account reads: ${reads.join(', ')}`);
+    assert.ok(!action.inputs.some((f) => f.includes('INTAKE')), 'this paper has no intake file');
+  }
+  // A paper with no intake file reads none: the account does not name one the action is not made from.
+  assert.deepEqual(reads.filter((f) => f.includes('INTAKE')), [], reads.join(', '));
+  // One that has an older paper's INTAKE.md reads it, and the account says so.
+  writeFileSync(join(root, '.paper', 'INTAKE.md'), '# Intake\n\nTidal energy policy, 2000 words, APA.\n');
+  const withIntake = await assertDryRunChangesNothing(['plan', '1', '--dry-run'], root, [/^ {2}Model: {3}1 call \(section planner\)$/m]);
+  assert.ok(readsOf(withIntake.stdout).includes('.paper/INTAKE.md'), withIntake.stdout);
+});
+
+// ---- the outline's account: a proposal, and a table the user wrote ----
+
+/** The line under the lead of a report: what the step does. */
+const summaryOf = (stdout: string): string => stdout.split('\n')[1]?.trim() ?? '';
+
+const ASSIGNMENT = `Write about ${PLANTED} hybrids.`;
+
+/** A researched paper (an intake and a library, no outline) whose OUTLINE.md is a table the user wrote. */
+async function tableWritten(): Promise<string> {
+  const root = await researchedPaper();
+  writeFileSync(join(root, '.paper', 'OUTLINE.md'), TABLE);
+  return root;
+}
+
+test('dry run: the outline author\'s account reads the files its action is made from, the assignment among them, and names no other', async () => {
+  const root = await researchedPaper();
+  // The assignment is the request an outline is asked for: it is kept in PROJECT.md, and the brief carries it.
+  writeFileSync(join(root, '.paper', 'PROJECT.md'), renderProjectMd('Paper', ASSIGNMENT));
+  const dry = await assertDryRunChangesNothing(['outline', '--dry-run'], root, [/would run `pensmith outline`/, /^ {2}Model: {3}1 call \(outline author\)/m]);
+  assert.match(summaryOf(dry.stdout), /^Propose a section outline/, dry.stdout);
+  const reads = readsOf(dry.stdout);
+  // The action handed out after the dry run, which changed nothing.
+  const action = await nextAction(root, [], {});
+  assert.equal(action.type, 'agent', JSON.stringify(action));
+  if (action.type !== 'agent') return;
+  assert.equal(action.role, 'outline-author');
+  assert.ok(readFileSync(action.brief, 'utf8').includes(ASSIGNMENT), 'the brief is made from the assignment kept in PROJECT.md');
+  assert.deepEqual(reads, action.inputs, dry.stdout);
+  assert.ok(reads.includes('.paper/PROJECT.md'), reads.join(', '));
+  // Each of them is a file the paper has: this one has no outline, so none is named.
+  for (const f of reads) assert.ok(existsSync(join(root, f)), `${f} is a file of the paper`);
+  assert.ok(!reads.some((f) => f.includes('OUTLINE')), reads.join(', '));
+  // Without an assignment kept there is no PROJECT.md to name.
+  const bare = await researchedPaper();
+  const noAssignment = await assertDryRunChangesNothing(['outline', '--dry-run'], bare, []);
+  assert.deepEqual(readsOf(noAssignment.stdout), ['.paper/INTAKE.json', '.paper/LIBRARY.json'], noAssignment.stdout);
+  // Asking for a new outline over one the paper has reads the one it replaces, as the action does.
+  const outlined = await newPaper();
+  const forced = await assertDryRunChangesNothing(['outline', '--force', '--dry-run'], outlined, [/^ {2}Writes: {2}the outline author's brief and its record/m]);
+  assert.deepEqual(readsOf(forced.stdout), ['.paper/OUTLINE.json', '.paper/LIBRARY.json'], forced.stdout);
+  // A table that is there is replaced by a proposal when one is asked for, so the step is the proposal's and not the table's.
+  const asked = await assertDryRunChangesNothing(['outline', '--force', '--dry-run'], await tableWritten(), []);
+  assert.match(summaryOf(asked.stdout), /^Propose a section outline/, asked.stdout);
+  assert.deepEqual(readsOf(asked.stdout), ['.paper/OUTLINE.md', '.paper/INTAKE.json', '.paper/LIBRARY.json'], asked.stdout);
+});
+
+test('dry run: a table of sections the user wrote is taken in, not proposed: no model, no brief and no record, in a terminal and inside Claude Code', async () => {
+  // In a terminal the table is taken in at once, with no model, no decision and no approval line.
+  const dry = await assertDryRunChangesNothing(['outline', '--dry-run'], await tableWritten(), [/would run `pensmith outline`/]);
+  assert.match(summaryOf(dry.stdout), /^Take in the table of sections in OUTLINE\.md as the paper's outline/, dry.stdout);
+  assert.doesNotMatch(dry.stdout, /Propose|brief|record|gates|APPROVALS|\.paper\/work|\.paper\/actions/, dry.stdout);
+  assert.deepEqual(readsOf(dry.stdout), ['.paper/OUTLINE.md', '.paper/INTAKE.json', '.paper/LIBRARY.json'], dry.stdout);
+  assert.equal(reportLine(dry.stdout, 'Model'), 'none', dry.stdout);
+  assert.equal(reportLine(dry.stdout, 'Network'), 'none', dry.stdout);
+  assert.equal(reportLine(dry.stdout, 'Asks'), null, dry.stdout);
+  const writes = reportLine(dry.stdout, 'Writes') ?? '';
+  for (const f of ['.paper/OUTLINE.json', '.paper/STATE.json', '.paper/sections/<NN>-<slug>/PLAN.md']) assert.ok(writes.includes(f), `${f}\n${dry.stdout}`);
+  // The real run writes those and no more.
+  const real = await realRun(['outline'], await tableWritten());
+  assert.equal(real.r.status, 0, real.r.stdout + real.r.stderr);
+  assert.equal(real.requests, 0, 'a table is taken in with no request');
+  assert.deepEqual(real.changed, ['.paper/OUTLINE.json', '.paper/STATE.json', '.paper/sections/01-intro/PLAN.md']);
+
+  // Inside Claude Code it is kept for the user's approval: nothing is the outline until they have answered.
+  for (const args of [['outline', '--dry-run'], ['--dry-run'], ['next', '--dry-run']]) {
+    const inside = await assertDryRunChangesNothing(args, await tableWritten(), [/the next step is `pensmith outline`|would run `pensmith outline`/], INSIDE_CLAUDE_CODE);
+    const label = `${args.join(' ')} inside Claude Code\n${inside.stdout}`;
+    assert.match(summaryOf(inside.stdout), /^Keep the table of sections in OUTLINE\.md for your approval/, label);
+    assert.doesNotMatch(inside.stdout, /Propose|brief|record|\.paper\/work|\.paper\/actions|in a terminal/, label);
+    assert.deepEqual(readsOf(inside.stdout), ['.paper/OUTLINE.md', '.paper/INTAKE.json', '.paper/LIBRARY.json'], label);
+    const there = reportLine(inside.stdout, 'Writes') ?? '';
+    assert.ok(there.startsWith('.paper/gates/outline.json'), label);
+    for (const f of ['.paper/APPROVALS.log', '.paper/OUTLINE.json', '.paper/STATE.json', '.paper/sections/<NN>-<slug>/PLAN.md']) assert.ok(there.includes(f), `${f}\n${label}`);
+    assert.equal(reportLine(inside.stdout, 'Model'), 'none', label);
+    assert.equal(reportLine(inside.stdout, 'Network'), 'none', label);
+    assert.match(reportLine(inside.stdout, 'Asks') ?? '', /approve/, label);
+  }
+  // The real run there keeps the table in the decision's file and changes nothing else.
+  const kept = await realRun(['outline'], await tableWritten(), INSIDE_CLAUDE_CODE);
+  assert.equal(kept.r.status, 3, kept.r.stdout + kept.r.stderr);
+  assert.equal(kept.requests, 0, 'a table is kept with no request');
+  assert.deepEqual(kept.changed, ['.paper/gates/outline.json']);
+
+  // A table edited after the outline was written is read with the outline it replaces.
+  const edited = await newPaper();
+  writeFileSync(join(edited, '.paper', 'OUTLINE.md'), `${readFileSync(join(edited, '.paper', 'OUTLINE.md'), 'utf8')}| 2 | extra | Extra | | 100 | |\n`);
+  const editedDry = await assertDryRunChangesNothing(['outline', '--dry-run'], edited, [/would run `pensmith outline`/]);
+  assert.match(summaryOf(editedDry.stdout), /^Take in the table of sections in OUTLINE\.md/, editedDry.stdout);
+  assert.deepEqual(readsOf(editedDry.stdout), ['.paper/OUTLINE.md', '.paper/OUTLINE.json', '.paper/LIBRARY.json'], editedDry.stdout);
 });
 
 test('dry run: inside Claude Code a step says pensmith calls no model there, and a named step that would ask one says it is refused there', async () => {
@@ -727,6 +921,16 @@ test('dry run: inside Claude Code a step says pensmith calls no model there, and
     const inTerminal = await assertDryRunChangesNothing(args, root, [new RegExp(`would run \`pensmith ${args[0]}`)]);
     assert.match(inTerminal.stdout, /^ {2}Writes: {2}\S/m, `${args.join(' ')} in a terminal\n${inTerminal.stdout}`);
   }
+  // Proposing the outline asks a model, so there it is refused too; a proposal kept for approval and a table the user wrote are put to them with no model, so their account stays.
+  const noOutline = started({ 'RESEARCH.md': '# Research\n' });
+  await assertDryRunChangesNothing(['outline', '--dry-run'], noOutline, [/`pensmith outline` would be refused here: inside Claude Code pensmith calls no model/], INSIDE_CLAUDE_CODE);
+  const inTerminalOutline = await assertDryRunChangesNothing(['outline', '--dry-run'], noOutline, [/would run `pensmith outline`/]);
+  assert.match(inTerminalOutline.stdout, /^ {2}Writes: {2}\S/m, inTerminalOutline.stdout);
+  const keptOutline = (await outlineWaiting()).root;
+  await assertDryRunChangesNothing(['outline', '--dry-run'], keptOutline, [/would run `pensmith outline`/, /^ {2}Writes: {2}.*OUTLINE\.json/m], INSIDE_CLAUDE_CODE);
+  await assertDryRunChangesNothing(['outline', '--force', '--dry-run'], keptOutline, [/`pensmith outline` would be refused here/], INSIDE_CLAUDE_CODE);
+  const tableOnly = started({ 'RESEARCH.md': '# Research\n', 'OUTLINE.md': TABLE });
+  await assertDryRunChangesNothing(['outline', '--dry-run'], tableOnly, [/would run `pensmith outline`/], INSIDE_CLAUDE_CODE);
   // A citation repair kept for the user's approval is shown or applied with no model, so its account stays.
   const kept = (await repairWaiting()).root;
   await assertDryRunChangesNothing(['plan', '1', '--revise', '--dry-run'], kept, [/would run `pensmith plan 1 --revise`/, /^ {2}Writes: {2}.*DRAFT\.md/m], INSIDE_CLAUDE_CODE);

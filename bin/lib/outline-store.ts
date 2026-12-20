@@ -75,14 +75,25 @@ export interface OutlineRules {
   counterargumentRequired: boolean;
 }
 
+/** A reason an outline cannot be the paper's section list, and which rule it breaks when a caller has to tell the counterargument rule from the rest. */
+export interface OutlineProblem {
+  kind: 'counter' | 'other';
+  text: string;
+}
+
+/** Every reason `outline` cannot be the paper's section list, each with the kind of rule it breaks; empty when it can. */
+export function outlineProblemList(outline: { title: string; sections: readonly CheckedSection[] }, rules: OutlineRules): OutlineProblem[] {
+  const problems: OutlineProblem[] = listProblems(outline.title, outline.sections).map((text) => ({ kind: 'other', text }));
+  if (rules.counterargumentRequired && !outline.sections.some((s) => s.counterargument === true)) {
+    problems.push({ kind: 'counter', text: 'the paper needs a counterargument and rebuttal section, and no section is marked as one' });
+  }
+  if (rules.libraryKeys) problems.push(...sourceProblems(outline.sections, rules.libraryKeys).map((text): OutlineProblem => ({ kind: 'other', text })));
+  return problems;
+}
+
 /** Every reason `outline` cannot be the paper's section list; empty when it can. */
 export function outlineProblems(outline: { title: string; sections: readonly CheckedSection[] }, rules: OutlineRules): string[] {
-  const problems = listProblems(outline.title, outline.sections);
-  if (rules.counterargumentRequired && !outline.sections.some((s) => s.counterargument === true)) {
-    problems.push('the paper needs a counterargument and rebuttal section, and no section is marked as one');
-  }
-  if (rules.libraryKeys) problems.push(...sourceProblems(outline.sections, rules.libraryKeys));
-  return problems;
+  return outlineProblemList(outline, rules).map((p) => p.text);
 }
 
 /** OUTLINE.md for `outline`: the title, the thesis, the section table, and each section's purpose. */

@@ -14,6 +14,8 @@ import {
   findQuotes,
   findRawCitations,
   findUnparseableCitations,
+  sentenceSpan,
+  type Quote,
 } from '../bin/lib/citation-grammar.js';
 import { extractQuotes } from '../bin/lib/quote-extractor.js';
 
@@ -243,8 +245,9 @@ test('quotes: with no sign between the credited work and the quotation, the cred
 });
 
 test('quotes: a sign between the credited work and the quotation leaves it ambiguous with the citation after it', () => {
-  // A `;`, a joining word anywhere between, a comma that opens a clause (the
-  // review's sentences, and the shapes that used to take the later citation).
+  // A `;`, a joining word anywhere between, a comma that opens a clause: the
+  // sentences whose subject changes before the quotation, and the shapes that
+  // used to take the later citation.
   const ambiguous = [
     `@a [p. 1] grants the point but "${Q}", a remark later built on in [@b].`,
     `@a [p. 1] studies a relaxed version and "${Q}", a remark later built on in [@b].`,
@@ -288,6 +291,72 @@ test('quotes: only another quotation of ten words or more is a sign, and only wi
   // A bracket with no author before the quotation takes nothing from a later citation, as before.
   assert.deepEqual(readings(`@a [p. 1] wrote on this [@c], and "${Q}" is noted in [@b].`), [[Q, ['b'], []]]);
   assert.deepEqual(readings(`Prior work [@a] differs; "${Q}", as stated in [@b].`), [[Q, ['b'], []]]);
+});
+
+// How a stop is spelled inside a quotation's words, with the space before it where it is usual.
+const ELLIPSES = [' \u2026', ' ...', ' &hellip;', ' &#8230;'];
+const STOPS = [...ELLIPSES, '.', '!', '?', '&period;'];
+
+test('quotes: a stop inside the words of another quotation ends no sentence, before the quotation or after it', () => {
+  // The credit before the quotation stays within reach, so the sentence is as
+  // ambiguous as it is without the stop, whichever way the stop is spelled.
+  for (const stop of STOPS) {
+    for (const words of [`short${stop} Then more words here`, `short${stop} [T]hen more words here`, `one two three four five six seven eight nine ten${stop} Then more words here`]) {
+      assert.deepEqual(readings(`@a [p. 1] wrote "${words}" and that "${Q}", as [@b] notes.`).filter(([text]) => text === Q), [[Q, ['a'], ['b']]], words);
+    }
+    // A quotation after the one in question holds the stop.
+    assert.deepEqual(readings(`@a [p. 1] grants the point but "${Q}" and "a${stop} Then" as [@b] notes.`).filter(([text]) => text === Q), [[Q, ['a'], ['b']]], stop);
+    // With no sign between, the credit runs on into the quotation.
+    assert.deepEqual(readings(`@a [p. 1] said "a${stop} Then" in that "${Q}", as [@b] notes.`).filter(([text]) => text === Q), [[Q, ['a'], []]], stop);
+  }
+  // A stop that closes the quotation ends the sentence, with its closing marks.
+  for (const stop of [' \u2026', ' &hellip;', '.', '!']) {
+    assert.deepEqual(readings(`@a [p. 1] calls it "a point${stop}" "${Q}" is what [@b] wrote.`).filter(([text]) => text === Q), [[Q, ['b'], []]], stop);
+    assert.deepEqual(readings(`@a [p. 1] wrote "short${stop} Then more words here." "${Q}" is what [@b] wrote.`).filter(([text]) => text === Q), [[Q, ['b'], []]], stop);
+  }
+  // An ellipsis outside any quotation ends the sentence, as a full stop does.
+  for (const stop of [...ELLIPSES, '.']) {
+    assert.deepEqual(readings(`@a [p. 1] said${stop} And then "${Q}", as [@b] notes.`).filter(([text]) => text === Q), [[Q, ['b'], []]], stop);
+  }
+});
+
+test('sentenceSpan: a stop inside the words of the quotations it is given ends no sentence', () => {
+  const md = 'First point. @a [p. 1] wrote "short \u2026 Then more words here" and that "x y z" as [@b] notes. Last one.';
+  const start = md.indexOf('"x y z"');
+  const end = start + '"x y z"'.length;
+  const cites = findCitations(md);
+  // Read without the quotations, the ellipsis ends a sentence at the quotation's start.
+  const [alone] = sentenceSpan(md, start, end, cites);
+  assert.equal(md.slice(alone).trimStart().startsWith('Then more words here'), true);
+  // Given them, only the full stop before the credit does.
+  const [s, e] = sentenceSpan(md, start, end, cites, undefined, findQuotes(md, cites));
+  assert.equal(md.slice(s, e).trim(), '@a [p. 1] wrote "short \u2026 Then more words here" and that "x y z" as [@b] notes.');
+});
+
+test('sentenceSpan: telling whether a stop is inside a quotation does not read every quotation for every stop', () => {
+  // findQuotes asks sentenceSpan once for each quotation of a draft, with the
+  // one list of the draft's quotations. The check for a stop must cost a
+  // search of that list, not a scan of it, or a long paragraph of quotations
+  // costs the product of its stops and every quotation of the draft.
+  const md = Array.from({ length: 150 }, (_, i) => `@a [p. 1] wrote "short \u2026 Then more words here" and that "word${i} extra" as [@b] notes.`).join(' ');
+  const cites = findCitations(md);
+  const found = findQuotes(md, cites);
+  assert.equal(found.length, 300);
+  let reads = 0;
+  const counted = found.map((q): Quote => {
+    const copy = { ...q };
+    for (const key of ['kind', 'start', 'end'] as const) {
+      const value = q[key];
+      Object.defineProperty(copy, key, { get: () => { reads += 1; return value; }, enumerable: true });
+    }
+    return copy;
+  });
+  // The answer is the same as with the plain quotations.
+  for (const q of found) {
+    assert.deepEqual(sentenceSpan(md, q.start, q.end, cites, undefined, counted), sentenceSpan(md, q.start, q.end, cites, undefined, found));
+  }
+  // Counted over the whole run: a few reads of each quotation, not one for each stop of its paragraph.
+  assert.ok(reads <= 20 * found.length, `${reads} reads of ${found.length} quotations`);
 });
 
 test('quotes: single quotes, curly or straight; apostrophes are not quotes', () => {

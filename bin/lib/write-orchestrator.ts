@@ -61,7 +61,7 @@ export interface SectionResult {
 
 /** The settled outcome of a single wave. */
 export interface WaveResult {
-  /** 1-based wave index (matches SectionNode.computed_wave). */
+  /** The wave's number (SectionNode.computed_wave), or 0 for the sections that never started. */
   wave: number;
   sections: SectionResult[];
 }
@@ -235,7 +235,7 @@ export async function runAllSections(
       plans.delete(e.slug);
       unusable.push({
         slug: e.slug, n, status: 'failed', unusablePlan: true, exitCode: EXIT_REFUSED,
-        error: `its PLAN.md's wave: override cannot be used (${e.message.replace(/^scheduler: /, '')}); remove the wave: line from its PLAN.md, or set it at or above that wave`,
+        error: `its PLAN.md's wave: override cannot be used (${e.message.replace(/^scheduler: /, '')}); ${e.fix}`,
       });
     }
   }
@@ -247,7 +247,6 @@ export async function runAllSections(
   const results: WaveResult[] = notRun.length > 0 ? [{ wave: 0, sections: notRun }] : [];
 
   for (const waveNodes of graph.waves) {
-    if (waveNodes.length === 0) continue;
     const wave = waveNodes[0]!.computed_wave;
 
     // Partition this wave into runnable vs. blocked (transitive dep failed).

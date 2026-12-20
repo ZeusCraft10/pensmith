@@ -36,9 +36,12 @@ expected: keep the spelling and let them answer.
 
 - Inside Claude Code pensmith calls no model, with or without an API key, and
   this alpha cannot hand the writing to this session yet. Research, proposing
-  an outline, and planning and drafting a section refuse here. They run with the
-  pensmith CLI in a terminal, where they need `ANTHROPIC_API_KEY`. Tell the
-  user this plainly instead of writing the sections yourself.
+  an outline, and the plan and write commands refuse here. The next command
+  does hand out the outline, and the planning and the drafting of a section, as
+  an `agent` action, but this alpha does not do that work here yet: the loop
+  below says what to do with one. All of these steps run with the pensmith CLI in a
+  terminal, where they need `ANTHROPIC_API_KEY`. Tell the user this plainly
+  instead of writing the sections yourself.
 - If anything fails unexpectedly, run
   `node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs" doctor --json`
   and read the `probes` object: each probe has a `severity` (PASS, WARN,
@@ -48,13 +51,29 @@ expected: keep the spelling and let them answer.
 
 1. `node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs" status` shows where the paper is and what comes next.
 2. `node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs" next --json` prints that next step as one JSON action. For a
-   `run` action, run the verb and arguments it names with the command above. For a
+   `run` action, run the verb and arguments it names with the command above,
+   unless the verb is `submit` (below). For a
    `stop` action, pass its message on to the user: it says what is in the way, or
    that the step needs a terminal. For a `gate` action, a decision only the user
    can make is waiting: show them what the files listed in `show` say, ask them
    with AskUserQuestion using exactly the action's `ask`, then run the gate
    answer command with the action's `ref` and the label they chose. Never choose
-   for them. Without `--json`,
+   for them. For an `agent` action, or a `run` action whose verb is `submit`,
+   the work is the paper's outline, or a section's plan or draft, which this alpha does not write here yet. Do
+   not read the action's `brief` or `output` file, or anything under
+   `.paper/work/` or `.paper/actions/`, do not start a subagent, and do not run
+   the submit. Tell the user in one or two plain sentences that proposing the
+   outline, or planning or drafting a section, inside Claude Code is not
+   finished yet and that the step is kept open: pensmith outline (for an
+   `outline-author` action), or pensmith plan or pensmith write with the
+   section's number (for a `section-planner` or a `section-drafter` one),
+   typed in their own terminal with an API key set as the README says, does
+   it and picks up that open step. A section that already has a plan or a draft (a
+   redo the user asked for, or a placeholder draft to replace) needs `--force`
+   on that command, and the terminal says so when it refuses the section as
+   already planned or drafted. Then stop: asking for the next step again
+   hands out the same work.
+   Without `--json`,
    `node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs" next` is the terminal's own loop, and it refuses here.
 3. Tell the user what the step did, then repeat. The status command also says
    why the next step is the one it names (for a section that failed
@@ -117,7 +136,9 @@ Read the exit status of every pensmith command.
   `node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs" ack N <citekey> --reason "<their reason, in their words>"`
   and then verify again. Never acknowledge a retraction on your own.
 - **Exit 3**: pensmith needs a decision or answers from the user before it
-  can continue, such as approving the outline, choosing sources, approving a
+  can continue, such as approving the outline (a table the user wrote or
+  edited in OUTLINE.md is put to them this way, and taken in only once they
+  approve it), choosing sources, approving a
   citation repair, confirming the export, or answering intake questions. The
   command prints one line of JSON describing what it is waiting for: the
   gate, a `ref`, a summary, the options, and what to show (the outline, the

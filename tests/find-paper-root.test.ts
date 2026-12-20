@@ -15,18 +15,34 @@ import { join } from 'node:path';
 import { atomicAppendFile, PaperLinkError } from '../bin/lib/atomic-write.js';
 import { _resetProjectRootForTest, findPaperRoot, paperPassedOver, projectRoot, searchPaperRoot } from '../bin/lib/paths.js';
 import { hookInput, runHook } from './lib/hook.js';
-const STATE = JSON.stringify({ $schemaVersion: 2, paperId: 'p', createdAt: '2026-01-01T00:00:00.000Z' });
+import { PAPER_LAYOUTS, STATE, statePaper } from './lib/paper-layouts.js';
 
 function paperAt(stateIn: '.paper' | 'root' = '.paper'): { root: string; deep: string } {
   const root = mkdtempSync(join(tmpdir(), 'pensmith-find-root-'));
-  mkdirSync(join(root, '.paper'));
-  writeFileSync(stateIn === '.paper' ? join(root, '.paper', 'STATE.json') : join(root, 'STATE.json'), STATE);
+  if (stateIn === '.paper') {
+    statePaper(root);
+  } else {
+    mkdirSync(join(root, '.paper'));
+    writeFileSync(join(root, 'STATE.json'), STATE);
+  }
   const deep = join(root, 'a', 'b', 'c');
   mkdirSync(deep, { recursive: true });
   return { root, deep };
 }
 
 const NO_HOMES = { homes: [] as string[] };
+
+test('every layout the shared list holds is found from the folder a command runs in', async () => {
+  // The list is shared with the tests of the worker's work folder, which the
+  // plugin's guard judges by the path alone: a layout the search supports is
+  // added there, so both are held to it.
+  for (const layout of PAPER_LAYOUTS) {
+    const { root, cwd } = await layout.build();
+    const found = findPaperRoot(cwd, layout.search?.(root) ?? NO_HOMES);
+    assert.ok(found !== null, layout.name);
+    assert.equal(realpathSync(found), realpathSync(root), layout.name);
+  }
+});
 
 test('the paper is found from a folder several levels down', () => {
   const { root, deep } = paperAt();

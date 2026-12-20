@@ -21,9 +21,12 @@
 //
 // It changes nothing of the paper's content. What it can write is the paper's
 // own bookkeeping: a line in ACTIONS.log and SESSION.log, that one-time move,
-// a STATE.json of an older schema stored in the current one (loadState), and
-// for a question it hands out, the question word for word in its gate's
-// record and the text to show before it in a work folder (gates.ts).
+// a STATE.json of an older schema stored in the current one (loadState), for
+// a question it hands out, the question word for word in its gate's record
+// and the text to show before it in a work folder (gates.ts), and for a
+// model's work it hands out, the action's brief and record and the section's
+// status while the work is open (actions/store.ts). An action still open for
+// work its role now refuses is closed, and that status put back.
 // It does not go with a dry run or --estimate, which hand out nothing: the
 // dispatcher refuses the pair before either runs.
 
@@ -37,23 +40,16 @@ import { errnoOf, PaperLinkError } from '../lib/atomic-write.js';
 import { insideClaudeCode, refuseInsideClaudeCode, TAKES_NEXT_STEP } from '../lib/host.js';
 import { EXIT_ERROR, EXIT_REFUSED } from '../lib/exit-codes.js';
 import { parseSectionNumber } from '../lib/section-slug.js';
+import { TARGETED_FLAGS, typedTargetFlags } from '../lib/verbs.js';
 import { isPlainKey } from '../lib/actions/attention.js';
-import type { TargetedRequest } from '../lib/actions/resolve.js';
+import { issueResolved, type TargetedRequest } from '../lib/actions/resolve.js';
 import { ActionLogError, recordIssued } from '../lib/actions/trace.js';
 import { EnvelopeSchema, PROTOCOL, type Envelope } from '../lib/actions/types.js';
 
-/** The flags that ask `next --json` for a step by name. */
-const TARGETED = ['redo', 'replan', 'ack', 'retry'] as const;
-
 type NextArgs = Record<string, unknown> & { _?: unknown };
 
-/** The flags of TARGETED that were typed. */
-function typedTargets(args: NextArgs): Array<(typeof TARGETED)[number]> {
-  return TARGETED.filter((name) => args[name] !== undefined && args[name] !== false);
-}
-
 /**
- * A flag of TARGETED typed more than once, in any spelling (`--redo 1 --redo 2`,
+ * A flag of TARGETED_FLAGS typed more than once, in any spelling (`--redo 1 --redo 2`,
  * `--retry --no-retry`), or null. The parser keeps only the last, so the step
  * that ran would not be the first one named.
  */
@@ -62,7 +58,7 @@ function repeatedTarget(rawArgs: readonly string[]): string | null {
   for (const word of rawArgs) {
     if (word === '--') break;
     const name = /^--(?:no-)?([a-z]+)(?:=|$)/.exec(word)?.[1];
-    if (name === undefined || !(TARGETED as readonly string[]).includes(name)) continue;
+    if (name === undefined || !(TARGETED_FLAGS as readonly string[]).includes(name)) continue;
     if (seen.has(name)) return name;
     seen.add(name);
   }
@@ -76,7 +72,7 @@ function repeatedTarget(rawArgs: readonly string[]): string | null {
  */
 function targetedRequest(args: NextArgs): TargetedRequest | null | { problem: string } {
   const extra = Array.isArray(args._) ? args._.map(String) : [];
-  const typed = typedTargets(args);
+  const typed = typedTargetFlags(args);
   if (typed.length > 1) return { problem: `${typed.map((t) => `--${t}`).join(' and ')} ask for different steps; give one` };
   const [flag] = typed;
   if (flag !== 'ack' && extra.length > 0) return { problem: `--json takes no argument besides its flags; got ${JSON.stringify(extra[0])}` };
@@ -115,7 +111,10 @@ async function printNextAction(args: NextArgs, rawArgs: readonly string[]): Prom
   // Inside Claude Code a flag on this command says nothing about what the user typed.
   const yolo = tier === 2 && args['yolo'] === true;
   // The paper's stop after research is this tier's to apply, as it is for `next` itself (resolveNext).
-  const { action, section, question } = await resolveNext(paperRoot, { ...(request ? { request } : {}), yolo });
+  const resolved = await resolveNext(paperRoot, { ...(request ? { request } : {}), yolo });
+  // A model's work is issued here, and only here: its brief is on disk before the action is printed.
+  const action = await issueResolved(paperRoot, resolved);
+  const { question, section } = resolved;
   const envelope: Envelope = { protocol: PROTOCOL, tier, paper: paperRoot, yolo, action, parallel: [] };
 
   const notIssued = (why: string): { ok: false; mode: 'json' } => {
@@ -169,7 +168,7 @@ export const nextCommand = defineCommand({
   },
   async run({ args, rawArgs }) {
     if (args.json === true) return printNextAction(args, rawArgs);
-    const targets = typedTargets(args);
+    const targets = typedTargetFlags(args);
     if (targets.length > 0) return refuseUsage(`--${targets[0]} asks the action stream for a step, so it goes with --json`);
 
     // `next` runs whatever step comes next, as a terminal's loop does. Inside

@@ -12,17 +12,24 @@
 //     into .paper/config.toml and the user's file is not changed;
 //   - .paper/.gitignore gains the lines pensmith needs (paper-gitignore.ts).
 // The move runs once: it is keyed on the root STATE.json, which goes last.
+//
+// Both files sit in the user's own folder, so either can be a link to any file
+// the user has (a credentials file among them): a root file that is not a
+// regular file is never read, and nothing of a file that cannot be read is
+// printed beyond the parser's one-line reason.
 
-import { existsSync } from 'node:fs';
+import { existsSync, lstatSync } from 'node:fs';
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
 import { atomicWriteFile, isDryRun, readFileGuardedSync, removePath } from '../atomic-write.js';
 import { withLock } from '../lock.js';
 import { ensurePaperGitignore } from '../paper-gitignore.js';
+import { parseDetail } from '../project-config.js';
 import {
   isInPaperFolder,
   legacyConfigFile,
   legacyStateFile,
   paperConfigFile,
+  paperDir,
   paperStateFile,
   pensmithStateId,
   pensmithStateIdAt,
@@ -48,15 +55,37 @@ interface LegacyConfig {
 }
 
 /**
+ * Whether `file` in the project root is a regular file. A link is not one,
+ * whatever it points at: it is the user's, and may lead to any of their files.
+ * A file that is not there, or cannot be looked at, is `absent`.
+ *
+ * The name is looked at and then read, so a file swapped for a link between
+ * the two would be followed. What this guards against is a link planted in a
+ * folder that is shared with the user (a clone, a zip), which is there before
+ * pensmith starts; a second process racing this one in the user's own folder
+ * is not a threat it takes on. The readers in .paper/ do check the descriptor
+ * they opened, because that folder is the one that travels.
+ */
+function rootEntry(file: string): 'absent' | 'file' | 'other' {
+  try {
+    const st = lstatSync(file, { throwIfNoEntry: false });
+    return st === undefined ? 'absent' : st.isFile() ? 'file' : 'other';
+  } catch {
+    return 'absent';
+  }
+}
+
+/**
  * What the move takes from the config.toml in the project root at `root`, or
- * null when it takes nothing: there is no such file, a .paper/config.toml is
+ * null when it takes nothing: there is no such file (or it is a link or not
+ * a regular file, which the move never reads), a .paper/config.toml is
  * already there, or the file holds nothing of pensmith's. Reads only.
  *
  * @throws when the file cannot be read or is not TOML
  */
 function legacyConfig(root: string): LegacyConfig | null {
   const from = legacyConfigFile(root);
-  if (!existsSync(from) || existsSync(paperConfigFile(root))) return null;
+  if (existsSync(paperConfigFile(root)) || rootEntry(from) !== 'file') return null;
   const text = readFileGuardedSync(from, 'utf8');
   const doc = parseToml(text) as Record<string, unknown>;
   const keys = Object.keys(doc);
@@ -69,12 +98,21 @@ function legacyConfig(root: string): LegacyConfig | null {
 }
 
 async function moveLegacyConfig(root: string): Promise<void> {
+  if (!existsSync(paperConfigFile(root)) && rootEntry(legacyConfigFile(root)) === 'other') {
+    process.stderr.write(
+      'pensmith: config.toml in the project root is a link (or not a regular file), so it was left as it is; ' +
+        'pensmith reads its settings from .paper/config.toml only.\n',
+    );
+    return;
+  }
   let taken: LegacyConfig | null;
   try {
     taken = legacyConfig(root);
   } catch (e) {
+    // The parser's message quotes lines of the file around the mistake; of
+    // those only the place and the reason are said.
     process.stderr.write(
-      `pensmith: config.toml in the project root could not be read (${(e as Error).message}); ` +
+      `pensmith: config.toml in the project root could not be read (${parseDetail(e)}); ` +
         'it was left as it is, and pensmith now reads its settings from .paper/config.toml only.\n',
     );
     return;
@@ -94,6 +132,26 @@ async function moveLegacyConfig(root: string): Promise<void> {
   );
 }
 
+/** The root STATE.json files this run has already said it left alone. */
+const toldLeftAlone = new Set<string>();
+
+/**
+ * Say, once per run, that the STATE.json in the project root at `root` is a
+ * link (or not a regular file) and was left as it is. A paper's own folder is
+ * there and holds no state, so without this the user would see only "no active
+ * paper" for a folder that holds research. A folder with no .paper/ is not a
+ * paper, and a STATE.json link in it is the user's own business.
+ */
+function noteStateLeftAlone(root: string): void {
+  const legacy = legacyStateFile(root);
+  if (toldLeftAlone.has(legacy) || existsSync(paperStateFile(root)) || !existsSync(paperDir(root))) return;
+  toldLeftAlone.add(legacy);
+  process.stderr.write(
+    'pensmith: STATE.json in the project root is a link (or not a regular file), so it was left as it is; ' +
+      "pensmith keeps a paper's state in .paper/STATE.json only.\n",
+  );
+}
+
 /**
  * True when the project at `root` is still laid out the old way: a pensmith
  * STATE.json in the project root and none in .paper/.
@@ -101,7 +159,7 @@ async function moveLegacyConfig(root: string): Promise<void> {
 export function hasLegacyLayout(root: string): boolean {
   if (isInPaperFolder(root)) return false;
   const legacy = legacyStateFile(root);
-  if (!existsSync(legacy) || existsSync(paperStateFile(root))) return false;
+  if (rootEntry(legacy) !== 'file' || existsSync(paperStateFile(root))) return false;
   return pensmithStateIdAt(legacy) !== null;
 }
 
@@ -132,6 +190,7 @@ export function configTableAfterMove(root: string, table: string): Record<string
  */
 async function removeLeftoverState(legacy: string, target: string): Promise<void> {
   await withLock(target, async () => {
+    if (rootEntry(legacy) !== 'file') return;
     const left = pensmithStateIdAt(legacy);
     if (left !== null && left === pensmithStateIdAt(target)) await removePath(legacy);
   });
@@ -152,14 +211,17 @@ export async function migrateLegacyLayout(root: string): Promise<boolean> {
   if (isInPaperFolder(root)) return false;
   const legacy = legacyStateFile(root);
   const target = paperStateFile(root);
-  if (!existsSync(legacy) || isDryRun()) return false;
+  if (isDryRun()) return false;
+  const entry = rootEntry(legacy);
+  if (entry === 'other') noteStateLeftAlone(root);
+  if (entry !== 'file') return false;
   if (existsSync(target)) {
     await removeLeftoverState(legacy, target);
     return false;
   }
   let moved = false;
   await withLock(target, async () => {
-    if (!existsSync(legacy) || existsSync(target)) return; // another process moved it
+    if (rootEntry(legacy) !== 'file' || existsSync(target)) return; // another process moved it
     const text = readFileGuardedSync(legacy, 'utf8');
     if (pensmithStateId(text) === null) return;
     await moveLegacyConfig(root);

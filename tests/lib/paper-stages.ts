@@ -15,7 +15,7 @@
 //
 // Not a test file (the runner collects only *.test.ts).
 
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { currentCompileSha256 } from '../../bin/lib/compile-manifest.js';
@@ -23,7 +23,10 @@ import { computeDraftHash } from '../../bin/lib/draft-hash.js';
 import { writeExportRecord } from '../../bin/lib/export-record.js';
 import { exportBinding } from '../../bin/lib/gate-binding.js';
 import { openGate, type GateRecord } from '../../bin/lib/gates.js';
+import { importBibliography, updateLibrary } from '../../bin/lib/library.js';
 import type { NetworkMode } from '../../bin/lib/network-mode.js';
+import { parseOutline } from '../../bin/lib/outline-parse.js';
+import { outlineMdHash } from '../../bin/lib/outline-read.js';
 import type { ProposedOutline } from '../../bin/lib/outline-store.js';
 import { recordReviseOutcome } from '../../bin/lib/revise-outcome.js';
 import type { AttentionCode } from '../../bin/lib/router.js';
@@ -35,6 +38,27 @@ export const SECTIONS = [{ n: 1, slug: 'intro' }, { n: 2, slug: 'body' }];
 /** The head of an OUTLINE.md table, and the one entry of every bibliography here. */
 export const OUTLINE_HEAD = '| # | slug | title | depends_on | word target | assigned_sources |\n| --- | --- | --- | --- | --- | --- |\n';
 export const A2020 = '@article{a2020, title={A}, author={Doe, Jane}, year={2020}, doi={10.1000/a}}\n';
+
+/**
+ * OUTLINE.md and the OUTLINE.json that goes with it, as an approved outline
+ * leaves them: the table is the user's own, taken in as it stands. A paper
+ * with only the table is one whose table nobody has approved yet, which inside
+ * Claude Code is put to the user as a question before anything is planned.
+ */
+export function writeApprovedOutline(pdir: string, md: string): void {
+  const parsed = parseOutline(md);
+  writeFileSync(join(pdir, 'OUTLINE.md'), md);
+  writeFileSync(join(pdir, 'OUTLINE.json'), `${JSON.stringify({
+    $schemaVersion: 1,
+    title: parsed.paper_title || 'Paper',
+    thesis: '',
+    sections: parsed.sections.map((s) => ({
+      n: s.n, slug: s.slug, title: s.title, purpose: '', depends_on: s.depends_on, word_target: s.estimated_word_count,
+      assigned_sources: s.assigned_sources, counterargument: false, dir: `${String(s.n).padStart(2, '0')}-${s.slug}`,
+    })),
+    outline_md_sha256: outlineMdHash(md),
+  }, null, 2)}\n`);
+}
 
 export interface SectionSpec {
   status: string;
@@ -57,7 +81,7 @@ export function paper(specs: Partial<Record<number, SectionSpec>> = {}): string 
   mkdirSync(pdir, { recursive: true });
   writeFileSync(join(pdir, 'STATE.json'), JSON.stringify({ $schemaVersion: 2, paperId: 'paper-stages', createdAt: new Date().toISOString(), sections: SECTIONS }));
   writeFileSync(join(pdir, 'RESEARCH.md'), '# Research\n');
-  writeFileSync(join(pdir, 'OUTLINE.md'), OUTLINE_HEAD + SECTIONS.map((s) => `| ${s.n} | ${s.slug} | ${s.slug} | | 300 | a2020 |`).join('\n') + '\n');
+  writeApprovedOutline(pdir, OUTLINE_HEAD + SECTIONS.map((s) => `| ${s.n} | ${s.slug} | ${s.slug} | | 300 | a2020 |`).join('\n') + '\n');
   writeFileSync(join(pdir, 'CITATIONS.bib'), A2020);
   for (const { n, slug } of SECTIONS) {
     const spec: SectionSpec = specs[n] ?? { status: 'verified' };
@@ -98,9 +122,8 @@ export async function exported(root: string): Promise<string> {
   return root;
 }
 
-/** A folder with a started paper and nothing else (`files` are written into .paper/). */
-export function started(files: Record<string, string> = {}): string {
-  const root = emptyFolder();
+/** A folder with a started paper and nothing else (`files` are written into .paper/), made in `root` when it is given. */
+export function started(files: Record<string, string> = {}, root: string = emptyFolder()): string {
   mkdirSync(join(root, '.paper'), { recursive: true });
   writeFileSync(join(root, '.paper', 'STATE.json'), JSON.stringify({ $schemaVersion: 2, paperId: 'paper-stages', createdAt: new Date().toISOString(), sections: [] }));
   for (const [name, text] of Object.entries(files)) writeFileSync(join(root, '.paper', name), text);
@@ -128,10 +151,15 @@ export const PLANTED = 'zebra-quagga';
 /**
  * The action `next --json` hands out at a stage: a step the engine runs (its
  * verb and arguments), a stop by its code, with the step it sends to a
- * terminal when it sends one, or a question for the user by its gate, with
- * the command at whose prompt a terminal asks it.
+ * terminal when it sends one, a question for the user by its gate, with
+ * the command at whose prompt a terminal asks it, or a model's work by its
+ * role, with the command that does that work in a terminal.
  */
-export type Expected = { run: string[] } | { stop: string; terminal?: string[] } | { gate: string; terminal: string[] };
+export type Expected =
+  | { run: string[] }
+  | { stop: string; terminal?: string[] }
+  | { gate: string; terminal: string[] }
+  | { agent: string; terminal: string[] };
 
 export interface Stage {
   name: string;
@@ -150,6 +178,18 @@ export interface Stage {
 }
 
 const noDraft = (status: string): string => paper({ 1: { status, draft: null, record: null } });
+
+/**
+ * `root` with what a drafter of section 1 is asked from: its bibliography in
+ * LIBRARY.json, as research leaves it, and a plan with the section's title,
+ * as planning writes one.
+ */
+export async function readyToDraft(root: string): Promise<string> {
+  await updateLibrary(root, (lib, at) => importBibliography(lib, A2020, at, 'CITATIONS.bib'));
+  const plan = join(sectionFolder(root, 1), 'PLAN.md');
+  writeFileSync(plan, readFileSync(plan, 'utf8').replace('\nslug: ', '\ntitle: Introduction\nslug: '));
+  return root;
+}
 const unresolved = (...citations: Array<{ citekey?: string; reason: string; retryable?: boolean }>): string =>
   paper({ 1: { status: 'failed', record: { citations: citations.map((c) => ({ citekey: 'a2020', verdict: 'UNRESOLVED' as const, ...c })) } } });
 
@@ -340,6 +380,8 @@ export const ATTENTION_STAGES: Record<Exclude<AttentionCode, 'router_error'>, Om
     name: 'an outline row that is not valid',
     build: () => {
       const root = paper();
+      // A table that was never taken in (an edit of one that was is the outline gate's to check): no OUTLINE.json.
+      rmSync(join(root, '.paper', 'OUTLINE.json'));
       // Section 1 depends on a section that is not in the table.
       writeFileSync(join(root, '.paper', 'OUTLINE.md'), `${OUTLINE_HEAD}| 1 | intro | intro | ${PLANTED} | 300 | a2020 |\n| 2 | body | body | | 300 | a2020 |\n`);
       return root;
@@ -418,19 +460,25 @@ const inTerminal = (...step: string[]): Expected => ({ stop: 'role_not_migrated'
 export const JOURNEY: readonly Stage[] = [
   { name: 'no paper yet', build: emptyFolder, expects: inTerminal('new') },
   { name: 'started, no research yet', build: () => started(), expects: inTerminal('research') },
-  { name: 'researched, no outline yet', build: () => started({ 'RESEARCH.md': '# Research\n' }), expects: inTerminal('outline') },
+  { name: 'researched, no outline yet', build: () => started({ 'RESEARCH.md': '# Research\n' }), expects: { agent: 'outline-author', terminal: ['outline'] } },
   {
     name: 'researched, and set to stop after research',
     build: () => started({ 'RESEARCH.md': '# Research\n', 'config.toml': '[project]\ngoal = "learning"\n' }),
     expects: { stop: 'stopped_after_research' },
   },
   { name: 'an older layout, set to stop after research', build: olderLayoutStoppingAfterResearch, expects: { stop: 'stopped_after_research' } },
-  { name: 'a section not planned', build: () => noDraft('stub'), expects: inTerminal('plan', '1') },
-  { name: 'a section planned', build: () => noDraft('planned'), expects: inTerminal('write', '1') },
+  { name: 'a section not planned', build: () => noDraft('stub'), expects: { agent: 'section-planner', terminal: ['plan', '1'] } },
+  { name: 'a section planned', build: () => readyToDraft(noDraft('planned')), expects: { agent: 'section-drafter', terminal: ['write', '1'] } },
   { name: 'a section drafted', build: () => paper({ 1: { status: 'written' } }), expects: { run: ['verify', '1'] } },
   // `plan 1 --force` leaves the draft beside a planned status: that draft is checked, and drafted again only when the author asks.
   { name: 'a section planned again over its draft', build: () => paper({ 1: { status: 'planned', record: null } }), expects: { run: ['verify', '1'] } },
-  { name: 'a section drafted, in a folder with a name longer than any the engine makes', build: draftedUnderLongSlug, expects: { run: ['verify', '1'] } },
+  // A table with a slug that long is the user's own and cannot be taken in: in a terminal the paper goes on from it; inside Claude Code the table is first put to the user, and this one cannot be.
+  {
+    name: 'a section drafted, in a folder with a name longer than any the engine makes',
+    build: draftedUnderLongSlug,
+    expects: { run: ['verify', '1'] },
+    insideClaudeCode: { stop: 'outline_table_unusable' },
+  },
   {
     name: 'a fabricated citation to repair',
     build: () => paper({ 1: { status: 'failed', record: { citations: [{ citekey: 'a2020', verdict: 'FABRICATED', reason: `no record found ${PLANTED}` }] } } }),
@@ -438,8 +486,8 @@ export const JOURNEY: readonly Stage[] = [
   },
   {
     name: 'a placeholder draft to replace',
-    build: () => paper({ 1: { status: 'failed', draft: PLACEHOLDER_DRAFT, record: PLACEHOLDER_RECORD } }),
-    expects: inTerminal('write', '1', '--force'),
+    build: () => readyToDraft(paper({ 1: { status: 'failed', draft: PLACEHOLDER_DRAFT, record: PLACEHOLDER_RECORD } })),
+    expects: { agent: 'section-drafter', terminal: ['write', '1', '--force'] },
   },
   // A registry that did not answer is asked again: the next step is verify, with the network on.
   {

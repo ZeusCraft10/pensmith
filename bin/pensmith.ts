@@ -60,6 +60,7 @@ import {
   canonicalVerb,
   optionBeforeVerbMessage,
   plumbingVerb,
+  typedTargetFlags,
   unknownOptionMessage,
   unknownVerbMessage,
   unknownVerbOptionMessage,
@@ -84,7 +85,7 @@ import { reportFailure } from './lib/failure.js';
 import { isNoLlmMode, noLlmForDryRun } from './lib/placeholder.js';
 import { paperPassedOver, passedOverWords, projectRoot } from './lib/paths.js';
 import { YOLO_HELP_ALL_COMMANDS } from './lib/gates.js';
-import { actionFor, actionWords, stepOfResolved, type Resolved } from './lib/actions/resolve.js';
+import { actionFor, actionWords, checkedWork, stepOfResolved, type Resolved } from './lib/actions/resolve.js';
 
 // CommandDef<any> is intentional here: each real verb declares its own
 // strongly-typed ArgsDef (e.g., doctor declares { json: BooleanArgDef }),
@@ -108,11 +109,12 @@ type AnyCommandDef = CommandDef<any>;
 /**
  * Whether a named step, run with its arguments, would ask a model, so that
  * a dry run inside Claude Code says what the run does there: write always
- * does, and plan is asked with the function its own run refuses by. A verb
- * not listed asks none, or decides it step by step as it runs (outline,
- * research, new: the action stream takes those over one by one).
+ * does, and plan and outline are asked with the function their own run
+ * refuses by. A verb not listed asks none, or decides it step by step as it
+ * runs (research, new: the action stream takes those over one by one).
  */
 const ASKS_MODEL: Partial<Record<Ux02Verb, () => Promise<(args: Record<string, unknown>, root: string) => boolean>>> = {
+  outline: () => import('./cli/outline.js').then((m) => m.asksModel),
   plan: () => import('./cli/plan.js').then((m) => m.asksModel),
   write: async () => () => true,
 };
@@ -401,7 +403,7 @@ function typedSectionNumber(argv: string[]): number | null {
   return tok !== undefined && /^\d+$/.test(tok) ? Number(tok) : null;
 }
 
-/** The --estimate / --yolo projection of what this argv would run. */
+/** The --estimate / --yolo projection of what this argv would run. Rejects with PaperLinkError for a refused read. */
 function estimateFor(argv: string[]): ReturnType<typeof projectEstimate> {
   return projectEstimate({
     paperRoot: projectRoot(),
@@ -420,6 +422,11 @@ function commandWordIndex(argv: string[]): number {
 function firstVerb(argv: string[]): Ux02Verb | null {
   const i = commandWordIndex(argv);
   return i === -1 ? null : canonicalVerb(argv[i] ?? '');
+}
+
+/** The plumbing command the command word names (they have no alias, so it is spelled exactly), or null when it names none. */
+function typedPlumbing(argv: string[]): PlumbingVerb | null {
+  return plumbingVerb(argv[commandWordIndex(argv)] ?? '');
 }
 
 // Section-scoped verbs with a REQUIRED positional section number. When invoked
@@ -532,7 +539,7 @@ async function runDryRun(argv: string[], verb: Ux02Verb | null): Promise<number>
     // as that question; another waits for its own command.
     const decision = resolved.decision ?? (await routeNext(paperRoot));
     if (decision.verb !== verb) return refuseSectionVerb(verb, decision);
-    if (resolved.decision === null && stepOfResolved(resolved)?.verb !== verb) resolved = actionFor(paperRoot, decision);
+    if (resolved.decision === null && stepOfResolved(resolved)?.verb !== verb) resolved = await checkedWork(paperRoot, actionFor(paperRoot, decision));
   }
   const next = describeNext(resolved, tier);
   // The account of what a step reads and writes is kept for the verbs a person can type.
@@ -546,11 +553,14 @@ async function runDryRun(argv: string[], verb: Ux02Verb | null): Promise<number>
   return EXIT_OK;
 }
 
-/** Whether argv is `next --json`, with `--json` read as citty reads it, in any spelling. */
-async function asksForAction(argv: string[]): Promise<boolean> {
-  if (firstVerb(argv) !== 'next') return false;
+/**
+ * The words of `next --json`, read as citty reads them (`--json` in any
+ * spelling); null for another command, or for `next` without --json.
+ */
+async function nextJsonArgs(argv: string[]): Promise<Record<string, unknown> | null> {
+  if (firstVerb(argv) !== 'next') return null;
   const args = parseArgs(argv.slice(commandWordIndex(argv) + 1), await verbArgsDef('next')) as Record<string, unknown>;
-  return args['json'] === true;
+  return args['json'] === true ? args : null;
 }
 
 /**
@@ -565,11 +575,10 @@ async function asksForAction(argv: string[]): Promise<boolean> {
  * changes nothing.
  */
 async function actionStreamProblem(argv: string[]): Promise<string | null> {
-  if (firstVerb(argv) !== 'next') return null;
   const typed = hasFlag(argv, 'estimate') ? '--estimate' : hasFlag(argv, 'dry-run') ? '--dry-run' : null;
   if (wantsHelp(argv) && typed !== '--estimate') return null;
   if (typed === null && !isDryRun()) return null;
-  if (!(await asksForAction(argv))) return null;
+  if ((await nextJsonArgs(argv)) === null) return null;
   if (typed === '--estimate') return '--json prints the next step as an action, and --estimate prints a cost projection in its place; give one of them';
   const dryRun = typed ?? 'the PENSMITH_DRY_RUN setting';
   return `--json hands out the next step and records that it did, and ${dryRun} lets nothing be written; ${typed ? 'give one of them' : 'turn it off'}`;
@@ -583,10 +592,14 @@ async function actionStreamProblem(argv: string[]): Promise<string | null> {
  * said it had added the source, and bare `pensmith` started an intake or
  * compiled the home folder's paper. So every verb is refused there with exit
  * 2, naming that paper and why it is not used, except those that start a
- * paper or only look, `next --json` (which hands out this folder's own next
- * step), the usage and the version. `new` and `sketch` go on after one line
- * that names the paper they do not use: starting a paper is the only way to
- * have one below a shared folder. Returns true when it refused.
+ * paper or only look, a plain `next --json` (which hands out this folder's own
+ * next step), the usage and the version. `next --json` with a flag that asks
+ * for a step by name, and `submit`, which hands in the answer to an action of
+ * the paper above, are about a paper and are refused like any other verb: run
+ * here they would answer about a folder that is no paper. `new` and `sketch`
+ * go on after one line that names the paper they do not use: starting a paper
+ * is the only way to have one below a shared folder. Returns true when it
+ * refused.
  */
 async function refuseBelowPassedOver(argv: string[]): Promise<boolean> {
   if (wantsHelp(argv) || hasFlag(argv, 'version')) return false;
@@ -604,11 +617,14 @@ async function refuseBelowPassedOver(argv: string[]): Promise<boolean> {
     process.stderr.write(`pensmith ${verb}: ${passedOverWords(passed)}, so this run is for a separate paper in ${projectRoot()}.\n`);
     return false;
   }
-  if ((verb !== null && LOOK_ONLY_VERBS.has(verb)) || (await asksForAction(argv))) return false;
+  const nextArgs = await nextJsonArgs(argv);
+  if ((verb !== null && LOOK_ONLY_VERBS.has(verb)) || (nextArgs !== null && typedTargetFlags(nextArgs).length === 0)) return false;
+  // The command as typed: a verb, or the plumbing command that has no alias.
+  const named = verb ?? typedPlumbing(argv);
   const remedy = insideClaudeCode()
     ? `Open Claude Code in ${passed.dir} to work on it, or type /pensmith here to start a separate paper.`
     : `Run pensmith in ${passed.dir} to work on it, or \`pensmith new\` here to start a separate paper.`;
-  process.stderr.write(`pensmith${verb === null ? '' : ` ${verb}`}: there is no paper in this folder, and ${passedOverWords(passed)}. ${remedy}\n`);
+  process.stderr.write(`pensmith${named === null ? '' : ` ${named}`}: there is no paper in this folder, and ${passedOverWords(passed)}. ${remedy}\n`);
   process.exitCode = EXIT_REFUSED;
   return true;
 }
@@ -625,7 +641,7 @@ function isUsageError(e: unknown): e is Error {
  */
 async function refuseUsage(argv: string[], e: Error): Promise<void> {
   // The usage of the command typed (a plumbing command or a verb), or of pensmith when none was.
-  const plumbing = plumbingVerb(argv[commandWordIndex(argv)] ?? '');
+  const plumbing = typedPlumbing(argv);
   const verb = firstVerb(argv);
   const cmd = plumbing !== null ? (await PLUMBING_LOADERS[plumbing]()).command : verb !== null ? await loadVerbCommand(verb) : null;
   const usage = cmd === null ? await renderUsage(command) : await renderUsage(cmd, command);
@@ -660,16 +676,20 @@ export async function dispatch(argv: string[] = process.argv.slice(2)): Promise<
  * Run a plumbing command. Its words are read by the rules every command is
  * read by (a flag it does not take is refused, the global flags may come
  * before or after it), and then it is run as it stands. It is the loop's own
- * step, taken wherever the loop runs, so nothing here asks which host this
- * is, routes to a next step, projects a cost or moves an older paper's files.
- * `--help` prints its usage, a dry run says what it would do and runs
- * nothing, and `--estimate` is refused: there is no model call to price.
+ * step, taken wherever the loop runs, so nothing here routes to a next step,
+ * projects a cost or moves an older paper's files. Below a paper the search
+ * passed over it is refused as every verb is (the remedy's words are for the
+ * host it runs in). `--help` prints its usage, a dry run says what it would
+ * do and runs nothing, and `--estimate` is refused: there is no model call to
+ * price.
  */
 async function dispatchPlumbing(verb: PlumbingVerb, argv: string[], wordAt: number): Promise<void> {
   const { command: cmd, dryRun } = await PLUMBING_LOADERS[verb]();
   const argsDef = await argsDefOf(cmd);
   const read = await readCommandWords(verb, argv, wordAt, () => Promise.resolve(argsDef));
   if (read === null) return;
+  // Below a paper the search passed over, as for every verb: before anything is read, written or described.
+  if (await refuseBelowPassedOver(argv)) return;
   const { globals, words } = read;
   if (wantsHelp(words)) {
     process.stdout.write(`${await renderUsage(cmd, command)}\n`);
@@ -782,9 +802,10 @@ async function dispatchArgv(argv: string[]): Promise<void> {
 
   // (c) H1 / C2-H1 YOLO CAP PRE-FLIGHT — runs WHENEVER --yolo is present for a
   //     COST-INCURRING execution (write/plan/verify/research/compile/done/revise,
-  //     next/resume, and bare invocation). projectEstimate is guarded against ALL
-  //     load errors, so a paper-less dir / corrupt STATE.json sees an empty
-  //     estimate.
+  //     next/resume, and bare invocation). projectEstimate is guarded against
+  //     every load error but a refused read (PaperLinkError), so a paper-less
+  //     dir / corrupt STATE.json sees an empty estimate; a refused read
+  //     propagates and dispatch() refuses it with exit 2.
   //
   //     Audit #24: a no-cost verb (NO_COST_VERBS) and the --estimate
   //     preview incur NO model/network cost, so the cap must NOT hard-refuse them

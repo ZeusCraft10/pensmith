@@ -17,7 +17,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { issueAgentAction } from '../bin/lib/actions/store.js';
 import { numberOutline, writeOutline } from '../bin/lib/outline-store.js';
@@ -159,10 +159,13 @@ test('re-doing section 3 of 5 (verify, plan --revise, write --force, verify) cha
   const draft3 = join(paper, 'sections', '03-genomes', 'DRAFT.md');
   writeFileSync(draft3, `${readFileSync(draft3, 'utf8').trimEnd()} A later study agrees [@smith2024attention].\n`);
 
-  // The paper's own logs grow with every step; nothing else outside section 3 may change.
+  // The paper's own logs grow with every step. Section 3 has three folders of
+  // its own: its files, the work folders of the drafts asked for it, and the
+  // engine's records of those requests. Nothing else may change.
   const LOGS = new Set(['COSTS.jsonl', 'SESSION.log', 'EGRESS.log', 'ACTIONS.log', 'APPROVALS.log']);
+  const SECTION_3 = [join('sections', '03-genomes'), join('work', 'sections', '03-genomes'), join('actions', 'sections', '03-genomes')];
   const outside = (): Map<string, string> =>
-    new Map([...fileHashes(paper)].filter(([p]) => !p.startsWith(join('sections', '03-genomes')) && !LOGS.has(p)));
+    new Map([...fileHashes(paper)].filter(([p]) => !SECTION_3.some((dir) => p.startsWith(dir + sep)) && !LOGS.has(p)));
   const before = outside();
   assert.ok([...before.keys()].some((p) => p.startsWith(join('sections', '04-mass'))), 'the other sections are part of the snapshot');
 
@@ -183,6 +186,9 @@ test('re-doing section 3 of 5 (verify, plan --revise, write --force, verify) cha
   const record = JSON.parse(readFileSync(join(paper, 'sections', '03-genomes', 'VERIFICATION.json'), 'utf8')) as { status: string };
   assert.equal(record.status, 'verified');
   assert.ok(existsSync(join(paper, 'sections', '03-genomes', 'DRAFT.md.bak')), 'write --force kept the earlier draft');
+  // The draft was asked for as an action of section 3's own, and its record is kept under section 3's name.
+  const records = readdirSync(join(paper, 'actions', 'sections', '03-genomes'));
+  assert.equal(records.filter((f) => /^section-drafter-03-genomes-[0-9a-f]{8}\.json$/.test(f)).length, 2, `drafted twice: ${records.join(', ')}`);
 });
 
 test('the scripted CLI does not inherit the shell\'s cost cap, contact email or OpenAI key', async () => {

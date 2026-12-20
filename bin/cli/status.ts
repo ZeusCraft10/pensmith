@@ -41,8 +41,10 @@ import { PaperLinkError } from '../lib/atomic-write.js';
 import { insideClaudeCode } from '../lib/host.js';
 import { gateStep, listGates, type CapturedBy, type GateName, type GateRecord } from '../lib/gates.js';
 import { gateAppliesNow } from '../lib/gate-binding.js';
+import { isTableDecision } from '../lib/outline-gate.js';
 import { capturedByOf, readApprovals } from '../lib/approvals.js';
-import { isEngineSlug } from '../lib/actions/attention.js';
+import { isEngineSlug, workWhere } from '../lib/actions/attention.js';
+import { allActionRecords } from '../lib/actions/store.js';
 import { actionStep, actionWords } from '../lib/actions/resolve.js';
 import { typedStep } from '../lib/dry-run.js';
 
@@ -67,7 +69,7 @@ const APPROVALS_SHOWN: ReadonlyArray<[GateName, string]> = [
 function waitingWords(g: GateRecord): string {
   switch (g.gate) {
     case 'outline':
-      return 'a proposed outline waits for your approval';
+      return isTableDecision(g) ? 'a table of sections in OUTLINE.md waits for your approval' : 'a proposed outline waits for your approval';
     case 'research-scope':
       return 'a choice of search scope waits for you';
     case 'research-candidates':
@@ -92,6 +94,18 @@ function waitingLines(paperRoot: string, terminal: boolean): string[] {
       : ` — answer at the prompt of ${typedStep(gateStep(g))}, or with \`pensmith gate answer ${g.ref} <option>\``;
     return `    ${g.id}: ${what}${stale}${how}`;
   })];
+}
+
+/**
+ * The lines for each agent action that is open: handed out and not answered
+ * yet. A user who stopped between the two is told what is open. Its role, its
+ * section and its attempt: nothing a model wrote, and no path.
+ */
+function openWorkLines(paperRoot: string): string[] {
+  // Work issued in the same moment stays in the order it was found: the paper's own, then each section's.
+  const open = allActionRecords(paperRoot).filter((r) => r.status === 'open').sort((a, b) => a.issued_at.localeCompare(b.issued_at));
+  if (open.length === 0) return [];
+  return ['  open work:', ...open.map((r) => `    ${r.role} for ${workWhere(r.section)}, attempt ${r.attempt} of ${r.max_attempts}`)];
 }
 
 /** The lines for how the last approval of the outline, the scope, the sources and the export was given; none when there is none. */
@@ -207,14 +221,14 @@ export const statusCommand = defineCommand({
         lines.push(`    §${n} ${slug}: ${cell}`);
       }
     }
-    lines.push(...waitingLines(paperRoot, !inside), ...approvalLines(paperRoot));
+    lines.push(...waitingLines(paperRoot, !inside), ...openWorkLines(paperRoot), ...approvalLines(paperRoot));
 
     if (inside) {
       // The step `next --json` hands out, in the stream's words.
       const { action } = await resolveNext(paperRoot, { quiet: true });
       lines.push(`  next: ${actionStep(action)}`, `  why: ${actionWords(action)}`);
       process.stdout.write(lines.join('\n') + '\n');
-      return { ok: true, next: action.type === 'run' ? action.verb : action.type };
+      return { ok: true, next: action.type === 'run' ? action.verb : action.type === 'pending_agent' ? 'agent' : action.type };
     }
 
     // resolveNextAction NEVER throws (C4/C5-HIGH); surface the next action.

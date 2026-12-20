@@ -9,6 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
+import { paperActionsLog } from '../../bin/lib/paths.js';
 
 export interface FilesUnderOptions {
   /** Keep a file when this returns true for its name. Default: every file. */
@@ -37,6 +38,11 @@ export function fileHashes(dir: string): Map<string, string> {
   return new Map(filesUnder(dir).map((f) => [path.relative(dir, f), createHash('sha256').update(readFileSync(f)).digest('hex')]));
 }
 
+/** The paths in `after` (a `fileHashes` map) that are new or whose bytes differ from `before`'s, with forward slashes, sorted. */
+export function changedFiles(before: ReadonlyMap<string, string>, after: ReadonlyMap<string, string>): string[] {
+  return [...after].filter(([p, h]) => before.get(p) !== h).map(([p]) => p.split(path.sep).join('/')).sort();
+}
+
 /** The output of `git ls-tree -r`, as each file's path mapped to its mode (`100755`). */
 export function treeModes(listing: string): Map<string, string> {
   return new Map(listing.split('\n').map((line) => {
@@ -55,4 +61,10 @@ export function gitIgnored(root: string, file: string): boolean {
   const r = spawnSync('git', ['check-ignore', '-q', '--no-index', path.relative(root, file)], { cwd: root, encoding: 'utf8' });
   if (r.status !== 0 && r.status !== 1) throw new Error(`git check-ignore failed (${r.status}): ${r.stderr}`);
   return r.status === 0;
+}
+
+/** The lines of the paper's ACTIONS.log at `root`, parsed; none when there is no log. */
+export function actionLines(root: string): Array<Record<string, unknown>> {
+  const file = paperActionsLog(root);
+  return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>) : [];
 }

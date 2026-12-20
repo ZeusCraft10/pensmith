@@ -20,17 +20,18 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { INSIDE_CLAUDE_CODE } from './lib/cli-env.js';
 import { runCli, startedPaper } from './lib/export-fixture.js';
 import { fileHashes } from './lib/files.js';
 import { hookInput, runHook } from './lib/hook.js';
 import { INTAKE_ANSWERS, INTAKE_ANSWERS_JSON } from './lib/intake-answers.js';
-import { paper } from './lib/paper-stages.js';
+import { asAnotherUser, STATE } from './lib/paper-layouts.js';
+import { JOURNEY, paper } from './lib/paper-stages.js';
 
 function tmp(prefix: string): string {
   return mkdtempSync(join(tmpdir(), `pensmith-root-${prefix}-`));
 }
 
-const STATE = JSON.stringify({ $schemaVersion: 2, paperId: 'the-root-paper', createdAt: '2026-01-01T00:00:00.000Z' }) + '\n';
 const CONFIG = '[project]\ncitation_style = "apa"\n';
 
 /** A paper folder with STATE.json and config.toml in .paper/, and the subfolders `subs` in it. */
@@ -55,7 +56,7 @@ test('status from a subfolder of a paper reports that paper', () => {
   const root = handPaper(join('notes', 'drafts'));
   const r = runCli(['status'], join(root, 'notes', 'drafts'));
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.match(r.stdout, /paper: the-root-paper/);
+  assert.match(r.stdout, /^ {2}paper: p$/m);
 });
 
 test('a verb run from inside .paper/ works on the paper and moves none of its files', () => {
@@ -63,7 +64,7 @@ test('a verb run from inside .paper/ works on the paper and moves none of its fi
   for (const cwd of [join(root, '.paper'), join(root, '.paper', 'sections', '01-intro')]) {
     const r = runCli(['status'], cwd);
     assert.equal(r.status, 0, `${cwd}\n${r.stdout}${r.stderr}`);
-    assert.match(r.stdout, /paper: the-root-paper/);
+    assert.match(r.stdout, /^ {2}paper: p$/m);
     assert.equal(existsSync(join(root, '.paper', '.paper')), false, 'no .paper/.paper/ was made');
     assert.equal(readFileSync(join(root, '.paper', 'STATE.json'), 'utf8'), STATE, 'STATE.json stayed where it was');
     assert.equal(readFileSync(join(root, '.paper', 'config.toml'), 'utf8'), CONFIG, 'config.toml stayed where it was');
@@ -304,15 +305,6 @@ test('a verified paper in the home folder is not compiled from a folder below it
   assert.match(own.stdout, /paper: paper-stages/);
 });
 
-/** The CLI run as another user: every folder the test made belongs to someone else (tests/lib/fake-uid.mjs). */
-function asAnotherUser(): Record<string, string> {
-  const preload = new URL('./lib/fake-uid.mjs', import.meta.url).href;
-  return {
-    NODE_OPTIONS: [process.env['NODE_OPTIONS'], `--import ${preload}`].filter(Boolean).join(' '),
-    PENSMITH_TEST_FAKE_UID: String(process.getuid!() + 1),
-  };
-}
-
 test('a paper above that belongs to another user is named, and nothing but new starts a second paper below it', { skip: process.platform === 'win32' ? 'Windows has no user ids' : false }, () => {
   const thesis = paper();
   const notes = join(thesis, 'notes');
@@ -396,3 +388,77 @@ test('a first new that stopped at its model step leaves a paper a subfolder find
   assert.ok(status.stdout.includes(`the paper in ${realpathSync(p)}`), `status names the paper\n${status.stdout}`);
   assert.doesNotMatch(status.stdout, /no active paper/, status.stdout);
 });
+
+// ---- a request for a particular step, and a submit, below a paper the search passed over ----
+//
+// `next --json` with no flag is the one command that goes on there: it hands
+// out the next step of the folder it runs in, and starts no second paper. The
+// flags that ask for a named step (`--redo`, `--retry`) and `submit`, which
+// hands in an answer to an action of the paper above, are about that paper,
+// and a run below it that answered them would answer about a folder that is
+// no paper.
+
+/**
+ * The work a paper's open action is for, and the stage of the journey whose
+ * paper hands it out: a section's draft or plan, and the outline, which is the
+ * paper's own work and has no section. `submit` takes the action's id and
+ * nothing of its role, so a refusal that looked at the role would pass for one
+ * kind of work only.
+ */
+const OPEN_WORK = [
+  { who: 'the drafter', stage: 'a section planned', role: 'section-drafter' },
+  { who: 'the planner', stage: 'a section not planned', role: 'section-planner' },
+  { who: 'the outline author', stage: 'researched, no outline yet', role: 'outline-author' },
+] as const;
+
+/** A paper at `work`'s stage, and the id of the action handed out for it from the paper's own folder, run with `envFor(root)`. */
+async function paperWithAnOpenAction({ stage, role }: (typeof OPEN_WORK)[number], envFor: (root: string) => Record<string, string>): Promise<{ root: string; id: string }> {
+  const at = JOURNEY.find((s) => s.name === stage);
+  assert.ok(at, `the journey has the stage ${stage}`);
+  const root = await at.build();
+  const issued = runCli(['next', '--json'], root, { ...envFor(root), ...INSIDE_CLAUDE_CODE, PENSMITH_NO_LLM: '' });
+  assert.equal(issued.status, 0, issued.stdout + issued.stderr);
+  const action = (JSON.parse(issued.stdout) as { action: { type: string; id: string; role?: string } }).action;
+  assert.equal(action.type, 'agent', issued.stdout);
+  assert.equal(action.role, role, issued.stdout);
+  return { root, id: action.id };
+}
+
+// The paper above is the home folder's own, or the CLI takes itself for someone else, which leaves the paper above not its user's.
+for (const [owner, why, envOf] of [
+  ['the home folder', 'it is the home folder’s own', (root: string) => ({ HOME: root, USERPROFILE: root })],
+  ['another user', 'it belongs to another user', () => asAnotherUser()],
+] as const) {
+  for (const work of OPEN_WORK) {
+    test(`a request for a named step and a submit are refused below a paper the search passed over (${owner}) that has ${work.who}'s work open, in both tiers, as every other verb is`, { skip: owner === 'another user' && process.platform === 'win32' ? 'Windows has no user ids' : false }, async () => {
+      const { root, id } = await paperWithAnOpenAction(work, envOf);
+      const env = envOf(root);
+      const below = join(root, 'np', 'sub');
+      mkdirSync(below, { recursive: true });
+      const before = fileHashes(join(root, '.paper'));
+      // Every request is run in both tiers: a branch that handled one flag or `submit --dry-run` ahead of the refusal, for one host only, would answer about a folder that is no paper.
+      // Only the remedy the refusal ends with is the host's own.
+      const dir = realpathSync(root);
+      const requests = [['next', '--json', '--retry'], ['next', '--json', '--redo', '1'], ['next', '--json', '--replan', '1'], ['next', '--json', '--ack', '1', 'a2020'], ['submit', id], ['submit', id, '--dry-run']];
+      for (const [tier, host, remedy] of [
+        ['in a terminal', {}, `Run pensmith in ${dir} to work on it`],
+        ['inside Claude Code', INSIDE_CLAUDE_CODE, `Open Claude Code in ${dir} to work on it`],
+      ] as const) {
+        for (const args of requests) {
+          const label = `${tier}: pensmith ${args.join(' ')}`;
+          const r = runCli([...args], below, { ...env, ...host, PENSMITH_NO_LLM: '' });
+          assert.equal(r.status, 2, `${label}\n${r.stdout}${r.stderr}`);
+          assert.equal(r.stdout, '', `${label}: nothing on stdout\n${r.stdout}`);
+          assert.ok(r.stderr.includes(`the paper in ${dir} is not used from folders below it (${why})`), `${label}: the refusal names the paper above and why\n${r.stderr}`);
+          assert.ok(r.stderr.includes(remedy), `${label}: the remedy is the host's own\n${r.stderr}`);
+          assert.equal(existsSync(join(below, '.paper')), false, `${label}: no paper was started below`);
+        }
+      }
+      assert.deepEqual(fileHashes(join(root, '.paper')), before, 'nothing in the paper above changed');
+      // The plain request goes on as before: it hands out this folder's own next step.
+      const plain = runCli(['next', '--json'], below, { ...env, ...INSIDE_CLAUDE_CODE, PENSMITH_NO_LLM: '' });
+      assert.equal(plain.status, 0, plain.stdout + plain.stderr);
+      assert.notEqual(realpathSync((JSON.parse(plain.stdout) as { paper: string }).paper), realpathSync(root), `next --json took the paper above\n${plain.stdout}`);
+    });
+  }
+}

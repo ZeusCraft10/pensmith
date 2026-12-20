@@ -60,7 +60,14 @@ the kind of stop) and the folder name of the section it is about. A decision
 handed out to you as a question writes a line that names only which decision
 was asked (`{"type":"gate","id":"export"}`), never the question's words. It also
 says whether a model provider's API key variable was set, and never the
-value of the key. No text of the paper and no message is written there.
+value of the key. Work handed to a model, such as drafting a section, writes
+lines of its own, inside Claude Code and in a terminal alike: one each time
+the work is handed out (the work's id, the kind of work and which attempt it
+is), and one when an answer to it is handed in, which says whether the answer
+was accepted, refused, or not used because the paper changed under it, how
+many problems a refused answer had, and for an accepted answer a hash of the
+request it answered. No text of the paper, no word of an answer and no
+message is written there.
 
 Each paper also keeps a list of the approvals it was given, in
 `.paper/APPROVALS.log`: an approved outline, a chosen search scope, the

@@ -140,8 +140,9 @@ export interface DrafterRequest {
  * none is made. `force` lets a section that is already drafted be drafted
  * again. `answering` says the request is read again for an answer to an
  * action already issued: the section is then `writing` for that action, and
- * a draft in its folder may be the action's own, saved before its save was
- * cut short, not one to keep. Reads files only.
+ * a draft in its folder is not one to keep while the answer is checked, so
+ * that submit refuses an answer file that is missing, empty or a link, and
+ * leaves the action open, instead of ending it as stale. Reads files only.
  */
 export async function drafterRequest(
   paperRoot: string,
@@ -161,7 +162,11 @@ export async function drafterRequest(
   }
   const status = plan?.frontmatter.status ?? 'stub';
   // DRAFT.md is read whatever the status: a link out of .paper/ in it stops
-  // the request here, before a forced one is built and sent.
+  // the request here, before a forced one is built and sent. The reader
+  // (sectionDraftIsAuthors) already leaves out the draft of an open action
+  // whose answer is written. While an answer is being handed in to a writing
+  // section the draft is also left out, so submit refuses a missing, empty or
+  // linked answer file and leaves the action open, instead of ending it as stale.
   const hasDraft = sectionDraftIsAuthors(paperRoot, n, slug) && !(answering && status === 'writing');
   const refusal = draftRefusal(n, status, force, hasDraft);
   if (refusal !== null) return { refused: { ...refusal, reason: `${refusal.reason}.` } };

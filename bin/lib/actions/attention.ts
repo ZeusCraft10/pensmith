@@ -55,6 +55,11 @@ export function sectionWords(n: number, slug: string): string {
   return isEngineSlug(slug) ? `section ${n} (${slug})` : `section ${n}`;
 }
 
+/** Where work is, as a sentence names it: the section (sectionWords), or the paper as a whole for no section. */
+export function workWhere(section: { n: number; slug: string } | null): string {
+  return section === null ? 'the paper' : sectionWords(section.n, section.slug);
+}
+
 /** How many keys a message names before it only counts the rest. */
 const KEYS_SHOWN = 5;
 
@@ -79,12 +84,19 @@ export function whereAmI(): UserCan {
   return { say: 'where am I', verb: 'status', args: [], where: 'here' };
 }
 
-function redo(n: number): UserCan {
+/** Ask for section `n` to be drafted again. */
+export function redo(n: number): UserCan {
   return { say: `redo section ${n}`, verb: 'next', args: ['--json', '--redo', String(n)], where: 'here' };
 }
 
-function replan(n: number): UserCan {
+/** Ask for section `n` to be planned again. */
+export function replan(n: number): UserCan {
   return { say: `plan section ${n} again`, verb: 'next', args: ['--json', '--replan', String(n)], where: 'here' };
+}
+
+/** Ask for work that failed to be tried again, from its first attempt. */
+export function retry(): UserCan {
+  return { say: 'try again', verb: 'next', args: ['--json', '--retry'], where: 'here' };
 }
 
 function keepRetracted(n: number, key: string): UserCan {

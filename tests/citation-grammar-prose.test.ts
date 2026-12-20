@@ -202,6 +202,104 @@ test('quotes: guillemets, low-high quotes, single guillemets and corner brackets
   }
 });
 
+test('quotes: quotation marks typed as character references are quotation marks, and the words between them are read decoded', () => {
+  // Pandoc prints each reference as the mark itself, so the export shows a
+  // quotation there whatever the draft typed.
+  for (const [open, close] of [
+    ['&ldquo;', '&rdquo;'],
+    ['&#8220;', '&#8221;'],
+    ['&#x201C;', '&#x201D;'],
+    ['&#X201c;', '&#x201d;'],
+    ['&quot;', '&quot;'],
+    ['&laquo; ', ' &raquo;'],
+    ['&bdquo;', '&ldquo;'],
+    ['&lsquo;', '&rsquo;'],
+    // A reference may stand for either mark of a pair whose other is typed.
+    ['“', '&rdquo;'],
+    ['&ldquo;', '”'],
+  ] as const) {
+    const md = `Its authors concluded that ${open}${Q}${close} [@islands, p. 2].`;
+    assert.deepEqual(quotes(md), [[Q, ['islands']]], md);
+    const [q] = findQuotes(md);
+    assert.equal(md.slice(q!.start, q!.end), `${open}${Q}${close}`.trim(), `${md}: the quotation's span is its marks as typed`);
+  }
+  // A reference inside the words is decoded as well, and an apostrophe typed
+  // as one before a letter closes nothing.
+  assert.deepEqual(
+    quotes('They wrote &ldquo;a famous construction due to Horton&rsquo;s method fails&rdquo; [@islands].'),
+    [['a famous construction due to Horton’s method fails', ['islands']]],
+  );
+  // Two quotations in one paragraph, with marks of differing widths.
+  assert.deepEqual(
+    quotes(`First &#x201C;${Q}&rdquo; [@a], then &ldquo;${Q} again&#8221; [@b].`),
+    [[Q, ['a']], [`${Q} again`, ['b']]],
+  );
+});
+
+test('quotes: a reference to a quotation mark that Pandoc prints as typed, or that is an apostrophe, opens no quotation', () => {
+  for (const md of [
+    // Escaped, Pandoc prints `&ldquo;` as typed.
+    `Its authors concluded that \\&ldquo;${Q}&rdquo; [@islands].`,
+    // In a code span.
+    `Its authors concluded that \`&ldquo;${Q}&rdquo;\` [@islands].`,
+    // `&amp;` is the ampersand, and the rest is text.
+    `Its authors concluded that &amp;ldquo;${Q}&amp;rdquo; [@islands].`,
+    // Apostrophes.
+    'They don&rsquo;t agree, and the authors&rsquo; data hold for every lattice point [@islands].',
+    'The authors&rsquo; claim and the editors&#8217; view hold for every lattice point [@islands].',
+    // A name HTML does not define is no mark.
+    `Its authors concluded that &lquote;${Q}&rquote; [@islands].`,
+  ]) {
+    assert.deepEqual(quotes(md), [], md);
+  }
+});
+
+test('quotes: a single mark typed as a character reference holds no quotation open after it, as Pandoc opens none there', () => {
+  // Pandoc opens a quotation at a typed `‘` before a clipped word or a
+  // decade, and may hold one open whose closer stands inside emphasis; then
+  // a `'` after emphasis is read as opening a quotation. At a reference it
+  // opens none, so that `'` is an apostrophe, as with no mark before it, and
+  // the one quotation read is the one from the mark to its closer.
+  const tail = "*Nature*'s editors said it helped all of the authors' work [@k].";
+  const said = "em at the fair, and *Nature*'s editors said it helped all of the authors";
+  assert.deepEqual(quotes(`We met &lsquo;${said}' work [@k].`).map(([text]) => text), [said]);
+  assert.deepEqual(quotes(`In the 90s the ${tail}`), []);
+  assert.deepEqual(
+    quotes(`He wrote &lsquo;the *first&rsquo; step* was hard, and ${tail}`).map(([text]) => text),
+    ['the *first'],
+    'the quotation that closes inside emphasis is read, and nothing after it',
+  );
+  // Typed, the mark may open a quotation Pandoc holds open, so the `'` after
+  // emphasis opens one the grammar checks.
+  assert.deepEqual(quotes(`We met ‘em at the fair, and ${tail}`).map(([text]) => text), ['s editors said it helped all of the authors']);
+});
+
+test('quotes: an opening single mark typed as a reference is read before a clipped word, where a typed apostrophe is not', () => {
+  // `&lsquo;` is the opening mark the author chose (`&rsquo;` is the
+  // apostrophe), and the export prints it as one. The quotation from it to
+  // its closer is read, so that words made up after a clipped word cannot
+  // pass for prose; the same word after a typed `'` or a reference to the
+  // straight one is an apostrophe.
+  const words = 'n points in the plane contains either ℓ collinear points';
+  for (const open of ['&lsquo;', '&#8216;', '&#x2018;']) {
+    assert.deepEqual(quotes(`The authors write ${open}${words}' [@k].`), [[words, ['k']]], open);
+  }
+  for (const [md, text] of [
+    [`&lsquo;Tis said in the U.S.'${Q}' [@k].`, `Tis said in the U.S.'${Q}`],
+    [`He wrote &lsquo;em *first step*'${Q}' work [@k].`, `em *first step*'${Q}`],
+    [`In the &#8216;90s the authors' work [@k] says ${Q}.`, '90s the authors'],
+  ] as const) {
+    assert.deepEqual(quotes(md).map(([found]) => found).slice(0, 1), [text], md);
+  }
+  for (const md of [
+    `The authors write 'n points in the plane contains either' [@k].`,
+    `Read &rsquo;em and &rsquo;Tis as written, and the &rsquo;90s ${Q} [@k].`,
+    `Read &#39;em and &apos;Tis as written [@k].`,
+  ]) {
+    assert.deepEqual(quotes(md), [], md);
+  }
+});
+
 test('quotes: a block quote in a list item, at any marker, is a block quotation', () => {
   assert.deepEqual(quotes(`- > ${Q} [@k]\n`), [[Q, ['k']]]);
   assert.deepEqual(quotes(`1. > ${Q} [@k]\n`), [[Q, ['k']]]);
@@ -309,6 +407,36 @@ test("quotes: a ' after a * or $ that Pandoc does not read as closing emphasis o
   ]) {
     assert.deepEqual(quotes(md), [], md);
   }
+});
+
+test("quotes: a quotation in the prefix or suffix of a cluster inside a quotation is read too, and its words are not the outer quotation's", () => {
+  // The outer quotation's checked text leaves out each cluster's own words,
+  // so nothing else reads them: the quotation in a suffix is the cluster's.
+  for (const [open, close, markOpen, markClose] of [
+    ['“', '”', '"', '"'],
+    ['"', '"', '"', '"'],
+    ['"', '"', "'", "'"],
+    ['‘', '’', '"', '"'],
+    ['“', '”', '«', '»'],
+    ['«', '»', '"', '"'],
+    ['“', '”', '“', '”'],
+    ['&ldquo;', '&rdquo;', '"', '"'],
+    ['&lsquo;', "'", '"', '"'],
+  ] as const) {
+    const md = `The authors write ${open}Abel showed [@k, p. 2, ${markOpen}${Q}${markClose}] by the result${close} here.`;
+    assert.deepEqual(quotes(md), [['Abel showed by the result', ['k']], [Q, ['k']]], md);
+  }
+  // A quotation in a prefix and one in a suffix, and a cluster whose own words quote nothing. The outer quotation goes to the last cluster in it.
+  assert.deepEqual(
+    quotes(`“See [see "${Q}" in @a, p. 2] and [@k] and [@b; @k, p. 4, 'x y z'] here”`),
+    [['See and and here', ['b', 'k']], [Q, ['a']], ['x y z', ['b', 'k']]],
+  );
+  // A mark in a suffix that no mark in it closes reads nothing, and a quotation after the outer one is its own.
+  assert.deepEqual(quotes(`“Abel showed [@k, p. 2, "unclosed] by the result” and "${Q}" [@k].`), [['Abel showed by the result', ['k']], [Q, ['k']]]);
+  // What a suffix's clipped word holds open is not held after the quotation it is in.
+  assert.deepEqual(quotes(`“Abel [@k, 'em words] more” and *Nature*'s editors said it helped all of the authors' work [@k].`), [['Abel more', ['k']]]);
+  // The quotation in a block quote's citation is read as it is outside one.
+  assert.deepEqual(quotes(`> Said “Abel showed [@k, p. 2, "${Q}"] by the result” here.\n`).map(([, k]) => k), [['k'], ['k']]);
 });
 
 test("quotes: a quotation inside a cluster's prefix or suffix is attributed to that cluster", () => {
