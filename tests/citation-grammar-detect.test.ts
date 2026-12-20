@@ -292,10 +292,14 @@ test('quotes: only another quotation of ten words or more is a sign, and only wi
   assert.deepEqual(readings(`Prior work [@a] differs; "${Q}", as stated in [@b].`), [[Q, ['b'], []]]);
 });
 
+// How a stop is spelled inside a quotation's words, with the space before it where it is usual.
+const ELLIPSES = [' \u2026', ' ...', ' &hellip;', ' &#8230;'];
+const STOPS = [...ELLIPSES, '.', '!', '?', '&period;'];
+
 test('quotes: a stop inside the words of another quotation ends no sentence, before the quotation or after it', () => {
   // The credit before the quotation stays within reach, so the sentence is as
   // ambiguous as it is without the stop, whichever way the stop is spelled.
-  for (const stop of [' \u2026', ' ...', ' &hellip;', ' &#8230;', '.', '!', '?', '&period;']) {
+  for (const stop of STOPS) {
     for (const words of [`short${stop} Then more words here`, `short${stop} [T]hen more words here`, `one two three four five six seven eight nine ten${stop} Then more words here`]) {
       assert.deepEqual(readings(`@a [p. 1] wrote "${words}" and that "${Q}", as [@b] notes.`).filter(([text]) => text === Q), [[Q, ['a'], ['b']]], words);
     }
@@ -310,7 +314,7 @@ test('quotes: a stop inside the words of another quotation ends no sentence, bef
     assert.deepEqual(readings(`@a [p. 1] wrote "short${stop} Then more words here." "${Q}" is what [@b] wrote.`).filter(([text]) => text === Q), [[Q, ['b'], []]], stop);
   }
   // An ellipsis outside any quotation ends the sentence, as a full stop does.
-  for (const stop of [' \u2026', ' ...', ' &hellip;', ' &#8230;', '.']) {
+  for (const stop of [...ELLIPSES, '.']) {
     assert.deepEqual(readings(`@a [p. 1] said${stop} And then "${Q}", as [@b] notes.`).filter(([text]) => text === Q), [[Q, ['b'], []]], stop);
   }
 });
