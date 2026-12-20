@@ -35,7 +35,7 @@ function tableOf(doc: Record<string, unknown>, table: string): Record<string, un
 }
 
 /** Where and why smol-toml refused the text: its first line, with the line and column it gives. */
-function parseDetail(err: unknown): string {
+export function parseDetail(err: unknown): string {
   const e = err as { message?: unknown; line?: unknown; column?: unknown };
   const first = String(e.message ?? err).split('\n')[0]!.replace(/^Invalid TOML document:\s*/i, '');
   const at = typeof e.line === 'number' && typeof e.column === 'number' ? `line ${e.line}, column ${e.column}: ` : '';

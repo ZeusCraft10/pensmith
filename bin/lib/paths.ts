@@ -134,17 +134,36 @@ export function homeDirs(env: NodeJS.ProcessEnv = process.env): string[] {
 }
 
 /**
+ * `p` made absolute and resolved through symlinks. It throws where `p` cannot
+ * be resolved, which a caller that trusts the answer must not mistake for a
+ * path that stays where it is (realPath gives that).
+ */
+export function realPathStrict(p: string): string {
+  return realpathSync.native(path.resolve(p));
+}
+
+/**
  * `p` made absolute and, where it exists, resolved through symlinks, so two
  * spellings of one file or folder compare equal. A path that does not exist
  * comes back absolute only.
  */
 export function realPath(p: string): string {
-  const abs = path.resolve(p);
   try {
-    return realpathSync.native(abs);
+    return realPathStrict(p);
   } catch {
-    return abs;
+    return path.resolve(p);
   }
+}
+
+/**
+ * Whether `p` is `root` or lies beneath it, both absolute and already real,
+ * by the path rules of `api` (the platform's own; a test names the other
+ * one). It asks what `p` is relative to `root`, so a root that ends in its
+ * separator (`/`, `D:\\`) holds every path on it, and `..hidden` is a name.
+ */
+export function isWithin(root: string, p: string, api: Pick<typeof path, 'relative' | 'isAbsolute' | 'sep'> = path): boolean {
+  const rel = api.relative(root, p);
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${api.sep}`) && !api.isAbsolute(rel));
 }
 
 /** Whether `p` is a folder (or a link to one). */

@@ -13,7 +13,10 @@
 //   - a quotation Pandoc reads (a quoted span or a block quote) of as many
 //     words as Pass 3 checks, which no quotation the grammar finds holds,
 //     blocks as UNPARSEABLE, quoting the span and its line: it was never
-//     checked against its source.
+//     checked against its source. So do the words Pandoc prints between
+//     quotation marks it reads no quotation in, though the export shows them
+//     quoted: marks typed as character references (`&ldquo;`, `&quot;`),
+//     guillemets, low-high marks, corner brackets and TeX's quotes.
 // The text Pandoc prints as prose is kept too, so Pass 1 reads every kind
 // of citation typed as text there as the grammar reads the draft: one the
 // grammar did not find, as it read that text differently from Pandoc (as
@@ -33,8 +36,8 @@
 import { tmpdir } from 'node:os';
 import { lastLines, PANDOC_READER, PandocError, runPandoc } from '../pandoc.js';
 import {
-  citedKeys, findCitations, findQuotes, inSorted, mergeRanges, nonProseRanges, OBJECT_MARK, quotationsInPlainMarks, upperBound,
-  type Citation, type PrintedProse, type Quote,
+  citedKeys, findCitations, findQuotes, inSorted, mergeRanges, nonProseRanges, OBJECT_MARK, quotationHolds, quotationsInPlainMarks, upperBound,
+  type Citation, type PlainQuotation, type PrintedProse, type Quote,
 } from '../citation-grammar.js';
 import { decodeEntities } from '../csl-html.js';
 import { ENTITY_NAME } from '../html-entities.js';
@@ -43,16 +46,30 @@ import { checkedWordCount, MIN_SHORT_WORDS } from './quote-match.js';
 import { oneLine } from './verdict-rows.js';
 import type { Pass1Result } from './pass1.js';
 
-/** A quotation Pandoc reads: a quoted span (`Quoted`) or a block quote (`BlockQuote`). */
+/**
+ * A quotation Pandoc reads: a quoted span (`Quoted`) or a block quote
+ * (`BlockQuote`); or one it prints between plain marks, reading none there
+ * (`plain`).
+ */
 export interface PandocQuote {
   block: boolean;
   /** Its words as Pandoc prints them, citations, code, math and notes left out. */
   text: string;
-  /** It stands inside another quotation Pandoc reads, whose words hold its own. */
+  /**
+   * It stands inside another quotation, whose words hold its own: one Pandoc
+   * reads, or, for a quoted span, one it prints between plain marks.
+   */
   nested: boolean;
   /** Up to CONTEXT_WORDS words Pandoc prints right before it and right after it in its block; none for a block quote. */
   before: string[];
   after: string[];
+  /**
+   * Its words stand between quotation marks Pandoc prints as they stand
+   * (PrintedProse's `plainQuotations`). Pandoc does not know it for a
+   * quotation, so a quoted span it reads inside it is nested in it only as
+   * the printed text shows (printedProse's `inPlain`).
+   */
+  plain?: true;
 }
 
 /** A formula of TeX math as Pandoc reads it: passed to TeX as written in a pdf or .tex export. */
@@ -73,6 +90,7 @@ export type PandocReading =
      * of the outer one, or not at all.
      */
     citedWithin: Array<{ key: string; within: string }>;
+    /** The quotations it reads, then those it prints between plain marks (PandocQuote's `plain`). */
     quotes: PandocQuote[];
     images: string[];
     math: PandocMath[];
@@ -133,11 +151,17 @@ const INLINE_ELEMENTS = new Set(['Emph', 'Strong', 'Strikeout', 'Superscript', '
  * and each table's and figure's span are kept, as the grammar reads a draft
  * with them; a note's text is no part of a quotation its mark stands in.
  * Pandoc reads no quotation between guillemets, low-high marks, corner
- * brackets or TeX's quotes and prints the marks as text, so those are paired
- * in the printed text, block by block, by the rules a draft's are.
+ * brackets or TeX's quotes, nor between marks the draft types as character
+ * references, and prints the marks as text, so those are paired in the
+ * printed text, block by block, by the rules a draft's are: each is given
+ * as a quotation of its own (plainQuote), as well. Pandoc does not know a
+ * quoted span (`Quoted`) inside one of those for nested, so each such node
+ * is given too (`inPlain`).
  */
-function printedProse(doc: unknown): PrintedProse {
+function printedProse(doc: unknown): { prose: PrintedProse; plain: PandocQuote[]; inPlain: Set<unknown> } {
   const prose: PrintedProse = { text: '', citationTexts: [], quotations: [], plainQuotations: [], elements: [], tables: [] };
+  // Where each quoted span's node starts and ends, its marks and any note in it included.
+  const quotedSpans = new Map<unknown, readonly [number, number]>();
   // The marker of the list item whose first block is still to come.
   let marker = '';
   let inTable = false;
@@ -203,7 +227,9 @@ function printedProse(doc: unknown): PrintedProse {
       put(t === 'Link' || t === 'Image' ? c[1] : n.c);
       prose.elements.push([start, prose.text.length]);
     } else if (t === 'Quoted') {
+      const start = prose.text.length;
       quotation(() => { prose.text += '“'; put(c[1]); prose.text += '”'; });
+      quotedSpans.set(n, [start, prose.text.length]);
     } else if (t === 'LineBlock') {
       block(() => c.forEach((line, i) => { prose.text += i > 0 ? '\n' : ''; put(line); }));
     } else if (t === 'BlockQuote') {
@@ -229,8 +255,123 @@ function printedProse(doc: unknown): PrintedProse {
     else put(n.c);
   };
   put(doc);
-  prose.plainQuotations = quotationsInPlainMarks(prose.text, blockEdges, notes, prose.citationTexts);
-  return prose;
+  const plain = quotationsInPlainMarks(prose.text, blockEdges, notes, prose.citationTexts, prose.quotations);
+  if (plain.length === 0) return { prose, plain: [], inPlain: new Set() };
+  prose.plainQuotations = plain.flatMap((q) => q.parts).sort((a, b) => a[0] - b[0]);
+  const words = printedWords(prose);
+  const context = contextReader(prose, words, [...blockEdges].sort((a, b) => a - b));
+  const quotes = plain.map((q) => plainQuote(prose, words, context, q));
+  // A plain quotation that is itself nested gives none: the quotation
+  // Pandoc reads around it holds both.
+  const outer = plain.filter((_, k) => !quotes[k]!.nested);
+  const inPlain = new Set<unknown>();
+  for (const [node, [start, end]] of quotedSpans) {
+    if (outer.some((q) => holdsQuoted(prose, q, start, end))) inPlain.add(node);
+  }
+  return { prose, plain: quotes, inPlain };
+}
+
+/**
+ * Whether the quotation Pandoc prints between plain marks `q` holds the
+ * quoted span Pandoc reads from `start` to `end`, so that its words are some
+ * of `q`'s: inside its marks, not in the text of a note in it, and not in a
+ * citation's own text that `q` does not stand in, whose words are not `q`'s.
+ */
+function holdsQuoted(prose: PrintedProse, q: PlainQuotation, start: number, end: number): boolean {
+  return q.parts[0]![0] < start && inSorted(q.parts, start) && inSorted(q.parts, end - 1)
+    && prose.citationTexts.find(([a, b]) => start >= a && start < b) === q.within;
+}
+
+/** A citation's own text a quotation stands in, if any: where it starts and ends. */
+type OwnText = readonly [number, number] | undefined;
+
+/**
+ * A reader of the words of `prose` as Pandoc's reading of a quotation holds
+ * them (printedText): from `from` to `to`, a citation's prefix and suffix
+ * left out but `own`, an object mark a space, and each inline element's edge
+ * a space, where Pandoc's reading ends a word. Given `at`, it sets `at[k -
+ * from]` to how long the reading is where it comes to `k`, for each `k` up
+ * to `to` that it does not leave out.
+ */
+function printedWords(prose: PrintedProse): (from: number, to: number, own: OwnText, at?: Int32Array) => string {
+  // Where each citation's own text that holds any starts, and where it ends.
+  const citationText = new Map(prose.citationTexts.filter(([a, b]) => b > a));
+  const elementEdges = new Set(prose.elements.flat());
+  return (from, to, own, at) => {
+    let out = '';
+    let k = from;
+    for (; k < to; k += 1) {
+      if (at) at[k - from] = out.length;
+      const citationEnd = k === own?.[0] ? undefined : citationText.get(k);
+      if (citationEnd !== undefined) {
+        out += ' ';
+        k = citationEnd - 1;
+        continue;
+      }
+      if (elementEdges.has(k)) out += ' ';
+      const ch = prose.text[k]!;
+      out += ch === OBJECT_MARK ? ' ' : ch;
+    }
+    if (at && k === to) at[to - from] = out.length;
+    return out;
+  };
+}
+
+/**
+ * A reader of the CONTEXT_WORDS words Pandoc prints right before `start` and
+ * right after `end` in their block (`edges`, sorted, are where each block
+ * starts and ends), or in the citation's own text `own` they stand in, which
+ * Pandoc reads apart. Each block is read once (`words`) for every quotation
+ * in it, with where each place in it comes in the reading.
+ */
+function contextReader(
+  prose: PrintedProse,
+  words: ReturnType<typeof printedWords>,
+  edges: readonly number[],
+): (start: number, end: number, own: OwnText) => { before: string[]; after: string[] } {
+  const blocks = new Map<string, { text: string; at: Int32Array }>();
+  return (start, end, own) => {
+    const from = own?.[0] ?? edges[upperBound(edges, start) - 1] ?? 0;
+    const to = own?.[1] ?? edges[upperBound(edges, end - 1)] ?? prose.text.length;
+    const key = `${from}:${to}:${own !== undefined}`;
+    let block = blocks.get(key);
+    if (!block) {
+      const at = new Int32Array(to - from + 1).fill(-1);
+      block = { text: words(from, to, own, at), at };
+      blocks.set(key, block);
+    }
+    // A place the block's reading leaves out (inside another citation's own
+    // text) is read on its own.
+    const s = block.at[start - from]!;
+    const e = block.at[end - from]!;
+    return {
+      before: lastWords(s < 0 ? words(from, start, own) : block.text.slice(0, s), CONTEXT_WORDS),
+      after: firstWords(e < 0 ? words(end, to, own) : block.text.slice(e), CONTEXT_WORDS),
+    };
+  };
+}
+
+/**
+ * The quotation Pandoc prints between plain marks `q`, as a PandocQuote: its
+ * words between its marks, the text of a note in it left out, and the words
+ * around it (`context`). Inside a quotation Pandoc reads, it is nested in
+ * that one.
+ */
+function plainQuote(
+  prose: PrintedProse,
+  words: ReturnType<typeof printedWords>,
+  context: ReturnType<typeof contextReader>,
+  q: PlainQuotation,
+): PandocQuote {
+  const [from, to] = q.words;
+  const text = q.parts.map(([a, b]) => words(Math.max(a, from), Math.min(b, to), q.within)).join(' ');
+  return {
+    block: false,
+    text: oneLine(text).trim(),
+    nested: q.parts.every(([a, b]) => quotationHolds(prose.quotations, a, b, q.within)),
+    ...context(q.parts[0]![0], q.parts.at(-1)![1], q.within),
+    plain: true,
+  };
 }
 
 /** How many words around an inline quotation locate it in the draft. */
@@ -254,6 +395,9 @@ function readAst(doc: unknown): Omit<Extract<PandocReading, { status: 'read' }>,
   // The key of the citation whose prefix or suffix is being read.
   let within: string | null = null;
   const quotes: PandocQuote[] = [];
+  // Pandoc's prose, the quotations it prints between plain marks, and each
+  // quoted span's node that stands inside one of those.
+  const { prose, plain, inPlain } = printedProse(doc);
   const images: string[] = [];
   const math: PandocMath[] = [];
   let refsContainers = 0;
@@ -305,7 +449,8 @@ function readAst(doc: unknown): Omit<Extract<PandocReading, { status: 'read' }>,
     }
     if (t === 'Quoted') {
       const inner = (n.c as unknown[])[1];
-      const q: PandocQuote = { block: false, text: oneLine(printedText(inner)).trim(), nested: inQuote, before: block.words.slice(-CONTEXT_WORDS), after: [] };
+      const nested = inQuote || inPlain.has(n);
+      const q: PandocQuote = { block: false, text: oneLine(printedText(inner)).trim(), nested, before: block.words.slice(-CONTEXT_WORDS), after: [] };
       quotes.push(q);
       walk(inner, true);
       block.open.push({ q, end: block.words.length });
@@ -321,7 +466,7 @@ function readAst(doc: unknown): Omit<Extract<PandocReading, { status: 'read' }>,
     else for (const v of Object.values(n)) walk(v, inQuote);
   };
   walk(doc, false);
-  return { keys, citedWithin, quotes, images, math, prose: printedProse(doc), refsContainers };
+  return { keys, citedWithin, quotes: [...quotes, ...plain], images, math, prose, refsContainers };
 }
 
 // Pandoc older than 2.15 has no sandbox. Reading markdown into JSON reads no
@@ -425,6 +570,34 @@ function wordsOf(s: string): string[] {
   return s.normalize('NFKC').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 }
 
+/**
+ * The last `n` words of `s` (wordsOf), read from no more of its end than
+ * holds them: `s` is cut at a space or a line break, which no word, NFKC
+ * composition or lower-casing (a final sigma) reads across.
+ */
+function lastWords(s: string, n: number): string[] {
+  for (let w = 64; w < s.length; w *= 2) {
+    const cut = Math.max(s.lastIndexOf(' ', s.length - w), s.lastIndexOf('\n', s.length - w));
+    if (cut < 0) break;
+    const words = wordsOf(s.slice(cut));
+    if (words.length >= n) return words.slice(-n);
+  }
+  return wordsOf(s).slice(-n);
+}
+
+/** The first `n` words of `s`, read from no more of its start than holds them (lastWords). */
+function firstWords(s: string, n: number): string[] {
+  for (let w = 64; w < s.length; w *= 2) {
+    const space = s.indexOf(' ', w);
+    const line = s.indexOf('\n', w);
+    const cut = space < 0 ? line : line < 0 ? space : Math.min(space, line);
+    if (cut < 0) break;
+    const words = wordsOf(s.slice(0, cut));
+    if (words.length >= n) return words.slice(0, n);
+  }
+  return wordsOf(s).slice(0, n);
+}
+
 /** A word of the draft, folded as wordsOf folds Pandoc's, and where it stands. */
 interface DraftWord {
   word: string;
@@ -434,17 +607,62 @@ interface DraftWord {
   unprinted: boolean;
 }
 
+// A character reference that a run of a word's characters takes in.
+const RAW_REFERENCE = String.raw`&(?:#[xX][0-9a-fA-F]{1,6}|#\d{1,7}|${ENTITY_NAME});`;
+// A character that may be part of a word.
+const WORD_CHARACTER = /[\p{L}\p{N}\p{M}]/u;
 // A run of a word's characters, entities included, in the draft.
-const RAW_WORD = new RegExp(String.raw`(?:[\p{L}\p{N}\p{M}]|&(?:#[xX][0-9a-fA-F]{1,6}|#\d{1,7}|${ENTITY_NAME});)+`, 'gu');
+const RAW_WORD = new RegExp(`(?:${WORD_CHARACTER.source}|${RAW_REFERENCE})+`, 'gu');
+// Each reference in such a run.
+const RUN_REFERENCE = new RegExp(RAW_REFERENCE, 'gu');
 
-/** The words of `md` in order, entities decoded (which Pandoc prints as the characters). */
+/**
+ * Where a run of RAW_WORD in `md` from `start` to `end` breaks into parts
+ * whose words are read apart: around each reference to a character that
+ * holds no word's character, folded as wordsOf folds (`&mdash;`, `&ldquo;`,
+ * `&nbsp;`), which Pandoc prints between two words.
+ */
+function runParts(md: string, start: number, end: number): Array<[number, number]> {
+  const parts: Array<[number, number]> = [];
+  let from = start;
+  // Every other character of the run is a word's, so only a reference breaks it.
+  for (const r of md.slice(start, end).matchAll(RUN_REFERENCE)) {
+    const folded = decodeEntities(r[0]).normalize('NFKC');
+    if (folded === '' || WORD_CHARACTER.test(folded)) continue;
+    const at = start + r.index;
+    if (at > from) parts.push([from, at]);
+    from = at + r[0].length;
+  }
+  if (end > from) parts.push([from, end]);
+  return parts;
+}
+
+/**
+ * The words of `md` in order, entities decoded (which Pandoc prints as the
+ * characters), each where its own characters stand: a mark typed as a
+ * reference may touch a word through another (`said&mdash;&ldquo;One`,
+ * `four&rdquo;&nbsp;[@k]`), and the word stands inside a quotation there,
+ * not where the run of letters and references starts or ends. A run whose
+ * parts read as other words than it does whole stands whole, as before.
+ */
 function draftWords(md: string, unprinted: ReadonlyArray<readonly [number, number]>): DraftWord[] {
   const out: DraftWord[] = [];
+  const put = (start: number, end: number, words: readonly string[]): void => {
+    const flag = inSorted(unprinted, start);
+    for (const word of words) out.push({ word, start, end, unprinted: flag });
+  };
   for (const m of md.matchAll(RAW_WORD)) {
     const start = m.index;
     const end = start + m[0].length;
-    const flag = inSorted(unprinted, start);
-    for (const word of wordsOf(decodeEntities(m[0]))) out.push({ word, start, end, unprinted: flag });
+    const whole = wordsOf(decodeEntities(m[0]));
+    if (!m[0].includes('&')) {
+      put(start, end, whole);
+      continue;
+    }
+    const parts = runParts(md, start, end);
+    const read = parts.map(([a, b]) => wordsOf(decodeEntities(md.slice(a, b))));
+    if (read.flat().join(' ') === whole.join(' ')) parts.forEach(([a, b], k) => put(a, b, read[k]!));
+    else put(start, end, whole);
   }
   return out;
 }
@@ -603,7 +821,8 @@ const lineAt = (md: string, i: number): number => md.slice(0, i).split('\n').len
  * inside a longer one. A place where the words around it are the words
  * Pandoc prints around the quotation is taken before any other; where there
  * is none (a word read differently there), any place is. A quotation inside
- * another is covered with it.
+ * another is covered with it, the plain marks of one Pandoc prints as they
+ * stand included (PandocQuote's `plain`).
  */
 function uncoveredQuotes(
   md: string,
@@ -612,7 +831,6 @@ function uncoveredQuotes(
 ): Array<{ q: PandocQuote; line: number | null }> {
   const d = draftWords(md, unprintedRanges(md, grammar.cites));
   const x = indexDraft(d);
-  const taken = new Set<number>();
   // The citations inside each quotation the grammar reads, found once.
   const citesIn = new Map<Quote, Citation[]>();
   const citesInside = (g: Quote): Citation[] => {
@@ -656,6 +874,7 @@ function uncoveredQuotes(
     return best;
   };
   const out: Array<{ q: PandocQuote; line: number | null }> = [];
+  const taken = new Set<number>();
   const checked = quotes
     .map((q) => ({ q, words: wordsOf(q.text) }))
     .filter(({ q, words }) => !q.nested && words.length > 0 && checkedWordCount(q.text) >= MIN_SHORT_WORDS)

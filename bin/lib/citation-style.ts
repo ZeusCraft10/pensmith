@@ -22,7 +22,7 @@ export interface ResolvedStyle {
 }
 
 /** `[project] citation_style` from .paper/config.toml, if any. An unreadable file gives no choice; a link out of .paper/ is refused. */
-function configuredStyle(paperRoot: string): string | null {
+export function configuredStyle(paperRoot: string): string | null {
   const v = readProjectConfig(paperRoot)['citation_style'];
   return typeof v === 'string' && v.trim() ? v.trim() : null;
 }

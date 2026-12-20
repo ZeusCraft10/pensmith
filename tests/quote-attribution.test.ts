@@ -19,6 +19,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FABRICATED_QUOTE, JSLIS_BIB, verifySection, VISIBLE_ISLANDS_BIB, type VerifiedSection } from './lib/verify-cli.js';
+import { needsTool, pathWithoutPandoc } from './lib/export-fixture.js';
 
 const WROCHNA_BIB =
   '@misc{wrochna2022,\n  title = {A note on hardness of promise hypergraph colouring},\n  author = {Wrochna, Marcin},\n' +
@@ -244,3 +245,360 @@ test('a quotation in a bracket that adds an open work with "see also" to one wit
   assert.equal(v.status, 0, v.out);
   assert.deepEqual(rows(v), [['jslis', 'PDF_UNAVAILABLE']], v.out);
 });
+
+// The marks that open and close a quotation, and the signs that may end a
+// credit, are the same whether they are typed as themselves or as a character
+// reference: Pandoc prints the reference as the character it names. A
+// sentence reader that knew only the typed characters took a quotation that
+// opens a new sentence with `&ldquo;`, `«` or `*"` for part of the sentence
+// before it, so Leuchtner's words were checked as the work that sentence
+// credits (verified under Wrochna's name), and a `&mdash;`, `&semi;` or
+// `&#59;` was no sign, so a quotation after one was credited to the work
+// before it.
+//
+// Each case is one paragraph of one draft (and the text of a footnote it
+// uses), whose quotation rows come back in order, so a leg is one run of the
+// real CLI; the paragraphs are apart, and a sentence never crosses a blank
+// line.
+
+interface Case {
+  /** One paragraph, and a footnote's text where it uses one: `{I}` is Leuchtner's page 1 sentence, `{W}` Wrochna's. */
+  draft: string;
+  /**
+   * The row its quotation gets, as `citekey:verdict`; where it holds more than
+   * one that is checked, the row of each in order, and the last is the one the
+   * case is about.
+   */
+  expect: string | readonly string[];
+  /** What the reason of the last row says, where the case is about the reason. */
+  reason?: RegExp;
+}
+
+const fill = (s: string): string => s.replaceAll('{I}', ISLANDS_SAYS).replaceAll('{W}', WROCHNA_SAYS);
+
+/** Verifies every case in one section, and checks the rows each one gets. */
+function verifyCases(cases: readonly Case[], env: Record<string, string>): void {
+  const v = verifySection(`# Introduction\n\n${cases.map((c) => fill(c.draft)).join('\n\n')}\n`, BIB, env);
+  const got = v.record.quotes.map((q) => `${q.citekey}:${q.verdict}`);
+  const wanted = cases.map((c) => [c.expect].flat());
+  assert.equal(got.length, wanted.flat().length, `the rows each case names, got ${JSON.stringify(got)}\n${v.out}`);
+  let at = 0;
+  const failures = cases.flatMap((c, k) => {
+    const rows = got.slice(at, at + wanted[k]!.length);
+    at += wanted[k]!.length;
+    const last = v.record.quotes[at - 1]!;
+    const reason = c.reason && !c.reason.test(last.reason) ? ` (reason: ${last.reason})` : '';
+    return rows.join(' | ') === wanted[k]!.join(' | ') && reason === '' ? [] : [`${c.draft}\n  expected ${wanted[k]!.join(' | ')}, got ${rows.join(' | ')}${reason}`];
+  });
+  assert.deepEqual(failures, [], `${failures.length} of ${cases.length} cases${v.out ? `\n${v.out}` : ''}`);
+}
+
+/** Wrochna's turn: a quotation of Leuchtner's, after a sentence that credits him, is checked as Wrochna's and blocked. */
+const wrochnas = (draft: string): Case => ({ draft, expect: 'wrochna2022:NOT_FOUND' });
+/** Leuchtner's credit runs on into the quotation, and his own words verify. */
+const leuchtners = (draft: string): Case => ({ draft, expect: 'islands:OK' });
+/** A sign ended the credit: the quotation is checked against neither. */
+const ambiguous = (draft: string): Case => ({ draft, expect: 'islands:NOT_FOUND', reason: AMBIGUOUS_REASON });
+
+/** Each pair of marks twice: typed as a character reference, then as itself. */
+const MARKS: ReadonlyArray<readonly [reference: readonly [string, string], typed: readonly [string, string]]> = [
+  [['&ldquo;', '&rdquo;'], ['\u201c', '\u201d']],
+  [['&#8220;', '&#8221;'], ['\u201c', '\u201d']],
+  [['&#x201C;', '&#x201D;'], ['\u201c', '\u201d']],
+  [['&quot;', '&quot;'], ['"', '"']],
+  [['&laquo;', '&raquo;'], ['\u00ab', '\u00bb']],
+  [['&raquo;', '&laquo;'], ['\u00bb', '\u00ab']],
+  [['&bdquo;', '&ldquo;'], ['\u201e', '\u201c']],
+  [['&lsquo;', '&rsquo;'], ['\u2018', '\u2019']],
+  [['&lsaquo;', '&rsaquo;'], ['\u2039', '\u203a']],
+  [['&sbquo;', '&lsquo;'], ['\u201a', '\u2018']],
+];
+/** Marks that have no reference form in common use, typed as themselves. */
+const TYPED_MARKS: ReadonlyArray<readonly [string, string]> = [
+  ['*"', '"*'], ['\u300c', '\u300d'], ['\u300e', '\u300f'], ['``', "''"],
+];
+
+const afterStop = (stop: string, [open, close]: readonly [string, string]): string =>
+  `@islands [p. 1] made a point${stop} ${open}{I}${close} is what Wrochna wrote [@wrochna2022].`;
+
+const NEW_SENTENCE: Case[] = [
+  // A quotation that opens a sentence is that sentence's, whatever opens it:
+  // each is checked against the work its own sentence cites, so Leuchtner's
+  // words under Wrochna's name are blocked.
+  ...MARKS.flatMap(([reference, typed], k) => [afterStop(k % 2 === 0 ? '.' : '!', reference), afterStop(k % 2 === 0 ? '.' : '!', typed)].map(wrochnas)),
+  ...TYPED_MARKS.map((marks) => wrochnas(afterStop('.', marks))),
+  wrochnas(afterStop('?', ['&ldquo;', '&rdquo;'])),
+  wrochnas(afterStop('?', ['\u201c', '\u201d'])),
+  // A line break is as good as a space between two sentences.
+  wrochnas('@islands [p. 1] made a point.\n&ldquo;{I}&rdquo; is what Wrochna wrote [@wrochna2022].'),
+  wrochnas('@islands [p. 1] made a point.\n\u201c{I}\u201d is what Wrochna wrote [@wrochna2022].'),
+  // A closing mark typed as a reference, before the stop's space or after the
+  // stop, ends the sentence as the typed one does.
+  wrochnas('@islands [p. 1] calls it &ldquo;a point.&rdquo; "{I}" is what Wrochna wrote [@wrochna2022].'),
+  wrochnas('@islands [p. 1] calls it \u201ca point.\u201d "{I}" is what Wrochna wrote [@wrochna2022].'),
+  wrochnas('@islands [p. 1] calls it &lsquo;a point.&rsquo; "{I}" is what Wrochna wrote [@wrochna2022].'),
+  wrochnas('@islands [p. 1] calls it &laquo;a point.&raquo; "{I}" is what Wrochna wrote [@wrochna2022].'),
+  wrochnas('@islands [p. 1] calls it \u00aba point.\u00bb "{I}" is what Wrochna wrote [@wrochna2022].'),
+  wrochnas('@islands [p. 1] calls it *"a point."* "{I}" is what Wrochna wrote [@wrochna2022].'),
+  wrochnas('@islands [p. 1] made a point.&nbsp;&ldquo;{I}&rdquo; is what Wrochna wrote [@wrochna2022].'),
+  // The stop typed as a character reference is the stop Pandoc prints: it ends
+  // the sentence as the typed one does, whatever opens the next.
+  ...['&period;', '&#46;', '&#x2E;', '&#x2e;', '&excl;', '&#33;', '&quest;', '&#63;'].flatMap((stop) => [
+    wrochnas(`@islands [p. 1] made a point${stop} "{I}" is what Wrochna wrote [@wrochna2022].`),
+    wrochnas(`@islands [p. 1] made a point${stop} &ldquo;{I}&rdquo; is what Wrochna wrote [@wrochna2022].`),
+    wrochnas(`@islands [p. 1] made a point${stop} Wrochna wrote "{I}", as [@wrochna2022] has it.`),
+  ]),
+  wrochnas('@islands [p. 1] made a point&period;\n&ldquo;{I}&rdquo; is what Wrochna wrote [@wrochna2022].'),
+  wrochnas('@islands [p. 1] calls it &ldquo;a point&period;&rdquo; "{I}" is what Wrochna wrote [@wrochna2022].'),
+  wrochnas('@islands [p. 1] calls it *a point&period;* "{I}" is what Wrochna wrote [@wrochna2022].'),
+  wrochnas('@islands [p. 1] made a point&period;[^n4] Wrochna wrote "{I}", as [@wrochna2022] has it.\n\n[^n4]: A note on the point.'),
+  // Where the stop typed as a reference ends a sentence, the quotation after it
+  // is the next work's, and a quotation of that work verifies.
+  { draft: '@islands [p. 1] made a point&period; "{W}" is what Wrochna wrote [@wrochna2022].', expect: 'wrochna2022:OK' },
+  { draft: '@islands [p. 1] made a point&excl; &ldquo;{W}&rdquo; is what Wrochna wrote [@wrochna2022].', expect: 'wrochna2022:OK' },
+  { draft: '@islands [p. 1] made a point&#46; Wrochna wrote "{W}", as [@wrochna2022] has it.', expect: 'wrochna2022:OK' },
+  // An abbreviation or an initial before it is the same whether its stop is typed or referenced.
+  leuchtners('@islands [p. 1] wrote that Leuchtner et al&period; &ldquo;{I}&rdquo; is a view later echoed [@wrochna2022].'),
+  leuchtners('@islands [p. 1] wrote that Leuchtner et al&#46; "{I}" is a view later echoed [@wrochna2022].'),
+  { draft: '@islands [p. 1] wrote that Leuchtner et al&period; "{W}" is a view later echoed [@wrochna2022].', expect: 'islands:NOT_FOUND' },
+  leuchtners('@islands [p. 1] wrote that e&period;g&period; &ldquo;{I}&rdquo; is a view later echoed [@wrochna2022].'),
+  // The other ends Pandoc prints: the ellipsis, whether typed `...`, `…` or as a reference.
+  ...['...', '\u2026', '&hellip;', '&#8230;'].map((stop) => wrochnas(`@islands [p. 1] made a point${stop} "{I}" is what Wrochna wrote [@wrochna2022].`)),
+  { draft: '@islands [p. 1] made a point&hellip; &ldquo;{W}&rdquo; is what Wrochna wrote [@wrochna2022].', expect: 'wrochna2022:OK' },
+  // An inline note, a backslash line break and a `<br>` after the stop are the
+  // note's mark and the space Pandoc prints there.
+  wrochnas('@islands [p. 1] made a point.^[a short note] Wrochna wrote "{I}", as [@wrochna2022] has it.'),
+  wrochnas('@islands [p. 1] made a point.^[a short note] &ldquo;{I}&rdquo; is what Wrochna wrote [@wrochna2022].'),
+  wrochnas('@islands [p. 1] made a point.^[a note with [brackets] in it] Wrochna wrote "{I}", as [@wrochna2022] has it.'),
+  wrochnas('@islands [p. 1] made a point.^[a note with a stop. And more.] Wrochna wrote "{I}", as [@wrochna2022] has it.'),
+  wrochnas('@islands [p. 1] made a point.\\\nWrochna wrote "{I}", as [@wrochna2022] has it.'),
+  wrochnas('@islands [p. 1] made a point.\\\n&ldquo;{I}&rdquo; is what Wrochna wrote [@wrochna2022].'),
+  wrochnas('@islands [p. 1] made a point.<br> Wrochna wrote "{I}", as [@wrochna2022] has it.'),
+  wrochnas('@islands [p. 1] made a point.<br/> &ldquo;{I}&rdquo; is what Wrochna wrote [@wrochna2022].'),
+  wrochnas('@islands [p. 1] made a point.<br />\nWrochna wrote "{I}", as [@wrochna2022] has it.'),
+  wrochnas('@islands [p. 1] made a point.<br>\tWrochna wrote "{I}", as [@wrochna2022] has it.'),
+  wrochnas('@islands [p. 1] made a point.<br>&nbsp;Wrochna wrote "{I}", as [@wrochna2022] has it.'),
+  // A `<br>` after a space or a line break prints nothing, and the space is there.
+  wrochnas('@islands [p. 1] made a point. <br>Wrochna wrote "{I}", as [@wrochna2022] has it.'),
+  wrochnas('@islands [p. 1] made a point.\n<br>&ldquo;{I}&rdquo; is what Wrochna wrote [@wrochna2022].'),
+  wrochnas('@islands [p. 1] made a point.<br> <br>Wrochna wrote "{I}", as [@wrochna2022] has it.'),
+  { draft: '@islands [p. 1] made a point. <br>Wrochna wrote "{W}", as [@wrochna2022] has it.', expect: 'wrochna2022:OK' },
+  { draft: '@islands [p. 1] made a point.^[a short note] Wrochna wrote "{W}", as [@wrochna2022] has it.', expect: 'wrochna2022:OK' },
+  { draft: '@islands [p. 1] made a point.\\\nWrochna wrote "{W}", as [@wrochna2022] has it.', expect: 'wrochna2022:OK' },
+  { draft: '@islands [p. 1] made a point.<br> Wrochna wrote "{W}", as [@wrochna2022] has it.', expect: 'wrochna2022:OK' },
+  // Where no stop ends the sentence, a note or a break after a comma changes nothing.
+  leuchtners('@islands [p. 1] made the point,^[a short note] that "{I}", a view later echoed [@wrochna2022].'),
+  // A footnote's mark after the stop belongs to the sentence it ends.
+  wrochnas('@islands [p. 1] made a point.[^n1] Wrochna wrote "{I}", as [@wrochna2022] has it.\n\n[^n1]: A note on the point.'),
+  wrochnas('@islands [p. 1] made a point.[^n2] &ldquo;{I}&rdquo; is what Wrochna wrote [@wrochna2022].\n\n[^n2]: A note on the point.'),
+  // A list item starts a sentence, with a stop at the end of the one before or none.
+  wrochnas('- @islands [p. 1] made this point\n- Wrochna wrote "{I}", as [@wrochna2022] has it.'),
+  wrochnas('* @islands [p. 1] made this point\n* Wrochna wrote "{I}", as [@wrochna2022] has it.'),
+  wrochnas('+ @islands [p. 1] made this point.\n+ Wrochna wrote "{I}", as [@wrochna2022] has it.'),
+  wrochnas('1. @islands [p. 1] made this point\n2. Wrochna wrote "{I}", as [@wrochna2022] has it.'),
+  wrochnas('1) @islands [p. 1] made this point\n2) &ldquo;{I}&rdquo; is what Wrochna wrote [@wrochna2022].'),
+  wrochnas('- @islands [p. 1] made this point\n  - Wrochna wrote "{I}", as [@wrochna2022] has it.'),
+  wrochnas('> - @islands [p. 1] made this point\n> - Wrochna wrote "{I}", as [@wrochna2022] has it.'),
+  // The markers of Pandoc's fancy lists: letters, roman numerals, a number in parentheses.
+  ...['(1)', 'a)', 'a.', 'A)', '(A)', 'A.  ', 'i.', 'iv)', 'IV.', '(a)', '#.'].map((m) => wrochnas(`${m} @islands [p. 1] made this point\n${m} Wrochna wrote "{I}", as [@wrochna2022] has it.`)),
+  // The line break of a wrapped sentence, and emphasis at the start of a line, are no list item.
+  // Nor is a marker where Pandoc reads none: in a block whose first line has no
+  // marker, or an initial with one space (`A. Smith`). Such a line does not end
+  // the sentence, so the credit holds and a quotation of the other work blocks.
+  { draft: '@islands [p. 1] with\n- Wrochna wrote "{W}", as [@wrochna2022] has it.', expect: 'islands:NOT_FOUND' },
+  { draft: '@islands [p. 1] with\n1) Wrochna wrote "{W}", as [@wrochna2022] has it.', expect: 'islands:NOT_FOUND' },
+  { draft: '@islands [p. 1] with\n(a) Wrochna wrote "{W}", as [@wrochna2022] has it.', expect: 'islands:NOT_FOUND' },
+  { draft: '@islands [p. 1] with\nJ. Smith closes by announcing that "{W}", a remark later built on in [@wrochna2022].', expect: 'islands:NOT_FOUND' },
+  { draft: 'A. @islands [p. 1] made this point\nA. Wrochna wrote "{W}", as [@wrochna2022] has it.', expect: 'islands:NOT_FOUND' },
+  // Where a sentence does end, the quotation after it is the next work's, and a
+  // quotation of that work verifies: no false block, whichever way the sentence opens.
+  { draft: '@islands [p. 1] calls it a point. &ldquo;{W}&rdquo; is what Wrochna wrote [@wrochna2022].', expect: 'wrochna2022:OK' },
+  { draft: '@islands [p. 1] calls it a point. \u00ab{W}\u00bb is what Wrochna wrote [@wrochna2022].', expect: 'wrochna2022:OK' },
+  { draft: '@islands [p. 1] calls it a point. *"{W}"* is what Wrochna wrote [@wrochna2022].', expect: 'wrochna2022:OK' },
+  { draft: "@islands [p. 1] calls it a point. ``{W}'' is what Wrochna wrote [@wrochna2022].", expect: 'wrochna2022:OK' },
+  { draft: '@islands [p. 1] made a point.[^n3] Wrochna wrote "{W}", as [@wrochna2022] has it.\n\n[^n3]: A note on the point.', expect: 'wrochna2022:OK' },
+  { draft: '- @islands [p. 1] made this point\n- Wrochna wrote "{W}", as [@wrochna2022] has it.', expect: 'wrochna2022:OK' },
+  { draft: '1. @islands [p. 1] made this point\n   - Wrochna wrote "{W}", as [@wrochna2022] has it.', expect: 'wrochna2022:OK' },
+  leuchtners('- @islands [p. 1] wrote that\n  "{I}", a view later echoed [@wrochna2022].'),
+  leuchtners('@islands [p. 1] wrote that\n"{I}", a view later echoed [@wrochna2022].'),
+  leuchtners('@islands [p. 1] wrote that\n*really* "{I}", a view later echoed [@wrochna2022].'),
+  // The stop of a quotation's words ends nothing the writer's sentence says,
+  // and an earlier sentence's quotation without a citation stays without one.
+  { draft: 'Someone wrote "{W}" long ago. &ldquo;Short term&rdquo; is from [@wrochna2022].', expect: '(no citation):UNATTRIBUTED' },
+  { draft: 'Someone wrote "{W}" long ago. \u201cShort term\u201d is from [@wrochna2022].', expect: '(no citation):UNATTRIBUTED' },
+  // Where no sentence has ended, the credit runs on, in either spelling.
+  leuchtners('@islands [p. 1] made the point that &ldquo;{I}&rdquo;, a view later echoed [@wrochna2022].'),
+  leuchtners('@islands [p. 1] made the point that \u201c{I}\u201d, a view later echoed [@wrochna2022].'),
+  leuchtners('@islands [p. 1] wrote that Leuchtner et al. &ldquo;{I}&rdquo; is a view later echoed [@wrochna2022].'),
+  leuchtners('@islands [p. 1] wrote that Leuchtner et al. \u201c{I}\u201d is a view later echoed [@wrochna2022].'),
+  leuchtners('@islands [p. 1] wrote that &laquo;{I}&raquo; is a view later echoed [@wrochna2022].'),
+];
+
+const SIGNS: Case[] = [
+  // A sign typed as a character reference is the sign: Pandoc prints it so.
+  ...['&mdash;', '&#8212;', '&#x2014;', '&semi;', '&#59;', '&#x3B;'].map((sign) => ambiguous(`@islands [p. 1] grants the point${sign} "{I}" is the remark built on in [@wrochna2022].`)),
+  ambiguous('@islands [p. 1] grants the point &ndash; "{I}" is the remark built on in [@wrochna2022].'),
+  ambiguous('@islands [p. 1] grants the point&mdash;"{I}" is the remark built on in [@wrochna2022].'),
+  ambiguous('@islands [p. 1] grants the point&semi; "{I}" is the remark built on in [@wrochna2022].'),
+  ambiguous('@islands [p. 1] grants the point&comma; Wrochna wrote that "{I}", in [@wrochna2022].'),
+  ambiguous('@islands [p. 1] grants the point&colon; Wrochna wrote that "{I}", in [@wrochna2022].'),
+  // The same signs typed as themselves.
+  ...[';', '\u2014'].map((sign) => ambiguous(`@islands [p. 1] grants the point${sign} "{I}" is the remark built on in [@wrochna2022].`)),
+  ambiguous('@islands [p. 1] grants the point \u2013 "{I}" is the remark built on in [@wrochna2022].'),
+  // Text that is no reference is printed as typed, and its `;` is a sign.
+  ambiguous('@islands [p. 1] grants the point at AT&T; "{I}" is the remark built on in [@wrochna2022].'),
+  ambiguous('@islands [p. 1] grants the point\\&nbsp; "{I}" is the remark built on in [@wrochna2022].'),
+  ambiguous('@islands [p. 1] grants the point&amp;nbsp; "{I}" is the remark built on in [@wrochna2022].'),
+  // A reference that names no sign is none: a space, a hyphen or an ampersand.
+  leuchtners('@islands [p. 1]&nbsp;wrote that "{I}", as [@wrochna2022] notes.'),
+  leuchtners('@islands [p. 1] wrote the non&#8209;trivial remark that "{I}", as [@wrochna2022] notes.'),
+  leuchtners('@islands [p. 1] wrote about R&amp;D in the remark that "{I}", as [@wrochna2022] notes.'),
+];
+
+// A stop with a lower-case letter after it may end a sentence (`van Leeuwen
+// wrote`) or not (`the U.S. government`), and the reader cannot tell. A
+// quotation that leans on a credit across one, with a work cited after it, is
+// the source of neither work, as it is across a `;`.
+const UNSURE_STOPS: Case[] = [
+  ambiguous('@islands [p. 1] made a point. wrochna wrote "{I}", as [@wrochna2022] has it.'),
+  ambiguous('@islands [p. 1] made a point! van Leeuwen wrote "{I}", as [@wrochna2022] has it.'),
+  ambiguous('@islands [p. 1] made a point? de Bruijn wrote "{I}", as [@wrochna2022] has it.'),
+  ambiguous('@islands [p. 1] made a point.&nbsp;wrochna wrote "{I}", as [@wrochna2022] has it.'),
+  ambiguous('@islands [p. 1] made a point.) wrochna wrote "{I}", as [@wrochna2022] has it.'),
+  ambiguous('@islands [p. 1] made a point&period; wrochna wrote "{I}", as [@wrochna2022] has it.'),
+  ambiguous('@islands [p. 1] made a point&#46; wrochna wrote "{I}", as [@wrochna2022] has it.'),
+  ambiguous('@islands [p. 1] made a point&excl; van Leeuwen wrote "{I}", as [@wrochna2022] has it.'),
+  ambiguous('@islands [p. 1] made a point&quest; de Bruijn wrote "{I}", as [@wrochna2022] has it.'),
+  ambiguous('@islands [p. 1] made a point&hellip; wrochna wrote "{I}", as [@wrochna2022] has it.'),
+  ambiguous('@islands [p. 1] made a point&period; wrochna wrote "{W}", as [@wrochna2022] has it.'),
+  // An abbreviation's stop typed as a reference is read as the stop it prints:
+  // an initial inside `U.S.` is no word of its own, and `Inc.` is none of the listed ones.
+  ambiguous('@islands [p. 1] writes of the U&period;S. government that "{I}", as [@wrochna2022] notes.'),
+  ambiguous('@islands [p. 1] writes of the U.S&period; government that "{I}", as [@wrochna2022] notes.'),
+  ambiguous('@islands [p. 1] of Acme Inc&period; (the sponsor) closes by announcing that "{W}", a remark later built on in [@wrochna2022].'),
+  // Raw HTML right after a stop may hide the end of a sentence (`<sup>1</sup>`
+  // is a footnote's mark typed by hand), so it is a sign like the rest.
+  ambiguous('@islands [p. 1] made a point.<sup>1</sup> Wrochna wrote "{I}", as [@wrochna2022] has it.'),
+  ambiguous('@islands [p. 1] made a point.<sup>1</sup> Wrochna wrote "{W}", as [@wrochna2022] has it.'),
+  // Pandoc prints no space for a `<br>` that has none after it (`point.Wrochna`
+  // in a docx, in LaTeX and in plain text), so it is raw HTML like the rest,
+  // and the sentence may or may not end there.
+  ambiguous('@islands [p. 1] made a point.<br>Wrochna wrote "{I}", as [@wrochna2022] has it.'),
+  ambiguous('@islands [p. 1] made a point.<br>Wrochna wrote "{W}", as [@wrochna2022] has it.'),
+  ambiguous('@islands [p. 1] made a point.<br/>Wrochna wrote "{I}", as [@wrochna2022] has it.'),
+  ambiguous('@islands [p. 1] made a point.<br />Wrochna wrote "{W}", as [@wrochna2022] has it.'),
+  ambiguous('@islands [p. 1] made a point.<BR>&ldquo;{I}&rdquo; is what Wrochna wrote [@wrochna2022].'),
+  ambiguous('@islands [p. 1] made a point.<br><br>Wrochna wrote "{I}", as [@wrochna2022] has it.'),
+  leuchtners('@islands [p. 1] made a point.<sup>1</sup> Wrochna wrote "{I}".'),
+  ambiguous('@islands [p. 1] writes of the U.S. government that "{I}", as [@wrochna2022] notes.'),
+  // What after a stop is no sure start of a sentence (a bracket, code, math, a
+  // lower-case word after emphasis) is a sign too, and with words of the other
+  // work it must block as well: the sentence is not split there, or the
+  // quotation would be checked against the work cited after it.
+  ambiguous('@islands [p. 1] made a point. (Wrochna\'s words "{I}" are cited in [@wrochna2022].)'),
+  ambiguous('@islands [p. 1] of Acme Inc. (the sponsor) closes by announcing that "{W}", a remark later built on in [@wrochna2022].'),
+  ambiguous('@islands [p. 1] of Acme Inc. `the sponsor` closes by announcing that "{W}", a remark later built on in [@wrochna2022].'),
+  ambiguous('@islands [p. 1] of Acme Inc. *the sponsor* closes by announcing that "{W}", a remark later built on in [@wrochna2022].'),
+  ambiguous('@islands [p. 1] made a point. wrochna wrote "{W}", as [@wrochna2022] has it.'),
+  // After emphasis only a quotation mark is a sure start: `Inc. *Sponsor*` and
+  // `Thm. *2*` look the same as `point. *Nature*`, and a split would drop the
+  // credit, so the stop is a sign whichever work's words follow.
+  ambiguous('@islands [p. 1] made a point. *Nature* wrote "{I}", as [@wrochna2022] has it.'),
+  ambiguous('@islands [p. 1] made a point. **Nature** wrote "{I}", as [@wrochna2022] has it.'),
+  ambiguous('@islands [p. 1] made a point. *Nature* wrote "{W}", as [@wrochna2022] has it.'),
+  ambiguous('@islands [p. 1] of Acme Inc. *Sponsor* closes by announcing that "{W}", a remark later built on in [@wrochna2022].'),
+  ambiguous('@islands [p. 1] of Acme Inc. *[the sponsor]* closes by announcing that "{W}", a remark later built on in [@wrochna2022].'),
+  ambiguous('@islands [p. 1] in Thm. *2* states that "{W}", a remark later built on in [@wrochna2022].'),
+  ambiguous('@islands [p. 1] in Thm. _2_ states that "{W}", a remark later built on in [@wrochna2022].'),
+  // Two backticks open a TeX quotation only where the quotation reader reads
+  // one; a code span is no mark, so a stop before it is a sign.
+  ambiguous('@islands [p. 1] of Acme Inc. ``the sponsor`` closes by announcing that "{W}", a remark later built on in [@wrochna2022].'),
+  ambiguous('@islands [p. 1] of Acme Inc. *``the sponsor``* closes by announcing that "{W}", a remark later built on in [@wrochna2022].'),
+  ambiguous('@islands [p. 1] of Acme Inc. ``the sponsor`` closes by announcing that "{I}", a remark later built on in [@wrochna2022].'),
+  // With no work cited after the quotation there is nothing to tell apart.
+  leuchtners('@islands [p. 1] made a point. wrochna wrote "{I}".'),
+  leuchtners('@islands [p. 1] writes of the U.S. government that "{I}".'),
+  // A stop that is no end of a sentence in any reading: an abbreviation the
+  // reader knows, or one in a short parenthesis, which no sign is read in.
+  leuchtners('@islands [p. 1] wrote about islands vs. holes that "{I}", a view later echoed [@wrochna2022].'),
+  leuchtners('@islands [p. 1] wrote about islands vs&period; holes that "{I}", a view later echoed [@wrochna2022].'),
+  leuchtners('@islands [p. 1] wrote that cf. the note "{I}", a view later echoed [@wrochna2022].'),
+  leuchtners('@islands [p. 1] wrote (see ibid. the same point) that "{I}", a view later echoed [@wrochna2022].'),
+];
+
+// A stop inside the words of another quotation is no end of the writer's
+// sentence: it ends a sentence of the quoted text. An ellipsis there (`… Then`,
+// `… [T]hen`), a full stop and a capital are the common shapes. Where such a
+// stop was read as the end of the sentence, the credit before the quotation
+// fell out of reach and the quotation was checked against the work cited after
+// it, so a later work's words verified under a sentence that credits the
+// earlier work. Only a stop that closes the quotation ends the sentence
+// (`"a point." "..."`).
+/** How a stop is spelled inside a quotation's words, with the space before it where it is usual. */
+const STOPS_IN_WORDS = [' \u2026', ' ...', ' &hellip;', ' &#8230;', '.', '!', '?', '&period;'] as const;
+const ELLIPSES_IN_WORDS = STOPS_IN_WORDS.slice(0, 4);
+const TEN_WORDS = 'one two three four five six seven eight nine ten';
+
+const INSIDE_A_QUOTATION: Case[] = [
+  ...STOPS_IN_WORDS.flatMap((stop) => ['{W}', '{I}'].flatMap((last) => [
+    // The words of an earlier quotation are not in the work, so it blocks; the last is the one in question.
+    ambiguousAfter(`@islands [p. 1] wrote "short${stop} Then more words here" and that "${last}", as [@wrochna2022] notes.`),
+    ambiguousAfter(`@islands [p. 1] wrote "short${stop} [T]hen more words here" and that "${last}", as [@wrochna2022] notes.`),
+    ambiguousAfter(`@islands [p. 1] wrote "${TEN_WORDS}${stop} Then more words here" and that "${last}", as [@wrochna2022] notes.`),
+  ])),
+  // An earlier quotation of two words is a term and gets no row; its ellipsis
+  // opens the quotation, or stands in the middle of it. Its words are a sign
+  // when they hold a joining word (`And then`), and none when they do not: the
+  // credit then runs on into the quotation, and only Leuchtner's words verify.
+  ...ELLIPSES_IN_WORDS.flatMap((stop) => ['{W}', '{I}'].map((last) =>
+    ambiguous(`@islands [p. 1] said "${stop.trim()} And then" in that "${last}", as [@wrochna2022] notes.`))),
+  ...ELLIPSES_IN_WORDS.flatMap((stop) => [
+    leuchtners(`@islands [p. 1] said "a${stop} Then" in that "{I}", as [@wrochna2022] notes.`),
+    leuchtners(`@islands [p. 1] said "${stop.trim()} Then" in that "{I}", as [@wrochna2022] notes.`),
+    { draft: `@islands [p. 1] said "a${stop} Then" in that "{W}", as [@wrochna2022] notes.`, expect: 'islands:NOT_FOUND', reason: /arxiv\.org\/pdf\/2109\.00022/ } satisfies Case,
+  ]),
+  // A quotation that comes after the one in question holds a stop too.
+  ...ELLIPSES_IN_WORDS.flatMap((stop) => ['{W}', '{I}'].map((first) =>
+    ambiguous(`@islands [p. 1] grants the point but "${first}" and "a${stop} Then" as [@wrochna2022] notes.`))),
+  ambiguous('@islands [p. 1] grants the point but "{I}" and "so. Then" as [@wrochna2022] notes.'),
+  // A quotation of Wrochna's words that stands apart from the credit: the stop
+  // inside the earlier quotation is no sentence end, so nothing splits it from
+  // the credit, and the quotation is as ambiguous as it is without that stop.
+  ambiguousAfter('@islands [p. 1] wrote "short \u2026 [T]hen more words here" and that "{W}", as [@wrochna2022] notes.'),
+  // Where the stop closes the quotation, the sentence ends, and the next
+  // quotation is the next work's.
+  ...ELLIPSES_IN_WORDS.flatMap((stop) => [
+    { draft: `@islands [p. 1] calls it "a point${stop}" "{I}" is what Wrochna wrote [@wrochna2022].`, expect: 'wrochna2022:NOT_FOUND' },
+    { draft: `@islands [p. 1] calls it "a point${stop}" "{W}" is what Wrochna wrote [@wrochna2022].`, expect: 'wrochna2022:OK' },
+    { draft: `@islands [p. 1] wrote "short${stop} Then more words here." "{I}" is what Wrochna wrote [@wrochna2022].`, expect: ['islands:NOT_FOUND', 'wrochna2022:NOT_FOUND'] },
+    { draft: `@islands [p. 1] wrote "short${stop} Then more words here." "{W}" is what Wrochna wrote [@wrochna2022].`, expect: ['islands:NOT_FOUND', 'wrochna2022:OK'] },
+  ] satisfies Case[]),
+  // An ellipsis outside any quotation ends the sentence, as a full stop does.
+  ...ELLIPSES_IN_WORDS.flatMap((stop) => [
+    wrochnas(`@islands [p. 1] said${stop} And then "{I}", as [@wrochna2022] notes.`),
+    { draft: `@islands [p. 1] said${stop} And then "{W}", as [@wrochna2022] notes.`, expect: 'wrochna2022:OK' } satisfies Case,
+  ]),
+];
+
+/** A case whose quotation, after one that is not in the work, is checked against neither work. */
+function ambiguousAfter(draft: string): Case {
+  return { draft, expect: ['islands:NOT_FOUND', 'islands:NOT_FOUND'], reason: AMBIGUOUS_REASON };
+}
+
+const LEGS = [['without Pandoc', { PATH: pathWithoutPandoc() }], ['with Pandoc', {}]] as const;
+
+for (const [label, env] of LEGS) {
+  const tool = label === 'with Pandoc' ? needsTool('pandoc') : {};
+  test(`verify ${label}: a quotation is checked against the work its own sentence credits, wherever a sentence ends before it`, tool, () => {
+    verifyCases(NEW_SENTENCE, env);
+  });
+  test(`verify ${label}: a sign typed as a character reference ends a credit, and text that is no reference stays as typed`, tool, () => {
+    verifyCases(SIGNS, env);
+  });
+  test(`verify ${label}: a stop before a lower-case letter may end the credit, and a quotation across one is the source of neither work`, tool, () => {
+    verifyCases(UNSURE_STOPS, env);
+  });
+  test(`verify ${label}: a stop inside another quotation's words ends no sentence, and one that closes the quotation does`, tool, () => {
+    verifyCases(INSIDE_A_QUOTATION, env);
+  });
+}
