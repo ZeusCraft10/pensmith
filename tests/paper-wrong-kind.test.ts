@@ -11,7 +11,8 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,7 +21,8 @@ import { describeFailure } from '../bin/lib/failure.js';
 import { INSIDE_CLAUDE_CODE, scriptedCli } from './lib/cli-env.js';
 import { runCli, type CliRun } from './lib/export-fixture.js';
 import { makePipe, POSIX } from './lib/named-pipe.js';
-import { newPaper, sectionDir } from './lib/planned-paper.js';
+import { OUTLINE_HEAD } from './lib/paper-stages.js';
+import { newPaper, researchedPaper, sectionDir } from './lib/planned-paper.js';
 
 const TRAP = fileURLToPath(new URL('./lib/trap-generator.ts', import.meta.url));
 const LIMIT_MS = 15_000;
@@ -75,6 +77,78 @@ test('every write under .paper/ says which entry on its way is not a folder', as
   rmSync(join(root, '.paper', 'work'));
   await atomicWriteFile(join(root, '.paper', 'work', 'sections', 'a.md'), 'x');
   assert.ok(existsSync(join(root, '.paper', 'work', 'sections', 'a.md')));
+});
+
+/**
+ * `run` with node:fs/promises' lstat answering "not there" for a path below a
+ * plain file, as Windows does, where POSIX answers ENOTDIR. The refusal must
+ * not rest on the errno of the system it runs on.
+ */
+async function onASystemThatSaysNotThere<T>(run: () => Promise<T>): Promise<T> {
+  const { lstat } = fs.promises;
+  Object.assign(fs.promises, {
+    lstat: async (file: fs.PathLike) => {
+      try {
+        return await lstat(file);
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== 'ENOTDIR') throw e;
+        throw Object.assign(new Error(`ENOENT: no such file or directory, lstat '${String(file)}'`), { code: 'ENOENT' });
+      }
+    },
+  });
+  syncBuiltinESMExports();
+  try {
+    return await run();
+  } finally {
+    Object.assign(fs.promises, { lstat });
+    syncBuiltinESMExports();
+  }
+}
+
+test('pensmith write 1 in a terminal with a plain file at .paper/work is refused by name before a model is asked', async () => {
+  const root = await newPaper();
+  writeFileSync(join(root, '.paper', 'work'), 'not a folder\n');
+  const asked = join(mkdtempSync(join(tmpdir(), 'pensmith-wrong-kind-trap-')), 'asked.log');
+  const r = scriptedCli(TRAP, { PENSMITH_TRAP_LOG: asked, PENSMITH_DRY_RUN: undefined })(root, ['write', '1']);
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.ok(r.stderr.includes(join('.paper', 'work')), r.stderr);
+  assert.match(r.stderr, /not a folder/, r.stderr);
+  assert.doesNotMatch(r.stderr, /\n\s+at |ENOTDIR/, 'a refusal, not a stack trace');
+  assert.equal(existsSync(asked), false, 'the model was never asked');
+  assert.ok(!existsSync(join(sectionDir(root, 1, 'arrays'), 'DRAFT.md')), 'nothing was drafted');
+});
+
+test('a decision kept for the user below a plain file at .paper/gates is refused by name, and the table it was about is left as it was', async () => {
+  const root = await researchedPaper();
+  const table = `# My Paper\n\nMy thesis.\n\n${OUTLINE_HEAD}| 1 | arrays | Array Computing | | 300 | numpy-braced |\n`;
+  writeFileSync(join(root, '.paper', 'OUTLINE.md'), table);
+  writeFileSync(join(root, '.paper', 'gates'), 'not a folder\n');
+  const r = run(['outline'], root, INSIDE_CLAUDE_CODE);
+  assertRefusedAt(r, join('.paper', 'gates'));
+  assert.match(r.stderr, /not a folder/, r.stderr);
+  assert.equal(readFileSync(join(root, '.paper', 'OUTLINE.md'), 'utf8'), table);
+  assert.ok(!existsSync(join(root, '.paper', 'OUTLINE.json')), 'the table was not taken in');
+});
+
+test('a system that answers "not there" below a file is refused by name too, for work, actions and gates and for a file deeper on the way', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'pensmith-wrong-kind-win-'));
+  mkdirSync(join(root, '.paper', 'work'), { recursive: true });
+  writeFileSync(join(root, '.paper', 'work', 'sections'), 'a file\n');
+  for (const name of ['actions', 'gates']) writeFileSync(join(root, '.paper', name), 'a file\n');
+  for (const [notFolder, target] of [
+    [join('.paper', 'actions'), join('.paper', 'actions', 'sections', '01-x', 'id.json')],
+    [join('.paper', 'gates'), join('.paper', 'gates', 'outline.json')],
+    [join('.paper', 'work', 'sections'), join('.paper', 'work', 'sections', '01-x', 'abc', 'BRIEF.md')],
+  ] as const) {
+    await onASystemThatSaysNotThere(() => assert.rejects(atomicWriteFile(join(root, target), 'x'), (e: unknown) => {
+      assert.ok(e instanceof PaperLinkError, `a refusal of the same kind as a link: ${String(e)}`);
+      assert.equal(e.exitCode, 2);
+      assert.ok(e.message.includes(join(root, notFolder)), `names the entry that is not a folder: ${e.message}`);
+      assert.doesNotMatch(e.message, /symbolic link/, 'it is not a link');
+      return true;
+    }, target));
+    assert.ok(!existsSync(join(root, target)), `${target}: nothing was written`);
+  }
 });
 
 // ---- a folder where a file belongs ----

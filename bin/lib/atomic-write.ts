@@ -42,7 +42,7 @@
 
 import type { FileHandle } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
-import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync, statSync, type Dirent } from 'node:fs';
+import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync, statSync, type Dirent, type Stats } from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import { EXIT_ERROR, EXIT_REFUSED } from './exit-codes.js';
@@ -154,9 +154,9 @@ async function assertNoLinkInPaper(targetPath: string, checkTarget = true): Prom
   const last = checkTarget ? parts.length : parts.length - 1;
   for (let i = start + 1; i <= last; i++) {
     const at = parts.slice(0, i).join(path.sep) || path.sep;
-    let isLink: boolean;
+    let entry: Stats;
     try {
-      isLink = (await fsp.lstat(at)).isSymbolicLink();
+      entry = await fsp.lstat(at);
     } catch (err) {
       const code = (err as NodeJS.ErrnoException | null)?.code;
       if (code === 'ENOENT') return;
@@ -164,7 +164,11 @@ async function assertNoLinkInPaper(targetPath: string, checkTarget = true): Prom
       if (code === 'ENOTDIR') throw new PaperNotAFolderError(targetPath, parts.slice(0, i - 1).join(path.sep) || path.sep);
       throw err;
     }
-    if (isLink) throw new PaperLinkError(targetPath, at);
+    if (entry.isSymbolicLink()) throw new PaperLinkError(targetPath, at);
+    // Something is to be kept below this entry, so it has to be a folder. A POSIX system says so by
+    // answering ENOTDIR for the entry below it; Windows answers that one with ENOENT, which reads as
+    // "not made yet", so the entry itself is what is looked at.
+    if (i < parts.length && !entry.isDirectory()) throw new PaperNotAFolderError(targetPath, at);
   }
 }
 
