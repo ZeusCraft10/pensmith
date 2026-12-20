@@ -324,6 +324,19 @@ test('titles: cutting a label from a title is linear in its length, whatever sta
   assert.ok(Date.now() - t0 < 4000, `took ${Date.now() - t0} ms`);
 });
 
+test('titles: the label comes off a title behind millions of spaces or tags, as far as the cut could read before the tag grammar was shared', () => {
+  // The tag alternative sits inside the starred group of the label's regex, and
+  // a capture group there is saved and cleared on every iteration, which
+  // overflows the regex stack at about 4.2 million spaces or 2.4 million tags.
+  // Without the group the cut reads 8 million spaces and 3.3 million tags, so a
+  // title of 5 million spaces or 2.7 million tags is cut, and not thrown at the
+  // verdict (verdictForRecord has no catch).
+  for (const [what, lead] of [['spaces', ' '.repeat(5_000_000)], ['tags', '<i>'.repeat(2_700_000)]] as const) {
+    assert.equal(withoutRetractionLabel(`${lead}RETRACTED: A study of things`), 'A study of things', what);
+    assert.equal(withoutRetractionLabel(`${lead}Retracted Article: A study of things`), 'A study of things', what);
+  }
+});
+
 test('titles: a run of self-closing tags before a label only an entity makes is read once, not once per way to read each tag', () => {
   // A tag may end in a slash that its attributes could also hold ("<br />",
   // "<a b/>"). When the label cut fails after such a run, every way to read

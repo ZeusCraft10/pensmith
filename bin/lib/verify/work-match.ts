@@ -116,9 +116,15 @@ function decodeEntities(s: string): string {
 // closing slash is read one way only ("<br />" is a space and a slash that its
 // attributes hold, "<br/>" a slash on its own), so a run of tags that is
 // followed by a failure is not retried once per way to read each of them.
+// Only ANY_TAG captures the name, which tagText reads. TAG, which sits inside
+// the starred group of PRINTED_LABEL, holds no capture group: V8 saves and
+// clears a group on every iteration of a loop, which would cost the cut of a
+// label from a very long title its stack well before the title is as long as
+// the one it could read.
 const TAG_END = String.raw`(?:\s[^<>]*|\/)?>`;
-const TAG = String.raw`<\/?([A-Za-z][\w:.-]*)${TAG_END}`;
-const ANY_TAG = new RegExp(TAG, 'g');
+const TAG_NAME = String.raw`[A-Za-z][\w:.-]*`;
+const TAG = String.raw`<\/?${TAG_NAME}${TAG_END}`;
+const ANY_TAG = new RegExp(String.raw`<\/?(${TAG_NAME})${TAG_END}`, 'g');
 
 // A sub- or superscript prints as part of the word it is attached to:
 // CO<sub>2</sub> is CO2, as the Unicode CO₂ a bibliography may hold reads
