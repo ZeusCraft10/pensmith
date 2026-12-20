@@ -218,7 +218,7 @@ test('what a section verb without a number still takes: --yolo, --dry-run, --max
 // section while the options typed with it are dropped.
 test('a lone - or a dash word after -- is the section verb\'s argument: refused as a number, with nothing run or written, in a terminal and inside Claude Code', () => {
   for (const [make, argsList] of [
-    [unplanned, [['plan', '-'], ['plan', '--force', '--', '-2'], ['plan', '--slug', 'body', '--', '-2']]],
+    [unplanned, [['plan', '-'], ['plan', '--', '-'], ['plan', '--force', '--', '-2'], ['plan', '--slug', 'body', '--', '-2']]],
     [unverified, [['verify', '-'], ['verify', '--', '-1'], ['write', '--', '-2']]],
   ] as const) {
     const root = make();

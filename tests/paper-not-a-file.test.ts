@@ -123,17 +123,56 @@ test('a pipe at the root STATE.json does not stop the paper that has its own STA
   assert.equal(r.status, 0, r.stdout + r.stderr);
 });
 
-test('a pipe at the root STATE.json of a paper kept below another .paper folder is no state, as anywhere else: the paper is found', POSIX, () => {
-  // The path of that root file has a .paper part either way, so it is not by the path
-  // that the file is told from one in the paper's own folder.
-  const outer = mkdtempSync(join(tmpdir(), 'pensmith-not-a-file-nested-'));
-  const root = join(outer, '.paper', 'essay');
+/**
+ * A project folder that holds `.paper/` (with a library, as a paper's folder does), kept below
+ * another folder named `.paper` or not: `<base>/.paper/essay` and `<base>/essay`. The path of the
+ * project's root STATE.json has a `.paper` part in the first, so it is not by the path that the
+ * file is told from the paper's own `.paper/STATE.json`.
+ */
+function projectWithLibrary(below: boolean): string {
+  const base = mkdtempSync(join(tmpdir(), 'pensmith-not-a-file-below-'));
+  const root = below ? join(base, '.paper', 'essay') : join(base, 'essay');
   mkdirSync(join(root, '.paper'), { recursive: true });
   writeFileSync(join(root, '.paper', 'LIBRARY.json'), '{"$schemaVersion":1,"entries":[]}\n');
-  makePipe(join(root, 'STATE.json'));
-  const r = run(['status'], root);
-  endedByItself(r, 'status');
-  assert.doesNotMatch(r.stderr, /not a regular file|\n\s+at /, `no refusal for the root file, no stack trace:\n${r.stderr}`);
+  return root;
+}
+
+for (const [what, put] of [
+  ['a pipe', (file: string) => makePipe(file)],
+  ['a link leading out of the project', (file: string) => {
+    const outside = join(mkdtempSync(join(tmpdir(), 'pensmith-not-a-file-outside-')), 'STATE.json');
+    writeFileSync(outside, '{}\n');
+    symlinkSync(outside, file);
+  }],
+] as const) {
+  test(`${what} at the root STATE.json of a paper kept below another .paper folder is no state, as in any other folder: not refused`, POSIX, () => {
+    const elsewhere = projectWithLibrary(false);
+    const below = projectWithLibrary(true);
+    put(join(elsewhere, 'STATE.json'));
+    put(join(below, 'STATE.json'));
+    for (const args of [['next', '--json'], ['outline', '--dry-run'], ['status']]) {
+      const control = run(args, elsewhere);
+      const r = run(args, below);
+      endedByItself(r, args.join(' '));
+      assert.doesNotMatch(r.stdout + r.stderr, /not a regular file|symbolic link|WARN|REFUSED|\n\s+at /, `pensmith ${args.join(' ')} refuses the root file:\n${r.stdout}${r.stderr}`);
+      assert.equal(r.status, control.status, `pensmith ${args.join(' ')} ends as it does in a folder with no .paper above it:\n${r.stdout}${r.stderr}`);
+    }
+    // What the control shows is that the file is no state, not that the command is refused.
+    assert.equal(run(['next', '--json'], below).status, 0);
+    assert.equal(run(['outline', '--dry-run'], below).status, 0);
+  });
+}
+
+test('a pipe at the .paper/STATE.json of a paper kept below another .paper folder is still refused by name', POSIX, () => {
+  // The paper's own STATE.json is the file that is guarded, wherever the paper is kept.
+  const root = projectWithLibrary(true);
+  makePipe(join(root, '.paper', 'STATE.json'));
+  for (const args of [['next', '--json'], ['outline', '--dry-run']]) {
+    const r = run(args, root);
+    endedByItself(r, args.join(' '));
+    assert.equal(r.status, 2, r.stdout + r.stderr);
+    assert.match(r.stderr, /not a regular file/, r.stderr);
+  }
 });
 
 test('a pipe at LIBRARY.json: the drafter is not issued, and the refusal names the pipe (a damaged library is another stop)', POSIX, async () => {
