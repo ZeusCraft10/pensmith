@@ -130,8 +130,10 @@ export async function hydrateFromPage(html: string): Promise<Hydration> {
   const r = await hydrateDoi(doi);
   if (r.kind !== 'found') return r;
   // The candidate's title is the work's whole title (a registry's subtitle is
-  // joined in by its adapter). A page may print the main title alone, which the
-  // registry keeps beside the subtitle.
+  // joined in by its adapter). A page may print the main title alone, which a
+  // Crossref message or a CSL item keeps in its `title` beside the subtitle.
+  // DataCite keeps its titles in a list that is not read here, so a page of a
+  // DataCite work is found by its whole title only.
   const title = r.candidate.title;
   const main = firstString((r.candidate.raw as { title?: unknown } | undefined)?.title);
   if (page.titles.length > 0 && !page.titles.some((t) => sameWholeTitle(t, title) || (main !== undefined && sameWholeTitle(t, main)))) {

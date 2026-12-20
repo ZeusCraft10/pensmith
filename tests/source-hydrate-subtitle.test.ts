@@ -93,3 +93,38 @@ test('a page titled with the work\'s main title only is the work\'s page, and on
   assert.equal((await hydrateFromPage(titled('Teasing and the school: Another subtitle'))).kind, 'none');
   assert.equal((await hydrateFromPage(titled('Teasing'))).kind, 'none');
 });
+
+// A work only doi.org can describe (neither Crossref nor DataCite holds its
+// DOI) comes as a CSL item, whose `title` is the main title and whose
+// `subtitle` is a field of its own: the same pages are the work's page.
+test('a page titled with the main title of a work only doi.org describes is its page, and one with another subtitle is not', async () => {
+  const doi = '10.1234/pensmith-csl-subtitle';
+  agent().get('https://api.crossref.org')
+    .intercept({ path: (p) => p.startsWith(`/works/${encodeURIComponent(doi)}`), method: 'GET' })
+    .reply(404, 'Resource not found.', { headers: { 'content-type': 'text/plain' } })
+    .persist();
+  agent().get('https://api.datacite.org')
+    .intercept({ path: (p) => p.startsWith(`/dois/${encodeURIComponent(doi)}`), method: 'GET' })
+    .reply(404, JSON.stringify({ errors: [{ status: '404' }] }), { headers: JSON_HEADERS })
+    .persist();
+  const item = {
+    DOI: doi,
+    type: 'article-journal',
+    title: 'Teasing and the school',
+    subtitle: 'Bullying and Health',
+    author: [{ family: 'Roe', given: 'Jane' }, { family: 'Doe', given: 'John' }],
+    issued: { 'date-parts': [[2020]] },
+  };
+  agent().get('https://doi.org')
+    .intercept({ path: (p) => p.startsWith('/10.'), method: 'GET' })
+    .reply(200, JSON.stringify(item), { headers: { 'content-type': 'application/vnd.citationstyles.csl+json' } })
+    .persist();
+  const titled = (title: string): string =>
+    `<html><head><meta name="citation_doi" content="${doi}"><meta name="citation_title" content="${title}"></head></html>`;
+  for (const title of ['Teasing and the school', 'Teasing and the school: Bullying and Health']) {
+    const h = await hydrateFromPage(titled(title));
+    assert.equal(h.kind, 'found', h.kind === 'none' ? h.reason : '');
+    assert.equal(h.kind === 'found' ? h.candidate.title : '', 'Teasing and the school: Bullying and Health');
+  }
+  assert.equal((await hydrateFromPage(titled('Teasing and the school: Another subtitle'))).kind, 'none');
+});
