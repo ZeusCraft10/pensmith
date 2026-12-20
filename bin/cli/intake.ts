@@ -700,9 +700,15 @@ export const intakeCommand = defineCommand({
 
     // ── 4. Save. ──
     const { intake } = await saveIntake(root, { answers, settings, piiRedact, keepsPaper }, terminalIo);
+    // The stream may have handed out the clarifier before this terminal was given every answer. With the intake saved that work
+    // is refused, so its open action is closed here and `next --json` goes on to research, not to a stop about work nobody wants.
+    await closeRefusedWork(root, CLARIFIER);
     return { ok: true, path: paperIntakeFile(root), mode: 'real', intake };
   },
 });
+
+/** The clarifier's work as the stream and a terminal both ask for it: the paper's, with no section and no redo. */
+const CLARIFIER = { role: 'intake-clarifier', section: null, force: false } as const;
 
 /**
  * Ask the clarifier about the assignment kept in PROJECT.md, as a terminal does: the work is issued, sent to the model and handed in
@@ -716,9 +722,11 @@ async function askClarifier(root: string): Promise<{ ok: false; mode: 'invalid-i
   // Under PENSMITH_NO_LLM no model runs, and the questions are asked without suggestions.
   if (isNoLlmMode()) {
     await keepQuestions(root, null);
+    // An action the stream left open for the clarifier is closed, as when the clarifier's reply is no JSON (below).
+    await closeRefusedWork(root, CLARIFIER);
     return null;
   }
-  const request = { role: 'intake-clarifier', section: null, force: false } as const;
+  const request = CLARIFIER;
   let ran: Awaited<ReturnType<typeof runToEnd>>;
   try {
     ran = await runToEnd(root, request);

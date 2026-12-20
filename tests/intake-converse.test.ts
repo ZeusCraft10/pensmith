@@ -263,6 +263,58 @@ test('a clarifier whose every answer is refused leaves the questions to be asked
   assert.deepEqual(ask.questions.filter((q) => q.id !== 'topic').map((q) => q.suggestion), [undefined, undefined, undefined, undefined, undefined]);
 });
 
+// ---- a terminal takes up the step the stream handed out ----
+//
+// The skill sends the user to `pensmith new` in a terminal for the clarifier's work, until the worker is started for it. That
+// command has to pick the step up where the stream left it: the open action closed, the questions kept, and no clarifier asked
+// of the stream again.
+
+/** The paper's folder after the stream handed out the clarifier for an assignment given in conversation. */
+function withOpenClarifier(): { root: string; clarifier: ReturnType<typeof asAgent> } {
+  const { root, submitted } = withAssignment();
+  assert.equal(submitted.status, 0, submitted.stdout + submitted.stderr);
+  const clarifier = asAgent(next(root));
+  assert.equal(clarifier.role, 'intake-clarifier');
+  return { root, clarifier };
+}
+
+test('`new` in a terminal picks up the clarifier the stream handed out: the questions are kept and the stream then asks them', () => {
+  const { root, clarifier } = withOpenClarifier();
+  const terminal = cli(root, ['new'], {});
+  assert.equal(terminal.status, 3, terminal.stdout + terminal.stderr);
+  const kept = JSON.parse(readFileSync(join(root, '.paper', 'INTAKE.pending.json'), 'utf8')) as { questions: Array<{ id: string; suggested?: string }> };
+  assert.deepEqual(kept.questions.map((q) => q.id), ['topic', 'discipline', 'length_words', 'citation_style', 'audience', 'counterargument']);
+  assert.equal(kept.questions[0]!.suggested, SUGGESTED.topic, 'the scripted model\'s suggestions are kept');
+  // The terminal runs the very action the stream handed out (same id and attempt, issued again to it) and the clarifier is accepted once.
+  const lines = actionLines(root).filter((l) => l['role'] === 'intake-clarifier');
+  assert.deepEqual(lines.map((l) => [l['event'], l['tier'], l['id'], l['attempt']]), [
+    ['issued', 1, clarifier.id, 1], ['issued', 2, clarifier.id, 1], ['accepted', 2, clarifier.id, 1],
+  ]);
+  const ask = asConverse(next(root));
+  assert.deepEqual(ask.questions.map((q) => q.id), ['topic', 'discipline', 'length_words', 'citation_style', 'audience', 'counterargument']);
+  assert.equal(ask.questions[0]!.suggestion, SUGGESTED.topic);
+  assert.notEqual(ask.id, clarifier.id);
+});
+
+test('`new` with every answer in a terminal, after the stream handed out the clarifier, saves the paper and the stream goes on to research', () => {
+  const { root } = withOpenClarifier();
+  const terminal = cli(root, ['new', '--answers', JSON.stringify(ANSWERS)], {});
+  assert.equal(terminal.status, 0, terminal.stdout + terminal.stderr);
+  assert.ok(existsSync(join(root, '.paper', 'STATE.json')), 'the paper is started');
+  // The clarifier's open action is not handed out again, and a saved intake is no stop: research is next.
+  const after = asAgent(next(root));
+  assert.equal(after.role, 'topic-disambiguator');
+});
+
+test('`new` with no model, after the stream handed out the clarifier, keeps the questions without suggestions and the stream asks them, with no stop for the open action', () => {
+  const { root } = withOpenClarifier();
+  const terminal = cli(root, ['new'], { PENSMITH_NO_LLM: '1' });
+  assert.equal(terminal.status, 3, terminal.stdout + terminal.stderr);
+  const ask = asConverse(next(root));
+  assert.deepEqual(ask.questions.map((q) => q.id), ['topic', 'discipline', 'length_words', 'citation_style', 'audience', 'counterargument']);
+  assert.ok(ask.questions.every((q) => q.id === 'topic' || q.suggestion === undefined), 'no suggestion but the assignment\'s own topic');
+});
+
 // ---- the stop where the guard would refuse the answers file ----
 
 test('in a paper kept beneath another folder named .paper the answers file is not asked for: the guard would refuse the write', () => {

@@ -275,6 +275,10 @@ test('an intake under way in the home folder is not the paper of a folder below 
   const envelope = JSON.parse(next.stdout) as { paper: string };
   assert.notEqual(realpathSync(envelope.paper), realpathSync(home), `next --json took the home paper\n${next.stdout}`);
   assert.equal(realpathSync(envelope.paper), realpathSync(other), `next --json is about the folder it runs in\n${next.stdout}`);
+  // What it leaves there: the folder's own intake has begun, with the assignment kept word for word, and nothing was taken from the paper above.
+  assert.equal(readFileSync(join(other, '.paper', 'PROJECT.md'), 'utf8').includes(ESSAY.trim()), true, 'the assignment file is kept in the folder\'s own paper');
+  assert.equal(existsSync(join(other, '.paper', 'STATE.json')), false, 'and the paper is not started until its answers are in');
+  assert.deepEqual(fileHashes(join(home, '.paper')), before, 'nothing in the home paper changed');
 
   const made = runCli(['new', '--answers', INTAKE_ANSWERS_JSON], essay, env);
   assert.equal(made.status, 0, made.stdout + made.stderr);
@@ -397,7 +401,10 @@ test('a first new that stopped at its model step leaves a paper a subfolder find
 // ---- a request for a particular step, and a submit, below a paper the search passed over ----
 //
 // `next --json` with no flag is the one command that goes on there: it hands
-// out the next step of the folder it runs in, and starts no second paper. The
+// out the next step of the folder it runs in, which asks the folder's own
+// intake questions (and, where the folder holds an assignment file, keeps that
+// assignment in a `.paper/` of its own, as `pensmith new` does), and takes
+// nothing from the paper above. The
 // flags that ask for a named step (`--redo`, `--retry`) and `submit`, which
 // hands in an answer to an action of the paper above, are about that paper,
 // and a run below it that answered them would answer about a folder that is

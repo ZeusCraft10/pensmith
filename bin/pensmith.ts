@@ -634,8 +634,8 @@ async function refuseBelowPassedOver(argv: string[]): Promise<boolean> {
   // The command as typed: a verb, or the plumbing command that has no alias.
   const named = verb ?? typedPlumbing(argv);
   // The answers to the questions that start a paper here are handed in as the questions were asked: below a paper
-  // the search passed over, `next --json` asks them (a plain one is let through above), and `new` is no way to
-  // hand them in.
+  // the search passed over, `next --json` asks them (a plain one is let through above), and `submit` of their id
+  // takes them in. They are about this folder's own paper.
   if (named === 'submit' && (await answersToStartPaper(argv))) return false;
   const remedy = insideClaudeCode()
     ? `Open Claude Code in ${passed.dir} to work on it, or type /pensmith here to start a separate paper.`
