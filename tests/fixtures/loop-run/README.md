@@ -38,4 +38,8 @@ Nothing in the files names the run, the machine or the model.
 | `<plugin>` | The plugin's folder (the engine command is `node "<plugin>/dist/pensmith.mjs"`). |
 | `<scratch>` | The session's scratch folder, named in the agent's launch notice. |
 
+The two `result` lines keep the model's closing text as it was. It is the model's own account of the run, so it is not the engine's wording: it says the export is waiting in a terminal and that the user could "turn on the plugin's hooks and start a new session", which is what the stop said when the run was made. The engine's words for a decision only a terminal can confirm no longer say that. The recording is not edited to follow the engine.
+
+`EGRESS.log` holds the doi.org `HEAD` that `verify` sent and the DuckDuckGo searches of `done`'s plagiarism check, and no request to Crossref or OpenAlex: the answers `verify` needed from them came from the HTTP cache of the machine that made the run, and a request answered from the cache is not logged. A run on a machine with a cold cache shows those registry lines too, so their absence here says the cache was warm, not that nothing was looked up.
+
 The engine's own text is as it was: the actions, the `task` prompt, the action ids, the section's work folder (a random 32-character name), the brief the worker read, the answer it wrote and the fixed marker that fences untrusted data in a brief. The two logs held no path and are unchanged.

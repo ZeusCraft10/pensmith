@@ -176,6 +176,7 @@ export const ONLY_A_REAL_RUN_SHOWS = [
   'whether a sign-in kept in the user\'s Claude folder still works with --setting-sources project,local (the report says when it did not)',
   'how often a command was refused for a `cd` in front or a chained command, which the warnings count',
   'whether the question dialog, a terminal UI and a background agent behave as `-p` does: this run is headless, and has no AskUserQuestion',
+  'which registry requests `verify` sent: a warm HTTP cache on the machine answers it with no line in EGRESS.log, so a run on a machine that fetched those works before shows fewer registry lines than one on a cold machine, and none is not a sign that nothing was checked',
   'the cost of one drafted section',
 ];
 

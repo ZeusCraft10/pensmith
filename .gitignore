@@ -43,8 +43,9 @@ coverage/
 .env
 .env.local
 *.log
-# The committed recording of a real session keeps the two logs the paper wrote (ACTIONS.log, EGRESS.log).
-!tests/fixtures/loop-run/*.log
+# The committed recording of a real session keeps the two logs the paper wrote, and no other log.
+!tests/fixtures/loop-run/ACTIONS.log
+!tests/fixtures/loop-run/EGRESS.log
 .claude/
 .planning/graphs/
 graphify-out/

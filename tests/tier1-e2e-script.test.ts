@@ -77,6 +77,16 @@ const blocksOf = (m: Line): Block[] => (m['message'] as { content?: Block[] } | 
 /** The `tool_use` blocks of a stream, in order, as the stream holds them: a test that changes one's `input` changes the stream. */
 const calls = (messages: Line[]): Block[] => messages.flatMap(blocksOf).filter((c) => c.type === 'tool_use');
 
+test('git keeps the two logs of the recording and still ignores any other log beside them', () => {
+  const root = join(REAL_LOOP_DIR, '..', '..', '..');
+  const inRepo = spawnSync('git', ['rev-parse', '--is-inside-work-tree'], { cwd: root, encoding: 'utf8' });
+  if (inRepo.status !== 0) return; // a copy of the sources with no .git has nothing to ignore
+  const ignored = (file: string): boolean => spawnSync('git', ['check-ignore', '-q', '--', `tests/fixtures/loop-run/${file}`], { cwd: root }).status === 0;
+  for (const file of [RECORDING_FILES.actions, RECORDING_FILES.egress, RECORDING_FILES.stream]) assert.equal(ignored(file), false, `${file} is part of the recording and git must not ignore it`);
+  // A wildcard let every log in the folder through, so a log a later run left there would have been committed with the recording.
+  assert.equal(ignored('run-2.log'), true, 'another log in the folder is a leftover, and git ignores it');
+});
+
 test('the loop checker passes a simulated recording in which the drafter was issued, its submit accepted and `run verify` issued, with no model line', () => {
   const r = copy();
   const lines = r.actions.map((l) => `${l['event']} ${l['type']} ${l['role'] ?? l['verb'] ?? ''}`.trim());
