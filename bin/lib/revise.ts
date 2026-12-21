@@ -763,7 +763,8 @@ async function applyResearch(opts: ReviseOptions, hits: ResearchHit[]): Promise<
   const keys = reconciled.map((r) => (r.work ? keyOf.get(r.work) : undefined));
   const listed = hits.flatMap((h, i) => {
     const key = keys[i];
-    return key === undefined ? [] : [{ h, key }];
+    // The notes name the work as the library holds it, not as the search spelled it.
+    return key === undefined ? [] : [{ h, key, title: reconciled[i]!.work!.title }];
   });
   const citekeysAdded = [...new Set(listed.map((x) => x.key))];
   // Research leaves out a work no DOI, arXiv ID, PMID or ISBN names, since
@@ -787,7 +788,7 @@ async function applyResearch(opts: ReviseOptions, hits: ResearchHit[]): Promise<
     '',
     `Query: ${query}`,
     '',
-    ...listed.map(({ h, key }) => `- [@${key}] ${h.title} (${(h.authors ?? []).join('; ')}${h.year ? `, ${h.year}` : ''})`),
+    ...listed.map(({ h, key, title }) => `- [@${key}] ${title} (${(h.authors ?? []).join('; ')}${h.year ? `, ${h.year}` : ''})`),
     '',
   ].join('\n');
   await atomicWriteFile(researchPath, prior + block);
@@ -865,7 +866,7 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
     base.researchApplied = true;
     const notAdded = [
       ...(noIdentifier.length > 0 ? [`${noIdentifier.length} not added (no DOI, arXiv ID, PubMed ID or ISBN)`] : []),
-      ...(leftOut.length > 0 ? [`${leftOut.length} left out (their only identifier is a DOI no registry holds)`] : []),
+      ...(leftOut.length > 0 ? [`${leftOut.length} left out (their only identifier is a DOI no registry can verify)`] : []),
     ];
     base.message = `--research applied: ${hits.length} hit(s) for "${opts.research}"` + (notAdded.length > 0 ? `; ${notAdded.join('; ')}.` : '.');
   }

@@ -361,7 +361,9 @@ test('revise --research stores the registry\'s title for a hit whose source prin
   assert.equal(res.researchApplied, true);
   assert.deepEqual(titles, [KING_TITLE]);
   assert.doesNotMatch(readFileSync(join(root, '.paper', 'CITATIONS.bib'), 'utf8'), /Formula: see text/);
-  assert.match(readFileSync(join(root, '.paper', 'RESEARCH.md'), 'utf8'), /\[@king2026\]/, 'RESEARCH.md names the key the library gave');
+  const notes = readFileSync(join(root, '.paper', 'RESEARCH.md'), 'utf8');
+  assert.match(notes, /\[@king2026\] Cognitive Behavioral Therapy for Insomnia Essentials: A Brief Introduction for Advanced Practice Registered Nurses \(/, 'RESEARCH.md names the work as the library holds it, under the key the library gave');
+  assert.doesNotMatch(notes, /Formula: see text/);
 });
 
 test('revise --research leaves out a hit whose only identifier is a DOI no registry holds, and says so apart from the hits with no identifier', async () => {
