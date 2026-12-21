@@ -2409,12 +2409,29 @@ let typedPatterns: TypedPatterns | undefined;
 // A bare DOI: `10.`, the registrant's digits, a slash and its suffix.
 const BARE_DOI = /(?<![\p{L}\p{N}_./])10\.\d{4,9}\/\S+/gu;
 
+// Where an address starts in text: at its scheme wherever that stands
+// (`e.g.https://doi.org/...`), or, with no scheme, not inside a word or a host
+// name that goes on (`mydoi.org`, `my-doi.org`, `x.doi.org`) but after any
+// other mark: a typed dash (`--`), a slash (`//host`) and the mark of
+// emphasis (`_doi.org/...`).
+const ADDRESS_START = String.raw`(?:https?:\/\/|(?<![\p{L}\p{N}]|[\p{L}\p{N}][_.-]))`;
+
+// An address, with its scheme or without, that holds a DOI in its path
+// (`https://link.springer.com/article/10.1234/x`, `doi.org/10.1234/x`): a
+// host name, a port, up to eight path parts, the DOI and what follows it.
+// Every quantifier is bounded, so a long run of dotted names or path parts
+// is read in linear time.
+const ADDRESS_WITH_DOI = String.raw`${ADDRESS_START}(?:[a-z0-9-]{1,63}\.){1,8}[a-z]{2,24}(?::\d{1,5})?(?:\/[^\s\/]{1,200}){0,8}?\/10\.\d{4,9}\/\S+`;
+
 function typedCitationPatterns(): TypedPatterns {
   return typedPatterns ??= {
     raw: [
-      { kind: 'doi', re: /\bhttps?:\/\/(?:dx\.)?doi\.org\/\S+/giu },
-      { kind: 'arxiv', re: /\bhttps?:\/\/(?:www\.|export\.)?arxiv\.org\/(?:abs|pdf)\/\S+/giu },
-      { kind: 'pmid', re: /\bhttps?:\/\/(?:www\.)?(?:pubmed\.ncbi\.nlm\.nih\.gov|ncbi\.nlm\.nih\.gov\/(?:pubmed|pmc\/articles))\/\S+/giu },
+      // An identifier's own host, with its scheme or without (`doi.org/10.1234/x`).
+      { kind: 'doi', re: new RegExp(String.raw`${ADDRESS_START}(?:www\.|dx\.)?doi\.org\/\S+`, 'giu') },
+      { kind: 'arxiv', re: new RegExp(String.raw`${ADDRESS_START}(?:www\.|export\.)?arxiv\.org\/(?:abs|pdf|html)\/\S+`, 'giu') },
+      { kind: 'pmid', re: new RegExp(String.raw`${ADDRESS_START}(?:www\.)?(?:pubmed\.ncbi\.nlm\.nih\.gov|ncbi\.nlm\.nih\.gov\/(?:pubmed|pmc\/articles))\/\S+`, 'giu') },
+      // A DOI in the path of any other address: a publisher's own page.
+      { kind: 'doi', re: new RegExp(ADDRESS_WITH_DOI, 'giu') },
       { kind: 'doi', re: /\bdoi:\s*10\.\d{4,9}\/\S+/giu },
       { kind: 'doi', re: BARE_DOI, mathlike: true },
       { kind: 'arxiv', re: /\barxiv:\s*(?:\d{4}\.\d{4,5}(?:v\d+)?|[a-z-]+(?:\.[a-z]{2})?\/\d{7}(?:v\d+)?)/giu },

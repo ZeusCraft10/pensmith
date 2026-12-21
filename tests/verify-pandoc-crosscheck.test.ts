@@ -1253,3 +1253,38 @@ test('cross-check: a quotation Pandoc prints whose words are nowhere in the draf
   assert.match(rows[0]!.reason, /^Pandoc prints a quotation that the verifier did not read as one, /);
   assert.doesNotMatch(rows[0]!.reason, /\blines? |undefined/);
 });
+
+// A link to an identifier is read from the draft and from the text Pandoc
+// prints; one row names it, not one for each reading.
+const IDENTIFIER_LINKS_PRINTED: ReadonlyArray<readonly [string, string]> = [
+  ['https://www.doi.org/10.1234/fake.5678', 'https://www.doi.org/10.1234/fake.5678'],
+  ['doi.org/10.1234/fake.5678', 'doi.org/10.1234/fake.5678'],
+  ['dx.doi.org/10.1234/fake.5678', 'dx.doi.org/10.1234/fake.5678'],
+  ['https://link.springer.com/article/10.1234/fake.5678', 'https://link.springer.com/article/10.1234/fake.5678'],
+  ['https://onlinelibrary.wiley.com/doi/10.1234/fake.5678', 'https://onlinelibrary.wiley.com/doi/10.1234/fake.5678'],
+  ['https://arxiv.org/html/2401.00001', 'https://arxiv.org/html/2401.00001'],
+  ['arxiv.org/abs/2401.00001', 'arxiv.org/abs/2401.00001'],
+  ['pubmed.ncbi.nlm.nih.gov/12345678', 'pubmed.ncbi.nlm.nih.gov/12345678'],
+  ['[the survey](https://link.springer.com/article/10.1234/fake.5678)', 'https://link.springer.com/article/10.1234/fake.5678'],
+];
+
+test('cross-check: through the real verify, a link to an identifier on any host is one RAW_CITATION row, read from the draft and from the text Pandoc prints', needsTool('pandoc'), () => {
+  for (const [form, row] of IDENTIFIER_LINKS_PRINTED) {
+    const v = verifySection(`# Introduction\n\nOne claim rests on this work [@${KEY}]. A survey found 87% of teams use them (${form}).\n`, BIB);
+    assert.deepEqual(rawKeys(v), [row], `${form}\n${JSON.stringify(v.record.citations)}`);
+    assert.equal(v.status, 2, `${form}\n${v.out}`);
+    assert.equal(v.record.status, 'failed', form);
+  }
+  // Two in one paragraph, one row each.
+  const both = verifySection(
+    `# Introduction\n\nOne claim rests on this work [@${KEY}] (https://www.doi.org/10.1234/fake.5678), and another on a book (link.springer.com/article/10.1234/fake.5678).\n`, BIB,
+  );
+  assert.deepEqual(rawKeys(both), ['https://www.doi.org/10.1234/fake.5678', 'link.springer.com/article/10.1234/fake.5678'], JSON.stringify(both.record.citations));
+});
+
+test("Pass 1 reads a link to an identifier from Pandoc's prose too, so the grammar and Pandoc give one row between them", async () => {
+  const md = `One claim rests on this work [@${KEY}] (https://www.doi.org/10.1234/fake.5678).\n`;
+  const prose = printedAs(`One claim rests on this work (https://www.doi.org/10.1234/fake.5678).\n`);
+  assert.deepEqual(rawCitationsInProse(prose).map((r) => r.raw), ['https://www.doi.org/10.1234/fake.5678']);
+  assert.deepEqual(await rawKeysWith(md, prose), ['https://www.doi.org/10.1234/fake.5678']);
+});

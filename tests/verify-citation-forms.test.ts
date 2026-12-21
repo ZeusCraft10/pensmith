@@ -88,19 +88,44 @@ test('verify: an empty CITATIONS.bib is an empty library, so a locator citation 
   assert.equal(typeof r.plan['verified_against_draft_hash'], 'string', 'the draft hash is saved with the verdict');
 });
 
-const RAW_FORMS: Array<[string, string]> = [
+/**
+ * An identifier typed as a link to a page the verifier never checks: the
+ * link as typed, and the text its one RAW_CITATION row quotes (the address,
+ * not the bracket and text of a Markdown link around it).
+ */
+const IDENTIFIER_LINKS: ReadonlyArray<readonly [what: string, form: string, row: string]> = [
+  ['a www.doi.org link', 'https://www.doi.org/10.1234/fake.5678', 'https://www.doi.org/10.1234/fake.5678'],
+  ['a doi.org link with no scheme', 'doi.org/10.1234/fake.5678', 'doi.org/10.1234/fake.5678'],
+  ['a dx.doi.org link with no scheme', 'dx.doi.org/10.1234/fake.5678', 'dx.doi.org/10.1234/fake.5678'],
+  ['a DOI in a Springer address', 'https://link.springer.com/article/10.1234/fake.5678', 'https://link.springer.com/article/10.1234/fake.5678'],
+  ['a DOI in a Wiley address', 'https://onlinelibrary.wiley.com/doi/10.1234/fake.5678', 'https://onlinelibrary.wiley.com/doi/10.1234/fake.5678'],
+  ['an arXiv html link', 'https://arxiv.org/html/2401.00001', 'https://arxiv.org/html/2401.00001'],
+  ['an arXiv abs link with no scheme', 'arxiv.org/abs/2401.00001', 'arxiv.org/abs/2401.00001'],
+  ['a PubMed link with no scheme', 'pubmed.ncbi.nlm.nih.gov/12345678', 'pubmed.ncbi.nlm.nih.gov/12345678'],
+  ['a Markdown link to a DOI in a Springer address', '[the survey](https://link.springer.com/article/10.1234/fake.5678)', 'https://link.springer.com/article/10.1234/fake.5678'],
+];
+
+// The last of a row's three parts is the text its one RAW_CITATION row must
+// quote, when the form is typed as one link (undefined: any row will do).
+const RAW_FORMS: Array<[string, string, string?]> = [
   ['a DOI', 'Coherence is long lived (doi:10.1038/nature05678).'],
   ['a doi.org link', 'Coherence is long lived, see https://doi.org/10.1038/nature05678.'],
   ['an arXiv ID', 'Attention suffices (arXiv:1706.03762).'],
   ['a PMID', 'The trial was positive (PMID: 9500320).'],
   ['an author-year citation', 'Coherence is long lived (Engel et al., 2007).'],
   ['a narrative author-year citation', 'Engel and Fleming (2007) showed coherence is long lived.'],
+  ...IDENTIFIER_LINKS.map(([what, form, row]): [string, string, string] =>
+    [what, `Coherence is long lived [@engel2007]. A survey found 87% of teams use them (${form}).`, row]),
 ];
 
-for (const [what, draft] of RAW_FORMS) {
+for (const [what, draft, row] of RAW_FORMS) {
   test(`verify: ${what} typed as text is RAW_CITATION and blocks`, async () => {
     const r = await verifyDraft(`# Intro\n\n${draft}\n`);
     assertBlocked(r, /: \*\*RAW_CITATION\*\*/);
+    if (row === undefined) return;
+    // One row for the link, quoting it as typed.
+    const rows = r.verification.split('\n').filter((line) => line.includes(': **RAW_CITATION**'));
+    assert.deepEqual(rows.map((line) => line.slice(0, line.indexOf(': **RAW_CITATION**'))), [`- ${row}`], r.verification);
   });
 }
 
