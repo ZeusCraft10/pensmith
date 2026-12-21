@@ -503,6 +503,16 @@ const IDENTIFIER_LINKS: ReadonlyArray<readonly [kind: 'doi' | 'arxiv' | 'pmid', 
   ['doi', 'https://onlinelibrary.wiley.com/doi/10.1234/fake.5678'],
   ['doi', 'link.springer.com/article/10.1234/fake.5678'],
   ['doi', 'https://www.sciencedirect.com/science/article/pii/S0140673697110960/10.1016/S0140-6736(97)11096-0'],
+  // A host the dotted-name reading does not know, once its scheme is typed: an
+  // international name, an IP address, one with no dot, a port, user information.
+  ['doi', 'https://münchen.de/doi/10.1234/fake.5678'],
+  ['doi', 'https://例え.jp/article/10.1234/fake.5678'],
+  ['doi', 'http://192.0.2.1/doi/10.1234/fake.5678'],
+  ['doi', 'http://[2001:db8::1]:8080/doi/10.1234/fake.5678'],
+  ['doi', 'http://localhost:3000/doi/10.1234/fake.5678'],
+  ['doi', 'https://intranet/articles/10.1234/fake.5678'],
+  ['doi', 'https://user:secret@link.springer.com/article/10.1234/fake.5678'],
+  ['doi', 'münchen.de/doi/10.1234/fake.5678'],
   ['arxiv', 'https://arxiv.org/html/2401.00001'],
   ['arxiv', 'arxiv.org/abs/2401.00001'],
   ['arxiv', 'www.arxiv.org/pdf/2401.00001v2'],
@@ -584,6 +594,9 @@ test('raw identifiers: reading an identifier in any address takes no time on a l
     `${'x'.repeat(50_000)}.org/10.1234`,
     `${'a-'.repeat(25_000)}b.cc/y`,
     `https://${'w'.repeat(60)}.${'v'.repeat(60)}.org/${'p'.repeat(190)}/${'q'.repeat(190)}/`.repeat(200),
+    `https://${'a'.repeat(50_000)}`,
+    `https://${'h'.repeat(250)}/${'p'.repeat(190)}/`.repeat(200),
+    `http://${'ü.'.repeat(25_000)}x`,
   ];
   for (const md of long) {
     const ms = read(md);

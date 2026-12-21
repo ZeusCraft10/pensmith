@@ -102,6 +102,9 @@ const IDENTIFIER_LINKS: ReadonlyArray<readonly [what: string, form: string, row:
   ['an arXiv html link', 'https://arxiv.org/html/2401.00001', 'https://arxiv.org/html/2401.00001'],
   ['an arXiv abs link with no scheme', 'arxiv.org/abs/2401.00001', 'arxiv.org/abs/2401.00001'],
   ['a PubMed link with no scheme', 'pubmed.ncbi.nlm.nih.gov/12345678', 'pubmed.ncbi.nlm.nih.gov/12345678'],
+  ['a DOI in the address of an international host', 'https://münchen.de/doi/10.1234/fake.5678', 'https://münchen.de/doi/10.1234/fake.5678'],
+  ['a DOI in the address of an IP host', 'http://192.0.2.1/doi/10.1234/fake.5678', 'http://192.0.2.1/doi/10.1234/fake.5678'],
+  ['a DOI in an address with user information', 'https://user@link.springer.com/article/10.1234/fake.5678', 'https://user@link.springer.com/article/10.1234/fake.5678'],
   ['a Markdown link to a DOI in a Springer address', '[the survey](https://link.springer.com/article/10.1234/fake.5678)', 'https://link.springer.com/article/10.1234/fake.5678'],
 ];
 

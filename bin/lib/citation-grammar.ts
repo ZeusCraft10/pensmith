@@ -2409,19 +2409,24 @@ let typedPatterns: TypedPatterns | undefined;
 // A bare DOI: `10.`, the registrant's digits, a slash and its suffix.
 const BARE_DOI = /(?<![\p{L}\p{N}_./])10\.\d{4,9}\/\S+/gu;
 
-// Where an address starts in text: at its scheme wherever that stands
-// (`e.g.https://doi.org/...`), or, with no scheme, not inside a word or a host
-// name that goes on (`mydoi.org`, `my-doi.org`, `x.doi.org`) but after any
-// other mark: a typed dash (`--`), a slash (`//host`) and the mark of
-// emphasis (`_doi.org/...`).
-const ADDRESS_START = String.raw`(?:https?:\/\/|(?<![\p{L}\p{N}]|[\p{L}\p{N}][_.-]))`;
+// Where a host name may start in text with no scheme before it: not inside a
+// word or a host name that goes on (`mydoi.org`, `my-doi.org`, `x.doi.org`),
+// but after any other mark: a typed dash (`--`), a slash (`//host`) and the
+// mark of emphasis (`_doi.org/...`).
+const BEFORE_HOST = String.raw`(?<![\p{L}\p{N}]|[\p{L}\p{N}][_.-])`;
 
-// An address, with its scheme or without, that holds a DOI in its path
-// (`https://link.springer.com/article/10.1234/x`, `doi.org/10.1234/x`): a
-// host name, a port, up to eight path parts, the DOI and what follows it.
-// Every quantifier is bounded, so a long run of dotted names or path parts
-// is read in linear time.
-const ADDRESS_WITH_DOI = String.raw`${ADDRESS_START}(?:[a-z0-9-]{1,63}\.){1,8}[a-z]{2,24}(?::\d{1,5})?(?:\/[^\s\/]{1,200}){0,8}?\/10\.\d{4,9}\/\S+`;
+// Where an address starts: at its scheme wherever that stands
+// (`e.g.https://doi.org/...`), or at a host name.
+const ADDRESS_START = String.raw`(?:https?:\/\/|${BEFORE_HOST})`;
+
+// An address that holds a DOI in its path (`https://link.springer.com/article/10.1234/x`,
+// `doi.org/10.1234/x`): a host, up to eight path parts, the DOI and what
+// follows it. Once a scheme is typed the host is whatever stands up to the
+// next slash (an international name, an IP address, `localhost:3000`, user
+// information); with none it is a dotted name, as a name before a slash
+// otherwise is a file or a framework (`Node.js`). Every quantifier is
+// bounded, so a long run of dotted names or path parts is read in linear time.
+const ADDRESS_WITH_DOI = String.raw`(?:https?:\/\/[^\s\/]{1,253}|${BEFORE_HOST}(?:[\p{L}\p{N}-]{1,63}\.){1,8}\p{L}{2,24}(?::\d{1,5})?)(?:\/[^\s\/]{1,200}){0,8}?\/10\.\d{4,9}\/\S+`;
 
 function typedCitationPatterns(): TypedPatterns {
   return typedPatterns ??= {
