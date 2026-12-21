@@ -19,12 +19,10 @@
 //
 // Not a test file (the runner collects only *.test.ts).
 
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import type { PromptParts } from '../../bin/lib/actions/brief.js';
-import { paperEgressLog } from '../../bin/lib/paths.js';
-import { draftAnswer } from './draft-script.js';
+import { PLUGIN_DIR } from './built-plugin.js';
+import { draftAnswer, ONE_DRAFT, requestOf } from './draft-script.js';
+import { egressLines, egressLogOf } from './egress-log.js';
 import { actionLines } from './files.js';
 import { newPaper, statusOf } from './planned-paper.js';
 import { playTier1, type Tier1Run } from './tier1-sim.js';
@@ -34,12 +32,10 @@ export type Line = Record<string, unknown>;
 
 /** The checker's part of scripts/tier1-e2e.mjs, as the test sees it. */
 export interface E2eScript {
-  CASES: string[];
   LATER_CASES: string[];
   PROVIDER_KEY_VARS: string[];
   checkLoop(input: { messages: Line[]; actions: Line[] | null; egress: Line[] | null }): { failures: string[]; warnings: string[]; facts: Record<string, unknown> };
   checkRecording(dir: string): { failures: string[]; warnings: string[]; facts: Record<string, unknown> };
-  claudeArgs(options: { pluginDir: string; model: string; budget: number; settingSources?: boolean }): string[];
   engineCommandFor(pluginDir: string): string;
   joinsCommands(command: string): boolean;
   looksLikeLostSignIn(streamText: string, stderr?: string): boolean;
@@ -51,16 +47,9 @@ export interface E2eScript {
 }
 
 export const E2E_SCRIPT = fileURLToPath(new URL('../../scripts/tier1-e2e.mjs', import.meta.url));
-export const PLUGIN_DIR = fileURLToPath(new URL('../../plugin', import.meta.url));
 
 /** The script, loaded (it is a plain module with no types of its own). */
 export const loadE2e = async (): Promise<E2eScript> => (await import(pathToFileURL(E2E_SCRIPT).href)) as E2eScript;
-
-/** What the scripted drafter answers: one draft that cites the first work its brief shows. */
-const DRAFTS = [{ draft: 'Array programming is the common ground of scientific Python [@{key}].\n', gaps: [] }];
-
-const requestOf = (prompt: PromptParts): { system: string; messages: Array<{ role: 'user'; content: string }> } =>
-  ({ system: prompt.system ?? '', messages: [{ role: 'user', content: prompt.user }] });
 
 /** A recording of the loop case: the paper's two logs, and a stream written to match them. */
 export interface LoopRecording {
@@ -71,7 +60,13 @@ export interface LoopRecording {
   egress: Line[];
 }
 
-const jsonLines = (file: string): Line[] => readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Line);
+/** An `assistant` message holding one `tool_use` block; `parent` is the Agent call whose agent made it (null: the session itself). */
+export const toolUse = (id: string, name: string, input: Record<string, unknown>, parent: string | null = null): Line =>
+  ({ type: 'assistant', parent_tool_use_id: parent, message: { content: [{ type: 'tool_use', id, name, input }] } });
+
+/** The `user` message that carries the result of the tool call `id`. */
+export const toolResult = (id: string, content: string, isError = false, parent: string | null = null): Line =>
+  ({ type: 'user', parent_tool_use_id: parent, message: { content: [{ type: 'tool_result', tool_use_id: id, content, ...(isError ? { is_error: true } : {}) }] } });
 
 /**
  * The stream a session would have written for `played`, by the shapes the
@@ -83,24 +78,22 @@ export function syntheticStream(played: Tier1Run, root: string, command: string)
   let n = 0;
   const nextId = (): string => `toolu_synthetic_${++n}`;
   const tool = (name: string, input: Record<string, unknown>, result: string, parent: string | null = null, id = nextId()): string => {
-    messages.push({ type: 'assistant', parent_tool_use_id: parent, message: { content: [{ type: 'tool_use', id, name, input }] } });
-    messages.push({ type: 'user', parent_tool_use_id: parent, message: { content: [{ type: 'tool_result', tool_use_id: id, content: result }] } });
+    messages.push(toolUse(id, name, input, parent), toolResult(id, result, false, parent));
     return id;
   };
   const bash = (args: string, result: string): string => tool('Bash', { command: `${command} ${args}`, description: 'pensmith' }, result);
-  const steps = [...played.steps];
-  for (const step of steps) {
+  for (const step of played.steps) {
     const action = step.action;
     bash('next --json', JSON.stringify({ protocol: 1, tier: 1, paper: root, yolo: false, action, parallel: [] }));
     if (action.type === 'agent' && 'submit' in step) {
       // The agent: started with the action's task, it reads its brief and writes its answer, and the call returns when it is done.
       const id = nextId();
-      messages.push({ type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', id, name: 'Agent', input: { description: `Draft section ${action.section?.folder ?? ''}`, prompt: action.task, subagent_type: action.agent, run_in_background: false } }] } });
+      messages.push(toolUse(id, 'Agent', { description: `Draft section ${action.section?.folder ?? ''}`, prompt: action.task, subagent_type: action.agent, run_in_background: false }));
       messages.push({ type: 'system', subtype: 'task_started', tool_use_id: id, subagent_type: action.agent, is_backgrounded: false, prompt: action.task });
       tool('Read', { file_path: action.brief }, '(the brief)', id);
       tool('Write', { file_path: action.output }, 'File created', id);
       messages.push({ type: 'system', subtype: 'task_notification', tool_use_id: id, status: 'completed' });
-      messages.push({ type: 'user', parent_tool_use_id: null, message: { content: [{ type: 'tool_result', tool_use_id: id, content: 'The answer is written.' }] } });
+      messages.push(toolResult(id, 'The answer is written.'));
       bash(`submit ${action.id}`, step.submit.stdout);
     } else if (action.type === 'run' && 'cli' in step) {
       bash([action.verb, ...action.args].join(' '), step.cli.stdout);
@@ -118,7 +111,7 @@ export async function loopRecording(): Promise<LoopRecording> {
   const root = await newPaper();
   let asked = 0;
   const played = playTier1(root, {
-    model: (prompt) => draftAnswer(requestOf(prompt), asked++, DRAFTS),
+    model: (prompt) => draftAnswer(requestOf(prompt), asked++, ONE_DRAFT),
     until: (r) => statusOf(r, 1, 'arrays') === 'verified',
   });
   const { engineCommandFor } = await loadE2e();
@@ -127,7 +120,7 @@ export async function loopRecording(): Promise<LoopRecording> {
     played,
     messages: syntheticStream(played, root, engineCommandFor(PLUGIN_DIR)),
     actions: actionLines(root),
-    egress: jsonLines(paperEgressLog(root)),
+    egress: egressLines(egressLogOf(root)) as unknown as Line[],
   };
 }
 
@@ -136,5 +129,3 @@ export const RECORDING_FILES = { stream: 'stream.jsonl', actions: 'ACTIONS.log',
 
 /** `lines` as the text of a JSON-lines file. */
 export const asText = (lines: readonly Line[]): string => `${lines.map((l) => JSON.stringify(l)).join('\n')}\n`;
-
-export const pathIn = (dir: string, name: string): string => join(dir, name);

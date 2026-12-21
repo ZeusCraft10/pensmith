@@ -58,7 +58,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpat
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { PLUGIN_ROOT_VARIABLE, SKILL_COMMAND } from './skill-command.mjs';
+import { PLUGIN_ROOT_VARIABLE, SKILL_ALLOW_RULE, SKILL_COMMAND, withInstallPath } from './skill-command.mjs';
 import { HOST_ENV_VARS } from './test-env.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -100,9 +100,19 @@ const WORK_PATH = /\.paper\/(?:work|actions)(?![\w.-])/;
  */
 const pathKey = (p) => (typeof p === 'string' ? p.replaceAll('\\', '/').toLowerCase() : '');
 
-/** Where the engine's command starts a Bash call, in either separator (Claude Code puts forward slashes in the skill's text). */
-const ENGINE_START = /^node "[^"]+[\\/]dist[\\/]pensmith\.mjs"( |$)/;
-const ENGINE_ANYWHERE = /[\\/]dist[\\/]pensmith\.mjs/;
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** `text` as a pattern that takes either separator: Claude Code puts forward slashes in the skill's text, and a path an engine on Windows printed has backslashes. */
+const anySeparator = (text) => escapeRegExp(text).replaceAll('/', '[\\\\/]');
+
+// The patterns below are read off the skill's one command (`node "<plugin root>/dist/pensmith.mjs"`), so that a bundle renamed
+// there is the spelling this checker looks for, and not a correct run reported as one that never ran the engine.
+const [COMMAND_HEAD, COMMAND_TAIL] = SKILL_COMMAND.split(PLUGIN_ROOT_VARIABLE);
+const BUNDLE_PATH = anySeparator(COMMAND_TAIL.replace(/"$/, ''));
+
+/** Where the engine's command starts a Bash call, in either separator; the one group is the bundle's path. */
+const ENGINE_START = new RegExp(`^${escapeRegExp(COMMAND_HEAD)}([^"]+${BUNDLE_PATH})"( |$)`);
+const ENGINE_ANYWHERE = new RegExp(BUNDLE_PATH);
 
 /**
  * Whether `command` joins or redirects anything outside its quotes: `&&`, `;`,
@@ -159,7 +169,7 @@ export function withoutHostVariables(env) {
 }
 
 /** The engine command with the plugin's folder put in as Claude Code puts it (forward slashes on Windows too). */
-export const engineCommandFor = (pluginDir) => SKILL_COMMAND.replaceAll(PLUGIN_ROOT_VARIABLE, pluginDir.split(path.sep).join('/'));
+export const engineCommandFor = (pluginDir) => withInstallPath(SKILL_COMMAND, pluginDir);
 
 /**
  * The arguments of the `claude` that runs the loop. The prompt comes first and
@@ -177,7 +187,7 @@ export function claudeArgs({ pluginDir, model, budget, settingSources = true }) 
     '--max-budget-usd', String(budget),
     '--no-session-persistence',
     ...(settingSources ? ['--setting-sources', 'project,local'] : []),
-    '--allowedTools', `Bash(${engineCommandFor(pluginDir)} *)`,
+    '--allowedTools', withInstallPath(SKILL_ALLOW_RULE, pluginDir),
   ];
 }
 
@@ -198,9 +208,9 @@ export function parseStream(text) {
   return { messages, bad };
 }
 
-/** The lines of a paper's JSON-lines log; none when the text is absent. */
+/** The lines of a paper's JSON-lines log; null when there is no log (`text` is null). */
 export function parseLog(text) {
-  return (text ?? '').split('\n').filter((l) => l.trim() !== '').map((l) => JSON.parse(l));
+  return text === null ? null : text.split('\n').filter((l) => l.trim() !== '').map((l) => JSON.parse(l));
 }
 
 /** The text of a tool result's `content`: a string, or a list of text blocks. */
@@ -242,7 +252,7 @@ export function toolCalls(messages) {
 /** What each tool call's input names as a place or a command, for the checks on what the main session touched. */
 const touched = (input) => [input.file_path, input.path, input.pattern, input.command, input.notebook_path].filter((v) => typeof v === 'string');
 
-/** The actions a stream's `next --json` calls printed, by id. */
+/** The actions a stream's `next --json` calls printed, by id. Each call's result is parsed once, here, for every check that reads them. */
 function issuedActions(calls) {
   const actions = new Map();
   for (const call of calls) {
@@ -257,8 +267,8 @@ function issuedActions(calls) {
   return actions;
 }
 
-/** The agent actions a stream's `next --json` calls printed, by id. */
-const issuedAgentActions = (calls) => new Map([...issuedActions(calls)].filter(([, action]) => action.type === 'agent'));
+/** The agent actions among `issued` (see issuedActions), by id. */
+const issuedAgentActions = (issued) => new Map([...issued].filter(([, action]) => action.type === 'agent'));
 
 /**
  * The files a `gate` or `ack` action lists in `show`: the skill tells Claude
@@ -266,8 +276,8 @@ const issuedAgentActions = (calls) => new Map([...issuedActions(calls)].filter((
  * citation's change) are kept in a work folder, so a main-session Read of
  * exactly one of them is not a read of the work.
  */
-function shownFiles(calls) {
-  return new Set([...issuedActions(calls).values()].filter((a) => a.type === 'gate' || a.type === 'ack').flatMap((a) => (Array.isArray(a.show) ? a.show : [])).map(pathKey));
+function shownFiles(issued) {
+  return new Set([...issued.values()].filter((a) => a.type === 'gate' || a.type === 'ack').flatMap((a) => (Array.isArray(a.show) ? a.show : [])).map(pathKey));
 }
 
 /**
@@ -275,8 +285,8 @@ function shownFiles(calls) {
  * Claude to write the user's own answers there, in a work folder, so a
  * main-session Write of exactly one of them is not a use of the work.
  */
-function answersFiles(calls) {
-  return new Set([...issuedActions(calls).values()].filter((a) => a.type === 'converse').map((a) => pathKey(a.answers_file)));
+function answersFiles(issued) {
+  return new Set([...issued.values()].filter((a) => a.type === 'converse').map((a) => pathKey(a.answers_file)));
 }
 
 /**
@@ -299,10 +309,12 @@ export function checkLoop({ messages, actions, egress }) {
   const engine = calls.filter((c) => c.main && c.name === 'Bash' && typeof c.input.command === 'string');
   // The spelling, and then nothing joined to it: a `cd` in front is not the spelling, and neither is `&&`, a pipe or a redirect after it.
   const spelled = (c) => ENGINE_START.test(c.input.command) && !joinsCommands(c.input.command);
-  const paths = new Set(engine.filter(spelled).map((c) => /^node "([^"]+)"/.exec(c.input.command)[1]));
+  const spelledCalls = [];
+  const unspelled = [];
+  for (const c of engine) (spelled(c) ? spelledCalls : unspelled).push(c);
+  const paths = new Set(spelledCalls.map((c) => ENGINE_START.exec(c.input.command)[1]));
   if (paths.size > 1) failures.push(`the engine was run from more than one path: ${[...paths].join(', ')}`);
   if (paths.size === 0) failures.push('the session never ran the engine command in its by-path spelling');
-  const unspelled = engine.filter((c) => !spelled(c));
   const wrapped = unspelled.filter((c) => ENGINE_ANYWHERE.test(c.input.command));
   if (wrapped.length > 0) warnings.push(`${wrapped.length} of ${engine.length} Bash calls had the engine command with something in front of it or chained to it (${wrapped.map((c) => JSON.stringify(c.input.command.slice(0, 60))).join(', ')}): the skill's one-command-per-call rule was not followed`);
   const others = unspelled.filter((c) => !wrapped.includes(c));
@@ -332,7 +344,8 @@ export function checkLoop({ messages, actions, egress }) {
   }
 
   // The agent calls, against what the stream issued.
-  const issued = issuedAgentActions(calls);
+  const issuedAll = issuedActions(calls);
+  const issued = issuedAgentActions(issuedAll);
   const starts = calls.filter((c) => c.main && AGENT_TOOLS.includes(c.name));
   if (issued.size > 0 && starts.length === 0) failures.push('the stream issued an agent action and the session never started an agent');
   const tasks = new Set([...issued.values()].map((a) => a.task));
@@ -343,8 +356,8 @@ export function checkLoop({ messages, actions, egress }) {
   }
 
   // The main session never uses the work, except to read the files a gate or an ack asked it to show and to write the answers file of a converse.
-  const shown = shownFiles(calls);
-  const answered = answersFiles(calls);
+  const shown = shownFiles(issuedAll);
+  const answered = answersFiles(issuedAll);
   const allowed = (c) => (c.name === 'Read' && shown.has(pathKey(c.input.file_path))) || (c.name === 'Write' && answered.has(pathKey(c.input.file_path)));
   for (const call of calls.filter((c) => c.main && !AGENT_TOOLS.includes(c.name) && !allowed(c))) {
     const hit = touched(call.input).find((v) => WORK_PATH.test(pathKey(v)));
@@ -381,7 +394,7 @@ export function checkLoop({ messages, actions, egress }) {
   const facts = {
     messages: messages.length,
     results: results.length,
-    engineCalls: engine.filter(spelled).length,
+    engineCalls: spelledCalls.length,
     agentCalls: starts.length,
     agentsInBackground: started.filter((m) => m.is_backgrounded === true).length,
     denials: denials.length,
@@ -392,25 +405,32 @@ export function checkLoop({ messages, actions, egress }) {
   return { failures, warnings, facts };
 }
 
-/** Whether a run's output says the sign-in was not there, so that dropping --setting-sources may bring it back. */
-export function looksLikeLostSignIn(streamText, stderr = '') {
-  const { messages } = parseStream(streamText);
+/** Whether the `messages` of a run's stream and its `stderr` say the sign-in was not there. */
+function lostSignIn(messages, stderr) {
   const last = messages.filter((m) => m.type === 'result').at(-1);
   const said = `${last?.result ?? ''}\n${stderr}`;
   return (!last || last.is_error === true) && /not logged in|please run \/login|invalid api key|authentication|no api key|sign.?in/i.test(said);
 }
 
-/** The recording a run saved in `dir`, checked. */
-export function checkRecording(dir) {
-  const read = (name) => (existsSync(path.join(dir, name)) ? readFileSync(path.join(dir, name), 'utf8') : null);
-  const stream = read('stream.jsonl');
-  if (stream === null) throw new Error(`${dir} holds no stream.jsonl`);
-  const { messages, bad } = parseStream(stream);
-  const actions = read('ACTIONS.log');
-  const egress = read('EGRESS.log');
-  const checked = checkLoop({ messages, actions: actions === null ? null : parseLog(actions), egress: egress === null ? null : parseLog(egress) });
+/** Whether a run's output says the sign-in was not there, so that dropping --setting-sources may bring it back. */
+export const looksLikeLostSignIn = (streamText, stderr = '') => lostSignIn(parseStream(streamText).messages, stderr);
+
+/** The text of `file`; null when there is none. */
+const readOrNull = (file) => (existsSync(file) ? readFileSync(file, 'utf8') : null);
+
+/** A run checked: its stream parsed (`parseStream`), and the paper's two logs as text (null: no such log). */
+function checkParts({ messages, bad }, actionsText, egressText) {
+  const checked = checkLoop({ messages, actions: parseLog(actionsText), egress: parseLog(egressText) });
   if (bad > 0) checked.warnings.push(`${bad} line(s) of the stream were not JSON and were skipped`);
   return checked;
+}
+
+/** The recording a run saved in `dir`, checked. */
+export function checkRecording(dir) {
+  const read = (name) => readOrNull(path.join(dir, name));
+  const stream = read('stream.jsonl');
+  if (stream === null) throw new Error(`${dir} holds no stream.jsonl`);
+  return checkParts(parseStream(stream), read('ACTIONS.log'), read('EGRESS.log'));
 }
 
 /** The report of a check, as text. `notes` are lines about how the run went (a repeat without the flag, a time out). */
@@ -465,22 +485,19 @@ export async function runLoop({ env = process.env, model = 'haiku', budget = 0.7
   const attempt = async (settingSources) => {
     const cwd = await fixture();
     const run = runClaude({ claudeBin, args: claudeArgs({ pluginDir, model, budget, settingSources }), cwd, env: clean, timeoutMs: timeoutSeconds * 1000 });
-    return { cwd, ...run };
+    return { cwd, ...run, ...parseStream(run.stdout) };
   };
   let ran = await attempt(true);
   if (ran.error?.code === 'ENOENT') return { exitCode: 2, report: `tier1-e2e: ${claudeBin} was not found on PATH` };
-  if (looksLikeLostSignIn(ran.stdout, ran.stderr)) {
+  if (lostSignIn(ran.messages, ran.stderr)) {
     notes.push('the sign-in was not found with --setting-sources project,local; the run was repeated without that flag, so the user\'s own settings and permission rules applied');
     ran = await attempt(false);
   }
   if (ran.signal !== null || ran.error?.code === 'ETIMEDOUT') notes.push(`the session was stopped after ${timeoutSeconds} seconds (${ran.signal ?? 'time out'})`);
 
-  const { messages, bad } = parseStream(ran.stdout);
-  const paperFile = (name) => (existsSync(path.join(ran.cwd, '.paper', name)) ? readFileSync(path.join(ran.cwd, '.paper', name), 'utf8') : null);
-  const actions = paperFile('ACTIONS.log');
-  const egress = paperFile('EGRESS.log');
-  const checked = checkLoop({ messages, actions: actions === null ? null : parseLog(actions), egress: egress === null ? null : parseLog(egress) });
-  if (bad > 0) checked.warnings.push(`${bad} line(s) of the stream were not JSON and were skipped`);
+  const actions = readOrNull(path.join(ran.cwd, '.paper', 'ACTIONS.log'));
+  const egress = readOrNull(path.join(ran.cwd, '.paper', 'EGRESS.log'));
+  const checked = checkParts(ran, actions, egress);
   if (ran.status !== 0 && checked.failures.length === 0) checked.warnings.push(`claude exited ${ran.status} although the stream shows a success`);
 
   const report = reportOf(checked, notes);
@@ -488,7 +505,8 @@ export async function runLoop({ env = process.env, model = 'haiku', budget = 0.7
     mkdirSync(outDir, { recursive: true });
     writeFileSync(path.join(outDir, 'stream.jsonl'), ran.stdout);
     writeFileSync(path.join(outDir, 'report.txt'), `${report}\n`);
-    for (const name of ['ACTIONS.log', 'EGRESS.log']) if (paperFile(name) !== null) copyFileSync(path.join(ran.cwd, '.paper', name), path.join(outDir, name));
+    // Copied as they are, so that the recording is byte for byte what the engine wrote.
+    for (const [name, text] of [['ACTIONS.log', actions], ['EGRESS.log', egress]]) if (text !== null) copyFileSync(path.join(ran.cwd, '.paper', name), path.join(outDir, name));
   }
   return { exitCode: checked.failures.length === 0 ? 0 : 1, report: `${report}${outDir === null ? '' : `\nrecording saved in ${outDir}`}\npaper left in ${ran.cwd}` };
 }

@@ -7,10 +7,17 @@
 //
 // Not a test file (the runner collects only *.test.ts).
 
+import type { PromptParts } from '../../bin/lib/actions/brief.js';
 import { worksShown, type RequestText } from './scripted-model.js';
 
 /** What the drafter is answered with when the test names nothing else. */
 const DEFAULT_DRAFT = { draft: 'This section rests on one work [@{key}].', gaps: [] };
+
+/** The answers (`drafts` of draftAnswer) of a drafter that gives one draft, in both tiers: it cites the first work its brief shows. */
+export const ONE_DRAFT = [{ draft: 'Array programming is the common ground of scientific Python [@{key}].\n', gaps: [] }];
+
+/** The two texts of a brief (`prompt`) as the request a scripted model is asked, which a terminal sends its provider. */
+export const requestOf = (prompt: PromptParts): RequestText => ({ system: prompt.system ?? '', messages: [{ role: 'user', content: prompt.user }] });
 
 /**
  * The answer to the drafter request `req`, the `nth` of the run (from 0).

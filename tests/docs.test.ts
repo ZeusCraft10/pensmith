@@ -29,6 +29,7 @@ import {
 } from '../bin/lib/verify/verdict-rows.js';
 import { DISCLAIMER } from '../bin/cli/intake.js';
 import { JOURNEY } from './lib/paper-stages.js';
+import { SKILL_COMMAND } from './lib/skill.js';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const read = (rel: string): string => readFileSync(path.join(repoRoot, rel), 'utf8');
@@ -36,6 +37,7 @@ const readme = read('README.md');
 /** The README's bullet on what the plugin does inside Claude Code. */
 const WRITING_BULLET = '- **Inside Claude Code your own session does the writing.**';
 const privacy = read('PRIVACY.md');
+const SKILL = read('plugin/skills/pensmith/SKILL.md');
 const version = (JSON.parse(read('package.json')) as { version: string }).version;
 
 test('README command table matches the CLI verb definitions', async () => {
@@ -272,7 +274,7 @@ test('the user documents say what the plugin can do inside Claude Code today', (
   const docs: Record<string, string> = {
     'README.md': readme,
     'plugin/README.md': read('plugin/README.md'),
-    'plugin/skills/pensmith/SKILL.md': read('plugin/skills/pensmith/SKILL.md'),
+    'plugin/skills/pensmith/SKILL.md': SKILL,
   };
   const stale: RegExp[] = [
     /ANTHROPIC_API_KEY`?[^.]*(start(ed)? Claude Code|Claude Code was started)/i,
@@ -348,14 +350,12 @@ test('the documents say which decisions are settled inside Claude Code and which
 
 test('the notice the skill shows before a paper started in conversation is the disclaimer `pensmith new` prints, word for word', () => {
   // Nothing in a conversation runs `new`, so the skill is where the user is shown what `new` prints before it asks anything.
-  const skill = read('plugin/skills/pensmith/SKILL.md');
-  const section = skill.slice(skill.indexOf('## The notice'), skill.indexOf('## The loop'));
+  const section = SKILL.slice(SKILL.indexOf('## The notice'), SKILL.indexOf('## The loop'));
   assert.ok(section.startsWith('## The notice'), 'SKILL.md has a section for the notice, before the loop');
   const shown = section.split('\n').filter((l) => l.startsWith('>')).map((l) => l.replace(/^>\s?/, '')).join(' ').replace(/\s+/g, ' ').trim();
   assert.equal(shown, DISCLAIMER.replace(/\s+/g, ' ').trim());
 });
 
-const SKILL = read('plugin/skills/pensmith/SKILL.md');
 /** The text of the skill from the heading `from` to the heading `to`, whitespace made single. */
 const skillBetween = (from: string, to?: string): string => {
   const end = to === undefined ? -1 : SKILL.indexOf(to);
@@ -363,15 +363,10 @@ const skillBetween = (from: string, to?: string): string => {
   return SKILL.slice(SKILL.indexOf(from), end < 0 ? undefined : end).replace(/\s+/g, ' ');
 };
 
-test('the skill spells the command in two places, and the abbreviation says what it stands for', () => {
-  // The by-path command is written once in allowed-tools and once in the "Engine command" block; everywhere else the skill says `pensmith <verb>`.
-  const command = 'node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs"';
-  assert.equal(SKILL.split(command).length - 1, 2, 'the command is spelled out exactly twice, in allowed-tools and in the Engine command block');
-  assert.equal(SKILL.split('pensmith.mjs').length - 1, 2);
+test('the skill\'s Engine command block gives the command and names the forms of a call the Bash rule does not approve', () => {
+  // How often the command is spelled out (in allowed-tools and in this block, and nowhere else), and what the abbreviation `pensmith <verb>` stands for, are held in tests/plugin-package.test.ts.
   const block = skillBetween('## Engine command', '## The notice');
-  assert.ok(block.includes(command));
-  assert.match(block, /`pensmith <verb>` means that command/);
-  assert.match(block, /Never type a bare pensmith command/);
+  assert.ok(block.includes(SKILL_COMMAND));
   // One command per call: the forms the Bash rule does not approve are named, and each is refused.
   assert.match(block, /one engine command per Bash call/i);
   for (const form of [/no `cd` in front of it/, /no\s+`&&` or `;`/, /no pipe/, /no redirect/]) assert.match(block, form, `the one-command rule names ${form}`);
@@ -395,9 +390,8 @@ test('the skill says what to do with each type of action next --json hands out, 
   // Every type the stream hands out at some stage of a paper, in either tier: the stages are held to what `next --json` prints there.
   const types = new Set(JOURNEY.flatMap((s) => [s.expects, s.insideClaudeCode]).flatMap((e) => (e === undefined ? [] : Object.keys(e).filter((k) => k !== 'terminal'))));
   assert.ok(['run', 'stop', 'gate', 'agent'].every((t) => types.has(t)), `the journey covers the types handed out today: ${[...types].join(', ')}`);
-  // ... and every type the schema has, among them the ones the stream does not hand out yet.
-  const all = new Set([...types, ...ActionSchema.options.map((o) => o.shape.type.value)]);
-  for (const type of all) assert.match(loop, new RegExp(`### For an? \`${type}\` action`), `SKILL.md must have a section for a ${type} action`);
+  // ... and every type the schema has (those are among them), the ones the stream does not hand out yet too.
+  for (const type of ActionSchema.options.map((o) => o.shape.type.value)) assert.match(loop, new RegExp(`### For an? \`${type}\` action`), `SKILL.md must have a section for a ${type} action`);
   // A run of a plumbing command is not a step to run as any other: each one the stream can carry has its own rule.
   const plumbing = RUN_VERBS.filter((v) => (PLUMBING_VERBS as readonly string[]).includes(v));
   assert.ok(plumbing.length > 0);

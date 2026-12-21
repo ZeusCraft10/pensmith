@@ -76,28 +76,22 @@ export const FOLLOW_UP: Readonly<Record<Action['type'], string | null>> = {
 export function followUp(action: Action, label?: string): string[] | null {
   const template = FOLLOW_UP[action.type];
   if (template === null) return null;
-  const field = (name: string): string[] => {
-    const values: Record<string, string[]> = {
-      verb: action.type === 'run' ? [action.verb] : [],
-      args: action.type === 'run' ? action.args : [],
-      id: 'id' in action ? [action.id] : [],
-      ref: 'ref' in action ? [action.ref] : [],
-      label: 'capture' in action && action.capture === 'model_attested' && label !== undefined ? [label] : [],
-    };
-    const found = values[name];
-    assert.ok(found, `the follow-up of a ${action.type} action names <${name}>, which the simulator does not know`);
-    return found;
+  const values: Record<string, string[]> = {
+    verb: action.type === 'run' ? [action.verb] : [],
+    args: action.type === 'run' ? action.args : [],
+    id: 'id' in action ? [action.id] : [],
+    ref: 'ref' in action ? [action.ref] : [],
+    label: 'capture' in action && action.capture === 'model_attested' && label !== undefined ? [label] : [],
   };
   return template.split(/\s+/).flatMap((word) => {
-    const optional = /^\[<(\w+)>\]$/.exec(word);
-    if (optional) return field(optional[1]!);
-    const named = /^<(\w+)>$/.exec(word);
-    if (named) {
-      const found = field(named[1]!);
-      assert.ok(found.length > 0 || named[1] === 'args', `the ${action.type} action has no ${named[1]} to put in its follow-up`);
-      return found;
-    }
-    return [word];
+    // `[<name>]` may come to nothing, `<name>` must not (but `<args>` may); any other word is the command's own.
+    const field = /^(?:\[<(\w+)>\]|<(\w+)>)$/.exec(word);
+    if (!field) return [word];
+    const name = (field[1] ?? field[2])!;
+    const found = values[name];
+    assert.ok(found, `the follow-up of a ${action.type} action names <${name}>, which the simulator does not know`);
+    assert.ok(field[1] !== undefined || found.length > 0 || name === 'args', `the ${action.type} action has no ${name} to put in its follow-up`);
+    return found;
   });
 }
 
@@ -114,6 +108,9 @@ export type Tier1Step =
   | { action: GateAction; answered: CliStreams; label: string }
   | { action: ConverseAction; guard: ToolDecision['decision']; written: boolean; submitted: CliStreams | null }
   | { action: StopAction };
+
+/** What a step is called in a test's list of them: `run <verb>` for a run, and the type of the action otherwise. */
+export const stepName = (step: Tier1Step): string => (step.action.type === 'run' ? `run ${step.action.verb}` : step.action.type);
 
 /** A command the simulator ran, and which form of the CLI ran it. */
 export interface Tier1Call { entry: 'bundle' | 'source'; args: string[] }

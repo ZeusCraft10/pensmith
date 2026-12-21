@@ -8,6 +8,10 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+/** The plugin folder of this checkout (`plugin/`): the payload a release publishes, built into `dist/` by `npm run bundle`. */
+export const PLUGIN_DIR = fileURLToPath(new URL('../../plugin', import.meta.url));
 
 /** Absolute path of a built payload file such as `dist/pensmith.mjs`; fails the test if it has not been built. */
 export function builtPluginFile(pluginDir: string, rel: string): string {

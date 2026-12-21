@@ -33,7 +33,7 @@ import { readApprovals } from '../bin/lib/approvals.js';
 import { INSIDE_CLAUDE_CODE, scriptedCli } from './lib/cli-env.js';
 import { actionLines, fileHashes } from './lib/files.js';
 import { asAgent, asGate, asStop, callsFile, nextAction } from './lib/next-action.js';
-import { OUTLINE_HEAD, started } from './lib/paper-stages.js';
+import { OUTLINE_HEAD, started, TABLE_MD } from './lib/paper-stages.js';
 import { proposalFor } from './lib/outline-script.js';
 import { PLAN_BRIEF } from './lib/plan-script.js';
 import { newPaper, ONE, researchedPaper, researchedPaperIn, statusOf } from './lib/planned-paper.js';
@@ -299,9 +299,6 @@ test('`--no-counter` survives the action: the outline author asked for under it 
 });
 
 // ---- the table in OUTLINE.md ----
-
-/** The two-section table of the paper above, as a person writes it in OUTLINE.md (the sections `proposalFor` gives, under a title and thesis of their own). */
-const TABLE_MD = `# My Paper\n\nMy thesis.\n\n${OUTLINE_HEAD}| 1 | arrays | Array Computing | | 300 | numpy-braced |\n| 2 | genomes | Comparing Genomes | arrays | 300 | encode-doi |\n`;
 
 /** A researched paper whose OUTLINE.md holds a two-section table (written by hand: there is no OUTLINE.json). */
 async function tablePaper(): Promise<{ root: string; md: string }> {

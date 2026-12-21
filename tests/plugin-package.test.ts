@@ -35,7 +35,7 @@ import { fileHashes, filesUnder, treeModes } from './lib/files.js';
 import { BARE_PENSMITH_COMMAND, hookInput, toolDecision, type HookRun } from './lib/hook.js';
 import { hookPayload } from './lib/hook-payload.js';
 import { requestHosts } from './lib/request-hosts.js';
-import { codeSpans, EXACT_FENCES, parseFrontmatter, PLUGIN_ROOT_VARIABLE, readSkill, SHORTHAND, SKILL_COMMAND, skillCommands, skillVerbs } from './lib/skill.js';
+import { codeSpans, EXACT_FENCES, parseFrontmatter, PLUGIN_ROOT_VARIABLE, readSkill, SHORTHAND, SKILL_ALLOW_RULE, SKILL_COMMAND, skillCommands, skillVerbs, withInstallPath } from './lib/skill.js';
 import { atLeast } from './lib/version-floor.js';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
@@ -353,7 +353,7 @@ test('the skill runs the CLI by its path in one spelling, and allowed-tools appr
   // " *" approves the command with any arguments, and alone; `node` with
   // another script does not match.
   const { data, body } = readSkill();
-  assert.equal(data['allowed-tools'], `Bash(${SKILL_COMMAND} *)`);
+  assert.equal(data['allowed-tools'], SKILL_ALLOW_RULE);
   // The approval lasts as long as the skill is active, which is the turn that
   // invoked it: in a live session the same command asked for permission again
   // after the user's next message. The skill must promise no more than that,
@@ -694,7 +694,7 @@ test('the skill\'s commands run the installed CLI once the install path is subst
   // plugin's directory, and Claude runs that text with the Bash tool, whose
   // environment does not hold the variable.
   // The substituted path has forward slashes on Windows too.
-  const command = SKILL_COMMAND.replaceAll(PLUGIN_ROOT_VARIABLE, spacedCopy().split(path.sep).join('/'));
+  const command = withInstallPath(SKILL_COMMAND, spacedCopy());
   // The Bash tool's environment is the user's, HOME included: the `node` a
   // version manager puts on PATH finds its install through it
   // (tests/skill-command-env.test.ts). A user's shell does not carry the
@@ -717,9 +717,12 @@ test('the skill\'s commands run the installed CLI once the install path is subst
   // Every command the skill shows names a verb the installed CLI has: it
   // exits 2 for a verb it does not know. A verb's code loads only when the
   // verb runs, so each one is run, four at a time.
+  // The verbs the skill names are the ones the session runs and the ones it names for the user's terminal (`pensmith new` it says it never runs;
+  // `done`, `plan N --revise|--force` and `write N --force` are the user's to type). A verb that enters the skill fails here until it is classed.
+  const RUN_BY_SESSION = ['doctor', 'gate', 'next', 'status', 'submit'];
+  const TERMINAL_ONLY = ['done', 'new', 'plan', 'write'];
   const verbs = [...skillVerbs()];
-  assert.ok(verbs.length >= 8, `expected the loop's verbs, found: ${verbs.join(', ')}`);
-  assert.ok(verbs.includes('submit'), 'the loop hands in an agent\'s answer with submit, a verb the usage does not list');
+  assert.deepEqual([...verbs].sort(), [...RUN_BY_SESSION, ...TERMINAL_ONLY].sort(), 'the verbs the skill names, by who runs them (`submit` is the loop\'s hand-in of an agent\'s answer, a verb the usage does not list)');
   for (let i = 0; i < verbs.length; i += 4) {
     await Promise.all(verbs.slice(i, i + 4).map(async (verb) => {
       const help = await run(`${verb} --help`);

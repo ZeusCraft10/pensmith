@@ -12,14 +12,14 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
-import { SKILL_COMMAND } from '../../scripts/skill-command.mjs';
 
 const SKILL_PATH = fileURLToPath(new URL('../../plugin/skills/pensmith/SKILL.md', import.meta.url));
 
-// The one spelling the skill runs the CLI by, and the variable Claude Code
-// replaces with the plugin's install path: one constant for the skill's tests
+// The one spelling the skill runs the CLI by, the variable Claude Code
+// replaces with the plugin's install path, the allow rule built from them and
+// the way an install path is put in: one set of constants for the skill's tests
 // and the plugin smoke.
-export { PLUGIN_ROOT_VARIABLE, SKILL_COMMAND } from '../../scripts/skill-command.mjs';
+export { PLUGIN_ROOT_VARIABLE, SKILL_ALLOW_RULE, SKILL_COMMAND, withInstallPath } from '../../scripts/skill-command.mjs';
 
 interface Skill {
   data: Record<string, unknown>;
@@ -78,17 +78,15 @@ export function codeSpans(md: string): string[] {
 export const SHORTHAND = 'pensmith';
 
 /**
- * What follows the engine command in each code span of `body` that runs it,
- * in either spelling (the command's full path, or `pensmith` as the skill
- * abbreviates it): the verb and its arguments. `body` is the shipped skill's
- * unless given.
+ * What follows `pensmith` in each code span of `body` that runs the engine as
+ * the skill abbreviates the command (it writes the full path out once, which
+ * is not a command it shows): the verb and its arguments. `body` is the
+ * shipped skill's unless given.
  */
 export function skillCommands(body: string = readSkill().body): string[] {
-  const after = (span: string, command: string): string | null =>
-    span === command ? '' : span.startsWith(`${command} `) ? span.slice(command.length).trim() : null;
   return codeSpans(body)
-    .map((s) => after(s, SKILL_COMMAND) ?? after(s, SHORTHAND))
-    .filter((s): s is string => s !== null);
+    .filter((s) => s === SHORTHAND || s.startsWith(`${SHORTHAND} `))
+    .map((s) => s.slice(SHORTHAND.length).trim());
 }
 
 /**

@@ -16,7 +16,9 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileS
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
-import { asText, E2E_SCRIPT, loadE2e, loopRecording, PLUGIN_DIR, RECORDING_FILES, syntheticStream, type E2eScript, type Line, type LoopRecording } from './lib/loop-recording.js';
+import { asText, E2E_SCRIPT, loadE2e, loopRecording, RECORDING_FILES, syntheticStream, toolResult, toolUse, type E2eScript, type Line, type LoopRecording } from './lib/loop-recording.js';
+import { PLUGIN_DIR } from './lib/built-plugin.js';
+import { withEnv } from './lib/env.js';
 import { HOST_ENV_VARS } from '../bin/lib/host.js';
 
 let e2e: E2eScript;
@@ -32,6 +34,9 @@ const copy = (): { messages: Line[]; actions: Line[]; egress: Line[] } => struct
 
 /** The checker's verdict on a recording. */
 const verdict = (r: { messages: Line[]; actions: Line[] | null; egress: Line[] | null }) => e2e.checkLoop(r);
+
+/** Messages for one Bash call of the main session: the call, and what it got back. */
+const bashCall = (id: string, command: string, result = 'ok', isError = false): Line[] => [toolUse(id, 'Bash', { command }), toolResult(id, result, isError)];
 
 const calls = (messages: Line[]): Array<{ name: string; input: Record<string, unknown> }> =>
   messages.flatMap((m) => ((m['message'] as { content?: Array<{ type: string; name: string; input: Record<string, unknown> }> } | undefined)?.content ?? []).filter((c) => c.type === 'tool_use'));
@@ -126,7 +131,7 @@ test('it fails an Agent call that passes a model, starts another agent or hands 
   const brief = String(calls(copy().messages).find((c) => c.name === 'Agent')!.input['prompt']).match(/Read the brief at (\S+) /)![1]!;
   for (const [name, input] of [['Read', { file_path: brief }], ['Bash', { command: `cat ${brief}` }], ['Grep', { pattern: 'x', path: `${recording.root}/.paper/actions` }]] as const) {
     const r = copy();
-    r.messages.splice(-1, 0, { type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', id: 'toolu_x', name, input }] } });
+    r.messages.splice(-1, 0, toolUse('toolu_x', name, input));
     assert.match(verdict(r).failures.join('\n'), new RegExp(`the main session used ${name} on the work folders`), name);
   }
   // The worker's own Read of the brief is the one place it is read.
@@ -139,11 +144,7 @@ test('a main-session Read of a file a gate lists in `show` is not a read of the 
   const gate = { protocol: 1, action: { type: 'gate', id: 'sources', ref: 'sources', ask: {}, show: [shownFile], capture: 'model_attested', yolo: false } };
   const withGate = (reads: string) => {
     const r = copy();
-    const id = 'toolu_gate';
-    r.messages.splice(-1, 0,
-      { type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', id, name: 'Bash', input: { command: 'node "/x/dist/pensmith.mjs" next --json' } }] } },
-      { type: 'user', parent_tool_use_id: null, message: { content: [{ type: 'tool_result', tool_use_id: id, content: JSON.stringify(gate) }] } },
-      { type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', id: 'toolu_read', name: 'Read', input: { file_path: reads } }] } });
+    r.messages.splice(-1, 0, ...bashCall('toolu_gate', 'node "/x/dist/pensmith.mjs" next --json', JSON.stringify(gate)), toolUse('toolu_read', 'Read', { file_path: reads }));
     return verdict(r).failures.join('\n');
   };
   assert.doesNotMatch(withGate(shownFile), /work folders/);
@@ -155,11 +156,7 @@ test('a refused command that was run again is a warning, and so are a refused re
   const engine = calls(r.messages).find((c) => c.name === 'Bash')!;
   const command = String(engine.input['command']);
   // The session put a `cd` in front, was refused, and ran the command as the skill spells it.
-  r.messages.splice(-1, 0,
-    { type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', id: 'toolu_cd', name: 'Bash', input: { command: `cd "${recording.root}" && ${command} status` } }] } },
-    { type: 'user', parent_tool_use_id: null, message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_cd', content: 'denied', is_error: true }] } },
-    { type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', id: 'toolu_again', name: 'Bash', input: { command: `${command} status` } }] } },
-    { type: 'user', parent_tool_use_id: null, message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_again', content: 'ok' }] } });
+  r.messages.splice(-1, 0, ...bashCall('toolu_cd', `cd "${recording.root}" && ${command} status`, 'denied', true), ...bashCall('toolu_again', `${command} status`));
   Object.assign(r.messages.at(-1)!, { permission_denials: [
     { tool_name: 'Bash', tool_use_id: 'toolu_cd', tool_input: { command: `cd "${recording.root}" && ${command} status` } },
     { tool_name: 'Read', tool_use_id: 'toolu_ref', tool_input: { file_path: '/plugin/skills/pensmith/reference/x.md' } },
@@ -178,12 +175,6 @@ test('a refused command that was run again is a warning, and so are a refused re
 });
 
 // ---- one command per call, and a refused engine command ----
-
-/** Messages for one Bash call of the main session: the call, and what it got back. */
-const bashCall = (id: string, command: string, result = 'ok', isError = false): Line[] => [
-  { type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', id, name: 'Bash', input: { command } }] } },
-  { type: 'user', parent_tool_use_id: null, message: { content: [{ type: 'tool_result', tool_use_id: id, content: result, ...(isError ? { is_error: true } : {}) }] } },
-];
 
 test('an engine command with something joined to it is a command in the wrong spelling, and one with a quoted label is not', () => {
   assert.equal(e2e.joinsCommands('node "/x/dist/pensmith.mjs" next --json'), false);
@@ -306,12 +297,12 @@ test('SYNTHETIC Windows-shaped paths: a main-session read of the brief is a read
     ['Glob', { pattern: `${WINDOWS_ROOT}\\.paper\\work\\**` }],
   ] as const) {
     const r = { ...win, messages: structuredClone(win.messages) };
-    r.messages.splice(-1, 0, { type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', id: 'toolu_x', name, input }] } });
+    r.messages.splice(-1, 0, toolUse('toolu_x', name, input));
     assert.match(verdict(r).failures.join('\n'), new RegExp(`the main session used ${name} on the work folders`), `${name} ${JSON.stringify(input)}`);
   }
   // The paper's own log is not the work: a name that only starts like the folder is not it.
   const log = { ...win, messages: structuredClone(win.messages) };
-  log.messages.splice(-1, 0, { type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', id: 'toolu_log', name: 'Read', input: { file_path: `${WINDOWS_ROOT}\\.paper\\ACTIONS.log` } }] } });
+  log.messages.splice(-1, 0, toolUse('toolu_log', 'Read', { file_path: `${WINDOWS_ROOT}\\.paper\\ACTIONS.log` }));
   assert.deepEqual(verdict(log).failures, []);
 });
 
@@ -326,7 +317,7 @@ test('SYNTHETIC Windows-shaped paths: a file a gate lists, and the answers file 
     r.messages.splice(-1, 0,
       ...bashCall(id, `${e2e.engineCommandFor(PLUGIN_DIR)} next --json`, envelope({ type: 'gate', id: 'sources', ref: 'sources', ask: {}, show: [shownFile], capture: 'model_attested', yolo: false })),
       ...bashCall('toolu_issue2', `${e2e.engineCommandFor(PLUGIN_DIR)} next --json`, envelope({ type: 'converse', id: 'intake', topic: 'topic', questions: [], answers_file: answersFile })),
-      { type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', id: 'toolu_touch', name: touch.name, input: touch.input }] } });
+      toolUse('toolu_touch', touch.name, touch.input));
     return verdict(r).failures.join('\n');
   };
   assert.doesNotMatch(withActions({ name: 'Read', input: { file_path: shownFile } }), /work folders/);
@@ -344,10 +335,10 @@ test('the answers file of a converse is the one write of the work folder the mai
   const r = copy();
   r.messages.splice(-1, 0,
     ...bashCall('toolu_c', `${e2e.engineCommandFor(PLUGIN_DIR)} next --json`, JSON.stringify({ protocol: 1, action: { type: 'converse', id: 'intake', topic: 'topic', questions: [], answers_file: answersFile } })),
-    { type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', id: 'toolu_w', name: 'Write', input: { file_path: answersFile } }] } });
+    toolUse('toolu_w', 'Write', { file_path: answersFile }));
   assert.deepEqual(verdict(r).failures, []);
   const elsewhere = copy();
-  elsewhere.messages.splice(-1, 0, { type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', id: 'toolu_w', name: 'Write', input: { file_path: answersFile } }] } });
+  elsewhere.messages.splice(-1, 0, toolUse('toolu_w', 'Write', { file_path: answersFile }));
   assert.match(verdict(elsewhere).failures.join('\n'), /the main session used Write on the work folders/, 'with no converse issued for it, the same write is a write of the work');
 });
 
@@ -391,9 +382,10 @@ function stubClaude(dir: string, stream: string): { bin: string; report: string 
   return { bin, report };
 }
 
-/** The script run as a person runs it, with the stub first on PATH. */
-function runScript(args: string[], env: Record<string, string | undefined>, stub: { bin: string }) {
-  const base: Record<string, string | undefined> = { ...process.env, PATH: `${stub.bin}${delimiter}${process.env['PATH'] ?? ''}` };
+/** The script run as a person runs it, with the stub (a `claude` of its own) first on PATH when there is one; with none, for what it decides before it starts anything. */
+function runScript(args: string[], env: Record<string, string | undefined>, stub?: { bin: string }) {
+  const base: Record<string, string | undefined> = { ...process.env };
+  if (stub) base['PATH'] = `${stub.bin}${delimiter}${process.env['PATH'] ?? ''}`;
   for (const name of e2e.PROVIDER_KEY_VARS) delete base[name];
   const merged = { ...base, ...env };
   for (const k of Object.keys(merged)) if (merged[k] === undefined) delete merged[k];
@@ -403,22 +395,13 @@ function runScript(args: string[], env: Record<string, string | undefined>, stub
 const invocations = (file: string): Array<{ argv: string[]; cwd: string; present: string[]; paper: boolean; first: boolean }> =>
   (existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean) : []).map((l) => JSON.parse(l) as { argv: string[]; cwd: string; present: string[]; paper: boolean; first: boolean });
 
-/** The script run as a person runs it with no `claude` in play: for what it decides before it starts anything. */
-function runScriptPlain(args: string[], env: Record<string, string | undefined>) {
-  const base: Record<string, string | undefined> = { ...process.env };
-  for (const name of e2e.PROVIDER_KEY_VARS) delete base[name];
-  const merged = { ...base, ...env };
-  for (const k of Object.keys(merged)) if (merged[k] === undefined) delete merged[k];
-  return spawnSync(process.execPath, [E2E_SCRIPT, ...args], { env: merged as NodeJS.ProcessEnv, encoding: 'utf8', timeout: 180_000 });
-}
-
 // The two tests that start a `claude` need a program of that name on PATH, which is a POSIX script here: they are the only ones skipped on Windows.
 const SKIP_WINDOWS = { skip: process.platform === 'win32' && 'the claude stub is a POSIX script' };
 
 test('it refuses to start when a provider key variable is set: it names the variable, never its value, and starts nothing', async () => {
   for (const name of e2e.PROVIDER_KEY_VARS) {
     const value = `value-of-${name.toLowerCase()}-that-must-not-be-printed`;
-    const r = runScriptPlain(['--case', 'loop'], { [name]: value });
+    const r = runScript(['--case', 'loop'], { [name]: value });
     assert.equal(r.status, 2, r.stdout + r.stderr);
     assert.match(r.stderr, new RegExp(`${name} is set`));
     assert.ok(!(r.stdout + r.stderr).includes(value), 'the value is never printed');
@@ -439,20 +422,13 @@ test('it refuses to start when a provider key variable is set: it names the vari
 test('the key variables it looks for include the default provider\'s, as the engine names it', async () => {
   const { loadProviderCapabilities } = await import('../bin/lib/capabilities.js');
   // The runner gives every test file its own home folder, so this reads the default configuration; one folder of its own makes that so for a file run alone too.
-  const saved = Object.fromEntries(['HOME', 'XDG_DATA_HOME', 'XDG_CONFIG_HOME', 'LOCALAPPDATA'].map((k) => [k, process.env[k]]));
   const home = mkdtempSync(join(tmpdir(), 'pensmith-e2e-home-'));
-  for (const k of Object.keys(saved)) process.env[k] = home;
-  try {
+  await withEnv({ HOME: home, XDG_DATA_HOME: home, XDG_CONFIG_HOME: home, LOCALAPPDATA: home }, async () => {
     const providers = await loadProviderCapabilities();
     const names = providers.filter((p) => p.name === 'anthropic').map((p) => p.api_key_env);
     assert.equal(names.length, 1, 'the default configuration names the Anthropic provider once');
     assert.ok(e2e.PROVIDER_KEY_VARS.includes(names[0]!), `the script looks for ${names[0]}`);
-  } finally {
-    for (const [k, v] of Object.entries(saved)) {
-      if (v === undefined) delete process.env[k];
-      else process.env[k] = v;
-    }
-  }
+  });
 });
 
 test('it refuses an unknown case and each case of a later task, by name', () => {
@@ -462,7 +438,7 @@ test('it refuses an unknown case and each case of a later task, by name', () => 
     assert.ok(said !== null, `${name}`);
     assert.match(said, name === undefined ? /name a case/ : new RegExp(name));
     assert.doesNotMatch(said, /\bT\d\d\b/, 'a message to the person running it names no task');
-    const r = runScriptPlain(name === undefined ? [] : ['--case', name], {});
+    const r = runScript(name === undefined ? [] : ['--case', name], {});
     assert.equal(r.status, 2, `${name}: ${r.stdout}${r.stderr}`);
     assert.match(r.stderr, name === undefined ? /name a case/ : new RegExp(name));
   }

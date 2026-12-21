@@ -9,11 +9,10 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { builtPluginFile } from './built-plugin.js';
+import { builtPluginFile, PLUGIN_DIR } from './built-plugin.js';
 import { hookPayload, withToolPath } from './hook-payload.js';
 
 const HOOKS_DIR = fileURLToPath(new URL('../../hooks/', import.meta.url));
-const PLUGIN_DIR = fileURLToPath(new URL('../../plugin', import.meta.url));
 // Absolute loader URL so the child can load tsx from any cwd.
 const TSX_LOADER = import.meta.resolve('tsx');
 
