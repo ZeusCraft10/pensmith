@@ -11,6 +11,7 @@ import assert from 'node:assert/strict';
 import { loadCassetteFile } from '../bin/lib/http-mock.js';
 import { runResearchOrchestrator } from '../bin/lib/research-orchestrator.js';
 import * as semanticscholar from '../bin/lib/sources/semanticscholar.js';
+import { crossrefWorks } from './lib/crossref-cassette.js';
 import { JSON_HEADERS, useMockRegistries } from './lib/mock-registries.js';
 
 const agent = useMockRegistries('pensmith-s2-null-fields-');
@@ -43,11 +44,17 @@ test('research keeps the works Semantic Scholar answers with a null abstract, ye
   agent().get('https://api.semanticscholar.org')
     .intercept({ path: (p) => p.startsWith('/graph/v1/paper/search?'), method: 'GET' })
     .reply(200, JSON.stringify({ total: works.length, data: works }), { headers: JSON_HEADERS });
+  // research asks the DOI's registry for the one work that has a DOI, and keeps what it answers.
+  const registered = crossrefWorks('reconcile-attention').find((w) => w.DOI === '10.1504/ijict.2025.10071310')!;
+  agent().get('https://api.crossref.org')
+    .intercept({ path: '/works/10.1504%2Fijict.2025.10071310', method: 'GET' })
+    .reply(200, JSON.stringify({ status: 'ok', 'message-type': 'work', message: registered }), { headers: JSON_HEADERS });
   const kept = await runResearchOrchestrator(['neural machine translation attention'], {
     discipline: 'other',
     __adapterRegistry: { semanticscholar },
   });
-  assert.doesNotMatch(stderr, /SourceCandidateSchema|dropped/, stderr);
+  agent().assertNoPendingInterceptors();
+  assert.doesNotMatch(stderr, /SourceCandidateSchema|dropped|was not checked against/, stderr);
   assert.deepEqual(kept.map((c) => c.title).sort(), [
     'Adaptive neural machine translation with attention mechanisms for English texts',
     'Tidal heating in icy moons',

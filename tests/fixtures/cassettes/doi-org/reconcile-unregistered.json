@@ -1,0 +1,34 @@
+[
+  {
+    "scope": "https://doi.org",
+    "method": "GET",
+    "path": "/10.1016/j.jped.2026.101659",
+    "status": 404,
+    "response": "<!DOCTYPE html>\n<html lang=\"en-us\">\n<head>\n<meta charset=\"UTF-8\">\n<title>Error: DOI Not Found</title>\n</head>\n<body><h1>DOI Not Found</h1><p>10.1016/j.jped.2026.101659</p></body>\n</html>\n",
+    "responseHeaders": {
+      "content-type": "text/html;charset=utf-8"
+    }
+  },
+  {
+    "scope": "https://doi.org",
+    "method": "GET",
+    "path": "/10.3779/j.issn.1009-3419.2012.09.10",
+    "status": 302,
+    "response": "<html><head><title>Handle Redirect</title></head>\n<body><a href=\"http://data.chinadoi.cn/10.3779%2Fj.issn.1009-3419.2012.09.10\">http://data.chinadoi.cn/10.3779%2Fj.issn.1009-3419.2012.09.10</a></body></html>",
+    "responseHeaders": {
+      "content-type": "text/html;charset=utf-8",
+      "location": "http://data.chinadoi.cn/10.3779%2Fj.issn.1009-3419.2012.09.10"
+    }
+  },
+  {
+    "scope": "https://doi.org",
+    "method": "GET",
+    "path": "/10.13345/j.cjb.220649",
+    "status": 302,
+    "response": "<html><head><title>Handle Redirect</title></head>\n<body><a href=\"https://www.chndoi.org/Resolution/Handler?doi=10.13345/j.cjb.220649\">https://www.chndoi.org/Resolution/Handler?doi=10.13345/j.cjb.220649</a></body></html>",
+    "responseHeaders": {
+      "content-type": "text/html;charset=utf-8",
+      "location": "https://www.chndoi.org/Resolution/Handler?doi=10.13345/j.cjb.220649"
+    }
+  }
+]
