@@ -164,13 +164,26 @@ A decision only the user can make is waiting.
    question, its header and its options, one choice. Never choose for them.
 4. Run the command of the table with the action's `ref`: with the label of the
    option they chose (their own words, if they chose another answer) where
-   `capture` is `model_attested`, with no option where it is `hook`.
-5. If the next action is the same question again (the same `id`) with no agent
-   between, the user's answer settled nothing, as when they decline a table
-   they wrote in OUTLINE.md: do not ask it again in this turn. Tell the user
-   what they answered and that the question is still open (a table they wrote
-   changes only in their own editor, since this session cannot edit a file
-   under `.paper/`), and end the turn.
+   `capture` is `model_attested`, with no option where it is `hook`. The label
+   is ONE argument, so write it in single quotes whatever it holds, as in
+   `pensmith gate answer <ref> 'Keep recommended'`: the labels have spaces
+   ("Keep recommended", "Scope 1"), and without the quotes the command takes the
+   first word and refuses it. An apostrophe inside the label is written
+   `'\''`.
+5. If the command exited 2 and printed `not an option here`, nothing was
+   recorded and the question is still open: the answer did not reach pensmith
+   as the option. Tell the user in one sentence that it did not, write the
+   command again with the label exactly as one of the action's `ask` options
+   words it, in single quotes, and run it once more. If that exits 2 as well,
+   tell the user what it printed and stop. Never end the turn by saying the
+   answer settled nothing when the command was refused.
+6. If the command took the answer (it printed that it recorded it, whatever it
+   exited with) and the next action is the same question again (the same `id`)
+   with no agent between, the user's answer settled nothing, as when they
+   decline a table they wrote in OUTLINE.md: do not ask it again in this turn.
+   Tell the user what they answered and that the question is still open (a table
+   they wrote changes only in their own editor, since this session cannot edit a
+   file under `.paper/`), and end the turn.
 
 ### For an `ack` action
 

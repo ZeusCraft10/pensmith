@@ -24,7 +24,10 @@
 //
 //   - a question (`gate`) is answered as the session relays the user's answer:
 //     `gate answer <ref> <label>` from the same bundle, with the label `answer`
-//     gives for it ("Approve" unless a test says otherwise);
+//     gives for it ("Approve" unless a test says otherwise). The command is
+//     written as text the way SKILL.md says to write the label (one argument, in
+//     single quotes) and split by a real shell, so a label of two words stays
+//     one argument;
 //
 //   - questions for the user (`converse`) are answered as the session relays
 //     the user's words: the recorded call of the main session's write of an
@@ -54,6 +57,7 @@ import { readActionRecord } from '../../bin/lib/actions/store.js';
 import { EnvelopeSchema, type Action, type AgentAction, type ConverseAction, type GateAction, type RunAction, type StopAction } from '../../bin/lib/actions/types.js';
 import { claudeCodeClis, type CliStreams } from './cli-env.js';
 import { mainWriteDecision, workerGuardDecision, type ToolDecision } from './hook.js';
+import { throughTheShell } from './skill.js';
 import { answer, answerConverse, howToAnswer } from './worker-answer.js';
 
 /**
@@ -191,7 +195,10 @@ export function playTier1(root: string, { model, answer: pick, say, until, maxSt
   const after = (entry: Tier1Call['entry'], action: Action, label?: string): CliStreams => {
     const args = followUp(action, label);
     assert.ok(args, `a ${action.type} action is followed by no command`);
-    return run(entry, args);
+    // The answer to a question is written as the skill says to write it, as a line of text, and split by a shell, which is how the engine receives it.
+    const typed = throughTheShell(args);
+    assert.deepEqual(typed, args, `the line the skill writes for ${args.join(' ')} reaches the engine as other arguments`);
+    return run(entry, typed);
   };
   // The ids of the questions put to the user since the last model step: one asked again with no step between settled nothing.
   const asked = new Set<string>();

@@ -26,7 +26,7 @@ import { draftAnswer, requestOf } from './lib/draft-script.js';
 import { asAgent, nextAction } from './lib/next-action.js';
 import { TABLE_MD } from './lib/paper-stages.js';
 import { newPaper, researchedPaper, sectionDir, statusOf } from './lib/planned-paper.js';
-import { followUpTable } from './lib/skill.js';
+import { followUpTable, gateAnswerText, shellSplit, throughTheShell } from './lib/skill.js';
 import { FOLLOW_UP, followUp, NO_ANSWER, playTier1, stepName } from './lib/tier1-sim.js';
 import { printed } from './lib/worker-answer.js';
 
@@ -52,6 +52,22 @@ test('the answer to a question goes back with the user\'s choice only where the 
   assert.deepEqual(followUp({ type: 'run', verb: 'verify', args: ['1'], why: 'x' }), ['verify', '1']);
   assert.deepEqual(followUp({ type: 'run', verb: 'compile', args: [], why: 'x' }), ['compile']);
   assert.equal(followUp({ type: 'stop', reason: 'done', code: 'done', message: 'x', report: null, user_can: [] }), null);
+});
+
+test('the command line the skill writes to answer a question keeps the option the user chose as one argument, whatever it holds', () => {
+  const ref = 'outline-a1ebe941afa5';
+  // The labels the engine's questions offer have spaces ("Keep recommended", "Scope 1"), and the user's own words may hold anything a shell reads.
+  for (const label of ['Keep recommended', 'Scope 2', 'Not yet', "Don't keep", 'say "no" $HOME `id` ; echo *', '']) {
+    const line = gateAnswerText(ref, label);
+    assert.ok(line.startsWith('pensmith gate answer '), line);
+    assert.deepEqual(shellSplit(line.slice('pensmith '.length)), ['gate', 'answer', ref, label], `the line as the skill writes it: ${line}`);
+  }
+  // The simulator runs every answer it plays as that line split by a shell, and an answer that is not one is as it was.
+  assert.deepEqual(throughTheShell(['gate', 'answer', ref, "Don't keep"]), ['gate', 'answer', ref, "Don't keep"]);
+  assert.deepEqual(throughTheShell(['gate', 'answer', ref]), ['gate', 'answer', ref]);
+  assert.deepEqual(throughTheShell(['verify', '1']), ['verify', '1']);
+  // Written without the quotes a label of two words is two arguments, and the command takes the first word only: the failure the quotes are for.
+  assert.deepEqual(shellSplit(`gate answer ${ref} Keep recommended`), ['gate', 'answer', ref, 'Keep', 'recommended']);
 });
 
 test('a submit the engine refuses twice running for one action ends the loop: the agent is not started a third time', async () => {

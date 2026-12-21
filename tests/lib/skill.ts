@@ -9,6 +9,7 @@
 // only *.test.ts).
 
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
@@ -123,4 +124,43 @@ export function followUpTable(body: string = readSkill().body): Record<string, s
     rows[type] = command ?? null;
   }
   return rows;
+}
+
+/**
+ * How the skill writes the option the user chose in the command that answers a
+ * question: the example command it shows (one option, in single quotes) and
+ * the spelling it gives for an apostrophe inside the quotes. Both are read from
+ * the skill's own code spans, so a skill that stops saying how fails the
+ * tests that build the command from it.
+ */
+export function gateLabelRule(body: string = readSkill().body): { example: string; apostrophe: string } {
+  const spans = codeSpans(body);
+  const example = spans.find((s) => /^pensmith gate answer <ref> '[^']+'$/.test(s));
+  assert.ok(example, "SKILL.md shows the command that answers a question with the option as one argument in single quotes, as `pensmith gate answer <ref> 'Keep recommended'`");
+  const apostrophe = spans.find((s) => s === "'\\''");
+  assert.ok(apostrophe, "SKILL.md spells an apostrophe inside the quotes as `'\\''`");
+  return { example, apostrophe };
+}
+
+/** The command line, as text, that the skill writes to answer the question `ref` with the option `label`: its example with the ref and the label put in. */
+export function gateAnswerText(ref: string, label: string, body?: string): string {
+  const { example, apostrophe } = gateLabelRule(body);
+  return example.replace('<ref>', () => ref).replace(/'[^']+'$/, () => `'${label.split("'").join(apostrophe)}'`);
+}
+
+/** The arguments a POSIX shell makes of `text` (what follows the command's name), by running it as the argument words of `printf`. */
+export function shellSplit(text: string): string[] {
+  const out = execFileSync('sh', ['-c', `printf '%s\\000' ${text}`], { encoding: 'utf8' });
+  return out.split('\0').slice(0, -1);
+}
+
+/**
+ * The arguments of `args`, a command the skill runs, as the shell hands them to
+ * the engine: an answer to a question (`gate answer <ref> <label>`) is written
+ * as text the way the skill says and split by a shell, and anything else is
+ * as it is.
+ */
+export function throughTheShell(args: string[], body?: string): string[] {
+  if (args.length !== 4 || args[0] !== 'gate' || args[1] !== 'answer') return args;
+  return shellSplit(gateAnswerText(args[2]!, args[3]!, body).slice(`${SHORTHAND} `.length));
 }
