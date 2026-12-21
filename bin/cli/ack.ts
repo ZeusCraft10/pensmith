@@ -11,7 +11,8 @@
 // It acknowledges one citation in one section, and only one verify found
 // RETRACTED, of the work verify judged: when the citation's CITATIONS.bib
 // entry changed since, it refuses until verify has judged the entry as it is
-// now. --yolo never acknowledges anything; only this command does.
+// now. --yolo never acknowledges anything; only this command does, and only
+// in a terminal: inside Claude Code it refuses before it reads or writes.
 
 import { defineCommand } from 'citty';
 import { existsSync } from 'node:fs';
@@ -23,6 +24,7 @@ import { sectionNumberArg, sectionSlugArg } from '../lib/section-slug.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
 import { bibEntryHashes, readVerificationRecord } from '../lib/verify/verification-record.js';
 import { recordAcknowledgement, workBinding } from '../lib/verify/acknowledgements.js';
+import { insideClaudeCode, refuseTerminalOnly } from '../lib/host.js';
 
 /** Verdicts an acknowledgement of a retraction applies to (a second ack replaces the reason). */
 const ACKNOWLEDGEABLE = new Set(['RETRACTED', 'RETRACTED_ACKNOWLEDGED']);
@@ -54,6 +56,12 @@ export const ackCommand = defineCommand({
     },
   },
   async run({ args }) {
+    // The reason recorded here is the user's own, and it is what lets compile
+    // and export pass a RETRACTED verdict. Whoever types the command inside
+    // Claude Code is not the user, so nothing is read or written there.
+    if (insideClaudeCode()) {
+      return refuseTerminalOnly('pensmith ack', 'keeping a retracted source', 'pensmith ack <section> <key> --reason "<why the paper cites it>"');
+    }
     const refuse = (why: string): { ok: false; status: 'refused' } => {
       process.stderr.write(`pensmith ack: ${why}\n`);
       process.exitCode = EXIT_REFUSED;

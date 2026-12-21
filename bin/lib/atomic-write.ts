@@ -42,10 +42,10 @@
 
 import type { FileHandle } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
-import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync, statSync, type Dirent } from 'node:fs';
+import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync, statSync, type Dirent, type Stats } from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
-import { EXIT_REFUSED } from './exit-codes.js';
+import { EXIT_ERROR, EXIT_REFUSED } from './exit-codes.js';
 import { isInPaperFolder, isPaperFolderName } from './paths.js';
 
 export interface AtomicWriteOptions {
@@ -64,6 +64,8 @@ export function isDryRun(): boolean {
 /** Thrown for a write attempted during a dry run. */
 export class DryRunWriteError extends Error {
   readonly code = 'PENSMITH_DRY_RUN';
+  // An error and not a refusal of what was typed: no step runs in a dry run, so one that tried to write is the engine's.
+  readonly exitCode = EXIT_ERROR;
   constructor(readonly targetPath: string) {
     super(`dry run: refused to write ${targetPath} (a dry run changes nothing)`);
     this.name = 'DryRunWriteError';
@@ -114,6 +116,27 @@ export class PaperNotAFileError extends PaperLinkError {
 }
 
 /**
+ * Thrown for a write under `.paper/` whose way leads through a file, a named
+ * pipe or a device where pensmith keeps a folder (`.paper/work` that is a
+ * file). Nothing can be kept below it, and lstat answers the path below it
+ * with ENOTDIR, which reached the person as a stack trace. It is a
+ * PaperLinkError so that everything that refuses a link refuses this the same
+ * way, with exit 2 and one line.
+ */
+export class PaperNotAFolderError extends PaperLinkError {
+  constructor(targetPath: string, notFolder: string) {
+    super(
+      targetPath,
+      notFolder,
+      'write',
+      `refused to write ${targetPath}: ${notFolder} is not a folder (it is a file, a named pipe or a device), ` +
+        'so nothing can be kept in it. Move or remove it.',
+    );
+    this.name = 'PaperNotAFolderError';
+  }
+}
+
+/**
  * Refuse a write to `targetPath` when a symbolic link stands between the
  * paper folder and it: `.paper` itself, any folder under it on the way, and,
  * with `checkTarget`, the file itself. A paper folder can be shared (a
@@ -131,15 +154,34 @@ async function assertNoLinkInPaper(targetPath: string, checkTarget = true): Prom
   const last = checkTarget ? parts.length : parts.length - 1;
   for (let i = start + 1; i <= last; i++) {
     const at = parts.slice(0, i).join(path.sep) || path.sep;
-    let isLink: boolean;
+    let entry: Stats;
     try {
-      isLink = (await fsp.lstat(at)).isSymbolicLink();
+      entry = await fsp.lstat(at);
     } catch (err) {
-      if ((err as NodeJS.ErrnoException | null)?.code === 'ENOENT') return;
+      const code = (err as NodeJS.ErrnoException | null)?.code;
+      if (code === 'ENOENT') return;
+      // An entry from `.paper` down that is no folder is refused below before the one under it is looked at,
+      // so only `.paper` itself gets here: the entry above it, which nothing looked at, is what is not a folder.
+      if (code === 'ENOTDIR') throw new PaperNotAFolderError(targetPath, parts.slice(0, i - 1).join(path.sep) || path.sep);
       throw err;
     }
-    if (isLink) throw new PaperLinkError(targetPath, at);
+    if (entry.isSymbolicLink()) throw new PaperLinkError(targetPath, at);
+    // Something is to be kept below this entry, so it has to be a folder. A POSIX system says so by
+    // answering ENOTDIR for the entry below it; Windows answers that one with ENOENT, which reads as
+    // "not made yet", so the entry itself is what is looked at.
+    if (i < parts.length && !entry.isDirectory()) throw new PaperNotAFolderError(targetPath, at);
   }
+}
+
+/**
+ * Refuse, as a write of `file` would, when the way to it cannot hold it: a
+ * link, or an entry that is no folder, between `.paper` and the folder `file`
+ * is to be in. For a file that somebody else writes, which has to be
+ * possible before it is asked for. Neither `file` nor anything below `.paper`
+ * is written, opened or read; only what each entry on the way is.
+ */
+export function assertWayToFile(file: string): Promise<void> {
+  return assertNoLinkInPaper(file, false);
 }
 
 /**

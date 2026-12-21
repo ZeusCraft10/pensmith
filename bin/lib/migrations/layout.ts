@@ -160,7 +160,7 @@ export function hasLegacyLayout(root: string): boolean {
   if (isInPaperFolder(root)) return false;
   const legacy = legacyStateFile(root);
   if (rootEntry(legacy) !== 'file' || existsSync(paperStateFile(root))) return false;
-  return pensmithStateIdAt(legacy) !== null;
+  return pensmithStateIdAt(legacy, 'root') !== null;
 }
 
 /**
@@ -191,8 +191,8 @@ export function configTableAfterMove(root: string, table: string): Record<string
 async function removeLeftoverState(legacy: string, target: string): Promise<void> {
   await withLock(target, async () => {
     if (rootEntry(legacy) !== 'file') return;
-    const left = pensmithStateIdAt(legacy);
-    if (left !== null && left === pensmithStateIdAt(target)) await removePath(legacy);
+    const left = pensmithStateIdAt(legacy, 'root');
+    if (left !== null && left === pensmithStateIdAt(target, 'paper')) await removePath(legacy);
   });
 }
 

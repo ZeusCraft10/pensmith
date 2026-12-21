@@ -12,13 +12,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isolatedCliEnv } from './lib/cli-env.js';
+import { isolatedCliEnv, scriptedCli } from './lib/cli-env.js';
 
 const CLI = fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url));
+const FAILING_MODEL = fileURLToPath(new URL('./lib/failing-generator.ts', import.meta.url));
 
 /** A .paper/ with an outline and a planned PLAN.md for each section. */
 function seedPaper(sections: Array<{ n: number; slug: string; deps: string[] }>): string {
@@ -52,8 +53,10 @@ test('a wave write prints every wave_complete line before any "not drafted" line
     { n: 3, slug: 'results', deps: ['method'] },
     { n: 4, slug: 'background', deps: [] },
   ]);
-  // A directory where intro's DRAFT.md goes makes its write fail.
-  mkdirSync(path.join(dir, '.paper', 'sections', '01-intro', 'DRAFT.md'));
+  // A source that is not in the library, assigned by intro's plan, fails its write (a refusal, exit 2) and no other section's.
+  // (A directory where its DRAFT.md goes used to be the failure: that is refused up front now, before any section is drafted.)
+  const plan = path.join(dir, '.paper', 'sections', '01-intro', 'PLAN.md');
+  writeFileSync(plan, readFileSync(plan, 'utf8').replace('assigned_sources: []', 'assigned_sources: [ghost2020]'));
   const merged = path.join(dir, 'merged.out');
   const fd = openSync(merged, 'w');
   let status: number | null;
@@ -78,7 +81,7 @@ test('a wave write prints every wave_complete line before any "not drafted" line
   try {
     const lines = readFileSync(merged, 'utf8').split('\n').filter((l) => l.length > 0);
     const out = lines.join('\n');
-    assert.equal(status, 1, out);
+    assert.equal(status, 2, out);
     const waveComplete = lines.flatMap((l, i) => (l.startsWith('{"event":"wave_complete"') ? [i] : []));
     const notDrafted = lines.flatMap((l, i) =>
       (/not drafted, because a section it depends on was not\.$/.test(l) ? [i] : []));
@@ -100,6 +103,28 @@ test('a wave write prints every wave_complete line before any "not drafted" line
       [1, 2, 3],
       out,
     );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// An engine error is not a refusal: a section whose model cannot be reached
+// fails the wave write with exit 1, where a section refused for what the user
+// gave (a source that is not in the library) ends it with exit 2.
+test('a wave write whose first section fails with an engine error exits 1, says so in the section\'s line, and does not draft what depends on it', () => {
+  const dir = seedPaper([
+    { n: 1, slug: 'intro', deps: [] },
+    { n: 2, slug: 'method', deps: ['intro'] },
+  ]);
+  try {
+    const r = scriptedCli(FAILING_MODEL, { PENSMITH_DRY_RUN: undefined })(dir, ['write', '--max-parallel', '1']);
+    const out = r.stdout + r.stderr;
+    assert.equal(r.status, 1, out);
+    assert.match(r.stderr, /^pensmith write: section 1 \(intro\): ERROR — the Anthropic request failed/m, out);
+    assert.match(r.stderr, /^pensmith write: section 2 \(method\): not drafted, because a section it depends on was not\.$/m, out);
+    assert.doesNotMatch(r.stderr, /REFUSED/, 'an engine error is not a refusal');
+    assert.equal(r.stdout.split('\n').filter((l) => l.startsWith('{"event":"wave_complete"')).length, 2, out);
+    assert.ok(!existsSync(path.join(dir, '.paper', 'sections', '01-intro', 'DRAFT.md')), 'nothing was drafted');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

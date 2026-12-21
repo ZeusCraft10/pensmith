@@ -12,6 +12,7 @@
 // there was no terminal to ask in (bin/cli/gate.ts). Keep the list in step
 // with the workflows/*.md filenames.
 
+import { lookalikeFlag } from './cli-flags.js';
 import { levenshtein } from './fuzzy.js';
 
 export const UX02_VERBS = [
@@ -130,12 +131,76 @@ function didYouMean(flag: string, names: readonly string[]): string[] {
   return close.length > 0 ? [`  Did you mean ${close.map((o) => `\`${o}\``).join(' or ')}?`] : [];
 }
 
+/** A typed word as an error shows it: on one line, and no longer than a line is. */
+function shownWord(word: string): string {
+  const one = JSON.stringify(word).slice(1, -1);
+  if (one.length <= 60) return one;
+  // The first 57 characters and three dots. A character outside the Basic Multilingual Plane (an
+  // emoji) is two code units, and a cut between them would show half of one as a broken character.
+  const end = /[\uD800-\uDBFF]/.test(one.charAt(56)) ? 56 : 57;
+  return `${one.slice(0, end)}...`;
+}
+
+/**
+ * The sentence that says a word starts with a dash that is not the hyphen of a
+ * flag, and the flag it looks like when it names one. `why` follows the first
+ * clause, before the full stop.
+ */
+function lookalikeHint(word: string, flag: string | null, why = ''): string {
+  const meant = flag === null ? '' : ` Did you mean \`${shownWord(flag)}\`?`;
+  return `'${shownWord(word)}' starts with a dash that is not the hyphen of a flag${why}.${meant}`;
+}
+
+/**
+ * The text for a word that starts with a dash that only looks like `--` (an
+ * en or em dash, a minus sign), with the flag it looks like when it names one
+ * (no trailing newline). `subject` is what refuses it: `pensmith`, or
+ * `pensmith <verb>`.
+ */
+export function dashWordMessage(subject: string, word: string): string {
+  return `${subject}: ${lookalikeHint(word, lookalikeFlag(word), ', so it is a word, not a flag')} ` +
+    'Type a flag with two hyphens from the keyboard, or put `--` before a word that has to start with a dash.';
+}
+
+/**
+ * What a word left over after the arguments of a verb most likely is, for the
+ * verbs where there is a likely answer: from the words typed besides the
+ * flags, the sentence that says so, or undefined for any other typing.
+ */
+const SURPLUS_HINTS: Readonly<Partial<Record<EngineVerb, (positionals: readonly string[]) => string | undefined>>> = {
+  // `gate answer <ref> <option>`: a word left over is most likely the rest of a label typed without quotes
+  // (`Keep recommended`, `Scope 2`), which reaches the command as several words where it takes one.
+  gate: (positionals) =>
+    positionals[0] === 'answer'
+      ? "The option is one word to the command, so a label with spaces has to be quoted: `pensmith gate answer <ref> 'Keep recommended'`."
+      : undefined,
+};
+
+/**
+ * The text for a word `pensmith <verb>` does not take (no trailing newline),
+ * or bare `pensmith` when `verb` is null: `takes` lists the arguments it does
+ * take, in the order it takes them (empty for none). `positionals` are the
+ * words typed besides the flags, which a verb with a likely meaning for the
+ * surplus word (SURPLUS_HINTS) says before the pointer to the usage. It is the
+ * one line of a refusal, so a wrapper script can show it.
+ */
+export function surplusWordMessage(verb: EngineVerb | null, word: string, takes: readonly string[], positionals: readonly string[] = []): string {
+  const own = takes.length === 0 ? 'it takes no word besides its flags' : `it takes ${takes.join(' ')} besides its flags`;
+  const subject = verb === null ? 'pensmith' : `pensmith ${verb}`;
+  const hint = verb === null ? undefined : SURPLUS_HINTS[verb]?.(positionals);
+  return `${subject}: '${shownWord(word)}' is not a word ${verb ?? 'pensmith'} takes; ${own}. ${hint === undefined ? '' : `${hint} `}Run \`${subject} --help\` for its usage.`;
+}
+
 /** The error text for a first word that is not a verb (no trailing newline). */
 export function unknownVerbMessage(word: string): string {
-  const lines = [`pensmith: unknown command '${word}'.`];
+  const shown = shownWord(word);
+  const lines = [`pensmith: unknown command '${shown}'.`];
   const hint = Object.hasOwn(NOT_A_VERB_HINTS, word) ? NOT_A_VERB_HINTS[word] : undefined;
+  const flag = lookalikeFlag(word);
   if (hint) {
     lines.push(`  ${hint}.`);
+  } else if (flag !== null) {
+    lines.push(`  ${lookalikeHint(word, flag)} A flag starts with two hyphens from the keyboard.`);
   } else {
     const close = closeNames(word, [...UX02_VERBS, ...Object.keys(VERB_ALIASES)]);
     if (close.length > 0) lines.push(`  Did you mean ${close.map((v) => `\`pensmith ${v}\``).join(' or ')}?`);

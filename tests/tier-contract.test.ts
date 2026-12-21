@@ -23,7 +23,7 @@ import { pensmithDataDir } from '../bin/lib/paths.js';
 import { sources } from '../bin/lib/sources/index.js';
 import { INTAKE_ANSWERS_JSON } from './lib/intake-answers.js';
 import { outlineTable } from './lib/outline-fixture.js';
-import { skillCommands } from './lib/skill.js';
+import { skillVerbs } from './lib/skill.js';
 
 const CLI_BIN = 'dist/bin/pensmith.js';
 
@@ -1162,10 +1162,11 @@ test('tier-contract: verb-shortcut parity — next/status/resume live in BOTH ti
   for (const verb of ['next', 'status', 'resume']) {
     assert.ok(VERB_SET.has(verb), `Tier 2: "${verb}" must be a member of UX02_VERBS (07-02 promoted it to a real verb)`);
   }
-  // Tier 1 surface: the plugin skill runs those same verbs.
-  const shown = skillCommands();
-  for (const verb of ['status', 'resume', 'next']) {
-    assert.ok(shown.includes(verb), `Tier 1: the pensmith skill must run the ${verb} verb`);
+  // Tier 1 surface: the plugin skill runs those same verbs. It follows `next --json`, and `status` says where the paper is;
+  // `resume` is the same step as `next` for the paper in the current folder, which the loop has no use for.
+  const shown = skillVerbs();
+  for (const verb of ['status', 'next']) {
+    assert.ok(shown.has(verb), `Tier 1: the pensmith skill must run the ${verb} verb`);
   }
 });
 

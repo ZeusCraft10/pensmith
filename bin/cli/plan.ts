@@ -36,8 +36,15 @@ import { plannerRequest, type PlannerRefusalCode } from '../lib/planner-request.
 import { closeRefusedWork, runToEnd } from '../lib/actions/run-agent.js';
 import { withoutAskAgain } from '../lib/actions/answer-file.js';
 
-/** What Claude does in place of `plan <N> --revise`, in the words of the refusal given inside Claude Code. */
-const REPAIRS = 'proposes the repair of the flagged citation';
+/**
+ * What `plan <N> --revise` says where it would ask a model and cannot: inside
+ * Claude Code the repair is made in a terminal in this alpha (the stream does
+ * not hand it out), and in a terminal with no key the no-key message is given.
+ */
+const repairInTerminal = (n: number): { what: string; typeIt: string } => ({
+  what: 'the repair of a flagged citation (a model proposes it and you approve the change)',
+  typeIt: `pensmith plan ${n} --revise`,
+});
 
 /** How the result of a plan that was not asked for names it. */
 const REFUSED_MODE: Record<PlannerRefusalCode, string> = {
@@ -125,7 +132,7 @@ export const planCommand = defineCommand({
     // the same two points refuse, before the key is looked for.
     if (args.revise === true) {
       const noModel = asksModel(args, root) ? await modelUnavailable() : null;
-      if (noModel !== null) return refuseNoModel('plan', noModel, REPAIRS);
+      if (noModel !== null) return refuseNoModel('plan', noModel, repairInTerminal(n));
       let result: Awaited<ReturnType<typeof runRevise>>;
       try {
         result = await runRevise({
@@ -142,7 +149,7 @@ export const planCommand = defineCommand({
           },
         });
       } catch (e) {
-        if (e instanceof InsideClaudeCodeError || e instanceof MissingApiKeyError) return refuseNoModel('plan', e, REPAIRS);
+        if (e instanceof InsideClaudeCodeError || e instanceof MissingApiKeyError) return refuseNoModel('plan', e, repairInTerminal(n));
         throw e;
       }
       if (result.pending) {

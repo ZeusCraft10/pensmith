@@ -40,7 +40,7 @@ import { isNoLlmMode, noLlmPlaceholderText } from './placeholder.js';
 import { isOfflineMode, OfflineEgressError } from './network-mode.js';
 import { callCost, resolveCall, resolveProviderId, type ResolvedCall } from './llm-config.js';
 import { mirrorPrompt } from './session-log.js';
-import { insideClaudeCode, refuseInsideClaudeCode } from './host.js';
+import { insideClaudeCode, refuseInsideClaudeCode, refuseModelStepInTerminal } from './host.js';
 import {
   CHARS_PER_TOKEN,
   GenerationError,
@@ -204,17 +204,22 @@ export function refuseNoKey(verb: string, err: MissingApiKeyError, also?: string
 /**
  * Refuse `verb`'s step, which may not ask a model because of `why`. Inside
  * Claude Code: what to type, with `claudeDoes` naming the step as Claude's
- * ("drafts this section"), and exit 2. With no model key: the terminal's
- * no-key message (with the further line `also`), and exit 1.
+ * ("drafts this section"), and exit 2; for a step the action stream does not
+ * hand out, `claudeDoes` is `{ what, typeIt }` instead, and the words send the
+ * user to a terminal to run `typeIt` (refuseModelStepInTerminal). With no
+ * model key: the terminal's no-key message (with the further line `also`), and
+ * exit 1.
  */
 export function refuseNoModel(
   verb: string,
   why: NoModel,
-  claudeDoes: string,
+  claudeDoes: string | { what: string; typeIt: string },
   also?: string,
 ): { ok: false; mode: 'inside-claude-code' | 'no-key-configured' } {
-  if (why instanceof InsideClaudeCodeError) return refuseInsideClaudeCode(`pensmith ${verb}`, claudeDoes);
-  return refuseNoKey(verb, why, also);
+  if (!(why instanceof InsideClaudeCodeError)) return refuseNoKey(verb, why, also);
+  return typeof claudeDoes === 'string'
+    ? refuseInsideClaudeCode(`pensmith ${verb}`, claudeDoes)
+    : refuseModelStepInTerminal(`pensmith ${verb}`, claudeDoes.what, claudeDoes.typeIt);
 }
 
 // ============================================================

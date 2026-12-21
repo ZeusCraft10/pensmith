@@ -23,9 +23,8 @@
 // by the later line.
 
 import { existsSync } from 'node:fs';
-import path from 'node:path';
 import { atomicWriteFile, PaperLinkError, readFileGuardedSync } from './atomic-write.js';
-import { paperDir, projectRoot } from './paths.js';
+import { paperGitignoreFile, projectRoot } from './paths.js';
 
 const REQUIRED_LINES = ['INTAKE.raw.local', '*.local', 'sources/', 'work/', 'actions/'];
 
@@ -49,7 +48,7 @@ const NEW_FILE = [
  * read and write through such a link is.
  */
 export async function ensurePaperGitignore(root: string = projectRoot()): Promise<void> {
-  const file = path.join(paperDir(root), '.gitignore');
+  const file = paperGitignoreFile(root);
   try {
     if (!existsSync(file)) {
       await atomicWriteFile(file, NEW_FILE);

@@ -35,6 +35,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { assertBuilt, checkoutTree, filesUnder, git, payloadTree } from './release-tree.mjs';
+import { SKILL_ALLOW_RULE, SKILL_COMMAND, withInstallPath } from './skill-command.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const pluginDir = path.join(repoRoot, 'plugin');
@@ -79,9 +80,6 @@ function installPathOf(configDir) {
 /** The shim an installed plugin carries for a terminal (pensmith.cmd on Windows). Nothing puts it on PATH. */
 const installedShim = (installPath) => path.join(installPath, 'scripts', isWindows ? 'pensmith.cmd' : 'pensmith');
 
-/** `text` as Claude Code runs it: the install path, with forward slashes on Windows too, put in for ${CLAUDE_PLUGIN_ROOT}. */
-const withInstallPath = (text, installPath) => text.replaceAll('${CLAUDE_PLUGIN_ROOT}', installPath.split(path.sep).join('/'));
-
 /** The hooks a plugin folder registers, by event. */
 const hooksOf = (dir) => JSON.parse(readFileSync(path.join(dir, 'hooks', 'hooks.json'), 'utf8')).hooks;
 
@@ -93,9 +91,11 @@ const hooksOf = (dir) => JSON.parse(readFileSync(path.join(dir, 'hooks', 'hooks.
  */
 function checkSkillCommand(label, installPath) {
   const skill = readFileSync(path.join(installPath, 'skills', 'pensmith', 'SKILL.md'), 'utf8');
-  const rule = /^allowed-tools: Bash\((.+) \*\)$/m.exec(skill);
-  check(`${label}: allowed-tools approves one command`, rule !== null, skill.slice(0, 600));
-  const command = withInstallPath(rule[1], installPath);
+  const rule = /^allowed-tools: (.+)$/m.exec(skill);
+  // The one constant the skill's tests read: a rule spelled any other way is
+  // not the command the skill's text tells Claude to run.
+  check(`${label}: allowed-tools approves the one command the tests pin`, rule !== null && rule[1] === SKILL_ALLOW_RULE, rule ? rule[1] : skill.slice(0, 600));
+  const command = withInstallPath(SKILL_COMMAND, installPath);
   const env = { ...process.env };
   delete env.CLAUDE_PLUGIN_ROOT;
   const r = run(`${command} --version`, [], { shell: true, env });

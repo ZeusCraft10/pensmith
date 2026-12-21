@@ -449,9 +449,8 @@ export function pendingDecision(record: GateRecord, pending: string, extra: Reco
  * and neither names a command: there is none the session may run to answer.
  */
 export function terminalOnlyWords(record: GateRecord): string {
-  return `A decision only you can confirm is waiting (${record.id}), and pensmith's hooks are not running in this session, ` +
-    'so nothing here can show that an answer came from you, and none is taken here. ' +
-    "Turn the plugin's hooks on and start a new session, or answer it in a terminal that Claude Code did not start.";
+  return `A decision only you can confirm is waiting (${record.id}). Nothing in this session can show that an answer came from you, ` +
+    'so none is taken here: answer it in a terminal that Claude Code did not start.';
 }
 
 /**

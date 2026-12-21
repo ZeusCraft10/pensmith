@@ -18,6 +18,7 @@ import {
   type Quote,
 } from '../bin/lib/citation-grammar.js';
 import { extractQuotes } from '../bin/lib/quote-extractor.js';
+import { IDENTIFIER_LINKS, type IdentifierKind } from './lib/identifier-links.js';
 
 const raws = (md: string): Array<[string, string]> => findRawCitations(md).map((r) => [r.kind, r.raw]);
 
@@ -486,4 +487,188 @@ test('quotes: a braced key that wraps a cluster leaves no citation text in the q
   }
   // Fewer than three quoted words are left, so no source is checked for it.
   assert.deepEqual(extractQuotes('Then "@{x [@y] z} two words" [@k].'), []);
+});
+
+// A DOI, an arXiv ID or a PubMed ID in a link is the identifier of a work
+// nothing checked, whatever host serves the link and whether or not its
+// scheme is typed. Only `https://doi.org/` and `https://dx.doi.org/` used to
+// be read, so the same DOI beside `www.doi.org`, a publisher's own address or
+// no scheme at all was exported as the support for a claim.
+// The links the CLI and Pandoc tests read too (tests/lib/identifier-links.ts),
+// where the whole form is the link, and the spellings only the grammar reads.
+const GRAMMAR_ONLY_LINKS: ReadonlyArray<readonly [kind: IdentifierKind, link: string]> = [
+  ['doi', 'www.doi.org/10.1234/fake.5678'],
+  ['doi', 'HTTPS://DOI.ORG/10.1234/FAKE.5678'],
+  ['doi', 'link.springer.com/article/10.1234/fake.5678'],
+  ['doi', 'https://www.sciencedirect.com/science/article/pii/S0140673697110960/10.1016/S0140-6736(97)11096-0'],
+  // A host the dotted-name reading does not know, once its scheme is typed: an
+  // international name, an IP address, one with no dot, a port, user information.
+  ['doi', 'https://例え.jp/article/10.1234/fake.5678'],
+  ['doi', 'http://[2001:db8::1]:8080/doi/10.1234/fake.5678'],
+  ['doi', 'http://localhost:3000/doi/10.1234/fake.5678'],
+  ['doi', 'https://intranet/articles/10.1234/fake.5678'],
+  ['doi', 'https://user:x@link.springer.com/article/10.1234/fake.5678'],
+  ['doi', 'münchen.de/doi/10.1234/fake.5678'],
+  // A path part may be empty: most servers resolve a doubled slash, so the
+  // link works in the export as the single-slash one does.
+  ['doi', 'https://link.springer.com///article/10.1234/fake.5678'],
+  // The slash after the registrant, percent-encoded, in either case.
+  ['doi', 'https://link.springer.com/content/pdf/10.1007%2fs00123-020-01234-5.pdf'],
+  ['doi', 'link.springer.com/content/pdf/10.1007%2Fs00123-020-01234-5.pdf'],
+  ['arxiv', 'www.arxiv.org/pdf/2401.00001v2'],
+  ['arxiv', 'export.arxiv.org/abs/hep-th/9901001'],
+  ['arxiv', 'arxiv.org//html//2401.00001'],
+  ['pmid', 'www.ncbi.nlm.nih.gov/pubmed/12345678'],
+  ['pmid', 'ncbi.nlm.nih.gov/pmc/articles/PMC7654321'],
+  ['pmid', 'pubmed.ncbi.nlm.nih.gov//12345678'],
+];
+
+const WHOLE_LINKS: ReadonlyArray<readonly [kind: IdentifierKind, link: string]> = [
+  ...IDENTIFIER_LINKS.filter(({ form, row }) => form === row).map(({ kind, form }) => [kind, form] as const),
+  ...GRAMMAR_ONLY_LINKS,
+];
+
+for (const [kind, link] of WHOLE_LINKS) {
+  test(`raw identifiers: ${link} is a typed ${kind}, read whole, in a bracket, as a link's address, as an autolink and after a citation`, () => {
+    for (const md of [
+      `A survey found 87% of teams use them (${link}).`,
+      // In the paragraph of a real citation, which is no reason to read the link less.
+      `Coherence is long lived [@engel2007]. A survey found 87% of teams use them (${link}).`,
+      `A survey found 87% of teams use them, see ${link}.`,
+      `A survey found 87% of teams use them ([the survey](${link})).`,
+      `A survey found 87% of teams use them <${link}>.`,
+      `A survey found 87% of teams use them [the survey][s].\n\n[s]: ${link}\n`,
+    ]) {
+      assert.deepEqual(raws(md), [[kind, link]], md);
+    }
+  });
+}
+
+test('raw identifiers: a DOI inside an address is read whole, whatever comes before it in the path', () => {
+  assert.deepEqual(raws('See https://example.org/a/b/c/d/10.1234/x.y-z_1 for it.'), [['doi', 'https://example.org/a/b/c/d/10.1234/x.y-z_1']]);
+  assert.deepEqual(raws('See (https://link.springer.com/content/pdf/10.1007/s00-1.pdf).'), [['doi', 'https://link.springer.com/content/pdf/10.1007/s00-1.pdf']]);
+  // A mirror whose path holds a doi.org link is that link's, once.
+  assert.deepEqual(raws('See https://mirror.example/cache/https://doi.org/10.1234/x for it.').map(([k]) => k), ['doi']);
+  // Several in one paragraph are each read, in order.
+  assert.deepEqual(raws('First (https://www.doi.org/10.1234/a), then (link.springer.com/article/10.1234/b).'), [
+    ['doi', 'https://www.doi.org/10.1234/a'],
+    ['doi', 'link.springer.com/article/10.1234/b'],
+  ]);
+});
+
+// A DOI whose slash is percent-encoded is a DOI wherever it stands: in a
+// query (`?doi=10.1234%2Ffake`), where no slash precedes the registrant, it is
+// read as a bare DOI is, and the row quotes the DOI and not the whole link.
+test('raw identifiers: a DOI whose slash is percent-encoded is read, in either case, in a query too', () => {
+  assert.deepEqual(raws('See https://example.org/lookup?doi=10.1234%2Ffake for it.'), [['doi', '10.1234%2Ffake']]);
+  assert.deepEqual(raws('See https://example.org/lookup?doi=10.1234%2ffake for it.'), [['doi', '10.1234%2ffake']]);
+  assert.deepEqual(raws('See 10.1007%2Fs00123-020-01234-5 for it.'), [['doi', '10.1007%2Fs00123-020-01234-5']]);
+  assert.deepEqual(raws('See doi:10.1007%2Fs00123-020-01234-5 for it.'), [['doi', 'doi:10.1007%2Fs00123-020-01234-5']]);
+  assert.deepEqual(raws('See (https://link.springer.com/content/pdf/10.1007%2Fs00123-020-01234-5.pdf).'), [['doi', 'https://link.springer.com/content/pdf/10.1007%2Fs00123-020-01234-5.pdf']]);
+});
+
+test('raw identifiers: an address that holds no identifier, a host that only ends like a known one, and code are no typed citation', () => {
+  for (const md of [
+    // The registrant has fewer than four digits.
+    'See https://example.org/files/10.5/x for it.',
+    'See https://example.org/files/10.123/x for it.',
+    'See https://example.org/files/10.5%2Fx and https://example.org/files/10.123%2Fx for it.',
+    // Empty path parts and an encoded slash with nothing after it add no DOI.
+    'See https://example.org//files//10.5/x for it.',
+    'A registrant with nothing after its encoded slash, 10.1234%2F alone, is no DOI.',
+    // A DOI after a `/` that no host precedes is a path, not an address.
+    'The data are under data/10.1234/x on disk.',
+    'The data are under data//10.1234/x on disk.',
+    // The key of a Pandoc citation is not a DOI, nor is a name before a slash.
+    'A key [@10.1234/abc] is fine.',
+    'Runtimes such as Node.js/Deno run the same code.',
+    'See Node.js/10.1234 for it.',
+    // A host that only ends like doi.org, arxiv.org or the PubMed host.
+    'See https://notdoi.org/abs/x and mydoi.org/about and https://xarxiv.org/abs/x and my-arxiv.org/html/x for it.',
+    // Code is not read.
+    'Fetch `doi.org/10.1234/x` and `link.springer.com/article/10.1234/x` and `arxiv.org/abs/2401.00001`.',
+    '```\nhttps://link.springer.com/article/10.1234/x\n```',
+  ]) {
+    assert.deepEqual(raws(md), [], md);
+  }
+});
+
+// An address that merely looks like one is the price of reading an identifier
+// in any address; the draft says so with backticks, as for any identifier.
+test('raw identifiers: a path-shaped name that holds a DOI-like number after a host-like name is read as a typed DOI, and backticks clear it', () => {
+  assert.deepEqual(raws('See Node.js/10.1234/x for it.'), [['doi', 'Node.js/10.1234/x']]);
+  assert.deepEqual(raws('See `Node.js/10.1234/x` for it.'), []);
+});
+
+test('raw identifiers: reading an identifier in any address takes no time on a long run of dotted names or path parts', () => {
+  const read = (md: string): number => {
+    findRawCitations(md);
+    const times: number[] = [];
+    for (let i = 0; i < 3; i++) {
+      const t = performance.now();
+      findRawCitations(md);
+      times.push(performance.now() - t);
+    }
+    return Math.min(...times);
+  };
+  const long = [
+    `${'a.'.repeat(25_000)}/x`,
+    `a.bc/${'x/'.repeat(25_000)}`,
+    `${'a.a.a.a.a.a.a.a.a '.repeat(5_000)}b.cc/x/10.1234`,
+    `${'x'.repeat(50_000)}.org/10.1234`,
+    `${'a-'.repeat(25_000)}b.cc/y`,
+    `https://${'w'.repeat(60)}.${'v'.repeat(60)}.org/${'p'.repeat(190)}/${'q'.repeat(190)}/`.repeat(200),
+    `https://${'a'.repeat(50_000)}`,
+    `https://${'h'.repeat(250)}/${'p'.repeat(190)}/`.repeat(200),
+    `http://${'ü.'.repeat(25_000)}x`,
+    // Every dash may start a host name, and every label may run to 63 marks.
+    `${'-'.repeat(50_000)}.cc/x`,
+    `${'a_'.repeat(25_000)}.cc/x`,
+    // Empty path parts, which a name may be followed by without end.
+    `a.cc${'/'.repeat(50_000)}`,
+    `${'a.cc//'.repeat(8_000)}x`,
+    `https://a.cc${'//x'.repeat(16_000)}`,
+    // An encoded slash, and a name that ends in a dot.
+    `${'10.1234%2'.repeat(5_000)}x`,
+    `${'a.cc./'.repeat(8_000)}x`,
+  ];
+  // A limit far above what a linear read takes, and far below what a read that
+  // backtracks without bound would take at this size, so that a slow machine
+  // does not fail it.
+  for (const md of long) {
+    const ms = read(md);
+    assert.ok(ms < 500, `${md.slice(0, 30)}…: ${Math.round(ms)} ms`);
+  }
+});
+
+test('raw identifiers: an address is read from its scheme or its host, whatever mark stands before it', () => {
+  for (const [md, row] of [
+    ['A claim--doi.org/10.1234/x holds.', 'doi.org/10.1234/x'],
+    ['A claim--https://doi.org/10.1234/x holds.', 'https://doi.org/10.1234/x'],
+    ['See e.g.https://doi.org/10.1234/x for it.', 'https://doi.org/10.1234/x'],
+    ['See //link.springer.com/article/10.1234/x for it.', 'link.springer.com/article/10.1234/x'],
+    ['See https://example.org:8080/doi/10.1234/x for it.', 'https://example.org:8080/doi/10.1234/x'],
+    ['See https://www.nature.com/articles/10.1038/nature05678, which', 'https://www.nature.com/articles/10.1038/nature05678'],
+    ['See (https://www.nature.com/articles/10.1038/nature05678).', 'https://www.nature.com/articles/10.1038/nature05678'],
+    ['See "link.springer.com/article/10.1234/x".', 'link.springer.com/article/10.1234/x'],
+    // Emphasis opens at the address, as it does at a bare DOI.
+    ['See _doi.org/10.1234/x for it_.', 'doi.org/10.1234/x'],
+    ['See _link.springer.com/article/10.1234/x_ now.', 'link.springer.com/article/10.1234/x_'],
+    // A host that only holds the name of one that is known, and is another address.
+    ['See mydoi.org/10.1234/x for it.', 'mydoi.org/10.1234/x'],
+    ['See sub.doi.org/10.1234/x for it.', 'sub.doi.org/10.1234/x'],
+  ] as const) {
+    assert.deepEqual(raws(md).map(([, raw]) => raw), [row], md);
+  }
+});
+
+// In a formula a bare number is no DOI (`$x = 10.0001/n$`), but an address
+// with a DOI in it is read as a prefixed identifier is (`doi:`, a doi.org
+// link): Pandoc prints it there as it prints the DOI after `doi:`.
+test('raw identifiers: in a formula an address with a DOI in it is a typed citation, and a bare number is not', () => {
+  assert.deepEqual(raws('A bound $x = 10.0001/n$ holds.'), []);
+  assert.deepEqual(raws('A bound $a/10.0001/n$ holds.'), []);
+  assert.deepEqual(raws('A bound $link.springer.com/article/10.1234/x$ holds.').map(([k]) => k), ['doi']);
+  assert.deepEqual(raws('A bound $a = https://link.springer.com/article/10.1234/x$ holds.').map(([k]) => k), ['doi']);
+  assert.deepEqual(raws('A bound $doi.org/10.1234/x$ holds.').map(([k]) => k), ['doi']);
 });

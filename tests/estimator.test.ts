@@ -420,7 +420,7 @@ const draftOfSecond = (root: string): string => sectionDraft(2, THREE[1]!.slug, 
  * on a pipe where a file belongs, does not act on SIGTERM, and spawnSync waits
  * for such a process for ever.
  */
-function runYolo(root: string, calls: string, opts: { preload?: string; limitMs?: number; env?: Record<string, string | undefined> } = {}): CliRun {
+function runYolo(root: string, calls: string, opts: { preload?: string; limitMs?: number; args?: string[]; env?: Record<string, string | undefined> } = {}): CliRun {
   const env = isolatedCliEnv({
     PENSMITH_NO_LLM: undefined,
     PENSMITH_OFFLINE: undefined,
@@ -432,7 +432,7 @@ function runYolo(root: string, calls: string, opts: { preload?: string; limitMs?
     ANTHROPIC_API_KEY: 'sk-ant-scripted-not-sent',
     ...opts.env,
   });
-  const r = spawnSync(process.execPath, ['--import', TSX, '--import', opts.preload ?? DRAFT_GENERATOR, PENSMITH_TS, '--yolo'], {
+  const r = spawnSync(process.execPath, ['--import', TSX, '--import', opts.preload ?? DRAFT_GENERATOR, PENSMITH_TS, '--yolo', ...(opts.args ?? [])], {
     cwd: root, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: opts.limitMs ?? CLI_LIMIT_MS, killSignal: 'SIGKILL',
   });
   return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '', home: env['HOME']!, signal: r.signal };
@@ -483,6 +483,18 @@ test('a bare `pensmith --yolo` over the cap on three planned sections is refused
   assert.equal(r.status, 2, r.stdout + r.stderr);
   assert.match(r.stderr, /--yolo estimate exceeds 50% of the session cap/, 'the cap refuses the run');
   assert.equal(loggedCalls(calls).length, 0);
+});
+
+// `--version` is the version only as a flag that is on. Turned off by the last
+// spelling it is nothing, and the cap is checked as it is without it.
+test('a `--version` that a later `--version=false` turned off does not skip the cap: a bare `pensmith --yolo` is refused by it before any model is asked', async () => {
+  for (const args of [['--version', '--version=false'], ['--version=false', '--version', '--version=false']]) {
+    const calls = callsFile('estimate-cap-version-off');
+    const r = runYolo(await threePlanned(), calls, { args });
+    assert.equal(r.status, 2, `${args.join(' ')}\n${r.stdout}${r.stderr}`);
+    assert.match(r.stderr, /--yolo estimate exceeds 50% of the session cap/, 'the cap refuses the run');
+    assert.equal(loggedCalls(calls).length, 0, 'no model was asked');
+  }
 });
 
 for (const kind of ['pipe', 'link'] as const) {

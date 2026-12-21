@@ -54,6 +54,7 @@ import { resolveCitationStyle } from '../lib/citation-style.js';
 import { isPandocPresent } from '../lib/ecosystem-presence.js';
 import { atomicWriteFile, PaperLinkError, readdirOrNullSync, readFileGuardedSync, readFileOrNullSync, removePath } from '../lib/atomic-write.js';
 import { canAskInTerminal, confirmOrNo, type PromptQuestion } from '../lib/prompts.js';
+import { typedByUser } from '../lib/host.js';
 import {
   citedKeys,
   findCitations,
@@ -727,6 +728,8 @@ export const doneCommand = defineCommand({
   async run({ args }) {
     const paperRoot = projectRoot();
     const draftPath = join(paperDir(paperRoot), 'DRAFT.md');
+    // --yolo counts only when the user typed it (typedByUser): the export confirmation stays for a terminal.
+    const yolo = typedByUser(args.yolo === true);
 
     const draftBytes = readFileOrNullSync(draftPath);
     if (draftBytes === null) {
@@ -827,7 +830,7 @@ export const doneCommand = defineCommand({
     const keptGate = readGate(paperRoot, 'export');
     let audit: ExportAudit | null = null;
     let answer: boolean | null = null;
-    if (keptGate && args.yolo !== true) {
+    if (keptGate && !yolo) {
       const kept = ExportAuditSchema.safeParse(keptGate.payload);
       const staged = existsSync(stagedPath) ? sha256(readFileGuardedSync(stagedPath)) : null;
       if (!kept.success) {
@@ -952,7 +955,7 @@ export const doneCommand = defineCommand({
     };
 
     if (answer === false) return cancel();
-    if (answer === null && args.yolo !== true) {
+    if (answer === null && !yolo) {
       // With no terminal there is nobody to ask. Keep the audit for the
       // user's answer, report the pending decision and stop; never read stdin
       // for it and never treat silence as a yes.
@@ -998,7 +1001,7 @@ export const doneCommand = defineCommand({
       gate: 'export',
       ref: asked?.ref ?? null,
       options: ['export'],
-      capturedBy: asked ? capturedByOf(asked) : args.yolo === true ? 'yolo' : 'terminal',
+      capturedBy: asked ? capturedByOf(asked) : yolo ? 'yolo' : 'terminal',
     });
 
     // The export, into the exporter's own export folder.

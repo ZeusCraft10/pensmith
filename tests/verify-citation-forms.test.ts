@@ -17,6 +17,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isolatedCliEnv } from './lib/cli-env.js';
 import { parseFrontmatter } from '../bin/lib/frontmatter.js';
+import { IDENTIFIER_LINKS } from './lib/identifier-links.js';
 
 const PENSMITH_TS = fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url));
 const TSX_LOADER = import.meta.resolve('tsx');
@@ -103,6 +104,19 @@ for (const [what, draft] of RAW_FORMS) {
     assertBlocked(r, /: \*\*RAW_CITATION\*\*/);
   });
 }
+
+// An identifier typed as a link to a page the verifier never checks, on any
+// host. The links stand one to a paragraph in one draft, each beside the real
+// citation `[@engel2007]` in its own paragraph (a link next to a citation is
+// read as one that stands alone is), and each is one row that quotes it as
+// typed (the grammar's own tests read each form alone, and after a citation).
+test('verify: an identifier typed as a link on any host is one RAW_CITATION row quoting the link, and blocks', async () => {
+  const links = IDENTIFIER_LINKS.map(({ form }) => `Coherence is long lived [@engel2007]. A survey found 87% of teams use them (${form}).`).join('\n\n');
+  const r = await verifyDraft(`# Intro\n\n${links}\n`);
+  assertBlocked(r, /: \*\*RAW_CITATION\*\*/);
+  const rows = r.verification.split('\n').filter((line) => line.includes(': **RAW_CITATION**'));
+  assert.deepEqual(rows.map((line) => line.slice(0, line.indexOf(': **RAW_CITATION**'))), IDENTIFIER_LINKS.map(({ row }) => `- ${row}`), r.verification);
+});
 
 test('verify: a bracketed citation with no parseable key is UNPARSEABLE and blocks', async () => {
   const r = await verifyDraft('# Intro\n\nCoherence is long lived [@ engel2007].\n');

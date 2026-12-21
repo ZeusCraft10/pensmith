@@ -16,16 +16,20 @@ export interface FilesUnderOptions {
   keep?: (name: string) => boolean;
   /** Names of directories not to descend into, at any depth. */
   skipDirs?: readonly string[];
+  /** Also list each directory that is descended into, before what is in it. `keep` is for files only. Default: files only. */
+  includeDirs?: boolean;
 }
 
-/** Absolute paths of the files under `dir`, at any depth. */
+/** Absolute paths of the files under `dir`, at any depth. A link or a pipe is a file here: it is listed, never followed or opened. */
 export function filesUnder(dir: string, opts: FilesUnderOptions = {}): string[] {
-  const { keep = () => true, skipDirs = [] } = opts;
+  const { keep = () => true, skipDirs = [], includeDirs = false } = opts;
   const out: string[] = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      if (!skipDirs.includes(entry.name)) out.push(...filesUnder(full, opts));
+      if (skipDirs.includes(entry.name)) continue;
+      if (includeDirs) out.push(full);
+      out.push(...filesUnder(full, opts));
     } else if (keep(entry.name)) {
       out.push(full);
     }
