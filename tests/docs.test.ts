@@ -433,10 +433,10 @@ test('the skill says what to do with each type of action next --json hands out, 
   assert.match(converse, /own terminal and then types `\/pensmith`/);
   assert.match(converse, /never run `pensmith new`/);
   // A user who starts a paper in conversation is told, before the assignment question and before their words after the command are written as its answer, that the assignment is kept as typed and where redaction is chosen.
-  const told = converse.search(/tell them once that a paper started in this conversation keeps the assignment as typed \(unless the paper's settings already turn redaction on\), and that redaction and the other three options are chosen by starting the paper in their own terminal first: if they want one of them, end the turn there/);
+  const told = converse.search(/tell them once that a paper started in this conversation keeps the assignment as typed \(unless the paper's settings already turn redaction on\), and that redaction \(`--pii-redact`\) and the other three options \(`--goal`, `--thesis`, `--style-samples`\) are chosen by starting the paper in their own terminal first: if they want one of them, end the turn there/);
   assert.ok(told >= 0, 'the skill says the assignment is kept as typed, and that redaction is chosen in a terminal');
-  assert.match(converse, /before the question that asks for the assignment and before you write anything the user typed after `\/pensmith` as its answer, tell them once/);
-  assert.ok(converse.indexOf('word for word. Then, before the question') > 0 && told < converse.indexOf('Ask them in conversation'), 'after the notice, and before the first question is asked');
+  assert.match(converse, /[Bb]efore the question that asks for the assignment and before you write anything the user typed after `\/pensmith` as its answer, tell them once/);
+  assert.ok(converse.indexOf('Before the first of them in a conversation') >= 0 && converse.indexOf('Before the first of them in a conversation') < told && told < converse.indexOf('Ask them in conversation'), 'after the notice, and before the first question is asked');
   assert.ok(told < converse.indexOf('If the user typed words after `/pensmith`, you may write them'), 'and before the words typed after the command are written down');
   // A session cannot know whether the user wants redaction without a reply, so the notice and the storing of words typed after the command are two turns, or one turn with the user's answer between.
   const onlyAfter = converse.search(/When the assignment came as words typed after `\/pensmith`, give the notice and then end the turn or ask whether to go on as it is; write those words only after the user says to go on/);
