@@ -443,6 +443,23 @@ function freeAts(md: string, skip: readonly Range[]): Set<number> {
 // this one keeps the reading of an opening that never closes linear.
 const MAX_ADDRESS_BREAKS = 8;
 
+/** How the lines of a link that runs over a line break are read. */
+interface LinkLines {
+  /**
+   * Each later line is read with its indentation and its block quote marks
+   * taken off, as Pandoc reads the paragraph of a list item or a block quote:
+   * a quote mark that starts a line is then part of the address, not a title
+   * after a space.
+   */
+  bare: boolean;
+  /** A title may run over a line break, never over a blank line. */
+  titleRuns: boolean;
+}
+/** The lines of a paragraph, as typed, and a title on one line: the reading that decides what is markup. */
+const PARAGRAPH_LINES: LinkLines = { bare: false, titleRuns: false };
+/** The lines of a paragraph in a container, with a title that runs on: a reading of addresses only. */
+const CONTAINER_LINES: LinkLines = { bare: true, titleRuns: true };
+
 /**
  * The link destination Pandoc reads at `at` (a `(` right after a link's `]`):
  * the address, and the offset past the `)` that closes it; or null. Pandoc is
@@ -458,33 +475,60 @@ const MAX_ADDRESS_BREAKS = 8;
  * space on the line the address ends on, and only spaces may stand between it
  * and the `)`. So `[x](url "t"` and a line break and `)` is no link, and
  * Pandoc prints the quotation `"t"` in it.
+ *
+ * `lines` says how the lines after the first are read (LinkLines). `broke` is
+ * whether the reading came to a line break: where it did not, no other
+ * reading of the lines could end differently.
  */
-function laxLinkTarget(md: string, at: number): { address: Range; end: number } | null {
-  // The offset past the spaces and tabs from `i`, and past one line break and the spaces after it.
+function readLinkTarget(md: string, at: number, lines: LinkLines): { link: { address: Range; end: number } | null; broke: boolean } {
+  let broke = false;
+  // The offset past the spaces and tabs from `i`.
   const spacesEnd = (i: number): number => {
     while (md[i] === ' ' || md[i] === '\t') i += 1;
     return i;
   };
+  // Where the text of the line that starts at `i` begins: past its indentation, and in a container past its block quote marks.
+  const textStart = (i: number): number => {
+    i = spacesEnd(i);
+    while (lines.bare && md[i] === '>') i = spacesEnd(i + 1);
+    return i;
+  };
+  // The offset past the spaces from `i`, and past one line break and the text's indentation after it.
   const lineEnd = (i: number): number => {
     const j = spacesEnd(i);
-    return md[j] === '\n' ? spacesEnd(j + 1) : j;
+    if (md[j] !== '\n') return j;
+    broke = true;
+    return textStart(j + 1);
   };
   // Whether a line break at `k` may be one inside the address: Pandoc reads it
   // as a space, but a blank line ends the paragraph, and a `)` at the start
   // of the next line is the end. Each break read is counted, so that a `](`
   // with no end is read for a few lines at most.
   const continues = (k: number, breaks: number): boolean => {
-    const next = spacesEnd(k + 1);
+    broke = true;
+    const next = textStart(k + 1);
     return breaks < MAX_ADDRESS_BREAKS && next < md.length && !'\n)'.includes(md[next]!);
   };
-  // The offset past a title in quotes that starts at `t`, or -1: it stays on its line and ends at a mark no word follows.
+  // The offset past a title in quotes that starts at `t`, or -1: it ends at a mark no word follows, on its line or, where it may run on, a line that is not blank.
   const titleEnd = (t: number): number => {
     const quote = md[t];
     if (quote !== '"' && quote !== "'") return -1;
-    let k = t + 1;
-    while (k < md.length && md[k] !== '\n' && !(md[k] === quote && !isWordChar(md[k + 1]))) k += md[k] === '\\' ? 2 : 1;
-    return md[k] === quote ? k + 1 : -1;
+    for (let k = t + 1, breaks = 0; k < md.length;) {
+      const ch = md[k];
+      if (ch === '\n') {
+        broke = true;
+        if (!lines.titleRuns || breaks++ >= MAX_ADDRESS_BREAKS) return -1;
+        k = textStart(k + 1);
+        if (md[k] === '\n') return -1;
+      } else if (ch === quote && !isWordChar(md[k + 1])) {
+        return k + 1;
+      } else {
+        k += ch === '\\' && md[k + 1] !== '\n' ? 2 : 1;
+      }
+    }
+    return -1;
   };
+  const read = (link: { address: Range; end: number } | null): { link: { address: Range; end: number } | null; broke: boolean } => ({ link, broke });
   let q = spacesEnd(at + 1);
   let angle = -1;
   if (md[q] === '<') {
@@ -497,19 +541,22 @@ function laxLinkTarget(md: string, at: number): { address: Range; end: number } 
     // Only spaces may stand between the end of the address or of its title and the `)`.
     const address: Range = [q + 1, angle];
     let t = spacesEnd(angle + 1);
-    if (md[t] === '\n') t = spacesEnd(t + 1);
+    if (md[t] === '\n') { broke = true; t = textStart(t + 1); }
     const end = titleEnd(t);
     q = spacesEnd(end === -1 ? angle + 1 : end);
-    return md[q] === ')' ? { address, end: q + 1 } : null;
+    return read(md[q] === ')' ? { address, end: q + 1 } : null);
   }
-  const from = q;
+  let from = q;
   for (let breaks = 0; ;) {
     const ch = md[q];
     if (ch === undefined || ch === ')') break;
     if (ch === '\n') {
       if (!continues(q, breaks)) break;
       breaks += 1;
-      q += 1;
+      const next = lines.bare ? textStart(q + 1) : q + 1;
+      // An address that starts on a later line starts past the marks that line begins with.
+      if (lines.bare && md.slice(from, q).trim() === '') from = next;
+      q = next;
       continue;
     }
     if (ch === '\\' && md[q + 1] !== undefined && md[q + 1] !== '\n') { q += 2; continue; }
@@ -534,12 +581,12 @@ function laxLinkTarget(md: string, at: number): { address: Range; end: number } 
     const end = titleEnd(t);
     if (end !== -1) {
       q = spacesEnd(end);
-      return md[q] === ')' ? { address, end: q + 1 } : null;
+      return read(md[q] === ')' ? { address, end: q + 1 } : null);
     }
   }
   // With no title the address took in any line break before the `)`.
   q = lineEnd(q);
-  return md[q] === ')' ? { address, end: q + 1 } : null;
+  return read(md[q] === ')' ? { address, end: q + 1 } : null);
 }
 
 // Where math may run on to.
@@ -1261,7 +1308,7 @@ function scanBlock(md: string, ls: readonly MdLine[], first: number, ctx: BlockC
       const open = c === ']' ? opens.pop() : undefined;
       if (open !== undefined && md[open - 1] !== ']') {
         if (md[p + 1] === '(') {
-          const target = laxLinkTarget(md, p + 1);
+          const { link: target, broke } = readLinkTarget(md, p + 1, PARAGRAPH_LINES);
           if (target && target.end <= blockEnd) {
             LINK_TARGET_AT.lastIndex = p + 1;
             const strict = LINK_TARGET_AT.exec(md);
@@ -1270,6 +1317,15 @@ function scanBlock(md: string, ls: readonly MdLine[], first: number, ctx: BlockC
             advanceTo(target.end);
             continue;
           }
+          // The lines of a link that runs over a line break may be read with
+          // their indentation and block quote marks off, as Pandoc reads a
+          // list item's or a block quote's paragraph, and with a title that
+          // runs on: where that gives a link, its address counts. It is no
+          // markup and the scan does not go past it, so what it holds is
+          // read as any other text (an over-read of the address, never of
+          // what is prose).
+          const loose = broke ? readLinkTarget(md, p + 1, CONTAINER_LINES).link : null;
+          if (loose && loose.end <= blockEnd) out.links.push(loose.address);
         }
       }
     }
@@ -3209,8 +3265,8 @@ function readDestinations(md: string): LinkDestination[] {
     let k = start - 1;
     while (k >= 0 && (md[k] === ' ' || md[k] === '\t' || md[k] === '\n')) k -= 1;
     const html = md[k] === '"' || md[k] === "'" || md[k] === '=';
-    // A line break in an address is a space to Pandoc.
-    let url = (html ? decodeEntities(typed) : typed.replace(ADDRESS_ESCAPES, (m, escaped: string | undefined) => escaped ?? decodeEntities(m))).replace(/\s*\n\s*/g, ' ').trim();
+    // A line break in an address is a space to Pandoc, and the block quote marks that start the lines after it are no part of the address.
+    let url = (html ? decodeEntities(typed).replace(/\s*\n\s*/g, ' ') : typed.replace(ADDRESS_ESCAPES, (m, escaped: string | undefined) => escaped ?? decodeEntities(m)).replace(/\s*\n[\s>]*/g, ' ')).trim();
     if (url === '') continue;
     // Pandoc reads `<someone@example.com>` as a link to the address by mail.
     if (md[start - 1] === '<' && md[end] === '>' && EMAIL_ADDRESS.test(url)) url = `mailto:${url}`;

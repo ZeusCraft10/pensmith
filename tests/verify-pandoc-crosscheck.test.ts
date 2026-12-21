@@ -1346,6 +1346,13 @@ test('link destinations: every link and image address Pandoc reads is read by th
     '<sftp://h.example/x>', '<irc://h.example/x>', '<tel:+4912345>', '<news:comp.x>', '<data:text/html,hi>', '<javascript:alert(1)>', '<urn:isbn:123>',
     '[x][vs]\n\n```\ncode\n```\n[vs]: //example.com/vs more words', '[x][vs]\n\nIntro.\n\n---\n[vs]: //example.com/vs more words',
     '[x](\nurl\n)', '[x](\n<u v>\n)', '[x](url\n"t"\n)', '[x](url\n"t")', '[x](<u>\n"t")', '[x](\n "t")',
+    // The lines of a link in a list item or a block quote, which Pandoc reads with their indentation and `>` marks off, and a title that runs over a line break.
+    '- A survey ([Teen Survey](//evil.example/a\n  "t"\n  )).', '- ... ([Teen Survey](evil.example\n  "Teen Survey"\n  )).',
+    '1. A survey ([Teen Survey](//evil.example/a\n   "t"\n   )).', '> A survey ([Teen Survey](//evil.example/a\n> "t"\n> )).',
+    '> - A survey ([Teen Survey](//evil.example/a\n>   "t"\n>   )).', '- See [the survey](https&#58;//link.springer.com/article/10&#46;1234/fake.5678\n  "t"\n  ).',
+    '- A survey ([Teen Survey](//evil.example/a\n  "t"\n)).', '- A survey ([Teen Survey](//evil.example/a\n"t"\n  )).',
+    'See [x](//evil.example/a "t\nmore") here.', '- See [x](//evil.example/a "t\n  more") here.', '> See [x](<//evil.example/a> "t\n> more") here.',
+    'See [x](//evil.example/a "t\\\nmore") here.',
   ];
   // Pandoc percent-encodes a space, a quote mark and the brackets of an address.
   const normal = (url: string): string => {
@@ -1371,37 +1378,58 @@ test('link destinations: every link and image address Pandoc reads is read by th
 // it takes such text for a link's and skips it. Over every shape of the end
 // of a link: each quotation and each citation Pandoc prints is read by the
 // grammar, and each address Pandoc reads is one it returns.
-test('link destinations: over every shape of a link, what Pandoc prints as a quotation or a citation is read, and what it reads as a link is returned', needsTool('pandoc'), async () => {
-  const QUOTE = 'a made-up finding about islands';
+//
+// In a list item or a block quote Pandoc reads the paragraph with its
+// indentation and its `>` marks taken off, so the same lines make a link
+// there where a plain paragraph has none: the same shapes are put to it in a
+// list item and a block quote too (an ordered list item is read as a list item
+// is, and stands in the shapes above and in tests/link-destinations.test.ts).
+const QUOTE = 'a made-up finding about islands';
+const CONTAINERS: ReadonlyArray<readonly [string, (md: string) => string]> = [
+  ['a plain paragraph', (md) => md],
+  ['a list item', (md) => `- ${md.replaceAll('\n', '\n  ')}`],
+  ['a block quote', (md) => `> ${md.replaceAll('\n', '\n> ')}`],
+];
+function linkEndShapes(container: string): string[] {
   const cells: string[] = [];
-  for (const prefix of ['[x]', '![x]']) {
-    for (const open of ['(', '(\n', '(\n\n', '(\n ']) {
-      for (const address of ['url', '<u v>', `<"${QUOTE}">`, '<u [@fake2020]>', 'a b']) {
-        for (const title of ['', ` "${QUOTE}"`, `\n"${QUOTE}"`, ' "[@fake2020]"', `\n'${QUOTE}'`]) {
-          for (const close of [')', '\n)', ' \n)', '\n\n)', '\n  )']) cells.push(`${prefix}${open}${address}${title}${close}`);
+  const plain = container === 'a plain paragraph';
+  for (const prefix of plain ? ['[x]', '![x]'] : ['[x]']) {
+    for (const open of plain ? ['(', '(\n', '(\n\n', '(\n '] : ['(', '(\n', '(\n ']) {
+      for (const address of plain ? ['url', '<u v>', `<"${QUOTE}">`, '<u [@fake2020]>', 'a b'] : ['url', '<u v>', 'a b']) {
+        for (const title of ['', ` "${QUOTE}"`, `\n"${QUOTE}"`, ' "[@fake2020]"', `\n'${QUOTE}'`, ` "${QUOTE}\nmore"`]) {
+          for (const close of plain ? [')', '\n)', ' \n)', '\n\n)', '\n  )'] : [')', '\n)', ' \n)', '\n )', ' )', '\n  )']) cells.push(`${prefix}${open}${address}${title}${close}`);
         }
       }
     }
   }
-  const failures: string[] = [];
-  const normal = (url: string): string => decodeURIComponent(url).replace(/[\s<>]/g, '');
-  let next = 0;
-  await Promise.all(Array.from({ length: 8 }, async () => {
-    while (next < cells.length) {
-      const shape = cells[next++]!;
-      const md = `Intro ${shape} and then [@islands, p. 2].\n`;
-      const reading = await readWithPandoc(md);
-      if (reading.status !== 'read') { failures.push(`${JSON.stringify(shape)}: not read`); continue; }
-      const grammar = linkDestinations(md).map((d) => normal(d.url));
-      if (reading.quotes.some((q) => q.text.includes(QUOTE)) && !findQuotes(md).some((q) => q.text.includes(QUOTE))) failures.push(`${JSON.stringify(shape)}: Pandoc prints the quotation, the grammar does not read it`);
-      if (reading.keys.includes('fake2020') && !findCitations(md).some((c) => c.items.some((i) => i.key === 'fake2020'))) failures.push(`${JSON.stringify(shape)}: Pandoc cites fake2020, the grammar does not read it`);
-      for (const url of [...reading.links, ...reading.images]) {
-        if (url !== '' && !grammar.includes(normal(url))) failures.push(`${JSON.stringify(shape)}: Pandoc reads the link ${JSON.stringify(url)}, the grammar returns ${JSON.stringify(grammar)}`);
+  return cells;
+}
+for (const [container, wrap] of CONTAINERS) {
+  test(`link destinations: in ${container}, over every shape of a link, what Pandoc prints as a quotation or a citation is read, and what it reads as a link is returned`, needsTool('pandoc'), async () => {
+    const cells = linkEndShapes(container);
+    const failures: string[] = [];
+    const normal = (url: string): string => decodeURIComponent(url).replace(/[\s<>]/g, '');
+    let next = 0;
+    await Promise.all(Array.from({ length: 8 }, async () => {
+      while (next < cells.length) {
+        const shape = cells[next++]!;
+        const md = wrap(`Intro ${shape} and then [@islands, p. 2].\n`);
+        const reading = await readWithPandoc(md);
+        if (reading.status !== 'read') { failures.push(`${JSON.stringify(shape)}: not read`); continue; }
+        const grammar = linkDestinations(md).map((d) => normal(d.url));
+        if (reading.quotes.some((q) => q.text.includes(QUOTE)) && !findQuotes(md).some((q) => q.text.includes(QUOTE))) failures.push(`${JSON.stringify(shape)}: Pandoc prints the quotation, the grammar does not read it`);
+        if (reading.keys.includes('fake2020') && !findCitations(md).some((c) => c.items.some((i) => i.key === 'fake2020'))) failures.push(`${JSON.stringify(shape)}: Pandoc cites fake2020, the grammar does not read it`);
+        for (const url of [...reading.links, ...reading.images]) {
+          // In a container Pandoc takes a quoted word that starts a line for the end of the address, where the grammar's reading of the lines as typed takes it for a title: the grammar's address is then the head of Pandoc's, up to that quote mark: the same link.
+          const found = (address: string): boolean =>
+            grammar.includes(address) || (container !== 'a plain paragraph' && grammar.some((g) => address.startsWith(g) && /^["']/.test(address.slice(g.length))));
+          if (url !== '' && !found(normal(url))) failures.push(`${JSON.stringify(shape)}: Pandoc reads the link ${JSON.stringify(url)}, the grammar returns ${JSON.stringify(grammar)}`);
+        }
       }
-    }
-  }));
-  assert.deepEqual(failures.sort(), [], `${failures.length} of ${cells.length} shapes`);
-});
+    }));
+    assert.deepEqual(failures.sort(), [], `${failures.length} of ${cells.length} shapes`);
+  });
+}
 
 // A title that a line break follows is read by Pandoc as text, so a made-up
 // quotation or key in it is checked. Without Pandoc, the verifier's own reading
@@ -1425,6 +1453,32 @@ for (const [leg, env] of [['without Pandoc', () => ({ PATH: pathWithoutPandoc() 
       assert.equal(v.record.status, 'failed', form);
       assert.deepEqual(v.record.quotes.map((q) => q.verdict), ['NOT_FOUND'], `${form}: ${JSON.stringify(v.record.quotes)}`);
       assert.equal(citationVerdicts(v.record)['fake2020'], 'FABRICATED', `${form}: ${JSON.stringify(v.record.citations)}`);
+    }
+  });
+}
+
+// A DOI spelled with character references in the address of a link in a list
+// item or a block quote, whose title stands on an indented line before the
+// `)`: Pandoc links the address, and the grammar reads the typed citation
+// in it, with Pandoc's link backstop and without. Pandoc's address holds a
+// space and quote marks, which it percent-encodes, so with Pandoc a second row
+// may quote that address as Pandoc has it (the carried case of a space in an
+// address): the row that quotes the draft as typed is there either way.
+const CONTAINER_DOI: ReadonlyArray<readonly [string, string]> = [
+  ['a list item', '- See [the survey](https&#58;//link.springer.com/article/10&#46;1234/fake.5678\n  "t"\n  ).'],
+  ['an ordered list item', '1. See [the survey](https&#58;//link.springer.com/article/10&#46;1234/fake.5678\n   "t"\n   ).'],
+  ['a block quote', '> See [the survey](https&#58;//link.springer.com/article/10&#46;1234/fake.5678\n> "t"\n> ).'],
+];
+for (const [leg, env, rowsAllowed] of [['without Pandoc', () => ({ PATH: pathWithoutPandoc() }), 1], ['with Pandoc', () => ({}), 2]] as const) {
+  const guard = leg === 'with Pandoc' ? needsTool('pandoc') : {};
+  test(`verify ${leg}: a DOI typed with character references in a link in a list item or a block quote, whose title is on an indented line, is a RAW_CITATION row quoting it as typed, and blocks`, guard, () => {
+    for (const [form, link] of CONTAINER_DOI) {
+      const v = verifySection(`# Introduction\n\nOne claim rests on this work [@${KEY}, p. 2].\n\n${link}\n`, BIB, env());
+      assert.equal(v.status, 2, `${form}\n${v.out}`);
+      const rows = v.record.citations.filter((c) => c.verdict === 'RAW_CITATION');
+      assert.ok(rows.length >= 1 && rows.length <= rowsAllowed, `${form}: ${JSON.stringify(rows)}`);
+      assert.ok(rows.every((r) => r.citekey.includes('link.springer.com/article/10') && r.citekey.includes('fake.5678')), `${form}: ${JSON.stringify(rows)}`);
+      assert.ok(rows[0]!.citekey.startsWith('https&#58;//link.springer.com/article/10&#46;1234/fake.5678'), `${form}: ${rows[0]!.citekey}`);
     }
   });
 }

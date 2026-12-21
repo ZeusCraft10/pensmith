@@ -153,6 +153,12 @@ test('link destinations: a long text with no address is read in linear time', ()
   const t3 = performance.now();
   linkDestinations(lines);
   assert.ok(performance.now() - t3 < 2000, `${Math.round(performance.now() - t3)} ms`);
+  // A title that opens and runs over a line break, and the lines of a link in a container, are read for a few lines each.
+  for (const run of ['[a](x "t\n', '[a](x\n  "t\n', '> [a](x\n> "t\n', '- [a](<x> "t\n  ']) {
+    const t5 = performance.now();
+    linkDestinations(run.repeat(20_000));
+    assert.ok(performance.now() - t5 < 2000, `${JSON.stringify(run)}: ${Math.round(performance.now() - t5)} ms`);
+  }
   const angles = '[a](<x\n'.repeat(20_000) + '>';
   const t4 = performance.now();
   linkDestinations(angles);
@@ -277,7 +283,6 @@ for (const [form, link] of [
   ['an address in angle brackets and a title, then a line break', `[the note](<u> "${QUOTE}"\n)`],
   ['an address in angle brackets, then a line break', `[the note](<"${QUOTE}">\n)`],
   ['an address in angle brackets that holds a key, then a line break', `[the note](<u [@${KEY}]>\n)`],
-  ['a title on a line after the opening parenthesis', `[the note](\n "${QUOTE}"\n)`],
   ['an image', `![the note](url "${QUOTE}"\n)`],
 ] as const) {
   test(`link destinations: ${form} is no link, and the quotation and the key in it are read`, () => {
@@ -316,6 +321,91 @@ test('link destinations: a blank line right after the opening parenthesis ends t
   assert.deepEqual(urls('See [x](\n\nurl) here.'), []);
 });
 
+// Pandoc reads the paragraph of a list item, a block quote, a definition or a
+// note with its indentation and its `>` marks taken off, so a quote mark that
+// starts a line is part of the address (not a title after a space) and a `)`
+// on a line of its own closes the link. The same lines in a plain paragraph
+// are text, so the grammar cannot tell the two apart for sure, and it reads
+// the address both ways: an address only, never markup, so a quotation or a
+// key in the lines is read as any other (an over-read).
+const CONTAINERS: ReadonlyArray<readonly [string, (md: string) => string]> = [
+  ['a list item', (md) => `- ${md.replaceAll('\n', '\n  ')}`],
+  ['an ordered list item', (md) => `1. ${md.replaceAll('\n', '\n   ')}`],
+  ['a block quote', (md) => `> ${md.replaceAll('\n', '\n> ')}`],
+  ['a list item in a block quote', (md) => `> - ${md.replaceAll('\n', '\n>   ')}`],
+  ['a block quote in a block quote', (md) => `> > ${md.replaceAll('\n', '\n> > ')}`],
+  ['a definition', (md) => `Term\n\n:   ${md.replaceAll('\n', '\n    ')}`],
+];
+/** The paragraph a link stands in. */
+const around = (link: string): string => `One claim rests on this work, see ${link} here.\n`;
+for (const [form, link, address] of [
+  ['a quoted word on a line of its own, then the closing parenthesis on another', '[the note](//evil.example/a\n"t"\n)', '//evil.example/a "t"'],
+  ['a bare host, a quoted word and the closing parenthesis, each on a line', '[the note](evil.example\n"Teen Survey"\n)', 'evil.example "Teen Survey"'],
+  ['a quoted word right after the opening parenthesis', '[the note](\n"t"\n)', '"t"'],
+  ['a quoted word and more words on a line', '[the note](//evil.example/a\n"t" and more\n)', '//evil.example/a "t" and more'],
+  ['an encoded address', '[the note](https&#58;//link.springer.com/article/10&#46;1234/fake.5678\n"t"\n)', 'https://link.springer.com/article/10.1234/fake.5678 "t"'],
+  ['a title that runs over a line break', '[the note](//evil.example/a "t\nmore")', '//evil.example/a'],
+  ['an address in angle brackets and a title that runs over a line break', '[the note](<//evil.example/a> "t\nmore")', '//evil.example/a'],
+  ['an image', '![the note](//evil.example/a\n"t"\n)', '//evil.example/a "t"'],
+] as const) {
+  for (const [where, wrap] of [['a plain paragraph', (md: string) => md] as const, ...CONTAINERS]) {
+    // In a plain paragraph the quote after the indentation is a title; only the title that runs on is a link there.
+    if (where === 'a plain paragraph' && !link.includes('"t\nmore"')) continue;
+    test(`link destinations: ${form} in ${where} is an address`, () => {
+      const md = wrap(around(link));
+      assert.deepEqual(urls(md), [address], JSON.stringify(md));
+    });
+  }
+}
+
+// What is read as an address in the lines of a container is read as text too:
+// a made-up quotation or key there is still checked.
+test('link destinations: the lines of a link in a container are an address and no markup, so a quotation and a key in them are still read', () => {
+  for (const [form, wrap] of CONTAINERS) {
+    const quoted = wrap(around(`[the note](//evil.example/a\n"${QUOTE}"\n)`));
+    assert.deepEqual(urls(quoted), [`//evil.example/a "${QUOTE}"`], form);
+    // (A block quote is itself a quotation, so what it holds is read inside the whole of it.)
+    assert.ok(findQuotes(quoted).some((q) => q.text.includes(QUOTE)), `the quotation is read in ${form}`);
+    const cited = wrap(around(`[the note](//evil.example/a\n"[@${KEY}]"\n)`));
+    assert.ok(findCitations(cited).some((c) => c.items.some((i) => i.key === KEY)), `the key is read in ${form}`);
+  }
+  // The same in a paragraph: the title on a line after the opening
+  // parenthesis is text to Pandoc, and its address is read as well.
+  const paragraph = `One claim rests on this work, see [the note](\n "${QUOTE}"\n) [@islands, p. 2]. And [the note](\n "[@${KEY}]"\n) too.\n`;
+  assert.deepEqual(urls(paragraph), [`"${QUOTE}"`, `"[@${KEY}]"`]);
+  assert.ok(findQuotes(paragraph).some((q) => q.text === QUOTE));
+  assert.ok(findCitations(paragraph).some((c) => c.items.some((i) => i.key === KEY)));
+});
+
+// Where the lines still end no link in a container: a title and then a line
+// break before the `)`, a blank line, a title that never closes.
+test('link destinations: a container ends a link where Pandoc does', () => {
+  for (const [form, wrap] of CONTAINERS) {
+    for (const link of [
+      '[the note](//evil.example/a "t"\n)',
+      '[the note](<//evil.example/a>\n"t"\n)',
+      '[the note](//evil.example/a "t\n\nmore")',
+      '[the note](//evil.example/a "t\nmore)',
+      // The grammar's reading of an address stops at a blank line, but a line that holds only a `>` is not blank to it: it reads this one as a link, as it did.
+      ...form.includes('block quote') ? [] : ['[the note](//evil.example/a\n\n"t")'],
+    ]) {
+      assert.deepEqual(urls(wrap(around(link))), [], `${form}: ${JSON.stringify(link)}`);
+    }
+  }
+});
+
+// The same address typed with character references, in the lines of a link in a container.
+test('raw identifiers: a DOI spelled with character references in the lines of a link in a container is a row, quoted as typed', () => {
+  const typed = 'https&#58;//link.springer.com/article/10&#46;1234/fake.5678';
+  for (const [form, wrap] of CONTAINERS) {
+    const md = wrap(`A survey found 87% of teams use them ([the survey](${typed}\n"t"\n)).\n`);
+    const rows = findRawCitations(md);
+    assert.equal(rows.length, 1, `${form}: ${JSON.stringify(rows)}`);
+    assert.equal(rows[0]!.kind, 'doi', form);
+    assert.ok(rows[0]!.raw.startsWith(typed), `${form}: ${rows[0]!.raw}`);
+  }
+});
+
 // The reading of a definition and of a tag.
 test('link destinations: a definition with words after a closing fence, a rule or a setext underline is read', () => {
   for (const before of ['```\ncode\n```', '~~~\ncode\n~~~', 'Intro.\n\n---', 'Intro.\n\n***', 'A heading\n=========']) {
@@ -343,4 +433,6 @@ test('link destinations: the known limits', () => {
   assert.deepEqual(urls('Intro <a href="//h.example/a" title="a\n\nb">t</a> end.'), []);
   // An address with more than eight line breaks.
   assert.deepEqual(urls(`See [x](//h.example/${'a\n'.repeat(10)}b) here.`), []);
+  // A title with more than eight line breaks.
+  assert.deepEqual(urls(`See [x](//h.example/a "${'t\n'.repeat(10)}t") here.`), []);
 });

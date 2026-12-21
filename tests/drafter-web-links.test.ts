@@ -90,6 +90,31 @@ for (const [form, text, url] of [
   });
 }
 
+// Pandoc reads the paragraph of a list item or a block quote with its
+// indentation and its `>` marks taken off, so a quote mark that starts a line
+// is part of the address and a `)` on a line of its own closes the link: the
+// export makes these a hyperlink. In a paragraph of plain text the same lines
+// are text, and the draft is refused as well: the check cannot tell the two
+// apart, and it errs towards refusing.
+for (const [form, text, url] of [
+  ['a link in a list item whose title is on an indented line before the closing parenthesis', '- A survey ([Teen Survey](//evil.example/a\n  "t"\n  )).', '//evil.example/a'],
+  ['a link in a list item with a bare host as its address', '- A survey ([Teen Survey](evil.example\n  "Teen Survey"\n  )).', 'evil.example'],
+  ['a link in an ordered list item', '1. A survey ([Teen Survey](//evil.example/a\n   "t"\n   )).', '//evil.example/a'],
+  ['a link in a block quote', '> A survey ([Teen Survey](//evil.example/a\n> "t"\n> )).', '//evil.example/a'],
+  ['a link in a list item in a block quote', '> - A survey ([Teen Survey](//evil.example/a\n>   "t"\n>   )).', '//evil.example/a'],
+  ['a link in a list item with an entity-encoded DOI', '- See [the survey](https&#58;//link.springer.com/article/10&#46;1234/fake.5678\n  "t"\n  ).', 'link.springer.com/article/10&#46;1234/fake.5678'],
+  ['a link in a list item whose title runs over a line break', '- A survey ([Teen Survey](//evil.example/a "t\n  more")).', '//evil.example/a'],
+  ['a link in a plain paragraph whose title runs over a line break', 'A survey ([Teen Survey](//evil.example/a "t\nmore")).', '//evil.example/a'],
+  ['a link in a plain paragraph whose indented title is on a line before the closing parenthesis', 'A survey ([Teen Survey](//evil.example/a\n  "t"\n  )).', '//evil.example/a'],
+] as const) {
+  test(`${form} is a problem that names the address`, () => {
+    const problems = draftProblems({ draft: `${CITED}\n\n${text}\n`, gaps: [] }, KEYS);
+    assert.equal(problems.length, 1, problems.join('\n'));
+    assert.ok(problems[0]!.includes(url), problems[0]);
+    assert.match(problems[0]!, /\[@citekey\]|gaps/, 'it says what to do instead');
+  });
+}
+
 // A line that Pandoc reads as a reference definition is dropped from the
 // export, and its words are no address: the reason says so, and what to do.
 for (const [form, text] of [
@@ -194,6 +219,10 @@ for (const text of [
   'The API of Node.js:3000/api is documented.',
   'See Vue.js?id=3 for the demo.',
   'The notes in README.md:12/14 say so.',
+  // A name with a capital and a code ending is a framework's or a file's
+  // before a port as it is before a slash (`Docs.rs/serde`), however much it
+  // is also a domain: printed text, not a hyperlink, and the choice is pinned.
+  'The crate docs at Docs.rs:443/serde say so.',
   'Frameworks like ASP.NET/MVC and Vue.js/React split the view from the model.',
   'Models were trained in TensorFlow.js/PyTorch.',
   'The pipeline lives in main.py/utils.py.',
