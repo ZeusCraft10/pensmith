@@ -19,14 +19,15 @@
 //   no answer              the work is kept as its source gave it, and verify
 //                          checks it later.
 
-import { arxivFromDoi, normalizeDoi, sameDoi } from '../doi.js';
-import { candidateFirstAuthor } from '../library-item.js';
+import { Semaphore } from '../budget.js';
+import { arxivFromDoi, normalizeDoi } from '../doi.js';
+import { candidateFirstAuthor, identityKeys } from '../library-item.js';
 import type { SourceCandidate } from '../schemas/source-candidate.js';
 import { resolveId, registryList, failureList } from '../verify/resolve.js';
 import { sameWholeTitle } from '../verify/work-match.js';
 import { candidateFromRecord } from './record-candidate.js';
 import { crossCheckRetractions } from './retraction-cross-check.js';
-import { isRegistryRecord, isRegistrySource, withRegistryFields } from './registry-fields.js';
+import { holdsRegistryRecord, isRegistryRecord, withRegistryFields } from './registry-fields.js';
 
 /** One work after the registry was asked: the work to keep, or none, and what to tell the user. */
 export interface Reconciled {
@@ -40,12 +41,12 @@ export interface Reconciled {
 const IN_FLIGHT = 4;
 
 /**
- * `doi` as a warning names it: "DOI 10.1000/x", normalized, with no control,
- * format (bidirectional) or line-separating character in it; or "a malformed
- * DOI", never the text a source typed.
+ * A DOI as a warning names it, from `normal`, normalizeDoi's answer for what a
+ * source typed: "DOI 10.1000/x" with no control, format (bidirectional) or
+ * line-separating character in it, or "a malformed DOI". Never the text the
+ * source typed.
  */
-function doiText(doi: string): string {
-  const normal = normalizeDoi(doi);
+function doiText(normal: string | null): string {
   return normal === null ? 'a malformed DOI' : `DOI ${normal.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '')}`;
 }
 
@@ -75,27 +76,34 @@ function withoutText(work: SourceCandidate): SourceCandidate {
  * was merged from, so nothing needs asking.
  */
 function hasRegistryRecord(work: SourceCandidate): boolean {
-  return isRegistryRecord(work) || (work.merged_from ?? []).some((m) => isRegistrySource(m.source) && sameDoi(m.id, work.doi));
+  return isRegistryRecord(work) || (work.merged_from ?? []).some((m) => holdsRegistryRecord(work.doi, m));
 }
 
-/** Whether the work has an identifier besides its DOI that verify can look up. */
-function hasOtherIdentifier(work: SourceCandidate): boolean {
-  const arxiv = work.arxiv && work.arxiv !== (work.doi ? arxivFromDoi(work.doi) : null);
-  return Boolean(work.pmid || arxiv || work.isbn);
+/**
+ * What names the identifier, besides its DOI, that verify can look up for the
+ * work, or null when it has none. An arXiv ID that is only the one its DOI
+ * spells is the DOI again, not another identifier.
+ */
+function otherIdentifier(work: SourceCandidate): 'PubMed ID' | 'arXiv ID' | 'ISBN' | null {
+  if (work.pmid) return 'PubMed ID';
+  if (work.arxiv && work.arxiv !== (work.doi ? arxivFromDoi(work.doi) : null)) return 'arXiv ID';
+  return work.isbn ? 'ISBN' : null;
 }
 
 /** `work` with its DOI kept only to find it again. */
 function withDoiOnlyKnown(work: SourceCandidate): SourceCandidate {
   const { doi, ...rest } = work;
-  const known = normalizeDoi(doi ?? '');
-  return { ...rest, also_known_as: [...new Set([...(work.also_known_as ?? []), ...(known ? [`doi:${known}`] : [])])] } as SourceCandidate;
+  // Only the DOI's own key (identityKeys lists it first), not the arXiv ID an arXiv DOI spells.
+  const known = identityKeys({ doi }).slice(0, 1);
+  return { ...rest, also_known_as: [...new Set([...(work.also_known_as ?? []), ...known])] } as SourceCandidate;
 }
 
 async function reconcileOne(work: SourceCandidate): Promise<Reconciled> {
   if (!work.doi || hasRegistryRecord(work)) return { work };
   const doi = work.doi;
   const value = normalizeDoi(doi);
-  const answer = await resolveId({ kind: 'doi', raw: doi, value, shown: doiText(doi) });
+  const shown = doiText(value);
+  const answer = await resolveId({ kind: 'doi', raw: doi, value, shown });
   switch (answer.kind) {
     case 'found': {
       const record = candidateFromRecord(answer.record);
@@ -109,7 +117,7 @@ async function reconcileOne(work: SourceCandidate): Promise<Reconciled> {
       if (!sameTitle && !sameFirstAuthorAndYear(work, record)) {
         return {
           work,
-          warning: `${doiText(doi)} (${work.source}'s record) is registered for another work than the one ${work.source} describes ` +
+          warning: `${shown} (${work.source}'s record) is registered for another work than the one ${work.source} describes ` +
             `(its title differs, and its first author or its year does not agree), so the registry's record was not used; the work is kept as ${work.source} gave it, and verify will check it.`,
         };
       }
@@ -124,30 +132,31 @@ async function reconcileOne(work: SourceCandidate): Promise<Reconciled> {
       }
       return {
         work: reconciled,
-        ...(drops ? { warning: `${doiText(doi)} names a work whose title differs from the one ${work.source} describes (the first author and the year agree), so the registry's record was stored, and the abstract and open-access link ${work.source} gave were not kept: they may be another work's.` } : {}),
+        ...(drops ? { warning: `${shown} names a work whose title differs from the one ${work.source} describes (the first author and the year agree), so the registry's record was stored, and the abstract and open-access link ${work.source} gave were not kept: they may be another work's.` } : {}),
       };
     }
     case 'unavailable':
       return {
         work,
-        warning: `${doiText(doi)} was not checked against its registry (${failureList(answer.failures)}); ` +
+        warning: `${shown} was not checked against its registry (${failureList(answer.failures)}); ` +
           `the work is kept as ${work.source} gave it, and verify will check it.`,
       };
     case 'not_found':
     case 'no_metadata': {
       const why = answer.kind === 'not_found'
-        ? `${answer.registries.length > 0 ? `${registryList(answer.registries)} ${answer.registries.length > 1 ? 'have' : 'has'} no record of it` : 'no registry holds it'}`
+        ? (answer.registries.length > 0 ? `${registryList(answer.registries)} ${answer.registries.length > 1 ? 'have' : 'has'} no record of it` : 'no registry holds it')
         : `it is registered, but its agency offers no metadata pensmith can read`;
-      if (hasOtherIdentifier(work)) {
+      const kept = otherIdentifier(work);
+      if (kept) {
         return {
           work: withDoiOnlyKnown(work),
-          warning: `${doiText(doi)} is not printed for a work ${work.source} found: ${why}. ` +
-            `The work is kept under its ${work.pmid ? 'PubMed ID' : work.arxiv ? 'arXiv ID' : 'ISBN'}, and adding that DOI later finds it.`,
+          warning: `${shown} is not printed for a work ${work.source} found: ${why}. ` +
+            `The work is kept under its ${kept}, and adding that DOI later finds it.`,
         };
       }
       return {
         work: null,
-        warning: `a work ${work.source} found was left out: its only identifier is ${doiText(doi)}, and ${why}, so nothing could verify it.`,
+        warning: `a work ${work.source} found was left out: its only identifier is ${shown}, and ${why}, so nothing could verify it.`,
       };
     }
   }
@@ -159,11 +168,6 @@ async function reconcileOne(work: SourceCandidate): Promise<Reconciled> {
  * not asked about.
  */
 export async function reconcileWithRegistry(works: readonly SourceCandidate[]): Promise<Reconciled[]> {
-  const out: Reconciled[] = new Array<Reconciled>(works.length);
-  let next = 0;
-  const worker = async (): Promise<void> => {
-    for (let i = next++; i < works.length; i = next++) out[i] = await reconcileOne(works[i]!);
-  };
-  await Promise.all(Array.from({ length: Math.min(IN_FLIGHT, works.length) }, worker));
-  return out;
+  const open = new Semaphore(IN_FLIGHT);
+  return Promise.all(works.map((w) => open.withLock(() => reconcileOne(w))));
 }

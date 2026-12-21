@@ -760,18 +760,21 @@ async function applyResearch(opts: ReviseOptions, hits: ResearchHit[]): Promise<
   const merged = await addToLibrary(root, candidates, { via: { source: 'revise --research', section: opts.n } });
   const keyOf = new Map<SourceCandidate, string>();
   for (const w of merged.works) for (const c of w.candidates) keyOf.set(c, w.citekey);
-  const keys = reconciled.map((r) => (r.work ? keyOf.get(r.work) : undefined));
-  const listed = hits.flatMap((h, i) => {
-    const key = keys[i];
-    // The notes name the work as the library holds it, not as the search spelled it.
-    return key === undefined ? [] : [{ key, work: reconciled[i]!.work! }];
-  });
-  const citekeysAdded = [...new Set(listed.map((x) => x.key))];
   // Research leaves out a work no DOI, arXiv ID, PMID or ISBN names, since
   // nothing could verify it; say which, rather than drop them unseen. A work
   // reconcile left out has said why in its own warning.
-  const leftOut = hits.filter((_, i) => reconciled[i]!.work === null);
-  const noIdentifier = hits.filter((_, i) => reconciled[i]!.work !== null && keys[i] === undefined);
+  // The notes name the listed works as the library holds them, not as the search spelled them.
+  const listed: Array<{ key: string; work: SourceCandidate }> = [];
+  const leftOut: ResearchHit[] = [];
+  const noIdentifier: ResearchHit[] = [];
+  hits.forEach((h, i) => {
+    const { work } = reconciled[i]!;
+    const key = work ? keyOf.get(work) : undefined;
+    if (!work) leftOut.push(h);
+    else if (key === undefined) noIdentifier.push(h);
+    else listed.push({ key, work });
+  });
+  const citekeysAdded = [...new Set(listed.map((x) => x.key))];
   if (noIdentifier.length > 0) {
     process.stderr.write(
       `pensmith revise: WARN — ${noIdentifier.length} hit(s) had no DOI, arXiv ID, PubMed ID or ISBN and were not added: ` +

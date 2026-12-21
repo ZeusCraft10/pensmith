@@ -64,8 +64,9 @@ function parseYear(pubdate: string | undefined): number | undefined {
 
 // PubMed prints "[Formula: see text]" where a title holds a formula it cannot
 // set, and keeps its full stop after it. Crossref has the formula itself, and a
-// reference list has no use for the marker.
-const FORMULA_MARKER = /\s*\[Formula: see text\](?=\.?$)/;
+// reference list has no use for the marker. The run of whitespace before it is
+// read from its start only, so a long run is read once.
+const FORMULA_MARKER = /(?<!\s)\s*\[Formula: see text\](?=\.?$)/;
 
 /**
  * The text and the closing full stop of a title that is wholly one bracketed
@@ -103,9 +104,10 @@ function titlesOf(rec: PubmedRecord): { title: string; alternatives: string[] } 
   const printed = String(rec.title ?? '').trim();
   const own = String(rec.vernaculartitle ?? '').trim();
   const translated = bracketedTranslation(printed);
-  const read = translated && own ? own : translated ? `${translated.text}${translated.stop}` : printed;
+  const withOwn = translated !== null && own !== '';
+  const read = withOwn ? own : translated ? `${translated.text}${translated.stop}` : printed;
   const title = withoutFormulaMarker(read);
-  const alternatives = [...(translated && own ? [translated.text] : []), ...(title !== read ? [read] : [])];
+  const alternatives = [...(withOwn ? [translated.text] : []), ...(title !== read ? [read] : [])];
   return { title, alternatives };
 }
 
