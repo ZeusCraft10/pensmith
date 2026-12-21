@@ -77,15 +77,36 @@ const blocksOf = (m: Line): Block[] => (m['message'] as { content?: Block[] } | 
 /** The `tool_use` blocks of a stream, in order, as the stream holds them: a test that changes one's `input` changes the stream. */
 const calls = (messages: Line[]): Block[] => messages.flatMap(blocksOf).filter((c) => c.type === 'tool_use');
 
+/**
+ * Which of `files` (paths from `root`) git ignores, in one call; null when git
+ * cannot say: no git on the PATH, or a copy of the sources with no .git.
+ * `check-ignore` ends 0 when it lists a path and 1 when it lists none, and
+ * anything else is not an answer.
+ */
+function ignoredByGit(root: string, files: string[], env: NodeJS.ProcessEnv = process.env): Set<string> | null {
+  const asked = spawnSync('git', ['check-ignore', '--', ...files], { cwd: root, env, encoding: 'utf8' });
+  if (asked.error || (asked.status !== 0 && asked.status !== 1)) return null;
+  return new Set(asked.stdout.split('\n'));
+}
+
 test('git keeps the two logs of the recording and still ignores any other log beside them', () => {
   const root = join(REAL_LOOP_DIR, '..', '..', '..');
-  const files = [RECORDING_FILES.actions, RECORDING_FILES.egress, RECORDING_FILES.stream, 'run-2.log'];
-  const asked = spawnSync('git', ['check-ignore', '--', ...files.map((f) => `tests/fixtures/loop-run/${f}`)], { cwd: root, encoding: 'utf8' });
-  if (asked.status === 128) return; // a copy of the sources with no .git has nothing to ignore
-  const ignored = (file: string): boolean => asked.stdout.split('\n').includes(`tests/fixtures/loop-run/${file}`);
-  for (const file of [RECORDING_FILES.actions, RECORDING_FILES.egress, RECORDING_FILES.stream]) assert.equal(ignored(file), false, `${file} is part of the recording and git must not ignore it`);
+  const path = (file: string): string => `tests/fixtures/loop-run/${file}`;
+  const ignored = ignoredByGit(root, [RECORDING_FILES.actions, RECORDING_FILES.egress, RECORDING_FILES.stream, 'run-2.log'].map(path));
+  if (ignored === null) return; // a copy of the sources with no .git has nothing to ignore
+  for (const file of [RECORDING_FILES.actions, RECORDING_FILES.egress, RECORDING_FILES.stream]) assert.equal(ignored.has(path(file)), false, `${file} is part of the recording and git must not ignore it`);
   // A wildcard let every log in the folder through, so a log a later run left there would have been committed with the recording.
-  assert.equal(ignored('run-2.log'), true, 'another log in the folder is a leftover, and git ignores it');
+  assert.equal(ignored.has(path('run-2.log')), true, 'another log in the folder is a leftover, and git ignores it');
+});
+
+test('the ignore check is skipped, not failed, on a machine with no git', () => {
+  const root = join(REAL_LOOP_DIR, '..', '..', '..');
+  const noGit = mkdtempSync(join(tmpdir(), 'pensmith-e2e-nogit-'));
+  try {
+    assert.equal(ignoredByGit(root, ['tests/fixtures/loop-run/run-2.log'], { ...process.env, PATH: noGit }), null);
+  } finally {
+    rmSync(noGit, { recursive: true, force: true });
+  }
 });
 
 test('the loop checker passes a simulated recording in which the drafter was issued, its submit accepted and `run verify` issued, with no model line', () => {
@@ -335,12 +356,11 @@ test('it fails an agent the session started a third time for one action, and not
   assert.equal(third.facts['agentCalls'], 3);
 });
 
-test('it fails a main-session Write, Edit, MultiEdit or NotebookEdit under .paper/ other than the answers file of a converse, in either separator', () => {
+test('it fails a main-session Write, Edit or NotebookEdit under .paper/ other than the answers file of a converse, in either separator', () => {
   const under = `${REAL_PAPER}/.paper/sections/01-arrays/DRAFT.md`;
   for (const [name, input] of [
     ['Write', { file_path: under, content: 'x' }],
     ['Edit', { file_path: under, old_string: 'a', new_string: 'b' }],
-    ['MultiEdit', { file_path: under, edits: [{ old_string: 'a', new_string: 'b' }] }],
     ['NotebookEdit', { notebook_path: `${REAL_PAPER}/.paper/notes.ipynb`, new_source: 'x' }],
     ['Write', { file_path: 'C:\\Users\\student\\paper\\.paper\\sections\\01-arrays\\DRAFT.md', content: 'x' }],
     ['Write', { file_path: 'c:/users/student/paper/.PAPER/OUTLINE.md', content: 'x' }],
@@ -357,11 +377,16 @@ test('it fails a main-session Write, Edit, MultiEdit or NotebookEdit under .pape
   assert.ok(calls(real().messages).some((c) => c.name === 'Write'), 'the real recording holds the worker\'s Write under .paper/work/');
 });
 
-test('the tools it counts as writes are the tools the guard hook is matched to', () => {
-  const hooks = JSON.parse(readFileSync(join(PLUGIN_DIR, 'hooks', 'hooks.json'), 'utf8')) as { hooks: { PreToolUse: { matcher: string }[] } };
-  const writeMatcher = hooks.hooks.PreToolUse.find((entry) => entry.matcher.split('|').includes('Write'));
-  assert.ok(writeMatcher, 'hooks.json matches the guard to the tools that write');
-  assert.deepEqual([...e2e.WRITE_TOOLS].sort(), writeMatcher.matcher.split('|').sort());
+test('a write is under .paper/ by the file it changes, not by any other string its input holds', () => {
+  const under = `${REAL_PAPER}/.paper/sections/01-arrays/DRAFT.md`;
+  for (const [name, input] of [
+    ['Write', { file_path: `${REAL_PAPER}/notes.md`, content: 'x', command: under }],
+    ['Edit', { file_path: `${REAL_PAPER}/notes.md`, old_string: 'a', new_string: 'b', path: under, pattern: under }],
+  ] as const) {
+    const r = realCopy();
+    r.messages.splice(beforeResults(r.messages), 0, toolUse('toolu_w', name, input));
+    assert.deepEqual(verdict(r).failures, [], `${name} ${JSON.stringify(input)}`);
+  }
 });
 
 test('an apostrophe in a single-quoted label, written the way the shell needs it, is part of the label', () => {

@@ -224,8 +224,13 @@ export function citationWarnings(
 }
 
 // A citation key is whatever a .bib file or a braced citation holds, so it
-// can be a sentence. Only a key of plain characters is repeated in a message
-// or offered as an argument; any other is counted.
+// can be a sentence. Two rules say which keys the engine repeats. A key is
+// OFFERED as an argument (or repeated in a stop) only if it is plain: the
+// narrow rule, isPlainKey. A key is PRINTED in one of verify's verdict lines
+// if it is a key Pandoc takes: the wider rule, PRINTABLE_KEY, which is the
+// plain one and also a leading `_` and the characters `# $ % & ? < > ~`. A
+// line only names the citation that blocked; it is not an argument anyone is
+// told to type.
 const PLAIN_KEY = /^[A-Za-z0-9][A-Za-z0-9_:.+/-]{0,79}$/;
 
 /** Whether `key` can be repeated as it is: plain characters, 80 at most, nothing a shell or a reader could take for more than a name. */
@@ -233,9 +238,12 @@ export function isPlainKey(key: string): boolean {
   return PLAIN_KEY.test(key);
 }
 
-/** How a verdict line names a citation: `[@key]` for a plain key, and without the key for any other. */
+/** A citation key a verdict line may print: what Pandoc takes for a key, and not long. A key that is anything else is not shown. */
+const PRINTABLE_KEY = /^[A-Za-z0-9_][A-Za-z0-9_:.#$%&+?<>~/-]{0,79}$/;
+
+/** How a verdict line names a citation: `[@key]` for a key Pandoc takes (PRINTABLE_KEY), and without the key for any other. */
 function keyLabel(citekey: string): string {
-  return isPlainKey(citekey) ? `[@${citekey}]` : 'a citation whose key is not shown';
+  return PRINTABLE_KEY.test(citekey) ? `[@${citekey}]` : 'a citation whose key is not shown';
 }
 
 /** How many lines `blockingVerdictLines` gives before it only counts the rest. */
@@ -247,7 +255,7 @@ const counted = (n: number, noun: string): [string, string] => (n === 1 ? [`a ${
 /**
  * One line for each blocking verdict of a section, for `verify` to print when
  * it fails the section: the section, the user's own citation key (when it is
- * a plain one, see isPlainKey) and the verdict, and nothing a source, a
+ * a key Pandoc takes, see PRINTABLE_KEY) and the verdict, and nothing a source, a
  * registry or the draft says (no title, no quotation, no text typed as a
  * citation: those are only counted). A verdict that repeats is one line with
  * its count. At most MAX_VERDICT_LINES lines come back, the last one

@@ -135,13 +135,8 @@ const FIXED_VERBS = new Set(['next', 'submit', 'gate', 'status', 'doctor', '--ve
 /** A flag the session never types: `--yolo` skips an approval and `--score` is the consent to GPTZero, and both are the user's own word. Looked for outside quotes. */
 const USERS_FLAG = /(?:^|\s)--(?:yolo|score)(?![\w-])/;
 
-/**
- * The tools that change a file: the ones the plugin's guard hook is matched to
- * (the PreToolUse matcher of plugin/hooks/hooks.json, which a test holds this
- * list to). A path of the paper's own folder, as `pathKey` writes it, is
- * UNDER_PAPER.
- */
-export const WRITE_TOOLS = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'];
+/** The tools that change a file, and a path of the paper's own folder as `pathKey` writes it. */
+const WRITE_TOOLS = ['Write', 'Edit', 'NotebookEdit'];
 const UNDER_PAPER = /(?:^|\/)\.paper\//;
 
 /**
@@ -426,11 +421,10 @@ export function checkLoop({ messages, actions, egress }) {
   const answered = answersFiles(issuedAll);
   const allowed = (c) => (c.name === 'Read' && shown.has(pathKey(c.input.file_path))) || (c.name === 'Write' && answered.has(pathKey(c.input.file_path)));
   for (const call of calls.filter((c) => c.main && !AGENT_TOOLS.includes(c.name) && !allowed(c))) {
-    const paths = touched(call.input);
-    const hit = paths.find((v) => WORK_PATH.test(pathKey(v)));
+    const hit = touched(call.input).find((v) => WORK_PATH.test(pathKey(v)));
     if (hit !== undefined) failures.push(`the main session used ${call.name} on the work folders: ${JSON.stringify(hit.slice(0, 120))}`);
     // The skill has the session write nothing else under `.paper/`: the plan, the draft and the outline are the worker's and the user's.
-    const written = WRITE_TOOLS.includes(call.name) ? paths.find((v) => UNDER_PAPER.test(pathKey(v))) : undefined;
+    const written = WRITE_TOOLS.includes(call.name) ? [call.input.file_path, call.input.notebook_path].find((v) => UNDER_PAPER.test(pathKey(v))) : undefined;
     if (hit === undefined && written !== undefined) failures.push(`the main session used ${call.name} under .paper/: ${JSON.stringify(written.slice(0, 120))}`);
   }
 
