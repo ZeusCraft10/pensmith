@@ -10,7 +10,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { findRawCitations, identifiersInAddress, linkDestinations } from '../bin/lib/citation-grammar.js';
+import { findCitations, findQuotes, findRawCitations, identifiersInAddress, linkDestinations } from '../bin/lib/citation-grammar.js';
 
 /** The addresses of `md`, decoded, in order. */
 const urls = (md: string): string[] => linkDestinations(md).map((d) => d.url);
@@ -237,4 +237,110 @@ test('link destinations: a space round an address is no part of it, in its range
   const [d] = linkDestinations(md);
   assert.equal(md.slice(d!.start, d!.end), 'https://link.springer.com/article/10&#46;1234/fake.5678');
   assert.deepEqual(findRawCitations(md).map((r) => [r.kind, r.raw]), [['doi', 'https://link.springer.com/article/10&#46;1234/fake.5678']]);
+});
+
+// An autolink with any scheme is a link to Pandoc when the scheme is one it
+// knows, and the export prints each as a live hyperlink.
+test('link destinations: an autolink with any scheme is an address', () => {
+  for (const autolink of [
+    'sftp://h.example/x', 'irc://h.example/x', 'tel:+4912345', 'news:comp.x', 'data:text/html,hi', 'javascript:alert(1)', 'urn:isbn:123',
+  ]) {
+    assert.deepEqual(urls(`See <${autolink}> for it.`), [autolink], autolink);
+    assert.deepEqual(urls(`See \`<${autolink}>\` for it.`), [], `${autolink} in code`);
+  }
+});
+
+// Pandoc reads `<foo:[@k]>` and `<note:"q">` as text (it knows no such scheme),
+// so what stands inside is a citation and a quotation: an autolink of any
+// scheme is an address to refuse and never a span the readers skip.
+test('link destinations: a citation or a quotation inside an autolink of a scheme Pandoc does not know is still read', () => {
+  const cited = 'The authors write "a made-up finding about islands" <note:[@fake2020]> [@islands, p. 2].';
+  assert.deepEqual(urls(cited), ['note:[@fake2020]']);
+  assert.deepEqual(findCitations(cited).flatMap((c) => c.items.map((i) => i.key)), ['fake2020', 'islands']);
+  const quoted = 'The authors write <note:"a made-up finding about islands"> [@islands, p. 2].';
+  assert.deepEqual(findQuotes(quoted).map((q) => q.text), ['a made-up finding about islands']);
+});
+
+// A link's title that a line break follows is no link to Pandoc: it reads the
+// text, quotation and citation included. A grammar that read a link there
+// would skip them, and a made-up quotation or key would pass verify.
+const QUOTE = 'a made-up finding about islands';
+const KEY = 'fake2020';
+for (const [form, link] of [
+  ['an address and a title, then a line break', `[the note](url "${QUOTE}"\n)`],
+  ['an address and a single-quoted title, then a line break', `[the note](url '${QUOTE}'\n)`],
+  ['an address and a title, then spaces and a line break', `[the note](url "${QUOTE}"  \n)`],
+  ['an address and a title, then a line break and spaces', `[the note](url "${QUOTE}"\n  )`],
+  ['an address on a line of its own and a title, then a line break', `[the note](\nurl "${QUOTE}"\n)`],
+  ['an address with spaces on a line of its own and a title, then a line break', `[the note](\n<u v> "${QUOTE}"\n)`],
+  ['an address in angle brackets and a title on the next line, then a line break', `[the note](<u>\n"${QUOTE}"\n)`],
+  ['an address in angle brackets and a title, then a line break', `[the note](<u> "${QUOTE}"\n)`],
+  ['an address in angle brackets, then a line break', `[the note](<"${QUOTE}">\n)`],
+  ['an address in angle brackets that holds a key, then a line break', `[the note](<u [@${KEY}]>\n)`],
+  ['a title on a line after the opening parenthesis', `[the note](\n "${QUOTE}"\n)`],
+  ['an image', `![the note](url "${QUOTE}"\n)`],
+] as const) {
+  test(`link destinations: ${form} is no link, and the quotation and the key in it are read`, () => {
+    const md = `One claim rests on this work, see ${link} [@islands, p. 2]. And ${link.replace(QUOTE, `[@${KEY}]`).replace(`<"[@${KEY}]">`, `<u [@${KEY}]>`)} too.\n`;
+    assert.deepEqual(urls(md), [], md);
+    if (link.includes(QUOTE)) assert.ok(findQuotes(md).some((q) => q.text === QUOTE), `the quotation is read in ${JSON.stringify(md)}`);
+    assert.ok(findCitations(md).some((c) => c.items.some((i) => i.key === KEY)), `the key is read in ${JSON.stringify(md)}`);
+  });
+}
+
+// Pandoc takes a line break inside an address for a space, and reads a link
+// whose title is on the same line as the `)` or where no title was read.
+for (const [form, link, address] of [
+  ['an address on a line of its own', '[the note](\nurl\n)', 'url'],
+  ['an address in angle brackets on a line of its own', '[the note](\n<u v>\n)', '<u v>'],
+  ['an address and a line break before the closing parenthesis', '[the note](url\n)', 'url'],
+  ['a title on the line the closing parenthesis ends', '[the note](url "t"\n)'.replace('"t"\n)', '"t")'), 'url'],
+  ['a quoted word on the line after the address, which is part of the address', `[the note](url\n"${QUOTE}"\n)`, `url "${QUOTE}"`],
+  ['an address in angle brackets and a title on the next line', '[the note](<u>\n"t")', 'u'],
+] as const) {
+  test(`link destinations: ${form} is a link`, () => {
+    const md = `One claim rests on this work, see ${link} [@islands, p. 2].\n`;
+    assert.deepEqual(urls(md), [address], md);
+    assert.deepEqual(findQuotes(md), [], 'what the link holds is no quotation');
+  });
+}
+
+// A line break right after an angle-bracketed address ends nothing: Pandoc
+// reads the address and finds no `)`.
+test('link destinations: an address in angle brackets, a line break and the closing parenthesis is no link', () => {
+  assert.deepEqual(urls('See [x](<u>\n) and [y](<u> \n) here.'), []);
+});
+
+test('link destinations: a blank line right after the opening parenthesis ends the paragraph, so it is no link', () => {
+  assert.deepEqual(urls('See [x](\n\nurl "t") here.'), []);
+  assert.deepEqual(urls('See [x](\n\nurl) here.'), []);
+});
+
+// The reading of a definition and of a tag.
+test('link destinations: a definition with words after a closing fence, a rule or a setext underline is read', () => {
+  for (const before of ['```\ncode\n```', '~~~\ncode\n~~~', 'Intro.\n\n---', 'Intro.\n\n***', 'A heading\n=========']) {
+    assert.deepEqual(urls(`[x][vs]\n\n${before}\n[vs]: //example.com/vs more words\n`), ['//example.com/vs more words'], before);
+  }
+  // The line of a paragraph that precedes it makes it text.
+  assert.deepEqual(urls('[x][vs]\n\nSome words.\n[vs]: //example.com/vs more words\n'), []);
+});
+
+test('link destinations: a tag HTML readers take for one gives its addresses, with srcset and cite among them', () => {
+  assert.deepEqual(urls('Intro <a href="//h.example/a"class=x>t</a> end.'), ['//h.example/a']);
+  assert.deepEqual(urls('Intro <a/href="//h.example/a">t</a> end.'), ['//h.example/a']);
+  assert.deepEqual(urls('Intro <img srcset="//h.example/a.png 1x, //h.example/b.png 2x"> end.'), ['//h.example/a.png 1x, //h.example/b.png 2x']);
+  assert.deepEqual(urls('Intro <q cite="//h.example/q">text</q> end.'), ['//h.example/q']);
+  // What opens like a tag in prose and holds no such attribute gives none.
+  assert.deepEqual(urls('If x <y and z> w holds, data-src="x" is not one.'), []);
+});
+
+// What is known not to be read, so a change that reads it is a decision:
+// each is a link or an `href` Pandoc makes, and the draft check does not see it.
+test('link destinations: the known limits', () => {
+  // A label that runs over a line break.
+  assert.deepEqual(urls('[x][Vision Survey]\n\n[Vision\nSurvey]: //example.com/vs\n'), []);
+  // A tag whose attribute holds a blank line: it spans two paragraphs.
+  assert.deepEqual(urls('Intro <a href="//h.example/a" title="a\n\nb">t</a> end.'), []);
+  // An address with more than eight line breaks.
+  assert.deepEqual(urls(`See [x](//h.example/${'a\n'.repeat(10)}b) here.`), []);
 });

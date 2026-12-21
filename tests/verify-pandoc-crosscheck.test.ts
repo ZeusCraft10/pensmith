@@ -19,7 +19,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } fro
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  citingDraft, INVENTED_SENTENCE, QUOTATION_IN_QUOTATION, quotationInQuotationDraft, rawKeys, VISIBLE_ISLANDS_BIB, verifyClippedWordMarks, verifyMarkerInReferenceMarks, verifyQuotationInCitationInQuotation, verifySection, type VerifiedSection,
+  citationVerdicts, citingDraft, INVENTED_SENTENCE, QUOTATION_IN_QUOTATION, quotationInQuotationDraft, rawKeys, VISIBLE_ISLANDS_BIB, verifyClippedWordMarks, verifyMarkerInReferenceMarks, verifyQuotationInCitationInQuotation, verifySection, type VerifiedSection,
 } from './lib/verify-cli.js';
 import { compiledPaper, fakePandocPath, needsTool, nothingExported, pathWithoutPandoc, refusedDone, runCli } from './lib/export-fixture.js';
 import { IDENTIFIER_LINKS } from './lib/identifier-links.js';
@@ -1342,15 +1342,97 @@ test('link destinations: every link and image address Pandoc reads is read by th
     '[x][vs]\n\n[vs]: //example.com/vs {.external}', '[x][vs]\n\n[vs]: //example.com/vs more words', '[x][vs]\n\n[vs]: foo "t" {.c}',
     '[x][vs]\n\n[vs]: foo bar "t"', '[x][vs]\n\n[vs]: <foo bar> "t"', '[x][vs]\n\n[vs]: foo\n"t"', '[x][vs]\n\n# H\n[vs]: //foo.example/x more',
     '[x][a]\n\n[b]: //e.example/y\n[a]: This is a note, not an address.', '[x][vs]\n\n[vs]: //example.com/vs\n',
+    // An autolink with a scheme of its own, a definition after a closing fence or a rule, and the shapes of a link's end.
+    '<sftp://h.example/x>', '<irc://h.example/x>', '<tel:+4912345>', '<news:comp.x>', '<data:text/html,hi>', '<javascript:alert(1)>', '<urn:isbn:123>',
+    '[x][vs]\n\n```\ncode\n```\n[vs]: //example.com/vs more words', '[x][vs]\n\nIntro.\n\n---\n[vs]: //example.com/vs more words',
+    '[x](\nurl\n)', '[x](\n<u v>\n)', '[x](url\n"t"\n)', '[x](url\n"t")', '[x](<u>\n"t")', '[x](\n "t")',
   ];
-  const normal = (url: string): string => url.replaceAll('%20', ' ');
+  // Pandoc percent-encodes a space, a quote mark and the brackets of an address.
+  const normal = (url: string): string => {
+    try { return decodeURIComponent(url); } catch { return url.replaceAll('%20', ' '); }
+  };
   for (const md of drafts) {
     const reading = await readWithPandoc(`${md}\n`);
     assert.equal(reading.status, 'read', md);
     if (reading.status !== 'read') continue;
     const mine = new Set(linkDestinations(`${md}\n`).map((d) => d.url));
-    for (const url of [...reading.links, ...reading.images]) {
+    // An empty address (`[x]()`, a title and nothing else) is none.
+    for (const url of [...reading.links, ...reading.images].filter((u) => u !== '')) {
       assert.ok(mine.has(normal(url)), `Pandoc reads ${JSON.stringify(url)} in ${JSON.stringify(md)}; the grammar reads ${JSON.stringify([...mine])}`);
     }
+  }
+});
+
+// What Pandoc reads is one half of the pair; what it does not is the other.
+// A title that a line break follows, an address in angle brackets that one
+// follows, and a blank line after the opening parenthesis are no link to
+// Pandoc: it prints the quotation and the citation inside. The grammar's
+// reading of a destination may be wider than Pandoc's, but never so wide that
+// it takes such text for a link's and skips it. Over every shape of the end
+// of a link: each quotation and each citation Pandoc prints is read by the
+// grammar, and each address Pandoc reads is one it returns.
+test('link destinations: over every shape of a link, what Pandoc prints as a quotation or a citation is read, and what it reads as a link is returned', needsTool('pandoc'), async () => {
+  const QUOTE = 'a made-up finding about islands';
+  const cells: string[] = [];
+  for (const prefix of ['[x]', '![x]']) {
+    for (const open of ['(', '(\n', '(\n\n', '(\n ']) {
+      for (const address of ['url', '<u v>', `<"${QUOTE}">`, '<u [@fake2020]>', 'a b']) {
+        for (const title of ['', ` "${QUOTE}"`, `\n"${QUOTE}"`, ' "[@fake2020]"', `\n'${QUOTE}'`]) {
+          for (const close of [')', '\n)', ' \n)', '\n\n)', '\n  )']) cells.push(`${prefix}${open}${address}${title}${close}`);
+        }
+      }
+    }
+  }
+  const failures: string[] = [];
+  const normal = (url: string): string => decodeURIComponent(url).replace(/[\s<>]/g, '');
+  let next = 0;
+  await Promise.all(Array.from({ length: 8 }, async () => {
+    while (next < cells.length) {
+      const shape = cells[next++]!;
+      const md = `Intro ${shape} and then [@islands, p. 2].\n`;
+      const reading = await readWithPandoc(md);
+      if (reading.status !== 'read') { failures.push(`${JSON.stringify(shape)}: not read`); continue; }
+      const grammar = linkDestinations(md).map((d) => normal(d.url));
+      if (reading.quotes.some((q) => q.text.includes(QUOTE)) && !findQuotes(md).some((q) => q.text.includes(QUOTE))) failures.push(`${JSON.stringify(shape)}: Pandoc prints the quotation, the grammar does not read it`);
+      if (reading.keys.includes('fake2020') && !findCitations(md).some((c) => c.items.some((i) => i.key === 'fake2020'))) failures.push(`${JSON.stringify(shape)}: Pandoc cites fake2020, the grammar does not read it`);
+      for (const url of [...reading.links, ...reading.images]) {
+        if (url !== '' && !grammar.includes(normal(url))) failures.push(`${JSON.stringify(shape)}: Pandoc reads the link ${JSON.stringify(url)}, the grammar returns ${JSON.stringify(grammar)}`);
+      }
+    }
+  }));
+  assert.deepEqual(failures.sort(), [], `${failures.length} of ${cells.length} shapes`);
+});
+
+// A title that a line break follows is read by Pandoc as text, so a made-up
+// quotation or key in it is checked. Without Pandoc, the verifier's own reading
+// must give the same rows.
+const LINK_ENDS: ReadonlyArray<readonly [string, (inside: string) => string]> = [
+  ['an address and a title, then a line break', (t) => `[the note](url "${t}"\n)`],
+  ['an address on a line of its own and a title, then a line break', (t) => `[the note](\nurl "${t}"\n)`],
+  ['an address with spaces on a line of its own and a title, then a line break', (t) => `[the note](\n<u v> "${t}"\n)`],
+  ['an address in angle brackets and a title on the next line, then a line break', (t) => `[the note](<u>\n"${t}"\n)`],
+  ['a single-quoted title, then a line break', (t) => `[the note](\nurl '${t}'\n)`],
+  ['an image', (t) => `![the note](url "${t}"\n)`],
+];
+
+for (const [leg, env] of [['without Pandoc', () => ({ PATH: pathWithoutPandoc() })], ['with Pandoc', () => ({})]] as const) {
+  const guard = leg === 'with Pandoc' ? needsTool('pandoc') : {};
+  test(`verify ${leg}: a made-up quotation and a made-up key in the title of a link that a line break follows are NOT_FOUND and FABRICATED, and block`, guard, () => {
+    for (const [form, link] of LINK_ENDS) {
+      const draft = `# Introduction\n\nOne claim rests on this work, see ${link(INVENTED_SENTENCE)} [@${KEY}, p. 2].\n\nAnother rests on a work that is not there, see ${link('[@fake2020]')}.\n`;
+      const v = verifySection(draft, BIB, env());
+      assert.equal(v.status, 2, `${form}\n${v.out}`);
+      assert.equal(v.record.status, 'failed', form);
+      assert.deepEqual(v.record.quotes.map((q) => q.verdict), ['NOT_FOUND'], `${form}: ${JSON.stringify(v.record.quotes)}`);
+      assert.equal(citationVerdicts(v.record)['fake2020'], 'FABRICATED', `${form}: ${JSON.stringify(v.record.citations)}`);
+    }
+  });
+}
+
+test('verify: a title on the line of the closing parenthesis is a link title, no quotation and no citation', needsTool('pandoc'), () => {
+  const draft = `# Introduction\n\nOne claim rests on this work, see [the note](url "${INVENTED_SENTENCE}") [@${KEY}, p. 2].\n`;
+  for (const env of [{ PATH: pathWithoutPandoc() }, {}]) {
+    const v = verifySection(draft, BIB, env);
+    assert.deepEqual(v.record.quotes, [], JSON.stringify(v.record.quotes));
   }
 });

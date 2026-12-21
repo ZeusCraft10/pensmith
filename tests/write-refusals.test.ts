@@ -329,6 +329,7 @@ for (const [form, link, shown] of [
   ['a protocol-relative link', '[Teen Survey](//example.com/teen-survey)', '//example.com/teen-survey'],
   ['a bare host as a link target', '[Teen Survey](example.com)', 'example.com'],
   ['a mailto autolink', '<mailto:survey@example.com>', 'mailto:survey@example.com'],
+  ['a telephone autolink', '<tel:+4912345>', 'tel:+4912345'],
 ] as const) {
   test(`a draft with ${form} is refused with exit 2 and nothing saved`, async () => {
     const root = await paper();

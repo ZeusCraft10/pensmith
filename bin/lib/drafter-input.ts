@@ -156,12 +156,13 @@ function webLikeDomain(link: string): boolean {
   const cut = /[/?:]/.exec(link)!.index;
   const host = link.slice(0, cut);
   if (!/[a-z]/.test(host)) return false;
-  // A port or a query after a dotted name is an address's, never a file's.
-  if (link[cut] !== '/') return true;
   const labels = host.split('.');
   if (labels.length >= 3) return true;
   // WEB_LINK gives a domain at least two labels, so these are both of them.
   const [first, last] = labels as [string, string];
+  // A port or a query after a dotted name is an address's, unless the name is
+  // a framework's or a file's, written with a capital (`Node.js:3000/api`).
+  if (link[cut] !== '/') return !CODE_ENDINGS.has(last.toLowerCase()) || !/[A-Z]/.test(first);
   const path = link.slice(cut + 1);
   const next = path.split('/')[0]!;
   const twoNames = next === path && !isGenericWebEnding(last) && /^[A-Z]/.test(first) && /[A-Z]/.test(last) && /^[A-Z]/.test(next);
@@ -170,6 +171,19 @@ function webLikeDomain(link: string): boolean {
   if (/[A-Z]/.test(first)) return false;
   return !isCodeFileName(next);
 }
+
+interface WebLink {
+  start: number;
+  end: number;
+  url: string;
+  /** The text of a line that Pandoc reads as a reference definition, and that holds no address. */
+  words: boolean;
+}
+
+// What stands before the address of a reference definition: the label's colon, then a line break at most.
+const AFTER_DEFINITION_LABEL = /\]:[ \t]*(?:\n[ \t>]*)?<?$/;
+// A first word that reads as an address: a scheme, a path or a dotted name.
+const ADDRESS_LIKE = /^[a-z][a-z0-9+.-]*:|[/.]/i;
 
 /**
  * The web links in `md` outside code, each with its span: what a reader
@@ -188,25 +202,38 @@ function webLikeDomain(link: string): boolean {
  * `url` is what a problem quotes: the address as it is read, on one line and
  * with no control or format character, which decoding may have made.
  */
-function webLinks(md: string): Array<{ start: number; end: number; url: string }> {
+function webLinks(md: string): WebLink[] {
   const code = codeRanges(md);
-  const addresses = linkDestinations(md);
-  const out: Array<{ start: number; end: number; url: string }> = [];
-  for (const d of addresses) {
+  const out: WebLink[] = [];
+  for (const d of linkDestinations(md)) {
     if (d.url.startsWith('#')) continue;
-    out.push({ start: d.start, end: d.end, url: d.url.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/gu, ' ').trim() });
+    const url = d.url.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/gu, ' ').trim();
+    // The address of a reference definition (`[label]: address`) that is no address: the words of a line that only reads as one.
+    const words = AFTER_DEFINITION_LABEL.test(md.slice(Math.max(0, d.start - 64), d.start)) && !ADDRESS_LIKE.test(url.split(' ')[0]!);
+    out.push({ start: d.start, end: d.end, url, words });
   }
+  const links = [...out];
   for (const m of md.matchAll(WEB_LINK)) {
     const url = m[0].replace(/[.,;:!?*_~]+$/, '');
     if (!/^(?:https?|ftp):\/\/|^www\d*\./i.test(url) && !webLikeDomain(url)) continue;
     const start = m.index;
     const end = start + url.length;
     if (code.some(([a, b]) => start < b && end > a)) continue;
-    // One address, one problem: a link's own address, an anchor's too, is the printed text.
-    if (addresses.some((d) => start < d.end && end > d.start)) continue;
-    out.push({ start, end, url });
+    // One address, one problem: a link's own address is the printed text. An
+    // anchor is no address Pandoc prints, so what is printed in one is its own.
+    if (links.some((d) => start < d.end && end > d.start)) continue;
+    out.push({ start, end, url, words: false });
   }
   return out.sort((a, b) => a.start - b.start);
+}
+
+/** Where the definition whose address starts at `at` is, and its words: `line 3, "[Note]: This is a note"`. */
+function definitionLine(md: string, at: number): string {
+  const label = md.lastIndexOf(']:', at);
+  const from = md.lastIndexOf('\n', label) + 1;
+  const to = md.indexOf('\n', label);
+  const text = md.slice(from, to === -1 ? md.length : to).trim();
+  return `line ${md.slice(0, from).split('\n').length}, "${text.slice(0, QUOTED)}"`;
 }
 
 /** Every reason `d` cannot be saved as the section's draft; empty when it can. */
@@ -241,10 +268,11 @@ export function draftProblems(d: SectionDraft, sourceKeys: readonly string[]): s
   // A link to a DOI, arXiv or PubMed page is reported once, as the citation written as text above.
   for (const l of webLinks(d.draft)) {
     if (raw.some((r) => l.start < r.end && l.end > r.start)) continue;
-    problems.push(
-      `it links to a web page as a source, "${l.url.slice(0, QUOTED)}"; nothing checks a link, so cite a source from the list ` +
-        'as [@citekey] where it supports the claim, or leave the claim out and list it in gaps',
-    );
+    problems.push(l.words
+      ? `${definitionLine(d.draft, l.start)} reads as a link definition, which the export drops from the text; ` +
+        'reword it, or write a backslash before its opening bracket so that it stays text'
+      : `it links to a web page as a source, "${l.url.slice(0, QUOTED)}"; nothing checks a link, so cite a source from the list ` +
+        'as [@citekey] where it supports the claim, or leave the claim out and list it in gaps');
   }
   for (const u of findUnparseableCitations(d.draft, cites)) {
     problems.push(u.inner === undefined

@@ -66,7 +66,21 @@ for (const [form, text, url] of [
   ['a link whose entity-encoded address runs over a line break', 'Practitioners keep a [practitioner dashboard](https&#58;//dashboards.example/\nvision).', 'https://dashboards.example/ vision'],
   ['a reference definition with attributes', 'A survey says so [Vision Survey][vs].\n\n[vs]: //example.com/vs {.external}', '//example.com/vs'],
   ['a reference definition whose address has words', 'A survey says so [Vision Survey][vs].\n\n[vs]: //example.com/vs more words', '//example.com/vs more words'],
-  ['a line that Pandoc reads as a reference definition', 'It holds.\n\n[Note]: This is a note, not an address.', 'This is a note, not an address.'],
+  ['an autolink with a scheme of its own: sftp', 'The files are at <sftp://h.example/x>.', 'sftp://h.example/x'],
+  ['an autolink with a scheme of its own: irc', 'The group meets at <irc://h.example/x>.', 'irc://h.example/x'],
+  ['an autolink with a scheme of its own: tel', 'Call <tel:+4912345> for them.', 'tel:+4912345'],
+  ['an autolink with a scheme of its own: news', 'The thread is at <news:comp.x>.', 'news:comp.x'],
+  ['an autolink with a scheme of its own: data', 'Open <data:text/html,hi> for them.', 'data:text/html,hi'],
+  ['an autolink with a scheme of its own: javascript', 'Open <javascript:alert(1)> for them.', 'javascript:alert(1)'],
+  ['a raw tag with no space between its attributes', 'The data are <a href="//example.com/x"class=x>here</a>.', '//example.com/x'],
+  ['a raw tag with a slash before its attribute', 'The data are <a/href="//example.com/x">here</a>.', '//example.com/x'],
+  ['a raw tag with a responsive image set', 'The setup is <img srcset="//example.com/rig.png 1x"> shown.', '//example.com/rig.png 1x'],
+  ['a raw tag with a cite address', 'It says <q cite="//example.com/q">so</q>.', '//example.com/q'],
+  ['a reference definition with words after a closing fence', 'A survey says so [Vision Survey][vs].\n\n```\ncode\n```\n[vs]: //example.com/vs more words', '//example.com/vs more words'],
+  ['a reference definition with words after a rule', 'A survey says so [Vision Survey][vs].\n\n---\n[vs]: //example.com/vs more words', '//example.com/vs more words'],
+  // An address after a one-word definition in a paragraph is printed text, not
+  // an anchor's: Pandoc prints the line as it is.
+  ['an address printed after a one-word definition of an anchor in a paragraph', 'Some words.\n[1]: #https://example.org/a', 'https://example.org/a'],
 ] as const) {
   test(`${form} in a draft is a problem that names the address it links to`, () => {
     const problems = problemsOf(text);
@@ -75,6 +89,30 @@ for (const [form, text, url] of [
     assert.match(problems, /\[@citekey\]|gaps/, 'it says what to do instead');
   });
 }
+
+// A line that Pandoc reads as a reference definition is dropped from the
+// export, and its words are no address: the reason says so, and what to do.
+for (const [form, text] of [
+  ['a note', 'It holds.\n\n[Note]: This is a note, not an address.'],
+  ['a line of a transcript', 'It holds.\n\n[Interviewer]: Why did you choose this?'],
+  ['a one-word line', 'It holds.\n\n[sic]: indeed'],
+] as const) {
+  test(`${form} that Pandoc reads as a reference definition is a problem that says the line is dropped from the text`, () => {
+    const problems = draftProblems({ draft: `${CITED}\n\n${text}\n`, gaps: [] }, KEYS);
+    assert.equal(problems.length, 1, problems.join('\n'));
+    assert.match(problems[0]!, /^line 5, "\[/, 'it names the line');
+    assert.match(problems[0]!, /reads as a link definition/);
+    assert.match(problems[0]!, /backslash/, 'it says how to keep the line');
+    assert.doesNotMatch(problems[0]!, /web page|\[@citekey\]/, 'it is no web link');
+    // The repair it names makes the line text.
+    assert.deepEqual(draftProblems({ draft: `${CITED}\n\n${text.replace('[', '\\[')}\n`, gaps: [] }, KEYS), []);
+  });
+}
+
+test('a definition whose address is an address is a web link, as before', () => {
+  const problems = problemsOf('A survey says so [Vision Survey][vs].\n\n[vs]: //example.com/vs');
+  assert.match(problems, /links to a web page as a source, "\/\/example\.com\/vs"/);
+});
 
 test('an address that is a problem is named once, however many readings find it', () => {
   for (const text of [
@@ -152,6 +190,10 @@ test('a draft with no web link has no link problem', () => {
 // A dotted technology or file name before a slash is prose, not a web address.
 for (const text of [
   'Runtimes such as Node.js/Deno run the same code.',
+  // A port or a query after a framework's or a file's name is not an address.
+  'The API of Node.js:3000/api is documented.',
+  'See Vue.js?id=3 for the demo.',
+  'The notes in README.md:12/14 say so.',
   'Frameworks like ASP.NET/MVC and Vue.js/React split the view from the model.',
   'Models were trained in TensorFlow.js/PyTorch.',
   'The pipeline lives in main.py/utils.py.',
