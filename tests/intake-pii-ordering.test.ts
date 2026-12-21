@@ -1,52 +1,22 @@
-// tests/intake-pii-ordering.test.ts — Phase 9 Wave 0 RED-by-skip PII-ORDERING
-// gate (threat T-09-PII-EGRESS, the NECESSARY-but-not-sufficient half).
+// tests/intake-pii-ordering.test.ts — what PII redaction keeps and stores at intake.
 //
-// This gate proves the SOURCE ORDERING mitigation: in bin/cli/intake.ts the PII
-// diff/redaction step precedes the prompt-load that builds the model-bound
-// payload — so redaction cannot be wired AFTER the egress by accident. It is
-// NECESSARY but NOT SUFFICIENT: ordering alone does not prove the REDACTED text
-// is what flows to the model (a verbatim implementer could redact early then
-// still interpolate the raw answers). tests/intake-pii-egress.test.ts closes
-// that gap by-content.
+// With redaction on, the assignment and the free-text answers are stored
+// redacted and the raw text is kept only in .paper/INTAKE.raw.local; with it off,
+// they are stored as written and no raw file is made. What a model is sent is
+// held by tests/intake-pii-egress.test.ts, which reads it where it leaves.
 //
-// RED-by-skip via SOURCE-GREP (mirrors intake-style-producer's intakeStyleWired
-// precedent): READY = intake.ts references BOTH `diffPii` AND the
-// `loadPrompt('intake-clarifier')` call, with diffPii appearing FIRST. Until
-// 09-03 wires PII redaction into intake, every test SKIPS so the suite stays
-// GREEN.
-//
-// Contracts (so 09-03 satisfies them):
-//   (a) STRUCTURAL ORDERING — diffPiiIdx < loadPromptIdx in intake.ts source.
-//   (b) INTAKE.raw.local write — with PII opt-in ON, INTAKE.md is redacted AND
-//       .paper/INTAKE.raw.local holds the raw (unredacted) answers.
-//   (c) opt-out — with PII opt-in OFF, PROJECT.md keeps the assignment as written and NO
-//       INTAKE.raw.local is written.
+// Contracts:
+//   (a) INTAKE.raw.local write: with PII opt-in ON, PROJECT.md, INTAKE.md and
+//       INTAKE.json are redacted AND .paper/INTAKE.raw.local holds the raw text.
+//   (b) opt-out: with PII opt-in OFF, PROJECT.md keeps the assignment as written
+//       and NO INTAKE.raw.local is written.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { INTAKE_ANSWERS } from './lib/intake-answers.js';
-
-function repoPath(rel: string): string {
-  return fileURLToPath(new URL('../' + rel, import.meta.url));
-}
-
-// SOURCE-GREP ordering predicate. The model-bound payload in intake is built by
-// loadPrompt('intake-clarifier') → interpolate; redaction must precede it.
-function intakeSource(): string {
-  return fs.readFileSync(repoPath('bin/cli/intake.ts'), 'utf8');
-}
-function piiOrderingWired(): boolean {
-  const src = intakeSource();
-  const diffPiiIdx = src.indexOf('diffPii');
-  const loadPromptIdx = src.indexOf("loadPrompt('intake-clarifier')");
-  return diffPiiIdx !== -1 && loadPromptIdx !== -1 && diffPiiIdx < loadPromptIdx;
-}
-
-const READY = piiOrderingWired();
 
 function mkProjectRoot(): string {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pensmith-pii-ordering-'));
@@ -79,16 +49,7 @@ function seedFrom(root: string, body: string): string {
 
 const RAW_EMAIL = 'student.contact@example.test';
 
-test('STRUCTURAL ORDERING: diffPii precedes loadPrompt(intake-clarifier) in intake.ts', { skip: !READY }, () => {
-  const src = intakeSource();
-  const diffPiiIdx = src.indexOf('diffPii');
-  const loadPromptIdx = src.indexOf("loadPrompt('intake-clarifier')");
-  assert.ok(diffPiiIdx !== -1, 'intake.ts must reference diffPii');
-  assert.ok(loadPromptIdx !== -1, "intake.ts must call loadPrompt('intake-clarifier')");
-  assert.ok(diffPiiIdx < loadPromptIdx, 'PII diff/redaction must precede the prompt-load (T-09-PII-EGRESS ordering)');
-});
-
-test('INTAKE.raw.local: PII opt-in ON redacts the kept assignment and answers, and writes the raw text to INTAKE.raw.local', { skip: !READY }, async () => {
+test('INTAKE.raw.local: PII opt-in ON redacts the kept assignment and answers, and writes the raw text to INTAKE.raw.local', async () => {
   const root = mkProjectRoot();
   const from = seedFrom(root, `Email me at ${RAW_EMAIL} about the assignment.`);
   // The exact opt-in arg/env name is the 09-03 wiring's to define; this test
@@ -112,7 +73,7 @@ test('INTAKE.raw.local: PII opt-in ON redacts the kept assignment and answers, a
   assert.ok(rawLocal.includes(RAW_EMAIL), 'INTAKE.raw.local must hold the raw (unredacted) answers');
 });
 
-test('opt-out: PII opt-in OFF keeps the assignment as written and writes NO INTAKE.raw.local', { skip: !READY }, async () => {
+test('opt-out: PII opt-in OFF keeps the assignment as written and writes NO INTAKE.raw.local', async () => {
   const root = mkProjectRoot();
   const from = seedFrom(root, `Email me at ${RAW_EMAIL} about the assignment.`);
   await runIntake(root, { from, yolo: true, answers: JSON.stringify(INTAKE_ANSWERS) });

@@ -6,7 +6,7 @@
 bin/lib/version.generated.ts
 
 # Node
-node_modules/
+node_modules
 npm-debug.log*
 
 # Editor / OS

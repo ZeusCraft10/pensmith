@@ -37,7 +37,7 @@ import { escapeRe, upperBound } from './citation-grammar.js';
 import { arxivFromDoi, arxivIdsIn, bareArxivId, doisIn, normalizeDoi, sameDoi } from './doi.js';
 import { normalizeForFuzzy } from './fuzzy.js';
 import { nfkcNormalize } from './normalize.js';
-import { SearchUnavailableError } from './sources/work-record.js';
+import { firstString, SearchUnavailableError } from './sources/work-record.js';
 import { pageWork } from './page-metadata.js';
 import { sameWholeTitle } from './verify/work-match.js';
 import type { SourceCandidate } from './schemas/source-candidate.js';
@@ -129,9 +129,14 @@ export async function hydrateFromPage(html: string): Promise<Hydration> {
   if (other) return { kind: 'none', reason: `the page's citation metadata names more than one DOI (${page.dois.join(', ')})${ADD_BY_DOI}` };
   const r = await hydrateDoi(doi);
   if (r.kind !== 'found') return r;
-  // The candidate's title is the work's whole title (a registry's subtitle is joined in by its adapter).
+  // The candidate's title is the work's whole title (a registry's subtitle is
+  // joined in by its adapter). A page may print the main title alone, which a
+  // Crossref message or a CSL item keeps in its `title` beside the subtitle.
+  // DataCite keeps its titles in a list that is not read here, so a page of a
+  // DataCite work is found by its whole title only.
   const title = r.candidate.title;
-  if (page.titles.length > 0 && !page.titles.some((t) => sameWholeTitle(t, title))) {
+  const main = firstString((r.candidate.raw as { title?: unknown } | undefined)?.title);
+  if (page.titles.length > 0 && !page.titles.some((t) => sameWholeTitle(t, title) || (main !== undefined && sameWholeTitle(t, main)))) {
     return {
       kind: 'none',
       reason: `the page's DOI ${doi} is the record of "${title}", but the page is titled "${page.titles[0]}"${ADD_BY_DOI}`,

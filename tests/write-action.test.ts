@@ -434,7 +434,9 @@ test('`next --json` reads the outline for an open record of a section, and for o
   const theirs = barePaper();
   linkOutOfPaper(theirs, 'OUTLINE.json');
   writeRecord(theirs, { ...open, id: 'section-editor-01-intro-aaaaaaaa', role: 'section-editor' });
-  assert.notEqual(next(theirs).type, 'agent');
+  // Whatever comes next is the paper's own step (research, for a paper at its start), never an action of that role.
+  const handedOut = next(theirs);
+  assert.ok(handedOut.type !== 'agent' || handedOut.role !== 'section-editor', JSON.stringify(handedOut));
 });
 
 test('an action that used up its attempts gives `stop` `failed` until `--retry`', async () => {

@@ -43,6 +43,7 @@
 // sibling papers that differ by one word through, and blocked real ones whose
 // registry title carried <i> tags or whose surname had a particle.
 
+import { CHARACTER_REFERENCE, decodeEntities as readReference } from '../csl-html.js';
 import { levenshtein } from '../fuzzy.js';
 import { nfkcNormalize } from '../normalize.js';
 import { cslDateYear, cslNames, firstString, wholeTitle, type WorkName, type WorkRecord } from '../sources/work-record.js';
@@ -96,18 +97,23 @@ export interface WorkMatch {
 //   Text normalization
 // ---------------------------------------------------------------------------
 
+// The names a title reads its own way: every dash is a hyphen, every quote a
+// plain one, and a non-breaking or thin space an ordinary space. Any other
+// name is read as the library reads it when it stores a registry's text (every
+// name HTML5 defines, and the same pattern of a reference), so the entry it
+// writes and the record Pass 1 compares it with give the same letters and digits.
 const NAMED_ENTITIES: Readonly<Record<string, string>> = {
   amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', ndash: '-', mdash: '-',
   minus: '-', hellip: '...', lsquo: "'", rsquo: "'", ldquo: '"', rdquo: '"', thinsp: ' ',
 };
 
+// The library's decoder reads the rest: a numeric reference and any other
+// name. It returns a reference that names no character (`&#0;`, `&bogus;`) as
+// typed, which a decoded one never is, and this reads that as a space.
 function decodeEntities(s: string): string {
-  return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (_m, g: string) => {
-    if (g.startsWith('#')) {
-      const cp = g[1] === 'x' || g[1] === 'X' ? parseInt(g.slice(2), 16) : parseInt(g.slice(1), 10);
-      return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : ' ';
-    }
-    return NAMED_ENTITIES[g.toLowerCase()] ?? ' ';
+  return s.replace(CHARACTER_REFERENCE, (m, g: string) => {
+    const read = NAMED_ENTITIES[g.toLowerCase()] ?? readReference(m);
+    return read === m ? ' ' : read;
   });
 }
 
@@ -474,26 +480,20 @@ function keyCounts(t: string[]): Map<string, number> {
 }
 
 /**
- * How many numbers `x` states that `y` does not, and how many of those `y`
- * cannot have printed inside a word. A number set apart is covered by a word
- * of `y` whose key is that of the number and the word before it, and each such
- * word covers one: a word `x` has too is its own counterpart, not another's.
+ * How many numbers of each value `x` sets apart from their word without `y`
+ * printing them inside it. `y` prints a number inside its word when it holds
+ * a word whose key is that of the number and the word before it ("co2" for
+ * "CO 2"), and each such word that `x` has no counterpart for ("co2" in `x`
+ * too is its own) accounts for one number.
  */
-function numbersOnlyIn(x: NumberTally, y: NumberTally, xWords: Map<string, number>, yWords: Map<string, number>): { count: number; loose: number } {
-  let count = 0;
-  let loose = 0;
+function setApartOnly(x: NumberTally, xWords: Map<string, number>, yWords: Map<string, number>): Map<string, number> {
+  const apart = new Map<string, number>();
   for (const [value, { stated, joins }] of x) {
-    const over = stated - (y.get(value)?.stated ?? 0);
-    if (over <= 0) continue;
-    count += over;
-    let covered = 0;
-    for (const [key, times] of joins) {
-      const spare = (yWords.get(key) ?? 0) - (xWords.get(key) ?? 0);
-      covered += Math.min(times, Math.max(0, spare));
-    }
-    loose += Math.max(0, over - covered);
+    let inside = 0;
+    for (const [key, times] of joins) inside += Math.min(times, Math.max(0, (yWords.get(key) ?? 0) - (xWords.get(key) ?? 0)));
+    apart.set(value, stated - inside);
   }
-  return { count, loose };
+  return apart;
 }
 
 /**
@@ -502,20 +502,23 @@ function numbersOnlyIn(x: NumberTally, y: NumberTally, xWords: Map<string, numbe
  * other inside it ("CO2"). Tokens that differ ("CO2", "CO3") never reach this,
  * as the alignment already counts them unmatched. The alignment also pairs a word
  * and a numeral that follows it with the bare word when the word is long
- * enough to forgive a slip ("annexin" and "v" with "annexin"), so a number is
- * set apart only when the other title holds a word that is the very word it
- * would make, key for key ("annexinv"), for each such number it states. Only
- * one side may have such numbers: "CO 2" against "CO 3" is another title.
+ * enough to forgive a slip ("annexin" and "v" with "annexin"), so the numbers
+ * are told apart here: each title's numbers that the other does not print
+ * inside a word of its own, the very word the two would make ("annexinv"),
+ * must be the same, value for value. Counting only what each title has left
+ * after the other's words are set aside is what keeps a number that is apart
+ * in one place and inside a word in another, once each way, from hiding a
+ * numeral that only one title has.
  */
 function numbersAgree(a: string[], b: string[]): boolean {
-  const ta = numberTally(a);
-  const tb = numberTally(b);
   const wa = keyCounts(a);
   const wb = keyCounts(b);
-  const onlyA = numbersOnlyIn(ta, tb, wa, wb);
-  const onlyB = numbersOnlyIn(tb, ta, wb, wa);
-  if (onlyA.count > 0 && onlyB.count > 0) return false;
-  return onlyA.loose === 0 && onlyB.loose === 0;
+  const apartA = setApartOnly(numberTally(a), wa, wb);
+  const apartB = setApartOnly(numberTally(b), wb, wa);
+  for (const value of new Set([...apartA.keys(), ...apartB.keys()])) {
+    if ((apartA.get(value) ?? 0) !== (apartB.get(value) ?? 0)) return false;
+  }
+  return true;
 }
 
 /** The part of a title before its subtitle separator, when it has one of at least `minWords` words. */

@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { EnvelopeSchema, type Action, type AgentAction, type GateAction, type StopAction } from '../../bin/lib/actions/types.js';
+import { EnvelopeSchema, type Action, type AgentAction, type ConverseAction, type GateAction, type StopAction } from '../../bin/lib/actions/types.js';
 import { INSIDE_CLAUDE_CODE, type Cli } from './cli-env.js';
 import { answer as writeAnswer, howToAnswer } from './worker-answer.js';
 
@@ -36,6 +36,11 @@ export function asAgent(action: Action): AgentAction {
 export function asGate(action: Action): GateAction {
   assert.equal(action.type, 'gate', JSON.stringify(action));
   return action as GateAction;
+}
+
+export function asConverse(action: Action): ConverseAction {
+  assert.equal(action.type, 'converse', JSON.stringify(action));
+  return action as ConverseAction;
 }
 
 export function asStop(action: Action): StopAction {

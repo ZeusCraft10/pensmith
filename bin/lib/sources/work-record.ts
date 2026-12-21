@@ -96,15 +96,21 @@ export type Lookup =
   | { kind: 'no_metadata'; registry: RegistryName; detail: string }
   | { kind: 'unavailable'; registry: RegistryName; detail: string };
 
-/** A title's words (runs of letters and digits), lowercased, for telling whether one title ends with another. */
-const titleWords = (s: string): string[] => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+/**
+ * A title's words (runs of letters and digits), lowercased, for telling whether
+ * one title ends with another. Character references are read first, so the
+ * title the library stores decoded ("Café") and the record as Crossref sent it
+ * ("Caf&eacute;") have the same words.
+ */
+const titleWords = (s: string): string[] => decodeEntities(s).toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 
 /**
  * A work's whole title from the main title and the subtitle a registry keeps
  * in a field of its own: `title: subtitle`. The subtitle is left out when it
  * has no word, or when the title already ends with its words (whole words:
  * "Bullying" is not the end of "Cyberbullying"). The entry `add` stores and the
- * title Pass 1 compares it with are both made here, so the two cannot disagree.
+ * title Pass 1 compares it with are both made here, from the same text whether
+ * it is decoded or as the registry sent it, so the two cannot disagree.
  */
 export function titleWithSubtitle(title: string, subtitle: string | null | undefined): string {
   const sub = subtitle?.trim();

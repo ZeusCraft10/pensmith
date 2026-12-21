@@ -1,156 +1,64 @@
-// tests/intake-pii-egress.test.ts — Phase 9 Wave 0 RED-by-skip PII-EGRESS gate
-// (threat T-09-00-04 / H3, the SUFFICIENT half — egress BY CONTENT).
+// tests/intake-pii-egress.test.ts — what the clarifier is shown of an assignment with PII
+// redaction on: egress BY CONTENT.
 //
-// The ordering gate (tests/intake-pii-ordering.test.ts) proves redaction is
-// SOURCE-ORDERED before the prompt-load. That is NECESSARY but NOT SUFFICIENT: a
-// verbatim implementer could redact early then still pass the RAW answers to
-// interpolate(), and the ordering grep would still pass. THIS gate closes the
-// gap: it captures the LIVE model-bound payload at the egress seam and asserts
-// NO raw PII sentinel survives — proving the REDACTED text is what crosses the
-// model boundary, not merely that redaction code runs first.
+// Redaction that runs first is necessary and not enough: a run could redact
+// early and still hand the model the raw text. So this reads what actually
+// leaves for the model, in both tiers, and asserts that no raw sentinel is in it
+// while the redaction tag is, which a payload that was emptied would not show.
 //
-// MECHANISM (offline, no network — mirrors cassette-no-leak's committed-string
-// scan philosophy, but against the LIVE interpolated payload): intake's only
-// LLM-bound payload is interpolate(prompt, { seed }) (bin/lib/prompt-loader.ts).
-// We SPY on `interpolate` via the ESM module namespace and record every return
-// value it produces during an intake run, then scan those captured payloads.
+//   a terminal   the request the verb sends the (scripted) model, as the scripted model logs it
+//   Claude Code  the brief of the action `next --json` hands out for the clarifier, which is
+//                all the worker agent that does the work reads
 //
-// RED-by-skip via SOURCE-GREP: READY = intake.ts references `redactPii` (the
-// redaction must be wired) AND feeds interpolate a REDACTED variable (we detect
-// the 09-03 wiring by requiring BOTH `redactPii` and `interpolate(` in source,
-// with redactPii appearing before the interpolate call). Until 09-03 wires
-// redaction INTO the egress, every test SKIPS so the suite stays GREEN.
+// Every run is the real CLI in a temporary folder.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import * as fs from 'node:fs';
-import * as os from 'node:os';
-import * as path from 'node:path';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PII_EGRESS_SENTINELS } from './fixtures/pii-polish-corpus.js';
+import { INSIDE_CLAUDE_CODE, scriptedCli } from './lib/cli-env.js';
+import { asAgent, callsFile, nextAction } from './lib/next-action.js';
+import { emptyFolder } from './lib/paper-stages.js';
 
-function repoPath(rel: string): string {
-  return fileURLToPath(new URL('../' + rel, import.meta.url));
-}
+const GENERATOR = fileURLToPath(new URL('./lib/draft-generator.ts', import.meta.url));
+const cli = scriptedCli(GENERATOR, { PENSMITH_DRY_RUN: undefined });
 
-function intakeSource(): string {
-  return fs.readFileSync(repoPath('bin/cli/intake.ts'), 'utf8');
-}
+/** An assignment that holds every sentinel. */
+const ASSIGNMENT = [
+  `Contact: ${PII_EGRESS_SENTINELS.email}`,
+  `SSN: ${PII_EGRESS_SENTINELS.ssn}`,
+  `Name: ${PII_EGRESS_SENTINELS.name}`,
+].join('\n');
 
-// READY: redaction wired AND it precedes the interpolate egress call. This is
-// stronger than the ordering grep (which only checks loadPrompt) — it requires
-// the REDACTION primitive specifically, ahead of the payload builder.
-function piiEgressWired(): boolean {
-  const src = intakeSource();
-  const redactIdx = src.indexOf('redactPii');
-  const interpIdx = src.indexOf('interpolate(');
-  return redactIdx !== -1 && interpIdx !== -1 && redactIdx < interpIdx;
-}
-
-const READY = piiEgressWired();
-
-function mkProjectRoot(): string {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pensmith-pii-egress-'));
-  process.env.LOCALAPPDATA = tmp;
-  process.env.XDG_DATA_HOME = tmp;
-  process.env.HOME = tmp;
-  return tmp;
-}
-
-/**
- * Run intake with the model-bound `interpolate` spied. Returns every payload
- * string interpolate produced during the run. The spy wraps the REAL
- * interpolate so the verb's behavior is unchanged — we only RECORD what crossed
- * the egress seam.
- *
- * INTERCEPTION (runtime-portable): native ESM module namespaces are SEALED
- * under Node 20.18+/24 — `Object.defineProperty(promptLoader, 'interpolate', …)`
- * throws "Cannot redefine property" and an assignment is a spec no-op, so the
- * prompt-loader export cannot be monkeypatched from outside. intake therefore
- * routes its model-bound interpolate through an in-module seam
- * (`__setInterpolateForTest`) that wraps the REAL prompt-loader interpolate —
- * the only interception point that observes the EXACT payload intake hands the
- * model. This still captures the LIVE egress by content (H3), not merely the
- * source ordering (which intake-pii-ordering.test.ts covers).
- */
-async function runIntakeCapturingEgress(
-  cwd: string,
-  args: Record<string, unknown>,
-): Promise<string[]> {
-  const captured: string[] = [];
-  const promptLoader = await import('../bin/lib/prompt-loader.js');
-  const realInterpolate = promptLoader.interpolate;
-  const intake = await import('../bin/cli/intake.js');
-
-  // Spy: record the interpolated payload AND the raw vars values (both are
-  // candidate egress strings). Then delegate to the real implementation.
-  const spy = (template: string, vars: Record<string, string>): string => {
-    for (const v of Object.values(vars)) captured.push(v);
-    const out = realInterpolate(template, vars);
-    captured.push(out);
-    return out;
-  };
-  const restore = intake.__setInterpolateForTest(spy);
-
-  const prevCwd = process.cwd();
-  process.chdir(cwd);
-  try {
-    const run = (intake.intakeCommand as { run: (ctx: { args: Record<string, unknown> }) => Promise<unknown> }).run;
-    await run({ args });
-  } finally {
-    process.chdir(prevCwd);
-    restore();
-    // With no answers given, intake reports its questions and exits 3; the
-    // payload is what this test is about.
-    process.exitCode = 0;
-  }
-  return captured;
-}
-
-test('EGRESS-BY-CONTENT: no raw PII sentinel survives in the model-bound interpolate payload', { skip: !READY }, async () => {
-  const root = mkProjectRoot();
-  // Phase 11: intake now calls complete() via the real transport. Set
-  // PENSMITH_NO_LLM=1 so complete() short-circuits to the offline mock BEFORE
-  // any HTTP call (key is not needed for the offline path). The spy still
-  // captures the _interpolate egress because _interpolate(prompt, {assignment:
-  // egressSeed}) is called BEFORE complete() in intake.ts — offline mode does
-  // NOT prevent the egress capture (the spy observes the REDACTED content).
-  process.env.ANTHROPIC_API_KEY = 'sk-test-offline-egress';
-  process.env.PENSMITH_NO_LLM = '1';
-  process.env.PENSMITH_PII_REDACT = '1';
-
-  const fromPath = path.join(root, 'assignment.txt');
-  const seedBody = [
-    `Contact: ${PII_EGRESS_SENTINELS.email}`,
-    `SSN: ${PII_EGRESS_SENTINELS.ssn}`,
-    `Name: ${PII_EGRESS_SENTINELS.name}`,
-  ].join('\n');
-  fs.writeFileSync(fromPath, seedBody);
-
-  let captured: string[];
-  try {
-    captured = await runIntakeCapturingEgress(root, { from: fromPath, redactPii: true, yolo: true });
-  } finally {
-    delete process.env.ANTHROPIC_API_KEY;
-    delete process.env.PENSMITH_NO_LLM;
-    delete process.env.PENSMITH_PII_REDACT;
-  }
-
-  const allPayloads = captured.join('\n---\n');
-
-  // 1. NO raw sentinel value crossed the model boundary.
+/** No sentinel is in `payload`, and a redaction tag is: the redacted text flowed, not an empty payload that would pass the first check alone. */
+function assertRedacted(payload: string, where: string): void {
   for (const [kind, raw] of Object.entries(PII_EGRESS_SENTINELS)) {
-    assert.ok(
-      !allPayloads.includes(raw),
-      `PII LEAK: raw ${kind} sentinel "${raw}" reached the model-bound payload — redaction is ordering-only, not by-content (H3). Captured:\n${allPayloads}`,
-    );
+    assert.ok(!payload.includes(raw), `PII LEAK: the raw ${kind} sentinel "${raw}" reached ${where}:\n${payload}`);
   }
+  assert.match(payload, /\[REDACTED:(EMAIL|SSN|NAME)\]/, `${where} holds the redaction tag, so it is the redacted text that flowed:\n${payload}`);
+}
 
-  // 2. The REDACTED tag IS present — proves it was the redacted text that flowed,
-  //    not an empty/stripped payload that would vacuously pass check 1.
-  assert.match(
-    allPayloads,
-    /\[REDACTED:(EMAIL|SSN|NAME)\]/,
-    `expected a [REDACTED:KIND] tag in the model-bound payload (redacted content flowed, not empty); captured:\n${allPayloads}`,
-  );
+test('EGRESS-BY-CONTENT: in a terminal no raw PII sentinel is in the request the clarifier is sent', () => {
+  const root = emptyFolder();
+  writeFileSync(join(root, 'assignment.txt'), ASSIGNMENT);
+  const calls = callsFile('intake-egress');
+  // With no answers given, intake keeps its questions and exits 3: the request is what this test is about.
+  const run = cli(root, ['new', '--from', 'assignment.txt', '--pii-redact'], { PENSMITH_TEST_INTAKE_CALLS: calls });
+  assert.equal(run.status, 3, run.stdout + run.stderr);
+  assert.ok(existsSync(calls), 'the clarifier was sent a request');
+  assertRedacted(readFileSync(calls, 'utf8'), 'the model');
+});
+
+test('EGRESS-BY-CONTENT: inside Claude Code no raw PII sentinel is in the clarifier\'s brief', () => {
+  const root = emptyFolder();
+  writeFileSync(join(root, 'assignment.txt'), ASSIGNMENT);
+  // The way to turn redaction on for a paper started there is the entry in config.toml.
+  mkdirSync(join(root, '.paper'), { recursive: true });
+  writeFileSync(join(root, '.paper', 'config.toml'), '[project]\npii_redaction = true\n');
+  const clarifier = asAgent(nextAction(cli)(root, [], INSIDE_CLAUDE_CODE));
+  assert.equal(clarifier.role, 'intake-clarifier');
+  assertRedacted(readFileSync(clarifier.brief, 'utf8'), 'the brief');
+  assert.ok(!readFileSync(join(root, '.paper', 'PROJECT.md'), 'utf8').includes(PII_EGRESS_SENTINELS.email), 'and the paper keeps the redacted assignment');
 });

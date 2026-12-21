@@ -218,6 +218,51 @@ test('titles: a roman numeral added to or left out of a long word is another tit
   assert.ok(!titleOk('Annexin X binding in apoptotic cells', 'AnnexinV binding in apoptotic cells'));
 });
 
+test('titles: a numeral set apart in one place and inside a word in another does not hide a numeral only one title has', () => {
+  // "Health 1" against "Health1" and "part1" against "part 1" cancelled in a
+  // count of the numbers each title sets apart, and the word that covers one
+  // of them then hid a numeral that only one title has (a roman numeral after
+  // a long word, which the alignment forgives as a slip in that word). So did
+  // two numbers set apart in one title, both printed inside their words in the
+  // other, beside a numeral the other adds.
+  const pairs = [
+    ['Health 1 and part1 of interleukin I', 'Health1 and part 1 of interleukin'],
+    ['Health 5 and part5 of interleukin V', 'Health5 and part 5 of interleukin'],
+    ['Phase 5 trial and part5 of interleukin V', 'Phase5 trial and part 5 of interleukin'],
+    ['Health 1 and part1 of insulin I', 'Health1 and part 1 of insulin'],
+    ['Health 1 and part 1 of interleukin', 'Health1 and part1 of interleukin I'],
+    ['Health 5 and part 5 of insulin', 'Health5 and part5 of insulin V'],
+  ] as const;
+  for (const [withNumeral, without] of pairs) {
+    for (const [x, y] of [[withNumeral, without], [without, withNumeral]] as const) {
+      assert.ok(!titleOk(x, y), `${x} / ${y}`);
+      assert.ok(!sameWholeTitle(x, y), `${x} / ${y}`);
+    }
+    // A score under one half says the words agree and the numbers do not.
+    assert.ok(matchTitle(withNumeral, { title: without }).score <= 0.5, withNumeral);
+  }
+  // The same numerals, spelled apart in one title and inside their words in the other, are one title, whichever way each is spelled.
+  for (const [apart, inside] of [
+    ['Health 1 and part 1 of interleukin', 'Health1 and part1 of interleukin'],
+    ['Health 1 and part 1 of interleukin I', 'Health1 and part1 of interleukinI'],
+    ['Health 1 and part 1 of insulin', 'Health1 and part 1 of insulin'],
+    ['Health 1 and part1 of interleukin', 'Health1 and part 1 of interleukin'],
+    ['Insulin X and complex and co5', 'InsulinX and complex and co 5'],
+    ['Part II and complexIV', 'PartII and complex IV'],
+  ] as const) {
+    assert.ok(titleOk(apart, inside) && titleOk(inside, apart), `${apart} / ${inside}`);
+    assert.ok(sameWholeTitle(apart, inside) && sameWholeTitle(inside, apart), `${apart} / ${inside}`);
+  }
+  // A numeral that the other title does not have is another title whichever way the rest is spelled: with the joins alike, a digit in its place, or two letters.
+  for (const [x, y] of [
+    ['Health 1 and part 1 of interleukin I', 'Health 1 and part 1 of interleukin'],
+    ['Health 1 and part1 of interleukin 1', 'Health1 and part 1 of interleukin'],
+    ['Health 1 and part1 of interleukin II', 'Health1 and part 1 of interleukin'],
+  ] as const) {
+    assert.ok(!titleOk(x, y) && !titleOk(y, x), `${x} / ${y}`);
+  }
+});
+
 test('titles: a number still tells titles apart when it stands apart from its word', () => {
   // The same numbers on both sides, wherever each is printed, and a number
   // that differs is another title, whether or not it is set against a word.

@@ -158,7 +158,7 @@ test(`${ADAPTER}: research with every registry down and Zotero's client failing 
       'zotero-mcp': adapter,
     };
     await assert.rejects(
-      runResearchOrchestrator(['attention'], { topic: 'attention', discipline: 'other', __adapterRegistry: registry }),
+      runResearchOrchestrator(['attention'], { discipline: 'other', __adapterRegistry: registry }),
       (e: unknown) => {
         assert.ok(e instanceof RegistriesUnreachableError, String(e));
         assert.match(e.message, /Crossref: HTTP 503/);

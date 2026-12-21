@@ -102,3 +102,12 @@ const WORKER_CALLS = { write: 'pretooluse-write-worker-output.json', read: 'pret
 export function workerGuardDecision(project: string, tool: keyof typeof WORKER_CALLS, file: string): ToolDecision['decision'] {
   return toolDecision(runToolHook({ built: 'dist/guard.mjs' }, JSON.stringify(withToolPath(hookPayload(WORKER_CALLS[tool], { project }), file)))).decision;
 }
+
+/**
+ * What the plugin's guard, as it ships (`dist/guard.mjs`), answers the main
+ * session's write of `file`, made in the project folder `project`: the recorded
+ * call of a write of an answers file (tests/fixtures/hook-payloads/), pointed at `file`.
+ */
+export function mainWriteDecision(project: string, file: string): ToolDecision['decision'] {
+  return toolDecision(runToolHook({ built: 'dist/guard.mjs' }, JSON.stringify(withToolPath(hookPayload('pretooluse-write-main-answers.json', { project }), file)))).decision;
+}

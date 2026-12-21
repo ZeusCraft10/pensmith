@@ -32,13 +32,12 @@
 // and the caller is given them only to count (or, in a terminal run of its
 // own, to show its user).
 
-import { lstatSync } from 'node:fs';
 import path from 'node:path';
-import { PaperLinkError, readFileGuardedSync, removePath } from '../atomic-write.js';
+import { removePath } from '../atomic-write.js';
 import { deepEqual } from '../deep-equal.js';
-import { paperDir, realPath } from '../paths.js';
 import { checkModelJson } from '../schemas/model-json.js';
 import { sha256 } from '../verify/verification-record.js';
+import { ASK_AGAIN, OUTPUT_WORDS, readAnswerFile, type OutputRead, type SubmitRefusalCode } from './answer-file.js';
 import { repairPrompt } from './brief.js';
 import { roleNamed, type Role } from './roles.js';
 import {
@@ -59,21 +58,6 @@ import {
 } from './store.js';
 import { recordResult } from './trace.js';
 
-/** The largest answer file that is read. */
-const MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
-
-export type SubmitRefusalCode =
-  | 'unknown_action'
-  | 'closed'
-  | 'superseded'
-  | 'brief_changed'
-  | 'output_missing'
-  | 'output_link'
-  | 'output_not_file'
-  | 'output_empty'
-  | 'output_too_large'
-  | 'output_not_utf8';
-
 export type SubmitOutcome =
   /** The answer is part of the paper. `counts` is what the role says of it (a draft: how many gaps). */
   | { kind: 'accepted'; already: false; counts: Record<string, number> }
@@ -88,54 +72,11 @@ export type SubmitOutcome =
 
 const refused = (code: SubmitRefusalCode, message: string): SubmitOutcome => ({ kind: 'refused', code, message });
 
-/** The way on `submit` names after a refusal; it means nothing to a terminal's `write`, which strips it. */
-export const ASK_AGAIN = 'Ask for the next action again.';
-
-/** A refusal's message as a terminal's own verb says it: without the way on that `submit` names. */
-export const withoutAskAgain = (message: string): string => (message.endsWith(ASK_AGAIN) ? message.slice(0, -ASK_AGAIN.length).trimEnd() : message);
-
 // ---- step 4: the file ----
 
-type OutputRead = { ok: true; bytes: Buffer; text: string } | { ok: false; code: SubmitRefusalCode; message: string };
-
-/**
- * The answer file of the current attempt of `record`, read whole. These
- * checks stand where a provider's empty or cut-off reply was refused.
- */
+/** The answer file of the current attempt of `record`, read whole. */
 export function readOutput(paperRoot: string, record: ActionRecord): OutputRead {
-  const output = outputFile(paperRoot, record);
-  const no = (code: SubmitRefusalCode, message: string): OutputRead => ({ ok: false, code, message });
-  const LINK = 'the output file of this action is a link, or is reached through one; an answer is taken only from a file written in the action\'s own folder';
-  let stat;
-  try {
-    stat = lstatSync(output);
-  } catch {
-    return no('output_missing', 'the answer to this action is not written yet: its output file is not there');
-  }
-  if (stat.isSymbolicLink()) return no('output_link', LINK);
-  if (!stat.isFile()) return no('output_not_file', 'the output path of this action is not a file');
-  // No link anywhere between the paper's folder and the file either.
-  const paper = paperDir(paperRoot);
-  if (realPath(output) !== path.join(realPath(paper), path.relative(paper, output))) return no('output_link', LINK);
-  // Empty when looked at is refused without opening it: a worker may still be writing it.
-  if (stat.size === 0) return no('output_empty', 'the output file of this action is empty');
-  const TOO_LARGE = 'the output file of this action is larger than 2 MiB, which no answer is';
-  if (stat.size > MAX_OUTPUT_BYTES) return no('output_too_large', TOO_LARGE);
-  let bytes: Buffer;
-  try {
-    bytes = readFileGuardedSync(output);
-  } catch (e) {
-    if (e instanceof PaperLinkError) return no('output_link', LINK);
-    return no('output_missing', 'the output file of this action cannot be read');
-  }
-  if (bytes.length === 0) return no('output_empty', 'the output file of this action is empty');
-  if (bytes.length > MAX_OUTPUT_BYTES) return no('output_too_large', TOO_LARGE);
-  try {
-    // The bytes as they are: a byte-order mark is not dropped, and the JSON parser then refuses it.
-    return { ok: true, bytes, text: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes) };
-  } catch {
-    return no('output_not_utf8', 'the output file of this action is not UTF-8 text');
-  }
+  return readAnswerFile(paperRoot, outputFile(paperRoot, record), OUTPUT_WORDS);
 }
 
 // ---- steps 5 to 8: the answer ----
@@ -313,6 +254,8 @@ export async function submitAction(paperRoot: string, id: string): Promise<Submi
         return { kind: 'repair', problems };
       }
       await endAction(root, record, role, 'failed', { refused: refusedSoFar }, { problems: problems.length, next: 'stop' });
+      // Work that goes on without its answer keeps what it goes on from.
+      await role.exhausted?.(root, request, prepared.prepared.context);
       return { kind: 'failed', problems, report: recordFile(root, record) };
     }
 

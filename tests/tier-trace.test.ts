@@ -21,13 +21,15 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { scriptedCli } from './lib/cli-env.js';
 import { assertSamePaper, assertSameTrace, type LeftOut, type TraceLine } from './lib/assert-tier-equivalent.js';
+import { approvalTuples } from './lib/approvals-log.js';
 import { costRows } from './lib/cost-ledger.js';
+import { egressLines, egressLogOf, untimed } from './lib/egress-log.js';
 import type { PromptParts } from '../bin/lib/actions/brief.js';
 import { lastCheckedOutline } from '../bin/lib/outline-read.js';
 import { parseFrontmatter } from '../bin/lib/frontmatter.js';
@@ -36,10 +38,15 @@ import { draftAnswer } from './lib/draft-script.js';
 import { actionLines } from './lib/files.js';
 import { outlineAnswer } from './lib/outline-script.js';
 import { planAnswer, planFor } from './lib/plan-script.js';
+import { evaluationAnswer, RESEARCH_INTAKE, scopesAnswer } from './lib/research-script.js';
+import { INTAKE_ANSWERS } from './lib/intake-answers.js';
+import { clarifierAnswer } from './lib/intake-script.js';
+import { emptyFolder, started } from './lib/paper-stages.js';
 import { newPaper, ONE, planOf, researchedPaper, sectionDir, statusOf } from './lib/planned-paper.js';
 import { playTier1 } from './lib/tier1-sim.js';
 
 const GENERATOR = fileURLToPath(new URL('./lib/draft-generator.ts', import.meta.url));
+const RESEARCH_GENERATOR = fileURLToPath(new URL('./lib/research-steps-generator.ts', import.meta.url));
 
 /** What the scripted drafter answers, in turn, in both tiers. */
 const DRAFTS = [{ draft: 'Array programming is the common ground of scientific Python [@{key}].\n', gaps: [] }];
@@ -322,9 +329,8 @@ test('proposing and approving the outline, then planning and drafting section 1,
   assert.match(outline, /\| 1 \| arrays \| Array Computing \|/);
   assert.equal(readFileSync(join(sectionDir(tier1, 1, 'arrays'), 'DRAFT.md'), 'utf8'), DRAFT);
   // The approval is logged in both, by whoever gave it, and with the decision's own reference: these are what differ.
-  const approvals = (root: string): Array<Record<string, unknown>> => readFileSync(join(root, '.paper', 'APPROVALS.log'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>);
-  assert.deepEqual(approvals(tier1).map((l) => [l['gate'], l['options'], l['captured_by']]), [['outline', ['approve'], 'model_attested']]);
-  assert.deepEqual(approvals(tier2).map((l) => [l['gate'], l['options'], l['captured_by']]), [['outline', ['approve'], 'yolo']]);
+  assert.deepEqual(approvalTuples(tier1), [['outline', ['approve'], 'model_attested']]);
+  assert.deepEqual(approvalTuples(tier2), [['outline', ['approve'], 'yolo']]);
   assertSamePaper(tier1, tier2, {
     ...LEFT_OUT,
     fields: [
@@ -338,3 +344,157 @@ test('proposing and approving the outline, then planning and drafting section 1,
   // One call for the outline, then one for the plan and one for the draft (verify's two advisory judges come after).
   assert.deepEqual(costRows(tier2).slice(0, 3).map((row) => row['scopeId']), ['outline', 'plan-1', 'write-1'], 'Tier 2 asked a model once for each of the three');
 });
+
+test('starting a paper in an empty folder is the same in both tiers', () => {
+  const ASSIGNMENT = 'Discuss attention in neural networks.\n\nRequirements: 2000 words, five sources.';
+  // Both folders are named alike, because the paper's title is made from the folder's name.
+  const inFolderNamed = (): string => { const folder = join(emptyFolder(), 'tidal-paper'); mkdirSync(folder); return folder; };
+  const tier1 = inFolderNamed();
+  const tier2 = inFolderNamed();
+
+  // Tier 2: a terminal. The first `new` is given the assignment alone, so the clarifier runs and the questions are kept (exit 3); the second answers them all.
+  const terminal = scriptedCli(GENERATOR, { PENSMITH_DRY_RUN: undefined });
+  const asking = terminal(tier2, ['new', '--answers', JSON.stringify({ assignment: ASSIGNMENT })]);
+  assert.equal(asking.status, 3, asking.stdout + asking.stderr);
+  const finished = terminal(tier2, ['new', '--answers', JSON.stringify(INTAKE_ANSWERS)]);
+  assert.equal(finished.status, 0, finished.stdout + finished.stderr);
+
+  // Tier 1: the skill's loop; the user says the assignment, the worker writes the clarifier's suggestions, and the user then gives their own answers.
+  let said = 0;
+  const played = playTier1(tier1, {
+    model: () => clarifierAnswer(),
+    say: () => (said++ === 0 ? { assignment: ASSIGNMENT } : { ...INTAKE_ANSWERS }),
+    until: (root) => existsSync(join(root, '.paper', 'STATE.json')),
+  });
+  assert.equal(played.end, 'until');
+  assert.deepEqual(played.steps.map((s) => (s.action.type === 'agent' ? `agent ${s.action.role}` : s.action.type)), ['converse', 'agent intake-clarifier', 'converse']);
+  const [first, clarifier, second] = played.steps;
+  assert.ok(first && first.action.type === 'converse' && 'written' in first, 'the first step asks the assignment');
+  assert.deepEqual(first.action.questions.map((q) => q.id), ['assignment']);
+  assert.ok(clarifier && clarifier.action.type === 'agent' && 'submit' in clarifier && clarifier.guard === 'allow', 'the clarifier\'s answer went through the guard');
+  assert.ok(second && second.action.type === 'converse' && 'written' in second, 'the second asks the six questions');
+  assert.deepEqual(second.action.questions.map((q) => q.id), ['topic', 'discipline', 'length_words', 'citation_style', 'audience', 'counterargument']);
+  // The guard gives the main session's write of an answers file no decision: the user's own permissions decide it.
+  for (const step of [first, second]) {
+    assert.equal(step.guard, 'none', 'the plugin\'s guard approves no write of an answers file');
+    assert.ok(step.written && step.submitted && (JSON.parse(step.submitted.stdout) as { accepted?: boolean }).accepted === true, step.submitted?.stdout);
+  }
+  assert.deepEqual(played.calls.map((c) => c.args.join(' ').replace(/ [a-z-]+-paper-[0-9a-f]{8}$/, ' <id>')), [
+    'next --json', 'submit <id>', 'next --json', 'submit <id>', 'next --json', 'submit <id>',
+  ]);
+
+  // The same trace: the clarifier issued and accepted once, in both. What only Claude Code writes is named, once: each `converse` is
+  // accepted in its own line (the first leaves no line of being issued, as there is no .paper/ to keep it in until it is accepted).
+  const trace1 = actionLines(tier1);
+  const trace2 = actionLines(tier2);
+  assert.ok(trace2.every((l) => l['tier'] === 2) && trace1.every((l) => l['tier'] === 1), 'each side ran in its own tier');
+  const both = trace1.filter(isAgent);
+  assert.deepEqual(both.map((l) => [l['event'], l['role'], l['attempt']]), [['issued', 'intake-clarifier', 1], ['accepted', 'intake-clarifier', 1]]);
+  assertSameTrace(both, trace2.filter(isAgent), 'the intake clarifier');
+  assert.deepEqual(trace2.filter((l) => !isAgent(l)), [], 'a terminal\'s verb writes no line for the questions it asks itself');
+  assert.deepEqual(trace1.filter((l) => !isAgent(l)).map(({ event, type }) => ({ event, type })), [
+    { event: 'accepted', type: 'converse' },
+    { event: 'issued', type: 'converse' },
+    { event: 'accepted', type: 'converse' },
+  ]);
+
+  // The same paper. What the user said is in none of the logs of Claude Code's side.
+  assert.equal(readFileSync(join(tier1, '.paper', 'PROJECT.md'), 'utf8'), readFileSync(join(tier2, '.paper', 'PROJECT.md'), 'utf8'));
+  assert.ok(readFileSync(join(tier1, '.paper', 'PROJECT.md'), 'utf8').includes(ASSIGNMENT), 'the assignment is kept word for word');
+  assertSamePaper(tier1, tier2, {
+    ...LEFT_OUT,
+    // A paper being started has no request to a registry, and no section to verify.
+    sections: [],
+    fields: [
+      ...LEFT_OUT.fields.filter((f) => f.in !== 'EGRESS.log' && f.in !== 'sections/'),
+      { name: 'paperId', topLevel: true, in: 'STATE.json', why: 'the paper\'s own random id, made when it is started' },
+      { name: 'createdAt', topLevel: true, in: 'STATE.json', why: 'when the paper was started' },
+    ],
+  }, 'starting a paper');
+  for (const file of ['ACTIONS.log', 'SESSION.log']) assert.ok(!readFileSync(join(tier1, '.paper', file), 'utf8').includes(INTAKE_ANSWERS.topic), `${file} holds no answer of the user's`);
+  assert.ok(!existsSync(join(tier1, '.paper', 'COSTS.jsonl')), 'Tier 1 called no model');
+  assert.deepEqual(costRows(tier2).map((row) => row['scopeId']), ['intake'], 'Tier 2 asked a model once, for the clarifier');
+});
+
+/** A started paper with an intake whose topic has a recorded answer, and the goal in its config; research is the next step. */
+const unresearched = (goal: 'draft' | 'learning'): string =>
+  started({ 'INTAKE.md': RESEARCH_INTAKE, 'config.toml': `[project]\ngoal = "${goal}"\n` });
+
+/** What research may differ in between the tiers, beyond what every journey does. */
+const RESEARCH_LEFT_OUT: LeftOut = {
+  ...LEFT_OUT,
+  files: { ...LEFT_OUT.files, 'EGRESS.log': 'the five registries are asked together, so their lines come in no fixed order; the same requests are compared below, as a set' },
+  // The fields of a drafted section (when it was verified) and the advisory passes are not in a researched paper.
+  sections: [],
+  fields: [
+    ...LEFT_OUT.fields.filter((f) => f.in !== 'EGRESS.log' && f.in !== 'sections/'),
+    { name: 'time', topLevel: true, in: 'APPROVALS.log', why: 'when the approval was given' },
+    { name: 'ref', topLevel: true, in: 'APPROVALS.log', why: 'the decision\'s own reference, a hash of when it was kept' },
+    { name: 'captured_by', topLevel: true, in: 'APPROVALS.log', why: 'who gave the answer: Claude relays the user\'s in Claude Code, and the user typed --yolo in the terminal' },
+    { name: 'researched_at', topLevel: true, in: 'LIBRARY.json', why: 'when research ran' },
+    { name: 'added_at', in: 'LIBRARY.json', why: 'when each work was added to the library' },
+    { name: 'at', in: 'LIBRARY.json', why: 'when each record of a work was made' },
+    { name: 'candidates', in: 'actions/', why: 'the hash of the candidates file, which holds when each registry was asked' },
+  ],
+};
+
+for (const goal of ['draft', 'learning'] as const) {
+  test(`researching a paper whose goal is ${goal} is the same in both tiers`, () => {
+    const start = unresearched(goal);
+    const tier1 = mkdtempSync(join(tmpdir(), 'pensmith-tier1-'));
+    const tier2 = mkdtempSync(join(tmpdir(), 'pensmith-tier2-'));
+    cpSync(start, tier1, { recursive: true });
+    cpSync(start, tier2, { recursive: true });
+
+    // Tier 2: a terminal researches with --yolo: the first scope, and what the evaluator kept.
+    const terminal = scriptedCli(RESEARCH_GENERATOR, { PENSMITH_DRY_RUN: undefined });
+    const r = terminal(tier2, ['research', '--yolo']);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+
+    // Tier 1: the skill's loop; the user chooses the first scope and keeps what the evaluator recommends.
+    const played = playTier1(tier1, {
+      model: (prompt, action) => (action.role === 'topic-disambiguator' ? scopesAnswer() : evaluationAnswer(requestOf(prompt))),
+      until: (root) => existsSync(join(root, '.paper', 'LIBRARY.json')),
+    });
+    assert.equal(played.end, 'until');
+    assert.deepEqual(played.steps.map((s) => (s.action.type === 'agent' ? `agent ${s.action.role}` : s.action.type === 'run' ? `run ${s.action.verb} ${s.action.args.join(' ')}` : s.action.type === 'gate' ? `gate ${s.action.id}` : s.action.type)), [
+      'agent topic-disambiguator',
+      'gate research-scope',
+      'run research ',
+      'agent source-evaluator',
+      'gate research-candidates',
+    ]);
+    for (const step of played.steps) if ('guard' in step) assert.equal(step.guard, 'allow', 'the plugin\'s guard let the worker write its answer before it was submitted');
+    assert.deepEqual(played.calls.map((c) => c.args.join(' ').replace(/ [a-z-]+-paper-[0-9a-f]{8}$/, ' <id>').replace(/ research-(scope|candidates)-[0-9a-f]{12} /, ' <ref> ')), [
+      'next --json', 'submit <id>', 'next --json', 'gate answer <ref> Scope 1', 'next --json', 'research', 'next --json', 'submit <id>', 'next --json', 'gate answer <ref> Keep recommended',
+    ]);
+    assert.deepEqual(played.calls.map((c) => c.entry), ['bundle', 'bundle', 'bundle', 'bundle', 'bundle', 'source', 'bundle', 'bundle', 'bundle', 'bundle'], 'only the search, which reads recorded registry answers, runs from source');
+
+    // The same trace: each action issued and accepted once; what only Claude Code writes is named, once.
+    const trace1 = actionLines(tier1);
+    const trace2 = actionLines(tier2);
+    assert.ok(trace2.every((l) => l['tier'] === 2) && trace1.every((l) => l['tier'] === 1), 'each side ran in its own tier');
+    const both = trace1.filter(isAgent);
+    assert.deepEqual(both.map((l) => [l['event'], l['role'], l['attempt']]), [
+      ['issued', 'topic-disambiguator', 1], ['accepted', 'topic-disambiguator', 1],
+      ['issued', 'source-evaluator', 1], ['accepted', 'source-evaluator', 1],
+    ]);
+    assertSameTrace(both, trace2.filter(isAgent), 'research');
+    assert.deepEqual(trace1.filter((l) => !isAgent(l)).map(({ event, type, verb, args, id }) => ({ event, type, verb, args, id })), [
+      { event: 'issued', type: 'gate', verb: undefined, args: undefined, id: 'research-scope' },
+      { event: 'issued', type: 'run', verb: 'research', args: [], id: undefined },
+      { event: 'issued', type: 'gate', verb: undefined, args: undefined, id: 'research-candidates' },
+    ]);
+
+    // The same paper: the library the two kept, the tutorial of a paper whose goal is learning, and the approvals, by whoever gave them.
+    assert.deepEqual(approvalTuples(tier1), [['research-scope', ['scope 1'], 'model_attested'], ['research-candidates', ['wu2017', 'roe2019'], 'model_attested']]);
+    assert.deepEqual(approvalTuples(tier2), [['research-scope', ['scope 1'], 'yolo'], ['research-candidates', ['wu2017', 'roe2019'], 'yolo']]);
+    assert.equal(existsSync(join(tier1, '.paper', 'TUTORIAL.md')), goal === 'learning');
+    assertSamePaper(tier1, tier2, RESEARCH_LEFT_OUT, `researching a paper whose goal is ${goal}`);
+    const requests = (root: string): string[] => untimed(egressLines(egressLogOf(root))).map((l) => JSON.stringify(l)).sort();
+    assert.ok(requests(tier1).length >= 5, 'every registry was asked');
+    assert.deepEqual(requests(tier1), requests(tier2), 'the same requests were made');
+    assert.ok(!existsSync(join(tier1, '.paper', 'COSTS.jsonl')), 'Tier 1 called no model');
+    assert.deepEqual(costRows(tier2).map((row) => row['scopeId']), ['research', 'research-evaluator'], 'Tier 2 asked a model once for the scopes and once for the screening');
+  });
+}

@@ -111,11 +111,12 @@ type AnyCommandDef = CommandDef<any>;
 /**
  * Whether a named step, run with its arguments, would ask a model, so that
  * a dry run inside Claude Code says what the run does there: write always
- * does, and plan and outline are asked with the function their own run
- * refuses by. A verb not listed asks none, or decides it step by step as it
- * runs (research, new: the action stream takes those over one by one).
+ * does, and new, research, plan and outline are asked with the function their
+ * own run refuses by. A verb not listed asks none.
  */
-const ASKS_MODEL: Partial<Record<Ux02Verb, () => Promise<(args: Record<string, unknown>, root: string) => boolean>>> = {
+const ASKS_MODEL: Partial<Record<Ux02Verb, () => Promise<(args: Record<string, unknown>, root: string) => boolean | Promise<boolean>>>> = {
+  new: () => import('./cli/intake.js').then((m) => m.asksModel),
+  research: () => import('./cli/research.js').then((m) => m.asksModel),
   outline: () => import('./cli/outline.js').then((m) => m.asksModel),
   plan: () => import('./cli/plan.js').then((m) => m.asksModel),
   write: async () => () => true,
@@ -608,7 +609,7 @@ async function runDryRun(argv: string[], verb: Ux02Verb | null, positionals: rea
     const step = describeStep({ verb, args }, paperRoot, tier);
     // Inside Claude Code a step that would ask a model is refused before it reads or writes anything. The verb says whether it would.
     const asks = ASKS_MODEL[verb];
-    if (tier === 1 && asks !== undefined && (await asks())(args, paperRoot)) {
+    if (tier === 1 && asks !== undefined && (await (await asks())(args, paperRoot))) {
       process.stdout.write(`${refusedHere(step.command)}${DRY_RUN_TRAILER}\n`);
       return EXIT_OK;
     }
@@ -674,6 +675,14 @@ async function actionStreamProblem(argv: string[]): Promise<string | null> {
   return `--json hands out the next step and records that it did, and ${dryRun} lets nothing be written; ${typed ? 'give one of them' : 'turn it off'}`;
 }
 
+/** Whether `argv` is `submit <id>` for the id of the questions that start a paper (a `converse` action). */
+async function answersToStartPaper(argv: string[]): Promise<boolean> {
+  const id = argv[commandWordIndex(argv) + 1];
+  if (id === undefined) return false;
+  const { isConverseId } = await import('./lib/actions/converse.js');
+  return isConverseId(id);
+}
+
 /**
  * Below a paper the search did not take (the home folder's own, seen from a
  * folder in it, or one that belongs to another user), with no paper of its
@@ -687,7 +696,10 @@ async function actionStreamProblem(argv: string[]): Promise<string | null> {
  * a `--version` still in `argv` is no flag: a word, or one turned off.) `next --json` with a flag that asks
  * for a step by name, and `submit`, which hands in the answer to an action of
  * the paper above, are about a paper and are refused like any other verb: run
- * here they would answer about a folder that is no paper. `new` and `sketch`
+ * here they would answer about a folder that is no paper. The exception is the
+ * answers to the questions that start a paper here (`next --json` asks them,
+ * and `submit` of their id hands them in), which are about this folder's own.
+ * `new` and `sketch`
  * go on after one line that names the paper they do not use: starting a paper
  * is the only way to have one below a shared folder. Returns true when it
  * refused.
@@ -712,6 +724,10 @@ async function refuseBelowPassedOver(argv: string[]): Promise<boolean> {
   if ((verb !== null && LOOK_ONLY_VERBS.has(verb)) || (nextArgs !== null && typedTargetFlags(nextArgs).length === 0)) return false;
   // The command as typed: a verb, or the plumbing command that has no alias.
   const named = verb ?? typedPlumbing(argv);
+  // The answers to the questions that start a paper here are handed in as the questions were asked: below a paper
+  // the search passed over, `next --json` asks them (a plain one is let through above), and `submit` of their id
+  // takes them in. They are about this folder's own paper.
+  if (named === 'submit' && (await answersToStartPaper(argv))) return false;
   const remedy = insideClaudeCode()
     ? `Open Claude Code in ${passed.dir} to work on it, or type /pensmith here to start a separate paper.`
     : `Run pensmith in ${passed.dir} to work on it, or \`pensmith new\` here to start a separate paper.`;

@@ -24,10 +24,6 @@
 //   a --yolo the user typed approves  → run gate answer <ref>
 //   otherwise                         → gate: the question, built in show.ts
 //
-// Inside Claude Code a decision that only a step asking a model can apply
-// (a choice of scope: research screens what it finds) comes first as the
-// stop that sends research to a terminal, answered or not.
-//
 // Inside Claude Code an answer that nothing can show was the user's is taken
 // only where a relayed one may be (gates.ts). The export is not such a
 // decision: with pensmith's hooks not running in the session, it gives a
@@ -43,6 +39,10 @@
 //   an open action with no answer yet          → that action again
 //   router plan n or write n, whose last
 //     action of that role failed               → stop failed, until --retry
+//   router new, nothing kept, no file          → converse (the assignment)
+//   router new, the assignment kept or in a
+//     file, and the clarifier would run        → agent intake-clarifier
+//   router new, questions kept, some open      → converse (the questions)
 //   router outline, none to take in            → agent outline-author
 //   router plan n                              → agent section-planner
 //   router write n                             → agent section-drafter
@@ -68,11 +68,13 @@
 // A table that the outline's own checks refuse is a stop that says what is
 // wrong.
 //
-// The other steps that need a model (new, research, the repair of a
-// flagged citation, and the request to keep a retracted source) are not issued
-// by the action stream yet. Each gives a stop with the code `role_not_migrated` that names
-// the step for a terminal, and each loses that case when the stream learns to
-// issue it.
+// Starting a paper is the one step that begins with no paper, and the stream
+// hands it out as questions for the user (`converse`) and the clarifier's work
+// (`agent`), told apart by what intake has kept (converse.ts). The other
+// steps that need a model (the repair of a flagged citation, and the request
+// to keep a retracted source) are not issued by the action stream yet. Each
+// gives a stop with the code `role_not_migrated` that names the step for a
+// terminal, and each loses that case when the stream learns to issue it.
 //
 // No text of the router's `why` is passed on: it names commands and can quote
 // a file, a model or a registry. An action's words are written here from the
@@ -83,15 +85,18 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { deepEqual } from '../deep-equal.js';
 import { gateAppliesNow } from '../gate-binding.js';
-import { appliedWithAModel, gateStep, insideCapture, listGates, terminalOnlyWords, yoloAnswer, type GateRecord, type IssuedQuestion, type IssuedTo } from '../gates.js';
+import { gateStep, insideCapture, listGates, terminalOnlyWords, yoloAnswer, type GateRecord, type IssuedQuestion, type IssuedTo } from '../gates.js';
 import { claudeSessionId, insideClaudeCode } from '../host.js';
 import { checkTable, tableKind, type TableProblemKind } from '../outline-gate.js';
+import { intakeStage } from '../intake-stage.js';
 import { lastCheckedOutline, readOutline, type OutlineRead } from '../outline-read.js';
 import { paperDir, paperOutlineFile, sectionFolderName, sectionVerification, workFolderNames } from '../paths.js';
+import { MODEL_ROLES, modelRoleOf, researchStep } from '../research-store.js';
 import { decisionFlags, resolveNextAction, type DoneCode, type RouterDecision } from '../router.js';
 import { resolveSectionSlug } from '../section-slug.js';
 import type { Ux02Verb } from '../verbs.js';
-import { attentionStop, continueOn, retry, sectionWords, whereAmI, workWhere } from './attention.js';
+import { attentionStop, continueOn, inTerminal, retry, sectionWords, whereAmI, workWhere } from './attention.js';
+import { converseFor, guardRefusesAnswers } from './converse.js';
 import { roleNamed, type Refusal, type Role, type RoleName, type RoleRequest, type SectionRef } from './roles.js';
 import { questionFor } from './show.js';
 import {
@@ -113,11 +118,12 @@ import type { Action, GateAction, RunAction, StopAction, UserCan } from './types
 /**
  * Every verb a `run` action can carry: the engine steps that need no model
  * (`outline` is one only where it takes in a table: it never asks a model
- * inside Claude Code), `gate`, whose `answer` finishes a decision already
- * answered, and `submit`, which hands in the answer a worker wrote to an
- * agent action.
+ * inside Claude Code), `research` (only the search of the registries, and the
+ * choice of sources it applies: the two steps of it that ask no model),
+ * `gate`, whose `answer` finishes a decision already answered, and `submit`,
+ * which hands in the answer a worker wrote to an agent action.
  */
-export const RUN_VERBS = ['verify', 'compile', 'done', 'outline', 'gate', 'submit'] as const;
+export const RUN_VERBS = ['verify', 'compile', 'done', 'outline', 'research', 'gate', 'submit'] as const;
 export type RunVerb = (typeof RUN_VERBS)[number];
 
 /** A step the user asked for by name, in place of the one the router would pick. */
@@ -205,13 +211,16 @@ export interface EngineStep {
 /**
  * The engine step `action` comes to, wherever it can run: the verb of a `run`,
  * the one a stop sends to a terminal because the action stream cannot hand
- * it out, or for a model's work not issued yet the command that does it in a
- * terminal (`write <n>`). Null for an action that is no step of the engine's
+ * it out, for a model's work not issued yet the command that does it in a
+ * terminal (`write <n>`), or for the questions of an intake the command that
+ * asks them there (`new`). Null for an action that is no step of the engine's
  * own (a question, an issued agent action, any other stop).
  */
 export function stepOf(action: NextAction): EngineStep | null {
   if (action.type === 'pending_agent') return roleOf(action.role).terminal(action);
   if (action.type === 'run') return { verb: action.verb, args: action.args };
+  // The questions of a paper's intake are put by `new` at its own prompt in a terminal.
+  if (action.type === 'converse') return { verb: 'new', args: [] };
   if (action.type !== 'stop' || action.reason !== 'needs_terminal') return null;
   const there = action.user_can.find((c) => c.where === 'terminal');
   return there ? { verb: there.verb, args: there.args } : null;
@@ -228,11 +237,6 @@ export function stepOfResolved(resolved: Pick<Resolved, 'action' | 'question'>):
 
 function run(verb: RunVerb, args: string[], why: string): RunAction {
   return { type: 'run', verb, args, why };
-}
-
-/** A step for a terminal, as a stop offers it. */
-function inTerminal(verb: Ux02Verb, args: string[], say = 'run this step in a terminal'): UserCan {
-  return { say, verb, args, where: 'terminal' };
 }
 
 /** The stop for a step the action stream does not issue yet; `message` says which step and where it runs meanwhile. */
@@ -265,24 +269,40 @@ export const modelWork = (role: string, n: number | undefined): string => `${rol
 const withoutDecision = (action: NextAction, section: string | null = null): Resolved => ({ action, section, decision: null });
 
 /**
+ * The stop for a step whose file the plugin's guard would not let be written
+ * in this paper's folder: `lead` says what the step is, `refused` what the
+ * guard does not let be written, `doIt` what to do in a terminal instead (as
+ * the message says it), and `terminal` is the way on that does it. The paper
+ * is in one of the layouts the guard refuses, which this one sentence names
+ * for every such stop.
+ */
+function guardRefusedStop(lead: string, refused: string, doIt: string, terminal: UserCan): StopAction {
+  return {
+    type: 'stop',
+    reason: 'needs_terminal',
+    code: 'work_folder_refused',
+    message:
+      `${lead} The plugin's guard does not let ${refused}: the paper is kept beneath another folder named .paper, ` +
+      'beneath one spelled like it, or in a folder whose name holds a backslash. ' +
+      `The ways on are to move the paper to a folder of its own, or to ${doIt}.`,
+    report: null,
+    user_can: [terminal, whereAmI()],
+  };
+}
+
+/**
  * The stop for work whose worker the plugin's guard would not let write its
  * answer in this paper's folder. Only inside Claude Code: in a terminal no
  * guard runs.
  */
 function workFolderRefused(role: Role, request: RoleRequest): StopAction {
   const step = role.terminal(request);
-  return {
-    type: 'stop',
-    reason: 'needs_terminal',
-    code: 'work_folder_refused',
-    message:
-      `${role.doing(request)} is work for a model, and here it is handed to pensmith's worker agent. ` +
-      'The plugin\'s guard does not let the worker write in this paper\'s folder: the paper is kept beneath another folder named .paper, ' +
-      'beneath one spelled like it, or in a folder whose name holds a backslash. ' +
-      'The ways on are to move the paper to a folder of its own, or to do this step in a terminal.',
-    report: null,
-    user_can: [inTerminal(step.verb, step.args, 'do this step in a terminal'), whereAmI()],
-  };
+  return guardRefusedStop(
+    `${role.doing(request)} is work for a model, and here it is handed to pensmith's worker agent.`,
+    "the worker write in this paper's folder",
+    'do this step in a terminal',
+    inTerminal(step.verb, step.args, 'do this step in a terminal'),
+  );
 }
 
 /** The work of `role` for `section` (null for the paper's own), to be issued. */
@@ -416,6 +436,11 @@ async function retried(paperRoot: string, opts: ResolveActionOptions): Promise<R
   if (decision.verb === 'outline') {
     // Asked for as it was: under the same --force and --no-counter, or a record made for one flag would be taken for another's.
     const last = failedWork(paperRoot, 'outline-author', null);
+    if (last) return { action: pendingFrom(last), section: null, decision };
+  } else if (decision.verb === 'research') {
+    // Research's two model steps, whichever of them it is at.
+    const role = modelRoleOf(researchStep(paperRoot).step);
+    const last = role === null ? null : failedWork(paperRoot, role, null);
     if (last) return { action: pendingFrom(last), section: null, decision };
   } else if (decision.verb === 'write' || (decision.verb === 'plan' && decision.revise !== true)) {
     const role = decision.verb === 'write' ? 'section-drafter' : 'section-planner';
@@ -597,9 +622,9 @@ export function actionFor(paperRoot: string, decision: RouterDecision): Resolved
 
     // The steps that need a model.
     case 'new':
-      return resolved(needsModel('Starting a paper', 'new', []));
+      return intakeStepAction(paperRoot, decision);
     case 'research':
-      return resolved(needsModel('Research', 'research', []));
+      return researchStepAction(paperRoot, decision);
     case 'outline': {
       // A hand edit of OUTLINE.md waits to be taken in; with none, the outline is proposed.
       const read = readOutline(paperRoot);
@@ -615,15 +640,71 @@ export function actionFor(paperRoot: string, decision: RouterDecision): Resolved
 }
 
 /**
+ * The action for starting a paper, which is as many steps as intake has kept
+ * files for (intake-stage.ts): the assignment is asked of the user, the
+ * clarifier words the six questions as a model's work, and the questions are
+ * asked of the user. Nothing is written to say which: it is read from what
+ * intake has kept, so an empty folder is asked about without a `.paper/`
+ * folder being made. What the user is asked is answered in a file the
+ * session writes (converse.ts), where the plugin's guard lets it.
+ */
+function intakeStepAction(paperRoot: string, decision: RouterDecision): Resolved {
+  const stage = intakeStage(paperRoot);
+  if (stage.kind === 'clarify') return workOrFailure(paperRoot, decision, 'intake-clarifier', null, false);
+  if (insideClaudeCode() && guardRefusesAnswers(paperRoot)) return { action: converseFolderRefused(), section: null, decision };
+  return { action: converseFor(paperRoot, stage), section: null, decision };
+}
+
+/**
+ * The stop for questions whose answers the plugin's guard would not let the
+ * session write in this paper's folder. Only inside Claude Code: in a
+ * terminal no guard runs.
+ */
+function converseFolderRefused(): StopAction {
+  return guardRefusedStop(
+    "Starting a paper is a conversation with you, and here your answers are written to a file in the paper's folder.",
+    'the session write there',
+    'start it in a terminal',
+    inTerminal('new', [], 'start the paper in a terminal'),
+  );
+}
+
+/**
+ * The action for research, which is three steps with a file kept between
+ * each (research-store.ts): the topic disambiguator proposes the scopes, the
+ * registries are searched under the one chosen, and the source evaluator
+ * judges what was found. The two that ask a model are the model's work; the
+ * search, and the decision the user is waiting on if its record was lost, are
+ * `run research`, which asks no model.
+ */
+function researchStepAction(paperRoot: string, decision: RouterDecision): Resolved {
+  const at = researchStep(paperRoot);
+  switch (at.step) {
+    case 'scopes':
+    case 'evaluate':
+      return workOrFailure(paperRoot, decision, MODEL_ROLES[at.step], null, false);
+    case 'search':
+      return { action: run('research', [], 'The search scope is chosen, and the registries are not searched for it yet.'), section: null, decision };
+    case 'choose-scope':
+    case 'choose-sources':
+      // The decision these files wait on is not kept (it was answered, or its record was lost): research keeps it again.
+      return { action: run('research', [], 'A choice research waits on is not kept, and is kept again from what research has found.'), section: null, decision };
+  }
+}
+
+/**
  * The work of `role` for `section` (null for the paper's own) that the
  * router's `decision` asks for, or, when the last action of that role in that
  * scope failed, the stop that says so: it is not asked for again until the
- * user asks to try again. The router's reason is for the work it would ask
- * for, which is not what the stop says, so the stop carries none.
+ * user asks to try again (a role that goes on without its answer has no such
+ * stop). The router's reason is for the work it would ask for, which is not
+ * what the stop says, so the stop carries none.
  */
 function workOrFailure(paperRoot: string, decision: RouterDecision, role: RoleName, section: SectionRef | null, force: boolean): Resolved {
   const folder = section?.folder ?? null;
-  const failed = failedWork(paperRoot, role, folder);
+  // A role that goes on without its answer (it keeps something in its place) has no failure to stop on: what it
+  // kept answered it, and the work is asked again only once its step comes round again, for a new intake or list.
+  const failed = roleNamed(role)?.exhausted === undefined ? failedWork(paperRoot, role, folder) : null;
   if (failed) return withoutDecision(actionFailed(paperRoot, failed), folder);
   return { action: pendingAgent(role, section, force), section: folder, decision };
 }
@@ -710,21 +791,6 @@ function shownFile(record: GateRecord, ask: Omit<IssuedQuestion, 'show'>, sectio
  */
 function gateActionFor(paperRoot: string, record: GateRecord, tier: 1 | 2, yolo: boolean): Resolved | null {
   const section = gateSection(paperRoot, record);
-  // Inside Claude Code a decision whose answer only a step that asks a model
-  // can apply is not asked there, and an answer to it is not finished there:
-  // that step would refuse, and be handed out again. Both go to a terminal.
-  if (tier === 1 && appliedWithAModel(record)) {
-    const step = gateStep(record);
-    return {
-      action: notMigrated(
-        `A decision about research is waiting (${record.id}). Research goes on from it by screening the sources it finds, which needs a model, ` +
-          'and the action stream cannot hand out that step yet. Until it can, the decision is answered and research is run in a terminal with a model configured.',
-        [inTerminal(step.verb, step.args)],
-      ),
-      section,
-      decision: null,
-    };
-  }
   const finish = (why: string): Resolved => ({ action: run('gate', ['answer', record.ref], why), section, decision: null });
   if (record.answer !== undefined) {
     return finish(`Your answer to a decision (${record.id}) is recorded, and the step it decides has not been finished with it.`);
