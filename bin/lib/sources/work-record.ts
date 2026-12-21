@@ -145,7 +145,10 @@ export const SCRIPT_INDENTATION = new RegExp(
 );
 
 const OPENS_SCRIPT = new RegExp(`<${SCRIPT_NAME}${TAG_END}`, 'iy');
-const STARTS_WORD = /\p{Ll}/uy;
+const STARTS_WORD = /[\p{L}\p{N}]/uy;
+// What can continue a formula after a subscript: element symbols (a capital and
+// perhaps a lowercase letter, one after another) that are not the start of a longer word.
+const FORMULA_RUN = /(?:[A-Z][a-z]?)+(?![A-Za-z])/y;
 const at = (re: RegExp, s: string, i: number): boolean => {
   re.lastIndex = i;
   return re.test(s);
@@ -157,14 +160,15 @@ const at = (re: RegExp, s: string, i: number): boolean => {
  * line stays. A line break before an opening script tag is indentation, since
  * the script is attached to the glyph before it ("C", "<sub>4</sub>"). After a
  * closing tag it is the publisher's space or no space at all, and the next
- * text says which: a lowercase letter starts a word of running text ("CO2
- * laser"), and anything else (an element's capital, a bracket, a hyphen)
- * continues the formula ("C4F7N").
+ * text says which: a word (more than an element's letters, or a number) is
+ * set apart ("CO2 laser", "CO2 Emissions"), and what continues a formula is
+ * not ("C4F7N-Mixture": an element's symbol, a bracket, a hyphen, a stop).
  */
 function scriptIndentation(white: string, i: number, whole: string): string {
   if (!/[\r\n]/.test(white)) return white;
   const next = i + white.length;
-  return at(OPENS_SCRIPT, whole, next) || !at(STARTS_WORD, whole, next) ? '' : ' ';
+  if (at(OPENS_SCRIPT, whole, next)) return '';
+  return at(STARTS_WORD, whole, next) && !at(FORMULA_RUN, whole, next) ? ' ' : '';
 }
 
 // A tag typed as character references (`&lt;i&gt;`, `&#60;/i&#62;`): the

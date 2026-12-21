@@ -65,11 +65,21 @@ test('registryText: the break an XML serialiser puts beside a sub or sup tag is 
   assert.equal(registryText('CO\n <jats:sub>2</jats:sub>\n Y'), 'CO<jats:sub>2</jats:sub>Y', 'under a namespace prefix');
 });
 
-test('registryText: a break after a subscript that starts a lowercase word is a word break, and a space the publisher typed stays', () => {
+test('registryText: a break after a subscript before a word is a word break, and before the rest of a formula is none', () => {
   // IOP: "CO\n <sub>2</sub>\n laser polishing" is the words "CO2 laser polishing", not "CO2laser".
   assert.equal(registryText('CO\n    <sub>2</sub>\n    laser polishing of microfluidic channels'), 'CO<sub>2</sub> laser polishing of microfluidic channels');
   assert.equal(registryText('a CO\n    <sub>2</sub>\n    pulsed tuneable laser'), 'a CO<sub>2</sub> pulsed tuneable laser');
-  assert.equal(registryText('CO <sub>2</sub> laser'), 'CO <sub>2</sub> laser', 'a space typed on one line is the publisher\'s');
+  // Title Case, as IEEE sets its titles: a word of more than an element's letters is a word.
+  assert.equal(registryText('SF\n <sub>6</sub>\n Gas Insulated Switchgear'), 'SF<sub>6</sub> Gas Insulated Switchgear');
+  assert.equal(registryText('Capture of CO\n <sub>2</sub>\n Emissions'), 'Capture of CO<sub>2</sub> Emissions');
+  assert.equal(registryText('TiO\n <sub>2</sub>\n Nanoparticles'), 'TiO<sub>2</sub> Nanoparticles');
+  assert.equal(registryText('CO\n <sub>2</sub>\n 2020 Report'), 'CO<sub>2</sub> 2020 Report', 'a number is not part of the formula');
+  // What continues a formula: an element's letters, a bracket, a hyphen, punctuation.
+  assert.equal(registryText('Ca\n <sub>10</sub>\n (PO\n <sub>4</sub>\n )\n <sub>6</sub>\n OH'), 'Ca<sub>10</sub>(PO<sub>4</sub>)<sub>6</sub>OH');
+  assert.equal(registryText('CO\n <sub>2</sub>\n -based sorbents'), 'CO<sub>2</sub>-based sorbents');
+  assert.equal(registryText('H\n <sub>2</sub>\n , N\n <sub>2</sub>\n and Ar'), 'H<sub>2</sub>, N<sub>2</sub> and Ar');
+  // A space typed on one line is the publisher's.
+  assert.equal(registryText('CO <sub>2</sub> laser'), 'CO <sub>2</sub> laser');
   assert.equal(registryText('reduction of CO 2'), 'reduction of CO 2');
 });
 
