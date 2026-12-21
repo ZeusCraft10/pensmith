@@ -1307,6 +1307,10 @@ test('Pass 1 reads the address of every link Pandoc reads: a link the grammar mi
   assert.deepEqual(both.map((r) => r.citekey), ['https://doi.org/10&#46;1234/fake.5678', 'https&#58;//www.doi.org/10.1234/fake.9999'], JSON.stringify(both));
   // An address that holds no identifier is no row, and an image's address is read like a link's.
   assert.deepEqual(await rawRows('A claim.\n', { pandocLinks: ['#methods', 'mailto:a@b.org', 'https://example.org/report', 'fig.png'] }), []);
+  // A character reference in an address may decode to a control character, which no row prints.
+  const control = await rawRows('A claim.\n', { pandocLinks: ['https://doi.org/10.1234/a\u001b[2Jb\u202Ec'] });
+  assert.equal(control.length, 1);
+  assert.doesNotMatch(control[0]!.citekey, /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u, JSON.stringify(control));
   const image = await rawRows('A claim.\n', { pandocLinks: ['https://arxiv.org/html/2401.00001'] });
   assert.deepEqual(image.map((r) => r.citekey), ['https://arxiv.org/html/2401.00001']);
 });
@@ -1333,6 +1337,11 @@ test('link destinations: every link and image address Pandoc reads is read by th
     '> A [q](//q.example/a) here.', '- A [l](//l.example/a) here.', '| h |\n| - |\n| [t](//t.example/a) |', '1. [n](//n.example/a)\n2. [m](//m.example/a)',
     'A claim [@islands, p. 4] and [x](//x.example/y).', '[x](//a.example/b "with ) paren")', '[x](//a.example/b \'t\')',
     '*[x](//e.example/a)* and **[y](//s.example/b)** and `code` [z](//z.example/c)', '[x](//a.example/b)[y](//c.example/d)',
+    // A line break in an address, a definition with attributes or words, one after a heading or another definition.
+    '[x](//visionsurvey.example/\nreport)', '[x](<//a.example/\nb>)', '[d](https&#58;//dashboards.example/\nvision)', '[x](a\nb\nc)',
+    '[x][vs]\n\n[vs]: //example.com/vs {.external}', '[x][vs]\n\n[vs]: //example.com/vs more words', '[x][vs]\n\n[vs]: foo "t" {.c}',
+    '[x][vs]\n\n[vs]: foo bar "t"', '[x][vs]\n\n[vs]: <foo bar> "t"', '[x][vs]\n\n[vs]: foo\n"t"', '[x][vs]\n\n# H\n[vs]: //foo.example/x more',
+    '[x][a]\n\n[b]: //e.example/y\n[a]: This is a note, not an address.', '[x][vs]\n\n[vs]: //example.com/vs\n',
   ];
   const normal = (url: string): string => url.replaceAll('%20', ' ');
   for (const md of drafts) {

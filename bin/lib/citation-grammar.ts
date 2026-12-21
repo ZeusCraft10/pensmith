@@ -430,6 +430,10 @@ function freeAts(md: string, skip: readonly Range[]): Set<number> {
   return out;
 }
 
+// How many line breaks one link's address may hold: Pandoc has no limit, and
+// this one keeps the reading of an opening that never closes linear.
+const MAX_ADDRESS_BREAKS = 8;
+
 /**
  * The link destination Pandoc reads at `at` (a `(` right after a link's `]`):
  * the address, and the offset past the `)` that closes it; or null. Pandoc is
@@ -447,17 +451,37 @@ function laxLinkTarget(md: string, at: number): { address: Range; end: number } 
     const j = spacesEnd(i);
     return md[j] === '\n' ? spacesEnd(j + 1) : j;
   };
+  // Whether a line break at `k` may be one inside the address: Pandoc reads it
+  // as a space, but a blank line ends the paragraph, and a quote or a `)`
+  // at the start of the next line is the title or the end. Each break read
+  // is counted, so that a `](` with no end is read for a few lines at most.
+  const continues = (k: number, breaks: number): boolean => {
+    const next = spacesEnd(k + 1);
+    return breaks < MAX_ADDRESS_BREAKS && next < md.length && !'\n)"\''.includes(md[next]!);
+  };
   let q = lineEnd(at + 1);
   let address: Range;
-  const angle = md[q] === '<' ? md.indexOf('>', q) : -1;
-  if (angle !== -1 && !md.slice(q, angle).includes('\n')) {
+  let angle = -1;
+  if (md[q] === '<') {
+    for (let k = q + 1, breaks = 0; k < md.length; k += 1) {
+      if (md[k] === '>') { angle = k; break; }
+      if (md[k] === '\n' && !continues(k, breaks++)) break;
+    }
+  }
+  if (angle !== -1) {
     address = [q + 1, angle];
     q = angle + 1;
   } else {
     const from = q;
-    for (;;) {
+    for (let breaks = 0; ;) {
       const ch = md[q];
-      if (ch === undefined || ch === '\n' || ch === ')') break;
+      if (ch === undefined || ch === ')') break;
+      if (ch === '\n') {
+        if (!continues(q, breaks)) break;
+        breaks += 1;
+        q = spacesEnd(q + 1);
+        continue;
+      }
       if (ch === '\\' && md[q + 1] !== undefined && md[q + 1] !== '\n') { q += 2; continue; }
       if (ch === '(') {
         let k = q + 1;
@@ -3015,22 +3039,34 @@ const EMAIL_ADDRESS = /^[^\s<>@:]+@[^\s<>@]+\.[^\s<>@]+$/;
 // What may lead a line of a link reference definition: a block quote's `>`
 // and a list item's marker, as many as nest.
 const DEFINITION_LEAD = /(?:[ \t>]|(?:[-*+]|\d{1,9}[.)])(?=[ \t]))*/y;
-// A definition's label and, on the same line, its destination: `<...>`, or a
-// run of non-space characters that does not open with a quote mark.
+// A definition's label.
 const DEFINITION_LABEL = /\[(?!\^)[^\]\n]+\]:[ \t]*/y;
-const DEFINITION_ADDRESS = /(?:<([^<>\n]*)>|([^\s"'“‘(<]\S*))(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?[ \t]*$/y;
-const BLANK_LINE_AFTER_LEAD = /^[ \t>]*$/;
+// What follows a label: the address, in angle brackets or as the words up to
+// a title (Pandoc reads `[vs]: //host/a b` as the address `//host/a b`), then
+// an optional title and attributes, and nothing else. A first word that opens
+// with a quote mark or `(` is a title, so the definition has no address.
+const DEFINITION_ADDRESS = /(?:<([^<>\n]*)>|([^\s"'(<{]\S*(?:[ \t]+(?!\{[^{}\n]*\}[ \t]*$)[^\s"'(]\S*)*))(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?(?:[ \t]+\{[^{}\n]*\})?[ \t]*$/y;
 
 /**
  * The address of each link reference definition in `md`, as Pandoc reads
  * one: a label, then the address on its line or the next, an optional title
- * and nothing else. A line that only starts like a definition is text, and so
- * is a footnote's label. The definition may stand in a block quote or a list
- * item. Where the draft's code or markup holds it, it is none.
+ * and attributes, and nothing else. The definition may stand in a block
+ * quote or a list item. A footnote's label is none. An address of more than
+ * one word is read only where a block starts, as the grammar's own markup
+ * reading has it (a line like that in the middle of a paragraph is text);
+ * one word is read on any line, which over-reads where Pandoc reads text. Where
+ * the draft's code or markup holds the label, it is none.
  */
 function definitionAddresses(md: string, notProse: readonly Range[]): Range[] {
   const out: Range[] = [];
   const lines = mdLines(md);
+  // The line `i` with a block quote's marks and indentation taken off, and where that text starts.
+  const bare = (i: number): { text: string; at: number } => {
+    const line = lines[i]!;
+    const lead = /^[ \t>]*/.exec(line.text)![0].length;
+    return { text: line.text.slice(lead), at: line.start + lead };
+  };
+  let previousDefinition = -2;
   for (const [i, line] of lines.entries()) {
     if (!line.text.includes(']:')) continue;
     DEFINITION_LEAD.lastIndex = 0;
@@ -3039,25 +3075,24 @@ function definitionAddresses(md: string, notProse: readonly Range[]): Range[] {
     const label = DEFINITION_LABEL.exec(line.text);
     if (!label || inSorted(notProse, line.start + lead)) continue;
     // The address stands after the label, or on the next line.
-    let base = line.start;
-    let text = line.text;
-    let from = lead + label[0].length;
-    if (text.slice(from).trim() === '') {
-      const next = lines[i + 1];
-      if (!next) continue;
-      // Only a block quote's marker and indentation lead the next line, not a list item's.
-      const nextLead = /^[ \t>]*/.exec(next.text)![0].length;
-      if (BLANK_LINE_AFTER_LEAD.test(next.text)) continue;
-      base = next.start;
-      text = next.text;
-      from = nextLead;
+    let text = line.text.slice(lead + label[0].length);
+    let at = line.start + lead + label[0].length;
+    if (text.trim() === '') {
+      if (i + 1 >= lines.length) continue;
+      ({ text, at } = bare(i + 1));
     }
-    DEFINITION_ADDRESS.lastIndex = from;
+    DEFINITION_ADDRESS.lastIndex = 0;
     const m = DEFINITION_ADDRESS.exec(text);
     if (!m) continue;
     const angle = m[1] !== undefined;
-    const at = base + from + (angle ? 1 : 0);
-    out.push([at, at + (angle ? m[1]! : m[2]!).length]);
+    const address = angle ? m[1]! : m[2]!;
+    if (/\s/.test(address) && !angle) {
+      const before = i === 0 ? '' : bare(i - 1).text;
+      if (before.trim() !== '' && previousDefinition !== i - 1 && !ATX_HEADING.test(before)) continue;
+    }
+    previousDefinition = i;
+    const from = at + (angle ? 1 : 0);
+    out.push([from, from + address.length]);
   }
   return out;
 }
@@ -3114,7 +3149,8 @@ function readDestinations(md: string): LinkDestination[] {
     let k = start - 1;
     while (k >= 0 && (md[k] === ' ' || md[k] === '\t' || md[k] === '\n')) k -= 1;
     const html = md[k] === '"' || md[k] === "'" || md[k] === '=';
-    let url = (html ? decodeEntities(typed) : typed.replace(ADDRESS_ESCAPES, (m, escaped: string | undefined) => escaped ?? decodeEntities(m))).trim();
+    // A line break in an address is a space to Pandoc.
+    let url = (html ? decodeEntities(typed) : typed.replace(ADDRESS_ESCAPES, (m, escaped: string | undefined) => escaped ?? decodeEntities(m))).replace(/\s*\n\s*/g, ' ').trim();
     if (url === '') continue;
     // Pandoc reads `<someone@example.com>` as a link to the address by mail.
     if (md[start - 1] === '<' && md[end] === '>' && EMAIL_ADDRESS.test(url)) url = `mailto:${url}`;

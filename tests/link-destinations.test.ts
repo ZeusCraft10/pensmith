@@ -80,10 +80,43 @@ test('link destinations: a reference definition, however it is written', () => {
   ] as const) {
     assert.deepEqual(urls(md(def)), [url], def);
   }
-  // A footnote's label, a line that only starts like a definition, and text after a name are none.
+  // A footnote's label and a label in the middle of a line are none.
   assert.deepEqual(urls('A claim.[^1]\n\n[^1]: //example.com/note is text.\n'), []);
-  assert.deepEqual(urls('[Note]: This is a note, not an address.\n'), []);
   assert.deepEqual(urls('Text [x]: //example.com/z in a sentence.\n'), []);
+});
+
+// What follows a label is the address to Pandoc, as many words as there are,
+// up to a title and attributes (`[vs]: //host/a b {.c}`), so a line that reads
+// like a note is a definition too, and an address with words is read only where
+// a block starts, as Pandoc has it.
+test('link destinations: a definition with attributes, with words in its address, or with its title on the next line', () => {
+  const md = (def: string): string => `A survey [Vision Survey][vs] says so.\n\n${def}\n`;
+  for (const [def, url] of [
+    ['[vs]: //example.com/vs {.external}', '//example.com/vs'],
+    ['[vs]: //example.com/vs "T" {.external}', '//example.com/vs'],
+    ['[vs]: //example.com/vs more words', '//example.com/vs more words'],
+    ['[vs]: <//example.com/a b> "T"', '//example.com/a b'],
+    ['[vs]: //example.com/vs\n"Title"', '//example.com/vs'],
+    ['# Heading\n[vs]: //example.com/vs more words', '//example.com/vs more words'],
+    ['[a]: //e.example/y\n[vs]: //example.com/vs more words', '//e.example/y,//example.com/vs more words'],
+    ['[Note]: This is a note, not an address.', 'This is a note, not an address.'],
+  ] as const) {
+    assert.equal(urls(md(def)).join(','), url, def);
+  }
+  // A title alone, a title with more after it, and words in the middle of a paragraph are no address.
+  for (const def of ['[vs]: "a title"', '[vs]: (a title)', '[vs]: //example.com/vs "T" extra', 'Some text.\n[vs]: more words here']) {
+    assert.deepEqual(urls(md(def)), [], def);
+  }
+});
+
+// A line break in an address is a space to Pandoc, and a blank line ends the paragraph.
+test('link destinations: an address may hold a line break, and a blank line is the end of it', () => {
+  assert.deepEqual(urls('[x](//visionsurvey.example/\nreport)'), ['//visionsurvey.example/ report']);
+  assert.deepEqual(urls('[x](<//a.example/\nb>)'), ['//a.example/ b']);
+  assert.deepEqual(urls('[d](https&#58;//dashboards.example/\n  vision)'), ['https://dashboards.example/ vision']);
+  assert.deepEqual(urls('[x](a\nb\nc)'), ['a b c']);
+  assert.deepEqual(urls('[x](//a.example/\n\nreport)'), []);
+  assert.deepEqual(urls('[x](<//a.example/\n\nb>)'), []);
 });
 
 test('link destinations: raw HTML holds an address in href, src and the like', () => {
@@ -116,6 +149,14 @@ test('link destinations: a long text with no address is read in linear time', ()
   const t = performance.now();
   linkDestinations(long);
   assert.ok(performance.now() - t < 2000, `${Math.round(performance.now() - t)} ms`);
+  const lines = '[a](x\n'.repeat(20_000);
+  const t3 = performance.now();
+  linkDestinations(lines);
+  assert.ok(performance.now() - t3 < 2000, `${Math.round(performance.now() - t3)} ms`);
+  const angles = '[a](<x\n'.repeat(20_000) + '>';
+  const t4 = performance.now();
+  linkDestinations(angles);
+  assert.ok(performance.now() - t4 < 2000, `${Math.round(performance.now() - t4)} ms`);
   const defs = `${'[a]:\n'.repeat(20_000)}x\n`;
   const t2 = performance.now();
   linkDestinations(defs);

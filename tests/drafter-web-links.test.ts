@@ -62,6 +62,11 @@ for (const [form, text, url] of [
   ['a raw HTML link', 'The data are <a href="//example.com/x">here</a>.', '//example.com/x'],
   ['a raw HTML image', 'The setup is <img src="//example.com/rig.png"> shown.', '//example.com/rig.png'],
   ['a link with a destination that holds spaces', 'See the [wiki](visionwiki.example is nice).', 'visionwiki.example is nice'],
+  ['a link whose address runs over a line break', 'A survey found 87% of vision teams use them ([Vision Survey](//visionsurvey.example/\nreport)).', '//visionsurvey.example/ report'],
+  ['a link whose entity-encoded address runs over a line break', 'Practitioners keep a [practitioner dashboard](https&#58;//dashboards.example/\nvision).', 'https://dashboards.example/ vision'],
+  ['a reference definition with attributes', 'A survey says so [Vision Survey][vs].\n\n[vs]: //example.com/vs {.external}', '//example.com/vs'],
+  ['a reference definition whose address has words', 'A survey says so [Vision Survey][vs].\n\n[vs]: //example.com/vs more words', '//example.com/vs more words'],
+  ['a line that Pandoc reads as a reference definition', 'It holds.\n\n[Note]: This is a note, not an address.', 'This is a note, not an address.'],
 ] as const) {
   test(`${form} in a draft is a problem that names the address it links to`, () => {
     const problems = problemsOf(text);
@@ -95,7 +100,9 @@ for (const text of [
   'Write to someone@example.com for the data.',
   'A note.[^1]\n\n[^1]: A footnote about the method.',
   'A label [Note]: this is text, not a definition.',
-  '[Note]: This is a note, not an address.',
+  // Pandoc reads a line in the middle of a paragraph as text, not a definition.
+  'Some words.\n[Note]: This is a note, not an address.',
+  '[Note]: "a title", not an address',
 ]) {
   test(`not a link to a page: ${text.slice(0, 50).replace(/\n/g, ' ')}`, () => {
     assert.deepEqual(draftProblems({ draft: `${CITED}\n\n${text}\n`, gaps: [] }, KEYS), []);

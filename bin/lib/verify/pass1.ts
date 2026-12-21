@@ -713,7 +713,10 @@ export async function runPass1(
   // the address as typed, Pandoc's holds it decoded).
   for (const url of opts.pandocLinks ?? []) {
     const where = "Pandoc reads it as a link's address, where the verifier's own reading of the draft found none";
-    for (const [kind, raw] of identifiersInAddress(url)) report(kind, raw, where, (printed) => named.some((n) => printed.includes(n)));
+    for (const [kind, raw] of identifiersInAddress(url)) {
+      // A character reference in the address made Pandoc's text: it may hold a control character, which a row never prints.
+      report(kind, raw.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' '), where, (printed) => named.some((n) => printed.includes(n)));
+    }
   }
   for (const u of findUnparseableCitations(draftMd, cites)) {
     results.push({
