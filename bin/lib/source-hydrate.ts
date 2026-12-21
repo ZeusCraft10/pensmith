@@ -37,7 +37,7 @@ import { escapeRe, upperBound } from './citation-grammar.js';
 import { arxivFromDoi, arxivIdsIn, bareArxivId, doisIn, normalizeDoi, sameDoi } from './doi.js';
 import { normalizeForFuzzy } from './fuzzy.js';
 import { nfkcNormalize } from './normalize.js';
-import { firstString, SearchUnavailableError, wholeTitle } from './sources/work-record.js';
+import { firstString, SearchUnavailableError } from './sources/work-record.js';
 import { pageWork } from './page-metadata.js';
 import { sameWholeTitle } from './verify/work-match.js';
 import type { SourceCandidate } from './schemas/source-candidate.js';
@@ -129,11 +129,17 @@ export async function hydrateFromPage(html: string): Promise<Hydration> {
   if (other) return { kind: 'none', reason: `the page's citation metadata names more than one DOI (${page.dois.join(', ')})${ADD_BY_DOI}` };
   const r = await hydrateDoi(doi);
   if (r.kind !== 'found') return r;
-  const titles = [r.candidate.title, wholeTitleOf(r.candidate)];
-  if (page.titles.length > 0 && !page.titles.some((t) => titles.some((w) => sameWholeTitle(t, w)))) {
+  // The candidate's title is the work's whole title (a registry's subtitle is
+  // joined in by its adapter). A page may print the main title alone, which a
+  // Crossref message or a CSL item keeps in its `title` beside the subtitle.
+  // DataCite keeps its titles in a list that is not read here, so a page of a
+  // DataCite work is found by its whole title only.
+  const title = r.candidate.title;
+  const main = firstString((r.candidate.raw as { title?: unknown } | undefined)?.title);
+  if (page.titles.length > 0 && !page.titles.some((t) => sameWholeTitle(t, title) || (main !== undefined && sameWholeTitle(t, main)))) {
     return {
       kind: 'none',
-      reason: `the page's DOI ${doi} is the record of "${titles[1]}", but the page is titled "${page.titles[0]}"${ADD_BY_DOI}`,
+      reason: `the page's DOI ${doi} is the record of "${title}", but the page is titled "${page.titles[0]}"${ADD_BY_DOI}`,
     };
   }
   return { ...r, via: `${r.via}, by the DOI the page's citation metadata names (${doi})` };
@@ -555,12 +561,6 @@ function bylineNames(line: string): string[] | undefined {
     named += wordsInName;
   }
   return named >= 2 ? names : undefined;
-}
-
-/** The candidate's whole title: Crossref keeps a subtitle in a field of its own. */
-function wholeTitleOf(c: SourceCandidate): string {
-  const s = firstString((c.raw as { subtitle?: unknown } | undefined)?.subtitle);
-  return wholeTitle(s && !words(c.title).endsWith(words(s)) ? { title: c.title, subtitle: s } : { title: c.title });
 }
 
 // Lines on a first page that are not the title: links, licences, journal
@@ -1253,7 +1253,7 @@ export async function hydrateFromText(text: string): Promise<Hydration> {
   const notes: string[] = [];
   for (const p of printed) {
     const r = await p.look();
-    const spans = r.kind === 'found' ? titleSpans(wholeTitleOf(r.candidate), block) : [];
+    const spans = r.kind === 'found' ? titleSpans(r.candidate.title, block) : [];
     if (r.kind === 'found' && titleHeadsPdf(r.candidate, spans, block, opening)) return { ...r, via: p.via };
     notes.push(whyNot(p.shown, r, spans.length > 0));
   }
@@ -1271,7 +1271,7 @@ export async function hydrateFromText(text: string): Promise<Hydration> {
   const openingNames = nameWords(openingText);
   const ranked: RankedHit[] = [];
   for (const hit of hits) {
-    const heads = titleSpans(wholeTitleOf(hit), block).filter(
+    const heads = titleSpans(hit.title, block).filter(
       ([first, last]) => !anotherWorkAbove(hit, block, first) || bylineAbove(hit, block, first, opening[last + 1]),
     );
     if (heads.length === 0) continue;

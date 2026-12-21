@@ -1,0 +1,28 @@
+[
+  {
+    "scope": "https://api.semanticscholar.org",
+    "method": "GET",
+    "path": "/graph/v1/paper/DOI:10.1504/ijict.2025.10071310?fields=title,authors,year,externalIds,abstract",
+    "status": 200,
+    "response": {
+      "paperId": "8f41b5c81e6e22051743aac73408f8d493f1dad7",
+      "externalIds": {
+        "DBLP": "journals/ijict/Suo25",
+        "DOI": "10.1504/ijict.2025.10071310",
+        "CorpusId": 278734908
+      },
+      "title": "Adaptive neural machine translation with attention mechanisms for English texts",
+      "year": 2025,
+      "authors": [
+        {
+          "authorId": "2293959460",
+          "name": "Wei-Wei Suo"
+        }
+      ],
+      "abstract": null
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  }
+]

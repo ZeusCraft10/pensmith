@@ -1,0 +1,186 @@
+[
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.1039/c5cy01380a",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "indexed": {
+          "date-parts": [
+            [
+              2026,
+              11,
+              14
+            ]
+          ],
+          "date-time": "2026-11-14T03:32:05Z",
+          "timestamp": 1794627125449,
+          "version": "4.9.1"
+        },
+        "reference-count": 31,
+        "publisher": "Royal Society of Chemistry (RSC)",
+        "issue": "2",
+        "content-domain": {
+          "domain": [
+            "rsc.org"
+          ],
+          "crossmark-restriction": true
+        },
+        "short-container-title": [
+          "Catal. Sci. Technol."
+        ],
+        "DOI": "10.1039/c5cy01380a",
+        "type": "journal-article",
+        "created": {
+          "date-parts": [
+            [
+              2015,
+              11,
+              24
+            ]
+          ],
+          "date-time": "2015-11-24T11:34:36Z",
+          "timestamp": 1448364876000
+        },
+        "page": "438-441",
+        "source": "Crossref",
+        "is-referenced-by-count": 9,
+        "title": [
+          "Retracted Article: Novel Rh-substituted hexaaluminate catalysts for N\n                    <sub>2</sub>\n                    O decomposition"
+        ],
+        "prefix": "10.1039",
+        "volume": "6",
+        "author": [
+          {
+            "given": "R.",
+            "family": "Amrousse",
+            "sequence": "first"
+          },
+          {
+            "given": "A.",
+            "family": "Tsutsumi",
+            "sequence": "additional"
+          }
+        ],
+        "member": "292",
+        "published-online": {
+          "date-parts": [
+            [
+              2016
+            ]
+          ]
+        },
+        "updated-by": [
+          {
+            "DOI": "10.1039/c8cy90077a",
+            "type": "retraction",
+            "label": "Retraction",
+            "source": "retraction-watch",
+            "updated": {
+              "date-parts": [
+                [
+                  2018,
+                  10,
+                  23
+                ]
+              ],
+              "date-time": "2018-10-23T00:00:00Z",
+              "timestamp": 1540252800000
+            },
+            "record-id": "19377"
+          },
+          {
+            "DOI": "10.1039/c8cy90077a",
+            "type": "retraction",
+            "label": "Retraction",
+            "source": "publisher",
+            "updated": {
+              "date-parts": [
+                [
+                  2018,
+                  10,
+                  23
+                ]
+              ],
+              "date-time": "2018-10-23T00:00:00Z",
+              "timestamp": 1540252800000
+            }
+          }
+        ],
+        "container-title": [
+          "Catalysis Science &amp; Technology"
+        ],
+        "original-title": [],
+        "language": "en",
+        "deposited": {
+          "date-parts": [
+            [
+              2026,
+              7,
+              2
+            ]
+          ],
+          "date-time": "2026-07-02T03:55:32Z",
+          "timestamp": 1782964532000
+        },
+        "resource": {
+          "primary": {
+            "URL": "https://pubs.rsc.org/cy/article/6/2/438-441/475850"
+          }
+        },
+        "subtitle": [],
+        "short-title": [],
+        "issued": {
+          "date-parts": [
+            [
+              2016
+            ]
+          ]
+        },
+        "references-count": 31,
+        "journal-issue": {
+          "issue": "2",
+          "published-print": {
+            "date-parts": [
+              [
+                2016,
+                1,
+                18
+              ]
+            ]
+          }
+        },
+        "URL": "https://doi.org/10.1039/c5cy01380a",
+        "ISSN": [
+          "2044-4753",
+          "2044-4761"
+        ],
+        "issn-type": [
+          {
+            "value": "2044-4753",
+            "type": "print"
+          },
+          {
+            "value": "2044-4761",
+            "type": "electronic"
+          }
+        ],
+        "subject": [],
+        "published": {
+          "date-parts": [
+            [
+              2016
+            ]
+          ]
+        }
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  }
+]

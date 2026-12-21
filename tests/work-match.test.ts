@@ -9,7 +9,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  claimedWork, matchTitle, matchWork, sameWholeTitle, stripMarkup, venuesMatch, withoutRetractionLabel, WORDS_THAT_DO_NOT_VOTE,
+  claimedWork, matchTitle, matchWork, RETRACTION_LABEL, sameWholeTitle, stripMarkup, venuesMatch, withoutRetractionLabel,
+  WORDS_THAT_DO_NOT_VOTE,
   type ClaimedWork,
 } from '../bin/lib/verify/work-match.js';
 import { parseBibForPass1 } from '../bin/lib/verify/pass1.js';
@@ -22,6 +23,11 @@ function record(over: Partial<WorkRecord>): WorkRecord {
 
 const titleOk = (claimed: string, title: string, subtitle?: string): boolean =>
   matchTitle(claimed, subtitle ? { title, subtitle } : { title }).ok;
+
+// Crossref's pretty-printed titles of an IOP and an IEEE work: the XML's
+// indentation stands between the words and the subscripts.
+const IOP_TITLE = 'CO\n                    <sub>2</sub>\n                    laser polishing of microfluidic channels';
+const IEEE_TITLE = 'Partial discharge in C\n  <sub>4</sub>\n  F\n  <sub>7</sub>\n  N-mixture and technical air';
 
 test('titles: markup, entities, case and punctuation do not make a title different', () => {
   assert.ok(titleOk('Measurement of the Higgs boson mass in pp collisions at √s = 7 and 8 TeV',
@@ -67,6 +73,350 @@ test('titles: a sub- or superscript tag joins under any namespace prefix', () =>
   // A tag of another name still parts words, whatever its prefix.
   assert.equal(stripMarkup('CO<mml:msub>2</mml:msub>'), 'CO 2 ');
   assert.equal(stripMarkup('CO<ns1:subscript>2</ns1:subscript>'), 'CO 2 ');
+});
+
+test('titles: a line break around a sub- or superscript tag is the XML\'s indentation, not the publisher\'s spacing', () => {
+  // IEEE and IOP hand Crossref titles pretty-printed: "CO", a line break and
+  // indentation, <sub>2</sub>, another line break, "laser polishing". The
+  // breaks and the indentation were kept, so the record read "CO 2 laser" and
+  // "C 4 F 7 N-Mixture", with numbers the entry does not have.
+  assert.equal(stripMarkup('CO\n                    <sub>2</sub>\n                    laser polishing'), 'CO2laser polishing');
+  assert.equal(stripMarkup('the\n  <sup>13</sup>\n  C NMR spectra'), 'the13C NMR spectra');
+  assert.equal(stripMarkup('C\n    <sub>4</sub>\n    F\n    <sub>7</sub>\n    N-Mixture'), 'C4F7N-Mixture');
+  assert.equal(stripMarkup('CO\r\n  <ns1:sub>2</ns1:sub>\r\n  laser'), 'CO2laser', 'under any namespace prefix, with Windows line breaks');
+  assert.equal(stripMarkup('H\n <inf>2</inf>\n O'), 'H2O');
+  // A space the publisher typed is kept, and so is one before a tag that is no script.
+  assert.equal(stripMarkup('CO <sub>2</sub> laser'), 'CO 2 laser');
+  assert.equal(stripMarkup('CO<sub>2</sub> laser'), 'CO2 laser');
+  assert.equal(stripMarkup('effect of\n  <i>E. coli</i>\n  on growth'), 'effect of\n   E. coli \n  on growth', 'another tag keeps its surroundings and parts words');
+  // Text that merely ends in a line break is left alone.
+  assert.equal(stripMarkup('Part one\n  Part <sub>2</sub>'), 'Part one\n  Part 2');
+});
+
+test('titles: a long run of whitespace beside a tag is read once, not once per character', () => {
+  // A registry's title is read as it comes, so a run of 300,000 spaces next to
+  // a tag must not cost a pass over the run for each of its characters.
+  const run = ' '.repeat(300_000);
+  const started = Date.now();
+  stripMarkup(`CO${run}<b>2</b>${run}x`);
+  stripMarkup(`CO${run}<sub>2</sub>${run}x`);
+  assert.equal(stripMarkup(`CO${run}\n${run}<sub>2</sub>${run}\n${run}x`), 'CO2x');
+  assert.ok(Date.now() - started < 2000, `took ${Date.now() - started} ms`);
+});
+
+test('titles: a registry that spaces a subscript out still names the same title', () => {
+  assert.ok(titleOk('CO2 laser polishing', 'CO\n   <sub>2</sub>\n   laser polishing'));
+  assert.ok(titleOk('the 13C NMR spectra', 'the\n  <sup>13</sup>\n  C NMR spectra'));
+  assert.ok(titleOk('CO2 laser polishing of microfluidic channels', IOP_TITLE));
+  assert.ok(titleOk('CO₂ laser polishing of microfluidic channels', IOP_TITLE), 'Unicode subscript');
+  assert.ok(titleOk('CO$_2$ laser polishing of microfluidic channels', IOP_TITLE), 'TeX');
+  assert.ok(!titleOk('CO3 laser polishing of microfluidic channels', IOP_TITLE), 'another number is another title');
+  assert.ok(!titleOk('CO laser polishing of microfluidic channels', IOP_TITLE), 'a dropped subscript is another title');
+  const isotope = 'Assignment of the\n  <sup>13</sup>\n  C NMR spectra';
+  assert.ok(titleOk('Assignment of the 13C NMR spectra', isotope));
+  assert.ok(!titleOk('Assignment of the 12C NMR spectra', isotope));
+  assert.ok(titleOk('Partial discharge in C4F7N-mixture and technical air', IEEE_TITLE));
+  assert.ok(titleOk('Partial discharge in C$_4$F$_7$N-mixture and technical air', IEEE_TITLE));
+  assert.ok(!titleOk('Partial discharge in C4F8N-mixture and technical air', IEEE_TITLE));
+  assert.ok(!titleOk('Partial discharge in C3F7N-mixture and technical air', IEEE_TITLE));
+});
+
+test('titles: a title the library keeps on one line, or OpenAlex prints with spaces, is the registry\'s pretty-printed title', () => {
+  // The library stores "CO <sub>2</sub> laser" and OpenAlex prints "CO 2
+  // laser" for the title Crossref sends as "CO\n <sub>2</sub>\n laser". Both
+  // were the same title before the indentation was read as the formula it is,
+  // and still are, beside the formula's own spelling.
+  assert.ok(titleOk('CO <sub>2</sub> laser polishing of microfluidic channels', IOP_TITLE), 'as the library stores it');
+  assert.ok(titleOk('CO 2 laser polishing of microfluidic channels', IOP_TITLE), 'as OpenAlex prints it');
+  assert.ok(titleOk('CO2 laser polishing of microfluidic channels', IOP_TITLE));
+  assert.ok(!titleOk('CO 3 laser polishing of microfluidic channels', IOP_TITLE));
+  assert.ok(!titleOk('CO <sub>3</sub> laser polishing of microfluidic channels', IOP_TITLE));
+  assert.ok(!titleOk('CO laser polishing of microfluidic channels', IOP_TITLE));
+  assert.ok(titleOk('Partial discharge in C <sub>4</sub> F <sub>7</sub> N-mixture and technical air', IEEE_TITLE), 'as the library stores it');
+  assert.ok(titleOk('Partial discharge in C 4 F 7 N-mixture and technical air', IEEE_TITLE), 'as OpenAlex prints it');
+  assert.ok(titleOk('Partial discharge in C4F7N-mixture and technical air', IEEE_TITLE));
+  assert.ok(!titleOk('Partial discharge in C 4 F 8 N-mixture and technical air', IEEE_TITLE));
+  assert.ok(!titleOk('Partial discharge in C4F8N-mixture and technical air', IEEE_TITLE));
+  // The same words in the other direction, and for the PDF check and the library's own matching.
+  assert.ok(titleOk(IOP_TITLE, 'CO 2 laser polishing of microfluidic channels'), 'the pretty-printed title as the entry');
+  assert.ok(sameWholeTitle('CO 2 laser polishing of microfluidic channels', IOP_TITLE));
+  assert.ok(sameWholeTitle(IOP_TITLE, 'CO2 laser polishing of microfluidic channels'));
+  assert.ok(sameWholeTitle(IEEE_TITLE, 'Partial discharge in C 4 F 7 N-mixture and technical air'));
+  assert.ok(!sameWholeTitle('CO 3 laser polishing of microfluidic channels', IOP_TITLE));
+  assert.ok(!sameWholeTitle(IEEE_TITLE, 'Partial discharge in C4F8N-mixture and technical air'));
+  // matchWork names the record's title on one line, as it was read before.
+  const authors = names({ family: 'Roe', given: 'Jane' });
+  const m = matchWork({ title: 'CO3 laser polishing of microfluidic channels', authors }, record({ title: IOP_TITLE, authors }));
+  assert.ok(!m.ok);
+  assert.match(m.problems.join('; '), /gives \("CO 2 laser polishing of microfluidic channels"\)/);
+});
+
+test('titles: a number set apart from its word ("CO 2") is that word\'s number, in either direction', () => {
+  // Elsevier's Crossref title for this work is plain text, "reduction of CO 2".
+  // The tokens "co" and "2" paired with the entry's "co2", but the 2 was
+  // counted as a number of the record's own, and the title was MIS-CITED.
+  assert.ok(titleOk('reduction of CO2', 'reduction of CO 2'));
+  assert.ok(titleOk('reduction of CO 2', 'reduction of CO2'));
+  assert.ok(!titleOk('reduction of CO3', 'reduction of CO 2'));
+  assert.ok(!titleOk('reduction of CO 2', 'reduction of CO3'));
+  assert.ok(titleOk('Photocatalytic reduction of CO2', 'Photocatalytic reduction of CO 2'));
+  assert.ok(titleOk('Photocatalytic reduction of CO 2', 'Photocatalytic reduction of CO2'));
+  assert.ok(titleOk('Photocatalytic reduction of CO$_2$', 'Photocatalytic reduction of CO 2'));
+  assert.ok(titleOk('Photocatalytic reduction of CO₂', 'Photocatalytic reduction of CO 2'));
+  assert.ok(sameWholeTitle('Photocatalytic reduction of CO2', 'Photocatalytic reduction of CO 2'), 'add <pdf> reads the record the same way');
+  assert.ok(sameWholeTitle('Photocatalytic reduction of CO 2', 'Photocatalytic reduction of CO2'));
+  assert.ok(!titleOk('Photocatalytic reduction of CO3', 'Photocatalytic reduction of CO 2'));
+  assert.ok(!titleOk('Photocatalytic reduction of CO 3', 'Photocatalytic reduction of CO2'));
+  assert.ok(!titleOk('Photocatalytic reduction of CO', 'Photocatalytic reduction of CO 2'), 'a dropped number is another title');
+  assert.ok(!titleOk('Photocatalytic reduction of CO 2', 'Photocatalytic reduction of CO'));
+  assert.ok(!sameWholeTitle('Photocatalytic reduction of CO3', 'Photocatalytic reduction of CO 2'));
+  assert.ok(!sameWholeTitle('Photocatalytic reduction of CO', 'Photocatalytic reduction of CO 2'));
+});
+
+test('titles: a roman numeral added to or left out of a long word is another title, not that word set apart', () => {
+  // The alignment pairs "annexin" + "v" with "annexin" (one letter added to a
+  // word of seven letters or more is a slip it forgives), but the V is a
+  // number the other title does not hold, so these are different works.
+  const pairs = [
+    ['Annexin V binding in apoptotic cells', 'Annexin binding in apoptotic cells'],
+    ['Complex I deficiency in mitochondria', 'Complex deficiency in mitochondria'],
+    ['Elizabeth I and her court', 'Elizabeth and her court'],
+    ['Lectures on physics, Chapter I', 'Lectures on physics, Chapter'],
+    ['Generation X at work', 'Generation at work'],
+    ['Collagen I and collagen V', 'Collagen and collagen'],
+    ['The reign of Richard I', 'The reign of Richards'],
+    ['Windows 7 security', 'Windows security'],
+    // The other title holds the joined word once, and the numeral is set apart twice or the word stands there on its own.
+    ['Annexin V and annexin V signalling', 'AnnexinV and annexin signalling'],
+    ['Annexin V in AnnexinV studies', 'Annexin in AnnexinV studies'],
+  ] as const;
+  for (const [withNumber, without] of pairs) {
+    assert.ok(!titleOk(withNumber, without), `${withNumber} / ${without}`);
+    assert.ok(!titleOk(without, withNumber), `${without} / ${withNumber}`);
+    assert.ok(!sameWholeTitle(withNumber, without), `${withNumber} / ${without}`);
+    assert.ok(!sameWholeTitle(without, withNumber), `${without} / ${withNumber}`);
+    // A score under one half says the words agree and the number does not.
+    assert.ok(matchTitle(withNumber, { title: without }).score <= 0.5, `${withNumber} / ${without}`);
+  }
+  // The same numeral printed inside the word is the word set apart.
+  for (const [apart, inside] of [
+    ['Annexin V binding in apoptotic cells', 'AnnexinV binding in apoptotic cells'],
+    ['Complex I deficiency in mitochondria', 'ComplexI deficiency in mitochondria'],
+    ['Generation X at work', 'GenerationX at work'],
+    ['Annexin V and AnnexinV signalling', 'AnnexinV and AnnexinV signalling'],
+    ['Annexin V and annexin V signalling', 'AnnexinV and annexinV signalling'],
+    ['CO 2 and CO 2 yield', 'CO2 and CO 2 yield'],
+    ['CO 2 and CO 2 yield', 'CO2 and CO2 yield'],
+  ] as const) {
+    assert.ok(titleOk(apart, inside), `${apart} / ${inside}`);
+    assert.ok(titleOk(inside, apart), `${inside} / ${apart}`);
+    assert.ok(sameWholeTitle(apart, inside), `${apart} / ${inside}`);
+    assert.ok(sameWholeTitle(inside, apart), `${inside} / ${apart}`);
+  }
+  // Another numeral is another title, inside the word or apart from it.
+  assert.ok(!titleOk('Annexin V binding in apoptotic cells', 'AnnexinX binding in apoptotic cells'));
+  assert.ok(!titleOk('Annexin X binding in apoptotic cells', 'AnnexinV binding in apoptotic cells'));
+});
+
+test('titles: a numeral set apart in one place and inside a word in another does not hide a numeral only one title has', () => {
+  // "Health 1" against "Health1" and "part1" against "part 1" cancelled in a
+  // count of the numbers each title sets apart, and the word that covers one
+  // of them then hid a numeral that only one title has (a roman numeral after
+  // a long word, which the alignment forgives as a slip in that word). So did
+  // two numbers set apart in one title, both printed inside their words in the
+  // other, beside a numeral the other adds.
+  const pairs = [
+    ['Health 1 and part1 of interleukin I', 'Health1 and part 1 of interleukin'],
+    ['Health 5 and part5 of interleukin V', 'Health5 and part 5 of interleukin'],
+    ['Phase 5 trial and part5 of interleukin V', 'Phase5 trial and part 5 of interleukin'],
+    ['Health 1 and part1 of insulin I', 'Health1 and part 1 of insulin'],
+    ['Health 1 and part 1 of interleukin', 'Health1 and part1 of interleukin I'],
+    ['Health 5 and part 5 of insulin', 'Health5 and part5 of insulin V'],
+  ] as const;
+  for (const [withNumeral, without] of pairs) {
+    for (const [x, y] of [[withNumeral, without], [without, withNumeral]] as const) {
+      assert.ok(!titleOk(x, y), `${x} / ${y}`);
+      assert.ok(!sameWholeTitle(x, y), `${x} / ${y}`);
+    }
+    // A score under one half says the words agree and the numbers do not.
+    assert.ok(matchTitle(withNumeral, { title: without }).score <= 0.5, withNumeral);
+  }
+  // The same numerals, spelled apart in one title and inside their words in the other, are one title, whichever way each is spelled.
+  for (const [apart, inside] of [
+    ['Health 1 and part 1 of interleukin', 'Health1 and part1 of interleukin'],
+    ['Health 1 and part 1 of interleukin I', 'Health1 and part1 of interleukinI'],
+    ['Health 1 and part 1 of insulin', 'Health1 and part 1 of insulin'],
+    ['Health 1 and part1 of interleukin', 'Health1 and part 1 of interleukin'],
+    ['Insulin X and complex and co5', 'InsulinX and complex and co 5'],
+    ['Part II and complexIV', 'PartII and complex IV'],
+  ] as const) {
+    assert.ok(titleOk(apart, inside) && titleOk(inside, apart), `${apart} / ${inside}`);
+    assert.ok(sameWholeTitle(apart, inside) && sameWholeTitle(inside, apart), `${apart} / ${inside}`);
+  }
+  // A numeral that the other title does not have is another title whichever way the rest is spelled: with the joins alike, a digit in its place, or two letters.
+  for (const [x, y] of [
+    ['Health 1 and part 1 of interleukin I', 'Health 1 and part 1 of interleukin'],
+    ['Health 1 and part1 of interleukin 1', 'Health1 and part 1 of interleukin'],
+    ['Health 1 and part1 of interleukin II', 'Health1 and part 1 of interleukin'],
+  ] as const) {
+    assert.ok(!titleOk(x, y) && !titleOk(y, x), `${x} / ${y}`);
+  }
+});
+
+test('titles: a number still tells titles apart when it stands apart from its word', () => {
+  // The same numbers on both sides, wherever each is printed, and a number
+  // that differs is another title, whether or not it is set against a word.
+  assert.ok(titleOk('Type 2 diabetes', 'Type II diabetes'));
+  assert.ok(titleOk('Mechanisms of fatigue, Part 2', 'Mechanisms of fatigue, Part II'));
+  assert.ok(!titleOk('Type 2 diabetes', 'Type 1 diabetes'));
+  assert.ok(!titleOk('Type 2 diabetes', 'Type III diabetes'));
+  assert.ok(!titleOk('Type 2 diabetes', 'Type diabetes'));
+  // A number after a stopword, or with none before it, is its own number, and
+  // either side may leave out the stopword between a word and its number.
+  assert.ok(titleOk('A 2020 vision', 'The 2020 vision'));
+  assert.ok(titleOk('Lessons from 2020', 'Lessons 2020'));
+  assert.ok(titleOk('Lessons 2020', 'Lessons in 2020'));
+  assert.ok(titleOk('Studies of 3 cohorts', 'Studies 3 cohorts'));
+  assert.ok(!titleOk('Lessons from 2020', 'Lessons from 2021'));
+  assert.ok(!titleOk('Lessons from 2020', 'Lessons 2021'));
+  assert.ok(!titleOk('Lessons 2020', 'Lessons from 2021'));
+  assert.ok(!titleOk('A 2020 vision', 'The 2021 vision'));
+  // Two numbers read as one: not a title the entry may spell that way.
+  assert.ok(!titleOk('Chapter 1 2 findings', 'Chapter 12 findings'));
+  // A number that differs still caps the score at one half, which says the
+  // words alone agree.
+  const longer = 'Mechanisms of muscle fatigue in long term studies of rats, Part';
+  assert.ok(matchTitle(`${longer} 2`, { title: `${longer} 3` }).score <= 0.5);
+  assert.ok(matchTitle('Photocatalytic reduction of CO3 in water', { title: 'Photocatalytic reduction of CO 2 in water' }).score <= 0.5);
+});
+
+test('titles: a retraction label comes off a pretty-printed title with its line breaks and scripts left in', () => {
+  // Pass 1 sets the label aside on both sides, then compares. The registry's
+  // title must reach the comparison as it was printed, so that both of its
+  // readings (with the indentation dropped, and on one line) are still there.
+  const rsc = 'Retracted Article: Novel catalysts for N\n      <sub>2</sub>\n      O decomposition';
+  assert.equal(withoutRetractionLabel(rsc), 'Novel catalysts for N\n      <sub>2</sub>\n      O decomposition');
+  assert.equal(withoutRetractionLabel('<i>RETRACTED:</i> A\n  <sub>2</sub>\n  study'), '</i> A\n  <sub>2</sub>\n  study');
+  assert.equal(withoutRetractionLabel('<b>WITHDRAWN</b>: Foo'), 'Foo');
+  assert.equal(withoutRetractionLabel('<!-- x --> Retracted  Article :\tFoo'), 'Foo');
+  const iop = 'RETRACTED: CO\n    <sub>2</sub>\n    laser polishing';
+  const ieee = 'WITHDRAWN: C\n    <sub>4</sub>\n    F\n    <sub>7</sub>\n    N-Mixture';
+  for (const [entry, printed] of [
+    ['CO2 laser polishing', iop], ['CO 2 laser polishing', iop], ['CO <sub>2</sub> laser polishing', iop],
+    ['CO$_2$ laser polishing', iop], ['RETRACTED: CO2 laser polishing', iop],
+    ['C4F7N-Mixture', ieee], ['C 4 F 7 N-Mixture', ieee], ['C <sub>4</sub> F <sub>7</sub> N-Mixture', ieee],
+    ['C$_4$F$_7$N-Mixture', ieee],
+    ['Novel catalysts for N2O decomposition', rsc], ['Novel catalysts for N 2 O decomposition', rsc],
+  ] as const) {
+    assert.ok(sameWholeTitle(entry, printed), `${entry} / ${printed}`);
+    assert.ok(sameWholeTitle(printed, entry), `${printed} / ${entry}`);
+    // What Pass 1 does with the two.
+    const authors = [{ family: 'Roe', given: 'Jane' }];
+    assert.ok(matchWork({ title: withoutRetractionLabel(entry), authors }, record({ title: withoutRetractionLabel(printed), authors })).ok, `${entry} / ${printed}`);
+  }
+  for (const [entry, printed] of [
+    ['CO3 laser polishing', iop], ['CO 3 laser polishing', iop], ['C4F8N-Mixture', ieee],
+    ['Novel catalysts for N3O decomposition', rsc],
+  ] as const) {
+    assert.ok(!sameWholeTitle(entry, printed), `${entry} / ${printed}`);
+    assert.ok(!sameWholeTitle(printed, entry), `${printed} / ${entry}`);
+  }
+});
+
+test('titles: a labelled record whose markup or ampersand is typed twice over still matches the plain and the marked-up title', () => {
+  // Crossref sends some titles with their markup typed as character references
+  // (`&lt;i&gt;…`) or an ampersand typed twice (`&amp;amp;`). The title was
+  // read twice over when the label was set aside (once there, once in the
+  // comparison), so a plain or marked-up entry matched a labelled record that
+  // holds it, and it still does.
+  const record = (t: string): string => `RETRACTED: ${t}`;
+  // What Pass 1 does with the titles: the label is set aside on both sides, then they are compared.
+  const pass1 = (entry: string, printed: string): boolean =>
+    matchTitle(withoutRetractionLabel(entry), { title: withoutRetractionLabel(printed) }).ok;
+  const escaped = '&lt;i&gt;Escherichia coli&lt;/i&gt; growth in soil';
+  for (const entry of ['Escherichia coli growth in soil', '<i>Escherichia coli</i> growth in soil']) {
+    assert.ok(pass1(entry, record(escaped)), entry);
+    assert.ok(sameWholeTitle(entry, record(escaped)), entry);
+  }
+  for (const entry of ['A & B in soil', 'A &amp; B in soil']) {
+    assert.ok(pass1(entry, record('A &amp;amp; B in soil')), entry);
+    assert.ok(sameWholeTitle(entry, record('A &amp;amp; B in soil')), entry);
+  }
+  // A title with a single layer of markup or entities keeps its markup for the comparison.
+  assert.equal(withoutRetractionLabel(record('A &amp; B <sub>2</sub> in soil')), 'A &amp; B <sub>2</sub> in soil');
+  assert.equal(withoutRetractionLabel(record('A &amp; B in soil')), 'A &amp; B in soil');
+  // Another number still differs.
+  assert.ok(!sameWholeTitle('Escherichia coli growth in soil 2', record(escaped)));
+});
+
+test('titles: cutting a label from a title is linear in its length, whatever stands where the label would be', () => {
+  const t0 = Date.now();
+  for (const title of [
+    `RETRACTED${' '.repeat(300_000)}no colon`, `${' '.repeat(300_000)}Foo`, `${'<!--a-->'.repeat(30_000)}x`,
+    `${'<!--a--> '.repeat(30_000)}RETRACTED article`, `${'<i>'.repeat(30_000)}RETRACTED`, `<!--${' '.repeat(300_000)}`,
+  ]) {
+    assert.equal(withoutRetractionLabel(title), title);
+  }
+  // Labels that only the entity makes: the cut from the printed title fails after
+  // reading everything before the label.
+  for (const title of [
+    `${'<!--a-->'.repeat(30_000)}RETRACTED&#58; x`, `${'<!--a--> '.repeat(30_000)}Retracted Article&#58; x`,
+    `${' '.repeat(300_000)}RETRACTED&#58; x`, `RETRACTED${' '.repeat(300_000)}&#58; x`,
+    `RETRACTED article${'<i>'.repeat(30_000)}&#58;x`,
+  ]) {
+    assert.ok(!RETRACTION_LABEL.test(stripMarkup(withoutRetractionLabel(title))), title.slice(0, 40));
+  }
+  assert.ok(Date.now() - t0 < 4000, `took ${Date.now() - t0} ms`);
+});
+
+test('titles: the label comes off a title behind millions of spaces or tags, as far as the cut could read before the tag grammar was shared', () => {
+  // The tag alternative sits inside the starred group of the label's regex, and
+  // a capture group there is saved and cleared on every iteration, which
+  // overflows the regex stack at about 4.2 million spaces or 2.4 million tags.
+  // Without the group the cut reads 8 million spaces and 3.3 million tags, so a
+  // title of 5 million spaces or 2.7 million tags is cut, and not thrown at the
+  // verdict (verdictForRecord has no catch).
+  for (const [what, lead] of [['spaces', ' '.repeat(5_000_000)], ['tags', '<i>'.repeat(2_700_000)]] as const) {
+    assert.equal(withoutRetractionLabel(`${lead}RETRACTED: A study of things`), 'A study of things', what);
+    assert.equal(withoutRetractionLabel(`${lead}Retracted Article: A study of things`), 'A study of things', what);
+  }
+});
+
+test('titles: a run of self-closing tags before a label only an entity makes is read once, not once per way to read each tag', () => {
+  // A tag may end in a slash that its attributes could also hold ("<br />",
+  // "<a b/>"). When the label cut fails after such a run, every way to read
+  // each tag was retried, and the time doubled with each tag: 26 tags took
+  // seconds, and about 40 would hang `verify` on a title a registry sent. A
+  // small run first, so that a regression fails by the clock rather than by
+  // never finishing.
+  const tags = ['<br />', '<br/>', '<a b/>', '<br\t/>'];
+  const hidden = (title: string): boolean => !RETRACTION_LABEL.test(stripMarkup(withoutRetractionLabel(title)));
+  for (const tag of tags) {
+    for (const title of [`${tag.repeat(26)}RETRACTED&#58; x`, `${tag.repeat(26)}Retracted Article&#58; x`, `RETRACTED${tag.repeat(26)}&#58; x`]) {
+      const start = Date.now();
+      assert.ok(hidden(title), title.slice(0, 40));
+      assert.ok(Date.now() - start < 1000, `${title.slice(0, 40)}: 26 tags took ${Date.now() - start} ms`);
+    }
+  }
+  const t0 = Date.now();
+  for (const tag of ['<br />', '<a b/>']) {
+    for (const title of [`${tag.repeat(10_000)}RETRACTED&#58; x`, `RETRACTED${tag.repeat(10_000)}&#58; x`]) {
+      assert.ok(hidden(title), title.slice(0, 40));
+      assert.ok(sameWholeTitle('x', title), title.slice(0, 40));
+    }
+  }
+  assert.ok(Date.now() - t0 < 4000, `took ${Date.now() - t0} ms`);
+});
+
+test('titles: a retraction label the markup hides from the title as printed still comes off', () => {
+  // "&#58;" is a colon only once entities are decoded, so the label cannot be
+  // cut from the title as printed; the title is read without its tags, as it
+  // was before the label was cut from the printed title.
+  const printed = 'RETRACTED&#58; CO\n    <sub>2</sub>\n    laser polishing';
+  assert.ok(sameWholeTitle('CO 2 laser polishing', printed));
+  assert.ok(sameWholeTitle('CO <sub>2</sub> laser polishing', printed));
+  assert.ok(!sameWholeTitle('CO3 laser polishing', printed));
+  assert.ok(!RETRACTION_LABEL.test(stripMarkup(withoutRetractionLabel(printed))));
 });
 
 test('titles: any tag-shaped text is markup, so a label behind an unusual tag is still read', () => {

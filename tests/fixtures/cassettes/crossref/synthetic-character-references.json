@@ -1,0 +1,514 @@
+[
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.0000/pensmith-ref-eacute",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "DOI": "10.0000/pensmith-ref-eacute",
+        "type": "journal-article",
+        "title": [
+          "Caf&eacute; culture and society"
+        ],
+        "author": [
+          {
+            "given": "Jane",
+            "family": "Roe",
+            "sequence": "first",
+            "affiliation": []
+          },
+          {
+            "given": "Omar",
+            "family": "Haddad",
+            "sequence": "additional",
+            "affiliation": []
+          }
+        ],
+        "container-title": [
+          "Journal of Test Studies"
+        ],
+        "issued": {
+          "date-parts": [
+            [
+              2020,
+              3
+            ]
+          ]
+        }
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.0000/pensmith-ref-ouml",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "DOI": "10.0000/pensmith-ref-ouml",
+        "type": "journal-article",
+        "title": [
+          "Caf&ouml; culture and society"
+        ],
+        "author": [
+          {
+            "given": "Jane",
+            "family": "Roe",
+            "sequence": "first",
+            "affiliation": []
+          },
+          {
+            "given": "Omar",
+            "family": "Haddad",
+            "sequence": "additional",
+            "affiliation": []
+          }
+        ],
+        "container-title": [
+          "Journal of Test Studies"
+        ],
+        "issued": {
+          "date-parts": [
+            [
+              2020,
+              3
+            ]
+          ]
+        }
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.0000/pensmith-ref-alpha",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "DOI": "10.0000/pensmith-ref-alpha",
+        "type": "journal-article",
+        "title": [
+          "&alpha;-Synuclein aggregation in neurons"
+        ],
+        "author": [
+          {
+            "given": "Jane",
+            "family": "Roe",
+            "sequence": "first",
+            "affiliation": []
+          },
+          {
+            "given": "Omar",
+            "family": "Haddad",
+            "sequence": "additional",
+            "affiliation": []
+          }
+        ],
+        "container-title": [
+          "Journal of Test Studies"
+        ],
+        "issued": {
+          "date-parts": [
+            [
+              2020,
+              3
+            ]
+          ]
+        }
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.0000/pensmith-ref-beta",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "DOI": "10.0000/pensmith-ref-beta",
+        "type": "journal-article",
+        "title": [
+          "&beta;-Synuclein aggregation in neurons"
+        ],
+        "author": [
+          {
+            "given": "Jane",
+            "family": "Roe",
+            "sequence": "first",
+            "affiliation": []
+          },
+          {
+            "given": "Omar",
+            "family": "Haddad",
+            "sequence": "additional",
+            "affiliation": []
+          }
+        ],
+        "container-title": [
+          "Journal of Test Studies"
+        ],
+        "issued": {
+          "date-parts": [
+            [
+              2020,
+              3
+            ]
+          ]
+        }
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.0000/pensmith-ref-iuml",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "DOI": "10.0000/pensmith-ref-iuml",
+        "type": "journal-article",
+        "title": [
+          "Na&iuml;ve Bayes classifiers revisited"
+        ],
+        "author": [
+          {
+            "given": "Jane",
+            "family": "Roe",
+            "sequence": "first",
+            "affiliation": []
+          },
+          {
+            "given": "Omar",
+            "family": "Haddad",
+            "sequence": "additional",
+            "affiliation": []
+          }
+        ],
+        "container-title": [
+          "Journal of Test Studies"
+        ],
+        "issued": {
+          "date-parts": [
+            [
+              2020,
+              3
+            ]
+          ]
+        }
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.0000/pensmith-ref-uuml",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "DOI": "10.0000/pensmith-ref-uuml",
+        "type": "journal-article",
+        "title": [
+          "Na&uuml;ve Bayes classifiers revisited"
+        ],
+        "author": [
+          {
+            "given": "Jane",
+            "family": "Roe",
+            "sequence": "first",
+            "affiliation": []
+          },
+          {
+            "given": "Omar",
+            "family": "Haddad",
+            "sequence": "additional",
+            "affiliation": []
+          }
+        ],
+        "container-title": [
+          "Journal of Test Studies"
+        ],
+        "issued": {
+          "date-parts": [
+            [
+              2020,
+              3
+            ]
+          ]
+        }
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.0000/pensmith-ref-sup2",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "DOI": "10.0000/pensmith-ref-sup2",
+        "type": "journal-article",
+        "title": [
+          "Dose per m&sup2; of body surface"
+        ],
+        "author": [
+          {
+            "given": "Jane",
+            "family": "Roe",
+            "sequence": "first",
+            "affiliation": []
+          },
+          {
+            "given": "Omar",
+            "family": "Haddad",
+            "sequence": "additional",
+            "affiliation": []
+          }
+        ],
+        "container-title": [
+          "Journal of Test Studies"
+        ],
+        "issued": {
+          "date-parts": [
+            [
+              2020,
+              3
+            ]
+          ]
+        }
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.0000/pensmith-ref-sup3",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "DOI": "10.0000/pensmith-ref-sup3",
+        "type": "journal-article",
+        "title": [
+          "Dose per m&sup3; of body surface"
+        ],
+        "author": [
+          {
+            "given": "Jane",
+            "family": "Roe",
+            "sequence": "first",
+            "affiliation": []
+          },
+          {
+            "given": "Omar",
+            "family": "Haddad",
+            "sequence": "additional",
+            "affiliation": []
+          }
+        ],
+        "container-title": [
+          "Journal of Test Studies"
+        ],
+        "issued": {
+          "date-parts": [
+            [
+              2020,
+              3
+            ]
+          ]
+        }
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.0000/pensmith-ref-subtitle",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "DOI": "10.0000/pensmith-ref-subtitle",
+        "type": "journal-article",
+        "title": [
+          "Caf&eacute;"
+        ],
+        "subtitle": [
+          "Café"
+        ],
+        "author": [
+          {
+            "given": "Jane",
+            "family": "Roe",
+            "sequence": "first",
+            "affiliation": []
+          },
+          {
+            "given": "Omar",
+            "family": "Haddad",
+            "sequence": "additional",
+            "affiliation": []
+          }
+        ],
+        "container-title": [
+          "Journal of Test Studies"
+        ],
+        "issued": {
+          "date-parts": [
+            [
+              2020,
+              3
+            ]
+          ]
+        }
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.0000/pensmith-ref-subtitle-ouml",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "DOI": "10.0000/pensmith-ref-subtitle-ouml",
+        "type": "journal-article",
+        "title": [
+          "Caf&ouml;"
+        ],
+        "subtitle": [
+          "Café"
+        ],
+        "author": [
+          {
+            "given": "Jane",
+            "family": "Roe",
+            "sequence": "first",
+            "affiliation": []
+          },
+          {
+            "given": "Omar",
+            "family": "Haddad",
+            "sequence": "additional",
+            "affiliation": []
+          }
+        ],
+        "container-title": [
+          "Journal of Test Studies"
+        ],
+        "issued": {
+          "date-parts": [
+            [
+              2020,
+              3
+            ]
+          ]
+        }
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.0000/pensmith-ref-plain",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "DOI": "10.0000/pensmith-ref-plain",
+        "type": "journal-article",
+        "title": [
+          "Women&rsquo;s health &amp; Caf&#233; culture at 20&deg;C"
+        ],
+        "author": [
+          {
+            "given": "Jane",
+            "family": "Roe",
+            "sequence": "first",
+            "affiliation": []
+          },
+          {
+            "given": "Omar",
+            "family": "Haddad",
+            "sequence": "additional",
+            "affiliation": []
+          }
+        ],
+        "container-title": [
+          "Journal of Test Studies"
+        ],
+        "issued": {
+          "date-parts": [
+            [
+              2020,
+              3
+            ]
+          ]
+        }
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  }
+]

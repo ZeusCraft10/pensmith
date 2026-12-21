@@ -21,7 +21,7 @@ import { displayName, parseDisplayName, presentNames } from '../author-normalize
 import { arxivFromDoi, bareArxivId, normalizePmcid, normalizePmid } from '../doi.js';
 import { getS2ApiKey } from '../runtime.js';
 import type { SourceCandidate } from '../schemas/source-candidate.js';
-import { askSearch, definedFields } from './work-record.js';
+import { askSearch, definedFields, firstString } from './work-record.js';
 
 const BASE = 'https://api.semanticscholar.org';
 const FIELDS = 'title,authors,year,externalIds,abstract';
@@ -30,19 +30,21 @@ interface S2Author {
   authorId?: string;
   name?: string;
 }
+// Semantic Scholar answers null for what it does not hold (an abstract, a
+// year, an identifier), not an absent key.
 interface S2ExternalIds {
-  DOI?: string;
-  ArXiv?: string;
-  PubMed?: string;
-  PubMedCentral?: string;
+  DOI?: string | null;
+  ArXiv?: string | null;
+  PubMed?: string | null;
+  PubMedCentral?: string | null;
 }
 interface S2Paper {
   paperId?: string;
   externalIds?: S2ExternalIds;
   title?: string;
-  year?: number;
+  year?: number | null;
   authors?: S2Author[];
-  abstract?: string;
+  abstract?: string | null;
 }
 
 let warnedOnceKeyless = false;
@@ -92,23 +94,23 @@ function toCandidate(item: S2Paper): SourceCandidate | null {
       : undefined;
 
   const ext = item.externalIds ?? {};
-  const doi = ext.DOI;
+  const doi = firstString(ext.DOI);
   const pmcid = ext.PubMedCentral ? normalizePmcid(`PMC${ext.PubMedCentral.replace(/^pmc/i, '')}`) : null;
 
   return withCitekey({
     source: 'semanticscholar',
     id,
-    doi,
     title,
     authors,
     names,
     year,
     ...definedFields({
+      doi,
+      abstract: firstString(item.abstract),
       arxiv: (ext.ArXiv ? bareArxivId(ext.ArXiv) : null) ?? (doi ? arxivFromDoi(doi) : null),
       pmid: ext.PubMed ? normalizePmid(ext.PubMed) : null,
       pmcid,
     }),
-    abstract: item.abstract,
     retracted: false,
     last_verified: new Date().toISOString(),
     raw: item,

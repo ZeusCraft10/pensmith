@@ -1,0 +1,670 @@
+[
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.1109/tdei.2026.3741475",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "indexed": {
+          "date-parts": [
+            [
+              2026,
+              10,
+              8
+            ]
+          ],
+          "date-time": "2026-10-08T19:51:30Z",
+          "timestamp": 1791489090088,
+          "version": "4.3.4"
+        },
+        "reference-count": 0,
+        "publisher": "Institute of Electrical and Electronics Engineers (IEEE)",
+        "content-domain": {
+          "domain": [],
+          "crossmark-restriction": false
+        },
+        "short-container-title": [
+          "IEEE Trans. Dielect. Electr. Insul."
+        ],
+        "published-print": {
+          "date-parts": [
+            [
+              2026
+            ]
+          ]
+        },
+        "DOI": "10.1109/tdei.2026.3741475",
+        "type": "journal-article",
+        "created": {
+          "date-parts": [
+            [
+              2026,
+              10,
+              7
+            ]
+          ],
+          "date-time": "2026-10-07T19:07:27Z",
+          "timestamp": 1791400047000
+        },
+        "page": "1-1",
+        "source": "Crossref",
+        "is-referenced-by-count": 0,
+        "title": [
+          "Enhancing Partial Discharge Diagnostics in C\n                    <sub>4</sub>\n                    F\n                    <sub>7</sub>\n                    N-Mixture, CO2 and Technical Air: A Simultaneous Measurement Approach"
+        ],
+        "prefix": "10.1109",
+        "author": [
+          {
+            "given": "Rahmat",
+            "family": "Ullah",
+            "sequence": "first"
+          },
+          {
+            "given": "Alistair",
+            "family": "Reid",
+            "sequence": "additional"
+          },
+          {
+            "given": "Manu",
+            "family": "Haddad",
+            "sequence": "additional"
+          },
+          {
+            "given": "Peter",
+            "family": "Taddei",
+            "sequence": "additional"
+          },
+          {
+            "given": "Matthew",
+            "family": "Barnett",
+            "sequence": "additional"
+          }
+        ],
+        "member": "263",
+        "container-title": [
+          "IEEE Transactions on Dielectrics and Electrical Insulation"
+        ],
+        "original-title": [],
+        "deposited": {
+          "date-parts": [
+            [
+              2026,
+              10,
+              8
+            ]
+          ],
+          "date-time": "2026-10-08T19:09:05Z",
+          "timestamp": 1791486545000
+        },
+        "score": 1,
+        "resource": {
+          "primary": {
+            "URL": "https://ieeexplore.ieee.org/document/11723224/"
+          }
+        },
+        "subtitle": [],
+        "short-title": [],
+        "issued": {
+          "date-parts": [
+            [
+              2026
+            ]
+          ]
+        },
+        "references-count": 0,
+        "URL": "https://doi.org/10.1109/tdei.2026.3741475",
+        "ISSN": [
+          "1070-9878",
+          "1558-4135"
+        ],
+        "issn-type": [
+          {
+            "value": "1070-9878",
+            "type": "print"
+          },
+          {
+            "value": "1558-4135",
+            "type": "electronic"
+          }
+        ],
+        "subject": [],
+        "published": {
+          "date-parts": [
+            [
+              2026
+            ]
+          ]
+        }
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.1088/0960-1317/26/11/115011",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "indexed": {
+          "date-parts": [
+            [
+              2026,
+              11,
+              3
+            ]
+          ],
+          "date-time": "2026-11-03T02:39:19Z",
+          "timestamp": 1793673559349,
+          "version": "4.5.1"
+        },
+        "reference-count": 44,
+        "publisher": "IOP Publishing",
+        "issue": "11",
+        "content-domain": {
+          "domain": [
+            "iopscience.iop.org"
+          ],
+          "crossmark-restriction": false
+        },
+        "short-container-title": [
+          "J. Micromech. Microeng."
+        ],
+        "published-print": {
+          "date-parts": [
+            [
+              2016,
+              11,
+              1
+            ]
+          ]
+        },
+        "DOI": "10.1088/0960-1317/26/11/115011",
+        "type": "journal-article",
+        "created": {
+          "date-parts": [
+            [
+              2016,
+              10,
+              5
+            ]
+          ],
+          "date-time": "2016-10-05T12:36:47Z",
+          "timestamp": 1475671007000
+        },
+        "page": "115011",
+        "source": "Crossref",
+        "is-referenced-by-count": 32,
+        "title": [
+          "CO\n                    <sub>2</sub>\n                    laser polishing of microfluidic channels fabricated by femtosecond laser assisted carving"
+        ],
+        "prefix": "10.1088",
+        "volume": "26",
+        "author": [
+          {
+            "given": "Murat",
+            "family": "Serhatlioglu",
+            "sequence": "first"
+          },
+          {
+            "given": "Bülend",
+            "family": "Ortaç",
+            "sequence": "additional"
+          },
+          {
+            "given": "Caglar",
+            "family": "Elbuken",
+            "sequence": "additional"
+          },
+          {
+            "given": "Necmi",
+            "family": "Biyikli",
+            "sequence": "additional"
+          },
+          {
+            "given": "Mehmet E",
+            "family": "Solmaz",
+            "sequence": "additional"
+          }
+        ],
+        "member": "266",
+        "published-online": {
+          "date-parts": [
+            [
+              2016,
+              10,
+              5
+            ]
+          ]
+        },
+        "container-title": [
+          "Journal of Micromechanics and Microengineering"
+        ],
+        "original-title": [],
+        "deposited": {
+          "date-parts": [
+            [
+              2026,
+              9,
+              5
+            ]
+          ],
+          "date-time": "2026-09-05T12:04:59Z",
+          "timestamp": 1788609899000
+        },
+        "score": 1,
+        "resource": {
+          "primary": {
+            "URL": "https://iopscience.iop.org/article/10.1088/0960-1317/26/11/115011"
+          }
+        },
+        "subtitle": [],
+        "short-title": [],
+        "issued": {
+          "date-parts": [
+            [
+              2016,
+              10,
+              5
+            ]
+          ]
+        },
+        "references-count": 44,
+        "journal-issue": {
+          "issue": "11",
+          "published-online": {
+            "date-parts": [
+              [
+                2016,
+                10,
+                5
+              ]
+            ]
+          },
+          "published-print": {
+            "date-parts": [
+              [
+                2016,
+                11,
+                1
+              ]
+            ]
+          }
+        },
+        "URL": "https://doi.org/10.1088/0960-1317/26/11/115011",
+        "ISSN": [
+          "0960-1317",
+          "1361-6439"
+        ],
+        "issn-type": [
+          {
+            "value": "0960-1317",
+            "type": "print"
+          },
+          {
+            "value": "1361-6439",
+            "type": "electronic"
+          }
+        ],
+        "subject": [],
+        "published": {
+          "date-parts": [
+            [
+              2016,
+              10,
+              5
+            ]
+          ]
+        }
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.1088/0143-0807/30/4/023",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "indexed": {
+          "date-parts": [
+            [
+              2022,
+              4,
+              2
+            ]
+          ],
+          "date-time": "2022-04-02T11:51:15Z",
+          "timestamp": 1648900275853
+        },
+        "reference-count": 9,
+        "publisher": "IOP Publishing",
+        "issue": "4",
+        "content-domain": {
+          "domain": [],
+          "crossmark-restriction": false
+        },
+        "short-container-title": [
+          "Eur. J. Phys."
+        ],
+        "published-print": {
+          "date-parts": [
+            [
+              2009,
+              7,
+              1
+            ]
+          ]
+        },
+        "DOI": "10.1088/0143-0807/30/4/023",
+        "type": "journal-article",
+        "created": {
+          "date-parts": [
+            [
+              2009,
+              6,
+              10
+            ]
+          ],
+          "date-time": "2009-06-10T04:17:43Z",
+          "timestamp": 1244607463000
+        },
+        "page": "911-917",
+        "source": "Crossref",
+        "is-referenced-by-count": 0,
+        "title": [
+          "Optimization performance of a CO\n                    <sub>2</sub>\n                    pulsed tuneable laser"
+        ],
+        "prefix": "10.1088",
+        "volume": "30",
+        "author": [
+          {
+            "given": "J H F",
+            "family": "Ribeiro",
+            "sequence": "first"
+          },
+          {
+            "given": "R F M",
+            "family": "Lobo",
+            "sequence": "additional"
+          }
+        ],
+        "member": "266",
+        "published-online": {
+          "date-parts": [
+            [
+              2009,
+              6,
+              9
+            ]
+          ]
+        },
+        "container-title": [
+          "European Journal of Physics"
+        ],
+        "original-title": [],
+        "deposited": {
+          "date-parts": [
+            [
+              2020,
+              3,
+              16
+            ]
+          ],
+          "date-time": "2020-03-16T12:57:53Z",
+          "timestamp": 1584363473000
+        },
+        "score": 1,
+        "resource": {
+          "primary": {
+            "URL": "https://iopscience.iop.org/article/10.1088/0143-0807/30/4/023"
+          }
+        },
+        "subtitle": [],
+        "short-title": [],
+        "issued": {
+          "date-parts": [
+            [
+              2009,
+              6,
+              9
+            ]
+          ]
+        },
+        "references-count": 9,
+        "journal-issue": {
+          "issue": "4",
+          "published-print": {
+            "date-parts": [
+              [
+                2009,
+                7,
+                1
+              ]
+            ]
+          }
+        },
+        "alternative-id": [
+          "S0143-0807(09)98959-0"
+        ],
+        "URL": "https://doi.org/10.1088/0143-0807/30/4/023",
+        "ISSN": [
+          "0143-0807",
+          "1361-6404"
+        ],
+        "issn-type": [
+          {
+            "value": "0143-0807",
+            "type": "print"
+          },
+          {
+            "value": "1361-6404",
+            "type": "electronic"
+          }
+        ],
+        "subject": [],
+        "published": {
+          "date-parts": [
+            [
+              2009,
+              6,
+              9
+            ]
+          ]
+        }
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.1016/j.ijhydene.2015.12.066",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "indexed": {
+          "date-parts": [
+            [
+              2026,
+              11,
+              14
+            ]
+          ],
+          "date-time": "2026-11-14T11:18:13Z",
+          "timestamp": 1794655093940,
+          "version": "4.9.1"
+        },
+        "reference-count": 34,
+        "publisher": "Elsevier BV",
+        "issue": "4",
+        "content-domain": {
+          "domain": [
+            "elsevier.com",
+            "sciencedirect.com"
+          ],
+          "crossmark-restriction": true
+        },
+        "short-container-title": [
+          "International Journal of Hydrogen Energy"
+        ],
+        "published-print": {
+          "date-parts": [
+            [
+              2016,
+              1
+            ]
+          ]
+        },
+        "DOI": "10.1016/j.ijhydene.2015.12.066",
+        "type": "journal-article",
+        "created": {
+          "date-parts": [
+            [
+              2016,
+              1,
+              5
+            ]
+          ],
+          "date-time": "2016-01-05T14:30:07Z",
+          "timestamp": 1452004207000
+        },
+        "page": "2457-2465",
+        "source": "Crossref",
+        "is-referenced-by-count": 87,
+        "title": [
+          "Optofluidic membrane microreactor for photocatalytic reduction of CO 2"
+        ],
+        "prefix": "10.1016",
+        "volume": "41",
+        "author": [
+          {
+            "given": "Xiao",
+            "family": "Cheng",
+            "sequence": "first"
+          },
+          {
+            "given": "Rong",
+            "family": "Chen",
+            "sequence": "additional"
+          },
+          {
+            "given": "Xun",
+            "family": "Zhu",
+            "sequence": "additional"
+          },
+          {
+            "given": "Qiang",
+            "family": "Liao",
+            "sequence": "additional"
+          },
+          {
+            "given": "Xuefeng",
+            "family": "He",
+            "sequence": "additional"
+          },
+          {
+            "given": "Shuzhe",
+            "family": "Li",
+            "sequence": "additional"
+          },
+          {
+            "given": "Lin",
+            "family": "Li",
+            "sequence": "additional"
+          }
+        ],
+        "member": "78",
+        "container-title": [
+          "International Journal of Hydrogen Energy"
+        ],
+        "original-title": [],
+        "language": "en",
+        "deposited": {
+          "date-parts": [
+            [
+              2018,
+              9,
+              16
+            ]
+          ],
+          "date-time": "2018-09-16T10:52:56Z",
+          "timestamp": 1537095176000
+        },
+        "score": 1,
+        "resource": {
+          "primary": {
+            "URL": "https://linkinghub.elsevier.com/retrieve/pii/S0360319915308168"
+          }
+        },
+        "subtitle": [],
+        "short-title": [],
+        "issued": {
+          "date-parts": [
+            [
+              2016,
+              1
+            ]
+          ]
+        },
+        "references-count": 34,
+        "journal-issue": {
+          "issue": "4",
+          "published-print": {
+            "date-parts": [
+              [
+                2016,
+                1
+              ]
+            ]
+          }
+        },
+        "alternative-id": [
+          "S0360319915308168"
+        ],
+        "URL": "https://doi.org/10.1016/j.ijhydene.2015.12.066",
+        "ISSN": [
+          "0360-3199"
+        ],
+        "issn-type": [
+          {
+            "value": "0360-3199",
+            "type": "print"
+          }
+        ],
+        "subject": [],
+        "published": {
+          "date-parts": [
+            [
+              2016,
+              1
+            ]
+          ]
+        }
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  }
+]

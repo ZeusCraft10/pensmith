@@ -14,6 +14,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseDisplayName, parsePubmedName } from '../bin/lib/author-normalize.js';
+import { SourceCandidateSchema } from '../bin/lib/schemas/source-candidate.js';
 import * as arxiv from '../bin/lib/sources/arxiv.js';
 import * as crossref from '../bin/lib/sources/crossref.js';
 import * as openalex from '../bin/lib/sources/openalex.js';
@@ -129,7 +130,10 @@ test('Semantic Scholar: a search answer gives split names and the arXiv ID and D
   assert.deepEqual(gain.names, [{ family: 'Daily', given: 'J.' }]);
   assert.equal(gain.doi, '10.2172/1006323');
   assert.equal(gain.arxiv, undefined, 'a work with no arXiv ID gets none');
-  assert.equal(gain.abstract, null, 'no abstract is kept as Semantic Scholar sent it');
+  // Semantic Scholar sends "abstract": null for it; a null is not a candidate the schema takes
+  // (research dropped such a work), so the candidate has no abstract.
+  assert.equal(gain.abstract, undefined, 'a work with no abstract has none');
+  assert.ok(SourceCandidateSchema.safeParse(gain).success, 'and it is a candidate research keeps');
 });
 
 test('Zotero: lastName and firstName are kept as they are', async () => {

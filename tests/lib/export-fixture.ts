@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -204,6 +204,11 @@ export interface CliOutput { status: number | null; out: string }
 export function cli(root: string, args: string[], env: Record<string, string> = {}): CliOutput {
   const r = runCli(args, root, env);
   return { status: r.status, out: r.stdout + r.stderr };
+}
+
+/** The entries `.paper/LIBRARY.json` in `root` holds, typed as the test reads them. */
+export function storedEntries<T>(root: string): T[] {
+  return (JSON.parse(readFileSync(join(root, '.paper', 'LIBRARY.json'), 'utf8')) as { entries: T[] }).entries;
 }
 
 /** True when `cmd --version` runs. */

@@ -35,6 +35,11 @@ export function decodeEntities(s: string): string {
  */
 export const MARKUP_TAG = /<\/?(?:[A-Za-z][\w.-]*:)*([A-Za-z][\w.-]*)(?:\s[^<>]*)?\/?>/g;
 
+/** `s` without its markup tags: `<i>Planck</i> results` is `Planck results`. */
+export function withoutTags(s: string): string {
+  return s.replace(MARKUP_TAG, '');
+}
+
 interface Markup {
   italic: [string, string];
   bold: [string, string];

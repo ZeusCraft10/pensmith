@@ -46,3 +46,45 @@ test(`${ADAPTER}.fetchById() keeps an organization-only author (recorded ENCODE 
   assert.deepEqual(c.authors, ['The ENCODE Project Consortium']);
   assert.equal(c.title, 'An integrated encyclopedia of DNA elements in the human genome');
 });
+
+// What a Crossref work holds is made into the entry's text: references decoded,
+// control characters dropped, and a field that is blank once decoded left out
+// (a title of "&nbsp;" is no title, a publisher of "&nbsp;" no publisher).
+const WORK = { DOI: '10.0000/pensmith-text', type: 'journal-article', title: ['A Title'], author: [{ given: 'Jane', family: 'Roe' }] };
+
+test(`${ADAPTER}.candidateFromCrossref() stores no control or bidi-override character a record's references decode to`, async () => {
+  const { candidateFromCrossref } = await import('../../bin/lib/sources/crossref.js');
+  const c = candidateFromCrossref({
+    ...WORK,
+    title: ['Quiet &#27;[2J&#27;]0;pwned&#7;&#8238;'],
+    subtitle: ['and &#x202e;reversed'],
+    'container-title': ['Journal\u001b[31m of Tests'],
+    publisher: 'Press &#8238;House',
+  });
+  assert.ok(c);
+  assert.equal(c.title, 'Quiet [2J]0;pwned: and reversed');
+  assert.equal(c.container_title, 'Journal[31m of Tests');
+  assert.equal(c.publisher, 'Press House');
+  for (const text of [c.title, c.container_title, c.publisher]) assert.doesNotMatch(String(text), /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/);
+});
+
+test(`${ADAPTER}.candidateFromCrossref() leaves out a field that is blank once its references are decoded`, async () => {
+  const { candidateFromCrossref } = await import('../../bin/lib/sources/crossref.js');
+  // No title: the work is not a candidate.
+  assert.equal(candidateFromCrossref({ ...WORK, title: ['&nbsp;'] }), null);
+  assert.equal(candidateFromCrossref({ ...WORK, title: ['&#160; &#x2003;'] }), null);
+  // A blank subtitle, container and publisher are not stored as empty strings.
+  const c = candidateFromCrossref({ ...WORK, subtitle: ['&nbsp;'], 'container-title': ['&nbsp;'], publisher: '&nbsp;' });
+  assert.ok(c);
+  assert.equal(c.title, 'A Title');
+  assert.equal('container_title' in c, false, JSON.stringify(c.container_title));
+  assert.equal('publisher' in c, false, JSON.stringify(c.publisher));
+  // A real one after a blank one is the one kept.
+  const d = candidateFromCrossref({ ...WORK, subtitle: ['&nbsp;', 'A Real Subtitle'], 'container-title': ['&nbsp;', 'Journal of Tests'] });
+  assert.equal(d?.title, 'A Title: A Real Subtitle');
+  assert.equal(d?.container_title, 'Journal of Tests');
+  // A container that is blank is not a container: an "other" work with an ISBN is a chapter only with a real one.
+  const book = { ...WORK, type: 'other', ISBN: ['9780306406157'] };
+  assert.equal(candidateFromCrossref({ ...book, 'container-title': ['&nbsp;'] })?.csl_type, 'document');
+  assert.equal(candidateFromCrossref({ ...book, 'container-title': ['A Real Book'] })?.csl_type, 'chapter');
+});

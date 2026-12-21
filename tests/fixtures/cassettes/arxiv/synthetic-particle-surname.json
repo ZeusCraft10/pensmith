@@ -1,0 +1,12 @@
+[
+  {
+    "scope": "https://export.arxiv.org",
+    "method": "GET",
+    "path": "/api/query?id_list=2201.04117",
+    "status": 200,
+    "response": "<?xml version='1.0' encoding='UTF-8'?>\n<feed xmlns:opensearch=\"http://a9.com/-/spec/opensearch/1.1/\" xmlns:arxiv=\"http://arxiv.org/schemas/atom\" xmlns=\"http://www.w3.org/2005/Atom\">\n  <id>https://arxiv.org/api/synthetic-particle-surname</id>\n  <title>arXiv Query: search_query=&amp;id_list=2201.04117&amp;start=0&amp;max_results=10</title>\n  <updated>2026-12-19T00:00:00Z</updated>\n  <link href=\"https://arxiv.org/api/query?search_query=&amp;start=0&amp;max_results=10&amp;id_list=2201.04117\" type=\"application/atom+xml\"/>\n  <opensearch:itemsPerPage>10</opensearch:itemsPerPage>\n  <opensearch:totalResults>1</opensearch:totalResults>\n  <opensearch:startIndex>0</opensearch:startIndex>\n  <entry>\n    <id>http://arxiv.org/abs/2201.04117v1</id>\n    <title>Tide gauges of the Wadden Sea, read again</title>\n    <updated>2022-01-11T10:00:00Z</updated>\n    <link href=\"https://arxiv.org/abs/2201.04117v1\" rel=\"alternate\" type=\"text/html\"/>\n    <summary>A synthetic record: a Dutch surname that holds the words \"in 't\" sits in the middle of the author list.</summary>\n    <category term=\"physics.ao-ph\" scheme=\"http://arxiv.org/schemas/atom\"/>\n    <published>2022-01-11T10:00:00Z</published>\n    <author>\n      <name>Anneke Ruiter</name>\n    </author>\n    <author>\n      <name>Joost in 't Veld</name>\n    </author>\n    <author>\n      <name>Lotte Brandsma</name>\n    </author>\n  </entry>\n</feed>\n",
+    "responseHeaders": {
+      "content-type": "application/atom+xml; charset=utf-8"
+    }
+  }
+]

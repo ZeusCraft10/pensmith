@@ -18,6 +18,7 @@
 // read as fabricated references. askSource below holds that rule, so an
 // adapter only says which answers are "found" and which are "no such work".
 
+import { decodeEntities } from '../csl-html.js';
 import { fetch as httpFetch, type FetchOptions, type HttpResponse } from '../http.js';
 
 /**
@@ -95,9 +96,65 @@ export type Lookup =
   | { kind: 'no_metadata'; registry: RegistryName; detail: string }
   | { kind: 'unavailable'; registry: RegistryName; detail: string };
 
+/**
+ * A title's words (runs of letters and digits), lowercased, for telling whether
+ * one title ends with another. Character references are read first, so the
+ * title the library stores decoded ("Café") and the record as Crossref sent it
+ * ("Caf&eacute;") have the same words.
+ */
+const titleWords = (s: string): string[] => decodeEntities(s).toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+
+/**
+ * A work's whole title from the main title and the subtitle a registry keeps
+ * in a field of its own: `title: subtitle`. The subtitle is left out when it
+ * has no word, or when the title already ends with its words (whole words:
+ * "Bullying" is not the end of "Cyberbullying"). The entry `add` stores and the
+ * title Pass 1 compares it with are both made here, from the same text whether
+ * it is decoded or as the registry sent it, so the two cannot disagree.
+ */
+export function titleWithSubtitle(title: string, subtitle: string | null | undefined): string {
+  const sub = subtitle?.trim();
+  const words = titleWords(sub ?? '').join(' ');
+  // A title's words hold no space, so a suffix that starts after a space is a whole-word one.
+  if (!sub || !words || ` ${titleWords(title).join(' ')}`.endsWith(` ${words}`)) return title;
+  return `${title}: ${sub}`;
+}
+
 /** The work's whole title: the main title and, when the registry keeps one apart, its subtitle. */
 export function wholeTitle(r: Pick<WorkRecord, 'title' | 'subtitle'>): string {
-  return r.subtitle ? `${r.title}: ${r.subtitle}` : r.title;
+  return titleWithSubtitle(r.title, r.subtitle);
+}
+
+// A tag typed as character references (`&lt;i&gt;`, `&#60;/i&#62;`): the
+// reference to "<", a letter, "/", "!" or "?", and up to the reference to ">".
+const ESCAPED_TAG = /((?:&lt;|&#0*60;|&#x0*3c;)[A-Za-z/!?][^<>]*?(?:&gt;|&#0*62;|&#x0*3e;))/i;
+
+// Control characters other than spacing, and the characters that override or
+// isolate the direction of text: none belongs in a title, and a decoded
+// numeric reference (`&#27;`) is as live as a typed one.
+const UNSAFE_CHARS = /[\u0000-\u0008\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
+
+/**
+ * A text a registry sent (a title, a journal, a publisher) as the entry
+ * should hold it: its character references decoded (Crossref sends
+ * `Social Science &amp; Medicine`), control and direction-override characters
+ * dropped, whitespace runs made one space (a title can hold a line break and
+ * its indent), trimmed.
+ *
+ * A tag typed as character references (`&lt;i&gt;`) is left as it was sent.
+ * Some records hold markup typed twice over (`&lt;i&gt;E. coli&lt;/i&gt;`);
+ * decoded, the stored title would read `<i>E. coli</i>`, which is no longer
+ * the registry's own text, and Pass 1 would call the entry mis-cited. A `<`
+ * that is a comparison (`P &lt; 0.05`) is decoded.
+ */
+export function registryText(s: string): string {
+  return s
+    .split(ESCAPED_TAG)
+    .map((part, i) => (i % 2 === 1 ? part : decodeEntities(part)))
+    .join('')
+    .replace(UNSAFE_CHARS, '')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 /**

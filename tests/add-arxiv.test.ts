@@ -14,8 +14,15 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { cli } from './lib/export-fixture.js';
+import { cli, storedEntries } from './lib/export-fixture.js';
+import { citationVerdicts, citingDraft, verifySection } from './lib/verify-cli.js';
 import { hydrateFromText } from '../bin/lib/source-hydrate.js';
+
+/** An entry of `.paper/LIBRARY.json` as these tests read it. */
+interface StoredWork {
+  id: string;
+  author: Array<{ family: string; given?: string }>;
+}
 
 function project(): string {
   const root = mkdtempSync(join(tmpdir(), 'pensmith-add-arxiv-'));
@@ -67,3 +74,65 @@ test('an old-style ID in a URL path or with an archive arXiv never had is not re
   const r = await hydrateFromText([...PERELMAN, 'See https://example.org/math/0211159 and foo/0211159.', ABSTRACT].join('\n'));
   assert.doesNotMatch(r.kind === 'found' ? r.via : JSON.stringify(r), /arXiv ID printed in the PDF/);
 });
+
+// A submitter's affiliation typed after the authors ("..., Chair of Physics,
+// 8700 Leoben, Austria.") is listed by arXiv as more authors. add stored them,
+// and verify then called pensmith's own entry MIS-CITED for authors the paper
+// does not have. Recorded answers: arxiv/affiliations-as-authors.json.
+for (const [id, people] of [
+  ['2304.06533', ['Khan, Muhammad Zubair', 'Peil, Oleg E.', 'Sharma, Apoorva', 'Selyshchev, Oleksandr', 'Valencia, Sergio', 'Kronast, Florian', 'Zimmermann, Maik', 'Aslam, Muhammad Awais', 'Raith, Johann G.', 'Teichert, Christian', 'Zahn, Dietrich R. T.', 'Salvan, Georgeta', 'Matković, Aleksandar']],
+  ['2102.13455', ['Mazier, Arnaud', 'Bilger, Alexandre', 'Forte, Antonio E.', 'Peterlik, Igor', 'Hale, Jack S.', 'Bordas, Stéphane P. A.']],
+] as const) {
+  test(`add arXiv:${id} stores the paper's people only, and verify finds the entry OK`, () => {
+    const root = project();
+    const r = cli(root, ['add', `arXiv:${id}`, '--yolo']);
+    assert.equal(r.status, 0, r.out);
+    const [entry] = storedEntries<StoredWork>(root);
+    assert.deepEqual(entry!.author.map((a) => `${a.family}, ${a.given}`), people, JSON.stringify(entry!.author));
+    const bib = readFileSync(join(root, '.paper', 'CITATIONS.bib'), 'utf8');
+    for (const piece of ['Chair of Physics', '8700', 'Austria', 'D-09107', 'Institute of Computational Engineering', '{.}']) {
+      assert.ok(!bib.includes(piece), `${piece} is not an author:\n${bib}`);
+    }
+    const v = verifySection(citingDraft([entry!.id]), bib);
+    assert.deepEqual(citationVerdicts(v.record), { [entry!.id]: 'OK' }, `${v.out}\n${JSON.stringify(v.record.citations)}`);
+    assert.doesNotMatch(v.out, /not an author|not authors/, v.out);
+  });
+}
+
+// A surname that holds the word "in" (Dutch "in 't Veld", "in het Panhuis") is a
+// person's, not the start of an affiliation. add cut the author list at it, so
+// the stored entry named only the authors before the surname, and a correct
+// bibliography entry that named them all was called MIS-CITED against arXiv's
+// own list. A synthetic feed with invented authors
+// (arxiv/synthetic-particle-surname.json).
+const PARTICLE_PAPER = {
+  id: '2201.04117',
+  title: 'Tide gauges of the Wadden Sea, read again',
+};
+
+test('add arXiv:<id> stores every author of a paper whose list holds a surname with "in", and verify finds the entry OK', () => {
+  const root = project();
+  const r = cli(root, ['add', `arXiv:${PARTICLE_PAPER.id}`, '--yolo']);
+  assert.equal(r.status, 0, r.out);
+  const [entry] = storedEntries<StoredWork>(root);
+  // The author after the surname with "in" is stored; and so is the one with it.
+  assert.equal(entry!.author.length, 3, JSON.stringify(entry!.author));
+  assert.match(JSON.stringify(entry!.author[1]), /Veld/, JSON.stringify(entry!.author));
+  assert.equal(entry!.author[2]!.family, 'Brandsma', JSON.stringify(entry!.author));
+  const bib = readFileSync(join(root, '.paper', 'CITATIONS.bib'), 'utf8');
+  const v = verifySection(citingDraft([entry!.id]), bib);
+  assert.deepEqual(citationVerdicts(v.record), { [entry!.id]: 'OK' }, `${v.out}\n${JSON.stringify(v.record.citations)}`);
+  assert.doesNotMatch(v.out, /not an author|not authors/, v.out);
+});
+
+for (const [how, authors] of [
+  ['as BibTeX writes a name with a particle', "Ruiter, Anneke and in 't Veld, Joost and Brandsma, Lotte"],
+  ['in the order the paper prints them', "Anneke Ruiter and Joost in 't Veld and Lotte Brandsma"],
+] as const) {
+  test(`a bibliography entry that names every author of that paper, ${how}, verifies OK`, () => {
+    const bib = `@misc{ruiter2022,\n  title = {${PARTICLE_PAPER.title}},\n  author = {${authors}},\n  year = {2022},\n  eprint = {${PARTICLE_PAPER.id}},\n  archivePrefix = {arXiv}\n}\n`;
+    const v = verifySection(citingDraft(['ruiter2022']), bib);
+    assert.deepEqual(citationVerdicts(v.record), { ruiter2022: 'OK' }, `${v.out}\n${JSON.stringify(v.record.citations)}`);
+    assert.doesNotMatch(v.out, /not an author|not authors/, v.out);
+  });
+}

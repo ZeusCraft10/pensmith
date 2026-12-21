@@ -11,10 +11,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { compiledPaper, needsTool, runCli } from './lib/export-fixture.js';
+import { cli, compiledPaper, needsTool, runCli } from './lib/export-fixture.js';
 import { toBibtex, toRis } from '../bin/lib/export-bib.js';
 
 // Two cited works, one uncited candidate, one fabricated candidate.
@@ -266,4 +266,59 @@ test('toBibtex and toRis: an entry keeps its key, and the identifier fields kept
   keys.forEach((k, i) => assert.ok(blocks[i]!.includes(`eprint = {eprint-of-${i}}`) && blocks[i]!.includes(`doi = {10.1000/${i}}`), `${k} lost its own fields:\n${blocks[i]}`));
   const ris = toRis(entries);
   assert.deepEqual(keysInRis(ris).sort(), [...keys].sort(), ris);
+});
+
+// A work that `pensmith add` took from Crossref is exported as the library
+// stored it: its journal name and title as text (not "&amp;", which a reference
+// list printed as "&Amp;"), and in RIS, which has no markup, without the
+// italics a title carries. The records are recordings of the real Crossref
+// (crossref/html-entities-journals.json, html-entities-title.json,
+// markup-subtitle-planck.json).
+
+/** The CITATIONS.bib that `pensmith add <doi>` writes in a new paper, and the key it files the work under. */
+function addedWork(doi: string): { bib: string; key: string } {
+  const root = mkdtempSync(join(tmpdir(), 'pensmith-added-work-'));
+  mkdirSync(join(root, '.paper'));
+  const added = cli(root, ['add', doi]);
+  assert.equal(added.status, 0, added.out);
+  const bib = readFileSync(join(root, '.paper', 'CITATIONS.bib'), 'utf8');
+  return { bib, key: /^@\w+\{([^,]+),/m.exec(bib)![1]! };
+}
+
+test('done: the exported .ris of works added from Crossref holds their journals and titles as text, with no markup', async () => {
+  const works = ['10.1016/j.socscimed.2005.03.019', '10.3386/w7484', '10.1051/0004-6361/201833910'].map(addedWork);
+  const keys = works.map((w) => w.key);
+  const root = await compiledPaper({
+    bib: works.map((w) => w.bib).join('\n'),
+    sections: [{ slug: 'intro', title: 'Introduction', draft: `Each of these works bears on the question [@${keys.join('; @')}].\n`, sources: keys }],
+  });
+  const r = runCli(['done', '--yolo', '--raw', '--format', 'md'], root);
+  assert.equal(r.status, 0, `stdout=${r.stdout}\nstderr=${r.stderr}`);
+  const ris = readFileSync(join(root, '.paper', 'export', 'CITATIONS.ris'), 'utf8');
+  assert.deepEqual(keysInRis(ris), [...keys].sort(), ris);
+  assert.doesNotMatch(ris, /&amp;|&Amp;|<\/?i>/, ris);
+  assert.match(ris, /^T2 {2}- Social Science & Medicine$/m, ris);
+  assert.match(ris, /^TI {2}- Endogenous R&D Spillovers and Industrial Research Productivity$/m, ris);
+  assert.match(ris, /^T2 {2}- Astronomy & Astrophysics$/m, ris);
+  assert.match(ris, /^TI {2}- Planck 2018 results: VI\. Cosmological parameters$/m, ris);
+  // The exported BibTeX keeps the title's italics, as the library writes them.
+  const bib = readFileSync(join(root, '.paper', 'export', 'CITATIONS.bib'), 'utf8');
+  assert.match(bib, /\\textit\{\{?Planck\}?\} 2018 results: VI\. \{?Cosmological\}? parameters/, bib);
+  assert.doesNotMatch(bib, /&amp;|&Amp;/, bib);
+});
+
+test('done --format docx with real Pandoc: a journal Crossref names "Computers &amp; Education" is listed as "Computers & Education"', needsTool('pandoc'), async () => {
+  const work = addedWork('10.1016/j.compedu.2019.103778');
+  const root = await compiledPaper({
+    bib: work.bib,
+    sections: [{ slug: 'intro', title: 'Introduction', draft: `Immersive virtual reality has been reviewed for higher education [@${work.key}].\n`, sources: [work.key] }],
+  });
+  const r = runCli(['done', '--yolo', '--raw', '--format', 'docx'], root);
+  assert.equal(r.status, 0, `stdout=${r.stdout}\nstderr=${r.stderr}`);
+  const copy = join(mkdtempSync(join(tmpdir(), 'pensmith-read-')), 'in.docx');
+  copyFileSync(join(root, '.paper', 'export', 'DRAFT.docx'), copy);
+  const plain = spawnSync('pandoc', [copy, '-f', 'docx', '-t', 'plain', '--wrap=none'], { encoding: 'utf8' });
+  assert.equal(plain.status, 0, plain.stderr);
+  assert.match(plain.stdout, /Computers & Education/, plain.stdout);
+  assert.doesNotMatch(plain.stdout, /&Amp;|&amp;/i, plain.stdout);
 });

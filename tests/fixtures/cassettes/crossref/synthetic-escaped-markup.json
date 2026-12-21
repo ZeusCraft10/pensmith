@@ -1,0 +1,145 @@
+[
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.0000/pensmith-escaped-markup",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "DOI": "10.0000/pensmith-escaped-markup",
+        "type": "journal-article",
+        "title": [
+          "&lt;i&gt;Escherichia coli&lt;/i&gt; growth in soil"
+        ],
+        "short-title": [],
+        "author": [
+          {
+            "given": "Jane",
+            "family": "Roe",
+            "sequence": "first",
+            "affiliation": []
+          },
+          {
+            "given": "Omar",
+            "family": "Haddad",
+            "sequence": "additional",
+            "affiliation": []
+          }
+        ],
+        "container-title": [
+          "Journal of Soil Microbes"
+        ],
+        "short-container-title": [],
+        "issued": {
+          "date-parts": [
+            [
+              2019,
+              5
+            ]
+          ]
+        }
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.0000/pensmith-escaped-comparison",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "DOI": "10.0000/pensmith-escaped-comparison",
+        "type": "journal-article",
+        "title": [
+          "Effects below P &lt; 0.05 &amp; the &quot;significance&quot; of small trials"
+        ],
+        "short-title": [],
+        "author": [
+          {
+            "given": "Jane",
+            "family": "Roe",
+            "sequence": "first",
+            "affiliation": []
+          },
+          {
+            "given": "Omar",
+            "family": "Haddad",
+            "sequence": "additional",
+            "affiliation": []
+          }
+        ],
+        "container-title": [
+          "Journal of Trial Methods"
+        ],
+        "short-container-title": [],
+        "issued": {
+          "date-parts": [
+            [
+              2019,
+              5
+            ]
+          ]
+        }
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.0000/pensmith-escaped-publisher",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "DOI": "10.0000/pensmith-escaped-publisher",
+        "type": "book",
+        "title": [
+          "Trial Methods in Practice"
+        ],
+        "short-title": [],
+        "author": [
+          {
+            "given": "Jane",
+            "family": "Roe",
+            "sequence": "first",
+            "affiliation": []
+          },
+          {
+            "given": "Omar",
+            "family": "Haddad",
+            "sequence": "additional",
+            "affiliation": []
+          }
+        ],
+        "container-title": [],
+        "short-container-title": [],
+        "publisher": "Taylor &amp; Francis",
+        "issued": {
+          "date-parts": [
+            [
+              2019,
+              5
+            ]
+          ]
+        }
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  }
+]

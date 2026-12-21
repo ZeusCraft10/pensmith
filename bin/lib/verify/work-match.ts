@@ -9,7 +9,9 @@
 //   title    the same words in the same order, after markup, entities, case,
 //            punctuation, hyphenation and British/US spelling are set aside;
 //            a missing subtitle on either side is fine; every number and roman
-//            numeral must match ("Part I" is not "Part II", "K-12" not "K-13");
+//            numeral must match ("Part I" is not "Part II", "K-12" not "K-13"),
+//            but one a title prints apart from its word ("CO 2") is the same
+//            number when the other prints it inside the word ("CO2");
 //            a stopword may be left out but not swapped for another ("to"
 //            for "from"); one slip (two letters swapped, one left out) is
 //            forgiven in a word of seven letters or more, but not one letter
@@ -41,9 +43,11 @@
 // sibling papers that differ by one word through, and blocked real ones whose
 // registry title carried <i> tags or whose surname had a particle.
 
+import { CHARACTER_REFERENCE, decodeEntities as readReference } from '../csl-html.js';
 import { levenshtein } from '../fuzzy.js';
 import { nfkcNormalize } from '../normalize.js';
 import { cslDateYear, cslNames, firstString, wholeTitle, type WorkName, type WorkRecord } from '../sources/work-record.js';
+import { oneLine } from './verdict-rows.js';
 
 /** What a bibliography entry says about the work it cites. */
 export interface ClaimedWork {
@@ -93,27 +97,73 @@ export interface WorkMatch {
 //   Text normalization
 // ---------------------------------------------------------------------------
 
+// The names a title reads its own way: every dash is a hyphen, every quote a
+// plain one, and a non-breaking or thin space an ordinary space. Any other
+// name is read as the library reads it when it stores a registry's text (every
+// name HTML5 defines, and the same pattern of a reference), so the entry it
+// writes and the record Pass 1 compares it with give the same letters and digits.
 const NAMED_ENTITIES: Readonly<Record<string, string>> = {
   amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', ndash: '-', mdash: '-',
   minus: '-', hellip: '...', lsquo: "'", rsquo: "'", ldquo: '"', rdquo: '"', thinsp: ' ',
 };
 
+// The library's decoder reads the rest: a numeric reference and any other
+// name. It returns a reference that names no character (`&#0;`, `&bogus;`) as
+// typed, which a decoded one never is, and this reads that as a space.
 function decodeEntities(s: string): string {
-  return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (_m, g: string) => {
-    if (g.startsWith('#')) {
-      const cp = g[1] === 'x' || g[1] === 'X' ? parseInt(g.slice(2), 16) : parseInt(g.slice(1), 10);
-      return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : ' ';
-    }
-    return NAMED_ENTITIES[g.toLowerCase()] ?? ' ';
+  return s.replace(CHARACTER_REFERENCE, (m, g: string) => {
+    const read = NAMED_ENTITIES[g.toLowerCase()] ?? readReference(m);
+    return read === m ? ' ' : read;
   });
 }
+
+// The grammar of a tag, written once for every reader of it: stripMarkup, the
+// check for a script tag below and the cut of a retraction label. A tag's
+// closing slash is read one way only ("<br />" is a space and a slash that its
+// attributes hold, "<br/>" a slash on its own), so a run of tags that is
+// followed by a failure is not retried once per way to read each of them.
+// Only ANY_TAG captures the name, which tagText reads. TAG, which sits inside
+// the starred group of PRINTED_LABEL, holds no capture group: V8 saves and
+// clears a group on every iteration of a loop, which would cost the cut of a
+// label from a very long title its stack well before the title is as long as
+// the one it could read.
+const TAG_END = String.raw`(?:\s[^<>]*|\/)?>`;
+const TAG_NAME = String.raw`[A-Za-z][\w:.-]*`;
+const TAG = String.raw`<\/?${TAG_NAME}${TAG_END}`;
+const ANY_TAG = new RegExp(String.raw`<\/?(${TAG_NAME})${TAG_END}`, 'g');
 
 // A sub- or superscript prints as part of the word it is attached to:
 // CO<sub>2</sub> is CO2, as the Unicode CO₂ a bibliography may hold reads
 // under NFKC. Its tags join under any namespace prefix, or chain of them
 // (<jats:sub>, or the <ns1:sub> a generic XML serialiser writes); any other
 // tag is a word break.
-const SCRIPT_TAG = /^(?:[A-Za-z][\w.-]*:)*(?:sub|sup|inf)$/i;
+const SCRIPT_NAME = String.raw`(?:[A-Za-z][\w.-]*:)*(?:sub|sup|inf)`;
+const SCRIPT_TAG = new RegExp(`^${SCRIPT_NAME}$`, 'i');
+
+// An XML serialiser indents what it prints, and Crossref hands IEEE and IOP
+// titles that way: "CO\n    <sub>2</sub>\n    laser polishing". A line break
+// (with its indentation) right before an opening script tag or right after a
+// closing one is that indentation, not the publisher's spacing, so it goes
+// and the script joins its word; a space the publisher typed beside the tag
+// stays. Each run of whitespace is read from its start only, so a long run is
+// read once.
+const SCRIPT_INDENTATION = new RegExp(
+  String.raw`(?<!\s)\s+(?=<${SCRIPT_NAME}${TAG_END})|(?<=<\/${SCRIPT_NAME}(?:\s[^<>]*)?>)\s+`,
+  'gi',
+);
+const withoutIndentation = (white: string): string => (/[\r\n]/.test(white) ? '' : white);
+
+const tagText = (_m: string, name: string): string => (SCRIPT_TAG.test(name) ? '' : ' ');
+
+/**
+ * `s` without comments and tags. A sub- or superscript tag goes without a
+ * trace and any other tag leaves a space. With `joinScripts` the indentation
+ * beside a script tag goes too, so the script joins its word.
+ */
+function withoutTags(s: string, joinScripts: boolean): string {
+  const bare = s.replace(/<!--[\s\S]*?-->/g, ' ');
+  return (joinScripts ? bare.replace(SCRIPT_INDENTATION, withoutIndentation) : bare).replace(ANY_TAG, tagText);
+}
 
 /**
  * `s` without HTML, JATS or MathML tags, comments and entities. Crossref titles
@@ -125,10 +175,7 @@ const SCRIPT_TAG = /^(?:[A-Za-z][\w.-]*:)*(?:sub|sup|inf)$/i;
  * behind such a tag is still read.
  */
 export function stripMarkup(s: string): string {
-  return decodeEntities(
-    s.replace(/<!--[\s\S]*?-->/g, ' ')
-      .replace(/<\/?([A-Za-z][\w:.-]*)(?:\s[^<>]*)?\/?>/g, (_m, name: string) => (SCRIPT_TAG.test(name) ? '' : ' ')),
-  );
+  return decodeEntities(withoutTags(s, true));
 }
 
 /**
@@ -147,18 +194,62 @@ function texScripts(s: string): string {
 const plain = (s: string): string => nfkcNormalize(stripMarkup(texScripts(s)));
 
 /**
+ * `title` as it is read, and on one line when that reads differently. A
+ * registry's pretty-printed title ("C\n  <sub>4</sub>\n  F\n  <sub>7</sub>\n  N") is
+ * the formula "C4F7N" with its indentation dropped. The library keeps the same
+ * title on one line ("C <sub>4</sub> F <sub>7</sub> N") and OpenAlex prints it
+ * "C 4 F 7 N", so an entry may hold it either way, and either way is the
+ * registry's title.
+ */
+function readings(title: string): string[] {
+  const line = oneLine(title);
+  return line !== title && tokens(line).join(' ') !== tokens(title).join(' ') ? [title, line] : [title];
+}
+
+// A retraction label's words, with `gap` standing wherever the text may hold
+// space between them.
+const retractionLabel = (gap: string): RegExp =>
+  new RegExp(String.raw`^${gap}*(?:retracted|withdrawn)(?:${gap}+article)?${gap}*[:：]\s*`, 'i');
+
+/**
  * "RETRACTED: …", "Retracted Article: …", "WITHDRAWN: …", in any case, after
  * any markup is stripped, as Elsevier, Springer and others relabel a retracted
  * work. A notice's own title ("Retraction: …", "Retraction notice to …") is
  * not a label and does not match. bin/lib/verify/retraction.ts reads the label
  * as a retraction.
  */
-export const RETRACTION_LABEL = /^\s*(?:retracted|withdrawn)(?:\s+article)?\s*[:：]\s*/i;
+export const RETRACTION_LABEL = retractionLabel(String.raw`\s`);
 
-/** `title` without a leading retraction label, so the label is not read as a title mismatch. */
+// A label cut from the title as it was printed: any markup or comment may stand
+// around its words, but not an entity, which only stripMarkup decodes. A tag
+// is read as TAG reads it.
+const MARKUP_OR_SPACE = String.raw`(?:\s|<!--(?:(?!-->)[\s\S])*-->|${TAG})`;
+const PRINTED_LABEL = retractionLabel(MARKUP_OR_SPACE);
+
+/**
+ * `title` without a leading retraction label, so the label is not read as a
+ * title mismatch. The rest of the title stays as it was printed, line breaks
+ * and sub- and superscript tags in it, because the comparison reads such a
+ * title two ways (with the registry's indentation dropped, and on one line)
+ * and a title that had been through stripMarkup has only the first. It is
+ * markup for the caller to strip: a closing tag that belonged to the label
+ * ("<i>RETRACTED:</i> A study") stays in front of what is left.
+ */
 export function withoutRetractionLabel(title: string): string {
-  const p = stripMarkup(title);
-  return RETRACTION_LABEL.test(p) ? p.replace(RETRACTION_LABEL, '') : title;
+  if (!RETRACTION_LABEL.test(stripMarkup(title))) return title;
+  const printed = title.replace(PRINTED_LABEL, '');
+  if (printed !== title) {
+    // A title that reads differently when read a second time (markup typed
+    // as character references, "&amp;amp;") was read twice over, once here
+    // and once by the comparison, and an entry matched it that way; it still
+    // is, by the path below.
+    const once = stripMarkup(printed);
+    if (stripMarkup(once) === once) return printed;
+  }
+  // A label that only reads as one once the entities are decoded, or a title
+  // typed twice over: the tags go and the line breaks stay, so a break beside
+  // a script tag is not told from the publisher's spacing.
+  return decodeEntities(withoutTags(title, false)).replace(RETRACTION_LABEL, '');
 }
 
 const GREEK: Readonly<Record<string, string>> = {
@@ -351,6 +442,85 @@ function titleNumbers(t: string[]): string {
   return t.map(wordKey).filter((k) => /^\d+$/.test(k)).sort().join(' ');
 }
 
+/**
+ * What a title's numbers amount to: how many it states of each value, and how
+ * many times it prints each word-and-number apart ("co" and "2" as "co2").
+ */
+type NumberTally = Map<string, { stated: number; joins: Map<string, number> }>;
+
+/**
+ * The numbers of a title by value, and the joined key of each one that stands
+ * right after a word that ends in a letter and is not a stopword: "CO 2",
+ * "Part II". A registry may print such a number inside the word ("CO2",
+ * "PartII"), and an entry may too. A number after a stopword or at the start
+ * ("from 2020", "2020 vision") is not part of any word's spelling.
+ */
+function numberTally(t: string[]): NumberTally {
+  const tally: NumberTally = new Map();
+  t.forEach((word, i) => {
+    const value = wordKey(word);
+    if (!/^\d+$/.test(value)) return;
+    const before = t[i - 1];
+    const counts = tally.get(value) ?? { stated: 0, joins: new Map<string, number>() };
+    counts.stated++;
+    if (before !== undefined && /\p{L}$/u.test(before) && !TITLE_STOPWORDS.has(before)) {
+      const key = wordKey(before + word);
+      counts.joins.set(key, (counts.joins.get(key) ?? 0) + 1);
+    }
+    tally.set(value, counts);
+  });
+  return tally;
+}
+
+/** How many words of `t` have each comparison key. */
+function keyCounts(t: string[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const key of t.map(wordKey)) counts.set(key, (counts.get(key) ?? 0) + 1);
+  return counts;
+}
+
+/**
+ * How many numbers of each value `x` sets apart from their word without `y`
+ * printing them inside it. `y` prints a number inside its word when it holds
+ * a word whose key is that of the number and the word before it ("co2" for
+ * "CO 2"), and each such word that `x` has no counterpart for ("co2" in `x`
+ * too is its own) accounts for one number.
+ */
+function setApartOnly(x: NumberTally, xWords: Map<string, number>, yWords: Map<string, number>): Map<string, number> {
+  const apart = new Map<string, number>();
+  for (const [value, { stated, joins }] of x) {
+    let inside = 0;
+    for (const [key, times] of joins) inside += Math.min(times, Math.max(0, (yWords.get(key) ?? 0) - (xWords.get(key) ?? 0)));
+    apart.set(value, stated - inside);
+  }
+  return apart;
+}
+
+/**
+ * Whether two titles whose words all match have the same numbers, or differ in
+ * them only because one prints a number apart from its word ("CO 2") and the
+ * other inside it ("CO2"). Tokens that differ ("CO2", "CO3") never reach this,
+ * as the alignment already counts them unmatched. The alignment also pairs a word
+ * and a numeral that follows it with the bare word when the word is long
+ * enough to forgive a slip ("annexin" and "v" with "annexin"), so the numbers
+ * are told apart here: each title's numbers that the other does not print
+ * inside a word of its own, the very word the two would make ("annexinv"),
+ * must be the same, value for value. Counting only what each title has left
+ * after the other's words are set aside is what keeps a number that is apart
+ * in one place and inside a word in another, once each way, from hiding a
+ * numeral that only one title has.
+ */
+function numbersAgree(a: string[], b: string[]): boolean {
+  const wa = keyCounts(a);
+  const wb = keyCounts(b);
+  const apartA = setApartOnly(numberTally(a), wa, wb);
+  const apartB = setApartOnly(numberTally(b), wb, wa);
+  for (const value of new Set([...apartA.keys(), ...apartB.keys()])) {
+    if ((apartA.get(value) ?? 0) !== (apartB.get(value) ?? 0)) return false;
+  }
+  return true;
+}
+
 /** The part of a title before its subtitle separator, when it has one of at least `minWords` words. */
 function mainTitle(title: string, minWords: number): string | null {
   const s = plain(title);
@@ -369,22 +539,24 @@ export function matchTitle(claimed: string, record: Pick<WorkRecord, 'title' | '
   // The record's whole titles. A subtitle kept in a field of its own
   // (Crossref, DataCite, Open Library) belongs to the whole title, so the
   // bare `title` is only the record's main title.
-  const recordTitles = [wholeTitle(record), ...(record.altTitles ?? [])];
+  const recordTitles = [wholeTitle(record), ...(record.altTitles ?? [])].flatMap(readings);
   // A one-word main title ("BERT") is too little to stand for a whole title
   // the entry cut short; the entry's own main title may be one word.
   const recordMains = [
-    ...(record.subtitle && tokens(record.title).length >= 2 ? [record.title] : []),
+    ...(record.subtitle && tokens(record.title).length >= 2 ? readings(record.title) : []),
     ...recordTitles.map((t) => mainTitle(t, 2)).filter((t): t is string => t !== null),
   ];
-  const claimedMain = mainTitle(claimed, 1);
   // The entry may leave out the record's subtitle (claimed against a record
   // main title), or the record may lack the entry's (the entry's main title
   // against a whole record title). Two different subtitles pair neither way.
-  const pairs: Array<[string, string]> = [
-    ...recordTitles.map((r): [string, string] => [claimed, r]),
-    ...recordMains.map((r): [string, string] => [claimed, r]),
-    ...(claimedMain ? recordTitles.map((r): [string, string] => [claimedMain, r]) : []),
-  ];
+  const pairs: Array<[string, string]> = readings(claimed).flatMap((c): Array<[string, string]> => {
+    const claimedMain = mainTitle(c, 1);
+    return [
+      ...recordTitles.map((r): [string, string] => [c, r]),
+      ...recordMains.map((r): [string, string] => [c, r]),
+      ...(claimedMain ? recordTitles.map((r): [string, string] => [claimedMain, r]) : []),
+    ];
+  });
   let best = 0;
   for (const [c, r] of pairs) {
     const tc = tokens(c);
@@ -393,7 +565,7 @@ export function matchTitle(claimed: string, record: Pick<WorkRecord, 'title' | '
     const { unmatched, content } = alignTitles(tc, tr);
     const score = content === 0 ? 1 : Math.max(0, 1 - unmatched / content);
     const sameNumbers = titleNumbers(tc) === titleNumbers(tr);
-    if (unmatched === 0 && sameNumbers) return { ok: true, score: 1 };
+    if (unmatched === 0 && numbersAgree(tc, tr)) return { ok: true, score: 1 };
     // A number mismatch caps the score: the words alone may all agree.
     best = Math.max(best, sameNumbers ? score : Math.min(score, 0.5));
   }
@@ -407,10 +579,11 @@ export function matchTitle(claimed: string, record: Pick<WorkRecord, 'title' | '
  * learning" is not "Deep learning: a review".
  */
 export function sameWholeTitle(a: string, b: string): boolean {
-  const ta = tokens(withoutRetractionLabel(a));
-  const tb = tokens(withoutRetractionLabel(b));
-  if (ta.length === 0 || tb.length === 0) return false;
-  return alignTitles(ta, tb).unmatched === 0 && titleNumbers(ta) === titleNumbers(tb);
+  const theirs = readings(withoutRetractionLabel(b)).map(tokens).filter((tb) => tb.length > 0);
+  return readings(withoutRetractionLabel(a)).some((ra) => {
+    const ta = tokens(ra);
+    return ta.length > 0 && theirs.some((tb) => alignTitles(ta, tb).unmatched === 0 && numbersAgree(ta, tb));
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -965,7 +1138,7 @@ export function matchWork(claimed: ClaimedWork, record: WorkRecord): WorkMatch {
 
   const title = matchTitle(claimed.title, record);
   if (!title.ok) {
-    const theirs = plain(wholeTitle(record));
+    const theirs = plain(oneLine(wholeTitle(record)));
     problems.push(`the title is not the one ${record.registry} gives ("${theirs}")`);
   }
 
