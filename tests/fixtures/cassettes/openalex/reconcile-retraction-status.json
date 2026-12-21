@@ -1,0 +1,107 @@
+[
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works/doi:10.1177/10783903261498826?select=id,doi,title,is_retracted",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W7249844077",
+      "doi": "https://doi.org/10.1177/10783903261498826",
+      "title": "Cognitive Behavioral Therapy for Insomnia Essentials: A Brief Introduction for Advanced Practice Registered Nurses",
+      "is_retracted": false
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works/doi:10.1007/s13209-025-00324-x?select=id,doi,title,is_retracted",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W7127104676",
+      "doi": "https://doi.org/10.1007/s13209-025-00324-x",
+      "title": "Economic policy and psychological violence: the hidden costs of Spain’s minimum wage reform",
+      "is_retracted": false
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works/doi:10.5692/clinicalneurol.50.1066?select=id,doi,title,is_retracted",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W2332196287",
+      "doi": "https://doi.org/10.5692/clinicalneurol.50.1066",
+      "title": "The state of neurological medical services in the suburbs of Tokyo: The difference between urban regions and rural districts",
+      "is_retracted": false
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works/doi:10.5692/clinicalneurol.50.1063?select=id,doi,title,is_retracted",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W2318471787",
+      "doi": "https://doi.org/10.5692/clinicalneurol.50.1063",
+      "title": "Regional disparities on medical care for neurological diseases in Aomori prefecture",
+      "is_retracted": false
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works/doi:10.1016/j.jped.2026.101659?select=id,doi,title,is_retracted",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W7246064669",
+      "doi": "https://doi.org/10.1016/j.jped.2026.101659",
+      "title": "Obesogenic environments in early life: ultra-processed foods, behavioral programming and health trajectories.",
+      "is_retracted": false
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works/doi:10.3779/j.issn.1009-3419.2012.09.10?select=id,doi,title,is_retracted",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W2103593502",
+      "doi": "https://doi.org/10.3779/j.issn.1009-3419.2012.09.10",
+      "title": "Targeting the signaling pathways in cancer therapy",
+      "is_retracted": false
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works/doi:10.13345/j.cjb.220649?select=id,doi,title,is_retracted",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W4386705452",
+      "doi": "https://doi.org/10.13345/j.cjb.220649",
+      "title": "Innovation of key technologies in fermentative production of L-glutamate and industrial application",
+      "is_retracted": false
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  }
+]

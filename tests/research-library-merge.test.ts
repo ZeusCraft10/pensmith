@@ -21,6 +21,8 @@ import { parseBibForPass1 } from '../bin/lib/verify/pass1.js';
 import { emptyLibrary, groupCandidates, importBibliography, mergeCandidates } from '../bin/lib/library.js';
 import { candidateFromArxiv } from '../bin/lib/sources/arxiv.js';
 import { candidateFromCrossref } from '../bin/lib/sources/crossref.js';
+import * as openalex from '../bin/lib/sources/openalex.js';
+import * as pubmed from '../bin/lib/sources/pubmed.js';
 import type { SourceCandidate } from '../bin/lib/schemas/source-candidate.js';
 
 /** Run research with no model for the rest of test `t`: the source evaluator, a model call, then keeps every candidate. */
@@ -368,4 +370,73 @@ test('an author is the same author whether a record keeps the particle in the fa
   // A different author with a similar family is still another author.
   const other: SourceCandidate = { ...preprint, names: [{ family: 'Bergman', given: 'Hans' }], authors: ['Bergman, Hans'] };
   assert.equal(groupCandidates([published, other]).works.length, 2);
+});
+
+// ---------------------------------------------------------------------------
+// Pass 1 compares an entry with the record the DOI's registry holds. When the
+// sources' answers for one DOI are merged, the preferred source's text of the
+// work used to stand whole, so a work OpenAlex or PubMed was preferred for
+// was stored with that source's title and journal spelling and called
+// MIS-CITED. The registry's own record is the work's text when the preferred
+// record prints the same DOI; everything only the source knows stays.
+// (tests/fixtures/cassettes/{crossref,openalex,pubmed}/reconcile-*.json)
+// ---------------------------------------------------------------------------
+
+const NEUMARK_DOI = '10.1177/001979399204600105';
+const KING_DOI = '10.1177/10783903261498826';
+
+test('a work whose preferred record is OpenAlex\'s is stored with the registry\'s title, people and journal, whichever answered first', async () => {
+  const crossref = candidateFromCrossref(crossrefWorks('reconcile-works').find((w) => w.DOI === NEUMARK_DOI)!)!;
+  const alex = await openalex.fetchById(`doi:${NEUMARK_DOI}`);
+  assert.ok(alex);
+  assert.equal(alex.container_title, 'Industrial and Labor Relations Review', 'OpenAlex\'s own spelling');
+  for (const order of [[alex, crossref], [crossref, alex]]) {
+    const { works } = groupCandidates(order, ['openalex', 'crossref']);
+    assert.equal(works.length, 1);
+    const w = works[0]!;
+    assert.equal(w.source, 'openalex', 'the preferred source still names the work');
+    assert.equal(w.id, alex.id);
+    assert.equal(w.doi, NEUMARK_DOI);
+    assert.equal(w.title, crossref.title);
+    assert.deepEqual(w.authors, crossref.authors);
+    assert.equal(w.year, crossref.year);
+    assert.equal(w.container_title, 'ILR Review');
+    assert.deepEqual(w.merged_from?.map((m) => m.source), ['crossref'], 'the registry\'s record is named as merged in');
+  }
+});
+
+test('the registry\'s text replaces the source\'s, and what only the source knows stays: identifiers, abstract and open-access link', async () => {
+  const crossref = candidateFromCrossref(crossrefWorks('reconcile-works').find((w) => w.DOI === KING_DOI)!)!;
+  const record = await pubmed.fetchById('43155415');
+  assert.ok(record);
+  assert.equal(record.doi, KING_DOI);
+  const held: SourceCandidate = { ...record, abstract: 'An abstract only PubMed holds.', oa_pdf_url: 'https://example.org/king.pdf' };
+  for (const order of [[held, crossref], [crossref, held]]) {
+    const w = groupCandidates(order, ['pubmed', 'crossref']).works[0]!;
+    assert.equal(w.source, 'pubmed');
+    assert.equal(w.title, crossref.title, 'Crossref\'s title, without PubMed\'s "[Formula: see text]"');
+    assert.equal(w.pmid, '43155415');
+    assert.equal(w.doi, KING_DOI);
+    assert.equal(w.abstract, 'An abstract only PubMed holds.');
+    assert.equal(w.oa_pdf_url, 'https://example.org/king.pdf');
+    const lib = emptyLibrary();
+    mergeCandidates(lib, order, AT, { preference: ['pubmed', 'crossref'] });
+    assert.equal(lib.entries.length, 1);
+    assert.equal(lib.entries[0]!.title, crossref.title);
+    assert.equal(lib.entries[0]!.abstract, 'An abstract only PubMed holds.');
+  }
+});
+
+test('control: an arXiv record that only names the journal\'s DOI keeps its own title, and prints no DOI of the journal\'s', () => {
+  // The preprint is the preferred record and prints no DOI (the submitter's is a claim): the
+  // registry's record is the journal version's, not the preprint's, and does not replace it.
+  const crossref = deepLearning();
+  const preprint = arxivWork('Deep learning: a preprint', ['Yann LeCun']);
+  for (const order of [[preprint, crossref], [crossref, preprint]]) {
+    const w = groupCandidates(order, ['arxiv', 'crossref']).works[0]!;
+    assert.equal(w.source, 'arxiv');
+    assert.equal(w.title, 'Deep learning: a preprint');
+    assert.equal(w.doi, undefined);
+    assert.deepEqual(w.authors, preprint.authors);
+  }
 });

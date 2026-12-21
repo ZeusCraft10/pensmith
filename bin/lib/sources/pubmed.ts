@@ -62,16 +62,31 @@ function parseYear(pubdate: string | undefined): number | undefined {
   return y >= 1800 && y <= 2100 ? y : undefined;
 }
 
+// PubMed prints "[Formula: see text]" where a title holds a formula it cannot
+// set, and keeps its full stop after it. Crossref has the formula itself, and a
+// reference list has no use for the marker.
+const FORMULA_MARKER = /\s*\[Formula: see text\](?=\.?$)/;
+
 /**
- * The article's title, and the English translation PubMed gives in its place
- * for an article in another language (in brackets, which are dropped), when
- * it has the original title to give instead.
+ * The article's title as PubMed prints it, without the marker of a formula.
+ * An article not in English has PubMed's English translation in brackets in
+ * its place ("[Validation of SHI Claims Data …]."): when it also has the title
+ * the article was published under, that is the title and the translation is
+ * kept as an alternative one; otherwise the translation is all there is, and
+ * its brackets are PubMed's sign of a translation, not part of the title.
  */
 function titlesOf(rec: PubmedRecord): { title: string; translation?: string } {
-  const title = String(rec.title ?? '').trim();
+  const printed = String(rec.title ?? '').trim();
   const own = String(rec.vernaculartitle ?? '').trim();
-  const translated = /^\[([\s\S]+)\]\.?$/.exec(title);
-  return translated && own ? { title: own, translation: translated[1]!.trim() } : { title };
+  const translated = /^\[([\s\S]+)\](\.?)$/.exec(printed);
+  if (translated && own) return { title: withoutFormulaMarker(own), translation: translated[1]!.trim() };
+  return { title: withoutFormulaMarker(translated ? `${translated[1]!.trim()}${translated[2]}` : printed) };
+}
+
+/** `title` without a trailing formula marker, unless that leaves no word. */
+function withoutFormulaMarker(title: string): string {
+  const bare = title.replace(FORMULA_MARKER, '');
+  return /[\p{L}\p{N}]/u.test(bare) ? bare : title;
 }
 
 /** The article ID of type `idtype` ('doi', 'pmc'), or undefined. */
