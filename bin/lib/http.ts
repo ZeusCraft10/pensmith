@@ -76,6 +76,7 @@
 // sent. An answer from the cache asks nobody and leaves no line.
 
 import { request, getGlobalDispatcher, EnvHttpProxyAgent, Pool, type Dispatcher } from 'undici';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
 import { lookup as dnsLookup } from 'node:dns/promises';
 import type { LookupFunction } from 'node:net';
@@ -757,6 +758,13 @@ export interface FetchOptions {
   /** Override the per-source TTL. */
   cacheTtlMs?: number;
   /**
+   * The answer carries a work's retraction status (Crossref's `updated-by`,
+   * PubMed's publication type, a "RETRACTED:" title). Inside
+   * withFreshRetractionStatus such an answer is read from the cache only when
+   * this process saved it.
+   */
+  carriesRetractionStatus?: boolean;
+  /**
    * Per-attempt timeout, default 30_000. The response headers must arrive within
    * it, counting connection and proxy tunnel setup, and the body may not go
    * quiet for longer than it.
@@ -798,6 +806,21 @@ const TTL_MS_BY_SOURCE: Record<HttpSource, number> = {
   semanticscholar: 7 * ONE_DAY_MS,
   generic: 1 * ONE_DAY_MS,
 };
+// Set while the check before an export runs (withFreshRetractionStatus).
+const freshRetractionStatus = new AsyncLocalStorage<true>();
+
+/**
+ * Run `fn` with the requests that carry a work's retraction status
+ * (FetchOptions.carriesRetractionStatus) asked of the registry again, whatever
+ * the cache holds from an earlier run. The registry's answer is still saved, so
+ * a second check in the same run reuses it, and the rate limits are spent once
+ * per work. Verify does not run in this scope: it keeps the short cache, and
+ * only the last check before an export reads status fresh.
+ */
+export function withFreshRetractionStatus<T>(fn: () => Promise<T>): Promise<T> {
+  return freshRetractionStatus.run(true, fn);
+}
+
 // WR-07 (cross-AI review): 404 responses are cached so the verifier doesn't
 // re-fetch obvious negatives on every pass. But a "not found" verdict at
 // crossref/openalex can flip to "found" as soon as the publisher's
@@ -976,7 +999,7 @@ function isValidCacheEnvelope(parsed: unknown): parsed is CacheEnvelope {
   return true;
 }
 
-async function readCache(key: string, ttlMs: number): Promise<HttpResponse | null> {
+async function readCache(key: string, ttlMs: number, savedSinceMs?: number): Promise<HttpResponse | null> {
   const file = path.join(pensmithHttpCacheDir(), `${key}.json`);
   let raw: string;
   try {
@@ -1007,6 +1030,7 @@ async function readCache(key: string, ttlMs: number): Promise<HttpResponse | nul
   const effectiveTtlMs =
     envelope.response.status === 404 ? Math.min(ttlMs, NEGATIVE_RESPONSE_TTL_MS) : ttlMs;
   if (!Number.isFinite(ageMs) || ageMs < 0 || ageMs > effectiveTtlMs) return null;
+  if (savedSinceMs !== undefined && new Date(envelope.savedAt).getTime() < savedSinceMs) return null;
   const out: HttpResponse = {
     status: envelope.response.status,
     headers: envelope.response.headers,
@@ -1306,7 +1330,10 @@ export async function fetch(url: string, opts: FetchOptions = {}): Promise<HttpR
 
   // --- 1. Cache short-circuit (GET only, opt-in) ---
   if (method === 'GET' && !opts.noCache) {
-    const cached = await readCache(key, ttlMs);
+    // Before an export a retraction status is read from an answer this process
+    // saved, never from an earlier run's: a work can be retracted in between.
+    const savedSinceMs = opts.carriesRetractionStatus && freshRetractionStatus.getStore() ? performance.timeOrigin : undefined;
+    const cached = await readCache(key, ttlMs, savedSinceMs);
     if (cached) return cached;
   }
 

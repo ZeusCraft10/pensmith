@@ -166,10 +166,12 @@ export const RETRACTION_STATUS_TTL_MS = 24 * 3_600_000;
 
 /**
  * The request options of every lookup whose answer feeds the retraction reader
- * (verify/retraction.ts): the short cache. An answer that carries no retraction
- * status, arXiv's or Open Library's, keeps its week.
+ * (verify/retraction.ts): the short cache, and the mark that lets the check
+ * before an export ask the registry again (withFreshRetractionStatus). An
+ * answer that carries no retraction status, arXiv's or Open Library's, keeps
+ * its week.
  */
-export const RETRACTION_STATUS_FETCH = { cacheTtlMs: RETRACTION_STATUS_TTL_MS } as const;
+export const RETRACTION_STATUS_FETCH = { cacheTtlMs: RETRACTION_STATUS_TTL_MS, carriesRetractionStatus: true } as const;
 
 /** No answer from `registry`, and why. */
 export const unavailable = (registry: RegistryName, detail: string): Lookup => ({ kind: 'unavailable', registry, detail });

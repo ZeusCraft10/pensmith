@@ -27,6 +27,7 @@ import { readOutline } from './outline-read.js';
 import { readCompileManifest, type ManifestSection } from './compile-manifest.js';
 import { isPlaceholderText } from './placeholder.js';
 import { isOfflineMode } from './network-mode.js';
+import { withFreshRetractionStatus } from './http.js';
 import { parseBibForPass1, pass1CitedKeys, readBibText, type Bib } from './verify/pass1.js';
 import { readAcknowledgements, type Acknowledgement } from './verify/acknowledgements.js';
 import { checkCitationsAndQuotes } from './verify/check-text.js';
@@ -232,7 +233,9 @@ export async function recheckExportText(
   const manifest = readCompileManifest(paperRoot);
   const sections = manifest.ok ? manifest.manifest.sections : [];
   const acknowledgements = paperAcknowledgements(paperRoot, sections);
-  const checked = await checkCitationsAndQuotes(text, { bib, acknowledgements, pass3: opts.pass3 !== false });
+  // The last check before an export reads each work's retraction status from
+  // the registry, not from an earlier run's cached answer.
+  const checked = await withFreshRetractionStatus(() => checkCitationsAndQuotes(text, { bib, acknowledgements, pass3: opts.pass3 !== false }));
   const reasons = blockingReasons([...checked.pass1, ...checked.pass3], label);
   if (reasons.length > 0 && isOfflineMode() && checked.pass1.some((r) => r.verdict === 'UNRESOLVED')) {
     reasons.push('done checks every citation against the registries before it exports, and the network is off (offline / --dry-run) — run it with network access');

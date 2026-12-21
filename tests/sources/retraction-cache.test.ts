@@ -12,14 +12,16 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { _resetBucketsForTest } from '../../bin/lib/http.js';
+import { _resetBucketsForTest, withFreshRetractionStatus } from '../../bin/lib/http.js';
 import { lookupArxiv } from '../../bin/lib/sources/arxiv.js';
+import { lookupDoi as crossrefLookup } from '../../bin/lib/sources/crossref.js';
+import { lookupRetraction } from '../../bin/lib/sources/openalex.js';
 import { lookupDoi as dataciteLookup } from '../../bin/lib/sources/datacite.js';
 import { lookupDoi as doiOrgLookup } from '../../bin/lib/sources/doi-content.js';
 import { lookupPmid } from '../../bin/lib/sources/pubmed.js';
 import type { Lookup } from '../../bin/lib/sources/work-record.js';
 import { describeSignal, recordRetraction } from '../../bin/lib/verify/retraction.js';
-import { ageHttpCache, DAY_MS } from '../lib/http-cache-age.js';
+import { ageHttpCache, BEFORE_THIS_RUN_MS, DAY_MS } from '../lib/http-cache-age.js';
 import { ATOM_HEADERS, JSON_HEADERS, useMockRegistries } from '../lib/mock-registries.js';
 
 const agent = useMockRegistries('pensmith-retraction-cache-');
@@ -163,4 +165,102 @@ test('arXiv: an answer two days old is still served, since an arXiv record carri
   await ageHttpCache(2 * DAY_MS);
   found(await lookupArxiv(id));
   assert.equal(asked, 1);
+});
+
+// ---- the check before an export reads status fresh ----
+
+const CROSSREF_DOI = '10.5555/crossref.scope';
+
+/** Crossref answers the DOI with `state.updatedBy` as the work's notices, which a test may change, and counts its requests. */
+function crossrefHolds(state: { updatedBy: Array<Record<string, unknown>>; asked: number }): void {
+  agent().get('https://api.crossref.org')
+    .intercept({ path: (p) => p.startsWith(`/works/${encodeURIComponent(CROSSREF_DOI)}`), method: 'GET' })
+    .reply(() => {
+      state.asked += 1;
+      return {
+        statusCode: 200,
+        data: JSON.stringify({ status: 'ok', message: {
+          DOI: CROSSREF_DOI, type: 'journal-article', title: ['Marsh Carbon'], author: [{ family: 'Roe', given: 'Jane' }],
+          'container-title': ['Journal of Fixtures'], issued: { 'date-parts': [[2020]] },
+          ...(state.updatedBy.length > 0 ? { 'updated-by': state.updatedBy } : {}),
+        } }),
+        responseOptions: { headers: JSON_HEADERS },
+      };
+    })
+    .persist();
+}
+
+const RETRACTION = [{ DOI: '10.5555/crossref.scope.notice', type: 'retraction', label: 'Retraction', source: 'retraction-watch' }];
+
+test('a lookup read for an export asks the registry again for an answer an earlier run cached an hour ago, and an ordinary lookup does not', async () => {
+  const state = { updatedBy: [] as Array<Record<string, unknown>>, asked: 0 };
+  crossrefHolds(state);
+  assert.deepEqual(signals(await crossrefLookup(CROSSREF_DOI)), []);
+  await ageHttpCache(BEFORE_THIS_RUN_MS());
+  state.updatedBy = RETRACTION;
+
+  // Within the day an ordinary lookup (verify) reuses the answer.
+  assert.deepEqual(signals(await crossrefLookup(CROSSREF_DOI)), [], 'the answer an hour old is reused');
+  assert.equal(state.asked, 1);
+
+  const fresh = await withFreshRetractionStatus(() => crossrefLookup(CROSSREF_DOI));
+  assert.match(signals(fresh).join(), /Retraction, notice 10\.5555\/crossref\.scope\.notice/);
+  assert.equal(state.asked, 2, 'the registry was asked again');
+});
+
+test('a lookup read for an export reuses what this run saved, so a work is asked once however many times the export checks it', async () => {
+  const state = { updatedBy: [] as Array<Record<string, unknown>>, asked: 0 };
+  crossrefHolds(state);
+  await withFreshRetractionStatus(async () => {
+    await crossrefLookup(CROSSREF_DOI);
+    await crossrefLookup(CROSSREF_DOI);
+  });
+  assert.equal(state.asked, 1);
+});
+
+test('a lookup read for an export keeps an answer that carries no retraction status: arXiv is not asked again', async () => {
+  const id = '1811.00002';
+  let asked = 0;
+  agent().get('https://export.arxiv.org')
+    .intercept({ path: (p) => p === `/api/query?id_list=${encodeURIComponent(id)}`, method: 'GET' })
+    .reply(() => {
+      asked += 1;
+      return { statusCode: 200, data: ARXIV_FEED(id), responseOptions: { headers: ATOM_HEADERS } };
+    })
+    .persist();
+  found(await lookupArxiv(id));
+  await ageHttpCache(BEFORE_THIS_RUN_MS());
+  await withFreshRetractionStatus(async () => found(await lookupArxiv(id)));
+  assert.equal(asked, 1);
+});
+
+test('PubMed is asked again inside the scope, and what the scope saved an ordinary lookup after it reuses', async () => {
+  const state = { pubtype: ['Journal Article'], asked: 0 };
+  pubmedHolds(state);
+  await lookupPmid(PMID);
+  await ageHttpCache(BEFORE_THIS_RUN_MS());
+  state.pubtype = ['Journal Article', 'Retracted Publication'];
+  _resetBucketsForTest();
+  const inScope = await withFreshRetractionStatus(() => lookupPmid(PMID));
+  assert.deepEqual(signals(inScope), ['a Retracted Publication (per PubMed)']);
+  assert.equal(state.asked, 2);
+  await lookupPmid(PMID);
+  assert.equal(state.asked, 2, 'the answer the scope saved is this run\'s');
+});
+
+test('OpenAlex\'s answer about a retraction is read fresh too: a work it listed as not retracted an hour before an earlier run, and lists as retracted now', async () => {
+  const state = { retracted: false, asked: 0 };
+  agent().get('https://api.openalex.org')
+    .intercept({ path: (p) => p.startsWith('/works/doi:'), method: 'GET' })
+    .reply(() => {
+      state.asked += 1;
+      return { statusCode: 200, data: JSON.stringify({ id: 'https://openalex.org/W1', is_retracted: state.retracted }), responseOptions: { headers: JSON_HEADERS } };
+    })
+    .persist();
+  assert.deepEqual(await lookupRetraction('10.5555/openalex.scope'), { kind: 'found', retracted: false });
+  await ageHttpCache(BEFORE_THIS_RUN_MS());
+  state.retracted = true;
+  assert.deepEqual(await lookupRetraction('10.5555/openalex.scope'), { kind: 'found', retracted: false }, 'an ordinary lookup reuses the answer');
+  assert.deepEqual(await withFreshRetractionStatus(() => lookupRetraction('10.5555/openalex.scope')), { kind: 'found', retracted: true });
+  assert.equal(state.asked, 2);
 });

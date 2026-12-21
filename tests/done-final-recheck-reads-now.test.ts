@@ -20,9 +20,11 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { doneCommand } from '../bin/cli/done.js';
 import { __setTaskRunnerForTest } from '../bin/lib/exporter.js';
+import { recheckExportText } from '../bin/lib/export-gate.js';
 import { answerGate, readGate } from '../bin/lib/gates.js';
 import { sha256 } from '../bin/lib/verify/verification-record.js';
 import { compiledPaper } from './lib/export-fixture.js';
+import { ageHttpCache, BEFORE_THIS_RUN_MS } from './lib/http-cache-age.js';
 import { JSON_HEADERS, useMockRegistries } from './lib/mock-registries.js';
 import { textPdf } from './lib/pdf-fixture.js';
 
@@ -49,11 +51,16 @@ interface CrossrefWork {
   updatedBy?: Array<Record<string, unknown>>;
 }
 
-/** Crossref holds `works`, OpenAlex lists none of them as retracted, and the plagiarism search finds nothing. */
-function registries(works: CrossrefWork[], oaPdf?: string): void {
+/**
+ * Crossref holds `works`, OpenAlex lists none of them as retracted, and the
+ * plagiarism search finds nothing. Each Crossref request for a work is added to
+ * `asked` as its DOI.
+ */
+function registries(works: CrossrefWork[], oaPdf?: string, asked: string[] = []): void {
   agent().get('https://api.crossref.org').intercept({ path: () => true, method: 'GET' }).reply((opts) => {
     const path = decodeURIComponent(String(opts.path)).toLowerCase();
     const w = works.find((x) => path.startsWith(`/works/${x.doi.toLowerCase()}`));
+    if (w) asked.push(w.doi);
     if (!w) return { statusCode: 404, data: 'Resource not found.', responseOptions: { headers: { 'content-type': 'text/plain' } } };
     return {
       statusCode: 200,
@@ -264,4 +271,86 @@ test('done: a retracted work every citing section acknowledged exports from FINA
   assert.equal(r.exitCode, undefined, r.out);
   assert.match(r.out, /pensmith done: exported /);
   assert.ok(existsSync(join(root, '.paper', 'export', 'FINAL.md')));
+});
+
+// ---- a retraction filed after an earlier check's answers were cached ----
+
+const R_DOI = '10.5555/filed.later';
+const R_BIB = `@article{roe2020,\n  title = {Reef Growth Under Warming},\n  author = {Roe, Jane},\n  journal = {Journal of Fixtures},\n  year = {2020},\n  doi = {${R_DOI}}\n}\n`;
+const RETRACTION_NOTICE = {
+  DOI: '10.5555/filed.later.notice', type: 'retraction', label: 'Retraction', source: 'retraction-watch',
+  updated: { 'date-parts': [[2026, 12, 18]], 'date-time': '2026-12-18T00:00:00Z', timestamp: 1797552000000 },
+};
+
+/**
+ * A paper that cites one Crossref work, which Crossref lists as not retracted,
+ * and a check of its compiled text that an earlier run made, an hour before
+ * this process started: the answers of Crossref and OpenAlex are in the cache.
+ */
+async function citingPaperChecked(): Promise<{ root: string; work: CrossrefWork; asked: string[] }> {
+  const work: CrossrefWork = { doi: R_DOI, title: 'Reef Growth Under Warming', family: 'Roe', given: 'Jane', year: 2020 };
+  const root = await compiledPaper({
+    sections: [{ slug: 'results', title: 'Results', draft: 'Reef growth slowed under warming [@roe2020].\n', sources: ['roe2020'] }],
+    bib: R_BIB,
+  });
+  const asked: string[] = [];
+  registries([work], undefined, asked);
+  const compiled = readFileSync(join(root, '.paper', 'DRAFT.md'), 'utf8');
+  const earlier = await recheckExportText(root, compiled, { label: '.paper/DRAFT.md' });
+  assert.equal(earlier.blocked, false, earlier.reasons.join('\n'));
+  assert.deepEqual(asked, [R_DOI], 'the earlier check asked Crossref');
+  assert.ok(await ageHttpCache(BEFORE_THIS_RUN_MS()) > 0, 'the earlier check left answers in the cache');
+  asked.length = 0;
+  return { root, work, asked };
+}
+
+const keepText = (draft: string): string => draft;
+
+test('done: a retraction Crossref filed after the earlier check\'s answer was cached, an hour before, blocks the export', async () => {
+  const { root, work } = await citingPaperChecked();
+  work.updatedBy = [RETRACTION_NOTICE];
+  const r = await runDone(root, keepText);
+  assert.equal(r.exitCode, 2, r.out);
+  assert.match(r.out, /BLOCKED — export refused \(a citation or quotation in the text being exported does not pass when checked again\)/);
+  assert.match(r.out, /\.paper\/DRAFT\.md: citation \[@roe2020\] is RETRACTED/);
+  assert.ok(!existsSync(join(root, '.paper', 'export')), 'nothing may be exported');
+});
+
+test('done: a cited work read fresh at the export is asked of Crossref once in the run, for the compiled text and again for FINAL.md', async () => {
+  const { root, asked } = await citingPaperChecked();
+  const r = await runDone(root, (draft) => draft.replace('slowed', 'fell'));
+  assert.equal(r.exitCode, undefined, r.out);
+  assert.match(r.out, /pensmith done: exported /);
+  assert.deepEqual(asked, [R_DOI], 'one request for the work, from the check of the compiled text; the check of FINAL.md reuses it');
+  assert.match(readFileSync(join(root, '.paper', 'export', 'FINAL.md'), 'utf8'), /Reef growth fell under warming/, 'the humanized text was checked and exported');
+});
+
+test('done: a work cited only by its PubMed ID, which PubMed marks as retracted after the earlier check\'s answer was cached, blocks the export', async () => {
+  const pmid = '31000009';
+  const esummary = (pubtype: string[]): string => JSON.stringify({
+    result: { uids: [pmid], [pmid]: {
+      uid: pmid, title: 'Tidal Heating in Icy Moons.', pubdate: '2019 Mar', source: 'Icarus', fulljournalname: 'Icarus',
+      authors: [{ name: 'Roe J', authtype: 'Author' }], pubtype, articleids: [{ idtype: 'pubmed', idtypen: 1, value: pmid }],
+    } },
+  });
+  const root = await compiledPaper({
+    sections: [{ slug: 'results', title: 'Results', draft: 'Heating in icy moons is tidal [@roe2019].\n', sources: ['roe2019'] }],
+    bib: `@article{roe2019,\n  title = {Tidal Heating in Icy Moons},\n  author = {Roe, Jane},\n  journal = {Icarus},\n  year = {2019},\n  pmid = {${pmid}}\n}\n`,
+  });
+  registries([]);
+  let pubtype = ['Journal Article'];
+  agent().get('https://eutils.ncbi.nlm.nih.gov')
+    .intercept({ path: (p) => p.startsWith('/entrez/eutils/esummary.fcgi?') && p.includes(`id=${pmid}&`), method: 'GET' })
+    .reply(() => ({ statusCode: 200, data: esummary(pubtype), responseOptions: { headers: JSON_HEADERS } }))
+    .persist();
+  const compiled = readFileSync(join(root, '.paper', 'DRAFT.md'), 'utf8');
+  const earlier = await recheckExportText(root, compiled, { label: '.paper/DRAFT.md' });
+  assert.equal(earlier.blocked, false, earlier.reasons.join('\n'));
+  assert.ok(await ageHttpCache(BEFORE_THIS_RUN_MS()) > 0, 'the earlier check left PubMed\'s answer in the cache');
+  pubtype = ['Journal Article', 'Retracted Publication'];
+  const r = await runDone(root, keepText);
+  assert.equal(r.exitCode, 2, r.out);
+  assert.match(r.out, /\.paper\/DRAFT\.md: citation \[@roe2019\] is RETRACTED/);
+  assert.match(r.out, /a Retracted Publication \(per PubMed\)/);
+  assert.ok(!existsSync(join(root, '.paper', 'export')), 'nothing may be exported');
 });
