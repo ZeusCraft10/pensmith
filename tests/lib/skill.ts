@@ -155,5 +155,8 @@ export function shellSplit(text: string): string[] {
  */
 export function throughTheShell(args: string[]): string[] {
   if (args.length !== 4 || args[0] !== 'gate' || args[1] !== 'answer') return args;
-  return shellSplit(gateAnswerText(args[2]!, args[3]!).slice(`${SHORTHAND} `.length));
+  const text = gateAnswerText(args[2]!, args[3]!);
+  // A POSIX shell is not assumed on a Windows runner: the text the skill writes is still checked there.
+  if (process.platform === 'win32') return args;
+  return shellSplit(text.slice(`${SHORTHAND} `.length));
 }
