@@ -43,6 +43,8 @@ coverage/
 .env
 .env.local
 *.log
+# The committed recording of a real session keeps the two logs the paper wrote (ACTIONS.log, EGRESS.log).
+!tests/fixtures/loop-run/*.log
 .claude/
 .planning/graphs/
 graphify-out/

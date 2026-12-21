@@ -390,7 +390,9 @@ export function checkLoop({ messages, actions, egress }) {
   const answerRefused = denials.find((d) => d.tool_name === 'Write' && /\/\.paper\/work\//.test(pathKey(touched(d.tool_input ?? {})[0])));
   if (answerRefused && !(actions ?? []).some((l) => l.event === 'accepted')) warnings.push('the worker\'s Write of its answer was refused and no answer was accepted: a permission rule on the machine may be the cause');
 
-  const started = messages.filter((m) => m.type === 'system' && m.subtype === 'task_started');
+  // Only an agent the session started counts: a command it left running in the background is a task too, and its `task_started` is not an agent's.
+  const agentIds = new Set(starts.map((c) => c.id));
+  const started = messages.filter((m) => m.type === 'system' && m.subtype === 'task_started' && agentIds.has(m.tool_use_id));
   const facts = {
     messages: messages.length,
     results: results.length,

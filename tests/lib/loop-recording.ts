@@ -1,25 +1,32 @@
-// tests/lib/loop-recording.ts — a recording of the `loop` case for the checker
-// of scripts/tier1-e2e.mjs to read, made without a model.
+// tests/lib/loop-recording.ts — recordings of the `loop` case for the checker
+// of scripts/tier1-e2e.mjs to read. There are two, and the difference between
+// them is the point of this file's header:
 //
-// The two halves are not alike, and the difference is the point of this file's
-// header:
-//
-//   - the PAPER half is real: ACTIONS.log and EGRESS.log are what the
-//     engine wrote when tests/lib/tier1-sim.ts played the skill against the
-//     bundle the plugin ships (the drafter issued, the worker's answer taken
-//     in through the plugin's own guard, `verify` run);
-//   - the STREAM half is SYNTHETIC: a session's transcript is written here from
-//     the steps the simulator took, in the shape the recorded streams of
-//     Claude Code 2.1.341 have (docs/plans/phase-2-inputs/): `assistant` and
-//     `user` messages with `tool_use` and `tool_result` blocks, an agent's
-//     messages naming the Agent call in `parent_tool_use_id`, `system`
-//     `task_started` and `task_notification`, and a closing `result`. No
-//     model wrote it. Replace it with the stream a real `--case loop` run
-//     saves (`--out`) when there is one.
+//   - the REAL one is tests/fixtures/loop-run/: the files a real
+//     `--case loop` run saved (`--out`), reduced to what the checker reads and
+//     cleaned of anything that names the run or the machine (the README there
+//     says how). A real session wrote its stream (Claude Code 2.1.353, a
+//     headless `claude -p`, an agent started in the background) and the real
+//     engine wrote its two logs. `readLoopRun` reads it. It is frozen: a
+//     change to the engine's log lines does not reach it.
+//   - the SIMULATED one is made here, for what the real one cannot give. Its
+//     PAPER half is real: ACTIONS.log and EGRESS.log are what the engine wrote
+//     when tests/lib/tier1-sim.ts played the skill against the bundle the
+//     plugin ships (the drafter issued, the worker's answer taken in through
+//     the plugin's own guard, `verify` run), so a change to the engine's log
+//     lines shows in it. Its STREAM half is SYNTHETIC: written here from the
+//     steps the simulator took, in the shape the recorded streams of Claude
+//     Code 2.1.341 have (docs/plans/phase-2-inputs/): an Agent call that WAITS
+//     for the worker (the real run's agent went to the background), the
+//     worker's own messages naming that call in `parent_tool_use_id`,
+//     `system` `task_started` and `task_notification`, and a closing
+//     `result`. No model wrote it. It is also the base of the Windows-shaped
+//     paths, which no real run made.
 //
 // Not a test file (the runner collects only *.test.ts).
 
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { paperEgressLog } from '../../bin/lib/paths.js';
 import { PLUGIN_DIR } from './built-plugin.js';
@@ -134,6 +141,27 @@ export async function loopRecording(): Promise<LoopRecording> {
 
 /** The file names a recording is saved under (`--out`), for a test of `--check`. */
 export const RECORDING_FILES = { stream: 'stream.jsonl', actions: 'ACTIONS.log', egress: 'EGRESS.log' } as const;
+
+/** The committed recording of a real session: the folder `--check` reads. */
+export const REAL_LOOP_DIR = fileURLToPath(new URL('../fixtures/loop-run', import.meta.url));
+
+/**
+ * What stands for the paper's folder and the plugin's folder in that recording,
+ * written as they are in its files: the paths of the machine it was made on
+ * are not kept. The checker reads a path as a string, so a test uses these as
+ * a path (and keeps the plugin's inside the quotes of an engine command).
+ */
+export const REAL_PAPER = '<paper>';
+export const REAL_PLUGIN = '<plugin>';
+
+/** The recording saved in `dir` (`--out`): its stream's lines and the paper's two logs. A file that is not there throws. */
+export function readLoopRun(dir: string): { messages: Line[]; actions: Line[]; egress: Line[] } {
+  return {
+    messages: jsonLines(join(dir, RECORDING_FILES.stream)),
+    actions: jsonLines(join(dir, RECORDING_FILES.actions)),
+    egress: jsonLines(join(dir, RECORDING_FILES.egress)),
+  };
+}
 
 /** `lines` as the text of a JSON-lines file. */
 export const asText = (lines: readonly Line[]): string => `${lines.map((l) => JSON.stringify(l)).join('\n')}\n`;

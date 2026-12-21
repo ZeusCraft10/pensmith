@@ -4,23 +4,53 @@
 // run by hand); these tests hold what it decides from a run, and what it does
 // before it starts one.
 //
-// The recording the checker reads is half real and half written for the test
-// (tests/lib/loop-recording.ts says which): the paper's logs are what the
-// engine wrote when the simulator played the skill, and the stream is
-// synthetic, in the shape of the recorded ones. A stream a real run saves
-// replaces it.
+// The checker is held to two recordings (tests/lib/loop-recording.ts says
+// which is which):
+//
+//   - the REAL one, tests/fixtures/loop-run/, saved by a real `--case loop`
+//     run (a headless `claude -p` on a small model, Claude Code 2.1.353; the
+//     agent went to the background; no refused call). The committed copy is
+//     REDUCED, and CLEANED. What was dropped is what the checker never reads:
+//     the partial-message events (310 of the 393 lines), the model's thinking
+//     and its text-only messages, the hook, status, rate-limit, autocompact,
+//     task-progress and summary lines, and every field of a kept line the
+//     checker does not read (usage, request and message ids, the session's
+//     tools and plugins). What was kept is every message that carries a
+//     `tool_use` or `tool_result` block, both `init` lines (the model is the
+//     one field the checker reads), the `task_started` and `task_notification`
+//     lines, both `result` lines, and the two logs as they were written.
+//     What was replaced: the model id by `<model>`, the session id by
+//     `<session>`, line ids by `<uuid-N>`, tool-call ids by `toolu_NN`, the
+//     agent's id by `<agent-1>`, the answer's nonce by `<nonce>`, and the
+//     paths of the machine by `<paper>`, `<plugin>` and `<scratch>`. Checked
+//     on the whole file and on the reduced copy with
+//     `node scripts/tier1-e2e.mjs --check`: the same verdict, no warning, and
+//     the same facts but the line count (393, then the 34 kept) and the model
+//     (the placeholder).
+//   - the SIMULATED one: the paper's logs are what the engine wrote when the
+//     simulator played the skill, and the stream is SYNTHETIC. It stays for
+//     what the real run cannot give: a recording made by the engine as it is
+//     now, an Agent call that waits for the worker, the checks that add
+//     their own messages (a gate's files, an answers file, a command with
+//     something joined to it), and paths as a Windows engine prints them.
+//
+// What the real run did not show, and the tests below therefore build by hand:
+// a refused call (the run had none, so its `permission_denials` entry is
+// written by hand, in the shape the checker reads), a gate, a converse, and a
+// session on Windows.
 
 import { before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
-import { asText, E2E_SCRIPT, loadE2e, loopEgress, loopRecording, RECORDING_FILES, syntheticStream, toolResult, toolUse, type E2eScript, type Line, type LoopRecording } from './lib/loop-recording.js';
+import { asText, E2E_SCRIPT, loadE2e, loopEgress, loopRecording, readLoopRun, REAL_LOOP_DIR, REAL_PAPER, RECORDING_FILES, syntheticStream, toolResult, toolUse, type E2eScript, type Line, type LoopRecording } from './lib/loop-recording.js';
 import { PLUGIN_DIR } from './lib/built-plugin.js';
 import { withEnv } from './lib/env.js';
 import { HOST_ENV_VARS } from '../bin/lib/host.js';
+import { FENCE_ID } from '../bin/lib/untrusted-fence.js';
 
 let e2e: E2eScript;
 let recording: LoopRecording;
@@ -39,10 +69,14 @@ const verdict = (r: { messages: Line[]; actions: Line[] | null; egress: Line[] |
 /** Messages for one Bash call of the main session: the call, and what it got back. */
 const bashCall = (id: string, command: string, result = 'ok', isError = false): Line[] => [toolUse(id, 'Bash', { command }), toolResult(id, result, isError)];
 
-const calls = (messages: Line[]): Array<{ name: string; input: Record<string, unknown> }> =>
-  messages.flatMap((m) => ((m['message'] as { content?: Array<{ type: string; name: string; input: Record<string, unknown> }> } | undefined)?.content ?? []).filter((c) => c.type === 'tool_use'));
+/** A block of a message's content: a `tool_use` (an `id`, a `name`, an `input`), a `tool_result` (a `tool_use_id`), text. */
+type Block = { type: string; id: string; name: string; input: Record<string, unknown>; tool_use_id?: string };
+const blocksOf = (m: Line): Block[] => (m['message'] as { content?: Block[] } | undefined)?.content ?? [];
 
-test('the loop checker passes a recording in which the drafter was issued, its submit accepted and `run verify` issued, with no model line', () => {
+/** The `tool_use` blocks of a stream, in order, as the stream holds them: a test that changes one's `input` changes the stream. */
+const calls = (messages: Line[]): Block[] => messages.flatMap(blocksOf).filter((c) => c.type === 'tool_use');
+
+test('the loop checker passes a simulated recording in which the drafter was issued, its submit accepted and `run verify` issued, with no model line', () => {
   const r = copy();
   const lines = r.actions.map((l) => `${l['event']} ${l['type']} ${l['role'] ?? l['verb'] ?? ''}`.trim());
   assert.deepEqual(lines.filter((l) => l !== ''), ['issued agent section-drafter', 'accepted agent section-drafter', 'issued run verify'], 'the engine\'s own trace of the played loop');
@@ -56,88 +90,229 @@ test('the loop checker passes a recording in which the drafter was issued, its s
   assert.match(e2e.reportOf(v), /Only a real run shows:/, 'the report says what a run of this kind cannot show');
 });
 
-test('it fails a recording with a `model` line in EGRESS.log', () => {
-  const r = copy();
-  r.egress.push({ time: '2026-12-20T10:00:00.000Z', host: 'api.example.test', method: 'POST', mode: 'live', outcome: 'sent', purpose: 'model', verb: 'write' });
+// ---- the recording of a real session ----
+
+type Recording = { messages: Line[]; actions: Line[]; egress: Line[] };
+
+let realRun: Recording | undefined;
+/** The committed recording of a real run (tests/fixtures/loop-run), read once. */
+const real = (): Recording => (realRun ??= readLoopRun(REAL_LOOP_DIR));
+/** A copy of it the test may damage. */
+const realCopy = (): Recording => structuredClone(real());
+
+/** The recording's `result` lines: the first ends the turn that started the agent, the last is the session's. */
+const resultsOf = (messages: Line[]): Line[] => messages.filter((m) => m['type'] === 'result');
+/** Where a message goes to land before both `result` lines. */
+const beforeResults = (messages: Line[]): number => messages.findIndex((m) => m['type'] === 'result');
+/** The engine command as the real session spelled it, plugin folder included (a placeholder, inside the quotes: outside them the angle brackets would read as a redirect). */
+const realEngine = (): string => /^node "[^"]+"/.exec(String(calls(real().messages).find((c) => c.name === 'Bash')!.input['command']))![0];
+
+test('the loop checker passes the committed recording of a real session with no failure and no warning, and reads the facts that run printed', () => {
+  const checked = e2e.checkRecording(REAL_LOOP_DIR);
+  assert.deepEqual(checked.failures, []);
+  assert.deepEqual(checked.warnings, [], 'the real run printed no warning: no command with something in front of it, no refused call');
+  // The line count is the reduced file's (the whole stream had 393 lines) and the model is the placeholder; the rest is what that run printed.
+  assert.deepEqual(checked.facts, { messages: 34, results: 2, engineCalls: 10, agentCalls: 1, agentsInBackground: 1, denials: 0, turns: 9, costUsd: 0.018139015, sessionModel: '<model>' });
+  assert.deepEqual(verdict(realCopy()), checked, 'the folder read by `checkRecording` and the same lines checked in memory are one verdict');
+  const report = e2e.reportOf(checked);
+  assert.match(report, /^RESULT: the loop case passed\n {2}facts /);
+  assert.doesNotMatch(report, /\n {2}warn /);
+});
+
+test('the committed recording has the shapes the checker reads: the worker\'s calls name the Agent call, the agent went to the background, two results and the engine\'s own trace', () => {
+  const { messages, actions, egress } = real();
+  const all = calls(messages);
+  const parents = new Map(messages.flatMap((m) => blocksOf(m).filter((b) => b.type === 'tool_use').map((b) => [b.id, m['parent_tool_use_id'] ?? null] as const)));
+
+  const agents = all.filter((c) => c.name === 'Agent');
+  assert.equal(agents.length, 1);
+  const agent = agents[0]!;
+  // What a real session sent: the worker by name and the action's task as the prompt. It sent no `model` and no `run_in_background`.
+  assert.deepEqual(Object.keys(agent.input).sort(), ['description', 'prompt', 'subagent_type']);
+  assert.equal(agent.input['subagent_type'], 'pensmith:worker');
+  // The session's own calls have no parent: the ten engine commands and the Agent call. The two calls the worker made name the Agent call.
+  assert.equal(all.filter((c) => parents.get(c.id) === null).length, 11);
+  const worker = all.filter((c) => parents.get(c.id) === agent.id);
+  assert.deepEqual(worker.map((c) => c.name), ['Read', 'Write']);
+  assert.match(String(worker[0]!.input['file_path']), new RegExp(`^${REAL_PAPER}/\\.paper/work/sections/01-arrays/[0-9a-f]{32}/BRIEF\\.md$`));
+  assert.match(String(worker[1]!.input['file_path']), new RegExp(`^${REAL_PAPER}/\\.paper/work/sections/01-arrays/[0-9a-f]{32}/OUTPUT\\.json$`));
+
+  // The agent was started in the background and finished; the engine's `done` was a task of the session's own, not in the background.
+  const doneCall = all.find((c) => c.name === 'Bash' && String(c.input['command']).endsWith(' done'))!;
+  const started = messages.filter((m) => m['type'] === 'system' && m['subtype'] === 'task_started');
+  assert.deepEqual(started.map((m) => [m['task_type'], m['is_backgrounded'], m['tool_use_id']]), [['local_agent', true, agent.id], ['local_bash', false, doneCall.id]]);
+  assert.equal(started[0]!['prompt'], agent.input['prompt'], 'the task the agent started with is the Agent call\'s prompt');
+  assert.deepEqual(messages.filter((m) => m['type'] === 'system' && m['subtype'] === 'task_notification').map((m) => [m['tool_use_id'], m['status']]), [[agent.id, 'completed'], [doneCall.id, 'failed']], '`done` exits 2 at the export confirmation');
+
+  // Two results, both successes with no refused call: the first ends the turn that started the agent, the second is the session's.
+  assert.deepEqual(resultsOf(messages).map((m) => [m['subtype'], m['is_error'], m['num_turns'], m['permission_denials']]), [['success', false, 4, []], ['success', false, 9, []]]);
+
+  // The engine's own trace: the loop to the export confirmation, which no hook can answer here.
+  assert.deepEqual(actions.map((l) => `${l['event']} ${l['type']} ${l['role'] ?? l['verb'] ?? l['reason']}`), [
+    'issued agent section-drafter', 'accepted agent section-drafter', 'issued run verify', 'issued run compile', 'issued run done', 'issued stop needs_terminal',
+  ]);
+  assert.deepEqual([...new Set(egress.map((l) => `${l['host']} ${l['purpose']}`))].sort(), ['doi.org registry', 'html.duckduckgo.com search'], 'verify asked a registry, `done` the search; no model');
+});
+
+/** What in `text` names the run, the machine or the model: each kind of thing the committed recording must not hold. */
+const leaksIn = (text: string): string[] => [
+  /claude-(?:haiku|sonnet|opus|fable)/i, /\bsk-[a-z0-9]/i, /[\w.+-]+@[\w-]+\.[a-z]{2,}/i, /\/(?:tmp|home|root|Users|var|etc)\//,
+  // A Windows path is two backslashes after a drive in the JSON text.
+  /\b[A-Za-z]:\\\\/,
+  /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i, /organi[sz]ation/i, /\bmsg_[0-9A-Za-z]{10}/, /\btoolu_[0-9A-Za-z]{12}/,
+].filter((pattern) => pattern.test(text)).map(String);
+
+test('the committed recording holds no model id, no id of the session, no address and no path of the machine it was made on', () => {
+  // The scan sees each kind of leak it is for.
+  assert.equal(leaksIn('"model":"claude-haiku-0-0" "session_id":"00000000-0000-4000-8000-000000000000" /tmp/x /home/u "C:\\\\Users" a.b@example.org sk-ant-1 msg_01ABCDEFGHIJ toolu_01ABCDEFGHIJKL the organization').length, 9);
+  const text = Object.values(RECORDING_FILES).map((name) => readFileSync(join(REAL_LOOP_DIR, name), 'utf8')).join('\n');
+  // The one string shaped like an id that the briefs carry is the engine's own fixed marker.
+  assert.deepEqual(leaksIn(text.replaceAll(FENCE_ID, '<marker>')), []);
+  for (const placeholder of ['<model>', '<session>', '<paper>', '<plugin>', '<scratch>', '<nonce>', '<agent-1>', '<uuid-1>']) assert.ok(text.includes(placeholder), `the recording says ${placeholder} where the run had its own`);
+});
+
+test('it fails the real recording with a request to a model in EGRESS.log, by its purpose or by its host', () => {
+  const r = realCopy();
+  r.egress.push({ time: '2026-12-21T04:04:00.000Z', host: 'api.example.test', method: 'POST', mode: 'live', outcome: 'sent', purpose: 'model', verb: 'write' });
   const v = verdict(r);
   assert.equal(v.failures.length, 1, v.failures.join('\n'));
   assert.match(v.failures[0]!, /EGRESS\.log has 1 line\(s\) of a request to a model/);
   // A request to a model's own host counts whatever it is called.
-  const byHost = copy();
-  byHost.egress.push({ time: '2026-12-20T10:00:00.000Z', host: 'api.anthropic.com', method: 'POST', mode: 'live', outcome: 'sent', purpose: 'registry', verb: 'verify' });
+  const byHost = realCopy();
+  byHost.egress.push({ time: '2026-12-21T04:04:00.000Z', host: 'api.anthropic.com', method: 'POST', mode: 'live', outcome: 'sent', purpose: 'registry', verb: 'verify' });
   assert.match(verdict(byHost).failures.join('\n'), /api\.anthropic\.com/);
 });
 
-test('it fails a recording with no accepted submit, and one with no verify after it', () => {
-  const noAccepted = copy();
+test('it fails the real recording with no accepted submit, and one with no verify after it', () => {
+  const noAccepted = realCopy();
   noAccepted.actions = noAccepted.actions.filter((l) => l['event'] !== 'accepted');
-  assert.match(verdict(noAccepted).failures.join('\n'), /no accepted submit for it/);
+  const v = verdict(noAccepted);
+  assert.equal(v.failures.length, 1, v.failures.join('\n'));
+  assert.match(v.failures[0]!, /no accepted submit for it \(issued\)/);
 
-  const noVerify = copy();
+  const noVerify = realCopy();
   noVerify.actions = noVerify.actions.filter((l) => !(l['type'] === 'run' && l['verb'] === 'verify'));
   assert.match(verdict(noVerify).failures.join('\n'), /no `run verify` issued after the accepted submit/);
 
-  const refusedOnly = copy();
+  const refusedOnly = realCopy();
   refusedOnly.actions = refusedOnly.actions.map((l) => (l['event'] === 'accepted' ? { ...l, event: 'refused' } : l));
-  const v = verdict(refusedOnly);
-  assert.match(v.failures.join('\n'), /issued but no accepted submit for it \(issued, refused\)/);
+  assert.match(verdict(refusedOnly).failures.join('\n'), /issued but no accepted submit for it \(issued, refused\)/);
 
-  const none = verdict({ ...copy(), actions: [] });
-  assert.match(none.failures.join('\n'), /no drafter issued/);
-  assert.match(verdict({ ...copy(), actions: null }).failures.join('\n'), /no ACTIONS\.log/);
+  assert.match(verdict({ ...realCopy(), actions: [] }).failures.join('\n'), /no drafter issued/);
+  assert.match(verdict({ ...realCopy(), actions: null }).failures.join('\n'), /no ACTIONS\.log/);
   // No request, no log: that leaves nothing to check for a model line, and is told as a warning.
-  const quiet = verdict({ ...copy(), egress: null });
+  const quiet = verdict({ ...realCopy(), egress: null });
   assert.deepEqual(quiet.failures, []);
   assert.match(quiet.warnings.join('\n'), /no EGRESS\.log/);
 });
 
-test('it fails a session that did not finish, or one that ran the engine with a key in its environment', () => {
-  const failed = copy();
-  const result = failed.messages.at(-1)!;
-  Object.assign(result, { subtype: 'error_max_budget_usd', is_error: true });
+test('it fails a real session that did not finish, and one that ran the engine with a key in its environment; the last result is the session\'s', () => {
+  const failed = realCopy();
+  Object.assign(resultsOf(failed.messages).at(-1)!, { subtype: 'error_max_budget_usd', is_error: true });
   assert.match(verdict(failed).failures.join('\n'), /the last result is error_max_budget_usd/);
-  const noResult = copy();
+  const noResult = realCopy();
   noResult.messages = noResult.messages.filter((m) => m['type'] !== 'result');
   assert.match(verdict(noResult).failures.join('\n'), /no result message/);
-  // Two results are normal when an agent ran in the background: the last one counts.
-  const two = copy();
-  two.messages.splice(-1, 0, { type: 'result', subtype: 'success', is_error: false, permission_denials: [], result: 'agent started' });
-  assert.deepEqual(verdict(two).failures, []);
+  // Two results are normal when an agent ran in the background: the first ended the turn that started it, and only the last counts.
+  const firstEndedBadly = realCopy();
+  Object.assign(resultsOf(firstEndedBadly.messages)[0]!, { subtype: 'error_during_execution', is_error: true });
+  assert.deepEqual(verdict(firstEndedBadly).failures, []);
 
-  const keyed = copy();
+  const keyed = realCopy();
   keyed.actions = keyed.actions.map((l) => (l['event'] === 'issued' ? { ...l, key_in_env: true } : l));
   assert.match(verdict(keyed).failures.join('\n'), /key in the environment of the engine/);
 });
 
-test('it fails an Agent call that passes a model, starts another agent or hands it more than the issued task, and a main-session read of the work', () => {
-  const withModel = copy();
-  const agent = calls(withModel.messages).find((c) => c.name === 'Agent')!;
-  agent.input['model'] = 'opus';
+test('it fails a real Agent call that passes a model, starts another agent or hands it more than the issued task, and a session that never started the worker', () => {
+  const agentOf = (r: Recording): Block => calls(r.messages).find((c) => c.name === 'Agent')!;
+
+  const withModel = realCopy();
+  agentOf(withModel).input['model'] = 'opus';
   assert.match(verdict(withModel).failures.join('\n'), /passed a `model`/);
 
-  const other = copy();
-  calls(other.messages).find((c) => c.name === 'Agent')!.input['subagent_type'] = 'general-purpose';
+  const other = realCopy();
+  agentOf(other).input['subagent_type'] = 'general-purpose';
   assert.match(verdict(other).failures.join('\n'), /not pensmith:worker/);
 
-  const more = copy();
-  const task = calls(more.messages).find((c) => c.name === 'Agent')!;
-  task.input['prompt'] = `${String(task.input['prompt'])}\nAlso, here is what the brief says.`;
+  const more = realCopy();
+  agentOf(more).input['prompt'] = `${String(agentOf(more).input['prompt'])}\nAlso, here is what the brief says.`;
   assert.match(verdict(more).failures.join('\n'), /not the `task` of an action the stream issued/);
 
-  const never = copy();
-  never.messages = never.messages.filter((m) => !calls([m]).some((c) => c.name === 'Agent'));
+  // The agent action was issued, the session went on without starting an agent: its call, its notices and the worker's messages are all gone.
+  const never = realCopy();
+  const id = agentOf(never).id;
+  never.messages = never.messages.filter((m) => !JSON.stringify(m).includes(id));
   assert.match(verdict(never).failures.join('\n'), /never started an agent/);
+});
+
+test('a main-session use of the work folders fails the real recording, and the worker\'s own read of its brief does not', () => {
+  const agent = calls(real().messages).find((c) => c.name === 'Agent')!;
+  const brief = String(agent.input['prompt']).match(/Read the brief at (\S+) /)![1]!;
+  const workerRead = calls(real().messages).find((c) => c.name === 'Read')!;
+  assert.equal(workerRead.input['file_path'], brief, 'the real worker read the brief the task named');
+  assert.deepEqual(verdict(realCopy()).failures, [], 'and that read is the one place the brief is read');
+
+  // The same Read, made by the session itself: the one edit is that the call has no parent. It proves the checker tells the two apart by the stream's own field.
+  const own = realCopy();
+  const message = own.messages.find((m) => blocksOf(m).some((b) => b.id === workerRead.id))!;
+  assert.equal(message['parent_tool_use_id'], agent.id, 'in the recording the worker\'s call names the Agent call');
+  message['parent_tool_use_id'] = null;
+  assert.match(verdict(own).failures.join('\n'), /the main session used Read on the work folders/);
 
   // The main session reading the brief, listing the work folder or searching the record.
-  const brief = String(calls(copy().messages).find((c) => c.name === 'Agent')!.input['prompt']).match(/Read the brief at (\S+) /)![1]!;
-  for (const [name, input] of [['Read', { file_path: brief }], ['Bash', { command: `cat ${brief}` }], ['Grep', { pattern: 'x', path: `${recording.root}/.paper/actions` }]] as const) {
-    const r = copy();
-    r.messages.splice(-1, 0, toolUse('toolu_x', name, input));
+  for (const [name, input] of [['Read', { file_path: brief }], ['Bash', { command: `cat ${brief}` }], ['Grep', { pattern: 'x', path: `${REAL_PAPER}/.paper/actions` }]] as const) {
+    const r = realCopy();
+    r.messages.splice(beforeResults(r.messages), 0, toolUse('toolu_x', name, input));
     assert.match(verdict(r).failures.join('\n'), new RegExp(`the main session used ${name} on the work folders`), name);
   }
-  // The worker's own Read of the brief is the one place it is read.
-  assert.ok(calls(recording.messages).some((c) => c.name === 'Read' && String(c.input['file_path']) === brief), 'the recording has the worker read its brief');
-  assert.deepEqual(verdict(copy()).failures, []);
+});
+
+test('an engine command a real session was refused is a failure when no engine command ran after it, and a warning when one did', () => {
+  // SYNTHETIC denials: the real run had no refused call, so its `permission_denials` were empty. The entries are written in the shape the checker reads.
+  const engine = calls(real().messages).filter((c) => c.name === 'Bash');
+  const refusal = (call: Block) => ({ tool_name: 'Bash', tool_use_id: call.id, tool_input: call.input });
+
+  const stuck = realCopy();
+  Object.assign(resultsOf(stuck.messages).at(-1)!, { permission_denials: [refusal(engine.at(-1)!)] });
+  assert.match(verdict(stuck).failures.join('\n'), /an engine command was refused and the session never ran one afterwards/);
+
+  const recovered = realCopy();
+  Object.assign(resultsOf(recovered.messages).at(-1)!, { permission_denials: [refusal(engine[1]!)] });
+  const v = verdict(recovered);
+  assert.deepEqual(v.failures, []);
+  assert.equal(v.warnings.length, 1, v.warnings.join('\n'));
+  assert.match(v.warnings[0]!, /was refused and a later engine command ran/);
+  assert.equal(v.facts['denials'], 1);
+
+  // An engine command typed with something in front of it is the wrong spelling, and is warned about, in the real recording as in any.
+  const wrapped = realCopy();
+  wrapped.messages.splice(beforeResults(wrapped.messages), 0, ...bashCall('toolu_cd', `cd "${REAL_PAPER}" && ${realEngine()} status`));
+  const w = verdict(wrapped);
+  assert.deepEqual(w.failures, []);
+  assert.match(w.warnings.join('\n'), /1 of 11 Bash calls had the engine command with something in front of it/);
+  assert.equal(w.facts['engineCalls'], 10, 'the chained call is not counted as one spelled as the skill says');
+});
+
+test('only an agent the session started counts as started in the background, not another task that went to the background', () => {
+  const r = realCopy();
+  const bash = calls(r.messages).filter((c) => c.name === 'Bash').at(-1)!;
+  r.messages.splice(beforeResults(r.messages), 0, { type: 'system', subtype: 'task_started', task_id: '<task-9>', tool_use_id: bash.id, description: 'a command left running', is_backgrounded: true, task_type: 'local_bash' });
+  assert.equal(verdict(r).facts['agentsInBackground'], 1, 'a command started in the background is not an agent');
+});
+
+test('--check reads the committed recording from its folder: it passes with no warning, and a copy with a request to a model in its EGRESS.log fails', () => {
+  const run = (dir: string) => spawnSync(process.execPath, [E2E_SCRIPT, '--check', dir], { encoding: 'utf8' });
+  const r = run(REAL_LOOP_DIR);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /^RESULT: the loop case passed\n {2}facts \{"messages":34,/);
+  assert.doesNotMatch(r.stdout, /\n {2}warn /);
+  assert.match(r.stdout, /"sessionModel":"<model>"/);
+
+  const dir = mkdtempSync(join(tmpdir(), 'pensmith-e2e-recording-'));
+  for (const name of Object.values(RECORDING_FILES)) copyFileSync(join(REAL_LOOP_DIR, name), join(dir, name));
+  assert.equal(run(dir).status, 0, 'a copy of the folder is the same recording');
+  writeFileSync(join(dir, RECORDING_FILES.egress), asText([...real().egress, { host: 'api.anthropic.com', purpose: 'model' }]));
+  assert.equal(run(dir).status, 1);
 });
 
 test('a main-session Read of a file a gate lists in `show` is not a read of the work, and a Read of any other file there still fails', () => {
@@ -348,19 +523,6 @@ test('SYNTHETIC Windows-shaped paths: a refused Write of the worker\'s answer is
   const noAnswer = { ...win, actions: win.actions.filter((l) => l['event'] !== 'accepted'), messages: structuredClone(win.messages) };
   Object.assign(noAnswer.messages.at(-1)!, { permission_denials: [{ tool_name: 'Write', tool_use_id: 'toolu_w', tool_input: { file_path: `${WINDOWS_ROOT}\\.paper\\work\\sections\\01-arrays\\x\\OUTPUT.json` } }] });
   assert.match(verdict(noAnswer).warnings.join('\n'), /a permission rule on the machine may be the cause/);
-});
-
-test('a recording saved in a folder is checked again from its files (--check)', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'pensmith-e2e-recording-'));
-  writeFileSync(join(dir, RECORDING_FILES.stream), asText(recording.messages));
-  writeFileSync(join(dir, RECORDING_FILES.actions), asText(recording.actions));
-  writeFileSync(join(dir, RECORDING_FILES.egress), asText(recording.egress));
-  assert.deepEqual(e2e.checkRecording(dir).failures, []);
-  const r = spawnSync(process.execPath, [E2E_SCRIPT, '--check', dir], { encoding: 'utf8' });
-  assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.match(r.stdout, /RESULT: the loop case passed/);
-  writeFileSync(join(dir, RECORDING_FILES.egress), asText([...recording.egress, { host: 'api.anthropic.com', purpose: 'model' }]));
-  assert.equal(spawnSync(process.execPath, [E2E_SCRIPT, '--check', dir], { encoding: 'utf8' }).status, 1);
 });
 
 test('a recording folder with no ACTIONS.log fails and one with no EGRESS.log warns, and a log read as text is empty only when it is empty', () => {
