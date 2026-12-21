@@ -398,6 +398,10 @@ test('a warning names a DOI without a control, format or bidirectional character
   assert.equal(kept.works[0]!.doi, undefined);
   assert.match(kept.stderr, /a malformed DOI/, kept.stderr);
   assert.doesNotMatch(kept.stderr, /DOI a malformed DOI/, kept.stderr);
+  // No DOI is kept to find the work by, so the warning does not say that something finds it by that DOI.
+  assert.deepEqual(kept.works[0]!.also_known_as ?? [], []);
+  assert.match(kept.stderr, /The work is kept under its PubMed ID\.\n/, kept.stderr);
+  assert.doesNotMatch(kept.stderr, /\.bib entry|pensmith add/, kept.stderr);
 
   const [only] = await reconcileWithRegistry([at({ pmid: undefined, id: 'W1', source: 'openalex', doi: 'not-a-doi' })]);
   assert.equal(only!.work, null);
@@ -475,9 +479,14 @@ test('inside Claude Code, the research step names at most 80 characters of a DOI
   assert.ok(search && 'cli' in search, 'the stream handed out the search');
   assert.equal(search.cli.status, 0, search.cli.stderr);
   assert.match(search.cli.stderr, /WARN — DOI 10\.0000\/pensmith-long-search-x+\u2026 was not checked against its registry/, search.cli.stderr);
+  // What each step printed, and the action the stream handed out for it (`next --json`'s own output, which the skill reads too).
+  const longest = (text: string): number => Math.max(0, ...(text.match(/x+/g) ?? []).map((run) => run.length));
+  const bounded = longest([...doi].slice(0, 80).join(''));
   for (const [i, step] of played.steps.entries()) {
-    const out = 'cli' in step ? step.cli.stdout + step.cli.stderr : 'submit' in step ? step.submit.stdout + step.submit.stderr : 'answered' in step ? step.answered.stdout + step.answered.stderr : '';
+    const streams = 'cli' in step ? step.cli : 'submit' in step ? step.submit : 'answered' in step ? step.answered : { stdout: '', stderr: '' };
+    const out = `${streams.stdout}${streams.stderr}${JSON.stringify(step.action)}`;
     assert.ok(!out.includes(doi.slice(0, 81)), `step ${i + 1} (${step.action.type}) printed more than 80 characters of the DOI\n${out}`);
+    assert.ok(longest(out) <= bounded, `step ${i + 1} (${step.action.type}) printed a longer stretch of the DOI than the 80 characters\n${out}`);
   }
 });
 

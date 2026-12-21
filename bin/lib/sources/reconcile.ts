@@ -158,11 +158,14 @@ async function reconcileOne(work: SourceCandidate): Promise<Reconciled> {
         : `it is registered, but its agency offers no metadata pensmith can read`;
       const kept = otherIdentifier(work);
       if (kept) {
+        // A DOI that is none leaves no key to find the work by, so nothing is said to find it.
+        const findsIt = value === null
+          ? ''
+          : ', and a .bib entry that prints that DOI for this work is matched to it; ' +
+            '`pensmith add` with the DOI alone is refused, since it asks the registries first';
         return {
           work: withDoiOnlyKnown(work),
-          warning: `${shown} is not printed for a work ${work.source} found: ${why}. ` +
-            `The work is kept under its ${kept}, and a .bib entry that prints that DOI for this work is matched to it; ` +
-            '`pensmith add` with the DOI alone is refused, since it asks the registries first.',
+          warning: `${shown} is not printed for a work ${work.source} found: ${why}. The work is kept under its ${kept}${findsIt}.`,
         };
       }
       return {
