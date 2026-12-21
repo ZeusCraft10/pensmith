@@ -96,6 +96,9 @@ const RAW_FORMS: Array<[string, string]> = [
   ['a PMID', 'The trial was positive (PMID: 9500320).'],
   ['an author-year citation', 'Coherence is long lived (Engel et al., 2007).'],
   ['a narrative author-year citation', 'Engel and Fleming (2007) showed coherence is long lived.'],
+  // The identifier is the address of a link, spelled with character references.
+  ['a doi.org link with its DOI typed with a character reference', 'A survey found 87% of teams use them ([the survey](https://doi.org/10&#46;1234/fake.5678)).'],
+  ['a doi.org link with its scheme typed as a character reference', 'A survey found 87% of teams use them ([s](https&#58;//www.doi.org/10.1234/fake.5678)).'],
 ];
 
 for (const [what, draft] of RAW_FORMS) {

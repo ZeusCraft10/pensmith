@@ -28,7 +28,7 @@ import {
   typedRows, type TypedCitations, type TypedInMisreadBlock,
 } from './lib/math-lines.js';
 import { compareReadings, lineList, readWithPandoc, type PandocMath, type PandocQuote, type PandocReading } from '../bin/lib/verify/pandoc-reading.js';
-import { findCitations, findQuotes, findRawCitations, OBJECT_MARK, rawCitationsInProse, type PrintedProse } from '../bin/lib/citation-grammar.js';
+import { findCitations, findQuotes, findRawCitations, linkDestinations, OBJECT_MARK, rawCitationsInProse, type PrintedProse } from '../bin/lib/citation-grammar.js';
 import { parseBibForPass1, runPass1, type Pass1Options, type Pass1Result } from '../bin/lib/verify/pass1.js';
 
 const KEY = 'islands';
@@ -1196,7 +1196,7 @@ test('cross-check: quotations are placed fast beside a long code block of their 
   for (let i = 0; i < words.length; i += 10) lines.push(words.slice(i, i + 10).join(' '));
   const keys = [1, 2, 3, 4, 5].map((n) => `k${n}`);
   const md = ['# Introduction', '', ...keys.map((k, i) => `Claim ${i + 1}: the authors write "${q}" [@${k}].\n`), '```text', ...lines, '```', ''].join('\n');
-  const reading: PandocReading = { status: 'read', keys, citedWithin: [], quotes: keys.map(() => quotedAsPandocReadsIt(q)), images: [], math: [], prose: printedAs(''), refsContainers: 0, apiVersion: [1, 23, 1] };
+  const reading: PandocReading = { status: 'read', keys, citedWithin: [], quotes: keys.map(() => quotedAsPandocReadsIt(q)), images: [], links: [], math: [], prose: printedAs(''), refsContainers: 0, apiVersion: [1, 23, 1] };
   let t = performance.now();
   assert.deepEqual(compareReadings(md, reading).rows, [], 'the grammar reads each quotation');
   assert.ok(performance.now() - t < 1000, `covered: ${Math.round(performance.now() - t)} ms`);
@@ -1228,7 +1228,7 @@ test('cross-check: a quotation whose words hold named HTML entities is covered b
   // grammar found is reported as one it did not.
   const md = 'They wrote "the caf&eacute; and its na&iuml;ve &OElig;uvre are &frac12; visible &ndash; from here &bogus; on" [@k].';
   const reading: PandocReading = {
-    status: 'read', keys: ['k'], citedWithin: [], images: [], math: [], prose: printedAs(''), refsContainers: 0, apiVersion: [1, 23, 1],
+    status: 'read', keys: ['k'], citedWithin: [], images: [], links: [], math: [], prose: printedAs(''), refsContainers: 0, apiVersion: [1, 23, 1],
     quotes: [{ block: false, text: 'the café and its naïve Œuvre are ½ visible – from here &bogus; on', nested: false, before: ['they', 'wrote'], after: [] }],
   };
   assert.deepEqual(compareReadings(md, reading).rows, []);
@@ -1246,7 +1246,7 @@ test('cross-check: a quotation Pandoc prints whose words are nowhere in the draf
   // reason leaves the lines out: it never asks lineList to word an empty list.
   const md = 'The survey covers point sets in general position [@k].';
   const reading: PandocReading = {
-    status: 'read', keys: ['k'], citedWithin: [], images: [], math: [], prose: printedAs(''), refsContainers: 0, apiVersion: [1, 23, 1],
+    status: 'read', keys: ['k'], citedWithin: [], images: [], links: [], math: [], prose: printedAs(''), refsContainers: 0, apiVersion: [1, 23, 1],
     quotes: [{ block: false, text: 'words that stand nowhere in this draft at all', nested: false, before: [], after: [] }],
   };
   const { rows } = compareReadings(md, reading, { cites: [], quotes: [] });
@@ -1277,4 +1277,71 @@ test("Pass 1 reads a link to an identifier from Pandoc's prose too, so the gramm
   const prose = printedAs(`One claim rests on this work (https://www.doi.org/10.1234/fake.5678).\n`);
   assert.deepEqual(rawCitationsInProse(prose).map((r) => r.raw), ['https://www.doi.org/10.1234/fake.5678']);
   assert.deepEqual(await rawKeysWith(md, prose), ['https://www.doi.org/10.1234/fake.5678']);
+});
+
+// A link's address stands in no text Pandoc prints, so Pass 1 reads the
+// target of every link and image Pandoc reads (PandocReading's `links` and
+// `images`), as a backstop for an address the grammar's own reading of the
+// draft does not find.
+const ENCODED_DOI_DRAFT =
+  `One claim rests on this work [@${KEY}] ([the survey](https://doi.org/10&#46;1234/fake.5678)), ` +
+  `and another on a book ([the book](https&#58;//www.doi.org/10.1234/fake.9999)).\n`;
+
+test("cross-check: Pandoc's reading holds the decoded address of each link and image it reads", needsTool('pandoc'), async () => {
+  const reading = await readWithPandoc(`${ENCODED_DOI_DRAFT}\nSee ![the rig](figures/rig.png) and <mailto:a@b.org> and [m](#methods).\n`);
+  assert.equal(reading.status, 'read');
+  if (reading.status !== 'read') return;
+  assert.deepEqual(reading.links, ['https://doi.org/10.1234/fake.5678', 'https://www.doi.org/10.1234/fake.9999', 'mailto:a@b.org', '#methods']);
+  assert.deepEqual(reading.images, ['figures/rig.png']);
+});
+
+test('Pass 1 reads the address of every link Pandoc reads: a link the grammar missed is one RAW_CITATION row, and one the grammar read is not two', needsTool('pandoc'), async () => {
+  const reading = await readWithPandoc(ENCODED_DOI_DRAFT);
+  assert.equal(reading.status, 'read');
+  if (reading.status !== 'read') return;
+  // A grammar reading that found no link: only Pandoc's targets name them.
+  const missed = await rawRows('One claim rests on a work.\n', { pandocLinks: reading.links });
+  assert.deepEqual(missed.map((r) => r.citekey), ['https://doi.org/10.1234/fake.5678', 'https://www.doi.org/10.1234/fake.9999']);
+  // The grammar reads them too, as typed: each is one row between them.
+  const both = await rawRows(ENCODED_DOI_DRAFT, { pandocProse: reading.prose, pandocLinks: reading.links });
+  assert.deepEqual(both.map((r) => r.citekey), ['https://doi.org/10&#46;1234/fake.5678', 'https&#58;//www.doi.org/10.1234/fake.9999'], JSON.stringify(both));
+  // An address that holds no identifier is no row, and an image's address is read like a link's.
+  assert.deepEqual(await rawRows('A claim.\n', { pandocLinks: ['#methods', 'mailto:a@b.org', 'https://example.org/report', 'fig.png'] }), []);
+  const image = await rawRows('A claim.\n', { pandocLinks: ['https://arxiv.org/html/2401.00001'] });
+  assert.deepEqual(image.map((r) => r.citekey), ['https://arxiv.org/html/2401.00001']);
+});
+
+test('cross-check: through the real verify, an encoded identifier link is one RAW_CITATION row for each link, with and without the second reading', needsTool('pandoc'), () => {
+  const v = verifySection(`# Introduction\n\n${ENCODED_DOI_DRAFT}`, BIB);
+  assert.deepEqual(rawKeys(v), ['https://doi.org/10&#46;1234/fake.5678', 'https&#58;//www.doi.org/10.1234/fake.9999'], JSON.stringify(v.record.citations));
+  assert.equal(v.status, 2, v.out);
+});
+
+// Every address Pandoc reads is one the draft check (draftProblems, which
+// runs with no Pandoc) sees: the reading of addresses over-reads Pandoc's,
+// never under-reads it.
+test('link destinations: every link and image address Pandoc reads is read by the grammar, over drafts of every shape of link', needsTool('pandoc'), async () => {
+  const drafts = [
+    '[s](//visionsurvey.example/report)', '[d](https&#58;//dashboards.example/vision)', '[w](visionwiki.example)',
+    '<mailto:someone@example.com>', '<someone@example.com>', '<http://a.example/x>', '<ftp://a.example/x>', '<doi:10.1234/x>',
+    '[x][vs]\n\n[vs]: //example.com/vs', '[x][vs]\n\n[vs]: //example.com/vs "T"', '[x][vs]\n\n[vs]: <//example.com/a b>',
+    '[x][vs]\n\n[vs]:\n    //example.com/vs', '[x][vs]\n\n[vs]:\n//example.com/vs', '[x][vs]\n\n[vs]: //example.com/vs\n    "Title"',
+    '[x][vs]\n\n> [vs]: //example.com/vs', '[x][vs]\n\n- [vs]: //example.com/vs', '[x]\n\n[x]: //example.com/short', '[x][]\n\n[x]: //example.com/coll',
+    '  [x][vs]\n\n   [vs]: //example.com/vs', '[x](foo bar baz)', '[x](foo bar "t")', '[x](<foo bar>)', '[x](https://doi.org/10&#46;1234/fake.5678)',
+    '[x](https://doi.org/10\\.1234/fake.5678)', '![i](fig.png)', '![i](fig.png "t"){width=50%}', '[x](#methods)', '[x](a.example/b\\)c)', '[x](https://example.com/a(b)c)',
+    '[x]( //a.example/b )', '[x](\n  //a.example/b\n)', '[x](//a.example/b){.cls}', '[a [b](c.example)](d.example)',
+    '> A [q](//q.example/a) here.', '- A [l](//l.example/a) here.', '| h |\n| - |\n| [t](//t.example/a) |', '1. [n](//n.example/a)\n2. [m](//m.example/a)',
+    'A claim [@islands, p. 4] and [x](//x.example/y).', '[x](//a.example/b "with ) paren")', '[x](//a.example/b \'t\')',
+    '*[x](//e.example/a)* and **[y](//s.example/b)** and `code` [z](//z.example/c)', '[x](//a.example/b)[y](//c.example/d)',
+  ];
+  const normal = (url: string): string => url.replaceAll('%20', ' ');
+  for (const md of drafts) {
+    const reading = await readWithPandoc(`${md}\n`);
+    assert.equal(reading.status, 'read', md);
+    if (reading.status !== 'read') continue;
+    const mine = new Set(linkDestinations(`${md}\n`).map((d) => d.url));
+    for (const url of [...reading.links, ...reading.images]) {
+      assert.ok(mine.has(normal(url)), `Pandoc reads ${JSON.stringify(url)} in ${JSON.stringify(md)}; the grammar reads ${JSON.stringify([...mine])}`);
+    }
+  }
 });

@@ -93,6 +93,7 @@ export type PandocReading =
     /** The quotations it reads, then those it prints between plain marks (PandocQuote's `plain`). */
     quotes: PandocQuote[];
     images: string[];
+    links: string[];
     math: PandocMath[];
     /** The text Pandoc prints as prose (printedProse), with what the grammar needs to read typed citations in it. */
     prose: PrintedProse;
@@ -399,6 +400,7 @@ function readAst(doc: unknown): Omit<Extract<PandocReading, { status: 'read' }>,
   // quoted span's node that stands inside one of those.
   const { prose, plain, inPlain } = printedProse(doc);
   const images: string[] = [];
+  const links: string[] = [];
   const math: PandocMath[] = [];
   let refsContainers = 0;
   // The words printed so far in the block being read, and its inline
@@ -438,6 +440,10 @@ function readAst(doc: unknown): Omit<Extract<PandocReading, { status: 'read' }>,
       const target = (n.c as unknown[])[2];
       if (Array.isArray(target) && typeof target[0] === 'string') images.push(target[0]);
     }
+    if (t === 'Link') {
+      const target = (n.c as unknown[])[2];
+      if (Array.isArray(target) && typeof target[0] === 'string') links.push(target[0]);
+    }
     if (t === 'Math') {
       const [kind, tex] = n.c as [AstNode, unknown];
       math.push({ display: isNode(kind) && kind.t === 'DisplayMath', tex: String(tex) });
@@ -466,7 +472,7 @@ function readAst(doc: unknown): Omit<Extract<PandocReading, { status: 'read' }>,
     else for (const v of Object.values(n)) walk(v, inQuote);
   };
   walk(doc, false);
-  return { keys, citedWithin, quotes: [...quotes, ...plain], images, math, prose, refsContainers };
+  return { keys, citedWithin, quotes: [...quotes, ...plain], images, links, math, prose, refsContainers };
 }
 
 // Pandoc older than 2.15 has no sandbox. Reading markdown into JSON reads no
