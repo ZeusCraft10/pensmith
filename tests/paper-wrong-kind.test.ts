@@ -7,14 +7,19 @@
 // the person as a stack trace with exit 1. A DRAFT.md that is a folder read as
 // "no draft", so a draft was asked of a model that could then not be saved.
 // Both are refused now in one line with exit 2, naming the entry, before any
-// model is asked and before anything is written.
+// model is asked and before anything is written. The questions that start a
+// paper write nothing themselves, but the answers file they name is the
+// session's to write, and the pending file is read before they are asked: a
+// file where `.paper/work` belongs, and a pipe or a link at
+// `.paper/INTAKE.pending.json`, are refused when the action would be handed
+// out, and by `submit` of it.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { atomicWriteFile, PaperLinkError } from '../bin/lib/atomic-write.js';
 import { describeFailure } from '../bin/lib/failure.js';
@@ -22,7 +27,7 @@ import { sectionDraftIsAuthors } from '../bin/lib/router.js';
 import { INSIDE_CLAUDE_CODE, scriptedCli, type CliStreams } from './lib/cli-env.js';
 import { runCli, type CliRun } from './lib/export-fixture.js';
 import { makePipe, POSIX } from './lib/named-pipe.js';
-import { OUTLINE_HEAD } from './lib/paper-stages.js';
+import { emptyFolder, OUTLINE_HEAD } from './lib/paper-stages.js';
 import { newPaper, researchedPaper, sectionDir } from './lib/planned-paper.js';
 
 const TRAP = fileURLToPath(new URL('./lib/trap-generator.ts', import.meta.url));
@@ -152,6 +157,133 @@ test('a system that answers "not there" below a file is refused by name too, for
   ] as const) {
     await onASystemThatSaysNotThere(() => assert.rejects(atomicWriteFile(join(root, target), 'x'), rejectsAsNotAFolder(join(root, notFolder)), target));
     assert.ok(!existsSync(join(root, target)), `${target}: nothing was written`);
+  }
+});
+
+// ---- the questions that start a paper ----
+
+const ASSIGNMENT_TEXT = 'Write about tidal energy in 1500 words.\n';
+
+/** Every path under `dir` relative to it, sorted; a link or a pipe is listed and never followed. */
+function tree(dir: string): string[] {
+  const found: string[] = [];
+  const walk = (at: string): void => {
+    for (const entry of readdirSync(at, { withFileTypes: true })) {
+      found.push(relative(dir, join(at, entry.name)));
+      if (entry.isDirectory()) walk(join(at, entry.name));
+    }
+  };
+  walk(dir);
+  return found.sort();
+}
+
+/** A folder at the first question of a new paper: `.paper/` is there and holds nothing. */
+function askingForTheAssignment(): string {
+  const root = emptyFolder();
+  mkdirSync(join(root, '.paper'));
+  return root;
+}
+
+/** A folder at the six questions: the assignment and the questions are kept, as a terminal's `new` that cannot ask leaves them. */
+function askingTheSixQuestions(): string {
+  const root = emptyFolder();
+  writeFileSync(join(root, 'assignment.txt'), ASSIGNMENT_TEXT);
+  const kept = run(['new'], root);
+  assert.equal(kept.status, 3, kept.stdout + kept.stderr);
+  return root;
+}
+
+const STAGES = [['the first question', askingForTheAssignment], ['the six questions', askingTheSixQuestions]] as const;
+const TIERS = [['inside Claude Code', INSIDE_CLAUDE_CODE], ['in a terminal', {}]] as const;
+
+/** The `converse` action `next --json` hands out in `root`. */
+function converseIn(root: string, env: Record<string, string>): { id: string; answers_file: string } {
+  const r = run(['next', '--json'], root, env);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const { action } = JSON.parse(r.stdout) as { action: { type: string; id: string; answers_file: string } };
+  assert.equal(action.type, 'converse', r.stdout);
+  return action;
+}
+
+for (const [stage, at] of STAGES) {
+  for (const [tier, env] of TIERS) {
+    test(`a plain file at .paper/work, at ${stage}, ${tier}: next --json is refused by name, and nothing is issued`, () => {
+      const root = at();
+      writeFileSync(join(root, '.paper', 'work'), 'not a folder\n');
+      const before = tree(join(root, '.paper'));
+      const r = run(['next', '--json'], root, env);
+      assertRefusedAt(r, join('.paper', 'work'));
+      assert.match(r.stderr, /is not a folder/, r.stderr);
+      assert.deepEqual(tree(join(root, '.paper')), before, 'nothing was written');
+      assert.equal(readFileSync(join(root, '.paper', 'work'), 'utf8'), 'not a folder\n');
+    });
+
+    test(`a plain file at .paper/work, at ${stage}, ${tier}: submit of the action handed out before says so, not that the answers are not written`, () => {
+      const root = at();
+      const action = converseIn(root, env);
+      writeFileSync(join(root, '.paper', 'work'), 'not a folder\n');
+      const before = tree(join(root, '.paper'));
+      const r = run(['submit', action.id], root, env);
+      assertRefusedAt(r, join('.paper', 'work'));
+      assert.match(r.stderr, /is not a folder/, r.stderr);
+      assert.doesNotMatch(r.stderr, /not written yet/, r.stderr);
+      assert.deepEqual(tree(join(root, '.paper')), before, 'nothing was written');
+    });
+  }
+}
+
+/** A file outside the paper that a link in `.paper/` can lead to: a pipe, or a plain file holding some JSON. */
+const outsideTarget = (kind: 'pipe' | 'file'): string => {
+  const target = join(mkdtempSync(join(tmpdir(), 'pensmith-wrong-kind-outside-')), 'target');
+  if (kind === 'pipe') makePipe(target);
+  else writeFileSync(target, '{"answers":{}}\n');
+  return target;
+};
+
+/** The ways a file of the paper can be a thing that is not a plain file in it. */
+const NOT_A_PLAIN_FILE: ReadonlyArray<readonly [string, (file: string) => void]> = [
+  ['a named pipe', (file) => makePipe(file)],
+  ['a link to a file outside .paper/', (file) => symlinkSync(outsideTarget('file'), file)],
+  ['a link to a named pipe outside .paper/', (file) => symlinkSync(outsideTarget('pipe'), file)],
+];
+
+/** The files that are read before the answers are, so that a pipe or a link in either is refused when the questions are handed out. */
+const READ_BEFORE_THE_ANSWERS = [['INTAKE.pending.json', NOT_A_PLAIN_FILE], ['.gitignore', NOT_A_PLAIN_FILE.slice(0, 2)]] as const;
+
+for (const [name, kinds] of READ_BEFORE_THE_ANSWERS) {
+  for (const [stage, at] of STAGES) {
+    for (const [kind, plant] of kinds) {
+      for (const [tier, env] of TIERS) {
+        test(`${kind} at .paper/${name}, at ${stage}, ${tier}: next --json and submit refuse it by name and end by themselves`, POSIX, () => {
+          const root = at();
+          const action = converseIn(root, env);
+          // The session has written its answers, as it does between the action and `submit`.
+          mkdirSync(join(action.answers_file, '..'), { recursive: true });
+          writeFileSync(action.answers_file, '{"assignment":"Write about tidal energy."}');
+          const file = join(root, '.paper', name);
+          rmSync(file, { force: true });
+          plant(file);
+          const before = tree(join(root, '.paper'));
+
+          assertRefusedAt(run(['next', '--json'], root, env), name);
+          assertRefusedAt(run(['submit', action.id], root, env), name);
+
+          assert.deepEqual(tree(join(root, '.paper')), before, 'nothing was written, and the answers are where the session put them');
+        });
+      }
+    }
+  }
+}
+
+test('a named pipe at .paper/INTAKE.pending.json with an assignment file in the folder: the clarifier is not handed out, and the assignment is not kept', POSIX, () => {
+  for (const [, env] of TIERS) {
+    const root = emptyFolder();
+    writeFileSync(join(root, 'assignment.txt'), ASSIGNMENT_TEXT);
+    mkdirSync(join(root, '.paper'));
+    makePipe(join(root, '.paper', 'INTAKE.pending.json'));
+    const before = tree(join(root, '.paper'));
+    assertRefusedAt(run(['next', '--json'], root, env), 'INTAKE.pending.json');
+    assert.deepEqual(tree(join(root, '.paper')), before, 'nothing was written');
   }
 });
 

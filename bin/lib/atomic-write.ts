@@ -174,6 +174,17 @@ async function assertNoLinkInPaper(targetPath: string, checkTarget = true): Prom
 }
 
 /**
+ * Refuse, as a write of `file` would, when the way to it cannot hold it: a
+ * link, or an entry that is no folder, between `.paper` and the folder `file`
+ * is to be in. For a file that somebody else writes, which has to be
+ * possible before it is asked for. Neither `file` nor anything below `.paper`
+ * is written, opened or read; only what each entry on the way is.
+ */
+export function assertWayToFile(file: string): Promise<void> {
+  return assertNoLinkInPaper(file, false);
+}
+
+/**
  * Refuse a read of `target` when its real path leaves the `.paper` folder it
  * is in: the paper folder is itself a link, or a link in it (a folder on the
  * way, or the file) leads outside it. A shared paper folder can carry

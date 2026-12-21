@@ -23,7 +23,7 @@
 
 import path from 'node:path';
 import { decide, guardPlace, resolveToolPath } from '../../../hooks/guard-rules.js';
-import { removePath } from '../atomic-write.js';
+import { assertWayToFile, readFileOrNullSync, removePath } from '../atomic-write.js';
 import {
   ASSIGNMENT_QUESTION_TEXT,
   checkAnswer,
@@ -39,7 +39,7 @@ import { saveIntake, type Io } from '../intake-save.js';
 import { intakeStage, type IntakeStage } from '../intake-stage.js';
 import { withLock } from '../lock.js';
 import { ensurePaperGitignore } from '../paper-gitignore.js';
-import { actionId, actionWorkDir, parseActionId, paperIntakePendingFile, PROBE_TOKEN, WORK_ANSWERS } from '../paths.js';
+import { actionId, actionWorkDir, paperDir, parseActionId, paperIntakePendingFile, PROBE_TOKEN, WORK_ANSWERS } from '../paths.js';
 import { sha256 } from '../verify/verification-record.js';
 import { ANSWERS_WORDS, ASK_AGAIN, readAnswerFile, type SubmitRefusalCode } from './answer-file.js';
 import { recordAnswered } from './trace.js';
@@ -100,6 +100,21 @@ function asked(q: Question): ConverseQuestion {
   const options = questionOptions(id);
   const suggestion = suggestionFor(id, q.suggested);
   return { id, text: DEFAULT_QUESTIONS[id], kind: options === undefined ? 'text' : 'choice', ...(options === undefined ? {} : { options: [...options] }), ...(suggestion === null ? {} : { suggestion }) };
+}
+
+/**
+ * Refuse, as the write of a brief is refused, questions whose answers could
+ * not be taken: the file they go in cannot be written, because a link, or a
+ * file, a pipe or a device, stands where a folder of its way belongs
+ * (`.paper/work` that is a file); or the `.gitignore` that `submit` reads
+ * before the answers is a pipe or a link out of `.paper/`. The user's session
+ * writes the file, so nothing else would find that out before it asked the
+ * user and `submit` then refused or said the answers were not written. Nothing
+ * is written, and no file is opened but through the readers that refuse a pipe.
+ */
+export async function assertAnswersCanBeTaken(root: string, action: Pick<ConverseAction, 'answers_file'>): Promise<void> {
+  await assertWayToFile(action.answers_file);
+  readFileOrNullSync(path.join(paperDir(root), '.gitignore'));
 }
 
 /** The file the answers to the action whose work folder is named by `token` are written to. */
@@ -172,6 +187,8 @@ export async function submitConverse(root: string, id: string, projectRules: Pro
       return refused('superseded', `this action is no longer current: the questions it asks are not the next step of the paper. ${ASK_AGAIN}`);
     }
     const { action, stage } = now;
+    // Answers that could not have been written, or that cannot be read first, are not asked for, and nothing is changed for them.
+    await assertAnswersCanBeTaken(root, action);
     // What the user wrote must not be left where git could take it: the folder it is in is out of git before it is read.
     await ensurePaperGitignore(root);
     const read = readAnswerFile(root, action.answers_file, ANSWERS_WORDS);
