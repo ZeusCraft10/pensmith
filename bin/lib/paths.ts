@@ -689,6 +689,11 @@ export function paperIntakePendingFile(root: string = projectRoot()): string {
   return path.join(paperDir(root), 'INTAKE.pending.json');
 }
 
+/** `<root>/.paper/.gitignore`: what keeps the paper's private and per-copy files out of git (bin/lib/paper-gitignore.ts). */
+export function paperGitignoreFile(root: string = projectRoot()): string {
+  return path.join(paperDir(root), '.gitignore');
+}
+
 /** `<root>/.paper/PROJECT.md`: the assignment intake keeps, word for word (bin/lib/intake-record.ts). */
 export function paperProjectFile(root: string = projectRoot()): string {
   return path.join(paperDir(root), 'PROJECT.md');

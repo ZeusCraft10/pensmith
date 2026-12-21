@@ -163,15 +163,31 @@ export function dashWordMessage(subject: string, word: string): string {
 }
 
 /**
+ * What a word left over after the arguments of a verb most likely is, for the
+ * verbs where there is a likely answer: from the words typed besides the
+ * flags, the sentence that says so, or undefined for any other typing.
+ */
+const SURPLUS_HINTS: Readonly<Partial<Record<EngineVerb, (positionals: readonly string[]) => string | undefined>>> = {
+  // `gate answer <ref> <option>`: a word left over is most likely the rest of a label typed without quotes
+  // (`Keep recommended`, `Scope 2`), which reaches the command as several words where it takes one.
+  gate: (positionals) =>
+    positionals[0] === 'answer'
+      ? "The option is one word to the command, so a label with spaces has to be quoted: `pensmith gate answer <ref> 'Keep recommended'`."
+      : undefined,
+};
+
+/**
  * The text for a word `pensmith <verb>` does not take (no trailing newline),
  * or bare `pensmith` when `verb` is null: `takes` lists the arguments it does
- * take, in the order it takes them (empty for none). `hint`, when given, is a
- * sentence about what the word most likely is, said before the pointer to the
- * usage. It is the one line of a refusal, so a wrapper script can show it.
+ * take, in the order it takes them (empty for none). `positionals` are the
+ * words typed besides the flags, which a verb with a likely meaning for the
+ * surplus word (SURPLUS_HINTS) says before the pointer to the usage. It is the
+ * one line of a refusal, so a wrapper script can show it.
  */
-export function surplusWordMessage(verb: EngineVerb | null, word: string, takes: readonly string[], hint?: string): string {
+export function surplusWordMessage(verb: EngineVerb | null, word: string, takes: readonly string[], positionals: readonly string[] = []): string {
   const own = takes.length === 0 ? 'it takes no word besides its flags' : `it takes ${takes.join(' ')} besides its flags`;
   const subject = verb === null ? 'pensmith' : `pensmith ${verb}`;
+  const hint = verb === null ? undefined : SURPLUS_HINTS[verb]?.(positionals);
   return `${subject}: '${shownWord(word)}' is not a word ${verb ?? 'pensmith'} takes; ${own}. ${hint === undefined ? '' : `${hint} `}Run \`${subject} --help\` for its usage.`;
 }
 

@@ -928,8 +928,8 @@ function refusedWork(role: Role, request: RoleRequest, code: string): StopAction
  */
 export async function issueResolved(paperRoot: string, resolved: Pick<Resolved, 'action' | 'refused'>): Promise<Action> {
   const { action, refused } = resolved;
-  // Questions are handed out only when their answers could be taken, as a brief is written only where it can be.
-  if (action.type === 'converse') await assertAnswersCanBeTaken(paperRoot, action);
+  // Questions are handed out only where their answers could be taken, as a brief is written only where it can be.
+  if (action.type === 'converse') await assertAnswersCanBeTaken(paperRoot, action.answers_file);
   let work: PendingAgent;
   if (action.type === 'pending_agent') work = action;
   else if (refused !== undefined && hasOpenAction(paperRoot, refused.role, refused.section?.folder ?? null, refused.force, refused.noCounter === true)) work = refused;

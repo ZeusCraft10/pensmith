@@ -39,7 +39,7 @@ import { saveIntake, type Io } from '../intake-save.js';
 import { intakeStage, type IntakeStage } from '../intake-stage.js';
 import { withLock } from '../lock.js';
 import { ensurePaperGitignore } from '../paper-gitignore.js';
-import { actionId, actionWorkDir, paperDir, parseActionId, paperIntakePendingFile, PROBE_TOKEN, WORK_ANSWERS } from '../paths.js';
+import { actionId, actionWorkDir, paperGitignoreFile, parseActionId, paperIntakePendingFile, PROBE_TOKEN, WORK_ANSWERS } from '../paths.js';
 import { sha256 } from '../verify/verification-record.js';
 import { ANSWERS_WORDS, ASK_AGAIN, readAnswerFile, type SubmitRefusalCode } from './answer-file.js';
 import { recordAnswered } from './trace.js';
@@ -111,10 +111,11 @@ function asked(q: Question): ConverseQuestion {
  * writes the file, so nothing else would find that out before it asked the
  * user and `submit` then refused or said the answers were not written. Nothing
  * is written, and no file is opened but through the readers that refuse a pipe.
+ * `submit` needs only the first check: `ensurePaperGitignore` makes the second.
  */
-export async function assertAnswersCanBeTaken(root: string, action: Pick<ConverseAction, 'answers_file'>): Promise<void> {
-  await assertWayToFile(action.answers_file);
-  readFileOrNullSync(path.join(paperDir(root), '.gitignore'));
+export async function assertAnswersCanBeTaken(root: string, answersFile: string): Promise<void> {
+  await assertWayToFile(answersFile);
+  readFileOrNullSync(paperGitignoreFile(root));
 }
 
 /** The file the answers to the action whose work folder is named by `token` are written to. */
@@ -187,8 +188,8 @@ export async function submitConverse(root: string, id: string, projectRules: Pro
       return refused('superseded', `this action is no longer current: the questions it asks are not the next step of the paper. ${ASK_AGAIN}`);
     }
     const { action, stage } = now;
-    // Answers that could not have been written, or that cannot be read first, are not asked for, and nothing is changed for them.
-    await assertAnswersCanBeTaken(root, action);
+    // Before ensurePaperGitignore, which writes: a way to the answers that cannot hold them is refused with nothing changed.
+    await assertWayToFile(action.answers_file);
     // What the user wrote must not be left where git could take it: the folder it is in is out of git before it is read.
     await ensurePaperGitignore(root);
     const read = readAnswerFile(root, action.answers_file, ANSWERS_WORDS);

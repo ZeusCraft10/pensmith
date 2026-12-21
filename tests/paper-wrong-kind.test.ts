@@ -16,7 +16,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs, { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
@@ -26,9 +26,11 @@ import { describeFailure } from '../bin/lib/failure.js';
 import { sectionDraftIsAuthors } from '../bin/lib/router.js';
 import { INSIDE_CLAUDE_CODE, scriptedCli, type CliStreams } from './lib/cli-env.js';
 import { runCli, type CliRun } from './lib/export-fixture.js';
+import { filesUnder } from './lib/files.js';
 import { makePipe, POSIX } from './lib/named-pipe.js';
 import { emptyFolder, OUTLINE_HEAD } from './lib/paper-stages.js';
 import { newPaper, researchedPaper, sectionDir } from './lib/planned-paper.js';
+import { answerConverse } from './lib/worker-answer.js';
 
 const TRAP = fileURLToPath(new URL('./lib/trap-generator.ts', import.meta.url));
 const LIMIT_MS = 15_000;
@@ -164,18 +166,8 @@ test('a system that answers "not there" below a file is refused by name too, for
 
 const ASSIGNMENT_TEXT = 'Write about tidal energy in 1500 words.\n';
 
-/** Every path under `dir` relative to it, sorted; a link or a pipe is listed and never followed. */
-function tree(dir: string): string[] {
-  const found: string[] = [];
-  const walk = (at: string): void => {
-    for (const entry of readdirSync(at, { withFileTypes: true })) {
-      found.push(relative(dir, join(at, entry.name)));
-      if (entry.isDirectory()) walk(join(at, entry.name));
-    }
-  };
-  walk(dir);
-  return found.sort();
-}
+/** Every path under `dir` relative to it, folders too, sorted; a link or a pipe is listed and never followed. */
+const tree = (dir: string): string[] => filesUnder(dir, { includeDirs: true }).map((f) => relative(dir, f)).sort();
 
 /** A folder at the first question of a new paper: `.paper/` is there and holds nothing. */
 function askingForTheAssignment(): string {
@@ -258,8 +250,7 @@ for (const [name, kinds] of READ_BEFORE_THE_ANSWERS) {
           const root = at();
           const action = converseIn(root, env);
           // The session has written its answers, as it does between the action and `submit`.
-          mkdirSync(join(action.answers_file, '..'), { recursive: true });
-          writeFileSync(action.answers_file, '{"assignment":"Write about tidal energy."}');
+          answerConverse(action, { assignment: 'Write about tidal energy.' });
           const file = join(root, '.paper', name);
           rmSync(file, { force: true });
           plant(file);
