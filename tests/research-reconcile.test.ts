@@ -18,7 +18,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { emptyLibrary, importBibliography, mergeCandidates } from '../bin/lib/library.js';
@@ -29,6 +29,10 @@ import type { SourceCandidate } from '../bin/lib/schemas/source-candidate.js';
 import { cli } from './lib/export-fixture.js';
 import { reconcileWithRegistry } from '../bin/lib/sources/reconcile.js';
 import { throughLibrary } from './lib/library-views.js';
+import { requestOf } from './lib/draft-script.js';
+import { started } from './lib/paper-stages.js';
+import { evaluationAnswer, scopesAnswer } from './lib/research-script.js';
+import { playTier1 } from './lib/tier1-sim.js';
 import { citationVerdicts, citingDraft, verifySection } from './lib/verify-cli.js';
 
 const KING_TITLE = 'Cognitive Behavioral Therapy for Insomnia Essentials: A Brief Introduction for Advanced Practice Registered Nurses';
@@ -372,6 +376,82 @@ test('a warning names a DOI without a control, format or bidirectional character
   assert.equal(only!.work, null);
   assert.match(only!.warning ?? '', /its only identifier is a malformed DOI/, only!.warning);
   assert.doesNotMatch(only!.warning ?? '', /DOI a malformed DOI/, only!.warning);
+});
+
+/**
+ * A DOI of 400 characters under the test prefix, made from `stem`: what a registry could hand over, since a DOI
+ * is any run of printable characters after its prefix. The registries' recorded answers for it are
+ * tests/fixtures/cassettes/<registry>/synthetic-reconcile-long-doi.json (stems `missing` and `another`) and
+ * openalex/synthetic-research-long-doi.json (`search`); a stem with no recording is a request no registry answers.
+ */
+function longDoi(stem: string): string {
+  const head = `10.0000/pensmith-long-${stem}-`;
+  return head + 'x'.repeat(400 - head.length);
+}
+
+test('a warning names at most 80 characters of a DOI, followed by an ellipsis, for each work a long DOI is found on', async () => {
+  const at = (over: Partial<SourceCandidate>): SourceCandidate => ({
+    source: 'pubmed', id: '40000003', pmid: '40000003', title: 'A study of long identifiers.', authors: ['Roe, J.'],
+    names: [{ family: 'Roe', given: 'J.' }], year: 2025, retracted: false, last_verified: '2026-12-21T00:00:00.000Z', citekey: 'roe2025', raw: {}, ...over,
+  });
+  const cases: Array<[string, SourceCandidate, RegExp]> = [
+    ['no registry answered', at({ doi: longDoi('unreached') }), /was not checked against its registry/],
+    ['no registry holds it, and the work has a PubMed ID', at({ doi: longDoi('missing') }), /is not printed for a work/],
+    ['no registry holds it, and the work has no other identifier', at({ source: 'openalex', id: 'W4', pmid: undefined, doi: longDoi('missing') }), /was left out/],
+    ['it is registered for another work', at({ source: 'openalex', id: 'W5', pmid: undefined, authors: ['Okafor, C.'], names: [{ family: 'Okafor', given: 'C.' }], year: 2021, doi: longDoi('another') }), /registered for another work/],
+  ];
+  for (const [what, work, kind] of cases) {
+    const [r] = await reconcileWithRegistry([work]);
+    const warning = r!.warning ?? '';
+    const doi = work.doi!;
+    assert.equal(doi.length, 400);
+    assert.match(warning, kind, `${what}: ${warning}`);
+    assert.ok(warning.includes(`DOI ${doi.slice(0, 80)}\u2026`), `${what}: the first 80 characters, then an ellipsis\n${warning}`);
+    assert.ok(!warning.includes(doi.slice(0, 81)), `${what}: nothing past the 80th character\n${warning}`);
+    assert.ok(warning.length < 400, `${what}: ${warning.length} characters\n${warning}`);
+  }
+});
+
+test('a DOI of 80 characters is named whole, one of 81 is cut, and the cut falls between characters, not inside one', async () => {
+  const at = (doi: string): SourceCandidate => ({
+    source: 'pubmed', id: '40000004', pmid: '40000004', title: 'A study of identifier lengths.', authors: ['Roe, J.'],
+    names: [{ family: 'Roe', given: 'J.' }], year: 2025, retracted: false, last_verified: '2026-12-21T00:00:00.000Z', citekey: 'roe2025', raw: {}, doi,
+  });
+  const head = '10.0000/pensmith-long-edge-';
+  const exact = head + 'y'.repeat(80 - head.length);
+  const [whole] = await reconcileWithRegistry([at(exact)]);
+  assert.ok((whole!.warning ?? '').includes(`DOI ${exact} was not checked`), whole!.warning);
+  const [cut] = await reconcileWithRegistry([at(`${exact}y`)]);
+  assert.ok((cut!.warning ?? '').includes(`DOI ${exact}\u2026 was not checked`), cut!.warning);
+
+  // Mathematical letters are two UTF-16 units each: a cut at the 80th unit would leave half of one.
+  const astral = '10.0000/a' + '\u{1D4B3}'.repeat(100);
+  const [letters] = await reconcileWithRegistry([at(astral)]);
+  const warning = letters!.warning ?? '';
+  assert.ok(warning.includes(`DOI ${[...astral].slice(0, 80).join('')}\u2026`), warning);
+  assert.doesNotMatch(warning, /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/, 'no half of a character');
+});
+
+test('inside Claude Code, the research step names at most 80 characters of a DOI its search result carried, and nothing past them reaches the session', () => {
+  // OpenAlex's recorded answer to the topic holds one work whose DOI is 400 characters long (cassettes/openalex/synthetic-research-long-doi.json).
+  // No registry holds that DOI's record, so research asks and warns. The steps run as the skill runs them: the scope and the screening
+  // are the worker's, the search is `run research`.
+  const topic = 'registry doi length bound';
+  const doi = longDoi('search');
+  const root = started({ 'INTAKE.md': `# Intake\n\nTopic: ${topic}\nDiscipline: other\n`, 'config.toml': '[project]\ngoal = "draft"\n' });
+  const played = playTier1(root, {
+    model: (prompt, action) => (action.role === 'topic-disambiguator' ? scopesAnswer([{ label: 'long identifiers', queries: [topic] }]) : evaluationAnswer(requestOf(prompt))),
+    until: (r) => existsSync(join(r, '.paper', 'LIBRARY.json')),
+  });
+  assert.equal(played.end, 'until');
+  const search = played.steps.find((s) => s.action.type === 'run' && s.action.verb === 'research');
+  assert.ok(search && 'cli' in search, 'the stream handed out the search');
+  assert.equal(search.cli.status, 0, search.cli.stderr);
+  assert.match(search.cli.stderr, /WARN — DOI 10\.0000\/pensmith-long-search-x+\u2026 was not checked against its registry/, search.cli.stderr);
+  for (const [i, step] of played.steps.entries()) {
+    const out = 'cli' in step ? step.cli.stdout + step.cli.stderr : 'submit' in step ? step.submit.stdout + step.submit.stderr : 'answered' in step ? step.answered.stdout + step.answered.stderr : '';
+    assert.ok(!out.includes(doi.slice(0, 81)), `step ${i + 1} (${step.action.type}) printed more than 80 characters of the DOI\n${out}`);
+  }
 });
 
 test('a work kept for another identifier is kept under the one it has: the arXiv ID its own arXiv DOI spells is the DOI again, not an identifier', async () => {

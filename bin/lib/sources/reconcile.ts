@@ -39,14 +39,22 @@ export interface Reconciled {
 /** How many registry requests are open at once; the transport rate-limits each registry itself. */
 const IN_FLIGHT = 4;
 
+/** How many characters of a DOI a warning names, as many as one of verify's lines names of a citation key. */
+const MAX_DOI_SHOWN = 80;
+
 /**
  * A DOI as a warning names it, from `normal`, normalizeDoi's answer for what a
  * source typed: "DOI 10.1000/x" with no control, format (bidirectional) or
  * line-separating character in it, or "a malformed DOI". Never the text the
- * source typed.
+ * source typed. A registry may hand over a DOI of any length, and a warning is
+ * read by the session that runs the step, so only the first MAX_DOI_SHOWN
+ * characters are named, with an ellipsis after them.
  */
 function doiText(normal: string | null): string {
-  return normal === null ? 'a malformed DOI' : `DOI ${normal.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '')}`;
+  if (normal === null) return 'a malformed DOI';
+  // Cut by character, not by UTF-16 unit: normalizeDoi keeps non-ASCII text, and half of a character is not text.
+  const chars = [...normal.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '')];
+  return `DOI ${chars.length > MAX_DOI_SHOWN ? `${chars.slice(0, MAX_DOI_SHOWN).join('')}…` : chars.join('')}`;
 }
 
 /**

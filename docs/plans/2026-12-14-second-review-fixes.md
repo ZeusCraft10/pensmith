@@ -2183,6 +2183,7 @@ In wave order. Each task is the area plan's text, with the edits listed under "A
 - Start after T05b and P2-M1 have merged. Keep the dry-run edit to the `add` case and the README edit to the one table row.
 - T05b's new `bin/lib/actions/show.ts` caps the text it shows. When both exist, it can call `printable`.
 - R-sources-1's `DuplicateKeyError` (`library.ts`) already strips control and format characters from the key, the file and the titles it names, and `add.ts` prints it from the import catch. Send that line through `say` as well, and let the error call `printable` in place of its own `plainLine` when `bin/lib/printable.ts` exists.
+- The warnings of `bin/lib/sources/reconcile.ts` (printed by `research` and `revise`) already name a DOI a search result carried through `doiText`, which drops control, format and line-separating characters and names at most 80 characters of it, with an ellipsis, as verify's key is bounded in `verdict-rows.ts`. Built by the join of the sources and verifier lane with dev, not here. When `bin/lib/printable.ts` exists, let `doiText` keep that bound and call `printable` for the characters it drops; do not widen the cap to `printable`'s 300. The other printers of a registry's text (the candidates gate, `source-hydrate.ts` reasons) are this task's.
 
 **Exit:** as the common rules. `tests/add-url.test.ts:62` keeps its message: its title has no control characters, so nothing changes there.
 
