@@ -3108,17 +3108,21 @@ export interface LinkDestination {
 
 /**
  * Every address `md` links to, in order, as Pandoc reads it: the target of a
- * link or an image (a destination may hold spaces, stand in angle brackets,
- * or sit on a line of its own), an autolink, a link reference definition
- * (its address on the line or the next, in a block quote or a list item), and
+ * link or an image (a destination may hold spaces and up to eight line
+ * breaks, which are spaces, stand in angle brackets, or sit on a line of its
+ * own), an autolink, a link reference definition (its address, which may
+ * hold words, on the line or the next, in a block quote or a list item), and
  * the `href`, `src` and like attributes of raw HTML. Code, math and comments
  * hold none, and a citation is no address. A character reference or
  * backslash escape in an address is decoded, so `https&#58;//host` is
  * `https://host`; a percent-encoded character is not (a draft's reader of
  * typed citations stops short of that). An empty address is none. Where the
  * readings of the draft's blocks disagree, an address any of them reads
- * counts: this reads the draft the way that never misses a link Pandoc reads
- * (tests/verify-pandoc-crosscheck.test.ts holds that against Pandoc itself).
+ * counts, and a one-word definition counts on any line: this reads more
+ * than Pandoc, not less, on every shape tests/verify-pandoc-crosscheck.test.ts
+ * puts to Pandoc itself (what it leaves out is the Built note of the plan's
+ * R-drafting-2: an address with more than eight line breaks, and a scheme
+ * the autolink reader does not know).
  */
 export function linkDestinations(md: string): LinkDestination[] {
   if (lastDestinations?.md === md) return lastDestinations.out;
