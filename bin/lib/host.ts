@@ -98,3 +98,20 @@ export function refuseInsideClaudeCode(command: string, claudeDoes: string): { o
   process.exitCode = EXIT_REFUSED;
   return { ok: false, mode: 'inside-claude-code' };
 }
+
+/**
+ * Refuse `command` (as it is typed: "pensmith ack") inside Claude Code because
+ * what it records is the user's own decision, which nothing the session types
+ * can stand for: `what` names the decision ("keeping a retracted source"), and
+ * `typeIt` is the command the user runs in a terminal. The refusal is on
+ * stderr, with exit 2; a step calls this before it reads or writes anything.
+ */
+export function refuseTerminalOnly(command: string, what: string, typeIt: string): { ok: false; mode: 'terminal-only' } {
+  process.stderr.write(
+    `${command}: ${what} is your own decision, so it is made in a terminal that Claude Code did not start. Nothing was recorded.\n` +
+    `In that terminal, in this folder: ${typeIt}\n` +
+    `(For Claude: do not run ${command.replace(/^pensmith /, '')} yourself or give a reason of your own; tell the user this command.)\n`,
+  );
+  process.exitCode = EXIT_REFUSED;
+  return { ok: false, mode: 'terminal-only' };
+}
