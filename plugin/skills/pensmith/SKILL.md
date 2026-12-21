@@ -227,7 +227,10 @@ again with exactly those, or ask for the next action.
 To start a paper with an option that `pensmith new` takes as a flag
 (`--pii-redact`, `--goal`, `--thesis`, `--style-samples`), the user starts it in
 their own terminal and then types `/pensmith`, which goes on from that paper.
-You never run `pensmith new`, and you cannot write `.paper/config.toml`.
+In a terminal that run needs no key only when its `--answers` holds all six
+answers (and the assignment is a file in the folder or `assignment` in the
+JSON); with fewer it asks the model, which needs a key, and the options are not
+kept. You never run `pensmith new`, and you cannot write `.paper/config.toml`.
 
 ### For a `stop` action
 
