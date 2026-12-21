@@ -1790,6 +1790,26 @@ In wave order. Each task is the area plan's text, with the edits listed under "A
 
 **Exit:** as R-verifier-1, and `tests/tier-contract.test.ts` and the compile tests that read verdict data pass unchanged, apart from the new `n/a` value.
 
+**Built (the second fix lane), where it differs from the steps above:**
+- Step 1 is built as a shared table. `UNDECOMPOSED_LETTERS` in `bin/lib/normalize.ts` is `{ 'ı': 'i', 'ȷ': 'j' }`, and `nfkcNormalize` maps through it before the NFD mark strip. `citekey.ts` reads the same table (its own `LATIN` lost the ı entry). **For R-sources-5:** add ß, æ, œ, ø, ł, đ, ð and þ to that table, and take those letters out of `citekey.ts`'s `LATIN`, rather than writing a second table. They are not folded here, because that is finding 44, and a test that pinned them as unfolded would block it, so none was written. The ı pairs in 44's list (Kilic/Kılıç, Yildiz/Yıldız, Isik/Işık, Çıvgın/ÇIVGIN) pass from this task, so only the others need R-sources-5's test.
+  - `nfkcNormalize` is read by `fuzzy.ts`, `author-normalize.ts`, `work-match.ts` and `source-hydrate.ts` (page and PDF title matching). It is not read by `quote-match.ts`, so no quotation reader changed. The only strings it now reads differently are those that hold ı or ȷ.
+- Step 4 is built as `lookupAuthors(doi)` in `bin/lib/sources/openalex.ts`, not `fetchById`: a small `authorships` select that answers found (possibly with no names), not found or unavailable. `withPeople` in `pass1.ts` asks it only for a Crossref, DataCite or doi.org record that lists no author and no editor and has a DOI, and records the answer on the record (`WorkRecord.authorsFrom`: `listed`, `none` or `unavailable`). The reasons then say "Crossref lists no authors, so OpenAlex's were compared", "…and OpenAlex lists none either", or "…and OpenAlex could not be asked for them", and the people it compared are named as OpenAlex's. PRIVACY.md names the new reason `api.openalex.org` is asked; README's Pass 1 row says it too.
+- Step 3: the score is null when nothing was compared, which is also the case for an entry that names nobody but "others" (it was 1). `Pass1Result.authorJW`, `WorkMatch.authorScore` and the record's `author_score` are `number | null`; the row prints `authorJW=n/a`, `ROW_SCORES` reads it, and `author_score` still parses a number and refuses the string "n/a".
+- Step 2 (finding 38) is built as written, with these readings:
+  - The waiver covers only the first person. A co-author the entry names is compared as before, so "Aad, Georges and Smith, John and others" against a record of groups still refuses Smith.
+  - A matching `collaboration` field alone waives the first person, as the plan says, so an invented person with the right collaboration passes against a record of groups only, since nothing in the record can contradict it. The note says that person was not compared. The collaboration then counts as the one author compared, so ATLASArxiv reads `authorJW=1.00` and an entry with no field and "others" reads `n/a`.
+  - The field only ever waives, and is never a new demand, so no entry that passes today is newly blocked. It is read without its braces, and a field of only the words every such name ends in ("Collaboration") names no group.
+  - The plan's control as worded ("the same entries without 'and others', naming one invented person") would pass for ATLASArxiv, which has the collaboration field. The control drops the field too, and a field that names another group ("CMS" on the ATLAS paper) is a second control. Both stay MIS-CITED.
+  - "et al." as citation-js reads it, a particle "et" and a family "al.", was kept as an author called "al."; `isEtAlName` reads it as a truncated list, as `others` is.
+- Recordings, all live answers of 2026-12-21 unless noted: `crossref/pass1-author-lists.json` (10.1038/nature16489, 10.1016/j.recesp.2022.01.009, 10.1038/nature14474, 10.1038/ncomms1472 cut to its first 22 authors, with the group first, and 10.1038/455001a) and `openalex/pass1-author-lists.json` (the retraction lookups for those DOIs and for the arXiv DOI of 1104.0326, and the `authorships` lookup for 10.1038/455001a, which answers an empty list). The arXiv answer for 1104.0326 is the existing `arxiv/collaboration-author.json`. `crossref/synthetic-unlisted-authors.json` and `openalex/synthetic-unlisted-authors.json` are invented (DOIs 10.0000/unlisted-authors and 10.0000/unlisted-and-unanswered): the recorded work with no authors has none at OpenAlex either, so the branch that compares OpenAlex's people has only these. **For R-verifier-4:** `pass1-author-lists.json` holds Crossref 10.1038/nature14474 and 10.1038/ncomms1472 and their OpenAlex retraction answers, so reuse them.
+- smith2008 (Crossref 10.1038/455001a) is the "lists no one" branch: OK, `author_score` null, `authorJW=n/a`, with the reason "Crossref lists no authors to compare, and OpenAlex lists none either". No existing recorded entry flipped: the Crossref, DataCite and doi.org cassettes hold no other record without an author or editor.
+- Every recorded test asserts that no reason holds "could not be asked", because an unrecorded request is a transport failure that Pass 1 reads as "unavailable" and that does not fail a test.
+- Q1 to Q6 are untouched: nothing here reads a citation typed as text or a quotation.
+
+**Carried (known, not fixed), with the task that takes each:**
+- A Crossref author's name and a Crossref abstract are read as sent, with no character references decoded. No task yet.
+- OpenAlex's display names come back as unstructured `{text}` names, so the people `lookupAuthors` returns go through the display-name branch of `nameKey` that finding 49 describes. R-sources-5 takes it.
+
 ### R-sources-8 — Quotes against run-together PDF text (M) — wave 4
 
 **Wave 4.** Waits for: R-verifier-1 (quote-match.ts). Shares with Phase 2: nothing.
@@ -1912,6 +1932,7 @@ In wave order. Each task is the area plan's text, with the edits listed under "A
 
 **Files:**
 - `bin/lib/verify/work-match.ts`: `nameTokens`, `foldName`, `nameKey` and `venuesMatch`.
+- `bin/lib/normalize.ts` and `bin/lib/citekey.ts`: add the letters of finding 44 to `UNDECOMPOSED_LETTERS`, which R-verifier-6 built with ı and ȷ, and take them out of `citekey.ts`'s `LATIN`.
 - `bin/lib/sources/arxiv.ts`: `lookupArxiv` gives parsed names. This is the same function R-sources-3 edits, so take it after R-sources-3. R-sources-3 built `authorNames(names)` there and `lookupArxiv` maps `authorNames(entry.authors)`: parse that list (`parseDisplayName`, as `candidateFromArxiv` does), not `entry.authors`, or the affiliation pieces come back.
 - Tests:
   - `tests/work-match.test.ts` (names near `:180`, journals near `:534`);
