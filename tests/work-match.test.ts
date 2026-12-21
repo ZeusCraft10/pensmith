@@ -863,8 +863,11 @@ test('authors: the score is a number only when an author was compared', () => {
   const rec = record({ title: 'A study', authors: work });
   assert.equal(matchWork(claimed(...names({ family: 'Vaswani', given: 'Ashish' }, { family: 'Shazeer', given: 'Noam' })), rec).authorScore, 1);
   assert.equal(matchWork(claimed(...names({ family: 'Vaswani', given: 'Ashish' }, { family: 'Hinton', given: 'Geoffrey' })), rec).authorScore, 0.5);
-  // An entry that names nobody but "others" is compared with nobody.
-  assert.equal(matchWork(claimed(...names({ family: 'others' })), rec).authorScore, null);
+  // An entry that names nobody but "others" is compared with nobody, and says so.
+  const nobody = matchWork(claimed(...names({ family: 'others' })), rec);
+  assert.equal(nobody.authorScore, null);
+  assert.ok(nobody.ok);
+  assert.match(nobody.notes.join('; '), /the entry names no author to compare/);
 });
 
 test('authors: a record that has no authors of its own can be given another registry\'s people, and the reasons name that registry', () => {
@@ -939,6 +942,87 @@ test('authors: a person is still refused against a record of groups unless the e
   const mixed = record({ title, authors: [{ literal: 'The ATLAS Collaboration' }, ...people.authors] });
   assert.ok(matchWork({ title, authors: names({ family: 'Aad', given: 'Georges' }, { family: 'others' }) }, mixed).ok);
   assert.ok(!matchWork({ title, authors: names({ family: 'Smith', given: 'John' }, { family: 'others' }) }, mixed).ok);
+});
+
+test('authors: only a record of collectives gives a first author nothing to be compared with, not any single organisation', () => {
+  // A report, a standard or a dataset has one organisation as its author, and
+  // that organisation is not "the collaboration" a physics paper is listed
+  // under: a person the entry names is not that organisation, "others" or not.
+  const title = 'Global health estimates';
+  const smith = names({ family: 'Smith', given: 'John' }, { family: 'others' });
+  const who = record({ registry: 'Crossref', title, authors: names({ literal: 'World Health Organization' }) });
+  const refused = (claimed: ClaimedWork, rec: WorkRecord): string => {
+    const m = matchWork(claimed, rec);
+    assert.ok(!m.ok, `${JSON.stringify(claimed.authors)} ${claimed.collaboration ?? ''}`);
+    return m.problems.join('; ');
+  };
+  assert.match(refused({ title, authors: smith }, who), /first author Smith is not the first author Crossref lists \(World Health Organization\)/);
+  refused({ title, authors: smith, collaboration: 'World Health Organization' }, who);
+  // An organisation word in a person's name does not make the person a group.
+  const council = record({ registry: 'arXiv', title, authors: names({ text: 'James Council' }) });
+  refused({ title, authors: names({ family: 'Fake', given: 'Joe' }, { family: 'others' }) }, council);
+  // The organisation itself is still compared with itself.
+  assert.ok(matchWork({ title, authors: names({ literal: 'World Health Organization' }) }, who).ok);
+  // A group that calls itself a collective is the kind a first author may be left uncompared against.
+  for (const group of ['The ATLAS Collaboration', 'Global Burden of Disease Collaborators', 'Heart Protection Study Collaborative Group', 'Image Recognition Consortium', 'The Cochrane Investigators']) {
+    const m = matchWork({ title, authors: smith }, record({ registry: 'arXiv', title, authors: names({ text: group }) }));
+    assert.ok(m.ok, `${group}: ${m.problems.join('; ')}`);
+    assert.match(m.notes.join('; '), /lists only groups/);
+  }
+  // A body that is not one of those is not, though it is corporate.
+  for (const group of ['Research Group', 'Moderation Editorial Office', 'Science Advisory Committee']) {
+    refused({ title, authors: smith }, record({ registry: 'arXiv', title, authors: names({ text: group }) }));
+  }
+});
+
+test('authors: a collaboration field that names several groups waives the first person only when the record lists every one', () => {
+  const title = 'Observation of the rare decay';
+  const cmsLhcb = record({ title, authors: names({ literal: 'CMS Collaboration' }, { literal: 'LHCb Collaboration' }) });
+  const khachatryan = names({ family: 'Khachatryan', given: 'Vardan' });
+  const waived = (collaboration: string): boolean => matchWork({ title, authors: khachatryan, collaboration }, cmsLhcb).ok;
+  // One group the record lists, as one name or as several.
+  assert.ok(waived('CMS'));
+  assert.ok(waived('LHCb Collaboration'));
+  assert.ok(waived('CMS and LHCb'));
+  assert.ok(waived('{CMS}, {LHCb}'));
+  assert.ok(waived('CMS & LHCb Collaborations'));
+  // A group it does not list, named beside one it does, is no evidence for the person.
+  assert.ok(!waived('ATLAS and CMS'));
+  assert.ok(!waived('ATLAS, CMS'));
+  assert.ok(!waived('CMS; ATLAS'));
+  assert.ok(!waived('ATLAS'));
+  // A name that holds "and" itself is read whole when the record lists it whole.
+  const joint = record({ title, authors: names({ literal: 'Alpha and Omega Collaboration' }) });
+  assert.ok(matchWork({ title, authors: khachatryan, collaboration: 'Alpha and Omega Collaboration' }, joint).ok);
+  const m = matchWork({ title, authors: khachatryan, collaboration: 'CMS and LHCb' }, cmsLhcb);
+  assert.match(m.notes.join('; '), /the entry's collaboration CMS and LHCb names only groups among them/);
+  assert.match(matchWork({ title, authors: khachatryan, collaboration: 'CMS' }, cmsLhcb).notes.join('; '), /the entry's collaboration CMS is one of them/);
+});
+
+test('authors: a display name given first keeps a surname that is a particle or one letter', () => {
+  // OpenAlex, arXiv and Semantic Scholar give "Quoc V. Le", not "Le, Quoc V.".
+  const display = (shown: string, family: string, given: string): void => {
+    assert.ok(authorsOk(names({ family, given }), names({ text: shown })), `${family}, ${given} for ${shown}`);
+  };
+  display('Quoc V. Le', 'Le', 'Quoc V.');
+  display('Soham De', 'De', 'Soham');
+  display('Minh N. Do', 'Do', 'Minh N.');
+  display('Simon S. Du', 'Du', 'Simon S.');
+  display('Heejin Bin', 'Bin', 'Heejin');
+  display('Weinan E', 'E', 'Weinan');
+  display('Anh Van', 'Van', 'Anh');
+  display('Luca Di', 'Di', 'Luca');
+  // The other surname is still a different person.
+  assert.ok(!authorsOk(names({ family: 'Li', given: 'Quoc V.' }), names({ text: 'Quoc V. Le' })));
+  assert.ok(!authorsOk(names({ family: 'Dee', given: 'Soham' }), names({ text: 'Soham De' })));
+  assert.ok(!authorsOk(names({ family: 'Ee', given: 'Weinan' }), names({ text: 'Weinan E' })));
+  assert.ok(!authorsOk(names({ family: 'Smith', given: 'John' }), names({ text: 'Jane Doe' })));
+  // What a display name already gave is kept: a surname that is not the last word, the PubMed order, a surname written first.
+  assert.ok(authorsOk(names({ family: 'García', given: 'María' }), names({ text: 'María García López' })));
+  assert.ok(authorsOk(names({ family: 'Vaswani', given: 'Ashish' }), names({ text: 'Vaswani A' })));
+  assert.ok(authorsOk(names({ family: 'Wang', given: 'L.' }), names({ text: 'Wang Li' })));
+  assert.ok(authorsOk(names({ family: 'Li', given: 'Wang' }), names({ text: 'Li Wang' })));
+  assert.ok(authorsOk(names({ family: 'Walt', given: 'S.', particle: 'van der' }), names({ text: 'Stéfan van der Walt' })));
 });
 
 test('year: within one year of a year the record gives', () => {

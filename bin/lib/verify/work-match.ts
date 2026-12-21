@@ -689,7 +689,13 @@ function nameKey(n: WorkName): NameKey | null {
   const raw = text.split(/\s+/);
   const hasLower = raw.some((w) => /\p{Ll}/u.test(w));
   const kept = raw.filter((w) => !(hasLower && /^\p{Lu}{1,3}\.?$/u.test(w)) && !/^\p{L}\.$/u.test(w));
-  return surnameKey(kept.join(' '), text);
+  const key = surnameKey(kept.join(' '), text);
+  // Given name first ("Quoc V. Le", "Weinan E"): the last word is the surname
+  // even when it is also a particle or one letter, which surnameKey drops. The
+  // reading above stays, so "Vaswani A" still has its Vaswani.
+  if (!raw.slice(0, -1).some((w) => /\p{Ll}/u.test(w))) return key;
+  const last = nameTokens(raw[raw.length - 1]!).map(foldName).filter((t) => !key.tokens.includes(t));
+  return last.length > 0 ? { ...key, tokens: [...key.tokens, ...last] } : key;
 }
 
 /** Two name tokens are the same name: equal, or in names of six letters or more one edit or one swap apart. */
@@ -999,14 +1005,15 @@ export function listsNoAuthors(record: Pick<WorkRecord, 'authors' | 'editors'>):
 }
 
 /**
- * The group an entry's `collaboration` field names, or null when it names none:
- * a field of braces or spaces, or of the one word every such name ends in
- * ("Collaboration"), names no group that a record could list.
+ * The groups an entry's `collaboration` field names, one key for each: the
+ * field may name several ("CMS and LHCb"). A part of braces or spaces, or of
+ * the one word every such name ends in ("Collaboration"), names no group that
+ * a record could list, and is left out.
  */
-function collaborationKey(field: string | undefined): NameKey | null {
-  const name = (field ?? '').replace(/[{}]/g, '').trim();
-  if (!nameTokens(name).some((t) => !ORG_WORDS.has(t) && !TITLE_STOPWORDS.has(t))) return null;
-  return orgKey(name);
+function collaborationKeys(field: string | undefined): NameKey[] {
+  return (field ?? '').replace(/[{}]/g, '').split(/\s*(?:[,;&]|\band\b)\s*/i).map((name) => name.trim())
+    .filter((name) => nameTokens(name).some((t) => !ORG_WORDS.has(t) && !TITLE_STOPWORDS.has(t)))
+    .map(orgKey);
 }
 
 /** `names` as a sentence lists them, the first three. */
@@ -1018,7 +1025,10 @@ function checkAuthors(claimed: WorkName[], record: WorkRecord, problems: string[
   const mine = claimed.map(nameKey).filter((k): k is NameKey => k !== null);
   const theirs = listedKeys(record);
   // An entry that names nobody but "others" has nothing to compare.
-  if (mine.length === 0) return null;
+  if (mine.length === 0) {
+    notes.push('the entry names no author to compare');
+    return null;
+  }
   const second = record.authorsFrom;
   if (theirs.length === 0) {
     const asked = second?.answer === 'none' ? `, and ${second.registry} lists none either`
@@ -1035,16 +1045,20 @@ function checkAuthors(claimed: WorkName[], record: WorkRecord, problems: string[
   // people alone: a corporate author is then taken as the author when the
   // title names it, and only then.
   const peopleOnly = !theirs.some((k) => k.corporate);
-  // A record that lists groups and no person (arXiv's "The ATLAS Collaboration",
-  // Crossref's "CMS Collaboration" and "LHCb Collaboration") gives a person
-  // nothing to be compared with. The entry that cites the paper under its lead
-  // author says so by ending in "others", or names the collaboration in a
-  // field of its own that the record lists: its first person is then left
-  // uncompared, and the note says so. Without either, a person is an author the
-  // record does not list.
-  const groupsOnly = theirs.every((k) => k.corporate);
-  const collab = collaborationKey(collaboration);
-  const collabListed = groupsOnly && collab !== null && theirs.some((t) => namesMatch(collab, t));
+  // A record that lists collectives and no person (arXiv's "The ATLAS
+  // Collaboration", Crossref's "CMS Collaboration" and "LHCb Collaboration")
+  // gives a person nothing to be compared with: the people are the
+  // collaboration, which the registry did not spell out. The entry that cites
+  // the paper under its lead author says so by ending in "others", or names
+  // the collaboration in a field of its own that the record lists: its first
+  // person is then left uncompared, and the note says so. Without either, a
+  // person is an author the record does not list. A record whose one author is
+  // another kind of organisation (a ministry, a standards body, a publisher's
+  // editorial office) is not such a paper: its people are who they are, and a
+  // person the entry names is not that organisation.
+  const groupsOnly = theirs.every((k) => k.corporate && isCollective(k.shown));
+  const collabs = groupsOnly ? collaborationKeys(collaboration) : [];
+  const collabListed = collabs.length > 0 && collabs.every((c) => theirs.some((t) => namesMatch(c, t)));
   const endsInOthers = isEtAlName(claimed[claimed.length - 1]!);
   const uncompared = groupsOnly && !first.corporate && (endsInOthers || collabListed);
   const accepted: string[] = [];
@@ -1073,7 +1087,7 @@ function checkAuthors(claimed: WorkName[], record: WorkRecord, problems: string[
     `and ${unnamed.get(k)!}; the entry can cite the people ${from} lists instead`;
   if (uncompared) {
     notes.push(`${from} lists only groups (${listed(theirs.map((k) => k.shown))}), so first author ${first.shown} was not compared` +
-      (collabListed ? `; the entry's collaboration ${collaboration!.replace(/[{}]/g, '').trim()} is one of them` : ''));
+      (collabListed ? `; the entry's collaboration ${collaboration!.replace(/[{}]/g, '').trim()} ${collabs.length > 1 ? 'names only groups among them' : 'is one of them'}` : ''));
   } else if (!firstOk) {
     problems.push(first.corporate && peopleOnly
       ? `first author ${notListed(first)}`

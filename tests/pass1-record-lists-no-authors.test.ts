@@ -74,3 +74,45 @@ test('a record that lists no one, with OpenAlex unable to answer, keeps OK, scor
   assert.equal(c?.author_score, null);
   assert.match(c?.reason ?? '', /Crossref lists no authors to compare, and OpenAlex could not be asked for them/);
 });
+
+// OpenAlex gives each person as one display name, given name first. A surname
+// that is also a particle ("Quoc V. Le"), a single letter ("Weinan E"), a
+// second surname the entry leaves out ("María García López") and an
+// organisation whose name holds no collective word are the shapes that have
+// gone wrong in reading a display name. The record is invented, as the others
+// here are.
+test('OpenAlex\'s people are read as the shapes it gives them: a surname that is a particle or one letter, a second surname, initials, an organisation', () => {
+  const shapes = (key: string, authors: string[]): string =>
+    moderation(key, authors, '10.0000/unlisted-name-shapes', 'A note on reading names');
+  const people = ['Le, Quoc V.', 'García, María', 'van der Walt, Stéfan', 'E, Weinan', 'Doe, A. B.'];
+  const groups = ['{Image Recognition Consortium}', '{Moderation Editorial Office}'];
+  const bib = [
+    shapes('exact', [...people, ...groups]),
+    // The same people as another registry may write them.
+    shapes('spelled', ['Le, Q. V.', 'García López, M.', 'Walt, Stéfan van der', 'E, W.', 'Doe, Alex B.']),
+    // A first author the record does not list, whatever the others are.
+    shapes('stranger', ['Smith, John', ...people.slice(1)]),
+    shapes('wrongparticle', ['Li, Quoc V.', ...people.slice(1)]),
+    shapes('invented', [...people, 'Smith, John']),
+  ].join('');
+  const v = verifySection(citingDraft(['exact', 'spelled', 'stranger', 'wrongparticle', 'invented']), bib);
+  assert.deepEqual(citationVerdicts(v.record), {
+    exact: 'OK', spelled: 'OK', stranger: 'MIS-CITED', wrongparticle: 'MIS-CITED', invented: 'MIS-CITED',
+  }, JSON.stringify(v.record.citations, null, 1));
+  const row = (key: string) => v.record.citations.find((c) => c.citekey === key)!;
+  assert.equal(row('exact').author_score, 1);
+  assert.match(row('exact').reason, /Crossref lists no authors, so OpenAlex's were compared/);
+  assert.doesNotMatch(row('exact').reason, /could not be asked/, 'every lookup was recorded');
+  assert.match(row('wrongparticle').reason, /first author Li is not the first author OpenAlex lists/);
+});
+
+test('OpenAlex answering with another work\'s DOI is not an answer about this one', () => {
+  // OpenAlex merges duplicate works, so a DOI can be answered with the work it
+  // was merged into, whose people are not this work's.
+  const v = verifySection(citingDraft(['mine']), moderation('mine', ['Smith, John'], '10.0000/unlisted-merged', 'A note on merged records'));
+  const [c] = v.record.citations;
+  assert.equal(c?.verdict, 'OK', JSON.stringify(c));
+  assert.equal(c?.author_score, null, 'nobody was compared');
+  assert.match(c?.reason ?? '', /Crossref lists no authors to compare, and OpenAlex lists none either/);
+  assert.doesNotMatch(c?.reason ?? '', /Mary Major|could not be asked/);
+});

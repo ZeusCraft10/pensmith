@@ -14,7 +14,7 @@
 import { fetch as httpFetch } from '../http.js';
 import { withCitekey } from '../citekey.js';
 import { displayName, parseDisplayName, presentNames } from '../author-normalize.js';
-import { arxivFromDoi, arxivFromLink, bareArxivId, normalizePmcid, normalizePmid } from '../doi.js';
+import { arxivFromDoi, arxivFromLink, bareArxivId, normalizePmcid, normalizePmid, sameDoi } from '../doi.js';
 import type { SourceCandidate } from '../schemas/source-candidate.js';
 import { askOaPdfs, askSearch, askSource, contactParam, definedFields, firstString, isGone, nameFromDisplay, RETRACTION_STATUS_TTL_MS, str, type OaPdfAnswer, type WorkName } from './work-record.js';
 
@@ -183,9 +183,9 @@ export type AuthorsAnswer =
  * Ask OpenAlex who wrote the work with `doi`, in the order it lists them. Pass 1
  * asks this only when the DOI's own registry lists no one, so that an entry's
  * authors are compared with someone's. OpenAlex gives display names only
- * ("Jane Doe"), so each name is unstructured. A 404 means OpenAlex does not
- * hold the DOI; any other answer that is not a readable 200 is unavailable,
- * and says nothing either way.
+ * ("Jane Doe"), so each name is unstructured. A 404, or an answer that gives
+ * another DOI, means OpenAlex does not hold the DOI; any other answer that is
+ * not a readable 200 is unavailable, and says nothing either way.
  */
 export function lookupAuthors(doi: string): Promise<AuthorsAnswer> {
   return askSource<AuthorsAnswer>(
@@ -194,8 +194,12 @@ export function lookupAuthors(doi: string): Promise<AuthorsAnswer> {
     (res) => {
       if (isGone(res.status)) return { kind: 'not_found' };
       if (res.status !== 200) return null;
-      const authorships = (JSON.parse(res.body) as { authorships?: unknown } | null)?.authorships;
+      const work = JSON.parse(res.body) as { doi?: unknown; authorships?: unknown } | null;
+      const authorships = work?.authorships;
       if (!Array.isArray(authorships)) return null;
+      // OpenAlex merges duplicate works and can answer a DOI with the work it
+      // was merged into: that work's people are not this one's.
+      if (typeof work?.doi === 'string' && work.doi.trim() !== '' && !sameDoi(work.doi, doi)) return { kind: 'not_found' };
       const shown = authorships.map((a: OpenAlexAuthor | null) => str(a?.author?.display_name)).filter(Boolean);
       return { kind: 'found', names: shown.map(nameFromDisplay) };
     },

@@ -132,5 +132,139 @@
     "responseHeaders": {
       "content-type": "application/json"
     }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.0000/unlisted-name-shapes",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "reference-count": 0,
+        "publisher": "Invented Press",
+        "short-container-title": [
+          "J. Moderation Stud."
+        ],
+        "DOI": "10.0000/unlisted-name-shapes",
+        "type": "journal-article",
+        "created": {
+          "date-parts": [
+            [
+              2008,
+              9,
+              4
+            ]
+          ],
+          "date-time": "2008-09-04T05:52:02Z",
+          "timestamp": 1220507522000
+        },
+        "source": "Crossref",
+        "is-referenced-by-count": 119,
+        "title": [
+          "A note on reading names"
+        ],
+        "container-title": [
+          "Journal of Moderation Studies"
+        ],
+        "original-title": [],
+        "language": "en",
+        "subtitle": [],
+        "short-title": [],
+        "issued": {
+          "date-parts": [
+            [
+              2008,
+              9
+            ]
+          ]
+        },
+        "references-count": 0,
+        "URL": "https://doi.org/10.0000/unlisted-name-shapes",
+        "ISSN": [
+          "0000-0000"
+        ],
+        "published-print": {
+          "date-parts": [
+            [
+              2008,
+              9
+            ]
+          ]
+        }
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.0000/unlisted-merged",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "reference-count": 0,
+        "publisher": "Invented Press",
+        "short-container-title": [
+          "J. Moderation Stud."
+        ],
+        "DOI": "10.0000/unlisted-merged",
+        "type": "journal-article",
+        "created": {
+          "date-parts": [
+            [
+              2008,
+              9,
+              4
+            ]
+          ],
+          "date-time": "2008-09-04T05:52:02Z",
+          "timestamp": 1220507522000
+        },
+        "source": "Crossref",
+        "is-referenced-by-count": 119,
+        "title": [
+          "A note on merged records"
+        ],
+        "container-title": [
+          "Journal of Moderation Studies"
+        ],
+        "original-title": [],
+        "language": "en",
+        "subtitle": [],
+        "short-title": [],
+        "issued": {
+          "date-parts": [
+            [
+              2008,
+              9
+            ]
+          ]
+        },
+        "references-count": 0,
+        "URL": "https://doi.org/10.0000/unlisted-merged",
+        "ISSN": [
+          "0000-0000"
+        ],
+        "published-print": {
+          "date-parts": [
+            [
+              2008,
+              9
+            ]
+          ]
+        }
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
   }
 ]
