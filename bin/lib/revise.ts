@@ -764,7 +764,7 @@ async function applyResearch(opts: ReviseOptions, hits: ResearchHit[]): Promise<
   const listed = hits.flatMap((h, i) => {
     const key = keys[i];
     // The notes name the work as the library holds it, not as the search spelled it.
-    return key === undefined ? [] : [{ h, key, title: reconciled[i]!.work!.title }];
+    return key === undefined ? [] : [{ key, work: reconciled[i]!.work! }];
   });
   const citekeysAdded = [...new Set(listed.map((x) => x.key))];
   // Research leaves out a work no DOI, arXiv ID, PMID or ISBN names, since
@@ -788,7 +788,7 @@ async function applyResearch(opts: ReviseOptions, hits: ResearchHit[]): Promise<
     '',
     `Query: ${query}`,
     '',
-    ...listed.map(({ h, key, title }) => `- [@${key}] ${title} (${(h.authors ?? []).join('; ')}${h.year ? `, ${h.year}` : ''})`),
+    ...listed.map(({ key, work }) => `- [@${key}] ${work.title} (${work.authors.join('; ')}${work.year ? `, ${work.year}` : ''})`),
     '',
   ].join('\n');
   await atomicWriteFile(researchPath, prior + block);

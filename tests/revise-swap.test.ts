@@ -356,7 +356,7 @@ const KING_TITLE = 'Cognitive Behavioral Therapy for Insomnia Essentials: A Brie
 
 test('revise --research stores the registry\'s title for a hit whose source printed the DOI with extra text (a PubMed "[Formula: see text]")', async () => {
   const { res, titles, root } = await revisedWith([
-    { citekey: 'king2026', title: `${KING_TITLE} [Formula: see text].`, authors: ['King, Heather'], year: 2026, doi: '10.1177/10783903261498826', source: 'openalex' },
+    { citekey: 'king2026', title: `${KING_TITLE} [Formula: see text].`, authors: ['King, Heather'], year: 2025, doi: '10.1177/10783903261498826', source: 'openalex' },
   ]);
   assert.equal(res.researchApplied, true);
   assert.deepEqual(titles, [KING_TITLE]);
@@ -364,6 +364,8 @@ test('revise --research stores the registry\'s title for a hit whose source prin
   const notes = readFileSync(join(root, '.paper', 'RESEARCH.md'), 'utf8');
   assert.match(notes, /\[@king2026\] Cognitive Behavioral Therapy for Insomnia Essentials: A Brief Introduction for Advanced Practice Registered Nurses \(/, 'RESEARCH.md names the work as the library holds it, under the key the library gave');
   assert.doesNotMatch(notes, /Formula: see text/);
+  // The authors and the year are the library's too, not the search hit's ("King, Heather", 2025).
+  assert.match(notes, /\(King, Heather C\.; Gonzalez, Tatiana M\.; Mueller, Shelby K\.; .*Talbot, Laura A\., 2026\)/, notes);
 });
 
 test('revise --research leaves out a hit whose only identifier is a DOI no registry holds, and says so apart from the hits with no identifier', async () => {
