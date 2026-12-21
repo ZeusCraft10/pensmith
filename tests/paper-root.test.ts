@@ -529,3 +529,26 @@ for (const [owner, why, envOf] of [
     assert.deepEqual(fileHashes(join(above, '.paper')), before, 'nothing in the paper above changed');
   });
 }
+
+// A flag between `submit` and the id changes nothing about which action the id names: the dispatcher's own flags (`--offline`,
+// `--yolo`) are read out of the words before the id is looked at.
+test('the answers to the questions that start a paper are taken in below a paper the search passed over when a flag comes before the id', async () => {
+  const above = await JOURNEY.find((s) => s.name === 'a section drafted')!.build();
+  const env = { HOME: above, USERPROFILE: above, ...INSIDE_CLAUDE_CODE };
+  const before = fileHashes(join(above, '.paper'));
+  for (const [i, flags] of [['--offline'], ['--yolo'], ['--offline', '--yolo']].entries()) {
+    const below = join(above, `np${i}`, 'sub');
+    mkdirSync(below, { recursive: true });
+    const asked = runCli(['next', '--json'], below, env);
+    assert.equal(asked.status, 0, asked.stdout + asked.stderr);
+    const action = (JSON.parse(asked.stdout) as { action: ConverseAction }).action;
+    assert.equal(action.type, 'converse', asked.stdout);
+    answerConverse(action, { assignment: 'Write about tidal energy.' });
+    const taken = runCli(['submit', ...flags, action.id], below, env);
+    assert.equal(taken.status, 0, `submit ${flags.join(' ')} <id>\n${taken.stdout}${taken.stderr}`);
+    assert.deepEqual(JSON.parse(taken.stdout), { accepted: true, answered: 1, open: 6 }, `submit ${flags.join(' ')} <id>`);
+    assert.ok(existsSync(join(below, '.paper', 'PROJECT.md')), `submit ${flags.join(' ')} <id>: the assignment is kept in a paper of this folder`);
+  }
+  assert.deepEqual(fileHashes(join(above, '.paper')), before, 'nothing in the paper above changed');
+});
+

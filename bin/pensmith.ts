@@ -686,9 +686,8 @@ async function actionStreamProblem(argv: string[]): Promise<string | null> {
   return `--json hands out the next step and records that it did, and ${dryRun} lets nothing be written; ${typed ? 'give one of them' : 'turn it off'}`;
 }
 
-/** Whether `argv` is `submit <id>` for the id of the questions that start a paper (a `converse` action). */
-async function answersToStartPaper(argv: string[]): Promise<boolean> {
-  const id = argv[commandWordIndex(argv) + 1];
+/** Whether `id`, the first word `submit` was given besides its flags, is the id of the questions that start a paper (a `converse` action). */
+async function answersToStartPaper(id: string | undefined): Promise<boolean> {
   if (id === undefined) return false;
   const { isConverseId } = await import('./lib/actions/converse.js');
   return isConverseId(id);
@@ -712,10 +711,12 @@ async function answersToStartPaper(argv: string[]): Promise<boolean> {
  * and `submit` of their id hands them in), which are about this folder's own.
  * `new` and `sketch`
  * go on after one line that names the paper they do not use: starting a paper
- * is the only way to have one below a shared folder. Returns true when it
- * refused.
+ * is the only way to have one below a shared folder. `positionals` are the
+ * words the command was given besides its flags, as readCommandWords found
+ * them: `submit`'s id is the first, wherever its flags were typed. Returns
+ * true when it refused.
  */
-async function refuseBelowPassedOver(argv: string[]): Promise<boolean> {
+async function refuseBelowPassedOver(argv: string[], positionals: readonly string[] = []): Promise<boolean> {
   if (wantsHelp(argv)) return false;
   let passed;
   try {
@@ -738,7 +739,7 @@ async function refuseBelowPassedOver(argv: string[]): Promise<boolean> {
   // The answers to the questions that start a paper here are handed in as the questions were asked: below a paper
   // the search passed over, `next --json` asks them (a plain one is let through above), and `submit` of their id
   // takes them in. They are about this folder's own paper.
-  if (named === 'submit' && (await answersToStartPaper(argv))) return false;
+  if (named === 'submit' && (await answersToStartPaper(positionals[0]))) return false;
   const remedy = insideClaudeCode()
     ? `Open Claude Code in ${passed.dir} to work on it, or type /pensmith here to start a separate paper.`
     : `Run pensmith in ${passed.dir} to work on it, or \`pensmith new\` here to start a separate paper.`;
@@ -807,7 +808,7 @@ async function dispatchPlumbing(verb: PlumbingVerb, argv: string[], wordAt: numb
   const read = await readCommandWords(verb, argv, wordAt, () => Promise.resolve(argsDef));
   if (read === null) return;
   // Below a paper the search passed over, as for every verb: before anything is read, written or described.
-  if (await refuseBelowPassedOver(argv)) return;
+  if (await refuseBelowPassedOver(argv, read.positionals)) return;
   const { globals, words } = read;
   if (wantsHelp(words)) {
     process.stdout.write(`${await renderUsage(cmd, command)}\n`);
