@@ -34,7 +34,7 @@ import { lastCheckedOutline } from '../lib/outline-read.js';
 import { renderPlan } from '../lib/plan-store.js';
 import { plannerRequest, type PlannerRefusalCode } from '../lib/planner-request.js';
 import { closeRefusedWork, runToEnd } from '../lib/actions/run-agent.js';
-import { withoutAskAgain } from '../lib/actions/submit.js';
+import { withoutAskAgain } from '../lib/actions/answer-file.js';
 
 /** What Claude does in place of `plan <N> --revise`, in the words of the refusal given inside Claude Code. */
 const REPAIRS = 'proposes the repair of the flagged citation';

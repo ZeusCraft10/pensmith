@@ -18,14 +18,16 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { _setGeneratorForTest, complete } from '../bin/lib/anthropic.js';
+import { readGate } from '../bin/lib/gates.js';
 import { InsideClaudeCodeError } from '../bin/lib/generator.js';
 import { importBibliography, updateLibrary } from '../bin/lib/library.js';
-import { runResearchOrchestrator } from '../bin/lib/research-orchestrator.js';
+import { identified } from '../bin/lib/research-request.js';
+import { readCandidates, readEvaluation, writeCandidates, writeScopes } from '../bin/lib/research-store.js';
 import type { SourceCandidate } from '../bin/lib/schemas/source-candidate.js';
 import { renderPass2Section, runPass2 } from '../bin/lib/verify/pass2.js';
 import { extractClaimsFromParagraph, renderPass4Section, runPass4 } from '../bin/lib/verify/pass4.js';
@@ -269,8 +271,9 @@ test('CLAUDE_CODE_CHILD_SESSION alone means inside Claude Code too', async () =>
 // `new` decides before it writes anything whether it would come to ask the
 // clarifier, with a look-ahead that only reads. The look-ahead repeats the
 // command's own branching, so each branch is held to what the command then
-// does. These cases go when intake moves to the action stream and the
-// look-ahead with it.
+// does. Inside Claude Code the action stream asks the questions as `converse`
+// actions (tests/intake-converse.test.ts), but the verb typed there is still
+// refused before it writes when it would ask a model, so these cases stay.
 // ---------------------------------------------------------------------------
 
 /** The decision a stopped `new` printed: the last JSON line of its stdout. */
@@ -431,19 +434,32 @@ test("the source evaluator's refusal inside Claude Code is not read as a bad ans
     source: 'openalex', id: 'https://openalex.org/W1', title: 'Tidal Stream Energy Policy in Europe', authors: ['Doe, Jane'], year: 2020,
     doi: '10.0000/tier1-1', retracted: false, last_verified: '2026-11-25T00:00:00.000Z', citekey: 'doe2020a', raw: {},
   } as SourceCandidate;
-  const registry = { openalex: { search: async () => [{ ...candidate }] } };
   const paperRoot = mkdtempSync(join(tmpdir(), 'pensmith-tier1-evaluator-'));
+  mkdirSync(join(paperRoot, '.paper'), { recursive: true });
+  writeFileSync(join(paperRoot, '.paper', 'INTAKE.md'), '# Intake\n\nTopic: tidal energy policy\nDiscipline: other\n');
+  // The scope is chosen and the search has found its candidates: the evaluator is the next step.
+  await writeScopes(paperRoot, { scopes: [{ label: 'tidal energy', queries: ['tidal energy'] }], chosen: 1 });
+  await writeCandidates(paperRoot, { scope: 'tidal energy', searched: ['tidal energy'], candidates: identified([candidate]) });
+  const before = fileHashes(join(paperRoot, '.paper'));
   const asked = countingGenerator();
+  const cwd = process.cwd();
+  const { researchCommand } = await import('../bin/cli/research.js');
   try {
     await withEnv({ ...TERMINAL, CLAUDECODE: '1' }, async () => {
+      process.chdir(paperRoot);
+      process.exitCode = 0;
       // A failed evaluation hands the candidates to the author with a warning; a refusal to call a model is not one.
-      await assert.rejects(
-        runResearchOrchestrator(['tidal energy'], { topic: 'tidal energy policy', discipline: 'other', paperRoot, __adapterRegistry: registry }),
-        (e: unknown) => e instanceof InsideClaudeCodeError,
-      );
+      await (researchCommand.run as (c: { args: Record<string, unknown> }) => Promise<unknown>)({ args: {} });
+      assert.equal(process.exitCode, 2);
       assert.equal(asked(), 0);
+      assert.equal(readEvaluation(paperRoot, readCandidates(paperRoot)!), null, 'nothing is judged');
+      assert.equal(readGate(paperRoot, 'research-candidates'), null, 'no decision is put to the author');
+      assert.deepEqual(fileHashes(join(paperRoot, '.paper')), before, 'the refusal changed nothing');
     });
   } finally {
+    process.exitCode = 0;
+    process.chdir(cwd);
     _setGeneratorForTest(null);
   }
 });
+

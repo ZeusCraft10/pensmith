@@ -17,6 +17,9 @@
 // provider's API key variable was set, never what it held: inside Claude Code
 // a key changes nothing, and the trace is where that can be seen.
 //
+// The answers to a `converse` action have one line when they are taken in:
+// `accepted`, naming the action by id and its topic (recordAnswered).
+//
 // The answer to an agent action has lines of its own, written when it is
 // handed in (bin/lib/actions/submit.ts): `accepted`, with the hash of the
 // prompt it answers; `refused`, with how many problems it had and whether a
@@ -115,6 +118,15 @@ export interface ActionResult {
 export async function recordResult(paperRoot: string, result: ActionResult): Promise<void> {
   const { event, ...rest } = result;
   await appendLine(paperRoot, { time: new Date().toISOString(), event, tier: insideClaudeCode() ? 1 : 2, type: 'agent', ...rest });
+}
+
+/**
+ * Write the line for the answers taken in to a `converse` action: `accepted`,
+ * naming the action by id and its topic. Like every line of an action's
+ * result it holds none of the answer: not a word the user wrote.
+ */
+export async function recordAnswered(paperRoot: string, answered: { id: string; topic: string }): Promise<void> {
+  await appendLine(paperRoot, { time: new Date().toISOString(), event: 'accepted', tier: insideClaudeCode() ? 1 : 2, type: 'converse', ...answered });
 }
 
 /**

@@ -152,14 +152,17 @@ export const PLANTED = 'zebra-quagga';
  * The action `next --json` hands out at a stage: a step the engine runs (its
  * verb and arguments), a stop by its code, with the step it sends to a
  * terminal when it sends one, a question for the user by its gate, with
- * the command at whose prompt a terminal asks it, or a model's work by its
- * role, with the command that does that work in a terminal.
+ * the command at whose prompt a terminal asks it, a model's work by its
+ * role, with the command that does that work in a terminal, or questions put
+ * to the user in conversation by their topic, with the command whose prompt
+ * a terminal asks them at.
  */
 export type Expected =
   | { run: string[] }
   | { stop: string; terminal?: string[] }
   | { gate: string; terminal: string[] }
-  | { agent: string; terminal: string[] };
+  | { agent: string; terminal: string[] }
+  | { converse: string; terminal: string[] };
 
 export interface Stage {
   name: string;
@@ -458,8 +461,8 @@ const inTerminal = (...step: string[]): Expected => ({ stop: 'role_not_migrated'
 
 /** A paper at each stage of its journey, in order, and then at each place the router stops one for the user's attention. */
 export const JOURNEY: readonly Stage[] = [
-  { name: 'no paper yet', build: emptyFolder, expects: inTerminal('new') },
-  { name: 'started, no research yet', build: () => started(), expects: inTerminal('research') },
+  { name: 'no paper yet', build: emptyFolder, expects: { converse: 'intake', terminal: ['new'] } },
+  { name: 'started, no research yet', build: () => started(), expects: { agent: 'topic-disambiguator', terminal: ['research'] } },
   { name: 'researched, no outline yet', build: () => started({ 'RESEARCH.md': '# Research\n' }), expects: { agent: 'outline-author', terminal: ['outline'] } },
   {
     name: 'researched, and set to stop after research',
@@ -512,13 +515,8 @@ export const JOURNEY: readonly Stage[] = [
     build: async () => (await replacementWaiting()).root,
     expects: { gate: 'outline', terminal: ['outline'] },
   },
-  // Research goes on from a chosen scope by screening what it finds, which needs a model: inside Claude Code the choice is sent to a terminal.
-  {
-    name: 'search scopes waiting for a choice',
-    build: async () => (await scopesWaiting(['Tidal flows', 'Barrage policy'])).root,
-    expects: { gate: 'research-scope', terminal: ['research'] },
-    insideClaudeCode: { stop: 'role_not_migrated', terminal: ['research'] },
-  },
+  // The choice of scope is asked like the outline: the search that follows it needs no model, and the screening after that is a step of its own.
+  { name: 'search scopes waiting for a choice', build: async () => (await scopesWaiting(['Tidal flows', 'Barrage policy'])).root, expects: { gate: 'research-scope', terminal: ['research'] } },
   { name: 'a citation repair waiting for approval', build: async () => (await repairWaiting()).root, expects: { gate: 'revise-1', terminal: ['plan', '1', '--revise'] } },
   // The export is confirmed by the user and by no one for them: where nothing can show that they did, it is sent to a terminal.
   {

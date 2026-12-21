@@ -125,8 +125,11 @@ export async function renderLearningEndState(paperRoot: string): Promise<void> {
     });
     subscriber.emit({ kind: 'research.done', payload });
     await subscriber.flush();
+    // With no source in the library there is no provenance to render, and nothing is written.
     process.stdout.write(
-      'pensmith: Learning mode — wrote per-claim source provenance to TUTORIAL.md; ' +
+      (payload.sources.length > 0
+        ? 'pensmith: Learning mode — wrote per-claim source provenance to TUTORIAL.md; '
+        : 'pensmith: Learning mode — no source was kept, so there is no per-claim source provenance and no TUTORIAL.md; ') +
         'stopping after research per your goal=learning (no section drafted).\n',
     );
   } catch (e) {

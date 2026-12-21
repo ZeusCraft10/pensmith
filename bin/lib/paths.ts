@@ -634,6 +634,26 @@ export function paperOutlineFile(root: string = projectRoot()): string {
   return path.join(paperDir(root), 'OUTLINE.json');
 }
 
+/** `<root>/.paper/research/`: what research keeps between its steps (bin/lib/research-store.ts). */
+export function researchStepsDir(root: string = projectRoot()): string {
+  return path.join(paperDir(root), 'research');
+}
+
+/** `<root>/.paper/research/SCOPES.json`: the search scopes proposed, and the one chosen. */
+export function researchScopesFile(root: string = projectRoot()): string {
+  return path.join(researchStepsDir(root), 'SCOPES.json');
+}
+
+/** `<root>/.paper/research/CANDIDATES.json`: what the chosen scope's searches found, each under an id of its own. */
+export function researchCandidatesFile(root: string = projectRoot()): string {
+  return path.join(researchStepsDir(root), 'CANDIDATES.json');
+}
+
+/** `<root>/.paper/research/EVALUATION.json`: which candidates the source evaluator kept. Only the engine writes it. */
+export function researchEvaluationFile(root: string = projectRoot()): string {
+  return path.join(researchStepsDir(root), 'EVALUATION.json');
+}
+
 /** `<root>/.paper/INTAKE.json`: the answers intake collected (bin/lib/intake-record.ts). */
 export function paperIntakeFile(root: string = projectRoot()): string {
   return path.join(paperDir(root), 'INTAKE.json');
@@ -1157,6 +1177,13 @@ export function workFolderNames(token: string, sectionFolder: string | null): st
 export const WORK_BRIEF = 'BRIEF.md';
 
 /**
+ * The file the user's answers to a `converse` action are written to, in the
+ * action's work folder: the engine names it, the session writes it, and the
+ * file-tool guard lets the main session write that file and no other there.
+ */
+export const WORK_ANSWERS = 'ANSWERS.json';
+
+/**
  * The most answers one action takes. The file-tool guard lets a worker write
  * the answer file of these attempts and of no later one.
  */
@@ -1239,6 +1266,13 @@ export function actionWorkDir(token: string, sectionFolder: string | null, root:
   if (names === null) throw new Error(`${JSON.stringify(sectionFolder)} is not a section folder name`);
   return path.join(paperDir(root), ...names);
 }
+
+/**
+ * A work folder's token for asking the guard about the folder's shape: the
+ * guard reads the path alone, so any token gives the same answer. Both probes
+ * (store.ts for a worker, converse.ts for the session) use this one.
+ */
+export const PROBE_TOKEN = '0'.repeat(32);
 
 /** `<root>/.paper/gates/`: decisions waiting for a person's answer (bin/lib/gates.ts). */
 export function paperGatesDir(root: string = projectRoot()): string {

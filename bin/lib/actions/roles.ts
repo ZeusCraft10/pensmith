@@ -32,16 +32,24 @@ import { atomicWriteFile, readFileGuardedSync } from '../atomic-write.js';
 import { draftProblems, SectionDraftSchema, type SectionDraft } from '../drafter-input.js';
 import { drafterReads, drafterRequest, styleProfileFile, type DrafterRefusalCode } from '../drafter-request.js';
 import { libraryFile } from '../library.js';
+import { ClarifierSchema, withoutThesisMark, type ClarifierAnswer } from '../intake-record.js';
+import { keepQuestions } from '../intake-pending.js';
+import { clarifierRequest, keepStartingAssignment, resolvePaperMeta } from '../intake-request.js';
+import { clarifierSource, type ClarifierRefusalCode } from '../intake-stage.js';
 import { keepOutline, type OutlineFlags } from '../outline-gate.js';
 import { lastCheckedOutline, outlineListFile } from '../outline-read.js';
 import { outlineInputs, outlineRequest, type OutlineChecks, type OutlineRefusalCode } from '../outline-request.js';
 import { numberOutline, outlineProblems, ProposedOutlineSchema, type ProposedOutline } from '../outline-store.js';
-import { paperDir, paperOutlineFile, sectionDraft, sectionGaps, sectionPlan } from '../paths.js';
+import { paperDir, paperOutlineFile, paperProjectFile, researchEvaluationFile, researchScopesFile, sectionDraft, sectionGaps, sectionPlan } from '../paths.js';
 import { planProblems, renderPlan, SectionPlanSchema, type SectionEntry, type SectionPlan } from '../plan-store.js';
 import { updatePlanFrontmatter } from '../plan-status.js';
 import { plannerInputs, plannerRequest, type PlannerRefusalCode } from '../planner-request.js';
+import { EvaluationSchema, evaluationProblems, ScopesAnswerSchema, scopeProblems, type Evaluation, type ScopesAnswer } from '../research-answers.js';
+import { keepEvaluation, keepFallbackScope, keepScopes } from '../research-gate.js';
+import { disambiguatorInputs, disambiguatorRequest, evaluatorInputs, evaluatorRequest, researchContext } from '../research-request.js';
+import { readCandidates, readEvaluation, readScopes, type CandidatesFile } from '../research-store.js';
 import { fileSha256, sha256 } from '../verify/verification-record.js';
-import { continueOn, redo, replan, sectionWords, whereAmI } from './attention.js';
+import { continueOn, inTerminal, redo, replan, sectionWords, whereAmI } from './attention.js';
 import type { PromptParts } from './brief.js';
 import type { StopAction, UserCan } from './types.js';
 
@@ -142,9 +150,16 @@ export interface Role<T = unknown, C = unknown> {
   problems(value: T, context: C): string[];
   /** Make `value` part of the paper. Returns the counts `submit` prints. */
   apply(paperRoot: string, request: RoleRequest, value: T, context: C): Promise<Record<string, number>>;
+  /**
+   * For a role whose work goes on without its answer: what the paper keeps
+   * when every answer was refused, so that the step that waited on it can go
+   * on. It writes what `apply` writes of a paper that has no answer to use,
+   * and nothing the user's answer decides.
+   */
+  exhausted?(paperRoot: string, request: RoleRequest, context: C): Promise<void>;
 }
 
-export const ROLE_NAMES = ['section-planner', 'section-drafter', 'outline-author'] as const;
+export const ROLE_NAMES = ['section-planner', 'section-drafter', 'outline-author', 'topic-disambiguator', 'source-evaluator', 'intake-clarifier'] as const;
 export type RoleName = (typeof ROLE_NAMES)[number];
 
 /** `file` relative to the paper's folder, as an action lists its inputs. */
@@ -268,7 +283,7 @@ const DRAFTER_REFUSALS: Record<DrafterRefusalCode, (n: number) => Refusal> = {
   }),
   already_drafted: (n) => ({
     reason: 'blocked',
-    why: 'the section is already drafted, and nothing was changed.',
+    why: 'the section is already drafted. Its draft is kept, and a request for a draft that was still open is closed.',
     userCan: [redo(n), continueOn()],
   }),
   plan_unusable: (n) => ({
@@ -459,12 +474,248 @@ const outlineAuthor: Role<ProposedOutline, OutlineContext> = {
   },
 };
 
+// ---- topic-disambiguator ----
+
+/** Why the search scopes are not asked for. */
+type ScopesRefusalCode = 'scopes_exist';
+
+/** What the action stream says of each refusal of the search scopes. */
+const SCOPES_REFUSALS: Record<ScopesRefusalCode, Refusal> = {
+  scopes_exist: {
+    reason: 'blocked',
+    why: 'the search scopes are already kept for this intake, and nothing was changed.',
+    userCan: [continueOn(), whereAmI()],
+  },
+};
+
+const topicDisambiguator: Role<ScopesAnswer, null> = {
+  name: 'topic-disambiguator',
+  scope: 'paper',
+  noun: 'list of search scopes',
+  doing: () => 'Proposing the search scopes of the topic',
+  terminal: () => ({ verb: 'research', args: [] }),
+  // The model setting and the ledger row `pensmith research` has always used.
+  call: () => ({ role: 'research', scope: 'task', scopeId: 'research' }),
+  maxAttempts: 2,
+  schema: ScopesAnswerSchema,
+
+  prepare(paperRoot) {
+    // The scopes of this intake are kept: they are chosen from, not asked for again.
+    if (readScopes(paperRoot) !== null) return Promise.resolve({ ok: false, code: 'scopes_exist', reason: 'the search scopes are already kept for this intake.' });
+    const asked = disambiguatorRequest(paperRoot);
+    return Promise.resolve({
+      ok: true,
+      prepared: {
+        prompt: { system: asked.system, user: asked.user },
+        // The intake is in the prompt, which the store binds an action to. Scopes kept for an older one are not.
+        binding: { scopes_file: hashed(researchScopesFile(paperRoot)) },
+        inputs: disambiguatorInputs(paperRoot).map((f) => relativeToPaper(paperRoot, f)),
+        context: null,
+      },
+    });
+  },
+
+  refusal: (_request, code) => (Object.hasOwn(SCOPES_REFUSALS, code) ? SCOPES_REFUSALS[code as ScopesRefusalCode] : null),
+
+  // Nothing of the paper changes until a proposal is accepted.
+  begin: () => Promise.resolve(null),
+  undo: () => Promise.resolve(),
+
+  problems: (answer) => scopeProblems(answer),
+
+  // The scopes are kept as research's own file, and with several of them the
+  // choice is kept for the user. Nothing is searched, and no approval is written.
+  async apply(paperRoot, _request, answer) {
+    await keepScopes(paperRoot, answer.scopes);
+    return { scopes: answer.scopes.length };
+  },
+
+  // No scope the model gave could be used: the topic is the one query, as it
+  // has always been for an answer that cannot be read.
+  exhausted: (paperRoot) => keepFallbackScope(paperRoot),
+};
+
+// ---- source-evaluator ----
+
+interface EvaluatorContext {
+  /** The candidates the evaluator judges, as CANDIDATES.json holds them, and the hash of that file. */
+  found: CandidatesFile;
+  sha256: string;
+}
+
+/** Why the candidates are not judged. */
+type EvaluatorRefusalCode = 'no_candidates' | 'already_evaluated';
+
+/** What the action stream says of each refusal of an evaluation. */
+const EVALUATOR_REFUSALS: Record<EvaluatorRefusalCode, Refusal> = {
+  no_candidates: {
+    reason: 'blocked',
+    why: 'no candidate sources are kept to judge, and nothing was changed.',
+    userCan: [continueOn(), whereAmI()],
+  },
+  already_evaluated: {
+    reason: 'blocked',
+    why: 'the candidate sources are already judged, and nothing was changed.',
+    userCan: [continueOn(), whereAmI()],
+  },
+};
+
+const sourceEvaluator: Role<Evaluation, EvaluatorContext> = {
+  name: 'source-evaluator',
+  scope: 'paper',
+  noun: 'evaluation',
+  doing: () => 'Judging the candidate sources',
+  terminal: () => ({ verb: 'research', args: [] }),
+  // The model setting and the ledger row `pensmith research` has always used.
+  call: () => ({ role: 'evaluate', scope: 'task', scopeId: 'research-evaluator' }),
+  maxAttempts: 2,
+  schema: EvaluationSchema,
+
+  prepare(paperRoot) {
+    const kept = readCandidates(paperRoot);
+    if (kept === null) return Promise.resolve({ ok: false, code: 'no_candidates', reason: 'no candidate sources are kept to judge.' });
+    if (readEvaluation(paperRoot, kept) !== null) return Promise.resolve({ ok: false, code: 'already_evaluated', reason: 'the candidate sources are already judged.' });
+    const { topic, discipline } = researchContext(paperRoot);
+    const asked = evaluatorRequest(kept.file.candidates, { topic, scope: kept.file.scope, discipline });
+    return Promise.resolve({
+      ok: true,
+      prepared: {
+        prompt: { system: asked.system, user: asked.user },
+        // The candidates are in the prompt, which the store binds an action to; the file is named too, so that
+        // another search that finds the same works in another order is another list.
+        binding: { candidates: kept.sha256, evaluation: hashed(researchEvaluationFile(paperRoot)) },
+        inputs: evaluatorInputs(paperRoot).map((f) => relativeToPaper(paperRoot, f)),
+        context: { found: kept.file, sha256: kept.sha256 },
+      },
+    });
+  },
+
+  refusal: (_request, code) => (Object.hasOwn(EVALUATOR_REFUSALS, code) ? EVALUATOR_REFUSALS[code as EvaluatorRefusalCode] : null),
+
+  begin: () => Promise.resolve(null),
+  undo: () => Promise.resolve(),
+
+  // Every candidate has one verdict, by an id the file holds: an id that is not there is refused.
+  problems: (answer, context) => evaluationProblems(answer, context.found.candidates.map((c) => c.id)),
+
+  // What the evaluator kept is kept as the evaluation, and the choice of sources is kept for the user.
+  // Nothing enters the library, and no approval is written.
+  async apply(paperRoot, _request, answer, context) {
+    const keep = new Set(answer.verdicts.filter((v) => v.keep).map((v) => v.id));
+    const kept = context.found.candidates.map((c) => c.id).filter((id) => keep.has(id));
+    await keepEvaluation(paperRoot, context.found, context.sha256, kept.length === 0 ? 'kept_none' : 'kept', kept);
+    return { kept: kept.length, candidates: context.found.candidates.length };
+  },
+
+  // No answer that could be used: every candidate goes to the user to choose from, none chosen.
+  async exhausted(paperRoot, _request, context) {
+    await keepEvaluation(paperRoot, context.found, context.sha256, 'unusable', []);
+  },
+};
+
+
+// ---- intake-clarifier ----
+
+interface ClarifierContext {
+  /** The raw text of the assignment file the action keeps when it is issued; null when PROJECT.md already holds the assignment. */
+  keep: string | null;
+}
+
+/** The ways on of a refusal that only a terminal can mend: saving an intake whose answers are all given. */
+const SAVE_IN_TERMINAL: UserCan = inTerminal('new', [], 'finish the intake in a terminal');
+
+/** What the action stream says of each refusal of the clarifier. */
+const CLARIFIER_REFUSALS: Record<ClarifierRefusalCode, Refusal> = {
+  intake_saved: {
+    reason: 'needs_terminal',
+    why: 'the intake is saved and the paper is not started, which a terminal finishes.',
+    userCan: [SAVE_IN_TERMINAL, whereAmI()],
+  },
+  nothing_to_ask: {
+    reason: 'needs_terminal',
+    why: 'every answer to the intake questions is kept and the intake is not saved, which a terminal finishes.',
+    userCan: [SAVE_IN_TERMINAL, whereAmI()],
+  },
+  questions_kept: {
+    reason: 'blocked',
+    why: 'the intake questions are already kept for this assignment, and nothing was changed.',
+    userCan: [continueOn(), whereAmI()],
+  },
+  no_assignment: {
+    reason: 'blocked',
+    why: 'there is no assignment to ask about yet, and nothing was changed.',
+    userCan: [continueOn(), whereAmI()],
+  },
+  assignment_unreadable: {
+    reason: 'blocked',
+    why:
+      'the assignment file in this folder cannot be used: it must be your own plain-text (UTF-8) or PDF file with text in it, not a link out of the folder, ' +
+      'a folder or a Word file. Replace it or remove it, and the assignment is asked for in conversation instead.',
+    userCan: [continueOn(), whereAmI()],
+  },
+};
+
+const intakeClarifier: Role<ClarifierAnswer, ClarifierContext> = {
+  name: 'intake-clarifier',
+  scope: 'paper',
+  noun: 'list of suggestions',
+  doing: () => 'Suggesting answers to the intake questions',
+  terminal: () => ({ verb: 'new', args: [] }),
+  // The model setting and the ledger row `pensmith new` has always used.
+  call: () => ({ role: 'intake', scope: 'task', scopeId: 'intake' }),
+  maxAttempts: 2,
+  schema: ClarifierSchema,
+
+  async prepare(paperRoot) {
+    const source = await clarifierSource(paperRoot);
+    if (!source.ok) return { ok: false, code: source.code, reason: source.reason };
+    // The assignment is the stored one, redacted when PII redaction is on: all a model is ever shown of it.
+    const asked = clarifierRequest(withoutThesisMark(source.assignment));
+    return {
+      ok: true,
+      prepared: {
+        prompt: { system: asked.system, user: asked.user },
+        binding: { assignment: sha256(source.assignment) },
+        inputs: [relativeToPaper(paperRoot, source.file?.path ?? paperProjectFile(paperRoot))],
+        context: { keep: source.file?.text ?? null },
+      },
+    };
+  },
+
+  refusal: (_request, code) => (Object.hasOwn(CLARIFIER_REFUSALS, code) ? CLARIFIER_REFUSALS[code as ClarifierRefusalCode] : null),
+
+  // An assignment file the folder holds is kept as PROJECT.md before any model sees it, as intake has always kept it.
+  // That is the user's own text kept where it belongs, and no action's undoing takes it away again.
+  async begin(paperRoot, _request, context) {
+    if (context.keep !== null) await keepStartingAssignment(paperRoot, context.keep, resolvePaperMeta(paperRoot).name);
+    return null;
+  },
+  undo: () => Promise.resolve(),
+
+  // Whatever the schema lets through is a list of suggestions: each is checked as an answer would be when the user is asked.
+  problems: () => [],
+
+  // The questions are kept as worded, with the suggestions that can be used. Nothing is answered.
+  async apply(paperRoot, _request, answer) {
+    const questions = await keepQuestions(paperRoot, answer);
+    return { questions: questions.length, suggestions: questions.filter((q) => q.suggested !== '').length };
+  },
+
+  // No suggestion that could be used: the questions are asked as pensmith words them.
+  exhausted: async (paperRoot) => {
+    await keepQuestions(paperRoot, null);
+  },
+};
+
 // Each entry is typed by its own answer and context; the table is read by
 // name, by code that holds an answer only as `unknown` until `schema` checked it.
 const ROLES: Readonly<Record<RoleName, Role>> = {
   'section-planner': sectionPlanner as unknown as Role,
   'section-drafter': sectionDrafter as unknown as Role,
   'outline-author': outlineAuthor as unknown as Role,
+  'topic-disambiguator': topicDisambiguator as unknown as Role,
+  'source-evaluator': sourceEvaluator as unknown as Role,
+  'intake-clarifier': intakeClarifier as unknown as Role,
 };
 
 /** The role named `name`, or null when the table has none of that name. */

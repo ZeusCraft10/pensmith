@@ -147,6 +147,12 @@ test('complete, completeChecked and generate are called only from runAgentAction
   assert.deepEqual(stale, [], 'a listed call that the code no longer makes: take its entry out of scripts/model-call-sites.mjs');
 });
 
+test('intake asks its clarifier through the one path: its verb and the modules it is built from make no model call and have no entry', () => {
+  const files = ['bin/cli/intake.ts', 'bin/lib/intake-request.ts', 'bin/lib/intake-pending.ts', 'bin/lib/intake-save.ts', 'bin/lib/intake-stage.ts', 'bin/lib/actions/converse.ts'];
+  assert.deepEqual(MODEL_CALL_SITES.filter((s) => files.includes(s.file)), [], 'no listed call site');
+  for (const file of files) assert.deepEqual(modelCalls(file, readFileSync(join(REPO, file), 'utf8')), [], `${file} calls no model`);
+});
+
 test('the list names what each call site is and what moves it', () => {
   for (const s of MODEL_CALL_SITES) {
     assert.ok(s.calls.length > 0 && s.calls.every((c) => MODEL_CALL_NAMES.includes(c)), `${s.file} names the calls it makes`);

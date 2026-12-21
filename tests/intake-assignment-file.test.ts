@@ -21,7 +21,7 @@ import { existsSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from '
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { assertAssignmentFileIsMeant } from '../bin/cli/intake.js';
+import { assertAssignmentFileIsMeant } from '../bin/lib/intake-request.js';
 import { readAssignment } from '../bin/lib/intake-record.js';
 import { isolatedCliEnv, type CliStreams } from './lib/cli-env.js';
 import { runCli } from './lib/export-fixture.js';

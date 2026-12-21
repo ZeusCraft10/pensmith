@@ -144,7 +144,11 @@ test('re-doing section 3 of 5 (verify, plan --revise, write --force, verify) cha
     })),
   }));
   const bib = corpusEntries(['numpy-braced', 'encode-doi', 'salmonella', 'higgs-mass']) + '\n' + VISIBLE_ISLANDS_BIB('leuchtner2022') + '\n' + FABRICATED_BIB;
-  await updateLibrary(root, (lib, at) => importBibliography(lib, bib, at, 'refs.bib'));
+  await updateLibrary(root, (lib, at) => {
+    // Research has run, as it has for any paper with sections: the next step asked for is a section's, not research's.
+    lib.researched_at = at;
+    return importBibliography(lib, bib, at, 'refs.bib');
+  });
 
   // Each section planned, drafted and verified by the real CLI.
   for (const [i] of SECTIONS.entries()) {

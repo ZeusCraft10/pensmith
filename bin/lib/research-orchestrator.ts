@@ -4,7 +4,8 @@
 // semanticscholar, zotero-mcp — NOT unpaywall.search), aggregates
 // SourceCandidate[], merges the records of one work by identifier (the
 // discipline's sourcePreference picks whose metadata is kept), then calls the
-// source-evaluator LLM step to tier the results.
+// candidates it finds. Judging them is the source evaluator's step (an agent
+// action, bin/lib/actions/roles.ts), taken from what is kept in CANDIDATES.json.
 //
 // Load-bearing constraints enforced here:
 //   - 'search' in adapter guard: an adapter with no search() is skipped.
@@ -19,40 +20,25 @@
 //     by. A title alone never merges two records: it cannot tell "Attention
 //     is all you need" from "Attention is not all you need". A candidate with
 //     no identifier is dropped with a WARN, since nothing could verify it.
-//   - The source evaluator sees the candidates as fenced data, each under an
-//     id of its own, and answers JSON to a schema checked in code (one repair
-//     round). An answer that still cannot be used, or one that keeps none,
-//     keeps nothing on its own: SourceEvaluationError hands the candidates
-//     back for the author to choose from. Under PENSMITH_NO_LLM no evaluator
-//     runs and all are kept.
 //   - SourceCandidateSchema.safeParse per adapter result element (T-11-10).
 //   - Injectable adapter-registry seam for offline tests.
 //   - Marks each record its own data shows as retracted before merging (no
 //     request is made); does NOT write the library — bin/cli/research.ts does.
+//   - Asks no model: the registries are all it reaches, so it runs the same
+//     inside Claude Code as in a terminal.
 //
 // Threat mitigations:
-//   T-12-01: the evaluator's answer is checked against its schema and the candidate ids.
-//   T-12-02: titles and abstracts reach the evaluator inside the untrusted-data fence.
-//   T-12-03: per-query limit cap = 10; dedup BEFORE evaluator.
+//   T-12-03: per-query limit cap = 10; dedup BEFORE anything is kept for the evaluator.
 //   T-12-04: 'search' in adapter guard.
 //   T-12-05: no new fetch surface — all network via existing adapter modules.
-//   T-12-06: complete() owns no-leak header path.
 
-import { z } from 'zod/v4';
 import { sources } from './sources/index.js';
 import { SourceCandidateSchema, type SourceCandidate } from './schemas/source-candidate.js';
 import { assignUniqueCitekeys } from './bibtex-write.js';
 import { groupCandidates } from './library.js';
 import { crossCheckRetractions } from './sources/retraction-cross-check.js';
 import { disciplinePreset } from './citations.js';
-import { loadPrompt, interpolate } from './prompt-loader.js';
 import { isOfflineMode, OFFLINE_SKIP_NOTE } from './network-mode.js';
-import { completeChecked } from './structured-call.js';
-import { PaperLinkError } from './atomic-write.js';
-import { isCostCapRefusal } from './budget.js';
-import { InsideClaudeCodeError } from './generator.js';
-import { plainAbstract } from './source-context.js';
-import { fencedJson, promptText } from './untrusted-fence.js';
 import { SearchUnavailableError } from './sources/work-record.js';
 import { failureList } from './verify/resolve.js';
 
@@ -74,52 +60,6 @@ export interface SearchableAdapter {
 
 /** Registry type accepted by runResearchOrchestrator for DI. */
 export type AdapterRegistry = Record<string, SearchableAdapter | { fetchById?: unknown }>;
-
-// ---------------------------------------------------------------------------
-// Source-evaluator answer
-// ---------------------------------------------------------------------------
-
-/** What the source evaluator returns: one verdict per candidate, by the id it was shown. */
-const EvaluationSchema = z.object({
-  verdicts: z.array(z.object({ id: z.string(), keep: z.boolean(), reason: z.string() }).strict()),
-}).strict();
-type Evaluation = z.infer<typeof EvaluationSchema>;
-
-/** Every reason `e` is not one verdict for each of `ids`; empty when it is. */
-function evaluationProblems(e: Evaluation, ids: readonly string[]): string[] {
-  const known = new Set(ids);
-  const seen = new Set<string>();
-  const problems: string[] = [];
-  for (const v of e.verdicts) {
-    if (!known.has(v.id)) problems.push(`${v.id} is not the id of any candidate`);
-    else if (seen.has(v.id)) problems.push(`${v.id} has more than one verdict`);
-    seen.add(v.id);
-  }
-  const missing = ids.filter((id) => !seen.has(id));
-  if (missing.length > 0) problems.push(`no verdict for ${missing.join(', ')}; give one for every candidate`);
-  return problems;
-}
-
-/**
- * The source evaluator gave no answer that could be used, or kept none of the
- * candidates. Nothing is kept on its own: `candidates` (every one found) go
- * to the author to choose from, since an evaluator that rejects every one may
- * have misjudged the topic, and research that keeps nothing is not done.
- */
-export class SourceEvaluationError extends Error {
-  readonly candidates: SourceCandidate[];
-  /** True when the evaluator answered and kept none; false when it gave no usable answer. */
-  readonly keptNone: boolean;
-  /** `why` is the reason its answer could not be used, or null when it kept none. */
-  constructor(candidates: SourceCandidate[], why: string | null) {
-    super(why === null
-      ? `the source evaluator kept none of the ${candidates.length} candidates`
-      : `the source evaluator gave no usable answer (${why})`);
-    this.name = 'SourceEvaluationError';
-    this.candidates = candidates;
-    this.keptNone = why === null;
-  }
-}
 
 /**
  * No registry answered any search: each failed, answered with an error status
@@ -156,92 +96,16 @@ export function sourcePreferenceFor(discipline: string): string[] {
 }
 
 // ---------------------------------------------------------------------------
-// Source-evaluator LLM step
-// ---------------------------------------------------------------------------
-
-/** How much of each abstract the evaluator is shown. */
-const EVALUATOR_ABSTRACT_CHARS = 500;
-/** How many authors of each candidate the evaluator is shown. */
-const EVALUATOR_AUTHORS = 6;
-
-/**
- * Ask the source evaluator which candidates to keep. Each candidate goes in,
- * fenced, under an id of its own (c1, c2, ...): two works can share a
- * provisional citekey, an id cannot. Returns the ones it keeps; throws
- * SourceEvaluationError when it gives no usable answer or keeps none, so that
- * nothing is kept that it did not choose.
- */
-async function evaluateCandidates(
-  candidates: SourceCandidate[],
-  opts: { topic: string; scope: string; discipline: string; paperRoot?: string },
-): Promise<SourceCandidate[]> {
-  if (candidates.length === 0) return [];
-  const ids = candidates.map((_, i) => `c${i + 1}`);
-  const shown = candidates.map((c, i) => ({
-    id: ids[i]!,
-    title: c.title,
-    authors: c.authors.slice(0, EVALUATOR_AUTHORS),
-    ...(c.year !== undefined ? { year: c.year } : {}),
-    ...(c.container_title ? { venue: c.container_title } : {}),
-    ...(c.doi ? { doi: c.doi } : {}),
-    source: c.source,
-    ...(c.abstract ? { abstract: plainAbstract(c.abstract, EVALUATOR_ABSTRACT_CHARS) } : {}),
-    ...(c.retracted ? { retracted: true } : {}),
-  }));
-  const system = interpolate(loadPrompt('source-evaluator'), {
-    candidateSources: fencedJson(shown),
-    topic: promptText(opts.topic),
-    scope: promptText(opts.scope),
-    discipline: promptText(opts.discipline),
-  });
-
-  let answer;
-  try {
-    answer = await completeChecked({
-      system,
-      messages: [{ role: 'user', content: `Judge the ${candidates.length} candidate sources.` }],
-      role: 'evaluate',
-      scope: 'task',
-      scopeId: 'research-evaluator',
-      ...(opts.paperRoot !== undefined ? { paperRoot: opts.paperRoot } : {}),
-      schema: EvaluationSchema,
-      problemsOf: (e) => evaluationProblems(e, ids),
-      noun: 'evaluation',
-    });
-  } catch (err) {
-    // The paper is at its cost cap, its cap cannot be read, config.toml
-    // (where the cap is kept) is a link out of .paper/, or no model is called
-    // inside Claude Code: each is a refusal of its own, not a bad answer.
-    if (isCostCapRefusal(err) || err instanceof PaperLinkError || err instanceof InsideClaudeCodeError) throw err;
-    throw new SourceEvaluationError(candidates, err instanceof Error ? err.message : String(err));
-  }
-  if ('placeholder' in answer) {
-    process.stderr.write(
-      `pensmith research: WARN — no source evaluator ran (PENSMITH_NO_LLM); all ${candidates.length} candidates go on unjudged.\n`,
-    );
-    return candidates;
-  }
-  if ('problems' in answer) throw new SourceEvaluationError(candidates, answer.problems.join('; '));
-
-  const keep = new Set(answer.value.verdicts.filter((v) => v.keep).map((v) => v.id));
-  const kept = candidates.filter((_, i) => keep.has(ids[i]!));
-  if (kept.length === 0) throw new SourceEvaluationError(candidates, null);
-  return kept;
-}
-
-// ---------------------------------------------------------------------------
 // Options shape
 // ---------------------------------------------------------------------------
 
 export interface ResearchOrchestratorOptions {
   /** Assignment text (full INTAKE.md content or raw assignment). */
   assignment: string;
-  /** Topic phrase for query context and evaluator prompt. */
+  /** Topic phrase for query context. */
   topic: string;
   /** INTK-03 discipline slug (e.g. 'computer-science', 'other'). */
   discipline: string;
-  /** The paper researched: the evaluator's cost is capped and recorded there (the cwd when absent). */
-  paperRoot?: string;
   /**
    * Test-only: injectable adapter registry seam.
    * Defaults to the production `sources` registry from sources/index.ts.
@@ -260,7 +124,7 @@ export interface ResearchOrchestratorOptions {
 // ---------------------------------------------------------------------------
 
 /**
- * Fan out the searchable adapters, aggregate, dedup, and evaluate candidates.
+ * Fan out the searchable adapters, aggregate, and dedup the candidates found.
  *
  * This function:
  *   1. Selects the searchable adapter set (adapters with a search(),
@@ -271,16 +135,14 @@ export interface ResearchOrchestratorOptions {
  *   4. Validates each result through SourceCandidateSchema.safeParse (T-11-10).
  *   5. Merges the records of one work by identifier (groupCandidates), keeping
  *      the discipline's preferred source's metadata; drops candidates with none.
- *   6. Calls the source evaluator, which keeps the candidates it names (or
- *      throws SourceEvaluationError, keeping none, when its answer cannot be
- *      used or keeps none).
- *   7. Returns the final SourceCandidate[].
+ *   6. Returns the SourceCandidate[] found, each under a citekey of its own.
  *
- * Does NOT write the library: bin/cli/research.ts does, after the user
- * approves the candidates.
+ * Does NOT judge them and does NOT write the library: the source evaluator
+ * keeps what it names, and bin/cli/research.ts writes the library after the
+ * user approves the candidates.
  *
  * @param queries  Array of query strings from the chosen topic-disambiguator scope.
- * @param opts     Orchestrator options including topic/discipline/assignment context.
+ * @param opts     Orchestrator options including topic/discipline context.
  */
 export async function runResearchOrchestrator(
   opts: ResearchOrchestratorOptions,
@@ -291,53 +153,34 @@ export async function runResearchOrchestrator(
  */
 export async function runResearchOrchestrator(
   queries: string[],
-  opts: Omit<ResearchOrchestratorOptions, 'assignment' | 'topic' | 'discipline'> & {
-    topic: string;
-    discipline: string;
-    assignment?: string;
-    scopeLabel?: string;
-  },
+  opts: Pick<ResearchOrchestratorOptions, 'discipline' | '__adapterRegistry'>,
 ): Promise<SourceCandidate[]>;
 
 export async function runResearchOrchestrator(
   queriesOrOpts: string[] | ResearchOrchestratorOptions,
-  optsArg?: Omit<ResearchOrchestratorOptions, 'assignment' | 'topic' | 'discipline'> & {
-    topic: string;
-    discipline: string;
-    assignment?: string;
-    scopeLabel?: string;
-  },
+  optsArg?: Pick<ResearchOrchestratorOptions, 'discipline' | '__adapterRegistry'>,
 ): Promise<SourceCandidate[]> {
   // Normalize overloads.
   let queries: string[];
-  let topic: string;
   let discipline: string;
-  let scopeLabel: string;
   let adapterRegistry: AdapterRegistry;
   let forceCandidates: SourceCandidate[] | undefined;
-  let paperRoot: string | undefined;
 
   if (Array.isArray(queriesOrOpts)) {
     // Called from research.ts with (queries[], opts).
     queries = queriesOrOpts;
-    topic = optsArg!.topic;
     discipline = optsArg!.discipline;
-    scopeLabel = optsArg?.scopeLabel ?? 'auto';
     adapterRegistry = optsArg?.__adapterRegistry ?? (sources as AdapterRegistry);
     forceCandidates = undefined;
-    paperRoot = optsArg?.paperRoot;
   } else {
     // Called from tests with a single opts object.
     const singleOpts = queriesOrOpts;
-    topic = singleOpts.topic;
     discipline = singleOpts.discipline;
-    scopeLabel = 'auto';
     adapterRegistry = singleOpts.__adapterRegistry ?? (sources as AdapterRegistry);
-    paperRoot = singleOpts.paperRoot;
     forceCandidates = singleOpts.__forceCandidates;
     // When called from tests without explicit queries, derive a default query
     // from the topic string (the topic-disambiguator step belongs to research.ts).
-    queries = [topic];
+    queries = [singleOpts.topic];
   }
 
   // Offline: no adapter may be queried. Say so instead of reporting "0 found".
@@ -447,20 +290,10 @@ export async function runResearchOrchestrator(
     );
   }
 
-  // Citekeys unique across the run: the evaluator keep-set and the approval
-  // gate filter by them. They are provisional; the library gives each work
-  // the key it keeps (an earlier run's key for a work it already holds).
-  const uniquelyKeyed = assignUniqueCitekeys(works);
-
-  // The source evaluator keeps what it names; a failed evaluation keeps nothing.
-  const evaluated = await evaluateCandidates(uniquelyKeyed, {
-    topic,
-    scope: scopeLabel,
-    discipline,
-    ...(paperRoot !== undefined ? { paperRoot } : {}),
-  });
-
-  return evaluated;
+  // Citekeys unique across the run: the approval gate filters by them. They
+  // are provisional; the library gives each work the key it keeps (an earlier
+  // run's key for a work it already holds).
+  return assignUniqueCitekeys(works);
 }
 
 /**

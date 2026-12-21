@@ -9,8 +9,8 @@
 //
 // RED-by-skip via SOURCE-GREP (mirrors the [07-01] flagsWired/emissionWired
 // precedent — a bare existsSync can't detect "module exists but the opt-in is
-// not yet wired"): READY = bin/cli/intake.ts references BOTH buildStyleProfile
-// AND styleSamples/style-samples. Until 08-05 wires the flag, every test SKIPS
+// not yet wired"): READY = bin/lib/intake-save.ts references buildStyleProfile
+// AND bin/cli/intake.ts names styleSamples/style-samples. Until 08-05 wires the flag, every test SKIPS
 // so `npm test` stays GREEN.
 //
 // Contracts pinned (so 08-05 satisfies them):
@@ -39,10 +39,11 @@ function repoPath(rel: string): string {
 // producer AND name the style-samples opt-in. existsSync alone is insufficient —
 // intake.ts already exists as a stub.
 function intakeStyleWired(): boolean {
-  const intakePath = repoPath('bin/cli/intake.ts');
-  if (!fs.existsSync(intakePath)) return false;
-  const src = fs.readFileSync(intakePath, 'utf8');
-  return /buildStyleProfile/.test(src) && /style[-_]?[sS]amples/.test(src);
+  // The verb names the opt-in; the save module (which intake's verb and the converse step both finish through) builds the profile.
+  const verb = repoPath('bin/cli/intake.ts');
+  const save = repoPath('bin/lib/intake-save.ts');
+  if (!fs.existsSync(verb) || !fs.existsSync(save)) return false;
+  return /buildStyleProfile/.test(fs.readFileSync(save, 'utf8')) && /style[-_]?[sS]amples/.test(fs.readFileSync(verb, 'utf8'));
 }
 
 const READY = intakeStyleWired();

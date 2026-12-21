@@ -23,11 +23,13 @@
 // changed brief, or no usable answer file.
 
 import { defineCommand } from 'citty';
+import { isConverseId, submitConverse } from '../lib/actions/converse.js';
 import { submitAction } from '../lib/actions/submit.js';
 import { ActionLogError } from '../lib/actions/trace.js';
 import type { DryRunStep } from '../lib/dry-run.js';
 import { EXIT_ERROR, EXIT_REFUSED } from '../lib/exit-codes.js';
 import { projectRoot } from '../lib/paths.js';
+import { PROJECT_SETTING_RULES } from './goal-config.js';
 
 const SUMMARY = 'Check the answer written for an action the engine issued and, when it passes every check, make it part of the paper.';
 
@@ -64,7 +66,10 @@ export const submitCommand = defineCommand({
     };
     let outcome;
     try {
-      outcome = await submitAction(projectRoot(), String(args.id));
+      const root = projectRoot();
+      const id = String(args.id);
+      // The answers to a question put to the user are not a model's answer, and take no record: the paper says what is asked.
+      outcome = isConverseId(id) ? await submitConverse(root, id, PROJECT_SETTING_RULES) : await submitAction(root, id);
     } catch (e) {
       // The trace line is the last thing written, so the answer itself was dealt with.
       if (!(e instanceof ActionLogError)) throw e;

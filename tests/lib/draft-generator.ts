@@ -16,7 +16,10 @@
 // line each, to the file PENSMITH_TEST_CALLS names, and each planner
 // request's to the file PENSMITH_TEST_PLAN_CALLS names, each outline request's
 // to the file PENSMITH_TEST_OUTLINE_CALLS names, so a test can compare
-// what the model was sent with what the engine recorded.
+// what the model was sent with what the engine recorded. Each intake clarifier
+// answer is taken in turn the same way from PENSMITH_TEST_INTAKES, and without
+// it is the one tests/lib/intake-script.ts gives; its requests are appended
+// to the file PENSMITH_TEST_INTAKE_CALLS names.
 //
 // It is a preload and exports nothing: importing it would put the scripted
 // model in place in the importing process too.
@@ -25,6 +28,7 @@
 
 import { appendFileSync } from 'node:fs';
 import { draftAnswer } from './draft-script.js';
+import { clarifierAnswer } from './intake-script.js';
 import { outlineAnswer } from './outline-script.js';
 import { planAnswer } from './plan-script.js';
 import { installScriptedModel, loggedCalls, type RequestText } from './scripted-model.js';
@@ -46,6 +50,9 @@ function scripted(req: RequestText, { calls, answers }: { calls: string; answers
 const nth = (list: unknown[] | null, before: number, none: () => unknown): unknown => (list === null ? none() : list[Math.min(before, list.length - 1)]);
 
 installScriptedModel((req, step) => {
+  if (step === 'intake') {
+    return scripted(req, { calls: 'PENSMITH_TEST_INTAKE_CALLS', answers: 'PENSMITH_TEST_INTAKES' }, (before, list) => nth(list, before, () => clarifierAnswer()));
+  }
   if (step === 'outline') {
     return scripted(req, { calls: 'PENSMITH_TEST_OUTLINE_CALLS', answers: 'PENSMITH_TEST_OUTLINES' }, (before, list) => nth(list, before, () => outlineAnswer(req)));
   }

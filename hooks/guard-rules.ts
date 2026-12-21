@@ -40,7 +40,7 @@
 
 import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
 import path from 'node:path';
-import { WORK_BRIEF, isWorkOutputName, pensmithSessionsDir, workFolderFile } from '../bin/lib/paths.js';
+import { WORK_ANSWERS, WORK_BRIEF, isWorkOutputName, pensmithSessionsDir, workFolderFile } from '../bin/lib/paths.js';
 
 /** One file-tool call, with its path already resolved (resolveToolPath). */
 export interface GuardCall {
@@ -166,7 +166,7 @@ export function decide(call: GuardCall, place: GuardPlace): GuardVerdict {
   // was written. `file` is read off the real path only, so the last of the
   // three can refuse a write and cannot spare one.
   if ([call.target, call.entry, call.given].every((p) => inPaper(p) === null)) return NONE;
-  return file === 'ANSWERS.json' ? NONE : deny(REASON.paper);
+  return file === WORK_ANSWERS ? NONE : deny(REASON.paper);
 }
 
 /** The strictest of several answers: a denial wins, then no answer, then an allow. */

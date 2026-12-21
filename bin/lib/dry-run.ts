@@ -47,7 +47,10 @@ import { tableKind } from './outline-gate.js';
 import { lastCheckedOutline, outlineListFile, readOutline } from './outline-read.js';
 import { outlineInputs } from './outline-request.js';
 import { paperInputs } from './paper-inputs.js';
-import { paperDir, paperOutlineFile, sectionAcknowledgements, sectionDraft, sectionGaps, sectionPlan, sectionVerification, sectionVerificationRecord } from './paths.js';
+import { paperDir, paperOutlineFile, researchCandidatesFile, researchEvaluationFile, researchScopesFile, sectionAcknowledgements, sectionDraft, sectionGaps, sectionPlan, sectionVerification, sectionVerificationRecord } from './paths.js';
+import { researchStage } from './research-gate.js';
+import { disambiguatorInputs } from './research-request.js';
+import { RESEARCH_STAGES, type ResearchStep } from './research-store.js';
 import { parseSectionNumber, resolveSectionSlug } from './section-slug.js';
 import type { Ux02Verb } from './verbs.js';
 
@@ -120,8 +123,12 @@ export function describeNext(resolved: Pick<Resolved, 'action' | 'decision' | 'q
     }
     case 'ack':
       return nothing(`your own reason for keeping a retracted source in section ${action.subject.section}, which whoever runs the loop asks you for.`);
-    case 'converse':
-      return nothing(`questions for you to answer in conversation (${action.topic}).`);
+    case 'converse': {
+      // In a terminal the questions are asked at the prompt of the step that owns them, so that step is the one to type.
+      const asks = tier === 2 ? stepOf(action) : null;
+      if (asks) return { lead: `${LEAD} the next step is ${typedStep(asks)}, because ${resolved.decision?.why ?? `questions for you are waiting (${action.topic})`}.`, step: asks };
+      return nothing(`questions for you to answer in conversation (${action.topic}), which whoever runs the loop asks you.`);
+    }
     default: {
       const unknown: never = action;
       throw new Error(`a dry run has no words for the action ${JSON.stringify(unknown)}`);
@@ -214,25 +221,51 @@ function accountOf(target: DryRunTarget, paperRoot: string, tier: Tier): StepAcc
       return {
         command,
         summary: 'Start a paper: keep the assignment, ask the intake questions, save the answers.',
-        reads: [typeof args['from'] === 'string' ? args['from'] : 'the assignment (assignment.* in this folder, or asked for)'],
+        reads: [typeof args['from'] === 'string' ? args['from'] : 'the assignment (assignment.* in this folder, or asked for)', paper('INTAKE.pending.json')],
         writes: [
           paper('PROJECT.md'), paper('INTAKE.json'), paper('INTAKE.md'), paper('STATE.json'),
           paper('config.toml'), paper('.gitignore'), 'the global list of papers',
+          // What a run that stops for answers keeps, what a redaction of personal information sets aside, the style profile
+          // of a run given writing samples (and the global record of them), and what a start over moves.
+          `${paper('INTAKE.pending.json')} (the questions and the answers given so far, until the intake is saved)`,
+          `${paper('INTAKE.raw.local')} (with --pii-redact: the assignment as it was, kept out of git)`,
+          `${paper('STYLE.json')} (with --style-samples) and the global record of the writing samples`,
+          `${paper('intake-replaced')}/ (with --force: the intake it replaces)`,
+          briefAndRecord('the intake clarifier'),
         ],
         model: '1 call (intake clarifier), unless every answer is given',
         network: [MODEL_PROVIDER],
         asks: 'the intake questions (topic, discipline, length, citation style, audience, counterargument)',
       };
-    case 'research':
+    case 'research': {
+      // Research is five steps, each of which leaves what the next one reads: a terminal does the ones that are left,
+      // and inside Claude Code the one that needs no model is done (the others are refused before this account is made).
+      const scopesFile = rel(researchScopesFile(paperRoot));
+      const candidatesFile = rel(researchCandidatesFile(paperRoot));
+      const evaluationFile = rel(researchEvaluationFile(paperRoot));
+      const files = [scopesFile, candidatesFile, evaluationFile].filter((f) => existsSync(join(paperRoot, f)));
+      const finished = [paper('APPROVALS.log'), paper('LIBRARY.json'), paper('CITATIONS.bib'), paper('CITATIONS.ris'), `${paper('TUTORIAL.md')} (a paper that stops after research)`];
+      // Each step's account, by the step: what it writes, and what it asks of a model and of the registries.
+      const stages: Record<ResearchStep['step'], { writes: string[]; model?: string; registries?: boolean }> = {
+        scopes: { writes: [briefAndRecord('the topic disambiguator'), scopesFile, `${paper('gates/research-scope.json')} (several scopes, kept until one is chosen)`], model: '1 call (topic disambiguator)' },
+        'choose-scope': { writes: [`${scopesFile} (the scope chosen)`, paper('APPROVALS.log')] },
+        search: { writes: [candidatesFile, ...finished.map((f) => `${f} (when no source is found)`)], registries: true },
+        evaluate: { writes: [briefAndRecord('the source evaluator'), evaluationFile, `${paper('gates/research-candidates.json')} (kept until the sources are chosen)`], model: '1 call (source evaluator)' },
+        'choose-sources': { writes: finished },
+      };
+      const at = RESEARCH_STAGES.indexOf(researchStage(paperRoot));
+      const todo = RESEARCH_STAGES.slice(at, tier === 1 ? at + 1 : undefined).map((step) => stages[step]);
+      const models = todo.flatMap((st) => (st.model === undefined ? [] : [st.model]));
       return {
         command,
         summary: 'Find sources for the topic and screen them into the library.',
-        reads: [paper('INTAKE.json'), paper('PROJECT.md'), paper('LIBRARY.json'), paper('CITATIONS.bib')],
-        writes: [paper('LIBRARY.json'), paper('CITATIONS.bib'), paper('CITATIONS.ris')],
-        model: 'topic scoping and source screening calls',
-        network: [MODEL_PROVIDER, 'OpenAlex, Crossref, arXiv, PubMed and Semantic Scholar'],
+        reads: [...new Set([...disambiguatorInputs(paperRoot).map(rel), ...files, paper('LIBRARY.json'), paper('CITATIONS.bib')])],
+        writes: [...new Set(todo.flatMap((st) => st.writes))],
+        model: models.length > 0 ? models.join(' and ') : NO_MODEL,
+        network: [...(models.length > 0 ? [MODEL_PROVIDER] : []), ...(todo.some((st) => st.registries) ? ['OpenAlex, Crossref, arXiv, PubMed and Semantic Scholar'] : [])],
         asks: 'approve the search scope and the candidate sources',
       };
+    }
     case 'outline': {
       // What the paper's own steps write once an outline is approved. The paper's logs are left out, as for every account.
       const onceApproved = [`${paper('STATE.json')} (sections; once approved)`, '.paper/sections/<NN>-<slug>/PLAN.md (stubs; once approved)'];
