@@ -222,3 +222,42 @@ export function citationWarnings(
     .filter((r) => Object.hasOwn(WARNING_VERDICTS, r.verdict))
     .map((r) => `${where}: ${describeVerdictRow(r)} ${WARNING_VERDICTS[r.verdict]} — ${r.reason}`);
 }
+
+/** A citation key a verdict line may print: what Pandoc takes for a key, and not long. A key that is anything else is not shown. */
+const PRINTABLE_KEY = /^[A-Za-z0-9_][A-Za-z0-9_:.#$%&+?<>~/-]{0,79}$/;
+
+/**
+ * One line for each blocking verdict of a section, for `verify` to print when
+ * it fails the section: the section, the user's own citation key and the
+ * verdict, and nothing a source, a registry or the draft says (no title, no
+ * quotation, no text typed as a citation: those are only counted). A verdict
+ * that repeats is one line with its count. At most `cap` lines come back, the
+ * last one counting the rest.
+ */
+export function blockingVerdictLines(
+  section: number,
+  citations: ReadonlyArray<Pick<VerdictRow, 'citekey' | 'verdict'>>,
+  quotes: ReadonlyArray<Pick<VerdictRow, 'citekey' | 'verdict'>>,
+  cap = 20,
+): string[] {
+  const where = `section ${section}`;
+  const key = (k: string): string => (PRINTABLE_KEY.test(k) ? `[@${k}]` : 'a citation whose key is not shown');
+  const groups = new Map<string, { count: number; say: (count: number) => string }>();
+  const add = (signature: string, say: (count: number) => string): void => {
+    const group = groups.get(signature);
+    if (group) group.count += 1;
+    else groups.set(signature, { count: 1, say });
+  };
+  for (const r of citations.filter((c) => isBlockingVerdict(c.verdict))) {
+    if (TEXT_VERDICTS.has(r.verdict)) {
+      add(`text ${r.verdict}`, (n) => `${where}: ${n === 1 ? 'a passage' : `${n} passages`} typed as a citation ${n === 1 ? 'is' : 'are'} ${r.verdict}`);
+    } else {
+      add(`citation ${r.citekey} ${r.verdict}`, () => `${where}: ${key(r.citekey)} is ${r.verdict}`);
+    }
+  }
+  for (const q of quotes.filter((c) => isBlockingVerdict(c.verdict))) {
+    add(`quote ${q.citekey} ${q.verdict}`, (n) => `${where}: ${n === 1 ? 'a quotation' : `${n} quotations`} cited to ${key(q.citekey)} ${n === 1 ? 'is' : 'are'} ${q.verdict}`);
+  }
+  const lines = [...groups.values()].map((g) => g.say(g.count));
+  return lines.length > cap ? [...lines.slice(0, cap), `${where}: and ${lines.length - cap} more blocking verdicts`] : lines;
+}

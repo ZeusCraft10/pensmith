@@ -283,24 +283,35 @@ Read the exit status of every pensmith command.
   is a refused answer, judged and not unexpected, so go on as step 4 of the
   agent section says and ask for the next action.
 - **Exit 2**: blocked or refused. Common causes: the verifier found a
-  citation it could not confirm (FABRICATED, MIS-CITED, quote NOT_FOUND,
-  RETRACTED, or UNRESOLVED when a registry could not be reached or the entry
-  has no DOI, arXiv ID, PMID or ISBN to look up), a citation
-  it cannot check at all (RAW_CITATION for a DOI, "(Author, 2020)", a
-  "[1]" marker or a reference list typed as text, UNPARSEABLE for a
-  broken `[@key]` or for a quotation Pandoc prints that the verifier did
-  not read), an approval
-  was refused, or the input was invalid. Report the reason as pensmith states it.
-  Ask for the next action: it hands out the repair, or a stop that says where it
-  is done (in this alpha a flagged citation is repaired in a terminal, with
-  `pensmith plan N --revise`, where the user approves the change). UNRESOLVED
-  means retry once the registry is reachable, or, for an entry with no
-  identifier, tell the user which source needs one. For RAW_CITATION and
-  UNPARSEABLE, show the user what to rewrite and let them decide. For
-  RETRACTED, tell the user the work was retracted; the usual fix is another
-  source, and only when the user says the paper must cite it (for example, it
-  discusses the retraction) is the table's `--ack` asked for. Never acknowledge
-  a retraction on your own.
+  citation it could not confirm, an approval was refused, or the input was
+  invalid. Report the reason as pensmith states it. When `verify` failed a
+  section it printed, after its `wrote failed VERIFICATION.md` line, one line
+  for each citation that blocked it, such as
+  `section 3: [@wakefield1998] is RETRACTED`: that is where the verdict comes
+  from, and you do not open `VERIFICATION.md`, `VERIFICATION.json` or the
+  `report` path of a stop to find it. Tell the user the lines as printed (the section, the key and the
+  verdict). A line that says `a quotation cited to [@key] is NOT_FOUND` or
+  `a passage typed as a citation is RAW_CITATION` is all pensmith says there:
+  the quotation or the passage is not repeated, so say that the detail is in
+  the `VERIFICATION.md` of that section, at the path in the first line, and let
+  the user read it. Ask for the next action: it hands out the
+  repair, or a stop that says where it is done (in this alpha a flagged
+  citation is repaired in a terminal, with `pensmith plan N --revise`, where
+  the user approves the change). What each verdict means for the user:
+  - FABRICATED, MIS-CITED, NOT_FOUND: the work, or the words quoted from it,
+    could not be confirmed in the source. The repair is a different source or
+    a corrected citation, and it is the user's to approve.
+  - UNRESOLVED: a registry could not be reached, or the entry has no DOI,
+    arXiv ID, PMID or ISBN to look up. Retry once the registry is reachable,
+    or, for an entry with no identifier, tell the user which source needs one.
+  - RAW_CITATION and UNPARSEABLE: a citation the verifier cannot check at all
+    (a DOI, "(Author, 2020)", a "[1]" marker or a reference list typed as
+    text, a broken `[@key]`, or a quotation Pandoc prints that the verifier did
+    not read). Show the user what to rewrite and let them decide.
+  - RETRACTED: tell the user the work was retracted. The usual fix is another
+    source, and only when the user says the paper must cite it (for example,
+    it discusses the retraction) is the table's `--ack` asked for. Never
+    acknowledge a retraction on your own.
 - **Exit 3**: a decision is now waiting for the user, such as approving the
   outline (a table the user wrote or edited in OUTLINE.md is put to them this
   way, and taken in only once they approve it), choosing sources, or approving a
