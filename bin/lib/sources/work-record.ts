@@ -77,6 +77,14 @@ export interface WorkRecord {
   venues: string[];
   /** A journal article, whose journal name the bibliography must get right. */
   journalArticle: boolean;
+  /**
+   * What Pass 1 found when the record lists no one and a second registry was
+   * asked for the people (verdictForRecord): `listed` means `authors` are that
+   * registry's own (the other fields stay the record's); `none` and
+   * `unavailable` leave `authors` empty, for the note that says why nothing
+   * was compared.
+   */
+  authorsFrom?: { registry: 'OpenAlex'; answer: 'listed' | 'none' | 'unavailable' };
   /** The registry's own response, for checks that read more of it. */
   raw: unknown;
 }

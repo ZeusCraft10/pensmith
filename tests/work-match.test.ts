@@ -854,6 +854,30 @@ test('authors: a record that lists no authors gives nothing to compare, and says
   const m = matchWork({ title: 'A study', authors: names({ family: 'Doe', given: 'J.' }) }, record({ title: 'A study' }));
   assert.ok(m.ok);
   assert.match(m.notes.join(' '), /lists no authors/);
+  assert.equal(m.authorScore, null, 'nothing was compared, so there is no score to print');
+});
+
+test('authors: the score is a number only when an author was compared', () => {
+  const work = names({ family: 'Vaswani', given: 'A.' }, { family: 'Shazeer', given: 'N.' });
+  const claimed = (...n: WorkName[]): ClaimedWork => ({ title: 'A study', authors: n });
+  const rec = record({ title: 'A study', authors: work });
+  assert.equal(matchWork(claimed(...names({ family: 'Vaswani', given: 'Ashish' }, { family: 'Shazeer', given: 'Noam' })), rec).authorScore, 1);
+  assert.equal(matchWork(claimed(...names({ family: 'Vaswani', given: 'Ashish' }, { family: 'Hinton', given: 'Geoffrey' })), rec).authorScore, 0.5);
+  // An entry that names nobody but "others" is compared with nobody.
+  assert.equal(matchWork(claimed(...names({ family: 'others' })), rec).authorScore, null);
+});
+
+test('authors: a record that has no authors of its own can be given another registry\'s people, and the reasons name that registry', () => {
+  const title = 'A note on community moderation';
+  const lists = record({ title, authors: names({ family: 'Doe', given: 'Jane' }, { family: 'Roe', given: 'Richard' }), authorsFrom: { registry: 'OpenAlex', answer: 'listed' } });
+  const right = matchWork({ title, authors: names({ family: 'Doe', given: 'J.' }, { family: 'Roe', given: 'R.' }) }, lists);
+  assert.ok(right.ok, right.problems.join('; '));
+  assert.equal(right.authorScore, 1);
+  assert.match(right.notes.join(' '), /Crossref lists no authors, so OpenAlex's were compared/);
+  const wrong = matchWork({ title, authors: names({ family: 'Smith', given: 'John' }, { family: 'Roe', given: 'R.' }) }, lists);
+  assert.ok(!wrong.ok);
+  assert.match(wrong.problems.join('; '), /first author Smith is not the first author OpenAlex lists \(Doe\)/);
+  assert.doesNotMatch(wrong.problems.join('; '), /Crossref lists/);
 });
 
 test('year: within one year of a year the record gives', () => {

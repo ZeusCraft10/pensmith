@@ -55,7 +55,8 @@ const CitationVerdictSchema = z.object({
   reason: z.string(),
   /** How well the entry's title and authors matched the registry's record (0..1). */
   title_score: z.number().min(0).max(1),
-  author_score: z.number().min(0).max(1),
+  /** Null when no author was compared with anyone (the registry lists none): the row prints it as n/a. */
+  author_score: z.number().min(0).max(1).nullable(),
   /** On UNRESOLVED: a registry did not answer (or none was asked), so verify again may decide it. */
   retry: z.literal(true).optional(),
 }).strict();
@@ -232,7 +233,8 @@ export function buildVerificationRecord(input: VerificationInput): VerificationR
     bib_entries: input.bibEntries ?? {},
     acknowledgements_sha256: input.acknowledgementsSha256 ?? null,
     citations: (input.pass1 ?? []).map((r) => ({
-      citekey: r.citekey, verdict: r.verdict, reason: r.reason, title_score: clamp(r.titleJW), author_score: clamp(r.authorJW),
+      citekey: r.citekey, verdict: r.verdict, reason: r.reason, title_score: clamp(r.titleJW),
+      author_score: r.authorJW === null ? null : clamp(r.authorJW),
       ...(r.retryable ? { retry: true as const } : {}),
     })),
     quotes: (input.pass3 ?? []).map((r) => ({

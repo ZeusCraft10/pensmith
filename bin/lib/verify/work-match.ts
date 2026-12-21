@@ -89,8 +89,8 @@ export interface WorkMatch {
   notes: string[];
   /** Share of the title's content words that matched, 0..1. */
   titleScore: number;
-  /** Share of the entry's authors found among the work's authors, 0..1. */
-  authorScore: number;
+  /** Share of the entry's authors found among the work's authors, 0..1; null when no author was compared with anyone. */
+  authorScore: number | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -974,15 +974,32 @@ function whyTitleDoesNotName(org: NameKey, record: WorkRecord, people: number): 
     : `the work's title capitalises too many of its words for its capitals to show that ${org.shown} is a name, and ${few}`;
 }
 
-function checkAuthors(claimed: WorkName[], record: WorkRecord, problems: string[], notes: string[]): number {
+/** The comparison keys of the people (or, with no authors, the editors) a record lists. */
+function listedKeys(record: Pick<WorkRecord, 'authors' | 'editors'>): NameKey[] {
+  const raw = record.authors.length > 0 ? record.authors : (record.editors ?? []);
+  return raw.map(nameKey).filter((k): k is NameKey => k !== null);
+}
+
+/** Whether a record lists no author and no editor, so an entry's authors have nothing to be compared with. */
+export function listsNoAuthors(record: Pick<WorkRecord, 'authors' | 'editors'>): boolean {
+  return listedKeys(record).length === 0;
+}
+
+function checkAuthors(claimed: WorkName[], record: WorkRecord, problems: string[], notes: string[]): number | null {
   const mine = claimed.map(nameKey).filter((k): k is NameKey => k !== null);
-  const theirsRaw = record.authors.length > 0 ? record.authors : (record.editors ?? []);
-  const theirs = theirsRaw.map(nameKey).filter((k): k is NameKey => k !== null);
-  if (mine.length === 0) return 1;
+  const theirs = listedKeys(record);
+  // An entry that names nobody but "others" has nothing to compare.
+  if (mine.length === 0) return null;
+  const second = record.authorsFrom;
   if (theirs.length === 0) {
-    notes.push(`${record.registry} lists no authors to compare`);
-    return 1;
+    const asked = second?.answer === 'none' ? `, and ${second.registry} lists none either`
+      : second?.answer === 'unavailable' ? `, and ${second.registry} could not be asked for them` : '';
+    notes.push(`${record.registry} lists no authors to compare${asked}`);
+    return null;
   }
+  // The people a second registry listed, when this one listed none: the reasons name it.
+  const from = second?.answer === 'listed' ? second.registry : record.registry;
+  if (second?.answer === 'listed') notes.push(`${record.registry} lists no authors, so ${from}'s were compared`);
   const [first, ...rest] = mine as [NameKey, ...NameKey[]];
   const firstPerson = theirs.find((k) => !k.corporate);
   // A record that names no organisation lists a consortium's paper by its
@@ -1011,23 +1028,23 @@ function checkAuthors(claimed: WorkName[], record: WorkRecord, problems: string[
   // A group the record does not list, against a record of people only: say so,
   // why the title is no evidence, and that the people are what to cite.
   const notListed = (k: NameKey): string =>
-    `${k.shown} is not an author ${record.registry} lists: it lists ${countPeople(theirs.length)} (first ${theirs[0]!.shown}) and no group, ` +
-    `and ${unnamed.get(k)!}; the entry can cite the people ${record.registry} lists instead`;
+    `${k.shown} is not an author ${from} lists: it lists ${countPeople(theirs.length)} (first ${theirs[0]!.shown}) and no group, ` +
+    `and ${unnamed.get(k)!}; the entry can cite the people ${from} lists instead`;
   if (!firstOk) {
     problems.push(first.corporate && peopleOnly
       ? `first author ${notListed(first)}`
-      : `first author ${first.shown} is not the first author ${record.registry} lists (${theirs[0]!.shown})`);
+      : `first author ${first.shown} is not the first author ${from} lists (${theirs[0]!.shown})`);
   }
   const strangers = rest.filter((k) => !isAuthor(k));
   if (accepted.length > 0) {
-    notes.push(`${record.registry} lists no organisation for this work, only its people; ${accepted.join(', ')} was taken as its author because the title names it`);
+    notes.push(`${from} lists no organisation for this work, only its people; ${accepted.join(', ')} was taken as its author because the title names it`);
   }
   const groups = strangers.filter((k) => unnamed.has(k));
   const others = strangers.filter((k) => !unnamed.has(k));
   for (const k of groups) problems.push(notListed(k));
   if (others.length > 0) {
     const shown = others.slice(0, 3).map((k) => k.shown).join(', ') + (others.length > 3 ? ` and ${others.length - 3} more` : '');
-    problems.push(`${shown} ${others.length === 1 ? 'is not an author' : 'are not authors'} of this work in ${record.registry}`);
+    problems.push(`${shown} ${others.length === 1 ? 'is not an author' : 'are not authors'} of this work in ${from}`);
   }
   return (mine.length - strangers.length - (firstOk ? 0 : 1)) / mine.length;
 }

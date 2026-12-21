@@ -5,6 +5,7 @@
 //   fetchById:        GET https://api.openalex.org/works/<id>
 //   lookupRetraction: GET https://api.openalex.org/works/doi:<doi>?select=id,doi,title,is_retracted
 //   lookupOaPdfs:     GET https://api.openalex.org/works/doi:<doi>?select=id,doi,best_oa_location,locations
+//   lookupAuthors:    GET https://api.openalex.org/works/doi:<doi>?select=id,doi,title,authorships
 //
 // The contact email goes as a `mailto` query param (not a header, unlike
 // Crossref), read when each URL is built and left out when
@@ -15,7 +16,7 @@ import { withCitekey } from '../citekey.js';
 import { displayName, parseDisplayName, presentNames } from '../author-normalize.js';
 import { arxivFromDoi, arxivFromLink, bareArxivId, normalizePmcid, normalizePmid } from '../doi.js';
 import type { SourceCandidate } from '../schemas/source-candidate.js';
-import { askOaPdfs, askSearch, askSource, contactParam, definedFields, firstString, isGone, RETRACTION_STATUS_TTL_MS, type OaPdfAnswer } from './work-record.js';
+import { askOaPdfs, askSearch, askSource, contactParam, definedFields, firstString, isGone, nameFromDisplay, RETRACTION_STATUS_TTL_MS, str, type OaPdfAnswer, type WorkName } from './work-record.js';
 
 const BASE = 'https://api.openalex.org';
 
@@ -167,6 +168,36 @@ export function lookupRetraction(doi: string): Promise<RetractionAnswer> {
       if (res.status !== 200) return null;
       const retracted = (JSON.parse(res.body) as { is_retracted?: unknown } | null)?.is_retracted;
       return typeof retracted === 'boolean' ? { kind: 'found', retracted } : null;
+    },
+    (detail) => ({ kind: 'unavailable', detail }),
+  );
+}
+
+/** OpenAlex's answer to "who wrote the work with this DOI?": its authors, possibly none. */
+export type AuthorsAnswer =
+  | { kind: 'found'; names: WorkName[] }
+  | { kind: 'not_found' }
+  | { kind: 'unavailable'; detail: string };
+
+/**
+ * Ask OpenAlex who wrote the work with `doi`, in the order it lists them. Pass 1
+ * asks this only when the DOI's own registry lists no one, so that an entry's
+ * authors are compared with someone's. OpenAlex gives display names only
+ * ("Jane Doe"), so each name is unstructured. A 404 means OpenAlex does not
+ * hold the DOI; any other answer that is not a readable 200 is unavailable,
+ * and says nothing either way.
+ */
+export function lookupAuthors(doi: string): Promise<AuthorsAnswer> {
+  return askSource<AuthorsAnswer>(
+    workByDoi(doi, 'id,doi,title,authorships'),
+    { source: 'openalex' },
+    (res) => {
+      if (isGone(res.status)) return { kind: 'not_found' };
+      if (res.status !== 200) return null;
+      const authorships = (JSON.parse(res.body) as { authorships?: unknown } | null)?.authorships;
+      if (!Array.isArray(authorships)) return null;
+      const shown = authorships.map((a: OpenAlexAuthor | null) => str(a?.author?.display_name)).filter(Boolean);
+      return { kind: 'found', names: shown.map(nameFromDisplay) };
     },
     (detail) => ({ kind: 'unavailable', detail }),
   );

@@ -1,0 +1,58 @@
+[
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works/doi:10.0000/unlisted-authors?select=id,doi,title,is_retracted",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W0000000001",
+      "doi": "https://doi.org/10.0000/unlisted-authors",
+      "title": "A note on community moderation",
+      "is_retracted": false
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works/doi:10.0000/unlisted-authors?select=id,doi,title,authorships",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W0000000001",
+      "doi": "https://doi.org/10.0000/unlisted-authors",
+      "title": "A note on community moderation",
+      "authorships": [
+        {
+          "author": {
+            "display_name": "Jane Doe"
+          }
+        },
+        {
+          "author": {
+            "display_name": "Richard Roe"
+          }
+        }
+      ]
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works/doi:10.0000/unlisted-and-unanswered?select=id,doi,title,is_retracted",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W0000000001",
+      "doi": "https://doi.org/10.0000/unlisted-and-unanswered",
+      "title": "A note on thread moderation",
+      "is_retracted": false
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  }
+]
