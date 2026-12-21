@@ -8,7 +8,10 @@
 // verify make (resolveId), so a registry answers it from the same cache.
 //
 //   found                  the registry's title, people, year and container
-//                          replace the source's, when they name the same work;
+//                          replace the source's, when they name the same work:
+//                          the same whole title, or (with another title) the
+//                          same first author in the same year, and then the
+//                          source's abstract and open-access link are dropped;
 //   not registered, or     the DOI is not printed (verify would block the entry),
 //   registered with no     and is kept only to find the work again, when the
 //   metadata to read       work has a PubMed ID, arXiv ID or ISBN of its own to
@@ -17,9 +20,10 @@
 //                          checks it later.
 
 import { arxivFromDoi, normalizeDoi, sameDoi } from '../doi.js';
-import { namesOneWork } from '../library.js';
+import { candidateFirstAuthor } from '../library-item.js';
 import type { SourceCandidate } from '../schemas/source-candidate.js';
 import { resolveId, registryList, failureList } from '../verify/resolve.js';
+import { sameWholeTitle } from '../verify/work-match.js';
 import { candidateFromRecord } from './record-candidate.js';
 import { crossCheckRetractions } from './retraction-cross-check.js';
 import { isRegistryRecord, isRegistrySource, withRegistryFields } from './registry-fields.js';
@@ -35,8 +39,36 @@ export interface Reconciled {
 /** How many registry requests are open at once; the transport rate-limits each registry itself. */
 const IN_FLIGHT = 4;
 
-/** `doi` as a warning prints it: normalized, with no control character. */
-const shown = (doi: string): string => (normalizeDoi(doi) ?? 'a malformed DOI').replace(/[\u0000-\u001f\u007f-\u009f]/g, '');
+/**
+ * `doi` as a warning names it: "DOI 10.1000/x", normalized, with no control,
+ * format (bidirectional) or line-separating character in it; or "a malformed
+ * DOI", never the text a source typed.
+ */
+function doiText(doi: string): string {
+  const normal = normalizeDoi(doi);
+  return normal === null ? 'a malformed DOI' : `DOI ${normal.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '')}`;
+}
+
+/**
+ * Whether the registry's record and the work agree on who wrote it and when:
+ * the first author is the same person (the family, and the first letter of the
+ * given name where both give one) and the years are within one, as Pass 1 reads
+ * them. An author is not enough: a surname is shared by many people.
+ */
+function sameFirstAuthorAndYear(work: SourceCandidate, record: SourceCandidate): boolean {
+  const a = candidateFirstAuthor(work);
+  const b = candidateFirstAuthor(record);
+  if (!a || !b || work.year === undefined || record.year === undefined) return false;
+  return a.families.some((f) => b.families.includes(f)) && (a.initial === undefined || b.initial === undefined || a.initial === b.initial) && Math.abs(work.year - record.year) <= 1;
+}
+
+/** `work` without the abstract and open-access link that a record which only shares its first author and year cannot vouch for. */
+function withoutText(work: SourceCandidate): SourceCandidate {
+  const out = { ...work };
+  delete out.abstract;
+  delete out.oa_pdf_url;
+  return out;
+}
 
 /**
  * Whether the registry's record for a work's DOI came with the group the work
@@ -63,32 +95,42 @@ async function reconcileOne(work: SourceCandidate): Promise<Reconciled> {
   if (!work.doi || hasRegistryRecord(work)) return { work };
   const doi = work.doi;
   const value = normalizeDoi(doi);
-  const answer = await resolveId({ kind: 'doi', raw: doi, value, shown: `DOI ${shown(doi)}` });
+  const answer = await resolveId({ kind: 'doi', raw: doi, value, shown: doiText(doi) });
   switch (answer.kind) {
     case 'found': {
       const record = candidateFromRecord(answer.record);
       if (record === null) return { work };
-      if (!namesOneWork(work, record)) {
+      // A DOI a source printed is a claim, and one typo can name another work. The
+      // registry's record takes the work's place when the two have the same whole
+      // title; with another title it takes it only for the same first author in the
+      // same year, and then the abstract and link that came with the other record
+      // are not kept, since the title no longer says they are the work's.
+      const sameTitle = sameWholeTitle(work.title, record.title);
+      if (!sameTitle && !sameFirstAuthorAndYear(work, record)) {
         return {
           work,
-          warning: `DOI ${shown(doi)} (${work.source}'s record) is registered for another work than the one ${work.source} describes ` +
-            `(its title and authors differ), so the registry's record was not used; the work is kept as ${work.source} gave it, and verify will check it.`,
+          warning: `${doiText(doi)} (${work.source}'s record) is registered for another work than the one ${work.source} describes ` +
+            `(its title differs, and its first author or its year does not agree), so the registry's record was not used; the work is kept as ${work.source} gave it, and verify will check it.`,
         };
       }
       // The registry's record is read for a retraction too, as every record research
       // holds is: OpenAlex and PubMed lag, and a notice only Crossref lists is a retraction.
       crossCheckRetractions([record]);
-      const reconciled = withRegistryFields(work, record);
+      const drops = !sameTitle && Boolean(work.abstract || work.oa_pdf_url);
+      const reconciled = withRegistryFields(drops ? withoutText(work) : work, record);
       if (record.retracted) {
         reconciled.retracted = true;
         reconciled.retraction_details ??= record.retraction_details;
       }
-      return { work: reconciled };
+      return {
+        work: reconciled,
+        ...(drops ? { warning: `${doiText(doi)} names a work whose title differs from the one ${work.source} describes (the first author and the year agree), so the registry's record was stored, and the abstract and open-access link ${work.source} gave were not kept: they may be another work's.` } : {}),
+      };
     }
     case 'unavailable':
       return {
         work,
-        warning: `DOI ${shown(doi)} was not checked against its registry (${failureList(answer.failures)}); ` +
+        warning: `${doiText(doi)} was not checked against its registry (${failureList(answer.failures)}); ` +
           `the work is kept as ${work.source} gave it, and verify will check it.`,
       };
     case 'not_found':
@@ -99,13 +141,13 @@ async function reconcileOne(work: SourceCandidate): Promise<Reconciled> {
       if (hasOtherIdentifier(work)) {
         return {
           work: withDoiOnlyKnown(work),
-          warning: `DOI ${shown(doi)} is not printed for a work ${work.source} found: ${why}. ` +
+          warning: `${doiText(doi)} is not printed for a work ${work.source} found: ${why}. ` +
             `The work is kept under its ${work.pmid ? 'PubMed ID' : work.arxiv ? 'arXiv ID' : 'ISBN'}, and adding that DOI later finds it.`,
         };
       }
       return {
         work: null,
-        warning: `a work ${work.source} found was left out: its only identifier is DOI ${shown(doi)}, and ${why}, so nothing could verify it.`,
+        warning: `a work ${work.source} found was left out: its only identifier is ${doiText(doi)}, and ${why}, so nothing could verify it.`,
       };
     }
   }

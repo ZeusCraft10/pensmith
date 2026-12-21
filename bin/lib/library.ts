@@ -308,16 +308,6 @@ function declaredKeyAgrees(a: Known, b: Known): boolean {
   return a.families().some((f) => theirs.includes(f));
 }
 
-/**
- * Whether two records that name one work by the same DOI are one work: their
- * whole titles agree or they share an author. A source's DOI is a claim too (a
- * typo can be another work's), and the record the DOI's registry holds takes
- * the place of the source's only when this says the DOI names the work.
- */
-export function namesOneWork(a: SourceCandidate, b: SourceCandidate): boolean {
-  return declaredKeyAgrees(knownCandidate(a), knownCandidate(b));
-}
-
 /** Whether two records both own a key. */
 const ownShared = (a: Known, b: Known): boolean => a.own.some((k) => b.own.includes(k));
 

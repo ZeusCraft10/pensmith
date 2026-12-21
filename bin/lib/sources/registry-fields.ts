@@ -39,15 +39,16 @@ export const printSameDoi = (a: SourceCandidate, b: SourceCandidate): boolean =>
  */
 export function withRegistryFields(work: SourceCandidate, record: SourceCandidate): SourceCandidate {
   const out: SourceCandidate = { ...work, title: record.title, authors: record.authors };
+  // As a set: a field the registry does not give is removed, not kept from the work.
   const take = <K extends 'names' | 'editors' | 'csl_type' | 'container_title' | 'collection_title'>(k: K): void => {
     if (record[k] === undefined) delete out[k];
     else out[k] = record[k];
   };
   take('names');
   take('editors');
+  take('csl_type');
   take('collection_title');
   take('container_title');
-  if (record.csl_type !== undefined) out.csl_type = record.csl_type;
   if (record.year !== undefined) out.year = record.year;
   for (const k of ['volume', 'issue', 'page', 'publisher'] as const) {
     if (record[k] !== undefined) out[k] = record[k];

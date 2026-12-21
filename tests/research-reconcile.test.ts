@@ -11,8 +11,10 @@
 //
 // Each case runs research's own fan-out, merge and approval on the recorded
 // answers of the registries (tests/fixtures/cassettes/*/reconcile-*.json, live
-// answers of 2026-12-21), then the real `pensmith verify` on the bibliography
-// the library writes from what research kept.
+// answers of 2026-12-21, except doi-org/synthetic-reconcile-unregistered.json:
+// doi.org's 404 page, written to its shape, since the adapter reads only the
+// status), then the real `pensmith verify` on the bibliography the library
+// writes from what research kept.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -25,6 +27,7 @@ import * as openalex from '../bin/lib/sources/openalex.js';
 import * as pubmed from '../bin/lib/sources/pubmed.js';
 import type { SourceCandidate } from '../bin/lib/schemas/source-candidate.js';
 import { cli } from './lib/export-fixture.js';
+import { reconcileWithRegistry } from '../bin/lib/sources/reconcile.js';
 import { throughLibrary } from './lib/library-views.js';
 import { citationVerdicts, citingDraft, verifySection } from './lib/verify-cli.js';
 
@@ -174,6 +177,19 @@ test('Pass 1 reads the PubMed record of an entry cited by PMID alone as research
   assert.deepEqual(citationVerdicts(v.record), { king2026: 'OK' }, v.out);
 });
 
+test('Pass 1 reads the title PubMed prints, marker and all, as PubMed\'s own: an entry cited by PMID alone with the printed title is OK as well', async () => {
+  // A PubMed export gives the title as PubMed prints it ("… Registered Nurses [Formula: see text]."), and PubMed is
+  // the registry that entry is checked against, so the printed form is not a mismatch.
+  const king = await pubmedRecord('43155415');
+  const entry = (title: string): string => `@article{king2026,\n  title = {${title}},\n  author = {King, Heather C. and Gonzalez, Tatiana M. and Mueller, Shelby K.},\n  journal = {Journal of the American Psychiatric Nurses Association},\n  year = {2026},\n  pmid = {${king.pmid}},\n}\n`;
+  for (const title of [`${KING_TITLE} [Formula: see text].`, `${KING_TITLE} [Formula: see text]`, KING_TITLE]) {
+    const v = verifySection(citingDraft(['king2026']), entry(title));
+    assert.deepEqual(citationVerdicts(v.record), { king2026: 'OK' }, `${title}\n${v.out}`);
+  }
+  const other = verifySection(citingDraft(['king2026']), entry('Mindfulness Training For Hospital Pharmacists: A Randomized Trial [Formula: see text].'));
+  assert.deepEqual(citationVerdicts(other.record), { king2026: 'MIS-CITED' }, other.out);
+});
+
 test('research keeps the retraction the DOI\'s registry records for a work its search did not mark as retracted', async () => {
   // OpenAlex's record lags: it has the work as not retracted, and Crossref lists Retraction Watch's notice
   // (recorded: crossref/pass1-retracted-spaced-subscript.json). The registry's record is in hand at research
@@ -263,6 +279,101 @@ test('a DOI that names another work gives the registry\'s record no place in the
   assert.match(stderr, /another work/, stderr);
 });
 
+/** What an OpenAlex search gives for a work (the fields a test sets are the ones it is about). */
+function openalexWork(over: Partial<SourceCandidate> & Pick<SourceCandidate, 'title' | 'authors' | 'names'>): SourceCandidate {
+  return {
+    source: 'openalex', id: 'https://openalex.org/W9', doi: '10.1177/001979399204600105', year: 2021,
+    abstract: 'An abstract OpenAlex gave for this work.', oa_pdf_url: 'https://example.org/this-work.pdf',
+    retracted: false, last_verified: '2026-12-21T00:00:00.000Z', citekey: 'neumark2021', raw: {}, ...over,
+  };
+}
+
+test('a DOI that names another work by an author with the same surname does not swap the work: the source\'s record, abstract and link stay (neumark: Sarah, 2021, and David, 1992)', async () => {
+  // Neumark and Wascher (1992) hold this DOI. A nurses' trial by Sarah Neumark shares only a surname with it.
+  const nurses = openalexWork({
+    title: 'Sleep hygiene education for night-shift nurses', authors: ['Neumark, Sarah', 'Okafor, Chidi'],
+    names: [{ family: 'Neumark', given: 'Sarah' }, { family: 'Okafor', given: 'Chidi' }],
+  });
+  const { works, stderr } = await researched([nurses], 'economics');
+  assert.equal(works.length, 1);
+  assert.equal(works[0]!.title, nurses.title, 'not "Employment Effects of Minimum and Subminimum Wages"');
+  assert.deepEqual(works[0]!.authors, nurses.authors);
+  assert.equal(works[0]!.abstract, nurses.abstract);
+  assert.equal(works[0]!.oa_pdf_url, nurses.oa_pdf_url);
+  assert.match(stderr, /10\.1177\/001979399204600105/, stderr);
+  assert.match(stderr, /another work/, stderr);
+  assert.doesNotMatch(stderr, /not checked against/, 'the registry answered (a cassette that misses reads as no answer)');
+  const stored = await storedAndVerified(works);
+  assert.deepEqual(Object.values(stored.verdicts), ['MIS-CITED'], 'the DOI is another work\'s, and verify says so');
+  assert.notEqual(stored.status, 0, stored.out);
+});
+
+test('a surname both authors have is not the same author when the given names differ or the first author is another person', async () => {
+  // David Neumark is the second author here, and the first author's surname is Okafor.
+  const second = openalexWork({
+    title: 'Night work and school meals', authors: ['Okafor, Chidi', 'Neumark, David'], year: 1992,
+    names: [{ family: 'Okafor', given: 'Chidi' }, { family: 'Neumark', given: 'David' }],
+  });
+  // Sarah Neumark's work is dated in the year of the registry's (1992), and it is a different author.
+  const sarah = openalexWork({ title: 'Sleep hygiene education for night-shift nurses', authors: ['Neumark, Sarah'], names: [{ family: 'Neumark', given: 'Sarah' }], year: 1992 });
+  for (const wrong of [second, sarah]) {
+    const { works, stderr } = await researched([wrong], 'economics');
+    assert.equal(works[0]!.title, wrong.title, wrong.authors.join('; '));
+    assert.equal(works[0]!.abstract, wrong.abstract);
+    assert.match(stderr, /another work/, stderr);
+    const stored = await storedAndVerified(works);
+    assert.deepEqual(Object.values(stored.verdicts), ['MIS-CITED'], stored.out);
+  }
+});
+
+test('a registry\'s record whose title differs but whose first author and year agree is stored, without the abstract and open-access link of the record it replaces', async () => {
+  // PubMed's English translation reads differently from the title Crossref has (ohashi2010), and the first author and the year agree.
+  const ohashi = { ...(await pubmedRecord('21921566')), abstract: 'An abstract that may be another work\'s.', oa_pdf_url: 'https://example.org/ohashi.pdf' };
+  const { works, stderr } = await researched([ohashi]);
+  assert.equal(works.length, 1);
+  assert.equal(works[0]!.title, 'The state of neurological medical services in the suburbs of Tokyo: The difference between urban regions and rural districts');
+  assert.equal(works[0]!.pmid, '21921566', 'the PubMed ID stays');
+  assert.equal(works[0]!.abstract, undefined, 'a shared author joins records but does not carry text');
+  assert.equal(works[0]!.oa_pdf_url, undefined);
+  assert.match(stderr, /21921566|10\.5692\/clinicalneurol\.50\.1066/, stderr);
+  assert.match(stderr, /abstract/, 'the warning says what was dropped');
+  assert.doesNotMatch(stderr, /not checked against/);
+  const stored = await storedAndVerified(works);
+  assert.deepEqual(Object.values(stored.verdicts), ['OK'], stored.out);
+});
+
+test('a registry\'s record that has the work\'s whole title keeps the abstract and link, and says nothing', async () => {
+  const king = { ...(await pubmedRecord('43155415')), abstract: 'An abstract PubMed gave.', oa_pdf_url: 'https://example.org/king.pdf' };
+  const { works, stderr } = await researched([king]);
+  assert.equal(works[0]!.abstract, 'An abstract PubMed gave.');
+  assert.equal(works[0]!.oa_pdf_url, 'https://example.org/king.pdf');
+  assert.doesNotMatch(stderr, /WARN/, stderr);
+});
+
+test('a warning names a DOI without a control, format or bidirectional character, and a malformed DOI as one', async () => {
+  const at = (over: Partial<SourceCandidate>): SourceCandidate => ({
+    source: 'pubmed', id: '40000002', pmid: '40000002', title: 'A study of unusual identifiers.', authors: ['Roe, J.'],
+    names: [{ family: 'Roe', given: 'J.' }], year: 2025, retracted: false, last_verified: '2026-12-21T00:00:00.000Z', citekey: 'roe2025', raw: {}, ...over,
+  });
+  // The DOI as a source typed it holds a right-to-left override, which would reorder the text after it in a terminal
+  // (research's merge refuses such a DOI, but `revise --research` hands its hits to reconcile as they came).
+  const [bidi] = await reconcileWithRegistry([at({ doi: '10.0000/pensmith-bidi\u202etest\u2066' })]);
+  assert.doesNotMatch(bidi!.warning ?? '', /[\u202a-\u202e\u2066-\u2069\u200e\u200f]/, 'no bidirectional character is printed');
+  assert.match(bidi!.warning ?? '', /10\.0000\/pensmith-biditest/, bidi!.warning);
+
+  // A DOI that is none: the work is kept under its PubMed ID and the warning does not call it "DOI a malformed DOI".
+  const kept = await researched([at({ doi: 'not-a-doi' })]);
+  assert.equal(kept.works.length, 1);
+  assert.equal(kept.works[0]!.doi, undefined);
+  assert.match(kept.stderr, /a malformed DOI/, kept.stderr);
+  assert.doesNotMatch(kept.stderr, /DOI a malformed DOI/, kept.stderr);
+
+  const [only] = await reconcileWithRegistry([at({ pmid: undefined, id: 'W1', source: 'openalex', doi: 'not-a-doi' })]);
+  assert.equal(only!.work, null);
+  assert.match(only!.warning ?? '', /its only identifier is a malformed DOI/, only!.warning);
+  assert.doesNotMatch(only!.warning ?? '', /DOI a malformed DOI/, only!.warning);
+});
+
 // ---------------------------------------------------------------------------
 // The real `pensmith research --yolo`.
 // ---------------------------------------------------------------------------
@@ -275,6 +386,8 @@ test('research --yolo writes Crossref\'s title to LIBRARY.json for a work only P
   writeFileSync(join(root, '.paper', 'INTAKE.md'), '# Intake\n\nTopic: Insomnia Essentials Advanced Practice Registered Nurses\nDiscipline: psychology\n');
   const r = cli(root, ['research', '--yolo']);
   assert.equal(r.status, 0, r.out);
+  // The DOI's registry answered (a request no cassette holds reads as no answer, and the work is kept with this warning).
+  assert.doesNotMatch(r.out, /was not checked against/, r.out);
   const lib = JSON.parse(readFileSync(join(root, '.paper', 'LIBRARY.json'), 'utf8')) as { entries: Array<{ id: string; title: string; DOI?: string; PMID?: string }> };
   assert.equal(lib.entries.length, 1, r.out);
   assert.equal(lib.entries[0]!.title, KING_TITLE, 'the title Crossref gives, with no "[Formula: see text]"');

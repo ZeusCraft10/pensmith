@@ -180,6 +180,23 @@ export function candidateFamilies(c: SourceCandidate): string[] {
   return familiesOfNames(names.length > 0 ? names : c.editors ?? []);
 }
 
+/** Who a work's first author is, as far as two records of the work can agree on: what the family is known by, and the first letter of the given name when there is one. */
+export interface FirstAuthor {
+  families: string[];
+  initial?: string;
+}
+
+/** The first author (or, with none, the first editor) of a candidate, or null when it lists no one. */
+export function candidateFirstAuthor(c: SourceCandidate): FirstAuthor | null {
+  const names = candidateNames(c);
+  const first = (names.length > 0 ? names : c.editors ?? [])[0];
+  if (!first) return null;
+  const families = familiesOf(first).filter((f) => f !== '');
+  if (families.length === 0) return null;
+  const initial = foldFamily(first.given ?? '').charAt(0);
+  return initial === '' ? { families } : { families, initial };
+}
+
 /** The families of a library item's authors (or, with none, its editors), each once. */
 export function itemFamilies(item: LibraryItem): string[] {
   return familiesOfNames(item.author && item.author.length > 0 ? item.author : item.editor ?? []);
