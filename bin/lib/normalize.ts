@@ -27,12 +27,7 @@
 //                                                      scores ≥ 0.85. A dotless
 //                                                      i or j is read as the
 //                                                      plain letter first
-//                                                      (UNDECOMPOSED_LETTERS):
-//                                                      NFD cannot take a mark
-//                                                      off a letter that never
-//                                                      had one, and BibTeX's
-//                                                      {\'\i} is that letter
-//                                                      with an acute over it.
+//                                                      (readUndecomposed).
 //       7. Collapse whitespace runs to single space  — PDF kerning sometimes
 //                                                      emits double spaces.
 //       8. Trim leading/trailing whitespace.
@@ -54,23 +49,29 @@
 
 /**
  * Letters that NFD does not decompose and that mean a plain letter with its
- * mark left off, folded to it by `nfkcNormalize` and by the citekey generator
- * (citekey.ts), which reads this one table. A letter goes here when every
+ * mark left off, folded to it by `readUndecomposed`, which `nfkcNormalize` and
+ * the citekey generator (citekey.ts) both call. A letter goes here when every
  * comparison has to read it as its base; a letter that only a key spells out
  * (ø as "o", æ as "ae") stays in citekey.ts, and moves here when the
  * comparisons must read it too.
  *
  * BibTeX sets an accent over an i with {\'\i}, and citation-js reads that as
- * the dotless i (U+0131) followed by the combining acute: the acute is
- * stripped and the letter that was under it is not an i without this entry,
- * so "D{\'\i}az" was not the "Díaz" a registry prints.
+ * the dotless i (U+0131) followed by the combining acute: NFD cannot take a
+ * mark off a letter that never had one, so the acute is stripped and the
+ * letter that was under it is not an i without this entry, and "D{\'\i}az"
+ * was not the "Díaz" a registry prints.
  */
-export const UNDECOMPOSED_LETTERS: Readonly<Record<string, string>> = {
+const UNDECOMPOSED_LETTERS: Readonly<Record<string, string>> = {
   'ı': 'i', // U+0131 LATIN SMALL LETTER DOTLESS I
   'ȷ': 'j', // U+0237 LATIN SMALL LETTER DOTLESS J
 };
 
 const UNDECOMPOSED_LETTER = new RegExp(`[${Object.keys(UNDECOMPOSED_LETTERS).join('')}]`, 'g');
+
+/** `s` with each letter of UNDECOMPOSED_LETTERS read as its base. */
+export function readUndecomposed(s: string): string {
+  return s.replace(UNDECOMPOSED_LETTER, (c) => UNDECOMPOSED_LETTERS[c]!);
+}
 
 /**
  * NFKC-normalize a string and strip PDF/typography distortion artifacts.
@@ -108,10 +109,9 @@ export function nfkcNormalize(s: string): string {
   //    Decomposes "naïve" → "naïve" → "naive"; "Müller" → "Muller".
   //    Uses an explicit hex-escaped character class (NOT a literal combining
   //    mark in the source) so the regex survives copy-paste and editor
-  //    re-encoding without becoming malformed. A dotless i or j goes first:
-  //    NFD cannot take a mark off a letter that never had one (see
-  //    UNDECOMPOSED_LETTERS).
-  out = out.replace(UNDECOMPOSED_LETTER, (c) => UNDECOMPOSED_LETTERS[c]!);
+  //    re-encoding without becoming malformed. Dotless letters go first: NFD
+  //    cannot take a mark off them (see UNDECOMPOSED_LETTERS).
+  out = readUndecomposed(out);
   out = out.normalize('NFD').replace(/[̀-ͯ]/g, '').normalize('NFC');
 
   // 7. Collapse whitespace runs (Pitfall 7: PDF kerning emits double spaces).

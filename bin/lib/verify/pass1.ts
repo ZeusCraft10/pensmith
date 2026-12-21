@@ -281,21 +281,19 @@ async function retractionOf(record: WorkRecord, id: WorkId): Promise<{ retracted
  * `record`, with the people OpenAlex lists for its DOI when the registry that
  * holds the DOI lists no one: an entry's authors are then compared with someone's,
  * and the reasons name OpenAlex. A record that lists people is returned as it
- * is, and so is one with no DOI, or from a registry that holds no DOIs, so
+ * is, and so is one not found by its DOI (an arXiv or PubMed record), so
  * the extra request is made only for a DOI whose own registry names no one.
  * OpenAlex's answer is recorded on the record either way (WorkRecord's
  * `authorsFrom`), for the note that says why nothing was compared.
  */
 async function withPeople(record: WorkRecord, id: WorkId): Promise<WorkRecord> {
-  if (!['Crossref', 'DataCite', 'doi.org'].includes(record.registry) || !listsNoAuthors(record)) return record;
+  if (id.kind !== 'doi' || !listsNoAuthors(record)) return record;
   const doi = ownDoi(record, id);
   if (!doi) return record;
   const asked = await lookupAuthors(doi);
-  if (asked.kind === 'unavailable') return { ...record, authorsFrom: { registry: 'OpenAlex', answer: 'unavailable' } };
   const names = asked.kind === 'found' ? asked.names : [];
-  return listsNoAuthors({ authors: names })
-    ? { ...record, authorsFrom: { registry: 'OpenAlex', answer: 'none' } }
-    : { ...record, authors: names, authorsFrom: { registry: 'OpenAlex', answer: 'listed' } };
+  const answer = asked.kind === 'unavailable' ? 'unavailable' : listsNoAuthors({ authors: names }) ? 'none' : 'listed';
+  return { ...record, ...(answer === 'listed' ? { authors: names } : {}), authorsFrom: { registry: 'OpenAlex', answer } };
 }
 
 /** The verdict for an entry claiming `work`, whose identifier `id` led to `record`. */
@@ -346,9 +344,7 @@ async function verdictForCitekey(
   if (!claimed) {
     return result(ck, 'FABRICATED', 'citekey not in .paper/CITATIONS.bib (drafter invented)');
   }
-  const work = claimedWork(claimed);
-  const collaboration = fields?.['collaboration']?.trim();
-  if (collaboration) work.collaboration = collaboration;
+  const work = claimedWork(claimed, fields);
   if (!work.title || work.authors.length === 0) {
     return result(ck, 'MIS-CITED', 'claimed citation metadata incomplete (empty title or no authors)');
   }

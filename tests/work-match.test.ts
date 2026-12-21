@@ -888,9 +888,19 @@ test('authors: a record that has no authors of its own can be given another regi
 // for theirs. No person is listed, so a person the entry names first cannot be
 // compared with one, and an entry that ends in "others", or that names the
 // collaboration in a field of its own, is the way such a paper is cited.
+const XSECTION_TITLE = 'Measurement of the inelastic proton-proton cross-section with the ATLAS detector';
+const ATLAS_ARXIV = record({ registry: 'arXiv', title: XSECTION_TITLE, authors: names({ text: ' The ATLAS Collaboration' }) });
+
+/** The problems `matchWork` finds with `claimed` against `rec`, which it must find. */
+function refusedBy(claimed: ClaimedWork, rec: WorkRecord): string {
+  const m = matchWork(claimed, rec);
+  assert.ok(!m.ok, `${JSON.stringify(claimed.authors)} ${claimed.collaboration ?? ''}`);
+  return m.problems.join('; ');
+}
+
 test('authors: a record that lists only groups does not refuse a first author who ends in "others" or whose collaboration it lists', () => {
-  const title = 'Measurement of the inelastic proton-proton cross-section with the ATLAS detector';
-  const arxiv = record({ registry: 'arXiv', title, authors: names({ text: ' The ATLAS Collaboration' }) });
+  const title = XSECTION_TITLE;
+  const arxiv = ATLAS_ARXIV;
   const aad = names({ family: 'Aad', given: 'Georges' });
   const others = names({ family: 'Aad', given: 'Georges' }, { family: 'others' });
 
@@ -919,21 +929,15 @@ test('authors: a record that lists only groups does not refuse a first author wh
 });
 
 test('authors: a person is still refused against a record of groups unless the entry says it is a truncated list or names the collaboration', () => {
-  const title = 'Measurement of the inelastic proton-proton cross-section with the ATLAS detector';
-  const arxiv = record({ registry: 'arXiv', title, authors: names({ text: ' The ATLAS Collaboration' }) });
+  const title = XSECTION_TITLE;
   const smith = names({ family: 'Smith', given: 'John' });
-  const refused = (claimed: ClaimedWork): string => {
-    const m = matchWork(claimed, arxiv);
-    assert.ok(!m.ok, `${JSON.stringify(claimed.authors)} ${claimed.collaboration ?? ''}`);
-    return m.problems.join('; ');
-  };
-  assert.match(refused({ title, authors: smith }), /first author Smith is not the first author arXiv lists \(The ATLAS Collaboration\)/);
+  assert.match(refusedBy({ title, authors: smith }, ATLAS_ARXIV), /first author Smith is not the first author arXiv lists \(The ATLAS Collaboration\)/);
   // A collaboration field that names another group is no evidence for it.
-  refused({ title, authors: smith, collaboration: 'CMS' });
-  refused({ title, authors: smith, collaboration: 'LHCb Collaboration' });
+  refusedBy({ title, authors: smith, collaboration: 'CMS' }, ATLAS_ARXIV);
+  refusedBy({ title, authors: smith, collaboration: 'LHCb Collaboration' }, ATLAS_ARXIV);
   // A field that holds only the word every such name ends in names no group.
-  refused({ title, authors: smith, collaboration: 'Collaboration' });
-  refused({ title, authors: smith, collaboration: '  ' });
+  refusedBy({ title, authors: smith, collaboration: 'Collaboration' }, ATLAS_ARXIV);
+  refusedBy({ title, authors: smith, collaboration: '  ' }, ATLAS_ARXIV);
   // Nor does "others" make a person the author of a work whose record lists people who are not them.
   const people = record({ registry: 'Crossref', title, authors: names({ family: 'Aad', given: 'G.' }, { family: 'Abbott', given: 'B.' }) });
   const m = matchWork({ title, authors: names({ family: 'Smith', given: 'John' }, { family: 'others' }), collaboration: 'ATLAS' }, people);
@@ -951,16 +955,11 @@ test('authors: only a record of collectives gives a first author nothing to be c
   const title = 'Global health estimates';
   const smith = names({ family: 'Smith', given: 'John' }, { family: 'others' });
   const who = record({ registry: 'Crossref', title, authors: names({ literal: 'World Health Organization' }) });
-  const refused = (claimed: ClaimedWork, rec: WorkRecord): string => {
-    const m = matchWork(claimed, rec);
-    assert.ok(!m.ok, `${JSON.stringify(claimed.authors)} ${claimed.collaboration ?? ''}`);
-    return m.problems.join('; ');
-  };
-  assert.match(refused({ title, authors: smith }, who), /first author Smith is not the first author Crossref lists \(World Health Organization\)/);
-  refused({ title, authors: smith, collaboration: 'World Health Organization' }, who);
+  assert.match(refusedBy({ title, authors: smith }, who), /first author Smith is not the first author Crossref lists \(World Health Organization\)/);
+  refusedBy({ title, authors: smith, collaboration: 'World Health Organization' }, who);
   // An organisation word in a person's name does not make the person a group.
   const council = record({ registry: 'arXiv', title, authors: names({ text: 'James Council' }) });
-  refused({ title, authors: names({ family: 'Fake', given: 'Joe' }, { family: 'others' }) }, council);
+  refusedBy({ title, authors: names({ family: 'Fake', given: 'Joe' }, { family: 'others' }) }, council);
   // The organisation itself is still compared with itself.
   assert.ok(matchWork({ title, authors: names({ literal: 'World Health Organization' }) }, who).ok);
   // A group that calls itself a collective is the kind a first author may be left uncompared against.
@@ -971,7 +970,7 @@ test('authors: only a record of collectives gives a first author nothing to be c
   }
   // A body that is not one of those is not, though it is corporate.
   for (const group of ['Research Group', 'Moderation Editorial Office', 'Science Advisory Committee']) {
-    refused({ title, authors: smith }, record({ registry: 'arXiv', title, authors: names({ text: group }) }));
+    refusedBy({ title, authors: smith }, record({ registry: 'arXiv', title, authors: names({ text: group }) }));
   }
 });
 

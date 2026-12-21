@@ -46,7 +46,7 @@
 import { CHARACTER_REFERENCE, decodeEntities as readReference } from '../csl-html.js';
 import { levenshtein } from '../fuzzy.js';
 import { nfkcNormalize } from '../normalize.js';
-import { cslDateYear, cslNames, firstString, SCRIPT_INDENTATION, SCRIPT_NAME, TAG_END, wholeTitle, type WorkName, type WorkRecord } from '../sources/work-record.js';
+import { cslDateYear, cslNames, firstString, SCRIPT_INDENTATION, SCRIPT_NAME, str, TAG_END, wholeTitle, type WorkName, type WorkRecord } from '../sources/work-record.js';
 import { oneLine } from './verdict-rows.js';
 
 /** What a bibliography entry says about the work it cites. */
@@ -69,8 +69,11 @@ export interface CitedEntry {
   'container-title'?: unknown;
 }
 
-/** What the entry says about the work: title, authors (or editors), year, journal. */
-export function claimedWork(entry: CitedEntry): ClaimedWork {
+/**
+ * What the entry says about the work: title, authors (or editors), year, journal,
+ * and, from the entry's raw BibTeX `fields` (which CSL-JSON does not carry), its collaboration.
+ */
+export function claimedWork(entry: CitedEntry, fields?: Readonly<Record<string, string>>): ClaimedWork {
   const authors = cslNames(entry.author);
   const claimed: ClaimedWork = {
     title: firstString(entry.title) ?? '',
@@ -80,6 +83,8 @@ export function claimedWork(entry: CitedEntry): ClaimedWork {
   if (year !== undefined) claimed.year = year;
   const venue = firstString(entry['container-title']);
   if (venue) claimed.venue = venue;
+  const collaboration = str(fields?.['collaboration']);
+  if (collaboration) claimed.collaboration = collaboration;
   return claimed;
 }
 
@@ -993,15 +998,19 @@ function whyTitleDoesNotName(org: NameKey, record: WorkRecord, people: number): 
     : `the work's title capitalises too many of its words for its capitals to show that ${org.shown} is a name, and ${few}`;
 }
 
+/** The names a record lists: its authors, or, with none, its editors. */
+function listedNames(record: Pick<WorkRecord, 'authors' | 'editors'>): WorkName[] {
+  return record.authors.length > 0 ? record.authors : (record.editors ?? []);
+}
+
 /** The comparison keys of the people (or, with no authors, the editors) a record lists. */
 function listedKeys(record: Pick<WorkRecord, 'authors' | 'editors'>): NameKey[] {
-  const raw = record.authors.length > 0 ? record.authors : (record.editors ?? []);
-  return raw.map(nameKey).filter((k): k is NameKey => k !== null);
+  return listedNames(record).map(nameKey).filter((k): k is NameKey => k !== null);
 }
 
 /** Whether a record lists no author and no editor, so an entry's authors have nothing to be compared with. */
 export function listsNoAuthors(record: Pick<WorkRecord, 'authors' | 'editors'>): boolean {
-  return listedKeys(record).length === 0;
+  return listedNames(record).every((n) => nameKey(n) === null);
 }
 
 /**
@@ -1101,13 +1110,13 @@ function checkAuthors(claimed: WorkName[], record: WorkRecord, problems: string[
   const others = strangers.filter((k) => !unnamed.has(k));
   for (const k of groups) problems.push(notListed(k));
   if (others.length > 0) {
-    const shown = others.slice(0, 3).map((k) => k.shown).join(', ') + (others.length > 3 ? ` and ${others.length - 3} more` : '');
+    const shown = listed(others.map((k) => k.shown));
     problems.push(`${shown} ${others.length === 1 ? 'is not an author' : 'are not authors'} of this work in ${from}`);
   }
   // The authors that were compared: all the entry names, but a first person
   // the record gave nothing to compare with, and the collaboration the entry
   // names in its place, which the record lists.
-  const compared = mine.length + (uncompared ? (collabListed ? 0 : -1) : 0);
+  const compared = mine.length - (uncompared && !collabListed ? 1 : 0);
   if (compared === 0) return null;
   return (compared - strangers.length - (firstOk ? 0 : 1)) / compared;
 }

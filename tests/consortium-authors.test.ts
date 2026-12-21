@@ -30,9 +30,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { bibEntry, citationVerdicts, citingDraft, verifySection } from './lib/verify-cli.js';
+import { bibEntry, citationRow, citationVerdicts, citingDraft, verificationMd, verifySection } from './lib/verify-cli.js';
 
 const atlas = (author: string, key = 'atlas2012'): string =>
   `@article{${key},\n  title = {Observation of a new particle in the search for the Standard Model Higgs boson with the ATLAS detector at the LHC},\n` +
@@ -232,7 +230,7 @@ test('a first author who ends in "others", or whose collaboration the record lis
   const v = verifySection(citingDraft(keys), bib);
   assert.deepEqual(citationVerdicts(v.record), Object.fromEntries(keys.map((k) => [k, 'OK'])), JSON.stringify(v.record.citations, null, 1));
   assert.equal(v.status, 0, v.out);
-  const row = (key: string) => v.record.citations.find((c) => c.citekey === key)!;
+  const row = (key: string) => citationRow(v.record, key);
   for (const key of keys) {
     assert.match(row(key).reason, /lists only groups \(/, `${key}: the reason says the record lists only groups`);
     assert.doesNotMatch(row(key).reason, /could not be asked/, `${key}: every lookup was recorded`);
@@ -243,7 +241,7 @@ test('a first author who ends in "others", or whose collaboration the record lis
   assert.equal(row('cms2015').author_score, null);
   assert.equal(row('ATLASArxiv').author_score, 1);
   assert.equal(row('atlasfield').author_score, 1);
-  const md = readFileSync(join(v.root, '.paper', 'sections', '01-intro', 'VERIFICATION.md'), 'utf8');
+  const md = verificationMd(v);
   assert.match(md, /- cms2015: \*\*OK\*\* — titleJW=\d\.\d\d, authorJW=n\/a — /);
   assert.match(md, /- ATLASArxiv: \*\*OK\*\* — titleJW=\d\.\d\d, authorJW=1\.00 — /);
 });
@@ -261,7 +259,7 @@ test('a person who is not that first author, and no collaboration the record lis
   const v = verifySection(citingDraft(keys), bib);
   assert.deepEqual(citationVerdicts(v.record), Object.fromEntries(keys.map((k) => [k, 'MIS-CITED'])), JSON.stringify(v.record.citations, null, 1));
   assert.equal(v.status, 2, v.out);
-  const reason = (key: string): string => v.record.citations.find((c) => c.citekey === key)?.reason ?? '';
+  const reason = (key: string): string => citationRow(v.record, key).reason;
   assert.match(reason('smitharxiv'), /first author Smith is not the first author arXiv lists \(The ATLAS Collaboration\)/);
   assert.match(reason('smithcms'), /first author Smith is not the first author Crossref lists \(CMS Collaboration\)/);
   assert.match(reason('smithfield'), /first author Smith is not the first author arXiv lists/);
@@ -274,7 +272,7 @@ test('a record that lists the group and then people compares a person with the p
   const keys = ['atlasNcomms', 'atlasfirst', 'smithncomms'];
   const v = verifySection(citingDraft(keys), bib);
   assert.deepEqual(citationVerdicts(v.record), { atlasNcomms: 'OK', atlasfirst: 'OK', smithncomms: 'MIS-CITED' }, JSON.stringify(v.record.citations, null, 1));
-  const row = (key: string) => v.record.citations.find((c) => c.citekey === key)!;
+  const row = (key: string) => citationRow(v.record, key);
   assert.equal(row('atlasNcomms').author_score, 1, 'the person was compared');
   assert.doesNotMatch(row('atlasNcomms').reason, /lists only groups/);
   assert.match(row('smithncomms').reason, /first author Smith is not the first author Crossref lists \(The ATLAS Collaboration\)/);

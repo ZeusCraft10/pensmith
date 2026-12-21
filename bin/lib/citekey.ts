@@ -22,7 +22,7 @@
 // Every key matches CITEKEY_RE, so its first character is always a letter.
 
 import { firstAuthorSurname, isCorporateName } from './author-normalize.js';
-import { UNDECOMPOSED_LETTERS } from './normalize.js';
+import { readUndecomposed } from './normalize.js';
 import type { SourceCandidate } from './schemas/source-candidate.js';
 
 /** The citekey pattern: every citekey emitted by this module matches it. */
@@ -33,7 +33,7 @@ const MAX_WORD = 20;
 
 // Latin letters NFKD does not decompose, spelled as English text spells them.
 // The ones every comparison reads the same way (a dotless i) are in
-// normalize.ts, which this reads too.
+// normalize.ts, whose readUndecomposed this calls.
 const LATIN: Readonly<Record<string, string>> = {
   'ø': 'o', 'æ': 'ae', 'œ': 'oe', 'ß': 'ss', 'ł': 'l', 'đ': 'd', 'ð': 'd', 'þ': 'th', 'ħ': 'h', 'ŋ': 'ng',
 };
@@ -64,10 +64,10 @@ function cyrillicSpelled(s: string): string {
 
 /** `s` in ASCII lowercase letters only: accents dropped, other scripts spelled where they can be, the rest left out. */
 function asciiLetters(s: string): string {
-  let t = cyrillicSpelled(s).normalize('NFKD').replace(/\p{M}/gu, '');
+  let t = readUndecomposed(cyrillicSpelled(s).normalize('NFKD').replace(/\p{M}/gu, ''));
   for (const [pair, spelled] of GREEK_PAIRS) t = t.split(pair).join(spelled);
   let out = '';
-  for (const ch of t) out += UNDECOMPOSED_LETTERS[ch] ?? LATIN[ch] ?? GREEK[ch] ?? ch;
+  for (const ch of t) out += LATIN[ch] ?? GREEK[ch] ?? ch;
   return out.replace(/[^a-z]/g, '');
 }
 

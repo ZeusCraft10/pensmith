@@ -15,10 +15,8 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { parseVerdictRowDetails } from '../bin/lib/verify/verdict-rows.js';
-import { bibEntry, citationVerdicts, citingDraft, verifySection } from './lib/verify-cli.js';
+import { bibEntry, citationRow, citationVerdicts, citingDraft, verificationMd, verifySection } from './lib/verify-cli.js';
 
 const editorial = (key: string, authors: string[]): string => bibEntry({
   citekey: key, title: 'Community cleverness required', authors, journal: 'Nature', year: 2008, doi: '10.1038/455001a',
@@ -36,7 +34,7 @@ test('a record that lists no one scores no author: the row reads authorJW=n/a, a
   assert.equal(c?.title_score, 1);
   assert.match(c?.reason ?? '', /Crossref lists no authors to compare, and OpenAlex lists none either/);
   assert.doesNotMatch(c?.reason ?? '', /could not be asked/, 'every lookup was recorded');
-  const md = readFileSync(join(v.root, '.paper', 'sections', '01-intro', 'VERIFICATION.md'), 'utf8');
+  const md = verificationMd(v);
   assert.match(md, /- smith2008: \*\*OK\*\* — titleJW=1\.00, authorJW=n\/a — matches the Crossref record/);
   assert.doesNotMatch(md, /authorJW=1\.00/);
   // The row reader (compile and done read VERIFICATION.md through it) keeps the reason apart from the scores.
@@ -57,7 +55,7 @@ test('a record that lists no one is compared with the people OpenAlex lists, and
   const v = verifySection(citingDraft(['right', 'wrong', 'invented']), bib);
   assert.deepEqual(citationVerdicts(v.record), { right: 'OK', wrong: 'MIS-CITED', invented: 'MIS-CITED' }, JSON.stringify(v.record.citations, null, 1));
   assert.equal(v.status, 2, v.out);
-  const row = (key: string) => v.record.citations.find((c) => c.citekey === key)!;
+  const row = (key: string) => citationRow(v.record, key);
   assert.equal(row('right').author_score, 1, 'the people were compared with OpenAlex\'s');
   assert.match(row('right').reason, /Crossref lists no authors, so OpenAlex's were compared/);
   assert.match(row('wrong').reason, /first author Smith is not the first author OpenAlex lists \(Jane Doe\)/);
@@ -99,7 +97,7 @@ test('OpenAlex\'s people are read as the shapes it gives them: a surname that is
   assert.deepEqual(citationVerdicts(v.record), {
     exact: 'OK', spelled: 'OK', stranger: 'MIS-CITED', wrongparticle: 'MIS-CITED', invented: 'MIS-CITED',
   }, JSON.stringify(v.record.citations, null, 1));
-  const row = (key: string) => v.record.citations.find((c) => c.citekey === key)!;
+  const row = (key: string) => citationRow(v.record, key);
   assert.equal(row('exact').author_score, 1);
   assert.match(row('exact').reason, /Crossref lists no authors, so OpenAlex's were compared/);
   assert.doesNotMatch(row('exact').reason, /could not be asked/, 'every lookup was recorded');
