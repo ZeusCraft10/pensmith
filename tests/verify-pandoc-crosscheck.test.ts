@@ -22,6 +22,7 @@ import {
   citingDraft, INVENTED_SENTENCE, QUOTATION_IN_QUOTATION, quotationInQuotationDraft, rawKeys, VISIBLE_ISLANDS_BIB, verifyClippedWordMarks, verifyMarkerInReferenceMarks, verifyQuotationInCitationInQuotation, verifySection, type VerifiedSection,
 } from './lib/verify-cli.js';
 import { compiledPaper, fakePandocPath, needsTool, nothingExported, pathWithoutPandoc, refusedDone, runCli } from './lib/export-fixture.js';
+import { IDENTIFIER_LINKS } from './lib/identifier-links.js';
 import {
   ESCAPED_DOI_IN_MISREAD_BLOCK, TYPED_AFTER_ENDED_MATH, TYPED_AFTER_RUN_ON_MATH, TYPED_AS_ONLY_PANDOC_READS, TYPED_IN_LAZY_NOTE, TYPED_IN_MISREAD_BLOCK,
   typedRows, type TypedCitations, type TypedInMisreadBlock,
@@ -1256,35 +1257,12 @@ test('cross-check: a quotation Pandoc prints whose words are nowhere in the draf
 
 // A link to an identifier is read from the draft and from the text Pandoc
 // prints; one row names it, not one for each reading.
-const IDENTIFIER_LINKS_PRINTED: ReadonlyArray<readonly [string, string]> = [
-  ['https://www.doi.org/10.1234/fake.5678', 'https://www.doi.org/10.1234/fake.5678'],
-  ['doi.org/10.1234/fake.5678', 'doi.org/10.1234/fake.5678'],
-  ['dx.doi.org/10.1234/fake.5678', 'dx.doi.org/10.1234/fake.5678'],
-  ['https://link.springer.com/article/10.1234/fake.5678', 'https://link.springer.com/article/10.1234/fake.5678'],
-  ['https://onlinelibrary.wiley.com/doi/10.1234/fake.5678', 'https://onlinelibrary.wiley.com/doi/10.1234/fake.5678'],
-  ['https://arxiv.org/html/2401.00001', 'https://arxiv.org/html/2401.00001'],
-  ['arxiv.org/abs/2401.00001', 'arxiv.org/abs/2401.00001'],
-  ['pubmed.ncbi.nlm.nih.gov/12345678', 'pubmed.ncbi.nlm.nih.gov/12345678'],
-  ['[the survey](https://link.springer.com/article/10.1234/fake.5678)', 'https://link.springer.com/article/10.1234/fake.5678'],
-  ['https://link.springer.com//article//10.1234/fake.5678', 'https://link.springer.com//article//10.1234/fake.5678'],
-  ['https://link.springer.com/content/pdf/10.1007%2Fs00123-020-01234-5.pdf', 'https://link.springer.com/content/pdf/10.1007%2Fs00123-020-01234-5.pdf'],
-  ['[the survey](https://link.springer.com/content/pdf/10.1007%2Fs00123-020-01234-5.pdf)', 'https://link.springer.com/content/pdf/10.1007%2Fs00123-020-01234-5.pdf'],
-  ['https://example.org/lookup?doi=10.1234%2Ffake', '10.1234%2Ffake'],
-  ['https://arxiv.org//abs/2401.00001', 'https://arxiv.org//abs/2401.00001'],
-  ['https://www.ncbi.nlm.nih.gov//pmc//articles/PMC7654321', 'https://www.ncbi.nlm.nih.gov//pmc//articles/PMC7654321'],
-  ['doi:10.1007%2Fs00123-020-01234-5', 'doi:10.1007%2Fs00123-020-01234-5'],
-  ['my_site.example.org/doi/10.1234/fake.5678', 'my_site.example.org/doi/10.1234/fake.5678'],
-  ['пример.xn--p1ai/doi/10.1234/fake.5678', 'пример.xn--p1ai/doi/10.1234/fake.5678'],
-  ['www.link.springer.com./article/10.1234/fake.5678', 'www.link.springer.com./article/10.1234/fake.5678'],
-];
-
 test('cross-check: through the real verify, a link to an identifier on any host is one RAW_CITATION row, read from the draft and from the text Pandoc prints', needsTool('pandoc'), () => {
-  for (const [form, row] of IDENTIFIER_LINKS_PRINTED) {
-    const v = verifySection(`# Introduction\n\nOne claim rests on this work [@${KEY}]. A survey found 87% of teams use them (${form}).\n`, BIB);
-    assert.deepEqual(rawKeys(v), [row], `${form}\n${JSON.stringify(v.record.citations)}`);
-    assert.equal(v.status, 2, `${form}\n${v.out}`);
-    assert.equal(v.record.status, 'failed', form);
-  }
+  const links = IDENTIFIER_LINKS.map(({ form }) => `A survey found 87% of teams use them (${form}).`).join('\n\n');
+  const v = verifySection(`# Introduction\n\nOne claim rests on this work [@${KEY}].\n\n${links}\n`, BIB);
+  assert.deepEqual(rawKeys(v), IDENTIFIER_LINKS.map(({ row }) => row), JSON.stringify(v.record.citations));
+  assert.equal(v.status, 2, v.out);
+  assert.equal(v.record.status, 'failed');
   // Two in one paragraph, one row each.
   const both = verifySection(
     `# Introduction\n\nOne claim rests on this work [@${KEY}] (https://www.doi.org/10.1234/fake.5678), and another on a book (link.springer.com/article/10.1234/fake.5678).\n`, BIB,

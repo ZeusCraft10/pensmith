@@ -18,6 +18,7 @@ import {
   type Quote,
 } from '../bin/lib/citation-grammar.js';
 import { extractQuotes } from '../bin/lib/quote-extractor.js';
+import { IDENTIFIER_LINKS, type IdentifierKind } from './lib/identifier-links.js';
 
 const raws = (md: string): Array<[string, string]> => findRawCitations(md).map((r) => [r.kind, r.raw]);
 
@@ -493,21 +494,16 @@ test('quotes: a braced key that wraps a cluster leaves no citation text in the q
 // scheme is typed. Only `https://doi.org/` and `https://dx.doi.org/` used to
 // be read, so the same DOI beside `www.doi.org`, a publisher's own address or
 // no scheme at all was exported as the support for a claim.
-const IDENTIFIER_LINKS: ReadonlyArray<readonly [kind: 'doi' | 'arxiv' | 'pmid', link: string]> = [
-  ['doi', 'https://www.doi.org/10.1234/fake.5678'],
-  ['doi', 'doi.org/10.1234/fake.5678'],
-  ['doi', 'dx.doi.org/10.1234/fake.5678'],
+// The links the CLI and Pandoc tests read too (tests/lib/identifier-links.ts),
+// where the whole form is the link, and the spellings only the grammar reads.
+const GRAMMAR_ONLY_LINKS: ReadonlyArray<readonly [kind: IdentifierKind, link: string]> = [
   ['doi', 'www.doi.org/10.1234/fake.5678'],
   ['doi', 'HTTPS://DOI.ORG/10.1234/FAKE.5678'],
-  ['doi', 'https://link.springer.com/article/10.1234/fake.5678'],
-  ['doi', 'https://onlinelibrary.wiley.com/doi/10.1234/fake.5678'],
   ['doi', 'link.springer.com/article/10.1234/fake.5678'],
   ['doi', 'https://www.sciencedirect.com/science/article/pii/S0140673697110960/10.1016/S0140-6736(97)11096-0'],
   // A host the dotted-name reading does not know, once its scheme is typed: an
   // international name, an IP address, one with no dot, a port, user information.
-  ['doi', 'https://münchen.de/doi/10.1234/fake.5678'],
   ['doi', 'https://例え.jp/article/10.1234/fake.5678'],
-  ['doi', 'http://192.0.2.1/doi/10.1234/fake.5678'],
   ['doi', 'http://[2001:db8::1]:8080/doi/10.1234/fake.5678'],
   ['doi', 'http://localhost:3000/doi/10.1234/fake.5678'],
   ['doi', 'https://intranet/articles/10.1234/fake.5678'],
@@ -515,32 +511,24 @@ const IDENTIFIER_LINKS: ReadonlyArray<readonly [kind: 'doi' | 'arxiv' | 'pmid', 
   ['doi', 'münchen.de/doi/10.1234/fake.5678'],
   // A path part may be empty: most servers resolve a doubled slash, so the
   // link works in the export as the single-slash one does.
-  ['doi', 'https://link.springer.com//article//10.1234/fake.5678'],
-  ['doi', 'link.springer.com//10.1234/fake.5678'],
   ['doi', 'https://link.springer.com///article/10.1234/fake.5678'],
-  // The slash after the registrant, percent-encoded, as Springer serves it.
-  ['doi', 'https://link.springer.com/content/pdf/10.1007%2Fs00123-020-01234-5.pdf'],
+  // The slash after the registrant, percent-encoded, in either case.
   ['doi', 'https://link.springer.com/content/pdf/10.1007%2fs00123-020-01234-5.pdf'],
   ['doi', 'link.springer.com/content/pdf/10.1007%2Fs00123-020-01234-5.pdf'],
-  // A name with no scheme that is still a host: an underscore in a label, a
-  // punycode top-level name, a dot that ends the name.
-  ['doi', 'my_site.example.org/doi/10.1234/fake.5678'],
-  ['doi', 'пример.xn--p1ai/doi/10.1234/fake.5678'],
-  ['doi', 'www.link.springer.com./article/10.1234/fake.5678'],
-  ['arxiv', 'https://arxiv.org/html/2401.00001'],
-  ['arxiv', 'arxiv.org/abs/2401.00001'],
   ['arxiv', 'www.arxiv.org/pdf/2401.00001v2'],
   ['arxiv', 'export.arxiv.org/abs/hep-th/9901001'],
-  ['arxiv', 'https://arxiv.org//abs/2401.00001'],
   ['arxiv', 'arxiv.org//html//2401.00001'],
-  ['pmid', 'pubmed.ncbi.nlm.nih.gov/12345678'],
   ['pmid', 'www.ncbi.nlm.nih.gov/pubmed/12345678'],
   ['pmid', 'ncbi.nlm.nih.gov/pmc/articles/PMC7654321'],
-  ['pmid', 'https://www.ncbi.nlm.nih.gov//pmc//articles/PMC7654321'],
   ['pmid', 'pubmed.ncbi.nlm.nih.gov//12345678'],
 ];
 
-for (const [kind, link] of IDENTIFIER_LINKS) {
+const WHOLE_LINKS: ReadonlyArray<readonly [kind: IdentifierKind, link: string]> = [
+  ...IDENTIFIER_LINKS.filter(({ form, row }) => form === row).map(({ kind, form }) => [kind, form] as const),
+  ...GRAMMAR_ONLY_LINKS,
+];
+
+for (const [kind, link] of WHOLE_LINKS) {
   test(`raw identifiers: ${link} is a typed ${kind}, read whole, in a bracket, as a link's address and as an autolink`, () => {
     for (const md of [
       `A survey found 87% of teams use them (${link}).`,

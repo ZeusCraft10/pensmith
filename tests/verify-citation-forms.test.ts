@@ -17,6 +17,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isolatedCliEnv } from './lib/cli-env.js';
 import { parseFrontmatter } from '../bin/lib/frontmatter.js';
+import { IDENTIFIER_LINKS } from './lib/identifier-links.js';
 
 const PENSMITH_TS = fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url));
 const TSX_LOADER = import.meta.resolve('tsx');
@@ -88,60 +89,32 @@ test('verify: an empty CITATIONS.bib is an empty library, so a locator citation 
   assert.equal(typeof r.plan['verified_against_draft_hash'], 'string', 'the draft hash is saved with the verdict');
 });
 
-/**
- * An identifier typed as a link to a page the verifier never checks: the
- * link as typed, and the text its one RAW_CITATION row quotes (the address,
- * not the bracket and text of a Markdown link around it).
- */
-const IDENTIFIER_LINKS: ReadonlyArray<readonly [what: string, form: string, row: string]> = [
-  ['a www.doi.org link', 'https://www.doi.org/10.1234/fake.5678', 'https://www.doi.org/10.1234/fake.5678'],
-  ['a doi.org link with no scheme', 'doi.org/10.1234/fake.5678', 'doi.org/10.1234/fake.5678'],
-  ['a dx.doi.org link with no scheme', 'dx.doi.org/10.1234/fake.5678', 'dx.doi.org/10.1234/fake.5678'],
-  ['a DOI in a Springer address', 'https://link.springer.com/article/10.1234/fake.5678', 'https://link.springer.com/article/10.1234/fake.5678'],
-  ['a DOI in a Wiley address', 'https://onlinelibrary.wiley.com/doi/10.1234/fake.5678', 'https://onlinelibrary.wiley.com/doi/10.1234/fake.5678'],
-  ['an arXiv html link', 'https://arxiv.org/html/2401.00001', 'https://arxiv.org/html/2401.00001'],
-  ['an arXiv abs link with no scheme', 'arxiv.org/abs/2401.00001', 'arxiv.org/abs/2401.00001'],
-  ['a PubMed link with no scheme', 'pubmed.ncbi.nlm.nih.gov/12345678', 'pubmed.ncbi.nlm.nih.gov/12345678'],
-  ['a DOI in the address of an international host', 'https://münchen.de/doi/10.1234/fake.5678', 'https://münchen.de/doi/10.1234/fake.5678'],
-  ['a DOI in the address of an IP host', 'http://192.0.2.1/doi/10.1234/fake.5678', 'http://192.0.2.1/doi/10.1234/fake.5678'],
-  ['a DOI in an address with user information', 'https://user@link.springer.com/article/10.1234/fake.5678', 'https://user@link.springer.com/article/10.1234/fake.5678'],
-  ['a Markdown link to a DOI in a Springer address', '[the survey](https://link.springer.com/article/10.1234/fake.5678)', 'https://link.springer.com/article/10.1234/fake.5678'],
-  ['a DOI in a Springer address with doubled slashes', 'https://link.springer.com//article//10.1234/fake.5678', 'https://link.springer.com//article//10.1234/fake.5678'],
-  ['a DOI after doubled slashes with no scheme', 'link.springer.com//10.1234/fake.5678', 'link.springer.com//10.1234/fake.5678'],
-  ['a DOI with an encoded slash in a Springer address', 'https://link.springer.com/content/pdf/10.1007%2Fs00123-020-01234-5.pdf', 'https://link.springer.com/content/pdf/10.1007%2Fs00123-020-01234-5.pdf'],
-  ['a Markdown link to a DOI with an encoded slash', '[the survey](https://link.springer.com/content/pdf/10.1007%2Fs00123-020-01234-5.pdf)', 'https://link.springer.com/content/pdf/10.1007%2Fs00123-020-01234-5.pdf'],
-  ['an arXiv link with doubled slashes', 'https://arxiv.org//abs/2401.00001', 'https://arxiv.org//abs/2401.00001'],
-  ['a DOI with an encoded slash in a query', 'https://example.org/lookup?doi=10.1234%2Ffake', '10.1234%2Ffake'],
-  ['a DOI with an encoded slash after doi:', 'doi:10.1007%2Fs00123-020-01234-5', 'doi:10.1007%2Fs00123-020-01234-5'],
-  ['a PMC link with doubled slashes', 'https://www.ncbi.nlm.nih.gov//pmc//articles/PMC7654321', 'https://www.ncbi.nlm.nih.gov//pmc//articles/PMC7654321'],
-  ['a DOI in the address of a host with an underscore, no scheme', 'my_site.example.org/doi/10.1234/fake.5678', 'my_site.example.org/doi/10.1234/fake.5678'],
-  ['a DOI in the address of a punycode host, no scheme', 'пример.xn--p1ai/doi/10.1234/fake.5678', 'пример.xn--p1ai/doi/10.1234/fake.5678'],
-  ['a DOI in the address of a host that ends in a dot, no scheme', 'www.link.springer.com./article/10.1234/fake.5678', 'www.link.springer.com./article/10.1234/fake.5678'],
-];
-
-// The last of a row's three parts is the text its one RAW_CITATION row must
-// quote, when the form is typed as one link (undefined: any row will do).
-const RAW_FORMS: Array<[string, string, string?]> = [
+const RAW_FORMS: Array<[string, string]> = [
   ['a DOI', 'Coherence is long lived (doi:10.1038/nature05678).'],
   ['a doi.org link', 'Coherence is long lived, see https://doi.org/10.1038/nature05678.'],
   ['an arXiv ID', 'Attention suffices (arXiv:1706.03762).'],
   ['a PMID', 'The trial was positive (PMID: 9500320).'],
   ['an author-year citation', 'Coherence is long lived (Engel et al., 2007).'],
   ['a narrative author-year citation', 'Engel and Fleming (2007) showed coherence is long lived.'],
-  ...IDENTIFIER_LINKS.map(([what, form, row]): [string, string, string] =>
-    [what, `Coherence is long lived [@engel2007]. A survey found 87% of teams use them (${form}).`, row]),
 ];
 
-for (const [what, draft, row] of RAW_FORMS) {
+for (const [what, draft] of RAW_FORMS) {
   test(`verify: ${what} typed as text is RAW_CITATION and blocks`, async () => {
     const r = await verifyDraft(`# Intro\n\n${draft}\n`);
     assertBlocked(r, /: \*\*RAW_CITATION\*\*/);
-    if (row === undefined) return;
-    // One row for the link, quoting it as typed.
-    const rows = r.verification.split('\n').filter((line) => line.includes(': **RAW_CITATION**'));
-    assert.deepEqual(rows.map((line) => line.slice(0, line.indexOf(': **RAW_CITATION**'))), [`- ${row}`], r.verification);
   });
 }
+
+// An identifier typed as a link to a page the verifier never checks, on any
+// host. The links stand one to a paragraph in one draft, and each is one row
+// that quotes it as typed (the grammar's own tests read each form alone).
+test('verify: an identifier typed as a link on any host is one RAW_CITATION row quoting the link, and blocks', async () => {
+  const links = IDENTIFIER_LINKS.map(({ form }) => `A survey found 87% of teams use them (${form}).`).join('\n\n');
+  const r = await verifyDraft(`# Intro\n\nCoherence is long lived [@engel2007].\n\n${links}\n`);
+  assertBlocked(r, /: \*\*RAW_CITATION\*\*/);
+  const rows = r.verification.split('\n').filter((line) => line.includes(': **RAW_CITATION**'));
+  assert.deepEqual(rows.map((line) => line.slice(0, line.indexOf(': **RAW_CITATION**'))), IDENTIFIER_LINKS.map(({ row }) => `- ${row}`), r.verification);
+});
 
 test('verify: a bracketed citation with no parseable key is UNPARSEABLE and blocks', async () => {
   const r = await verifyDraft('# Intro\n\nCoherence is long lived [@ engel2007].\n');
