@@ -78,6 +78,7 @@ import { stripFenceMarkers } from './untrusted-fence.js';
 import { sectionDraft, sectionPlan, sectionVerification, sectionResearch, paperDir } from './paths.js';
 import { assignedSourcesFrom } from './plan-status.js';
 import type { SourceCandidate } from './schemas/source-candidate.js';
+import { reconcileWithRegistry } from './sources/reconcile.js';
 import { closeGate, gateStillApplies, openGate, readGate, type CapturedBy, type GateRecord } from './gates.js';
 import { capturedByOf, recordApproval } from './approvals.js';
 import { reviseBinding } from './gate-binding.js';
@@ -722,8 +723,16 @@ async function applyProposal(draftPath: string, planPath: string, patched: strin
 // --research: library merge + project RESEARCH.md + section RESEARCH-LOG.md.
 // ---------------------------------------------------------------------------
 
-/** Merge `hits` into the library and the research notes; the hits not added because no identifier names them. */
-async function applyResearch(opts: ReviseOptions, hits: ResearchHit[]): Promise<ResearchHit[]> {
+/** The hits `applyResearch` did not add, by why. */
+interface NotAdded {
+  /** No DOI, arXiv ID, PubMed ID or ISBN names them, so nothing could verify them. */
+  noIdentifier: ResearchHit[];
+  /** Their only identifier is a DOI no registry holds. */
+  leftOut: ResearchHit[];
+}
+
+/** Merge `hits` into the library and the research notes; the hits not added, and why. */
+async function applyResearch(opts: ReviseOptions, hits: ResearchHit[]): Promise<NotAdded> {
   const query = opts.research ?? '';
   const root = opts.paperRoot;
   const now = new Date().toISOString();
@@ -731,7 +740,9 @@ async function applyResearch(opts: ReviseOptions, hits: ResearchHit[]): Promise<
   // 1. Merge the hits into the library, which writes CITATIONS.bib from it.
   //    A work it already holds keeps its key; a new one may get a suffixed
   //    key, so RESEARCH.md and the log below name the keys the library gave.
-  const candidates: SourceCandidate[] = hits.map((h) => ({
+  //    A hit's DOI is looked up first, as research does, so the library holds
+  //    the record the DOI's registry has and not the search's spelling of it.
+  const built: SourceCandidate[] = hits.map((h) => ({
     source: h.source ?? 'openalex',
     id: h.doi ?? h.citekey,
     title: h.title,
@@ -743,22 +754,27 @@ async function applyResearch(opts: ReviseOptions, hits: ResearchHit[]): Promise<
     citekey: h.citekey,
     raw: {},
   } as SourceCandidate));
+  const reconciled = await reconcileWithRegistry(built);
+  for (const r of reconciled) if (r.warning) process.stderr.write(`pensmith revise: WARN — ${r.warning}\n`);
+  const candidates = reconciled.flatMap((r) => (r.work ? [r.work] : []));
   const merged = await addToLibrary(root, candidates, { via: { source: 'revise --research', section: opts.n } });
   const keyOf = new Map<SourceCandidate, string>();
   for (const w of merged.works) for (const c of w.candidates) keyOf.set(c, w.citekey);
-  const keys = candidates.map((c) => keyOf.get(c));
+  const keys = reconciled.map((r) => (r.work ? keyOf.get(r.work) : undefined));
   const listed = hits.flatMap((h, i) => {
     const key = keys[i];
     return key === undefined ? [] : [{ h, key }];
   });
   const citekeysAdded = [...new Set(listed.map((x) => x.key))];
   // Research leaves out a work no DOI, arXiv ID, PMID or ISBN names, since
-  // nothing could verify it; say which, rather than drop them unseen.
-  const skipped = hits.filter((_, i) => keys[i] === undefined);
-  if (skipped.length > 0) {
+  // nothing could verify it; say which, rather than drop them unseen. A work
+  // reconcile left out has said why in its own warning.
+  const leftOut = hits.filter((_, i) => reconciled[i]!.work === null);
+  const noIdentifier = hits.filter((_, i) => reconciled[i]!.work !== null && keys[i] === undefined);
+  if (noIdentifier.length > 0) {
     process.stderr.write(
-      `pensmith revise: WARN — ${skipped.length} hit(s) had no DOI, arXiv ID, PubMed ID or ISBN and were not added: ` +
-      `${skipped.map((h) => `"${h.title}"`).join(', ')}.\n`,
+      `pensmith revise: WARN — ${noIdentifier.length} hit(s) had no DOI, arXiv ID, PubMed ID or ISBN and were not added: ` +
+      `${noIdentifier.map((h) => `"${h.title}"`).join(', ')}.\n`,
     );
   }
 
@@ -782,7 +798,7 @@ async function applyResearch(opts: ReviseOptions, hits: ResearchHit[]): Promise<
   const priorLog = existsSync(logPath) ? readFileGuardedSync(logPath, 'utf8') : '# RESEARCH-LOG (section provenance)\n\n| timestamp | query | adapter | hits | citekeys-added |\n| --- | --- | --- | --- | --- |\n';
   const row = `| ${now} | ${query} | revise --research | ${hits.length} | ${citekeysAdded.join(', ')} |\n`;
   await atomicWriteFile(logPath, priorLog + row);
-  return skipped;
+  return { noIdentifier, leftOut };
 }
 
 // ---------------------------------------------------------------------------
@@ -845,10 +861,13 @@ async function reviseOnce(opts: ReviseOptions): Promise<ReviseResult> {
       return { ...base, rejectedReason: 'no section-scoped search is wired in this version', message: '--research did not run: no section-scoped search is wired in this version, so nothing was searched or written. Run `pensmith research`, or `pensmith add` a work.' };
     }
     const hits = await opts.researchAdapter(opts.research);
-    const skipped = await applyResearch(opts, hits);
+    const { noIdentifier, leftOut } = await applyResearch(opts, hits);
     base.researchApplied = true;
-    base.message = `--research applied: ${hits.length} hit(s) for "${opts.research}"` +
-      (skipped.length > 0 ? `; ${skipped.length} not added (no DOI, arXiv ID, PubMed ID or ISBN).` : '.');
+    const notAdded = [
+      ...(noIdentifier.length > 0 ? [`${noIdentifier.length} not added (no DOI, arXiv ID, PubMed ID or ISBN)`] : []),
+      ...(leftOut.length > 0 ? [`${leftOut.length} left out (their only identifier is a DOI no registry holds)`] : []),
+    ];
+    base.message = `--research applied: ${hits.length} hit(s) for "${opts.research}"` + (notAdded.length > 0 ? `; ${notAdded.join('; ')}.` : '.');
   }
 
   // --research is orthogonal to the swap loop: a `revise --research <query>`

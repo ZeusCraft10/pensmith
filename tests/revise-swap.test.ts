@@ -25,7 +25,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, statSync, existsSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadCassetteFile } from '../bin/lib/http-mock.js';
-import { runRevise } from '../bin/lib/revise.js';
+import { runRevise, type ResearchHit } from '../bin/lib/revise.js';
 
 // ---------------------------------------------------------------------------
 // Cassette → strict-JSON content helper.
@@ -331,4 +331,48 @@ test('revise --research says which hits it could not add because no identifier n
   assert.match(stderr.join(''), /A Hit With No Identifier/, stderr.join(''));
   const lib = JSON.parse(readFileSync(join(root, '.paper', 'LIBRARY.json'), 'utf8')) as { entries: Array<{ title: string }> };
   assert.ok(!lib.entries.some((e) => e.title === 'A Hit With No Identifier'));
+});
+
+// ===========================================================================
+// 6. --research stores what the DOI's registry holds, as research does.
+// ===========================================================================
+
+/** What `runRevise` wrote to stderr while it ran `--research` with `hits`, with the result and the paper's library entries. */
+async function revisedWith(hits: ResearchHit[]): Promise<{ res: Awaited<ReturnType<typeof runRevise>>; stderr: string; root: string; titles: string[] }> {
+  const { root } = seedFixture();
+  const stderr: string[] = [];
+  const write = process.stderr.write.bind(process.stderr);
+  process.stderr.write = ((chunk: string | Uint8Array): boolean => { stderr.push(String(chunk)); return true; }) as typeof process.stderr.write;
+  try {
+    const res = await runRevise({ paperRoot: root, n: 2, slug: 'target', yolo: true, research: 'a follow-up search', researchAdapter: () => Promise.resolve(hits) });
+    const lib = JSON.parse(readFileSync(join(root, '.paper', 'LIBRARY.json'), 'utf8')) as { entries: Array<{ title: string }> };
+    return { res, stderr: stderr.join(''), root, titles: lib.entries.map((e) => e.title) };
+  } finally {
+    process.stderr.write = write;
+  }
+}
+
+const KING_TITLE = 'Cognitive Behavioral Therapy for Insomnia Essentials: A Brief Introduction for Advanced Practice Registered Nurses';
+
+test('revise --research stores the registry\'s title for a hit whose source printed the DOI with extra text (a PubMed "[Formula: see text]")', async () => {
+  const { res, titles, root } = await revisedWith([
+    { citekey: 'king2026', title: `${KING_TITLE} [Formula: see text].`, authors: ['King, Heather'], year: 2026, doi: '10.1177/10783903261498826', source: 'openalex' },
+  ]);
+  assert.equal(res.researchApplied, true);
+  assert.deepEqual(titles, [KING_TITLE]);
+  assert.doesNotMatch(readFileSync(join(root, '.paper', 'CITATIONS.bib'), 'utf8'), /Formula: see text/);
+  assert.match(readFileSync(join(root, '.paper', 'RESEARCH.md'), 'utf8'), /\[@king2026\]/, 'RESEARCH.md names the key the library gave');
+});
+
+test('revise --research leaves out a hit whose only identifier is a DOI no registry holds, and says so apart from the hits with no identifier', async () => {
+  const { res, titles, stderr, root } = await revisedWith([
+    { citekey: 'cho2012', title: 'A Study Whose DOI Is Not Registered', authors: ['Cho, A.'], year: 2012, doi: '10.1016/j.jped.2026.101659', source: 'openalex' },
+    { citekey: 'lee2022', title: 'A Hit With No Identifier', authors: ['Lee, B.'], year: 2022, source: 'openalex' },
+  ]);
+  assert.deepEqual(titles, [], 'neither is added');
+  assert.match(stderr, /10\.1016\/j\.jped\.2026\.101659/, stderr);
+  assert.match(stderr, /left out/, stderr);
+  assert.match(res.message, /1 left out \(.*DOI/, res.message);
+  assert.match(res.message, /1 not added \(no DOI, arXiv ID, PubMed ID or ISBN\)/, res.message);
+  assert.doesNotMatch(readFileSync(join(root, '.paper', 'RESEARCH.md'), 'utf8'), /cho2012/, 'RESEARCH.md lists only what was added');
 });
