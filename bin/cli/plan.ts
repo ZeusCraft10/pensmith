@@ -25,10 +25,11 @@ import { atomicWriteFile } from '../lib/atomic-write.js';
 import { sectionPlan, projectRoot } from '../lib/paths.js';
 import { runRevise } from '../lib/revise.js';
 import { proposeSwap } from '../lib/revise-swap.js';
-import { InsideClaudeCodeError, MissingApiKeyError, modelUnavailable, refuseNoModel, requireModel } from '../lib/anthropic.js';
+import { InsideClaudeCodeError, MissingApiKeyError, modelUnavailable, refuseNoKey, refuseNoModel, requireModel, type NoModel } from '../lib/anthropic.js';
 import { parseSectionNumber, sectionNumberArg, sectionSlugArg } from '../lib/section-slug.js';
 import { isNoLlmMode, noLlmPlaceholderText } from '../lib/placeholder.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
+import { refuseModelStepInTerminal } from '../lib/host.js';
 import { readGate, stopForAnswer } from '../lib/gates.js';
 import { lastCheckedOutline } from '../lib/outline-read.js';
 import { renderPlan } from '../lib/plan-store.js';
@@ -36,8 +37,15 @@ import { plannerRequest, type PlannerRefusalCode } from '../lib/planner-request.
 import { closeRefusedWork, runToEnd } from '../lib/actions/run-agent.js';
 import { withoutAskAgain } from '../lib/actions/answer-file.js';
 
-/** What Claude does in place of `plan <N> --revise`, in the words of the refusal given inside Claude Code. */
-const REPAIRS = 'proposes the repair of the flagged citation';
+/**
+ * Refuse `plan <N> --revise` where it would ask a model and cannot: inside
+ * Claude Code the repair is made in a terminal in this alpha (the stream does
+ * not hand it out), and in a terminal with no key the no-key message is given.
+ */
+function refuseRepair(why: NoModel, n: number): { ok: false; mode: 'inside-claude-code' | 'no-key-configured' } {
+  if (why instanceof InsideClaudeCodeError) return refuseModelStepInTerminal('pensmith plan', 'the repair of a flagged citation (a model proposes it and you approve the change)', `pensmith plan ${n} --revise`);
+  return refuseNoKey('plan', why);
+}
 
 /** How the result of a plan that was not asked for names it. */
 const REFUSED_MODE: Record<PlannerRefusalCode, string> = {
@@ -125,7 +133,7 @@ export const planCommand = defineCommand({
     // the same two points refuse, before the key is looked for.
     if (args.revise === true) {
       const noModel = asksModel(args, root) ? await modelUnavailable() : null;
-      if (noModel !== null) return refuseNoModel('plan', noModel, REPAIRS);
+      if (noModel !== null) return refuseRepair(noModel, n);
       let result: Awaited<ReturnType<typeof runRevise>>;
       try {
         result = await runRevise({
@@ -142,7 +150,7 @@ export const planCommand = defineCommand({
           },
         });
       } catch (e) {
-        if (e instanceof InsideClaudeCodeError || e instanceof MissingApiKeyError) return refuseNoModel('plan', e, REPAIRS);
+        if (e instanceof InsideClaudeCodeError || e instanceof MissingApiKeyError) return refuseRepair(e, n);
         throw e;
       }
       if (result.pending) {

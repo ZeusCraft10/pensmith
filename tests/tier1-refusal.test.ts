@@ -84,7 +84,7 @@ function snapshot(b: Bench, withLog = true): Map<string, string> | null {
 }
 
 /** `args` inside Claude Code is refused: exit 2, what to do instead on stderr, nothing on stdout, no model call, .paper/ unchanged. */
-function refusedInside(b: Bench, args: string[]): void {
+function refusedInside(b: Bench, args: string[], inTerminal?: string): void {
   const what = `pensmith ${args.join(' ')}`.trim();
   const withLog = !args.includes('--yolo');
   const before = snapshot(b, withLog);
@@ -93,8 +93,15 @@ function refusedInside(b: Bench, args: string[]): void {
   assert.equal(existsSync(b.trapLog), false, `${what} called the model inside Claude Code:\n${out}`);
   assert.equal(r.status, 2, out);
   assert.match(r.stderr, /inside Claude Code pensmith does not call a model, with or without an API key/, out);
-  assert.match(r.stderr, /\/pensmith\b/, `stderr says what the user types:\n${out}`);
-  assert.match(r.stderr, /`next --json`/, `stderr says what Claude runs:\n${out}`);
+  if (inTerminal === undefined) {
+    assert.match(r.stderr, /\/pensmith\b/, `stderr says what the user types:\n${out}`);
+    assert.match(r.stderr, /`next --json`/, `stderr says what Claude runs:\n${out}`);
+  } else {
+    // A step the stream does not hand out yet is not Claude's to do: the user makes it in a terminal, and Claude is told to say so and not to look for a way.
+    assert.match(r.stderr, /in a terminal that Claude Code did not start/, `stderr says where the step is made:\n${out}`);
+    assert.ok(r.stderr.includes(`\`${inTerminal}\``), `stderr names the command to type there, ${inTerminal}:\n${out}`);
+    assert.doesNotMatch(r.stderr, /\/pensmith\b|`next --json`/, `stderr sends the user to no loop that does not make this step:\n${out}`);
+  }
   assert.equal(r.stdout, '', out);
   // The key is not read, so nothing is said of it.
   assert.doesNotMatch(r.stderr, /ANTHROPIC_API_KEY|sk-ant|no LLM key/, out);
@@ -197,8 +204,8 @@ test('inside Claude Code no generator is called and no paper file changes', asyn
   assert.doesNotMatch(verification(), /LLM error/, verification());
 
   // The repair is a model's proposal.
-  refusedInside(b, ['plan', '1', '--revise']);
-  refusedInside(b, ['plan', '1', '--revise', '--yolo']);
+  refusedInside(b, ['plan', '1', '--revise'], 'pensmith plan 1 --revise');
+  refusedInside(b, ['plan', '1', '--revise', '--yolo'], 'pensmith plan 1 --revise');
   refusedInside(b, ['next']);
 
   // A terminal with no one to ask keeps the proposed repair for the user's answer.
@@ -208,10 +215,10 @@ test('inside Claude Code no generator is called and no paper file changes', asyn
   const shown = runs(b.inside, b, ['plan', '1', '--revise'], 3);
   assert.match(shown.stdout, /"pending":\s*"revise-approval"/, shown.stdout + shown.stderr);
   // --yolo would put a new proposal in its place: refused, and the kept one stays.
-  refusedInside(b, ['plan', '1', '--revise', '--yolo']);
+  refusedInside(b, ['plan', '1', '--revise', '--yolo'], 'pensmith plan 1 --revise');
   // The draft changes under it, so it no longer applies and a new one would be a model's.
   writeFileSync(draft, `${readFileSync(draft, 'utf8').trimEnd()} More follows.\n`);
-  refusedInside(b, ['plan', '1', '--revise']);
+  refusedInside(b, ['plan', '1', '--revise'], 'pensmith plan 1 --revise');
   // In a terminal the repair is made again and applied.
   runs(b.terminal, b, ['plan', '1', '--revise', '--yolo']);
 

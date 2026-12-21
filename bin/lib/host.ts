@@ -100,6 +100,24 @@ export function refuseInsideClaudeCode(command: string, claudeDoes: string): { o
 }
 
 /**
+ * Refuse `command` (as it is typed: "pensmith plan") inside Claude Code for a
+ * step a model does that the action stream does not hand out yet, so there is
+ * no loop for Claude to follow to it: `what` names the step ("the repair of a
+ * flagged citation") and `typeIt` is the command the user runs in a terminal
+ * that Claude Code did not start. The refusal is on stderr, with exit 2; a step
+ * calls this at the point it would ask the model, before it changes any file.
+ */
+export function refuseModelStepInTerminal(command: string, what: string, typeIt: string): { ok: false; mode: 'inside-claude-code' } {
+  process.stderr.write(
+    `${command}: inside Claude Code pensmith does not call a model, with or without an API key.\n` +
+    `In this alpha ${what} is made in a terminal that Claude Code did not start. In that terminal, in this folder, run \`${typeIt}\`.\n` +
+    '(For Claude: tell the user this. Do not run it yourself or look for another way.)\n',
+  );
+  process.exitCode = EXIT_REFUSED;
+  return { ok: false, mode: 'inside-claude-code' };
+}
+
+/**
  * Refuse `command` (as it is typed: "pensmith ack") inside Claude Code because
  * what it records is the user's own decision, which nothing the session types
  * can stand for: `what` names the decision ("keeping a retracted source"), and
