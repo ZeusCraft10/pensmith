@@ -100,9 +100,12 @@ test('--yolo: the README and the skill name the same gates as the help', () => {
   namesEveryGate('README.md', readme);
   for (const [verb, word] of Object.entries(ASKED_BY_ONE_COMMAND)) assert.match(readme, word, `README.md must say what --yolo settles in \`pensmith ${verb}\``);
 
-  // The skill's flag list: from "Only add `--yolo`" to the next bullet.
-  const skill = /^- Only add `--yolo`[\s\S]*?(?=^- )/m.exec(repoFile('plugin/skills/pensmith/SKILL.md'))?.[0].replace(/\s+/g, ' ');
-  assert.ok(skill, 'SKILL.md says when --yolo may be added');
+  // The skill's flag list: from "Never add `--yolo` yourself" to the next bullet. The skill never adds the flag; it tells the
+  // user they can type it, and what it settles and never settles. Inside Claude Code it settles nothing yet, which it says.
+  const skill = /^- Never add `--yolo` yourself[\s\S]*?(?=^- )/m.exec(repoFile('plugin/skills/pensmith/SKILL.md'))?.[0].replace(/\s+/g, ' ');
+  assert.ok(skill, 'SKILL.md says the session never adds --yolo');
+  assert.match(skill, /can type `\/pensmith --yolo`/, 'and that the user can type it themselves');
+  assert.match(skill, /settles nothing inside Claude Code yet/, 'and that, inside Claude Code, nothing is settled by it yet');
   for (const gate of Object.keys(GATE_VERBS) as GateName[]) assert.match(skill, GATE_WORD[gate], `SKILL.md must name the ${gate} gate:\n${skill}`);
   assert.match(skill, /never waives a citation check/i);
 });

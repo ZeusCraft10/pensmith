@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HOST_ENV_VARS } from '../../bin/lib/host.js';
-import { builtPluginFile } from './built-plugin.js';
+import { builtPluginFile, PLUGIN_DIR } from './built-plugin.js';
 
 const PENSMITH_TS = fileURLToPath(new URL('../../bin/pensmith.ts', import.meta.url));
 const TSX = import.meta.resolve('tsx');
@@ -119,6 +119,6 @@ const CLAUDE_CODE_ENV: Record<string, string | undefined> = {
  */
 export function claudeCodeClis(overrides: Record<string, string | undefined> = {}): { source: Cli; bundle: Cli } {
   const env = spawnedEnv({ ...CLAUDE_CODE_ENV, ...overrides }, 'pensmith-claude-code-home-');
-  const bundle = builtPluginFile(fileURLToPath(new URL('../../plugin', import.meta.url)), 'dist/pensmith.mjs');
+  const bundle = builtPluginFile(PLUGIN_DIR, 'dist/pensmith.mjs');
   return { source: cliOn(env, PENSMITH_TS, [TSX]), bundle: cliOn(env, bundle, []) };
 }

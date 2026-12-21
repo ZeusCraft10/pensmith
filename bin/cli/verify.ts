@@ -48,7 +48,7 @@ import {
   paperDir,
   projectRoot,
 } from '../lib/paths.js';
-import { citationWarnings, oneLine, recordOnlyRetractionWarning, unattributedWarning } from '../lib/verify/verdict-rows.js';
+import { blockingVerdictLines, citationWarnings, oneLine, recordOnlyRetractionWarning, unattributedWarning } from '../lib/verify/verdict-rows.js';
 import { readAcknowledgements } from '../lib/verify/acknowledgements.js';
 import { parseFrontmatter } from '../lib/frontmatter.js';
 import { assignedSourcesFrom, updatePlanFrontmatter } from '../lib/plan-status.js';
@@ -235,6 +235,10 @@ export const verifyCommand = defineCommand({
     }
 
     process.stdout.write(`pensmith verify: wrote ${status} VERIFICATION.md to ${verifPath}\n`);
+    // Which citations blocked the section, in the engine's words: the key and the
+    // verdict, never what a source or the draft says. A session that sees only
+    // this output has nothing else to tell the user.
+    for (const line of blockingVerdictLines(n, record.citations, record.quotes)) process.stdout.write(`pensmith verify: ${line}\n`);
     if (reason) process.stdout.write(`pensmith verify: section ${n} ${reason}.\n`);
     // A retracted work cited with an acknowledgement, or one under an
     // expression of concern, passes but must not look clean.

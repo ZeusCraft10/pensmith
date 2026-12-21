@@ -118,6 +118,13 @@ export const FABRICATED_BIB =
   '@article{smith2024attention,\n  title = {Attention Mechanisms in Modern Transformer Architectures},\n  author = {Smith, A. B.},\n' +
   '  year = {2024},\n  doi = {10.99999/fake.001}\n}\n';
 
+/** Wakefield et al. (1998), the retracted Lancet paper, as a bibliography writes it. Its registry records are among the cassettes (tests/retraction.test.ts), so verify finds it RETRACTED. */
+export const WAKEFIELD_BIB =
+  '@article{wakefield1998,\n  title = {Ileal-lymphoid-nodular hyperplasia, non-specific colitis, and pervasive developmental disorder in children},\n' +
+  '  author = {Wakefield, A. J. and Murch, S. H. and Anthony, A. and Linnell, J. and Casson, D. M. and Malik, M. and ' +
+  'Berelowitz, M. and Dhillon, A. P. and Thomson, M. A. and Harvey, P. and Valentine, A. and Davies, S. E. and Walker-Smith, J. A.},\n' +
+  '  journal = {The Lancet},\n  volume = {351},\n  pages = {637--641},\n  year = {1998},\n  doi = {10.1016/S0140-6736(97)11096-0}\n}\n';
+
 /**
  * S. Leuchtner, C. M. Nicolás and A. Suk, "A Note on Visible Islands" (2022),
  * as a bibliography writes it, under `key`. Its Crossref and OpenAlex records

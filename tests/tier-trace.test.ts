@@ -30,11 +30,10 @@ import { assertSamePaper, assertSameTrace, type LeftOut, type TraceLine } from '
 import { approvalTuples } from './lib/approvals-log.js';
 import { costRows } from './lib/cost-ledger.js';
 import { egressLines, egressLogOf, untimed } from './lib/egress-log.js';
-import type { PromptParts } from '../bin/lib/actions/brief.js';
 import { lastCheckedOutline } from '../bin/lib/outline-read.js';
 import { parseFrontmatter } from '../bin/lib/frontmatter.js';
 import { renderPlan, sectionEntry } from '../bin/lib/plan-store.js';
-import { draftAnswer } from './lib/draft-script.js';
+import { draftAnswer, ONE_DRAFT, requestOf } from './lib/draft-script.js';
 import { actionLines } from './lib/files.js';
 import { outlineAnswer } from './lib/outline-script.js';
 import { planAnswer, planFor } from './lib/plan-script.js';
@@ -48,8 +47,7 @@ import { playTier1 } from './lib/tier1-sim.js';
 const GENERATOR = fileURLToPath(new URL('./lib/draft-generator.ts', import.meta.url));
 const RESEARCH_GENERATOR = fileURLToPath(new URL('./lib/research-steps-generator.ts', import.meta.url));
 
-/** What the scripted drafter answers, in turn, in both tiers. */
-const DRAFTS = [{ draft: 'Array programming is the common ground of scientific Python [@{key}].\n', gaps: [] }];
+/** The section the scripted drafter's answer (ONE_DRAFT) comes to once `{key}` is the first work's citekey. */
 const DRAFT = 'Array programming is the common ground of scientific Python [@numpy-braced].\n';
 
 /**
@@ -90,10 +88,6 @@ const TIER_1_ONLY = [{ event: 'issued', type: 'run', verb: 'verify', args: ['1']
 
 const isAgent = (line: TraceLine): boolean => line['type'] === 'agent';
 
-/** The two texts of a brief, as the request a scripted model is asked. */
-const requestOf = (prompt: PromptParts): { system: string; messages: Array<{ role: 'user'; content: string }> } =>
-  ({ system: prompt.system ?? '', messages: [{ role: 'user', content: prompt.user }] });
-
 /** One advisory block of section 1's verification (`Pass-2`, `Pass-4`), heading included. */
 function advisoryBlock(root: string, pass: string): string {
   const record = JSON.parse(readFileSync(join(sectionDir(root, 1, 'arrays'), 'VERIFICATION.json'), 'utf8')) as { advisory_markdown: string };
@@ -115,7 +109,7 @@ test('drafting section 1: the Tier-1 simulator and the Tier-2 runner give the sa
 
   // Tier 2: a terminal. The host variables are removed from the CLI's environment (isolatedCliEnv), which the trace shows below.
   const terminal = scriptedCli(GENERATOR, { PENSMITH_DRY_RUN: undefined });
-  const draftsEnv = { PENSMITH_TEST_DRAFTS: JSON.stringify(DRAFTS) };
+  const draftsEnv = { PENSMITH_TEST_DRAFTS: JSON.stringify(ONE_DRAFT) };
   const write = terminal(tier2, ['write', '1'], draftsEnv);
   assert.equal(write.status, 0, write.stdout + write.stderr);
   const verify = terminal(tier2, ['verify', '1'], draftsEnv);
@@ -124,7 +118,7 @@ test('drafting section 1: the Tier-1 simulator and the Tier-2 runner give the sa
   // Tier 1: the skill's loop, with the scripted model's answer to the prompt the brief holds.
   let asked = 0;
   const played = playTier1(tier1, {
-    model: (prompt) => draftAnswer({ system: prompt.system ?? '', messages: [{ role: 'user', content: prompt.user }] }, asked++, DRAFTS),
+    model: (prompt) => draftAnswer(requestOf(prompt), asked++, ONE_DRAFT),
     until: (root) => statusOf(root, 1, 'arrays') === 'verified',
   });
 
@@ -206,7 +200,7 @@ test('planning then drafting section 1 is the same in both tiers', async () => {
 
   // Tier 2: a terminal plans, drafts and verifies the section, one verb after the other.
   const terminal = scriptedCli(GENERATOR, { PENSMITH_DRY_RUN: undefined });
-  const draftsEnv = { PENSMITH_TEST_DRAFTS: JSON.stringify(DRAFTS) };
+  const draftsEnv = { PENSMITH_TEST_DRAFTS: JSON.stringify(ONE_DRAFT) };
   for (const verb of ['plan', 'write', 'verify']) {
     const r = terminal(tier2, [verb, '1'], draftsEnv);
     assert.equal(r.status, 0, `${verb} 1\n${r.stdout}${r.stderr}`);
@@ -215,7 +209,7 @@ test('planning then drafting section 1 is the same in both tiers', async () => {
   // Tier 1: the skill's loop, the scripted model answering each brief with what it gives a terminal's request.
   let drafted = 0;
   const played = playTier1(tier1, {
-    model: (prompt, action) => (action.role === 'section-planner' ? planAnswer(requestOf(prompt)) : draftAnswer(requestOf(prompt), drafted++, DRAFTS)),
+    model: (prompt, action) => (action.role === 'section-planner' ? planAnswer(requestOf(prompt)) : draftAnswer(requestOf(prompt), drafted++, ONE_DRAFT)),
     until: (root) => statusOf(root, 1, 'arrays') === 'verified',
   });
 
@@ -273,7 +267,7 @@ test('proposing and approving the outline, then planning and drafting section 1,
 
   // Tier 2: a terminal asks for the outline and approves it with --yolo, then plans, drafts and verifies section 1.
   const terminal = scriptedCli(GENERATOR, { PENSMITH_DRY_RUN: undefined });
-  const draftsEnv = { PENSMITH_TEST_DRAFTS: JSON.stringify(DRAFTS) };
+  const draftsEnv = { PENSMITH_TEST_DRAFTS: JSON.stringify(ONE_DRAFT) };
   for (const args of [['outline', '--yolo'], ['plan', '1'], ['write', '1'], ['verify', '1']]) {
     const r = terminal(tier2, args, draftsEnv);
     assert.equal(r.status, 0, `${args.join(' ')}\n${r.stdout}${r.stderr}`);
@@ -284,7 +278,7 @@ test('proposing and approving the outline, then planning and drafting section 1,
   const played = playTier1(tier1, {
     model: (prompt, action) => {
       const req = requestOf(prompt);
-      return action.role === 'outline-author' ? outlineAnswer(req) : action.role === 'section-planner' ? planAnswer(req) : draftAnswer(req, drafted++, DRAFTS);
+      return action.role === 'outline-author' ? outlineAnswer(req) : action.role === 'section-planner' ? planAnswer(req) : draftAnswer(req, drafted++, ONE_DRAFT);
     },
     until: (root) => existsSync(planOf(root, 1, 'arrays')) && statusOf(root, 1, 'arrays') === 'verified',
   });

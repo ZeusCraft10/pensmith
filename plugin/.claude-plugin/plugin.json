@@ -1,7 +1,7 @@
 {
   "name": "pensmith",
   "version": "0.3.0-alpha.1",
-  "description": "Alpha. Plans, drafts and verifies academic papers one section at a time; every citation is checked against live scholarly registries before a section can be compiled or exported. Inside Claude Code this alpha checks and compiles a paper, and takes your choice of search scope. Research's scoping and screening, planning and drafting still run from a terminal with an Anthropic API key, and the export is confirmed in a terminal too. Requires Node.js 22.12+ on PATH (check with node --version).",
+  "description": "Alpha. Plans, drafts and verifies academic papers one section at a time; every citation is checked against live scholarly registries before a section can be compiled or exported. Inside Claude Code this alpha needs no API key: your own Claude session writes through the plugin's worker agent, while pensmith checks every answer and every citation. The export is confirmed in a terminal, as are the repair of a flagged citation and keeping a retracted source. Requires Node.js 22.12+ on PATH (check with node --version).",
   "author": {
     "name": "Akhil Achanta",
     "email": "akhilachanta8@gmail.com"

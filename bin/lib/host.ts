@@ -66,6 +66,9 @@ export function hooksRunning(): boolean {
   return id !== null && existsSync(pensmithSessionRecord(id));
 }
 
+/** Why a step that would ask a model does not, inside Claude Code: the first sentence of each such refusal. */
+const NO_MODEL_INSIDE = 'inside Claude Code pensmith does not call a model, with or without an API key.';
+
 /**
  * What a step says inside Claude Code in place of calling a model: why it
  * stopped, what the user types, and the command Claude runs. `claudeDoes`
@@ -73,7 +76,7 @@ export function hooksRunning(): boolean {
  */
 export function insideClaudeCodeRefusal(claudeDoes: string): string {
   return (
-    'inside Claude Code pensmith does not call a model, with or without an API key.\n' +
+    `${NO_MODEL_INSIDE}\n` +
     `Type /pensmith and Claude ${claudeDoes} in your own session.\n` +
     '(For Claude: run `next --json` and follow the action it prints.)'
   );
@@ -88,13 +91,51 @@ export const NOT_JUDGED = 'not judged: no model is called inside Claude Code';
 /** What Claude does in place of the terminal's loop (bare `pensmith`, `next`, `resume`), for the refusal. */
 export const TAKES_NEXT_STEP = 'takes the next step';
 
+/** Say `text` on stderr, exit 2, and give the result of a refused step: what each refuse function below ends with. */
+function refused<M extends string>(text: string, mode: M): { ok: false; mode: M } {
+  process.stderr.write(text);
+  process.exitCode = EXIT_REFUSED;
+  return { ok: false, mode };
+}
+
 /**
  * Refuse `command` (as it is typed: "pensmith write") inside Claude Code:
  * the refusal on stderr, and exit 2. A step calls this at the point it would
  * ask the model, before it changes any file.
  */
 export function refuseInsideClaudeCode(command: string, claudeDoes: string): { ok: false; mode: 'inside-claude-code' } {
-  process.stderr.write(`${command}: ${insideClaudeCodeRefusal(claudeDoes)}\n`);
-  process.exitCode = EXIT_REFUSED;
-  return { ok: false, mode: 'inside-claude-code' };
+  return refused(`${command}: ${insideClaudeCodeRefusal(claudeDoes)}\n`, 'inside-claude-code');
+}
+
+/**
+ * Refuse `command` (as it is typed: "pensmith plan") inside Claude Code for a
+ * step a model does that the action stream does not hand out yet, so there is
+ * no loop for Claude to follow to it: `what` names the step ("the repair of a
+ * flagged citation") and `typeIt` is the command the user runs in a terminal
+ * that Claude Code did not start. The refusal is on stderr, with exit 2; a step
+ * calls this at the point it would ask the model, before it changes any file.
+ */
+export function refuseModelStepInTerminal(command: string, what: string, typeIt: string): { ok: false; mode: 'inside-claude-code' } {
+  return refused(
+    `${command}: ${NO_MODEL_INSIDE}\n` +
+    `In this alpha ${what} is made in a terminal that Claude Code did not start. In that terminal, in this folder, run \`${typeIt}\`.\n` +
+    '(For Claude: tell the user this. Do not run it yourself or look for another way.)\n',
+    'inside-claude-code',
+  );
+}
+
+/**
+ * Refuse `command` (as it is typed: "pensmith ack") inside Claude Code because
+ * what it records is the user's own decision, which nothing the session types
+ * can stand for: `what` names the decision ("keeping a retracted source"), and
+ * `typeIt` is the command the user runs in a terminal. The refusal is on
+ * stderr, with exit 2; a step calls this before it reads or writes anything.
+ */
+export function refuseTerminalOnly(command: string, what: string, typeIt: string): { ok: false; mode: 'terminal-only' } {
+  return refused(
+    `${command}: ${what} is your own decision, so it is made in a terminal that Claude Code did not start. Nothing was recorded.\n` +
+    `In that terminal, in this folder: ${typeIt}\n` +
+    `(For Claude: do not run ${command.replace(/^pensmith /, '')} yourself or give a reason of your own; tell the user this command.)\n`,
+    'terminal-only',
+  );
 }

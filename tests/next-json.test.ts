@@ -965,6 +965,14 @@ test('a waiting export is a question in a terminal; inside Claude Code, with not
   assert.equal(gateRecord(root, 'export').answer, undefined);
 });
 
+test('the words of a decision that only a terminal can take send the user to a terminal Claude Code did not start, and say nothing of hooks or a new session', async () => {
+  const { root } = await exportWaiting('md', ['a2020']);
+  const stop = asStop(issue(root, [], { CLAUDECODE: '1' }).action);
+  assert.equal(stop.code, 'gate_needs_terminal');
+  assert.match(stop.message, /in a terminal that Claude Code did not start/, stop.message);
+  assert.doesNotMatch(stop.message, /hook|new session|turn .* on/i, `the session has no hooks to turn on to answer it: ${stop.message}`);
+});
+
 /** `action` as a run of `verb` with `args`, whatever its reason. */
 function assertRun(action: Action, verb: string, args: readonly string[]): void {
   assert.equal(action.type, 'run', JSON.stringify(action));

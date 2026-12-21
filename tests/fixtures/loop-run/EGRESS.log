@@ -1,0 +1,7 @@
+{"time":"2026-12-21T04:03:06.534Z","host":"doi.org","method":"HEAD","mode":"live","outcome":"sent","purpose":"registry","verb":"verify"}
+{"time":"2026-12-21T04:03:12.460Z","host":"html.duckduckgo.com","method":"GET","mode":"live","outcome":"sent","purpose":"search","verb":"done"}
+{"time":"2026-12-21T04:03:12.461Z","host":"html.duckduckgo.com","method":"GET","mode":"live","outcome":"sent","purpose":"search","verb":"done"}
+{"time":"2026-12-21T04:03:12.461Z","host":"html.duckduckgo.com","method":"GET","mode":"live","outcome":"sent","purpose":"search","verb":"done"}
+{"time":"2026-12-21T04:03:23.034Z","host":"html.duckduckgo.com","method":"GET","mode":"live","outcome":"sent","purpose":"search","verb":"done"}
+{"time":"2026-12-21T04:03:23.050Z","host":"html.duckduckgo.com","method":"GET","mode":"live","outcome":"sent","purpose":"search","verb":"done"}
+{"time":"2026-12-21T04:03:33.782Z","host":"html.duckduckgo.com","method":"GET","mode":"live","outcome":"sent","purpose":"search","verb":"done"}

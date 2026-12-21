@@ -2742,6 +2742,7 @@ Depends on R-verifier-3: same functions in the same file.
 - **128 (minor).** `probeFreshness` (`verify/freshness.ts:60`) swallows a transport error and returns no warnings. `renderFreshnessTable` (`:119`) prints `ok` for no warnings.
   - So a DOI whose HEAD got no answer reads `| lecun2015 | DOI HEAD | ok | |`.
   - An entry with no DOI (wakefield1998) also reads `ok`, although nothing was probed.
+  - **Carried from the join of the core lane with dev (2026-12-21), not fixed there:** with the test cassettes on, the Source Freshness table `verify` writes says `ok` for a DOI HEAD that `EGRESS.log` records as refused (`runFreshnessForDraft` in `bin/cli/verify.ts`). It is finding 128 reached a second way: a request that was refused and never answered reads as an answer. Step 1 below covers it only if `probeFreshness` treats a refused request as `no-answer`, so its test adds that case: a HEAD the cassette layer refuses reads `not checked`, with the `EGRESS.log` line saying `refused`.
 - **130 (minor).** `fetch()`'s deadline covers only the head. `openResponse`'s `withDeadline` (`http.ts:354`) resolves when the head arrives, and `readCapped` (`:1105`) reads the body under undici's `bodyTimeout` (`:1237`), which is an idle timer.
   - A host that sends 1 byte per second holds the request without limit. The review's trickle server at `timeoutMs: 2000` was still being read after 15 s.
   - `fetch()` may then retry the request up to 5 attempts.

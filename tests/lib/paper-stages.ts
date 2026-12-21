@@ -39,6 +39,9 @@ export const SECTIONS = [{ n: 1, slug: 'intro' }, { n: 2, slug: 'body' }];
 export const OUTLINE_HEAD = '| # | slug | title | depends_on | word target | assigned_sources |\n| --- | --- | --- | --- | --- | --- |\n';
 export const A2020 = '@article{a2020, title={A}, author={Doe, Jane}, year={2020}, doi={10.1000/a}}\n';
 
+/** The two-section table of a researched paper (the sections `proposalFor` gives), as a person writes it in OUTLINE.md under a title and thesis of their own. */
+export const TABLE_MD = `# My Paper\n\nMy thesis.\n\n${OUTLINE_HEAD}| 1 | arrays | Array Computing | | 300 | numpy-braced |\n| 2 | genomes | Comparing Genomes | arrays | 300 | encode-doi |\n`;
+
 /**
  * OUTLINE.md and the OUTLINE.json that goes with it, as an approved outline
  * leaves them: the table is the user's own, taken in as it stands. A paper

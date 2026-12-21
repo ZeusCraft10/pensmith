@@ -21,7 +21,7 @@
 
 import type { Ux02Verb } from '../verbs.js';
 import { SLUG_MAX } from '../paths.js';
-import { andList, TEXT_VERDICTS } from '../verify/verdict-rows.js';
+import { andList, isPlainKey, TEXT_VERDICTS } from '../verify/verdict-rows.js';
 import type { AttentionDecision } from '../router.js';
 import type { StopAction, StopReason, UserCan } from './types.js';
 
@@ -29,16 +29,6 @@ import type { StopAction, StopReason, UserCan } from './types.js';
 export interface AttentionContext {
   /** The section's verification report, when the decision is about a section that has one on disk. */
   report: string | null;
-}
-
-// A citation key is whatever a .bib file or a braced citation holds, so it
-// can be a sentence. Only a key of plain characters is repeated in a message
-// or offered as an argument; any other is counted.
-const PLAIN_KEY = /^[A-Za-z0-9][A-Za-z0-9_:.+/-]{0,79}$/;
-
-/** Whether `key` can be repeated as it is: plain characters, 80 at most, nothing a shell or a reader could take for more than a name. */
-export function isPlainKey(key: string): boolean {
-  return PLAIN_KEY.test(key);
 }
 
 /**

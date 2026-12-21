@@ -10,7 +10,8 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { UX02_VERBS } from '../bin/lib/verbs.js';
+import { PLUMBING_VERBS, UX02_VERBS } from '../bin/lib/verbs.js';
+import { RUN_VERBS } from '../bin/lib/actions/resolve.js';
 import { skillVerbs } from './lib/skill.js';
 
 const VERB_SET = new Set<string>(UX02_VERBS as readonly string[]);
@@ -45,18 +46,28 @@ test('UX-05: inline corrections (revise / swap-source / redo) map to the existin
   assert.ok(!VERB_SET.has('revise'), 'UX-05: "revise" must NOT be a 17th verb (it ships via plan --revise, per 04-04)');
 });
 
-// === UX-05: every verb a skill body targets is a SUBSET of UX02_VERBS ===
-test('UX-05: the set of skill-mapped target verbs is a SUBSET of UX02_VERBS (no new verb names)',
+// === UX-05: every verb a skill body targets is a user verb or a plumbing verb ===
+// The skill's loop runs the verbs of the actions the stream hands out, and the
+// hand-in of an agent's answer (`submit`), which no person types: a plumbing
+// verb. Every other verb it names is one of UX-02's.
+test('UX-05: the set of skill-mapped target verbs is a user verb or a plumbing verb (no new verb names)',
   () => {
     // Collect every command the skill tells Claude to run (the bundled CLI,
-    // by its path, then a verb) and require each to be a real verb.
+    // by its path, or as the skill abbreviates it) and require each to be a real verb.
     const referenced = skillVerbs();
     assert.ok(referenced.size >= 8, `expected the skill to reference the pipeline verbs, found: ${[...referenced].join(', ')}`);
+    const plumbing = new Set<string>(PLUMBING_VERBS);
     for (const token of referenced) {
       assert.ok(
-        VERB_SET.has(token),
-        `UX-05: skill-referenced verb "${token}" must be a member of UX02_VERBS (no 17th verb)`,
+        VERB_SET.has(token) || plumbing.has(token),
+        `UX-05: skill-referenced verb "${token}" must be a user verb or a plumbing verb (no 17th verb)`,
       );
+    }
+    // The plumbing verbs the skill names are the ones the loop needs, and no person types them.
+    assert.deepEqual([...referenced].filter((v) => plumbing.has(v)), ['submit']);
+    // Every verb a `run` action can carry is one the skill may run, and is a user verb or a plumbing verb as well.
+    for (const verb of RUN_VERBS) {
+      assert.ok(VERB_SET.has(verb) || plumbing.has(verb), `UX-05: the run action's verb "${verb}" must be a user verb or a plumbing verb`);
     }
     // The length invariant must still hold after the skills landed.
     assert.equal(UX02_VERBS.length, 18, 'UX-05: adding the skills namespace must NOT change UX02_VERBS.length');
