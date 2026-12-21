@@ -1,0 +1,92 @@
+[
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works/doi:10.1038/nature16489?select=id,doi,title,is_retracted",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W2218052335",
+      "doi": "https://doi.org/10.1038/nature16489",
+      "title": "The global spectrum of plant form and function",
+      "is_retracted": false
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works/doi:10.1016/j.recesp.2022.01.009?select=id,doi,title,is_retracted",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W4212918042",
+      "doi": "https://doi.org/10.1016/j.recesp.2022.01.009",
+      "title": "Nueva guía de insuficiencia cardiaca de la HFA-ESC 2021. Un enfoque práctico e integral",
+      "is_retracted": false
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works/doi:10.1038/nature14474?select=id,doi,title,is_retracted",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W1957266799",
+      "doi": "https://doi.org/10.1038/nature14474",
+      "title": "Observation of the rare Bs0 →µ+µ− decay from the combined analysis of CMS and LHCb data",
+      "is_retracted": false
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works/doi:10.1038/ncomms1472?select=id,doi,title,is_retracted",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W2150178451",
+      "doi": "https://doi.org/10.1038/ncomms1472",
+      "title": "Measurement of the inelastic proton–proton cross-section at √s=7 TeV with the ATLAS detector",
+      "is_retracted": false
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works/doi:10.1038/455001a?select=id,doi,title,is_retracted",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W4236154462",
+      "doi": "https://doi.org/10.1038/455001a",
+      "title": "Community cleverness required",
+      "is_retracted": false
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works/doi:10.1038/455001a?select=id,doi,title,authorships",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W4236154462",
+      "doi": "https://doi.org/10.1038/455001a",
+      "title": "Community cleverness required",
+      "authorships": []
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  }
+]

@@ -1,0 +1,1283 @@
+[
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.1038/nature16489",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "reference-count": 263,
+        "publisher": "Springer Science and Business Media LLC",
+        "issue": "7585",
+        "short-container-title": [
+          "Nature"
+        ],
+        "published-print": {
+          "date-parts": [
+            [
+              2016,
+              1,
+              14
+            ]
+          ]
+        },
+        "DOI": "10.1038/nature16489",
+        "type": "journal-article",
+        "created": {
+          "date-parts": [
+            [
+              2015,
+              12,
+              23
+            ]
+          ],
+          "date-time": "2015-12-23T16:21:48Z",
+          "timestamp": 1450887708000
+        },
+        "page": "167-171",
+        "source": "Crossref",
+        "is-referenced-by-count": 3360,
+        "title": [
+          "The global spectrum of plant form and function"
+        ],
+        "prefix": "10.1038",
+        "volume": "529",
+        "author": [
+          {
+            "given": "Sandra",
+            "family": "Díaz",
+            "sequence": "first",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Jens",
+            "family": "Kattge",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Johannes H. C.",
+            "family": "Cornelissen",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Ian J.",
+            "family": "Wright",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Sandra",
+            "family": "Lavorel",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Stéphane",
+            "family": "Dray",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Björn",
+            "family": "Reu",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Michael",
+            "family": "Kleyer",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Christian",
+            "family": "Wirth",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "I.",
+            "family": "Colin Prentice",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Eric",
+            "family": "Garnier",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Gerhard",
+            "family": "Bönisch",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Mark",
+            "family": "Westoby",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Hendrik",
+            "family": "Poorter",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Peter B.",
+            "family": "Reich",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Angela T.",
+            "family": "Moles",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "John",
+            "family": "Dickie",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Andrew N.",
+            "family": "Gillison",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Amy E.",
+            "family": "Zanne",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Jérôme",
+            "family": "Chave",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "S.",
+            "family": "Joseph Wright",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Serge N.",
+            "family": "Sheremet’ev",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Hervé",
+            "family": "Jactel",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Christopher",
+            "family": "Baraloto",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Bruno",
+            "family": "Cerabolini",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Simon",
+            "family": "Pierce",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Bill",
+            "family": "Shipley",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Donald",
+            "family": "Kirkup",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Fernando",
+            "family": "Casanoves",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Julia S.",
+            "family": "Joswig",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Angela",
+            "family": "Günther",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Valeria",
+            "family": "Falczuk",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Nadja",
+            "family": "Rüger",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Miguel D.",
+            "family": "Mahecha",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Lucas D.",
+            "family": "Gorné",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          }
+        ],
+        "member": "297",
+        "published-online": {
+          "date-parts": [
+            [
+              2015,
+              12,
+              23
+            ]
+          ]
+        },
+        "container-title": [
+          "Nature"
+        ],
+        "original-title": [],
+        "language": "en",
+        "subtitle": [],
+        "short-title": [],
+        "issued": {
+          "date-parts": [
+            [
+              2015,
+              12,
+              23
+            ]
+          ]
+        },
+        "references-count": 263,
+        "journal-issue": {
+          "issue": "7585",
+          "published-print": {
+            "date-parts": [
+              [
+                2016,
+                1,
+                14
+              ]
+            ]
+          }
+        },
+        "alternative-id": [
+          "BFnature16489"
+        ],
+        "URL": "https://doi.org/10.1038/nature16489",
+        "ISSN": [
+          "0028-0836",
+          "1476-4687"
+        ],
+        "issn-type": [
+          {
+            "value": "0028-0836",
+            "type": "print"
+          },
+          {
+            "value": "1476-4687",
+            "type": "electronic"
+          }
+        ],
+        "subject": [],
+        "published": {
+          "date-parts": [
+            [
+              2015,
+              12,
+              23
+            ]
+          ]
+        }
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.1016/j.recesp.2022.01.009",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "reference-count": 17,
+        "publisher": "Elsevier BV",
+        "issue": "7",
+        "short-container-title": [
+          "Revista Española de Cardiología"
+        ],
+        "published-print": {
+          "date-parts": [
+            [
+              2022,
+              7
+            ]
+          ]
+        },
+        "DOI": "10.1016/j.recesp.2022.01.009",
+        "type": "journal-article",
+        "created": {
+          "date-parts": [
+            [
+              2022,
+              2,
+              12
+            ]
+          ],
+          "date-time": "2022-02-12T20:43:43Z",
+          "timestamp": 1644698623000
+        },
+        "page": "548-551",
+        "source": "Crossref",
+        "is-referenced-by-count": 1,
+        "title": [
+          "Nueva guía de insuficiencia cardiaca de la HFA-ESC 2021. Un enfoque práctico e integral"
+        ],
+        "prefix": "10.1016",
+        "volume": "75",
+        "author": [
+          {
+            "given": "Nicolás",
+            "family": "Manito",
+            "sequence": "first",
+            "affiliation": [],
+            "role": [
+              {
+                "role": "author",
+                "vocabulary": "crossref"
+              }
+            ]
+          }
+        ],
+        "member": "78",
+        "container-title": [
+          "Revista Española de Cardiología"
+        ],
+        "original-title": [],
+        "language": "es",
+        "subtitle": [],
+        "short-title": [],
+        "issued": {
+          "date-parts": [
+            [
+              2022,
+              7
+            ]
+          ]
+        },
+        "references-count": 17,
+        "journal-issue": {
+          "issue": "7",
+          "published-print": {
+            "date-parts": [
+              [
+                2022,
+                7
+              ]
+            ]
+          }
+        },
+        "alternative-id": [
+          "S0300893222000124"
+        ],
+        "URL": "https://doi.org/10.1016/j.recesp.2022.01.009",
+        "ISSN": [
+          "0300-8932"
+        ],
+        "issn-type": [
+          {
+            "type": "print",
+            "value": "0300-8932"
+          }
+        ],
+        "subject": [],
+        "published": {
+          "date-parts": [
+            [
+              2022,
+              7
+            ]
+          ]
+        }
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.1038/nature14474",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "reference-count": 65,
+        "publisher": "Springer Science and Business Media LLC",
+        "issue": "7554",
+        "short-container-title": [
+          "Nature"
+        ],
+        "published-print": {
+          "date-parts": [
+            [
+              2015,
+              6
+            ]
+          ]
+        },
+        "DOI": "10.1038/nature14474",
+        "type": "journal-article",
+        "created": {
+          "date-parts": [
+            [
+              2015,
+              5,
+              12
+            ]
+          ],
+          "date-time": "2015-05-12T15:48:08Z",
+          "timestamp": 1431445688000
+        },
+        "page": "68-72",
+        "source": "Crossref",
+        "is-referenced-by-count": 369,
+        "title": [
+          "Observation of the rare Bs0 →µ+µ− decay from the combined analysis of CMS and LHCb data"
+        ],
+        "prefix": "10.1038",
+        "volume": "522",
+        "author": [
+          {
+            "name": "CMS Collaboration",
+            "sequence": "first",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "name": "LHCb Collaboration",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          }
+        ],
+        "member": "297",
+        "published-online": {
+          "date-parts": [
+            [
+              2015,
+              5,
+              13
+            ]
+          ]
+        },
+        "container-title": [
+          "Nature"
+        ],
+        "original-title": [],
+        "language": "en",
+        "subtitle": [],
+        "short-title": [],
+        "issued": {
+          "date-parts": [
+            [
+              2015,
+              5,
+              13
+            ]
+          ]
+        },
+        "references-count": 65,
+        "journal-issue": {
+          "issue": "7554",
+          "published-print": {
+            "date-parts": [
+              [
+                2015,
+                6
+              ]
+            ]
+          }
+        },
+        "alternative-id": [
+          "BFnature14474"
+        ],
+        "URL": "https://doi.org/10.1038/nature14474",
+        "ISSN": [
+          "0028-0836",
+          "1476-4687"
+        ],
+        "issn-type": [
+          {
+            "value": "0028-0836",
+            "type": "print"
+          },
+          {
+            "value": "1476-4687",
+            "type": "electronic"
+          }
+        ],
+        "subject": [],
+        "published": {
+          "date-parts": [
+            [
+              2015,
+              5,
+              13
+            ]
+          ]
+        }
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.1038/ncomms1472",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "reference-count": 38,
+        "publisher": "Springer Science and Business Media LLC",
+        "issue": "1",
+        "short-container-title": [
+          "Nat Commun"
+        ],
+        "DOI": "10.1038/ncomms1472",
+        "type": "journal-article",
+        "created": {
+          "date-parts": [
+            [
+              2011,
+              9,
+              6
+            ]
+          ],
+          "date-time": "2011-09-06T09:23:11Z",
+          "timestamp": 1315300991000
+        },
+        "source": "Crossref",
+        "is-referenced-by-count": 129,
+        "title": [
+          "Measurement of the inelastic proton–proton cross-section at √s=7 TeV with the ATLAS detector"
+        ],
+        "prefix": "10.1038",
+        "volume": "2",
+        "author": [
+          {
+            "name": "The ATLAS Collaboration",
+            "sequence": "first",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "G.",
+            "family": "Aad",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "B.",
+            "family": "Abbott",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "J.",
+            "family": "Abdallah",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "A.A.",
+            "family": "Abdelalim",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "A.",
+            "family": "Abdesselam",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "O.",
+            "family": "Abdinov",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "B.",
+            "family": "Abi",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "M.",
+            "family": "Abolins",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "H.",
+            "family": "Abramowicz",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "H.",
+            "family": "Abreu",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "E.",
+            "family": "Acerbi",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "B.S.",
+            "family": "Acharya",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "D.L.",
+            "family": "Adams",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "T.N.",
+            "family": "Addy",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "J.",
+            "family": "Adelman",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "M.",
+            "family": "Aderholz",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "S.",
+            "family": "Adomeit",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "P.",
+            "family": "Adragna",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "T.",
+            "family": "Adye",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "S.",
+            "family": "Aefsky",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "J.A.",
+            "family": "Aguilar-Saavedra",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          }
+        ],
+        "member": "297",
+        "published-online": {
+          "date-parts": [
+            [
+              2011,
+              9,
+              6
+            ]
+          ]
+        },
+        "container-title": [
+          "Nature Communications"
+        ],
+        "original-title": [],
+        "language": "en",
+        "subtitle": [],
+        "short-title": [],
+        "issued": {
+          "date-parts": [
+            [
+              2011,
+              9,
+              6
+            ]
+          ]
+        },
+        "references-count": 38,
+        "journal-issue": {
+          "issue": "1",
+          "published-online": {
+            "date-parts": [
+              [
+                2011,
+                9
+              ]
+            ]
+          }
+        },
+        "alternative-id": [
+          "BFncomms1472"
+        ],
+        "URL": "https://doi.org/10.1038/ncomms1472",
+        "ISSN": [
+          "2041-1723"
+        ],
+        "issn-type": [
+          {
+            "value": "2041-1723",
+            "type": "electronic"
+          }
+        ],
+        "subject": [],
+        "published": {
+          "date-parts": [
+            [
+              2011,
+              9,
+              6
+            ]
+          ]
+        },
+        "article-number": "463"
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.1038/455001a",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "reference-count": 0,
+        "publisher": "Springer Science and Business Media LLC",
+        "issue": "7209",
+        "short-container-title": [
+          "Nature"
+        ],
+        "published-print": {
+          "date-parts": [
+            [
+              2008,
+              9
+            ]
+          ]
+        },
+        "DOI": "10.1038/455001a",
+        "type": "journal-article",
+        "created": {
+          "date-parts": [
+            [
+              2008,
+              9,
+              4
+            ]
+          ],
+          "date-time": "2008-09-04T05:52:02Z",
+          "timestamp": 1220507522000
+        },
+        "page": "1-1",
+        "source": "Crossref",
+        "is-referenced-by-count": 119,
+        "title": [
+          "Community cleverness required"
+        ],
+        "prefix": "10.1038",
+        "volume": "455",
+        "member": "297",
+        "published-online": {
+          "date-parts": [
+            [
+              2008,
+              9,
+              3
+            ]
+          ]
+        },
+        "container-title": [
+          "Nature"
+        ],
+        "original-title": [],
+        "language": "en",
+        "subtitle": [],
+        "short-title": [],
+        "issued": {
+          "date-parts": [
+            [
+              2008,
+              9
+            ]
+          ]
+        },
+        "references-count": 0,
+        "journal-issue": {
+          "issue": "7209",
+          "published-print": {
+            "date-parts": [
+              [
+                2008,
+                9
+              ]
+            ]
+          }
+        },
+        "alternative-id": [
+          "BF455001a"
+        ],
+        "URL": "https://doi.org/10.1038/455001a",
+        "ISSN": [
+          "0028-0836",
+          "1476-4687"
+        ],
+        "issn-type": [
+          {
+            "value": "0028-0836",
+            "type": "print"
+          },
+          {
+            "value": "1476-4687",
+            "type": "electronic"
+          }
+        ],
+        "subject": [],
+        "published": {
+          "date-parts": [
+            [
+              2008,
+              9
+            ]
+          ]
+        }
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  }
+]
