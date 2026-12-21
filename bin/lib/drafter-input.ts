@@ -12,7 +12,8 @@
 // is empty, cites a key outside the section's sources, cites none of them
 // when it has some, writes a citation as text, backs a claim with a web link
 // (nothing checks a link, and the export would carry it as a live
-// hyperlink), holds a metadata block or a container for the reference list,
+// hyperlink: any address Pandoc reads as a link's, however it is spelled, or
+// one printed as text), holds a metadata block or a container for the reference list,
 // or names the tool or echoes the prompt's data marker, which the export
 // would refuse as a trace. write.ts
 // sends a failing draft back once, then refuses.
@@ -24,6 +25,7 @@ import {
   findCitations,
   findRawCitations,
   findUnparseableCitations,
+  linkDestinations,
 } from './citation-grammar.js';
 import { findMetadataBlocks } from './metadata-block.js';
 import { findRefsContainers } from './refs-container.js';
@@ -92,15 +94,17 @@ export type SectionDraft = z.infer<typeof SectionDraftSchema>;
 /** How a problem quotes the text it is about. */
 const QUOTED = 80;
 
-// A web address: one with a scheme, one starting www., or a domain followed
-// by a path (`example.org/report.pdf`). A domain alone is not matched, so an
-// e-mail address or a name like `Node.js` is not taken for a link, and a
-// domain with a path must also pass webLikeDomain.
+// A web address printed as text: one with a scheme, one starting www. (or
+// www2.), or a domain followed by a path (`example.org/report.pdf`), a port
+// and a path (`example.org:8080/report`) or a query (`example.org?id=5`). A
+// domain alone is not matched, so an e-mail address or a name like `Node.js`
+// is not taken for a link, and a domain with a path must also pass
+// webLikeDomain.
 const URL_CHARS = '[^\\s<>()[\\]{}"\'`]';
 const WEB_LINK = new RegExp(
   `\\b(?:(?:https?|ftp)://${URL_CHARS}+` +
-    `|www\\.[a-z0-9-]+(?:\\.[a-z0-9-]+)+(?:/${URL_CHARS}*)?` +
-    `|(?<![@./\\w-])(?:[a-z0-9-]+\\.)+[a-z]{2,24}/${URL_CHARS}*)`,
+    `|www\\d*\\.[a-z0-9-]+(?:\\.[a-z0-9-]+)+(?:/${URL_CHARS}*)?` +
+    `|(?<![@./\\w-])(?:[a-z0-9-]+\\.)+[a-z]{2,24}(?:(?::\\d{1,5})?/${URL_CHARS}*|\\?[\\w.%-]{1,40}=${URL_CHARS}*))`,
   'gi',
 );
 
@@ -149,14 +153,16 @@ const isGenericWebEnding = (ending: string): boolean =>
  * verifier never checks must not pass for a file name.
  */
 function webLikeDomain(link: string): boolean {
-  const slash = link.indexOf('/');
-  const host = link.slice(0, slash);
+  const cut = /[/?:]/.exec(link)!.index;
+  const host = link.slice(0, cut);
   if (!/[a-z]/.test(host)) return false;
+  // A port or a query after a dotted name is an address's, never a file's.
+  if (link[cut] !== '/') return true;
   const labels = host.split('.');
   if (labels.length >= 3) return true;
   // WEB_LINK gives a domain at least two labels, so these are both of them.
   const [first, last] = labels as [string, string];
-  const path = link.slice(slash + 1);
+  const path = link.slice(cut + 1);
   const next = path.split('/')[0]!;
   const twoNames = next === path && !isGenericWebEnding(last) && /^[A-Z]/.test(first) && /[A-Z]/.test(last) && /^[A-Z]/.test(next);
   if (twoNames) return false;
@@ -167,21 +173,40 @@ function webLikeDomain(link: string): boolean {
 
 /**
  * The web links in `md` outside code, each with its span: what a reader
- * would follow to a page no verifier has checked. Trailing sentence
- * punctuation is not part of a link.
+ * would follow to a page no verifier has checked. Two kinds, both read as the
+ * export would print them:
+ *
+ * - an address Pandoc reads as a link's or an image's, however it is typed
+ *   (linkDestinations): the target of a link or an image, an autolink, a
+ *   reference definition, a tag's `href` or `src`, with character references
+ *   and escapes decoded, so `https&#58;//host`, `//host`, `host.example`,
+ *   `mailto:` and a relative path are each one. A same-document anchor
+ *   (`#methods`) leads to no page, and an empty address is none;
+ * - an address printed as text (WEB_LINK) that no link's address holds.
+ *   Trailing sentence punctuation is not part of it.
+ *
+ * `url` is what a problem quotes: the address as it is read, on one line and
+ * with no control or format character, which decoding may have made.
  */
 function webLinks(md: string): Array<{ start: number; end: number; url: string }> {
   const code = codeRanges(md);
+  const addresses = linkDestinations(md);
   const out: Array<{ start: number; end: number; url: string }> = [];
+  for (const d of addresses) {
+    if (d.url.startsWith('#')) continue;
+    out.push({ start: d.start, end: d.end, url: d.url.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/gu, ' ').trim() });
+  }
   for (const m of md.matchAll(WEB_LINK)) {
     const url = m[0].replace(/[.,;:!?*_~]+$/, '');
-    if (!/^(?:https?|ftp):\/\/|^www\./i.test(url) && !webLikeDomain(url)) continue;
+    if (!/^(?:https?|ftp):\/\/|^www\d*\./i.test(url) && !webLikeDomain(url)) continue;
     const start = m.index;
     const end = start + url.length;
     if (code.some(([a, b]) => start < b && end > a)) continue;
+    // One address, one problem: a link's own address, an anchor's too, is the printed text.
+    if (addresses.some((d) => start < d.end && end > d.start)) continue;
     out.push({ start, end, url });
   }
-  return out;
+  return out.sort((a, b) => a.start - b.start);
 }
 
 /** Every reason `d` cannot be saved as the section's draft; empty when it can. */

@@ -39,6 +39,105 @@ for (const [form, text, url] of [
   });
 }
 
+// A link that no scheme, or a scheme typed as a character reference, hides
+// from a reader of the characters as typed. Pandoc reads each as a link and
+// the export prints it as a live hyperlink, so the problem names the address
+// as Pandoc reads it.
+for (const [form, text, url] of [
+  ['a protocol-relative link', 'A survey found 87% of vision teams use them ([Vision Survey](//visionsurvey.example/report)).', '//visionsurvey.example/report'],
+  ['a link whose scheme is typed as a character reference', 'Practitioners keep a [practitioner dashboard](https&#58;//dashboards.example/vision).', 'https://dashboards.example/vision'],
+  ['a link whose scheme is typed as a hexadecimal reference', 'Practitioners keep a [practitioner dashboard](https&#x3A;//dashboards.example/vision).', 'https://dashboards.example/vision'],
+  ['a link with a bare domain as its target', 'See the [community wiki](visionwiki.example).', 'visionwiki.example'],
+  ['a link with a relative path as its target', 'See the [appendix](notes/appendix.md).', 'notes/appendix.md'],
+  ['an image', 'The setup is shown in ![the rig](figures/rig.png).', 'figures/rig.png'],
+  ['a domain with a port and a path, printed', 'The data are at dashboards.example:8080/vision now.', 'dashboards.example:8080/vision'],
+  ['a domain with a query, printed', 'The data are at example.org?id=5 now.', 'example.org?id=5'],
+  ['a www address with a number, printed', 'The data are at www2.example.com now.', 'www2.example.com'],
+  ['a mailto autolink', 'Ask the group <mailto:someone@example.com> for them.', 'mailto:someone@example.com'],
+  ['an e-mail autolink', 'Ask the group <someone@example.com> for them.', 'mailto:someone@example.com'],
+  ['a mailto link', 'Ask [the group](mailto:someone@example.com) for them.', 'mailto:someone@example.com'],
+  ['a reference definition with no scheme', 'A survey says so [Vision Survey][vs].\n\n[vs]: //example.com/vs', '//example.com/vs'],
+  ['a reference definition with its address on the next line', 'A survey says so [Vision Survey][vs].\n\n[vs]:\n    //example.com/vs', '//example.com/vs'],
+  ['a reference definition in a block quote', 'A survey says so [Vision Survey][vs].\n\n> [vs]: //example.com/vs', '//example.com/vs'],
+  ['a raw HTML link', 'The data are <a href="//example.com/x">here</a>.', '//example.com/x'],
+  ['a raw HTML image', 'The setup is <img src="//example.com/rig.png"> shown.', '//example.com/rig.png'],
+  ['a link with a destination that holds spaces', 'See the [wiki](visionwiki.example is nice).', 'visionwiki.example is nice'],
+] as const) {
+  test(`${form} in a draft is a problem that names the address it links to`, () => {
+    const problems = problemsOf(text);
+    assert.match(problems, /link|URL|web/i, problems);
+    assert.ok(problems.includes(url), `the problem names ${url}:\n${problems}`);
+    assert.match(problems, /\[@citekey\]|gaps/, 'it says what to do instead');
+  });
+}
+
+test('an address that is a problem is named once, however many readings find it', () => {
+  for (const text of [
+    'A survey ([Vision Survey](https://example.com/vision-survey)).',
+    'The data are at <https://example.org/data>.',
+    'A survey says so [Vision Survey][vs].\n\n[vs]: https://example.com/vision-survey',
+    'The data are <a href="https://example.org/data">here</a>.',
+    'A survey ([Vision Survey](https&#58;//example.com/vision-survey)).',
+  ]) {
+    const problems = draftProblems({ draft: `${CITED} ${text}\n`, gaps: [] }, KEYS);
+    assert.equal(problems.length, 1, `${text}\n${problems.join('\n')}`);
+  }
+});
+
+// A same-document anchor, an empty address and an e-mail address typed as
+// prose are no link Pandoc makes to a page nobody checked, and neither is a
+// footnote or a line that only starts like a reference definition.
+for (const text of [
+  'See [the methods](#methods) for how.',
+  'See [the methods](&#35;methods) for how.',
+  'See [here]() for how, or [there](<>).',
+  'Write to a@b.org for the data.',
+  'Write to someone@example.com for the data.',
+  'A note.[^1]\n\n[^1]: A footnote about the method.',
+  'A label [Note]: this is text, not a definition.',
+  '[Note]: This is a note, not an address.',
+]) {
+  test(`not a link to a page: ${text.slice(0, 50).replace(/\n/g, ' ')}`, () => {
+    assert.deepEqual(draftProblems({ draft: `${CITED}\n\n${text}\n`, gaps: [] }, KEYS), []);
+  });
+}
+
+// The address is decoded from what was typed, and what decoding makes (a
+// control character, a line break) is never printed as it stands.
+test('a problem that quotes a decoded address holds no control character and no line break', () => {
+  const unprintable = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+  for (const text of [
+    'A survey ([x](https://a.example/&#27;[2J&NewLine;b&#x202E;c)).',
+    'A survey ([x](https://a.example/&Tab;b&#x85;d&#x2028;e&#x200B;f)).',
+  ]) {
+    const problems = draftProblems({ draft: `${CITED} ${text}\n`, gaps: [] }, KEYS);
+    assert.equal(problems.length, 1, problems.join('\n'));
+    assert.match(problems[0]!, /a\.example/);
+    assert.doesNotMatch(problems[0]!, unprintable, JSON.stringify(problems[0]));
+  }
+});
+
+test('reading the three new printed shapes of a web address takes no time on a long run of dotted names', () => {
+  const time = (md: string): number => {
+    draftProblems({ draft: md, gaps: [] }, KEYS);
+    const t = performance.now();
+    draftProblems({ draft: md, gaps: [] }, KEYS);
+    return performance.now() - t;
+  };
+  for (const md of [
+    `${'a.'.repeat(25_000)}b:1`,
+    `${'a.a.a.a '.repeat(8_000)}b.cc:80/x`,
+    `${'a.'.repeat(25_000)}b?x`,
+    `${'www1.'.repeat(10_000)}x`,
+    `${'www'.repeat(20_000)}`,
+    `${'a.bc:99999 '.repeat(5_000)}`,
+    `${'a.bc? '.repeat(8_000)}`,
+  ]) {
+    const ms = time(`${CITED} ${md}\n`);
+    assert.ok(ms < 1500, `${md.slice(0, 30)}…: ${Math.round(ms)} ms`);
+  }
+});
+
 test('a draft with no web link has no link problem', () => {
   assert.deepEqual(draftProblems({ draft: `${CITED} Accuracy rose by 3.5 points on ImageNet, i.e. 4.1/5 overall.\n`, gaps: [] }, KEYS), []);
 });
