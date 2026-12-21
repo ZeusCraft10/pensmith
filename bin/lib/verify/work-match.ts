@@ -46,7 +46,7 @@
 import { CHARACTER_REFERENCE, decodeEntities as readReference } from '../csl-html.js';
 import { levenshtein } from '../fuzzy.js';
 import { nfkcNormalize } from '../normalize.js';
-import { cslDateYear, cslNames, firstString, wholeTitle, type WorkName, type WorkRecord } from '../sources/work-record.js';
+import { cslDateYear, cslNames, firstString, SCRIPT_INDENTATION, SCRIPT_NAME, TAG_END, wholeTitle, type WorkName, type WorkRecord } from '../sources/work-record.js';
 import { oneLine } from './verdict-rows.js';
 
 /** What a bibliography entry says about the work it cites. */
@@ -117,7 +117,8 @@ function decodeEntities(s: string): string {
   });
 }
 
-// The grammar of a tag, written once for every reader of it: stripMarkup, the
+// The grammar of a tag, written once for every reader of it (TAG_END is in
+// work-record.ts, where the library's own reader of it lives): stripMarkup, the
 // check for a script tag below and the cut of a retraction label. A tag's
 // closing slash is read one way only ("<br />" is a space and a slash that its
 // attributes hold, "<br/>" a slash on its own), so a run of tags that is
@@ -127,7 +128,6 @@ function decodeEntities(s: string): string {
 // clears a group on every iteration of a loop, which would cost the cut of a
 // label from a very long title its stack well before the title is as long as
 // the one it could read.
-const TAG_END = String.raw`(?:\s[^<>]*|\/)?>`;
 const TAG_NAME = String.raw`[A-Za-z][\w:.-]*`;
 const TAG = String.raw`<\/?${TAG_NAME}${TAG_END}`;
 const ANY_TAG = new RegExp(String.raw`<\/?(${TAG_NAME})${TAG_END}`, 'g');
@@ -136,21 +136,10 @@ const ANY_TAG = new RegExp(String.raw`<\/?(${TAG_NAME})${TAG_END}`, 'g');
 // CO<sub>2</sub> is CO2, as the Unicode CO₂ a bibliography may hold reads
 // under NFKC. Its tags join under any namespace prefix, or chain of them
 // (<jats:sub>, or the <ns1:sub> a generic XML serialiser writes); any other
-// tag is a word break.
-const SCRIPT_NAME = String.raw`(?:[A-Za-z][\w.-]*:)*(?:sub|sup|inf)`;
+// tag is a word break. SCRIPT_NAME and SCRIPT_INDENTATION are in work-record.ts.
 const SCRIPT_TAG = new RegExp(`^${SCRIPT_NAME}$`, 'i');
 
-// An XML serialiser indents what it prints, and Crossref hands IEEE and IOP
-// titles that way: "CO\n    <sub>2</sub>\n    laser polishing". A line break
-// (with its indentation) right before an opening script tag or right after a
-// closing one is that indentation, not the publisher's spacing, so it goes
-// and the script joins its word; a space the publisher typed beside the tag
-// stays. Each run of whitespace is read from its start only, so a long run is
-// read once.
-const SCRIPT_INDENTATION = new RegExp(
-  String.raw`(?<!\s)\s+(?=<${SCRIPT_NAME}${TAG_END})|(?<=<\/${SCRIPT_NAME}(?:\s[^<>]*)?>)\s+`,
-  'gi',
-);
+// Pass 1 reads the indentation SCRIPT_INDENTATION finds as nothing at all.
 const withoutIndentation = (white: string): string => (/[\r\n]/.test(white) ? '' : white);
 
 const tagText = (_m: string, name: string): string => (SCRIPT_TAG.test(name) ? '' : ' ');

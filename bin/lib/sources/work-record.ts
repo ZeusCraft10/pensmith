@@ -125,6 +125,48 @@ export function wholeTitle(r: Pick<WorkRecord, 'title' | 'subtitle'>): string {
   return titleWithSubtitle(r.title, r.subtitle);
 }
 
+// The end of a tag: attributes, or a closing slash, then ">". Written once for
+// every reader of a tag (this file's and verify/work-match.ts's).
+export const TAG_END = String.raw`(?:\s[^<>]*|\/)?>`;
+
+// The name of a sub- or superscript tag, under any namespace prefix or chain of
+// them (<jats:sub>, or the <ns1:sub> a generic XML serialiser writes).
+export const SCRIPT_NAME = String.raw`(?:[A-Za-z][\w.-]*:)*(?:sub|sup|inf)`;
+
+// An XML serialiser indents what it prints, and Crossref hands IEEE and IOP
+// titles that way: "CO\n    <sub>2</sub>\n    laser polishing". The whitespace
+// right before an opening script tag or right after a closing one is where
+// that indentation is. Each run is read from its start only, so a long run is
+// read once. Both readers of a title (the text a registry sent and the record
+// Pass 1 compares it with) find it here, and each decides what it stands for.
+export const SCRIPT_INDENTATION = new RegExp(
+  String.raw`(?<!\s)\s+(?=<${SCRIPT_NAME}${TAG_END})|(?<=<\/${SCRIPT_NAME}(?:\s[^<>]*)?>)\s+`,
+  'gi',
+);
+
+const OPENS_SCRIPT = new RegExp(`<${SCRIPT_NAME}${TAG_END}`, 'iy');
+const STARTS_WORD = /\p{Ll}/uy;
+const at = (re: RegExp, s: string, i: number): boolean => {
+  re.lastIndex = i;
+  return re.test(s);
+};
+
+/**
+ * What the whitespace `white`, found by SCRIPT_INDENTATION at `i` of `whole`,
+ * stands for in the text a registry sent. A space the publisher typed on one
+ * line stays. A line break before an opening script tag is indentation, since
+ * the script is attached to the glyph before it ("C", "<sub>4</sub>"). After a
+ * closing tag it is the publisher's space or no space at all, and the next
+ * text says which: a lowercase letter starts a word of running text ("CO2
+ * laser"), and anything else (an element's capital, a bracket, a hyphen)
+ * continues the formula ("C4F7N").
+ */
+function scriptIndentation(white: string, i: number, whole: string): string {
+  if (!/[\r\n]/.test(white)) return white;
+  const next = i + white.length;
+  return at(OPENS_SCRIPT, whole, next) || !at(STARTS_WORD, whole, next) ? '' : ' ';
+}
+
 // A tag typed as character references (`&lt;i&gt;`, `&#60;/i&#62;`): the
 // reference to "<", a letter, "/", "!" or "?", and up to the reference to ">".
 const ESCAPED_TAG = /((?:&lt;|&#0*60;|&#x0*3c;)[A-Za-z/!?][^<>]*?(?:&gt;|&#0*62;|&#x0*3e;))/i;
@@ -153,6 +195,7 @@ export function registryText(s: string): string {
     .map((part, i) => (i % 2 === 1 ? part : decodeEntities(part)))
     .join('')
     .replace(UNSAFE_CHARS, '')
+    .replace(SCRIPT_INDENTATION, scriptIndentation)
     .replace(/\s+/g, ' ')
     .trim();
 }
