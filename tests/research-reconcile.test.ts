@@ -26,7 +26,7 @@ import { runResearchOrchestrator } from '../bin/lib/research-orchestrator.js';
 import * as openalex from '../bin/lib/sources/openalex.js';
 import * as pubmed from '../bin/lib/sources/pubmed.js';
 import type { SourceCandidate } from '../bin/lib/schemas/source-candidate.js';
-import { cli } from './lib/export-fixture.js';
+import { cli, storedEntries } from './lib/export-fixture.js';
 import { reconcileWithRegistry } from '../bin/lib/sources/reconcile.js';
 import { throughLibrary } from './lib/library-views.js';
 import { requestOf } from './lib/draft-script.js';
@@ -231,6 +231,33 @@ test('a .bib entry that prints the DOI research kept only to find the work again
   const added = await importBibliography(lib, otherWork, AT, 'refs.bib');
   assert.deepEqual(added.works.map((w) => w.status), ['added'], 'a DOI named for another work is not that work');
   assert.equal(lib.entries.length, 2);
+});
+
+test('the warning for a DOI kept only to find the work again says what finds the work: a .bib entry that prints it, and not `pensmith add` of the DOI alone', async () => {
+  const doi = '10.1016/j.jped.2026.101659';
+  const { works, stderr } = await researched([await pubmedRecord('43143111')]);
+  const { root } = await throughLibrary(works, started());
+  const [held] = storedEntries<{ id: string }>(root);
+  assert.ok(held, 'research kept the work');
+
+  // `add` asks the registries for the DOI before it looks in the library, and no registry holds this one.
+  const alone = cli(root, ['add', doi]);
+  assert.equal(alone.status, 2, alone.out);
+  assert.match(alone.out, /no registry holds DOI/, alone.out);
+  assert.equal(storedEntries(root).length, 1, 'no second work was added');
+
+  // An entry that prints the DOI for the same work is matched to it by the identifiers the library keeps.
+  const title = 'Obesogenic environments in early life: ultra-processed foods, behavioral programming and health trajectories';
+  writeFileSync(join(root, 'refs.bib'), `@article{santana2026, title={${title}}, author={Santana E Meneses, J. F. and Neri, D.}, journal={Jornal de pediatria}, year={2026}, doi={${doi}}}\n`);
+  const viaBib = cli(root, ['add', 'refs.bib']);
+  assert.equal(viaBib.status, 0, viaBib.out);
+  assert.match(viaBib.out, new RegExp(`already in the library as ${held.id}; nothing added`), viaBib.out);
+  assert.equal(storedEntries(root).length, 1);
+
+  // The warning says the same, and does not promise what `add` of the DOI alone does not do.
+  assert.match(stderr, /a \.bib entry that prints that DOI for this work is matched to it/, stderr);
+  assert.match(stderr, /`pensmith add` with the DOI alone is refused/, stderr);
+  assert.doesNotMatch(stderr, /adding that DOI later finds it/, stderr);
 });
 
 test('research keeps the two ISTIC articles under their PMIDs: their DOIs are registered, and their agency offers no metadata (cho2012, li2022)', async () => {

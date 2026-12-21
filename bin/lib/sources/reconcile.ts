@@ -10,12 +10,15 @@
 //   found                  the registry's title, people, year and container
 //                          replace the source's, when they name the same work:
 //                          the same whole title, or (with another title) the
-//                          same first author in the same year, and then the
-//                          source's abstract and open-access link are dropped;
+//                          same first author with years within one, and then
+//                          the source's abstract and open-access link are dropped;
 //   not registered, or     the DOI is not printed (verify would block the entry),
 //   registered with no     and is kept only to find the work again, when the
 //   metadata to read       work has a PubMed ID, arXiv ID or ISBN of its own to
-//                          be checked by; a work with none is left out;
+//                          be checked by (a .bib entry that prints it for the
+//                          same work is matched to the work; `add` of the DOI
+//                          alone asks the registries first and is refused); a
+//                          work with none is left out;
 //   no answer              the work is kept as its source gave it, and verify
 //                          checks it later.
 
@@ -158,7 +161,8 @@ async function reconcileOne(work: SourceCandidate): Promise<Reconciled> {
         return {
           work: withDoiOnlyKnown(work),
           warning: `${shown} is not printed for a work ${work.source} found: ${why}. ` +
-            `The work is kept under its ${kept}, and adding that DOI later finds it.`,
+            `The work is kept under its ${kept}, and a .bib entry that prints that DOI for this work is matched to it; ` +
+            '`pensmith add` with the DOI alone is refused, since it asks the registries first.',
         };
       }
       return {
