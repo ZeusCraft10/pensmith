@@ -15,7 +15,7 @@
 // it already held (Matplotlib's lists releases from 2014).
 
 import { otherDois } from '../doi.js';
-import { askRegistry, isGone, nameFromDisplay, yearOf, type Lookup, type WorkName, type WorkRecord } from './work-record.js';
+import { askRegistry, isGone, nameFromDisplay, RETRACTION_STATUS_FETCH, yearOf, type Lookup, type WorkName, type WorkRecord } from './work-record.js';
 
 const BASE = 'https://api.datacite.org';
 
@@ -108,7 +108,7 @@ function toRecord(a: DataciteAttributes, raw: unknown): WorkRecord | null {
 /** Ask DataCite for `doi`: found, not_found (404) or unavailable. */
 export async function lookupDoi(doi: string): Promise<Lookup> {
   const url = `${BASE}/dois/${encodeURIComponent(doi)}`;
-  return askRegistry('DataCite', url, { source: 'datacite', headers: { accept: 'application/vnd.api+json' } }, (res) => {
+  return askRegistry('DataCite', url, { source: 'datacite', headers: { accept: 'application/vnd.api+json' }, ...RETRACTION_STATUS_FETCH }, (res) => {
     if (isGone(res.status)) return { kind: 'not_found', registry: 'DataCite', authoritative: true };
     if (res.status !== 200) return null;
     const body = JSON.parse(res.body) as { data?: { attributes?: DataciteAttributes } };

@@ -17,7 +17,7 @@
 // the same answer.
 
 import { fetch as httpFetch } from '../http.js';
-import { isGone, recordFromCsl, unavailable, unavailableDetail, type Lookup, type WorkRecord } from './work-record.js';
+import { isGone, recordFromCsl, RETRACTION_STATUS_FETCH, unavailable, unavailableDetail, type Lookup, type WorkRecord } from './work-record.js';
 
 /**
  * The DOI is registered, but no metadata can be read for it: asking again
@@ -51,7 +51,7 @@ export async function lookupDoi(doi: string): Promise<Lookup> {
   for (let hop = 0; hop <= MAX_HOPS; hop++) {
     let res;
     try {
-      res = await httpFetch(url, { source: 'doi', headers: { accept: CSL_JSON } });
+      res = await httpFetch(url, { source: 'doi', headers: { accept: CSL_JSON }, ...RETRACTION_STATUS_FETCH });
     } catch (err) {
       return unavailable('doi.org', unavailableDetail(err));
     }

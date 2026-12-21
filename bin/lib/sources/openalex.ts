@@ -15,7 +15,7 @@ import { withCitekey } from '../citekey.js';
 import { displayName, parseDisplayName, presentNames } from '../author-normalize.js';
 import { arxivFromDoi, arxivFromLink, bareArxivId, normalizePmcid, normalizePmid } from '../doi.js';
 import type { SourceCandidate } from '../schemas/source-candidate.js';
-import { askOaPdfs, askSearch, askSource, contactParam, definedFields, firstString, isGone, RETRACTION_STATUS_TTL_MS, type OaPdfAnswer } from './work-record.js';
+import { askOaPdfs, askSearch, askSource, contactParam, definedFields, firstString, isGone, RETRACTION_STATUS_FETCH, type OaPdfAnswer } from './work-record.js';
 
 const BASE = 'https://api.openalex.org';
 
@@ -161,7 +161,7 @@ export type RetractionAnswer =
 export function lookupRetraction(doi: string): Promise<RetractionAnswer> {
   return askSource<RetractionAnswer>(
     workByDoi(doi, 'id,doi,title,is_retracted'),
-    { source: 'openalex', cacheTtlMs: RETRACTION_STATUS_TTL_MS },
+    { source: 'openalex', ...RETRACTION_STATUS_FETCH },
     (res) => {
       if (isGone(res.status)) return { kind: 'not_found' };
       if (res.status !== 200) return null;

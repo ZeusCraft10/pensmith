@@ -22,7 +22,7 @@ import { displayName, nameFromParts, presentNames } from '../author-normalize.js
 import { arxivFromDoi, normalizeIsbn, otherDois } from '../doi.js';
 import { isOtherTypedChapter, isPartOfBook } from '../library-item.js';
 import type { SourceCandidate } from '../schemas/source-candidate.js';
-import { allStrings, askRegistry, askSearch, contactParam, cslDateYear, definedFields, firstString, isGone, recordFromCsl, registryText, RETRACTION_STATUS_TTL_MS, titleWithSubtitle, type Lookup } from './work-record.js';
+import { allStrings, askRegistry, askSearch, contactParam, cslDateYear, definedFields, firstString, isGone, recordFromCsl, registryText, RETRACTION_STATUS_FETCH, titleWithSubtitle, type Lookup } from './work-record.js';
 
 const BASE = 'https://api.crossref.org';
 
@@ -197,7 +197,7 @@ function publishedDois(msg: Record<string, unknown>): string[] {
  */
 export async function lookupDoi(doi: string): Promise<Lookup> {
   const url = `${BASE}/works/${encodeURIComponent(doi)}${contactParam('mailto', '?')}`;
-  return askRegistry('Crossref', url, { source: 'crossref', cacheTtlMs: RETRACTION_STATUS_TTL_MS }, (res) => {
+  return askRegistry('Crossref', url, { source: 'crossref', ...RETRACTION_STATUS_FETCH }, (res) => {
     if (isGone(res.status)) return { kind: 'not_found', registry: 'Crossref', authoritative: true };
     if (res.status !== 200) return null;
     const msg = (JSON.parse(res.body) as { message?: Record<string, unknown> } | null)?.message;
