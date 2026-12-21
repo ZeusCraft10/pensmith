@@ -374,6 +374,51 @@ test('a warning names a DOI without a control, format or bidirectional character
   assert.doesNotMatch(only!.warning ?? '', /DOI a malformed DOI/, only!.warning);
 });
 
+test('a work kept for another identifier is kept under the one it has: the arXiv ID its own arXiv DOI spells is the DOI again, not an identifier', async () => {
+  // An arXiv DOI no registry holds (cassettes/{crossref,datacite,doi-org}/synthetic-reconcile-arxiv-doi.json: each registry's 404, written to its shape).
+  const doi = '10.48550/arxiv.2101.99999';
+  const at = (over: Partial<SourceCandidate>): SourceCandidate => ({
+    source: 'openalex', id: 'W3', title: 'A study of identifiers a registry does not hold.', authors: ['Roe, J.'], names: [{ family: 'Roe', given: 'J.' }],
+    year: 2021, doi, retracted: false, last_verified: '2026-12-21T00:00:00.000Z', citekey: 'roe2021', raw: {}, ...over,
+  });
+  // Its arXiv ID is the DOI's own, so the work is kept for its ISBN, and the warning says so.
+  const [byIsbn] = await reconcileWithRegistry([at({ arxiv: '2101.99999', isbn: '9780306406157' })]);
+  assert.ok(byIsbn!.work, byIsbn!.warning);
+  assert.equal(byIsbn!.work.doi, undefined, 'the DOI is kept only to find the work again');
+  assert.deepEqual(byIsbn!.work.also_known_as, [`doi:${doi}`], 'under the DOI\'s own key, not the arXiv ID it spells');
+  assert.match(byIsbn!.warning ?? '', /kept under its ISBN,/, byIsbn!.warning);
+  assert.doesNotMatch(byIsbn!.warning ?? '', /arXiv ID/, byIsbn!.warning);
+  // Another arXiv ID is an identifier, and so is a PubMed ID, which is named before it.
+  const [byArxiv] = await reconcileWithRegistry([at({ arxiv: '1706.03762', isbn: '9780306406157' })]);
+  assert.match(byArxiv!.warning ?? '', /kept under its arXiv ID,/, byArxiv!.warning);
+  const [byPubmed] = await reconcileWithRegistry([at({ pmid: '12345', arxiv: '1706.03762', isbn: '9780306406157' })]);
+  assert.match(byPubmed!.warning ?? '', /kept under its PubMed ID,/, byPubmed!.warning);
+  // With the arXiv DOI's own ID and nothing else the work is left out, as before.
+  const [none] = await reconcileWithRegistry([at({ arxiv: '2101.99999' })]);
+  assert.equal(none!.work, null);
+  assert.match(none!.warning ?? '', /left out/, none!.warning);
+});
+
+test('a work whose reconcile throws stops the lookups: when every worker has thrown, no other work of the list is asked about', async () => {
+  const started = new Set<number>();
+  const at = (i: number, poisoned: boolean): SourceCandidate => {
+    const w = {
+      source: 'openalex', id: `W${i}`, title: `A study of lookups, ${i}.`, authors: ['Roe, J.'], names: [{ family: 'Roe', given: 'J.' }],
+      year: 2025, retracted: false, last_verified: '2026-12-21T00:00:00.000Z', citekey: `roe2025${i}`, raw: {},
+      // A merged_from that is no list: reconcile throws when it reads it.
+      ...(poisoned ? { merged_from: {} } : {}),
+    } as unknown as SourceCandidate;
+    // The DOI is the first thing reconcile reads of a work, so a work whose DOI was read is a work it started on.
+    Object.defineProperty(w, 'doi', { enumerable: true, get: () => { started.add(i); return `10.0000/pensmith-pool-${i}`; } });
+    return w;
+  };
+  // Four workers read the first four works, and each throws on its own: they are all gone, with seven works left.
+  const works = Array.from({ length: 11 }, (_, i) => at(i, i < 4));
+  await assert.rejects(reconcileWithRegistry(works), TypeError);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.deepEqual([...started].sort((a, b) => a - b), [0, 1, 2, 3], 'the seven works after the four that threw are never asked about');
+});
+
 // ---------------------------------------------------------------------------
 // The real `pensmith research --yolo`.
 // ---------------------------------------------------------------------------

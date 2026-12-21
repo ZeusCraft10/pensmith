@@ -19,7 +19,6 @@
 //   no answer              the work is kept as its source gave it, and verify
 //                          checks it later.
 
-import { Semaphore } from '../budget.js';
 import { arxivFromDoi, normalizeDoi } from '../doi.js';
 import { candidateFirstAuthor, identityKeys } from '../library-item.js';
 import type { SourceCandidate } from '../schemas/source-candidate.js';
@@ -168,6 +167,12 @@ async function reconcileOne(work: SourceCandidate): Promise<Reconciled> {
  * not asked about.
  */
 export async function reconcileWithRegistry(works: readonly SourceCandidate[]): Promise<Reconciled[]> {
-  const open = new Semaphore(IN_FLIGHT);
-  return Promise.all(works.map((w) => open.withLock(() => reconcileOne(w))));
+  const out: Reconciled[] = new Array<Reconciled>(works.length);
+  let next = 0;
+  // A worker whose lookup throws leaves its loop, and when every worker has gone nothing more is asked about.
+  const worker = async (): Promise<void> => {
+    for (let i = next++; i < works.length; i = next++) out[i] = await reconcileOne(works[i]!);
+  };
+  await Promise.all(Array.from({ length: Math.min(IN_FLIGHT, works.length) }, worker));
+  return out;
 }

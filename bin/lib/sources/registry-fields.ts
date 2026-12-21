@@ -25,11 +25,15 @@ export const isRegistrySource = (source: string): boolean => REGISTRY_SOURCES.ha
 /** Whether `c` is the record a DOI registry holds of its work. */
 export const isRegistryRecord = (c: SourceCandidate): boolean => isRegistrySource(c.source);
 
+/** Whether `a` and `b` print the same DOI. */
+export const printSameDoi = (a: SourceCandidate, b: SourceCandidate): boolean => sameDoi(a.doi, b.doi);
+
 /**
- * Whether `m`, a candidate or a record a work was merged from, is the record a
- * DOI registry holds of the work whose DOI is `doi`. A registry's record is
- * known by its DOI, which is its `id`: the group a work was merged from names
- * its members by source and id alone.
+ * Whether `m`, a record a work was merged from, is the record a DOI registry
+ * holds of the work whose DOI is `doi`. A registry's record is known by its
+ * DOI, which is its `id`: the group a work was merged from names its members
+ * by source and id alone. (A candidate still in hand is matched by the DOI it
+ * prints instead, with printSameDoi.)
  */
 export const holdsRegistryRecord = (doi: string | null | undefined, m: { source: string; id: string }): boolean =>
   isRegistrySource(m.source) && sameDoi(m.id, doi);

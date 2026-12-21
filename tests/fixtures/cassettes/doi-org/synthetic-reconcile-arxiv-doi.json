@@ -1,0 +1,12 @@
+[
+  {
+    "scope": "https://doi.org",
+    "method": "GET",
+    "path": "/10.48550/arxiv.2101.99999",
+    "status": 404,
+    "response": "<!DOCTYPE html>\n<html lang=\"en-us\">\n<head>\n<meta charset=\"UTF-8\">\n<title>Error: DOI Not Found</title>\n</head>\n<body><h1>DOI Not Found</h1><p>10.48550/arxiv.2101.99999</p></body>\n</html>\n",
+    "responseHeaders": {
+      "content-type": "text/html;charset=utf-8"
+    }
+  }
+]

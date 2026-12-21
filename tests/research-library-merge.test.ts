@@ -427,6 +427,37 @@ test('the registry\'s text replaces the source\'s, and what only the source know
   }
 });
 
+/** A candidate a test builds by hand (the fields it is about are the ones it sets). */
+function handBuilt(over: Partial<SourceCandidate> & Pick<SourceCandidate, 'source' | 'id' | 'title'>): SourceCandidate {
+  return {
+    doi: NEUMARK_DOI, authors: ['Neumark, David'], names: [{ family: 'Neumark', given: 'David' }], year: 1992,
+    retracted: false, last_verified: AT, citekey: 'neumark1992', raw: {}, ...over,
+  };
+}
+
+test('a registry\'s record of the work is the one that prints its DOI, whatever its id is', () => {
+  // A record whose source is a DOI registry and that prints the preferred record's DOI is that registry's record of the work,
+  // however it names itself (an imported or edited record can carry a handle for an id, not the DOI).
+  const alex = handBuilt({ source: 'openalex', id: 'https://openalex.org/W9', title: 'Title as OpenAlex spells it', container_title: 'Journal as OpenAlex spells it' });
+  const registry = handBuilt({ source: 'crossref', id: 'cr-1', title: 'Title as the registry has it' });
+  for (const order of [[alex, registry], [registry, alex]]) {
+    const w = groupCandidates(order, ['openalex', 'crossref']).works[0]!;
+    assert.equal(w.source, 'openalex', 'the preferred source still names the work');
+    assert.equal(w.title, 'Title as the registry has it');
+    assert.equal(w.container_title, undefined, 'the registry gives no journal, and a journal is the registry\'s as a set');
+  }
+});
+
+test('a preferred record that is a registry\'s own is not replaced by another registry\'s record of the same DOI', () => {
+  const crossref = handBuilt({ source: 'crossref', id: 'cr-1', title: 'Title as Crossref has it' });
+  const datacite = handBuilt({ source: 'datacite', id: NEUMARK_DOI, title: 'Title as DataCite has it' });
+  for (const order of [[crossref, datacite], [datacite, crossref]]) {
+    const w = groupCandidates(order, ['crossref', 'datacite']).works[0]!;
+    assert.equal(w.source, 'crossref');
+    assert.equal(w.title, 'Title as Crossref has it');
+  }
+});
+
 test('control: an arXiv record that only names the journal\'s DOI keeps its own title, and prints no DOI of the journal\'s', () => {
   // The preprint is the preferred record and prints no DOI (the submitter's is a claim): the
   // registry's record is the journal version's, not the preprint's, and does not replace it.

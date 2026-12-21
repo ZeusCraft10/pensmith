@@ -41,7 +41,7 @@ import { escapeRe } from './citation-grammar.js';
 import { parseBibForPass1, type Bib } from './verify/pass1.js';
 import { sameWholeTitle } from './verify/work-match.js';
 import { canonicalJson } from './verify/verification-record.js';
-import { holdsRegistryRecord, withRegistryFields } from './sources/registry-fields.js';
+import { isRegistryRecord, printSameDoi, withRegistryFields } from './sources/registry-fields.js';
 import {
   CURRENT_LIBRARY_VERSION,
   LibraryItemSchema,
@@ -385,7 +385,7 @@ function mergedCandidate(g: Group, rank: (s: string) => number): SourceCandidate
   // the group has it for the DOI the preferred record prints, its fields are
   // the work's. (A record that only names the DOI is the preprint's: it prints
   // its own identifiers and is checked against its own registry.)
-  const registry = members.find((m) => holdsRegistryRecord(preferred.c.doi, m.c));
+  const registry = isRegistryRecord(preferred.c) ? undefined : members.find((m) => isRegistryRecord(m.c) && printSameDoi(preferred.c, m.c));
   const base: SourceCandidate = registry ? withRegistryFields(preferred.c, registry.c) : { ...preferred.c };
   if (members.length === 1) return base;
   const ordered = members.map((m) => m.c);
