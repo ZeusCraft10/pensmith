@@ -208,9 +208,9 @@ export function parseStream(text) {
   return { messages, bad };
 }
 
-/** The lines of a paper's JSON-lines log; null when there is no log (`text` is null). */
+/** The lines of a paper's JSON-lines log, each parsed; none when there is no text (a log that is not there is the caller's to tell from an empty one). */
 export function parseLog(text) {
-  return text === null ? null : text.split('\n').filter((l) => l.trim() !== '').map((l) => JSON.parse(l));
+  return (text ?? '').split('\n').filter((l) => l.trim() !== '').map((l) => JSON.parse(l));
 }
 
 /** The text of a tool result's `content`: a string, or a list of text blocks. */
@@ -420,7 +420,7 @@ const readOrNull = (file) => (existsSync(file) ? readFileSync(file, 'utf8') : nu
 
 /** A run checked: its stream parsed (`parseStream`), and the paper's two logs as text (null: no such log). */
 function checkParts({ messages, bad }, actionsText, egressText) {
-  const checked = checkLoop({ messages, actions: parseLog(actionsText), egress: parseLog(egressText) });
+  const checked = checkLoop({ messages, actions: actionsText === null ? null : parseLog(actionsText), egress: egressText === null ? null : parseLog(egressText) });
   if (bad > 0) checked.warnings.push(`${bad} line(s) of the stream were not JSON and were skipped`);
   return checked;
 }
@@ -506,7 +506,7 @@ export async function runLoop({ env = process.env, model = 'haiku', budget = 0.7
     writeFileSync(path.join(outDir, 'stream.jsonl'), ran.stdout);
     writeFileSync(path.join(outDir, 'report.txt'), `${report}\n`);
     // Copied as they are, so that the recording is byte for byte what the engine wrote.
-    for (const [name, text] of [['ACTIONS.log', actions], ['EGRESS.log', egress]]) if (text !== null) copyFileSync(path.join(ran.cwd, '.paper', name), path.join(outDir, name));
+    for (const name of ['ACTIONS.log', 'EGRESS.log']) if (existsSync(path.join(ran.cwd, '.paper', name))) copyFileSync(path.join(ran.cwd, '.paper', name), path.join(outDir, name));
   }
   return { exitCode: checked.failures.length === 0 ? 0 : 1, report: `${report}${outDir === null ? '' : `\nrecording saved in ${outDir}`}\npaper left in ${ran.cwd}` };
 }

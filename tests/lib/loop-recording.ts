@@ -19,10 +19,11 @@
 //
 // Not a test file (the runner collects only *.test.ts).
 
+import { readFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { paperEgressLog } from '../../bin/lib/paths.js';
 import { PLUGIN_DIR } from './built-plugin.js';
 import { draftAnswer, ONE_DRAFT, requestOf } from './draft-script.js';
-import { egressLines, egressLogOf } from './egress-log.js';
 import { actionLines } from './files.js';
 import { newPaper, statusOf } from './planned-paper.js';
 import { playTier1, type Tier1Run } from './tier1-sim.js';
@@ -39,8 +40,9 @@ export interface E2eScript {
   engineCommandFor(pluginDir: string): string;
   joinsCommands(command: string): boolean;
   looksLikeLostSignIn(streamText: string, stderr?: string): boolean;
+  parseLog(text: string | null | undefined): Line[];
   providerKeysSet(env: Record<string, string | undefined>): string[];
-  runLoop(options: { env?: Record<string, string | undefined>; claudeBin?: string; fixture?: () => Promise<string>; pluginDir?: string }): Promise<{ exitCode: number; report: string }>;
+  runLoop(options: { env?: Record<string, string | undefined>; claudeBin?: string; fixture?: () => Promise<string>; outDir?: string; pluginDir?: string }): Promise<{ exitCode: number; report: string }>;
   refusal(caseName: string | undefined, env: Record<string, string | undefined>): string | null;
   reportOf(checked: { failures: string[]; warnings: string[]; facts: Record<string, unknown> }, notes?: string[]): string;
   withoutHostVariables(env: Record<string, string | undefined>): Record<string, string | undefined>;
@@ -50,6 +52,12 @@ export const E2E_SCRIPT = fileURLToPath(new URL('../../scripts/tier1-e2e.mjs', i
 
 /** The script, loaded (it is a plain module with no types of its own). */
 export const loadE2e = async (): Promise<E2eScript> => (await import(pathToFileURL(E2E_SCRIPT).href)) as E2eScript;
+
+/** The lines of the JSON-lines log at `file`: it must be there, and a last line with no newline and a blank line are read. */
+const jsonLines = (file: string): Line[] => readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Line);
+
+/** The paper's EGRESS.log in `root`, as the recording reads it: a paper with none is not a recording of no egress, so it throws. */
+export const loopEgress = (root: string): Line[] => jsonLines(paperEgressLog(root));
 
 /** A recording of the loop case: the paper's two logs, and a stream written to match them. */
 export interface LoopRecording {
@@ -120,7 +128,7 @@ export async function loopRecording(): Promise<LoopRecording> {
     played,
     messages: syntheticStream(played, root, engineCommandFor(PLUGIN_DIR)),
     actions: actionLines(root),
-    egress: egressLines(egressLogOf(root)) as unknown as Line[],
+    egress: loopEgress(root),
   };
 }
 

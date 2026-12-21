@@ -12,11 +12,12 @@
 
 import { before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
-import { asText, E2E_SCRIPT, loadE2e, loopRecording, RECORDING_FILES, syntheticStream, toolResult, toolUse, type E2eScript, type Line, type LoopRecording } from './lib/loop-recording.js';
+import { asText, E2E_SCRIPT, loadE2e, loopEgress, loopRecording, RECORDING_FILES, syntheticStream, toolResult, toolUse, type E2eScript, type Line, type LoopRecording } from './lib/loop-recording.js';
 import { PLUGIN_DIR } from './lib/built-plugin.js';
 import { withEnv } from './lib/env.js';
 import { HOST_ENV_VARS } from '../bin/lib/host.js';
@@ -362,6 +363,37 @@ test('a recording saved in a folder is checked again from its files (--check)', 
   assert.equal(spawnSync(process.execPath, [E2E_SCRIPT, '--check', dir], { encoding: 'utf8' }).status, 1);
 });
 
+test('a recording folder with no ACTIONS.log fails and one with no EGRESS.log warns, and a log read as text is empty only when it is empty', () => {
+  // A log that is not there is no log (null to the checker, a failure or a warning); an empty one is a log with no line. `parseLog` is the reader of text and says [] for no text.
+  assert.deepEqual(e2e.parseLog(null), [], 'no text is no line');
+  assert.deepEqual(e2e.parseLog(undefined), []);
+  assert.deepEqual(e2e.parseLog(''), []);
+  assert.deepEqual(e2e.parseLog('{"a":1}\n\n{"b":2}\n'), [{ a: 1 }, { b: 2 }]);
+
+  const dir = mkdtempSync(join(tmpdir(), 'pensmith-e2e-nologs-'));
+  writeFileSync(join(dir, RECORDING_FILES.stream), asText(recording.messages));
+  const bare = e2e.checkRecording(dir);
+  assert.ok(bare.failures.some((f) => /there is no ACTIONS\.log/.test(f)), `a recording with no ACTIONS.log fails: ${bare.failures.join(' | ')}`);
+  assert.ok(bare.warnings.some((w) => /there is no EGRESS\.log/.test(w)), `and one with no EGRESS.log warns: ${bare.warnings.join(' | ')}`);
+  // Empty logs are logs: the checker does not say they are missing.
+  writeFileSync(join(dir, RECORDING_FILES.actions), '');
+  writeFileSync(join(dir, RECORDING_FILES.egress), '');
+  const empty = e2e.checkRecording(dir);
+  assert.ok(!empty.failures.some((f) => /there is no ACTIONS\.log/.test(f)), 'an empty ACTIONS.log is not a missing one');
+  assert.ok(!empty.warnings.some((w) => /there is no EGRESS\.log/.test(w)), 'nor an empty EGRESS.log');
+});
+
+test('the recording reads the paper\'s egress log as the engine wrote it: a log that is not there fails the file, and one that is not tidy is still read', () => {
+  const root = mkdtempSync(join(tmpdir(), 'pensmith-e2e-egress-'));
+  assert.throws(() => loopEgress(root), { code: 'ENOENT' }, 'a played loop that left no EGRESS.log is not a recording of no egress');
+  mkdirSync(join(root, '.paper'));
+  const log = join(root, '.paper', 'EGRESS.log');
+  writeFileSync(log, '{"a":1}\n{"b":2}');
+  assert.deepEqual(loopEgress(root), [{ a: 1 }, { b: 2 }], 'a last line with no newline is read');
+  writeFileSync(log, '{"a":1}\n\n{"b":2}\n');
+  assert.deepEqual(loopEgress(root), [{ a: 1 }, { b: 2 }], 'a blank line is skipped');
+});
+
 // ---- before it starts ----
 
 /** A program named `claude` first on PATH, to see what the script starts: it writes down what it was given and prints `stream`. */
@@ -397,6 +429,72 @@ const invocations = (file: string): Array<{ argv: string[]; cwd: string; present
 
 // The two tests that start a `claude` need a program of that name on PATH, which is a POSIX script here: they are the only ones skipped on Windows.
 const SKIP_WINDOWS = { skip: process.platform === 'win32' && 'the claude stub is a POSIX script' };
+
+/**
+ * `body` run with `hook` called at the moment runLoop writes the recording's
+ * stream.jsonl into `outDir`: after the paper's logs were read for the check
+ * and before they are copied. An orphaned engine child of a `claude` that was
+ * stopped, or a cleaner, could act then; the window is a few microseconds, so
+ * the test makes it happen.
+ */
+async function atTheCopy<T>(outDir: string, hook: () => void, body: () => Promise<T>): Promise<T> {
+  const target = fs as unknown as { writeFileSync: typeof fs.writeFileSync };
+  const real = target.writeFileSync;
+  target.writeFileSync = ((file: Parameters<typeof fs.writeFileSync>[0], ...rest: unknown[]) => {
+    const done = (real as (...a: unknown[]) => void)(file, ...rest);
+    if (String(file) === join(outDir, 'stream.jsonl')) hook();
+    return done;
+  }) as typeof fs.writeFileSync;
+  syncBuiltinESMExports();
+  try {
+    return await body();
+  } finally {
+    target.writeFileSync = real;
+    syncBuiltinESMExports();
+  }
+}
+
+/** runLoop with a `claude` that prints nothing, a paper whose ACTIONS.log has one line, and `outDir`. */
+async function loopSavedTo(outDir: string, paper: string): Promise<{ exitCode: number; report: string }> {
+  const stub = join(mkdtempSync(join(tmpdir(), 'pensmith-e2e-quiet-')), 'claude');
+  writeFileSync(stub, '#!/usr/bin/env node\n');
+  chmodSync(stub, 0o755);
+  const env: Record<string, string | undefined> = { ...process.env };
+  for (const name of e2e.PROVIDER_KEY_VARS) delete env[name];
+  return e2e.runLoop({ env, claudeBin: stub, fixture: async () => paper, outDir, pluginDir: PLUGIN_DIR });
+}
+
+const paperWithActions = (): string => {
+  const paper = mkdtempSync(join(tmpdir(), 'pensmith-e2e-paper-'));
+  mkdirSync(join(paper, '.paper'));
+  writeFileSync(join(paper, '.paper', 'ACTIONS.log'), '{"event":"issued","type":"run","verb":"verify"}\n');
+  return paper;
+};
+
+const savedFiles = (dir: string): string[] => readdirSync(dir).sort();
+
+test('--out copies each log that is in the paper when the recording is saved, and a log that went before then is skipped without an error', SKIP_WINDOWS, async () => {
+  // Control: nothing interferes. The ACTIONS.log is copied byte for byte and there is no EGRESS.log to copy.
+  const quiet = join(mkdtempSync(join(tmpdir(), 'pensmith-e2e-out-')), 'recording');
+  const run = await loopSavedTo(quiet, paperWithActions());
+  assert.equal(run.exitCode, 1, 'the stub made no stream, so the checker fails the run');
+  assert.deepEqual(savedFiles(quiet), ['ACTIONS.log', 'report.txt', 'stream.jsonl']);
+
+  // The ACTIONS.log goes after it was read: the recording has none, and saving it is not an error.
+  const gone = join(mkdtempSync(join(tmpdir(), 'pensmith-e2e-out-')), 'recording');
+  const paper = paperWithActions();
+  const lost = await atTheCopy(gone, () => rmSync(join(paper, '.paper', 'ACTIONS.log')), () => loopSavedTo(gone, paper));
+  assert.equal(lost.exitCode, 1, 'the run is still reported, not thrown');
+  assert.deepEqual(savedFiles(gone), ['report.txt', 'stream.jsonl']);
+
+  // An EGRESS.log that is there at the copy is copied as it is, whether or not the check saw it.
+  const late = join(mkdtempSync(join(tmpdir(), 'pensmith-e2e-out-')), 'recording');
+  const egress = '{"host":"api.crossref.org","purpose":"verify"}\n';
+  const paper2 = paperWithActions();
+  await atTheCopy(late, () => writeFileSync(join(paper2, '.paper', 'EGRESS.log'), egress), () => loopSavedTo(late, paper2));
+  assert.deepEqual(savedFiles(late), ['ACTIONS.log', 'EGRESS.log', 'report.txt', 'stream.jsonl']);
+  assert.equal(readFileSync(join(late, 'EGRESS.log'), 'utf8'), egress);
+});
 
 test('it refuses to start when a provider key variable is set: it names the variable, never its value, and starts nothing', async () => {
   for (const name of e2e.PROVIDER_KEY_VARS) {

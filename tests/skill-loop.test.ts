@@ -97,7 +97,8 @@ test('an answer refused with no attempt left exits 1 with a line of JSON, and th
   const line = printed(last!);
   assert.equal(line['accepted'], false);
   assert.equal(line['next'], 'stop', 'and says on stdout that the stream goes on to a stop, which is what tells it from an unexpected error (that one prints nothing on stdout)');
-  assert.match(String(line['report']), /\S/, 'with the path of the record the skill tells the user');
+  assert.equal(typeof line['report'], 'string', 'with the path of the record the skill tells the user');
+  assert.match(line['report'] as string, /\S/, 'and the path is not empty');
   const stop = played.steps.at(-1)!.action;
   assert.equal(stop.type, 'stop', 'the next action is the stop');
   assert.ok(stop.type === 'stop' && stop.user_can.length > 0, 'and it carries what the user can ask for, which the skill offers');

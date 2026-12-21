@@ -29,7 +29,6 @@ import {
 } from '../bin/lib/verify/verdict-rows.js';
 import { DISCLAIMER } from '../bin/cli/intake.js';
 import { JOURNEY } from './lib/paper-stages.js';
-import { SKILL_COMMAND } from './lib/skill.js';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const read = (rel: string): string => readFileSync(path.join(repoRoot, rel), 'utf8');
@@ -363,10 +362,16 @@ const skillBetween = (from: string, to?: string): string => {
   return SKILL.slice(SKILL.indexOf(from), end < 0 ? undefined : end).replace(/\s+/g, ' ');
 };
 
-test('the skill\'s Engine command block gives the command and names the forms of a call the Bash rule does not approve', () => {
-  // How often the command is spelled out (in allowed-tools and in this block, and nowhere else), and what the abbreviation `pensmith <verb>` stands for, are held in tests/plugin-package.test.ts.
+test('the skill spells the command in two places, and the abbreviation says what it stands for', () => {
+  // The by-path command is written once in allowed-tools and once in the "Engine command" block; everywhere else the skill says `pensmith <verb>`.
+  // Counted over the whole file, the frontmatter included (tests/plugin-package.test.ts counts the body), and the two sentences are held in the block that is named for the command.
+  const command = 'node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs"';
+  assert.equal(SKILL.split(command).length - 1, 2, 'the command is spelled out exactly twice, in allowed-tools and in the Engine command block');
+  assert.equal(SKILL.split('pensmith.mjs').length - 1, 2);
   const block = skillBetween('## Engine command', '## The notice');
-  assert.ok(block.includes(SKILL_COMMAND));
+  assert.ok(block.includes(command));
+  assert.match(block, /`pensmith <verb>` means that command/);
+  assert.match(block, /Never type a bare pensmith command/);
   // One command per call: the forms the Bash rule does not approve are named, and each is refused.
   assert.match(block, /one engine command per Bash call/i);
   for (const form of [/no `cd` in front of it/, /no\s+`&&` or `;`/, /no pipe/, /no redirect/]) assert.match(block, form, `the one-command rule names ${form}`);

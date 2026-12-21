@@ -386,6 +386,21 @@ test('the skill runs the CLI by its path in one spelling, and allowed-tools appr
   assert.ok(shown.length >= 10, `the skill shows its commands, found ${shown.length}`);
 });
 
+test('the commands the skill shows are read in both spellings, so a verb typed after the full command is held to the CLI\'s verbs too', () => {
+  // The skill writes the full command out once and abbreviates it after; a verb that enters the skill after the full spelling must not go unchecked
+  // (the `<verb> --help` runs and the verb sets read skillVerbs).
+  const body = [
+    'Run `pensmith next --json` first, then `pensmith <verb>`.',
+    '```',
+    `${SKILL_COMMAND} nxt --json`,
+    SKILL_COMMAND,
+    '```',
+    `And \`${SKILL_COMMAND} frobnicate\` in a span, and \`node "${PLUGIN_ROOT_VARIABLE}/dist/other.mjs" skipped\`, which is not the engine.`,
+  ].join('\n');
+  assert.deepEqual(skillCommands(body), ['next --json', '<verb>', 'nxt --json', '', 'frobnicate']);
+  assert.deepEqual([...skillVerbs(body)].sort(), ['frobnicate', 'next', 'nxt'], 'a placeholder, a bare command and another program name no verb');
+});
+
 test('no file sits in a top-level bin/, in the checkout or in the tree a release publishes', async () => {
   // claude.ai and Cowork refuse to install a plugin with files in its bin/
   // folder, and `claude plugin validate --strict` fails on one.
