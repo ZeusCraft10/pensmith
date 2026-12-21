@@ -364,7 +364,7 @@ export interface QuoteSource {
 // Chinese, Japanese, Thai, Tibetan and the like are written without spaces: a
 // line of them is one stretch between spaces, which says nothing of a PDF's
 // spacing.
-const UNSPACED_SCRIPTS = String.raw`\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}\p{sc=Tibetan}`;
+const UNSPACED_SCRIPTS = String.raw`${CJK}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}\p{sc=Tibetan}`;
 const SPACED_LETTER = new RegExp(String.raw`^(?![${UNSPACED_SCRIPTS}])\p{L}$`, 'u');
 const SPACE = /^\s$/;
 
@@ -389,6 +389,8 @@ export function wordLengths(text: string): { words: number; mean: number; longSh
     if (run >= RUN_TOGETHER.longWord) long += 1;
     run = 0;
   };
+  // What each non-ASCII code point is (0 neither, 1 a space, 2 a letter of a spaced script), found once per call.
+  const kind = new Map<number, number>();
   for (let i = 0; i < text.length; ) {
     const c = text.codePointAt(i)!;
     i += c > 0xffff ? 2 : 1;
@@ -396,9 +398,14 @@ export function wordLengths(text: string): { words: number; mean: number; longSh
       if ((c >= 0x61 && c <= 0x7a) || (c >= 0x41 && c <= 0x5a)) run += 1;
       else if (c === 0x20 || (c >= 0x09 && c <= 0x0d)) endStretch();
     } else {
-      const ch = String.fromCodePoint(c);
-      if (SPACE.test(ch)) endStretch();
-      else if (SPACED_LETTER.test(ch)) run += 1;
+      let k = kind.get(c);
+      if (k === undefined) {
+        const ch = String.fromCodePoint(c);
+        k = SPACE.test(ch) ? 1 : SPACED_LETTER.test(ch) ? 2 : 0;
+        kind.set(c, k);
+      }
+      if (k === 1) endStretch();
+      else if (k === 2) run += 1;
     }
   }
   endStretch();
@@ -671,15 +678,17 @@ function ligatureSplit(left: Token, right: Token, whole: Token): boolean {
  * may differ from the source's in at most `piece.slips` places, none of them
  * at a negation or where it could change a word (mayChangeWord), which
  * `onChange` is told of. A word the source splits after a ligature is no such
- * change (ligatureSplit). With `together` (a source that runs its words
- * together), the places where only the quotation breaks a word are not
+ * change (ligatureSplit). With `src.runsTogether` (a source that runs its
+ * words together), the places where only the quotation breaks a word are not
  * counted against `piece.slips`: the source has no spaces to differ from.
+ * Such a source is never given a quotation with an ellipsis or a bracket
+ * (`matchQuote`): what they stand for is judged by the source's words, and a
+ * negation is invisible inside a run-together one ("wasnotfoundtobe").
  */
 function placeAt(
   src: QuoteSource,
   piece: Piece,
   h: number,
-  together: boolean,
   onChange?: (c: SpacingChange) => void,
 ): [number, number, number] | null {
   const s = src.keyed;
@@ -697,7 +706,7 @@ function placeAt(
   // A word break at source key offset `x` that only the source (`sourceSpaces`) or only the quotation has.
   const slip = (x: number, sourceSpaces: boolean): boolean => {
     slips += 1;
-    if (sourceSpaces || !together) {
+    if (sourceSpaces || !src.runsTogether) {
       counted += 1;
       if (counted > piece.slips) return false;
     }
@@ -858,11 +867,6 @@ function matchPlan(src: QuoteSource, plan: Plan): PlanMatch {
   const noteSpacing = (c: SpacingChange): void => {
     spacing ??= c;
   };
-  // A source that runs its words together lets a quotation add breaks. It is
-  // never given a quotation with an ellipsis or a bracket (matchQuote): what
-  // they stand for is judged by the source's words, and a negation is
-  // invisible inside a run-together one ("wasnotfoundtobe").
-  const together = src.runsTogether;
   // Whether the match found, once found, took a word spacing difference.
   let matched = false;
   // `spaced`: a piece placed before `i` took a word spacing difference.
@@ -907,7 +911,7 @@ function matchPlan(src: QuoteSource, plan: Plan): PlanMatch {
     const hay = gap ? s.key.slice(0, Math.min(s.key.length, lastStart + piece.key.length)) : s.key;
     for (let h = hay.indexOf(piece.key, from); h !== -1; h = hay.indexOf(piece.key, h + 1)) {
       if (--budget < 0) return false;
-      const at = placeAt(src, piece, h, together, noteSpacing);
+      const at = placeAt(src, piece, h, noteSpacing);
       if (!at) continue;
       const [first, last, slips] = at;
       if (!gap && plan.lead && !edgeFits(src, first, -1, plan.lead)) continue;

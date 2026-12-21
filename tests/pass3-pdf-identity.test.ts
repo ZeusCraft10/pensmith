@@ -38,6 +38,7 @@ import { _resetWarnedForTest } from '../bin/lib/http.js';
 import { escapeRe } from '../bin/lib/citation-grammar.js';
 import { pdfIdentity } from '../bin/lib/source-hydrate.js';
 import { listOaPdfs, showPass3, useMockRegistries, withPublicDns } from './lib/mock-registries.js';
+import { opening } from './lib/pdf-openings.js';
 import { textPdf } from './lib/pdf-fixture.js';
 import { verifySection } from './lib/verify-cli.js';
 
@@ -735,13 +736,6 @@ test('pass 3: a PDF only suspected of being the work is passed over for one that
 // citation line above the title, a title over five lines, a label, a title
 // and byline whose words pdf.js runs together, an ICLR header. Each is its
 // own work's PDF, so a sentence of it is OK and a made-up one is NOT_FOUND.
-interface Opening {
-  work: { title: string; families: string[]; doi?: string; arxiv?: string };
-  lines: string[];
-}
-const opening = (name: string): Opening =>
-  JSON.parse(readFileSync(fileURLToPath(new URL(`./fixtures/pdf-openings/${name}.json`, import.meta.url)), 'utf8')) as Opening;
-
 const REAL_FIRST_PAGES: Array<{ name: string; says?: string; madeUp: string }> = [
   {
     name: 'acp-19-3515-2019',

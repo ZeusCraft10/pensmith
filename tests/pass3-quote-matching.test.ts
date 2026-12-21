@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { RUN_TOGETHER, matchQuote, prepareSource, runsTogether, wordLengths } from '../bin/lib/verify/quote-match.js';
 import { extractPdfText } from '../bin/lib/pdf-text.js';
 import { LIGATURE_SPLIT_LINES } from './lib/ligature-split-lines.js';
+import { opening } from './lib/pdf-openings.js';
 
 // The verdict Pass 3 gives once it has the source's text (runPass3 calls matchQuote).
 const verdict = (quote: string, source: string): string => (matchQuote(quote, source).found ? 'OK' : 'NOT_FOUND');
@@ -643,8 +644,7 @@ test('quotations of a real PDF, which pdf.js extracts with words run together an
 // ("Trillionsof microbessuchasbacteria"). The abstract of PLoS ONE 17(4),
 // e0264556 (Yadav et al., 2022, CC0) is that text as extracted; the other
 // openings and the two arXiv PDFs are prose.
-const openingLines = (name: string): string[] =>
-  (JSON.parse(readFileSync(fileURLToPath(new URL(`./fixtures/pdf-openings/${name}.json`, import.meta.url)), 'utf8')) as { lines: string[] }).lines;
+const openingLines = (name: string): string[] => opening(name).lines;
 const GLUED = openingLines('pone-0264556').join('\n');
 const GLUED_QUOTE = 'Trillions of microbes such as bacteria, fungi, and viruses exist in the healthy human gut microbiome';
 const PROSE_OPENINGS = ['acp-19-3515-2019', 'se-10-1685-2019', 'fphys-2022-982537', 's41598-021-84393-5', 'arxiv-1812.00332'];
