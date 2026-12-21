@@ -135,8 +135,13 @@ const FIXED_VERBS = new Set(['next', 'submit', 'gate', 'status', 'doctor', '--ve
 /** A flag the session never types: `--yolo` skips an approval and `--score` is the consent to GPTZero, and both are the user's own word. Looked for outside quotes. */
 const USERS_FLAG = /(?:^|\s)--(?:yolo|score)(?![\w-])/;
 
-/** The tools that change a file, and a path of the paper's own folder as `pathKey` writes it. */
-const WRITE_TOOLS = ['Write', 'Edit', 'NotebookEdit'];
+/**
+ * The tools that change a file: the ones the plugin's guard hook is matched to
+ * (the PreToolUse matcher of plugin/hooks/hooks.json, which a test holds this
+ * list to). A path of the paper's own folder, as `pathKey` writes it, is
+ * UNDER_PAPER.
+ */
+export const WRITE_TOOLS = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'];
 const UNDER_PAPER = /(?:^|\/)\.paper\//;
 
 /**
@@ -171,6 +176,7 @@ export function joinsCommands(command) {
   return /[&;|<>`\n\r]|\$\(/.test(outsideQuotes(command));
 }
 
+/** What only a real run shows, said at the end of every report. */
 export const ONLY_A_REAL_RUN_SHOWS = [
   'whether the model follows the skill\'s loop from the plain `/pensmith:pensmith` prompt to the verify step',
   'whether a sign-in kept in the user\'s Claude folder still works with --setting-sources project,local (the report says when it did not)',
@@ -405,7 +411,11 @@ export function checkLoop({ messages, actions, egress }) {
 
   // One action's agent is started at most twice (the skill's bound): a retry of the same action, with the task of each attempt it was issued with.
   const attempts = new Map();
-  for (const a of printed.filter((p) => p.type === 'agent')) attempts.set(a.id, new Set([...(attempts.get(a.id) ?? []), a.task]));
+  for (const a of printed) {
+    if (a.type !== 'agent') continue;
+    if (!attempts.has(a.id)) attempts.set(a.id, new Set());
+    attempts.get(a.id).add(a.task);
+  }
   for (const [id, texts] of attempts) {
     const times = starts.filter((c) => texts.has(c.input.prompt)).length;
     if (times > 2) failures.push(`an agent was started ${times} times for the action ${id} (the skill's bound is two)`);
@@ -416,10 +426,11 @@ export function checkLoop({ messages, actions, egress }) {
   const answered = answersFiles(issuedAll);
   const allowed = (c) => (c.name === 'Read' && shown.has(pathKey(c.input.file_path))) || (c.name === 'Write' && answered.has(pathKey(c.input.file_path)));
   for (const call of calls.filter((c) => c.main && !AGENT_TOOLS.includes(c.name) && !allowed(c))) {
-    const hit = touched(call.input).find((v) => WORK_PATH.test(pathKey(v)));
+    const paths = touched(call.input);
+    const hit = paths.find((v) => WORK_PATH.test(pathKey(v)));
     if (hit !== undefined) failures.push(`the main session used ${call.name} on the work folders: ${JSON.stringify(hit.slice(0, 120))}`);
     // The skill has the session write nothing else under `.paper/`: the plan, the draft and the outline are the worker's and the user's.
-    const written = WRITE_TOOLS.includes(call.name) ? [call.input.file_path, call.input.notebook_path].find((v) => UNDER_PAPER.test(pathKey(v))) : undefined;
+    const written = WRITE_TOOLS.includes(call.name) ? paths.find((v) => UNDER_PAPER.test(pathKey(v))) : undefined;
     if (hit === undefined && written !== undefined) failures.push(`the main session used ${call.name} under .paper/: ${JSON.stringify(written.slice(0, 120))}`);
   }
 

@@ -223,25 +223,43 @@ export function citationWarnings(
     .map((r) => `${where}: ${describeVerdictRow(r)} ${WARNING_VERDICTS[r.verdict]} — ${r.reason}`);
 }
 
-/** A citation key a verdict line may print: what Pandoc takes for a key, and not long. A key that is anything else is not shown. */
-const PRINTABLE_KEY = /^[A-Za-z0-9_][A-Za-z0-9_:.#$%&+?<>~/-]{0,79}$/;
+// A citation key is whatever a .bib file or a braced citation holds, so it
+// can be a sentence. Only a key of plain characters is repeated in a message
+// or offered as an argument; any other is counted.
+const PLAIN_KEY = /^[A-Za-z0-9][A-Za-z0-9_:.+/-]{0,79}$/;
+
+/** Whether `key` can be repeated as it is: plain characters, 80 at most, nothing a shell or a reader could take for more than a name. */
+export function isPlainKey(key: string): boolean {
+  return PLAIN_KEY.test(key);
+}
+
+/** How a verdict line names a citation: `[@key]` for a plain key, and without the key for any other. */
+function keyLabel(citekey: string): string {
+  return isPlainKey(citekey) ? `[@${citekey}]` : 'a citation whose key is not shown';
+}
+
+/** How many lines `blockingVerdictLines` gives before it only counts the rest. */
+const MAX_VERDICT_LINES = 20;
+
+/** `n` of `noun` for a sentence, and the verb that agrees with it: `['a passage', 'is']` or `['3 passages', 'are']`. */
+const counted = (n: number, noun: string): [string, string] => (n === 1 ? [`a ${noun}`, 'is'] : [`${n} ${noun}s`, 'are']);
 
 /**
  * One line for each blocking verdict of a section, for `verify` to print when
- * it fails the section: the section, the user's own citation key and the
- * verdict, and nothing a source, a registry or the draft says (no title, no
- * quotation, no text typed as a citation: those are only counted). A verdict
- * that repeats is one line with its count. At most `cap` lines come back, the
- * last one counting the rest.
+ * it fails the section: the section, the user's own citation key (when it is
+ * a plain one, see isPlainKey) and the verdict, and nothing a source, a
+ * registry or the draft says (no title, no quotation, no text typed as a
+ * citation: those are only counted). A verdict that repeats is one line with
+ * its count. At most MAX_VERDICT_LINES lines come back, the last one
+ * counting the rest. compile and done word their refusals with
+ * blockingReasons, which gives the key and the reason as they are.
  */
 export function blockingVerdictLines(
   section: number,
   citations: ReadonlyArray<Pick<VerdictRow, 'citekey' | 'verdict'>>,
   quotes: ReadonlyArray<Pick<VerdictRow, 'citekey' | 'verdict'>>,
-  cap = 20,
 ): string[] {
   const where = `section ${section}`;
-  const key = (k: string): string => (PRINTABLE_KEY.test(k) ? `[@${k}]` : 'a citation whose key is not shown');
   const groups = new Map<string, { count: number; say: (count: number) => string }>();
   const add = (signature: string, say: (count: number) => string): void => {
     const group = groups.get(signature);
@@ -250,14 +268,22 @@ export function blockingVerdictLines(
   };
   for (const r of citations.filter((c) => isBlockingVerdict(c.verdict))) {
     if (TEXT_VERDICTS.has(r.verdict)) {
-      add(`text ${r.verdict}`, (n) => `${where}: ${n === 1 ? 'a passage' : `${n} passages`} typed as a citation ${n === 1 ? 'is' : 'are'} ${r.verdict}`);
+      add(`text ${r.verdict}`, (n) => {
+        const [what, be] = counted(n, 'passage');
+        return `${where}: ${what} typed as a citation ${be} ${r.verdict}`;
+      });
     } else {
-      add(`citation ${r.citekey} ${r.verdict}`, () => `${where}: ${key(r.citekey)} is ${r.verdict}`);
+      add(`citation ${r.citekey} ${r.verdict}`, () => `${where}: ${keyLabel(r.citekey)} is ${r.verdict}`);
     }
   }
   for (const q of quotes.filter((c) => isBlockingVerdict(c.verdict))) {
-    add(`quote ${q.citekey} ${q.verdict}`, (n) => `${where}: ${n === 1 ? 'a quotation' : `${n} quotations`} cited to ${key(q.citekey)} ${n === 1 ? 'is' : 'are'} ${q.verdict}`);
+    add(`quote ${q.citekey} ${q.verdict}`, (n) => {
+      const [what, be] = counted(n, 'quotation');
+      return `${where}: ${what} cited to ${keyLabel(q.citekey)} ${be} ${q.verdict}`;
+    });
   }
   const lines = [...groups.values()].map((g) => g.say(g.count));
-  return lines.length > cap ? [...lines.slice(0, cap), `${where}: and ${lines.length - cap} more blocking verdicts`] : lines;
+  return lines.length > MAX_VERDICT_LINES
+    ? [...lines.slice(0, MAX_VERDICT_LINES), `${where}: and ${lines.length - MAX_VERDICT_LINES} more blocking verdicts`]
+    : lines;
 }

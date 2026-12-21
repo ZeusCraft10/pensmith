@@ -42,6 +42,7 @@ export type Line = Record<string, unknown>;
 export interface E2eScript {
   LATER_CASES: string[];
   PROVIDER_KEY_VARS: string[];
+  WRITE_TOOLS: string[];
   checkLoop(input: { messages: Line[]; actions: Line[] | null; egress: Line[] | null }): { failures: string[]; warnings: string[]; facts: Record<string, unknown> };
   checkRecording(dir: string): { failures: string[]; warnings: string[]; facts: Record<string, unknown> };
   engineCommandFor(pluginDir: string): string;

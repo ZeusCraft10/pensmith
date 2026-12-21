@@ -127,25 +127,18 @@ export function followUpTable(body: string = readSkill().body): Record<string, s
 }
 
 /**
- * How the skill writes the option the user chose in the command that answers a
- * question: the example command it shows (one option, in single quotes) and
- * the spelling it gives for an apostrophe inside the quotes. Both are read from
- * the skill's own code spans, so a skill that stops saying how fails the
- * tests that build the command from it.
+ * The command line, as text, that the skill writes to answer the question
+ * `ref` with the option `label`: its example (one option, in single quotes)
+ * with the ref and the label put in, and an apostrophe in the label spelled as
+ * the skill spells it. Both are read from the skill's own code spans, so a
+ * skill that stops saying how fails the tests that build the command from it.
  */
-export function gateLabelRule(body: string = readSkill().body): { example: string; apostrophe: string } {
-  const spans = codeSpans(body);
+export function gateAnswerText(ref: string, label: string): string {
+  const spans = codeSpans(readSkill().body);
   const example = spans.find((s) => /^pensmith gate answer <ref> '[^']+'$/.test(s));
   assert.ok(example, "SKILL.md shows the command that answers a question with the option as one argument in single quotes, as `pensmith gate answer <ref> 'Keep recommended'`");
-  const apostrophe = spans.find((s) => s === "'\\''");
-  assert.ok(apostrophe, "SKILL.md spells an apostrophe inside the quotes as `'\\''`");
-  return { example, apostrophe };
-}
-
-/** The command line, as text, that the skill writes to answer the question `ref` with the option `label`: its example with the ref and the label put in. */
-export function gateAnswerText(ref: string, label: string, body?: string): string {
-  const { example, apostrophe } = gateLabelRule(body);
-  return example.replace('<ref>', () => ref).replace(/'[^']+'$/, () => `'${label.split("'").join(apostrophe)}'`);
+  assert.ok(spans.includes("'\\''"), "SKILL.md spells an apostrophe inside the quotes as `'\\''`");
+  return example.replace('<ref>', () => ref).replace(/'[^']+'$/, () => `'${label.split("'").join("'\\''")}'`);
 }
 
 /** The arguments a POSIX shell makes of `text` (what follows the command's name), by running it as the argument words of `printf`. */
@@ -160,7 +153,7 @@ export function shellSplit(text: string): string[] {
  * as text the way the skill says and split by a shell, and anything else is
  * as it is.
  */
-export function throughTheShell(args: string[], body?: string): string[] {
+export function throughTheShell(args: string[]): string[] {
   if (args.length !== 4 || args[0] !== 'gate' || args[1] !== 'answer') return args;
-  return shellSplit(gateAnswerText(args[2]!, args[3]!, body).slice(`${SHORTHAND} `.length));
+  return shellSplit(gateAnswerText(args[2]!, args[3]!).slice(`${SHORTHAND} `.length));
 }

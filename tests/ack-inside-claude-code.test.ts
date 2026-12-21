@@ -11,14 +11,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { INSIDE_CLAUDE_CODE } from './lib/cli-env.js';
 import { runCli } from './lib/export-fixture.js';
-import { citingDraft, verifySection } from './lib/verify-cli.js';
-
-const WAKEFIELD_BIB =
-  '@article{wakefield1998,\n  title = {Ileal-lymphoid-nodular hyperplasia, non-specific colitis, and pervasive developmental disorder in children},\n' +
-  '  author = {Wakefield, A. J. and Murch, S. H. and Anthony, A. and Linnell, J. and Casson, D. M. and Malik, M. and ' +
-  'Berelowitz, M. and Dhillon, A. P. and Thomson, M. A. and Harvey, P. and Valentine, A. and Davies, S. E. and Walker-Smith, J. A.},\n' +
-  '  journal = {The Lancet},\n  volume = {351},\n  pages = {637--641},\n  year = {1998},\n  doi = {10.1016/S0140-6736(97)11096-0}\n}\n';
+import { citingDraft, verifySection, WAKEFIELD_BIB } from './lib/verify-cli.js';
 
 const REASON = 'This section is about the retraction itself.';
 const ACK = ['ack', '1', 'wakefield1998', '--reason', REASON];
@@ -37,7 +32,7 @@ function retractedSection(): { root: string; ackFile: string; approvals: string 
 
 test('ack inside Claude Code refuses and names the terminal: exit 2, no acknowledgement, no approval', () => {
   const { root, ackFile, approvals } = retractedSection();
-  for (const host of [{ CLAUDECODE: '1' }, { CLAUDE_CODE_CHILD_SESSION: '1' }]) {
+  for (const host of [INSIDE_CLAUDE_CODE, { CLAUDE_CODE_CHILD_SESSION: '1' }]) {
     const r = runCli(ACK, root, host);
     const said = r.stdout + r.stderr;
     assert.equal(r.status, 2, said);
@@ -51,7 +46,7 @@ test('ack inside Claude Code refuses and names the terminal: exit 2, no acknowle
 
 test('ack inside Claude Code refuses before it reads anything: a section never verified gets the same refusal', () => {
   const { root } = retractedSection();
-  const r = runCli(['ack', '2', 'nothing', '--reason', 'x'], root, { CLAUDECODE: '1' });
+  const r = runCli(['ack', '2', 'nothing', '--reason', 'x'], root, INSIDE_CLAUDE_CODE);
   assert.equal(r.status, 2, r.stdout + r.stderr);
   assert.match(r.stderr, /terminal that Claude Code did not start/);
   assert.doesNotMatch(r.stderr, /has not been verified|not in the outline/);

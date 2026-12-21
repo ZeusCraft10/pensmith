@@ -41,7 +41,7 @@ import { insideClaudeCode, refuseInsideClaudeCode, TAKES_NEXT_STEP } from '../li
 import { EXIT_ERROR, EXIT_REFUSED } from '../lib/exit-codes.js';
 import { parseSectionNumber } from '../lib/section-slug.js';
 import { TARGETED_FLAGS, typedTargetFlags } from '../lib/verbs.js';
-import { isPlainKey } from '../lib/actions/attention.js';
+import { isPlainKey } from '../lib/verify/verdict-rows.js';
 import { issueResolved, type TargetedRequest } from '../lib/actions/resolve.js';
 import { ActionLogError, recordIssued } from '../lib/actions/trace.js';
 import { EnvelopeSchema, PROTOCOL, type Envelope } from '../lib/actions/types.js';

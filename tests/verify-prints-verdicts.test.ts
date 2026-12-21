@@ -13,13 +13,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { runCli } from './lib/export-fixture.js';
-import { citingDraft, corpusEntries, FABRICATED_BIB, FABRICATED_QUOTE, verifySection, VISIBLE_ISLANDS_BIB, writtenSection } from './lib/verify-cli.js';
-
-const WAKEFIELD_BIB =
-  '@article{wakefield1998,\n  title = {Ileal-lymphoid-nodular hyperplasia, non-specific colitis, and pervasive developmental disorder in children},\n' +
-  '  author = {Wakefield, A. J. and Murch, S. H. and Anthony, A. and Linnell, J. and Casson, D. M. and Malik, M. and ' +
-  'Berelowitz, M. and Dhillon, A. P. and Thomson, M. A. and Harvey, P. and Valentine, A. and Davies, S. E. and Walker-Smith, J. A.},\n' +
-  '  journal = {The Lancet},\n  volume = {351},\n  pages = {637--641},\n  year = {1998},\n  doi = {10.1016/S0140-6736(97)11096-0}\n}\n';
+import { citingDraft, corpusEntries, FABRICATED_BIB, FABRICATED_QUOTE, verifySection, VISIBLE_ISLANDS_BIB, WAKEFIELD_BIB, writtenSection } from './lib/verify-cli.js';
 
 /** The lines verify printed on stdout after the one that names the report. */
 function verdictLines(stdout: string): string[] {

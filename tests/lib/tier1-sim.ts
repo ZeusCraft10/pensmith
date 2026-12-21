@@ -196,9 +196,8 @@ export function playTier1(root: string, { model, answer: pick, say, until, maxSt
     const args = followUp(action, label);
     assert.ok(args, `a ${action.type} action is followed by no command`);
     // The answer to a question is written as the skill says to write it, as a line of text, and split by a shell, which is how the engine receives it.
-    const typed = throughTheShell(args);
-    assert.deepEqual(typed, args, `the line the skill writes for ${args.join(' ')} reaches the engine as other arguments`);
-    return run(entry, typed);
+    assert.deepEqual(throughTheShell(args), args, `the line the skill writes for ${args.join(' ')} reaches the engine as other arguments`);
+    return run(entry, args);
   };
   // The ids of the questions put to the user since the last model step: one asked again with no step between settled nothing.
   const asked = new Set<string>();

@@ -728,9 +728,7 @@ export const doneCommand = defineCommand({
   async run({ args }) {
     const paperRoot = projectRoot();
     const draftPath = join(paperDir(paperRoot), 'DRAFT.md');
-    // A --yolo on the command line is the user's own only in a terminal. Inside
-    // Claude Code the session types the command line, so the flag there does
-    // not skip the export confirmation: the question stays for a terminal.
+    // --yolo counts only when the user typed it (typedByUser): the export confirmation stays for a terminal.
     const yolo = typedByUser(args.yolo === true);
 
     const draftBytes = readFileOrNullSync(draftPath);

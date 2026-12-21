@@ -102,8 +102,7 @@ export const sketchCommand = defineCommand({
     //     (test seam) wins; --yolo skips the prompt; at a terminal ask();
     //     without one report the decision (exit 3). On decline: print +
     //     return WITHOUT creating ANY state (no-advance).
-    // A --yolo on the command line is the user's own only in a terminal; inside
-    // Claude Code the session types it, and the go-ahead stays the user's.
+    // --yolo counts only when the user typed it (typedByUser).
     const yolo = typedByUser(args.yolo === true);
     let proceed: boolean;
     if (typeof args.confirm === 'boolean') {
