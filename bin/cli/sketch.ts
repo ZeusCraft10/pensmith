@@ -30,6 +30,7 @@ import { ask, canAskInTerminal, confirmOrNo } from '../lib/prompts.js';
 import { dispatchVerb, type GlobalFlags } from '../pensmith.js';
 import type { Ux02Verb } from '../lib/verbs.js';
 import { EXIT_NEEDS_ANSWER } from '../lib/exit-codes.js';
+import { typedByUser } from '../lib/host.js';
 
 /** Dispatcher seam — matches the dispatchVerb signature the tests spy on. */
 type Dispatcher = (
@@ -101,10 +102,13 @@ export const sketchCommand = defineCommand({
     //     (test seam) wins; --yolo skips the prompt; at a terminal ask();
     //     without one report the decision (exit 3). On decline: print +
     //     return WITHOUT creating ANY state (no-advance).
+    // A --yolo on the command line is the user's own only in a terminal; inside
+    // Claude Code the session types it, and the go-ahead stays the user's.
+    const yolo = typedByUser(args.yolo === true);
     let proceed: boolean;
     if (typeof args.confirm === 'boolean') {
       proceed = args.confirm;
-    } else if (args.yolo === true) {
+    } else if (yolo) {
       proceed = true;
     } else if (!terminal) {
       return reportPending({
@@ -144,7 +148,7 @@ export const sketchCommand = defineCommand({
 
     await dispatch('new', {
       args: { thesis: synthesized },
-      globalFlags: { yolo: args.yolo === true },
+      globalFlags: { yolo },
     });
 
     return { ok: true, thesis: synthesized };
