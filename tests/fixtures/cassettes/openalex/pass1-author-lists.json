@@ -62,6 +62,21 @@
   {
     "scope": "https://api.openalex.org",
     "method": "GET",
+    "path": "/works/doi:10.48550/arxiv.1104.0326?select=id,doi,title,is_retracted",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W2150178451",
+      "doi": "https://doi.org/10.1038/ncomms1472",
+      "title": "Measurement of the inelastic proton–proton cross-section at √s=7 TeV with the ATLAS detector",
+      "is_retracted": false
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
     "path": "/works/doi:10.1038/455001a?select=id,doi,title,is_retracted",
     "status": 200,
     "response": {

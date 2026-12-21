@@ -880,6 +880,67 @@ test('authors: a record that has no authors of its own can be given another regi
   assert.doesNotMatch(wrong.problems.join('; '), /Crossref lists/);
 });
 
+// A record that lists only groups: arXiv gives "The ATLAS Collaboration" for the
+// ATLAS paper, and Crossref gives "CMS Collaboration" and "LHCb Collaboration"
+// for theirs. No person is listed, so a person the entry names first cannot be
+// compared with one, and an entry that ends in "others", or that names the
+// collaboration in a field of its own, is the way such a paper is cited.
+test('authors: a record that lists only groups does not refuse a first author who ends in "others" or whose collaboration it lists', () => {
+  const title = 'Measurement of the inelastic proton-proton cross-section with the ATLAS detector';
+  const arxiv = record({ registry: 'arXiv', title, authors: names({ text: ' The ATLAS Collaboration' }) });
+  const aad = names({ family: 'Aad', given: 'Georges' });
+  const others = names({ family: 'Aad', given: 'Georges' }, { family: 'others' });
+
+  const withOthers = matchWork({ title, authors: others }, arxiv);
+  assert.ok(withOthers.ok, withOthers.problems.join('; '));
+  assert.match(withOthers.notes.join(' '), /arXiv lists only groups \(The ATLAS Collaboration\), so first author Aad was not compared/);
+  assert.equal(withOthers.authorScore, null, 'no author was compared with anyone');
+
+  const withField = matchWork({ title, authors: aad, collaboration: 'ATLAS' }, arxiv);
+  assert.ok(withField.ok, withField.problems.join('; '));
+  assert.equal(withField.authorScore, 1, 'the collaboration the entry names is an author the record lists');
+  for (const c of ['ATLAS', 'ATLAS Collaboration', 'The ATLAS Collaboration', 'the ATLAS collaboration']) {
+    assert.ok(matchWork({ title, authors: aad, collaboration: c }, arxiv).ok, c);
+  }
+  // "et al." as citation-js reads it: a particle "et" and a family "al.".
+  assert.ok(matchWork({ title, authors: names({ family: 'Aad', given: 'Georges' }, { family: 'al.', particle: 'et' }) }, arxiv).ok);
+  assert.ok(matchWork({ title, authors: names({ family: 'Aad', given: 'Georges' }, { text: 'et al.' }) }, arxiv).ok);
+
+  // The people the entry names after the first are still checked: the record lists none of them.
+  const more = matchWork({ title, authors: names({ family: 'Aad', given: 'Georges' }, { family: 'Smith', given: 'John' }, { family: 'others' }) }, arxiv);
+  assert.ok(!more.ok);
+  assert.match(more.problems.join('; '), /Smith is not an author of this work in arXiv/);
+  // A group as the first author is compared as it always was, and the collaboration field adds nothing to the count.
+  const group = matchWork({ title, authors: [{ literal: 'ATLAS Collaboration' }, ...names({ family: 'Smith', given: 'John' })], collaboration: 'ATLAS' }, arxiv);
+  assert.equal(group.authorScore, 0.5, 'the group matched and the person did not');
+});
+
+test('authors: a person is still refused against a record of groups unless the entry says it is a truncated list or names the collaboration', () => {
+  const title = 'Measurement of the inelastic proton-proton cross-section with the ATLAS detector';
+  const arxiv = record({ registry: 'arXiv', title, authors: names({ text: ' The ATLAS Collaboration' }) });
+  const smith = names({ family: 'Smith', given: 'John' });
+  const refused = (claimed: ClaimedWork): string => {
+    const m = matchWork(claimed, arxiv);
+    assert.ok(!m.ok, `${JSON.stringify(claimed.authors)} ${claimed.collaboration ?? ''}`);
+    return m.problems.join('; ');
+  };
+  assert.match(refused({ title, authors: smith }), /first author Smith is not the first author arXiv lists \(The ATLAS Collaboration\)/);
+  // A collaboration field that names another group is no evidence for it.
+  refused({ title, authors: smith, collaboration: 'CMS' });
+  refused({ title, authors: smith, collaboration: 'LHCb Collaboration' });
+  // A field that holds only the word every such name ends in names no group.
+  refused({ title, authors: smith, collaboration: 'Collaboration' });
+  refused({ title, authors: smith, collaboration: '  ' });
+  // Nor does "others" make a person the author of a work whose record lists people who are not them.
+  const people = record({ registry: 'Crossref', title, authors: names({ family: 'Aad', given: 'G.' }, { family: 'Abbott', given: 'B.' }) });
+  const m = matchWork({ title, authors: names({ family: 'Smith', given: 'John' }, { family: 'others' }), collaboration: 'ATLAS' }, people);
+  assert.ok(!m.ok, 'a record that lists people is compared with them');
+  // A record that lists the group, then people, compares the person as before.
+  const mixed = record({ title, authors: [{ literal: 'The ATLAS Collaboration' }, ...people.authors] });
+  assert.ok(matchWork({ title, authors: names({ family: 'Aad', given: 'Georges' }, { family: 'others' }) }, mixed).ok);
+  assert.ok(!matchWork({ title, authors: names({ family: 'Smith', given: 'John' }, { family: 'others' }) }, mixed).ok);
+});
+
 test('year: within one year of a year the record gives', () => {
   const base = { title: 'A study', authors: names({ family: 'Doe', given: 'J.' }) };
   const rec = record({ title: 'A study', authors: names({ family: 'Doe', given: 'Jane' }), years: [2019, 2020] });

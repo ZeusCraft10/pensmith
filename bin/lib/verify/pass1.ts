@@ -347,6 +347,8 @@ async function verdictForCitekey(
     return result(ck, 'FABRICATED', 'citekey not in .paper/CITATIONS.bib (drafter invented)');
   }
   const work = claimedWork(claimed);
+  const collaboration = fields?.['collaboration']?.trim();
+  if (collaboration) work.collaboration = collaboration;
   if (!work.title || work.authors.length === 0) {
     return result(ck, 'MIS-CITED', 'claimed citation metadata incomplete (empty title or no authors)');
   }
