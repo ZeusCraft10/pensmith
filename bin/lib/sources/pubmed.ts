@@ -68,19 +68,45 @@ function parseYear(pubdate: string | undefined): number | undefined {
 const FORMULA_MARKER = /\s*\[Formula: see text\](?=\.?$)/;
 
 /**
- * The article's title as PubMed prints it, without the marker of a formula.
- * An article not in English has PubMed's English translation in brackets in
- * its place ("[Validation of SHI Claims Data …]."): when it also has the title
- * the article was published under, that is the title and the translation is
- * kept as an alternative one; otherwise the translation is all there is, and
- * its brackets are PubMed's sign of a translation, not part of the title.
+ * The text and the closing full stop of a title that is wholly one bracketed
+ * phrase, which is PubMed's sign of a translation ("[State of …]."), or null.
+ * The opening bracket must close at the title's last bracket: "[18F]FDG uptake
+ * in tumours [corrected]." starts and ends with a bracket and is no translation,
+ * and neither is a title that is only the marker of a formula.
  */
-function titlesOf(rec: PubmedRecord): { title: string; translation?: string } {
+function bracketedTranslation(printed: string): { text: string; stop: string } | null {
+  const m = /^(\[[\s\S]+\])(\.?)$/.exec(printed);
+  if (!m) return null;
+  const whole = m[1]!;
+  let depth = 0;
+  for (let i = 0; i < whole.length; i++) {
+    if (whole[i] === '[') depth++;
+    else if (whole[i] === ']' && --depth === 0 && i < whole.length - 1) return null;
+  }
+  const text = whole.slice(1, -1).trim();
+  if (depth !== 0 || !/[\p{L}\p{N}]/u.test(text) || /^Formula: see text$/i.test(text)) return null;
+  return { text, stop: m[2]! };
+}
+
+/**
+ * The article's title without the marker of a formula, and the other titles
+ * Pass 1 accepts for it (`alternatives`). An article not in English has
+ * PubMed's English translation in brackets in its place ("[Validation of SHI
+ * Claims Data …]."): when it also has the title the article was published
+ * under, that is the title and the translation an alternative one; otherwise the
+ * translation is all there is, and its brackets are PubMed's, not the title's.
+ * A title the marker was taken from stays an alternative as PubMed prints it,
+ * since a PubMed export holds it that way and PubMed is the registry such an
+ * entry is checked against.
+ */
+function titlesOf(rec: PubmedRecord): { title: string; alternatives: string[] } {
   const printed = String(rec.title ?? '').trim();
   const own = String(rec.vernaculartitle ?? '').trim();
-  const translated = /^\[([\s\S]+)\](\.?)$/.exec(printed);
-  if (translated && own) return { title: withoutFormulaMarker(own), translation: translated[1]!.trim() };
-  return { title: withoutFormulaMarker(translated ? `${translated[1]!.trim()}${translated[2]}` : printed) };
+  const translated = bracketedTranslation(printed);
+  const read = translated && own ? own : translated ? `${translated.text}${translated.stop}` : printed;
+  const title = withoutFormulaMarker(read);
+  const alternatives = [...(translated && own ? [translated.text] : []), ...(title !== read ? [read] : [])];
+  return { title, alternatives };
 }
 
 /** `title` without a trailing formula marker, unless that leaves no word. */
@@ -221,13 +247,13 @@ export async function lookupPmid(pmid: string): Promise<Lookup> {
     const rec = recordsFromEsummary(body, [pmid])[0];
     if (rec?.error) return { kind: 'not_found', registry: 'PubMed', authoritative: true };
     if (!rec) return null;
-    const { title, translation } = titlesOf(rec);
+    const { title, alternatives } = titlesOf(rec);
     if (!title) return null;
     const years = [parseYear(rec.pubdate), parseYear(rec.epubdate)].filter((y): y is number => y !== undefined);
     const record: WorkRecord = {
       registry: 'PubMed',
       title,
-      ...(translation ? { altTitles: [translation] } : {}),
+      ...(alternatives.length > 0 ? { altTitles: alternatives } : {}),
       authors: (rec.authors ?? []).map(pubmedName).filter((n): n is WorkName => n !== null),
       years: [...new Set(years)],
       venues: [rec.fulljournalname, rec.source].filter((v): v is string => typeof v === 'string' && v.trim() !== ''),
