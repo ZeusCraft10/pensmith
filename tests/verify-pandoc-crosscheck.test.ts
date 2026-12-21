@@ -1266,6 +1266,10 @@ const IDENTIFIER_LINKS_PRINTED: ReadonlyArray<readonly [string, string]> = [
   ['arxiv.org/abs/2401.00001', 'arxiv.org/abs/2401.00001'],
   ['pubmed.ncbi.nlm.nih.gov/12345678', 'pubmed.ncbi.nlm.nih.gov/12345678'],
   ['[the survey](https://link.springer.com/article/10.1234/fake.5678)', 'https://link.springer.com/article/10.1234/fake.5678'],
+  ['https://link.springer.com//article//10.1234/fake.5678', 'https://link.springer.com//article//10.1234/fake.5678'],
+  ['https://link.springer.com/content/pdf/10.1007%2Fs00123-020-01234-5.pdf', 'https://link.springer.com/content/pdf/10.1007%2Fs00123-020-01234-5.pdf'],
+  ['[the survey](https://link.springer.com/content/pdf/10.1007%2Fs00123-020-01234-5.pdf)', 'https://link.springer.com/content/pdf/10.1007%2Fs00123-020-01234-5.pdf'],
+  ['https://example.org/lookup?doi=10.1234%2Ffake', '10.1234%2Ffake'],
 ];
 
 test('cross-check: through the real verify, a link to an identifier on any host is one RAW_CITATION row, read from the draft and from the text Pandoc prints', needsTool('pandoc'), () => {

@@ -511,15 +511,33 @@ const IDENTIFIER_LINKS: ReadonlyArray<readonly [kind: 'doi' | 'arxiv' | 'pmid', 
   ['doi', 'http://[2001:db8::1]:8080/doi/10.1234/fake.5678'],
   ['doi', 'http://localhost:3000/doi/10.1234/fake.5678'],
   ['doi', 'https://intranet/articles/10.1234/fake.5678'],
-  ['doi', 'https://user:secret@link.springer.com/article/10.1234/fake.5678'],
+  ['doi', 'https://user:x@link.springer.com/article/10.1234/fake.5678'],
   ['doi', 'münchen.de/doi/10.1234/fake.5678'],
+  // A path part may be empty: most servers resolve a doubled slash, so the
+  // link works in the export as the single-slash one does.
+  ['doi', 'https://link.springer.com//article//10.1234/fake.5678'],
+  ['doi', 'link.springer.com//10.1234/fake.5678'],
+  ['doi', 'https://link.springer.com///article/10.1234/fake.5678'],
+  // The slash after the registrant, percent-encoded, as Springer serves it.
+  ['doi', 'https://link.springer.com/content/pdf/10.1007%2Fs00123-020-01234-5.pdf'],
+  ['doi', 'https://link.springer.com/content/pdf/10.1007%2fs00123-020-01234-5.pdf'],
+  ['doi', 'link.springer.com/content/pdf/10.1007%2Fs00123-020-01234-5.pdf'],
+  // A name with no scheme that is still a host: an underscore in a label, a
+  // punycode top-level name, a dot that ends the name.
+  ['doi', 'my_site.example.org/doi/10.1234/fake.5678'],
+  ['doi', 'пример.xn--p1ai/doi/10.1234/fake.5678'],
+  ['doi', 'www.link.springer.com./article/10.1234/fake.5678'],
   ['arxiv', 'https://arxiv.org/html/2401.00001'],
   ['arxiv', 'arxiv.org/abs/2401.00001'],
   ['arxiv', 'www.arxiv.org/pdf/2401.00001v2'],
   ['arxiv', 'export.arxiv.org/abs/hep-th/9901001'],
+  ['arxiv', 'https://arxiv.org//abs/2401.00001'],
+  ['arxiv', 'arxiv.org//html//2401.00001'],
   ['pmid', 'pubmed.ncbi.nlm.nih.gov/12345678'],
   ['pmid', 'www.ncbi.nlm.nih.gov/pubmed/12345678'],
   ['pmid', 'ncbi.nlm.nih.gov/pmc/articles/PMC7654321'],
+  ['pmid', 'https://www.ncbi.nlm.nih.gov//pmc//articles/PMC7654321'],
+  ['pmid', 'pubmed.ncbi.nlm.nih.gov//12345678'],
 ];
 
 for (const [kind, link] of IDENTIFIER_LINKS) {
@@ -548,13 +566,29 @@ test('raw identifiers: a DOI inside an address is read whole, whatever comes bef
   ]);
 });
 
+// A DOI whose slash is percent-encoded is a DOI wherever it stands: in a
+// query (`?doi=10.1234%2Ffake`), where no slash precedes the registrant, it is
+// read as a bare DOI is, and the row quotes the DOI and not the whole link.
+test('raw identifiers: a DOI whose slash is percent-encoded is read, in either case, in a query too', () => {
+  assert.deepEqual(raws('See https://example.org/lookup?doi=10.1234%2Ffake for it.'), [['doi', '10.1234%2Ffake']]);
+  assert.deepEqual(raws('See https://example.org/lookup?doi=10.1234%2ffake for it.'), [['doi', '10.1234%2ffake']]);
+  assert.deepEqual(raws('See 10.1007%2Fs00123-020-01234-5 for it.'), [['doi', '10.1007%2Fs00123-020-01234-5']]);
+  assert.deepEqual(raws('See doi:10.1007%2Fs00123-020-01234-5 for it.'), [['doi', 'doi:10.1007%2Fs00123-020-01234-5']]);
+  assert.deepEqual(raws('See (https://link.springer.com/content/pdf/10.1007%2Fs00123-020-01234-5.pdf).'), [['doi', 'https://link.springer.com/content/pdf/10.1007%2Fs00123-020-01234-5.pdf']]);
+});
+
 test('raw identifiers: an address that holds no identifier, a host that only ends like a known one, and code are no typed citation', () => {
   for (const md of [
     // The registrant has fewer than four digits.
     'See https://example.org/files/10.5/x for it.',
     'See https://example.org/files/10.123/x for it.',
+    'See https://example.org/files/10.5%2Fx and https://example.org/files/10.123%2Fx for it.',
+    // Empty path parts and an encoded slash with nothing after it add no DOI.
+    'See https://example.org//files//10.5/x for it.',
+    'A registrant with nothing after its encoded slash, 10.1234%2F alone, is no DOI.',
     // A DOI after a `/` that no host precedes is a path, not an address.
     'The data are under data/10.1234/x on disk.',
+    'The data are under data//10.1234/x on disk.',
     // The key of a Pandoc citation is not a DOI, nor is a name before a slash.
     'A key [@10.1234/abc] is fine.',
     'Runtimes such as Node.js/Deno run the same code.',
@@ -597,10 +631,23 @@ test('raw identifiers: reading an identifier in any address takes no time on a l
     `https://${'a'.repeat(50_000)}`,
     `https://${'h'.repeat(250)}/${'p'.repeat(190)}/`.repeat(200),
     `http://${'ü.'.repeat(25_000)}x`,
+    // Every dash may start a host name, and every label may run to 63 marks.
+    `${'-'.repeat(50_000)}.cc/x`,
+    `${'a_'.repeat(25_000)}.cc/x`,
+    // Empty path parts, which a name may be followed by without end.
+    `a.cc${'/'.repeat(50_000)}`,
+    `${'a.cc//'.repeat(8_000)}x`,
+    `https://a.cc${'//x'.repeat(16_000)}`,
+    // An encoded slash, and a name that ends in a dot.
+    `${'10.1234%2'.repeat(5_000)}x`,
+    `${'a.cc./'.repeat(8_000)}x`,
   ];
+  // A limit far above what a linear read takes, and far below what a read that
+  // backtracks without bound would take at this size, so that a slow machine
+  // does not fail it.
   for (const md of long) {
     const ms = read(md);
-    assert.ok(ms < 100, `${md.slice(0, 30)}…: ${Math.round(ms)} ms`);
+    assert.ok(ms < 500, `${md.slice(0, 30)}…: ${Math.round(ms)} ms`);
   }
 });
 

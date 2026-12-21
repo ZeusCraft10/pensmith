@@ -2406,8 +2406,13 @@ interface TypedPatterns {
 // when a draft is first read for typed citations.
 let typedPatterns: TypedPatterns | undefined;
 
+// The slash between a DOI's registrant and its suffix, as it is typed or as a
+// link's address spells it (`10.1007%2Fs00123-020-01234-5`, which Springer
+// serves).
+const DOI_SLASH = String.raw`(?:\/|%2F)`;
+
 // A bare DOI: `10.`, the registrant's digits, a slash and its suffix.
-const BARE_DOI = /(?<![\p{L}\p{N}_./])10\.\d{4,9}\/\S+/gu;
+const BARE_DOI = new RegExp(String.raw`(?<![\p{L}\p{N}_./])10\.\d{4,9}${DOI_SLASH}\S+`, 'giu');
 
 // Where a host name may start in text with no scheme before it: not inside a
 // word or a host name that goes on (`mydoi.org`, `my-doi.org`, `x.doi.org`),
@@ -2421,23 +2426,26 @@ const ADDRESS_START = String.raw`(?:https?:\/\/|${BEFORE_HOST})`;
 
 // An address that holds a DOI in its path (`https://link.springer.com/article/10.1234/x`,
 // `doi.org/10.1234/x`): a host, up to eight path parts, the DOI and what
-// follows it. Once a scheme is typed the host is whatever stands up to the
-// next slash (an international name, an IP address, `localhost:3000`, user
-// information); with none it is a dotted name, as a name before a slash
-// otherwise is a file or a framework (`Node.js`). Every quantifier is
+// follows it. A path part may be empty (`.com//article//10.1234/x`): most
+// servers resolve a doubled slash, so the link works as the single one does.
+// Once a scheme is typed the host is whatever stands up to the next slash (an
+// international name, an IP address, `localhost:3000`, user information); with
+// none it is a dotted name, as a name before a slash is otherwise a file or a
+// framework (`Node.js`): its labels may hold an underscore after the first
+// mark, its last may be punycode, and a dot may end it. Every quantifier is
 // bounded, so a long run of dotted names or path parts is read in linear time.
-const ADDRESS_WITH_DOI = String.raw`(?:https?:\/\/[^\s\/]{1,253}|${BEFORE_HOST}(?:[\p{L}\p{N}-]{1,63}\.){1,8}\p{L}{2,24}(?::\d{1,5})?)(?:\/[^\s\/]{1,200}){0,8}?\/10\.\d{4,9}\/\S+`;
+const ADDRESS_WITH_DOI = String.raw`(?:https?:\/\/[^\s\/]{1,253}|${BEFORE_HOST}(?:[\p{L}\p{N}-][\p{L}\p{N}_-]{0,62}\.){1,8}(?:xn--[a-z\d-]{1,59}|\p{L}{2,24})\.?(?::\d{1,5})?)(?:\/[^\s\/]{0,200}){0,8}?\/10\.\d{4,9}${DOI_SLASH}\S+`;
 
 function typedCitationPatterns(): TypedPatterns {
   return typedPatterns ??= {
     raw: [
       // An identifier's own host, with its scheme or without (`doi.org/10.1234/x`).
       { kind: 'doi', re: new RegExp(String.raw`${ADDRESS_START}(?:www\.|dx\.)?doi\.org\/\S+`, 'giu') },
-      { kind: 'arxiv', re: new RegExp(String.raw`${ADDRESS_START}(?:www\.|export\.)?arxiv\.org\/(?:abs|pdf|html)\/\S+`, 'giu') },
-      { kind: 'pmid', re: new RegExp(String.raw`${ADDRESS_START}(?:www\.)?(?:pubmed\.ncbi\.nlm\.nih\.gov|ncbi\.nlm\.nih\.gov\/(?:pubmed|pmc\/articles))\/\S+`, 'giu') },
+      { kind: 'arxiv', re: new RegExp(String.raw`${ADDRESS_START}(?:www\.|export\.)?arxiv\.org\/{1,8}(?:abs|pdf|html)\/\S+`, 'giu') },
+      { kind: 'pmid', re: new RegExp(String.raw`${ADDRESS_START}(?:www\.)?(?:pubmed\.ncbi\.nlm\.nih\.gov|ncbi\.nlm\.nih\.gov\/{1,8}(?:pubmed|pmc\/{1,8}articles))\/\S+`, 'giu') },
       // A DOI in the path of any other address: a publisher's own page.
       { kind: 'doi', re: new RegExp(ADDRESS_WITH_DOI, 'giu') },
-      { kind: 'doi', re: /\bdoi:\s*10\.\d{4,9}\/\S+/giu },
+      { kind: 'doi', re: new RegExp(String.raw`\bdoi:\s*10\.\d{4,9}${DOI_SLASH}\S+`, 'giu') },
       { kind: 'doi', re: BARE_DOI, mathlike: true },
       { kind: 'arxiv', re: /\barxiv:\s*(?:\d{4}\.\d{4,5}(?:v\d+)?|[a-z-]+(?:\.[a-z]{2})?\/\d{7}(?:v\d+)?)/giu },
       { kind: 'pmid', re: /\bPMID:?\s*\d{1,9}\b/giu },

@@ -106,6 +106,12 @@ const IDENTIFIER_LINKS: ReadonlyArray<readonly [what: string, form: string, row:
   ['a DOI in the address of an IP host', 'http://192.0.2.1/doi/10.1234/fake.5678', 'http://192.0.2.1/doi/10.1234/fake.5678'],
   ['a DOI in an address with user information', 'https://user@link.springer.com/article/10.1234/fake.5678', 'https://user@link.springer.com/article/10.1234/fake.5678'],
   ['a Markdown link to a DOI in a Springer address', '[the survey](https://link.springer.com/article/10.1234/fake.5678)', 'https://link.springer.com/article/10.1234/fake.5678'],
+  ['a DOI in a Springer address with doubled slashes', 'https://link.springer.com//article//10.1234/fake.5678', 'https://link.springer.com//article//10.1234/fake.5678'],
+  ['a DOI after doubled slashes with no scheme', 'link.springer.com//10.1234/fake.5678', 'link.springer.com//10.1234/fake.5678'],
+  ['a DOI with an encoded slash in a Springer address', 'https://link.springer.com/content/pdf/10.1007%2Fs00123-020-01234-5.pdf', 'https://link.springer.com/content/pdf/10.1007%2Fs00123-020-01234-5.pdf'],
+  ['a Markdown link to a DOI with an encoded slash', '[the survey](https://link.springer.com/content/pdf/10.1007%2Fs00123-020-01234-5.pdf)', 'https://link.springer.com/content/pdf/10.1007%2Fs00123-020-01234-5.pdf'],
+  ['an arXiv link with doubled slashes', 'https://arxiv.org//abs/2401.00001', 'https://arxiv.org//abs/2401.00001'],
+  ['a DOI with an encoded slash in a query', 'https://example.org/lookup?doi=10.1234%2Ffake', '10.1234%2Ffake'],
 ];
 
 // The last of a row's three parts is the text its one RAW_CITATION row must
