@@ -675,6 +675,62 @@ test('long words that are not run-together text do not make a source run togethe
   // Chinese and Thai are written without spaces, so a line of them is one "word".
   assert.equal(runsTogether('这是一个很长的句子没有空格但是每个字都是一个词。'.repeat(40).replace(/(.{40})/g, '$1\n')), false);
   assert.equal(runsTogether('การวิจัยนี้ศึกษาผลของการรักษาในผู้ป่วยสูงอายุ '.repeat(40)), false);
+  // Tibetan joins its syllables with a mark and has no spaces between words either: a line of it is one stretch.
+  assert.equal(runsTogether('བོད་ཀྱི་སྐད་ཡིག་ནི་རིང་ལུགས་ཀྱི་སྐད་ཡིག་ཅིག་ཡིན་པ་དང་། '.repeat(40)), false);
+  assert.equal(runsTogether('བོད་ཀྱི་སྐད་ཡིག་ནི་རིང་ལུགས་ཀྱི་སྐད་ཡིག་ཅིག་ཡིན་པ་དང་། '.repeat(40).replace(/(.{40})/gu, '$1\n')), false);
+});
+
+// Languages with long compounds. These paragraphs are synthetic, written for this test in ordinary academic
+// register (function words and all), not copied from a paper.
+const GERMAN_PROSE =
+  'Die Ergebnisse der Studie zeigen, dass die Teilnehmenden, die an dem Programm teilgenommen hatten, nach sechs Monaten ' +
+  'deutlich bessere Werte erreichten als die Kontrollgruppe. Dieser Unterschied blieb auch dann bestehen, wenn Alter, ' +
+  'Geschlecht und Bildungsstand der Befragten statistisch berücksichtigt wurden. Allerdings war die Zahl der Personen, die ' +
+  'den Fragebogen vollständig ausfüllten, mit 112 relativ gering, sodass die Aussagekraft der Befunde eingeschränkt ist. ' +
+  'In weiteren Untersuchungen sollte daher geprüft werden, ob sich die beobachteten Effekte auch in einer größeren ' +
+  'Stichprobe zeigen und ob sie über einen längeren Zeitraum stabil bleiben.';
+const FINNISH_PROSE =
+  'Tutkimuksen tulokset osoittavat, että opiskelijat, jotka osallistuivat ohjelmaan, saavuttivat kuuden kuukauden ' +
+  'kuluttua selvästi parempia tuloksia kuin vertailuryhmä. Ero säilyi myös silloin, kun vastaajien ikä, sukupuoli ja ' +
+  'koulutustaso otettiin huomioon tilastollisessa analyysissä. Kyselyyn vastasi kuitenkin kokonaan vain 112 henkilöä, ' +
+  'joten tulosten yleistettävyys on rajallinen. Jatkossa olisi syytä selvittää, havaitaanko samat vaikutukset myös ' +
+  'suuremmassa otoksessa ja pysyvätkö ne vakaina pidemmän ajan kuluessa.';
+
+// Sentences stacked with long compounds are the nearest prose comes to the thresholds: 9.0 letters and 13% of
+// 18 or more for the German, 11.4 and 15% for the Finnish, against 12 and 20%. Real prose has function words
+// between its compounds, as the two above do; these only show where the line is.
+const STACKED_GERMAN =
+  'Die Untersuchung der Wechselwirkungen zwischen Bodenfeuchtigkeit, Landnutzungsänderungen und Niederschlagsvariabilität ' +
+  'erfordert langfristige Beobachtungsreihen. Im Rahmen der vorliegenden Längsschnittstudie wurden Grundwasserstände an ' +
+  'insgesamt 214 Messstellen erhoben und mit den Ergebnissen der Fernerkundung verglichen. Die Auswertung der Messdaten ' +
+  'ergab, dass die Schwankungsbreite der Grundwasserneubildung in landwirtschaftlich genutzten Einzugsgebieten deutlich ' +
+  'größer ist als in bewaldeten Gebieten. Dieser Befund steht im Einklang mit früheren Arbeiten zur ' +
+  'Wasserhaushaltsmodellierung, widerspricht jedoch den Annahmen, die den derzeit verwendeten Bewirtschaftungsplänen ' +
+  'zugrunde liegen. Zukünftige Forschungsvorhaben sollten daher die Wechselwirkungen zwischen Vegetationsentwicklung und ' +
+  'Verdunstungsverlusten systematisch berücksichtigen.';
+const STACKED_FINNISH =
+  'Tutkimuksessa selvitettiin yliopisto-opiskelijoiden kokemuksia etäopiskelun aikaisesta vuorovaikutuksesta ja ' +
+  'oppimismotivaation muutoksista. Aineisto kerättiin puolistrukturoiduilla haastatteluilla, joihin osallistui ' +
+  'kolmekymmentäkaksi opiskelijaa kolmesta eri tiedekunnasta. Haastattelujen sisällönanalyysi osoitti, että vertaistuen ' +
+  'puute heikensi opiskelumotivaatiota erityisesti ensimmäisen vuoden opiskelijoilla. Toisaalta joustavat ' +
+  'opiskelujärjestelyt ja tutkimusryhmien säännölliset verkkokokoukset lisäsivät opiskelijoiden kokemusta ' +
+  'yhteisöllisyydestä. Tulokset viittaavat siihen, että korkeakoulujen kannattaisi kehittää vuorovaikutteisia ' +
+  'opetusmenetelmiä ja lisätä opiskelijoiden mahdollisuuksia osallistua oppimisympäristöjen suunnitteluun.';
+
+test('prose of a language with long compounds is not run-together text, with room to spare', () => {
+  for (const [name, text] of [['German', GERMAN_PROSE], ['Finnish', FINNISH_PROSE]] as const) {
+    const stats = wordLengths(text);
+    assert.ok(stats.words >= RUN_TOGETHER.minWords, `${name} is long enough to be judged`);
+    assert.ok(stats.mean < 0.75 * RUN_TOGETHER.mean && stats.longShare < RUN_TOGETHER.longShare / 2, `${name}: ${JSON.stringify(stats)}`);
+    assert.equal(runsTogether(text), false, name);
+  }
+  // Stacked with compounds, it is closer, and still under both thresholds. A wrong "true" would refuse every
+  // ellipsis and bracket of a source, so this line is held.
+  for (const [name, text] of [['German', STACKED_GERMAN], ['Finnish', STACKED_FINNISH]] as const) {
+    const stats = wordLengths(text);
+    assert.ok(stats.mean < RUN_TOGETHER.mean && stats.longShare < RUN_TOGETHER.longShare, `${name}: ${JSON.stringify(stats)}`);
+    assert.equal(runsTogether(text), false, name);
+  }
 });
 
 test('a quotation of source text whose words run together is found letter for letter, and the reason says so', () => {
@@ -730,8 +786,8 @@ test('"now here" is not "nowhere", whatever else the source word holds', () => {
 
 // What an ellipsis or a bracket leaves out is judged by the source's words, and
 // "wasnotfoundtobe" is one of them in run-together text, so a "not" in it cannot
-// be seen. Those quotations keep the allowance of any text.
-test('an ellipsis or a bracket may not take the allowance for source text whose words run together, because a negation hides in a word', () => {
+// be seen. Those quotations are not read there at all.
+test('an ellipsis or a bracket is refused for source text whose words run together, because a negation hides in a word', () => {
   const source = `${GLUED}\nThetreatment wasnotfoundtobe safeandeffectivein allpatients.`;
   assert.equal(matchQuote('The treatment was not found to be safe and effective in all patients', source).found, false, 'not even whole');
   for (const quote of [
@@ -741,8 +797,57 @@ test('an ellipsis or a bracket may not take the allowance for source text whose 
   ]) {
     const r = matchQuote(quote, source);
     assert.equal(r.found, false, quote);
-    assert.match(r.reason, /runs its words together/, 'the reason says why an ellipsis or a bracket cannot be read there');
+    assert.match(r.reason, /^not found word for word/);
+    assert.match(r.reason, /runs its words together, so what an ellipsis or a bracket stands for cannot be read there/);
+    assert.match(r.reason, /quote the passage whole/);
+    assert.doesNotMatch(r.reason, /at most \d+ characters/, 'the reason is not the ordinary ellipsis allowance, which does not apply there');
   }
+});
+
+// Each of these was OK: the source's own break between the pieces took the quotation's added breaks within the
+// ordinary allowance, and what the ellipsis or the bracket stood for was read through the source's words, which
+// hold the negation inside a longer word ("wasnotfoundtobe", "hasnot", "hasneverreliably").
+test('an ellipsis or a bracket never reads a negation that is inside a run-together word as absent', () => {
+  for (const [quote, line] of [
+    ['The treatment ... safe and effective for most patients', 'Thetreatment wasnotfoundtobe safeand effective formost patients.'],
+    ['the treatment ... reduced mortality', 'Wefoundthat the treatment hasnot reduced mortality.'],
+    ['the new treatment ... reduced overall mortality', 'Wefoundthat the new treatment hasneverreliably reduced overallmortality.'],
+    ['The treatment [was] safe and effective for most patients', 'Thetreatment wasnot safeand effective formost patients.'],
+  ] as const) {
+    const r = matchQuote(quote, `${GLUED}\n${line}`);
+    assert.equal(r.found, false, `${quote} / ${line}: ${r.reason}`);
+    assert.match(r.reason, /runs its words together, so what an ellipsis or a bracket stands for cannot be read there/);
+  }
+});
+
+// A source that cannot show a negation cannot show that there is none either, so the rule does not wait for one.
+test('an ellipsis or a bracket is refused for run-together source text whatever it leaves out, and only there', () => {
+  const clause = 'Thetreatment reduced overallmortality inthe wholecohort wedetected nosignificantharm anywhere.';
+  assert.equal(matchQuote('The treatment reduced overall mortality in the whole cohort', `${GLUED}\n${clause}`).found, true, 'whole, it is found');
+  for (const quote of [
+    'The treatment ... in the whole cohort',
+    'The treatment reduced [total] mortality in the whole cohort',
+    '[Overall] mortality in the whole cohort',
+    'The treatment reduced overall mortality [here]',
+  ]) {
+    const r = matchQuote(quote, `${GLUED}\n${clause}`);
+    assert.equal(r.found, false, quote);
+    assert.match(r.reason, /cannot be read there/, quote);
+  }
+  // The same words in text that spaces its words keep an ellipsis and a bracket, with their negation rules.
+  const spaced = `${SOURCE} The treatment reduced overall mortality in the whole cohort, we detected no significant harm anywhere.`;
+  assert.equal(runsTogether(spaced), false);
+  assert.equal(matchQuote('The treatment ... in the whole cohort', spaced).found, true);
+  assert.equal(matchQuote('The treatment reduced [total] mortality in the whole cohort', spaced).found, true);
+  assert.equal(matchQuote('The treatment reduced overall mortality [here]', spaced).found, true);
+});
+
+// A bracket inside a word and an editorial note stand for no source words, so they are no bracket in the sense above.
+test('a bracket inside a word or an editorial note is read in source text whose words run together as in any text', () => {
+  const rest = 'rillions of microbes such as bacteria, fungi, and viruses exist in the healthy human gut microbiome';
+  assert.equal(matchQuote(`[T]${rest}`, GLUED).found, true);
+  assert.equal(matchQuote(`Trillions of microbes such as bacteria, fungi, and viruses exist [sic] in the healthy human gut microbiome`, GLUED).found, true);
+  assert.equal(matchQuote(`[t]${rest} [sic]`, GLUED).found, true);
 });
 
 test('ordinary text keeps the spacing allowance: a quotation that adds more breaks than a third of its words is NOT_FOUND', () => {

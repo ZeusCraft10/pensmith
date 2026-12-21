@@ -23,9 +23,11 @@
 //     them ("a ll", "Y ou", "de fi ne"). A source that runs nearly all its
 //     words together (a PLOS ONE PDF: "Lossof insectdiversityandabundanceis")
 //     has no spaces for a quotation to differ in, so the breaks the quotation
-//     adds are not counted there (runsTogether), unless it has an ellipsis or
-//     a bracket: every letter must still match, in order, from one word of the
-//     source to another. A spacing difference is refused where pensmith can
+//     adds are not counted there (runsTogether): every letter must still match,
+//     in order, from one word of the source to another. An ellipsis or a spaced
+//     bracket is not read there at all, since a negation can be inside one of
+//     the source's words ("wasnotfoundtobe") and what they stand for is judged
+//     by those words. A spacing difference is refused where pensmith can
 //     see that it may change a word: one that joins or splits a negation
 //     ("not able" / "notable"), a listed word that makes another word with its
 //     neighbour ("a typical" / "atypical", "use less" / "useless"), or, where
@@ -359,9 +361,10 @@ export interface QuoteSource {
   sentenceEnds?: number[];
 }
 
-// Chinese, Japanese, Thai and the like are written without spaces: a line of
-// them is one stretch between spaces, which says nothing of a PDF's spacing.
-const UNSPACED_SCRIPTS = String.raw`\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}`;
+// Chinese, Japanese, Thai, Tibetan and the like are written without spaces: a
+// line of them is one stretch between spaces, which says nothing of a PDF's
+// spacing.
+const UNSPACED_SCRIPTS = String.raw`\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}\p{sc=Tibetan}`;
 const SPACED_LETTER = new RegExp(String.raw`^(?![${UNSPACED_SCRIPTS}])\p{L}$`, 'u');
 const SPACE = /^\s$/;
 
@@ -406,7 +409,9 @@ export function wordLengths(text: string): { words: number; mean: number; longSh
  * Whether `text` has nearly all its words run together: an extractor that
  * drops spaces (pdf-parse on a PLOS ONE PDF) leaves stretches of 30 letters.
  * Such a text cannot say where its words end, so a quotation may add breaks
- * to it (see `placeAt`); one that spaces its words has no such excuse.
+ * to it (see `placeAt`), and cannot say what an ellipsis or a bracket stands
+ * for, so `matchQuote` reads neither there; one that spaces its words has no
+ * such excuse.
  */
 export function runsTogether(text: string): boolean {
   const { words, mean, longShare } = wordLengths(text);
@@ -853,11 +858,11 @@ function matchPlan(src: QuoteSource, plan: Plan): PlanMatch {
   const noteSpacing = (c: SpacingChange): void => {
     spacing ??= c;
   };
-  // A source that runs its words together lets a quotation add breaks, unless
-  // it leaves words out: what an ellipsis or a bracket stands for is judged by
-  // the source's words, and a negation is invisible inside a run-together one
-  // ("wasnotfoundtobe").
-  const together = src.runsTogether && !plan.ellipsis && !plan.bracket;
+  // A source that runs its words together lets a quotation add breaks. It is
+  // never given a quotation with an ellipsis or a bracket (matchQuote): what
+  // they stand for is judged by the source's words, and a negation is
+  // invisible inside a run-together one ("wasnotfoundtobe").
+  const together = src.runsTogether;
   // Whether the match found, once found, took a word spacing difference.
   let matched = false;
   // `spaced`: a piece placed before `i` took a word spacing difference.
@@ -962,6 +967,14 @@ export function matchQuote(quote: string, source: QuoteSource | string): QuoteMa
   const plan = plans[0]!;
   if (typeof plan === 'string') return { found: false, reason: plan };
   const src = typeof source === 'string' ? prepareSource(source) : source;
+  if (src.runsTogether && plans.some((p) => typeof p !== 'string' && (p.ellipsis || p.bracket))) {
+    return {
+      found: false,
+      reason: 'not found word for word (the source text runs its words together, so what an ellipsis or a bracket stands for ' +
+        'cannot be read there, a negation being invisible inside a run-together word: quote the passage whole, from one ' +
+        'space or punctuation mark of the source to another)',
+    };
+  }
   let leftOut: string | undefined;
   let spacing: SpacingChange | undefined;
   for (const p of plans) {
@@ -1005,11 +1018,8 @@ export function matchQuote(quote: string, source: QuoteSource | string): QuoteMa
   }
   if (src.runsTogether) {
     rules.push(
-      plan.ellipsis || plan.bracket
-        ? 'the source text runs its words together, so what an ellipsis or a bracket stands for cannot be read, a negation ' +
-          'being invisible inside a run-together word: quote the passage whole'
-        : 'the source text runs its words together, so a quotation is found only from one space or punctuation mark of the ' +
-          'source to another, and may not set a negation, or a word such as "a" or "in", apart from the word it runs into',
+      'the source text runs its words together, so a quotation is found only from one space or punctuation mark of the ' +
+      'source to another, and may not set a negation, or a word such as "a" or "in", apart from the word it runs into',
     );
   }
   return { found: false, reason: `not found word for word${rules.length > 0 ? ` (${rules.join('; ')})` : ''}` };

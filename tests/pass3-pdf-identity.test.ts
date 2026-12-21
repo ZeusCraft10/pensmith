@@ -777,15 +777,18 @@ const REAL_FIRST_PAGES: Array<{ name: string; says?: string; madeUp: string }> =
   },
 ];
 
-/** Pass 3 on each of `quotes`, cited to the work whose real first page `name` is, which is the only PDF the registries list for it. */
-async function firstPagePass3(name: string, quotes: readonly string[]): Promise<Pass3Result[]> {
+/**
+ * Pass 3 on each of `quotes`, cited to the work whose real first page `name` is, which is the only PDF the registries list for it,
+ * with `extraLines` printed after the page's own.
+ */
+async function firstPagePass3(name: string, quotes: readonly string[], extraLines: readonly string[] = []): Promise<Pass3Result[]> {
   const { work, lines } = opening(name);
   const authors = work.families.map((f, i) => `{${f}}, ${String.fromCharCode(65 + (i % 26))}.`).join(' and ');
   const id = work.doi ? `  doi = {${work.doi}}` : `  eprint = {${work.arxiv}},\n  archiveprefix = {arXiv}`;
   const bib = `@article{w,\n  title = {${work.title}},\n  author = {${authors}},\n  year = {2020},\n${id}\n}\n`;
   const draft = ['# Results', '', ...quotes.flatMap((q, i) => [`They ${i > 0 ? 'also ' : ''}write that "${q}" [@w, p. 1].`, ''])].join('\n');
   // An affiliation mark the test PDF's font cannot print.
-  const pdf = textPdf(lines.map((l) => l.replace(/☯/g, '*')));
+  const pdf = textPdf([...lines.map((l) => l.replace(/☯/g, '*')), ...extraLines]);
   return work.doi ? await pass3(draft, bib, { [`/${name}.pdf`]: pdf }) : await pass3(draft, bib, {}, { [work.arxiv!]: pdf });
 }
 
@@ -828,6 +831,23 @@ test('pass 3: a quotation of a PDF whose words run together that changes a word,
   assert.deepEqual(results.map((r) => r.verdict), ['NOT_FOUND', 'NOT_FOUND', 'NOT_FOUND', 'NOT_FOUND'], showPass3(results));
   for (const r of results) assert.match(r.reason, /checked against the OA PDF .*pone-0264556\.pdf$/, 'read as the work\'s PDF, and not found there');
   assert.match(results[3]!.reason, /"an altered"/, 'the row names the spacing it refused');
+});
+
+// What an ellipsis or a bracket stands for is read through the source's words, and in a PDF whose words run
+// together a negation can be inside one ("wasnotfoundtobe"), so those quotations are not read there. Each of
+// these was OK, and the first reverses what the source says.
+test('pass 3: a quotation with an ellipsis or a bracket is NOT_FOUND against a PDF whose words run together, and the row says why', async () => {
+  const quotes = [
+    'The treatment ... safe and effective for most patients',
+    'The treatment [was] safe and effective for most patients',
+    'compare it to [the] healthy controls',
+  ];
+  const results = await firstPagePass3('pone-0264556', quotes, ['Thetreatment wasnotfoundtobe safeand effective formost patients.']);
+  assert.deepEqual(results.map((r) => r.verdict), ['NOT_FOUND', 'NOT_FOUND', 'NOT_FOUND'], showPass3(results));
+  for (const r of results) {
+    assert.match(r.reason, /checked against the OA PDF .*pone-0264556\.pdf$/, 'read as the work\'s PDF, and not found there');
+    assert.match(r.reason, /runs its words together, so what an ellipsis or a bracket stands for cannot be read there/);
+  }
 });
 
 test('pass 3: an entry with no title cannot have its PDF confirmed, so its quotation is not checked against one', async () => {
