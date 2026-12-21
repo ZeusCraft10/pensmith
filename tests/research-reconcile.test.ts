@@ -166,6 +166,14 @@ test('research keeps a PubMed article whose DOI no registry holds under its PMID
   assert.equal(stored.status, 0, stored.out);
 });
 
+test('Pass 1 reads the PubMed record of an entry cited by PMID alone as research stores it: no "[Formula: see text]" in its title', async () => {
+  // The record Pass 1 compares an entry with and the candidate research stores come from one reading of PubMed's title.
+  const king = await pubmedRecord('43155415');
+  const bib = `@article{king2026,\n  title = {${KING_TITLE}},\n  author = {King, Heather C. and Gonzalez, Tatiana M. and Mueller, Shelby K.},\n  journal = {Journal of the American Psychiatric Nurses Association},\n  year = {2026},\n  pmid = {${king.pmid}},\n}\n`;
+  const v = verifySection(citingDraft(['king2026']), bib);
+  assert.deepEqual(citationVerdicts(v.record), { king2026: 'OK' }, v.out);
+});
+
 test('research keeps the retraction the DOI\'s registry records for a work its search did not mark as retracted', async () => {
   // OpenAlex's record lags: it has the work as not retracted, and Crossref lists Retraction Watch's notice
   // (recorded: crossref/pass1-retracted-spaced-subscript.json). The registry's record is in hand at research
