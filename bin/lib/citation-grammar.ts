@@ -359,6 +359,9 @@ export const ATX_HEADING = /^ {0,3}#{1,6}(?:[ \t]|$)/;
 const ATX_LINE = /^#{1,6}(?:[ \t]|$)/;
 // The underline of a setext heading, at its block's own column.
 const SETEXT_UNDERLINE = /^(?:=+|-+)[ \t]*$/;
+// A line of dashes: right above a line of text it opens a table, not a heading,
+// unless it underlines the heading before.
+const DASHED_ABOVE = /^-+[ \t]*$/;
 // A horizontal rule, or the underline of a setext heading.
 const RULE_LINE = /^ {0,3}(?:=+|-+|(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})[ \t]*$/;
 // An HTML comment that opens a block.
@@ -643,6 +646,34 @@ function termLine(text: string): boolean {
   const { indent, t } = indentAndText(text);
   return indent < 4 && t !== '' && !(indent === 0 && ATX_LINE.test(t)) && listContentColumn(t) < 0 && !LINE_OPENS.test(t) &&
     !NOTE_OPENS.test(t) && !t.startsWith('>') && !BULLET_RULE.test(t) && !HTML_BLOCK_LINE.test(t);
+}
+
+// A bullet's marker: a line that opens with one is a list item, whose text a
+// line of `=` or `-` under it heads, not the item.
+const BULLET_ITEM = /^[-*+](?:[ \t]|$)/;
+
+/** The ATX heading that `line` is: its `#` marks, then its text with the closing marks taken off. */
+function atxHeading(line: MdLine): Heading {
+  const level = /^#+/.exec(line.text)![0].length;
+  return {
+    start: line.start,
+    end: line.start + line.text.length,
+    level,
+    text: line.text.slice(level).replace(/[ \t]+#+[ \t]*$/, '').trim(),
+    setext: false,
+  };
+}
+
+/**
+ * Whether `text`, the line above a setext heading's underline, may be the
+ * heading's text: any line that opens no block of its own. Pandoc reads a
+ * heading before a numbered list item, so `1986. Head` over `---` is a
+ * heading, and a bullet's item is not (`- a` over `---` is a list).
+ */
+function setextText(text: string): boolean {
+  const { indent, t } = indentAndText(text);
+  return indent < 4 && t !== '' && !ATX_LINE.test(t) && !BULLET_ITEM.test(t) && !DEFINITION_OPENS.test(t) && !LINE_OPENS.test(t) &&
+    !NOTE_OPENS.test(t) && !t.startsWith('>') && !BULLET_RULE.test(t) && !HTML_BLOCK_LINE.test(t) && !FENCE_OPEN.test(text);
 }
 
 /**
@@ -1196,6 +1227,10 @@ interface Structure {
    * differently in it, so quotations are looked for in both.
    */
   pandocNotProse: Range[];
+  /** Fenced and indented code blocks in any reading of the blocks: where no heading is moved. */
+  blockCode: Range[];
+  /** The setext headings in the reading that follows Pandoc's rules: before the code and table filters of headingsOf. */
+  headings: Heading[];
 }
 
 /**
@@ -1359,8 +1394,9 @@ function readStructure(
   ls: readonly MdLine[],
   br: BlockReading,
   continuesDefinitions: (line: number) => boolean,
-): { code: Range[]; markup: Range[]; math: Range[]; pandocCode: Range[] } {
+): { code: Range[]; markup: Range[]; math: Range[]; pandocCode: Range[]; blockCode: Range[]; headings: Heading[] } {
   const blockCode: Range[] = [];
+  const headings: Heading[] = [];
   const code: Range[] = []; // inline code spans
   const pandocCode: Range[] = [];
   const markup: Range[] = [];
@@ -1374,6 +1410,12 @@ function readStructure(
 
   let afterBlank = true; // the text starts as if after a blank line
   let closed = false; // the previous line ended a block of its own (a heading, a code block)
+  // The previous block ended where Pandoc ends a block for sure: after a
+  // code block, a comment, a definition, a heading or a rule. A line of `=`,
+  // or of `-` under a paragraph of more lines, ends one here, and in Pandoc
+  // is text.
+  let sure = true;
+  let headingLine = -1; // the last line of the last setext heading read
   let inList = false; // in a list for sure
   let mayBeInList = false; // in a list, a footnote or a definition, perhaps
   // The list items, definitions and notes the text may still be in, from
@@ -1400,7 +1442,7 @@ function readStructure(
       blockCode.push([ls[i]!.start, ls[fence]!.end]);
       i = fence + 1;
       afterBlank = false;
-      closed = true;
+      closed = sure = true;
       continue;
     }
     if (br.rawBlocks && HTML_COMMENT_OPENS.test(text)) {
@@ -1413,7 +1455,7 @@ function readStructure(
         markup.push([ls[i]!.start, ls[j]!.end]);
         i = j + 1;
         afterBlank = false;
-        closed = true;
+        closed = sure = true;
         continue;
       }
     }
@@ -1432,9 +1474,11 @@ function readStructure(
       blockCode.push([ls[i]!.start, ls[lastLine]!.end]);
       i = lastLine + 1;
       afterBlank = false;
-      closed = true;
+      closed = sure = true;
       continue;
     }
+    // A setext heading's text stands at the margin of no list, definition or note.
+    const margin = !mayBeInList && openers.length === 0;
     if (OPENS_ITEM.test(text)) inList = true;
     const definition = afterBlank || closed ? LINK_DEFINITION.exec(text) : null;
     if (definition) {
@@ -1442,6 +1486,7 @@ function readStructure(
       i += 1;
       afterBlank = false;
       closed = false;
+      sure = true;
       continue;
     }
     const ctx: BlockContext = {
@@ -1459,6 +1504,31 @@ function readStructure(
       inline = intersectRanges(inline, scanBlock(md, ls, i, ctx, r, block.last).code);
     }
     code.push(...inline);
+    // The setext headings only the reading that follows Pandoc's rules sees:
+    // it ends a block at an underline. What the block holds is read as
+    // before, a heading with a list marker (`1986. Head`) included: that
+    // never lets a quotation after it go unchecked.
+    let heading = false;
+    const fresh: boolean = afterBlank || sure;
+    if (br.rawBlocks && fresh) {
+      // A line of dashes right above a line of text, other than a heading's
+      // underline, opens a table.
+      const tableAbove = i > 0 && DASHED_ABOVE.test(ls[i - 1]!.text) && headingLine !== i - 1;
+      if (ctx.heading) {
+        heading = true;
+      } else if (margin && block.last === i + 1 && SETEXT_UNDERLINE.test(ls[i + 1]!.text) && setextText(text) && !tableAbove) {
+        // A line of text and a line of `=` or `-` under it, and no other line
+        // in the block (Pandoc reads one line of text; a longer paragraph's
+        // last line is text).
+        headings.push({
+          start: ls[i]!.start, end: ls[i + 1]!.start + ls[i + 1]!.text.length, level: ls[i + 1]!.text.startsWith('=') ? 1 : 2, text: text.trim(), setext: true,
+        });
+        headingLine = i + 1;
+        heading = true;
+      }
+    }
+    // A rule alone in its block ends it for Pandoc too.
+    const rule: boolean = fresh && block.last === i && BULLET_RULE.test(indentAndText(text).t);
     for (let j = i; j <= block.last; j += 1) {
       if (MAY_OPEN_ITEM.test(ls[j]!.text)) mayBeInList = true;
       // A block that opens with no blank line or block end above it may be
@@ -1470,12 +1540,15 @@ function readStructure(
     i = block.last + 1;
     afterBlank = false;
     closed = ctx.heading || block.fenceNext || block.ruleEnd;
+    sure = heading || rule;
   }
   return {
     code: mergeRanges([...blockCode, ...code]),
     markup: mergeRanges(markup),
     math: mergeRanges(math),
     pandocCode: mergeRanges([...blockCode, ...pandocCode]),
+    blockCode: mergeRanges(blockCode),
+    headings,
   };
 }
 
@@ -1512,7 +1585,8 @@ function structureOf(md: string): Structure {
     math = intersectRanges(math, r.math);
   }
   const pandocNotProse = mergeRanges([...first!.pandocCode, ...first!.markup, ...firstMath]);
-  const s: Structure = { code, math, tables, notProse: mergeRanges([...code, ...markup, ...math]), pandocNotProse };
+  const blockCode = mergeRanges([first!, ...rest].flatMap((r) => r.blockCode));
+  const s: Structure = { code, math, tables, notProse: mergeRanges([...code, ...markup, ...math]), pandocNotProse, blockCode, headings: first!.headings };
   lastStructure = { md, s };
   return s;
 }
@@ -1523,6 +1597,35 @@ function structureOf(md: string): Structure {
  */
 export function codeRanges(md: string): Array<[number, number]> {
   return structureOf(md).code.map(([a, b]): [number, number] => [a, b]);
+}
+
+/** A heading of a draft: where it stands, its level and its text, and whether it is underlined (setext) or marked with `#`s. */
+export interface Heading {
+  /** The offset of its first character: its line's, or the `#`s'. */
+  start: number;
+  /** The offset after its last: the end of its text's line, or of the underline. */
+  end: number;
+  level: number;
+  /** Its text as typed, spaces round it and an ATX heading's closing `#`s taken off. */
+  text: string;
+  setext: boolean;
+}
+
+/**
+ * The headings of `md`, in document order: a line that opens with one to six
+ * `#`s and a space, or one line of text over a line of `=` (level 1) or `-`
+ * (level 2) that is a block of its own, not a longer paragraph's last line, a
+ * list item's, a quote's or a table's. None in code is one, nor is a `#` line
+ * in math or markup. A `#` line that continues a paragraph is text to Pandoc
+ * but a heading to a reader that takes each line alone, as the offline
+ * writer does, so it is one here: compile then leaves no such line at the
+ * level of the paper's title.
+ */
+export function headingsOf(md: string): Heading[] {
+  const s = structureOf(md);
+  const atx = mdLines(md).filter((line) => ATX_LINE.test(line.text) && !inSorted(s.notProse, line.start)).map(atxHeading);
+  const setext = s.headings.filter((h) => !s.tables.some(([a, b]) => h.start < b && h.end > a));
+  return [...atx, ...setext].filter((h) => !inSorted(s.blockCode, h.start)).sort((a, b) => a.start - b.start);
 }
 
 /**
