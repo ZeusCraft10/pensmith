@@ -670,7 +670,7 @@ test('long words that are not run-together text do not make a source run togethe
   // A few very long words, however long.
   assert.equal(runsTogether('Pneumonoultramicroscopicsilicovolcanoconiosis Supercalifragilisticexpialidocious'), false);
   // Addresses in a reference list.
-  const refs = Array.from({ length: 12 }, (_, i) => `https://doi.org/10.1016/j.cub.2017.08.0${i}${i} mailto:corresponding.author${i}@university.example.org`).join('\n');
+  const refs = Array.from({ length: 12 }, (_, i) => `https://doi.org/10.1016/j.cub.2017.08.0${i}${i} https://www.example.org/journals/articles/${i}/full-text`).join('\n');
   assert.equal(runsTogether(`${prose}\n${refs}`), false);
   // Chinese and Thai are written without spaces, so a line of them is one "word".
   assert.equal(runsTogether('这是一个很长的句子没有空格但是每个字都是一个词。'.repeat(40).replace(/(.{40})/g, '$1\n')), false);
@@ -714,6 +714,18 @@ test('a spacing difference that could make another word is refused in source tex
   assert.match(r.reason, /"an altered"/);
   // A negation the quotation sets apart from the word the source runs it into: "notable" or "not able".
   assert.equal(matchQuote('was not able to run the whole analysis again', `${GLUED}\nwasnotabletorunthewholeanalysisagain.`).found, false);
+  // Two words that make a negation together ("now here" / "nowhere"), though neither is one and the source's word is longer.
+  const nowhere = matchQuote('The cure for the disease is now here, the authors said', `${GLUED}\nThecureforthediseaseisnowhere,theauthorssaid.`);
+  assert.equal(nowhere.found, false);
+  assert.match(nowhere.reason, /"now here"/);
+});
+
+// "nowhere" was refused as the source's word only when the quotation split that very word, so a word that held
+// it with others ("isnowhere") let "now here" through within the allowance of any text.
+test('"now here" is not "nowhere", whatever else the source word holds', () => {
+  const r = matchQuote('the cure is now here to be seen', `${SOURCE} The cure isnowhere to be seen.`);
+  assert.equal(r.found, false);
+  assert.match(r.reason, /"now here"/);
 });
 
 // What an ellipsis or a bracket leaves out is judged by the source's words, and

@@ -362,25 +362,43 @@ export interface QuoteSource {
 // Chinese, Japanese, Thai and the like are written without spaces: a line of
 // them is one stretch between spaces, which says nothing of a PDF's spacing.
 const UNSPACED_SCRIPTS = String.raw`\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}`;
-const SPACED_LETTER = new RegExp(String.raw`(?![${UNSPACED_SCRIPTS}])\p{L}`, 'gu');
+const SPACED_LETTER = new RegExp(String.raw`^(?![${UNSPACED_SCRIPTS}])\p{L}$`, 'u');
+const SPACE = /^\s$/;
 
 /**
  * How many words `text` has, counting each stretch between spaces that holds a
  * letter as one, the mean number of letters in them, and the share of 18
  * letters or more. Only letters count, so a URL or a DOI in a list of
  * references is far shorter than it is long, and a few of them move nothing.
+ * One pass over the text, with the regular expressions kept for the letters
+ * and spaces that are not ASCII: `prepareSource` runs this on every source.
  */
 export function wordLengths(text: string): { words: number; mean: number; longShare: number } {
   let words = 0;
   let letters = 0;
   let long = 0;
-  for (const stretch of text.matchAll(/\S+/g)) {
-    const n = stretch[0].match(SPACED_LETTER)?.length ?? 0;
-    if (n === 0) continue;
+  // The letters of the stretch being read.
+  let run = 0;
+  const endStretch = (): void => {
+    if (run === 0) return;
     words += 1;
-    letters += n;
-    if (n >= RUN_TOGETHER.longWord) long += 1;
+    letters += run;
+    if (run >= RUN_TOGETHER.longWord) long += 1;
+    run = 0;
+  };
+  for (let i = 0; i < text.length; ) {
+    const c = text.codePointAt(i)!;
+    i += c > 0xffff ? 2 : 1;
+    if (c < 0x80) {
+      if ((c >= 0x61 && c <= 0x7a) || (c >= 0x41 && c <= 0x5a)) run += 1;
+      else if (c === 0x20 || (c >= 0x09 && c <= 0x0d)) endStretch();
+    } else {
+      const ch = String.fromCodePoint(c);
+      if (SPACE.test(ch)) endStretch();
+      else if (SPACED_LETTER.test(ch)) run += 1;
+    }
   }
+  endStretch();
   return words === 0 ? { words, mean: 0, longShare: 0 } : { words, mean: letters / words, longShare: long / words };
 }
 
@@ -681,7 +699,10 @@ function placeAt(
     const [left, right] = sourceSpaces ? halvesAt(s, x) : halvesAt(piece, x - h);
     const whole = sourceSpaces ? tokenHolding(piece, x - h) : tokenHolding(s, x);
     if (sourceSpaces && ligatureSplit(left, right, whole)) return true;
-    if (![left, right, whole].some((t) => NEGATIONS.has(t.key)) && !mayChangeWord(left.key, right.key, sourceSpaces)) return true;
+    // The two halves are a negation together ("now here" / "nowhere"): `whole` shows it only when the word it
+    // holds is no longer than they are, which a word of run-together text always is.
+    const negation = [left.key, right.key, whole.key, left.key + right.key].some((k) => NEGATIONS.has(k));
+    if (!negation && !mayChangeWord(left.key, right.key, sourceSpaces)) return true;
     onChange?.(sourceSpaces
       ? { source: shown(src.text, left, right), quote: shown(piece.text, whole, whole) }
       : { source: shown(src.text, whole, whole), quote: shown(piece.text, left, right) });
