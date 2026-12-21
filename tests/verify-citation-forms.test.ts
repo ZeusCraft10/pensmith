@@ -112,6 +112,11 @@ const IDENTIFIER_LINKS: ReadonlyArray<readonly [what: string, form: string, row:
   ['a Markdown link to a DOI with an encoded slash', '[the survey](https://link.springer.com/content/pdf/10.1007%2Fs00123-020-01234-5.pdf)', 'https://link.springer.com/content/pdf/10.1007%2Fs00123-020-01234-5.pdf'],
   ['an arXiv link with doubled slashes', 'https://arxiv.org//abs/2401.00001', 'https://arxiv.org//abs/2401.00001'],
   ['a DOI with an encoded slash in a query', 'https://example.org/lookup?doi=10.1234%2Ffake', '10.1234%2Ffake'],
+  ['a DOI with an encoded slash after doi:', 'doi:10.1007%2Fs00123-020-01234-5', 'doi:10.1007%2Fs00123-020-01234-5'],
+  ['a PMC link with doubled slashes', 'https://www.ncbi.nlm.nih.gov//pmc//articles/PMC7654321', 'https://www.ncbi.nlm.nih.gov//pmc//articles/PMC7654321'],
+  ['a DOI in the address of a host with an underscore, no scheme', 'my_site.example.org/doi/10.1234/fake.5678', 'my_site.example.org/doi/10.1234/fake.5678'],
+  ['a DOI in the address of a punycode host, no scheme', 'пример.xn--p1ai/doi/10.1234/fake.5678', 'пример.xn--p1ai/doi/10.1234/fake.5678'],
+  ['a DOI in the address of a host that ends in a dot, no scheme', 'www.link.springer.com./article/10.1234/fake.5678', 'www.link.springer.com./article/10.1234/fake.5678'],
 ];
 
 // The last of a row's three parts is the text its one RAW_CITATION row must

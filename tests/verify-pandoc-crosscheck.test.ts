@@ -1270,6 +1270,12 @@ const IDENTIFIER_LINKS_PRINTED: ReadonlyArray<readonly [string, string]> = [
   ['https://link.springer.com/content/pdf/10.1007%2Fs00123-020-01234-5.pdf', 'https://link.springer.com/content/pdf/10.1007%2Fs00123-020-01234-5.pdf'],
   ['[the survey](https://link.springer.com/content/pdf/10.1007%2Fs00123-020-01234-5.pdf)', 'https://link.springer.com/content/pdf/10.1007%2Fs00123-020-01234-5.pdf'],
   ['https://example.org/lookup?doi=10.1234%2Ffake', '10.1234%2Ffake'],
+  ['https://arxiv.org//abs/2401.00001', 'https://arxiv.org//abs/2401.00001'],
+  ['https://www.ncbi.nlm.nih.gov//pmc//articles/PMC7654321', 'https://www.ncbi.nlm.nih.gov//pmc//articles/PMC7654321'],
+  ['doi:10.1007%2Fs00123-020-01234-5', 'doi:10.1007%2Fs00123-020-01234-5'],
+  ['my_site.example.org/doi/10.1234/fake.5678', 'my_site.example.org/doi/10.1234/fake.5678'],
+  ['пример.xn--p1ai/doi/10.1234/fake.5678', 'пример.xn--p1ai/doi/10.1234/fake.5678'],
+  ['www.link.springer.com./article/10.1234/fake.5678', 'www.link.springer.com./article/10.1234/fake.5678'],
 ];
 
 test('cross-check: through the real verify, a link to an identifier on any host is one RAW_CITATION row, read from the draft and from the text Pandoc prints', needsTool('pandoc'), () => {
