@@ -146,13 +146,13 @@ export const RECORDING_FILES = { stream: 'stream.jsonl', actions: 'ACTIONS.log',
 export const REAL_LOOP_DIR = fileURLToPath(new URL('../fixtures/loop-run', import.meta.url));
 
 /**
- * What stands for the paper's folder and the plugin's folder in that recording,
- * written as they are in its files: the paths of the machine it was made on
- * are not kept. The checker reads a path as a string, so a test uses these as
- * a path (and keeps the plugin's inside the quotes of an engine command).
+ * What stands for the paper's folder in that recording, written as it is in its
+ * files: the paths of the machine it was made on are not kept. The checker
+ * reads a path as a string, so a test uses this as the root of a path. The
+ * plugin's folder is `<plugin>` there, inside the quotes of an engine command
+ * (outside them the angle brackets would read as a redirect).
  */
 export const REAL_PAPER = '<paper>';
-export const REAL_PLUGIN = '<plugin>';
 
 /** The recording saved in `dir` (`--out`): its stream's lines and the paper's two logs. A file that is not there throws. */
 export function readLoopRun(dir: string): { messages: Line[]; actions: Line[]; egress: Line[] } {

@@ -18,7 +18,7 @@ The three files here are what `node scripts/tier1-e2e.mjs --case loop --out <fol
 
 ## What was dropped from `stream.jsonl`
 
-The whole stream had 393 lines; 34 are kept. Dropped: the 310 partial-message events, the model's thinking and its text-only messages, the hook, status, rate-limit, autocompact, task-progress and summary lines, and from each kept line every field the checker does not read (token counts, request and message ids, the session's tool, plugin and skill lists, timings).
+The whole stream had 393 lines; 34 are kept. Dropped: the 310 partial-message events, the model's thinking and its text-only messages, the hook, status, rate-limit, autocompact, task-progress and summary lines, and from each kept line the fields that carry nothing the checker reads (token counts, request and message ids, the session's tool, plugin and skill lists, timings). A kept line keeps its type, its parent, its message or result, and the few descriptive fields of a `task_started`, `task_notification` or `result`; its ids are placeholders.
 
 Kept: every `assistant` and `user` message that carries a `tool_use` or `tool_result` block (with `parent_tool_use_id`), both `init` lines (the model is the one field the checker reads), the `task_started` and `task_notification` lines, and both `result` lines (with `permission_denials`, `num_turns` and the cost). The script's `--check` gives the same verdict, no warning and the same facts on the whole stream and on this copy; only the line count (393 and 34) and the model (a real id and `<model>`) differ.
 

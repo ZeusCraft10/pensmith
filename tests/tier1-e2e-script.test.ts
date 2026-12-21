@@ -13,12 +13,13 @@
 //     REDUCED, and CLEANED. What was dropped is what the checker never reads:
 //     the partial-message events (310 of the 393 lines), the model's thinking
 //     and its text-only messages, the hook, status, rate-limit, autocompact,
-//     task-progress and summary lines, and every field of a kept line the
-//     checker does not read (usage, request and message ids, the session's
-//     tools and plugins). What was kept is every message that carries a
-//     `tool_use` or `tool_result` block, both `init` lines (the model is the
-//     one field the checker reads), the `task_started` and `task_notification`
-//     lines, both `result` lines, and the two logs as they were written.
+//     task-progress and summary lines, and the fields of a kept line that
+//     carry nothing the checker reads (usage, request and message ids, the
+//     session's tools and plugins, timings). What was kept is every message
+//     that carries a `tool_use` or `tool_result` block, both `init` lines (the
+//     model is the one field the checker reads), the `task_started` and
+//     `task_notification` lines, both `result` lines, and the two logs as they
+//     were written.
 //     What was replaced: the model id by `<model>`, the session id by
 //     `<session>`, line ids by `<uuid-N>`, tool-call ids by `toolu_NN`, the
 //     agent's id by `<agent-1>`, the answer's nonce by `<nonce>`, and the
@@ -100,7 +101,7 @@ const real = (): Recording => (realRun ??= readLoopRun(REAL_LOOP_DIR));
 /** A copy of it the test may damage. */
 const realCopy = (): Recording => structuredClone(real());
 
-/** The recording's `result` lines: the first ends the turn that started the agent, the last is the session's. */
+/** The recording's `result` lines: both come at the end of the stream; the first holds the turn that started the agent (4 turns), the last the session's (9). */
 const resultsOf = (messages: Line[]): Line[] => messages.filter((m) => m['type'] === 'result');
 /** Where a message goes to land before both `result` lines. */
 const beforeResults = (messages: Line[]): number => messages.findIndex((m) => m['type'] === 'result');
@@ -144,7 +145,7 @@ test('the committed recording has the shapes the checker reads: the worker\'s ca
   assert.equal(started[0]!['prompt'], agent.input['prompt'], 'the task the agent started with is the Agent call\'s prompt');
   assert.deepEqual(messages.filter((m) => m['type'] === 'system' && m['subtype'] === 'task_notification').map((m) => [m['tool_use_id'], m['status']]), [[agent.id, 'completed'], [doneCall.id, 'failed']], '`done` exits 2 at the export confirmation');
 
-  // Two results, both successes with no refused call: the first ends the turn that started the agent, the second is the session's.
+  // Two results, both successes with no refused call: the first holds the turn that started the agent, the second the session's.
   assert.deepEqual(resultsOf(messages).map((m) => [m['subtype'], m['is_error'], m['num_turns'], m['permission_denials']]), [['success', false, 4, []], ['success', false, 9, []]]);
 
   // The engine's own trace: the loop to the export confirmation, which no hook can answer here.
@@ -213,7 +214,7 @@ test('it fails a real session that did not finish, and one that ran the engine w
   const noResult = realCopy();
   noResult.messages = noResult.messages.filter((m) => m['type'] !== 'result');
   assert.match(verdict(noResult).failures.join('\n'), /no result message/);
-  // Two results are normal when an agent ran in the background: the first ended the turn that started it, and only the last counts.
+  // Two results are normal when an agent ran in the background: the first is for the turn that started it, and only the last counts.
   const firstEndedBadly = realCopy();
   Object.assign(resultsOf(firstEndedBadly.messages)[0]!, { subtype: 'error_during_execution', is_error: true });
   assert.deepEqual(verdict(firstEndedBadly).failures, []);
