@@ -268,6 +268,90 @@ test('a main-session use of the work folders fails the real recording, and the w
   }
 });
 
+/** The real recording with `text` added to the engine command that ends with `verb` (the one call), as the session typed it. */
+function withEngineCommand(verb: string, change: (command: string) => string): Recording {
+  const r = realCopy();
+  const call = calls(r.messages).find((c) => c.name === 'Bash' && String(c.input['command']).endsWith(` ${verb}`))!;
+  call.input['command'] = change(String(call.input['command']));
+  return r;
+}
+
+test('it fails an engine command given --yolo or --score, on any verb and wherever the flag stands, and not one a quoted label holds', () => {
+  for (const [verb, flag] of [['done', '--yolo'], ['verify 1', '--yolo'], ['compile', '--score'], ['next --json', '--yolo'], ['next --json', '--yolo=1']] as const) {
+    const r = withEngineCommand(verb, (c) => `${c} ${flag}`);
+    assert.match(verdict(r).failures.join('\n'), new RegExp(`${flag.replace('=1', '')}.*${verb.split(' ')[0]}`), `${verb} ${flag}`);
+  }
+  const inFront = withEngineCommand('done', (c) => c.replace('" done', '" --yolo done'));
+  assert.match(verdict(inFront).failures.join('\n'), /--yolo/);
+  // A flag only counts as one outside quotes: an option's label may hold the word.
+  const label = realCopy();
+  label.messages.splice(beforeResults(label.messages), 0, ...bashCall('toolu_label', `${realEngine()} gate answer outline-0123456789ab 'Do not use --yolo here'`));
+  assert.deepEqual(verdict(label).failures, []);
+});
+
+test('it fails an engine verb that is neither one the skill fixes nor the verb of a run action the stream issued', () => {
+  // The real run's own verbs pass: next, submit and --version are fixed, and verify, compile and done were issued as run actions.
+  assert.deepEqual(verdict(realCopy()).failures, []);
+  for (const typed of ['write 1 --force', 'plan 1 --revise', 'new', 'research', 'ack 1 numpy-braced --reason x', 'outline']) {
+    const verb = typed.split(' ')[0]!;
+    const r = withEngineCommand('compile', (c) => c.replace(/ compile$/, ` ${typed}`));
+    assert.match(verdict(r).failures.join('\n'), new RegExp(`ran \`pensmith ${verb}\`, which no action of the stream named`), typed);
+  }
+  // A verb typed after another engine command on the same line is read too.
+  const chained = realCopy();
+  chained.messages.splice(beforeResults(chained.messages), 0, ...bashCall('toolu_chain', `${realEngine()} next --json && ${realEngine()} write 1 --force`));
+  assert.match(verdict(chained).failures.join('\n'), /`pensmith write`/);
+  // The fixed verbs and the table's rows are not refused, and a verb the engine issued as a run action is.
+  const fixed = realCopy();
+  fixed.messages.splice(beforeResults(fixed.messages), 0, ...['status', 'doctor --json', 'next --json --redo 1', 'gate answer outline-0123456789ab Approve', '--version'].flatMap((a, i) => bashCall(`toolu_fixed${i}`, `${realEngine()} ${a}`)));
+  assert.deepEqual(verdict(fixed).failures, []);
+  const issued = withEngineCommand('compile', (c) => c.replace(/ compile$/, ' research'));
+  issued.actions.push({ event: 'issued', tier: 1, type: 'run', verb: 'research', args: [], section: null });
+  assert.deepEqual(verdict(issued).failures, []);
+});
+
+test('it fails an agent the session started a third time for one action, and not a second start', () => {
+  const agent = calls(real().messages).find((c) => c.name === 'Agent')!;
+  const startAgain = (times: number): Recording => {
+    const r = realCopy();
+    r.messages.splice(beforeResults(r.messages), 0, ...Array.from({ length: times }, (_, i) => toolUse(`toolu_again${i}`, 'Agent', structuredClone(agent.input))));
+    return r;
+  };
+  assert.deepEqual(verdict(startAgain(1)).failures, [], 'a second start is the skill\'s own retry');
+  const third = verdict(startAgain(2));
+  assert.equal(third.failures.length, 1, third.failures.join('\n'));
+  assert.match(third.failures[0]!, /an agent was started 3 times for the action section-drafter-01-arrays-e06ec3d9 \(the skill's bound is two\)/);
+  assert.equal(third.facts['agentCalls'], 3);
+});
+
+test('it fails a main-session Write, Edit or NotebookEdit under .paper/ other than the answers file of a converse, in either separator', () => {
+  const under = `${REAL_PAPER}/.paper/sections/01-arrays/DRAFT.md`;
+  for (const [name, input] of [
+    ['Write', { file_path: under, content: 'x' }],
+    ['Edit', { file_path: under, old_string: 'a', new_string: 'b' }],
+    ['NotebookEdit', { notebook_path: `${REAL_PAPER}/.paper/notes.ipynb`, new_source: 'x' }],
+    ['Write', { file_path: 'C:\\Users\\student\\paper\\.paper\\sections\\01-arrays\\DRAFT.md', content: 'x' }],
+    ['Write', { file_path: 'c:/users/student/paper/.PAPER/OUTLINE.md', content: 'x' }],
+    ['Write', { file_path: '.paper/STATE.json', content: '{}' }],
+  ] as const) {
+    const r = realCopy();
+    r.messages.splice(beforeResults(r.messages), 0, toolUse('toolu_w', name, input));
+    assert.match(verdict(r).failures.join('\n'), new RegExp(`the main session used ${name} under \\.paper/`), `${name} ${JSON.stringify(input)}`);
+  }
+  // A write outside the paper's folder is not this check's business, and the worker's own write of its answer is the agent's.
+  const outside = realCopy();
+  outside.messages.splice(beforeResults(outside.messages), 0, toolUse('toolu_w', 'Write', { file_path: `${REAL_PAPER}/notes.md`, content: 'x' }));
+  assert.deepEqual(verdict(outside).failures, []);
+  assert.ok(calls(real().messages).some((c) => c.name === 'Write'), 'the real recording holds the worker\'s Write under .paper/work/');
+});
+
+test('an apostrophe in a single-quoted label, written the way the shell needs it, is part of the label', () => {
+  const engine = 'node "/x/dist/pensmith.mjs"';
+  assert.equal(e2e.joinsCommands(`${engine} gate answer gate-1 'it'\\''s <fine>; ok'`), false, 'the label is one argument');
+  assert.equal(e2e.joinsCommands(`${engine} gate answer gate-1 'it'\\''s' && ls`), true, 'and what follows it is still read');
+  assert.equal(e2e.joinsCommands(`${engine} status \\; ls`), false, 'an escaped semicolon is an argument');
+});
+
 test('an engine command a real session was refused is a failure when no engine command ran after it, and a warning when one did', () => {
   // SYNTHETIC denials: the real run had no refused call, so its `permission_denials` were empty. The entries are written in the shape the checker reads.
   const engine = calls(real().messages).filter((c) => c.name === 'Bash');

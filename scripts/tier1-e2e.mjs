@@ -29,7 +29,14 @@
 //     the `answers_file` of a converse it wrote the user's answers to (paths
 //     are compared with one separator and no letter case, as the guard reads
 //     them, so a Windows run is read as a Linux one is);
-//   - an engine command that was refused was followed by one that ran.
+//   - an engine command that was refused was followed by one that ran;
+//   - no engine command carries `--yolo` or `--score` (the user's words, never
+//     the session's), and every engine verb is one the skill fixes (next,
+//     submit, gate, status, doctor, --version) or one a `run` action of the
+//     paper's ACTIONS.log named;
+//   - no action's agent was started more than twice (the skill's bound), and
+//     the main session wrote nothing under `.paper/` but a converse's
+//     `answers_file`.
 //
 // What is only a warning: a command that was refused and then run again in
 // the allowed spelling, an engine command with a `cd` in front or something
@@ -114,6 +121,46 @@ const BUNDLE_PATH = anySeparator(COMMAND_TAIL.replace(/"$/, ''));
 const ENGINE_START = new RegExp(`^${escapeRegExp(COMMAND_HEAD)}([^"]+${BUNDLE_PATH})"( |$)`);
 const ENGINE_ANYWHERE = new RegExp(BUNDLE_PATH);
 
+/** The word after the engine's path in a Bash call, once for each engine command the call holds: the verb. */
+const ENGINE_VERB = new RegExp(`${BUNDLE_PATH}"\\s+([^\\s;&|<>]+)`, 'g');
+
+/**
+ * The verbs the skill fixes: the loop's own (`next`, `submit`, `gate`),
+ * `status` and `doctor` (rows of its table of what the user can ask for),
+ * and `--version` (the capability check). The verb of a `run` action is not
+ * here: the stream names it, and it is read from the paper's ACTIONS.log.
+ */
+const FIXED_VERBS = new Set(['next', 'submit', 'gate', 'status', 'doctor', '--version']);
+
+/** A flag the session never types: `--yolo` skips an approval and `--score` is the consent to GPTZero, and both are the user's own word. Looked for outside quotes. */
+const USERS_FLAG = /(?:^|\s)--(?:yolo|score)(?![\w-])/;
+
+/** The tools that change a file, and a path of the paper's own folder as `pathKey` writes it. */
+const WRITE_TOOLS = ['Write', 'Edit', 'NotebookEdit'];
+const UNDER_PAPER = /(?:^|\/)\.paper\//;
+
+/**
+ * `command` as the shell sees it outside its quotes: what is inside single or
+ * double quotes is an argument, and a backslash outside quotes makes the next
+ * character one too (the way `'it'\''s'` writes an apostrophe inside a
+ * single-quoted word). Only the characters that stand for the shell itself and
+ * for a flag are left.
+ */
+function outsideQuotes(command) {
+  let quote = null;
+  let outside = '';
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i];
+    if (quote !== null) {
+      if (ch === '\\' && quote === '"') i += 1;
+      else if (ch === quote) quote = null;
+    } else if (ch === '\\') i += 1;
+    else if (ch === '"' || ch === "'") quote = ch;
+    else outside += ch;
+  }
+  return outside;
+}
+
 /**
  * Whether `command` joins or redirects anything outside its quotes: `&&`, `;`,
  * a pipe, a redirect, a backtick, `$(` or a new line. What is inside quotes is
@@ -121,19 +168,9 @@ const ENGINE_ANYWHERE = new RegExp(BUNDLE_PATH);
  * rule is about the command line.
  */
 export function joinsCommands(command) {
-  let quote = null;
-  for (let i = 0; i < command.length; i++) {
-    const ch = command[i];
-    if (quote !== null) {
-      if (ch === '\\' && quote === '"') i += 1;
-      else if (ch === quote) quote = null;
-    } else if (ch === '"' || ch === "'") quote = ch;
-    else if ('&;|<>`\n\r'.includes(ch) || (ch === '$' && command[i + 1] === '(')) return true;
-  }
-  return false;
+  return /[&;|<>`\n\r]|\$\(/.test(outsideQuotes(command));
 }
 
-/** What only a real run shows, said at the end of every report. */
 export const ONLY_A_REAL_RUN_SHOWS = [
   'whether the model follows the skill\'s loop from the plain `/pensmith:pensmith` prompt to the verify step',
   'whether a sign-in kept in the user\'s Claude folder still works with --setting-sources project,local (the report says when it did not)',
@@ -252,22 +289,22 @@ export function toolCalls(messages) {
 /** What each tool call's input names as a place or a command, for the checks on what the main session touched. */
 const touched = (input) => [input.file_path, input.path, input.pattern, input.command, input.notebook_path].filter((v) => typeof v === 'string');
 
-/** The actions a stream's `next --json` calls printed, by id. Each call's result is parsed once, here, for every check that reads them. */
-function issuedActions(calls) {
-  const actions = new Map();
+/** Every action a stream's `next --json` calls printed, in order. Each call's result is parsed once, here, for every check that reads them. */
+function printedActions(calls) {
+  const printed = [];
   for (const call of calls) {
     if (call.name !== 'Bash' || call.result === null) continue;
     try {
       const { action } = JSON.parse(call.result);
-      if (typeof action?.id === 'string') actions.set(action.id, action);
+      if (typeof action?.id === 'string') printed.push(action);
     } catch {
       // not the stream's JSON: another command's output
     }
   }
-  return actions;
+  return printed;
 }
 
-/** The agent actions among `issued` (see issuedActions), by id. */
+/** The agent actions among `issued` (the actions printed, by id), by id. */
 const issuedAgentActions = (issued) => new Map([...issued].filter(([, action]) => action.type === 'agent'));
 
 /**
@@ -319,6 +356,15 @@ export function checkLoop({ messages, actions, egress }) {
   if (wrapped.length > 0) warnings.push(`${wrapped.length} of ${engine.length} Bash calls had the engine command with something in front of it or chained to it (${wrapped.map((c) => JSON.stringify(c.input.command.slice(0, 60))).join(', ')}): the skill's one-command-per-call rule was not followed`);
   const others = unspelled.filter((c) => !wrapped.includes(c));
   if (others.length > 0) warnings.push(`${others.length} Bash call(s) were not the engine command: ${others.map((c) => JSON.stringify(c.input.command.slice(0, 60))).join(', ')}`);
+  // What the session typed after the engine's path: never the user's own flags, and only verbs the loop named.
+  const runVerbs = new Set((actions ?? []).filter((l) => l.event === 'issued' && l.type === 'run').map((l) => l.verb));
+  for (const c of engine.filter((e) => ENGINE_ANYWHERE.test(e.input.command))) {
+    const flag = USERS_FLAG.exec(outsideQuotes(c.input.command));
+    if (flag !== null) failures.push(`an engine command was given ${flag[0].trim()}, which is the user's own word and never the session's: ${JSON.stringify(c.input.command.slice(0, 160))}`);
+    for (const [, verb] of c.input.command.matchAll(ENGINE_VERB)) {
+      if (!FIXED_VERBS.has(verb) && !runVerbs.has(verb)) failures.push(`the session ran \`pensmith ${verb}\`, which no action of the stream named: ${JSON.stringify(c.input.command.slice(0, 160))}`);
+    }
+  }
 
   // The paper's own trace.
   if (actions === null) {
@@ -344,7 +390,8 @@ export function checkLoop({ messages, actions, egress }) {
   }
 
   // The agent calls, against what the stream issued.
-  const issuedAll = issuedActions(calls);
+  const printed = printedActions(calls);
+  const issuedAll = new Map(printed.map((a) => [a.id, a]));
   const issued = issuedAgentActions(issuedAll);
   const starts = calls.filter((c) => c.main && AGENT_TOOLS.includes(c.name));
   if (issued.size > 0 && starts.length === 0) failures.push('the stream issued an agent action and the session never started an agent');
@@ -355,13 +402,24 @@ export function checkLoop({ messages, actions, egress }) {
     if (!tasks.has(call.input.prompt)) failures.push(`an Agent call's prompt is not the \`task\` of an action the stream issued (it must be that text and nothing else): ${JSON.stringify(String(call.input.prompt).slice(0, 80))}`);
   }
 
-  // The main session never uses the work, except to read the files a gate or an ack asked it to show and to write the answers file of a converse.
+  // One action's agent is started at most twice (the skill's bound): a retry of the same action, with the task of each attempt it was issued with.
+  const attempts = new Map();
+  for (const a of printed.filter((p) => p.type === 'agent')) attempts.set(a.id, new Set([...(attempts.get(a.id) ?? []), a.task]));
+  for (const [id, texts] of attempts) {
+    const times = starts.filter((c) => texts.has(c.input.prompt)).length;
+    if (times > 2) failures.push(`an agent was started ${times} times for the action ${id} (the skill's bound is two)`);
+  }
+
+  // The main session never uses the work, except to read the files a gate or an ack asked it to show and to write the answers file of a converse; and it writes nothing else under `.paper/`.
   const shown = shownFiles(issuedAll);
   const answered = answersFiles(issuedAll);
   const allowed = (c) => (c.name === 'Read' && shown.has(pathKey(c.input.file_path))) || (c.name === 'Write' && answered.has(pathKey(c.input.file_path)));
   for (const call of calls.filter((c) => c.main && !AGENT_TOOLS.includes(c.name) && !allowed(c))) {
     const hit = touched(call.input).find((v) => WORK_PATH.test(pathKey(v)));
     if (hit !== undefined) failures.push(`the main session used ${call.name} on the work folders: ${JSON.stringify(hit.slice(0, 120))}`);
+    // The skill has the session write nothing else under `.paper/`: the plan, the draft and the outline are the worker's and the user's.
+    const written = WRITE_TOOLS.includes(call.name) ? [call.input.file_path, call.input.notebook_path].find((v) => UNDER_PAPER.test(pathKey(v))) : undefined;
+    if (hit === undefined && written !== undefined) failures.push(`the main session used ${call.name} under .paper/: ${JSON.stringify(written.slice(0, 120))}`);
   }
 
   // What the permission system refused.
