@@ -117,6 +117,19 @@ test('a preprint pensmith adds from arXiv is printed without its journal DOI, an
   for (const c of v.record.citations) assert.doesNotMatch(c.reason, /could not be asked/, c.reason);
 });
 
+test('adding the journal DOI of a preprint the library holds finds the preprint and adds nothing', () => {
+  // The journal's DOI is registered (Crossref holds its record), so `add` can look it up, and the library knows it as the preprint's other identifier.
+  const root = mkdtempSync(join(tmpdir(), 'pensmith-arxiv-version-'));
+  mkdirSync(join(root, '.paper'));
+  const first = add(root, '0901.0400');
+  assert.equal(first.status, 0, first.out);
+  const again = add(root, '10.1088/0004-6256/137/3/3599');
+  assert.equal(again.status, 0, again.out);
+  assert.match(again.out, /already in the library as book2009; nothing added/, again.out);
+  const lib = JSON.parse(readFileSync(join(root, '.paper', 'LIBRARY.json'), 'utf8')) as { entries: Array<{ id: string }> };
+  assert.deepEqual(lib.entries.map((e) => e.id), ['book2009']);
+});
+
 test('research: a preprint merged with its journal version prints only the identifiers of the record it is printed from', async () => {
   const { arxiv, crossref } = await withNetworkEnv({ PENSMITH_TEST_CASSETTES: '1' }, async () => {
     const a = await fetchById('0901.0400');
