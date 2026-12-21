@@ -806,6 +806,10 @@ const TTL_MS_BY_SOURCE: Record<HttpSource, number> = {
   semanticscholar: 7 * ONE_DAY_MS,
   generic: 1 * ONE_DAY_MS,
 };
+
+/** How long an answer to this request stays in the cache: the caller's TTL, else its source's. */
+const requestTtlMs = (opts: FetchOptions): number => opts.cacheTtlMs ?? TTL_MS_BY_SOURCE[opts.source ?? 'generic'];
+
 // Set while the check before an export runs (withFreshRetractionStatus).
 const freshRetractionStatus = new AsyncLocalStorage<true>();
 
@@ -825,7 +829,8 @@ export function withFreshRetractionStatus<T>(fn: () => Promise<T>): Promise<T> {
 /** Whether `opts` asks for an answer that carries retraction status while withFreshRetractionStatus is running. */
 const readsFreshRetractionStatus = (opts: FetchOptions): boolean => opts.carriesRetractionStatus === true && freshRetractionStatus.getStore() === true;
 
-const savedByThisProcess = (savedAtMs: number): boolean => savedAtMs >= performance.timeOrigin;
+/** Whether this process saved the cached answer `r`, not an earlier run. */
+const savedByThisProcess = (r: HttpResponse): boolean => Date.parse(r.cachedAt ?? '') >= performance.timeOrigin;
 
 /**
  * Inside withFreshRetractionStatus, the cached answer an earlier run saved for
@@ -836,11 +841,11 @@ const savedByThisProcess = (savedAtMs: number): boolean => savedAtMs >= performa
  * forget a retraction the earlier answer held. It is never an answer to serve
  * in place of the registry's.
  */
-export async function earlierRunAnswer(url: string, opts: FetchOptions = {}): Promise<HttpResponse | null> {
+export async function earlierRunAnswer(url: string, opts: FetchOptions): Promise<HttpResponse | null> {
   const method = opts.method ?? 'GET';
   if (method !== 'GET' || opts.noCache || !readsFreshRetractionStatus(opts) || isOfflineMode() || isCassetteMode()) return null;
-  const ttlMs = opts.cacheTtlMs ?? TTL_MS_BY_SOURCE[opts.source ?? 'generic'];
-  return readCache(requestCacheKey(method, url, opts), ttlMs, (savedAtMs) => !savedByThisProcess(savedAtMs));
+  const cached = await readCache(requestCacheKey(method, url, opts), requestTtlMs(opts));
+  return cached && !savedByThisProcess(cached) ? cached : null;
 }
 
 // WR-07 (cross-AI review): 404 responses are cached so the verifier doesn't
@@ -991,13 +996,16 @@ function cacheKey(method: string, url: string, headers: Record<string, string>):
   return createHash('sha256').update(`${method}:${url}:${headerStr}`).digest('hex').slice(0, 16);
 }
 
+/** The headers a request carries beside its User-Agent: JSON is accepted unless the caller says otherwise. */
+const requestHeaders = (opts: FetchOptions): Record<string, string> => ({ accept: 'application/json', ...opts.headers });
+
 /**
  * The cache key fetch() reads and writes for a request: the caller's own key,
  * else the method, URL and headers (not the User-Agent, which cacheKey leaves
  * out).
  */
 function requestCacheKey(method: string, url: string, opts: FetchOptions): string {
-  return opts.cacheKey ?? cacheKey(method, url, { accept: 'application/json', ...opts.headers });
+  return opts.cacheKey ?? cacheKey(method, url, requestHeaders(opts));
 }
 
 interface CacheEnvelope {
@@ -1030,11 +1038,7 @@ function isValidCacheEnvelope(parsed: unknown): parsed is CacheEnvelope {
   return true;
 }
 
-/**
- * The cached answer for `key`, if it is within its TTL and, when `savedAt` is
- * given, was saved at a time it accepts (milliseconds since the epoch).
- */
-async function readCache(key: string, ttlMs: number, savedAt?: (savedAtMs: number) => boolean): Promise<HttpResponse | null> {
+async function readCache(key: string, ttlMs: number): Promise<HttpResponse | null> {
   const file = path.join(pensmithHttpCacheDir(), `${key}.json`);
   let raw: string;
   try {
@@ -1065,7 +1069,6 @@ async function readCache(key: string, ttlMs: number, savedAt?: (savedAtMs: numbe
   const effectiveTtlMs =
     envelope.response.status === 404 ? Math.min(ttlMs, NEGATIVE_RESPONSE_TTL_MS) : ttlMs;
   if (!Number.isFinite(ageMs) || ageMs < 0 || ageMs > effectiveTtlMs) return null;
-  if (savedAt && !savedAt(new Date(envelope.savedAt).getTime())) return null;
   const out: HttpResponse = {
     status: envelope.response.status,
     headers: envelope.response.headers,
@@ -1354,12 +1357,8 @@ export async function fetch(url: string, opts: FetchOptions = {}): Promise<HttpR
   // Test runs answer from committed cassettes and never touch the network.
   if (isCassetteMode()) return replayFromCassette(asked, maxBodyBytes);
 
-  const headers: Record<string, string> = {
-    'user-agent': userAgent(url),
-    accept: 'application/json',
-    ...opts.headers,
-  };
-  const ttlMs = opts.cacheTtlMs ?? TTL_MS_BY_SOURCE[source];
+  const headers: Record<string, string> = { 'user-agent': userAgent(url), ...requestHeaders(opts) };
+  const ttlMs = requestTtlMs(opts);
   const key = requestCacheKey(method, url, opts);
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
@@ -1367,8 +1366,8 @@ export async function fetch(url: string, opts: FetchOptions = {}): Promise<HttpR
   if (method === 'GET' && !opts.noCache) {
     // Before an export a retraction status is read from an answer this process
     // saved, never from an earlier run's: a work can be retracted in between.
-    const cached = await readCache(key, ttlMs, readsFreshRetractionStatus(opts) ? savedByThisProcess : undefined);
-    if (cached) return cached;
+    const cached = await readCache(key, ttlMs);
+    if (cached && (!readsFreshRetractionStatus(opts) || savedByThisProcess(cached))) return cached;
   }
 
   // --- 2. Single dispatch helper (excluding bucket / retry) ---

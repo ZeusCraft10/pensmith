@@ -42,7 +42,7 @@ import { decodeEntities } from '../csl-html.js';
 import { join } from 'node:path';
 import { paperDir } from '../paths.js';
 import { probeFreshnessAll, type FreshnessResult } from './freshness.js';
-import { lookupRetraction } from '../sources/openalex.js';
+import { lookupRetraction, openAlexSaysRetracted } from '../sources/openalex.js';
 import { describeSignal, recordRetraction, type RetractionSignal } from './retraction.js';
 import { findRetractionAck, workBinding, type Acknowledgement, type WorkBinding } from './acknowledgements.js';
 import {
@@ -258,7 +258,7 @@ async function retractionOf(record: WorkRecord, id: WorkId): Promise<{ retracted
   const ask = async (dois: readonly RetractionDoi[]): Promise<boolean> => {
     for (const { doi, what } of dois) {
       const oa = await lookupRetraction(doi);
-      if (oa.kind === 'found' && oa.retracted) {
+      if (openAlexSaysRetracted(oa)) {
         retracted.push({ kind: 'retracted', what, by: 'OpenAlex' });
         return true;
       }

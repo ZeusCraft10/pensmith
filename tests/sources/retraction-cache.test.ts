@@ -22,7 +22,7 @@ import { lookupPmid } from '../../bin/lib/sources/pubmed.js';
 import type { Lookup } from '../../bin/lib/sources/work-record.js';
 import { describeSignal, recordRetraction } from '../../bin/lib/verify/retraction.js';
 import { ageHttpCache, BEFORE_THIS_RUN_MS, DAY_MS } from '../lib/http-cache-age.js';
-import { ATOM_HEADERS, JSON_HEADERS, useMockRegistries } from '../lib/mock-registries.js';
+import { arxivFeed, ATOM_HEADERS, JSON_HEADERS, TEXT_HEADERS, useMockRegistries } from '../lib/mock-registries.js';
 
 const agent = useMockRegistries('pensmith-retraction-cache-');
 
@@ -87,12 +87,13 @@ test('PubMed: an answer an hour old is still served, so one verify run asks once
 
 const DATACITE_DOI = '10.5281/zenodo.4321';
 
-test('DataCite: a record relabelled "RETRACTED:" since the answer was cached, two days ago, is read when DataCite is asked again', async () => {
-  const state = { title: 'Survey of Estuary Sediments', asked: 0 };
+/** DataCite answers the DOI with a record titled `state.title`, or with `state.status` when that is set, which a test may change, and counts its requests. */
+function dataciteHolds(state: { title: string; asked: number; status?: number | undefined }): void {
   agent().get('https://api.datacite.org')
     .intercept({ path: (p) => p.startsWith(`/dois/${encodeURIComponent(DATACITE_DOI)}`), method: 'GET' })
     .reply(() => {
       state.asked += 1;
+      if (state.status !== undefined) return { statusCode: state.status, data: '', responseOptions: { headers: TEXT_HEADERS } };
       return {
         statusCode: 200,
         data: JSON.stringify({ data: { id: DATACITE_DOI, type: 'dois', attributes: {
@@ -104,6 +105,11 @@ test('DataCite: a record relabelled "RETRACTED:" since the answer was cached, tw
       };
     })
     .persist();
+}
+
+test('DataCite: a record relabelled "RETRACTED:" since the answer was cached, two days ago, is read when DataCite is asked again', async () => {
+  const state = { title: 'Survey of Estuary Sediments', asked: 0 };
+  dataciteHolds(state);
   assert.deepEqual(signals(await dataciteLookup(DATACITE_DOI)), []);
 
   await ageHttpCache(2 * DAY_MS);
@@ -144,27 +150,26 @@ test('doi.org: a record relabelled "RETRACTED:" since the answer was cached, two
 
 // ---- arXiv: no retraction status, so the week stays ----
 
-/** An arXiv feed holding the one preprint `id`. */
-const ARXIV_FEED = (id: string): string =>
-  '<?xml version="1.0" encoding="UTF-8"?>\n<feed xmlns="http://www.w3.org/2005/Atom" xmlns:arxiv="http://arxiv.org/schemas/atom">\n' +
-  `  <entry>\n    <id>http://arxiv.org/abs/${id}v2</id>\n    <title>Tidal Heating in Icy Moons</title>\n` +
-  '    <published>2018-11-02T10:00:00Z</published>\n    <updated>2019-01-20T10:00:00Z</updated>\n' +
-  '    <author>\n      <name>Jane Roe</name>\n    </author>\n  </entry>\n</feed>\n';
-
-test('arXiv: an answer two days old is still served, since an arXiv record carries no retraction status', async () => {
-  const id = '1811.00001';
-  let asked = 0;
+/** arXiv answers the preprint `id` with its feed, and counts its requests. */
+function arxivHolds(id: string): { asked: number } {
+  const state = { asked: 0 };
   agent().get('https://export.arxiv.org')
     .intercept({ path: (p) => p === `/api/query?id_list=${encodeURIComponent(id)}`, method: 'GET' })
     .reply(() => {
-      asked += 1;
-      return { statusCode: 200, data: ARXIV_FEED(id), responseOptions: { headers: ATOM_HEADERS } };
+      state.asked += 1;
+      return { statusCode: 200, data: arxivFeed(id), responseOptions: { headers: ATOM_HEADERS } };
     })
     .persist();
+  return state;
+}
+
+test('arXiv: an answer two days old is still served, since an arXiv record carries no retraction status', async () => {
+  const id = '1811.00001';
+  const state = arxivHolds(id);
   found(await lookupArxiv(id));
   await ageHttpCache(2 * DAY_MS);
   found(await lookupArxiv(id));
-  assert.equal(asked, 1);
+  assert.equal(state.asked, 1);
 });
 
 // ---- the check before an export reads status fresh ----
@@ -177,7 +182,7 @@ function crossrefHolds(state: { updatedBy: Array<Record<string, unknown>>; asked
     .intercept({ path: (p) => p.startsWith(`/works/${encodeURIComponent(CROSSREF_DOI)}`), method: 'GET' })
     .reply(() => {
       state.asked += 1;
-      if (state.status !== undefined) return { statusCode: state.status, data: '', responseOptions: { headers: { 'content-type': 'text/plain' } } };
+      if (state.status !== undefined) return { statusCode: state.status, data: '', responseOptions: { headers: TEXT_HEADERS } };
       return {
         statusCode: 200,
         data: JSON.stringify({ status: 'ok', message: {
@@ -221,18 +226,11 @@ test('a lookup read for an export reuses what this run saved, so a work is asked
 
 test('a lookup read for an export keeps an answer that carries no retraction status: arXiv is not asked again', async () => {
   const id = '1811.00002';
-  let asked = 0;
-  agent().get('https://export.arxiv.org')
-    .intercept({ path: (p) => p === `/api/query?id_list=${encodeURIComponent(id)}`, method: 'GET' })
-    .reply(() => {
-      asked += 1;
-      return { statusCode: 200, data: ARXIV_FEED(id), responseOptions: { headers: ATOM_HEADERS } };
-    })
-    .persist();
+  const state = arxivHolds(id);
   found(await lookupArxiv(id));
   await ageHttpCache(BEFORE_THIS_RUN_MS());
   await withFreshRetractionStatus(async () => found(await lookupArxiv(id)));
-  assert.equal(asked, 1);
+  assert.equal(state.asked, 1);
 });
 
 test('PubMed is asked again inside the scope, and what the scope saved an ordinary lookup after it reuses', async () => {
@@ -249,15 +247,21 @@ test('PubMed is asked again inside the scope, and what the scope saved an ordina
   assert.equal(state.asked, 2, 'the answer the scope saved is this run\'s');
 });
 
-test('OpenAlex\'s answer about a retraction is read fresh too: a work it listed as not retracted an hour before an earlier run, and lists as retracted now', async () => {
-  const state = { retracted: false, asked: 0 };
+/** OpenAlex answers `is_retracted` as `state.retracted`, or with `state.status` when that is not 200, and counts its requests. */
+function openAlexHolds(state: { retracted: boolean; status: number; asked: number }): void {
   agent().get('https://api.openalex.org')
     .intercept({ path: (p) => p.startsWith('/works/doi:'), method: 'GET' })
     .reply(() => {
       state.asked += 1;
+      if (state.status !== 200) return { statusCode: state.status, data: '', responseOptions: { headers: TEXT_HEADERS } };
       return { statusCode: 200, data: JSON.stringify({ id: 'https://openalex.org/W1', is_retracted: state.retracted }), responseOptions: { headers: JSON_HEADERS } };
     })
     .persist();
+}
+
+test('OpenAlex\'s answer about a retraction is read fresh too: a work it listed as not retracted an hour before an earlier run, and lists as retracted now', async () => {
+  const state = { retracted: false, status: 200, asked: 0 };
+  openAlexHolds(state);
   assert.deepEqual(await lookupRetraction('10.5555/openalex.scope'), { kind: 'found', retracted: false });
   await ageHttpCache(BEFORE_THIS_RUN_MS());
   state.retracted = true;
@@ -272,20 +276,6 @@ test('OpenAlex\'s answer about a retraction is read fresh too: a work it listed 
 // about; it must not make a clean answer stand in for the registry either, since
 // "not reached" is UNRESOLVED, never "checked".
 
-/** OpenAlex answers `is_retracted` as `state.retracted`, or with `state.status` when that is not 200, and counts its requests. */
-function openAlexHolds(state: { retracted: boolean; status: number; asked: number }): void {
-  agent().get('https://api.openalex.org')
-    .intercept({ path: (p) => p.startsWith('/works/doi:'), method: 'GET' })
-    .reply(() => {
-      state.asked += 1;
-      if (state.status !== 200) return { statusCode: state.status, data: '', responseOptions: { headers: { 'content-type': 'text/plain' } } };
-      return { statusCode: 200, data: JSON.stringify({ id: 'https://openalex.org/W1', is_retracted: state.retracted }), responseOptions: { headers: JSON_HEADERS } };
-    })
-    .persist();
-}
-
-const inScope = <T>(fn: () => Promise<T>): Promise<T> => withFreshRetractionStatus(fn);
-
 test('a lookup read for an export that OpenAlex fails to answer keeps the retraction an earlier run saw', async () => {
   const state = { retracted: true, status: 200, asked: 0 };
   openAlexHolds(state);
@@ -293,7 +283,7 @@ test('a lookup read for an export that OpenAlex fails to answer keeps the retrac
   await ageHttpCache(BEFORE_THIS_RUN_MS());
   state.status = 503;
   _resetBucketsForTest();
-  assert.deepEqual(await inScope(() => lookupRetraction('10.5555/openalex.kept')), { kind: 'found', retracted: true });
+  assert.deepEqual(await withFreshRetractionStatus(() => lookupRetraction('10.5555/openalex.kept')), { kind: 'found', retracted: true });
   assert.ok(state.asked > 1, 'OpenAlex was asked again first');
 });
 
@@ -304,7 +294,7 @@ test('a lookup read for an export that OpenAlex does not answer is unavailable w
   await ageHttpCache(BEFORE_THIS_RUN_MS());
   state.status = 403;
   _resetBucketsForTest();
-  assert.deepEqual(await inScope(() => lookupRetraction('10.5555/openalex.clean')), { kind: 'unavailable', detail: 'HTTP 403' });
+  assert.deepEqual(await withFreshRetractionStatus(() => lookupRetraction('10.5555/openalex.clean')), { kind: 'unavailable', detail: 'HTTP 403' });
 });
 
 test('a lookup read for an export that Crossref does not answer keeps the retraction notice an earlier run saw', async () => {
@@ -315,7 +305,7 @@ test('a lookup read for an export that Crossref does not answer keeps the retrac
   // The registry now answers with a status it does not retry.
   state.status = 403;
   _resetBucketsForTest();
-  const kept = await inScope(() => crossrefLookup(CROSSREF_DOI));
+  const kept = await withFreshRetractionStatus(() => crossrefLookup(CROSSREF_DOI));
   assert.match(signals(kept).join(), /Retraction, notice 10\.5555\/crossref\.scope\.notice/);
 });
 
@@ -326,31 +316,17 @@ test('a lookup read for an export that Crossref does not answer is unavailable w
   await ageHttpCache(BEFORE_THIS_RUN_MS());
   state.status = 403;
   _resetBucketsForTest();
-  assert.deepEqual(await inScope(() => crossrefLookup(CROSSREF_DOI)), { kind: 'unavailable', registry: 'Crossref', detail: 'HTTP 403' });
+  assert.deepEqual(await withFreshRetractionStatus(() => crossrefLookup(CROSSREF_DOI)), { kind: 'unavailable', registry: 'Crossref', detail: 'HTTP 403' });
 });
 
 test('a lookup read for an export that DataCite does not answer keeps the "RETRACTED:" label an earlier run saw', async () => {
-  const state = { status: undefined as number | undefined };
-  agent().get('https://api.datacite.org')
-    .intercept({ path: (p) => p.startsWith(`/dois/${encodeURIComponent(DATACITE_DOI)}`), method: 'GET' })
-    .reply(() => {
-      if (state.status !== undefined) return { statusCode: state.status, data: '', responseOptions: { headers: { 'content-type': 'text/plain' } } };
-      return {
-        statusCode: 200,
-        data: JSON.stringify({ data: { id: DATACITE_DOI, type: 'dois', attributes: {
-          doi: DATACITE_DOI, titles: [{ title: 'RETRACTED: Survey of Estuary Sediments' }], publicationYear: 2021,
-          creators: [{ name: 'Roe, Jane', givenName: 'Jane', familyName: 'Roe', nameType: 'Personal' }],
-          types: { resourceTypeGeneral: 'Dataset' },
-        } } }),
-        responseOptions: { headers: { 'content-type': 'application/vnd.api+json' } },
-      };
-    })
-    .persist();
+  const state = { title: 'RETRACTED: Survey of Estuary Sediments', asked: 0, status: undefined as number | undefined };
+  dataciteHolds(state);
   assert.match(signals(await dataciteLookup(DATACITE_DOI)).join(), /RETRACTED: Survey of Estuary Sediments/);
   await ageHttpCache(BEFORE_THIS_RUN_MS());
   state.status = 403;
   _resetBucketsForTest();
-  assert.match(signals(await inScope(() => dataciteLookup(DATACITE_DOI))).join(), /RETRACTED: Survey of Estuary Sediments/);
+  assert.match(signals(await withFreshRetractionStatus(() => dataciteLookup(DATACITE_DOI))).join(), /RETRACTED: Survey of Estuary Sediments/);
 });
 
 test('a registry\'s answer in the scope wins over the retraction an earlier run saw', async () => {
@@ -359,7 +335,7 @@ test('a registry\'s answer in the scope wins over the retraction an earlier run 
   assert.match(signals(await crossrefLookup(CROSSREF_DOI)).join(), /Retraction/);
   await ageHttpCache(BEFORE_THIS_RUN_MS());
   state.updatedBy = [];
-  assert.deepEqual(signals(await inScope(() => crossrefLookup(CROSSREF_DOI))), []);
+  assert.deepEqual(signals(await withFreshRetractionStatus(() => crossrefLookup(CROSSREF_DOI))), []);
   assert.equal(state.asked, 2);
 });
 
@@ -369,7 +345,7 @@ test('an earlier run\'s answer is no stand-in for a request that cannot be made:
   await lookupRetraction('10.5555/openalex.offline');
   await ageHttpCache(BEFORE_THIS_RUN_MS());
   process.env['PENSMITH_OFFLINE'] = '1';
-  const answer = await inScope(() => lookupRetraction('10.5555/openalex.offline'));
+  const answer = await withFreshRetractionStatus(() => lookupRetraction('10.5555/openalex.offline'));
   assert.equal(answer.kind, 'unavailable');
   assert.equal(state.asked, 1, 'nothing was asked offline');
 });

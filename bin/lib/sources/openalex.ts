@@ -151,6 +151,9 @@ export type RetractionAnswer =
   | { kind: 'not_found' }
   | { kind: 'unavailable'; detail: string };
 
+/** Whether OpenAlex's answer lists the work as retracted. */
+export const openAlexSaysRetracted = (answer: RetractionAnswer): boolean => answer.kind === 'found' && answer.retracted;
+
 /**
  * Ask OpenAlex whether the work with `doi` is retracted (its `is_retracted`,
  * which OpenAlex derives from Retraction Watch and the publishers' notices).
@@ -172,7 +175,7 @@ export function lookupRetraction(doi: string): Promise<RetractionAnswer> {
       return typeof retracted === 'boolean' ? { kind: 'found', retracted } : null;
     },
     (detail) => ({ kind: 'unavailable', detail }),
-    (answer) => answer.kind === 'found' && answer.retracted,
+    openAlexSaysRetracted,
   );
 }
 

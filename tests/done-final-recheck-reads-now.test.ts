@@ -25,7 +25,7 @@ import { answerGate, readGate } from '../bin/lib/gates.js';
 import { sha256 } from '../bin/lib/verify/verification-record.js';
 import { compiledPaper } from './lib/export-fixture.js';
 import { ageHttpCache, BEFORE_THIS_RUN_MS } from './lib/http-cache-age.js';
-import { JSON_HEADERS, useMockRegistries } from './lib/mock-registries.js';
+import { JSON_HEADERS, TEXT_HEADERS, useMockRegistries } from './lib/mock-registries.js';
 import { textPdf } from './lib/pdf-fixture.js';
 
 const agent = useMockRegistries('pensmith-done-final-recheck-');
@@ -55,28 +55,27 @@ interface CrossrefWork {
  * What the registries answer, which a test may change once `registries` has
  * been called: OpenAlex's status and `is_retracted` (with the number of its
  * retraction requests), and a status Crossref answers every work with in place
- * of its record.
+ * of its record. `crossrefAsked` holds the DOI of each Crossref request for a
+ * work.
  */
 interface RegistryState {
   openAlex: { status: number; retracted: boolean; asked: number };
   crossrefStatus: number | null;
+  crossrefAsked: string[];
 }
-const registryState = (): RegistryState => ({ openAlex: { status: 200, retracted: false, asked: 0 }, crossrefStatus: null });
-
-const NO_ANSWER = { 'content-type': 'text/plain' };
+const registryState = (): RegistryState => ({ openAlex: { status: 200, retracted: false, asked: 0 }, crossrefStatus: null, crossrefAsked: [] });
 
 /**
  * Crossref holds `works`, OpenAlex lists none of them as retracted, and the
- * plagiarism search finds nothing, unless `state` says otherwise. Each Crossref
- * request for a work is added to `asked` as its DOI.
+ * plagiarism search finds nothing, unless `state` says otherwise.
  */
-function registries(works: CrossrefWork[], oaPdf?: string, asked: string[] = [], state: RegistryState = registryState()): void {
+function registries(works: CrossrefWork[], oaPdf?: string, state: RegistryState = registryState()): void {
   agent().get('https://api.crossref.org').intercept({ path: () => true, method: 'GET' }).reply((opts) => {
     const path = decodeURIComponent(String(opts.path)).toLowerCase();
     const w = works.find((x) => path.startsWith(`/works/${x.doi.toLowerCase()}`));
-    if (w) asked.push(w.doi);
-    if (w && state.crossrefStatus !== null) return { statusCode: state.crossrefStatus, data: '', responseOptions: { headers: NO_ANSWER } };
-    if (!w) return { statusCode: 404, data: 'Resource not found.', responseOptions: { headers: NO_ANSWER } };
+    if (w) state.crossrefAsked.push(w.doi);
+    if (w && state.crossrefStatus !== null) return { statusCode: state.crossrefStatus, data: '', responseOptions: { headers: TEXT_HEADERS } };
+    if (!w) return { statusCode: 404, data: 'Resource not found.', responseOptions: { headers: TEXT_HEADERS } };
     return {
       statusCode: 200,
       data: JSON.stringify({
@@ -93,7 +92,7 @@ function registries(works: CrossrefWork[], oaPdf?: string, asked: string[] = [],
   agent().get('https://api.openalex.org').intercept({ path: (p) => p.startsWith('/works/doi:'), method: 'GET' }).reply((opts) => {
     const pdfQuery = String(opts.path).includes('best_oa_location');
     if (!pdfQuery) state.openAlex.asked += 1;
-    if (state.openAlex.status !== 200) return { statusCode: state.openAlex.status, data: '', responseOptions: { headers: NO_ANSWER } };
+    if (state.openAlex.status !== 200) return { statusCode: state.openAlex.status, data: '', responseOptions: { headers: TEXT_HEADERS } };
     const body = pdfQuery
       ? { id: 'https://openalex.org/W1', best_oa_location: oaPdf ? { is_oa: true, pdf_url: oaPdf } : null, locations: [] }
       : { id: 'https://openalex.org/W1', is_retracted: state.openAlex.retracted };
@@ -295,31 +294,49 @@ test('done: a retracted work every citing section acknowledged exports from FINA
 
 const R_DOI = '10.5555/filed.later';
 const R_BIB = `@article{roe2020,\n  title = {Reef Growth Under Warming},\n  author = {Roe, Jane},\n  journal = {Journal of Fixtures},\n  year = {2020},\n  doi = {${R_DOI}}\n}\n`;
+const reefWork = (): CrossrefWork => ({ doi: R_DOI, title: 'Reef Growth Under Warming', family: 'Roe', given: 'Jane', year: 2020 });
 const RETRACTION_NOTICE = {
   DOI: '10.5555/filed.later.notice', type: 'retraction', label: 'Retraction', source: 'retraction-watch',
   updated: { 'date-parts': [[2026, 12, 18]], 'date-time': '2026-12-18T00:00:00Z', timestamp: 1797552000000 },
 };
 
 /**
- * A paper that cites one Crossref work, which Crossref lists as not retracted,
- * and a check of its compiled text that an earlier run made, an hour before
- * this process started: the answers of Crossref and OpenAlex are in the cache.
+ * An earlier run's check of `root`'s compiled text, which left the registries'
+ * answers in the cache an hour before this process started. `blocked` says
+ * whether that check refused the text; its reasons are given.
  */
-async function citingPaperChecked(): Promise<{ root: string; work: CrossrefWork; asked: string[] }> {
-  const work: CrossrefWork = { doi: R_DOI, title: 'Reef Growth Under Warming', family: 'Roe', given: 'Jane', year: 2020 };
+async function earlierCheck(root: string, blocked: boolean): Promise<string> {
+  const earlier = await recheckExportText(root, readFileSync(join(root, '.paper', 'DRAFT.md'), 'utf8'), { label: '.paper/DRAFT.md' });
+  assert.equal(earlier.blocked, blocked, earlier.reasons.join('\n'));
+  assert.ok(await ageHttpCache(BEFORE_THIS_RUN_MS()) > 0, 'the earlier check left answers in the cache');
+  return earlier.reasons.join('\n');
+}
+
+/**
+ * A compiled paper citing one Crossref work, and an earlier run's check of its
+ * text (earlierCheck), which `blocked` says refused it or not.
+ */
+async function paperCheckedBefore(work: CrossrefWork, state: RegistryState, blocked: boolean): Promise<{ root: string; reasons: string }> {
   const root = await compiledPaper({
     sections: [{ slug: 'results', title: 'Results', draft: 'Reef growth slowed under warming [@roe2020].\n', sources: ['roe2020'] }],
     bib: R_BIB,
   });
-  const asked: string[] = [];
-  registries([work], undefined, asked);
-  const compiled = readFileSync(join(root, '.paper', 'DRAFT.md'), 'utf8');
-  const earlier = await recheckExportText(root, compiled, { label: '.paper/DRAFT.md' });
-  assert.equal(earlier.blocked, false, earlier.reasons.join('\n'));
-  assert.deepEqual(asked, [R_DOI], 'the earlier check asked Crossref');
-  assert.ok(await ageHttpCache(BEFORE_THIS_RUN_MS()) > 0, 'the earlier check left answers in the cache');
-  asked.length = 0;
-  return { root, work, asked };
+  registries([work], undefined, state);
+  return { root, reasons: await earlierCheck(root, blocked) };
+}
+
+/**
+ * A paper that cites one Crossref work, which Crossref lists as not retracted,
+ * and an earlier run's check of its text. The Crossref requests made from here
+ * on are collected in `asked`.
+ */
+async function citingPaperChecked(): Promise<{ root: string; work: CrossrefWork; asked: string[] }> {
+  const work = reefWork();
+  const state = registryState();
+  const { root } = await paperCheckedBefore(work, state, false);
+  assert.deepEqual(state.crossrefAsked, [R_DOI], 'the earlier check asked Crossref');
+  state.crossrefAsked.length = 0;
+  return { root, work, asked: state.crossrefAsked };
 }
 
 const keepText = (draft: string): string => draft;
@@ -361,10 +378,7 @@ test('done: a work cited only by its PubMed ID, which PubMed marks as retracted 
     .intercept({ path: (p) => p.startsWith('/entrez/eutils/esummary.fcgi?') && p.includes(`id=${pmid}&`), method: 'GET' })
     .reply(() => ({ statusCode: 200, data: esummary(pubtype), responseOptions: { headers: JSON_HEADERS } }))
     .persist();
-  const compiled = readFileSync(join(root, '.paper', 'DRAFT.md'), 'utf8');
-  const earlier = await recheckExportText(root, compiled, { label: '.paper/DRAFT.md' });
-  assert.equal(earlier.blocked, false, earlier.reasons.join('\n'));
-  assert.ok(await ageHttpCache(BEFORE_THIS_RUN_MS()) > 0, 'the earlier check left PubMed\'s answer in the cache');
+  await earlierCheck(root, false);
   pubtype = ['Journal Article', 'Retracted Publication'];
   const r = await runDone(root, keepText);
   assert.equal(r.exitCode, 2, r.out);
@@ -388,32 +402,15 @@ function doiOrgHoldsClean(work: CrossrefWork): void {
     }), { headers: { 'content-type': 'application/vnd.citationstyles.csl+json' } }).persist();
 }
 
-/**
- * A compiled paper citing one Crossref work, and an earlier run's check of its
- * text, which left the registries' answers in the cache an hour before this
- * process started. `blocked` says whether that check refused the text.
- */
-async function paperCheckedBefore(work: CrossrefWork, state: RegistryState, blocked: boolean): Promise<{ root: string; reasons: string }> {
-  const root = await compiledPaper({
-    sections: [{ slug: 'results', title: 'Results', draft: 'Reef growth slowed under warming [@roe2020].\n', sources: ['roe2020'] }],
-    bib: R_BIB,
-  });
-  registries([work], undefined, [], state);
-  const earlier = await recheckExportText(root, readFileSync(join(root, '.paper', 'DRAFT.md'), 'utf8'), { label: '.paper/DRAFT.md' });
-  assert.equal(earlier.blocked, blocked, earlier.reasons.join('\n'));
-  assert.ok(await ageHttpCache(BEFORE_THIS_RUN_MS()) > 0, 'the earlier check left answers in the cache');
-  return { root, reasons: earlier.reasons.join('\n') };
-}
-
 test('done: a retraction OpenAlex reported to an earlier check still blocks the export when OpenAlex cannot be asked again', async () => {
-  const work: CrossrefWork = { doi: R_DOI, title: 'Reef Growth Under Warming', family: 'Roe', given: 'Jane', year: 2020 };
+  const work = reefWork();
   const state = registryState();
   state.openAlex.retracted = true;
   const { root, reasons } = await paperCheckedBefore(work, state, true);
   assert.match(reasons, /RETRACTED/);
   assert.match(reasons, /\(per OpenAlex\)/);
 
-  state.openAlex.status = 503;
+  state.openAlex.status = 403;
   const askedBefore = state.openAlex.asked;
   const r = await runDone(root, keepText);
   assert.ok(state.openAlex.asked > askedBefore, 'done asked OpenAlex again, which did not answer');
@@ -424,12 +421,12 @@ test('done: a retraction OpenAlex reported to an earlier check still blocks the 
 });
 
 test('done: a retraction Crossref listed to an earlier check still blocks the export when Crossref cannot be asked and doi.org answers without it', async () => {
-  const work: CrossrefWork = { doi: R_DOI, title: 'Reef Growth Under Warming', family: 'Roe', given: 'Jane', year: 2020, updatedBy: [RETRACTION_NOTICE] };
+  const work: CrossrefWork = { ...reefWork(), updatedBy: [RETRACTION_NOTICE] };
   const state = registryState();
   const { root, reasons } = await paperCheckedBefore(work, state, true);
   assert.match(reasons, /RETRACTED/);
 
-  state.crossrefStatus = 503;
+  state.crossrefStatus = 403;
   doiOrgHoldsClean(work);
   const r = await runDone(root, keepText);
   assert.equal(r.exitCode, 2, r.out);
@@ -438,11 +435,11 @@ test('done: a retraction Crossref listed to an earlier check still blocks the ex
 });
 
 test('done: a work Crossref listed as not retracted to an earlier check is UNRESOLVED when Crossref cannot be asked now, so the day-old answer does not stand in for the registry', async () => {
-  const work: CrossrefWork = { doi: R_DOI, title: 'Reef Growth Under Warming', family: 'Roe', given: 'Jane', year: 2020 };
+  const work = reefWork();
   const state = registryState();
   const { root } = await paperCheckedBefore(work, state, false);
 
-  state.crossrefStatus = 503;
+  state.crossrefStatus = 403;
   const r = await runDone(root, keepText);
   assert.equal(r.exitCode, 2, r.out);
   assert.match(r.out, /\.paper\/DRAFT\.md: citation \[@roe2020\] is UNRESOLVED/);

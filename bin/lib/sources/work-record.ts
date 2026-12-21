@@ -162,7 +162,7 @@ export function registryText(s: string): string {
  * day, not the week other registry answers get, because a work can be
  * retracted long after it was published.
  */
-export const RETRACTION_STATUS_TTL_MS = 24 * 3_600_000;
+const RETRACTION_STATUS_TTL_MS = 24 * 3_600_000;
 
 /**
  * The request options of every lookup whose answer feeds the retraction reader
@@ -214,19 +214,25 @@ export async function askSource<A>(
   none: (detail: string) => A,
   retracted?: (answer: A) => boolean,
 ): Promise<A> {
-  let res: HttpResponse;
+  let answer: A | null = null;
+  let detail: string;
   try {
-    res = await httpFetch(url, opts);
+    const res = await httpFetch(url, opts);
+    answer = orNull(() => read(res));
+    detail = res.status === 200 ? 'unreadable response' : `HTTP ${res.status}`;
   } catch (err) {
-    return (await earlierRetraction(url, opts, read, retracted)) ?? none(unavailableDetail(err));
+    detail = unavailableDetail(err);
   }
-  let answer: A | null;
+  return answer ?? (await earlierRetraction(url, opts, read, retracted)) ?? none(detail);
+}
+
+/** `fn`'s result, or null when it throws: an answer that cannot be read is no answer. */
+function orNull<T>(fn: () => T | null): T | null {
   try {
-    answer = read(res);
+    return fn();
   } catch {
-    answer = null;
+    return null;
   }
-  return answer ?? (await earlierRetraction(url, opts, read, retracted)) ?? none(res.status === 200 ? 'unreadable response' : `HTTP ${res.status}`);
 }
 
 /** The answer an earlier run's cached response gives, when it reports the work as retracted (askSource). */
@@ -239,12 +245,10 @@ async function earlierRetraction<A>(
   if (!retracted) return null;
   const earlier = await earlierRunAnswer(url, opts);
   if (!earlier) return null;
-  try {
+  return orNull(() => {
     const answer = read(earlier);
     return answer !== null && retracted(answer) ? answer : null;
-  } catch {
-    return null;
-  }
+  });
 }
 
 /**
