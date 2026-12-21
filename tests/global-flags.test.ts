@@ -19,7 +19,7 @@ import { scriptedCli } from './lib/cli-env.js';
 import { runCli, startedPaper } from './lib/export-fixture.js';
 import { egressLines, egressLogOf } from './lib/egress-log.js';
 import { fileHashes } from './lib/files.js';
-import { paper } from './lib/paper-stages.js';
+import { paper, scopesWaiting } from './lib/paper-stages.js';
 
 const JOURNEY_MODEL = fileURLToPath(new URL('./lib/journey-generator.ts', import.meta.url));
 
@@ -307,6 +307,29 @@ test('add takes one source: a second word is refused and nothing is added', () =
   const one = runCli(['add', 'a.bib'], root);
   assert.equal(one.status, 0, one.stdout + one.stderr);
   assert.notDeepEqual(fileHashes(join(root, '.paper')), before, 'add a.bib adds the work');
+});
+
+test('a gate label typed without quotes is refused with the way to type it: the option is one word to the command', async () => {
+  const { root, record } = await scopesWaiting(['Tidal flows', 'Barrage policy']);
+  const gate = join(root, '.paper', 'gates', 'research-scope.json');
+  const kept = readFileSync(gate, 'utf8');
+  const r = runCli(['gate', 'answer', record.ref, 'Tidal', 'flows'], root);
+  assertSurplus(r, 'gate', 'flows', 'pensmith gate answer <ref> Tidal flows');
+  assert.ok(r.stderr.includes('it takes [action] [ref] [option] besides its flags'), `it still says what gate takes\n${r.stderr}`);
+  assert.match(r.stderr, /The option is one word to the command, so a label with spaces has to be quoted: `pensmith gate answer <ref> 'Keep recommended'`\./, r.stderr);
+  assert.ok(r.stderr.includes('Run `pensmith gate --help` for its usage.'), r.stderr);
+  assert.equal(readFileSync(gate, 'utf8'), kept, 'no answer was recorded');
+
+  // Quoted, the label is the one word the command takes: it passes the count and is the gate's to match, which names the options.
+  const quoted = runCli(['gate', 'answer', record.ref, 'Not a scope'], root);
+  assert.equal(quoted.status, 2, quoted.stdout + quoted.stderr);
+  assert.doesNotMatch(quoted.stderr, /is not a word/, quoted.stderr);
+  assert.match(quoted.stderr, /not an option here: Not a scope\. The options are: Tidal flows, Barrage policy/, quoted.stderr);
+
+  // The hint is for the option of `gate answer`, not for every surplus word of the command.
+  const listed = runCli(['gate', 'list', 'a', 'b', 'c'], root);
+  assertSurplus(listed, 'gate', 'c', 'pensmith gate list a b c');
+  assert.doesNotMatch(listed.stderr, /quoted|one word/, listed.stderr);
 });
 
 test('the words the commands take are still taken: two for ack, three for gate, one after --, and the key of next --json --ack', () => {

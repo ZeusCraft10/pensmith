@@ -165,13 +165,14 @@ export function dashWordMessage(subject: string, word: string): string {
 /**
  * The text for a word `pensmith <verb>` does not take (no trailing newline),
  * or bare `pensmith` when `verb` is null: `takes` lists the arguments it does
- * take, in the order it takes them (empty for none). It is the one line of a
- * refusal, so a wrapper script can show it.
+ * take, in the order it takes them (empty for none). `hint`, when given, is a
+ * sentence about what the word most likely is, said before the pointer to the
+ * usage. It is the one line of a refusal, so a wrapper script can show it.
  */
-export function surplusWordMessage(verb: EngineVerb | null, word: string, takes: readonly string[]): string {
+export function surplusWordMessage(verb: EngineVerb | null, word: string, takes: readonly string[], hint?: string): string {
   const own = takes.length === 0 ? 'it takes no word besides its flags' : `it takes ${takes.join(' ')} besides its flags`;
   const subject = verb === null ? 'pensmith' : `pensmith ${verb}`;
-  return `${subject}: '${shownWord(word)}' is not a word ${verb ?? 'pensmith'} takes; ${own}. Run \`${subject} --help\` for its usage.`;
+  return `${subject}: '${shownWord(word)}' is not a word ${verb ?? 'pensmith'} takes; ${own}. ${hint === undefined ? '' : `${hint} `}Run \`${subject} --help\` for its usage.`;
 }
 
 /** The error text for a first word that is not a verb (no trailing newline). */

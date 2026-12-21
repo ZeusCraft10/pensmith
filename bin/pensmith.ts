@@ -337,6 +337,17 @@ interface CommandWords {
 }
 
 /**
+ * A word left over after `gate answer <ref> <option>` is most likely the rest
+ * of a label typed without quotes (`Keep recommended`, `Scope 2`), which
+ * reaches the command as several words where it takes one: the sentence that
+ * says so. Undefined for any other command.
+ */
+function surplusHint(verb: EngineVerb, positionals: readonly string[]): string | undefined {
+  if (verb !== 'gate' || positionals[0] !== 'answer') return undefined;
+  return "The option is one word to the command, so a label with spaces has to be quoted: `pensmith gate answer <ref> 'Keep recommended'`.";
+}
+
+/**
  * The first word typed that the command has no argument for, or null. `next`
  * takes one more when `--ack` was typed: the citation key that goes with its
  * section number (the number is the flag's own value).
@@ -383,7 +394,7 @@ async function readCommandWords(
   if (!wantsHelp(words)) {
     const surplus = surplusWord(verb, after.positionals, options.takes, typed);
     if (surplus !== null) {
-      refuse(surplusWordMessage(verb, surplus, options.takes));
+      refuse(surplusWordMessage(verb, surplus, options.takes, surplusHint(verb, after.positionals)));
       return null;
     }
   }
