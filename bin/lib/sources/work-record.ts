@@ -149,6 +149,9 @@ const STARTS_WORD = /[\p{L}\p{N}]/uy;
 // What can continue a formula after a subscript: element symbols (a capital and
 // perhaps a lowercase letter, one after another) that are not the start of a longer word.
 const FORMULA_RUN = /(?:[A-Z][a-z]?)+(?![A-Za-z])/y;
+// Short words that no element's symbol spells ("In", "As" and "At" do, so they are not here): a capital
+// one after a subscript is a word of the title, which FORMULA_RUN alone would join to the formula.
+const SHORT_WORD = /(?:To|Of|On|By|A)(?![A-Za-z])/y;
 const at = (re: RegExp, s: string, i: number): boolean => {
   re.lastIndex = i;
   return re.test(s);
@@ -168,7 +171,7 @@ function scriptIndentation(white: string, i: number, whole: string): string {
   if (!/[\r\n]/.test(white)) return white;
   const next = i + white.length;
   if (at(OPENS_SCRIPT, whole, next)) return '';
-  return at(STARTS_WORD, whole, next) && !at(FORMULA_RUN, whole, next) ? ' ' : '';
+  return at(STARTS_WORD, whole, next) && (!at(FORMULA_RUN, whole, next) || at(SHORT_WORD, whole, next)) ? ' ' : '';
 }
 
 // A tag typed as character references (`&lt;i&gt;`, `&#60;/i&#62;`): the

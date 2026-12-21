@@ -83,6 +83,16 @@ test('registryText: a break after a subscript before a word is a word break, and
   assert.equal(registryText('reduction of CO 2'), 'reduction of CO 2');
 });
 
+test('registryText: a short English word that is no element\'s symbol is a word after a subscript, whatever its case', () => {
+  assert.equal(registryText('CO\n <sub>2</sub>\n To Methanol'), 'CO<sub>2</sub> To Methanol');
+  assert.equal(registryText('Conversion Of CO\n <sub>2</sub>\n On Copper'), 'Conversion Of CO<sub>2</sub> On Copper');
+  assert.equal(registryText('SF\n <sub>6</sub>\n By Plasma'), 'SF<sub>6</sub> By Plasma');
+  assert.equal(registryText('Vitamin D\n <sub>3</sub>\n A Review'), 'Vitamin D<sub>3</sub> A Review');
+  // Symbols of elements that are also words (In, As, At) are still a formula's: "Zn3In2S6".
+  assert.equal(registryText('Zn\n <sub>3</sub>\n In\n <sub>2</sub>\n S\n <sub>6</sub>\n Photocatalyst'), 'Zn<sub>3</sub>In<sub>2</sub>S<sub>6</sub> Photocatalyst');
+  assert.equal(registryText('Ga\n <sub>2</sub>\n O\n <sub>3</sub>\n Films'), 'Ga<sub>2</sub>O<sub>3</sub> Films');
+});
+
 test('registryText: only a script tag takes the break; any other tag or text keeps its whitespace as one space', () => {
   assert.equal(registryText('word\n <i>italic</i>\n word'), 'word <i>italic</i> word');
   assert.equal(registryText('a\nb'), 'a b');
