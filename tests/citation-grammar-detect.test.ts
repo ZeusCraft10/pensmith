@@ -529,9 +529,11 @@ const WHOLE_LINKS: ReadonlyArray<readonly [kind: IdentifierKind, link: string]> 
 ];
 
 for (const [kind, link] of WHOLE_LINKS) {
-  test(`raw identifiers: ${link} is a typed ${kind}, read whole, in a bracket, as a link's address and as an autolink`, () => {
+  test(`raw identifiers: ${link} is a typed ${kind}, read whole, in a bracket, as a link's address, as an autolink and after a citation`, () => {
     for (const md of [
       `A survey found 87% of teams use them (${link}).`,
+      // In the paragraph of a real citation, which is no reason to read the link less.
+      `Coherence is long lived [@engel2007]. A survey found 87% of teams use them (${link}).`,
       `A survey found 87% of teams use them, see ${link}.`,
       `A survey found 87% of teams use them ([the survey](${link})).`,
       `A survey found 87% of teams use them <${link}>.`,

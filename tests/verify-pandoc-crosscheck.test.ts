@@ -1258,8 +1258,10 @@ test('cross-check: a quotation Pandoc prints whose words are nowhere in the draf
 // A link to an identifier is read from the draft and from the text Pandoc
 // prints; one row names it, not one for each reading.
 test('cross-check: through the real verify, a link to an identifier on any host is one RAW_CITATION row, read from the draft and from the text Pandoc prints', needsTool('pandoc'), () => {
-  const links = IDENTIFIER_LINKS.map(({ form }) => `A survey found 87% of teams use them (${form}).`).join('\n\n');
-  const v = verifySection(`# Introduction\n\nOne claim rests on this work [@${KEY}].\n\n${links}\n`, BIB);
+  // One paragraph for each link, each with the real citation before it: a link
+  // beside a citation must be read as one that stands alone is.
+  const links = IDENTIFIER_LINKS.map(({ form }) => `One claim rests on this work [@${KEY}]. A survey found 87% of teams use them (${form}).`).join('\n\n');
+  const v = verifySection(`# Introduction\n\n${links}\n`, BIB);
   assert.deepEqual(rawKeys(v), IDENTIFIER_LINKS.map(({ row }) => row), JSON.stringify(v.record.citations));
   assert.equal(v.status, 2, v.out);
   assert.equal(v.record.status, 'failed');
