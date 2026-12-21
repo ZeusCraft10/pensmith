@@ -21,6 +21,7 @@ import { namesOneWork } from '../library.js';
 import type { SourceCandidate } from '../schemas/source-candidate.js';
 import { resolveId, registryList, failureList } from '../verify/resolve.js';
 import { candidateFromRecord } from './record-candidate.js';
+import { crossCheckRetractions } from './retraction-cross-check.js';
 import { isRegistryRecord, isRegistrySource, withRegistryFields } from './registry-fields.js';
 
 /** One work after the registry was asked: the work to keep, or none, and what to tell the user. */
@@ -74,7 +75,15 @@ async function reconcileOne(work: SourceCandidate): Promise<Reconciled> {
             `(its title and authors differ), so the registry's record was not used; the work is kept as ${work.source} gave it, and verify will check it.`,
         };
       }
-      return { work: withRegistryFields(work, record) };
+      // The registry's record is read for a retraction too, as every record research
+      // holds is: OpenAlex and PubMed lag, and a notice only Crossref lists is a retraction.
+      crossCheckRetractions([record]);
+      const reconciled = withRegistryFields(work, record);
+      if (record.retracted) {
+        reconciled.retracted = true;
+        reconciled.retraction_details ??= record.retraction_details;
+      }
+      return { work: reconciled };
     }
     case 'unavailable':
       return {

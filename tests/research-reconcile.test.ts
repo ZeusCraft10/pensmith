@@ -166,6 +166,24 @@ test('research keeps a PubMed article whose DOI no registry holds under its PMID
   assert.equal(stored.status, 0, stored.out);
 });
 
+test('research keeps the retraction the DOI\'s registry records for a work its search did not mark as retracted', async () => {
+  // OpenAlex's record lags: it has the work as not retracted, and Crossref lists Retraction Watch's notice
+  // (recorded: crossref/pass1-retracted-spaced-subscript.json). The registry's record is in hand at research
+  // time, so the approval gate and the bibliography show the work as retracted.
+  const lagging: SourceCandidate = {
+    source: 'openalex', id: 'https://openalex.org/W1', doi: '10.1039/c5cy01380a', title: 'Novel Rh-substituted hexaaluminate catalysts for N2O decomposition',
+    authors: ['Amrousse, R.', 'Tsutsumi, A.'], names: [{ family: 'Amrousse', given: 'R.' }, { family: 'Tsutsumi', given: 'A.' }], year: 2016,
+    retracted: false, last_verified: '2026-12-21T00:00:00.000Z', citekey: 'amrousse2016', raw: { is_retracted: false },
+  };
+  const { works } = await researched([lagging]);
+  assert.equal(works.length, 1);
+  assert.equal(works[0]!.source, 'openalex');
+  assert.equal(works[0]!.retracted, true, 'the registry says so');
+  assert.ok(works[0]!.retraction_details, 'and how it is known');
+  const stored = await storedAndVerified(works);
+  assert.match(stored.bib, /note = \{RETRACTED\}/, stored.bib);
+});
+
 test('a .bib entry that prints the DOI research kept only to find the work again finds that work if it names it, and is added as its own if not', async () => {
   const AT = '2026-12-21T00:00:00.000Z';
   const { works } = await researched([await pubmedRecord('43143111')]);
