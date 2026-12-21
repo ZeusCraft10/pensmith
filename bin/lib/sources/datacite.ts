@@ -15,6 +15,7 @@
 // it already held (Matplotlib's lists releases from 2014).
 
 import { otherDois } from '../doi.js';
+import { lookupIsRetracted } from '../verify/retraction.js';
 import { askRegistry, isGone, nameFromDisplay, RETRACTION_STATUS_FETCH, yearOf, type Lookup, type WorkName, type WorkRecord } from './work-record.js';
 
 const BASE = 'https://api.datacite.org';
@@ -114,5 +115,5 @@ export async function lookupDoi(doi: string): Promise<Lookup> {
     const body = JSON.parse(res.body) as { data?: { attributes?: DataciteAttributes } };
     const record = body.data?.attributes ? toRecord(body.data.attributes, body.data) : null;
     return record ? { kind: 'found', registry: 'DataCite', record } : null;
-  });
+  }, lookupIsRetracted);
 }

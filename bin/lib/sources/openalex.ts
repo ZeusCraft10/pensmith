@@ -156,7 +156,10 @@ export type RetractionAnswer =
  * which OpenAlex derives from Retraction Watch and the publishers' notices).
  * Pass 1 asks this as a cross-check when the registry record says nothing.
  * A 404 means OpenAlex does not hold the DOI; any other answer that is not a
- * readable 200 is unavailable, and says nothing either way.
+ * readable 200 is unavailable, and says nothing either way. In the check
+ * before an export (withFreshRetractionStatus) an earlier run's answer that
+ * listed the work as retracted is kept when OpenAlex gives none now, since
+ * Pass 1 treats an unavailable OpenAlex as a note, not a block.
  */
 export function lookupRetraction(doi: string): Promise<RetractionAnswer> {
   return askSource<RetractionAnswer>(
@@ -169,6 +172,7 @@ export function lookupRetraction(doi: string): Promise<RetractionAnswer> {
       return typeof retracted === 'boolean' ? { kind: 'found', retracted } : null;
     },
     (detail) => ({ kind: 'unavailable', detail }),
+    (answer) => answer.kind === 'found' && answer.retracted,
   );
 }
 

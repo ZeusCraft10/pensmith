@@ -22,6 +22,7 @@ import { displayName, nameFromParts, presentNames } from '../author-normalize.js
 import { arxivFromDoi, normalizeIsbn, otherDois } from '../doi.js';
 import { isOtherTypedChapter, isPartOfBook } from '../library-item.js';
 import type { SourceCandidate } from '../schemas/source-candidate.js';
+import { lookupIsRetracted } from '../verify/retraction.js';
 import { allStrings, askRegistry, askSearch, contactParam, cslDateYear, definedFields, firstString, isGone, recordFromCsl, registryText, RETRACTION_STATUS_FETCH, titleWithSubtitle, type Lookup } from './work-record.js';
 
 const BASE = 'https://api.crossref.org';
@@ -193,7 +194,10 @@ function publishedDois(msg: Record<string, unknown>): string[] {
  * `unavailable`, because none of them says anything about the DOI.
  *
  * The record's `updated-by` lists the work's retraction notices, so Pass 1
- * reads its retraction status from this answer, and it is cached for a day.
+ * reads its retraction status from this answer, and it is cached for a day. In
+ * the check before an export (withFreshRetractionStatus) an earlier run's
+ * answer that listed a retraction is kept when Crossref gives none now:
+ * DataCite or doi.org may answer for the DOI without the notice.
  */
 export async function lookupDoi(doi: string): Promise<Lookup> {
   const url = `${BASE}/works/${encodeURIComponent(doi)}${contactParam('mailto', '?')}`;
@@ -205,7 +209,7 @@ export async function lookupDoi(doi: string): Promise<Lookup> {
     const published = record && msg ? publishedDois(msg) : [];
     if (record && published.length > 0) record.relatedDois = published;
     return record ? { kind: 'found', registry: 'Crossref', record } : null;
-  });
+  }, lookupIsRetracted);
 }
 
 /**

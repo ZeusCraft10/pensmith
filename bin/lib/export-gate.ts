@@ -234,7 +234,8 @@ export async function recheckExportText(
   const sections = manifest.ok ? manifest.manifest.sections : [];
   const acknowledgements = paperAcknowledgements(paperRoot, sections);
   // The last check before an export reads each work's retraction status from
-  // the registry, not from an earlier run's cached answer.
+  // the registry, not from an earlier run's cached answer; a retraction that
+  // answer held is kept when the registry gives none.
   const checked = await withFreshRetractionStatus(() => checkCitationsAndQuotes(text, { bib, acknowledgements, pass3: opts.pass3 !== false }));
   const reasons = blockingReasons([...checked.pass1, ...checked.pass3], label);
   if (reasons.length > 0 && isOfflineMode() && checked.pass1.some((r) => r.verdict === 'UNRESOLVED')) {
