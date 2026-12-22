@@ -57,7 +57,7 @@ function doiText(normal: string | null): string {
   if (normal === null) return 'a malformed DOI';
   // Cut by character, not by UTF-16 unit: normalizeDoi keeps non-ASCII text, and half of a character is not text.
   const chars = [...normal.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '')];
-  return `DOI ${chars.length > MAX_DOI_SHOWN ? `${chars.slice(0, MAX_DOI_SHOWN).join('')}…` : chars.join('')}`;
+  return `DOI ${chars.slice(0, MAX_DOI_SHOWN).join('')}${chars.length > MAX_DOI_SHOWN ? '…' : ''}`;
 }
 
 /**
@@ -100,12 +100,15 @@ function otherIdentifier(work: SourceCandidate): 'PubMed ID' | 'arXiv ID' | 'ISB
   return work.isbn ? 'ISBN' : null;
 }
 
-/** `work` with its DOI kept only to find it again. */
-function withDoiOnlyKnown(work: SourceCandidate): SourceCandidate {
+/**
+ * `work` with its DOI kept only to find it again, and whether a key to find it
+ * by was recorded: a DOI that is none has no key, and finds nothing.
+ */
+function withDoiOnlyKnown(work: SourceCandidate): { work: SourceCandidate; keyed: boolean } {
   const { doi, ...rest } = work;
   // Only the DOI's own key (identityKeys lists it first), not the arXiv ID an arXiv DOI spells.
   const known = identityKeys({ doi }).slice(0, 1);
-  return { ...rest, also_known_as: [...new Set([...(work.also_known_as ?? []), ...known])] } as SourceCandidate;
+  return { work: { ...rest, also_known_as: [...new Set([...(work.also_known_as ?? []), ...known])] } as SourceCandidate, keyed: known.length > 0 };
 }
 
 async function reconcileOne(work: SourceCandidate): Promise<Reconciled> {
@@ -158,13 +161,14 @@ async function reconcileOne(work: SourceCandidate): Promise<Reconciled> {
         : `it is registered, but its agency offers no metadata pensmith can read`;
       const kept = otherIdentifier(work);
       if (kept) {
-        // A DOI that is none leaves no key to find the work by, so nothing is said to find it.
-        const findsIt = value === null
-          ? ''
-          : ', and a .bib entry that prints that DOI for this work is matched to it; ' +
-            '`pensmith add` with the DOI alone is refused, since it asks the registries first';
+        const stored = withDoiOnlyKnown(work);
+        // Only a DOI that was given a key finds the work, so nothing is said to find it when none was.
+        const findsIt = stored.keyed
+          ? ', and a .bib entry that prints that DOI for this work is matched to it; ' +
+            '`pensmith add` with the DOI alone is refused, since it asks the registries first'
+          : '';
         return {
-          work: withDoiOnlyKnown(work),
+          work: stored.work,
           warning: `${shown} is not printed for a work ${work.source} found: ${why}. The work is kept under its ${kept}${findsIt}.`,
         };
       }

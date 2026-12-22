@@ -23,7 +23,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { cli, type CliOutput } from './lib/export-fixture.js';
+import { cli, storedEntries, type CliOutput } from './lib/export-fixture.js';
 import { citationVerdicts, citingDraft, verifySection } from './lib/verify-cli.js';
 import { withNetworkEnv } from './lib/net-harness.js';
 import { fetchById, lookupArxiv } from '../bin/lib/sources/arxiv.js';
@@ -126,8 +126,7 @@ test('adding the journal DOI of a preprint the library holds finds the preprint 
   const again = add(root, '10.1088/0004-6256/137/3/3599');
   assert.equal(again.status, 0, again.out);
   assert.match(again.out, /already in the library as book2009; nothing added/, again.out);
-  const lib = JSON.parse(readFileSync(join(root, '.paper', 'LIBRARY.json'), 'utf8')) as { entries: Array<{ id: string }> };
-  assert.deepEqual(lib.entries.map((e) => e.id), ['book2009']);
+  assert.deepEqual(storedEntries<{ id: string }>(root).map((e) => e.id), ['book2009']);
 });
 
 test('research: a preprint merged with its journal version prints only the identifiers of the record it is printed from', async () => {

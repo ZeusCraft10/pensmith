@@ -32,7 +32,7 @@ import { throughLibrary } from './lib/library-views.js';
 import { requestOf } from './lib/draft-script.js';
 import { started } from './lib/paper-stages.js';
 import { evaluationAnswer, scopesAnswer } from './lib/research-script.js';
-import { playTier1 } from './lib/tier1-sim.js';
+import { playTier1, stepStreams } from './lib/tier1-sim.js';
 import { citationVerdicts, citingDraft, verifySection } from './lib/verify-cli.js';
 
 const KING_TITLE = 'Cognitive Behavioral Therapy for Insomnia Essentials: A Brief Introduction for Advanced Practice Registered Nurses';
@@ -420,16 +420,18 @@ function longDoi(stem: string): string {
   return head + 'x'.repeat(400 - head.length);
 }
 
+/** A PubMed work for the long-DOI tests: `over` gives it its DOI and changes whatever else a case needs. */
+const longDoiWork = (over: Partial<SourceCandidate>): SourceCandidate => ({
+  source: 'pubmed', id: '40000003', pmid: '40000003', title: 'A study of long identifiers.', authors: ['Roe, J.'],
+  names: [{ family: 'Roe', given: 'J.' }], year: 2025, retracted: false, last_verified: '2026-12-21T00:00:00.000Z', citekey: 'roe2025', raw: {}, ...over,
+});
+
 test('a warning names at most 80 characters of a DOI, followed by an ellipsis, for each work a long DOI is found on', async () => {
-  const at = (over: Partial<SourceCandidate>): SourceCandidate => ({
-    source: 'pubmed', id: '40000003', pmid: '40000003', title: 'A study of long identifiers.', authors: ['Roe, J.'],
-    names: [{ family: 'Roe', given: 'J.' }], year: 2025, retracted: false, last_verified: '2026-12-21T00:00:00.000Z', citekey: 'roe2025', raw: {}, ...over,
-  });
   const cases: Array<[string, SourceCandidate, RegExp]> = [
-    ['no registry answered', at({ doi: longDoi('unreached') }), /was not checked against its registry/],
-    ['no registry holds it, and the work has a PubMed ID', at({ doi: longDoi('missing') }), /is not printed for a work/],
-    ['no registry holds it, and the work has no other identifier', at({ source: 'openalex', id: 'W4', pmid: undefined, doi: longDoi('missing') }), /was left out/],
-    ['it is registered for another work', at({ source: 'openalex', id: 'W5', pmid: undefined, authors: ['Okafor, C.'], names: [{ family: 'Okafor', given: 'C.' }], year: 2021, doi: longDoi('another') }), /registered for another work/],
+    ['no registry answered', longDoiWork({ doi: longDoi('unreached') }), /was not checked against its registry/],
+    ['no registry holds it, and the work has a PubMed ID', longDoiWork({ doi: longDoi('missing') }), /is not printed for a work/],
+    ['no registry holds it, and the work has no other identifier', longDoiWork({ source: 'openalex', id: 'W4', pmid: undefined, doi: longDoi('missing') }), /was left out/],
+    ['it is registered for another work', longDoiWork({ source: 'openalex', id: 'W5', pmid: undefined, authors: ['Okafor, C.'], names: [{ family: 'Okafor', given: 'C.' }], year: 2021, doi: longDoi('another') }), /registered for another work/],
   ];
   for (const [what, work, kind] of cases) {
     const [r] = await reconcileWithRegistry([work]);
@@ -444,23 +446,18 @@ test('a warning names at most 80 characters of a DOI, followed by an ellipsis, f
 });
 
 test('a DOI of 80 characters is named whole, one of 81 is cut, and the cut falls between characters, not inside one', async () => {
-  const at = (doi: string): SourceCandidate => ({
-    source: 'pubmed', id: '40000004', pmid: '40000004', title: 'A study of identifier lengths.', authors: ['Roe, J.'],
-    names: [{ family: 'Roe', given: 'J.' }], year: 2025, retracted: false, last_verified: '2026-12-21T00:00:00.000Z', citekey: 'roe2025', raw: {}, doi,
-  });
   const head = '10.0000/pensmith-long-edge-';
   const exact = head + 'y'.repeat(80 - head.length);
-  const [whole] = await reconcileWithRegistry([at(exact)]);
+  const [whole] = await reconcileWithRegistry([longDoiWork({ doi: exact })]);
   assert.ok((whole!.warning ?? '').includes(`DOI ${exact} was not checked`), whole!.warning);
-  const [cut] = await reconcileWithRegistry([at(`${exact}y`)]);
+  const [cut] = await reconcileWithRegistry([longDoiWork({ doi: `${exact}y` })]);
   assert.ok((cut!.warning ?? '').includes(`DOI ${exact}\u2026 was not checked`), cut!.warning);
 
   // Mathematical letters are two UTF-16 units each: a cut at the 80th unit would leave half of one.
   const astral = '10.0000/a' + '\u{1D4B3}'.repeat(100);
-  const [letters] = await reconcileWithRegistry([at(astral)]);
+  const [letters] = await reconcileWithRegistry([longDoiWork({ doi: astral })]);
   const warning = letters!.warning ?? '';
-  assert.ok(warning.includes(`DOI ${[...astral].slice(0, 80).join('')}\u2026`), warning);
-  assert.doesNotMatch(warning, /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/, 'no half of a character');
+  assert.ok(warning.includes(`DOI ${[...astral].slice(0, 80).join('')}\u2026`), `the cut is after the 80th character, with no half of one\n${warning}`);
 });
 
 test('inside Claude Code, the research step names at most 80 characters of a DOI its search result carried, and nothing past them reaches the session', () => {
@@ -483,9 +480,8 @@ test('inside Claude Code, the research step names at most 80 characters of a DOI
   const longest = (text: string): number => Math.max(0, ...(text.match(/x+/g) ?? []).map((run) => run.length));
   const bounded = longest([...doi].slice(0, 80).join(''));
   for (const [i, step] of played.steps.entries()) {
-    const streams = 'cli' in step ? step.cli : 'submit' in step ? step.submit : 'answered' in step ? step.answered : { stdout: '', stderr: '' };
-    const out = `${streams.stdout}${streams.stderr}${JSON.stringify(step.action)}`;
-    assert.ok(!out.includes(doi.slice(0, 81)), `step ${i + 1} (${step.action.type}) printed more than 80 characters of the DOI\n${out}`);
+    const printed = stepStreams(step);
+    const out = `${printed?.stdout ?? ''}${printed?.stderr ?? ''}${JSON.stringify(step.action)}`;
     assert.ok(longest(out) <= bounded, `step ${i + 1} (${step.action.type}) printed a longer stretch of the DOI than the 80 characters\n${out}`);
   }
 });
