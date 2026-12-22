@@ -123,10 +123,12 @@ const LATEX_CONTROL_WORDS: Readonly<Record<string, string>> = {
   textquotesingle: "'",
 };
 
-// A control word ends at a letter's end, so `\textlessfoo` is another command.
-// The empty group a writer prints after one (`\textless{}`) goes with it, and
-// may be missing where a reader cut the text at the brace.
-const LATEX_ESCAPE = /\\(?:(textbackslash|textasciitilde|textasciicircum|textless|textgreater|textbar|textquotesingle)(?![A-Za-z])(?:\{\})?|(\^)(?:\{\})?|([{}&%$#_]))/g;
+// A control word ends where its letters end, so `\textlessfoo` is another
+// command. A writer follows one with an empty group (`\textless{}`), or, before
+// a letter, with the space that ends the word (`a\textbar b`). Neither is text.
+// The group may be missing where a reader cut the text at the brace.
+const LATEX_ESCAPE =
+  /\\(?:(textbackslash|textasciitilde|textasciicircum|textless|textgreater|textbar|textquotesingle)(?![A-Za-z])(?:\{\}|\s*)|(\^)(?:\{\})?|([{}&%$#_]))/g;
 
 /**
  * Text as a LaTeX writer printed it, read back as typed: the inverse of

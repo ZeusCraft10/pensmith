@@ -229,6 +229,12 @@ test('scanner: a path of this machine is a trace in a .tex, though the author ty
     sensitivePaths: ['/home/al_ice'],
   });
   assert.ok(underscore.some((f) => f.what === 'local path of this machine'), JSON.stringify(underscore));
+  // Pandoc writes a control word bare, and the one space after it ends the word, before a letter.
+  const tilde = await scanTex('The logs are in /home/a\\textasciitilde b/logs.', {
+    authorText: 'The logs are in /home/a~b/logs.',
+    sensitivePaths: ['/home/a~b'],
+  });
+  assert.ok(tilde.some((f) => f.what === 'local path of this machine'), JSON.stringify(tilde));
 });
 
 test('scanner: a path the author typed is the author\'s in a docx body, and a docx property never borrows the author\'s words', async () => {
@@ -266,6 +272,11 @@ test('latexUnescape: reads back what the offline writer and Pandoc escape', () =
   const plain = String.raw`a\b {c} & 100% $5 #1 x_y ~ ^ end`;
   assert.equal(latexUnescape(escapeLatexText(plain)), plain);
   assert.equal(latexUnescape(String.raw`/home/\textless{}user\textgreater{}/a\textbar{}b\^{}c\textquotesingle{}d`), "/home/<user>/a|b^c'd");
+  // A control word with no empty group is ended by the space after it, which is not text.
+  assert.equal(
+    latexUnescape(String.raw`a\textbar b a\textbar{} b x\textbackslash y /home/a\textasciitilde b`),
+    String.raw`a|b a| b x\y /home/a~b`,
+  );
   // A match cut at the brace of `\textless{}` still reads.
   assert.equal(latexUnescape(String.raw`/home/\textless`), '/home/<');
   // A command that only starts like an escape is left as written.
