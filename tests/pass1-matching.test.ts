@@ -568,3 +568,24 @@ test('Pass 1: a surname the entry spells without ß ø æ ł đ þ ð œ is the 
   assert.equal(other.verdict, 'MIS-CITED');
   assert.match(other.reason, /Hej is not an author/);
 });
+
+// neumark1992 is Crossref's "ILR Review", which the journal calls
+// "Industrial and Labor Relations Review" in full (crossref/reconcile-works.json,
+// recorded).
+test('Pass 1: a journal written in full is the registry\'s name that is an acronym and a generic word (neumark1992: "ILR Review")', async () => {
+  const neumark = (journal: string) => entry('article', 'neumark1992', {
+    title: 'Employment Effects of Minimum and Subminimum Wages: Panel Data on State Minimum Wage Laws',
+    author: 'Neumark, David and Wascher, William',
+    journal,
+    year: '1992',
+    doi: '10.1177/001979399204600105',
+  });
+  for (const journal of ['Industrial and Labor Relations Review', 'ILR Review', 'Industrial \\& Labor Relations Review']) {
+    const r = await verdict(neumark(journal));
+    assert.equal(r.verdict, 'OK', `${journal}: ${r.reason}`);
+    assert.doesNotMatch(r.reason, /could not be asked/, journal);
+  }
+  const wrong = await verdict(neumark('Journal of Labor Economics'));
+  assert.equal(wrong.verdict, 'MIS-CITED');
+  assert.match(wrong.reason, /the journal "Journal of Labor Economics" is not "ILR Review"/);
+});

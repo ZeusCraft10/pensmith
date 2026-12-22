@@ -1091,6 +1091,44 @@ test('year: a record of every version of a work (a concept DOI) takes any year u
   assert.match(late.problems.join(' '), /2028 is after 2026/);
 });
 
+test('journals: a full name matches the registry\'s acronym with a generic word, and a name of generic words only matches its own qualified form', () => {
+  const same: Array<[string, string]> = [
+    ['Industrial and Labor Relations Review', 'ILR Review'],
+    ['Management Information Systems Quarterly', 'MIS Quarterly'],
+    ['Proceedings of the Institute of Radio Engineers', 'Proceedings of the IRE'],
+    ['SERIEs: Journal of the Spanish Economic Association', 'SERIEs'],
+    ['Proceedings (MDPI)', 'Proceedings'],
+    ['Research (Washington, D.C.)', 'Research'],
+  ];
+  for (const [a, b] of same) {
+    assert.ok(venuesMatch(a, b), `${a} / ${b}`);
+    assert.ok(venuesMatch(b, a), `${b} / ${a}`);
+  }
+  // The names that were matched before still are.
+  assert.ok(venuesMatch('British Medical Journal', 'BMJ'));
+  assert.ok(venuesMatch('Journal of the American Medical Association', 'JAMA'));
+  assert.ok(venuesMatch('Proceedings of the National Academy of Sciences', 'PNAS'));
+  assert.ok(venuesMatch('Econometrica', 'Econometrica: Journal of the Econometric Society'));
+  // Another journal is still another journal.
+  for (const [a, b] of [
+    ['Journal of Finance', 'Journal of Financial Economics'],
+    ['Proceedings of the IRE', 'Proceedings of the IEEE'],
+    ['Research Policy', 'Research'],
+    ['ILR Review', 'Journal of Labor Economics'],
+    ['MIS Quarterly', 'Quarterly Journal of Economics'],
+    ['Industrial Relations', 'ILR Review'],
+    ['Proceedings', 'Proceedings of the IEEE'],
+    ['Research (Washington, D.C.)', 'Research Policy'],
+    ['Proceedings (MDPI)', 'Science'],
+  ] as const) {
+    assert.ok(!venuesMatch(a, b), `${a} is not ${b}`);
+    assert.ok(!venuesMatch(b, a), `${b} is not ${a}`);
+  }
+  // A name that is only a place or a qualifier names no journal, so it cannot stand for every one.
+  assert.ok(!venuesMatch('(MDPI)', 'Science'));
+  assert.ok(!venuesMatch('Science', ': a journal'));
+});
+
 test('journals: abbreviations and acronyms match; a different journal does not', () => {
   assert.ok(venuesMatch('Phys. Rev. Lett.', 'Physical Review Letters'));
   assert.ok(venuesMatch('Proc. Natl. Acad. Sci. U.S.A.', 'Proceedings of the National Academy of Sciences'));

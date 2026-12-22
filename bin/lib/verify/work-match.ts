@@ -1169,8 +1169,19 @@ function initials(t: string[]): string {
   return t.map((w) => w[0] ?? '').join('');
 }
 
-/** Whether a bibliography's journal name can be the registry's. */
-export function venuesMatch(claimed: string, registry: string): boolean {
+/**
+ * A journal's name without the place or qualifier in parentheses and without
+ * the subtitle after a colon ("Research (Washington, D.C.)" is "Research",
+ * "SERIEs: Journal of the Spanish Economic Association" is "SERIEs"), or the
+ * name itself when that leaves nothing a journal is called by.
+ */
+function venueHead(name: string): string {
+  const head = name.split(/[(:]/, 1)[0]!.trim();
+  return venueTokens(head).length > 0 ? head : name;
+}
+
+/** Whether the journal names `claimed` and `registry` are one name, abbreviated, as an acronym, or in the same words. */
+function sameVenue(claimed: string, registry: string): boolean {
   const c = venueTokens(claimed);
   const r = venueTokens(registry);
   if (c.length === 0 || r.length === 0) return true;
@@ -1181,10 +1192,26 @@ export function venuesMatch(claimed: string, registry: string): boolean {
   const tc = telling(c);
   const tr = telling(r);
   if (tc.some((a) => tr.some((b) => abbreviates(a, b)))) return true;
-  // An acronym for the other name: PNAS, JAMA, NEJM, JACS.
+  // An acronym for the other name: PNAS, JAMA, NEJM, JACS. It counts the words
+  // the other name is made of, generic ones too (Proceedings of the National
+  // Academy of Sciences), or only the telling ones when a generic word stands
+  // beside the acronym as well (ILR Review, MIS Quarterly, Proceedings of the IRE).
   const acronym = (one: string[], other: string[]): boolean =>
     one.length === 1 && one[0]!.length >= 2 && one[0]!.length <= 8 && one[0] === initials(other);
-  return acronym(c, r) || acronym(r, c);
+  return acronym(c, r) || acronym(r, c) || acronym(tc, tr) || acronym(tr, tc);
+}
+
+/**
+ * Whether a bibliography's journal name can be the registry's. A name with a
+ * qualifier or a subtitle is also the journal its first words name: a name of
+ * generic words only ("Research", "Proceedings") cannot be told apart from
+ * another journal that holds them ("Research Policy"), except by the
+ * punctuation that sets the rest apart.
+ */
+export function venuesMatch(claimed: string, registry: string): boolean {
+  if (sameVenue(claimed, registry)) return true;
+  const heads = [venueHead(claimed), venueHead(registry)] as const;
+  return (heads[0] !== claimed || heads[1] !== registry) && sameVenue(...heads);
 }
 
 const PREPRINT_VENUE = /\b(?:arxiv|biorxiv|medrxiv|chemrxiv|psyarxiv|ssrn|research square|preprints?)\b/i;
