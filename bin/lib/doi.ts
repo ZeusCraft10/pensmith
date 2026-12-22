@@ -120,6 +120,10 @@ const DOI_VALID = /^10\.\d{4,9}\/\S+$/;
 // URL parser resolves such segments: 10.9999/fake/../../10.1038/nature14539
 // reached 10.1038/nature14539, so a DOI no resolver holds verified OK.
 const DOT_SEGMENT = /(?:^|\/)\.{1,2}(?:\/|$)/;
+// A control or format character (an escape, a direction override, a zero-width
+// or tag character) is no part of any DOI: `\S` accepts it, and a DOI that
+// holds one is printed, stored and asked of the registries as typed.
+const NOT_TEXT = /[\p{Cc}\p{Cf}]/u;
 
 /**
  * Lowercase only ASCII [A-Z]; preserve every other code point verbatim.
@@ -133,8 +137,8 @@ function lowerAsciiOnly(s: string): string {
 /**
  * Normalize a DOI string to its canonical lowercase ASCII form.
  *
- * Returns null if the input is empty, garbage, or fails the
- * /^10\.\d{4,9}\/\S+$/ validation after normalization.
+ * Returns null if the input is empty, garbage, holds a control or format
+ * character, or fails the /^10\.\d{4,9}\/\S+$/ validation after normalization.
  *
  * Idempotent: for any input x where
  * `normalizeDoi(x) !== null`, `normalizeDoi(normalizeDoi(x)) === normalizeDoi(x)`.
@@ -170,7 +174,7 @@ export function normalizeDoi(input: string): string | null {
   const canonical = `${lowerAsciiOnly(prefix)}/${lowerAsciiOnly(suffix)}`;
 
   // Step 5: validate against the chokepoint regex.
-  return DOI_VALID.test(canonical) && !DOT_SEGMENT.test(suffix) ? canonical : null;
+  return DOI_VALID.test(canonical) && !DOT_SEGMENT.test(suffix) && !NOT_TEXT.test(canonical) ? canonical : null;
 }
 
 /**

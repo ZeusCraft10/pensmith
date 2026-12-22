@@ -193,6 +193,21 @@ test('normalizeDoi: a DOI with a "." or ".." path segment is not a DOI', () => {
   assert.equal(normalizeDoi('10.1000/...x'), '10.1000/...x');
 });
 
+test('normalizeDoi: a control or format character is not part of a DOI', () => {
+  // `\S` let any of these through, so a DOI typed as an escape sequence was
+  // asked of the registries, named in a message, and stored.
+  assert.equal(normalizeDoi('10.1234/\u001b[2Jabc'), null);
+  for (const ch of ['\u0000', '\u0007', '\u001b', '\u007f', '\u009b', '\u00ad', '\u200b', '\u200e', '\u202e', '\u2066', '\u2060', '\u{e0041}']) {
+    const label = `U+${ch.codePointAt(0)!.toString(16)}`;
+    assert.equal(normalizeDoi(`10.1234/ab${ch}cd`), null, `${label} inside the suffix`);
+    assert.equal(normalizeDoi(`https://doi.org/10.1234/ab${ch}cd`), null, `${label} in a doi.org link`);
+    assert.equal(normalizeDoi(`10.1234/abcd${ch}`), null, `${label} at the end`);
+  }
+  // What is not a control or format character stays, as before.
+  assert.equal(normalizeDoi('10.1234/abc'), '10.1234/abc');
+  assert.equal(normalizeDoi('10.1234/Résumé-日本語'), '10.1234/résumé-日本語');
+});
+
 // ---------------------------------------------------------------------------
 // normalizeArxiv — D-17 spec
 // ---------------------------------------------------------------------------
