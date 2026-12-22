@@ -1174,7 +1174,9 @@ test('dry run: `add` of a link names the page\'s host and any host it redirects 
   assert.match(network, /zenodo\.org/, network);
   assert.match(network, /any host it redirects to/, network);
   for (const name of ['Crossref', 'DataCite', 'doi\\.org']) assert.match(network, new RegExp(name), network);
-  assert.doesNotMatch(network, /arXiv/, network);
+  // A page may name a DOI that arXiv registers, and a link may serve a PDF that prints an arXiv ID:
+  // both ask arXiv (hydrateFromPage -> hydrateDoi, fromLink -> fromPdf), so the account names it.
+  assert.match(network, /arXiv/, network);
   // The host is shown as one plain word, whatever the link holds.
   assert.doesNotMatch(addNetwork('https://exam\u001b[2Jple.org/x\u202e'), /[\p{Cc}\p{Cf}]/u);
 });
@@ -1214,7 +1216,7 @@ test('dry run: the CLI names what `add` of a DOI and of a link contacts, and con
   const doi = await assertDryRunChangesNothing(['add', '10.5281/zenodo.3233118', '--dry-run'], mkdtempSync(join(tmpdir(), 'pensmith-dry-run-add-')), [/would run `pensmith add`/]);
   assert.match(reportLine(doi.stdout, 'Network') ?? '', /Crossref.*DataCite.*doi\.org/);
   const url = await assertDryRunChangesNothing(['add', 'https://zenodo.org/records/3233118', '--dry-run'], mkdtempSync(join(tmpdir(), 'pensmith-dry-run-add-')), []);
-  assert.match(reportLine(url.stdout, 'Network') ?? '', /zenodo\.org.*any host it redirects to.*Crossref.*DataCite.*doi\.org/);
+  assert.match(reportLine(url.stdout, 'Network') ?? '', /zenodo\.org.*any host it redirects to.*Crossref.*DataCite.*doi\.org.*arXiv/);
   const arxiv = await assertDryRunChangesNothing(['add', '1409.3215', '--dry-run'], mkdtempSync(join(tmpdir(), 'pensmith-dry-run-add-')), []);
   assert.equal(reportLine(arxiv.stdout, 'Network'), 'arXiv');
 });

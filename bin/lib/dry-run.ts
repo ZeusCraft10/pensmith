@@ -193,8 +193,8 @@ function addNetwork(source: string | undefined): string[] {
     case 'url':
       return [
         `${what.host === null ? 'the page\'s host' : printableLine(what.host)}, and any host it redirects to`,
-        `for the DOI the page names: ${DOI_REGISTRIES}`,
-        'for a PDF it serves: the registries of the identifier it prints, else a Crossref search for its title line',
+        `for the DOI the page names: ${DOI_REGISTRIES}, or arXiv for a DOI arXiv registers`,
+        'for a PDF it serves: the registries of a DOI it prints, arXiv for an arXiv ID it prints, else a Crossref search for its title line',
       ];
     case 'pdf':
       return [
