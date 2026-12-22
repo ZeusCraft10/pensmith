@@ -9,11 +9,10 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { formatRis } from '../bin/lib/citations.js';
-import { cli, compiledPaper, runCli } from './lib/export-fixture.js';
+import { cli, compiledPaper, projectWith, runCli } from './lib/export-fixture.js';
 
 const entry = (names: Record<string, unknown>): Record<string, unknown> => ({
   id: 'k1', type: 'article-journal', title: 'A Title', 'container-title': 'A Journal', issued: { 'date-parts': [[2007]] }, ...names,
@@ -58,12 +57,7 @@ test('formatRis: the entries it is given are not changed', () => {
   assert.equal(JSON.stringify(given), before);
 });
 
-function project(files: Record<string, string> = {}): string {
-  const root = mkdtempSync(join(tmpdir(), 'pensmith-ris-particles-'));
-  mkdirSync(join(root, '.paper'));
-  for (const [name, text] of Object.entries(files)) writeFileSync(join(root, name), text);
-  return root;
-}
+const project = (files: Record<string, string> = {}): string => projectWith('pensmith-ris-particles-', files);
 
 test('the working CITATIONS.ris of a bibliography read in keeps a particle', () => {
   const bib = '@article{luxburg2007, title={A tutorial on spectral clustering}, author={von Luxburg, Ulrike}, journal={Statistics and Computing}, year={2007}, doi={10.1007/s11222-007-9033-z}}\n';

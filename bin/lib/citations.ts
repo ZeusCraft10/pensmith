@@ -80,6 +80,7 @@ import '@citation-js/plugin-ris';
 import '@citation-js/plugin-csl';
 import type { Citation, CiteItem } from './citation-grammar.js';
 import { escapeLatexText, withoutTags } from './csl-html.js';
+import { CSL_NAME_VARIABLES } from './schemas/library.js';
 
 // The core reads a string that looks like a URL by fetching it. pensmith
 // never hands it one, and its requests go through http.ts only.
@@ -409,10 +410,12 @@ const present = (text: unknown): text is string => typeof text === 'string' && t
  * dropping "van" after "Ludwig". citation-js's RIS writer prints only `family`
  * and `given`, so a name that keeps its particle apart prints without it. A
  * particle the family already begins with ("van der" and "van der Walt", which
- * Crossref gives as one family) is not written twice.
+ * Crossref gives as one family) is not written twice. Anything that is not a
+ * name object is returned as it is.
  */
-function nameWithParticles(name: Record<string, unknown>): Record<string, unknown> {
-  const { 'non-dropping-particle': before, 'dropping-particle': after, ...rest } = name;
+function nameWithParticles(name: unknown): unknown {
+  if (typeof name !== 'object' || name === null || Array.isArray(name)) return name;
+  const { 'non-dropping-particle': before, 'dropping-particle': after, ...rest } = name as Record<string, unknown>;
   const family = rest['family'];
   if (present(before) && present(family)) {
     const lead = before.trim();
@@ -437,10 +440,9 @@ function risItem(entry: object, id: string | undefined): object {
   for (const field of TITLE_CSL_FIELDS) {
     if (typeof item[field] === 'string') item[field] = withoutTags(item[field]);
   }
-  for (const [field, value] of Object.entries(item)) {
-    if (Array.isArray(value) && value.length > 0 && value.every((n) => typeof n === 'object' && n !== null && !Array.isArray(n))) {
-      item[field] = value.map((n: Record<string, unknown>) => nameWithParticles(n));
-    }
+  for (const field of CSL_NAME_VARIABLES) {
+    const names = item[field];
+    if (Array.isArray(names)) item[field] = names.map(nameWithParticles);
   }
   if (id !== undefined) item['id'] = id;
   return item;

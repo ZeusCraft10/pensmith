@@ -118,7 +118,6 @@ function addedResult(keys: string[]): { ok: true; citekey: string } | { ok: true
  * cannot hold), or null for any other error. Nothing has been written then.
  */
 function refusedStore(e: unknown): { ok: false } | null {
-  if (e instanceof PaperLinkError) throw e;
   if (!(e instanceof DuplicateKeyError || e instanceof LibraryShapeError)) return null;
   say(process.stderr, `pensmith add: ${e.message}. Nothing added.\n`);
   return refuse();
@@ -333,6 +332,7 @@ export const addCommand = defineCommand({
         result = await updateLibrary(paperRoot, (lib, at) =>
           ing.kind === 'bibtex' ? importBibliography(lib, ing.text, at, ing.file) : importCslJson(lib, ing.items, at, ing.file));
       } catch (e) {
+        if (e instanceof PaperLinkError) throw e;
         const refused = refusedStore(e);
         if (refused) return refused;
         // A macro's message is built of pieces already cut, so it is shown whole: the advice that

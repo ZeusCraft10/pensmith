@@ -11,10 +11,9 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { runCli } from './lib/export-fixture.js';
+import { projectWith, runCli, storedEntries } from './lib/export-fixture.js';
 
 const SPRINGER = 'Springer Science and Business Media LLC';
 
@@ -39,16 +38,9 @@ const PLAIN_ENTRY = CROSSREF_ENTRY.replace('{LLC}', 'LLC').replace('Russakovsky_
 const THESIS = '@phdthesis{lee2020, title={Notes on Graphs}, author={Lee, A.}, year={2020}, school={Ecole Polytechnique and Universite Paris-Saclay}}';
 const REPORT = '@techreport{roe2019, title={Tidal Reports}, author={Roe, J.}, year={2019}, number={7}, institution={Department of Health and Human Services}}';
 
-function project(files: Record<string, string> = {}): string {
-  const root = mkdtempSync(join(tmpdir(), 'pensmith-list-fields-'));
-  mkdirSync(join(root, '.paper'));
-  for (const [name, text] of Object.entries(files)) writeFileSync(join(root, name), text);
-  return root;
-}
+const project = (files: Record<string, string> = {}): string => projectWith('pensmith-list-fields-', files);
 
 type Stored = Record<string, unknown> & { id: string };
-const library = (root: string): Stored[] =>
-  (JSON.parse(readFileSync(join(root, '.paper', 'LIBRARY.json'), 'utf8')) as { entries: Stored[] }).entries;
 const bibOf = (root: string): string => readFileSync(join(root, '.paper', 'CITATIONS.bib'), 'utf8');
 
 test('a .bib whose publisher holds " and " is added, and the library holds the publisher as one text', () => {
@@ -56,7 +48,7 @@ test('a .bib whose publisher holds " and " is added, and the library holds the p
   const r = runCli(['add', 'crossref.bib'], root);
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.doesNotMatch(r.stdout + r.stderr, /ZodError|invalid_type|"code"/);
-  const entries = library(root);
+  const entries = storedEntries<Stored>(root);
   assert.deepEqual(entries.map((e) => e.id).sort(), ['Russakovsky_2015', 'russakovsky2016']);
   for (const e of entries) assert.equal(e['publisher'], SPRINGER, JSON.stringify(e['publisher']));
   // The entry itself is written back exactly as the file had it.
@@ -70,7 +62,7 @@ test('a school, an institution and an organization that hold " and " are one bod
   const root = project({ 'refs.bib': [THESIS, REPORT, accented, conference].join('\n\n') + '\n' });
   const r = runCli(['add', 'refs.bib'], root);
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  const publisher = new Map(library(root).map((e) => [e.id, e['publisher']]));
+  const publisher = new Map(storedEntries<Stored>(root).map((e) => [e.id, e['publisher']]));
   assert.equal(publisher.get('lee2020'), 'Ecole Polytechnique and Universite Paris-Saclay');
   assert.equal(publisher.get('roe2019'), 'Department of Health and Human Services');
   // The accents and the ampersand are the text a reader sees, not the TeX that writes them.
@@ -84,7 +76,7 @@ test('a place that holds " and " (address) is one text too', () => {
   const root = project({ 'refs.bib': book + '\n' });
   const r = runCli(['add', 'refs.bib'], root);
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  const e = library(root)[0]!;
+  const e = storedEntries<Stored>(root)[0]!;
   assert.equal(e['publisher-place'], 'Berlin and Heidelberg');
   assert.equal(e['publisher'], 'Coastal Press');
 });
@@ -95,7 +87,7 @@ test('with such an entry in CITATIONS.bib and no LIBRARY.json, add <doi> stores 
   const r = runCli(['add', '10.1038/nature14539'], root);
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.doesNotMatch(r.stdout + r.stderr, /ZodError|invalid_type|\n\s+at /);
-  const entries = library(root);
+  const entries = storedEntries<Stored>(root);
   assert.equal(entries.length, 2, JSON.stringify(entries.map((e) => e.id)));
   assert.ok(entries.some((e) => e.id === 'Russakovsky_2015'));
   assert.ok(entries.some((e) => e['DOI'] === '10.1038/nature14539'));

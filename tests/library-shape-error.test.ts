@@ -7,18 +7,12 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { runCli } from './lib/export-fixture.js';
+import { projectWith, runCli } from './lib/export-fixture.js';
 import { LibraryShapeError, updateLibrary } from '../bin/lib/library.js';
 
-function project(files: Record<string, string> = {}): string {
-  const root = mkdtempSync(join(tmpdir(), 'pensmith-shape-error-'));
-  mkdirSync(join(root, '.paper'));
-  for (const [name, text] of Object.entries(files)) writeFileSync(join(root, name), text);
-  return root;
-}
+const project = (files: Record<string, string> = {}): string => projectWith('pensmith-shape-error-', files);
 
 test('an item the library schema still refuses is one line that names the work and the field', async () => {
   const root = project();
