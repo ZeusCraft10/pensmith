@@ -1172,12 +1172,15 @@ function initials(t: string[]): string {
 /**
  * A journal's name without the place or qualifier in parentheses and without
  * the subtitle after a colon ("Research (Washington, D.C.)" is "Research",
- * "SERIEs: Journal of the Spanish Economic Association" is "SERIEs"), or the
- * name itself when that leaves nothing a journal is called by.
+ * "SERIEs: Journal of the Spanish Economic Association" is "SERIEs"), or null
+ * when the name was not cut: it has no such part, or what comes before it
+ * leaves nothing a journal is called by.
  */
-function venueHead(name: string): string {
-  const head = name.split(/[(:]/, 1)[0]!.trim();
-  return venueTokens(head).length > 0 ? head : name;
+function venueHead(name: string): string | null {
+  const at = name.search(/[(:]/);
+  if (at < 0) return null;
+  const head = name.slice(0, at);
+  return venueTokens(head).length > 0 ? head : null;
 }
 
 /** Whether the journal names `claimed` and `registry` are one name, abbreviated, as an acronym, or in the same words. */
@@ -1195,20 +1198,21 @@ function sameVenue(claimed: string, registry: string): boolean {
   // An acronym for the other name: PNAS, JAMA, NEJM, JACS. It counts the words
   // the other name is made of, generic ones too (Proceedings of the National
   // Academy of Sciences).
-  const acronym = (one: string[], other: string[]): boolean =>
+  const acronymOf = (one: string[], other: string[]): boolean =>
     one.length === 1 && one[0]!.length >= 2 && one[0]!.length <= 8 && one[0] === initials(other);
-  if (acronym(c, r) || acronym(r, c)) return true;
+  const acronym = (a: string[], b: string[]): boolean => acronymOf(a, b) || acronymOf(b, a);
+  if (acronym(c, r)) return true;
   // Or it counts the telling words only, when a generic word stands beside the
   // acronym as well (ILR Review, MIS Quarterly, Proceedings of the IRE). The
   // generic words are part of the name, so both names must hold the same ones:
   // "MIS Quarterly" is not "Journal of Management Information Systems", "AI
   // Magazine" is not "Artificial Intelligence Review", and a bare "MIS" names
   // neither.
+  if (!acronym(tc, tr)) return false;
   const genericWords = (t: string[]): string[] => t.filter((w) => VENUE_GENERIC.has(w));
   const gc = genericWords(c);
   const gr = genericWords(r);
-  const sameGenericWords = gc.every((a) => gr.some((b) => abbreviates(a, b))) && gr.every((b) => gc.some((a) => abbreviates(a, b)));
-  return sameGenericWords && (acronym(tc, tr) || acronym(tr, tc));
+  return gc.every((a) => gr.some((b) => abbreviates(a, b))) && gr.every((b) => gc.some((a) => abbreviates(a, b)));
 }
 
 /**
@@ -1222,17 +1226,12 @@ function sameVenue(claimed: string, registry: string): boolean {
  */
 function isQualifiedForm(cut: string, whole: string): boolean {
   const head = venueHead(cut);
-  if (head === cut || venueHead(whole) !== whole) return false;
-  const h = venueTokens(head);
-  const w = venueTokens(whole);
-  return h.length === w.length && h.every((t, i) => t === w[i]);
+  return head !== null && venueHead(whole) === null && venueTokens(head).join(' ') === venueTokens(whole).join(' ');
 }
 
 /** Whether a bibliography's journal name can be the registry's. */
 export function venuesMatch(claimed: string, registry: string): boolean {
-  // A name with a space around it is not a cut name: only its "(" or ":" cuts it.
-  const [c, r] = [claimed.trim(), registry.trim()];
-  return sameVenue(c, r) || isQualifiedForm(c, r) || isQualifiedForm(r, c);
+  return sameVenue(claimed, registry) || isQualifiedForm(claimed, registry) || isQualifiedForm(registry, claimed);
 }
 
 const PREPRINT_VENUE = /\b(?:arxiv|biorxiv|medrxiv|chemrxiv|psyarxiv|ssrn|research square|preprints?)\b/i;

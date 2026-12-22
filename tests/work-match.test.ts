@@ -1100,6 +1100,12 @@ test('year: a record of every version of a work (a concept DOI) takes any year u
 });
 
 test('journals: a full name matches the registry\'s acronym with a generic word, and a name of generic words only matches its own qualified form', () => {
+  const notSame = (pairs: ReadonlyArray<readonly [string, string]>): void => {
+    for (const [a, b] of pairs) {
+      assert.ok(!venuesMatch(a, b), `${a} is not ${b}`);
+      assert.ok(!venuesMatch(b, a), `${b} is not ${a}`);
+    }
+  };
   const same: Array<[string, string]> = [
     ['Industrial and Labor Relations Review', 'ILR Review'],
     ['Management Information Systems Quarterly', 'MIS Quarterly'],
@@ -1124,7 +1130,7 @@ test('journals: a full name matches the registry\'s acronym with a generic word,
   assert.ok(venuesMatch('Proceedings of the National Academy of Sciences', 'PNAS'));
   assert.ok(venuesMatch('Econometrica', 'Econometrica: Journal of the Econometric Society'));
   // Another journal is still another journal.
-  for (const [a, b] of [
+  notSame([
     ['Journal of Finance', 'Journal of Financial Economics'],
     ['Proceedings of the IRE', 'Proceedings of the IEEE'],
     ['Research Policy', 'Research'],
@@ -1134,13 +1140,10 @@ test('journals: a full name matches the registry\'s acronym with a generic word,
     ['Proceedings', 'Proceedings of the IEEE'],
     ['Research (Washington, D.C.)', 'Research Policy'],
     ['Proceedings (MDPI)', 'Science'],
-  ] as const) {
-    assert.ok(!venuesMatch(a, b), `${a} is not ${b}`);
-    assert.ok(!venuesMatch(b, a), `${b} is not ${a}`);
-  }
+  ]);
   // Initials of the telling words stand for a name only when the generic words beside them agree:
   // two journals that share the acronym, or the words it is made of, are two journals.
-  for (const [a, b] of [
+  notSame([
     ['MIS Quarterly', 'Journal of Management Information Systems'],
     ['AI Magazine', 'Artificial Intelligence Review'],
     ['IT Quarterly', 'Information Technology Letters'],
@@ -1149,23 +1152,17 @@ test('journals: a full name matches the registry\'s acronym with a generic word,
     ['Proceedings of the IRE', 'Transactions of the Institute of Radio Engineers'],
     ['MIS', 'Journal of Management Information Systems'],
     ['MIS', 'Management Information Systems Quarterly'],
-  ] as const) {
-    assert.ok(!venuesMatch(a, b), `${a} is not ${b}`);
-    assert.ok(!venuesMatch(b, a), `${b} is not ${a}`);
-  }
+  ]);
   // A qualifier tells two journals that share a generic head apart, so a cut name is
   // compared with a name that was not cut, and never with another cut name.
-  for (const [a, b] of [
+  notSame([
     ['Proceedings: Biological Sciences', 'Proceedings (MDPI)'],
     ['Review (Fernand Braudel Center)', 'Review: Literature and Arts of the Americas'],
     ['Research (Washington, D.C.)', 'Research: Ideas for Today'],
     ['Journal (American Water Works Association)', 'Journal: The Institute of Brewing'],
     ['Proceedings (MDPI)', 'Proceedings (IEEE)'],
     ['Research (Washington, D.C.)', 'Research Letters'],
-  ] as const) {
-    assert.ok(!venuesMatch(a, b), `${a} is not ${b}`);
-    assert.ok(!venuesMatch(b, a), `${b} is not ${a}`);
-  }
+  ]);
   // The same through the whole match: the entry names the wrong journal of such a pair.
   const entry = { title: 'A study', authors: names({ family: 'Doe', given: 'J.' }) };
   const article = (venue: string) => record({ title: 'A study', authors: names({ family: 'Doe', given: 'Jane' }), venues: [venue], journalArticle: true });
