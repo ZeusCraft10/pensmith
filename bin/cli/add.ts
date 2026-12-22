@@ -38,7 +38,6 @@ import { defineCommand } from 'citty';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { extractPdfText, MAX_PDF_BYTES } from '../lib/pdf-text.js';
-import { bareArxivId, isDoi } from '../lib/doi.js';
 import { updateFrontmatter } from '../lib/frontmatter.js';
 import { atomicWriteFile, PaperLinkError, readFileGuarded } from '../lib/atomic-write.js';
 import { withLock } from '../lib/lock.js';
@@ -49,14 +48,10 @@ import { readOutline } from '../lib/outline-read.js';
 import { fetchFollowingRedirects, type HttpResponse } from '../lib/http.js';
 import { isOfflineMode } from '../lib/network-mode.js';
 import { printable, printableLine } from '../lib/printable.js';
+import { classifySource, isHttpUrl } from '../lib/source-kind.js';
 import { DuplicateKeyError, importBibliography, importCslJson, MacroConflictError, mergeCandidates, updateLibrary, type ImportResult } from '../lib/library.js';
 import { hydrateArxiv, hydrateDoi, hydrateFromPage, hydrateFromText, type Hydration } from '../lib/source-hydrate.js';
 import { crossCheckRetractions } from '../lib/sources/retraction-cross-check.js';
-
-/** True for an http(s) URL — a URL ending in .pdf must not be read as a local file. */
-function isHttpUrl(s: string): boolean {
-  return /^https?:\/\//i.test(s.trim());
-}
 
 /**
  * Everything add prints goes through here. A line holds words from outside: a
@@ -111,73 +106,80 @@ async function fromPdf(bytes: Buffer, file: string): Promise<Ingested> {
   return { kind: 'work', hydration: await hydrateFromText(text), pdfText: text, file };
 }
 
-async function ingest(source: string): Promise<Ingested> {
-  if (isDoi(source)) {
-    if (isOfflineMode()) return { kind: 'refused', result: reportOffline('DOI lookup') };
-    return { kind: 'work', hydration: await hydrateDoi(source) };
+/** A link's page, or the PDF it serves. */
+async function fromLink(source: string): Promise<Ingested> {
+  let res: HttpResponse;
+  try {
+    // Redirects are followed, each hop through the SSRF guard. noCache: a
+    // PDF must be read as the bytes served, never as cached text. A
+    // response past the PDF size limit is refused while it downloads.
+    res = (await fetchFollowingRedirects(source, { source: 'generic', purpose: 'document', noCache: true, maxBodyBytes: MAX_PDF_BYTES })).response;
+  } catch (e) {
+    return { kind: 'work', hydration: { kind: 'none', reason: `the page could not be read (${(e as Error).message})` } };
   }
-
-  if (isHttpUrl(source)) {
-    if (isOfflineMode()) return { kind: 'refused', result: reportOffline('URL ingestion') };
-    const abs = /arxiv\.org\/abs\/([^\s?#]+)/i.exec(source)?.[1];
-    if (abs && bareArxivId(abs)) return { kind: 'work', hydration: await hydrateArxiv(abs) };
-    let res: HttpResponse;
+  // An error page says nothing about the work, whatever it holds.
+  if (res.status < 200 || res.status >= 300) return { kind: 'work', hydration: { kind: 'none', reason: `the page answered HTTP ${res.status}` } };
+  const ct = (res.headers['content-type'] ?? '').toLowerCase();
+  if (ct.includes('application/pdf') || source.toLowerCase().endsWith('.pdf')) {
     try {
-      // Redirects are followed, each hop through the SSRF guard. noCache: a
-      // PDF must be read as the bytes served, never as cached text. A
-      // response past the PDF size limit is refused while it downloads.
-      res = (await fetchFollowingRedirects(source, { source: 'generic', purpose: 'document', noCache: true, maxBodyBytes: MAX_PDF_BYTES })).response;
+      return await fromPdf(res.bodyBytes ?? Buffer.from(res.body, 'binary'), source);
     } catch (e) {
-      return { kind: 'work', hydration: { kind: 'none', reason: `the page could not be read (${(e as Error).message})` } };
+      return { kind: 'work', hydration: { kind: 'none', reason: `the PDF could not be read (${(e as Error).message})` } };
     }
-    // An error page says nothing about the work, whatever it holds.
-    if (res.status < 200 || res.status >= 300) return { kind: 'work', hydration: { kind: 'none', reason: `the page answered HTTP ${res.status}` } };
-    const ct = (res.headers['content-type'] ?? '').toLowerCase();
-    if (ct.includes('application/pdf') || source.toLowerCase().endsWith('.pdf')) {
-      try {
-        return await fromPdf(res.bodyBytes ?? Buffer.from(res.body, 'binary'), source);
-      } catch (e) {
-        return { kind: 'work', hydration: { kind: 'none', reason: `the PDF could not be read (${(e as Error).message})` } };
-      }
-    }
-    return { kind: 'work', hydration: await hydrateFromPage(res.body) };
   }
+  return { kind: 'work', hydration: await hydrateFromPage(res.body) };
+}
 
-  const local = path.resolve(source);
+/** A local .bib file, CSL-JSON file or PDF. */
+async function fromFile(source: string, kind: 'bib' | 'csl' | 'pdf'): Promise<Ingested> {
   const ext = path.extname(source).toLowerCase();
-  if (fs.existsSync(local) || ext === '.pdf' || ext === '.bib' || ext === '.json') {
-    let bytes: Buffer;
-    try {
-      bytes = await readFileGuarded(local);
-    } catch (e) {
-      say(process.stderr, `pensmith add: could not read local ${ext === '.pdf' ? 'PDF' : 'file'} "${source}": ${(e as Error).message}\n`);
-      return { kind: 'refused', result: refuse() };
-    }
-    if (ext === '.bib') return { kind: 'bibtex', text: bytes.toString('utf8'), file: source };
-    if (ext === '.json') {
-      try {
-        const parsed = JSON.parse(bytes.toString('utf8')) as unknown;
-        const items = Array.isArray(parsed) ? parsed : (parsed as { items?: unknown })?.items;
-        if (Array.isArray(items)) return { kind: 'csl', items, file: source };
-      } catch {
-        // reported below
-      }
-      say(process.stderr, `pensmith add: "${source}" is not a CSL-JSON list of items. Source NOT added.\n`);
-      return { kind: 'refused', result: refuse() };
-    }
-    try {
-      return await fromPdf(bytes, source);
-    } catch (e) {
-      say(process.stderr, `pensmith add: could not read local PDF "${source}": ${(e as Error).message}\n`);
-      return { kind: 'refused', result: refuse() };
-    }
+  let bytes: Buffer;
+  try {
+    bytes = await readFileGuarded(path.resolve(source));
+  } catch (e) {
+    say(process.stderr, `pensmith add: could not read local ${ext === '.pdf' ? 'PDF' : 'file'} "${source}": ${(e as Error).message}\n`);
+    return { kind: 'refused', result: refuse() };
   }
+  if (kind === 'bib') return { kind: 'bibtex', text: bytes.toString('utf8'), file: source };
+  if (kind === 'csl') {
+    try {
+      const parsed = JSON.parse(bytes.toString('utf8')) as unknown;
+      const items = Array.isArray(parsed) ? parsed : (parsed as { items?: unknown })?.items;
+      if (Array.isArray(items)) return { kind: 'csl', items, file: source };
+    } catch {
+      // reported below
+    }
+    say(process.stderr, `pensmith add: "${source}" is not a CSL-JSON list of items. Source NOT added.\n`);
+    return { kind: 'refused', result: refuse() };
+  }
+  try {
+    return await fromPdf(bytes, source);
+  } catch (e) {
+    say(process.stderr, `pensmith add: could not read local PDF "${source}": ${(e as Error).message}\n`);
+    return { kind: 'refused', result: refuse() };
+  }
+}
 
-  if (bareArxivId(source)) {
-    if (isOfflineMode()) return { kind: 'refused', result: reportOffline('arXiv lookup') };
-    return { kind: 'work', hydration: await hydrateArxiv(source) };
+async function ingest(source: string): Promise<Ingested> {
+  // What the source is is decided by classifySource, which the dry run reads too.
+  const what = classifySource(source);
+  switch (what.kind) {
+    case 'doi':
+      if (isOfflineMode()) return { kind: 'refused', result: reportOffline('DOI lookup') };
+      return { kind: 'work', hydration: await hydrateDoi(source) };
+    case 'arxiv':
+      if (isOfflineMode()) return { kind: 'refused', result: reportOffline(isHttpUrl(source) ? 'URL ingestion' : 'arXiv lookup') };
+      return { kind: 'work', hydration: await hydrateArxiv(what.id) };
+    case 'url':
+      if (isOfflineMode()) return { kind: 'refused', result: reportOffline('URL ingestion') };
+      return fromLink(source);
+    case 'bib':
+    case 'csl':
+    case 'pdf':
+      return fromFile(source, what.kind);
+    case 'unknown':
+      return { kind: 'work', hydration: { kind: 'none', reason: 'it is not a DOI, an arXiv ID, a URL or a readable file' } };
   }
-  return { kind: 'work', hydration: { kind: 'none', reason: 'it is not a DOI, an arXiv ID, a URL or a readable file' } };
 }
 
 /** Store one hydrated work, keeping a PDF's text beside it; the library's result. */
