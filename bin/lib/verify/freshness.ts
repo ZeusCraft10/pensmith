@@ -13,9 +13,9 @@
 //
 // WARN-only policy (D-10 / PRD §14):
 //   - DOI HEAD below 400      → ok, no warning
-//   - DOI HEAD 4xx            → WARN
+//   - DOI HEAD 4xx (not 429)  → WARN
 //   - no answer (ECONNREFUSED / ETIMEDOUT / a request that was refused / a
-//     5xx the retries did not get past) → no warning, and the table says
+//     429 or 5xx the retries did not get past) → no warning, and the table says
 //     "not checked" (network noise is not source staleness)
 //
 // Freshness verdicts NEVER escalate to FABRICATED / MIS-CITED. The hard-block
