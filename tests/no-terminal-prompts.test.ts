@@ -55,7 +55,8 @@ test('add without a terminal quotes a source path with spaces in the command it 
   writeFileSync(join(root, 'my refs.bib'), '@book{kuhn1962, title={The Structure of Scientific Revolutions}, author={Kuhn, Thomas S.}, year={1962}, isbn={9780226458083}}\n');
   const r = cli(root, ['add', 'my refs.bib']);
   assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
-  assert.match(r.stdout, /`pensmith add "my refs\.bib" --remap`/, 'the command runs as printed');
+  // In single quotes, inside which a shell runs nothing (tests/add-remap-section.test.ts runs the printed command).
+  assert.match(r.stdout, /`pensmith add 'my refs\.bib' --remap`/, 'the command runs as printed');
 });
 
 test('sketch without a terminal reports its questions (exit 3), crashes on none, and writes nothing', () => {
