@@ -49,7 +49,8 @@
 import { CHARACTER_REFERENCE, decodeEntities as readReference } from '../csl-html.js';
 import { levenshtein } from '../fuzzy.js';
 import { nfkcNormalize } from '../normalize.js';
-import { cslDateYear, cslNames, firstString, SCRIPT_INDENTATION, SCRIPT_NAME, str, TAG_END, wholeTitle, type WorkName, type WorkRecord } from '../sources/work-record.js';
+import { cslDateYear, cslNames, firstString, NAMESPACE_PREFIX, SCRIPT_INDENTATION, SCRIPT_NAME, str, TAG_END, wholeTitle, type WorkName, type WorkRecord } from '../sources/work-record.js';
+import { TEXT_COMMANDS } from '../tex-math.js';
 import { oneLine } from './verdict-rows.js';
 
 /** What a bibliography entry says about the work it cites. */
@@ -159,9 +160,9 @@ const tagText = (_m: string, name: string): string => (SCRIPT_TAG.test(name) ? '
 // its elements are the XML's, not spaces. `<mml:mspace/>` is a space, and a space
 // that a text node holds is its own. The same tags outside a formula are word
 // breaks, as every other tag is.
-const MATH_NAME = /^(?:[A-Za-z][\w.-]*:)*math$/i;
-const SPACE_NAME = /^(?:[A-Za-z][\w.-]*:)*mspace$/i;
-const MATH_TAG = /(<\/?(?:[A-Za-z][\w.-]*:)*)math(?=[\s/>])/gi;
+const MATH_NAME = new RegExp(`^${NAMESPACE_PREFIX}math$`, 'i');
+const SPACE_NAME = new RegExp(`^${NAMESPACE_PREFIX}mspace$`, 'i');
+const MATH_TAG = new RegExp(String.raw`(<\/?${NAMESPACE_PREFIX})math(?=[\s/>])`, 'gi');
 
 /**
  * `s` with each MathML formula replaced by its text, in one run. The tags are
@@ -172,7 +173,6 @@ function formulasAsText(s: string): string {
   let out = '';
   let copied = 0; // the first character of `s` not yet copied or replaced
   let depth = 0;
-  let openedAt = 0;
   let from = 0; // where the last tag inside the formula ended
   let formula = '';
   for (const m of s.matchAll(ANY_TAG)) {
@@ -185,7 +185,7 @@ function formulasAsText(s: string): string {
     if (depth === 0) {
       if (!math || closing || selfClosing) continue;
       out += s.slice(copied, start);
-      openedAt = start;
+      copied = start; // an unclosed formula is copied from here, as it was written
       depth = 1;
       formula = '';
     } else {
@@ -200,7 +200,7 @@ function formulasAsText(s: string): string {
     }
     from = start + tag.length;
   }
-  return depth > 0 ? out + s.slice(openedAt) : out + s.slice(copied);
+  return out + s.slice(copied);
 }
 
 /**
@@ -271,24 +271,36 @@ const TEX_WORDS: Readonly<Record<string, string>> = Object.fromEntries([
 // The spacing a formula prints: a thin space, a quad, a forced line break.
 const TEX_SPACES: ReadonlySet<string> = new Set([',', ';', ':', ' ', '\\', 'quad', 'qquad', 'enspace', 'thinspace', 'medspace', 'thickspace']);
 // The commands that set their argument as text, in which a space is a space.
-const TEX_TEXT: ReadonlySet<string> = new Set([
-  'text', 'textrm', 'textit', 'textbf', 'textsf', 'texttt', 'textnormal', 'textup', 'mbox', 'hbox',
-]);
+const TEX_TEXT: ReadonlySet<string> = new Set([...TEXT_COMMANDS, 'textnormal', 'textup', 'hbox']);
 const TEX_NAME = /[A-Za-z]+\s*/y;
-
-/** The entry of `table` for a command's name, and none for a name every object has ("constructor"). */
-const own = (table: Readonly<Record<string, string>>, name: string): string | undefined => (Object.hasOwn(table, name) ? table[name] : undefined);
+// What each command that prints something prints. The three tables above share
+// no name, and a Map holds no name every object has ("constructor").
+const TEX_PRINTS: ReadonlyMap<string, string> = new Map([
+  ...Object.entries(GREEK_LETTERS),
+  ...Object.entries(TEX_SYMBOLS),
+  ...Object.entries(TEX_WORDS).map(([name, word]) => [name, ` ${word} `] as const),
+]);
 
 /** Whether a command prints nothing of its own, so that the group after it is what it sets (`\mathrm{s}`, `\hat{p}`). */
 const printsNothing = (name: string): boolean =>
-  name !== 'sqrt' && !TEX_TEXT.has(name) && !TEX_SPACES.has(name)
-  && own(GREEK_LETTERS, name) === undefined && own(TEX_SYMBOLS, name) === undefined && own(TEX_WORDS, name) === undefined;
+  name !== 'sqrt' && !TEX_TEXT.has(name) && !TEX_SPACES.has(name) && !TEX_PRINTS.has(name);
+
+/** The command name that starts at `at`, just after its backslash, and where it ends, the space after it included; null for `\,` and the like. */
+function commandNameAt(tex: string, at: number): { name: string; end: number } | null {
+  TEX_NAME.lastIndex = at;
+  const found = TEX_NAME.exec(tex);
+  return found ? { name: found[0].trim(), end: at + found[0].length } : null;
+}
 
 /** A formula's body and where the reader of it is. */
 interface TexReader {
   tex: string;
   at: number;
 }
+
+const skipSpace = (r: TexReader): void => {
+  while (/\s/.test(r.tex[r.at] ?? '')) r.at++;
+};
 
 /**
  * One piece of a formula: a character, a `{group}`, or a command and what it
@@ -308,22 +320,20 @@ function texAtom(r: TexReader, text: boolean): string {
 }
 
 function texCommand(r: TexReader): string {
-  TEX_NAME.lastIndex = r.at;
-  const found = TEX_NAME.exec(r.tex);
-  if (!found) {
+  const command = commandNameAt(r.tex, r.at);
+  if (!command) {
     const symbol = r.tex[r.at++] ?? '';
     return TEX_SPACES.has(symbol) ? ' ' : '';
   }
-  r.at += found[0].length;
-  const name = found[0].trim();
-  if (TEX_TEXT.has(name)) return r.tex[r.at] === '{' ? (r.at++, texRun(r, true, true)) : texAtom(r, true);
+  r.at = command.end;
+  const { name } = command;
+  if (TEX_TEXT.has(name)) return texAtom(r, true);
   if (name === 'sqrt') {
     if (r.tex[r.at] === '[') r.at = r.tex.indexOf(']', r.at) + 1 || r.tex.length;
     return `√${texArgument(r)}`;
   }
   if (TEX_SPACES.has(name)) return ' ';
-  const word = own(TEX_WORDS, name);
-  return word === undefined ? own(GREEK_LETTERS, name) ?? own(TEX_SYMBOLS, name) ?? '' : ` ${word} `;
+  return TEX_PRINTS.get(name) ?? '';
 }
 
 /**
@@ -332,16 +342,13 @@ function texCommand(r: TexReader): string {
  * as `_\mathrm{s}` is the subscript "s", not the base that comes next.
  */
 function texArgument(r: TexReader): string {
-  const skipSpace = (): void => {
-    while (/\s/.test(r.tex[r.at] ?? '')) r.at++;
-  };
-  skipSpace();
+  skipSpace(r);
   if (r.tex[r.at] === '}') return '';
-  TEX_NAME.lastIndex = r.at + 1;
-  const style = r.tex[r.at] === '\\' && TEX_NAME.test(r.tex) && printsNothing(r.tex.slice(r.at + 1, TEX_NAME.lastIndex).trim());
+  const next = r.tex[r.at] === '\\' ? commandNameAt(r.tex, r.at + 1) : null;
+  const style = next !== null && printsNothing(next.name);
   const argument = texAtom(r, false);
   if (!style) return argument;
-  skipSpace();
+  skipSpace(r);
   return r.tex[r.at] === '{' ? argument + texAtom(r, false) : argument;
 }
 
@@ -369,7 +376,7 @@ function texRun(r: TexReader, text: boolean, group: boolean): string {
     let sub = '';
     let sup = '';
     for (;;) {
-      while (/\s/.test(r.tex[r.at] ?? '')) r.at++;
+      skipSpace(r);
       const mark = r.tex[r.at];
       if (mark !== '_' && mark !== '^') break;
       r.at++;
@@ -411,13 +418,8 @@ const texMath = (s: string): string => replaceFormulas(s, (body) => (TEX_MARKER.
  * rest of the field, with its accents and braces, is left for citation-js.
  */
 export function texMathTitle(raw: string): string | null {
-  let read = false;
-  const title = replaceFormulas(raw, (body, whole) => {
-    if (!TEX_MARKER.test(body)) return whole;
-    read = true;
-    return readTex(body);
-  });
-  return read ? title : null;
+  const title = replaceFormulas(raw, (body, whole) => (TEX_MARKER.test(body) ? readTex(body) : whole));
+  return title === raw ? null : title;
 }
 
 /** `s` as plain text: markup removed, TeX formulas read, NFKC-normalized. */
@@ -446,16 +448,19 @@ const commandsAsWords = (s: string): string =>
  * make of one run of tokens is one reading.
  */
 function readings(title: string): string[] {
-  const read = new Map<string, string>();
-  const add = (reading: string): void => {
-    const key = tokens(reading).join(' ');
-    if (!read.has(key)) read.set(key, reading);
-  };
+  const candidates = new Set<string>();
   for (const whole of [title, formulasApart(title)]) {
     for (const reading of [whole, oneLine(whole)]) {
-      add(reading);
-      add(commandsAsWords(reading));
+      candidates.add(reading);
+      candidates.add(commandsAsWords(reading));
     }
+  }
+  // A title that no reading changes is tokenized by the caller alone.
+  if (candidates.size === 1) return [title];
+  const read = new Map<string, string>();
+  for (const reading of candidates) {
+    const key = tokens(reading).join(' ');
+    if (!read.has(key)) read.set(key, reading);
   }
   return [...read.values()];
 }
@@ -659,14 +664,18 @@ function alignTitles(a: string[], b: string[]): TitleAlignment {
   // The keys of each word joined with the next one.
   const ka2 = a.map((w, i) => (i + 1 < n ? wordKey(w + a[i + 1]!) : ''));
   const kb2 = b.map((w, j) => (j + 1 < m ? wordKey(w + b[j + 1]!) : ''));
-  const content = (t: string): boolean => !TITLE_STOPWORDS.has(t) && !SYMBOL_WORDS.has(t);
+  // What each word is, found once: a content word (0), a word that goes
+  // unmatched at no cost, an article or a symbol's name (1), or another stopword (2).
+  const kind = (t: string): 0 | 1 | 2 => (!TITLE_STOPWORDS.has(t) && !SYMBOL_WORDS.has(t) ? 0 : ARTICLES.has(t) || SYMBOL_WORDS.has(t) ? 1 : 2);
+  const kindA = a.map(kind);
+  const kindB = b.map(kind);
   // dp[f][i][j]: fewest unmatched words aligning a[i..] with b[j..], when the
   // stopwords skipped since the last match are those flagged in f.
   const dp: number[][][] = [0, 1, 2, 3].map(() => Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0)));
   // Leave word t of one side unmatched: its cost and the flags it leaves.
-  const skip = (t: string, f: number, mine: number, theirs: number): [number, number] => {
-    if (content(t)) return [1, f];
-    if (ARTICLES.has(t) || SYMBOL_WORDS.has(t)) return [0, f];
+  const skip = (k: 0 | 1 | 2, f: number, mine: number, theirs: number): [number, number] => {
+    if (k === 0) return [1, f];
+    if (k === 1) return [0, f];
     return [f === theirs ? 1 : 0, f | mine];
   };
   for (let i = n; i >= 0; i--) {
@@ -682,18 +691,18 @@ function alignTitles(a: string[], b: string[]): TitleAlignment {
       for (let f = 0; f < 4; f++) {
         let best = pair;
         if (i < n) {
-          const [c, g] = skip(a[i]!, f, SKIP_A, SKIP_B);
+          const [c, g] = skip(kindA[i]!, f, SKIP_A, SKIP_B);
           best = Math.min(best, dp[g]![i + 1]![j]! + c);
         }
         if (j < m) {
-          const [c, g] = skip(b[j]!, f, SKIP_B, SKIP_A);
+          const [c, g] = skip(kindB[j]!, f, SKIP_B, SKIP_A);
           best = Math.min(best, dp[g]![i]![j + 1]! + c);
         }
         dp[f]![i]![j] = best;
       }
     }
   }
-  const words = Math.max(a.filter(content).length, b.filter(content).length);
+  const words = Math.max(kindA.filter((k) => k === 0).length, kindB.filter((k) => k === 0).length);
   return { unmatched: dp[0]![0]![0]!, content: words };
 }
 

@@ -24,6 +24,9 @@ function record(over: Partial<WorkRecord>): WorkRecord {
 const titleOk = (claimed: string, title: string, subtitle?: string): boolean =>
   matchTitle(claimed, subtitle ? { title, subtitle } : { title }).ok;
 
+/** Two titles that are one title whichever of them is typed and whichever is the registry's, to Pass 1 and to the library alike. */
+const sameTitle = (a: string, b: string): boolean => titleOk(a, b) && titleOk(b, a) && sameWholeTitle(a, b) && sameWholeTitle(b, a);
+
 // Crossref's pretty-printed titles of an IOP and an IEEE work: the XML's
 // indentation stands between the words and the subscripts.
 const IOP_TITLE = 'CO\n                    <sub>2</sub>\n                    laser polishing of microfluidic channels';
@@ -1353,7 +1356,7 @@ test('titles: reading TeX math and MathML takes time linear in the title', () =>
 });
 
 test('claimed work: the title of an entry with TeX math is read before citation-js reads it, and only that title', () => {
-  const read = (title: string): string | null => texMathTitle(title);
+  const read = texMathTitle;
   assert.equal(read(String.raw`{Observation of $J/\psi p$ in $\Lambda_b^0 \to J/\psi K^- p$ Decays}`), '{Observation of J/ψp in Λb0→J/ψK-p Decays}');
   assert.equal(read(String.raw`{Cross-Section at $\sqrt{s}=7$ TeV}`), '{Cross-Section at √s=7 TeV}');
   assert.equal(read(String.raw`{Rare $B^0_s\to\mu^+\mu^-$ decay}`), '{Rare Bs0→μ+μ- decay}');
@@ -1411,7 +1414,7 @@ const TEX_AND_PLAIN: ReadonlyArray<readonly [string, string]> = [
 
 test('titles: a record that keeps the authors\' TeX is the title typed plainly, in both directions', () => {
   const refused = TEX_AND_PLAIN.filter(([plainTitle, tex]) =>
-    ![titleOk(plainTitle, tex), titleOk(tex, plainTitle), sameWholeTitle(plainTitle, tex), sameWholeTitle(tex, plainTitle)].every(Boolean));
+    !sameTitle(plainTitle, tex));
   assert.deepEqual(refused, []);
 });
 
@@ -1530,7 +1533,7 @@ test('titles: a formula with its commands typed as words, and the same formula i
     ['Inequalities such as a leq b', String.raw`Inequalities such as $a \leq b$`],
     ['The set A subset B', String.raw`The set $A \subset B$`],
   ];
-  const refused = pairs.filter(([a, b]) => ![titleOk(a, b), titleOk(b, a), sameWholeTitle(a, b), sameWholeTitle(b, a)].every(Boolean));
+  const refused = pairs.filter(([a, b]) => !sameTitle(a, b));
   assert.deepEqual(refused, []);
   // Reading the commands as words adds no title that a different formula would not be: the numbers and letters still vote.
   assert.ok(!titleOk(String.raw`Bounds in the $L^\infty$ norm`, String.raw`Bounds in the $L^2$ norm`));

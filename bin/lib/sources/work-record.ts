@@ -137,9 +137,13 @@ export function wholeTitle(r: Pick<WorkRecord, 'title' | 'subtitle'>): string {
 // every reader of a tag (this file's and verify/work-match.ts's).
 export const TAG_END = String.raw`(?:\s[^<>]*|\/)?>`;
 
-// The name of a sub- or superscript tag, under any namespace prefix or chain of
-// them (<jats:sub>, or the <ns1:sub> a generic XML serialiser writes).
-export const SCRIPT_NAME = String.raw`(?:[A-Za-z][\w.-]*:)*(?:sub|sup|inf)`;
+// A tag name's namespace prefix, or chain of them (the `jats:` of <jats:sub>,
+// the `ns1:` a generic XML serialiser writes). Written once, so every reader of
+// a tag name takes the same prefixes.
+export const NAMESPACE_PREFIX = String.raw`(?:[A-Za-z][\w.-]*:)*`;
+
+// The name of a sub- or superscript tag, under any namespace prefix.
+export const SCRIPT_NAME = String.raw`${NAMESPACE_PREFIX}(?:sub|sup|inf)`;
 
 // An XML serialiser indents what it prints, and Crossref hands IEEE and IOP
 // titles that way: "CO\n    <sub>2</sub>\n    laser polishing". The whitespace
