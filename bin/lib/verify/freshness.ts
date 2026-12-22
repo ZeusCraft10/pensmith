@@ -64,7 +64,7 @@ function debug(msg: string): void {
  * Probe one source's freshness. Returns a FreshnessResult whose `warnings`
  * array is empty when the source looks fresh or was not seen: `skipped` says
  * which. Never throws on network/transport failures — those are no warning
- * (D-10), and read `skipped: 'no-answer'`.
+ * (network noise is not a stale source), and read `skipped: 'no-answer'`.
  */
 export async function probeFreshness(
   citekey: string,
@@ -100,7 +100,7 @@ export async function probeFreshness(
   } catch (err) {
     // No answer: ECONNREFUSED / ETIMEDOUT / DNS, a request that was refused,
     // or a 429 / 5xx that outlasted the retries. That is network noise, NOT
-    // source staleness (D-10), so no warning; but it is not "ok" either.
+    // source staleness, so no warning; but it is not "ok" either.
     debug(`citekey=${citekey} doi=${normalized} HEAD got no answer: ${String(err)}`);
     return { citekey, doi: normalized, warnings, skipped: 'no-answer' };
   }
