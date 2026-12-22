@@ -15,7 +15,9 @@ import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import JSZip from 'jszip';
 import { PDFDocument, PDFName, PDFString } from 'pdf-lib';
+import { PANDOC_READER } from '../bin/lib/pandoc.js';
 import { scanExportBuffer, scanExportFile } from '../bin/lib/trace-scan.js';
+import { AUTHOR_PATHS_CODE, AUTHOR_PATHS_PROSE } from './lib/author-paths.js';
 import { pandocLikeDocx } from './lib/docx-fixture.js';
 import { exportDraft, zeroTracePatch, zeroTracePdf, ExportError } from '../bin/lib/exporter.js';
 import { compiledPaper, needsTool, runCli } from './lib/export-fixture.js';
@@ -157,12 +159,7 @@ test('an empty HOME does not hide the real home folder from the scan', async () 
 // brackets, and a docx stores them as XML: the scan reads them back before it
 // asks whether the author typed them.
 const ALPHA_BIB = '@article{alpha2019, author = {Alpha, Al}, title = {Barrage Effects}, journal = {K}, year = {2019}, doi = {10.1000/alpha}}\n';
-const PATH_DRAFTS = {
-  prose:
-    'Barrages change estuaries [@alpha2019]. During training, checkpoints are written to /tmp/run_01/ckpt and the logs to /home/alice/deep_learning/logs for later analysis.\n',
-  code:
-    "Barrages change estuaries [@alpha2019]. We cached the features in `/tmp/feature_cache/train.npy` before training, and each user's checkpoints were written under `/home/<user>/runs/exp_01`.\n",
-};
+const PATH_DRAFTS = { prose: `${AUTHOR_PATHS_PROSE}\n`, code: `${AUTHOR_PATHS_CODE}\n` };
 
 async function pathsPaper(draft: string): Promise<string> {
   return compiledPaper({ bib: ALPHA_BIB, sections: [{ slug: 'intro', title: 'Introduction', draft, sources: ['alpha2019'] }] });
@@ -228,7 +225,7 @@ test('scanner: a path of this machine that Pandoc wrapped at its space is still 
   // The part after the space is longer than a line, so Pandoc must break at the space.
   const folder = `/home/a_b ${'c'.repeat(80)}`;
   const md = `We keep the logs of every run made for the paper in ${folder}/x here.\n`;
-  const run = spawnSync('pandoc', ['-f', 'markdown', '-t', 'latex'], { input: md, encoding: 'utf8' });
+  const run = spawnSync('pandoc', [...PANDOC_READER, '-t', 'latex'], { input: md, encoding: 'utf8' });
   assert.equal(run.status, 0, run.stderr);
   assert.match(run.stdout, /\/home\/a\\_b\nc{80}\/x/, 'the line breaks inside the path');
   const found = await scanExportBuffer(Buffer.from(run.stdout), 'DRAFT.tex', 'latex', { authorText: md, sensitivePaths: [folder] });

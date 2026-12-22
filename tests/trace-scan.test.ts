@@ -14,8 +14,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import JSZip from 'jszip';
 import { PDFDocument, PDFName } from 'pdf-lib';
-import { scanExportBuffer, scanExportFile, scanText } from '../bin/lib/trace-scan.js';
+import { scanExportBuffer, scanExportFile, scanText, type TraceFinding, type TraceScanContext } from '../bin/lib/trace-scan.js';
 import { escapeLatexText, latexUnescape, latexUnescapeLoosely } from '../bin/lib/csl-html.js';
+import { AUTHOR_PATHS_CODE, AUTHOR_PATHS_PROSE } from './lib/author-paths.js';
 import { pandocLikeDocx } from './lib/docx-fixture.js';
 import { FENCE_OPEN } from './lib/fence.js';
 
@@ -181,19 +182,20 @@ test("done: a compiled draft holding one of pensmith's marks is refused before t
 // The author's own paths. The exported file writes them in its format's
 // escaping (`deep\_learning` in LaTeX, `&lt;user&gt;` in a docx), so the
 // scan must read them back before it asks whether the author typed them.
-const PATHS_PROSE =
-  'Barrages change estuaries [@alpha2019]. During training, checkpoints are written to /tmp/run_01/ckpt and the logs to /home/alice/deep_learning/logs for later analysis.';
-const PATHS_CODE =
-  "Barrages change estuaries [@alpha2019]. We cached the features in `/tmp/feature_cache/train.npy` before training, and each user's checkpoints were written under `/home/<user>/runs/exp_01`.";
-const AUTHOR_PATHS = `${PATHS_PROSE}\n\n${PATHS_CODE}\n`;
+const AUTHOR_PATHS = `${AUTHOR_PATHS_PROSE}\n\n${AUTHOR_PATHS_CODE}\n`;
 const TEX_PATHS = [
   'Barrages change estuaries (Alpha, 2019). During training, checkpoints are written to /tmp/run\\_01/ckpt and the logs to /home/alice/deep\\_learning/logs for later analysis.',
   "We cached the features in \\texttt{/tmp/feature\\_cache/train.npy} before training, and each user\\textquotesingle{}s checkpoints were written under \\texttt{/home/\\textless{}user\\textgreater{}/runs/exp\\_01}.",
   '',
 ].join('\n\n');
 
-async function scanTex(tex: string, ctx: Parameters<typeof scanExportBuffer>[3]) {
+async function scanTex(tex: string, ctx: TraceScanContext) {
   return scanExportBuffer(Buffer.from(tex), 'DRAFT.tex', 'latex', ctx);
+}
+
+/** The scan found a path of this machine, though the author typed it. */
+function assertMachinePath(found: TraceFinding[], label = ''): void {
+  assert.ok(found.some((f) => f.what === 'local path of this machine'), `${label}${JSON.stringify(found)}`);
 }
 
 test('scanner: a path the author typed is the author\'s in a .tex, where the writer escaped its underscores and angle brackets', async () => {
@@ -222,19 +224,19 @@ test('scanner: a path of this machine is a trace in a .tex, though the author ty
   const author = 'The logs are in /home/alice/deep_learning/logs and /home/al_ice/deep_learning.';
   const tex = 'The logs are in /home/alice/deep\\_learning/logs and /home/al\\_ice/deep\\_learning.';
   const alice = await scanTex(tex, { authorText: author, sensitivePaths: ['/home/alice'] });
-  assert.ok(alice.some((f) => f.what === 'local path of this machine'), JSON.stringify(alice));
+  assertMachinePath(alice);
   // A folder whose own name has an underscore is written escaped in the file.
   const underscore = await scanTex('The logs are in /home/al\\_ice/deep\\_learning.', {
     authorText: 'The logs are in /home/al_ice/deep_learning.',
     sensitivePaths: ['/home/al_ice'],
   });
-  assert.ok(underscore.some((f) => f.what === 'local path of this machine'), JSON.stringify(underscore));
+  assertMachinePath(underscore);
   // Pandoc writes a control word bare, and the one space after it ends the word, before a letter.
   const tilde = await scanTex('The logs are in /home/a\\textasciitilde b/logs.', {
     authorText: 'The logs are in /home/a~b/logs.',
     sensitivePaths: ['/home/a~b'],
   });
-  assert.ok(tilde.some((f) => f.what === 'local path of this machine'), JSON.stringify(tilde));
+  assertMachinePath(tilde);
 });
 
 test('scanner: a path the author typed is the author\'s in a docx body, and a docx property never borrows the author\'s words', async () => {
@@ -290,14 +292,14 @@ test('scanner: a path of this machine that the writer wrapped at its space is st
     authorText: 'We keep xxxxxx the logs of every run made for the paper in /home/a_b c/x here.\n',
     sensitivePaths: ['/home/a_b c'],
   });
-  assert.ok(sensitive.some((f) => f.what === 'local path of this machine'), JSON.stringify(sensitive));
+  assertMachinePath(sensitive);
   // The same with nothing to escape, and in a format that reads nothing back.
   for (const [format, file] of [['latex', 'D.tex'], ['md', 'D.md']] as const) {
     const plain = await scanExportBuffer(Buffer.from('We keep the logs in /home/ab\nc/x here.\n'), file, format, {
       authorText: 'We keep the logs in /home/ab c/x here.\n',
       sensitivePaths: ['/home/ab c'],
     });
-    assert.ok(plain.some((f) => f.what === 'local path of this machine'), `${format}: ${JSON.stringify(plain)}`);
+    assertMachinePath(plain, `${format}: `);
   }
   // A folder that only starts like it, or a wrap in another place, is not that path.
   const other = await scanTex('We keep the logs in /home/a\\_b\nd/x here, and the rest in /home/a\\_bc\nc/y.\n', {
@@ -342,18 +344,18 @@ test('scanner: a path of this machine holding a bracket or a quotation mark is f
     authorText: 'We keep the logs in /home/a[1]/x here.\n',
     sensitivePaths: ['/home/a[1]'],
   });
-  assert.ok(bracket.some((f) => f.what === 'local path of this machine'), JSON.stringify(bracket));
+  assertMachinePath(bracket);
   const quote = await scanTex("We keep the logs in /home/a''b/x here.\n", {
     authorText: 'We keep the logs in /home/a"b/x here.\n',
     sensitivePaths: ['/home/a"b'],
   });
-  assert.ok(quote.some((f) => f.what === 'local path of this machine'), JSON.stringify(quote));
+  assertMachinePath(quote);
   // Two apostrophes the author typed are still found as typed.
   const typed = await scanTex("We keep the logs in /home/a''b/x here.\n", {
     authorText: "We keep the logs in /home/a''b/x here.\n",
     sensitivePaths: ["/home/a''b"],
   });
-  assert.ok(typed.some((f) => f.what === 'local path of this machine'), JSON.stringify(typed));
+  assertMachinePath(typed);
 });
 
 test('latexUnescape: a bracket is read back, and two apostrophes only by the wider reading', () => {
