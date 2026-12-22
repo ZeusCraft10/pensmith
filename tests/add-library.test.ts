@@ -507,6 +507,50 @@ test('add <file.json>: an item whose DOI is not valid is warned about as that, a
   assert.deepEqual(citationVerdicts(verifySection(citingDraft(['inJson']), bibOf(root)).record), { inJson: 'MIS-CITED' });
 });
 
+// The link is read as the bibliography add writes it, not as it was typed:
+// the .bib keeps a leading space, tab or NBSP in `url`, citation-js
+// percent-encodes it, and Pass 1 then sees no doi.org link, so verify says the
+// entry has no identifier (UNRESOLVED). add's warning agrees with that, and an
+// unpadded link that prints the same bad DOI is the wrong-identifier case.
+test('add <file.json>: a doi.org link with leading whitespace is no DOI link, as verify reads the bibliography add wrote', () => {
+  const root = project();
+  const file = join(root, 'refs.json');
+  const bad = 'doi.org/10.1038/nphys\u200b1170';
+  const item = (id: string, title: string, family: string, url: string): Record<string, unknown> => ({
+    ...ZOTERO_ITEM,
+    id,
+    title,
+    author: [{ family, given: 'Pat' }],
+    DOI: undefined,
+    URL: url,
+  });
+  writeFileSync(
+    file,
+    JSON.stringify([
+      item('padSpace', 'First padded study', 'Alder', ` https://${bad}`),
+      item('padTab', 'Second padded study', 'Birch', `\thttps://${bad}`),
+      item('padNbsp', 'Third padded study', 'Cedar', `\u00a0https://${bad}`),
+      item('bare', 'Unpadded study', 'Dogwood', `https://${bad}`),
+    ]),
+  );
+  const r = cli(root, ['add', file, '--yolo']);
+  assert.equal(r.status, 0, r.out);
+  for (const key of ['padSpace', 'padTab', 'padNbsp']) {
+    const line = warningFor(r.out, key);
+    assert.match(line, /has no DOI, arXiv ID or PubMed ID of its own[^\n]*will block it as UNRESOLVED/, `${key}: ${r.out}`);
+    assert.doesNotMatch(line, /prints a DOI that is not valid|MIS-CITED/, line);
+  }
+  const bare = warningFor(r.out, 'bare');
+  assert.match(bare, /prints a DOI that is not valid[^\n]*will block it as MIS-CITED/, r.out);
+  assert.doesNotMatch(bare, /has no DOI|UNRESOLVED/, bare);
+  assert.deepEqual(citationVerdicts(verifySection(citingDraft(['padSpace', 'padTab', 'padNbsp', 'bare']), bibOf(root)).record), {
+    padSpace: 'UNRESOLVED',
+    padTab: 'UNRESOLVED',
+    padNbsp: 'UNRESOLVED',
+    bare: 'MIS-CITED',
+  });
+});
+
 test('add <file.json> reads number variables given as numbers and names with an empty part', () => {
   const root = project();
   const file = join(root, 'refs.json');
