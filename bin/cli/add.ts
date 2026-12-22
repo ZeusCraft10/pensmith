@@ -68,6 +68,11 @@ function say(stream: NodeJS.WriteStream, text: string): void {
   stream.write(printable(text, Infinity));
 }
 
+/** `s` as one word for a POSIX shell: bare when it holds only plain characters, else in single quotes, which run nothing. */
+function shellQuote(s: string): string {
+  return /^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`;
+}
+
 /**
  * Every refusal exits 2, so `pensmith add <doi> && pensmith verify` stops when
  * the source was not added.
@@ -328,9 +333,11 @@ export const addCommand = defineCommand({
           default: false,
         });
       } else {
-        // A path with spaces or shell characters is quoted, so the command runs as printed.
+        // A name with spaces or shell characters is in single quotes, so the command runs as printed
+        // and runs nothing in the name. A name that holds a character say would drop is not printed
+        // at all: a command that names another file would not do what it says.
         const source = String(args.source);
-        const shown = /^[\w@%+=:,./-]+$/.test(source) ? source : JSON.stringify(source);
+        const shown = printable(source, Infinity) === source ? shellQuote(source) : '<the same source>';
         say(
           process.stdout,
           `pensmith add: not remapped onto any section. To have sections cite it, run ` +

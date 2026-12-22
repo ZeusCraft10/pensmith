@@ -18,6 +18,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { numberOutline, writeOutline } from '../bin/lib/outline-store.js';
 import { isolatedCliEnv } from './lib/cli-env.js';
+import { textPdf } from './lib/pdf-fixture.js';
 
 const ADD_MOD = new URL('../bin/cli/add.js', import.meta.url);
 const CASSETTE_DOI = '10.1038/nphys1170';
@@ -146,4 +147,53 @@ test('add --remap --section: a section that cannot be resolved gets the reason, 
     assert.ok(lines.includes(notice), `${flags.join(' ')}: expected the line\n${notice}\ngot:\n${r.stdout}`);
     assert.doesNotMatch(r.stdout, /pass --slug|remapped .* onto/, r.stdout);
   }
+});
+
+// The hint add prints when it did not remap is a command to paste. It quoted
+// the source with double quotes, inside which a shell still runs `$(...)` and
+// backticks, so a file named `paper $(touch pwned).pdf` ran its command when
+// the hint was pasted. Single quotes run nothing.
+function addPlain(root: string, source: string): { status: number | null; stdout: string; stderr: string } {
+  const env = isolatedCliEnv({ PENSMITH_TEST_CASSETTES: '1', PENSMITH_NO_LLM: '1', PENSMITH_OFFLINE: undefined }, 'pensmith-remap-hint-home-');
+  const r = spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'), fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url)),
+    'add', source], { cwd: root, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
+}
+
+// The source is a PDF whose first page prints the NumPy paper's title, authors and DOI, so the real add finds it on the recorded Crossref answer.
+const NUMPY_PAGE = ['The NumPy Array: A Structure for Efficient Numerical Computation', 'Stefan van der Walt, S. Chris Colbert and Gael Varoquaux', 'doi:10.1109/MCSE.2011.37'];
+
+test('the remap hint quotes the source so that pasting it runs nothing in the name', { skip: process.platform === 'win32' }, () => {
+  for (const name of ['paper $(touch pwned) `id`.pdf', 'O\'Brien.pdf', 'say "hi" \\ there.pdf', 'plain-name_1.pdf']) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pensmith-remap-hint-'));
+    fs.writeFileSync(path.join(root, name), textPdf(NUMPY_PAGE));
+    const r = addPlain(root, name);
+    assert.equal(r.status, 0, `${name}\n${r.stdout}${r.stderr}`);
+    const open = 'To have sections cite it, run `';
+    const from = r.stdout.indexOf(open);
+    const to = r.stdout.indexOf('` (add `--section <N>`');
+    assert.ok(from >= 0 && to > from, `the hint for ${name} is printed:\n${r.stdout}`);
+    const hint = r.stdout.slice(from + open.length, to);
+    // A plain name stays bare; any other is in single quotes, a quote inside it written '\''.
+    if (name === 'plain-name_1.pdf') assert.equal(hint, 'pensmith add plain-name_1.pdf --remap');
+    else assert.equal(hint, `pensmith add '${name.replace(/'/g, '\'\\\'\'')}' --remap`);
+    // Run the printed command with the program name swapped for one that lists its arguments, as a shell reads them.
+    const where = fs.mkdtempSync(path.join(os.tmpdir(), 'pensmith-remap-hint-run-'));
+    const ran = spawnSync('sh', ['-c', hint.replace(/^pensmith /, 'printf \'%s\\n\' ')], { cwd: where, encoding: 'utf8' });
+    assert.equal(ran.status, 0, ran.stderr);
+    assert.deepEqual(ran.stdout.split('\n').slice(0, -1), ['add', name, '--remap'], `what a shell makes of the hint for ${name}`);
+    assert.deepEqual(fs.readdirSync(where), [], 'the hint ran no command of the name\'s');
+    assert.equal(fs.existsSync(path.join(root, 'pwned')), false);
+  }
+});
+
+test('a source whose name holds a control character is not named in a command that would not run as printed', { skip: process.platform === 'win32' }, () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pensmith-remap-hint-'));
+  const name = 'refs\u001b[2J\u202e.pdf';
+  fs.writeFileSync(path.join(root, name), textPdf(NUMPY_PAGE));
+  const r = addPlain(root, name);
+  assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
+  const out = r.stdout + r.stderr;
+  assert.doesNotMatch(out, /[^\P{Cc}\n\t]|\p{Cf}/u, JSON.stringify(out));
+  assert.match(out, /run `pensmith add <the same source> --remap`/, out);
 });
