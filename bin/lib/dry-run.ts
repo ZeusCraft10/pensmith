@@ -50,8 +50,10 @@ import { paperInputs } from './paper-inputs.js';
 import { paperDir, paperOutlineFile, researchCandidatesFile, researchEvaluationFile, researchScopesFile, sectionAcknowledgements, sectionDraft, sectionGaps, sectionPlan, sectionVerification, sectionVerificationRecord } from './paths.js';
 import { researchStage } from './research-gate.js';
 import { disambiguatorInputs } from './research-request.js';
+import { printableLine } from './printable.js';
 import { RESEARCH_STAGES, type ResearchStep } from './research-store.js';
 import { parseSectionNumber, resolveSectionSlug } from './section-slug.js';
+import { classifySource } from './source-kind.js';
 import type { Ux02Verb } from './verbs.js';
 
 /** 1 inside Claude Code, where pensmith calls no model; 2 in a terminal. The action stream's own numbering. */
@@ -168,6 +170,44 @@ const SECTION_FILES = {
 
 const NO_MODEL = 'none';
 const MODEL_PROVIDER = 'the model provider';
+
+// What `add` asks for a DOI: the registries Pass 1 asks, in turn, until one holds it.
+const DOI_REGISTRIES = 'Crossref, then DataCite and doi.org if Crossref has no record of the DOI';
+
+/**
+ * Who `add` contacts for `source`, by what it is (classifySource reads it as
+ * add does). A page is fetched from its own host and wherever it redirects to,
+ * and the DOI its metadata names is then looked up; a PDF it serves is read
+ * as a local PDF is: the registries of the identifier it prints, or, when it
+ * prints none, a Crossref search for its title line (the only text that
+ * leaves the machine).
+ */
+function addNetwork(source: string | undefined): string[] {
+  if (source === undefined) return ['by what the source is: Crossref, DataCite and doi.org for a DOI, arXiv for an arXiv ID, the page\'s host for a link, no one for a .bib or CSL-JSON file'];
+  const what = classifySource(source);
+  switch (what.kind) {
+    case 'doi':
+      return what.arxiv ? ['arXiv, which holds the DOIs it registers'] : [DOI_REGISTRIES];
+    case 'arxiv':
+      return ['arXiv'];
+    case 'url':
+      return [
+        `${what.host === null ? 'the page\'s host' : printableLine(what.host)}, and any host it redirects to`,
+        `for the DOI the page names: ${DOI_REGISTRIES}`,
+        'for a PDF it serves: the registries of the identifier it prints, else a Crossref search for its title line',
+      ];
+    case 'pdf':
+      return [
+        `for a DOI it prints: ${DOI_REGISTRIES}`,
+        'for an arXiv ID it prints: arXiv',
+        'when it prints neither: a Crossref search for its title line',
+      ];
+    case 'bib':
+    case 'csl':
+    case 'unknown':
+      return [];
+  }
+}
 
 /** Where a role's brief and its record are written, as the dry run names them for the role `who` ("the planner"). */
 const briefAndRecord = (who: string): string => `${who}'s brief and its record (.paper/work/, .paper/actions/)`;
@@ -399,16 +439,18 @@ function accountOf(target: DryRunTarget, paperRoot: string, tier: Tier): StepAcc
         ],
         asks: 'confirm the export',
       };
-    case 'add':
+    case 'add': {
+      const source = typeof args['source'] === 'string' ? args['source'] : undefined;
       return {
         command,
         summary: 'Add a source (DOI, arXiv ID, PDF, URL, .bib or CSL-JSON file) to the library.',
-        reads: [typeof args['source'] === 'string' ? args['source'] : 'the source', paper('LIBRARY.json'), paper('CITATIONS.bib')],
+        reads: [source === undefined ? 'the source' : printableLine(source), paper('LIBRARY.json'), paper('CITATIONS.bib')],
         writes: [paper('LIBRARY.json'), paper('CITATIONS.bib'), paper('CITATIONS.ris'), `${paper('sources')}/ (a PDF's text)`, 'section PLAN.md files, if remapped'],
         model: NO_MODEL,
-        network: ['Crossref and arXiv (for a PDF with no identifier of its own, a Crossref search for its title line)'],
+        network: addNetwork(source),
         asks: 'remap sections to the new source',
       };
+    }
     case 'ack':
       return {
         command: typeof args['citekey'] === 'string' ? `${command} ${args['citekey']}` : command,

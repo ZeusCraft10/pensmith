@@ -36,7 +36,7 @@ import { EnvelopeSchema, type Action } from '../bin/lib/actions/types.js';
 import { atomicAppendFile, atomicRename, atomicWriteFile, DryRunWriteError } from '../bin/lib/atomic-write.js';
 import { computeDraftHash } from '../bin/lib/draft-hash.js';
 import { routeNext } from '../bin/cli/goal-config.js';
-import { describeNext, stepOf } from '../bin/lib/dry-run.js';
+import { describeNext, describeStep, stepOf } from '../bin/lib/dry-run.js';
 import { HOST_ENV_VARS } from '../bin/lib/host.js';
 import { renderProjectMd } from '../bin/lib/intake-record.js';
 import { openScopeGate } from '../bin/lib/research-gate.js';
@@ -1133,4 +1133,88 @@ test('dry run: `plan --revise` and `sketch` name the model calls they make, and 
   assert.match(sketch.stdout, /^ {2}Asks: {4}4 questions \(what interests you, a view you disagree with, your audience, your claim\), then whether to proceed to intake with the thesis$/m);
   const given = await assertDryRunChangesNothing(['sketch', '--thesis', 'Tidal power is underused.', '--dry-run'], mkdtempSync(join(tmpdir(), 'pensmith-dry-run-sketch-')), []);
   assert.match(given.stdout, /^ {2}Asks: {4}whether to proceed to intake with the thesis$/m);
+});
+
+// `add` reaches different hosts for each kind of source: a DOI is looked up at
+// Crossref, then DataCite and doi.org; an arXiv ID at arXiv; a page at its own
+// host and wherever it redirects, then the registries of the DOI it names; a
+// PDF at the registries of an identifier it prints, or a Crossref search for
+// its title line; a .bib or CSL-JSON file at no one. The dry run said "Crossref
+// and arXiv" for all of them. It now reads the kind of source with the code add
+// uses (bin/lib/source-kind.ts), so what it names cannot drift from what runs.
+
+/** What `add <source> --dry-run` says it asks, in a terminal or inside Claude Code, for a source of any kind. */
+function addNetwork(source: string, tier: 1 | 2 = 2): string {
+  const root = mkdtempSync(join(tmpdir(), 'pensmith-dry-run-add-'));
+  return describeStep({ verb: 'add', args: { source } }, root, tier).network;
+}
+
+test('dry run: `add` of a DOI names Crossref, DataCite and doi.org, and not arXiv', () => {
+  for (const tier of [1, 2] as const) {
+    const network = addNetwork('10.5281/zenodo.3233118', tier);
+    for (const name of ['Crossref', 'DataCite', 'doi.org']) assert.match(network, new RegExp(name.replace('.', '\\.')), `${tier}: ${network}`);
+    assert.doesNotMatch(network, /arXiv/, network);
+  }
+  // A DOI arXiv itself registers is answered by arXiv alone.
+  const preprint = addNetwork('10.48550/arXiv.1409.3215');
+  assert.match(preprint, /arXiv/);
+  assert.doesNotMatch(preprint, /Crossref|DataCite/, preprint);
+});
+
+test('dry run: `add` of an arXiv ID or an arXiv link names arXiv alone', () => {
+  for (const source of ['1409.3215', 'arXiv:1409.3215', 'https://arxiv.org/abs/1409.3215']) {
+    const network = addNetwork(source);
+    assert.match(network, /arXiv/, source);
+    assert.doesNotMatch(network, /Crossref|DataCite|doi\.org|redirects/, `${source}: ${network}`);
+  }
+});
+
+test('dry run: `add` of a link names the page\'s host and any host it redirects to, then the registries of the DOI the page names', () => {
+  const network = addNetwork('https://zenodo.org/records/3233118');
+  assert.match(network, /zenodo\.org/, network);
+  assert.match(network, /any host it redirects to/, network);
+  for (const name of ['Crossref', 'DataCite', 'doi\\.org']) assert.match(network, new RegExp(name), network);
+  assert.doesNotMatch(network, /arXiv/, network);
+  // The host is shown as one plain word, whatever the link holds.
+  assert.doesNotMatch(addNetwork('https://exam\u001b[2Jple.org/x\u202e'), /[\p{Cc}\p{Cf}]/u);
+});
+
+test('dry run: `add` of a PDF names the registries of an identifier it prints, and a Crossref search for its title line when it prints none', () => {
+  // The file need not exist: a name ending in .pdf is read as a PDF, as add reads it.
+  for (const source of ['paper.pdf', 'notes/another paper.PDF']) {
+    const network = addNetwork(source);
+    assert.match(network, /Crossref/, network);
+    assert.match(network, /DataCite/, network);
+    assert.match(network, /doi\.org/, network);
+    assert.match(network, /arXiv/, network);
+    assert.match(network, /Crossref search for its title line/, network);
+  }
+});
+
+test('dry run: `add` of a .bib or CSL-JSON file asks no one, and a source add cannot use asks no one either', () => {
+  for (const source of ['refs.bib', 'items.json', 'not a source at all']) assert.equal(addNetwork(source), 'none', source);
+});
+
+test('dry run: `add` reads the kind of source as add does: an existing file of any name is a PDF, and a DOI wins over a file of the same name', () => {
+  const root = mkdtempSync(join(tmpdir(), 'pensmith-dry-run-add-kind-'));
+  writeFileSync(join(root, 'scan'), '%PDF-1.4\n');
+  const prev = process.cwd();
+  process.chdir(root);
+  try {
+    assert.match(describeStep({ verb: 'add', args: { source: 'scan' } }, root, 2).network, /title line/);
+    mkdirSync(join(root, '10.1000'), { recursive: true });
+    writeFileSync(join(root, '10.1000', 'x'), '');
+    assert.doesNotMatch(describeStep({ verb: 'add', args: { source: '10.1000/x' } }, root, 2).network, /title line/);
+  } finally {
+    process.chdir(prev);
+  }
+});
+
+test('dry run: the CLI names what `add` of a DOI and of a link contacts, and contacts no one itself', async () => {
+  const doi = await assertDryRunChangesNothing(['add', '10.5281/zenodo.3233118', '--dry-run'], mkdtempSync(join(tmpdir(), 'pensmith-dry-run-add-')), [/would run `pensmith add`/]);
+  assert.match(reportLine(doi.stdout, 'Network') ?? '', /Crossref.*DataCite.*doi\.org/);
+  const url = await assertDryRunChangesNothing(['add', 'https://zenodo.org/records/3233118', '--dry-run'], mkdtempSync(join(tmpdir(), 'pensmith-dry-run-add-')), []);
+  assert.match(reportLine(url.stdout, 'Network') ?? '', /zenodo\.org.*any host it redirects to.*Crossref.*DataCite.*doi\.org/);
+  const arxiv = await assertDryRunChangesNothing(['add', '1409.3215', '--dry-run'], mkdtempSync(join(tmpdir(), 'pensmith-dry-run-add-')), []);
+  assert.equal(reportLine(arxiv.stdout, 'Network'), 'arXiv');
 });
