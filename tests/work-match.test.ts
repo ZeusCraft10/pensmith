@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  claimedWork, matchTitle, matchWork, RETRACTION_LABEL, sameWholeTitle, stripMarkup, venuesMatch, withoutRetractionLabel,
+  claimedWork, matchTitle, matchWork, RETRACTION_LABEL, sameWholeTitle, stripMarkup, texMathTitle, venuesMatch, withoutRetractionLabel,
   WORDS_THAT_DO_NOT_VOTE,
   type ClaimedWork,
 } from '../bin/lib/verify/work-match.js';
@@ -23,6 +23,9 @@ function record(over: Partial<WorkRecord>): WorkRecord {
 
 const titleOk = (claimed: string, title: string, subtitle?: string): boolean =>
   matchTitle(claimed, subtitle ? { title, subtitle } : { title }).ok;
+
+/** Two titles that are one title whichever of them is typed and whichever is the registry's, to Pass 1 and to the library alike. */
+const sameTitle = (a: string, b: string): boolean => titleOk(a, b) && titleOk(b, a) && sameWholeTitle(a, b) && sameWholeTitle(b, a);
 
 // Crossref's pretty-printed titles of an IOP and an IEEE work: the XML's
 // indentation stands between the words and the subscripts.
@@ -505,6 +508,14 @@ test('titles: one letter in place of another makes another word, however long', 
   assert.ok(!titleOk('Adsorption of water on silica', 'Absorption of water on silica'));
 });
 
+test('titles: the letters that names are read by are read in a title too, and another letter is another word', () => {
+  assert.ok(titleOk('Tide tables of the Wadden Sea in Strasse and Boulevard', 'Tide tables of the Wadden Sea in Straße and Boulevard'));
+  assert.ok(titleOk('Hoj tides and the Oresund', 'Høj tides and the Øresund'));
+  assert.ok(titleOk('Høj tides and the Øresund', 'Hoj tides and the Oresund'));
+  assert.ok(!titleOk('Hej tides and the Oresund', 'Høj tides and the Øresund'));
+  assert.ok(!titleOk('Tide tables of the Wadden Sea in Strase and Boulevard', 'Tide tables of the Wadden Sea in Straße and Boulevard'));
+});
+
 test('titles: a stopword may be left out, but not swapped for another', () => {
   assert.ok(!titleOk('Learning to rank', 'Learning from rank'));
   assert.ok(!titleOk('Transition to democracy in Spain', 'Transition from democracy in Spain'));
@@ -539,6 +550,48 @@ test('authors: particles, structure, transliteration and suffixes do not change 
   assert.ok(!authorsOk(names({ family: '山田', given: '太郎' }), names({ family: '山本', given: '太郎' })));
   assert.ok(authorsOk(names({ family: 'Wang', given: 'Li' }), names({ family: 'Li', given: 'Wang' })), 'family and given swapped by the registry');
   assert.ok(!authorsOk(names({ family: 'Wang', given: 'Li' }), names({ family: 'Li', given: 'Wei' })));
+});
+
+test('authors: ß æ œ ø ł đ ð þ in a surname are the letters a bibliography spells it with, and a different name stays different', () => {
+  const pairs: Array<[string, string]> = [
+    ['Weiss', 'Weiß'], ['Gross', 'Groß'], ['Strauss', 'Strauß'], ['Meissner', 'Meißner'],
+    ['Kjaer', 'Kjær'], ['Hoj', 'Høj'], ['Loken', 'Løken'],
+    ['Golab', 'Gołąb'], ['Wolk', 'Wołk'], ['Dokic', 'Đokić'],
+    ['Isik', 'Işık'], ['Kilic', 'Kılıç'], ['Yildiz', 'Yıldız'], ['Kılıç', 'KILIÇ'], ['Çıvgın', 'ÇIVGIN'],
+    // The rest of the letters, and a capital where the other side has a small letter.
+    ['Thordarson', 'Þórðarson'], ['Coeur', 'Cœur'], ['Duric', 'Ðurić'], ['Oye', 'Øye'], ['Ostergaard', 'ØSTERGAARD'],
+    ['Aero', 'Ærø'], ['Gross', 'GROẞ'],
+    // A capital that becomes two letters is still one name when the whole surname is in capitals.
+    ['Kjaer', 'KJÆR'], ['Coeur', 'CŒUR'], ['Thordarson', 'ÞÓRÐARSON'],
+    // A transliteration that was already read still is: Hoej is Høj as Mueller is Müller.
+    ['Hoej', 'Høj'], ['Kjar', 'Kjær'], ['Aeroe', 'Ærø'],
+  ];
+  for (const [typed, registry] of pairs) {
+    assert.ok(authorsOk(names({ family: typed, given: 'D.' }), names({ family: registry, given: 'Dietrich' })), `${typed} typed, ${registry} registered`);
+    assert.ok(authorsOk(names({ family: registry, given: 'D.' }), names({ family: typed, given: 'Dietrich' })), `${registry} typed, ${typed} registered`);
+    // A registry that prints a display name is read the same.
+    assert.ok(authorsOk(names({ family: typed, given: 'Dietrich' }), names({ text: `Dietrich ${registry}` })), `${typed} typed, "Dietrich ${registry}" registered`);
+  }
+  // Another letter is another name, with the letters read: ß is ss, not s.
+  for (const [typed, registry] of [['Weiss', 'Weise'], ['Groß', 'Gros'], ['Høj', 'Hej'], ['Łoś', 'Lis'], ['Gross', 'Grob'], ['Kjær', 'Kjer'], ['Đokić', 'Bokić']] as const) {
+    assert.ok(!authorsOk(names({ family: typed, given: 'D.' }), names({ family: registry, given: 'Dietrich' })), `${typed} is not ${registry}`);
+    assert.ok(!authorsOk(names({ family: registry, given: 'D.' }), names({ family: typed, given: 'Dietrich' })), `${registry} is not ${typed}`);
+  }
+  // PubMed prints the surname in capitals before the initials: "KJÆR A" is the family Kjaer, not the family A.
+  assert.ok(authorsOk(names({ family: 'Kjaer', given: 'Anna' }), names({ text: 'KJÆR A' })));
+  assert.ok(authorsOk(names({ family: 'Kjær', given: 'Anna' }), names({ text: 'KJÆR A' })));
+  assert.ok(authorsOk(names({ family: 'Kjaer', given: 'Anna' }), names({ text: 'ANNA KJÆR' })));
+  assert.ok(!authorsOk(names({ family: 'A', given: 'Anna' }), names({ text: 'KJÆR A' })), 'the initial is not a surname');
+  assert.ok(!authorsOk(names({ family: 'Kjer', given: 'Anna' }), names({ text: 'KJÆR A' })));
+  // A co-author who is not listed is still not an author, whatever letters the names hold.
+  assert.ok(!authorsOk(
+    names({ family: 'Gross', given: 'D.' }, { family: 'Hej', given: 'L.' }),
+    names({ family: 'Groß', given: 'Dietrich' }, { family: 'Høj', given: 'Lars' }),
+  ));
+  assert.ok(authorsOk(
+    names({ family: 'Gross', given: 'D.' }, { family: 'Hoj', given: 'L.' }),
+    names({ family: 'Groß', given: 'Dietrich' }, { family: 'Høj', given: 'Lars' }),
+  ));
 });
 
 test('authors: corporate names match by their telling words, not by "Collaboration"', () => {
@@ -1049,6 +1102,81 @@ test('year: a record of every version of a work (a concept DOI) takes any year u
   assert.match(late.problems.join(' '), /2028 is after 2026/);
 });
 
+test('journals: a full name matches the registry\'s acronym with a generic word, and a name of generic words only matches its own qualified form', () => {
+  const notSame = (pairs: ReadonlyArray<readonly [string, string]>): void => {
+    for (const [a, b] of pairs) {
+      assert.ok(!venuesMatch(a, b), `${a} is not ${b}`);
+      assert.ok(!venuesMatch(b, a), `${b} is not ${a}`);
+    }
+  };
+  const same: Array<[string, string]> = [
+    ['Industrial and Labor Relations Review', 'ILR Review'],
+    ['Management Information Systems Quarterly', 'MIS Quarterly'],
+    ['Proceedings of the Institute of Radio Engineers', 'Proceedings of the IRE'],
+    ['SERIEs: Journal of the Spanish Economic Association', 'SERIEs'],
+    ['Proceedings (MDPI)', 'Proceedings'],
+    ['Research (Washington, D.C.)', 'Research'],
+    ['Proceedings: Biological Sciences', 'Proceedings'],
+    // A space around a name (a registry's field is not always trimmed) does not make it a cut one.
+    ['Research (Washington, D.C.)', 'Research '], [' Proceedings (MDPI) ', ' Proceedings'],
+    // The generic word may be abbreviated, as it is in a bibliography.
+    ['ILR Rev.', 'Industrial and Labor Relations Review'],
+    ['Proc. of the IRE', 'Proceedings of the Institute of Radio Engineers'],
+  ];
+  for (const [a, b] of same) {
+    assert.ok(venuesMatch(a, b), `${a} / ${b}`);
+    assert.ok(venuesMatch(b, a), `${b} / ${a}`);
+  }
+  // The names that were matched before still are.
+  assert.ok(venuesMatch('British Medical Journal', 'BMJ'));
+  assert.ok(venuesMatch('Journal of the American Medical Association', 'JAMA'));
+  assert.ok(venuesMatch('Proceedings of the National Academy of Sciences', 'PNAS'));
+  assert.ok(venuesMatch('Econometrica', 'Econometrica: Journal of the Econometric Society'));
+  // Another journal is still another journal.
+  notSame([
+    ['Journal of Finance', 'Journal of Financial Economics'],
+    ['Proceedings of the IRE', 'Proceedings of the IEEE'],
+    ['Research Policy', 'Research'],
+    ['ILR Review', 'Journal of Labor Economics'],
+    ['MIS Quarterly', 'Quarterly Journal of Economics'],
+    ['Industrial Relations', 'ILR Review'],
+    ['Proceedings', 'Proceedings of the IEEE'],
+    ['Research (Washington, D.C.)', 'Research Policy'],
+    ['Proceedings (MDPI)', 'Science'],
+  ]);
+  // Initials of the telling words stand for a name only when the generic words beside them agree:
+  // two journals that share the acronym, or the words it is made of, are two journals.
+  notSame([
+    ['MIS Quarterly', 'Journal of Management Information Systems'],
+    ['AI Magazine', 'Artificial Intelligence Review'],
+    ['IT Quarterly', 'Information Technology Letters'],
+    ['Review of AI', 'Animal Intelligence Quarterly'],
+    ['ILR Review', 'Industrial and Labor Relations Quarterly'],
+    ['Proceedings of the IRE', 'Transactions of the Institute of Radio Engineers'],
+    ['MIS', 'Journal of Management Information Systems'],
+    ['MIS', 'Management Information Systems Quarterly'],
+  ]);
+  // A qualifier tells two journals that share a generic head apart, so a cut name is
+  // compared with a name that was not cut, and never with another cut name.
+  notSame([
+    ['Proceedings: Biological Sciences', 'Proceedings (MDPI)'],
+    ['Review (Fernand Braudel Center)', 'Review: Literature and Arts of the Americas'],
+    ['Research (Washington, D.C.)', 'Research: Ideas for Today'],
+    ['Journal (American Water Works Association)', 'Journal: The Institute of Brewing'],
+    ['Proceedings (MDPI)', 'Proceedings (IEEE)'],
+    ['Research (Washington, D.C.)', 'Research Letters'],
+  ]);
+  // The same through the whole match: the entry names the wrong journal of such a pair.
+  const entry = { title: 'A study', authors: names({ family: 'Doe', given: 'J.' }) };
+  const article = (venue: string) => record({ title: 'A study', authors: names({ family: 'Doe', given: 'Jane' }), venues: [venue], journalArticle: true });
+  assert.ok(matchWork({ ...entry, venue: 'MIS Quarterly' }, article('Management Information Systems Quarterly')).ok);
+  assert.ok(!matchWork({ ...entry, venue: 'MIS Quarterly' }, article('Journal of Management Information Systems')).ok);
+  assert.ok(!matchWork({ ...entry, venue: 'Proceedings: Biological Sciences' }, article('Proceedings (MDPI)')).ok);
+  // A name that is only a place or a qualifier names no journal, so it cannot stand for every one.
+  assert.ok(!venuesMatch('(MDPI)', 'Science'));
+  assert.ok(!venuesMatch('Science', ': a journal'));
+});
+
 test('journals: abbreviations and acronyms match; a different journal does not', () => {
   assert.ok(venuesMatch('Phys. Rev. Lett.', 'Physical Review Letters'));
   assert.ok(venuesMatch('Proc. Natl. Acad. Sci. U.S.A.', 'Proceedings of the National Academy of Sciences'));
@@ -1088,4 +1216,328 @@ test('whole titles: the same words as Pass 1 compares them, with no subtitle lef
   assert.ok(!sameWholeTitle('Attention is all you need', 'Attention is not all you need'));
   assert.ok(!sameWholeTitle('Part I of the survey', 'Part II of the survey'));
   assert.ok(!sameWholeTitle('', ''));
+});
+
+// ---------------------------------------------------------------------------
+//   TeX math in a title, and MathML in a record
+// ---------------------------------------------------------------------------
+
+// A record prints a formula as Unicode text (Springer: "Bs0 →µ+µ−"), as MathML
+// (the American Physical Society, Crossref's pretty-printed form), or as the
+// authors' own TeX (arXiv and DataCite). An entry types it as TeX.
+const mml = (inner: string): string =>
+  `<mml:math xmlns:mml="http://www.w3.org/1998/Math/MathML" display="inline">${inner}</mml:math>`;
+const BS_MATHML = mml('<mml:msubsup><mml:mi>B</mml:mi><mml:mi>s</mml:mi><mml:mn>0</mml:mn></mml:msubsup>');
+
+test('titles: TeX math is read as it prints, with a base\'s subscript before its superscript, whichever order was typed', () => {
+  const printed = 'Observation of the rare Bs0 →µ+µ− decay from the combined analysis of CMS and LHCb data';
+  for (const typed of [
+    String.raw`Observation of the rare $B^0_s\to\mu^+\mu^-$ decay from the combined analysis of CMS and LHCb data`,
+    String.raw`Observation of the rare $B_s^0 \to \mu^+ \mu^-$ decay from the combined analysis of CMS and LHCb data`,
+    String.raw`Observation of the rare $B_{s}^{0}\rightarrow\mu^{+}\mu^{-}$ decay from the combined analysis of CMS and LHCb data`,
+    'Observation of the rare ${B}^{0}_{s}\\to\\mu^{+}\\mu^{-}$ decay from the combined analysis of CMS and LHCb data',
+  ]) {
+    assert.ok(titleOk(typed, printed), typed);
+  }
+  // The same words with the formula's pieces changed are another title.
+  for (const typed of [
+    String.raw`Observation of the rare $B^0\to\mu^+\mu^-$ decay from the combined analysis of CMS and LHCb data`,
+    String.raw`Observation of the rare $B^0_d\to\mu^+\mu^-$ decay from the combined analysis of CMS and LHCb data`,
+    String.raw`Observation of the rare $B^0_s\to\mu^+ e^-$ decay from the combined analysis of CMS and LHCb data`,
+    String.raw`Observation of the rare $B^+_s\to\mu^+\mu^-$ decay from the combined analysis of CMS and LHCb data`,
+  ]) {
+    assert.ok(!titleOk(typed, printed), typed);
+  }
+});
+
+test('titles: \\sqrt, Greek letters and a thin space in TeX math read as the record prints them', () => {
+  const printed = 'Measurement of the inelastic proton–proton cross-section at √s=7 TeV with the ATLAS detector';
+  for (const typed of [
+    String.raw`Measurement of the Inelastic Proton-Proton Cross-Section at $\sqrt{s}=7$ TeV with the ATLAS Detector`,
+    String.raw`Measurement of the Inelastic Proton-Proton Cross-Section at $\sqrt s = 7$ TeV with the ATLAS Detector`,
+    String.raw`Measurement of the Inelastic Proton-Proton Cross-Section at $\sqrt{s}=7\,\mathrm{TeV}$ with the ATLAS Detector`,
+    String.raw`Measurement of the Inelastic Proton-Proton Cross-Section at $\sqrt{s} = 7\,\text{TeV}$ with the ATLAS Detector`,
+  ]) {
+    assert.ok(titleOk(typed, printed), typed);
+  }
+  for (const typed of [
+    String.raw`Measurement of the Inelastic Proton-Proton Cross-Section at $\sqrt{s}=8$ TeV with the ATLAS Detector`,
+    String.raw`Measurement of the Inelastic Proton-Proton Cross-Section at $\sqrt{s}=7$ TeV with the CMS Detector`,
+    String.raw`Measurement of the Inelastic Proton-Proton Cross-Section at $\sqrt{s}=7$ with the ATLAS Detector`,
+  ]) {
+    assert.ok(!titleOk(typed, printed), typed);
+  }
+  const jpsi = 'Observation of J/ψp resonances in Λb0→J/ψK−p decays';
+  assert.ok(titleOk(String.raw`Observation of $J/\psi p$ resonances in $\Lambda_b^0 \to J/\psi K^- p$ decays`, jpsi));
+  assert.ok(titleOk(String.raw`Observation of $J/\psi\, p$ resonances in $\Lambda^0_b\rightarrow J/\psi K^{-}p$ decays`, jpsi));
+  assert.ok(!titleOk(String.raw`Observation of $J/\psi p$ resonances in $\Lambda_b^0 \to J/\psi \pi^- p$ decays`, jpsi));
+  assert.ok(!titleOk(String.raw`Observation of $\Upsilon p$ resonances in $\Lambda_b^0 \to J/\psi K^- p$ decays`, jpsi));
+});
+
+test('titles: the reader of a formula gives a record that keeps its authors\' TeX the same tokens as a registry\'s MathML', () => {
+  // arXiv and DataCite keep the authors' TeX in a title.
+  assert.ok(titleOk('Decays of Λb0 baryons', 'Decays of $\\Lambda_b^0$ baryons'));
+  assert.ok(titleOk('Decays of $\\Lambda_b^0$ baryons', 'Decays of $\\Lambda^0_b$ baryons'));
+  assert.ok(!titleOk('Decays of $\\Lambda_b^0$ baryons', 'Decays of $\\Lambda_c^0$ baryons'));
+  assert.ok(titleOk(String.raw`Decays of $B_s^0$ mesons`, `Decays of ${BS_MATHML} mesons`));
+  assert.ok(titleOk(String.raw`Decays of $\Lambda_b^0$ baryons`,
+    `Decays of ${mml('<mml:msubsup><mml:mi mathvariant="normal">Λ</mml:mi><mml:mi>b</mml:mi><mml:mn>0</mml:mn></mml:msubsup>')} baryons`));
+  assert.ok(!titleOk(String.raw`Decays of $\Lambda_b^0$ baryons`,
+    `Decays of ${mml('<mml:msubsup><mml:mi mathvariant="normal">Λ</mml:mi><mml:mi>c</mml:mi><mml:mn>0</mml:mn></mml:msubsup>')} baryons`));
+});
+
+test('titles: a formula in MathML reads as one run, and any other tag still breaks a word', () => {
+  assert.equal(stripMarkup(`Higgs decays to ${mml('<mml:mi>t</mml:mi>\n  <mml:mi>t</mml:mi>\n  <mml:mi>H</mml:mi>')} pairs`), 'Higgs decays to ttH pairs');
+  assert.equal(stripMarkup(mml('\n <mml:mi>J</mml:mi>\n <mml:mo>/</mml:mo>\n <mml:mi>ψ</mml:mi>\n')), 'J/ψ');
+  assert.equal(stripMarkup(`at ${mml('<mml:mi>s</mml:mi><mml:mo>=</mml:mo><mml:mn>7</mml:mn><mml:mspace width="0.167em"/><mml:mtext> TeV</mml:mtext>')} now`), 'at s=7  TeV now');
+  assert.equal(stripMarkup('<math><msup><mi>K</mi><mo>−</mo></msup></math> decays'), 'K− decays');
+  // A tag outside a formula is the word break it was, and so is one around it.
+  assert.equal(stripMarkup('CO<mml:msub>2</mml:msub>'), 'CO 2 ');
+  assert.equal(stripMarkup('<i>a</i><b>b</b>'), ' a  b ');
+  // A formula that is never closed is read as it was.
+  assert.equal(stripMarkup('<mml:math><mml:mi>x</mml:mi> and more'), '  x  and more');
+});
+
+test('titles: an entry that spells a formula\'s pieces apart, as OpenAlex prints them, is still the record\'s title', () => {
+  // The registry's formula is read both ways: as one run ("Bs0") and with its
+  // pieces apart ("B s 0"). An entry that was OK in either spelling stays OK.
+  const record = (title: string) => ({ title });
+  const ttH = `Evidence for the associated production of ${mml('<mml:mi>t</mml:mi><mml:mi>t</mml:mi><mml:mi>H</mml:mi>')} with the ATLAS detector`;
+  for (const typed of ['ttH', 't t H', 'tt H', 't tH']) {
+    assert.ok(matchTitle(`Evidence for the associated production of ${typed} with the ATLAS detector`, record(ttH)).ok, typed);
+  }
+  assert.ok(!matchTitle('Evidence for the associated production of ttZ with the ATLAS detector', record(ttH)).ok);
+  const bs = `Decays of ${BS_MATHML} mesons`;
+  for (const typed of ['Bs0', 'B s 0', 'B_s^0', 'B s0', 'Bs 0']) {
+    assert.ok(matchTitle(`Decays of ${typed} mesons`, record(bs)).ok, typed);
+    assert.ok(sameWholeTitle(`Decays of ${typed} mesons`, bs), typed);
+    assert.ok(sameWholeTitle(bs, `Decays of ${typed} mesons`), typed);
+  }
+  for (const typed of ['B0', 'B s 1', 'Bd0', 'B s']) {
+    assert.ok(!matchTitle(`Decays of ${typed} mesons`, record(bs)).ok, typed);
+    assert.ok(!sameWholeTitle(`Decays of ${typed} mesons`, bs), typed);
+  }
+  // The pretty-printed record, as the XML is indented.
+  const pretty = `Decays of\n  ${BS_MATHML.replace(/></g, '>\n    <')}\n  mesons`;
+  for (const typed of ['Bs0', 'B s 0', 'B_s^0']) assert.ok(matchTitle(`Decays of ${typed} mesons`, record(pretty)).ok, typed);
+});
+
+test('titles: a dollar sign that is a price, or a formula that Pandoc would not read, is not math', () => {
+  const price = 'Cheap flights from $5 to $10 a day';
+  assert.ok(titleOk(price, price));
+  assert.ok(titleOk('Cheap flights from 5 to 10 a day', price));
+  assert.ok(titleOk(price, 'Cheap flights from 5 to 10 a day'));
+  assert.ok(!titleOk('Cheap flights from 5 to 11 a day', price));
+  // Braces and an underscore in the text between two prices do not make them a formula.
+  const braces = 'Why {A} costs $5 and why {B} costs $10';
+  assert.ok(titleOk('Why A costs 5 and why B costs 10', braces));
+  assert.ok(titleOk(braces, 'Why A costs 5 and why B costs 10'));
+  assert.ok(!titleOk('Why A costs 5 and why B costs 11', braces));
+  // An escaped dollar opens nothing, even with a formula after it.
+  assert.ok(titleOk(String.raw`Costs of \$5 and $x_2$`, String.raw`Costs of \$5 and $x_2$`));
+});
+
+test('titles: reading TeX math and MathML takes time linear in the title', () => {
+  const t0 = Date.now();
+  const n = 30_000;
+  for (const title of [
+    '$'.repeat(300_000), `$\\${'{'.repeat(150)}`.repeat(2_000), `$x_{${'{'.repeat(190)}`.repeat(2_000), `${'$a_2 '.repeat(n)}`,
+    '<mml:math>'.repeat(n), `${'<mml:math><mml:mi>x</mml:mi>'.repeat(n)}`, `${mml('<mml:mi>x</mml:mi>').repeat(n)}`,
+    `<mml:math>${' '.repeat(300_000)}<mml:mi>x</mml:mi>`, `<mml:math>${'<mml:mi>x</mml:mi>\n  '.repeat(n)}</mml:math>`,
+    `<mml:math>${'<mml:mspace/>'.repeat(n)}</mml:math> y`,
+    '\\('.repeat(100_000), `\\(${'a'.repeat(190)}`.repeat(2_000), `\\(${'\\a'.repeat(95)}`.repeat(2_000),
+    `${'$a\n'.repeat(n)}`, `$a${' \n'.repeat(100_000)}`, `${'$a\n  '.repeat(n)}\n \n`, `${'\n'.repeat(200_000)}$x_2$`,
+  ]) {
+    stripMarkup(title);
+    texMathTitle(title);
+    matchTitle(title.slice(0, 1_500), { title: title.slice(0, 1_500) });
+  }
+  assert.ok(Date.now() - t0 < 6000, `took ${Date.now() - t0} ms`);
+});
+
+test('claimed work: the title of an entry with TeX math is read before citation-js reads it, and only that title', () => {
+  const read = texMathTitle;
+  assert.equal(read(String.raw`{Observation of $J/\psi p$ in $\Lambda_b^0 \to J/\psi K^- p$ Decays}`), '{Observation of J/ψp in Λb0→J/ψK-p Decays}');
+  assert.equal(read(String.raw`{Cross-Section at $\sqrt{s}=7$ TeV}`), '{Cross-Section at √s=7 TeV}');
+  assert.equal(read(String.raw`{Rare $B^0_s\to\mu^+\mu^-$ decay}`), '{Rare Bs0→μ+μ- decay}');
+  // Text-mode TeX around a formula is left for citation-js: accents, an escaped dollar, braces that protect a case.
+  assert.equal(read(String.raw`Caf\'e costs \$5 and {CO}$_2$ is $x^2$`), String.raw`Caf\'e costs \$5 and {CO}2 is x2`);
+  // Nothing to read: a title with no formula, a price, a lone dollar, and a formula with no TeX in it.
+  for (const title of ['A plain title', 'Cheap flights from $5 to $10 a day', String.raw`Costs \$5 and \$10`, 'It costs $5', 'The $x$ value']) {
+    assert.equal(read(title), null, title);
+  }
+  // The text an unread formula leaves is nothing the BibTeX parser could take for markup.
+  assert.equal(read(String.raw`A $\{a\}\%\#\&\_$ and $x_{\mathrm{a b}}$ and $\text{TeV c}^2$`), 'A a and xab and TeV c2');
+});
+
+// A record that keeps the authors' TeX (arXiv, DataCite) and an entry that types the
+// same title plainly (DBLP, Scholar, a hand-typed entry) are one title. A command
+// that prints a word in a formula prints that word, and one that prints a symbol
+// is no word.
+const TEX_AND_PLAIN: ReadonlyArray<readonly [string, string]> = [
+  ['An O(n log n) algorithm for sorting things', String.raw`An $O(n \log n)$ algorithm for sorting things`],
+  ['Sorting in O(n log log n) expected time', String.raw`Sorting in $O(n \log \log n)$ expected time`],
+  ['Measurement of sin^2 theta_W at low energy', String.raw`Measurement of $\sin^2 \theta_W$ at low energy`],
+  ['Bounds on the max cut of sparse graphs', String.raw`Bounds on the $\max$ cut of sparse graphs`],
+  ['Lower bounds for log n factors', String.raw`Lower bounds for $\log n$ factors`],
+  ['Lower bounds for log_2 n factors', String.raw`Lower bounds for $\log_2 n$ factors`],
+  ['Convergence for x in R^n and y in R^m', String.raw`Convergence for $x \in R^n$ and $y \in R^m$`],
+  ['Counting points x in S', String.raw`Counting points $x\in S$`],
+  ['Proton-proton collisions at sqrt(s) = 13 TeV', String.raw`Proton-proton collisions at $\sqrt{s} = 13$ TeV`],
+  ['Proton-proton collisions at sqrt s = 13 TeV', String.raw`Proton-proton collisions at $\sqrt{s} = 13$ TeV`],
+  ['Proton-proton collisions at sqrt{s} = 13 TeV', String.raw`Proton-proton collisions at $\sqrt{s} = 13$ TeV`],
+  [String.raw`Proton-proton collisions at \sqrt{s} = 13 TeV`, String.raw`Proton-proton collisions at $\sqrt{s} = 13$ TeV`],
+  ['Proton-proton collisions at √s = 13 TeV', String.raw`Proton-proton collisions at $\sqrt{s} = 13$ TeV`],
+  ['Proton-proton collisions at sqrt(s_NN) = 5.02 TeV', String.raw`Proton-proton collisions at $\sqrt{s_{NN}} = 5.02$ TeV`],
+  ['A quantum-inspired O(sqrt(n)) algorithm', String.raw`A quantum-inspired $O(\sqrt{n})$ algorithm`],
+  ['A quantum-inspired O(√n) algorithm', String.raw`A quantum-inspired $O(\sqrt{n})$ algorithm`],
+  ['Stability of the ln n term', String.raw`Stability of the $\ln n$ term`],
+  ['The cos theta distribution of decays', String.raw`The $\cos \theta$ distribution of decays`],
+  ['Estimates of tan beta from data', String.raw`Estimates of $\tan\beta$ from data`],
+  ['The exp function in analysis', String.raw`The $\exp$ function in analysis`],
+  ['A min-max theorem for graphs', String.raw`A $\min$-$\max$ theorem for graphs`],
+  ['On the determinant det A of matrices', String.raw`On the determinant $\det A$ of matrices`],
+  ['The dim of a vector space', String.raw`The $\dim$ of a vector space`],
+  ['The ker of a map', String.raw`The $\ker$ of a map`],
+  ['The gcd of polynomials', String.raw`The $\gcd$ of polynomials`],
+  ['The deg of a polynomial', String.raw`The $\deg$ of a polynomial`],
+  ['The arg of a complex number', String.raw`The $\arg$ of a complex number`],
+  ['A bound on Pr of failure', String.raw`A bound on $\Pr$ of failure`],
+  ['Computing a mod b quickly', String.raw`Computing $a \mod b$ quickly`],
+  ['Sup norm estimates for eigenfunctions', String.raw`$\sup$ norm estimates for eigenfunctions`],
+  ['Z -> e+ e- at the LHC', String.raw`$Z\to e^+e^-$ at the LHC`],
+  ['Laser polishing of CO2 channels', String.raw`Laser polishing of CO$_2$ channels`],
+  ['Decays of Bs0 mesons', String.raw`Decays of $\mathrm{B}^0_\mathrm{s}$ mesons`],
+  ['Decays of Lambda_b^0 baryons', String.raw`Decays of $\Lambda^0_\mathrm{b}$ baryons`],
+  ['Measurement at sqrt{s}=7 TeV with the ATLAS Detector', String.raw`Measurement at $\sqrt{s}=7~\mathrm{TeV}$ with the ATLAS Detector`],
+];
+
+test('titles: a record that keeps the authors\' TeX is the title typed plainly, in both directions', () => {
+  const refused = TEX_AND_PLAIN.filter(([plainTitle, tex]) =>
+    !sameTitle(plainTitle, tex));
+  assert.deepEqual(refused, []);
+});
+
+test('titles: a command that prints a word in a formula is that word, and another word is another title', () => {
+  for (const [typed, record] of [
+    [String.raw`An $O(n \log n)$ algorithm`, 'An O(n log log n) algorithm'],
+    [String.raw`An $O(n \log n)$ algorithm`, 'An O(n sin n) algorithm'],
+    [String.raw`Measurement of $\sin^2 \theta_W$ at low energy`, 'Measurement of cos^2 theta_W at low energy'],
+    [String.raw`Bounds on the $\max$ cut of sparse graphs`, 'Bounds on the min cut of sparse graphs'],
+    [String.raw`Convergence for $x \in R^n$ and $y \in R^m$`, 'Convergence for x in R^n and y in R^k'],
+    [String.raw`Lower bounds for $\log_2 n$ factors`, 'Lower bounds for log_3 n factors'],
+  ] as const) {
+    assert.ok(!titleOk(typed, record), typed);
+    assert.ok(!titleOk(record, typed), typed);
+    assert.ok(!sameWholeTitle(typed, record), typed);
+  }
+  // An operator is set apart from what it stands beside, as TeX sets it, and its script is set apart too.
+  assert.equal(texMathTitle(String.raw`An $O(n \log n)$ algorithm`), 'An O(n log n) algorithm');
+  assert.equal(texMathTitle(String.raw`$\sin^2 \theta_W$`), ' sin 2 θW');
+  assert.equal(texMathTitle(String.raw`Lower bounds for $\log_2 n$ factors`), 'Lower bounds for  log 2 n factors');
+  assert.equal(texMathTitle(String.raw`Convergence for $x \in R^n$`), 'Convergence for x in Rn');
+  // A command is looked up by its own name only: a name every object has prints nothing.
+  assert.equal(texMathTitle(String.raw`A $\constructor x_2$ and $\toString$`), 'A x2 and ');
+});
+
+test('titles: the root sign is the word "sqrt", which a title may leave out and may not change', () => {
+  const printed = 'Proton-proton collisions at √s = 13 TeV';
+  for (const typed of ['at sqrt(s) = 13 TeV', 'at sqrt s = 13 TeV', 'at sqrt{s}=13 TeV', 'at √(s) = 13 TeV', 'at s = 13 TeV', 'at √{s} = 13 TeV']) {
+    assert.ok(titleOk(`Proton-proton collisions ${typed}`, printed), typed);
+    assert.ok(titleOk(printed, `Proton-proton collisions ${typed}`), typed);
+  }
+  for (const typed of ['at sqrt(s) = 14 TeV', 'at √s = 13 GeV', 'at sqrt(t) = 13 TeV']) {
+    assert.ok(!titleOk(`Proton-proton collisions ${typed}`, printed), typed);
+  }
+  // MathML prints a root as the element, with no sign in the text.
+  const msqrt = mml('<mml:msqrt><mml:mi>s</mml:mi></mml:msqrt><mml:mo>=</mml:mo><mml:mn>7</mml:mn>');
+  for (const typed of ['√s=7', 'sqrt(s)=7', 's=7', String.raw`$\sqrt{s}=7$`]) {
+    assert.ok(titleOk(`Cross-section at ${typed} TeV`, `Cross-section at ${msqrt} TeV`), typed);
+  }
+  assert.ok(!titleOk('Cross-section at √s=8 TeV', `Cross-section at ${msqrt} TeV`));
+});
+
+test('titles: a script whose argument is a command reads as the braced script does', () => {
+  assert.equal(texMathTitle(String.raw`$\mathrm{B}^0_\mathrm{s}$`), 'Bs0');
+  assert.equal(texMathTitle(String.raw`$\mathrm{B}_\mathrm{s}^0$`), 'Bs0');
+  assert.equal(texMathTitle(String.raw`$\mathrm{B}^0_{\mathrm{s}}$`), 'Bs0');
+  assert.equal(texMathTitle(String.raw`$\Lambda^0_\mathrm{b}\to J/\psi K^-p$`), 'Λb0→J/ψK-p');
+  assert.equal(texMathTitle(String.raw`$p_\hat{T}^\mathbf{2}$`), 'pT2');
+  assert.equal(texMathTitle(String.raw`$x_\text{max}^2$`), 'xmax2');
+  // A command that prints a symbol takes no argument of its own: what follows it is the next piece.
+  assert.equal(texMathTitle(String.raw`$x^\prime y$`), 'xy');
+  assert.equal(texMathTitle(String.raw`$a^\mu_\nu b$`), 'aνμb');
+  const printed = 'Observation of the rare Bs0 →µ+µ− decay';
+  for (const typed of [
+    String.raw`Observation of the rare $\mathrm{B}^0_\mathrm{s}\to\mu^+\mu^-$ decay`,
+    String.raw`Observation of the rare $\mathrm{B}_\mathrm{s}^0\to\mu^+\mu^-$ decay`,
+  ]) {
+    assert.ok(titleOk(typed, printed), typed);
+  }
+  assert.ok(!titleOk(String.raw`Observation of the rare $\mathrm{B}^0_\mathrm{d}\to\mu^+\mu^-$ decay`, printed));
+});
+
+test('titles: a tie in a formula is a space, as the thin-space commands are', () => {
+  assert.equal(texMathTitle(String.raw`at $\sqrt{s}=7~\mathrm{TeV}$ now`), 'at √s=7 TeV now');
+  assert.equal(texMathTitle(String.raw`at $\sqrt{s} = 7 \mathrm{~TeV}$ now`), 'at √s=7 TeV now');
+  assert.equal(texMathTitle(String.raw`at $\sqrt{s}=7\,\mathrm{TeV}$ now`), 'at √s=7 TeV now');
+  assert.equal(texMathTitle(String.raw`at $\sqrt{s}=7$~TeV now`), 'at √s=7~TeV now');
+  const printed = 'Measurement at √s=7 TeV with the ATLAS detector';
+  for (const typed of [
+    String.raw`Measurement at $\sqrt{s}=7~\mathrm{TeV}$ with the ATLAS detector`,
+    String.raw`Measurement at $\sqrt{s} = 7 \mathrm{~TeV}$ with the ATLAS detector`,
+    String.raw`Measurement at $\sqrt{s}=7\,\mathrm{TeV}$ with the ATLAS detector`,
+  ]) {
+    assert.ok(titleOk(typed, printed), typed);
+  }
+  assert.ok(!titleOk(String.raw`Measurement at $\sqrt{s}=8~\mathrm{TeV}$ with the ATLAS detector`, printed));
+});
+
+test('titles: LaTeX\'s own inline-math delimiters, and a line break inside a formula, read as a formula', () => {
+  const printed = 'Measurement at √s=7 TeV with the ATLAS detector';
+  for (const typed of [
+    String.raw`Measurement at \(\sqrt{s}=7\) TeV with the ATLAS detector`,
+    'Measurement at $\\sqrt{s}\n =7$ TeV with the ATLAS detector',
+    'Measurement at $\\sqrt{s}=\n7$ TeV with the ATLAS detector',
+    'Measurement at \\(\\sqrt{s}\n=7\\) TeV with the ATLAS detector',
+  ]) {
+    assert.ok(titleOk(typed, printed), typed);
+    assert.equal(texMathTitle(typed)?.includes('√s=7'), true, typed);
+  }
+  assert.ok(!titleOk(String.raw`Measurement at \(\sqrt{s}=8\) TeV with the ATLAS detector`, printed));
+  // A blank line ends the paragraph, and what it holds is no formula; an unclosed `\(` is text.
+  assert.equal(texMathTitle('Measurement at $\\sqrt{s}\n\n =7$ TeV'), null);
+  assert.equal(texMathTitle(String.raw`Measurement at \(\sqrt{s}=7 TeV`), null);
+  // A formula with no TeX in it is its own text, in any delimiter.
+  assert.equal(texMathTitle(String.raw`The \(x\) value`), null);
+  assert.ok(titleOk(String.raw`The \(x\) value`, 'The x value'));
+});
+
+// A title typed with its TeX undollared ("L^\infty", "a \leq b"), as a registry or
+// a hand-typed entry has it, reads each command as the word it is named. A title
+// that holds the same formula in dollars is the same title, as it was when every
+// command was a word.
+test('titles: a formula with its commands typed as words, and the same formula in dollars, are one title', () => {
+  const pairs: ReadonlyArray<readonly [string, string]> = [
+    [String.raw`Bounds in the L^\infty norm`, String.raw`Bounds in the $L^\infty$ norm`],
+    [String.raw`Inequalities such as a \leq b`, String.raw`Inequalities such as $a \leq b$`],
+    [String.raw`Estimating x \pm y quickly`, String.raw`Estimating $x \pm y$ quickly`],
+    [String.raw`Products A \times B of sets`, String.raw`Products $A \times B$ of sets`],
+    [String.raw`Decays B \rightarrow K mesons`, String.raw`Decays $B \rightarrow K$ mesons`],
+    [String.raw`Tensors A \otimes B of spaces`, String.raw`Tensors $A \otimes B$ of spaces`],
+    [String.raw`Spaces of \ell_1 sequences`, String.raw`Spaces of $\ell_1$ sequences`],
+    [String.raw`Sets A \subset B`, String.raw`Sets $A \subset B$`],
+    // The plain spelling of a symbol's name, which no registry prints but a hand-typed entry may.
+    ['Spaces of ell_1 sequences', String.raw`Spaces of $\ell_1$ sequences`],
+    ['Bounds in the infty norm', String.raw`Bounds in the $\infty$ norm`],
+    ['Inequalities such as a leq b', String.raw`Inequalities such as $a \leq b$`],
+    ['The set A subset B', String.raw`The set $A \subset B$`],
+  ];
+  const refused = pairs.filter(([a, b]) => !sameTitle(a, b));
+  assert.deepEqual(refused, []);
+  // Reading the commands as words adds no title that a different formula would not be: the numbers and letters still vote.
+  assert.ok(!titleOk(String.raw`Bounds in the $L^\infty$ norm`, String.raw`Bounds in the $L^2$ norm`));
+  assert.ok(!titleOk(String.raw`Inequalities such as $a \leq b$`, String.raw`Inequalities such as a \geq b`));
+  assert.ok(!titleOk(String.raw`Cross-section at $\sqrt{s}=8$ TeV`, String.raw`Cross-section at \sqrt{s}=7 TeV`));
+  assert.ok(!sameWholeTitle(String.raw`Decays $B^0\to\mu^+\mu^-$`, String.raw`Decays of $B^0_s\to\mu^+\mu^-$`));
 });

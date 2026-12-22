@@ -20,7 +20,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { runPass1, type Pass1Result } from '../bin/lib/verify/pass1.js';
+import { claimedFromEntry, parseBibForPass1, runPass1, type Pass1Result } from '../bin/lib/verify/pass1.js';
 import { matchWork } from '../bin/lib/verify/work-match.js';
 import { nameFromDisplay, type WorkRecord } from '../bin/lib/sources/work-record.js';
 import type { SourceCandidate } from '../bin/lib/schemas/source-candidate.js';
@@ -536,4 +536,223 @@ test('Pass 1: a dotless i that TeX accents ({\\\'\\i}) is an i, in an author, a 
   assert.equal((await verdict(manito({ title: 'Nueva gu\\\'ia de insuficiencia cardiaca de la {HFA-ESC} 2021. Un enfoque pr\\\'{a}ctico e integral' }))).verdict, 'OK');
   const other = await verdict(manito({ title: 'Nueva gu\\\'{\\i}a de insuficiencia renal de la {HFA-ESC} 2021. Un enfoque pr\\\'{a}ctico e integral' }));
   assert.equal(other.verdict, 'MIS-CITED');
+});
+
+// A registry prints a surname with ß, ø, ł, đ, þ or ð, and a bibliography
+// typed on a keyboard without them spells it with the letters a name is
+// written with where they are missing. The record is the invented work of
+// crossref/synthetic-name-letters.json: a real one (a Springer article whose
+// first author is "Groß") was not recorded, because no live request is made
+// here.
+test('Pass 1: a surname the entry spells without ß ø æ ł đ þ ð œ is the registry\'s, in the first author and the others', async () => {
+  const paper = (author: string) => entry('article', 'gross2009', {
+    title: 'Reading tide tables in six languages',
+    author,
+    journal: 'Journal of Invented Names',
+    year: '2009',
+    doi: '10.0000/name-letters',
+  });
+  const ascii = 'Gross, Dietrich and Kjaer, Anna and Hoj, Lars and Golab, Piotr and Dokic, Milan and Thordarson, Jon and Coeur, Marie and Oye, Ingrid';
+  const typed = 'Groß, Dietrich and Kjær, Anna and Høj, Lars and Gołąb, Piotr and Đokić, Milan and Þórðarson, Jón and Cœur, Marie and Øye, Ingrid';
+  for (const [how, author] of [['without them', ascii], ['with them', typed]] as const) {
+    const r = await verdict(paper(author));
+    assert.equal(r.verdict, 'OK', `${how}: ${r.reason}`);
+    assert.doesNotMatch(r.reason, /could not be asked/, `${how}: every lookup was recorded`);
+    assert.equal(r.authorJW, 1, how);
+  }
+  // Another letter is still another author, as first author and as co-author.
+  const first = await verdict(paper(ascii.replace('Gross, Dietrich', 'Gros, Dietrich')));
+  assert.equal(first.verdict, 'MIS-CITED');
+  assert.match(first.reason, /first author Gros is not the first author Crossref lists \(Groß\)/);
+  const other = await verdict(paper(ascii.replace('Hoj, Lars', 'Hej, Lars')));
+  assert.equal(other.verdict, 'MIS-CITED');
+  assert.match(other.reason, /Hej is not an author/);
+});
+
+// neumark1992 is Crossref's "ILR Review", which the journal calls
+// "Industrial and Labor Relations Review" in full (crossref/reconcile-works.json,
+// recorded).
+test('Pass 1: a journal written in full is the registry\'s name that is an acronym and a generic word (neumark1992: "ILR Review")', async () => {
+  const neumark = (journal: string) => entry('article', 'neumark1992', {
+    title: 'Employment Effects of Minimum and Subminimum Wages: Panel Data on State Minimum Wage Laws',
+    author: 'Neumark, David and Wascher, William',
+    journal,
+    year: '1992',
+    doi: '10.1177/001979399204600105',
+  });
+  for (const journal of ['Industrial and Labor Relations Review', 'ILR Review', 'Industrial \\& Labor Relations Review']) {
+    const r = await verdict(neumark(journal));
+    assert.equal(r.verdict, 'OK', `${journal}: ${r.reason}`);
+    assert.doesNotMatch(r.reason, /could not be asked/, journal);
+  }
+  const wrong = await verdict(neumark('Journal of Labor Economics'));
+  assert.equal(wrong.verdict, 'MIS-CITED');
+  assert.match(wrong.reason, /the journal "Journal of Labor Economics" is not "ILR Review"/);
+});
+
+// The titles INSPIRE exports with TeX math in them. citation-js reads a formula
+// in a title as it can ("\Lambda_b^0 \to J/\psi K^- p" becomes
+// "Λ<sub>b</sub>⁰ \to J/ψK⁻ p", "$\sqrt{s}=7$" becomes "\sqrts=7", and the
+// subscript in "B^0_s" becomes "ₚ"), and Crossref prints the same formulas in
+// MathML or in plain text with Unicode symbols. The records are Nature's two
+// (crossref/pass1-author-lists.json, recorded live) and the American Physical
+// Society's pentaquark letter, whose MathML title is the synthetic
+// crossref/synthetic-pentaquark-mathml.json: no live request is made here, so
+// its nesting is the publisher's shape as recorded for a sibling letter
+// (pass1-mathml-title.json), not a recording of this one.
+const MATH_TITLES = [
+  {
+    key: 'LHCb:2015yax',
+    fields: {
+      author: 'Aaij, R. and Adeva, B. and Adinolfi, M. and others', collaboration: 'LHCb', journal: 'Phys. Rev. Lett.',
+      year: '2015', doi: '10.1103/PhysRevLett.115.072001', eprint: '1507.03414', archivePrefix: 'arXiv',
+    },
+    title: String.raw`{Observation of $J/\psi p$ Resonances Consistent with Pentaquark States in $\Lambda_b^0 \to J/\psi K^- p$ Decays}`,
+    // The same title typed another way, and each a different title.
+    same: [
+      String.raw`{Observation of $J/\psi\, p$ Resonances Consistent with Pentaquark States in $\Lambda^0_b\rightarrow J/\psi K^{-} p$ Decays}`,
+      String.raw`Observation of $J/\psi p$ Resonances Consistent with Pentaquark States in $\Lambda_{b}^{0} \to J/\psi K^- p$ Decays`,
+      // A script whose argument is a command, the way CMS and LHCb type a particle in INSPIRE.
+      String.raw`{Observation of $J/\psi p$ Resonances Consistent with Pentaquark States in $\Lambda^0_\mathrm{b}\to J/\psi K^-p$ Decays}`,
+      String.raw`{Observation of $J/\psi p$ Resonances Consistent with Pentaquark States in $\Lambda_\mathrm{b}^0 \to J/\psi K^- p$ Decays}`,
+    ],
+    others: [
+      String.raw`{Observation of $J/\psi p$ Resonances Consistent with Pentaquark States in $\Lambda_b^0 \to J/\psi \pi^- p$ Decays}`,
+      String.raw`{Observation of $J/\psi p$ Resonances Consistent with Pentaquark States in $\Lambda_b^0 \to J/\psi K^- \Lambda$ Decays}`,
+      String.raw`{Observation of $\Upsilon p$ Resonances Consistent with Pentaquark States in $\Lambda_b^0 \to J/\psi K^- p$ Decays}`,
+      String.raw`{Observation of $J/\psi p$ Resonances Consistent with Pentaquark States in $\Lambda_c^0 \to J/\psi K^- p$ Decays}`,
+    ],
+  },
+  {
+    key: 'ATLAS:2011zrx',
+    fields: {
+      author: 'Aad, G. and others', collaboration: 'ATLAS', journal: 'Nature Commun.', year: '2011',
+      doi: '10.1038/ncomms1472', eprint: '1104.0326', archivePrefix: 'arXiv',
+    },
+    title: String.raw`{Measurement of the Inelastic Proton-Proton Cross-Section at $\sqrt{s}=7$ TeV with the ATLAS Detector}`,
+    same: [
+      String.raw`{Measurement of the Inelastic Proton-Proton Cross-Section at $\sqrt s = 7$ TeV with the ATLAS Detector}`,
+      String.raw`{Measurement of the Inelastic Proton-Proton Cross-Section at $\sqrt{s}=7\,\mathrm{TeV}$ with the ATLAS Detector}`,
+      // A tie before the unit, as a physicist types it.
+      String.raw`{Measurement of the Inelastic Proton-Proton Cross-Section at $\sqrt{s}=7~\mathrm{TeV}$ with the ATLAS Detector}`,
+      String.raw`{Measurement of the Inelastic Proton-Proton Cross-Section at $\sqrt{s} = 7 \mathrm{~TeV}$ with the ATLAS Detector}`,
+      String.raw`{Measurement of the Inelastic Proton-Proton Cross-Section at $\sqrt{s}=7$~TeV with the ATLAS Detector}`,
+      // LaTeX's own inline-math delimiters, and a title a BibTeX tool wrapped inside its formula.
+      String.raw`{Measurement of the Inelastic Proton-Proton Cross-Section at \(\sqrt{s}=7\) TeV with the ATLAS Detector}`,
+      '{Measurement of the Inelastic Proton-Proton Cross-Section at $\\sqrt{s}\n =7$ TeV with the ATLAS Detector}',
+    ],
+    others: [
+      String.raw`{Measurement of the Inelastic Proton-Proton Cross-Section at $\sqrt{s}=8$ TeV with the ATLAS Detector}`,
+      String.raw`{Measurement of the Inelastic Proton-Proton Cross-Section at $\sqrt{s}=7$ TeV with the CMS Detector}`,
+      String.raw`{Measurement of the Inelastic Proton-Proton Cross-Section at $\sqrt{s}=13$ TeV with the ATLAS Detector}`,
+    ],
+  },
+  {
+    key: 'nature14474',
+    fields: { author: '{CMS Collaboration} and {LHCb Collaboration}', journal: 'Nature', year: '2015', doi: '10.1038/nature14474' },
+    title: String.raw`{Observation of the rare $B^0_s\to\mu^+\mu^-$ decay from the combined analysis of CMS and LHCb data}`,
+    same: [
+      String.raw`{Observation of the rare $B_s^0 \to \mu^+ \mu^-$ decay from the combined analysis of CMS and LHCb data}`,
+      '{Observation of the rare ${B}^{0}_{s}\\rightarrow\\mu^{+}\\mu^{-}$ decay from the combined analysis of CMS and LHCb data}',
+      // CMS's house style sets the particle's name in roman, and the script's argument is the command.
+      String.raw`{Observation of the rare $\mathrm{B}^0_\mathrm{s}\to\mu^+\mu^-$ decay from the combined analysis of CMS and LHCb data}`,
+      String.raw`{Observation of the rare $\mathrm{B}_\mathrm{s}^0\to\mu^+\mu^-$ decay from the combined analysis of CMS and LHCb data}`,
+    ],
+    others: [
+      String.raw`{Observation of the rare $B^0\to\mu^+\mu^-$ decay from the combined analysis of CMS and LHCb data}`,
+      String.raw`{Observation of the rare $B^0_d\to\mu^+\mu^-$ decay from the combined analysis of CMS and LHCb data}`,
+      String.raw`{Observation of the rare $B^0_s\to\mu^+ e^-$ decay from the combined analysis of CMS and LHCb data}`,
+    ],
+  },
+] as const;
+
+test('Pass 1: a title with TeX math in it is the registry\'s, however the registry prints the formula', async () => {
+  const wrong: string[] = [];
+  for (const w of MATH_TITLES) {
+    for (const title of [w.title, ...w.same]) {
+      const r = await verdict(entry('article', w.key, { ...w.fields, title }));
+      if (r.verdict !== 'OK' || r.titleJW !== 1) wrong.push(`${w.key}: ${title}: ${r.verdict} ${r.titleJW}: ${r.reason}`);
+    }
+  }
+  assert.deepEqual(wrong, []);
+});
+
+// INSPIRE exports a preprint that has no DOI yet with its eprint only, and
+// arXiv prints the formula in its own plain TeX: "at sqrt{s}=7 TeV".
+test('Pass 1: an entry cited by its arXiv eprint only is the arXiv title, however it types the root', async () => {
+  const fields = { author: 'Aad, G. and others', collaboration: 'ATLAS', year: '2011', eprint: '1104.0326', archivePrefix: 'arXiv' };
+  const typed = (formula: string): string => `{Measurement of the Inelastic Proton-Proton Cross-Section at ${formula} TeV with the ATLAS Detector}`;
+  const wrong: string[] = [];
+  for (const formula of [
+    String.raw`$\sqrt{s}=7$`, String.raw`$\sqrt{s} = 7$`, String.raw`$\sqrt s=7$`, String.raw`\(\sqrt{s}=7\)`,
+    'sqrt{s}=7', 'sqrt(s)=7', '√s=7', String.raw`$\sqrt{s}\,{=}\,7$`,
+  ]) {
+    const r = await verdict(entry('article', 'ATLAS:2011zrx', { ...fields, title: typed(formula) }));
+    if (r.verdict !== 'OK' || r.titleJW !== 1) wrong.push(`${formula}: ${r.verdict} ${r.titleJW}: ${r.reason}`);
+  }
+  assert.deepEqual(wrong, []);
+  for (const formula of [String.raw`$\sqrt{s}=8$`, String.raw`$\sqrt{s}=13$`, String.raw`$\sqrt{s}=70$`, 'sqrt{s}=8']) {
+    const r = await verdict(entry('article', 'ATLAS:2011zrx', { ...fields, title: typed(formula) }));
+    assert.equal(r.verdict, 'MIS-CITED', `${formula}: ${r.reason}`);
+    assert.match(r.reason, /title is not the one arXiv gives/, formula);
+  }
+});
+
+test('Pass 1: a title whose formula differs from the record\'s stays MIS-CITED, as sibling papers differ only in their math', async () => {
+  for (const w of MATH_TITLES) {
+    for (const title of w.others) {
+      const r = await verdict(entry('article', w.key, { ...w.fields, title }));
+      assert.equal(r.verdict, 'MIS-CITED', `${w.key}: ${title}: ${r.reason}`);
+      assert.match(r.reason, /title is not the one (?:Crossref|arXiv) gives/, `${w.key}: ${title}`);
+    }
+  }
+});
+
+test('Pass 1: the reason for a title that differs from a MathML one reads the formula as it prints', async () => {
+  const w = MATH_TITLES[0];
+  const r = await verdict(entry('article', w.key, { ...w.fields, title: w.others[0] }));
+  assert.equal(r.verdict, 'MIS-CITED', r.reason);
+  assert.match(r.reason, /\("Observation of J\/ψp Resonances Consistent with Pentaquark States in Λb0→J\/ψK−p Decays"\)/);
+});
+
+test('Pass 1: the title a library stores for a work whose title holds MathML, or OpenAlex prints for it, is OK', async () => {
+  // The library keeps the registry's title on one line with its MathML tags
+  // (the formula in one run, or with each element on its own as OpenAlex
+  // prints it), and an entry that copied either one is the work's entry.
+  for (const doi of ['10.1103/physrevlett.114.191803', '10.1103/PhysRevLett.115.072001']) {
+    const { title, row } = await verdictThroughLibrary(doi);
+    assert.match(title, /<mml:math/, 'the library keeps the formula as the registry sent it');
+    assert.equal(row?.verdict, 'OK', `${doi}: ${row?.reason}`);
+  }
+  const lhcb = MATH_TITLES[0];
+  for (const title of [
+    'Observation of J / ψ p Resonances Consistent with Pentaquark States in Λ b 0 → J / ψ K − p Decays',
+    'Observation of J/ψ p Resonances Consistent with Pentaquark States in Λ b 0 → J/ψ K − p Decays',
+    'Observation of J/ψp Resonances Consistent with Pentaquark States in Λb0→J/ψK−p Decays',
+    'Observation of J/ψp Resonances Consistent with Pentaquark States in Λb⁰→J/ψK⁻p Decays',
+  ]) {
+    const r = await verdict(entry('article', lhcb.key, { ...lhcb.fields, title }));
+    assert.equal(r.verdict, 'OK', `${title}: ${r.reason}`);
+  }
+});
+
+test('Pass 1: the claimed title of an entry with TeX math keeps the accents and braces of its text, and falls back to citation-js when the field cannot be read again', async () => {
+  const claimedTitle = async (title: string): Promise<string> => {
+    const bib = await parseBibForPass1(entry('article', 'k', { title, author: 'Aaij, R.', year: '2015' }));
+    return (await claimedFromEntry(bib.entries.get('k')!, bib.fields.get('k'))).title;
+  };
+  // The accents of text mode are citation-js's, the formulas the reader's.
+  assert.equal(await claimedTitle(String.raw`{Caf\'e et {\"u}ber: $\Lambda_b^0 \to J/\psi K^- p$ and $\sqrt{s}=7$ TeV}`),
+    'Café et über: Λb0→J/ψK-p and √s=7 TeV');
+  assert.equal(await claimedTitle(String.raw`Costs of \$5 and $B^0_s$ decays`), 'Costs of $5 and Bs0 decays');
+  // With no formula that holds TeX, the title is the one citation-js gives, as it always was.
+  const cslTitle = async (title: string): Promise<unknown> =>
+    (await parseBibForPass1(entry('article', 'k', { title, author: 'Aaij, R.' }))).entries.get('k')!['title'];
+  for (const title of [String.raw`Caf\'e at $5 to $10 and $x$`, 'Plain title']) {
+    assert.equal(await claimedTitle(title), await cslTitle(title), title);
+  }
+  // A field that cannot be read again once its formulas are read (a brace the formula left open) leaves the entry's title.
+  const bib = await parseBibForPass1(entry('article', 'k', { title: 'Plain title', author: 'Aaij, R.' }));
+  const held = await claimedFromEntry(bib.entries.get('k')!, { title: String.raw`$\alpha$ {` });
+  assert.equal(held.title, 'Plain title');
 });

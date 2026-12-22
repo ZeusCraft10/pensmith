@@ -1,0 +1,32 @@
+[
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works/doi:10.48550/arxiv.1409.3215?select=id,doi,title,is_retracted",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W0000000003",
+      "doi": "https://doi.org/10.48550/arxiv.1409.3215",
+      "title": "Sequence to Sequence Learning with Neural Networks",
+      "is_retracted": false
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works/doi:10.48550/arxiv.2212.99991?select=id,doi,title,is_retracted",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W0000000004",
+      "doi": "https://doi.org/10.48550/arxiv.2212.99991",
+      "title": "Reading names given first, from arXiv's feed",
+      "is_retracted": false
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  }
+]
