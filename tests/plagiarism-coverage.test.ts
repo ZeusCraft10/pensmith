@@ -19,6 +19,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { collectGateIssues } from '../bin/cli/done.js';
 import { extractDistinctivePhrases, renderPlagiarismSection, runPlagiarism } from '../bin/lib/plagiarism.js';
+import { withEnv } from './lib/env.js';
 import { runCli } from './lib/export-fixture.js';
 import { FAITHFUL_SENTENCE, VISIBLE_ISLANDS_BIB, verifySection } from './lib/verify-cli.js';
 
@@ -77,29 +78,25 @@ test('phrases are spread across the whole paper, one per paragraph, not taken fr
 // into a quotation matches nothing anywhere.
 const LECUN_QUOTATION = 'Deep learning allows computational models that are composed of multiple processing layers to learn representations of data with multiple levels of abstraction.';
 const LECUN_SENTENCE = 'these methods have dramatically improved the state-of-the-art in speech recognition';
+const LECUN_DRAFT = [
+  '## Introduction',
+  'LeCun and colleagues open their review with a sweeping summary of the field [@lecun2015].',
+  `> ${LECUN_QUOTATION} [@lecun2015, p. 436]`,
+  `As @lecun2015 put it, "${LECUN_SENTENCE}" (p. 436).`,
+].join('\n\n');
+const LECUN_PHRASES = ['LeCun and colleagues open their review with a'];
 
 test('a block quote and a quotation inside the author\'s sentence are never probed', () => {
-  const paragraphs = [
-    '## Introduction',
-    'LeCun and colleagues open their review with a sweeping summary of the field [@lecun2015].',
-    `> ${LECUN_QUOTATION} [@lecun2015, p. 436]`,
-    `As @lecun2015 put it, "${LECUN_SENTENCE}" (p. 436).`,
-  ];
-  assert.deepEqual(extractDistinctivePhrases(paragraphs.join('\n\n')), ['LeCun and colleagues open their review with a']);
+  assert.deepEqual(extractDistinctivePhrases(LECUN_DRAFT), LECUN_PHRASES);
 });
 
-test('a quotation after a long lead-in is left out, and the phrase stops before it', () => {
-  const paragraph = 'Every review of tidal energy since then repeats the claim that "barrages change estuaries in measurable ways" [@alpha2019].';
-  const phrases = extractDistinctivePhrases(paragraph);
-  assert.equal(phrases.length, 1);
-  assert.doesNotMatch(phrases[0]!, /barrages|estuaries|measurable/);
-  assert.match(phrases[0]!, /^Every review of tidal energy/);
-});
-
-test('a quotation that cites nothing is left out too', () => {
-  const phrases = extractDistinctivePhrases('Every review of tidal energy since then repeats the claim that "barrages change estuaries in measurable ways".');
-  assert.equal(phrases.length, 1);
-  assert.doesNotMatch(phrases[0]!, /barrages|estuaries|measurable/);
+test('a quotation after a long lead-in, cited or not, is left out, and the phrase stops before it', () => {
+  for (const tail of [' [@alpha2019].', '.']) {
+    const phrases = extractDistinctivePhrases(`Every review of tidal energy since then repeats the claim that "barrages change estuaries in measurable ways"${tail}`);
+    assert.equal(phrases.length, 1);
+    assert.doesNotMatch(phrases[0]!, /barrages|estuaries|measurable/);
+    assert.match(phrases[0]!, /^Every review of tidal energy/);
+  }
 });
 
 test('a lead-in too short to fill a phrase ends where the quotation starts', () => {
@@ -140,20 +137,10 @@ test('curly quotation marks and a second quotation in one sentence are left out'
 });
 
 test('runPlagiarism searches the author\'s words and not the quotations', async () => {
-  const saved = process.env['PENSMITH_OFFLINE'];
-  process.env['PENSMITH_OFFLINE'] = '1';
-  try {
-    const draft = [
-      'LeCun and colleagues open their review with a sweeping summary of the field [@lecun2015].',
-      `> ${LECUN_QUOTATION} [@lecun2015, p. 436]`,
-      `As @lecun2015 put it, "${LECUN_SENTENCE}" (p. 436).`,
-    ].join('\n\n');
-    const results = await runPlagiarism(draft);
-    assert.deepEqual(results.map((r) => r.phrase), ['LeCun and colleagues open their review with a']);
-  } finally {
-    if (saved === undefined) delete process.env['PENSMITH_OFFLINE'];
-    else process.env['PENSMITH_OFFLINE'] = saved;
-  }
+  await withEnv({ PENSMITH_OFFLINE: '1' }, async () => {
+    const results = await runPlagiarism(LECUN_DRAFT);
+    assert.deepEqual(results.map((r) => r.phrase), LECUN_PHRASES);
+  });
 });
 
 test('done searches the author\'s words and not a quotation that verified, through the real CLI', () => {
@@ -191,6 +178,14 @@ test('a quotation inside a block quote goes with it, and the author\'s paragraph
     'The author wrote this opening paragraph about estuary',
     'After the block the author continues with sediment',
   ]);
+});
+
+test('a quotation inside a citation\'s own text inside another quotation goes with the outer one', () => {
+  // The grammar reads two overlapping quotations here: the outer one and the one in the citation's suffix.
+  assert.deepEqual(
+    extractDistinctivePhrases('He said "an outer quotation [@a2019, "inner quoted words here"] inside it" and left the room quickly today.'),
+    ['and left the room quickly today'],
+  );
 });
 
 test('a short term in marks is left out too: the sentence is probed on either side of it, not across it', () => {
