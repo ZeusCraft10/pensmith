@@ -19,7 +19,7 @@
 // adapter only says which answers are "found" and which are "no such work".
 
 import { decodeEntities } from '../csl-html.js';
-import { fetch as httpFetch, type FetchOptions, type HttpResponse } from '../http.js';
+import { earlierRunAnswer, fetch as httpFetch, type FetchOptions, type HttpResponse } from '../http.js';
 
 /**
  * A personal or corporate name as a registry gives it. Structured registries
@@ -224,7 +224,16 @@ export function registryText(s: string): string {
  * day, not the week other registry answers get, because a work can be
  * retracted long after it was published.
  */
-export const RETRACTION_STATUS_TTL_MS = 24 * 3_600_000;
+const RETRACTION_STATUS_TTL_MS = 24 * 3_600_000;
+
+/**
+ * The request options of every lookup whose answer feeds the retraction reader
+ * (verify/retraction.ts): the short cache, and the mark that lets the check
+ * before an export ask the registry again (withFreshRetractionStatus). An
+ * answer that carries no retraction status, arXiv's or Open Library's, keeps
+ * its week.
+ */
+export const RETRACTION_STATUS_FETCH = { cacheTtlMs: RETRACTION_STATUS_TTL_MS, carriesRetractionStatus: true } as const;
 
 /** No answer from `registry`, and why. */
 export const unavailable = (registry: RegistryName, detail: string): Lookup => ({ kind: 'unavailable', registry, detail });
@@ -247,26 +256,61 @@ export function unavailableDetail(err: unknown): string {
  * returns null for or fails on ("unreadable response" for a 200,
  * `HTTP <status>` otherwise). A case a caller does not handle thus fails
  * toward "no answer", never toward "not found".
+ *
+ * `retracted` says whether an answer reports the work as retracted. The check
+ * before an export asks the registry again instead of reading an earlier
+ * run's cached answer (withFreshRetractionStatus). When that ask fails (the
+ * request throws, or ends in a status that is not cached: a 429 or 5xx after
+ * retries, a 403) the earlier answer is not forgotten if it reported a
+ * retraction: that answer is returned in `none`'s place. One that reported
+ * none is not, because it says nothing about the work now. A 200 that `read`
+ * cannot read is not covered: fetch() has saved it over the earlier answer by
+ * then. A lookup needs `retracted` when another registry can answer in its
+ * place, or when its absence is only a note; the last registry for an
+ * identifier gives UNRESOLVED when it is down, which blocks.
  */
 export async function askSource<A>(
   url: string,
   opts: FetchOptions,
   read: (res: HttpResponse) => A | null,
   none: (detail: string) => A,
+  retracted?: (answer: A) => boolean,
 ): Promise<A> {
-  let res: HttpResponse;
+  let answer: A | null = null;
+  let detail: string;
   try {
-    res = await httpFetch(url, opts);
+    const res = await httpFetch(url, opts);
+    answer = orNull(() => read(res));
+    detail = res.status === 200 ? 'unreadable response' : `HTTP ${res.status}`;
   } catch (err) {
-    return none(unavailableDetail(err));
+    detail = unavailableDetail(err);
   }
-  let answer: A | null;
+  return answer ?? (await earlierRetraction(url, opts, read, retracted)) ?? none(detail);
+}
+
+/** `fn`'s result, or null when it throws: an answer that cannot be read is no answer. */
+function orNull<T>(fn: () => T | null): T | null {
   try {
-    answer = read(res);
+    return fn();
   } catch {
-    answer = null;
+    return null;
   }
-  return answer ?? none(res.status === 200 ? 'unreadable response' : `HTTP ${res.status}`);
+}
+
+/** The answer an earlier run's cached response gives, when it reports the work as retracted (askSource). */
+async function earlierRetraction<A>(
+  url: string,
+  opts: FetchOptions,
+  read: (res: HttpResponse) => A | null,
+  retracted: ((answer: A) => boolean) | undefined,
+): Promise<A | null> {
+  if (!retracted) return null;
+  const earlier = await earlierRunAnswer(url, opts);
+  if (!earlier) return null;
+  return orNull(() => {
+    const answer = read(earlier);
+    return answer !== null && retracted(answer) ? answer : null;
+  });
 }
 
 /**
@@ -299,15 +343,17 @@ export function askSearch<T>(registry: string, url: string, opts: FetchOptions, 
 
 /**
  * Ask `registry` at `url`, and let `read` recognise its "found" and "no such
- * work" answers. Everything else is unavailable (askSource).
+ * work" answers. Everything else is unavailable (askSource, which says what
+ * `retracted` is for).
  */
 export function askRegistry(
   registry: RegistryName,
   url: string,
   opts: FetchOptions,
   read: (res: HttpResponse) => Lookup | null,
+  retracted?: (answer: Lookup) => boolean,
 ): Promise<Lookup> {
-  return askSource(url, opts, read, (detail) => unavailable(registry, detail));
+  return askSource(url, opts, read, (detail) => unavailable(registry, detail), retracted);
 }
 
 /**

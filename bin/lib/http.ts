@@ -76,6 +76,7 @@
 // sent. An answer from the cache asks nobody and leaves no line.
 
 import { request, getGlobalDispatcher, EnvHttpProxyAgent, Pool, type Dispatcher } from 'undici';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
 import { lookup as dnsLookup } from 'node:dns/promises';
 import type { LookupFunction } from 'node:net';
@@ -757,6 +758,13 @@ export interface FetchOptions {
   /** Override the per-source TTL. */
   cacheTtlMs?: number;
   /**
+   * The answer carries a work's retraction status (Crossref's `updated-by`,
+   * PubMed's publication type, a "RETRACTED:" title). Inside
+   * withFreshRetractionStatus such an answer is read from the cache only when
+   * this process saved it; earlierRunAnswer gives the one it skipped.
+   */
+  carriesRetractionStatus?: boolean;
+  /**
    * Per-attempt timeout, default 30_000. The response headers must arrive within
    * it, counting connection and proxy tunnel setup, and the body may not go
    * quiet for longer than it.
@@ -798,6 +806,48 @@ const TTL_MS_BY_SOURCE: Record<HttpSource, number> = {
   semanticscholar: 7 * ONE_DAY_MS,
   generic: 1 * ONE_DAY_MS,
 };
+
+/** How long an answer to this request stays in the cache: the caller's TTL, else its source's. */
+const requestTtlMs = (opts: FetchOptions): number => opts.cacheTtlMs ?? TTL_MS_BY_SOURCE[opts.source ?? 'generic'];
+
+// Set while the check before an export runs (withFreshRetractionStatus).
+const freshRetractionStatus = new AsyncLocalStorage<true>();
+
+/**
+ * Run `fn` with the requests that carry a work's retraction status
+ * (FetchOptions.carriesRetractionStatus) asked of the registry again, whatever
+ * the cache holds from an earlier run. The registry's answer is still saved, so
+ * a second check in the same run reuses it, and the rate limits are spent once
+ * per work. Verify does not run in this scope: it keeps the short cache, and
+ * only the last check before an export reads status fresh. A request that gets
+ * no answer there can fall back on earlierRunAnswer.
+ */
+export function withFreshRetractionStatus<T>(fn: () => Promise<T>): Promise<T> {
+  return freshRetractionStatus.run(true, fn);
+}
+
+/** Whether `opts` asks for an answer that carries retraction status while withFreshRetractionStatus is running. */
+const readsFreshRetractionStatus = (opts: FetchOptions): boolean => opts.carriesRetractionStatus === true && freshRetractionStatus.getStore() === true;
+
+/** Whether this process saved the cached answer `r`, not an earlier run. */
+const savedByThisProcess = (r: HttpResponse): boolean => Date.parse(r.cachedAt ?? '') >= performance.timeOrigin;
+
+/**
+ * Inside withFreshRetractionStatus, the cached answer an earlier run saved for
+ * this request, still within its TTL, which fetch() skipped to ask the registry
+ * again: null for a request that does not carry retraction status, outside the
+ * scope, offline, and for an answer this process saved itself (fetch() reuses
+ * that one). It is for a caller whose fresh ask got no answer and that must not
+ * forget a retraction the earlier answer held. It is never an answer to serve
+ * in place of the registry's.
+ */
+export async function earlierRunAnswer(url: string, opts: FetchOptions): Promise<HttpResponse | null> {
+  const method = opts.method ?? 'GET';
+  if (method !== 'GET' || opts.noCache || !readsFreshRetractionStatus(opts) || isOfflineMode() || isCassetteMode()) return null;
+  const cached = await readCache(requestCacheKey(method, url, opts), requestTtlMs(opts));
+  return cached && !savedByThisProcess(cached) ? cached : null;
+}
+
 // WR-07 (cross-AI review): 404 responses are cached so the verifier doesn't
 // re-fetch obvious negatives on every pass. But a "not found" verdict at
 // crossref/openalex can flip to "found" as soon as the publisher's
@@ -944,6 +994,18 @@ function cacheKey(method: string, url: string, headers: Record<string, string>):
   filtered.sort(([a], [b]) => a.localeCompare(b));
   const headerStr = filtered.map(([k, v]) => `${k}:${v}`).join('|');
   return createHash('sha256').update(`${method}:${url}:${headerStr}`).digest('hex').slice(0, 16);
+}
+
+/** The headers a request carries beside its User-Agent: JSON is accepted unless the caller says otherwise. */
+const requestHeaders = (opts: FetchOptions): Record<string, string> => ({ accept: 'application/json', ...opts.headers });
+
+/**
+ * The cache key fetch() reads and writes for a request: the caller's own key,
+ * else the method, URL and headers (not the User-Agent, which cacheKey leaves
+ * out).
+ */
+function requestCacheKey(method: string, url: string, opts: FetchOptions): string {
+  return opts.cacheKey ?? cacheKey(method, url, requestHeaders(opts));
 }
 
 interface CacheEnvelope {
@@ -1295,19 +1357,17 @@ export async function fetch(url: string, opts: FetchOptions = {}): Promise<HttpR
   // Test runs answer from committed cassettes and never touch the network.
   if (isCassetteMode()) return replayFromCassette(asked, maxBodyBytes);
 
-  const headers: Record<string, string> = {
-    'user-agent': userAgent(url),
-    accept: 'application/json',
-    ...opts.headers,
-  };
-  const ttlMs = opts.cacheTtlMs ?? TTL_MS_BY_SOURCE[source];
-  const key = opts.cacheKey ?? cacheKey(method, url, headers);
+  const headers: Record<string, string> = { 'user-agent': userAgent(url), ...requestHeaders(opts) };
+  const ttlMs = requestTtlMs(opts);
+  const key = requestCacheKey(method, url, opts);
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
   // --- 1. Cache short-circuit (GET only, opt-in) ---
   if (method === 'GET' && !opts.noCache) {
+    // Before an export a retraction status is read from an answer this process
+    // saved, never from an earlier run's: a work can be retracted in between.
     const cached = await readCache(key, ttlMs);
-    if (cached) return cached;
+    if (cached && (!readsFreshRetractionStatus(opts) || savedByThisProcess(cached))) return cached;
   }
 
   // --- 2. Single dispatch helper (excluding bucket / retry) ---

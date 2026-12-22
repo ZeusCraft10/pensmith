@@ -59,12 +59,12 @@ import { computeCitationDensity } from './citation-density.js';
 import { readIntake } from './intake-record.js';
 import {
   citedKeys,
-  codeRanges,
   exportCitations,
   findCitations,
   findRawCitations,
-  inSorted,
+  headingsOf,
   replaceCitations,
+  type Heading,
 } from './citation-grammar.js';
 import { deepEqual } from './deep-equal.js';
 import {
@@ -174,46 +174,68 @@ function normalizeTrailingNewline(s: string): string {
   return s.replace(/\n+$/, '') + '\n';
 }
 
-/** A heading's text as compared with an outline title: closing #s, case and spacing aside. */
+/**
+ * A heading's text as compared with an outline title: inline emphasis, closing
+ * #s, case and spacing aside.
+ */
 function headingText(s: string): string {
-  return s.replace(/\s+#+\s*$/, '').replace(/\s+/g, ' ').trim().toLowerCase();
+  return s.replace(/\s+#+\s*$/, '').replace(/[*_]+/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
 }
 
-// A heading's marker: one to six #s at the start of a line, then a space.
-const HEADING_MARK = /^(#{1,6})(?=\s)/gm;
+/**
+ * `heading` as Markdown at `level`. An ATX heading keeps its line and takes
+ * only new marks. A setext heading becomes an ATX one, so a trailing `#` of
+ * its text, which would read as the closing marks, is escaped.
+ */
+function headingAt(body: string, heading: Heading, level: number): string {
+  const marks = '#'.repeat(level);
+  if (!heading.setext) return marks + body.slice(heading.start + heading.level, heading.end);
+  return `${marks} ${heading.text.replace(/(?<!\\)#+$/, (run) => '\\#'.repeat(run.length))}`;
+}
 
 /**
- * `body` with each heading outside code (`code`: codeRanges(body)) moved `by`
- * levels down (up for a negative `by`), kept between 1 and 6.
+ * `body` with each of its `headings` (headingsOf(body)) written at the level
+ * `levelOf` gives, between 1 and 6, a setext heading as an ATX one.
  */
-function shiftHeadings(body: string, by: number, code: ReadonlyArray<readonly [number, number]>): string {
-  if (by === 0) return body;
-  return body.replace(HEADING_MARK, (m: string, hashes: string, at: number) =>
-    inSorted(code, at) ? m : '#'.repeat(Math.min(6, Math.max(1, hashes.length + by))),
-  );
+function rewriteHeadings(body: string, headings: readonly Heading[], levelOf: (heading: Heading) => number): string {
+  let out = '';
+  let from = 0;
+  for (const h of headings) {
+    out += body.slice(from, h.start) + headingAt(body, h, Math.min(6, Math.max(1, levelOf(h))));
+    from = h.end;
+  }
+  return out + body.slice(from);
+}
+
+/** How many levels `headings` move down so that the shallowest ends at level 3 or deeper; none when they are deeper already or there are none. */
+function belowTitle(headings: readonly Heading[]): number {
+  return 3 - Math.min(3, ...headings.map((h) => h.level));
 }
 
 /**
  * `draft` under a `## <title>` heading. A draft that opens with its own title
- * as a heading keeps it, moved to level 2 with the headings under it. Any
- * other draft gets the outline's title, and its own headings move down so
- * the shallowest is level 3: a subheading the draft opens with, or a `## `
- * or `# ` heading of another name, is part of the section, never its title.
- * The paper title stays the only `# `. A `#` line inside a code block is code
- * and stays as it is.
+ * as a heading (marks or underline, emphasis aside) keeps it, moved to level
+ * 2, and the headings under it move down below it. Any other draft gets the
+ * outline's title, and its own headings move down so the shallowest is level
+ * 3: a subheading the draft opens with, or a heading of level 1 or 2 of
+ * another name, is part of the section, never its title. The paper title
+ * stays the only `# `. Headings are those Pandoc reads (headingsOf): a line
+ * of `=` or `-` under a line of text is one, and a `#` line inside a code
+ * block is code and stays as it is.
  */
 function withSectionHeading(draft: string, title: string): string {
   const body = draft.replace(/^\s+/, '');
   const name = title.trim();
-  const code = codeRanges(body);
-  const opening = /^(#{1,2})\s+(.*)$/m.exec(body.split('\n', 1)[0] ?? '');
-  if (opening && (!name || headingText(opening[2]!) === headingText(name))) {
-    return shiftHeadings(body, 2 - opening[1]!.length, code);
+  const headings = headingsOf(body);
+  const first = headings[0];
+  const opening = first?.start === 0 && first.level <= 2 && (!name || headingText(first.text) === headingText(name)) ? first : undefined;
+  if (opening) {
+    const by = Math.max(2 - opening.level, belowTitle(headings.slice(1)));
+    return rewriteHeadings(body, headings, (h) => (h === opening ? 2 : h.level + by));
   }
-  if (!name) return body;
-  const levels = [...body.matchAll(HEADING_MARK)].filter((m) => !inSorted(code, m.index)).map((m) => m[1]!.length);
-  const shallowest = levels.length > 0 ? Math.min(...levels) : 3;
-  return `## ${name}\n\n${shiftHeadings(body, Math.max(0, 3 - shallowest), code)}`;
+  const by = name ? belowTitle(headings) : 0;
+  const moved = rewriteHeadings(body, headings, (h) => h.level + by);
+  return name ? `## ${name}\n\n${moved}` : moved;
 }
 
 /** Split markdown into paragraphs (blocks separated by blank lines). */

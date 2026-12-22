@@ -16,7 +16,7 @@ import { withCitekey } from '../citekey.js';
 import { displayName, parseDisplayName, presentNames } from '../author-normalize.js';
 import { arxivFromDoi, arxivFromLink, bareArxivId, normalizePmcid, normalizePmid, sameDoi } from '../doi.js';
 import type { SourceCandidate } from '../schemas/source-candidate.js';
-import { askOaPdfs, askSearch, askSource, contactParam, definedFields, firstString, isGone, nameFromDisplay, RETRACTION_STATUS_TTL_MS, str, type OaPdfAnswer, type WorkName } from './work-record.js';
+import { askOaPdfs, askSearch, askSource, contactParam, definedFields, firstString, isGone, nameFromDisplay, RETRACTION_STATUS_FETCH, str, type OaPdfAnswer, type WorkName } from './work-record.js';
 
 const BASE = 'https://api.openalex.org';
 
@@ -152,17 +152,23 @@ export type RetractionAnswer =
   | { kind: 'not_found' }
   | { kind: 'unavailable'; detail: string };
 
+/** Whether OpenAlex's answer lists the work as retracted. */
+export const openAlexSaysRetracted = (answer: RetractionAnswer): boolean => answer.kind === 'found' && answer.retracted;
+
 /**
  * Ask OpenAlex whether the work with `doi` is retracted (its `is_retracted`,
  * which OpenAlex derives from Retraction Watch and the publishers' notices).
  * Pass 1 asks this as a cross-check when the registry record says nothing.
  * A 404 means OpenAlex does not hold the DOI; any other answer that is not a
- * readable 200 is unavailable, and says nothing either way.
+ * readable 200 is unavailable, and says nothing either way. In the check
+ * before an export (withFreshRetractionStatus) an earlier run's answer that
+ * listed the work as retracted is kept when OpenAlex gives none now, since
+ * Pass 1 treats an unavailable OpenAlex as a note, not a block.
  */
 export function lookupRetraction(doi: string): Promise<RetractionAnswer> {
   return askSource<RetractionAnswer>(
     workByDoi(doi, 'id,doi,title,is_retracted'),
-    { source: 'openalex', cacheTtlMs: RETRACTION_STATUS_TTL_MS },
+    { source: 'openalex', ...RETRACTION_STATUS_FETCH },
     (res) => {
       if (isGone(res.status)) return { kind: 'not_found' };
       if (res.status !== 200) return null;
@@ -170,6 +176,7 @@ export function lookupRetraction(doi: string): Promise<RetractionAnswer> {
       return typeof retracted === 'boolean' ? { kind: 'found', retracted } : null;
     },
     (detail) => ({ kind: 'unavailable', detail }),
+    openAlexSaysRetracted,
   );
 }
 

@@ -24,7 +24,7 @@ import { withCitekey } from '../citekey.js';
 import { displayName, parsePubmedName, presentNames } from '../author-normalize.js';
 import { normalizePmcid } from '../doi.js';
 import type { CslName, SourceCandidate } from '../schemas/source-candidate.js';
-import { askRegistry, askSearch, definedFields, firstString, unavailable, type Lookup, type WorkName, type WorkRecord } from './work-record.js';
+import { askRegistry, askSearch, definedFields, firstString, RETRACTION_STATUS_FETCH, unavailable, type Lookup, type WorkName, type WorkRecord } from './work-record.js';
 
 const BASE = 'https://eutils.ncbi.nlm.nih.gov/entrez/eutils';
 
@@ -242,7 +242,7 @@ function pubmedName(a: PubmedAuthor): WorkName | null {
  */
 export async function lookupPmid(pmid: string): Promise<Lookup> {
   const url = `${BASE}/esummary.fcgi?db=pubmed&id=${encodeURIComponent(pmid)}&retmode=json`;
-  return askRegistry('PubMed', url, { source: 'pubmed' }, (res) => {
+  return askRegistry('PubMed', url, { source: 'pubmed', ...RETRACTION_STATUS_FETCH }, (res) => {
     if (res.status !== 200) return null;
     const body = JSON.parse(res.body) as EsummaryResponse & { error?: string };
     if (typeof body.error === 'string') return unavailable('PubMed', body.error.slice(0, 120));

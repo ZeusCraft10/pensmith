@@ -60,6 +60,8 @@ jobs:
           tests/export-non-latin.test.ts
           tests/exporter.test.ts
           tests/citation-grammar-pandoc-parity.test.ts
+          tests/citation-grammar-headings.test.ts
+          tests/compile-headings.test.ts
           tests/export-code-and-links.test.ts
           tests/verify-pandoc-crosscheck.test.ts
           tests/doi-links-export.test.ts

@@ -22,31 +22,20 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import fc from 'fast-check';
 import { findCitations, findQuotes, findRawCitations, findUnparseableCitations } from '../bin/lib/citation-grammar.js';
 import { compareReadings, readWithPandoc } from '../bin/lib/verify/pandoc-reading.js';
 import { citedWithinRows } from '../bin/lib/verify/check-text.js';
 import { parseBibForPass1, runPass1, type Pass1Options } from '../bin/lib/verify/pass1.js';
-import { PANDOC_READER } from '../bin/lib/pandoc.js';
 import { withOwnLabels } from '../bin/lib/section-labels.js';
 import { decodeEntities } from '../bin/lib/csl-html.js';
 import { namedEntities } from '../bin/lib/html-entities.js';
 import { needsTool } from './lib/export-fixture.js';
+import { pandocAst, pandocRead } from './lib/pandoc-ast.js';
 import {
   DISPLAY_MATH_IN_DEFINITION, DOLLAR_IN_ITEM_CODE, DOLLAR_IN_SPLIT_FENCE, DOLLAR_NOT_IN_ITEM_CODE, LAZY_ITEM_IN_NOTE, MATH_ENDS, MATH_RUNS_ON,
   ESCAPED_DOI_IN_MISREAD_BLOCK, quotationAfterMathInDefinition, TYPED_AS_ONLY_PANDOC_READS, TYPED_IN_MISREAD_BLOCK, type TypedInMisreadBlock,
 } from './lib/math-lines.js';
-
-/** Pandoc's blocks for `md`, read as the export and the cross-check read it (PANDOC_READER), and what it warned of. */
-function pandocRead(md: string): { blocks: unknown[]; warnings: string } {
-  const r = spawnSync('pandoc', [...PANDOC_READER, '-t', 'json'], { input: md, encoding: 'utf8' });
-  assert.equal(r.status, 0, r.stderr);
-  return { blocks: (JSON.parse(r.stdout) as { blocks: unknown[] }).blocks, warnings: r.stderr };
-}
-
-/** Pandoc's AST of `md` (pandocRead). */
-const pandocAst = (md: string): unknown => pandocRead(md).blocks;
 
 /** The words of an AST node's text, with citations and code left out. */
 function astWords(n: unknown): string[] {
