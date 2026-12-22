@@ -1194,24 +1194,43 @@ function sameVenue(claimed: string, registry: string): boolean {
   if (tc.some((a) => tr.some((b) => abbreviates(a, b)))) return true;
   // An acronym for the other name: PNAS, JAMA, NEJM, JACS. It counts the words
   // the other name is made of, generic ones too (Proceedings of the National
-  // Academy of Sciences), or only the telling ones when a generic word stands
-  // beside the acronym as well (ILR Review, MIS Quarterly, Proceedings of the IRE).
+  // Academy of Sciences).
   const acronym = (one: string[], other: string[]): boolean =>
     one.length === 1 && one[0]!.length >= 2 && one[0]!.length <= 8 && one[0] === initials(other);
-  return acronym(c, r) || acronym(r, c) || acronym(tc, tr) || acronym(tr, tc);
+  if (acronym(c, r) || acronym(r, c)) return true;
+  // Or it counts the telling words only, when a generic word stands beside the
+  // acronym as well (ILR Review, MIS Quarterly, Proceedings of the IRE). The
+  // generic words are part of the name, so both names must hold the same ones:
+  // "MIS Quarterly" is not "Journal of Management Information Systems", "AI
+  // Magazine" is not "Artificial Intelligence Review", and a bare "MIS" names
+  // neither.
+  const genericWords = (t: string[]): string[] => t.filter((w) => VENUE_GENERIC.has(w));
+  const gc = genericWords(c);
+  const gr = genericWords(r);
+  const sameGenericWords = gc.every((a) => gr.some((b) => abbreviates(a, b))) && gr.every((b) => gc.some((a) => abbreviates(a, b)));
+  return sameGenericWords && (acronym(tc, tr) || acronym(tr, tc));
 }
 
 /**
- * Whether a bibliography's journal name can be the registry's. A name with a
- * qualifier or a subtitle is also the journal its first words name: a name of
- * generic words only ("Research", "Proceedings") cannot be told apart from
- * another journal that holds them ("Research Policy"), except by the
- * punctuation that sets the rest apart.
+ * `cut` is `whole` with a place, a qualifier or a subtitle after it: the name
+ * `cut` has before its "(" or ":" is the very words of `whole`, which has no
+ * such part itself. A name of generic words only ("Research", "Proceedings")
+ * cannot be told apart from another journal that holds them ("Research
+ * Policy"), except by the punctuation that sets the rest apart. Two names that
+ * were both cut are not compared by what is left: the qualifier is what tells
+ * "Proceedings (MDPI)" from "Proceedings: Biological Sciences".
  */
+function isQualifiedForm(cut: string, whole: string): boolean {
+  const head = venueHead(cut);
+  if (head === cut || venueHead(whole) !== whole) return false;
+  const h = venueTokens(head);
+  const w = venueTokens(whole);
+  return h.length === w.length && h.every((t, i) => t === w[i]);
+}
+
+/** Whether a bibliography's journal name can be the registry's. */
 export function venuesMatch(claimed: string, registry: string): boolean {
-  if (sameVenue(claimed, registry)) return true;
-  const heads = [venueHead(claimed), venueHead(registry)] as const;
-  return (heads[0] !== claimed || heads[1] !== registry) && sameVenue(...heads);
+  return sameVenue(claimed, registry) || isQualifiedForm(claimed, registry) || isQualifiedForm(registry, claimed);
 }
 
 const PREPRINT_VENUE = /\b(?:arxiv|biorxiv|medrxiv|chemrxiv|psyarxiv|ssrn|research square|preprints?)\b/i;

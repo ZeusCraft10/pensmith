@@ -558,6 +558,8 @@ test('authors: ß æ œ ø ł đ ð þ in a surname are the letters a bibliograp
     // The rest of the letters, and a capital where the other side has a small letter.
     ['Thordarson', 'Þórðarson'], ['Coeur', 'Cœur'], ['Duric', 'Ðurić'], ['Oye', 'Øye'], ['Ostergaard', 'ØSTERGAARD'],
     ['Aero', 'Ærø'], ['Gross', 'GROẞ'],
+    // A capital that becomes two letters is still one name when the whole surname is in capitals.
+    ['Kjaer', 'KJÆR'], ['Coeur', 'CŒUR'], ['Thordarson', 'ÞÓRÐARSON'],
     // A transliteration that was already read still is: Hoej is Høj as Mueller is Müller.
     ['Hoej', 'Høj'], ['Kjar', 'Kjær'], ['Aeroe', 'Ærø'],
   ];
@@ -572,6 +574,12 @@ test('authors: ß æ œ ø ł đ ð þ in a surname are the letters a bibliograp
     assert.ok(!authorsOk(names({ family: typed, given: 'D.' }), names({ family: registry, given: 'Dietrich' })), `${typed} is not ${registry}`);
     assert.ok(!authorsOk(names({ family: registry, given: 'D.' }), names({ family: typed, given: 'Dietrich' })), `${registry} is not ${typed}`);
   }
+  // PubMed prints the surname in capitals before the initials: "KJÆR A" is the family Kjaer, not the family A.
+  assert.ok(authorsOk(names({ family: 'Kjaer', given: 'Anna' }), names({ text: 'KJÆR A' })));
+  assert.ok(authorsOk(names({ family: 'Kjær', given: 'Anna' }), names({ text: 'KJÆR A' })));
+  assert.ok(authorsOk(names({ family: 'Kjaer', given: 'Anna' }), names({ text: 'ANNA KJÆR' })));
+  assert.ok(!authorsOk(names({ family: 'A', given: 'Anna' }), names({ text: 'KJÆR A' })), 'the initial is not a surname');
+  assert.ok(!authorsOk(names({ family: 'Kjer', given: 'Anna' }), names({ text: 'KJÆR A' })));
   // A co-author who is not listed is still not an author, whatever letters the names hold.
   assert.ok(!authorsOk(
     names({ family: 'Gross', given: 'D.' }, { family: 'Hej', given: 'L.' }),
@@ -1099,6 +1107,10 @@ test('journals: a full name matches the registry\'s acronym with a generic word,
     ['SERIEs: Journal of the Spanish Economic Association', 'SERIEs'],
     ['Proceedings (MDPI)', 'Proceedings'],
     ['Research (Washington, D.C.)', 'Research'],
+    ['Proceedings: Biological Sciences', 'Proceedings'],
+    // The generic word may be abbreviated, as it is in a bibliography.
+    ['ILR Rev.', 'Industrial and Labor Relations Review'],
+    ['Proc. of the IRE', 'Proceedings of the Institute of Radio Engineers'],
   ];
   for (const [a, b] of same) {
     assert.ok(venuesMatch(a, b), `${a} / ${b}`);
@@ -1124,6 +1136,40 @@ test('journals: a full name matches the registry\'s acronym with a generic word,
     assert.ok(!venuesMatch(a, b), `${a} is not ${b}`);
     assert.ok(!venuesMatch(b, a), `${b} is not ${a}`);
   }
+  // Initials of the telling words stand for a name only when the generic words beside them agree:
+  // two journals that share the acronym, or the words it is made of, are two journals.
+  for (const [a, b] of [
+    ['MIS Quarterly', 'Journal of Management Information Systems'],
+    ['AI Magazine', 'Artificial Intelligence Review'],
+    ['IT Quarterly', 'Information Technology Letters'],
+    ['Review of AI', 'Animal Intelligence Quarterly'],
+    ['ILR Review', 'Industrial and Labor Relations Quarterly'],
+    ['Proceedings of the IRE', 'Transactions of the Institute of Radio Engineers'],
+    ['MIS', 'Journal of Management Information Systems'],
+    ['MIS', 'Management Information Systems Quarterly'],
+  ] as const) {
+    assert.ok(!venuesMatch(a, b), `${a} is not ${b}`);
+    assert.ok(!venuesMatch(b, a), `${b} is not ${a}`);
+  }
+  // A qualifier tells two journals that share a generic head apart, so a cut name is
+  // compared with a name that was not cut, and never with another cut name.
+  for (const [a, b] of [
+    ['Proceedings: Biological Sciences', 'Proceedings (MDPI)'],
+    ['Review (Fernand Braudel Center)', 'Review: Literature and Arts of the Americas'],
+    ['Research (Washington, D.C.)', 'Research: Ideas for Today'],
+    ['Journal (American Water Works Association)', 'Journal: The Institute of Brewing'],
+    ['Proceedings (MDPI)', 'Proceedings (IEEE)'],
+    ['Research (Washington, D.C.)', 'Research Letters'],
+  ] as const) {
+    assert.ok(!venuesMatch(a, b), `${a} is not ${b}`);
+    assert.ok(!venuesMatch(b, a), `${b} is not ${a}`);
+  }
+  // The same through the whole match: the entry names the wrong journal of such a pair.
+  const entry = { title: 'A study', authors: names({ family: 'Doe', given: 'J.' }) };
+  const article = (venue: string) => record({ title: 'A study', authors: names({ family: 'Doe', given: 'Jane' }), venues: [venue], journalArticle: true });
+  assert.ok(matchWork({ ...entry, venue: 'MIS Quarterly' }, article('Management Information Systems Quarterly')).ok);
+  assert.ok(!matchWork({ ...entry, venue: 'MIS Quarterly' }, article('Journal of Management Information Systems')).ok);
+  assert.ok(!matchWork({ ...entry, venue: 'Proceedings: Biological Sciences' }, article('Proceedings (MDPI)')).ok);
   // A name that is only a place or a qualifier names no journal, so it cannot stand for every one.
   assert.ok(!venuesMatch('(MDPI)', 'Science'));
   assert.ok(!venuesMatch('Science', ': a journal'));
