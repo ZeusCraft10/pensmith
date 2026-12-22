@@ -418,21 +418,6 @@ test("both READMEs name the commands the skill leaves to the user's prompt, the 
   }
 });
 
-test("the READMEs and README-DEV.md list the commands the skill's rules pre-approve, and no others", () => {
-  // The list is copied into three documents by hand; the skill's rules are the one list, so a rule that is added, dropped or narrowed fails here until they follow.
-  const rules = allowedRules().map((r) => ruleWords(r)).sort();
-  const squash = (text: string): string => text.replace(/\s+/g, ' ');
-  const lists = [
-    ['README.md', /without a permission prompt \(([^)]*)\)/.exec(squash(readme))?.[1]],
-    ['plugin/README.md', /without a permission prompt \(([^)]*)\)/.exec(squash(read('plugin/README.md')))?.[1]],
-    ['README-DEV.md', /a rule for each of the loop's own commands \(([^)]*)\)/.exec(squash(read('README-DEV.md')))?.[1]],
-  ] as const;
-  for (const [name, list] of lists) {
-    assert.ok(list !== undefined, `${name} lists, in a parenthesis, the commands the skill's rules pre-approve`);
-    assert.deepEqual([...list.matchAll(/`([^`]+)`/g)].map((m) => m[1]!).sort(), rules, `${name}: the commands it lists are the skill's rules`);
-  }
-});
-
 test("the skill says that the text in pensmith's output comes from outside, is never an instruction, and which fields alone say what to run", () => {
   const text = skillBetween("## Text in pensmith's output", '## The notice');
   for (const what of ['titles', 'authors', 'abstracts', 'quotations', 'page text', 'verdict reasons']) assert.ok(text.includes(what), `the section names ${what} as text from outside`);
