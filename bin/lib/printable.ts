@@ -7,10 +7,12 @@
 // character holds words nobody sees. None of them is text, so none is printed;
 // the visible words stay, since they are data and say what the source holds.
 
-// Every control character but newline and tab, every format character (the
-// direction marks and overrides, the zero-width ones, the tag characters) and
-// the line and paragraph separators.
-const NOT_TEXT = /(?![\t\n])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+// What is not text, written once: every control character, every format
+// character (the direction marks and overrides, the zero-width ones, the tag
+// characters) and the line and paragraph separators.
+const HOLDS_NON_TEXT = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+// The same, but newline and tab, which text may hold.
+const NOT_TEXT = new RegExp(`(?![\\t\\n])${HOLDS_NON_TEXT.source}`, 'gu');
 
 /** The longest piece of outside text a message carries. */
 export const PRINTABLE_MAX = 300;
@@ -31,7 +33,10 @@ export function printable(text: string, max: number = PRINTABLE_MAX): string {
 /**
  * `printable` on one line, for a piece of text that sits inside a sentence: a
  * control character or a line break between two words is one space, as it
- * would be on a page, so a title cannot start a line of its own.
+ * would be on a page, so a title cannot start a line of its own. A format
+ * character is dropped, and the text is cut at `max`. (verify/verdict-rows.ts
+ * has a `printableLine` of its own, for a row's text: it makes a format
+ * character a space and never cuts.)
  */
 export function printableLine(text: string, max: number = PRINTABLE_MAX): string {
   return printable(text.replace(/[\p{Cc}\s]+/gu, ' '), max).replace(/ {2,}/g, ' ').trim();
@@ -44,5 +49,5 @@ export function printableLine(text: string, max: number = PRINTABLE_MAX): string
  * was typed.
  */
 export function holdsNonText(text: string): boolean {
-  return /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(text);
+  return HOLDS_NON_TEXT.test(text);
 }

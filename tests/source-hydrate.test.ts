@@ -19,6 +19,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { hydrateFromPage, hydrateFromText } from '../bin/lib/source-hydrate.js';
+import { notText } from './lib/not-text.js';
 
 const TITLE = 'Attention Is All You Need';
 const AUTHORS = 'Ashish Vaswani, Noam Shazeer, Niki Parmar';
@@ -492,10 +493,6 @@ test('a title whose subscripts the PDF prints on lines of their own still heads 
 // What a page or a PDF says about itself is other people's text, and a refusal
 // names it. Its words stay, in one line; its controls, escapes and direction
 // overrides do not (tests/add-url.test.ts runs the same through the CLI).
-
-/** The characters of `text` that are no text: controls but newline and tab, format and line-separating characters. */
-const notText = (text: string): string[] =>
-  [...text].filter((ch) => ch !== '\n' && ch !== '\t' && /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(ch)).map((ch) => `U+${ch.codePointAt(0)!.toString(16).padStart(4, '0')}`);
 
 test('a page title written with character references cannot reach a reason as a control character either', async () => {
   const r = await hydrateFromPage(

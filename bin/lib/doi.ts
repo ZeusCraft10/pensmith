@@ -57,6 +57,8 @@
 //   iterations of garbage / valid / trailing-punct corpora and serves as
 //   a fuzz harness against pathological input.
 
+import { holdsNonText } from './printable.js';
+
 // The 6 prefix forms (step 1 above). Order matters — we match longest-first
 // so that 'https://dx.doi.org/' is tried before 'doi:' (which would also
 // match the substring 'oi:' inside the URL form, but only at index 0).
@@ -120,10 +122,6 @@ const DOI_VALID = /^10\.\d{4,9}\/\S+$/;
 // URL parser resolves such segments: 10.9999/fake/../../10.1038/nature14539
 // reached 10.1038/nature14539, so a DOI no resolver holds verified OK.
 const DOT_SEGMENT = /(?:^|\/)\.{1,2}(?:\/|$)/;
-// A control or format character (an escape, a direction override, a zero-width
-// or tag character) is no part of any DOI: `\S` accepts it, and a DOI that
-// holds one is printed, stored and asked of the registries as typed.
-const NOT_TEXT = /[\p{Cc}\p{Cf}]/u;
 
 /**
  * Lowercase only ASCII [A-Z]; preserve every other code point verbatim.
@@ -173,8 +171,11 @@ export function normalizeDoi(input: string): string | null {
   // Step 4: lowercase ASCII alpha in BOTH halves; non-ASCII preserved.
   const canonical = `${lowerAsciiOnly(prefix)}/${lowerAsciiOnly(suffix)}`;
 
-  // Step 5: validate against the chokepoint regex.
-  return DOI_VALID.test(canonical) && !DOT_SEGMENT.test(suffix) && !NOT_TEXT.test(canonical) ? canonical : null;
+  // Step 5: validate against the chokepoint regex. A control or format
+  // character (an escape, a direction override, a zero-width or tag character)
+  // is no part of any DOI: `\S` accepts it, and a DOI that holds one is
+  // printed, stored and asked of the registries as typed.
+  return DOI_VALID.test(canonical) && !DOT_SEGMENT.test(suffix) && !holdsNonText(canonical) ? canonical : null;
 }
 
 /**

@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cli, runCli } from './lib/export-fixture.js';
 import { useMockRegistries } from './lib/mock-registries.js';
+import { notText } from './lib/not-text.js';
 import { fetchFollowingRedirects, RedirectNotFollowedError, SsrfBlockedError } from '../bin/lib/http.js';
 import { pageWork } from '../bin/lib/page-metadata.js';
 import { hydrateFromPage } from '../bin/lib/source-hydrate.js';
@@ -78,10 +79,6 @@ for (const [what, url, why] of [
 // terminal (an escape sequence), reorder what follows it (a direction
 // override) and put an instruction to the assistant that reads the output
 // into a line of its own. The words stay, as data; what is not text goes.
-
-/** The characters of `text` that are no text: controls but newline and tab, format and line-separating characters. */
-const notText = (text: string): string[] =>
-  [...text].filter((ch) => ch !== '\n' && ch !== '\t' && /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(ch)).map((ch) => `U+${ch.codePointAt(0)!.toString(16).padStart(4, '0')}`);
 
 test('add <url> of a page whose title holds escape and direction characters prints its words and nothing else', () => {
   const root = project();

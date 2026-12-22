@@ -17,8 +17,10 @@ import { extname, resolve } from 'node:path';
 import { arxivFromDoi, bareArxivId, normalizeDoi } from './doi.js';
 
 export type SourceKind =
+  /** `doi` is the DOI as normalised; `arxiv` is whether arXiv registers it. */
   | { kind: 'doi'; doi: string; arxiv: boolean }
-  | { kind: 'arxiv'; id: string }
+  /** `link` is whether the ID came from the link to its abstract page rather than as a bare ID. */
+  | { kind: 'arxiv'; id: string; link: boolean }
   | { kind: 'url'; host: string | null }
   | { kind: 'bib' }
   | { kind: 'csl' }
@@ -26,7 +28,7 @@ export type SourceKind =
   | { kind: 'unknown' };
 
 /** True for an http(s) URL — a URL ending in .pdf must not be read as a local file. */
-export function isHttpUrl(s: string): boolean {
+function isHttpUrl(s: string): boolean {
   return /^https?:\/\//i.test(s.trim());
 }
 
@@ -51,7 +53,7 @@ export function classifySource(source: string): SourceKind {
 
   if (isHttpUrl(source)) {
     const abs = /arxiv\.org\/abs\/([^\s?#]+)/i.exec(source)?.[1];
-    if (abs && bareArxivId(abs)) return { kind: 'arxiv', id: abs };
+    if (abs && bareArxivId(abs)) return { kind: 'arxiv', id: abs, link: true };
     return { kind: 'url', host: hostOf(source) };
   }
 
@@ -60,5 +62,5 @@ export function classifySource(source: string): SourceKind {
     return ext === '.bib' ? { kind: 'bib' } : ext === '.json' ? { kind: 'csl' } : { kind: 'pdf' };
   }
 
-  return bareArxivId(source) ? { kind: 'arxiv', id: source } : { kind: 'unknown' };
+  return bareArxivId(source) ? { kind: 'arxiv', id: source, link: false } : { kind: 'unknown' };
 }

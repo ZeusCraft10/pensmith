@@ -13,13 +13,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { runCli } from './lib/export-fixture.js';
+import { notText } from './lib/not-text.js';
 
 const ESC = '\u001b';
 const RLO = '\u202e';
-
-/** The characters of `text` that are no text: controls but newline and tab, format and line-separating characters. */
-const notText = (text: string): string[] =>
-  [...text].filter((ch) => ch !== '\n' && ch !== '\t' && /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(ch)).map((ch) => `U+${ch.codePointAt(0)!.toString(16).padStart(4, '0')}`);
 
 function project(): string {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pensmith-add-print-'));

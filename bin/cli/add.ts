@@ -48,7 +48,7 @@ import { readOutline } from '../lib/outline-read.js';
 import { fetchFollowingRedirects, type HttpResponse } from '../lib/http.js';
 import { isOfflineMode } from '../lib/network-mode.js';
 import { holdsNonText, printable, printableLine } from '../lib/printable.js';
-import { classifySource, isHttpUrl } from '../lib/source-kind.js';
+import { classifySource } from '../lib/source-kind.js';
 import { DuplicateKeyError, importBibliography, importCslJson, MacroConflictError, mergeCandidates, updateLibrary, type ImportResult } from '../lib/library.js';
 import { hydrateArxiv, hydrateDoi, hydrateFromPage, hydrateFromText, type Hydration } from '../lib/source-hydrate.js';
 import { crossCheckRetractions } from '../lib/sources/retraction-cross-check.js';
@@ -80,6 +80,17 @@ const quoted = (source: string): string => `"${printableLine(source)}"`;
 function noteHidden(stream: NodeJS.WriteStream, source: string): void {
   if (!holdsNonText(source)) return;
   say(stream, 'pensmith add: the source holds a character that is not text (an invisible or control character), which is not shown above; type it again without it.\n');
+}
+
+/**
+ * A refusal that names `source`: the line `text`, then (when the name in it is
+ * not the one typed) the note that says so, and exit 2. The two always go
+ * together, so a refusal cannot show a name that looks right and is called wrong.
+ */
+function refuseNaming(stream: NodeJS.WriteStream, source: string, text: string): { ok: false } {
+  say(stream, text);
+  noteHidden(stream, source);
+  return refuse();
 }
 
 /** `s` as one word for a POSIX shell: bare when it holds only plain characters, else in single quotes, which run nothing. */
@@ -156,9 +167,10 @@ async function fromFile(source: string, kind: 'bib' | 'csl' | 'pdf'): Promise<In
   try {
     bytes = await readFileGuarded(path.resolve(source));
   } catch (e) {
-    say(process.stderr, `pensmith add: could not read local ${ext === '.pdf' ? 'PDF' : 'file'} ${quoted(source)}: ${printableLine((e as Error).message)}\n`);
-    noteHidden(process.stderr, source);
-    return { kind: 'refused', result: refuse() };
+    return {
+      kind: 'refused',
+      result: refuseNaming(process.stderr, source, `pensmith add: could not read local ${ext === '.pdf' ? 'PDF' : 'file'} ${quoted(source)}: ${printableLine((e as Error).message)}\n`),
+    };
   }
   if (kind === 'bib') return { kind: 'bibtex', text: bytes.toString('utf8'), file: source };
   if (kind === 'csl') {
@@ -169,16 +181,15 @@ async function fromFile(source: string, kind: 'bib' | 'csl' | 'pdf'): Promise<In
     } catch {
       // reported below
     }
-    say(process.stderr, `pensmith add: ${quoted(source)} is not a CSL-JSON list of items. Source NOT added.\n`);
-    noteHidden(process.stderr, source);
-    return { kind: 'refused', result: refuse() };
+    return { kind: 'refused', result: refuseNaming(process.stderr, source, `pensmith add: ${quoted(source)} is not a CSL-JSON list of items. Source NOT added.\n`) };
   }
   try {
     return await fromPdf(bytes, source);
   } catch (e) {
-    say(process.stderr, `pensmith add: could not read local PDF ${quoted(source)}: ${printableLine((e as Error).message)}\n`);
-    noteHidden(process.stderr, source);
-    return { kind: 'refused', result: refuse() };
+    return {
+      kind: 'refused',
+      result: refuseNaming(process.stderr, source, `pensmith add: could not read local PDF ${quoted(source)}: ${printableLine((e as Error).message)}\n`),
+    };
   }
 }
 
@@ -188,9 +199,9 @@ async function ingest(source: string): Promise<Ingested> {
   switch (what.kind) {
     case 'doi':
       if (isOfflineMode()) return { kind: 'refused', result: reportOffline('DOI lookup') };
-      return { kind: 'work', hydration: await hydrateDoi(source) };
+      return { kind: 'work', hydration: await hydrateDoi(what.doi) };
     case 'arxiv':
-      if (isOfflineMode()) return { kind: 'refused', result: reportOffline(isHttpUrl(source) ? 'URL ingestion' : 'arXiv lookup') };
+      if (isOfflineMode()) return { kind: 'refused', result: reportOffline(what.link ? 'URL ingestion' : 'arXiv lookup') };
       return { kind: 'work', hydration: await hydrateArxiv(what.id) };
     case 'url':
       if (isOfflineMode()) return { kind: 'refused', result: reportOffline('URL ingestion') };
@@ -293,9 +304,7 @@ export const addCommand = defineCommand({
         return refuse();
       }
       if (h.kind === 'none') {
-        say(process.stdout, `pensmith add: could not hydrate ${quoted(source)}: ${h.reason}. Source NOT added.\n`);
-        noteHidden(process.stdout, source);
-        return refuse();
+        return refuseNaming(process.stdout, source, `pensmith add: could not hydrate ${quoted(source)}: ${h.reason}. Source NOT added.\n`);
       }
       result = await storeWork(paperRoot, { ...ing, hydration: h });
       if (result.works[0]?.status === 'added') {
@@ -314,19 +323,16 @@ export const addCommand = defineCommand({
         // A macro's message is built of pieces already cut, so it is shown whole: the advice that
         // ends it is never cut. A parser's message keeps its lines, since its code frame points at
         // the place it stopped.
-        say(
+        return refuseNaming(
           process.stdout,
+          source,
           e instanceof MacroConflictError
             ? `pensmith add: ${e.message}. Nothing added.\n`
             : `pensmith add: could not read ${quoted(source)}: ${printable((e as Error).message, PARSE_MESSAGE_MAX)}. Nothing added.\n`,
         );
-        noteHidden(process.stdout, source);
-        return refuse();
       }
       if (result.works.length === 0) {
-        say(process.stdout, `pensmith add: ${quoted(source)} has no entries. Nothing added.\n`);
-        noteHidden(process.stdout, source);
-        return refuse();
+        return refuseNaming(process.stdout, source, `pensmith add: ${quoted(source)} has no entries. Nothing added.\n`);
       }
     }
 

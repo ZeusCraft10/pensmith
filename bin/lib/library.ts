@@ -606,7 +606,7 @@ export class DuplicateKeyError extends Error {
   }
 }
 
-/** An @string macro: its name as BibTeX compares it (lowercased), its value to compare, and the value as shown. */
+/** An @string macro: its name as BibTeX compares it (lowercased), its value to compare, and the value as shown (cut and without what is not text, for a message). */
 interface Macro {
   name: string;
   value: string;
@@ -626,8 +626,8 @@ function macroOf(block: string): Macro | null {
   const raw = m[2]!.replace(/\s+/g, ' ');
   const literal = /^"([^"{}]*)"$/.exec(raw)?.[1] ?? /^\{([^{}]*)\}$/.exec(raw)?.[1];
   return literal === undefined
-    ? { name: m[1]!.toLowerCase(), value: `raw:${raw}`, shown: raw }
-    : { name: m[1]!.toLowerCase(), value: `text:${literal}`, shown: `"${literal}"` };
+    ? { name: m[1]!.toLowerCase(), value: `raw:${raw}`, shown: printableLine(raw) }
+    : { name: m[1]!.toLowerCase(), value: `text:${literal}`, shown: printableLine(`"${literal}"`) };
 }
 
 /** The pattern that finds macro `name` used in a field's value in a BibTeX entry's text (`= name` or `# name`). */
@@ -669,13 +669,13 @@ function newMacroBlocks(lib: Library, incoming: readonly BibBlock[], fileName: s
     const name = printableLine(m.name);
     if (known?.inFile) {
       throw new MacroConflictError(
-        `${file} defines @string ${name} twice, with different values (${printableLine(known.shown)} and ${printableLine(m.shown)}), ` +
+        `${file} defines @string ${name} twice, with different values (${known.shown} and ${m.shown}), ` +
           `so the entries that use it would read the later one. Keep one definition in ${file}, then add it again`,
       );
     }
     if (known) {
       throw new MacroConflictError(
-        `${file} defines @string ${name} as ${printableLine(m.shown)}, but the library already defines ${name} as ${printableLine(known.shown)}, ` +
+        `${file} defines @string ${name} as ${m.shown}, but the library already defines ${name} as ${known.shown}, ` +
           `and the entries that use it would change. Rename the macro in ${file} (and in its entries that use it), then add it again`,
       );
     }
