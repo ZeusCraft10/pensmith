@@ -151,3 +151,56 @@ test('an empty HOME does not hide the real home folder from the scan', async () 
     }
   }
 });
+
+// Paths the author typed. A LaTeX writer escapes their underscores and angle
+// brackets, and a docx stores them as XML: the scan reads them back before it
+// asks whether the author typed them.
+const ALPHA_BIB = '@article{alpha2019, author = {Alpha, Al}, title = {Barrage Effects}, journal = {K}, year = {2019}, doi = {10.1000/alpha}}\n';
+const PATH_DRAFTS = {
+  prose:
+    'Barrages change estuaries [@alpha2019]. During training, checkpoints are written to /tmp/run_01/ckpt and the logs to /home/alice/deep_learning/logs for later analysis.\n',
+  code:
+    "Barrages change estuaries [@alpha2019]. We cached the features in `/tmp/feature_cache/train.npy` before training, and each user's checkpoints were written under `/home/<user>/runs/exp_01`.\n",
+};
+
+async function pathsPaper(draft: string): Promise<string> {
+  return compiledPaper({ bib: ALPHA_BIB, sections: [{ slug: 'intro', title: 'Introduction', draft, sources: ['alpha2019'] }] });
+}
+
+test('done --format latex keeps the paths the author typed, with Pandoc', async (t) => {
+  const pandoc = needsTool('pandoc');
+  if (pandoc.skip) return t.skip(pandoc.skip);
+  for (const [name, expected] of [['prose', /deep\\_learning/], ['code', /feature\\_cache/]] as const) {
+    const root = await pathsPaper(PATH_DRAFTS[name]);
+    const r = runCli(['done', '--yolo', '--raw', '--no-score', '--format', 'latex'], root);
+    assert.equal(r.status, 0, `${name}: stdout=${r.stdout}\nstderr=${r.stderr}`);
+    assert.match(readFileSync(join(root, '.paper', 'export', 'DRAFT.tex'), 'utf8'), expected, name);
+  }
+});
+
+test('done --format docx keeps the paths the author typed in inline code', async (t) => {
+  const pandoc = needsTool('pandoc');
+  if (pandoc.skip) return t.skip(pandoc.skip);
+  const root = await pathsPaper(PATH_DRAFTS.code);
+  const r = runCli(['done', '--yolo', '--raw', '--no-score', '--format', 'docx'], root);
+  assert.equal(r.status, 0, `stdout=${r.stdout}\nstderr=${r.stderr}`);
+  assert.ok(existsSync(join(root, '.paper', 'export', 'DRAFT.docx')));
+});
+
+test('the offline LaTeX writer keeps the paths the author typed, and still refuses one a cited work carries', async () => {
+  for (const draft of Object.values(PATH_DRAFTS)) {
+    const root = await pathsPaper(draft);
+    const res = await exportDraft({ inputPath: join(root, '.paper', 'DRAFT.md'), format: 'latex', paperRoot: root, pandocPresent: false });
+    assert.match(readFileSync(res.outputPath, 'utf8'), /deep\\_learning|feature\\_cache/);
+  }
+  // A cited title that names a path the author never typed is a trace, in the escaping the writer gives it.
+  const bib = '@article{bob2020, author = {Bob, Bo}, title = {Notes kept in /home/bob/tide_notes/x.txt}, journal = {K}, year = {2020}, doi = {10.1000/bob}}\n';
+  const root = await compiledPaper({
+    bib,
+    sections: [{ slug: 'intro', title: 'Introduction', draft: 'Barrages change estuaries [@bob2020].\n', sources: ['bob2020'] }],
+  });
+  await assert.rejects(
+    exportDraft({ inputPath: join(root, '.paper', 'DRAFT.md'), format: 'latex', paperRoot: root, pandocPresent: false }),
+    (err: unknown) => err instanceof ExportError && err.kind === 'trace-found' && err.details.some((d) => /absolute local path: \/home\/bob\/tide\\_notes/.test(d)),
+  );
+});

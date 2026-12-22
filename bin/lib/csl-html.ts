@@ -110,6 +110,35 @@ export function escapeLatexText(s: string): string {
   return s.replace(/[\\{}&%$#_~^]/g, (c) => LATEX_ESCAPES[c] ?? c);
 }
 
+// What a LaTeX writer prints for a character, as a control word. Pandoc
+// writes more of these than escapeLatexText does: it also escapes `<`, `>`,
+// `|` and `'` (in inline code) and prints a caret as `\^{}`.
+const LATEX_CONTROL_WORDS: Readonly<Record<string, string>> = {
+  textbackslash: '\\',
+  textasciitilde: '~',
+  textasciicircum: '^',
+  textless: '<',
+  textgreater: '>',
+  textbar: '|',
+  textquotesingle: "'",
+};
+
+// A control word ends at a letter's end, so `\textlessfoo` is another command.
+// The empty group a writer prints after one (`\textless{}`) goes with it, and
+// may be missing where a reader cut the text at the brace.
+const LATEX_ESCAPE = /\\(?:(textbackslash|textasciitilde|textasciicircum|textless|textgreater|textbar|textquotesingle)(?![A-Za-z])(?:\{\})?|(\^)(?:\{\})?|([{}&%$#_]))/g;
+
+/**
+ * Text as a LaTeX writer printed it, read back as typed: the inverse of
+ * escapeLatexText, and of the further escapes Pandoc's LaTeX writer makes.
+ * One pass, so the backslash of `\textbackslash{}` is not read again.
+ */
+export function latexUnescape(s: string): string {
+  return s.replace(LATEX_ESCAPE, (_m, word: string | undefined, caret: string | undefined, special: string | undefined) =>
+    word !== undefined ? LATEX_CONTROL_WORDS[word]! : (caret ?? special)!,
+  );
+}
+
 // Characters that would change the meaning of Markdown text.
 function escapeMarkdown(s: string): string {
   return s.replace(/([\\`*])/g, '\\$1').replace(/</g, '&lt;');

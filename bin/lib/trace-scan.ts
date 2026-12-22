@@ -19,6 +19,7 @@ import { readFileGuarded } from './atomic-write.js';
 import { pathToFileURL } from 'node:url';
 import JSZip from 'jszip';
 import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFStream, PDFString } from 'pdf-lib';
+import { decodeEntities, latexUnescape } from './csl-html.js';
 import { realPath } from './paths.js';
 import { DATA_MARKER, PAPER_PATH, PATH_TAIL, shorten, TOOL_NAME, type Pattern } from './pensmith-marks.js';
 
@@ -136,11 +137,20 @@ function prepare(ctx: TraceScanContext): Prepared {
   };
 }
 
-function excused(match: string, kind: Pattern['kind'], prep: Prepared, strict: boolean): boolean {
-  if (strict || kind === 'mark') return false;
-  const m = comparable(match);
-  if (prep.author !== null && prep.author.includes(m)) return true;
-  return kind === 'word' && prep.bibliographic !== null && prep.bibliographic.includes(m);
+/**
+ * A match may be excused when the author's text holds it. The exported file
+ * writes text in its format's escaping (`deep\_learning` in LaTeX,
+ * `&lt;user&gt;` in a docx), so a match is also read back as typed before it
+ * is looked up. Both readings are tried, since the author may have typed the
+ * escape too.
+ */
+function excused(match: string, kind: Pattern['kind'], prep: Prepared, opts: ScanOptions): boolean {
+  if (opts.strict || kind === 'mark') return false;
+  return [...new Set([match, opts.unescape?.(match) ?? match])].some((text) => {
+    const m = comparable(text);
+    if (prep.author !== null && prep.author.includes(m)) return true;
+    return kind === 'word' && prep.bibliographic !== null && prep.bibliographic.includes(m);
+  });
 }
 
 // A character that continues a file or folder name, or a host name before a path.
@@ -190,23 +200,27 @@ export function scanText(
 interface ScanOptions {
   strict?: boolean;
   extra?: readonly Pattern[];
+  /**
+   * Reads text back as typed when the file's format escapes it. The excuse
+   * uses it on a match, and a path of this machine is looked for in the text
+   * as written and as read back, so an escape never hides one.
+   */
+  unescape?: (text: string) => string;
 }
 
 function scanPrepared(text: string, prep: Prepared, opts: ScanOptions = {}): Array<{ what: string; match: string }> {
   const found: Array<{ what: string; match: string }> = [];
-  const strict = opts.strict === true;
   // Every pattern has the g flag; matchAll iterates its own copy of the regex.
   for (const p of opts.extra ? [...BASE_PATTERNS, ...opts.extra] : BASE_PATTERNS) {
     for (const m of text.matchAll(p.re)) {
-      if (!excused(m[0], p.kind, prep, strict)) found.push({ what: p.what, match: shorten(m[0]) });
+      if (!excused(m[0], p.kind, prep, opts)) found.push({ what: p.what, match: shorten(m[0]) });
     }
   }
   const caseless = process.platform === 'win32';
-  const hay = caseless ? text.toLowerCase() : text;
+  const hays = [...new Set([text, opts.unescape?.(text) ?? text])].map((t) => (caseless ? t.toLowerCase() : t));
   for (const needle of prep.needles) {
-    if (containsPath(hay, caseless ? needle.toLowerCase() : needle)) {
-      found.push({ what: 'local path of this machine', match: shorten(needle) });
-    }
+    const n = caseless ? needle.toLowerCase() : needle;
+    if (hays.some((hay) => containsPath(hay, n))) found.push({ what: 'local path of this machine', match: shorten(needle) });
   }
   return found;
 }
@@ -245,7 +259,8 @@ async function scanDocx(buf: Buffer, file: string, prep: Prepared): Promise<Trac
     if (/custom-properties/i.test(text) && /\.rels$|\[Content_Types\]\.xml$/.test(name)) {
       findings.push({ file, part: name, what: 'custom document properties', match: 'custom-properties' });
     }
-    for (const f of scanPrepared(text, prep, { strict: !AUTHOR_DOCX_PART.test(name) })) {
+    // Only an author part can excuse a path, but a path of this machine is looked for in every part's typed reading.
+    for (const f of scanPrepared(text, prep, { strict: !AUTHOR_DOCX_PART.test(name), unescape: decodeEntities })) {
       findings.push({ file, part: name, ...f });
     }
   }
@@ -303,7 +318,7 @@ export async function scanExportBuffer(
   const prep = prepare(ctx);
   if (format === 'docx') return scanDocx(buf, file, prep);
   if (format === 'pdf') return scanPdf(buf, file, prep);
-  return scanPrepared(buf.toString('utf8'), prep).map((f) => ({ file, ...f }));
+  return scanPrepared(buf.toString('utf8'), prep, format === 'latex' ? { unescape: latexUnescape } : {}).map((f) => ({ file, ...f }));
 }
 
 /** Scan one exported file. An empty result means it may ship. */

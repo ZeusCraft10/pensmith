@@ -14,7 +14,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import JSZip from 'jszip';
 import { PDFDocument, PDFName } from 'pdf-lib';
-import { scanExportFile, scanText } from '../bin/lib/trace-scan.js';
+import { scanExportBuffer, scanExportFile, scanText } from '../bin/lib/trace-scan.js';
+import { escapeLatexText, latexUnescape } from '../bin/lib/csl-html.js';
 import { pandocLikeDocx } from './lib/docx-fixture.js';
 import { FENCE_OPEN } from './lib/fence.js';
 
@@ -175,4 +176,98 @@ test("done: a compiled draft holding one of pensmith's marks is refused before t
   assert.doesNotMatch(out, /"pending"|plagiarism/i, 'no audit ran and nothing was asked');
   assert.ok(!existsSync(join(root, '.paper', 'gates', 'export.json')), 'no confirmation is kept');
   nothingExported(root);
+});
+
+// The author's own paths. The exported file writes them in its format's
+// escaping (`deep\_learning` in LaTeX, `&lt;user&gt;` in a docx), so the
+// scan must read them back before it asks whether the author typed them.
+const PATHS_PROSE =
+  'Barrages change estuaries [@alpha2019]. During training, checkpoints are written to /tmp/run_01/ckpt and the logs to /home/alice/deep_learning/logs for later analysis.';
+const PATHS_CODE =
+  "Barrages change estuaries [@alpha2019]. We cached the features in `/tmp/feature_cache/train.npy` before training, and each user's checkpoints were written under `/home/<user>/runs/exp_01`.";
+const AUTHOR_PATHS = `${PATHS_PROSE}\n\n${PATHS_CODE}\n`;
+const TEX_PATHS = [
+  'Barrages change estuaries (Alpha, 2019). During training, checkpoints are written to /tmp/run\\_01/ckpt and the logs to /home/alice/deep\\_learning/logs for later analysis.',
+  "We cached the features in \\texttt{/tmp/feature\\_cache/train.npy} before training, and each user\\textquotesingle{}s checkpoints were written under \\texttt{/home/\\textless{}user\\textgreater{}/runs/exp\\_01}.",
+  '',
+].join('\n\n');
+
+async function scanTex(tex: string, ctx: Parameters<typeof scanExportBuffer>[3]) {
+  return scanExportBuffer(Buffer.from(tex), 'DRAFT.tex', 'latex', ctx);
+}
+
+test('scanner: a path the author typed is the author\'s in a .tex, where the writer escaped its underscores and angle brackets', async () => {
+  const found = await scanTex(TEX_PATHS, { authorText: AUTHOR_PATHS });
+  assert.deepEqual(found, []);
+});
+
+test('scanner: a path the author did not type is still a trace in a .tex', async () => {
+  const found = await scanTex(TEX_PATHS, { authorText: 'Barrages change estuaries [@alpha2019].\n' });
+  const matches = found.filter((f) => f.what === 'absolute local path').map((f) => f.match);
+  assert.ok(matches.some((m) => m.startsWith('/tmp/run\\_01/ckpt')), JSON.stringify(found));
+  assert.ok(matches.some((m) => m.startsWith('/home/alice/deep\\_learning/logs')), JSON.stringify(found));
+  assert.ok(matches.some((m) => m.startsWith('/tmp/feature\\_cache/train.npy')), JSON.stringify(found));
+  assert.ok(matches.some((m) => m.startsWith('/home/\\textless')), JSON.stringify(found));
+  // A path of another shape than the author's is not excused by the unescaping.
+  const other = await scanTex('see /home/alice/other\\_dir/x', { authorText: AUTHOR_PATHS });
+  assert.equal(other.length, 1, JSON.stringify(other));
+});
+
+test('scanner: a path the author escaped by hand in the manuscript is still the author\'s in a .tex', async () => {
+  const text = 'checkpoints are written to /tmp/run\\_01/ckpt for later analysis';
+  assert.deepEqual(await scanTex(text, { authorText: text }), []);
+});
+
+test('scanner: a path of this machine is a trace in a .tex, though the author typed it and the writer escaped it', async () => {
+  const author = 'The logs are in /home/alice/deep_learning/logs and /home/al_ice/deep_learning.';
+  const tex = 'The logs are in /home/alice/deep\\_learning/logs and /home/al\\_ice/deep\\_learning.';
+  const alice = await scanTex(tex, { authorText: author, sensitivePaths: ['/home/alice'] });
+  assert.ok(alice.some((f) => f.what === 'local path of this machine'), JSON.stringify(alice));
+  // A folder whose own name has an underscore is written escaped in the file.
+  const underscore = await scanTex('The logs are in /home/al\\_ice/deep\\_learning.', {
+    authorText: 'The logs are in /home/al_ice/deep_learning.',
+    sensitivePaths: ['/home/al_ice'],
+  });
+  assert.ok(underscore.some((f) => f.what === 'local path of this machine'), JSON.stringify(underscore));
+});
+
+test('scanner: a path the author typed is the author\'s in a docx body, and a docx property never borrows the author\'s words', async () => {
+  const file = tmp('paths.docx');
+  await pandocLikeDocx(file, '/home/someone');
+  const zip = await JSZip.loadAsync(readFileSync(file));
+  zip.file(
+    'word/document.xml',
+    '<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="w"><w:body><w:p><w:r><w:t>/tmp/run_01/ckpt</w:t></w:r></w:p>' +
+      '<w:p><w:r><w:rPr><w:rStyle w:val="VerbatimChar"/></w:rPr><w:t>/home/&lt;user&gt;/runs/exp_01</w:t></w:r></w:p></w:body></w:document>',
+  );
+  zip.file('docProps/custom.xml', '<?xml version="1.0" encoding="UTF-8"?><Properties></Properties>');
+  zip.file('docProps/core.xml', '<?xml version="1.0" encoding="UTF-8"?><cp:coreProperties xmlns:cp="x" xmlns:dc="y"><dc:title>/home/&lt;user&gt;/runs</dc:title></cp:coreProperties>');
+  const bytes = await zip.generateAsync({ type: 'nodebuffer' });
+  const found = await scanExportBuffer(bytes, 'DRAFT.docx', 'docx', { authorText: AUTHOR_PATHS });
+  assert.deepEqual(
+    found.filter((f) => f.part === 'word/document.xml'),
+    [],
+    JSON.stringify(found),
+  );
+  // core.xml is a strict part: its path is found whatever the author typed.
+  assert.ok(
+    found.some((f) => f.part === 'docProps/core.xml' && f.what === 'absolute local path' && /\/home\/&lt;user/.test(f.match)),
+    JSON.stringify(found),
+  );
+  // The body of a docx whose author typed no such path keeps its findings.
+  const strange = await scanExportBuffer(bytes, 'DRAFT.docx', 'docx', { authorText: 'Barrages change estuaries.\n' });
+  assert.ok(strange.some((f) => f.part === 'word/document.xml' && f.what === 'absolute local path'), JSON.stringify(strange));
+  // A path of this machine in the body is a trace though the author typed it.
+  const sensitive = await scanExportBuffer(bytes, 'DRAFT.docx', 'docx', { authorText: AUTHOR_PATHS, sensitivePaths: ['/tmp/run_01'] });
+  assert.ok(sensitive.some((f) => f.part === 'word/document.xml' && f.what === 'local path of this machine'), JSON.stringify(sensitive));
+});
+
+test('latexUnescape: reads back what the offline writer and Pandoc escape', () => {
+  const plain = String.raw`a\b {c} & 100% $5 #1 x_y ~ ^ end`;
+  assert.equal(latexUnescape(escapeLatexText(plain)), plain);
+  assert.equal(latexUnescape(String.raw`/home/\textless{}user\textgreater{}/a\textbar{}b\^{}c\textquotesingle{}d`), "/home/<user>/a|b^c'd");
+  // A match cut at the brace of `\textless{}` still reads.
+  assert.equal(latexUnescape(String.raw`/home/\textless`), '/home/<');
+  // A command that only starts like an escape is left as written.
+  assert.equal(latexUnescape(String.raw`\textlessfoo \texttt`), String.raw`\textlessfoo \texttt`);
 });
