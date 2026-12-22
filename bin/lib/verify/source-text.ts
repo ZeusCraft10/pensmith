@@ -25,7 +25,7 @@
 // still read, and the caller says the PDF was not confirmed.
 
 import { fetch as httpFetch, ResponseTooLargeError, SsrfBlockedError, type SsrfBlockReason } from '../http.js';
-import { extractPdfText, isImageOnlyText, MAX_PDF_BYTES } from '../pdf-text.js';
+import { extractPdfText, isImageOnlyText, MAX_PDF_BYTES, PDF_DOWNLOAD_TOTAL_MS } from '../pdf-text.js';
 import { lookupOaPdfs as openAlexPdfs } from '../sources/openalex.js';
 import { lookupOaPdfs as unpaywallPdfs } from '../sources/unpaywall.js';
 import { contactEmail, unavailableDetail, type OaPdfAnswer } from '../sources/work-record.js';
@@ -81,6 +81,7 @@ async function fetchPdf(url: string): Promise<{ bytes: Buffer } | { reason: stri
         noCache: true,
         // A PDF past the extraction limit is refused while it downloads.
         maxBodyBytes: MAX_PDF_BYTES,
+        totalTimeoutMs: PDF_DOWNLOAD_TOTAL_MS,
         headers: { accept: 'application/pdf,*/*;q=0.5' },
       });
     } catch (err) {

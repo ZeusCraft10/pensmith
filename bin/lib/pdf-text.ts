@@ -61,6 +61,8 @@ const IMAGE_ONLY_TEXT_THRESHOLD = 50;
  * Exported so the test scaffold can construct an over-cap buffer without hard-coding the value.
  */
 export const MAX_PDF_BYTES = 50 * 1024 * 1024; // 50 MB
+/** How long a PDF may take to download in all (http.ts's default total is four times the per-attempt timeout, 2 minutes). */
+export const PDF_DOWNLOAD_TOTAL_MS = 5 * 60 * 1000;
 
 /**
  * Wall-clock timeout for the pdf-parse call in milliseconds (30 s). If the parse does not
