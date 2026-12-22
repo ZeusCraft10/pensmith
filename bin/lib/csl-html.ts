@@ -122,13 +122,21 @@ const LATEX_CONTROL_WORDS: Readonly<Record<string, string>> = {
   textbar: '|',
   textquotesingle: "'",
 };
+const LATEX_WORDS = Object.keys(LATEX_CONTROL_WORDS).join('|');
+
+// After a control word TeX skips the blanks that follow it, and the end of the
+// line it is on, but not a blank line: that one is a paragraph break.
+const AFTER_CONTROL_WORD = String.raw`[ \t]*(?:\r?\n[ \t]*)?`;
 
 // A control word ends where its letters end, so `\textlessfoo` is another
 // command. A writer follows one with an empty group (`\textless{}`), or, before
-// a letter, with the space that ends the word (`a\textbar b`). Neither is text.
-// The group may be missing where a reader cut the text at the brace.
-const LATEX_ESCAPE =
-  /\\(?:(textbackslash|textasciitilde|textasciicircum|textless|textgreater|textbar|textquotesingle)(?![A-Za-z])(?:\{\}|\s*)|(\^)(?:\{\})?|([{}&%$#_]))/g;
+// a letter, with the blanks that end the word (`a\textbar b`). Neither is text.
+// The group may be missing where a reader cut the text at the brace. Pandoc
+// also writes a bracket as `{[}` or `{]}`, so that it never opens an argument.
+const LATEX_ESCAPE = new RegExp(
+  String.raw`\\(?:(${LATEX_WORDS})(?![A-Za-z])(?:\{\}|${AFTER_CONTROL_WORD})|(\^)(?:\{\})?|([{}&%$#_]))|\{([\[\]])\}`,
+  'g',
+);
 
 /**
  * Text as a LaTeX writer printed it, read back as typed: the inverse of
@@ -136,9 +144,42 @@ const LATEX_ESCAPE =
  * One pass, so the backslash of `\textbackslash{}` is not read again.
  */
 export function latexUnescape(s: string): string {
-  return s.replace(LATEX_ESCAPE, (_m, word: string | undefined, caret: string | undefined, special: string | undefined) =>
-    word !== undefined ? LATEX_CONTROL_WORDS[word]! : (caret ?? special)!,
+  return s.replace(
+    LATEX_ESCAPE,
+    (_m, word: string | undefined, caret: string | undefined, special: string | undefined, bracket: string | undefined) =>
+      word !== undefined ? LATEX_CONTROL_WORDS[word]! : (caret ?? special ?? bracket)!,
   );
+}
+
+/**
+ * A wider reading than latexUnescape, for a search and never for an excuse: it
+ * also reads `''`, which Pandoc writes for a `"` in prose and for nothing
+ * else, though two typed apostrophes are `''` too.
+ */
+export function latexUnescapeLoosely(s: string): string {
+  return latexUnescape(s).replace(/''/g, '"');
+}
+
+const ENDS_IN_CONTROL_WORD = new RegExp(String.raw`\\(?:${LATEX_WORDS}|\^)$`);
+// The end of a long path is all that is looked at: room for the longest control word and its backslash.
+const LONGEST_ESCAPE = 24;
+const BRACKET_GROUP = /\{[\[\]]\}/y;
+const WORD_END = new RegExp(String.raw`\{\}|${AFTER_CONTROL_WORD}`, 'y');
+
+/**
+ * How many characters at `text[at]` belong to the escape that `read` ends in.
+ * A pattern for a path stops at a brace and at a blank, and those characters
+ * are part of an escape, not the end of the path: the `{}` or the blanks after
+ * a control word (`\textless{}`, `a\textbar b`), and a bracket written
+ * `{[}`. 0 when the path really ends there.
+ */
+export function latexEscapeGap(read: string, text: string, at: number): number {
+  BRACKET_GROUP.lastIndex = at;
+  const bracket = BRACKET_GROUP.exec(text);
+  if (bracket) return bracket[0].length;
+  if (!ENDS_IN_CONTROL_WORD.test(read.slice(-LONGEST_ESCAPE))) return 0;
+  WORD_END.lastIndex = at;
+  return WORD_END.exec(text)?.[0].length ?? 0;
 }
 
 // Characters that would change the meaning of Markdown text.

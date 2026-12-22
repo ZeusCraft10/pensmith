@@ -19,7 +19,7 @@ import { readFileGuarded } from './atomic-write.js';
 import { pathToFileURL } from 'node:url';
 import JSZip from 'jszip';
 import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFStream, PDFString } from 'pdf-lib';
-import { decodeEntities, latexUnescape } from './csl-html.js';
+import { decodeEntities, latexEscapeGap, latexUnescape, latexUnescapeLoosely } from './csl-html.js';
 import { realPath } from './paths.js';
 import { DATA_MARKER, PAPER_PATH, PATH_TAIL, shorten, TOOL_NAME, type Pattern } from './pensmith-marks.js';
 
@@ -142,15 +142,35 @@ function prepare(ctx: TraceScanContext): Prepared {
  * writes text in its format's escaping (`deep\_learning` in LaTeX,
  * `&lt;user&gt;` in a docx), so a match is also read back as typed before it
  * is looked up. Both readings are tried, since the author may have typed the
- * escape too.
+ * escape too. `read` is the whole path as written (see wholePath).
  */
-function excused(match: string, kind: Pattern['kind'], prep: Prepared, opts: ScanOptions): boolean {
+function excused(read: string, kind: Pattern['kind'], prep: Prepared, opts: ScanOptions): boolean {
   if (opts.strict || kind === 'mark') return false;
-  return [...new Set([match, opts.unescape?.(match) ?? match])].some((text) => {
+  return [...new Set([read, opts.unescape?.(read) ?? read])].some((text) => {
     const m = comparable(text);
     if (prep.author !== null && prep.author.includes(m)) return true;
     return kind === 'word' && prep.bibliographic !== null && prep.bibliographic.includes(m);
   });
+}
+
+const PATH_RUN = new RegExp(PATH_TAIL, 'y');
+
+/**
+ * The match with the rest of the path that an escape cut off. A pattern for a
+ * path stops at a brace and at a blank, so `/home/\textless{}bob` is read as
+ * `/home/\textless`, which is the author's whenever they typed `/home/<`.
+ * What is compared with the author's text is the whole path.
+ */
+function wholePath(text: string, m: RegExpMatchArray, gap: NonNullable<ScanOptions['escapeGap']>): string {
+  let read = m[0];
+  let end = m.index! + read.length;
+  for (let n = gap(read, text, end); n > 0; n = gap(read, text, end)) {
+    PATH_RUN.lastIndex = end + n;
+    const run = PATH_RUN.exec(text)?.[0] ?? '';
+    read += text.slice(end, end + n) + run;
+    end += n + run.length;
+  }
+  return read;
 }
 
 // A character that continues a file or folder name, or a host name before a path.
@@ -206,6 +226,18 @@ interface ScanOptions {
    * as written and as read back, so an escape never hides one.
    */
   unescape?: (text: string) => string;
+  /** A wider reading for the search for a path of this machine only, which it can never excuse. */
+  searchAlso?: (text: string) => string;
+  /**
+   * How many characters at `text[at]` the escape that `read` ends in still
+   * claims, where a pattern for a path stopped inside it (see latexEscapeGap).
+   */
+  escapeGap?: (read: string, text: string, at: number) => number;
+}
+
+/** Every run of whitespace as one space: a writer wraps its lines, and may do so inside a path. */
+function flat(s: string): string {
+  return s.replace(/\s+/g, ' ');
 }
 
 function scanPrepared(text: string, prep: Prepared, opts: ScanOptions = {}): Array<{ what: string; match: string }> {
@@ -213,14 +245,22 @@ function scanPrepared(text: string, prep: Prepared, opts: ScanOptions = {}): Arr
   // Every pattern has the g flag; matchAll iterates its own copy of the regex.
   for (const p of opts.extra ? [...BASE_PATTERNS, ...opts.extra] : BASE_PATTERNS) {
     for (const m of text.matchAll(p.re)) {
-      if (!excused(m[0], p.kind, prep, opts)) found.push({ what: p.what, match: shorten(m[0]) });
+      const read = p.kind === 'path' && opts.escapeGap ? wholePath(text, m, opts.escapeGap) : m[0];
+      if (!excused(read, p.kind, prep, opts)) found.push({ what: p.what, match: shorten(m[0]) });
     }
   }
   const caseless = process.platform === 'win32';
-  const hays = [...new Set([text, opts.unescape?.(text) ?? text])].map((t) => (caseless ? t.toLowerCase() : t));
+  const fold = (s: string): string => (caseless ? s.toLowerCase() : s);
+  const readings = [...new Set([text, opts.unescape?.(text) ?? text, opts.searchAlso?.(text) ?? text])].map(fold);
+  let wrapped: string[] | null = null;
   for (const needle of prep.needles) {
-    const n = caseless ? needle.toLowerCase() : needle;
-    if (hays.some((hay) => containsPath(hay, n))) found.push({ what: 'local path of this machine', match: shorten(needle) });
+    const n = fold(needle);
+    // A name with a space in it can be wrapped at the space, so each reading is also looked at with its lines joined.
+    const spaced = /\s/.test(n);
+    if (spaced) wrapped ??= readings.map(flat);
+    if (readings.some((r) => containsPath(r, n)) || (spaced && wrapped!.some((r) => containsPath(r, flat(n))))) {
+      found.push({ what: 'local path of this machine', match: shorten(needle) });
+    }
   }
   return found;
 }
@@ -318,7 +358,7 @@ export async function scanExportBuffer(
   const prep = prepare(ctx);
   if (format === 'docx') return scanDocx(buf, file, prep);
   if (format === 'pdf') return scanPdf(buf, file, prep);
-  return scanPrepared(buf.toString('utf8'), prep, format === 'latex' ? { unescape: latexUnescape } : {}).map((f) => ({ file, ...f }));
+  return scanPrepared(buf.toString('utf8'), prep, format === 'latex' ? { unescape: latexUnescape, searchAlso: latexUnescapeLoosely, escapeGap: latexEscapeGap } : {}).map((f) => ({ file, ...f }));
 }
 
 /** Scan one exported file. An empty result means it may ship. */

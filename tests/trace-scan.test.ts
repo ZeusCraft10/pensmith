@@ -15,7 +15,7 @@ import { join } from 'node:path';
 import JSZip from 'jszip';
 import { PDFDocument, PDFName } from 'pdf-lib';
 import { scanExportBuffer, scanExportFile, scanText } from '../bin/lib/trace-scan.js';
-import { escapeLatexText, latexUnescape } from '../bin/lib/csl-html.js';
+import { escapeLatexText, latexUnescape, latexUnescapeLoosely } from '../bin/lib/csl-html.js';
 import { pandocLikeDocx } from './lib/docx-fixture.js';
 import { FENCE_OPEN } from './lib/fence.js';
 
@@ -281,4 +281,101 @@ test('latexUnescape: reads back what the offline writer and Pandoc escape', () =
   assert.equal(latexUnescape(String.raw`/home/\textless`), '/home/<');
   // A command that only starts like an escape is left as written.
   assert.equal(latexUnescape(String.raw`\textlessfoo \texttt`), String.raw`\textlessfoo \texttt`);
+});
+
+// A writer wraps its lines. A path of this machine with a space in its name can
+// be broken at that space, and the file then names it across a line break.
+test('scanner: a path of this machine that the writer wrapped at its space is still found, escaped or not', async () => {
+  const sensitive = await scanTex('We keep xxxxxx the logs of every run made for the paper in /home/a\\_b\nc/x here.\n', {
+    authorText: 'We keep xxxxxx the logs of every run made for the paper in /home/a_b c/x here.\n',
+    sensitivePaths: ['/home/a_b c'],
+  });
+  assert.ok(sensitive.some((f) => f.what === 'local path of this machine'), JSON.stringify(sensitive));
+  // The same with nothing to escape, and in a format that reads nothing back.
+  for (const [format, file] of [['latex', 'D.tex'], ['md', 'D.md']] as const) {
+    const plain = await scanExportBuffer(Buffer.from('We keep the logs in /home/ab\nc/x here.\n'), file, format, {
+      authorText: 'We keep the logs in /home/ab c/x here.\n',
+      sensitivePaths: ['/home/ab c'],
+    });
+    assert.ok(plain.some((f) => f.what === 'local path of this machine'), `${format}: ${JSON.stringify(plain)}`);
+  }
+  // A folder that only starts like it, or a wrap in another place, is not that path.
+  const other = await scanTex('We keep the logs in /home/a\\_b\nd/x here, and the rest in /home/a\\_bc\nc/y.\n', {
+    authorText: 'We keep the logs in /home/a_b d/x here, and the rest in /home/a_bc c/y.\n',
+    sensitivePaths: ['/home/a_b c'],
+  });
+  assert.deepEqual(other.filter((f) => f.what === 'local path of this machine'), [], JSON.stringify(other));
+});
+
+// A pattern for a path stops at a brace, and at the space that ends a bare
+// control word. The path goes on past both, so the whole path is what the
+// author's text must hold, not the part before the cut.
+test('scanner: a path cut inside an escape is excused only when the author typed all of it', async () => {
+  const author = 'We wrote under `/home/<user>/runs`.\n';
+  // The first part of a cited work's path is the author's; the rest is not.
+  const brace = await scanTex('\\texttt{/home/\\textless{}bob\\textgreater{}/private\\_keys}\n', { authorText: author });
+  assert.ok(brace.some((f) => f.what === 'absolute local path'), JSON.stringify(brace));
+  const bare = await scanTex('in /home/a\\textasciitilde bob/secret and more\n', { authorText: 'in /home/a~b/logs and more\n' });
+  assert.ok(bare.some((f) => f.what === 'absolute local path'), JSON.stringify(bare));
+  // Controls: the author typed all of it, so it is excused (a wrapped line included).
+  assert.deepEqual(
+    await scanTex('\\texttt{/home/\\textless{}bob\\textgreater{}/private\\_keys}\n', { authorText: 'Keys live in `/home/<bob>/private_keys`.\n' }),
+    [],
+  );
+  assert.deepEqual(
+    await scanTex('in /home/a\\textasciitilde bob/secret and more\n', { authorText: 'in /home/a~bob/secret and more\n' }),
+    [],
+  );
+  assert.deepEqual(
+    await scanTex('\\texttt{/home/\\textless{}user\\textgreater{}/runs/exp\\_01}.\n', { authorText: 'under `/home/<user>/runs/exp_01`.\n' }),
+    [],
+  );
+  assert.deepEqual(
+    await scanTex('in /home/a\\textbar\nb/secret and more\n', { authorText: 'in /home/a|b/secret and more\n' }),
+    [],
+  );
+});
+
+test('scanner: a path of this machine holding a bracket or a quotation mark is found in the .tex Pandoc writes', async () => {
+  // Pandoc writes `[` as `{[}`, `]` as `{]}`, and a `"` in prose as `''`.
+  const bracket = await scanTex('We keep the logs in /home/a{[}1{]}/x here.\n', {
+    authorText: 'We keep the logs in /home/a[1]/x here.\n',
+    sensitivePaths: ['/home/a[1]'],
+  });
+  assert.ok(bracket.some((f) => f.what === 'local path of this machine'), JSON.stringify(bracket));
+  const quote = await scanTex("We keep the logs in /home/a''b/x here.\n", {
+    authorText: 'We keep the logs in /home/a"b/x here.\n',
+    sensitivePaths: ['/home/a"b'],
+  });
+  assert.ok(quote.some((f) => f.what === 'local path of this machine'), JSON.stringify(quote));
+  // Two apostrophes the author typed are still found as typed.
+  const typed = await scanTex("We keep the logs in /home/a''b/x here.\n", {
+    authorText: "We keep the logs in /home/a''b/x here.\n",
+    sensitivePaths: ["/home/a''b"],
+  });
+  assert.ok(typed.some((f) => f.what === 'local path of this machine'), JSON.stringify(typed));
+});
+
+test('latexUnescape: a bracket is read back, and two apostrophes only by the wider reading', () => {
+  assert.equal(latexUnescape('/home/a{[}1{]}/x'), '/home/a[1]/x');
+  // The inverse of escapeLatexText holds for text that looks like Pandoc's bracket.
+  for (const typed of ["it's {[}x{]} and ''", 'a{[}b']) assert.equal(latexUnescape(escapeLatexText(typed)), typed);
+  assert.equal(latexUnescape("a''b"), "a''b");
+  assert.equal(latexUnescapeLoosely("a''b {[}1{]}"), 'a"b [1]');
+});
+
+test('scanner: a bracket in a path cut inside its escape is excused only when the author typed all of it', async () => {
+  const cited = 'in /home/a{[}1{]}/secret and more\n';
+  const found = await scanTex(cited, { authorText: 'in /home/a[1]/x and more\n' });
+  assert.ok(found.some((f) => f.what === 'absolute local path'), JSON.stringify(found));
+  assert.deepEqual(await scanTex(cited, { authorText: 'in /home/a[1]/secret and more\n' }), []);
+});
+
+test('latexUnescape: the one space that ends a bare control word is not a paragraph break', () => {
+  assert.equal(latexUnescape('a\\textbar b'), 'a|b');
+  assert.equal(latexUnescape('a\\textbar\nb'), 'a|b');
+  assert.equal(latexUnescape('a\\textbar \n  b'), 'a|b');
+  // A blank line after the word is the writer's paragraph break, and stays one.
+  assert.equal(latexUnescape('a\\textbar\n\nb'), 'a|\nb');
+  assert.equal(latexUnescape('a\\textbar\n\n\n\nb'), 'a|\n\n\nb');
 });

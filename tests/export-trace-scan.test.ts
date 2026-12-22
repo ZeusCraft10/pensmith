@@ -9,12 +9,13 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, readFileSync, existsSync, readdirSync } from 'node:fs';
 import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import JSZip from 'jszip';
 import { PDFDocument, PDFName, PDFString } from 'pdf-lib';
-import { scanExportFile } from '../bin/lib/trace-scan.js';
+import { scanExportBuffer, scanExportFile } from '../bin/lib/trace-scan.js';
 import { pandocLikeDocx } from './lib/docx-fixture.js';
 import { exportDraft, zeroTracePatch, zeroTracePdf, ExportError } from '../bin/lib/exporter.js';
 import { compiledPaper, needsTool, runCli } from './lib/export-fixture.js';
@@ -203,4 +204,33 @@ test('the offline LaTeX writer keeps the paths the author typed, and still refus
     exportDraft({ inputPath: join(root, '.paper', 'DRAFT.md'), format: 'latex', paperRoot: root, pandocPresent: false }),
     (err: unknown) => err instanceof ExportError && err.kind === 'trace-found' && err.details.some((d) => /absolute local path: \/home\/bob\/tide\\_notes/.test(d)),
   );
+});
+
+test('done --format latex still refuses a path that a cited work carries, with Pandoc', async (t) => {
+  const pandoc = needsTool('pandoc');
+  if (pandoc.skip) return t.skip(pandoc.skip);
+  // The path is in the reference list, which the author never typed, and Pandoc escapes its underscore.
+  const bib =
+    '@article{bob2020, author = {Bob, Bo}, title = {Notes kept in /home/bob/tide_notes/x.txt}, journal = {K}, year = {2020}, doi = {10.0000/export-fixture-bob2020}}\n';
+  const root = await compiledPaper({
+    bib,
+    sections: [{ slug: 'intro', title: 'Introduction', draft: 'Barrages change estuaries [@bob2020].\n', sources: ['bob2020'] }],
+  });
+  const r = runCli(['done', '--yolo', '--raw', '--no-score', '--format', 'latex'], root);
+  assert.equal(r.status, 2, `stdout=${r.stdout}\nstderr=${r.stderr}`);
+  assert.match(r.stdout + r.stderr, /absolute local path: \/home\/bob\/tide\\_notes/);
+  assert.ok(!existsSync(join(root, '.paper', 'export', 'DRAFT.tex')));
+});
+
+test('scanner: a path of this machine that Pandoc wrapped at its space is still found in its .tex', async (t) => {
+  const pandoc = needsTool('pandoc');
+  if (pandoc.skip) return t.skip(pandoc.skip);
+  // The part after the space is longer than a line, so Pandoc must break at the space.
+  const folder = `/home/a_b ${'c'.repeat(80)}`;
+  const md = `We keep the logs of every run made for the paper in ${folder}/x here.\n`;
+  const run = spawnSync('pandoc', ['-f', 'markdown', '-t', 'latex'], { input: md, encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /\/home\/a\\_b\nc{80}\/x/, 'the line breaks inside the path');
+  const found = await scanExportBuffer(Buffer.from(run.stdout), 'DRAFT.tex', 'latex', { authorText: md, sensitivePaths: [folder] });
+  assert.ok(found.some((f) => f.what === 'local path of this machine'), JSON.stringify(found));
 });
