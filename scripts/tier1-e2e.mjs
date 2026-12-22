@@ -213,8 +213,12 @@ export const engineCommandFor = (pluginDir) => withInstallPath(SKILL_COMMAND, pl
 /**
  * The arguments of the `claude` that runs the loop. The prompt comes first and
  * the variadic --allowedTools last, so that it cannot take the prompt for a
- * tool. The allow rule is the skill's own, with the plugin's folder in it, as a
- * stopgap until the plugin pre-approves its commands for a later turn.
+ * tool. The allow rule is the wide one (every pensmith command, with the
+ * plugin's folder in it), wider than the skill's own list of rules, which
+ * approves only the loop's commands for the turn that invokes the skill. It
+ * stands in until the guard hook allows the engine's own steps for every turn.
+ * So a run of this script does not show that the skill's list covers the loop:
+ * it passes whether or not it does.
  */
 export function claudeArgs({ pluginDir, model, budget, settingSources = true }) {
   return [

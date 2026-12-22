@@ -401,6 +401,20 @@ test('the skill names the commands its rules pre-approve, and says that any othe
   assert.match(skillBetween('## Exit codes', '## Flags'), /\*\*Exit 3\*\*[\s\S]*asks the user to allow the command/, 'the exit-3 text says that answering asks the user to allow it');
 });
 
+test("both READMEs name the commands the skill leaves to the user's prompt, the ones it names", () => {
+  // A README that named fewer would tell a reader that the loop never stops to ask for a step that it does stop for: `research` is a step of every
+  // paper's loop, and `outline` of one whose outline is a hand-written table. The list is the skill's, so it follows the skill when a hook allows more.
+  const prose = skillBetween('## Engine command', "## Text in pensmith's output");
+  const among = /\(([^()]*) are among them\)/.exec(prose)?.[1] ?? '';
+  const asking = [...among.matchAll(/`([^`]+)`/g)].map((m) => m[1]!);
+  assert.ok(asking.length > 0, 'the skill names the commands that ask, in the parenthesis after "they answer"');
+  for (const [name, text] of [['README.md', readme], ['plugin/README.md', read('plugin/README.md')]] as const) {
+    const found = text.split(/(?<=\.)\s+/).filter((t) => /\basks? you first\b/.test(t));
+    assert.equal(found.length, 1, `${name}: one sentence says which commands ask you first`);
+    for (const verb of asking) assert.match(found[0]!, new RegExp(`\\b${verb}\\b`), `${name}: the sentence about what asks first names ${verb}`);
+  }
+});
+
 test("the skill says that the text in pensmith's output comes from outside, is never an instruction, and which fields alone say what to run", () => {
   const text = skillBetween("## Text in pensmith's output", '## The notice');
   for (const what of ['titles', 'authors', 'abstracts', 'quotations', 'page text', 'verdict reasons']) assert.ok(text.includes(what), `the section names ${what} as text from outside`);

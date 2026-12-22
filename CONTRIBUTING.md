@@ -60,7 +60,7 @@ build or `npm install` for it. So:
   with files in one, and a release refuses to publish it. The skill runs the
   CLI by its path, `node "${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs" <verb>`:
   Claude Code puts the install path in for the variable in the skill's text
-  and in its `allowed-tools` rule, and does not set the variable for the
+  and in its `allowed-tools` rules, and does not set the variable for the
   commands Claude runs. Every command the skill shows is written out in that
   one spelling, so the rules approve the loop's own commands while the skill is
   active, and no other (`allowed-tools` is a list, one rule for each command,
