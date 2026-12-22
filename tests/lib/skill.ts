@@ -18,10 +18,9 @@ import { SKILL_COMMAND } from '../../scripts/skill-command.mjs';
 const SKILL_PATH = fileURLToPath(new URL('../../plugin/skills/pensmith/SKILL.md', import.meta.url));
 
 // The one spelling the skill runs the CLI by, the variable Claude Code
-// replaces with the plugin's install path, the allow rule built from them and
-// the way an install path is put in: one set of constants for the skill's tests
-// and the plugin smoke.
-export { PLUGIN_ROOT_VARIABLE, SKILL_ALLOW_RULE, SKILL_COMMAND, withInstallPath } from '../../scripts/skill-command.mjs';
+// replaces with the plugin's install path and the way an install path is put
+// in: one set of constants for the skill's tests and the plugin smoke.
+export { PLUGIN_ROOT_VARIABLE, SKILL_COMMAND, withInstallPath } from '../../scripts/skill-command.mjs';
 
 interface Skill {
   data: Record<string, unknown>;
@@ -53,6 +52,81 @@ export function parseFrontmatter(md: string, what = 'SKILL.md', fences: RegExp =
 }
 
 export const readSkill = (): Skill => parseFrontmatter(readFileSync(SKILL_PATH, 'utf8'));
+
+/**
+ * The rules of the skill's `allowed-tools`, one string each. They are a YAML
+ * list, one rule to a line: a rule cannot say "with no option", so each
+ * command the skill pre-approves is a rule of its own, and a one-line string
+ * of rules is refused here because it could hide a wider one.
+ */
+export function allowedRules(data: Record<string, unknown> = readSkill().data): string[] {
+  const rules = data['allowed-tools'];
+  assert.ok(Array.isArray(rules) && rules.length > 0, 'allowed-tools is a YAML list of rules, one to a line');
+  assert.ok(rules.every((r) => typeof r === 'string'), 'every rule of allowed-tools is a string');
+  return rules as string[];
+}
+
+/**
+ * The commands a shell would run for `command`: split at an operator that is
+ * not inside quotes (`&&`, `||`, `;`, `|`, `&` or a line break). Null where the
+ * command has a substitution or a redirection outside quotes, which no rule
+ * of the skill is read as approving.
+ */
+function simpleCommands(command: string): string[] | null {
+  const parts: string[] = [];
+  let part = '';
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i]!;
+    if (quote !== null) {
+      // A substitution still runs inside double quotes.
+      if (quote === '"' && (c === '`' || (c === '$' && command[i + 1] === '('))) return null;
+      if (c === '\\' && quote === '"') part += c + (command[++i] ?? '');
+      else {
+        part += c;
+        if (c === quote) quote = null;
+      }
+    } else if (c === '"' || c === "'") {
+      quote = c;
+      part += c;
+    } else if (c === '`' || c === '<' || c === '>' || (c === '$' && command[i + 1] === '(')) {
+      return null;
+    } else if (c === ';' || c === '|' || c === '&' || c === '\n') {
+      if (part.trim()) parts.push(part.trim());
+      part = '';
+      while (command[i + 1] === c && c !== '\n' && c !== ';') i++;
+    } else {
+      part += c;
+    }
+  }
+  if (quote !== null) return null;
+  if (part.trim()) parts.push(part.trim());
+  return parts;
+}
+
+/**
+ * Whether `rule`, a Bash rule of `allowed-tools`, approves `command`, as
+ * Claude Code's documentation says it matches: a rule with no wildcard
+ * approves exactly that command, and a trailing ` *` approves its words alone
+ * or followed by a space and anything more. A command that joins others with
+ * an operator is approved only if every one of them is (`safe *` does not
+ * approve `safe && other`), and one with a substitution or a redirection is
+ * not approved. This is the documented matching, held in code here, not
+ * Claude Code itself: the live check is the behaviour.
+ */
+export function ruleApproves(rule: string, command: string): boolean {
+  const pattern = /^Bash\(([\s\S]*)\)$/.exec(rule)?.[1];
+  assert.ok(pattern !== undefined, `a Bash rule, as Bash(<command>): ${rule}`);
+  const parts = simpleCommands(command);
+  if (parts === null || parts.length === 0) return false;
+  const matches = (part: string): boolean => {
+    if (!pattern.includes('*')) return part === pattern;
+    const words = pattern.endsWith(' *') ? pattern.slice(0, -2) : null;
+    if (words !== null && !words.includes('*')) return part === words || part.startsWith(`${words} `);
+    return new RegExp(`^${pattern.split('*').map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`).test(part);
+  };
+  return parts.every(matches);
+}
 
 /**
  * The text of every code span and every line of a fenced code block in `md`.

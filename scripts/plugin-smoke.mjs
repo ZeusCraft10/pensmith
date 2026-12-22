@@ -34,8 +34,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { parse as parseYaml } from 'yaml';
 import { assertBuilt, checkoutTree, filesUnder, git, payloadTree } from './release-tree.mjs';
-import { SKILL_ALLOW_RULE, SKILL_COMMAND, withInstallPath } from './skill-command.mjs';
+import { SKILL_COMMAND, withInstallPath } from './skill-command.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const pluginDir = path.join(repoRoot, 'plugin');
@@ -86,15 +87,25 @@ const hooksOf = (dir) => JSON.parse(readFileSync(path.join(dir, 'hooks', 'hooks.
 /**
  * Check that the command the installed skill runs prints the version. Claude
  * Code replaces ${CLAUDE_PLUGIN_ROOT} with the install path in the skill's
- * text and in its allowed-tools rule, and Claude runs that text with the Bash
- * tool, whose environment does not hold the variable.
+ * text and in its allowed-tools rules, and Claude runs that text with the Bash
+ * tool, whose environment does not hold the variable. The rules are a YAML
+ * list, one to a line, and each is for that one command: a rule for another
+ * script would approve a command the skill never tells Claude to run.
  */
 function checkSkillCommand(label, installPath) {
   const skill = readFileSync(path.join(installPath, 'skills', 'pensmith', 'SKILL.md'), 'utf8');
-  const rule = /^allowed-tools: (.+)$/m.exec(skill);
+  const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(skill);
+  let rules;
+  try {
+    rules = front === null ? undefined : parseYaml(front[1])['allowed-tools'];
+  } catch (err) {
+    rules = `the frontmatter does not parse: ${err.message}`;
+  }
   // The one constant the skill's tests read: a rule spelled any other way is
   // not the command the skill's text tells Claude to run.
-  check(`${label}: allowed-tools approves the one command the tests pin`, rule !== null && rule[1] === SKILL_ALLOW_RULE, rule ? rule[1] : skill.slice(0, 600));
+  const prefix = `Bash(${SKILL_COMMAND} `;
+  const forTheCommand = (rule) => typeof rule === 'string' && rule.startsWith(prefix) && rule.endsWith(')') && rule.length > prefix.length + 1;
+  check(`${label}: every allowed-tools rule is for the one command the skill runs`, Array.isArray(rules) && rules.length > 0 && rules.every(forTheCommand), JSON.stringify(rules) ?? skill.slice(0, 600));
   const command = withInstallPath(SKILL_COMMAND, installPath);
   const env = { ...process.env };
   delete env.CLAUDE_PLUGIN_ROOT;

@@ -147,6 +147,32 @@ test('the smoke accepts what Claude Code lists for this plugin: one skill, one a
   assert.equal(r.status, 1);
 });
 
+test('the smoke fails when a rule of the installed skill is for another command than the one the skill runs, or the rules are one line of text', POSIX_ONLY, (t) => {
+  // The release tree's skill is rewritten while the stand-in validates it, as the bin/ test adds its file: the smoke reads the rules of the
+  // skill it then installs. A second rule for another script approves a command the skill's text never tells Claude to run; the old single line of
+  // rules is a form Claude Code reads as one rule and the tests no longer read at all.
+  const dir = mkdtempSync(path.join(tmpdir(), 'pensmith-smoke-rewrite-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const rewrite = path.join(dir, 'rewrite.mjs');
+  writeFileSync(rewrite, [
+    "import { readFileSync, writeFileSync } from 'node:fs';",
+    "const file = `${process.argv[2]}/skills/pensmith/SKILL.md`;",
+    "const text = readFileSync(file, 'utf8');",
+    "const other = '  - Bash(node \"${CLAUDE_PLUGIN_ROOT}/dist/other.mjs\" status)\\n';",
+    "const oneLine = 'allowed-tools: Bash(node \"${CLAUDE_PLUGIN_ROOT}/dist/pensmith.mjs\" *)\\n';",
+    "const changed = process.argv[3] === 'other' ? text.replace('allowed-tools:\\n', `allowed-tools:\\n${other}`) : text.replace(/allowed-tools:\\n(  - .*\\n)+/, oneLine);",
+    "if (changed === text) throw new Error('the skill has no allowed-tools list to rewrite');",
+    'writeFileSync(file, changed);',
+    '',
+  ].join('\n'));
+  for (const how of ['other', 'one-line']) {
+    const r = runSmoke(t, `node "${rewrite}" "$3" ${how}`, DETAILS);
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /^FAIL the installed skill's command prints the version: every allowed-tools rule is for the one command the skill runs$/m, `${how}: ${r.stdout}${r.stderr}`);
+    assert.match(r.stdout, /^ok {3}exactly 1 skill$/m, 'the smoke must get as far as the skill check');
+  }
+});
+
 test('the smoke fails when the installed plugin has no agent, or another one', POSIX_ONLY, (t) => {
   for (const line of ['  Agents (0)', '  Agents (1)  drafter', '  Agents (2)  worker, drafter']) {
     const r = runSmoke(t, ':', DETAILS.replace('  Agents (1)  worker', line));

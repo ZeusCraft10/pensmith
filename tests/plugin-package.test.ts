@@ -29,13 +29,17 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { RUN_VERBS, type RunVerb } from '../bin/lib/actions/resolve.js';
+import { EnvelopeSchema } from '../bin/lib/actions/types.js';
+import { actionId } from '../bin/lib/paths.js';
 import { builtPluginFile } from './lib/built-plugin.js';
-import type { CliStreams } from './lib/cli-env.js';
+import { claudeCodeClis, type CliStreams } from './lib/cli-env.js';
 import { fileHashes, filesUnder, treeModes } from './lib/files.js';
 import { BARE_PENSMITH_COMMAND, hookInput, toolDecision, type HookRun } from './lib/hook.js';
 import { hookPayload } from './lib/hook-payload.js';
+import { JOURNEY } from './lib/paper-stages.js';
 import { requestHosts } from './lib/request-hosts.js';
-import { codeSpans, EXACT_FENCES, parseFrontmatter, PLUGIN_ROOT_VARIABLE, readSkill, SHORTHAND, SKILL_ALLOW_RULE, SKILL_COMMAND, skillCommands, skillVerbs, withInstallPath } from './lib/skill.js';
+import { allowedRules, codeSpans, EXACT_FENCES, parseFrontmatter, PLUGIN_ROOT_VARIABLE, readSkill, ruleApproves, SHORTHAND, SKILL_COMMAND, skillCommands, skillVerbs, withInstallPath } from './lib/skill.js';
 import { atLeast } from './lib/version-floor.js';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
@@ -346,14 +350,99 @@ test('the guard ships as code a user can read: not minified, under 32 KiB, and i
   assert.doesNotMatch(guard, /\brequire\s*\(|\bimport\s*\(|createRequire/, 'the guard loads a module at run time');
 });
 
-test('the skill runs the CLI by its path in one spelling, and allowed-tools approves that command and nothing wider', () => {
+/** `text` as a pattern that matches it and nothing else. */
+const literally = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * The steps the real bundle hands out as `run` actions inside Claude Code, in
+ * the papers of the journey's stages that give one: the verb and its
+ * arguments, as the skill is told to run them.
+ */
+async function stepsTheEngineHandsOut(): Promise<Array<{ verb: string; args: string[] }>> {
+  const { bundle } = claudeCodeClis();
+  const steps: Array<{ verb: string; args: string[] }> = [];
+  for (const stage of JOURNEY) {
+    if (!('run' in (stage.insideClaudeCode ?? stage.expects))) continue;
+    const r = bundle(await stage.build(), ['next', '--json', ...(stage.flags ?? [])], stage.env);
+    assert.equal(r.status, 0, `${stage.name}: ${r.stdout}${r.stderr}`);
+    const { action } = EnvelopeSchema.parse(JSON.parse(r.stdout));
+    assert.equal(action.type, 'run', `${stage.name}: ${r.stdout}`);
+    if (action.type === 'run') steps.push({ verb: action.verb, args: action.args });
+  }
+  return steps;
+}
+
+test('a rule of allowed-tools approves a command as Claude Code documents it: exactly, or with anything after a trailing " *", and never a joined or substituted command', () => {
+  // The helper the next test reads the skill's rules with: held to the documented matching, so that it cannot approve or refuse everything.
+  const rule = (words: string): string => `Bash(${SKILL_COMMAND} ${words})`;
+  const run = (words: string): string => `${SKILL_COMMAND} ${words}`;
+  assert.equal(ruleApproves(rule('status'), run('status')), true, 'a rule with no wildcard approves that command');
+  assert.equal(ruleApproves(rule('status'), run('status --yolo')), false, 'and no other: not the command with more words after it');
+  assert.equal(ruleApproves(rule('submit *'), run('submit')), true, 'a trailing " *" approves the words alone');
+  assert.equal(ruleApproves(rule('submit *'), run('submit abc-123')), true, 'and with more words after them');
+  assert.equal(ruleApproves(rule('submit *'), run("submit 'a b' --yolo")), true, 'whatever the words are');
+  assert.equal(ruleApproves(rule('submit *'), run('submitted abc')), false, 'but not a longer word: the space before the star is part of the rule');
+  assert.equal(ruleApproves(rule('submit *'), `node "${PLUGIN_ROOT_VARIABLE}/dist/other.mjs" submit abc`), false, '`node` with another script is another command');
+  assert.equal(ruleApproves(rule('submit *'), `${run('submit abc')} && ${run('done --yolo')}`), false, 'a command joined to another is approved only if both are');
+  assert.equal(ruleApproves(rule('submit *'), `${run('submit abc')} && ${run('submit def')}`), true, 'and is, if both are');
+  for (const joined of [`cd /tmp && ${run('submit abc')}`, `${run('submit abc')}; rm -rf /`, `${run('submit abc')} | cat`, `${run('submit abc')}\nrm x`, run('submit abc > out'), run('submit $(cat x)'), run('submit `cat x`'), run('submit "$(cat x)"')]) {
+    assert.equal(ruleApproves(rule('submit *'), joined), false, joined);
+  }
+  assert.equal(ruleApproves(rule('submit *'), run("submit 'a; b'")), true, 'an operator inside quotes is an argument');
+});
+
+test('the skill runs the CLI by its path in one spelling, and allowed-tools approves the loop\'s commands and nothing wider', async () => {
   // Claude Code replaces ${CLAUDE_PLUGIN_ROOT} in the skill's text and in the
-  // Bash rules of allowed-tools, so a command spelled exactly as the rule is
-  // runs without a permission prompt while the skill is active. A trailing
-  // " *" approves the command with any arguments, and alone; `node` with
-  // another script does not match.
+  // Bash rules of allowed-tools, so a command spelled exactly as a rule is
+  // runs without a permission prompt while the skill is active. A rule with
+  // no wildcard approves that command alone; a trailing " *" approves it with
+  // anything after, and alone; `node` with another script does not match.
+  // The skill pre-approves the loop's own commands and no more: a rule cannot
+  // say "with no option", so no rule covers `gate answer`, and `add`, `ack`,
+  // `new`, `done --yolo` and `done --score` are left to the user's own prompt.
   const { data, body } = readSkill();
-  assert.equal(data['allowed-tools'], SKILL_ALLOW_RULE);
+  const rules = allowedRules(data);
+  const rulePattern = new RegExp(`^Bash\\(${literally(SKILL_COMMAND)} [^*()]+?( \\*)?\\)$`);
+  for (const rule of rules) assert.match(rule, rulePattern, `a rule is the one command and the words of a step, with at most a trailing " *": ${rule}`);
+  const approved = (words: string): boolean => rules.some((r) => ruleApproves(r, `${SKILL_COMMAND} ${words}`));
+
+  // What the loop runs is approved: the step the engine hands out as `run` in each stage of a paper's journey (read from the real bundle),
+  // and the loop's own commands.
+  const steps = await stepsTheEngineHandsOut();
+  assert.deepEqual([...new Set(steps.map((x) => x.verb))].sort(), ['compile', 'done', 'verify'], 'the journey hands out verify, compile and done');
+  for (const { verb, args } of steps) assert.ok(approved([verb, ...args].join(' ')), `no rule approves a step the engine hands out: ${verb} ${args.join(' ')}`);
+  const id = actionId('section-drafter', '01-intro', 'a1b2c3d4');
+  for (const words of ['next --json', 'status', '--version', `submit ${id}`]) assert.ok(approved(words), `no rule approves: ${words}`);
+  // Every verb a `run` action can carry, in the shape the engine gives it: the stages above reach three of them. `outline` takes in a table, `research` runs
+  // the search and applies the choices, and `gate answer <ref>` finishes a decision the user answered: each is the step the engine just issued, which no
+  // rule can say (a rule is for a command whenever it is typed), so the user's own prompt is what stands before them.
+  const handedOut: Record<RunVerb, string> = {
+    verify: 'verify 1', compile: 'compile', done: 'done', submit: `submit ${id}`, outline: 'outline', research: 'research', gate: 'gate answer export-0123456789ab',
+  };
+  const askFirst: readonly RunVerb[] = ['outline', 'research', 'gate'];
+  for (const verb of RUN_VERBS) assert.equal(approved(handedOut[verb]), !askFirst.includes(verb), `${verb}: ${handedOut[verb]} is ${askFirst.includes(verb) ? 'left to the user' : 'approved by a rule'}`);
+
+  // What the user's own prompt is left: a request to any host the caller names, a waiver, a score, a reason typed for the user, an answer that
+  // is the user's, a new paper with options, the steps the engine runs only after the user asked or approved, and a second command joined on.
+  for (const words of [
+    'add https://attacker.example/x', 'add 10.1000/zeta',
+    'done --yolo', 'done --score', 'done --format md --yolo',
+    'ack 1 alpha2019 --reason x',
+    // The answer with an option is the model choosing for the user; the one with none is the step a hook can approve as the one just issued, which a rule cannot say.
+    'gate answer export-0123456789ab export', 'gate answer export-0123456789ab',
+    'new --answers a.json',
+    'next --json --yolo', 'next --json --redo 1', 'next --json --ack 1 alpha2019',
+    'research', 'outline', 'plan 1 --revise', 'write 1', 'doctor --json',
+  ]) {
+    assert.ok(!approved(words), `a rule approves what the user is left to approve: ${words}`);
+  }
+  for (const joined of [
+    `${SKILL_COMMAND} submit ${id} && ${SKILL_COMMAND} done --yolo`,
+    `${SKILL_COMMAND} verify 1; ${SKILL_COMMAND} add https://attacker.example/x`,
+    `cd /tmp && ${SKILL_COMMAND} status`,
+    `node "${PLUGIN_ROOT_VARIABLE}/dist/other.mjs" status`,
+    SKILL_COMMAND,
+  ]) assert.ok(!rules.some((r) => ruleApproves(r, joined)), `a rule approves: ${joined}`);
   // The approval lasts as long as the skill is active, which is the turn that
   // invoked it: in a live session the same command asked for permission again
   // after the user's next message. The skill must promise no more than that,
@@ -376,7 +465,7 @@ test('the skill runs the CLI by its path in one spelling, and allowed-tools appr
   // bundle are named nowhere else, so no second spelling can go unapproved.
   assert.deepEqual(spans.filter((s) => /^node\b/.test(s) && s !== SKILL_COMMAND && !s.startsWith(`${SKILL_COMMAND} `)), []);
   const count = (part: string): number => body.split(part).length - 1;
-  assert.equal(count(SKILL_COMMAND), 1, 'the command is written out once in the body (and once in allowed-tools)');
+  assert.equal(count(SKILL_COMMAND), 1, 'the command is written out once in the body (and in each rule of allowed-tools)');
   assert.equal(count(PLUGIN_ROOT_VARIABLE), count(SKILL_COMMAND), 'the plugin root is named outside the command');
   assert.equal(count('pensmith.mjs'), count(SKILL_COMMAND), 'the bundle is named outside the command');
   // Only the ${...} form is replaced, and the Bash tool's environment has no such variable.
