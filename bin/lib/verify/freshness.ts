@@ -6,13 +6,17 @@
 // Pass 1's question (bin/lib/verify/retraction.ts), and it blocks.
 //
 // Offline (--offline / --dry-run) the probe does not run; the result says
-// "skipped (offline)" so the table never implies the source was checked.
+// "skipped (offline)" so the table never implies the source was checked. The
+// same goes for an entry with no DOI to ask about and for a DOI whose HEAD
+// got no answer: "ok" in the table means doi.org answered below 400, and
+// nothing else.
 //
 // WARN-only policy (D-10 / PRD §14):
-//   - DOI HEAD 200            → ok, no warning
-//   - DOI HEAD 4xx/5xx (real HTTP status, after 1 retry) → WARN
-//   - transport error (ECONNREFUSED / ETIMEDOUT / no response) → SILENT
-//     (network noise is not source staleness — optional DEBUG only)
+//   - DOI HEAD below 400      → ok, no warning
+//   - DOI HEAD 4xx            → WARN
+//   - no answer (ECONNREFUSED / ETIMEDOUT / a request that was refused / a
+//     5xx the retries did not get past) → no warning, and the table says
+//     "not checked" (network noise is not source staleness)
 //
 // Freshness verdicts NEVER escalate to FABRICATED / MIS-CITED. The hard-block
 // path is reserved for Pass 1 (DOI/author/title) and Pass 3 (quote presence).
@@ -42,8 +46,12 @@ export interface FreshnessResult {
   doi: string | null;
   /** Zero or more advisory warnings. Empty array == no staleness signal. */
   warnings: FreshnessWarning[];
-  /** Set when the probe did not run, so an empty `warnings` means "not checked". */
-  skipped?: 'offline';
+  /**
+   * Set when the probe saw nothing of the source, so an empty `warnings` means
+   * "not checked": it was offline, the entry has no usable DOI, or the HEAD
+   * got no answer.
+   */
+  skipped?: 'offline' | 'no-doi' | 'no-answer';
 }
 
 function debug(msg: string): void {
@@ -54,8 +62,9 @@ function debug(msg: string): void {
 
 /**
  * Probe one source's freshness. Returns a FreshnessResult whose `warnings`
- * array is empty when the source looks fresh. Never throws on network/transport
- * failures — those are swallowed as noise per D-10.
+ * array is empty when the source looks fresh or was not seen: `skipped` says
+ * which. Never throws on network/transport failures — those are no warning
+ * (D-10), and read `skipped: 'no-answer'`.
  */
 export async function probeFreshness(
   citekey: string,
@@ -69,29 +78,31 @@ export async function probeFreshness(
     debug(`citekey=${citekey} doi=${JSON.stringify(doi)} failed normalization — skipping HEAD`);
   }
 
-  if (normalized) {
-    if (isOfflineMode()) return { citekey, doi: normalized, warnings, skipped: 'offline' };
-    // --- DOI HEAD probe ---
-    try {
-      // HEAD goes ONLY to doi.org (SSRF mitigation), 10s timeout, 1 retry
-      // via the http chokepoint's built-in retry wrapper.
-      const res = await httpFetch(`https://doi.org/${normalized}`, {
-        method: 'HEAD',
-        // doi.org is asked whether the DOI still resolves; nothing is read from where it leads.
-        purpose: 'registry',
-        timeoutMs: 10_000,
+  // Nothing to ask about: no DOI, or one that is not a DOI.
+  if (!normalized) return { citekey, doi: null, warnings, skipped: 'no-doi' };
+  if (isOfflineMode()) return { citekey, doi: normalized, warnings, skipped: 'offline' };
+  // --- DOI HEAD probe ---
+  try {
+    // HEAD goes ONLY to doi.org (SSRF mitigation), 10s timeout, 1 retry
+    // via the http chokepoint's built-in retry wrapper.
+    const res = await httpFetch(`https://doi.org/${normalized}`, {
+      method: 'HEAD',
+      // doi.org is asked whether the DOI still resolves; nothing is read from where it leads.
+      purpose: 'registry',
+      timeoutMs: 10_000,
+    });
+    if (res.status >= 400) {
+      warnings.push({
+        status: 'WARN',
+        detail: `DOI HEAD returned ${res.status} — source may be stale or moved`,
       });
-      if (res.status >= 400) {
-        warnings.push({
-          status: 'WARN',
-          detail: `DOI HEAD returned ${res.status} — source may be stale or moved`,
-        });
-      }
-    } catch (err) {
-      // Transport error (ECONNREFUSED / ETIMEDOUT / DNS) is network noise,
-      // NOT source staleness (D-10). Silent — optional DEBUG only.
-      debug(`citekey=${citekey} doi=${normalized} HEAD transport error: ${String(err)} — silent`);
     }
+  } catch (err) {
+    // No answer: ECONNREFUSED / ETIMEDOUT / DNS, a request that was refused,
+    // or a 429 / 5xx that outlasted the retries. That is network noise, NOT
+    // source staleness (D-10), so no warning; but it is not "ok" either.
+    debug(`citekey=${citekey} doi=${normalized} HEAD got no answer: ${String(err)}`);
+    return { citekey, doi: normalized, warnings, skipped: 'no-answer' };
   }
 
   return { citekey, doi: normalized, warnings };
@@ -111,10 +122,17 @@ export async function probeFreshnessAll(
   );
 }
 
+/** Why a row reads "not checked" (the offline row has its own wording). */
+const NOT_CHECKED: Record<Exclude<NonNullable<FreshnessResult['skipped']>, 'offline'>, string> = {
+  'no-doi': 'no DOI',
+  'no-answer': 'no answer from doi.org',
+};
+
 /**
  * Render the `## Source Freshness (RSCH-10)` table for VERIFICATION.md.
- * Deterministic, no LLM. Sources with no warnings emit an "ok" row so the
- * reader can see the probe actually ran (RESEARCH §J table shape).
+ * Deterministic, no LLM. A source whose HEAD answered below 400 emits an "ok"
+ * row; one that was not probed, or got no answer, emits "not checked" with the
+ * reason, so the reader can tell what the probe saw (RESEARCH §J table shape).
  */
 export function renderFreshnessTable(results: ReadonlyArray<FreshnessResult>): string {
   const lines = [
@@ -130,6 +148,10 @@ export function renderFreshnessTable(results: ReadonlyArray<FreshnessResult>): s
   for (const r of results) {
     if (r.skipped === 'offline') {
       lines.push(`| ${r.citekey} | DOI HEAD | skipped | ${OFFLINE_SKIP_NOTE} |`);
+      continue;
+    }
+    if (r.skipped) {
+      lines.push(`| ${r.citekey} | DOI HEAD | not checked | ${NOT_CHECKED[r.skipped]} |`);
       continue;
     }
     if (r.warnings.length === 0) {
