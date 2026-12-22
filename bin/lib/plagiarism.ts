@@ -140,11 +140,13 @@ function paragraphPhrase(paragraph: string, minWords: number): string | null {
 
 /**
  * `text` with each quotation taken out, so no probe phrase holds words that
- * are not the author's. These are the spans the verifier checks as quotations
+ * are not the author's. These are the spans the verifier reads as quotations
  * (findQuotes), block quotes and marks inside a sentence alike. A quotation
- * inside a sentence leaves a line break, which ends the run of words there, so
- * a phrase neither takes in the quoted words nor runs across them; a block
- * quote leaves a blank line, so the paragraphs on either side stay apart.
+ * inside a sentence leaves a sentence end, which ends the run of words there,
+ * so a phrase neither takes in the quoted words nor runs across them; a line
+ * break would do the same, but beside the break of a wrapped line it would
+ * split the paragraph in two. A block quote leaves a blank line, so the
+ * paragraphs on either side stay apart.
  */
 function withoutQuotations(text: string): string {
   const spans = findQuotes(text);
@@ -160,7 +162,7 @@ function withoutQuotations(text: string): string {
       end = Math.max(end, spans[i]!.end);
       block ||= spans[i]!.kind === 'block';
     }
-    out += text.slice(at, first.start) + (block ? '\n\n' : '\n');
+    out += text.slice(at, first.start) + (block ? '\n\n' : ' . ');
     at = end;
   }
   return out + text.slice(at);

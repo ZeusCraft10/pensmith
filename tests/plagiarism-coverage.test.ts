@@ -170,6 +170,44 @@ test('done searches the author\'s words and not a quotation that verified, throu
   assert.deepEqual(gate.payload.plagiarismResults.map((r) => r.phrase), ['Point sets with large empty regions have been']);
 });
 
+test('a quotation at the end or start of a wrapped line leaves the paragraph whole: one phrase, not two', () => {
+  const wrapped = [
+    'The reviewers describe the method in plain terms before they turn to',
+    '"barrages change estuaries in measurable ways"',
+    'and then they close the section with caveats about scope.',
+  ].join('\n');
+  assert.deepEqual(extractDistinctivePhrases(wrapped), ['The reviewers describe the method in plain terms']);
+  const endsLine = 'The reviewers describe the method in plain terms and say "barrages change estuaries"\nholds across basins that were measured over decades.';
+  assert.deepEqual(extractDistinctivePhrases(endsLine), ['The reviewers describe the method in plain terms']);
+});
+
+test('a quotation inside a block quote goes with it, and the author\'s paragraphs around it are probed', () => {
+  const draft = [
+    'The author wrote this opening paragraph about estuary morphology processes.',
+    '> She said "tidal lagoons store water behind a sea wall" and left the room entirely. [@a2019]',
+    'After the block the author continues with sediment transport arguments here.',
+  ].join('\n\n');
+  assert.deepEqual(extractDistinctivePhrases(draft), [
+    'The author wrote this opening paragraph about estuary',
+    'After the block the author continues with sediment',
+  ]);
+});
+
+test('a short term in marks is left out too: the sentence is probed on either side of it, not across it', () => {
+  assert.deepEqual(
+    extractDistinctivePhrases('The "digital divide" persists across the region and affects many households in rural areas today.'),
+    ['persists across the region and affects many households'],
+  );
+});
+
+test('marks the grammar does not read as a quotation are only stripped, and their words are probed', () => {
+  // `5"` is an inch mark, not a quotation, so the sentence stays whole around it.
+  assert.deepEqual(
+    extractDistinctivePhrases('Sediment budgets shift where the 5" pipe fills with silt during spring tides.'),
+    ['Sediment budgets shift where the 5 pipe fills'],
+  );
+});
+
 test('an apostrophe is no quotation: the author\'s sentence stays whole', () => {
   assert.deepEqual(
     extractDistinctivePhrases("The reviewers say that tides don't matter here because barrages change little."),
