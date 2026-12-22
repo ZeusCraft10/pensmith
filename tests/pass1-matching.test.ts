@@ -20,7 +20,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { claimedFromEntry, parseBibForPass1, runPass1, type Pass1Result } from '../bin/lib/verify/pass1.js';
+import { parseBibForPass1, runPass1, type Pass1Result } from '../bin/lib/verify/pass1.js';
+import { claimedFromEntry } from '../bin/lib/verify/claimed-work.js';
 import { matchWork } from '../bin/lib/verify/work-match.js';
 import { nameFromDisplay, type WorkRecord } from '../bin/lib/sources/work-record.js';
 import type { SourceCandidate } from '../bin/lib/schemas/source-candidate.js';

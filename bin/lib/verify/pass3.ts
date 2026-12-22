@@ -42,7 +42,7 @@ import { arxivFromDoi } from '../doi.js';
 import { extractQuotes } from '../quote-extractor.js';
 import { andList, NO_CITATION_KEY } from './verdict-rows.js';
 import { quoteId } from './verification-record.js';
-import { claimedFromEntry } from './pass1.js';
+import { claimedFromEntry } from './claimed-work.js';
 import type { CitedEntry } from './work-match.js';
 
 export type Pass3Verdict = 'OK' | 'NOT_FOUND' | 'PDF_UNAVAILABLE' | 'TEXT_UNAVAILABLE' | 'UNATTRIBUTED';
@@ -69,7 +69,7 @@ export interface Pass3Result {
 export async function printedWorkOf(entry: CitedEntry, fields?: Readonly<Record<string, string>>): Promise<PrintedWork | null> {
   const { title, alsoTitle, authors } = await claimedFromEntry(entry, fields);
   if (!title) return null;
-  return { title, ...(alsoTitle !== undefined ? { alsoTitle } : {}), names: authors };
+  return { title, alsoTitle, names: authors };
 }
 
 interface BibLike extends CitedEntry {

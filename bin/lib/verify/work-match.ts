@@ -85,6 +85,9 @@ export interface CitedEntry {
 /**
  * What the entry says about the work: title, authors (or editors), year, journal,
  * and, from the entry's raw BibTeX `fields` (which CSL-JSON does not carry), its collaboration.
+ * Code that checks an entry reads it with claimedFromEntry (claimed-work.ts),
+ * which reads the title as well; this is the part of that reading that needs
+ * no parser.
  */
 export function claimedWork(entry: CitedEntry, fields?: Readonly<Record<string, string>>): ClaimedWork {
   const authors = cslNames(entry.author);
@@ -811,9 +814,11 @@ function mainTitle(title: string, minWords: number): string | null {
 /**
  * How well `claimed` matches a registry title, 0..1, and whether it matches.
  * The title may lack its subtitle on either side, but two titles that share
- * only a main title before different subtitles are different works.
+ * only a main title before different subtitles are different works. `claimed`
+ * may be several readings of the entry's one title (ClaimedWork.alsoTitle):
+ * it matches when any reading does, and otherwise scores as the closest.
  */
-export function matchTitle(claimed: string, record: Pick<WorkRecord, 'title' | 'subtitle' | 'altTitles'>): { ok: boolean; score: number } {
+export function matchTitle(claimed: string | readonly string[], record: Pick<WorkRecord, 'title' | 'subtitle' | 'altTitles'>): { ok: boolean; score: number } {
   // The record's whole titles. A subtitle kept in a field of its own
   // (Crossref, DataCite, Open Library) belongs to the whole title, so the
   // bare `title` is only the record's main title.
@@ -827,7 +832,7 @@ export function matchTitle(claimed: string, record: Pick<WorkRecord, 'title' | '
   // The entry may leave out the record's subtitle (claimed against a record
   // main title), or the record may lack the entry's (the entry's main title
   // against a whole record title). Two different subtitles pair neither way.
-  const pairs: Array<[string, string]> = readings(claimed).flatMap((c): Array<[string, string]> => {
+  const pairs: Array<[string, string]> = [claimed].flat().flatMap(readings).flatMap((c): Array<[string, string]> => {
     const claimedMain = mainTitle(c, 1);
     return [
       ...recordTitles.map((r): [string, string] => [c, r]),
@@ -1543,12 +1548,8 @@ export function matchWork(claimed: ClaimedWork, record: WorkRecord): WorkMatch {
   const problems: string[] = [];
   const notes: string[] = [];
 
-  let title = matchTitle(claimed.title, record);
-  if (!title.ok && claimed.alsoTitle !== undefined) {
-    const also = matchTitle(claimed.alsoTitle, record);
-    // A title neither reading matches reports the score of the closer one.
-    if (also.ok || also.score > title.score) title = also;
-  }
+  // A title neither reading matches reports the score of the closer one.
+  const title = matchTitle(claimed.alsoTitle === undefined ? claimed.title : [claimed.title, claimed.alsoTitle], record);
   if (!title.ok) {
     const theirs = plain(oneLine(wholeTitle(record)));
     problems.push(`the title is not the one ${record.registry} gives ("${theirs}")`);
