@@ -36,7 +36,7 @@
 // scores (0..1) for the record that was compared. `authorJW` is null (`n/a` in
 // a row) when no author was compared with anyone.
 
-import { parseBibByCitekey, parseBibFieldsByCitekey } from '../citations.js';
+import { parseBib, parseBibByCitekey, parseBibFieldsByCitekey } from '../citations.js';
 import { existsSync } from 'node:fs';
 import { readFileGuardedSync } from '../atomic-write.js';
 import { decodeEntities } from '../csl-html.js';
@@ -68,8 +68,8 @@ import {
 import { isOfflineMode } from '../network-mode.js';
 import { oneLine } from './verdict-rows.js';
 import { arxivDoi, arxivFromDoi, normalizeDoi, sameDoi } from '../doi.js';
-import type { WorkRecord } from '../sources/work-record.js';
-import { claimedWork, listsNoAuthors, matchWork, withoutRetractionLabel, type ClaimedWork } from './work-match.js';
+import { firstString, type WorkRecord } from '../sources/work-record.js';
+import { claimedWork, listsNoAuthors, matchWork, texMathTitle, withoutRetractionLabel, type ClaimedWork } from './work-match.js';
 import { containerIsbn, failureList, LISTED_EDITION_ADVICE, registryList, resolveId, workIdentifiers, type IdResolution, type WorkId } from './resolve.js';
 import { lookupArxiv } from '../sources/arxiv.js';
 
@@ -334,6 +334,28 @@ async function verdictForRecord(ctx: CiteContext, work: ClaimedWork, id: WorkId,
   return out;
 }
 
+/**
+ * What the entry says about the work. A title with TeX math in it is read from
+ * the field as typed, with each formula as it prints, because citation-js reads
+ * a formula as it can (`\Lambda_b^0 \to J/\psi K^- p` becomes "Λ<sub>b</sub>⁰
+ * \to J/ψK⁻ p") and what it makes of a title is no title to compare. The rest
+ * of the field goes through citation-js as a field of its own, for the accents
+ * and braces of text. Only the title changes: when the field cannot be read
+ * again, the entry's title is the one citation-js gave.
+ */
+export async function claimedFromEntry(claimed: BibEntry, fields: Record<string, string> | undefined): Promise<ClaimedWork> {
+  const work = claimedWork(claimed, fields);
+  const read = fields?.['title'] === undefined ? null : texMathTitle(fields['title']);
+  if (read === null) return work;
+  try {
+    const [entry] = await parseBib(`@misc{title,\n  title = {${read}}\n}\n`);
+    const title = firstString(entry?.['title']);
+    return title ? { ...work, title } : work;
+  } catch {
+    return work;
+  }
+}
+
 /** Pass-1 deterministic verdict for a single cited key. */
 async function verdictForCitekey(
   ck: string,
@@ -344,7 +366,7 @@ async function verdictForCitekey(
   if (!claimed) {
     return result(ck, 'FABRICATED', 'citekey not in .paper/CITATIONS.bib (drafter invented)');
   }
-  const work = claimedWork(claimed, fields);
+  const work = await claimedFromEntry(claimed, fields);
   if (!work.title || work.authors.length === 0) {
     return result(ck, 'MIS-CITED', 'claimed citation metadata incomplete (empty title or no authors)');
   }

@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  claimedWork, matchTitle, matchWork, RETRACTION_LABEL, sameWholeTitle, stripMarkup, venuesMatch, withoutRetractionLabel,
+  claimedWork, matchTitle, matchWork, RETRACTION_LABEL, sameWholeTitle, stripMarkup, texMathTitle, venuesMatch, withoutRetractionLabel,
   WORDS_THAT_DO_NOT_VOTE,
   type ClaimedWork,
 } from '../bin/lib/verify/work-match.js';
@@ -1213,4 +1213,153 @@ test('whole titles: the same words as Pass 1 compares them, with no subtitle lef
   assert.ok(!sameWholeTitle('Attention is all you need', 'Attention is not all you need'));
   assert.ok(!sameWholeTitle('Part I of the survey', 'Part II of the survey'));
   assert.ok(!sameWholeTitle('', ''));
+});
+
+// ---------------------------------------------------------------------------
+//   TeX math in a title, and MathML in a record
+// ---------------------------------------------------------------------------
+
+// A record prints a formula as Unicode text (Springer: "Bs0 →µ+µ−"), as MathML
+// (the American Physical Society, Crossref's pretty-printed form), or as the
+// authors' own TeX (arXiv and DataCite). An entry types it as TeX.
+const mml = (inner: string): string =>
+  `<mml:math xmlns:mml="http://www.w3.org/1998/Math/MathML" display="inline">${inner}</mml:math>`;
+const BS_MATHML = mml('<mml:msubsup><mml:mi>B</mml:mi><mml:mi>s</mml:mi><mml:mn>0</mml:mn></mml:msubsup>');
+
+test('titles: TeX math is read as it prints, with a base\'s subscript before its superscript, whichever order was typed', () => {
+  const printed = 'Observation of the rare Bs0 →µ+µ− decay from the combined analysis of CMS and LHCb data';
+  for (const typed of [
+    String.raw`Observation of the rare $B^0_s\to\mu^+\mu^-$ decay from the combined analysis of CMS and LHCb data`,
+    String.raw`Observation of the rare $B_s^0 \to \mu^+ \mu^-$ decay from the combined analysis of CMS and LHCb data`,
+    String.raw`Observation of the rare $B_{s}^{0}\rightarrow\mu^{+}\mu^{-}$ decay from the combined analysis of CMS and LHCb data`,
+    'Observation of the rare ${B}^{0}_{s}\\to\\mu^{+}\\mu^{-}$ decay from the combined analysis of CMS and LHCb data',
+  ]) {
+    assert.ok(titleOk(typed, printed), typed);
+  }
+  // The same words with the formula's pieces changed are another title.
+  for (const typed of [
+    String.raw`Observation of the rare $B^0\to\mu^+\mu^-$ decay from the combined analysis of CMS and LHCb data`,
+    String.raw`Observation of the rare $B^0_d\to\mu^+\mu^-$ decay from the combined analysis of CMS and LHCb data`,
+    String.raw`Observation of the rare $B^0_s\to\mu^+ e^-$ decay from the combined analysis of CMS and LHCb data`,
+    String.raw`Observation of the rare $B^+_s\to\mu^+\mu^-$ decay from the combined analysis of CMS and LHCb data`,
+  ]) {
+    assert.ok(!titleOk(typed, printed), typed);
+  }
+});
+
+test('titles: \\sqrt, Greek letters and a thin space in TeX math read as the record prints them', () => {
+  const printed = 'Measurement of the inelastic proton–proton cross-section at √s=7 TeV with the ATLAS detector';
+  for (const typed of [
+    String.raw`Measurement of the Inelastic Proton-Proton Cross-Section at $\sqrt{s}=7$ TeV with the ATLAS Detector`,
+    String.raw`Measurement of the Inelastic Proton-Proton Cross-Section at $\sqrt s = 7$ TeV with the ATLAS Detector`,
+    String.raw`Measurement of the Inelastic Proton-Proton Cross-Section at $\sqrt{s}=7\,\mathrm{TeV}$ with the ATLAS Detector`,
+    String.raw`Measurement of the Inelastic Proton-Proton Cross-Section at $\sqrt{s} = 7\,\text{TeV}$ with the ATLAS Detector`,
+  ]) {
+    assert.ok(titleOk(typed, printed), typed);
+  }
+  for (const typed of [
+    String.raw`Measurement of the Inelastic Proton-Proton Cross-Section at $\sqrt{s}=8$ TeV with the ATLAS Detector`,
+    String.raw`Measurement of the Inelastic Proton-Proton Cross-Section at $\sqrt{s}=7$ TeV with the CMS Detector`,
+    String.raw`Measurement of the Inelastic Proton-Proton Cross-Section at $\sqrt{s}=7$ with the ATLAS Detector`,
+  ]) {
+    assert.ok(!titleOk(typed, printed), typed);
+  }
+  const jpsi = 'Observation of J/ψp resonances in Λb0→J/ψK−p decays';
+  assert.ok(titleOk(String.raw`Observation of $J/\psi p$ resonances in $\Lambda_b^0 \to J/\psi K^- p$ decays`, jpsi));
+  assert.ok(titleOk(String.raw`Observation of $J/\psi\, p$ resonances in $\Lambda^0_b\rightarrow J/\psi K^{-}p$ decays`, jpsi));
+  assert.ok(!titleOk(String.raw`Observation of $J/\psi p$ resonances in $\Lambda_b^0 \to J/\psi \pi^- p$ decays`, jpsi));
+  assert.ok(!titleOk(String.raw`Observation of $\Upsilon p$ resonances in $\Lambda_b^0 \to J/\psi K^- p$ decays`, jpsi));
+});
+
+test('titles: the reader of a formula gives a record that keeps its authors\' TeX the same tokens as a registry\'s MathML', () => {
+  // arXiv and DataCite keep the authors' TeX in a title.
+  assert.ok(titleOk('Decays of Λb0 baryons', 'Decays of $\\Lambda_b^0$ baryons'));
+  assert.ok(titleOk('Decays of $\\Lambda_b^0$ baryons', 'Decays of $\\Lambda^0_b$ baryons'));
+  assert.ok(!titleOk('Decays of $\\Lambda_b^0$ baryons', 'Decays of $\\Lambda_c^0$ baryons'));
+  assert.ok(titleOk(String.raw`Decays of $B_s^0$ mesons`, `Decays of ${BS_MATHML} mesons`));
+  assert.ok(titleOk(String.raw`Decays of $\Lambda_b^0$ baryons`,
+    `Decays of ${mml('<mml:msubsup><mml:mi mathvariant="normal">Λ</mml:mi><mml:mi>b</mml:mi><mml:mn>0</mml:mn></mml:msubsup>')} baryons`));
+  assert.ok(!titleOk(String.raw`Decays of $\Lambda_b^0$ baryons`,
+    `Decays of ${mml('<mml:msubsup><mml:mi mathvariant="normal">Λ</mml:mi><mml:mi>c</mml:mi><mml:mn>0</mml:mn></mml:msubsup>')} baryons`));
+});
+
+test('titles: a formula in MathML reads as one run, and any other tag still breaks a word', () => {
+  assert.equal(stripMarkup(`Higgs decays to ${mml('<mml:mi>t</mml:mi>\n  <mml:mi>t</mml:mi>\n  <mml:mi>H</mml:mi>')} pairs`), 'Higgs decays to ttH pairs');
+  assert.equal(stripMarkup(mml('\n <mml:mi>J</mml:mi>\n <mml:mo>/</mml:mo>\n <mml:mi>ψ</mml:mi>\n')), 'J/ψ');
+  assert.equal(stripMarkup(`at ${mml('<mml:mi>s</mml:mi><mml:mo>=</mml:mo><mml:mn>7</mml:mn><mml:mspace width="0.167em"/><mml:mtext> TeV</mml:mtext>')} now`), 'at s=7  TeV now');
+  assert.equal(stripMarkup('<math><msup><mi>K</mi><mo>−</mo></msup></math> decays'), 'K− decays');
+  // A tag outside a formula is the word break it was, and so is one around it.
+  assert.equal(stripMarkup('CO<mml:msub>2</mml:msub>'), 'CO 2 ');
+  assert.equal(stripMarkup('<i>a</i><b>b</b>'), ' a  b ');
+  // A formula that is never closed is read as it was.
+  assert.equal(stripMarkup('<mml:math><mml:mi>x</mml:mi> and more'), '  x  and more');
+});
+
+test('titles: an entry that spells a formula\'s pieces apart, as OpenAlex prints them, is still the record\'s title', () => {
+  // The registry's formula is read both ways: as one run ("Bs0") and with its
+  // pieces apart ("B s 0"). An entry that was OK in either spelling stays OK.
+  const record = (title: string) => ({ title });
+  const ttH = `Evidence for the associated production of ${mml('<mml:mi>t</mml:mi><mml:mi>t</mml:mi><mml:mi>H</mml:mi>')} with the ATLAS detector`;
+  for (const typed of ['ttH', 't t H', 'tt H', 't tH']) {
+    assert.ok(matchTitle(`Evidence for the associated production of ${typed} with the ATLAS detector`, record(ttH)).ok, typed);
+  }
+  assert.ok(!matchTitle('Evidence for the associated production of ttZ with the ATLAS detector', record(ttH)).ok);
+  const bs = `Decays of ${BS_MATHML} mesons`;
+  for (const typed of ['Bs0', 'B s 0', 'B_s^0', 'B s0', 'Bs 0']) {
+    assert.ok(matchTitle(`Decays of ${typed} mesons`, record(bs)).ok, typed);
+    assert.ok(sameWholeTitle(`Decays of ${typed} mesons`, bs), typed);
+    assert.ok(sameWholeTitle(bs, `Decays of ${typed} mesons`), typed);
+  }
+  for (const typed of ['B0', 'B s 1', 'Bd0', 'B s']) {
+    assert.ok(!matchTitle(`Decays of ${typed} mesons`, record(bs)).ok, typed);
+    assert.ok(!sameWholeTitle(`Decays of ${typed} mesons`, bs), typed);
+  }
+  // The pretty-printed record, as the XML is indented.
+  const pretty = `Decays of\n  ${BS_MATHML.replace(/></g, '>\n    <')}\n  mesons`;
+  for (const typed of ['Bs0', 'B s 0', 'B_s^0']) assert.ok(matchTitle(`Decays of ${typed} mesons`, record(pretty)).ok, typed);
+});
+
+test('titles: a dollar sign that is a price, or a formula that Pandoc would not read, is not math', () => {
+  const price = 'Cheap flights from $5 to $10 a day';
+  assert.ok(titleOk(price, price));
+  assert.ok(titleOk('Cheap flights from 5 to 10 a day', price));
+  assert.ok(titleOk(price, 'Cheap flights from 5 to 10 a day'));
+  assert.ok(!titleOk('Cheap flights from 5 to 11 a day', price));
+  // Braces and an underscore in the text between two prices do not make them a formula.
+  const braces = 'Why {A} costs $5 and why {B} costs $10';
+  assert.ok(titleOk('Why A costs 5 and why B costs 10', braces));
+  assert.ok(titleOk(braces, 'Why A costs 5 and why B costs 10'));
+  assert.ok(!titleOk('Why A costs 5 and why B costs 11', braces));
+  // An escaped dollar opens nothing, even with a formula after it.
+  assert.ok(titleOk(String.raw`Costs of \$5 and $x_2$`, String.raw`Costs of \$5 and $x_2$`));
+});
+
+test('titles: reading TeX math and MathML takes time linear in the title', () => {
+  const t0 = Date.now();
+  const n = 30_000;
+  for (const title of [
+    '$'.repeat(300_000), `$\\${'{'.repeat(150)}`.repeat(2_000), `$x_{${'{'.repeat(190)}`.repeat(2_000), `${'$a_2 '.repeat(n)}`,
+    '<mml:math>'.repeat(n), `${'<mml:math><mml:mi>x</mml:mi>'.repeat(n)}`, `${mml('<mml:mi>x</mml:mi>').repeat(n)}`,
+    `<mml:math>${' '.repeat(300_000)}<mml:mi>x</mml:mi>`, `<mml:math>${'<mml:mi>x</mml:mi>\n  '.repeat(n)}</mml:math>`,
+    `<mml:math>${'<mml:mspace/>'.repeat(n)}</mml:math> y`,
+  ]) {
+    stripMarkup(title);
+    matchTitle(title.slice(0, 1_500), { title: title.slice(0, 1_500) });
+  }
+  assert.ok(Date.now() - t0 < 6000, `took ${Date.now() - t0} ms`);
+});
+
+test('claimed work: the title of an entry with TeX math is read before citation-js reads it, and only that title', () => {
+  const read = (title: string): string | null => texMathTitle(title);
+  assert.equal(read(String.raw`{Observation of $J/\psi p$ in $\Lambda_b^0 \to J/\psi K^- p$ Decays}`), '{Observation of J/ψp in Λb0→J/ψK-p Decays}');
+  assert.equal(read(String.raw`{Cross-Section at $\sqrt{s}=7$ TeV}`), '{Cross-Section at √s=7 TeV}');
+  assert.equal(read(String.raw`{Rare $B^0_s\to\mu^+\mu^-$ decay}`), '{Rare Bs0→μ+μ- decay}');
+  // Text-mode TeX around a formula is left for citation-js: accents, an escaped dollar, braces that protect a case.
+  assert.equal(read(String.raw`Caf\'e costs \$5 and {CO}$_2$ is $x^2$`), String.raw`Caf\'e costs \$5 and {CO}2 is x2`);
+  // Nothing to read: a title with no formula, a price, a lone dollar, and a formula with no TeX in it.
+  for (const title of ['A plain title', 'Cheap flights from $5 to $10 a day', String.raw`Costs \$5 and \$10`, 'It costs $5', 'The $x$ value']) {
+    assert.equal(read(title), null, title);
+  }
+  // The text an unread formula leaves is nothing the BibTeX parser could take for markup.
+  assert.equal(read(String.raw`A $\{a\}\%\#\&\_$ and $x_{\mathrm{a b}}$ and $\text{TeV c}^2$`), 'A a and xab and TeV c2');
 });

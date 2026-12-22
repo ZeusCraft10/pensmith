@@ -12,6 +12,9 @@
 //            numeral must match ("Part I" is not "Part II", "K-12" not "K-13"),
 //            but one a title prints apart from its word ("CO 2") is the same
 //            number when the other prints it inside the word ("CO2");
+//            a formula is read as it prints, whether TeX ($B^0_s\to\mu^+\mu^-$),
+//            MathML or text ("Bs0 →µ+µ−"), and a different formula is a
+//            different title ($\sqrt{s}=8$ is not 7 TeV);
 //            a stopword may be left out but not swapped for another ("to"
 //            for "from"); one slip (two letters swapped, one left out) is
 //            forgiven in a word of seven letters or more, but not one letter
@@ -151,13 +154,70 @@ const withoutIndentation = (white: string): string => (/[\r\n]/.test(white) ? ''
 
 const tagText = (_m: string, name: string): string => (SCRIPT_TAG.test(name) ? '' : ' ');
 
+// A formula in MathML is one run of symbols: `<mml:mi>J</mml:mi><mml:mo>/</mml:mo>
+// <mml:mi>ψ</mml:mi>` prints "J/ψ", and the line breaks and indentation between
+// its elements are the XML's, not spaces. `<mml:mspace/>` is a space, and a space
+// that a text node holds is its own. The same tags outside a formula are word
+// breaks, as every other tag is.
+const MATH_NAME = /^(?:[A-Za-z][\w.-]*:)*math$/i;
+const SPACE_NAME = /^(?:[A-Za-z][\w.-]*:)*mspace$/i;
+const MATH_TAG = /(<\/?(?:[A-Za-z][\w.-]*:)*)math(?=[\s/>])/gi;
+
+/**
+ * `s` with each MathML formula replaced by its text, in one run. The tags are
+ * read one after the other, so a long title is read once. A formula that is
+ * never closed is left as it was written.
+ */
+function formulasAsText(s: string): string {
+  let out = '';
+  let copied = 0; // the first character of `s` not yet copied or replaced
+  let depth = 0;
+  let openedAt = 0;
+  let from = 0; // where the last tag inside the formula ended
+  let formula = '';
+  for (const m of s.matchAll(ANY_TAG)) {
+    const tag = m[0];
+    const name = m[1]!;
+    const start = m.index!;
+    const closing = tag[1] === '/';
+    const selfClosing = tag.endsWith('/>');
+    const math = MATH_NAME.test(name);
+    if (depth === 0) {
+      if (!math || closing || selfClosing) continue;
+      out += s.slice(copied, start);
+      openedAt = start;
+      depth = 1;
+      formula = '';
+    } else {
+      const text = s.slice(from, start);
+      formula += /\S/.test(text) ? text : '';
+      if (math && !selfClosing) depth += closing ? -1 : 1;
+      else if (!closing && SPACE_NAME.test(name)) formula += ' ';
+      if (depth === 0) {
+        out += formula;
+        copied = start + tag.length;
+      }
+    }
+    from = start + tag.length;
+  }
+  return depth > 0 ? out + s.slice(openedAt) : out + s.slice(copied);
+}
+
+/**
+ * `title` with its MathML formulas read as any other markup is, each element a
+ * word break ("Λ b 0 → J / ψ"): how OpenAlex prints a formula, and how an
+ * entry that copied it types it. A title is read this way too, beside the
+ * formula as one run, so an entry typed either way is the registry's title.
+ */
+const formulasApart = (title: string): string => title.replace(MATH_TAG, '$1mrow');
+
 /**
  * `s` without comments and tags. A sub- or superscript tag goes without a
  * trace and any other tag leaves a space. With `joinScripts` the indentation
  * beside a script tag goes too, so the script joins its word.
  */
 function withoutTags(s: string, joinScripts: boolean): string {
-  const bare = s.replace(/<!--[\s\S]*?-->/g, ' ');
+  const bare = formulasAsText(s.replace(/<!--[\s\S]*?-->/g, ' '));
   return (joinScripts ? bare.replace(SCRIPT_INDENTATION, withoutIndentation) : bare).replace(ANY_TAG, tagText);
 }
 
@@ -174,32 +234,171 @@ export function stripMarkup(s: string): string {
   return decodeEntities(withoutTags(s, true));
 }
 
-/**
- * `s` with each TeX formula's sub- and superscripts attached to the text
- * before them, as they print. arXiv and DataCite keep the authors' TeX in a
- * title (CO$_2$, $^{13}$C), which citation-js reads in a bibliography as CO₂
- * and ¹³C, CO2 and 13C under NFKC. A formula's other commands are left to the
- * tokenizer.
- */
-function texScripts(s: string): string {
-  return s.replace(/\$([^$\n]{1,200})\$/g, (_m, body: string) =>
-    body.replace(/\\(?:mathrm|mathit|mathbf|mathsf|textrm|text|rm)\b\s*/g, '').replace(/[_^{}]/g, ''));
+// A formula in a title that TeX would set, `$…$`. It is one only as Pandoc reads
+// it: not an escaped dollar, a non-space right after the opening one and right
+// before the closing one, and no digit after the closing one ("from $5 to $10"
+// holds no formula). A formula is short, and holds no line break.
+const MATH_SPAN = /\\[^]|\$(?=\S)((?:\\[^]|[^$\\\n]){1,200})(?<!\s)\$(?!\d)/g;
+// What marks the body of a formula as TeX; a body with none is its own text.
+const TEX_MARKER = /[\\^_{}]/;
+
+const GREEK_LETTERS: Readonly<Record<string, string>> = {
+  alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', epsilon: 'ε', varepsilon: 'ε', zeta: 'ζ', eta: 'η', theta: 'θ',
+  vartheta: 'θ', iota: 'ι', kappa: 'κ', lambda: 'λ', mu: 'μ', nu: 'ν', xi: 'ξ', pi: 'π', varpi: 'π', rho: 'ρ',
+  varrho: 'ρ', sigma: 'σ', varsigma: 'σ', tau: 'τ', upsilon: 'υ', phi: 'φ', varphi: 'φ', chi: 'χ', psi: 'ψ',
+  omega: 'ω', Gamma: 'Γ', Delta: 'Δ', Theta: 'Θ', Lambda: 'Λ', Xi: 'Ξ', Pi: 'Π', Sigma: 'Σ', Upsilon: 'Υ',
+  Phi: 'Φ', Psi: 'Ψ', Omega: 'Ω',
+};
+// The symbols a registry prints as characters. A symbol is no word, so no title token is one.
+const TEX_SYMBOLS: Readonly<Record<string, string>> = {
+  to: '→', rightarrow: '→', longrightarrow: '→', Rightarrow: '→', mapsto: '→', leftarrow: '←', gets: '←',
+  longleftarrow: '←', leftrightarrow: '↔', pm: '±', mp: '∓', times: '×', cdot: '·', leq: '≤', le: '≤', geq: '≥',
+  ge: '≥', approx: '≈', sim: '∼', infty: '∞', ell: 'ℓ', hbar: 'ħ',
+};
+// The spacing a formula prints: a thin space, a quad, a forced line break.
+const TEX_SPACES: ReadonlySet<string> = new Set([',', ';', ':', ' ', '\\', 'quad', 'qquad', 'enspace', 'thinspace', 'medspace', 'thickspace']);
+// The commands that set their argument as text, in which a space is a space.
+const TEX_TEXT: ReadonlySet<string> = new Set([
+  'text', 'textrm', 'textit', 'textbf', 'textsf', 'texttt', 'textnormal', 'textup', 'mbox', 'hbox',
+]);
+const TEX_NAME = /[A-Za-z]+\s*/y;
+
+/** A formula's body and where the reader of it is. */
+interface TexReader {
+  tex: string;
+  at: number;
 }
 
-/** `s` as plain text: markup and TeX scripts removed, NFKC-normalized. */
-const plain = (s: string): string => nfkcNormalize(stripMarkup(texScripts(s)));
+/**
+ * One piece of a formula: a character, a `{group}`, or a command and what it
+ * prints. A command that prints nothing is dropped and its argument stays, so
+ * `\mathrm{CO}` and `\hat{p}` read "CO" and "p". What comes out holds no
+ * character that TeX, BibTeX or markup reads as one, so it can be set into a
+ * title again.
+ */
+function texAtom(r: TexReader, text: boolean): string {
+  const c = r.tex[r.at++];
+  if (c === undefined || c === '}') return '';
+  if (c === '{') return texRun(r, text, true);
+  if (c === '\\') return texCommand(r);
+  if (text) return /[\n\r\t]/.test(c) ? ' ' : /[$%#&_^~<>]/.test(c) ? '' : c;
+  return /[\s~$%#&<>]/.test(c) ? '' : c;
+}
+
+function texCommand(r: TexReader): string {
+  TEX_NAME.lastIndex = r.at;
+  const found = TEX_NAME.exec(r.tex);
+  if (!found) {
+    const symbol = r.tex[r.at++] ?? '';
+    return TEX_SPACES.has(symbol) ? ' ' : '';
+  }
+  r.at += found[0].length;
+  const name = found[0].trim();
+  if (TEX_TEXT.has(name)) return r.tex[r.at] === '{' ? (r.at++, texRun(r, true, true)) : texAtom(r, true);
+  if (name === 'sqrt') {
+    if (r.tex[r.at] === '[') r.at = r.tex.indexOf(']', r.at) + 1 || r.tex.length;
+    return `√${texArgument(r)}`;
+  }
+  if (TEX_SPACES.has(name)) return ' ';
+  return GREEK_LETTERS[name] ?? TEX_SYMBOLS[name] ?? '';
+}
+
+/** What a `_`, a `^` or a root sign takes: a group, a command, or one character. */
+function texArgument(r: TexReader): string {
+  while (/\s/.test(r.tex[r.at] ?? '')) r.at++;
+  return r.tex[r.at] === '}' ? '' : texAtom(r, false);
+}
 
 /**
- * `title` as it is read, and on one line when that reads differently. A
- * registry's pretty-printed title ("C\n  <sub>4</sub>\n  F\n  <sub>7</sub>\n  N") is
- * the formula "C4F7N" with its indentation dropped. The library keeps the same
- * title on one line ("C <sub>4</sub> F <sub>7</sub> N") and OpenAlex prints it
- * "C 4 F 7 N", so an entry may hold it either way, and either way is the
- * registry's title.
+ * A formula as it prints, up to the `}` that closes a group. A base's
+ * subscript comes before its superscript whichever order was typed, the way a
+ * registry prints them: `B^0_s` and `B_s^0` are both "Bs0". The spaces a
+ * formula is typed with are nothing, as TeX sets it, except where a command
+ * sets one.
+ */
+function texRun(r: TexReader, text: boolean, group: boolean): string {
+  let out = '';
+  while (r.at < r.tex.length) {
+    if (r.tex[r.at] === '}') {
+      r.at++;
+      if (group) return out;
+      continue;
+    }
+    if (text) {
+      out += texAtom(r, true);
+      continue;
+    }
+    const script = r.tex[r.at] === '_' || r.tex[r.at] === '^';
+    const base = script ? '' : texAtom(r, false);
+    let sub = '';
+    let sup = '';
+    for (;;) {
+      while (/\s/.test(r.tex[r.at] ?? '')) r.at++;
+      const mark = r.tex[r.at];
+      if (mark !== '_' && mark !== '^') break;
+      r.at++;
+      if (mark === '_') sub += texArgument(r);
+      else sup += texArgument(r);
+    }
+    out += base + sub + sup;
+  }
+  return out;
+}
+
+const readTex = (body: string): string => texRun({ tex: body, at: 0 }, false, false);
+
+/** `s` with `read(body)` in place of each formula; an escaped character stays as it was. */
+function replaceFormulas(s: string, read: (body: string) => string): string {
+  return s.replace(MATH_SPAN, (m, body: string | undefined) => (body === undefined ? m : read(body)));
+}
+
+/**
+ * `s` with each TeX formula read as it prints. arXiv and DataCite keep the
+ * authors' TeX in a title (CO$_2$, $^{13}$C, $B^0_s\to\mu^+\mu^-$), where a
+ * registry prints "CO2", "13C" and "Bs0 →µ+µ−", and a bibliography types it
+ * the same way. A body with no TeX in it is left as it was, less its dollars.
+ */
+const texMath = (s: string): string => replaceFormulas(s, (body) => (TEX_MARKER.test(body) ? readTex(body) : body));
+
+/**
+ * The raw `title` field of a BibTeX entry with each formula that holds TeX
+ * replaced by the text it prints, or null when it holds none. citation-js reads
+ * a formula as it can, which is not as it prints: `\Lambda_b^0 \to J/\psi K^- p`
+ * becomes "Λ<sub>b</sub>⁰ \to J/ψK⁻ p" and `\sqrt{s}=7` becomes "\sqrts=7". The
+ * rest of the field, with its accents and braces, is left for citation-js.
+ */
+export function texMathTitle(raw: string): string | null {
+  let read = false;
+  const title = replaceFormulas(raw, (body) => {
+    if (!TEX_MARKER.test(body)) return `$${body}$`;
+    read = true;
+    return readTex(body);
+  });
+  return read ? title : null;
+}
+
+/** `s` as plain text: markup removed, TeX formulas read, NFKC-normalized. */
+const plain = (s: string): string => nfkcNormalize(stripMarkup(texMath(s)));
+
+/**
+ * `title` as it is read, and on one line, and with its MathML formulas apart,
+ * when each reads differently. A registry's pretty-printed title
+ * ("C\n  <sub>4</sub>\n  F\n  <sub>7</sub>\n  N") is the formula "C4F7N" with its
+ * indentation dropped. The library keeps the same title on one line
+ * ("C <sub>4</sub> F <sub>7</sub> N") and OpenAlex prints it "C 4 F 7 N", and it
+ * prints a MathML formula the same way ("B s 0"), so an entry may hold it
+ * either way, and either way is the registry's title. A title that two
+ * readings make of one run of tokens is one reading.
  */
 function readings(title: string): string[] {
-  const line = oneLine(title);
-  return line !== title && tokens(line).join(' ') !== tokens(title).join(' ') ? [title, line] : [title];
+  const read = new Map<string, string>();
+  for (const whole of [title, formulasApart(title)]) {
+    for (const reading of [whole, oneLine(whole)]) {
+      const key = tokens(reading).join(' ');
+      if (!read.has(key)) read.set(key, reading);
+    }
+  }
+  return [...read.values()];
 }
 
 // A retraction label's words, with `gap` standing wherever the text may hold
