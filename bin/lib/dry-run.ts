@@ -178,9 +178,10 @@ const DOI_REGISTRIES = 'Crossref, then DataCite and doi.org if Crossref does not
  * Who `add` contacts for `source`, by what it is (classifySource reads it as
  * add does). A page is fetched from its own host and wherever it redirects to,
  * and the DOI its metadata names is then looked up; a PDF it serves is read
- * as a local PDF is: the registries of the identifier it prints, or, when it
- * prints none, a Crossref search for its title line (the only text that
- * leaves the machine).
+ * as a local PDF is: the registries of the identifier it prints, and a
+ * Crossref search for its title line (the only text that leaves the machine)
+ * when it prints none or the identifier it prints does not lead to the work
+ * the PDF is.
  */
 function addNetwork(source: string | undefined): string[] {
   if (source === undefined) return ['by what the source is: Crossref, DataCite and doi.org for a DOI, arXiv for an arXiv ID, the page\'s host for a link, no one for a .bib or CSL-JSON file'];
@@ -194,13 +195,13 @@ function addNetwork(source: string | undefined): string[] {
       return [
         `${what.host === null ? 'the page\'s host' : printableLine(what.host)}, and any host it redirects to`,
         `for the DOI the page names: ${DOI_REGISTRIES}, or arXiv for a DOI arXiv registers`,
-        'for a PDF it serves: the registries of a DOI it prints, arXiv for an arXiv ID it prints, else a Crossref search for its title line',
+        'for a PDF it serves: the registries of a DOI it prints, arXiv for an arXiv ID it prints, and a Crossref search for its title line when it prints none, or the identifier it prints does not lead to the PDF\'s own work',
       ];
     case 'pdf':
       return [
         `for a DOI it prints: ${DOI_REGISTRIES}`,
         'for an arXiv ID it prints: arXiv',
-        'when it prints neither: a Crossref search for its title line',
+        'when it prints neither, or the identifier it prints does not lead to the PDF\'s own work: a Crossref search for its title line',
       ];
     case 'bib':
     case 'csl':

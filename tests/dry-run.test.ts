@@ -1180,11 +1180,13 @@ test('dry run: `add` of a link names the page\'s host and any host it redirects 
   // A page may name a DOI that arXiv registers, and a link may serve a PDF that prints an arXiv ID:
   // both ask arXiv (hydrateFromPage -> hydrateDoi, fromLink -> fromPdf), so the account names it.
   assert.match(network, /arXiv/, network);
+  // A PDF the link serves is read as a local PDF is, so its title line may be sent too, and when.
+  assert.match(network, /a Crossref search for its title line when it prints none, or the identifier it prints does not lead to the PDF's own work/, network);
   // The host is shown as one plain word, whatever the link holds.
   assert.doesNotMatch(addNetwork('https://exam\u001b[2Jple.org/x\u202e'), /[\p{Cc}\p{Cf}]/u);
 });
 
-test('dry run: `add` of a PDF names the registries of an identifier it prints, and a Crossref search for its title line when it prints none', () => {
+test('dry run: `add` of a PDF names the registries of an identifier it prints, and a Crossref search for its title line when it prints none or the one it prints does not lead to its own work', () => {
   // The file need not exist: a name ending in .pdf is read as a PDF, as add reads it.
   for (const source of ['paper.pdf', 'notes/another paper.PDF']) {
     const network = addNetwork(source);
@@ -1193,6 +1195,10 @@ test('dry run: `add` of a PDF names the registries of an identifier it prints, a
     assert.match(network, /doi\.org/, network);
     assert.match(network, /arXiv/, network);
     assert.match(network, /Crossref search for its title line/, network);
+    // hydrateFromText falls through to the title search whenever no printed identifier
+    // gave a work whose title heads the PDF (not found, not reached, or another work),
+    // so a PDF that prints an identifier can send its title line too.
+    assert.match(network, /prints neither, or the identifier it prints does not lead to the PDF's own work: a Crossref search for its title line/, network);
   }
 });
 
