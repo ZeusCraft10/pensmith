@@ -197,14 +197,19 @@ function headingAt(body: string, heading: Heading, level: number): string {
  * `body` with each of its `headings` (headingsOf(body)) written at the level
  * `levelOf` gives, between 1 and 6, a setext heading as an ATX one.
  */
-function rewriteHeadings(body: string, headings: readonly Heading[], levelOf: (heading: Heading, index: number) => number): string {
+function rewriteHeadings(body: string, headings: readonly Heading[], levelOf: (heading: Heading) => number): string {
   let out = '';
   let from = 0;
-  headings.forEach((h, i) => {
-    out += body.slice(from, h.start) + headingAt(body, h, Math.min(6, Math.max(1, levelOf(h, i))));
+  for (const h of headings) {
+    out += body.slice(from, h.start) + headingAt(body, h, Math.min(6, Math.max(1, levelOf(h))));
     from = h.end;
-  });
+  }
   return out + body.slice(from);
+}
+
+/** How many levels `headings` move down so that the shallowest ends at level 3 or deeper; none when they are deeper already or there are none. */
+function belowTitle(headings: readonly Heading[]): number {
+  return 3 - Math.min(3, ...headings.map((h) => h.level));
 }
 
 /**
@@ -222,15 +227,15 @@ function withSectionHeading(draft: string, title: string): string {
   const body = draft.replace(/^\s+/, '');
   const name = title.trim();
   const headings = headingsOf(body);
-  const opening = headings[0]?.start === 0 && headings[0].level <= 2 ? headings[0] : undefined;
-  if (opening && (!name || headingText(opening.text) === headingText(name))) {
-    const rest = headings.slice(1);
-    const by = Math.max(2 - opening.level, rest.length > 0 ? 3 - Math.min(...rest.map((h) => h.level)) : 0);
-    return rewriteHeadings(body, headings, (h, i) => (i === 0 ? 2 : h.level + by));
+  const first = headings[0];
+  const opening = first?.start === 0 && first.level <= 2 && (!name || headingText(first.text) === headingText(name)) ? first : undefined;
+  if (opening) {
+    const by = Math.max(2 - opening.level, belowTitle(headings.slice(1)));
+    return rewriteHeadings(body, headings, (h) => (h === opening ? 2 : h.level + by));
   }
-  if (!name) return rewriteHeadings(body, headings, (h) => h.level);
-  const by = Math.max(0, 3 - (headings.length > 0 ? Math.min(...headings.map((h) => h.level)) : 3));
-  return `## ${name}\n\n${rewriteHeadings(body, headings, (h) => h.level + by)}`;
+  const by = name ? belowTitle(headings) : 0;
+  const moved = rewriteHeadings(body, headings, (h) => h.level + by);
+  return name ? `## ${name}\n\n${moved}` : moved;
 }
 
 /** Split markdown into paragraphs (blocks separated by blank lines). */

@@ -9,10 +9,9 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { headingsOf } from '../bin/lib/citation-grammar.js';
-import { PANDOC_READER } from '../bin/lib/pandoc.js';
 import { needsTool } from './lib/export-fixture.js';
+import { pandocRead } from './lib/pandoc-ast.js';
 
 interface PandocNode { t: string; c?: unknown }
 
@@ -29,8 +28,6 @@ function plainText(inlines: PandocNode[]): string {
 
 /** Level and text of the headings Pandoc reads in `md`, at its margin or in a div, which the grammar reads blocks of as it does at the margin. */
 function pandocHeadings(md: string): Array<[number, string]> {
-  const r = spawnSync('pandoc', [...PANDOC_READER, '-t', 'json'], { input: md, encoding: 'utf8' });
-  assert.equal(r.status, 0, r.stderr);
   const walk = (blocks: Array<{ t: string; c: unknown }>): Array<[number, string]> =>
     blocks.flatMap((b): Array<[number, string]> => {
       if (b.t === 'Div') return walk((b.c as [unknown, Array<{ t: string; c: unknown }>])[1]);
@@ -38,7 +35,7 @@ function pandocHeadings(md: string): Array<[number, string]> {
       const [level, , inlines] = b.c as [number, unknown, PandocNode[]];
       return [[level, plainText(inlines)]];
     });
-  return walk((JSON.parse(r.stdout) as { blocks: Array<{ t: string; c: unknown }> }).blocks);
+  return walk(pandocRead(md).blocks as Array<{ t: string; c: unknown }>);
 }
 
 const CORPUS: Array<[string, string]> = [
@@ -71,9 +68,8 @@ const CORPUS: Array<[string, string]> = [
 
 for (const [name, md] of CORPUS) {
   test(`headingsOf reads ${name} as Pandoc does`, needsTool('pandoc'), () => {
-    const found = headingsOf(md).map((h): [number, string] => [h.level, plainText([{ t: 'Str', c: h.text.replace(/\*\*|`/g, '') }])]);
-    const expected = pandocHeadings(md).map(([level, text]): [number, string] => [level, text]);
-    assert.deepEqual(found, expected, md);
+    const found = headingsOf(md).map((h): [number, string] => [h.level, h.text.replace(/\*\*|`/g, '')]);
+    assert.deepEqual(found, pandocHeadings(md), md);
   });
 }
 

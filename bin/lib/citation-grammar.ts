@@ -637,6 +637,18 @@ const HTML_BLOCK_LINE = new RegExp(
 );
 
 /**
+ * Whether a line, `t` after its `indent`, is text Pandoc may read as a
+ * paragraph's line: indented less than code is, not blank, and not a line
+ * block's line, a note, a block quote, a rule or a raw HTML block. A heading,
+ * a list item, a definition and a fence are told apart by the callers, which
+ * each ask what else they take for text.
+ */
+function paragraphLine(indent: number, t: string): boolean {
+  return indent < 4 && t !== '' && !LINE_OPENS.test(t) && !NOTE_OPENS.test(t) && !t.startsWith('>') && !BULLET_RULE.test(t) &&
+    !HTML_BLOCK_LINE.test(t);
+}
+
+/**
  * Whether `text`, the first line of a block, may be a definition list's
  * term: text Pandoc reads as a paragraph's line, not a heading, a list item,
  * a line block's line, a note, a block quote, a rule or a raw HTML block. A
@@ -644,8 +656,7 @@ const HTML_BLOCK_LINE = new RegExp(
  */
 function termLine(text: string): boolean {
   const { indent, t } = indentAndText(text);
-  return indent < 4 && t !== '' && !(indent === 0 && ATX_LINE.test(t)) && listContentColumn(t) < 0 && !LINE_OPENS.test(t) &&
-    !NOTE_OPENS.test(t) && !t.startsWith('>') && !BULLET_RULE.test(t) && !HTML_BLOCK_LINE.test(t);
+  return paragraphLine(indent, t) && !(indent === 0 && ATX_LINE.test(t)) && listContentColumn(t) < 0;
 }
 
 // A bullet's marker: a line that opens with one is a list item, whose text a
@@ -672,8 +683,7 @@ function atxHeading(line: MdLine): Heading {
  */
 function setextText(text: string): boolean {
   const { indent, t } = indentAndText(text);
-  return indent < 4 && t !== '' && !ATX_LINE.test(t) && !BULLET_ITEM.test(t) && !DEFINITION_OPENS.test(t) && !LINE_OPENS.test(t) &&
-    !NOTE_OPENS.test(t) && !t.startsWith('>') && !BULLET_RULE.test(t) && !HTML_BLOCK_LINE.test(t) && !FENCE_OPEN.test(text);
+  return paragraphLine(indent, t) && !ATX_LINE.test(t) && !BULLET_ITEM.test(t) && !DEFINITION_OPENS.test(t) && !FENCE_OPEN.test(text);
 }
 
 /**
@@ -1410,10 +1420,10 @@ function readStructure(
 
   let afterBlank = true; // the text starts as if after a blank line
   let closed = false; // the previous line ended a block of its own (a heading, a code block)
-  // The previous block ended where Pandoc ends a block for sure: after a
-  // code block, a comment, a definition, a heading or a rule. A line of `=`,
-  // or of `-` under a paragraph of more lines, ends one here, and in Pandoc
-  // is text.
+  // A block starts here where Pandoc starts one for sure: at the start of the
+  // text and after a blank line, a code block, a comment, a definition, a
+  // heading or a rule. A line of `=`, or of `-` under a paragraph of more
+  // lines, ends a block here, and in Pandoc is text.
   let sure = true;
   let headingLine = -1; // the last line of the last setext heading read
   let inList = false; // in a list for sure
@@ -1424,7 +1434,7 @@ function readStructure(
   const openers: Opener[] = [];
   for (let i = 0; i < ls.length;) {
     const text = ls[i]!.text;
-    if (BLANK_TEXT.test(text)) { afterBlank = true; closed = false; i += 1; continue; }
+    if (BLANK_TEXT.test(text)) { afterBlank = true; closed = false; sure = true; i += 1; continue; }
     // A block at the margin after a blank line ends any list before it, and
     // so does one indented less than the text of every item, definition and
     // note it could still be in (listMarginOf): Pandoc reads on in one only
@@ -1477,8 +1487,6 @@ function readStructure(
       closed = sure = true;
       continue;
     }
-    // A setext heading's text stands at the margin of no list, definition or note.
-    const margin = !mayBeInList && openers.length === 0;
     if (OPENS_ITEM.test(text)) inList = true;
     const definition = afterBlank || closed ? LINK_DEFINITION.exec(text) : null;
     if (definition) {
@@ -1507,28 +1515,21 @@ function readStructure(
     // The setext headings only the reading that follows Pandoc's rules sees:
     // it ends a block at an underline. What the block holds is read as
     // before, a heading with a list marker (`1986. Head`) included: that
-    // never lets a quotation after it go unchecked.
-    let heading = false;
-    const fresh: boolean = afterBlank || sure;
-    if (br.rawBlocks && fresh) {
-      // A line of dashes right above a line of text, other than a heading's
-      // underline, opens a table.
-      const tableAbove = i > 0 && DASHED_ABOVE.test(ls[i - 1]!.text) && headingLine !== i - 1;
-      if (ctx.heading) {
-        heading = true;
-      } else if (margin && block.last === i + 1 && SETEXT_UNDERLINE.test(ls[i + 1]!.text) && setextText(text) && !tableAbove) {
-        // A line of text and a line of `=` or `-` under it, and no other line
-        // in the block (Pandoc reads one line of text; a longer paragraph's
-        // last line is text).
-        headings.push({
-          start: ls[i]!.start, end: ls[i + 1]!.start + ls[i + 1]!.text.length, level: ls[i + 1]!.text.startsWith('=') ? 1 : 2, text: text.trim(), setext: true,
-        });
-        headingLine = i + 1;
-        heading = true;
-      }
+    // never lets a quotation after it go unchecked. A heading is a line of
+    // text and a line of `=` or `-` under it, and no other line in the block
+    // (Pandoc reads one line of text; a longer paragraph's last line is
+    // text), at the margin of no list, definition or note. A line of dashes
+    // right above the text, other than a heading's underline, opens a table.
+    const setext: boolean = br.rawBlocks && sure && !mayBeInList && openers.length === 0 && block.last === i + 1 &&
+      SETEXT_UNDERLINE.test(ls[i + 1]!.text) && setextText(text) && !(i > 0 && DASHED_ABOVE.test(ls[i - 1]!.text) && headingLine !== i - 1);
+    if (setext) {
+      headings.push({
+        start: ls[i]!.start, end: ls[i + 1]!.start + ls[i + 1]!.text.length, level: ls[i + 1]!.text.startsWith('=') ? 1 : 2, text: text.trim(), setext: true,
+      });
+      headingLine = i + 1;
     }
     // A rule alone in its block ends it for Pandoc too.
-    const rule: boolean = fresh && block.last === i && BULLET_RULE.test(indentAndText(text).t);
+    const rule: boolean = sure && block.last === i && BULLET_RULE.test(indentAndText(text).t);
     for (let j = i; j <= block.last; j += 1) {
       if (MAY_OPEN_ITEM.test(ls[j]!.text)) mayBeInList = true;
       // A block that opens with no blank line or block end above it may be
@@ -1540,7 +1541,7 @@ function readStructure(
     i = block.last + 1;
     afterBlank = false;
     closed = ctx.heading || block.fenceNext || block.ruleEnd;
-    sure = heading || rule;
+    sure = setext || rule || (br.rawBlocks && sure && ctx.heading);
   }
   return {
     code: mergeRanges([...blockCode, ...code]),
