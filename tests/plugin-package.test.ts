@@ -30,13 +30,13 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { RUN_VERBS, type RunVerb } from '../bin/lib/actions/resolve.js';
+import { EnvelopeSchema } from '../bin/lib/actions/types.js';
 import { actionId } from '../bin/lib/paths.js';
 import { builtPluginFile } from './lib/built-plugin.js';
 import { claudeCodeClis, type CliStreams } from './lib/cli-env.js';
 import { fileHashes, filesUnder, treeModes } from './lib/files.js';
 import { BARE_PENSMITH_COMMAND, hookInput, toolDecision, type HookRun } from './lib/hook.js';
 import { hookPayload } from './lib/hook-payload.js';
-import { nextAction } from './lib/next-action.js';
 import { JOURNEY } from './lib/paper-stages.js';
 import { requestHosts } from './lib/request-hosts.js';
 import { allowedRules, codeSpans, EXACT_FENCES, parseFrontmatter, permissionPromise, PLUGIN_ROOT_VARIABLE, readSkill, ruleApproves, ruleWords, SHORTHAND, SKILL_COMMAND, skillCommands, skillVerbs, withInstallPath } from './lib/skill.js';
@@ -351,19 +351,19 @@ test('the guard ships as code a user can read: not minified, under 32 KiB, and i
 });
 
 /**
- * The steps the real bundle hands out as `run` actions inside Claude Code, in the papers of the journey's stages that give one: the verb and its
- * arguments, as the skill is told to run them. A step several stages declare is asked for once: tests/dry-run.test.ts holds every stage to its `expects`.
+ * The steps the real bundle hands out as `run` actions inside Claude Code, in
+ * the papers of the journey's stages that give one: the verb and its
+ * arguments, as the skill is told to run them.
  */
 async function stepsTheEngineHandsOut(): Promise<Array<{ verb: string; args: string[] }>> {
-  const next = nextAction(claudeCodeClis().bundle);
+  const { bundle } = claudeCodeClis();
   const steps: Array<{ verb: string; args: string[] }> = [];
-  const asked = new Set<string>();
   for (const stage of JOURNEY) {
-    const expected = stage.insideClaudeCode ?? stage.expects;
-    if (!('run' in expected) || asked.has(expected.run.join(' '))) continue;
-    asked.add(expected.run.join(' '));
-    const action = next(await stage.build(), stage.flags, stage.env);
-    assert.equal(action.type, 'run', stage.name);
+    if (!('run' in (stage.insideClaudeCode ?? stage.expects))) continue;
+    const r = bundle(await stage.build(), ['next', '--json', ...(stage.flags ?? [])], stage.env);
+    assert.equal(r.status, 0, `${stage.name}: ${r.stdout}${r.stderr}`);
+    const { action } = EnvelopeSchema.parse(JSON.parse(r.stdout));
+    assert.equal(action.type, 'run', `${stage.name}: ${r.stdout}`);
     if (action.type === 'run') steps.push({ verb: action.verb, args: action.args });
   }
   return steps;
@@ -405,6 +405,9 @@ test('the skill runs the CLI by its path in one spelling, and allowed-tools appr
   // What the loop runs is approved: the step the engine hands out as `run` in each stage of a paper's journey (read from the real bundle),
   // and the loop's own commands.
   const steps = await stepsTheEngineHandsOut();
+  // Every stage that declares a step is asked, the ones that declare the same step as an earlier stage too: the shipped bundle is what runs inside Claude
+  // Code, and tests/dry-run.test.ts reads the source under tsx, not that bundle.
+  assert.equal(steps.length, JOURNEY.filter((stage) => 'run' in (stage.insideClaudeCode ?? stage.expects)).length, 'the real bundle is asked at every stage of the journey that declares a step');
   assert.deepEqual([...new Set(steps.map((x) => x.verb))].sort(), ['compile', 'done', 'verify'], 'the journey hands out verify, compile and done');
   for (const { verb, args } of steps) assert.ok(approved([verb, ...args].join(' ')), `no rule approves a step the engine hands out: ${verb} ${args.join(' ')}`);
   const id = actionId('section-drafter', '01-intro', 'a1b2c3d4');
