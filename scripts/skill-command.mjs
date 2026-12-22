@@ -14,8 +14,8 @@
 // are read and a rule is told to be for it, and the one way an install path is
 // put in for the variable, and cannot drift apart.
 
+import { createRequire } from 'node:module';
 import path from 'node:path';
-import { parse as parseYaml } from 'yaml';
 
 /** The variable Claude Code replaces with the plugin's install path. */
 export const PLUGIN_ROOT_VARIABLE = '${CLAUDE_PLUGIN_ROOT}';
@@ -26,7 +26,11 @@ export const SKILL_COMMAND = `node "${PLUGIN_ROOT_VARIABLE}/dist/pensmith.mjs"`;
 /** The `allowed-tools` value of the frontmatter of `skillText`, as YAML reads it; undefined where there is none. Throws where the frontmatter is not YAML. */
 export function skillAllowedRules(skillText) {
   const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(skillText);
-  return front === null ? undefined : parseYaml(front[1])?.['allowed-tools'];
+  if (front === null) return undefined;
+  // `yaml` is loaded here and not at the top of the file: scripts/tier1-e2e.mjs imports this file for the command alone, and is run by hand where nothing
+  // may be installed, to check a recording it was given.
+  const { parse: parseYaml } = createRequire(import.meta.url)('yaml');
+  return parseYaml(front[1])?.['allowed-tools'];
 }
 
 /**
