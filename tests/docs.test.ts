@@ -29,7 +29,7 @@ import {
 } from '../bin/lib/verify/verdict-rows.js';
 import { DISCLAIMER } from '../bin/cli/intake.js';
 import { JOURNEY } from './lib/paper-stages.js';
-import { allowedRules, permissionPromise, readSkill, ruleWords } from './lib/skill.js';
+import { allowedRules, permissionPromise, readSkill, ruleApproves, ruleWords, SKILL_COMMAND } from './lib/skill.js';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const read = (rel: string): string => readFileSync(path.join(repoRoot, rel), 'utf8');
@@ -402,6 +402,39 @@ test('the skill names the commands its rules pre-approve, and says that any othe
   assert.match(gate, /shows them the command with the option in it/);
   assert.match(gate, /with no one to ask[^.]*denies the command[^.]*the question stays open/, 'and plain -p denies it, which leaves the question open');
   assert.match(skillBetween('## Exit codes', '## Flags'), /\*\*Exit 3\*\*[\s\S]*asks the user to allow the command/, 'the exit-3 text says that answering asks the user to allow it');
+});
+
+test('the skill says which commands run with nothing after them, and that the same command with a flag asks the user', () => {
+  // A rule with no wildcard approves that command and nothing after it, so `next --json --retry` asks although `next --json` does not. The skill's
+  // words are read against its own rules and its own table of what the user can ask for, so a rule or a row that changes brings this test with it.
+  const rules = allowedRules();
+  const approved = (words: string): boolean => rules.some((r) => ruleApproves(r, `${SKILL_COMMAND} ${words}`));
+  const bare = rules.filter((r) => !r.endsWith(' *)')).map((r) => ruleWords(r)!);
+  assert.ok(bare.length > 0 && bare.length < rules.length, 'some rules take nothing after the command and some take arguments');
+
+  const promise = permissionPromise(engineCommandSection());
+  const followed = /\bwith\s+(.*?)\s+followed by nothing/.exec(promise)?.[1] ?? '';
+  assert.deepEqual([...followed.matchAll(/`([^`]+)`/g)].map((m) => m[1]!).sort(), [...bare].sort(), `the promise says which commands are followed by nothing: "${promise.trim()}"`);
+
+  // The table's rows are what the user can ask for; the ones no rule approves are the ones that ask.
+  const table = skillBetween('## What the user can ask for', '## Never');
+  const rows = [...table.matchAll(/\| `pensmith ([^`]+)` \|/g)].map((m) => m[1]!);
+  assert.ok(rows.length >= 5, `the table has its rows, found ${rows.length}`);
+  const runsFree = rows.filter(approved);
+  const asks = rows.filter((r) => !approved(r));
+  assert.ok(runsFree.length > 0 && asks.length > 0, 'some rows run without asking and some ask');
+  const underTable = /[^.|]*\bruns without asking\b.*?\bend the turn\./.exec(table.slice(table.lastIndexOf('| `pensmith')))?.[0] ?? '';
+  assert.deepEqual([...underTable.matchAll(/`pensmith ([^`]+)`/g)].map((m) => m[1]!), runsFree, `under the table: the rows that run without asking, and only those: "${underTable.trim()}"`);
+  assert.match(underTable, /every other row asks/);
+  assert.match(underTable, /a session with no one to ask denies it\. If it is denied, tell the user that the command did not run, and end the turn/, 'and what to do when nobody can allow it');
+
+  // The stop's own ways forward are `next --json` with a flag, one of the table's rows: the stop section names the flags and says the same.
+  const flags = rows.flatMap((r) => bare.filter((w) => r.startsWith(`${w} --`)).map((w) => r.slice(w.length).trim().split(/\s+/)[0]!));
+  assert.ok(flags.length > 0 && flags.every((f) => f.startsWith('--')), `the table has rows of a bare command with a flag, found ${flags.join(' ')}`);
+  const stop = skillBetween('### For a `stop` action', '## What the user can ask for');
+  const sentence = /[^.]*\bwith a flag after it\b[^.]*\.[^.]*\./.exec(stop)?.[0] ?? '';
+  for (const flag of flags) assert.ok(sentence.includes(`\`${flag}\``), `the stop section names ${flag}: "${sentence.trim()}"`);
+  assert.match(sentence, /is not one of the commands that run without asking: Claude Code asks the user to allow it, and a session with no one to ask denies it\. If it is denied, tell the user that the command did not run, and end the turn/);
 });
 
 test("both READMEs name the commands the skill leaves to the user's prompt, the ones it names", () => {
