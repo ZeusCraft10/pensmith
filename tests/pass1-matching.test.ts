@@ -612,6 +612,9 @@ const MATH_TITLES = [
     same: [
       String.raw`{Observation of $J/\psi\, p$ Resonances Consistent with Pentaquark States in $\Lambda^0_b\rightarrow J/\psi K^{-} p$ Decays}`,
       String.raw`Observation of $J/\psi p$ Resonances Consistent with Pentaquark States in $\Lambda_{b}^{0} \to J/\psi K^- p$ Decays`,
+      // A script whose argument is a command, the way CMS and LHCb type a particle in INSPIRE.
+      String.raw`{Observation of $J/\psi p$ Resonances Consistent with Pentaquark States in $\Lambda^0_\mathrm{b}\to J/\psi K^-p$ Decays}`,
+      String.raw`{Observation of $J/\psi p$ Resonances Consistent with Pentaquark States in $\Lambda_\mathrm{b}^0 \to J/\psi K^- p$ Decays}`,
     ],
     others: [
       String.raw`{Observation of $J/\psi p$ Resonances Consistent with Pentaquark States in $\Lambda_b^0 \to J/\psi \pi^- p$ Decays}`,
@@ -630,6 +633,13 @@ const MATH_TITLES = [
     same: [
       String.raw`{Measurement of the Inelastic Proton-Proton Cross-Section at $\sqrt s = 7$ TeV with the ATLAS Detector}`,
       String.raw`{Measurement of the Inelastic Proton-Proton Cross-Section at $\sqrt{s}=7\,\mathrm{TeV}$ with the ATLAS Detector}`,
+      // A tie before the unit, as a physicist types it.
+      String.raw`{Measurement of the Inelastic Proton-Proton Cross-Section at $\sqrt{s}=7~\mathrm{TeV}$ with the ATLAS Detector}`,
+      String.raw`{Measurement of the Inelastic Proton-Proton Cross-Section at $\sqrt{s} = 7 \mathrm{~TeV}$ with the ATLAS Detector}`,
+      String.raw`{Measurement of the Inelastic Proton-Proton Cross-Section at $\sqrt{s}=7$~TeV with the ATLAS Detector}`,
+      // LaTeX's own inline-math delimiters, and a title a BibTeX tool wrapped inside its formula.
+      String.raw`{Measurement of the Inelastic Proton-Proton Cross-Section at \(\sqrt{s}=7\) TeV with the ATLAS Detector}`,
+      '{Measurement of the Inelastic Proton-Proton Cross-Section at $\\sqrt{s}\n =7$ TeV with the ATLAS Detector}',
     ],
     others: [
       String.raw`{Measurement of the Inelastic Proton-Proton Cross-Section at $\sqrt{s}=8$ TeV with the ATLAS Detector}`,
@@ -644,6 +654,9 @@ const MATH_TITLES = [
     same: [
       String.raw`{Observation of the rare $B_s^0 \to \mu^+ \mu^-$ decay from the combined analysis of CMS and LHCb data}`,
       '{Observation of the rare ${B}^{0}_{s}\\rightarrow\\mu^{+}\\mu^{-}$ decay from the combined analysis of CMS and LHCb data}',
+      // CMS's house style sets the particle's name in roman, and the script's argument is the command.
+      String.raw`{Observation of the rare $\mathrm{B}^0_\mathrm{s}\to\mu^+\mu^-$ decay from the combined analysis of CMS and LHCb data}`,
+      String.raw`{Observation of the rare $\mathrm{B}_\mathrm{s}^0\to\mu^+\mu^-$ decay from the combined analysis of CMS and LHCb data}`,
     ],
     others: [
       String.raw`{Observation of the rare $B^0\to\mu^+\mu^-$ decay from the combined analysis of CMS and LHCb data}`,
@@ -662,6 +675,27 @@ test('Pass 1: a title with TeX math in it is the registry\'s, however the regist
     }
   }
   assert.deepEqual(wrong, []);
+});
+
+// INSPIRE exports a preprint that has no DOI yet with its eprint only, and
+// arXiv prints the formula in its own plain TeX: "at sqrt{s}=7 TeV".
+test('Pass 1: an entry cited by its arXiv eprint only is the arXiv title, however it types the root', async () => {
+  const fields = { author: 'Aad, G. and others', collaboration: 'ATLAS', year: '2011', eprint: '1104.0326', archivePrefix: 'arXiv' };
+  const typed = (formula: string): string => `{Measurement of the Inelastic Proton-Proton Cross-Section at ${formula} TeV with the ATLAS Detector}`;
+  const wrong: string[] = [];
+  for (const formula of [
+    String.raw`$\sqrt{s}=7$`, String.raw`$\sqrt{s} = 7$`, String.raw`$\sqrt s=7$`, String.raw`\(\sqrt{s}=7\)`,
+    'sqrt{s}=7', 'sqrt(s)=7', '√s=7', String.raw`$\sqrt{s}\,{=}\,7$`,
+  ]) {
+    const r = await verdict(entry('article', 'ATLAS:2011zrx', { ...fields, title: typed(formula) }));
+    if (r.verdict !== 'OK' || r.titleJW !== 1) wrong.push(`${formula}: ${r.verdict} ${r.titleJW}: ${r.reason}`);
+  }
+  assert.deepEqual(wrong, []);
+  for (const formula of [String.raw`$\sqrt{s}=8$`, String.raw`$\sqrt{s}=13$`, String.raw`$\sqrt{s}=70$`, 'sqrt{s}=8']) {
+    const r = await verdict(entry('article', 'ATLAS:2011zrx', { ...fields, title: typed(formula) }));
+    assert.equal(r.verdict, 'MIS-CITED', `${formula}: ${r.reason}`);
+    assert.match(r.reason, /title is not the one arXiv gives/, formula);
+  }
 });
 
 test('Pass 1: a title whose formula differs from the record\'s stays MIS-CITED, as sibling papers differ only in their math', async () => {

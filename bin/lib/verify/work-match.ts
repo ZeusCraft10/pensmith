@@ -234,11 +234,12 @@ export function stripMarkup(s: string): string {
   return decodeEntities(withoutTags(s, true));
 }
 
-// A formula in a title that TeX would set, `$…$`. It is one only as Pandoc reads
-// it: not an escaped dollar, a non-space right after the opening one and right
-// before the closing one, and no digit after the closing one ("from $5 to $10"
-// holds no formula). A formula is short, and holds no line break.
-const MATH_SPAN = /\\[^]|\$(?=\S)((?:\\[^]|[^$\\\n]){1,200})(?<!\s)\$(?!\d)/g;
+// A formula in a title that TeX would set: LaTeX's `\(…\)`, or `$…$`, which it is
+// only as Pandoc reads it: not an escaped dollar, a non-space right after the
+// opening one and right before the closing one, and no digit after the closing
+// one ("from $5 to $10" holds no formula). A formula is short, and may be
+// wrapped onto the next line by a BibTeX tool but not across a blank one.
+const MATH_SPAN = /\\\(((?:\\[^]|[^\\]){1,200}?)\\\)|\\[^]|\$(?=\S)((?:\\[^]|\n(?![ \t\r]*\n)|[^$\\\n]){1,200})(?<!\s)\$(?!\d)/g;
 // What marks the body of a formula as TeX; a body with none is its own text.
 const TEX_MARKER = /[\\^_{}]/;
 
@@ -255,6 +256,18 @@ const TEX_SYMBOLS: Readonly<Record<string, string>> = {
   longleftarrow: '←', leftrightarrow: '↔', pm: '±', mp: '∓', times: '×', cdot: '·', leq: '≤', le: '≤', geq: '≥',
   ge: '≥', approx: '≈', sim: '∼', infty: '∞', ell: 'ℓ', hbar: 'ħ',
 };
+// The commands that print a word, which a plain spelling of the title writes as
+// that word ("O(n log n)", "x in R^n"): the names of operators and the relation
+// "in". Each is set apart from the symbols around it, as TeX sets it. Any other
+// command is a symbol or a style, and prints no word.
+const TEX_WORDS: Readonly<Record<string, string>> = Object.fromEntries([
+  ...[
+    'log', 'ln', 'lg', 'exp', 'sin', 'cos', 'tan', 'cot', 'sec', 'csc', 'sinh', 'cosh', 'tanh', 'coth', 'arcsin', 'arccos',
+    'arctan', 'max', 'min', 'sup', 'inf', 'lim', 'liminf', 'limsup', 'det', 'dim', 'ker', 'gcd', 'deg', 'arg', 'Pr', 'hom',
+    'mod', 'in',
+  ].map((name) => [name, name] as const),
+  ['bmod', 'mod'], ['pmod', 'mod'],
+]);
 // The spacing a formula prints: a thin space, a quad, a forced line break.
 const TEX_SPACES: ReadonlySet<string> = new Set([',', ';', ':', ' ', '\\', 'quad', 'qquad', 'enspace', 'thinspace', 'medspace', 'thickspace']);
 // The commands that set their argument as text, in which a space is a space.
@@ -262,6 +275,14 @@ const TEX_TEXT: ReadonlySet<string> = new Set([
   'text', 'textrm', 'textit', 'textbf', 'textsf', 'texttt', 'textnormal', 'textup', 'mbox', 'hbox',
 ]);
 const TEX_NAME = /[A-Za-z]+\s*/y;
+
+/** The entry of `table` for a command's name, and none for a name every object has ("constructor"). */
+const own = (table: Readonly<Record<string, string>>, name: string): string | undefined => (Object.hasOwn(table, name) ? table[name] : undefined);
+
+/** Whether a command prints nothing of its own, so that the group after it is what it sets (`\mathrm{s}`, `\hat{p}`). */
+const printsNothing = (name: string): boolean =>
+  name !== 'sqrt' && !TEX_TEXT.has(name) && !TEX_SPACES.has(name)
+  && own(GREEK_LETTERS, name) === undefined && own(TEX_SYMBOLS, name) === undefined && own(TEX_WORDS, name) === undefined;
 
 /** A formula's body and where the reader of it is. */
 interface TexReader {
@@ -281,8 +302,9 @@ function texAtom(r: TexReader, text: boolean): string {
   if (c === undefined || c === '}') return '';
   if (c === '{') return texRun(r, text, true);
   if (c === '\\') return texCommand(r);
-  if (text) return /[\n\r\t]/.test(c) ? ' ' : /[$%#&_^~<>]/.test(c) ? '' : c;
-  return /[\s~$%#&<>]/.test(c) ? '' : c;
+  if (c === '~') return ' ';
+  if (text) return /[\n\r\t]/.test(c) ? ' ' : /[$%#&_^<>]/.test(c) ? '' : c;
+  return /[\s$%#&<>]/.test(c) ? '' : c;
 }
 
 function texCommand(r: TexReader): string {
@@ -300,13 +322,27 @@ function texCommand(r: TexReader): string {
     return `√${texArgument(r)}`;
   }
   if (TEX_SPACES.has(name)) return ' ';
-  return GREEK_LETTERS[name] ?? TEX_SYMBOLS[name] ?? '';
+  const word = own(TEX_WORDS, name);
+  return word === undefined ? own(GREEK_LETTERS, name) ?? own(TEX_SYMBOLS, name) ?? '' : ` ${word} `;
 }
 
-/** What a `_`, a `^` or a root sign takes: a group, a command, or one character. */
+/**
+ * What a `_`, a `^` or a root sign takes: a group, a command, or one character.
+ * A command that prints nothing of its own takes the group after it with it,
+ * as `_\mathrm{s}` is the subscript "s", not the base that comes next.
+ */
 function texArgument(r: TexReader): string {
-  while (/\s/.test(r.tex[r.at] ?? '')) r.at++;
-  return r.tex[r.at] === '}' ? '' : texAtom(r, false);
+  const skipSpace = (): void => {
+    while (/\s/.test(r.tex[r.at] ?? '')) r.at++;
+  };
+  skipSpace();
+  if (r.tex[r.at] === '}') return '';
+  TEX_NAME.lastIndex = r.at + 1;
+  const style = r.tex[r.at] === '\\' && TEX_NAME.test(r.tex) && printsNothing(r.tex.slice(r.at + 1, TEX_NAME.lastIndex).trim());
+  const argument = texAtom(r, false);
+  if (!style) return argument;
+  skipSpace();
+  return r.tex[r.at] === '{' ? argument + texAtom(r, false) : argument;
 }
 
 /**
@@ -340,16 +376,23 @@ function texRun(r: TexReader, text: boolean, group: boolean): string {
       if (mark === '_') sub += texArgument(r);
       else sup += texArgument(r);
     }
-    out += base + sub + sup;
+    // A word (an operator) is set apart from its scripts as well: "log 2 n".
+    out += base.length > 2 && base.startsWith(' ') && base.endsWith(' ') && sub + sup !== '' ? `${base}${sub}${sup} ` : base + sub + sup;
   }
   return out;
 }
 
-const readTex = (body: string): string => texRun({ tex: body, at: 0 }, false, false);
+const readTex = (body: string): string => texRun({ tex: body, at: 0 }, false, false).replace(/ {2,}/g, ' ');
 
-/** `s` with `read(body)` in place of each formula; an escaped character stays as it was. */
-function replaceFormulas(s: string, read: (body: string) => string): string {
-  return s.replace(MATH_SPAN, (m, body: string | undefined) => (body === undefined ? m : read(body)));
+/**
+ * `s` with `read(body, whole)` in place of each formula, `whole` being the
+ * formula as it was typed, delimiters and all; an escaped character stays as it was.
+ */
+function replaceFormulas(s: string, read: (body: string, whole: string) => string): string {
+  return s.replace(MATH_SPAN, (m, parens: string | undefined, dollars: string | undefined) => {
+    const body = parens ?? dollars;
+    return body === undefined ? m : read(body, m);
+  });
 }
 
 /**
@@ -369,8 +412,8 @@ const texMath = (s: string): string => replaceFormulas(s, (body) => (TEX_MARKER.
  */
 export function texMathTitle(raw: string): string | null {
   let read = false;
-  const title = replaceFormulas(raw, (body) => {
-    if (!TEX_MARKER.test(body)) return `$${body}$`;
+  const title = replaceFormulas(raw, (body, whole) => {
+    if (!TEX_MARKER.test(body)) return whole;
     read = true;
     return readTex(body);
   });
@@ -381,21 +424,37 @@ export function texMathTitle(raw: string): string | null {
 const plain = (s: string): string => nfkcNormalize(stripMarkup(texMath(s)));
 
 /**
+ * `s` with each `$…$` formula's scripts attached and its commands left in the
+ * text, to be read as the words they are named: "L$^\infty$" is "L\infty", as
+ * the same title typed without its dollars ("L^\infty") is. A title is read
+ * this way beside the way the formula prints, so a formula in dollars is the
+ * title of an entry or a record that typed the same commands as words.
+ */
+const commandsAsWords = (s: string): string =>
+  s.replace(/\$([^$\n]{1,200})\$/g, (_m, body: string) =>
+    body.replace(/\\(?:mathrm|mathit|mathbf|mathsf|textrm|text|rm)\b\s*/g, '').replace(/[_^{}]/g, ''));
+
+/**
  * `title` as it is read, and on one line, and with its MathML formulas apart,
  * when each reads differently. A registry's pretty-printed title
  * ("C\n  <sub>4</sub>\n  F\n  <sub>7</sub>\n  N") is the formula "C4F7N" with its
  * indentation dropped. The library keeps the same title on one line
  * ("C <sub>4</sub> F <sub>7</sub> N") and OpenAlex prints it "C 4 F 7 N", and it
  * prints a MathML formula the same way ("B s 0"), so an entry may hold it
- * either way, and either way is the registry's title. A title that two
- * readings make of one run of tokens is one reading.
+ * either way, and either way is the registry's title. A title with a TeX
+ * formula is read with its commands as words too. A title that two readings
+ * make of one run of tokens is one reading.
  */
 function readings(title: string): string[] {
   const read = new Map<string, string>();
+  const add = (reading: string): void => {
+    const key = tokens(reading).join(' ');
+    if (!read.has(key)) read.set(key, reading);
+  };
   for (const whole of [title, formulasApart(title)]) {
     for (const reading of [whole, oneLine(whole)]) {
-      const key = tokens(reading).join(' ');
-      if (!read.has(key)) read.set(key, reading);
+      add(reading);
+      add(commandsAsWords(reading));
     }
   }
   return [...read.values()];
@@ -463,6 +522,7 @@ const UNSPACED_PARTS = new RegExp(`${UNSPACED.source}|[^${UNSPACED.source.slice(
 function tokens(s: string): string[] {
   let t = plain(s).toLowerCase();
   t = t.replace(/[αβγδεζηθικλμνξοπρσςτυφχψω]/g, (c) => ` ${GREEK[c] ?? c} `);
+  t = t.replace(/√/g, ' sqrt ');
   t = t.replace(/&/g, ' and ').replace(/['’`]/g, '');
   // Runs of unspaced script split into characters; Latin runs stay whole.
   return t.split(/[^\p{L}\p{N}]+/u).filter(Boolean).flatMap((w) => w.match(UNSPACED_PARTS) ?? []);
@@ -562,6 +622,11 @@ const TITLE_STOPWORDS: ReadonlySet<string> = new Set([
 // theory"). Any other stopword may be left out, but swapping it for another
 // changes the title ("Learning to rank", "Learning from rank").
 const ARTICLES: ReadonlySet<string> = new Set(['a', 'an', 'the', 'la', 'le', 'les', 'el', 'der', 'die', 'das']);
+// The word a symbol is read as. A registry prints the root of a formula as the
+// element and no sign in its text (MathML's msqrt), or as the sign "√", and an
+// entry types "sqrt" or "√", so the word may be on either side or on neither:
+// it is no content word, and it takes the place of no other word.
+const SYMBOL_WORDS: ReadonlySet<string> = new Set(['sqrt']);
 
 // ---------------------------------------------------------------------------
 //   Titles
@@ -594,14 +659,14 @@ function alignTitles(a: string[], b: string[]): TitleAlignment {
   // The keys of each word joined with the next one.
   const ka2 = a.map((w, i) => (i + 1 < n ? wordKey(w + a[i + 1]!) : ''));
   const kb2 = b.map((w, j) => (j + 1 < m ? wordKey(w + b[j + 1]!) : ''));
-  const content = (t: string): boolean => !TITLE_STOPWORDS.has(t);
+  const content = (t: string): boolean => !TITLE_STOPWORDS.has(t) && !SYMBOL_WORDS.has(t);
   // dp[f][i][j]: fewest unmatched words aligning a[i..] with b[j..], when the
   // stopwords skipped since the last match are those flagged in f.
   const dp: number[][][] = [0, 1, 2, 3].map(() => Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0)));
   // Leave word t of one side unmatched: its cost and the flags it leaves.
   const skip = (t: string, f: number, mine: number, theirs: number): [number, number] => {
     if (content(t)) return [1, f];
-    if (ARTICLES.has(t)) return [0, f];
+    if (ARTICLES.has(t) || SYMBOL_WORDS.has(t)) return [0, f];
     return [f === theirs ? 1 : 0, f | mine];
   };
   for (let i = n; i >= 0; i--) {

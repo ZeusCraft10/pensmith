@@ -1342,8 +1342,11 @@ test('titles: reading TeX math and MathML takes time linear in the title', () =>
     '<mml:math>'.repeat(n), `${'<mml:math><mml:mi>x</mml:mi>'.repeat(n)}`, `${mml('<mml:mi>x</mml:mi>').repeat(n)}`,
     `<mml:math>${' '.repeat(300_000)}<mml:mi>x</mml:mi>`, `<mml:math>${'<mml:mi>x</mml:mi>\n  '.repeat(n)}</mml:math>`,
     `<mml:math>${'<mml:mspace/>'.repeat(n)}</mml:math> y`,
+    '\\('.repeat(100_000), `\\(${'a'.repeat(190)}`.repeat(2_000), `\\(${'\\a'.repeat(95)}`.repeat(2_000),
+    `${'$a\n'.repeat(n)}`, `$a${' \n'.repeat(100_000)}`, `${'$a\n  '.repeat(n)}\n \n`, `${'\n'.repeat(200_000)}$x_2$`,
   ]) {
     stripMarkup(title);
+    texMathTitle(title);
     matchTitle(title.slice(0, 1_500), { title: title.slice(0, 1_500) });
   }
   assert.ok(Date.now() - t0 < 6000, `took ${Date.now() - t0} ms`);
@@ -1362,4 +1365,176 @@ test('claimed work: the title of an entry with TeX math is read before citation-
   }
   // The text an unread formula leaves is nothing the BibTeX parser could take for markup.
   assert.equal(read(String.raw`A $\{a\}\%\#\&\_$ and $x_{\mathrm{a b}}$ and $\text{TeV c}^2$`), 'A a and xab and TeV c2');
+});
+
+// A record that keeps the authors' TeX (arXiv, DataCite) and an entry that types the
+// same title plainly (DBLP, Scholar, a hand-typed entry) are one title. A command
+// that prints a word in a formula prints that word, and one that prints a symbol
+// is no word.
+const TEX_AND_PLAIN: ReadonlyArray<readonly [string, string]> = [
+  ['An O(n log n) algorithm for sorting things', String.raw`An $O(n \log n)$ algorithm for sorting things`],
+  ['Sorting in O(n log log n) expected time', String.raw`Sorting in $O(n \log \log n)$ expected time`],
+  ['Measurement of sin^2 theta_W at low energy', String.raw`Measurement of $\sin^2 \theta_W$ at low energy`],
+  ['Bounds on the max cut of sparse graphs', String.raw`Bounds on the $\max$ cut of sparse graphs`],
+  ['Lower bounds for log n factors', String.raw`Lower bounds for $\log n$ factors`],
+  ['Lower bounds for log_2 n factors', String.raw`Lower bounds for $\log_2 n$ factors`],
+  ['Convergence for x in R^n and y in R^m', String.raw`Convergence for $x \in R^n$ and $y \in R^m$`],
+  ['Counting points x in S', String.raw`Counting points $x\in S$`],
+  ['Proton-proton collisions at sqrt(s) = 13 TeV', String.raw`Proton-proton collisions at $\sqrt{s} = 13$ TeV`],
+  ['Proton-proton collisions at sqrt s = 13 TeV', String.raw`Proton-proton collisions at $\sqrt{s} = 13$ TeV`],
+  ['Proton-proton collisions at sqrt{s} = 13 TeV', String.raw`Proton-proton collisions at $\sqrt{s} = 13$ TeV`],
+  [String.raw`Proton-proton collisions at \sqrt{s} = 13 TeV`, String.raw`Proton-proton collisions at $\sqrt{s} = 13$ TeV`],
+  ['Proton-proton collisions at √s = 13 TeV', String.raw`Proton-proton collisions at $\sqrt{s} = 13$ TeV`],
+  ['Proton-proton collisions at sqrt(s_NN) = 5.02 TeV', String.raw`Proton-proton collisions at $\sqrt{s_{NN}} = 5.02$ TeV`],
+  ['A quantum-inspired O(sqrt(n)) algorithm', String.raw`A quantum-inspired $O(\sqrt{n})$ algorithm`],
+  ['A quantum-inspired O(√n) algorithm', String.raw`A quantum-inspired $O(\sqrt{n})$ algorithm`],
+  ['Stability of the ln n term', String.raw`Stability of the $\ln n$ term`],
+  ['The cos theta distribution of decays', String.raw`The $\cos \theta$ distribution of decays`],
+  ['Estimates of tan beta from data', String.raw`Estimates of $\tan\beta$ from data`],
+  ['The exp function in analysis', String.raw`The $\exp$ function in analysis`],
+  ['A min-max theorem for graphs', String.raw`A $\min$-$\max$ theorem for graphs`],
+  ['On the determinant det A of matrices', String.raw`On the determinant $\det A$ of matrices`],
+  ['The dim of a vector space', String.raw`The $\dim$ of a vector space`],
+  ['The ker of a map', String.raw`The $\ker$ of a map`],
+  ['The gcd of polynomials', String.raw`The $\gcd$ of polynomials`],
+  ['The deg of a polynomial', String.raw`The $\deg$ of a polynomial`],
+  ['The arg of a complex number', String.raw`The $\arg$ of a complex number`],
+  ['A bound on Pr of failure', String.raw`A bound on $\Pr$ of failure`],
+  ['Computing a mod b quickly', String.raw`Computing $a \mod b$ quickly`],
+  ['Sup norm estimates for eigenfunctions', String.raw`$\sup$ norm estimates for eigenfunctions`],
+  ['Z -> e+ e- at the LHC', String.raw`$Z\to e^+e^-$ at the LHC`],
+  ['Laser polishing of CO2 channels', String.raw`Laser polishing of CO$_2$ channels`],
+  ['Decays of Bs0 mesons', String.raw`Decays of $\mathrm{B}^0_\mathrm{s}$ mesons`],
+  ['Decays of Lambda_b^0 baryons', String.raw`Decays of $\Lambda^0_\mathrm{b}$ baryons`],
+  ['Measurement at sqrt{s}=7 TeV with the ATLAS Detector', String.raw`Measurement at $\sqrt{s}=7~\mathrm{TeV}$ with the ATLAS Detector`],
+];
+
+test('titles: a record that keeps the authors\' TeX is the title typed plainly, in both directions', () => {
+  const refused = TEX_AND_PLAIN.filter(([plainTitle, tex]) =>
+    ![titleOk(plainTitle, tex), titleOk(tex, plainTitle), sameWholeTitle(plainTitle, tex), sameWholeTitle(tex, plainTitle)].every(Boolean));
+  assert.deepEqual(refused, []);
+});
+
+test('titles: a command that prints a word in a formula is that word, and another word is another title', () => {
+  for (const [typed, record] of [
+    [String.raw`An $O(n \log n)$ algorithm`, 'An O(n log log n) algorithm'],
+    [String.raw`An $O(n \log n)$ algorithm`, 'An O(n sin n) algorithm'],
+    [String.raw`Measurement of $\sin^2 \theta_W$ at low energy`, 'Measurement of cos^2 theta_W at low energy'],
+    [String.raw`Bounds on the $\max$ cut of sparse graphs`, 'Bounds on the min cut of sparse graphs'],
+    [String.raw`Convergence for $x \in R^n$ and $y \in R^m$`, 'Convergence for x in R^n and y in R^k'],
+    [String.raw`Lower bounds for $\log_2 n$ factors`, 'Lower bounds for log_3 n factors'],
+  ] as const) {
+    assert.ok(!titleOk(typed, record), typed);
+    assert.ok(!titleOk(record, typed), typed);
+    assert.ok(!sameWholeTitle(typed, record), typed);
+  }
+  // An operator is set apart from what it stands beside, as TeX sets it, and its script is set apart too.
+  assert.equal(texMathTitle(String.raw`An $O(n \log n)$ algorithm`), 'An O(n log n) algorithm');
+  assert.equal(texMathTitle(String.raw`$\sin^2 \theta_W$`), ' sin 2 θW');
+  assert.equal(texMathTitle(String.raw`Lower bounds for $\log_2 n$ factors`), 'Lower bounds for  log 2 n factors');
+  assert.equal(texMathTitle(String.raw`Convergence for $x \in R^n$`), 'Convergence for x in Rn');
+  // A command is looked up by its own name only: a name every object has prints nothing.
+  assert.equal(texMathTitle(String.raw`A $\constructor x_2$ and $\toString$`), 'A x2 and ');
+});
+
+test('titles: the root sign is the word "sqrt", which a title may leave out and may not change', () => {
+  const printed = 'Proton-proton collisions at √s = 13 TeV';
+  for (const typed of ['at sqrt(s) = 13 TeV', 'at sqrt s = 13 TeV', 'at sqrt{s}=13 TeV', 'at √(s) = 13 TeV', 'at s = 13 TeV', 'at √{s} = 13 TeV']) {
+    assert.ok(titleOk(`Proton-proton collisions ${typed}`, printed), typed);
+    assert.ok(titleOk(printed, `Proton-proton collisions ${typed}`), typed);
+  }
+  for (const typed of ['at sqrt(s) = 14 TeV', 'at √s = 13 GeV', 'at sqrt(t) = 13 TeV']) {
+    assert.ok(!titleOk(`Proton-proton collisions ${typed}`, printed), typed);
+  }
+  // MathML prints a root as the element, with no sign in the text.
+  const msqrt = mml('<mml:msqrt><mml:mi>s</mml:mi></mml:msqrt><mml:mo>=</mml:mo><mml:mn>7</mml:mn>');
+  for (const typed of ['√s=7', 'sqrt(s)=7', 's=7', String.raw`$\sqrt{s}=7$`]) {
+    assert.ok(titleOk(`Cross-section at ${typed} TeV`, `Cross-section at ${msqrt} TeV`), typed);
+  }
+  assert.ok(!titleOk('Cross-section at √s=8 TeV', `Cross-section at ${msqrt} TeV`));
+});
+
+test('titles: a script whose argument is a command reads as the braced script does', () => {
+  assert.equal(texMathTitle(String.raw`$\mathrm{B}^0_\mathrm{s}$`), 'Bs0');
+  assert.equal(texMathTitle(String.raw`$\mathrm{B}_\mathrm{s}^0$`), 'Bs0');
+  assert.equal(texMathTitle(String.raw`$\mathrm{B}^0_{\mathrm{s}}$`), 'Bs0');
+  assert.equal(texMathTitle(String.raw`$\Lambda^0_\mathrm{b}\to J/\psi K^-p$`), 'Λb0→J/ψK-p');
+  assert.equal(texMathTitle(String.raw`$p_\hat{T}^\mathbf{2}$`), 'pT2');
+  assert.equal(texMathTitle(String.raw`$x_\text{max}^2$`), 'xmax2');
+  // A command that prints a symbol takes no argument of its own: what follows it is the next piece.
+  assert.equal(texMathTitle(String.raw`$x^\prime y$`), 'xy');
+  assert.equal(texMathTitle(String.raw`$a^\mu_\nu b$`), 'aνμb');
+  const printed = 'Observation of the rare Bs0 →µ+µ− decay';
+  for (const typed of [
+    String.raw`Observation of the rare $\mathrm{B}^0_\mathrm{s}\to\mu^+\mu^-$ decay`,
+    String.raw`Observation of the rare $\mathrm{B}_\mathrm{s}^0\to\mu^+\mu^-$ decay`,
+  ]) {
+    assert.ok(titleOk(typed, printed), typed);
+  }
+  assert.ok(!titleOk(String.raw`Observation of the rare $\mathrm{B}^0_\mathrm{d}\to\mu^+\mu^-$ decay`, printed));
+});
+
+test('titles: a tie in a formula is a space, as the thin-space commands are', () => {
+  assert.equal(texMathTitle(String.raw`at $\sqrt{s}=7~\mathrm{TeV}$ now`), 'at √s=7 TeV now');
+  assert.equal(texMathTitle(String.raw`at $\sqrt{s} = 7 \mathrm{~TeV}$ now`), 'at √s=7 TeV now');
+  assert.equal(texMathTitle(String.raw`at $\sqrt{s}=7\,\mathrm{TeV}$ now`), 'at √s=7 TeV now');
+  assert.equal(texMathTitle(String.raw`at $\sqrt{s}=7$~TeV now`), 'at √s=7~TeV now');
+  const printed = 'Measurement at √s=7 TeV with the ATLAS detector';
+  for (const typed of [
+    String.raw`Measurement at $\sqrt{s}=7~\mathrm{TeV}$ with the ATLAS detector`,
+    String.raw`Measurement at $\sqrt{s} = 7 \mathrm{~TeV}$ with the ATLAS detector`,
+    String.raw`Measurement at $\sqrt{s}=7\,\mathrm{TeV}$ with the ATLAS detector`,
+  ]) {
+    assert.ok(titleOk(typed, printed), typed);
+  }
+  assert.ok(!titleOk(String.raw`Measurement at $\sqrt{s}=8~\mathrm{TeV}$ with the ATLAS detector`, printed));
+});
+
+test('titles: LaTeX\'s own inline-math delimiters, and a line break inside a formula, read as a formula', () => {
+  const printed = 'Measurement at √s=7 TeV with the ATLAS detector';
+  for (const typed of [
+    String.raw`Measurement at \(\sqrt{s}=7\) TeV with the ATLAS detector`,
+    'Measurement at $\\sqrt{s}\n =7$ TeV with the ATLAS detector',
+    'Measurement at $\\sqrt{s}=\n7$ TeV with the ATLAS detector',
+    'Measurement at \\(\\sqrt{s}\n=7\\) TeV with the ATLAS detector',
+  ]) {
+    assert.ok(titleOk(typed, printed), typed);
+    assert.equal(texMathTitle(typed)?.includes('√s=7'), true, typed);
+  }
+  assert.ok(!titleOk(String.raw`Measurement at \(\sqrt{s}=8\) TeV with the ATLAS detector`, printed));
+  // A blank line ends the paragraph, and what it holds is no formula; an unclosed `\(` is text.
+  assert.equal(texMathTitle('Measurement at $\\sqrt{s}\n\n =7$ TeV'), null);
+  assert.equal(texMathTitle(String.raw`Measurement at \(\sqrt{s}=7 TeV`), null);
+  // A formula with no TeX in it is its own text, in any delimiter.
+  assert.equal(texMathTitle(String.raw`The \(x\) value`), null);
+  assert.ok(titleOk(String.raw`The \(x\) value`, 'The x value'));
+});
+
+// A title typed with its TeX undollared ("L^\infty", "a \leq b"), as a registry or
+// a hand-typed entry has it, reads each command as the word it is named. A title
+// that holds the same formula in dollars is the same title, as it was when every
+// command was a word.
+test('titles: a formula with its commands typed as words, and the same formula in dollars, are one title', () => {
+  const pairs: ReadonlyArray<readonly [string, string]> = [
+    [String.raw`Bounds in the L^\infty norm`, String.raw`Bounds in the $L^\infty$ norm`],
+    [String.raw`Inequalities such as a \leq b`, String.raw`Inequalities such as $a \leq b$`],
+    [String.raw`Estimating x \pm y quickly`, String.raw`Estimating $x \pm y$ quickly`],
+    [String.raw`Products A \times B of sets`, String.raw`Products $A \times B$ of sets`],
+    [String.raw`Decays B \rightarrow K mesons`, String.raw`Decays $B \rightarrow K$ mesons`],
+    [String.raw`Tensors A \otimes B of spaces`, String.raw`Tensors $A \otimes B$ of spaces`],
+    [String.raw`Spaces of \ell_1 sequences`, String.raw`Spaces of $\ell_1$ sequences`],
+    [String.raw`Sets A \subset B`, String.raw`Sets $A \subset B$`],
+    // The plain spelling of a symbol's name, which no registry prints but a hand-typed entry may.
+    ['Spaces of ell_1 sequences', String.raw`Spaces of $\ell_1$ sequences`],
+    ['Bounds in the infty norm', String.raw`Bounds in the $\infty$ norm`],
+    ['Inequalities such as a leq b', String.raw`Inequalities such as $a \leq b$`],
+    ['The set A subset B', String.raw`The set $A \subset B$`],
+  ];
+  const refused = pairs.filter(([a, b]) => ![titleOk(a, b), titleOk(b, a), sameWholeTitle(a, b), sameWholeTitle(b, a)].every(Boolean));
+  assert.deepEqual(refused, []);
+  // Reading the commands as words adds no title that a different formula would not be: the numbers and letters still vote.
+  assert.ok(!titleOk(String.raw`Bounds in the $L^\infty$ norm`, String.raw`Bounds in the $L^2$ norm`));
+  assert.ok(!titleOk(String.raw`Inequalities such as $a \leq b$`, String.raw`Inequalities such as a \geq b`));
+  assert.ok(!titleOk(String.raw`Cross-section at $\sqrt{s}=8$ TeV`, String.raw`Cross-section at \sqrt{s}=7 TeV`));
+  assert.ok(!sameWholeTitle(String.raw`Decays $B^0\to\mu^+\mu^-$`, String.raw`Decays of $B^0_s\to\mu^+\mu^-$`));
 });
