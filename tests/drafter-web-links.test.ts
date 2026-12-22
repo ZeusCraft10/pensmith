@@ -30,20 +30,10 @@ for (const [form, text, url] of [
   ['a domain with a path', 'The report (example.org/report.pdf) says so.', 'example.org/report.pdf'],
   ['a reference-style link', 'A survey says so [Vision Survey][vs].\n\n[vs]: https://example.com/vision-survey', 'https://example.com/vision-survey'],
   ['a link whose text is a citation key', 'It holds ([he2016](https://example.com/he)).', 'https://example.com/he'],
-] as const) {
-  test(`${form} in a draft is a problem that names the link`, () => {
-    const problems = problemsOf(text);
-    assert.match(problems, /link|URL|web/i, problems);
-    assert.ok(problems.includes(url), `the problem names ${url}:\n${problems}`);
-    assert.match(problems, /\[@citekey\]|gaps/, 'it says what to do instead');
-  });
-}
-
-// A link that no scheme, or a scheme typed as a character reference, hides
-// from a reader of the characters as typed. Pandoc reads each as a link and
-// the export prints it as a live hyperlink, so the problem names the address
-// as Pandoc reads it.
-for (const [form, text, url] of [
+  // A link that no scheme, or a scheme typed as a character reference, hides
+  // from a reader of the characters as typed. Pandoc reads each as a link and
+  // the export prints it as a live hyperlink, so the problem names the address
+  // as Pandoc reads it.
   ['a protocol-relative link', 'A survey found 87% of vision teams use them ([Vision Survey](//visionsurvey.example/report)).', '//visionsurvey.example/report'],
   ['a link whose scheme is typed as a character reference', 'Practitioners keep a [practitioner dashboard](https&#58;//dashboards.example/vision).', 'https://dashboards.example/vision'],
   ['a link whose scheme is typed as a hexadecimal reference', 'Practitioners keep a [practitioner dashboard](https&#x3A;//dashboards.example/vision).', 'https://dashboards.example/vision'],

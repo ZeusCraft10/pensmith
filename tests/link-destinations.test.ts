@@ -11,9 +11,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { findCitations, findQuotes, findRawCitations, identifiersInAddress, linkDestinations } from '../bin/lib/citation-grammar.js';
+import { CONTAINERS, QUOTE } from './lib/link-containers.js';
 
 /** The addresses of `md`, decoded, in order. */
 const urls = (md: string): string[] => linkDestinations(md).map((d) => d.url);
+
+/** A draft that cites a reference definition, `def`, as its only address. */
+const defDraft = (def: string): string => `A survey [Vision Survey][vs] says so.\n\n${def}\n`;
 
 test('link destinations: an inline link, an image and an autolink, with a title or not', () => {
   assert.deepEqual(urls('A [survey](https://a.example/s "Title") and ![fig](fig.png) and <https://b.example/d>.'), [
@@ -65,7 +69,6 @@ test('link destinations: mailto and an e-mail autolink, which Pandoc makes a mai
 });
 
 test('link destinations: a reference definition, however it is written', () => {
-  const md = (def: string): string => `A survey [Vision Survey][vs] says so.\n\n${def}\n`;
   for (const [def, url] of [
     ['[vs]: //example.com/vs', '//example.com/vs'],
     ['[vs]: //example.com/vs "Title"', '//example.com/vs'],
@@ -78,7 +81,7 @@ test('link destinations: a reference definition, however it is written', () => {
     ['- [vs]: //example.com/vs', '//example.com/vs'],
     ['[vs]: https&#58;//example.com/vs', 'https://example.com/vs'],
   ] as const) {
-    assert.deepEqual(urls(md(def)), [url], def);
+    assert.deepEqual(urls(defDraft(def)), [url], def);
   }
   // A footnote's label and a label in the middle of a line are none.
   assert.deepEqual(urls('A claim.[^1]\n\n[^1]: //example.com/note is text.\n'), []);
@@ -90,7 +93,6 @@ test('link destinations: a reference definition, however it is written', () => {
 // like a note is a definition too, and an address with words is read only where
 // a block starts, as Pandoc has it.
 test('link destinations: a definition with attributes, with words in its address, or with its title on the next line', () => {
-  const md = (def: string): string => `A survey [Vision Survey][vs] says so.\n\n${def}\n`;
   for (const [def, url] of [
     ['[vs]: //example.com/vs {.external}', '//example.com/vs'],
     ['[vs]: //example.com/vs "T" {.external}', '//example.com/vs'],
@@ -101,11 +103,11 @@ test('link destinations: a definition with attributes, with words in its address
     ['[a]: //e.example/y\n[vs]: //example.com/vs more words', '//e.example/y,//example.com/vs more words'],
     ['[Note]: This is a note, not an address.', 'This is a note, not an address.'],
   ] as const) {
-    assert.equal(urls(md(def)).join(','), url, def);
+    assert.equal(urls(defDraft(def)).join(','), url, def);
   }
   // A title alone, a title with more after it, and words in the middle of a paragraph are no address.
   for (const def of ['[vs]: "a title"', '[vs]: (a title)', '[vs]: //example.com/vs "T" extra', 'Some text.\n[vs]: more words here']) {
-    assert.deepEqual(urls(md(def)), [], def);
+    assert.deepEqual(urls(defDraft(def)), [], def);
   }
 });
 
@@ -145,28 +147,17 @@ test('link destinations: a link inside a block quote, a list item and a table ce
 });
 
 test('link destinations: a long text with no address is read in linear time', () => {
-  const long = `${'[a'.repeat(20_000)}](`.repeat(2) + 'x)';
-  const t = performance.now();
-  linkDestinations(long);
-  assert.ok(performance.now() - t < 2000, `${Math.round(performance.now() - t)} ms`);
-  const lines = '[a](x\n'.repeat(20_000);
-  const t3 = performance.now();
-  linkDestinations(lines);
-  assert.ok(performance.now() - t3 < 2000, `${Math.round(performance.now() - t3)} ms`);
+  const within = (label: string, md: string): void => {
+    const t = performance.now();
+    linkDestinations(md);
+    assert.ok(performance.now() - t < 2000, `${label}: ${Math.round(performance.now() - t)} ms`);
+  };
+  within('an opening that never closes', `${'[a'.repeat(20_000)}](`.repeat(2) + 'x)');
+  within('a link that never ends', '[a](x\n'.repeat(20_000));
   // A title that opens and runs over a line break, and the lines of a link in a container, are read for a few lines each.
-  for (const run of ['[a](x "t\n', '[a](x\n  "t\n', '> [a](x\n> "t\n', '- [a](<x> "t\n  ']) {
-    const t5 = performance.now();
-    linkDestinations(run.repeat(20_000));
-    assert.ok(performance.now() - t5 < 2000, `${JSON.stringify(run)}: ${Math.round(performance.now() - t5)} ms`);
-  }
-  const angles = '[a](<x\n'.repeat(20_000) + '>';
-  const t4 = performance.now();
-  linkDestinations(angles);
-  assert.ok(performance.now() - t4 < 2000, `${Math.round(performance.now() - t4)} ms`);
-  const defs = `${'[a]:\n'.repeat(20_000)}x\n`;
-  const t2 = performance.now();
-  linkDestinations(defs);
-  assert.ok(performance.now() - t2 < 2000, `${Math.round(performance.now() - t2)} ms`);
+  for (const run of ['[a](x "t\n', '[a](x\n  "t\n', '> [a](x\n> "t\n', '- [a](<x> "t\n  ']) within(JSON.stringify(run), run.repeat(20_000));
+  within('an address in angle brackets that never ends', '[a](<x\n'.repeat(20_000) + '>');
+  within('a label with no address', `${'[a]:\n'.repeat(20_000)}x\n`);
 });
 
 // What an address holds that is a typed citation, for the readings that have
@@ -270,7 +261,6 @@ test('link destinations: a citation or a quotation inside an autolink of a schem
 // A link's title that a line break follows is no link to Pandoc: it reads the
 // text, quotation and citation included. A grammar that read a link there
 // would skip them, and a made-up quotation or key would pass verify.
-const QUOTE = 'a made-up finding about islands';
 const KEY = 'fake2020';
 for (const [form, link] of [
   ['an address and a title, then a line break', `[the note](url "${QUOTE}"\n)`],
@@ -328,14 +318,6 @@ test('link destinations: a blank line right after the opening parenthesis ends t
 // are text, so the grammar cannot tell the two apart for sure, and it reads
 // the address both ways: an address only, never markup, so a quotation or a
 // key in the lines is read as any other (an over-read).
-const CONTAINERS: ReadonlyArray<readonly [string, (md: string) => string]> = [
-  ['a list item', (md) => `- ${md.replaceAll('\n', '\n  ')}`],
-  ['an ordered list item', (md) => `1. ${md.replaceAll('\n', '\n   ')}`],
-  ['a block quote', (md) => `> ${md.replaceAll('\n', '\n> ')}`],
-  ['a list item in a block quote', (md) => `> - ${md.replaceAll('\n', '\n>   ')}`],
-  ['a block quote in a block quote', (md) => `> > ${md.replaceAll('\n', '\n> > ')}`],
-  ['a definition', (md) => `Term\n\n:   ${md.replaceAll('\n', '\n    ')}`],
-];
 /** The paragraph a link stands in. */
 const around = (link: string): string => `One claim rests on this work, see ${link} here.\n`;
 for (const [form, link, address] of [

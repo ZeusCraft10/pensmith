@@ -60,6 +60,17 @@ export function oneLine(s: string): string {
   return s.replace(/\s+/g, ' ');
 }
 
+/**
+ * `s` as one line of text that is safe to print: each run of control and
+ * format characters, line and paragraph separators and white space, which a
+ * decoded character reference may have made, is one space, and none stands at
+ * either end. (`oneLine` leaves a control character as it is: a row quotes
+ * the text as typed.)
+ */
+export function printableLine(s: string): string {
+  return s.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/gu, ' ').trim();
+}
+
 /** `items` as a sentence lists them: "a", "a and b", "a, b and c". */
 export function andList(items: readonly string[]): string {
   if (items.length <= 1) return items[0] ?? '';

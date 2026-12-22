@@ -23,6 +23,8 @@ import {
 } from './lib/verify-cli.js';
 import { compiledPaper, fakePandocPath, needsTool, nothingExported, pathWithoutPandoc, refusedDone, runCli } from './lib/export-fixture.js';
 import { IDENTIFIER_LINKS } from './lib/identifier-links.js';
+import { BLOCK_QUOTE, LIST_ITEM, QUOTE, type Container } from './lib/link-containers.js';
+import { mapPool } from './lib/map-pool.js';
 import {
   ESCAPED_DOI_IN_MISREAD_BLOCK, TYPED_AFTER_ENDED_MATH, TYPED_AFTER_RUN_ON_MATH, TYPED_AS_ONLY_PANDOC_READS, TYPED_IN_LAZY_NOTE, TYPED_IN_MISREAD_BLOCK,
   typedRows, type TypedCitations, type TypedInMisreadBlock,
@@ -1358,16 +1360,17 @@ test('link destinations: every link and image address Pandoc reads is read by th
   const normal = (url: string): string => {
     try { return decodeURIComponent(url); } catch { return url.replaceAll('%20', ' '); }
   };
-  for (const md of drafts) {
+  const failures: string[] = [];
+  await mapPool(drafts, 8, async (md) => {
     const reading = await readWithPandoc(`${md}\n`);
-    assert.equal(reading.status, 'read', md);
-    if (reading.status !== 'read') continue;
+    if (reading.status !== 'read') { failures.push(`${JSON.stringify(md)}: not read`); return; }
     const mine = new Set(linkDestinations(`${md}\n`).map((d) => d.url));
     // An empty address (`[x]()`, a title and nothing else) is none.
     for (const url of [...reading.links, ...reading.images].filter((u) => u !== '')) {
-      assert.ok(mine.has(normal(url)), `Pandoc reads ${JSON.stringify(url)} in ${JSON.stringify(md)}; the grammar reads ${JSON.stringify([...mine])}`);
+      if (!mine.has(normal(url))) failures.push(`Pandoc reads ${JSON.stringify(url)} in ${JSON.stringify(md)}; the grammar reads ${JSON.stringify([...mine])}`);
     }
-  }
+  });
+  assert.deepEqual(failures, []);
 });
 
 // What Pandoc reads is one half of the pair; what it does not is the other.
@@ -1384,12 +1387,7 @@ test('link destinations: every link and image address Pandoc reads is read by th
 // there where a plain paragraph has none: the same shapes are put to it in a
 // list item and a block quote too (an ordered list item is read as a list item
 // is, and stands in the shapes above and in tests/link-destinations.test.ts).
-const QUOTE = 'a made-up finding about islands';
-const CONTAINERS: ReadonlyArray<readonly [string, (md: string) => string]> = [
-  ['a plain paragraph', (md) => md],
-  ['a list item', (md) => `- ${md.replaceAll('\n', '\n  ')}`],
-  ['a block quote', (md) => `> ${md.replaceAll('\n', '\n> ')}`],
-];
+const CONTAINERS: readonly Container[] = [['a plain paragraph', (md) => md], LIST_ITEM, BLOCK_QUOTE];
 function linkEndShapes(container: string): string[] {
   const cells: string[] = [];
   const plain = container === 'a plain paragraph';
@@ -1409,24 +1407,20 @@ for (const [container, wrap] of CONTAINERS) {
     const cells = linkEndShapes(container);
     const failures: string[] = [];
     const normal = (url: string): string => decodeURIComponent(url).replace(/[\s<>]/g, '');
-    let next = 0;
-    await Promise.all(Array.from({ length: 8 }, async () => {
-      while (next < cells.length) {
-        const shape = cells[next++]!;
-        const md = wrap(`Intro ${shape} and then [@islands, p. 2].\n`);
-        const reading = await readWithPandoc(md);
-        if (reading.status !== 'read') { failures.push(`${JSON.stringify(shape)}: not read`); continue; }
-        const grammar = linkDestinations(md).map((d) => normal(d.url));
-        if (reading.quotes.some((q) => q.text.includes(QUOTE)) && !findQuotes(md).some((q) => q.text.includes(QUOTE))) failures.push(`${JSON.stringify(shape)}: Pandoc prints the quotation, the grammar does not read it`);
-        if (reading.keys.includes('fake2020') && !findCitations(md).some((c) => c.items.some((i) => i.key === 'fake2020'))) failures.push(`${JSON.stringify(shape)}: Pandoc cites fake2020, the grammar does not read it`);
-        for (const url of [...reading.links, ...reading.images]) {
-          // In a container Pandoc takes a quoted word that starts a line for the end of the address, where the grammar's reading of the lines as typed takes it for a title: the grammar's address is then the head of Pandoc's, up to that quote mark: the same link.
-          const found = (address: string): boolean =>
-            grammar.includes(address) || (container !== 'a plain paragraph' && grammar.some((g) => address.startsWith(g) && /^["']/.test(address.slice(g.length))));
-          if (url !== '' && !found(normal(url))) failures.push(`${JSON.stringify(shape)}: Pandoc reads the link ${JSON.stringify(url)}, the grammar returns ${JSON.stringify(grammar)}`);
-        }
+    await mapPool(cells, 8, async (shape) => {
+      const md = wrap(`Intro ${shape} and then [@islands, p. 2].\n`);
+      const reading = await readWithPandoc(md);
+      if (reading.status !== 'read') { failures.push(`${JSON.stringify(shape)}: not read`); return; }
+      const grammar = linkDestinations(md).map((d) => normal(d.url));
+      if (reading.quotes.some((q) => q.text.includes(QUOTE)) && !findQuotes(md).some((q) => q.text.includes(QUOTE))) failures.push(`${JSON.stringify(shape)}: Pandoc prints the quotation, the grammar does not read it`);
+      if (reading.keys.includes('fake2020') && !findCitations(md).some((c) => c.items.some((i) => i.key === 'fake2020'))) failures.push(`${JSON.stringify(shape)}: Pandoc cites fake2020, the grammar does not read it`);
+      for (const url of [...reading.links, ...reading.images]) {
+        // In a container Pandoc takes a quoted word that starts a line for the end of the address, where the grammar's reading of the lines as typed takes it for a title: the grammar's address is then the head of Pandoc's, up to that quote mark: the same link.
+        const found = (address: string): boolean =>
+          grammar.includes(address) || (container !== 'a plain paragraph' && grammar.some((g) => address.startsWith(g) && /^["']/.test(address.slice(g.length))));
+        if (url !== '' && !found(normal(url))) failures.push(`${JSON.stringify(shape)}: Pandoc reads the link ${JSON.stringify(url)}, the grammar returns ${JSON.stringify(grammar)}`);
       }
-    }));
+    });
     assert.deepEqual(failures.sort(), [], `${failures.length} of ${cells.length} shapes`);
   });
 }

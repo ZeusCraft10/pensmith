@@ -25,6 +25,7 @@ import {
   findCitations,
   findRawCitations,
   findUnparseableCitations,
+  lineAt,
   linkDestinations,
 } from './citation-grammar.js';
 import { findMetadataBlocks } from './metadata-block.js';
@@ -33,6 +34,7 @@ import { interpolate, loadPrompt } from './prompt-loader.js';
 import { renderSourceContext, SourceContextEntrySchema } from './source-context.js';
 import { pensmithMark } from './pensmith-marks.js';
 import { promptText } from './untrusted-fence.js';
+import { printableLine } from './verify/verdict-rows.js';
 
 /** Everything the drafter prompt is rendered from, and nothing else. */
 export const DrafterInputSchema = z.object({
@@ -176,12 +178,10 @@ interface WebLink {
   start: number;
   end: number;
   url: string;
-  /** The text of a line that Pandoc reads as a reference definition, and that holds no address. */
-  words: boolean;
+  /** Where the line of a reference definition starts, when its words hold no address: the text of a line that only reads as one. */
+  definition?: number;
 }
 
-// What stands before the address of a reference definition: the label's colon, then a line break at most.
-const AFTER_DEFINITION_LABEL = /\]:[ \t]*(?:\n[ \t>]*)?<?$/;
 // A first word that reads as an address: a scheme, a path or a dotted name.
 const ADDRESS_LIKE = /^[a-z][a-z0-9+.-]*:|[/.]/i;
 
@@ -207,12 +207,11 @@ function webLinks(md: string): WebLink[] {
   const out: WebLink[] = [];
   for (const d of linkDestinations(md)) {
     if (d.url.startsWith('#')) continue;
-    const url = d.url.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/gu, ' ').trim();
+    const url = printableLine(d.url);
     // The address of a reference definition (`[label]: address`) that is no address: the words of a line that only reads as one.
-    const words = AFTER_DEFINITION_LABEL.test(md.slice(Math.max(0, d.start - 64), d.start)) && !ADDRESS_LIKE.test(url.split(' ')[0]!);
-    out.push({ start: d.start, end: d.end, url, words });
+    const words = d.definition !== undefined && !ADDRESS_LIKE.test(url.split(' ')[0]!) ? { definition: d.definition } : {};
+    out.push({ start: d.start, end: d.end, url, ...words });
   }
-  const links = [...out];
   for (const m of md.matchAll(WEB_LINK)) {
     const url = m[0].replace(/[.,;:!?*_~]+$/, '');
     if (!/^(?:https?|ftp):\/\/|^www\d*\./i.test(url) && !webLikeDomain(url)) continue;
@@ -221,19 +220,17 @@ function webLinks(md: string): WebLink[] {
     if (code.some(([a, b]) => start < b && end > a)) continue;
     // One address, one problem: a link's own address is the printed text. An
     // anchor is no address Pandoc prints, so what is printed in one is its own.
-    if (links.some((d) => start < d.end && end > d.start)) continue;
-    out.push({ start, end, url, words: false });
+    if (out.some((d) => start < d.end && end > d.start)) continue;
+    out.push({ start, end, url });
   }
   return out.sort((a, b) => a.start - b.start);
 }
 
-/** Where the definition whose address starts at `at` is, and its words: `line 3, "[Note]: This is a note"`. */
-function definitionLine(md: string, at: number): string {
-  const label = md.lastIndexOf(']:', at);
-  const from = md.lastIndexOf('\n', label) + 1;
-  const to = md.indexOf('\n', label);
+/** Where the definition whose line starts at `from` is, and its words: `line 3, "[Note]: This is a note"`. */
+function definitionLine(md: string, from: number): string {
+  const to = md.indexOf('\n', from);
   const text = md.slice(from, to === -1 ? md.length : to).trim();
-  return `line ${md.slice(0, from).split('\n').length}, "${text.slice(0, QUOTED)}"`;
+  return `line ${lineAt(md, from)}, "${text.slice(0, QUOTED)}"`;
 }
 
 /** Every reason `d` cannot be saved as the section's draft; empty when it can. */
@@ -268,8 +265,8 @@ export function draftProblems(d: SectionDraft, sourceKeys: readonly string[]): s
   // A link to a DOI, arXiv or PubMed page is reported once, as the citation written as text above.
   for (const l of webLinks(d.draft)) {
     if (raw.some((r) => l.start < r.end && l.end > r.start)) continue;
-    problems.push(l.words
-      ? `${definitionLine(d.draft, l.start)} reads as a link definition, which the export drops from the text; ` +
+    problems.push(l.definition !== undefined
+      ? `${definitionLine(d.draft, l.definition)} reads as a link definition, which the export drops from the text; ` +
         'reword it, or write a backslash before its opening bracket so that it stays text'
       : `it links to a web page as a source, "${l.url.slice(0, QUOTED)}"; nothing checks a link, so cite a source from the list ` +
         'as [@citekey] where it supports the claim, or leave the claim out and list it in gaps');

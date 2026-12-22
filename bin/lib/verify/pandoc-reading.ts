@@ -36,7 +36,7 @@
 import { tmpdir } from 'node:os';
 import { lastLines, PANDOC_READER, PandocError, runPandoc } from '../pandoc.js';
 import {
-  citedKeys, findCitations, findQuotes, inSorted, mergeRanges, nonProseRanges, OBJECT_MARK, quotationHolds, quotationsInPlainMarks, upperBound,
+  citedKeys, findCitations, findQuotes, inSorted, lineAt, mergeRanges, nonProseRanges, OBJECT_MARK, quotationHolds, quotationsInPlainMarks, upperBound,
   type Citation, type PlainQuotation, type PrintedProse, type Quote,
 } from '../citation-grammar.js';
 import { decodeEntities } from '../csl-html.js';
@@ -436,13 +436,9 @@ function readAst(doc: unknown): Omit<Extract<PandocReading, { status: 'read' }>,
       return;
     }
     if (t === 'Note') { inBlockOfItsOwn(() => walk(n.c, false)); return; }
-    if (t === 'Image') {
+    if (t === 'Image' || t === 'Link') {
       const target = (n.c as unknown[])[2];
-      if (Array.isArray(target) && typeof target[0] === 'string') images.push(target[0]);
-    }
-    if (t === 'Link') {
-      const target = (n.c as unknown[])[2];
-      if (Array.isArray(target) && typeof target[0] === 'string') links.push(target[0]);
+      if (Array.isArray(target) && typeof target[0] === 'string') (t === 'Image' ? images : links).push(target[0]);
     }
     if (t === 'Math') {
       const [kind, tex] = n.c as [AstNode, unknown];
@@ -811,9 +807,6 @@ function contextOf(x: DraftIndex, before: readonly string[], after: readonly str
   const on = wordRun(x, after, 1);
   return (place) => back(place[0]! - 1) !== null && on(place.at(-1)! + 1) !== null;
 }
-
-/** The 1-based line of offset `i` in `md`. */
-const lineAt = (md: string, i: number): number => md.slice(0, i).split('\n').length;
 
 /**
  * The quotations Pandoc reads in `md` that no quotation the grammar reads
