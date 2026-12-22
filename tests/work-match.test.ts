@@ -1108,6 +1108,8 @@ test('journals: a full name matches the registry\'s acronym with a generic word,
     ['Proceedings (MDPI)', 'Proceedings'],
     ['Research (Washington, D.C.)', 'Research'],
     ['Proceedings: Biological Sciences', 'Proceedings'],
+    // A space around a name (a registry's field is not always trimmed) does not make it a cut one.
+    ['Research (Washington, D.C.)', 'Research '], [' Proceedings (MDPI) ', ' Proceedings'],
     // The generic word may be abbreviated, as it is in a bibliography.
     ['ILR Rev.', 'Industrial and Labor Relations Review'],
     ['Proc. of the IRE', 'Proceedings of the Institute of Radio Engineers'],

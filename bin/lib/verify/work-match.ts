@@ -1230,7 +1230,9 @@ function isQualifiedForm(cut: string, whole: string): boolean {
 
 /** Whether a bibliography's journal name can be the registry's. */
 export function venuesMatch(claimed: string, registry: string): boolean {
-  return sameVenue(claimed, registry) || isQualifiedForm(claimed, registry) || isQualifiedForm(registry, claimed);
+  // A name with a space around it is not a cut name: only its "(" or ":" cuts it.
+  const [c, r] = [claimed.trim(), registry.trim()];
+  return sameVenue(c, r) || isQualifiedForm(c, r) || isQualifiedForm(r, c);
 }
 
 const PREPRINT_VENUE = /\b(?:arxiv|biorxiv|medrxiv|chemrxiv|psyarxiv|ssrn|research square|preprints?)\b/i;
