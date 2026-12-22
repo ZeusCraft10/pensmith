@@ -56,3 +56,16 @@ test('chokepointFetch gives a HEAD answer a null body without a late failure', (
   // so it is not refused for it. Its body is dropped unread all the same.
   assert.equal(runProbe('chokepoint-head').outcome, 'status 200, body null');
 });
+
+test('chokepointFetch answers a 205 that declares a body it does not send at once, not after the timeout', () => {
+  // llhttp reads the body a 205 declares, so waiting for it (undici's dump())
+  // holds the answer for the request's whole timeout, with nothing else to end
+  // the wait. Destroying the unread body is what returns it.
+  assert.equal(runProbe('chokepoint-205-silent').outcome, 'status 205, body null');
+});
+
+test('chokepointFetch answers a 205 whose declared body trickles in at once, not when it is all read', () => {
+  // A byte every so often keeps undici's body timeout from firing, and
+  // chokepointFetch has no total deadline of its own to end the wait.
+  assert.equal(runProbe('chokepoint-205-drip').outcome, 'status 205, body null');
+});

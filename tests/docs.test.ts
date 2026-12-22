@@ -417,7 +417,7 @@ test('the skill says which commands run with nothing after them, and that the sa
   const named = (clause: string): string[] => [...clause.matchAll(/`([^`]+)`/g)].map((m) => m[1]!).sort();
   assert.deepEqual(named(argued), [...withArguments].sort(), `the promise says which commands take arguments: "${promise.trim()}"`);
   assert.deepEqual(named(unargued), [...bare].sort(), `and which are followed by nothing: "${promise.trim()}"`);
-  assert.match(engineCommandSection(), /a session with no one to ask denies it\. If a command is denied, tell the user that it did not run, and end the turn/, 'and what to do when nobody can allow a command');
+  assert.match(engineCommandSection(), /a session with no one to ask denies it\./, 'and that a session with no one to ask denies the rest');
 
   // The table's rows are what the user can ask for; the ones no rule approves are the ones that ask.
   const table = skillBetween('## What the user can ask for', '## Never');
@@ -425,17 +425,18 @@ test('the skill says which commands run with nothing after them, and that the sa
   assert.ok(rows.length >= 5, `the table has its rows, found ${rows.length}`);
   const runsFree = rows.filter((r) => skillApproves(r, rules));
   assert.ok(runsFree.length > 0 && runsFree.length < rows.length, 'some rows run without asking and some ask');
-  const underTable = /[^.|]*\bruns without asking\b[^.]*\./.exec(table.slice(table.lastIndexOf('| `pensmith')))?.[0] ?? '';
+  const underTable = /[^.|]*\bruns without asking\b.*?\bend the turn\./.exec(table.slice(table.lastIndexOf('| `pensmith')))?.[0] ?? '';
   assert.deepEqual([...underTable.matchAll(/`pensmith ([^`]+)`/g)].map((m) => m[1]!), runsFree, `under the table: the rows that run without asking, and only those: "${underTable.trim()}"`);
   assert.match(underTable, /every other row asks/);
+  assert.match(underTable, /a session with no one to ask denies it\. If it is denied, tell the user that the command did not run, and end the turn/, 'and what to do when nobody can allow it');
 
-  // The stop's own ways forward are `next --json` with a flag, rows of the table: the stop section names the flags and says that they ask.
+  // The stop's own ways forward are `next --json` with a flag, rows of the table: the stop section names the flags and says the same.
   const flags = rows.filter((r) => r.startsWith('next --json --')).map((r) => r.split(/\s+/)[2]!);
   assert.ok(flags.length > 0, 'the table has rows of `next --json` with a flag');
   const stop = skillBetween('### For a `stop` action', '## What the user can ask for');
-  const sentence = /[^.]*\bwith a flag after it\b[^.]*\./.exec(stop)?.[0] ?? '';
+  const sentence = /[^.]*\bwith a flag after it\b[^.]*\.[^.]*\.[^.]*\./.exec(stop)?.[0] ?? '';
   for (const flag of flags) assert.ok(sentence.includes(`\`${flag}\``), `the stop section names ${flag}: "${sentence.trim()}"`);
-  assert.match(sentence, /is not one of the commands that run without asking/);
+  assert.match(sentence, /is not one of the commands that run without asking: Claude Code asks the user to allow it, and a session with no one to ask denies it\. If it is denied, tell the user that the command did not run, and end the turn/);
 });
 
 test("both READMEs name the commands the skill leaves to the user's prompt, the ones it names", () => {

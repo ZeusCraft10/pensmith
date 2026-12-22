@@ -55,8 +55,7 @@ the engine commands `submit` and `verify` (with their arguments), and
 run without asking the user for permission, in this spelling. Any other pensmith
 command asks the user first: Claude Code shows them the command and they answer
 (`gate answer`, `research` and `outline` are among them), and a session with no
-one to ask denies it. If a command is denied, tell the user that it did not run,
-and end the turn. The approval ends with the turn that invoked the skill, so
+one to ask denies it. The approval ends with the turn that invoked the skill, so
 after the user's next message the same command may ask them to approve it. That
 is expected: keep the spelling and let them answer.
 
@@ -288,7 +287,9 @@ is. For an entry whose `where` is `here`, run `pensmith <verb> <args>` with
 exactly that entry's `verb` and `args` only if the user asks for it, and then ask
 for the next action (unless that command was `next --json`, which is the next
 action). `next --json` with a flag after it (`--retry`, `--redo`, `--replan` or
-`--ack`) is not one of the commands that run without asking. An entry
+`--ack`) is not one of the commands that run without asking: Claude Code asks
+the user to allow it, and a session with no one to ask denies it. If it is
+denied, tell the user that the command did not run, and end the turn. An entry
 whose `where` is `terminal` is something the user does in a terminal; you never
 run it, and you never work around a stop. A decision waiting for the user can
 also arrive as a stop whose message sends them to a terminal: tell them so, and
@@ -309,7 +310,10 @@ else is a route to an engine verb.
 | "try that step again" after a failed step | `pensmith next --json --retry` |
 | "keep the retracted source K in section N" | `pensmith next --json --ack N K` |
 
-Only `pensmith status` runs without asking the user; every other row asks.
+Only `pensmith status` runs without asking the user; every other row asks:
+Claude Code shows them the command and they answer, and a session with no one
+to ask denies it. If it is denied, tell the user that the command did not run,
+and end the turn.
 
 If the command ran, follow the action it prints. In a terminal the same redo and
 replan are `pensmith write N --force` and `pensmith plan N --force`, which the
