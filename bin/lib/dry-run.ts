@@ -172,7 +172,7 @@ const NO_MODEL = 'none';
 const MODEL_PROVIDER = 'the model provider';
 
 // What `add` asks for a DOI: the registries Pass 1 asks, in turn, until one holds it.
-const DOI_REGISTRIES = 'Crossref, then DataCite and doi.org if Crossref has no record of the DOI';
+const DOI_REGISTRIES = 'Crossref, then DataCite and doi.org if Crossref does not return the work';
 
 /**
  * Who `add` contacts for `source`, by what it is (classifySource reads it as

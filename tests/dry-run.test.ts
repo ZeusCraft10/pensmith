@@ -1154,6 +1154,9 @@ test('dry run: `add` of a DOI names Crossref, DataCite and doi.org, and not arXi
     const network = addNetwork('10.5281/zenodo.3233118', tier);
     for (const name of ['Crossref', 'DataCite', 'doi.org']) assert.match(network, new RegExp(name.replace('.', '\\.')), `${tier}: ${network}`);
     assert.doesNotMatch(network, /arXiv/, network);
+    // DataCite and doi.org are asked when Crossref does not return the work, whether it has no record or does not answer.
+    assert.match(network, /if Crossref does not return the work/, network);
+    assert.doesNotMatch(network, /has no record/, network);
   }
   // A DOI arXiv itself registers is answered by arXiv alone.
   const preprint = addNetwork('10.48550/arXiv.1409.3215');
