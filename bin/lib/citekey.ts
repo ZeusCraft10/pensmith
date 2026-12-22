@@ -31,11 +31,11 @@ export const CITEKEY_RE = /^[a-z][a-z0-9_-]*$/;
 /** Letters a key word keeps at most. */
 const MAX_WORD = 20;
 
-// Latin letters NFKD does not decompose, spelled as English text spells them.
-// The ones every comparison reads the same way (a dotless i) are in
-// normalize.ts, whose readUndecomposed this calls.
+// Latin letters NFKD does not decompose that only a key spells out. The ones
+// every comparison reads the same way (ø æ œ ß ł đ ð þ and the dotless i) are
+// in normalize.ts, whose readUndecomposed this calls.
 const LATIN: Readonly<Record<string, string>> = {
-  'ø': 'o', 'æ': 'ae', 'œ': 'oe', 'ß': 'ss', 'ł': 'l', 'đ': 'd', 'ð': 'd', 'þ': 'th', 'ħ': 'h', 'ŋ': 'ng',
+  'ħ': 'h', 'ŋ': 'ng',
 };
 // Greek (after its accents are gone), with the vowel pairs read as one sound.
 const GREEK_PAIRS: ReadonlyArray<[string, string]> = [['ου', 'ou'], ['αυ', 'av'], ['ευ', 'ev'], ['γγ', 'ng'], ['γκ', 'gk']];

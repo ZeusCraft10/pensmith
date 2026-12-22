@@ -505,6 +505,14 @@ test('titles: one letter in place of another makes another word, however long', 
   assert.ok(!titleOk('Adsorption of water on silica', 'Absorption of water on silica'));
 });
 
+test('titles: the letters that names are read by are read in a title too, and another letter is another word', () => {
+  assert.ok(titleOk('Tide tables of the Wadden Sea in Strasse and Boulevard', 'Tide tables of the Wadden Sea in Straße and Boulevard'));
+  assert.ok(titleOk('Hoj tides and the Oresund', 'Høj tides and the Øresund'));
+  assert.ok(titleOk('Høj tides and the Øresund', 'Hoj tides and the Oresund'));
+  assert.ok(!titleOk('Hej tides and the Oresund', 'Høj tides and the Øresund'));
+  assert.ok(!titleOk('Tide tables of the Wadden Sea in Strase and Boulevard', 'Tide tables of the Wadden Sea in Straße and Boulevard'));
+});
+
 test('titles: a stopword may be left out, but not swapped for another', () => {
   assert.ok(!titleOk('Learning to rank', 'Learning from rank'));
   assert.ok(!titleOk('Transition to democracy in Spain', 'Transition from democracy in Spain'));
@@ -539,6 +547,40 @@ test('authors: particles, structure, transliteration and suffixes do not change 
   assert.ok(!authorsOk(names({ family: '山田', given: '太郎' }), names({ family: '山本', given: '太郎' })));
   assert.ok(authorsOk(names({ family: 'Wang', given: 'Li' }), names({ family: 'Li', given: 'Wang' })), 'family and given swapped by the registry');
   assert.ok(!authorsOk(names({ family: 'Wang', given: 'Li' }), names({ family: 'Li', given: 'Wei' })));
+});
+
+test('authors: ß æ œ ø ł đ ð þ in a surname are the letters a bibliography spells it with, and a different name stays different', () => {
+  const pairs: Array<[string, string]> = [
+    ['Weiss', 'Weiß'], ['Gross', 'Groß'], ['Strauss', 'Strauß'], ['Meissner', 'Meißner'],
+    ['Kjaer', 'Kjær'], ['Hoj', 'Høj'], ['Loken', 'Løken'],
+    ['Golab', 'Gołąb'], ['Wolk', 'Wołk'], ['Dokic', 'Đokić'],
+    ['Isik', 'Işık'], ['Kilic', 'Kılıç'], ['Yildiz', 'Yıldız'], ['Kılıç', 'KILIÇ'], ['Çıvgın', 'ÇIVGIN'],
+    // The rest of the letters, and a capital where the other side has a small letter.
+    ['Thordarson', 'Þórðarson'], ['Coeur', 'Cœur'], ['Duric', 'Ðurić'], ['Oye', 'Øye'], ['Ostergaard', 'ØSTERGAARD'],
+    ['Aero', 'Ærø'], ['Gross', 'GROẞ'],
+    // A transliteration that was already read still is: Hoej is Høj as Mueller is Müller.
+    ['Hoej', 'Høj'], ['Kjar', 'Kjær'], ['Aeroe', 'Ærø'],
+  ];
+  for (const [typed, registry] of pairs) {
+    assert.ok(authorsOk(names({ family: typed, given: 'D.' }), names({ family: registry, given: 'Dietrich' })), `${typed} typed, ${registry} registered`);
+    assert.ok(authorsOk(names({ family: registry, given: 'D.' }), names({ family: typed, given: 'Dietrich' })), `${registry} typed, ${typed} registered`);
+    // A registry that prints a display name is read the same.
+    assert.ok(authorsOk(names({ family: typed, given: 'Dietrich' }), names({ text: `Dietrich ${registry}` })), `${typed} typed, "Dietrich ${registry}" registered`);
+  }
+  // Another letter is another name, with the letters read: ß is ss, not s.
+  for (const [typed, registry] of [['Weiss', 'Weise'], ['Groß', 'Gros'], ['Høj', 'Hej'], ['Łoś', 'Lis'], ['Gross', 'Grob'], ['Kjær', 'Kjer'], ['Đokić', 'Bokić']] as const) {
+    assert.ok(!authorsOk(names({ family: typed, given: 'D.' }), names({ family: registry, given: 'Dietrich' })), `${typed} is not ${registry}`);
+    assert.ok(!authorsOk(names({ family: registry, given: 'D.' }), names({ family: typed, given: 'Dietrich' })), `${registry} is not ${typed}`);
+  }
+  // A co-author who is not listed is still not an author, whatever letters the names hold.
+  assert.ok(!authorsOk(
+    names({ family: 'Gross', given: 'D.' }, { family: 'Hej', given: 'L.' }),
+    names({ family: 'Groß', given: 'Dietrich' }, { family: 'Høj', given: 'Lars' }),
+  ));
+  assert.ok(authorsOk(
+    names({ family: 'Gross', given: 'D.' }, { family: 'Hoj', given: 'L.' }),
+    names({ family: 'Groß', given: 'Dietrich' }, { family: 'Høj', given: 'Lars' }),
+  ));
 });
 
 test('authors: corporate names match by their telling words, not by "Collaboration"', () => {

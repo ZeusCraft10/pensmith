@@ -537,3 +537,34 @@ test('Pass 1: a dotless i that TeX accents ({\\\'\\i}) is an i, in an author, a 
   const other = await verdict(manito({ title: 'Nueva gu\\\'{\\i}a de insuficiencia renal de la {HFA-ESC} 2021. Un enfoque pr\\\'{a}ctico e integral' }));
   assert.equal(other.verdict, 'MIS-CITED');
 });
+
+// A registry prints a surname with ß, ø, ł, đ, þ or ð, and a bibliography
+// typed on a keyboard without them spells it with the letters a name is
+// written with where they are missing. The record is the invented work of
+// crossref/synthetic-name-letters.json: a real one (a Springer article whose
+// first author is "Groß") was not recorded, because no live request is made
+// here.
+test('Pass 1: a surname the entry spells without ß ø æ ł đ þ ð œ is the registry\'s, in the first author and the others', async () => {
+  const paper = (author: string) => entry('article', 'gross2009', {
+    title: 'Reading tide tables in six languages',
+    author,
+    journal: 'Journal of Invented Names',
+    year: '2009',
+    doi: '10.0000/name-letters',
+  });
+  const ascii = 'Gross, Dietrich and Kjaer, Anna and Hoj, Lars and Golab, Piotr and Dokic, Milan and Thordarson, Jon and Coeur, Marie and Oye, Ingrid';
+  const typed = 'Groß, Dietrich and Kjær, Anna and Høj, Lars and Gołąb, Piotr and Đokić, Milan and Þórðarson, Jón and Cœur, Marie and Øye, Ingrid';
+  for (const [how, author] of [['without them', ascii], ['with them', typed]] as const) {
+    const r = await verdict(paper(author));
+    assert.equal(r.verdict, 'OK', `${how}: ${r.reason}`);
+    assert.doesNotMatch(r.reason, /could not be asked/, `${how}: every lookup was recorded`);
+    assert.equal(r.authorJW, 1, how);
+  }
+  // Another letter is still another author, as first author and as co-author.
+  const first = await verdict(paper(ascii.replace('Gross, Dietrich', 'Gros, Dietrich')));
+  assert.equal(first.verdict, 'MIS-CITED');
+  assert.match(first.reason, /first author Gros is not the first author Crossref lists \(Groß\)/);
+  const other = await verdict(paper(ascii.replace('Hoj, Lars', 'Hej, Lars')));
+  assert.equal(other.verdict, 'MIS-CITED');
+  assert.match(other.reason, /Hej is not an author/);
+});

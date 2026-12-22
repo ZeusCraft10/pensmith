@@ -488,3 +488,21 @@ test('a title whose subscripts the PDF prints on lines of their own still heads 
   // A number the title does not have is still another title.
   assert.doesNotMatch(await workOf(['Tailoring Copper Nanocrystals towards C', '3', ' Products in Electrochemical CO', '2', ' Reduction', byline, 'doi:10.1002/anie.201601582']), /^Tailoring/);
 });
+
+test('a byline that prints a surname with ß ø ł đ þ, or spells it without them, or sets it in capitals, names the same authors the registry lists', async () => {
+  // crossref/synthetic-name-letters.json lists Groß, Kjær, Høj, Gołąb, Đokić,
+  // Þórðarson, Cœur and Øye (invented).
+  const title = 'Reading tide tables in six languages';
+  const doi = 'doi:10.0000/name-letters';
+  const bylines = [
+    'Dietrich Groß, Anna Kjær, Lars Høj, Piotr Gołąb, Milan Đokić, Jón Þórðarson, Marie Cœur and Ingrid Øye',
+    'Dietrich Gross, Anna Kjaer, Lars Hoj, Piotr Golab, Milan Dokic, Jon Thordarson, Marie Coeur and Ingrid Oye',
+    'DIETRICH GROẞ, ANNA KJÆR, LARS HØJ, PIOTR GOŁĄB, MILAN ĐOKIĆ, JÓN ÞÓRÐARSON, MARIE CŒUR AND INGRID ØYE',
+    'DIETRICH GROSS, ANNA KJAER, LARS HOJ, PIOTR GOLAB, MILAN DOKIC, JON THORDARSON, MARIE COEUR AND INGRID OYE',
+  ];
+  for (const byline of bylines) {
+    assert.equal(await workOf([title, byline, doi]), title, byline);
+  }
+  // Another name beside the title is still another paper.
+  assert.notEqual(await workOf([title, 'Dietrich Grob, Anna Kjer, Lars Hej', doi]), title);
+});
