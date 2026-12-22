@@ -13,6 +13,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { draftProblems } from '../bin/lib/drafter-input.js';
+import { FAR_DEFINITIONS } from './lib/far-definitions.js';
 
 const KEYS = ['he2016'];
 const CITED = 'Residual connections ease the training of very deep networks [@he2016].';
@@ -127,6 +128,43 @@ for (const [form, text] of [
 test('a definition whose address is an address is a web link, as before', () => {
   const problems = problemsOf('A survey says so [Vision Survey][vs].\n\n[vs]: //example.com/vs');
   assert.match(problems, /links to a web page as a source, "\/\/example\.com\/vs"/);
+});
+
+// Wherever Pandoc finds the label of a reference definition, the line is
+// dropped from the export and its words are no address, however far the
+// words stand from the label. The reason is the definition's, whose repair
+// makes the line text; a web link's repair, "cite a source as [@citekey]",
+// is no repair of it. The reading used to find the label by looking 64
+// characters back from the words, so the shapes beyond that, after a CRLF or
+// with spaces inside angle brackets were named web links (the plain next-line
+// shape was not, and is the control). tests/verify-pandoc-crosscheck.test.ts
+// asks Pandoc that each is a definition.
+for (const [form, def] of FAR_DEFINITIONS) {
+  test(`${form} that Pandoc reads as a reference definition is named as one, whatever stands between its label and its words`, () => {
+    const draft = `${CITED}\n\n${def}\n`;
+    const problems = draftProblems({ draft, gaps: [] }, KEYS);
+    assert.equal(problems.length, 1, problems.join('\n'));
+    assert.match(problems[0]!, /^line 3, "\[Note\]:/, 'it names the label and its line');
+    assert.match(problems[0]!, /reads as a link definition, which the export drops from the text/);
+    assert.match(problems[0]!, /backslash/, 'it says how to keep the line');
+    assert.doesNotMatch(problems[0]!, /web page|\[@citekey\]/, 'it is no web link');
+    // The repair it names makes the line text.
+    assert.deepEqual(draftProblems({ draft: draft.replace('[Note]', '\\[Note]'), gaps: [] }, KEYS), []);
+  });
+}
+
+test('a definition whose address is an address is a web link, however far from its label the address stands', () => {
+  for (const def of [
+    `[vs]:\r\n//example.com/vs`,
+    `[vs]:\n${' '.repeat(70)}//example.com/vs`,
+    `[vs]:\n${'> '.repeat(70)}//example.com/vs`,
+    `[vs]:${' '.repeat(80)}//example.com/vs`,
+    `[vs]:<${' '.repeat(80)}//example.com/vs>`,
+  ]) {
+    const problems = problemsOf(`A survey says so [Vision Survey][vs].\n\n${def}`);
+    assert.match(problems, /^it links to a web page as a source, "\/\/example\.com\/vs"/, JSON.stringify(def));
+    assert.doesNotMatch(problems, /link definition/, JSON.stringify(def));
+  }
 });
 
 test('an address that is a problem is named once, however many readings find it', () => {

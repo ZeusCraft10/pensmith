@@ -176,6 +176,17 @@ test('identifiersInAddress: an address with no identifier, and a path that is no
   }
 });
 
+// An address is read for its identifiers and for nothing else: the readers of
+// an author and year, a numbered entry and a reference list cost time in
+// proportion to the square of a long list of names, and none of their rows is
+// kept. Pass 1 reads each link's address once, so that cost is paid per link.
+test('identifiersInAddress: an address that is a long list of names is read in linear time', () => {
+  const list = `(${'Smith, '.repeat(20_000)})`;
+  const t = performance.now();
+  assert.deepEqual(identifiersInAddress(list), []);
+  assert.ok(performance.now() - t < 1000, `${Math.round(performance.now() - t)} ms for ${list.length} characters`);
+});
+
 // An address spelled with character references hides its host or its DOI from
 // a reader of the typed characters. The row quotes the address as typed, whole.
 test('raw identifiers: a link whose address spells its identifier with character references is read, and quoted as typed', () => {

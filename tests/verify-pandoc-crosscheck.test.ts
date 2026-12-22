@@ -22,6 +22,7 @@ import {
   citationVerdicts, citingDraft, INVENTED_SENTENCE, QUOTATION_IN_QUOTATION, quotationInQuotationDraft, rawKeys, VISIBLE_ISLANDS_BIB, verifyClippedWordMarks, verifyMarkerInReferenceMarks, verifyQuotationInCitationInQuotation, verifySection, type VerifiedSection,
 } from './lib/verify-cli.js';
 import { compiledPaper, fakePandocPath, needsTool, nothingExported, pathWithoutPandoc, refusedDone, runCli } from './lib/export-fixture.js';
+import { FAR_DEFINITIONS } from './lib/far-definitions.js';
 import { IDENTIFIER_LINKS } from './lib/identifier-links.js';
 import { BLOCK_QUOTE, LIST_ITEM, QUOTE, type Container } from './lib/link-containers.js';
 import { mapPool } from './lib/map-pool.js';
@@ -1371,6 +1372,28 @@ test('link destinations: every link and image address Pandoc reads is read by th
     }
   });
   assert.deepEqual(failures, []);
+});
+
+// A reference definition's words may stand far from its label: after a CRLF,
+// under 70 columns of indentation or `>` marks, after 80 spaces, or after
+// spaces inside angle brackets. Pandoc reads each as a definition, which it
+// drops from what it prints and makes a link of each use of the label, so the
+// draft check names the line a definition the export drops, and the
+// destination carries the line of its label, wherever its words stand.
+test('link destinations: a definition Pandoc reads whose words stand far from its label is returned with the line of its label', needsTool('pandoc'), async () => {
+  const failures: string[] = [];
+  await mapPool(FAR_DEFINITIONS, 8, async ([form, def]) => {
+    const md = `See [Note] here.\n\n${def}\n`;
+    const reading = await readWithPandoc(md);
+    if (reading.status !== 'read') { failures.push(`${form}: not read`); return; }
+    // The line is dropped from the text, and the one use of the label is a link.
+    if (reading.prose.text.trim() !== 'See Note here.') failures.push(`${form}: Pandoc prints ${JSON.stringify(reading.prose.text)}`);
+    if (reading.links.length !== 1) failures.push(`${form}: Pandoc reads ${reading.links.length} links, not 1`);
+    const found = linkDestinations(md);
+    const label = md.indexOf('[Note]:');
+    if (found.length !== 1 || found[0]!.definition !== label) failures.push(`${form}: the grammar returns ${JSON.stringify(found.map((d) => d.definition))}, not the label at ${label}`);
+  });
+  assert.deepEqual(failures.sort(), []);
 });
 
 // What Pandoc reads is one half of the pair; what it does not is the other.

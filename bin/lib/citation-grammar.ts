@@ -3296,22 +3296,27 @@ function readDestinations(md: string): LinkDestination[] {
  * in the path of any other address. An address holds a typed citation
  * wherever the text round it is another reader's to read, as the target of
  * a link in Pandoc's reading is.
+ *
+ * It runs the identifier patterns alone, and does not read the address
+ * through readTypedCitations: that also runs the author and year, entry,
+ * numbered and heading patterns, whose rows would be dropped, and their time
+ * grows with the square of a long list of names (tests/link-destinations.test.ts).
+ * Pass 1 reads each link's address once.
  */
 export function identifiersInAddress(url: string): Array<[RawCitationKind, string]> {
-  // An address stands in no prose, math, citation or quotation, so no context
-  // applies; the typed citations of other kinds that the patterns also find
-  // in it are dropped.
-  return readTypedCitations(url, {
-    taken: [],
-    inFormula: () => false,
-    numericInMath: () => false,
-    inQuotation: () => false,
-    inCitation: () => false,
-    texts: () => [],
-    escapes: false,
-    mayHead: () => false,
-    parted: () => false,
-  }).filter((c) => isIdentifierKind(c.kind)).map((c): [RawCitationKind, string] => [c.kind, c.raw]);
+  const found: Array<{ at: number; kind: RawCitationKind; raw: string }> = [];
+  const taken: Range[] = [];
+  for (const p of typedCitationPatterns().raw) {
+    if (!isIdentifierKind(p.kind)) continue;
+    for (const m of url.matchAll(p.re)) {
+      const raw = matchedText(p.kind, m[0]);
+      const end = m.index + raw.length;
+      if (raw === '' || taken.some(([a, b]) => m.index < b && end > a)) continue;
+      taken.push([m.index, end]);
+      found.push({ at: m.index, kind: p.kind, raw });
+    }
+  }
+  return found.sort((a, b) => a.at - b.at).map((f): [RawCitationKind, string] => [f.kind, f.raw]);
 }
 
 /**
