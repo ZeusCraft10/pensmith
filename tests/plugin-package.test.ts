@@ -386,6 +386,16 @@ test('a rule of allowed-tools approves a command as Claude Code documents it: ex
     assert.equal(ruleApproves(rule('submit *'), joined), false, joined);
   }
   assert.equal(ruleApproves(rule('submit *'), run("submit 'a; b'")), true, 'an operator inside quotes is an argument');
+  // Claude Code documents a wildcard anywhere in a rule, not only as a trailing " *": it stands for any text. The helper matches such a rule and does not refuse it.
+  assert.equal(ruleApproves('Bash(a * b)', 'a x b'), true, 'a wildcard between two words matches any text there');
+  assert.equal(ruleApproves('Bash(a * b)', 'a x c'), false, 'and the words around it must still match');
+  assert.equal(ruleApproves('Bash(a * b)', 'a x b && a y b'), true, 'each part of a joined command is matched');
+  assert.equal(ruleApproves('Bash(* --version)', 'node --version'), true, 'a leading wildcard');
+  assert.equal(ruleApproves('Bash(a*)', 'abc'), true, 'a wildcard with no space before it is part of a word');
+  assert.equal(ruleApproves('Bash(a * *)', 'a x y'), true, 'two wildcards');
+  assert.equal(ruleApproves('Bash(*)', 'a'), true, 'a rule that is only a wildcard');
+  assert.equal(ruleApproves('Bash(a.b * c)', 'a.b x c'), true, 'a character of the rule is itself and not a pattern: the dot');
+  assert.equal(ruleApproves('Bash(a.b * c)', 'axb x c'), false, 'the dot is not any character');
 });
 
 test('the skill runs the CLI by its path in one spelling, and allowed-tools approves the loop\'s commands and nothing wider', async () => {

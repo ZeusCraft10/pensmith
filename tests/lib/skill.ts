@@ -117,12 +117,15 @@ function simpleCommands(command: string): string[] | null {
 export function ruleApproves(rule: string, command: string): boolean {
   const pattern = /^Bash\(([\s\S]*)\)$/.exec(rule)?.[1];
   assert.ok(pattern !== undefined, `a Bash rule, as Bash(<command>): ${rule}`);
-  const trailing = pattern.endsWith(' *');
-  const words = trailing ? pattern.slice(0, -2) : pattern;
-  assert.ok(!words.includes('*'), `a wildcard only as a trailing " *": ${rule}`);
   const parts = simpleCommands(command);
   if (parts === null || parts.length === 0) return false;
-  return parts.every((part) => part === words || (trailing && part.startsWith(`${words} `)));
+  const matches = (part: string): boolean => {
+    if (!pattern.includes('*')) return part === pattern;
+    const words = pattern.endsWith(' *') ? pattern.slice(0, -2) : null;
+    if (words !== null && !words.includes('*')) return part === words || part.startsWith(`${words} `);
+    return new RegExp(`^${pattern.split('*').map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`).test(part);
+  };
+  return parts.every(matches);
 }
 
 /** The sentence of `prose` (whitespace made single) that says a command runs "without asking the user for permission", or '' where none does. */
