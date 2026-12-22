@@ -15,6 +15,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { outlineForStateFixture } from './lib/outline-fixture.js';
+import { INSIDE_CLAUDE_CODE } from './lib/cli-env.js';
+import { runCli as isolatedCli } from './lib/export-fixture.js';
+import { fileHashes } from './lib/files.js';
+import { paper } from './lib/paper-stages.js';
 
 const PENSMITH_TS = fileURLToPath(new URL('../bin/pensmith.ts', import.meta.url));
 const TSX_LOADER = import.meta.resolve('tsx');
@@ -134,5 +138,101 @@ test('`verify --research foo` and `verify --research=foo`: verify has no --resea
     assert.ok(!existsSync(join(dir, 'VERIFICATION.json')), `${label}: no verification ran`);
     assert.ok(!existsSync(join(dir, 'VERIFICATION.md')), `${label}: no verification ran`);
     assert.match(readFileSync(join(dir, 'PLAN.md'), 'utf8'), /^status: written$/m, `${label}: the plan status is untouched`);
+  }
+});
+
+// ---- options typed with a section verb that has no section number ----
+//
+// `plan --slug body` planned section 1: the router's next step took the verb
+// and none of the words typed with it. --slug checks the section a number
+// names; it does not choose one. The options the router's step would drop are
+// refused before anything runs or is described.
+
+/** A paper whose two sections are not planned yet, so the router's next step is `plan 1`. */
+const unplanned = (): string => paper({ 1: { status: 'stub', draft: null, record: null }, 2: { status: 'stub', draft: null, record: null } });
+
+/** A paper whose first section is drafted and not verified, so the router's next step is `verify 1`. */
+const unverified = (): string => paper({ 1: { status: 'written', record: null }, 2: { status: 'written', record: null } });
+
+test('plan without a section number refuses --slug, --revise, --force and --research, and plans nothing', () => {
+  const root = unplanned();
+  // The control: the step the router takes when no option is typed plans section 1.
+  const control = isolatedCli(['--dry-run', 'next'], root);
+  assert.match(control.stdout + control.stderr, /pensmith plan 1/, 'the router plans section 1 next');
+  const before = fileHashes(join(root, '.paper'));
+  const slug = isolatedCli(['plan', '--slug', 'body'], root);
+  assert.equal(slug.status, 2, slug.stdout + slug.stderr);
+  assert.equal(slug.stdout, '');
+  assert.match(slug.stderr, /--slug checks the section that a number names/);
+  assert.match(slug.stderr, /pensmith plan 2 --slug body/, 'it names the section the slug is in the outline for');
+  for (const args of [['plan', '--revise'], ['plan', '--force'], ['plan', '--research', 'x'], ['plan', '--research=x'], ['plan', '--slug=body'], ['plan', '--slug', 'body', '--dry-run']]) {
+    const r = isolatedCli(args, root);
+    const label = `pensmith ${args.join(' ')}`;
+    assert.equal(r.status, 2, `${label}\n${r.stdout}${r.stderr}`);
+    assert.equal(r.stdout, '', label);
+    assert.match(r.stderr, /^pensmith plan: /, label);
+  }
+  assert.deepEqual(fileHashes(join(root, '.paper')), before, 'a refused plan changed the paper');
+});
+
+test('a --slug that is not in the outline is refused without a number to suggest', () => {
+  const root = unplanned();
+  const r = isolatedCli(['plan', '--slug', 'nowhere'], root);
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stderr, /--slug checks the section that a number names/);
+  assert.doesNotMatch(r.stderr, /pensmith plan \d+ --slug/);
+});
+
+test('verify and write without a section number refuse --slug, and the dry run no longer describes a wave write', () => {
+  const root = unverified();
+  const before = fileHashes(join(root, '.paper'));
+  for (const args of [['verify', '--slug', 'body'], ['verify', '--slug=body', '--dry-run'], ['write', '--slug', 'body'], ['write', '--slug', 'body', '--dry-run']]) {
+    const r = isolatedCli(args, root);
+    const label = `pensmith ${args.join(' ')}`;
+    assert.equal(r.status, 2, `${label}\n${r.stdout}${r.stderr}`);
+    assert.equal(r.stdout, '', `${label}: no account of a run`);
+    assert.match(r.stderr, new RegExp(`^pensmith ${args[0]}: .*--slug checks the section that a number names`), label);
+  }
+  assert.deepEqual(fileHashes(join(root, '.paper')), before, 'a refused step changed the paper');
+});
+
+test('what a section verb without a number still takes: --yolo, --dry-run, --max-parallel and --force of write', () => {
+  const planned = unplanned();
+  const plan = isolatedCli(['plan', '--yolo', '--dry-run'], planned);
+  assert.equal(plan.status, 0, plan.stdout + plan.stderr);
+  assert.match(plan.stdout, /the next step is `pensmith plan 1`/);
+  const verify = isolatedCli(['verify', '--dry-run'], unverified());
+  assert.equal(verify.status, 0, verify.stdout + verify.stderr);
+  assert.match(verify.stdout, /the next step is `pensmith verify 1`/);
+  // `write` with no number drafts every section in waves: --force and --max-parallel belong to that.
+  for (const args of [['write', '--max-parallel', '2', '--dry-run'], ['write', '--force', '--dry-run'], ['write', '--max-parallel=2', '--force=false', '--dry-run']]) {
+    const r = isolatedCli(args, planned);
+    assert.equal(r.status, 0, `pensmith ${args.join(' ')}\n${r.stdout}${r.stderr}`);
+    assert.match(r.stdout, /would run `pensmith write`/, args.join(' '));
+  }
+});
+
+// A word that starts with a dash is an argument all the same: a lone `-`, or a
+// word after `--`, is what the verb is given as its number (and refuses as
+// one). It is not "no number", which the router fills in with the next
+// section while the options typed with it are dropped.
+test('a lone - or a dash word after -- is the section verb\'s argument: refused as a number, with nothing run or written, in a terminal and inside Claude Code', () => {
+  for (const [make, argsList] of [
+    [unplanned, [['plan', '-'], ['plan', '--', '-'], ['plan', '--force', '--', '-2'], ['plan', '--slug', 'body', '--', '-2']]],
+    [unverified, [['verify', '-'], ['verify', '--', '-1'], ['write', '--', '-2']]],
+  ] as const) {
+    const root = make();
+    const before = fileHashes(join(root, '.paper'));
+    for (const host of [{}, INSIDE_CLAUDE_CODE]) {
+      for (const args of argsList) {
+        const r = isolatedCli([...args], root, host);
+        const label = `pensmith ${args.join(' ')} (${'CLAUDECODE' in host ? 'inside Claude Code' : 'terminal'})`;
+        assert.equal(r.status, 2, `${label}\n${r.stdout}${r.stderr}`);
+        assert.equal(r.stdout, '', label);
+        assert.match(r.stderr, new RegExp(`^pensmith ${args[0]}: <n> must be a positive integer`), label);
+        assert.equal(r.stderr.trimEnd().split('\n').length, 1, `${label}: one line`);
+      }
+    }
+    assert.deepEqual(fileHashes(join(root, '.paper')), before, 'a refused step changed the paper');
   }
 });

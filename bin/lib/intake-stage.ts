@@ -80,7 +80,11 @@ export function intakeStage(root: string): IntakeStage {
   if (assignment === null) {
     try {
       const file = findAssignmentFile(root);
-      return file === null ? { kind: 'assignment' } : asks({ file });
+      if (file !== null) return asks({ file });
+      // What a run with no assignment kept counts for the assignment given next, and `submit` reads it then: a pipe or a
+      // link there is refused now, not after the question was asked and the answer written.
+      readPending(root, null);
+      return { kind: 'assignment' };
     } catch (e) {
       if (e instanceof IntakeInputError) return refused('assignment_unreadable', e.message);
       throw e;

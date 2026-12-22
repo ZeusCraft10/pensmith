@@ -77,6 +77,14 @@ export interface WorkRecord {
   venues: string[];
   /** A journal article, whose journal name the bibliography must get right. */
   journalArticle: boolean;
+  /**
+   * What Pass 1 found when the record lists no one and a second registry was
+   * asked for the people (verdictForRecord): `listed` means `authors` are that
+   * registry's own (the other fields stay the record's); `none` and
+   * `unavailable` leave `authors` empty, for the note that says why nothing
+   * was compared.
+   */
+  authorsFrom?: { registry: 'OpenAlex'; answer: 'listed' | 'none' | 'unavailable' };
   /** The registry's own response, for checks that read more of it. */
   raw: unknown;
 }
@@ -125,6 +133,55 @@ export function wholeTitle(r: Pick<WorkRecord, 'title' | 'subtitle'>): string {
   return titleWithSubtitle(r.title, r.subtitle);
 }
 
+// The end of a tag: attributes, or a closing slash, then ">". Written once for
+// every reader of a tag (this file's and verify/work-match.ts's).
+export const TAG_END = String.raw`(?:\s[^<>]*|\/)?>`;
+
+// The name of a sub- or superscript tag, under any namespace prefix or chain of
+// them (<jats:sub>, or the <ns1:sub> a generic XML serialiser writes).
+export const SCRIPT_NAME = String.raw`(?:[A-Za-z][\w.-]*:)*(?:sub|sup|inf)`;
+
+// An XML serialiser indents what it prints, and Crossref hands IEEE and IOP
+// titles that way: "CO\n    <sub>2</sub>\n    laser polishing". The whitespace
+// right before an opening script tag or right after a closing one is where
+// that indentation is. Each run is read from its start only, so a long run is
+// read once. Both readers of a title (the text a registry sent and the record
+// Pass 1 compares it with) find it here, and each decides what it stands for.
+export const SCRIPT_INDENTATION = new RegExp(
+  String.raw`(?<!\s)\s+(?=<${SCRIPT_NAME}${TAG_END})|(?<=<\/${SCRIPT_NAME}(?:\s[^<>]*)?>)\s+`,
+  'gi',
+);
+
+const OPENS_SCRIPT = new RegExp(`<${SCRIPT_NAME}${TAG_END}`, 'iy');
+const STARTS_WORD = /[\p{L}\p{N}]/uy;
+// What can continue a formula after a subscript: element symbols (a capital and
+// perhaps a lowercase letter, one after another) that are not the start of a longer word.
+const FORMULA_RUN = /(?:[A-Z][a-z]?)+(?![A-Za-z])/y;
+// Short words that no element's symbol spells ("In", "As" and "At" do, so they are not here): a capital
+// one after a subscript is a word of the title, which FORMULA_RUN alone would join to the formula.
+const SHORT_WORD = /(?:To|Of|On|By|A)(?![A-Za-z])/y;
+const at = (re: RegExp, s: string, i: number): boolean => {
+  re.lastIndex = i;
+  return re.test(s);
+};
+
+/**
+ * What the whitespace `white`, found by SCRIPT_INDENTATION at `i` of `whole`,
+ * stands for in the text a registry sent. A space the publisher typed on one
+ * line stays. A line break before an opening script tag is indentation, since
+ * the script is attached to the glyph before it ("C", "<sub>4</sub>"). After a
+ * closing tag it is the publisher's space or no space at all, and the next
+ * text says which: a word (more than an element's letters, or a number) is
+ * set apart ("CO2 laser", "CO2 Emissions"), and what continues a formula is
+ * not ("C4F7N-Mixture": an element's symbol, a bracket, a hyphen, a stop).
+ */
+function scriptIndentation(white: string, i: number, whole: string): string {
+  if (!/[\r\n]/.test(white)) return white;
+  const next = i + white.length;
+  if (at(OPENS_SCRIPT, whole, next)) return '';
+  return at(STARTS_WORD, whole, next) && (!at(FORMULA_RUN, whole, next) || at(SHORT_WORD, whole, next)) ? ' ' : '';
+}
+
 // A tag typed as character references (`&lt;i&gt;`, `&#60;/i&#62;`): the
 // reference to "<", a letter, "/", "!" or "?", and up to the reference to ">".
 const ESCAPED_TAG = /((?:&lt;|&#0*60;|&#x0*3c;)[A-Za-z/!?][^<>]*?(?:&gt;|&#0*62;|&#x0*3e;))/i;
@@ -153,6 +210,7 @@ export function registryText(s: string): string {
     .map((part, i) => (i % 2 === 1 ? part : decodeEntities(part)))
     .join('')
     .replace(UNSAFE_CHARS, '')
+    .replace(SCRIPT_INDENTATION, scriptIndentation)
     .replace(/\s+/g, ' ')
     .trim();
 }

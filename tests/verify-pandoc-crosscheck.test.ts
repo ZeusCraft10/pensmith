@@ -22,6 +22,7 @@ import {
   citingDraft, INVENTED_SENTENCE, QUOTATION_IN_QUOTATION, quotationInQuotationDraft, rawKeys, VISIBLE_ISLANDS_BIB, verifyClippedWordMarks, verifyMarkerInReferenceMarks, verifyQuotationInCitationInQuotation, verifySection, type VerifiedSection,
 } from './lib/verify-cli.js';
 import { compiledPaper, fakePandocPath, needsTool, nothingExported, pathWithoutPandoc, refusedDone, runCli } from './lib/export-fixture.js';
+import { IDENTIFIER_LINKS } from './lib/identifier-links.js';
 import {
   ESCAPED_DOI_IN_MISREAD_BLOCK, TYPED_AFTER_ENDED_MATH, TYPED_AFTER_RUN_ON_MATH, TYPED_AS_ONLY_PANDOC_READS, TYPED_IN_LAZY_NOTE, TYPED_IN_MISREAD_BLOCK,
   typedRows, type TypedCitations, type TypedInMisreadBlock,
@@ -1252,4 +1253,28 @@ test('cross-check: a quotation Pandoc prints whose words are nowhere in the draf
   assert.equal(rows.length, 1, JSON.stringify(rows));
   assert.match(rows[0]!.reason, /^Pandoc prints a quotation that the verifier did not read as one, /);
   assert.doesNotMatch(rows[0]!.reason, /\blines? |undefined/);
+});
+
+// A link to an identifier is read from the draft and from the text Pandoc
+// prints; one row names it, not one for each reading.
+test('cross-check: through the real verify, a link to an identifier on any host is one RAW_CITATION row, read from the draft and from the text Pandoc prints', needsTool('pandoc'), () => {
+  // One paragraph for each link, each with the real citation before it: a link
+  // beside a citation must be read as one that stands alone is.
+  const links = IDENTIFIER_LINKS.map(({ form }) => `One claim rests on this work [@${KEY}]. A survey found 87% of teams use them (${form}).`).join('\n\n');
+  const v = verifySection(`# Introduction\n\n${links}\n`, BIB);
+  assert.deepEqual(rawKeys(v), IDENTIFIER_LINKS.map(({ row }) => row), JSON.stringify(v.record.citations));
+  assert.equal(v.status, 2, v.out);
+  assert.equal(v.record.status, 'failed');
+  // Two in one paragraph, one row each.
+  const both = verifySection(
+    `# Introduction\n\nOne claim rests on this work [@${KEY}] (https://www.doi.org/10.1234/fake.5678), and another on a book (link.springer.com/article/10.1234/fake.5678).\n`, BIB,
+  );
+  assert.deepEqual(rawKeys(both), ['https://www.doi.org/10.1234/fake.5678', 'link.springer.com/article/10.1234/fake.5678'], JSON.stringify(both.record.citations));
+});
+
+test("Pass 1 reads a link to an identifier from Pandoc's prose too, so the grammar and Pandoc give one row between them", async () => {
+  const md = `One claim rests on this work [@${KEY}] (https://www.doi.org/10.1234/fake.5678).\n`;
+  const prose = printedAs(`One claim rests on this work (https://www.doi.org/10.1234/fake.5678).\n`);
+  assert.deepEqual(rawCitationsInProse(prose).map((r) => r.raw), ['https://www.doi.org/10.1234/fake.5678']);
+  assert.deepEqual(await rawKeysWith(md, prose), ['https://www.doi.org/10.1234/fake.5678']);
 });

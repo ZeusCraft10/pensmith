@@ -20,15 +20,22 @@
 //   - a word hyphenated across a line break ("trans-\nformer");
 //   - word spacing, a bounded number of times per quotation: pdf.js runs words
 //     together ("isto findholesin"), and a scan or a font's kerning splits
-//     them ("a ll", "Y ou", "de fi ne"). A spacing difference is refused where
-//     pensmith can see that it may change a word: one that joins or splits a
-//     negation ("not able" / "notable"), a listed word that makes another word
-//     with its neighbour ("a typical" / "atypical", "use less" / "useless"),
-//     or, where only the source spaces them, two parts that may both be words
-//     ("may be" / "maybe"). With no dictionary, any other run-together or
-//     split word is taken for PDF noise: "the rapist" matches a source that
-//     prints "therapist", and "with in" one that prints "within". A word a
-//     font splits after a ligature ("signifi cant", "defi nitions") is the
+//     them ("a ll", "Y ou", "de fi ne"). A source that runs nearly all its
+//     words together (a PLOS ONE PDF: "Lossof insectdiversityandabundanceis")
+//     has no spaces for a quotation to differ in, so the breaks the quotation
+//     adds are not counted there (runsTogether): every letter must still match,
+//     in order, from one word of the source to another. An ellipsis or a spaced
+//     bracket is not read there at all, since a negation can be inside one of
+//     the source's words ("wasnotfoundtobe") and what they stand for is judged
+//     by those words. A spacing difference is refused where pensmith can
+//     see that it may change a word: one that joins or splits a negation
+//     ("not able" / "notable"), a listed word that makes another word with its
+//     neighbour ("a typical" / "atypical", "use less" / "useless"), or, where
+//     only the source spaces them, two parts that may both be words ("may be"
+//     / "maybe"). With no dictionary, any other run-together or split word is
+//     taken for PDF noise: "the rapist" matches a source that prints
+//     "therapist", and "with in" one that prints "within". A word a font
+//     splits after a ligature ("signifi cant", "defi nitions") is the
 //     quotation's own word, though its parts may be words ("cant");
 //   - a numeric reference marker ("[12]"), a superscript footnote marker, or a
 //     footnote number pdf.js put on a line of its own, which the quotation may
@@ -75,6 +82,15 @@ const MAX_BRACKET_WORDS = 3;
 const WORDS_PER_SPACING_SLIP = 3;
 /** Candidate placements tried per quotation before giving up, against pathological sources. */
 const MAX_CANDIDATES = 200_000;
+
+/**
+ * What tells a source whose words run together from prose, measured on its
+ * stretches of letters between spaces: prose runs at 5 to 7 letters, with at
+ * most about 1 in 100 of 18 letters or more; a PLOS ONE PDF at 20 to 30, and
+ * half of them 18 or more. A source with fewer than `minWords` such stretches
+ * is too short to judge, and is read as spaced text.
+ */
+export const RUN_TOGETHER = { mean: 12, longWord: 18, longShare: 0.2, minWords: 30 } as const;
 
 /**
  * Words a spacing difference may never join or split, because the joined and
@@ -340,7 +356,73 @@ export interface QuoteSource {
    * last). They are not in `keyed`, so a quotation may leave any of them out.
    */
   readonly marks: ReadonlyMap<number, readonly string[]>;
+  /** Whether the text prints nearly all its words run together (`runsTogether`). */
+  readonly runsTogether: boolean;
   sentenceEnds?: number[];
+}
+
+// Chinese, Japanese, Thai, Tibetan and the like are written without spaces: a
+// line of them is one stretch between spaces, which says nothing of a PDF's
+// spacing.
+const UNSPACED_SCRIPTS = String.raw`${CJK}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}\p{sc=Tibetan}`;
+const SPACED_LETTER = new RegExp(String.raw`^(?![${UNSPACED_SCRIPTS}])\p{L}$`, 'u');
+const SPACE = /^\s$/;
+
+/**
+ * How many words `text` has, counting each stretch between spaces that holds a
+ * letter as one, the mean number of letters in them, and the share of 18
+ * letters or more. Only letters count, so a URL or a DOI in a list of
+ * references is far shorter than it is long, and a few of them move nothing.
+ * One pass over the text, with the regular expressions kept for the letters
+ * and spaces that are not ASCII: `prepareSource` runs this on every source.
+ */
+export function wordLengths(text: string): { words: number; mean: number; longShare: number } {
+  let words = 0;
+  let letters = 0;
+  let long = 0;
+  // The letters of the stretch being read.
+  let run = 0;
+  const endStretch = (): void => {
+    if (run === 0) return;
+    words += 1;
+    letters += run;
+    if (run >= RUN_TOGETHER.longWord) long += 1;
+    run = 0;
+  };
+  // What each non-ASCII code point is (0 neither, 1 a space, 2 a letter of a spaced script), found once per call.
+  const kind = new Map<number, number>();
+  for (let i = 0; i < text.length; ) {
+    const c = text.codePointAt(i)!;
+    i += c > 0xffff ? 2 : 1;
+    if (c < 0x80) {
+      if ((c >= 0x61 && c <= 0x7a) || (c >= 0x41 && c <= 0x5a)) run += 1;
+      else if (c === 0x20 || (c >= 0x09 && c <= 0x0d)) endStretch();
+    } else {
+      let k = kind.get(c);
+      if (k === undefined) {
+        const ch = String.fromCodePoint(c);
+        k = SPACE.test(ch) ? 1 : SPACED_LETTER.test(ch) ? 2 : 0;
+        kind.set(c, k);
+      }
+      if (k === 1) endStretch();
+      else if (k === 2) run += 1;
+    }
+  }
+  endStretch();
+  return words === 0 ? { words, mean: 0, longShare: 0 } : { words, mean: letters / words, longShare: long / words };
+}
+
+/**
+ * Whether `text` has nearly all its words run together: an extractor that
+ * drops spaces (pdf-parse on a PLOS ONE PDF) leaves stretches of 30 letters.
+ * Such a text cannot say where its words end, so a quotation may add breaks
+ * to it (see `placeAt`), and cannot say what an ellipsis or a bracket stands
+ * for, so `matchQuote` reads neither there; one that spaces its words has no
+ * such excuse.
+ */
+export function runsTogether(text: string): boolean {
+  const { words, mean, longShare } = wordLengths(text);
+  return words >= RUN_TOGETHER.minWords && (mean > RUN_TOGETHER.mean || longShare > RUN_TOGETHER.longShare);
 }
 
 export function prepareSource(rawText: string): QuoteSource {
@@ -361,7 +443,7 @@ export function prepareSource(rawText: string): QuoteSource {
     if (here) here.push(m.key);
     else marks.set(m.at, [m.key]);
   }
-  return { text, keyed: k, tokenStart, startAt, endAt, marks };
+  return { text, keyed: k, tokenStart, startAt, endAt, marks, runsTogether: runsTogether(rawText) };
 }
 
 function sentenceEndBetween(src: QuoteSource, from: number, to: number): boolean {
@@ -596,7 +678,12 @@ function ligatureSplit(left: Token, right: Token, whole: Token): boolean {
  * may differ from the source's in at most `piece.slips` places, none of them
  * at a negation or where it could change a word (mayChangeWord), which
  * `onChange` is told of. A word the source splits after a ligature is no such
- * change (ligatureSplit).
+ * change (ligatureSplit). With `src.runsTogether` (a source that runs its
+ * words together), the places where only the quotation breaks a word are not
+ * counted against `piece.slips`: the source has no spaces to differ from.
+ * Such a source is never given a quotation with an ellipsis or a bracket
+ * (`matchQuote`): what they stand for is judged by the source's words, and a
+ * negation is invisible inside a run-together one ("wasnotfoundtobe").
  */
 function placeAt(
   src: QuoteSource,
@@ -615,14 +702,21 @@ function placeAt(
   const srcSoft = between(s.softBreaks, h, end);
   const quoteBreaks = piece.wordBreaks;
   let slips = 0;
+  let counted = 0;
   // A word break at source key offset `x` that only the source (`sourceSpaces`) or only the quotation has.
   const slip = (x: number, sourceSpaces: boolean): boolean => {
     slips += 1;
-    if (slips > piece.slips) return false;
+    if (sourceSpaces || !src.runsTogether) {
+      counted += 1;
+      if (counted > piece.slips) return false;
+    }
     const [left, right] = sourceSpaces ? halvesAt(s, x) : halvesAt(piece, x - h);
     const whole = sourceSpaces ? tokenHolding(piece, x - h) : tokenHolding(s, x);
     if (sourceSpaces && ligatureSplit(left, right, whole)) return true;
-    if (![left, right, whole].some((t) => NEGATIONS.has(t.key)) && !mayChangeWord(left.key, right.key, sourceSpaces)) return true;
+    // The two halves are a negation together ("now here" / "nowhere"): `whole` shows it only when the word it
+    // holds is no longer than they are, which a word of run-together text always is.
+    const negation = [left.key, right.key, whole.key, left.key + right.key].some((k) => NEGATIONS.has(k));
+    if (!negation && !mayChangeWord(left.key, right.key, sourceSpaces)) return true;
     onChange?.(sourceSpaces
       ? { source: shown(src.text, left, right), quote: shown(piece.text, whole, whole) }
       : { source: shown(src.text, whole, whole), quote: shown(piece.text, left, right) });
@@ -877,12 +971,28 @@ export function matchQuote(quote: string, source: QuoteSource | string): QuoteMa
   const plan = plans[0]!;
   if (typeof plan === 'string') return { found: false, reason: plan };
   const src = typeof source === 'string' ? prepareSource(source) : source;
+  if (src.runsTogether && plans.some((p) => typeof p !== 'string' && (p.ellipsis || p.bracket))) {
+    return {
+      found: false,
+      reason: 'not found word for word (the source text runs its words together, so what an ellipsis or a bracket stands for ' +
+        'cannot be read there, a negation being invisible inside a run-together word: quote the passage whole, from one ' +
+        'space or punctuation mark of the source to another)',
+    };
+  }
   let leftOut: string | undefined;
   let spacing: SpacingChange | undefined;
   for (const p of plans) {
     if (typeof p === 'string') continue;
     const r = matchPlan(src, p);
-    if (r.found) return { found: true, reason: r.spaced ? 'found word for word, word spacing aside' : 'found word for word' };
+    if (r.found) {
+      if (!r.spaced) return { found: true, reason: 'found word for word' };
+      return {
+        found: true,
+        reason: src.runsTogether
+          ? 'found word for word, word spacing aside (the source text runs its words together; matched letter for letter)'
+          : 'found word for word, word spacing aside',
+      };
+    }
     leftOut ??= r.leftOut;
     spacing ??= r.spacing;
   }
@@ -909,6 +1019,12 @@ export function matchQuote(quote: string, source: QuoteSource | string): QuoteMa
   }
   if (plan.pieces.some((p) => p.marks.length > 0)) {
     rules.push('a bracketed number or a superscript the quotation keeps must stand at the same place in the source');
+  }
+  if (src.runsTogether) {
+    rules.push(
+      'the source text runs its words together, so a quotation is found only from one space or punctuation mark of the ' +
+      'source to another, and may not set a negation, or a word such as "a" or "in", apart from the word it runs into',
+    );
   }
   return { found: false, reason: `not found word for word${rules.length > 0 ? ` (${rules.join('; ')})` : ''}` };
 }

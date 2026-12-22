@@ -1,0 +1,275 @@
+[
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works/doi:10.1177/001979399204600105",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W2109072432",
+      "doi": "https://doi.org/10.1177/001979399204600105",
+      "title": "Employment Effects of Minimum and Subminimum Wages: Panel Data on State Minimum Wage Laws",
+      "type": "article",
+      "publication_year": 1992,
+      "ids": {
+        "openalex": "https://openalex.org/W2109072432",
+        "doi": "https://doi.org/10.1177/001979399204600105",
+        "mag": "2109072432"
+      },
+      "biblio": {
+        "volume": "46",
+        "issue": "1",
+        "first_page": "55",
+        "last_page": "81"
+      },
+      "authorships": [
+        {
+          "author": {
+            "display_name": "David Neumark"
+          }
+        },
+        {
+          "author": {
+            "display_name": "William L. Wascher"
+          }
+        }
+      ],
+      "primary_location": {
+        "source": {
+          "id": "https://openalex.org/S192274990",
+          "display_name": "Industrial and Labor Relations Review",
+          "type": "journal",
+          "host_organization_name": "SAGE Publishing"
+        }
+      },
+      "abstract_inverted_index": {
+        "Using": [
+          0
+        ],
+        "panel": [
+          1
+        ],
+        "data": [
+          2
+        ],
+        "on": [
+          3,
+          20,
+          27,
+          89
+        ],
+        "state": [
+          4,
+          80
+        ],
+        "minimum": [
+          5,
+          25,
+          38,
+          87
+        ],
+        "wage": [
+          6,
+          26,
+          39,
+          76
+        ],
+        "laws": [
+          7
+        ],
+        "and": [
+          8,
+          49
+        ],
+        "economic": [
+          9
+        ],
+        "conditions": [
+          10
+        ],
+        "for": [
+          11,
+          56
+        ],
+        "the": [
+          12,
+          15,
+          21,
+          37,
+          61,
+          83
+        ],
+        "years": [
+          13
+        ],
+        "1973-89,": [
+          14
+        ],
+        "authors": [
+          16,
+          69
+        ],
+        "reevaluate": [
+          17
+        ],
+        "existing": [
+          18
+        ],
+        "evidence": [
+          19,
+          72
+        ],
+        "effects": [
+          22,
+          85
+        ],
+        "of": [
+          23,
+          43,
+          52,
+          86
+        ],
+        "a": [
+          24,
+          33,
+          41,
+          50
+        ],
+        "employment.": [
+          28
+        ],
+        "Their": [
+          29
+        ],
+        "estimates": [
+          30
+        ],
+        "indicate": [
+          31
+        ],
+        "that": [
+          32,
+          73
+        ],
+        "10%": [
+          34
+        ],
+        "increase": [
+          35
+        ],
+        "in": [
+          36,
+          45,
+          54
+        ],
+        "causes": [
+          40
+        ],
+        "decline": [
+          42,
+          51
+        ],
+        "1-2%": [
+          44
+        ],
+        "employment": [
+          46,
+          55
+        ],
+        "among": [
+          47
+        ],
+        "teenagers": [
+          48
+        ],
+        "1.5-2%": [
+          53
+        ],
+        "young": [
+          57
+        ],
+        "adults,": [
+          58
+        ],
+        "similar": [
+          59
+        ],
+        "to": [
+          60
+        ],
+        "ranges": [
+          62
+        ],
+        "suggested": [
+          63
+        ],
+        "by": [
+          64,
+          79
+        ],
+        "earlier": [
+          65
+        ],
+        "time-series": [
+          66
+        ],
+        "studies.": [
+          67
+        ],
+        "The": [
+          68
+        ],
+        "also": [
+          70
+        ],
+        "find": [
+          71
+        ],
+        "youth": [
+          74
+        ],
+        "subminimum": [
+          75
+        ],
+        "provisions": [
+          77
+        ],
+        "enacted": [
+          78
+        ],
+        "legislatures": [
+          81
+        ],
+        "moderate": [
+          82
+        ],
+        "disemployment": [
+          84
+        ],
+        "wages": [
+          88
+        ],
+        "teenagers.": [
+          90
+        ]
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works/doi:10.1177/001979399204600105?select=id,doi,title,is_retracted",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W2109072432",
+      "doi": "https://doi.org/10.1177/001979399204600105",
+      "title": "Employment Effects of Minimum and Subminimum Wages: Panel Data on State Minimum Wage Laws",
+      "is_retracted": false
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  }
+]

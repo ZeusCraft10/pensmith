@@ -1,0 +1,165 @@
+[
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works/doi:10.0000/unlisted-authors?select=id,doi,title,is_retracted",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W0000000001",
+      "doi": "https://doi.org/10.0000/unlisted-authors",
+      "title": "A note on community moderation",
+      "is_retracted": false
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works/doi:10.0000/unlisted-authors?select=id,doi,title,authorships",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W0000000001",
+      "doi": "https://doi.org/10.0000/unlisted-authors",
+      "title": "A note on community moderation",
+      "authorships": [
+        {
+          "author": {
+            "display_name": "Jane Doe"
+          }
+        },
+        {
+          "author": {
+            "display_name": "Richard Roe"
+          }
+        }
+      ]
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works/doi:10.0000/unlisted-and-unanswered?select=id,doi,title,is_retracted",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W0000000001",
+      "doi": "https://doi.org/10.0000/unlisted-and-unanswered",
+      "title": "A note on thread moderation",
+      "is_retracted": false
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works/doi:10.0000/unlisted-name-shapes?select=id,doi,title,is_retracted",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W0000000001",
+      "doi": "https://doi.org/10.0000/unlisted-name-shapes",
+      "title": "A note on reading names",
+      "is_retracted": false
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works/doi:10.0000/unlisted-name-shapes?select=id,doi,title,authorships",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W0000000001",
+      "doi": "https://doi.org/10.0000/unlisted-name-shapes",
+      "title": "A note on reading names",
+      "authorships": [
+        {
+          "author": {
+            "display_name": "Quoc V. Le"
+          }
+        },
+        {
+          "author": {
+            "display_name": "María García López"
+          }
+        },
+        {
+          "author": {
+            "display_name": "Stéfan van der Walt"
+          }
+        },
+        {
+          "author": {
+            "display_name": "Weinan E"
+          }
+        },
+        {
+          "author": {
+            "display_name": "A. B. Doe"
+          }
+        },
+        {
+          "author": {
+            "display_name": "Image Recognition Consortium"
+          }
+        },
+        {
+          "author": {
+            "display_name": "Moderation Editorial Office"
+          }
+        }
+      ]
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works/doi:10.0000/unlisted-merged?select=id,doi,title,is_retracted",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W0000000001",
+      "doi": "https://doi.org/10.0000/unlisted-merged",
+      "title": "A note on merged records",
+      "is_retracted": false
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works/doi:10.0000/unlisted-merged?select=id,doi,title,authorships",
+    "status": 200,
+    "response": {
+      "id": "https://openalex.org/W0000000001",
+      "doi": "https://doi.org/10.0000/unlisted-elsewhere",
+      "title": "A note on other records",
+      "authorships": [
+        {
+          "author": {
+            "display_name": "Mary Major"
+          }
+        },
+        {
+          "author": {
+            "display_name": "Nina Minor"
+          }
+        }
+      ]
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  }
+]

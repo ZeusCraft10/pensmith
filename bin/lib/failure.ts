@@ -6,7 +6,7 @@
 import { EXIT_REFUSED } from './exit-codes.js';
 import { GenerationError } from './generator.js';
 import { isCostCapRefusal } from './budget.js';
-import { PaperLinkError } from './atomic-write.js';
+import { DryRunWriteError, PaperLinkError } from './atomic-write.js';
 import { RelativeProgramPathError } from './ecosystem-presence.js';
 import { ApprovalLogError } from './approvals.js';
 
@@ -16,10 +16,11 @@ import { ApprovalLogError } from './approvals.js';
  * failing), a read or write refused because it would go through a symbolic
  * link out of `.paper/`, or a program refused because PATH offers it only
  * through a relative entry, or an approval not applied because its line in
- * APPROVALS.log could not be written; null for anything else.
+ * APPROVALS.log could not be written, or a write a dry run refused (a step
+ * that tried to write in one); null for anything else.
  */
 export function describeFailure(e: unknown): { text: string; exitCode: number } | null {
-  if (!(e instanceof GenerationError || isCostCapRefusal(e) || e instanceof PaperLinkError || e instanceof RelativeProgramPathError || e instanceof ApprovalLogError)) return null;
+  if (!(e instanceof GenerationError || isCostCapRefusal(e) || e instanceof PaperLinkError || e instanceof RelativeProgramPathError || e instanceof ApprovalLogError || e instanceof DryRunWriteError)) return null;
   return { text: `${e.exitCode === EXIT_REFUSED ? 'REFUSED' : 'ERROR'} — ${e.message}`, exitCode: e.exitCode };
 }
 

@@ -88,3 +88,18 @@ test('normalize: diacritic é (U+00E9) → e via NFD + combining-mark strip (VRF
     assert.equal(result, 'naive', `Expected "naive" after diacritic strip, got "${result}"`);
   },
 );
+
+// A dotless i (U+0131) is a letter of its own, not an i with a mark taken off,
+// so NFD leaves it alone. BibTeX writes the accented one as {\'\i}, and
+// citation-js reads that as the dotless i followed by the combining acute,
+// which "Díaz" in a registry does not hold.
+test('normalize: a dotless i or j, with or without the accent TeX puts on it, is the plain letter', async () => {
+  const { nfkcNormalize } = await import('../bin/lib/normalize.js');
+  assert.equal(nfkcNormalize('Dı́az'), 'Diaz', 'D{\\\'\\i}az as citation-js reads it');
+  assert.equal(nfkcNormalize('guı́a'), 'guia');
+  assert.equal(nfkcNormalize('ȷ'), 'j');
+  assert.equal(nfkcNormalize('Naȷ́era'), 'Najera', 'a dotless j under the acute that TeX sets over it');
+  assert.equal(nfkcNormalize('Kılıç'), 'Kilic', 'a Turkish surname spelled with its own letter');
+  assert.equal(nfkcNormalize('Díaz'), 'Diaz', 'the accented letter still loses its mark');
+  assert.equal(nfkcNormalize(nfkcNormalize('Dı́az')), 'Diaz', 'idempotent');
+});

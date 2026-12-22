@@ -13,6 +13,8 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { DryRunWriteError } from '../bin/lib/atomic-write.js';
+import { describeFailure } from '../bin/lib/failure.js';
 import { scriptedCli } from './lib/cli-env.js';
 import { pendingDecision, runCli, startedPaper } from './lib/export-fixture.js';
 
@@ -138,4 +140,16 @@ test('research over a config.toml it cannot parse is refused at the source evalu
   assert.doesNotMatch(r.stderr, /source evaluator|no candidate is kept/);
   assert.doesNotMatch(r.stdout, /research-candidates/, 'no list of candidates is kept for a choice');
   assert.doesNotMatch(r.stderr, /\n\s+at /, 'no stack trace');
+});
+
+// A write that gets to the chokepoint during a dry run is a bug of the step
+// that tried it, and the dry run's promise holds: nothing was written. What
+// the user reads is one line and the exit code of an error, not a stack.
+test('a write refused during a dry run is reported as one line with exit 1, not as a stack trace', () => {
+  const failure = describeFailure(new DryRunWriteError('/work/.paper/COMPILE-REFUSAL.json'));
+  assert.ok(failure, 'a write refused during a dry run is a failure the CLI reports');
+  assert.equal(failure.exitCode, 1);
+  assert.equal(failure.text.split('\n').length, 1, failure.text);
+  assert.match(failure.text, /^ERROR — dry run: refused to write \/work\/\.paper\/COMPILE-REFUSAL\.json/);
+  assert.doesNotMatch(failure.text, /\n\s+at /);
 });

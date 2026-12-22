@@ -332,9 +332,24 @@ export function pensmithStateId(text: string): string | null {
   }
 }
 
-/** The identity of the STATE.json pensmith wrote at `file`; null for any other file, or none. */
-export function pensmithStateIdAt(file: string): string | null {
-  const text = readFileOrNullSync(file, 'utf8');
+/**
+ * Where a STATE.json is kept: in the paper's own `.paper/` folder (`paper`), or
+ * beside it, in the project root (`root`: the layout before v0.3).
+ */
+export type StateRole = 'paper' | 'root';
+
+/**
+ * The identity of the STATE.json pensmith wrote at `file`; null for any other
+ * file, or none. One in the paper's own .paper/ folder is read as every paper
+ * file is (a link out of it or a pipe in it is refused by name). The root
+ * STATE.json of the layout before v0.3 is beside .paper/, in a folder whose
+ * owner may be anyone, and is read without following a link or waiting on a
+ * pipe, which a plain open does (readRegularFileOrNullSync). The caller says
+ * which it is: a project kept below another `.paper` folder has one in its
+ * path either way.
+ */
+export function pensmithStateIdAt(file: string, role: StateRole): string | null {
+  const text = role === 'paper' ? readFileOrNullSync(file, 'utf8') : readRegularFileOrNullSync(file);
   return text === null ? null : pensmithStateId(text);
 }
 
@@ -365,13 +380,16 @@ const PAPER_FILES = ['INTAKE.json', 'INTAKE.pending.json', 'PROJECT.md', 'OUTLIN
  * Where pensmith's STATE.json may be for `dotPaper`, a folder named .paper:
  * in it, or (the layout before v0.3) beside it.
  */
-function stateFiles(dotPaper: string): string[] {
-  return [path.join(dotPaper, 'STATE.json'), path.join(path.dirname(dotPaper), 'STATE.json')];
+function stateFiles(dotPaper: string): { file: string; role: StateRole }[] {
+  return [
+    { file: path.join(dotPaper, 'STATE.json'), role: 'paper' },
+    { file: path.join(path.dirname(dotPaper), 'STATE.json'), role: 'root' },
+  ];
 }
 
 /** Whether pensmith's STATE.json is in one of `dotPaper`'s stateFiles. */
 function hasPensmithState(dotPaper: string): boolean {
-  return stateFiles(dotPaper).some((f) => pensmithStateIdAt(f) !== null);
+  return stateFiles(dotPaper).some(({ file, role }) => pensmithStateIdAt(file, role) !== null);
 }
 
 /**
@@ -669,6 +687,11 @@ export function paperIntakeFile(root: string = projectRoot()): string {
  */
 export function paperIntakePendingFile(root: string = projectRoot()): string {
   return path.join(paperDir(root), 'INTAKE.pending.json');
+}
+
+/** `<root>/.paper/.gitignore`: what keeps the paper's private and per-copy files out of git (bin/lib/paper-gitignore.ts). */
+export function paperGitignoreFile(root: string = projectRoot()): string {
+  return path.join(paperDir(root), '.gitignore');
 }
 
 /** `<root>/.paper/PROJECT.md`: the assignment intake keeps, word for word (bin/lib/intake-record.ts). */

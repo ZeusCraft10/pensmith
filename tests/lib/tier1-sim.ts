@@ -116,6 +116,15 @@ export type Tier1Step =
 /** What a step is called in a test's list of them: `run <verb>` for a run, and the type of the action otherwise. */
 export const stepName = (step: Tier1Step): string => (step.action.type === 'run' ? `run ${step.action.verb}` : step.action.type);
 
+/** What a step printed, or null when it ran no command the simulator could read (a stop, or a conversation whose answers were never submitted). */
+export function stepStreams(step: Tier1Step): CliStreams | null {
+  if ('cli' in step) return step.cli;
+  if ('submit' in step) return step.submit;
+  if ('answered' in step) return step.answered;
+  if ('submitted' in step) return step.submitted;
+  return null;
+}
+
 /** A command the simulator ran, and which form of the CLI ran it. */
 export interface Tier1Call { entry: 'bundle' | 'source'; args: string[] }
 

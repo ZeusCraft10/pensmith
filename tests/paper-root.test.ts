@@ -316,6 +316,33 @@ test('a verified paper in the home folder is not compiled from a folder below it
   assert.match(own.stdout, /paper: paper-stages/);
 });
 
+// `--version` is the version only as a flag that is on: after `--`, as an
+// option's value, or turned off by a later `--version=false`, it is a word
+// (or nothing), and a command below a paper the search passed over is refused
+// as it is without it.
+test('a --version that is not the flag does not excuse a command below a paper the search passed over', () => {
+  const home = paper({ 1: { status: 'verified' }, 2: { status: 'verified' } });
+  const env = { HOME: home, USERPROFILE: home };
+  const essay = join(home, 'essay2');
+  mkdirSync(essay);
+  const before = fileHashes(join(home, '.paper'));
+  for (const args of [
+    ['compile', '--version', '--version=false'],
+    ['--version', 'compile', '--version=false'],
+    ['submit', 'section-drafter-01-intro-0123abcd', '--version', '--version=false'],
+    ['add', '--', '--version'],
+  ]) {
+    const r = runCli(args, essay, env);
+    const label = `pensmith ${args.join(' ')}`;
+    assert.equal(r.status, 2, `${label}\n${r.stdout}${r.stderr}`);
+    assert.ok(r.stderr.includes(`the paper in ${realpathSync(home)} is not used`), `${label}: the refusal names the paper at home\n${r.stderr}`);
+  }
+  assert.deepEqual(fileHashes(join(home, '.paper')), before, 'nothing in the home paper changed');
+  assert.equal(existsSync(join(essay, '.paper')), false, 'no paper was started in essay2');
+  // The flag that is on still prints the version and runs nothing there.
+  assert.match(runCli(['compile', '--version'], essay, env).stdout, /^\d+\.\d+\.\d+/);
+});
+
 test('a paper above that belongs to another user is named, and nothing but new starts a second paper below it', { skip: process.platform === 'win32' ? 'Windows has no user ids' : false }, () => {
   const thesis = paper();
   const notes = join(thesis, 'notes');
@@ -502,3 +529,26 @@ for (const [owner, why, envOf] of [
     assert.deepEqual(fileHashes(join(above, '.paper')), before, 'nothing in the paper above changed');
   });
 }
+
+// A flag between `submit` and the id changes nothing about which action the id names: the dispatcher's own flags (`--offline`,
+// `--yolo`) are read out of the words before the id is looked at.
+test('the answers to the questions that start a paper are taken in below a paper the search passed over when a flag comes before the id', async () => {
+  const above = await JOURNEY.find((s) => s.name === 'a section drafted')!.build();
+  const env = { HOME: above, USERPROFILE: above, ...INSIDE_CLAUDE_CODE };
+  const before = fileHashes(join(above, '.paper'));
+  for (const [i, flags] of [['--offline'], ['--yolo'], ['--offline', '--yolo']].entries()) {
+    const below = join(above, `np${i}`, 'sub');
+    mkdirSync(below, { recursive: true });
+    const asked = runCli(['next', '--json'], below, env);
+    assert.equal(asked.status, 0, asked.stdout + asked.stderr);
+    const action = (JSON.parse(asked.stdout) as { action: ConverseAction }).action;
+    assert.equal(action.type, 'converse', asked.stdout);
+    answerConverse(action, { assignment: 'Write about tidal energy.' });
+    const taken = runCli(['submit', ...flags, action.id], below, env);
+    assert.equal(taken.status, 0, `submit ${flags.join(' ')} <id>\n${taken.stdout}${taken.stderr}`);
+    assert.deepEqual(JSON.parse(taken.stdout), { accepted: true, answered: 1, open: 6 }, `submit ${flags.join(' ')} <id>`);
+    assert.ok(existsSync(join(below, '.paper', 'PROJECT.md')), `submit ${flags.join(' ')} <id>: the assignment is kept in a paper of this folder`);
+  }
+  assert.deepEqual(fileHashes(join(above, '.paper')), before, 'nothing in the paper above changed');
+});
+

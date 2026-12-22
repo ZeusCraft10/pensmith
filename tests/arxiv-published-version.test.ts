@@ -23,7 +23,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { cli, type CliOutput } from './lib/export-fixture.js';
+import { cli, storedEntries, type CliOutput } from './lib/export-fixture.js';
 import { citationVerdicts, citingDraft, verifySection } from './lib/verify-cli.js';
 import { withNetworkEnv } from './lib/net-harness.js';
 import { fetchById, lookupArxiv } from '../bin/lib/sources/arxiv.js';
@@ -115,6 +115,18 @@ test('a preprint pensmith adds from arXiv is printed without its journal DOI, an
   assert.deepEqual(citationVerdicts(v.record), Object.fromEntries(keys.map((k) => [k, 'OK'])), JSON.stringify(v.record.citations));
   // OpenAlex answered for the journal DOI and for the arXiv DOI alike.
   for (const c of v.record.citations) assert.doesNotMatch(c.reason, /could not be asked/, c.reason);
+});
+
+test('adding the journal DOI of a preprint the library holds finds the preprint and adds nothing', () => {
+  // The journal's DOI is registered (Crossref holds its record), so `add` can look it up, and the library knows it as the preprint's other identifier.
+  const root = mkdtempSync(join(tmpdir(), 'pensmith-arxiv-version-'));
+  mkdirSync(join(root, '.paper'));
+  const first = add(root, '0901.0400');
+  assert.equal(first.status, 0, first.out);
+  const again = add(root, '10.1088/0004-6256/137/3/3599');
+  assert.equal(again.status, 0, again.out);
+  assert.match(again.out, /already in the library as book2009; nothing added/, again.out);
+  assert.deepEqual(storedEntries<{ id: string }>(root).map((e) => e.id), ['book2009']);
 });
 
 test('research: a preprint merged with its journal version prints only the identifiers of the record it is printed from', async () => {

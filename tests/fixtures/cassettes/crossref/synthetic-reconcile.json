@@ -1,0 +1,80 @@
+[
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.0000%2Fmerged-retraction",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message": {
+        "DOI": "10.0000/merged-retraction",
+        "type": "journal-article",
+        "title": [
+          "A Retracted Study"
+        ],
+        "author": [
+          {
+            "family": "Roe",
+            "given": "Jane",
+            "sequence": "first"
+          }
+        ],
+        "issued": {
+          "date-parts": [
+            [
+              2019
+            ]
+          ]
+        },
+        "container-title": [
+          "Journal of Test Fixtures"
+        ],
+        "volume": "1",
+        "page": "1-10"
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.1000%2Fwu2021",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message": {
+        "DOI": "10.1000/wu2021",
+        "type": "journal-article",
+        "title": [
+          "Robustness of the Mechanism"
+        ],
+        "author": [
+          {
+            "family": "Wu",
+            "given": "A.",
+            "sequence": "first"
+          }
+        ],
+        "issued": {
+          "date-parts": [
+            [
+              2021
+            ]
+          ]
+        },
+        "container-title": [
+          "Journal of Test Fixtures"
+        ],
+        "volume": "1",
+        "page": "1-10"
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  }
+]
