@@ -10,11 +10,12 @@
 //
 // A plain script so that the plugin smoke (scripts/plugin-smoke.mjs), the
 // tier-1 end-to-end script (scripts/tier1-e2e.mjs) and the tests
-// (tests/lib/skill.ts) read one constant, the wide allow rule built from it and
-// the one way an install path is put in for the variable, and cannot drift
-// apart.
+// (tests/lib/skill.ts) read one constant, the one way the skill's `allowed-tools`
+// are read and a rule is told to be for it, and the one way an install path is
+// put in for the variable, and cannot drift apart.
 
 import path from 'node:path';
+import { parse as parseYaml } from 'yaml';
 
 /** The variable Claude Code replaces with the plugin's install path. */
 export const PLUGIN_ROOT_VARIABLE = '${CLAUDE_PLUGIN_ROOT}';
@@ -22,11 +23,22 @@ export const PLUGIN_ROOT_VARIABLE = '${CLAUDE_PLUGIN_ROOT}';
 /** The command the skill runs, in the spelling its `allowed-tools` rules approve. The double quotes keep an install path with a space in it one argument. */
 export const SKILL_COMMAND = `node "${PLUGIN_ROOT_VARIABLE}/dist/pensmith.mjs"`;
 
+/** The `allowed-tools` value of the frontmatter of `skillText`, as YAML reads it; undefined where there is none. Throws where the frontmatter is not YAML. */
+export function skillAllowedRules(skillText) {
+  const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(skillText);
+  return front === null ? undefined : parseYaml(front[1])?.['allowed-tools'];
+}
+
 /**
- * The command with any arguments, as one rule. The skill's own `allowed-tools` carry a rule for each command of the loop and none this wide; this is the
- * rule the real-session check puts on its command line, so that the loop can run there until a hook approves the engine's own steps.
+ * The words of `rule`, a rule of the skill's `allowed-tools` for the one command and a step of it (`submit *` or `status`, with the trailing " *" left
+ * off), or null where the rule is for anything else: another script, the whole command with no words (`Bash(<command> *)`), or no Bash rule at all.
  */
-export const SKILL_ALLOW_RULE = `Bash(${SKILL_COMMAND} *)`;
+export function ruleWords(rule) {
+  const prefix = `Bash(${SKILL_COMMAND} `;
+  if (typeof rule !== 'string' || !rule.startsWith(prefix) || !rule.endsWith(')')) return null;
+  const words = rule.slice(prefix.length, -1).replace(/ \*$/, '');
+  return /^[^*()]+$/.test(words) ? words : null;
+}
 
 /** `text` as Claude Code runs it: the install path, with forward slashes on Windows too, put in for ${CLAUDE_PLUGIN_ROOT}. */
 export const withInstallPath = (text, installPath) => text.replaceAll(PLUGIN_ROOT_VARIABLE, installPath.split(path.sep).join('/'));

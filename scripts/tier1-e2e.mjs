@@ -65,10 +65,13 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpat
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { PLUGIN_ROOT_VARIABLE, SKILL_ALLOW_RULE, SKILL_COMMAND, withInstallPath } from './skill-command.mjs';
+import { PLUGIN_ROOT_VARIABLE, SKILL_COMMAND, withInstallPath } from './skill-command.mjs';
 import { HOST_ENV_VARS } from './test-env.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+/** The command with any arguments, as one rule: wider than any rule the skill carries (see `claudeArgs`). */
+const STOPGAP_ALLOW_RULE = `Bash(${SKILL_COMMAND} *)`;
 
 /** The cases this script runs. */
 export const CASES = ['loop'];
@@ -230,7 +233,7 @@ export function claudeArgs({ pluginDir, model, budget, settingSources = true }) 
     '--max-budget-usd', String(budget),
     '--no-session-persistence',
     ...(settingSources ? ['--setting-sources', 'project,local'] : []),
-    '--allowedTools', withInstallPath(SKILL_ALLOW_RULE, pluginDir),
+    '--allowedTools', withInstallPath(STOPGAP_ALLOW_RULE, pluginDir),
   ];
 }
 

@@ -34,9 +34,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { parse as parseYaml } from 'yaml';
 import { assertBuilt, checkoutTree, filesUnder, git, payloadTree } from './release-tree.mjs';
-import { SKILL_COMMAND, withInstallPath } from './skill-command.mjs';
+import { ruleWords, SKILL_COMMAND, skillAllowedRules, withInstallPath } from './skill-command.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const pluginDir = path.join(repoRoot, 'plugin');
@@ -94,18 +93,15 @@ const hooksOf = (dir) => JSON.parse(readFileSync(path.join(dir, 'hooks', 'hooks.
  */
 function checkSkillCommand(label, installPath) {
   const skill = readFileSync(path.join(installPath, 'skills', 'pensmith', 'SKILL.md'), 'utf8');
-  const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(skill);
   let rules;
+  let problem = '';
   try {
-    rules = front === null ? undefined : parseYaml(front[1])['allowed-tools'];
+    rules = skillAllowedRules(skill);
   } catch (err) {
-    rules = `the frontmatter does not parse: ${err.message}`;
+    problem = `the frontmatter does not parse: ${err.message}`;
   }
-  // The one constant the skill's tests read: a rule spelled any other way is
-  // not the command the skill's text tells Claude to run.
-  const prefix = `Bash(${SKILL_COMMAND} `;
-  const forTheCommand = (rule) => typeof rule === 'string' && rule.startsWith(prefix) && rule.endsWith(')') && rule.length > prefix.length + 1;
-  check(`${label}: every allowed-tools rule is for the one command the skill runs`, Array.isArray(rules) && rules.length > 0 && rules.every(forTheCommand), JSON.stringify(rules) ?? skill.slice(0, 600));
+  // The one reading the skill's tests use: a rule that is not for one step of that command (another script, or the command with any arguments as one rule) fails.
+  check(`${label}: every allowed-tools rule is for the one command the skill runs`, Array.isArray(rules) && rules.length > 0 && rules.every((r) => ruleWords(r) !== null), problem || JSON.stringify(rules) || skill.slice(0, 600));
   const command = withInstallPath(SKILL_COMMAND, installPath);
   const env = { ...process.env };
   delete env.CLAUDE_PLUGIN_ROOT;

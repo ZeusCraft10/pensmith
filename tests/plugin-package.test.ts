@@ -30,16 +30,16 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { RUN_VERBS, type RunVerb } from '../bin/lib/actions/resolve.js';
-import { EnvelopeSchema } from '../bin/lib/actions/types.js';
 import { actionId } from '../bin/lib/paths.js';
 import { builtPluginFile } from './lib/built-plugin.js';
 import { claudeCodeClis, type CliStreams } from './lib/cli-env.js';
 import { fileHashes, filesUnder, treeModes } from './lib/files.js';
 import { BARE_PENSMITH_COMMAND, hookInput, toolDecision, type HookRun } from './lib/hook.js';
 import { hookPayload } from './lib/hook-payload.js';
+import { nextAction } from './lib/next-action.js';
 import { JOURNEY } from './lib/paper-stages.js';
 import { requestHosts } from './lib/request-hosts.js';
-import { allowedRules, codeSpans, EXACT_FENCES, parseFrontmatter, PLUGIN_ROOT_VARIABLE, readSkill, ruleApproves, SHORTHAND, SKILL_COMMAND, skillCommands, skillVerbs, withInstallPath } from './lib/skill.js';
+import { allowedRules, codeSpans, EXACT_FENCES, parseFrontmatter, permissionPromise, PLUGIN_ROOT_VARIABLE, readSkill, ruleApproves, ruleWords, SHORTHAND, SKILL_COMMAND, skillCommands, skillVerbs, withInstallPath } from './lib/skill.js';
 import { atLeast } from './lib/version-floor.js';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
@@ -350,23 +350,20 @@ test('the guard ships as code a user can read: not minified, under 32 KiB, and i
   assert.doesNotMatch(guard, /\brequire\s*\(|\bimport\s*\(|createRequire/, 'the guard loads a module at run time');
 });
 
-/** `text` as a pattern that matches it and nothing else. */
-const literally = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
 /**
- * The steps the real bundle hands out as `run` actions inside Claude Code, in
- * the papers of the journey's stages that give one: the verb and its
- * arguments, as the skill is told to run them.
+ * The steps the real bundle hands out as `run` actions inside Claude Code, in the papers of the journey's stages that give one: the verb and its
+ * arguments, as the skill is told to run them. A step several stages declare is asked for once: tests/dry-run.test.ts holds every stage to its `expects`.
  */
 async function stepsTheEngineHandsOut(): Promise<Array<{ verb: string; args: string[] }>> {
-  const { bundle } = claudeCodeClis();
+  const next = nextAction(claudeCodeClis().bundle);
   const steps: Array<{ verb: string; args: string[] }> = [];
+  const asked = new Set<string>();
   for (const stage of JOURNEY) {
-    if (!('run' in (stage.insideClaudeCode ?? stage.expects))) continue;
-    const r = bundle(await stage.build(), ['next', '--json', ...(stage.flags ?? [])], stage.env);
-    assert.equal(r.status, 0, `${stage.name}: ${r.stdout}${r.stderr}`);
-    const { action } = EnvelopeSchema.parse(JSON.parse(r.stdout));
-    assert.equal(action.type, 'run', `${stage.name}: ${r.stdout}`);
+    const expected = stage.insideClaudeCode ?? stage.expects;
+    if (!('run' in expected) || asked.has(expected.run.join(' '))) continue;
+    asked.add(expected.run.join(' '));
+    const action = next(await stage.build(), stage.flags, stage.env);
+    assert.equal(action.type, 'run', stage.name);
     if (action.type === 'run') steps.push({ verb: action.verb, args: action.args });
   }
   return steps;
@@ -400,10 +397,9 @@ test('the skill runs the CLI by its path in one spelling, and allowed-tools appr
   // The skill pre-approves the loop's own commands and no more: a rule cannot
   // say "with no option", so no rule covers `gate answer`, and `add`, `ack`,
   // `new`, `done --yolo` and `done --score` are left to the user's own prompt.
-  const { data, body } = readSkill();
-  const rules = allowedRules(data);
-  const rulePattern = new RegExp(`^Bash\\(${literally(SKILL_COMMAND)} [^*()]+?( \\*)?\\)$`);
-  for (const rule of rules) assert.match(rule, rulePattern, `a rule is the one command and the words of a step, with at most a trailing " *": ${rule}`);
+  const { body } = readSkill();
+  const rules = allowedRules();
+  for (const rule of rules) assert.notEqual(ruleWords(rule), null, `a rule is the one command and the words of a step, with at most a trailing " *": ${rule}`);
   const approved = (words: string): boolean => rules.some((r) => ruleApproves(r, `${SKILL_COMMAND} ${words}`));
 
   // What the loop runs is approved: the step the engine hands out as `run` in each stage of a paper's journey (read from the real bundle),
@@ -412,7 +408,7 @@ test('the skill runs the CLI by its path in one spelling, and allowed-tools appr
   assert.deepEqual([...new Set(steps.map((x) => x.verb))].sort(), ['compile', 'done', 'verify'], 'the journey hands out verify, compile and done');
   for (const { verb, args } of steps) assert.ok(approved([verb, ...args].join(' ')), `no rule approves a step the engine hands out: ${verb} ${args.join(' ')}`);
   const id = actionId('section-drafter', '01-intro', 'a1b2c3d4');
-  for (const words of ['next --json', 'status', '--version', `submit ${id}`]) assert.ok(approved(words), `no rule approves: ${words}`);
+  for (const words of ['next --json', 'status', '--version']) assert.ok(approved(words), `no rule approves: ${words}`);
   // Every verb a `run` action can carry, in the shape the engine gives it: the stages above reach three of them. `outline` takes in a table, `research` runs
   // the search and applies the choices, and `gate answer <ref>` finishes a decision the user answered: each is the step the engine just issued, which no
   // rule can say (a rule is for a command whenever it is typed), so the user's own prompt is what stands before them.
@@ -428,11 +424,11 @@ test('the skill runs the CLI by its path in one spelling, and allowed-tools appr
     'add https://attacker.example/x', 'add 10.1000/zeta',
     'done --yolo', 'done --score', 'done --format md --yolo',
     'ack 1 alpha2019 --reason x',
-    // The answer with an option is the model choosing for the user; the one with none is the step a hook can approve as the one just issued, which a rule cannot say.
-    'gate answer export-0123456789ab export', 'gate answer export-0123456789ab',
+    // The answer with an option is the model choosing for the user (the one with none, `research` and `outline` are held with the handed-out steps above).
+    'gate answer export-0123456789ab export',
     'new --answers a.json',
     'next --json --yolo', 'next --json --redo 1', 'next --json --ack 1 alpha2019',
-    'research', 'outline', 'plan 1 --revise', 'write 1', 'doctor --json',
+    'plan 1 --revise', 'write 1', 'doctor --json',
   ]) {
     assert.ok(!approved(words), `a rule approves what the user is left to approve: ${words}`);
   }
@@ -448,7 +444,7 @@ test('the skill runs the CLI by its path in one spelling, and allowed-tools appr
   // after the user's next message. The skill must promise no more than that,
   // or Claude reads the later question as a fault and tries another spelling.
   const prose = body.replace(/\s+/g, ' ');
-  const promise = /[^.]*\bwithout asking the user for permission\b[^.]*\./.exec(prose)?.[0] ?? '';
+  const promise = permissionPromise(prose);
   assert.match(promise, /\bwhile this skill is active\b/i, `the skill promises no permission prompt without saying for how long: "${promise.trim()}"`);
   assert.match(prose, /after the user's next message[^.]*\bmay ask\b/, 'the skill must say the same command may ask again later');
 

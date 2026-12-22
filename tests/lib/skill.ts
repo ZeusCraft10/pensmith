@@ -13,14 +13,15 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
-import { SKILL_COMMAND } from '../../scripts/skill-command.mjs';
+import { SKILL_COMMAND, skillAllowedRules } from '../../scripts/skill-command.mjs';
 
 const SKILL_PATH = fileURLToPath(new URL('../../plugin/skills/pensmith/SKILL.md', import.meta.url));
 
 // The one spelling the skill runs the CLI by, the variable Claude Code
-// replaces with the plugin's install path and the way an install path is put
-// in: one set of constants for the skill's tests and the plugin smoke.
-export { PLUGIN_ROOT_VARIABLE, SKILL_COMMAND, withInstallPath } from '../../scripts/skill-command.mjs';
+// replaces with the plugin's install path, the way an install path is put in
+// and the way a rule of allowed-tools is told to be for that command: one set
+// for the skill's tests and the plugin smoke.
+export { PLUGIN_ROOT_VARIABLE, ruleWords, SKILL_COMMAND, withInstallPath } from '../../scripts/skill-command.mjs';
 
 interface Skill {
   data: Record<string, unknown>;
@@ -59,8 +60,8 @@ export const readSkill = (): Skill => parseFrontmatter(readFileSync(SKILL_PATH, 
  * command the skill pre-approves is a rule of its own, and a one-line string
  * of rules is refused here because it could hide a wider one.
  */
-export function allowedRules(data: Record<string, unknown> = readSkill().data): string[] {
-  const rules = data['allowed-tools'];
+export function allowedRules(): string[] {
+  const rules = skillAllowedRules(readFileSync(SKILL_PATH, 'utf8'));
   assert.ok(Array.isArray(rules) && rules.length > 0, 'allowed-tools is a YAML list of rules, one to a line');
   assert.ok(rules.every((r) => typeof r === 'string'), 'every rule of allowed-tools is a string');
   return rules as string[];
@@ -94,7 +95,6 @@ function simpleCommands(command: string): string[] | null {
     } else if (c === ';' || c === '|' || c === '&' || c === '\n') {
       if (part.trim()) parts.push(part.trim());
       part = '';
-      while (command[i + 1] === c && c !== '\n' && c !== ';') i++;
     } else {
       part += c;
     }
@@ -117,16 +117,16 @@ function simpleCommands(command: string): string[] | null {
 export function ruleApproves(rule: string, command: string): boolean {
   const pattern = /^Bash\(([\s\S]*)\)$/.exec(rule)?.[1];
   assert.ok(pattern !== undefined, `a Bash rule, as Bash(<command>): ${rule}`);
+  const trailing = pattern.endsWith(' *');
+  const words = trailing ? pattern.slice(0, -2) : pattern;
+  assert.ok(!words.includes('*'), `a wildcard only as a trailing " *": ${rule}`);
   const parts = simpleCommands(command);
   if (parts === null || parts.length === 0) return false;
-  const matches = (part: string): boolean => {
-    if (!pattern.includes('*')) return part === pattern;
-    const words = pattern.endsWith(' *') ? pattern.slice(0, -2) : null;
-    if (words !== null && !words.includes('*')) return part === words || part.startsWith(`${words} `);
-    return new RegExp(`^${pattern.split('*').map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`).test(part);
-  };
-  return parts.every(matches);
+  return parts.every((part) => part === words || (trailing && part.startsWith(`${words} `)));
 }
+
+/** The sentence of `prose` (whitespace made single) that says a command runs "without asking the user for permission", or '' where none does. */
+export const permissionPromise = (prose: string): string => /[^.]*\bwithout asking the user for permission\b[^.]*\./.exec(prose)?.[0] ?? '';
 
 /**
  * The text of every code span and every line of a fenced code block in `md`.

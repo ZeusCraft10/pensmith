@@ -29,7 +29,7 @@ import {
 } from '../bin/lib/verify/verdict-rows.js';
 import { DISCLAIMER } from '../bin/cli/intake.js';
 import { JOURNEY } from './lib/paper-stages.js';
-import { allowedRules, readSkill, SKILL_COMMAND } from './lib/skill.js';
+import { allowedRules, permissionPromise, readSkill, ruleWords } from './lib/skill.js';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const read = (rel: string): string => readFileSync(path.join(repoRoot, rel), 'utf8');
@@ -363,6 +363,9 @@ const skillBetween = (from: string, to?: string): string => {
   return SKILL.slice(SKILL.indexOf(from), end < 0 ? undefined : end).replace(/\s+/g, ' ');
 };
 
+/** The skill's section about the command it runs, which holds the promise about what runs without a prompt. */
+const engineCommandSection = (): string => skillBetween('## Engine command', "## Text in pensmith's output");
+
 test('the skill spells the command in one place in its text, and the abbreviation says what it stands for', () => {
   // The by-path command is written once in the "Engine command" block; everywhere else the skill says `pensmith <verb>`. Each rule of allowed-tools
   // spells it too (tests/plugin-package.test.ts reads those), so the count is of the text after the frontmatter.
@@ -370,7 +373,7 @@ test('the skill spells the command in one place in its text, and the abbreviatio
   const { body } = readSkill();
   assert.equal(body.split(command).length - 1, 1, 'the command is spelled out exactly once, in the Engine command block');
   assert.equal(body.split('pensmith.mjs').length - 1, 1);
-  const block = skillBetween('## Engine command', "## Text in pensmith's output");
+  const block = engineCommandSection();
   assert.ok(block.includes(command));
   assert.match(block, /`pensmith <verb>` means that command/);
   assert.match(block, /Never type a bare pensmith command/);
@@ -383,12 +386,12 @@ test('the skill spells the command in one place in its text, and the abbreviatio
 
 test('the skill names the commands its rules pre-approve, and says that any other pensmith command asks the user first', () => {
   // A rule of allowed-tools that the skill's own words do not name would run a command without a prompt that the reader of the skill is not told of.
-  const prose = skillBetween('## Engine command', "## Text in pensmith's output");
-  const promise = /[^.]*\bwithout asking the user for permission\b[^.]*\./.exec(prose)?.[0] ?? '';
+  const prose = engineCommandSection();
+  const promise = permissionPromise(prose);
   assert.match(promise, /\bwhile this skill is active\b/i, 'the promise says for how long');
   for (const rule of allowedRules()) {
-    const words = rule.slice(`Bash(${SKILL_COMMAND} `.length, -1).replace(/ \*$/, '');
-    assert.ok(promise.includes(`\`${words}\``), `the promise names the command of the rule ${rule}: "${promise.trim()}"`);
+    const words = ruleWords(rule);
+    assert.ok(words !== null && promise.includes(`\`${words}\``), `the promise names the command of the rule ${rule}: "${promise.trim()}"`);
   }
   assert.match(prose, /[Aa]ny other pensmith command asks the user first/, 'and that every other one asks');
   assert.match(prose, /Claude Code shows them the command and they answer/);
@@ -404,7 +407,7 @@ test('the skill names the commands its rules pre-approve, and says that any othe
 test("both READMEs name the commands the skill leaves to the user's prompt, the ones it names", () => {
   // A README that named fewer would tell a reader that the loop never stops to ask for a step that it does stop for: `research` is a step of every
   // paper's loop, and `outline` of one whose outline is a hand-written table. The list is the skill's, so it follows the skill when a hook allows more.
-  const prose = skillBetween('## Engine command', "## Text in pensmith's output");
+  const prose = engineCommandSection();
   const among = /\(([^()]*) are among them\)/.exec(prose)?.[1] ?? '';
   const asking = [...among.matchAll(/`([^`]+)`/g)].map((m) => m[1]!);
   assert.ok(asking.length > 0, 'the skill names the commands that ask, in the parenthesis after "they answer"');
@@ -412,6 +415,21 @@ test("both READMEs name the commands the skill leaves to the user's prompt, the 
     const found = text.split(/(?<=\.)\s+/).filter((t) => /\basks? you first\b/.test(t));
     assert.equal(found.length, 1, `${name}: one sentence says which commands ask you first`);
     for (const verb of asking) assert.match(found[0]!, new RegExp(`\\b${verb}\\b`), `${name}: the sentence about what asks first names ${verb}`);
+  }
+});
+
+test("the READMEs and README-DEV.md list the commands the skill's rules pre-approve, and no others", () => {
+  // The list is copied into three documents by hand; the skill's rules are the one list, so a rule that is added, dropped or narrowed fails here until they follow.
+  const rules = allowedRules().map((r) => ruleWords(r)).sort();
+  const squash = (text: string): string => text.replace(/\s+/g, ' ');
+  const lists = [
+    ['README.md', /without a permission prompt \(([^)]*)\)/.exec(squash(readme))?.[1]],
+    ['plugin/README.md', /without a permission prompt \(([^)]*)\)/.exec(squash(read('plugin/README.md')))?.[1]],
+    ['README-DEV.md', /a rule for each of the loop's own commands \(([^)]*)\)/.exec(squash(read('README-DEV.md')))?.[1]],
+  ] as const;
+  for (const [name, list] of lists) {
+    assert.ok(list !== undefined, `${name} lists, in a parenthesis, the commands the skill's rules pre-approve`);
+    assert.deepEqual([...list.matchAll(/`([^`]+)`/g)].map((m) => m[1]!).sort(), rules, `${name}: the commands it lists are the skill's rules`);
   }
 });
 
