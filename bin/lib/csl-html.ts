@@ -127,6 +127,9 @@ const LATEX_WORDS = Object.keys(LATEX_CONTROL_WORDS).join('|');
 // After a control word TeX skips the blanks that follow it, and the end of the
 // line it is on, but not a blank line: that one is a paragraph break.
 const AFTER_CONTROL_WORD = String.raw`[ \t]*(?:\r?\n[ \t]*)?`;
+// What ends a control word in a file: an empty group, or those blanks. The
+// reader of escapes (LATEX_ESCAPE) and the reader of a cut one (WORD_END) agree.
+const WORD_END_SOURCE = String.raw`\{\}|${AFTER_CONTROL_WORD}`;
 
 // A control word ends where its letters end, so `\textlessfoo` is another
 // command. A writer follows one with an empty group (`\textless{}`), or, before
@@ -134,7 +137,7 @@ const AFTER_CONTROL_WORD = String.raw`[ \t]*(?:\r?\n[ \t]*)?`;
 // The group may be missing where a reader cut the text at the brace. Pandoc
 // also writes a bracket as `{[}` or `{]}`, so that it never opens an argument.
 const LATEX_ESCAPE = new RegExp(
-  String.raw`\\(?:(${LATEX_WORDS})(?![A-Za-z])(?:\{\}|${AFTER_CONTROL_WORD})|(\^)(?:\{\})?|([{}&%$#_]))|\{([\[\]])\}`,
+  String.raw`\\(?:(${LATEX_WORDS})(?![A-Za-z])(?:${WORD_END_SOURCE})|(\^)(?:\{\})?|([{}&%$#_]))|\{([\[\]])\}`,
   'g',
 );
 
@@ -152,19 +155,24 @@ export function latexUnescape(s: string): string {
 }
 
 /**
- * A wider reading than latexUnescape, for a search and never for an excuse: it
- * also reads `''`, which Pandoc writes for a `"` in prose and for nothing
- * else, though two typed apostrophes are `''` too.
+ * A wider reading of text that latexUnescape has read back, for a search and
+ * never for an excuse: it also reads `''`, which Pandoc writes for a `"` in
+ * prose and for nothing else, though two typed apostrophes are `''` too.
  */
+export function latexLoosen(typed: string): string {
+  return typed.replace(/''/g, '"');
+}
+
+/** latexUnescape, then latexLoosen: the wider reading of text as a file holds it. */
 export function latexUnescapeLoosely(s: string): string {
-  return latexUnescape(s).replace(/''/g, '"');
+  return latexLoosen(latexUnescape(s));
 }
 
 const ENDS_IN_CONTROL_WORD = new RegExp(String.raw`\\(?:${LATEX_WORDS}|\^)$`);
 // The end of a long path is all that is looked at: room for the longest control word and its backslash.
-const LONGEST_ESCAPE = 24;
+const LONGEST_ESCAPE = Math.max(...Object.keys(LATEX_CONTROL_WORDS).map((word) => word.length)) + 1;
 const BRACKET_GROUP = /\{[\[\]]\}/y;
-const WORD_END = new RegExp(String.raw`\{\}|${AFTER_CONTROL_WORD}`, 'y');
+const WORD_END = new RegExp(WORD_END_SOURCE, 'y');
 
 /**
  * How many characters at `text[at]` belong to the escape that `read` ends in.

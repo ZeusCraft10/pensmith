@@ -19,7 +19,7 @@ import { readFileGuarded } from './atomic-write.js';
 import { pathToFileURL } from 'node:url';
 import JSZip from 'jszip';
 import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFStream, PDFString } from 'pdf-lib';
-import { decodeEntities, latexEscapeGap, latexUnescape, latexUnescapeLoosely } from './csl-html.js';
+import { decodeEntities, latexEscapeGap, latexLoosen, latexUnescape } from './csl-html.js';
 import { realPath } from './paths.js';
 import { DATA_MARKER, PAPER_PATH, PATH_TAIL, shorten, TOOL_NAME, type Pattern } from './pensmith-marks.js';
 
@@ -115,9 +115,14 @@ function sensitiveNeedles(paths: readonly string[] | undefined): string[] {
   return [...out];
 }
 
-/** Lower case with every run of whitespace as one space: Pandoc and the LaTeX writer reflow lines. */
+/** Every run of whitespace as one space: a writer wraps its lines, and may do so inside a path. */
+function flat(s: string): string {
+  return s.replace(/\s+/g, ' ');
+}
+
+/** Lower case and flat: Pandoc and the LaTeX writer reflow lines. */
 function comparable(s: string): string {
-  return s.toLowerCase().replace(/\s+/g, ' ');
+  return flat(s.toLowerCase());
 }
 
 /** A scan context with everything that does not change between texts worked out once. */
@@ -146,7 +151,7 @@ function prepare(ctx: TraceScanContext): Prepared {
  */
 function excused(read: string, kind: Pattern['kind'], prep: Prepared, opts: ScanOptions): boolean {
   if (opts.strict || kind === 'mark') return false;
-  return [...new Set([read, opts.unescape?.(read) ?? read])].some((text) => {
+  return [...new Set([read, opts.reading?.unescape(read) ?? read])].some((text) => {
     const m = comparable(text);
     if (prep.author !== null && prep.author.includes(m)) return true;
     return kind === 'word' && prep.bibliographic !== null && prep.bibliographic.includes(m);
@@ -161,7 +166,7 @@ const PATH_RUN = new RegExp(PATH_TAIL, 'y');
  * `/home/\textless`, which is the author's whenever they typed `/home/<`.
  * What is compared with the author's text is the whole path.
  */
-function wholePath(text: string, m: RegExpMatchArray, gap: NonNullable<ScanOptions['escapeGap']>): string {
+function wholePath(text: string, m: RegExpMatchArray, gap: NonNullable<Reading['escapeGap']>): string {
   let read = m[0];
   let end = m.index! + read.length;
   for (let n = gap(read, text, end); n > 0; n = gap(read, text, end)) {
@@ -217,17 +222,16 @@ export function scanText(
   return scanPrepared(text, prepare(ctx), opts);
 }
 
-interface ScanOptions {
-  strict?: boolean;
-  extra?: readonly Pattern[];
+/** How a format escapes text, and so how a scan reads it back. */
+interface Reading {
   /**
-   * Reads text back as typed when the file's format escapes it. The excuse
-   * uses it on a match, and a path of this machine is looked for in the text
-   * as written and as read back, so an escape never hides one.
+   * Reads text back as typed. The excuse uses it on a match, and a path of
+   * this machine is looked for in the text as written and as read back, so an
+   * escape never hides one.
    */
-  unescape?: (text: string) => string;
-  /** A wider reading for the search for a path of this machine only, which it can never excuse. */
-  searchAlso?: (text: string) => string;
+  unescape: (text: string) => string;
+  /** A wider reading of the text as typed, for the search for a path of this machine only, which it can never excuse. */
+  loosen?: (typed: string) => string;
   /**
    * How many characters at `text[at]` the escape that `read` ends in still
    * claims, where a pattern for a path stopped inside it (see latexEscapeGap).
@@ -235,30 +239,36 @@ interface ScanOptions {
   escapeGap?: (read: string, text: string, at: number) => number;
 }
 
-/** Every run of whitespace as one space: a writer wraps its lines, and may do so inside a path. */
-function flat(s: string): string {
-  return s.replace(/\s+/g, ' ');
+const LATEX_READING: Reading = { unescape: latexUnescape, loosen: latexLoosen, escapeGap: latexEscapeGap };
+const DOCX_READING: Reading = { unescape: decodeEntities };
+
+interface ScanOptions {
+  strict?: boolean;
+  extra?: readonly Pattern[];
+  /** Set for a format that escapes text. */
+  reading?: Reading;
 }
 
 function scanPrepared(text: string, prep: Prepared, opts: ScanOptions = {}): Array<{ what: string; match: string }> {
   const found: Array<{ what: string; match: string }> = [];
+  const { escapeGap, loosen, unescape } = opts.reading ?? {};
   // Every pattern has the g flag; matchAll iterates its own copy of the regex.
   for (const p of opts.extra ? [...BASE_PATTERNS, ...opts.extra] : BASE_PATTERNS) {
     for (const m of text.matchAll(p.re)) {
-      const read = p.kind === 'path' && opts.escapeGap ? wholePath(text, m, opts.escapeGap) : m[0];
+      const read = p.kind === 'path' && escapeGap ? wholePath(text, m, escapeGap) : m[0];
       if (!excused(read, p.kind, prep, opts)) found.push({ what: p.what, match: shorten(m[0]) });
     }
   }
   const caseless = process.platform === 'win32';
   const fold = (s: string): string => (caseless ? s.toLowerCase() : s);
-  const readings = [...new Set([text, opts.unescape?.(text) ?? text, opts.searchAlso?.(text) ?? text])].map(fold);
-  let wrapped: string[] | null = null;
+  const typed = unescape?.(text) ?? text;
+  const readings = [...new Set([text, typed, loosen?.(typed) ?? typed])].map(fold);
+  const hit = (rs: readonly string[], needle: string): boolean => rs.some((r) => containsPath(r, needle));
+  let wrapped: string[] | undefined;
   for (const needle of prep.needles) {
     const n = fold(needle);
     // A name with a space in it can be wrapped at the space, so each reading is also looked at with its lines joined.
-    const spaced = /\s/.test(n);
-    if (spaced) wrapped ??= readings.map(flat);
-    if (readings.some((r) => containsPath(r, n)) || (spaced && wrapped!.some((r) => containsPath(r, flat(n))))) {
+    if (hit(readings, n) || (/\s/.test(n) && hit((wrapped ??= readings.map(flat)), flat(n)))) {
       found.push({ what: 'local path of this machine', match: shorten(needle) });
     }
   }
@@ -300,7 +310,7 @@ async function scanDocx(buf: Buffer, file: string, prep: Prepared): Promise<Trac
       findings.push({ file, part: name, what: 'custom document properties', match: 'custom-properties' });
     }
     // Only an author part can excuse a path, but a path of this machine is looked for in every part's typed reading.
-    for (const f of scanPrepared(text, prep, { strict: !AUTHOR_DOCX_PART.test(name), unescape: decodeEntities })) {
+    for (const f of scanPrepared(text, prep, { strict: !AUTHOR_DOCX_PART.test(name), reading: DOCX_READING })) {
       findings.push({ file, part: name, ...f });
     }
   }
@@ -358,7 +368,7 @@ export async function scanExportBuffer(
   const prep = prepare(ctx);
   if (format === 'docx') return scanDocx(buf, file, prep);
   if (format === 'pdf') return scanPdf(buf, file, prep);
-  return scanPrepared(buf.toString('utf8'), prep, format === 'latex' ? { unescape: latexUnescape, searchAlso: latexUnescapeLoosely, escapeGap: latexEscapeGap } : {}).map((f) => ({ file, ...f }));
+  return scanPrepared(buf.toString('utf8'), prep, format === 'latex' ? { reading: LATEX_READING } : {}).map((f) => ({ file, ...f }));
 }
 
 /** Scan one exported file. An empty result means it may ship. */
