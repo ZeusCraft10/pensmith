@@ -94,14 +94,13 @@ const hooksOf = (dir) => JSON.parse(readFileSync(path.join(dir, 'hooks', 'hooks.
 function checkSkillCommand(label, installPath) {
   const skill = readFileSync(path.join(installPath, 'skills', 'pensmith', 'SKILL.md'), 'utf8');
   let rules;
-  let problem = '';
   try {
     rules = skillAllowedRules(skill);
   } catch (err) {
-    problem = `the frontmatter does not parse: ${err.message}`;
+    rules = `the frontmatter does not parse: ${err.message}`;
   }
   // The one reading the skill's tests use: a rule that is not for one step of that command (another script, or the command with any arguments as one rule) fails.
-  check(`${label}: every allowed-tools rule is for the one command the skill runs`, Array.isArray(rules) && rules.length > 0 && rules.every((r) => ruleWords(r) !== null), problem || JSON.stringify(rules) || skill.slice(0, 600));
+  check(`${label}: every allowed-tools rule is for the one command the skill runs`, Array.isArray(rules) && rules.length > 0 && rules.every((r) => ruleWords(r) !== null), JSON.stringify(rules) ?? skill.slice(0, 600));
   const command = withInstallPath(SKILL_COMMAND, installPath);
   const env = { ...process.env };
   delete env.CLAUDE_PLUGIN_ROOT;

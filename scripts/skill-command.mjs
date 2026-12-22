@@ -23,14 +23,14 @@ export const PLUGIN_ROOT_VARIABLE = '${CLAUDE_PLUGIN_ROOT}';
 /** The command the skill runs, in the spelling its `allowed-tools` rules approve. The double quotes keep an install path with a space in it one argument. */
 export const SKILL_COMMAND = `node "${PLUGIN_ROOT_VARIABLE}/dist/pensmith.mjs"`;
 
-/** The `allowed-tools` value of the frontmatter of `skillText`, as YAML reads it; undefined where there is none. Throws where the frontmatter is not YAML. */
+/** The `allowed-tools` value of the frontmatter of `skillText`, as YAML reads it; undefined where there is none. Throws where the frontmatter is not YAML, or holds nothing. */
 export function skillAllowedRules(skillText) {
   const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(skillText);
   if (front === null) return undefined;
   // `yaml` is loaded here and not at the top of the file: scripts/tier1-e2e.mjs imports this file for the command alone, and is run by hand where nothing
   // may be installed, to check a recording it was given.
   const { parse: parseYaml } = createRequire(import.meta.url)('yaml');
-  return parseYaml(front[1])?.['allowed-tools'];
+  return parseYaml(front[1])['allowed-tools'];
 }
 
 /**

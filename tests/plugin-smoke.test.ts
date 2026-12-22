@@ -185,6 +185,28 @@ test('the smoke fails when a rule of the installed skill is for another command 
   }
 });
 
+test('the smoke names a skill whose frontmatter is not YAML, or holds nothing, as one that does not parse, in the detail it prints with the failure', POSIX_ONLY, (t) => {
+  // The failure is the same check as for a wrong rule; what differs is the line under it, which is what a person reading a failed release looks at: the
+  // message as one JSON string that starts with the reason, not the YAML error cut loose, and not the skill's first lines as if nothing had been read.
+  const dir = mkdtempSync(path.join(tmpdir(), 'pensmith-smoke-frontmatter-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const rewrite = path.join(dir, 'rewrite.mjs');
+  writeFileSync(rewrite, [
+    "import { writeFileSync } from 'node:fs';",
+    'const frontmatter = {',
+    "  'not-yaml': 'allowed-tools: [unclosed\\nname: x',",
+    "  empty: '',",
+    '}[process.argv[3]];',
+    "writeFileSync(`${process.argv[2]}/skills/pensmith/SKILL.md`, `---\\n${frontmatter}\\n---\\nbody\\n`);",
+    '',
+  ].join('\n'));
+  for (const how of ['not-yaml', 'empty']) {
+    const r = runSmoke(t, `node "${rewrite}" "$3" ${how}`, DETAILS);
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /^FAIL the installed skill's command prints the version: every allowed-tools rule is for the one command the skill runs\n"the frontmatter does not parse: /m, `${how}: ${r.stdout}${r.stderr}`);
+  }
+});
+
 test('the smoke fails when the installed plugin has no agent, or another one', POSIX_ONLY, (t) => {
   for (const line of ['  Agents (0)', '  Agents (1)  drafter', '  Agents (2)  worker, drafter']) {
     const r = runSmoke(t, ':', DETAILS.replace('  Agents (1)  worker', line));
