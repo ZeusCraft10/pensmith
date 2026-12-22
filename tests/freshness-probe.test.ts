@@ -19,13 +19,12 @@
 
 import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { probeFreshness, renderFreshnessTable } from '../bin/lib/verify/freshness.js';
+import { probeFreshness, renderFreshnessTable, type FreshnessResult } from '../bin/lib/verify/freshness.js';
 import { withEnv } from './lib/env.js';
 import { egressLines, egressLogOf, untimed } from './lib/egress-log.js';
 import { useMockRegistries } from './lib/mock-registries.js';
+import { tempDir } from './lib/runner-repo.js';
 import { citingDraft, VISIBLE_ISLANDS_BIB, verifySection } from './lib/verify-cli.js';
 
 // A clean DOI whose HEAD cassette returns 200.
@@ -34,6 +33,9 @@ const OK_DOI = '10.1038/s41586-021-03819-2';
 const STALE_DOI = '10.0000/does-not-resolve';
 // A DOI with no matching cassette → simulates a transport error / no response.
 const NO_CASSETTE_DOI = '10.0000/no-cassette-at-all';
+
+/** The table row `r` renders as. */
+const lastRow = (r: FreshnessResult): string => renderFreshnessTable([r]).split('\n').at(-1) ?? '';
 
 test('freshness: returns a FreshnessResult tagged with the citekey', async () => {
   const r = await probeFreshness('smith2020', OK_DOI);
@@ -75,16 +77,16 @@ test('freshness: a null DOI skips the HEAD probe without throwing', async () => 
 test('freshness: a HEAD answered below 400 reads ok in the table', async () => {
   const r = await probeFreshness('smith2020', OK_DOI);
   assert.equal(r.skipped, undefined);
-  assert.equal(renderFreshnessTable([r]).split('\n').at(-1), '| smith2020 | DOI HEAD | ok | |');
+  assert.equal(lastRow(r), '| smith2020 | DOI HEAD | ok | |');
 });
 
-test('freshness: a HEAD the recordings refuse reads not checked, and the egress log says refused', async () => {
+test('freshness: a HEAD the recordings refuse reads not checked, and the egress log says refused', async (t) => {
   // No recording answers this DOI, so the request is refused before it is made.
-  const log = join(mkdtempSync(join(tmpdir(), 'pensmith-freshness-log-')), 'EGRESS.log');
+  const log = join(tempDir(t, 'pensmith-freshness-log-'), 'EGRESS.log');
   const r = await withEnv({ PENSMITH_EGRESS_LOG: log }, () => probeFreshness('ghost2099', NO_CASSETTE_DOI));
   assert.deepEqual(r.warnings, [], 'no warning: nothing was seen of the source');
   assert.equal(r.skipped, 'no-answer');
-  assert.equal(renderFreshnessTable([r]).split('\n').at(-1), '| ghost2099 | DOI HEAD | not checked | no answer from doi.org |');
+  assert.equal(lastRow(r), '| ghost2099 | DOI HEAD | not checked | no answer from doi.org |');
   assert.deepEqual(
     untimed(egressLines(log)).map((l) => [l.host, l.method, l.mode, l.outcome]),
     [['doi.org', 'HEAD', 'cassette', 'refused']],
@@ -95,14 +97,14 @@ test('freshness: an entry with no DOI reads not checked, never ok', async () => 
   const r = await probeFreshness('wakefield1998', null);
   assert.deepEqual(r.warnings, []);
   assert.equal(r.skipped, 'no-doi');
-  assert.equal(renderFreshnessTable([r]).split('\n').at(-1), '| wakefield1998 | DOI HEAD | not checked | no DOI |');
+  assert.equal(lastRow(r), '| wakefield1998 | DOI HEAD | not checked | no DOI |');
 });
 
-test('freshness: a DOI that is not one is not probed, and reads not checked', async () => {
-  const log = join(mkdtempSync(join(tmpdir(), 'pensmith-freshness-log-')), 'EGRESS.log');
+test('freshness: a DOI that is not one is not probed, and reads not checked', async (t) => {
+  const log = join(tempDir(t, 'pensmith-freshness-log-'), 'EGRESS.log');
   const r = await withEnv({ PENSMITH_EGRESS_LOG: log }, () => probeFreshness('typo2020', 'https://example.org/not-a-doi'));
   assert.equal(r.skipped, 'no-doi');
-  assert.equal(renderFreshnessTable([r]).split('\n').at(-1), '| typo2020 | DOI HEAD | not checked | no DOI |');
+  assert.equal(lastRow(r), '| typo2020 | DOI HEAD | not checked | no DOI |');
   assert.deepEqual(egressLines(log), [], 'nothing was asked');
 });
 
@@ -118,10 +120,7 @@ describe('freshness: answers from a registry that is reached', () => {
     assert.deepEqual(r.warnings, [], 'network noise is not a stale source');
     assert.equal(r.skipped, 'no-answer');
     assert.equal(r.doi, DOI);
-    assert.equal(
-      renderFreshnessTable([r]).split('\n').at(-1),
-      '| lecun2015 | DOI HEAD | not checked | no answer from doi.org |',
-    );
+    assert.equal(lastRow(r), '| lecun2015 | DOI HEAD | not checked | no answer from doi.org |');
   });
 
   test('a DOI whose HEAD is answered 503 until the retries run out reads not checked, not ok', async () => {

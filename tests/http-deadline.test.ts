@@ -39,28 +39,18 @@ interface CountingServer {
 }
 
 /**
- * `answerAfterMs(n)` says when to answer the n-th request (counting from 1);
- * `null` means never.
+ * What a server does with the n-th request it receives (counting from 1), which
+ * arrived on `sock`. A timer it starts goes in `timers`, and is cleared when the
+ * server is closed (clearTimeout clears an interval as well).
  */
-async function startServer(answerAfterMs: (n: number) => number | null): Promise<CountingServer> {
+type Respond = (sock: net.Socket, n: number, timers: Set<NodeJS.Timeout>) => void;
+
+/** A listener that counts the requests it receives and has `respond` answer each. */
+async function startCountingServer(respond: Respond): Promise<CountingServer> {
   let hits = 0;
   let connections = 0;
   const timers = new Set<NodeJS.Timeout>();
   const sockets = new Set<net.Socket>();
-  const answer = (sock: net.Socket, n: number): void => {
-    const delay = answerAfterMs(n);
-    if (delay === null) return;
-    const body = JSON.stringify({ n });
-    const t = setTimeout(() => {
-      timers.delete(t);
-      if (sock.destroyed) return;
-      sock.end(
-        'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n' +
-        `Content-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`,
-      );
-    }, delay);
-    timers.add(t);
-  };
   const server = net.createServer((sock) => {
     connections += 1;
     sockets.add(sock);
@@ -84,7 +74,7 @@ async function startServer(answerAfterMs: (n: number) => number | null): Promise
         buf = buf.subarray(end + 4);
         skip = Number(/\r\ncontent-length:\s*(\d+)/i.exec(head)?.[1] ?? 0);
         hits += 1;
-        answer(sock, hits);
+        respond(sock, hits, timers);
       }
     });
   });
@@ -100,6 +90,27 @@ async function startServer(answerAfterMs: (n: number) => number | null): Promise
       server.close(() => resolve());
     }),
   };
+}
+
+/**
+ * `answerAfterMs(n)` says when to answer the n-th request (counting from 1);
+ * `null` means never.
+ */
+function startServer(answerAfterMs: (n: number) => number | null): Promise<CountingServer> {
+  return startCountingServer((sock, n, timers) => {
+    const delay = answerAfterMs(n);
+    if (delay === null) return;
+    const body = JSON.stringify({ n });
+    const t = setTimeout(() => {
+      timers.delete(t);
+      if (sock.destroyed) return;
+      sock.end(
+        'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n' +
+        `Content-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`,
+      );
+    }, delay);
+    timers.add(t);
+  });
 }
 
 // Keeps a regression from hanging the run; far above every timeoutMs below.
@@ -189,53 +200,27 @@ interface TrickleServer extends CountingServer {
 
 /**
  * Answers every request with a 200 head and a chunked body of one byte per
- * `everyMs`, for `chunks` chunks (for ever when null). `done` ends the body
- * with its last chunk.
+ * `everyMs`, for `chunks` chunks (for ever when null).
  */
 async function startTrickleServer(everyMs: number, chunks: number | null): Promise<TrickleServer> {
-  let hits = 0;
   let sent = 0;
-  const sockets = new Set<net.Socket>();
-  const intervals = new Set<NodeJS.Timeout>();
-  const server = net.createServer((sock) => {
-    sockets.add(sock);
-    sock.on('close', () => sockets.delete(sock));
-    sock.on('error', () => { /* the client gives up mid-body */ });
-    let buf = '';
-    sock.on('data', (chunk: Buffer) => {
-      buf += chunk.toString('latin1');
-      if (!buf.includes('\r\n\r\n')) return;
-      buf = '';
-      hits += 1;
-      sock.write('HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\n\r\n');
-      let n = 0;
-      const timer = setInterval(() => {
-        if (sock.destroyed) { clearInterval(timer); intervals.delete(timer); return; }
-        n += 1;
-        sent += 1;
-        sock.write('1\r\nx\r\n');
-        if (chunks !== null && n >= chunks) {
-          clearInterval(timer);
-          intervals.delete(timer);
-          sock.end('0\r\n\r\n');
-        }
-      }, everyMs);
-      intervals.add(timer);
-    });
+  const server = await startCountingServer((sock, _n, timers) => {
+    sock.write('HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\n\r\n');
+    let n = 0;
+    const timer = setInterval(() => {
+      const stop = (): void => { clearInterval(timer); timers.delete(timer); };
+      if (sock.destroyed) return stop();
+      n += 1;
+      sent += 1;
+      sock.write('1\r\nx\r\n');
+      if (chunks !== null && n >= chunks) {
+        stop();
+        sock.end('0\r\n\r\n');
+      }
+    }, everyMs);
+    timers.add(timer);
   });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const { port } = server.address() as net.AddressInfo;
-  return {
-    url: `http://127.0.0.1:${port}`,
-    hits: () => hits,
-    connections: () => sockets.size,
-    bytesSent: () => sent,
-    close: () => new Promise<void>((resolve) => {
-      for (const t of intervals) clearInterval(t);
-      for (const s of sockets) s.destroy();
-      server.close(() => resolve());
-    }),
-  };
+  return { ...server, bytesSent: () => sent };
 }
 
 const TRICKLE_REQUEST = { source: 'generic', untrusted: false, noCache: true } as const;

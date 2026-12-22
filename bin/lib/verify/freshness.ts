@@ -122,10 +122,11 @@ export async function probeFreshnessAll(
   );
 }
 
-/** Why a row reads "not checked" (the offline row has its own wording). */
-const NOT_CHECKED: Record<Exclude<NonNullable<FreshnessResult['skipped']>, 'offline'>, string> = {
-  'no-doi': 'no DOI',
-  'no-answer': 'no answer from doi.org',
+/** The status and detail cells of a row for a source the probe saw nothing of, by why. */
+const SKIPPED_ROW: Record<NonNullable<FreshnessResult['skipped']>, { status: string; detail: string }> = {
+  offline: { status: 'skipped', detail: OFFLINE_SKIP_NOTE },
+  'no-doi': { status: 'not checked', detail: 'no DOI' },
+  'no-answer': { status: 'not checked', detail: 'no answer from doi.org' },
 };
 
 /**
@@ -146,12 +147,9 @@ export function renderFreshnessTable(results: ReadonlyArray<FreshnessResult>): s
     return lines.join('\n');
   }
   for (const r of results) {
-    if (r.skipped === 'offline') {
-      lines.push(`| ${r.citekey} | DOI HEAD | skipped | ${OFFLINE_SKIP_NOTE} |`);
-      continue;
-    }
     if (r.skipped) {
-      lines.push(`| ${r.citekey} | DOI HEAD | not checked | ${NOT_CHECKED[r.skipped]} |`);
+      const { status, detail } = SKIPPED_ROW[r.skipped];
+      lines.push(`| ${r.citekey} | DOI HEAD | ${status} | ${detail} |`);
       continue;
     }
     if (r.warnings.length === 0) {

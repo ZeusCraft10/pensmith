@@ -281,8 +281,7 @@ export function causeChain(err: unknown): Error[] {
  */
 export function missedDeadline(err: unknown): 'head' | 'idle' | null {
   for (const e of causeChain(err)) {
-    if (e instanceof HttpDeadlineError && e.stage === 'body') return 'idle';
-    if (e instanceof HttpDeadlineError && e.mayHaveReachedServer) return 'head';
+    if (e instanceof HttpDeadlineError && e.mayHaveReachedServer) return e.stage === 'body' ? 'idle' : 'head';
     if ((e as { code?: unknown }).code === 'UND_ERR_BODY_TIMEOUT') return 'idle';
   }
   return null;
@@ -1422,10 +1421,8 @@ export async function fetch(url: string, opts: FetchOptions = {}): Promise<HttpR
     // sends a byte every so often is never quiet. The whole attempt has a
     // total of its own, counted from the request; it is armed once the head is
     // in, because until then the head's deadline rules.
-    let overran: HttpDeadlineError | undefined;
     const bodyTimer = setTimeout(() => {
-      overran = new HttpDeadlineError(url, totalTimeoutMs, 'body');
-      body.destroy(overran);
+      body.destroy(new HttpDeadlineError(url, totalTimeoutMs, 'body'));
     }, Math.max(0, started + totalTimeoutMs - Date.now()));
     // Read the raw bytes once, stopping at the size limit. `text`
     // is the UTF-8 decode for text consumers; `bodyBytes` preserves the exact
@@ -1439,8 +1436,6 @@ export async function fetch(url: string, opts: FetchOptions = {}): Promise<HttpR
         assertDeclaredLength(rh, body, url, maxBodyBytes);
         bodyBytes = await readCapped(body, url, maxBodyBytes);
       }
-    } catch (err) {
-      throw overran ?? err;
     } finally {
       clearTimeout(bodyTimer);
     }
