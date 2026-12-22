@@ -4,8 +4,10 @@
 // (DONE-02): warns, never blocks export, never throws — mirrors verify/freshness.ts.
 //
 // The check takes one distinctive phrase from each paragraph of the compiled
-// draft, spread across the whole paper when there are more paragraphs than
-// probes (deterministic, no LLM), searches each as an exact quoted phrase,
+// draft, from the author's own words and never from a quotation (the verifier
+// checks those against their sources), spread across the whole paper when
+// there are more paragraphs than probes (deterministic, no LLM), searches each
+// as an exact quoted phrase,
 // word for word, on the DuckDuckGo HTML endpoint through the http.ts
 // chokepoint, and renders the plagiarism section for
 // VERIFICATION.md that states how many phrases were checked.
@@ -26,7 +28,7 @@
 import { fetch as httpFetch } from './http.js';
 import { isOfflineMode, OFFLINE_SKIP_NOTE } from './network-mode.js';
 import { Semaphore } from './budget.js';
-import { replaceCitations } from './citation-grammar.js';
+import { findQuotes, replaceCitations } from './citation-grammar.js';
 
 // ============================================================
 //   Public types
@@ -108,7 +110,9 @@ const PHRASE_WORDS = 8;
  * The runs of plain words in a paragraph: citations (prefixes, keys and
  * locators included) and markdown are taken out, and a run ends at each
  * citation and each sentence end, so a phrase never spans text the reader
- * does not see as one stretch of words.
+ * does not see as one stretch of words. Quotations are already gone
+ * (withoutQuotations); the quote marks stripped here are those the grammar
+ * does not read as a quotation.
  */
 function wordRuns(paragraph: string): string[][] {
   const plain = replaceCitations(paragraph, () => '\n')
@@ -134,6 +138,34 @@ function paragraphPhrase(paragraph: string, minWords: number): string | null {
   return null;
 }
 
+/**
+ * `text` with each quotation taken out, so no probe phrase holds words that
+ * are not the author's. These are the spans the verifier checks as quotations
+ * (findQuotes), block quotes and marks inside a sentence alike. A quotation
+ * inside a sentence leaves a line break, which ends the run of words there, so
+ * a phrase neither takes in the quoted words nor runs across them; a block
+ * quote leaves a blank line, so the paragraphs on either side stay apart.
+ */
+function withoutQuotations(text: string): string {
+  const spans = findQuotes(text);
+  let out = '';
+  let at = 0;
+  for (let i = 0; i < spans.length; i += 1) {
+    const first = spans[i]!;
+    // A quotation inside another (marks within a block quote) goes with it.
+    let end = first.end;
+    let block = first.kind === 'block';
+    while (i + 1 < spans.length && spans[i + 1]!.start < end) {
+      i += 1;
+      end = Math.max(end, spans[i]!.end);
+      block ||= spans[i]!.kind === 'block';
+    }
+    out += text.slice(at, first.start) + (block ? '\n\n' : '\n');
+    at = end;
+  }
+  return out + text.slice(at);
+}
+
 /** `n` items of `xs`, evenly spaced from the first to the last. */
 function spread<T>(xs: readonly T[], n: number): T[] {
   if (xs.length <= n) return [...xs];
@@ -146,8 +178,10 @@ function spread<T>(xs: readonly T[], n: number): T[] {
  * PHRASE_WORDS words, at least `minWords`) from each paragraph, word for
  * word as the paper has it, short words included, so each can be searched
  * as an exact phrase. With more paragraphs than `maxPhrases`, the paragraphs
- * probed are spread evenly from the first to the last. Headings and code are
- * not probed. Deterministic: the same text always gives the same phrases.
+ * probed are spread evenly from the first to the last. Headings, code and
+ * quotations are not probed: a phrase holds only the author's words, and
+ * stops where a quotation starts. Deterministic: the same text always gives
+ * the same phrases.
  */
 export function extractDistinctivePhrases(
   text: string,
@@ -155,7 +189,7 @@ export function extractDistinctivePhrases(
   maxPhrases = 10,
 ): string[] {
   if (typeof text !== 'string' || text.trim().length === 0) return [];
-  const prose = text.replace(/^(```|~~~)[\s\S]*?^\1[^\n]*$/gm, '');
+  const prose = withoutQuotations(text).replace(/^(```|~~~)[\s\S]*?^\1[^\n]*$/gm, '');
   const seen = new Set<string>();
   const phrases: string[] = [];
   for (const paragraph of prose.split(/\n\s*\n/)) {
