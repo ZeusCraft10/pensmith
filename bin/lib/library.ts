@@ -218,7 +218,7 @@ export async function updateLibrary<T>(root: string, fn: (lib: Library, at: stri
       process.stderr.write(
         `pensmith: WARN — LIBRARY.json was upgraded, leaving out ${leftOut.length} source(s) with no DOI, arXiv ID, ` +
         `PubMed ID or ISBN, which nothing could verify (they were not in CITATIONS.bib either): ` +
-        `${leftOut.map((l) => `${l.citekey} ("${l.title}")`).join(', ')}. Their keys are not given to other works.\n`,
+        `${leftOut.map((l) => `${printableLine(l.citekey)} ("${printableLine(l.title)}")`).join(', ')}. Their keys are not given to other works.\n`,
       );
     }
     return result;
@@ -645,7 +645,10 @@ function macroUse(name: string): RegExp {
  * defines one macro twice with different values: its own entries would read
  * only the later one.
  */
-function newMacroBlocks(lib: Library, incoming: readonly BibBlock[], file: string): string[] {
+function newMacroBlocks(lib: Library, incoming: readonly BibBlock[], fileName: string): string[] {
+  // The messages below are shown whole (add never cuts a line): each piece of
+  // the file's own text is cut here, so the advice that ends one never is.
+  const file = printableLine(fileName);
   // Each macro defined so far, and whether this file (not the library) defined it.
   const defined = new Map<string, Macro & { inFile: boolean }>();
   for (const block of lib.bibtex_preamble) {
@@ -660,18 +663,19 @@ function newMacroBlocks(lib: Library, incoming: readonly BibBlock[], file: strin
       continue;
     }
     const m = macroOf(text);
-    if (!m) throw new MacroConflictError(`${file} has an @string block that cannot be read (${text.slice(0, 80)}), so what it would change is unknown`);
+    if (!m) throw new MacroConflictError(`${file} has an @string block that cannot be read (${printableLine(text.slice(0, 80))}), so what it would change is unknown`);
     const known = defined.get(m.name);
     if (known && known.value === m.value) continue;
+    const name = printableLine(m.name);
     if (known?.inFile) {
       throw new MacroConflictError(
-        `${file} defines @string ${m.name} twice, with different values (${known.shown} and ${m.shown}), ` +
+        `${file} defines @string ${name} twice, with different values (${printableLine(known.shown)} and ${printableLine(m.shown)}), ` +
           `so the entries that use it would read the later one. Keep one definition in ${file}, then add it again`,
       );
     }
     if (known) {
       throw new MacroConflictError(
-        `${file} defines @string ${m.name} as ${m.shown}, but the library already defines ${m.name} as ${known.shown}, ` +
+        `${file} defines @string ${name} as ${printableLine(m.shown)}, but the library already defines ${name} as ${printableLine(known.shown)}, ` +
           `and the entries that use it would change. Rename the macro in ${file} (and in its entries that use it), then add it again`,
       );
     }
@@ -679,7 +683,7 @@ function newMacroBlocks(lib: Library, incoming: readonly BibBlock[], file: strin
     const users = lib.entries.filter((e) => e.custom.bibtex !== undefined && uses.test(e.custom.bibtex)).map((e) => e.id);
     if (users.length > 0) {
       throw new MacroConflictError(
-        `${file} defines @string ${m.name}, which ${users.join(', ')} in the library already use${users.length === 1 ? 's' : ''} without its being defined, ` +
+        `${file} defines @string ${name}, which ${printableLine(users.join(', '))} in the library already use${users.length === 1 ? 's' : ''} without its being defined, ` +
           `so they would change. Rename the macro in ${file} (and in its entries that use it), then add it again`,
       );
     }

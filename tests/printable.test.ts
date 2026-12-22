@@ -8,7 +8,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { printable, printableLine } from '../bin/lib/printable.js';
+import { holdsNonText, printable, printableLine } from '../bin/lib/printable.js';
 
 const ESC = '\u001b';
 const BEL = '\u0007';
@@ -71,4 +71,9 @@ test('printableLine makes one line: a control or a break between words is a spac
   assert.equal(printableLine('Safe\u202Etitle one'), 'Safetitle one');
   assert.equal(printableLine('a\u2028b\u2029c'), 'a b c');
   assert.equal(printableLine('x'.repeat(400)).length, 300);
+});
+
+test('holdsNonText says whether a piece of text would print as something else on a line', () => {
+  for (const text of ['a\u200bb', `a${ESC}b`, 'a\nb', 'a\tb', 'a\u202eb', 'a\u2028b', 'a\u00adb']) assert.equal(holdsNonText(text), true, JSON.stringify(text));
+  for (const text of ['', 'plain text, 日本語 🧪 "quotes"', 'two  spaces']) assert.equal(holdsNonText(text), false, JSON.stringify(text));
 });

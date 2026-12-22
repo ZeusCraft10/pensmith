@@ -47,7 +47,7 @@ import { parseSectionNumber, sectionSlugOrWhy } from '../lib/section-slug.js';
 import { readOutline } from '../lib/outline-read.js';
 import { fetchFollowingRedirects, type HttpResponse } from '../lib/http.js';
 import { isOfflineMode } from '../lib/network-mode.js';
-import { printable, printableLine } from '../lib/printable.js';
+import { holdsNonText, printable, printableLine } from '../lib/printable.js';
 import { classifySource, isHttpUrl } from '../lib/source-kind.js';
 import { DuplicateKeyError, importBibliography, importCslJson, MacroConflictError, mergeCandidates, updateLibrary, type ImportResult } from '../lib/library.js';
 import { hydrateArxiv, hydrateDoi, hydrateFromPage, hydrateFromText, type Hydration } from '../lib/source-hydrate.js';
@@ -57,10 +57,29 @@ import { crossCheckRetractions } from '../lib/sources/retraction-cross-check.js'
  * Everything add prints goes through here. A line holds words from outside: a
  * page's title, a registry's record, the names in a file, an error that quotes
  * them. None of it may write to the terminal or hold words nobody sees, and a
- * line printed any other way would skip that.
+ * line printed any other way would skip that. A line is never cut here, since
+ * what ends a refusal is the advice; a piece of outside text is cut where it is
+ * put into a sentence (printableLine).
  */
 function say(stream: NodeJS.WriteStream, text: string): void {
   stream.write(printable(text, Infinity));
+}
+
+/** The most of a parser's message that is shown: its code frame has a line to a line, and a long line of the file cuts it. */
+const PARSE_MESSAGE_MAX = 2000;
+
+/** `source`, as typed, inside a sentence: on one line, cut when it is long, and without what is not text. */
+const quoted = (source: string): string => `"${printableLine(source)}"`;
+
+/**
+ * After a refusal that names `source`: when the name shown is not the one
+ * typed, because it held characters that are not text (a zero-width space in a
+ * DOI pasted from a page), say so. Without it the person is shown a name that
+ * looks right and is called wrong.
+ */
+function noteHidden(stream: NodeJS.WriteStream, source: string): void {
+  if (!holdsNonText(source)) return;
+  say(stream, 'pensmith add: the source holds a character that is not text (an invisible or control character), which is not shown above; type it again without it.\n');
 }
 
 /** `s` as one word for a POSIX shell: bare when it holds only plain characters, else in single quotes, which run nothing. */
@@ -115,7 +134,7 @@ async function fromLink(source: string): Promise<Ingested> {
     // response past the PDF size limit is refused while it downloads.
     res = (await fetchFollowingRedirects(source, { source: 'generic', purpose: 'document', noCache: true, maxBodyBytes: MAX_PDF_BYTES })).response;
   } catch (e) {
-    return { kind: 'work', hydration: { kind: 'none', reason: `the page could not be read (${(e as Error).message})` } };
+    return { kind: 'work', hydration: { kind: 'none', reason: `the page could not be read (${printableLine((e as Error).message)})` } };
   }
   // An error page says nothing about the work, whatever it holds.
   if (res.status < 200 || res.status >= 300) return { kind: 'work', hydration: { kind: 'none', reason: `the page answered HTTP ${res.status}` } };
@@ -124,7 +143,7 @@ async function fromLink(source: string): Promise<Ingested> {
     try {
       return await fromPdf(res.bodyBytes ?? Buffer.from(res.body, 'binary'), source);
     } catch (e) {
-      return { kind: 'work', hydration: { kind: 'none', reason: `the PDF could not be read (${(e as Error).message})` } };
+      return { kind: 'work', hydration: { kind: 'none', reason: `the PDF could not be read (${printableLine((e as Error).message)})` } };
     }
   }
   return { kind: 'work', hydration: await hydrateFromPage(res.body) };
@@ -137,7 +156,8 @@ async function fromFile(source: string, kind: 'bib' | 'csl' | 'pdf'): Promise<In
   try {
     bytes = await readFileGuarded(path.resolve(source));
   } catch (e) {
-    say(process.stderr, `pensmith add: could not read local ${ext === '.pdf' ? 'PDF' : 'file'} "${source}": ${(e as Error).message}\n`);
+    say(process.stderr, `pensmith add: could not read local ${ext === '.pdf' ? 'PDF' : 'file'} ${quoted(source)}: ${printableLine((e as Error).message)}\n`);
+    noteHidden(process.stderr, source);
     return { kind: 'refused', result: refuse() };
   }
   if (kind === 'bib') return { kind: 'bibtex', text: bytes.toString('utf8'), file: source };
@@ -149,13 +169,15 @@ async function fromFile(source: string, kind: 'bib' | 'csl' | 'pdf'): Promise<In
     } catch {
       // reported below
     }
-    say(process.stderr, `pensmith add: "${source}" is not a CSL-JSON list of items. Source NOT added.\n`);
+    say(process.stderr, `pensmith add: ${quoted(source)} is not a CSL-JSON list of items. Source NOT added.\n`);
+    noteHidden(process.stderr, source);
     return { kind: 'refused', result: refuse() };
   }
   try {
     return await fromPdf(bytes, source);
   } catch (e) {
-    say(process.stderr, `pensmith add: could not read local PDF "${source}": ${(e as Error).message}\n`);
+    say(process.stderr, `pensmith add: could not read local PDF ${quoted(source)}: ${printableLine((e as Error).message)}\n`);
+    noteHidden(process.stderr, source);
     return { kind: 'refused', result: refuse() };
   }
 }
@@ -265,13 +287,14 @@ export const addCommand = defineCommand({
       if (h.kind === 'mismatch') {
         say(
           process.stdout,
-          `pensmith add: the registry answered ${h.requested} with a different work (${printableLine(h.returned)}). ` +
+          `pensmith add: the registry answered ${printableLine(h.requested)} with a different work (${printableLine(h.returned)}). ` +
           `Source NOT added. If ${printableLine(h.returned)} is the work you meant, add that DOI directly.\n`,
         );
         return refuse();
       }
       if (h.kind === 'none') {
-        say(process.stdout, `pensmith add: could not hydrate "${source}": ${h.reason}. Source NOT added.\n`);
+        say(process.stdout, `pensmith add: could not hydrate ${quoted(source)}: ${h.reason}. Source NOT added.\n`);
+        noteHidden(process.stdout, source);
         return refuse();
       }
       result = await storeWork(paperRoot, { ...ing, hydration: h });
@@ -288,16 +311,21 @@ export const addCommand = defineCommand({
           say(process.stderr, `pensmith add: ${e.message}. Nothing added.\n`);
           return refuse();
         }
+        // A macro's message is built of pieces already cut, so it is shown whole: the advice that
+        // ends it is never cut. A parser's message keeps its lines, since its code frame points at
+        // the place it stopped.
         say(
           process.stdout,
           e instanceof MacroConflictError
-            ? `pensmith add: ${printableLine(e.message)}. Nothing added.\n`
-            : `pensmith add: could not read "${source}": ${printableLine((e as Error).message)}. Nothing added.\n`,
+            ? `pensmith add: ${e.message}. Nothing added.\n`
+            : `pensmith add: could not read ${quoted(source)}: ${printable((e as Error).message, PARSE_MESSAGE_MAX)}. Nothing added.\n`,
         );
+        noteHidden(process.stdout, source);
         return refuse();
       }
       if (result.works.length === 0) {
-        say(process.stdout, `pensmith add: "${source}" has no entries. Nothing added.\n`);
+        say(process.stdout, `pensmith add: ${quoted(source)} has no entries. Nothing added.\n`);
+        noteHidden(process.stdout, source);
         return refuse();
       }
     }
@@ -307,14 +335,14 @@ export const addCommand = defineCommand({
       say(
         process.stdout,
         w.status === 'added'
-          ? `pensmith add: added ${w.citekey}.\n`
-          : `pensmith add: "${printableLine(w.title)}" is already in the library as ${w.citekey}; nothing added.\n`,
+          ? `pensmith add: added ${printableLine(w.citekey)}.\n`
+          : `pensmith add: "${printableLine(w.title)}" is already in the library as ${printableLine(w.citekey)}; nothing added.\n`,
       );
     }
     for (const key of result.unidentified) {
       say(
         process.stderr,
-        `pensmith add: WARN — ${key} has no DOI, arXiv ID or PubMed ID of its own, nor, as a whole book, an ISBN ` +
+        `pensmith add: WARN — ${printableLine(key)} has no DOI, arXiv ID or PubMed ID of its own, nor, as a whole book, an ISBN ` +
         `(a chapter's ISBN is its book's); verify cannot confirm it and will block it as UNRESOLVED.\n`,
       );
     }
@@ -336,10 +364,10 @@ export const addCommand = defineCommand({
         });
       } else {
         // A name with spaces or shell characters is in single quotes, so the command runs as printed
-        // and runs nothing in the name. A name that holds a character say would drop is not printed
-        // at all: a command that names another file would not do what it says.
+        // and runs nothing in the name. A name that holds a character that is not text (a line break
+        // too) is not printed at all: a command that names another file would not do what it says.
         const source = String(args.source);
-        const shown = printable(source, Infinity) === source ? shellQuote(source) : '<the same source>';
+        const shown = holdsNonText(source) ? '<the same source>' : shellQuote(source);
         say(
           process.stdout,
           `pensmith add: not remapped onto any section. To have sections cite it, run ` +
@@ -357,7 +385,7 @@ export const addCommand = defineCommand({
       // remaps every section, by design.
       if (secRaw !== undefined) {
         const unresolved = (why: string): ReturnType<typeof addedResult> => {
-          say(process.stdout, `pensmith add: --section ${String(secRaw)}: ${why}. No sections remapped.\n`);
+          say(process.stdout, `pensmith add: --section ${printableLine(String(secRaw))}: ${why}. No sections remapped.\n`);
           return addedResult(keys);
         };
         const n = parseSectionNumber(secRaw);
@@ -367,7 +395,7 @@ export const addCommand = defineCommand({
         only = { n, slug: found.slug };
       }
       const count = await remapSections(paperRoot, keys, only);
-      say(process.stdout, `pensmith add: remapped ${keys.join(', ')} onto ${count} section(s) (assigned_sources only).\n`);
+      say(process.stdout, `pensmith add: remapped ${printableLine(keys.join(', '))} onto ${count} section(s) (assigned_sources only).\n`);
     }
 
     return addedResult(keys);

@@ -127,7 +127,7 @@ export async function hydrateFromPage(html: string): Promise<Hydration> {
   if (!doi) {
     return { kind: 'none', reason: `the page names no DOI of its own in its citation metadata (citation_doi, dc.identifier or JSON-LD)${ADD_BY_DOI}` };
   }
-  if (other) return { kind: 'none', reason: `the page's citation metadata names more than one DOI (${page.dois.join(', ')})${ADD_BY_DOI}` };
+  if (other) return { kind: 'none', reason: `the page's citation metadata names more than one DOI (${printableLine(page.dois.join(', '))})${ADD_BY_DOI}` };
   const r = await hydrateDoi(doi);
   if (r.kind !== 'found') return r;
   // The candidate's title is the work's whole title (a registry's subtitle is

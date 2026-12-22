@@ -187,13 +187,16 @@ test('the remap hint quotes the source so that pasting it runs nothing in the na
   }
 });
 
-test('a source whose name holds a control character is not named in a command that would not run as printed', { skip: process.platform === 'win32' }, () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pensmith-remap-hint-'));
-  const name = 'refs\u001b[2J\u202e.pdf';
-  fs.writeFileSync(path.join(root, name), textPdf(NUMPY_PAGE));
-  const r = addPlain(root, name);
-  assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
-  const out = r.stdout + r.stderr;
-  assert.doesNotMatch(out, /[^\P{Cc}\n\t]|\p{Cf}/u, JSON.stringify(out));
-  assert.match(out, /run `pensmith add <the same source> --remap`/, out);
+test('a source whose name holds a control character or a line break is not named in a command that would not run as printed', { skip: process.platform === 'win32' }, () => {
+  for (const name of ['refs\u001b[2J\u202e.pdf', 'refs\npensmith add: added fake2020.\nfile.pdf']) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pensmith-remap-hint-'));
+    fs.writeFileSync(path.join(root, name), textPdf(NUMPY_PAGE));
+    const r = addPlain(root, name);
+    assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
+    const out = r.stdout + r.stderr;
+    assert.doesNotMatch(out, /[^\P{Cc}\n\t]|\p{Cf}/u, JSON.stringify(out));
+    assert.match(out, /run `pensmith add <the same source> --remap`/, out);
+    // A line break in the name would start a line of the output of its own.
+    assert.doesNotMatch(out, /^pensmith add: added fake2020\./m, out);
+  }
 });

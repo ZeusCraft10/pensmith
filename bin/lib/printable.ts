@@ -36,3 +36,13 @@ export function printable(text: string, max: number = PRINTABLE_MAX): string {
 export function printableLine(text: string, max: number = PRINTABLE_MAX): string {
   return printable(text.replace(/[\p{Cc}\s]+/gu, ' '), max).replace(/ {2,}/g, ' ').trim();
 }
+
+/**
+ * Whether `text` holds a character that is not text: a control character (a
+ * newline and a tab too, which a line cannot hold), a format character or a
+ * line or paragraph separator. What `printableLine` prints of it is not what
+ * was typed.
+ */
+export function holdsNonText(text: string): boolean {
+  return /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(text);
+}

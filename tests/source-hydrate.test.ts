@@ -516,3 +516,13 @@ test('a PDF whose title line holds control characters gives a reason without the
   assert.deepEqual(notText(reason), []);
   assert.match(reason, /for the title "A Title No Registry Has \[2J Been Asked About"/, reason);
 });
+
+test('a page that names many DOIs, or long ones, gives a reason of a bounded length', async () => {
+  const dois = Array.from({ length: 60 }, (_, i) => `10.1000/${String(i).padStart(3, '0')}${'x'.repeat(40)}`);
+  const html = `<html><head>${dois.map((d) => `<meta name="citation_doi" content="${d}">`).join('')}</head></html>`;
+  const r = await hydrateFromPage(html);
+  assert.equal(r.kind, 'none');
+  const reason = r.kind === 'none' ? r.reason : '';
+  assert.match(reason, /names more than one DOI \(10\.1000\/000x+, 10\.1000\/001/, reason);
+  assert.ok(reason.length < 700, `${reason.length} characters`);
+});
