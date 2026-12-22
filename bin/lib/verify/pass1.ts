@@ -69,7 +69,7 @@ import { isOfflineMode } from '../network-mode.js';
 import { oneLine } from './verdict-rows.js';
 import { arxivDoi, arxivFromDoi, normalizeDoi, sameDoi } from '../doi.js';
 import { firstString, type WorkRecord } from '../sources/work-record.js';
-import { claimedWork, listsNoAuthors, matchWork, texMathTitle, withoutRetractionLabel, type ClaimedWork } from './work-match.js';
+import { claimedWork, listsNoAuthors, matchWork, texMathTitle, withoutRetractionLabel, type CitedEntry, type ClaimedWork } from './work-match.js';
 import { containerIsbn, failureList, LISTED_EDITION_ADVICE, registryList, resolveId, workIdentifiers, type IdResolution, type WorkId } from './resolve.js';
 import { lookupArxiv } from '../sources/arxiv.js';
 
@@ -302,10 +302,9 @@ async function verdictForRecord(ctx: CiteContext, work: ClaimedWork, id: WorkId,
   const compared = await withPeople(record, id);
   // A "RETRACTED:" label a publisher put on the title is not part of it, on
   // either side.
-  const m = matchWork(
-    { ...work, title: withoutRetractionLabel(work.title) },
-    { ...compared, title: withoutRetractionLabel(record.title) },
-  );
+  const claimed: ClaimedWork = { ...work, title: withoutRetractionLabel(work.title) };
+  if (work.alsoTitle !== undefined) claimed.alsoTitle = withoutRetractionLabel(work.alsoTitle);
+  const m = matchWork(claimed, { ...compared, title: withoutRetractionLabel(record.title) });
   const source = `the ${record.registry} record for ${id.shown}`;
   const notes = m.notes.length > 0 ? ` (${m.notes.join('; ')})` : '';
   // A registry may answer an alias DOI with the work's canonical DOI.
@@ -335,22 +334,29 @@ async function verdictForRecord(ctx: CiteContext, work: ClaimedWork, id: WorkId,
 }
 
 /**
- * What the entry says about the work. A title with TeX math in it is read from
- * the field as typed, with each formula as it prints, because citation-js reads
- * a formula as it can (`\Lambda_b^0 \to J/\psi K^- p` becomes "Λ<sub>b</sub>⁰
+ * What the entry says about the work, in the one reading of its title that
+ * Pass 1 and Pass 3 share. A title with TeX math in it is read from the field
+ * as typed, with each formula as it prints, because citation-js reads a
+ * formula as it can (`\Lambda_b^0 \to J/\psi K^- p` becomes "Λ<sub>b</sub>⁰
  * \to J/ψK⁻ p") and what it makes of a title is no title to compare. The rest
  * of the field goes through citation-js as a field of its own, for the accents
- * and braces of text. Only the title changes: when the field cannot be read
- * again, the entry's title is the one citation-js gave.
+ * and braces of text.
+ *
+ * Two dollars are a formula only as far as the field shows: "The $100 {Laptop}
+ * in US$ terms" is money to the author and a formula to the reader, which sets
+ * it without its spaces. So citation-js's own reading stays in `alsoTitle`,
+ * and an entry is the record's under either one. A title the reader does not
+ * change, or a field that cannot be read again, has the one citation-js gave.
  */
-export async function claimedFromEntry(claimed: BibEntry, fields: Record<string, string> | undefined): Promise<ClaimedWork> {
+export async function claimedFromEntry(claimed: CitedEntry, fields: Readonly<Record<string, string>> | undefined): Promise<ClaimedWork> {
   const work = claimedWork(claimed, fields);
   const read = fields?.['title'] === undefined ? null : texMathTitle(fields['title']);
   if (read === null) return work;
   try {
     const [entry] = await parseBib(`@misc{title,\n  title = {${read}}\n}\n`);
     const title = firstString(entry?.['title']);
-    return title ? { ...work, title } : work;
+    if (!title) return work;
+    return title === work.title ? work : { ...work, title, alsoTitle: work.title };
   } catch {
     return work;
   }

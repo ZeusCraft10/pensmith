@@ -56,6 +56,15 @@ import { oneLine } from './verdict-rows.js';
 /** What a bibliography entry says about the work it cites. */
 export interface ClaimedWork {
   title: string;
+  /**
+   * Another reading of the same title, when `title` is one of two: a title
+   * with dollars in it is a formula to a TeX reader and plain text to
+   * citation-js, and nothing in the field says which the author meant ("The
+   * $100 {Laptop} in US$ terms"). The entry names the record's work when
+   * either reading is its title, and the second is looked at only when the
+   * first is not.
+   */
+  alsoTitle?: string;
   /** The entry's authors, or its editors when it has no authors. */
   authors: WorkName[];
   year?: number;
@@ -1534,7 +1543,12 @@ export function matchWork(claimed: ClaimedWork, record: WorkRecord): WorkMatch {
   const problems: string[] = [];
   const notes: string[] = [];
 
-  const title = matchTitle(claimed.title, record);
+  let title = matchTitle(claimed.title, record);
+  if (!title.ok && claimed.alsoTitle !== undefined) {
+    const also = matchTitle(claimed.alsoTitle, record);
+    // A title neither reading matches reports the score of the closer one.
+    if (also.ok || also.score > title.score) title = also;
+  }
   if (!title.ok) {
     const theirs = plain(oneLine(wholeTitle(record)));
     problems.push(`the title is not the one ${record.registry} gives ("${theirs}")`);

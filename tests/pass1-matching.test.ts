@@ -736,6 +736,47 @@ test('Pass 1: the title a library stores for a work whose title holds MathML, or
   }
 });
 
+// Two dollars that are money are a formula to the TeX reader as soon as a
+// character TeX reads (a brace, an accent, a backslash) stands between them,
+// and the reader then sets the span as math, which has no spaces. citation-js
+// reads the same title as plain text, so an entry that was the registry's
+// before the TeX reader is the registry's after it, under whichever reading
+// matches. The record is the invented work of
+// crossref/synthetic-dollar-title.json: "The $100 Laptop & Müller in US$ terms".
+const DOLLAR_TITLE = {
+  key: 'laptop2009',
+  fields: { author: 'Reader, Anna', journal: 'Journal of Invented Names', year: '2009', doi: '10.0000/dollar-title' },
+};
+
+test('Pass 1: a title whose dollars are money is the registry\'s however its braces, accents and ampersand are typed', async () => {
+  const wrong: string[] = [];
+  for (const title of [
+    String.raw`The $100 Laptop and Müller in US$ terms`,
+    String.raw`The $100 Laptop \& Müller in US$ terms`,
+    String.raw`The $100 Laptop and M{\"u}ller in US$ terms`,
+    String.raw`The $100 {Laptop} and Müller in US$ terms`,
+    String.raw`The \$100 {Laptop} \& M{\"u}ller in US\$ terms`,
+  ]) {
+    const r = await verdict(entry('article', DOLLAR_TITLE.key, { ...DOLLAR_TITLE.fields, title }));
+    if (r.verdict !== 'OK' || r.titleJW !== 1) wrong.push(`${title}: ${r.verdict} ${r.titleJW}: ${r.reason}`);
+  }
+  assert.deepEqual(wrong, []);
+});
+
+test('Pass 1: a different title with the same dollars and TeX characters stays MIS-CITED', async () => {
+  for (const title of [
+    String.raw`The $100 Desktop and Müller in US$ terms`,
+    String.raw`The $200 {Laptop} and Müller in US$ terms`,
+    String.raw`The $100 {Laptop} \& M{\"u}ller in EU$ terms`,
+    String.raw`The $100 {Laptop} and Schmidt in US$ terms`,
+    String.raw`The $100 Laptop \& Müller in US$ prices`,
+  ]) {
+    const r = await verdict(entry('article', DOLLAR_TITLE.key, { ...DOLLAR_TITLE.fields, title }));
+    assert.equal(r.verdict, 'MIS-CITED', `${title}: ${r.reason}`);
+    assert.match(r.reason, /title is not the one Crossref gives/, title);
+  }
+});
+
 test('Pass 1: the claimed title of an entry with TeX math keeps the accents and braces of its text, and falls back to citation-js when the field cannot be read again', async () => {
   const claimedTitle = async (title: string): Promise<string> => {
     const bib = await parseBibForPass1(entry('article', 'k', { title, author: 'Aaij, R.', year: '2015' }));
