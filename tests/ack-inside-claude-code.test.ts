@@ -2,10 +2,11 @@
 // terminal.
 //
 // An acknowledgement carries the user's own reason for citing a retracted work,
-// and it is what lets compile and export pass that verdict. The skill's
-// `allowed-tools` rule approves any arguments of the engine command, so `ack`
-// refuses inside Claude Code itself: exit 2, nothing recorded, and the words
-// name the terminal. In a terminal it records the acknowledgement as before.
+// and it is what lets compile and export pass that verdict. The session that
+// holds the command line can type any arguments (the skill's rules pre-approve
+// only the loop's commands, but the user's own prompt can still allow `ack`), so
+// `ack` refuses inside Claude Code itself: exit 2, nothing recorded, and the
+// words name the terminal. In a terminal it records the acknowledgement as before.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
