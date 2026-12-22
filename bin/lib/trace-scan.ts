@@ -151,7 +151,7 @@ function prepare(ctx: TraceScanContext): Prepared {
  */
 function excused(read: string, kind: Pattern['kind'], prep: Prepared, opts: ScanOptions): boolean {
   if (opts.strict || kind === 'mark') return false;
-  return [...new Set([read, opts.reading?.unescape(read) ?? read])].some((text) => {
+  return [...new Set([read, opts.reading?.unescape?.(read) ?? read])].some((text) => {
     const m = comparable(text);
     if (prep.author !== null && prep.author.includes(m)) return true;
     return kind === 'word' && prep.bibliographic !== null && prep.bibliographic.includes(m);
@@ -211,15 +211,44 @@ function containsPath(hay: string, needle: string): boolean {
 }
 
 /**
+ * What a caller of scanText says about a format that escapes text: one
+ * callback for each part of how the scan reads it back, each optional and
+ * none needing another. Inside this module they are one `Reading`.
+ */
+interface ScanTextOptions {
+  strict?: boolean;
+  extra?: readonly Pattern[];
+  /**
+   * Reads text back as typed when the file's format escapes it. The excuse
+   * uses it on a match, and a path of this machine is looked for in the text
+   * as written and as read back, so an escape never hides one.
+   */
+  unescape?: (text: string) => string;
+  /** A wider reading of the text as written, for the search for a path of this machine only, which it can never excuse. */
+  searchAlso?: (text: string) => string;
+  /**
+   * How many characters at `text[at]` the escape that `read` ends in still
+   * claims, where a pattern for a path stopped inside it (see latexEscapeGap).
+   */
+  escapeGap?: (read: string, text: string, at: number) => number;
+}
+
+/**
  * Scan one text for traces. `strict` (metadata) text gets no allowance for
  * the author's own words.
  */
 export function scanText(
   text: string,
   ctx: TraceScanContext,
-  opts: ScanOptions = {},
+  opts: ScanTextOptions = {},
 ): Array<{ what: string; match: string }> {
-  return scanPrepared(text, prepare(ctx), opts);
+  const { unescape, searchAlso, escapeGap, ...scan } = opts;
+  const reading: Reading = {};
+  if (unescape) reading.unescape = unescape;
+  // A Reading widens the text read back, and this callback takes the text as written.
+  if (searchAlso) reading.loosen = (_typed, written) => searchAlso(written);
+  if (escapeGap) reading.escapeGap = escapeGap;
+  return scanPrepared(text, prepare(ctx), { ...scan, reading });
 }
 
 /** How a format escapes text, and so how a scan reads it back. */
@@ -229,9 +258,12 @@ interface Reading {
    * this machine is looked for in the text as written and as read back, so an
    * escape never hides one.
    */
-  unescape: (text: string) => string;
-  /** A wider reading of the text as typed, for the search for a path of this machine only, which it can never excuse. */
-  loosen?: (typed: string) => string;
+  unescape?: (text: string) => string;
+  /**
+   * A wider reading of the text, for the search for a path of this machine
+   * only, which it can never excuse. It is given the text as typed and as written.
+   */
+  loosen?: (typed: string, written: string) => string;
   /**
    * How many characters at `text[at]` the escape that `read` ends in still
    * claims, where a pattern for a path stopped inside it (see latexEscapeGap).
@@ -246,7 +278,7 @@ interface ScanOptions {
   strict?: boolean;
   extra?: readonly Pattern[];
   /** Set for a format that escapes text. */
-  reading?: Reading;
+  reading?: Reading | undefined;
 }
 
 function scanPrepared(text: string, prep: Prepared, opts: ScanOptions = {}): Array<{ what: string; match: string }> {
@@ -262,7 +294,7 @@ function scanPrepared(text: string, prep: Prepared, opts: ScanOptions = {}): Arr
   const caseless = process.platform === 'win32';
   const fold = (s: string): string => (caseless ? s.toLowerCase() : s);
   const typed = unescape?.(text) ?? text;
-  const readings = [...new Set([text, typed, loosen?.(typed) ?? typed])].map(fold);
+  const readings = [...new Set([text, typed, loosen?.(typed, text) ?? typed])].map(fold);
   const hit = (rs: readonly string[], needle: string): boolean => rs.some((r) => containsPath(r, needle));
   let wrapped: string[] | undefined;
   for (const needle of prep.needles) {

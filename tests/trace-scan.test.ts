@@ -15,7 +15,7 @@ import { join } from 'node:path';
 import JSZip from 'jszip';
 import { PDFDocument, PDFName } from 'pdf-lib';
 import { scanExportBuffer, scanExportFile, scanText, type TraceFinding, type TraceScanContext } from '../bin/lib/trace-scan.js';
-import { escapeLatexText, latexUnescape, latexUnescapeLoosely } from '../bin/lib/csl-html.js';
+import { escapeLatexText, latexEscapeGap, latexUnescape, latexUnescapeLoosely } from '../bin/lib/csl-html.js';
 import { AUTHOR_PATHS_CODE, AUTHOR_PATHS_PROSE } from './lib/author-paths.js';
 import { pandocLikeDocx } from './lib/docx-fixture.js';
 import { FENCE_OPEN } from './lib/fence.js';
@@ -371,6 +371,52 @@ test('scanner: a bracket in a path cut inside its escape is excused only when th
   const found = await scanTex(cited, { authorText: 'in /home/a[1]/x and more\n' });
   assert.ok(found.some((f) => f.what === 'absolute local path'), JSON.stringify(found));
   assert.deepEqual(await scanTex(cited, { authorText: 'in /home/a[1]/secret and more\n' }), []);
+});
+
+// scanText is exported, and a caller names the reading of a format's escapes
+// with three callbacks that are independent of one another: `unescape` reads
+// text back as typed, `searchAlso` widens the text as written for the search for
+// a path of this machine, and `escapeGap` joins a path that a pattern stopped
+// inside an escape. The scan keeps them in one reading inside the module.
+test('scanText: the callbacks of an escaped format excuse a path the author typed and join one cut inside an escape', () => {
+  const read = { unescape: latexUnescape, escapeGap: latexEscapeGap };
+  assert.deepEqual(scanText(TEX_PATHS, { authorText: AUTHOR_PATHS }, read), []);
+  // The one escape a caller leaves out is the one that is found.
+  assert.ok(scanText(TEX_PATHS, { authorText: AUTHOR_PATHS }).some((f) => f.what === 'absolute local path'));
+  // Each of the two reads a path that a pattern stopped inside a bracket's escape, alone or together.
+  const cited = 'in /home/a{[}1{]}/secret and more\n';
+  const wrong = { authorText: 'in /home/a[1]/x and more\n' };
+  assert.deepEqual(scanText(cited, wrong), [], 'with no gap read, the part before the brace is the author\'s');
+  for (const opts of [read, { escapeGap: latexEscapeGap }]) {
+    const found = scanText(cited, wrong, opts);
+    assert.ok(found.some((f) => f.what === 'absolute local path'), JSON.stringify(found));
+  }
+  assert.deepEqual(scanText(cited, { authorText: 'in /home/a[1]/secret and more\n' }, read), []);
+  // A metadata part gets no allowance, whatever the caller reads.
+  assert.ok(scanText(TEX_PATHS, { authorText: AUTHOR_PATHS }, { ...read, strict: true }).length > 0);
+});
+
+test('scanText: a path of this machine is found in the wider reading a caller names, with or without an unescape', () => {
+  const ctx = {
+    authorText: 'We keep the logs in /home/a"b/x here.\n',
+    sensitivePaths: ['/home/a"b'],
+  };
+  const text = "We keep the logs in /home/a''b/x here.\n";
+  const machine = (found: Array<{ what: string }>): boolean => found.some((f) => f.what === 'local path of this machine');
+  assert.ok(!machine(scanText(text, ctx)));
+  assert.ok(machine(scanText(text, ctx, { searchAlso: latexUnescapeLoosely })));
+  assert.ok(machine(scanText(text, ctx, { unescape: latexUnescape, searchAlso: latexUnescapeLoosely })));
+  // The wider reading is a search aid only: it never excuses a path the author did not type.
+  assert.ok(machine(scanText(text, { ...ctx, authorText: text }, { unescape: latexUnescape, searchAlso: latexUnescapeLoosely })));
+});
+
+test('scanText: the wider reading is taken from the text as written, not from the text read back', () => {
+  // Two toy readings that disagree: reading the text back first loses what the wider one needs.
+  const unescape = (t: string): string => t.replace('SECRET', 'x');
+  const searchAlso = (t: string): string => t.replace('SECRET', '/home/bob');
+  const found = scanText('see the SECRET folder', { sensitivePaths: ['/home/bob'] }, { unescape, searchAlso });
+  assert.deepEqual(found, [{ what: 'local path of this machine', match: '/home/bob' }]);
+  assert.deepEqual(scanText('see the SECRET folder', { sensitivePaths: ['/home/bob'] }, { unescape }), []);
 });
 
 test('latexUnescape: the one space that ends a bare control word is not a paragraph break', () => {
