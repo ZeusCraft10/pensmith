@@ -44,5 +44,8 @@ export function ruleWords(rule) {
   return /^[^*()]+$/.test(words) ? words : null;
 }
 
+/** Whether `rule` (see ruleWords) ends in " *", so that it approves its command followed by arguments and not only the command alone. */
+export const ruleTakesArguments = (rule) => ruleWords(rule) !== null && rule.endsWith(' *)');
+
 /** `text` as Claude Code runs it: the install path, with forward slashes on Windows too, put in for ${CLAUDE_PLUGIN_ROOT}. */
 export const withInstallPath = (text, installPath) => text.replaceAll(PLUGIN_ROOT_VARIABLE, installPath.split(path.sep).join('/'));

@@ -21,7 +21,7 @@ const SKILL_PATH = fileURLToPath(new URL('../../plugin/skills/pensmith/SKILL.md'
 // replaces with the plugin's install path, the way an install path is put in
 // and the way a rule of allowed-tools is told to be for that command: one set
 // for the skill's tests and the plugin smoke.
-export { PLUGIN_ROOT_VARIABLE, ruleWords, SKILL_COMMAND, withInstallPath } from '../../scripts/skill-command.mjs';
+export { PLUGIN_ROOT_VARIABLE, ruleTakesArguments, ruleWords, SKILL_COMMAND, withInstallPath } from '../../scripts/skill-command.mjs';
 
 interface Skill {
   data: Record<string, unknown>;
@@ -127,6 +127,9 @@ export function ruleApproves(rule: string, command: string): boolean {
   };
   return parts.every(matches);
 }
+
+/** Whether any of `rules` (the skill's own unless given) approves the skill's command followed by `words`. */
+export const skillApproves = (words: string, rules: string[] = allowedRules()): boolean => rules.some((r) => ruleApproves(r, `${SKILL_COMMAND} ${words}`));
 
 /** The sentence of `prose` (whitespace made single) that says a command runs "without asking the user for permission", or '' where none does. */
 export const permissionPromise = (prose: string): string => /[^.]*\bwithout asking the user for permission\b[^.]*\./.exec(prose)?.[0] ?? '';

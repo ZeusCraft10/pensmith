@@ -39,7 +39,7 @@ import { BARE_PENSMITH_COMMAND, hookInput, toolDecision, type HookRun } from './
 import { hookPayload } from './lib/hook-payload.js';
 import { JOURNEY } from './lib/paper-stages.js';
 import { requestHosts } from './lib/request-hosts.js';
-import { allowedRules, codeSpans, EXACT_FENCES, parseFrontmatter, permissionPromise, PLUGIN_ROOT_VARIABLE, readSkill, ruleApproves, ruleWords, SHORTHAND, SKILL_COMMAND, skillCommands, skillVerbs, withInstallPath } from './lib/skill.js';
+import { allowedRules, codeSpans, EXACT_FENCES, parseFrontmatter, permissionPromise, PLUGIN_ROOT_VARIABLE, readSkill, ruleApproves, ruleWords, SHORTHAND, SKILL_COMMAND, skillApproves, skillCommands, skillVerbs, withInstallPath } from './lib/skill.js';
 import { atLeast } from './lib/version-floor.js';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
@@ -410,7 +410,7 @@ test('the skill runs the CLI by its path in one spelling, and allowed-tools appr
   const { body } = readSkill();
   const rules = allowedRules();
   for (const rule of rules) assert.notEqual(ruleWords(rule), null, `a rule is the one command and the words of a step, with at most a trailing " *": ${rule}`);
-  const approved = (words: string): boolean => rules.some((r) => ruleApproves(r, `${SKILL_COMMAND} ${words}`));
+  const approved = (words: string): boolean => skillApproves(words, rules);
 
   // What the loop runs is approved: the step the engine hands out as `run` in each stage of a paper's journey (read from the real bundle),
   // and the loop's own commands.

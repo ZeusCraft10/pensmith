@@ -1162,16 +1162,6 @@ function bodyless(method: string, status: number): boolean {
 }
 
 /**
- * Destroy a body nobody will read. Destroying an unread body aborts it: undici
- * emits an 'error' event on the next tick, and with no listener Node ends the
- * process, after the caller has already handled the refusal that led here.
- */
-function discardBody(body: Dispatcher.ResponseData['body']): void {
-  body.on('error', () => { /* the abort is the point */ });
-  body.destroy();
-}
-
-/**
  * Refuse a response whose declared length is already past `limit`, destroying
  * its unread body first.
  */
@@ -1184,7 +1174,11 @@ function assertDeclaredLength(
   const v = rh['content-length'];
   const declared = Number(Array.isArray(v) ? v[0] : v);
   if (Number.isFinite(declared) && declared > limit) {
-    discardBody(body);
+    // Destroying an unread body aborts it: undici emits an 'error' event on the
+    // next tick, and with no listener Node ends the process, after the caller
+    // has already handled the refusal thrown below.
+    body.on('error', () => { /* the abort is the point */ });
+    body.destroy();
     throw new ResponseTooLargeError(url, limit);
   }
 }
@@ -1688,7 +1682,7 @@ export function chokepointFetch(opts: ChokepointFetchOptions): (input: string | 
     }
     const { statusCode, headers: rh, body: resBody } = head;
     if (bodyless(method, statusCode)) {
-      discardBody(resBody);
+      await resBody.dump();
       return new Response(null, { status: statusCode, headers: responseHeaders(rh) });
     }
     assertDeclaredLength(rh, resBody, url, opts.maxBodyBytes);

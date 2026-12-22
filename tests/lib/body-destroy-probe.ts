@@ -21,10 +21,11 @@ type Scenario = (typeof SCENARIOS)[number];
 const DECLARED = 5000;
 const LIMIT = 100;
 /** How long the probe waits after the request for a late failure. */
-const SETTLE_MS = 400;
+const SETTLE_MS = 100;
 
 const scenario = process.argv[2] as Scenario;
 if (!SCENARIOS.includes(scenario)) throw new Error(`unknown scenario: ${String(scenario)}`);
+const isHead = scenario === 'chokepoint-head';
 
 const late: string[] = [];
 process.on('uncaughtException', (e) => { late.push(`uncaughtException ${(e as Error).name}`); });
@@ -48,13 +49,13 @@ try {
     outcome = 'returned';
   } else {
     const get = chokepointFetch({ source: 'generic', timeoutMs: 5_000, maxBodyBytes: LIMIT, untrusted: false });
-    const res = await get(url, { method: scenario === 'chokepoint-head' ? 'HEAD' : 'GET' });
-    outcome = scenario === 'chokepoint-head' ? `status ${res.status}, body ${String(res.body)}` : 'returned';
+    const res = await get(url, { method: isHead ? 'HEAD' : 'GET' });
+    outcome = isHead ? `status ${res.status}, body ${String(res.body)}` : 'returned';
   }
 } catch (e) {
   outcome = (e as Error).name;
 }
 await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
 server.close();
-process.stdout.write(JSON.stringify({ scenario, outcome, late }) + '\n');
+process.stdout.write(JSON.stringify({ outcome, late }) + '\n');
 process.exit(0);

@@ -23,12 +23,11 @@ import { NETWORK_ENV_VARS } from './lib/net-harness.js';
 
 const PROBE = fileURLToPath(new URL('./lib/body-destroy-probe.ts', import.meta.url));
 
-interface Report { scenario: string; outcome: string; late: string[] }
+interface Report { outcome: string; late: string[] }
 
-function runProbe(scenario: string): { report: Report; status: number | null; stderr: string } {
-  const env = isolatedCliEnv({});
+function runProbe(scenario: string): Report {
   // A proxy or a cassette would answer in place of the local server.
-  for (const k of NETWORK_ENV_VARS) delete env[k];
+  const env = isolatedCliEnv(Object.fromEntries(NETWORK_ENV_VARS.map((k) => [k, undefined])));
   const r = spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'), PROBE, scenario], {
     env, encoding: 'utf8', timeout: 30_000,
   });
@@ -39,28 +38,21 @@ function runProbe(scenario: string): { report: Report; status: number | null; st
   } catch {
     assert.fail(`the probe printed no report (status ${r.status}, signal ${r.signal}): ${r.stderr}`);
   }
-  return { report, status: r.status, stderr: r.stderr };
+  assert.deepEqual(report.late, [], 'nothing fails after the request was answered');
+  assert.equal(r.status, 0, r.stderr);
+  return report;
 }
 
 test('fetch refuses a response that declares more than the limit, and the process lives on', () => {
-  const { report, status, stderr } = runProbe('fetch-declared-length');
-  assert.equal(report.outcome, 'ResponseTooLargeError');
-  assert.deepEqual(report.late, [], 'nothing fails after the refusal was caught');
-  assert.equal(status, 0, stderr);
+  assert.equal(runProbe('fetch-declared-length').outcome, 'ResponseTooLargeError');
 });
 
 test('chokepointFetch refuses a response that declares more than the limit, and the process lives on', () => {
-  const { report, status, stderr } = runProbe('chokepoint-declared-length');
-  assert.equal(report.outcome, 'ResponseTooLargeError');
-  assert.deepEqual(report.late, [], 'nothing fails after the refusal was caught');
-  assert.equal(status, 0, stderr);
+  assert.equal(runProbe('chokepoint-declared-length').outcome, 'ResponseTooLargeError');
 });
 
 test('chokepointFetch gives a HEAD answer a null body without a late failure', () => {
   // The length a HEAD answer declares is the size of what a GET would return,
   // so it is not refused for it. Its body is dropped unread all the same.
-  const { report, status, stderr } = runProbe('chokepoint-head');
-  assert.equal(report.outcome, 'status 200, body null');
-  assert.deepEqual(report.late, [], 'nothing fails after the answer was returned');
-  assert.equal(status, 0, stderr);
+  assert.equal(runProbe('chokepoint-head').outcome, 'status 200, body null');
 });
