@@ -136,7 +136,13 @@ function lowerAsciiOnly(s: string): string {
  * Normalize a DOI string to its canonical lowercase ASCII form.
  *
  * Returns null if the input is empty, garbage, holds a control or format
- * character, or fails the /^10\.\d{4,9}\/\S+$/ validation after normalization.
+ * character inside it, or fails the /^10\.\d{4,9}\/\S+$/ validation after
+ * normalization.
+ *
+ * The input is trimmed first, and String#trim also drops U+FEFF (a format
+ * character) and U+00A0, so one at either end of the input is dropped: the DOI
+ * is the clean one, and is asked of the registries as such. The same
+ * character inside the DOI refuses it.
  *
  * Idempotent: for any input x where
  * `normalizeDoi(x) !== null`, `normalizeDoi(normalizeDoi(x)) === normalizeDoi(x)`.

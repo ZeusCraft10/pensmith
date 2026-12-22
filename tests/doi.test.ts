@@ -208,6 +208,21 @@ test('normalizeDoi: a control or format character is not part of a DOI', () => {
   assert.equal(normalizeDoi('10.1234/Résumé-日本語'), '10.1234/résumé-日本語');
 });
 
+test('normalizeDoi: a byte-order mark or no-break space at either end of the input is trimmed, and the same character inside the DOI refuses it', () => {
+  // The input is trimmed first, and String#trim also drops U+FEFF (a format character) and U+00A0, so a DOI a
+  // spreadsheet or a copy left one at its ends on is read as the DOI it is, and the registries are asked for the clean one.
+  for (const ch of ['\ufeff', '\u00a0']) {
+    const label = `U+${ch.codePointAt(0)!.toString(16)}`;
+    assert.equal(normalizeDoi(`10.1234/abc${ch}`), '10.1234/abc', `${label} at the end`);
+    assert.equal(normalizeDoi(`${ch}10.1234/abc`), '10.1234/abc', `${label} at the start`);
+    assert.equal(normalizeDoi(`https://doi.org/10.1234/abc${ch}`), '10.1234/abc', `${label} after a doi.org link`);
+    assert.equal(normalizeDoi(`10.1234/a${ch}bc`), null, `${label} inside`);
+  }
+  // A zero-width space is no white space for trim, so it is refused at the end as well as inside.
+  assert.equal(normalizeDoi('10.1234/a\u200bbc'), null);
+  assert.equal(normalizeDoi('10.1234/abc\u200b'), null);
+});
+
 // ---------------------------------------------------------------------------
 // normalizeArxiv — D-17 spec
 // ---------------------------------------------------------------------------
