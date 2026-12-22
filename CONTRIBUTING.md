@@ -64,7 +64,9 @@ build or `npm install` for it. So:
   commands Claude runs. Every command the skill shows is written out in that
   one spelling, so the rules approve the loop's own commands while the skill is
   active, and no other (`allowed-tools` is a list, one rule for each command,
-  and none ends in a bare `*`). In a live session that was the turn that
+  and none is the command with `*` alone: `submit` and `verify` take
+  arguments, so those two rules end in ` *`, and every other rule approves its
+  command with nothing after it). In a live session that was the turn that
   invoked the skill: after the user's next message the same command asked for
   permission again. The skill says so.
 - `plugin.json` lists under `network.hosts` the hosts the code names in a
