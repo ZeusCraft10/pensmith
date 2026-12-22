@@ -503,3 +503,47 @@ test('an entry whose DOI holds a control or format character is MIS-CITED, never
     assert.match(r.reason, /is not a valid DOI/);
   }
 });
+
+// BibTeX sets an accent over an i with {\'\i}, and citation-js reads that as
+// the dotless i (U+0131) followed by the combining acute. A registry prints the
+// accented letter, which loses its mark when the two are compared, so the
+// dotless one has to become an i the same way. Díaz et al., "The global
+// spectrum of plant form and function" (Nature, 2016), and the Spanish
+// edition of the HFA-ESC heart-failure guideline (Revista Española de
+// Cardiología, 2022), recorded 2026-12-21 (Crossref and OpenAlex); the first
+// lists 35 people, and the entry names three.
+test('Pass 1: a dotless i that TeX accents ({\\\'\\i}) is an i, in an author, a title and a journal', async () => {
+  const diaz = (author: string) => entry('article', 'diaz2016global', {
+    title: 'The global spectrum of plant form and function',
+    author,
+    journal: 'Nature',
+    year: '2016',
+    doi: '10.1038/nature16489',
+  });
+  for (const written of ['D{\\\'\\i}az, Sandra', 'D\\\'{\\i}az, Sandra', 'D{\\\'i}az, Sandra', 'Díaz, Sandra']) {
+    const r = await verdict(diaz(`${written} and Kattge, Jens and Cornelissen, Johannes H. C.`));
+    assert.equal(r.verdict, 'OK', `${written}: ${r.reason}`);
+    assert.doesNotMatch(r.reason, /could not be asked/, `${written}: every lookup was recorded`);
+  }
+  // A different surname is still a different author.
+  const dias = await verdict(diaz('Dias, Sandra and Kattge, Jens'));
+  assert.equal(dias.verdict, 'MIS-CITED');
+  assert.match(dias.reason, /first author Dias is not the first author Crossref lists \(Díaz\)/);
+
+  const manito = (over: Record<string, string> = {}) => entry('article', 'manito2022', {
+    title: 'Nueva gu\\\'{\\i}a de insuficiencia cardiaca de la {HFA-ESC} 2021. Un enfoque pr\\\'{a}ctico e integral',
+    author: 'Manito, Nicol{\\\'a}s',
+    journal: 'Revista Espa{\\~n}ola de Cardiolog{\\\'\\i}a',
+    year: '2022',
+    doi: '10.1016/j.recesp.2022.01.009',
+    ...over,
+  });
+  const ok = await verdict(manito());
+  assert.equal(ok.verdict, 'OK', ok.reason);
+  assert.equal(ok.titleJW, 1, 'the title is the record\'s, letter for letter');
+  assert.doesNotMatch(ok.reason, /could not be asked/);
+  // The title spelled with a plain i was and is the same title; another guideline is not.
+  assert.equal((await verdict(manito({ title: 'Nueva gu\\\'ia de insuficiencia cardiaca de la {HFA-ESC} 2021. Un enfoque pr\\\'{a}ctico e integral' }))).verdict, 'OK');
+  const other = await verdict(manito({ title: 'Nueva gu\\\'{\\i}a de insuficiencia renal de la {HFA-ESC} 2021. Un enfoque pr\\\'{a}ctico e integral' }));
+  assert.equal(other.verdict, 'MIS-CITED');
+});

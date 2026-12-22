@@ -23,7 +23,7 @@ import { workBinding } from '../../bin/lib/verify/acknowledgements.js';
 import { runPass1 } from '../../bin/lib/verify/pass1.js';
 import { isBlockingVerdict } from '../../bin/lib/verify/verdict-rows.js';
 import { bibFile, pass1Verdict } from '../lib/bib-fixture.js';
-import { arxivAnswers, JSON_HEADERS, pubmedAnswers, useMockRegistries } from '../lib/mock-registries.js';
+import { arxivAnswers, arxivFeed, JSON_HEADERS, pubmedAnswers, useMockRegistries } from '../lib/mock-registries.js';
 
 const agent = useMockRegistries('pensmith-retraction-signals-');
 
@@ -247,14 +247,7 @@ test('Pass 1: a PubMed record linked to an expression of concern is EXPRESSION_O
 
 /** arXiv answers `id` with a one-entry feed for the Tidal Heating preprint, giving `journalDoi` when it is set. */
 function arxivHolds(id: string, journalDoi?: string): void {
-  const feed =
-    '<?xml version="1.0" encoding="UTF-8"?>\n<feed xmlns="http://www.w3.org/2005/Atom" xmlns:arxiv="http://arxiv.org/schemas/atom">\n' +
-    `  <entry>\n    <id>http://arxiv.org/abs/${id}v2</id>\n    <title>Tidal Heating in Icy Moons</title>\n` +
-    '    <published>2018-11-02T10:00:00Z</published>\n    <updated>2019-01-20T10:00:00Z</updated>\n' +
-    '    <author>\n      <name>Jane Roe</name>\n    </author>\n' +
-    (journalDoi ? `    <arxiv:doi>${journalDoi}</arxiv:doi>\n` : '') +
-    '  </entry>\n</feed>\n';
-  arxivAnswers(agent(), id, 200, feed);
+  arxivAnswers(agent(), id, 200, arxivFeed(id, journalDoi));
 }
 const arxivEntry = (id: string): string =>
   `@misc{roe2019,\n  title = {Tidal Heating in Icy Moons},\n  author = {Roe, Jane},\n  year = {2018},\n  eprint = {${id}},\n  archiveprefix = {arXiv}\n}\n`;

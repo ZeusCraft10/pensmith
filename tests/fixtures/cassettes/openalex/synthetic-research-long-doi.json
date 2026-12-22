@@ -1,0 +1,49 @@
+[
+  {
+    "scope": "https://api.openalex.org",
+    "method": "GET",
+    "path": "/works?search=registry%20doi%20length%20bound&per-page=10",
+    "status": 200,
+    "response": {
+      "meta": {
+        "count": 1,
+        "page": 1,
+        "per_page": 10
+      },
+      "results": [
+        {
+          "id": "https://openalex.org/W9000000001",
+          "doi": "https://doi.org/10.0000/pensmith-long-search-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "title": "A Fixture Work Whose Registry Gave A Very Long Identifier",
+          "publication_year": 2024,
+          "type": "article",
+          "ids": {
+            "openalex": "https://openalex.org/W9000000001",
+            "doi": "https://doi.org/10.0000/pensmith-long-search-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+          },
+          "primary_location": {
+            "source": {
+              "display_name": "Journal of Test Fixtures",
+              "type": "journal"
+            }
+          },
+          "authorships": [
+            {
+              "author": {
+                "display_name": "Jane Roe"
+              }
+            }
+          ],
+          "biblio": {
+            "volume": "1",
+            "first_page": "1",
+            "last_page": "10"
+          }
+        }
+      ]
+    },
+    "responseHeaders": {
+      "content-type": "application/json; charset=utf-8"
+    }
+  }
+]

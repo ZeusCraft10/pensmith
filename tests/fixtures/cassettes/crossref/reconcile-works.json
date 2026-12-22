@@ -1,0 +1,1031 @@
+[
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.1177%2F001979399204600105",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "indexed": {
+          "date-parts": [
+            [
+              2026,
+              12,
+              3
+            ]
+          ],
+          "date-time": "2026-12-03T11:31:56Z",
+          "timestamp": 1796297516823,
+          "version": "4.11.3"
+        },
+        "reference-count": 23,
+        "publisher": "SAGE Publications",
+        "issue": "1",
+        "content-domain": {
+          "domain": [],
+          "crossmark-restriction": false
+        },
+        "short-container-title": [
+          "ILR Review"
+        ],
+        "published-print": {
+          "date-parts": [
+            [
+              1992,
+              10
+            ]
+          ]
+        },
+        "abstract": "<jats:p>Using panel data on state minimum wage laws and economic conditions for the years 1973–89, the authors reevaluate existing evidence on the effects of a minimum wage on employment. Their estimates indicate that a 10% increase in the minimum wage causes a decline of 1–2% in employment among teenagers and a decline of 1.5–2% in employment for young adults, similar to the ranges suggested by earlier time-series studies. The authors also find evidence that youth subminimum wage provisions enacted by state legislatures moderate the disemployment effects of minimum wages on teenagers.</jats:p>",
+        "DOI": "10.1177/001979399204600105",
+        "type": "journal-article",
+        "created": {
+          "date-parts": [
+            [
+              2015,
+              6,
+              23
+            ]
+          ],
+          "date-time": "2015-06-23T18:06:04Z",
+          "timestamp": 1435082764000
+        },
+        "page": "55-81",
+        "source": "Crossref",
+        "is-referenced-by-count": 296,
+        "title": [
+          "Employment Effects of Minimum and Subminimum Wages: Panel Data on State Minimum Wage Laws"
+        ],
+        "prefix": "10.1177",
+        "volume": "46",
+        "author": [
+          {
+            "given": "David",
+            "family": "Neumark",
+            "sequence": "first",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "William",
+            "family": "Wascher",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          }
+        ],
+        "member": "179",
+        "published-online": {
+          "date-parts": [
+            [
+              1992,
+              10,
+              1
+            ]
+          ]
+        },
+        "container-title": [
+          "ILR Review"
+        ],
+        "original-title": [],
+        "language": "en",
+        "deposited": {
+          "date-parts": [
+            [
+              2026,
+              4,
+              29
+            ]
+          ],
+          "date-time": "2026-04-29T10:34:07Z",
+          "timestamp": 1777458847000
+        },
+        "score": 1,
+        "resource": {
+          "primary": {
+            "URL": "https://journals.sagepub.com/doi/10.1177/001979399204600105"
+          }
+        },
+        "subtitle": [],
+        "short-title": [],
+        "issued": {
+          "date-parts": [
+            [
+              1992,
+              10
+            ]
+          ]
+        },
+        "references-count": 23,
+        "journal-issue": {
+          "issue": "1",
+          "published-print": {
+            "date-parts": [
+              [
+                1992,
+                10
+              ]
+            ]
+          }
+        },
+        "alternative-id": [
+          "10.1177/001979399204600105"
+        ],
+        "URL": "https://doi.org/10.1177/001979399204600105",
+        "ISSN": [
+          "0019-7939",
+          "2162-271X"
+        ],
+        "issn-type": [
+          {
+            "value": "0019-7939",
+            "type": "print"
+          },
+          {
+            "value": "2162-271X",
+            "type": "electronic"
+          }
+        ],
+        "subject": [],
+        "published": {
+          "date-parts": [
+            [
+              1992,
+              10
+            ]
+          ]
+        }
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.1177%2F10783903261498826",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "indexed": {
+          "date-parts": [
+            [
+              2026,
+              12,
+              12
+            ]
+          ],
+          "date-time": "2026-12-12T12:04:36Z",
+          "timestamp": 1797077076825,
+          "version": "4.11.3"
+        },
+        "reference-count": 97,
+        "publisher": "SAGE Publications",
+        "funder": [
+          {
+            "name": "TriService Nursing Research Program",
+            "award": [
+              "USU 11207, Project Number TSNRP N25A220IR (N24-B01"
+            ],
+            "award-info": [
+              {
+                "award-number": [
+                  "USU 11207, Project Number TSNRP N25A220IR (N24-B01"
+                ]
+              }
+            ]
+          }
+        ],
+        "content-domain": {
+          "domain": [
+            "journals.sagepub.com"
+          ],
+          "crossmark-restriction": true
+        },
+        "short-container-title": [
+          "J Am Psychiatr Nurses Assoc"
+        ],
+        "abstract": "<jats:sec>\n                    <jats:title>Objective:</jats:title>\n                    <jats:p>The objective of this article was to provide Advanced Practice Registered Nurses with a foundational understanding of insomnia, including its prevalence, underlying mechanisms, and the core principles of Cognitive Behavioral Therapy for Insomnia (CBT-I), the first-line treatment for this condition.</jats:p>\n                  </jats:sec>\n                  <jats:sec>\n                    <jats:title>Methods:</jats:title>\n                    <jats:p>This article describes CBT-I as a multi-component, non-pharmacologic intervention for insomnia, typically delivered over 6 to 8 weekly sessions. The narrative discussion is based on established evidence and clinical guidelines, highlighting key components such as sleep restriction, stimulus control, cognitive restructuring, and relaxation techniques. The conceptual framework emphasizes CBT-I’s application in improving sleep outcomes and addressing the behavioral and cognitive aspects of insomnia.</jats:p>\n                  </jats:sec>\n                  <jats:sec>\n                    <jats:title>Results:</jats:title>\n                    <jats:p>Evidence-based educational, cognitive, and behavioral strategies contained within CBT-I are described. In addition, evidence supporting the feasibility and efficacy of nurse-delivered CBT-I is presented.</jats:p>\n                  </jats:sec>\n                  <jats:sec>\n                    <jats:title>Conclusions:</jats:title>\n                    <jats:p>Despite being a first-line, evidence-based treatment for insomnia, CBT-I has been limited by the number of trained healthcare personnel to deliver this treatment. Advanced practice registered nurses are optimally poised to receive training and to effectively deliver this evidence-based treatment.</jats:p>\n                  </jats:sec>",
+        "DOI": "10.1177/10783903261498826",
+        "type": "journal-article",
+        "created": {
+          "date-parts": [
+            [
+              2026,
+              12,
+              9
+            ]
+          ],
+          "date-time": "2026-12-09T04:36:56Z",
+          "timestamp": 1796791016000
+        },
+        "update-policy": "https://doi.org/10.1177/sage-journals-update-policy",
+        "source": "Crossref",
+        "is-referenced-by-count": 0,
+        "title": [
+          "Cognitive Behavioral Therapy for Insomnia Essentials: A Brief Introduction for Advanced Practice Registered Nurses"
+        ],
+        "prefix": "10.1177",
+        "author": [
+          {
+            "ORCID": "https://orcid.org/0000-0002-0907-1900",
+            "authenticated-orcid": false,
+            "given": "Heather C.",
+            "family": "King",
+            "sequence": "first",
+            "affiliation": [
+              {
+                "name": "University of Tennessee Health Science Center, Memphis, USA"
+              }
+            ],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "ORCID": "https://orcid.org/0009-0001-7475-1451",
+            "authenticated-orcid": false,
+            "given": "Tatiana M.",
+            "family": "Gonzalez",
+            "sequence": "additional",
+            "affiliation": [
+              {
+                "name": "Uniformed Services University, Bethesda, MD, USA"
+              }
+            ],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "ORCID": "https://orcid.org/0009-0006-9889-1201",
+            "authenticated-orcid": false,
+            "given": "Shelby K.",
+            "family": "Mueller",
+            "sequence": "additional",
+            "affiliation": [
+              {
+                "name": "University of Massachusetts Boston, USA"
+              }
+            ],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "ORCID": "https://orcid.org/0000-0002-3848-3576",
+            "authenticated-orcid": false,
+            "given": "Kristen E.",
+            "family": "Shear",
+            "sequence": "additional",
+            "affiliation": [
+              {
+                "name": "Brooke Army Medical Center, Joint Base San Antonio, Fort Sam Houston, TX, USA"
+              }
+            ],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "ORCID": "https://orcid.org/0000-0002-6380-6816",
+            "authenticated-orcid": false,
+            "given": "Stuart R.",
+            "family": "Hitchcock",
+            "sequence": "additional",
+            "affiliation": [
+              {
+                "name": "Naval Medical Center Portsmouth, VA, USA"
+              }
+            ],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "ORCID": "https://orcid.org/0000-0001-9414-2605",
+            "authenticated-orcid": false,
+            "given": "Allison",
+            "family": "Ferro",
+            "sequence": "additional",
+            "affiliation": [
+              {
+                "name": "Baylor University, San Antonio, TX, USA"
+              }
+            ],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Dana M.",
+            "family": "Brackup",
+            "sequence": "additional",
+            "affiliation": [
+              {
+                "name": "Naval Medical Center Camp Lejeune, NC, USA"
+              }
+            ],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Jane I.",
+            "family": "Persaud",
+            "sequence": "additional",
+            "affiliation": [
+              {
+                "name": "Metis Foundation, San Antonio, TX, USA"
+              }
+            ],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "ORCID": "https://orcid.org/0009-0007-7099-9189",
+            "authenticated-orcid": false,
+            "given": "Joshua",
+            "family": "Lennon",
+            "sequence": "additional",
+            "affiliation": [
+              {
+                "name": "University of Tennessee Health Science Center, Memphis, USA"
+              }
+            ],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "ORCID": "https://orcid.org/0000-0002-0381-4486",
+            "authenticated-orcid": false,
+            "given": "Laura A.",
+            "family": "Talbot",
+            "sequence": "additional",
+            "affiliation": [
+              {
+                "name": "University of Tennessee Health Science Center, Memphis, USA"
+              }
+            ],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          }
+        ],
+        "member": "179",
+        "published-online": {
+          "date-parts": [
+            [
+              2026,
+              12,
+              8
+            ]
+          ]
+        },
+        "container-title": [
+          "Journal of the American Psychiatric Nurses Association"
+        ],
+        "original-title": [],
+        "language": "en",
+        "deposited": {
+          "date-parts": [
+            [
+              2026,
+              12,
+              12
+            ]
+          ],
+          "date-time": "2026-12-12T11:47:24Z",
+          "timestamp": 1797076044000
+        },
+        "score": 1,
+        "resource": {
+          "primary": {
+            "URL": "https://journals.sagepub.com/doi/10.1177/10783903261498826"
+          }
+        },
+        "subtitle": [],
+        "short-title": [],
+        "issued": {
+          "date-parts": [
+            [
+              2026,
+              12,
+              8
+            ]
+          ]
+        },
+        "references-count": 97,
+        "alternative-id": [
+          "10.1177/10783903261498826"
+        ],
+        "URL": "https://doi.org/10.1177/10783903261498826",
+        "ISSN": [
+          "1078-3903",
+          "1532-5725"
+        ],
+        "issn-type": [
+          {
+            "value": "1078-3903",
+            "type": "print"
+          },
+          {
+            "value": "1532-5725",
+            "type": "electronic"
+          }
+        ],
+        "subject": [],
+        "published": {
+          "date-parts": [
+            [
+              2026,
+              12,
+              8
+            ]
+          ]
+        },
+        "article-number": "10783903261498826"
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.1007%2Fs13209-025-00324-x",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "indexed": {
+          "date-parts": [
+            [
+              2026,
+              2,
+              28
+            ]
+          ],
+          "date-time": "2026-02-28T19:03:47Z",
+          "timestamp": 1772305427206,
+          "version": "3.50.1"
+        },
+        "reference-count": 35,
+        "publisher": "Springer Science and Business Media LLC",
+        "issue": "3-4",
+        "funder": [
+          {
+            "DOI": "10.13039/100019180",
+            "name": "HORIZON EUROPE European Research Council",
+            "doi-asserted-by": "publisher",
+            "award": [
+              "101096525"
+            ],
+            "award-info": [
+              {
+                "award-number": [
+                  "101096525"
+                ]
+              }
+            ],
+            "id": [
+              {
+                "id": "10.13039/100019180",
+                "id-type": "DOI",
+                "asserted-by": "publisher"
+              }
+            ]
+          },
+          {
+            "DOI": "10.13039/100019180",
+            "name": "HORIZON EUROPE European Research Council",
+            "doi-asserted-by": "publisher",
+            "award": [
+              "ERC Advanced Grant 2024-2028 WomEmpower"
+            ],
+            "award-info": [
+              {
+                "award-number": [
+                  "ERC Advanced Grant 2024-2028 WomEmpower"
+                ]
+              }
+            ],
+            "id": [
+              {
+                "id": "10.13039/100019180",
+                "id-type": "DOI",
+                "asserted-by": "publisher"
+              }
+            ]
+          },
+          {
+            "DOI": "10.13039/100032107",
+            "name": "Universidad Pablo de Olavide",
+            "doi-asserted-by": "crossref",
+            "id": [
+              {
+                "id": "10.13039/100032107",
+                "id-type": "DOI",
+                "asserted-by": "crossref"
+              }
+            ]
+          }
+        ],
+        "content-domain": {
+          "domain": [
+            "link.springer.com"
+          ],
+          "crossmark-restriction": false
+        },
+        "short-container-title": [
+          "SERIEs"
+        ],
+        "published-print": {
+          "date-parts": [
+            [
+              2025,
+              12
+            ]
+          ]
+        },
+        "abstract": "<jats:title>Abstract</jats:title>\n                  <jats:p>This paper examines the impact of a 22% minimum wage increase in Spain on January 2019 on intimate partner violence using a doubly robust difference-in-differences strategy with inverse probability weighting and the nationally representative Spanish Survey of Violence Against Women. We find no effect of the reform on physical or sexual violence. However, treated women—those with a high predicted probability of working at minimum wage jobs—experienced a 42% increase in psychological violence. Labor market analysis of survey respondents reveals that the reform led to a substitution away from female employment toward her partner’s employment, reducing women’s bargaining power within the household. For women whose partner is five years older, the increase in violence is not accompanied with lower female labor market engagement, providing evidence of alternative mechanisms, such as disrupted gender roles, or instrumental violence. These findings highlight unintended consequences of wage policy and highlight the need for complementary policies and services addressing the dangers of gender-based and domestic violence.</jats:p>",
+        "DOI": "10.1007/s13209-025-00324-x",
+        "type": "journal-article",
+        "created": {
+          "date-parts": [
+            [
+              2026,
+              2,
+              3
+            ]
+          ],
+          "date-time": "2026-02-03T06:12:45Z",
+          "timestamp": 1770099165000
+        },
+        "page": "719-748",
+        "update-policy": "https://doi.org/10.1007/springer_crossmark_policy",
+        "source": "Crossref",
+        "is-referenced-by-count": 0,
+        "title": [
+          "Economic policy and psychological violence: the hidden costs of Spain’s minimum wage reform"
+        ],
+        "prefix": "10.1007",
+        "volume": "16",
+        "author": [
+          {
+            "ORCID": "https://orcid.org/0000-0003-1876-7093",
+            "authenticated-orcid": false,
+            "given": "Yolanda F.",
+            "family": "Rebollo-Sanz",
+            "sequence": "first",
+            "affiliation": [],
+            "role": [
+              {
+                "role": "author",
+                "vocabulary": "crossref"
+              }
+            ]
+          },
+          {
+            "ORCID": "https://orcid.org/0000-0003-3824-7001",
+            "authenticated-orcid": false,
+            "given": "Núria",
+            "family": "Rodríguez-Planas",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "role": "author",
+                "vocabulary": "crossref"
+              }
+            ]
+          }
+        ],
+        "member": "297",
+        "published-online": {
+          "date-parts": [
+            [
+              2026,
+              2,
+              3
+            ]
+          ]
+        },
+        "container-title": [
+          "SERIEs"
+        ],
+        "original-title": [],
+        "language": "en",
+        "deposited": {
+          "date-parts": [
+            [
+              2026,
+              2,
+              28
+            ]
+          ],
+          "date-time": "2026-02-28T18:24:59Z",
+          "timestamp": 1772303099000
+        },
+        "score": 1,
+        "resource": {
+          "primary": {
+            "URL": "https://link.springer.com/10.1007/s13209-025-00324-x"
+          }
+        },
+        "subtitle": [],
+        "short-title": [],
+        "issued": {
+          "date-parts": [
+            [
+              2025,
+              12
+            ]
+          ]
+        },
+        "references-count": 35,
+        "journal-issue": {
+          "issue": "3-4",
+          "published-print": {
+            "date-parts": [
+              [
+                2025,
+                12
+              ]
+            ]
+          }
+        },
+        "alternative-id": [
+          "324"
+        ],
+        "URL": "https://doi.org/10.1007/s13209-025-00324-x",
+        "ISSN": [
+          "1869-4187",
+          "1869-4195"
+        ],
+        "issn-type": [
+          {
+            "value": "1869-4187",
+            "type": "print"
+          },
+          {
+            "value": "1869-4195",
+            "type": "electronic"
+          }
+        ],
+        "subject": [],
+        "published": {
+          "date-parts": [
+            [
+              2025,
+              12
+            ]
+          ]
+        }
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.5692%2Fclinicalneurol.50.1066",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "indexed": {
+          "date-parts": [
+            [
+              2022,
+              4,
+              5
+            ]
+          ],
+          "date-time": "2022-04-05T15:35:39Z",
+          "timestamp": 1649172939544
+        },
+        "reference-count": 4,
+        "publisher": "Societas Neurologica Japonica",
+        "issue": "11",
+        "content-domain": {
+          "domain": [],
+          "crossmark-restriction": false
+        },
+        "short-container-title": [
+          "Rinsho Shinkeigaku"
+        ],
+        "published-print": {
+          "date-parts": [
+            [
+              2010
+            ]
+          ]
+        },
+        "DOI": "10.5692/clinicalneurol.50.1066",
+        "type": "journal-article",
+        "created": {
+          "date-parts": [
+            [
+              2011,
+              6,
+              3
+            ]
+          ],
+          "date-time": "2011-06-03T14:51:22Z",
+          "timestamp": 1307112682000
+        },
+        "page": "1066-1068",
+        "source": "Crossref",
+        "is-referenced-by-count": 0,
+        "title": [
+          "The state of neurological medical services in the suburbs of Tokyo: The difference between urban regions and rural districts"
+        ],
+        "prefix": "10.5692",
+        "volume": "50",
+        "author": [
+          {
+            "given": "Takashi",
+            "family": "Ohashi",
+            "sequence": "first",
+            "affiliation": [],
+            "role": [
+              {
+                "role": "author",
+                "vocabulary": "crossref"
+              }
+            ]
+          }
+        ],
+        "member": "3663",
+        "container-title": [
+          "Rinsho Shinkeigaku"
+        ],
+        "original-title": [],
+        "deposited": {
+          "date-parts": [
+            [
+              2021,
+              5,
+              20
+            ]
+          ],
+          "date-time": "2021-05-20T20:01:09Z",
+          "timestamp": 1621540869000
+        },
+        "score": 1,
+        "resource": {
+          "primary": {
+            "URL": "http://www.jstage.jst.go.jp/article/clinicalneurol/50/11/50_11_1066/_article/-char/ja/"
+          }
+        },
+        "subtitle": [],
+        "short-title": [],
+        "issued": {
+          "date-parts": [
+            [
+              2010
+            ]
+          ]
+        },
+        "references-count": 4,
+        "journal-issue": {
+          "issue": "11",
+          "published-print": {
+            "date-parts": [
+              [
+                2010
+              ]
+            ]
+          }
+        },
+        "URL": "https://doi.org/10.5692/clinicalneurol.50.1066",
+        "ISSN": [
+          "0009-918X",
+          "1882-0654"
+        ],
+        "issn-type": [
+          {
+            "value": "0009-918X",
+            "type": "print"
+          },
+          {
+            "value": "1882-0654",
+            "type": "electronic"
+          }
+        ],
+        "subject": [],
+        "published": {
+          "date-parts": [
+            [
+              2010
+            ]
+          ]
+        }
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.5692%2Fclinicalneurol.50.1063",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "indexed": {
+          "date-parts": [
+            [
+              2022,
+              4,
+              5
+            ]
+          ],
+          "date-time": "2022-04-05T10:32:54Z",
+          "timestamp": 1649154774261
+        },
+        "reference-count": 9,
+        "publisher": "Societas Neurologica Japonica",
+        "issue": "11",
+        "content-domain": {
+          "domain": [],
+          "crossmark-restriction": false
+        },
+        "short-container-title": [
+          "Rinsho Shinkeigaku"
+        ],
+        "published-print": {
+          "date-parts": [
+            [
+              2010
+            ]
+          ]
+        },
+        "DOI": "10.5692/clinicalneurol.50.1063",
+        "type": "journal-article",
+        "created": {
+          "date-parts": [
+            [
+              2011,
+              6,
+              3
+            ]
+          ],
+          "date-time": "2011-06-03T14:51:22Z",
+          "timestamp": 1307112682000
+        },
+        "page": "1063-1065",
+        "source": "Crossref",
+        "is-referenced-by-count": 0,
+        "title": [
+          "Regional disparities on medical care for neurological diseases in Aomori prefecture"
+        ],
+        "prefix": "10.5692",
+        "volume": "50",
+        "author": [
+          {
+            "given": "Masahiko",
+            "family": "Tomiyama",
+            "sequence": "first",
+            "affiliation": [],
+            "role": [
+              {
+                "role": "author",
+                "vocabulary": "crossref"
+              }
+            ]
+          }
+        ],
+        "member": "3663",
+        "container-title": [
+          "Rinsho Shinkeigaku"
+        ],
+        "original-title": [],
+        "deposited": {
+          "date-parts": [
+            [
+              2021,
+              5,
+              20
+            ]
+          ],
+          "date-time": "2021-05-20T20:01:08Z",
+          "timestamp": 1621540868000
+        },
+        "score": 1,
+        "resource": {
+          "primary": {
+            "URL": "http://www.jstage.jst.go.jp/article/clinicalneurol/50/11/50_11_1063/_article/-char/ja/"
+          }
+        },
+        "subtitle": [],
+        "short-title": [],
+        "issued": {
+          "date-parts": [
+            [
+              2010
+            ]
+          ]
+        },
+        "references-count": 9,
+        "journal-issue": {
+          "issue": "11",
+          "published-print": {
+            "date-parts": [
+              [
+                2010
+              ]
+            ]
+          }
+        },
+        "URL": "https://doi.org/10.5692/clinicalneurol.50.1063",
+        "ISSN": [
+          "0009-918X",
+          "1882-0654"
+        ],
+        "issn-type": [
+          {
+            "value": "0009-918X",
+            "type": "print"
+          },
+          {
+            "value": "1882-0654",
+            "type": "electronic"
+          }
+        ],
+        "subject": [],
+        "published": {
+          "date-parts": [
+            [
+              2010
+            ]
+          ]
+        }
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  }
+]

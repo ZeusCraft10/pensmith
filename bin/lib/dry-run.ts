@@ -302,7 +302,7 @@ function accountOf(target: DryRunTarget, paperRoot: string, tier: Tier): StepAcc
         reads: [...new Set([...disambiguatorInputs(paperRoot).map(rel), ...files, paper('LIBRARY.json'), paper('CITATIONS.bib')])],
         writes: [...new Set(todo.flatMap((st) => st.writes))],
         model: models.length > 0 ? models.join(' and ') : NO_MODEL,
-        network: [...(models.length > 0 ? [MODEL_PROVIDER] : []), ...(todo.some((st) => st.registries) ? ['OpenAlex, Crossref, arXiv, PubMed and Semantic Scholar'] : [])],
+        network: [...(models.length > 0 ? [MODEL_PROVIDER] : []), ...(todo.some((st) => st.registries) ? ['OpenAlex, Crossref, DataCite, doi.org, arXiv, PubMed and Semantic Scholar'] : [])],
         asks: 'approve the search scope and the candidate sources',
       };
     }

@@ -13,9 +13,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { matchQuote, prepareSource } from '../bin/lib/verify/quote-match.js';
+import { RUN_TOGETHER, matchQuote, prepareSource, runsTogether, wordLengths } from '../bin/lib/verify/quote-match.js';
 import { extractPdfText } from '../bin/lib/pdf-text.js';
 import { LIGATURE_SPLIT_LINES } from './lib/ligature-split-lines.js';
+import { opening } from './lib/pdf-openings.js';
 
 // The verdict Pass 3 gives once it has the source's text (runPass3 calls matchQuote).
 const verdict = (quote: string, source: string): string => (matchQuote(quote, source).found ? 'OK' : 'NOT_FOUND');
@@ -633,6 +634,234 @@ test('quotations of a real PDF, which pdf.js extracts with words run together an
   assert.equal(verdict('In this paper, we study a relaxed version of this question by replacing holes with visible islands', text), 'OK');
   assert.equal(verdict('In this paper, we study a relaxed version of this question by replacing islands with visible holes', text), 'NOT_FOUND');
   assert.equal(verdict('However, a famous construction due to Horton shows that this is true', text), 'NOT_FOUND');
+});
+
+// ---------------------------------------------------------------------------
+// Source text whose words run together
+// ---------------------------------------------------------------------------
+
+// pdf.js sets some PLOS ONE PDFs with most of their spaces gone
+// ("Trillionsof microbessuchasbacteria"). The abstract of PLoS ONE 17(4),
+// e0264556 (Yadav et al., 2022, CC0) is that text as extracted; the other
+// openings and the two arXiv PDFs are prose.
+const openingLines = (name: string): string[] => opening(name).lines;
+const GLUED = openingLines('pone-0264556').join('\n');
+const GLUED_QUOTE = 'Trillions of microbes such as bacteria, fungi, and viruses exist in the healthy human gut microbiome';
+const PROSE_OPENINGS = ['acp-19-3515-2019', 'se-10-1685-2019', 'fphys-2022-982537', 's41598-021-84393-5', 'arxiv-1812.00332'];
+
+test('a source whose words run together is told from prose by how long its words are', async () => {
+  const glued = wordLengths(GLUED);
+  assert.ok(glued.mean > 1.5 * RUN_TOGETHER.mean && glued.longShare > 1.5 * RUN_TOGETHER.longShare, JSON.stringify(glued));
+  assert.equal(runsTogether(GLUED), true);
+  const prose = [
+    ...PROSE_OPENINGS.map((n) => [n, openingLines(n).join('\n')] as const),
+    ...(['arxiv-2109.00022', 'arxiv-2205.14719'] as const).map(
+      async (n) => [n, await extractPdfText(readFileSync(fileURLToPath(new URL(`./fixtures/cassettes/oa-pdf/${n}.pdf`, import.meta.url))))] as const),
+  ];
+  for (const [name, text] of await Promise.all(prose)) {
+    const stats = wordLengths(text);
+    assert.ok(stats.mean < 0.6 * RUN_TOGETHER.mean && stats.longShare < RUN_TOGETHER.longShare / 4, `${name}: ${JSON.stringify(stats)}`);
+    assert.equal(runsTogether(text), false, name);
+  }
+});
+
+test('long words that are not run-together text do not make a source run together', () => {
+  const prose = SOURCE.repeat(4);
+  // A few very long words, however long.
+  assert.equal(runsTogether('Pneumonoultramicroscopicsilicovolcanoconiosis Supercalifragilisticexpialidocious'), false);
+  // Addresses in a reference list.
+  const refs = Array.from({ length: 12 }, (_, i) => `https://doi.org/10.1016/j.cub.2017.08.0${i}${i} https://www.example.org/journals/articles/${i}/full-text`).join('\n');
+  assert.equal(runsTogether(`${prose}\n${refs}`), false);
+  // Chinese and Thai are written without spaces, so a line of them is one "word".
+  assert.equal(runsTogether('这是一个很长的句子没有空格但是每个字都是一个词。'.repeat(40).replace(/(.{40})/g, '$1\n')), false);
+  assert.equal(runsTogether('การวิจัยนี้ศึกษาผลของการรักษาในผู้ป่วยสูงอายุ '.repeat(40)), false);
+  // Tibetan joins its syllables with a mark and has no spaces between words either: a line of it is one stretch.
+  assert.equal(runsTogether('བོད་ཀྱི་སྐད་ཡིག་ནི་རིང་ལུགས་ཀྱི་སྐད་ཡིག་ཅིག་ཡིན་པ་དང་། '.repeat(40)), false);
+  assert.equal(runsTogether('བོད་ཀྱི་སྐད་ཡིག་ནི་རིང་ལུགས་ཀྱི་སྐད་ཡིག་ཅིག་ཡིན་པ་དང་། '.repeat(40).replace(/(.{40})/gu, '$1\n')), false);
+});
+
+// Languages with long compounds. These paragraphs are synthetic, written for this test in ordinary academic
+// register (function words and all), not copied from a paper.
+const GERMAN_PROSE =
+  'Die Ergebnisse der Studie zeigen, dass die Teilnehmenden, die an dem Programm teilgenommen hatten, nach sechs Monaten ' +
+  'deutlich bessere Werte erreichten als die Kontrollgruppe. Dieser Unterschied blieb auch dann bestehen, wenn Alter, ' +
+  'Geschlecht und Bildungsstand der Befragten statistisch berücksichtigt wurden. Allerdings war die Zahl der Personen, die ' +
+  'den Fragebogen vollständig ausfüllten, mit 112 relativ gering, sodass die Aussagekraft der Befunde eingeschränkt ist. ' +
+  'In weiteren Untersuchungen sollte daher geprüft werden, ob sich die beobachteten Effekte auch in einer größeren ' +
+  'Stichprobe zeigen und ob sie über einen längeren Zeitraum stabil bleiben.';
+const FINNISH_PROSE =
+  'Tutkimuksen tulokset osoittavat, että opiskelijat, jotka osallistuivat ohjelmaan, saavuttivat kuuden kuukauden ' +
+  'kuluttua selvästi parempia tuloksia kuin vertailuryhmä. Ero säilyi myös silloin, kun vastaajien ikä, sukupuoli ja ' +
+  'koulutustaso otettiin huomioon tilastollisessa analyysissä. Kyselyyn vastasi kuitenkin kokonaan vain 112 henkilöä, ' +
+  'joten tulosten yleistettävyys on rajallinen. Jatkossa olisi syytä selvittää, havaitaanko samat vaikutukset myös ' +
+  'suuremmassa otoksessa ja pysyvätkö ne vakaina pidemmän ajan kuluessa.';
+
+// Sentences stacked with long compounds are the nearest prose comes to the thresholds: 9.0 letters and 13% of
+// 18 or more for the German, 11.4 and 15% for the Finnish, against 12 and 20%. Real prose has function words
+// between its compounds, as the two above do; these only show where the line is.
+const STACKED_GERMAN =
+  'Die Untersuchung der Wechselwirkungen zwischen Bodenfeuchtigkeit, Landnutzungsänderungen und Niederschlagsvariabilität ' +
+  'erfordert langfristige Beobachtungsreihen. Im Rahmen der vorliegenden Längsschnittstudie wurden Grundwasserstände an ' +
+  'insgesamt 214 Messstellen erhoben und mit den Ergebnissen der Fernerkundung verglichen. Die Auswertung der Messdaten ' +
+  'ergab, dass die Schwankungsbreite der Grundwasserneubildung in landwirtschaftlich genutzten Einzugsgebieten deutlich ' +
+  'größer ist als in bewaldeten Gebieten. Dieser Befund steht im Einklang mit früheren Arbeiten zur ' +
+  'Wasserhaushaltsmodellierung, widerspricht jedoch den Annahmen, die den derzeit verwendeten Bewirtschaftungsplänen ' +
+  'zugrunde liegen. Zukünftige Forschungsvorhaben sollten daher die Wechselwirkungen zwischen Vegetationsentwicklung und ' +
+  'Verdunstungsverlusten systematisch berücksichtigen.';
+const STACKED_FINNISH =
+  'Tutkimuksessa selvitettiin yliopisto-opiskelijoiden kokemuksia etäopiskelun aikaisesta vuorovaikutuksesta ja ' +
+  'oppimismotivaation muutoksista. Aineisto kerättiin puolistrukturoiduilla haastatteluilla, joihin osallistui ' +
+  'kolmekymmentäkaksi opiskelijaa kolmesta eri tiedekunnasta. Haastattelujen sisällönanalyysi osoitti, että vertaistuen ' +
+  'puute heikensi opiskelumotivaatiota erityisesti ensimmäisen vuoden opiskelijoilla. Toisaalta joustavat ' +
+  'opiskelujärjestelyt ja tutkimusryhmien säännölliset verkkokokoukset lisäsivät opiskelijoiden kokemusta ' +
+  'yhteisöllisyydestä. Tulokset viittaavat siihen, että korkeakoulujen kannattaisi kehittää vuorovaikutteisia ' +
+  'opetusmenetelmiä ja lisätä opiskelijoiden mahdollisuuksia osallistua oppimisympäristöjen suunnitteluun.';
+
+test('prose of a language with long compounds is not run-together text, with room to spare', () => {
+  for (const [name, text] of [['German', GERMAN_PROSE], ['Finnish', FINNISH_PROSE]] as const) {
+    const stats = wordLengths(text);
+    assert.ok(stats.words >= RUN_TOGETHER.minWords, `${name} is long enough to be judged`);
+    assert.ok(stats.mean < 0.75 * RUN_TOGETHER.mean && stats.longShare < RUN_TOGETHER.longShare / 2, `${name}: ${JSON.stringify(stats)}`);
+    assert.equal(runsTogether(text), false, name);
+  }
+  // Stacked with compounds, it is closer, and still under both thresholds. A wrong "true" would refuse every
+  // ellipsis and bracket of a source, so this line is held.
+  for (const [name, text] of [['German', STACKED_GERMAN], ['Finnish', STACKED_FINNISH]] as const) {
+    const stats = wordLengths(text);
+    assert.ok(stats.mean < RUN_TOGETHER.mean && stats.longShare < RUN_TOGETHER.longShare, `${name}: ${JSON.stringify(stats)}`);
+    assert.equal(runsTogether(text), false, name);
+  }
+});
+
+test('a quotation of source text whose words run together is found letter for letter, and the reason says so', () => {
+  const r = matchQuote(GLUED_QUOTE, GLUED);
+  assert.equal(r.found, true, r.reason);
+  assert.match(r.reason, /^found word for word/);
+  assert.match(r.reason, /the source text runs its words together; matched letter for letter/);
+  // Quoted as the source has it, with no break the quotation adds, it is found as plainly as in any text.
+  assert.equal(matchQuote('Trillionsof microbessuchasbacteria, fungi', GLUED).found, true);
+  assert.equal(matchQuote('Trillionsof microbessuchasbacteria, fungi', GLUED).reason, 'found word for word');
+  // The same words in a source that spaces its words say nothing of it.
+  assert.equal(matchQuote(GLUED_QUOTE, `${SOURCE} ${GLUED_QUOTE}.`).reason, 'found word for word');
+});
+
+test('a quotation of source text whose words run together still may not change a letter, a word or a negation', () => {
+  for (const quote of [
+    'Trillions of microbes such as bacteria, fungi, and viruses do not exist in the healthy human gut microbiome',
+    'Trillions of microbes such as bacteria, fungi, and viruses exist not in the healthy human gut microbiome',
+    'Trillions of microbe such as bacteria, fungi, and viruses exist in the healthy human gut microbiome',
+    'Trillions of microbes such as bacteria, fungi, and many viruses exist in the healthy human gut microbiome',
+    'Trillions of microbes such as bacteria, fungi, and viruses exist in the unhealthy human gut microbiome',
+  ]) assert.equal(matchQuote(quote, GLUED).found, false, quote);
+});
+
+test('a quotation of source text whose words run together starts and ends on a word the source has, as in any text', () => {
+  // The source token "thehealthyhumangut" goes on past "healthy", and "microbiome" past "microbiom".
+  assert.equal(matchQuote('Trillions of microbes such as bacteria, fungi, and viruses exist in the healthy', GLUED).found, false);
+  assert.equal(matchQuote('Trillions of microbes such as bacteria, fungi, and viruses exist in the healthy human gut microbiom', GLUED).found, false);
+  assert.equal(matchQuote('rillions of microbes such as bacteria, fungi, and viruses exist in the healthy human gut microbiome', GLUED).found, false);
+});
+
+test('a spacing difference that could make another word is refused in source text whose words run together, and the reason names it', () => {
+  // "analteredmycobiomein" is "an altered" or "a naltered": the matcher has no dictionary to tell.
+  const r = matchQuote('Our results demonstrate an altered mycobiome in RRMS patients compared with HC', GLUED);
+  assert.equal(r.found, false);
+  assert.match(r.reason, /"analteredmycobiomein"/);
+  assert.match(r.reason, /"an altered"/);
+  // A negation the quotation sets apart from the word the source runs it into: "notable" or "not able".
+  assert.equal(matchQuote('was not able to run the whole analysis again', `${GLUED}\nwasnotabletorunthewholeanalysisagain.`).found, false);
+  // Two words that make a negation together ("now here" / "nowhere"), though neither is one and the source's word is longer.
+  const nowhere = matchQuote('The cure for the disease is now here, the authors said', `${GLUED}\nThecureforthediseaseisnowhere,theauthorssaid.`);
+  assert.equal(nowhere.found, false);
+  assert.match(nowhere.reason, /"now here"/);
+});
+
+// "nowhere" was refused as the source's word only when the quotation split that very word, so a word that held
+// it with others ("isnowhere") let "now here" through within the allowance of any text.
+test('"now here" is not "nowhere", whatever else the source word holds', () => {
+  const r = matchQuote('the cure is now here to be seen', `${SOURCE} The cure isnowhere to be seen.`);
+  assert.equal(r.found, false);
+  assert.match(r.reason, /"now here"/);
+});
+
+// What an ellipsis or a bracket leaves out is judged by the source's words, and
+// "wasnotfoundtobe" is one of them in run-together text, so a "not" in it cannot
+// be seen. Those quotations are not read there at all.
+test('an ellipsis or a bracket is refused for source text whose words run together, because a negation hides in a word', () => {
+  const source = `${GLUED}\nThetreatment wasnotfoundtobe safeandeffectivein allpatients.`;
+  assert.equal(matchQuote('The treatment was not found to be safe and effective in all patients', source).found, false, 'not even whole');
+  for (const quote of [
+    'The treatment ... safe and effective in all patients',
+    'The treatment [is] safe and effective in all patients',
+    '[The] treatment [is] safe and effective in all patients',
+  ]) {
+    const r = matchQuote(quote, source);
+    assert.equal(r.found, false, quote);
+    assert.match(r.reason, /^not found word for word/);
+    assert.match(r.reason, /runs its words together, so what an ellipsis or a bracket stands for cannot be read there/);
+    assert.match(r.reason, /quote the passage whole/);
+    assert.doesNotMatch(r.reason, /at most \d+ characters/, 'the reason is not the ordinary ellipsis allowance, which does not apply there');
+  }
+});
+
+// Each of these was OK: the source's own break between the pieces took the quotation's added breaks within the
+// ordinary allowance, and what the ellipsis or the bracket stood for was read through the source's words, which
+// hold the negation inside a longer word ("wasnotfoundtobe", "hasnot", "hasneverreliably").
+test('an ellipsis or a bracket never reads a negation that is inside a run-together word as absent', () => {
+  for (const [quote, line] of [
+    ['The treatment ... safe and effective for most patients', 'Thetreatment wasnotfoundtobe safeand effective formost patients.'],
+    ['the treatment ... reduced mortality', 'Wefoundthat the treatment hasnot reduced mortality.'],
+    ['the new treatment ... reduced overall mortality', 'Wefoundthat the new treatment hasneverreliably reduced overallmortality.'],
+    ['The treatment [was] safe and effective for most patients', 'Thetreatment wasnot safeand effective formost patients.'],
+  ] as const) {
+    const r = matchQuote(quote, `${GLUED}\n${line}`);
+    assert.equal(r.found, false, `${quote} / ${line}: ${r.reason}`);
+    assert.match(r.reason, /runs its words together, so what an ellipsis or a bracket stands for cannot be read there/);
+  }
+});
+
+// A source that cannot show a negation cannot show that there is none either, so the rule does not wait for one.
+test('an ellipsis or a bracket is refused for run-together source text whatever it leaves out, and only there', () => {
+  const clause = 'Thetreatment reduced overallmortality inthe wholecohort wedetected nosignificantharm anywhere.';
+  assert.equal(matchQuote('The treatment reduced overall mortality in the whole cohort', `${GLUED}\n${clause}`).found, true, 'whole, it is found');
+  for (const quote of [
+    'The treatment ... in the whole cohort',
+    'The treatment reduced [total] mortality in the whole cohort',
+    '[Overall] mortality in the whole cohort',
+    'The treatment reduced overall mortality [here]',
+  ]) {
+    const r = matchQuote(quote, `${GLUED}\n${clause}`);
+    assert.equal(r.found, false, quote);
+    assert.match(r.reason, /cannot be read there/, quote);
+  }
+  // The same words in text that spaces its words keep an ellipsis and a bracket, with their negation rules.
+  const spaced = `${SOURCE} The treatment reduced overall mortality in the whole cohort, we detected no significant harm anywhere.`;
+  assert.equal(runsTogether(spaced), false);
+  assert.equal(matchQuote('The treatment ... in the whole cohort', spaced).found, true);
+  assert.equal(matchQuote('The treatment reduced [total] mortality in the whole cohort', spaced).found, true);
+  assert.equal(matchQuote('The treatment reduced overall mortality [here]', spaced).found, true);
+});
+
+// A bracket inside a word and an editorial note stand for no source words, so they are no bracket in the sense above.
+test('a bracket inside a word or an editorial note is read in source text whose words run together as in any text', () => {
+  const rest = 'rillions of microbes such as bacteria, fungi, and viruses exist in the healthy human gut microbiome';
+  assert.equal(matchQuote(`[T]${rest}`, GLUED).found, true);
+  assert.equal(matchQuote(`Trillions of microbes such as bacteria, fungi, and viruses exist [sic] in the healthy human gut microbiome`, GLUED).found, true);
+  assert.equal(matchQuote(`[t]${rest} [sic]`, GLUED).found, true);
+});
+
+test('ordinary text keeps the spacing allowance: a quotation that adds more breaks than a third of its words is NOT_FOUND', () => {
+  const source = `${SOURCE} The group wassafeandeffectiveinallpatients overall.`;
+  assert.equal(runsTogether(source), false);
+  assert.equal(matchQuote('The group was safe and effective in all patients overall', source).found, false);
+  // Only the breaks the quotation adds go uncounted: a source that spaces a word where the quotation does not
+  // ("T ransformer", "a ll", "b ranches" are split where one part is no word) is held to the same allowance as ever.
+  const split = 'the T ransformer a ll b ranches';
+  assert.equal(matchQuote('the Transformer all branches', `${SOURCE} ${split}.`).found, false);
+  const mixed = `${GLUED}\n${split}`;
+  assert.equal(runsTogether(mixed), true);
+  assert.equal(matchQuote('the Transformer all branches', mixed).found, false);
+  assert.equal(matchQuote('the Transformer all branches', `${GLUED}\nthe T ransformer a ll branches`).found, true, 'two such splits are within it');
 });
 
 // ---------------------------------------------------------------------------

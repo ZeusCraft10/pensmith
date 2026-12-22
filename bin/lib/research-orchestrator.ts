@@ -20,6 +20,9 @@
 //     by. A title alone never merges two records: it cannot tell "Attention
 //     is all you need" from "Attention is not all you need". A candidate with
 //     no identifier is dropped with a WARN, since nothing could verify it.
+//   - A work with a DOI is then stored as its DOI's registry records it
+//     (bin/lib/sources/reconcile.ts), the record Pass 1 checks the entry
+//     against; a DOI no registry holds is not printed.
 //   - SourceCandidateSchema.safeParse per adapter result element (T-11-10).
 //   - Injectable adapter-registry seam for offline tests.
 //   - Marks each record its own data shows as retracted before merging (no
@@ -37,6 +40,7 @@ import { SourceCandidateSchema, type SourceCandidate } from './schemas/source-ca
 import { assignUniqueCitekeys } from './bibtex-write.js';
 import { groupCandidates } from './library.js';
 import { crossCheckRetractions } from './sources/retraction-cross-check.js';
+import { reconcileWithRegistry } from './sources/reconcile.js';
 import { disciplinePreset } from './citations.js';
 import { isOfflineMode, OFFLINE_SKIP_NOTE } from './network-mode.js';
 import { SearchUnavailableError } from './sources/work-record.js';
@@ -282,12 +286,20 @@ export async function runResearchOrchestrator(
   // non-preferred source's record shows is kept.
   crossCheckRetractions(allRaw);
   // One candidate per work: records sharing an identifier are merged.
-  const { works, skipped } = groupCandidates(allRaw, sourcePreferenceFor(discipline));
+  const { works: grouped, skipped } = groupCandidates(allRaw, sourcePreferenceFor(discipline));
   if (skipped.length > 0) {
     process.stderr.write(
       `pensmith research: WARN — ${skipped.length} candidate(s) had no DOI, arXiv ID, PubMed ID or ISBN of their own ` +
       `(a chapter's ISBN is its book's) and were left out: nothing could verify them.\n`,
     );
+  }
+  // What is stored is what Pass 1 will compare the entry with: the record the
+  // work's DOI names, not a PubMed or OpenAlex record of it. Asked here, so
+  // the approval gate shows the works as they will be stored.
+  const works: SourceCandidate[] = [];
+  for (const r of await reconcileWithRegistry(grouped)) {
+    if (r.warning) process.stderr.write(`pensmith research: WARN — ${r.warning}\n`);
+    if (r.work) works.push(r.work);
   }
 
   // Citekeys unique across the run: the approval gate filters by them. They

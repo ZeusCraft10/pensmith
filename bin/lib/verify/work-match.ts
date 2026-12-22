@@ -46,7 +46,7 @@
 import { CHARACTER_REFERENCE, decodeEntities as readReference } from '../csl-html.js';
 import { levenshtein } from '../fuzzy.js';
 import { nfkcNormalize } from '../normalize.js';
-import { cslDateYear, cslNames, firstString, wholeTitle, type WorkName, type WorkRecord } from '../sources/work-record.js';
+import { cslDateYear, cslNames, firstString, SCRIPT_INDENTATION, SCRIPT_NAME, str, TAG_END, wholeTitle, type WorkName, type WorkRecord } from '../sources/work-record.js';
 import { oneLine } from './verdict-rows.js';
 
 /** What a bibliography entry says about the work it cites. */
@@ -56,6 +56,8 @@ export interface ClaimedWork {
   authors: WorkName[];
   year?: number;
   venue?: string;
+  /** The `collaboration` field of the entry, as typed: the group a paper by a collaboration is cited under. */
+  collaboration?: string;
 }
 
 /** The fields of a bibliography entry, as citation-js reads it (CSL-JSON), that say which work it cites. */
@@ -67,8 +69,11 @@ export interface CitedEntry {
   'container-title'?: unknown;
 }
 
-/** What the entry says about the work: title, authors (or editors), year, journal. */
-export function claimedWork(entry: CitedEntry): ClaimedWork {
+/**
+ * What the entry says about the work: title, authors (or editors), year, journal,
+ * and, from the entry's raw BibTeX `fields` (which CSL-JSON does not carry), its collaboration.
+ */
+export function claimedWork(entry: CitedEntry, fields?: Readonly<Record<string, string>>): ClaimedWork {
   const authors = cslNames(entry.author);
   const claimed: ClaimedWork = {
     title: firstString(entry.title) ?? '',
@@ -78,6 +83,8 @@ export function claimedWork(entry: CitedEntry): ClaimedWork {
   if (year !== undefined) claimed.year = year;
   const venue = firstString(entry['container-title']);
   if (venue) claimed.venue = venue;
+  const collaboration = str(fields?.['collaboration']);
+  if (collaboration) claimed.collaboration = collaboration;
   return claimed;
 }
 
@@ -89,8 +96,8 @@ export interface WorkMatch {
   notes: string[];
   /** Share of the title's content words that matched, 0..1. */
   titleScore: number;
-  /** Share of the entry's authors found among the work's authors, 0..1. */
-  authorScore: number;
+  /** Share of the entry's authors found among the work's authors, 0..1; null when no author was compared with anyone. */
+  authorScore: number | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -117,7 +124,8 @@ function decodeEntities(s: string): string {
   });
 }
 
-// The grammar of a tag, written once for every reader of it: stripMarkup, the
+// The grammar of a tag, written once for every reader of it (TAG_END is in
+// work-record.ts, where the library's own reader of it lives): stripMarkup, the
 // check for a script tag below and the cut of a retraction label. A tag's
 // closing slash is read one way only ("<br />" is a space and a slash that its
 // attributes hold, "<br/>" a slash on its own), so a run of tags that is
@@ -127,7 +135,6 @@ function decodeEntities(s: string): string {
 // clears a group on every iteration of a loop, which would cost the cut of a
 // label from a very long title its stack well before the title is as long as
 // the one it could read.
-const TAG_END = String.raw`(?:\s[^<>]*|\/)?>`;
 const TAG_NAME = String.raw`[A-Za-z][\w:.-]*`;
 const TAG = String.raw`<\/?${TAG_NAME}${TAG_END}`;
 const ANY_TAG = new RegExp(String.raw`<\/?(${TAG_NAME})${TAG_END}`, 'g');
@@ -136,21 +143,10 @@ const ANY_TAG = new RegExp(String.raw`<\/?(${TAG_NAME})${TAG_END}`, 'g');
 // CO<sub>2</sub> is CO2, as the Unicode CO₂ a bibliography may hold reads
 // under NFKC. Its tags join under any namespace prefix, or chain of them
 // (<jats:sub>, or the <ns1:sub> a generic XML serialiser writes); any other
-// tag is a word break.
-const SCRIPT_NAME = String.raw`(?:[A-Za-z][\w.-]*:)*(?:sub|sup|inf)`;
+// tag is a word break. SCRIPT_NAME and SCRIPT_INDENTATION are in work-record.ts.
 const SCRIPT_TAG = new RegExp(`^${SCRIPT_NAME}$`, 'i');
 
-// An XML serialiser indents what it prints, and Crossref hands IEEE and IOP
-// titles that way: "CO\n    <sub>2</sub>\n    laser polishing". A line break
-// (with its indentation) right before an opening script tag or right after a
-// closing one is that indentation, not the publisher's spacing, so it goes
-// and the script joins its word; a space the publisher typed beside the tag
-// stays. Each run of whitespace is read from its start only, so a long run is
-// read once.
-const SCRIPT_INDENTATION = new RegExp(
-  String.raw`(?<!\s)\s+(?=<${SCRIPT_NAME}${TAG_END})|(?<=<\/${SCRIPT_NAME}(?:\s[^<>]*)?>)\s+`,
-  'gi',
-);
+// Pass 1 reads the indentation SCRIPT_INDENTATION finds as nothing at all.
 const withoutIndentation = (white: string): string => (/[\r\n]/.test(white) ? '' : white);
 
 const tagText = (_m: string, name: string): string => (SCRIPT_TAG.test(name) ? '' : ' ');
@@ -663,11 +659,22 @@ function isEtAl(s: string): boolean {
   return /^(?:others|et\.?\s*al\.?)$/i.test(s.trim());
 }
 
+/**
+ * "others" or "et al." where a name should be: a truncated list, whether the
+ * entry's BibTeX gave it as `others` or `et al.` (which citation-js reads as a
+ * family "al." with the particle "et").
+ */
+function isEtAlName(n: WorkName): boolean {
+  if (n.literal) return isEtAl(n.literal);
+  if (n.family) return isEtAl(n.family) || (!n.given && isEtAl([n.particle, n.family].filter(Boolean).join(' ')));
+  return n.text !== undefined && isEtAl(n.text);
+}
+
 /** The comparison key of a name, or null for "others" / "et al." and empty names. */
 function nameKey(n: WorkName): NameKey | null {
-  if (n.literal) return isEtAl(n.literal) ? null : orgKey(n.literal);
+  if (isEtAlName(n)) return null;
+  if (n.literal) return orgKey(n.literal);
   if (n.family) {
-    if (isEtAl(n.family)) return null;
     const words = nameTokens(n.family).filter((t) => !PARTICLES.has(t));
     // A family name with no given name and several words ({World Health
     // Organization} in BibTeX) or an organization word is a corporate author.
@@ -678,7 +685,7 @@ function nameKey(n: WorkName): NameKey | null {
     return given.length > 0 ? { ...key, given } : key;
   }
   const text = n.text?.trim();
-  if (!text || isEtAl(text)) return null;
+  if (!text) return null;
   if (nameTokens(text).some((t) => ORG_WORDS.has(t))) return orgKey(text);
   const comma = text.indexOf(',');
   if (comma > 0) return surnameKey(text.slice(0, comma), text.slice(0, comma).trim());
@@ -687,7 +694,13 @@ function nameKey(n: WorkName): NameKey | null {
   const raw = text.split(/\s+/);
   const hasLower = raw.some((w) => /\p{Ll}/u.test(w));
   const kept = raw.filter((w) => !(hasLower && /^\p{Lu}{1,3}\.?$/u.test(w)) && !/^\p{L}\.$/u.test(w));
-  return surnameKey(kept.join(' '), text);
+  const key = surnameKey(kept.join(' '), text);
+  // Given name first ("Quoc V. Le", "Weinan E"): the last word is the surname
+  // even when it is also a particle or one letter, which surnameKey drops. The
+  // reading above stays, so "Vaswani A" still has its Vaswani.
+  if (!raw.slice(0, -1).some((w) => /\p{Ll}/u.test(w))) return key;
+  const last = nameTokens(raw[raw.length - 1]!).map(foldName).filter((t) => !key.tokens.includes(t));
+  return last.length > 0 ? { ...key, tokens: [...key.tokens, ...last] } : key;
 }
 
 /** Two name tokens are the same name: equal, or in names of six letters or more one edit or one swap apart. */
@@ -985,21 +998,78 @@ function whyTitleDoesNotName(org: NameKey, record: WorkRecord, people: number): 
     : `the work's title capitalises too many of its words for its capitals to show that ${org.shown} is a name, and ${few}`;
 }
 
-function checkAuthors(claimed: WorkName[], record: WorkRecord, problems: string[], notes: string[]): number {
+/** The names a record lists: its authors, or, with none, its editors. */
+function listedNames(record: Pick<WorkRecord, 'authors' | 'editors'>): WorkName[] {
+  return record.authors.length > 0 ? record.authors : (record.editors ?? []);
+}
+
+/** The comparison keys of the people (or, with no authors, the editors) a record lists. */
+function listedKeys(record: Pick<WorkRecord, 'authors' | 'editors'>): NameKey[] {
+  return listedNames(record).map(nameKey).filter((k): k is NameKey => k !== null);
+}
+
+/** Whether a record lists no author and no editor, so an entry's authors have nothing to be compared with. */
+export function listsNoAuthors(record: Pick<WorkRecord, 'authors' | 'editors'>): boolean {
+  return listedNames(record).every((n) => nameKey(n) === null);
+}
+
+/**
+ * The groups an entry's `collaboration` field names, one key for each: the
+ * field may name several ("CMS and LHCb"). A part of braces or spaces, or of
+ * the one word every such name ends in ("Collaboration"), names no group that
+ * a record could list, and is left out.
+ */
+function collaborationKeys(field: string | undefined): NameKey[] {
+  return (field ?? '').replace(/[{}]/g, '').split(/\s*(?:[,;&]|\band\b)\s*/i).map((name) => name.trim())
+    .filter((name) => nameTokens(name).some((t) => !ORG_WORDS.has(t) && !TITLE_STOPWORDS.has(t)))
+    .map(orgKey);
+}
+
+/** `names` as a sentence lists them, the first three. */
+function listed(names: readonly string[]): string {
+  return names.slice(0, 3).join(', ') + (names.length > 3 ? ` and ${names.length - 3} more` : '');
+}
+
+function checkAuthors(claimed: WorkName[], record: WorkRecord, problems: string[], notes: string[], collaboration?: string): number | null {
   const mine = claimed.map(nameKey).filter((k): k is NameKey => k !== null);
-  const theirsRaw = record.authors.length > 0 ? record.authors : (record.editors ?? []);
-  const theirs = theirsRaw.map(nameKey).filter((k): k is NameKey => k !== null);
-  if (mine.length === 0) return 1;
-  if (theirs.length === 0) {
-    notes.push(`${record.registry} lists no authors to compare`);
-    return 1;
+  const theirs = listedKeys(record);
+  // An entry that names nobody but "others" has nothing to compare.
+  if (mine.length === 0) {
+    notes.push('the entry names no author to compare');
+    return null;
   }
+  const second = record.authorsFrom;
+  if (theirs.length === 0) {
+    const asked = second?.answer === 'none' ? `, and ${second.registry} lists none either`
+      : second?.answer === 'unavailable' ? `, and ${second.registry} could not be asked for them` : '';
+    notes.push(`${record.registry} lists no authors to compare${asked}`);
+    return null;
+  }
+  // The people a second registry listed, when this one listed none: the reasons name it.
+  const from = second?.answer === 'listed' ? second.registry : record.registry;
+  if (second?.answer === 'listed') notes.push(`${record.registry} lists no authors, so ${from}'s were compared`);
   const [first, ...rest] = mine as [NameKey, ...NameKey[]];
   const firstPerson = theirs.find((k) => !k.corporate);
   // A record that names no organisation lists a consortium's paper by its
   // people alone: a corporate author is then taken as the author when the
   // title names it, and only then.
   const peopleOnly = !theirs.some((k) => k.corporate);
+  // A record that lists collectives and no person (arXiv's "The ATLAS
+  // Collaboration", Crossref's "CMS Collaboration" and "LHCb Collaboration")
+  // gives a person nothing to be compared with: the people are the
+  // collaboration, which the registry did not spell out. The entry that cites
+  // the paper under its lead author says so by ending in "others", or names
+  // the collaboration in a field of its own that the record lists: its first
+  // person is then left uncompared, and the note says so. Without either, a
+  // person is an author the record does not list. A record whose one author is
+  // another kind of organisation (a ministry, a standards body, a publisher's
+  // editorial office) is not such a paper: its people are who they are, and a
+  // person the entry names is not that organisation.
+  const groupsOnly = theirs.every((k) => k.corporate && isCollective(k.shown));
+  const collabs = groupsOnly ? collaborationKeys(collaboration) : [];
+  const collabListed = collabs.length > 0 && collabs.every((c) => theirs.some((t) => namesMatch(c, t)));
+  const endsInOthers = isEtAlName(claimed[claimed.length - 1]!);
+  const uncompared = groupsOnly && !first.corporate && (endsInOthers || collabListed);
   const accepted: string[] = [];
   // Why the title does not name each corporate author the record does not list.
   const unnamed = new Map<NameKey, string>();
@@ -1016,31 +1086,39 @@ function checkAuthors(claimed: WorkName[], record: WorkRecord, problems: string[
   };
   // A consortium is often listed after the people, so a corporate first author
   // may match any author; a person must be the record's first author.
-  const firstOk = first.corporate
+  const firstOk = uncompared || (first.corporate
     ? isAuthor(first)
-    : namesMatch(first, theirs[0]!) || (firstPerson !== undefined && namesMatch(first, firstPerson));
+    : namesMatch(first, theirs[0]!) || (firstPerson !== undefined && namesMatch(first, firstPerson)));
   // A group the record does not list, against a record of people only: say so,
   // why the title is no evidence, and that the people are what to cite.
   const notListed = (k: NameKey): string =>
-    `${k.shown} is not an author ${record.registry} lists: it lists ${countPeople(theirs.length)} (first ${theirs[0]!.shown}) and no group, ` +
-    `and ${unnamed.get(k)!}; the entry can cite the people ${record.registry} lists instead`;
-  if (!firstOk) {
+    `${k.shown} is not an author ${from} lists: it lists ${countPeople(theirs.length)} (first ${theirs[0]!.shown}) and no group, ` +
+    `and ${unnamed.get(k)!}; the entry can cite the people ${from} lists instead`;
+  if (uncompared) {
+    notes.push(`${from} lists only groups (${listed(theirs.map((k) => k.shown))}), so first author ${first.shown} was not compared` +
+      (collabListed ? `; the entry's collaboration ${collaboration!.replace(/[{}]/g, '').trim()} ${collabs.length > 1 ? 'names only groups among them' : 'is one of them'}` : ''));
+  } else if (!firstOk) {
     problems.push(first.corporate && peopleOnly
       ? `first author ${notListed(first)}`
-      : `first author ${first.shown} is not the first author ${record.registry} lists (${theirs[0]!.shown})`);
+      : `first author ${first.shown} is not the first author ${from} lists (${theirs[0]!.shown})`);
   }
   const strangers = rest.filter((k) => !isAuthor(k));
   if (accepted.length > 0) {
-    notes.push(`${record.registry} lists no organisation for this work, only its people; ${accepted.join(', ')} was taken as its author because the title names it`);
+    notes.push(`${from} lists no organisation for this work, only its people; ${accepted.join(', ')} was taken as its author because the title names it`);
   }
   const groups = strangers.filter((k) => unnamed.has(k));
   const others = strangers.filter((k) => !unnamed.has(k));
   for (const k of groups) problems.push(notListed(k));
   if (others.length > 0) {
-    const shown = others.slice(0, 3).map((k) => k.shown).join(', ') + (others.length > 3 ? ` and ${others.length - 3} more` : '');
-    problems.push(`${shown} ${others.length === 1 ? 'is not an author' : 'are not authors'} of this work in ${record.registry}`);
+    const shown = listed(others.map((k) => k.shown));
+    problems.push(`${shown} ${others.length === 1 ? 'is not an author' : 'are not authors'} of this work in ${from}`);
   }
-  return (mine.length - strangers.length - (firstOk ? 0 : 1)) / mine.length;
+  // The authors that were compared: all the entry names, but a first person
+  // the record gave nothing to compare with, and the collaboration the entry
+  // names in its place, which the record lists.
+  const compared = mine.length - (uncompared && !collabListed ? 1 : 0);
+  if (compared === 0) return null;
+  return (compared - strangers.length - (firstOk ? 0 : 1)) / compared;
 }
 
 // ---------------------------------------------------------------------------
@@ -1142,7 +1220,7 @@ export function matchWork(claimed: ClaimedWork, record: WorkRecord): WorkMatch {
     problems.push(`the title is not the one ${record.registry} gives ("${theirs}")`);
   }
 
-  const authorScore = checkAuthors(claimed.authors, record, problems, notes);
+  const authorScore = checkAuthors(claimed.authors, record, problems, notes, claimed.collaboration);
 
   if (claimed.year !== undefined && record.years.length > 0) checkYear(claimed.year, record, problems, notes);
 

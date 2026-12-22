@@ -33,7 +33,8 @@
 // never accuses a real one.
 //
 // The row fields `titleJW` / `authorJW` carry the title and author match
-// scores (0..1) for the record that was compared.
+// scores (0..1) for the record that was compared. `authorJW` is null (`n/a` in
+// a row) when no author was compared with anyone.
 
 import { parseBibByCitekey, parseBibFieldsByCitekey } from '../citations.js';
 import { existsSync } from 'node:fs';
@@ -42,7 +43,7 @@ import { decodeEntities } from '../csl-html.js';
 import { join } from 'node:path';
 import { paperDir } from '../paths.js';
 import { probeFreshnessAll, type FreshnessResult } from './freshness.js';
-import { lookupRetraction } from '../sources/openalex.js';
+import { lookupAuthors, lookupRetraction, openAlexSaysRetracted } from '../sources/openalex.js';
 import { describeSignal, recordRetraction, type RetractionSignal } from './retraction.js';
 import { findRetractionAck, workBinding, type Acknowledgement, type WorkBinding } from './acknowledgements.js';
 import {
@@ -69,7 +70,7 @@ import { isOfflineMode } from '../network-mode.js';
 import { oneLine } from './verdict-rows.js';
 import { arxivDoi, arxivFromDoi, normalizeDoi, sameDoi } from '../doi.js';
 import type { WorkRecord } from '../sources/work-record.js';
-import { claimedWork, matchWork, withoutRetractionLabel, type ClaimedWork } from './work-match.js';
+import { claimedWork, listsNoAuthors, matchWork, withoutRetractionLabel, type ClaimedWork } from './work-match.js';
 import { containerIsbn, failureList, LISTED_EDITION_ADVICE, registryList, resolveId, workIdentifiers, type IdResolution, type WorkId } from './resolve.js';
 import { lookupArxiv } from '../sources/arxiv.js';
 
@@ -113,7 +114,8 @@ export interface Pass1Result {
   citekey: string;
   verdict: Pass1Verdict;
   titleJW: number;
-  authorJW: number;
+  /** Null when no author was compared with anyone: the record lists none, or the entry names none. */
+  authorJW: number | null;
   reason: string;
   /**
    * Set when the work's retraction status was read from its registry record
@@ -148,7 +150,7 @@ export interface Bib {
   fields: Map<string, Record<string, string>>;
 }
 
-function result(citekey: string, verdict: Pass1Verdict, reason: string, titleJW = 0, authorJW = 0): Pass1Result {
+function result(citekey: string, verdict: Pass1Verdict, reason: string, titleJW = 0, authorJW: number | null = 0): Pass1Result {
   return { citekey, verdict, titleJW, authorJW, reason };
 }
 
@@ -182,7 +184,7 @@ interface CiteContext {
  * The verdict for a citation of a retracted work: RETRACTED, or, when the
  * author acknowledged citing it here, RETRACTED_ACKNOWLEDGED with their reason.
  */
-function retractedResult(ctx: CiteContext, what: string, titleJW = 0, authorJW = 0): Pass1Result {
+function retractedResult(ctx: CiteContext, what: string, titleJW = 0, authorJW: number | null = 0): Pass1Result {
   if (ctx.ack) {
     return result(ctx.ck, 'RETRACTED_ACKNOWLEDGED',
       `${what}; acknowledged ${ctx.ack.acknowledged_at.slice(0, 10)}: "${ctx.ack.reason}"`, titleJW, authorJW);
@@ -266,7 +268,7 @@ async function retractionOf(record: WorkRecord, id: WorkId): Promise<{ retracted
   const ask = async (dois: readonly RetractionDoi[]): Promise<boolean> => {
     for (const { doi, what } of dois) {
       const oa = await lookupRetraction(doi);
-      if (oa.kind === 'found' && oa.retracted) {
+      if (openAlexSaysRetracted(oa)) {
         retracted.push({ kind: 'retracted', what, by: 'OpenAlex' });
         return true;
       }
@@ -283,14 +285,34 @@ async function retractionOf(record: WorkRecord, id: WorkId): Promise<{ retracted
   return { retracted, concerns, note: retracted.length > 0 ? null : note };
 }
 
+/**
+ * `record`, with the people OpenAlex lists for its DOI when the registry that
+ * holds the DOI lists no one: an entry's authors are then compared with someone's,
+ * and the reasons name OpenAlex. A record that lists people is returned as it
+ * is, and so is one not found by its DOI (an arXiv or PubMed record), so
+ * the extra request is made only for a DOI whose own registry names no one.
+ * OpenAlex's answer is recorded on the record either way (WorkRecord's
+ * `authorsFrom`), for the note that says why nothing was compared.
+ */
+async function withPeople(record: WorkRecord, id: WorkId): Promise<WorkRecord> {
+  if (id.kind !== 'doi' || !listsNoAuthors(record)) return record;
+  const doi = ownDoi(record, id);
+  if (!doi) return record;
+  const asked = await lookupAuthors(doi);
+  const names = asked.kind === 'found' ? asked.names : [];
+  const answer = asked.kind === 'unavailable' ? 'unavailable' : listsNoAuthors({ authors: names }) ? 'none' : 'listed';
+  return { ...record, ...(answer === 'listed' ? { authors: names } : {}), authorsFrom: { registry: 'OpenAlex', answer } };
+}
+
 /** The verdict for an entry claiming `work`, whose identifier `id` led to `record`. */
 async function verdictForRecord(ctx: CiteContext, work: ClaimedWork, id: WorkId, record: WorkRecord): Promise<Pass1Result> {
   const ck = ctx.ck;
+  const compared = await withPeople(record, id);
   // A "RETRACTED:" label a publisher put on the title is not part of it, on
   // either side.
   const m = matchWork(
     { ...work, title: withoutRetractionLabel(work.title) },
-    { ...record, title: withoutRetractionLabel(record.title) },
+    { ...compared, title: withoutRetractionLabel(record.title) },
   );
   const source = `the ${record.registry} record for ${id.shown}`;
   const notes = m.notes.length > 0 ? ` (${m.notes.join('; ')})` : '';
@@ -330,7 +352,7 @@ async function verdictForCitekey(
   if (!claimed) {
     return result(ck, 'FABRICATED', 'citekey not in .paper/CITATIONS.bib (drafter invented)');
   }
-  const work = claimedWork(claimed);
+  const work = claimedWork(claimed, fields);
   if (!work.title || work.authors.length === 0) {
     return result(ck, 'MIS-CITED', 'claimed citation metadata incomplete (empty title or no authors)');
   }

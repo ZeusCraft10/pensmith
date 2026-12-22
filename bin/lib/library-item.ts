@@ -174,10 +174,31 @@ function familiesOf(n: CslName): string[] {
 /** The families of `names`, each once. */
 const familiesOfNames = (names: readonly CslName[]): string[] => [...new Set(names.flatMap(familiesOf).filter((f) => f !== ''))];
 
+/** The people a candidate is credited to: its authors, or with none its editors. */
+function creditedNames(c: SourceCandidate): CslName[] {
+  const names = candidateNames(c);
+  return names.length > 0 ? names : c.editors ?? [];
+}
+
 /** The families of a candidate's authors (or, with none, its editors), each once. */
 export function candidateFamilies(c: SourceCandidate): string[] {
-  const names = candidateNames(c);
-  return familiesOfNames(names.length > 0 ? names : c.editors ?? []);
+  return familiesOfNames(creditedNames(c));
+}
+
+/** Who a work's first author is, as far as two records of the work can agree on: what the family is known by, and the first letter of the given name when there is one. */
+export interface FirstAuthor {
+  families: string[];
+  initial?: string;
+}
+
+/** The first author (or, with none, the first editor) of a candidate, or null when it lists no one. */
+export function candidateFirstAuthor(c: SourceCandidate): FirstAuthor | null {
+  const first = creditedNames(c)[0];
+  if (!first) return null;
+  const families = familiesOfNames([first]);
+  if (families.length === 0) return null;
+  const initial = foldFamily(first.given ?? '').charAt(0);
+  return initial === '' ? { families } : { families, initial };
 }
 
 /** The families of a library item's authors (or, with none, its editors), each once. */

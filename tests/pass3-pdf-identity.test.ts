@@ -38,6 +38,7 @@ import { _resetWarnedForTest } from '../bin/lib/http.js';
 import { escapeRe } from '../bin/lib/citation-grammar.js';
 import { pdfIdentity } from '../bin/lib/source-hydrate.js';
 import { listOaPdfs, showPass3, useMockRegistries, withPublicDns } from './lib/mock-registries.js';
+import { opening } from './lib/pdf-openings.js';
 import { textPdf } from './lib/pdf-fixture.js';
 import { verifySection } from './lib/verify-cli.js';
 
@@ -735,13 +736,6 @@ test('pass 3: a PDF only suspected of being the work is passed over for one that
 // citation line above the title, a title over five lines, a label, a title
 // and byline whose words pdf.js runs together, an ICLR header. Each is its
 // own work's PDF, so a sentence of it is OK and a made-up one is NOT_FOUND.
-interface Opening {
-  work: { title: string; families: string[]; doi?: string; arxiv?: string };
-  lines: string[];
-}
-const opening = (name: string): Opening =>
-  JSON.parse(readFileSync(fileURLToPath(new URL(`./fixtures/pdf-openings/${name}.json`, import.meta.url)), 'utf8')) as Opening;
-
 const REAL_FIRST_PAGES: Array<{ name: string; says?: string; madeUp: string }> = [
   {
     name: 'acp-19-3515-2019',
@@ -758,9 +752,13 @@ const REAL_FIRST_PAGES: Array<{ name: string; says?: string; madeUp: string }> =
     says: 'the imbalance of heartbeat classes is universal in most of the available ECG databases',
     madeUp: 'heartbeat classes are perfectly balanced in every available ECG database',
   },
-  // pdf.js runs nearly every word of this PDF together, more than the matcher
-  // takes for a sentence of it, so only a made-up quotation is checked.
-  { name: 'pone-0264556', madeUp: 'the gut mycobiome of patients with multiple sclerosis is the same as that of healthy controls' },
+  // pdf.js runs nearly every word of this PDF together ("microbessuchasbacteria"),
+  // so a quotation of it is read letter for letter.
+  {
+    name: 'pone-0264556',
+    says: 'Trillions of microbes such as bacteria, fungi, and viruses exist in the healthy human gut microbiome',
+    madeUp: 'the gut mycobiome of patients with multiple sclerosis is the same as that of healthy controls',
+  },
   {
     name: 's41598-021-84393-5',
     says: 'Nonmotor symptoms in patients with multiple system atrophy (MSA) have received an increasing amount of attention in recent years',
@@ -773,22 +771,25 @@ const REAL_FIRST_PAGES: Array<{ name: string; says?: string; madeUp: string }> =
   },
 ];
 
+/**
+ * Pass 3 on each of `quotes`, cited to the work whose real first page `name` is, which is the only PDF the registries list for it,
+ * with `extraLines` printed after the page's own.
+ */
+async function firstPagePass3(name: string, quotes: readonly string[], extraLines: readonly string[] = []): Promise<Pass3Result[]> {
+  const { work, lines } = opening(name);
+  const authors = work.families.map((f, i) => `{${f}}, ${String.fromCharCode(65 + (i % 26))}.`).join(' and ');
+  const id = work.doi ? `  doi = {${work.doi}}` : `  eprint = {${work.arxiv}},\n  archiveprefix = {arXiv}`;
+  const bib = `@article{w,\n  title = {${work.title}},\n  author = {${authors}},\n  year = {2020},\n${id}\n}\n`;
+  const draft = ['# Results', '', ...quotes.flatMap((q, i) => [`They ${i > 0 ? 'also ' : ''}write that "${q}" [@w, p. 1].`, ''])].join('\n');
+  // An affiliation mark the test PDF's font cannot print.
+  const pdf = textPdf([...lines.map((l) => l.replace(/☯/g, '*')), ...extraLines]);
+  return work.doi ? await pass3(draft, bib, { [`/${name}.pdf`]: pdf }) : await pass3(draft, bib, {}, { [work.arxiv!]: pdf });
+}
+
 for (const { name, says, madeUp } of REAL_FIRST_PAGES) {
   test(`pass 3: the real first page of ${name} is its work's PDF, so a made-up quotation of it is NOT_FOUND`, async () => {
-    const { work, lines } = opening(name);
-    const authors = work.families.map((f, i) => `{${f}}, ${String.fromCharCode(65 + (i % 26))}.`).join(' and ');
-    const id = work.doi ? `  doi = {${work.doi}}` : `  eprint = {${work.arxiv}},\n  archiveprefix = {arXiv}`;
-    const bib = `@article{w,\n  title = {${work.title}},\n  author = {${authors}},\n  year = {2020},\n${id}\n}\n`;
-    const draft = [
-      '# Results',
-      '',
-      ...(says ? [`They write that "${says}" [@w, p. 1].`, ''] : []),
-      `They also write that "${madeUp}" [@w, p. 1].`,
-      '',
-    ].join('\n');
-    // An affiliation mark the test PDF's font cannot print.
-    const pdf = textPdf(lines.map((l) => l.replace(/☯/g, '*')));
-    const results = work.doi ? await pass3(draft, bib, { [`/${name}.pdf`]: pdf }) : await pass3(draft, bib, {}, { [work.arxiv!]: pdf });
+    const { work } = opening(name);
+    const results = await firstPagePass3(name, [...(says ? [says] : []), madeUp]);
     assert.deepEqual(results.map((r) => r.verdict), [...(says ? ['OK'] : []), 'NOT_FOUND'], showPass3(results));
     for (const r of results) {
       assert.doesNotMatch(r.reason, /could not confirm/, 'checked as the work\'s own PDF');
@@ -796,6 +797,52 @@ for (const { name, says, madeUp } of REAL_FIRST_PAGES) {
     }
   });
 }
+
+// pdf.js ran the words of a PLOS ONE PDF together, so a correct quotation of it
+// had more word breaks the source lacks than a quotation may add, and was
+// NOT_FOUND although every letter of it is there. The letters are what is
+// checked there, and the row says so.
+test('pass 3: a quotation of a PDF whose words run together is OK, and its row says the words ran together', async () => {
+  const [row] = await firstPagePass3('pone-0264556', [
+    'Trillions of microbes such as bacteria, fungi, and viruses exist in the healthy human gut microbiome',
+  ]);
+  assert.equal(row!.verdict, 'OK', showPass3([row!]));
+  assert.match(row!.reason, /^quote found word for word/);
+  assert.match(row!.reason, /the source text runs its words together; matched letter for letter/);
+  assert.match(row!.reason, /pone-0264556\.pdf$/);
+});
+
+// Letter for letter is still every letter, in order, and no change of meaning.
+test('pass 3: a quotation of a PDF whose words run together that changes a word, a negation or a letter is still NOT_FOUND', async () => {
+  const quotes = [
+    'Trillions of microbes such as bacteria, fungi, and viruses do not exist in the healthy human gut microbiome',
+    'Trillions of microbe such as bacteria, fungi, and viruses exist in the healthy human gut microbiome',
+    'Trillions of microbes such as bacteria, fungi, and many viruses exist in the healthy human gut microbiome',
+    // The source prints "an" run into "altered": two words that make another when run together.
+    'Our results demonstrate an altered mycobiome in RRMS patients compared with HC',
+  ];
+  const results = await firstPagePass3('pone-0264556', quotes);
+  assert.deepEqual(results.map((r) => r.verdict), ['NOT_FOUND', 'NOT_FOUND', 'NOT_FOUND', 'NOT_FOUND'], showPass3(results));
+  for (const r of results) assert.match(r.reason, /checked against the OA PDF .*pone-0264556\.pdf$/, 'read as the work\'s PDF, and not found there');
+  assert.match(results[3]!.reason, /"an altered"/, 'the row names the spacing it refused');
+});
+
+// What an ellipsis or a bracket stands for is read through the source's words, and in a PDF whose words run
+// together a negation can be inside one ("wasnotfoundtobe"), so those quotations are not read there. Each of
+// these was OK, and the first reverses what the source says.
+test('pass 3: a quotation with an ellipsis or a bracket is NOT_FOUND against a PDF whose words run together, and the row says why', async () => {
+  const quotes = [
+    'The treatment ... safe and effective for most patients',
+    'The treatment [was] safe and effective for most patients',
+    'compare it to [the] healthy controls',
+  ];
+  const results = await firstPagePass3('pone-0264556', quotes, ['Thetreatment wasnotfoundtobe safeand effective formost patients.']);
+  assert.deepEqual(results.map((r) => r.verdict), ['NOT_FOUND', 'NOT_FOUND', 'NOT_FOUND'], showPass3(results));
+  for (const r of results) {
+    assert.match(r.reason, /checked against the OA PDF .*pone-0264556\.pdf$/, 'read as the work\'s PDF, and not found there');
+    assert.match(r.reason, /runs its words together, so what an ellipsis or a bracket stands for cannot be read there/);
+  }
+});
 
 test('pass 3: an entry with no title cannot have its PDF confirmed, so its quotation is not checked against one', async () => {
   const bib = '@article{notitle2020,\n  author = {Leuchtner, Sophie},\n  year = {2022},\n  doi = {10.1556/012.2022.01524}\n}\n';

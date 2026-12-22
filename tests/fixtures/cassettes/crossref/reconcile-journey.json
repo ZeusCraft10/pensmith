@@ -1,0 +1,872 @@
+[
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.1515%2Fadvgeom.2011.013",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "publisher": "Walter de Gruyter GmbH",
+        "issue": "3",
+        "short-container-title": [],
+        "published-print": {
+          "date-parts": [
+            [
+              2011,
+              7
+            ]
+          ]
+        },
+        "abstract": "<jats:title>Abstract</jats:title>\n               <jats:p>For positive integers <jats:italic>m</jats:italic> and <jats:italic>n</jats:italic>, let <jats:italic>S</jats:italic>\n                  <jats:sub>1</jats:sub>, . . . , <jats:italic>S<jats:sub>n</jats:sub>\n                  </jats:italic> be nonempty sets, each having a subset of at most <jats:italic>m</jats:italic> labeled points, and let <jats:italic>P</jats:italic> be a nonempty set. Assume that a subset of each point <jats:italic>p</jats:italic> of <jats:italic>P</jats:italic> is associated with some (visibility) subset <jats:italic>V</jats:italic>(<jats:italic>p</jats:italic>) of <jats:italic>S</jats:italic>\n                  <jats:sub>1</jats:sub> ∪ ⋯ ∪ <jats:italic>S<jats:sub>n</jats:sub>\n                  </jats:italic>. We ask the following question, motivated by a result of Valentine: When will there exist a set of labeled points <jats:italic>s</jats:italic>\n                  <jats:sub>1</jats:sub>, . . . , <jats:italic>s<jats:sub>n</jats:sub>\n                  </jats:italic>, <jats:italic>s<jats:sub>i</jats:sub>\n                  </jats:italic> in <jats:italic>S<jats:sub>i</jats:sub>\n                  </jats:italic>, 1 ≤ <jats:italic>i</jats:italic> ≤ <jats:italic>n</jats:italic>, such that each <jats:italic>V</jats:italic>(<jats:italic>p</jats:italic>) set contains at least one of the <jats:italic>s<jats:sub>i</jats:sub>\n                  </jats:italic> points? Three results are given here. The first concerns the case for general <jats:italic>S<jats:sub>i</jats:sub>\n                  </jats:italic> sets. The second concerns the case in which the <jats:italic>S<jats:sub>i</jats:sub>\n                  </jats:italic> sets are simple arcs and <jats:italic>V</jats:italic>(<jats:italic>p</jats:italic>) ∩ <jats:italic>S<jats:sub>i</jats:sub>\n                  </jats:italic> is connected for each <jats:italic>p</jats:italic> and each <jats:italic>i</jats:italic>. The third result interprets the <jats:italic>S<jats:sub>i</jats:sub>\n                  </jats:italic> sets as compact, convex islands in the plane and interprets the <jats:italic>V</jats:italic>(<jats:italic>p</jats:italic>) sets as visible shorelines of <jats:italic>S<jats:sub>i</jats:sub>\n                  </jats:italic> ∪ ⋯ ∪ <jats:italic>S<jats:sub>n</jats:sub>\n                  </jats:italic>.</jats:p>",
+        "DOI": "10.1515/advgeom.2011.013",
+        "type": "journal-article",
+        "created": {
+          "date-parts": [
+            [
+              2011,
+              6,
+              10
+            ]
+          ],
+          "date-time": "2011-06-10T11:25:57Z",
+          "timestamp": 1307705157000
+        },
+        "page": "557-562",
+        "source": "Crossref",
+        "title": [
+          "Visible shorelines for unions of islands"
+        ],
+        "prefix": "10.1515",
+        "volume": "11",
+        "author": [
+          {
+            "given": "Marilyn",
+            "family": "Breen",
+            "sequence": "first",
+            "affiliation": [
+              {
+                "name": "The University of Oklahoma, Norman, Oklahoma 73019, USA"
+              }
+            ],
+            "role": [
+              {
+                "role": "author",
+                "vocabulary": "crossref"
+              }
+            ]
+          }
+        ],
+        "member": "374",
+        "published-online": {
+          "date-parts": [
+            [
+              2011,
+              6,
+              9
+            ]
+          ]
+        },
+        "container-title": [
+          "advg"
+        ],
+        "original-title": [],
+        "language": "en",
+        "score": 1,
+        "resource": {
+          "primary": {
+            "URL": "https://www.degruyter.com/document/doi/10.1515/advgeom.2011.013/html"
+          }
+        },
+        "subtitle": [],
+        "short-title": [],
+        "issued": {
+          "date-parts": [
+            [
+              2011,
+              6,
+              9
+            ]
+          ]
+        },
+        "journal-issue": {
+          "issue": "3",
+          "published-online": {
+            "date-parts": [
+              [
+                2011,
+                6,
+                9
+              ]
+            ]
+          },
+          "published-print": {
+            "date-parts": [
+              [
+                2011,
+                7
+              ]
+            ]
+          }
+        },
+        "alternative-id": [
+          "10.1515/advgeom.2011.013"
+        ],
+        "URL": "https://doi.org/10.1515/advgeom.2011.013",
+        "ISSN": [
+          "1615-7168",
+          "1615-715X"
+        ],
+        "issn-type": [
+          {
+            "value": "1615-7168",
+            "type": "electronic"
+          },
+          {
+            "value": "1615-715X",
+            "type": "print"
+          }
+        ],
+        "subject": [],
+        "published": {
+          "date-parts": [
+            [
+              2011,
+              6,
+              9
+            ]
+          ]
+        }
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.3389%2Ffpubh.2023.1207779",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "publisher": "Frontiers Media SA",
+        "short-container-title": [
+          "Front. Public Health"
+        ],
+        "abstract": "<jats:p>In line with Article 11 of the WHO Framework Convention on Tobacco Control, the Philippines has implemented graphic health warnings on cigarette packs. To date, there has been no published literature evaluating the perceived effectiveness of GHWs in the Philippines. This study aims to contribute to the evidence on the perceived effects of graphic health warnings (GHWs) in cigarette packaging and the potential impact of plain packaging in the Philippines. The study involved an online convenience survey and a nationwide household survey. Mock-up sets of cigarette packs based on the Philippines’ law on GHWs, and Thailand’s and Singapore’s plain packaging were shown to respondents to rate their attractiveness, quality, taste, cost, social appeal, appeal to youth, noticeability, appeal to non-smokers, attempt to quit, ease of quitting, discouraging smoking, and perceived harm to health on a five-point Lickert scale. The online and household surveys recruited 2,701 respondents in total. Online and household survey respondents considered plain packaging with larger graphic health warnings and visible quitlines from Thailand and Singapore to be more effective in discouraging them from smoking. Both sets of survey respondents also found mock-ups from Thailand and Singapore more motivating for them to attempt quitting than cigarette pack mock-ups from the Philippines. The study concludes that current graphic health warnings in the Philippines are ineffective in instilling health consciousness among Filipinos. Policymakers should consider larger graphic health warnings and plain packaging of cigarettes to motivate smokers to quit and discourage Filipinos from smoking.</jats:p>",
+        "DOI": "10.3389/fpubh.2023.1207779",
+        "type": "journal-article",
+        "created": {
+          "date-parts": [
+            [
+              2023,
+              9,
+              27
+            ]
+          ],
+          "date-time": "2023-09-27T08:37:44Z",
+          "timestamp": 1695803864000
+        },
+        "source": "Crossref",
+        "title": [
+          "Graphic health warnings and plain packaging in the Philippines: results of online and household surveys"
+        ],
+        "prefix": "10.3389",
+        "volume": "11",
+        "author": [
+          {
+            "given": "Gianna Gayle H.",
+            "family": "Amul",
+            "sequence": "first",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Eunice U.",
+            "family": "Mallari",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "John Rafael Y.",
+            "family": "Arda",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Alen Josef A.",
+            "family": "Santiago",
+            "sequence": "additional",
+            "affiliation": [],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          }
+        ],
+        "member": "1965",
+        "published-online": {
+          "date-parts": [
+            [
+              2023,
+              9,
+              26
+            ]
+          ]
+        },
+        "container-title": [
+          "Frontiers in Public Health"
+        ],
+        "original-title": [],
+        "score": 1,
+        "resource": {
+          "primary": {
+            "URL": "https://www.frontiersin.org/articles/10.3389/fpubh.2023.1207779/full"
+          }
+        },
+        "subtitle": [],
+        "short-title": [],
+        "issued": {
+          "date-parts": [
+            [
+              2023,
+              9,
+              26
+            ]
+          ]
+        },
+        "alternative-id": [
+          "10.3389/fpubh.2023.1207779"
+        ],
+        "URL": "https://doi.org/10.3389/fpubh.2023.1207779",
+        "ISSN": [
+          "2296-2565"
+        ],
+        "issn-type": [
+          {
+            "value": "2296-2565",
+            "type": "electronic"
+          }
+        ],
+        "subject": [],
+        "published": {
+          "date-parts": [
+            [
+              2023,
+              9,
+              26
+            ]
+          ]
+        },
+        "article-number": "1207779"
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.1097%2Fmd.0000000000020999",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "publisher": "Ovid Technologies (Wolters Kluwer Health)",
+        "issue": "29",
+        "short-container-title": [],
+        "abstract": "<jats:title>Abstract</jats:title>\n          <jats:sec>\n            <jats:title>Background:</jats:title>\n            <jats:p>Smoking is a complex behavior associated with multiple factors such as personality, environment, genetics, and emotions. Text data are a rich source of information. However, pure text data requires substantial human resources and time to extract and apply the knowledge, resulting in many details not being discovered and used. This study proposes a novel approach that explores a text mining flow to capture the behavior of smokers quitting tobacco from their free-text medical records. More importantly, the paper examines the impact of these changes on smokers. The goal is to help smokers quit smoking. The study population included adult patients that were &gt;20 years old of age who consulted the medical center's smoking cessation outpatient clinic from January to December 2016. A total of 246 patients visited the clinic in the study period. After excluding incomplete medical records or lost follow up, there were 141 patients included in the final analysis. There are 141 valid data points for patients who only treated once and patients with empty medical records. Two independent review authors will make the study selection based on the study eligibility criteria. Our participants are from all the patients that were involved in this study and the staff of Division of Family Medicine, National Taiwan University Hospital. Interventions and study appraisal are not required.</jats:p>\n          </jats:sec>\n          <jats:sec>\n            <jats:title>Methods:</jats:title>\n            <jats:p>The paper develops an algorithm for analyzing smoking cessation treatment plans documented in free-text medical records. The approach involves the development of an information extraction flow that uses a combination of data mining techniques, including text mining. It can use not only to help others quit smoking but also for other medical records with similar data elements. The Apriori associations of our algorithm from the text mining revealed several important clinical implications for physicians during smoking cessation. For example, an apparent association between nicotine replacement therapy (NRT) and other medications such as Inderal, Rivotril, Dogmatyl, and Solaxin. Inderal and Rivotril use in patients with anxiety disorders as anxiolytics frequently.</jats:p>\n          </jats:sec>\n          <jats:sec>\n            <jats:title>Results:</jats:title>\n            <jats:p>Finally, we find that the rules associating with NRT combination with blood tests may imply that the use of NRT combination therapy in smokers with chronic illness may result in lower abstinence. Further large-scale surveys comparing varenicline or bupropion with NRT combination in smokers with a chronic disease are warranted. The Apriori algorithm suffers from some weaknesses despite being transparent and straightforward. The main limitation is the costly wasting of time to hold a vast number of candidates sets with frequent itemsets, low minimum support, or large itemsets.</jats:p>\n          </jats:sec>\n          <jats:sec>\n            <jats:title>Conclusion:</jats:title>\n            <jats:p>In the paper, the most visible areas for the therapeutic application of text mining are the integration and transfer of advances made in basic sciences, as well as a better understanding of the processes involved in smoking cessation. Text mining may also be useful for supporting decision-making processes associated with smoking cessation. Systematic review registration number is not registered.</jats:p>\n          </jats:sec>",
+        "DOI": "10.1097/md.0000000000020999",
+        "type": "journal-article",
+        "created": {
+          "date-parts": [
+            [
+              2020,
+              7,
+              17
+            ]
+          ],
+          "date-time": "2020-07-17T18:04:09Z",
+          "timestamp": 1595009049000
+        },
+        "page": "e20999",
+        "source": "Crossref",
+        "title": [
+          "Approaches to text mining for analyzing treatment plan of quit smoking with free-text medical records"
+        ],
+        "prefix": "10.1097",
+        "volume": "99",
+        "author": [
+          {
+            "given": "Hsien-Liang",
+            "family": "Huang",
+            "sequence": "first",
+            "affiliation": [
+              {
+                "name": "Division of Family Medicine, National Taiwan University Hospital, Zhongzheng Dist."
+              }
+            ],
+            "role": [
+              {
+                "role": "author",
+                "vocabulary": "crossref"
+              }
+            ]
+          },
+          {
+            "given": "Shi-Hao",
+            "family": "Hong",
+            "sequence": "additional",
+            "affiliation": [
+              {
+                "name": "Computer Science and Technology, HeFei University of Technology, Hefei, Anhui Province"
+              }
+            ],
+            "role": [
+              {
+                "role": "author",
+                "vocabulary": "crossref"
+              }
+            ]
+          },
+          {
+            "ORCID": "https://orcid.org/0000-0002-3830-3272",
+            "authenticated-orcid": false,
+            "given": "Yun-Cheng",
+            "family": "Tsai",
+            "sequence": "additional",
+            "affiliation": [
+              {
+                "name": "School of Big Data Management, Soochow University, Shihlin District, Taipei City, Taiwan (R.O.C.)."
+              }
+            ],
+            "role": [
+              {
+                "role": "author",
+                "vocabulary": "crossref"
+              }
+            ]
+          }
+        ],
+        "member": "276",
+        "published-online": {
+          "date-parts": [
+            [
+              2020,
+              7,
+              17
+            ]
+          ]
+        },
+        "container-title": [
+          "Medicine"
+        ],
+        "original-title": [],
+        "language": "en",
+        "score": 1,
+        "resource": {
+          "primary": {
+            "URL": "https://journals.lww.com/10.1097/MD.0000000000020999"
+          }
+        },
+        "subtitle": [
+          "A PRISMA-compliant meta-analysis"
+        ],
+        "short-title": [],
+        "issued": {
+          "date-parts": [
+            [
+              2020,
+              7,
+              17
+            ]
+          ]
+        },
+        "journal-issue": {
+          "issue": "29",
+          "published-online": {
+            "date-parts": [
+              [
+                2020
+              ]
+            ]
+          }
+        },
+        "URL": "https://doi.org/10.1097/md.0000000000020999",
+        "ISSN": [
+          "0025-7974",
+          "1536-5964"
+        ],
+        "issn-type": [
+          {
+            "type": "print",
+            "value": "0025-7974"
+          },
+          {
+            "type": "electronic",
+            "value": "1536-5964"
+          }
+        ],
+        "subject": [],
+        "published": {
+          "date-parts": [
+            [
+              2020,
+              7,
+              17
+            ]
+          ]
+        }
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.1002%2Fajhb.23290",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "publisher": "Wiley",
+        "issue": "4",
+        "short-container-title": [
+          "American J Hum Biol"
+        ],
+        "published-print": {
+          "date-parts": [
+            [
+              2020,
+              7
+            ]
+          ]
+        },
+        "abstract": "<jats:title>Abstract</jats:title><jats:sec><jats:title>Objectives</jats:title><jats:p>Stigma—the process by which people become socially discredited because they hold a characteristic that is classified as unacceptable or undesirable—has barely been considered in biocultural analyses. Yet, it provides an acute point of articulation for evolutionary and political‐economic perspectives on human variation, including the biocultural production of health disparities. To explain the theoretical integration of the two perspectives to stigma, we first lay out some operationalizable definitions of stigma, and review feasible methods to capture them in the field. We then test the roles of predictors suggested from evolutionary (respondent's level of disgust, fear of contagion) and political‐economic (respondent's perceived social standing and negative social labeling of those who violate hygiene norms) theories of stigma.</jats:p></jats:sec><jats:sec><jats:title>Methods</jats:title><jats:p>We used survey, interview, and behavioral report data from a study of hygiene behaviors at four local community sites in Guatemala, Fiji, New Zealand, and the United States (N = 300). We applied a hierarchical GLMM design that treats site as a random effect.</jats:p></jats:sec><jats:sec><jats:title>Results</jats:title><jats:p>The independent influences of both variable sets are evident in publicly visible forms of reported hygiene behaviors, specifically the exhibition of clean bodies, clothes, and homes.</jats:p></jats:sec><jats:sec><jats:title>Conclusion</jats:title><jats:p>We propose that the study of stigma provides a productive operationalizable space to engage the promise of the biocultural synthesis to integrate evolutionary and political‐economic models of health and human variation.</jats:p></jats:sec>",
+        "DOI": "10.1002/ajhb.23290",
+        "type": "journal-article",
+        "created": {
+          "date-parts": [
+            [
+              2019,
+              7,
+              8
+            ]
+          ],
+          "date-time": "2019-07-08T04:38:22Z",
+          "timestamp": 1562560702000
+        },
+        "source": "Crossref",
+        "title": [
+          "Stigma: A biocultural proposal for integrating evolutionary and political‐economic approaches"
+        ],
+        "prefix": "10.1002",
+        "volume": "32",
+        "author": [
+          {
+            "ORCID": "https://orcid.org/0000-0003-3769-4205",
+            "authenticated-orcid": false,
+            "given": "Alexandra",
+            "family": "Brewis",
+            "sequence": "first",
+            "affiliation": [
+              {
+                "name": "School of Human Evolution and Social Change Arizona State University  Tempe Arizona"
+              }
+            ],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "Amber",
+            "family": "Wutich",
+            "sequence": "additional",
+            "affiliation": [
+              {
+                "name": "School of Human Evolution and Social Change Arizona State University  Tempe Arizona"
+              }
+            ],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          }
+        ],
+        "member": "311",
+        "published-online": {
+          "date-parts": [
+            [
+              2019,
+              7,
+              7
+            ]
+          ]
+        },
+        "container-title": [
+          "American Journal of Human Biology"
+        ],
+        "original-title": [],
+        "language": "en",
+        "score": 1,
+        "resource": {
+          "primary": {
+            "URL": "https://onlinelibrary.wiley.com/doi/10.1002/ajhb.23290"
+          }
+        },
+        "subtitle": [],
+        "short-title": [],
+        "issued": {
+          "date-parts": [
+            [
+              2019,
+              7,
+              7
+            ]
+          ]
+        },
+        "journal-issue": {
+          "issue": "4",
+          "published-print": {
+            "date-parts": [
+              [
+                2020,
+                7
+              ]
+            ]
+          }
+        },
+        "alternative-id": [
+          "10.1002/ajhb.23290"
+        ],
+        "URL": "https://doi.org/10.1002/ajhb.23290",
+        "archive": [
+          "Portico"
+        ],
+        "ISSN": [
+          "1042-0533",
+          "1520-6300"
+        ],
+        "issn-type": [
+          {
+            "value": "1042-0533",
+            "type": "print"
+          },
+          {
+            "value": "1520-6300",
+            "type": "electronic"
+          }
+        ],
+        "subject": [],
+        "published": {
+          "date-parts": [
+            [
+              2019,
+              7,
+              7
+            ]
+          ]
+        },
+        "article-number": "e23290"
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  },
+  {
+    "scope": "https://api.crossref.org",
+    "method": "GET",
+    "path": "/works/10.1002%2F2016je005095",
+    "status": 200,
+    "response": {
+      "status": "ok",
+      "message-type": "work",
+      "message-version": "1.0.0",
+      "message": {
+        "publisher": "American Geophysical Union (AGU)",
+        "issue": "9",
+        "short-container-title": [
+          "JGR Planets"
+        ],
+        "published-print": {
+          "date-parts": [
+            [
+              2016,
+              9
+            ]
+          ]
+        },
+        "abstract": "<jats:title>Abstract</jats:title><jats:p>We have developed a refined geologic map and stratigraphy for lower Mount Sharp using coordinated analyses of new spectral, thermophysical, and morphologic orbital data products. The Mount Sharp group consists of seven relatively planar units delineated by differences in texture, mineralogy, and thermophysical properties. These units are (1–3) three spatially adjacent units in the Murray formation which contain a variety of secondary phases and are distinguishable by thermal inertia and albedo differences, (4) a phyllosilicate‐bearing unit, (5) a hematite‐capped ridge unit, (6) a unit associated with material having a strongly sloped spectral signature at visible near‐infrared wavelengths, and (7) a layered sulfate unit. The Siccar Point group consists of the Stimson formation and two additional units that unconformably overlie the Mount Sharp group. All Siccar Point group units are distinguished by higher thermal inertia values and record a period of substantial deposition and exhumation that followed the deposition and exhumation of the Mount Sharp group. Several spatially extensive silica deposits associated with veins and fractures show that late‐stage silica enrichment within lower Mount Sharp was pervasive. At least two laterally extensive hematitic deposits are present at different stratigraphic intervals, and both are geometrically conformable with lower Mount Sharp strata. The occurrence of hematite at multiple stratigraphic horizons suggests redox interfaces were widespread in space and/or in time, and future measurements by the Mars Science Laboratory Curiosity rover will provide further insights into the depositional settings of these and other mineral phases.</jats:p>",
+        "DOI": "10.1002/2016je005095",
+        "type": "journal-article",
+        "created": {
+          "date-parts": [
+            [
+              2016,
+              8,
+              31
+            ]
+          ],
+          "date-time": "2016-08-31T01:46:43Z",
+          "timestamp": 1472608003000
+        },
+        "page": "1713-1736",
+        "source": "Crossref",
+        "title": [
+          "The stratigraphy and evolution of lower Mount Sharp from spectral, morphological, and thermophysical orbital data sets"
+        ],
+        "prefix": "10.1029",
+        "volume": "121",
+        "author": [
+          {
+            "given": "A. A.",
+            "family": "Fraeman",
+            "sequence": "first",
+            "affiliation": [
+              {
+                "name": "Jet Propulsion Laboratory California Institute of Technology  Pasadena California USA"
+              }
+            ],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "B. L.",
+            "family": "Ehlmann",
+            "sequence": "additional",
+            "affiliation": [
+              {
+                "name": "Jet Propulsion Laboratory California Institute of Technology  Pasadena California USA"
+              },
+              {
+                "name": "Division of Geological and Planetary Sciences California Institute of Technology  Pasadena California USA"
+              }
+            ],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "R. E.",
+            "family": "Arvidson",
+            "sequence": "additional",
+            "affiliation": [
+              {
+                "name": "Department of Earth and Planetary Sciences Washington University in St. Louis  St. Louis Missouri USA"
+              }
+            ],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "C. S.",
+            "family": "Edwards",
+            "sequence": "additional",
+            "affiliation": [
+              {
+                "name": "United States Geological Survey  Flagstaff Arizona USA"
+              },
+              {
+                "name": "Department of Physics and Astronomy Northern Arizona University  Flagstaff Arizona USA"
+              }
+            ],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "J. P.",
+            "family": "Grotzinger",
+            "sequence": "additional",
+            "affiliation": [
+              {
+                "name": "Division of Geological and Planetary Sciences California Institute of Technology  Pasadena California USA"
+              }
+            ],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "R. E.",
+            "family": "Milliken",
+            "sequence": "additional",
+            "affiliation": [
+              {
+                "name": "Department of Earth, Environmental and Planetary Sciences Brown University  Providence Rhode Island USA"
+              }
+            ],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "D. P.",
+            "family": "Quinn",
+            "sequence": "additional",
+            "affiliation": [
+              {
+                "name": "Division of Geological and Planetary Sciences California Institute of Technology  Pasadena California USA"
+              }
+            ],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          },
+          {
+            "given": "M. S.",
+            "family": "Rice",
+            "sequence": "additional",
+            "affiliation": [
+              {
+                "name": "Geology Department, Physics and Astronomy Department Western Washington University  Bellingham Washington USA"
+              }
+            ],
+            "role": [
+              {
+                "vocabulary": "crossref",
+                "role": "author"
+              }
+            ]
+          }
+        ],
+        "member": "13",
+        "published-online": {
+          "date-parts": [
+            [
+              2016,
+              9,
+              17
+            ]
+          ]
+        },
+        "container-title": [
+          "Journal of Geophysical Research: Planets"
+        ],
+        "original-title": [],
+        "language": "en",
+        "score": 1,
+        "resource": {
+          "primary": {
+            "URL": "https://agupubs.onlinelibrary.wiley.com/doi/10.1002/2016JE005095"
+          }
+        },
+        "subtitle": [],
+        "short-title": [],
+        "issued": {
+          "date-parts": [
+            [
+              2016,
+              9
+            ]
+          ]
+        },
+        "journal-issue": {
+          "issue": "9",
+          "published-print": {
+            "date-parts": [
+              [
+                2016,
+                9
+              ]
+            ]
+          }
+        },
+        "alternative-id": [
+          "10.1002/2016JE005095"
+        ],
+        "URL": "https://doi.org/10.1002/2016je005095",
+        "archive": [
+          "Portico"
+        ],
+        "ISSN": [
+          "2169-9097",
+          "2169-9100"
+        ],
+        "issn-type": [
+          {
+            "value": "2169-9097",
+            "type": "print"
+          },
+          {
+            "value": "2169-9100",
+            "type": "electronic"
+          }
+        ],
+        "subject": [],
+        "published": {
+          "date-parts": [
+            [
+              2016,
+              9
+            ]
+          ]
+        }
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json"
+    }
+  }
+]

@@ -82,15 +82,17 @@ export function andList(items: readonly string[]): string {
  *
  * Output format (byte-identical to verify.ts:155):
  *   - ${citekey}: **${verdict}** — titleJW=${titleJW.toFixed(2)}, authorJW=${authorJW.toFixed(2)} — ${reason}
+ *
+ * `authorJW` is `n/a` when no author was compared with anyone (null).
  */
 export function renderPass1VerdictRow(
   citekey: string,
   verdict: string,
   titleJW: number,
-  authorJW: number,
+  authorJW: number | null,
   reason: string,
 ): string {
-  return `- ${oneLine(citekey)}: **${verdict}** — titleJW=${titleJW.toFixed(2)}, authorJW=${authorJW.toFixed(2)} — ${oneLine(reason)}`;
+  return `- ${oneLine(citekey)}: **${verdict}** — titleJW=${titleJW.toFixed(2)}, authorJW=${authorJW === null ? 'n/a' : authorJW.toFixed(2)} — ${oneLine(reason)}`;
 }
 
 /**
@@ -136,8 +138,8 @@ export interface VerdictRow {
 const PASS3_ROW = /^\s*-\s*(?<key>.+?) \("(?<quote>.*)"\):\s*\*\*(?<verdict>[A-Z_-]+)\*\*\s*(?<detail>.*)$/;
 const PASS1_ROW = /^\s*-\s*(?<key>.+?):\s*\*\*(?<verdict>[A-Z_-]+)\*\*\s*(?<detail>.*)$/;
 // The `name=value` scores the renderers put before a row's reason, and the
-// dash after them.
-const ROW_SCORES = /^(?:\w+=[\d.]+(?:,\s*)?)+\s*—\s*/;
+// dash after them. A score is a number, or `n/a` where nothing was compared.
+const ROW_SCORES = /^(?:\w+=(?:[\d.]+|n\/a)(?:,\s*)?)+\s*—\s*/;
 
 /** Every Pass-1 and Pass-3 verdict row in `verificationMd`, in order. Safe on any string. */
 export function parseVerdictRowDetails(verificationMd: string): VerdictRow[] {

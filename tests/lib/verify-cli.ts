@@ -70,6 +70,18 @@ export function citationVerdicts(record: VerificationRecord): Record<string, str
   return Object.fromEntries(record.citations.map((c) => [c.citekey, c.verdict]));
 }
 
+/** The record's row for `key`'s citation. */
+export function citationRow(record: VerificationRecord, key: string): VerificationRecord['citations'][number] {
+  const row = record.citations.find((c) => c.citekey === key);
+  assert.ok(row, key);
+  return row;
+}
+
+/** The text of the section's VERIFICATION.md, as `pensmith verify` wrote it. */
+export function verificationMd(v: VerifiedSection): string {
+  return readFileSync(join(v.root, '.paper', 'sections', '01-intro', 'VERIFICATION.md'), 'utf8');
+}
+
 /** An entry of the known-bad citation corpus (tests/fixtures/known-bad-citations.json). */
 export interface KnownBadCitation {
   citekey: string;

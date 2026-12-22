@@ -883,7 +883,7 @@ test('dry run: research names the steps it has left, reads what its actions are 
   await writeScopes(root, { scopes: [{ label: 'tidal energy', queries: ['tidal energy'] }], chosen: 1 });
   const search = await assertDryRunChangesNothing(['research', '--dry-run'], root, [/would run `pensmith research`/], INSIDE_CLAUDE_CODE);
   assert.equal(reportLine(search.stdout, 'Model'), 'none', search.stdout);
-  assert.equal(reportLine(search.stdout, 'Network'), 'OpenAlex, Crossref, arXiv, PubMed and Semantic Scholar', search.stdout);
+  assert.equal(reportLine(search.stdout, 'Network'), 'OpenAlex, Crossref, DataCite, doi.org, arXiv, PubMed and Semantic Scholar', search.stdout);
   assert.ok((reportLine(search.stdout, 'Writes') ?? '').includes('.paper/research/CANDIDATES.json'), search.stdout);
   assert.ok(readsOf(search.stdout).includes('.paper/research/SCOPES.json'), search.stdout);
 

@@ -30,7 +30,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bibEntry, citationVerdicts, citingDraft, verifySection } from './lib/verify-cli.js';
+import { bibEntry, citationRow, citationVerdicts, citingDraft, verificationMd, verifySection } from './lib/verify-cli.js';
 
 const atlas = (author: string, key = 'atlas2012'): string =>
   `@article{${key},\n  title = {Observation of a new particle in the search for the Standard Model Higgs boson with the ATLAS detector at the LHC},\n` +
@@ -196,4 +196,84 @@ test('a Title Case title that keeps its prepositions in lower case names no grou
   const reason = v.record.citations.find((c) => c.citekey === 'llmgroup')?.reason ?? '';
   assert.match(reason, /lists 1 person \(first Shanahan\) and no group/);
   assert.match(reason, /the entry can cite the people Crossref lists instead/);
+});
+
+// A record that lists only groups (live recordings, 2026-12-21). arXiv lists
+// the ATLAS paper's authors as " The ATLAS Collaboration", and Crossref lists
+// Nature's CMS and LHCb paper as "CMS Collaboration" and "LHCb Collaboration".
+// Neither lists a person, so a person the entry names first (the lead author a
+// reference manager prints, the way INSPIRE exports it) was compared with a
+// group and refused: MIS-CITED, for entries that cite the work correctly. The
+// Nature Communications version of the ATLAS paper lists the group and then
+// 3,053 people (the recording keeps the group and the first 21), so a person
+// there is still compared with the people.
+const ATLAS_ARXIV_TITLE = 'Measurement of the Inelastic Proton-Proton Cross-Section at sqrt{s}=7 TeV with the ATLAS Detector';
+const atlasArxiv = (key: string, author: string, extra = ''): string =>
+  `@article{${key},\n  title = {${ATLAS_ARXIV_TITLE}},\n  author = {${author}},\n${extra}  eprint = {1104.0326},\n  archivePrefix = {arXiv},\n  year = {2011}\n}\n`;
+const cmsLhcb = (key: string, author: string): string => bibEntry({
+  citekey: key, title: 'Observation of the rare Bs0 →µ+µ− decay from the combined analysis of CMS and LHCb data',
+  authors: [author], journal: 'Nature', year: 2015, doi: '10.1038/nature14474',
+});
+const atlasNcomms = (key: string, author: string): string => bibEntry({
+  citekey: key, title: 'Measurement of the inelastic proton–proton cross-section at √s=7 TeV with the ATLAS detector',
+  authors: [author], journal: 'Nature Communications', year: 2011, doi: '10.1038/ncomms1472',
+});
+
+test('a first author who ends in "others", or whose collaboration the record lists, is OK against a record of groups only, and no author is scored', () => {
+  const bib = [
+    atlasArxiv('ATLASArxiv', 'Aad, Georges and others', '  collaboration = "ATLAS",\n'),
+    atlasArxiv('atlasothers', 'Aad, Georges and others'),
+    atlasArxiv('atlasfield', 'Aad, Georges', '  collaboration = {{The ATLAS Collaboration}},\n'),
+    cmsLhcb('cms2015', 'Khachatryan, Vardan and others'),
+  ].join('');
+  const keys = ['ATLASArxiv', 'atlasothers', 'atlasfield', 'cms2015'];
+  const v = verifySection(citingDraft(keys), bib);
+  assert.deepEqual(citationVerdicts(v.record), Object.fromEntries(keys.map((k) => [k, 'OK'])), JSON.stringify(v.record.citations, null, 1));
+  assert.equal(v.status, 0, v.out);
+  const row = (key: string) => citationRow(v.record, key);
+  for (const key of keys) {
+    assert.match(row(key).reason, /lists only groups \(/, `${key}: the reason says the record lists only groups`);
+    assert.doesNotMatch(row(key).reason, /could not be asked/, `${key}: every lookup was recorded`);
+  }
+  assert.match(row('cms2015').reason, /Crossref lists only groups \(CMS Collaboration, LHCb Collaboration\), so first author Khachatryan was not compared/);
+  // Nothing about a person was compared, so the score is not a number; the collaboration the entry names was.
+  assert.equal(row('atlasothers').author_score, null);
+  assert.equal(row('cms2015').author_score, null);
+  assert.equal(row('ATLASArxiv').author_score, 1);
+  assert.equal(row('atlasfield').author_score, 1);
+  const md = verificationMd(v);
+  assert.match(md, /- cms2015: \*\*OK\*\* — titleJW=\d\.\d\d, authorJW=n\/a — /);
+  assert.match(md, /- ATLASArxiv: \*\*OK\*\* — titleJW=\d\.\d\d, authorJW=1\.00 — /);
+});
+
+test('a person who is not that first author, and no collaboration the record lists, stay MIS-CITED against a record of groups only', () => {
+  const bib = [
+    atlasArxiv('smitharxiv', 'Smith, John'),
+    cmsLhcb('smithcms', 'Smith, John'),
+    // A collaboration the record does not list is no evidence.
+    atlasArxiv('smithfield', 'Smith, John', '  collaboration = "CMS",\n'),
+    // A list the entry ends with "others" and a second person: the record lists no person to confirm either.
+    atlasArxiv('twopeople', 'Aad, Georges and Smith, John and others'),
+  ].join('');
+  const keys = ['smitharxiv', 'smithcms', 'smithfield', 'twopeople'];
+  const v = verifySection(citingDraft(keys), bib);
+  assert.deepEqual(citationVerdicts(v.record), Object.fromEntries(keys.map((k) => [k, 'MIS-CITED'])), JSON.stringify(v.record.citations, null, 1));
+  assert.equal(v.status, 2, v.out);
+  const reason = (key: string): string => citationRow(v.record, key).reason;
+  assert.match(reason('smitharxiv'), /first author Smith is not the first author arXiv lists \(The ATLAS Collaboration\)/);
+  assert.match(reason('smithcms'), /first author Smith is not the first author Crossref lists \(CMS Collaboration\)/);
+  assert.match(reason('smithfield'), /first author Smith is not the first author arXiv lists/);
+  assert.match(reason('twopeople'), /Smith is not an author of this work in arXiv/);
+});
+
+test('a record that lists the group and then people compares a person with the people, "others" or not', () => {
+  const bib = atlasNcomms('atlasNcomms', 'Aad, G. and others') + atlasNcomms('atlasfirst', 'Aad, G. and Abbott, B.') +
+    atlasNcomms('smithncomms', 'Smith, John and others');
+  const keys = ['atlasNcomms', 'atlasfirst', 'smithncomms'];
+  const v = verifySection(citingDraft(keys), bib);
+  assert.deepEqual(citationVerdicts(v.record), { atlasNcomms: 'OK', atlasfirst: 'OK', smithncomms: 'MIS-CITED' }, JSON.stringify(v.record.citations, null, 1));
+  const row = (key: string) => citationRow(v.record, key);
+  assert.equal(row('atlasNcomms').author_score, 1, 'the person was compared');
+  assert.doesNotMatch(row('atlasNcomms').reason, /lists only groups/);
+  assert.match(row('smithncomms').reason, /first author Smith is not the first author Crossref lists \(The ATLAS Collaboration\)/);
 });

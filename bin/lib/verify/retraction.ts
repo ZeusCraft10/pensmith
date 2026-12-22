@@ -24,7 +24,7 @@
 
 import { sameDoi } from '../doi.js';
 import type { SourceCandidate } from '../schemas/source-candidate.js';
-import type { RegistryName, WorkRecord } from '../sources/work-record.js';
+import type { Lookup, RegistryName, WorkRecord } from '../sources/work-record.js';
 import { RETRACTION_LABEL, stripMarkup } from './work-match.js';
 
 /** What a record says about the work's standing. */
@@ -164,6 +164,11 @@ export function recordRetraction(record: Pick<WorkRecord, 'registry' | 'title' |
     out.push({ kind: 'retracted', what: label, by: record.registry });
   }
   return out;
+}
+
+/** Whether a lookup found a work whose registry record calls it retracted. */
+export function lookupIsRetracted(lookup: Lookup): boolean {
+  return lookup.kind === 'found' && recordRetraction(lookup.record).some((s) => s.kind === 'retracted');
 }
 
 /**

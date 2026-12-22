@@ -21,6 +21,7 @@ const ENV_KEYS = ['PENSMITH_TEST_CASSETTES', 'PENSMITH_OFFLINE', 'PENSMITH_CONTA
 
 export const JSON_HEADERS = { 'content-type': 'application/json' };
 export const ATOM_HEADERS = { 'content-type': 'application/atom+xml; charset=utf-8' };
+export const TEXT_HEADERS = { 'content-type': 'text/plain' };
 
 /**
  * Around each test of the calling file: live mode with no contact address,
@@ -95,6 +96,22 @@ export function arxivAnswers(
     .intercept({ path: (p) => p === `/api/query?id_list=${encodeURIComponent(id)}`, method: 'GET' })
     .reply(status, body, { headers })
     .persist();
+}
+
+/**
+ * An arXiv Atom feed holding the one preprint `id` (Tidal Heating in Icy Moons,
+ * by Jane Roe), which gives `journalDoi` as the DOI of its journal version when
+ * that is set.
+ */
+export function arxivFeed(id: string, journalDoi?: string): string {
+  return (
+    '<?xml version="1.0" encoding="UTF-8"?>\n<feed xmlns="http://www.w3.org/2005/Atom" xmlns:arxiv="http://arxiv.org/schemas/atom">\n' +
+    `  <entry>\n    <id>http://arxiv.org/abs/${id}v2</id>\n    <title>Tidal Heating in Icy Moons</title>\n` +
+    '    <published>2018-11-02T10:00:00Z</published>\n    <updated>2019-01-20T10:00:00Z</updated>\n' +
+    '    <author>\n      <name>Jane Roe</name>\n    </author>\n' +
+    (journalDoi ? `    <arxiv:doi>${journalDoi}</arxiv:doi>\n` : '') +
+    '  </entry>\n</feed>\n'
+  );
 }
 
 /** Answer every OpenAlex DOI lookup with `urls` as the work's open-access PDF links, best first. */

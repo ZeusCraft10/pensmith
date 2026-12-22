@@ -1,0 +1,879 @@
+[
+  {
+    "scope": "https://eutils.ncbi.nlm.nih.gov",
+    "method": "GET",
+    "path": "/entrez/eutils/esummary.fcgi?db=pubmed&id=43155415&retmode=json",
+    "status": 200,
+    "response": {
+      "header": {
+        "type": "esummary",
+        "version": "0.3"
+      },
+      "result": {
+        "uids": [
+          "43155415"
+        ],
+        "43155415": {
+          "uid": "43155415",
+          "pubdate": "2026 Dec 8",
+          "epubdate": "2026 Dec 8",
+          "source": "J Am Psychiatr Nurses Assoc",
+          "authors": [
+            {
+              "name": "King HC",
+              "authtype": "Author",
+              "clusterid": ""
+            },
+            {
+              "name": "Gonzalez TM",
+              "authtype": "Author",
+              "clusterid": ""
+            },
+            {
+              "name": "Mueller SK",
+              "authtype": "Author",
+              "clusterid": ""
+            },
+            {
+              "name": "Shear KE",
+              "authtype": "Author",
+              "clusterid": ""
+            },
+            {
+              "name": "Hitchcock SR",
+              "authtype": "Author",
+              "clusterid": ""
+            },
+            {
+              "name": "Ferro A",
+              "authtype": "Author",
+              "clusterid": ""
+            },
+            {
+              "name": "Brackup DM",
+              "authtype": "Author",
+              "clusterid": ""
+            },
+            {
+              "name": "Persaud JI",
+              "authtype": "Author",
+              "clusterid": ""
+            },
+            {
+              "name": "Lennon J",
+              "authtype": "Author",
+              "clusterid": ""
+            },
+            {
+              "name": "Talbot LA",
+              "authtype": "Author",
+              "clusterid": ""
+            }
+          ],
+          "lastauthor": "Talbot LA",
+          "title": "Cognitive Behavioral Therapy for Insomnia Essentials: A Brief Introduction for Advanced Practice Registered Nurses [Formula: see text].",
+          "sorttitle": "cognitive behavioral therapy for insomnia essentials a brief introduction for advanced practice registered nurses formula see text",
+          "volume": "",
+          "issue": "",
+          "pages": "10783903261498826",
+          "lang": [
+            "eng"
+          ],
+          "nlmuniqueid": "9507418",
+          "issn": "1078-3903",
+          "essn": "1532-5725",
+          "pubtype": [
+            "Journal Article"
+          ],
+          "recordstatus": "PubMed - as supplied by publisher",
+          "pubstatus": "10",
+          "articleids": [
+            {
+              "idtype": "pubmed",
+              "idtypen": 1,
+              "value": "43155415"
+            },
+            {
+              "idtype": "doi",
+              "idtypen": 3,
+              "value": "10.1177/10783903261498826"
+            }
+          ],
+          "history": [
+            {
+              "pubstatus": "medline",
+              "date": "2026/12/09 05:33"
+            },
+            {
+              "pubstatus": "pubmed",
+              "date": "2026/12/09 05:33"
+            },
+            {
+              "pubstatus": "entrez",
+              "date": "2026/12/08 23:43"
+            }
+          ],
+          "references": [],
+          "attributes": [
+            "Has Abstract"
+          ],
+          "pmcrefcount": "",
+          "fulljournalname": "Journal of the American Psychiatric Nurses Association",
+          "elocationid": "doi: 10.1177/10783903261498826",
+          "doctype": "citation",
+          "srccontriblist": [],
+          "booktitle": "",
+          "medium": "",
+          "edition": "",
+          "publisherlocation": "",
+          "publishername": "",
+          "srcdate": "",
+          "reportnumber": "",
+          "availablefromurl": "",
+          "locationlabel": "",
+          "doccontriblist": [],
+          "docdate": "",
+          "bookname": "",
+          "chapter": "",
+          "sortpubdate": "2026/12/08 00:00",
+          "sortfirstauthor": "King HC",
+          "vernaculartitle": ""
+        }
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json; charset=UTF-8"
+    }
+  },
+  {
+    "scope": "https://eutils.ncbi.nlm.nih.gov",
+    "method": "GET",
+    "path": "/entrez/eutils/esummary.fcgi?db=pubmed&id=41773086&retmode=json",
+    "status": 200,
+    "response": {
+      "header": {
+        "type": "esummary",
+        "version": "0.3"
+      },
+      "result": {
+        "uids": [
+          "41773086"
+        ],
+        "41773086": {
+          "uid": "41773086",
+          "pubdate": "2025",
+          "epubdate": "2026 Feb 3",
+          "source": "SERIEs (Berl)",
+          "authors": [
+            {
+              "name": "Rebollo-Sanz YF",
+              "authtype": "Author",
+              "clusterid": ""
+            },
+            {
+              "name": "Rodríguez-Planas N",
+              "authtype": "Author",
+              "clusterid": ""
+            }
+          ],
+          "lastauthor": "Rodríguez-Planas N",
+          "title": "Economic policy and psychological violence: the hidden costs of Spain's minimum wage reform.",
+          "sorttitle": "economic policy and psychological violence the hidden costs of spain s minimum wage reform",
+          "volume": "16",
+          "issue": "3-4",
+          "pages": "719-748",
+          "lang": [
+            "eng"
+          ],
+          "nlmuniqueid": "101688375",
+          "issn": "1869-4187",
+          "essn": "1869-4195",
+          "pubtype": [
+            "Journal Article"
+          ],
+          "recordstatus": "PubMed",
+          "pubstatus": "256",
+          "articleids": [
+            {
+              "idtype": "pubmed",
+              "idtypen": 1,
+              "value": "41773086"
+            },
+            {
+              "idtype": "pmc",
+              "idtypen": 8,
+              "value": "PMC12950053"
+            },
+            {
+              "idtype": "pmcid",
+              "idtypen": 5,
+              "value": "pmc-id: PMC12950053;"
+            },
+            {
+              "idtype": "doi",
+              "idtypen": 3,
+              "value": "10.1007/s13209-025-00324-x"
+            },
+            {
+              "idtype": "pii",
+              "idtypen": 4,
+              "value": "324"
+            }
+          ],
+          "history": [
+            {
+              "pubstatus": "received",
+              "date": "2024/12/27 00:00"
+            },
+            {
+              "pubstatus": "accepted",
+              "date": "2025/12/07 00:00"
+            },
+            {
+              "pubstatus": "medline",
+              "date": "2025/01/01 00:01"
+            },
+            {
+              "pubstatus": "pubmed",
+              "date": "2025/01/01 00:00"
+            },
+            {
+              "pubstatus": "entrez",
+              "date": "2026/03/03 03:55"
+            },
+            {
+              "pubstatus": "pmc-release",
+              "date": "2026/02/03 00:00"
+            }
+          ],
+          "references": [],
+          "attributes": [
+            "Has Abstract"
+          ],
+          "pmcrefcount": 35,
+          "fulljournalname": "SERIEs : journal of the Spanish Economic Association",
+          "elocationid": "doi: 10.1007/s13209-025-00324-x",
+          "doctype": "citation",
+          "srccontriblist": [],
+          "booktitle": "",
+          "medium": "",
+          "edition": "",
+          "publisherlocation": "",
+          "publishername": "",
+          "srcdate": "",
+          "reportnumber": "",
+          "availablefromurl": "",
+          "locationlabel": "",
+          "doccontriblist": [],
+          "docdate": "",
+          "bookname": "",
+          "chapter": "",
+          "sortpubdate": "2025/01/01 00:00",
+          "sortfirstauthor": "Rebollo-Sanz YF",
+          "vernaculartitle": ""
+        }
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json; charset=UTF-8"
+    }
+  },
+  {
+    "scope": "https://eutils.ncbi.nlm.nih.gov",
+    "method": "GET",
+    "path": "/entrez/eutils/esummary.fcgi?db=pubmed&id=21921566&retmode=json",
+    "status": 200,
+    "response": {
+      "header": {
+        "type": "esummary",
+        "version": "0.3"
+      },
+      "result": {
+        "uids": [
+          "21921566"
+        ],
+        "21921566": {
+          "uid": "21921566",
+          "pubdate": "2010 Nov",
+          "epubdate": "",
+          "source": "Rinsho Shinkeigaku",
+          "authors": [
+            {
+              "name": "Ohashi T",
+              "authtype": "Author",
+              "clusterid": ""
+            }
+          ],
+          "lastauthor": "Ohashi T",
+          "title": "[State of neurological medical services in the suburbs of Tokyo: the difference between urban and rural districts].",
+          "sorttitle": "state of neurological medical services in the suburbs of tokyo the difference between urban and rural districts",
+          "volume": "50",
+          "issue": "11",
+          "pages": "1066-8",
+          "lang": [
+            "jpn"
+          ],
+          "nlmuniqueid": "0417466",
+          "issn": "0009-918X",
+          "essn": "1882-0654",
+          "pubtype": [
+            "Journal Article"
+          ],
+          "recordstatus": "PubMed - indexed for MEDLINE",
+          "pubstatus": "4",
+          "articleids": [
+            {
+              "idtype": "pubmed",
+              "idtypen": 1,
+              "value": "21921566"
+            },
+            {
+              "idtype": "doi",
+              "idtypen": 3,
+              "value": "10.5692/clinicalneurol.50.1066"
+            },
+            {
+              "idtype": "pii",
+              "idtypen": 4,
+              "value": "JST.JSTAGE/clinicalneurol/50.1066"
+            }
+          ],
+          "history": [
+            {
+              "pubstatus": "entrez",
+              "date": "2011/09/17 06:00"
+            },
+            {
+              "pubstatus": "pubmed",
+              "date": "2011/09/17 06:00"
+            },
+            {
+              "pubstatus": "medline",
+              "date": "2012/09/18 06:00"
+            }
+          ],
+          "references": [],
+          "attributes": [
+            "Has Abstract"
+          ],
+          "pmcrefcount": "",
+          "fulljournalname": "Rinsho shinkeigaku = Clinical neurology",
+          "elocationid": "",
+          "doctype": "citation",
+          "srccontriblist": [],
+          "booktitle": "",
+          "medium": "",
+          "edition": "",
+          "publisherlocation": "",
+          "publishername": "",
+          "srcdate": "",
+          "reportnumber": "",
+          "availablefromurl": "",
+          "locationlabel": "",
+          "doccontriblist": [],
+          "docdate": "",
+          "bookname": "",
+          "chapter": "",
+          "sortpubdate": "2010/11/01 00:00",
+          "sortfirstauthor": "Ohashi T",
+          "vernaculartitle": ""
+        }
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json; charset=UTF-8"
+    }
+  },
+  {
+    "scope": "https://eutils.ncbi.nlm.nih.gov",
+    "method": "GET",
+    "path": "/entrez/eutils/esummary.fcgi?db=pubmed&id=21921565&retmode=json",
+    "status": 200,
+    "response": {
+      "header": {
+        "type": "esummary",
+        "version": "0.3"
+      },
+      "result": {
+        "uids": [
+          "21921565"
+        ],
+        "21921565": {
+          "uid": "21921565",
+          "pubdate": "2010 Nov",
+          "epubdate": "",
+          "source": "Rinsho Shinkeigaku",
+          "authors": [
+            {
+              "name": "Tomiyama M",
+              "authtype": "Author",
+              "clusterid": ""
+            }
+          ],
+          "lastauthor": "Tomiyama M",
+          "title": "[Regional disparities in the medical care of neurological diseases in Aomori prefecture].",
+          "sorttitle": "regional disparities in the medical care of neurological diseases in aomori prefecture",
+          "volume": "50",
+          "issue": "11",
+          "pages": "1063-5",
+          "lang": [
+            "jpn"
+          ],
+          "nlmuniqueid": "0417466",
+          "issn": "0009-918X",
+          "essn": "1882-0654",
+          "pubtype": [
+            "Journal Article"
+          ],
+          "recordstatus": "PubMed - indexed for MEDLINE",
+          "pubstatus": "4",
+          "articleids": [
+            {
+              "idtype": "pubmed",
+              "idtypen": 1,
+              "value": "21921565"
+            },
+            {
+              "idtype": "doi",
+              "idtypen": 3,
+              "value": "10.5692/clinicalneurol.50.1063"
+            },
+            {
+              "idtype": "pii",
+              "idtypen": 4,
+              "value": "JST.JSTAGE/clinicalneurol/50.1063"
+            }
+          ],
+          "history": [
+            {
+              "pubstatus": "entrez",
+              "date": "2011/09/17 06:00"
+            },
+            {
+              "pubstatus": "pubmed",
+              "date": "2011/09/17 06:00"
+            },
+            {
+              "pubstatus": "medline",
+              "date": "2012/09/18 06:00"
+            }
+          ],
+          "references": [],
+          "attributes": [
+            "Has Abstract"
+          ],
+          "pmcrefcount": "",
+          "fulljournalname": "Rinsho shinkeigaku = Clinical neurology",
+          "elocationid": "",
+          "doctype": "citation",
+          "srccontriblist": [],
+          "booktitle": "",
+          "medium": "",
+          "edition": "",
+          "publisherlocation": "",
+          "publishername": "",
+          "srcdate": "",
+          "reportnumber": "",
+          "availablefromurl": "",
+          "locationlabel": "",
+          "doccontriblist": [],
+          "docdate": "",
+          "bookname": "",
+          "chapter": "",
+          "sortpubdate": "2010/11/01 00:00",
+          "sortfirstauthor": "Tomiyama M",
+          "vernaculartitle": ""
+        }
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json; charset=UTF-8"
+    }
+  },
+  {
+    "scope": "https://eutils.ncbi.nlm.nih.gov",
+    "method": "GET",
+    "path": "/entrez/eutils/esummary.fcgi?db=pubmed&id=43143111&retmode=json",
+    "status": 200,
+    "response": {
+      "header": {
+        "type": "esummary",
+        "version": "0.3"
+      },
+      "result": {
+        "uids": [
+          "43143111"
+        ],
+        "43143111": {
+          "uid": "43143111",
+          "pubdate": "2026 Dec 5",
+          "epubdate": "2026 Dec 5",
+          "source": "J Pediatr (Rio J)",
+          "authors": [
+            {
+              "name": "Santana E Meneses JF",
+              "authtype": "Author",
+              "clusterid": ""
+            },
+            {
+              "name": "Neri D",
+              "authtype": "Author",
+              "clusterid": ""
+            },
+            {
+              "name": "Sarni ROS",
+              "authtype": "Author",
+              "clusterid": ""
+            }
+          ],
+          "lastauthor": "Sarni ROS",
+          "title": "Obesogenic environments in early life: ultra-processed foods, behavioral programming and health trajectories.",
+          "sorttitle": "obesogenic environments in early life ultra processed foods behavioral programming and health trajectories",
+          "volume": "",
+          "issue": "",
+          "pages": "101659",
+          "lang": [
+            "eng"
+          ],
+          "nlmuniqueid": "2985188R",
+          "issn": "0021-7557",
+          "essn": "1678-4782",
+          "pubtype": [
+            "Journal Article",
+            "Review"
+          ],
+          "recordstatus": "PubMed - as supplied by publisher",
+          "pubstatus": "10",
+          "articleids": [
+            {
+              "idtype": "pubmed",
+              "idtypen": 1,
+              "value": "43143111"
+            },
+            {
+              "idtype": "doi",
+              "idtypen": 3,
+              "value": "10.1016/j.jped.2026.101659"
+            },
+            {
+              "idtype": "pii",
+              "idtypen": 4,
+              "value": "S0021-7557(26)00161-0"
+            }
+          ],
+          "history": [
+            {
+              "pubstatus": "received",
+              "date": "2026/10/31 00:00"
+            },
+            {
+              "pubstatus": "accepted",
+              "date": "2026/11/03 00:00"
+            },
+            {
+              "pubstatus": "medline",
+              "date": "2026/12/06 00:00"
+            },
+            {
+              "pubstatus": "pubmed",
+              "date": "2026/12/06 00:00"
+            },
+            {
+              "pubstatus": "entrez",
+              "date": "2026/12/05 19:20"
+            }
+          ],
+          "references": [],
+          "attributes": [
+            "Has Abstract"
+          ],
+          "pmcrefcount": "",
+          "fulljournalname": "Jornal de pediatria",
+          "elocationid": "doi: 10.1016/j.jped.2026.101659",
+          "doctype": "citation",
+          "srccontriblist": [],
+          "booktitle": "",
+          "medium": "",
+          "edition": "",
+          "publisherlocation": "",
+          "publishername": "",
+          "srcdate": "",
+          "reportnumber": "",
+          "availablefromurl": "",
+          "locationlabel": "",
+          "doccontriblist": [],
+          "docdate": "",
+          "bookname": "",
+          "chapter": "",
+          "sortpubdate": "2026/12/05 00:00",
+          "sortfirstauthor": "Santana E Meneses JF",
+          "vernaculartitle": ""
+        }
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json; charset=UTF-8"
+    }
+  },
+  {
+    "scope": "https://eutils.ncbi.nlm.nih.gov",
+    "method": "GET",
+    "path": "/entrez/eutils/esummary.fcgi?db=pubmed&id=23677000&retmode=json",
+    "status": 200,
+    "response": {
+      "header": {
+        "type": "esummary",
+        "version": "0.3"
+      },
+      "result": {
+        "uids": [
+          "23677000"
+        ],
+        "23677000": {
+          "uid": "23677000",
+          "pubdate": "2012 Sep 20",
+          "epubdate": "",
+          "source": "Zhongguo Fei Ai Za Zhi",
+          "authors": [
+            {
+              "name": "Cho WC",
+              "authtype": "Author",
+              "clusterid": ""
+            }
+          ],
+          "lastauthor": "Cho WC",
+          "title": "[Targeting the signaling pathways in cancer therapy].",
+          "sorttitle": "targeting the signaling pathways in cancer therapy",
+          "volume": "15",
+          "issue": "9",
+          "pages": "C13-5",
+          "lang": [
+            "chi"
+          ],
+          "nlmuniqueid": "101126433",
+          "issn": "1009-3419",
+          "essn": "1999-6187",
+          "pubtype": [
+            "Introductory Journal Article"
+          ],
+          "recordstatus": "PubMed - indexed for MEDLINE",
+          "pubstatus": "4",
+          "articleids": [
+            {
+              "idtype": "pubmed",
+              "idtypen": 1,
+              "value": "23677000"
+            },
+            {
+              "idtype": "pmc",
+              "idtypen": 8,
+              "value": "PMC6123566"
+            },
+            {
+              "idtype": "pmcid",
+              "idtypen": 5,
+              "value": "pmc-id: PMC6123566;"
+            },
+            {
+              "idtype": "doi",
+              "idtypen": 3,
+              "value": "10.3779/j.issn.1009-3419.2012.09.10"
+            }
+          ],
+          "history": [
+            {
+              "pubstatus": "entrez",
+              "date": "2013/05/17 06:00"
+            },
+            {
+              "pubstatus": "pubmed",
+              "date": "2013/05/17 06:00"
+            },
+            {
+              "pubstatus": "medline",
+              "date": "2013/11/19 06:00"
+            },
+            {
+              "pubstatus": "pmc-release",
+              "date": "2012/09/20 00:00"
+            }
+          ],
+          "references": [],
+          "attributes": [],
+          "pmcrefcount": 20,
+          "fulljournalname": "Zhongguo fei ai za zhi = Chinese journal of lung cancer",
+          "elocationid": "doi: 10.3779/j.issn.1009-3419.2012.09.10",
+          "doctype": "citation",
+          "srccontriblist": [],
+          "booktitle": "",
+          "medium": "",
+          "edition": "",
+          "publisherlocation": "",
+          "publishername": "",
+          "srcdate": "",
+          "reportnumber": "",
+          "availablefromurl": "",
+          "locationlabel": "",
+          "doccontriblist": [],
+          "docdate": "",
+          "bookname": "",
+          "chapter": "",
+          "sortpubdate": "2012/09/20 00:00",
+          "sortfirstauthor": "Cho WC",
+          "vernaculartitle": ""
+        }
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json; charset=UTF-8"
+    }
+  },
+  {
+    "scope": "https://eutils.ncbi.nlm.nih.gov",
+    "method": "GET",
+    "path": "/entrez/eutils/esummary.fcgi?db=pubmed&id=37699694&retmode=json",
+    "status": 200,
+    "response": {
+      "header": {
+        "type": "esummary",
+        "version": "0.3"
+      },
+      "result": {
+        "uids": [
+          "37699694"
+        ],
+        "37699694": {
+          "uid": "37699694",
+          "pubdate": "2022 Nov 25",
+          "epubdate": "",
+          "source": "Sheng Wu Gong Cheng Xue Bao",
+          "authors": [
+            {
+              "name": "Li X",
+              "authtype": "Author",
+              "clusterid": ""
+            },
+            {
+              "name": "Chen J",
+              "authtype": "Author",
+              "clusterid": ""
+            },
+            {
+              "name": "Zhang D",
+              "authtype": "Author",
+              "clusterid": ""
+            },
+            {
+              "name": "Li S",
+              "authtype": "Author",
+              "clusterid": ""
+            },
+            {
+              "name": "Wang X",
+              "authtype": "Author",
+              "clusterid": ""
+            },
+            {
+              "name": "Lü J",
+              "authtype": "Author",
+              "clusterid": ""
+            },
+            {
+              "name": "Zhou J",
+              "authtype": "Author",
+              "clusterid": ""
+            },
+            {
+              "name": "Xu Z",
+              "authtype": "Author",
+              "clusterid": ""
+            },
+            {
+              "name": "Zheng P",
+              "authtype": "Author",
+              "clusterid": ""
+            },
+            {
+              "name": "Sun J",
+              "authtype": "Author",
+              "clusterid": ""
+            }
+          ],
+          "lastauthor": "Sun J",
+          "title": "[Innovation of key technologies in fermentative production of L-glutamate and industrial application].",
+          "sorttitle": "innovation of key technologies in fermentative production of l glutamate and industrial application",
+          "volume": "38",
+          "issue": "11",
+          "pages": "4343-4351",
+          "lang": [
+            "chi"
+          ],
+          "nlmuniqueid": "9426463",
+          "issn": "1000-3061",
+          "essn": "1872-2075",
+          "pubtype": [
+            "Review",
+            "English Abstract",
+            "Journal Article"
+          ],
+          "recordstatus": "PubMed - indexed for MEDLINE",
+          "pubstatus": "4",
+          "articleids": [
+            {
+              "idtype": "pubmed",
+              "idtypen": 1,
+              "value": "37699694"
+            },
+            {
+              "idtype": "doi",
+              "idtypen": 3,
+              "value": "10.13345/j.cjb.220649"
+            }
+          ],
+          "history": [
+            {
+              "pubstatus": "medline",
+              "date": "2023/09/14 06:42"
+            },
+            {
+              "pubstatus": "pubmed",
+              "date": "2023/09/13 00:42"
+            },
+            {
+              "pubstatus": "entrez",
+              "date": "2023/09/12 20:53"
+            }
+          ],
+          "references": [],
+          "attributes": [
+            "Has Abstract"
+          ],
+          "pmcrefcount": "",
+          "fulljournalname": "Sheng wu gong cheng xue bao = Chinese journal of biotechnology",
+          "elocationid": "doi: 10.13345/j.cjb.220649",
+          "doctype": "citation",
+          "srccontriblist": [],
+          "booktitle": "",
+          "medium": "",
+          "edition": "",
+          "publisherlocation": "",
+          "publishername": "",
+          "srcdate": "",
+          "reportnumber": "",
+          "availablefromurl": "",
+          "locationlabel": "",
+          "doccontriblist": [],
+          "docdate": "",
+          "bookname": "",
+          "chapter": "",
+          "sortpubdate": "2022/11/25 00:00",
+          "sortfirstauthor": "Li X",
+          "vernaculartitle": ""
+        }
+      }
+    },
+    "responseHeaders": {
+      "content-type": "application/json; charset=UTF-8"
+    }
+  }
+]

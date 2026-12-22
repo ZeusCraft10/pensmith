@@ -166,3 +166,41 @@ test('GATE-02 (audit #2): uppercase-first citekey (Smith2020) IS parsed and bloc
     'parseVerdictRows must now match an uppercase-first blocking verdict row (fail-closed)',
   );
 });
+
+// ---------------------------------------------------------------------------
+// A record that lists no one gives nothing to score: the row prints "n/a", the
+// record's author_score is null, and a record written before that (a number)
+// still reads.
+// ---------------------------------------------------------------------------
+test('GATE-02: a row whose author score is n/a is written, read back and kept apart from its reason', async () => {
+  const { renderPass1VerdictRow, parseVerdictRowDetails } = await import('../bin/lib/verify/verdict-rows.js');
+  const row = renderPass1VerdictRow('smith2008', 'OK', 1, null, 'matches the Crossref record (Crossref lists no authors to compare)');
+  assert.equal(row, '- smith2008: **OK** — titleJW=1.00, authorJW=n/a — matches the Crossref record (Crossref lists no authors to compare)');
+  const [read] = parseVerdictRowDetails(row);
+  assert.equal(read?.citekey, 'smith2008');
+  assert.equal(read?.verdict, 'OK');
+  assert.equal(read?.reason, 'matches the Crossref record (Crossref lists no authors to compare)');
+  // A number still prints as it did, and a row of today's shape still reads.
+  assert.equal(renderPass1VerdictRow('k', 'OK', 0.5, 0.25, 'r'), '- k: **OK** — titleJW=0.50, authorJW=0.25 — r');
+  assert.equal(parseVerdictRowDetails('- k: **FABRICATED** — titleJW=0.00, authorJW=0.00 — gone')[0]?.reason, 'gone');
+  // A row that holds both scores as n/a (nothing compared either way) reads too.
+  assert.equal(parseVerdictRowDetails('- k: **OK** — titleJW=n/a, authorJW=n/a — r')[0]?.reason, 'r');
+});
+
+test('GATE-02: the verification record keeps a null author score, and one written with a number still parses', async () => {
+  const { buildVerificationRecord, VerificationRecordSchema } = await import('../bin/lib/verify/verification-record.js');
+  const base = {
+    section: 1, slug: 'intro', status: 'verified' as const, checked: true, assignedSources: [],
+    pass1: [{ citekey: 'smith2008', verdict: 'OK' as const, titleJW: 1, authorJW: null, reason: 'r' }],
+  };
+  const record = buildVerificationRecord(base as never);
+  assert.equal(record.citations[0]?.author_score, null, 'a null is not turned into a 0');
+  assert.equal(record.citations[0]?.title_score, 1);
+  assert.equal(buildVerificationRecord({ ...base, pass1: [{ ...base.pass1[0]!, authorJW: 0.75 }] } as never).citations[0]?.author_score, 0.75);
+  // A record from before the score could be null.
+  const old = JSON.parse(JSON.stringify(record)) as { citations: Array<{ author_score: number | null }> };
+  old.citations[0]!.author_score = 0.5;
+  assert.equal(VerificationRecordSchema.parse(old).citations[0]?.author_score, 0.5);
+  old.citations[0]!.author_score = 'n/a' as never;
+  assert.throws(() => VerificationRecordSchema.parse(old), 'the string is only how the row prints it');
+});
