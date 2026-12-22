@@ -32,6 +32,7 @@ import { withLock } from './lock.js';
 import { loadAndMigrate, migrateValue, type Migration } from './migrations/loader.js';
 import { migrateWithReport as v1ToV2WithReport, type LeftOut } from './migrations/library/v1_to_v2.js';
 import { paperDir } from './paths.js';
+import { printableLine } from './printable.js';
 import { generateCitekey } from './citekey.js';
 import { freeCitekey, isCollisionKeyOf, itemBibtex, libraryBibtex, splitBibtex, type BibBlock } from './bibtex-write.js';
 import { libraryRis } from './ris-write.js';
@@ -590,20 +591,15 @@ export class MacroConflictError extends Error {
   }
 }
 
-/** A text that came from outside as one printable line: no control or format character, one space for each run of white space. */
-function plainLine(t: string): string {
-  return t.replace(/\p{Cf}/gu, '').replace(/[\p{Cc}\s]+/gu, ' ').trim();
-}
-
 /** An import refused because the file gives one key to two works. */
 export class DuplicateKeyError extends Error {
   constructor(file: string, key: string, first: string, second: string) {
     const shown = (t: string): string => {
-      const line = plainLine(t);
+      const line = printableLine(t);
       return line === '' ? '(no title)' : `"${line}"`;
     };
     super(
-      `${plainLine(file)} uses the key ${plainLine(key)} for two works (${shown(first)} and ${shown(second)}); ` +
+      `${printableLine(file)} uses the key ${printableLine(key)} for two works (${shown(first)} and ${shown(second)}); ` +
         'a draft that cites it could not say which one it means. Give one of them another key and import again',
     );
     this.name = 'DuplicateKeyError';

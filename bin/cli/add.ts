@@ -48,6 +48,7 @@ import { parseSectionNumber, sectionSlugOrWhy } from '../lib/section-slug.js';
 import { readOutline } from '../lib/outline-read.js';
 import { fetchFollowingRedirects, type HttpResponse } from '../lib/http.js';
 import { isOfflineMode } from '../lib/network-mode.js';
+import { printable, printableLine } from '../lib/printable.js';
 import { DuplicateKeyError, importBibliography, importCslJson, MacroConflictError, mergeCandidates, updateLibrary, type ImportResult } from '../lib/library.js';
 import { hydrateArxiv, hydrateDoi, hydrateFromPage, hydrateFromText, type Hydration } from '../lib/source-hydrate.js';
 import { crossCheckRetractions } from '../lib/sources/retraction-cross-check.js';
@@ -55,6 +56,16 @@ import { crossCheckRetractions } from '../lib/sources/retraction-cross-check.js'
 /** True for an http(s) URL — a URL ending in .pdf must not be read as a local file. */
 function isHttpUrl(s: string): boolean {
   return /^https?:\/\//i.test(s.trim());
+}
+
+/**
+ * Everything add prints goes through here. A line holds words from outside: a
+ * page's title, a registry's record, the names in a file, an error that quotes
+ * them. None of it may write to the terminal or hold words nobody sees, and a
+ * line printed any other way would skip that.
+ */
+function say(stream: NodeJS.WriteStream, text: string): void {
+  stream.write(printable(text, Infinity));
 }
 
 /**
@@ -73,7 +84,8 @@ function addedResult(keys: string[]): { ok: true; citekey: string } | { ok: true
 
 /** Refusal for a source that needs the network while offline / --dry-run. */
 function reportOffline(what: string): { ok: false } {
-  process.stderr.write(
+  say(
+    process.stderr,
     `pensmith add: ${what} requires network access and is disabled in ` +
     `offline / --dry-run mode. Source NOT added.\n`,
   );
@@ -133,7 +145,7 @@ async function ingest(source: string): Promise<Ingested> {
     try {
       bytes = await readFileGuarded(local);
     } catch (e) {
-      process.stderr.write(`pensmith add: could not read local ${ext === '.pdf' ? 'PDF' : 'file'} "${source}": ${(e as Error).message}\n`);
+      say(process.stderr, `pensmith add: could not read local ${ext === '.pdf' ? 'PDF' : 'file'} "${source}": ${(e as Error).message}\n`);
       return { kind: 'refused', result: refuse() };
     }
     if (ext === '.bib') return { kind: 'bibtex', text: bytes.toString('utf8'), file: source };
@@ -145,13 +157,13 @@ async function ingest(source: string): Promise<Ingested> {
       } catch {
         // reported below
       }
-      process.stderr.write(`pensmith add: "${source}" is not a CSL-JSON list of items. Source NOT added.\n`);
+      say(process.stderr, `pensmith add: "${source}" is not a CSL-JSON list of items. Source NOT added.\n`);
       return { kind: 'refused', result: refuse() };
     }
     try {
       return await fromPdf(bytes, source);
     } catch (e) {
-      process.stderr.write(`pensmith add: could not read local PDF "${source}": ${(e as Error).message}\n`);
+      say(process.stderr, `pensmith add: could not read local PDF "${source}": ${(e as Error).message}\n`);
       return { kind: 'refused', result: refuse() };
     }
   }
@@ -244,19 +256,20 @@ export const addCommand = defineCommand({
     if (ing.kind === 'work') {
       const h = ing.hydration;
       if (h.kind === 'mismatch') {
-        process.stdout.write(
-          `pensmith add: the registry answered ${h.requested} with a different work (${h.returned}). ` +
-          `Source NOT added. If ${h.returned} is the work you meant, add that DOI directly.\n`,
+        say(
+          process.stdout,
+          `pensmith add: the registry answered ${h.requested} with a different work (${printableLine(h.returned)}). ` +
+          `Source NOT added. If ${printableLine(h.returned)} is the work you meant, add that DOI directly.\n`,
         );
         return refuse();
       }
       if (h.kind === 'none') {
-        process.stdout.write(`pensmith add: could not hydrate "${source}": ${h.reason}. Source NOT added.\n`);
+        say(process.stdout, `pensmith add: could not hydrate "${source}": ${h.reason}. Source NOT added.\n`);
         return refuse();
       }
       result = await storeWork(paperRoot, { ...ing, hydration: h });
       if (result.works[0]?.status === 'added') {
-        process.stdout.write(`pensmith add: found ${h.candidate.title} through ${h.via}.\n`);
+        say(process.stdout, `pensmith add: found ${printableLine(h.candidate.title)} through ${h.via}.\n`);
       }
     } else {
       try {
@@ -265,32 +278,35 @@ export const addCommand = defineCommand({
       } catch (e) {
         if (e instanceof PaperLinkError) throw e;
         if (e instanceof DuplicateKeyError) {
-          process.stderr.write(`pensmith add: ${e.message}. Nothing added.\n`);
+          say(process.stderr, `pensmith add: ${e.message}. Nothing added.\n`);
           return refuse();
         }
-        process.stdout.write(
+        say(
+          process.stdout,
           e instanceof MacroConflictError
-            ? `pensmith add: ${e.message}. Nothing added.\n`
-            : `pensmith add: could not read "${source}": ${(e as Error).message}. Nothing added.\n`,
+            ? `pensmith add: ${printableLine(e.message)}. Nothing added.\n`
+            : `pensmith add: could not read "${source}": ${printableLine((e as Error).message)}. Nothing added.\n`,
         );
         return refuse();
       }
       if (result.works.length === 0) {
-        process.stdout.write(`pensmith add: "${source}" has no entries. Nothing added.\n`);
+        say(process.stdout, `pensmith add: "${source}" has no entries. Nothing added.\n`);
         return refuse();
       }
     }
 
     // (2) Say what happened to each work, by the key it is filed under.
     for (const w of result.works) {
-      process.stdout.write(
+      say(
+        process.stdout,
         w.status === 'added'
           ? `pensmith add: added ${w.citekey}.\n`
-          : `pensmith add: "${w.title}" is already in the library as ${w.citekey}; nothing added.\n`,
+          : `pensmith add: "${printableLine(w.title)}" is already in the library as ${w.citekey}; nothing added.\n`,
       );
     }
     for (const key of result.unidentified) {
-      process.stderr.write(
+      say(
+        process.stderr,
         `pensmith add: WARN — ${key} has no DOI, arXiv ID or PubMed ID of its own, nor, as a whole book, an ISBN ` +
         `(a chapter's ISBN is its book's); verify cannot confirm it and will block it as UNRESOLVED.\n`,
       );
@@ -315,7 +331,8 @@ export const addCommand = defineCommand({
         // A path with spaces or shell characters is quoted, so the command runs as printed.
         const source = String(args.source);
         const shown = /^[\w@%+=:,./-]+$/.test(source) ? source : JSON.stringify(source);
-        process.stdout.write(
+        say(
+          process.stdout,
           `pensmith add: not remapped onto any section. To have sections cite it, run ` +
           `\`pensmith add ${shown} --remap\` (add \`--section <N>\` for one section); the source is not added twice.\n`,
         );
@@ -331,7 +348,7 @@ export const addCommand = defineCommand({
       // remaps every section, by design.
       if (secRaw !== undefined) {
         const unresolved = (why: string): ReturnType<typeof addedResult> => {
-          process.stdout.write(`pensmith add: --section ${String(secRaw)}: ${why}. No sections remapped.\n`);
+          say(process.stdout, `pensmith add: --section ${String(secRaw)}: ${why}. No sections remapped.\n`);
           return addedResult(keys);
         };
         const n = parseSectionNumber(secRaw);
@@ -341,7 +358,7 @@ export const addCommand = defineCommand({
         only = { n, slug: found.slug };
       }
       const count = await remapSections(paperRoot, keys, only);
-      process.stdout.write(`pensmith add: remapped ${keys.join(', ')} onto ${count} section(s) (assigned_sources only).\n`);
+      say(process.stdout, `pensmith add: remapped ${keys.join(', ')} onto ${count} section(s) (assigned_sources only).\n`);
     }
 
     return addedResult(keys);
