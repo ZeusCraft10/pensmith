@@ -36,10 +36,11 @@ import { printableLine } from './printable.js';
 import { generateCitekey } from './citekey.js';
 import { freeCitekey, isCollisionKeyOf, itemBibtex, libraryBibtex, splitBibtex, type BibBlock } from './bibtex-write.js';
 import { libraryRis } from './ris-write.js';
-import { candidateFamilies, candidateKeys, identityKeys, itemFamilies, itemFromBibEntry, itemFromCandidate, itemIdentities, itemKeys, printsInvalidDoi, type Keys } from './library-item.js';
+import { candidateFamilies, candidateKeys, identityKeys, itemFamilies, itemFromBibEntry, itemFromCandidate, itemIdentities, itemKeys, type Keys } from './library-item.js';
 import { arxivFromLink, bareArxivId } from './doi.js';
 import { escapeRe } from './citation-grammar.js';
 import { parseBibForPass1, type Bib } from './verify/pass1.js';
+import { workIdentifiers } from './verify/resolve.js';
 import { sameWholeTitle } from './verify/work-match.js';
 import { canonicalJson } from './verify/verification-record.js';
 import { isRegistryRecord, printSameDoi, withRegistryFields } from './sources/registry-fields.js';
@@ -509,11 +510,15 @@ export interface ImportResult {
   invalidDoi: string[];
 }
 
-/** Record `item` in `result` when no identifier names it, and whether the DOI it prints is the reason. */
+/**
+ * Record `item` in `result` when no identifier names it, and whether the DOI it
+ * prints is the reason. A DOI that fails to normalize is read as Pass 1 reads it
+ * (workIdentifiers): an identifier that is wrong (MIS-CITED), not one that is missing.
+ */
 function noteIfUnidentified(result: ImportResult, item: LibraryItem): void {
   if (itemIdentities(item).length > 0) return;
   result.unidentified.push(item.id);
-  if (printsInvalidDoi(item)) result.invalidDoi.push(item.id);
+  if (workIdentifiers({ DOI: item.DOI, URL: item.URL }).some((id) => id.kind === 'doi' && id.value === null)) result.invalidDoi.push(item.id);
 }
 
 /** The library's entries by identity key, for an import to find the work an entry names. */
