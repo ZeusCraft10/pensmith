@@ -49,7 +49,7 @@ import { fetchFollowingRedirects, type HttpResponse } from '../lib/http.js';
 import { isOfflineMode } from '../lib/network-mode.js';
 import { holdsNonText, printable, printableLine } from '../lib/printable.js';
 import { classifySource } from '../lib/source-kind.js';
-import { DuplicateKeyError, importBibliography, importCslJson, MacroConflictError, mergeCandidates, updateLibrary, type ImportResult } from '../lib/library.js';
+import { DuplicateKeyError, importBibliography, importCslJson, LibraryShapeError, MacroConflictError, mergeCandidates, updateLibrary, type ImportResult } from '../lib/library.js';
 import { hydrateArxiv, hydrateDoi, hydrateFromPage, hydrateFromText, type Hydration } from '../lib/source-hydrate.js';
 import { crossCheckRetractions } from '../lib/sources/retraction-cross-check.js';
 
@@ -110,6 +110,18 @@ function refuse(): { ok: false } {
 /** The command's result: the key a source is filed under, or each key of an imported file. */
 function addedResult(keys: string[]): { ok: true; citekey: string } | { ok: true; citekeys: string[] } {
   return keys.length === 1 ? { ok: true, citekey: keys[0]! } : { ok: true, citekeys: keys };
+}
+
+/**
+ * The refusal for a store that stopped for a reason the person can act on (a
+ * key the file gives to two works, an item whose field has a shape the library
+ * cannot hold), or null for any other error. Nothing has been written then.
+ */
+function refusedStore(e: unknown): { ok: false } | null {
+  if (e instanceof PaperLinkError) throw e;
+  if (!(e instanceof DuplicateKeyError || e instanceof LibraryShapeError)) return null;
+  say(process.stderr, `pensmith add: ${e.message}. Nothing added.\n`);
+  return refuse();
 }
 
 /** Refusal for a source that needs the network while offline / --dry-run. */
@@ -306,7 +318,13 @@ export const addCommand = defineCommand({
       if (h.kind === 'none') {
         return refuseNaming(process.stdout, source, `pensmith add: could not hydrate ${quoted(source)}: ${h.reason}. Source NOT added.\n`);
       }
-      result = await storeWork(paperRoot, { ...ing, hydration: h });
+      try {
+        result = await storeWork(paperRoot, { ...ing, hydration: h });
+      } catch (e) {
+        const refused = refusedStore(e);
+        if (refused) return refused;
+        throw e;
+      }
       if (result.works[0]?.status === 'added') {
         say(process.stdout, `pensmith add: found ${printableLine(h.candidate.title)} through ${h.via}.\n`);
       }
@@ -315,11 +333,8 @@ export const addCommand = defineCommand({
         result = await updateLibrary(paperRoot, (lib, at) =>
           ing.kind === 'bibtex' ? importBibliography(lib, ing.text, at, ing.file) : importCslJson(lib, ing.items, at, ing.file));
       } catch (e) {
-        if (e instanceof PaperLinkError) throw e;
-        if (e instanceof DuplicateKeyError) {
-          say(process.stderr, `pensmith add: ${e.message}. Nothing added.\n`);
-          return refuse();
-        }
+        const refused = refusedStore(e);
+        if (refused) return refused;
         // A macro's message is built of pieces already cut, so it is shown whole: the advice that
         // ends it is never cut. A parser's message keeps its lines, since its code frame points at
         // the place it stopped.

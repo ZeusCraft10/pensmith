@@ -27,6 +27,7 @@
 
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import type { ZodIssue } from 'zod';
 import { atomicWriteFile, readFileGuarded, readFileOrNullSync } from './atomic-write.js';
 import { withLock } from './lock.js';
 import { loadAndMigrate, migrateValue, type Migration } from './migrations/loader.js';
@@ -209,7 +210,7 @@ export async function updateLibrary<T>(root: string, fn: (lib: Library, at: stri
     const bibText = existsSync(bibPath) ? await readFileGuarded(bibPath, 'utf8') : '';
     await readInBibliography(lib, bibText, at);
     const result = await fn(lib, at);
-    const valid = LibrarySchema.parse(lib);
+    const valid = validLibrary(lib);
     // LIBRARY.json first: if the views are not written, the next write
     // writes them from it.
     await atomicWriteFile(file, JSON.stringify(valid, null, 2) + '\n');
@@ -224,6 +225,48 @@ export async function updateLibrary<T>(root: string, fn: (lib: Library, at: stri
     }
     return result;
   });
+}
+
+/** An item the library cannot hold, because one of its fields has a shape the schema refuses. */
+export class LibraryShapeError extends Error {
+  constructor(readonly key: string, readonly field: string, problem: string) {
+    super(`could not store ${printableLine(key)}: its ${printableLine(field)} is ${problem}`);
+    this.name = 'LibraryShapeError';
+  }
+}
+
+const SCHEMA_KINDS: Readonly<Record<string, string>> = {
+  string: 'text', array: 'a list', object: 'a record', number: 'a number', boolean: 'true or false', null: 'null',
+};
+
+/** What a schema issue says about the value, in a few words: "a list, not text", "empty". */
+function problemOf(issue: ZodIssue): string {
+  if (issue.code === 'invalid_type') {
+    return issue.received === 'undefined'
+      ? 'missing'
+      : `${SCHEMA_KINDS[issue.received] ?? issue.received}, not ${SCHEMA_KINDS[issue.expected] ?? issue.expected}`;
+  }
+  if (issue.code === 'too_small' && issue.type === 'string') return 'empty';
+  return printableLine(issue.message);
+}
+
+/**
+ * The schema's first complaint about the item `key`, as a LibraryShapeError
+ * that names the field, where `path` (the issue's, from the item on) reaches
+ * one. An issue about the item as a whole names no field, so it stays as it is.
+ */
+function shapeError(key: string, issue: ZodIssue, path: ReadonlyArray<string | number>): LibraryShapeError | null {
+  return path.length === 0 ? null : new LibraryShapeError(key, path.join('.'), problemOf(issue));
+}
+
+/** `lib` as the schema holds it; an item with a field of the wrong shape throws LibraryShapeError, naming it. */
+function validLibrary(lib: Library): Library {
+  const parsed = LibrarySchema.safeParse(lib);
+  if (parsed.success) return parsed.data;
+  const issue = parsed.error.issues[0];
+  const [head, index, ...path] = issue?.path ?? [];
+  const item = head === 'entries' && typeof index === 'number' ? lib.entries[index] : undefined;
+  throw (issue && item ? shapeError(item.id, issue, path) : null) ?? parsed.error;
 }
 
 /** Every key a new work may not be given, lowercased: the library's, and those it retired. */
@@ -857,7 +900,7 @@ export function importCslJson(lib: Library, items: unknown[], at: string, file: 
     // ("https://arxiv.org/abs/1706.03762 (preprint)"): the link ends at the first space.
     const arxivLink = /arxiv\.org\/(?:abs|pdf)\/[^\s?#]+/i.exec(str('URL') ?? '')?.[0] ?? '';
     const arxiv = bareArxivId(arxivFromLink(arxivLink)) ?? bareArxivId(str('number') ?? '');
-    const item = LibraryItemSchema.parse({
+    const parsed = LibraryItemSchema.safeParse({
       ...fields,
       id: key,
       type: str('type') ?? 'document',
@@ -869,6 +912,11 @@ export function importCslJson(lib: Library, items: unknown[], at: string, file: 
         added_at: at,
       },
     });
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      throw (issue ? shapeError(key, issue, issue.path) : null) ?? parsed.error;
+    }
+    const item = parsed.data;
     noteIfUnidentified(result, item);
     result.works.push(placeImported(lib, item, taken, index));
   }
