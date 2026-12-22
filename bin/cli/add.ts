@@ -231,7 +231,7 @@ async function storeWork(root: string, ing: Extract<Ingested, { kind: 'work' }> 
         item.custom.local_text = rel;
       }
     }
-    return { works: r.works, unidentified: [] };
+    return { works: r.works, unidentified: [], invalidDoi: [] };
   });
 }
 
@@ -346,10 +346,13 @@ export const addCommand = defineCommand({
       );
     }
     for (const key of result.unidentified) {
+      // The DOI is not printed back: with its invisible character cut it would read as a valid one.
       say(
         process.stderr,
-        `pensmith add: WARN — ${printableLine(key)} has no DOI, arXiv ID or PubMed ID of its own, nor, as a whole book, an ISBN ` +
-        `(a chapter's ISBN is its book's); verify cannot confirm it and will block it as UNRESOLVED.\n`,
+        result.invalidDoi.includes(key)
+          ? `pensmith add: WARN — ${printableLine(key)} prints a DOI that is not valid; verify cannot look it up and will block it as MIS-CITED until the DOI is corrected.\n`
+          : `pensmith add: WARN — ${printableLine(key)} has no DOI, arXiv ID or PubMed ID of its own, nor, as a whole book, an ISBN ` +
+            `(a chapter's ISBN is its book's); verify cannot confirm it and will block it as UNRESOLVED.\n`,
       );
     }
     const keys = [...new Set(result.works.map((w) => w.citekey))];

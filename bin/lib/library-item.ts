@@ -156,6 +156,16 @@ export function itemIdentities(item: LibraryItem): string[] {
   return itemKeys(item).all;
 }
 
+/**
+ * Whether `item` prints a DOI that is none: its DOI field, or else the one a
+ * doi.org link in its URL names, where normalizeDoi refuses it. Pass 1 reads
+ * that as an identifier that is wrong (MIS-CITED), not one that is missing.
+ */
+export function printsInvalidDoi(item: LibraryItem): boolean {
+  const typed = (item.DOI ?? '').trim() || doiFromLink(item.URL ?? '');
+  return typed !== '' && normalizeDoi(typed) === null;
+}
+
 /** A family name reduced to what two spellings of it share: no case, marks, spaces or punctuation. */
 const foldFamily = (t: string): string => t.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 

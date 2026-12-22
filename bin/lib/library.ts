@@ -36,7 +36,7 @@ import { printableLine } from './printable.js';
 import { generateCitekey } from './citekey.js';
 import { freeCitekey, isCollisionKeyOf, itemBibtex, libraryBibtex, splitBibtex, type BibBlock } from './bibtex-write.js';
 import { libraryRis } from './ris-write.js';
-import { candidateFamilies, candidateKeys, identityKeys, itemFamilies, itemFromBibEntry, itemFromCandidate, itemIdentities, itemKeys, type Keys } from './library-item.js';
+import { candidateFamilies, candidateKeys, identityKeys, itemFamilies, itemFromBibEntry, itemFromCandidate, itemIdentities, itemKeys, printsInvalidDoi, type Keys } from './library-item.js';
 import { arxivFromLink, bareArxivId } from './doi.js';
 import { escapeRe } from './citation-grammar.js';
 import { parseBibForPass1, type Bib } from './verify/pass1.js';
@@ -505,6 +505,15 @@ export interface ImportResult {
    * own (a chapter's ISBN is its book's): verify can never confirm them.
    */
   unidentified: string[];
+  /** The keys among `unidentified` whose entry prints a DOI that is not valid: verify blocks them as wrong, not as missing an identifier. */
+  invalidDoi: string[];
+}
+
+/** Record `item` in `result` when no identifier names it, and whether the DOI it prints is the reason. */
+function noteIfUnidentified(result: ImportResult, item: LibraryItem): void {
+  if (itemIdentities(item).length > 0) return;
+  result.unidentified.push(item.id);
+  if (printsInvalidDoi(item)) result.invalidDoi.push(item.id);
 }
 
 /** The library's entries by identity key, for an import to find the work an entry names. */
@@ -763,9 +772,9 @@ export async function importBibliography(lib: Library, rawText: string, at: stri
   lib.bibtex_preamble.push(...newMacros);
   const taken = takenKeys(lib);
   const index = identityIndex(lib);
-  const result: ImportResult = { works: [], unidentified: [] };
+  const result: ImportResult = { works: [], unidentified: [], invalidDoi: [] };
   for (const item of items) {
-    if (itemIdentities(item).length === 0) result.unidentified.push(item.id);
+    noteIfUnidentified(result, item);
     result.works.push(placeImported(lib, item, taken, index));
   }
   return result;
@@ -825,7 +834,7 @@ function normalizedCsl(raw: Record<string, unknown>): Record<string, unknown> {
 export function importCslJson(lib: Library, items: unknown[], at: string, file: string): ImportResult {
   const taken = takenKeys(lib);
   const index = identityIndex(lib);
-  const result: ImportResult = { works: [], unidentified: [] };
+  const result: ImportResult = { works: [], unidentified: [], invalidDoi: [] };
   for (const raw of items) {
     if (!raw || typeof raw !== 'object') continue;
     const csl = normalizedCsl(raw as Record<string, unknown>);
@@ -860,7 +869,7 @@ export function importCslJson(lib: Library, items: unknown[], at: string, file: 
         added_at: at,
       },
     });
-    if (itemIdentities(item).length === 0) result.unidentified.push(key);
+    noteIfUnidentified(result, item);
     result.works.push(placeImported(lib, item, taken, index));
   }
   return result;

@@ -18,6 +18,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { cli } from './lib/export-fixture.js';
+import { citationVerdicts, citingDraft, verifySection } from './lib/verify-cli.js';
 
 const BYO_PDF = fileURLToPath(new URL('./fixtures/pdf/byo-text.pdf', import.meta.url));
 
@@ -426,6 +427,35 @@ test('add <file.bib> imports its entries by identifier, as they are written', ()
   assert.ok(bib.includes(KEPT_BIB.split('\n\n')[0]!.trim()), 'the work that held the key keeps it');
 });
 
+/** The line of add's output that names `key` as a work verify cannot confirm. */
+const warningFor = (out: string, key: string): string => out.split('\n').find((l) => l.includes('WARN') && l.includes(` ${key} `)) ?? '';
+
+test('add <file.bib>: an entry whose DOI is not valid is warned about as that, and verify blocks it as MIS-CITED, not as one with no identifier', () => {
+  const root = project();
+  const imported = join(root, 'refs.bib');
+  // The same typo three ways: a zero-width space inside the DOI in its own field, and as the DOI of a doi.org link.
+  writeFileSync(
+    imported,
+    '@article{inField,\n  title = {Attention is all you need},\n  author = {Vaswani, Ashish},\n  year = {2017},\n  doi = {10.1109/mcse.2011.\u200b37}\n}\n\n' +
+      '@article{inLink,\n  title = {Measured measurement},\n  author = {Aspelmeyer, Markus},\n  year = {2009},\n  url = {https://doi.org/10.1038/nphys\u200b1170}\n}\n\n' +
+      '@article{noDoi,\n  title = {A work with no identifier},\n  author = {Roe, Jane},\n  year = {2020}\n}\n',
+  );
+  const r = cli(root, ['add', imported, '--yolo']);
+  assert.equal(r.status, 0, r.out);
+  for (const key of ['inField', 'inLink']) {
+    const line = warningFor(r.out, key);
+    assert.match(line, /prints a DOI that is not valid/, `${key}: ${r.out}`);
+    assert.match(line, /will block (?:it|the entry) as MIS-CITED/, line);
+    assert.doesNotMatch(line, /has no DOI|UNRESOLVED/, line);
+  }
+  // An entry that prints no identifier at all still says it has none, and that verify blocks it as UNRESOLVED.
+  assert.match(warningFor(r.out, 'noDoi'), /has no DOI, arXiv ID or PubMed ID of its own[^\n]*will block it as UNRESOLVED/, r.out);
+  // What the warning says verify does is what verify does with the bibliography add wrote.
+  const bib = bibOf(root);
+  const verdicts = citationVerdicts(verifySection(citingDraft(['inField', 'inLink', 'noDoi']), bib).record);
+  assert.deepEqual(verdicts, { inField: 'MIS-CITED', inLink: 'MIS-CITED', noDoi: 'UNRESOLVED' });
+});
+
 // Zotero's own CSL-JSON export names each item by its URI, which BibTeX
 // cannot use as a key.
 const ZOTERO_ITEM = {
@@ -462,6 +492,19 @@ test('add <file.json> files a Zotero export under the key its bibliography entry
   const again = cli(root, ['add', '10.1038/nphys1170', '--yolo']);
   assert.equal(again.status, 0, again.out);
   assert.match(again.out, /already in the library as aspelmeyer2009;/, again.out);
+});
+
+test('add <file.json>: an item whose DOI is not valid is warned about as that, and verify blocks it as MIS-CITED', () => {
+  const root = project();
+  const file = join(root, 'refs.json');
+  writeFileSync(file, JSON.stringify([{ ...ZOTERO_ITEM, id: 'inJson', DOI: '10.1038/nphys\u200b1170' }]));
+  const r = cli(root, ['add', file, '--yolo']);
+  assert.equal(r.status, 0, r.out);
+  const line = warningFor(r.out, 'inJson');
+  assert.match(line, /prints a DOI that is not valid/, r.out);
+  assert.match(line, /will block (?:it|the entry) as MIS-CITED/, line);
+  assert.doesNotMatch(line, /has no DOI|UNRESOLVED/, line);
+  assert.deepEqual(citationVerdicts(verifySection(citingDraft(['inJson']), bibOf(root)).record), { inJson: 'MIS-CITED' });
 });
 
 test('add <file.json> reads number variables given as numbers and names with an empty part', () => {
