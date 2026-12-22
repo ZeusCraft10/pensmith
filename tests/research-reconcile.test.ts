@@ -387,10 +387,12 @@ test('a warning names a DOI without a control, format or bidirectional character
     names: [{ family: 'Roe', given: 'J.' }], year: 2025, retracted: false, last_verified: '2026-12-21T00:00:00.000Z', citekey: 'roe2025', raw: {}, ...over,
   });
   // The DOI as a source typed it holds a right-to-left override, which would reorder the text after it in a terminal
-  // (research's merge refuses such a DOI, but `revise --research` hands its hits to reconcile as they came).
+  // (research's merge refuses such a DOI, but `revise --research` hands its hits to reconcile as they came). A DOI that
+  // holds a direction character is no DOI, so the warning calls it malformed and prints none of it.
   const [bidi] = await reconcileWithRegistry([at({ doi: '10.0000/pensmith-bidi\u202etest\u2066' })]);
   assert.doesNotMatch(bidi!.warning ?? '', /[\u202a-\u202e\u2066-\u2069\u200e\u200f]/, 'no bidirectional character is printed');
-  assert.match(bidi!.warning ?? '', /10\.0000\/pensmith-biditest/, bidi!.warning);
+  assert.doesNotMatch(bidi!.warning ?? '', /pensmith-bidi/, bidi!.warning);
+  assert.match(bidi!.warning ?? '', /a malformed DOI/, bidi!.warning);
 
   // A DOI that is none: the work is kept under its PubMed ID and the warning does not call it "DOI a malformed DOI".
   const kept = await researched([at({ doi: 'not-a-doi' })]);
@@ -407,6 +409,28 @@ test('a warning names a DOI without a control, format or bidirectional character
   assert.equal(only!.work, null);
   assert.match(only!.warning ?? '', /its only identifier is a malformed DOI/, only!.warning);
   assert.doesNotMatch(only!.warning ?? '', /DOI a malformed DOI/, only!.warning);
+});
+
+test('a DOI that is not well formed is said to be one, and no registry is said to hold or lack it', async () => {
+  // A zero-width space inside the DOI: normalizeDoi refuses it, so no registry is asked and none can have said anything.
+  const work = (over: Partial<SourceCandidate>): SourceCandidate => ({
+    source: 'pubmed', id: '40000004', pmid: '40000004', title: 'A study of invisible characters.', authors: ['Roe, J.'],
+    names: [{ family: 'Roe', given: 'J.' }], year: 2025, retracted: false, last_verified: '2026-12-21T00:00:00.000Z', citekey: 'roe2025', raw: {},
+    doi: '10.1234/a\u200bbc', ...over,
+  });
+  const [only] = await reconcileWithRegistry([work({ source: 'openalex', id: 'W6', pmid: undefined })]);
+  assert.equal(only!.work, null, 'a work whose only identifier is that DOI is still left out');
+  const [kept] = await reconcileWithRegistry([work({})]);
+  assert.ok(kept!.work, 'a work with a PubMed ID is still kept');
+  assert.equal(kept!.work!.doi, undefined, 'the DOI is still not printed');
+  for (const r of [only!, kept!]) {
+    const warning = r.warning ?? '';
+    assert.match(warning, /a malformed DOI/, warning);
+    assert.match(warning, /no registry was asked/, warning);
+    assert.doesNotMatch(warning, /holds? it|has no record|have no record/, 'nothing was asked, so no registry can have no record of it: ' + warning);
+    assert.doesNotMatch(warning, /[\p{Cc}\p{Cf}]/u, 'the invisible character is not printed');
+  }
+  assert.match(kept!.warning ?? '', /it is not well formed, so no registry was asked\. The work is kept under its PubMed ID\./);
 });
 
 /**

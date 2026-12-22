@@ -156,9 +156,13 @@ async function reconcileOne(work: SourceCandidate): Promise<Reconciled> {
       };
     case 'not_found':
     case 'no_metadata': {
-      const why = answer.kind === 'not_found'
-        ? (answer.registries.length > 0 ? `${registryList(answer.registries)} ${answer.registries.length > 1 ? 'have' : 'has'} no record of it` : 'no registry holds it')
-        : `it is registered, but its agency offers no metadata pensmith can read`;
+      // A DOI that does not normalize (resolveId's `invalid`) was asked of no registry, so none can hold or lack it.
+      const malformed = answer.kind === 'not_found' && answer.invalid !== undefined;
+      const why = malformed
+        ? 'it is not well formed, so no registry was asked'
+        : answer.kind === 'not_found'
+          ? (answer.registries.length > 0 ? `${registryList(answer.registries)} ${answer.registries.length > 1 ? 'have' : 'has'} no record of it` : 'no registry holds it')
+          : `it is registered, but its agency offers no metadata pensmith can read`;
       const kept = otherIdentifier(work);
       if (kept) {
         const stored = withDoiOnlyKnown(work);
@@ -174,7 +178,9 @@ async function reconcileOne(work: SourceCandidate): Promise<Reconciled> {
       }
       return {
         work: null,
-        warning: `a work ${work.source} found was left out: its only identifier is ${shown}, and ${why}, so nothing could verify it.`,
+        warning: malformed
+          ? `a work ${work.source} found was left out: its only identifier is ${shown}, so no registry was asked and nothing could verify it.`
+          : `a work ${work.source} found was left out: its only identifier is ${shown}, and ${why}, so nothing could verify it.`,
       };
     }
   }
