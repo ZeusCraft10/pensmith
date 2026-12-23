@@ -170,7 +170,7 @@ const NAME_INITIAL_ONLY = /^\p{Lu}\.$/u;
 // not recognised.
 const RE_ID_LABELLED = new RegExp(
   String.raw`(?<=(?<![\p{L}\p{N}_])(?:student|ID|passport|NHS)(?:[ ](?:number|no\.?|num\.?))?(?:[ ]?[:#][ ]?|[ ]))` +
-    String.raw`(?:(?=[A-Z0-9]{0,11}\d)[A-Z0-9]{6,12}(?![A-Z0-9])|\d{3,4}(?:[ -]\d{3,4}){1,3}(?!\d))`,
+    String.raw`(?:(?=[A-Z\d]{0,11}\d)[A-Z\d]{6,12}(?![A-Z\d])|\d{3,4}(?:[ -]\d{3,4}){1,3}(?!\d))`,
   'giu',
 );
 
