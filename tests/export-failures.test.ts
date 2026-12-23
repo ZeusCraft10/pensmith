@@ -14,16 +14,16 @@ import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
-import { ExportError, exportProblem } from '../bin/lib/exporter.js';
+import { ExportError, exportProblem, runExportPandoc, TexUnsetCharacterError } from '../bin/lib/exporter.js';
 import { compiledPaper, fakePandocPath, pathWithoutPandoc, runCli, stagingFolders } from './lib/export-fixture.js';
 
 const BIB = '@article{zeta2020, author = {Zeta, Zed}, title = {Tidal Sediment Transport}, journal = {J}, year = {2020}, doi = {10.1000/zeta}}\n';
 
-async function paper(draft = 'Barrages trap sediment [@zeta2020].\n'): Promise<string> {
+async function paper(draft = 'Barrages trap sediment [@zeta2020].\n', title = 'Introduction'): Promise<string> {
   return compiledPaper({
     title: 'Tidal Barrages',
     bib: BIB,
-    sections: [{ slug: 'intro', title: 'Introduction', draft, sources: ['zeta2020'] }],
+    sections: [{ slug: 'intro', title, draft, sources: ['zeta2020'] }],
   });
 }
 
@@ -173,6 +173,58 @@ test('done --format pdf: a character pdflatex cannot set is a refusal (exit 2) t
   assert.doesNotMatch(r.stdout, /Pandoc failed \(exit/);
   assert.deepEqual(exportDir(root), []);
   assert.deepEqual(stagingFolders(root), [], 'no staging folder is left');
+});
+
+// The section a refusal names is the one compile and Pandoc read the line in:
+// a `##` line in a code block is no heading, a line over `-----` is one, and
+// a `#` that is part of the title (`C#`) stays in it. A `##` with no title
+// names nothing, so the section before it is named.
+const SECTION_CASES: ReadonlyArray<readonly [form: string, title: string, draft: string, named: string]> = [
+  ['a `##` line in a code block is no section', 'Introduction', 'Barrages trap sediment [@zeta2020].\n\n```text\n## fake\n```\n\nThe result held at p ≤ 0.05.\n', 'Introduction'],
+  ['a line over dashes is a section', 'Introduction', 'Barrages trap sediment [@zeta2020].\n\nMethods\n-------\n\nThe result held at p ≤ 0.05.\n', 'Methods'],
+  ['a `##` with no title names no section', 'Introduction', 'Barrages trap sediment [@zeta2020].\n\n##\n\nThe result held at p ≤ 0.05.\n', 'Introduction'],
+  ['a # that is part of the title stays in it', 'C#', SYMBOL_DRAFT, 'C#'],
+  ['a long title is named whole', 'Alpha '.repeat(23).trim(), SYMBOL_DRAFT, 'Alpha '.repeat(23).trim()],
+  ['a title keeps its own spacing', 'Two  spaces', SYMBOL_DRAFT, 'Two  spaces'],
+];
+
+for (const [form, title, draft, named] of SECTION_CASES) {
+  test(`done --format pdf: the section an unset character stands in is named as compile reads it: ${form}`, { skip: !POSIX }, async () => {
+    const root = await paper(draft, title);
+    const r = pdfDone(root, UNSET_LEQ);
+    assert.equal(r.status, 2, `stdout=${r.stdout}\nstderr=${r.stderr}`);
+    assert.ok(r.stdout.includes(`It stands in section "${named}" of .paper/DRAFT.md, line `), r.stdout);
+    assert.match(r.stdout, /≤ \(U\+2264\)/);
+  });
+}
+
+test('done --format pdf: a refusal prints no control or format character of the paper, in the line it shows or in the section it names', { skip: !POSIX }, async () => {
+  // An escape, a bidirectional override, a joiner and a soft hyphen: none may reach the terminal as typed.
+  const root = await paper('Barrages trap sediment [@zeta2020].\n\nThe result held\u200d at p ≤\u00ad0.05 \u202e and \u001b[31m red.\n', 'Tide\u202eEffects');
+  const r = pdfDone(root, UNSET_LEQ);
+  assert.equal(r.status, 2, `stdout=${r.stdout}\nstderr=${r.stderr}`);
+  assert.doesNotMatch(r.stdout.replaceAll('\n', ''), /[\p{Cc}\p{Cf}]/u, 'every control and format character of the paper is shown as a space');
+  assert.match(r.stdout, /section "Tide Effects" of \.paper\/DRAFT\.md, line 7\b/);
+  assert.match(r.stdout, /line 7: The result held at p ≤ 0\.05 and \[31m red\./);
+});
+
+test('runExportPandoc: a character pdflatex cannot set is an error that holds it and its code point, in pdflatex\'s sentence', { skip: !POSIX }, async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'pensmith-unset-run-'));
+  const path = process.env['PATH'];
+  process.env['PATH'] = fakePdfPath(UNSET_LEQ);
+  try {
+    await assert.rejects(runExportPandoc(['in.md', '-o', 'out.pdf'], cwd, 'pdf'), (err: unknown) => {
+      assert.ok(err instanceof TexUnsetCharacterError, String(err));
+      assert.equal(err.kind, 'invalid-input');
+      assert.equal(err.char, '≤');
+      assert.equal(err.codePoint, 0x2264);
+      assert.equal(err.message, 'pdflatex cannot set the character ≤ (U+2264).');
+      return true;
+    });
+  } finally {
+    if (path === undefined) delete process.env['PATH'];
+    else process.env['PATH'] = path;
+  }
 });
 
 test('done --format pdf: a symbol typed inside a formula is refused as well, and the refusal does not call it outside math', { skip: !POSIX }, async () => {

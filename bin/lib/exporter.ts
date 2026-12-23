@@ -472,6 +472,10 @@ function renderLatex(doc: OfflineDoc): string {
 // export ends, and only the copies in the export folder need to be durable.
 const STAGED: AtomicWriteOptions = { fsync: false };
 
+/** The sentence pdflatex's refusal opens with, as pdflatex spells the code point: `pdflatex cannot set the character ≤ (U+2264)`. */
+const unsetCharacterLead = (char: string): string =>
+  `pdflatex cannot set the character ${char} (U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')})`;
+
 /**
  * pdflatex stopped at a character it has no definition for, typed in the text
  * or inside a formula: not a fault of pensmith's, and one only the paper or
@@ -479,12 +483,16 @@ const STAGED: AtomicWriteOptions = { fsync: false };
  * (`U+2264`); buildExport adds where the character stands (unsetCharacterRefusal).
  */
 export class TexUnsetCharacterError extends ExportError {
+  /** Its code point. */
+  readonly codePoint: number;
+
   constructor(
     /** The character itself. */
     readonly char: string,
   ) {
-    super('invalid-input', `pdflatex cannot set the character ${char} (U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')})`);
+    super('invalid-input', `${unsetCharacterLead(char)}.`);
     this.name = 'TexUnsetCharacterError';
+    this.codePoint = char.codePointAt(0)!;
   }
 }
 
@@ -547,12 +555,15 @@ export async function runExportPandoc(
 }
 
 /**
- * `s` on one line, cut to 80 characters, for a refusal's details. Control and
- * format characters (an escape, a bidirectional override) are spaces, so what
- * a paper holds cannot move a terminal's cursor or colour or reorder its text.
+ * `s` with control and format characters (an escape, a bidirectional override)
+ * as spaces, so what a paper holds cannot move a terminal's cursor or colour
+ * or reorder its text.
  */
+const plain = (s: string): string => s.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ');
+
+/** `s` on one line, cut to 80 characters, for a refusal's details; control and format characters are spaces (plain). */
 const shown = (s: string): string => {
-  const line = s.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/gu, ' ').trim();
+  const line = plain(s).replace(/\s+/g, ' ').trim();
   return line.length > 80 ? `${line.slice(0, 80)}…` : line;
 };
 
@@ -782,14 +793,14 @@ function unsetCharacterRefusal(err: TexUnsetCharacterError, md: string, name: st
   const at = lines.findIndex((l) => l.text.includes(err.char));
   if (at >= 0) {
     const line = lines[at]!;
-    // The section the line stands in, as compile reads the paper's headings.
-    const heading = headingsOf(md).filter((h) => h.level === 2 && h.start <= line.end).at(-1)?.text;
+    // The section the line stands in, as compile reads the paper's headings; one with no title names nothing.
+    const heading = headingsOf(md).filter((h) => h.level === 2 && h.text !== '' && h.start <= line.end).at(-1)?.text;
     const tex = TEX_MATH_FORMS.get(err.char);
     const advice = tex === undefined ? '' : `, or write the symbol as its TeX command ($${tex}$ in the text, ${tex} inside a formula)`;
     return new ExportError(
       'invalid-input',
-      `${err.message}, so this paper cannot be made as a PDF. It stands in ` +
-        `${heading === undefined ? '' : `section "${shown(heading)}" of `}.paper/${name}, line ${at + 1}. ${more} Instead ${other}${advice}.`,
+      `${unsetCharacterLead(err.char)}, so this paper cannot be made as a PDF. It stands in ` +
+        `${heading === undefined ? '' : `section "${plain(heading)}" of `}.paper/${name}, line ${at + 1}. ${more} Instead ${other}${advice}.`,
       [`line ${at + 1}: ${shown(line.text)}`],
     );
   }
@@ -799,7 +810,7 @@ function unsetCharacterRefusal(err: TexUnsetCharacterError, md: string, name: st
   const where = entry
     ? `in the entry [@${entry.id}] (its ${new Intl.ListFormat('en').format(fieldsOf(entry))}), which the paper cannot change`
     : 'in text the export adds (a reference list heading, or a phrase of the citation style), or the manuscript spells it so that it is not seen as typed (a character reference such as &le;)';
-  return new ExportError('invalid-input', `${err.message}, so this paper cannot be made as a PDF. It is ${where}. ${more} Instead ${other}.`);
+  return new ExportError('invalid-input', `${unsetCharacterLead(err.char)}, so this paper cannot be made as a PDF. It is ${where}. ${more} Instead ${other}.`);
 }
 
 async function pandocExport(

@@ -349,6 +349,18 @@ test('export: a docx or pdf of a text with an image is refused, and nothing is r
   }
 });
 
+test('export: the details of a refused image or formula show no control or format character of the paper', needsTool('pandoc'), async () => {
+  // An escape, a bidirectional override and a joiner in an image's address or a formula would reach the terminal as typed.
+  const odd = (s: string): boolean => /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(s);
+  const image = await pandocRefusal('# Paper\n\n![x](a\u001b[31mb\u202ec\u200dd.png)\n', 'docx');
+  assert.ok(image instanceof ExportError && image.kind === 'invalid-input', String(image));
+  assert.deepEqual(image.details, ['image: a %5B31mb c d.png']);
+  const math = await pandocRefusal('# Paper\n\n$\\input{a\u001b[31mb\u202ec\u200dd}$\n', 'pdf');
+  assert.ok(math instanceof ExportError && math.kind === 'invalid-input', String(math));
+  assert.deepEqual(math.details, ['math: \\input{a [31mb c d} (not math: \\input)']);
+  assert.ok(![...image.details, ...math.details].some(odd), 'no detail holds one');
+});
+
 test('export: a docx still embeds no file for an image written as raw HTML, and fetches nothing', needsTool('pandoc'), async () => {
   const srv = await listen();
   try {
