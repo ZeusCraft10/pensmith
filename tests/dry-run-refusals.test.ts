@@ -70,3 +70,47 @@ test('what is typed rightly is still described: write n, a wave with --max-paral
     assert.ok(dry.stdout.includes(`would run \`${would}\``), dry.stdout);
   }
 });
+
+// ---- the command is printed as text ----
+
+/** A character that is not text, in a line the dry run prints: a control character (a line break among them), a format character, a line or paragraph separator. */
+const NOT_TEXT = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+
+for (const [tier, env] of [['in a terminal', {}], ['inside Claude Code', INSIDE_CLAUDE_CODE]] as const) {
+  test(`\`write <a word with an escape sequence> --dry-run\` ${tier} prints the word as an escaped one, and no character that is not text`, () => {
+    const root = paper();
+    const escape = 'a\u001b[31mRED\u202e';
+    const real = runCli(['write', escape], root, env);
+    assert.equal(real.status, 2, real.stdout + real.stderr);
+    assert.ok(!NOT_TEXT.test(real.stderr.trimEnd()), `the real command's line is text: ${JSON.stringify(real.stderr)}`);
+
+    const dry = runCli(['write', escape, '--dry-run'], root, env);
+    assert.equal(dry.status, 0, dry.stdout + dry.stderr);
+    assert.ok(!NOT_TEXT.test(dry.stdout.replace(/\n/g, '')), `the report holds only text: ${JSON.stringify(dry.stdout)}`);
+    assert.ok(dry.stdout.startsWith("pensmith --dry-run: `pensmith write $'a\\x1b[31mRED\\u202e'` would be refused with exit 2 as typed"), `the lead names the word as typed, escaped:\n${dry.stdout}`);
+    assert.ok(dry.stdout.includes(`  Refused: ${real.stderr.trim()}\n`), dry.stdout);
+  });
+
+  test(`\`plan 1 --slug <a word with a line break> --dry-run\` ${tier} keeps the lead on one line`, () => {
+    const root = paper();
+    const dry = runCli(['plan', '1', '--slug', 'x\ny', '--dry-run'], root, env);
+    assert.equal(dry.status, 0, dry.stdout + dry.stderr);
+    const [lead] = dry.stdout.split('\n');
+    assert.ok(lead!.startsWith("pensmith --dry-run: `pensmith plan 1 --slug $'x\\ny'` would be refused with exit 2 as typed"), `one line:\n${dry.stdout}`);
+    assert.ok(dry.stdout.includes('  Refused: pensmith plan: --slug "x\\ny" is not a section slug'), dry.stdout);
+  });
+}
+
+test('a word spelled --dry-run that is an option\'s value is part of the command a dry run prints; only the flag is left out', () => {
+  const root = paper();
+  for (const [words, typed] of [
+    [['plan', '1', '--slug', '--dry-run'], 'pensmith plan 1 --slug --dry-run'],
+    [['--dry-run', 'plan', '1', '--slug', '--dry-run'], 'pensmith plan 1 --slug --dry-run'],
+    [['plan', '1', '--dry-run', '--slug', '--dry-run'], 'pensmith plan 1 --slug --dry-run'],
+    [['plan', '1', '--slug', 'x!!', '--dry-run'], "pensmith plan 1 --slug 'x!!'"],
+  ] as const) {
+    const dry = runCli([...words], root);
+    assert.equal(dry.status, 0, `${words.join(' ')}\n${dry.stdout}${dry.stderr}`);
+    assert.ok(dry.stdout.startsWith(`pensmith --dry-run: \`${typed}\` would be refused with exit 2 as typed`), `${words.join(' ')}:\n${dry.stdout}`);
+  }
+});

@@ -8,7 +8,8 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { holdsNonText, printable, printableLine } from '../bin/lib/printable.js';
+import { spawnSync } from 'node:child_process';
+import { holdsNonText, printable, printableLine, quotedText, shellQuote } from '../bin/lib/printable.js';
 
 const ESC = '\u001b';
 const BEL = '\u0007';
@@ -76,4 +77,40 @@ test('printableLine makes one line: a control or a break between words is a spac
 test('holdsNonText says whether a piece of text would print as something else on a line', () => {
   for (const text of ['a\u200bb', `a${ESC}b`, 'a\nb', 'a\tb', 'a\u202eb', 'a\u2028b', 'a\u00adb']) assert.equal(holdsNonText(text), true, JSON.stringify(text));
   for (const text of ['', 'plain text, 日本語 🧪 "quotes"', 'two  spaces']) assert.equal(holdsNonText(text), false, JSON.stringify(text));
+});
+
+test('quotedText is a JSON string with every character that is not text written as an escape', () => {
+  const words = ['plain', 'a"b\\c', `a${ESC}[31mb`, 'a\nb', 'a\u202eb', 'a\u2028b\u2029c', 'zero\u200bwidth', 'tag\u{e0041}', 'Ünïcödé 日本語 🧪'];
+  for (const word of words) {
+    const quoted = quotedText(word);
+    assert.equal(holdsNonText(quoted), false, `${JSON.stringify(word)} -> ${quoted}`);
+    assert.equal(JSON.parse(quoted), word, 'it reads back as the same word');
+  }
+  assert.equal(quotedText('plain'), '"plain"');
+  assert.equal(quotedText('a\u202eb'), '"a\\u202eb"');
+});
+
+test('shellQuote leaves a plain word bare, quotes the rest, and writes a word with a character that is not text as an escaped one', () => {
+  assert.equal(shellQuote('--slug'), '--slug');
+  assert.equal(shellQuote('x!!'), "'x!!'");
+  assert.equal(shellQuote("it's"), "'it'\\''s'");
+  assert.equal(shellQuote(`a${ESC}[31mRED\u202e`), "$'a\\x1b[31mRED\\u202e'");
+  assert.equal(shellQuote('x\ny\tz\r'), "$'x\\ny\\tz\\r'");
+  assert.equal(shellQuote("a\u202e'b\\c"), "$'a\\u202e\\'b\\\\c'");
+  assert.equal(shellQuote('tag\u{e0041}'), "$'tag\\U000e0041'");
+});
+
+// A shell that reads \u and \U in $'...' (bash 4.2 or later, zsh): the one on a Mac's /bin/bash does not.
+const readsUnicodeEscapes = ((): boolean => {
+  if (process.platform === 'win32') return false;
+  const r = spawnSync('bash', ['-c', "printf %s $'\\u00e9'"], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C.UTF-8' } });
+  return r.stdout === '\u00e9';
+})();
+
+test('a shell reads back the word shellQuote printed, for plain, quoted and escaped words alike', { skip: !readsUnicodeEscapes }, () => {
+  const words = ['plain', 'x!!', "it's", 'two words', '$(touch pwned) `id`', `a${ESC}[31mRED\u202e`, 'x\ny\tz', "q'\u202e\\b", 'tag\u{e0041}'];
+  for (const word of words) {
+    const r = spawnSync('bash', ['-c', `printf %s ${shellQuote(word)}`], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C.UTF-8' } });
+    assert.equal(r.stdout, word, `${JSON.stringify(word)} -> ${shellQuote(word)}`);
+  }
 });

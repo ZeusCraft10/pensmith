@@ -15,6 +15,7 @@ import { isEngineSlug } from './actions/attention.js';
 import { EXIT_REFUSED } from './exit-codes.js';
 import { lastCheckedOutline } from './outline-read.js';
 import { SLUG_MAX, SLUG_RE, projectRoot } from './paths.js';
+import { quotedText } from './printable.js';
 
 /** The highest section number: a section folder's number has two digits, as an outline's does. */
 export const MAX_SECTION = 99;
@@ -31,7 +32,7 @@ export function parseSectionNumber(raw: unknown): number | null {
  * dry run says it, so the two read the same.
  */
 export function sectionNumberProblem(verb: string, raw: unknown): string | null {
-  return parseSectionNumber(raw) === null ? `pensmith ${verb}: <n> must be a positive integer up to ${MAX_SECTION}; got ${JSON.stringify(raw)}` : null;
+  return parseSectionNumber(raw) === null ? `pensmith ${verb}: <n> must be a positive integer up to ${MAX_SECTION}; got ${quotedText(raw)}` : null;
 }
 
 /**
@@ -63,12 +64,12 @@ export function sectionSlugOrWhy(
   // A folder name is made from the slug, so one that is not a bare slug is
   // refused here, before any path is built from it.
   if (explicit !== null && !SLUG_RE.test(explicit)) {
-    return { slug: null, why: `--slug ${JSON.stringify(explicit)} is not a section slug: use lowercase letters, digits and hyphens` };
+    return { slug: null, why: `--slug ${quotedText(explicit)} is not a section slug: use lowercase letters, digits and hyphens` };
   }
   // The engine makes no slug that starts with a hyphen (slugify trims them), and one named here would make a
   // folder like `01---version` from a word the command line took for the slug's value.
   if (explicit !== null && !/^[a-z0-9]/.test(explicit)) {
-    return { slug: null, why: `--slug ${JSON.stringify(explicit)} is not a section slug: it must start with a letter or a digit` };
+    return { slug: null, why: `--slug ${quotedText(explicit)} is not a section slug: it must start with a letter or a digit` };
   }
   // The engine makes no longer slug, so a longer one names a folder no
   // proposed outline could register; long enough, it is a name the file

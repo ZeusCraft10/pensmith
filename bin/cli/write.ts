@@ -44,6 +44,7 @@ import { artifactText, isNoLlmMode, noLlmPlaceholderText } from '../lib/placehol
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
 import { CostCapConfigError, CostCapExceededError, isCostCapRefusal } from '../lib/budget.js';
 import { describeFailure } from '../lib/failure.js';
+import { quotedText } from '../lib/printable.js';
 
 const DEFAULT_MAX_PARALLEL = 5;
 
@@ -55,7 +56,7 @@ const DEFAULT_MAX_PARALLEL = 5;
  */
 function maxParallelProblem(raw: unknown): string | null {
   if (raw === undefined || (typeof raw === 'string' && /^[1-9]\d*$/.test(raw) && parseSectionNumber(raw) !== null)) return null;
-  const got = typeof raw === 'string' && raw !== '' ? `; got ${JSON.stringify(raw)}` : '';
+  const got = typeof raw === 'string' && raw !== '' ? `; got ${quotedText(raw)}` : '';
   return `pensmith write: --max-parallel takes a whole number from 1 to ${MAX_SECTION}${got}`;
 }
 

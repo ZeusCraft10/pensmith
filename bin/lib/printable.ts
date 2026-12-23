@@ -52,7 +52,36 @@ export function holdsNonText(text: string): boolean {
   return HOLDS_NON_TEXT.test(text);
 }
 
-/** `word` as one word for a POSIX shell: bare when it holds only plain characters, else in single quotes, which run nothing. */
+/**
+ * `value` as a JSON string for a line that repeats what was typed. A character
+ * that is not text is written as an escape: JSON.stringify does that for a
+ * control character but leaves a format character (a direction override, a
+ * zero-width one, a tag) and the line and paragraph separators as they are,
+ * which a terminal or a session would act on.
+ */
+export function quotedText(value: unknown): string {
+  return (JSON.stringify(value) ?? String(value)).replace(/[\p{Cf}\p{Zl}\p{Zp}]/gu, (c) =>
+    [...c].map((ch) => ch.split('').map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`).join('')).join(''));
+}
+
+/**
+ * `word` as one word for a POSIX shell: bare when it holds only plain
+ * characters, else in single quotes, which run nothing. A word that holds a
+ * character that is not text (an escape, a line break, a direction override) is
+ * written in the `$'...'` form with each such character as an escape, so what
+ * is printed is text and a shell reads the same word back.
+ */
 export function shellQuote(word: string): string {
-  return /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`;
+  if (/^[\w@%+=:,./-]+$/.test(word)) return word;
+  if (!holdsNonText(word)) return `'${word.replace(/'/g, `'\\''`)}'`;
+  const escaped = [...word].map((ch) => {
+    if (ch === '\\' || ch === "'") return `\\${ch}`;
+    if (!holdsNonText(ch)) return ch;
+    if (ch === '\n') return '\\n';
+    if (ch === '\t') return '\\t';
+    if (ch === '\r') return '\\r';
+    const code = ch.codePointAt(0)!;
+    return code < 0x100 ? `\\x${code.toString(16).padStart(2, '0')}` : code < 0x10000 ? `\\u${code.toString(16).padStart(4, '0')}` : `\\U${code.toString(16).padStart(8, '0')}`;
+  });
+  return `$'${escaped.join('')}'`;
 }

@@ -603,6 +603,22 @@ export function nextStepLine(prefix: string, decision: RouterDecision): string {
 }
 
 /**
+ * The words typed after the command word, without the `--dry-run` that made
+ * the run a dry one. The dispatcher puts the global flags it read straight
+ * after the command word (globalsOn), so that is the only place the flag is
+ * dropped from: a word spelled `--dry-run` further on is an option's value
+ * (`--slug --dry-run`) and is part of what was typed.
+ */
+function wordsWithoutDryRun(argv: string[]): string[] {
+  const words = argv.slice(commandWordIndex(argv) + 1);
+  const globals = new Set(GLOBAL_FLAGS.map((g) => `--${g}`));
+  let globalsEnd = 0;
+  while (globalsEnd < words.length && globals.has(words[globalsEnd] ?? '')) globalsEnd++;
+  const flag = words.slice(0, globalsEnd).indexOf('--dry-run');
+  return flag === -1 ? words : words.filter((_, i) => i !== flag);
+}
+
+/**
  * `--dry-run`: work out the step that would run and print what it would read,
  * write and call. That step is the named command with its arguments, or, for
  * bare `pensmith`, `next`, `resume` and a section verb typed without its
@@ -622,7 +638,7 @@ async function runDryRun(argv: string[], verb: Ux02Verb | null, positionals: rea
     const checks = await ARGUMENT_CHECKS[verb]?.();
     const refusedAtFirst = checks?.refusals(args, paperRoot) ?? null;
     if (refusedAtFirst !== null) {
-      process.stdout.write(refusedAtArguments(verb, argv.slice(commandWordIndex(argv) + 1).filter((word) => word !== '--dry-run'), refusedAtFirst));
+      process.stdout.write(refusedAtArguments(verb, wordsWithoutDryRun(argv), refusedAtFirst));
       return EXIT_OK;
     }
     const step = describeStep({ verb, args }, paperRoot, tier);
