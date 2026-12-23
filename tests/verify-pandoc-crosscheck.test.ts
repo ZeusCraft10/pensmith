@@ -30,7 +30,7 @@ import {
   ESCAPED_DOI_IN_MISREAD_BLOCK, TYPED_AFTER_ENDED_MATH, TYPED_AFTER_RUN_ON_MATH, TYPED_AS_ONLY_PANDOC_READS, TYPED_IN_LAZY_NOTE, TYPED_IN_MISREAD_BLOCK,
   typedRows, type TypedCitations, type TypedInMisreadBlock,
 } from './lib/math-lines.js';
-import { CITATION_COUNTS, PROSE_LISTS_DRAFT, SOURCES_ROWS, SOURCES_THEN_FINDINGS, STATISTICS_DRAFT } from './lib/typed-reference-forms.js';
+import { CITATION_COUNTS, PLACES_DRAFT, PROSE_LISTS_DRAFT, SOURCES_ROWS, SOURCES_THEN_FINDINGS, STATISTICS_DRAFT } from './lib/typed-reference-forms.js';
 import { compareReadings, lineList, readWithPandoc, type PandocMath, type PandocQuote, type PandocReading } from '../bin/lib/verify/pandoc-reading.js';
 import { findCitations, findQuotes, findRawCitations, linkDestinations, OBJECT_MARK, rawCitationsInProse, type PrintedProse } from '../bin/lib/citation-grammar.js';
 import { parseBibForPass1, runPass1, type Pass1Options, type Pass1Result } from '../bin/lib/verify/pass1.js';
@@ -640,16 +640,14 @@ test("cross-check: through the real verify and done, a DOI Pandoc prints as text
 
 test("cross-check: through the real verify and done, a volume and its pages, a numeric marker and an entry Pandoc prints as text where the grammar reads a formula block", { skip: !POSIX }, async () => {
   // As above, Pandoc's reading holds no math: it prints each kind as text.
-  // The volume follows a journal's name: a bare `12(3), 45-67` after "A
-  // ratio" is a statistic's shape, which is no entry.
-  const draft = `A ratio $x = Ghost Monthly 12(3), 45-67 + [1] + 2020;4(1):11-20$ holds [@${KEY}].\n`;
-  const words = ['A', 'ratio', 'Ghost', 'Monthly', '12(3),', '45-67', '+', '[1]', '+', '2020;4(1):11-20'];
+  const draft = `A ratio $x = 12(3), 45-67 + [1] + 2020;4(1):11-20$ holds [@${KEY}].\n`;
+  const words = ['A', 'ratio', '12(3),', '45-67', '+', '[1]', '+', '2020;4(1):11-20'];
   const PATH = pandocReadingAs(words.flatMap((w, i) => [...(i > 0 ? [{ t: 'Space' }] : []), { t: 'Str', c: w }]));
   const rows = ['12(3), 45-67', '[1]', '2020;4(1):11-20'];
   const v = verifySection(`# Introduction\n\n${draft}`, BIB, { PATH });
   const raw = v.record.citations.filter((c) => c.verdict === 'RAW_CITATION');
   assert.deepEqual(raw.map((c) => c.citekey), rows, JSON.stringify(v.record.citations));
-  for (const c of raw) assert.match(c.reason, /Pandoc prints it as text: "(?:A ratio Ghost |…)[^"]*12\(3\), 45-67 \+ \[1\] \+ 2020;4\(1\):11-20"/, c.reason);
+  for (const c of raw) assert.match(c.reason, /Pandoc prints it as text: "A ratio 12\(3\), 45-67 \+ \[1\] \+ 2020;4\(1\):11-20"/, c.reason);
   assert.equal(v.status, 2, v.out);
   assert.equal(v.record.status, 'failed');
   const out = await refusedExport(draft, { PATH });
@@ -748,7 +746,7 @@ test("Pass 1 takes a numeric marker Pandoc prints out of its own quotations for 
 test('cross-check: through the real verify, prose lists, statistics and counts of citations are no reference list, and a bold "Sources" blocks only its own entries', needsTool('pandoc'), () => {
   // Pandoc prints the bold heading as the plain word, and a list item with
   // its marker: its prose must end the heading's scope where the draft does.
-  for (const draft of [PROSE_LISTS_DRAFT(KEY), STATISTICS_DRAFT(KEY), CITATION_COUNTS(KEY)]) {
+  for (const draft of [PROSE_LISTS_DRAFT(KEY), STATISTICS_DRAFT(KEY), CITATION_COUNTS(KEY), PLACES_DRAFT(KEY)]) {
     const v = verifySection(draft, BIB);
     assert.deepEqual(rawKeys(v), [], `${draft}\n${v.out}`);
     assert.equal(v.status, 0, v.out);

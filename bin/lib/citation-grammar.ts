@@ -2597,13 +2597,10 @@ const MAYBE_REFERENCE_HEADING = new RegExp(headingLine(MAYBE_REFERENCE_HEADING_N
 const INITIALS = String.raw`\p{Lu}\.(?:[ -]?\p{Lu}\.)*`;
 const INITIALED = String.raw`${PARTICLE}\p{Lu}[\p{L}\p{M}'’-]*[\p{L}\p{M}],\s*${INITIALS}`;
 // A place and the abbreviation that follows it (`Washington, D.C.`, `Albany,
-// N.Y.`) reads as a surname and its initials. In running text it is a place,
-// so it begins an APA entry only at the start of a line, where an entry does
-// (after a list marker or an emphasis mark too).
+// N.Y.`) reads as a surname and its initials too: placeIsAuthor says which.
 const PLACE_ABBREVIATION = String.raw`(?:D\.C|N\.Y|L\.A|U\.K|U\.S(?:\.A)?)\.(?![ \t-]?\p{Lu}\.)`;
-const PLACE_WITH_ABBREVIATION = String.raw`${PARTICLE}\p{Lu}[\p{L}\p{M}'’-]*[\p{L}\p{M}],\s*${PLACE_ABBREVIATION}`;
-const AT_LINE_START = String.raw`(?<=(?:^|\n)[ \t]*(?:(?:[-*+]|\d{1,3}[.)])[ \t]+)?[*_]*)`;
-const APA_ENTRY = String.raw`(?<![\p{L}\p{N}])(?:(?!${PLACE_WITH_ABBREVIATION})|${AT_LINE_START})${INITIALED}(?:,?\s*(?:&|and)\s+${INITIALED}|,\s*${INITIALED}|,?\s*(?:\.\.\.|…)\s*${INITIALED}|,?\s+et\s+al\.)*,?\s*\(\s*(?:(?:1[5-9]\d\d|20\d\d)[a-z]?|n\.\s?d\.)(?:,\s*[^()\n]{1,30})?\s*\)`;
+const PLACE_AS_AUTHOR = String.raw`^${PARTICLE}\p{Lu}[\p{L}\p{M}'’-]*[\p{L}\p{M}],\s*${PLACE_ABBREVIATION}\s*\(`;
+const APA_ENTRY = String.raw`(?<![\p{L}\p{N}])${INITIALED}(?:,?\s*(?:&|and)\s+${INITIALED}|,\s*${INITIALED}|,?\s*(?:\.\.\.|…)\s*${INITIALED}|,?\s+et\s+al\.)*,?\s*\(\s*(?:(?:1[5-9]\d\d|20\d\d)[a-z]?|n\.\s?d\.)(?:,\s*[^()\n]{1,30})?\s*\)`;
 //  - Vancouver year;volume(issue):pages: `2020;4(1):11-20`;
 const VANCOUVER_ENTRY = /(?<![\p{L}\p{N}])(?:1[5-9]\d\d|20\d\d)(?:\s+\p{Lu}\p{Ll}{2}(?:\s+\d{1,2})?)?;\s*\d{1,4}(?:\s*\(\s*[\w-]{1,8}\s*\))?:\s*[A-Za-z]?\d+(?:\s*[-–]\s*[A-Za-z]?\d+)?/gu;
 //  - a journal's volume(issue), pages: `3(2), 1-10`;
@@ -2758,7 +2755,7 @@ function typedCitationPatterns(): TypedPatterns {
       { kind: 'pmid', re: /\b(?:PMCID:?\s*)?PMC\d{4,9}\b/giu },
       // A heading that may name something else is reported with its entries.
       { kind: 'reference', re: REFERENCE_HEADING, insideCitation: 'author-year', accept: surelyReferenceHeading, heading: true },
-      { kind: 'reference', re: new RegExp(APA_ENTRY, 'gu'), insideCitation: 'author-year' },
+      { kind: 'reference', re: new RegExp(APA_ENTRY, 'gu'), insideCitation: 'author-year', accept: placeIsAuthor },
       { kind: 'reference', re: VANCOUVER_ENTRY, insideCitation: 'skip', mathlike: true },
       { kind: 'reference', re: VOLUME_ISSUE_PAGES, insideCitation: 'skip', mathlike: true, accept: volumeIssueInEntry },
       { kind: 'reference', re: VOLUME_PAGES, insideCitation: 'skip', mathlike: true, accept: inEntry },
@@ -2831,6 +2828,24 @@ function inEntry(md: string, start: number, end: number): boolean {
   return titleLike(m?.[2] ?? '', m?.[1] === ':' ? 'colon' : m?.[1] === '' ? sentenceOpensAt(md, lineStart) : undefined);
 }
 
+let placeAsAuthor: RegExp | undefined;
+
+/**
+ * Whether an APA entry's match from `start` to `end` is an entry and not a
+ * place and its abbreviation before a year (`Washington, D.C. (2019)`). A
+ * place read as one author, with no other author before the bracket, is an
+ * entry only at the start of a sentence, and when the bracket is followed by
+ * the entry's title (`Smith, D.C. (2019). A study.`): a place stands after a
+ * word that carries on a sentence (`held in`, a comma) and is followed by
+ * the rest of it (`(2019) agreed a plan`, `(2019).` and the end). What stands
+ * before and after is the same text in the draft and in Pandoc's prose,
+ * whichever block the place stands in.
+ */
+function placeIsAuthor(md: string, start: number, end: number): boolean {
+  if (!(placeAsAuthor ??= new RegExp(PLACE_AS_AUTHOR, 'u')).test(md.slice(start, end))) return true;
+  return /^\.?[ \t]+[*_"“‘]*\p{Lu}/u.test(md.slice(end, end + 8)) && !/[\p{Ll},(][\s*_"“‘']*$/u.test(md.slice(Math.max(0, start - 16), start));
+}
+
 // What follows a range of pages that is no part of an entry: a percent sign,
 // a month, or a unit or a count's noun (`5-15 mg`, `21-80 years`, `1-10 per
 // cent`, `2-40 ng/ml`). An entry's pages end its line, or a stop, a bracket, a year, or a
@@ -2878,12 +2893,12 @@ const authorAndYearBefore = (): RegExp =>
 /**
  * Whether the words right before a volume are a title: a run of capitalised
  * words (`Ghost Monthly`, `See Phantom Letters`), the words a title holds in
- * lower case among them, ending where `before`, the line up to the volume,
- * ends. One capitalised word stands for a title only after something else on
- * the line: a name at the start of a sentence (`Session 3 (2021), 10-12`)
- * may be any word.
+ * lower case among them, ending where `before`, the text up to the volume,
+ * ends. One capitalised word is a journal's name too (`Nature 12(3)`),
+ * except as a label that opens the text before a year in brackets
+ * (`Session 3 (2021), 10-12`): `yearIssue` says the volume has one.
  */
-function afterTitleWords(before: string): boolean {
+function afterTitleWords(before: string, yearIssue: boolean): boolean {
   // A label (`Group A:`, `Mean Age:`) names what a number measures.
   if (/[:;][ \t]*$/.test(before)) return false;
   const words = before.trimEnd().replace(/[,;]$/, '').split(/[ \t]+/).filter(Boolean);
@@ -2893,7 +2908,44 @@ function afterTitleWords(before: string): boolean {
   while (i > 0 && (/^[*_"“'‘([]*\p{Lu}/u.test(words[i - 1]!) || TITLE_SMALL_WORDS.has(words[i - 1]!))) i -= 1;
   // A small word that opens the run belongs to the sentence, not to the title.
   const first = words.findIndex((w, k) => k >= i && !TITLE_SMALL_WORDS.has(w));
-  return first !== -1 && (words.length - first > 1 || first > 0);
+  return first !== -1 && (words.length - first > 1 || first > 0 || !yearIssue);
+}
+
+// How far before a volume its context is read.
+const CONTEXT_CHARS = 300;
+// What opens a block of its own: a list item's marker, an ATX heading.
+const BLOCK_OPENER = /^[ \t>]*(?:#{1,6}[ \t]|(?:[-*+]|\d{1,3}[.)]|\[\d{1,3}\])[ \t])/;
+// A line that no paragraph runs on from or into: blank, a heading, a rule, a fence or a table's row.
+const PARAGRAPH_BREAK = /^[ \t>]*(?:$|#{1,6}[ \t]|[-*_=][ \t]*[-*_=][ \t]*[-*_=][-*_= \t]*$|```|~~~|\|)/;
+
+/**
+ * The text before a volume at `start`: its own line and, when the line
+ * wraps, the lines of its paragraph before it (a block quote's marks off, a
+ * list item's marker off and said, `item`), up to CONTEXT_CHARS, on one
+ * line. In a table Pandoc prints each cell as a line of its own, so the
+ * context is the cell: what a pipe, a tab or a gap of spaces ends is no
+ * title of this volume (`Mean Age    54 (12), 21-80`).
+ */
+function contextBefore(md: string, start: number, inTable: boolean): { text: string; item: boolean } {
+  // The line that ends at `at`, cut to its last CONTEXT_CHARS: where it starts, and whether that is its start.
+  const lineEndingAt = (at: number): { from: number; whole: boolean } => {
+    const windowStart = Math.max(0, at - CONTEXT_CHARS);
+    const nl = md.slice(windowStart, at).lastIndexOf('\n');
+    return nl >= 0 ? { from: windowStart + nl + 1, whole: true } : { from: windowStart, whole: windowStart === 0 };
+  };
+  let { from, whole } = lineEndingAt(start);
+  let text = md.slice(from, start);
+  if (inTable) return { text: text.split(/\||\t| {2,}/).pop()!, item: false };
+  while (whole && from > 0 && text.length < CONTEXT_CHARS && !BLOCK_OPENER.test(md.slice(from, from + 12))) {
+    const previous = lineEndingAt(from - 1);
+    const line = md.slice(previous.from, from - 1);
+    if (PARAGRAPH_BREAK.test(line)) break;
+    text = `${line.replace(/^[ \t>]*/, '')} ${text.replace(/^[ \t>]*/, '')}`;
+    ({ from, whole } = previous);
+  }
+  text = text.replace(/^[ \t>]*/, '');
+  const marker = whole ? LIST_ITEM_LINE.exec(text) : null;
+  return { text: marker ? text.slice(marker[0].length) : text, item: marker !== null };
 }
 
 /**
@@ -2901,28 +2953,25 @@ function afterTitleWords(before: string): boolean {
  * entry, not in a statistic (`mean (SD), range: 34 (8), 21-60 years`): in a
  * list item with a sentence before it, after a title in emphasis or in
  * quotes, after the title-like words of a journal (`Ghost Monthly 12(3)`),
- * after an author and year on the line, or after what introduces a source
- * (SOURCE_LEAD, a DOI, a typed locator). Never before a unit, a month or a
- * percent sign. A formula Pandoc prints as typed is typed text, whatever
- * stands before it. A statistic in a table's cell has none of that context
- * in its own cell, so a table needs no rule of its own, and a one-column
- * table that Pandoc prints around a formula the grammar misread still holds
- * a typed entry.
+ * after an author and year, or after what introduces a source (SOURCE_LEAD,
+ * a DOI, a typed locator). Never before a unit, a month or a percent sign.
+ * Text Pandoc prints as typed that the draft read as part of a formula is
+ * typed text, whatever stands before it. A statistic in a table's cell has
+ * none of that context in its own cell, so a table needs no rule of its own,
+ * and a one-column table that Pandoc prints around a formula the grammar
+ * misread still holds a typed entry.
  */
 function volumeIssueInEntry(md: string, start: number, end: number, r: TypedReading): boolean {
-  if (r.numericInMath(start)) return true;
+  if (r.volumeInMath(start, end)) return true;
   if (unitFollows(md.slice(end, end + 40))) return false;
-  const line = md.slice(md.lastIndexOf('\n', start - 1) + 1, start);
-  // What stands before the volume in its own cell: a pipe, a tab or a gap of
-  // spaces ends the cell of a table, and a label in the cell before is no
-  // title of this one (`Mean Age    54 (12), 21-80`).
-  const before = line.split(/\||\t| {2,}/).pop()!;
+  const { text: before, item } = contextBefore(md, start, r.inTable(start));
   // A list item whose text has ended a sentence before the volume (`Authors.
   // Title. journal 12(3), 45-67`) is an entry; a bullet that names a measure
   // and its value (`- Age, mean (SD), range: 34 (8), 21-60`) is none.
-  const itemWithSentence = LIST_ITEM_LINE.test(line) && /[.?!]["”’*_)]*[ \t]/.test(line.replace(LIST_ITEM_LINE, ''));
+  const itemWithSentence = item && /[.?!]["”’*_)]*[ \t]/.test(before);
+  const yearIssue = /^\d{1,4}\s*\(\s*(?:1[5-9]\d\d|20\d\d)\s*\)/.test(md.slice(start, end));
   return (
-    itemWithSentence || TITLE_BEFORE.test(before) || afterTitleWords(before) || authorAndYearBefore().test(before) ||
+    itemWithSentence || TITLE_BEFORE.test(before) || afterTitleWords(before, yearIssue) || authorAndYearBefore().test(before) ||
     SOURCE_LEAD.test(before) || IDENTIFIER_BEFORE.test(before) || LOCATOR_BEFORE.test(before)
   );
 }
@@ -2943,13 +2992,21 @@ const PUBLICATION_MARK = new RegExp([
 // The segments of an entry: each ends in a stop, maybe inside closing marks.
 const SEGMENT_BREAK = /(?<=[.?!]["”’*_]*)[ \t]+/u;
 
+// A part of a publication's tail that names the kind of work it is (`PhD
+// diss.`, `Technical report`, `Working paper`, `arXiv preprint`, `2nd ed.`),
+// with at most two words before the kind.
+const PUBLICATION_KIND = /^(?:[\p{L}\p{N}'’.-]+[ \t]+){0,2}(?:thesis|dissertation|diss\.|report|working[ \t]+paper|discussion[ \t]+paper|preprint|manuscript|eds?\.|edition)$/iu;
+
 /**
  * Whether a segment of `rest`, what a list item holds after its authors,
  * that holds a year is the tail of a publication: a mark of one
  * (PUBLICATION_MARK), or words before the year that read as a title or a
  * name (`Phantom Press, 2020`, `Nature, 2019`, and `Phantom Lett. 2021`,
  * where the year opens its segment and the segment before it is the
- * journal's). The year of a later sentence of prose is none.
+ * journal's), or, for the parts the comma sets apart, each a title or a name
+ * or a kind of work (`PhD diss., University of Hull, 2021`, `Technical
+ * report, MIT, 2020`, `Working paper, 2019`). The year of a later sentence of
+ * prose is none.
  */
 function publicationTail(rest: string): boolean {
   const segments = rest.replace(/^\./, '').trim().split(SEGMENT_BREAK);
@@ -2958,8 +3015,12 @@ function publicationTail(rest: string): boolean {
     if (!year) return false;
     if (PUBLICATION_MARK.test(segment)) return true;
     const lead = segment.slice(0, year.index).trim().replace(/^[([]+/, '').replace(/[\s,;:([]+$/, '');
-    const words = lead === '' ? (segments[k - 1] ?? '').replace(/[.?!*_"”’]+$/, '') : lead;
-    return words !== '' && titleLike(words);
+    if (lead === '') {
+      // The year is a segment of its own, after a journal's name: a title or a short name that opens with a capital.
+      const journal = (segments[k - 1] ?? '').replace(/[.?!*_"”’]+$/, '');
+      return journal !== '' && (titleLike(journal) || (/^[*_"“]*\p{Lu}/u.test(journal) && journal.split(/\s+/).length <= 6));
+    }
+    return titleLike(lead) || lead.split(/[ \t]*,[ \t]*/).every((part) => titleLike(part) || PUBLICATION_KIND.test(part));
   });
 }
 
@@ -3007,6 +3068,21 @@ function endsHeadingScope(rows: readonly MdLine[], i: number): boolean {
   if (next.trim() !== '') return false;
   const text = line.trim();
   return text.length <= 80 && text.split(/\s+/).length <= 10 && !/[.?!;,]["”’*_)]*$/u.test(text) && titleLike(text);
+}
+
+/**
+ * Whether the block after the heading-like line `i` of `rows` (and its
+ * underline, and the blank lines) opens with a line shaped like an entry: a
+ * label in the middle of a list of sources (`Parish Registers of Hull`,
+ * `**Secondary**`) has the list go on after it, where a heading has prose.
+ */
+function entryFollows(rows: readonly MdLine[], i: number): boolean {
+  let j = i + 1;
+  if (SETEXT_UNDERLINE_LINE.test(rows[j]?.text ?? '')) j += 1;
+  while (j < rows.length && rows[j]!.text.trim() === '') j += 1;
+  const text = rows[j]?.text.trim() ?? '';
+  const item = ENTRY_LIST_MARKER.exec(text);
+  return text !== '' && typedCitationPatterns().entryLine.test(item ? text.slice(item[0].length) : text);
 }
 
 // A capitalised word, an initial with its full stop, or joined initials
@@ -3261,6 +3337,15 @@ interface TypedReading {
   inFormula(i: number): boolean;
   /** Whether a numeric marker at `i` stands in math, where it is an interval as often (`[1, 2]`) and is passed over. */
   numericInMath(i: number): boolean;
+  /**
+   * Whether the volume, issue and pages from `start` to `end` are text in the
+   * draft's own reading of a formula: Pandoc prints them as typed where its
+   * reading of the draft is no formula, so they are a typed entry whatever
+   * stands before them.
+   */
+  volumeInMath(start: number, end: number): boolean;
+  /** Whether `i` stands in a table, where each cell is a line of its own in Pandoc's text. */
+  inTable(i: number): boolean;
   /** Whether a numeric marker at `i` stands in a quotation, where it is the source's own and is passed over. */
   inQuotation(i: number): boolean;
   /** Whether `i` stands in a citation's own text. */
@@ -3350,7 +3435,7 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
       // the scope once an entry has been read; before that it is a label of
       // the list (`**Books**`, `Primary Sources`). A reference list's own
       // heading is divided by such labels, so only a `#` heading ends it.
-      if (blockStart && !h.sure && lines.some((l) => l.entry) && endsHeadingScope(rows, i)) break;
+      if (blockStart && !h.sure && lines.some((l) => l.entry) && endsHeadingScope(rows, i) && !entryFollows(rows, i)) break;
       if (blockStart) paragraph += 1;
       blockStart = false;
       const at = from + line.start + line.text.indexOf(trimmed);
@@ -3369,9 +3454,8 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
     const listed = lines.some((l) => l.entry);
     if (!h.sure && listed) add('reference', h.start, h.raw, { whole: true });
     // Under a heading that may name something else, the lines with a year
-    // that are no entry count only in a paragraph that holds an entry, and
-    // only until the first paragraph that holds none: prose that follows the
-    // list is about something else.
+    // that are no entry count only in a paragraph that holds an entry: prose
+    // that follows the list is about something else.
     let sweeping = true;
     for (let k = 0; k < lines.length;) {
       const end = lines.findIndex((l, j) => j >= k && l.paragraph !== lines[k]!.paragraph);
@@ -3381,6 +3465,9 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
         sweeping = false;
         continue;
       }
+      // A paragraph that holds an entry is one list's again: an introduction
+      // before the first entry, or a label between two, ends nothing.
+      sweeping = true;
       for (const l of group) if (l.entry || (listed && (h.sure || sweeping) && YEAR_IN_LINE.test(l.text))) add('reference', l.at, l.text, { whole: true });
     }
   }
@@ -3428,7 +3515,11 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
  * prints bare; Pass 1 reports the first kind. `quotedMarkers` is filled with
  * each numeric marker passed over in a quotation of Pandoc's, in order.
  */
-export function rawCitationsInProse(prose: PrintedProse, quotedMarkers?: string[]): RawCitation[] {
+export function rawCitationsInProse(
+  prose: PrintedProse,
+  quotedMarkers?: string[],
+  volumeInDraftMath?: (printed: string) => boolean,
+): RawCitation[] {
   const { text, citationTexts, quotations, elements, tables } = prose;
   // Whether an inline element holds every letter of the text from `start` to
   // `end` that is no part of the year, and not the whole of that text.
@@ -3439,6 +3530,8 @@ export function rawCitationsInProse(prose: PrintedProse, quotedMarkers?: string[
     taken: [],
     inFormula: () => false,
     numericInMath: () => false,
+    volumeInMath: (start, end) => volumeInDraftMath?.(text.slice(start, end)) ?? false,
+    inTable: (i) => inRanges(tables, i),
     inQuotation: (i) => inRanges(quotations, i),
     inCitation: (i) => inRanges(citationTexts, i),
     texts: () => citationTexts.map(([start, end]) => ({ start, end, keys: [] })),
@@ -3446,6 +3539,37 @@ export function rawCitationsInProse(prose: PrintedProse, quotedMarkers?: string[
     mayHead: (i) => !inRanges(tables, i),
     parted: (kind, start, end) => text.slice(start, end).includes(OBJECT_MARK) || (kind === 'author-year' && nameInElement(start, end)),
   }, quotedMarkers);
+}
+
+/**
+ * The volume, issue and pages that `md` types inside a formula, one for each
+ * that no copy typed outside a formula balances. Where the grammar reads a
+ * formula and Pandoc prints the same characters as text, the draft's reading
+ * passes them over (a formula holds `12(3), 45-67` as often as an entry), so
+ * they are the entries Pandoc's prose must still read, whatever stands before
+ * them there: text typed in a formula the grammar misread. A copy typed
+ * outside a formula is read by the context it stands in, which Pandoc's text
+ * has the same.
+ */
+export function volumesInFormulas(md: string): string[] {
+  const { code, math } = structureOf(md);
+  if (math.length === 0) return [];
+  const inside: string[] = [];
+  const outside = new Map<string, number>();
+  for (const m of md.matchAll(VOLUME_ISSUE_PAGES)) {
+    if (inSorted(code, m.index)) continue;
+    if (inSorted(math, m.index)) inside.push(m[0]);
+    else {
+      const key = m[0].replace(/\s+/g, '');
+      outside.set(key, (outside.get(key) ?? 0) + 1);
+    }
+  }
+  return inside.filter((v) => {
+    const key = v.replace(/\s+/g, '');
+    const left = outside.get(key) ?? 0;
+    if (left > 0) outside.set(key, left - 1);
+    return left === 0;
+  });
 }
 
 /**
@@ -3464,6 +3588,8 @@ export function rawCitationsInTypedMath(tex: string): RawCitation[] {
     taken: [],
     inFormula: () => false,
     numericInMath: () => true,
+    volumeInMath: () => true,
+    inTable: () => false,
     inQuotation: () => false,
     inCitation: () => false,
     texts: () => [],
@@ -3714,10 +3840,13 @@ export function findRawCitations(
     return inSorted(parts, i);
   };
   let quoted: Range[] | null = null;
+  let tables: Range[] | null = null;
   const typedRows = readTypedCitations(md, {
     taken,
     inFormula,
     numericInMath: (i) => inSorted(math, i),
+    volumeInMath: (start) => inSorted(math, start),
+    inTable: (i) => inRanges(tables ??= tableRanges(md), i),
     inQuotation: (i) => inRanges(quoted ??= findQuotes(md, cites).map((q): Range => [q.start, q.end]), i),
     inCitation: (i) => cites.some((c) => i >= c.start && i < c.end),
     // A citation's own text, and a bracket that is no cluster around a

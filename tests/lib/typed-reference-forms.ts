@@ -49,13 +49,36 @@ export const STATISTICS: readonly string[] = [
   'The share was 12 (4), 20-30 % of the sample.',
 ];
 
-/** Places typed with an abbreviation that reads as a surname's initials, mid-sentence and at a sentence's end. */
+/**
+ * Places typed with an abbreviation that reads as a surname's initials: in
+ * running text and at a sentence's end, and where Pandoc prints a block at
+ * the start of a line of its own (a line, a list item, a block quote, a
+ * table's cell, a note, a definition, the line after a soft break).
+ */
 export const PLACES: readonly string[] = [
   'The summit in Washington, D.C. (2019) agreed a plan.',
   'The summit was held in Washington, D.C. (2019).',
   'The mill closed in Albany, N.Y. (1890) and the town moved.',
   'The study was run in Manchester, U.K. (2018) and in Boston, U.S. (2019).',
+  'The summit was held in Washington, D.C. (2019). The next one was in Paris.',
+  'Washington, D.C. (2019) hosted the summit.',
+  '- Washington, D.C. (2019) hosted the summit.',
+  '1. Washington, D.C. (2019) hosted the summit.',
+  '> Washington, D.C. (2019) hosted the summit.',
+  '| Place | Year |\n|---|---|\n| Washington, D.C. (2019) | 12 |',
+  'The first summit was held in\nWashington, D.C. (2019) and the second in Paris.',
+  'Summit\n\n:   Washington, D.C. (2019) hosted the summit.',
+  'The summit was long.[^place]\n\n[^place]: Washington, D.C. (2019) hosted it.',
 ];
+
+/** A draft of all of them, and a citation. */
+export const PLACES_DRAFT = (key: string): string => [
+  '# Introduction',
+  '',
+  `Every lattice point of the plane is visible from the origin, as the note shows [@${key}].`,
+  '',
+  ...PLACES.flatMap((p) => [p, '']),
+].join('\n');
 
 /** A draft of statistics in a sentence and in a pipe table, with a citation. */
 export const STATISTICS_DRAFT = (key: string): string => [
@@ -68,6 +91,11 @@ export const STATISTICS_DRAFT = (key: string): string => [
   '| Measure | Value |',
   '|---|---|',
   '| Follow-up, months | 12 (6), 3–24 |',
+  '',
+  'Measure       Value',
+  '-----------   --------------',
+  'Mean Age      54 (12), 21-80',
+  'Median Age    5 (3–8), 1–30',
   '',
   'The summit in Washington, D.C. (2019) agreed a plan.',
   '',
@@ -140,4 +168,31 @@ export const REFERENCE_LIST_ITEMS: readonly string[] = [
   '- Doe, J. 2020. A study of ghosts. Reprinted 2021.',
   '- Doe, Jane. A study of ghosts. Ghost studies 12(3), 45-67, 2020.',
   '- Doe, Jane. A study of ghosts. New York: Phantom press, 2020.',
+  // The tail is a kind of publication, with or without a place or an institution before the year.
+  '- Smith, John. Ghosts in the Machine. PhD diss., University of Hull, 2021.',
+  '- Doe, Jane. A study of ghosts. Technical report, MIT, 2020.',
+  '- Roe, Ann. Ghost counts. Working paper, 2019.',
+  "- Roe, Ann. Ghost counts. Master's thesis, Hull University, 2020.",
+  '- Roe, Ann. Ghost counts. Unpublished manuscript, 2020.',
+  '- Roe, Ann. Ghost counts. arXiv preprint, 2020.',
+  '- Roe, Ann. Ghost counts. Journal of Ghosts. 2020.',
+  '1. Smith J. Ghost paper in the wild. J Ghost Stud. 2021.',
+  // A journal's name in lower case, and the year a segment of its own.
+  '- Roe, Ann. Ghost counts. Journal of ghosts. 2020.',
+  '1. Smith J. Ghost paper in the wild. J ghost stud. 2021.',
+];
+
+/**
+ * A volume, issue and pages that a journal's name or a title stands before:
+ * one word that opens a line, a name soft-wrapped onto the line before, and
+ * a gap of spaces or a tab between the name and the volume. Each with a
+ * volume of its own, so a row names it.
+ */
+export const VOLUME_ENTRIES: ReadonlyArray<{ md: string; row: string }> = [
+  { md: 'Nature 12(3), 45-67 reported it.', row: '12(3), 45-67' },
+  { md: 'It appeared in Ghost\nMonthly 13(4), 55-67.', row: '13(4), 55-67' },
+  { md: 'It appeared in Ghost Monthly  14(5), 65-77.', row: '14(5), 65-77' },
+  { md: 'It appeared in Ghost Monthly\t15(6), 75-87.', row: '15(6), 75-87' },
+  { md: '- Ghost\n  Monthly 16(7), 85-97.', row: '16(7), 85-97' },
+  { md: '> It appeared in Ghost\n> Monthly 17(8), 95-107.', row: '17(8), 95-107' },
 ];

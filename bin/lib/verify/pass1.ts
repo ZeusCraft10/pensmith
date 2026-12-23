@@ -58,11 +58,13 @@ import {
   inSorted,
   isIdentifierKind,
   LINE_MARKER,
+  mdLines,
   NOT_A_REFERENCE_LIST,
   OBJECT_MARK,
   QUOTE_MARKERS,
   rawCitationsInProse,
   rawCitationsInTypedMath,
+  volumesInFormulas,
   type PrintedProse,
   type RawCitationKind,
   type RawCitationOptions,
@@ -614,6 +616,56 @@ function quotedMarkers(inDraft: readonly string[], inPandocQuotations: readonly 
 }
 
 /**
+ * Which volumes, issues and pages that Pandoc prints as text are text the
+ * draft typed inside a formula it read as math (volumesInFormulas). The
+ * draft's reading passes those over, and Pandoc's prose, which holds no
+ * math there, reads them as typed: each such volume passes one printed copy
+ * of the same text, so a second copy only Pandoc prints is read by what
+ * stands before it.
+ */
+function volumesInFormula(inDraft: readonly string[]): (printed: string) => boolean {
+  const left = new Map<string, number>();
+  for (const raw of inDraft) {
+    const volume = unspaced(raw);
+    left.set(volume, (left.get(volume) ?? 0) + 1);
+  }
+  return (printed) => {
+    const volume = unspaced(printed);
+    const n = left.get(volume) ?? 0;
+    if (n > 0) left.set(volume, n - 1);
+    return n > 0;
+  };
+}
+
+/**
+ * The full stops `md` escapes (`\.`), to tell which entries Pandoc's prose
+ * reads whole that the draft says are none: `- Group A\. Participants ...`
+ * is no entry for the draft's reading, which needs the full stop after the
+ * item's first words, and Pandoc prints it with the backslash dropped. A
+ * printed entry is escaped where it opens with the words of a line of the
+ * draft up to its escaped full stop. Each escaped full stop passes one
+ * entry, so a second copy that only Pandoc prints still blocks. A backslash
+ * in code escapes nothing.
+ */
+function escapedStops(md: string): (printed: string) => boolean {
+  const code = codeRanges(md);
+  const openings: string[] = [];
+  for (const line of mdLines(md)) {
+    const stop = [...line.text.matchAll(/\\\./g)].find((m) => !escapedAt(md, line.start + m.index) && !inSorted(code, line.start + m.index));
+    if (stop === undefined) continue;
+    const opening = unspaced(asPrinted(line.text.slice(0, stop.index + 2).trimStart()));
+    if (opening !== '') openings.push(opening);
+  }
+  return (printed) => {
+    const row = unspaced(printed);
+    const at = openings.findIndex((opening) => row.startsWith(opening));
+    if (at < 0) return false;
+    openings.splice(at, 1);
+    return true;
+  };
+}
+
+/**
  * Whether `row`, a row's token as printed (asPrinted), holds a token read
  * from Pandoc's prose: its text, or, where an object mark stands in it for
  * a formula or a code span the row holds as typed, its parts around each
@@ -738,14 +790,18 @@ export async function runPass1(
     const shown = prose.text.replaceAll(OBJECT_MARK, '…');
     let escaped: ((printed: string) => boolean) | undefined;
     const isEscaped = (printed: string): boolean => (escaped ??= escapedBrackets(draftMd))(printed);
+    let stopped: ((printed: string) => boolean) | undefined;
+    const isStopEscaped = (printed: string): boolean => (stopped ??= escapedStops(draftMd))(printed);
     const quotedInProse: string[] = [];
-    const printedRows = rawCitationsInProse(prose, quotedInProse);
+    const printedRows = rawCitationsInProse(prose, quotedInProse, volumesInFormula(volumesInFormulas(draftMd)));
     const isQuoted = quotedMarkers(quotedInDraft, quotedInProse);
     for (const raw of printedRows) {
       const where = `Pandoc prints it as text: "${excerpt(shown, raw.start, raw.raw.length)}", where the verifier's own reading of the draft found none`;
       const quoted = raw.kind === 'numeric' && inSorted(prose.plainQuotations, raw.start);
       const passes = (printed: string): boolean =>
-        !raw.whole && !isIdentifierKind(raw.kind) && ((quoted && isQuoted(printed)) || isEscaped(printed));
+        raw.whole
+          ? raw.kind === 'reference' && isStopEscaped(printed)
+          : !isIdentifierKind(raw.kind) && ((quoted && isQuoted(printed)) || isEscaped(printed));
       report(raw.kind, raw.raw, where, passes);
     }
   }
