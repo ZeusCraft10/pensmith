@@ -802,13 +802,17 @@ function numbersAgree(a: string[], b: string[]): boolean {
   return true;
 }
 
-/** The part of a title before its subtitle separator, when it has one of at least `minWords` words. */
-function mainTitle(title: string, minWords: number): string | null {
+/**
+ * A title cut at its subtitle separator: the main title before it, of at least
+ * `minWords` words, and the rest from the separator on (plain-text, as
+ * compared). Null when the title has no separator or its main title is shorter.
+ */
+function splitTitle(title: string, minWords: number): { main: string; rest: string } | null {
   const s = plain(title);
   const m = /\s*:\s|\s+-\s+|[?!]\s+/.exec(s);
   if (!m || m.index === 0) return null;
   const main = s.slice(0, m.index);
-  return tokens(main).length >= minWords ? main : null;
+  return tokens(main).length >= minWords ? { main, rest: s.slice(m.index) } : null;
 }
 
 /**
@@ -826,30 +830,26 @@ export function matchTitle(claimed: string | readonly string[], record: Pick<Wor
   // A one-word main title ("BERT") is too little to stand for a whole title
   // the entry cut short; the entry's own main title may be one word.
   const keptApart = record.subtitle && tokens(record.title).length >= 2 ? readings(record.title) : [];
-  const recordMains = [
-    ...keptApart,
-    ...recordTitles.map((t) => mainTitle(t, 2)).filter((t): t is string => t !== null),
-  ];
+  const splits = recordTitles.flatMap((t) => splitTitle(t, 2) ?? []);
+  const recordMains = [...keptApart, ...splits.map((x) => x.main)];
   // The main titles of a catalogue's record that are compared with the entry's
   // own main title: those whose subtitle does not name a volume or an edition.
   const catalogueMains = !record.catalogue ? [] : [
     ...(record.subtitle && namesVolumeOrEdition(record.subtitle) ? [] : keptApart),
-    ...recordTitles.flatMap((t) => {
-      const main = mainTitle(t, 2);
-      return main !== null && !namesVolumeOrEdition(plain(t).slice(main.length)) ? [main] : [];
-    }),
+    ...splits.filter((x) => !namesVolumeOrEdition(x.rest)).map((x) => x.main),
   ];
   // The entry may leave out the record's subtitle (claimed against a record
   // main title), or the record may lack the entry's (the entry's main title
   // against a whole record title). Two different subtitles pair neither way.
   const pairs: Array<[string, string]> = [claimed].flat().flatMap(readings).flatMap((c): Array<[string, string]> => {
-    const claimedMain = mainTitle(c, 1);
+    const split = splitTitle(c, 1);
+    const claimedMain = split?.main;
     // A library catalogue words a book's subtitle as its cataloguer did, so
     // two subtitles do not tell two books apart there: the main titles, of
     // two words or more on both sides, are what is compared. Not when either
     // subtitle may name a volume or an edition, which is what does tell two
     // books with one main title apart.
-    const catalogued = record.catalogue && claimedMain && tokens(claimedMain).length >= 2 && !namesVolumeOrEdition(plain(c).slice(claimedMain.length)) ? claimedMain : null;
+    const catalogued = record.catalogue && split && tokens(split.main).length >= 2 && !namesVolumeOrEdition(split.rest) ? split.main : null;
     return [
       ...recordTitles.map((r): [string, string] => [c, r]),
       ...recordMains.map((r): [string, string] => [c, r]),

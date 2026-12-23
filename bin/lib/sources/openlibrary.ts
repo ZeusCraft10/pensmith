@@ -28,11 +28,10 @@ interface OpenLibraryBook {
  * another, so the title keeps it.
  */
 function withoutSeries(title: string): string | null {
-  const t = title.trim();
-  const open = t.lastIndexOf('(');
-  if (open < 1 || !t.endsWith(')') || /[()]/.test(t.slice(open + 1, -1))) return null;
-  if (namesVolumeOrEdition(t.slice(open + 1, -1))) return null;
-  const main = t.slice(0, open).trimEnd();
+  const open = title.lastIndexOf('(');
+  if (open < 1 || !title.endsWith(')') || /[()]/.test(title.slice(open + 1, -1))) return null;
+  if (namesVolumeOrEdition(title.slice(open + 1, -1))) return null;
+  const main = title.slice(0, open).trimEnd();
   return /[\p{L}\p{N}]/u.test(main) ? main : null;
 }
 

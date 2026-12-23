@@ -72,11 +72,9 @@ export async function printedWorkOf(entry: CitedEntry, fields?: Readonly<Record<
   return { title, ...(alsoTitle !== undefined ? { alsoTitle } : {}), names: authors };
 }
 
-interface BibLike extends CitedEntry {
-  DOI?: string;
-  URL?: string;
-  type?: string;
-}
+// The entry as citation-js reads it, whole: workIdentifiers reads the same keys
+// of it that Pass 1 does, so Pass 3 sees the same identifiers.
+interface BibLike extends CitedEntry, Record<string, unknown> {}
 
 /**
  * Run Pass 3 on every quotation in `draftMd`, finding each cited work's
@@ -130,7 +128,7 @@ export async function runPass3(
       continue;
     }
     const entry = bibByCitekey.get(q.citekey);
-    const ids = entry ? workIdentifiers({ DOI: entry.DOI, URL: entry.URL, type: entry.type }, fieldsByCitekey.get(q.citekey) ?? {}) : [];
+    const ids = entry ? workIdentifiers(entry, fieldsByCitekey.get(q.citekey) ?? {}) : [];
     const doiId = ids.find((w) => w.kind === 'doi');
     const arxivId = ids.find((w) => w.kind === 'arxiv');
     const doi = doiId?.value ?? null;

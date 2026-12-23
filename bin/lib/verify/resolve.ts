@@ -87,6 +87,12 @@ function arxivQueryId(raw: string): string | null {
   return n === null ? null : n.replace(/^arxiv:/, '');
 }
 
+/** The arXiv `WorkId` for `raw`, as the entry typed it; `printedIn` names the text fields it was read from, when it was. */
+function arxivWorkId(raw: string, printedIn?: string[]): WorkId {
+  const value = arxivQueryId(raw);
+  return { kind: 'arxiv', raw, value, shown: `arXiv:${value ?? raw}`, ...(printedIn ? { printedIn } : {}) };
+}
+
 /**
  * The ISBN an entry for a part of a book gives (an @incollection, @inbook or
  * @inproceedings chapter or paper): its book's, which names the volume and not
@@ -110,16 +116,14 @@ const ARXIV_TEXT_FIELDS = ['journal', 'note', 'howpublished'] as const;
 /**
  * The arXiv ID an entry's `journal`, `note` and `howpublished` fields print,
  * and the fields that print it, or null unless they name exactly one ID. A
- * field that prints two ("arXiv:A and arXiv:B") is about more than one work
- * and does not say which is the entry's, and fields that print different IDs
- * do not either: nothing is looked up then, rather than the wrong work.
+ * field that prints two ("arXiv:A and arXiv:B"), or fields that print
+ * different IDs, do not say which work is the entry's: nothing is looked up
+ * then, rather than the wrong work.
  */
 function arxivPrintedInText(fields: Record<string, string>): { id: string; fields: string[] } | null {
   const printedBy = new Map<string, string[]>();
   for (const name of ARXIV_TEXT_FIELDS) {
-    const ids = arxivIdsIn(str(fields[name]));
-    if (ids.length > 1) return null;
-    for (const id of ids) printedBy.set(id, [...(printedBy.get(id) ?? []), name]);
+    for (const id of arxivIdsIn(str(fields[name]))) printedBy.set(id, [...(printedBy.get(id) ?? []), name]);
   }
   const [only] = [...printedBy];
   return printedBy.size === 1 && only ? { id: only[0], fields: only[1] } : null;
@@ -151,10 +155,7 @@ export function workIdentifiers(csl: Record<string, unknown>, fields: Record<str
     eprintType === '' && arxivQueryId(eprint) !== null ? eprint : '',
     arxivFromLink(url),
   ].find((s) => s !== '');
-  if (arxivRaw) {
-    const value = arxivQueryId(arxivRaw);
-    ids.push({ kind: 'arxiv', raw: arxivRaw, value, shown: `arXiv:${value ?? arxivRaw}` });
-  }
+  if (arxivRaw) ids.push(arxivWorkId(arxivRaw));
 
   const pmidRaw = str(fields['pmid']) || (eprintType === 'pubmed' ? eprint : '');
   if (pmidRaw) {
@@ -175,10 +176,7 @@ export function workIdentifiers(csl: Record<string, unknown>, fields: Record<str
   // work an acknowledgement binds.
   if (ids.length === 0) {
     const printed = arxivPrintedInText(fields);
-    if (printed) {
-      const value = arxivQueryId(printed.id);
-      ids.push({ kind: 'arxiv', raw: printed.id, value, shown: `arXiv:${value ?? printed.id}`, printedIn: printed.fields });
-    }
+    if (printed) ids.push(arxivWorkId(printed.id, printed.fields));
   }
 
   return ids;

@@ -73,13 +73,13 @@ test('a work with a DOI, printed with only its arXiv ID, is checked against its 
 // Google Scholar prints the ID in the journal field and has no eprint. A chapter's
 // ISBN is its book's, so it is no identifier of the chapter, and the text's ID is the one read.
 test('a quotation of a work whose arXiv ID is only in its journal field is checked against its arXiv PDF, a chapter whose book has an ISBN too', async () => {
-  const scholar = (extra: string): string =>
-    '@%s{wrochna2022,\n  title = {A note on hardness of promise hypergraph colouring},\n  author = {Wrochna, Marcin},\n' +
+  const scholar = (type: string, extra = ''): string =>
+    `@${type}{wrochna2022,\n  title = {A note on hardness of promise hypergraph colouring},\n  author = {Wrochna, Marcin},\n` +
     `  year = {2022},\n  journal = {arXiv preprint arXiv:2205.14719}${extra}\n}\n`;
-  const article = scholar('').replace('%s', 'article');
+  const article = scholar('article');
   const [alone] = await quoteVerdicts(quoting('wrochna2022', NOTE_SAYS), article);
   assert.equal(alone?.verdict, 'OK', alone?.reason);
-  const chapter = scholar(',\n  booktitle = {Collected Notes},\n  isbn = {978-0-262-03384-8}').replace('%s', 'incollection');
+  const chapter = scholar('incollection', ',\n  booktitle = {Collected Notes},\n  isbn = {978-0-262-03384-8}');
   const [r] = await quoteVerdicts(quoting('wrochna2022', NOTE_SAYS), chapter);
   assert.equal(r?.verdict, 'OK', r?.reason);
   assert.match(r!.reason, /https:\/\/arxiv\.org\/pdf\/2205\.14719/);

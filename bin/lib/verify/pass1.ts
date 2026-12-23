@@ -393,13 +393,14 @@ async function checkIdentifiers(
   work: ClaimedWork,
 ): Promise<Pass1Result> {
   const ids = workIdentifiers(claimed, fields);
-  const r = await checkIds(ctx, claimed, fields, ids, work);
-  const printedIn = ids.length === 1 ? ids[0]!.printedIn : undefined;
+  const r = await lookUpIds(ctx, claimed, fields, ids, work);
+  const printedIn = ids[0]?.printedIn;
   if (!printedIn) return r;
   return { ...r, reason: `${r.reason}; the entry has no identifier field of its own, so ${ids[0]!.shown} was read from its ${andList(printedIn)} ${printedIn.length > 1 ? 'fields' : 'field'}` };
 }
 
-async function checkIds(
+/** Ask the registries about `ids` in order and compare the first record found with the entry. */
+async function lookUpIds(
   ctx: CiteContext,
   claimed: BibEntry,
   fields: Record<string, string> | undefined,

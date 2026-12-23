@@ -25,6 +25,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { isbn13 } from '../../bin/lib/doi.js';
 import { _resetBucketsForTest } from '../../bin/lib/http.js';
 import { lookupDoi as crossrefLookup } from '../../bin/lib/sources/crossref.js';
 import { lookupDoi as doiOrgLookup } from '../../bin/lib/sources/doi-content.js';
@@ -138,49 +139,10 @@ test('Open Library: a book it does not list is not_found, but not authoritativel
   assert.deepEqual(await lookupIsbn('9780306406157'), { kind: 'not_found', registry: 'Open Library', authoritative: false });
 });
 
-test('Open Library: its record is a catalogue\'s, and a title with a series after it also reads without it', async () => {
-  agent().get('https://openlibrary.org')
-    .intercept({ path: (p) => p.startsWith('/api/books?') && p.includes('9780387310732'), method: 'GET' })
-    .reply(200, JSON.stringify({
-      'ISBN:9780387310732': { title: 'Pattern Recognition and Machine Learning (Information Science and Statistics)', authors: [{ name: 'Christopher M. Bishop' }], publish_date: 'January 5, 2008' },
-    }), { headers: { 'content-type': 'application/json' } });
-  const r = await lookupIsbn('9780387310732');
-  assert.equal(r.kind, 'found');
-  if (r.kind !== 'found') return;
-  assert.equal(r.record.catalogue, true);
-  assert.equal(r.record.title, 'Pattern Recognition and Machine Learning (Information Science and Statistics)');
-  assert.deepEqual(r.record.altTitles, ['Pattern Recognition and Machine Learning']);
-  assert.deepEqual(r.record.years, [2008]);
-});
-
-test('Open Library: a title with no series after it, or nothing but one, gets no second reading', async () => {
-  // Each book has an ISBN of its own: an answer is kept for the request that asked for it.
-  const lookup = async (isbn: string, book: Record<string, unknown>): Promise<WorkRecord> => {
-    agent().get('https://openlibrary.org')
-      .intercept({ path: (p) => p.startsWith('/api/books?') && p.includes(isbn), method: 'GET' })
-      .reply(200, JSON.stringify({ [`ISBN:${isbn}`]: book }), { headers: { 'content-type': 'application/json' } });
-    const r = await lookupIsbn(isbn);
-    assert.equal(r.kind, 'found');
-    return (r as { record: WorkRecord }).record;
-  };
-  assert.equal((await lookup('9780262033848', { title: 'Introduction to Algorithms' })).altTitles, undefined);
-  // The series is cut from the main title, and the subtitle keeps its place.
-  assert.deepEqual(
-    (await lookup('9780306406157', { title: 'Learning from Data (Springer Texts)', subtitle: 'A Short Course' })).altTitles,
-    ['Learning from Data: A Short Course'],
-  );
-  // A title that is only a parenthesis has nothing left to read.
-  assert.equal((await lookup('9780387310732', { title: '(Untitled)' })).altTitles, undefined);
-});
-
 // A valid ISBN-13 for each call (a check digit is needed to get past the
 // reader of the entry), so no two books of one test share a request's answer.
 let isbnCounter = 0;
-function freshIsbn(): string {
-  const body = `97801234${String(++isbnCounter).padStart(4, '0')}`;
-  const sum = [...body].reduce((s, d, i) => s + Number(d) * (i % 2 === 0 ? 1 : 3), 0);
-  return `${body}${(10 - (sum % 10)) % 10}`;
-}
+const freshIsbn = (): string => isbn13(`${String(++isbnCounter).padStart(9, '0')}0`);
 
 /** Open Library's answer for a new ISBN, and the ISBN. */
 function openLibraryBook(book: Record<string, unknown>): string {
@@ -191,12 +153,27 @@ function openLibraryBook(book: Record<string, unknown>): string {
   return isbn;
 }
 
+/** The record Open Library gives for a book it holds under a new ISBN. */
+async function lookupBook(book: Record<string, unknown>): Promise<WorkRecord> {
+  const r = await lookupIsbn(openLibraryBook(book));
+  assert.equal(r.kind, 'found');
+  return (r as { record: WorkRecord }).record;
+}
+
+test('Open Library: its record is a catalogue\'s, and a title with a series after it also reads without it', async () => {
+  const record = await lookupBook({
+    title: 'Pattern Recognition and Machine Learning (Information Science and Statistics)',
+    authors: [{ name: 'Christopher M. Bishop' }],
+    publish_date: 'January 5, 2008',
+  });
+  assert.equal(record.catalogue, true);
+  assert.equal(record.title, 'Pattern Recognition and Machine Learning (Information Science and Statistics)');
+  assert.deepEqual(record.altTitles, ['Pattern Recognition and Machine Learning']);
+  assert.deepEqual(record.years, [2008]);
+});
+
 test('Open Library: a series after the title is cut, and a parenthesis that names a volume, part, book or edition is not one', async () => {
-  const altTitles = async (title: string): Promise<string[] | undefined> => {
-    const r = await lookupIsbn(openLibraryBook({ title }));
-    assert.equal(r.kind, 'found');
-    return (r as { record: WorkRecord }).record.altTitles;
-  };
+  const altTitles = async (title: string): Promise<string[] | undefined> => (await lookupBook({ title })).altTitles;
   // A series, whatever its words: the title without it is a reading.
   assert.deepEqual(await altTitles('Algebra (Springer Texts in Statistics)'), ['Algebra']);
   assert.deepEqual(await altTitles('Algebra (Dover Books on Mathematics)'), ['Algebra']);
@@ -210,6 +187,11 @@ test('Open Library: a series after the title is cut, and a parenthesis that name
   ]) {
     assert.equal(await altTitles(`Handbook of Econometrics (${marker})`), undefined, marker);
   }
+  // A title with no series after it, or nothing but one, gets no second reading.
+  assert.equal(await altTitles('Introduction to Algorithms'), undefined);
+  assert.equal(await altTitles('(Untitled)'), undefined);
+  // The series is cut from the main title, and the subtitle keeps its place.
+  assert.deepEqual((await lookupBook({ title: 'Learning from Data (Springer Texts)', subtitle: 'A Short Course' })).altTitles, ['Learning from Data: A Short Course']);
 });
 
 // Each case is a book Open Library holds and an entry that cites it with the ISBN.
