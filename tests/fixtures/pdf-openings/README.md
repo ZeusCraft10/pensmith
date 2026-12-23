@@ -30,12 +30,16 @@ with invented sentences for its summary, and with `"synthetic": true` and
 `"licence": "none (synthetic)"` in the file. A real first page carries its
 authors' contact details and a publisher's text, so a shape that was seen once
 is rewritten here rather than kept: the words, the line breaks and the
-characters that run together are the real ones, the rest is made up. A DOI that
+characters that run together are the real ones, and so are the authors' names,
+employers and editor where the file stands for a real work (the arXiv, ACL,
+JMLR and PLOS Medicine ones), as those works print them; the sentences of the
+summary and any contact detail are made up or left out. A DOI that
 starts `10.0000/` is invented, so that no recording of a registry's answer
 stands for a real paper (the registries' answers are in
 `tests/fixtures/cassettes/*/synthetic-pdf-identity-*.json`); the others are the
-DOIs of works named in `cites`, and what a recorded answer holds of them is
-their title and the family names of their authors. `add <pdf>` (see
+DOIs of works named in `cites`, and the answer written by hand for such a work
+(the cassettes are written by hand, not recorded) holds its title and its
+authors' names, given names included. `add <pdf>` (see
 `tests/add-pdf-identity-shapes.test.ts`) and `hydrateFromText` (see
 `tests/source-hydrate.test.ts`) read each of them as the work it prints.
 
