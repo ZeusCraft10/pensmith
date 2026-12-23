@@ -915,6 +915,23 @@ test('pass 3: the PDF of a work whose title holds TeX math is confirmed, as the 
   }
 });
 
+// The second reading is a field of the work only when the entry has one: a
+// work with a plain title carries no `alsoTitle` at all (not one set to
+// undefined), so that a copy or a check of its keys sees what it always did.
+test('pass 3: the work of an entry with one reading of its title has no second reading, and a TeX-math title has one', async () => {
+  const plain = '@article{smith2020,\n  title = {A plain title about cats},\n  author = {Smith, Jane},\n' +
+    '  journal = {Invented Letters},\n  year = {2020},\n  doi = {10.0000/plain-title}\n}\n';
+  const work = await printedWork(plain);
+  assert.deepEqual(Object.keys(work).sort(), ['names', 'title']);
+  assert.equal('alsoTitle' in work, false);
+  assert.equal(work.title, 'A plain title about cats');
+  for (const paper of TEX_PAPERS) {
+    const tex = await printedWork(paper.bib);
+    assert.deepEqual(Object.keys(tex).sort(), ['alsoTitle', 'names', 'title'], tex.title);
+    assert.equal(typeof tex.alsoTitle, 'string', tex.title);
+  }
+});
+
 test('pass 3: a PDF of another work in the series is still not the work whose title holds TeX math', async () => {
   for (const paper of TEX_PAPERS) {
     const work = await printedWork(paper.bib);

@@ -51,7 +51,7 @@ interface NamedWork {
 export interface PrintedWork extends NamedWork {
   title: string;
   /** Another reading of the same title, which the PDF is the work's when it prints as well (ClaimedWork.alsoTitle). */
-  alsoTitle?: string | undefined;
+  alsoTitle?: string;
 }
 
 export type Hydration =

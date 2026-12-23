@@ -69,7 +69,7 @@ export interface Pass3Result {
 export async function printedWorkOf(entry: CitedEntry, fields?: Readonly<Record<string, string>>): Promise<PrintedWork | null> {
   const { title, alsoTitle, authors } = await claimedFromEntry(entry, fields);
   if (!title) return null;
-  return { title, alsoTitle, names: authors };
+  return { title, ...(alsoTitle !== undefined ? { alsoTitle } : {}), names: authors };
 }
 
 interface BibLike extends CitedEntry {
