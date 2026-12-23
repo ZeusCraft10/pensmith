@@ -49,5 +49,5 @@ test('a label that starts with a letter or digit, in any script, is taken, whate
 });
 
 test('an unusable label and a repeated one are each named', () => {
-  assert.deepEqual(scopeProblems(scopes('-a', 'b', 'b')), [unusable('-a'), repeats('b')].sort((x, y) => (x === unusable('-a') ? -1 : y === unusable('-a') ? 1 : 0)));
+  assert.deepEqual(scopeProblems(scopes('-a', 'b', 'b')), [unusable('-a'), repeats('b')]);
 });
