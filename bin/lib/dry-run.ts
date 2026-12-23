@@ -228,9 +228,10 @@ const DOI_REGISTRIES = 'Crossref, then DataCite and doi.org if Crossref does not
  * add does). A page is fetched from its own host and wherever it redirects to,
  * and the DOI its metadata names is then looked up; a PDF it serves is read
  * as a local PDF is: the registries of the identifier it prints, and a
- * Crossref search for its title line (the only text that leaves the machine)
- * when it prints none or the identifier it prints does not lead to the work
- * the PDF is.
+ * Crossref search for its title line (the only text that leaves the machine; a
+ * title that wraps is one line, and when no work answers to it the next line
+ * that can be a title, three searches at most) when it prints none or the
+ * identifier it prints does not lead to the work the PDF is.
  */
 function addNetwork(source: string | undefined): string[] {
   if (source === undefined) return ['by what the source is: Crossref, DataCite and doi.org for a DOI, arXiv for an arXiv ID, the page\'s host for a link, no one for a .bib or CSL-JSON file'];
@@ -244,13 +245,13 @@ function addNetwork(source: string | undefined): string[] {
       return [
         `${what.host === null ? 'the page\'s host' : printableLine(what.host)}, and any host it redirects to`,
         `for the DOI the page names: ${DOI_REGISTRIES}, or arXiv for a DOI arXiv registers`,
-        'for a PDF it serves: the registries of a DOI it prints, arXiv for an arXiv ID it prints, and a Crossref search for its title line when it prints none, or the identifier it prints does not lead to the PDF\'s own work',
+        'for a PDF it serves: the registries of a DOI it prints, arXiv for an arXiv ID it prints, and a Crossref search for its title line when it prints none, or the identifier it prints does not lead to the PDF\'s own work (and, when that finds no work, for the next line that can be its title, three searches at most)',
       ];
     case 'pdf':
       return [
         `for a DOI it prints: ${DOI_REGISTRIES}`,
         'for an arXiv ID it prints: arXiv',
-        'when it prints neither, or the identifier it prints does not lead to the PDF\'s own work: a Crossref search for its title line',
+        'when it prints neither, or the identifier it prints does not lead to the PDF\'s own work: a Crossref search for its title line, and when that finds no work, for the next line that can be its title (three searches at most)',
       ];
     case 'bib':
     case 'csl':
