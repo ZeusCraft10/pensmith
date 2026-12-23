@@ -162,6 +162,17 @@ function withoutQuotations(text: string): string {
   return out + text.slice(at);
 }
 
+/**
+ * True when the check had nothing to search because the paper's quotations were
+ * left out (withoutQuotations) and no phrase of the author's words was left:
+ * `results` is empty for a draft that holds a quotation. Nothing was
+ * searched then, which is not a clean result. A draft too short to give a
+ * phrase, with no quotation, is not this.
+ */
+export function searchedNothingForQuotations(draftMd: string, results: ReadonlyArray<PlagiarismResult>): boolean {
+  return results.length === 0 && findQuotes(draftMd).length > 0;
+}
+
 /** `n` items of `xs`, evenly spaced from the first to the last. */
 function spread<T>(xs: readonly T[], n: number): T[] {
   if (xs.length <= n) return [...xs];
@@ -370,11 +381,14 @@ export function plagiarismCoverage(results: ReadonlyArray<PlagiarismResult>): st
 /**
  * Render the `## Plagiarism Check (DONE-02)` section for VERIFICATION.md.
  * Deterministic, no LLM. States its coverage, and shows a phrase that was not
- * checked as such, never as "no matches". Advisory: this check never blocks
- * export — it only feeds the DONE-09 export-confirmation gate.
+ * checked as such, never as "no matches". A paper of quotations only
+ * (`quotationsOnly`, see searchedNothingForQuotations) says that nothing was
+ * searched. Advisory: this check never blocks export — it only feeds the
+ * DONE-09 export-confirmation gate.
  */
 export function renderPlagiarismSection(
   results: ReadonlyArray<PlagiarismResult>,
+  opts: { quotationsOnly?: boolean } = {},
 ): string {
   const lines = [
     '## Plagiarism Check',
@@ -382,10 +396,14 @@ export function renderPlagiarismSection(
     'Advisory only — never blocks export; it is shown again when you confirm the export.',
     '',
   ];
+  const quotationsOnly = results.length === 0 && opts.quotationsOnly === true;
   if (results.length > 0) lines.push(plagiarismCoverage(results), '');
+  else if (quotationsOnly) {
+    lines.push('The plagiarism check searched nothing: the text is quotations, which it does not search, so it does not show the paper is clean.', '');
+  }
   lines.push('| Phrase | Matches |', '|--------|---------|');
   if (results.length === 0) {
-    lines.push('| _(none)_ | no distinctive phrases probed |');
+    lines.push(quotationsOnly ? '| _(none)_ | not searched: the text is quotations |' : '| _(none)_ | no distinctive phrases probed |');
     return lines.join('\n');
   }
   for (const r of results) {

@@ -15,7 +15,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { ExportError, exportProblem, runExportPandoc, TexUnsetCharacterError } from '../bin/lib/exporter.js';
-import { compiledPaper, fakePandocPath, pathWithoutPandoc, runCli, stagingFolders } from './lib/export-fixture.js';
+import { compiledPaper, fakePandocPath, pathWithoutPandoc, pendingDecision, runCli, stagingFolders } from './lib/export-fixture.js';
 
 const BIB = '@article{zeta2020, author = {Zeta, Zed}, title = {Tidal Sediment Transport}, journal = {J}, year = {2020}, doi = {10.1000/zeta}}\n';
 
@@ -329,4 +329,159 @@ test('exportProblem gives the refusal exportDraft would give, as a value, and ne
   // Something that is not a refusal is not made into one.
   await assert.rejects(exportProblem({ inputPath: join(root, '.paper', 'missing.md'), format: 'md', paperRoot: root }), (err: unknown) => !(err instanceof ExportError));
   untouched();
+});
+
+/**
+ * A Pandoc that writes a small .tex for each export it is asked for, notes the
+ * export in `log`, and fails every export (as a broken install does) once the
+ * `fail` file exists. Its readings of the paper (`--to json`) always answer.
+ */
+function switchablePandoc(): { PATH: string; fail: string; exports: () => number } {
+  const dir = mkdtempSync(join(tmpdir(), 'pensmith-switchable-pandoc-'));
+  const log = join(dir, 'exports.log');
+  const fail = join(dir, 'fail');
+  const PATH = fakePandocPath(
+    [
+      `echo export >> '${log}'`,
+      `if [ -e '${fail}' ]; then echo "pandoc: Could not parse CSL style: unexpected element" >&2; exit 64; fi`,
+      'out=""; while [ $# -gt 0 ]; do if [ "$1" = "--output" ]; then out="$2"; fi; shift; done',
+      'printf "\\\\documentclass{article}\\n\\\\begin{document}\\nBody.\\n\\\\end{document}\\n" > "$out"',
+    ].join('\n'),
+  );
+  return { PATH, fail, exports: () => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter((l) => l === 'export').length : 0) };
+}
+
+/** `done` with no terminal on a compiled paper, which keeps its confirmation for an answer (exit 3); what it printed and kept. */
+async function askedForLatex(pandoc: { PATH: string }, args: string[] = ['--format', 'latex']): Promise<{ root: string; ref: string }> {
+  const root = await paper();
+  const asked = runCli(['done', '--raw', '--no-score', ...args], root, { PATH: pandoc.PATH });
+  assert.equal(asked.status, 3, `stdout=${asked.stdout}\nstderr=${asked.stderr}`);
+  return { root, ref: String(pendingDecision(asked.stdout)['ref']) };
+}
+
+const keptGateFile = (root: string): string => join(root, '.paper', 'gates', 'export.json');
+
+test('a kept "cancel" for this export ends it without making the export, so a Pandoc that fails now hides nothing', { skip: !POSIX }, async () => {
+  const pandoc = switchablePandoc();
+  const { root, ref } = await askedForLatex(pandoc);
+  const before = pandoc.exports();
+  assert.ok(before > 0, 'the first run made its trial export');
+  writeFileSync(pandoc.fail, '');
+  const answered = runCli(['gate', 'answer', ref, 'cancel'], root, { PATH: pandoc.PATH });
+  assert.equal(answered.status, 2, `stdout=${answered.stdout}\nstderr=${answered.stderr}`);
+  assert.match(answered.stdout, /pensmith done: export cancelled by user\./);
+  assert.doesNotMatch(answered.stdout + answered.stderr, /export failed|Pandoc failed/);
+  assert.equal(pandoc.exports(), before, 'no export was made for an answer of no');
+  assert.ok(!existsSync(keptGateFile(root)), 'the answered confirmation is closed');
+  assert.deepEqual(exportDir(root), []);
+});
+
+test('a kept "export" still has its trial first: an export that fails is refused before anything else, and the confirmation stays', { skip: !POSIX }, async () => {
+  const pandoc = switchablePandoc();
+  const { root, ref } = await askedForLatex(pandoc);
+  const before = pandoc.exports();
+  writeFileSync(pandoc.fail, '');
+  const answered = runCli(['gate', 'answer', ref, 'export'], root, { PATH: pandoc.PATH });
+  assert.equal(answered.status, 1, `stdout=${answered.stdout}\nstderr=${answered.stderr}`);
+  assert.match(answered.stdout, /export failed — Pandoc failed \(exit 64\)/);
+  assert.ok(pandoc.exports() > before, 'the trial export was made');
+  assert.ok(existsSync(keptGateFile(root)), 'the confirmation is kept for a retry');
+  assert.deepEqual(exportDir(root), []);
+});
+
+test('a confirmation not yet answered keeps its trial first: a refusal comes before the question and leaves it as it was', { skip: !POSIX }, async () => {
+  const pandoc = switchablePandoc();
+  const { root } = await askedForLatex(pandoc);
+  const kept = readFileSync(keptGateFile(root), 'utf8');
+  const before = pandoc.exports();
+  writeFileSync(pandoc.fail, '');
+  const again = runCli(['done', '--raw', '--no-score', '--format', 'latex'], root, { PATH: pandoc.PATH });
+  assert.equal(again.status, 1, `stdout=${again.stdout}\nstderr=${again.stderr}`);
+  assert.match(again.stdout, /export failed — Pandoc failed \(exit 64\)/);
+  assert.ok(pandoc.exports() > before, 'the trial export was made');
+  assert.equal(readFileSync(keptGateFile(root), 'utf8'), kept);
+});
+
+test('a kept "cancel" for another format is not this export\'s answer: the trial is made first, as it is for any other run', { skip: !POSIX }, async () => {
+  const pandoc = switchablePandoc();
+  const { root } = await askedForLatex(pandoc);
+  const gate = JSON.parse(readFileSync(keptGateFile(root), 'utf8')) as Record<string, unknown>;
+  gate['answer'] = { options: ['cancel'], answered_at: new Date().toISOString(), captured_by: 'terminal' };
+  writeFileSync(keptGateFile(root), JSON.stringify(gate));
+  const before = pandoc.exports();
+  writeFileSync(pandoc.fail, '');
+  // The answer was for latex; this is a docx.
+  const other = runCli(['done', '--raw', '--no-score', '--format', 'docx'], root, { PATH: pandoc.PATH });
+  assert.equal(other.status, 1, `stdout=${other.stdout}\nstderr=${other.stderr}`);
+  assert.match(other.stdout, /export failed — Pandoc failed \(exit 64\)/);
+  assert.doesNotMatch(other.stdout, /cancelled/);
+  assert.ok(pandoc.exports() > before, 'the trial export was made');
+  assert.ok(existsSync(keptGateFile(root)), 'what was kept for latex is not closed by a refusal that comes first');
+});
+
+// pdflatex names a character it cannot set, as it spells it. The refusal's
+// first sentence prints the character itself only when it is a plain visible
+// one: a control, format, combining or space character would act on what is
+// printed around it (a terminal that honours a bidirectional override shows
+// the rest of the line reordered), so it is named by its code point alone.
+const UNSET_CHARACTERS: ReadonlyArray<readonly [what: string, char: string, named: string]> = [
+  ['a bidirectional override', '\u202e', 'U+202E'],
+  ['a zero-width space', '\u200b', 'U+200B'],
+  ['a combining mark', '\u0301', 'U+0301'],
+  ['a no-break space', '\u00a0', 'U+00A0'],
+  ['an ordinary symbol', '≤', '≤ (U+2264)'],
+];
+
+/** pdflatex's refusal of `char`, as the fake Pandoc prints it. */
+const unsetBy = (char: string): string => {
+  const point = `U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}`;
+  return UNSET_LEQ.replace('≤ (U+2264)', `${char} (${point})`);
+};
+
+/** The first line of `stdout` that opens with the refusal, as the bytes it was printed in. */
+function refusalLead(stdout: string): Buffer {
+  const line = stdout.split('\n').find((l) => l.startsWith('pensmith done: export failed'));
+  assert.ok(line !== undefined, stdout);
+  return Buffer.from(line);
+}
+
+for (const [what, char, named] of UNSET_CHARACTERS) {
+  const sentence = `pensmith done: export failed — pdflatex cannot set the character ${named}, so this paper cannot be made as a PDF. `;
+  test(`done --format pdf: ${what} that pdflatex cannot set is named in the refusal as ${named}`, { skip: !POSIX }, async () => {
+    // Where the paper types it: the refusal names its line.
+    const typed = await paper(`Barrages trap sediment [@zeta2020]. An override ${char}here.\n`);
+    const r = pdfDone(typed, unsetBy(char));
+    assert.equal(r.status, 2, `stdout=${r.stdout}\nstderr=${r.stderr}`);
+    assert.ok(refusalLead(r.stdout).toString().startsWith(sentence), JSON.stringify(refusalLead(r.stdout).toString()));
+    assert.match(r.stdout, /It stands in section "Introduction" of \.paper\/DRAFT\.md, line 5\b/);
+    // Where it is typed nowhere: the text the export adds.
+    const nowhere = await paper();
+    const n = pdfDone(nowhere, unsetBy(char));
+    assert.equal(n.status, 2, `stdout=${n.stdout}\nstderr=${n.stderr}`);
+    assert.ok(refusalLead(n.stdout).toString().startsWith(sentence), JSON.stringify(refusalLead(n.stdout).toString()));
+    assert.match(n.stdout, /It is in text the export adds/);
+    // None of the bytes of a character that is not plain reach the terminal in the sentence.
+    if (named.length === 6) {
+      assert.ok(!refusalLead(n.stdout).includes(Buffer.from(char)), 'the character itself is not printed');
+      assert.ok(!refusalLead(r.stdout).includes(Buffer.from(char)), 'the character itself is not printed');
+    }
+  });
+}
+
+test('runExportPandoc: the message of an unset character that is not plain holds its code point alone, and the error still holds the character', { skip: !POSIX }, async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'pensmith-unset-run-'));
+  const path = process.env['PATH'];
+  process.env['PATH'] = fakePdfPath(unsetBy('\u202e'));
+  try {
+    await assert.rejects(runExportPandoc(['in.md', '-o', 'out.pdf'], cwd, 'pdf'), (err: unknown) => {
+      assert.ok(err instanceof TexUnsetCharacterError, String(err));
+      assert.equal(err.char, '\u202e');
+      assert.equal(err.codePoint, 0x202e);
+      assert.equal(err.message, 'pdflatex cannot set the character U+202E.');
+      return true;
+    });
+  } finally {
+    if (path === undefined) delete process.env['PATH'];
+    else process.env['PATH'] = path;
+  }
 });

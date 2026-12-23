@@ -15,12 +15,12 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { collectGateIssues } from '../bin/cli/done.js';
 import { extractDistinctivePhrases, renderPlagiarismSection, runPlagiarism } from '../bin/lib/plagiarism.js';
 import { withEnv } from './lib/env.js';
-import { runCli } from './lib/export-fixture.js';
+import { compiledPaper, pendingDecision, runCli } from './lib/export-fixture.js';
 import { FAITHFUL_SENTENCE, VISIBLE_ISLANDS_BIB, verifySection } from './lib/verify-cli.js';
 
 const BLOCKED_202 = 'Estuary sediment budgets shift sharply after barrage construction begins.';
@@ -218,4 +218,119 @@ test('the export confirmation counts an incomplete plagiarism check as an issue 
   });
   assert.equal(issues.hasIssues, true);
   assert.equal(issues.plagiarismUnchecked, 1);
+});
+
+// A draft whose every paragraph is a quotation has no word of the author's to
+// search, so the check searches nothing. That is not a clean result: the
+// confirmation says it, in the question, in the audit it keeps and in the
+// report. A paper of paragraphs too short to give a phrase, with no quotation,
+// is the older case and reads as before.
+const ISLANDS = VISIBLE_ISLANDS_BIB('islands');
+const AUTHOR_SENTENCE = 'Point sets with large empty regions have been studied for decades by geometers.';
+const QUOTATIONS_ONLY = `"${FAITHFUL_SENTENCE}" [@islands].\n`;
+
+interface KeptExport {
+  root: string;
+  /** What done printed for the decision it keeps (the `{"pending": …}` line), parsed. */
+  pending: Record<string, unknown>;
+  /** The audit done kept with it. */
+  audit: Record<string, unknown>;
+}
+
+/** A compiled paper of `draft`, and what `done` keeps when it is run with no terminal to ask in. */
+async function keptExport(draft: string): Promise<KeptExport> {
+  const root = await compiledPaper({
+    bib: ISLANDS,
+    sections: [{ slug: 'intro', title: 'Introduction', draft, sources: draft.includes('[@islands') ? ['islands'] : [] }],
+  });
+  const d = runCli(['done', '--raw', '--no-score', '--format', 'md'], root);
+  assert.equal(d.status, 3, `${d.stdout}\n${d.stderr}`);
+  const gate = JSON.parse(readFileSync(join(root, '.paper', 'gates', 'export.json'), 'utf8')) as { payload: Record<string, unknown> };
+  return { root, pending: pendingDecision(d.stdout), audit: gate.payload };
+}
+
+function issuesOf(kept: KeptExport): Record<string, unknown> {
+  return kept.pending['issues'] as Record<string, unknown>;
+}
+
+function searchedDuckDuckGo(root: string): boolean {
+  const log = join(root, '.paper', 'EGRESS.log');
+  return existsSync(log) && /duckduckgo/i.test(readFileSync(log, 'utf8'));
+}
+
+test('a draft that is one quotation is not confirmed as clean: the check searched nothing, and the confirmation says so', async () => {
+  const kept = await keptExport(QUOTATIONS_ONLY);
+  const summary = String(kept.pending['summary']);
+  assert.match(summary, /^Export \.paper\/DRAFT\.md as md\? /);
+  assert.match(summary, /plagiarism check searched nothing: the text is quotations/);
+  assert.doesNotMatch(summary, /No advisory issues were found/);
+  // The old number keeps its meaning: phrases that were searched for and not answered.
+  assert.equal(issuesOf(kept)['plagiarism_not_checked'], 0);
+  assert.equal(issuesOf(kept)['plagiarism_quotations_only'], true);
+  assert.deepEqual(issuesOf(kept)['plagiarism_hits'], []);
+  assert.equal(kept.audit['plagiarismQuotationsOnly'], true, 'the audit kept for the answer says it too');
+  assert.deepEqual(kept.audit['plagiarismResults'], []);
+  assert.equal(searchedDuckDuckGo(kept.root), false, 'nothing is sent to DuckDuckGo for it');
+});
+
+test('what the report says of a draft that is one quotation, and what the question in the dialog shows', async () => {
+  const kept = await keptExport(QUOTATIONS_ONLY);
+  // The dialog Claude Code shows is built from the decision kept: its facts name the check that did not run.
+  const next = runCli(['next', '--json'], kept.root);
+  const action = (JSON.parse(next.stdout) as { action: { type: string; ask?: { options: Array<{ label: string; description: string }> } } }).action;
+  assert.equal(action.type, 'gate', next.stdout);
+  const facts = action.ask!.options[0]!.description;
+  assert.match(facts, /Checks that did not finish: .*plagiarism check searched nothing/);
+  // Answering yes exports it, and the report the export writes is not one of a clean check.
+  const answered = runCli(['gate', 'answer', String(kept.pending['ref']), 'export'], kept.root);
+  assert.equal(answered.status, 0, `${answered.stdout}\n${answered.stderr}`);
+  const report = readFileSync(join(kept.root, '.paper', 'VERIFICATION.md'), 'utf8');
+  const section = report.slice(report.indexOf('## Plagiarism Check'));
+  assert.match(section, /searched nothing: the text is quotations/);
+  assert.doesNotMatch(section, /no distinctive phrases probed/);
+  assert.equal(searchedDuckDuckGo(kept.root), false);
+});
+
+test('--yolo does not make a draft that is one quotation read as clean in the report either', async () => {
+  const root = await compiledPaper({ bib: ISLANDS, sections: [{ slug: 'intro', title: 'Introduction', draft: QUOTATIONS_ONLY, sources: ['islands'] }] });
+  const d = runCli(['done', '--yolo', '--raw', '--no-score', '--format', 'md'], root);
+  assert.equal(d.status, 0, `${d.stdout}\n${d.stderr}`);
+  const report = readFileSync(join(root, '.paper', 'VERIFICATION.md'), 'utf8');
+  assert.match(report, /searched nothing: the text is quotations/);
+  assert.doesNotMatch(report, /no distinctive phrases probed/);
+});
+
+test('a draft of prose and a quotation searches the prose, and has no new wording', async () => {
+  const kept = await keptExport(`${AUTHOR_SENTENCE}\n\n"${FAITHFUL_SENTENCE}" [@islands].\n`);
+  assert.deepEqual((kept.audit['plagiarismResults'] as Array<{ phrase: string }>).map((r) => r.phrase), ['Point sets with large empty regions have been']);
+  assert.doesNotMatch(String(kept.pending['summary']), /searched nothing/);
+  assert.equal(issuesOf(kept)['plagiarism_quotations_only'], false);
+  assert.ok(!kept.audit['plagiarismQuotationsOnly']);
+});
+
+test('a draft of paragraphs too short to search, with no quotation, reads as it did before', async () => {
+  const kept = await keptExport('Short one. Tiny two.\n');
+  assert.deepEqual(kept.audit['plagiarismResults'], []);
+  assert.equal(kept.pending['summary'], 'Export .paper/DRAFT.md as md? No advisory issues were found.');
+  assert.equal(issuesOf(kept)['plagiarism_quotations_only'], false);
+  assert.equal(issuesOf(kept)['plagiarism_not_checked'], 0);
+});
+
+test('a kept audit written before the flag existed still parses, and reads as the audit it was', async () => {
+  const kept = await keptExport(`${AUTHOR_SENTENCE}\n`);
+  const file = join(kept.root, '.paper', 'gates', 'export.json');
+  const record = JSON.parse(readFileSync(file, 'utf8')) as { payload: Record<string, unknown> };
+  delete record.payload['plagiarismQuotationsOnly'];
+  writeFileSync(file, JSON.stringify(record));
+  const answered = runCli(['gate', 'answer', String(kept.pending['ref']), 'export'], kept.root);
+  assert.equal(answered.status, 0, `${answered.stdout}\n${answered.stderr}`);
+  assert.doesNotMatch(answered.stdout + answered.stderr, /cannot be read by this version/);
+});
+
+test('the terminal prompt\'s list of advisory issues names a check that searched nothing', () => {
+  const issues = collectGateIssues({ pass2Results: [], pass4Results: [], plagiarismResults: [], plagiarismQuotationsOnly: true });
+  assert.equal(issues.hasIssues, true);
+  assert.equal(issues.plagiarismUnchecked, 0, 'the count of phrases not searched is not overloaded');
+  assert.equal(issues.plagiarismQuotationsOnly, true);
+  assert.equal(collectGateIssues({ pass2Results: [], pass4Results: [], plagiarismResults: [] }).hasIssues, false);
 });

@@ -32,7 +32,7 @@ import { runPass3 } from '../lib/verify/pass3.js';
 import { parseBibForPass1, readBibText, type Bib } from '../lib/verify/pass1.js';
 import { extractQuotes } from '../lib/quote-extractor.js';
 import { type Pass2Result, type Pass2Verdict } from '../lib/verify/pass2.js';
-import { PLAGIARISM_SKIPS, runPlagiarism, renderPlagiarismSection, type PlagiarismResult } from '../lib/plagiarism.js';
+import { PLAGIARISM_SKIPS, runPlagiarism, renderPlagiarismSection, searchedNothingForQuotations, type PlagiarismResult } from '../lib/plagiarism.js';
 import { decideGptzeroConsent, HONESTY_SKIPS, scoreHonesty, renderHonestyReport, renderHonestySkipped, type HonestySkip } from '../lib/honesty.js';
 import {
   EXPORT_FORMATS,
@@ -48,7 +48,7 @@ import {
   type ExportOptions,
 } from '../lib/exporter.js';
 import { paperDir, paperFinalFile, paperFinalStagedFile, sectionFolderName, projectRoot } from '../lib/paths.js';
-import { closeGate, gateStillApplies, openGate, readGate, stopForAnswer } from '../lib/gates.js';
+import { closeGate, gateStillApplies, openGate, readGate, stopForAnswer, type GateRecord } from '../lib/gates.js';
 import { exportBinding } from '../lib/gate-binding.js';
 import { currentCompileSha256 } from '../lib/compile-manifest.js';
 import { capturedByOf, recordApproval } from '../lib/approvals.js';
@@ -89,6 +89,8 @@ export interface GateIssues {
   plagiarismHits: PlagiarismResult[];
   /** Phrases the plagiarism check could not search: it is incomplete, not clean. */
   plagiarismUnchecked: number;
+  /** The check searched nothing because the text is quotations, which it does not search: it did not run, which is not clean. */
+  plagiarismQuotationsOnly: boolean;
   /** True iff ANY of the buckets is non-empty, or the claim or plagiarism check is incomplete. */
   hasIssues: boolean;
 }
@@ -99,7 +101,8 @@ export interface GateIssues {
  *   - UNSUPPORTED  ← Pass2Result.verdict === 'UNSUPPORTED'
  *   - not judged   ← Pass2Result.verdict === 'UNCLEAR' (no model answered)
  *   - orphan       ← Pass4Result.orphanCount > 0
- *   - plagiarism   ← PlagiarismResult.matches.length > 0, or a phrase not searched
+ *   - plagiarism   ← PlagiarismResult.matches.length > 0, a phrase not searched,
+ *                    or nothing searched because the text is quotations
  * hasIssues is true when any bucket is non-empty: a check that did not run
  * is reported, never read as clean.
  */
@@ -107,6 +110,7 @@ export function collectGateIssues(input: {
   pass2Results: Pass2Result[];
   pass4Results: Pass4Result[];
   plagiarismResults: PlagiarismResult[];
+  plagiarismQuotationsOnly?: boolean;
 }): GateIssues {
   const unsupported = (input.pass2Results ?? []).filter((r) => r.verdict === 'UNSUPPORTED');
   const claimsUnjudged = (input.pass2Results ?? []).filter((r) => r.verdict === 'UNCLEAR').length;
@@ -116,9 +120,10 @@ export function collectGateIssues(input: {
   );
   const orphanClaimCount = orphanClaims.reduce((sum, r) => sum + r.orphanCount, 0);
   const plagiarismUnchecked = (input.plagiarismResults ?? []).filter((r) => r.skipped !== undefined).length;
+  const plagiarismQuotationsOnly = input.plagiarismQuotationsOnly === true;
   const hasIssues = unsupported.length > 0 || claimsUnjudged > 0 || orphanClaims.length > 0 ||
-    plagiarismHits.length > 0 || plagiarismUnchecked > 0;
-  return { unsupported, claimsUnjudged, orphanClaims, orphanClaimCount, plagiarismHits, plagiarismUnchecked, hasIssues };
+    plagiarismHits.length > 0 || plagiarismUnchecked > 0 || plagiarismQuotationsOnly;
+  return { unsupported, claimsUnjudged, orphanClaims, orphanClaimCount, plagiarismHits, plagiarismUnchecked, plagiarismQuotationsOnly, hasIssues };
 }
 
 // ---------------------------------------------------------------------------
@@ -169,6 +174,9 @@ function writeGateSummary(issues: GateIssues): void {
       `  - the plagiarism check is incomplete: ${issues.plagiarismUnchecked} phrase(s) could not be searched, so it does not show the paper is clean\n`,
     );
   }
+  if (issues.plagiarismQuotationsOnly) {
+    process.stdout.write('  - the plagiarism check searched nothing: the text is quotations, which it does not search, so it does not show the paper is clean\n');
+  }
   process.stdout.write('These are advisory only — review before confirming export.\n');
 }
 
@@ -191,6 +199,7 @@ export async function runDoneGate(input: {
   pass2Results: Pass2Result[];
   pass4Results: Pass4Result[];
   plagiarismResults: PlagiarismResult[];
+  plagiarismQuotationsOnly?: boolean;
   yolo: boolean;
   approve: () => Promise<boolean>;
 }): Promise<DoneGateResult> {
@@ -201,6 +210,7 @@ export async function runDoneGate(input: {
     pass2Results: input.pass2Results,
     pass4Results: input.pass4Results,
     plagiarismResults: input.plagiarismResults,
+    ...(input.plagiarismQuotationsOnly === undefined ? {} : { plagiarismQuotationsOnly: input.plagiarismQuotationsOnly }),
   });
   if (issues.hasIssues) {
     writeGateSummary(issues);
@@ -597,8 +607,8 @@ function unjudgedClaims(n: number): string {
 
 /**
  * The one-line question the export confirmation asks. A check that did not
- * run (claims no model judged, phrases not searched) is named, and the line
- * then never says that no issues were found.
+ * run (claims no model judged, phrases not searched, a text that is only
+ * quotations) is named, and the line then never says that no issues were found.
  */
 function pendingExportSummary(issues: GateIssues, format: string, source: string): string {
   const count = issues.unsupported.length + issues.orphanClaimCount + issues.plagiarismHits.length;
@@ -606,6 +616,9 @@ function pendingExportSummary(issues: GateIssues, format: string, source: string
   if (issues.claimsUnjudged > 0) unchecked.push(` The claim check is incomplete: ${unjudgedClaims(issues.claimsUnjudged)}.`);
   if (issues.plagiarismUnchecked > 0) {
     unchecked.push(` The plagiarism check is incomplete (${issues.plagiarismUnchecked} phrase(s) not searched).`);
+  }
+  if (issues.plagiarismQuotationsOnly) {
+    unchecked.push(' The plagiarism check searched nothing: the text is quotations, which it does not search.');
   }
   const head = count > 0
     ? `${count} advisory issue(s) to review first.`
@@ -630,6 +643,7 @@ function exportShown(issues: GateIssues): Record<string, unknown> {
       orphan_claims: issues.orphanClaimCount,
       plagiarism_hits: issues.plagiarismHits.map((r) => r.phrase.replace(/\s+/g, ' ').slice(0, 80)),
       plagiarism_not_checked: issues.plagiarismUnchecked,
+      plagiarism_quotations_only: issues.plagiarismQuotationsOnly,
     },
   };
 }
@@ -657,6 +671,12 @@ const ExportAuditSchema = z.object({
    * by an earlier build has no such field: why it has no score is unknown.
    */
   honestySkip: z.enum(HONESTY_SKIPS).nullable().optional(),
+  /**
+   * That the plagiarism check searched nothing because the text is quotations
+   * (searchedNothingForQuotations). An audit kept by an earlier build has no
+   * such field, and its plagiarismResults are what it knew.
+   */
+  plagiarismQuotationsOnly: z.boolean().optional(),
   humanized: z.boolean(),
 }).strict();
 
@@ -674,6 +694,7 @@ const CONSENT_SKIPS: ReadonlySet<HonestySkip | null> = new Set<HonestySkip | nul
 function buildVerificationReport(
   honestyReport: string,
   plagiarismResults: PlagiarismResult[],
+  plagiarismQuotationsOnly: boolean,
   pass4Results: Pass4Result[],
 ): string {
   return [
@@ -683,7 +704,7 @@ function buildVerificationReport(
     '',
     honestyReport,
     '',
-    renderPlagiarismSection(plagiarismResults),
+    renderPlagiarismSection(plagiarismResults, { quotationsOnly: plagiarismQuotationsOnly }),
     '',
     renderPass4Section(pass4Results),
     '',
@@ -827,6 +848,47 @@ export const doneCommand = defineCommand({
       style: citation.style,
     });
 
+    // An export confirmation kept from an earlier run without a terminal: its
+    // audit is reused (nothing is searched, scored or humanized again), and an
+    // answer given through `pensmith gate answer` decides the export. One
+    // kept for another draft, bibliography, format or humanized text is
+    // dropped, and the audit runs again. --yolo needs no confirmation. So
+    // does `--score` for an audit that had no score for want of consent: it
+    // is the consent the kept audit asked for, so the audit runs again with it.
+    const stagedPath = paperFinalStagedFile(paperRoot);
+    // What a confirmation is about, with the hash of the humanized text staged for it.
+    const bindingTo = (stagedSha256: string | null, compile: string | null): ReturnType<typeof exportBinding> =>
+      exportBinding(draftBytes, bibText, format, args.raw === true, stagedSha256, compile);
+    // Whether the confirmation `gate` is about this export, and the audit it kept if so.
+    const keptAbout = (gate: GateRecord, compile: string | null): { about: 'unreadable' | 'another' } | { about: 'this'; audit: z.infer<typeof ExportAuditSchema> } => {
+      const kept = ExportAuditSchema.safeParse(gate.payload);
+      if (!kept.success) return { about: 'unreadable' };
+      const staged = existsSync(stagedPath) ? sha256(readFileGuardedSync(stagedPath)) : null;
+      return gateStillApplies(gate, bindingTo(staged, compile)) ? { about: 'this', audit: kept.data } : { about: 'another' };
+    };
+    // The user said no, and nothing of the export is left: the staged humanized
+    // text `staged` is dropped, and so is the confirmation.
+    const cancel = async (staged: string | null): Promise<{ ok: false }> => {
+      process.stdout.write('pensmith done: export cancelled by user.\n');
+      process.exitCode = EXIT_REFUSED;
+      if (staged !== null) await removePath(staged);
+      await closeGate(paperRoot, 'export');
+      return { ok: false };
+    };
+
+    // A "cancel" kept for this very export is the answer, so the trial below is
+    // not made for it: the export is not wanted, and a failure of the trial
+    // would hide the answer behind a report that the export failed. The
+    // compile is worked out from the files as they are now, as below. An answer
+    // for another export, a "yes" and a question not yet answered are left to
+    // the run below, which refuses an export that cannot be made before it
+    // asks or uses anything kept.
+    const keptBefore = yolo ? null : readGate(paperRoot, 'export');
+    if (keptBefore?.answer !== undefined && keptBefore.answer.options[0] !== 'export') {
+      const about = keptAbout(keptBefore, currentCompileSha256(paperRoot));
+      if (about.about === 'this') return cancel(about.audit.humanized ? stagedPath : null);
+    }
+
     // The export is made once here, before the audit and the question, and
     // thrown away: a refusal only the finished file shows (a character the
     // PDF's TeX cannot set, a path the file carries, a note label used twice)
@@ -838,39 +900,28 @@ export const doneCommand = defineCommand({
     const trial = await exportProblem(exportOptions(draftPath, draftMd));
     if (trial) return reportExportFailure(trial, 'export failed — ');
 
-    // An export confirmation kept from an earlier run without a terminal: its
-    // audit is reused (nothing is searched, scored or humanized again), and an
-    // answer given through `pensmith gate answer` decides the export. One
-    // kept for another draft, bibliography, format or humanized text is
-    // dropped, and the audit runs again. --yolo needs no confirmation. So
-    // does `--score` for an audit that had no score for want of consent: it
-    // is the consent the kept audit asked for, so the audit runs again with it.
-    const stagedPath = paperFinalStagedFile(paperRoot);
-    // What a confirmation is about, with the hash of the humanized text staged for it.
     // The compile is the one the blocking gate above checked the draft against.
     // It is worked out from the paper's files as they are now, not from the
     // bytes read at the start: a draft or bibliography changed while the
     // checks ran leaves no current compile, and the kept answer is not reused.
     const compile = currentCompileSha256(paperRoot);
-    const bindingTo = (stagedSha256: string | null): ReturnType<typeof exportBinding> => exportBinding(draftBytes, bibText, format, args.raw === true, stagedSha256, compile);
     const keptGate = readGate(paperRoot, 'export');
     let audit: ExportAudit | null = null;
     let answer: boolean | null = null;
     if (keptGate && !yolo) {
-      const kept = ExportAuditSchema.safeParse(keptGate.payload);
-      const staged = existsSync(stagedPath) ? sha256(readFileGuardedSync(stagedPath)) : null;
-      if (!kept.success) {
+      const kept = keptAbout(keptGate, compile);
+      if (kept.about === 'unreadable') {
         process.stderr.write('pensmith done: the export confirmation kept earlier cannot be read by this version of pensmith; the audit runs again.\n');
-      } else if (gateStillApplies(keptGate, bindingTo(staged))) {
+      } else if (kept.about === 'this') {
         // With no reason kept, the audit may have had no score for want of consent.
-        const skip = kept.data.honestySkip;
+        const skip = kept.audit.honestySkip;
         if (args.score === true && !keptGate.answer && (skip === undefined || CONSENT_SKIPS.has(skip))) {
           process.stderr.write('pensmith done: --score gives the consent the kept audit had no score for; the audit runs again with it.\n');
         } else {
           audit = {
-            ...kept.data,
-            pass4Results: kept.data.pass4Results as unknown as Pass4Result[],
-            plagiarismResults: kept.data.plagiarismResults as PlagiarismResult[],
+            ...kept.audit,
+            pass4Results: kept.audit.pass4Results as unknown as Pass4Result[],
+            plagiarismResults: kept.audit.plagiarismResults as PlagiarismResult[],
           };
           if (keptGate.answer) answer = keptGate.answer.options[0] === 'export';
         }
@@ -922,9 +973,17 @@ export const doneCommand = defineCommand({
         const afterMissing = args.raw === true ? 'raw' : humanizedPath === null ? 'not-run' : 'failed';
         honestyReport = renderHonestyReport(before.aiProbability, after?.aiProbability ?? null, before.backend, afterMissing);
       }
-      audit = { pass4Results, plagiarismResults, honestyReport, honestySkip, humanized: humanizedPath !== null };
+      audit = {
+        pass4Results,
+        plagiarismResults,
+        plagiarismQuotationsOnly: searchedNothingForQuotations(draftMd, plagiarismResults),
+        honestyReport,
+        honestySkip,
+        humanized: humanizedPath !== null,
+      };
     }
     const { pass4Results, plagiarismResults, honestyReport } = audit;
+    const plagiarismQuotationsOnly = audit.plagiarismQuotationsOnly === true;
     const finalPath: string | null = audit.humanized ? stagedPath : null;
 
     // The humanized text is checked again before export, and a failure blocks
@@ -972,21 +1031,14 @@ export const doneCommand = defineCommand({
     // model judged, are read from the sections' recorded verdicts: that is
     // what feeds the confirmation.
     const pass2Results = readSectionPass2Issues(paperRoot);
-    const cancel = async (): Promise<{ ok: false }> => {
-      process.stdout.write('pensmith done: export cancelled by user.\n');
-      process.exitCode = EXIT_REFUSED;
-      if (finalPath !== null) await removePath(finalPath);
-      await closeGate(paperRoot, 'export');
-      return { ok: false };
-    };
 
-    if (answer === false) return cancel();
+    if (answer === false) return cancel(finalPath);
     if (answer === null && !yolo) {
       // With no terminal there is nobody to ask. Keep the audit for the
       // user's answer, report the pending decision and stop; never read stdin
       // for it and never treat silence as a yes.
       if (!canAskInTerminal(process.stderr)) {
-        const issues = collectGateIssues({ pass2Results, pass4Results, plagiarismResults });
+        const issues = collectGateIssues({ pass2Results, pass4Results, plagiarismResults, plagiarismQuotationsOnly });
         const record = keptGate && reused
           ? keptGate
           : await openGate(paperRoot, {
@@ -997,7 +1049,7 @@ export const doneCommand = defineCommand({
             default: ['cancel'],
             // Bound to the staged bytes checked above, not to the file as it is
             // now: a text changed during the checks is audited again.
-            binding: bindingTo(finalBytes === null ? null : sha256(finalBytes)),
+            binding: bindingTo(finalBytes === null ? null : sha256(finalBytes), compile),
             payload: audit,
             shown: { pending: EXPORT_PENDING, extra: exportShown(issues) },
           });
@@ -1014,10 +1066,11 @@ export const doneCommand = defineCommand({
         pass2Results,
         pass4Results,
         plagiarismResults,
+        plagiarismQuotationsOnly,
         yolo: false,
         approve: () => confirmOrNo(EXPORT_CONFIRM_QUESTION),
       });
-      if (gateResult.exported !== true) return cancel();
+      if (gateResult.exported !== true) return cancel(finalPath);
     }
 
     // The approval goes on record, with how it was given, before anything leaves the paper.
@@ -1073,7 +1126,7 @@ export const doneCommand = defineCommand({
     const verificationPath = join(paperDir(paperRoot), 'VERIFICATION.md');
     await atomicWriteFile(
       verificationPath,
-      buildVerificationReport(honestyReport, plagiarismResults, pass4Results),
+      buildVerificationReport(honestyReport, plagiarismResults, plagiarismQuotationsOnly, pass4Results),
     );
 
     // The export happened: FINAL.md is the text it shipped (humanized, or the

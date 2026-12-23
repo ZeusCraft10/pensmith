@@ -472,9 +472,17 @@ function renderLatex(doc: OfflineDoc): string {
 // export ends, and only the copies in the export folder need to be durable.
 const STAGED: AtomicWriteOptions = { fsync: false };
 
-/** The sentence pdflatex's refusal opens with, as pdflatex spells the code point: `pdflatex cannot set the character ≤ (U+2264)`. */
-const unsetCharacterLead = (char: string): string =>
-  `pdflatex cannot set the character ${char} (U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')})`;
+/**
+ * The sentence pdflatex's refusal opens with, as pdflatex spells the code
+ * point: `pdflatex cannot set the character ≤ (U+2264)`. A character that
+ * would act on what is printed around it, or show as nothing (what `plain`
+ * blanks, a combining mark, a space), is named by its code point alone.
+ */
+const unsetCharacterLead = (char: string): string => {
+  const point = `U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}`;
+  const visible = plain(char) === char && !/[\p{M}\p{Zs}]/u.test(char);
+  return `pdflatex cannot set the character ${visible ? `${char} (${point})` : point}`;
+};
 
 /**
  * pdflatex stopped at a character it has no definition for, typed in the text
