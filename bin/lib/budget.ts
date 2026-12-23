@@ -2,12 +2,14 @@
 //
 // Pre-call gates:
 //   Every model call takes a hold with reserveWithinCostCap before anything is
-//   sent: the paper's whole spend (every COSTS.jsonl row), plus the estimates
-//   still held by calls that are running, plus this call's estimate must stay
-//   within the cost cap (PENSMITH_COST_CAP_USD, then [budget] cost_cap_usd in
-//   config.toml, then $5), or CostCapExceededError refuses it. The hold is
-//   released once the call's cost is in the ledger, so sections drafted in
-//   parallel cannot all pass against the same total. complete() in
+//   sent. The paper's whole spend (every COSTS.jsonl row) plus this call's
+//   estimate must stay within the cost cap (PENSMITH_COST_CAP_USD, then
+//   [budget] cost_cap_usd in config.toml, then $5), or CostCapExceededError
+//   refuses it. While other calls of the paper are running, each of them also
+//   counts at its output limit, which it may use all of: a call that would
+//   pass the cap beside them waits until one has finished and is then checked
+//   again. The hold is released once the call's cost is in the ledger, so
+//   sections drafted in parallel cannot together pass the cap. complete() in
 //   anthropic.ts does this for every model call.
 //   assertBudget is the general form for one scope's own allowance (the
 //   GPTZero score uses it as well as the paper cap). Either way the caller
@@ -286,20 +288,16 @@ const CAP_SOURCE_TEXT: Record<CostCap['source'], string> = {
 export class CostCapExceededError extends BudgetExceededError {
   readonly exitCode = 2;
   readonly source: CostCap['source'];
-  /** The estimates held by this paper's calls that were still running. */
-  readonly heldUsd: number;
   /**
-   * Only the estimates held by calls still running stood in the way: what the
-   * paper has spent, plus this call's estimate, fits under the cap. Once those
-   * calls finish, the same call may fit.
+   * Always false: a call that only the calls running stand in the way of
+   * waits for them instead of being refused, so every refusal is the paper's
+   * own spending. The wave writer still reads it.
    */
-  readonly byHolds: boolean;
-  constructor(cap: CostCap, spent: number, estimatedAdd: number, heldUsd = 0) {
+  readonly byHolds: boolean = false;
+  constructor(cap: CostCap, spent: number, estimatedAdd: number) {
     super({ scope: 'paper', scopeId: 'cost-cap', cap: cap.capUsd }, spent, estimatedAdd);
     this.name = 'CostCapExceededError';
     this.source = cap.source;
-    this.heldUsd = heldUsd;
-    this.byHolds = heldUsd > 0 && spent + estimatedAdd <= cap.capUsd;
     const raise = 'raise PENSMITH_COST_CAP_USD, or cost_cap_usd under [budget] in .paper/config.toml; ' +
       '.paper/COSTS.jsonl lists what was spent.';
     if (cap.capUsd === 0 && estimatedAdd > 0) {
@@ -307,85 +305,147 @@ export class CostCapExceededError extends BudgetExceededError {
         `which allows no paid calls. Nothing was sent. To allow them, ${raise}`;
       return;
     }
-    const held = heldUsd > 0 ? `, about $${heldUsd.toFixed(4)} for calls still running,` : '';
     this.message =
-      `this step could take the paper past its cost cap: $${spent.toFixed(4)} spent so far${held} plus about ` +
+      `this step could take the paper past its cost cap: $${spent.toFixed(4)} spent so far plus about ` +
       `$${estimatedAdd.toFixed(4)} for this call is more than the $${cap.capUsd.toFixed(2)} cap (${CAP_SOURCE_TEXT[cap.source]}). ` +
-      `Nothing was sent. ${this.byHolds ? 'Run the step again once the calls running now have finished. ' : ''}To allow more, ${raise}`;
+      `Nothing was sent. To allow more, ${raise}`;
   }
 }
 
 let warnedAtUsd: number | null = null;
 
-/** Per paper (its resolved root): the estimates held by calls still running. */
-const heldByPaper = new Map<string, number>();
-/** Per paper: a lock around each cap check, so check and hold happen as one step, in call order. */
-const checkLocks = new Map<string, Semaphore>();
+/** What one paper's running calls hold against its cost cap, and the one check that may be waiting for them. */
+interface PaperHolds {
+  /** The checks on this paper take turns, in the order the calls were made: each reads the ledger, then holds or refuses, as one step. */
+  turn: Semaphore;
+  /** How many calls are running. A count, since a sum of dollars cannot tell none from a crumb left by rounding. */
+  running: number;
+  /** What the running calls are expected to cost together. */
+  estimates: number;
+  /** What they cost together if each uses all of its output limit. */
+  limits: number;
+  /** How many calls have finished, so that a check can tell that one did while it was reading the ledger. */
+  finished: number;
+  /** Wakes the check that is waiting for a call to finish; there is at most one, since the checks take turns. */
+  wake: (() => void) | null;
+}
+
+/** Per paper (its resolved root): the holds of its running calls. */
+const holdsByPaper = new Map<string, PaperHolds>();
 
 /** Give back a cost-cap hold. Call it once the call's cost is in the ledger, or the call has failed. */
 export type CostCapHold = () => void;
 
 /**
- * Refuse a paid call that, with everything the paper has spent (every row of
- * .paper/COSTS.jsonl, whatever step it was for) and the estimates held by its
- * calls still running, could pass the cost cap; otherwise hold this call's
- * estimate against the cap until the returned function is called. A call
- * estimated at nothing is never refused by a cap that can be read; one that
- * cannot (CostCapConfigError) refuses it like any other. Call it
- * before the request is sent, and release the hold only after the call's cost
- * row is written (a moment counted twice is safe; a moment counted nowhere
- * is not).
+ * Decide whether a call may start, and take its hold when it may. It is
+ * refused when what the paper has spent plus the call's estimate is over the
+ * cap. Otherwise, while other calls run, it waits as long as each of those
+ * counted at its output limit and the call at its estimate would pass the
+ * cap, and is checked again as each finishes. With none running a call is
+ * checked at its estimate alone: it may use more, and the paper then ends
+ * past the cap by at most the call's limit less its estimate, as a run one
+ * call at a time may. A call estimated at nothing is never refused, and never
+ * waits.
  *
- * Holds are kept in this process, which is where a wave write drafts its
- * sections in parallel. The estimate is what the call is expected to use, not
- * its output limit, so a call can end a little past its estimate and the paper
- * a little past the cap; the next call is then refused.
+ * A wait always ends: what the call waits for is calls of this process that
+ * are running, and each gives its hold back when it settles.
  */
-export async function reserveWithinCostCap(estimateUsd: number, root: string = projectRoot()): Promise<CostCapHold> {
-  const key = path.resolve(root);
-  // The ledger read is async; the checks on one paper take turns, in the order
-  // they were made.
-  let lock = checkLocks.get(key);
-  if (!lock) {
-    lock = new Semaphore(1);
-    checkLocks.set(key, lock);
-  }
-  await lock.withLock(async () => {
+async function admit(paper: PaperHolds, root: string, estimateUsd: number, limitUsd: number): Promise<void> {
+  for (;;) {
     const cap = resolveCostCap(root);
+    // What is held is read before the ledger: a call that finishes in between
+    // has its row written before its hold is given back, so it is counted
+    // twice, which is safe, and not at all, which is not.
+    const finished = paper.finished;
+    const { running, estimates, limits } = paper;
     const spent = await totalCost({}, root);
-    const held = heldByPaper.get(key) ?? 0;
-    // A call that adds no cost (a local model priced at 0) cannot take the
-    // paper past any cap, not even one it has already passed.
-    if (estimateUsd > 0 && spent + held + estimateUsd > cap.capUsd) throw new CostCapExceededError(cap, spent, estimateUsd, held);
-    heldByPaper.set(key, held + estimateUsd);
-    if (cap.warnAtUsd !== null && spent + held + estimateUsd > cap.warnAtUsd && warnedAtUsd !== cap.warnAtUsd) {
+    if (estimateUsd > 0) {
+      if (spent + estimateUsd > cap.capUsd) throw new CostCapExceededError(cap, spent, estimateUsd);
+      if (running > 0 && spent + limits + estimateUsd > cap.capUsd) {
+        // Only the calls running stand in the way. Nothing is awaited between
+        // the test of `finished` and the wait, so a call that finishes now wakes it.
+        if (paper.finished === finished) await new Promise<void>((resolve) => { paper.wake = resolve; });
+        continue;
+      }
+    }
+    paper.running += 1;
+    paper.estimates += estimateUsd;
+    paper.limits += limitUsd;
+    if (cap.warnAtUsd !== null && spent + estimates + estimateUsd > cap.warnAtUsd && warnedAtUsd !== cap.warnAtUsd) {
       warnedAtUsd = cap.warnAtUsd;
       process.stderr.write(
         `pensmith: WARN — this paper has spent $${spent.toFixed(2)} of the $${cap.capUsd.toFixed(2)} cost cap ` +
         `(warn_at_usd is $${cap.warnAtUsd.toFixed(2)}).\n`,
       );
     }
-  });
+    return;
+  }
+}
+
+/**
+ * Refuse a paid call that, with everything the paper has spent (every row of
+ * .paper/COSTS.jsonl, whatever step it was for), could pass the cost cap;
+ * otherwise hold this call against the cap until the returned function is
+ * called. A call that the calls running now would take past the cap waits for
+ * them instead (see admit). A call estimated at nothing is never refused by a
+ * cap that can be read; one that cannot (CostCapConfigError) refuses it like
+ * any other. Call it before the request is sent, and release the hold only
+ * after the call's cost row is written (a moment counted twice is safe; a
+ * moment counted nowhere is not).
+ *
+ * `estimateUsd` is what the call is expected to cost, and what it is checked
+ * at when nothing else is running. `limitUsd` is what it costs if it uses all
+ * of its output limit, which is what the calls beside it are held at; it
+ * defaults to the estimate and is never less.
+ *
+ * Holds are kept in this process, which is where a wave write drafts its
+ * sections in parallel.
+ */
+export async function reserveWithinCostCap(estimateUsd: number, root: string = projectRoot(), limitUsd: number = estimateUsd): Promise<CostCapHold> {
+  const key = path.resolve(root);
+  let paper = holdsByPaper.get(key);
+  if (!paper) {
+    paper = { turn: new Semaphore(1), running: 0, estimates: 0, limits: 0, finished: 0, wake: null };
+    holdsByPaper.set(key, paper);
+  }
+  const holds = paper;
+  const limit = Math.max(limitUsd, estimateUsd);
+  // The ledger read is async, so the checks on a paper take turns, in the order
+  // the calls were made. A call that adds no cost (a local model priced at 0)
+  // cannot take the paper past any cap, not even one it has already passed, and
+  // has no room to wait for: it does not queue behind a call that does.
+  if (estimateUsd > 0) await holds.turn.withLock(() => admit(holds, root, estimateUsd, limit));
+  else await admit(holds, root, estimateUsd, limit);
   let released = false;
   return () => {
     if (released) return;
     released = true;
-    const left = (heldByPaper.get(key) ?? 0) - estimateUsd;
-    // Float sums of the same estimates can leave a crumb short of zero.
-    if (left > 1e-12) heldByPaper.set(key, left);
-    else heldByPaper.delete(key);
+    holds.running -= 1;
+    holds.finished += 1;
+    if (holds.running === 0) {
+      // Sums of the same amounts can leave a crumb behind.
+      holds.estimates = 0;
+      holds.limits = 0;
+    } else {
+      holds.estimates -= estimateUsd;
+      holds.limits -= limit;
+    }
+    const wake = holds.wake;
+    holds.wake = null;
+    wake?.();
   };
 }
 
 /**
- * Run the paid call `call` under a cost-cap hold of `estimateUsd` (see
- * reserveWithinCostCap). The hold is released when `call` settles, so `call`
- * must write its cost row, on failure too, before it returns or throws.
+ * Run the paid call `call` under a cost-cap hold: `estimateUsd` for the call
+ * itself, and `limitUsd` (see reserveWithinCostCap) for the calls beside it.
+ * The hold is released when `call` settles, so `call` must write its cost row,
+ * on failure too, before it returns or throws.
  *
  * @throws CostCapExceededError / CostCapConfigError — refused; `call` never runs
  */
-export async function withinCostCap<T>(estimateUsd: number, root: string | undefined, call: () => Promise<T>): Promise<T> {
-  const release = await reserveWithinCostCap(estimateUsd, root);
+export async function withinCostCap<T>(estimateUsd: number, root: string | undefined, call: () => Promise<T>, limitUsd: number = estimateUsd): Promise<T> {
+  const release = await reserveWithinCostCap(estimateUsd, root, limitUsd);
   try {
     return await call();
   } finally {

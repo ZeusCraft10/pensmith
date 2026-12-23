@@ -15,9 +15,10 @@
 //      (bin/lib/llm-config.ts) and the role's defaults;
 //   4. the API key is read from the provider's environment variable;
 //   5. the paper's cost cap is checked against everything the paper has
-//      spent, plus the estimates of its calls still running, plus this
-//      call's estimate, before anything is sent; the estimate is held until
-//      this call's cost is in the ledger (bin/lib/budget.ts);
+//      spent plus this call's estimate before anything is sent, and, while
+//      other calls of the paper run, those at their output limit too (a call
+//      that would pass the cap beside them waits for them); the call is held
+//      against the cap until its cost is in the ledger (bin/lib/budget.ts);
 //   6. the generator runs: generators/anthropic.ts on the official SDK, or
 //      generators/openai.ts for OpenAI-compatible servers, both through
 //      bin/lib/http.ts;
@@ -326,6 +327,9 @@ export async function complete(opts: CompleteOptions): Promise<CompleteResult> {
   const scope = opts.scope ?? 'task';
   const scopeId = opts.scopeId ?? call.role;
   // The hold ends once the call's cost is in the ledger, where the next check sees it.
+  // A call checked alone is priced at what it is expected to use. The calls
+  // running beside it are held at their output limit, which each may use all of.
+  const limit = callCost(call, { ...expected, outputTokens: call.maxTokens });
   const { result, costUsd } = await withinCostCap(callCost(call, expected), opts.paperRoot, async () => {
     // --show-prompts: what is about to leave the machine, shown before it is sent.
     mirrorPrompt(call.role, call.model, opts.system, opts.messages);
@@ -347,7 +351,7 @@ export async function complete(opts: CompleteOptions): Promise<CompleteResult> {
       throw withOutputLimitHint(err, call.role, call.maxTokens);
     }
     return { result, costUsd: await recordCost(call, result.usage, scope, scopeId, opts.paperRoot) };
-  });
+  }, limit);
 
   if (result.stop === 'truncated') throw new TruncatedError(result.model, call.maxTokens);
   if (result.stop === 'refused') {
