@@ -12,10 +12,9 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { runCli } from './lib/export-fixture.js';
+import { cli, projectWith, storedEntries } from './lib/export-fixture.js';
 import { egressLines, egressLogOf } from './lib/egress-log.js';
 import { opening } from './lib/pdf-openings.js';
 import { textPdf } from './lib/pdf-fixture.js';
@@ -28,19 +27,21 @@ interface LibraryEntry {
 
 /** Adds a PDF of `lines` in a new project: what the command printed, and the library it wrote. */
 function addPdf(lines: readonly string[]): { status: number | null; out: string; root: string; entries: LibraryEntry[] } {
-  const root = mkdtempSync(join(tmpdir(), 'pensmith-add-shapes-'));
   // The paper's folder is there, so that its EGRESS.log is written: a request makes none.
-  mkdirSync(join(root, '.paper'));
+  const root = projectWith('pensmith-add-shapes-');
   writeFileSync(join(root, 'paper.pdf'), textPdf(lines));
-  const r = runCli(['add', 'paper.pdf'], root);
+  const { status, out } = cli(root, ['add', 'paper.pdf']);
   let entries: LibraryEntry[] = [];
   try {
-    entries = (JSON.parse(readFileSync(join(root, '.paper', 'LIBRARY.json'), 'utf8')) as { entries: LibraryEntry[] }).entries;
+    entries = storedEntries<LibraryEntry>(root);
   } catch {
     // A refused PDF writes no library.
   }
-  return { status: r.status, out: r.stdout + r.stderr, root, entries };
+  return { status, out, root, entries };
 }
+
+/** The requests to Crossref that adding the PDF in `root` made, as its EGRESS.log records them. */
+const crossrefRequests = (root: string) => egressLines(egressLogOf(root)).filter((l) => l.host === 'api.crossref.org');
 
 const shapes: Array<{ name: string; title: RegExp; id: RegExp }> = [
   { name: 'synthetic-arxiv-adam', title: /^Adam: A Method for Stochastic Optimization$/, id: /1412\.6980/ },
@@ -79,7 +80,7 @@ test('an ACL paper is searched for by its wrapped title, in one request, not by 
   const r = addPdf(opening('synthetic-acl-footer').lines);
   assert.equal(r.status, 0, r.out);
   // The PDF prints no DOI: the one request is Crossref's search, and it was answered for the title (a request for the footer has no recording).
-  const crossref = egressLines(egressLogOf(r.root)).filter((l) => l.host === 'api.crossref.org');
+  const crossref = crossrefRequests(r.root);
   assert.equal(crossref.length, 1, JSON.stringify(crossref));
   assert.equal(crossref[0]!.outcome, 'replayed');
   assert.match(r.out, /a Crossref title search for "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding"/);
@@ -92,7 +93,7 @@ test('a PDF that prints no identifier and whose title nothing finds is refused w
   assert.match(r.out, /Crossref has no work titled "Dropout: A Simple Way to Prevent Neural Networks from Overfitting" by an author the PDF names/, r.out);
   assert.match(r.out, /pensmith add refs\.bib/, r.out);
   assert.doesNotMatch(r.out, /add it by its DOI|pensmith add <doi>/, r.out);
-  const crossref = egressLines(egressLogOf(r.root)).filter((l) => l.host === 'api.crossref.org');
+  const crossref = crossrefRequests(r.root);
   assert.equal(crossref.length, 1, `the authors' lines and their department are not asked about: ${JSON.stringify(crossref)}`);
 });
 
@@ -118,7 +119,7 @@ test('the lines under a title (contact addresses, an affiliation, an address, ke
   ]);
   assert.notEqual(r.status, 0, r.out);
   assert.doesNotMatch(r.out, /could not be searched|@/, r.out);
-  const crossref = egressLines(egressLogOf(r.root)).filter((l) => l.host === 'api.crossref.org');
+  const crossref = crossrefRequests(r.root);
   assert.equal(crossref.length, 1, JSON.stringify(crossref));
 });
 
@@ -126,7 +127,7 @@ test('a title that holds an affiliation word is the line sent to Crossref, and t
   const r = addPdf(['Why University Rankings Fail to Measure Teaching', 'Jane Roe', 'Abstract We study rankings of universities.']);
   assert.equal(r.status, 0, r.out);
   assert.equal(r.entries[0]!.title, 'Why University Rankings Fail to Measure Teaching');
-  const crossref = egressLines(egressLogOf(r.root)).filter((l) => l.host === 'api.crossref.org');
+  const crossref = crossrefRequests(r.root);
   assert.equal(crossref.length, 1, JSON.stringify(crossref));
   assert.equal(crossref[0]!.outcome, 'replayed');
   assert.match(r.out, /a Crossref title search for "Why University Rankings Fail to Measure Teaching"/);
@@ -138,7 +139,7 @@ test('a PDF whose title is one word sends nothing to Crossref, not the byline un
   assert.equal(r.entries.length, 0);
   assert.match(r.out, /no title line could be read from the PDF/, r.out);
   assert.match(r.out, /pensmith add refs\.bib/, r.out);
-  const crossref = egressLines(egressLogOf(r.root)).filter((l) => l.host === 'api.crossref.org');
+  const crossref = crossrefRequests(r.root);
   assert.deepEqual(crossref, []);
 });
 
@@ -146,7 +147,7 @@ test('an institution\'s name printed above the title is never sent to Crossref, 
   for (const header of ['Department of Physics, University of Somewhere', 'University of Somewhere Working Paper Series']) {
     const r = addPdf([header, 'Why University Rankings Fail to Measure Teaching', 'Jane Roe', 'Abstract We study rankings of universities.']);
     // The one request is the title's (a request for the header has no recording, and is refused where the cassettes are read).
-    const crossref = egressLines(egressLogOf(r.root)).filter((l) => l.host === 'api.crossref.org');
+    const crossref = crossrefRequests(r.root);
     assert.equal(crossref.length, 1, `${header}: ${JSON.stringify(crossref)}`);
     assert.equal(crossref[0]!.outcome, 'replayed', header);
     assert.doesNotMatch(r.out, /could not be searched/, r.out);
@@ -157,7 +158,7 @@ test('a PDF that prints a byline above a title holding an affiliation word is se
   const r = addPdf(['Jane Roe', 'Why University Rankings Fail to Measure Teaching', 'Abstract We study rankings of universities.']);
   assert.equal(r.status, 0, r.out);
   assert.equal(r.entries[0]!.title, 'Why University Rankings Fail to Measure Teaching');
-  const crossref = egressLines(egressLogOf(r.root)).filter((l) => l.host === 'api.crossref.org');
+  const crossref = crossrefRequests(r.root);
   assert.equal(crossref.length, 2, JSON.stringify(crossref));
   assert.ok(crossref.every((l) => l.outcome === 'replayed'), JSON.stringify(crossref));
 });

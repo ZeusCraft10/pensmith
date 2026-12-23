@@ -245,18 +245,13 @@ export function gluedDoiCuts(doi: string): string[] {
   const slash = norm.indexOf('/') + 1;
   const prefix = norm.slice(0, slash);
   const suffix = norm.slice(slash);
-  const at: number[] = [];
-  const addAll = (re: RegExp, end: (m: RegExpMatchArray) => number): void => {
-    for (const m of suffix.matchAll(re)) at.push(end(m));
-  };
-  // A "www." right after the slashes of a scheme is part of that link, which began before it.
-  addAll(/(?<!\/\/)www\.|https?:/g, (m) => m.index ?? 0);
-  addAll(MONTH_THEN_DIGIT, (m) => m.index ?? 0);
-  addAll(/\d{4,}(?=[a-z]{3,})/g, (m) => (m.index ?? 0) + m[0].length);
+  // Each cut is made where a pattern matches: at a link (a "www." right after the slashes of a scheme is part of that link, which began before it),
+  // at a month's name and digits, and between four digits or more and three letters.
+  const at = [/(?<!\/\/)www\.|https?:/g, MONTH_THEN_DIGIT, /(?<=\d{4})(?=[a-z]{3})/g].flatMap((re) => [...suffix.matchAll(re)].map((m) => m.index ?? 0));
   const cuts: string[] = [];
   for (const end of [...new Set(at)].sort((a, b) => a - b)) {
-    const cut = end > 0 ? normalizeDoi(prefix + suffix.slice(0, end)) : null;
-    if (cut && cut !== norm && !cuts.includes(cut)) cuts.push(cut);
+    const cut = normalizeDoi(prefix + suffix.slice(0, end));
+    if (cut && !cuts.includes(cut)) cuts.push(cut);
   }
   return cuts.slice(0, MAX_GLUED_CUTS);
 }

@@ -650,8 +650,7 @@ test('a printed DOI whose title the PDF does not print anywhere is said to name 
 // can still be added by it.
 test('a PDF that prints no identifier, whose title search could not be made, is told to try again or to import a .bib', async () => {
   // No recording holds this title, which is how a search that fails looks in a test.
-  const r = await hydrateFromText(['A Title That No Recording Holds In Any Cassette Here', 'Jane Roe'].join('\n'));
-  const reason = r.kind === 'none' ? r.reason : r.kind;
+  const reason = await reasonOf(['A Title That No Recording Holds In Any Cassette Here', 'Jane Roe']);
   assert.match(reason, /could not be searched/, reason);
   assert.match(reason, /try again when Crossref answers/, reason);
   assert.match(reason, /pensmith add refs\.bib/, reason);
@@ -659,8 +658,7 @@ test('a PDF that prints no identifier, whose title search could not be made, is 
 });
 
 test('a PDF that prints an identifier, whose title search could not be made, is still told to add the work by it', async () => {
-  const r = await hydrateFromText(['Another Title That No Recording Holds In Any Cassette', 'J. Roe', 'Abstract We study arrays.', NUMPY_DOI].join('\n'));
-  const reason = r.kind === 'none' ? r.reason : r.kind;
+  const reason = await reasonOf(['Another Title That No Recording Holds In Any Cassette', 'J. Roe', 'Abstract We study arrays.', NUMPY_DOI]);
   assert.match(reason, /could not be searched/, reason);
   assert.match(reason, /pensmith add <doi>/, reason);
   assert.doesNotMatch(reason, /refs\.bib/, reason);
@@ -727,6 +725,9 @@ test('the lines asked about as a PDF\'s title are the title, and not what follow
   assert.deepEqual(titleSearches(['sustainability', 'Erratum: Some Remarks on Array Computing in Python', 'Abstract'].join('\n')), []);
 });
 
+// The words of affiliations that a title can hold as well.
+const AFFILIATION_WORDS = ['University', 'Universities', 'Hospital', 'School', 'College', 'Institute', 'Faculty', 'Academy', 'Centre', 'Center', 'Laboratory', 'Department'];
+
 // A title is asked about whatever words it holds. "University", "Hospital" and
 // "School" are words of affiliations, and of titles ("Why University Rankings
 // Fail to Measure Teaching"); the first line that can be a title is the title,
@@ -734,7 +735,7 @@ test('the lines asked about as a PDF\'s title are the title, and not what follow
 // skipped for a word. A title of one word is no search either, and the byline
 // under it is not asked about in its place.
 test('a title that holds an affiliation word is the line asked about, and the byline under it is not', async () => {
-  for (const word of ['University', 'Universities', 'Hospital', 'School', 'College', 'Institute', 'Faculty', 'Academy', 'Centre', 'Center', 'Laboratory', 'Department']) {
+  for (const word of AFFILIATION_WORDS) {
     const title = `Why ${word} Rankings Fail to Measure Teaching`;
     assert.deepEqual(titleSearches([title, 'Jane Roe', 'Abstract We study rankings.'].join('\n')), [title], word);
     // Nothing under the byline is asked about either, whatever it reads like.
@@ -746,9 +747,9 @@ test('a title that holds an affiliation word is the line asked about, and the by
   for (const field of ['Keywords: rankings, teaching, universities', 'Corresponding author: Jane Roe', 'Received: 12 May 2014']) {
     assert.deepEqual(titleSearches([field, hospital, 'Jane Roe'].join('\n')), [hospital], field);
   }
-  const found = await hydrateFromText(['Why University Rankings Fail to Measure Teaching', 'Jane Roe', 'Abstract We study rankings of universities.'].join('\n'));
-  assert.equal(found.kind === 'found' ? found.candidate.doi : found.kind === 'none' ? found.reason : found.kind, '10.0000/pensmith-university-rankings');
-  assert.equal(found.kind === 'found' ? found.via : '', 'a Crossref title search for "Why University Rankings Fail to Measure Teaching"');
+  const found = await foundOf(['Why University Rankings Fail to Measure Teaching', 'Jane Roe', 'Abstract We study rankings of universities.']);
+  assert.equal(found.doi, '10.0000/pensmith-university-rankings');
+  assert.equal(found.via, 'a Crossref title search for "Why University Rankings Fail to Measure Teaching"');
 });
 
 test('a title of one word is no search, and the byline under it is not asked about in its place', () => {
@@ -800,7 +801,7 @@ test('an institution\'s name or address above the title is not asked about, and 
 test('a title that holds an affiliation word is asked about under a byline printed above it, and an affiliation is not', async () => {
   const title = 'Why University Rankings Fail to Measure Teaching';
   assert.deepEqual(titleSearches(['Jane Roe', title, 'Abstract We study rankings of universities.'].join('\n')), ['Jane Roe', title]);
-  for (const word of ['University', 'Universities', 'Hospital', 'School', 'College', 'Institute', 'Faculty', 'Academy', 'Centre', 'Center', 'Laboratory', 'Department']) {
+  for (const word of AFFILIATION_WORDS) {
     const t = `Why ${word} Rankings Fail to Measure Teaching`;
     assert.deepEqual(titleSearches(['Jane Roe', t, 'Abstract We study rankings.'].join('\n')), ['Jane Roe', t], word);
   }
@@ -809,9 +810,9 @@ test('a title that holds an affiliation word is asked about under a byline print
     assert.deepEqual(titleSearches(['Jane Roe', affiliation, own, 'Abstract We study arrays.'].join('\n')), ['Jane Roe', own], affiliation);
   }
   // The work is found by that title, as it is when the byline is under it: the authors' line asked about first found no work (recorded).
-  const found = await hydrateFromText(['Jane Roe', title, 'Abstract We study rankings of universities.'].join('\n'));
-  assert.equal(found.kind === 'found' ? found.candidate.doi : found.kind === 'none' ? found.reason : found.kind, '10.0000/pensmith-university-rankings');
-  assert.equal(found.kind === 'found' ? found.via : '', `a Crossref title search for "${title}"`);
+  const found = await foundOf(['Jane Roe', title, 'Abstract We study rankings of universities.']);
+  assert.equal(found.doi, '10.0000/pensmith-university-rankings');
+  assert.equal(found.via, `a Crossref title search for "${title}"`);
 });
 
 // The title searched for second or third is held to a stricter rule than the
