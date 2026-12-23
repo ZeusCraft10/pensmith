@@ -613,8 +613,9 @@ test('calls that wait are all let go when the cost cap becomes unreadable, none 
   writeFileSync(path.join(root, '.paper', 'config.toml'), '[budget]\ncost_cap_usd = 1,50\n');
   open();
   const results = await within(settled, 'the four calls');
-  assert.deepEqual(results.map((r) => r.status), ['fulfilled', 'rejected', 'rejected', 'rejected']);
-  for (const r of results.slice(1)) assert.ok((r as PromiseRejectedResult).reason instanceof CostCapConfigError, String((r as PromiseRejectedResult).reason));
+  // Whichever call took its turn first is the one that ran; the order the calls reach their turn in is not the order they were made in.
+  assert.deepEqual(results.map((r) => r.status).sort(), ['fulfilled', 'rejected', 'rejected', 'rejected']);
+  for (const r of results.filter((r): r is PromiseRejectedResult => r.status === 'rejected')) assert.ok(r.reason instanceof CostCapConfigError, String(r.reason));
   assert.equal(count.started, 1, 'the refused calls never reached the provider');
 });
 
