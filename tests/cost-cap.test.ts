@@ -593,7 +593,11 @@ test('a call is checked at its estimate alone, the calls beside it are held at t
   for (const hold of holds) hold();
 });
 
-test('a call is refused at once, not made to wait, when the paper itself has no room, whatever is running', async () => {
+// The checks on a paper take turns, and one that waits keeps its turn: a call
+// made behind a waiting one is checked, and refused if the paper has no room
+// for it, only once the waiting one has been let through. This is the case
+// with no call waiting ahead.
+test('a call is refused at once, not made to wait, when the paper itself has no room, whatever is running and with no call waiting ahead of it', async () => {
   spent(root, [['write-1', 4.5]]);
   const running = await reserveWithinCostCap(0.25, root, 0.25);
   await assert.rejects(within(reserveWithinCostCap(1, root, 1), 'the refused call', 5_000), (e: unknown) => {

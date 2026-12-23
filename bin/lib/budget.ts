@@ -349,6 +349,12 @@ export type CostCapHold = () => void;
  *
  * A wait always ends: what the call waits for is calls of this process that
  * are running, and each gives its hold back when it settles.
+ *
+ * The checks on a paper take turns, and a call that waits keeps its turn, so
+ * the calls made after it are checked in the order they were made. The cost
+ * is delay only: a later call that the paper has no room for at all is
+ * refused when its turn comes, not before the waiting call is let through, and
+ * a small one that would fit beside the running calls does not go ahead of it.
  */
 async function admit(paper: PaperHolds, root: string, estimateUsd: number, limitUsd: number): Promise<void> {
   for (;;) {
