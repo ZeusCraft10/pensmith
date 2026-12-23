@@ -11,7 +11,7 @@ import { TIERS } from './lib/cli-env.js';
 import { reportLine } from './lib/dry-run-report.js';
 import { runCli } from './lib/export-fixture.js';
 import { changedBesidesSessionLog, changedFiles, fileHashes } from './lib/files.js';
-import { notText } from './lib/not-text.js';
+import { notText, notTextInLine } from './lib/not-text.js';
 import { paper } from './lib/paper-stages.js';
 
 /** Words a section verb refuses (exit 2) before it does anything else, with a paper whose outline has two sections. */
@@ -80,13 +80,36 @@ for (const [tier, env] of TIERS) {
     const escape = 'a\u001b[31mRED\u202e';
     const real = runCli(['write', escape], root, env);
     assert.equal(real.status, 2, real.stdout + real.stderr);
-    assert.deepEqual(notText(real.stderr), [], `the real command's line is text: ${JSON.stringify(real.stderr)}`);
+    assert.deepEqual(notTextInLine(real.stderr), [], `the real command's line is one line of text: ${JSON.stringify(real.stderr)}`);
 
     const dry = runCli(['write', escape, '--dry-run'], root, env);
     assert.equal(dry.status, 0, dry.stdout + dry.stderr);
     assert.deepEqual(notText(dry.stdout), [], `the report holds only text: ${JSON.stringify(dry.stdout)}`);
+    assert.ok(!dry.stdout.includes('\t'), `the report holds no tab: ${JSON.stringify(dry.stdout)}`);
     assert.ok(dry.stdout.startsWith("pensmith --dry-run: `pensmith write $'a\\x1b[31mRED\\u202e'` would be refused with exit 2 as typed"), `the lead names the word as typed, escaped:\n${dry.stdout}`);
     assert.ok(dry.stdout.includes(`  Refused: ${real.stderr.trim()}\n`), dry.stdout);
+  });
+
+  test(`a refusal that repeats a word holding DEL or a C1 control prints it as an escape, ${tier}, as the dry run of the same words does`, () => {
+    // JSON.stringify leaves both as they are, and U+009B is a terminal's escape introducer.
+    const root = paper();
+    for (const [words, printed] of [
+      [['write', 'x\u009b'], 'got "x\\u009b"'],
+      [['write', 'x\u007f'], 'got "x\\u007f"'],
+      [['write', '--max-parallel', 'x\u009b'], 'got "x\\u009b"'],
+      [['plan', '1', '--slug', 'a\u007fb'], '--slug "a\\u007fb"'],
+      [['verify', '1', '--slug', 'a\u0085b'], '--slug "a\\u0085b"'],
+    ] as const) {
+      const real = runCli([...words], root, env);
+      assert.equal(real.status, 2, `${JSON.stringify(words)}\n${real.stdout}${real.stderr}`);
+      assert.ok(real.stderr.includes(printed), `${JSON.stringify(words)} says ${printed}:\n${JSON.stringify(real.stderr)}`);
+      assert.deepEqual(notTextInLine(real.stderr), [], `the real command's line is one line of text: ${JSON.stringify(real.stderr)}`);
+
+      const dry = runCli([...words, '--dry-run'], root, env);
+      assert.equal(dry.status, 0, dry.stdout + dry.stderr);
+      assert.deepEqual(notText(dry.stdout), [], `the report holds only text: ${JSON.stringify(dry.stdout)}`);
+      assert.ok(dry.stdout.includes(`  Refused: ${real.stderr.trim()}\n`), dry.stdout);
+    }
   });
 
   test(`\`plan 1 --slug <a word with a line break> --dry-run\` ${tier} keeps the lead on one line`, () => {
