@@ -47,7 +47,7 @@ import { parseSectionNumber, sectionSlugOrWhy } from '../lib/section-slug.js';
 import { readOutline } from '../lib/outline-read.js';
 import { fetchFollowingRedirects, type HttpResponse } from '../lib/http.js';
 import { isOfflineMode } from '../lib/network-mode.js';
-import { holdsNonText, printable, printableLine } from '../lib/printable.js';
+import { holdsNonText, printable, printableLine, shellQuote } from '../lib/printable.js';
 import { classifySource } from '../lib/source-kind.js';
 import { DuplicateKeyError, importBibliography, importCslJson, LibraryShapeError, MacroConflictError, mergeCandidates, updateLibrary, type ImportResult } from '../lib/library.js';
 import { hydrateArxiv, hydrateDoi, hydrateFromPage, hydrateFromText, type Hydration } from '../lib/source-hydrate.js';
@@ -91,11 +91,6 @@ function refuseNaming(stream: NodeJS.WriteStream, source: string, text: string):
   say(stream, text);
   noteHidden(stream, source);
   return refuse();
-}
-
-/** `s` as one word for a POSIX shell: bare when it holds only plain characters, else in single quotes, which run nothing. */
-function shellQuote(s: string): string {
-  return /^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`;
 }
 
 /**

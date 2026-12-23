@@ -52,7 +52,7 @@ import { paperInputs } from './paper-inputs.js';
 import { isFolder, paperDir, paperOutlineFile, researchCandidatesFile, researchEvaluationFile, researchScopesFile, sectionAcknowledgements, sectionDraft, sectionGaps, sectionPlan, sectionVerification, sectionVerificationRecord } from './paths.js';
 import { researchStage } from './research-gate.js';
 import { disambiguatorInputs } from './research-request.js';
-import { printableLine } from './printable.js';
+import { printableLine, shellQuote } from './printable.js';
 import { RESEARCH_STAGES, type ResearchStep } from './research-store.js';
 import { parseSectionNumber, resolveSectionSlug } from './section-slug.js';
 import { classifySource } from './source-kind.js';
@@ -192,15 +192,18 @@ export const REGISTRY_NAMES: Readonly<Record<string, string>> = {
   'eutils.ncbi.nlm.nih.gov': 'PubMed',
   'openlibrary.org': 'Open Library',
   'api.openalex.org': 'OpenAlex',
-  'api.semanticscholar.org': 'Semantic Scholar',
   'api.unpaywall.org': 'Unpaywall',
 };
 
-/** `names` as a sentence's list: "a, b and c". */
-const listed = (names: readonly string[]): string => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
+/** `names` as a sentence's list: "a, b and c" (or "a, b or c"). */
+const listed = (names: readonly string[], joiner: 'and' | 'or' = 'and'): string =>
+  names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} ${joiner} ${names.at(-1)}`;
 
 /** The hosts Pass 1 asks for a cited work, whichever way the entry names it: a DOI, an arXiv ID, a PubMed ID or an ISBN. */
 const PASS1_HOSTS = ['api.crossref.org', 'api.datacite.org', 'doi.org', 'export.arxiv.org', 'eutils.ncbi.nlm.nih.gov', 'openlibrary.org', 'api.openalex.org'] as const;
+
+/** The agencies doi.org sends a DOI's request on to, besides Crossref and DataCite, which Pass 1 asks itself. */
+const AGENCY_HOSTS = ['japanlinkcenter.org', 'data.medra.org', 'ra.publications.europa.eu'] as const;
 
 /**
  * Who `verify` contacts: Pass 1's registries, the agency a DOI is registered
@@ -210,8 +213,8 @@ const PASS1_HOSTS = ['api.crossref.org', 'api.datacite.org', 'doi.org', 'export.
  */
 const verifyNetwork = (): string[] => [
   listed(PASS1_HOSTS.map((host) => REGISTRY_NAMES[host]!)),
-  'the registration agency a DOI is registered with, where doi.org sends it on',
-  `open-access PDFs for quotes, found through OpenAlex${contactEmail() === '' ? '' : ' and Unpaywall'}`,
+  `the agency a DOI is registered with, where doi.org sends it on (${listed(AGENCY_HOSTS.map((host) => REGISTRY_NAMES[host]!), 'or')})`,
+  `open-access PDFs for quotes, found through OpenAlex${contactEmail() === '' ? '' : ` and ${REGISTRY_NAMES['api.unpaywall.org']}`}`,
 ];
 
 // What `add` asks for a DOI: the registries Pass 1 asks, in turn, until one holds it.
@@ -563,7 +566,7 @@ function accountOf(target: DryRunTarget, paperRoot: string, tier: Tier): StepAcc
       const writes = [...(log === null ? [] : [log]), ...(verb === 'list' ? ['the global list of papers (made when there is none)'] : [])];
       return {
         command,
-        summary: writes.length === 0 ? 'Report state only.' : 'Report state only: no file of the paper changes, and a line goes to the session log.',
+        summary: writes.length === 0 ? 'Report state only.' : 'Report state only: the paper itself is not changed, and a line is added to the session log.',
         reads: [paper('STATE.json'), '.paper/'],
         writes,
         model: NO_MODEL,
@@ -573,9 +576,6 @@ function accountOf(target: DryRunTarget, paperRoot: string, tier: Tier): StepAcc
   }
 }
 
-/** `word` as one word for a POSIX shell: bare when it holds only plain characters, else in single quotes, which run nothing. */
-const shellWord = (word: string): string => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`);
-
 /**
  * What a dry run says of a command whose words the real command refuses (exit
  * 2, with `line`, the one line it prints): `verb` and `words` as typed, without
@@ -583,7 +583,7 @@ const shellWord = (word: string): string => (/^[\w@%+=:,./-]+$/.test(word) ? wor
  * asks no model, no registry and no one.
  */
 export function refusedAtArguments(verb: string, words: readonly string[], line: string): string {
-  const command = ['pensmith', verb, ...words].map(shellWord).join(' ');
+  const command = ['pensmith', verb, ...words].map(shellQuote).join(' ');
   const refused: DryRunStep = { command, summary: `Refused: ${line}`, reads: [], writes: [], model: NO_MODEL, network: 'none' };
   return renderDryRun(`${LEAD} \`${command}\` would be refused with exit 2 as typed, so it reads, writes and asks nothing.`, refused);
 }

@@ -776,7 +776,7 @@ test('dry run: in a terminal the next step keeps the router\'s reason and the st
       '  Reads:   .paper/sections/01-intro/DRAFT.md, .paper/CITATIONS.bib, .paper/sections/01-intro/PLAN.md, .paper/sections/01-intro/ACKNOWLEDGEMENTS.json',
       '  Writes:  .paper/sections/01-intro/VERIFICATION.json, .paper/sections/01-intro/VERIFICATION.md, .paper/sections/01-intro/PLAN.md (status)',
       '  Model:   claim-support and orphan-claim checks (advisory)',
-      '  Network: the model provider; Crossref, DataCite, doi.org, arXiv, PubMed, Open Library and OpenAlex; the registration agency a DOI is registered with, where doi.org sends it on; open-access PDFs for quotes, found through OpenAlex',
+      '  Network: the model provider; Crossref, DataCite, doi.org, arXiv, PubMed, Open Library and OpenAlex; the agency a DOI is registered with, where doi.org sends it on (JaLC, mEDRA or the EU Publications Office); open-access PDFs for quotes, found through OpenAlex',
       'Dry run: nothing was written and no network request was made.',
       '',
     ].join('\n'),
@@ -1013,7 +1013,7 @@ test('dry run: inside Claude Code a step says pensmith calls no model there, and
   const root = paper({ 1: { status: 'written' } });
   const verify = await assertDryRunChangesNothing(['verify', '1', '--dry-run'], root, [/would run `pensmith verify 1`/], INSIDE_CLAUDE_CODE);
   assert.match(verify.stdout, /^ {2}Model: {3}none inside Claude Code, where pensmith calls no model \(in a terminal: claim-support and orphan-claim checks \(advisory\)\)$/m);
-  assert.match(verify.stdout, /^ {2}Network: Crossref, DataCite, doi\.org, arXiv, PubMed, Open Library and OpenAlex; the registration agency a DOI is registered with, where doi\.org sends it on; open-access PDFs for quotes, found through OpenAlex$/m);
+  assert.match(verify.stdout, /^ {2}Network: Crossref, DataCite, doi\.org, arXiv, PubMed, Open Library and OpenAlex; the agency a DOI is registered with, where doi\.org sends it on \(JaLC, mEDRA or the EU Publications Office\); open-access PDFs for quotes, found through OpenAlex$/m);
   assert.match(verify.stdout, /^ {2}Writes: {2}.*\.paper\/sections\/01-intro\/VERIFICATION\.md/m, 'verify runs there, and keeps its account');
   // write asks a model, so there it is refused before it reads or writes anything; the dry run says that, from the verb's own answer.
   for (const args of [['write', '1', '--dry-run'], ['write', '--dry-run'], ['plan', '1', '--dry-run']]) {

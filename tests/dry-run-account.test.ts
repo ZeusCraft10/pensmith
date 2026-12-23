@@ -47,6 +47,8 @@ test('`verify --dry-run` names every registry the real verify asked, and Unpaywa
     assert.equal(dry.status, 0, dry.stdout + dry.stderr);
     const network = reportLine(dry.stdout, 'Network') ?? '';
     for (const host of asked) assert.ok(network.includes(REGISTRY_NAMES[host]!), `${label}: the line names ${REGISTRY_NAMES[host]} for ${host}\n${network}`);
+    // doi.org sends a DOI on to its agency, which the recorded answers here never do, so these names are held to the map itself.
+    for (const host of ['japanlinkcenter.org', 'data.medra.org', 'ra.publications.europa.eu']) assert.ok(network.includes(REGISTRY_NAMES[host]!), `${label}: the line names ${REGISTRY_NAMES[host]} for ${host}\n${network}`);
     assert.ok(!network.includes('Unpaywall'), `${label}: with no contact address no one asks Unpaywall\n${network}`);
     // The model provider is named in a terminal only.
     assert.equal(network.includes('the model provider'), label === 'in a terminal', `${label}\n${network}`);
@@ -249,13 +251,22 @@ async function folderAtDraft(): Promise<{ root: string; draft: string }> {
 
 const FOLDER_LINE = (draft: string): string => `refused to read ${draft}: it is a folder, not a file, so no draft can be kept there. Move or remove it.`;
 
-for (const args of [['status'], ['next', '--json'], ['--dry-run'], ['write', '--dry-run'], ['write', '1', '--dry-run'], ['write', '1', '--force', '--dry-run']]) {
-  test(`\`pensmith ${args.join(' ')}\` in a terminal refuses a folder at a section's DRAFT.md, as the real write does`, async () => {
+// Each of these is held to the real command it describes.
+for (const { args, real } of [
+  { args: ['status'], real: ['write', '1'] },
+  { args: ['next', '--json'], real: ['write', '1'] },
+  { args: ['--dry-run'], real: ['write', '1'] },
+  { args: ['write', '--dry-run'], real: ['write'] },
+  { args: ['write', '--force', '--dry-run'], real: ['write', '--force'] },
+  { args: ['write', '1', '--dry-run'], real: ['write', '1'] },
+  { args: ['write', '1', '--force', '--dry-run'], real: ['write', '1', '--force'] },
+]) {
+  test(`\`pensmith ${args.join(' ')}\` in a terminal refuses a folder at a section's DRAFT.md, as the real \`pensmith ${real.join(' ')}\` does`, async () => {
     const { root, draft } = await folderAtDraft();
     const before = fileHashes(root);
-    const real = runCli(['write', '1'], root);
-    assert.equal(real.status, 2, real.stdout + real.stderr);
-    assert.ok(real.stderr.includes(FOLDER_LINE(draft)), real.stderr);
+    const refused = runCli(real, root);
+    assert.equal(refused.status, 2, refused.stdout + refused.stderr);
+    assert.ok(refused.stderr.includes(FOLDER_LINE(draft)), refused.stderr);
 
     const r = runCli(args, root);
     assert.equal(r.status, 2, `${r.stdout}${r.stderr}`);

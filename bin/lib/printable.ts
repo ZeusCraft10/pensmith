@@ -51,3 +51,8 @@ export function printableLine(text: string, max: number = PRINTABLE_MAX): string
 export function holdsNonText(text: string): boolean {
   return HOLDS_NON_TEXT.test(text);
 }
+
+/** `word` as one word for a POSIX shell: bare when it holds only plain characters, else in single quotes, which run nothing. */
+export function shellQuote(word: string): string {
+  return /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`;
+}
