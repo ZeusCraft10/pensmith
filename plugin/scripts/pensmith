@@ -17,7 +17,7 @@ done
 # With CDPATH set, `cd` looks a relative path up through it, so it can land in
 # another tree, and it prints the folder it chose into the captured value.
 unset CDPATH
-root=$(cd -P -- "$(dirname -- "$self")/.." >/dev/null && pwd -P) || exit 1
+root=$(cd -P -- "$(dirname -- "$self")/.." && pwd -P) || exit 1
 if ! command -v node >/dev/null 2>&1; then
   echo "pensmith: Node.js 22.12 or newer is required, but 'node' is not on PATH." >&2
   exit 1

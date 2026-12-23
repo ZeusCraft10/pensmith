@@ -50,8 +50,10 @@ const THIN_RULE = '-'.repeat(80);
 
 const licenceText = (repoRoot, spdx) => readFileSync(path.join(repoRoot, 'scripts', 'licenses', `${spdx}.txt`), 'utf8');
 
+const lf = (s) => s.replace(/\r\n?/g, '\n');
+
 /** Text with LF line ends and no trailing blank lines. */
-const tidy = (s) => s.replace(/\r\n?/g, '\n').replace(/\s+$/, '');
+const tidy = (s) => lf(s).replace(/\s+$/, '');
 
 /** Letters and digits only, lower-cased: for "is this notice already in that file". */
 const bare = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '');
@@ -71,12 +73,17 @@ export function packageDirOf(input) {
 
 // A line that gives a copyright: "Copyright (c) 2013 …", "Copyright © …", "Copyright 2019 …".
 const COPYRIGHT_LINE = /copyright\s*(\(c\)|©|\d{4})/i;
+// The comment that opens a source file, after a shebang or "use strict".
+const OPENING_COMMENT = /^(?:#![^\n]*\n)?\s*(?:(['"])use strict\1;?\s*)?(\/\*[\s\S]*?\*\/)/;
+// A block comment, up to the first "*/" after its mark (a mark that is never
+// closed is not a comment), or a run of consecutive `//` lines, either one
+// starting a line after its indent.
+const COMMENT = /^([ \t]*)(\/\*[\s\S]*?\*\/|\/\/[^\n]*(?:\n[ \t]*\/\/[^\n]*)*)/gm;
 
 /**
  * The comments of a source file that carry a copyright or licence notice, each
  * as written (comment marks and all), in file order:
- * - the comment that opens it (after a shebang or "use strict"), when it is
- *   about copyright or a licence;
+ * - the comment that opens it, when it is about copyright or a licence;
  * - every other block comment, and every run of consecutive `//` lines, that
  *   holds a copyright line.
  * A comment is read only where it starts a line (after spaces), so a `//`
@@ -84,43 +91,19 @@ const COPYRIGHT_LINE = /copyright\s*(\(c\)|©|\d{4})/i;
  * position is left to the check in tests/plugin-package.test.ts, which reads
  * the bundled files without this reading.
  */
-export function copyrightNotices(src) {
+function copyrightNotices(src) {
+  const text = lf(src);
   const notices = [];
-  const add = (text) => {
-    if (!notices.includes(text)) notices.push(text);
-  };
-  const opening = /^(?:#![^\n]*\n)?\s*(?:(['"])use strict\1;?\s*)?(\/\*[\s\S]*?\*\/)/.exec(src);
-  if (opening && /copyright|licen[cs]e/i.test(opening[2])) add(tidy(opening[2]));
-
-  const lines = src.replace(/\r\n?/g, '\n').split('\n');
-  for (let i = 0; i < lines.length; ) {
-    const line = lines[i].trimStart();
-    if (line.startsWith('/*')) {
-      // Up to the first "*/" after the opening mark, with the indent of the
-      // mark taken off the lines after it; a mark that is never closed is
-      // not a comment.
-      const indent = lines[i].slice(0, lines[i].length - line.length);
-      let end = i;
-      let text = line;
-      let close = text.indexOf('*/', 2);
-      while (close < 0 && ++end < lines.length) {
-        text += `\n${lines[end].startsWith(indent) ? lines[end].slice(indent.length) : lines[end]}`;
-        close = text.indexOf('*/', 2);
-      }
-      if (close < 0) {
-        i++;
-        continue;
-      }
-      const comment = text.slice(0, close + 2);
-      if (COPYRIGHT_LINE.test(comment)) add(tidy(comment));
-      i = end + 1;
-    } else if (line.startsWith('//')) {
-      const run = [];
-      for (; i < lines.length && lines[i].trimStart().startsWith('//'); i++) run.push(lines[i].trim());
-      if (run.some((l) => COPYRIGHT_LINE.test(l))) add(run.join('\n'));
-    } else {
-      i++;
-    }
+  const opening = OPENING_COMMENT.exec(text);
+  if (opening && /copyright|licen[cs]e/i.test(opening[2])) notices.push(tidy(opening[2]));
+  const openingAt = opening ? opening[0].length - opening[2].length : -1;
+  for (const { 1: indent, 2: comment, index } of text.matchAll(COMMENT)) {
+    if (index + indent.length === openingAt) continue; // read above
+    const lines = comment.split('\n');
+    const read = comment.startsWith('/*')
+      ? lines.map((l, i) => (i > 0 && l.startsWith(indent) ? l.slice(indent.length) : l)).join('\n')
+      : lines.map((l) => l.trim()).join('\n');
+    if (COPYRIGHT_LINE.test(read)) notices.push(tidy(read));
   }
   return notices;
 }

@@ -797,16 +797,21 @@ function spacedCopy(): string {
   return dest;
 }
 
+/** The environment of a user's shell: it does not carry the test runner's cassette switches. */
+function userEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
+  const env = { ...process.env, ...extra };
+  delete env['PENSMITH_TEST_CASSETTES'];
+  delete env['PENSMITH_NETWORK_TESTS'];
+  return env;
+}
+
 function runPensmith(
   copy: string,
   args: string[],
   cwd: string,
   extraEnv: Record<string, string> = {},
 ): { status: number | null; stdout: string; stderr: string } {
-  const env = { ...process.env, ...extraEnv };
-  // A user's shell does not carry the test runner's cassette switches.
-  delete env['PENSMITH_TEST_CASSETTES'];
-  delete env['PENSMITH_NETWORK_TESTS'];
+  const env = userEnv(extraEnv);
   if (process.platform === 'win32') {
     const res = spawnSync('cmd.exe', ['/d', '/c', path.join(copy, 'scripts', 'pensmith.cmd'), ...args], { cwd, encoding: 'utf8', env, timeout: 60_000 });
     return { status: res.status, stdout: res.stdout, stderr: res.stderr };
@@ -831,31 +836,22 @@ test('the terminal shim runs its own tree when CDPATH is set and it is run by a 
   // the folder it chose: the shim's root then held two lines, or was another
   // tree's.
   const copy = installedCopy();
-  const env = { ...process.env };
-  delete env['PENSMITH_TEST_CASSETTES'];
-  delete env['PENSMITH_NETWORK_TESTS'];
-  const shim = (relative: string, cwd: string, cdpath: string): { status: number | null; stdout: string; stderr: string } => {
-    const r = spawnSync(relative, ['--version'], { cwd, encoding: 'utf8', env: { ...env, CDPATH: cdpath }, timeout: 60_000 });
-    return { status: r.status, stdout: r.stdout, stderr: r.stderr };
-  };
+  const shim = (relative: string, cwd: string, cdpath: string) =>
+    spawnSync(relative, ['--version'], { cwd, encoding: 'utf8', env: userEnv({ CDPATH: cdpath }), timeout: 60_000 });
 
   const byVersionFolder = shim(`${path.basename(copy)}/scripts/pensmith`, path.dirname(copy), `.:${tmpdir()}`);
   assert.equal(byVersionFolder.status, 0, `stderr: ${byVersionFolder.stderr}`);
   assert.equal(byVersionFolder.stdout.trim(), pkg.version);
 
   // Another tree that has the same relative path, which CDPATH names first.
-  const decoy = mkdtempSync(path.join(tmpdir(), 'pensmith-decoy-'));
-  mkdirSync(path.join(decoy, 'scripts'));
-  mkdirSync(path.join(decoy, 'dist'));
+  const decoy = path.join(installedRoot!, 'cdpath-decoy');
+  mkdirSync(path.join(decoy, 'scripts'), { recursive: true });
+  mkdirSync(path.join(decoy, 'dist'), { recursive: true });
   writeFileSync(path.join(decoy, 'dist', 'pensmith.mjs'), "console.log('decoy');\n");
-  try {
-    const fromInside = shim('scripts/pensmith', copy, decoy);
-    assert.equal(fromInside.status, 0, `stderr: ${fromInside.stderr}`);
-    assert.ok(!fromInside.stdout.includes('decoy'), "the shim ran another tree's CLI");
-    assert.equal(fromInside.stdout.trim(), pkg.version);
-  } finally {
-    rmSync(decoy, { recursive: true, force: true });
-  }
+  const fromInside = shim('scripts/pensmith', copy, decoy);
+  assert.equal(fromInside.status, 0, `stderr: ${fromInside.stderr}`);
+  assert.ok(!fromInside.stdout.includes('decoy'), "the shim ran another tree's CLI");
+  assert.equal(fromInside.stdout.trim(), pkg.version);
 });
 
 test('the skill\'s commands run the installed CLI once the install path is substituted, from a plugin directory with a space', async () => {
@@ -868,8 +864,8 @@ test('the skill\'s commands run the installed CLI once the install path is subst
   // version manager puts on PATH finds its install through it
   // (tests/skill-command-env.test.ts). A user's shell does not carry the
   // test runner's cassette switches either.
-  const env = { ...process.env };
-  for (const name of ['CLAUDE_PLUGIN_ROOT', 'PENSMITH_TEST_CASSETTES', 'PENSMITH_NETWORK_TESTS']) delete env[name];
+  const env = userEnv();
+  delete env['CLAUDE_PLUGIN_ROOT'];
   const cwd = mkdtempSync(path.join(tmpdir(), 'pensmith-skill-cwd-'));
   // Through a shell, as the Bash tool runs it.
   const run = (args: string): Promise<CliStreams> =>
