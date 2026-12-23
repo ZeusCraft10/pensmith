@@ -114,3 +114,23 @@ test('a word spelled --dry-run that is an option\'s value is part of the command
     assert.ok(dry.stdout.startsWith(`pensmith --dry-run: \`${typed}\` would be refused with exit 2 as typed`), `${words.join(' ')}:\n${dry.stdout}`);
   }
 });
+
+test('in a terminal with no model key, a section the outline does not have is refused for that, as with a key; a section it has is refused for the missing key', () => {
+  // runCli turns PENSMITH_NO_LLM on, which skips the check for a key; "0" is not "1", so here the check is made.
+  const noKey = { PENSMITH_NO_LLM: '0' };
+  const root = paper();
+  const before = fileHashes(root);
+  for (const [args, line] of [
+    [['write', '9'], /^pensmith write: section 9 is not in the outline \(its sections are 1, 2\)/],
+    [['write', '1', '--slug', 'body'], /^pensmith write: --slug body is not section 1's folder: the outline names it 'intro'/],
+  ] as const) {
+    const r = runCli(args, root, noKey);
+    assert.equal(r.status, 2, `${args.join(' ')}: ${r.stdout}${r.stderr}`);
+    assert.match(r.stderr, line, args.join(' '));
+  }
+  // The check for a key is still made for a section that can be drafted.
+  const keyless = runCli(['write', '1'], root, noKey);
+  assert.equal(keyless.status, 1, keyless.stdout + keyless.stderr);
+  assert.match(keyless.stderr, /no LLM key configured/);
+  assert.deepEqual(changedFiles(before, fileHashes(root)).filter((f) => !f.endsWith('SESSION.log')), [], 'nothing was written');
+});
