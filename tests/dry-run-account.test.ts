@@ -18,7 +18,8 @@ import { compiledPaper, runCli } from './lib/export-fixture.js';
 import { INSIDE_CLAUDE_CODE } from './lib/cli-env.js';
 import { answer, asAgent, nextAction } from './lib/next-action.js';
 import { changedFiles, fileHashes } from './lib/files.js';
-import { compiled, paper } from './lib/paper-stages.js';
+import { compiled, paper, started } from './lib/paper-stages.js';
+import { RESEARCH_INTAKE } from './lib/research-script.js';
 import { newPaper, sectionDir } from './lib/planned-paper.js';
 import { writeVerificationFixture } from './lib/verification-fixture.js';
 import { citingDraft, corpusEntries, verifySection } from './lib/verify-cli.js';
@@ -296,3 +297,23 @@ for (const [where, env] of [['inside Claude Code', INSIDE_CLAUDE_CODE], ['in a t
     assert.equal(runCli(['submit', action.id], root, env).status === 0, false);
   });
 }
+
+// ---- a scope label that cannot be typed is sent back to the worker ----
+
+test('`submit` sends back scopes with a label that starts with a dash, and takes them with the label corrected', () => {
+  const root = started({ 'INTAKE.md': RESEARCH_INTAKE });
+  const proposing = asAgent(stream(root, [], INSIDE_CLAUDE_CODE));
+  assert.equal(proposing.role, 'topic-disambiguator');
+  answer(proposing, { scopes: [{ label: '\u2013sf6-alternatives', queries: ['sf6 alternatives'] }, { label: 'partial discharge', queries: ['partial discharge'] }] });
+  const refused = runCli(['submit', proposing.id], root, INSIDE_CLAUDE_CODE);
+  assert.equal(refused.status, 0, refused.stdout + refused.stderr);
+  assert.equal((JSON.parse(refused.stdout) as { accepted: boolean }).accepted, false, refused.stdout);
+
+  // The worker is told why on its second try, in the brief it reads.
+  const again = asAgent(stream(root, [], INSIDE_CLAUDE_CODE));
+  assert.equal(again.attempt, 2);
+  assert.ok(readFileSync(again.brief, 'utf8').includes('must start with a letter or a digit'), 'the brief says what was wrong');
+  answer(again, { scopes: [{ label: 'sf6 alternatives', queries: ['sf6 alternatives'] }, { label: 'partial discharge', queries: ['partial discharge'] }] });
+  const taken = runCli(['submit', again.id], root, INSIDE_CLAUDE_CODE);
+  assert.deepEqual(JSON.parse(taken.stdout), { accepted: true, scopes: 2 });
+});
