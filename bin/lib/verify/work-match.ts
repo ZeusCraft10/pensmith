@@ -49,7 +49,7 @@
 import { CHARACTER_REFERENCE, decodeEntities as readReference } from '../csl-html.js';
 import { levenshtein } from '../fuzzy.js';
 import { nfkcNormalize } from '../normalize.js';
-import { cslDateYear, cslNames, firstString, NAMESPACE_PREFIX, SCRIPT_INDENTATION, SCRIPT_NAME, str, TAG_END, wholeTitle, type WorkName, type WorkRecord } from '../sources/work-record.js';
+import { cslDateYear, cslNames, firstString, namesVolumeOrEdition, NAMESPACE_PREFIX, SCRIPT_INDENTATION, SCRIPT_NAME, str, TAG_END, wholeTitle, type WorkName, type WorkRecord } from '../sources/work-record.js';
 import { TEXT_COMMANDS } from '../tex-math.js';
 import { oneLine } from './verdict-rows.js';
 
@@ -825,9 +825,19 @@ export function matchTitle(claimed: string | readonly string[], record: Pick<Wor
   const recordTitles = [wholeTitle(record), ...(record.altTitles ?? [])].flatMap(readings);
   // A one-word main title ("BERT") is too little to stand for a whole title
   // the entry cut short; the entry's own main title may be one word.
+  const keptApart = record.subtitle && tokens(record.title).length >= 2 ? readings(record.title) : [];
   const recordMains = [
-    ...(record.subtitle && tokens(record.title).length >= 2 ? readings(record.title) : []),
+    ...keptApart,
     ...recordTitles.map((t) => mainTitle(t, 2)).filter((t): t is string => t !== null),
+  ];
+  // The main titles of a catalogue's record that are compared with the entry's
+  // own main title: those whose subtitle does not name a volume or an edition.
+  const catalogueMains = !record.catalogue ? [] : [
+    ...(record.subtitle && namesVolumeOrEdition(record.subtitle) ? [] : keptApart),
+    ...recordTitles.flatMap((t) => {
+      const main = mainTitle(t, 2);
+      return main !== null && !namesVolumeOrEdition(plain(t).slice(main.length)) ? [main] : [];
+    }),
   ];
   // The entry may leave out the record's subtitle (claimed against a record
   // main title), or the record may lack the entry's (the entry's main title
@@ -836,13 +846,15 @@ export function matchTitle(claimed: string | readonly string[], record: Pick<Wor
     const claimedMain = mainTitle(c, 1);
     // A library catalogue words a book's subtitle as its cataloguer did, so
     // two subtitles do not tell two books apart there: the main titles, of
-    // two words or more on both sides, are what is compared.
-    const catalogued = record.catalogue && claimedMain && tokens(claimedMain).length >= 2 ? claimedMain : null;
+    // two words or more on both sides, are what is compared. Not when either
+    // subtitle may name a volume or an edition, which is what does tell two
+    // books with one main title apart.
+    const catalogued = record.catalogue && claimedMain && tokens(claimedMain).length >= 2 && !namesVolumeOrEdition(plain(c).slice(claimedMain.length)) ? claimedMain : null;
     return [
       ...recordTitles.map((r): [string, string] => [c, r]),
       ...recordMains.map((r): [string, string] => [c, r]),
       ...(claimedMain ? recordTitles.map((r): [string, string] => [claimedMain, r]) : []),
-      ...(catalogued ? recordMains.map((r): [string, string] => [catalogued, r]) : []),
+      ...(catalogued ? catalogueMains.map((r): [string, string] => [catalogued, r]) : []),
     ];
   });
   let best = 0;

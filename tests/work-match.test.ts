@@ -1121,6 +1121,33 @@ test('catalogue: a record that stands for a library catalogue\'s entry takes a m
   assert.ok(!matchWork({ ...claimed, title: 'Rethinking: A Course with Stan' }, shortMain).ok);
 });
 
+test('catalogue: two subtitles that name different volumes, parts or editions are two books, not two wordings of one', () => {
+  const people = names({ family: 'Doe', given: 'Jane' });
+  const book = (subtitle: string): WorkRecord => record({ registry: 'Open Library', title: 'Handbook of Econometrics', subtitle, authors: people, years: [2008], catalogue: true });
+  const refused: Array<[string, string]> = [
+    ['Volume 3', 'Handbook of Econometrics: Volume 2'],
+    ['Volume 3', 'Handbook of Econometrics: Vol. III'],
+    ['Part B', 'Handbook of Econometrics: Part A'],
+    ['Book 2', 'Handbook of Econometrics: Book Three'],
+    ['Fourth Edition', 'Handbook of Econometrics: Third Edition'],
+    ['Fourth Edition', 'Handbook of Econometrics: 3rd ed.'],
+    // The entry's own subtitle names the volume and the catalogue's names another.
+    ['Statistics for Economists, Volume 3', 'Handbook of Econometrics: Statistics for Economists, Volume 2'],
+    // The catalogue's names one and the entry's wording does not.
+    ['Volume 3', 'Handbook of Econometrics: An Introduction'],
+  ];
+  for (const [printed, cited] of refused) {
+    const m = matchWork({ title: cited, authors: people, year: 2008 }, book(printed));
+    assert.ok(!m.ok, `${printed} / ${cited}`);
+    assert.match(m.problems.join(' '), /the title is not the one Open Library gives/, `${printed} / ${cited}`);
+  }
+  // The same volume matches whole, and a main title with no subtitle is no claim about a volume.
+  assert.ok(matchWork({ title: 'Handbook of Econometrics: Volume 3', authors: people, year: 2008 }, book('Volume 3')).ok);
+  assert.ok(matchWork({ title: 'Handbook of Econometrics', authors: people, year: 2008 }, book('Volume 3')).ok);
+  // Wording with no number in it is still the cataloguer's.
+  assert.ok(matchWork({ title: 'Handbook of Econometrics: A Course for Economists', authors: people, year: 2008 }, book('A Course in Economics')).ok);
+});
+
 test('catalogue: a title with a series after it is the title without it', () => {
   const people = names({ family: 'Bishop', given: 'Christopher M.' });
   const catalogue = record({
