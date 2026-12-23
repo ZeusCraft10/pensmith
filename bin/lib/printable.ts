@@ -68,11 +68,16 @@ export function quotedText(value: unknown): string {
 }
 
 /**
- * `word` as one word for a POSIX shell: bare when it holds only plain
- * characters, else in single quotes, which run nothing. A word that holds a
- * character that is not text (an escape, a line break, a direction override) is
- * written in the `$'...'` form with each such character as an escape, so what
- * is printed is text and a shell reads the same word back.
+ * `word` as one word for a shell: bare when it holds only plain characters,
+ * else in single quotes, which run nothing (any POSIX shell reads that back).
+ * A word that holds a character that is not text (an escape, a line break, a
+ * direction override) is written in the `$'...'` form with each such character
+ * as an escape, so what is printed is text. bash, zsh and ksh93 read that form,
+ * and in a UTF-8 locale read a `\u` or `\U` escape as the character's own
+ * bytes, so they read the same word back. dash prints the `$'...'` form as it
+ * is, and in a locale that is not UTF-8 a `\u` escape is not expanded. A
+ * character past ASCII is written by its code point, never as a `\xHH` byte,
+ * which a shell reads as that one raw byte.
  */
 export function shellQuote(word: string): string {
   if (/^[\w@%+=:,./-]+$/.test(word)) return word;
@@ -84,7 +89,7 @@ export function shellQuote(word: string): string {
     if (ch === '\t') return '\\t';
     if (ch === '\r') return '\\r';
     const code = ch.codePointAt(0)!;
-    return code < 0x100 ? `\\x${code.toString(16).padStart(2, '0')}` : code < 0x10000 ? `\\u${code.toString(16).padStart(4, '0')}` : `\\U${code.toString(16).padStart(8, '0')}`;
+    return code < 0x80 ? `\\x${code.toString(16).padStart(2, '0')}` : code < 0x10000 ? `\\u${code.toString(16).padStart(4, '0')}` : `\\U${code.toString(16).padStart(8, '0')}`;
   });
   return `$'${escaped.join('')}'`;
 }

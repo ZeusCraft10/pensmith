@@ -116,3 +116,20 @@ test('a shell reads back the word shellQuote printed, for plain, quoted and esca
     assert.equal(r.stdout, word, `${JSON.stringify(word)} -> ${shellQuote(word)}`);
   }
 });
+
+// A character from U+0080 on is written as the escape of that code point (`\u`, `\U`), never as the byte
+// `\xHH`, which a shell reads as one raw byte: U+00AD, a soft hyphen, would come back as 0xAD, not as its two
+// UTF-8 bytes. bash, zsh and ksh93 read `\u` in a UTF-8 locale.
+test('shellQuote writes a character past ASCII as its code point, and a shell reads back the bytes the character is', { skip: !readsUnicodeEscapes }, () => {
+  const words = ['a\u00adb', 'a\u0085b', 'a\u009bb', 'a\u202eb', "a\u202e'b", 'a\u200bb\u2028c', 'tag\u{e0041}', 'plain', 'it\'s a "plain" word'];
+  for (const word of words) {
+    const quoted = shellQuote(word);
+    const r = spawnSync('bash', ['-c', `printf %s ${quoted}`], { encoding: 'buffer', env: { ...process.env, LC_ALL: 'C.UTF-8' } });
+    assert.equal(r.stdout.toString('hex'), Buffer.from(word, 'utf8').toString('hex'), `${JSON.stringify(word)} -> ${quoted}`);
+  }
+  assert.equal(shellQuote('a\u00adb'), "$'a\\u00adb'");
+  assert.equal(shellQuote('a\u0085b'), "$'a\\u0085b'");
+  assert.equal(shellQuote('a\u009bb'), "$'a\\u009bb'");
+  // A control in ASCII is one byte, and `\xHH` is that byte.
+  assert.equal(shellQuote(`a${ESC}b`), "$'a\\x1bb'");
+});
