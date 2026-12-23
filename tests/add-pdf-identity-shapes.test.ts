@@ -104,3 +104,20 @@ test('a PDF that prints a DOI which is not its own work\'s is still refused, wit
   assert.match(r.out, /pensmith add <doi>/, r.out);
   assert.equal(r.entries.length, 0);
 });
+
+test('the lines under a title (contact addresses, an affiliation, an address, keywords) are never sent to Crossref', () => {
+  const jmlr = opening('synthetic-jmlr-wrapped').lines;
+  const r = addPdf([
+    ...jmlr.slice(0, 8),
+    'firstname.lastname@cs.example.edu',
+    '{first,second}@cs.example.edu',
+    'Example Research Laboratory, Springfield, ST',
+    '1 Example Street, Springfield, ST 00000',
+    'Keywords: neural networks, regularization, model combination',
+    ...jmlr.slice(8),
+  ]);
+  assert.notEqual(r.status, 0, r.out);
+  assert.doesNotMatch(r.out, /could not be searched|@/, r.out);
+  const crossref = egressLines(egressLogOf(r.root)).filter((l) => l.host === 'api.crossref.org');
+  assert.equal(crossref.length, 1, JSON.stringify(crossref));
+});

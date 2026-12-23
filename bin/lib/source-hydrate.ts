@@ -660,6 +660,8 @@ function titleLike(line: string): boolean {
 
 // A line of one short word is a journal's name ("sustainability") or a label, not a title.
 const ONE_SHORT_WORD = /^\S{1,20}$/;
+// A word of lower case letters of its own: the "of", "for" or "and" that a title's words are set with and a line of names has none of.
+const LOWER_CASE_WORD = /(?:^|[\s(])\p{Ll}{2,}(?=[\s,.:;)]|$)/u;
 /** How many lines of a PDF are asked about as its title. */
 const TITLE_SEARCHES = 3;
 
@@ -667,19 +669,27 @@ const TITLE_SEARCHES = 3;
  * The lines of `block` that are asked about as the PDF's title, the first
  * TITLE_SEARCHES in all, each one with the lines it wraps onto: a line that
  * ends in a comma or a function word ("... Neural Networks from") goes on to
- * the next. What leaves the machine is a would-be title, never a byline, an
- * affiliation, a label, a notice's or a field's heading, a link or a line of
- * one short word. The first such line is asked about whatever it reads like,
- * since a short title in title case reads as a name; one after it is not asked
- * about if it reads as a byline, which is where a title's authors come next.
+ * the next. What leaves the machine is a would-be title: never a contact
+ * address, an affiliation, a label, a notice's or a field's heading, a link or
+ * a line of one short word. The first such line is asked about whatever it
+ * reads like, since a short title in title case reads as a name; one after it
+ * must have a lower case word of its own and not read as a byline. Once a line
+ * that is no byline has been taken, the byline, the affiliations and the fields
+ * that follow a title end the list, so what is sent is the title and not the
+ * lines under it.
  */
 function searchTitles(block: readonly string[]): string[] {
   const out: string[] = [];
+  let titled = false;
   for (let i = 0; i < block.length && out.length < TITLE_SEARCHES; i++) {
     const line = block[i]!;
+    const byline = bylineOf(line) !== undefined;
+    const contact = line.includes('@');
+    const after = byline || contact || AFFILIATION.test(line) || NAME_FIELD.test(line) || SIDEBAR_FIELD.test(line);
+    if (titled && after) break;
     const may =
-      titleLike(line) && !ONE_SHORT_WORD.test(line) && !label(line) && !notTheWorkHeading(line) && !AFFILIATION.test(line) &&
-      !NAME_FIELD.test(line) && !SIDEBAR_FIELD.test(line) && (out.length === 0 || bylineOf(line) === undefined);
+      titleLike(line) && !contact && !ONE_SHORT_WORD.test(line) && !label(line) && !notTheWorkHeading(line) && !AFFILIATION.test(line) &&
+      !NAME_FIELD.test(line) && !SIDEBAR_FIELD.test(line) && (out.length === 0 || (!byline && LOWER_CASE_WORD.test(line)));
     if (!may) continue;
     let title = line;
     let last = i;
@@ -687,6 +697,7 @@ function searchTitles(block: readonly string[]): string[] {
       title = `${title} ${block[++last]!}`;
     }
     out.push(title);
+    titled ||= !byline;
     i = last;
   }
   return out;
@@ -1352,6 +1363,11 @@ export function pdfIdentity(text: string, work: PrintedWork): PdfIdentity {
   return { kind: 'refuted', why: `could not be confirmed as the cited work: its opening does not print its title, "${work.title}"` };
 }
 
+/** The lines of a PDF's `text` that `hydrateFromText` may ask Crossref about as its title, in the order it asks them: all that leaves the machine for the search. */
+export function titleSearches(text: string): string[] {
+  return searchTitles(titleBlock(openingLines(text)));
+}
+
 /**
  * The work a PDF's `text` is: the work an identifier printed in its opening
  * names, when that work's title and byline head the PDF; else the Crossref hit
@@ -1415,7 +1431,7 @@ export async function hydrateFromText(text: string): Promise<Hydration> {
       if (!(err instanceof SearchUnavailableError)) throw err;
       return refused(`${printableLine(err.message)} for the title "${shownTitle}", so nothing says which work the PDF is`);
     }
-    const [best, next] = rankedHits(hits, block, opening, openingNames);
+    const [best, next] = rankedHits(hits, block, opening, openingNames, title !== titles[0]);
     if (best && next && rankHits(best, next) === 0) {
       return refused(
         `Crossref has several works titled "${shownTitle}" whose authors the PDF names alike ` +
@@ -1433,13 +1449,23 @@ export async function hydrateFromText(text: string): Promise<Hydration> {
  * authors named in it, best first: the title is printed as lines, or, where
  * the text runs it together, as the letters and digits of lines.
  */
-function rankedHits(hits: readonly SourceCandidate[], block: readonly string[], opening: readonly string[], openingNames: ReadonlySet<string>): RankedHit[] {
+function rankedHits(
+  hits: readonly SourceCandidate[],
+  block: readonly string[],
+  opening: readonly string[],
+  openingNames: ReadonlySet<string>,
+  later: boolean,
+): RankedHit[] {
   const ranked: RankedHit[] = [];
   for (const hit of hits) {
     const { spans, glued } = printedTitle(hit.title, block);
     // A notice's heading above the title is no byline, whatever authors it names ("Comment on Roe et al."): the work under it is the notice's subject.
+    // The hit of a later search (`later`) has a line above its title that was no title searched for, and a line that names its authors there ("Remarks
+    // on Roe and Doe") is not a byline unless names are all it holds: only a line that anotherWorkAbove reads as no other work's lets it head the PDF.
     const heads = spans.filter(
-      ([first, last]) => !block.slice(0, first).some(notTheWorkHeading) && (!anotherWorkAbove(hit, block, first) || bylineAbove(hit, block, first, opening[last + 1])),
+      ([first, last]) =>
+        !block.slice(0, first).some(notTheWorkHeading) &&
+        (!anotherWorkAbove(hit, block, first) || (!later && bylineAbove(hit, block, first, opening[last + 1]))),
     );
     if (heads.length === 0) continue;
     // The whole opening may name an author, but only a byline next to the

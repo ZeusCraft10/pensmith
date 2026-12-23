@@ -18,7 +18,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { hydrateFromPage, hydrateFromText } from '../bin/lib/source-hydrate.js';
+import { hydrateFromPage, hydrateFromText, titleSearches } from '../bin/lib/source-hydrate.js';
 import { notText } from './lib/not-text.js';
 import { opening } from './lib/pdf-openings.js';
 
@@ -670,4 +670,48 @@ test('a PDF that prints a banner and its journal\'s citation line above the work
   ]) {
     assert.match(await workOf([...above, CITED, OWN_BYLINE, NUMPY_DOI]), /NumPy/, above.join(' / '));
   }
+});
+
+// What leaves the machine for a title search is a line of the PDF's title
+// block that can be a title: never an e-mail address, a byline or an
+// affiliation that follows a title, or the authors' line, and only the one
+// title at that, but when a first line that is none finds no work.
+test('the lines asked about as a PDF\'s title are the title, and not what follows it', () => {
+  const jmlr = shape('synthetic-jmlr-wrapped');
+  assert.deepEqual(titleSearches(jmlr.join('\n')), ['Dropout: A Simple Way to Prevent Neural Networks from Overfitting']);
+  // Contact lines, an affiliation without "University", an address and a note under the title are not asked about, nor anything past them.
+  const crowded = [
+    ...jmlr.slice(0, 8),
+    'firstname.lastname@cs.example.edu',
+    '{first,second}@cs.example.edu',
+    'Example Research Laboratory',
+    'Example Research Laboratory, Springfield, ST',
+    '1 Example Street, Springfield, ST 00000',
+    'Corresponding author: First Last',
+    'Keywords: neural networks, regularization, model combination',
+    ...jmlr.slice(8),
+  ];
+  assert.deepEqual(titleSearches(crowded.join('\n')), ['Dropout: A Simple Way to Prevent Neural Networks from Overfitting']);
+  // The authors of an ACL paper, set in one line with no commas, are not read as a byline, and are not a title.
+  assert.deepEqual(titleSearches(shape('synthetic-acl-footer').join('\n')), ['BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding']);
+  // An e-mail address is no title line, when it is the first line there is.
+  assert.deepEqual(titleSearches(['jane.roe@example.org', 'Some Remarks on Array Computing in Python', 'Jane Roe'].join('\n')), ['Some Remarks on Array Computing in Python']);
+  // The authors above a title are the first line, as they were; the title under them is the next.
+  const byline = 'Jacob Devlin, Ming-Wei Chang, Kenton Lee, Kristina Toutanova';
+  assert.deepEqual(titleSearches([byline, ...shape('synthetic-acl-footer').slice(4)].join('\n')), [byline, 'BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding']);
+  // Three at most, and a line of one short word, a label or a notice's heading is none.
+  const titles = ['First Title Of A Series for Readers', 'Second Title Of A Series for Readers', 'Third Title Of A Series for Readers', 'Fourth Title Of A Series for Readers'];
+  assert.equal(titleSearches(['sustainability', 'RESEARCH ARTICLE', ...titles].join('\n')).length, 3);
+  assert.deepEqual(titleSearches(['sustainability', 'Erratum: Some Remarks on Array Computing in Python', 'Abstract'].join('\n')), []);
+});
+
+// The title searched for second or third is held to a stricter rule than the
+// first line is: lines above it that could be another work's must not be read as
+// its byline, since those searches are made for a PDF whose first line is not a title.
+test('a cited work, asked about after a first line that finds nothing, is not the PDF\'s own', async () => {
+  // The first line is asked about, Crossref has no such work (recorded), and the cited work's title is the next line.
+  assert.doesNotMatch(await workOf([OWN_TITLE, 'J. Roe', CITED, CITED_AUTHORS]), /NumPy/);
+  assert.doesNotMatch(await workOf(['Remarks on van der Walt and Colbert', CITED, CITED_AUTHORS]), /NumPy/);
+  assert.doesNotMatch(await workOf(['Remarks on van der Walt and Colbert', CITED, OWN_BYLINE]), /NumPy/);
+  // The authors' own line above the title is still a byline of the work, and the title below it is that work's (the test above, for BERT).
 });
