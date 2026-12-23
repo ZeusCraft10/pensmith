@@ -12,7 +12,7 @@
 
 export interface PositiveCase {
   input: string;
-  kind: 'EMAIL' | 'PHONE' | 'SSN' | 'NAME' | 'DATE';
+  kind: 'EMAIL' | 'PHONE' | 'SSN' | 'ID' | 'NAME' | 'DATE';
   raw: string; // exact substring expected to be matched
 }
 
@@ -52,6 +52,39 @@ const _POSITIVES_RAW = [
   { input: 'Submitted on 2024-03-15 at noon', kind: 'DATE', raw: '2024-03-15' },
   { input: 'Date: 03/15/2024 (US)', kind: 'DATE', raw: '03/15/2024' },
   { input: 'Termin: 15.03.2024 (EU)', kind: 'DATE', raw: '15.03.2024' },
+
+  // The shapes outside the United States, each of them kept as written before.
+  // PHONE: national numbers with a leading 0, and international ones with a +.
+  { input: 'Ring the office on 020 7946 0958 after nine.', kind: 'PHONE', raw: '020 7946 0958' },
+  { input: 'mobile: 07911 123456.', kind: 'PHONE', raw: '07911 123456' },
+  { input: 'Landline (020) 7946 0958 works too.', kind: 'PHONE', raw: '(020) 7946 0958' },
+  { input: 'Phone +44 20 7946 0958 for the library.', kind: 'PHONE', raw: '+44 20 7946 0958' },
+  { input: 'Phone +44 (0)20 7946 0958 for the library.', kind: 'PHONE', raw: '+44 (0)20 7946 0958' },
+  { input: 'Mobile +442079460958 is the quickest.', kind: 'PHONE', raw: '+442079460958' },
+  { input: 'Tel +49-30-901820 daily', kind: 'PHONE', raw: '+49-30-901820' },
+  // NAME: middle initials, accents, apostrophes, inner capitals, capitals only, titles.
+  { input: 'Supervisor is Jane Q. Smith this term.', kind: 'NAME', raw: 'Jane Q. Smith' },
+  { input: 'Interview with José García in March.', kind: 'NAME', raw: 'José García' },
+  { input: "Letter from Mary O'Brien arrived.", kind: 'NAME', raw: "Mary O'Brien" },
+  { input: 'The dataset came from Ronald McDonald last year.', kind: 'NAME', raw: 'Ronald McDonald' },
+  { input: 'Submitted by JANE SMITH on time.', kind: 'NAME', raw: 'JANE SMITH' },
+  { input: 'Peer review by Zoë Müller was fair.', kind: 'NAME', raw: 'Zoë Müller' },
+  { input: 'Prepared for Prof. Jane Q. Probewell.', kind: 'NAME', raw: 'Prof. Jane Q. Probewell' },
+  { input: 'Please email Dr. Okafor soon.', kind: 'NAME', raw: 'Dr. Okafor' },
+  // A letter outside ASCII at either end of the name: \b would end the name early.
+  { input: 'Interview with Émile Dupré today.', kind: 'NAME', raw: 'Émile Dupré' },
+  { input: 'Joint work with Ana Beatriz Núñez.', kind: 'NAME', raw: 'Ana Beatriz Núñez' },
+  // ID: a number after student, ID, passport or NHS (the value alone is redacted).
+  { input: 'Student number 900123456 is on the form.', kind: 'ID', raw: '900123456' },
+  { input: 'My student ID: s1234567 is on the form.', kind: 'ID', raw: 's1234567' },
+  { input: 'Passport no. X1234567 expires in 2031.', kind: 'ID', raw: 'X1234567' },
+  { input: 'NHS number 943 476 5919 is on the letter.', kind: 'ID', raw: '943 476 5919' },
+  { input: 'Library card ID #A00123456 issued.', kind: 'ID', raw: 'A00123456' },
+  // DATE: a day, a month name and a four-digit year.
+  { input: 'Born on 12 March 2004 in Leeds.', kind: 'DATE', raw: '12 March 2004' },
+  { input: 'Due 3rd of May 2025 at noon.', kind: 'DATE', raw: '3rd of May 2025' },
+  { input: 'Born March 12, 2004 in Leeds.', kind: 'DATE', raw: 'March 12, 2004' },
+  { input: 'Seen on 5 Sept. 1999 by the clerk.', kind: 'DATE', raw: '5 Sept. 1999' },
 ] as const satisfies ReadonlyArray<PositiveCase>;
 
 export const POSITIVES: PositiveCase[] = _POSITIVES_RAW
@@ -63,6 +96,33 @@ export const NEGATIVES: NegativeCase[] = [
   { input: 'fetch(url)', reason: 'no PII present' },
   { input: 'function myHelper() {}', reason: 'NOT a name — lowercase' },
   { input: 'admin@localhost is internal', reason: 'EMAIL regex requires TLD ≥2 chars after dot — no dot present in localhost' },
+
+  // Capitalised words that are not names.
+  { input: 'See Table 3 for the counts.', reason: 'a table reference is not a name' },
+  { input: 'Section 4.2 gives the proof.', reason: 'a section reference is not a name' },
+  { input: 'Europe before World War II was divided.', reason: 'an event is not a person' },
+  { input: 'The New Testament was copied by hand.', reason: 'a book is not a person' },
+  { input: 'The Related Work and Case Study sections follow.', reason: 'method and section words are in name-suppression.json' },
+  { input: 'Training Data and Baseline Model are described.', reason: 'method names are in name-suppression.json' },
+  { input: 'RESULTS AND DISCUSSION', reason: 'a heading in capitals is made of words name-suppression.json knows' },
+  { input: 'INTRODUCTION TO THE STUDY', reason: 'a heading in capitals is made of words name-suppression.json knows' },
+  { input: 'The check says MIS-CITED or NOT FOUND for a source.', reason: 'verdict words in capitals are not a name' },
+  { input: 'Appendix B. Methods are listed.', reason: 'an appendix letter and a heading word are not a name' },
+  { input: "I'm Interested in how it works, and I'd Rather start now.", reason: 'a contraction is not a name with an apostrophe' },
+  { input: 'JavaScript Developer and DeepMind Technologies are named.', reason: 'a capital inside a word is read only after Mc, Mac and the like' },
+  // Numbers that are not phone numbers, IDs or dates.
+  { input: 'See pp. 1479–1495 for details.', reason: 'a page range is not a phone number' },
+  { input: 'The effect was small (p < 0.001).', reason: 'a p-value is not a phone number' },
+  { input: 'The war years (1914–1918) were hard.', reason: 'a year range is not a date' },
+  { input: 'ISBN 978-0-306-40615-7 is the print edition.', reason: 'an ISBN-13 is not a phone number' },
+  { input: 'ISBN 0-306-40615-2 is the older one.', reason: 'an ISBN-10 with a leading 0 is not a phone number' },
+  { input: 'doi:10.1234/5678.9012 is the article.', reason: 'a DOI is not a phone number' },
+  { input: 'It rose by 0.123456789 percent.', reason: 'a decimal is not a phone number' },
+  { input: 'The sample was collected in March 2004.', reason: 'a month and a year, with no day, is not a date of birth' },
+  { input: 'The ID number required is printed above.', reason: 'a label with no number after it' },
+  { input: 'The student performance data are shown.', reason: 'a label followed by a word with no digit' },
+  { input: 'Passport holders must queue here.', reason: 'a label followed by a word with no digit' },
+  { input: 'Work item id 3f9a0c1b2d4e5f60718293a4b5c6d7e8 was run.', reason: 'a label followed by a hash longer than an ID number' },
 ];
 
 // Object fixtures for redactKeys tests. Each is a deliberately small,

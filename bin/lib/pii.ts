@@ -4,9 +4,10 @@
 // every disk write. No log line escapes without going through redactPii
 // (string body) and redactKeys (context object).
 //
-// Per D-49 the implementation is HAND-ROLLED regex over 5 classes; we do
-// not pull in a regex/PII library. The regex source must remain reviewable
-// in diff form — see the inline comment block above each pattern.
+// Per D-49 the implementation is HAND-ROLLED regex over a small set of
+// classes; we do not pull in a regex/PII library. The regex source must
+// remain reviewable in diff form — see the inline comment block above each
+// pattern.
 //
 // Threat model coverage (see 01-08-PLAN.md threat_model section):
 //   T-01-06 (PII to disk)       — mitigated via redactPii on every msg
@@ -14,8 +15,8 @@
 //   T-01-08 (proto pollution)    — mitigated via Object.create(null) clone
 //                                   container + isPlainObject proto guard
 //   T-01-REDOS-01 (regex DoS)    — bounded character classes, NAME token
-//                                   length cap [A-Z][a-z]{1,20}, no nested
-//                                   quantifiers
+//                                   length cap \p{Lu}[\p{Ll}\p{M}]{1,20}, every repetition
+//                                   of a group bounded, no unbounded nesting
 //
 // Pure module: NO I/O, NO fs, NO fetch, NO logging. The only import is a
 // statically-bundled JSON data file (name-suppression.json) resolved at
@@ -30,10 +31,42 @@
 //     drops academic/section/month NAME false positives WITHOUT any NLP
 //     dependency (Presidio/NLP deferred to v2 per PII-V2-01).
 //   - diffPii(): pure positional reviewable diff derived from classifyPii.
+//
+// Shapes outside the United States (D-49 deviation notes sit above each
+// pattern that changed):
+//   - PHONE   also international (+) and national (leading 0) numbers.
+//   - ID      new kind: a number after student, ID, passport or NHS.
+//   - NAME    Unicode letters, middle initials, apostrophes, inner capitals,
+//             capitals only, and a title with one name.
+//   - DATE    also a day, a month name and a year, in either order.
+// PII_KIND_LABELS names every kind in words: the --pii-redact help, PRIVACY.md
+// and the README list exactly those, and say that anything else is stored and
+// sent as written.
 
 import nameSuppression from './name-suppression.json' with { type: 'json' };
 
-export type PiiKind = 'EMAIL' | 'PHONE' | 'SSN' | 'NAME' | 'DATE' | 'IP' | 'IBAN';
+export type PiiKind = 'EMAIL' | 'PHONE' | 'SSN' | 'ID' | 'NAME' | 'DATE' | 'IP' | 'IBAN';
+
+/**
+ * What each kind is, in the words the help and the documents use for it. This
+ * is the whole list of what `--pii-redact` recognises: nothing else is.
+ */
+export const PII_KIND_LABELS: Readonly<Record<PiiKind, string>> = {
+  EMAIL: 'email addresses',
+  PHONE: 'phone numbers',
+  SSN: 'US social security numbers',
+  ID: 'labelled ID numbers',
+  NAME: 'personal names',
+  DATE: 'full dates',
+  IP: 'IP addresses',
+  IBAN: 'IBAN bank account numbers',
+};
+
+/** The kinds in words, as one list for a sentence: "email addresses, phone numbers and IBAN bank account numbers". */
+export function describeRecognisedPii(): string {
+  const labels = Object.values(PII_KIND_LABELS);
+  return `${labels.slice(0, -1).join(', ')} and ${labels.at(-1)}`;
+}
 
 export interface PiiMatch {
   kind: PiiKind;
@@ -55,6 +88,26 @@ const RE_EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 // area code, optional separators (dash/dot/space).
 const RE_PHONE = /(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}/g;
 
+// PHONE_INTL (kind: PHONE) — D-49 deviation: numbers outside North America.
+// A `+` and a country code, or a national number with a leading 0 and an
+// optional bracketed area code, in groups split by a space or a dash. A `.`
+// is not a separator, so a DOI or a decimal is not read as a number, and the
+// start may not follow a word character, a `.`, a `+` or a `-`, so the tail of
+// an ISBN or a hash is not read as one either. Every group has a fixed upper
+// length and a fixed count, and a separator is required before each group
+// after the first, so there is one way to split a run. The number of digits
+// (10 to 15) is counted in classifyPii, where a miscount costs nothing.
+const RE_PHONE_INTL = new RegExp(
+  String.raw`(?<![\w.+-])(?:` +
+    String.raw`\+\d{9,15}` +
+    String.raw`|\+\d{1,3}[ -]?(?:\(0\)[ -]?)?\d{2,6}(?:[ -]\d{2,6}){1,4}` +
+    String.raw`|\(?0\d{1,4}\)?(?:[ -]\d{2,6}){1,4}` +
+    String.raw`|0\d{9,14}` +
+    String.raw`)(?!\d)`,
+  'g',
+);
+const PHONE_INTL_DIGITS = { min: 10, max: 15 } as const;
+
 // SSN — word-boundary anchored canonical dashed form ONLY. Per D-49 the
 // spaceless 9-digit form has too high a false-positive rate to redact.
 const RE_SSN = /\b\d{3}-\d{2}-\d{4}\b/g;
@@ -73,10 +126,53 @@ const RE_IP = /\b(?:\d{1,3}\.){3}\d{1,3}\b/g;
 // validation is NOT performed — this is a redaction heuristic, not a validator.
 const RE_IBAN_LIKE = /\b[A-Z]{2}\d{2}[A-Z0-9]{4,30}\b/g;
 
-// NAME — two-or-three capitalized tokens (handles middle name and
-// hyphenated surnames). Token length cap of 20 lowercase chars after the
-// initial capital prevents pathological backtracking (T-01-REDOS-01).
-const RE_NAME = /\b[A-Z][a-z]{1,20}(?:[ -][A-Z][a-z]{1,20}){1,2}\b/g;
+// NAME — two or three capitalised words (a middle name, a hyphenated
+// surname). D-49 deviation: the word is no longer ASCII-only, and the match
+// also takes
+//   - letters of any script with capitals, and combining marks (José García,
+//     Zoë Müller; written as a letter and a mark, too);
+//   - a middle initial between words (Jane Q. Smith), or before one (J. Smith);
+//   - an apostrophe before a capital (O'Brien, D'Angelo; not I'm or don't) and
+//     a prefixed capital (McDonald, MacArthur, FitzGerald, DiCaprio), the only
+//     inner capitals read, so JavaScript and DeepMind are left alone;
+//   - two or three words in capitals (JANE SMITH), with a hyphen only inside a
+//     word, so a pair such as MIS-CITED is not two words;
+//   - a title (Prof., Dr, Mr, Mrs, Ms, Mx, Miss) with one to three words.
+// \b is ASCII-only in JavaScript, even with the u flag, so the ends are
+// lookarounds on \p{L}, \p{M} and \p{N}. Every repetition is bounded and each
+// word is at most 21 letters, so the T-01-REDOS-01 guarantee holds.
+const NAME_LOWER = String.raw`[\p{Ll}\p{M}]`;
+const NAME_WORD = String.raw`(?:\p{Lu}['’]\p{Lu}${NAME_LOWER}{1,20}|(?:Mc|Mac|Fitz|De|Di|La|Le)\p{Lu}${NAME_LOWER}{1,20}|\p{Lu}${NAME_LOWER}{1,20})`;
+const NAME_INITIAL = String.raw`\p{Lu}\.[ ]`;
+const NAME_UNIT = String.raw`(?:${NAME_INITIAL}){0,2}${NAME_WORD}`;
+const NAME_CAPS = String.raw`\p{Lu}{2,20}(?:-\p{Lu}{2,20})?`;
+const NAME_TITLE = String.raw`(?:Prof|Dr|Mr|Mrs|Ms|Mx|Miss)\.?`;
+const RE_NAME = new RegExp(
+  String.raw`(?<![\p{L}\p{M}\p{N}_])(?:` +
+    String.raw`${NAME_TITLE}[ ]${NAME_UNIT}(?:[ -]${NAME_UNIT}){0,2}` +
+    String.raw`|${NAME_UNIT}(?:[ -]${NAME_UNIT}){1,2}` +
+    String.raw`|(?:${NAME_INITIAL}){1,2}${NAME_WORD}` +
+    String.raw`|${NAME_CAPS}(?:[ ]${NAME_CAPS}){1,2}` +
+    String.raw`)(?![\p{L}\p{M}\p{N}_])`,
+  'gu',
+);
+const NAME_TITLE_ONLY = new RegExp(String.raw`^${NAME_TITLE}$`, 'u');
+const NAME_INITIAL_ONLY = /^\p{Lu}\.$/u;
+
+// ID (kind: ID) — D-49 deviation: a number that follows the word student, ID,
+// passport or NHS, and optionally number, no. or num. Only the number is
+// matched (the label is read in a lookbehind), so the sentence stays readable
+// for the model: "student number [REDACTED:ID]". The number is 6 to 12 letters
+// and digits holding at least one digit (a word such as "performance" is not
+// one), or three to four groups of 3 to 4 digits split by a space or a dash
+// (an NHS number is written 943 476 5919). A hash or an identifier longer than
+// 12 characters is not an ID number. Labelled only: an unlabelled number is
+// not recognised.
+const RE_ID_LABELLED = new RegExp(
+  String.raw`(?<=(?<![\p{L}\p{N}_])(?:student|ID|passport|NHS)(?:[ ](?:number|no\.?|num\.?))?(?:[ ]?[:#][ ]?|[ ]))` +
+    String.raw`(?:(?=[A-Z0-9]{0,11}\d)[A-Z0-9]{6,12}(?![A-Z0-9])|\d{3,4}(?:[ -]\d{3,4}){1,3}(?!\d))`,
+  'giu',
+);
 
 // NAME suppression dictionary (Phase 9 / ERGO-07). ~500 curated capitalized
 // tokens that the loose two-cap-token NAME regex over-matches (months,
@@ -88,22 +184,36 @@ const RE_NAME = /\b[A-Z][a-z]{1,20}(?:[ -][A-Z][a-z]{1,20}){1,2}\b/g;
 // surname — "In Smith" — survives because "Smith" is not in the set).
 const NAME_SUPPRESSION: ReadonlySet<string> = new Set<string>(nameSuppression);
 
-// DATE — union of three sub-patterns: ISO, US, EU.
+// DATE — union of numeric sub-patterns (ISO, US, EU) and, D-49 deviation, a
+// day, a month name and a four-digit year written out, in either order (12
+// March 2004, 3rd of May 2025, March 12, 2004). A month and a year with no day
+// is not a date of birth and is left alone.
 const RE_DATE_ISO = /\b\d{4}-\d{2}-\d{2}\b/g;
 const RE_DATE_US = /\b(?:0?[1-9]|1[0-2])\/(?:0?[1-9]|[12]\d|3[01])\/(?:19|20)\d{2}\b/g;
 const RE_DATE_EU = /\b(?:0?[1-9]|[12]\d|3[01])\.(?:0?[1-9]|1[0-2])\.(?:19|20)\d{2}\b/g;
+const DATE_MONTH = 'January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept|Sep|Oct|Nov|Dec';
+const DATE_DAY = String.raw`(?:0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?`;
+const RE_DATE_DAY_FIRST = new RegExp(String.raw`(?<!\w)${DATE_DAY}[ ]+(?:of[ ]+)?(?:${DATE_MONTH})\.?,?[ ]+(?:19|20)\d{2}(?!\d)`, 'gi');
+const RE_DATE_MONTH_FIRST = new RegExp(String.raw`(?<!\w)(?:${DATE_MONTH})\.?[ ]+${DATE_DAY},?[ ]+(?:19|20)\d{2}(?!\d)`, 'gi');
 
 // Patterns × kind, in the order classifyPii will scan them. Order matters
 // only for the rare exact-tie overlap case where we keep "earlier-starting";
 // after sort, ties are decided by insertion order.
 const PATTERNS: ReadonlyArray<{ kind: PiiKind; re: RegExp }> = [
   { kind: 'EMAIL', re: RE_EMAIL },
+  // A labelled number is an ID even when its digits would also read as a phone
+  // number (an NHS number is written like one), so ID is scanned first.
+  { kind: 'ID', re: RE_ID_LABELLED },
   { kind: 'PHONE', re: RE_PHONE },
+  { kind: 'PHONE', re: RE_PHONE_INTL },
   { kind: 'SSN', re: RE_SSN },
-  // IP + IBAN inserted BEFORE NAME so they win the exact-tie overlap pass
-  // against the looser NAME regex (earlier insertion = higher priority).
+  // IP + IBAN + the written dates inserted BEFORE NAME so they win the
+  // exact-tie overlap pass against the looser NAME regex (earlier insertion =
+  // higher priority).
   { kind: 'IP', re: RE_IP },
   { kind: 'IBAN', re: RE_IBAN_LIKE },
+  { kind: 'DATE', re: RE_DATE_DAY_FIRST },
+  { kind: 'DATE', re: RE_DATE_MONTH_FIRST },
   { kind: 'NAME', re: RE_NAME },
   { kind: 'DATE', re: RE_DATE_ISO },
   { kind: 'DATE', re: RE_DATE_US },
@@ -117,43 +227,54 @@ const PATTERNS: ReadonlyArray<{ kind: PiiKind; re: RegExp }> = [
 // the curated NAME_SUPPRESSION dictionary in two stages and returns the
 // trimmed match — or null if the whole thing should be dropped:
 //
-//   1. DROP entirely if EVERY token is suppressed ("Results Section",
-//      "January March").
+//   1. DROP entirely if EVERY word token is suppressed ("Results Section",
+//      "January March"). A title ("Prof.") and an initial ("Q.") are not
+//      words: they never decide, so "Appendix B. Methods" is dropped too.
 //   2. Otherwise strip leading suppressed tokens, but ONLY while the remainder
 //      still forms a valid NAME (≥2 tokens — the NAME regex never matches a
 //      single token). So "Author Jane Smith" → "Jane Smith", while "In Smith"
 //      keeps both tokens because stripping "In" would leave a lone "Smith".
 //
-// Returns { raw, startDelta } where startDelta is the byte offset to add to the
+// A word in capitals is looked up as it is written in title case (JANE → Jane,
+// RESULTS → Results), so a heading in capitals is dropped like one in title
+// case. The dictionary is bundled data, as before.
+//
+// Returns { raw, startDelta } where startDelta is the offset to add to the
 // original span start (0 when nothing was trimmed). Pure — no I/O, no mutable
 // closure state.
 // ---------------------------------------------------------------------------
+function suppressionKey(token: string): string {
+  const capitals = token.length > 1 && token === token.toUpperCase() && token !== token.toLowerCase();
+  return capitals ? (token[0] as string) + token.slice(1).toLowerCase() : token;
+}
+
 function resolveSuppressedName(raw: string): { raw: string; startDelta: number } | null {
-  const tokens = raw.split(/[ -]/);
+  // Tokens are split on a single space or hyphen; keep each one's offset so the
+  // kept span is a slice of the original (the separators inside it stay exact).
+  const tokens = [...raw.matchAll(/[^ -]+/g)].map((m) => ({ text: m[0], at: m.index ?? 0 }));
   if (tokens.length === 0) return { raw, startDelta: 0 };
 
-  // Stage 1: all tokens suppressed → drop.
-  if (tokens.every((t) => NAME_SUPPRESSION.has(t))) return null;
+  const first = tokens[0] as { text: string; at: number };
+  const hasTitle = tokens.length > 1 && NAME_TITLE_ONLY.test(first.text);
+  const isWord = (t: { text: string }, i: number): boolean => !NAME_INITIAL_ONLY.test(t.text) && !(i === 0 && hasTitle);
+  const suppressed = (t: { text: string }): boolean => NAME_SUPPRESSION.has(suppressionKey(t.text));
 
-  // Stage 2: strip leading suppressed tokens while ≥2 tokens remain valid.
+  // Stage 1: every word suppressed → drop.
+  if (tokens.every((t, i) => !isWord(t, i) || suppressed(t))) return null;
+
+  // Stage 2: strip leading suppressed words while ≥2 tokens remain valid.
   let start = 0;
   while (
     start < tokens.length &&
-    NAME_SUPPRESSION.has(tokens[start] as string) &&
+    isWord(tokens[start] as { text: string }, start) &&
+    suppressed(tokens[start] as { text: string }) &&
     tokens.length - start - 1 >= 2
   ) {
     start++;
   }
 
   if (start === 0) return { raw, startDelta: 0 };
-
-  // Compute the byte offset of the kept span: skip `start` leading tokens plus
-  // their following single separator char each. Slicing the ORIGINAL raw (vs.
-  // a re-join) preserves the exact separators inside the kept span.
-  let offset = 0;
-  for (let i = 0; i < start; i++) {
-    offset += (tokens[i] as string).length + 1; // token + one separator char
-  }
+  const offset = (tokens[start] as { at: number }).at;
   return { raw: raw.slice(offset), startDelta: offset };
 }
 
@@ -182,6 +303,12 @@ export function classifyPii(text: string): PiiMatch[] {
         if (resolved === null) continue;
         raw = resolved.raw;
         matchStart += resolved.startDelta;
+      }
+      // The outside-US phone pattern takes any grouped run of digits with a
+      // leading 0 or +; only 10 to 15 digits are a phone number.
+      if (re === RE_PHONE_INTL) {
+        const digits = raw.replace(/\D/g, '').length;
+        if (digits < PHONE_INTL_DIGITS.min || digits > PHONE_INTL_DIGITS.max) continue;
       }
       candidates.push({ kind, span: [matchStart, matchStart + raw.length], raw });
     }

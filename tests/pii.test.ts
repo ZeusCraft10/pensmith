@@ -199,3 +199,99 @@ test('PII redaction: no-leak property — original PII never appears in redacted
     );
   },
 );
+
+// === Pattern cost and no-leak properties for the patterns outside the United States ===
+// Every new pattern is bounded, so a long run of the characters they are made
+// of cannot make classifyPii slow. The bound is wide: it is there to catch a
+// quantifier that grows with the input, not to time the machine.
+
+const COST_LIMIT_MS = 2_000;
+const COST_ALPHABET = ['A', 'a', 'Z', 'z', 'é', 'É', 'ß', '0', '1', '9', ' ', ' ', '-', "'", '’', '.', '+', '(', ')', ',', '#', ':', '@'];
+
+function timed(text: string): number {
+  const start = performance.now();
+  classifyPii(text);
+  return performance.now() - start;
+}
+
+test('classifyPii: 10,000 random characters of the patterns\' own alphabet finish inside the time bound', () => {
+  fc.assert(
+    fc.property(
+      fc.array(fc.constantFrom(...COST_ALPHABET), { minLength: 10_000, maxLength: 10_000 }).map((a) => a.join('')),
+      (text) => {
+        const ms = timed(text);
+        assert.ok(ms < COST_LIMIT_MS, `classifyPii took ${ms.toFixed(0)} ms on 10,000 characters`);
+      },
+    ),
+    { numRuns: 15 },
+  );
+});
+
+test('classifyPii: runs of a single pattern\'s own pieces finish inside the time bound', () => {
+  const runs: Array<[string, string]> = [
+    ['initials', 'A. '.repeat(3_400)],
+    ['title and initials', 'Dr. J. K. '.repeat(1_000)],
+    ['capitalised words', 'Aa '.repeat(3_400)],
+    ['capitals only', 'AB '.repeat(3_400)],
+    ['hyphenated capitals', 'AB-'.repeat(3_400)],
+    ['inner capitals', 'Mc'.repeat(5_000)],
+    ['apostrophes', "O'".repeat(5_000)],
+    ['a digit run', '1'.repeat(10_000)],
+    ['a digit run after a zero', '0' + '1'.repeat(9_999)],
+    ['a plus and digits', '+1 '.repeat(3_300)],
+    ['plus signs', '+'.repeat(10_000)],
+    ['zeros and spaces', '0 12 '.repeat(2_000)],
+    ['zeros and dashes', '0-12'.repeat(2_500)],
+    ['labels', 'student '.repeat(1_400)],
+    ['labels and digits', 'ID 1 '.repeat(2_000)],
+    ['a label and a long value', 'passport ' + 'a1'.repeat(4_900)],
+    ['months', 'March 12 '.repeat(1_100)],
+    ['days', '12 March '.repeat(1_100)],
+    ['days and months and a year', '12 March 2004 '.repeat(700)],
+  ];
+  for (const [what, text] of runs) {
+    const ms = timed(text);
+    assert.ok(ms < COST_LIMIT_MS, `classifyPii took ${ms.toFixed(0)} ms on ${what} (${text.length} characters)`);
+  }
+});
+
+test('redactPii: no-leak property — a phone number outside the United States never survives', () => {
+  const digits = (n: number) => fc.array(fc.integer({ min: 0, max: 9 }), { minLength: n, maxLength: n }).map((d) => d.join(''));
+  fc.assert(
+    fc.property(
+      fc.record({ intl: fc.tuple(digits(2), digits(4), digits(4)), national: fc.tuple(digits(2), digits(4), digits(4)) }),
+      ({ intl, national }) => {
+        const international = `+44 ${intl[0]} ${intl[1]} ${intl[2]}`;
+        const local = `0${national[0]} ${national[1]} ${national[2]}`;
+        const out = redactPii(`Reach me on ${international} or ${local}.`);
+        assert.ok(!out.includes(international), `leak: ${international} in ${out}`);
+        assert.ok(!out.includes(local), `leak: ${local} in ${out}`);
+      },
+    ),
+    { numRuns: 100 },
+  );
+});
+
+test('redactPii: no-leak property — a name written with an accent, an apostrophe or an inner capital never survives', () => {
+  const given = fc.constantFrom('José', 'Zoë', 'Émile', 'Mary', 'Ana', 'Søren', 'Łukasz', 'Chloé');
+  const family = fc.constantFrom('García', 'Müller', "O'Brien", 'McDonald', 'Núñez', "D'Angelo", 'Dupré', 'MacArthur');
+  fc.assert(
+    fc.property(given, family, (g, f) => {
+      const name = `${g} ${f}`;
+      const out = redactPii(`The tutor is ${name} this term.`);
+      assert.ok(!out.includes(g) && !out.includes(f), `leak: ${name} in ${out}`);
+    }),
+    { numRuns: 80 },
+  );
+});
+
+test('redactPii: a number after a label is redacted and the label stays, and a second pass changes nothing', () => {
+  const out = redactPii('Student number 900123456 and passport no. X1234567.');
+  assert.equal(out, 'Student number [REDACTED:ID] and passport no. [REDACTED:ID].');
+  assert.equal(redactPii(out), out);
+});
+
+test('classifyPii: a title with one name is a name, with the title kept in the match', () => {
+  const [hit] = classifyPii('Ms. Okonkwo will mark it.');
+  assert.deepEqual([hit?.kind, hit?.raw], ['NAME', 'Ms. Okonkwo']);
+});
