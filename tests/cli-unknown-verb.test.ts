@@ -100,6 +100,9 @@ test('unknown verb: humanize, score and plagiarism point at `pensmith done`', ()
       // inside done.
       assert.match(r.stderr, /does not run in this version of pensmith/, r.stderr);
       assert.doesNotMatch(r.stderr, /Humanizing runs inside/, r.stderr);
+      // The command is printed as code, so a user can copy it: the loop's
+      // shared check above accepts the words without the backticks.
+      assert.match(r.stderr, /`pensmith done`/, `${word}: the hint must print pensmith done as code`);
     }
     assertNothingWritten(dir, [], r);
   }
