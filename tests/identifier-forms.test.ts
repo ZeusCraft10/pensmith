@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { citationVerdicts, citingDraft, verifySection } from './lib/verify-cli.js';
 import { cli } from './lib/export-fixture.js';
+import { workBinding } from '../bin/lib/verify/acknowledgements.js';
 import { workIdentifiers } from '../bin/lib/verify/resolve.js';
 
 test('a DOI ending in a bracket it opened (ASCE, 1983) is the DOI Crossref holds, and the citation is OK', () => {
@@ -143,15 +144,28 @@ test('workIdentifiers: a field that names two arXiv IDs, or fields that name two
   assert.deepEqual(idsOf({ journal: 'Nature', note: 'Reprinted in a collection' }), []);
 });
 
-test('workIdentifiers: the journal field is the last place an arXiv ID is read, and never replaces another identifier', () => {
+test('workIdentifiers: an arXiv ID printed in journal, note or howpublished is read only when the entry has no other identifier', () => {
   const journal = 'arXiv preprint arXiv:1412.6980';
   // An eprint, an arxiv field or a link keep their ID, whatever the journal says.
   assert.deepEqual(idsOf({ journal, eprint: '1706.03762', archiveprefix: 'arXiv' }), ['arxiv:1706.03762']);
   assert.deepEqual(idsOf({ journal, arxiv: '1810.04805' }), ['arxiv:1810.04805']);
   assert.deepEqual(idsOf({ journal }, { URL: 'https://arxiv.org/abs/1706.03762' }), ['arxiv:1706.03762']);
-  // An entry with a DOI, a PMID or an ISBN keeps it first.
-  assert.deepEqual(idsOf({ journal, doi: '10.1000/xyz123' }), ['doi:10.1000/xyz123', 'arxiv:1412.6980']);
-  assert.deepEqual(idsOf({ journal, pmid: '12345' }), ['arxiv:1412.6980', 'pmid:12345']);
-  // An eprint of another archive is not an arXiv ID, and the journal's is read.
-  assert.deepEqual(idsOf({ journal, eprint: '12345', archiveprefix: 'pubmed' }), ['arxiv:1412.6980', 'pmid:12345']);
+  // An entry with a DOI, a PMID or an ISBN is looked up by that and by nothing the text mentions.
+  assert.deepEqual(idsOf({ journal, doi: '10.1000/xyz123' }), ['doi:10.1000/xyz123']);
+  assert.deepEqual(idsOf({ note: 'arXiv:1412.6980', pmid: '12345' }), ['pmid:12345']);
+  assert.deepEqual(idsOf({ howpublished: 'arXiv:1412.6980', isbn: '978-0-262-03384-8' }), ['isbn:9780262033848']);
+  assert.deepEqual(idsOf({ journal, eprint: '12345', archiveprefix: 'pubmed' }), ['pmid:12345']);
+  // An ISBN that is not valid is still the entry's identifier, and the entry is corrected, not looked up by a preprint.
+  assert.deepEqual(idsOf({ journal, isbn: '978-0-262-03384-9' }), ['isbn:null']);
+  // A chapter's ISBN is its book's and is no identifier of the chapter: nothing else is, so the text's is read.
+  assert.deepEqual(idsOf({ journal, isbn: '978-0-262-03384-8' }, { type: 'chapter' }), ['arxiv:1412.6980']);
+});
+
+test('an acknowledgement binds the identifier an entry is looked up by, and an arXiv ID in its note does not change it', () => {
+  const bound = (fields: Record<string, string>): string | undefined => workBinding({}, fields)?.work;
+  assert.equal(bound({ pmid: '12345', note: 'arXiv:1412.6980' }), 'pmid:12345');
+  assert.equal(bound({ isbn: '978-0-262-03384-8', journal: 'arXiv preprint arXiv:1412.6980' }), 'isbn:9780262033848');
+  assert.equal(bound({ doi: '10.1000/xyz123', note: 'arXiv:1412.6980' }), 'doi:10.1000/xyz123');
+  // An entry that has no other identifier is bound to the one its text prints.
+  assert.equal(bound({ journal: 'arXiv preprint arXiv:1412.6980' }), 'arxiv:1412.6980');
 });

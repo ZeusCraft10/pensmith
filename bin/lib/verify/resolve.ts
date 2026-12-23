@@ -104,9 +104,9 @@ const ARXIV_TEXT_FIELDS = ['journal', 'note', 'howpublished'] as const;
 /**
  * The arXiv ID an entry's `journal`, `note` and `howpublished` fields print,
  * or '' unless they name exactly one. A field that prints two ("arXiv:A and
- * arXiv:B") is about more than one work, so which is the entry's is not
- * said, and neither are the others' fields read then: nothing is looked up
- * rather than the wrong work.
+ * arXiv:B") is about more than one work and does not say which is the entry's,
+ * and fields that print different IDs do not either: nothing is looked up
+ * then, rather than the wrong work.
  */
 function arxivPrintedInText(fields: Record<string, string>): string {
   const named = new Set<string>();
@@ -123,7 +123,9 @@ function arxivPrintedInText(fields: Record<string, string>): string {
  * PMID, ISBN. `csl` is the entry as citation-js reads it; `fields` holds its
  * raw BibTeX fields, because citation-js drops `eprint` and `pmid`. A
  * chapter's ISBN is not among them (containerIsbn): Open Library's record of
- * the book is not one to compare the chapter with.
+ * the book is not one to compare the chapter with. An entry that has none of
+ * these but prints one arXiv ID in its `journal`, `note` or `howpublished`
+ * (Google Scholar's arXiv entries) is looked up by that ID.
  */
 export function workIdentifiers(csl: Record<string, unknown>, fields: Record<string, string> = {}): WorkId[] {
   const ids: WorkId[] = [];
@@ -141,12 +143,12 @@ export function workIdentifiers(csl: Record<string, unknown>, fields: Record<str
     str(fields['arxivid']),
     eprintType === '' && arxivQueryId(eprint) !== null ? eprint : '',
     arxivFromLink(url),
-    arxivPrintedInText(fields),
   ].find((s) => s !== '');
-  if (arxivRaw) {
-    const value = arxivQueryId(arxivRaw);
-    ids.push({ kind: 'arxiv', raw: arxivRaw, value, shown: `arXiv:${value ?? arxivRaw}` });
-  }
+  const pushArxiv = (raw: string): void => {
+    const value = arxivQueryId(raw);
+    ids.push({ kind: 'arxiv', raw, value, shown: `arXiv:${value ?? raw}` });
+  };
+  if (arxivRaw) pushArxiv(arxivRaw);
 
   const pmidRaw = str(fields['pmid']) || (eprintType === 'pubmed' ? eprint : '');
   if (pmidRaw) {
@@ -159,6 +161,16 @@ export function workIdentifiers(csl: Record<string, unknown>, fields: Record<str
   const isbnRaw = isbnNamesContainer(csl['type']) ? [] : isbnsIn(isbnField(csl, fields));
   const isbn = isbnRaw.find((s) => normalizeIsbn(s) !== null) ?? isbnRaw.find(looksLikeIsbn) ?? isbnRaw[0];
   if (isbn) ids.push({ kind: 'isbn', raw: isbn, value: normalizeIsbn(isbn), shown: `ISBN ${isbn}` });
+
+  // The last resort: an entry with no identifier of its own that a registry can
+  // be asked about, whose text says which preprint it is. One that has any
+  // other keeps it first and is looked up by it alone, so what its note says in
+  // passing neither replaces the registry it is checked with nor moves the
+  // work an acknowledgement binds.
+  if (ids.length === 0) {
+    const printed = arxivPrintedInText(fields);
+    if (printed) pushArxiv(printed);
+  }
 
   return ids;
 }
