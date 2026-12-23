@@ -1102,7 +1102,12 @@ export const doneCommand = defineCommand({
     // again), and an export answered under it is not taken.
     const stale = reused && keptGate !== null &&
       (keptGate.summary !== summary || shownFacts(keptGate.shown?.extra) !== shownFacts(shownExtra));
-    if (stale && answer === true) answer = null;
+    if (stale && answer === true) {
+      answer = null;
+      // Fixed words only: nothing from the draft or a registry. Without it the
+      // user sees their answer taken and the same question again.
+      process.stderr.write('pensmith done: the export question changed since it was answered, so that answer was not taken and the question is asked again.\n');
+    }
 
     if (answer === false) return cancel(finalPath);
     if (answer === null && !yolo) {

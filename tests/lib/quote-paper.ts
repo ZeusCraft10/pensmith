@@ -8,8 +8,9 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pensmithDataDir } from '../../bin/lib/paths.js';
+import { NO_PANDOC_WARNING } from '../../bin/lib/verify/pandoc-reading.js';
 import { VerificationRecordSchema } from '../../bin/lib/verify/verification-record.js';
-import { compiledPaper, runCli } from './export-fixture.js';
+import { compiledPaper, hasTool, runCli } from './export-fixture.js';
 
 // A quotation from a work with no open-access text: nothing can check it, so
 // the section is "unverifiable" and the export is not blocked.
@@ -18,6 +19,17 @@ export const QUOTE_BIB = '@article{alpha2019, author = {Alpha, Al}, title = {Bar
 
 /** The warning that names the quotation, as compile and done word it. */
 export const UNCHECKED_QUOTE_WARNING = /section 1 \(intro\) has 1 quotation that could not be checked against the source text/;
+
+/**
+ * The warnings every export question of a paper carries on this machine that
+ * the paper did not earn: without Pandoc the verifier could not compare its
+ * reading of the text with Pandoc's, and says so. A test that pins what a
+ * question warns of adds these to what the paper itself earns, so that it holds
+ * with and without Pandoc.
+ */
+export function pandocNotices(): string[] {
+  return hasTool('pandoc') ? [] : [NO_PANDOC_WARNING];
+}
 
 /** Words of the author's own, so that the plagiarism check has a phrase to search. */
 export const OWN_WORDS =

@@ -435,9 +435,13 @@ function exportQuestion(record: GateRecord): BuiltQuestion | null {
   const warnings = found === null ? null : (found.unsupported ?? []).length + count(found.orphan_claims) + (found.plagiarism_hits ?? []).length;
   const unjudged = count(found?.claims_not_judged);
   const unsearched = count(found?.plagiarism_not_checked);
-  const passed = ExportWarnings.safeParse(record.shown?.extra['warnings']);
-  const passedWarnings = passed.success ? passed.data : [];
+  // A record kept by an earlier build has no `warnings`: nothing to say. One whose warnings this build cannot read, or that counts a
+  // quotation it has no sentence for, is not one with none, so it says they were not counted, as the advisory line does.
+  const kept = record.shown?.extra['warnings'];
+  const passed = kept === undefined ? null : ExportWarnings.safeParse(kept);
+  const passedWarnings = passed?.success === true ? passed.data : [];
   const unchecked = count(found?.quotations_not_checked);
+  const passedUncounted = (passed !== null && !passed.success) || (passedWarnings.length === 0 && unchecked > 0);
   // A check that did not run is said, so that no count reads as a clean result.
   const incomplete = [
     ...(unjudged > 0 ? [`${unjudged} claim(s) not judged`] : []),
@@ -450,7 +454,9 @@ function exportQuestion(record: GateRecord): BuiltQuestion | null {
     'Blocking problems: 0.',
     warnings === null ? 'Advisory warnings: not counted.' : `Advisory warnings: ${warnings}.`,
     // What passed with a warning is counted apart from the advisory issues: it is not one of their checks.
-    ...(passedWarnings.length > 0 ? [`Passed with warnings: ${passedWarnings.length}${unchecked > 0 ? ` (${unchecked} quotation${unchecked === 1 ? '' : 's'} not checked)` : ''}.`] : []),
+    ...(passedWarnings.length > 0 || passedUncounted
+      ? [`Passed with warnings: ${passedWarnings.length > 0 ? passedWarnings.length : 'not counted'}${unchecked > 0 ? ` (${unchecked} quotation${unchecked === 1 ? '' : 's'} not checked)` : ''}.`]
+      : []),
     ...(incomplete.length > 0 ? [`Checks that did not finish: ${incomplete.join(', ')}.`] : []),
   ];
   const [doExport, notYet] = GATE_LABELS.export;

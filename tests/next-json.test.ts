@@ -38,8 +38,8 @@ import { UX02_VERBS } from '../bin/lib/verbs.js';
 import { isolatedCliEnv, type CliStreams } from './lib/cli-env.js';
 import { actionLines, fileHashes, gitIgnored } from './lib/files.js';
 import { asGate } from './lib/next-action.js';
-import { pathWithoutPandoc, runCli } from './lib/export-fixture.js';
-import { quotePaper, sessionWithHooks, UNCHECKED_QUOTE_WARNING } from './lib/quote-paper.js';
+import { keptGateFile, pathWithoutPandoc, runCli } from './lib/export-fixture.js';
+import { pandocNotices, quotePaper, sessionWithHooks, UNCHECKED_QUOTE_WARNING } from './lib/quote-paper.js';
 import { corpusEntries } from './lib/verify-cli.js';
 import {
   A2020, ATTENTION_STAGES, candidatesWaiting, compiled, emptyFolder, exported, exportWaiting, JOURNEY, OUTLINE_HEAD, outlineWaiting, paper, PLANTED,
@@ -992,7 +992,8 @@ test('the export gate\'s first description counts the warnings, and the text sho
   done();
   for (const env of [{}, sessionWithHooks()]) {
     const { first, shown } = warned(env);
-    assert.match(first, /Passed with warnings: 1\b/);
+    // The quotation, and without Pandoc the notice that the full check did not run.
+    assert.match(first, new RegExp(`Passed with warnings: ${1 + pandocNotices().length}\\b`));
     assert.match(first, /1 quotation not checked/);
     assert.ok(shown.startsWith(`${SHOW_FIRST_LINE}\n`), 'the fixed first line');
     assert.match(shown, UNCHECKED_QUOTE_WARNING, 'the sentence is in the text shown');
@@ -1005,6 +1006,45 @@ test('the export gate\'s first description counts the warnings, and the text sho
   assert.match(first, /Passed with warnings: 2\b/);
   assert.match(shown, /Pandoc is not installed/);
   assert.match(shown, UNCHECKED_QUOTE_WARNING);
+});
+
+test('the export gate says that warnings stand when the kept record\'s list of them cannot be read, and a quotation not checked is never left unsaid', async () => {
+  // Only a hand-edited or damaged record gets here: `done` keeps the list and the count together. The question must not read as having none.
+  const root = await quotePaper();
+  const done = runCli(['done', '--format', 'md', '--no-score'], root);
+  assert.equal(done.status, 3, `${done.stdout}\n${done.stderr}`);
+  const file = keptGateFile(root);
+  const kept = JSON.parse(readFileSync(file, 'utf8')) as { shown: { extra: Record<string, unknown> } };
+  const first = (): string => {
+    const gate = asGate(issue(root, [], sessionWithHooks()).action);
+    assert.equal(gate.id, 'export');
+    assertWithinCaps(gate.ask, 'export with warnings');
+    return gate.ask.options[0]!.description;
+  };
+  const damage = (warnings: unknown): void => {
+    const extra = { ...kept.shown.extra };
+    if (warnings === undefined) delete extra['warnings']; else extra['warnings'] = warnings;
+    writeFileSync(file, `${JSON.stringify({ ...kept, shown: { ...kept.shown, extra } }, null, 2)}\n`);
+  };
+  // The sentences are not a list of strings.
+  damage('section 1 has a quotation that could not be checked');
+  assert.match(first(), /Passed with warnings: not counted \(1 quotation not checked\)\./);
+  damage([7, null]);
+  assert.match(first(), /Passed with warnings: not counted \(1 quotation not checked\)\./);
+  // Unreadable, and no quotation counted: still not said to be none.
+  const noCount = { ...kept.shown.extra['issues'] as Record<string, unknown> };
+  delete noCount['quotations_not_checked'];
+  kept.shown.extra['issues'] = noCount;
+  damage({ not: 'a list' });
+  assert.match(first(), /Passed with warnings: not counted\./);
+  // The list is gone but the count stands.
+  kept.shown.extra['issues'] = { ...noCount, quotations_not_checked: 1 };
+  damage(undefined);
+  assert.match(first(), /Passed with warnings: not counted \(1 quotation not checked\)\./);
+  // A record an earlier build kept, with neither, has nothing to say.
+  kept.shown.extra['issues'] = noCount;
+  damage(undefined);
+  assert.doesNotMatch(first(), /Passed with warnings/);
 });
 
 /** `action` as a run of `verb` with `args`, whatever its reason. */
