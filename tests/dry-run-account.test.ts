@@ -275,8 +275,8 @@ test('`submit` sends back scopes with a label that starts with a dash, and takes
 
 // ---- a --slug that starts with a dash names no folder ----
 
-for (const [verb, rest] of [['plan', []], ['write', []], ['verify', []]] as const) {
-  test(`\`${verb} 1 --slug --version\` with no outline is refused, and no folder is made for a slug that starts with a dash`, () => {
+for (const [verb, rest] of [['plan', []], ['plan', ['--revise']], ['write', []], ['verify', []]] as const) {
+  test(`\`${[verb, '1', ...rest].join(' ')} --slug --version\` with no outline is refused, and no folder is made for a slug that starts with a dash`, () => {
     const root = started();
     const before = fileHashes(root);
     for (const slug of ['--version', '-x', '-']) {
@@ -290,6 +290,18 @@ for (const [verb, rest] of [['plan', []], ['write', []], ['verify', []]] as cons
     assert.deepEqual(changedFiles(before, fileHashes(root)).filter((f) => !f.endsWith('SESSION.log')), [], 'nothing was written');
   });
 }
+
+// `ack` resolves the slug as the verbs above do (sectionSlugOrWhy), so it refuses the same words, with its own name in the line.
+test('`ack 1 <key> --slug --version` is refused as the other section verbs refuse it, before it reads the paper\'s bibliography', () => {
+  const root = started();
+  const before = fileHashes(root);
+  for (const slug of ['--version', '-x', '-']) {
+    const r = runCli(['ack', '1', 'numpy-braced', '--reason', 'the paper reports the retraction', '--slug', slug], root);
+    assert.equal(r.status, 2, `${slug}: ${r.stdout}${r.stderr}`);
+    assert.equal(r.stderr, `pensmith ack: --slug ${JSON.stringify(slug)} is not a section slug: it must start with a letter or a digit.\n`);
+  }
+  assert.deepEqual(changedFiles(before, fileHashes(root)).filter((f) => !f.endsWith('SESSION.log')), [], 'nothing was written');
+});
 
 test('a --slug that starts with a letter or a digit still names the folder of a section with no outline', () => {
   const root = started();

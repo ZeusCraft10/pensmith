@@ -36,10 +36,10 @@ test('a repeated label is named even when its quoted form is part of another rep
 });
 
 const unusable = (label: string): string =>
-  `the scope label ${JSON.stringify(label)} must start with a letter or a digit, since a label that starts with a dash is read as an option when it is typed`;
+  `the scope label ${JSON.stringify(label)} must start with a letter or a digit`;
 
-test('a label that starts with a dash of any kind, or a space, is a problem, since it cannot be typed as a choice', () => {
-  for (const label of ['-partial-discharge', '--sf6', '\u2013sf6-alternatives', '\u2014sf6', '\u2212sf6', ' sf6', '(sf6)', '']) {
+test('a label that starts with a dash of any kind, a space, a bracket or a quotation mark is a problem, since it cannot be typed as a choice', () => {
+  for (const label of ['-partial-discharge', '--sf6', '\u2013sf6-alternatives', '\u2014sf6', '\u2212sf6', ' sf6', '(sf6)', '[sf6]', '"sf6"', '\u201csf6\u201d', '']) {
     assert.deepEqual(scopeProblems(scopes(label, 'b')), label === '' ? [] : [unusable(label)], JSON.stringify(label));
   }
 });

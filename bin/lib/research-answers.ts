@@ -21,8 +21,9 @@ export type ScopesAnswer = z.infer<typeof ScopesAnswerSchema>;
  * Every reason `answer` cannot be used. A scope is chosen by its label in the
  * question and by its place in the list in the log, so two scopes that read
  * alike could not be told apart, and a label is typed as a word of the
- * command that records the choice: one that starts with a dash (of any kind) is
- * read there as an option, and one that starts with a space is not the label.
+ * command that records the choice, so it starts with a letter or a digit: one
+ * that starts with a dash (of any kind) is read there as an option, and one
+ * that starts with a space, a bracket or a quotation mark is not safe to type.
  */
 export function scopeProblems(answer: ScopesAnswer): string[] {
   const seen = new Set<string>();
@@ -33,7 +34,7 @@ export function scopeProblems(answer: ScopesAnswer): string[] {
     if (label !== '' && !/^[\p{L}\p{N}]/u.test(label)) untypable.add(label);
   }
   return [
-    ...[...untypable].map((label) => `the scope label ${JSON.stringify(label)} must start with a letter or a digit, since a label that starts with a dash is read as an option when it is typed`),
+    ...[...untypable].map((label) => `the scope label ${JSON.stringify(label)} must start with a letter or a digit`),
     ...[...repeated].map((label) => `more than one scope is labelled ${JSON.stringify(label)}; give each scope a label of its own`),
   ];
 }
