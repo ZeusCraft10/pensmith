@@ -16,7 +16,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { cli, projectWith, storedEntries } from './lib/export-fixture.js';
 import { egressLines, egressLogOf } from './lib/egress-log.js';
-import { opening } from './lib/pdf-openings.js';
+import { opening, SOIL_PAGE } from './lib/pdf-openings.js';
 import { textPdf } from './lib/pdf-fixture.js';
 
 interface LibraryEntry {
@@ -185,11 +185,7 @@ test('add refuses a PDF with a run-together title and a byline over many lines w
 });
 
 test('add takes the PDF of a run-together title with a byline over many lines when Crossref holds only that work', () => {
-  const r = addPdf([
-    'RESEARCHARTICLE', 'Soilmoisturememoryandcropyieldinsemi', 'aridfarmlandovertwoseasons',
-    'IlsaVelmora', '1,2*', ', JorenQuillan', '3*', ', MirelDanthorpe', '4',
-    '1Departmentof SoilScience,Universityof Examples,Exampleton,Freeland', 'Abstract', 'Wemeasuredsoilmoistureoverfarmlandinastand-intest.',
-  ]);
+  const r = addPdf(SOIL_PAGE);
   assert.equal(r.status, 0, r.out);
   assert.equal(r.entries.length, 1, r.out);
   assert.equal(r.entries[0]!.DOI, '10.0000/pensmith-glued-byline-only');

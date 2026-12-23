@@ -20,7 +20,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { hydrateFromPage, hydrateFromText, pdfIdentity, titleSearches } from '../bin/lib/source-hydrate.js';
 import { notText } from './lib/not-text.js';
-import { opening } from './lib/pdf-openings.js';
+import { opening, SOIL_PAGE } from './lib/pdf-openings.js';
 
 const TITLE = 'Attention Is All You Need';
 const AUTHORS = 'Ashish Vaswani, Noam Shazeer, Niki Parmar';
@@ -555,14 +555,14 @@ test('a page that names many DOIs, or long ones, gives a reason of a bounded len
 // beside them.
 
 const shape = (name: string): string[] => opening(name).lines;
-const foundOf = async (lines: string[]): Promise<{ title: string; doi: string | undefined; via: string }> => {
+const foundOf = async (lines: readonly string[]): Promise<{ title: string; doi: string | undefined; via: string }> => {
   const r = await hydrateFromText(lines.join('\n'));
   assert.equal(r.kind, 'found', r.kind === 'none' ? r.reason : r.kind);
   return { title: r.candidate.title, doi: r.candidate.doi, via: r.via };
 };
-const reasonOf = async (lines: string[]): Promise<string> => {
+const reasonOf = async (lines: readonly string[]): Promise<string> => {
   const r = await hydrateFromText(lines.join('\n'));
-  assert.equal(r.kind, 'none', r.kind === 'found' ? `found ${r.candidate.title}` : '');
+  assert.equal(r.kind, 'none', `${lines.join(' / ')}: ${r.kind === 'found' ? `found ${r.candidate.title}: ${r.candidate.doi} ${r.via}` : r.kind}`);
   return r.kind === 'none' ? r.reason : '';
 };
 
@@ -888,21 +888,15 @@ const SLEEP_BYLINES: Array<[string, string[]]> = [
 
 for (const [what, byline] of SLEEP_BYLINES) {
   test(`two works that share a run-together title, named alike by the byline (${what}), are refused, not added as the one with fewer authors`, async () => {
-    const r = await hydrateFromText([...SLEEP_TITLE, ...byline, ...SLEEP_AFTER].join('\n'));
-    assert.equal(r.kind, 'none', r.kind === 'found' ? `${r.candidate.doi} ${r.via}` : r.kind);
-    assert.match(r.reason, /Crossref has several works titled "Sleepdurationandscreentimeamong" whose authors the PDF names alike/, r.reason);
-    assert.match(r.reason, /pensmith-glued-byline-three/, r.reason);
-    assert.match(r.reason, /pensmith-glued-byline-two/, r.reason);
+    const reason = await reasonOf([...SLEEP_TITLE, ...byline, ...SLEEP_AFTER]);
+    assert.match(reason, /Crossref has several works titled "Sleepdurationandscreentimeamong" whose authors the PDF names alike/, reason);
+    assert.match(reason, /pensmith-glued-byline-three/, reason);
+    assert.match(reason, /pensmith-glued-byline-two/, reason);
   });
 }
 
 test('a run-together title with a byline over many lines is added when Crossref holds one work of that title', async () => {
-  const lines = [
-    'RESEARCHARTICLE', 'Soilmoisturememoryandcropyieldinsemi', 'aridfarmlandovertwoseasons',
-    'IlsaVelmora', '1,2*', ', JorenQuillan', '3*', ', MirelDanthorpe', '4',
-    '1Departmentof SoilScience,Universityof Examples,Exampleton,Freeland', 'Abstract', 'Wemeasuredsoilmoistureoverfarmlandinastand-intest.',
-  ];
-  const found = await foundOf(lines);
+  const found = await foundOf(SOIL_PAGE);
   assert.equal(found.doi, '10.0000/pensmith-glued-byline-only');
   assert.equal(found.via, 'a Crossref title search for "Soilmoisturememoryandcropyieldinsemi"');
 });
@@ -915,43 +909,44 @@ test('a run-together title with a byline over many lines is added when Crossref 
 // by a DOI the PDF prints.
 const SHORT_BYLINE = 'Jane Roe, John Doe';
 const SHORT_DOI_LINE = 'See also https://doi.org/10.0000/pensmith-two-line-short';
+const WORK = { title: 'Graph signals on sensor networks', names: [{ family: 'Roe' }, { family: 'Doe' }] };
+/** A first page that prints WORK's title, `between` lines under it, then its byline and the abstract. */
+const page = (...between: string[]): string[] => [WORK.title, ...between, SHORT_BYLINE, 'Abstract', 'We study.'];
 
 test('a title that goes on in the next line is not the earlier work titled by its first line alone', async () => {
   for (const lines of [
-    ['Graph signals on sensor networks', 'A survey for 2020', SHORT_BYLINE, 'Abstract', 'We study.'],
-    ['Graph signals on sensor networks', 'A survey for 2020', SHORT_BYLINE, 'Abstract', 'We study.', SHORT_DOI_LINE],
-    ['Graph signals on sensor networks', '1', 'A survey for 2020', SHORT_BYLINE, 'Abstract', 'We study.'],
+    page('A survey for 2020'),
+    [...page('A survey for 2020'), SHORT_DOI_LINE],
+    page('1', 'A survey for 2020'),
     ['Graphsignalsonsensornetworks', 'Asurveyfor2020', 'JaneRoe, JohnDoe', 'Abstract', 'We study.'],
     ['Graphsignalsonsensornetworks', 'Asurveyfor2020', 'JaneRoe, JohnDoe', 'Abstract', 'We study.', SHORT_DOI_LINE],
   ]) {
-    const r = await hydrateFromText(lines.join('\n'));
-    assert.equal(r.kind, 'none', `${lines.join(' / ')}: ${r.kind === 'found' ? `${r.candidate.doi} ${r.via}` : r.kind}`);
+    await reasonOf(lines);
   }
   // The refusal is the PDF's, not a request that failed.
-  const r = await hydrateFromText(['Graph signals on sensor networks', 'A survey for 2020', SHORT_BYLINE, 'Abstract', 'We study.'].join('\n'));
-  assert.match(r.kind === 'none' ? r.reason : '', /Crossref has no work titled "Graph signals on sensor networks"/);
-  assert.doesNotMatch(r.kind === 'none' ? r.reason : '', /could not be searched/);
+  const reason = await reasonOf(page('A survey for 2020'));
+  assert.match(reason, /Crossref has no work titled "Graph signals on sensor networks"/);
+  assert.doesNotMatch(reason, /could not be searched/);
 });
 
 // Pass 3 reads an open-access PDF a registry lists for the work, and reads a
 // title that goes on the same way: the PDF of the longer work is not
 // confirmed as the earlier one's, though it is still read when no copy is.
 test('a PDF whose title goes on in the next line is in doubt as the work titled by its first line alone, and one whose title is whole is confirmed', () => {
-  const work = { title: 'Graph signals on sensor networks', names: [{ family: 'Roe' }, { family: 'Doe' }] };
   for (const lines of [
-    ['Graph signals on sensor networks', 'A survey for 2020', SHORT_BYLINE, 'Abstract', 'We study.'],
+    page('A survey for 2020'),
     ['Graphsignalsonsensornetworks', 'Asurveyfor2020', 'JaneRoe, JohnDoe', 'Abstract', 'We study.'],
   ]) {
-    const r = pdfIdentity(lines.join('\n'), work);
+    const r = pdfIdentity(lines.join('\n'), WORK);
     assert.equal(r.kind, 'uncertain', lines.join(' / '));
     assert.match(r.kind === 'uncertain' ? r.why : '', /title goes on in the next line/);
   }
   for (const between of [[], ['Original Article'], ['January 21, 2022'], ['1,2*']]) {
-    const lines = ['Graph signals on sensor networks', ...between, SHORT_BYLINE, 'Abstract', 'We study.'];
-    assert.equal(pdfIdentity(lines.join('\n'), work).kind, 'confirmed', lines.join(' / '));
+    const lines = page(...between);
+    assert.equal(pdfIdentity(lines.join('\n'), WORK).kind, 'confirmed', lines.join(' / '));
   }
   // A work with no personal author is read as it was: its title is the first title line, and a corporate byline may follow it.
-  assert.equal(pdfIdentity(['Graph signals on sensor networks', 'The Sensor Network Consortium', 'Abstract', 'We study.'].join('\n'), { title: work.title, names: [] }).kind, 'confirmed');
+  assert.equal(pdfIdentity(['Graph signals on sensor networks', 'The Sensor Network Consortium', 'Abstract', 'We study.'].join('\n'), { title: WORK.title, names: [] }).kind, 'confirmed');
 });
 
 test('the work whose title goes on in the next line is the one found, when Crossref holds it with the work titled by the first line alone', async () => {
@@ -977,7 +972,7 @@ test('a title is the first line alone when what follows is the byline, a label, 
     ['Keywords: graphs, sensors'],
     ['jane.roe@example.org'],
   ]) {
-    const lines = ['Graph signals on sensor networks', ...between, SHORT_BYLINE, 'Abstract', 'We study.'];
+    const lines = page(...between);
     const found = await foundOf(lines);
     assert.equal(found.doi, '10.0000/pensmith-two-line-short', lines.join(' / '));
   }
@@ -998,24 +993,22 @@ const GOES_ON = [
   // Subtitles that hold what a contact line holds: an "at" before a number, a word of a field before a number.
   'Pb-Pb collisions at 5.02 TeV', 'Results at 13.6 TeV', 'Mobile 5G Networks',
 ];
-const WORK = { title: 'Graph signals on sensor networks', names: [{ family: 'Roe' }, { family: 'Doe' }] };
 
 test('a short, numeric or part-marking line under the title is its continuation, through a title search and a printed DOI', async () => {
   for (const second of GOES_ON) {
     for (const extra of [[], [SHORT_DOI_LINE]]) {
-      const lines = ['Graph signals on sensor networks', second, SHORT_BYLINE, 'Abstract', 'We study.', ...extra];
-      const r = await hydrateFromText(lines.join('\n'));
-      assert.equal(r.kind, 'none', `${lines.join(' / ')}: ${r.kind === 'found' ? `${r.candidate.doi} ${r.via}` : r.kind}`);
+      const lines = [...page(second), ...extra];
+      const reason = await reasonOf(lines);
       // The refusal is the PDF's, not a request that failed.
-      assert.match(r.kind === 'none' ? r.reason : '', /Crossref has no work titled "Graph signals on sensor networks"/, lines.join(' / '));
-      assert.doesNotMatch(r.kind === 'none' ? r.reason : '', /could not be searched/, lines.join(' / '));
+      assert.match(reason, /Crossref has no work titled "Graph signals on sensor networks"/, lines.join(' / '));
+      assert.doesNotMatch(reason, /could not be searched/, lines.join(' / '));
     }
   }
 });
 
 test('a PDF whose title goes on in a short, numeric or part-marking line is in doubt as the work titled by its first line alone', () => {
   for (const second of GOES_ON) {
-    const lines = ['Graph signals on sensor networks', second, SHORT_BYLINE, 'Abstract', 'We study.'];
+    const lines = page(second);
     const r = pdfIdentity(lines.join('\n'), WORK);
     assert.equal(r.kind, 'uncertain', lines.join(' / '));
     assert.match(r.kind === 'uncertain' ? r.why : '', /title goes on in the next line/, lines.join(' / '));
@@ -1025,8 +1018,7 @@ test('a PDF whose title goes on in a short, numeric or part-marking line is in d
 test('a title that runs together goes on in a part marker or a year as well', async () => {
   for (const second of ['PartII', 'Part2', '2020']) {
     const lines = ['Graphsignalsonsensornetworks', second, 'JaneRoe, JohnDoe', 'Abstract', 'We study.'];
-    const r = await hydrateFromText(lines.join('\n'));
-    assert.equal(r.kind, 'none', `${lines.join(' / ')}: ${r.kind === 'found' ? `${r.candidate.doi} ${r.via}` : r.kind}`);
+    await reasonOf(lines);
     assert.equal(pdfIdentity(lines.join('\n'), WORK).kind, 'uncertain', lines.join(' / '));
   }
 });
@@ -1044,7 +1036,7 @@ const NOT_GOING_ON = [
 
 test('a title is the first line alone when what follows is a mark, a byline, a label or a notice\'s heading, a report\'s number or a date in a bracket', async () => {
   for (const between of NOT_GOING_ON) {
-    const lines = ['Graph signals on sensor networks', ...between, SHORT_BYLINE, 'Abstract', 'We study.'];
+    const lines = page(...between);
     assert.equal((await foundOf(lines)).doi, '10.0000/pensmith-two-line-short', lines.join(' / '));
     assert.equal(pdfIdentity(lines.join('\n'), WORK).kind, 'confirmed', lines.join(' / '));
   }
@@ -1058,8 +1050,8 @@ test('a title is the first line alone when what follows is a mark, a byline, a l
 // A line longer than a mark that goes on, or that is no label, still does.
 test('a subtitle, a longer edition or a version under the title is its continuation', async () => {
   for (const second of ['2020 Edition', 'Part II: Theory', 'A Survey', 'Extended Version', 'Revisited', 'A reply to Roe and Doe']) {
-    const lines = ['Graph signals on sensor networks', second, SHORT_BYLINE, 'Abstract', 'We study.'];
-    assert.equal((await hydrateFromText(lines.join('\n'))).kind, 'none', lines.join(' / '));
+    const lines = page(second);
+    await reasonOf(lines);
     assert.equal(pdfIdentity(lines.join('\n'), WORK).kind, 'uncertain', lines.join(' / '));
   }
 });
