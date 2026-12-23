@@ -134,6 +134,17 @@ test('done --format pdf with no terminal refuses before the audit: nothing is ke
   leftNothing(root);
 });
 
+test('done --format pdf refuses a symbol typed inside a formula too, naming it and its command', needsTool('pdflatex'), async () => {
+  const root = await paperWith('Barrages change tides [@alpha2019]. The result held at $p ≤ 0.05$ in every trial.\n', ALPHA, 'alpha2019');
+  const r = runCli(['done', '--yolo', '--raw', '--no-score', '--format', 'pdf'], root);
+  assert.equal(r.status, 2, `stdout=${r.stdout}\nstderr=${r.stderr}`);
+  assert.match(r.stdout, /≤ \(U\+2264\)/);
+  assert.match(r.stdout, /section "Introduction" of \.paper\/DRAFT\.md, line 5\b/);
+  assert.match(r.stdout, /\\le inside a formula/);
+  assert.doesNotMatch(r.stdout, /outside (TeX )?math/i);
+  leftNothing(root);
+});
+
 test('done --format pdf names a Cyrillic letter in the text', needsTool('pdflatex'), async () => {
   const root = await paperWith('Barrages change tides [@alpha2019]. The Russian term for machine learning (машинное обучение) entered common use much later.\n', ALPHA, 'alpha2019');
   const r = runCli(['done', '--yolo', '--raw', '--no-score', '--format', 'pdf'], root);

@@ -182,6 +182,20 @@ test('done --format pdf: a character pdflatex cannot set is a refusal (exit 2) t
   assert.deepEqual(stagingFolders(root), [], 'no staging folder is left');
 });
 
+test('done --format pdf: a symbol typed inside a formula is refused as well, and the refusal does not call it outside math', { skip: !POSIX }, async () => {
+  const root = await compiledPaper({
+    title: 'Tidal Barrages',
+    bib: BIB,
+    sections: [{ slug: 'intro', title: 'Introduction', draft: 'Barrages trap sediment [@zeta2020]. The result held at $p ≤ 0.05$.\n', sources: ['zeta2020'] }],
+  });
+  const r = runCli(['done', '--yolo', '--raw', '--format', 'pdf'], root, { PATH: fakePdfPath(UNSET_LEQ) });
+  assert.equal(r.status, 2, `stdout=${r.stdout}\nstderr=${r.stderr}`);
+  assert.match(r.stdout, /≤ \(U\+2264\)/);
+  assert.match(r.stdout, /line 5\b/);
+  assert.doesNotMatch(r.stdout, /outside (TeX )?math/i, 'pdflatex stops on the character in a formula too');
+  assert.match(r.stdout, /\\le inside a formula/, 'the command itself is what a formula needs');
+});
+
 test('done --format pdf: a character found neither in the text nor in a cited entry is named, with where it may come from', { skip: !POSIX }, async () => {
   const root = await symbolPaper();
   const snowman = UNSET_LEQ.replace('≤ (U+2264)', '☃ (U+2603)');

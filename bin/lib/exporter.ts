@@ -782,14 +782,15 @@ function unsetCharacterRefusal(err: TexUnsetCharacterError, md: string, name: st
     const form = TEX_MATH_FORMS.get(err.char);
     return new ExportError(
       'invalid-input',
-      `${lead} outside TeX math, so this paper cannot be made as a PDF. It stands in ` +
+      `${lead}, so this paper cannot be made as a PDF. It stands in ` +
         `${heading === undefined ? '' : `section "${plain(heading)}" of `}.paper/${name}, line ${at + 1}. ${more} ` +
-        `Instead ${other}${form === undefined ? '' : `, or write the symbol as TeX math (${form})`}.`,
+        `Instead ${other}${form === undefined ? '' : `, or write the symbol as its TeX command (${form} in the text, ${form.slice(1, -1)} inside a formula)`}.`,
       [`line ${at + 1}: ${shown(plain(lines[at]!))}`],
     );
   }
-  const entry = entries.find((e) => Object.values(e).some((v) => JSON.stringify(v).includes(err.char)));
-  const fields = entry ? Object.keys(entry).filter((k) => JSON.stringify(entry[k]).includes(err.char)) : [];
+  const holds = (v: unknown): boolean => JSON.stringify(v ?? null).includes(err.char);
+  const entry = entries.find((e) => Object.values(e).some(holds));
+  const fields = entry ? Object.keys(entry).filter((k) => holds(entry[k])) : [];
   const where = entry
     ? `in the entry [@${entry.id}] (its ${new Intl.ListFormat('en').format(fields)}), which the paper cannot change`
     : 'in text the export adds (a reference list heading, or a phrase of the citation style), or the manuscript spells it so that it is not seen as typed (a character reference such as &le;)';
