@@ -466,8 +466,9 @@ const LONE_MARKER = /^(?:[^\p{L}\p{N}\s]{1,3}|\p{L}|[^\p{L}\p{N}\s]\s?\p{L})$/u;
 // it says (SUPPLEMENT_NOTE): that something accompanies the paper, "this
 // article", or the address.
 const LABEL_FOOTNOTE = /\baccompan(?:y|ies)\b|^\W*this\s+(?:article|paper)\b|https?:\/\/|\bdoi(?:\.org|:)|\b10\.\d{4,9}\//i;
-// A contents list's page number, set on a line of its own.
+// A contents list's page number, set on a line of its own, and its heading.
 const PAGE_NUMBER = /^\d{1,4}$/;
+const CONTENTS_HEADING = /^(?:table\s+of\s+)?contents$/i;
 
 /**
  * Whether `line` is a notice's or a supplement's heading: the work under it
@@ -1202,16 +1203,19 @@ function underLabel(text: string, endsInTo: boolean): boolean {
  * words can straddle the break), with what a footnote says (SUPPLEMENT_NOTE,
  * LABEL_FOOTNOTE) or, where the label ends in "to", with the rest of a
  * footnote broken there (footnoteRest). A contents list sets the page number
- * on a line of its own.
+ * on a line of its own, under a contents heading. Lines from `limit` on (the
+ * abstract's label, where it ends the title block) are not read: its
+ * sentences are no footnote.
  */
-function notALabel(opening: readonly string[], i: number, last: number): boolean {
+function notALabel(opening: readonly string[], i: number, last: number, limit: number): boolean {
   if (i - 1 > last && LONE_MARKER.test(opening[i - 1]!)) return true;
-  const next = opening[i + 1];
-  if (next === undefined) return false;
+  if (i + 1 >= limit) return false;
+  const next = opening[i + 1]!;
+  const after = i + 2 < limit ? opening[i + 2]! : '';
   return (
-    PAGE_NUMBER.test(next) ||
+    (PAGE_NUMBER.test(next) && opening.slice(last + 1, i).some((l) => CONTENTS_HEADING.test(l))) ||
     LABEL_FOOTNOTE.test(next) ||
-    SUPPLEMENT_NOTE.test(`${next} ${opening[i + 2] ?? ''}`) ||
+    SUPPLEMENT_NOTE.test(`${next} ${after}`) ||
     footnoteRest(opening, i + 1)
   );
 }
@@ -1240,7 +1244,7 @@ function labelUnderTitle(
   for (let i = last + 1; i < blockEnd; i++) {
     const line = opening[i]!;
     if (!atAbstract && runningText(line)) break;
-    if (underLabel(line, true) && !notALabel(opening, i, last)) return { label: line, sameLine: false };
+    if (underLabel(line, true) && !notALabel(opening, i, last, atAbstract ? blockEnd : opening.length)) return { label: line, sameLine: false };
   }
   for (const m of rest.matchAll(/[:–—-]\s*/gu)) {
     const after = rest.slice(m.index + m[0].length);

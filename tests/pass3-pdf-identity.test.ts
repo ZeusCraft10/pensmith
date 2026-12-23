@@ -406,14 +406,43 @@ test('pass 3: with no abstract label, a label after the article\'s text has star
     assert.equal(identity.kind, 'confirmed', `${label}: ${JSON.stringify(identity)}`);
   }
   // A contents list that puts the page numbers on lines of their own.
-  const contents = pdfIdentity(labelledIslands(ISLANDS_TITLE, ISLANDS_BYLINE, 'Contents', 'Introduction', '3', 'Online Appendix', '41'), ISLANDS_WORK);
-  assert.equal(contents.kind, 'confirmed', JSON.stringify(contents));
+  for (const heading of ['Contents', 'Table of Contents']) {
+    const contents = pdfIdentity(labelledIslands(ISLANDS_TITLE, ISLANDS_BYLINE, heading, 'Introduction', '3', 'Online Appendix', '41'), ISLANDS_WORK);
+    assert.equal(contents.kind, 'confirmed', `${heading}: ${JSON.stringify(contents)}`);
+  }
   // The label is still read where the text has not started, or an abstract's label ends the front matter.
   const before = pdfIdentity(labelledIslands(ISLANDS_TITLE, ISLANDS_BYLINE, 'Online Appendix', ...text), ISLANDS_WORK);
   assert.equal(before.kind, 'refuted', JSON.stringify(before));
   const keywords = 'Keywords: visible islands, lattice points, convex sets and the combinatorics of the plane';
   const front = pdfIdentity(labelledIslands(ISLANDS_TITLE, ISLANDS_BYLINE, keywords, 'Online Appendix', 'Abstract', 'Text follows.'), ISLANDS_WORK);
   assert.equal(front.kind, 'refuted', JSON.stringify(front));
+});
+
+// What follows a label is read only up to the abstract's label: the abstract's
+// own sentences ("... is available at", "... can be found in") are no footnote.
+test('pass 3: the abstract that follows a label is not read as the footnote that breaks after it', () => {
+  const sentence = 'We show that such islands are available at every scale and can be found in the plane.';
+  const direct = pdfIdentity(labelledIslands(ISLANDS_TITLE, ISLANDS_BYLINE, 'Supplementary Material', 'Abstract', sentence), ISLANDS_WORK);
+  assert.equal(direct.kind, 'refuted', JSON.stringify(direct));
+  const dated = pdfIdentity(labelledIslands(ISLANDS_TITLE, ISLANDS_BYLINE, 'Online Appendix', 'Received: 1 May 2020', 'Abstract', sentence), ISLANDS_WORK);
+  assert.equal(dated.kind, 'refuted', JSON.stringify(dated));
+  // Inside a block that no abstract's label ends, the lines after a label are the page's own.
+  const none = pdfIdentity(labelledIslands(ISLANDS_TITLE, ISLANDS_BYLINE, 'Supplementary Information', 'The online version contains supplementary material.'), ISLANDS_WORK);
+  assert.equal(none.kind, 'confirmed', JSON.stringify(none));
+});
+
+// A page number after a label is a contents entry's only where a contents
+// heading stands above it: a supplement's cover page, or the numbers a byline
+// sets on lines of their own for its affiliations, are no contents list.
+test('pass 3: a label followed by a number, with no contents heading above it, is a supplement\'s label', () => {
+  const cases: Array<[string, string[]]> = [
+    ['a cover page', [ISLANDS_TITLE, ISLANDS_BYLINE, 'Supplementary Material', '1', 'Table S1: Sample coverage']],
+    ['between a byline and its affiliations', [ISLANDS_TITLE, ISLANDS_BYLINE, '2', 'Online Appendix', '1', 'Department of Mathematics, University of Somewhere, Somewhere, 75236, Sweden', 'Abstract', 'Text follows.']],
+  ];
+  for (const [what, lines] of cases) {
+    const identity = pdfIdentity(labelledIslands(...lines), ISLANDS_WORK);
+    assert.equal(identity.kind, 'refuted', `${what}: ${JSON.stringify(identity)}`);
+  }
 });
 
 // "Appendix", "Supplement" and "Supporting data" alone head a section, a
