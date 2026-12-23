@@ -92,7 +92,7 @@ import { intakeStage } from '../intake-stage.js';
 import { lastCheckedOutline, readOutline, type OutlineRead } from '../outline-read.js';
 import { paperDir, paperOutlineFile, sectionFolderName, sectionVerification, workFolderNames } from '../paths.js';
 import { MODEL_ROLES, modelRoleOf, researchStep } from '../research-store.js';
-import { decisionFlags, resolveNextAction, sectionDraftIsAuthors, type DoneCode, type RouterDecision } from '../router.js';
+import { decisionFlags, readSectionDraft, resolveNextAction, type DoneCode, type RouterDecision } from '../router.js';
 import { resolveSectionSlug } from '../section-slug.js';
 import type { Ux02Verb } from '../verbs.js';
 import { attentionStop, continueOn, inTerminal, retry, sectionWords, whereAmI, workWhere } from './attention.js';
@@ -399,7 +399,7 @@ function openAction(paperRoot: string): Resolved | null {
     // A draft is kept at the section's DRAFT.md, and `submit` cannot keep it where a folder (or a link out of
     // `.paper/`) is: that is refused here, by name, as the write of the same section refuses it, not handed out
     // for the hand-in to fail on again and again.
-    if (open.role === 'section-drafter' && open.section) sectionDraftIsAuthors(paperRoot, open.section.n, open.section.slug);
+    if (open.role === 'section-drafter' && open.section) readSectionDraft(paperRoot, open.section.n, open.section.slug);
     return afterTable(paperRoot, withoutDecision(run('submit', [open.id], `An answer to the work for a model on ${workWhere(open.section)} is written, and is handed in next.`), folder));
   }
   return afterTable(paperRoot, withoutDecision(pendingFrom(open), folder));

@@ -42,21 +42,24 @@ import { isEngineSlug, workWhere } from './actions/attention.js';
 import { actionStep, modelWork, stepOf, stepOfResolved, type EngineStep, type Resolved } from './actions/resolve.js';
 import type { Envelope } from './actions/types.js';
 import { styleProfileFile } from './drafter-request.js';
-import { readGptzeroConsent } from './honesty.js';
+import { gptzeroConsentStage } from './honesty.js';
 import { intakeFile } from './intake-record.js';
 import { realRunNetworkMode } from './network-mode.js';
 import { tableKind } from './outline-gate.js';
 import { lastCheckedOutline, outlineListFile, readOutline } from './outline-read.js';
 import { outlineInputs } from './outline-request.js';
 import { paperInputs } from './paper-inputs.js';
-import { isFolder, paperDir, paperOutlineFile, researchCandidatesFile, researchEvaluationFile, researchScopesFile, sectionAcknowledgements, sectionDraft, sectionGaps, sectionPlan, sectionVerification, sectionVerificationRecord } from './paths.js';
+import { paperDir, paperOutlineFile, researchCandidatesFile, researchEvaluationFile, researchScopesFile, sectionAcknowledgements, sectionDraft, sectionGaps, sectionPlan, sectionVerification, sectionVerificationRecord } from './paths.js';
 import { researchStage } from './research-gate.js';
 import { disambiguatorInputs } from './research-request.js';
 import { printableLine, shellQuote } from './printable.js';
 import { RESEARCH_STAGES, type ResearchStep } from './research-store.js';
 import { parseSectionNumber, resolveSectionSlug } from './section-slug.js';
+import { sessionLogTarget } from './session-log.js';
 import { classifySource } from './source-kind.js';
+import { AGENCY_METADATA_HOSTS } from './sources/doi-content.js';
 import { contactEmail } from './sources/work-record.js';
+import { andList } from './verify/verdict-rows.js';
 import type { Ux02Verb } from './verbs.js';
 
 /** 1 inside Claude Code, where pensmith calls no model; 2 in a terminal. The action stream's own numbering. */
@@ -195,15 +198,15 @@ export const REGISTRY_NAMES: Readonly<Record<string, string>> = {
   'api.unpaywall.org': 'Unpaywall',
 };
 
-/** `names` as a sentence's list: "a, b and c" (or "a, b or c"). */
-const listed = (names: readonly string[], joiner: 'and' | 'or' = 'and'): string =>
-  names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} ${joiner} ${names.at(-1)}`;
-
 /** The hosts Pass 1 asks for a cited work, whichever way the entry names it: a DOI, an arXiv ID, a PubMed ID or an ISBN. */
 const PASS1_HOSTS = ['api.crossref.org', 'api.datacite.org', 'doi.org', 'export.arxiv.org', 'eutils.ncbi.nlm.nih.gov', 'openlibrary.org', 'api.openalex.org'] as const;
 
-/** The agencies doi.org sends a DOI's request on to, besides Crossref and DataCite, which Pass 1 asks itself. */
-const AGENCY_HOSTS = ['japanlinkcenter.org', 'data.medra.org', 'ra.publications.europa.eu'] as const;
+/**
+ * The agencies doi.org sends a DOI's request on to, besides Crossref and DataCite, which Pass 1 asks itself: those
+ * the lookup may follow a redirect to (AGENCY_METADATA_HOSTS), by name, so an agency added there is named here.
+ */
+const PASS1_NAMES = PASS1_HOSTS.map((host) => REGISTRY_NAMES[host]!);
+const AGENCY_NAMES = [...new Set([...AGENCY_METADATA_HOSTS].map((host) => REGISTRY_NAMES[host] ?? host))].filter((name) => !PASS1_NAMES.includes(name));
 
 /**
  * Who `verify` contacts: Pass 1's registries, the agency a DOI is registered
@@ -212,8 +215,8 @@ const AGENCY_HOSTS = ['japanlinkcenter.org', 'data.medra.org', 'ra.publications.
  * address is set (Unpaywall needs one).
  */
 const verifyNetwork = (): string[] => [
-  listed(PASS1_HOSTS.map((host) => REGISTRY_NAMES[host]!)),
-  `the agency a DOI is registered with, where doi.org sends it on (${listed(AGENCY_HOSTS.map((host) => REGISTRY_NAMES[host]!), 'or')})`,
+  andList(PASS1_NAMES),
+  `the agency a DOI is registered with, where doi.org sends it on (${andList(AGENCY_NAMES, 'or')})`,
   `open-access PDFs for quotes, found through OpenAlex${contactEmail() === '' ? '' : ` and ${REGISTRY_NAMES['api.unpaywall.org']}`}`,
 ];
 
@@ -289,8 +292,8 @@ export function describeStep(target: DryRunTarget, paperRoot: string, tier: Tier
  * confirmation is kept for a terminal.
  */
 function doneAsks(args: Record<string, unknown>, paperRoot: string, tier: Tier): { asks: string } | Record<string, never> {
-  const asksConsent = tier === 2 && process.env['GPTZERO_API_KEY'] !== undefined && process.env['GPTZERO_API_KEY'] !== '' &&
-    typeof args['score'] !== 'boolean' && realRunNetworkMode() !== 'offline' && readGptzeroConsent(paperRoot) === undefined;
+  const asksConsent = tier === 2 &&
+    gptzeroConsentStage(paperRoot, { score: typeof args['score'] === 'boolean' ? args['score'] : undefined, offline: realRunNetworkMode() === 'offline' }) === 'ask';
   const asks = [
     ...(asksConsent ? ['whether to send the paper text to GPTZero (asked once per paper; --score gives it and --no-score skips the score)'] : []),
     ...(tier === 2 && args['yolo'] === true ? [] : ['confirm the export']),
@@ -563,8 +566,11 @@ function accountOf(target: DryRunTarget, paperRoot: string, tier: Tier): StepAcc
       // when the project root has a `.paper/` folder, else the global one. `status` logs only the paper it reads, so
       // with no `.paper/` folder it writes nothing. `list` also makes the global list of papers when there is none.
       // A doctor with a probe that fails exits before it logs, which a dry run cannot know the result of.
-      const log = isFolder(paperDir(paperRoot)) ? paper('SESSION.log') : verb === 'status' ? null : 'the global session log';
-      const writes = [...(log === null ? [] : [log]), ...(verb === 'list' ? ['the global list of papers (made when there is none)'] : [])];
+      const log = sessionLogTarget(paperRoot);
+      const writes: string[] = [];
+      if (!log.global) writes.push(rel(log.file));
+      else if (verb !== 'status') writes.push('the global session log');
+      if (verb === 'list') writes.push('the global list of papers (made when there is none)');
       return {
         command,
         summary: writes.length === 0

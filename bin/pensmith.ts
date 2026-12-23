@@ -603,29 +603,15 @@ export function nextStepLine(prefix: string, decision: RouterDecision): string {
 }
 
 /**
- * The words typed after the command word, without the `--dry-run` that made
- * the run a dry one. The dispatcher puts the global flags it read straight
- * after the command word (globalsOn), so that is the only place the flag is
- * dropped from: a word spelled `--dry-run` further on is an option's value
- * (`--slug --dry-run`) and is part of what was typed.
- */
-function wordsWithoutDryRun(argv: string[]): string[] {
-  const words = argv.slice(commandWordIndex(argv) + 1);
-  const globals = new Set(GLOBAL_FLAGS.map((g) => `--${g}`));
-  let globalsEnd = 0;
-  while (globalsEnd < words.length && globals.has(words[globalsEnd] ?? '')) globalsEnd++;
-  const flag = words.slice(0, globalsEnd).indexOf('--dry-run');
-  return flag === -1 ? words : words.filter((_, i) => i !== flag);
-}
-
-/**
  * `--dry-run`: work out the step that would run and print what it would read,
  * write and call. That step is the named command with its arguments, or, for
  * bare `pensmith`, `next`, `resume` and a section verb typed without its
  * number, the next step as the action stream resolves it: the one
  * `next --json` would hand out. Never runs a verb. Returns the exit code.
+ * `typedWords` are the words typed after the command word, without the
+ * `--dry-run` that made the run a dry one.
  */
-async function runDryRun(argv: string[], verb: Ux02Verb | null, positionals: readonly string[]): Promise<number> {
+async function runDryRun(argv: string[], verb: Ux02Verb | null, positionals: readonly string[], typedWords: readonly string[]): Promise<number> {
   // Loaded here, not at startup: only a dry run needs it.
   const { describeNext, describeStep, refusedAtArguments, refusedHere, renderDryRun, DRY_RUN_TRAILER } = await import('./lib/dry-run.js');
   const paperRoot = projectRoot();
@@ -638,7 +624,7 @@ async function runDryRun(argv: string[], verb: Ux02Verb | null, positionals: rea
     const checks = await ARGUMENT_CHECKS[verb]?.();
     const refusedAtFirst = checks?.refusals(args, paperRoot) ?? null;
     if (refusedAtFirst !== null) {
-      process.stdout.write(refusedAtArguments(verb, wordsWithoutDryRun(argv), refusedAtFirst));
+      process.stdout.write(refusedAtArguments(verb, typedWords, refusedAtFirst));
       return EXIT_OK;
     }
     const step = describeStep({ verb, args }, paperRoot, tier);
@@ -879,6 +865,9 @@ async function dispatchArgv(argv: string[]): Promise<void> {
   const wordAt = commandWordIndex(argv);
   // The words typed as the command's arguments (none for a bare `pensmith`, which refuses any).
   let positionals: readonly string[] = [];
+  // The words typed after the command word, the global flags among them, but not the `--dry-run` that made a run a
+  // dry one: a word spelled `--dry-run` further on is an option's value (`--slug --dry-run`), and is part of what was typed.
+  let typedWords: readonly string[] = [];
   if (wordAt !== -1) {
     const word = argv[wordAt] ?? '';
     // A plumbing command takes a path of its own: nothing below is for it.
@@ -894,6 +883,7 @@ async function dispatchArgv(argv: string[]): Promise<void> {
     if (read === null) return;
     if (await refuseDroppedOptions(verb, read)) return;
     positionals = read.positionals;
+    typedWords = [...globalsOn(read.globals).filter((flag) => flag !== '--dry-run'), ...read.words];
     // An alias is rewritten to its verb so it takes exactly the verb's arguments.
     argv = [verb, ...globalsOn(read.globals), ...read.words];
   } else {
@@ -1006,7 +996,7 @@ async function dispatchArgv(argv: string[]): Promise<void> {
 
   // --dry-run: say what would run and stop before any verb runs.
   if (isDryRun()) {
-    process.exitCode = await runDryRun(argv, verb, positionals);
+    process.exitCode = await runDryRun(argv, verb, positionals, typedWords);
     return;
   }
 

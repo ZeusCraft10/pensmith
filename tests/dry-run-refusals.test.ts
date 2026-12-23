@@ -7,10 +7,11 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { INSIDE_CLAUDE_CODE } from './lib/cli-env.js';
+import { TIERS } from './lib/cli-env.js';
 import { reportLine } from './lib/dry-run-report.js';
 import { runCli } from './lib/export-fixture.js';
-import { changedFiles, fileHashes } from './lib/files.js';
+import { changedBesidesSessionLog, changedFiles, fileHashes } from './lib/files.js';
+import { notText } from './lib/not-text.js';
 import { paper } from './lib/paper-stages.js';
 
 /** Words a section verb refuses (exit 2) before it does anything else, with a paper whose outline has two sections. */
@@ -30,7 +31,7 @@ const REFUSED_AS_TYPED: Array<{ name: string; args: string[] }> = [
   { name: 'verify 9 (not in the outline)', args: ['verify', '9'] },
 ];
 
-for (const [tier, env] of [['in a terminal', {}], ['inside Claude Code', INSIDE_CLAUDE_CODE]] as const) {
+for (const [tier, env] of TIERS) {
   for (const { name, args } of REFUSED_AS_TYPED) {
     test(`\`${name} --dry-run\` ${tier} says the real command refuses it, with the line the real command prints`, () => {
       const root = paper();
@@ -73,20 +74,17 @@ test('what is typed rightly is still described: write n, a wave with --max-paral
 
 // ---- the command is printed as text ----
 
-/** A character that is not text, in a line the dry run prints: a control character (a line break among them), a format character, a line or paragraph separator. */
-const NOT_TEXT = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
-
-for (const [tier, env] of [['in a terminal', {}], ['inside Claude Code', INSIDE_CLAUDE_CODE]] as const) {
+for (const [tier, env] of TIERS) {
   test(`\`write <a word with an escape sequence> --dry-run\` ${tier} prints the word as an escaped one, and no character that is not text`, () => {
     const root = paper();
     const escape = 'a\u001b[31mRED\u202e';
     const real = runCli(['write', escape], root, env);
     assert.equal(real.status, 2, real.stdout + real.stderr);
-    assert.ok(!NOT_TEXT.test(real.stderr.trimEnd()), `the real command's line is text: ${JSON.stringify(real.stderr)}`);
+    assert.deepEqual(notText(real.stderr), [], `the real command's line is text: ${JSON.stringify(real.stderr)}`);
 
     const dry = runCli(['write', escape, '--dry-run'], root, env);
     assert.equal(dry.status, 0, dry.stdout + dry.stderr);
-    assert.ok(!NOT_TEXT.test(dry.stdout.replace(/\n/g, '')), `the report holds only text: ${JSON.stringify(dry.stdout)}`);
+    assert.deepEqual(notText(dry.stdout), [], `the report holds only text: ${JSON.stringify(dry.stdout)}`);
     assert.ok(dry.stdout.startsWith("pensmith --dry-run: `pensmith write $'a\\x1b[31mRED\\u202e'` would be refused with exit 2 as typed"), `the lead names the word as typed, escaped:\n${dry.stdout}`);
     assert.ok(dry.stdout.includes(`  Refused: ${real.stderr.trim()}\n`), dry.stdout);
   });
@@ -132,5 +130,5 @@ test('in a terminal with no model key, a section the outline does not have is re
   const keyless = runCli(['write', '1'], root, noKey);
   assert.equal(keyless.status, 1, keyless.stdout + keyless.stderr);
   assert.match(keyless.stderr, /no LLM key configured/);
-  assert.deepEqual(changedFiles(before, fileHashes(root)).filter((f) => !f.endsWith('SESSION.log')), [], 'nothing was written');
+  assert.deepEqual(changedBesidesSessionLog(before, fileHashes(root)), [], 'nothing was written');
 });

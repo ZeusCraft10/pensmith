@@ -27,12 +27,25 @@ export function parseSectionNumber(raw: unknown): number | null {
 }
 
 /**
- * The one line (no final newline) that refuses `raw` as the section number of
- * `pensmith <verb> <n>`, or null when it is one. The command prints it, and a
- * dry run says it, so the two read the same.
+ * `raw` as the section number of `pensmith <verb> <n>`, or the one line (no
+ * final newline) that refuses it. The command prints the line, and a dry run
+ * says it, so the two read the same.
  */
-export function sectionNumberProblem(verb: string, raw: unknown): string | null {
-  return parseSectionNumber(raw) === null ? `pensmith ${verb}: <n> must be a positive integer up to ${MAX_SECTION}; got ${quotedText(raw)}` : null;
+export function sectionNumberOrWhy(verb: string, raw: unknown): { n: number } | { n: null; why: string } {
+  const n = parseSectionNumber(raw);
+  return n === null ? { n, why: `pensmith ${verb}: <n> must be a positive integer up to ${MAX_SECTION}; got ${quotedText(raw)}` } : { n };
+}
+
+/**
+ * Print `line` as a refusal (one line on stderr, exit code 2) when it is one,
+ * and say whether it was: `line` is what an argument check found to refuse, or
+ * null for nothing.
+ */
+export function printRefusal(line: string | null): boolean {
+  if (line === null) return false;
+  process.stderr.write(`${line}\n`);
+  process.exitCode = EXIT_REFUSED;
+  return true;
 }
 
 /**
@@ -40,12 +53,9 @@ export function sectionNumberProblem(verb: string, raw: unknown): string | null 
  * refused: one line on stderr, exit code 2, and null back.
  */
 export function sectionNumberArg(verb: string, raw: unknown): number | null {
-  const problem = sectionNumberProblem(verb, raw);
-  if (problem !== null) {
-    process.stderr.write(`${problem}\n`);
-    process.exitCode = EXIT_REFUSED;
-  }
-  return parseSectionNumber(raw);
+  const r = sectionNumberOrWhy(verb, raw);
+  if (r.n === null) printRefusal(r.why);
+  return r.n;
 }
 
 type OutlineList = { sections: ReadonlyArray<{ n: number; slug: string }> } | null;
@@ -148,14 +158,8 @@ const slugRefusal = (verb: string, why: string): string => `pensmith ${verb}: ${
  * `pensmith <verb> <n>`, or null when there is one (sectionSlugOrWhy). The
  * command prints it, and a dry run says it.
  */
-export function sectionSlugProblem(
-  verb: string,
-  paperRoot: string | undefined,
-  n: number,
-  explicitSlug?: unknown,
-  outline?: OutlineList,
-): string | null {
-  const r = sectionSlugOrWhy(paperRoot, n, explicitSlug, outline);
+export function sectionSlugProblem(verb: string, paperRoot: string, n: number, explicitSlug?: unknown): string | null {
+  const r = sectionSlugOrWhy(paperRoot, n, explicitSlug);
   return r.slug === null ? slugRefusal(verb, r.why) : null;
 }
 
@@ -163,17 +167,8 @@ export function sectionSlugProblem(
  * The slug of section `n` for `pensmith <verb> <n>` (resolveSectionSlug), or
  * null after refusing: one line on stderr and exit code 2.
  */
-export function sectionSlugArg(
-  verb: string,
-  paperRoot: string | undefined,
-  n: number,
-  explicitSlug?: unknown,
-  outline?: OutlineList,
-): string | null {
-  const r = sectionSlugOrWhy(paperRoot, n, explicitSlug, outline);
-  if (r.slug === null) {
-    process.stderr.write(`${slugRefusal(verb, r.why)}\n`);
-    process.exitCode = EXIT_REFUSED;
-  }
+export function sectionSlugArg(verb: string, paperRoot: string, n: number, explicitSlug?: unknown): string | null {
+  const r = sectionSlugOrWhy(paperRoot, n, explicitSlug);
+  if (r.slug === null) printRefusal(slugRefusal(verb, r.why));
   return r.slug;
 }

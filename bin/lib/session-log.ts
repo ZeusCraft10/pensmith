@@ -117,6 +117,8 @@ export function mirrorPrompt(
 interface ResolvedRoot {
   logFile: string;
   spillRoot: string;
+  /** Whether it is the global log (`session.log` in the data folder) and not a paper's. */
+  global: boolean;
 }
 
 function resolveRoot(scope: NonNullable<OpenSessionLogOptions['scope']>, cwd: string): ResolvedRoot {
@@ -144,7 +146,17 @@ function resolveRoot(scope: NonNullable<OpenSessionLogOptions['scope']>, cwd: st
   // it is asked for by the same function and the two cannot drift apart. A
   // paper's spill folder lies inside `.paper/`, which the guard covers whole.
   const spillRoot = useGlobalName ? pensmithSessionsDir() : path.join(root, 'sessions');
-  return { logFile, spillRoot };
+  return { logFile, spillRoot, global: useGlobalName };
+}
+
+/**
+ * The session log a command run in `cwd` writes to: the paper's own
+ * (`.paper/SESSION.log`) when `cwd` has a `.paper/` folder, else the global one.
+ * A dry run names it from here.
+ */
+export function sessionLogTarget(cwd: string): { file: string; global: boolean } {
+  const { logFile, global } = resolveRoot('auto', cwd);
+  return { file: logFile, global };
 }
 
 // ---------------------------------------------------------------------------

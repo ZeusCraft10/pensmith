@@ -15,10 +15,10 @@ import { join } from 'node:path';
 import { REGISTRY_NAMES } from '../bin/lib/dry-run.js';
 import { egressLines, egressLogOf } from './lib/egress-log.js';
 import { compiledPaper, runCli } from './lib/export-fixture.js';
-import { INSIDE_CLAUDE_CODE } from './lib/cli-env.js';
+import { INSIDE_CLAUDE_CODE, TIERS } from './lib/cli-env.js';
 import { reportLine } from './lib/dry-run-report.js';
 import { answer, asAgent, nextAction } from './lib/next-action.js';
-import { changedFiles, fileHashes } from './lib/files.js';
+import { changedBesidesSessionLog, changedFiles, fileHashes } from './lib/files.js';
 import { compiled, paper, started } from './lib/paper-stages.js';
 import { RESEARCH_INTAKE } from './lib/research-script.js';
 import { newPaper, sectionDir } from './lib/planned-paper.js';
@@ -40,7 +40,7 @@ test('`verify --dry-run` names every registry the real verify asked, and Unpaywa
   const unnamed = asked.filter((host) => REGISTRY_NAMES[host] === undefined);
   assert.deepEqual(unnamed, [], 'every host a verify asks has a printed name');
 
-  for (const [label, env] of [['in a terminal', {}], ['inside Claude Code', INSIDE_CLAUDE_CODE]] as const) {
+  for (const [label, env] of TIERS) {
     const dry = runCli(['verify', '1', '--dry-run'], verified.root, env);
     assert.equal(dry.status, 0, dry.stdout + dry.stderr);
     const network = reportLine(dry.stdout, 'Network') ?? '';
@@ -53,7 +53,7 @@ test('`verify --dry-run` names every registry the real verify asked, and Unpaywa
   }
 
   // Unpaywall is asked for the open-access text of a quoted source, and only when the contact address is set.
-  for (const [label, env] of [['in a terminal', {}], ['inside Claude Code', INSIDE_CLAUDE_CODE]] as const) {
+  for (const [label, env] of TIERS) {
     const dry = runCli(['verify', '1', '--dry-run'], verified.root, { ...env, PENSMITH_CONTACT_EMAIL: 'reader@example.org' });
     const network = reportLine(dry.stdout, 'Network') ?? '';
     assert.ok(network.includes('Unpaywall'), `${label} with a contact address\n${network}`);
@@ -132,10 +132,6 @@ test('a bare `pensmith --dry-run --yolo` at the export step says what `pensmith 
 
 // ---- status, list and doctor: what they write ----
 
-/** The environment that points every home and data folder of a spawned CLI at `home`. */
-const homeEnv = (home: string): Record<string, string> =>
-  Object.fromEntries(['HOME', 'USERPROFILE', 'XDG_DATA_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'LOCALAPPDATA'].map((k) => [k, home]));
-
 /** What each file the three read-only verbs leave behind is called in an account. Lock stubs are not state, and are left out. */
 function namedBy(file: string): string | null {
   if (file === '.paper/SESSION.log') return '.paper/SESSION.log';
@@ -148,21 +144,20 @@ for (const verb of ['status', 'list', 'doctor']) {
   for (const where of ['in a paper', 'with no paper']) {
     test(`\`${verb} --dry-run\` ${where} names every file the real ${verb} writes`, () => {
       const root = where === 'in a paper' ? paper() : mkdtempSync(join(tmpdir(), 'pensmith-no-paper-'));
-      const home = mkdtempSync(join(tmpdir(), 'pensmith-account-home-'));
-      const env = homeEnv(home);
-      const before = { root: fileHashes(root), home: fileHashes(home) };
+      const before = fileHashes(root);
 
-      const dry = runCli([verb, '--dry-run'], root, env);
+      // Each run has a home folder of its own, empty to begin with: no global list of papers, no global session log.
+      const dry = runCli([verb, '--dry-run'], root);
       assert.equal(dry.status, 0, dry.stdout + dry.stderr);
-      assert.deepEqual([changedFiles(before.root, fileHashes(root)), changedFiles(before.home, fileHashes(home))], [[], []], 'a dry run changes nothing');
+      assert.deepEqual([changedFiles(before, fileHashes(root)), changedFiles(new Map(), fileHashes(dry.home))], [[], []], 'a dry run changes nothing');
       const writes = reportLine(dry.stdout, 'Writes') ?? '';
 
-      const real = runCli([verb], root, env);
+      const real = runCli([verb], root);
       // A doctor with a probe that FAILs exits 1 and writes no log line, and `status` with no paper refuses (exit 2),
       // so each account is held to the run it describes, and a run that ended another way is said so.
       const expected = verb === 'status' && where === 'with no paper' ? 2 : 0;
       assert.equal(real.status, expected, `the real ${verb} exited ${real.status}, not ${expected}${verb === 'doctor' ? ' (a probe that FAILs makes it exit 1 before it logs: the build artifact a tree that was not built does not have, say)' : ''}:\n${real.stdout}${real.stderr}`);
-      const changed = [...changedFiles(before.root, fileHashes(root)), ...changedFiles(before.home, fileHashes(home)).filter((f) => !/(^|\/)locks\//.test(f))];
+      const changed = [...changedFiles(before, fileHashes(root)), ...changedFiles(new Map(), fileHashes(real.home)).filter((f) => !/(^|\/)locks\//.test(f))];
       for (const file of changed) {
         const name = namedBy(file);
         assert.ok(name !== null, `${verb} wrote ${file}, which this test has no name for`);
@@ -214,7 +209,7 @@ for (const { args, real } of [
     assert.equal(r.status, 2, `${r.stdout}${r.stderr}`);
     assert.ok(r.stderr.includes(FOLDER_LINE(draft)), `names the folder as the real write does:\n${r.stdout}${r.stderr}`);
     assert.doesNotMatch(r.stdout, /would run|write §1|has no DRAFT\.md to compile/, 'it does not offer a step that the real command refuses');
-    assert.deepEqual(changedFiles(before, fileHashes(root)).filter((f) => !f.endsWith('SESSION.log')), []);
+    assert.deepEqual(changedBesidesSessionLog(before, fileHashes(root)), []);
   });
 }
 
@@ -255,7 +250,7 @@ test('with a hand edit of OUTLINE.md not checked yet, the wave `write` refuses t
 
 const stream = nextAction((cwd, args, env) => runCli([...args], cwd, env));
 
-for (const [where, env] of [['inside Claude Code', INSIDE_CLAUDE_CODE], ['in a terminal', {}]] as const) {
+for (const [where, env] of TIERS) {
   test(`${where}: once the drafter's answer is written, a folder at the section's DRAFT.md stops \`next --json\` instead of handing in an answer that cannot be kept`, async () => {
     const root = await newPaper();
     const action = asAgent(stream(root, [], env));
@@ -307,7 +302,7 @@ for (const [verb, rest] of [['plan', []], ['plan', ['--revise']], ['write', []],
       assert.equal(dry.status, 0, dry.stdout + dry.stderr);
       assert.ok(dry.stdout.includes(`  Refused: ${r.stderr.trim()}\n`), dry.stdout);
     }
-    assert.deepEqual(changedFiles(before, fileHashes(root)).filter((f) => !f.endsWith('SESSION.log')), [], 'nothing was written');
+    assert.deepEqual(changedBesidesSessionLog(before, fileHashes(root)), [], 'nothing was written');
   });
 }
 
@@ -320,7 +315,7 @@ test('`ack 1 <key> --slug --version` is refused as the other section verbs refus
     assert.equal(r.status, 2, `${slug}: ${r.stdout}${r.stderr}`);
     assert.equal(r.stderr, `pensmith ack: --slug ${JSON.stringify(slug)} is not a section slug: it must start with a letter or a digit.\n`);
   }
-  assert.deepEqual(changedFiles(before, fileHashes(root)).filter((f) => !f.endsWith('SESSION.log')), [], 'nothing was written');
+  assert.deepEqual(changedBesidesSessionLog(before, fileHashes(root)), [], 'nothing was written');
 });
 
 test('a --slug that starts with a letter or a digit still names the folder of a section with no outline', () => {

@@ -237,9 +237,10 @@ export const statusCommand = defineCommand({
     // it does NOT render TUTORIAL.md (rendering belongs to the action-taking
     // callers next/resume/bare; status only reports).
     const decision = await routeNext(paperRoot);
-    // A section to write is one the real write refuses when a folder is where its DRAFT.md belongs (the router reads
-    // that folder as a draft that is missing), so status refuses it as `next --json` does, not offers the write.
-    if (decision.verb === 'write') sectionDraftIsAuthors(paperRoot, decision.n, decision.slug);
+    // A section the router sends to `write --force` for a DRAFT.md it finds missing may have a folder there, which the
+    // router reads as no draft and the real write refuses, so status refuses it as `next --json` does, not offers the
+    // write. An unforced write was reached through the router's own read of the draft, which refused it already.
+    if (decision.verb === 'write' && decision.force === true) sectionDraftIsAuthors(paperRoot, decision.n, decision.slug);
     const next =
       decision.verb === 'status'
         ? `status (${decision.reason})`

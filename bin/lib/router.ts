@@ -260,6 +260,23 @@ export function sectionVerb(status: string, hasDraft = false): 'plan' | 'write' 
 }
 
 /**
+ * Section `n`'s DRAFT.md as text, or null when there is none. It throws to
+ * refuse a link out of `.paper/`, or a folder where DRAFT.md belongs: the
+ * reader that says "nothing there" for a folder would have the section
+ * drafted, and its draft could not be saved. A caller that has read the
+ * section's action records already and wants only that refusal (openAction)
+ * calls this and ignores the text.
+ */
+export function readSectionDraft(paperRoot: string, n: number, slug: string): string | null {
+  const file = sectionDraft(n, slug, paperRoot);
+  const text = readFileOrNullSync(file, 'utf8');
+  if (text === null && isFolder(file)) {
+    throw new PaperLinkError(file, file, 'read', `refused to read ${file}: it is a folder, not a file, so no draft can be kept there. Move or remove it.`);
+  }
+  return text;
+}
+
+/**
  * Whether section `n` has a draft that someone may have written, and that an
  * unforced draft would keep: a DRAFT.md that is not absent, blank or
  * placeholder text, and is not the answer of an unforced action the section's
@@ -273,17 +290,10 @@ export function sectionVerb(status: string, hasDraft = false): 'plan' | 'write' 
  * before a model is asked for anything: read only where the status needs it, a
  * wave write drafted the sections around a drafted section's link, and `write
  * N --force` sent its request before the refusal at the read of the old draft.
- * Throws only to refuse a link out of `.paper/`, or a folder where DRAFT.md
- * belongs: the reader that says "nothing there" for a folder would have the
- * section drafted, and its draft could not be saved.
+ * Throws only as readSectionDraft does.
  */
 export function sectionDraftIsAuthors(paperRoot: string, n: number, slug: string): boolean {
-  const file = sectionDraft(n, slug, paperRoot);
-  const text = readFileOrNullSync(file, 'utf8');
-  if (text === null && isFolder(file)) {
-    throw new PaperLinkError(file, file, 'read', `refused to read ${file}: it is a folder, not a file, so no draft can be kept there. Move or remove it.`);
-  }
-  return isAuthorDraft(text) && !hasAnsweredAction(paperRoot, 'section-drafter', sectionFolderName(n, slug, paperRoot), false);
+  return isAuthorDraft(readSectionDraft(paperRoot, n, slug)) && !hasAnsweredAction(paperRoot, 'section-drafter', sectionFolderName(n, slug, paperRoot), false);
 }
 
 /**

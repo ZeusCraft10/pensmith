@@ -54,14 +54,17 @@ export function holdsNonText(text: string): boolean {
 
 /**
  * `value` as a JSON string for a line that repeats what was typed. A character
- * that is not text is written as an escape: JSON.stringify does that for a
- * control character but leaves a format character (a direction override, a
- * zero-width one, a tag) and the line and paragraph separators as they are,
- * which a terminal or a session would act on.
+ * that is not text is written as an escape: JSON.stringify does that for the
+ * controls up to U+001F but leaves DEL, the C1 controls (U+009B is a terminal's
+ * escape introducer), a format character (a direction override, a zero-width
+ * one, a tag) and the line and paragraph separators as they are, which a
+ * terminal or a session would act on.
  */
 export function quotedText(value: unknown): string {
-  return (JSON.stringify(value) ?? String(value)).replace(/[\p{Cf}\p{Zl}\p{Zp}]/gu, (c) =>
-    [...c].map((ch) => ch.split('').map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`).join('')).join(''));
+  // NOT_TEXT skips tab and newline, which JSON.stringify has already written as `\t` and `\n`. A match is one
+  // code point, written as the escape of each of its UTF-16 units (a tag character is a surrogate pair).
+  return (JSON.stringify(value) ?? String(value)).replace(NOT_TEXT, (c) =>
+    c.split('').map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`).join(''));
 }
 
 /**

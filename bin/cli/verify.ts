@@ -52,7 +52,7 @@ import { blockingVerdictLines, citationWarnings, oneLine, recordOnlyRetractionWa
 import { readAcknowledgements } from '../lib/verify/acknowledgements.js';
 import { parseFrontmatter } from '../lib/frontmatter.js';
 import { assignedSourcesFrom, updatePlanFrontmatter } from '../lib/plan-status.js';
-import { parseSectionNumber, sectionNumberArg, sectionNumberProblem, sectionSlugArg, sectionSlugProblem, type ArgumentChecks } from '../lib/section-slug.js';
+import { parseSectionNumber, printRefusal, resolveSectionSlug, sectionNumberOrWhy, sectionSlugProblem, type ArgumentChecks } from '../lib/section-slug.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
 import { isPlaceholderText } from '../lib/placeholder.js';
 import { sectionVerb } from '../lib/router.js';
@@ -70,7 +70,10 @@ function assignedSourcesOf(planPath: string): string[] {
 
 /** What `verify` refuses in the words it was typed with: the section number, then the slug. */
 export const argumentChecks: ArgumentChecks = {
-  refusals: (args, root) => sectionNumberProblem('verify', args['n']) ?? sectionSlugProblem('verify', root, parseSectionNumber(args['n'])!, args['slug']),
+  refusals: (args, root) => {
+    const num = sectionNumberOrWhy('verify', args['n']);
+    return num.n === null ? num.why : sectionSlugProblem('verify', root, num.n, args['slug']);
+  },
 };
 
 export const verifyCommand = defineCommand({
@@ -96,12 +99,13 @@ export const verifyCommand = defineCommand({
     },
   },
   async run({ args }) {
-    const n = sectionNumberArg('verify', args.n);
-    if (n === null) return { ok: false, status: 'invalid-input' };
-    // The slug is the outline's for section n, and a --slug must match it
-    // (it names the folder only when there is no outline).
-    const slug = sectionSlugArg('verify', projectRoot(), n, args.slug);
-    if (slug === null) return { ok: false, status: 'not-in-outline' };
+    // The number, and the slug (the outline's for section n, which a --slug must match: it names the folder only
+    // when there is no outline), are refused here by the checks the dry run reports (argumentChecks).
+    const root = projectRoot();
+    if (printRefusal(argumentChecks.refusals(args, root))) return { ok: false, status: 'refused' };
+    const n = parseSectionNumber(args.n)!;
+    const slug = resolveSectionSlug(root, n, args.slug);
+    if (slug === null) return { ok: false, status: 'not-in-outline' }; // the outline changed since the check above
     const draftPath = sectionDraft(n, slug);
     const verifPath = sectionVerification(n, slug);
     const recordPath = sectionVerificationRecord(n, slug);

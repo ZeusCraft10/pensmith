@@ -7,6 +7,7 @@
 // describe the same {label, queries}.
 
 import { z } from 'zod/v4';
+import { quotedText } from './printable.js';
 
 /** What the topic disambiguator answers: the scopes it proposes, each a label and the queries to search under it. */
 export const ScopesAnswerSchema = z.object({
@@ -34,8 +35,8 @@ export function scopeProblems(answer: ScopesAnswer): string[] {
     if (label !== '' && !/^[\p{L}\p{N}]/u.test(label)) untypable.add(label);
   }
   return [
-    ...[...untypable].map((label) => `the scope label ${JSON.stringify(label)} must start with a letter or a digit`),
-    ...[...repeated].map((label) => `more than one scope is labelled ${JSON.stringify(label)}; give each scope a label of its own`),
+    ...[...untypable].map((label) => `the scope label ${quotedText(label)} must start with a letter or a digit`),
+    ...[...repeated].map((label) => `more than one scope is labelled ${quotedText(label)}; give each scope a label of its own`),
   ];
 }
 

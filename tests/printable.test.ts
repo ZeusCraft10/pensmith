@@ -80,7 +80,7 @@ test('holdsNonText says whether a piece of text would print as something else on
 });
 
 test('quotedText is a JSON string with every character that is not text written as an escape', () => {
-  const words = ['plain', 'a"b\\c', `a${ESC}[31mb`, 'a\nb', 'a\u202eb', 'a\u2028b\u2029c', 'zero\u200bwidth', 'tag\u{e0041}', 'Ünïcödé 日本語 🧪'];
+  const words = ['plain', 'a"b\\c', `a${ESC}[31mb`, 'a\nb', 'a\u202eb', 'a\u2028b\u2029c', 'zero\u200bwidth', 'tag\u{e0041}', 'del\u007f', 'csi\u009b31m', 'Ünïcödé 日本語 🧪'];
   for (const word of words) {
     const quoted = quotedText(word);
     assert.equal(holdsNonText(quoted), false, `${JSON.stringify(word)} -> ${quoted}`);
@@ -88,6 +88,8 @@ test('quotedText is a JSON string with every character that is not text written 
   }
   assert.equal(quotedText('plain'), '"plain"');
   assert.equal(quotedText('a\u202eb'), '"a\\u202eb"');
+  // JSON.stringify leaves DEL and the C1 controls (U+009B starts an escape sequence in a terminal) as they are.
+  assert.equal(quotedText('a\u009bb\u007f'), '"a\\u009bb\\u007f"');
 });
 
 test('shellQuote leaves a plain word bare, quotes the rest, and writes a word with a character that is not text as an escaped one', () => {

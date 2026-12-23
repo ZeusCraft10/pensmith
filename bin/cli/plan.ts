@@ -26,7 +26,7 @@ import { sectionPlan, projectRoot } from '../lib/paths.js';
 import { runRevise } from '../lib/revise.js';
 import { proposeSwap } from '../lib/revise-swap.js';
 import { InsideClaudeCodeError, MissingApiKeyError, modelUnavailable, refuseNoModel, requireModel } from '../lib/anthropic.js';
-import { parseSectionNumber, sectionNumberArg, sectionNumberProblem, sectionSlugArg, sectionSlugProblem, type ArgumentChecks } from '../lib/section-slug.js';
+import { parseSectionNumber, printRefusal, resolveSectionSlug, sectionNumberOrWhy, sectionSlugProblem, type ArgumentChecks } from '../lib/section-slug.js';
 import { isNoLlmMode, noLlmPlaceholderText } from '../lib/placeholder.js';
 import { EXIT_REFUSED } from '../lib/exit-codes.js';
 import { readGate, stopForAnswer } from '../lib/gates.js';
@@ -76,10 +76,9 @@ const researchUnavailable = (n: number): string =>
 /** What `plan` refuses in the words it was typed with, in the order it asks: the number, `--research`, then the slug. */
 export const argumentChecks: ArgumentChecks = {
   refusals: (args, root) => {
-    const bad = sectionNumberProblem('plan', args['n']);
-    if (bad !== null) return bad;
-    const n = parseSectionNumber(args['n'])!;
-    return typeof args['research'] === 'string' ? researchUnavailable(n) : sectionSlugProblem('plan', root, n, args['slug']);
+    const num = sectionNumberOrWhy('plan', args['n']);
+    if (num.n === null) return num.why;
+    return typeof args['research'] === 'string' ? researchUnavailable(num.n) : sectionSlugProblem('plan', root, num.n, args['slug']);
   },
 };
 
@@ -121,19 +120,14 @@ export const planCommand = defineCommand({
   },
   async run({ args }) {
     const root = projectRoot();
-    const n = sectionNumberArg('plan', args.n);
-    if (n === null) return { ok: false, mode: 'invalid-input' };
-    // No section-scoped search is wired in this version. Saying a search ran
-    // when none did, and writing a RESEARCH.md the router reads as research
-    // done, would tell the user the registries hold nothing.
-    if (typeof args.research === 'string') {
-      process.stderr.write(`${researchUnavailable(n)}\n`);
-      process.exitCode = EXIT_REFUSED;
-      return { ok: false, mode: 'research-unavailable' };
-    }
+    // The number, `--research` and the slug are refused here by the checks the dry run reports (argumentChecks).
+    // No section-scoped search is wired in this version: saying a search ran when none did, and writing a
+    // RESEARCH.md the router reads as research done, would tell the user the registries hold nothing.
+    if (printRefusal(argumentChecks.refusals(args, root))) return { ok: false, mode: 'refused' };
+    const n = parseSectionNumber(args.n)!;
     const outline = lastCheckedOutline(root);
-    const slug = sectionSlugArg('plan', root, n, args.slug, outline);
-    if (slug === null) return { ok: false, mode: 'not-in-outline' };
+    const slug = resolveSectionSlug(root, n, args.slug, outline);
+    if (slug === null) return { ok: false, mode: 'not-in-outline' }; // the outline changed since the check above
 
     // `plan <N> --revise` repairs a citation through runRevise, whose
     // membership guard refuses a replacement outside assigned_sources.
