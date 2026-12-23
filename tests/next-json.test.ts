@@ -1138,7 +1138,10 @@ test('an export confirmed and then refused by done because a section changed is 
 
 test('a gate handed out while pensmith\'s hooks keep a record of the session is marked so, and the mark is never taken back', async () => {
   const { root } = await outlineWaiting();
-  const { env, session, record } = sessionWithHooks();
+  const { env: hooksEnv, session, record } = sessionWithHooks();
+  // The commands of this test have always run without a USERPROFILE of their own (the shell's stays).
+  const env = { ...hooksEnv };
+  delete env['USERPROFILE'];
 
   const gate = asGate(issue(root, [], env).action);
   assert.equal(gate.capture, 'hook');

@@ -73,6 +73,8 @@ async function buildQuotePaper(prose: string): Promise<string> {
  * some), verified and compiled by the real commands. Each call gives a folder
  * of its own, a copy of the paper built once for that `prose`, so a test may
  * change what it is given: nothing in a paper's files names the folder it is in.
+ * A build that failed fails the call that asked for it and is not kept, so the
+ * next call builds again.
  */
 export async function quotePaper(prose = ''): Promise<string> {
   let template = built.get(prose);
@@ -80,7 +82,14 @@ export async function quotePaper(prose = ''): Promise<string> {
     template = buildQuotePaper(prose);
     built.set(prose, template);
   }
+  let source: string;
+  try {
+    source = await template;
+  } catch (error) {
+    if (built.get(prose) === template) built.delete(prose);
+    throw error;
+  }
   const root = mkdtempSync(join(tmpdir(), 'pensmith-export-'));
-  cpSync(await template, root, { recursive: true });
+  cpSync(source, root, { recursive: true });
   return root;
 }
