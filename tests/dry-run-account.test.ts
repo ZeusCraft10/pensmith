@@ -16,6 +16,7 @@ import { REGISTRY_NAMES } from '../bin/lib/dry-run.js';
 import { egressLines, egressLogOf } from './lib/egress-log.js';
 import { compiledPaper, runCli } from './lib/export-fixture.js';
 import { INSIDE_CLAUDE_CODE } from './lib/cli-env.js';
+import { answer, asAgent, nextAction } from './lib/next-action.js';
 import { changedFiles, fileHashes } from './lib/files.js';
 import { compiled, paper } from './lib/paper-stages.js';
 import { newPaper, sectionDir } from './lib/planned-paper.js';
@@ -273,3 +274,25 @@ test('a section whose DRAFT.md is a file, or is missing, is described as before'
   const status = runCli(['status'], root);
   assert.equal(status.status, 0, status.stdout + status.stderr);
 });
+
+// ---- the stream does not hand in an answer that cannot be kept ----
+
+const stream = nextAction((cwd, args, env) => runCli([...args], cwd, env));
+
+for (const [where, env] of [['inside Claude Code', INSIDE_CLAUDE_CODE], ['in a terminal', {}]] as const) {
+  test(`${where}: once the drafter's answer is written, a folder at the section's DRAFT.md stops \`next --json\` instead of handing in an answer that cannot be kept`, async () => {
+    const root = await newPaper();
+    const action = asAgent(stream(root, [], env));
+    answer(action, { draft: 'Array programming underlies scientific Python [@numpy-braced].', gaps: [] });
+    assert.deepEqual((s => s.type === 'run' ? [s.verb, s.args] : s)(stream(root, [], env)), ['submit', [action.id]], 'the answer is handed in while the section can keep a draft');
+
+    const draft = join(sectionDir(root, 1, 'arrays'), 'DRAFT.md');
+    mkdirSync(draft);
+    const again = runCli(['next', '--json'], root, env);
+    assert.equal(again.status, 2, again.stdout + again.stderr);
+    assert.equal(again.stdout, '', 'no step is handed out');
+    assert.ok(again.stderr.includes(FOLDER_LINE(draft)), again.stderr);
+    // The real hand-in refuses it as well, so a stream that kept handing it out would loop on a step that fails.
+    assert.equal(runCli(['submit', action.id], root, env).status === 0, false);
+  });
+}
