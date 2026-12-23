@@ -283,7 +283,11 @@ const ExportIssues = z.object({
   plagiarism_hits: z.array(z.unknown()).optional(),
   plagiarism_not_checked: z.number().optional(),
   plagiarism_quotations_only: z.boolean().optional(),
+  quotations_not_checked: z.number().optional(),
 }).passthrough();
+
+/** What passed but must not look clean, as done printed it: a record kept by an earlier build has none. */
+const ExportWarnings = z.array(z.string());
 
 const IN_THE_TEXT_SHOWN = 'in the text shown before this question';
 
@@ -431,6 +435,9 @@ function exportQuestion(record: GateRecord): BuiltQuestion | null {
   const warnings = found === null ? null : (found.unsupported ?? []).length + count(found.orphan_claims) + (found.plagiarism_hits ?? []).length;
   const unjudged = count(found?.claims_not_judged);
   const unsearched = count(found?.plagiarism_not_checked);
+  const passed = ExportWarnings.safeParse(record.shown?.extra['warnings']);
+  const passedWarnings = passed.success ? passed.data : [];
+  const unchecked = count(found?.quotations_not_checked);
   // A check that did not run is said, so that no count reads as a clean result.
   const incomplete = [
     ...(unjudged > 0 ? [`${unjudged} claim(s) not judged`] : []),
@@ -442,6 +449,8 @@ function exportQuestion(record: GateRecord): BuiltQuestion | null {
     // The export is offered only once nothing blocks it.
     'Blocking problems: 0.',
     warnings === null ? 'Advisory warnings: not counted.' : `Advisory warnings: ${warnings}.`,
+    // What passed with a warning is counted apart from the advisory issues: it is not one of their checks.
+    ...(passedWarnings.length > 0 ? [`Passed with warnings: ${passedWarnings.length}${unchecked > 0 ? ` (${unchecked} quotation${unchecked === 1 ? '' : 's'} not checked)` : ''}.`] : []),
     ...(incomplete.length > 0 ? [`Checks that did not finish: ${incomplete.join(', ')}.`] : []),
   ];
   const [doExport, notYet] = GATE_LABELS.export;
@@ -458,6 +467,9 @@ function exportQuestion(record: GateRecord): BuiltQuestion | null {
       ...facts,
       `What it asks: ${field(record.summary)}`,
       '',
+      ...(passedWarnings.length > 0
+        ? ['Passed, but not checked or with a warning:', ...shownEntries(passedWarnings, (w) => [`- ${field(w)}`]), '']
+        : []),
       'Claims the verifier found unsupported, by citation key:',
       ...shownEntries(found?.unsupported ?? [], (key) => [`- ${field(key)}`]),
       '',

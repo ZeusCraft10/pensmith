@@ -38,6 +38,8 @@ import { UX02_VERBS } from '../bin/lib/verbs.js';
 import { isolatedCliEnv, type CliStreams } from './lib/cli-env.js';
 import { actionLines, fileHashes, gitIgnored } from './lib/files.js';
 import { asGate } from './lib/next-action.js';
+import { pathWithoutPandoc, runCli } from './lib/export-fixture.js';
+import { quotePaper, sessionWithHooks, UNCHECKED_QUOTE_WARNING } from './lib/quote-paper.js';
 import { corpusEntries } from './lib/verify-cli.js';
 import {
   A2020, ATTENTION_STAGES, candidatesWaiting, compiled, emptyFolder, exported, exportWaiting, JOURNEY, OUTLINE_HEAD, outlineWaiting, paper, PLANTED,
@@ -971,6 +973,38 @@ test('the words of a decision that only a terminal can take send the user to a t
   assert.equal(stop.code, 'gate_needs_terminal');
   assert.match(stop.message, /in a terminal that Claude Code did not start/, stop.message);
   assert.doesNotMatch(stop.message, /hook|new session|turn .* on/i, `the session has no hooks to turn on to answer it: ${stop.message}`);
+});
+
+test('the export gate\'s first description counts the warnings, and the text shown before it names them', async () => {
+  // A quotation no source text could check passes with a warning: the question the user answers must say so, in a terminal and under hooks.
+  const root = await quotePaper();
+  const warned = (env: Env): { first: string; shown: string } => {
+    const gate = asGate(issue(root, [], env).action);
+    assert.equal(gate.id, 'export');
+    assertWithinCaps(gate.ask, 'export with warnings');
+    return { first: gate.ask.options[0]!.description, shown: readFileSync(gate.show[0]!, 'utf8') };
+  };
+  const done = (env: Record<string, string> = {}): void => {
+    const r = runCli(['done', '--format', 'md', '--no-score'], root, env);
+    assert.equal(r.status, 3, `${r.stdout}\n${r.stderr}`);
+  };
+
+  done();
+  for (const env of [{}, sessionWithHooks()]) {
+    const { first, shown } = warned(env);
+    assert.match(first, /Passed with warnings: 1\b/);
+    assert.match(first, /1 quotation not checked/);
+    assert.ok(shown.startsWith(`${SHOW_FIRST_LINE}\n`), 'the fixed first line');
+    assert.match(shown, UNCHECKED_QUOTE_WARNING, 'the sentence is in the text shown');
+    assert.ok(shown.indexOf(SHOW_FIRST_LINE) < shown.search(UNCHECKED_QUOTE_WARNING));
+  }
+
+  // Without Pandoc the full check did not run: a second warning, and a question of its own.
+  done({ PATH: pathWithoutPandoc() });
+  const { first, shown } = warned({});
+  assert.match(first, /Passed with warnings: 2\b/);
+  assert.match(shown, /Pandoc is not installed/);
+  assert.match(shown, UNCHECKED_QUOTE_WARNING);
 });
 
 /** `action` as a run of `verb` with `args`, whatever its reason. */
