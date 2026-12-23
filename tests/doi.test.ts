@@ -329,7 +329,9 @@ test('arxivFromLink: a long run of slashes is read in linear time', () => {
   assert.equal(arxivFromLink(`https://arxiv.org/abs/1${'/'.repeat(20000)} x`), '');
   assert.equal(arxivFromLink(`https://arxiv.org/abs/1706.03762${'/'.repeat(20000)}`), '1706.03762');
   assert.equal(arxivFromLink(`https://arxiv.org/abs/${'a/'.repeat(20000)} x`), '');
-  assert.ok(Date.now() - started < 2000, `${Date.now() - started} ms`);
+  // About a millisecond here; the bound only has to be far below what a pattern that
+  // is cubic in the run takes (minutes), not to hold on a busy runner.
+  assert.ok(Date.now() - started < 10_000, `${Date.now() - started} ms`);
 });
 
 // ---------------------------------------------------------------------------

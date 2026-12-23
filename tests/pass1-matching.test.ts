@@ -393,13 +393,12 @@ test('Pass 1: a book cited by ISBN is resolved through Open Library', async () =
   assert.match(r.reason, /Open Library record for ISBN/);
 });
 
-// Open Library's catalogue (hand-written answers, tests/fixtures/cassettes/openlibrary/synthetic-catalogue-noise.json,
-// in the shape and with the oddities of the live ones): ISBN 9780387310732 is
-// titled "Pattern Recognition and Machine Learning (Information Science and
-// Statistics)" and dated "January 5, 2008", a later printing's; ISBN
-// 9781482253443 has the main title "Statistical Rethinking" and the subtitle
-// "A Bayesian Course with R Examples", where the book's own is "A Bayesian
-// Course with Examples in R and Stan".
+// Open Library's catalogue (its answers, recorded: tests/fixtures/cassettes/openlibrary/catalogue-noise.json):
+// ISBN 9780387310732 is titled "Pattern Recognition and Machine Learning
+// (Information Science and Statistics)" and dated "January 5, 2008", a later
+// printing's; ISBN 9781482253443 has the main title "Statistical Rethinking"
+// and the subtitle "A Bayesian Course with R Examples", where the book's own is
+// "A Bayesian Course with Examples in R and Stan", and is dated 2015.
 const BISHOP = {
   title: 'Pattern Recognition and Machine Learning',
   author: 'Bishop, Christopher M.',
@@ -427,7 +426,7 @@ test('Pass 1: a book whose Open Library subtitle differs from the one its entry 
   const r = await verdict(entry('book', 'mcelreath2016', MCELREATH));
   assert.equal(r.verdict, 'OK', r.reason);
   assert.match(r.reason, /Open Library prints the title as "Statistical Rethinking: A Bayesian Course with R Examples"/);
-  assert.doesNotMatch(r.reason, /later printing/, 'the year is the one Open Library gives');
+  assert.doesNotMatch(r.reason, /later printing/, 'the year is within one of the one Open Library gives');
 });
 
 test('Pass 1: Open Library\'s looseness stops at the work: another main title, a year after its printing, or another author is still MIS-CITED', async () => {

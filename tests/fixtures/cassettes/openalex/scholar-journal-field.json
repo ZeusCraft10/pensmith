@@ -5,7 +5,7 @@
     "path": "/works/doi:10.48550/arxiv.1412.6980?select=id,doi,title,is_retracted",
     "status": 200,
     "response": {
-      "id": "https://openalex.org/W0000000003",
+      "id": "https://openalex.org/W1522301498",
       "doi": "https://doi.org/10.48550/arxiv.1412.6980",
       "title": "Adam: A Method for Stochastic Optimization",
       "is_retracted": false
