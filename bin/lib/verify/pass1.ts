@@ -66,6 +66,7 @@ import {
   rawCitationsInTypedMath,
   volumesInFormulas,
   type PrintedProse,
+  type RawCitation,
   type RawCitationKind,
   type RawCitationOptions,
 } from '../citation-grammar.js';
@@ -666,6 +667,25 @@ function escapedStops(md: string): (printed: string) => boolean {
 }
 
 /**
+ * The rows of Pandoc's prose that head a list of sources that may name
+ * something else (`Sources`) and have no entry to head once the full stops
+ * `md` escapes are read: Pandoc prints an escaped entry whole, so it reads
+ * the heading for it, where the draft's own reading finds neither. The
+ * heading passes when each whole row in the lines it is read for (the
+ * entries) passes by a full stop of its own (escapedStops).
+ */
+function headingsOfEscapedEntries(rows: readonly RawCitation[], md: string): ReadonlySet<RawCitation> {
+  const out = new Set<RawCitation>();
+  const stopped = escapedStops(md);
+  for (const row of rows) {
+    if (row.scopeEnd === undefined) continue;
+    const entries = rows.filter((r) => r.whole === true && r.start >= row.end && r.start < row.scopeEnd!);
+    if (entries.length > 0 && entries.every((entry) => stopped(asPrinted(oneLine(entry.raw))))) out.add(row);
+  }
+  return out;
+}
+
+/**
  * Whether `row`, a row's token as printed (asPrinted), holds a token read
  * from Pandoc's prose: its text, or, where an object mark stands in it for
  * a formula or a code span the row holds as typed, its parts around each
@@ -795,12 +815,13 @@ export async function runPass1(
     const quotedInProse: string[] = [];
     const printedRows = rawCitationsInProse(prose, quotedInProse, volumesInFormula(volumesInFormulas(draftMd)));
     const isQuoted = quotedMarkers(quotedInDraft, quotedInProse);
+    const unheaded = headingsOfEscapedEntries(printedRows, draftMd);
     for (const raw of printedRows) {
       const where = `Pandoc prints it as text: "${excerpt(shown, raw.start, raw.raw.length)}", where the verifier's own reading of the draft found none`;
       const quoted = raw.kind === 'numeric' && inSorted(prose.plainQuotations, raw.start);
       const passes = (printed: string): boolean =>
         raw.whole
-          ? raw.kind === 'reference' && isStopEscaped(printed)
+          ? raw.kind === 'reference' && (unheaded.has(raw) || isStopEscaped(printed))
           : !isIdentifierKind(raw.kind) && ((quoted && isQuoted(printed)) || isEscaped(printed));
       report(raw.kind, raw.raw, where, passes);
     }

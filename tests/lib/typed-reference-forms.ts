@@ -22,6 +22,13 @@ export const PROSE_LIST_ITEMS: readonly string[] = [
   // A sentence of prose that opens with a year, after two sentences, is no journal's year.
   '- Group C. Participants were recruited. 2020 saw a second wave.',
   '- Wave 1. Data were collected in spring. (2020 cohort only.)',
+  // A kind of work that a sentence of prose names before a year: it opens with a determiner, a verb or a number's word, or the year does not end it.
+  '- Group A. Participants were recruited. See the report, 2020.',
+  '- Group A. Participants were recruited. The final report, 2020, was late.',
+  '- Stage A. Samples were drawn. A working paper, 2019, describes it.',
+  '- Stage B. Samples were weighed. Second edition, 2023.',
+  '1. Stage C. Samples were dried. This thesis, 2021, argues otherwise.',
+  '- Group D. Participants were recruited. Working paper, 2019, describes it.',
 ];
 
 /** A draft whose lists are those items, and nothing else but a citation. */
@@ -180,6 +187,39 @@ export const REFERENCE_LIST_ITEMS: readonly string[] = [
   '- Roe, Ann. Ghost counts. arXiv preprint, 2020.',
   '- Roe, Ann. Ghost counts. Journal of Ghosts. 2020.',
   '1. Smith J. Ghost paper in the wild. J Ghost Stud. 2021.',
+  // An edition's ordinal and a series' name before the kind of work, and pages after the year.
+  '- Smith, John. Ghost Title. 2nd ed., Phantom Press, 2020.',
+  '- Roe, Ann. Ghost counts. NBER working paper, 2019.',
+  '- Roe, Ann. Ghost counts. Doctoral dissertation, Hull, 2021, pp. 3-4.',
+];
+
+/**
+ * A sole author whose initials spell a place (`D.C.`, `L.A.`) that opens a
+ * block: after a heading, a bold label or a line with no stop, which carries
+ * no sentence on to it, and at a text's start. Each is an entry, with the one
+ * row of its author and year.
+ */
+export const PLACE_AUTHOR_ENTRIES: ReadonlyArray<{ md: string; row: string }> = [
+  { md: 'Smith, D.C. (2019). A study of ghosts. Ghost Press.', row: 'Smith, D.C. (2019)' },
+  { md: '## Key study\n\nSmith, D.C. (2019). A study of ghosts. Ghost Press.', row: 'Smith, D.C. (2019)' },
+  { md: '**Reading**\n\nSmith, L.A. (2019). A study of ghosts. Ghost Press.', row: 'Smith, L.A. (2019)' },
+  { md: 'The key work is listed below\n\nSmith, L.A. (2019). A study of ghosts. Ghost Press.', row: 'Smith, L.A. (2019)' },
+  { md: 'It was the first of its kind,\n\nSmith, U.K. (2019). A study of ghosts. Ghost Press.', row: 'Smith, U.K. (2019)' },
+];
+
+/**
+ * What follows a thematic break typed with spaces (`- - -`), which opens no
+ * table: the draft reads a cell's gap of two spaces or a tab only in a table,
+ * so after a rule the text is read as it is in Pandoc's prose, and the
+ * reading is the same one.
+ */
+export const AFTER_A_RULE: ReadonlyArray<{ md: string; rows: readonly string[] }> = [
+  { md: 'A rule follows.\n\n- - -\n\nIt appeared in Ghost Monthly  12(3), 45-67.', rows: ['12(3), 45-67'] },
+  { md: 'A rule follows.\n\n- - -\n\nIt appeared in Ghost Monthly\t13(4), 55-67.', rows: ['13(4), 55-67'] },
+  { md: 'A rule follows.\n\n- - -\n\nMean Age    54 (12), 21-80', rows: ['54 (12), 21-80'] },
+  // A table after the rule is a table, with its own rule: its cell is read as a cell.
+  { md: 'A rule follows.\n\n- - -\n\nMeasure       Value\n-----------   --------------\nMean Age      54 (12), 21-80', rows: [] },
+  { md: 'A rule follows.\n\n- - -\n\n| Measure | Value |\n|---|---|\n| Mean Age | 54 (12), 21-80 |', rows: [] },
 ];
 
 /**

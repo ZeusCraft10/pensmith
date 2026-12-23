@@ -32,7 +32,7 @@ import { decodeEntities } from '../bin/lib/csl-html.js';
 import { namedEntities } from '../bin/lib/html-entities.js';
 import { needsTool } from './lib/export-fixture.js';
 import {
-  CITATION_COUNTS, PLACES, PLACES_DRAFT, PROSE_LIST_ITEMS, PROSE_LISTS_DRAFT, REFERENCE_LIST_ITEMS, SOURCES_THEN_FINDINGS, SOURCES_THEN_FINDINGS_SETEXT, STATISTICS,
+  AFTER_A_RULE, CITATION_COUNTS, PLACE_AUTHOR_ENTRIES, PLACES, PLACES_DRAFT, PROSE_LIST_ITEMS, PROSE_LISTS_DRAFT, REFERENCE_LIST_ITEMS, SOURCES_THEN_FINDINGS, SOURCES_THEN_FINDINGS_SETEXT, STATISTICS,
   STATISTICS_DRAFT, VOLUME_ENTRIES,
 } from './lib/typed-reference-forms.js';
 import { pandocAst, pandocRead } from './lib/pandoc-ast.js';
@@ -716,6 +716,10 @@ test("pandoc parity: text that only looks like a reference list gets no row from
     '- Smith, John\\. Ghost Title. Phantom Press, 2020.\n- Doe, Jane. A study of ghosts. Technical report, MIT, 2020.',
     '## Sources\n\nGerald Ghost. 2021. Phantom Title. Phantom Press.\n\nParish Registers of Hull\n\nPaul Phantom. 2020. Ghost Title. Ghost Press.',
     '## Sources\n\nThe following were consulted.\n\nGerald Ghost. 2021. Phantom Title. Phantom Press.\nThe harbour minutes of 1851.',
+    // The escape of an entry under a heading that may name something else clears the heading Pandoc's prose reads for it.
+    '## Sources\n\nGerald Ghost\\. 2021. Phantom Title. Phantom Press.', '**Sources**\n\nGerald Ghost\\. 2021. Phantom Title. Phantom Press.',
+    'Sources\n-------\n\nGerald Ghost\\. 2021. Phantom Title. Phantom Press.',
+    ...PLACE_AUTHOR_ENTRIES.map((p) => p.md), ...AFTER_A_RULE.map((a) => a.md),
   ].map((d) => `Text [@k].\n\n${d}\n`);
   const extra = await Promise.all(drafts.map(typedOnlyPandocPrints));
   drafts.forEach((md, k) => assert.deepEqual(extra[k], [], md));

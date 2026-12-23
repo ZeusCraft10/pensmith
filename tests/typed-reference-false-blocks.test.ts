@@ -16,8 +16,8 @@ import assert from 'node:assert/strict';
 import { findRawCitations } from '../bin/lib/citation-grammar.js';
 import { draftProblems } from '../bin/lib/drafter-input.js';
 import {
-  CITATION_COUNTS, PLACES, PLACES_DRAFT, PROSE_LIST_ITEMS, PROSE_LISTS_DRAFT, REFERENCE_LIST_ITEMS, SOURCES_ROWS, SOURCES_THEN_FINDINGS,
-  SOURCES_THEN_FINDINGS_SETEXT, STATISTICS, STATISTICS_DRAFT, VOLUME_ENTRIES,
+  AFTER_A_RULE, CITATION_COUNTS, PLACE_AUTHOR_ENTRIES, PLACES, PLACES_DRAFT, PROSE_LIST_ITEMS, PROSE_LISTS_DRAFT, REFERENCE_LIST_ITEMS, SOURCES_ROWS,
+  SOURCES_THEN_FINDINGS, SOURCES_THEN_FINDINGS_SETEXT, STATISTICS, STATISTICS_DRAFT, VOLUME_ENTRIES,
 } from './lib/typed-reference-forms.js';
 import { needsTool, pathWithoutPandoc } from './lib/export-fixture.js';
 import { rawKeys, verificationMd, verifySection, VISIBLE_ISLANDS_BIB } from './lib/verify-cli.js';
@@ -48,6 +48,10 @@ test('a list item of prose that opens with a short name and a full stop is no re
   assert.deepEqual(raws(`${PROSE_LIST_ITEMS.slice(0, 2).join('\n')}\n\n${PROSE_LIST_ITEMS.slice(6).join('\n')}\n`), []);
   // Henry VIII is not a Vancouver name, and was never flagged: the rule is the same for all of them.
   assert.deepEqual(raws('- Henry VIII. He broke with Rome. The act passed in 1534.\n'), []);
+  // A kind of work is a tail only with the words of a work before it and the year at its end: not `See the report`, `Our thesis`, `Second edition`.
+  for (const tail of ['See the report, 2020.', 'Our thesis, 2020.', 'Second edition, 2023.', 'The final report, 2020, was late.', 'Interim report, 2020.', 'A report, 2020.']) {
+    assert.deepEqual(raws(`- Doe, Jane. A study of ghosts. ${tail}\n`), [], tail);
+  }
 });
 
 test('a list item that names its authors, a title and a publisher, volume or place before the year is a reference list', () => {
@@ -128,6 +132,20 @@ test('a place typed with an abbreviation that reads as initials is no author and
   assert.deepEqual(raws('- Smith, L.A. (2019) A study of ghosts. Ghost Press.'), ['Smith, L.A. (2019)']);
   assert.deepEqual(raws('Smith, D.C., & Jones, A.B. (2019). A study.'), ['Smith, D.C., & Jones, A.B. (2019)']);
   assert.deepEqual(raws('Ghost, G., & Phantom, P. (2021). A study.'), ['Ghost, G., & Phantom, P. (2021)']);
+  // Where no sentence carries on to it, as after a heading, a label or a line with no stop, it opens a block and is an entry.
+  for (const { md, row } of PLACE_AUTHOR_ENTRIES) assert.deepEqual(raws(md), [row], md);
+  assert.deepEqual(raws('## Key study\n\nSmith, D.C. (2019). A study.'), ['Smith, D.C. (2019)']);
+  // A soft wrap is no break: the place after `held in` and a line break stays a place, a blank line makes it a block's start.
+  assert.deepEqual(raws('The summit was held in\nWashington, D.C. (2019). The next one was in Paris.'), []);
+  assert.deepEqual(raws('The summit was held in\n\nWashington, D.C. (2019). The next one was in Paris.'), ['Washington, D.C. (2019)']);
+});
+
+test('a dashed line alone in its block is a thematic break and opens no table', () => {
+  for (const { md, rows } of AFTER_A_RULE) assert.deepEqual(raws(md), rows, md);
+  // Next to its rows a dashed line is a table's: the cell after the two-space gap stays a cell.
+  assert.deepEqual(raws('Mean Age    54 (12), 21-80'), ['54 (12), 21-80']);
+  assert.deepEqual(raws('Measure      Value\n-----------  --------------\nMean Age     54 (12), 21-80\n'), []);
+  assert.deepEqual(raws('Measure   Value\n- - -\nMean Age   54 (12), 21-80\n'), []);
 });
 
 test('the year-bearing lines under a bold or a setext "Sources" stop at the next heading', () => {
@@ -207,6 +225,20 @@ inBothReadings('through the real verify, prose lists, statistics, places and cou
   }
 });
 
+inBothReadings('through the real verify, a sole author whose initials spell a place is an entry where a block opens, and a place after a rule is read as in Pandoc', (env) => {
+  for (const { md, row } of PLACE_AUTHOR_ENTRIES) {
+    const v = verifySection(intro(md), BIB, env);
+    assert.equal(v.status, 2, `${md}\n${v.out}`);
+    assert.deepEqual(rawKeys(v), [row], md);
+  }
+  // A text after a thematic break typed with spaces is read as the draft's and Pandoc's readings agree: the same rows, in both readings.
+  for (const { md, rows } of AFTER_A_RULE) {
+    const v = verifySection(intro(md), BIB, env);
+    assert.deepEqual(rawKeys(v), rows, `${md}\n${v.out}`);
+    assert.equal(v.status, rows.length === 0 ? 0 : 2, `${md}\n${v.out}`);
+  }
+});
+
 inBothReadings('through the real verify, a statistic typed in a formula and again in prose is read as each stands', (env) => {
   // The formula's copy is the formula's; the prose copy has no title before it.
   const same = verifySection(intro('The ratio $x = 12(3), 45-67$ held, and the age was 12(3), 45-67.'), BIB, env);
@@ -254,6 +286,25 @@ inBothReadings('through the real verify, the reason of a typed reference list na
     assert.deepEqual(rawKeys(w), [], `${escaped}\n${w.out}`);
     assert.equal(w.status, 0, `${escaped}\n${w.out}`);
   }
+  // Under a heading that may name something else the entry's escape clears the heading too, which Pandoc's prose reads for the entry.
+  for (const escaped of [
+    '## Sources\n\nGerald Ghost\\. 2021. Phantom Title. Phantom Press.',
+    '**Sources**\n\nGerald Ghost\\. 2021. Phantom Title. Phantom Press.',
+    'Sources\n-------\n\nGerald Ghost\\. 2021. Phantom Title. Phantom Press.',
+    '### Citations\n\nGerald Ghost\\. 2021. Phantom Title. Phantom Press.\n\nPaul Phantom\\. 2020. Ghost Title. Ghost Press.',
+    '## Sources\n\nGerald Ghost\\. 2021. Phantom Title. Phantom Press.\n\n## Citations\n\nPaul Phantom\\. 2020. Ghost Title. Ghost Press.',
+  ]) {
+    const w = verifySection(intro(escaped), BIB, env);
+    assert.deepEqual(rawKeys(w), [], `${escaped}\n${w.out}`);
+    assert.equal(w.status, 0, `${escaped}\n${w.out}`);
+  }
+  // An entry that is not escaped keeps the heading blocked, with its row; so does one in a later section of the paper.
+  const mixed = verifySection(intro('## Sources\n\nGerald Ghost\\. 2021. Phantom Title. Phantom Press.\n\nPaul Phantom. 2020. Ghost Title. Ghost Press.'), BIB, env);
+  assert.equal(mixed.status, 2, mixed.out);
+  assert.deepEqual(rawKeys(mixed), ['## Sources', 'Paul Phantom. 2020. Ghost Title. Ghost Press.']);
+  const later = verifySection(intro('## Sources\n\nGerald Ghost\\. 2021. Phantom Title. Phantom Press.\n\n## Methods\n\n- Smith, John. Ghost Title. Phantom Press, 2020.'), BIB, env);
+  assert.equal(later.status, 2, later.out);
+  assert.deepEqual(rawKeys(later), ['- Smith, John. Ghost Title. Phantom Press, 2020.']);
   // Each escape is one item's: an unescaped copy, and an escape the item is still read through, block.
   const copy = verifySection(intro('- Group A\\. Participants were recruited. Phantom Press, 2021.\n- Group A. Participants were recruited. Phantom Press, 2021.'), BIB, env);
   assert.equal(copy.status, 2, copy.out);

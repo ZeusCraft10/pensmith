@@ -2477,6 +2477,12 @@ export interface RawCitation {
   raw: string;
   /** An entry read as its whole line: a reference list's heading or one of its entries, or a list item shaped like an entry. */
   whole?: true;
+  /**
+   * On the row of the heading of a list of sources that may name something
+   * else (`Sources`), which is read for the entries after it: where the
+   * lines it reads for them end.
+   */
+  scopeEnd?: number;
 }
 
 export interface RawCitationOptions {
@@ -2828,6 +2834,12 @@ function inEntry(md: string, start: number, end: number): boolean {
   return titleLike(m?.[2] ?? '', m?.[1] === ':' ? 'colon' : m?.[1] === '' ? sentenceOpensAt(md, lineStart) : undefined);
 }
 
+// What stands right before a place in a sentence that carries on (`held in`,
+// a comma, a bracket), in the block of the place: spaces, and the one line
+// break of a soft wrap. A blank line ends the block, so a heading or a line
+// with no stop before it carries nothing on.
+const SENTENCE_CARRIES_ON = /[\p{Ll},(][ \t*_"“‘']*(?:\r?\n[ \t*_"“‘']*)?$/u;
+
 let placeAsAuthor: RegExp | undefined;
 
 /**
@@ -2837,13 +2849,15 @@ let placeAsAuthor: RegExp | undefined;
  * entry only at the start of a sentence, and when the bracket is followed by
  * the entry's title (`Smith, D.C. (2019). A study.`): a place stands after a
  * word that carries on a sentence (`held in`, a comma) and is followed by
- * the rest of it (`(2019) agreed a plan`, `(2019).` and the end). What stands
- * before and after is the same text in the draft and in Pandoc's prose,
- * whichever block the place stands in.
+ * the rest of it (`(2019) agreed a plan`, `(2019).` and the end). A block
+ * that opens with it (after a heading, a label or a line with no stop, and a
+ * blank line) carries no sentence on to it. What stands before and after is
+ * the same text in the draft and in Pandoc's prose, whichever block the place
+ * stands in.
  */
 function placeIsAuthor(md: string, start: number, end: number): boolean {
   if (!(placeAsAuthor ??= new RegExp(PLACE_AS_AUTHOR, 'u')).test(md.slice(start, end))) return true;
-  return /^\.?[ \t]+[*_"“‘]*\p{Lu}/u.test(md.slice(end, end + 8)) && !/[\p{Ll},(][\s*_"“‘']*$/u.test(md.slice(Math.max(0, start - 16), start));
+  return /^\.?[ \t]+[*_"“‘]*\p{Lu}/u.test(md.slice(end, end + 8)) && !SENTENCE_CARRIES_ON.test(md.slice(Math.max(0, start - 16), start));
 }
 
 // What follows a range of pages that is no part of an entry: a percent sign,
@@ -2993,9 +3007,36 @@ const PUBLICATION_MARK = new RegExp([
 const SEGMENT_BREAK = /(?<=[.?!]["”’*_]*)[ \t]+/u;
 
 // A part of a publication's tail that names the kind of work it is (`PhD
-// diss.`, `Technical report`, `Working paper`, `arXiv preprint`, `2nd ed.`),
-// with at most two words before the kind.
-const PUBLICATION_KIND = /^(?:[\p{L}\p{N}'’.-]+[ \t]+){0,2}(?:thesis|dissertation|diss\.|report|working[ \t]+paper|discussion[ \t]+paper|preprint|manuscript|eds?\.|edition)$/iu;
+// diss.`, `Technical report`, `Working paper`, `arXiv preprint`, `2nd ed.`):
+// a kind of work, with at most two words before it, each of them one that
+// qualifies a work. The set is closed on purpose: `The final report`, `See
+// the report`, `A working paper` and `Second edition` are the words of a
+// sentence of prose, which a list item may hold before a year.
+const KIND_OF_WORK = /^((?:\S+[ \t]+){0,2}?)(thesis|dissertation|diss\.|report|working[ \t]+paper|discussion[ \t]+paper|preprint|manuscript|eds?\.|edition)$/iu;
+const KIND_QUALIFIERS: ReadonlySet<string> = new Set([
+  'phd', 'ph.d.', 'dphil', 'msc', 'mphil', 'ma', 'mba', 'bsc', 'ba', "master's", 'master', 'masters', "bachelor's", 'bachelor', 'bachelors',
+  'doctoral', 'honours', 'honors', 'undergraduate', 'graduate', 'technical', 'unpublished', 'arxiv', 'biorxiv', 'medrxiv',
+]);
+
+/**
+ * Whether `part`, one of the comma-separated parts of a publication's tail,
+ * is a kind of work: `thesis`, `dissertation`, `diss.`, `report`, `working
+ * paper`, `discussion paper`, `preprint`, `manuscript`, `ed.`, `eds.` or
+ * `edition`, after at most two words of a closed set (`PhD`, `Master's`,
+ * `Doctoral`, `Technical`, `Unpublished`, `arXiv`, an ordinal such as `2nd`,
+ * the name of a series in capitals such as `NBER`).
+ */
+function kindOfWork(part: string): boolean {
+  const m = KIND_OF_WORK.exec(part);
+  if (m === null) return false;
+  return m[1]!.split(/[ \t]+/).filter(Boolean).every((word) =>
+    KIND_QUALIFIERS.has(word.toLowerCase().replaceAll('’', "'")) || /^\d{1,2}(?:st|nd|rd|th)$/iu.test(word) || /^\p{Lu}{2,}$/u.test(word));
+}
+
+// What may follow a year that ends the segment of a publication's tail: a
+// closing bracket, pages after a comma (a segment breaks after `pp.`), and
+// the stop.
+const AFTER_TAIL_YEAR = /^[)\]]?(?:[,;:][ \t]*(?:pp?\.[ \t]*)?(?:[A-Za-z]?\d[\d\-–—, ]*)?)?[.?!"”’*_)]*$/u;
 
 /**
  * Whether a segment of `rest`, what a list item holds after its authors,
@@ -3005,8 +3046,8 @@ const PUBLICATION_KIND = /^(?:[\p{L}\p{N}'’.-]+[ \t]+){0,2}(?:thesis|dissertat
  * where the year opens its segment and the segment before it is the
  * journal's), or, for the parts the comma sets apart, each a title or a name
  * or a kind of work (`PhD diss., University of Hull, 2021`, `Technical
- * report, MIT, 2020`, `Working paper, 2019`). The year of a later sentence of
- * prose is none.
+ * report, MIT, 2020`, `Working paper, 2019`), where the year ends its segment
+ * (kindOfWork). The year of a later sentence of prose is none.
  */
 function publicationTail(rest: string): boolean {
   const segments = rest.replace(/^\./, '').trim().split(SEGMENT_BREAK);
@@ -3020,7 +3061,13 @@ function publicationTail(rest: string): boolean {
       const journal = (segments[k - 1] ?? '').replace(/[.?!*_"”’]+$/, '');
       return journal !== '' && titleLike(journal);
     }
-    return titleLike(lead) || lead.split(/[ \t]*,[ \t]*/).every((part) => titleLike(part) || PUBLICATION_KIND.test(part));
+    if (titleLike(lead)) return true;
+    const parts = lead.split(/[ \t]*,[ \t]*/);
+    const kinds = parts.map(kindOfWork);
+    // A kind of work is a tail when the year ends its segment, as a tail's
+    // year does (`Working paper, 2019.`); `A working paper, 2019, describes
+    // it.` is a sentence.
+    return parts.every((part, j) => kinds[j] || titleLike(part)) && (!kinds.includes(true) || AFTER_TAIL_YEAR.test(segment.slice(year.index + year[0].length).trim()));
   });
 }
 
@@ -3380,7 +3427,7 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
   const out: RawCitation[] = [];
   // `whole`: an entry read as its whole line, whatever formulas, code or
   // inline elements it holds.
-  const add = (kind: RawCitationKind, start: number, raw: string, opts: { mathlike?: boolean; whole?: boolean } = {}): void => {
+  const add = (kind: RawCitationKind, start: number, raw: string, opts: { mathlike?: boolean; whole?: boolean; scopeEnd?: number } = {}): void => {
     const end = start + raw.length;
     if (raw.length === 0 || overlaps(start, end) || (opts.mathlike && r.inFormula(start))) return;
     if (r.escapes && (text[start] === '(' || text[start] === '[') && escapedAt(text, start)) return;
@@ -3392,7 +3439,7 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
       }
     }
     if (!opts.whole && r.parted(kind, start, end)) return;
-    out.push({ kind, start, end, raw, ...(opts.whole ? { whole: true as const } : {}) });
+    out.push({ kind, start, end, raw, ...(opts.whole ? { whole: true as const } : {}), ...(opts.scopeEnd !== undefined ? { scopeEnd: opts.scopeEnd } : {}) });
     taken.push([start, end]);
   };
   for (const p of patterns.raw) {
@@ -3452,7 +3499,8 @@ function readTypedCitations(text: string, r: TypedReading, quotedMarkers?: strin
       lines.push({ at, text: trimmed, entry, paragraph });
     }
     const listed = lines.some((l) => l.entry);
-    if (!h.sure && listed) add('reference', h.start, h.raw, { whole: true });
+    const last = lines.at(-1);
+    if (!h.sure && listed) add('reference', h.start, h.raw, { whole: true, scopeEnd: last === undefined ? from : last.at + last.text.length });
     // Under a heading that may name something else, the lines with a year
     // that are no entry count only in a paragraph that holds an entry: prose
     // that follows the list is about something else, and an introduction
@@ -4583,7 +4631,8 @@ export const DASHED_LINE = /^[ \t]*-+(?:[ \t]+-+)*[ \t]*$/;
  * holds a table's rule to the block's end. A multiline table's rows are
  * blocks of their own, so where the rule may belong to one (it opens its
  * block, or a dashed line does), the span runs on to the next dashed line,
- * or to the end of the text.
+ * or to the end of the text. A dashed line alone in its block is a thematic
+ * break and opens none.
  */
 function tableRanges(md: string): Range[] {
   const ls = mdLines(md);
@@ -4594,6 +4643,9 @@ function tableRanges(md: string): Range[] {
     if (BLANK_TEXT.test(text)) { blockStart = i + 1; continue; }
     const columns = COLUMNS_RULE.test(text);
     if (!columns && !GRID_TABLE_RULE.test(text) && !(text.includes('|') && PIPE_TABLE_RULE.test(text))) continue;
+    // A dashed line that is a block of its own (`- - -`) is a thematic break to
+    // Pandoc, never the top of a table: a table's rule has its rows right after it.
+    if (columns && i === blockStart && (i + 1 >= ls.length || BLANK_TEXT.test(ls[i + 1]!.text))) continue;
     let end = i;
     if (columns && (i === blockStart || DASHED_LINE.test(ls[blockStart]!.text))) {
       while (end + 1 < ls.length && !DASHED_LINE.test(ls[end + 1]!.text)) end += 1;
