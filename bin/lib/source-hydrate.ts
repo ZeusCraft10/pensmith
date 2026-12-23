@@ -457,8 +457,12 @@ function namesItsAuthors(c: NamedWork, line: string): boolean {
 
 // What a byline sets before its names, besides "by".
 const BYLINE_LEAD = /^\W*(?:[Ww]ritten\s+by|[Bb]y|[Pp]ar|[Pp]or)\s+/u;
-// The words that join two names as "and" does, in the languages bylines are set in, and "with".
-const JOINED_BY = /\s(?:und|en|och|og|ve|et|with)(?=\s)/gu;
+// The words that join two names as "and" does, in the languages bylines are set in.
+const AND_WORDS = 'und|en|och|og|ve|et';
+// The words that stand for the names a byline leaves out, after "and".
+const OTHERS_WORDS = 'others|colleagues';
+// Those words and "with", which joins two names as well.
+const JOINED_BY = new RegExp(String.raw`\s(?:${AND_WORDS}|with)(?=\s)`, 'gu');
 // The kinds of group that authors write for, or that a paper is signed by.
 const GROUP = '(?:[Cc]ollaborations?|[Cc]onsortium|[Tt]eam)';
 const WRITTEN_FOR = `(?:${GROUP}|(?:[Ww]orking|[Ss]tudy)\\s+[Gg]roup|[Ii]nvestigators)`;
@@ -485,15 +489,25 @@ const BYLINE_TAIL = new RegExp(
   'u',
 );
 // The tail that stands for names the byline leaves out: "and others", "and colleagues".
-const OTHERS_TAIL = /[\s,;]+(?:and|&)\s+(?:others|colleagues)\W*$/u;
-// The lower-case words of those patterns, for a byline set in capitals.
-const CAPITAL_BYLINE_WORDS = /\b(?:written by|by|par|por|und|en|och|og|ve|et|and|with|on behalf of(?: all(?: the)? authors)?|for|of|the|others|colleagues|corresponding authors?|supervised by)\b/giu;
+const OTHERS_TAIL = new RegExp(String.raw`[\s,;]+(?:and|&)\s+(?:${OTHERS_WORDS})\W*$`, 'u');
+// The lower-case words of those patterns, for a byline set in capitals. The joiners and the words for names left out are the ones JOINED_BY and
+// OTHERS_TAIL read; a word that BYLINE_LEAD or BYLINE_TAIL reads is listed here by hand.
+const CAPITAL_BYLINE_WORDS = new RegExp(
+  String.raw`\b(?:written by|by|par|por|${AND_WORDS}|and|with|on behalf of(?: all(?: the)? authors)?|for|of|the|${OTHERS_WORDS}|corresponding authors?|supervised by)\b`,
+  'giu',
+);
 // A paper signed by a group called after one person: "The Roe Collaboration".
 const GROUP_BYLINE = new RegExp(String.raw`^\W*[Tt]he\s+([^\s\p{Ll}]\S*)\s+${GROUP}\W*$`, 'u');
 
-/** The names `text` prints as a byline (bylineOf), or the one it is as a signature ("J. Roe"), else undefined. */
-function bylineOrSignature(text: string): string[] | undefined {
-  return bylineOf(text)?.names ?? (signature(text) ? [text] : undefined);
+/** The names `line`, read as `byline` (bylineOf), prints as a byline, or the one it is as a signature ("J. Roe"), else undefined. */
+function namesOrSignature(line: string, byline: Byline | undefined): string[] | undefined {
+  return byline?.names ?? (signature(line) ? [line] : undefined);
+}
+
+/** The names `text` prints as a byline or a signature (namesOrSignature) when they are surely names (surelyNamesOf), else undefined. */
+function sureNames(text: string): string[] | undefined {
+  const names = namesOrSignature(text, bylineOf(text));
+  return names !== undefined && surelyNamesOf(names) ? names : undefined;
 }
 
 /**
@@ -515,21 +529,20 @@ function bylineWithMore(c: NamedWork, line: string): boolean {
   const group = GROUP_BYLINE.exec(cased)?.[1];
   if (group !== undefined) return shareNamed(c, bylineWords(group)) > 0;
   const supervisor = BYLINE_TAIL.exec(cased)?.[1];
-  if (supervisor !== undefined) {
-    const supervisors = bylineOrSignature(supervisor);
-    if (supervisors === undefined || !surelyNamesOf(supervisors)) return false;
-  }
+  if (supervisor !== undefined && sureNames(supervisor) === undefined) return false;
   const more = cased.replace(BYLINE_LEAD, '').replace(BYLINE_TAIL, '');
   const run = more.replace(OTHERS_TAIL, '');
   const listed = run.replace(/\s+et al\b\.?/iu, '');
   const text = listed.replace(JOINED_BY, ' and');
-  const names = bylineOrSignature(text);
-  if (names === undefined || !surelyNamesOf(names)) return false;
+  const othersTail = run !== more;
+  const joinedByWord = text !== listed;
+  const names = sureNames(text);
+  if (names === undefined) return false;
   const parts = names.map((n) => n.split(/\s+/).filter((t) => !/^\p{Ll}$/u.test(t)));
-  if (run !== more && names.length < 2 && !parts[0]!.some((t) => INITIALS.test(t))) return false;
+  if (othersTail && names.length < 2 && !parts[0]!.some((t) => INITIALS.test(t))) return false;
   const family = (tokens: readonly string[]): string => tokens.filter((t) => !INITIALS.test(t)).at(-1) ?? '';
   const authors = parts.filter((tokens) => shareNamed(c, bylineWords(family(tokens))) > 0).length;
-  return parts.every((tokens) => tokens.length >= 2) && authors >= (text === listed ? 1 : 2);
+  return parts.every((tokens) => tokens.length >= 2) && authors >= (joinedByWord ? 2 : 1);
 }
 
 /** The BYLINE_LINES opening lines after line `last`, where the byline of a title printed on lines up to `last` is. */
@@ -929,6 +942,8 @@ interface SearchedTitle {
   last: number;
 }
 
+// The words of a field that a title can start with as well ("Funding: A Review"): CONTACT_FIELD reads them as a field, WORDED_FIELD reads what they hold.
+const FIELD_WORDS = 'address|funding|affiliations?|acknowledg(?:e)?ments?';
 // A telephone number, an ORCID iD, an address or a funding line in the form of
 // a field ("Tel: +1 555 0100", "Phone +1 555 0100", "ORCID: 0000-0002-1825-0097",
 // "Address: 12 Main street", "Funding: none"). A bare "Address" or "Mobile" can
@@ -936,7 +951,7 @@ interface SearchedTitle {
 // so a field has its colon, or a telephone number its plus sign or its area code
 // in brackets.
 const CONTACT_FIELD = new RegExp(
-  String.raw`^\W*(?:(?:tel(?:ephone)?|phone|fax|mobile)\b(?:\s*[:.]\s*\+?\(?\d|\s*\+\d|\s*\(\d{3}\))|(?:orcid(?:\s*id)?|address|funding|affiliations?|acknowledg(?:e)?ments?)\s*:|orcid\b.*\d{4}-\d{4}-\d{4}-\d{3}[\dX])`,
+  String.raw`^\W*(?:(?:tel(?:ephone)?|phone|fax|mobile)\b(?:\s*[:.]\s*\+?\(?\d|\s*\+\d|\s*\(\d{3}\))|(?:orcid(?:\s*id)?|${FIELD_WORDS})\s*:|orcid\b.*\d{4}-\d{4}-\d{4}-\d{3}[\dX])`,
   'iu',
 );
 // An e-mail address written so that a crawler does not read it, in lower case as addresses are, ending in a word of
@@ -946,7 +961,7 @@ const MASKED_EMAIL = /(?<![\p{L}\p{N}._-])[\p{Ll}\p{N}._-]+\s*(?:[(\[{]at[)\]}]|
 // "look at" before a site that a lower-case word follows ("users look at example.org pages"): a sentence's, where MASKED_EMAIL reads an address.
 const LOOK_AT = /(?<![\p{L}\p{N}._-])look(?:s|ed|ing)?\s+at\s+(?=[\p{Ll}\p{N}-]+(?:\.[\p{Ll}\p{N}-]+)+\s+\p{Ll})/gu;
 // A field whose word also starts a title with a subtitle ("Funding: A Review"), with what it holds.
-const WORDED_FIELD = /^\W*(?:address|funding|affiliations?|acknowledg(?:e)?ments?)\s*:\s*(.*)$/iu;
+const WORDED_FIELD = new RegExp(String.raw`^\W*(?:${FIELD_WORDS})\s*:\s*(.*)$`, 'iu');
 // What such a field holds and a title's words do not: a number, a comma or a semicolon (an address, a list), a funder or another body, thanks.
 const FIELD_VALUE =
   /[\p{N},;]|\b(?:grants?|gifts?|awards?|fund(?:s|ed|ing)?|fellowships?|scholarships?|support(?:s|ed)?|foundations?|council|ministry|agency|trust|company|group|office|society|association|network|program(?:me)?|project|commission|board|bank|union|organi[sz]ation|national|inc|ltd|gmbh|none|thanks?|grateful|we|authors?)\b/iu;
@@ -1009,15 +1024,16 @@ function subtitleValue(value: string): boolean {
 }
 
 /**
- * Whether what `line` holds of a contact address or field (contactLine) is a
- * title's words: "users look at example.org pages", or a field's word before
- * a subtitle ("Funding: A Review", "Address: Forms and Functions"). A value
- * that cannot be told from a subtitle ("Funding: Science Europe", "Address:
- * The Old Rectory") is read as the field's: the title is then searched for
- * without its last line, which can still find the work, and a field's value
- * that was sent cannot be taken back.
+ * Whether `line` holds no contact address or field (contactLine), or what it
+ * holds of one is a title's words: "users look at example.org pages", or a
+ * field's word before a subtitle ("Funding: A Review", "Address: Forms and
+ * Functions"). A value that cannot be told from a subtitle ("Funding: Science
+ * Europe", "Address: The Old Rectory") is read as the field's: the title is
+ * then searched for without its last line, which can still find the work, and
+ * a field's value that was sent cannot be taken back.
  */
 function titleOverContact(line: string): boolean {
+  if (!contactLine(line)) return true;
   const rest = line.replace(LOOK_AT, '');
   if (!contactLine(rest)) return true;
   const value = WORDED_FIELD.exec(rest)?.[1];
@@ -1056,6 +1072,8 @@ function honouredName(line: string): boolean {
  * joined to the title and sent with it.
  */
 function numberedName(line: string): boolean {
+  // Every number against a name that is read here is a number in the line.
+  if (!/\p{N}/u.test(line)) return false;
   const byline = bylineOf(line);
   if (byline === undefined || !surelyNamesOf(byline.names)) return false;
   if (NAME_MARKS.test(line) || (byline.placed && /\p{L}[\s,]*\p{N}/u.test(byline.text))) return true;
@@ -1082,7 +1100,7 @@ function numberedName(line: string): boolean {
  */
 function wrapsOnto(line: string): boolean {
   return (
-    (!contactLine(line) || titleOverContact(line)) &&
+    titleOverContact(line) &&
     titleLike(line, 0) &&
     !notTheWorkHeading(line) &&
     !sidebarField(line) &&
@@ -1285,7 +1303,7 @@ function signature(s: string): boolean {
  * capitals ("Rhythmic Attention Revisited") reads as one name.
  */
 function certainNames(line: string, byline: Byline | undefined): string[] | undefined {
-  const names = byline?.names ?? (signature(line) ? [line] : undefined);
+  const names = namesOrSignature(line, byline);
   if (!names) return undefined;
   // The full stop is the names' own, not the end of an affiliation after them.
   const surely = names.length >= 2 || /\.\s*$/.test(byline?.text ?? line) || names.some((n) => n.split(/\s+/).some((t) => INITIALS.test(t)));
