@@ -97,6 +97,20 @@ test('unknown verb: humanize, score and plagiarism point at `pensmith done`', ()
   }
 });
 
+// done, help, the README, doctor and the honesty report all say that the
+// humanizer does not run in this version; the hint for the word a user types
+// to ask for it has to say the same, not that humanizing runs inside done.
+test('unknown verb: `humanize` says the humanizer does not run in this version, and still names `pensmith done`', () => {
+  const dir = emptyDir();
+  const r = runCli(['humanize'], dir, { PENSMITH_NO_LLM: '1' });
+  assert.equal(r.status, 2, `stdout=${r.stdout} stderr=${r.stderr}`);
+  assert.match(r.stderr, /unknown command 'humanize'/);
+  assert.match(r.stderr, /does not run in this version of pensmith/);
+  assert.match(r.stderr, /`pensmith done`/);
+  assert.doesNotMatch(r.stderr, /Humanizing runs inside/);
+  assertNothingWritten(dir, [], r);
+});
+
 test('alias: `intake --from <file>` runs `new` and keeps --from', () => {
   const dir = emptyDir();
   const assignment = join(dir, 'assignment.txt');
